@@ -95,8 +95,9 @@ static size_t _refill_tokenizer(kdl_tokenizer* self)
         self->buffer_size = BUFFER_SIZE_INCREMENT;
         self->document.len = 0;
     }
-    // Move whatever data is left unparsed to the top of the buffer
-    memmove(self->buffer, self->document.data, self->document.len);
+    // Move whatever data is left unparsed to the top of the buffer; a fresh
+    // buffer has none, and document.data may then be NULL.
+    if (self->document.len > 0) memmove(self->buffer, self->document.data, self->document.len);
     self->document.data = self->buffer;
     size_t len_available = self->buffer_size - self->document.len;
     if (len_available < MIN_BUFFER_SIZE) {

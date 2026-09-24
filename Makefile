@@ -19,6 +19,9 @@
 #                       build/wasm and run under node, byte for byte against
 #                       the native run
 #   make check-wasm-eh  the same for build/wasm-eh
+#   make check-native-san  the consumer built from build/native-san with
+#                       RMGUI_SAN_CFLAGS and RMGUI_SAN_LDFLAGS, run with
+#                       every AddressSanitizer and UBSan report fatal
 #   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
 #                       host; run it from the repository root
 #   make showcase-web   build/showcase-web/: the showcase as a static page
@@ -103,6 +106,7 @@ X_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(X)/include/%)
 S_LIB_OBJS = $(RMGUI_SRCS:%.c=$(S)/obj/%.o)
 S_CKDL_OBJS = $(CKDL_SRCS:%.c=$(S)/obj/%.o)
 S_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(S)/include/%)
+S_LINK = $(S)/librmgui.a $(S)/libckdl.a $(RMGUI_LDLIBS)
 
 # NODERAWFS: the wasm harness reads the font and fixture and writes its sheet
 # on the host filesystem, so parity compares the same bytes, not a loader.
@@ -279,6 +283,13 @@ $(E)/tests/%.o: tests/%.c $(E_HEADERS)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
 	    -MMD -MP -c $< -o $@
 
+# The sanitizer flags live in this file, so a flag change rebuilds the
+# consumer rather than leaving it uninstrumented.
+$(S)/tests/%.o: tests/%.c $(S_HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) -I$(S)/include \
+	    -MMD -MP -c $< -o $@
+
 # The second stb_truetype provider: the consumer compiles its own copy of the
 # vendored header's implementation beside the library's private one.
 $(N)/tests/stb_provider.o: tests/stb_provider.c $(N_HEADERS)
@@ -349,6 +360,9 @@ $(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E_CONFORMANCE_OBJS) $(E_LINK)
 
+$(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a $(S)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $(S)/tests/consumer.o $(S_LINK)
+
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
               $(N)/test-stb-provider $(N)/test-owner $(N)/test-conformance
@@ -392,6 +406,12 @@ check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(E)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(E)/conformance
+
+# The consumer under both sanitizers, each made fatal: UBSan recovers and
+# exits 0 unless halt_on_error is set.
+check-native-san: native-san $(S)/test-consumer
+	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+	    $(S)/test-consumer
 
 # ------------------------------------------------------------ showcase
 
@@ -438,8 +458,8 @@ clean:
 	rm -rf build
 
 .PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \
-        check-wasm check-wasm-eh showcase-native showcase-web check-showcase \
-        clean
+        check-wasm check-wasm-eh check-native-san showcase-native \
+        showcase-web check-showcase clean
 .DELETE_ON_ERROR:
 
 -include $(N_LIB_OBJS:.o=.d) $(N_CKDL_OBJS:.o=.d) \
@@ -453,4 +473,4 @@ clean:
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
          $(N)/tests/stb_provider.d $(N)/tests/owner.d $(W)/tests/consumer.d \
          $(W)/tests/stb_provider.d $(W)/tests/owner.d $(E)/tests/consumer.d \
-         $(E)/tests/stb_provider.d $(E)/tests/owner.d
+         $(E)/tests/stb_provider.d $(E)/tests/owner.d $(S)/tests/consumer.d
