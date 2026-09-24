@@ -34,6 +34,11 @@ WASM_AR = emar
 WASM_NM = emnm
 NODE = node
 # The library is bytes-in and ships no font; the painter checks need one.
+# The default is the repository's own test face, never packaged: mononoki
+# Regular, Version 1.006 (its name table), Copyright (c) 2022 Matthias
+# Tellen, SIL Open Font License 1.1 (assets/fonts/OFL.txt). Both files are
+# byte copies of mindfather/automugen client/assets/fonts/ as added in
+# commit d5316ce0d703df5101aa18b98e313e8a7e7aad45.
 RMGUI_TEST_FONT = assets/fonts/mononoki-Regular.ttf
 
 N = build/native
