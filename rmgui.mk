@@ -15,8 +15,8 @@
 # is stb_truetype v1.26 (MIT or public domain, license at the end of the
 # file) carrying Automugen's STBTT_WORK raster work-checkpoint hooks (marked
 # "Automugen:" in the file); update by re-applying those hooks to the new
-# single header. It is compiled with STBTT_STATIC (rmgui/uifont_internal.h),
-# so no stbtt_ symbol leaves librmgui.a.
+# single header. Its implementation is compiled once, with STBTT_STATIC, in
+# rmgui/uifont.c, so no stbtt_ symbol leaves librmgui.a.
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 

@@ -15,11 +15,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Must precede the first stb include (inside uifont_internal.h): the whole
+ * stb implementation below gets internal linkage, so no stbtt_ symbol
+ * leaves this unit or the archive. */
+#define STBTT_STATIC
 #include "uifont_internal.h"
 
 /* The STBTT_* hooks and the implementation flag must precede the stb include;
- * the declaration section (with STBTT_STATIC) has already been pulled in once
- * through uifont_internal.h, so this include expands only the implementation
+ * the declaration section has already been pulled in once through
+ * uifont_internal.h, so this include expands only the implementation
  * section, every function of it with internal linkage. */
 static void *uifont_raster_copy(void *to, const void *from, size_t bytes);
 static void *uifont_raster_zero(void *to, int value, size_t bytes);

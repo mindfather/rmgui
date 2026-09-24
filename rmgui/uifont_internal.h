@@ -17,12 +17,13 @@
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
-/* stb_truetype is private to the library: STBTT_STATIC gives every stbtt_
- * function internal linkage, so the archive exports none and cannot collide
- * with a consumer's own stb_truetype. Only uifont.c, which holds the
- * implementation, may call an stbtt_ function; the other family units reach
- * the face through the uifont_face_* functions below. */
-#define STBTT_STATIC
+/* stb_truetype is private to the library: uifont.c, which holds the
+ * implementation, defines STBTT_STATIC before including this header, so
+ * every stbtt_ function it compiles has internal linkage and the archive
+ * exports none. The other family units see stb's ordinary declarations here
+ * only for the stbtt_fontinfo layout; they never call an stbtt_ function
+ * (none is defined outside uifont.c) and reach the face through the
+ * uifont_face_* functions below. */
 #include <stb_truetype.h>
 
 #define UIFONT_ASCII_FIRST 0x20u
