@@ -19,14 +19,18 @@
 # first. Output bytes depend only on those files and the commit: members
 # are sorted, owned by 0:0 and stamped with the commit time.
 #
-# usage: package.sh <target> <checked-make-target>...
+# usage: package.sh native|wasm|wasm-eh <checked-make-target>...
 set -eu
 
 [ "$#" -ge 2 ] || {
-    echo "usage: package.sh <target> <checked-make-target>..." >&2
+    echo "usage: package.sh native|wasm|wasm-eh <checked-make-target>..." >&2
     exit 2
 }
 target=$1
+case $target in
+    native|wasm|wasm-eh) ;;
+    *) echo "package: unknown target '$target'; expected native, wasm or wasm-eh" >&2; exit 2 ;;
+esac
 shift
 checked=$*
 src=build/$target
