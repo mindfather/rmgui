@@ -15,7 +15,8 @@
 # is stb_truetype v1.26 (MIT or public domain, license at the end of the
 # file) carrying Automugen's STBTT_WORK raster work-checkpoint hooks (marked
 # "Automugen:" in the file); update by re-applying those hooks to the new
-# single header.
+# single header. It is compiled with STBTT_STATIC (rmgui/uifont_internal.h),
+# so no stbtt_ symbol leaves librmgui.a.
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
@@ -64,3 +65,11 @@ RMGUI_CPPFLAGS = -isystem vendor/stb -isystem vendor/ckdl/include
 # The consumer link contract is `librmgui.a libckdl.a $(RMGUI_LDLIBS)`,
 # after the consumer's own objects.
 RMGUI_LDLIBS = -lm
+
+# The wasm-eh profile: the same sources for emcc with setjmp/longjmp lowered
+# to wasm exception handling instead of JS invoke_* frames, which a JSPI
+# (or any stack-switching) host cannot suspend across. A codegen change, so
+# it is a separate archive; its consumers compile with RMGUI_WASM_EH_CFLAGS
+# and must link with RMGUI_WASM_EH_LDFLAGS.
+RMGUI_WASM_EH_CFLAGS = -fwasm-exceptions
+RMGUI_WASM_EH_LDFLAGS = -fwasm-exceptions -sSUPPORT_LONGJMP=wasm

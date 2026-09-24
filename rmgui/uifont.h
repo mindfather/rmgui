@@ -1,11 +1,10 @@
 /* uifont.h — runtime-rasterized desktop/interface font service.
  *
  * Consumes caller-supplied TTF bytes (#782): the library performs no file
- * I/O, keeps no path search and never references the automugen asset tree.
- * Hosts read their installed face themselves (product hosts through
- * src/font_asset.c, outside rmgui) and hand the bytes to uifont_init before
- * any measuring, painting or owner creation. The bytes are borrowed, never
- * copied or freed, and must stay immutable for the service's lifetime. */
+ * I/O, keeps no path search and has no filesystem loader. Hosts obtain their
+ * face themselves and hand the bytes to uifont_init before any measuring,
+ * painting or owner creation. The bytes are borrowed, never copied or freed,
+ * and must stay immutable for the service's lifetime. */
 #ifndef AUTOMUGEN_UIFONT_H
 #define AUTOMUGEN_UIFONT_H
 
@@ -33,15 +32,21 @@ int uifont_measure_prefix(void *userdata, const char *text, size_t length,
                           size_t start, size_t end, int font_px, void *storage,
                           int *out_w, int *out_h);
 
-/* Installs the face from caller-supplied TTF bytes. `bytes` must be non-NULL
- * with a nonzero `length` of at most 16 MiB and must remain valid and
- * immutable for the service's lifetime (the library only borrows it). Returns
- * 1 on success, 0 on rejection: NULL or zero-length bytes, an oversize
- * length, bytes stb_truetype cannot parse, or — while a face is live — a
- * different buffer or length (hot face replacement is not supported). A
- * rejected call changes no state, so a later valid initialization always
- * works; initializing with the already-installed buffer and length is
- * idempotent and returns 1. */
+/* Installs the face from caller-supplied TTF bytes. The bytes MUST be a
+ * trusted, complete font the caller has already validated: the rasterizer is
+ * stb_truetype, which is not hardened against malformed or hostile font data
+ * and reads offsets taken from the font's own tables. `length` does NOT bound
+ * those reads — it only caps the accepted size and identifies the buffer — so
+ * a truncated or crafted face can make later measuring or painting read
+ * outside `bytes`. `bytes` must be non-NULL with a nonzero `length` of at
+ * most 16 MiB and must remain valid and immutable for the service's lifetime
+ * (the library only borrows it). Returns 1 on success, 0 on rejection: NULL
+ * or zero-length bytes, an oversize length, bytes whose header stb_truetype
+ * cannot parse (a best-effort check, not validation), or — while a face is
+ * live — a different buffer or length (hot face replacement is not
+ * supported). A rejected call changes no state, so a later valid
+ * initialization always works; initializing with the already-installed
+ * buffer and length is idempotent and returns 1. */
 int uifont_init(const unsigned char *bytes, size_t length);
 /* Side-effect-free readiness query for callers that only need to know
  * whether a face is installed (library entry points use it internally; hosts

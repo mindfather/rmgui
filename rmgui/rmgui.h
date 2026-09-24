@@ -5,12 +5,15 @@
  * widget painters (ui_widget_*), the bytes-in font service (uifont_*) and
  * the software framebuffer (render.h, draw.h). Each of those headers is also
  * self-contained on its own. Consumers include it as <rmgui/rmgui.h> and link
- * `librmgui.a libckdl.a -lm`, in that order.
+ * `librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
+ * a package's rmgui.target names any further flags its consumers need (the
+ * wasm-eh package: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm).
  *
  * Fonts are bytes-in: the library has no filesystem loader and never
  * searches for a font. The caller supplies uifont_init with trusted,
- * already-validated TrueType bytes; the rasterizer (stb_truetype) is not
- * hardened against hostile font data.
+ * complete, already-validated TrueType bytes; the rasterizer (stb_truetype,
+ * compiled private to the archive) is not hardened against hostile font data
+ * and the byte length does not bound its reads (see uifont.h).
  */
 #ifndef RMGUI_H
 #define RMGUI_H

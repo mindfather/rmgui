@@ -19,8 +19,7 @@ int uifont_line_height(int pixel_size)
 
 float uifont_scale(int final_pixel_size)
 {
-    return stbtt_ScaleForPixelHeight(&g_uifont.font,
-                                     (float)final_pixel_size);
+    return uifont_face_scale((float)final_pixel_size);
 }
 
 int uifont_round_float(float value)
@@ -70,7 +69,7 @@ int uifont_repertoire_contains(unsigned int codepoint)
 unsigned int uifont_face_codepoint(unsigned int codepoint)
 {
     if (uifont_repertoire_contains(codepoint) &&
-        stbtt_FindGlyphIndex(&g_uifont.font, (int)codepoint) != 0)
+        uifont_face_glyph_index((int)codepoint) != 0)
         return codepoint;
 
     /* Bundled-face fallback order is deliberately fixed: the requested
@@ -78,7 +77,7 @@ unsigned int uifont_face_codepoint(unsigned int codepoint)
      * mononoki currently has no U+FFFD, but keeping the middle step here
      * makes a future bundled-face update obey the same policy. */
     if (codepoint != UIFONT_REPLACEMENT &&
-        stbtt_FindGlyphIndex(&g_uifont.font, (int)UIFONT_REPLACEMENT) != 0)
+        uifont_face_glyph_index((int)UIFONT_REPLACEMENT) != 0)
         return UIFONT_REPLACEMENT;
     return 0;
 }
@@ -146,8 +145,7 @@ int uifont_face_advance(unsigned int face_codepoint, int size)
     int left_bearing = 0;
     if (face_codepoint == 0)
         face_codepoint = (unsigned int)'?';
-    stbtt_GetCodepointHMetrics(&g_uifont.font, (int)face_codepoint,
-                               &advance_units, &left_bearing);
+    uifont_face_hmetrics((int)face_codepoint, &advance_units, &left_bearing);
     (void)left_bearing;
     int advance = uifont_round_float((float)advance_units * uifont_scale(size));
     return advance > 0 ? advance : 1;
@@ -171,14 +169,12 @@ int uifont_pair_advance(unsigned int codepoint,
         face_codepoint == 0 ? (unsigned int)'?' : face_codepoint;
     int advance_units = 0;
     int left_bearing = 0;
-    stbtt_GetCodepointHMetrics(&g_uifont.font, (int)metrics_codepoint,
-                               &advance_units, &left_bearing);
+    uifont_face_hmetrics((int)metrics_codepoint, &advance_units,
+                         &left_bearing);
     (void)left_bearing;
     if (face_codepoint != 0 && face_next != 0)
         advance_units +=
-            stbtt_GetCodepointKernAdvance(&g_uifont.font,
-                                          (int)face_codepoint,
-                                          (int)face_next);
+            uifont_face_kern_advance((int)face_codepoint, (int)face_next);
     int advance = uifont_round_float((float)advance_units * uifont_scale(size));
     return advance > 0 ? advance : 1;
 }

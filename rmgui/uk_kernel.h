@@ -91,6 +91,14 @@ typedef enum { UK_PACKAGE_EMPTY, UK_PACKAGE_STAGED, UK_PACKAGE_ACTIVE,
                UK_PACKAGE_DEMOTED, UK_PACKAGE_DISABLED, UK_PACKAGE_KILLED }
     uk_package_state_t;
 
+/* Snap-list capacity of uk_manifest_window_t and uk_window_kind_t, embedded
+ * by value in uk_kernel_t: part of the ABI (RMGUI_ABI_VERSION 1), not a
+ * tunable. A consumer may define it only to the same value (a product
+ * header that shares the constant does); any other value is refused here
+ * rather than compiled into structs whose layout differs from the archive's. */
+#if defined(UK_WINDOW_SIZE_STEP_CAP) && UK_WINDOW_SIZE_STEP_CAP != 8
+#error "UK_WINDOW_SIZE_STEP_CAP is fixed at 8 by the RMGui ABI"
+#endif
 #ifndef UK_WINDOW_SIZE_STEP_CAP
 #define UK_WINDOW_SIZE_STEP_CAP 8u
 #endif

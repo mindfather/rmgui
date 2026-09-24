@@ -17,6 +17,12 @@
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
+/* stb_truetype is private to the library: STBTT_STATIC gives every stbtt_
+ * function internal linkage, so the archive exports none and cannot collide
+ * with a consumer's own stb_truetype. Only uifont.c, which holds the
+ * implementation, may call an stbtt_ function; the other family units reach
+ * the face through the uifont_face_* functions below. */
+#define STBTT_STATIC
 #include <stb_truetype.h>
 
 #define UIFONT_ASCII_FIRST 0x20u
@@ -151,6 +157,19 @@ extern _Thread_local uifont_owner_t *uifont_owner_active;
 void uifont_raster_work(size_t units);
 void *uifont_raster_allocate(size_t bytes, int pixels);
 void uifont_raster_release(void *allocation);
+
+/* --- the installed face (uifont.c): the only route from uifont_text.c,
+ * uifont_measure.c and uifont_draw.c to stb_truetype. Each operates on the
+ * face of g_uifont as selected at the call, with stb's own semantics. --- */
+float uifont_face_scale(float pixel_height);
+void uifont_face_vmetrics(int *ascent, int *descent, int *line_gap);
+int uifont_face_glyph_index(int codepoint);
+void uifont_face_hmetrics(int codepoint, int *advance, int *left_bearing);
+int uifont_face_kern_advance(int codepoint, int next_codepoint);
+void uifont_face_bitmap_box(int codepoint, float scale_x, float scale_y,
+                            int *x0, int *y0, int *x1, int *y1);
+void uifont_face_render(unsigned char *out, int width, int height, int stride,
+                        float scale_x, float scale_y, int codepoint);
 
 /* --- owner bookkeeping (uifont.c) --- */
 void uifont_owner_clear(uifont_owner_t *owner);

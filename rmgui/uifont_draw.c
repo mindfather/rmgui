@@ -426,10 +426,9 @@ static void uifont_glyph_box(unsigned int face_codepoint, int tofu, int size,
         if (*y1 <= *y0)
             *y1 = *y0 + 1;
     } else {
-        float scale =
-            stbtt_ScaleForPixelHeight(&g_uifont.font, (float)size * factor);
-        stbtt_GetCodepointBitmapBox(&g_uifont.font, (int)face_codepoint,
-                                    scale, scale, x0, y0, x1, y1);
+        float scale = uifont_face_scale((float)size * factor);
+        uifont_face_bitmap_box((int)face_codepoint, scale, scale,
+                               x0, y0, x1, y1);
     }
 }
 
@@ -448,9 +447,9 @@ static int uifont_render_glyph(uifont_glyph_t *glyph,
                                glyph->stride, 1);
         } else {
             float scale = uifont_scale(glyph->size);
-            stbtt_MakeCodepointBitmap(
-                &g_uifont.font, bitmap, glyph->width, glyph->height,
-                glyph->stride, scale, scale, (int)face_codepoint);
+            uifont_face_render(bitmap, glyph->width, glyph->height,
+                               glyph->stride, scale, scale,
+                               (int)face_codepoint);
         }
         return 1;
     }
@@ -465,11 +464,9 @@ static int uifont_render_glyph(uifont_glyph_t *glyph,
     if (tofu) {
         uifont_tofu_bitmap(high, high_width, high_height, high_width, factor);
     } else {
-        float scale = stbtt_ScaleForPixelHeight(
-            &g_uifont.font, (float)glyph->size * factor);
-        stbtt_MakeCodepointBitmap(&g_uifont.font, high, high_width,
-                                  high_height, high_width, scale, scale,
-                                  (int)face_codepoint);
+        float scale = uifont_face_scale((float)glyph->size * factor);
+        uifont_face_render(high, high_width, high_height, high_width,
+                           scale, scale, (int)face_codepoint);
     }
     for (int row = 0; row < glyph->height; ++row) {
         for (int col = 0; col < glyph->width; ++col) {
@@ -642,8 +639,7 @@ static void uifont_draw_final_clipped(
     int ascent_units = 0;
     int descent_units = 0;
     int line_gap = 0;
-    stbtt_GetFontVMetrics(&g_uifont.font, &ascent_units, &descent_units,
-                          &line_gap);
+    uifont_face_vmetrics(&ascent_units, &descent_units, &line_gap);
     (void)line_gap;
     float scale = uifont_scale(pixel_size);
     int face_height = uifont_round_float((float)(ascent_units - descent_units) * scale);

@@ -18,9 +18,9 @@
 #include "uifont_internal.h"
 
 /* The STBTT_* hooks and the implementation flag must precede the stb include;
- * the declaration section has already been pulled in once through
- * uifont_internal.h, so this include expands only the implementation
- * section. */
+ * the declaration section (with STBTT_STATIC) has already been pulled in once
+ * through uifont_internal.h, so this include expands only the implementation
+ * section, every function of it with internal linkage. */
 static void *uifont_raster_copy(void *to, const void *from, size_t bytes);
 static void *uifont_raster_zero(void *to, int value, size_t bytes);
 #define STBTT_WORK(units) uifont_raster_work(units)
@@ -34,6 +34,47 @@ static void *uifont_raster_zero(void *to, int value, size_t bytes);
 
 uifont_state_t uifont_host;
 _Thread_local uifont_owner_t *uifont_owner_active;
+
+float uifont_face_scale(float pixel_height)
+{
+    return stbtt_ScaleForPixelHeight(&g_uifont.font, pixel_height);
+}
+
+void uifont_face_vmetrics(int *ascent, int *descent, int *line_gap)
+{
+    stbtt_GetFontVMetrics(&g_uifont.font, ascent, descent, line_gap);
+}
+
+int uifont_face_glyph_index(int codepoint)
+{
+    return stbtt_FindGlyphIndex(&g_uifont.font, codepoint);
+}
+
+void uifont_face_hmetrics(int codepoint, int *advance, int *left_bearing)
+{
+    stbtt_GetCodepointHMetrics(&g_uifont.font, codepoint, advance,
+                               left_bearing);
+}
+
+int uifont_face_kern_advance(int codepoint, int next_codepoint)
+{
+    return stbtt_GetCodepointKernAdvance(&g_uifont.font, codepoint,
+                                         next_codepoint);
+}
+
+void uifont_face_bitmap_box(int codepoint, float scale_x, float scale_y,
+                            int *x0, int *y0, int *x1, int *y1)
+{
+    stbtt_GetCodepointBitmapBox(&g_uifont.font, codepoint, scale_x, scale_y,
+                                x0, y0, x1, y1);
+}
+
+void uifont_face_render(unsigned char *out, int width, int height, int stride,
+                        float scale_x, float scale_y, int codepoint)
+{
+    stbtt_MakeCodepointBitmap(&g_uifont.font, out, width, height, stride,
+                              scale_x, scale_y, codepoint);
+}
 
 void uifont_raster_work(size_t units)
 {
