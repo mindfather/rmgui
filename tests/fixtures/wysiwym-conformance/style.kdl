@@ -1,0 +1,87 @@
+schema 1
+
+// Deliberately different declared geometry and colors than the builtin
+// defaults, used by the conformance check to prove that it re-derives every
+// expectation from whatever declaration is installed rather than pinning
+// literal numbers pulled out of one style sheet.
+
+tokens {
+    spacing xs=3 sm=7 md=11 lg=15 xl=21
+    colors {
+        surface 12 14 19 255
+        text 232 233 234 255
+        text-dim 152 153 154 255
+        border 80 82 84 255
+        focus 240 200 60 255
+    }
+    typography body=1 heading=2 button=1
+}
+
+template button {
+    pad lg
+    gap sm
+    text-style button
+    overflow ellipsis
+    colors pressed=surface text=text disabled=text-dim border=border focus=focus {
+        normal 210 90 30 255
+        hover 20 200 90 255
+    }
+}
+
+template tab {
+    pad-x 9
+    pad-y 5
+    gap 4
+    border-w 2
+    text-style button
+    overflow ellipsis
+    colors pressed=surface selected=surface text=text disabled=text-dim border=border focus=focus {
+        normal 210 90 30 255
+        hover 20 200 90 255
+    }
+}
+
+template slider {
+    track-h 9
+    thumb-w 19
+    colors track=surface thumb=focus thumb-pressed=text notch=border border=border focus=focus {
+        fill 20 200 90 255
+    }
+}
+
+template radio {
+    indicator-size 21
+    colors normal=surface pressed=border border=border focus=focus {
+        hover 210 90 30 255
+        selected 20 200 90 255
+    }
+}
+
+template dropdown {
+    min-h 26
+    pad sm
+    gap xs
+    text-style button
+    colors text=text disabled=text-dim border=border focus=focus {
+        normal 210 90 30 255
+        hover 20 200 90 255
+    }
+}
+
+template field {
+    pad 6
+    border-w 3
+    colors surface=surface border=border focus=focus
+}
+
+template list-row {
+    min-h 26
+    pad-x 10
+    pad-y 7
+    gap sm
+    text-style body
+    colors normal=surface text=text selected-text=text disabled=text-dim border=border focus=focus {
+        hover 210 90 30 255
+        selected 20 200 90 255
+    }
+}
