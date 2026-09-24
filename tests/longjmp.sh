@@ -1,13 +1,14 @@
 #!/bin/sh
 # longjmp.sh — which setjmp/longjmp lowering a linked emscripten module got.
 #
-# The library calls setjmp (the uifont owner protocol). Under emscripten's
-# default lowering every call that may longjmp goes through a JS invoke_*
-# stub, which a JSPI (stack-switching) host cannot suspend across; the
-# wasm-eh profile lowers it to wasm exception handling and the glue carries
-# no invoke_* stub at all. So the label on each wasm archive is checked on a
-# module actually linked from it:
-#
+# The library's one setjmp site is uifont_owner_next. Under emscripten's
+# default lowering every call there that may longjmp goes through a JS
+# invoke_* stub, which a JSPI (stack-switching) host cannot suspend across;
+# the wasm-eh profile lowers it to wasm exception handling and the glue
+# carries no invoke_* stub at all. The module inspected must be one that
+# links and runs that site — the check targets use test-owner, whose run
+# proves the longjmp is taken — or an absent stub proves nothing. So the
+# label on each wasm archive is checked on a module actually linked from it:
 #   js    the glue defines invoke_* stubs (default wasm archive)
 #   wasm  the glue defines none (wasm-eh archive; JSPI-compatible)
 #
