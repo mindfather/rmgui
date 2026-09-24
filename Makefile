@@ -1,4 +1,4 @@
-# Makefile — the RMGui static library for three targets, and its checks.
+# Makefile — the RMGui static library for five targets, and its checks.
 #
 #   make native         build/native/   with cc and ar
 #   make wasm           build/wasm/     with emcc and emar; setjmp/longjmp
@@ -7,6 +7,12 @@
 #                                       RMGUI_WASM_EH_CFLAGS: setjmp/longjmp
 #                                       lowered to wasm exception handling,
 #                                       for JSPI hosts
+#   make windows-x86_64 build/windows-x86_64/  with x86_64-w64-mingw32-gcc
+#                                       and x86_64-w64-mingw32-ar
+#   make native-san     build/native-san/  with cc and ar and
+#                                       RMGUI_SAN_CFLAGS (AddressSanitizer
+#                                       and UBSan); consumers link with
+#                                       RMGUI_SAN_LDFLAGS
 #   make check-native   the native package, all through the consumer contract
 #   make check-wasm     check-native, then the harness built with emcc from
 #                       build/wasm and run under node, byte for byte against
@@ -27,7 +33,8 @@
 # The consumer contract: compile as C11 with -I<target>/include, include
 # <rmgui/rmgui.h> or any single public header, and link
 # `librmgui.a libckdl.a -lm` after the consumer's own objects, adding the
-# consumer_link_flags rmgui.target names (wasm-eh: RMGUI_WASM_EH_LDFLAGS).
+# consumer_link_flags rmgui.target names (wasm-eh: RMGUI_WASM_EH_LDFLAGS;
+# native-san: RMGUI_SAN_LDFLAGS).
 # Every test and the showcase are such consumers. GNU make; no other build
 # tool.
 
@@ -39,6 +46,8 @@ NATIVE_NM = nm
 WASM_CC = emcc
 WASM_AR = emar
 WASM_NM = emnm
+WINDOWS_CC = x86_64-w64-mingw32-gcc
+WINDOWS_AR = x86_64-w64-mingw32-ar
 NODE = node
 # The library is bytes-in and ships no font; the painter checks need one.
 # The default is the repository's own test face, never packaged: mononoki
@@ -51,6 +60,15 @@ RMGUI_TEST_FONT = assets/fonts/mononoki-Regular.ttf
 N = build/native
 W = build/wasm
 E = build/wasm-eh
+X = build/windows-x86_64
+S = build/native-san
+
+# The native-san profile: the same sources for cc with AddressSanitizer and
+# UBSan instrumentation on every library and ckdl object. A codegen change,
+# so it is a separate archive; its consumers compile with RMGUI_SAN_CFLAGS
+# and must link with RMGUI_SAN_LDFLAGS, which pulls in both runtimes.
+RMGUI_SAN_CFLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g
+RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined
 
 PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
                  vendor/stb/stb_truetype.h tools/stage-meta.sh rmgui.mk
@@ -69,6 +87,14 @@ E_LIB_OBJS = $(RMGUI_SRCS:%.c=$(E)/obj/%.o)
 E_CKDL_OBJS = $(CKDL_SRCS:%.c=$(E)/obj/%.o)
 E_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(E)/include/%)
 E_LINK = $(E)/librmgui.a $(E)/libckdl.a $(RMGUI_LDLIBS)
+
+X_LIB_OBJS = $(RMGUI_SRCS:%.c=$(X)/obj/%.o)
+X_CKDL_OBJS = $(CKDL_SRCS:%.c=$(X)/obj/%.o)
+X_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(X)/include/%)
+
+S_LIB_OBJS = $(RMGUI_SRCS:%.c=$(S)/obj/%.o)
+S_CKDL_OBJS = $(CKDL_SRCS:%.c=$(S)/obj/%.o)
+S_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(S)/include/%)
 
 # NODERAWFS: the wasm harness reads the font and fixture and writes its sheet
 # on the host filesystem, so parity compares the same bytes, not a loader.
@@ -124,6 +150,10 @@ wasm: $(W)/librmgui.a $(W)/libckdl.a $(W_HEADERS) $(W)/rmgui.target
 
 wasm-eh: $(E)/librmgui.a $(E)/libckdl.a $(E_HEADERS) $(E)/rmgui.target
 
+windows-x86_64: $(X)/librmgui.a $(X)/libckdl.a $(X_HEADERS) $(X)/rmgui.target
+
+native-san: $(S)/librmgui.a $(S)/libckdl.a $(S_HEADERS) $(S)/rmgui.target
+
 # ------------------------------------------------------------- library
 
 $(N)/obj/%.o: %.c rmgui.mk
@@ -137,6 +167,15 @@ $(W)/obj/%.o: %.c rmgui.mk
 $(E)/obj/%.o: %.c rmgui.mk
 	@mkdir -p $(@D)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) $(RMGUI_CPPFLAGS) \
+	    -MMD -MP -c $< -o $@
+
+$(X)/obj/%.o: %.c rmgui.mk
+	@mkdir -p $(@D)
+	$(WINDOWS_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -MMD -MP -c $< -o $@
+
+$(S)/obj/%.o: %.c rmgui.mk
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(RMGUI_CPPFLAGS) \
 	    -MMD -MP -c $< -o $@
 
 $(N)/librmgui.a: $(N_LIB_OBJS)
@@ -163,6 +202,22 @@ $(E)/libckdl.a: $(E_CKDL_OBJS)
 	rm -f $@
 	$(WASM_AR) rcs $@ $(E_CKDL_OBJS)
 
+$(X)/librmgui.a: $(X_LIB_OBJS)
+	rm -f $@
+	$(WINDOWS_AR) rcs $@ $(X_LIB_OBJS)
+
+$(X)/libckdl.a: $(X_CKDL_OBJS)
+	rm -f $@
+	$(WINDOWS_AR) rcs $@ $(X_CKDL_OBJS)
+
+$(S)/librmgui.a: $(S_LIB_OBJS)
+	rm -f $@
+	$(NATIVE_AR) rcs $@ $(S_LIB_OBJS)
+
+$(S)/libckdl.a: $(S_CKDL_OBJS)
+	rm -f $@
+	$(NATIVE_AR) rcs $@ $(S_CKDL_OBJS)
+
 $(N)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
@@ -175,6 +230,14 @@ $(E)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(X)/include/rmgui/%.h: rmgui/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(N)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(N) native '$(NATIVE_CC)' '$(RMGUI_CFLAGS)'
 
@@ -184,6 +247,13 @@ $(W)/rmgui.target: $(PACKAGE_INPUTS)
 $(E)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(E) wasm-eh '$(WASM_CC)' \
 	    '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' '$(RMGUI_WASM_EH_LDFLAGS)'
+
+$(X)/rmgui.target: $(PACKAGE_INPUTS)
+	sh tools/stage-meta.sh $(X) windows-x86_64 '$(WINDOWS_CC)' '$(RMGUI_CFLAGS)'
+
+$(S)/rmgui.target: $(PACKAGE_INPUTS)
+	sh tools/stage-meta.sh $(S) native-san '$(NATIVE_CC)' \
+	    '$(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS)' '$(RMGUI_SAN_LDFLAGS)'
 
 # --------------------------------------------------------------- tests
 
@@ -358,13 +428,16 @@ check-showcase: showcase-native $(SHOWCASE_FONT)
 clean:
 	rm -rf build
 
-.PHONY: all native wasm wasm-eh check-native check-wasm check-wasm-eh \
-        showcase-native showcase-web check-showcase clean
+.PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \
+        check-wasm check-wasm-eh showcase-native showcase-web check-showcase \
+        clean
 .DELETE_ON_ERROR:
 
 -include $(N_LIB_OBJS:.o=.d) $(N_CKDL_OBJS:.o=.d) \
          $(W_LIB_OBJS:.o=.d) $(W_CKDL_OBJS:.o=.d) \
          $(E_LIB_OBJS:.o=.d) $(E_CKDL_OBJS:.o=.d) \
+         $(X_LIB_OBJS:.o=.d) $(X_CKDL_OBJS:.o=.d) \
+         $(S_LIB_OBJS:.o=.d) $(S_CKDL_OBJS:.o=.d) \
          $(N_CONFORMANCE_OBJS:.o=.d) $(W_CONFORMANCE_OBJS:.o=.d) \
          $(E_CONFORMANCE_OBJS:.o=.d) \
          $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
