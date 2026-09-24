@@ -253,7 +253,7 @@ static int add_dropdown_extras(int parent, const ui_style_snapshot_t *style)
 
 /*
  * The open popup: an overlay child of the page's LAYER root, anchored below
- * the closed row exactly as the kernel's own overlay contract places it
+ * the closed row exactly as the kernel's own overlay contract places it.
  * Its rows are LIST_ROW specimens with their own state sets.
  */
 static int add_dropdown_popup(int layer, size_t anchor_node,

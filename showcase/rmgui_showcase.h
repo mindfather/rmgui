@@ -2,7 +2,7 @@
  * rmgui_showcase.h — the RMGui showcase: a SECOND HOST of the library.
  *
  * The showcase is a consumer of the installed package, not part of it: it
- * compiles against include/rmgui/*.h and links librmgui.a libckdl.a -lm and
+ * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm and
  * nothing else — no SDL, no runtime, no daemon. Every pixel it shows is
  * painted by the library's ui_widget face family from a record resolved by
  * ui_style_metrics, which is what makes the page the library's own index

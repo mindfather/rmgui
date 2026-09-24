@@ -170,7 +170,7 @@ const char *rmgui_showcase_page_line(int page)
 
 /*
  * The box one specimen's CONTENT lives in, and the inset the face that
- * paints it uses to find that box. The operator's contract on /rmgui is
+ * paints it uses to find that box. The operator's contract on this page is
  * about exactly these two numbers: the content box is the element's rect
  * inset by the padding the node declared (so growing a pad grows the
  * element and shrinks nothing but the content box), and the painter must
