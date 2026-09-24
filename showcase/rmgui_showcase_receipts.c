@@ -1,0 +1,687 @@
+/*
+ * rmgui_showcase_receipts.c — observation: the receipt lines a host reads
+ * back, the exposure table, and the export. Part of the showcase host; see
+ * rmgui_showcase_internal.h.
+ */
+#include "rmgui_showcase_internal.h"
+
+#include <stdio.h>
+
+const kind_row_t KIND_ROWS[UK_NODE_KIND_COUNT] = {
+    {UK_NODE_FIXED, "FIXED", "", RMGUI_EXPOSURE_KERNEL_ONLY},
+    {UK_NODE_VBOX, "VBOX", "column", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_HBOX, "HBOX", "row", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_GRID, "GRID", "grid", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_SCROLL, "SCROLL", "scroll", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_LAYER, "LAYER", "overlay", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_TEXT, "TEXT", "label", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_IMAGE, "IMAGE", "image", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_BUTTON, "BUTTON", "button", RMGUI_EXPOSURE_PUBLIC},
+    {UK_NODE_SELECTABLE, "SELECTABLE", "", RMGUI_EXPOSURE_KERNEL_ONLY},
+    {UK_NODE_SPACER, "SPACER", "", RMGUI_EXPOSURE_KERNEL_ONLY},
+    {UK_NODE_GRAPHIC, "GRAPHIC", "graphic", RMGUI_EXPOSURE_PUBLIC}
+};
+
+/* ------------------------------------------------------------ observation */
+
+const Framebuffer *rmgui_showcase_framebuffer(void)
+{
+    return g.ready ? &g.fb : NULL;
+}
+
+int rmgui_showcase_width(void)
+{
+    return g.ready ? g.fb.width : 0;
+}
+
+int rmgui_showcase_height(void)
+{
+    return g.ready ? g.fb.height : 0;
+}
+
+uint8_t *rmgui_showcase_pixels(void)
+{
+    return g.ready ? g.fb.pixels : NULL;
+}
+
+uint32_t rmgui_showcase_pixel(int x, int y)
+{
+    const uint8_t *p;
+    if (!g.ready || x < 0 || y < 0 || x >= g.fb.width || y >= g.fb.height)
+        return 0xffffffffu;
+    p = &g.fb.pixels[((size_t)y * (size_t)g.fb.width + (size_t)x) *
+                     (size_t)FB_BYTES_PER_PIXEL];
+    return ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+}
+
+int rmgui_showcase_page_count(void)
+{
+    return RMGUI_SHOWCASE_PAGE_COUNT;
+}
+
+const char *rmgui_showcase_page_label(int page)
+{
+    return page_label_of(page);
+}
+
+int rmgui_showcase_page(void)
+{
+    return g.page;
+}
+
+int rmgui_showcase_select_page(int page)
+{
+    uint64_t focus = 0;
+    if (!g.ready || page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
+        return -1;
+    if (uk_content_tabs_select(&g.tabs, (size_t)page, 0, 0, &focus) != 0)
+        return -1;
+    if (page == g.page)
+        return 0;
+    g.page = page;
+    g.live_selected = 0;
+    g.live_disabled = 0;
+    g.live_checked = 0;
+    g.dropdown_open = 0;
+    g.emission_count = 0;
+    /* The class group follows the page, so the inspector never shows another
+     * page's template; the field page starts at the top of the new group. */
+    g.group = group_count_of(page) > 1 ? 1 : 0;
+    g.field_page = 0;
+    g.value_row = -1;
+    g.structure_dirty = 1;
+    return rmgui_showcase_frame();
+}
+
+int rmgui_showcase_node_count(void)
+{
+    return g.node_count;
+}
+
+int rmgui_showcase_specimen_count(void)
+{
+    return g.specimen_count;
+}
+
+int rmgui_showcase_specimen(int index, rmgui_specimen_t *out)
+{
+    if (!g.ready || out == NULL || index < 0 || index >= g.specimen_count)
+        return -1;
+    *out = g.specimens[index];
+    return 0;
+}
+
+int rmgui_showcase_live_specimen(void)
+{
+    return g.ready ? g.live_specimen : -1;
+}
+
+int rmgui_showcase_live_state(void)
+{
+    return g.ready && g.live_specimen >= 0
+               ? (int)g.specimens[g.live_specimen].states
+               : -1;
+}
+
+uint64_t rmgui_showcase_style_generation(void)
+{
+    const ui_style_snapshot_t *style = ui_style_current();
+    return style != NULL ? style->generation : 0;
+}
+
+const char *rmgui_showcase_summary_line(void)
+{
+    (void)snprintf(g.line, sizeof g.line,
+                   "size=%dx%d pages=%d page=%d label=%s nodes=%d "
+                   "specimens=%d node-cap=%d style-generation=%llu",
+                   rmgui_showcase_width(), rmgui_showcase_height(),
+                   RMGUI_SHOWCASE_PAGE_COUNT, g.page, page_label_of(g.page),
+                   g.node_count, g.specimen_count, (int)UK_MAX_NODES,
+                   (unsigned long long)rmgui_showcase_style_generation());
+    return g.line;
+}
+
+/*
+ * The page table, published: which classes this page hosts. The gate requires
+ * the union of these lists to be every ui_style_class_t exactly once, which
+ * is how "one page per class" survives becoming "a page table".
+ */
+const char *rmgui_showcase_page_line(int page)
+{
+    int used;
+    int i;
+
+    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    used = snprintf(g.line, sizeof g.line,
+                    "page=%d label=%s active=%d kernel=%d classes=%d",
+                    page, page_label_of(page), page == g.page,
+                    (int)PAGES[page].kernel, (int)PAGES[page].class_count);
+    for (i = 0; i < (int)PAGES[page].class_count && used > 0 &&
+                (size_t)used < sizeof g.line;
+         ++i)
+        used += snprintf(g.line + used, sizeof g.line - (size_t)used,
+                         " class%d=%s", i,
+                         CLASSES[PAGES[page].classes[i]].name);
+    return g.line;
+}
+
+/*
+ * The box one specimen's CONTENT lives in, and the inset the face that
+ * paints it uses to find that box. The operator's contract on /rmgui is
+ * about exactly these two numbers: the content box is the element's rect
+ * inset by the padding the node declared (so growing a pad grows the
+ * element and shrinks nothing but the content box), and the painter must
+ * find the same box. A declaration that hand-adds padding into
+ * `preferred_w` while the node declares none reports a content box the size
+ * of the whole rect and a face inset that disagrees with it — which is the
+ * shape of the defect, published rather than argued about.
+ */
+static int specimen_content_box(int index, uk_rect_t *content,
+                                ui_widget_inset_t *face)
+{
+    const rmgui_specimen_t *spec = &g.specimens[index];
+    const uk_node_t *declared = &g.kernel.nodes[g.specimen_nodes[index]];
+    ui_style_resolved_t rs;
+    ui_widget_inset_t declared_inset;
+
+    declared_inset.x = declared->pad_l;
+    declared_inset.y = declared->pad_t;
+    *content = ui_widget_content_box(spec->rect, declared_inset);
+    *face = declared_inset;
+    if (spec->kernel_specimen) {
+        const kernel_demo_t *demo =
+            &KERNEL_DEMOS[g.specimen_meta[index].index];
+        if (demo->kind == UK_NODE_BUTTON) {
+            face->x = DEMO_BUTTON_PAD_X + UI_WIDGET_STROKE_PX;
+            face->y = DEMO_BUTTON_PAD_Y + UI_WIDGET_STROKE_PX;
+        }
+        return 0;
+    }
+    if (ui_style_metrics(ui_style_current(), spec->class_id, spec->states,
+                         SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+        return -1;
+    *face = ui_widget_face_inset(spec->class_id, &rs);
+    return 0;
+}
+
+/*
+ * One specimen: the class, the state SET it was resolved for, and TWO
+ * declaration-derived sample points with the colour each must show — the face
+ * and the stroke. A consumer compares `rgb` against `painted` (and `edge_rgb`
+ * against `edge_painted`) instead of pinning either, so this line proves the
+ * combination SELECTED+FOCUSED is really both: the face comes from the
+ * selected role and the ring from the focus role, in one record.
+ */
+const char *rmgui_showcase_specimen_line(int index)
+{
+    const rmgui_specimen_t *spec;
+    const uk_layout_node_t *node;
+    uk_rect_t content;
+    ui_widget_inset_t face;
+    uint32_t painted;
+    uint32_t edge_painted;
+    int sampled;
+    int box_ok;
+    char states[8u * UI_STYLE_STATE_FLAG_COUNT + 8u];
+
+    if (!g.ready || index < 0 || index >= g.specimen_count) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    spec = &g.specimens[index];
+    painted = rmgui_showcase_pixel(spec->sample_x, spec->sample_y);
+    edge_painted = rmgui_showcase_pixel(spec->edge_x, spec->edge_y);
+    if (spec->kernel_specimen)
+        (void)snprintf(states, sizeof states, "%s", "-");
+    else
+        (void)ui_style_states_name(spec->states, states, sizeof states);
+    /*
+     * `sampled` says whether the two comparisons mean anything: a specimen
+     * scrolled out of its viewport is CLIPPED, and the pixel at its sample
+     * point belongs to whatever the kernel let through, not to its painter.
+     * A consumer compares rgb/painted on sampled rows and asserts nothing
+     * about the rest — which is honest, and still catches a painter that
+     * stopped painting, because a visible specimen never reports sampled=0.
+     */
+    node = uk_layout_snapshot_node(&g.kernel, g.specimen_nodes[index]);
+    sampled = node != NULL && node->visible && !node->clipped &&
+              rect_contains(node->clip, spec->sample_x, spec->sample_y) &&
+              rect_contains(node->clip, spec->edge_x, spec->edge_y);
+    /* `boxed` is the operator's contract, per specimen: the content box is
+     * non-empty, lies inside the element's own rect, and is the box the face
+     * that paints it insets to. */
+    box_ok = specimen_content_box(index, &content, &face) == 0 &&
+             content.w > 0 && content.h > 0 &&
+             content.x >= spec->rect.x && content.y >= spec->rect.y &&
+             content.x + content.w <= spec->rect.x + spec->rect.w &&
+             content.y + content.h <= spec->rect.y + spec->rect.h &&
+             face.x == g.kernel.nodes[g.specimen_nodes[index]].pad_l &&
+             face.y == g.kernel.nodes[g.specimen_nodes[index]].pad_t;
+    (void)snprintf(g.line, sizeof g.line,
+                   "page=%d label=%s vocabulary=%s states=%u names=%s "
+                   "rect=%d,%d,%d,%d content=%d,%d,%d,%d face=%d,%d "
+                   "boxed=%d sample=%d,%d rgb=%u,%u,%u "
+                   "painted=%u,%u,%u edge=%d,%d edge_rgb=%u,%u,%u "
+                   "edge_painted=%u,%u,%u sampled=%d painter=%s exposure=%s "
+                   "live=%d note=\"%s\"",
+                   spec->page, page_label_of(spec->page),
+                   spec->kernel_specimen ? KIND_ROWS[spec->kind].name
+                                         : CLASSES[spec->class_id].name,
+                   (unsigned)spec->states, states, spec->rect.x, spec->rect.y,
+                   spec->rect.w, spec->rect.h,
+                   content.x, content.y, content.w, content.h, face.x, face.y,
+                   box_ok, spec->sample_x, spec->sample_y,
+                   (unsigned)((spec->sample_rgb >> 16) & 0xffu),
+                   (unsigned)((spec->sample_rgb >> 8) & 0xffu),
+                   (unsigned)(spec->sample_rgb & 0xffu),
+                   (unsigned)((painted >> 16) & 0xffu),
+                   (unsigned)((painted >> 8) & 0xffu),
+                   (unsigned)(painted & 0xffu), spec->edge_x, spec->edge_y,
+                   (unsigned)((spec->edge_rgb >> 16) & 0xffu),
+                   (unsigned)((spec->edge_rgb >> 8) & 0xffu),
+                   (unsigned)(spec->edge_rgb & 0xffu),
+                   (unsigned)((edge_painted >> 16) & 0xffu),
+                   (unsigned)((edge_painted >> 8) & 0xffu),
+                   (unsigned)(edge_painted & 0xffu), sampled,
+                   spec->library_painter ? "library" : "shell",
+                   exposure_name(spec->exposure), spec->live,
+                   spec->owner[0] != '\0' ? spec->owner : spec->label);
+    return g.line;
+}
+
+/*
+ * The live editable specimen's overflow state, from the SAME pass the painter
+ * ran (entry_pass/entry_bar): the rows the text flowed to, the rows the box
+ * shows, the width the wrap left once it reserved the gutter, the bar that
+ * gutter carries -- and what is actually PAINTED in it. `face_px` counts the
+ * pixels inside the bar's own rect still showing the field's face, so "the
+ * rows scroll and nothing on screen says so" is a receipt a consumer can
+ * refuse rather than a defect only a screenshot would catch.
+ */
+const char *rmgui_showcase_entry_line(void)
+{
+    const rmgui_specimen_t *spec;
+    const uk_layout_node_t *node;
+    ui_style_resolved_t rs;
+    uk_rect_t content;
+    uk_textentry_metrics_t metrics;
+    uk_textentry_layout_t flow;
+    uk_scroll_t bar;
+    uint32_t face_rgb;
+    int overflow;
+    int face_px = 0;
+    int ink_px = 0;
+    int x;
+    int y;
+
+    spec = g.ready && g.live_specimen >= 0 ? &g.specimens[g.live_specimen]
+                                           : NULL;
+    node = spec != NULL && spec->style_specimen &&
+                   spec->class_id == UI_STYLE_CLASS_FIELD
+               ? uk_layout_snapshot_node(&g.kernel,
+                                         g.specimen_nodes[g.live_specimen])
+               : NULL;
+    if (node == NULL ||
+        ui_style_metrics(ui_style_current(), UI_STYLE_CLASS_FIELD,
+                         spec->states, SHEET_FONT_PX, SHEET_SCALE, &rs) != 0 ||
+        entry_pass(node, &rs, &g.field_entry, &content, &metrics,
+                   &flow) != 0) {
+        (void)snprintf(g.line, sizeof g.line, "page=%d label=%s present=0",
+                       g.page, page_label_of(g.page));
+        return g.line;
+    }
+    face_rgb = ((uint32_t)rs.face.r << 16) | ((uint32_t)rs.face.g << 8) |
+               (uint32_t)rs.face.b;
+    overflow = entry_bar(content, &metrics, &flow, &bar);
+    for (y = 0; overflow && y < bar.bar_h; ++y) {
+        for (x = 0; x < bar.bar_w; ++x) {
+            if (rmgui_showcase_pixel(bar.bar_x + x, bar.bar_y + y) == face_rgb)
+                ++face_px;
+            else
+                ++ink_px;
+        }
+    }
+    (void)snprintf(g.line, sizeof g.line,
+                   "page=%d label=%s present=1 rect=%d,%d,%d,%d "
+                   "content=%d,%d,%d,%d inner_w=%d wrap_w=%d rows=%u "
+                   "visible=%u first=%u overflow=%d bar=%d,%d,%d,%d "
+                   "face_rgb=%u,%u,%u face_px=%d ink_px=%d text=\"%s\"",
+                   g.page, page_label_of(g.page), spec->rect.x, spec->rect.y,
+                   spec->rect.w, spec->rect.h, content.x, content.y,
+                   content.w, content.h, content.w, metrics.content_w,
+                   (unsigned)flow.count, (unsigned)flow.visible,
+                   (unsigned)flow.first, overflow, bar.bar_x,
+                   bar.bar_y, bar.bar_w, bar.bar_h, (unsigned)rs.face.r,
+                   (unsigned)rs.face.g, (unsigned)rs.face.b, face_px, ink_px,
+                   g.field_text);
+    return g.line;
+}
+
+/* The live element's identity and its current SET, which is exactly what the
+ * label beside it paints. */
+const char *rmgui_showcase_live_line(void)
+{
+    char states[8u * UI_STYLE_STATE_FLAG_COUNT + 8u];
+    ui_style_states_t set = live_states();
+
+    (void)ui_style_states_name(set, states, sizeof states);
+    (void)snprintf(g.line, sizeof g.line,
+                   "page=%d label=%s specimen=%d states=%u names=%s "
+                   "value=%d checked=%d density=%d option=%d open=%d "
+                   "row=%d text=\"%s\" activations=%d",
+                   g.page, page_label_of(g.page), g.live_specimen,
+                   (unsigned)set, states, g.live_value, g.live_checked,
+                   g.live_density, g.dropdown_selected, g.dropdown_open,
+                   g.list_selected, g.field_text, g.activations);
+    return g.line;
+}
+
+/*
+ * Where the three bands ended up. The resize gate asserts on these rects:
+ * a page that only scaled its canvas keeps them, a page that re-placed moves
+ * them.
+ */
+const char *rmgui_showcase_layout_line(void)
+{
+    (void)snprintf(g.line, sizeof g.line,
+                   "size=%dx%d sheet=%d,%d,%d,%d inspector=%d,%d,%d,%d "
+                   "status=%d,%d,%d,%d margin=%d",
+                   rmgui_showcase_width(), rmgui_showcase_height(),
+                   g.sheet_rect.x, g.sheet_rect.y, g.sheet_rect.w,
+                   g.sheet_rect.h, g.inspector_rect.x, g.inspector_rect.y,
+                   g.inspector_rect.w, g.inspector_rect.h, g.status_rect.x,
+                   g.status_rect.y, g.status_rect.w, g.status_rect.h, MARGIN);
+    return g.line;
+}
+
+int rmgui_showcase_text_count(void)
+{
+    return g.ready ? g.text_node_count : 0;
+}
+
+/*
+ * One text node, with the box that bounds it and the kernel's own verdicts:
+ * `truncated` is the measurement pass's, `rows` is how many lines the wrap
+ * produced. "No text leaves its box" is the assertion `rect` lies inside
+ * `parent`; "no name truncates" is `truncated=0`.
+ */
+const char *rmgui_showcase_text_line(int index)
+{
+    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
+    const uk_layout_node_t *node;
+    const uk_layout_node_t *parent;
+    const uk_node_t *declared;
+    size_t node_index;
+    int parent_index;
+    int slot;
+
+    if (!g.ready || snapshot == NULL || index < 0 ||
+        index >= g.text_node_count) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    node_index = g.text_nodes[index];
+    node = &snapshot->nodes[node_index];
+    declared = &g.kernel.nodes[node_index];
+    /* The snapshot is geometry only; the tree link and the borrowed text live
+     * on the retained node the snapshot was produced from. */
+    parent_index = declared->parent;
+    parent = parent_index >= 0 && (size_t)parent_index < snapshot->node_count
+                 ? &snapshot->nodes[parent_index] : node;
+    slot = g.roles[node_index].slot;
+    (void)snprintf(g.line, sizeof g.line,
+                   "index=%d rect=%d,%d,%d,%d parent=%d,%d,%d,%d clip=%d,%d,"
+                   "%d,%d inside=%d truncated=%u bytes=%u ellipsis=%u "
+                   "flow=%d text=\"%s\"",
+                   index, node->rect.x, node->rect.y, node->rect.w,
+                   node->rect.h, parent->rect.x, parent->rect.y,
+                   parent->rect.w, parent->rect.h, node->clip.x, node->clip.y,
+                   node->clip.w, node->clip.h,
+                   rect_inside(node->rect, parent->rect),
+                   node->text_truncated, node->text_bytes,
+                   node->text_ellipsis, node->text_flow_width,
+                   slot >= 0 && slot < g.text_count ? g.text[slot]
+                       : (declared->text != NULL ? declared->text : ""));
+    return g.line;
+}
+
+int rmgui_showcase_emit_count(void)
+{
+    return g.ready ? g.emission_count : 0;
+}
+
+const char *rmgui_showcase_emit_line(int index)
+{
+    if (!g.ready || index < 0 || index >= g.emission_count) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    (void)snprintf(g.line, sizeof g.line, "n=%d event=%s value=%s", index,
+                   g.emissions[index].event, g.emissions[index].value);
+    return g.line;
+}
+
+int rmgui_showcase_hotspot_count(void)
+{
+    return g.ready ? g.hotspot_count : 0;
+}
+
+const char *rmgui_showcase_hotspot_line(int index)
+{
+    uk_rect_t r;
+    if (!g.ready || index < 0 || index >= g.hotspot_count) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    r = g.hotspots[index].rect;
+    (void)snprintf(g.line, sizeof g.line,
+                   "hotspot=%s page=%d label=\"%s\" rect=%d,%d,%d,%d "
+                   "center=%d,%d",
+                   g.hotspots[index].kind, g.hotspots[index].page,
+                   g.hotspots[index].label, r.x, r.y, r.w, r.h,
+                   r.x + r.w / 2, r.y + r.h / 2);
+    return g.line;
+}
+
+int rmgui_showcase_exposure_count(void)
+{
+    return (int)UI_STYLE_CLASS_COUNT + (int)UK_NODE_KIND_COUNT;
+}
+
+const char *rmgui_showcase_exposure_line(int index)
+{
+    if (index < 0 || index >= rmgui_showcase_exposure_count()) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    if (index < (int)UI_STYLE_CLASS_COUNT) {
+        const class_row_t *row = &CLASSES[index];
+        (void)snprintf(g.line, sizeof g.line,
+                       "vocabulary=style-class name=%s authored=%s "
+                       "exposure=%s painter=%s",
+                       row->name,
+                       row->authored[0] != '\0' ? row->authored : "-",
+                       exposure_name(row->exposure),
+                       row->library_painter ? "library" : "shell");
+    } else {
+        const kind_row_t *row = &KIND_ROWS[index - UI_STYLE_CLASS_COUNT];
+        (void)snprintf(g.line, sizeof g.line,
+                       "vocabulary=node-kind name=%s authored=%s "
+                       "exposure=%s painter=library",
+                       row->name,
+                       row->authored[0] != '\0' ? row->authored : "-",
+                       exposure_name(row->exposure));
+    }
+    return g.line;
+}
+
+/*
+ * Export. The bytes are produced by ui_style_encode_kdl from the schema table
+ * and then handed straight back to the real decoder: the page publishes a
+ * declaration only when decode(encode(s)) == s, and says out loud which field
+ * lost its value when it does not.
+ */
+int rmgui_showcase_export(void)
+{
+    const ui_style_snapshot_t *style = ui_style_current();
+    char error[UI_STYLE_ERROR_CAP];
+    size_t needed;
+
+    if (!g.ready || style == NULL)
+        return -1;
+    ++g.export_serial;
+    g.export_ok = 0;
+    g.export_bytes = 0;
+    needed = ui_style_encode_kdl(style, g.export_text, sizeof g.export_text);
+    if (needed == 0 || needed >= sizeof g.export_text) {
+        g.export_text[0] = '\0';
+        (void)snprintf(g.export_status, sizeof g.export_status,
+                       "EXPORT FAILED: the declaration needs %zu bytes and "
+                       "the page holds %zu",
+                       needed, (size_t)RMGUI_SHOWCASE_EXPORT_CAP);
+        return -1;
+    }
+    if (ui_style_roundtrip_check(g.export_text, needed, style, error,
+                                 sizeof error) != 0) {
+        (void)snprintf(g.export_status, sizeof g.export_status,
+                       "EXPORT FAILED: %s", error);
+        return -1;
+    }
+    g.export_bytes = needed;
+    g.export_ok = 1;
+    (void)snprintf(g.export_status, sizeof g.export_status,
+                   "export OK: %zu bytes of schema-1 KDL, %zu fields, "
+                   "decode(encode(style)) == style",
+                   needed, ui_style_schema_field_count());
+    return 0;
+}
+
+int rmgui_showcase_export_ok(void)
+{
+    return g.export_ok;
+}
+
+int rmgui_showcase_export_serial(void)
+{
+    return g.export_serial;
+}
+
+const char *rmgui_showcase_export_text(void)
+{
+    return g.export_ok ? g.export_text : "";
+}
+
+const char *rmgui_showcase_export_filename(void)
+{
+    /* The host names the file: the presentation shim only moves bytes. */
+    return "style.kdl";
+}
+
+const char *rmgui_showcase_export_line(void)
+{
+    (void)snprintf(g.line, sizeof g.line,
+                   "export serial=%d ok=%d bytes=%zu filename=%s status=\"%s\"",
+                   g.export_serial, g.export_ok, g.export_bytes,
+                   rmgui_showcase_export_filename(),
+                   g.export_status[0] != '\0' ? g.export_status
+                                              : "no export requested yet");
+    return g.line;
+}
+
+/* Visible control rows whose field moves no pixel of this sheet. */
+static int declaration_only_count(void)
+{
+    int count = 0;
+    int i;
+    for (i = 0; i < g.variable_count; ++i)
+        count += g.variables[i].live ? 0 : 1;
+    return count;
+}
+
+const char *rmgui_showcase_playground_line(void)
+{
+    (void)snprintf(g.line, sizeof g.line,
+                   "page=%d label=%s group=%d group-label=%s groups=%d "
+                   "field-page=%d field-pages=%d group-fields=%d controls=%d "
+                   "declaration-only=%d schema-fields=%zu generation=%llu "
+                   "edits=%d export-ok=%d diagnostic=\"%s\"",
+                   g.page, page_label_of(g.page), g.group,
+                   rmgui_showcase_group_label(g.group),
+                   rmgui_showcase_group_count(), g.field_page,
+                   rmgui_showcase_field_page_count(), g.group_field_count,
+                   g.variable_count, declaration_only_count(),
+                   ui_style_schema_field_count(),
+                   (unsigned long long)rmgui_showcase_style_generation(),
+                   g.edits, g.export_ok, g.diagnostic);
+    return g.line;
+}
+
+/*
+ * One control row, with the geometry a driver clicks and the value the
+ * installed declaration currently holds. `field` is what the row PAINTS (the
+ * bare field name, without the `element_name.` prefix), `label` is its
+ * identity; `truncated` is the kernel's verdict on the painted label, which
+ * must stay 0.
+ */
+const char *rmgui_showcase_variable_line(int index)
+{
+    const rmgui_variable_t *var;
+    const char *kind;
+    int used;
+    int channel;
+
+    if (!g.ready || index < 0 || index >= g.variable_count) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    var = &g.variables[index];
+    kind = var->kind == RMGUI_VAR_COLOR ? "color"
+           : var->kind == RMGUI_VAR_TEXT_STYLE ? "text-style" : "int";
+    if (var->kind == RMGUI_VAR_COLOR)
+        used = snprintf(g.line, sizeof g.line,
+                        "index=%d field=%s painted=%s kind=%s "
+                        "rgba=%u,%u,%u,%u range=0,255 rect=%d,%d,%d,%d "
+                        "label_rect=%d,%d,%d,%d truncated=%u "
+                        "value_rect=%d,%d,%d,%d tracks=%d",
+                        index, var->label, var->field, kind,
+                        (unsigned)var->rgba[0], (unsigned)var->rgba[1],
+                        (unsigned)var->rgba[2], (unsigned)var->rgba[3],
+                        var->rect.x, var->rect.y, var->rect.w, var->rect.h,
+                        var->label_rect.x, var->label_rect.y,
+                        var->label_rect.w, var->label_rect.h,
+                        (unsigned)var->truncated, var->value_rect.x,
+                        var->value_rect.y, var->value_rect.w,
+                        var->value_rect.h, var->track_count);
+    else
+        used = snprintf(g.line, sizeof g.line,
+                        "index=%d field=%s painted=%s kind=%s value=%d "
+                        "range=%d,%d rect=%d,%d,%d,%d "
+                        "label_rect=%d,%d,%d,%d truncated=%u "
+                        "value_rect=%d,%d,%d,%d tracks=%d",
+                        index, var->label, var->field, kind, var->value,
+                        var->minimum, var->maximum, var->rect.x, var->rect.y,
+                        var->rect.w, var->rect.h, var->label_rect.x,
+                        var->label_rect.y, var->label_rect.w,
+                        var->label_rect.h, (unsigned)var->truncated,
+                        var->value_rect.x, var->value_rect.y,
+                        var->value_rect.w, var->value_rect.h,
+                        var->track_count);
+    for (channel = 0; channel < var->track_count && used > 0 &&
+                      (size_t)used < sizeof g.line;
+         ++channel) {
+        uk_rect_t t = var->track[channel];
+        used += snprintf(g.line + used, sizeof g.line - (size_t)used,
+                         " track%d=%d,%d,%d,%d center%d=%d,%d", channel, t.x,
+                         t.y, t.w, t.h, channel, t.x + t.w / 2,
+                         t.y + t.h / 2);
+    }
+    /* Last, because the consumer note is prose: a reader splits on the
+     * fixed fields and takes the rest of the line. */
+    if (used > 0 && (size_t)used < sizeof g.line)
+        (void)snprintf(g.line + used, sizeof g.line - (size_t)used,
+                       " live=%d consumer=\"%s\"", var->live, var->consumer);
+    return g.line;
+}

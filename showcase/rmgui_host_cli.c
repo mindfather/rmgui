@@ -1,0 +1,483 @@
+/*
+ * rmgui_host_cli.c — the command-line host of the RMGui showcase.
+ *
+ * This is one of the two platform hosts named in rmgui_showcase.h and it is
+ * deliberately a script driver rather than a window: argv is applied in order,
+ * so `--pointer 120,300 --press --receipt` is a reproducible interaction, and
+ * the same argv produces the same receipt and the same sheet bytes on every
+ * run. The browser host (web/rmgui.js) drives the identical entry points from
+ * real mouse events.
+ *
+ * Presentation is `--sheet` here and a canvas blit in the browser, so the
+ * surface never needs a windowing dependency to be shown or proved. Run it
+ * from the repository root: the font is read from RMGUI_SHOWCASE_FONT_PATH,
+ * relative to the working directory.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "rmgui_showcase.h"
+
+#ifdef __EMSCRIPTEN__
+#define HOST_TARGET "wasm"
+#else
+#define HOST_TARGET "native"
+#endif
+
+/* The surface's own diagnostic travels with the failure: a refused frame
+ * (an over-full hotspot receipt, a rejected declaration) says why here
+ * rather than leaving the operator with an exit code. */
+static int fail(const char *what)
+{
+    const char *why = rmgui_showcase_diagnostic();
+    fprintf(stderr, "rmgui-showcase: FAIL -- %s%s%s\n", what,
+            why[0] != '\0' ? ": " : "", why);
+    return 1;
+}
+
+static void emit(const char *line)
+{
+    printf("rmgui-showcase: %s\n", line);
+}
+
+static int parse_pair(const char *value, int *a, int *b)
+{
+    char *end = NULL;
+    long first;
+    long second;
+
+    if (value == NULL)
+        return -1;
+    first = strtol(value, &end, 10);
+    if (end == value || (*end != ',' && *end != 'x'))
+        return -1;
+    value = end + 1;
+    second = strtol(value, &end, 10);
+    if (end == value || *end != '\0')
+        return -1;
+    *a = (int)first;
+    *b = (int)second;
+    return 0;
+}
+
+static int key_named(const char *name)
+{
+    if (strcmp(name, "tab") == 0)
+        return RMGUI_KEY_TAB;
+    if (strcmp(name, "shift-tab") == 0)
+        return RMGUI_KEY_SHIFT_TAB;
+    if (strcmp(name, "left") == 0)
+        return RMGUI_KEY_LEFT;
+    if (strcmp(name, "right") == 0)
+        return RMGUI_KEY_RIGHT;
+    if (strcmp(name, "home") == 0)
+        return RMGUI_KEY_HOME;
+    if (strcmp(name, "end") == 0)
+        return RMGUI_KEY_END;
+    if (strcmp(name, "space") == 0)
+        return RMGUI_KEY_SPACE;
+    if (strcmp(name, "enter") == 0)
+        return RMGUI_KEY_ENTER;
+    if (strcmp(name, "backspace") == 0)
+        return RMGUI_KEY_BACKSPACE;
+    if (strcmp(name, "delete") == 0)
+        return RMGUI_KEY_DELETE;
+    if (strcmp(name, "escape") == 0)
+        return RMGUI_KEY_ESCAPE;
+    return -1;
+}
+
+/*
+ * A pointer target is either literal sheet pixels (`120,300`) or the NAME of
+ * a published hotspot (`live`, `toggle`, `dropdown-option:2`), in which case
+ * the coordinates come out of the surface's own receipt. A script that names
+ * what it clicks keeps working when the layout moves — which it now does on
+ * every resize — and a name no page publishes fails loudly instead of
+ * clicking into the backdrop.
+ */
+static int hotspot_center(const char *spec, int *x, int *y)
+{
+    /* The short names the gate scripts use, spelled once. */
+    static const struct {
+        const char *alias;
+        const char *kind;
+    } ALIASES[] = {{"live", "live-specimen"},
+                   {"toggle", "disabled-toggle"},
+                   {"option", "dropdown-option"},
+                   {"row", "list-row"},
+                   {"radio", "radio-option"},
+                   {"tab", "panel-tab"},
+                   {"close", "window-close"},
+                   {"page", "page-tab"},
+                   {"value", "var-value"}};
+    char kind[64];
+    char head[80];
+    const char *colon = strchr(spec, ':');
+    size_t length = colon != NULL ? (size_t)(colon - spec) : strlen(spec);
+    long want = colon != NULL ? strtol(colon + 1, NULL, 10) : 0;
+    long seen = 0;
+    size_t i;
+    int count = rmgui_showcase_hotspot_count();
+    int index;
+
+    if (length == 0 || length >= sizeof kind)
+        return -1;
+    memcpy(kind, spec, length);
+    kind[length] = '\0';
+    for (i = 0; i < sizeof ALIASES / sizeof ALIASES[0]; ++i) {
+        if (strcmp(kind, ALIASES[i].alias) != 0)
+            continue;
+        (void)snprintf(kind, sizeof kind, "%s", ALIASES[i].kind);
+        break;
+    }
+    (void)snprintf(head, sizeof head, "hotspot=%s ", kind);
+    for (index = 0; index < count; ++index) {
+        const char *line = rmgui_showcase_hotspot_line(index);
+        const char *center;
+        if (strncmp(line, head, strlen(head)) != 0)
+            continue;
+        if (seen++ != want)
+            continue;
+        center = strstr(line, "center=");
+        if (center == NULL)
+            return -1;
+        return parse_pair(center + strlen("center="), x, y);
+    }
+    return -1;
+}
+
+static int resolve_target(const char *spec, int *x, int *y)
+{
+    if (spec == NULL)
+        return -1;
+    if (parse_pair(spec, x, y) == 0)
+        return 0;
+    return hotspot_center(spec, x, y);
+}
+
+/* Raw RGBA8 rows, which is what the parity comparison and any external
+ * viewer want: no container, no compression, no timestamp. */
+static int write_sheet(const char *path)
+{
+    const Framebuffer *fb = rmgui_showcase_framebuffer();
+    size_t bytes;
+    FILE *out;
+
+    if (fb == NULL)
+        return -1;
+    bytes = (size_t)fb->width * (size_t)fb->height * (size_t)FB_BYTES_PER_PIXEL;
+    out = fopen(path, "wb");
+    if (out == NULL)
+        return -1;
+    if (fwrite(fb->pixels, 1, bytes, out) != bytes) {
+        (void)fclose(out);
+        return -1;
+    }
+    return fclose(out) == 0 ? 0 : -1;
+}
+
+/* Raw schema-1 KDL, exactly the bytes the page offers for download. */
+static int write_export(const char *path)
+{
+    const char *text = rmgui_showcase_export_text();
+    size_t bytes = strlen(text);
+    FILE *out;
+
+    if (bytes == 0)
+        return -1;
+    if (strcmp(path, "-") == 0)
+        return fputs(text, stdout) == EOF ? -1 : 0;
+    out = fopen(path, "wb");
+    if (out == NULL)
+        return -1;
+    if (fwrite(text, 1, bytes, out) != bytes) {
+        (void)fclose(out);
+        return -1;
+    }
+    return fclose(out) == 0 ? 0 : -1;
+}
+
+/* Hand a declaration to the page, which is what the browser file-pick path
+ * does with the bytes it reads: the decode happens in C, never in the shim. */
+static int load_style(const char *path)
+{
+    char *text;
+    size_t got;
+    FILE *in = fopen(path, "rb");
+    int result;
+
+    if (in == NULL)
+        return -1;
+    text = (char *)malloc(UI_STYLE_MAX_BYTES + 1u);
+    if (text == NULL) {
+        (void)fclose(in);
+        return -1;
+    }
+    got = fread(text, 1, UI_STYLE_MAX_BYTES, in);
+    if (ferror(in)) {
+        (void)fclose(in);
+        free(text);
+        return -1;
+    }
+    (void)fclose(in);
+    text[got] = '\0';
+    result = rmgui_showcase_install_text(text, got);
+    free(text);
+    return result;
+}
+
+/* --var INDEX,CHANNEL,VALUE: the scripted equivalent of dragging one track. */
+static int parse_triple(const char *value, int *a, int *b, int *c)
+{
+    char *end = NULL;
+    long first;
+    long second;
+    long third;
+
+    if (value == NULL)
+        return -1;
+    first = strtol(value, &end, 10);
+    if (end == value || *end != ',')
+        return -1;
+    value = end + 1;
+    second = strtol(value, &end, 10);
+    if (end == value || *end != ',')
+        return -1;
+    value = end + 1;
+    third = strtol(value, &end, 10);
+    if (end == value || *end != '\0')
+        return -1;
+    *a = (int)first;
+    *b = (int)second;
+    *c = (int)third;
+    return 0;
+}
+
+static void receipt(void)
+{
+    int i;
+    char line[768];
+
+    (void)snprintf(line, sizeof line, "target=%s %s", HOST_TARGET,
+                   rmgui_showcase_summary_line());
+    emit(line);
+    for (i = 0; i < rmgui_showcase_page_count(); ++i) {
+        (void)snprintf(line, sizeof line, "PAGE %s",
+                       rmgui_showcase_page_line(i));
+        emit(line);
+    }
+    for (i = 0; i < rmgui_showcase_specimen_count(); ++i) {
+        (void)snprintf(line, sizeof line, "SPEC %s",
+                       rmgui_showcase_specimen_line(i));
+        emit(line);
+    }
+    /* Where the page PLACED its three bands at this size: the resize gate's
+     * subject. */
+    (void)snprintf(line, sizeof line, "LAYOUT %s",
+                   rmgui_showcase_layout_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "LIVE %s",
+                   rmgui_showcase_live_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "ENTRY %s",
+                   rmgui_showcase_entry_line());
+    emit(line);
+    for (i = 0; i < rmgui_showcase_text_count(); ++i) {
+        (void)snprintf(line, sizeof line, "TEXT %s",
+                       rmgui_showcase_text_line(i));
+        emit(line);
+    }
+    for (i = 0; i < rmgui_showcase_kernel_count(); ++i) {
+        (void)snprintf(line, sizeof line, "KERNEL %s",
+                       rmgui_showcase_kernel_line(i));
+        emit(line);
+    }
+    for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
+        (void)snprintf(line, sizeof line, "EMIT %s",
+                       rmgui_showcase_emit_line(i));
+        emit(line);
+    }
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        (void)snprintf(line, sizeof line, "HOT %s",
+                       rmgui_showcase_hotspot_line(i));
+        emit(line);
+    }
+    (void)snprintf(line, sizeof line, "PLAY %s",
+                   rmgui_showcase_playground_line());
+    emit(line);
+    for (i = 0; i < rmgui_showcase_variable_count(); ++i) {
+        (void)snprintf(line, sizeof line, "VAR %s",
+                       rmgui_showcase_variable_line(i));
+        emit(line);
+    }
+    (void)snprintf(line, sizeof line, "EXPORT %s",
+                   rmgui_showcase_export_line());
+    emit(line);
+}
+
+static void exposure(void)
+{
+    int i;
+    char line[512];
+
+    for (i = 0; i < rmgui_showcase_exposure_count(); ++i) {
+        (void)snprintf(line, sizeof line, "EXPOSURE %s",
+                       rmgui_showcase_exposure_line(i));
+        emit(line);
+    }
+}
+
+static void usage(void)
+{
+    fprintf(stderr,
+            "usage: rmgui-showcase [--size WxH] [--resize WxH] [--page N]\n"
+            "                      [--pointer X,Y|NAME] [--press] [--release]\n"
+            "                      [--click X,Y|NAME] [--leave] [--key NAME]\n"
+            "                      [--text STRING] [--receipt]\n"
+            "                      [--exposure] [--sheet PATH]\n"
+            "                      [--style PATH] [--group N] [--field-page N]\n"
+            "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
+            "                      [--export] [--export-text PATH|-]\n"
+            "Arguments are applied in order: the surface is a state machine\n"
+            "and this host is a script driver for it. A pointer target may be\n"
+            "sheet pixels or the name of a published hotspot (live, toggle,\n"
+            "option:2, page:3), which the host reads out of the receipt.\n");
+}
+
+int main(int argc, char **argv)
+{
+    int width = 0;
+    int height = 0;
+    int i;
+    int pointer_x = 0;
+    int pointer_y = 0;
+    int emitted = 0;
+
+    for (i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
+            if (parse_pair(argv[++i], &width, &height) != 0)
+                return fail("--size wants WxH");
+        } else if (strcmp(argv[i], "--help") == 0) {
+            usage();
+            return 0;
+        }
+    }
+    if (rmgui_showcase_init(width, height) != 0)
+        return fail("the showcase surface did not initialise");
+
+    for (i = 1; i < argc; ++i) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "--size") == 0) {
+            ++i; /* consumed above */
+        } else if (strcmp(arg, "--page") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_page(atoi(argv[++i])) != 0)
+                return fail("--page is out of range");
+        } else if (strcmp(arg, "--resize") == 0 && i + 1 < argc) {
+            /* Resize from a script: hand the page a new size and
+             * let it re-place, exactly as the browser's resize listener
+             * does. */
+            int w = 0;
+            int h = 0;
+            if (parse_pair(argv[++i], &w, &h) != 0)
+                return fail("--resize wants WxH");
+            if (rmgui_showcase_resize(w, h) != 0)
+                return fail("--resize could not re-arrange the page");
+        } else if (strcmp(arg, "--pointer") == 0 && i + 1 < argc) {
+            if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
+                return fail("--pointer wants X,Y or a published hotspot name");
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --pointer");
+        } else if (strcmp(arg, "--press") == 0) {
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --press");
+        } else if (strcmp(arg, "--release") == 0) {
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --release");
+        } else if (strcmp(arg, "--click") == 0 && i + 1 < argc) {
+            if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
+                return fail("--click wants X,Y or a published hotspot name");
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --click");
+        } else if (strcmp(arg, "--leave") == 0) {
+            rmgui_showcase_pointer_leave();
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --leave");
+        } else if (strcmp(arg, "--key") == 0 && i + 1 < argc) {
+            int key = key_named(argv[++i]);
+            if (key < 0)
+                return fail("--key names an unknown key");
+            rmgui_showcase_key(key);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --key");
+        } else if (strcmp(arg, "--text") == 0 && i + 1 < argc) {
+            /* Printable input, the same entry point the browser's keydown
+             * forwards one codepoint at a time. With no focused entry the
+             * page drops it, which is what a page with no caret should do. */
+            rmgui_showcase_text(argv[++i]);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --text");
+        } else if (strcmp(arg, "--receipt") == 0) {
+            receipt();
+            emitted = 1;
+        } else if (strcmp(arg, "--exposure") == 0) {
+            exposure();
+            emitted = 1;
+        } else if (strcmp(arg, "--group") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_group(atoi(argv[++i])) != 0)
+                return fail("--group is out of range for this page");
+        } else if (strcmp(arg, "--field-page") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_field_page(atoi(argv[++i])) != 0)
+                return fail("--field-page is out of range");
+        } else if (strcmp(arg, "--var") == 0 && i + 1 < argc) {
+            int index = 0;
+            int channel = 0;
+            int value = 0;
+            if (parse_triple(argv[++i], &index, &channel, &value) != 0)
+                return fail("--var wants INDEX,CHANNEL,VALUE");
+            /* A refused install is a legitimate outcome (the validator
+             * rejected the candidate), so the receipt reports it rather than
+             * the process failing. */
+            (void)rmgui_showcase_variable_set(index, channel, value);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --var");
+        } else if (strcmp(arg, "--style") == 0 && i + 1 < argc) {
+            /* fail() carries the host's own refusal text. */
+            if (load_style(argv[++i]) != 0)
+                return fail("--style could not install that declaration");
+        } else if (strcmp(arg, "--reset") == 0) {
+            if (rmgui_showcase_reset() != 0)
+                return fail("--reset could not reinstall the loaded style");
+        } else if (strcmp(arg, "--export") == 0) {
+            (void)rmgui_showcase_export();
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --export");
+            emit(rmgui_showcase_export_line());
+            emitted = 1;
+        } else if (strcmp(arg, "--export-text") == 0 && i + 1 < argc) {
+            if (write_export(argv[++i]) != 0)
+                return fail("no verified export to write (run --export first)");
+            emitted = 1;
+        } else if (strcmp(arg, "--sheet") == 0 && i + 1 < argc) {
+            if (write_sheet(argv[++i]) != 0)
+                return fail("could not write the sheet raster");
+            emitted = 1;
+        } else if (strcmp(arg, "--help") == 0) {
+            usage();
+            return 0;
+        } else {
+            usage();
+            return fail("unknown argument");
+        }
+    }
+    if (!emitted)
+        receipt();
+    rmgui_showcase_shutdown();
+    return 0;
+}

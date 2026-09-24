@@ -1,0 +1,337 @@
+'use strict';
+
+/*
+ * rmgui.js — boot, present, forward. Nothing else.
+ *
+ * The RMGui showcase (showcase/rmgui_showcase.c) is a C host of the
+ * retained-mode library: it owns the page list, the layout, the style
+ * resolution, the state selection and every pixel. This file is the browser
+ * platform shim:
+ *
+ *   1. boot          — instantiate rmgui-showcase.js and size the module;
+ *   2. present       — blit the exported RGBA8 framebuffer into the canvas;
+ *   3. forward       — hand pointer and key events to the C entry points;
+ *   4. deliver       — when the in-canvas EXPORT control produces a verified
+ *                      declaration, hand its bytes to the download and
+ *                      clipboard transports;
+ *   5. accept        — carry the bytes of a picked or pasted file back into
+ *                      the host, which DECODES AND VALIDATES them and refuses
+ *                      in the canvas if they are not a declaration.
+ *
+ * The declaration is produced, verified and named in C, and a declaration
+ * coming back in is decoded and validated in C. This file never parses,
+ * formats or edits a style: it moves an opaque string, which is why the
+ * round-trip verdict on the page — and the refusal — is the C host's and not
+ * a claim made here. There is deliberately no layout arithmetic and no DOM
+ * control surface: the page's controls are painted by the library inside the
+ * canvas.
+ */
+(function () {
+  var canvas = document.getElementById('rmgui-canvas');
+  var importer = document.getElementById('rmgui-import');
+  var status = document.getElementById('rmgui-status');
+
+  function report(state, text) {
+    status.dataset.state = state;
+    status.textContent = text;
+  }
+
+  /*
+   * Key codes are rmgui_key_t's declaration order
+   * (showcase/rmgui_showcase.h): the C enum is the ABI.
+   */
+  var KEYS = {
+    Tab: 0, ShiftTab: 1, ArrowLeft: 2, ArrowRight: 3,
+    Home: 4, End: 5, ' ': 6, Enter: 7,
+    Backspace: 8, Delete: 9, Escape: 10,
+  };
+
+  function boot(module) {
+    var width;
+    var height;
+    var image;
+    var context = canvas.getContext('2d', {alpha: false});
+
+    if (module._rmgui_showcase_init(0, 0) !== 0) {
+      report('failed', 'the RMGui showcase host refused to initialise: ' +
+          module.UTF8ToString(module._rmgui_showcase_diagnostic()));
+      return;
+    }
+    /*
+     * The page is sized by the WINDOW, on boot and on every resize: the C host
+     * re-arranges at the size it is handed, so the layout follows the screen
+     * instead of being fixed at load. Nothing here decides a layout.
+     */
+    function sheetSize() {
+      var band = status.getBoundingClientRect().height;
+      return {
+        width: Math.floor(window.innerWidth - 24),
+        height: Math.floor(window.innerHeight - band - 24),
+      };
+    }
+
+    function adopt() {
+      var want = sheetSize();
+      module._rmgui_showcase_resize(want.width, want.height);
+      width = module._rmgui_showcase_width();
+      height = module._rmgui_showcase_height();
+      canvas.width = width;
+      canvas.height = height;
+      image = context.createImageData(width, height);
+    }
+
+    adopt();
+    window.addEventListener('resize', adopt);
+
+    /* The C host bumps a serial whenever the in-canvas control produced a
+     * declaration; delivering on the change keeps the transport out of the
+     * input path and needs no DOM control of its own. */
+    var deliveredSerial = 0;
+
+    function deliver() {
+      var serial = module._rmgui_showcase_export_serial();
+      var text;
+      var name;
+      var link;
+      if (serial === deliveredSerial) return;
+      deliveredSerial = serial;
+      if (module._rmgui_showcase_export_ok() !== 1) return;
+      text = module.UTF8ToString(module._rmgui_showcase_export_text());
+      if (text.length === 0) return;
+      name = module.UTF8ToString(module._rmgui_showcase_export_filename());
+      link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], {type: 'text/plain'}));
+      link.download = name;
+      link.rel = 'noopener';
+      link.click();
+      URL.revokeObjectURL(link.href);
+      if (navigator.clipboard && navigator.clipboard.writeText)
+        navigator.clipboard.writeText(text).catch(function () {
+          /* A denied clipboard permission is not an export failure: the
+           * download already delivered the same bytes. */
+        });
+    }
+
+    /* The inverse transport of `deliver`: bytes in. The host owns the decode,
+     * the validation, the install and the refusal — this moves a string into
+     * the module's memory and reads nothing out of it. */
+    function accept(text) {
+      var bytes = module.lengthBytesUTF8(text);
+      var buffer = module._malloc(bytes + 1);
+      if (buffer === 0) {
+        report('failed', 'the RMGui showcase module is out of memory');
+        return;
+      }
+      module.stringToUTF8(text, buffer, bytes + 1);
+      module._rmgui_showcase_install_text(buffer, bytes);
+      module._free(buffer);
+    }
+
+    function present() {
+      var base;
+      var refusal;
+      if (module._rmgui_showcase_frame() !== 0) {
+        report('failed', 'the RMGui showcase host failed a frame: ' +
+            module.UTF8ToString(module._rmgui_showcase_diagnostic()));
+        return;
+      }
+      if (module._rmgui_showcase_width() !== width ||
+          module._rmgui_showcase_height() !== height) {
+        /* The host re-arranged at a new size: the blit target follows it
+         * before a single pixel is copied. */
+        width = module._rmgui_showcase_width();
+        height = module._rmgui_showcase_height();
+        canvas.width = width;
+        canvas.height = height;
+        image = context.createImageData(width, height);
+      }
+      base = module._rmgui_showcase_pixels();
+      image.data.set(module.HEAPU8.subarray(base, base + width * height * 4));
+      context.putImageData(image, 0, 0);
+      deliver();
+      /* The host's refusal is painted in its own status band; the page's
+       * status line repeats the host's words rather than inventing any. */
+      refusal = module.UTF8ToString(module._rmgui_showcase_diagnostic());
+      if (refusal.length > 0)
+        report('refused', 'the host refused that declaration: ' + refusal);
+      else
+        report('ready',
+               module.UTF8ToString(module._rmgui_showcase_summary_line()));
+      window.requestAnimationFrame(present);
+    }
+
+    /* Canvas pixels, not CSS pixels: the C host's coordinates are the
+     * framebuffer's, and this is the only arithmetic this file performs. */
+    function at(event) {
+      var box = canvas.getBoundingClientRect();
+      return {
+        x: Math.round((event.clientX - box.left) * (canvas.width / box.width)),
+        y: Math.round((event.clientY - box.top) * (canvas.height / box.height)),
+      };
+    }
+
+    canvas.addEventListener('mousemove', function (event) {
+      var point = at(event);
+      module._rmgui_showcase_pointer_move(point.x, point.y);
+    });
+    canvas.addEventListener('mousedown', function (event) {
+      var point = at(event);
+      canvas.focus();
+      module._rmgui_showcase_pointer_button(point.x, point.y, 1);
+    });
+    canvas.addEventListener('mouseup', function (event) {
+      var point = at(event);
+      module._rmgui_showcase_pointer_button(point.x, point.y, 0);
+    });
+    canvas.addEventListener('mouseleave', function () {
+      module._rmgui_showcase_pointer_leave();
+    });
+    /* Printable input goes to the host as UTF-8 bytes: a length-1 `key` is a
+     * codepoint the focused field should receive, and the host drops it when
+     * nothing on the page holds a caret. */
+    function type(text) {
+      var bytes = module.lengthBytesUTF8(text);
+      var buffer = module._malloc(bytes + 1);
+      if (buffer === 0) return;
+      module.stringToUTF8(text, buffer, bytes + 1);
+      module._rmgui_showcase_text(buffer);
+      module._free(buffer);
+    }
+
+    canvas.addEventListener('keydown', function (event) {
+      var name = event.key === 'Tab' && event.shiftKey ? 'ShiftTab' : event.key;
+      if (name in KEYS) {
+        event.preventDefault();
+        module._rmgui_showcase_key(KEYS[name]);
+        return;
+      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (Array.from(event.key).length !== 1) return;
+      event.preventDefault();
+      type(event.key);
+    });
+
+    /* The two ways a browser can hand a file's bytes to a page. Both end in
+     * `accept`; neither looks at what it is carrying. */
+    importer.addEventListener('change', function () {
+      var file = importer.files && importer.files[0];
+      var reader;
+      if (!file) return;
+      reader = new FileReader();
+      reader.addEventListener('load', function () {
+        accept(String(reader.result));
+      });
+      reader.readAsText(file);
+    });
+    document.addEventListener('paste', function (event) {
+      var text = event.clipboardData
+          ? event.clipboardData.getData('text/plain') : '';
+      if (!text) return;
+      event.preventDefault();
+      accept(text);
+    });
+
+    /* A receipt reader for browser tests. It returns the C host's own
+     * receipt lines: the page format lives in one place, in C. */
+    window.__rmguiShowcase = {
+      module: module,
+      summary: function () {
+        return module.UTF8ToString(module._rmgui_showcase_summary_line());
+      },
+      specimens: function () {
+        var lines = [];
+        var count = module._rmgui_showcase_specimen_count();
+        for (var i = 0; i < count; ++i)
+          lines.push(module.UTF8ToString(module._rmgui_showcase_specimen_line(i)));
+        return lines;
+      },
+      exposure: function () {
+        var lines = [];
+        var count = module._rmgui_showcase_exposure_count();
+        for (var i = 0; i < count; ++i)
+          lines.push(module.UTF8ToString(module._rmgui_showcase_exposure_line(i)));
+        return lines;
+      },
+      hotspots: function () {
+        var lines = [];
+        var count = module._rmgui_showcase_hotspot_count();
+        for (var i = 0; i < count; ++i)
+          lines.push(module.UTF8ToString(module._rmgui_showcase_hotspot_line(i)));
+        return lines;
+      },
+      /* The playground's own receipt, formatted in C for the same reason:
+       * the page's variable state has exactly one description. */
+      playground: function () {
+        return module.UTF8ToString(module._rmgui_showcase_playground_line());
+      },
+      variables: function () {
+        var lines = [];
+        var count = module._rmgui_showcase_variable_count();
+        for (var i = 0; i < count; ++i)
+          lines.push(module.UTF8ToString(module._rmgui_showcase_variable_line(i)));
+        return lines;
+      },
+      exportLine: function () {
+        return module.UTF8ToString(module._rmgui_showcase_export_line());
+      },
+      exportText: function () {
+        return module.UTF8ToString(module._rmgui_showcase_export_text());
+      },
+      exportSerial: function () { return module._rmgui_showcase_export_serial(); },
+      group: function () { return module._rmgui_showcase_group(); },
+      groupLabel: function (group) {
+        return module.UTF8ToString(module._rmgui_showcase_group_label(group));
+      },
+      diagnostic: function () {
+        return module.UTF8ToString(module._rmgui_showcase_diagnostic());
+      },
+      page: function () { return module._rmgui_showcase_page(); },
+      pageCount: function () { return module._rmgui_showcase_page_count(); },
+      pageLabel: function (page) {
+        return module.UTF8ToString(module._rmgui_showcase_page_label(page));
+      },
+      nodeCount: function () { return module._rmgui_showcase_node_count(); },
+      liveState: function () { return module._rmgui_showcase_live_state(); },
+      liveLine: function () {
+        return module.UTF8ToString(module._rmgui_showcase_live_line());
+      },
+      layout: function () {
+        return module.UTF8ToString(module._rmgui_showcase_layout_line());
+      },
+      texts: function () {
+        var lines = [];
+        var count = module._rmgui_showcase_text_count();
+        for (var i = 0; i < count; ++i)
+          lines.push(module.UTF8ToString(module._rmgui_showcase_text_line(i)));
+        return lines;
+      },
+      kernel: function () {
+        var lines = [];
+        var count = module._rmgui_showcase_kernel_count();
+        for (var i = 0; i < count; ++i)
+          lines.push(module.UTF8ToString(module._rmgui_showcase_kernel_line(i)));
+        return lines;
+      },
+      emissions: function () {
+        var lines = [];
+        var count = module._rmgui_showcase_emit_count();
+        for (var i = 0; i < count; ++i)
+          lines.push(module.UTF8ToString(module._rmgui_showcase_emit_line(i)));
+        return lines;
+      },
+      pixel: function (x, y) {
+        return module._rmgui_showcase_pixel(x, y) >>> 0;
+      },
+      size: function () { return {width: width, height: height}; },
+    };
+    window.requestAnimationFrame(present);
+  }
+
+  if (typeof createRmguiShowcase !== 'function') {
+    report('failed', 'rmgui-showcase.js did not publish createRmguiShowcase');
+    return;
+  }
+  createRmguiShowcase({}).then(boot).catch(function (error) {
+    report('failed', 'RMGui showcase module failed to load: ' + error);
+  });
+})();

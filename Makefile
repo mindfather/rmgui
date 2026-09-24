@@ -12,6 +12,12 @@
 #                       build/wasm and run under node, byte for byte against
 #                       the native run
 #   make check-wasm-eh  the same for build/wasm-eh
+#   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
+#                       host; run it from the repository root
+#   make showcase-web   build/showcase-web/: the showcase as a static page
+#                       (index.html, rmgui.js, rmgui-showcase.js/.wasm,
+#                       licenses/) linked from build/wasm-eh
+#   make check-showcase the native showcase's receipts and live states
 #   make clean
 #
 # Each target directory is a package: librmgui.a, libckdl.a,
@@ -22,7 +28,8 @@
 # <rmgui/rmgui.h> or any single public header, and link
 # `librmgui.a libckdl.a -lm` after the consumer's own objects, adding the
 # consumer_link_flags rmgui.target names (wasm-eh: RMGUI_WASM_EH_LDFLAGS).
-# Every test below is such a consumer. GNU make; no other build tool.
+# Every test and the showcase are such consumers. GNU make; no other build
+# tool.
 
 include rmgui.mk
 
@@ -76,6 +83,37 @@ CONFORMANCE_FIXTURE = tests/fixtures/wysiwym-conformance/style.kdl
 N_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(N)/%.o)
 W_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(W)/%.o)
 E_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(E)/%.o)
+
+# The showcase (showcase/) is a consumer like the tests: it compiles against
+# <target>/include and links the built archives. Its font is the repository
+# test face at the path showcase/rmgui_showcase.h spells as
+# RMGUI_SHOWCASE_FONT_PATH; the web tree embeds exactly that file at that
+# path in the module's filesystem, and the native host opens it relative to
+# the working directory.
+SHOWCASE_SRCS = \
+    showcase/rmgui_showcase.c showcase/rmgui_showcase_vars.c \
+    showcase/rmgui_showcase_pages.c showcase/rmgui_showcase_inspector.c \
+    showcase/rmgui_showcase_kernel.c showcase/rmgui_showcase_specimens.c \
+    showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_input.c \
+    showcase/rmgui_showcase_receipts.c
+SHOWCASE_CLI_SRCS = $(SHOWCASE_SRCS) showcase/rmgui_host_cli.c
+N_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(N)/%.o)
+E_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(E)/%.o)
+SHOWCASE_WEB = build/showcase-web
+# Exactly the entry points web/rmgui.js calls, plus the page selector a
+# browser test drives, plus _malloc/_free, which carry an imported or typed
+# string into the module. One line: emcc rejects the empty entry a
+# continuation's space would make.
+SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_frame,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_malloc,_free
+# HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
+# lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
+SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
+SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
+    -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
+    -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 \
+    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS) \
+    -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS) \
+    --embed-file $(RMGUI_TEST_FONT)@$(RMGUI_TEST_FONT)
 
 all: native
 
@@ -275,10 +313,52 @@ check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
 	    $(NODE) $(E)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(E)/conformance
 
+# ------------------------------------------------------------ showcase
+
+$(N)/showcase/%.o: showcase/%.c $(N_HEADERS)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -MMD -MP -c $< -o $@
+
+$(E)/showcase/%.o: showcase/%.c $(E_HEADERS)
+	@mkdir -p $(@D)
+	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
+	    -MMD -MP -c $< -o $@
+
+$(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) -o $@ $(N_SHOWCASE_OBJS) $(N_LINK)
+
+# emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
+# locates it by its own URL.
+$(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
+                                   $(E)/libckdl.a $(RMGUI_TEST_FONT)
+	@mkdir -p $(@D)
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
+	    $(E_SHOWCASE_OBJS) $(E_LINK)
+
+$(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js: $(SHOWCASE_WEB)/%: web/%
+	@mkdir -p $(@D)
+	cp $< $@
+
+# The notices of everything the module carries: the archives' and the font's.
+$(SHOWCASE_WEB)/licenses/mononoki-OFL.txt: assets/fonts/OFL.txt \
+                                           $(E)/rmgui.target
+	@mkdir -p $(@D)
+	cp $(E)/licenses/* $(@D)/
+	cp assets/fonts/OFL.txt $@
+
+showcase-native: $(N)/rmgui-showcase
+
+showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
+              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/mononoki-OFL.txt
+
+check-showcase: showcase-native $(RMGUI_TEST_FONT)
+	sh tests/showcase.sh $(N)/showcase-check $(N)/rmgui-showcase
+
 clean:
 	rm -rf build
 
-.PHONY: all native wasm wasm-eh check-native check-wasm check-wasm-eh clean
+.PHONY: all native wasm wasm-eh check-native check-wasm check-wasm-eh \
+        showcase-native showcase-web check-showcase clean
 .DELETE_ON_ERROR:
 
 -include $(N_LIB_OBJS:.o=.d) $(N_CKDL_OBJS:.o=.d) \
@@ -286,6 +366,7 @@ clean:
          $(E_LIB_OBJS:.o=.d) $(E_CKDL_OBJS:.o=.d) \
          $(N_CONFORMANCE_OBJS:.o=.d) $(W_CONFORMANCE_OBJS:.o=.d) \
          $(E_CONFORMANCE_OBJS:.o=.d) \
+         $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
          $(N)/tests/stb_provider.d $(N)/tests/owner.d $(W)/tests/consumer.d \
          $(W)/tests/stb_provider.d $(W)/tests/owner.d $(E)/tests/consumer.d \

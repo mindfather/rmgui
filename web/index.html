@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<!--
+  index.html — the RMGui showcase and style playground.
+
+  A SECOND HOST of the retained-mode library: the page boots
+  rmgui-showcase.js (the modularized module built from showcase/ against the
+  installed wasm-eh package) and shows every element class in its live state
+  set, painted by the library's own painters into an RGBA framebuffer.
+
+  The tree is static and self-contained: this file, rmgui.js and the
+  rmgui-showcase.js/.wasm pair sit side by side and are found by relative
+  URL, so any static file server can serve the directory at any path.
+
+  JavaScript here is boot, canvas presentation, forwarding pointer/key
+  events, and the transports for a declaration — the clipboard/download side
+  for one the C host already produced and verified, and the file-pick/paste
+  side for one an operator hands back. The import is transport only: the
+  bytes go straight to the host, which DECODES AND VALIDATES them and refuses
+  in-canvas when they are not a declaration. No style parsing, no DOM program
+  or configuration UI, no layout in JS — the C host owns all of it, including
+  every playground control, which is painted inside the canvas like any other
+  element.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RMGui showcase and style playground</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #05080c;
+    color: #abb5c2;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  main {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px;
+  }
+  /* The C host owns the sheet's size; the canvas is presented at exactly the
+     framebuffer's pixel dimensions so a pixel probe means what it says. */
+  canvas {
+    display: block;
+    background: #05080c;
+    image-rendering: pixelated;
+    outline: none;
+  }
+  #rmgui-status[data-state="failed"] { color: #ff8f8f; }
+  /* The host refused an imported declaration: the canvas says so in its own
+     status band, this repeats the host's words outside it. */
+  #rmgui-status[data-state="refused"] { color: #ffc46b; }
+  #rmgui-import-hint { color: #6c7686; }
+</style>
+</head>
+<body>
+  <main>
+    <canvas id="rmgui-canvas" tabindex="0" autofocus></canvas>
+    <!-- The one control outside the canvas, because only the browser can open
+         a file picker: it carries bytes to rmgui_showcase_install_text and
+         nothing else. Pasting a declaration onto the canvas is the same
+         route. -->
+    <p><label for="rmgui-import">import a declaration:</label>
+      <input id="rmgui-import" type="file" accept=".kdl,text/plain">
+      <span id="rmgui-import-hint">(or focus the sheet and paste one)</span></p>
+    <p id="rmgui-status" data-state="booting">booting the RMGui showcase module…</p>
+  </main>
+  <script src="rmgui-showcase.js"></script>
+  <script src="rmgui.js"></script>
+</body>
+</html>

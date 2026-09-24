@@ -1,0 +1,679 @@
+/*
+ * rmgui_showcase_vars.c — the style variables: which schema rows a group
+ * shows, their live values, every edit through ui_style_install, and typed
+ * value entry. Part of the showcase host; see rmgui_showcase_internal.h.
+ */
+#include "rmgui_showcase_internal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* -------------------------------------------------- the style variables */
+
+/*
+ * A group is a run of schema sections: the shared tokens, or the template of
+ * one class this page hosts. Nothing here lists a field name — the table does.
+ */
+static size_t group_sections(int page, int group, ui_style_section_t out[4])
+{
+    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT || PAGES[page].kernel)
+        return 0;
+    if (group == GROUP_SHARED) {
+        out[0] = UI_STYLE_SECTION_TOKENS_SPACING;
+        out[1] = UI_STYLE_SECTION_TOKENS;
+        out[2] = UI_STYLE_SECTION_TOKENS_COLORS;
+        out[3] = UI_STYLE_SECTION_TOKENS_TYPOGRAPHY;
+        return 4;
+    }
+    if (group < 1 || group > (int)PAGES[page].class_count)
+        return 0;
+    out[0] = ui_style_schema_class_section(PAGES[page].classes[group - 1]);
+    return 1;
+}
+
+/* The group's schema rows, in table order, bounded by `cap`. */
+size_t group_fields(int page, int group,
+                    const ui_style_field_t **out, size_t cap)
+{
+    ui_style_section_t sections[4];
+    size_t section_count = group_sections(page, group, sections);
+    size_t total = 0;
+    size_t i;
+    for (i = 0; i < section_count; ++i) {
+        size_t count = 0;
+        const ui_style_field_t *rows =
+            ui_style_schema_section_fields(sections[i], &count);
+        size_t j;
+        for (j = 0; j < count; ++j) {
+            if (out != NULL && total < cap)
+                out[total] = &rows[j];
+            ++total;
+        }
+    }
+    return total;
+}
+
+/* The rows one field page may show: the measured budget, never wider than the
+ * side tables this file indexes with it. */
+int rows_per_page(void)
+{
+    int rows = g.rows_per_page;
+    if (rows > RMGUI_SHOWCASE_MAX_VARIABLES)
+        rows = RMGUI_SHOWCASE_MAX_VARIABLES;
+    return rows < 1 ? 1 : rows;
+}
+
+int field_page_count(void)
+{
+    int fields = (int)group_fields(g.page, g.group, NULL, 0);
+    int rows = rows_per_page();
+    if (fields <= 0)
+        return 1;
+    return (fields + rows - 1) / rows;
+}
+
+const char *group_label_of(int group)
+{
+    if (!playground_active())
+        return "";
+    if (group == GROUP_SHARED)
+        return "SHARED";
+    if (group < 1 || group > (int)PAGES[g.page].class_count)
+        return "";
+    return CLASSES[PAGES[g.page].classes[group - 1]].name;
+}
+
+rmgui_var_kind_t var_kind_of(const ui_style_field_t *row)
+{
+    switch ((ui_style_field_kind_t)row->kind) {
+    case UI_STYLE_FIELD_COLOR:
+        return RMGUI_VAR_COLOR;
+    case UI_STYLE_FIELD_TEXT_STYLE:
+        return RMGUI_VAR_TEXT_STYLE;
+    case UI_STYLE_FIELD_INT:
+    default:
+        return RMGUI_VAR_INT;
+    }
+}
+
+const char *text_style_name_of(int value)
+{
+    switch (value) {
+    case UI_STYLE_TEXT_HEADING:
+        return "heading";
+    case UI_STYLE_TEXT_BUTTON:
+        return "button";
+    case UI_STYLE_TEXT_BODY:
+    default:
+        return "body";
+    }
+}
+
+/*
+ * Does this field move anything THIS PAGE resolves?
+ *
+ * The page paints a declaration through exactly two doors: ui_style_metrics,
+ * for the classes the live page hosts, and its own chrome (the backdrop and
+ * the two label colours paint() reads straight out of the snapshot). So the
+ * answer is probed, not listed: perturb the field in a copy of the installed
+ * declaration and ask both doors whether anything changed, over every state
+ * SET the merge rule can produce. A row that moves neither is
+ * declaration-only — the export still carries it and it is consumed elsewhere
+ * (or nowhere), and the inspector says so instead of offering a control that
+ * silently edits nothing.
+ *
+ * The probe is the RESOLVER, not a painter's member list: a window-frame
+ * field that reaches the resolved record without reaching this page's frame
+ * (the taskbar palette) counts as live here. Narrowing it further would mean
+ * listing members, which is the thing this probe exists to avoid.
+ */
+int field_moves_a_pixel(const ui_style_snapshot_t *style,
+                        const ui_style_field_t *row)
+{
+    /* Off the stack: a snapshot is kilobytes and this runs per visible row. */
+    static ui_style_snapshot_t candidate;
+    ui_style_resolved_t before;
+    ui_style_resolved_t after;
+    size_t class_index;
+    ui_style_states_t states;
+
+    candidate = *style;
+    if ((ui_style_field_kind_t)row->kind == UI_STYLE_FIELD_COLOR) {
+        ui_style_color_t color = ui_style_field_color(&candidate, row);
+        color.r = (unsigned char)(255u - color.r);
+        color.g = (unsigned char)(255u - color.g);
+        color.b = (unsigned char)(255u - color.b);
+        color.a = (unsigned char)(255u - color.a);
+        ui_style_field_set_color(&candidate, row, color);
+    } else {
+        int value = ui_style_field_int(&candidate, row);
+        ui_style_field_set_int(&candidate, row,
+                               value == row->max ? row->min : row->max);
+    }
+
+    /* The chrome this file paints from the snapshot itself: the sheet
+     * backdrop (paint()) and the two label colours (ROLE_TEXT, paint_status).
+     */
+    if (memcmp(&style->colors.surface, &candidate.colors.surface,
+               sizeof style->colors.surface) != 0 ||
+        memcmp(&style->colors.text, &candidate.colors.text,
+               sizeof style->colors.text) != 0 ||
+        memcmp(&style->colors.text_dim, &candidate.colors.text_dim,
+               sizeof style->colors.text_dim) != 0)
+        return 1;
+
+    for (class_index = 0; class_index < PAGES[g.page].class_count;
+         ++class_index) {
+        ui_style_class_t class_id = PAGES[g.page].classes[class_index];
+        if (!CLASSES[class_id].library_painter)
+            continue;
+        for (states = 0; states <= (ui_style_states_t)UI_STYLE_STATE_ALL;
+             ++states) {
+            int had = ui_style_metrics(style, class_id, states, SHEET_FONT_PX,
+                                       SHEET_SCALE, &before);
+            int has = ui_style_metrics(&candidate, class_id, states,
+                                       SHEET_FONT_PX, SHEET_SCALE, &after);
+            if (had != has)
+                return 1;
+            /* ui_style_metrics zeroes `out` first, so padding compares. */
+            if (had == 0 && memcmp(&before, &after, sizeof before) != 0)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * Who reads a declaration-only row, for the badge beside it. A template row
+ * of a class this page does not host names the page that paints it;
+ * everything else is carried by the declaration and read by nobody this page
+ * can show.
+ */
+const char *consumer_of(const ui_style_field_t *row)
+{
+    size_t i;
+    for (i = 0; i < UI_STYLE_CLASS_COUNT; ++i) {
+        if ((ui_style_section_t)row->section !=
+            ui_style_schema_class_section(CLASSES[i].class_id))
+            continue;
+        if (CLASSES[i].owner[0] != '\0')
+            return CLASSES[i].owner;
+        return "another page of this sheet paints that class";
+    }
+    return "declaration only: no consumer on this page reads it";
+}
+
+/* The spelling an operator types, and the one the readout shows. */
+void format_variable_value(const rmgui_variable_t *var, char *out,
+                           size_t cap)
+{
+    if (var->kind == RMGUI_VAR_COLOR)
+        (void)snprintf(out, cap, "#%02x%02x%02x%02x", (unsigned)var->rgba[0],
+                       (unsigned)var->rgba[1], (unsigned)var->rgba[2],
+                       (unsigned)var->rgba[3]);
+    else if (var->kind == RMGUI_VAR_TEXT_STYLE)
+        (void)snprintf(out, cap, "%s", text_style_name_of(var->value));
+    else
+        (void)snprintf(out, cap, "%d", var->value);
+}
+
+/* The live value of every visible control, re-read from the installed
+ * declaration each frame: the snapshot is the state, the row is never a
+ * cached copy of it. */
+void refresh_variables(const ui_style_snapshot_t *style)
+{
+    int i;
+    for (i = 0; i < g.variable_count; ++i) {
+        const ui_style_field_t *row = g.variable_rows[i];
+        rmgui_variable_t *var = &g.variables[i];
+        if (var->kind == RMGUI_VAR_COLOR) {
+            ui_style_color_t color = ui_style_field_color(style, row);
+            var->rgba[0] = color.r;
+            var->rgba[1] = color.g;
+            var->rgba[2] = color.b;
+            var->rgba[3] = color.a;
+            var->value = 0;
+        } else {
+            var->value = ui_style_field_int(style, row);
+        }
+    }
+}
+
+void note_diagnostic(const char *message)
+{
+    (void)snprintf(g.diagnostic, sizeof g.diagnostic, "%s",
+                   message != NULL ? message : "");
+}
+
+/*
+ * The edit mechanism: copy the
+ * installed snapshot, write one field, install. Validation runs inside
+ * ui_style_install, so a candidate the schema allows but the validator
+ * refuses (spacing must stay ordered, a positive metric must stay positive)
+ * leaves the previous generation installed and lands as a diagnostic beside
+ * the control instead of as a broken sheet.
+ */
+static int install_candidate(ui_style_snapshot_t *candidate)
+{
+    char error[UI_STYLE_ERROR_CAP];
+    if (candidate == NULL) {
+        note_diagnostic("style candidate allocation failed");
+        return -1;
+    }
+    if (ui_style_install(candidate, error, sizeof error) != 0) {
+        free(candidate);
+        note_diagnostic(error[0] != '\0' ? error
+                                         : ui_style_last_diagnostic());
+        return -1;
+    }
+    /*
+     * An installed declaration re-DECLARES the sheet, it does not merely
+     * restyle it. Padding, border and the metrics beside them are part of
+     * every specimen's node (that is what makes the kernel's content box the
+     * box the painter draws into), so a new generation whose pads changed
+     * must be measured again. Leaving the arranged tree alone was the defect
+     * the operator reported on /rmgui: the painter's inset followed the new
+     * pad_x while the element's rect stayed the size the OLD pad measured,
+     * so padding pushed the label out of the element (at pad_x 32 of a 66 px
+     * button the content box was already empty and the label vanished)
+     * instead of growing it.
+     */
+    g.structure_dirty = 1;
+    note_diagnostic("");
+    return 0;
+}
+
+static ui_style_snapshot_t *candidate_from_current(void)
+{
+    const ui_style_snapshot_t *current = ui_style_current();
+    ui_style_snapshot_t *candidate;
+    if (current == NULL)
+        return NULL;
+    candidate = (ui_style_snapshot_t *)malloc(sizeof *candidate);
+    if (candidate != NULL)
+        *candidate = *current;
+    return candidate;
+}
+
+static void edit_landed(void)
+{
+    ++g.edits;
+    /* The export is a statement about a declaration, so a new edit retires
+     * the previous verdict rather than leaving a stale PASS on the page. */
+    g.export_status[0] = '\0';
+    g.export_bytes = 0;
+    g.export_ok = 0;
+}
+
+static int edit_variable(int index, int channel, int value)
+{
+    const ui_style_field_t *row;
+    ui_style_snapshot_t *candidate;
+
+    if (!g.ready || index < 0 || index >= g.variable_count)
+        return -1;
+    row = g.variable_rows[index];
+    candidate = candidate_from_current();
+    if (candidate == NULL) {
+        note_diagnostic("style candidate allocation failed");
+        return -1;
+    }
+    if (g.variables[index].kind == RMGUI_VAR_COLOR) {
+        ui_style_color_t color = ui_style_field_color(candidate, row);
+        unsigned char component = (unsigned char)(value < 0 ? 0
+                                  : value > 255 ? 255 : value);
+        switch (channel) {
+        case 0: color.r = component; break;
+        case 1: color.g = component; break;
+        case 2: color.b = component; break;
+        case 3: color.a = component; break;
+        default:
+            free(candidate);
+            return -1;
+        }
+        ui_style_field_set_color(candidate, row, color);
+    } else {
+        ui_style_field_set_int(candidate, row, value);
+    }
+    if (install_candidate(candidate) != 0)
+        return -1;
+    edit_landed();
+    return 0;
+}
+
+/* A typed colour is ONE edit: all four channels are written into a single
+ * candidate, the same way one drag gesture is one edit. */
+static int edit_variable_color(int index, const unsigned char rgba[4])
+{
+    ui_style_snapshot_t *candidate;
+    ui_style_color_t color;
+
+    if (!g.ready || index < 0 || index >= g.variable_count)
+        return -1;
+    candidate = candidate_from_current();
+    if (candidate == NULL) {
+        note_diagnostic("style candidate allocation failed");
+        return -1;
+    }
+    color.r = rgba[0];
+    color.g = rgba[1];
+    color.b = rgba[2];
+    color.a = rgba[3];
+    ui_style_field_set_color(candidate, g.variable_rows[index], color);
+    if (install_candidate(candidate) != 0)
+        return -1;
+    edit_landed();
+    return 0;
+}
+
+/* Pointer x inside a track -> a value in the row's declared range. The track
+ * is the library's own range slider, so the mapping is the painter's: the
+ * thumb centre travels the track's width. */
+int value_from_track(const rmgui_variable_t *var, int channel, int x)
+{
+    uk_rect_t track = var->track[channel];
+    int minimum = var->kind == RMGUI_VAR_COLOR ? 0 : var->minimum;
+    int maximum = var->kind == RMGUI_VAR_COLOR ? 255 : var->maximum;
+    long span;
+    long offset;
+    if (track.w <= 1)
+        return minimum;
+    offset = (long)x - track.x;
+    if (offset < 0)
+        offset = 0;
+    if (offset > track.w - 1)
+        offset = track.w - 1;
+    span = (long)maximum - minimum;
+    return (int)(minimum + (offset * span + (track.w - 1) / 2) /
+                               (track.w - 1));
+}
+
+/* ------------------------------------------------------ typed value entry */
+
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+/*
+ * The spellings a colour accepts: `#rrggbb`, `#rrggbbaa`, `rrggbb`,
+ * `rrggbbaa`, `r g b`, `r g b a`, `r,g,b`, `r,g,b,a`. Anything else is a
+ * parse failure, which reverts the entry and writes the diagnostic — the page
+ * never installs a value it could not read.
+ */
+static int parse_color_text(const char *text, unsigned char out[4])
+{
+    const char *p = text;
+    int digits[8];
+    int count = 0;
+    int numbers[4];
+    int number_count = 0;
+
+    while (*p == ' ')
+        ++p;
+    if (*p == '#')
+        ++p;
+    while (p[count] != '\0' && count < 8) {
+        int digit = hex_digit(p[count]);
+        if (digit < 0)
+            break;
+        digits[count] = digit;
+        ++count;
+    }
+    if ((count == 6 || count == 8) && p[count] == '\0') {
+        out[0] = (unsigned char)(digits[0] * 16 + digits[1]);
+        out[1] = (unsigned char)(digits[2] * 16 + digits[3]);
+        out[2] = (unsigned char)(digits[4] * 16 + digits[5]);
+        out[3] = count == 8 ? (unsigned char)(digits[6] * 16 + digits[7])
+                            : (unsigned char)255u;
+        return 0;
+    }
+    while (*p != '\0' && number_count < 4) {
+        int value = 0;
+        int seen = 0;
+        while (*p == ' ' || *p == ',')
+            ++p;
+        if (*p == '\0')
+            break;
+        while (*p >= '0' && *p <= '9') {
+            value = value * 10 + (*p - '0');
+            if (value > 255)
+                return -1;
+            ++p;
+            seen = 1;
+        }
+        if (!seen)
+            return -1;
+        numbers[number_count++] = value;
+    }
+    while (*p == ' ' || *p == ',')
+        ++p;
+    if (*p != '\0' || number_count < 3)
+        return -1;
+    out[0] = (unsigned char)numbers[0];
+    out[1] = (unsigned char)numbers[1];
+    out[2] = (unsigned char)numbers[2];
+    out[3] = number_count == 4 ? (unsigned char)numbers[3]
+                               : (unsigned char)255u;
+    return 0;
+}
+
+static int parse_int_text(const char *text, int *out)
+{
+    const char *p = text;
+    int value = 0;
+    int negative = 0;
+    int seen = 0;
+
+    while (*p == ' ')
+        ++p;
+    if (*p == '-') {
+        negative = 1;
+        ++p;
+    }
+    while (*p >= '0' && *p <= '9') {
+        if (value > 100000)
+            return -1;
+        value = value * 10 + (*p - '0');
+        ++p;
+        seen = 1;
+    }
+    while (*p == ' ')
+        ++p;
+    if (!seen || *p != '\0')
+        return -1;
+    *out = negative ? -value : value;
+    return 0;
+}
+
+static int parse_text_style(const char *text, int *out)
+{
+    int style;
+    for (style = 0; style < (int)UI_STYLE_TEXT_COUNT; ++style) {
+        if (strcmp(text, text_style_name_of(style)) == 0) {
+            *out = style;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static void load_value_entry(int row)
+{
+    format_variable_value(&g.variables[row], g.value_text,
+                          sizeof g.value_text);
+    uk_textentry_bind(&g.value_entry, g.value_text, sizeof g.value_text - 1u);
+    uk_textentry_select_all(&g.value_entry);
+}
+
+void begin_value_edit(int row)
+{
+    if (row < 0 || row >= g.variable_count)
+        return;
+    g.value_row = row;
+    g.caret_epoch = g.caret_frame;
+    load_value_entry(row);
+}
+
+/*
+ * Commit what was typed: parse it, and only then edit the declaration through
+ * the same entry point a dragged track uses, so a typed colour and a dragged
+ * one are the same edit. A refusal (a parse failure, or a candidate the
+ * validator rejects) leaves the installed generation alone and says why.
+ */
+void commit_value_edit(int commit)
+{
+    int row = g.value_row;
+    char canonical[VALUE_TEXT_CAP];
+    char message[RMGUI_SHOWCASE_MESSAGE_CAP];
+
+    if (row < 0 || row >= g.variable_count) {
+        g.value_row = -1;
+        return;
+    }
+    if (!commit) {
+        load_value_entry(row);
+        return;
+    }
+    format_variable_value(&g.variables[row], canonical, sizeof canonical);
+    if (strcmp(canonical, g.value_text) == 0)
+        return; /* nothing was typed: not an edit */
+    switch (g.variables[row].kind) {
+    case RMGUI_VAR_COLOR: {
+        unsigned char rgba[4];
+        if (parse_color_text(g.value_text, rgba) != 0) {
+            (void)snprintf(message, sizeof message,
+                           "\"%s\" is not a colour: type #rrggbb, #rrggbbaa "
+                           "or r,g,b,a",
+                           g.value_text);
+            note_diagnostic(message);
+            load_value_entry(row);
+            return;
+        }
+        (void)edit_variable_color(row, rgba);
+        break;
+    }
+    case RMGUI_VAR_TEXT_STYLE: {
+        int style = 0;
+        if (parse_text_style(g.value_text, &style) != 0) {
+            (void)snprintf(message, sizeof message,
+                           "\"%s\" is not a text style: body, heading or "
+                           "button",
+                           g.value_text);
+            note_diagnostic(message);
+            load_value_entry(row);
+            return;
+        }
+        (void)edit_variable(row, 0, style);
+        break;
+    }
+    case RMGUI_VAR_INT:
+    default: {
+        int value = 0;
+        if (parse_int_text(g.value_text, &value) != 0) {
+            (void)snprintf(message, sizeof message,
+                           "\"%s\" is not a number in %d..%d", g.value_text,
+                           g.variables[row].minimum,
+                           g.variables[row].maximum);
+            note_diagnostic(message);
+            load_value_entry(row);
+            return;
+        }
+        (void)edit_variable(row, 0, value);
+        break;
+    }
+    }
+    {
+        const ui_style_snapshot_t *style = ui_style_current();
+        if (style != NULL)
+            refresh_variables(style);
+    }
+    load_value_entry(row);
+}
+
+int rmgui_showcase_variable_count(void)
+{
+    return g.ready ? g.variable_count : 0;
+}
+
+int rmgui_showcase_variable(int index, rmgui_variable_t *out)
+{
+    if (!g.ready || out == NULL || index < 0 || index >= g.variable_count)
+        return -1;
+    *out = g.variables[index];
+    return 0;
+}
+
+int rmgui_showcase_variable_set(int index, int channel, int value)
+{
+    const ui_style_snapshot_t *style;
+    if (edit_variable(index, channel, value) != 0)
+        return -1;
+    /* Re-read immediately so a scripted sequence of sets sees the value it
+     * just installed without waiting for the next frame. */
+    style = ui_style_current();
+    if (style != NULL)
+        refresh_variables(style);
+    return 0;
+}
+
+int rmgui_showcase_reset(void)
+{
+    ui_style_snapshot_t *candidate;
+    if (!g.ready)
+        return -1;
+    candidate = (ui_style_snapshot_t *)malloc(sizeof *candidate);
+    if (candidate == NULL) {
+        note_diagnostic("style candidate allocation failed");
+        return -1;
+    }
+    *candidate = g.baseline;
+    if (install_candidate(candidate) != 0)
+        return -1;
+    g.edits = 0;
+    g.export_status[0] = '\0';
+    g.export_bytes = 0;
+    g.export_ok = 0;
+    return rmgui_showcase_frame();
+}
+
+int rmgui_showcase_install_text(const char *text, size_t length)
+{
+    ui_style_snapshot_t *decoded = NULL;
+    char error[UI_STYLE_ERROR_CAP];
+
+    if (!g.ready)
+        return -1;
+    if (ui_style_decode_kdl_text(text, length, &decoded, error,
+                                 sizeof error) != 0) {
+        note_diagnostic(error[0] != '\0' ? error : "style text was rejected");
+        return -1;
+    }
+    if (install_candidate(decoded) != 0)
+        return -1;
+    /* A loaded declaration is what RESET now restores: the page is playing
+     * with this style, not with the one it happened to boot with. */
+    g.baseline = *ui_style_current();
+    g.edits = 0;
+    g.export_status[0] = '\0';
+    g.export_bytes = 0;
+    g.export_ok = 0;
+    return rmgui_showcase_frame();
+}
+
+const char *rmgui_showcase_diagnostic(void)
+{
+    return g.diagnostic;
+}
+
+int rmgui_showcase_edit_count(void)
+{
+    return g.edits;
+}
