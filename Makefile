@@ -8,7 +8,8 @@
 #                                       lowered to wasm exception handling,
 #                                       for JSPI hosts
 #   make windows-x86_64 build/windows-x86_64/  with x86_64-w64-mingw32-gcc
-#                                       and x86_64-w64-mingw32-ar
+#                                       and x86_64-w64-mingw32-ar and
+#                                       RMGUI_WINDOWS_CFLAGS (KDL_STATIC_LIB)
 #   make native-san     build/native-san/  with cc and ar and
 #                                       RMGUI_SAN_CFLAGS (AddressSanitizer
 #                                       and UBSan); consumers link with
@@ -30,8 +31,9 @@
 # include/rmgui/*.h (public headers only), licenses/ (the notices of all code
 # in the archives) and rmgui.target (label: version, ABI, toolchain, flags).
 #
-# The consumer contract: compile as C11 with -I<target>/include, include
-# <rmgui/rmgui.h> or any single public header, and link
+# The consumer contract: compile as C11 with -I<target>/include and the
+# compile_flags rmgui.target names (windows-x86_64: RMGUI_WINDOWS_CFLAGS),
+# include <rmgui/rmgui.h> or any single public header, and link
 # `librmgui.a libckdl.a -lm` after the consumer's own objects, adding the
 # consumer_link_flags rmgui.target names (wasm-eh: RMGUI_WASM_EH_LDFLAGS;
 # native-san: RMGUI_SAN_LDFLAGS).
@@ -69,6 +71,12 @@ S = build/native-san
 # and must link with RMGUI_SAN_LDFLAGS, which pulls in both runtimes.
 RMGUI_SAN_CFLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g
 RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined
+
+# The windows-x86_64 profile: ckdl declares its API dllimport on _WIN32
+# unless KDL_STATIC_LIB is defined (vendor/ckdl/include/kdl/common-macros.h),
+# and libckdl.a is a static archive, so every library and ckdl object and
+# every consumer compiles with it.
+RMGUI_WINDOWS_CFLAGS = $(RMGUI_CFLAGS) -DKDL_STATIC_LIB
 
 PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
                  vendor/stb/stb_truetype.h tools/stage-meta.sh rmgui.mk
@@ -171,7 +179,7 @@ $(E)/obj/%.o: %.c rmgui.mk
 
 $(X)/obj/%.o: %.c rmgui.mk
 	@mkdir -p $(@D)
-	$(WINDOWS_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -MMD -MP -c $< -o $@
+	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(RMGUI_CPPFLAGS) -MMD -MP -c $< -o $@
 
 $(S)/obj/%.o: %.c rmgui.mk
 	@mkdir -p $(@D)
@@ -249,7 +257,8 @@ $(E)/rmgui.target: $(PACKAGE_INPUTS)
 	    '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' '$(RMGUI_WASM_EH_LDFLAGS)'
 
 $(X)/rmgui.target: $(PACKAGE_INPUTS)
-	sh tools/stage-meta.sh $(X) windows-x86_64 '$(WINDOWS_CC)' '$(RMGUI_CFLAGS)'
+	sh tools/stage-meta.sh $(X) windows-x86_64 '$(WINDOWS_CC)' \
+	    '$(RMGUI_WINDOWS_CFLAGS)'
 
 $(S)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(S) native-san '$(NATIVE_CC)' \
