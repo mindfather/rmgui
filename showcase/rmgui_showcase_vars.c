@@ -267,18 +267,7 @@ static int install_candidate(ui_style_snapshot_t *candidate)
                                          : ui_style_last_diagnostic());
         return -1;
     }
-    /*
-     * An installed declaration re-DECLARES the sheet, it does not merely
-     * restyle it. Padding, border and the metrics beside them are part of
-     * every specimen's node (that is what makes the kernel's content box the
-     * box the painter draws into), so a new generation whose pads changed
-     * must be measured again. Leaving the arranged tree alone was the defect
-     * the operator reported on /rmgui: the painter's inset followed the new
-     * pad_x while the element's rect stayed the size the OLD pad measured,
-     * so padding pushed the label out of the element (at pad_x 32 of a 66 px
-     * button the content box was already empty and the label vanished)
-     * instead of growing it.
-     */
+    /* Style metrics affect node geometry; a new declaration needs re-arrangement. */
     g.structure_dirty = 1;
     note_diagnostic("");
     return 0;
