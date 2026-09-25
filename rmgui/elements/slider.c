@@ -1,71 +1,256 @@
-/* slider.c — the slider painters. */
+/* slider.c — the slider element. */
 #include "slider.h"
 
-#include <math.h>
+#include <limits.h>
 
-#include "draw.h"
+#include "paint.h"
+#include "paint_internal.h"
 
-void rmgui_slider_paint_int(rmgui_fb_t *fb, rmgui_rect_t r,
-                      const rmgui_style_resolved_t *style, int value,
-                      int maximum)
+/* The horizontal span the thumb's centre column travels. */
+typedef struct {
+    int64_t x, w;
+} slider_track_t;
+
+static slider_track_t slider_track(const rmgui_style_resolved_t *rs,
+                                   rmgui_rect_t rect)
 {
-    if (fb == NULL || style == NULL)
-        return;
-    int track_x=r.x+style->thumb_w/2;
-    int track_w=r.w-style->thumb_w;
-    int thumb_x=track_x+(maximum ? track_w*value/maximum : 0);
-    int track_y=r.y+(r.h-style->track_h)/2;
-    rmgui_draw_fill_rect(fb,track_x,track_y,track_w,style->track_h,
-        style->face.r,style->face.g,style->face.b,style->face.a);
-    rmgui_draw_fill_rect(fb,track_x,track_y,thumb_x-track_x,style->track_h,
-        style->fill.r,style->fill.g,style->fill.b,style->fill.a);
-    rmgui_draw_fill_rect(fb,thumb_x-style->thumb_w/2,r.y+2,style->thumb_w,
-        r.h-4,style->thumb.r,style->thumb.g,style->thumb.b,style->thumb.a);
-    rmgui_draw_rect(fb,thumb_x-style->thumb_w/2,r.y+2,style->thumb_w,
-        r.h-4,style->border.r,style->border.g,style->border.b,
-        style->border.a);
+    slider_track_t track;
+
+    track.x = (int64_t)rect.x + rs->thumb_w / 2;
+    track.w = (int64_t)rect.w - rs->thumb_w;
+    if (track.w < 0)
+        track.w = 0;
+    return track;
 }
 
-void rmgui_slider_paint(rmgui_fb_t *fb, rmgui_rect_t r,
-                            const rmgui_style_resolved_t *style, double value,
-                            double minimum, double maximum,
-                            const double *detents, size_t detent_count)
+/* The track column of `value`, clamped into [minimum, maximum]. */
+static int64_t slider_column(slider_track_t track, int minimum, int maximum,
+                             int value)
 {
-    int track_x;
-    int track_w;
+    if (maximum <= minimum)
+        return track.x;
+    if (value < minimum)
+        value = minimum;
+    if (value > maximum)
+        value = maximum;
+    return track.x + ((int64_t)value - minimum) * track.w /
+                         ((int64_t)maximum - minimum);
+}
+
+static int clamp_int(int64_t value)
+{
+    return value > INT_MAX ? INT_MAX : value < INT_MIN ? INT_MIN : (int)value;
+}
+
+int rmgui_slider_init(rmgui_slider_t *self, int minimum, int maximum,
+                      int value)
+{
+    if (self == NULL || minimum >= maximum || value < minimum ||
+        value > maximum)
+        return -1;
+    self->minimum = minimum;
+    self->maximum = maximum;
+    self->value = value;
+    self->states = 0;
+    self->capture = 0;
+    return 0;
+}
+
+rmgui_size_t rmgui_slider_measure(const rmgui_style_resolved_t *rs)
+{
+    rmgui_size_t size = {0, 0};
+
+    if (rs == NULL)
+        return size;
+    size.w = clamp_int(2 * (int64_t)rs->thumb_w);
+    size.h = clamp_int(
+        (int64_t)(rs->thumb_w > rs->track_h ? rs->thumb_w : rs->track_h) + 4);
+    return size;
+}
+
+rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_style_resolved_t *rs,
+                                     rmgui_rect_t rect,
+                                     const rmgui_slider_t *self)
+{
+    rmgui_rect_t thumb = {0, 0, 0, 0};
+    int64_t column;
+
+    if (rs == NULL || self == NULL)
+        return thumb;
+    column = slider_column(slider_track(rs, rect), self->minimum,
+                           self->maximum, self->value);
+    thumb.x = clamp_int(column - rs->thumb_w / 2);
+    thumb.y = clamp_int((int64_t)rect.y + 2);
+    thumb.w = rs->thumb_w;
+    thumb.h = rect.h > 4 ? rect.h - 4 : 0;
+    return thumb;
+}
+
+void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                        rmgui_rect_t rect, rmgui_rect_t clip,
+                        const rmgui_slider_t *self, const int *detents,
+                        size_t detent_count)
+{
+    rmgui_rect_t visible;
+    rmgui_rect_t thumb;
+    slider_track_t track;
+    int64_t column;
     int track_y;
-    int thumb_x;
-    double fraction;
+    int track_x;
     size_t i;
 
-    if (fb == NULL || style == NULL || (detent_count != 0 && detents == NULL))
+    if (fb == NULL || rs == NULL || self == NULL ||
+        (detents == NULL && detent_count != 0))
         return;
-    track_x = r.x + style->thumb_w / 2;
-    track_w = r.w - style->thumb_w;
-    track_y = r.y + (r.h - style->track_h) / 2;
-    fraction = (value - minimum) / (maximum - minimum);
-    thumb_x = track_x + (int)floor(fraction * track_w + 0.5);
-    rmgui_draw_fill_rect(fb, track_x, track_y, track_w + 1, style->track_h,
-                   style->face.r, style->face.g, style->face.b,
-                   style->face.a);
-    rmgui_draw_fill_rect(fb, track_x, track_y, thumb_x - track_x + 1,
-                   style->track_h, style->fill.r, style->fill.g,
-                   style->fill.b, style->fill.a);
-    rmgui_draw_rect(fb, track_x, track_y, track_w + 1, style->track_h,
-              style->border.r, style->border.g, style->border.b,
-              style->border.a);
-    for (i = 0; i < detent_count; ++i) {
-        double notch_fraction = (detents[i] - minimum) / (maximum - minimum);
-        int notch_x =
-            track_x + (int)floor(notch_fraction * track_w + 0.5);
-        rmgui_draw_fill_rect(fb, notch_x, track_y - 2, 1, style->track_h + 4,
-                       style->notch.r, style->notch.g, style->notch.b,
-                       style->notch.a);
+    visible = rmgui_rect_intersect(rect, clip);
+    track = slider_track(rs, rect);
+    track_x = clamp_int(track.x);
+    track_y = clamp_int((int64_t)rect.y + ((int64_t)rect.h - rs->track_h) / 2);
+    column = slider_column(track, self->minimum, self->maximum, self->value);
+    rmgui__paint_rule(fb, track_x, track_y, clamp_int(track.w), rs->track_h,
+                      visible, rs->face);
+    rmgui__paint_rule(fb, track_x, track_y, clamp_int(column - track.x),
+                      rs->track_h, visible, rs->fill);
+    for (i = 0; i < detent_count && self->minimum < self->maximum; ++i) {
+        if (detents[i] < self->minimum || detents[i] > self->maximum)
+            continue;
+        rmgui__paint_rule(fb,
+                          clamp_int(slider_column(track, self->minimum,
+                                                  self->maximum, detents[i])),
+                          track_y - 2, 1, rs->track_h + 4, visible, rs->notch);
     }
-    rmgui_draw_fill_rect(fb, thumb_x - style->thumb_w / 2, r.y + 2,
-                   style->thumb_w, r.h - 4, style->thumb.r, style->thumb.g,
-                   style->thumb.b, style->thumb.a);
-    rmgui_draw_rect(fb, thumb_x - style->thumb_w / 2, r.y + 2,
-              style->thumb_w, r.h - 4, style->focus.r, style->focus.g,
-              style->focus.b, style->focus.a);
+    thumb = rmgui_slider_thumb_rect(rs, rect, self);
+    rmgui__paint_rule(fb, thumb.x, thumb.y, thumb.w, thumb.h, visible,
+                      rs->thumb);
+    rmgui__paint_outline(fb, thumb, visible, rs->border);
+}
+
+/* The value pointer column `x` maps to, or the current value when the track
+ * has no width. */
+static int slider_value_at(const rmgui_slider_t *self,
+                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                           int x)
+{
+    slider_track_t track = slider_track(rs, rect);
+    int64_t range = (int64_t)self->maximum - self->minimum;
+    int64_t offset = (int64_t)x - track.x;
+
+    if (track.w <= 0)
+        return self->value;
+    if (offset < 0)
+        offset = 0;
+    if (offset > track.w)
+        offset = track.w;
+    return (int)(self->minimum + (offset * range + track.w / 2) / track.w);
+}
+
+/* The value `key` moves to, or the current value for a key the slider does
+ * not use (*used = 0). */
+static int slider_value_for_key(const rmgui_slider_t *self,
+                                rmgui_input_key_t key, int *used)
+{
+    int64_t range = (int64_t)self->maximum - self->minimum;
+    int64_t page = range / 10 > 1 ? range / 10 : 1;
+    int64_t value = self->value;
+
+    *used = 1;
+    switch (key) {
+    case RMGUI_INPUT_KEY_LEFT:
+    case RMGUI_INPUT_KEY_DOWN: value -= 1; break;
+    case RMGUI_INPUT_KEY_RIGHT:
+    case RMGUI_INPUT_KEY_UP: value += 1; break;
+    case RMGUI_INPUT_KEY_PAGE_DOWN: value -= page; break;
+    case RMGUI_INPUT_KEY_PAGE_UP: value += page; break;
+    case RMGUI_INPUT_KEY_HOME: value = self->minimum; break;
+    case RMGUI_INPUT_KEY_END: value = self->maximum; break;
+    default: *used = 0; break;
+    }
+    if (value < self->minimum)
+        value = self->minimum;
+    if (value > self->maximum)
+        value = self->maximum;
+    return (int)value;
+}
+
+static void set_state(rmgui_slider_t *self, unsigned state, int on)
+{
+    if (on)
+        self->states = (uint8_t)(self->states | state);
+    else
+        self->states = (uint8_t)(self->states & ~state);
+}
+
+static void slider_pointer(rmgui_slider_t *self,
+                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                           const rmgui_input_t *in, int enabled,
+                           rmgui_input_result_t *res)
+{
+    int x = in->u.pointer.x;
+    int inside = rmgui__paint_contains(rect, x, in->u.pointer.y);
+
+    set_state(self, RMGUI_STYLE_STATE_HOVER, inside);
+    res->consumed = (uint8_t)(inside || self->capture);
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside && enabled)
+        self->capture = 1;
+    if (!self->capture)
+        return;
+    self->value = slider_value_at(self, rs, rect, x);
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE)
+        self->capture = 0;
+}
+
+rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
+                                        const rmgui_style_resolved_t *rs,
+                                        rmgui_rect_t rect,
+                                        const rmgui_input_t *in)
+{
+    rmgui_input_result_t res = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    uint8_t before_states;
+    int before_value;
+    int enabled;
+    int used;
+
+    if (self == NULL || rs == NULL || in == NULL ||
+        self->minimum >= self->maximum || self->value < self->minimum ||
+        self->value > self->maximum)
+        return res;
+    before_states = self->states;
+    before_value = self->value;
+    enabled = (self->states & RMGUI_STYLE_STATE_DISABLED) == 0;
+    if (!enabled)
+        self->capture = 0;
+    switch (in->kind) {
+    case RMGUI_INPUT_KIND_POINTER_MOVE:
+    case RMGUI_INPUT_KIND_POINTER_PRESS:
+    case RMGUI_INPUT_KIND_POINTER_RELEASE:
+        slider_pointer(self, rs, rect, in, enabled, &res);
+        break;
+    case RMGUI_INPUT_KIND_POINTER_LEAVE:
+        set_state(self, RMGUI_STYLE_STATE_HOVER, 0);
+        self->capture = 0;
+        break;
+    case RMGUI_INPUT_KIND_KEY:
+        if (!enabled || (self->states & RMGUI_STYLE_STATE_FOCUSED) == 0)
+            break;
+        self->value = slider_value_for_key(self, in->u.key.key, &used);
+        res.consumed = (uint8_t)used;
+        break;
+    case RMGUI_INPUT_KIND_FOCUS_IN:
+    case RMGUI_INPUT_KIND_FOCUS_OUT:
+        set_state(self, RMGUI_STYLE_STATE_FOCUSED,
+                  in->kind == RMGUI_INPUT_KIND_FOCUS_IN);
+        res.consumed = 1;
+        break;
+    default:
+        break;
+    }
+    set_state(self, RMGUI_STYLE_STATE_PRESSED,
+              self->capture && (self->states & RMGUI_STYLE_STATE_HOVER) != 0);
+    if (self->value != before_value) {
+        res.kind = RMGUI_INPUT_RESULT_CHANGE;
+        res.value = self->value;
+    }
+    res.captured = self->capture;
+    res.repaint = self->states != before_states || self->value != before_value;
+    return res;
 }

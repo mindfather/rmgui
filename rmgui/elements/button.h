@@ -1,6 +1,9 @@
-/* button.h — the button element: face plus flowed, centred label. */
+/* button.h — the button element: a face with a flowed, centred label that
+ * activates on click completion or SPACE/ENTER. */
 #ifndef RMGUI_BUTTON_H
 #define RMGUI_BUTTON_H
+
+#include <stdint.h>
 
 #include "fb.h"
 #include "geom.h"
@@ -8,17 +11,53 @@
 #include "style.h"
 
 /*
- * Button face, then the label. The state SET comes from the record: PRESSED
- * shifts the label block one pixel down (the host's existing pixel) and
- * DISABLED composites `fill` over the face last. The stroke is reserved
- * OUTSIDE the padding (the HTML box model), so the content box is `r` inset
- * by pad + 1; the label is flowed through rmgui_text_flow_line at the content
- * width -- the same call and width the kernel measured the node with, so
- * line breaks agree by construction -- and each line is centred
- * horizontally with the block centred vertically.
+ * Retained button state; all-zero is the initial state.
+ * `states`: HOVER, PRESSED, FOCUSED are written by rmgui_button_input;
+ *           DISABLED and SELECTED belong to the host. The host paints the
+ *           set `states` (plus any host-only bits).
+ * `capture`: 1 while a press that began inside is held (input-owned).
  */
-void rmgui_button_paint(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
-                      const rmgui_style_resolved_t *style, const char *text,
-                      int font_size, int pad_x, int pad_y);
+typedef struct {
+    uint8_t states;
+    uint8_t capture;
+} rmgui_button_t;
+
+/*
+ * Minimum outer size of a BUTTON face showing `label` (NULL = empty):
+ * the label flowed with rmgui_text_flow_line_prefix at wrap width
+ * `max_w - 2 * inset.x` (unbounded when `max_w <= 0`), plus the
+ * rmgui_paint_face_inset on both sides. The height is at least `rs->min_h`
+ * and the width at least `rs->min_w`. `rs` is resolved for BUTTON; a NULL
+ * `rs` yields {0, 0}. A label of RMGUI_TEXT_MEASURE_CAP bytes or more, or
+ * one the installed font cannot measure, measures as an empty label.
+ */
+rmgui_size_t rmgui_button_measure(const rmgui_style_resolved_t *rs,
+                                  const char *label, int max_w);
+
+/*
+ * Paints the button face (`rs->face`, one-pixel `rs->border` stroke), then
+ * `label` flowed at the content-box width exactly as rmgui_button_measure
+ * flows it, each line centred horizontally and the block centred
+ * vertically (one pixel lower under PRESSED), in `rs->text`; under DISABLED
+ * `rs->fill` is composited over the whole face last. Writes only pixels
+ * inside the intersection of `rect` and `clip`. NULL `fb` or `rs` paints
+ * nothing; NULL `label` paints no label.
+ */
+void rmgui_button_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                        rmgui_rect_t rect, rmgui_rect_t clip,
+                        const char *label);
+
+/*
+ * Applies one event to the button whose arranged rect is `rect`.
+ * Pointer: HOVER follows the pointer; PRESS inside captures, and PRESSED
+ * holds while the captured pointer is inside; RELEASE ends the capture and
+ * reports ACTIVATE (value 0) when it lands inside. LEAVE clears HOVER,
+ * PRESSED and the capture. KEY SPACE/ENTER while FOCUSED reports ACTIVATE.
+ * FOCUS_IN/FOCUS_OUT set/clear FOCUSED. While DISABLED no result is
+ * reported, PRESSED and the capture are cleared, and HOVER/FOCUSED are
+ * still tracked. NULL `self` or `in` returns an all-zero result.
+ */
+rmgui_input_result_t rmgui_button_input(rmgui_button_t *self, rmgui_rect_t rect,
+                                        const rmgui_input_t *in);
 
 #endif /* RMGUI_BUTTON_H */
