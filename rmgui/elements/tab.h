@@ -1,56 +1,144 @@
-/* tab.h — the tab element: bounded content-tabs model, tab face and tab shelf. */
+/* tab.h — the tab element: a bounded strip of tabs, each owning one panel,
+ * with its selection model, the tab face and the shelf the strip sits on. */
 #ifndef RMGUI_TAB_H
 #define RMGUI_TAB_H
 
 #include <stddef.h>
 #include <stdint.h>
+
 #include "fb.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
 
-/* Bounded content tabs: IDs, not labels, associate a tab with exactly one
- * panel. Hosts arrange only the active panel and the visible tab interval.
- * Arrow/Home/End navigation selects enabled tabs; entering a panel restores
- * its remembered focus (or its declared first focus). */
+/* Largest tab count of one strip; `disabled` has one bit per tab. */
 #define RMGUI_TAB_MAX 16
+/* The `hover` / `pressed` value meaning "no tab". */
+#define RMGUI_TAB_NONE 0xFFu
+
+/*
+ * One tab: nonzero ids, unique within the strip, of the tab's own focus
+ * target and of its panel, plus the focus target entered on first visit to
+ * the panel (0: none).
+ */
 typedef struct {
     uint64_t tab_id, panel_id, first_focus;
-    int disabled;
 } rmgui_tab_item_t;
+
+/* Where rmgui_tab_select sends focus: the selected tab, or into its panel. */
+typedef enum {
+    RMGUI_TAB_FOCUS_KEEP,
+    RMGUI_TAB_FOCUS_ENTER_PANEL
+} rmgui_tab_focus_t;
+
+/*
+ * Retained strip state, caller-owned, written by rmgui_tab_init,
+ * rmgui_tab_viewport, rmgui_tab_select and rmgui_tab_input; the host reads
+ * `selected`, `first_visible`, `visible_count`, sets or clears
+ * RMGUI_STYLE_STATE_DISABLED in `states`, and may set or clear bits of
+ * `disabled` (disabling the selected tab leaves it selected).
+ *
+ * Invariants after a successful init: 1 <= count <= RMGUI_TAB_MAX;
+ * selected < count; 1 <= visible_count <= count;
+ * first_visible <= selected < first_visible + visible_count and
+ * first_visible + visible_count <= count; hover and pressed are a tab index
+ * or RMGUI_TAB_NONE.
+ */
 typedef struct {
     rmgui_tab_item_t items[RMGUI_TAB_MAX];
-    uint64_t saved_focus[RMGUI_TAB_MAX];
-    size_t count, selected, first_visible, visible_count;
+    uint64_t saved_focus[RMGUI_TAB_MAX]; /* focus to restore per panel, 0 none */
+    uint16_t disabled;                   /* bit i: tab i disabled */
+    uint8_t count, selected, first_visible, visible_count;
+    uint8_t hover;   /* tab under the pointer */
+    uint8_t pressed; /* tab the held press began on */
+    uint8_t states;  /* strip FOCUSED (input), DISABLED (host) */
 } rmgui_tab_t;
-int rmgui_tab_init(rmgui_tab_t *tabs,
-    const rmgui_tab_item_t *items, size_t count, size_t selected);
-void rmgui_tab_viewport(rmgui_tab_t *tabs, size_t capacity);
-int rmgui_tab_select(rmgui_tab_t *tabs, size_t selected,
-    uint64_t leaving_focus, int enter_panel, uint64_t *focus);
-int rmgui_tab_navigate(rmgui_tab_t *tabs, int direction, int edge,
-    uint64_t leaving_focus, uint64_t *focus);
-uint64_t rmgui_tab_panel(const rmgui_tab_t *tabs);
-uint64_t rmgui_tab_enter(const rmgui_tab_t *tabs);
 
 /*
- * Tab face: three (unselected: four) edges of the record's border colour,
- * which the resolver already set to `focus` under FOCUSED. SELECTED (from
- * the record's set) is what drops the bottom edge.
+ * Resets `self` to `count` tabs copied from `items`, `disabled_mask` bit i
+ * disabling tab i, `selected` selected, every tab visible. Returns 0, or -1
+ * (self unchanged) when self or items is NULL, count is 0 or above
+ * RMGUI_TAB_MAX, disabled_mask has a bit >= count, selected >= count or is
+ * disabled, or an id is 0 or repeated.
  */
-void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
-                   const rmgui_style_resolved_t *style, const char *text);
+int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
+                   size_t count, unsigned disabled_mask, size_t selected);
 
 /*
- * The shelf a row of tabs sits on: one border_w-thick rule of the record's
- * border colour along `strip`'s bottom edge, interrupted under the selected
- * tab's rect. A row of tabs reads as tabs because of this rule plus the
- * selected tab's missing bottom edge; pass a zero-width `selected` for a
- * strip whose selection is off-screen.
+ * Shows at most `capacity` tabs (0 counts as 1), moving first_visible the
+ * least distance that keeps the selected tab visible. Precondition: self
+ * initialized.
  */
-void rmgui_tab_paint_shelf(rmgui_fb_t *fb, rmgui_rect_t strip, rmgui_rect_t clip,
-                         const rmgui_style_resolved_t *style,
-                         rmgui_rect_t selected);
+void rmgui_tab_viewport(rmgui_tab_t *self, size_t capacity);
 
+/*
+ * Selects enabled tab `index`. A nonzero `leaving_focus` that is not a tab
+ * id is remembered as the previously selected panel's focus. When
+ * `out_focus` is non-NULL it receives the focus target to move to: the tab's
+ * id for RMGUI_TAB_FOCUS_KEEP, rmgui_tab_enter's result for
+ * RMGUI_TAB_FOCUS_ENTER_PANEL. Returns 0, or -1 (nothing changed) when self
+ * is NULL, index >= count or the tab is disabled.
+ */
+int rmgui_tab_select(rmgui_tab_t *self, size_t index, uint64_t leaving_focus,
+                     rmgui_tab_focus_t focus, uint64_t *out_focus);
+
+/* Panel id of the selected tab. Precondition: self initialized. */
+uint64_t rmgui_tab_panel(const rmgui_tab_t *self);
+
+/*
+ * Focus target to enter the selected panel with: its remembered focus, else
+ * its first_focus (0: none). Precondition: self initialized.
+ */
+uint64_t rmgui_tab_enter(const rmgui_tab_t *self);
+
+/*
+ * Minimum outer size of one tab: the label plus the TAB face inset on both
+ * sides; height max(rs->min_h, rs->line_height + both vertical insets). rs
+ * NULL returns {0, 0}; a NULL label measures as empty.
+ */
+rmgui_size_t rmgui_tab_measure(const rmgui_style_resolved_t *rs,
+                               const char *label);
+
+/*
+ * Paints one tab into `rect`: face, border_w edges in rs->border on three
+ * sides (four unless rs->states has SELECTED), and `label` at the padding
+ * origin. No pixel outside the intersection of rect and clip is written. fb
+ * or rs NULL paints nothing; a NULL label paints as empty.
+ */
+void rmgui_tab_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                     rmgui_rect_t rect, rmgui_rect_t clip, const char *label);
+
+/*
+ * Paints the shelf a strip of tabs sits on: a border_w-thick rule (1 when
+ * border_w <= 0) in rs->border along `strip`'s bottom edge, interrupted
+ * under `selected` (a zero-width `selected` for a selection that is not
+ * shown). No pixel outside clip is written. fb or rs NULL paints nothing.
+ */
+void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                           rmgui_rect_t strip, rmgui_rect_t clip,
+                           rmgui_rect_t selected);
+
+/*
+ * State set of tab `tab`: HOVER under the pointer, PRESSED while pressed and
+ * hovered, SELECTED for the selected tab, FOCUSED for the selected tab while
+ * the strip has focus, DISABLED for a disabled tab or while the strip is. A
+ * tab >= count returns NORMAL.
+ */
+rmgui_style_states_t rmgui_tab_states(const rmgui_tab_t *self, size_t tab);
+
+/*
+ * Applies one event. `tabs` holds the arranged rects of the `visible_count`
+ * tabs from first_visible. A click (press and release on the same enabled
+ * tab) selects it; LEFT/RIGHT select the previous/next enabled tab, wrapping;
+ * HOME/END select the first/last enabled tab. Selecting another tab returns
+ * CHANGE, value = its index; the host then asks rmgui_tab_enter where focus
+ * goes. Keys act whenever delivered; other keys are not consumed. Remembered
+ * panel focus is not touched (rmgui_tab_select does that). While DISABLED:
+ * returns NONE and tracks only HOVER and FOCUSED. self or in NULL returns
+ * NONE.
+ */
+rmgui_input_result_t rmgui_tab_input(rmgui_tab_t *self,
+                                     const rmgui_rect_t *tabs,
+                                     const rmgui_input_t *in);
 
 #endif /* RMGUI_TAB_H */

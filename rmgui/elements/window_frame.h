@@ -1,24 +1,7 @@
-/* uk_chrome.h — the desktop chrome passenger vocabulary (#876):
- * declaration structs (metrics, window declarations, desktop declaration)
- * and the produced catalog, plus the transactional rmgui_window_frame_catalog
- * entry point implemented in rmgui/uk_chrome.c. Allocation-free desktop
- * chrome geometry: the shell declares only frames, label widths, content
- * minimums and fixed metrics; the kernel produces every rectangle
- * consumed by paint and pointer hit-testing, half-open on their right and
- * bottom edges.
- *
- * State/authority owner: none — pure vocabulary; geometry authority is
- * uk_chrome.c at arrange time.
- *
- * Dependencies: rmgui_rect_t from uk_kernel.h (mutual include; uk_kernel.h
- * defines rmgui_rect_t before including this header).
- *
- * Boundary: library-side (rmgui) passenger header; included by uk_kernel.h
- * so consumers need no new include after the #876 move.
- *
- * Provenance: declarations moved byte-verbatim from client/src/uk_kernel.h
- * (#876); guard, doc and include lines are the split's additions.
- */
+/* window_frame.h — the window frame element (one window's chrome: arrange,
+ * measure, paint, control input) and the desktop chrome catalog a shell
+ * host arranges its taskbar, tray, clock, cursor and windows with. Every
+ * rectangle is in logical pixels, half-open on its right and bottom edges. */
 #ifndef RMGUI_WINDOW_FRAME_H
 #define RMGUI_WINDOW_FRAME_H
 
@@ -31,52 +14,88 @@
 #include "input.h"
 #include "style.h"
 
-/* Allocation-free desktop chrome geometry. The shell declares only frames,
- * label widths, content minimums, and fixed metrics; this kernel produces
- * every rectangle consumed by paint and pointer hit-testing. Rectangles are
- * half-open on their right and bottom edges. */
+/* Largest window count of one catalog declaration. */
 #define RMGUI_WINDOW_FRAME_MAX_WINDOWS 80
+/* Largest tray cell count of one catalog declaration. */
 #define RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS 3
 
+/* A window control; NONE is 0 so a zeroed rmgui_window_frame_t holds none. */
+typedef enum {
+    RMGUI_WINDOW_FRAME_CONTROL_NONE,
+    RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
+    RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE
+} rmgui_window_frame_control_t;
+
+/* Chrome of one declared window: framed shell window, or rounded card. */
+typedef enum {
+    RMGUI_WINDOW_FRAME_KIND_STANDARD,
+    RMGUI_WINDOW_FRAME_KIND_CARD
+} rmgui_window_frame_kind_t;
+
+/*
+ * Chrome metrics. Window offsets are from the frame's top-left, desktop
+ * offsets from the desktop's top-left.
+ */
 typedef struct {
-    int border;
-    int frame_inner_inset;
-    int title_h;
-    int content_top;
-    int close_w, close_h, close_right, close_top, close_face_inset;
-    int card_margin, card_close_hit, card_close_face;
-    int minimize_gap;
-    int resize_grip;
-    int resize_edge;
-    int title_label_top;
-    int font_h;
-    int taskbar_y, taskbar_h;
-    int taskbar_first_x, taskbar_gap, taskbar_label_pad_x;
-    int tray_cell_w;
-    size_t tray_count;
-    int clock_w, clock_right_pad, clock_label_w;
-    rmgui_rect_t start_orb;
-    int cursor_w, cursor_h;
+    int border;            /* frame edge thickness; title and content sit inside it, > 0 */
+    int frame_inner_inset; /* inset of the inner outline from the frame, > 0 */
+    int title_h;           /* title bar height, > 0 */
+    int content_top;       /* content top offset, >= border + title_h */
+    int close_w, close_h;  /* size of each control, > 0 */
+    int close_right;       /* frame right edge to the close control's right edge, >= 0 */
+    int close_top;         /* control top offset, >= 0 */
+    int close_face_inset;  /* face inset inside a control, 2 * inset <= close_w, close_h */
+    int card_margin;       /* CARD: close control right inset, in 793-unit card widths */
+    int card_close_hit;    /* CARD: close control size, in 500-unit card heights */
+    int card_close_face;   /* CARD: close face size, <= card_close_hit */
+    int minimize_gap;      /* gap between the minimize and close controls, >= 0 */
+    int resize_grip;       /* corner resize grip size, > 0 */
+    int resize_edge;       /* edge resize band thickness, > 0 */
+    int title_label_top;   /* title label top offset, >= 0 */
+    int font_h;            /* label line height, > 0 */
+    int taskbar_y, taskbar_h;      /* taskbar band offset (>= 0) and height (> 0) */
+    int taskbar_first_x;           /* first taskbar cell offset, >= 0 */
+    int taskbar_gap;               /* gap after each taskbar cell, >= 0 */
+    int taskbar_label_pad_x;       /* label inset inside a taskbar or clock cell, >= 0 */
+    int tray_cell_w;               /* tray cell width, >= 0 */
+    int clock_w, clock_right_pad;  /* clock cell minimum width and right margin, >= 0 */
+    int clock_label_w;             /* measured clock label width, >= 0 */
+    rmgui_rect_t start_orb;        /* start orb offset from the taskbar origin; w, h >= 0 */
+    int cursor_w, cursor_h;        /* cursor sprite size, > 0 */
+    size_t tray_count;             /* tray cells, <= RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS */
 } rmgui_window_frame_metrics_t;
 
+/* One declared window of a catalog. */
 typedef struct {
-    rmgui_rect_t frame;
-    int title_label_w;
-    int taskbar_desired_w;
-    int taskbar_min_w;
-    int min_content_w, min_content_h;
-    int chrome_kind; /* 0 = standard shell chrome, 1 = rounded card */
+    rmgui_rect_t frame;          /* outer frame; w, h >= 0 */
+    int title_label_w;           /* measured title width, >= 0 */
+    int taskbar_desired_w;       /* taskbar cell width wanted, >= taskbar_min_w */
+    int taskbar_min_w;           /* taskbar cell width floor, >= 0 */
+    int min_content_w, min_content_h; /* content minimum, >= 0 */
+    rmgui_window_frame_kind_t kind;
 } rmgui_window_frame_window_decl_t;
 
+/*
+ * A desktop declaration: windows[0..window_count) are arranged, the first
+ * taskbar_count of them also get taskbar cells.
+ */
 typedef struct {
-    rmgui_rect_t desktop;
+    rmgui_rect_t desktop; /* w, h > 0 */
     rmgui_window_frame_metrics_t metrics;
     rmgui_window_frame_window_decl_t windows[RMGUI_WINDOW_FRAME_MAX_WINDOWS];
-    size_t window_count;
-    size_t taskbar_count;
+    size_t window_count;  /* <= RMGUI_WINDOW_FRAME_MAX_WINDOWS */
+    size_t taskbar_count; /* <= window_count */
     int cursor_x, cursor_y;
 } rmgui_window_frame_decl_t;
 
+/*
+ * One arranged window. STANDARD: every rect below; title_label is the
+ * declared title width centred on the frame, narrowed and shifted to stay
+ * inside the title bar left of the minimize control. CARD: frame,
+ * frame_inner and content are the frame, close_button and close_face the
+ * card's close control, drag_handle the band left of it, the minimize and
+ * title rects are empty and card_radius is nonzero.
+ */
 typedef struct {
     rmgui_rect_t frame;
     rmgui_rect_t frame_inner;
@@ -88,12 +107,17 @@ typedef struct {
     rmgui_rect_t minimize_button;
     rmgui_rect_t minimize_face;
     rmgui_rect_t drag_handle;
-    rmgui_rect_t resize_lt, resize_rt, resize_lb, resize_rb;
-    rmgui_rect_t resize_l, resize_t, resize_r, resize_b;
-    int min_frame_w, min_frame_h;
-    int card_radius; /* nonzero only for card chrome */
+    rmgui_rect_t resize_lt, resize_rt, resize_lb, resize_rb; /* corner grips */
+    rmgui_rect_t resize_l, resize_t, resize_r, resize_b;     /* edge bands */
+    int min_frame_w, min_frame_h; /* frame size that holds the content minimum */
+    int card_radius;              /* nonzero only for CARD chrome */
 } rmgui_window_frame_window_t;
 
+/*
+ * An arranged desktop. Taskbar cells beyond the visible ones and tray cells
+ * beyond the visible ones are zero-width at their declared position, so
+ * indices keep mapping to declarations.
+ */
 typedef struct {
     rmgui_rect_t desktop_fill;
     rmgui_rect_t taskbar;
@@ -113,34 +137,81 @@ typedef struct {
     size_t window_count;
 } rmgui_window_frame_catalog_t;
 
-/* Transactional: invalid declarations return -1 without modifying `out`. */
+/* Retained control state of one window; zero-initialised is the initial
+ * state. The host sets or clears RMGUI_STYLE_STATE_DISABLED in `states`. */
+typedef struct {
+    uint8_t hover;   /* control under the pointer (rmgui_window_frame_control_t) */
+    uint8_t pressed; /* control the held press began on */
+    uint8_t capture; /* 1 while a press that began inside the frame is held */
+    uint8_t states;  /* HOVER/PRESSED/FOCUSED (input), DISABLED (host) */
+} rmgui_window_frame_t;
+
+/*
+ * Arranges a whole desktop. When taskbar cells, tray and clock do not fit,
+ * cells first shrink to their minimum, then tray cells drop from the end,
+ * then the clock, then trailing cells. Returns 0, or -1 (*out unchanged)
+ * when an argument is NULL, a declared value is outside its documented
+ * range, a window is smaller than its chrome, or a rect overflows int.
+ */
 int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *declaration,
-                      rmgui_window_frame_catalog_t *out);
+                               rmgui_window_frame_catalog_t *out);
 
 /*
- * Shell window chrome for one arranged rmgui_window_frame_window_t: outer and inner
- * frame, the title gradient and label, and the close/minimize faces with
- * their bevels and glyphs. The card-chrome arm stays with the host that owns
- * card windows; everything here is style plus arranged geometry.
+ * Arranges one STANDARD window at `frame` with the chrome metrics the
+ * WINDOW_FRAME record `rs` implies and a `title_label_w` wide title. Returns
+ * 0, or -1 (*out unchanged) when rs or out is NULL, title_label_w < 0, the
+ * record's metrics are invalid, or the frame is smaller than its chrome.
  */
-void rmgui_window_frame_paint(rmgui_fb_t *fb,
-                            const rmgui_window_frame_window_t *chrome,
-                            const rmgui_style_resolved_t *t, const char *title,
-                            int font_px);
+int rmgui_window_frame_arrange(const rmgui_style_resolved_t *rs,
+                               rmgui_rect_t frame, int title_label_w,
+                               rmgui_window_frame_window_t *out);
 
 /*
- * The chrome declaration a WINDOW_FRAME record implies: every metric
- * rmgui_window_frame_catalog needs that comes from the style, plus the four the host
- * owns (taskbar height, measured clock label, cursor extent). The tray slot
- * count, window and taskbar counts, desktop rect and cursor position stay
- * the caller's: they are not style. This is the ONE style->chrome mapping.
+ * Smallest frame rmgui_window_frame_arrange accepts whose content holds
+ * `content_min` and whose title bar shows a `title_label_w` wide title whole
+ * between the frame edge and the controls. Negative inputs count as 0; rs
+ * NULL returns {0, 0}.
  */
-void rmgui_window_frame_metrics(const rmgui_style_resolved_t *t, int taskbar_h,
-                              int clock_label_w, int cursor_w, int cursor_h,
-                              rmgui_window_frame_metrics_t *out);
+rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
+                                        int title_label_w,
+                                        rmgui_size_t content_min);
 
-/* The frame painter's draw.h gradient stop, shared with the host's taskbar
- * gradient. */
-rmgui_draw_vgrad_stop_t rmgui_window_frame_vgrad_stop(int row, rmgui_color_t color);
+/*
+ * Paints STANDARD chrome of an arranged window: outer and inner outlines,
+ * the title gradient, `title` (NULL: none) cut with "..." to title_label's
+ * width, and the close and minimize faces with bevels and glyphs, opaque in
+ * rs's colours. A CARD window paints nothing (card chrome is the host's). No
+ * pixel outside the intersection of window->frame and clip is written. fb,
+ * rs or window NULL paints nothing.
+ */
+void rmgui_window_frame_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                              const rmgui_window_frame_window_t *window,
+                              rmgui_rect_t clip, const char *title);
+
+/*
+ * Applies one event to an arranged window. A press inside the frame holds
+ * the pointer (PRESSED while it stays inside the frame); releasing it over
+ * the control the press began on returns ACTION, value = that
+ * rmgui_window_frame_control_t. HOVER follows the pointer over the frame.
+ * Keys are not consumed. While DISABLED: returns NONE and tracks only HOVER
+ * and FOCUSED. self, window or in NULL returns NONE.
+ */
+rmgui_input_result_t rmgui_window_frame_input(
+    rmgui_window_frame_t *self, const rmgui_window_frame_window_t *window,
+    const rmgui_input_t *in);
+
+/*
+ * Fills `out` with the metrics a WINDOW_FRAME record implies plus the host's
+ * taskbar height, measured clock label width and cursor size; tray_count is
+ * 0. rs or out NULL writes nothing.
+ */
+void rmgui_window_frame_metrics(const rmgui_style_resolved_t *rs,
+                                int taskbar_h, int clock_label_w,
+                                int cursor_w, int cursor_h,
+                                rmgui_window_frame_metrics_t *out);
+
+/* The rmgui_draw_vgrad stop painting `color` at `row`. */
+rmgui_draw_vgrad_stop_t rmgui_window_frame_vgrad_stop(int row,
+                                                      rmgui_color_t color);
 
 #endif /* RMGUI_WINDOW_FRAME_H */

@@ -1,18 +1,17 @@
-/* context_menu.h — the context menu element: action vocabulary, geometry and painter. */
+/* context_menu.h — the context menu element: the fixed edit-action
+ * vocabulary, its geometry, painter and input. */
 #ifndef RMGUI_CONTEXT_MENU_H
 #define RMGUI_CONTEXT_MENU_H
+
+#include <stddef.h>
+#include <stdint.h>
 
 #include "fb.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
 
-/*
- * The context menu vocabulary is part of the element: every host gets the
- * same actions and order instead of constructing a program-local popup.
- * The host resolves one CONTEXT_MENU record per action with that action's
- * combinable state set, plus one NORMAL record for the container.
- */
+/* The menu's actions, in painted order. */
 typedef enum {
     RMGUI_CONTEXT_MENU_ACTION_CUT,
     RMGUI_CONTEXT_MENU_ACTION_COPY,
@@ -21,16 +20,87 @@ typedef enum {
     RMGUI_CONTEXT_MENU_ACTION_COUNT
 } rmgui_context_menu_action_t;
 
+/* The `hover` / `pressed` / `focus` value meaning "no action". */
+#define RMGUI_CONTEXT_MENU_NONE 0xFFu
+
+/*
+ * Retained menu state, caller-owned, written by rmgui_context_menu_init and
+ * rmgui_context_menu_input; the host owns `disabled` (bit a: action a
+ * disabled) and RMGUI_STYLE_STATE_DISABLED in `states`. hover, pressed and
+ * focus are an action or RMGUI_CONTEXT_MENU_NONE.
+ */
+typedef struct {
+    uint8_t hover;    /* action under the pointer */
+    uint8_t pressed;  /* action the held press began on */
+    uint8_t focus;    /* action ENTER picks */
+    uint8_t disabled; /* host: bit a disables action a */
+    uint8_t states;   /* menu FOCUSED (input), DISABLED (host) */
+} rmgui_context_menu_t;
+
+/*
+ * Resets `self` to a menu with no hovered, pressed or focused action and
+ * `disabled_mask` disabling actions. Returns 0, or -1 (self unchanged) when
+ * self is NULL or disabled_mask has a bit >= RMGUI_CONTEXT_MENU_ACTION_COUNT.
+ */
+int rmgui_context_menu_init(rmgui_context_menu_t *self, unsigned disabled_mask);
+
+/* Static English label of `action`; "" for a value outside the enum. */
 const char *rmgui_context_menu_action_label(rmgui_context_menu_action_t action);
-void rmgui_context_menu_measure(const rmgui_style_resolved_t *style,
-                                    int *width, int *height);
-rmgui_rect_t rmgui_context_menu_action_rect(
-    rmgui_rect_t menu, const rmgui_style_resolved_t *style,
-    rmgui_context_menu_action_t action);
+
+/*
+ * Outer size of the menu: rs->min_w wide action rows plus border and
+ * padding on both sides; RMGUI_CONTEXT_MENU_ACTION_COUNT rows of rs->min_h,
+ * the separator gap and border and padding on both ends. rs NULL returns
+ * {0, 0}.
+ */
+rmgui_size_t rmgui_context_menu_measure(const rmgui_style_resolved_t *rs);
+
+/*
+ * Row rect of `action` inside a menu arranged at `menu`: inset by border_w
+ * horizontally, stacked from border_w + pad_y at rs->min_h per row, with the
+ * separator gap before SELECT_ALL. rs NULL or an action outside the enum
+ * returns a zero-size rect at menu's origin.
+ */
+rmgui_rect_t rmgui_context_menu_action_rect(rmgui_rect_t menu,
+                                            const rmgui_style_resolved_t *rs,
+                                            rmgui_context_menu_action_t action);
+
+/*
+ * State set of `action`: HOVER under the pointer, PRESSED while pressed and
+ * hovered, FOCUSED for the focused action, DISABLED for a disabled action or
+ * while the menu is. An action outside the enum returns NORMAL.
+ */
+rmgui_style_states_t rmgui_context_menu_states(const rmgui_context_menu_t *self,
+                                               rmgui_context_menu_action_t action);
+
+/*
+ * Paints the menu at `rect`: rs's surface and border_w border, a one-pixel
+ * separator in the gap before SELECT_ALL when rs->gap > 0, and each action
+ * row with its own record `actions[a]` (face, focus ring under FOCUSED,
+ * label). The host resolves `actions[a]` for rmgui_context_menu_states(a).
+ * No pixel outside the intersection of rect and clip is written. fb, rs or
+ * actions NULL paints nothing.
+ */
 void rmgui_context_menu_paint(
-    rmgui_fb_t *fb, rmgui_rect_t menu, rmgui_rect_t clip,
-    const rmgui_style_resolved_t *menu_style,
-    const rmgui_style_resolved_t
-        action_styles[RMGUI_CONTEXT_MENU_ACTION_COUNT]);
+    rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+    const rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT],
+    rmgui_rect_t rect, rmgui_rect_t clip);
+
+/*
+ * Applies one event to the menu arranged at `rect` with container record
+ * `rs`. A click (press and release on the same enabled action) or ENTER on
+ * the focused enabled action returns ACTION, value = the action; UP/DOWN move
+ * focus to the previous/next enabled action, wrapping; ESC, or a press
+ * outside `rect`, returns CANCEL (the outside press is not consumed so the
+ * host routes it on). ACTION and CANCEL reset hover, pressed and focus: the
+ * host closes the menu. While the menu is open the host delivers every
+ * pointer and key event to it first. Keys act whenever delivered; other keys
+ * are not consumed. While DISABLED: returns NONE and tracks only HOVER and
+ * FOCUSED. self, rs or in NULL returns NONE.
+ */
+rmgui_input_result_t rmgui_context_menu_input(rmgui_context_menu_t *self,
+                                              const rmgui_style_resolved_t *rs,
+                                              rmgui_rect_t rect,
+                                              const rmgui_input_t *in);
 
 #endif /* RMGUI_CONTEXT_MENU_H */

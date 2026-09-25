@@ -1,221 +1,475 @@
-/* dropdown.c — dropdown selection/viewport state and the row painter. */
+/* dropdown.c — dropdown state machine, measure and closed-row painter. */
 #include "dropdown.h"
 
 #include <string.h>
 
-#include "draw.h"
 #include "font.h"
 #include "paint.h"
+#include "paint_internal.h"
 
-static size_t dropdown_clamp(size_t value, size_t option_count)
+enum { CAPTURE_NONE, CAPTURE_ROW, CAPTURE_OPTION };
+
+#define POINTER_STATES (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)
+
+static const char ELLIPSIS[] = "...";
+
+static int contains(rmgui_rect_t r, int x, int y)
 {
-    return option_count == 0 ? 0 :
-           value < option_count ? value : option_count - 1u;
+    return x >= r.x && y >= r.y && (int64_t)x < (int64_t)r.x + r.w &&
+           (int64_t)y < (int64_t)r.y + r.h;
 }
 
-static void dropdown_reveal(rmgui_dropdown_t *dropdown, size_t option_count,
-                            size_t visible_rows)
+static rmgui_input_result_t result(rmgui_input_result_kind_t kind, int value,
+                                   int consumed)
 {
-    size_t maximum_first;
-    if (dropdown == NULL)
-        return;
-    if (visible_rows == 0)
-        visible_rows = 1;
-    if (visible_rows > option_count)
-        visible_rows = option_count;
-    maximum_first = option_count > visible_rows
-                        ? option_count - visible_rows : 0;
-    if (dropdown->highlighted < dropdown->first_visible)
-        dropdown->first_visible = dropdown->highlighted;
-    else if (visible_rows != 0 &&
-             dropdown->highlighted >=
-                 dropdown->first_visible + visible_rows)
-        dropdown->first_visible =
-            dropdown->highlighted - visible_rows + 1u;
-    if (dropdown->first_visible > maximum_first)
-        dropdown->first_visible = maximum_first;
+    rmgui_input_result_t r;
+    r.kind = kind;
+    r.value = value;
+    r.consumed = (unsigned char)consumed;
+    r.captured = 0;
+    r.repaint = 0;
+    return r;
 }
 
-void rmgui_dropdown_init(rmgui_dropdown_t *dropdown, size_t selected)
+/* Scrolls the popup the least distance that shows the highlighted option. */
+static void reveal(rmgui_dropdown_t *self)
 {
-    if (dropdown == NULL)
-        return;
-    memset(dropdown, 0, sizeof *dropdown);
-    dropdown->selected = selected;
-    dropdown->highlighted = selected;
+    if (self->highlighted < self->first_visible)
+        self->first_visible = self->highlighted;
+    else if (self->highlighted - self->first_visible >= self->visible_rows)
+        self->first_visible =
+            (uint16_t)(self->highlighted - self->visible_rows + 1u);
 }
 
-void rmgui_dropdown_sync(rmgui_dropdown_t *dropdown, size_t option_count,
-                      size_t selected)
+static void popup_open(rmgui_dropdown_t *self)
 {
-    if (dropdown == NULL)
-        return;
-    dropdown->selected = dropdown_clamp(selected, option_count);
-    if (!dropdown->open)
-        dropdown->highlighted = dropdown->selected;
-    else
-        dropdown->highlighted =
-            dropdown_clamp(dropdown->highlighted, option_count);
-    if (dropdown->first_visible >= option_count)
-        dropdown->first_visible = 0;
+    self->open = 1;
+    self->highlighted = self->selected;
+    self->hover = self->pressed = RMGUI_DROPDOWN_NONE;
+    reveal(self);
 }
 
-void rmgui_dropdown_open(rmgui_dropdown_t *dropdown, size_t option_count,
-                      size_t visible_rows)
+static void popup_close(rmgui_dropdown_t *self)
 {
-    if (dropdown == NULL || option_count == 0)
-        return;
-    dropdown->open = 1;
-    dropdown->highlighted =
-        dropdown_clamp(dropdown->selected, option_count);
-    dropdown_reveal(dropdown, option_count, visible_rows);
+    self->open = 0;
+    self->highlighted = self->selected;
+    self->hover = self->pressed = RMGUI_DROPDOWN_NONE;
+    if (self->capture == CAPTURE_OPTION)
+        self->capture = CAPTURE_NONE;
 }
 
-void rmgui_dropdown_close(rmgui_dropdown_t *dropdown)
+static rmgui_input_result_t pick(rmgui_dropdown_t *self, uint16_t option)
 {
-    if (dropdown == NULL)
-        return;
-    dropdown->open = 0;
-    dropdown->dragging = 0;
-    dropdown->highlighted = dropdown->selected;
+    self->selected = option;
+    popup_close(self);
+    return result(RMGUI_INPUT_RESULT_CHANGE, option, 1);
 }
 
-void rmgui_dropdown_move(rmgui_dropdown_t *dropdown, size_t option_count,
-                      size_t visible_rows, int delta)
+/* Popup option under (x, y), or RMGUI_DROPDOWN_NONE. */
+static uint16_t option_at(const rmgui_dropdown_t *self,
+                          const rmgui_rect_t *options, int x, int y)
 {
-    size_t amount;
-    if (dropdown == NULL || !dropdown->open || option_count == 0 ||
-        delta == 0)
-        return;
-    amount = delta < 0 ? (size_t)(-(long long)delta) : (size_t)delta;
-    amount %= option_count;
-    if (delta < 0)
-        dropdown->highlighted =
-            (dropdown->highlighted + option_count - amount) % option_count;
-    else
-        dropdown->highlighted =
-            (dropdown->highlighted + amount) % option_count;
-    dropdown_reveal(dropdown, option_count, visible_rows);
+    uint16_t row;
+    if (!self->open || options == NULL)
+        return RMGUI_DROPDOWN_NONE;
+    for (row = 0; row < self->visible_rows; ++row)
+        if (contains(options[row], x, y))
+            return (uint16_t)(self->first_visible + row);
+    return RMGUI_DROPDOWN_NONE;
 }
 
-void rmgui_dropdown_scroll(rmgui_dropdown_t *dropdown, size_t option_count,
-                        size_t visible_rows, int delta)
+/* HOVER/PRESSED of the closed row and the hovered option for (x, y). */
+static void track(rmgui_dropdown_t *self, rmgui_rect_t row,
+                  const rmgui_rect_t *options, int x, int y)
 {
-    long long target;
-    if (dropdown == NULL || !dropdown->open || option_count == 0 ||
-        delta == 0)
-        return;
-    target = (long long)dropdown->highlighted + delta;
-    if (target < 0)
-        target = 0;
-    if ((size_t)target >= option_count)
-        target = (long long)option_count - 1;
-    dropdown->highlighted = (size_t)target;
-    dropdown_reveal(dropdown, option_count, visible_rows);
-}
-
-void rmgui_dropdown_drag_begin(rmgui_dropdown_t *dropdown, int pointer_y,
-                            int thumb_y)
-{
-    if (dropdown == NULL || !dropdown->open)
-        return;
-    dropdown->dragging = 1;
-    dropdown->drag_anchor_y = pointer_y - thumb_y;
-}
-
-void rmgui_dropdown_drag(rmgui_dropdown_t *dropdown, size_t option_count,
-                      size_t visible_rows, int pointer_y,
-                      int track_y, int track_h, int thumb_h)
-{
-    size_t maximum_first;
-    int travel;
-    int position;
-    if (dropdown == NULL || !dropdown->open || !dropdown->dragging ||
-        option_count <= visible_rows || track_h <= 0 || thumb_h <= 0)
-        return;
-    maximum_first = option_count - visible_rows;
-    travel = track_h - thumb_h;
-    if (travel <= 0) {
-        dropdown->first_visible = 0;
-        return;
+    self->states &= (uint8_t)~POINTER_STATES;
+    if (contains(row, x, y)) {
+        self->states |= RMGUI_STYLE_STATE_HOVER;
+        if (self->capture == CAPTURE_ROW)
+            self->states |= RMGUI_STYLE_STATE_PRESSED;
     }
-    position = pointer_y - dropdown->drag_anchor_y - track_y;
-    if (position < 0)
-        position = 0;
-    if (position > travel)
-        position = travel;
-    dropdown->first_visible =
-        (size_t)(((long long)position * (long long)maximum_first +
-                  travel / 2) / travel);
-    if (dropdown->highlighted < dropdown->first_visible)
-        dropdown->highlighted = dropdown->first_visible;
-    else if (dropdown->highlighted >=
-             dropdown->first_visible + visible_rows)
-        dropdown->highlighted =
-            dropdown->first_visible + visible_rows - 1u;
+    self->hover = option_at(self, options, x, y);
 }
 
-void rmgui_dropdown_drag_end(rmgui_dropdown_t *dropdown)
+static rmgui_input_result_t press(rmgui_dropdown_t *self, int on_row)
 {
-    if (dropdown != NULL)
-        dropdown->dragging = 0;
+    if (on_row) {
+        self->capture = CAPTURE_ROW;
+        self->states |= RMGUI_STYLE_STATE_PRESSED;
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+    }
+    if (self->hover != RMGUI_DROPDOWN_NONE) {
+        self->capture = CAPTURE_OPTION;
+        self->pressed = self->hover;
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+    }
+    if (!self->open)
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    popup_close(self);
+    return result(RMGUI_INPUT_RESULT_CANCEL, 0, 0);
 }
 
-int rmgui_dropdown_commit(rmgui_dropdown_t *dropdown, size_t option_count,
-                       size_t *selected)
+static rmgui_input_result_t release(rmgui_dropdown_t *self, int on_row)
 {
-    if (dropdown == NULL || selected == NULL || !dropdown->open ||
-        option_count == 0)
+    uint8_t capture = self->capture;
+    uint16_t pressed = self->pressed;
+
+    self->capture = CAPTURE_NONE;
+    self->pressed = RMGUI_DROPDOWN_NONE;
+    self->states &= (uint8_t)~RMGUI_STYLE_STATE_PRESSED;
+    if (capture == CAPTURE_OPTION)
+        return self->hover == pressed ? pick(self, pressed)
+                                      : result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+    if (capture != CAPTURE_ROW)
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    if (!on_row)
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+    if (self->open) {
+        popup_close(self);
+        return result(RMGUI_INPUT_RESULT_CANCEL, 0, 1);
+    }
+    popup_open(self);
+    return result(RMGUI_INPUT_RESULT_OPEN, 0, 1);
+}
+
+static rmgui_input_result_t pointer(rmgui_dropdown_t *self, rmgui_rect_t row,
+                                    const rmgui_rect_t *options,
+                                    const rmgui_input_t *in)
+{
+    int x = in->u.pointer.x;
+    int y = in->u.pointer.y;
+    int on_row = contains(row, x, y);
+
+    track(self, row, options, x, y);
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS)
+        return press(self, on_row);
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE)
+        return release(self, on_row);
+    return result(RMGUI_INPUT_RESULT_NONE, 0,
+                  on_row || self->hover != RMGUI_DROPDOWN_NONE ||
+                      self->capture != CAPTURE_NONE);
+}
+
+static rmgui_input_result_t wheel(rmgui_dropdown_t *self, rmgui_rect_t row,
+                                  const rmgui_rect_t *options,
+                                  const rmgui_input_t *in)
+{
+    int x = in->u.wheel.x;
+    int y = in->u.wheel.y;
+    int64_t first;
+    int64_t last_first;
+
+    if (!self->open || (!contains(row, x, y) &&
+                        option_at(self, options, x, y) == RMGUI_DROPDOWN_NONE))
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    last_first = (int64_t)self->count - self->visible_rows;
+    first = (int64_t)self->first_visible + in->u.wheel.notches;
+    if (first < 0)
+        first = 0;
+    if (first > last_first)
+        first = last_first;
+    if (first != self->first_visible) {
+        self->first_visible = (uint16_t)first;
+        self->hover = RMGUI_DROPDOWN_NONE;
+    }
+    return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+}
+
+/* The option `key` moves the highlight to, or -1 when `key` does not move it. */
+static int highlight_target(const rmgui_dropdown_t *self, rmgui_input_key_t key)
+{
+    int at = self->highlighted;
+    int last = self->count - 1;
+    int page = self->visible_rows;
+
+    switch (key) {
+    case RMGUI_INPUT_KEY_UP:
+        return at > 0 ? at - 1 : 0;
+    case RMGUI_INPUT_KEY_DOWN:
+        return at < last ? at + 1 : last;
+    case RMGUI_INPUT_KEY_PAGE_UP:
+        return at > page ? at - page : 0;
+    case RMGUI_INPUT_KEY_PAGE_DOWN:
+        return last - at > page ? at + page : last;
+    case RMGUI_INPUT_KEY_HOME:
         return 0;
-    dropdown->selected =
-        dropdown_clamp(dropdown->highlighted, option_count);
-    *selected = dropdown->selected;
-    rmgui_dropdown_close(dropdown);
-    return 1;
+    case RMGUI_INPUT_KEY_END:
+        return last;
+    default:
+        return -1;
+    }
 }
 
-void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
-                            const rmgui_style_resolved_t *style,
-                            const char *label, int chevron, int chevron_w,
-                            rmgui_color_t chevron_color)
+static rmgui_input_result_t key(rmgui_dropdown_t *self, rmgui_input_key_t key)
 {
-    char visible[RMGUI_PAINT_TEXT_CAP];
-    rmgui_rect_t content;
-    rmgui_rect_t ink;
-    int text_width;
+    int target;
 
-    if (fb == NULL || style == NULL)
-        return;
-    /* This face draws its label straight into the framebuffer rather than
-     * through rmgui_paint_text, so it is the one face whose label a
-     * padding the element did not grow for could push out of the row and
-     * over its neighbours. The label lives in the row's own content box, and
-     * that box is what clips it. */
-    content = rmgui_paint_content_box(r, rmgui_paint_face_inset(
-                                           RMGUI_STYLE_CLASS_DROPDOWN, style));
-    text_width = content.w - chevron_w;
-    rmgui_draw_fill_rect(fb, r.x, r.y, r.w, r.h, style->face.r, style->face.g,
-                   style->face.b, style->face.a);
-    rmgui_draw_rect(fb, r.x, r.y, r.w, r.h,
-              style->border.r, style->border.g, style->border.b,
-              style->border.a);
-    if (text_width < 0)
-        text_width = 0;
-    (void)rmgui_style_ellipsize(label, style->font_px, text_width,
-                             visible, sizeof visible);
-    ink = rmgui_rect_intersect(clip, content);
-    rmgui_font_draw_scaled_clipped(
-        fb, content.x, r.y + (r.h - style->line_height) / 2,
-        visible, style->font_px, 1.0, ink.x, ink.y, ink.w, ink.h,
-        style->text.r, style->text.g, style->text.b, style->text.a);
-    if (chevron) {
-        int cx = content.x + content.w - 3;
-        int cy = r.y + r.h / 2 - 1;
-        rmgui_draw_line(fb, cx - 3, cy - 2, cx, cy + 1,
-                  chevron_color.r, chevron_color.g, chevron_color.b,
-                  chevron_color.a);
-        rmgui_draw_line(fb, cx, cy + 1, cx + 3, cy - 2,
-                  chevron_color.r, chevron_color.g, chevron_color.b,
-                  chevron_color.a);
+    if (!self->open) {
+        if (key != RMGUI_INPUT_KEY_SPACE && key != RMGUI_INPUT_KEY_ENTER)
+            return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+        popup_open(self);
+        return result(RMGUI_INPUT_RESULT_OPEN, 0, 1);
     }
+    if (key == RMGUI_INPUT_KEY_ESCAPE) {
+        popup_close(self);
+        return result(RMGUI_INPUT_RESULT_CANCEL, 0, 1);
+    }
+    if (key == RMGUI_INPUT_KEY_ENTER)
+        return pick(self, self->highlighted);
+    target = highlight_target(self, key);
+    if (target < 0)
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    self->highlighted = (uint16_t)target;
+    reveal(self);
+    return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+}
+
+static rmgui_input_result_t focus(rmgui_dropdown_t *self, int focused)
+{
+    if (focused)
+        self->states |= RMGUI_STYLE_STATE_FOCUSED;
+    else
+        self->states &= (uint8_t)~RMGUI_STYLE_STATE_FOCUSED;
+    return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+}
+
+static rmgui_input_result_t disabled(rmgui_dropdown_t *self, rmgui_rect_t row,
+                                     const rmgui_input_t *in)
+{
+    rmgui_input_result_t r = result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+
+    self->capture = CAPTURE_NONE;
+    self->pressed = RMGUI_DROPDOWN_NONE;
+    self->states &= (uint8_t)~RMGUI_STYLE_STATE_PRESSED;
+    switch (in->kind) {
+    case RMGUI_INPUT_KIND_POINTER_MOVE:
+    case RMGUI_INPUT_KIND_POINTER_PRESS:
+    case RMGUI_INPUT_KIND_POINTER_RELEASE:
+        track(self, row, NULL, in->u.pointer.x, in->u.pointer.y);
+        break;
+    case RMGUI_INPUT_KIND_POINTER_LEAVE:
+        self->states &= (uint8_t)~POINTER_STATES;
+        self->hover = RMGUI_DROPDOWN_NONE;
+        break;
+    case RMGUI_INPUT_KIND_FOCUS_IN:
+    case RMGUI_INPUT_KIND_FOCUS_OUT:
+        r = focus(self, in->kind == RMGUI_INPUT_KIND_FOCUS_IN);
+        break;
+    default:
+        break;
+    }
+    if (self->open) {
+        popup_close(self);
+        r.kind = RMGUI_INPUT_RESULT_CANCEL;
+    }
+    return r;
+}
+
+/* 1 when the painted state (closed row set, popup contents) differs. */
+static int painted_differs(const rmgui_dropdown_t *a, const rmgui_dropdown_t *b)
+{
+    return a->states != b->states || a->open != b->open ||
+           a->selected != b->selected || a->highlighted != b->highlighted ||
+           a->first_visible != b->first_visible || a->hover != b->hover ||
+           a->pressed != b->pressed;
+}
+
+int rmgui_dropdown_init(rmgui_dropdown_t *self, size_t count,
+                        size_t visible_rows, size_t selected)
+{
+    if (self == NULL || count == 0 || count > RMGUI_DROPDOWN_MAX_OPTIONS ||
+        visible_rows == 0 || visible_rows > count || selected >= count)
+        return -1;
+    memset(self, 0, sizeof *self);
+    self->count = (uint16_t)count;
+    self->visible_rows = (uint16_t)visible_rows;
+    self->selected = self->highlighted = (uint16_t)selected;
+    self->hover = self->pressed = RMGUI_DROPDOWN_NONE;
+    reveal(self);
+    return 0;
+}
+
+rmgui_input_result_t rmgui_dropdown_input(rmgui_dropdown_t *self,
+                                          rmgui_rect_t row,
+                                          const rmgui_rect_t *options,
+                                          const rmgui_input_t *in)
+{
+    rmgui_input_result_t r = result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    rmgui_dropdown_t before;
+
+    if (self == NULL || in == NULL)
+        return r;
+    before = *self;
+    if (self->states & RMGUI_STYLE_STATE_DISABLED) {
+        r = disabled(self, row, in);
+    } else {
+        switch (in->kind) {
+        case RMGUI_INPUT_KIND_POINTER_MOVE:
+        case RMGUI_INPUT_KIND_POINTER_PRESS:
+        case RMGUI_INPUT_KIND_POINTER_RELEASE:
+            r = pointer(self, row, options, in);
+            break;
+        case RMGUI_INPUT_KIND_POINTER_LEAVE:
+            self->states &= (uint8_t)~POINTER_STATES;
+            self->hover = self->pressed = RMGUI_DROPDOWN_NONE;
+            self->capture = CAPTURE_NONE;
+            break;
+        case RMGUI_INPUT_KIND_WHEEL:
+            r = wheel(self, row, options, in);
+            break;
+        case RMGUI_INPUT_KIND_KEY:
+            r = key(self, in->u.key.key);
+            break;
+        case RMGUI_INPUT_KIND_FOCUS_IN:
+        case RMGUI_INPUT_KIND_FOCUS_OUT:
+            r = focus(self, in->kind == RMGUI_INPUT_KIND_FOCUS_IN);
+            break;
+        case RMGUI_INPUT_KIND_TEXT:
+            break;
+        }
+    }
+    r.captured = self->capture != CAPTURE_NONE;
+    r.repaint = (unsigned char)painted_differs(&before, self);
+    return r;
+}
+
+rmgui_style_states_t rmgui_dropdown_option_states(const rmgui_dropdown_t *self,
+                                                  size_t option)
+{
+    rmgui_style_states_t states = RMGUI_STYLE_STATE_NORMAL;
+
+    if (self == NULL || option >= self->count)
+        return states;
+    if (option == self->hover) {
+        states |= RMGUI_STYLE_STATE_HOVER;
+        if (option == self->pressed)
+            states |= RMGUI_STYLE_STATE_PRESSED;
+    }
+    if (option == self->selected)
+        states |= RMGUI_STYLE_STATE_SELECTED;
+    if (self->open && option == self->highlighted)
+        states |= RMGUI_STYLE_STATE_FOCUSED;
+    if (self->states & RMGUI_STYLE_STATE_DISABLED)
+        states |= RMGUI_STYLE_STATE_DISABLED;
+    return states;
+}
+
+rmgui_size_t rmgui_dropdown_measure(const rmgui_style_resolved_t *rs,
+                                    const char *const *labels, size_t count)
+{
+    rmgui_size_t size = {0, 0};
+    rmgui_paint_inset_t inset;
+    int widest = 0;
+    size_t i;
+
+    if (rs == NULL || (labels == NULL && count > 0))
+        return size;
+    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs);
+    for (i = 0; i < count; ++i) {
+        int w = rmgui_font_measure(labels[i] != NULL ? labels[i] : "",
+                                   rs->font_px);
+        if (w > widest)
+            widest = w;
+    }
+    size.w = widest + rs->chevron_w + 2 * inset.x;
+    size.h = rs->line_height + 2 * inset.y;
+    if (size.h < rs->min_h)
+        size.h = rs->min_h;
+    return size;
+}
+
+static void draw_text(rmgui_fb_t *fb, int x, int y, const char *text,
+                      int font_px, rmgui_rect_t ink, rmgui_color_t color)
+{
+    rmgui_font_draw_scaled_clipped(fb, x, y, text, font_px, 1.0, ink.x, ink.y,
+                                   ink.w, ink.h, color.r, color.g, color.b,
+                                   color.a);
+}
+
+/*
+ * Draws `text` from (x, y) cut to `width` pixels: whole when it fits,
+ * otherwise the longest prefix that leaves room for "..." followed by "..."
+ * (the dots are dropped when they alone are wider than `width`). Nothing is
+ * written outside `ink`.
+ */
+static void draw_fitted(rmgui_fb_t *fb, int x, int y, const char *text,
+                        int font_px, int width, rmgui_rect_t ink,
+                        rmgui_color_t color)
+{
+    size_t length = strlen(text);
+    size_t take;
+    int dots_w;
+    int prefix_w;
+    rmgui_rect_t cut = ink;
+
+    if (ink.w <= 0 || ink.h <= 0)
+        return;
+    if (width < 0)
+        width = 0;
+    if (rmgui_font_fit(text, length, font_px, width) == length) {
+        draw_text(fb, x, y, text, font_px, ink, color);
+        return;
+    }
+    dots_w = rmgui_font_measure(ELLIPSIS, font_px);
+    take = rmgui_font_fit(text, length, font_px,
+                          width > dots_w ? width - dots_w : 0);
+    prefix_w = rmgui_font_measure_n(text, take, font_px);
+    if ((int64_t)x + prefix_w < (int64_t)cut.x + cut.w)
+        cut.w = (int)((int64_t)x + prefix_w - cut.x);
+    if (cut.w > 0)
+        draw_text(fb, x, y, text, font_px, cut, color);
+    if (dots_w <= width)
+        draw_text(fb, x + prefix_w, y, ELLIPSIS, font_px, ink, color);
+}
+
+/* The one-pixel outline of `r` with rmgui_draw_rect's edge ownership. */
+static void stroke_rect(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                        rmgui_color_t color)
+{
+    if (r.w <= 0 || r.h <= 0)
+        return;
+    rmgui__paint_rule(fb, r.x, r.y, r.w, 1, clip, color);
+    if (r.h > 1)
+        rmgui__paint_rule(fb, r.x, r.y + r.h - 1, r.w, 1, clip, color);
+    if (r.h > 2) {
+        rmgui__paint_rule(fb, r.x, r.y + 1, 1, r.h - 2, clip, color);
+        if (r.w > 1)
+            rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip,
+                              color);
+    }
+}
+
+/* The downward chevron whose lower vertex is (cx, cy + 1). */
+static void paint_chevron(rmgui_fb_t *fb, int cx, int cy, rmgui_rect_t clip,
+                          rmgui_color_t color)
+{
+    int i;
+    for (i = 0; i < 4; ++i) {
+        rmgui__paint_rule(fb, cx - 3 + i, cy - 2 + i, 1, 1, clip, color);
+        rmgui__paint_rule(fb, cx + i, cy + 1 - i, 1, 1, clip, color);
+    }
+}
+
+void rmgui_dropdown_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                          rmgui_rect_t rect, rmgui_rect_t clip,
+                          const char *label)
+{
+    rmgui_rect_t bound;
+    rmgui_rect_t content;
+
+    if (fb == NULL || rs == NULL)
+        return;
+    bound = rmgui_rect_intersect(rect, clip);
+    if (bound.w <= 0 || bound.h <= 0)
+        return;
+    content = rmgui_paint_content_box(
+        rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs));
+    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->face);
+    stroke_rect(fb, rect, bound, rs->border);
+    draw_fitted(fb, content.x, rect.y + (rect.h - rs->line_height) / 2,
+                label != NULL ? label : "", rs->font_px,
+                content.w - rs->chevron_w,
+                rmgui_rect_intersect(bound, content), rs->text);
+    paint_chevron(fb, content.x + content.w - 3, rect.y + rect.h / 2 - 1,
+                  bound, rs->focus);
 }
