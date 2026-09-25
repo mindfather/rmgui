@@ -1,7 +1,7 @@
 #!/bin/sh
 # showcase.sh — the showcase host (showcase/), driven through its CLI receipts.
 #
-#   1. every page renders under UK_MAX_NODES, every sampled specimen pixel is
+#   1. every page renders under RMGUI_LAYOUT_MAX_NODES, every sampled specimen pixel is
 #      the colour the installed declaration assigns (face and stroke), no text
 #      leaves the box that bounds it, no control name or specimen content box
 #      is cut, every style class is on exactly one page with exactly one live
@@ -48,15 +48,15 @@ show() {
 }
 
 # ------------------------------------------------------ the vocabularies
-CLASSES=$(sed -n 's/^ *UI_STYLE_CLASS_\([A-Z_0-9]*\),$/\1/p' rmgui/ui_style.h |
+CLASSES=$(sed -n 's/^ *RMGUI_STYLE_CLASS_\([A-Z_0-9]*\),$/\1/p' rmgui/core/style.h |
     grep -v '^COUNT$')
 # The flag names every receipt's `names=` field is spelled from.
-STATES=$(sed -n '/const char \*const FLAGS\[UI_STYLE_STATE_FLAG_COUNT\]/,/};/p' \
-    rmgui/ui_style_resolve.c | grep -o '"[A-Z_]*"' | tr -d '"')
-KINDS=$(sed -n '/typedef enum { UK_NODE_FIXED/,/UK_NODE_KIND_COUNT/p' \
-    rmgui/uk_kernel.h | grep -o 'UK_NODE_[A-Z_]*' | sed 's/^UK_NODE_//' |
-    grep -v '^KIND_COUNT$')
-NODE_CAP=$(sed -n 's/^#define UK_MAX_NODES \([0-9]*\).*/\1/p' rmgui/uk_kernel.h)
+STATES=$(sed -n '/const char \*const FLAGS\[RMGUI_STYLE_STATE_FLAG_COUNT\]/,/};/p' \
+    rmgui/core/style_resolve.c | grep -o '"[A-Z_]*"' | tr -d '"')
+KINDS=$(sed -n '/typedef enum { RMGUI_LAYOUT_NODE_KIND_FIXED/,/RMGUI_LAYOUT_NODE_KIND_COUNT/p' \
+    rmgui/core/layout.h | grep -o 'RMGUI_LAYOUT_NODE_KIND_[A-Z_]*' |
+    sed 's/^RMGUI_LAYOUT_NODE_KIND_//' | grep -v '^COUNT$')
+NODE_CAP=$(sed -n 's/^#define RMGUI_LAYOUT_MAX_NODES \([0-9]*\).*/\1/p' rmgui/core/layout.h)
 class_count=$(printf '%s\n' "$CLASSES" | wc -l | tr -d ' ')
 state_count=$(printf '%s\n' "$STATES" | wc -l | tr -d ' ')
 kind_count=$(printf '%s\n' "$KINDS" | wc -l | tr -d ' ')
@@ -76,7 +76,7 @@ for page in $(seq 0 $((pages - 1))); do
         "$out/receipt-$page.txt")
     [ -n "$nodes" ] || fail "page $page emitted no node count"
     [ "$nodes" -lt "$NODE_CAP" ] ||
-        fail "page $page arranged $nodes nodes, at or over UK_MAX_NODES=$NODE_CAP"
+        fail "page $page arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
     [ "$nodes" -le "$max_nodes" ] || max_nodes=$nodes
     # `rgb`/`edge_rgb` are declaration-derived, `painted`/`edge_painted` are
     # what the painters left there. `sampled=0` means the kernel clipped the
@@ -129,13 +129,13 @@ for class in $CLASSES; do
     hosts=$(grep -c "^rmgui-showcase: PAGE .*class[0-9]*=$class\( \|$\)" \
         "$out/receipt-0.txt" || true)
     [ "$hosts" = "1" ] ||
-        fail "UI_STYLE_CLASS_$class appears on $hosts pages of the page table, expected exactly 1"
+        fail "RMGUI_STYLE_CLASS_$class appears on $hosts pages of the page table, expected exactly 1"
     grep -q "SPEC .*vocabulary=$class " "$out/receipts.txt" ||
         fail "no specimen for $class"
 done
 for kind in $KINDS; do
     grep -q "SPEC .*vocabulary=$kind states=0 names=- " "$out/receipts.txt" ||
-        fail "no kernel-vocabulary specimen for UK_NODE_$kind"
+        fail "no kernel-vocabulary specimen for RMGUI_LAYOUT_NODE_KIND_$kind"
 done
 live_pages=$(grep -c '^rmgui-showcase: SPEC .*live=1' "$out/receipts.txt" || true)
 [ "$live_pages" = "$((pages - 1))" ] ||
@@ -205,5 +205,5 @@ for page in $(seq 0 $((pages - 2))); do
         fail "page $page ($label): Tab never focused the live element"
 done
 
-printf 'showcase: PASS %s pages hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s of UK_MAX_NODES=%s nodes\n' \
+printf 'showcase: PASS %s pages hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s of RMGUI_LAYOUT_MAX_NODES=%s nodes\n' \
     "$pages" "$class_count" "$kind_count" "$state_count" "$max_nodes" "$NODE_CAP"

@@ -9,55 +9,55 @@
 #include <string.h>
 
 const kernel_demo_t KERNEL_DEMOS[] = {
-    {DEMO_FLEX, "flex", UK_NODE_HBOX, 32, "HBOX flex 1:2:1 + gap",
+    {DEMO_FLEX, "flex", RMGUI_LAYOUT_NODE_KIND_HBOX, 32, "HBOX flex 1:2:1 + gap",
      "HBOX flex 1:2:1 with a gap — flex-grow by weight: the middle child "
      "takes twice the leftover, and the three widths plus the two gaps are "
      "exactly the content box"},
-    {DEMO_JUSTIFY, "justify", UK_NODE_VBOX, 4 * 22,
+    {DEMO_JUSTIFY, "justify", RMGUI_LAYOUT_NODE_KIND_VBOX, 4 * 22,
      "main_align: start, center, end, space-between",
      "main_align (CSS justify-content) START, CENTER, END, SPACE_BETWEEN: "
      "four rows of the same three children, one per policy"},
-    {DEMO_ALIGN, "align", UK_NODE_HBOX, 66,
+    {DEMO_ALIGN, "align", RMGUI_LAYOUT_NODE_KIND_HBOX, 66,
      "align: start, center, end, stretch",
      "align (CSS align-items) START, CENTER, END, STRETCH: four columns of "
      "two children with different intrinsic widths"},
-    {DEMO_WRAP, "wrap", UK_NODE_HBOX, 0, "row wrap — resize and count rows",
-     "UK_OVERFLOW_WRAP on a row (CSS flex-wrap): eight children re-flow into "
+    {DEMO_WRAP, "wrap", RMGUI_LAYOUT_NODE_KIND_HBOX, 0, "row wrap — resize and count rows",
+     "RMGUI_LAYOUT_OVERFLOW_WRAP on a row (CSS flex-wrap): eight children re-flow into "
      "more rows as the sheet narrows — resize the window and count them"},
-    {DEMO_MAX_WIDTH, "max-width", UK_NODE_BUTTON, 0,
+    {DEMO_MAX_WIDTH, "max-width", RMGUI_LAYOUT_NODE_KIND_BUTTON, 0,
      "max_w + wrap on a BUTTON",
      "max_w with WRAP on a BUTTON: content that would breach the maximum "
      "wraps inside it instead of overflowing"},
-    {DEMO_COLUMN, "column", UK_NODE_VBOX, 62, "VBOX at intrinsic sizes",
+    {DEMO_COLUMN, "column", RMGUI_LAYOUT_NODE_KIND_VBOX, 62, "VBOX at intrinsic sizes",
      "VBOX: children stacked on the main axis at their intrinsic sizes"},
-    {DEMO_GRID, "grid", UK_NODE_GRID, 0, "GRID: intrinsic + flexible column",
+    {DEMO_GRID, "grid", RMGUI_LAYOUT_NODE_KIND_GRID, 0, "GRID: intrinsic + flexible column",
      "GRID: one intrinsic and one flexible column filled row-major, so "
      "labels of different lengths still line up"},
-    {DEMO_SCROLL, "scroll", UK_NODE_SCROLL, 44, "SCROLL viewport + bar",
+    {DEMO_SCROLL, "scroll", RMGUI_LAYOUT_NODE_KIND_SCROLL, 44, "SCROLL viewport + bar",
      "SCROLL: a viewport with a retained offset over content three viewports "
-     "tall; the bar is ui_widget_scrollbar"},
-    {DEMO_LAYER, "layer", UK_NODE_LAYER, 44, "LAYER with an overlay child",
+     "tall; the bar is rmgui_scroll_paint"},
+    {DEMO_LAYER, "layer", RMGUI_LAYOUT_NODE_KIND_LAYER, 44, "LAYER with an overlay child",
      "LAYER: an overlay child placed inside the layer box — the same "
      "mechanism the dropdown's popup uses on the DROPDOWN page"},
-    {DEMO_PARAGRAPH, "paragraph", UK_NODE_TEXT, 0, "TEXT measured and wrapped",
-     "TEXT: the kernel measures and wraps the paragraph, ui_widget_paragraph "
+    {DEMO_PARAGRAPH, "paragraph", RMGUI_LAYOUT_NODE_KIND_TEXT, 0, "TEXT measured and wrapped",
+     "TEXT: the kernel measures and wraps the paragraph, rmgui_paint_paragraph "
      "paints the lines that measurement produced"},
-    {DEMO_IMAGE_CONTAIN, "image-contain", UK_NODE_IMAGE, 60,
+    {DEMO_IMAGE_CONTAIN, "image-contain", RMGUI_LAYOUT_NODE_KIND_IMAGE, 60,
      "IMAGE contain (keeps 4:3)",
-     "IMAGE UK_IMAGE_CONTAIN: the kernel fits a 64x48 procedural test "
+     "IMAGE RMGUI_LAYOUT_IMAGE_FIT_CONTAIN: the kernel fits a 64x48 procedural test "
      "pattern into the cell, keeping 4:3"},
-    {DEMO_IMAGE_INTEGER, "image-integer-scale", UK_NODE_IMAGE, 60,
+    {DEMO_IMAGE_INTEGER, "image-integer-scale", RMGUI_LAYOUT_NODE_KIND_IMAGE, 60,
      "IMAGE integer scale (no resample)",
-     "IMAGE UK_IMAGE_INTEGER_SCALE: the same pattern at the largest integer "
+     "IMAGE RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE: the same pattern at the largest integer "
      "multiple that fits, so no pixel is resampled"},
-    {DEMO_FIXED_LEAF, "fixed", UK_NODE_FIXED, 28, "FIXED: arranged by hand",
+    {DEMO_FIXED_LEAF, "fixed", RMGUI_LAYOUT_NODE_KIND_FIXED, 28, "FIXED: arranged by hand",
      "FIXED: a manually arranged trusted leaf; no authored spelling"},
-    {DEMO_SELECTABLE, "selectable", UK_NODE_SELECTABLE, 28,
+    {DEMO_SELECTABLE, "selectable", RMGUI_LAYOUT_NODE_KIND_SELECTABLE, 28,
      "SELECTABLE: a trusted row",
      "SELECTABLE: a trusted selectable row; no authored spelling"},
-    {DEMO_SPACER, "spacer", UK_NODE_SPACER, 22, "SPACER: paints nothing",
+    {DEMO_SPACER, "spacer", RMGUI_LAYOUT_NODE_KIND_SPACER, 22, "SPACER: paints nothing",
      "SPACER: occupies space and paints nothing, by design"},
-    {DEMO_GRAPHIC, "graphic", UK_NODE_GRAPHIC, 26,
+    {DEMO_GRAPHIC, "graphic", RMGUI_LAYOUT_NODE_KIND_GRAPHIC, 26,
      "GRAPHIC: runtime-typed, no painter",
      "GRAPHIC: uk_graphic* is runtime-typed, so there is no library painter "
      "for it here"}
@@ -95,9 +95,9 @@ static int add_demo_child(int parent, const char *text, int preferred_w,
     /* Ids come off one running counter: a per-demo arithmetic scheme collides
      * the moment two demonstrations have different child counts, and the
      * kernel refuses a duplicate id (as it should). */
-    uk_node_t child = node_new(node_id(TAG_DEMO, g.demo_serial++),
-                               role == ROLE_DEMO_BUTTON ? UK_NODE_BUTTON
-                                                        : UK_NODE_SELECTABLE);
+    rmgui_layout_node_t child = node_new(node_id(TAG_DEMO, g.demo_serial++),
+                               role == ROLE_DEMO_BUTTON ? RMGUI_LAYOUT_NODE_KIND_BUTTON
+                                                        : RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
     size_t index = 0;
     child.text = text;
     child.font_px = SHEET_FONT_PX;
@@ -106,8 +106,8 @@ static int add_demo_child(int parent, const char *text, int preferred_w,
     child.flex = (unsigned)flex;
     /* The painted pads plus the face's stroke: the kernel then measures the
      * same content box the painter draws into. */
-    child.pad_l = child.pad_r = DEMO_CHILD_PAD_X + UI_WIDGET_STROKE_PX;
-    child.pad_t = child.pad_b = DEMO_CHILD_PAD_Y + UI_WIDGET_STROKE_PX;
+    child.pad_l = child.pad_r = DEMO_CHILD_PAD_X + RMGUI_PAINT_STROKE_PX;
+    child.pad_t = child.pad_b = DEMO_CHILD_PAD_Y + RMGUI_PAINT_STROKE_PX;
     if (node_append(&child, parent, &index) != 0)
         return -1;
     g.roles[index].role = role;
@@ -119,9 +119,9 @@ static int add_demo_child(int parent, const char *text, int preferred_w,
 static int add_kernel_demo(int parent, int demo_index)
 {
     const kernel_demo_t *demo = &KERNEL_DEMOS[demo_index];
-    uk_node_t group = node_new(node_id(TAG_ROW, (unsigned)demo_index),
-                               UK_NODE_VBOX);
-    uk_node_t cell;
+    rmgui_layout_node_t group = node_new(node_id(TAG_ROW, (unsigned)demo_index),
+                               RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t cell;
     size_t group_index = 0;
     size_t cell_index = 0;
     int slot = g.specimen_count;
@@ -130,7 +130,7 @@ static int add_kernel_demo(int parent, int demo_index)
     if (slot >= RMGUI_SHOWCASE_MAX_SPECIMENS)
         return -1;
     group.gap = 2;
-    group.align = UK_ALIGN_STRETCH;
+    group.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&group, parent, &group_index) != 0)
         return -1;
     if (add_paragraph((int)group_index,
@@ -146,34 +146,34 @@ static int add_kernel_demo(int parent, int demo_index)
     cell.font_px = SHEET_FONT_PX;
     switch (demo->id) {
     case DEMO_WRAP:
-        cell.overflow = UK_OVERFLOW_WRAP;
+        cell.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
         break;
     case DEMO_PARAGRAPH:
-        cell.overflow = UK_OVERFLOW_WRAP;
+        cell.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
         cell.text =
             "A paragraph the kernel measures and wraps at the width it was "
-            "given: ui_widget_paragraph paints exactly the lines that "
+            "given: rmgui_paint_paragraph paints exactly the lines that "
             "measurement produced, so text can never run past the box that "
             "bounds it.";
         break;
     case DEMO_MAX_WIDTH:
-        cell.overflow = UK_OVERFLOW_WRAP;
-        cell.max_bound = UK_BOUND_W;
+        cell.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+        cell.max_bound = RMGUI_LAYOUT_BOUND_W;
         cell.max_w = WRAP_BUTTON_MAX_W;
         cell.text = "Wrap when the maximum width is breached";
         /* The pads the button painter is handed, plus its stroke: the label
          * wraps at the width the kernel measured, not two pixels wider. */
-        cell.pad_l = cell.pad_r = DEMO_BUTTON_PAD_X + UI_WIDGET_STROKE_PX;
-        cell.pad_t = cell.pad_b = DEMO_BUTTON_PAD_Y + UI_WIDGET_STROKE_PX;
+        cell.pad_l = cell.pad_r = DEMO_BUTTON_PAD_X + RMGUI_PAINT_STROKE_PX;
+        cell.pad_t = cell.pad_b = DEMO_BUTTON_PAD_Y + RMGUI_PAINT_STROKE_PX;
         break;
     case DEMO_ALIGN:
-        cell.align = UK_ALIGN_START;
+        cell.align = RMGUI_LAYOUT_ALIGN_START;
         break;
     case DEMO_JUSTIFY:
         cell.gap = 2;
         /* The four rows must FILL the cell, or every main_align policy has no
          * leftover to place and they all look alike. */
-        cell.align = UK_ALIGN_STRETCH;
+        cell.align = RMGUI_LAYOUT_ALIGN_STRETCH;
         break;
     case DEMO_IMAGE_CONTAIN:
     case DEMO_IMAGE_INTEGER:
@@ -181,7 +181,7 @@ static int add_kernel_demo(int parent, int demo_index)
         cell.image_h = IMAGE_H;
         cell.image_max_scale = 4;
         cell.image_fit = demo->id == DEMO_IMAGE_CONTAIN
-                             ? UK_IMAGE_CONTAIN : UK_IMAGE_INTEGER_SCALE;
+                             ? RMGUI_LAYOUT_IMAGE_FIT_CONTAIN : RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE;
         break;
     case DEMO_SELECTABLE:
         cell.text = "a trusted selectable row";
@@ -242,13 +242,13 @@ static int add_kernel_demo(int parent, int demo_index)
         return 0;
     }
     case DEMO_JUSTIFY: {
-        static const uk_main_alignment_t POLICIES[4] = {
-            UK_MAIN_START, UK_MAIN_CENTER, UK_MAIN_END,
-            UK_MAIN_SPACE_BETWEEN};
+        static const rmgui_layout_main_align_t POLICIES[4] = {
+            RMGUI_LAYOUT_MAIN_ALIGN_START, RMGUI_LAYOUT_MAIN_ALIGN_CENTER, RMGUI_LAYOUT_MAIN_ALIGN_END,
+            RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN};
         for (i = 0; i < 4; ++i) {
-            uk_node_t row = node_new(node_id(TAG_INNER,
+            rmgui_layout_node_t row = node_new(node_id(TAG_INNER,
                                              (unsigned)(demo_index * 16 + i)),
-                                     UK_NODE_HBOX);
+                                     RMGUI_LAYOUT_NODE_KIND_HBOX);
             size_t row_index = 0;
             int child_index;
             row.main_align = POLICIES[i];
@@ -274,12 +274,12 @@ static int add_kernel_demo(int parent, int demo_index)
         return 0;
     }
     case DEMO_ALIGN: {
-        static const uk_alignment_t POLICIES[4] = {
-            UK_ALIGN_START, UK_ALIGN_CENTER, UK_ALIGN_END, UK_ALIGN_STRETCH};
+        static const rmgui_layout_align_t POLICIES[4] = {
+            RMGUI_LAYOUT_ALIGN_START, RMGUI_LAYOUT_ALIGN_CENTER, RMGUI_LAYOUT_ALIGN_END, RMGUI_LAYOUT_ALIGN_STRETCH};
         for (i = 0; i < 4; ++i) {
-            uk_node_t column = node_new(
+            rmgui_layout_node_t column = node_new(
                 node_id(TAG_INNER, 64u + (unsigned)(demo_index * 16 + i)),
-                UK_NODE_VBOX);
+                RMGUI_LAYOUT_NODE_KIND_VBOX);
             size_t column_index = 0;
             int child_index;
             char name[PROBE_NAME_CAP];
@@ -334,16 +334,16 @@ static int add_kernel_demo(int parent, int demo_index)
     case DEMO_GRID: {
         static const char *const CELLS[4] = {
             "left", "a much longer right cell", "second row", "and its cell"};
-        uk_grid_t grid;
+        rmgui_layout_grid_t grid;
         uint16_t handle = 0;
         memset(&grid, 0, sizeof grid);
         grid.column_count = 2;
-        grid.columns[0].kind = UK_GRID_INTRINSIC;
-        grid.columns[1].kind = UK_GRID_FLEXIBLE;
+        grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC;
+        grid.columns[1].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
         grid.columns[1].value = 1;
         grid.column_gap = MARGIN;
         grid.row_gap = 2;
-        if (uk_grid_declare(&g.kernel, &grid, &handle) != 0)
+        if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0)
             return -1;
         g.kernel.nodes[cell_index].grid = handle;
         for (i = 0; i < 4; ++i) {
@@ -359,18 +359,18 @@ static int add_kernel_demo(int parent, int demo_index)
         return 0;
     }
     case DEMO_SCROLL: {
-        uk_scroll_t scroll;
+        rmgui_scroll_t scroll;
         uint16_t handle = 0;
         size_t child = 0;
         memset(&scroll, 0, sizeof scroll);
-        scroll.axes = UK_SCROLL_Y;
-        scroll.scrollbar = UK_SCROLLBAR_ALWAYS;
-        scroll.thickness = UK_SCROLLBAR_WIDTH;
-        if (uk_scroll_declare(&g.kernel, node_id(TAG_INNER, 200u), &scroll,
+        scroll.axes = RMGUI_SCROLL_AXES_Y;
+        scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+        scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
+        if (rmgui_layout_scroll_declare(&g.kernel, node_id(TAG_INNER, 200u), &scroll,
                               &handle) != 0)
             return -1;
         g.kernel.nodes[cell_index].scroll = handle;
-        g.kernel.nodes[cell_index].overflow = UK_OVERFLOW_SCROLL_Y;
+        g.kernel.nodes[cell_index].overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
         /* Taller than the viewport, so the retained offset and the bar have
          * something to describe. */
         if (add_demo_child((int)cell_index,
@@ -383,24 +383,24 @@ static int add_kernel_demo(int parent, int demo_index)
         return add_probe(demo_index, "child0", child);
     }
     case DEMO_LAYER: {
-        uk_overlay_t overlay;
-        uk_node_t child;
+        rmgui_layout_overlay_t overlay;
+        rmgui_layout_node_t child;
         uint16_t handle = 0;
         size_t index = 0;
         memset(&overlay, 0, sizeof overlay);
         overlay.id = node_id(TAG_INNER, 210u);
-        overlay.mode = UK_OVERLAY_POPUP;
-        overlay.placement = UK_PLACE_BELOW;
-        if (uk_overlay_declare(&g.kernel, &overlay, &handle) != 0)
+        overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
+        overlay.placement = RMGUI_LAYOUT_PLACE_BELOW;
+        if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
             return -1;
-        child = node_new(overlay.id, UK_NODE_SELECTABLE);
+        child = node_new(overlay.id, RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         child.text = "an overlay child";
         child.font_px = SHEET_FONT_PX;
         child.preferred_w = 148;
         child.preferred_h = 20;
         child.overlay = handle;
-        child.align_h = UK_ALIGN_END;
-        child.align_v = UK_ALIGN_START;
+        child.align_h = RMGUI_LAYOUT_ALIGN_END;
+        child.align_v = RMGUI_LAYOUT_ALIGN_START;
         child.pad_l = child.pad_r = 6;
         if (node_append(&child, (int)cell_index, &index) != 0)
             return -1;
@@ -428,10 +428,10 @@ static int add_kernel_demo(int parent, int demo_index)
 
 int add_kernel_body(int sheet)
 {
-    uk_node_t viewport = node_new(node_id(TAG_ROWS, 2u), UK_NODE_SCROLL);
-    uk_node_t grid_node = node_new(node_id(TAG_ROWS, 1u), UK_NODE_GRID);
-    uk_grid_t grid;
-    uk_scroll_t scroll;
+    rmgui_layout_node_t viewport = node_new(node_id(TAG_ROWS, 2u), RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    rmgui_layout_node_t grid_node = node_new(node_id(TAG_ROWS, 1u), RMGUI_LAYOUT_NODE_KIND_GRID);
+    rmgui_layout_grid_t grid;
+    rmgui_scroll_t scroll;
     uint16_t handle = 0;
     uint16_t scroll_handle = 0;
     size_t viewport_index = 0;
@@ -443,15 +443,15 @@ int add_kernel_body(int sheet)
      * ran the last four rows off the bottom of a 760 px sheet. */
     memset(&grid, 0, sizeof grid);
     grid.column_count = 3;
-    grid.columns[0].kind = UK_GRID_FLEXIBLE;
+    grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
     grid.columns[0].value = 1;
-    grid.columns[1].kind = UK_GRID_FLEXIBLE;
+    grid.columns[1].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
     grid.columns[1].value = 1;
-    grid.columns[2].kind = UK_GRID_FLEXIBLE;
+    grid.columns[2].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
     grid.columns[2].value = 1;
     grid.column_gap = MARGIN;
     grid.row_gap = ROW_GAP;
-    if (uk_grid_declare(&g.kernel, &grid, &handle) != 0) {
+    if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0) {
         note_diagnostic("the kernel page's column grid was refused");
         return -1;
     }
@@ -462,19 +462,19 @@ int add_kernel_body(int sheet)
      * and reported by the bar, never painted over the status band.
      */
     memset(&scroll, 0, sizeof scroll);
-    scroll.axes = UK_SCROLL_Y;
-    scroll.scrollbar = UK_SCROLLBAR_AUTOMATIC;
-    scroll.thickness = UK_SCROLLBAR_WIDTH;
-    if (uk_scroll_declare(&g.kernel, node_id(TAG_ROWS, 2u), &scroll,
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
+    if (rmgui_layout_scroll_declare(&g.kernel, node_id(TAG_ROWS, 2u), &scroll,
                           &scroll_handle) != 0) {
         note_diagnostic("the kernel page's scroll viewport was refused");
         return -1;
     }
     viewport.scroll = scroll_handle;
-    viewport.overflow = UK_OVERFLOW_SCROLL_Y;
+    viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
     viewport.flex = 1;
     viewport.min_h = 0;
-    viewport.align = UK_ALIGN_STRETCH;
+    viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&viewport, sheet, &viewport_index) != 0)
         return -1;
     g.roles[viewport_index].role = ROLE_SCROLLBAR;
@@ -515,10 +515,10 @@ int rmgui_showcase_kernel_count(void)
  */
 const char *rmgui_showcase_kernel_line(int index)
 {
-    const uk_layout_node_t *node;
-    const uk_node_t *declared;
+    const rmgui_layout_snapshot_node_t *node;
+    const rmgui_layout_node_t *declared;
     const kernel_demo_t *demo;
-    uk_rect_t content;
+    rmgui_rect_t content;
     int used;
 
     if (!g.ready || index < 0 || index >= g.probe_count) {
@@ -526,7 +526,7 @@ const char *rmgui_showcase_kernel_line(int index)
         return g.line;
     }
     demo = &KERNEL_DEMOS[g.probes[index].demo];
-    node = uk_layout_snapshot_node(&g.kernel, g.probes[index].node);
+    node = rmgui_layout_snapshot_node(&g.kernel, g.probes[index].node);
     if (node == NULL) {
         g.line[0] = '\0';
         return g.line;

@@ -14,8 +14,8 @@
  * default it adds no look, and an explicitly declared focus stroke must
  * still be honoured).
  *
- * The state vocabulary itself is the library's own (UI_STYLE_STATE_FLAG_COUNT,
- * ui_style_states_name), so the sheet and the T10 walk widen with the header
+ * The state vocabulary itself is the library's own (RMGUI_STYLE_STATE_FLAG_COUNT,
+ * rmgui_style_states_name), so the sheet and the T10 walk widen with the header
  * without a code change here.
  *
  * State owner: the const FIELDS and COLOR_COUNTS tables — nothing mutable.
@@ -24,14 +24,14 @@
  * and entry_of (sheet.c), the snapshot plumbing (fixture.c), internal.h.
  * Test-only: the product never includes or links this unit.
  */
-#include "rmgui/ui_widget.h"
+#include "rmgui/rmgui.h"
 
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "rmgui/ui_style_schema.h"
+#include "rmgui/style_schema.h"
 
 /* Family fixture contract: geometry, oracle, counters and assertions. */
 #include "internal.h"
@@ -46,112 +46,112 @@
  * here.
  */
 typedef struct {
-    ui_style_class_t class_id;
+    rmgui_style_class_t class_id;
     const char *field;
     size_t offset;
-    ui_style_states_t state;
+    rmgui_style_states_t state;
     int painted;       /* 1 = a library painter must change pixels */
     const char *owner; /* who consumes it when painted == 0 */
 } field_row_t;
 
 #define FIELD(CLASS, TEMPLATE, MEMBER)                                        \
     CLASS, #TEMPLATE "." #MEMBER,                                             \
-        offsetof(ui_style_snapshot_t, TEMPLATE.MEMBER)
+        offsetof(rmgui_style_snapshot_t, TEMPLATE.MEMBER)
 
 static const field_row_t FIELDS[] = {
-    {FIELD(UI_STYLE_CLASS_BUTTON, button, normal), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_BUTTON, button, normal), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_BUTTON, button, hover), UI_STYLE_STATE_HOVER, 1,
+    {FIELD(RMGUI_STYLE_CLASS_BUTTON, button, hover), RMGUI_STYLE_STATE_HOVER, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_BUTTON, button, pressed), UI_STYLE_STATE_PRESSED, 1,
+    {FIELD(RMGUI_STYLE_CLASS_BUTTON, button, pressed), RMGUI_STYLE_STATE_PRESSED, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_BUTTON, button, text), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_BUTTON, button, text), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_BUTTON, button, disabled), UI_STYLE_STATE_DISABLED,
-     1, NULL}, /* the tint ui_widget_button composites last */
-    {FIELD(UI_STYLE_CLASS_BUTTON, button, border), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_BUTTON, button, disabled), RMGUI_STYLE_STATE_DISABLED,
+     1, NULL}, /* the tint rmgui_button_paint composites last */
+    {FIELD(RMGUI_STYLE_CLASS_BUTTON, button, border), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_BUTTON, button, focus), UI_STYLE_STATE_FOCUSED, 1,
+    {FIELD(RMGUI_STYLE_CLASS_BUTTON, button, focus), RMGUI_STYLE_STATE_FOCUSED, 1,
      NULL}, /* the resolver hands it to the painter as style->border */
 
-    {FIELD(UI_STYLE_CLASS_DROPDOWN, dropdown, normal), UI_STYLE_STATE_NORMAL,
+    {FIELD(RMGUI_STYLE_CLASS_DROPDOWN, dropdown, normal), RMGUI_STYLE_STATE_NORMAL,
      1, NULL},
-    {FIELD(UI_STYLE_CLASS_DROPDOWN, dropdown, hover), UI_STYLE_STATE_HOVER, 1,
+    {FIELD(RMGUI_STYLE_CLASS_DROPDOWN, dropdown, hover), RMGUI_STYLE_STATE_HOVER, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_DROPDOWN, dropdown, text), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_DROPDOWN, dropdown, text), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_DROPDOWN, dropdown, disabled),
-     UI_STYLE_STATE_DISABLED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_DROPDOWN, dropdown, border), UI_STYLE_STATE_NORMAL,
+    {FIELD(RMGUI_STYLE_CLASS_DROPDOWN, dropdown, disabled),
+     RMGUI_STYLE_STATE_DISABLED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_DROPDOWN, dropdown, border), RMGUI_STYLE_STATE_NORMAL,
      1, NULL},
-    {FIELD(UI_STYLE_CLASS_DROPDOWN, dropdown, focus), UI_STYLE_STATE_FOCUSED,
+    {FIELD(RMGUI_STYLE_CLASS_DROPDOWN, dropdown, focus), RMGUI_STYLE_STATE_FOCUSED,
      1,
      NULL}, /* the sheet hands it to the painter as the chevron color */
 
-    {FIELD(UI_STYLE_CLASS_SLIDER, slider, track), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, track), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_SLIDER, slider, fill), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, fill), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_SLIDER, slider, thumb), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, thumb), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_SLIDER, slider, thumb_pressed),
-     UI_STYLE_STATE_PRESSED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_SLIDER, slider, notch), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, thumb_pressed),
+     RMGUI_STYLE_STATE_PRESSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, notch), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_SLIDER, slider, border), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, border), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_SLIDER, slider, focus), UI_STYLE_STATE_NORMAL, 1,
-     NULL},
-
-    {FIELD(UI_STYLE_CLASS_RADIO, radio, normal), UI_STYLE_STATE_NORMAL, 1,
-     NULL},
-    {FIELD(UI_STYLE_CLASS_RADIO, radio, hover), UI_STYLE_STATE_HOVER, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_RADIO, radio, pressed), UI_STYLE_STATE_PRESSED, 1,
-     NULL},
-    {FIELD(UI_STYLE_CLASS_RADIO, radio, selected), UI_STYLE_STATE_SELECTED, 1,
-     NULL},
-    {FIELD(UI_STYLE_CLASS_RADIO, radio, border), UI_STYLE_STATE_NORMAL, 1,
-     NULL},
-    {FIELD(UI_STYLE_CLASS_RADIO, radio, focus), UI_STYLE_STATE_FOCUSED, 1,
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, focus), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
 
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, normal), UI_STYLE_STATE_NORMAL,
+    {FIELD(RMGUI_STYLE_CLASS_RADIO, radio, normal), RMGUI_STYLE_STATE_NORMAL, 1,
+     NULL},
+    {FIELD(RMGUI_STYLE_CLASS_RADIO, radio, hover), RMGUI_STYLE_STATE_HOVER, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_RADIO, radio, pressed), RMGUI_STYLE_STATE_PRESSED, 1,
+     NULL},
+    {FIELD(RMGUI_STYLE_CLASS_RADIO, radio, selected), RMGUI_STYLE_STATE_SELECTED, 1,
+     NULL},
+    {FIELD(RMGUI_STYLE_CLASS_RADIO, radio, border), RMGUI_STYLE_STATE_NORMAL, 1,
+     NULL},
+    {FIELD(RMGUI_STYLE_CLASS_RADIO, radio, focus), RMGUI_STYLE_STATE_FOCUSED, 1,
+     NULL},
+
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, normal), RMGUI_STYLE_STATE_NORMAL,
      1, NULL},
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, hover), UI_STYLE_STATE_HOVER, 1,
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, hover), RMGUI_STYLE_STATE_HOVER, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, selected),
-     UI_STYLE_STATE_SELECTED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, text), UI_STYLE_STATE_NORMAL, 1,
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, selected),
+     RMGUI_STYLE_STATE_SELECTED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, text), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, selected_text),
-     UI_STYLE_STATE_SELECTED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, disabled),
-     UI_STYLE_STATE_DISABLED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, border), UI_STYLE_STATE_NORMAL,
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, selected_text),
+     RMGUI_STYLE_STATE_SELECTED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, disabled),
+     RMGUI_STYLE_STATE_DISABLED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, border), RMGUI_STYLE_STATE_NORMAL,
      1, NULL},
-    {FIELD(UI_STYLE_CLASS_LIST_ROW, list_row, focus), UI_STYLE_STATE_FOCUSED,
+    {FIELD(RMGUI_STYLE_CLASS_LIST_ROW, list_row, focus), RMGUI_STYLE_STATE_FOCUSED,
      1, NULL},
 
-    {FIELD(UI_STYLE_CLASS_FIELD, field, surface),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_FIELD, field, border),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_FIELD, field, focus),
-     UI_STYLE_STATE_FOCUSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_FIELD, field, surface),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_FIELD, field, border),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_FIELD, field, focus),
+     RMGUI_STYLE_STATE_FOCUSED, 1, NULL},
 
-    {FIELD(UI_STYLE_CLASS_TAB, tab, normal), UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_TAB, tab, hover), UI_STYLE_STATE_HOVER, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_TAB, tab, pressed), UI_STYLE_STATE_PRESSED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_TAB, tab, selected), UI_STYLE_STATE_SELECTED, 1,
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, normal), RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, hover), RMGUI_STYLE_STATE_HOVER, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, pressed), RMGUI_STYLE_STATE_PRESSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, selected), RMGUI_STYLE_STATE_SELECTED, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_TAB, tab, text), UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_TAB, tab, disabled), UI_STYLE_STATE_DISABLED, 1,
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, text), RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, disabled), RMGUI_STYLE_STATE_DISABLED, 1,
      NULL},
-    {FIELD(UI_STYLE_CLASS_TAB, tab, border), UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_TAB, tab, focus), UI_STYLE_STATE_FOCUSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, border), RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_TAB, tab, focus), RMGUI_STYLE_STATE_FOCUSED, 1, NULL},
 
     /*
-     * WINDOW_FRAME. ui_widget_window_frame paints the frame, the title
+     * WINDOW_FRAME. rmgui_window_frame_paint paints the frame, the title
      * gradient (the active triplet under FOCUSED, the inactive one without
      * it), the two control bevels, the control face and the title/close ink
      * (text_disabled under DISABLED). Everything the shell paints AROUND a
@@ -159,76 +159,76 @@ static const field_row_t FIELDS[] = {
      * same record but belongs to the wm/ family, so those rows are host-owned and must
      * change nothing in this cell.
      */
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_hi),
-     UI_STYLE_STATE_NORMAL, 0,
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_hi),
+     RMGUI_STYLE_STATE_NORMAL, 0,
      "client/src/wm/wm_paint_overlays.c wm_paint_taskbar, proven by native.panes"},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_top),
-     UI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint_overlays.c wm_paint_taskbar"},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_mid),
-     UI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint_overlays.c wm_paint_taskbar"},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_bot),
-     UI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint_overlays.c wm_paint_taskbar"},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_edge),
-     UI_STYLE_STATE_FOCUSED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_top),
-     UI_STYLE_STATE_FOCUSED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_bot),
-     UI_STYLE_STATE_FOCUSED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_edge_inactive),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_top_inactive),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_bot_inactive),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, frame_inner),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, frame_outer),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, bevel_light),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, bevel_dark),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, control_face),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, tab_face),
-     UI_STYLE_STATE_NORMAL, 0,
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_top),
+     RMGUI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint_overlays.c wm_paint_taskbar"},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_mid),
+     RMGUI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint_overlays.c wm_paint_taskbar"},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, taskbar_bot),
+     RMGUI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint_overlays.c wm_paint_taskbar"},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_edge),
+     RMGUI_STYLE_STATE_FOCUSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_top),
+     RMGUI_STYLE_STATE_FOCUSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_bot),
+     RMGUI_STYLE_STATE_FOCUSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_edge_inactive),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_top_inactive),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, title_bot_inactive),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, frame_inner),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, frame_outer),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, bevel_light),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, bevel_dark),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, control_face),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, tab_face),
+     RMGUI_STYLE_STATE_NORMAL, 0,
      "client/src/wm/wm_paint_overlays.c taskbar tabs; the record carries it, the frame painter "
      "never draws a tab"},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, tab_face_selected),
-     UI_STYLE_STATE_SELECTED, 0, "client/src/wm/wm_paint_overlays.c taskbar tabs"},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, text),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, text_disabled),
-     UI_STYLE_STATE_DISABLED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, text_edge),
-     UI_STYLE_STATE_NORMAL, 0,
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, tab_face_selected),
+     RMGUI_STYLE_STATE_SELECTED, 0, "client/src/wm/wm_paint_overlays.c taskbar tabs"},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, text),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, text_disabled),
+     RMGUI_STYLE_STATE_DISABLED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, text_edge),
+     RMGUI_STYLE_STATE_NORMAL, 0,
      "client/src/wm/wm_paint_overlays.c taskbar label shadow; the frame painter draws no "
      "outlined text"},
-    {FIELD(UI_STYLE_CLASS_WINDOW_FRAME, window_frame, desktop),
-     UI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint.c wm_paint_desktop_fill"},
+    {FIELD(RMGUI_STYLE_CLASS_WINDOW_FRAME, window_frame, desktop),
+     RMGUI_STYLE_STATE_NORMAL, 0, "client/src/wm/wm_paint.c wm_paint_desktop_fill"},
 
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, surface),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, normal),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, hover),
-     UI_STYLE_STATE_HOVER, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, pressed),
-     UI_STYLE_STATE_PRESSED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, selected),
-     UI_STYLE_STATE_SELECTED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, text),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, selected_text),
-     UI_STYLE_STATE_SELECTED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, disabled),
-     UI_STYLE_STATE_DISABLED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, border),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, focus),
-     UI_STYLE_STATE_FOCUSED, 1, NULL},
-    {FIELD(UI_STYLE_CLASS_CONTEXT_MENU, context_menu, separator),
-     UI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, surface),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, normal),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, hover),
+     RMGUI_STYLE_STATE_HOVER, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, pressed),
+     RMGUI_STYLE_STATE_PRESSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, selected),
+     RMGUI_STYLE_STATE_SELECTED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, text),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, selected_text),
+     RMGUI_STYLE_STATE_SELECTED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, disabled),
+     RMGUI_STYLE_STATE_DISABLED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, border),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, focus),
+     RMGUI_STYLE_STATE_FOCUSED, 1, NULL},
+    {FIELD(RMGUI_STYLE_CLASS_CONTEXT_MENU, context_menu, separator),
+     RMGUI_STYLE_STATE_NORMAL, 1, NULL},
 };
 
 size_t rmgui_conf_test_field_row_count(void)
@@ -244,45 +244,45 @@ size_t rmgui_conf_test_field_row_count(void)
  * from the first colour to the first palette instead of to the end.
  */
 #define COLOR_TAIL(TYPE, FIRST)                                               \
-    ((sizeof(TYPE) - offsetof(TYPE, FIRST)) / sizeof(ui_style_color_t))
+    ((sizeof(TYPE) - offsetof(TYPE, FIRST)) / sizeof(rmgui_color_t))
 #define COLOR_SPAN(TYPE, FIRST, PAST)                                         \
-    ((offsetof(TYPE, PAST) - offsetof(TYPE, FIRST)) / sizeof(ui_style_color_t))
+    ((offsetof(TYPE, PAST) - offsetof(TYPE, FIRST)) / sizeof(rmgui_color_t))
 
 typedef struct {
-    ui_style_class_t class_id;
+    rmgui_style_class_t class_id;
     size_t declared_colors;
 } class_color_count_t;
 
 static const class_color_count_t COLOR_COUNTS[] = {
-    {UI_STYLE_CLASS_BUTTON, COLOR_TAIL(ui_style_button_template_t, normal)},
-    {UI_STYLE_CLASS_DROPDOWN,
-     COLOR_TAIL(ui_style_dropdown_template_t, normal)},
-    {UI_STYLE_CLASS_SLIDER, COLOR_TAIL(ui_style_slider_template_t, track)},
-    {UI_STYLE_CLASS_RADIO, COLOR_TAIL(ui_style_radio_template_t, normal)},
-    {UI_STYLE_CLASS_LIST_ROW,
-     COLOR_TAIL(ui_style_list_row_template_t, normal)},
-    {UI_STYLE_CLASS_FIELD,
-     COLOR_TAIL(ui_style_field_template_t, surface)},
-    {UI_STYLE_CLASS_TAB, COLOR_TAIL(ui_style_tab_template_t, normal)},
-    {UI_STYLE_CLASS_WINDOW_FRAME,
-     COLOR_SPAN(ui_style_window_frame_template_t, taskbar_hi, cursor_pal)},
-    {UI_STYLE_CLASS_CONTEXT_MENU,
-     COLOR_TAIL(ui_style_context_menu_template_t, surface)},
+    {RMGUI_STYLE_CLASS_BUTTON, COLOR_TAIL(rmgui_button_style_t, normal)},
+    {RMGUI_STYLE_CLASS_DROPDOWN,
+     COLOR_TAIL(rmgui_dropdown_style_t, normal)},
+    {RMGUI_STYLE_CLASS_SLIDER, COLOR_TAIL(rmgui_slider_style_t, track)},
+    {RMGUI_STYLE_CLASS_RADIO, COLOR_TAIL(rmgui_choice_style_t, normal)},
+    {RMGUI_STYLE_CLASS_LIST_ROW,
+     COLOR_TAIL(rmgui_list_row_style_t, normal)},
+    {RMGUI_STYLE_CLASS_FIELD,
+     COLOR_TAIL(rmgui_field_style_t, surface)},
+    {RMGUI_STYLE_CLASS_TAB, COLOR_TAIL(rmgui_tab_style_t, normal)},
+    {RMGUI_STYLE_CLASS_WINDOW_FRAME,
+     COLOR_SPAN(rmgui_window_frame_style_t, taskbar_hi, cursor_pal)},
+    {RMGUI_STYLE_CLASS_CONTEXT_MENU,
+     COLOR_TAIL(rmgui_context_menu_style_t, surface)},
 };
 
 /* Two renders of the same cell, pixel for pixel. */
-static int cell_changed(const Framebuffer *a, const Framebuffer *b)
+static int cell_changed(const rmgui_fb_t *a, const rmgui_fb_t *b)
 {
     return memcmp(a->pixels, b->pixels,
                   (size_t)a->width * (size_t)a->height *
-                      (size_t)FB_BYTES_PER_PIXEL) != 0;
+                      (size_t)RMGUI_FB_BYTES_PER_PIXEL) != 0;
 }
 
 int rmgui_conf_test_check_fields(void)
 {
     size_t row_count = sizeof FIELDS / sizeof FIELDS[0];
-    Framebuffer base_cell = {0};
-    Framebuffer mutated_cell = {0};
+    rmgui_fb_t base_cell = {0};
+    rmgui_fb_t mutated_cell = {0};
     size_t i;
     int fail = 0;
 
@@ -305,19 +305,19 @@ int rmgui_conf_test_check_fields(void)
     if (fail != 0)
         return fail;
 
-    if (fb_alloc(&base_cell, CELL_W, CELL_H) != 0 ||
-        fb_alloc(&mutated_cell, CELL_W, CELL_H) != 0) {
-        fb_free(&base_cell);
-        fb_free(&mutated_cell);
+    if (rmgui_fb_alloc(&base_cell, CELL_W, CELL_H) != 0 ||
+        rmgui_fb_alloc(&mutated_cell, CELL_W, CELL_H) != 0) {
+        rmgui_fb_free(&base_cell);
+        rmgui_fb_free(&mutated_cell);
         fprintf(stderr,
                 "rmgui-conformance: FAIL -- T3 specimen cell allocation\n");
         return 1;
     }
     for (i = 0; i < row_count; ++i) {
         const field_row_t *row = &FIELDS[i];
-        ui_style_snapshot_t base = *ui_style_current();
-        ui_style_snapshot_t *candidate = rmgui_conf_test_clone_current();
-        ui_style_color_t *field;
+        rmgui_style_snapshot_t base = *rmgui_style_current();
+        rmgui_style_snapshot_t *candidate = rmgui_conf_test_clone_current();
+        rmgui_color_t *field;
         rmgui_conf_test_declared_t before;
         rmgui_conf_test_declared_t after;
         int changed;
@@ -328,7 +328,7 @@ int rmgui_conf_test_check_fields(void)
                     row->field);
             return fail + 1;
         }
-        field = (ui_style_color_t *)((char *)candidate + row->offset);
+        field = (rmgui_color_t *)((char *)candidate + row->offset);
         field->r = (uint8_t)(field->r ^ 0xffu);
         rmgui_conf_test_declared(&base, row->class_id, row->state, &before);
         rmgui_conf_test_declared(candidate, row->class_id, row->state, &after);
@@ -342,7 +342,7 @@ int rmgui_conf_test_check_fields(void)
             break;
         }
         if (rmgui_conf_test_render_cell(&mutated_cell, row->class_id, row->state,
-                        ui_style_current()) != 0) {
+                        rmgui_style_current()) != 0) {
             fail += 1;
             break;
         }
@@ -385,8 +385,8 @@ int rmgui_conf_test_check_fields(void)
             break;
         }
     }
-    fb_free(&base_cell);
-    fb_free(&mutated_cell);
+    rmgui_fb_free(&base_cell);
+    rmgui_fb_free(&mutated_cell);
     return fail;
 }
 
@@ -414,7 +414,7 @@ int rmgui_conf_test_check_fields(void)
  * was resolved for, which is asserted here too, so trading the style for the
  * capability is red.
  */
-int rmgui_conf_test_check_focus_unnotable(const ui_style_snapshot_t *s, int is_builtin)
+int rmgui_conf_test_check_focus_unnotable(const rmgui_style_snapshot_t *s, int is_builtin)
 {
     const int unnotable =
         memcmp(&s->button.focus, &s->button.border, sizeof s->button.focus) == 0;
@@ -436,17 +436,17 @@ int rmgui_conf_test_check_focus_unnotable(const ui_style_snapshot_t *s, int is_b
         ++fail;
     }
     for (st = 0; st < STATE_SET_COUNT; ++st) {
-        ui_style_resolved_t focused;
-        ui_style_resolved_t plain;
-        char name[8u * UI_STYLE_STATE_FLAG_COUNT + 8u];
-        if ((st & UI_STYLE_STATE_FOCUSED) == 0u)
+        rmgui_style_resolved_t focused;
+        rmgui_style_resolved_t plain;
+        char name[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
+        if ((st & RMGUI_STYLE_STATE_FOCUSED) == 0u)
             continue;
-        (void)ui_style_states_name((ui_style_states_t)st, name, sizeof name);
-        if (ui_style_metrics(s, UI_STYLE_CLASS_BUTTON, (ui_style_states_t)st,
+        (void)rmgui_style_states_name((rmgui_style_states_t)st, name, sizeof name);
+        if (rmgui_style_resolve(s, RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)st,
                              SHEET_FONT_PX, SHEET_SCALE, &focused) != 0 ||
-            ui_style_metrics(s, UI_STYLE_CLASS_BUTTON,
-                             (ui_style_states_t)(st &
-                                 ~(unsigned)UI_STYLE_STATE_FOCUSED),
+            rmgui_style_resolve(s, RMGUI_STYLE_CLASS_BUTTON,
+                             (rmgui_style_states_t)(st &
+                                 ~(unsigned)RMGUI_STYLE_STATE_FOCUSED),
                              SHEET_FONT_PX, SHEET_SCALE, &plain) != 0) {
             fprintf(stderr,
                     "rmgui-conformance: FAIL -- T10 BUTTON/%s did not "
@@ -454,7 +454,7 @@ int rmgui_conf_test_check_focus_unnotable(const ui_style_snapshot_t *s, int is_b
             ++fail;
             continue;
         }
-        if (focused.states != (ui_style_states_t)st) {
+        if (focused.states != (rmgui_style_states_t)st) {
             fprintf(stderr,
                     "rmgui-conformance: FAIL -- T10 BUTTON/%s resolved to the "
                     "set %u: the attribute must survive resolution\n",

@@ -18,32 +18,32 @@
  * and rect halves (sheet.c), the compositing helpers (fixture.c), uifont.h,
  * internal.h. Test-only: the product never includes or links this unit.
  */
-#include "rmgui/ui_widget.h"
+#include "rmgui/rmgui.h"
 
 #include <stdio.h>
 
-#include "rmgui/ui_style_schema.h"
-#include "rmgui/uifont.h"
+#include "rmgui/style_schema.h"
+#include "rmgui/font.h"
 
 /* Family fixture contract: geometry, oracle, counters and assertions. */
 #include "internal.h"
 
-int rmgui_conf_test_check_slider(const Framebuffer *fb, uk_rect_t cell,
-                        const ui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
+int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
+                        const rmgui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
                         const char *state_name)
 {
     int fail = 0;
-    uk_rect_t r = rmgui_conf_test_top_half(cell);
-    uk_rect_t range = rmgui_conf_test_bottom_half(cell);
-    ui_style_color_t bg = rmgui_conf_test_background();
-    ui_style_color_t track = rmgui_conf_test_over(bg, d->face);
+    rmgui_rect_t r = rmgui_conf_test_top_half(cell);
+    rmgui_rect_t range = rmgui_conf_test_bottom_half(cell);
+    rmgui_color_t bg = rmgui_conf_test_background();
+    rmgui_color_t track = rmgui_conf_test_over(bg, d->face);
     int track_x = r.x + rs->thumb_w / 2;
     int track_w = r.w - rs->thumb_w;
     int track_y = r.y + (r.h - rs->track_h) / 2;
     int thumb_x = track_x + track_w / 2;
     /* The thumb is taller than the track: its top row lies over the track
      * only when the declared track_h reaches it. */
-    ui_style_color_t under_thumb =
+    rmgui_color_t under_thumb =
         track_y <= r.y + 2 && r.y + 2 < track_y + rs->track_h ? track : bg;
     int notch_x;
 
@@ -82,20 +82,20 @@ int rmgui_conf_test_check_slider(const Framebuffer *fb, uk_rect_t cell,
     return fail;
 }
 
-int rmgui_conf_test_check_radio(const Framebuffer *fb, uk_rect_t cell,
-                       const ui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
-                       ui_style_states_t st, const char *state_name)
+int rmgui_conf_test_check_radio(const rmgui_fb_t *fb, rmgui_rect_t cell,
+                       const rmgui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
+                       rmgui_style_states_t st, const char *state_name)
 {
     int fail = 0;
-    int selected = (st & UI_STYLE_STATE_SELECTED) != 0;
-    uk_rect_t box = rmgui_conf_test_left_half(cell);
-    uk_rect_t disc = rmgui_conf_test_right_half(cell);
-    uk_rect_t indicator;
-    uk_rect_t band;
-    ui_style_color_t bg = rmgui_conf_test_background();
-    ui_style_color_t box_face = rmgui_conf_test_over(bg, d->face);
-    ui_style_color_t rim = rmgui_conf_test_over(bg, d->border);
-    ui_style_color_t disc_face = rmgui_conf_test_over(rim, d->face);
+    int selected = (st & RMGUI_STYLE_STATE_SELECTED) != 0;
+    rmgui_rect_t box = rmgui_conf_test_left_half(cell);
+    rmgui_rect_t disc = rmgui_conf_test_right_half(cell);
+    rmgui_rect_t indicator;
+    rmgui_rect_t band;
+    rmgui_color_t bg = rmgui_conf_test_background();
+    rmgui_color_t box_face = rmgui_conf_test_over(bg, d->face);
+    rmgui_color_t rim = rmgui_conf_test_over(bg, d->border);
+    rmgui_color_t disc_face = rmgui_conf_test_over(rim, d->face);
     int size = rs->indicator_size;
     int x;
     int y;
@@ -127,9 +127,9 @@ int rmgui_conf_test_check_radio(const Framebuffer *fb, uk_rect_t cell,
     fail += rmgui_conf_test_expect_px(fb, x, y + size / 2, rim, "T1", "RADIO", state_name,
                       "radio rim");
     band.x = x + size + 6;
-    band.y = disc.y + (cell.h - uifont_line_height(rs->font_px)) / 2;
+    band.y = disc.y + (cell.h - rmgui_font_line_height(rs->font_px)) / 2;
     band.w = disc.x + disc.w - band.x;
-    band.h = uifont_line_height(rs->font_px);
+    band.h = rmgui_font_line_height(rs->font_px);
     fail += rmgui_conf_test_expect_present(fb, band, rmgui_conf_test_over(bg, d->text), "T1", "RADIO",
                            state_name, "label ink in the host palette color");
     return fail;
@@ -141,36 +141,36 @@ int rmgui_conf_test_check_radio(const Framebuffer *fb, uk_rect_t cell,
  * produced by the library's own primitive from the three declared stops --
  * the same derivation as rmgui_conf_test_over(), not a restatement of draw.c's ramp.
  */
-static int check_frame_label(const Framebuffer *fb, uk_rect_t label,
-                             uk_rect_t title, const rmgui_conf_test_declared_t *d,
+static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
+                             rmgui_rect_t title, const rmgui_conf_test_declared_t *d,
                              const char *state_name)
 {
-    Framebuffer column = {0};
-    draw_vgrad_stop_t bar[3];
+    rmgui_fb_t column = {0};
+    rmgui_draw_vgrad_stop_t bar[3];
     int y;
     int found = 0;
 
     ++rmgui_conf_test_checks;
-    if (title.h <= 0 || fb_alloc(&column, 1, title.h) != 0) {
+    if (title.h <= 0 || rmgui_fb_alloc(&column, 1, title.h) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- T1 WINDOW_FRAME/%s title "
                         "gradient probe allocation\n", state_name);
         return 1;
     }
-    bar[0] = ui_widget_vgrad_stop(0, d->title_edge);
-    bar[1] = ui_widget_vgrad_stop(1, d->title_top);
-    bar[2] = ui_widget_vgrad_stop(title.h - 1, d->title_bot);
-    fill_vgrad(&column, 0, 0, 1, title.h, bar, 3);
+    bar[0] = rmgui_window_frame_vgrad_stop(0, d->title_edge);
+    bar[1] = rmgui_window_frame_vgrad_stop(1, d->title_top);
+    bar[2] = rmgui_window_frame_vgrad_stop(title.h - 1, d->title_bot);
+    rmgui_draw_vgrad(&column, 0, 0, 1, title.h, bar, 3);
     for (y = label.y; !found && y < label.y + label.h; ++y) {
-        ui_style_color_t under;
-        ui_style_color_t ink;
+        rmgui_color_t under;
+        rmgui_color_t ink;
         int row = y - title.y;
         int x;
 
         if (row < 0 || row >= title.h || y < 0 || y >= fb->height)
             continue;
-        under.r = column.pixels[(size_t)row * FB_BYTES_PER_PIXEL + 0u];
-        under.g = column.pixels[(size_t)row * FB_BYTES_PER_PIXEL + 1u];
-        under.b = column.pixels[(size_t)row * FB_BYTES_PER_PIXEL + 2u];
+        under.r = column.pixels[(size_t)row * RMGUI_FB_BYTES_PER_PIXEL + 0u];
+        under.g = column.pixels[(size_t)row * RMGUI_FB_BYTES_PER_PIXEL + 1u];
+        under.b = column.pixels[(size_t)row * RMGUI_FB_BYTES_PER_PIXEL + 2u];
         under.a = 255u;
         ink = rmgui_conf_test_over(under, d->text);
         for (x = label.x; x < label.x + label.w; ++x) {
@@ -184,7 +184,7 @@ static int check_frame_label(const Framebuffer *fb, uk_rect_t label,
             }
         }
     }
-    fb_free(&column);
+    rmgui_fb_free(&column);
     if (found)
         return 0;
     fprintf(stderr,
@@ -196,12 +196,12 @@ static int check_frame_label(const Framebuffer *fb, uk_rect_t label,
     return 1;
 }
 
-int rmgui_conf_test_check_window_frame(const Framebuffer *fb, uk_rect_t r,
-                              const ui_style_resolved_t *rs,
+int rmgui_conf_test_check_window_frame(const rmgui_fb_t *fb, rmgui_rect_t r,
+                              const rmgui_style_resolved_t *rs,
                               const rmgui_conf_test_declared_t *d, const char *state_name)
 {
-    uk_chrome_catalog_t chrome;
-    const uk_chrome_window_t *w;
+    rmgui_window_frame_catalog_t chrome;
+    const rmgui_window_frame_window_t *w;
     int fail = 0;
 
     ++rmgui_conf_test_checks;
@@ -209,13 +209,13 @@ int rmgui_conf_test_check_window_frame(const Framebuffer *fb, uk_rect_t r,
         fprintf(stderr,
                 "rmgui-conformance: FAIL -- T1 WINDOW_FRAME/%s: the resolved "
                 "record does not declare an arrangeable window (the chrome "
-                "metrics it publishes were refused by uk_chrome_catalog)\n",
+                "metrics it publishes were refused by rmgui_window_frame_catalog)\n",
                 state_name);
         return 1;
     }
     w = &chrome.windows[0];
     /*
-     * The frame painter is the shell's, moved verbatim: ui_widget_window_frame
+     * The frame painter is the shell's, moved verbatim: rmgui_window_frame_paint
      * writes opaque pixels (it passes 255 for every frame color), so the
      * declared rgb IS the expectation -- there is nothing to composite.
      */
@@ -252,30 +252,30 @@ int rmgui_conf_test_check_window_frame(const Framebuffer *fb, uk_rect_t r,
     return fail;
 }
 
-int rmgui_conf_test_check_context_menu(const Framebuffer *fb, uk_rect_t r,
-                              const ui_style_resolved_t *rs,
+int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
+                              const rmgui_style_resolved_t *rs,
                               const rmgui_conf_test_declared_t *d, const char *state_name)
 {
-    uk_rect_t copy =
-        ui_widget_context_menu_action_rect(r, rs, UI_WIDGET_CONTEXT_COPY);
-    uk_rect_t select_all = ui_widget_context_menu_action_rect(
-        r, rs, UI_WIDGET_CONTEXT_SELECT_ALL);
-    uk_rect_t label = copy;
-    ui_style_color_t bg = rmgui_conf_test_background();
-    ui_style_color_t surface = rmgui_conf_test_over(bg, d->surface);
-    ui_style_color_t face = rmgui_conf_test_over(surface, d->face);
+    rmgui_rect_t copy =
+        rmgui_context_menu_action_rect(r, rs, RMGUI_CONTEXT_MENU_ACTION_COPY);
+    rmgui_rect_t select_all = rmgui_context_menu_action_rect(
+        r, rs, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
+    rmgui_rect_t label = copy;
+    rmgui_color_t bg = rmgui_conf_test_background();
+    rmgui_color_t surface = rmgui_conf_test_over(bg, d->surface);
+    rmgui_color_t face = rmgui_conf_test_over(surface, d->face);
     int fail = 0;
     int menu_w = 0;
     int menu_h = 0;
     int separator_y = select_all.y - (rs->gap + 1) / 2;
 
-    ui_widget_context_menu_measure(rs, &menu_w, &menu_h);
+    rmgui_context_menu_measure(rs, &menu_w, &menu_h);
     fail += rmgui_conf_test_expect_eq_int(menu_w,
                           rs->min_w + 2 * (rs->border_w + rs->pad_x), "T1",
                           "CONTEXT_MENU", state_name, "measured width");
     fail += rmgui_conf_test_expect_eq_int(menu_h,
                           2 * (rs->border_w + rs->pad_y) +
-                              UI_WIDGET_CONTEXT_ACTION_COUNT * rs->min_h +
+                              RMGUI_CONTEXT_MENU_ACTION_COUNT * rs->min_h +
                               rs->gap,
                           "T1", "CONTEXT_MENU", state_name,
                           "measured height");
@@ -293,25 +293,25 @@ int rmgui_conf_test_check_context_menu(const Framebuffer *fb, uk_rect_t r,
                       state_name, "separator before SELECT ALL");
     {
         int action;
-        for (action = 0; action < UI_WIDGET_CONTEXT_ACTION_COUNT; ++action) {
-            label = ui_widget_context_menu_action_rect(
-                r, rs, (ui_widget_context_action_t)action);
+        for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
+            label = rmgui_context_menu_action_rect(
+                r, rs, (rmgui_context_menu_action_t)action);
             fail += rmgui_conf_test_expect_px(
                 fb, label.x + label.w - 2, label.y + label.h / 2, face, "T1",
                 "CONTEXT_MENU", state_name,
-                ui_widget_context_action_label(
-                    (ui_widget_context_action_t)action));
+                rmgui_context_menu_action_label(
+                    (rmgui_context_menu_action_t)action));
             label.x += rs->pad_x;
             label.y += 1;
             label.w -= rs->pad_x;
             label.h -= 2;
             fail += rmgui_conf_test_expect_not_solid(
                 fb, label, face, "T1", "CONTEXT_MENU", state_name,
-                ui_widget_context_action_label(
-                    (ui_widget_context_action_t)action));
+                rmgui_context_menu_action_label(
+                    (rmgui_context_menu_action_t)action));
         }
     }
-    if ((rs->states & UI_STYLE_STATE_FOCUSED) != 0)
+    if ((rs->states & RMGUI_STYLE_STATE_FOCUSED) != 0)
         fail += rmgui_conf_test_expect_px(fb, copy.x, copy.y + copy.h / 2,
                           rmgui_conf_test_over(face, d->focus), "T1", "CONTEXT_MENU",
                           state_name, "focused COPY outline");

@@ -10,11 +10,11 @@
 
 /* One control node of a variable row. `kind` decides the painter; the role
  * decides what the pointer does with it. */
-static int add_control(int parent, unsigned tag_index, uk_node_kind_t kind,
+static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t kind,
                        int width, role_kind_t role, int variable, int channel,
                        size_t *out_index)
 {
-    uk_node_t node = node_new(node_id(TAG_VAR_CONTROL, tag_index), kind);
+    rmgui_layout_node_t node = node_new(node_id(TAG_VAR_CONTROL, tag_index), kind);
     size_t index = 0;
     node.preferred_w = width;
     node.preferred_h = VAR_ROW_H;
@@ -53,11 +53,11 @@ static int add_control(int parent, unsigned tag_index, uk_node_kind_t kind,
  * painted dim and labelled `* name`: the control still edits the declaration
  * (and the export carries it), but the page refuses to imply otherwise.
  */
-static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
-                            const ui_style_snapshot_t *style)
+static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row,
+                            const rmgui_style_snapshot_t *style)
 {
-    uk_node_t line = node_new(node_id(TAG_VAR_ROW, (unsigned)slot),
-                              UK_NODE_HBOX);
+    rmgui_layout_node_t line = node_new(node_id(TAG_VAR_ROW, (unsigned)slot),
+                              RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_variable_t *var = &g.variables[slot];
     size_t line_index = 0;
     size_t label_index = 0;
@@ -71,8 +71,8 @@ static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
     var->minimum = row->min;
     var->maximum = row->max;
     (void)snprintf(var->label, sizeof var->label, "%s.%s",
-                   ui_style_schema_section_name(
-                       (ui_style_section_t)row->section),
+                   rmgui_style_schema_section_name(
+                       (rmgui_style_section_t)row->section),
                    row->field);
     var->live = style == NULL ? 1 : field_moves_a_pixel(style, row);
     var->consumer = var->live ? "" : consumer_of(row);
@@ -82,7 +82,7 @@ static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
 
     line.gap = VAR_GAP;
     line.preferred_h = VAR_ROW_H;
-    line.align = UK_ALIGN_CENTER;
+    line.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&line, parent, &line_index) != 0)
         return -1;
     g.variable_nodes[slot] = line_index;
@@ -104,7 +104,7 @@ static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
         for (channel = 0; channel < RMGUI_SHOWCASE_MAX_CHANNELS; ++channel) {
             size_t track = 0;
             if (add_control((int)line_index, base + (unsigned)channel,
-                            UK_NODE_FIXED, VAR_CHANNEL_W, ROLE_VAR_TRACK,
+                            RMGUI_LAYOUT_NODE_KIND_FIXED, VAR_CHANNEL_W, ROLE_VAR_TRACK,
                             slot, channel, &track) != 0)
                 return -1;
             g.variable_tracks[slot][channel] = track;
@@ -112,7 +112,7 @@ static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
         var->track_count = RMGUI_SHOWCASE_MAX_CHANNELS;
         break;
     case RMGUI_VAR_TEXT_STYLE:
-        if (add_control((int)line_index, base + 5u, UK_NODE_BUTTON,
+        if (add_control((int)line_index, base + 5u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
                         VAR_CYCLE_W, ROLE_VAR_CYCLE, slot, 0, NULL) != 0)
             return -1;
         var->track_count = 0;
@@ -120,11 +120,11 @@ static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
     case RMGUI_VAR_INT:
     default: {
         size_t track = 0;
-        if (add_control((int)line_index, base + 6u, UK_NODE_BUTTON,
+        if (add_control((int)line_index, base + 6u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
                         VAR_STEP_W, ROLE_VAR_STEP, slot, -1, NULL) != 0 ||
-            add_control((int)line_index, base + 0u, UK_NODE_FIXED,
+            add_control((int)line_index, base + 0u, RMGUI_LAYOUT_NODE_KIND_FIXED,
                         VAR_METRIC_W, ROLE_VAR_TRACK, slot, 0, &track) != 0 ||
-            add_control((int)line_index, base + 7u, UK_NODE_BUTTON,
+            add_control((int)line_index, base + 7u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
                         VAR_STEP_W, ROLE_VAR_STEP, slot, 1, NULL) != 0)
             return -1;
         g.variable_tracks[slot][0] = track;
@@ -135,7 +135,7 @@ static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
     /* Node ids are (row, control) pairs: channels 0..3, the value entry 4,
      * the text-style cycle 5, the two metric steps 6 and 7. Distinct ids are
      * a kernel requirement, not a style. */
-    if (add_control((int)line_index, base + 4u, UK_NODE_FIXED, VAR_VALUE_W,
+    if (add_control((int)line_index, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, VAR_VALUE_W,
                     ROLE_VAR_VALUE, slot, 0, &value_index) != 0)
         return -1;
     g.variable_values[slot] = value_index;
@@ -155,14 +155,14 @@ static int add_variable_row(int parent, int slot, const ui_style_field_t *row,
  * double count that made this minimum — and with it the inspector column —
  * two pads too wide per control.
  */
-static int child_min_w(const uk_node_t *child)
+static int child_min_w(const rmgui_layout_node_t *child)
 {
     int minimum = child->min_w;
     if (child->flex == 0) {
         int fixed = child->preferred_w;
         if (fixed == 0 && child->text != NULL &&
-            child->overflow != UK_OVERFLOW_WRAP)
-            fixed = uifont_measure(child->text, child->font_px) +
+            child->overflow != RMGUI_LAYOUT_OVERFLOW_WRAP)
+            fixed = rmgui_font_measure(child->text, child->font_px) +
                     child->pad_l + child->pad_r;
         if (fixed > minimum)
             minimum = fixed;
@@ -185,11 +185,11 @@ static int inspector_min_w(size_t column_index)
     int row = g.kernel.nodes[column_index].first_child;
     int widest = 0;
     for (; row >= 0; row = g.kernel.nodes[row].next_sibling) {
-        const uk_node_t *line = &g.kernel.nodes[row];
+        const rmgui_layout_node_t *line = &g.kernel.nodes[row];
         int child = line->first_child;
         int total = line->pad_l + line->pad_r;
         int children = 0;
-        if (line->kind != UK_NODE_HBOX)
+        if (line->kind != RMGUI_LAYOUT_NODE_KIND_HBOX)
             continue;
         for (; child >= 0; child = g.kernel.nodes[child].next_sibling) {
             total += child_min_w(&g.kernel.nodes[child]);
@@ -214,13 +214,13 @@ static int inspector_min_w(size_t column_index)
  * and the wider of the two wins, so a drift here costs stability, never
  * containment.
  */
-static int group_row_min_w(const ui_style_field_t *const *fields, size_t count,
-                           const ui_style_snapshot_t *style)
+static int group_row_min_w(const rmgui_style_field_t *const *fields, size_t count,
+                           const rmgui_style_snapshot_t *style)
 {
     size_t i;
     int widest = 0;
     for (i = 0; i < count; ++i) {
-        const ui_style_field_t *row = fields[i];
+        const rmgui_style_field_t *row = fields[i];
         int live = style == NULL ? 1 : field_moves_a_pixel(style, row);
         char label[RMGUI_SHOWCASE_LINE_CAP];
         int controls;
@@ -244,7 +244,7 @@ static int group_row_min_w(const ui_style_field_t *const *fields, size_t count,
             break;
         }
         /* label + controls + value readout, and a gap between each. */
-        total = uifont_measure(label, SHEET_FONT_PX) + controls +
+        total = rmgui_font_measure(label, SHEET_FONT_PX) + controls +
                 VAR_VALUE_W + (children + 1) * VAR_GAP;
         if (total > widest)
             widest = total;
@@ -260,12 +260,12 @@ static int group_row_min_w(const ui_style_field_t *const *fields, size_t count,
  */
 int add_inspector(int parent)
 {
-    const ui_style_snapshot_t *style = ui_style_current();
-    const ui_style_field_t *fields[256];
-    uk_node_t column = node_new(node_id(TAG_INSPECTOR, 0), UK_NODE_VBOX);
-    uk_node_t strip = node_new(node_id(TAG_STRIP, 1u), UK_NODE_HBOX);
-    uk_node_t steps = node_new(node_id(TAG_ROW, 96u), UK_NODE_HBOX);
-    uk_node_t actions = node_new(node_id(TAG_ROW, 97u), UK_NODE_HBOX);
+    const rmgui_style_snapshot_t *style = rmgui_style_current();
+    const rmgui_style_field_t *fields[256];
+    rmgui_layout_node_t column = node_new(node_id(TAG_INSPECTOR, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 1u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t steps = node_new(node_id(TAG_ROW, 96u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t actions = node_new(node_id(TAG_ROW, 97u), RMGUI_LAYOUT_NODE_KIND_HBOX);
     size_t column_index = 0;
     size_t strip_index = 0;
     size_t steps_index = 0;
@@ -305,7 +305,7 @@ int add_inspector(int parent)
     column.gap = VAR_GAP;
     column.flex = 3;
     column.min_w = 0;
-    column.align = UK_ALIGN_STRETCH;
+    column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&column, parent, &column_index) != 0)
         return -1;
     g.roles[column_index].role = ROLE_INSPECTOR;
@@ -317,8 +317,8 @@ int add_inspector(int parent)
         return -1;
     g.roles[strip_index].role = ROLE_GROUP_STRIP;
     for (group = 0; group < groups; ++group) {
-        uk_node_t tab = node_new(node_id(TAG_GROUP_TAB, (unsigned)group),
-                                 UK_NODE_SELECTABLE);
+        rmgui_layout_node_t tab = node_new(node_id(TAG_GROUP_TAB, (unsigned)group),
+                                 RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
         tab.preferred_w = GROUP_TAB_W;
         tab.preferred_h = GROUP_TAB_H;
@@ -335,18 +335,18 @@ int add_inspector(int parent)
                                 "fallback palette, and the spacing spellings "
                                 "the KDL decoder accepts.",
                                 group_label_of(g.group), total,
-                                ui_style_schema_field_count()),
+                                rmgui_style_schema_field_count()),
                       -1, 1, INSPECTOR_TEXT_W, 0) != 0)
         return -1;
 
     steps.gap = VAR_GAP;
     steps.preferred_h = GROUP_TAB_H;
-    steps.align = UK_ALIGN_CENTER;
+    steps.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&steps, (int)column_index, &steps_index) != 0)
         return -1;
     {
-        uk_node_t back = node_new(node_id(TAG_ACTION, 0), UK_NODE_BUTTON);
-        uk_node_t forward = node_new(node_id(TAG_ACTION, 1u), UK_NODE_BUTTON);
+        rmgui_layout_node_t back = node_new(node_id(TAG_ACTION, 0), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+        rmgui_layout_node_t forward = node_new(node_id(TAG_ACTION, 1u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
         size_t index = 0;
         back.preferred_w = PAGE_STEP_W;
         back.preferred_h = GROUP_TAB_H;
@@ -375,7 +375,7 @@ int add_inspector(int parent)
      * spelling this sentence can ever take for the group, which is a
      * function of the group alone.
      */
-    paging_index = g.kernel.node_count; /* uk_node_add appends in order */
+    paging_index = g.kernel.node_count; /* rmgui_layout_node_add appends in order */
     if (add_paragraph((int)column_index,
                       text_slot(NULL, PAGING_PROSE_FMT,
                                 total == 0 ? 0 : first + 1u,
@@ -402,9 +402,9 @@ int add_inspector(int parent)
     if (node_append(&actions, (int)column_index, &actions_index) != 0)
         return -1;
     {
-        uk_node_t reset = node_new(node_id(TAG_ACTION, 2u), UK_NODE_BUTTON);
-        uk_node_t export_button = node_new(node_id(TAG_ACTION, 3u),
-                                           UK_NODE_BUTTON);
+        rmgui_layout_node_t reset = node_new(node_id(TAG_ACTION, 2u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+        rmgui_layout_node_t export_button = node_new(node_id(TAG_ACTION, 3u),
+                                           RMGUI_LAYOUT_NODE_KIND_BUTTON);
         size_t index = 0;
         reset.preferred_w = ACTION_W;
         reset.preferred_h = ACTION_H;
@@ -452,8 +452,8 @@ int add_inspector(int parent)
  */
 int inspector_rows_that_fit(void)
 {
-    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
-    const uk_node_t *column;
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    const rmgui_layout_node_t *column;
     int child;
     int others = 0;
     int fixed = 0;
@@ -494,7 +494,7 @@ int inspector_rows_that_fit(void)
             (void)snprintf(worst, sizeof worst, PAGING_PROSE_FMT, fields,
                            fields, fields, g.group_field_count,
                            g.group_field_count);
-            if (uifont_measure_layout(NULL, worst, SHEET_FONT_PX,
+            if (rmgui_font_measure_layout(NULL, worst, SHEET_FONT_PX,
                                       snapshot->nodes[child].rect.w,
                                       &worst_w, &worst_h) == 0 &&
                 worst_h > height)

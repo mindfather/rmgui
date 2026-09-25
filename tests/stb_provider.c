@@ -65,13 +65,13 @@ int main(int argc, char **argv)
         printf("FAIL the consumer's own stb_truetype measured no advance\n");
         return 1;
     }
-    if (!uifont_init(bytes, length)) {
-        printf("FAIL uifont_init rejected %s\n", argv[1]);
+    if (!rmgui_font_init(bytes, length)) {
+        printf("FAIL rmgui_font_init rejected %s\n", argv[1]);
         return 1;
     }
-    measured = uifont_measure("MMMM", 16);
+    measured = rmgui_font_measure("MMMM", 16);
     if (measured <= 0) {
-        printf("FAIL uifont_measure returned %d beside a second stb\n", measured);
+        printf("FAIL rmgui_font_measure returned %d beside a second stb\n", measured);
         return 1;
     }
     printf("stb_provider: consumer stb (advance %d units) and rmgui uifont "

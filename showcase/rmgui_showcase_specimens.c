@@ -15,76 +15,76 @@
  * so SELECTED+FOCUSED is both, and the DISABLED toggle composes with whatever
  * else is true. This is the whole of the host's state decision.
  */
-ui_style_states_t live_states(void)
+rmgui_style_states_t live_states(void)
 {
-    ui_style_states_t states = UI_STYLE_STATE_NORMAL;
+    rmgui_style_states_t states = RMGUI_STYLE_STATE_NORMAL;
     int live_node;
     if (g.live_specimen < 0)
         return states;
     live_node = (int)g.specimen_nodes[g.live_specimen];
     if (g.hover_node == live_node) {
-        states |= UI_STYLE_STATE_HOVER;
+        states |= RMGUI_STYLE_STATE_HOVER;
         if (g.press_node == live_node)
-            states |= UI_STYLE_STATE_PRESSED;
+            states |= RMGUI_STYLE_STATE_PRESSED;
     }
     if (focused_node() == live_node)
-        states |= UI_STYLE_STATE_FOCUSED;
+        states |= RMGUI_STYLE_STATE_FOCUSED;
     if (g.live_disabled)
-        states |= UI_STYLE_STATE_DISABLED;
+        states |= RMGUI_STYLE_STATE_DISABLED;
     if (g.live_selected)
-        states |= UI_STYLE_STATE_SELECTED;
+        states |= RMGUI_STYLE_STATE_SELECTED;
     return states;
 }
 
-static ui_style_states_t specimen_states(int slot)
+static rmgui_style_states_t specimen_states(int slot)
 {
     size_t node = g.specimen_nodes[slot];
     int hovered = g.hover_node == (int)node;
     int pressed = g.press_node == (int)node;
     int focused = focused_node() == (int)node;
-    ui_style_states_t states = UI_STYLE_STATE_NORMAL;
+    rmgui_style_states_t states = RMGUI_STYLE_STATE_NORMAL;
 
     switch (g.specimen_meta[slot].purpose) {
     case SPEC_LIVE:
         return live_states();
     case SPEC_OPTION:
         if (hovered)
-            states |= UI_STYLE_STATE_HOVER;
+            states |= RMGUI_STYLE_STATE_HOVER;
         if (pressed)
-            states |= UI_STYLE_STATE_PRESSED;
+            states |= RMGUI_STYLE_STATE_PRESSED;
         if (g.specimen_meta[slot].index == g.dropdown_selected)
-            states |= UI_STYLE_STATE_SELECTED;
+            states |= RMGUI_STYLE_STATE_SELECTED;
         return states;
     case SPEC_LIST_ROW:
         if (hovered)
-            states |= UI_STYLE_STATE_HOVER;
+            states |= RMGUI_STYLE_STATE_HOVER;
         if (focused)
-            states |= UI_STYLE_STATE_FOCUSED;
+            states |= RMGUI_STYLE_STATE_FOCUSED;
         if (g.specimen_meta[slot].index == g.list_selected)
-            states |= UI_STYLE_STATE_SELECTED;
+            states |= RMGUI_STYLE_STATE_SELECTED;
         return states;
     case SPEC_RADIO:
         if (hovered)
-            states |= UI_STYLE_STATE_HOVER;
+            states |= RMGUI_STYLE_STATE_HOVER;
         if (pressed)
-            states |= UI_STYLE_STATE_PRESSED;
+            states |= RMGUI_STYLE_STATE_PRESSED;
         if (focused)
-            states |= UI_STYLE_STATE_FOCUSED;
+            states |= RMGUI_STYLE_STATE_FOCUSED;
         if (g.specimen_meta[slot].index == g.live_density)
-            states |= UI_STYLE_STATE_SELECTED;
+            states |= RMGUI_STYLE_STATE_SELECTED;
         return states;
     case SPEC_PANEL_TAB:
         if (hovered)
-            states |= UI_STYLE_STATE_HOVER;
+            states |= RMGUI_STYLE_STATE_HOVER;
         if (focused)
-            states |= UI_STYLE_STATE_FOCUSED;
+            states |= RMGUI_STYLE_STATE_FOCUSED;
         if ((size_t)g.specimen_meta[slot].index == g.panel_tabs.selected)
-            states |= UI_STYLE_STATE_SELECTED;
+            states |= RMGUI_STYLE_STATE_SELECTED;
         return states;
     case SPEC_STATIC:
     case SPEC_KERNEL:
     default:
-        return UI_STYLE_STATE_NORMAL;
+        return RMGUI_STYLE_STATE_NORMAL;
     }
 }
 
@@ -97,11 +97,11 @@ static ui_style_states_t specimen_states(int slot)
  * face comes from `selected` while the edge comes from `focus`.
  */
 static void specimen_sample(rmgui_specimen_t *spec, int slot,
-                            const ui_style_resolved_t *rs,
-                            const ui_style_snapshot_t *style)
+                            const rmgui_style_resolved_t *rs,
+                            const rmgui_style_snapshot_t *style)
 {
-    uk_rect_t r = spec->rect;
-    ui_style_color_t bg = backdrop(style);
+    rmgui_rect_t r = spec->rect;
+    rmgui_color_t bg = backdrop(style);
 
     /* Default: the face at the bottom-right inside corner, the stroke on the
      * left edge at mid height. Classes that paint differently override. */
@@ -113,19 +113,19 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     spec->edge_rgb = composite(composite_color(bg, rs->face), rs->border);
 
     if (spec->kernel_specimen) {
-        ui_style_resolved_t box;
+        rmgui_style_resolved_t box;
         const kernel_demo_t *demo =
             &KERNEL_DEMOS[g.specimen_meta[slot].index];
-        if (demo->kind == UK_NODE_BUTTON)
+        if (demo->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON)
             /* The max-width row is a real BUTTON painted by the button
              * painter, so the default face/stroke pair is already right. */
             return;
         /* Every other layout demonstration's frame is a FIELD box painted by
-         * ui_widget_box, so its own border ring is the one pixel no arranged
+         * rmgui_paint_box, so its own border ring is the one pixel no arranged
          * child can reach — including the scroll row's clipped content and
          * the scrollbar the kernel places inside the viewport. */
-        if (ui_style_metrics(style, UI_STYLE_CLASS_FIELD,
-                             UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
+        if (rmgui_style_resolve(style, RMGUI_STYLE_CLASS_FIELD,
+                             RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
                              SHEET_SCALE, &box) != 0) {
             spec->sample_rgb = packed(bg);
             spec->edge_rgb = packed(bg);
@@ -141,7 +141,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         return;
     }
     switch (spec->class_id) {
-    case UI_STYLE_CLASS_BUTTON:
+    case RMGUI_STYLE_CLASS_BUTTON:
         /*
          * The button painter composites the disabled tint LAST, over face,
          * stroke and label alike (ui_widget.c's `fill` overlay), so the
@@ -149,17 +149,17 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
          * than pinning a literal is what keeps the comparison a test of the
          * declaration instead of a snapshot of it.
          */
-        if ((spec->states & UI_STYLE_STATE_DISABLED) != 0 && rs->fill.a != 0) {
-            ui_style_color_t face = composite_color(bg, rs->face);
-            ui_style_color_t edge = composite_color(face, rs->border);
+        if ((spec->states & RMGUI_STYLE_STATE_DISABLED) != 0 && rs->fill.a != 0) {
+            rmgui_color_t face = composite_color(bg, rs->face);
+            rmgui_color_t edge = composite_color(face, rs->border);
             spec->sample_rgb = composite(face, rs->fill);
             spec->edge_rgb = composite(edge, rs->fill);
         }
         return;
-    case UI_STYLE_CLASS_DROPDOWN:
-    case UI_STYLE_CLASS_LIST_ROW:
+    case RMGUI_STYLE_CLASS_DROPDOWN:
+    case RMGUI_STYLE_CLASS_LIST_ROW:
         return;
-    case UI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_FIELD:
         spec->sample_x = r.x + r.w - 1 - rs->border_w;
         spec->sample_y = r.y + r.h - 1 - rs->border_w;
         spec->sample_rgb = composite(bg, rs->face);
@@ -167,7 +167,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->edge_y = r.y + r.h / 2;
         spec->edge_rgb = composite(bg, rs->border);
         return;
-    case UI_STYLE_CLASS_TAB: {
+    case RMGUI_STYLE_CLASS_TAB: {
         int border = rs->border_w;
         spec->sample_x = r.x + r.w - border - 2;
         spec->sample_y = r.y + border;
@@ -179,8 +179,8 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->edge_rgb = composite(bg, rs->border);
         return;
     }
-    case UI_STYLE_CLASS_SLIDER: {
-        uk_rect_t top = top_half(r);
+    case RMGUI_STYLE_CLASS_SLIDER: {
+        rmgui_rect_t top = top_half(r);
         int track_x = top.x + rs->thumb_w / 2;
         int track_w = top.w - rs->thumb_w;
         int track_y = top.y + (top.h - rs->track_h) / 2;
@@ -197,7 +197,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->edge_rgb = composite(bg, rs->thumb);
         return;
     }
-    case UI_STYLE_CLASS_RADIO: {
+    case RMGUI_STYLE_CLASS_RADIO: {
         int size = rs->indicator_size;
         int radio = g.specimen_meta[slot].purpose == SPEC_RADIO;
         int x;
@@ -220,10 +220,10 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->edge_rgb = composite(bg, rs->border);
         return;
     }
-    case UI_STYLE_CLASS_CONTEXT_MENU: {
-        uk_rect_t copy = ui_widget_context_menu_action_rect(
-            r, rs, UI_WIDGET_CONTEXT_COPY);
-        ui_style_color_t surface = composite_color(bg, rs->surface);
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
+        rmgui_rect_t copy = rmgui_context_menu_action_rect(
+            r, rs, RMGUI_CONTEXT_MENU_ACTION_COPY);
+        rmgui_color_t surface = composite_color(bg, rs->surface);
         spec->sample_x = copy.x + copy.w - 2;
         spec->sample_y = copy.y + copy.h / 2;
         spec->sample_rgb = composite(surface, rs->face);
@@ -232,14 +232,14 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->edge_rgb = composite(surface, rs->border);
         return;
     }
-    case UI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
     default:
         if (!g.frame_chrome_valid) {
             spec->sample_rgb = packed(bg);
             spec->edge_rgb = packed(bg);
             return;
         }
-        /* Row 1 of the title gradient is exactly `title_top` (fill_vgrad
+        /* Row 1 of the title gradient is exactly `title_top` (rmgui_draw_vgrad
          * anchors its stops) and the frame's outer ring is opaque. Both
          * follow FOCUSED, which is how an active window reads as active. */
         spec->sample_x = g.frame_chrome.title.x + 2;
@@ -254,10 +254,10 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
 
 /* The one style -> chrome mapping, through the library's own helper: the page
  * declares a window and the kernel produces every rect of it. */
-static int refresh_frame_chrome(const ui_style_resolved_t *rs, uk_rect_t cell)
+static int refresh_frame_chrome(const rmgui_style_resolved_t *rs, rmgui_rect_t cell)
 {
-    uk_chrome_decl_t declaration;
-    uk_chrome_catalog_t catalog;
+    rmgui_window_frame_decl_t declaration;
+    rmgui_window_frame_catalog_t catalog;
 
     g.frame_chrome_valid = 0;
     if (cell.w <= 16 || cell.h <= 16)
@@ -267,42 +267,42 @@ static int refresh_frame_chrome(const ui_style_resolved_t *rs, uk_rect_t cell)
     /* The four metrics the host owns rather than the style: this page has no
      * taskbar, no clock and no cursor, so they are the minimum the chrome
      * contract accepts. */
-    ui_widget_chrome_metrics(rs, 1, 0, 1, 1, &declaration.metrics);
+    rmgui_window_frame_metrics(rs, 1, 0, 1, 1, &declaration.metrics);
     declaration.metrics.tray_count = 0;
     declaration.window_count = 1;
     declaration.taskbar_count = 0;
     declaration.windows[0].frame = inset(cell, 4);
     declaration.windows[0].title_label_w =
-        uifont_measure("Example window", rs->font_px);
+        rmgui_font_measure("Example window", rs->font_px);
     declaration.windows[0].chrome_kind = 0;
-    if (uk_chrome_catalog(&declaration, &catalog) != 0)
+    if (rmgui_window_frame_catalog(&declaration, &catalog) != 0)
         return -1;
     g.frame_chrome = catalog.windows[0];
     g.frame_chrome_valid = 1;
     return 0;
 }
 
-void refresh_specimens(const ui_style_snapshot_t *style)
+void refresh_specimens(const rmgui_style_snapshot_t *style)
 {
     int i;
     for (i = 0; i < g.specimen_count; ++i) {
         rmgui_specimen_t *spec = &g.specimens[i];
-        const uk_layout_node_t *node =
-            uk_layout_snapshot_node(&g.kernel, g.specimen_nodes[i]);
-        ui_style_resolved_t rs;
+        const rmgui_layout_snapshot_node_t *node =
+            rmgui_layout_snapshot_node(&g.kernel, g.specimen_nodes[i]);
+        rmgui_style_resolved_t rs;
 
         if (node == NULL)
             continue;
         spec->rect = node->rect;
         spec->states = specimen_states(i);
-        if (ui_style_metrics(style,
-                             spec->kernel_specimen ? UI_STYLE_CLASS_BUTTON
+        if (rmgui_style_resolve(style,
+                             spec->kernel_specimen ? RMGUI_STYLE_CLASS_BUTTON
                                                    : spec->class_id,
                              spec->states, SHEET_FONT_PX, SHEET_SCALE,
                              &rs) != 0)
             continue;
         if (spec->style_specimen &&
-            spec->class_id == UI_STYLE_CLASS_WINDOW_FRAME)
+            spec->class_id == RMGUI_STYLE_CLASS_WINDOW_FRAME)
             (void)refresh_frame_chrome(&rs, spec->rect);
         specimen_sample(spec, i, &rs, style);
     }
@@ -317,12 +317,12 @@ void refresh_variable_geometry(void)
     int channel;
     for (i = 0; i < g.variable_count; ++i) {
         rmgui_variable_t *var = &g.variables[i];
-        const uk_layout_node_t *node =
-            uk_layout_snapshot_node(&g.kernel, g.variable_nodes[i]);
-        const uk_layout_node_t *label =
-            uk_layout_snapshot_node(&g.kernel, g.variable_labels[i]);
-        const uk_layout_node_t *value =
-            uk_layout_snapshot_node(&g.kernel, g.variable_values[i]);
+        const rmgui_layout_snapshot_node_t *node =
+            rmgui_layout_snapshot_node(&g.kernel, g.variable_nodes[i]);
+        const rmgui_layout_snapshot_node_t *label =
+            rmgui_layout_snapshot_node(&g.kernel, g.variable_labels[i]);
+        const rmgui_layout_snapshot_node_t *value =
+            rmgui_layout_snapshot_node(&g.kernel, g.variable_values[i]);
         if (node != NULL)
             var->rect = node->rect;
         if (label != NULL) {
@@ -332,7 +332,7 @@ void refresh_variable_geometry(void)
         if (value != NULL)
             var->value_rect = value->rect;
         for (channel = 0; channel < var->track_count; ++channel) {
-            const uk_layout_node_t *track = uk_layout_snapshot_node(
+            const rmgui_layout_snapshot_node_t *track = rmgui_layout_snapshot_node(
                 &g.kernel, g.variable_tracks[i][channel]);
             if (track != NULL)
                 var->track[channel] = track->rect;
@@ -344,9 +344,9 @@ void refresh_variable_geometry(void)
  * truncation receipt reports, from the arranged snapshot. */
 void refresh_bands(void)
 {
-    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     size_t i;
-    uk_rect_t zero;
+    rmgui_rect_t zero;
 
     memset(&zero, 0, sizeof zero);
     g.sheet_rect = zero;
@@ -388,7 +388,7 @@ void refresh_bands(void)
  * Returns -1 with a diagnostic naming the overflow.
  */
 static int push_hotspot(const char *kind, const char *label, int page,
-                        uk_rect_t rect)
+                        rmgui_rect_t rect)
 {
     if (g.hotspot_count >= RMGUI_SHOWCASE_MAX_HOTSPOTS) {
         char message[RMGUI_SHOWCASE_MESSAGE_CAP];
@@ -410,7 +410,7 @@ static int push_hotspot(const char *kind, const char *label, int page,
 
 int collect_hotspots(void)
 {
-    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     size_t i;
 
     g.hotspot_count = 0;
@@ -499,7 +499,7 @@ int collect_hotspots(void)
     /* The window's close face is inside the live cell, so it is a rect the
      * chrome catalog produced rather than a node of its own. */
     if (g.frame_chrome_valid && !page_is_kernel(g.page) &&
-        page_class(g.page) == UI_STYLE_CLASS_WINDOW_FRAME &&
+        page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW_FRAME &&
         push_hotspot("window-close", "close", g.page,
                      g.frame_chrome.close_button) != 0)
         return -1;

@@ -11,13 +11,13 @@
 
 /*
  * Hit testing walks the published snapshot in reverse paint order and uses the
- * library's own contour (uk_layout_contains), so the surface never keeps a
+ * library's own contour (rmgui_layout_contains), so the surface never keeps a
  * second idea of where a node is. Overlay paths are painted last, so an open
  * popup is hit before the row that anchors it.
  */
 int interactive_at(int x, int y)
 {
-    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     size_t i;
 
     if (snapshot == NULL)
@@ -64,7 +64,7 @@ int interactive_at(int x, int y)
         }
         if (!interactive)
             continue;
-        if (uk_layout_contains(&snapshot->nodes[index], x, y))
+        if (rmgui_layout_contains(&snapshot->nodes[index], x, y))
             return (int)index;
     }
     return -1;
@@ -72,14 +72,14 @@ int interactive_at(int x, int y)
 
 /* The entry the focus is on, or NULL: the live text field, or the inspector
  * value being typed. One focus, one caret, one authority. */
-static uk_textentry_t *focused_entry(void)
+static rmgui_field_t *focused_entry(void)
 {
     int focus = focused_node();
     if (focus < 0)
         return NULL;
     if (g.live_specimen >= 0 && focus == (int)g.specimen_nodes[g.live_specimen] &&
         g.specimens[g.live_specimen].style_specimen &&
-        g.specimens[g.live_specimen].class_id == UI_STYLE_CLASS_FIELD)
+        g.specimens[g.live_specimen].class_id == RMGUI_STYLE_CLASS_FIELD)
         return &g.field_entry;
     if (g.roles[focus].role == ROLE_VAR_VALUE &&
         g.value_row == g.roles[focus].variable)
@@ -110,7 +110,7 @@ static void sync_entry_focus(void)
 static void set_focus(int index)
 {
     if (index >= 0 && g.kernel.nodes[index].focusable)
-        (void)uk_focus_set(&g.kernel, (size_t)index);
+        (void)rmgui_focus_set(&g.kernel, (size_t)index);
     sync_entry_focus();
 }
 
@@ -119,9 +119,9 @@ static void set_focus(int index)
 static void drag_live_slider(int x)
 {
     const rmgui_specimen_t *spec;
-    ui_style_resolved_t rs;
-    const ui_style_snapshot_t *style = ui_style_current();
-    uk_rect_t top;
+    rmgui_style_resolved_t rs;
+    const rmgui_style_snapshot_t *style = rmgui_style_current();
+    rmgui_rect_t top;
     int track_x;
     int track_w;
     long offset;
@@ -130,7 +130,7 @@ static void drag_live_slider(int x)
     if (g.live_specimen < 0 || style == NULL)
         return;
     spec = &g.specimens[g.live_specimen];
-    if (ui_style_metrics(style, UI_STYLE_CLASS_SLIDER, spec->states,
+    if (rmgui_style_resolve(style, RMGUI_STYLE_CLASS_SLIDER, spec->states,
                          SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
         return;
     top = top_half(spec->rect);
@@ -156,23 +156,23 @@ static void activate_live(void)
 {
     const rmgui_specimen_t *spec = &g.specimens[g.live_specimen];
     switch (spec->class_id) {
-    case UI_STYLE_CLASS_BUTTON:
+    case RMGUI_STYLE_CLASS_BUTTON:
         ++g.activations;
         emit_value("activate", "count=%d", g.activations);
         g.live_selected = !g.live_selected;
         break;
-    case UI_STYLE_CLASS_DROPDOWN:
+    case RMGUI_STYLE_CLASS_DROPDOWN:
         g.dropdown_open = !g.dropdown_open;
         g.structure_dirty = 1;
         emit_value("change", "open=%d", g.dropdown_open);
         g.live_selected = !g.live_selected;
         break;
-    case UI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_RADIO:
         g.live_checked = !g.live_checked;
         emit_value("change", "checked=%d", g.live_checked);
         g.live_selected = !g.live_selected;
         break;
-    case UI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
         /* The close face is a rect the chrome catalog produced, not a node:
          * a click inside it is the window's control, not the cell's
          * selection. */
@@ -190,10 +190,10 @@ static void activate_live(void)
         }
         g.live_selected = !g.live_selected;
         break;
-    case UI_STYLE_CLASS_SLIDER:
-    case UI_STYLE_CLASS_FIELD:
-    case UI_STYLE_CLASS_TAB:
-    case UI_STYLE_CLASS_LIST_ROW:
+    case RMGUI_STYLE_CLASS_SLIDER:
+    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TAB:
+    case RMGUI_STYLE_CLASS_LIST_ROW:
     default:
         g.live_selected = !g.live_selected;
         break;
@@ -237,7 +237,7 @@ static void activate(int index)
             break;
         case SPEC_PANEL_TAB: {
             uint64_t focus = 0;
-            if (uk_content_tabs_select(&g.panel_tabs, (size_t)which, 0, 0,
+            if (rmgui_tab_select(&g.panel_tabs, (size_t)which, 0, 0,
                                        &focus) == 0)
                 emit_value("change", "selected=%d label=\"%s\"", which,
                            PANEL_LABELS[which]);
@@ -265,14 +265,14 @@ static void activate(int index)
         int variable = g.roles[index].variable;
         (void)rmgui_showcase_variable_set(
             variable, 0,
-            (g.variables[variable].value + 1) % (int)UI_STYLE_TEXT_COUNT);
+            (g.variables[variable].value + 1) % (int)RMGUI_STYLE_TEXT_COUNT);
         break;
     }
     case ROLE_VAR_VALUE:
         /* Focus started the edit; activating it again only re-selects the
          * text, which is what clicking a focused field does. */
         if (g.value_row == g.roles[index].variable)
-            uk_textentry_select_all(&g.value_entry);
+            rmgui_field_select_all(&g.value_entry);
         break;
     case ROLE_RESET:
         (void)rmgui_showcase_reset();
@@ -307,7 +307,7 @@ static int live_slider_node(int index)
     slot = g.roles[index].specimen;
     return slot >= 0 && g.specimen_meta[slot].purpose == SPEC_LIVE &&
            g.specimens[slot].style_specimen &&
-           g.specimens[slot].class_id == UI_STYLE_CLASS_SLIDER;
+           g.specimens[slot].class_id == RMGUI_STYLE_CLASS_SLIDER;
 }
 
 void rmgui_showcase_pointer_move(int x, int y)
@@ -385,7 +385,7 @@ static void field_changed(void)
 
 void rmgui_showcase_key(int key)
 {
-    uk_textentry_t *entry = focused_entry();
+    rmgui_field_t *entry = focused_entry();
     uint64_t focus = 0;
     size_t target = 0;
 
@@ -394,9 +394,9 @@ void rmgui_showcase_key(int key)
     switch (key) {
     case RMGUI_KEY_TAB:
     case RMGUI_KEY_SHIFT_TAB:
-        if (uk_focus_traverse(&g.kernel, g.page_root,
+        if (rmgui_focus_traverse(&g.kernel, g.page_root,
                               key == RMGUI_KEY_TAB ? 1 : -1, &target) == 0) {
-            (void)uk_focus_set(&g.kernel, target);
+            (void)rmgui_focus_set(&g.kernel, target);
             sync_entry_focus();
         }
         break;
@@ -405,11 +405,11 @@ void rmgui_showcase_key(int key)
         /* A focused entry owns the motion keys; with no caret on the page
          * they are the page strip's. */
         if (entry != NULL) {
-            uk_textentry_move(entry, key == RMGUI_KEY_RIGHT ? 1 : -1, 0);
+            rmgui_field_move(entry, key == RMGUI_KEY_RIGHT ? 1 : -1, 0);
             g.caret_epoch = g.caret_frame;
             break;
         }
-        if (uk_content_tabs_navigate(&g.tabs,
+        if (rmgui_tab_navigate(&g.tabs,
                                      key == RMGUI_KEY_RIGHT ? 1 : -1, 0, 0,
                                      &focus) == 0)
             (void)rmgui_showcase_select_page((int)g.tabs.selected);
@@ -417,18 +417,18 @@ void rmgui_showcase_key(int key)
     case RMGUI_KEY_HOME:
     case RMGUI_KEY_END:
         if (entry != NULL) {
-            uk_textentry_move(entry, 0, key == RMGUI_KEY_HOME ? -1 : 1);
+            rmgui_field_move(entry, 0, key == RMGUI_KEY_HOME ? -1 : 1);
             g.caret_epoch = g.caret_frame;
             break;
         }
-        if (uk_content_tabs_navigate(&g.tabs, 0,
+        if (rmgui_tab_navigate(&g.tabs, 0,
                                      key == RMGUI_KEY_HOME ? 1 : -1, 0,
                                      &focus) == 0)
             (void)rmgui_showcase_select_page((int)g.tabs.selected);
         break;
     case RMGUI_KEY_SPACE:
         if (entry != NULL) {
-            if (uk_textentry_insert(entry, " ", 1u) == 1 &&
+            if (rmgui_field_insert(entry, " ", 1u) == 1 &&
                 entry == &g.field_entry)
                 field_changed();
             g.caret_epoch = g.caret_frame;
@@ -448,7 +448,7 @@ void rmgui_showcase_key(int key)
         activate(focused_node());
         break;
     case RMGUI_KEY_BACKSPACE:
-        if (entry != NULL && uk_textentry_backspace(entry) == 1 &&
+        if (entry != NULL && rmgui_field_backspace(entry) == 1 &&
             entry == &g.field_entry)
             field_changed();
         g.caret_epoch = g.caret_frame;
@@ -458,11 +458,11 @@ void rmgui_showcase_key(int key)
             size_t start = 0;
             size_t end = 0;
             int changed;
-            if (uk_textentry_selection(entry, &start, &end)) {
-                changed = uk_textentry_delete_selection(entry) == 1;
+            if (rmgui_field_selection(entry, &start, &end)) {
+                changed = rmgui_field_delete_selection(entry) == 1;
             } else {
-                uk_textentry_move(entry, 1, 0);
-                changed = uk_textentry_backspace(entry) == 1;
+                rmgui_field_move(entry, 1, 0);
+                changed = rmgui_field_backspace(entry) == 1;
             }
             if (changed && entry == &g.field_entry)
                 field_changed();
@@ -474,7 +474,7 @@ void rmgui_showcase_key(int key)
         if (entry == &g.value_entry)
             commit_value_edit(0);
         else if (entry != NULL)
-            uk_textentry_select_none(entry);
+            rmgui_field_select_none(entry);
         break;
     default:
         break;
@@ -483,7 +483,7 @@ void rmgui_showcase_key(int key)
 
 void rmgui_showcase_text(const char *utf8)
 {
-    uk_textentry_t *entry;
+    rmgui_field_t *entry;
     size_t length;
 
     if (!g.ready || utf8 == NULL)
@@ -492,7 +492,7 @@ void rmgui_showcase_text(const char *utf8)
     length = strlen(utf8);
     if (entry == NULL || length == 0)
         return;
-    if (uk_textentry_insert(entry, utf8, length) == 1 &&
+    if (rmgui_field_insert(entry, utf8, length) == 1 &&
         entry == &g.field_entry)
         field_changed();
     g.caret_epoch = g.caret_frame;

@@ -55,10 +55,10 @@ run builtin --samples --sheet "$out/sheet-builtin.raw" ||
     fail "builtin declaration conformance"
 grep '^rmgui-conformance: \(T[0-9]\|PASS\)' "$out/receipt-builtin.txt"
 
-flag_count=$(sed -n 's/^#define UI_STYLE_STATE_FLAG_COUNT *\([0-9]*\)u*$/\1/p' \
+flag_count=$(sed -n 's/^#define RMGUI_STYLE_STATE_FLAG_COUNT *\([0-9]*\)u*$/\1/p' \
     "$style_header")
 [ -n "$flag_count" ] ||
-    fail "could not read UI_STYLE_STATE_FLAG_COUNT out of $style_header"
+    fail "could not read RMGUI_STYLE_STATE_FLAG_COUNT out of $style_header"
 state_sets=$((1 << flag_count))
 grep -q "state_sets=$state_sets\$" "$out/receipt-builtin.txt" ||
     fail "the sheet does not cover all $state_sets sets of the $flag_count declared state flags"

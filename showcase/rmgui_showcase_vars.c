@@ -1,6 +1,6 @@
 /*
  * rmgui_showcase_vars.c — the style variables: which schema rows a group
- * shows, their live values, every edit through ui_style_install, and typed
+ * shows, their live values, every edit through rmgui_style_install, and typed
  * value entry. Part of the showcase host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
@@ -15,35 +15,35 @@
  * A group is a run of schema sections: the shared tokens, or the template of
  * one class this page hosts. Nothing here lists a field name — the table does.
  */
-static size_t group_sections(int page, int group, ui_style_section_t out[4])
+static size_t group_sections(int page, int group, rmgui_style_section_t out[4])
 {
     if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT || PAGES[page].kernel)
         return 0;
     if (group == GROUP_SHARED) {
-        out[0] = UI_STYLE_SECTION_TOKENS_SPACING;
-        out[1] = UI_STYLE_SECTION_TOKENS;
-        out[2] = UI_STYLE_SECTION_TOKENS_COLORS;
-        out[3] = UI_STYLE_SECTION_TOKENS_TYPOGRAPHY;
+        out[0] = RMGUI_STYLE_SECTION_TOKENS_SPACING;
+        out[1] = RMGUI_STYLE_SECTION_TOKENS;
+        out[2] = RMGUI_STYLE_SECTION_TOKENS_COLORS;
+        out[3] = RMGUI_STYLE_SECTION_TOKENS_TYPOGRAPHY;
         return 4;
     }
     if (group < 1 || group > (int)PAGES[page].class_count)
         return 0;
-    out[0] = ui_style_schema_class_section(PAGES[page].classes[group - 1]);
+    out[0] = rmgui_style_schema_class_section(PAGES[page].classes[group - 1]);
     return 1;
 }
 
 /* The group's schema rows, in table order, bounded by `cap`. */
 size_t group_fields(int page, int group,
-                    const ui_style_field_t **out, size_t cap)
+                    const rmgui_style_field_t **out, size_t cap)
 {
-    ui_style_section_t sections[4];
+    rmgui_style_section_t sections[4];
     size_t section_count = group_sections(page, group, sections);
     size_t total = 0;
     size_t i;
     for (i = 0; i < section_count; ++i) {
         size_t count = 0;
-        const ui_style_field_t *rows =
-            ui_style_schema_section_fields(sections[i], &count);
+        const rmgui_style_field_t *rows =
+            rmgui_style_schema_section_fields(sections[i], &count);
         size_t j;
         for (j = 0; j < count; ++j) {
             if (out != NULL && total < cap)
@@ -84,14 +84,14 @@ const char *group_label_of(int group)
     return CLASSES[PAGES[g.page].classes[group - 1]].name;
 }
 
-rmgui_var_kind_t var_kind_of(const ui_style_field_t *row)
+rmgui_var_kind_t var_kind_of(const rmgui_style_field_t *row)
 {
-    switch ((ui_style_field_kind_t)row->kind) {
-    case UI_STYLE_FIELD_COLOR:
+    switch ((rmgui_style_field_kind_t)row->kind) {
+    case RMGUI_STYLE_FIELD_KIND_COLOR:
         return RMGUI_VAR_COLOR;
-    case UI_STYLE_FIELD_TEXT_STYLE:
+    case RMGUI_STYLE_FIELD_KIND_TEXT_STYLE:
         return RMGUI_VAR_TEXT_STYLE;
-    case UI_STYLE_FIELD_INT:
+    case RMGUI_STYLE_FIELD_KIND_INT:
     default:
         return RMGUI_VAR_INT;
     }
@@ -100,11 +100,11 @@ rmgui_var_kind_t var_kind_of(const ui_style_field_t *row)
 const char *text_style_name_of(int value)
 {
     switch (value) {
-    case UI_STYLE_TEXT_HEADING:
+    case RMGUI_STYLE_TEXT_HEADING:
         return "heading";
-    case UI_STYLE_TEXT_BUTTON:
+    case RMGUI_STYLE_TEXT_BUTTON:
         return "button";
-    case UI_STYLE_TEXT_BODY:
+    case RMGUI_STYLE_TEXT_BODY:
     default:
         return "body";
     }
@@ -113,7 +113,7 @@ const char *text_style_name_of(int value)
 /*
  * Does this field move anything THIS PAGE resolves?
  *
- * The page paints a declaration through exactly two doors: ui_style_metrics,
+ * The page paints a declaration through exactly two doors: rmgui_style_resolve,
  * for the classes the live page hosts, and its own chrome (the backdrop and
  * the two label colours paint() reads straight out of the snapshot). So the
  * answer is probed, not listed: perturb the field in a copy of the installed
@@ -128,27 +128,27 @@ const char *text_style_name_of(int value)
  * (the taskbar palette) counts as live here. Narrowing it further would mean
  * listing members, which is the thing this probe exists to avoid.
  */
-int field_moves_a_pixel(const ui_style_snapshot_t *style,
-                        const ui_style_field_t *row)
+int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
+                        const rmgui_style_field_t *row)
 {
     /* Off the stack: a snapshot is kilobytes and this runs per visible row. */
-    static ui_style_snapshot_t candidate;
-    ui_style_resolved_t before;
-    ui_style_resolved_t after;
+    static rmgui_style_snapshot_t candidate;
+    rmgui_style_resolved_t before;
+    rmgui_style_resolved_t after;
     size_t class_index;
-    ui_style_states_t states;
+    rmgui_style_states_t states;
 
     candidate = *style;
-    if ((ui_style_field_kind_t)row->kind == UI_STYLE_FIELD_COLOR) {
-        ui_style_color_t color = ui_style_field_color(&candidate, row);
+    if ((rmgui_style_field_kind_t)row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+        rmgui_color_t color = rmgui_style_field_color(&candidate, row);
         color.r = (unsigned char)(255u - color.r);
         color.g = (unsigned char)(255u - color.g);
         color.b = (unsigned char)(255u - color.b);
         color.a = (unsigned char)(255u - color.a);
-        ui_style_field_set_color(&candidate, row, color);
+        rmgui_style_field_set_color(&candidate, row, color);
     } else {
-        int value = ui_style_field_int(&candidate, row);
-        ui_style_field_set_int(&candidate, row,
+        int value = rmgui_style_field_int(&candidate, row);
+        rmgui_style_field_set_int(&candidate, row,
                                value == row->max ? row->min : row->max);
     }
 
@@ -165,18 +165,18 @@ int field_moves_a_pixel(const ui_style_snapshot_t *style,
 
     for (class_index = 0; class_index < PAGES[g.page].class_count;
          ++class_index) {
-        ui_style_class_t class_id = PAGES[g.page].classes[class_index];
+        rmgui_style_class_t class_id = PAGES[g.page].classes[class_index];
         if (!CLASSES[class_id].library_painter)
             continue;
-        for (states = 0; states <= (ui_style_states_t)UI_STYLE_STATE_ALL;
+        for (states = 0; states <= (rmgui_style_states_t)RMGUI_STYLE_STATE_ALL;
              ++states) {
-            int had = ui_style_metrics(style, class_id, states, SHEET_FONT_PX,
+            int had = rmgui_style_resolve(style, class_id, states, SHEET_FONT_PX,
                                        SHEET_SCALE, &before);
-            int has = ui_style_metrics(&candidate, class_id, states,
+            int has = rmgui_style_resolve(&candidate, class_id, states,
                                        SHEET_FONT_PX, SHEET_SCALE, &after);
             if (had != has)
                 return 1;
-            /* ui_style_metrics zeroes `out` first, so padding compares. */
+            /* rmgui_style_resolve zeroes `out` first, so padding compares. */
             if (had == 0 && memcmp(&before, &after, sizeof before) != 0)
                 return 1;
         }
@@ -190,12 +190,12 @@ int field_moves_a_pixel(const ui_style_snapshot_t *style,
  * everything else is carried by the declaration and read by nobody this page
  * can show.
  */
-const char *consumer_of(const ui_style_field_t *row)
+const char *consumer_of(const rmgui_style_field_t *row)
 {
     size_t i;
-    for (i = 0; i < UI_STYLE_CLASS_COUNT; ++i) {
-        if ((ui_style_section_t)row->section !=
-            ui_style_schema_class_section(CLASSES[i].class_id))
+    for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i) {
+        if ((rmgui_style_section_t)row->section !=
+            rmgui_style_schema_class_section(CLASSES[i].class_id))
             continue;
         if (CLASSES[i].owner[0] != '\0')
             return CLASSES[i].owner;
@@ -221,21 +221,21 @@ void format_variable_value(const rmgui_variable_t *var, char *out,
 /* The live value of every visible control, re-read from the installed
  * declaration each frame: the snapshot is the state, the row is never a
  * cached copy of it. */
-void refresh_variables(const ui_style_snapshot_t *style)
+void refresh_variables(const rmgui_style_snapshot_t *style)
 {
     int i;
     for (i = 0; i < g.variable_count; ++i) {
-        const ui_style_field_t *row = g.variable_rows[i];
+        const rmgui_style_field_t *row = g.variable_rows[i];
         rmgui_variable_t *var = &g.variables[i];
         if (var->kind == RMGUI_VAR_COLOR) {
-            ui_style_color_t color = ui_style_field_color(style, row);
+            rmgui_color_t color = rmgui_style_field_color(style, row);
             var->rgba[0] = color.r;
             var->rgba[1] = color.g;
             var->rgba[2] = color.b;
             var->rgba[3] = color.a;
             var->value = 0;
         } else {
-            var->value = ui_style_field_int(style, row);
+            var->value = rmgui_style_field_int(style, row);
         }
     }
 }
@@ -249,22 +249,22 @@ void note_diagnostic(const char *message)
 /*
  * The edit mechanism: copy the
  * installed snapshot, write one field, install. Validation runs inside
- * ui_style_install, so a candidate the schema allows but the validator
+ * rmgui_style_install, so a candidate the schema allows but the validator
  * refuses (spacing must stay ordered, a positive metric must stay positive)
  * leaves the previous generation installed and lands as a diagnostic beside
  * the control instead of as a broken sheet.
  */
-static int install_candidate(ui_style_snapshot_t *candidate)
+static int install_candidate(rmgui_style_snapshot_t *candidate)
 {
-    char error[UI_STYLE_ERROR_CAP];
+    char error[RMGUI_STYLE_ERROR_CAP];
     if (candidate == NULL) {
         note_diagnostic("style candidate allocation failed");
         return -1;
     }
-    if (ui_style_install(candidate, error, sizeof error) != 0) {
+    if (rmgui_style_install(candidate, error, sizeof error) != 0) {
         free(candidate);
         note_diagnostic(error[0] != '\0' ? error
-                                         : ui_style_last_diagnostic());
+                                         : rmgui_style_last_diagnostic());
         return -1;
     }
     /* Style metrics affect node geometry; a new declaration needs re-arrangement. */
@@ -273,13 +273,13 @@ static int install_candidate(ui_style_snapshot_t *candidate)
     return 0;
 }
 
-static ui_style_snapshot_t *candidate_from_current(void)
+static rmgui_style_snapshot_t *candidate_from_current(void)
 {
-    const ui_style_snapshot_t *current = ui_style_current();
-    ui_style_snapshot_t *candidate;
+    const rmgui_style_snapshot_t *current = rmgui_style_current();
+    rmgui_style_snapshot_t *candidate;
     if (current == NULL)
         return NULL;
-    candidate = (ui_style_snapshot_t *)malloc(sizeof *candidate);
+    candidate = (rmgui_style_snapshot_t *)malloc(sizeof *candidate);
     if (candidate != NULL)
         *candidate = *current;
     return candidate;
@@ -297,8 +297,8 @@ static void edit_landed(void)
 
 static int edit_variable(int index, int channel, int value)
 {
-    const ui_style_field_t *row;
-    ui_style_snapshot_t *candidate;
+    const rmgui_style_field_t *row;
+    rmgui_style_snapshot_t *candidate;
 
     if (!g.ready || index < 0 || index >= g.variable_count)
         return -1;
@@ -309,7 +309,7 @@ static int edit_variable(int index, int channel, int value)
         return -1;
     }
     if (g.variables[index].kind == RMGUI_VAR_COLOR) {
-        ui_style_color_t color = ui_style_field_color(candidate, row);
+        rmgui_color_t color = rmgui_style_field_color(candidate, row);
         unsigned char component = (unsigned char)(value < 0 ? 0
                                   : value > 255 ? 255 : value);
         switch (channel) {
@@ -321,9 +321,9 @@ static int edit_variable(int index, int channel, int value)
             free(candidate);
             return -1;
         }
-        ui_style_field_set_color(candidate, row, color);
+        rmgui_style_field_set_color(candidate, row, color);
     } else {
-        ui_style_field_set_int(candidate, row, value);
+        rmgui_style_field_set_int(candidate, row, value);
     }
     if (install_candidate(candidate) != 0)
         return -1;
@@ -335,8 +335,8 @@ static int edit_variable(int index, int channel, int value)
  * candidate, the same way one drag gesture is one edit. */
 static int edit_variable_color(int index, const unsigned char rgba[4])
 {
-    ui_style_snapshot_t *candidate;
-    ui_style_color_t color;
+    rmgui_style_snapshot_t *candidate;
+    rmgui_color_t color;
 
     if (!g.ready || index < 0 || index >= g.variable_count)
         return -1;
@@ -349,7 +349,7 @@ static int edit_variable_color(int index, const unsigned char rgba[4])
     color.g = rgba[1];
     color.b = rgba[2];
     color.a = rgba[3];
-    ui_style_field_set_color(candidate, g.variable_rows[index], color);
+    rmgui_style_field_set_color(candidate, g.variable_rows[index], color);
     if (install_candidate(candidate) != 0)
         return -1;
     edit_landed();
@@ -361,7 +361,7 @@ static int edit_variable_color(int index, const unsigned char rgba[4])
  * thumb centre travels the track's width. */
 int value_from_track(const rmgui_variable_t *var, int channel, int x)
 {
-    uk_rect_t track = var->track[channel];
+    rmgui_rect_t track = var->track[channel];
     int minimum = var->kind == RMGUI_VAR_COLOR ? 0 : var->minimum;
     int maximum = var->kind == RMGUI_VAR_COLOR ? 255 : var->maximum;
     long span;
@@ -485,7 +485,7 @@ static int parse_int_text(const char *text, int *out)
 static int parse_text_style(const char *text, int *out)
 {
     int style;
-    for (style = 0; style < (int)UI_STYLE_TEXT_COUNT; ++style) {
+    for (style = 0; style < (int)RMGUI_STYLE_TEXT_COUNT; ++style) {
         if (strcmp(text, text_style_name_of(style)) == 0) {
             *out = style;
             return 0;
@@ -498,8 +498,8 @@ static void load_value_entry(int row)
 {
     format_variable_value(&g.variables[row], g.value_text,
                           sizeof g.value_text);
-    uk_textentry_bind(&g.value_entry, g.value_text, sizeof g.value_text - 1u);
-    uk_textentry_select_all(&g.value_entry);
+    rmgui_field_bind(&g.value_entry, g.value_text, sizeof g.value_text - 1u);
+    rmgui_field_select_all(&g.value_entry);
 }
 
 void begin_value_edit(int row)
@@ -580,7 +580,7 @@ void commit_value_edit(int commit)
     }
     }
     {
-        const ui_style_snapshot_t *style = ui_style_current();
+        const rmgui_style_snapshot_t *style = rmgui_style_current();
         if (style != NULL)
             refresh_variables(style);
     }
@@ -602,12 +602,12 @@ int rmgui_showcase_variable(int index, rmgui_variable_t *out)
 
 int rmgui_showcase_variable_set(int index, int channel, int value)
 {
-    const ui_style_snapshot_t *style;
+    const rmgui_style_snapshot_t *style;
     if (edit_variable(index, channel, value) != 0)
         return -1;
     /* Re-read immediately so a scripted sequence of sets sees the value it
      * just installed without waiting for the next frame. */
-    style = ui_style_current();
+    style = rmgui_style_current();
     if (style != NULL)
         refresh_variables(style);
     return 0;
@@ -615,10 +615,10 @@ int rmgui_showcase_variable_set(int index, int channel, int value)
 
 int rmgui_showcase_reset(void)
 {
-    ui_style_snapshot_t *candidate;
+    rmgui_style_snapshot_t *candidate;
     if (!g.ready)
         return -1;
-    candidate = (ui_style_snapshot_t *)malloc(sizeof *candidate);
+    candidate = (rmgui_style_snapshot_t *)malloc(sizeof *candidate);
     if (candidate == NULL) {
         note_diagnostic("style candidate allocation failed");
         return -1;
@@ -635,12 +635,12 @@ int rmgui_showcase_reset(void)
 
 int rmgui_showcase_install_text(const char *text, size_t length)
 {
-    ui_style_snapshot_t *decoded = NULL;
-    char error[UI_STYLE_ERROR_CAP];
+    rmgui_style_snapshot_t *decoded = NULL;
+    char error[RMGUI_STYLE_ERROR_CAP];
 
     if (!g.ready)
         return -1;
-    if (ui_style_decode_kdl_text(text, length, &decoded, error,
+    if (rmgui_style_decode_kdl_text(text, length, &decoded, error,
                                  sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "style text was rejected");
         return -1;
@@ -649,7 +649,7 @@ int rmgui_showcase_install_text(const char *text, size_t length)
         return -1;
     /* A loaded declaration is what RESET now restores: the page is playing
      * with this style, not with the one it happened to boot with. */
-    g.baseline = *ui_style_current();
+    g.baseline = *rmgui_style_current();
     g.edits = 0;
     g.export_status[0] = '\0';
     g.export_bytes = 0;

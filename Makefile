@@ -22,6 +22,8 @@
 #   make check-native-san  the consumer built from build/native-san with
 #                       RMGUI_SAN_CFLAGS and RMGUI_SAN_LDFLAGS, run with
 #                       every AddressSanitizer and UBSan report fatal
+#   make check-lib      all five archives, then the installed header set and
+#                       the symbol namespace of native, wasm and wasm-eh
 #   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
 #                       host; run it from the repository root
 #   make showcase-web   build/showcase-web/: the showcase as a static page
@@ -86,26 +88,26 @@ PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
 
 N_LIB_OBJS = $(RMGUI_SRCS:%.c=$(N)/obj/%.o)
 N_CKDL_OBJS = $(CKDL_SRCS:%.c=$(N)/obj/%.o)
-N_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(N)/include/%)
+N_HEADERS = $(addprefix $(N)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 N_LINK = $(N)/librmgui.a $(N)/libckdl.a $(RMGUI_LDLIBS)
 
 W_LIB_OBJS = $(RMGUI_SRCS:%.c=$(W)/obj/%.o)
 W_CKDL_OBJS = $(CKDL_SRCS:%.c=$(W)/obj/%.o)
-W_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(W)/include/%)
+W_HEADERS = $(addprefix $(W)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 W_LINK = $(W)/librmgui.a $(W)/libckdl.a $(RMGUI_LDLIBS)
 
 E_LIB_OBJS = $(RMGUI_SRCS:%.c=$(E)/obj/%.o)
 E_CKDL_OBJS = $(CKDL_SRCS:%.c=$(E)/obj/%.o)
-E_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(E)/include/%)
+E_HEADERS = $(addprefix $(E)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 E_LINK = $(E)/librmgui.a $(E)/libckdl.a $(RMGUI_LDLIBS)
 
 X_LIB_OBJS = $(RMGUI_SRCS:%.c=$(X)/obj/%.o)
 X_CKDL_OBJS = $(CKDL_SRCS:%.c=$(X)/obj/%.o)
-X_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(X)/include/%)
+X_HEADERS = $(addprefix $(X)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 
 S_LIB_OBJS = $(RMGUI_SRCS:%.c=$(S)/obj/%.o)
 S_CKDL_OBJS = $(CKDL_SRCS:%.c=$(S)/obj/%.o)
-S_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(S)/include/%)
+S_HEADERS = $(addprefix $(S)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 S_LINK = $(S)/librmgui.a $(S)/libckdl.a $(RMGUI_LDLIBS)
 
 # NODERAWFS: the wasm harness reads the font and fixture and writes its sheet
@@ -234,7 +236,23 @@ $(N)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(N)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(N)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(W)/include/rmgui/%.h: rmgui/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/elements/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -242,11 +260,35 @@ $(E)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(E)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(E)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(X)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(X)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(X)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(S)/include/rmgui/%.h: rmgui/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/elements/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -375,7 +417,7 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-faces $(RMGUI_TEST_FONT)
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
 	$(N)/test-owner $(RMGUI_TEST_FONT)
-	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/ui_style.h \
+	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
 
 check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
@@ -387,7 +429,7 @@ check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
 	$(NODE) $(W)/test-consumer.js
 	$(NODE) $(W)/test-stb-provider.js $(RMGUI_TEST_FONT)
 	$(NODE) $(W)/test-owner.js $(RMGUI_TEST_FONT)
-	sh tests/conformance.sh $(W)/conformance $(W)/include/rmgui/ui_style.h \
+	sh tests/conformance.sh $(W)/conformance $(W)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(W)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(W)/conformance
@@ -402,10 +444,21 @@ check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
 	$(NODE) $(E)/test-consumer.js
 	$(NODE) $(E)/test-stb-provider.js $(RMGUI_TEST_FONT)
 	$(NODE) $(E)/test-owner.js $(RMGUI_TEST_FONT)
-	sh tests/conformance.sh $(E)/conformance $(E)/include/rmgui/ui_style.h \
+	sh tests/conformance.sh $(E)/conformance $(E)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(E)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(E)/conformance
+
+# Every archive under the strict flags, then each package's installed
+# headers (exactly the public set, each self-contained) and its symbol
+# namespace (every defined global rmgui_-prefixed).
+check-lib: native wasm wasm-eh windows-x86_64 native-san
+	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include $(RMGUI_PUBLIC_HEADERS)
+	sh tests/symbols.sh '$(NATIVE_NM)' $(N)/librmgui.a
+	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include $(RMGUI_PUBLIC_HEADERS)
+	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
+	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' $(E)/include $(RMGUI_PUBLIC_HEADERS)
+	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
 
 # The consumer under both sanitizers, each made fatal: UBSan recovers and
 # exits 0 unless halt_on_error is set.
@@ -458,7 +511,7 @@ clean:
 	rm -rf build
 
 .PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \
-        check-wasm check-wasm-eh check-native-san showcase-native \
+        check-wasm check-wasm-eh check-native-san check-lib showcase-native \
         showcase-web check-showcase clean
 .DELETE_ON_ERROR:
 

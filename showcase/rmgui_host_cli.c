@@ -160,13 +160,13 @@ static int resolve_target(const char *spec, int *x, int *y)
  * viewer want: no container, no compression, no timestamp. */
 static int write_sheet(const char *path)
 {
-    const Framebuffer *fb = rmgui_showcase_framebuffer();
+    const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
     size_t bytes;
     FILE *out;
 
     if (fb == NULL)
         return -1;
-    bytes = (size_t)fb->width * (size_t)fb->height * (size_t)FB_BYTES_PER_PIXEL;
+    bytes = (size_t)fb->width * (size_t)fb->height * (size_t)RMGUI_FB_BYTES_PER_PIXEL;
     out = fopen(path, "wb");
     if (out == NULL)
         return -1;
@@ -209,12 +209,12 @@ static int load_style(const char *path)
 
     if (in == NULL)
         return -1;
-    text = (char *)malloc(UI_STYLE_MAX_BYTES + 1u);
+    text = (char *)malloc(RMGUI_STYLE_MAX_BYTES + 1u);
     if (text == NULL) {
         (void)fclose(in);
         return -1;
     }
-    got = fread(text, 1, UI_STYLE_MAX_BYTES, in);
+    got = fread(text, 1, RMGUI_STYLE_MAX_BYTES, in);
     if (ferror(in)) {
         (void)fclose(in);
         free(text);

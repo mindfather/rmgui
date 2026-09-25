@@ -1,42 +1,59 @@
 /* rmgui.h — umbrella header of the RMGui retained-mode UI library.
  *
- * Including this header declares the whole public surface: the trusted
- * layout kernel (uk_*), the style schema and KDL codec (ui_style*), the
- * widget painters (ui_widget_*), the bytes-in font service (uifont_*) and
- * the software framebuffer (render.h, draw.h). Each of those headers is also
- * self-contained on its own. Consumers include it as <rmgui/rmgui.h> and link
+ * Including this header declares the whole public surface: the core modules
+ * (geometry, input events, framebuffer and draw primitives, the bytes-in
+ * font service, text flow, the style schema and KDL codec, scrolling,
+ * packages, the layout kernel, focus and the shared painters) and the
+ * elements (button, choice, slider, list row, dropdown, tab, field, context
+ * menu, window frame). Every public symbol is prefixed rmgui_ (RMGUI_ for
+ * macros and enum constants), and each header is also self-contained on its
+ * own. Consumers include it as <rmgui/rmgui.h> and link
  * `librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
  * a package's rmgui.target names any further flags its consumers need (the
  * wasm-eh package: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm).
  *
  * Fonts are bytes-in: the library has no filesystem loader and never
- * searches for a font. The caller supplies uifont_init with trusted,
+ * searches for a font. The caller supplies rmgui_font_init with trusted,
  * complete, already-validated TrueType bytes; the rasterizer (stb_truetype,
  * compiled private to the archive) is not hardened against hostile font data
- * and the byte length does not bound its reads (see uifont.h).
+ * and the byte length does not bound its reads (see font.h).
  */
 #ifndef RMGUI_H
 #define RMGUI_H
 
-#include "render.h"
+#include "geom.h"
+#include "input.h"
+#include "fb.h"
 #include "draw.h"
-#include "uifont.h"
-#include "ui_style.h"
-#include "ui_style_schema.h"
-#include "uk_kernel.h"
-#include "uk_modal.h"
-#include "ui_widget.h"
+#include "font.h"
+#include "text.h"
+#include "style.h"
+#include "style_schema.h"
+#include "scroll.h"
+#include "package.h"
+#include "layout.h"
+#include "focus.h"
+#include "paint.h"
+#include "button.h"
+#include "choice.h"
+#include "slider.h"
+#include "list_row.h"
+#include "dropdown.h"
+#include "tab.h"
+#include "field.h"
+#include "context_menu.h"
+#include "window_frame.h"
 
 /* Version of the headers being compiled against. */
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 1
+#define RMGUI_VERSION_MINOR 2
 #define RMGUI_VERSION_PATCH 0
-#define RMGUI_VERSION_STRING "0.1.0"
+#define RMGUI_VERSION_STRING "0.2.0"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly. Headers and archive
  * agree exactly when rmgui_abi_version() == RMGUI_ABI_VERSION. */
-#define RMGUI_ABI_VERSION 1
+#define RMGUI_ABI_VERSION 2
 
 /* The version the linked archive was built as: a static NUL-terminated
  * "MAJOR.MINOR.PATCH" string, never NULL. */

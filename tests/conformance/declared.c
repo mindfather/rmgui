@@ -6,17 +6,17 @@
  * docs/rmgui-tester-round2-design.md 1.3 over the declaration, per class and
  * state SET, straight from the installed snapshot; rmgui_conf_test_state_name()
  * spells a state set through the library's own vocabulary
- * (ui_style_states_name). This unit is deliberately the only place the
+ * (rmgui_style_states_name). This unit is deliberately the only place the
  * expectations' declared side comes from.
  *
  * Declaration-derived, never pinned (the WYSIWYM rule):
- *   - every expected COLOR is read out of the installed ui_style_snapshot_t
+ *   - every expected COLOR is read out of the installed rmgui_style_snapshot_t
  *     template field that the merge rule (rmgui/ui_style_resolve.c, restated
  *     independently in rmgui_conf_test_declared() here) says that state set
  *     consumes;
  *   - every expected COORDINATE is computed from the resolved record
  *     (pad_x/pad_y/border_w/track_h/thumb_w/indicator_size/font_px) or from
- *     the kernel's own arrangement (uk_chrome_catalog, for WINDOW_FRAME).
+ *     the kernel's own arrangement (rmgui_window_frame_catalog, for WINDOW_FRAME).
  * Install a different declaration (--style <kdl>, or a mutated snapshot) and
  * every expectation re-derives. Two independent statements of the merge rule
  * is the point: a resolver that dropped FOCUSED because SELECTED was also set,
@@ -32,21 +32,21 @@
  * Dependencies: rmgui/ui_style_schema.h (snapshot layout, state flags),
  * internal.h. Test-only: the product never includes or links this unit.
  */
-#include "rmgui/ui_widget.h"
+#include "rmgui/rmgui.h"
 
 #include <stdio.h>
 #include <string.h>
 
-#include "rmgui/ui_style_schema.h"
+#include "rmgui/style_schema.h"
 
 /* Family fixture contract: geometry, oracle, counters and assertions. */
 #include "internal.h"
 
-rmgui_conf_test_state_name_t rmgui_conf_test_state_name(ui_style_states_t states)
+rmgui_conf_test_state_name_t rmgui_conf_test_state_name(rmgui_style_states_t states)
 {
     rmgui_conf_test_state_name_t out;
 
-    if (ui_style_states_name(states, out.text, sizeof out.text) >=
+    if (rmgui_style_states_name(states, out.text, sizeof out.text) >=
         sizeof out.text)
         (void)snprintf(out.text, sizeof out.text, "set:%u", states);
     return out;
@@ -54,14 +54,14 @@ rmgui_conf_test_state_name_t rmgui_conf_test_state_name(ui_style_states_t states
 
 /* ------------------------------------------------------- the declaration */
 
-void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t class_id,
-                     ui_style_states_t st, rmgui_conf_test_declared_t *d)
+void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s, rmgui_style_class_t class_id,
+                     rmgui_style_states_t st, rmgui_conf_test_declared_t *d)
 {
-    const int hover = (st & UI_STYLE_STATE_HOVER) != 0;
-    const int pressed = (st & UI_STYLE_STATE_PRESSED) != 0;
-    const int focused = (st & UI_STYLE_STATE_FOCUSED) != 0;
-    const int disabled = (st & UI_STYLE_STATE_DISABLED) != 0;
-    const int selected = (st & UI_STYLE_STATE_SELECTED) != 0;
+    const int hover = (st & RMGUI_STYLE_STATE_HOVER) != 0;
+    const int pressed = (st & RMGUI_STYLE_STATE_PRESSED) != 0;
+    const int focused = (st & RMGUI_STYLE_STATE_FOCUSED) != 0;
+    const int disabled = (st & RMGUI_STYLE_STATE_DISABLED) != 0;
+    const int selected = (st & RMGUI_STYLE_STATE_SELECTED) != 0;
 
     memset(d, 0, sizeof *d);
     /* The palette is what a class that declares no role of its own keeps. */
@@ -69,7 +69,7 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
     d->border = s->colors.border;
     d->focus = s->colors.focus;
     switch (class_id) {
-    case UI_STYLE_CLASS_BUTTON:
+    case RMGUI_STYLE_CLASS_BUTTON:
         /*
          * FOCUSED names the declaration's `focus` stroke and nothing else --
          * no focus face, and it is not folded into the selected treatment
@@ -88,7 +88,7 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
         d->focus = s->button.focus;
         d->text = s->button.text;
         break;
-    case UI_STYLE_CLASS_DROPDOWN:
+    case RMGUI_STYLE_CLASS_DROPDOWN:
         d->face = disabled                             ? s->dropdown.disabled
                   : (pressed || selected || hover)     ? s->dropdown.hover
                                                        : s->dropdown.normal;
@@ -99,7 +99,7 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
         d->focus = s->dropdown.focus;
         d->text = s->dropdown.text;
         break;
-    case UI_STYLE_CLASS_SLIDER:
+    case RMGUI_STYLE_CLASS_SLIDER:
         d->face = s->slider.track;
         d->fill = s->slider.fill;
         d->thumb = pressed ? s->slider.thumb_pressed : s->slider.thumb;
@@ -107,7 +107,7 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
         d->focus = s->slider.focus;
         d->notch = s->slider.notch;
         break;
-    case UI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_RADIO:
         d->face = pressed ? s->radio.pressed
                   : hover ? s->radio.hover
                           : s->radio.normal;
@@ -117,7 +117,7 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
         if (disabled)
             d->text = s->colors.text_dim;
         break;
-    case UI_STYLE_CLASS_LIST_ROW:
+    case RMGUI_STYLE_CLASS_LIST_ROW:
         d->face = pressed    ? s->list_row.hover
                   : selected ? s->list_row.selected
                   : hover    ? s->list_row.hover
@@ -129,13 +129,13 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
         d->border = focused ? s->list_row.focus : s->list_row.border;
         d->focus = s->list_row.focus;
         break;
-    case UI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_FIELD:
         d->face = s->field.surface;
         d->border = focused ? s->field.focus : s->field.border;
         if (disabled)
             d->text = s->colors.text_dim;
         break;
-    case UI_STYLE_CLASS_TAB:
+    case RMGUI_STYLE_CLASS_TAB:
         d->face = disabled   ? s->tab.disabled
                   : pressed  ? s->tab.pressed
                   : selected ? s->tab.selected
@@ -145,7 +145,7 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
         d->border = focused ? s->tab.focus : s->tab.border;
         d->focus = s->tab.focus;
         break;
-    case UI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
         d->title_edge = focused ? s->window_frame.title_edge
                                 : s->window_frame.title_edge_inactive;
         d->title_top = focused ? s->window_frame.title_top
@@ -173,7 +173,7 @@ void rmgui_conf_test_declared(const ui_style_snapshot_t *s, ui_style_class_t cla
         d->face = d->title_top;
         d->fill = d->title_bot;
         break;
-    case UI_STYLE_CLASS_CONTEXT_MENU:
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
         d->surface = s->context_menu.surface;
         d->separator = s->context_menu.separator;
         d->face = disabled                ? s->context_menu.normal

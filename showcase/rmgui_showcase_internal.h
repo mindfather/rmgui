@@ -21,9 +21,9 @@
 #include "rmgui_showcase.h"
 
 #include <rmgui/draw.h>
-#include <rmgui/ui_style_schema.h>
-#include <rmgui/ui_widget.h>
-#include <rmgui/uifont.h>
+#include <rmgui/style_schema.h>
+#include <rmgui/rmgui.h>
+#include <rmgui/font.h>
 
 #define SHEET_DEFAULT_W 1180
 #define SHEET_DEFAULT_H 760
@@ -109,7 +109,7 @@
 
 /* Group 0 is the shared tokens (four schema sections); groups 1.. are the
  * templates of the classes this page hosts. Paging the schema this way is
- * what keeps the arranged tree under UK_MAX_NODES. */
+ * what keeps the arranged tree under RMGUI_LAYOUT_MAX_NODES. */
 #define GROUP_SHARED 0
 
 typedef enum {
@@ -151,7 +151,7 @@ typedef struct {
 } node_role_t;
 
 typedef struct {
-    ui_style_class_t class_id;
+    rmgui_style_class_t class_id;
     const char *name;
     /* The authored kind name a bundle would use, "" when the class has no
      * public lowering. Informational, like rmgui_exposure_t. */
@@ -166,19 +166,19 @@ typedef struct {
  * class — the live element — plus the classes inherent to it: a dropdown
  * option and a list row are the same class, so LIST_ROW is on the DROPDOWN
  * page rather than on a page of its own. The gate extracts this mapping from
- * the receipt and requires every ui_style_class_t on exactly one page, so a
+ * the receipt and requires every rmgui_style_class_t on exactly one page, so a
  * class added without a page is red by construction.
  */
 typedef struct {
     const char *name;
     unsigned char class_count;
-    ui_style_class_t classes[2];
+    rmgui_style_class_t classes[2];
     unsigned char kernel;
 } page_row_t;
 
-/* One row per uk_node_kind_t: the exposure receipt's authority. */
+/* One row per rmgui_layout_node_kind_t: the exposure receipt's authority. */
 typedef struct {
-    uk_node_kind_t kind;
+    rmgui_layout_node_kind_t kind;
     const char *name;
     const char *authored;
     rmgui_exposure_t exposure;
@@ -189,7 +189,7 @@ typedef struct {
  * kernel ARRANGES with real content in it, and each publishes the rects it
  * produced: flex distribution, justification, cross-axis alignment, row wrap
  * and image fit are read back from geometry, never from the declaration that
- * asked for them. Every uk_node_kind_t is the cell kind of at least one row,
+ * asked for them. Every rmgui_layout_node_kind_t is the cell kind of at least one row,
  * which the gate checks against the header's enum.
  */
 typedef enum {
@@ -214,7 +214,7 @@ typedef enum {
 typedef struct {
     demo_id_t id;
     const char *name;
-    uk_node_kind_t kind;
+    rmgui_layout_node_kind_t kind;
     int height; /* 0: intrinsic, which is what a wrapped row needs */
     /* What the cell's caption PAINTS: one line beside a narrow column, so
      * sixteen demonstrations still fit the sheet. */
@@ -241,20 +241,20 @@ typedef enum {
 
 struct showcase_state {
     int ready;
-    Framebuffer fb;
-    Framebuffer probe;   /* 1x1 surface used to composite an expected pixel */
-    Framebuffer pattern; /* the procedural image test pattern */
-    uk_kernel_t kernel;
+    rmgui_fb_t fb;
+    rmgui_fb_t probe;   /* 1x1 surface used to composite an expected pixel */
+    rmgui_fb_t pattern; /* the procedural image test pattern */
+    rmgui_layout_t kernel;
     size_t slot;
-    uk_content_tabs_t tabs;       /* the page strip */
-    uk_content_tabs_t panel_tabs; /* the TAB page's three-tab strip */
+    rmgui_tab_t tabs;       /* the page strip */
+    rmgui_tab_t panel_tabs; /* the TAB page's three-tab strip */
     int page;
     int structure_dirty;
     int rebuilt;
 
     size_t root;      /* the LAYER the popup is an overlay of */
     size_t page_root; /* the page's own VBOX, and the focus-traversal root */
-    node_role_t roles[UK_MAX_NODES];
+    node_role_t roles[RMGUI_LAYOUT_MAX_NODES];
     char text[MAX_TEXT_SLOTS][RMGUI_SHOWCASE_LINE_CAP];
     int text_count;
     size_t text_nodes[MAX_TEXT_SLOTS];
@@ -290,14 +290,14 @@ struct showcase_state {
     int list_selected;
     int activations; /* the button's activate count */
     char field_text[FIELD_TEXT_CAP];
-    uk_textentry_t field_entry;
+    rmgui_field_t field_entry;
     char value_text[VALUE_TEXT_CAP];
-    uk_textentry_t value_entry;
+    rmgui_field_t value_entry;
     int value_row; /* the inspector row being typed, or -1 */
     uint64_t entry_focus_id;
     uint64_t focus_id; /* focus survives a rebuild by id, not by index */
     unsigned caret_frame, caret_epoch;
-    uk_chrome_window_t frame_chrome;
+    rmgui_window_frame_window_t frame_chrome;
     int frame_chrome_valid;
 
     struct {
@@ -307,25 +307,25 @@ struct showcase_state {
     int emission_count;
 
     int node_count;
-    uk_rect_t sheet_rect, inspector_rect, status_rect;
+    rmgui_rect_t sheet_rect, inspector_rect, status_rect;
     struct {
         const char *kind;
         const char *label;
         int page;
-        uk_rect_t rect;
+        rmgui_rect_t rect;
     } hotspots[RMGUI_SHOWCASE_MAX_HOTSPOTS];
     int hotspot_count;
 
     /* The playground. `baseline` is the declaration the page was loaded with,
      * which is what RESET reinstalls; every edit is a copy of the installed
-     * snapshot with one field written, handed to ui_style_install. */
-    ui_style_snapshot_t baseline;
+     * snapshot with one field written, handed to rmgui_style_install. */
+    rmgui_style_snapshot_t baseline;
     int group;
     int field_page;
     int edits;
     char diagnostic[RMGUI_SHOWCASE_MESSAGE_CAP];
     rmgui_variable_t variables[RMGUI_SHOWCASE_MAX_VARIABLES];
-    const ui_style_field_t *variable_rows[RMGUI_SHOWCASE_MAX_VARIABLES];
+    const rmgui_style_field_t *variable_rows[RMGUI_SHOWCASE_MAX_VARIABLES];
     size_t variable_nodes[RMGUI_SHOWCASE_MAX_VARIABLES];
     size_t variable_labels[RMGUI_SHOWCASE_MAX_VARIABLES];
     size_t variable_values[RMGUI_SHOWCASE_MAX_VARIABLES];
@@ -376,9 +376,9 @@ extern struct showcase_state g;
 #define TAG_DEMO 23u
 
 /* The tables, each defined once beside its owner. */
-extern const class_row_t CLASSES[UI_STYLE_CLASS_COUNT];
+extern const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT];
 extern const page_row_t PAGES[RMGUI_SHOWCASE_PAGE_COUNT];
-extern const kind_row_t KIND_ROWS[UK_NODE_KIND_COUNT];
+extern const kind_row_t KIND_ROWS[RMGUI_LAYOUT_NODE_KIND_COUNT];
 extern const kernel_demo_t KERNEL_DEMOS[];
 extern const char *const DROPDOWN_LABELS[DROPDOWN_OPTIONS];
 extern const char *const LIST_LABELS[LIST_ROWS];
@@ -387,8 +387,8 @@ extern const char *const DENSITY_LABELS[RADIO_OPTIONS];
 
 /* rmgui_showcase.c */
 uint64_t node_id(unsigned tag, unsigned index);
-uk_node_t node_new(uint64_t id, uk_node_kind_t kind);
-int node_append(uk_node_t *node, int parent, size_t *out_index);
+rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind);
+int node_append(rmgui_layout_node_t *node, int parent, size_t *out_index);
 int focused_node(void);
 const char *text_slot(int *slot, const char *fmt, ...);
 int add_paragraph(int parent, const char *text, int slot, int dim,
@@ -396,38 +396,38 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
 int add_label(int parent, const char *text, int slot, int dim,
               int height, size_t *out_index);
 const char *exposure_name(rmgui_exposure_t exposure);
-ui_style_color_t composite_color(ui_style_color_t under,
-                                 ui_style_color_t top);
-uint32_t composite(ui_style_color_t under, ui_style_color_t top);
-ui_style_color_t backdrop(const ui_style_snapshot_t *style);
-uint32_t packed(ui_style_color_t color);
-uk_rect_t inset(uk_rect_t r, int by);
-uk_rect_t intersect(uk_rect_t a, uk_rect_t b);
-int rect_inside(uk_rect_t inner, uk_rect_t outer);
-int rect_contains(uk_rect_t r, int x, int y);
-uk_rect_t top_half(uk_rect_t r);
-uk_rect_t bottom_half(uk_rect_t r);
+rmgui_color_t composite_color(rmgui_color_t under,
+                                 rmgui_color_t top);
+uint32_t composite(rmgui_color_t under, rmgui_color_t top);
+rmgui_color_t backdrop(const rmgui_style_snapshot_t *style);
+uint32_t packed(rmgui_color_t color);
+rmgui_rect_t inset(rmgui_rect_t r, int by);
+rmgui_rect_t intersect(rmgui_rect_t a, rmgui_rect_t b);
+int rect_inside(rmgui_rect_t inner, rmgui_rect_t outer);
+int rect_contains(rmgui_rect_t r, int x, int y);
+rmgui_rect_t top_half(rmgui_rect_t r);
+rmgui_rect_t bottom_half(rmgui_rect_t r);
 const char *page_label_of(int page);
 int page_is_kernel(int page);
-ui_style_class_t page_class(int page);
+rmgui_style_class_t page_class(int page);
 int playground_active(void);
 int group_count_of(int page);
 void emit_value(const char *event, const char *fmt, ...);
 
 /* rmgui_showcase_vars.c */
 size_t group_fields(int page, int group,
-                    const ui_style_field_t **out, size_t cap);
+                    const rmgui_style_field_t **out, size_t cap);
 int rows_per_page(void);
 int field_page_count(void);
 const char *group_label_of(int group);
-rmgui_var_kind_t var_kind_of(const ui_style_field_t *row);
+rmgui_var_kind_t var_kind_of(const rmgui_style_field_t *row);
 const char *text_style_name_of(int value);
-int field_moves_a_pixel(const ui_style_snapshot_t *style,
-                        const ui_style_field_t *row);
-const char *consumer_of(const ui_style_field_t *row);
+int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
+                        const rmgui_style_field_t *row);
+const char *consumer_of(const rmgui_style_field_t *row);
 void format_variable_value(const rmgui_variable_t *var, char *out,
                            size_t cap);
-void refresh_variables(const ui_style_snapshot_t *style);
+void refresh_variables(const rmgui_style_snapshot_t *style);
 void note_diagnostic(const char *message);
 int value_from_track(const rmgui_variable_t *var, int channel, int x);
 void begin_value_edit(int row);
@@ -444,22 +444,22 @@ int inspector_rows_that_fit(void);
 int add_kernel_body(int sheet);
 
 /* rmgui_showcase_specimens.c */
-ui_style_states_t live_states(void);
-void refresh_specimens(const ui_style_snapshot_t *style);
+rmgui_style_states_t live_states(void);
+void refresh_specimens(const rmgui_style_snapshot_t *style);
 void refresh_variable_geometry(void);
 void refresh_bands(void);
 int collect_hotspots(void);
 
 /* rmgui_showcase_paint.c */
-int entry_pass(const uk_layout_node_t *node,
-               const ui_style_resolved_t *rs,
-               const uk_textentry_t *entry, uk_rect_t *content,
-               uk_textentry_metrics_t *metrics,
-               uk_textentry_layout_t *flow);
-int entry_bar(uk_rect_t content,
-              const uk_textentry_metrics_t *metrics,
-              const uk_textentry_layout_t *flow, uk_scroll_t *bar);
-void paint(const ui_style_snapshot_t *style);
+int entry_pass(const rmgui_layout_snapshot_node_t *node,
+               const rmgui_style_resolved_t *rs,
+               const rmgui_field_t *entry, rmgui_rect_t *content,
+               rmgui_field_metrics_t *metrics,
+               rmgui_field_layout_t *flow);
+int entry_bar(rmgui_rect_t content,
+              const rmgui_field_metrics_t *metrics,
+              const rmgui_field_layout_t *flow, rmgui_scroll_t *bar);
+void paint(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
 
 /* rmgui_showcase_input.c */

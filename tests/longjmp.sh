@@ -1,7 +1,7 @@
 #!/bin/sh
 # longjmp.sh — which setjmp/longjmp lowering a linked emscripten module got.
 #
-# The library's one setjmp site is uifont_owner_next. Under emscripten's
+# The library's one setjmp site is rmgui_font_owner_next. Under emscripten's
 # default lowering every call there that may longjmp goes through a JS
 # invoke_* stub, which a JSPI (stack-switching) host cannot suspend across;
 # the wasm-eh profile lowers it to wasm exception handling and the glue

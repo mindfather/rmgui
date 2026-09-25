@@ -7,24 +7,24 @@
 
 #include <stdio.h>
 
-const kind_row_t KIND_ROWS[UK_NODE_KIND_COUNT] = {
-    {UK_NODE_FIXED, "FIXED", "", RMGUI_EXPOSURE_KERNEL_ONLY},
-    {UK_NODE_VBOX, "VBOX", "column", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_HBOX, "HBOX", "row", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_GRID, "GRID", "grid", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_SCROLL, "SCROLL", "scroll", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_LAYER, "LAYER", "overlay", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_TEXT, "TEXT", "label", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_IMAGE, "IMAGE", "image", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_BUTTON, "BUTTON", "button", RMGUI_EXPOSURE_PUBLIC},
-    {UK_NODE_SELECTABLE, "SELECTABLE", "", RMGUI_EXPOSURE_KERNEL_ONLY},
-    {UK_NODE_SPACER, "SPACER", "", RMGUI_EXPOSURE_KERNEL_ONLY},
-    {UK_NODE_GRAPHIC, "GRAPHIC", "graphic", RMGUI_EXPOSURE_PUBLIC}
+const kind_row_t KIND_ROWS[RMGUI_LAYOUT_NODE_KIND_COUNT] = {
+    {RMGUI_LAYOUT_NODE_KIND_FIXED, "FIXED", "", RMGUI_EXPOSURE_KERNEL_ONLY},
+    {RMGUI_LAYOUT_NODE_KIND_VBOX, "VBOX", "column", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_HBOX, "HBOX", "row", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_GRID, "GRID", "grid", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_SCROLL, "SCROLL", "scroll", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_LAYER, "LAYER", "overlay", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_TEXT, "TEXT", "label", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_IMAGE, "IMAGE", "image", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_BUTTON, "BUTTON", "button", RMGUI_EXPOSURE_PUBLIC},
+    {RMGUI_LAYOUT_NODE_KIND_SELECTABLE, "SELECTABLE", "", RMGUI_EXPOSURE_KERNEL_ONLY},
+    {RMGUI_LAYOUT_NODE_KIND_SPACER, "SPACER", "", RMGUI_EXPOSURE_KERNEL_ONLY},
+    {RMGUI_LAYOUT_NODE_KIND_GRAPHIC, "GRAPHIC", "graphic", RMGUI_EXPOSURE_PUBLIC}
 };
 
 /* ------------------------------------------------------------ observation */
 
-const Framebuffer *rmgui_showcase_framebuffer(void)
+const rmgui_fb_t *rmgui_showcase_framebuffer(void)
 {
     return g.ready ? &g.fb : NULL;
 }
@@ -50,7 +50,7 @@ uint32_t rmgui_showcase_pixel(int x, int y)
     if (!g.ready || x < 0 || y < 0 || x >= g.fb.width || y >= g.fb.height)
         return 0xffffffffu;
     p = &g.fb.pixels[((size_t)y * (size_t)g.fb.width + (size_t)x) *
-                     (size_t)FB_BYTES_PER_PIXEL];
+                     (size_t)RMGUI_FB_BYTES_PER_PIXEL];
     return ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | (uint32_t)p[2];
 }
 
@@ -74,7 +74,7 @@ int rmgui_showcase_select_page(int page)
     uint64_t focus = 0;
     if (!g.ready || page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
         return -1;
-    if (uk_content_tabs_select(&g.tabs, (size_t)page, 0, 0, &focus) != 0)
+    if (rmgui_tab_select(&g.tabs, (size_t)page, 0, 0, &focus) != 0)
         return -1;
     if (page == g.page)
         return 0;
@@ -125,7 +125,7 @@ int rmgui_showcase_live_state(void)
 
 uint64_t rmgui_showcase_style_generation(void)
 {
-    const ui_style_snapshot_t *style = ui_style_current();
+    const rmgui_style_snapshot_t *style = rmgui_style_current();
     return style != NULL ? style->generation : 0;
 }
 
@@ -136,14 +136,14 @@ const char *rmgui_showcase_summary_line(void)
                    "specimens=%d node-cap=%d style-generation=%llu",
                    rmgui_showcase_width(), rmgui_showcase_height(),
                    RMGUI_SHOWCASE_PAGE_COUNT, g.page, page_label_of(g.page),
-                   g.node_count, g.specimen_count, (int)UK_MAX_NODES,
+                   g.node_count, g.specimen_count, (int)RMGUI_LAYOUT_MAX_NODES,
                    (unsigned long long)rmgui_showcase_style_generation());
     return g.line;
 }
 
 /*
  * The page table, published: which classes this page hosts. The gate requires
- * the union of these lists to be every ui_style_class_t exactly once, which
+ * the union of these lists to be every rmgui_style_class_t exactly once, which
  * is how "one page per class" survives becoming "a page table".
  */
 const char *rmgui_showcase_page_line(int page)
@@ -179,31 +179,31 @@ const char *rmgui_showcase_page_line(int page)
  * of the whole rect and a face inset that disagrees with it — which is the
  * shape of the defect, published rather than argued about.
  */
-static int specimen_content_box(int index, uk_rect_t *content,
-                                ui_widget_inset_t *face)
+static int specimen_content_box(int index, rmgui_rect_t *content,
+                                rmgui_paint_inset_t *face)
 {
     const rmgui_specimen_t *spec = &g.specimens[index];
-    const uk_node_t *declared = &g.kernel.nodes[g.specimen_nodes[index]];
-    ui_style_resolved_t rs;
-    ui_widget_inset_t declared_inset;
+    const rmgui_layout_node_t *declared = &g.kernel.nodes[g.specimen_nodes[index]];
+    rmgui_style_resolved_t rs;
+    rmgui_paint_inset_t declared_inset;
 
     declared_inset.x = declared->pad_l;
     declared_inset.y = declared->pad_t;
-    *content = ui_widget_content_box(spec->rect, declared_inset);
+    *content = rmgui_paint_content_box(spec->rect, declared_inset);
     *face = declared_inset;
     if (spec->kernel_specimen) {
         const kernel_demo_t *demo =
             &KERNEL_DEMOS[g.specimen_meta[index].index];
-        if (demo->kind == UK_NODE_BUTTON) {
-            face->x = DEMO_BUTTON_PAD_X + UI_WIDGET_STROKE_PX;
-            face->y = DEMO_BUTTON_PAD_Y + UI_WIDGET_STROKE_PX;
+        if (demo->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON) {
+            face->x = DEMO_BUTTON_PAD_X + RMGUI_PAINT_STROKE_PX;
+            face->y = DEMO_BUTTON_PAD_Y + RMGUI_PAINT_STROKE_PX;
         }
         return 0;
     }
-    if (ui_style_metrics(ui_style_current(), spec->class_id, spec->states,
+    if (rmgui_style_resolve(rmgui_style_current(), spec->class_id, spec->states,
                          SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
         return -1;
-    *face = ui_widget_face_inset(spec->class_id, &rs);
+    *face = rmgui_paint_face_inset(spec->class_id, &rs);
     return 0;
 }
 
@@ -218,14 +218,14 @@ static int specimen_content_box(int index, uk_rect_t *content,
 const char *rmgui_showcase_specimen_line(int index)
 {
     const rmgui_specimen_t *spec;
-    const uk_layout_node_t *node;
-    uk_rect_t content;
-    ui_widget_inset_t face;
+    const rmgui_layout_snapshot_node_t *node;
+    rmgui_rect_t content;
+    rmgui_paint_inset_t face;
     uint32_t painted;
     uint32_t edge_painted;
     int sampled;
     int box_ok;
-    char states[8u * UI_STYLE_STATE_FLAG_COUNT + 8u];
+    char states[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
 
     if (!g.ready || index < 0 || index >= g.specimen_count) {
         g.line[0] = '\0';
@@ -237,7 +237,7 @@ const char *rmgui_showcase_specimen_line(int index)
     if (spec->kernel_specimen)
         (void)snprintf(states, sizeof states, "%s", "-");
     else
-        (void)ui_style_states_name(spec->states, states, sizeof states);
+        (void)rmgui_style_states_name(spec->states, states, sizeof states);
     /*
      * `sampled` says whether the two comparisons mean anything: a specimen
      * scrolled out of its viewport is CLIPPED, and the pixel at its sample
@@ -246,7 +246,7 @@ const char *rmgui_showcase_specimen_line(int index)
      * about the rest — which is honest, and still catches a painter that
      * stopped painting, because a visible specimen never reports sampled=0.
      */
-    node = uk_layout_snapshot_node(&g.kernel, g.specimen_nodes[index]);
+    node = rmgui_layout_snapshot_node(&g.kernel, g.specimen_nodes[index]);
     sampled = node != NULL && node->visible && !node->clipped &&
               rect_contains(node->clip, spec->sample_x, spec->sample_y) &&
               rect_contains(node->clip, spec->edge_x, spec->edge_y);
@@ -304,12 +304,12 @@ const char *rmgui_showcase_specimen_line(int index)
 const char *rmgui_showcase_entry_line(void)
 {
     const rmgui_specimen_t *spec;
-    const uk_layout_node_t *node;
-    ui_style_resolved_t rs;
-    uk_rect_t content;
-    uk_textentry_metrics_t metrics;
-    uk_textentry_layout_t flow;
-    uk_scroll_t bar;
+    const rmgui_layout_snapshot_node_t *node;
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t content;
+    rmgui_field_metrics_t metrics;
+    rmgui_field_layout_t flow;
+    rmgui_scroll_t bar;
     uint32_t face_rgb;
     int overflow;
     int face_px = 0;
@@ -320,12 +320,12 @@ const char *rmgui_showcase_entry_line(void)
     spec = g.ready && g.live_specimen >= 0 ? &g.specimens[g.live_specimen]
                                            : NULL;
     node = spec != NULL && spec->style_specimen &&
-                   spec->class_id == UI_STYLE_CLASS_FIELD
-               ? uk_layout_snapshot_node(&g.kernel,
+                   spec->class_id == RMGUI_STYLE_CLASS_FIELD
+               ? rmgui_layout_snapshot_node(&g.kernel,
                                          g.specimen_nodes[g.live_specimen])
                : NULL;
     if (node == NULL ||
-        ui_style_metrics(ui_style_current(), UI_STYLE_CLASS_FIELD,
+        rmgui_style_resolve(rmgui_style_current(), RMGUI_STYLE_CLASS_FIELD,
                          spec->states, SHEET_FONT_PX, SHEET_SCALE, &rs) != 0 ||
         entry_pass(node, &rs, &g.field_entry, &content, &metrics,
                    &flow) != 0) {
@@ -364,10 +364,10 @@ const char *rmgui_showcase_entry_line(void)
  * label beside it paints. */
 const char *rmgui_showcase_live_line(void)
 {
-    char states[8u * UI_STYLE_STATE_FLAG_COUNT + 8u];
-    ui_style_states_t set = live_states();
+    char states[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
+    rmgui_style_states_t set = live_states();
 
-    (void)ui_style_states_name(set, states, sizeof states);
+    (void)rmgui_style_states_name(set, states, sizeof states);
     (void)snprintf(g.line, sizeof g.line,
                    "page=%d label=%s specimen=%d states=%u names=%s "
                    "value=%d checked=%d density=%d option=%d open=%d "
@@ -410,10 +410,10 @@ int rmgui_showcase_text_count(void)
  */
 const char *rmgui_showcase_text_line(int index)
 {
-    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
-    const uk_layout_node_t *node;
-    const uk_layout_node_t *parent;
-    const uk_node_t *declared;
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    const rmgui_layout_snapshot_node_t *node;
+    const rmgui_layout_snapshot_node_t *parent;
+    const rmgui_layout_node_t *declared;
     size_t node_index;
     int parent_index;
     int slot;
@@ -471,7 +471,7 @@ int rmgui_showcase_hotspot_count(void)
 
 const char *rmgui_showcase_hotspot_line(int index)
 {
-    uk_rect_t r;
+    rmgui_rect_t r;
     if (!g.ready || index < 0 || index >= g.hotspot_count) {
         g.line[0] = '\0';
         return g.line;
@@ -488,7 +488,7 @@ const char *rmgui_showcase_hotspot_line(int index)
 
 int rmgui_showcase_exposure_count(void)
 {
-    return (int)UI_STYLE_CLASS_COUNT + (int)UK_NODE_KIND_COUNT;
+    return (int)RMGUI_STYLE_CLASS_COUNT + (int)RMGUI_LAYOUT_NODE_KIND_COUNT;
 }
 
 const char *rmgui_showcase_exposure_line(int index)
@@ -497,7 +497,7 @@ const char *rmgui_showcase_exposure_line(int index)
         g.line[0] = '\0';
         return g.line;
     }
-    if (index < (int)UI_STYLE_CLASS_COUNT) {
+    if (index < (int)RMGUI_STYLE_CLASS_COUNT) {
         const class_row_t *row = &CLASSES[index];
         (void)snprintf(g.line, sizeof g.line,
                        "vocabulary=style-class name=%s authored=%s "
@@ -507,7 +507,7 @@ const char *rmgui_showcase_exposure_line(int index)
                        exposure_name(row->exposure),
                        row->library_painter ? "library" : "shell");
     } else {
-        const kind_row_t *row = &KIND_ROWS[index - UI_STYLE_CLASS_COUNT];
+        const kind_row_t *row = &KIND_ROWS[index - RMGUI_STYLE_CLASS_COUNT];
         (void)snprintf(g.line, sizeof g.line,
                        "vocabulary=node-kind name=%s authored=%s "
                        "exposure=%s painter=library",
@@ -519,15 +519,15 @@ const char *rmgui_showcase_exposure_line(int index)
 }
 
 /*
- * Export. The bytes are produced by ui_style_encode_kdl from the schema table
+ * Export. The bytes are produced by rmgui_style_encode_kdl from the schema table
  * and then handed straight back to the real decoder: the page publishes a
  * declaration only when decode(encode(s)) == s, and says out loud which field
  * lost its value when it does not.
  */
 int rmgui_showcase_export(void)
 {
-    const ui_style_snapshot_t *style = ui_style_current();
-    char error[UI_STYLE_ERROR_CAP];
+    const rmgui_style_snapshot_t *style = rmgui_style_current();
+    char error[RMGUI_STYLE_ERROR_CAP];
     size_t needed;
 
     if (!g.ready || style == NULL)
@@ -535,7 +535,7 @@ int rmgui_showcase_export(void)
     ++g.export_serial;
     g.export_ok = 0;
     g.export_bytes = 0;
-    needed = ui_style_encode_kdl(style, g.export_text, sizeof g.export_text);
+    needed = rmgui_style_encode_kdl(style, g.export_text, sizeof g.export_text);
     if (needed == 0 || needed >= sizeof g.export_text) {
         g.export_text[0] = '\0';
         (void)snprintf(g.export_status, sizeof g.export_status,
@@ -544,7 +544,7 @@ int rmgui_showcase_export(void)
                        needed, (size_t)RMGUI_SHOWCASE_EXPORT_CAP);
         return -1;
     }
-    if (ui_style_roundtrip_check(g.export_text, needed, style, error,
+    if (rmgui_style_roundtrip_check(g.export_text, needed, style, error,
                                  sizeof error) != 0) {
         (void)snprintf(g.export_status, sizeof g.export_status,
                        "EXPORT FAILED: %s", error);
@@ -555,7 +555,7 @@ int rmgui_showcase_export(void)
     (void)snprintf(g.export_status, sizeof g.export_status,
                    "export OK: %zu bytes of schema-1 KDL, %zu fields, "
                    "decode(encode(style)) == style",
-                   needed, ui_style_schema_field_count());
+                   needed, rmgui_style_schema_field_count());
     return 0;
 }
 
@@ -613,7 +613,7 @@ const char *rmgui_showcase_playground_line(void)
                    rmgui_showcase_group_count(), g.field_page,
                    rmgui_showcase_field_page_count(), g.group_field_count,
                    g.variable_count, declaration_only_count(),
-                   ui_style_schema_field_count(),
+                   rmgui_style_schema_field_count(),
                    (unsigned long long)rmgui_showcase_style_generation(),
                    g.edits, g.export_ok, g.diagnostic);
     return g.line;
@@ -672,7 +672,7 @@ const char *rmgui_showcase_variable_line(int index)
     for (channel = 0; channel < var->track_count && used > 0 &&
                       (size_t)used < sizeof g.line;
          ++channel) {
-        uk_rect_t t = var->track[channel];
+        rmgui_rect_t t = var->track[channel];
         used += snprintf(g.line + used, sizeof g.line - (size_t)used,
                          " track%d=%d,%d,%d,%d center%d=%d,%d", channel, t.x,
                          t.y, t.w, t.h, channel, t.x + t.w / 2,

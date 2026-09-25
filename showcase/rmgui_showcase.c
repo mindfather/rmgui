@@ -17,7 +17,7 @@
  *
  * State selection is the HOST's job, exactly as ui_widget.h says: the painters
  * take a resolved record whose state SET this file decides (pointer
- * ownership, focus, selection, the disabled toggle) and ui_style_metrics
+ * ownership, focus, selection, the disabled toggle) and rmgui_style_resolve
  * merges; nothing here knows which colour a state consumes.
  *
  * Nothing is sized by a constant a viewport can outgrow: the sheet is
@@ -43,32 +43,32 @@
 #include <stdlib.h>
 #include <string.h>
 
-const class_row_t CLASSES[UI_STYLE_CLASS_COUNT] = {
-    {UI_STYLE_CLASS_BUTTON, "BUTTON", "button", RMGUI_EXPOSURE_PUBLIC, 1, ""},
-    {UI_STYLE_CLASS_DROPDOWN, "DROPDOWN", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_SLIDER, "SLIDER", "slider", RMGUI_EXPOSURE_PUBLIC, 1, ""},
-    {UI_STYLE_CLASS_RADIO, "RADIO", "radio", RMGUI_EXPOSURE_PUBLIC, 1, ""},
-    {UI_STYLE_CLASS_LIST_ROW, "LIST_ROW", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_FIELD, "FIELD", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_TAB, "TAB", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_WINDOW_FRAME, "WINDOW_FRAME", "",
+const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
+    {RMGUI_STYLE_CLASS_BUTTON, "BUTTON", "button", RMGUI_EXPOSURE_PUBLIC, 1, ""},
+    {RMGUI_STYLE_CLASS_DROPDOWN, "DROPDOWN", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_SLIDER, "SLIDER", "slider", RMGUI_EXPOSURE_PUBLIC, 1, ""},
+    {RMGUI_STYLE_CLASS_RADIO, "RADIO", "radio", RMGUI_EXPOSURE_PUBLIC, 1, ""},
+    {RMGUI_STYLE_CLASS_LIST_ROW, "LIST_ROW", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_FIELD, "FIELD", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_TAB, "TAB", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_WINDOW_FRAME, "WINDOW_FRAME", "",
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", "",
+    {RMGUI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", "",
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""}
 };
 
 const page_row_t PAGES[] = {
-    {"BUTTON", 1, {UI_STYLE_CLASS_BUTTON, UI_STYLE_CLASS_BUTTON}, 0},
-    {"DROPDOWN", 2, {UI_STYLE_CLASS_DROPDOWN, UI_STYLE_CLASS_LIST_ROW}, 0},
-    {"SLIDER", 1, {UI_STYLE_CLASS_SLIDER, UI_STYLE_CLASS_SLIDER}, 0},
-    {"RADIO", 1, {UI_STYLE_CLASS_RADIO, UI_STYLE_CLASS_RADIO}, 0},
-    {"FIELD", 1, {UI_STYLE_CLASS_FIELD, UI_STYLE_CLASS_FIELD}, 0},
-    {"TAB", 1, {UI_STYLE_CLASS_TAB, UI_STYLE_CLASS_TAB}, 0},
+    {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0},
+    {"DROPDOWN", 2, {RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_CLASS_LIST_ROW}, 0},
+    {"SLIDER", 1, {RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_CLASS_SLIDER}, 0},
+    {"RADIO", 1, {RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_CLASS_RADIO}, 0},
+    {"FIELD", 1, {RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_CLASS_FIELD}, 0},
+    {"TAB", 1, {RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_CLASS_TAB}, 0},
     {"WINDOW_FRAME", 1,
-     {UI_STYLE_CLASS_WINDOW_FRAME, UI_STYLE_CLASS_WINDOW_FRAME}, 0},
+     {RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_CLASS_WINDOW_FRAME}, 0},
     {"CONTEXT_MENU", 1,
-     {UI_STYLE_CLASS_CONTEXT_MENU, UI_STYLE_CLASS_CONTEXT_MENU}, 0},
-    {"KERNEL", 0, {UI_STYLE_CLASS_BUTTON, UI_STYLE_CLASS_BUTTON}, 1}
+     {RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_CLASS_CONTEXT_MENU}, 0},
+    {"KERNEL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 1}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[
@@ -86,9 +86,9 @@ uint64_t node_id(unsigned tag, unsigned index)
            (uint64_t)index;
 }
 
-uk_node_t node_new(uint64_t id, uk_node_kind_t kind)
+rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind)
 {
-    uk_node_t node;
+    rmgui_layout_node_t node;
     memset(&node, 0, sizeof node);
     node.id = id;
     node.kind = kind;
@@ -99,12 +99,12 @@ uk_node_t node_new(uint64_t id, uk_node_kind_t kind)
 }
 
 /* Append `node` as the last child of `parent` (-1 for the root). */
-int node_append(uk_node_t *node, int parent, size_t *out_index)
+int node_append(rmgui_layout_node_t *node, int parent, size_t *out_index)
 {
-    uk_kernel_t *k = &g.kernel;
+    rmgui_layout_t *k = &g.kernel;
     size_t index = 0;
     node->parent = parent;
-    if (uk_node_add(k, g.slot, node, &index) != 0)
+    if (rmgui_layout_node_add(k, g.slot, node, &index) != 0)
         return -1;
     if (parent >= 0) {
         int sibling = k->nodes[parent].first_child;
@@ -127,7 +127,7 @@ int node_append(uk_node_t *node, int parent, size_t *out_index)
  * every consumer here wants a node index or -1. */
 int focused_node(void)
 {
-    size_t focus = uk_focus_node(&g.kernel);
+    size_t focus = rmgui_focus_node(&g.kernel);
     return focus == 0 ? -1 : (int)focus - 1;
 }
 
@@ -149,19 +149,19 @@ const char *text_slot(int *slot, const char *fmt, ...)
 
 /*
  * Prose: bounded by the kernel, never by this file. A paragraph wraps at the
- * width it was given and ui_widget_paragraph paints the lines the
+ * width it was given and rmgui_paint_paragraph paints the lines the
  * kernel measured, so the two agree by construction. `max_w` bounds the
  * measure where the node must not widen its own column.
  */
 int add_paragraph(int parent, const char *text, int slot, int dim,
                   int max_w, int flex)
 {
-    uk_node_t node = node_new(node_id(TAG_LABEL, 64u + (unsigned)g.text_count),
-                              UK_NODE_TEXT);
+    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, 64u + (unsigned)g.text_count),
+                              RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
     node.font_px = SHEET_FONT_PX;
-    node.overflow = UK_OVERFLOW_WRAP;
+    node.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     /* Intrinsic on the main axis and stretched on the cross axis: a heading
      * wraps to as many lines as it needs and NEVER absorbs the leftover
      * height that belongs to the page's body (flex on a VBOX child grows the
@@ -172,7 +172,7 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
      * height). The caller knows which axis it is on. */
     node.flex = (unsigned)(flex > 0 ? flex : 0);
     if (max_w > 0) {
-        node.max_bound = UK_BOUND_W;
+        node.max_bound = RMGUI_LAYOUT_BOUND_W;
         node.max_w = max_w;
     }
     if (node_append(&node, parent, &index) != 0)
@@ -192,14 +192,14 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
 int add_label(int parent, const char *text, int slot, int dim,
               int height, size_t *out_index)
 {
-    uk_node_t node = node_new(node_id(TAG_LABEL, 256u + (unsigned)g.text_count +
+    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, 256u + (unsigned)g.text_count +
                                                      16u * (unsigned)parent),
-                              UK_NODE_TEXT);
+                              RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
     node.font_px = SHEET_FONT_PX;
-    node.overflow = UK_OVERFLOW_ELLIPSIS;
-    node.align_v = UK_ALIGN_CENTER;
+    node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
+    node.align_v = RMGUI_LAYOUT_ALIGN_CENTER;
     node.preferred_h = height;
     if (node_append(&node, parent, &index) != 0)
         return -1;
@@ -231,12 +231,12 @@ const char *exposure_name(rmgui_exposure_t exposure)
  * draw.c's blend arithmetic here (the idiom the conformance fixture
  * uses, tests/conformance/fixture.c).
  */
-ui_style_color_t composite_color(ui_style_color_t under,
-                                 ui_style_color_t top)
+rmgui_color_t composite_color(rmgui_color_t under,
+                                 rmgui_color_t top)
 {
-    ui_style_color_t out;
-    fb_clear(&g.probe, under.r, under.g, under.b, under.a);
-    draw_fill_rect(&g.probe, 0, 0, 1, 1, top.r, top.g, top.b, top.a);
+    rmgui_color_t out;
+    rmgui_fb_clear(&g.probe, under.r, under.g, under.b, under.a);
+    rmgui_draw_fill_rect(&g.probe, 0, 0, 1, 1, top.r, top.g, top.b, top.a);
     out.r = g.probe.pixels[0];
     out.g = g.probe.pixels[1];
     out.b = g.probe.pixels[2];
@@ -244,26 +244,26 @@ ui_style_color_t composite_color(ui_style_color_t under,
     return out;
 }
 
-uint32_t composite(ui_style_color_t under, ui_style_color_t top)
+uint32_t composite(rmgui_color_t under, rmgui_color_t top)
 {
-    ui_style_color_t out = composite_color(under, top);
+    rmgui_color_t out = composite_color(under, top);
     return ((uint32_t)out.r << 16) | ((uint32_t)out.g << 8) | (uint32_t)out.b;
 }
 
-ui_style_color_t backdrop(const ui_style_snapshot_t *style)
+rmgui_color_t backdrop(const rmgui_style_snapshot_t *style)
 {
-    ui_style_color_t color = style->colors.surface;
+    rmgui_color_t color = style->colors.surface;
     color.a = 255;
     return color;
 }
 
-uint32_t packed(ui_style_color_t color)
+uint32_t packed(rmgui_color_t color)
 {
     return ((uint32_t)color.r << 16) | ((uint32_t)color.g << 8) |
            (uint32_t)color.b;
 }
 
-uk_rect_t inset(uk_rect_t r, int by)
+rmgui_rect_t inset(rmgui_rect_t r, int by)
 {
     r.x += by;
     r.y += by;
@@ -272,14 +272,14 @@ uk_rect_t inset(uk_rect_t r, int by)
     return r;
 }
 
-/* Half-open intersection, the same convention uk_rect_t uses everywhere. */
-uk_rect_t intersect(uk_rect_t a, uk_rect_t b)
+/* Half-open intersection, the same convention rmgui_rect_t uses everywhere. */
+rmgui_rect_t intersect(rmgui_rect_t a, rmgui_rect_t b)
 {
     int x0 = a.x > b.x ? a.x : b.x;
     int y0 = a.y > b.y ? a.y : b.y;
     int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
     int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
-    uk_rect_t out;
+    rmgui_rect_t out;
     out.x = x0;
     out.y = y0;
     out.w = x1 > x0 ? x1 - x0 : 0;
@@ -287,25 +287,25 @@ uk_rect_t intersect(uk_rect_t a, uk_rect_t b)
     return out;
 }
 
-int rect_inside(uk_rect_t inner, uk_rect_t outer)
+int rect_inside(rmgui_rect_t inner, rmgui_rect_t outer)
 {
-    uk_rect_t both = intersect(inner, outer);
+    rmgui_rect_t both = intersect(inner, outer);
     return both.x == inner.x && both.y == inner.y && both.w == inner.w &&
            both.h == inner.h;
 }
 
-int rect_contains(uk_rect_t r, int x, int y)
+int rect_contains(rmgui_rect_t r, int x, int y)
 {
     return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
-uk_rect_t top_half(uk_rect_t r)
+rmgui_rect_t top_half(rmgui_rect_t r)
 {
     r.h /= 2;
     return r;
 }
 
-uk_rect_t bottom_half(uk_rect_t r)
+rmgui_rect_t bottom_half(rmgui_rect_t r)
 {
     r.y += r.h / 2;
     r.h -= r.h / 2;
@@ -324,7 +324,7 @@ int page_is_kernel(int page)
     return page >= 0 && page < RMGUI_SHOWCASE_PAGE_COUNT && PAGES[page].kernel;
 }
 
-ui_style_class_t page_class(int page)
+rmgui_style_class_t page_class(int page)
 {
     return PAGES[page].classes[0];
 }
@@ -379,8 +379,8 @@ static int clamp_size(int value, int min, int max, int fallback)
 
 static int install_tabs(void)
 {
-    uk_content_tab_t items[RMGUI_SHOWCASE_PAGE_COUNT];
-    uk_content_tab_t panels[PANEL_TABS];
+    rmgui_tab_item_t items[RMGUI_SHOWCASE_PAGE_COUNT];
+    rmgui_tab_item_t panels[PANEL_TABS];
     int page;
     int i;
     for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
@@ -388,7 +388,7 @@ static int install_tabs(void)
         items[page].tab_id = node_id(TAG_TAB, (unsigned)page);
         items[page].panel_id = node_id(TAG_PANEL, (unsigned)page);
     }
-    if (uk_content_tabs_init(&g.tabs, items, RMGUI_SHOWCASE_PAGE_COUNT, 0) !=
+    if (rmgui_tab_init(&g.tabs, items, RMGUI_SHOWCASE_PAGE_COUNT, 0) !=
         0)
         return -1;
     /* The TAB page's own strip is a second content-tabs group: three tabs
@@ -398,7 +398,7 @@ static int install_tabs(void)
         panels[i].tab_id = node_id(TAG_CELL, 64u + (unsigned)i);
         panels[i].panel_id = node_id(TAG_PANEL, 64u + (unsigned)i);
     }
-    return uk_content_tabs_init(&g.panel_tabs, panels, PANEL_TABS, 0);
+    return rmgui_tab_init(&g.panel_tabs, panels, PANEL_TABS, 0);
 }
 
 /*
@@ -437,9 +437,9 @@ static unsigned char *read_font(size_t *length)
 
 /*
  * The face at RMGUI_SHOWCASE_FONT_PATH, read once into process-lifetime
- * memory and installed with uifont_init, which borrows the bytes and accepts
+ * memory and installed with rmgui_font_init, which borrows the bytes and accepts
  * the same buffer again as an idempotent re-initialization. The file is the
- * repository's own trusted font, which uifont_init's contract requires;
+ * repository's own trusted font, which rmgui_font_init's contract requires;
  * nothing else is tried. Returns 0 when the font service is ready; -1 with
  * the diagnostic set otherwise.
  */
@@ -450,8 +450,8 @@ static int load_font(void)
 
     if (bytes == NULL && (bytes = read_font(&length)) == NULL)
         return -1;
-    if (!uifont_init(bytes, length)) {
-        note_diagnostic("uifont_init refused " RMGUI_SHOWCASE_FONT_PATH);
+    if (!rmgui_font_init(bytes, length)) {
+        note_diagnostic("rmgui_font_init refused " RMGUI_SHOWCASE_FONT_PATH);
         return -1;
     }
     return 0;
@@ -459,7 +459,7 @@ static int load_font(void)
 
 int rmgui_showcase_init(int width, int height)
 {
-    uk_manifest_t manifest;
+    rmgui_package_manifest_t manifest;
     int w = clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W);
     int h = clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H);
 
@@ -471,18 +471,18 @@ int rmgui_showcase_init(int width, int height)
      * any layout or paint. */
     if (load_font() != 0)
         return -1;
-    if (fb_alloc(&g.fb, w, h) != 0 || fb_alloc(&g.probe, 1, 1) != 0 ||
-        fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
+    if (rmgui_fb_alloc(&g.fb, w, h) != 0 || rmgui_fb_alloc(&g.probe, 1, 1) != 0 ||
+        rmgui_fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
         return -1;
     paint_pattern();
-    uk_kernel_init(&g.kernel);
-    uk_kernel_set_text_measure(&g.kernel, uifont_measure_layout, NULL);
-    uk_kernel_set_text_prefix_measure(&g.kernel, uifont_measure_prefix);
+    rmgui_layout_init(&g.kernel);
+    rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, NULL);
+    rmgui_layout_set_text_prefix_measure(&g.kernel, rmgui_font_measure_prefix);
     memset(&manifest, 0, sizeof manifest);
     manifest.package_id = "rmgui.showcase";
     manifest.version = "1.0.0";
     manifest.api_major = 1;
-    if (uk_package_load(&g.kernel, &manifest, &g.slot) != 0)
+    if (rmgui_package_load(&g.kernel, &manifest, &g.slot) != 0)
         return -1;
     if (install_tabs() != 0)
         return -1;
@@ -501,12 +501,12 @@ int rmgui_showcase_init(int width, int height)
     /* The live field's buffer is host storage the entry authority adopts:
      * the page never writes those bytes itself. */
     (void)snprintf(g.field_text, sizeof g.field_text, "%s", "type here");
-    uk_textentry_bind(&g.field_entry, g.field_text, sizeof g.field_text - 1u);
+    rmgui_field_bind(&g.field_entry, g.field_text, sizeof g.field_text - 1u);
     /* The declaration the page loaded with, which is what RESET restores.
      * Copied by value: the installed snapshot itself is replaced by every
      * edit, so a pointer would follow the edits instead of outliving them. */
     {
-        const ui_style_snapshot_t *installed = ui_style_current();
+        const rmgui_style_snapshot_t *installed = rmgui_style_current();
         if (installed == NULL)
             return -1;
         g.baseline = *installed;
@@ -516,9 +516,9 @@ int rmgui_showcase_init(int width, int height)
 
 void rmgui_showcase_shutdown(void)
 {
-    fb_free(&g.fb);
-    fb_free(&g.probe);
-    fb_free(&g.pattern);
+    rmgui_fb_free(&g.fb);
+    rmgui_fb_free(&g.probe);
+    rmgui_fb_free(&g.pattern);
     memset(&g, 0, sizeof g);
 }
 
@@ -537,8 +537,8 @@ int rmgui_showcase_resize(int width, int height)
         return -1;
     if (w == g.fb.width && h == g.fb.height)
         return 0;
-    fb_free(&g.fb);
-    if (fb_alloc(&g.fb, w, h) != 0)
+    rmgui_fb_free(&g.fb);
+    if (rmgui_fb_alloc(&g.fb, w, h) != 0)
         return -1;
     g.structure_dirty = 1;
     return rmgui_showcase_frame();
@@ -549,29 +549,29 @@ int rmgui_showcase_resize(int width, int height)
 static void restore_focus(void)
 {
     size_t i;
-    if (g.focus_id == 0 || uk_focus_node(&g.kernel) != 0)
+    if (g.focus_id == 0 || rmgui_focus_node(&g.kernel) != 0)
         return;
     for (i = 0; i < g.kernel.node_count; ++i) {
         if (g.kernel.nodes[i].id != g.focus_id)
             continue;
-        (void)uk_focus_set(&g.kernel, i);
+        (void)rmgui_focus_set(&g.kernel, i);
         return;
     }
 }
 
 int rmgui_showcase_frame(void)
 {
-    /* Re-read every frame: an in-page ui_style_install() (an edit, a reset,
+    /* Re-read every frame: an in-page rmgui_style_install() (an edit, a reset,
      * an import) lands here, at a frame boundary, and every cell below
      * re-resolves from the new generation. */
-    const ui_style_snapshot_t *style = ui_style_current();
+    const rmgui_style_snapshot_t *style = rmgui_style_current();
 
     if (!g.ready || style == NULL)
         return -1;
     g.rebuilt = 0;
     if (g.structure_dirty && build_page() != 0)
         return -1;
-    if (uk_arrange(&g.kernel, g.root, 0, 0, g.fb.width, g.fb.height) != 0)
+    if (rmgui_layout_arrange(&g.kernel, g.root, 0, 0, g.fb.width, g.fb.height) != 0)
         return -1;
     /*
      * Page the field list to what the arranged column can hold, in both
@@ -594,13 +594,13 @@ int rmgui_showcase_frame(void)
             g.structure_dirty = 1;
             if (build_page() != 0)
                 return -1;
-            if (uk_arrange(&g.kernel, g.root, 0, 0, g.fb.width,
+            if (rmgui_layout_arrange(&g.kernel, g.root, 0, 0, g.fb.width,
                            g.fb.height) != 0)
                 return -1;
         }
     }
     {
-        const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
+        const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
         g.node_count = snapshot != NULL ? (int)snapshot->node_count : 0;
     }
     if (g.rebuilt) {

@@ -1,6 +1,6 @@
 /*
  * The retained raster owner protocol through the installed headers, down to
- * its one setjmp/longjmp site: uifont_owner_next arms setjmp, and a charge
+ * its one setjmp/longjmp site: rmgui_font_owner_next arms setjmp, and a charge
  * denial anywhere inside glyph production (stb_truetype's work hooks,
  * raster copies, owner allocations) longjmps back to it. This program is
  * also the module tests/longjmp.sh inspects, because it is the consumer that
@@ -19,7 +19,7 @@
  *
  * usage: owner <font.ttf>
  */
-#include "rmgui/uifont.h"
+#include "rmgui/font.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,14 +94,14 @@ static int failures;
 
 int main(int argc, char **argv)
 {
-    static const uifont_owner_glyph_t zero_glyph;
+    static const rmgui_font_owner_glyph_t zero_glyph;
     const int pixel_size = 24;
     ledger_t ledger = {0, 0, 0};
-    uifont_owner_allocator_t allocator = {
+    rmgui_font_owner_allocator_t allocator = {
         &ledger, ledger_allocate, ledger_release, ledger_charge
     };
-    uifont_owner_glyph_t glyph;
-    uifont_owner_t *owner;
+    rmgui_font_owner_glyph_t glyph;
+    rmgui_font_owner_t *owner;
     unsigned long entry, glyph_charges;
     size_t length = 0;
     unsigned char *bytes;
@@ -113,19 +113,19 @@ int main(int argc, char **argv)
     }
     /* Borrowed by uifont for the process lifetime; never freed. */
     bytes = load(argv[1], &length);
-    if (bytes == NULL || !uifont_init(bytes, length)) {
+    if (bytes == NULL || !rmgui_font_init(bytes, length)) {
         printf("FAIL cannot install the font %s\n", argv[1]);
         return 1;
     }
 
     /* Undenied: the glyph exists and costs more than the entry charge. */
-    owner = uifont_owner_create(&allocator);
+    owner = rmgui_font_owner_create(&allocator);
     if (owner == NULL) {
-        printf("FAIL uifont_owner_create refused an undenied allocator\n");
+        printf("FAIL rmgui_font_owner_create refused an undenied allocator\n");
         return 1;
     }
     entry = ledger.charges;
-    result = uifont_owner_next(owner, "A", 1, pixel_size, &glyph);
+    result = rmgui_font_owner_next(owner, "A", 1, pixel_size, &glyph);
     glyph_charges = ledger.charges - entry;
     EXPECT(result == 1, "undenied next returned %d", result);
     EXPECT(glyph.pixels != NULL && glyph.width > 0 && glyph.height > 0 &&
@@ -135,23 +135,23 @@ int main(int argc, char **argv)
     EXPECT(glyph_charges >= 2,
            "a whole glyph charged %lu time(s), so no denial can land inside "
            "glyph production", glyph_charges);
-    uifont_owner_release(owner);
+    rmgui_font_owner_release(owner);
     EXPECT(ledger.live == 0, "%ld allocation(s) leaked after release",
            ledger.live);
 
     /* Denied inside glyph production: the entry charge passes, the next
      * one (from stb or the raster plumbing) is refused and longjmps. */
     ledger.charges = 0;
-    owner = uifont_owner_create(&allocator);
+    owner = rmgui_font_owner_create(&allocator);
     if (owner == NULL) {
-        printf("FAIL uifont_owner_create refused the second owner\n");
+        printf("FAIL rmgui_font_owner_create refused the second owner\n");
         return 1;
     }
     EXPECT(ledger.live == 1, "a fresh owner holds %ld allocations, not 1",
            ledger.live);
     ledger.deny_from = ledger.charges + 2;
     memset(&glyph, 0xa5, sizeof glyph);
-    result = uifont_owner_next(owner, "A", 1, pixel_size, &glyph);
+    result = rmgui_font_owner_next(owner, "A", 1, pixel_size, &glyph);
     EXPECT(result == -1, "denied next returned %d, not -1", result);
     EXPECT(ledger.charges == ledger.deny_from,
            "the denial did not end glyph production: %lu charge(s) after "
@@ -166,13 +166,13 @@ int main(int argc, char **argv)
     ledger.deny_from = 0;
     entry = ledger.charges;
     memset(&glyph, 0xa5, sizeof glyph);
-    result = uifont_owner_next(owner, "A", 1, pixel_size, &glyph);
+    result = rmgui_font_owner_next(owner, "A", 1, pixel_size, &glyph);
     EXPECT(result == -1, "a failed owner produced again (%d)", result);
     EXPECT(ledger.charges == entry, "a failed owner charged %lu time(s)",
            ledger.charges - entry);
     EXPECT(memcmp(&glyph, &zero_glyph, sizeof glyph) == 0,
            "a failed owner left a non-zero glyph");
-    uifont_owner_release(owner);
+    rmgui_font_owner_release(owner);
     EXPECT(ledger.live == 0, "%ld allocation(s) leaked after a failed owner",
            ledger.live);
 

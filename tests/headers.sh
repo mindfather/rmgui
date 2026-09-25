@@ -9,8 +9,8 @@
 #      include path: a public header that leans on an unstaged private header
 #      or on an include it forgot is a failure.
 #   3. a layout constant of the ABI cannot be overridden from the command
-#      line: -DUK_WINDOW_SIZE_STEP_CAP with any value but 8 must refuse to
-#      compile (it would otherwise build uk_kernel_t with a layout the archive
+#      line: -DRMGUI_PACKAGE_SIZE_STEP_CAP with any value but 8 must refuse to
+#      compile (it would otherwise build rmgui_layout_t with a layout the archive
 #      does not have), while the same value must still be accepted.
 #
 # usage: headers.sh <cc> <cflags> <include-dir> <public header>...
@@ -46,21 +46,21 @@ done < "$work/declared"
 printf '#include <rmgui/rmgui.h>\nint rmgui_header_probe;\n' > "$work/abi.c"
 for value in 4u 16; do
     # shellcheck disable=SC2086
-    if $cc $cflags -fsyntax-only -DUK_WINDOW_SIZE_STEP_CAP=$value \
+    if $cc $cflags -fsyntax-only -DRMGUI_PACKAGE_SIZE_STEP_CAP=$value \
            -I "$include_dir" "$work/abi.c" 2> "$work/abi.err"; then
-        echo "headers: FAIL -DUK_WINDOW_SIZE_STEP_CAP=$value compiled against ABI $include_dir" >&2
+        echo "headers: FAIL -DRMGUI_PACKAGE_SIZE_STEP_CAP=$value compiled against ABI $include_dir" >&2
         exit 1
     fi
     if ! grep -q 'fixed at 8 by the RMGui ABI' "$work/abi.err"; then
         cat "$work/abi.err" >&2
-        echo "headers: FAIL -DUK_WINDOW_SIZE_STEP_CAP=$value was refused, but not by the ABI guard" >&2
+        echo "headers: FAIL -DRMGUI_PACKAGE_SIZE_STEP_CAP=$value was refused, but not by the ABI guard" >&2
         exit 1
     fi
 done
 # shellcheck disable=SC2086
-if ! $cc $cflags -fsyntax-only -DUK_WINDOW_SIZE_STEP_CAP=8u \
+if ! $cc $cflags -fsyntax-only -DRMGUI_PACKAGE_SIZE_STEP_CAP=8u \
        -I "$include_dir" "$work/abi.c"; then
-    echo "headers: FAIL the ABI's own UK_WINDOW_SIZE_STEP_CAP value was refused" >&2
+    echo "headers: FAIL the ABI's own RMGUI_PACKAGE_SIZE_STEP_CAP value was refused" >&2
     exit 1
 fi
 

@@ -17,8 +17,8 @@ int main(void)
         "template button {\n"
         "    no-such-field 3\n"
         "}\n";
-    char error[UI_STYLE_ERROR_CAP] = "";
-    ui_style_snapshot_t *snapshot = NULL;
+    char error[RMGUI_STYLE_ERROR_CAP] = "";
+    rmgui_style_snapshot_t *snapshot = NULL;
     int failures = 0;
 
     if (rmgui_abi_version() != RMGUI_ABI_VERSION) {
@@ -31,12 +31,12 @@ int main(void)
                rmgui_version(), RMGUI_VERSION_STRING);
         ++failures;
     }
-    if (ui_style_decode_kdl_text(unknown_key, sizeof unknown_key - 1u,
+    if (rmgui_style_decode_kdl_text(unknown_key, sizeof unknown_key - 1u,
                                  &snapshot, error, sizeof error) == 0 ||
         snapshot != NULL || error[0] == '\0') {
         printf("FAIL an unknown template key decoded (snapshot=%p error=\"%s\")\n",
                (void *)snapshot, error);
-        ui_style_release(snapshot);
+        rmgui_style_release(snapshot);
         ++failures;
     }
     if (failures != 0)

@@ -11,8 +11,8 @@
  *
  * usage: faces <font.ttf>
  */
-#include "rmgui/ui_widget.h"
-#include "rmgui/uifont.h"
+#include "rmgui/rmgui.h"
+#include "rmgui/font.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +25,7 @@ static int failures;
 
 /* Test-owned adapter for the #782 bytes-in contract: the library never reads
  * files, so the harness reads the font named on the command line and hands
- * the bytes to uifont_init. The bytes are borrowed by the service for its
+ * the bytes to rmgui_font_init. The bytes are borrowed by the service for its
  * lifetime and are intentionally never freed. */
 static unsigned char *boundary_load_font(const char *path, size_t *length)
 {
@@ -64,14 +64,14 @@ static unsigned char *boundary_load_font(const char *path, size_t *length)
         }                                                                     \
     } while (0)
 
-static const uk_rect_t WIDGET = {20, 8, 100, 44};
+static const rmgui_rect_t WIDGET = {20, 8, 100, 44};
 
-static void blank(Framebuffer *fb)
+static void blank(rmgui_fb_t *fb)
 {
-    fb_clear(fb, 0, 0, 0, 255);
+    rmgui_fb_clear(fb, 0, 0, 0, 255);
 }
 
-static size_t painted_inside(const Framebuffer *fb, uk_rect_t r)
+static size_t painted_inside(const rmgui_fb_t *fb, rmgui_rect_t r)
 {
     size_t count = 0;
     for (int y = r.y; y < r.y + r.h; ++y)
@@ -83,7 +83,7 @@ static size_t painted_inside(const Framebuffer *fb, uk_rect_t r)
     return count;
 }
 
-static size_t painted_outside(const Framebuffer *fb, uk_rect_t r)
+static size_t painted_outside(const rmgui_fb_t *fb, rmgui_rect_t r)
 {
     size_t count = 0;
     for (int y = 0; y < fb->height; ++y)
@@ -99,23 +99,23 @@ static size_t painted_outside(const Framebuffer *fb, uk_rect_t r)
     return count;
 }
 
-static void snapshot(const Framebuffer *fb, uint8_t *out)
+static void snapshot(const rmgui_fb_t *fb, uint8_t *out)
 {
     memcpy(out, fb->pixels,
-           (size_t)fb->width * (size_t)fb->height * FB_BYTES_PER_PIXEL);
+           (size_t)fb->width * (size_t)fb->height * RMGUI_FB_BYTES_PER_PIXEL);
 }
 
-static int differs(const Framebuffer *fb, const uint8_t *previous)
+static int differs(const rmgui_fb_t *fb, const uint8_t *previous)
 {
     return memcmp(fb->pixels, previous,
                   (size_t)fb->width * (size_t)fb->height *
-                      FB_BYTES_PER_PIXEL) != 0;
+                      RMGUI_FB_BYTES_PER_PIXEL) != 0;
 }
 
-static void resolve(ui_style_class_t class_id, ui_style_states_t state,
-                    ui_style_resolved_t *out)
+static void resolve(rmgui_style_class_t class_id, rmgui_style_states_t state,
+                    rmgui_style_resolved_t *out)
 {
-    if (ui_style_metrics(ui_style_current(), class_id, state, 14, 100,
+    if (rmgui_style_resolve(rmgui_style_current(), class_id, state, 14, 100,
                          out) != 0) {
         printf("FAIL resolve class=%d state=%d\n", (int)class_id, (int)state);
         ++failures;
@@ -123,7 +123,7 @@ static void resolve(ui_style_class_t class_id, ui_style_states_t state,
     }
 }
 
-static void expect_contained(Framebuffer *fb, const char *name)
+static void expect_contained(rmgui_fb_t *fb, const char *name)
 {
     EXPECT(painted_inside(fb, WIDGET) > 0, "%s painted nothing", name);
     EXPECT(painted_outside(fb, WIDGET) == 0,
@@ -133,14 +133,14 @@ static void expect_contained(Framebuffer *fb, const char *name)
 
 int main(int argc, char **argv)
 {
-    Framebuffer fb;
-    uint8_t before[(size_t)FB_W * FB_H * FB_BYTES_PER_PIXEL];
-    ui_style_resolved_t style;
-    ui_style_resolved_t pressed_style;
-    ui_style_color_t label = ui_style_current()->colors.text;
+    rmgui_fb_t fb;
+    uint8_t before[(size_t)FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL];
+    rmgui_style_resolved_t style;
+    rmgui_style_resolved_t pressed_style;
+    rmgui_color_t label = rmgui_style_current()->colors.text;
     size_t face_pixel;
     const double detents[] = {0.25, 0.5, 0.75};
-    uk_scroll_t scroll;
+    rmgui_scroll_t scroll;
     size_t font_length = 0;
     unsigned char *font_bytes;
 
@@ -150,30 +150,30 @@ int main(int argc, char **argv)
     }
     font_bytes = boundary_load_font(argv[1], &font_length);
 
-    if (font_bytes == NULL || !uifont_init(font_bytes, font_length)) {
+    if (font_bytes == NULL || !rmgui_font_init(font_bytes, font_length)) {
         printf("FAIL uifont bytes: the installed font could not be loaded "
                "and installed\n");
         return 1;
     }
 
-    if (fb_alloc(&fb, FB_W, FB_H) != 0) {
-        printf("FAIL fb_alloc\n");
+    if (rmgui_fb_alloc(&fb, FB_W, FB_H) != 0) {
+        printf("FAIL rmgui_fb_alloc\n");
         return 1;
     }
 
-    resolve(UI_STYLE_CLASS_FIELD, UI_STYLE_STATE_FOCUSED, &style);
+    resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_FOCUSED, &style);
     blank(&fb);
-    ui_widget_box(&fb, WIDGET, &style);
+    rmgui_paint_box(&fb, WIDGET, &style);
     expect_contained(&fb, "box");
 
-    resolve(UI_STYLE_CLASS_BUTTON, UI_STYLE_STATE_NORMAL, &style);
-    resolve(UI_STYLE_CLASS_BUTTON, UI_STYLE_STATE_PRESSED, &pressed_style);
+    resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_PRESSED, &pressed_style);
     blank(&fb);
-    ui_widget_button(&fb, WIDGET, WIDGET, &style, "Submit", 14, 8, 6);
+    rmgui_button_paint(&fb, WIDGET, WIDGET, &style, "Submit", 14, 8, 6);
     expect_contained(&fb, "button");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_button(&fb, WIDGET, WIDGET, &pressed_style, "Submit", 14, 8, 6);
+    rmgui_button_paint(&fb, WIDGET, WIDGET, &pressed_style, "Submit", 14, 8, 6);
     EXPECT(differs(&fb, before), "button pressed arm missing");
     /*
      * The DISABLED tint is a painted arm, not a host's overlay: the face
@@ -181,20 +181,20 @@ int main(int argc, char **argv)
      * a painter that ignores `fill` leaves the NORMAL pixels untouched.
      */
     {
-        ui_style_resolved_t disabled_style;
+        rmgui_style_resolved_t disabled_style;
         const uint8_t *pixel;
-        ui_style_color_t face;
-        ui_style_color_t tint;
+        rmgui_color_t face;
+        rmgui_color_t tint;
         int expect_r;
 
-        resolve(UI_STYLE_CLASS_BUTTON, UI_STYLE_STATE_DISABLED,
+        resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_DISABLED,
                 &disabled_style);
         face = disabled_style.face;
         tint = disabled_style.fill;
         EXPECT(tint.a != 0 && tint.a != 255,
                "the builtin disabled tint is translucent");
         blank(&fb);
-        ui_widget_button(&fb, WIDGET, WIDGET, &style, "Submit", 14, 8, 6);
+        rmgui_button_paint(&fb, WIDGET, WIDGET, &style, "Submit", 14, 8, 6);
         face_pixel = ((size_t)(WIDGET.y + 2) * (size_t)fb.width +
                       (size_t)(WIDGET.x + 2)) * 4u;
         pixel = &fb.pixels[face_pixel];
@@ -202,7 +202,7 @@ int main(int argc, char **argv)
                "the enabled face samples button.normal (got %u,%u,%u)",
                pixel[0], pixel[1], pixel[2]);
         blank(&fb);
-        ui_widget_button(&fb, WIDGET, WIDGET, &disabled_style, "Submit", 14,
+        rmgui_button_paint(&fb, WIDGET, WIDGET, &disabled_style, "Submit", 14,
                          8, 6);
         expect_contained(&fb, "button disabled");
         pixel = &fb.pixels[face_pixel];
@@ -215,94 +215,94 @@ int main(int argc, char **argv)
                "(want ~%d, got %u)", expect_r, pixel[0]);
     }
 
-    resolve(UI_STYLE_CLASS_RADIO, UI_STYLE_STATE_NORMAL, &style);
-    resolve(UI_STYLE_CLASS_RADIO, UI_STYLE_STATE_SELECTED, &pressed_style);
+    resolve(RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
     blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &style, "Enabled", 14, 6, 0);
+    rmgui_choice_paint(&fb, WIDGET, WIDGET, &style, "Enabled", 14, 6, 0);
     expect_contained(&fb, "checkbox");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &pressed_style, "Enabled", 14, 6,
+    rmgui_choice_paint(&fb, WIDGET, WIDGET, &pressed_style, "Enabled", 14, 6,
                      0);
     EXPECT(differs(&fb, before), "checkbox check arm missing");
     expect_contained(&fb, "checkbox checked");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &style, "Enabled", 14, 6, 1);
+    rmgui_choice_paint(&fb, WIDGET, WIDGET, &style, "Enabled", 14, 6, 1);
     EXPECT(differs(&fb, before), "radio disc arm missing");
     expect_contained(&fb, "radio");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &pressed_style, "Enabled", 14, 6,
+    rmgui_choice_paint(&fb, WIDGET, WIDGET, &pressed_style, "Enabled", 14, 6,
                      1);
     EXPECT(differs(&fb, before), "radio selected-dot arm missing");
     expect_contained(&fb, "radio checked");
 
-    resolve(UI_STYLE_CLASS_SLIDER, UI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_STATE_NORMAL, &style);
     blank(&fb);
-    ui_widget_slider(&fb, WIDGET, &style, 0, 10);
+    rmgui_slider_paint_int(&fb, WIDGET, &style, 0, 10);
     expect_contained(&fb, "slider min");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_slider(&fb, WIDGET, &style, 10, 10);
+    rmgui_slider_paint_int(&fb, WIDGET, &style, 10, 10);
     EXPECT(differs(&fb, before), "slider fill arm missing");
     expect_contained(&fb, "slider max");
 
     blank(&fb);
-    ui_widget_slider_range(&fb, WIDGET, &style, 0.0, 0.0, 1.0, NULL, 0);
+    rmgui_slider_paint(&fb, WIDGET, &style, 0.0, 0.0, 1.0, NULL, 0);
     expect_contained(&fb, "range slider min");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_slider_range(&fb, WIDGET, &style, 1.0, 0.0, 1.0, NULL, 0);
+    rmgui_slider_paint(&fb, WIDGET, &style, 1.0, 0.0, 1.0, NULL, 0);
     EXPECT(differs(&fb, before), "range slider thumb travel arm missing");
     expect_contained(&fb, "range slider max");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_slider_range(&fb, WIDGET, &style, 1.0, 0.0, 1.0, detents,
+    rmgui_slider_paint(&fb, WIDGET, &style, 1.0, 0.0, 1.0, detents,
                            sizeof detents / sizeof detents[0]);
     EXPECT(differs(&fb, before), "range slider detent arm missing");
     expect_contained(&fb, "range slider detents");
 
-    resolve(UI_STYLE_CLASS_TAB, UI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &style);
     blank(&fb);
-    ui_widget_tab(&fb, WIDGET, WIDGET, &style, "Elements");
+    rmgui_tab_paint(&fb, WIDGET, WIDGET, &style, "Elements");
     expect_contained(&fb, "tab");
     snapshot(&fb, before);
     blank(&fb);
-    resolve(UI_STYLE_CLASS_TAB, UI_STYLE_STATE_SELECTED, &pressed_style);
-    ui_widget_tab(&fb, WIDGET, WIDGET, &pressed_style, "Elements");
+    resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
+    rmgui_tab_paint(&fb, WIDGET, WIDGET, &pressed_style, "Elements");
     EXPECT(differs(&fb, before), "tab selected bottom-edge arm missing");
     snapshot(&fb, before);
     blank(&fb);
-    resolve(UI_STYLE_CLASS_TAB,
-            UI_STYLE_STATE_SELECTED | UI_STYLE_STATE_FOCUSED,
+    resolve(RMGUI_STYLE_CLASS_TAB,
+            RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED,
             &pressed_style);
-    ui_widget_tab(&fb, WIDGET, WIDGET, &pressed_style, "Elements");
+    rmgui_tab_paint(&fb, WIDGET, WIDGET, &pressed_style, "Elements");
     EXPECT(differs(&fb, before), "tab focus-edge arm missing");
     blank(&fb);
-    ui_widget_tab_shelf(&fb, WIDGET, WIDGET, &style,
-                        (uk_rect_t){WIDGET.x + 10, WIDGET.y, 20, WIDGET.h});
+    rmgui_tab_paint_shelf(&fb, WIDGET, WIDGET, &style,
+                        (rmgui_rect_t){WIDGET.x + 10, WIDGET.y, 20, WIDGET.h});
     expect_contained(&fb, "tab shelf");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_tab_shelf(&fb, WIDGET, WIDGET, &style,
-                        (uk_rect_t){0, 0, 0, 0});
+    rmgui_tab_paint_shelf(&fb, WIDGET, WIDGET, &style,
+                        (rmgui_rect_t){0, 0, 0, 0});
     EXPECT(differs(&fb, before),
            "tab shelf selection interruption arm missing");
 
-    resolve(UI_STYLE_CLASS_LIST_ROW, UI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &style);
     blank(&fb);
-    ui_widget_list_row(&fb, WIDGET, WIDGET, &style, "Row 01", 14);
+    rmgui_list_row_paint(&fb, WIDGET, WIDGET, &style, "Row 01", 14);
     expect_contained(&fb, "list row");
 
-    resolve(UI_STYLE_CLASS_DROPDOWN, UI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_STATE_NORMAL, &style);
     blank(&fb);
-    ui_widget_dropdown_row(&fb, WIDGET, WIDGET, &style, "Option 01", 0, 0,
+    rmgui_dropdown_paint(&fb, WIDGET, WIDGET, &style, "Option 01", 0, 0,
                            label);
     expect_contained(&fb, "dropdown option");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_dropdown_row(&fb, WIDGET, WIDGET, &style, "Option 01", 1, 12,
+    rmgui_dropdown_paint(&fb, WIDGET, WIDGET, &style, "Option 01", 1, 12,
                            label);
     EXPECT(differs(&fb, before), "dropdown chevron arm missing");
     expect_contained(&fb, "dropdown closed row");
@@ -313,7 +313,7 @@ int main(int argc, char **argv)
     scroll.bar_w = 12;
     scroll.bar_h = WIDGET.h;
     blank(&fb);
-    ui_widget_scrollbar(&fb, &scroll);
+    rmgui_scroll_paint(&fb, &scroll);
     expect_contained(&fb, "scrollbar gutter");
     snapshot(&fb, before);
     scroll.thumb_x = WIDGET.x;
@@ -321,24 +321,24 @@ int main(int argc, char **argv)
     scroll.thumb_w = 12;
     scroll.thumb_h = 16;
     blank(&fb);
-    ui_widget_scrollbar(&fb, &scroll);
+    rmgui_scroll_paint(&fb, &scroll);
     EXPECT(differs(&fb, before), "scrollbar thumb arm missing");
     expect_contained(&fb, "scrollbar thumb");
 
     /* Text obeys the clip rect, not the widget rect: the host relies on it. */
     blank(&fb);
-    ui_widget_text_clipped(&fb, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
+    rmgui_paint_text(&fb, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
                            "Clipped text", 14, label);
     EXPECT(painted_inside(&fb, WIDGET) > 0, "text painted nothing");
     snapshot(&fb, before);
     blank(&fb);
-    ui_widget_text_clipped(&fb, WIDGET,
-                           (uk_rect_t){WIDGET.x, WIDGET.y, 0, 0},
+    rmgui_paint_text(&fb, WIDGET,
+                           (rmgui_rect_t){WIDGET.x, WIDGET.y, 0, 0},
                            WIDGET.x + 2, WIDGET.y + 2, "Clipped text", 14,
                            label);
     EXPECT(painted_inside(&fb, WIDGET) == 0, "empty clip still painted text");
 
-    fb_free(&fb);
+    rmgui_fb_free(&fb);
     if (failures != 0) {
         printf("faces: %d FAILURE(S)\n", failures);
         return 1;

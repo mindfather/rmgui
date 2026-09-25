@@ -15,16 +15,16 @@
  * expectation, never re-sourced from any production counter.
  *
  * Dependencies: ui_widget.h (framebuffers, draw primitives), the style
- * schema for ui_style_current, internal.h. Test-only: the product never
+ * schema for rmgui_style_current, internal.h. Test-only: the product never
  * includes or links this unit.
  */
-#include "rmgui/ui_widget.h"
+#include "rmgui/rmgui.h"
 
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "rmgui/ui_style_schema.h"
+#include "rmgui/style_schema.h"
 
 /* Family fixture contract: geometry, oracle, counters and assertions. */
 #include "internal.h"
@@ -35,20 +35,20 @@ int rmgui_conf_test_emit_samples;
 
 /* ---------------------------------------------------------------- pixels */
 
-const uint8_t *rmgui_conf_test_px(const Framebuffer *fb, int x, int y)
+const uint8_t *rmgui_conf_test_px(const rmgui_fb_t *fb, int x, int y)
 {
     return &fb->pixels[((size_t)y * (size_t)fb->width + (size_t)x) *
-                       (size_t)FB_BYTES_PER_PIXEL];
+                       (size_t)RMGUI_FB_BYTES_PER_PIXEL];
 }
 
-int rmgui_conf_test_same_rgb(const uint8_t *p, ui_style_color_t c)
+int rmgui_conf_test_same_rgb(const uint8_t *p, rmgui_color_t c)
 {
     return p[0] == c.r && p[1] == c.g && p[2] == c.b;
 }
 
 /* Two expectations compared the way the sheet can observe them: rgb only,
  * because a composited pixel carries no alpha of its own. */
-int rmgui_conf_test_same_color_rgb(ui_style_color_t a, ui_style_color_t b)
+int rmgui_conf_test_same_color_rgb(rmgui_color_t a, rmgui_color_t b)
 {
     return a.r == b.r && a.g == b.g && a.b == b.b;
 }
@@ -66,7 +66,7 @@ void rmgui_conf_test_sample(const char *class_name, const char *state_name,
            class_name, state_name, property, x, y, p[0], p[1], p[2]);
 }
 
-int rmgui_conf_test_expect_px(const Framebuffer *fb, int x, int y, ui_style_color_t want,
+int rmgui_conf_test_expect_px(const rmgui_fb_t *fb, int x, int y, rmgui_color_t want,
                      const char *check, const char *class_name,
                      const char *state_name, const char *property)
 {
@@ -96,8 +96,8 @@ int rmgui_conf_test_expect_px(const Framebuffer *fb, int x, int y, ui_style_colo
 /* Any pixel of the declared color inside the rect: used where the painted
  * shape (tick, chevron, glyph run) is the painter's own choice and only the
  * declared color is the declaration's. */
-int rmgui_conf_test_expect_present(const Framebuffer *fb, uk_rect_t r,
-                          ui_style_color_t want, const char *check,
+int rmgui_conf_test_expect_present(const rmgui_fb_t *fb, rmgui_rect_t r,
+                          rmgui_color_t want, const char *check,
                           const char *class_name, const char *state_name,
                           const char *property)
 {
@@ -128,8 +128,8 @@ int rmgui_conf_test_expect_present(const Framebuffer *fb, uk_rect_t r,
 /* The complement: no pixel of the declared color anywhere in the rect. Used
  * where the DECLARATION says a region stays clear -- the margins a centred
  * label leaves empty, for instance. An empty rect asserts nothing. */
-int rmgui_conf_test_expect_absent(const Framebuffer *fb, uk_rect_t r,
-                         ui_style_color_t unwanted, const char *check,
+int rmgui_conf_test_expect_absent(const rmgui_fb_t *fb, rmgui_rect_t r,
+                         rmgui_color_t unwanted, const char *check,
                          const char *class_name, const char *state_name,
                          const char *property)
 {
@@ -160,8 +160,8 @@ int rmgui_conf_test_expect_absent(const Framebuffer *fb, uk_rect_t r,
  * run. In that case presence means that the row is not still a solid face;
  * T3 independently mutates the declared text color and requires those pixels
  * to move, so this does not weaken color ownership. */
-int rmgui_conf_test_expect_not_solid(const Framebuffer *fb, uk_rect_t r,
-                            ui_style_color_t solid, const char *check,
+int rmgui_conf_test_expect_not_solid(const rmgui_fb_t *fb, rmgui_rect_t r,
+                            rmgui_color_t solid, const char *check,
                             const char *class_name, const char *state_name,
                             const char *property)
 {
@@ -198,7 +198,7 @@ int rmgui_conf_test_expect_eq_int(int actual, int want, const char *check,
     return 1;
 }
 
-int rmgui_conf_test_expect_color_eq(ui_style_color_t resolved, ui_style_color_t declared,
+int rmgui_conf_test_expect_color_eq(rmgui_color_t resolved, rmgui_color_t declared,
                            const char *class_name, const char *state_name,
                            const char *role)
 {
@@ -207,7 +207,7 @@ int rmgui_conf_test_expect_color_eq(ui_style_color_t resolved, ui_style_color_t 
         resolved.b == declared.b && resolved.a == declared.a)
         return 0;
     fprintf(stderr,
-            "rmgui-conformance: FAIL -- T1 %s/%s resolution: ui_style_metrics "
+            "rmgui-conformance: FAIL -- T1 %s/%s resolution: rmgui_style_resolve "
             "resolved %s to rgba(%d,%d,%d,%d) but the installed declaration "
             "assigns rgba(%d,%d,%d,%d) to this state\n",
             class_name, state_name, role, resolved.r, resolved.g, resolved.b,
@@ -223,14 +223,14 @@ int rmgui_conf_test_expect_color_eq(ui_style_color_t resolved, ui_style_color_t 
  * unchanged, translucent ones come back as the pixel the declaration asks
  * for. rmgui_conf_test_probe is allocated once in main.
  */
-Framebuffer rmgui_conf_test_probe;
+rmgui_fb_t rmgui_conf_test_probe;
 
-ui_style_color_t rmgui_conf_test_over(ui_style_color_t under, ui_style_color_t top)
+rmgui_color_t rmgui_conf_test_over(rmgui_color_t under, rmgui_color_t top)
 {
-    ui_style_color_t out;
+    rmgui_color_t out;
 
-    fb_clear(&rmgui_conf_test_probe, under.r, under.g, under.b, under.a);
-    draw_fill_rect(&rmgui_conf_test_probe, 0, 0, 1, 1, top.r, top.g, top.b, top.a);
+    rmgui_fb_clear(&rmgui_conf_test_probe, under.r, under.g, under.b, under.a);
+    rmgui_draw_fill_rect(&rmgui_conf_test_probe, 0, 0, 1, 1, top.r, top.g, top.b, top.a);
     out.r = rmgui_conf_test_probe.pixels[0];
     out.g = rmgui_conf_test_probe.pixels[1];
     out.b = rmgui_conf_test_probe.pixels[2];
@@ -238,9 +238,9 @@ ui_style_color_t rmgui_conf_test_over(ui_style_color_t under, ui_style_color_t t
     return out;
 }
 
-ui_style_color_t rmgui_conf_test_background(void)
+rmgui_color_t rmgui_conf_test_background(void)
 {
-    ui_style_color_t bg;
+    rmgui_color_t bg;
 
     bg.r = BG_R;
     bg.g = BG_G;
@@ -254,34 +254,34 @@ ui_style_color_t rmgui_conf_test_background(void)
  * everything it drew (§1.3, §2.1), so under DISABLED every BUTTON expectation
  * -- face, stroke and label ink alike -- ends with it.
  */
-ui_style_color_t rmgui_conf_test_tinted(ui_style_color_t under, const rmgui_conf_test_declared_t *d,
-                               ui_style_states_t st)
+rmgui_color_t rmgui_conf_test_tinted(rmgui_color_t under, const rmgui_conf_test_declared_t *d,
+                               rmgui_style_states_t st)
 {
-    if ((st & UI_STYLE_STATE_DISABLED) == 0 || d->fill.a == 0)
+    if ((st & RMGUI_STYLE_STATE_DISABLED) == 0 || d->fill.a == 0)
         return under;
     return rmgui_conf_test_over(under, d->fill);
 }
 
 /* -------------------------------------------------------------- snapshots */
 
-ui_style_snapshot_t *rmgui_conf_test_clone_current(void)
+rmgui_style_snapshot_t *rmgui_conf_test_clone_current(void)
 {
-    ui_style_snapshot_t *copy = malloc(sizeof *copy);
+    rmgui_style_snapshot_t *copy = malloc(sizeof *copy);
     if (copy != NULL)
-        *copy = *ui_style_current();
+        *copy = *rmgui_style_current();
     return copy;
 }
 
-int rmgui_conf_test_install(ui_style_snapshot_t *candidate, const char *what)
+int rmgui_conf_test_install(rmgui_style_snapshot_t *candidate, const char *what)
 {
-    char error[UI_STYLE_ERROR_CAP];
+    char error[RMGUI_STYLE_ERROR_CAP];
 
     if (candidate == NULL) {
         fprintf(stderr, "rmgui-conformance: FAIL -- %s: out of memory\n",
                 what);
         return -1;
     }
-    if (ui_style_install(candidate, error, sizeof error) != 0) {
+    if (rmgui_style_install(candidate, error, sizeof error) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- %s: install refused: %s\n",
                 what, error);
         return -1;

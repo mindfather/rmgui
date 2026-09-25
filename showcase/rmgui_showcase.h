@@ -5,7 +5,7 @@
  * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm and
  * nothing else — no SDL, no runtime, no daemon. Every pixel it shows is
  * painted by the library's ui_widget face family from a record resolved by
- * ui_style_metrics, which is what makes the page the library's own index
+ * rmgui_style_resolve, which is what makes the page the library's own index
  * instead of a picture of it.
  *
  * Two platform hosts drive this API and both are thin:
@@ -16,7 +16,7 @@
  * Presentation and input arrive through the exported entry points, so no
  * windowing dependency is needed to show or prove the surface.
  *
- * Bounding: the whole vocabulary on one page needs more than UK_MAX_NODES
+ * Bounding: the whole vocabulary on one page needs more than RMGUI_LAYOUT_MAX_NODES
  * nodes, so the surface is paged — one style class per page plus the
  * kernel-vocabulary page — and rmgui_showcase_node_count() reports the
  * arranged node count of the live page so a gate can assert the bound instead
@@ -27,7 +27,7 @@
  * (rmgui/ui_style_schema.h) — the same table the decoder and the encoder
  * expand, so a schema field cannot be editable here and absent there, or the
  * reverse. Editing a control copies the installed snapshot, writes the one
- * field and calls ui_style_install; this host re-reads ui_style_current()
+ * field and calls rmgui_style_install; this host re-reads rmgui_style_current()
  * every frame and re-resolves every cell from it, never caching a resolved
  * record across frames, so the specimens restyle in the canvas with no
  * reload and no page rebuild.
@@ -49,9 +49,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <rmgui/render.h>
-#include <rmgui/ui_style.h>
-#include <rmgui/uk_kernel.h>
+#include <rmgui/fb.h>
+#include <rmgui/style.h>
+#include <rmgui/rmgui.h>
 
 /* The one font the showcase loads, relative to the working directory. */
 #define RMGUI_SHOWCASE_FONT_PATH "assets/fonts/mononoki-Regular.ttf"
@@ -79,7 +79,7 @@
 /*
  * Inspector rows visible at once. The bound is the node cap: a
  * whole-snapshot inspector has hundreds of nodes and does not fit under
- * UK_MAX_NODES, so the schema is paged by group and then by field page.
+ * RMGUI_LAYOUT_MAX_NODES, so the schema is paged by group and then by field page.
  */
 #define RMGUI_SHOWCASE_MAX_VARIABLES 16
 /* Channels of one control row: four for a colour, one for a metric. */
@@ -115,11 +115,11 @@ typedef enum {
 typedef struct {
     int page;
     int style_specimen;          /* 1: class_id/states are meaningful */
-    ui_style_class_t class_id;
-    ui_style_states_t states;    /* the SET this specimen is resolved for */
+    rmgui_style_class_t class_id;
+    rmgui_style_states_t states;    /* the SET this specimen is resolved for */
     int kernel_specimen;         /* 1: kind is meaningful */
-    uk_node_kind_t kind;
-    uk_rect_t rect;
+    rmgui_layout_node_kind_t kind;
+    rmgui_rect_t rect;
     int sample_x, sample_y;
     uint32_t sample_rgb;         /* 0xRRGGBB expected at (sample_x, sample_y) */
     int edge_x, edge_y;
@@ -142,7 +142,7 @@ int rmgui_showcase_resize(int width, int height);
  */
 int rmgui_showcase_frame(void);
 
-const Framebuffer *rmgui_showcase_framebuffer(void);
+const rmgui_fb_t *rmgui_showcase_framebuffer(void);
 int rmgui_showcase_width(void);
 int rmgui_showcase_height(void);
 /* Base of the RGBA8 rows the browser blits straight into an ImageData. */
@@ -154,13 +154,13 @@ int rmgui_showcase_page_count(void);
 const char *rmgui_showcase_page_label(int page);
 int rmgui_showcase_page(void);
 int rmgui_showcase_select_page(int page);
-/* Arranged nodes of the live page; the UK_MAX_NODES bound is asserted on it. */
+/* Arranged nodes of the live page; the RMGUI_LAYOUT_MAX_NODES bound is asserted on it. */
 int rmgui_showcase_node_count(void);
 int rmgui_showcase_specimen_count(void);
 int rmgui_showcase_specimen(int index, rmgui_specimen_t *out);
 /* Index of the pointer/focus-driven specimen of the live page, or -1. */
 int rmgui_showcase_live_specimen(void);
-/* The SET the live specimen is resolved for (a ui_style_states_t), or -1. */
+/* The SET the live specimen is resolved for (a rmgui_style_states_t), or -1. */
 int rmgui_showcase_live_state(void);
 uint64_t rmgui_showcase_style_generation(void);
 
@@ -179,9 +179,9 @@ const char *rmgui_showcase_specimen_line(int index);
  */
 const char *rmgui_showcase_live_line(void);
 /*
- * The live editable specimen's shared overflow pass (ui_widget_field_flow /
- * ui_widget_field_scroll): the rows the text flowed to, the rows its box
- * shows, the wrap width once the UK_SCROLLBAR_WIDTH gutter was reserved, the
+ * The live editable specimen's shared overflow pass (rmgui_field_flow /
+ * rmgui_field_scroll): the rows the text flowed to, the rows its box
+ * shows, the wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the
  * bar in that gutter, and how many of the bar's own pixels still show the
  * field's face. A field that scrolls rows without painting the affordance
  * reports face_px > 0, which is a verdict rather than a screenshot.
@@ -240,11 +240,11 @@ typedef struct {
      */
     char field[RMGUI_SHOWCASE_LABEL_CAP];
     rmgui_var_kind_t kind;
-    int minimum, maximum;     /* the range ui_style_validate enforces */
+    int minimum, maximum;     /* the range rmgui_style_validate enforces */
     int value;                /* INT and TEXT_STYLE rows */
     unsigned char rgba[4];    /* COLOR rows */
-    uk_rect_t rect;           /* the arranged row */
-    uk_rect_t label_rect;     /* the arranged label */
+    rmgui_rect_t rect;           /* the arranged row */
+    rmgui_rect_t label_rect;     /* the arranged label */
     /*
      * The kernel's verdict on that label: a name must never
      * truncate, so the label node is intrinsic and single-line, and this is
@@ -254,16 +254,16 @@ typedef struct {
      */
     int truncated;
     /* The value readout, which is also a text entry when it is focused. */
-    uk_rect_t value_rect;
+    rmgui_rect_t value_rect;
     /* Draggable tracks: four channels for a colour, one for a metric, none
      * for a text style (whose control cycles the three declared names). */
-    uk_rect_t track[RMGUI_SHOWCASE_MAX_CHANNELS];
+    rmgui_rect_t track[RMGUI_SHOWCASE_MAX_CHANNELS];
     int track_count;
     /*
      * Whether editing this row moves a pixel of this sheet. It is PROBED,
      * never listed: the surface perturbs the field in a copy of the installed
      * declaration and asks whether any class it paints resolves differently
-     * (ui_style_metrics) or whether its own chrome colours changed. A row
+     * (rmgui_style_resolve) or whether its own chrome colours changed. A row
      * that moves nothing is declaration-only — the export still carries it,
      * and the inspector marks it with a leading `*` instead of pretending the
      * control does something. `consumer` names who reads it instead, and is
@@ -288,7 +288,7 @@ const char *rmgui_showcase_variable_line(int index);
 /*
  * Set one channel of one visible control: the scripted equivalent of
  * dragging its track, and the same code path (copy the installed snapshot,
- * write the field, ui_style_install). Returns -1 when install refused the
+ * write the field, rmgui_style_install). Returns -1 when install refused the
  * candidate, in which case the previous generation stays installed and
  * rmgui_showcase_diagnostic() says why.
  */
