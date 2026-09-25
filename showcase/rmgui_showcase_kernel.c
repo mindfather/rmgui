@@ -9,57 +9,57 @@
 #include <string.h>
 
 const kernel_demo_t KERNEL_DEMOS[] = {
-    {DEMO_FLEX, "flex", RMGUI_LAYOUT_NODE_KIND_HBOX, 32, "HBOX flex 1:2:1 + gap",
+    {DEMO_FLEX, "flex", RMGUI_LAYOUT_NODE_KIND_HBOX, 32, "flex 1:2:1 + gap",
      "HBOX flex 1:2:1 with a gap — flex-grow by weight: the middle child "
      "takes twice the leftover, and the three widths plus the two gaps are "
      "exactly the content box"},
     {DEMO_JUSTIFY, "justify", RMGUI_LAYOUT_NODE_KIND_VBOX, 4 * 22,
-     "main_align: start, center, end, space-between",
+     "main_align, one row per policy",
      "main_align (CSS justify-content) START, CENTER, END, SPACE_BETWEEN: "
      "four rows of the same three children, one per policy"},
     {DEMO_ALIGN, "align", RMGUI_LAYOUT_NODE_KIND_HBOX, 66,
-     "align: start, center, end, stretch",
+     "align, one column per policy",
      "align (CSS align-items) START, CENTER, END, STRETCH: four columns of "
      "two children with different intrinsic widths"},
-    {DEMO_WRAP, "wrap", RMGUI_LAYOUT_NODE_KIND_HBOX, 0, "row wrap — resize and count rows",
+    {DEMO_WRAP, "wrap", RMGUI_LAYOUT_NODE_KIND_HBOX, 0, "row wrap: resize and count rows",
      "RMGUI_LAYOUT_OVERFLOW_WRAP on a row (CSS flex-wrap): eight children re-flow into "
      "more rows as the sheet narrows — resize the window and count them"},
     {DEMO_MAX_WIDTH, "max-width", RMGUI_LAYOUT_NODE_KIND_BUTTON, 0,
-     "max_w + wrap on a BUTTON",
+     "max_w + wrap",
      "max_w with WRAP on a BUTTON: content that would breach the maximum "
      "wraps inside it instead of overflowing"},
-    {DEMO_COLUMN, "column", RMGUI_LAYOUT_NODE_KIND_VBOX, 62, "VBOX at intrinsic sizes",
+    {DEMO_COLUMN, "column", RMGUI_LAYOUT_NODE_KIND_VBOX, 62, "intrinsic sizes",
      "VBOX: children stacked on the main axis at their intrinsic sizes"},
-    {DEMO_GRID, "grid", RMGUI_LAYOUT_NODE_KIND_GRID, 0, "GRID: intrinsic + flexible column",
+    {DEMO_GRID, "grid", RMGUI_LAYOUT_NODE_KIND_GRID, 0, "intrinsic + flexible column",
      "GRID: one intrinsic and one flexible column filled row-major, so "
      "labels of different lengths still line up"},
-    {DEMO_SCROLL, "scroll", RMGUI_LAYOUT_NODE_KIND_SCROLL, 44, "SCROLL viewport + bar",
+    {DEMO_SCROLL, "scroll", RMGUI_LAYOUT_NODE_KIND_SCROLL, 44, "viewport + bar",
      "SCROLL: a viewport with a retained offset over content three viewports "
      "tall; the bar is rmgui_scroll_paint"},
-    {DEMO_LAYER, "layer", RMGUI_LAYOUT_NODE_KIND_LAYER, 44, "LAYER with an overlay child",
-     "LAYER: an overlay child placed inside the layer box — the same "
-     "mechanism the dropdown's popup uses on the DROPDOWN page"},
-    {DEMO_PARAGRAPH, "paragraph", RMGUI_LAYOUT_NODE_KIND_TEXT, 0, "TEXT measured and wrapped",
+    {DEMO_LAYER, "layer", RMGUI_LAYOUT_NODE_KIND_LAYER, 44, "an aligned child",
+     "LAYER: a child placed inside the layer box by its own align_h and "
+     "align_v, stacked over the children before it"},
+    {DEMO_PARAGRAPH, "paragraph", RMGUI_LAYOUT_NODE_KIND_TEXT, 0, "measured and wrapped",
      "TEXT: the kernel measures and wraps the paragraph, rmgui_paint_paragraph "
      "paints the lines that measurement produced"},
     {DEMO_IMAGE_CONTAIN, "image-contain", RMGUI_LAYOUT_NODE_KIND_IMAGE, 60,
-     "IMAGE contain (keeps 4:3)",
+     "contain, keeps 4:3",
      "IMAGE RMGUI_LAYOUT_IMAGE_FIT_CONTAIN: the kernel fits a 64x48 procedural test "
      "pattern into the cell, keeping 4:3"},
     {DEMO_IMAGE_INTEGER, "image-integer-scale", RMGUI_LAYOUT_NODE_KIND_IMAGE, 60,
-     "IMAGE integer scale (no resample)",
+     "integer scale, no resample",
      "IMAGE RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE: the same pattern at the largest integer "
      "multiple that fits, so no pixel is resampled"},
-    {DEMO_FIXED_LEAF, "fixed", RMGUI_LAYOUT_NODE_KIND_FIXED, 28, "FIXED: a declared-size leaf",
+    {DEMO_FIXED_LEAF, "fixed", RMGUI_LAYOUT_NODE_KIND_FIXED, 28, "a declared-size leaf",
      "FIXED: a leaf of declared size the kernel places but never measures; "
      "no authored spelling"},
     {DEMO_SELECTABLE, "selectable", RMGUI_LAYOUT_NODE_KIND_SELECTABLE, 28,
-     "SELECTABLE: a trusted row",
+     "a trusted row",
      "SELECTABLE: a trusted selectable row; no authored spelling"},
-    {DEMO_SPACER, "spacer", RMGUI_LAYOUT_NODE_KIND_SPACER, 22, "SPACER: paints nothing",
+    {DEMO_SPACER, "spacer", RMGUI_LAYOUT_NODE_KIND_SPACER, 22, "paints nothing",
      "SPACER: occupies space and paints nothing, by design"},
     {DEMO_GRAPHIC, "graphic", RMGUI_LAYOUT_NODE_KIND_GRAPHIC, 26,
-     "GRAPHIC: runtime-typed, no painter",
+     "runtime-typed, no painter",
      "GRAPHIC: a runtime-typed graphic, so there is no library painter "
      "for it here"}
 };
@@ -74,6 +74,16 @@ static const char *const ALIGN_NAMES[4] = {"start", "center", "end",
                                            "stretch"};
 static const char *const JUSTIFY_NAMES[4] = {"start", "center", "end",
                                              "space-between"};
+
+/* The display spelling of a vocabulary value read back from a declaration:
+ * its public name less `prefix`, recorded as exhibited. */
+static const char *shown(const named_t *table, size_t count, int value,
+                         size_t prefix)
+{
+    return name_tail(named(table, count, value), prefix);
+}
+
+#define KIND_PREFIX (sizeof "RMGUI_LAYOUT_NODE_KIND_" - 1u)
 
 static int add_probe(int demo, const char *name, size_t node)
 {
@@ -154,6 +164,8 @@ static int add_kernel_demo(int parent, int demo_index)
     size_t group_index = 0;
     size_t cell_index = 0;
     int slot = g.specimen_count;
+    int caption_slot = -1;
+    const char *caption;
     int i;
 
     if (slot >= RMGUI_SHOWCASE_MAX_SPECIMENS)
@@ -162,9 +174,12 @@ static int add_kernel_demo(int parent, int demo_index)
     group.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&group, parent, &group_index) != 0)
         return -1;
-    if (add_paragraph((int)group_index,
-                      text_slot(NULL, "%s", demo->caption), -1,
-                      0, 0, 0) != 0)
+    /* The caption names the kind the kernel holds for the cell, so its text
+     * is written once the cell is declared; the node borrows the slot until
+     * the next arrange, which reads the final spelling. */
+    caption = text_slot(&caption_slot, "%s", demo->caption);
+    if (caption_slot < 0 ||
+        add_paragraph((int)group_index, caption, caption_slot, 0, 0, 0) != 0)
         return -1;
 
     cell = node_new(node_id(TAG_CELL, 128u + (unsigned)demo_index),
@@ -228,6 +243,10 @@ static int add_kernel_demo(int parent, int demo_index)
     }
     if (node_append(&cell, (int)group_index, &cell_index) != 0)
         return -1;
+    (void)snprintf(g.text[caption_slot], sizeof g.text[caption_slot], "%s: %s",
+                   shown(NODE_KIND_NAMES, NAMES_COUNT(NODE_KIND_NAMES),
+                         (int)node_declared(cell_index).kind, KIND_PREFIX),
+                   demo->caption);
 
     /* The cell is a specimen too: its frame is painted from the declaration,
      * so the sample-point comparison covers the kernel page as well. */
@@ -293,11 +312,19 @@ static int add_kernel_demo(int parent, int demo_index)
             row.preferred_h = 18;
             if (node_append(&row, (int)cell_index, &row_index) != 0)
                 return -1;
+            /* The first child is the row's caption: the policy the kernel
+             * holds for the row, at its intrinsic width. */
             for (child_index = 0; child_index < 3; ++child_index) {
                 size_t child = 0;
                 char name[PROBE_NAME_CAP];
-                if (add_demo_child((int)row_index,
-                                   DEMO_CHILDREN[child_index], 44, 16, 0,
+                const char *text =
+                    child_index == 0
+                        ? shown(MAIN_ALIGN_NAMES, NAMES_COUNT(MAIN_ALIGN_NAMES),
+                                (int)node_declared(row_index).main_align,
+                                sizeof "RMGUI_LAYOUT_MAIN_ALIGN_" - 1u)
+                        : DEMO_CHILDREN[child_index];
+                if (add_demo_child((int)row_index, text,
+                                   child_index == 0 ? 0 : 44, 16, 0,
                                    ROLE_DEMO_BOX, &child) != 0)
                     return -1;
                 if (child_index == 1)
@@ -325,11 +352,18 @@ static int add_kernel_demo(int parent, int demo_index)
             column.flex = 1;
             if (node_append(&column, (int)cell_index, &column_index) != 0)
                 return -1;
+            /* A wide child named after the column's policy as the kernel
+             * holds it, over a thin one, so the policy shows in the gap. */
             for (child_index = 0; child_index < 2; ++child_index) {
                 size_t child = 0;
-                if (add_demo_child((int)column_index,
-                                   child_index == 0 ? "wide child" : "thin",
-                                   0, 20, 0, ROLE_DEMO_BOX, &child) != 0)
+                const char *text =
+                    child_index == 0
+                        ? shown(LAYOUT_ALIGN_NAMES, NAMES_COUNT(LAYOUT_ALIGN_NAMES),
+                                (int)node_declared(column_index).align,
+                                sizeof "RMGUI_LAYOUT_ALIGN_" - 1u)
+                        : "x";
+                if (add_demo_child((int)column_index, text, 0, 20, 0,
+                                   ROLE_DEMO_BOX, &child) != 0)
                     return -1;
                 (void)snprintf(name, sizeof name, "%s.child%d",
                                ALIGN_NAMES[i], child_index);
@@ -397,22 +431,17 @@ static int add_kernel_demo(int parent, int demo_index)
         return add_probe(demo_index, "child0", child);
     }
     case DEMO_LAYER: {
-        rmgui_layout_overlay_t overlay;
-        rmgui_layout_node_t child;
-        uint16_t handle = 0;
+        /* A plain layer child placed by its own align_h/align_v. Overlays are
+         * the OVERLAY page's subject: one declared here would be published
+         * above the Settings window, and a POPUP one would become the scope
+         * of hit testing and focus for the whole page. */
+        rmgui_layout_node_t child = node_new(node_id(TAG_INNER, 210u),
+                                             RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
-        memset(&overlay, 0, sizeof overlay);
-        overlay.id = node_id(TAG_INNER, 210u);
-        overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
-        overlay.placement = RMGUI_LAYOUT_PLACE_BELOW;
-        if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
-            return -1;
-        child = node_new(overlay.id, RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
-        child.text = "an overlay child";
+        child.text = "an aligned child";
         child.font_px = SHEET_FONT_PX;
         child.preferred_w = 148;
         child.preferred_h = 20;
-        child.overlay = handle;
         child.align_h = RMGUI_LAYOUT_ALIGN_END;
         child.align_v = RMGUI_LAYOUT_ALIGN_START;
         child.pad_l = child.pad_r = 6;
@@ -432,6 +461,124 @@ static int add_kernel_demo(int parent, int demo_index)
     default:
         return 0;
     }
+}
+
+/* ------------------------------------------------------ the pointer probe */
+
+/* What the kernel reports under the retained pointer. */
+typedef struct {
+    int inside;        /* the pointer is over the sheet */
+    int hit;           /* rmgui_layout_hit_test found a node */
+    size_t index;
+    uint64_t id;
+    rmgui_layout_node_kind_t kind;
+    int contains;      /* rmgui_layout_contains of that node at the pointer */
+    int in_settings;   /* the node lies in the Settings window's tree */
+} pointer_probe_t;
+
+/* 1 when node `index` is the Settings window node or lies under it. */
+static int in_settings_window(size_t index)
+{
+    int node = (int)index;
+    int depth;
+    for (depth = 0; node >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+        if (g.roles[node].role == ROLE_SETTINGS)
+            return 1;
+        node = rmgui_layout_links(&g.kernel, (size_t)node).parent;
+    }
+    return 0;
+}
+
+static pointer_probe_t probe_pointer(void)
+{
+    pointer_probe_t probe;
+    const rmgui_layout_snapshot_node_t *node;
+
+    memset(&probe, 0, sizeof probe);
+    probe.inside = g.pointer_inside;
+    if (!probe.inside ||
+        SHOW(rmgui_layout_hit_test)(&g.kernel, g.pointer_x, g.pointer_y,
+                                    &probe.index) != 0)
+        return probe;
+    node = rmgui_layout_snapshot_node(&g.kernel, probe.index);
+    if (node == NULL)
+        return probe;
+    probe.hit = 1;
+    probe.id = node->id;
+    probe.kind = node_declared(probe.index).kind;
+    probe.contains =
+        SHOW(rmgui_layout_contains)(node, g.pointer_x, g.pointer_y);
+    probe.in_settings = in_settings_window(probe.index);
+    return probe;
+}
+
+/* The probe's readout cell: two lines under the demonstrations. */
+static int add_pointer_probe(int sheet)
+{
+    rmgui_layout_node_t cell = node_new(node_id(TAG_EXHIBIT, 0u),
+                                        RMGUI_LAYOUT_NODE_KIND_FIXED);
+    cell.preferred_h = 2 * rmgui_font_line_height(SHEET_FONT_PX) + 2 * KERNEL_PAD;
+    return exhibit_node(&cell, sheet, 0, NULL);
+}
+
+/*
+ * The kernel page's paint hook: the pointer probe, recomputed every frame
+ * from the retained pointer, so the readout follows the pointer without a
+ * rebuild.
+ */
+void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
+                  int cell)
+{
+    pointer_probe_t probe = probe_pointer();
+    char line[RMGUI_SHOWCASE_LINE_CAP];
+    rmgui_rect_t box = inset(node->rect, KERNEL_PAD);
+    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    const char *second;
+
+    (void)index;
+    (void)cell;
+    if (!probe.inside)
+        (void)snprintf(line, sizeof line,
+                       "pointer probe: move the pointer over the page");
+    else if (!probe.hit)
+        (void)snprintf(line, sizeof line,
+                       "pointer %d,%d: rmgui_layout_hit_test -> -1, nothing "
+                       "under it", g.pointer_x, g.pointer_y);
+    else
+        (void)snprintf(line, sizeof line,
+                       "pointer %d,%d: rmgui_layout_hit_test -> node %zu (%s, "
+                       "id 0x%llx), rmgui_layout_contains = %d",
+                       g.pointer_x, g.pointer_y, probe.index,
+                       shown(NODE_KIND_NAMES, NAMES_COUNT(NODE_KIND_NAMES),
+                             (int)probe.kind, KIND_PREFIX),
+                       (unsigned long long)probe.id, probe.contains);
+    second = !probe.hit ? "the frontmost node under the pointer, from the "
+                          "published generation"
+             : probe.in_settings
+                 ? "in the Settings window: its MODELESS layer is hit "
+                   "before the page under it"
+                 : "in the page tree: an open Settings window's MODELESS "
+                   "layer would be tried first";
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, box.x, box.y,
+                     line, strlen(line), SHEET_FONT_PX, g.style.colors.text);
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, box.x,
+                     box.y + line_h, second, strlen(second), SHEET_FONT_PX,
+                     g.style.colors.text_dim);
+}
+
+/* The pointer probe's receipt line: what the readout shows. */
+static const char *pointer_probe_line(int index)
+{
+    pointer_probe_t probe = probe_pointer();
+    (void)snprintf(g.line, sizeof g.line,
+                   "index=%d row=%s demo=pointer probe=hit_test at=%d,%d "
+                   "inside=%d hit=%d node=%zu id=0x%llx contains=%d "
+                   "settings=%d",
+                   index, probe.hit ? KIND_ROWS[probe.kind].name : "-",
+                   g.pointer_x, g.pointer_y, probe.inside, probe.hit,
+                   probe.index, (unsigned long long)probe.id, probe.contains,
+                   probe.in_settings);
+    return g.line;
 }
 
 int add_kernel_body(int sheet)
@@ -507,12 +654,15 @@ int add_kernel_body(int sheet)
         }
         return -1;
     }
-    return 0;
+    return add_pointer_probe(sheet);
 }
 
 int rmgui_showcase_kernel_count(void)
 {
-    return g.ready ? g.probe_count : 0;
+    if (!g.ready || g.page != RMGUI_SHOWCASE_KERNEL_PAGE)
+        return 0;
+    /* The layout probes, then the pointer probe. */
+    return g.probe_count + 1;
 }
 
 /*
@@ -529,10 +679,13 @@ const char *rmgui_showcase_kernel_line(int index)
     rmgui_rect_t content;
     int used;
 
-    if (!g.ready || index < 0 || index >= g.probe_count) {
+    if (!g.ready || g.page != RMGUI_SHOWCASE_KERNEL_PAGE || index < 0 ||
+        index > g.probe_count) {
         g.line[0] = '\0';
         return g.line;
     }
+    if (index == g.probe_count)
+        return pointer_probe_line(index);
     demo = &KERNEL_DEMOS[g.probes[index].demo];
     node = rmgui_layout_snapshot_node(&g.kernel, g.probes[index].node);
     if (node == NULL) {
