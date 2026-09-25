@@ -1,243 +1,237 @@
-/* render.c — software blitter implementation. See render.h for the contract. */
+/* fb.c — framebuffer allocation, opaque fills and opaque blits (fb.h). */
 #include "fb.h"
 
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
-int rmgui_fb_alloc(rmgui_fb_t *out, int width, int height)
+#include "draw_math.h"
+
+/* Byte size of a width x height framebuffer; 0 when a dimension is not
+ * positive or the size does not fit in size_t. */
+static size_t fb_bytes(int width, int height)
 {
-    return rmgui_fb_alloc_scaled(out, width, height, RMGUI_FB_DEFAULT_SCALE);
+    if (width <= 0 || height <= 0)
+        return 0;
+    size_t row_bytes = (size_t)width * RMGUI_FB_BYTES_PER_PIXEL;
+    if (row_bytes / RMGUI_FB_BYTES_PER_PIXEL != (size_t)width ||
+        (size_t)height > SIZE_MAX / row_bytes)
+        return 0;
+    return row_bytes * (size_t)height;
 }
 
-int rmgui_fb_alloc_scaled(rmgui_fb_t *out, int width, int height, int scale)
+int rmgui_fb_alloc(rmgui_fb_t *out, int width, int height)
 {
-    if (out == NULL || width <= 0 || height <= 0 || scale <= 0 ||
-        width > INT_MAX / scale || height > INT_MAX / scale) {
+    size_t bytes = fb_bytes(width, height);
+    if (out == NULL || bytes == 0)
         return -1;
-    }
-
-    width *= scale;
-    height *= scale;
-    size_t pixel_count = (size_t)width * (size_t)height;
-    if (pixel_count / (size_t)width != (size_t)height) {
+    uint8_t *pixels = calloc(bytes, 1);
+    if (pixels == NULL)
         return -1;
-    }
-    size_t bytes = pixel_count * (size_t)RMGUI_FB_BYTES_PER_PIXEL;
-    if (bytes / (size_t)RMGUI_FB_BYTES_PER_PIXEL != pixel_count) {
-        return -1;
-    }
-
-    uint8_t *buffer = calloc(bytes, 1);
-    if (buffer == NULL) {
-        return -1;
-    }
-
     out->width = width;
     out->height = height;
-    out->pixels = buffer;
-    out->scale = scale;
+    out->pixels = pixels;
+    return 0;
+}
+
+int rmgui_fb_resize(rmgui_fb_t *fb, int width, int height)
+{
+    size_t bytes = fb_bytes(width, height);
+    if (fb == NULL || bytes == 0)
+        return -1;
+    uint8_t *pixels = realloc(fb->pixels, bytes);
+    if (pixels == NULL)
+        return -1;
+    memset(pixels, 0, bytes);
+    fb->width = width;
+    fb->height = height;
+    fb->pixels = pixels;
     return 0;
 }
 
 void rmgui_fb_free(rmgui_fb_t *fb)
 {
-    if (fb == NULL) {
+    if (fb == NULL)
         return;
-    }
     free(fb->pixels);
     fb->pixels = NULL;
     fb->width = 0;
     fb->height = 0;
-    fb->scale = 0;
 }
 
 void rmgui_fb_clear(rmgui_fb_t *fb, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    rmgui_fb_fill_rect(fb, 0, 0, RMGUI_FB_LOGICAL_W(fb), RMGUI_FB_LOGICAL_H(fb), r, g, b, a);
+    rmgui_fb_fill_rect(fb, 0, 0, fb->width, fb->height, r, g, b, a);
 }
 
 void rmgui_fb_fill_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    if (w <= 0 || h <= 0) {
-        return; /* nothing to paint */
-    }
-
-    int scale = RMGUI_FB_SCALE(fb);
-    long long x0 = (long long)x * scale;
-    long long y0 = (long long)y * scale;
-    long long x1 = x0 + (long long)w * scale;
-    long long y1 = y0 + (long long)h * scale;
-    if (x0 < 0) {
-        x0 = 0;
-    }
-    if (y0 < 0) {
-        y0 = 0;
-    }
-    if (x1 > fb->width) {
-        x1 = fb->width;
-    }
-    if (y1 > fb->height) {
-        y1 = fb->height;
-    }
-    if (x0 >= x1 || y0 >= y1) {
-        return; /* fully clipped away */
-    }
-
-    /* Pack by copying the RGBA bytes, not by assuming host endianness.
-     * Fixed-size memcpy also permits unaligned byte-backed framebuffers and
-     * avoids writing through an incompatible uint32_t alias. */
+    int c0, c1, r0, r1;
+    if (w <= 0 || h <= 0 ||
+        !clip_span(x, (int64_t)x + w, fb->width, &c0, &c1) ||
+        !clip_span(y, (int64_t)y + h, fb->height, &r0, &r1))
+        return;
     const uint8_t rgba[RMGUI_FB_BYTES_PER_PIXEL] = {r, g, b, a};
-    uint32_t packed;
-    memcpy(&packed, rgba, sizeof packed);
     size_t stride = (size_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
-    for (int row = (int)y0; row < (int)y1; ++row) {
-        uint8_t *pixel = fb->pixels + (size_t)row * stride +
-                         (size_t)x0 * RMGUI_FB_BYTES_PER_PIXEL;
-        for (int col = (int)x0; col < (int)x1; ++col) {
-            memcpy(pixel, &packed, sizeof packed);
-            pixel += RMGUI_FB_BYTES_PER_PIXEL;
-        }
-    }
+    fill_rows(fb->pixels + (size_t)r0 * stride +
+                  (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL,
+              stride, (size_t)(c1 - c0), (size_t)(r1 - r0), rgba);
 }
 
 void rmgui_fb_blit(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y)
 {
-    int dst_scale = RMGUI_FB_SCALE(dst);
-    long long dx = (long long)x * dst_scale;
-    long long dy = (long long)y * dst_scale;
-
-    long long x0 = dx < 0 ? 0 : dx;
-    long long y0 = dy < 0 ? 0 : dy;
-    long long x1 = dx + (long long)src->width;  /* exclusive right edge */
-    long long y1 = dy + (long long)src->height; /* exclusive bottom edge */
-    if (x1 > dst->width) {
-        x1 = dst->width;
-    }
-    if (y1 > dst->height) {
-        y1 = dst->height;
-    }
-    if (x0 >= x1 || y0 >= y1) {
-        return; /* fully clipped away */
-    }
-
-    if (RMGUI_FB_SCALE(src) == dst_scale) {
-        size_t bpp = (size_t)RMGUI_FB_BYTES_PER_PIXEL;
-        size_t span = (size_t)(x1 - x0) * bpp;
-        size_t src_x0 = (size_t)(x0 - dx);
-        for (long long row = y0; row < y1; ++row) {
-            size_t src_off =
-                ((size_t)(row - dy) * (size_t)src->width + src_x0) * bpp;
-            size_t dst_off =
-                ((size_t)row * (size_t)dst->width + (size_t)x0) * bpp;
-            memcpy(&dst->pixels[dst_off], &src->pixels[src_off], span);
-        }
+    int c0, c1, r0, r1;
+    if (!clip_span(x, (int64_t)x + src->width, dst->width, &c0, &c1) ||
+        !clip_span(y, (int64_t)y + src->height, dst->height, &r0, &r1))
         return;
+    size_t dst_stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    size_t src_stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
+    size_t bytes = (size_t)(c1 - c0) * RMGUI_FB_BYTES_PER_PIXEL;
+    uint8_t *out = dst->pixels + (size_t)r0 * dst_stride +
+                   (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
+    const uint8_t *in = src->pixels +
+                        (size_t)((int64_t)r0 - y) * src_stride +
+                        (size_t)((int64_t)c0 - x) * RMGUI_FB_BYTES_PER_PIXEL;
+    for (int row = r0; row < r1; ++row, out += dst_stride, in += src_stride)
+        memcpy(out, in, bytes);
+}
+
+/*
+ * Write `count` pixels to `out`, each a copy of src_row pixel `col`
+ * repeated k times, starting `skip` copies into the first pixel's run.
+ * Preconditions: 0 <= skip < k, the addressed src pixels exist.
+ */
+static void replicate_row(uint8_t *out, const uint8_t *src_row, int64_t col,
+                          int64_t skip, int k, int64_t count)
+{
+    const uint8_t *in = src_row + (size_t)col * RMGUI_FB_BYTES_PER_PIXEL;
+    int64_t run = k - skip;
+    while (count > 0) {
+        uint32_t packed;
+        memcpy(&packed, in, sizeof packed);
+        if (run > count)
+            run = count;
+        for (int64_t i = 0; i < run; ++i, out += RMGUI_FB_BYTES_PER_PIXEL)
+            memcpy(out, &packed, sizeof packed);
+        count -= run;
+        in += RMGUI_FB_BYTES_PER_PIXEL;
+        run = k;
     }
-    rmgui_fb_blit_stretch(dst, src, x, y, RMGUI_FB_LOGICAL_W(src), RMGUI_FB_LOGICAL_H(src));
 }
 
 void rmgui_fb_blit_scaled(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
                     int k)
 {
-    if (k <= 0) {
-        return; /* nothing to paint */
-    }
-
-    int dst_scale = RMGUI_FB_SCALE(dst);
-    int src_scale = RMGUI_FB_SCALE(src);
-    long long dx = (long long)x * dst_scale;
-    long long dy = (long long)y * dst_scale;
-
-    long long x0 = dx < 0 ? 0 : dx;
-    long long y0 = dy < 0 ? 0 : dy;
-    long long x1 = dx + (long long)RMGUI_FB_LOGICAL_W(src) * k * dst_scale;
-    long long y1 = dy + (long long)RMGUI_FB_LOGICAL_H(src) * k * dst_scale;
-    if (x1 > dst->width) {
-        x1 = dst->width;
-    }
-    if (y1 > dst->height) {
-        y1 = dst->height;
-    }
-    if (x0 >= x1 || y0 >= y1) {
-        return; /* fully clipped away */
-    }
-
-    size_t bpp = (size_t)RMGUI_FB_BYTES_PER_PIXEL;
-    long long denominator = (long long)k * dst_scale;
-    for (long long row = y0; row < y1; ++row) {
-        size_t src_y = (size_t)(((row - dy) * src_scale) / denominator);
-        size_t dst_off = ((size_t)row * (size_t)dst->width + (size_t)x0) * bpp;
-        for (long long col = x0; col < x1; ++col) {
-            size_t src_x =
-                (size_t)(((col - dx) * src_scale) / denominator);
-            size_t src_off =
-                (src_y * (size_t)src->width + src_x) * bpp;
-            memcpy(&dst->pixels[dst_off], &src->pixels[src_off], bpp);
-            dst_off += bpp;
-        }
+    int c0, c1, r0, r1;
+    if (k <= 0 ||
+        !clip_span(x, (int64_t)x + (int64_t)src->width * k, dst->width,
+                   &c0, &c1) ||
+        !clip_span(y, (int64_t)y + (int64_t)src->height * k, dst->height,
+                   &r0, &r1))
+        return;
+    size_t dst_stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    size_t src_stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
+    size_t bytes = (size_t)(c1 - c0) * RMGUI_FB_BYTES_PER_PIXEL;
+    int64_t col_offset = (int64_t)c0 - x;
+    int64_t row_offset = (int64_t)r0 - y;
+    int64_t src_y = row_offset / k;
+    int64_t row_skip = row_offset % k;
+    uint8_t *out = dst->pixels + (size_t)r0 * dst_stride +
+                   (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
+    int row = r0;
+    while (row < r1) {
+        uint8_t *first = out;
+        replicate_row(first, src->pixels + (size_t)src_y * src_stride,
+                      col_offset / k, col_offset % k, k, c1 - c0);
+        int64_t repeats = k - row_skip;
+        if (repeats > r1 - row)
+            repeats = r1 - row;
+        out += dst_stride;
+        for (int64_t i = 1; i < repeats; ++i, out += dst_stride)
+            memcpy(out, first, bytes);
+        row += (int)repeats;
+        ++src_y;
+        row_skip = 0;
     }
 }
 
-/* rmgui_fb_blit_stretch -- see render.h. Point-sampled (nearest-neighbor) in
- * DEVICE space: each axis step is truncated once ((src_dim << 16) /
- * dst_dim_dev) and then accumulated by addition, so every coordinate is
- * a deterministic function of the integers alone. Truncating the step
- * can only UNDERshoot the source extent (the accumulated span stays <=
- * the source size), so every tap index lands inside [0, src_dim - 1]
- * with no clamping at all. Coordinates never go negative (edge-anchored
- * map, clipped offsets are >= 0), so every shift below operates on
- * non-negative values. */
+/*
+ * Corner-anchored nearest-neighbour map from a destination extent of
+ * dst_len pixels onto a source extent of src_len pixels, stepped by
+ * quotient and remainder: position i maps to
+ * floor((2*i*(src_len-1) + (dst_len-1)) / (2*(dst_len-1))), or 0 when
+ * dst_len == 1. Every quantity stays below 2^64.
+ */
+typedef struct {
+    uint64_t index;     /* current source position */
+    uint64_t remainder; /* numerator remainder, < denominator */
+    uint64_t step;      /* whole source positions per destination step */
+    uint64_t step_rem;  /* remainder added per destination step */
+    uint64_t denominator;
+} stretch_map_t;
+
+/* Position the map at destination offset `start` (0 <= start < dst_len). */
+static stretch_map_t stretch_map(int src_len, int dst_len, int64_t start)
+{
+    stretch_map_t m = {0, 0, 0, 0, 1};
+    if (dst_len == 1)
+        return m;
+    uint64_t numerator_step = 2 * (uint64_t)(src_len - 1);
+    uint64_t numerator = numerator_step * (uint64_t)start +
+                         (uint64_t)(dst_len - 1);
+    m.denominator = 2 * (uint64_t)(dst_len - 1);
+    m.index = numerator / m.denominator;
+    m.remainder = numerator % m.denominator;
+    m.step = numerator_step / m.denominator;
+    m.step_rem = numerator_step % m.denominator;
+    return m;
+}
+
+static void stretch_advance(stretch_map_t *m)
+{
+    m->index += m->step;
+    m->remainder += m->step_rem;
+    if (m->remainder >= m->denominator) {
+        m->remainder -= m->denominator;
+        ++m->index;
+    }
+}
+
 void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
                      int w, int h)
 {
-    if (dst == NULL || src == NULL || dst->pixels == NULL ||
-        src->pixels == NULL || w <= 0 || h <= 0) {
-        return; /* nothing to paint */
-    }
-
-    int dst_scale = RMGUI_FB_SCALE(dst);
-    long long dx = (long long)x * dst_scale;
-    long long dy = (long long)y * dst_scale;
-    long long dw = (long long)w * dst_scale;
-    long long dh = (long long)h * dst_scale;
-
-    long long x0 = dx < 0 ? 0 : dx;
-    long long y0 = dy < 0 ? 0 : dy;
-    long long x1 = dx + dw;
-    long long y1 = dy + dh;
-    if (x1 > dst->width) {
-        x1 = dst->width;
-    }
-    if (y1 > dst->height) {
-        y1 = dst->height;
-    }
-    if (x0 >= x1 || y0 >= y1) {
-        return; /* fully clipped away */
-    }
-
-    const long long sw = src->width;
-    const long long sh = src->height;
-    const long long xstep = (sw << 16) / dw;
-    const long long ystep = (sh << 16) / dh;
-    const size_t bpp = (size_t)RMGUI_FB_BYTES_PER_PIXEL;
-    long long ys = (y0 - dy) * ystep;
-
-    for (long long row = y0; row < y1; ++row, ys += ystep) {
-        const uint8_t *srow = src->pixels
-                              + (size_t)(ys >> 16) * (size_t)sw * bpp;
-        uint8_t *out = dst->pixels
-                       + ((size_t)row * (size_t)dst->width + (size_t)x0)
-                         * bpp;
-        long long xs = (x0 - dx) * xstep;
-
-        for (long long col = x0; col < x1; ++col, xs += xstep, out += bpp) {
-            const uint8_t *p = srow + (size_t)(xs >> 16) * bpp;
-            out[0] = p[0];
-            out[1] = p[1];
-            out[2] = p[2];
-            out[3] = p[3];
+    int c0, c1, r0, r1;
+    if (w <= 0 || h <= 0 || src->width <= 0 || src->height <= 0 ||
+        !clip_span(x, (int64_t)x + w, dst->width, &c0, &c1) ||
+        !clip_span(y, (int64_t)y + h, dst->height, &r0, &r1))
+        return;
+    size_t dst_stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    size_t src_stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
+    size_t bytes = (size_t)(c1 - c0) * RMGUI_FB_BYTES_PER_PIXEL;
+    stretch_map_t rows = stretch_map(src->height, h, (int64_t)r0 - y);
+    stretch_map_t first_col = stretch_map(src->width, w, (int64_t)c0 - x);
+    uint8_t *out = dst->pixels + (size_t)r0 * dst_stride +
+                   (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
+    const uint8_t *previous = NULL;
+    uint64_t previous_index = 0;
+    for (int row = r0; row < r1; ++row, out += dst_stride) {
+        if (previous != NULL && rows.index == previous_index) {
+            memcpy(out, previous, bytes);
+        } else {
+            const uint8_t *src_row = src->pixels +
+                                     (size_t)rows.index * src_stride;
+            stretch_map_t cols = first_col;
+            uint8_t *px = out;
+            for (int col = c0; col < c1; ++col) {
+                memcpy(px, src_row + (size_t)cols.index *
+                                         RMGUI_FB_BYTES_PER_PIXEL,
+                       RMGUI_FB_BYTES_PER_PIXEL);
+                px += RMGUI_FB_BYTES_PER_PIXEL;
+                stretch_advance(&cols);
+            }
+            previous = out;
+            previous_index = rows.index;
         }
+        stretch_advance(&rows);
     }
 }

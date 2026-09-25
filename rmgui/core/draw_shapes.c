@@ -1,224 +1,270 @@
-/*
- * draw_shapes.c — the geometry and style fills of the software RGBA8 draw
- * family: rectangle outline, solid fill, rounded fill, Bresenham line,
- * row-anchored vertical gradient and the raised/recessed bevel pair.
- * Responsibility: compose the blend entry points (draw.c) and the shared
- * device-rect kernel (draw_math.h) into filled and outlined geometry;
- * rmgui_draw_vgrad paints opaque render.h fill rows per logical row and bevels
- * split rmgui_draw_rect's edge ownership per corner color.
- * State/authority owner: none — stateless; the caller owns the framebuffer.
- * Integer-only: no float enters the path (rounded-rect chords stay exact via
- * draw_math.h's isqrt_bounded), and every coordinate is clipped, never
- * asserted, because mod input is untrusted.
- * Dependencies: draw.h, draw_math.h, and render.h's rmgui_fb_fill_rect/RMGUI_FB_LOGICAL_H
- * through draw.h. Boundary: consumes only the family's public surface plus
- * the private draw_math.h; no sprite, palette or text policy.
- * Provenance: the shape and style-fill units of the former
- * client/src/draw.c, relocated verbatim under client/src/rmgui/ (issue
- * #780).
- */
+/* draw_shapes.c — outlines, fills, lines, gradients and bevels (draw.h). */
 #include "draw.h"
 
 #include "draw_math.h"
+
+/*
+ * The rect (x, y, w, h) outline in rmgui_draw_rect's edge ownership: `tl`
+ * paints the top run and left interior column, `br` the bottom run and
+ * right interior column. Precondition: w > 0, h > 0.
+ */
+static void outline(rmgui_fb_t *fb, int x, int y, int w, int h,
+                    const uint8_t tl[3], const uint8_t br[3], uint8_t a)
+{
+    int64_t right = (int64_t)x + w;
+    int64_t bottom = (int64_t)y + h;
+    blend_rect(fb, x, y, right, (int64_t)y + 1, tl[0], tl[1], tl[2], a);
+    if (h > 1)
+        blend_rect(fb, x, bottom - 1, right, bottom, br[0], br[1], br[2], a);
+    if (h > 2) {
+        blend_rect(fb, x, (int64_t)y + 1, (int64_t)x + 1, bottom - 1,
+                   tl[0], tl[1], tl[2], a);
+        if (w > 1)
+            blend_rect(fb, right - 1, (int64_t)y + 1, right, bottom - 1,
+                       br[0], br[1], br[2], a);
+    }
+}
 
 void rmgui_draw_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     if (w <= 0 || h <= 0 || a == 0)
         return;
-    /* Top and bottom edges span the full width; left and right edges span the
-     * interior height so corners are not blended twice (matters for a < 255). */
-    rmgui_draw_hline(fb, x, y, w, r, g, b, a);
-    if (h > 1)
-        rmgui_draw_hline(fb, x, y + h - 1, w, r, g, b, a);
-    if (h > 2) {
-        rmgui_draw_vline(fb, x, y + 1, h - 2, r, g, b, a);
-        if (w > 1)
-            rmgui_draw_vline(fb, x + w - 1, y + 1, h - 2, r, g, b, a);
-    }
+    const uint8_t rgb[3] = {r, g, b};
+    outline(fb, x, y, w, h, rgb, rgb, a);
 }
 
 void rmgui_draw_fill_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
                     uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    int scale = RMGUI_FB_SCALE(fb);
     if (w <= 0 || h <= 0 || a == 0)
         return;
-    blend_device_rect(fb, (long long)x * scale,
-                      (long long)y * scale,
-                      ((long long)x + (long long)w) * scale,
-                      ((long long)y + (long long)h) * scale,
-                      r, g, b, a);
+    blend_rect(fb, x, y, (int64_t)x + w, (int64_t)y + h, r, g, b, a);
 }
 
 void rmgui_draw_fill_rounded(rmgui_fb_t *fb, int x, int y, int w, int h, int rad,
                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
-    int scale = RMGUI_FB_SCALE(fb);
     if (w <= 0 || h <= 0 || a == 0)
         return;
+    int max_rad = (w < h ? w : h) / 2;
+    if (rad > max_rad)
+        rad = max_rad;
     if (rad <= 0) {
         rmgui_draw_fill_rect(fb, x, y, w, h, r, g, b, a);
         return;
     }
-    int max_rad = (w < h ? w : h) / 2;
-    if (rad > max_rad)
-        rad = max_rad;
-    if (rad == 0) {
-        rmgui_draw_fill_rect(fb, x, y, w, h, r, g, b, a);
+    int top, bottom;
+    if (!clip_span(y, (int64_t)y + h, fb->height, &top, &bottom))
         return;
-    }
-
-    long long radius_sq = (long long)rad * (long long)rad;
-    for (int row = 0; row < h; ++row) {
-        int d = row;
-        if (h - 1 - row < d)
-            d = h - 1 - row;
-        int inset = 0;
-        if (d < rad) {
-            long long corner_y = (long long)rad - (long long)d;
-            long long chord_sq = radius_sq - corner_y * corner_y;
-            inset = rad - isqrt_bounded(chord_sq, rad);
+    int64_t radius_sq = (int64_t)rad * rad;
+    for (int py = top; py < bottom; ++py) {
+        int64_t row = (int64_t)py - y;
+        int64_t edge = row < h - 1 - row ? row : h - 1 - row;
+        int64_t inset = 0;
+        if (edge < rad) {
+            int64_t corner_y = rad - edge;
+            inset = rad - isqrt_bounded(radius_sq - corner_y * corner_y, rad);
         }
-        long long x0 = (long long)x + inset;
-        long long x1 = (long long)x + (long long)w - inset;
-        long long logical_y = (long long)y + row;
-        blend_device_rect(fb, x0 * scale,
-                          logical_y * scale,
-                          x1 * scale,
-                          (logical_y + 1) * scale,
-                          r, g, b, a);
+        blend_rect(fb, (int64_t)x + inset, py, (int64_t)x + w - inset,
+                   (int64_t)py + 1, r, g, b, a);
     }
 }
+
+/*
+ * floor((a*b + c) / d) exactly, storing the remainder in *rem.
+ * Preconditions: 0 < d < 2^35, a < 2^35, b < 2^35, c < 2^35, and the
+ * quotient below 2^63. The loop runs at most 2^35 / LINE_CHUNK times.
+ */
+#define LINE_CHUNK ((uint64_t)1 << 28)
+static uint64_t muldiv(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
+                       uint64_t *rem)
+{
+    uint64_t quotient = (a / d) * b + c / d;
+    uint64_t remainder = c % d;
+    uint64_t a_rem = a % d;
+    while (b > 0) {
+        uint64_t chunk = b < LINE_CHUNK ? b : LINE_CHUNK;
+        uint64_t sum = remainder + a_rem * chunk;
+        quotient += sum / d;
+        remainder = sum % d;
+        b -= chunk;
+    }
+    *rem = remainder;
+    return quotient;
+}
+
+/*
+ * The steps k in [0, span] for which start + sign*k lies in [0, limit).
+ * Returns 1 and stores the inclusive range when non-empty; 0 otherwise.
+ */
+static int visible_steps(int64_t start, int sign, int64_t span, int limit,
+                         int64_t *lo, int64_t *hi)
+{
+    int64_t first, last;
+    if (sign > 0) {
+        first = start < 0 ? -start : 0;
+        last = (int64_t)limit - 1 - start;
+    } else {
+        first = start > (int64_t)limit - 1 ? start - ((int64_t)limit - 1) : 0;
+        last = start;
+    }
+    if (last > span)
+        last = span;
+    if (first > last)
+        return 0;
+    *lo = first;
+    *hi = last;
+    return 1;
+}
+
+/*
+ * One line axis: the start coordinate, the unit step toward the end point,
+ * the span |end - start|, the framebuffer extent along it and the pointer
+ * step in bytes of one pixel along it.
+ */
+typedef struct {
+    int64_t start;
+    int sign;
+    int64_t span;
+    int limit;
+    ptrdiff_t stride;
+} line_axis_t;
 
 void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     if (a == 0)
         return;
-    /* Integer Bresenham, all-octant. The loop is bounded by the longer axis;
-     * each step is unconditional, so it always terminates. */
-    int dx = x1 - x0;
-    if (dx < 0)
-        dx = -dx;
-    int dy = y1 - y0;
-    if (dy < 0)
-        dy = -dy;
-    int sx = x0 < x1 ? 1 : -1;
-    int sy = y0 < y1 ? 1 : -1;
-    int err = dx - dy;
-    int x = x0;
-    int y = y0;
-    for (;;) {
-        rmgui_draw_pixel(fb, x, y, r, g, b, a);
-        if (x == x1 && y == y1)
+    ptrdiff_t row_bytes = (ptrdiff_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
+    line_axis_t ax = {x0, x1 > x0 ? 1 : -1, (int64_t)x1 - x0, fb->width,
+                      RMGUI_FB_BYTES_PER_PIXEL};
+    line_axis_t ay = {y0, y1 > y0 ? 1 : -1, (int64_t)y1 - y0, fb->height,
+                      row_bytes};
+    if (ax.span < 0)
+        ax.span = -ax.span;
+    if (ay.span < 0)
+        ay.span = -ay.span;
+    const line_axis_t *major = ax.span >= ay.span ? &ax : &ay;
+    const line_axis_t *minor = major == &ax ? &ay : &ax;
+
+    int64_t lo, hi, minor_lo, minor_hi;
+    if (!visible_steps(major->start, major->sign, major->span, major->limit,
+                       &lo, &hi) ||
+        !visible_steps(minor->start, minor->sign, minor->span, minor->limit,
+                       &minor_lo, &minor_hi))
+        return;
+    /* Minor offset at step i: floor((inc*i + span-1) / den), stepped by
+     * adding inc to the remainder. */
+    uint64_t span = (uint64_t)major->span;
+    uint64_t inc = 2 * (uint64_t)minor->span;
+    uint64_t den = span > 0 ? 2 * span : 1;
+    uint64_t bias = span > 0 ? span - 1 : 0;
+    uint64_t unused;
+    if (minor_lo > 0) {
+        /* First step whose minor offset reaches minor_lo. */
+        int64_t first = (int64_t)muldiv(den, (uint64_t)minor_lo - 1,
+                                         span + inc, inc, &unused);
+        if (first > lo)
+            lo = first;
+    }
+    if ((uint64_t)minor_hi < (uint64_t)minor->span) {
+        /* Last step whose minor offset stays at or below minor_hi. */
+        int64_t last = (int64_t)muldiv(den, (uint64_t)minor_hi, span + inc,
+                                       inc, &unused) - 1;
+        if (last < hi)
+            hi = last;
+    }
+    if (lo > hi)
+        return;
+
+    uint64_t remainder;
+    int64_t minor_offset = (int64_t)muldiv(inc, (uint64_t)lo, bias, den,
+                                           &remainder);
+    int64_t major_at = major->start + major->sign * lo;
+    int64_t minor_at = minor->start + minor->sign * minor_offset;
+    int64_t px_x = major == &ax ? major_at : minor_at;
+    int64_t px_y = major == &ax ? minor_at : major_at;
+    uint8_t *px = fb->pixels + (size_t)px_y * (size_t)row_bytes +
+                  (size_t)px_x * RMGUI_FB_BYTES_PER_PIXEL;
+    ptrdiff_t major_step = major->sign * major->stride;
+    ptrdiff_t minor_step = minor->sign * minor->stride;
+    for (int64_t i = lo;; ++i) {
+        blend_over(px, r, g, b, a);
+        if (i == hi)
             break;
-        int e2 = 2 * err;
-        if (e2 > -dy) {
-            err -= dy;
-            x += sx;
-        }
-        if (e2 < dx) {
-            err += dx;
-            y += sy;
+        px += major_step;
+        remainder += inc;
+        if (remainder >= den) {
+            remainder -= den;
+            px += minor_step;
         }
     }
+}
+
+/*
+ * Color of gradient row `row`. *segment is a search hint: 0 on the first
+ * call, then the value the previous call left, with `row` never
+ * decreasing between calls.
+ */
+static void vgrad_color(const rmgui_draw_vgrad_stop_t *stops, int n_stops,
+                        int64_t row, int *segment, uint8_t rgba[4])
+{
+    const rmgui_draw_vgrad_stop_t *first = &stops[0];
+    const rmgui_draw_vgrad_stop_t *last = &stops[n_stops - 1];
+    rgba[3] = 255;
+    if (row <= first->row || row >= last->row) {
+        const rmgui_draw_vgrad_stop_t *s = row <= first->row ? first : last;
+        rgba[0] = s->r;
+        rgba[1] = s->g;
+        rgba[2] = s->b;
+        return;
+    }
+    int i = *segment;
+    while (i + 2 < n_stops && row >= stops[i + 1].row)
+        ++i;
+    *segment = i;
+    const rmgui_draw_vgrad_stop_t *s0 = &stops[i];
+    const rmgui_draw_vgrad_stop_t *s1 = &stops[i + 1];
+    int64_t den = (int64_t)s1->row - s0->row;
+    if (den <= 0) {
+        rgba[0] = s0->r;
+        rgba[1] = s0->g;
+        rgba[2] = s0->b;
+        return;
+    }
+    /* 0 <= num < den, so each channel stays between c0 and c1. */
+    int64_t num = row - s0->row;
+    rgba[0] = (uint8_t)(s0->r + (s1->r - s0->r) * num / den);
+    rgba[1] = (uint8_t)(s0->g + (s1->g - s0->g) * num / den);
+    rgba[2] = (uint8_t)(s0->b + (s1->b - s0->b) * num / den);
+}
+
+rmgui_color_t rmgui_draw_vgrad_color(const rmgui_draw_vgrad_stop_t *stops,
+                                     int n_stops, int row)
+{
+    uint8_t rgba[4];
+    int segment = 0;
+    vgrad_color(stops, n_stops, row, &segment, rgba);
+    return (rmgui_color_t){rgba[0], rgba[1], rgba[2], rgba[3]};
 }
 
 void rmgui_draw_vgrad(rmgui_fb_t *fb, int x, int y, int w, int h,
                 const rmgui_draw_vgrad_stop_t *stops, int n_stops)
 {
-    if (w <= 0 || h <= 0 || stops == NULL || n_stops <= 0)
+    int c0, c1, top, bottom;
+    if (w <= 0 || h <= 0 || stops == NULL || n_stops <= 0 ||
+        !clip_span(x, (int64_t)x + w, fb->width, &c0, &c1) ||
+        !clip_span(y, (int64_t)y + h, fb->height, &top, &bottom))
         return;
-    if (n_stops > RMGUI_DRAW_VGRAD_MAX_STOPS)
-        n_stops = RMGUI_DRAW_VGRAD_MAX_STOPS;
-
-    /* Clip the row band in 64-bit BEFORE the per-row loop so an arbitrary
-     * logical y can never overflow y + row, and clipped-away rows cost
-     * nothing. `row` stays measured from the rect's own top, so clipping
-     * never shifts the ramp: a partially visible gradient keeps the exact
-     * colors of its visible rows. Horizontal clipping is rmgui_fb_fill_rect's. */
-    long long row0 = 0;
-    long long row1 = h;
-    long long fb_h = RMGUI_FB_LOGICAL_H(fb);
-    if ((long long)y < 0)
-        row0 = -(long long)y;
-    if ((long long)y + row1 > fb_h)
-        row1 = fb_h - (long long)y;
-    if (row0 >= row1)
-        return; /* fully clipped: silently dropped */
-
-    for (long long rr = row0; rr < row1; ++rr) {
-        int row = (int)rr; /* rr < h <= INT_MAX */
-        const rmgui_draw_vgrad_stop_t *lo = &stops[0];
-        const rmgui_draw_vgrad_stop_t *hi = &stops[n_stops - 1];
-        uint8_t r;
-        uint8_t g;
-        uint8_t b;
-        if (row <= lo->row) { /* clamp above the first stop */
-            r = lo->r;
-            g = lo->g;
-            b = lo->b;
-        } else if (row >= hi->row) { /* clamp at/below the last stop */
-            r = hi->r;
-            g = hi->g;
-            b = hi->b;
-        } else {
-            /* Find the segment with s0->row <= row < s1->row. Terminates
-             * because row < hi->row here. */
-            int i = 0;
-            while (i + 2 < n_stops && row >= stops[i + 1].row)
-                ++i;
-            const rmgui_draw_vgrad_stop_t *s0 = &stops[i];
-            const rmgui_draw_vgrad_stop_t *s1 = &stops[i + 1];
-            int den = s1->row - s0->row;
-            if (den <= 0) { /* non-ascending pair: flat, never divide */
-                r = s0->r;
-                g = s0->g;
-                b = s0->b;
-            } else {
-                /* Integer lerp (draw.h formula). 0 <= num < den, so the
-                 * quotient magnitude stays below |c1 - c0| and the sum
-                 * stays in 0..255. 64-bit product: den can be any int. */
-                long long num = row - s0->row;
-                r = (uint8_t)(s0->r
-                              + (int)((long long)(s1->r - s0->r) * num
-                                      / den));
-                g = (uint8_t)(s0->g
-                              + (int)((long long)(s1->g - s0->g) * num
-                                      / den));
-                b = (uint8_t)(s0->b
-                              + (int)((long long)(s1->b - s0->b) * num
-                                      / den));
-            }
-        }
-        /* One opaque logical row, rasterized at RMGUI_FB_DEFAULT_SCALE by the
-         * render.h fill (verbatim bytes, not a blend). */
-        rmgui_fb_fill_rect(fb, x, y + row, w, 1, r, g, b, 255);
-    }
-}
-
-/*
- * Shared bevel geometry (issue #52): tl_rgb paints the top run and the
- * left interior column, br_rgb the bottom run and the right interior
- * column -- rmgui_draw_rect's exact edge ownership, colors split per edge. See
- * rmgui_draw_bevel_raised in draw.h for the contract.
- */
-static void bevel_edges(rmgui_fb_t *fb, int x, int y, int w, int h,
-                        const uint8_t tl_rgb[3], const uint8_t br_rgb[3])
-{
-    if (w <= 0 || h <= 0 || tl_rgb == NULL || br_rgb == NULL)
-        return;
-    rmgui_draw_hline(fb, x, y, w, tl_rgb[0], tl_rgb[1], tl_rgb[2], 255);
-    if (h > 1)
-        rmgui_draw_hline(fb, x, y + h - 1, w,
-                   br_rgb[0], br_rgb[1], br_rgb[2], 255);
-    if (h > 2) {
-        rmgui_draw_vline(fb, x, y + 1, h - 2,
-                   tl_rgb[0], tl_rgb[1], tl_rgb[2], 255);
-        if (w > 1)
-            rmgui_draw_vline(fb, x + w - 1, y + 1, h - 2,
-                       br_rgb[0], br_rgb[1], br_rgb[2], 255);
+    size_t stride = (size_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
+    uint8_t *out = fb->pixels + (size_t)top * stride +
+                   (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
+    int segment = 0;
+    for (int py = top; py < bottom; ++py, out += stride) {
+        uint8_t rgba[4];
+        vgrad_color(stops, n_stops, (int64_t)py - y, &segment, rgba);
+        fill_rows(out, stride, (size_t)(c1 - c0), 1, rgba);
     }
 }
 
@@ -226,12 +272,16 @@ void rmgui_draw_bevel_raised(rmgui_fb_t *fb, int x, int y, int w, int h,
                        const uint8_t light_rgb[3],
                        const uint8_t dark_rgb[3])
 {
-    bevel_edges(fb, x, y, w, h, light_rgb, dark_rgb);
+    if (w <= 0 || h <= 0 || light_rgb == NULL || dark_rgb == NULL)
+        return;
+    outline(fb, x, y, w, h, light_rgb, dark_rgb, 255);
 }
 
 void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, int x, int y, int w, int h,
                          const uint8_t light_rgb[3],
                          const uint8_t dark_rgb[3])
 {
-    bevel_edges(fb, x, y, w, h, dark_rgb, light_rgb);
+    if (w <= 0 || h <= 0 || light_rgb == NULL || dark_rgb == NULL)
+        return;
+    outline(fb, x, y, w, h, dark_rgb, light_rgb, 255);
 }
