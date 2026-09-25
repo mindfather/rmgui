@@ -32,16 +32,16 @@ rmgui_style_states_t live_states(void)
     case RMGUI_STYLE_CLASS_SLIDER:
         return g.slider.states | selected;
     case RMGUI_STYLE_CLASS_RADIO:
-        return rmgui_choice_states(&g.check, 0);
+        return SHOW(rmgui_choice_states)(&g.check, 0);
     case RMGUI_STYLE_CLASS_FIELD:
         return g.field_entry.states | selected;
     case RMGUI_STYLE_CLASS_TAB:
-        return (rmgui_tab_states(&g.live_tab, 0) &
+        return (SHOW(rmgui_tab_states)(&g.live_tab, 0) &
                 ~(rmgui_style_states_t)RMGUI_STYLE_STATE_SELECTED) |
                selected;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        return rmgui_context_menu_states(&g.menu,
-                                         RMGUI_CONTEXT_MENU_ACTION_COPY) |
+        return SHOW(rmgui_context_menu_states)(&g.menu,
+                                               RMGUI_CONTEXT_MENU_ACTION_COPY) |
                (g.menu.states & RMGUI_STYLE_STATE_FOCUSED) | selected;
     case RMGUI_STYLE_CLASS_WINDOW_FRAME:
         return g.frame.states | selected;
@@ -61,9 +61,9 @@ static rmgui_style_states_t specimen_states(int slot)
     case SPEC_LIVE:
         return live_states();
     case SPEC_OPTION:
-        return rmgui_dropdown_option_states(&g.dropdown, index);
+        return SHOW(rmgui_dropdown_option_states)(&g.dropdown, index);
     case SPEC_LIST_ROW:
-        return rmgui_list_row_states(&g.list, index);
+        return SHOW(rmgui_list_row_states)(&g.list, index);
     case SPEC_RADIO:
         return rmgui_choice_states(&g.density, index);
     case SPEC_PANEL_TAB:
@@ -265,11 +265,11 @@ static void refresh_frame_chrome(const rmgui_style_resolved_t *rs,
     g.frame_generation = g.style_generation;
     g.frame_chrome_valid =
         cell.w > 16 && cell.h > 16 &&
-        rmgui_window_frame_arrange(rs, inset(cell, 4),
-                                   rmgui_font_measure(&g.font, title,
-                                                      sizeof title - 1u,
-                                                      rs->font_px),
-                                   &g.frame_chrome) == 0;
+        SHOW(rmgui_window_frame_arrange)(rs, inset(cell, 4),
+                                         rmgui_font_measure(&g.font, title,
+                                                            sizeof title - 1u,
+                                                            rs->font_px),
+                                         &g.frame_chrome) == 0;
 }
 
 void refresh_specimens(const rmgui_style_snapshot_t *style)
@@ -503,13 +503,6 @@ int collect_hotspots(void)
                 return -1;
         }
     }
-    /* The window's close face is inside the live cell, so it is a rect the
-     * chrome arrangement produced rather than a node of its own. */
-    if (g.frame_chrome_valid && page_is_class(g.page) &&
-        page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW_FRAME &&
-        push_hotspot("window-close", "close", g.page,
-                     g.frame_chrome.close_button) != 0)
-        return -1;
     /* The page's own named targets, then the Settings window's. */
     if (PAGES[g.page].hooks->hotspots != NULL &&
         PAGES[g.page].hooks->hotspots() != 0)
