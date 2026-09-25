@@ -24,13 +24,13 @@
  *
  * The playground: every class page carries an inspector beside its specimen
  * sheet whose control rows ARE the rows of the style KDL schema table
- * (rmgui/ui_style_schema.h) — the same table the decoder and the encoder
+ * (rmgui/core/style_schema.h) — the same table the decoder and the encoder
  * expand, so a schema field cannot be editable here and absent there, or the
- * reverse. Editing a control copies the installed snapshot, writes the one
- * field and calls rmgui_style_install; this host re-reads rmgui_style_current()
- * every frame and re-resolves every cell from it, never caching a resolved
- * record across frames, so the specimens restyle in the canvas with no
- * reload and no page rebuild.
+ * reverse. Editing a control copies the host's snapshot, writes the one
+ * field, validates the candidate with rmgui_style_validate and keeps it as
+ * the host's snapshot; this host re-resolves every cell from that snapshot
+ * every frame, never caching a resolved record across frames, so the
+ * specimens restyle in the canvas with no reload.
  *
  * Export is the other half of "see what would be produced": the page encodes
  * the live declaration as schema-1 KDL and verifies decode(encode(s)) == s
@@ -287,10 +287,10 @@ int rmgui_showcase_variable(int index, rmgui_variable_t *out);
 const char *rmgui_showcase_variable_line(int index);
 /*
  * Set one channel of one visible control: the scripted equivalent of
- * dragging its track, and the same code path (copy the installed snapshot,
- * write the field, rmgui_style_install). Returns -1 when install refused the
- * candidate, in which case the previous generation stays installed and
- * rmgui_showcase_diagnostic() says why.
+ * dragging its track, and the same code path (copy the host's snapshot,
+ * write the field, validate with rmgui_style_validate, keep). Returns -1
+ * when validation refused the candidate, in which case the previous
+ * generation stays installed and rmgui_showcase_diagnostic() says why.
  */
 int rmgui_showcase_variable_set(int index, int channel, int value);
 /* Restore the declaration the page was loaded with. */

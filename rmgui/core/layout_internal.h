@@ -126,6 +126,39 @@ static inline int rmgui__layout_rect_equal(rmgui_rect_t a, rmgui_rect_t b)
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
+/* Largest corner radius rmgui__layout_contains_rounded honours. */
+#define RMGUI__LAYOUT_ROUNDED_RADIUS_MAX 64
+
+/* 1 when the pixel (x, y) lies inside `box` with its corners rounded to
+ * `radius` (clamped to 0 .. RMGUI__LAYOUT_ROUNDED_RADIUS_MAX and half the
+ * shorter side), tested at the pixel center; 0 otherwise. */
+static inline int rmgui__layout_contains_rounded(rmgui_rect_t box, int radius, int x, int y)
+{
+    int64_t dx, dy;
+    if (x < box.x || y < box.y || x >= (int64_t)box.x + box.w ||
+        y >= (int64_t)box.y + box.h)
+        return 0;
+    if (radius < 0)
+        radius = 0;
+    if (radius > RMGUI__LAYOUT_ROUNDED_RADIUS_MAX)
+        radius = RMGUI__LAYOUT_ROUNDED_RADIUS_MAX;
+    if (radius > box.w / 2)
+        radius = box.w / 2;
+    if (radius > box.h / 2)
+        radius = box.h / 2;
+    dx = (int64_t)x - box.x;
+    dy = (int64_t)y - box.y;
+    if (dx >= box.w / 2)
+        dx = box.w - 1 - dx;
+    if (dy >= box.h / 2)
+        dy = box.h - 1 - dy;
+    if (dx >= radius || dy >= radius)
+        return 1;
+    dx = 2 * (radius - dx) - 1;
+    dy = 2 * (radius - dy) - 1;
+    return dx * dx + dy * dy <= 4 * radius * radius;
+}
+
 /* The snapshot arrangement writes: the one not currently published. */
 static inline rmgui_layout_snapshot_t *rmgui__layout_back(rmgui_layout_t *k)
 {

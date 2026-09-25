@@ -2,11 +2,11 @@
 #define RMGUI_CONFORMANCE_INTERNAL_H
 
 /*
- * rmgui_conformance/internal.h -- test-only fixture contract for the RMGui
+ * tests/conformance/internal.h -- test-only fixture contract for the RMGui
  * conformance harness family (main.c, fixture.c, declared.c, sheet.c,
  * checks_basic.c, checks_frame.c, vocabulary.c, completeness.c).
  *
- * Private to the rmgui_conformance test family: only this family's
+ * Private to the conformance test family: only this family's
  * translation units may include it. The library under rmgui/ must never
  * include or link against it, and the family compiles against the installed
  * public headers only; it declares no program-facing test API. It owns, for
@@ -79,8 +79,8 @@ typedef struct {
 } rmgui_conf_test_state_name_t;
 
 /*
- * The merge rule of docs/rmgui-tester-round2-design.md 1.3 -- stated once
- * in the resolver (ui_style.c:500-699) and restated here over the
+ * The state merge rule -- stated once
+ * in the resolver (rmgui/core/style_resolve.c) and restated here over the
  * declaration, independently, because two independent statements of the
  * same rule is what makes a resolver bug visible.
  *

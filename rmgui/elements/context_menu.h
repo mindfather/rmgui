@@ -62,8 +62,8 @@ rmgui_size_t rmgui_context_menu_measure(const rmgui_style_resolved_t *rs);
  * separator gap before SELECT_ALL. rs NULL or an action outside the enum
  * returns a zero-size rect at menu's origin.
  */
-rmgui_rect_t rmgui_context_menu_action_rect(rmgui_rect_t menu,
-                                            const rmgui_style_resolved_t *rs,
+rmgui_rect_t rmgui_context_menu_action_rect(const rmgui_style_resolved_t *rs,
+                                            rmgui_rect_t menu,
                                             rmgui_context_menu_action_t action);
 
 /*
@@ -96,7 +96,7 @@ void rmgui_context_menu_paint(
  * outside `rect`, returns CANCEL (the outside press is not consumed so the
  * host routes it on). ACTION and CANCEL reset hover, pressed and focus: the
  * host closes the menu. While the menu is open the host delivers every
- * pointer and key event to it first. Keys act whenever delivered; other keys
+ * pointer and key event to it first. Other keys
  * are not consumed. While DISABLED: returns NONE and tracks only HOVER and
  * FOCUSED. self, rs or in NULL returns NONE.
  */

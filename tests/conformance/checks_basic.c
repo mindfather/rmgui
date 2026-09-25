@@ -1,5 +1,5 @@
 /*
- * rmgui_conformance/checks_basic.c — the T1 sheet walk and the basic-control
+ * tests/conformance/checks_basic.c — the T1 sheet walk and the basic-control
  * pixel checks of the RMGui conformance harness (contract in internal.h).
  *
  * Responsibility: rmgui_conf_test_check_cells() walks the whole specimen
@@ -15,7 +15,7 @@
  * and increments the family counters owned by fixture.c.
  *
  * Dependencies: the declared() oracle (declared.c), sheet geometry and the
- * composite color helpers (fixture.c, sheet.c), uifont.h metrics,
+ * composite color helpers (fixture.c, sheet.c), font.h metrics,
  * internal.h. Test-only: the product never includes or links this unit.
  */
 #include "rmgui/rmgui.h"
@@ -344,7 +344,7 @@ int rmgui_conf_test_check_cells(const rmgui_fb_t *fb, const rmgui_style_snapshot
 }
 
 /*
- * The pressed label shift is a painter rule (ui_widget.h:39), not a declared
+ * The pressed label shift is a painter rule (button.h, rmgui_button_paint), not a declared
  * metric, so it is checked as a rule: the label's topmost inked row in the
  * PRESSED cell sits exactly one pixel below the NORMAL cell's. The two cells
  * declare different faces, so each one's ink is derived from its own.

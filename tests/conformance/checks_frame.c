@@ -1,5 +1,5 @@
 /*
- * rmgui_conformance/checks_frame.c — the composite-widget T1 pixel checks of
+ * tests/conformance/checks_frame.c — the composite-widget T1 pixel checks of
  * the RMGui conformance harness (contract in internal.h).
  *
  * Responsibility: the pixel forensics for the specimens a single expectation
@@ -153,9 +153,9 @@ static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
                         "bar has no height\n", state_name);
         return 1;
     }
-    bar[0] = rmgui_window_frame_vgrad_stop(0, d->title_edge);
-    bar[1] = rmgui_window_frame_vgrad_stop(1, d->title_top);
-    bar[2] = rmgui_window_frame_vgrad_stop(title.h - 1, d->title_bot);
+    bar[0] = (rmgui_draw_vgrad_stop_t){0, d->title_edge};
+    bar[1] = (rmgui_draw_vgrad_stop_t){1, d->title_top};
+    bar[2] = (rmgui_draw_vgrad_stop_t){title.h - 1, d->title_bot};
     for (y = label.y; !found && y < label.y + label.h; ++y) {
         rmgui_color_t under;
         rmgui_color_t ink;
@@ -249,9 +249,9 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
                               const rmgui_conf_test_declared_t *d, const char *state_name)
 {
     rmgui_rect_t copy =
-        rmgui_context_menu_action_rect(r, rs, RMGUI_CONTEXT_MENU_ACTION_COPY);
+        rmgui_context_menu_action_rect(rs, r, RMGUI_CONTEXT_MENU_ACTION_COPY);
     rmgui_rect_t select_all = rmgui_context_menu_action_rect(
-        r, rs, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
+        rs, r, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
     rmgui_rect_t label = copy;
     rmgui_color_t bg = rmgui_conf_test_background();
     rmgui_color_t surface = rmgui_draw_blend(bg, d->surface);
@@ -285,7 +285,7 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
         int action;
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
             label = rmgui_context_menu_action_rect(
-                r, rs, (rmgui_context_menu_action_t)action);
+                rs, r, (rmgui_context_menu_action_t)action);
             fail += rmgui_conf_test_expect_px(
                 fb, label.x + label.w - 2, label.y + label.h / 2, face, "T1",
                 "CONTEXT_MENU", state_name,

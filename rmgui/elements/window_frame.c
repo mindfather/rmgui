@@ -565,17 +565,6 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
 
 /* ------------------------------------------------------------ painter */
 
-rmgui_draw_vgrad_stop_t rmgui_window_frame_vgrad_stop(int row,
-                                                      rmgui_color_t color)
-{
-    rmgui_draw_vgrad_stop_t stop;
-    stop.row = row;
-    stop.r = color.r;
-    stop.g = color.g;
-    stop.b = color.b;
-    return stop;
-}
-
 static rmgui_color_t opaque(rmgui_color_t color)
 {
     color.a = 255;
@@ -613,7 +602,7 @@ static void clipped_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
     for (;;) {
         int e2 = 2 * err;
         if (contains(clip, x0, y0))
-            rmgui_draw_pixel(fb, x0, y0, color.r, color.g, color.b, color.a);
+            rmgui_draw_pixel(fb, x0, y0, color);
         if (x0 == x1 && y0 == y1)
             return;
         if (e2 > -dy) {
@@ -632,8 +621,7 @@ static void fill_opaque(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
 {
     rmgui_rect_t area = rmgui_rect_intersect(r, clip);
     if (area.w > 0 && area.h > 0)
-        rmgui_fb_fill_rect(fb, area.x, area.y, area.w, area.h, color.r,
-                           color.g, color.b, 255);
+        rmgui_fb_fill_rect(fb, area, opaque(color));
 }
 
 /* The title gradient with its stops anchored to the title's own top row,
@@ -648,10 +636,10 @@ static void paint_title_bar(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if (band.w <= 0 || band.h <= 0)
         return;
     skip = band.y - title.y;
-    stops[0] = rmgui_window_frame_vgrad_stop(0 - skip, rs->title_edge);
-    stops[1] = rmgui_window_frame_vgrad_stop(1 - skip, rs->title_top);
-    stops[2] = rmgui_window_frame_vgrad_stop(title.h - 1 - skip, rs->title_bot);
-    rmgui_draw_vgrad(fb, band.x, band.y, band.w, band.h, stops, 3);
+    stops[0] = (rmgui_draw_vgrad_stop_t){0 - skip, rs->title_edge};
+    stops[1] = (rmgui_draw_vgrad_stop_t){1 - skip, rs->title_top};
+    stops[2] = (rmgui_draw_vgrad_stop_t){title.h - 1 - skip, rs->title_bot};
+    rmgui_draw_vgrad(fb, band, stops, 3);
 }
 
 /*
@@ -707,15 +695,18 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                               const rmgui_window_frame_window_t *window,
                               rmgui_rect_t clip, const char *title)
 {
-    const rmgui_rect_t *close = &window->close_button;
-    const rmgui_rect_t *min_face = &window->minimize_face;
-    rmgui_color_t ink = opaque(rs->text);
+    const rmgui_rect_t *close;
+    const rmgui_rect_t *min_face;
+    rmgui_color_t ink;
     rmgui_rect_t bound;
     rmgui_rect_t title_ink;
     int title_right;
 
     if (fb == NULL || rs == NULL || window == NULL || window->card_radius != 0)
         return;
+    close = &window->close_button;
+    min_face = &window->minimize_face;
+    ink = opaque(rs->text);
     bound = rmgui_rect_intersect(window->frame, clip);
     if (bound.w <= 0 || bound.h <= 0)
         return;

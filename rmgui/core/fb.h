@@ -5,13 +5,18 @@
  * Every function here is integer-only and writes bytes in R, G, B, A order,
  * so the same inputs produce the same bytes on every platform. Coordinates
  * and extents are framebuffer pixels and may be arbitrary ints: whatever
- * falls outside the destination is dropped, never asserted.
+ * falls outside the destination is dropped, never asserted. Rects and
+ * colors pass by value (geom.h). A NULL framebuffer argument, or a blit
+ * whose dst and src are the same framebuffer, is refused: nothing is
+ * written.
  */
 #ifndef RMGUI_FB_H
 #define RMGUI_FB_H
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "geom.h"
 
 /* Bytes per pixel: R, G, B, A. */
 #define RMGUI_FB_BYTES_PER_PIXEL 4
@@ -65,24 +70,19 @@ int rmgui_fb_resize(rmgui_fb_t *fb, int width, int height);
  */
 void rmgui_fb_free(rmgui_fb_t *fb);
 
-/*
- * Set every pixel of fb to (r, g, b, a), written verbatim (no blending).
- * Precondition: fb != NULL.
- */
-void rmgui_fb_clear(rmgui_fb_t *fb, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+/* Set every pixel of fb to `color`, written verbatim (no blending). */
+void rmgui_fb_clear(rmgui_fb_t *fb, rmgui_color_t color);
 
 /*
- * Set every pixel of the rect (x, y, w, h), clipped to fb, to (r, g, b, a),
- * written verbatim (no blending; draw.h's rmgui_draw_fill_rect blends).
- * Non-positive w or h paints nothing. Precondition: fb != NULL.
+ * Set every pixel of `rect`, clipped to fb, to `color`, written verbatim
+ * (no blending; draw.h's rmgui_draw_fill_rect blends). Non-positive w or h
+ * paints nothing.
  */
-void rmgui_fb_fill_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
-               uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+void rmgui_fb_fill_rect(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_color_t color);
 
 /*
  * Copy all of src into dst with src's top-left pixel at (x, y), clipped to
  * dst. All four channels are copied verbatim (an opaque copy, not a blend).
- * Preconditions: dst and src are non-NULL and distinct.
  */
 void rmgui_fb_blit(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y);
 
@@ -91,22 +91,21 @@ void rmgui_fb_blit(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y);
  * (x, y), clipped to dst: dst pixel (x + i, y + j) for 0 <= i < k *
  * src->width, 0 <= j < k * src->height receives src pixel (i / k, j / k),
  * all four channels verbatim. Clipping never shifts the sampling. k <= 0
- * paints nothing. Preconditions: dst and src are non-NULL and distinct.
+ * paints nothing.
  */
 void rmgui_fb_blit_scaled(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
-                    int k);
+                          int k);
 
 /*
- * Resample all of src into the rect (x, y, w, h) of dst, clipped to dst,
- * by nearest-neighbour point sampling with corners anchored: rect column
- * i samples src column round(i * (src->width - 1) / (w - 1)) (column 0
- * when w == 1), rows likewise, rounding halves up. The rect's corner
+ * Resample all of src into `rect` of dst, clipped to dst, by
+ * nearest-neighbour point sampling with corners anchored: rect column i
+ * samples src column round(i * (src->width - 1) / (rect.w - 1)) (column 0
+ * when rect.w == 1), rows likewise, rounding halves up. The rect's corner
  * pixels therefore reproduce src's corner pixels exactly, at any factor
  * up or down. All four channels are copied verbatim. Clipping never shifts
  * the sampling. Non-positive w or h, or an empty src, paints nothing.
- * Preconditions: dst and src are non-NULL and distinct.
  */
-void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
-                     int w, int h);
+void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                           rmgui_rect_t rect);
 
 #endif /* RMGUI_FB_H */

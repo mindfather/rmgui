@@ -10,26 +10,28 @@ rmgui_color_t rmgui_draw_blend(rmgui_color_t under, rmgui_color_t top)
     return (rmgui_color_t){px[0], px[1], px[2], px[3]};
 }
 
-void rmgui_draw_pixel(rmgui_fb_t *fb, int x, int y,
-                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+void rmgui_draw_pixel(rmgui_fb_t *fb, int x, int y, rmgui_color_t color)
 {
-    if (a == 0)
+    if (fb == NULL || color.a == 0)
         return;
-    blend_rect(fb, x, y, (int64_t)x + 1, (int64_t)y + 1, r, g, b, a);
+    blend_rect(fb, x, y, (int64_t)x + 1, (int64_t)y + 1, color.r, color.g,
+               color.b, color.a);
 }
 
 void rmgui_draw_hline(rmgui_fb_t *fb, int x, int y, int len,
-                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+                      rmgui_color_t color)
 {
-    if (len <= 0 || a == 0)
+    if (fb == NULL || len <= 0 || color.a == 0)
         return;
-    blend_rect(fb, x, y, (int64_t)x + len, (int64_t)y + 1, r, g, b, a);
+    blend_rect(fb, x, y, (int64_t)x + len, (int64_t)y + 1, color.r, color.g,
+               color.b, color.a);
 }
 
 void rmgui_draw_vline(rmgui_fb_t *fb, int x, int y, int len,
-                uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+                      rmgui_color_t color)
 {
-    if (len <= 0 || a == 0)
+    if (fb == NULL || len <= 0 || color.a == 0)
         return;
-    blend_rect(fb, x, y, (int64_t)x + 1, (int64_t)y + len, r, g, b, a);
+    blend_rect(fb, x, y, (int64_t)x + 1, (int64_t)y + len, color.r, color.g,
+               color.b, color.a);
 }

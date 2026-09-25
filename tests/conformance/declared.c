@@ -1,9 +1,9 @@
 /*
- * rmgui_conformance/declared.c — the ONE independent declaration oracle of
+ * tests/conformance/declared.c — the ONE independent declaration oracle of
  * the RMGui conformance harness (contract in internal.h).
  *
- * Responsibility: rmgui_conf_test_declared() restates the merge rule of
- * docs/rmgui-tester-round2-design.md 1.3 over the declaration, per class and
+ * Responsibility: rmgui_conf_test_declared() restates the state merge rule
+ * over the declaration, per class and
  * state SET, straight from the installed snapshot; rmgui_conf_test_state_name()
  * spells a state set through the library's own vocabulary
  * (rmgui_style_states_name). This unit is deliberately the only place the
@@ -11,7 +11,7 @@
  *
  * Declaration-derived, never pinned (the WYSIWYM rule):
  *   - every expected COLOR is read out of the installed rmgui_style_snapshot_t
- *     template field that the merge rule (rmgui/ui_style_resolve.c, restated
+ *     template field that the merge rule (rmgui/core/style_resolve.c, restated
  *     independently in rmgui_conf_test_declared() here) says that state set
  *     consumes;
  *   - every expected COORDINATE is computed from the resolved record
@@ -25,11 +25,11 @@
  *
  * State owner: none — a pure function of its arguments, no counters, no
  * tables. It must never be re-sourced from the production resolver
- * (ui_style_resolve.c) or from another test family's oracle: the second,
+ * (rmgui/core/style_resolve.c) or from another test family's oracle: the second,
  * independent statement of the rule is the property the gate exists to
  * protect.
  *
- * Dependencies: rmgui/ui_style_schema.h (snapshot layout, state flags),
+ * Dependencies: style.h (snapshot layout, state flags),
  * internal.h. Test-only: the product never includes or links this unit.
  */
 #include "rmgui/rmgui.h"

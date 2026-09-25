@@ -1,5 +1,5 @@
 /*
- * rmgui_conformance/vocabulary.c — the per-field mutation vocabulary of the
+ * tests/conformance/vocabulary.c — the per-field mutation vocabulary of the
  * RMGui conformance harness (contract in internal.h).
  *
  * Responsibility: the FIELDS table — every color field of every library class

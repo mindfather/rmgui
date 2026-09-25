@@ -72,7 +72,7 @@ rmgui_style_states_t rmgui_list_row_states(const rmgui_list_row_t *self,
  * Applies one event to the column whose rows are arranged at
  * `rows[0..count)`. Pointer: the first row rect containing the pointer is
  * hovered; PRESS on a row holds it (`captured`); RELEASE on the held row
- * selects it and moves the focus row to it. KEY while FOCUSED: UP/DOWN move
+ * selects it and moves the focus row to it. KEY: UP/DOWN move
  * by one row, PAGE_UP/PAGE_DOWN by max(1, count / 10), HOME/END to the
  * first/last row, clamped; the focus row moves and becomes the selection;
  * ENTER/SPACE report ACTIVATE with the focus row. A selection change

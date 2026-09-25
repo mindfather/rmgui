@@ -84,8 +84,8 @@ rmgui_rect_t menu_live_rect(void)
     if (g.live_specimen < 0 ||
         resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return none;
-    return rmgui_context_menu_action_rect(g.specimens[g.live_specimen].rect,
-                                          &rs, RMGUI_CONTEXT_MENU_ACTION_COPY);
+    return rmgui_context_menu_action_rect(&rs, g.specimens[g.live_specimen].rect,
+                                          RMGUI_CONTEXT_MENU_ACTION_COPY);
 }
 
 /*
@@ -143,7 +143,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     case RMGUI_STYLE_CLASS_BUTTON:
         /*
          * The button painter composites the disabled tint LAST, over face,
-         * stroke and label alike (ui_widget.c's `fill` overlay), so the
+         * stroke and label alike (rmgui_button_paint's `fill` overlay), so the
          * expected colours carry the same overlay. Deriving it here rather
          * than pinning a literal is what keeps the comparison a test of the
          * declaration instead of a snapshot of it.
@@ -221,7 +221,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     }
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
         rmgui_rect_t copy = rmgui_context_menu_action_rect(
-            r, rs, RMGUI_CONTEXT_MENU_ACTION_COPY);
+            rs, r, RMGUI_CONTEXT_MENU_ACTION_COPY);
         rmgui_color_t surface = rmgui_draw_blend(bg, rs->surface);
         spec->sample_x = copy.x + copy.w - 2;
         spec->sample_y = copy.y + copy.h / 2;

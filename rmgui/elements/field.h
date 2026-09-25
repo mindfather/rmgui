@@ -112,8 +112,9 @@ int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity);
  */
 int rmgui_field_adopt(rmgui_field_t *self, const char *text, size_t length);
 
-/* 1 and the ordered UTF-8 bounds of the selection in *start and *end (either may be
- * NULL) when a non-empty span is selected; 0 otherwise, outputs untouched. */
+/* 0 with the ordered UTF-8 bounds of the selection in *start and *end (either
+ * may be NULL) when a non-empty span is selected; -1 otherwise (unbound, NULL
+ * self, or an empty selection), outputs untouched. */
 int rmgui_field_selection(const rmgui_field_t *self, size_t *start, size_t *end);
 
 /* Select the whole text (anchor 0, caret at the end). No-op when unbound. */

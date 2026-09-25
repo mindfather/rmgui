@@ -53,9 +53,9 @@ rmgui_size_t rmgui_slider_measure(const rmgui_style_resolved_t *rs);
  * state with minimum >= maximum places the thumb at track_x. NULL `rs` or
  * `self` yields a zero rect.
  */
-rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_style_resolved_t *rs,
-                                     rmgui_rect_t rect,
-                                     const rmgui_slider_t *self);
+rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_slider_t *self,
+                                     const rmgui_style_resolved_t *rs,
+                                     rmgui_rect_t rect);
 
 /*
  * Paints the slider arranged at `rect`: the track (`rs->face`, track_w wide,
@@ -81,7 +81,7 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
  * (int64_t; no mapping when track_w <= 0). PRESS inside captures and sets
  * the mapped value; MOVE and RELEASE while captured set the mapped value
  * (RELEASE then ends the capture); PRESSED holds while captured and inside.
- * KEY while FOCUSED: LEFT/DOWN -1, RIGHT/UP +1, PAGE_DOWN/PAGE_UP by
+ * KEY: LEFT/DOWN -1, RIGHT/UP +1, PAGE_DOWN/PAGE_UP by
  * max(1, (maximum - minimum) / 10), HOME minimum, END maximum, clamped.
  * Every value change reports CHANGE with the new value. LEAVE clears HOVER,
  * PRESSED and the capture; FOCUS_IN/FOCUS_OUT set/clear FOCUSED. While

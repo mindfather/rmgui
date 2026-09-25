@@ -1,9 +1,20 @@
+/*
+ * input.h — the one input event and result every element input function
+ * shares.
+ *
+ * Key routing: the host delivers KEY and TEXT events only to the element it
+ * considers focused (an open popup counts as focused while it is open);
+ * every element acts on every KEY and TEXT event it is given. FOCUS_IN and
+ * FOCUS_OUT only tell an element that the host's focus moved (its FOCUSED
+ * bit), they never gate keys. Pointer events go to the element under the
+ * pointer, and to the element holding the capture while it holds it.
+ */
 #ifndef RMGUI_INPUT_H
 #define RMGUI_INPUT_H
 
 #include <stddef.h>
 
-/* One input event, in logical framebuffer pixels. Primary pointer button only. */
+/* What an input event reports. */
 typedef enum {
     RMGUI_INPUT_KIND_POINTER_MOVE,
     RMGUI_INPUT_KIND_POINTER_PRESS,
@@ -16,6 +27,7 @@ typedef enum {
     RMGUI_INPUT_KIND_FOCUS_OUT       /* host focus left the element */
 } rmgui_input_kind_t;
 
+/* A key the elements act on; hosts map their platform keys onto these. */
 typedef enum {
     RMGUI_INPUT_KEY_TAB,
     RMGUI_INPUT_KEY_LEFT,
@@ -33,9 +45,12 @@ typedef enum {
     RMGUI_INPUT_KEY_ESCAPE
 } rmgui_input_key_t;
 
+/* KEY modifier bits (rmgui_input_t.u.key.mods). */
 #define RMGUI_INPUT_MOD_SHIFT 1u
 #define RMGUI_INPUT_MOD_CTRL  2u
 
+/* One input event, in logical framebuffer pixels; primary pointer button
+ * only. `kind` selects the member of `u` that is meaningful. */
 typedef struct {
     rmgui_input_kind_t kind;
     union {
@@ -44,7 +59,7 @@ typedef struct {
         struct { rmgui_input_key_t key; unsigned mods; } key; /* KEY: mods is a RMGUI_INPUT_MOD_* set */
         struct { const char *utf8; size_t length; } text;     /* TEXT: borrowed for the call, length in bytes */
     } u;
-} rmgui_input_t;                               /* 24 B on LP64, 16 B on wasm32 (probe) */
+} rmgui_input_t;
 
 /* What an element reports for one event. */
 typedef enum {
@@ -57,12 +72,14 @@ typedef enum {
     RMGUI_INPUT_RESULT_CANCEL     /* a popup closed without a pick, or ESC dropped a transient edit */
 } rmgui_input_result_kind_t;
 
+/* An element input function's report: what happened, and how the host
+ * routes the next events. */
 typedef struct {
     rmgui_input_result_kind_t kind;
     int value;
     unsigned char consumed;  /* 1: the element used the event; the host must not route it further */
     unsigned char captured;  /* 1: the element holds the pointer; route pointer events to it until 0 */
     unsigned char repaint;   /* 1: the element's painted state changed */
-} rmgui_input_result_t;      /* 12 B (probe) */
+} rmgui_input_result_t;
 
 #endif /* RMGUI_INPUT_H */

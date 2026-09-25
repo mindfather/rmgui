@@ -1,5 +1,5 @@
 /*
- * rmgui_conformance/fixture.c — the family fixture: state and assertion
+ * tests/conformance/fixture.c — the family fixture: state and assertion
  * primitives of the RMGui conformance harness (contract in internal.h).
  *
  * Responsibility: the family's only mutable state (the check/sample counters

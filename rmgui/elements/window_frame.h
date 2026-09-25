@@ -8,7 +8,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "draw.h"
 #include "fb.h"
 #include "font.h"
 #include "geom.h"
@@ -212,9 +211,5 @@ void rmgui_window_frame_metrics(const rmgui_style_resolved_t *rs,
                                 int taskbar_h, int clock_label_w,
                                 int cursor_w, int cursor_h,
                                 rmgui_window_frame_metrics_t *out);
-
-/* The rmgui_draw_vgrad stop painting `color` at `row`. */
-rmgui_draw_vgrad_stop_t rmgui_window_frame_vgrad_stop(int row,
-                                                      rmgui_color_t color);
 
 #endif /* RMGUI_WINDOW_FRAME_H */

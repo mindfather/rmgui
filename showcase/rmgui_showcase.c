@@ -15,7 +15,7 @@
  *   - every cell carries an exposure verdict (public / host-only /
  *     kernel-only). The page labels the vocabulary; it never exposes it.
  *
- * State selection is the HOST's job, exactly as ui_widget.h says: the painters
+ * State selection is the HOST's job, exactly as the element headers say: the painters
  * take a resolved record whose state SET this file decides (pointer
  * ownership, focus, selection, the disabled toggle) and rmgui_style_resolve
  * merges; nothing here knows which colour a state consumes.
@@ -620,7 +620,8 @@ int rmgui_showcase_frame(void)
     g.rebuilt = 0;
     if (g.structure_dirty && build_page() != 0)
         return -1;
-    if (rmgui_layout_arrange(&g.kernel, g.root, 0, 0, g.fb.width, g.fb.height) != 0)
+    if (rmgui_layout_arrange(&g.kernel, g.root,
+                             (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
         return -1;
     /*
      * Page the field list to what the arranged column can hold, in both
@@ -643,8 +644,8 @@ int rmgui_showcase_frame(void)
             g.structure_dirty = 1;
             if (build_page() != 0)
                 return -1;
-            if (rmgui_layout_arrange(&g.kernel, g.root, 0, 0, g.fb.width,
-                           g.fb.height) != 0)
+            if (rmgui_layout_arrange(&g.kernel, g.root,
+                                     (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
                 return -1;
         }
     }

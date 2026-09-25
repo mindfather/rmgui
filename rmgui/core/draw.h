@@ -10,11 +10,14 @@
  *     and the work done is bounded by the visible part, never by the
  *     requested extent.
  *   - Straight-over alpha unless stated otherwise: each touched pixel is
- *     blended exactly once per call, every color channel becoming
- *     round((a*src + (255-a)*dst) / 255) and alpha becoming
+ *     blended exactly once per call with color = (r, g, b, a), every color
+ *     channel becoming round((a*src + (255-a)*dst) / 255) and alpha becoming
  *     a + round(dst_alpha * (255-a) / 255). a == 255 writes (r, g, b, 255);
  *     a == 0 paints nothing.
- * Precondition for every function taking fb: fb != NULL.
+ *   - Refusal, never a crash: a NULL fb (or any other NULL pointer
+ *     argument) paints nothing.
+ * Rects and colors pass by value (geom.h); a rect with non-positive w or h
+ * paints nothing.
  */
 #ifndef RMGUI_DRAW_H
 #define RMGUI_DRAW_H
@@ -32,38 +35,35 @@
 rmgui_color_t rmgui_draw_blend(rmgui_color_t under, rmgui_color_t top);
 
 /* Blend the pixel (x, y). */
-void rmgui_draw_pixel(rmgui_fb_t *fb, int x, int y,
-                uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+void rmgui_draw_pixel(rmgui_fb_t *fb, int x, int y, rmgui_color_t color);
 
 /* Blend the `len` pixels (x .. x+len-1, y). len <= 0 paints nothing. */
 void rmgui_draw_hline(rmgui_fb_t *fb, int x, int y, int len,
-                uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+                      rmgui_color_t color);
 
 /* Blend the `len` pixels (x, y .. y+len-1). len <= 0 paints nothing. */
 void rmgui_draw_vline(rmgui_fb_t *fb, int x, int y, int len,
-                uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+                      rmgui_color_t color);
 
 /*
- * Blend the one-pixel outline of the rect (x, y, w, h). The top and bottom
- * runs span the full width and own the corners; the side runs span the
- * h-2 interior rows. Non-positive w or h paints nothing.
+ * Blend the one-pixel outline of `rect`. The top and bottom runs span the
+ * full width and own the corners; the side runs span the h-2 interior rows.
  */
-void rmgui_draw_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
-               uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+void rmgui_draw_rect(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_color_t color);
 
-/* Blend every pixel of the rect (x, y, w, h). Non-positive w or h paints
- * nothing. fb.h's rmgui_fb_fill_rect is the verbatim (non-blending) fill. */
-void rmgui_draw_fill_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
-                    uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+/* Blend every pixel of `rect`. fb.h's rmgui_fb_fill_rect is the verbatim
+ * (non-blending) fill. */
+void rmgui_draw_fill_rect(rmgui_fb_t *fb, rmgui_rect_t rect,
+                          rmgui_color_t color);
 
 /*
- * Blend the rect (x, y, w, h) with rounded corners of radius `rad`, clamped
- * to half the shorter side. Row d rows from the nearer horizontal edge
- * (d < rad) is inset on both sides by rad - isqrt(rad^2 - (rad-d)^2).
- * rad <= 0 is rmgui_draw_fill_rect. Non-positive w or h paints nothing.
+ * Blend `rect` with rounded corners of radius `radius`, clamped to half the
+ * shorter side. Row d rows from the nearer horizontal edge (d < radius) is
+ * inset on both sides by radius - isqrt(radius^2 - (radius-d)^2).
+ * radius <= 0 is rmgui_draw_fill_rect.
  */
-void rmgui_draw_fill_rounded(rmgui_fb_t *fb, int x, int y, int w, int h, int rad,
-                       uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+void rmgui_draw_fill_rounded(rmgui_fb_t *fb, rmgui_rect_t rect, int radius,
+                             rmgui_color_t color);
 
 /*
  * Blend the 8-connected line from (x0, y0) to (x1, y1), endpoints
@@ -73,56 +73,53 @@ void rmgui_draw_fill_rounded(rmgui_fb_t *fb, int x, int y, int w, int h, int rad
  * end point: the Bresenham line, exact halves resolved toward the start.
  */
 void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
-               uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+                     rmgui_color_t color);
 
 /*
  * Gradient stop for rmgui_draw_vgrad: `row` counts from the top row of the
- * gradient rect (row 0), independent of clipping; (r, g, b) is the exact
- * color of that row.
+ * gradient rect (row 0), independent of clipping; color.r, color.g, color.b
+ * is the exact color of that row. color.a is not read: gradients are
+ * opaque.
  */
 typedef struct {
     int row;
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
+    rmgui_color_t color;
 } rmgui_draw_vgrad_stop_t;
 
 /*
- * Fill the rect (x, y, w, h) with a vertical gradient, written verbatim
- * with alpha 255 (not blended). Each rect row `row` is one flat color from
- * `stops` (n_stops entries): rows at or above stops[0].row take its color,
- * rows at or below stops[n_stops-1].row take the last color, and a row
- * between the consecutive stops s0 and s1 with s0.row <= row < s1.row takes,
- * per channel, c0 + (c1 - c0) * (row - s0.row) / (s1.row - s0.row) with C
+ * Fill `rect` with a vertical gradient, written verbatim with alpha 255
+ * (not blended). Each rect row `row` is one flat color from `stops`
+ * (n_stops entries): rows at or above stops[0].row take its color, rows at
+ * or below stops[n_stops-1].row take the last color, and a row between the
+ * consecutive stops s0 and s1 with s0.row <= row < s1.row takes, per
+ * channel, c0 + (c1 - c0) * (row - s0.row) / (s1.row - s0.row) with C
  * truncating division, so each stop row gets its stop's exact color. A
- * pair with s1.row <= s0.row paints s0's color over its span. Non-positive
- * w, h or n_stops, or NULL stops, paints nothing.
+ * pair with s1.row <= s0.row paints s0's color over its span. n_stops <= 0
+ * paints nothing.
  */
-void rmgui_draw_vgrad(rmgui_fb_t *fb, int x, int y, int w, int h,
-                const rmgui_draw_vgrad_stop_t *stops, int n_stops);
+void rmgui_draw_vgrad(rmgui_fb_t *fb, rmgui_rect_t rect,
+                      const rmgui_draw_vgrad_stop_t *stops, int n_stops);
 
 /*
  * The color rmgui_draw_vgrad paints on gradient row `row` for the given
- * stops, alpha 255. Precondition: stops != NULL, n_stops >= 1.
+ * stops, alpha 255. NULL stops or n_stops <= 0 (a gradient that paints
+ * nothing) returns transparent black.
  */
 rmgui_color_t rmgui_draw_vgrad_color(const rmgui_draw_vgrad_stop_t *stops,
                                      int n_stops, int row);
 
 /*
- * Write the 1px raised bevel of the rect (x, y, w, h) verbatim with alpha
- * 255: light_rgb on the top run and left interior column, dark_rgb on the
- * bottom run and right interior column, with rmgui_draw_rect's edge
- * ownership. light_rgb and dark_rgb are R, G, B triples; NULL, or
- * non-positive w or h, paints nothing.
+ * Write the 1px raised bevel of `rect` verbatim with alpha 255: `light` on
+ * the top run and left interior column, `dark` on the bottom run and right
+ * interior column, with rmgui_draw_rect's edge ownership. The colors' a is
+ * not read: bevels are opaque.
  */
-void rmgui_draw_bevel_raised(rmgui_fb_t *fb, int x, int y, int w, int h,
-                       const uint8_t light_rgb[3],
-                       const uint8_t dark_rgb[3]);
+void rmgui_draw_bevel_raised(rmgui_fb_t *fb, rmgui_rect_t rect,
+                             rmgui_color_t light, rmgui_color_t dark);
 
-/* rmgui_draw_bevel_raised with the two colors swapped: dark_rgb on top and
- * left, light_rgb on bottom and right. */
-void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, int x, int y, int w, int h,
-                         const uint8_t light_rgb[3],
-                         const uint8_t dark_rgb[3]);
+/* rmgui_draw_bevel_raised with the two colors swapped: `dark` on top and
+ * left, `light` on bottom and right. */
+void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, rmgui_rect_t rect,
+                               rmgui_color_t light, rmgui_color_t dark);
 
 #endif /* RMGUI_DRAW_H */

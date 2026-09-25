@@ -183,7 +183,7 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
     case DEMO_IMAGE_INTEGER: {
         /* The kernel fitted the rect; the host only moves pixels into it. A
          * partially clipped fit is skipped rather than blitted outside the
-         * box the kernel gave it: fb_blit_* clip to the surface, not to a
+         * box the kernel gave it: rmgui_fb_blit_* clip to the surface, not to a
          * node's clip rect. */
         rmgui_rect_t image = node->image_rect;
         if (image.w <= 0 || image.h <= 0 || !rect_inside(image, node->clip))
@@ -192,8 +192,7 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
             rmgui_fb_blit_scaled(&g.fb, &g.pattern, image.x, image.y,
                                  node->image_scale);
         else
-            rmgui_fb_blit_stretch(&g.fb, &g.pattern, image.x, image.y, image.w,
-                                  image.h);
+            rmgui_fb_blit_stretch(&g.fb, &g.pattern, image);
         break;
     }
     case DEMO_GRAPHIC: {
@@ -225,8 +224,7 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     char refused[RMGUI_SHOWCASE_LINE_CAP];
 
     if (loud)
-        rmgui_draw_fill_rect(&g.fb, node->rect.x, node->rect.y, node->rect.w,
-                       node->rect.h, 150, 36, 44, 255);
+        rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
     (void)snprintf(first, sizeof first,
                    "style generation %llu — %d edit%s — sheet %dx%d; page "
                    "tabs and arrow keys change page, %s",
@@ -315,7 +313,7 @@ void paint(const rmgui_style_snapshot_t *style)
     rmgui_rect_t group_selected = none;
     size_t i;
 
-    rmgui_fb_clear(&g.fb, bg.r, bg.g, bg.b, bg.a);
+    rmgui_fb_clear(&g.fb, bg);
     if (snapshot == NULL)
         return;
     for (i = 0; i < snapshot->paint_count; ++i) {
@@ -562,25 +560,28 @@ void paint(const rmgui_style_snapshot_t *style)
  */
 void paint_pattern(void)
 {
-    static const unsigned char BARS[8][3] = {
-        {192, 192, 192}, {192, 192, 32}, {32, 192, 192}, {32, 192, 32},
-        {192, 32, 192},  {192, 32, 32},  {32, 32, 192},  {24, 24, 24}};
+    static const rmgui_color_t BARS[8] = {
+        {192, 192, 192, 255}, {192, 192, 32, 255}, {32, 192, 192, 255},
+        {32, 192, 32, 255},   {192, 32, 192, 255}, {192, 32, 32, 255},
+        {32, 32, 192, 255},   {24, 24, 24, 255}};
     int bars = (int)(sizeof BARS / sizeof BARS[0]);
     int i;
 
-    rmgui_fb_clear(&g.pattern, 12, 14, 18, 255);
+    rmgui_fb_clear(&g.pattern, (rmgui_color_t){12, 14, 18, 255});
     for (i = 0; i < bars; ++i) {
         int x = i * IMAGE_W / bars;
         int w = (i + 1) * IMAGE_W / bars - x;
-        rmgui_draw_fill_rect(&g.pattern, x, 0, w, IMAGE_H * 3 / 4, BARS[i][0],
-                       BARS[i][1], BARS[i][2], 255);
+        rmgui_draw_fill_rect(&g.pattern, (rmgui_rect_t){x, 0, w, IMAGE_H * 3 / 4},
+                             BARS[i]);
     }
     /* A quarter-height ramp under the bars, and a border that makes a
      * non-integer resample visible. */
     for (i = 0; i < IMAGE_W; ++i) {
-        unsigned char level = (unsigned char)(i * 255 / (IMAGE_W - 1));
-        rmgui_draw_fill_rect(&g.pattern, i, IMAGE_H * 3 / 4, 1, IMAGE_H / 4, level,
-                       level, level, 255);
+        uint8_t level = (uint8_t)(i * 255 / (IMAGE_W - 1));
+        rmgui_draw_fill_rect(&g.pattern,
+                             (rmgui_rect_t){i, IMAGE_H * 3 / 4, 1, IMAGE_H / 4},
+                             (rmgui_color_t){level, level, level, 255});
     }
-    rmgui_draw_rect(&g.pattern, 0, 0, IMAGE_W, IMAGE_H, 255, 255, 255, 255);
+    rmgui_draw_rect(&g.pattern, (rmgui_rect_t){0, 0, IMAGE_W, IMAGE_H},
+                    (rmgui_color_t){255, 255, 255, 255});
 }

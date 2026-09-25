@@ -68,8 +68,8 @@ rmgui_size_t rmgui_context_menu_measure(const rmgui_style_resolved_t *rs)
     return size;
 }
 
-rmgui_rect_t rmgui_context_menu_action_rect(rmgui_rect_t menu,
-                                            const rmgui_style_resolved_t *rs,
+rmgui_rect_t rmgui_context_menu_action_rect(const rmgui_style_resolved_t *rs,
+                                            rmgui_rect_t menu,
                                             rmgui_context_menu_action_t action)
 {
     rmgui_rect_t row = {menu.x, menu.y, 0, 0};
@@ -158,7 +158,7 @@ void rmgui_context_menu_paint(
     }
     if (rs->gap > 0) {
         rmgui_rect_t select_all = rmgui_context_menu_action_rect(
-            rect, rs, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
+            rs, rect, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
         rmgui__paint_rule(fb, rect.x + border,
                           select_all.y - (rs->gap + 1) / 2,
                           rect.w - 2 * border, 1, bound, rs->separator);
@@ -166,7 +166,7 @@ void rmgui_context_menu_paint(
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
         paint_action(fb, font, &actions[action],
                      rmgui_context_menu_action_rect(
-                         rect, rs, (rmgui_context_menu_action_t)action),
+                         rs, rect, (rmgui_context_menu_action_t)action),
                      bound, (rmgui_context_menu_action_t)action);
 }
 
@@ -177,7 +177,7 @@ static uint8_t action_at(const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
     uint8_t action;
     for (action = 0; action < ACTION_COUNT; ++action)
         if (contains(rmgui_context_menu_action_rect(
-                         rect, rs, (rmgui_context_menu_action_t)action),
+                         rs, rect, (rmgui_context_menu_action_t)action),
                      x, y))
             return action;
     return RMGUI_CONTEXT_MENU_NONE;

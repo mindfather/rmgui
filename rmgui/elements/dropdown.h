@@ -96,7 +96,7 @@ rmgui_style_states_t rmgui_dropdown_option_states(const rmgui_dropdown_t *self,
  * option closes it (CANCEL; the outside press is not consumed so the host
  * routes it on); UP/DOWN/PAGE_UP/PAGE_DOWN/HOME/END move the highlight,
  * clamped, and reveal it; WHEEL over the row or popup scrolls first_visible
- * by `notches`, clamped. Keys act whenever delivered.
+ * by `notches`, clamped.
  * While DISABLED: never opens or picks, tracks only HOVER and FOCUSED, and
  * an open popup closes with CANCEL. self or in NULL returns NONE.
  */

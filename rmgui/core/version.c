@@ -1,4 +1,4 @@
-/* rmgui_version.c — the archive's own record of the version and ABI it was
+/* version.c — the archive's own record of the version and ABI it was
  * built as, so a consumer can detect headers and archive from different
  * releases. See rmgui.h for the contract. */
 #include "rmgui.h"

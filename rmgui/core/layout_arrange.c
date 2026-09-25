@@ -288,8 +288,9 @@ static int arrange_grid(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
 /* Decides both scrollbars before measuring content at the width the content
  * is finally arranged at: a vertical bar narrows the viewport and may make
  * width-dependent content taller, and a horizontal bar may call for a
- * vertical one. At most three measurements, each cached. */
-static int scroll_viewport(rmgui_layout_t *k, size_t child, const rmgui_scroll_t *s,
+ * vertical one. At most three measurements, each cached. `child` < 0 is
+ * no content: the viewport is empty, and only ALWAYS bars are shown. */
+static int scroll_viewport(rmgui_layout_t *k, int child, const rmgui_scroll_t *s,
                            rmgui_rect_t box, int *bar_v, int *bar_h,
                            int *content_w, int *content_h)
 {
@@ -300,14 +301,17 @@ static int scroll_viewport(rmgui_layout_t *k, size_t child, const rmgui_scroll_t
     int view_w = box.w, view_h = box.h;
     *bar_v = shown && scroll_y && always;
     *bar_h = shown && scroll_x && always;
+    *content_w = *content_h = 0;
+    if (child < 0)
+        return 0;
     if (*bar_v) view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
     if (*bar_h) view_h = rmgui__layout_nonneg(box.h - RMGUI_SCROLL_BAR_WIDTH);
-    if (rmgui__layout_measure_node(k, child, view_w, view_h, content_w, content_h) != 0)
+    if (rmgui__layout_measure_node(k, (size_t)child, view_w, view_h, content_w, content_h) != 0)
         return -1;
     if (shown && scroll_y && !*bar_v && *content_h > view_h) {
         *bar_v = 1;
         view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
-        if (rmgui__layout_measure_node(k, child, view_w, view_h, content_w, content_h) != 0)
+        if (rmgui__layout_measure_node(k, (size_t)child, view_w, view_h, content_w, content_h) != 0)
             return -1;
     }
     if (shown && scroll_x && !*bar_h && *content_w > view_w) {
@@ -316,32 +320,34 @@ static int scroll_viewport(rmgui_layout_t *k, size_t child, const rmgui_scroll_t
         if (scroll_y && !*bar_v && *content_h > view_h) {
             *bar_v = 1;
             view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
-            if (rmgui__layout_measure_node(k, child, view_w, view_h, content_w, content_h) != 0)
+            if (rmgui__layout_measure_node(k, (size_t)child, view_w, view_h, content_w, content_h) != 0)
                 return -1;
         }
     }
     return 0;
 }
 
+/* A SCROLL node's single child scrolls inside the node's box. A bound node
+ * whose child is absent or hidden still lays its scroll state out, as an
+ * empty viewport, so no bar or offset outlives the content it measured. */
 static int arrange_scroll(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_rect_t clip)
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     rmgui_layout_snapshot_node_t *out = &rmgui__layout_back(k)->nodes[idx];
     rmgui_scroll_t *s;
     rmgui_layout_scroll_bind_t *bind;
-    int child = n->first_child, bar_v, bar_h, content_w = 0, content_h = 0;
+    int child = n->first_child, bar_v, bar_h, content_w, content_h;
     int scroll_x, scroll_y, view_w, view_h;
-    if (child < 0)
-        return 0;
-    if (rmgui__layout_is_hidden(&k->nodes[child])) {
+    if (child >= 0 && rmgui__layout_is_hidden(&k->nodes[child])) {
         rmgui__layout_hide_subtree(k, (size_t)child);
-        return 0;
+        child = -1;
     }
     if (!n->scroll)
-        return arrange_node(k, (size_t)child, box, rmgui__layout_rect_intersect(clip, box));
+        return child < 0 ? 0 : arrange_node(k, (size_t)child, box,
+                                            rmgui__layout_rect_intersect(clip, box));
     s = &k->scrolls[n->scroll - 1u];
     bind = &k->scroll_binds[n->scroll - 1u];
-    if (scroll_viewport(k, (size_t)child, s, box, &bar_v, &bar_h, &content_w, &content_h) != 0)
+    if (scroll_viewport(k, child, s, box, &bar_v, &bar_h, &content_w, &content_h) != 0)
         return -1;
     scroll_x = s->axes == RMGUI_SCROLL_AXES_X || s->axes == RMGUI_SCROLL_AXES_BOTH;
     scroll_y = s->axes == RMGUI_SCROLL_AXES_Y || s->axes == RMGUI_SCROLL_AXES_BOTH;
@@ -370,6 +376,8 @@ static int arrange_scroll(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui
     out->content_h = content_h;
     out->viewport_w = view_w;
     out->viewport_h = view_h;
+    if (child < 0)
+        return 0;
     return arrange_node(k, (size_t)child,
         rmgui__layout_rect(box.x - s->offset_x, box.y - s->offset_y,
                            scroll_x && content_w > view_w ? content_w : view_w,
@@ -656,25 +664,23 @@ static int scroll_state_valid(const rmgui_layout_t *k)
     return 1;
 }
 
-int rmgui_layout_arrange(rmgui_layout_t *k, size_t root, int x, int y, int w, int h)
+int rmgui_layout_arrange(rmgui_layout_t *k, size_t root, rmgui_rect_t box)
 {
     const rmgui_layout_snapshot_t *front;
-    rmgui_rect_t bounds;
     size_t i;
-    if (!k || root >= k->node_count || w < 0 || h < 0 || !scroll_state_valid(k))
+    if (!k || root >= k->node_count || box.w < 0 || box.h < 0 || !scroll_state_valid(k))
         return -1;
-    bounds = rmgui__layout_rect(x, y, w, h);
     scroll_changes(k);
     front = &k->snapshots[k->front];
     if (front->generation && front->root == root && front->node_count == k->node_count &&
-        rmgui__layout_rect_equal(front->bounds, bounds) && !k->nodes[root].dirty)
+        rmgui__layout_rect_equal(front->bounds, box) && !k->nodes[root].dirty)
         return 0;
     if (front->root != root)
         for (i = 0; i < k->node_count; ++i)
             k->nodes[i].dirty |= RMGUI__LAYOUT_DIRTY_ARRANGE | RMGUI__LAYOUT_DIRTY_DESCENDANT;
     rmgui__layout_snapshot_sync(k);
-    if (arrange_node(k, root, bounds, bounds) == 0 &&
-        rmgui__layout_publish(k, root, bounds) == 0)
+    if (arrange_node(k, root, box, box) == 0 &&
+        rmgui__layout_publish(k, root, box) == 0)
         return 0;
     for (i = 0; i < k->node_count; ++i)
         k->nodes[i].dirty = RMGUI__LAYOUT_DIRTY_ARRANGE | RMGUI__LAYOUT_DIRTY_DESCENDANT;

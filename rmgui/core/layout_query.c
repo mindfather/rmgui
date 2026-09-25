@@ -89,7 +89,7 @@ int rmgui_layout_overlay_declare(rmgui_layout_t *k, const rmgui_layout_overlay_t
 
 int rmgui_layout_contains(const rmgui_layout_snapshot_node_t *n, int x, int y)
 {
-    return n && n->visible && rmgui_rect_contains_rounded(n->rect, n->corner_radius, x, y) &&
+    return n && n->visible && rmgui__layout_contains_rounded(n->rect, n->corner_radius, x, y) &&
            x >= n->clip.x && y >= n->clip.y &&
            (int64_t)x < (int64_t)n->clip.x + n->clip.w &&
            (int64_t)y < (int64_t)n->clip.y + n->clip.h;

@@ -91,7 +91,7 @@ static void test_layout_determinism_and_hit(void)
     n = fixed(3, 30, 10); b = add((int)root, &n);
     assert(root == 0 && a == 1 && b == 2);
     assert(rmgui_layout_snapshot(&g_k) == NULL);
-    assert(rmgui_layout_arrange(&g_k, root, 7, 9, 101, 30) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){7, 9, 101, 30}) == 0);
     assert(rect_is(rect_of(root), 7, 9, 101, 30));
     assert(rect_is(rect_of(a), 10, 11, 20, 26));
     assert(rect_is(rect_of(b), 35, 11, 30, 26));
@@ -99,12 +99,12 @@ static void test_layout_determinism_and_hit(void)
     assert(s->node_count == 3 && s->paint_count == 3 && s->root == root);
     first = *s;
     /* Nothing changed: no new generation, identical publication. */
-    assert(rmgui_layout_arrange(&g_k, root, 7, 9, 101, 30) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){7, 9, 101, 30}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->generation == first.generation);
     assert(memcmp(rmgui_layout_snapshot(&g_k)->nodes, first.nodes,
                   3 * sizeof first.nodes[0]) == 0);
     /* A new box publishes a new generation. */
-    assert(rmgui_layout_arrange(&g_k, root, 7, 9, 111, 30) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){7, 9, 111, 30}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->generation == first.generation + 1);
     assert(rect_is(rect_of(b), 35, 11, 30, 26));
     assert(rmgui_layout_hit_test(&g_k, 36, 12, &hit) == 0 && hit == b);
@@ -248,18 +248,18 @@ static void test_scroll_offset_rearranges(void)
     size_t view, row = scroll_fixture(RMGUI_SCROLL_VISIBILITY_AUTOMATIC, &handle, &view, 10);
     rmgui_scroll_t *s;
     uint64_t generation;
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     assert(rect_of(row).y == 10);
     generation = rmgui_layout_snapshot(&g_k)->generation;
     s = rmgui_layout_scroll_state(&g_k, handle);
     assert(s != NULL && s->content_h == 200 && s->viewport_h == 100);
     s->offset_y = 40;
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->generation == generation + 1);
     assert(rect_of(row).y == 10 - 40);
     assert(rect_is(rect_of(view), 0, 10, 100, 100));
     s->offset_y = 1000;                                                /* clamped */
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     assert(s->offset_y == 100 && rect_of(row).y == 10 - 100);
 }
 
@@ -269,10 +269,10 @@ static void test_scroll_hidden_bar_keeps_offset(void)
     uint16_t handle;
     size_t view, row = scroll_fixture(RMGUI_SCROLL_VISIBILITY_HIDDEN, &handle, &view, 10);
     rmgui_scroll_t *s;
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     s = rmgui_layout_scroll_state(&g_k, handle);
     s->offset_y = 40;
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     assert(s->offset_y == 40 && rect_of(row).y == 10 - 40);
     assert(s->viewport_w == 100 && s->bar_w == 0);
     assert(rect_of(row).w == 100);
@@ -301,16 +301,45 @@ static void test_scroll_content_measured_after_bar(void)
     n = decl(2, RMGUI_LAYOUT_NODE_KIND_TEXT);
     n.text = text; n.font_px = 12; n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     leaf = add((int)view, &n);
-    assert(rmgui_layout_arrange(&g_k, view, 0, 0, 140, 50) == 0);
+    assert(rmgui_layout_arrange(&g_k, view, (rmgui_rect_t){0, 0, 140, 50}) == 0);
     s = rmgui_layout_scroll_state(&g_k, handle);
     assert(s->viewport_w == 140 - RMGUI_SCROLL_BAR_WIDTH);
     r = rect_of(leaf);
     assert(r.w == 126 && r.h == 6 * 14 && s->content_h == r.h);
     assert(rmgui_layout_snapshot_node(&g_k, leaf)->flow_w == 126);
     s->offset_y = INT_MAX;
-    assert(rmgui_layout_arrange(&g_k, view, 0, 0, 140, 50) == 0);
+    assert(rmgui_layout_arrange(&g_k, view, (rmgui_rect_t){0, 0, 140, 50}) == 0);
     r = rect_of(leaf);
     assert(s->offset_y == 84 - 50 && r.y + r.h == 50);
+}
+
+/* A scroll node whose content is hidden lays out an empty viewport: no
+ * content, offsets 0, no bar or thumb left over from the last content. */
+static void test_scroll_hidden_content_empties_viewport(void)
+{
+    uint16_t handle;
+    size_t view, content;
+    rmgui_layout_node_t n;
+    rmgui_scroll_t *s;
+    const rmgui_layout_snapshot_node_t *out;
+    scroll_fixture(RMGUI_SCROLL_VISIBILITY_AUTOMATIC, &handle, &view, 10);
+    assert(rmgui_layout_find(&g_k, 4, &content) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
+    s = rmgui_layout_scroll_state(&g_k, handle);
+    s->offset_y = 40;
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
+    assert(s->offset_y == 40 && s->bar_w > 0 && s->thumb_h > 0);
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    n.hidden = 1;
+    assert(rmgui_layout_update(&g_k, content, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
+    assert(s->content_w == 0 && s->content_h == 0);
+    assert(s->viewport_w == 100 && s->viewport_h == 100);
+    assert(s->offset_x == 0 && s->offset_y == 0);
+    assert(s->bar_w == 0 && s->bar_h == 0 && s->thumb_w == 0 && s->thumb_h == 0);
+    out = rmgui_layout_snapshot_node(&g_k, view);
+    assert(out->content_h == 0 && out->viewport_w == 100 && out->viewport_h == 100);
 }
 
 /* A preferred-size change or hiding reflows the siblings. */
@@ -323,21 +352,21 @@ static void test_resize_and_hide_reflow(void)
     root = add(-1, &n);
     n = fixed(2, 50, 10); a = add((int)root, &n);
     n = fixed(3, 50, 10); b = add((int)root, &n);
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 20}) == 0);
     assert(rect_of(b).x == 50);
     n = fixed(2, 80, 10);
     assert(rmgui_layout_update(&g_k, a, &n) == 0);
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 20}) == 0);
     assert(rect_of(a).w == 80 && rect_of(b).x == 80);
     n.hidden = 1;
     assert(rmgui_layout_update(&g_k, a, &n) == 0);
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 20}) == 0);
     assert(rect_of(b).x == 0);
     assert(!rmgui_layout_snapshot_node(&g_k, a)->visible);
     assert(rmgui_layout_snapshot(&g_k)->paint_count == 2);
     n.hidden = 0;
     assert(rmgui_layout_update(&g_k, a, &n) == 0);
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 200, 20}) == 0);
     assert(rect_of(b).x == 80 && rmgui_layout_snapshot_node(&g_k, a)->visible);
 }
 
@@ -355,7 +384,7 @@ static void test_flex_extremes(void)
     a = add((int)root, &n);
     n = decl(3, RMGUI_LAYOUT_NODE_KIND_SPACER); n.flex = 1;
     b = add((int)root, &n);
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 3000000, 10) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 3000000, 10}) == 0);
     /* 3,000,000 * 65,535 overflows 32 bits; the exact split is 2,999,955 + 45. */
     assert(rect_of(a).w == 2999955 && rect_of(b).x == 2999955 && rect_of(b).w == 45);
 }
@@ -377,15 +406,15 @@ static void test_measure_cache(void)
     n.text = "label"; n.font_px = 12;
     leaf = add((int)parent, &n);
     g_measures = 0;
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 200, 100) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 200, 100}) == 0);
     assert(g_measures == 1);
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 200, 100) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 200, 100}) == 0);
     assert(g_measures == 1);
     n.text = "longer label";                                          /* rewritten text */
     assert(rmgui_layout_update(&g_k, leaf, &n) == 0);
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 200, 100) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 200, 100}) == 0);
     assert(g_measures == 2 && rect_of(leaf).w == 200);
-    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 300, 100) == 0);       /* new box, same size */
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 300, 100}) == 0);       /* new box, same size */
     assert(g_measures == 2 && rect_of(leaf).w == 300);
 }
 
@@ -397,7 +426,7 @@ static int arrange_from_here(size_t root, int w, int h)
     int rc;
     g_stack_top = &base;
     g_stack_depth = 0;
-    rc = rmgui_layout_arrange(&g_k, root, 0, 0, w, h);
+    rc = rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, w, h});
     g_stack_top = NULL;
     return rc;
 }
@@ -442,7 +471,7 @@ static void test_focus_traversal(void)
     n = fixed(4, 10, 10); n.focusable = 1; c = add((int)root, &n);
     (void)b;
     assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == -1);
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 50, 50) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 50, 50}) == 0);
     assert(rmgui_focus_node(&g_k, &got) == -1);
     assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
     assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == c);
@@ -479,7 +508,7 @@ static void test_overlay_popup(void)
     assert(rmgui_layout_add_child(&g_k, page, &n, &popup) == -1);     /* not under a LAYER */
     popup = add((int)layer, &n);
     n = fixed(5, 30, 15); n.focusable = 1; item = add((int)popup, &n);
-    assert(rmgui_layout_arrange(&g_k, layer, 0, 0, 200, 100) == 0);
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
     assert(rect_is(rect_of(popup), 0, 20, 30, 15));
     s = rmgui_layout_snapshot(&g_k);
     assert(s->overlay_count == 1 && s->overlay_layers[0].node == popup &&
@@ -492,7 +521,7 @@ static void test_overlay_popup(void)
     assert(rmgui_focus_set(&g_k, anchor) == -1);                       /* outside the scope */
     n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX); n.overlay = handle; n.hidden = 1;
     assert(rmgui_layout_update(&g_k, popup, &n) == 0);
-    assert(rmgui_layout_arrange(&g_k, layer, 0, 0, 200, 100) == 0);
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->overlay_count == 0);
     assert(rmgui_layout_hit_test(&g_k, 5, 5, &got) == 0 && got == anchor);
 }
@@ -512,13 +541,13 @@ static void test_refused_arrangement_keeps_snapshot(void)
     box = add((int)root, &n);
     n = fixed(3, 50, 10);
     add((int)box, &n);
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 60, 20) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 60, 20}) == 0);
     s = rmgui_layout_snapshot(&g_k);
     generation = s->generation;
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 40, 20) == -1);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 40, 20}) == -1);
     assert(rmgui_layout_snapshot(&g_k) == s && s->generation == generation);
     assert(rect_is(rect_of(box), 0, 0, 60, 10));
-    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 60, 20) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 60, 20}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->generation == generation + 1);
 }
 
@@ -530,10 +559,10 @@ static void test_root_switch(void)
     fresh();
     n = fixed(1, 10, 10); one = add(-1, &n);
     n = fixed(2, 10, 10); two = add(-1, &n);
-    assert(rmgui_layout_arrange(&g_k, one, 0, 0, 10, 10) == 0);
+    assert(rmgui_layout_arrange(&g_k, one, (rmgui_rect_t){0, 0, 10, 10}) == 0);
     assert(rmgui_layout_snapshot_node(&g_k, one)->visible);
     assert(!rmgui_layout_snapshot_node(&g_k, two)->visible);
-    assert(rmgui_layout_arrange(&g_k, two, 0, 0, 10, 10) == 0);
+    assert(rmgui_layout_arrange(&g_k, two, (rmgui_rect_t){0, 0, 10, 10}) == 0);
     assert(!rmgui_layout_snapshot_node(&g_k, one)->visible);
     assert(rmgui_layout_snapshot_node(&g_k, one)->id == 1);
     assert(rmgui_layout_snapshot_node(&g_k, two)->visible);
@@ -721,6 +750,7 @@ int main(void)
     test_scroll_offset_rearranges();
     test_scroll_hidden_bar_keeps_offset();
     test_scroll_content_measured_after_bar();
+    test_scroll_hidden_content_empties_viewport();
     test_resize_and_hide_reflow();
     test_flex_extremes();
     test_measure_cache();

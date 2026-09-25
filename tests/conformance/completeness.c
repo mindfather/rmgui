@@ -1,5 +1,5 @@
 /*
- * rmgui_conformance/completeness.c — completeness by enumeration in the
+ * tests/conformance/completeness.c — completeness by enumeration in the
  * RMGui conformance harness (contract in internal.h).
  *
  * Responsibility: T2 rmgui_conf_test_check_completeness() — the specimen
@@ -133,8 +133,8 @@ int rmgui_conf_test_check_completeness(const rmgui_style_snapshot_t *s,
  * value still equals that default.
  *
  * RED: make the encoder skip a section (a field differs after the round trip
- * and the message names it); drop a row from RMGUI_STYLE_SCHEMA (the static
- * assertion in rmgui/ui_style_schema.c fails the build instead, because the
+ * and the message names it); drop a row from the schema table (the static
+ * assertion in rmgui/core/style_schema.c fails the build instead, because the
  * rows must account for every byte of the snapshot's declaration region).
  */
 static int roundtrip_once(const rmgui_style_snapshot_t *style, const char *what)

@@ -4,70 +4,71 @@
 #include "draw_math.h"
 
 /*
- * The rect (x, y, w, h) outline in rmgui_draw_rect's edge ownership: `tl`
- * paints the top run and left interior column, `br` the bottom run and
- * right interior column. Precondition: w > 0, h > 0.
+ * The outline of `r` in rmgui_draw_rect's edge ownership, blended at
+ * coverage a: `tl` paints the top run and left interior column, `br` the
+ * bottom run and right interior column (their own a is not read).
+ * Precondition: fb != NULL, r.w > 0, r.h > 0.
  */
-static void outline(rmgui_fb_t *fb, int x, int y, int w, int h,
-                    const uint8_t tl[3], const uint8_t br[3], uint8_t a)
+static void outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_color_t tl,
+                    rmgui_color_t br, uint8_t a)
 {
-    int64_t right = (int64_t)x + w;
-    int64_t bottom = (int64_t)y + h;
-    blend_rect(fb, x, y, right, (int64_t)y + 1, tl[0], tl[1], tl[2], a);
-    if (h > 1)
-        blend_rect(fb, x, bottom - 1, right, bottom, br[0], br[1], br[2], a);
-    if (h > 2) {
-        blend_rect(fb, x, (int64_t)y + 1, (int64_t)x + 1, bottom - 1,
-                   tl[0], tl[1], tl[2], a);
-        if (w > 1)
-            blend_rect(fb, right - 1, (int64_t)y + 1, right, bottom - 1,
-                       br[0], br[1], br[2], a);
+    int64_t right = (int64_t)r.x + r.w;
+    int64_t bottom = (int64_t)r.y + r.h;
+    blend_rect(fb, r.x, r.y, right, (int64_t)r.y + 1, tl.r, tl.g, tl.b, a);
+    if (r.h > 1)
+        blend_rect(fb, r.x, bottom - 1, right, bottom, br.r, br.g, br.b, a);
+    if (r.h > 2) {
+        blend_rect(fb, r.x, (int64_t)r.y + 1, (int64_t)r.x + 1, bottom - 1,
+                   tl.r, tl.g, tl.b, a);
+        if (r.w > 1)
+            blend_rect(fb, right - 1, (int64_t)r.y + 1, right, bottom - 1,
+                       br.r, br.g, br.b, a);
     }
 }
 
-void rmgui_draw_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
-               uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+void rmgui_draw_rect(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_color_t color)
 {
-    if (w <= 0 || h <= 0 || a == 0)
+    if (fb == NULL || rect.w <= 0 || rect.h <= 0 || color.a == 0)
         return;
-    const uint8_t rgb[3] = {r, g, b};
-    outline(fb, x, y, w, h, rgb, rgb, a);
+    outline(fb, rect, color, color, color.a);
 }
 
-void rmgui_draw_fill_rect(rmgui_fb_t *fb, int x, int y, int w, int h,
-                    uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+void rmgui_draw_fill_rect(rmgui_fb_t *fb, rmgui_rect_t rect,
+                          rmgui_color_t color)
 {
-    if (w <= 0 || h <= 0 || a == 0)
+    if (fb == NULL || rect.w <= 0 || rect.h <= 0 || color.a == 0)
         return;
-    blend_rect(fb, x, y, (int64_t)x + w, (int64_t)y + h, r, g, b, a);
+    blend_rect(fb, rect.x, rect.y, (int64_t)rect.x + rect.w,
+               (int64_t)rect.y + rect.h, color.r, color.g, color.b, color.a);
 }
 
-void rmgui_draw_fill_rounded(rmgui_fb_t *fb, int x, int y, int w, int h, int rad,
-                       uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+void rmgui_draw_fill_rounded(rmgui_fb_t *fb, rmgui_rect_t rect, int radius,
+                             rmgui_color_t color)
 {
-    if (w <= 0 || h <= 0 || a == 0)
+    if (fb == NULL || rect.w <= 0 || rect.h <= 0 || color.a == 0)
         return;
-    int max_rad = (w < h ? w : h) / 2;
-    if (rad > max_rad)
-        rad = max_rad;
-    if (rad <= 0) {
-        rmgui_draw_fill_rect(fb, x, y, w, h, r, g, b, a);
+    int max_radius = (rect.w < rect.h ? rect.w : rect.h) / 2;
+    if (radius > max_radius)
+        radius = max_radius;
+    if (radius <= 0) {
+        rmgui_draw_fill_rect(fb, rect, color);
         return;
     }
     int top, bottom;
-    if (!clip_span(y, (int64_t)y + h, fb->height, &top, &bottom))
+    if (!clip_span(rect.y, (int64_t)rect.y + rect.h, fb->height, &top, &bottom))
         return;
-    int64_t radius_sq = (int64_t)rad * rad;
+    int64_t radius_sq = (int64_t)radius * radius;
     for (int py = top; py < bottom; ++py) {
-        int64_t row = (int64_t)py - y;
-        int64_t edge = row < h - 1 - row ? row : h - 1 - row;
+        int64_t row = (int64_t)py - rect.y;
+        int64_t edge = row < rect.h - 1 - row ? row : rect.h - 1 - row;
         int64_t inset = 0;
-        if (edge < rad) {
-            int64_t corner_y = rad - edge;
-            inset = rad - isqrt_bounded(radius_sq - corner_y * corner_y, rad);
+        if (edge < radius) {
+            int64_t corner_y = radius - edge;
+            inset = radius - isqrt_bounded(radius_sq - corner_y * corner_y, radius);
         }
-        blend_rect(fb, (int64_t)x + inset, py, (int64_t)x + w - inset,
-                   (int64_t)py + 1, r, g, b, a);
+        blend_rect(fb, (int64_t)rect.x + inset, py,
+                   (int64_t)rect.x + rect.w - inset, (int64_t)py + 1, color.r,
+                   color.g, color.b, color.a);
     }
 }
 
@@ -132,9 +133,9 @@ typedef struct {
 } line_axis_t;
 
 void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
-               uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+                     rmgui_color_t color)
 {
-    if (a == 0)
+    if (fb == NULL || color.a == 0)
         return;
     ptrdiff_t row_bytes = (ptrdiff_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
     line_axis_t ax = {x0, x1 > x0 ? 1 : -1, (int64_t)x1 - x0, fb->width,
@@ -190,7 +191,7 @@ void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
     ptrdiff_t major_step = major->sign * major->stride;
     ptrdiff_t minor_step = minor->sign * minor->stride;
     for (int64_t i = lo;; ++i) {
-        blend_over(px, r, g, b, a);
+        blend_over(px, color.r, color.g, color.b, color.a);
         if (i == hi)
             break;
         px += major_step;
@@ -214,30 +215,30 @@ static void vgrad_color(const rmgui_draw_vgrad_stop_t *stops, int n_stops,
     const rmgui_draw_vgrad_stop_t *last = &stops[n_stops - 1];
     rgba[3] = 255;
     if (row <= first->row || row >= last->row) {
-        const rmgui_draw_vgrad_stop_t *s = row <= first->row ? first : last;
-        rgba[0] = s->r;
-        rgba[1] = s->g;
-        rgba[2] = s->b;
+        const rmgui_color_t c = (row <= first->row ? first : last)->color;
+        rgba[0] = c.r;
+        rgba[1] = c.g;
+        rgba[2] = c.b;
         return;
     }
     int i = *segment;
     while (i + 2 < n_stops && row >= stops[i + 1].row)
         ++i;
     *segment = i;
-    const rmgui_draw_vgrad_stop_t *s0 = &stops[i];
-    const rmgui_draw_vgrad_stop_t *s1 = &stops[i + 1];
-    int64_t den = (int64_t)s1->row - s0->row;
+    const rmgui_color_t c0 = stops[i].color;
+    const rmgui_color_t c1 = stops[i + 1].color;
+    int64_t den = (int64_t)stops[i + 1].row - stops[i].row;
     if (den <= 0) {
-        rgba[0] = s0->r;
-        rgba[1] = s0->g;
-        rgba[2] = s0->b;
+        rgba[0] = c0.r;
+        rgba[1] = c0.g;
+        rgba[2] = c0.b;
         return;
     }
     /* 0 <= num < den, so each channel stays between c0 and c1. */
-    int64_t num = row - s0->row;
-    rgba[0] = (uint8_t)(s0->r + (s1->r - s0->r) * num / den);
-    rgba[1] = (uint8_t)(s0->g + (s1->g - s0->g) * num / den);
-    rgba[2] = (uint8_t)(s0->b + (s1->b - s0->b) * num / den);
+    int64_t num = row - stops[i].row;
+    rgba[0] = (uint8_t)(c0.r + (c1.r - c0.r) * num / den);
+    rgba[1] = (uint8_t)(c0.g + (c1.g - c0.g) * num / den);
+    rgba[2] = (uint8_t)(c0.b + (c1.b - c0.b) * num / den);
 }
 
 rmgui_color_t rmgui_draw_vgrad_color(const rmgui_draw_vgrad_stop_t *stops,
@@ -245,17 +246,20 @@ rmgui_color_t rmgui_draw_vgrad_color(const rmgui_draw_vgrad_stop_t *stops,
 {
     uint8_t rgba[4];
     int segment = 0;
+    if (stops == NULL || n_stops <= 0)
+        return (rmgui_color_t){0, 0, 0, 0};
     vgrad_color(stops, n_stops, row, &segment, rgba);
     return (rmgui_color_t){rgba[0], rgba[1], rgba[2], rgba[3]};
 }
 
-void rmgui_draw_vgrad(rmgui_fb_t *fb, int x, int y, int w, int h,
-                const rmgui_draw_vgrad_stop_t *stops, int n_stops)
+void rmgui_draw_vgrad(rmgui_fb_t *fb, rmgui_rect_t rect,
+                      const rmgui_draw_vgrad_stop_t *stops, int n_stops)
 {
     int c0, c1, top, bottom;
-    if (w <= 0 || h <= 0 || stops == NULL || n_stops <= 0 ||
-        !clip_span(x, (int64_t)x + w, fb->width, &c0, &c1) ||
-        !clip_span(y, (int64_t)y + h, fb->height, &top, &bottom))
+    if (fb == NULL || rect.w <= 0 || rect.h <= 0 || stops == NULL ||
+        n_stops <= 0 ||
+        !clip_span(rect.x, (int64_t)rect.x + rect.w, fb->width, &c0, &c1) ||
+        !clip_span(rect.y, (int64_t)rect.y + rect.h, fb->height, &top, &bottom))
         return;
     size_t stride = (size_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
     uint8_t *out = fb->pixels + (size_t)top * stride +
@@ -263,25 +267,23 @@ void rmgui_draw_vgrad(rmgui_fb_t *fb, int x, int y, int w, int h,
     int segment = 0;
     for (int py = top; py < bottom; ++py, out += stride) {
         uint8_t rgba[4];
-        vgrad_color(stops, n_stops, (int64_t)py - y, &segment, rgba);
+        vgrad_color(stops, n_stops, (int64_t)py - rect.y, &segment, rgba);
         fill_rows(out, stride, (size_t)(c1 - c0), 1, rgba);
     }
 }
 
-void rmgui_draw_bevel_raised(rmgui_fb_t *fb, int x, int y, int w, int h,
-                       const uint8_t light_rgb[3],
-                       const uint8_t dark_rgb[3])
+void rmgui_draw_bevel_raised(rmgui_fb_t *fb, rmgui_rect_t rect,
+                             rmgui_color_t light, rmgui_color_t dark)
 {
-    if (w <= 0 || h <= 0 || light_rgb == NULL || dark_rgb == NULL)
+    if (fb == NULL || rect.w <= 0 || rect.h <= 0)
         return;
-    outline(fb, x, y, w, h, light_rgb, dark_rgb, 255);
+    outline(fb, rect, light, dark, 255);
 }
 
-void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, int x, int y, int w, int h,
-                         const uint8_t light_rgb[3],
-                         const uint8_t dark_rgb[3])
+void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, rmgui_rect_t rect,
+                               rmgui_color_t light, rmgui_color_t dark)
 {
-    if (w <= 0 || h <= 0 || light_rgb == NULL || dark_rgb == NULL)
+    if (fb == NULL || rect.w <= 0 || rect.h <= 0)
         return;
-    outline(fb, x, y, w, h, dark_rgb, light_rgb, 255);
+    outline(fb, rect, dark, light, 255);
 }

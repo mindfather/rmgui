@@ -57,14 +57,14 @@ void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
 
     if (fb == NULL || style == NULL)
         return;
-    rmgui_draw_fill_rect(fb, r.x, r.y, r.w, r.h, style->face.r, style->face.g,
-                         style->face.b, style->face.a);
+    rmgui_draw_fill_rect(fb, r, style->face);
     for (inset = 0;
          inset < style->border_w && r.w > 2 * inset && r.h > 2 * inset;
          ++inset)
-        rmgui_draw_rect(fb, r.x + inset, r.y + inset, r.w - 2 * inset,
-                        r.h - 2 * inset, style->border.r, style->border.g,
-                        style->border.b, style->border.a);
+        rmgui_draw_rect(fb,
+                        (rmgui_rect_t){r.x + inset, r.y + inset,
+                                       r.w - 2 * inset, r.h - 2 * inset},
+                        style->border);
 }
 
 /* The overlap of `a` and `b`, computed without int overflow; empty overlap
@@ -110,8 +110,7 @@ void rmgui__paint_rule(rmgui_fb_t *fb, int x, int y, int w, int h,
     span = clip_overlap((rmgui_rect_t){x, y, w, h}, clip);
     if (span.w == 0 || span.h == 0)
         return;
-    rmgui_draw_fill_rect(fb, span.x, span.y, span.w, span.h, color.r, color.g,
-                         color.b, color.a);
+    rmgui_draw_fill_rect(fb, span, color);
 }
 
 void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,

@@ -136,7 +136,7 @@ rmgui_style_states_t rmgui_tab_states(const rmgui_tab_t *self, size_t tab);
  * tab) selects it; LEFT/RIGHT select the previous/next enabled tab, wrapping;
  * HOME/END select the first/last enabled tab. Selecting another tab returns
  * CHANGE, value = its index; the host then asks rmgui_tab_enter where focus
- * goes. Keys act whenever delivered; other keys are not consumed. Remembered
+ * goes. Other keys are not consumed. Remembered
  * panel focus is not touched (rmgui_tab_select does that). While DISABLED:
  * returns NONE and tracks only HOVER and FOCUSED. self or in NULL returns
  * NONE.

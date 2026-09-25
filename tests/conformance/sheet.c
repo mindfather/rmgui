@@ -1,5 +1,5 @@
 /*
- * rmgui_conformance/sheet.c — the specimen sheet of the RMGui conformance
+ * tests/conformance/sheet.c — the specimen sheet of the RMGui conformance
  * harness (contract in internal.h).
  *
  * Responsibility: the specimen table (one row per rmgui_style_class_t, in class
@@ -237,7 +237,7 @@ int rmgui_conf_test_render_sheet(rmgui_fb_t *fb, const rmgui_style_snapshot_t *s
     size_t i;
     rmgui_style_states_t st;
 
-    rmgui_fb_clear(fb, BG_R, BG_G, BG_B, BG_A);
+    rmgui_fb_clear(fb, rmgui_conf_test_background());
     for (i = 0; i < sizeof rmgui_conf_test_classes / sizeof rmgui_conf_test_classes[0]; ++i) {
         if (!rmgui_conf_test_classes[i].library)
             continue;
@@ -274,7 +274,7 @@ int rmgui_conf_test_render_cell(rmgui_fb_t *fb, rmgui_style_class_t class_id,
     r.y = 0;
     r.w = CELL_W;
     r.h = CELL_H;
-    rmgui_fb_clear(fb, BG_R, BG_G, BG_B, BG_A);
+    rmgui_fb_clear(fb, rmgui_conf_test_background());
     if (rmgui_style_resolve(s, class_id, st, SHEET_FONT_PX, SHEET_SCALE,
                          &rs) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- %s/%s did not resolve\n",

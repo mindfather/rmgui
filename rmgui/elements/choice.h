@@ -91,7 +91,7 @@ rmgui_style_states_t rmgui_choice_states(const rmgui_choice_t *self,
  * Applies one event to the group whose options are arranged at
  * `options[0..count)`. Pointer: the first option rect containing the pointer
  * is hovered; PRESS on an option holds it (`captured`); RELEASE on the held
- * option completes a click. KEY while FOCUSED: SPACE acts on the focus
+ * option completes a click. KEY: SPACE acts on the focus
  * option; LEFT/UP and RIGHT/DOWN move the focus option (wrapping) and, for
  * RADIO, select it. Acting on option i reports CHANGE value i: CHECK toggles
  * i; RADIO selects i and reports only when i was not already selected. A

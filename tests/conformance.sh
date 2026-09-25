@@ -4,7 +4,7 @@
 # and T5 across processes here.
 #
 #   1. the builtin declaration must pass, and its sheet must cover every one of
-#      the 2^N state sets of the N flags the installed ui_style.h declares;
+#      the 2^N state sets of the N flags the installed style.h declares;
 #   2. a second process rendering the same declaration must write the same
 #      sheet bytes (T5); the digest is reported, never pinned;
 #   3. the authored KDL fixture, decoded and installed through the library's
@@ -14,12 +14,12 @@
 # Every receipt is also written with its target token and output directory
 # normalised (receipt-<run>.logical), so two targets' runs can be compared.
 #
-# usage: conformance.sh <out-dir> <installed ui_style.h> <font.ttf>
+# usage: conformance.sh <out-dir> <installed style.h> <font.ttf>
 #                       <style.kdl> <runner>...
 set -eu
 
 [ "$#" -ge 5 ] || {
-    echo "usage: conformance.sh <out-dir> <ui_style.h> <font.ttf> <style.kdl> <runner>..." >&2
+    echo "usage: conformance.sh <out-dir> <style.h> <font.ttf> <style.kdl> <runner>..." >&2
     exit 2
 }
 out=$1

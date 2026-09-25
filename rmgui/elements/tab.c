@@ -192,7 +192,7 @@ static rmgui_input_result_t pointer(rmgui_tab_t *self, const rmgui_rect_t *tabs,
         if (pressed == RMGUI_TAB_NONE)
             return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
         self->pressed = RMGUI_TAB_NONE;
-        if (self->hover != pressed)
+        if (self->hover != pressed || !tab_is_enabled(self, pressed))
             return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
         return choose(self, pressed);
     default:
@@ -286,12 +286,15 @@ rmgui_input_result_t rmgui_tab_input(rmgui_tab_t *self,
 rmgui_style_states_t rmgui_tab_states(const rmgui_tab_t *self, size_t tab)
 {
     rmgui_style_states_t states = RMGUI_STYLE_STATE_NORMAL;
+    int disabled;
 
     if (self == NULL || tab >= self->count)
         return states;
+    disabled = !tab_is_enabled(self, tab) ||
+               (self->states & RMGUI_STYLE_STATE_DISABLED) != 0;
     if (tab == self->hover) {
         states |= RMGUI_STYLE_STATE_HOVER;
-        if (tab == self->pressed)
+        if (tab == self->pressed && !disabled)
             states |= RMGUI_STYLE_STATE_PRESSED;
     }
     if (tab == self->selected) {
@@ -299,8 +302,7 @@ rmgui_style_states_t rmgui_tab_states(const rmgui_tab_t *self, size_t tab)
         if (self->states & RMGUI_STYLE_STATE_FOCUSED)
             states |= RMGUI_STYLE_STATE_FOCUSED;
     }
-    if (!tab_is_enabled(self, tab) ||
-        (self->states & RMGUI_STYLE_STATE_DISABLED))
+    if (disabled)
         states |= RMGUI_STYLE_STATE_DISABLED;
     return states;
 }

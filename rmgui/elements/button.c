@@ -206,9 +206,8 @@ rmgui_input_result_t rmgui_button_input(rmgui_button_t *self, rmgui_rect_t rect,
         self->capture = 0;
         break;
     case RMGUI_INPUT_KIND_KEY:
-        if ((self->states & RMGUI_STYLE_STATE_FOCUSED) != 0 && enabled &&
-            (in->u.key.key == RMGUI_INPUT_KEY_SPACE ||
-             in->u.key.key == RMGUI_INPUT_KEY_ENTER)) {
+        if (enabled && (in->u.key.key == RMGUI_INPUT_KEY_SPACE ||
+                        in->u.key.key == RMGUI_INPUT_KEY_ENTER)) {
             res.kind = RMGUI_INPUT_RESULT_ACTIVATE;
             res.consumed = 1;
         }

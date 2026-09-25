@@ -127,10 +127,10 @@ int rmgui_field_adopt(rmgui_field_t *self, const char *text, size_t length)
 
 int rmgui_field_selection(const rmgui_field_t *self, size_t *start, size_t *end)
 {
-    if (self == NULL || self->text == NULL || self->caret == self->anchor) return 0;
+    if (self == NULL || self->text == NULL || self->caret == self->anchor) return -1;
     if (start != NULL) *start = self->caret < self->anchor ? self->caret : self->anchor;
     if (end != NULL) *end = self->caret < self->anchor ? self->anchor : self->caret;
-    return 1;
+    return 0;
 }
 
 void rmgui_field_select_all(rmgui_field_t *self)
@@ -1055,6 +1055,7 @@ rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t
 
     if (self == NULL || layout == NULL || in == NULL || self->text == NULL) return result;
     disabled = (self->states & RMGUI_STYLE_STATE_DISABLED) != 0;
+    if (disabled && self->capture != CAPTURE_NONE) end_capture(self, layout, &result);
     switch (in->kind) {
     case RMGUI_INPUT_KIND_FOCUS_IN:
     case RMGUI_INPUT_KIND_FOCUS_OUT:

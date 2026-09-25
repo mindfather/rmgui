@@ -10,7 +10,8 @@
  * because a dropped or mis-mapped arm is the plausible painter bug. The
  * input checks cover the edges a hand-written state machine gets wrong: the
  * slider's track ends, a dropdown closed by an outside press, a DISABLED
- * element staying silent, and tab HOME/END skipping disabled tabs.
+ * element staying silent, a tab or field disabled mid-press, and tab
+ * HOME/END skipping disabled tabs.
  *
  * usage: faces <font.ttf>
  */
@@ -72,7 +73,7 @@ static const rmgui_rect_t WIDGET = {20, 8, 100, 44};
 
 static void blank(rmgui_fb_t *fb)
 {
-    rmgui_fb_clear(fb, 0, 0, 0, 255);
+    rmgui_fb_clear(fb, (rmgui_color_t){0, 0, 0, 255});
 }
 
 static size_t painted_inside(const rmgui_fb_t *fb, rmgui_rect_t r)
@@ -383,7 +384,7 @@ static void check_slider_ends(void)
     in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, WIDGET.x - 40, y);
     r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
     EXPECT(!r.captured && slider.capture == 0, "release ends the drag");
-    thumb = rmgui_slider_thumb_rect(&rs, WIDGET, &slider);
+    thumb = rmgui_slider_thumb_rect(&slider, &rs, WIDGET);
     EXPECT(thumb.x >= WIDGET.x, "thumb at the minimum starts inside the rect "
            "(x %d)", thumb.x);
 
@@ -400,7 +401,7 @@ static void check_slider_ends(void)
            slider.value);
     in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, last + 40, y);
     rmgui_slider_input(&slider, &rs, WIDGET, &in);
-    thumb = rmgui_slider_thumb_rect(&rs, WIDGET, &slider);
+    thumb = rmgui_slider_thumb_rect(&slider, &rs, WIDGET);
     EXPECT(thumb.x + thumb.w <= WIDGET.x + WIDGET.w,
            "thumb at the maximum ends inside the rect (%d > %d)",
            thumb.x + thumb.w, WIDGET.x + WIDGET.w);
@@ -464,6 +465,84 @@ static void check_tab_home_end(void)
                tab.selected == 1,
            "HOME selects the first enabled tab (kind %d, selected %u)",
            (int)r.kind, tab.selected);
+}
+
+/*
+ * A tab the host disables between press and release is not selected by the
+ * release, and never reports PRESSED while disabled.
+ */
+static void check_tab_disabled_mid_press(void)
+{
+    const rmgui_tab_item_t items[2] = {{1, 101, 0}, {2, 102, 0}};
+    const rmgui_rect_t tabs[2] = {{WIDGET.x, WIDGET.y, 20, 12},
+                                  {WIDGET.x + 20, WIDGET.y, 20, 12}};
+    rmgui_tab_t tab;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+
+    EXPECT(rmgui_tab_init(&tab, items, 2, 0u, 0) == 0, "tab init");
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, WIDGET.x + 25, WIDGET.y + 5);
+    (void)rmgui_tab_input(&tab, tabs, &in);
+    tab.disabled |= 1u << 1;
+    EXPECT(!(rmgui_tab_states(&tab, 1) & RMGUI_STYLE_STATE_PRESSED),
+           "a disabled tab reports PRESSED (states 0x%x)",
+           (unsigned)rmgui_tab_states(&tab, 1));
+    in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, WIDGET.x + 25, WIDGET.y + 5);
+    r = rmgui_tab_input(&tab, tabs, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE && tab.selected == 0,
+           "release on a tab disabled mid-press selected it (kind %d, "
+           "selected %u)", (int)r.kind, tab.selected);
+}
+
+/*
+ * A field the host disables mid-drag drops the drag: the next move neither
+ * shows PRESSED nor moves the caret.
+ */
+static void check_field_disabled_mid_drag(void)
+{
+    static char text[64] = "hello world this is text";
+    const rmgui_rect_t rect = {0, 0, 300, 24};
+    const rmgui_rect_t content = {2, 2, 296, 20};
+    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1};
+    rmgui_field_t field;
+    rmgui_field_layout_t layout;
+    rmgui_input_t in;
+    uint32_t caret;
+
+    memset(&field, 0, sizeof field);
+    memset(&layout, 0, sizeof layout);
+    EXPECT(rmgui_field_bind(&field, text, sizeof text - 1) == 0 &&
+               rmgui_field_layout(&field, &metrics, content, &layout) == 0,
+           "field setup");
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, 10, 10);
+    (void)rmgui_field_input(&field, &layout, rect, &in);
+    caret = field.caret;
+    field.states |= RMGUI_STYLE_STATE_DISABLED;
+    in = pointer(RMGUI_INPUT_KIND_POINTER_MOVE, 200, 10);
+    (void)rmgui_field_input(&field, &layout, rect, &in);
+    EXPECT(!(field.states & RMGUI_STYLE_STATE_PRESSED),
+           "a field disabled mid-drag shows PRESSED (states 0x%x)",
+           (unsigned)field.states);
+    EXPECT(field.caret == caret,
+           "a field disabled mid-drag moved its caret %u -> %u",
+           (unsigned)caret, (unsigned)field.caret);
+}
+
+/* The window frame painter handed a NULL record or window paints nothing. */
+static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_window_frame_window_t window;
+
+    resolve(RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_STATE_NORMAL, &rs);
+    memset(&window, 0, sizeof window);
+    window.frame = WIDGET;
+    blank(fb);
+    snapshot(fb, before);
+    rmgui_window_frame_paint(fb, &g_font, NULL, &window, WIDGET, "t");
+    rmgui_window_frame_paint(fb, &g_font, &rs, NULL, WIDGET, "t");
+    EXPECT(!differs(fb, before),
+           "window frame painted with a NULL record or window");
 }
 
 /*
@@ -590,6 +669,9 @@ int main(int argc, char **argv)
     check_slider_ends();
     check_dropdown_outside_press();
     check_tab_home_end();
+    check_tab_disabled_mid_press();
+    check_field_disabled_mid_drag();
+    check_window_frame_refusals(&fb, before);
     check_disabled_silent();
 
     rmgui_fb_free(&fb);

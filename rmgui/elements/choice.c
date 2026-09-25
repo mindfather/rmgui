@@ -253,7 +253,7 @@ rmgui_input_result_t rmgui_choice_input(rmgui_choice_t *self,
         self->pressed = RMGUI_CHOICE_NONE;
         break;
     case RMGUI_INPUT_KIND_KEY:
-        if (enabled && (self->states & RMGUI_STYLE_STATE_FOCUSED) != 0)
+        if (enabled)
             choice_key(self, in->u.key.key, &res);
         break;
     case RMGUI_INPUT_KIND_FOCUS_IN:

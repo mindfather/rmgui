@@ -321,15 +321,15 @@ int rmgui_layout_overlay_declare(rmgui_layout_t *k, const rmgui_layout_overlay_t
 
 /* ---- arrangement and queries ----------------------------------------------- */
 
-/* Measures and arranges the tree under `root` into (x, y, w, h), re-running
- * only nodes whose declaration, scroll state, box or clip changed, and
- * publishes a new snapshot generation. When nothing changed since the last
+/* Measures and arranges the tree under `root` into `box`, re-running only
+ * nodes whose declaration, scroll state, box or clip changed, and publishes
+ * a new snapshot generation. When nothing changed since the last
  * publication for the same root and box it returns 0 without publishing.
- * -1: bad arguments, a text-callback failure, an ASSERT_FITS violation, or
- * an anchored overlay whose anchor is not visible; the published snapshot is
- * unchanged, scroll metrics may reflect the refused pass, and the next call
- * arranges every node again. */
-int rmgui_layout_arrange(rmgui_layout_t *k, size_t root, int x, int y, int w, int h);
+ * -1: bad arguments (a negative box extent among them), a text-callback
+ * failure, an ASSERT_FITS violation, or an anchored overlay whose anchor is
+ * not visible; the published snapshot is unchanged, scroll metrics may
+ * reflect the refused pass, and the next call arranges every node again. */
+int rmgui_layout_arrange(rmgui_layout_t *k, size_t root, rmgui_rect_t box);
 /* The latest published generation, or NULL before the first. The pointer
  * and every node pointer below stay valid until the next
  * rmgui_layout_arrange on `k`. */

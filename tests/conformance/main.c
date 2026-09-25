@@ -1,6 +1,6 @@
 /*
- * rmgui_conformance/main.c — RMGui library conformance, product excluded;
- * the entry point and check orchestration of the rmgui_conformance family
+ * tests/conformance/main.c — RMGui library conformance, product excluded;
+ * the entry point and check orchestration of the conformance family
  * (fixture.c, declared.c, sheet.c, checks_basic.c, checks_frame.c,
  * vocabulary.c, completeness.c; shared contract in internal.h).
  *

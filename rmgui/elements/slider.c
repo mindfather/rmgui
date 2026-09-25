@@ -68,9 +68,9 @@ rmgui_size_t rmgui_slider_measure(const rmgui_style_resolved_t *rs)
     return size;
 }
 
-rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_style_resolved_t *rs,
-                                     rmgui_rect_t rect,
-                                     const rmgui_slider_t *self)
+rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_slider_t *self,
+                                     const rmgui_style_resolved_t *rs,
+                                     rmgui_rect_t rect)
 {
     rmgui_rect_t thumb = {0, 0, 0, 0};
     int64_t column;
@@ -119,7 +119,7 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                                                   self->maximum, detents[i])),
                           track_y - 2, 1, rs->track_h + 4, visible, rs->notch);
     }
-    thumb = rmgui_slider_thumb_rect(rs, rect, self);
+    thumb = rmgui_slider_thumb_rect(self, rs, rect);
     rmgui__paint_rule(fb, thumb.x, thumb.y, thumb.w, thumb.h, visible,
                       rs->thumb);
     rmgui__paint_outline(fb, thumb, visible, rs->border);
@@ -230,7 +230,7 @@ rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
         self->capture = 0;
         break;
     case RMGUI_INPUT_KIND_KEY:
-        if (!enabled || (self->states & RMGUI_STYLE_STATE_FOCUSED) == 0)
+        if (!enabled)
             break;
         self->value = slider_value_for_key(self, in->u.key.key, &used);
         res.consumed = (uint8_t)used;

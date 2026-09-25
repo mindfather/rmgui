@@ -165,7 +165,7 @@ rmgui_input_result_t rmgui_list_row_input(rmgui_list_row_t *self,
         self->pressed = RMGUI_LIST_ROW_NONE;
         break;
     case RMGUI_INPUT_KIND_KEY:
-        if (enabled && (self->states & RMGUI_STYLE_STATE_FOCUSED) != 0)
+        if (enabled)
             list_key(self, in->u.key.key, &res);
         break;
     case RMGUI_INPUT_KIND_FOCUS_IN:
