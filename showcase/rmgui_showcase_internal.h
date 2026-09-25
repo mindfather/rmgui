@@ -534,8 +534,6 @@ typedef struct { const char *name; long long value; const char *text; } limit_t;
 #define LIMIT_TEXT(id) {#id, 0, (id)}
 /* Forget every record (rmgui_showcase_init starts a fresh one). */
 void exhibit_reset(void);
-/* Identifiers the full record could not hold (0 unless it overflowed). */
-int exhibit_dropped(void);
 
 /* One table per public enum type, every constant in declaration order
  * (the _COUNT constants excepted); flag tables list single bits. */
@@ -582,10 +580,15 @@ extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLA
  */
 int exhibit_node(const rmgui_layout_node_t *node, int parent, int cell, size_t *out_index);
 /*
- * Report what `element` (static storage, e.g. "BUTTON", "scroll-y") made of
- * the event it was just delivered: the status input line shows it and names
- * r.kind. Call it from the code that called the element's input function.
+ * The status band's input line (rmgui_showcase_input.c). note_event: an
+ * element (or the Settings window's chrome) is about to receive `in`; the
+ * line starts describing it, adds its kind to this frame's trail, and has no
+ * result until the receiver's caller reports one. note_result: what
+ * `element` (static storage, e.g. "BUTTON", "scroll-y") made of that event;
+ * the line names r.kind. Call it from the code that called the element's
+ * input function.
  */
+void note_event(const rmgui_input_t *in);
 void note_result(const char *element, rmgui_input_result_t r);
 /*
  * Publish one hotspot of the live page: `kind` and `label` have static
@@ -740,6 +743,35 @@ void refresh_bands(void);
 int collect_hotspots(void);
 
 /* rmgui_showcase_paint.c */
+/*
+ * One painted text line that spells names from the name tables. A name is
+ * recorded as exhibited only when shown_line_paint paints its whole glyph
+ * span: inside r, clip and the sheet, with the whole line box. A name
+ * appended past the text capacity or past SHOWN_LINE_NAMES is shown as far as
+ * it fits and never recorded. Zero-initialise before the first append.
+ */
+#define SHOWN_LINE_NAMES 40
+typedef struct {
+    char text[RMGUI_SHOWCASE_LINE_CAP];
+    size_t used; /* bytes appended; past the capacity once truncated */
+    int name_count;
+    struct {
+        size_t start, end;      /* text[start, end) spells it */
+        const char *identifier; /* the name table's full spelling */
+    } names[SHOWN_LINE_NAMES];
+} shown_line_t;
+/* printf onto the end of line->text; a line that runs out of room stays
+ * truncated and terminated. */
+void shown_line_printf(shown_line_t *line, const char *fmt, ...);
+/* Append the name of `value` in `table` less its first `prefix` bytes; "?"
+ * (never recorded) when `value` is not in the table. */
+void shown_line_name(shown_line_t *line, const named_t *table, size_t count,
+                     int value, size_t prefix);
+/* Paint line->text at SHEET_FONT_PX with its line box's top-left at (x, y),
+ * writing only pixels inside r and clip, then record every name it painted
+ * whole. */
+void shown_line_paint(const shown_line_t *line, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, rmgui_color_t color);
 rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs);
 int entry_layout(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,

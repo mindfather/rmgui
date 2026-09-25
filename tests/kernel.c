@@ -625,6 +625,41 @@ static void test_modeless_under_tooltip(void)
     assert(rmgui_layout_hit_test(&g_k, r.x + 1, r.y + 1, &got) == 0 && got == body);
 }
 
+/* Two overlapping MODELESS layers: the later-declared one is in front, so it
+ * takes a hit in the overlap, and traversal walks the root, then the layers
+ * in declaration order. */
+static void test_modeless_z_order(void)
+{
+    rmgui_layout_node_t n;
+    size_t layer, body, a, back, b, front, c, got;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    layer = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    body = add((int)layer, &n);
+    n = fixed(3, 20, 10); n.focusable = 1; a = add((int)body, &n);
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS, 40, 20);
+    back = add((int)layer, &n);
+    n = fixed(5, 60, 40); n.focusable = 1; b = add((int)back, &n);
+    n = decl(6, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS, 70, 30);
+    front = add((int)layer, &n);
+    n = fixed(7, 60, 40); n.focusable = 1; c = add((int)front, &n);
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+    assert(rect_is(rect_of(b), 40, 20, 60, 40) && rect_is(rect_of(c), 70, 30, 60, 40));
+    assert(rmgui_layout_hit_test(&g_k, 80, 40, &got) == 0 && got == c);
+    assert(rmgui_layout_hit_test(&g_k, 50, 25, &got) == 0 && got == b);
+    assert(rmgui_layout_hit_test(&g_k, 5, 5, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == b);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == c);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_PREVIOUS, &got) == 0 && got == c);
+}
+
 /* A refused arrangement leaves the published generation untouched. */
 static void test_refused_arrangement_keeps_snapshot(void)
 {
@@ -858,6 +893,7 @@ int main(void)
     test_overlay_popup();
     test_modeless_overlay();
     test_modeless_under_tooltip();
+    test_modeless_z_order();
     test_refused_arrangement_keeps_snapshot();
     test_root_switch();
     test_scroll_keys();

@@ -197,10 +197,7 @@ static rmgui_input_t plain_event(rmgui_input_kind_t kind)
  * not input, so the input line does not record it. */
 static int replaying;
 
-/* An element is about to receive `in`: the status band's input line starts
- * describing it (and adds its kind to this frame's trail), with no result
- * until the element's caller reports one. */
-static void note_event(const rmgui_input_t *in)
+void note_event(const rmgui_input_t *in)
 {
     if (replaying)
         return;
@@ -526,7 +523,9 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
     in = pointer_event(down ? RMGUI_INPUT_KIND_POINTER_PRESS
                             : RMGUI_INPUT_KIND_POINTER_RELEASE,
                        x, y);
-    if (settings_pointer(&in)) {
+    /* A page element holding the press owns its release wherever it lands:
+     * the window owns only presses that began on its chrome. */
+    if ((down || g.press_target == TARGET_NONE) && settings_pointer(&in)) {
         end_page_press(down);
         return;
     }
@@ -601,8 +600,10 @@ void rmgui_showcase_pointer_leave(void)
  * the focus (build_page re-found it by id), and pointer ownership is
  * recovered from the retained pointer position rather than dropped: opening
  * a popup must not make the element under the cursor forget it is hovered
- * (or pressed). Neither is input, so the input line records neither: after a
- * click opens the dropdown it still reports the click's OPEN.
+ * (or pressed). Only a press a page element holds is recovered: one the
+ * Settings window's chrome holds stays the window's wherever the pointer
+ * is. Neither is input, so the input line records neither: after a click
+ * opens the dropdown it still reports the click's OPEN.
  */
 void input_rebuilt(void)
 {
@@ -610,7 +611,8 @@ void input_rebuilt(void)
     sync_focus();
     g.hover_node = g.pointer_inside
                        ? interactive_at(g.pointer_x, g.pointer_y) : -1;
-    g.press_node = g.pointer_down ? g.hover_node : -1;
+    g.press_node = g.pointer_down && g.press_target != TARGET_NONE
+                       ? g.hover_node : -1;
     if (!g.pointer_down && g.pointer_inside)
         route_move(g.pointer_x, g.pointer_y, 0);
     replaying = 0;

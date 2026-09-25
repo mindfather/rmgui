@@ -131,28 +131,65 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
     }
 }
 
-/* printf onto the end of `out`, whose first *used bytes are written; a line
- * that runs out of room stays truncated and terminated. */
-static void append(char *out, size_t cap, size_t *used, const char *fmt, ...)
+/* ------------------------------------------------------ lines of names */
+
+void shown_line_printf(shown_line_t *line, const char *fmt, ...)
 {
     va_list args;
     int wrote;
 
-    if (*used >= cap)
+    if (line->used >= sizeof line->text)
         return;
     va_start(args, fmt);
-    wrote = vsnprintf(out + *used, cap - *used, fmt, args);
+    wrote = vsnprintf(line->text + line->used, sizeof line->text - line->used,
+                      fmt, args);
     va_end(args);
     if (wrote > 0)
-        *used += (size_t)wrote;
+        line->used += (size_t)wrote;
 }
 
-/* The display spelling of `value` in `table` less `prefix`, recorded as
- * exhibited. */
-static const char *shown_name(const named_t *table, size_t count, int value,
-                              size_t prefix)
+void shown_line_name(shown_line_t *line, const named_t *table, size_t count,
+                     int value, size_t prefix)
 {
-    return name_tail(named(table, count, value), prefix);
+    const char *name = name_of(table, count, value);
+    size_t start = line->used;
+
+    shown_line_printf(line, "%s", name_tail(name, prefix));
+    if (name[0] == '?' || line->used >= sizeof line->text ||
+        line->name_count >= SHOWN_LINE_NAMES)
+        return;
+    line->names[line->name_count].start = start;
+    line->names[line->name_count].end = line->used;
+    line->names[line->name_count].identifier = name;
+    ++line->name_count;
+}
+
+void shown_line_paint(const shown_line_t *line, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, rmgui_color_t color)
+{
+    rmgui_rect_t visible = rmgui_rect_intersect(
+        rmgui_rect_intersect(r, clip),
+        (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    size_t length = line->used < sizeof line->text ? line->used
+                                                   : sizeof line->text - 1u;
+    int i;
+
+    rmgui_paint_text(&g.fb, &g.font, r, clip, x, y, line->text, length,
+                     SHEET_FONT_PX, color);
+    if (y < visible.y || (int64_t)y + rmgui_font_line_height(SHEET_FONT_PX) >
+                             (int64_t)visible.y + visible.h)
+        return;
+    for (i = 0; i < line->name_count; ++i) {
+        int64_t left = (int64_t)x + rmgui_font_measure(&g.font, line->text,
+                                                       line->names[i].start,
+                                                       SHEET_FONT_PX);
+        int64_t right = (int64_t)x + rmgui_font_measure(&g.font, line->text,
+                                                        line->names[i].end,
+                                                        SHEET_FONT_PX);
+        if (left >= visible.x && right > left &&
+            right <= (int64_t)visible.x + visible.w)
+            (void)exhibit(line->names[i].identifier);
+    }
 }
 
 /*
@@ -161,63 +198,67 @@ static const char *shown_name(const named_t *table, size_t count, int value,
  * frame that had input, in order (the key, notches and bytes are the last
  * event's of that kind); and what the last element reported. Every name is
  * read back through the name tables from the record that was delivered or
- * returned, so the line exhibits the input vocabulary as it is exercised.
+ * returned, so the painted line exhibits the input vocabulary as it is
+ * exercised.
  */
-static void format_input_line(char *out, size_t cap)
+static void format_input_line(shown_line_t *out)
 {
     size_t focus = 0;
-    size_t used = 0;
     size_t bit;
     int i;
 
-    out[0] = '\0';
     if (SHOW(rmgui_focus_node)(&g.kernel, &focus) == 0)
-        append(out, cap, &used, "focus=node %zu", focus);
+        shown_line_printf(out, "focus=node %zu", focus);
     else
-        append(out, cap, &used, "focus=none");
-    if (g.input.traversed)
-        append(out, cap, &used, " (last Tab %s)",
-               shown_name(FOCUS_DIRECTION_NAMES,
-                          NAMES_COUNT(FOCUS_DIRECTION_NAMES),
-                          (int)g.input.direction,
-                          sizeof "RMGUI_FOCUS_DIRECTION_" - 1u));
+        shown_line_printf(out, "focus=none");
+    if (g.input.traversed) {
+        shown_line_printf(out, " (last Tab ");
+        shown_line_name(out, FOCUS_DIRECTION_NAMES,
+                        NAMES_COUNT(FOCUS_DIRECTION_NAMES),
+                        (int)g.input.direction,
+                        sizeof "RMGUI_FOCUS_DIRECTION_" - 1u);
+        shown_line_printf(out, ")");
+    }
     if (!g.input.seen) {
-        append(out, cap, &used,
-               " | input: none yet - point, click, wheel, type or Tab");
+        shown_line_printf(out,
+                          " | input: none yet - point, click, wheel, type or Tab");
         return;
     }
-    append(out, cap, &used, " | input:");
+    shown_line_printf(out, " | input:");
     for (i = 0; i < g.input.trail_count; ++i) {
         rmgui_input_kind_t kind = g.input.trail[i];
-        append(out, cap, &used, "%s %s", i > 0 ? " >" : "",
-               shown_name(INPUT_KIND_NAMES, NAMES_COUNT(INPUT_KIND_NAMES),
-                          (int)kind, sizeof "RMGUI_INPUT_KIND_" - 1u));
+        shown_line_printf(out, "%s ", i > 0 ? " >" : "");
+        shown_line_name(out, INPUT_KIND_NAMES, NAMES_COUNT(INPUT_KIND_NAMES),
+                        (int)kind, sizeof "RMGUI_INPUT_KIND_" - 1u);
         if (kind == RMGUI_INPUT_KIND_KEY) {
-            append(out, cap, &used, " %s",
-                   shown_name(INPUT_KEY_NAMES, NAMES_COUNT(INPUT_KEY_NAMES),
-                              (int)g.input.key,
-                              sizeof "RMGUI_INPUT_KEY_" - 1u));
-            for (bit = 0; bit < NAMES_COUNT(INPUT_MOD_NAMES); ++bit)
-                if ((g.input.mods & (unsigned)INPUT_MOD_NAMES[bit].value) != 0)
-                    append(out, cap, &used, "+%s",
-                           shown_name(INPUT_MOD_NAMES,
-                                      NAMES_COUNT(INPUT_MOD_NAMES),
-                                      INPUT_MOD_NAMES[bit].value,
-                                      sizeof "RMGUI_INPUT_MOD_" - 1u));
+            shown_line_printf(out, " ");
+            shown_line_name(out, INPUT_KEY_NAMES, NAMES_COUNT(INPUT_KEY_NAMES),
+                            (int)g.input.key, sizeof "RMGUI_INPUT_KEY_" - 1u);
+            for (bit = 0; bit < NAMES_COUNT(INPUT_MOD_NAMES); ++bit) {
+                if ((g.input.mods & (unsigned)INPUT_MOD_NAMES[bit].value) == 0)
+                    continue;
+                shown_line_printf(out, "+");
+                shown_line_name(out, INPUT_MOD_NAMES,
+                                NAMES_COUNT(INPUT_MOD_NAMES),
+                                INPUT_MOD_NAMES[bit].value,
+                                sizeof "RMGUI_INPUT_MOD_" - 1u);
+            }
         } else if (kind == RMGUI_INPUT_KIND_WHEEL) {
-            append(out, cap, &used, " notches=%d", g.input.notches);
+            shown_line_printf(out, " notches=%d", g.input.notches);
         } else if (kind == RMGUI_INPUT_KIND_TEXT) {
-            append(out, cap, &used, " bytes=%zu", g.input.text_bytes);
+            shown_line_printf(out, " bytes=%zu", g.input.text_bytes);
         }
     }
-    append(out, cap, &used, " -> %s: %s value=%d",
-           g.input.element != NULL ? g.input.element : "-",
-           g.input.reported
-               ? shown_name(INPUT_RESULT_NAMES, NAMES_COUNT(INPUT_RESULT_NAMES),
-                            (int)g.input.result.kind,
-                            sizeof "RMGUI_INPUT_RESULT_" - 1u)
-               : "-",
-           g.input.reported ? g.input.result.value : 0);
+    shown_line_printf(out, " -> %s: ",
+                      g.input.element != NULL ? g.input.element : "-");
+    if (g.input.reported)
+        shown_line_name(out, INPUT_RESULT_NAMES, NAMES_COUNT(INPUT_RESULT_NAMES),
+                        (int)g.input.result.kind,
+                        sizeof "RMGUI_INPUT_RESULT_" - 1u);
+    else
+        shown_line_printf(out, "-");
+    shown_line_printf(out, " value=%d",
+                      g.input.reported ? g.input.result.value : 0);
 }
 
 /*
@@ -235,6 +276,7 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     int loud = g.diagnostic[0] != '\0' ||
                (g.export_status[0] != '\0' && !g.export_ok);
     char line[RMGUI_SHOWCASE_LINE_CAP];
+    shown_line_t input_line;
 
     if (loud)
         rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
@@ -255,10 +297,10 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
                          node->rect.y + line_h, line, strlen(line),
                          SHEET_FONT_PX, style->colors.text);
     }
-    format_input_line(line, sizeof line);
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                     node->rect.y + 2 * line_h, line, strlen(line),
-                     SHEET_FONT_PX, style->colors.text);
+    memset(&input_line, 0, sizeof input_line);
+    format_input_line(&input_line);
+    shown_line_paint(&input_line, node->rect, node->clip, node->rect.x,
+                     node->rect.y + 2 * line_h, style->colors.text);
 }
 
 /* The live element's current state SET, spelled by the library's own namer:

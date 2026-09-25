@@ -46,11 +46,6 @@ void exhibit_reset(void)
     dropped = 0;
 }
 
-int exhibit_dropped(void)
-{
-    return dropped;
-}
-
 const char *exhibit(const char *identifier)
 {
     uint32_t bit = g.ready && g.page >= 0 && g.page < RMGUI_SHOWCASE_PAGE_COUNT
@@ -101,6 +96,11 @@ const char *name_tail(const char *name, size_t prefix)
 int rmgui_showcase_exhibit_count(void)
 {
     return recorded;
+}
+
+int rmgui_showcase_exhibit_dropped(void)
+{
+    return dropped;
 }
 
 const char *rmgui_showcase_exhibit_line(int index)

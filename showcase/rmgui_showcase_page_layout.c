@@ -524,12 +524,16 @@ static void grow_clip_box(void)
         SHOW(rmgui_layout_node_get)(&g.kernel, index, &box) != 0)
         return;
     box.preferred_w = BOX_W + GROW_PX * page.grow_steps;
-    if (SHOW(rmgui_layout_update)(&g.kernel, index, &box) != 0 ||
-        page.clip_caption_slot < 0 ||
+    if (SHOW(rmgui_layout_update)(&g.kernel, index, &box) != 0) {
+        note_diagnostic("the CLIP box refused its new width");
+        return;
+    }
+    if (page.clip_caption_slot < 0 ||
         rmgui_layout_node_get(&g.kernel, page.clip_caption, &caption) != 0)
         return;
     spell_text_caption(page.clip_caption_slot, &box);
-    (void)SHOW(rmgui_layout_update)(&g.kernel, page.clip_caption, &caption);
+    if (SHOW(rmgui_layout_update)(&g.kernel, page.clip_caption, &caption) != 0)
+        note_diagnostic("the CLIP caption refused its new text");
 }
 
 /* A wheel over a scroll box moves it; one it cannot move (or any other

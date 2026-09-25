@@ -406,8 +406,10 @@ receipt_has "$f" 1 "^rmgui-showcase: INPUT .*target=WINDOW_FRAME result=ACTION v
 
 # The Settings window: every chrome part under the pointer, a move, an
 # oversize and an undersize resize, a page switch, an edit, minimize and
-# restore, Tab cycling into and out of the window, close and reopen, and a
-# smaller surface. r counts the receipts; r_<step> names the one of a step.
+# restore, Tab cycling into and out of the window, close and reopen, a
+# smaller surface; then a slider press released over the chrome, and a held
+# move, a minimize and a close reported on the input line. r counts the
+# receipts; r_<step> names the one of a step.
 f=$out/x-settings.txt
 parts=$(enum_members RMGUI_WINDOW_FRAME_PART_NONE | sed 's/^RMGUI_WINDOW_FRAME_PART_//' |
     grep -v '^NONE$')
@@ -446,11 +448,22 @@ while [ "$tab" -lt 40 ]; do
 done
 r_tabs=$((r + 1))
 r=$((r + tab))
+lb=$(($(enum_index RMGUI_WINDOW_FRAME_PART_RESIZE_LB) - 1))
 set -- "$@" --key shift_tab --receipt --click settings-close --receipt \
-    --click settings --receipt --resize 720x520 --receipt
+    --click settings --receipt --resize 720x520 --receipt \
+    --page 2 --pointer live --press --pointer settings-part:0 --release --receipt \
+    --pointer live --receipt \
+    --pointer settings-part:0 --press --pointer "settings-part:$lb" --receipt \
+    --release --click settings-minimize --receipt \
+    --click settings-minimize --click settings-close --receipt
 r_close=$((r + 2))
 r_reopen=$((r + 3))
 r_resize=$((r + 4))
+r_held_release=$((r + 5))
+r_hover=$((r + 6))
+r_held_move=$((r + 7))
+r_minimize=$((r + 8))
+r_close_input=$((r + 9))
 show x-settings "$@" || fail "x-settings did not run"
 frame_at() {
     frame=$(field_of "$f" SETTINGS "$1" frame)
@@ -513,6 +526,17 @@ set -- $(frame_at "$r_resize")
 [ "$(field_of "$f" SETTINGS "$r_resize" surface)" = 720x520 ] && [ "$1" -ge 0 ] &&
     [ "$2" -ge 0 ] && [ $(($1 + $3)) -le 720 ] && [ $(($2 + $4)) -le 520 ] ||
     fail "x-settings: the window left the 720x520 surface ($*)"
+receipt_has "$f" "$r_held_release" '^rmgui-showcase: LIVE page=2 label=SLIDER .* names=NORMAL ' &&
+    receipt_has "$f" "$r_held_release" '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=SLIDER ' &&
+    receipt_has "$f" "$r_hover" '^rmgui-showcase: LIVE page=2 label=SLIDER .* names=HOVER ' &&
+    receipt_has "$f" "$r_hover" '^rmgui-showcase: INPUT event=POINTER_MOVE .*target=SLIDER result=NONE ' ||
+    fail "x-settings: a slider press released over the window chrome did not end at the slider"
+move=$(enum_index RMGUI_WINDOW_FRAME_PART_MOVE)
+receipt_has "$f" "$r_held_move" "^rmgui-showcase: INPUT event=POINTER_MOVE .*target=settings-window result=CHANGE value=$move\$" &&
+    receipt_has "$f" "$r_minimize" "^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=settings-window result=ACTION value=$minimize\$" &&
+    receipt_has "$f" "$r_close_input" "^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=settings-window result=ACTION value=$close\$" &&
+    [ "$(field_of "$f" SETTINGS "$r_close_input" open)" = 0 ] ||
+    fail "x-settings: the input line did not pair the window's drag, minimize and close with their pointer events"
 
 f=$out/x-io.txt
 show x-io --page 0 --click settings --export --export-text "$out/export.kdl" \
@@ -601,6 +625,10 @@ set -- "$out"/x-*.txt
 scripted=$#
 
 # ------------------------------------------------- 4. the public surface
+# A full record drops identifiers, which would otherwise surface below as
+# unexhibited names without their cause.
+overflowed=$(grep -l '^rmgui-showcase: EXHIBITS recorded=[0-9]* dropped=[1-9]' "$out"/*.txt || true)
+[ -z "$overflowed" ] || fail "the exhibit record dropped identifiers in: $(echo $overflowed)"
 sort -u "$out"/surface-*.txt > "$out/surface.txt"
 sed -n 's/^rmgui-showcase: EXHIBIT name=\([A-Za-z0-9_]*\) .*/\1/p' "$out"/*.txt |
     sort -u > "$out/exhibited.txt"

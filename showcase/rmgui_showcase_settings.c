@@ -325,7 +325,7 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_window_frame_window_t win;
-    char line[RMGUI_SHOWCASE_LINE_CAP];
+    shown_line_t line;
     rmgui_size_t min;
     int mode;
 
@@ -340,21 +340,23 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         return;
     mode = published_mode();
     min = min_size(&rs);
-    (void)snprintf(line, sizeof line, "layer=%s part=%s min=%dx%d rows=%d",
-                   mode < 0 ? "-"
-                            : name_tail(named(OVERLAY_MODE_NAMES,
-                                              NAMES_COUNT(OVERLAY_MODE_NAMES), mode),
-                                        MODE_PREFIX),
-                   name_tail(named(WINDOW_FRAME_PART_NAMES,
-                                   NAMES_COUNT(WINDOW_FRAME_PART_NAMES),
-                                   (int)s.hover_part),
-                             PART_PREFIX),
-                   min.w, min.h, g.variable_count);
+    memset(&line, 0, sizeof line);
+    shown_line_printf(&line, "layer=");
+    if (mode < 0)
+        shown_line_printf(&line, "-");
+    else
+        shown_line_name(&line, OVERLAY_MODE_NAMES,
+                        NAMES_COUNT(OVERLAY_MODE_NAMES), mode, MODE_PREFIX);
+    shown_line_printf(&line, " part=");
+    shown_line_name(&line, WINDOW_FRAME_PART_NAMES,
+                    NAMES_COUNT(WINDOW_FRAME_PART_NAMES), (int)s.hover_part,
+                    PART_PREFIX);
+    shown_line_printf(&line, " min=%dx%d rows=%d", min.w, min.h,
+                      g.variable_count);
     {
         insets_t in = content_insets(&win);
-        rmgui_paint_text(&g.fb, &g.font, win.content, node->clip,
-                         win.frame.x + in.l, win.frame.y + in.t, line,
-                         strlen(line), SHEET_FONT_PX, g.style.colors.text_dim);
+        shown_line_paint(&line, win.content, node->clip, win.frame.x + in.l,
+                         win.frame.y + in.t, g.style.colors.text_dim);
     }
 }
 
@@ -375,8 +377,9 @@ static void close_window(void)
  * drag first (a press on the title bar moves, one on a grip or edge
  * resizes; minimized, only the title bar moves), then the chrome's controls
  * with the same event. Returns 1 when the chrome took the event: a drag or a
- * control press is held, or the pointer is on the frame outside the content.
- * Content events return 0 and reach the inspector through the host router.
+ * control press is held, or the pointer is on the frame outside the content;
+ * the status input line then reports the event as the window's. Content
+ * events return 0 and reach the inspector through the host router.
  */
 int settings_pointer(const rmgui_input_t *in)
 {
@@ -400,10 +403,10 @@ int settings_pointer(const rmgui_input_t *in)
         rmgui_input_t leave;
         memset(&leave, 0, sizeof leave);
         leave.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
-        (void)SHOW(rmgui_window_frame_drag)(&s.drag, &win, min_size(&rs),
-                                            (rmgui_rect_t){0, 0, g.fb.width,
-                                                           g.fb.height},
-                                            &leave, &out);
+        (void)rmgui_window_frame_drag(&s.drag, &win, min_size(&rs),
+                                      (rmgui_rect_t){0, 0, g.fb.width,
+                                                     g.fb.height},
+                                      &leave, &out);
         (void)rmgui_window_frame_input(&s.chrome, &win, &leave);
         s.hover_part = RMGUI_WINDOW_FRAME_PART_NONE;
         return 0;
@@ -434,26 +437,30 @@ int settings_pointer(const rmgui_input_t *in)
             (void)rmgui_window_frame_input(&s.chrome, &win, in);
         return 0;
     }
+    note_event(in);
     memset(&r, 0, sizeof r);
     if (!(s.minimized && in->kind == RMGUI_INPUT_KIND_POINTER_PRESS &&
           s.hover_part != RMGUI_WINDOW_FRAME_PART_MOVE))
-        r = SHOW(rmgui_window_frame_drag)(&s.drag, &win, min_size(&rs),
-                                          (rmgui_rect_t){0, 0, g.fb.width,
-                                                         g.fb.height},
-                                          in, &out);
+        r = rmgui_window_frame_drag(&s.drag, &win, min_size(&rs),
+                                    (rmgui_rect_t){0, 0, g.fb.width,
+                                                   g.fb.height},
+                                    in, &out);
     if (r.kind == RMGUI_INPUT_RESULT_CHANGE) {
+        /* The drag moved the painted frame: the call is exhibited by the
+         * change it made, never by a hover or a held press alone. */
+        (void)SHOW(rmgui_window_frame_drag);
         s.frame.x = out.x;
         s.frame.y = out.y;
         if (!s.minimized) {
             s.frame.w = out.w;
             s.frame.h = out.h;
         }
-        note_result("settings-window", r);
         g.structure_dirty = 1;
     }
     c = SHOW(rmgui_window_frame_input)(&s.chrome, &win, in);
+    note_result("settings-window",
+                r.kind == RMGUI_INPUT_RESULT_CHANGE ? r : c);
     if (c.kind == RMGUI_INPUT_RESULT_ACTION) {
-        note_result("settings-window", c);
         if (c.value == RMGUI_WINDOW_FRAME_CONTROL_CLOSE) {
             close_window();
         } else if (c.value == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE) {

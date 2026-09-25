@@ -352,7 +352,8 @@ static void receipt(void)
     emit(line);
 }
 
-/* The exhibit record: every public identifier shown so far, and where. */
+/* The exhibit record: every public identifier shown so far, and where, then
+ * how many identifiers the record dropped. */
 static void exhibits(void)
 {
     int i;
@@ -363,6 +364,10 @@ static void exhibits(void)
                        rmgui_showcase_exhibit_line(i));
         emit(line);
     }
+    (void)snprintf(line, sizeof line, "EXHIBITS recorded=%d dropped=%d",
+                   rmgui_showcase_exhibit_count(),
+                   rmgui_showcase_exhibit_dropped());
+    emit(line);
 }
 
 static void exposure(void)

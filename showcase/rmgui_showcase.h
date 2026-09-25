@@ -240,9 +240,13 @@ const char *rmgui_showcase_settings_line(void);
  * since rmgui_showcase_init, in first-shown order, naming every page (or BOOT,
  * before the first frame) that showed it. rmgui_showcase_exhibit_line returns
  * "" for an index outside [0, rmgui_showcase_exhibit_count()).
+ * rmgui_showcase_exhibit_dropped counts the identifiers shown since then that
+ * the full record could not hold: any other value than 0 means the record
+ * is incomplete.
  */
 int rmgui_showcase_exhibit_count(void);
 const char *rmgui_showcase_exhibit_line(int index);
+int rmgui_showcase_exhibit_dropped(void);
 
 /*
  * The style-variable playground. One control row per schema field of the
