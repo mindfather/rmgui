@@ -526,6 +526,105 @@ static void test_overlay_popup(void)
     assert(rmgui_layout_hit_test(&g_k, 5, 5, &got) == 0 && got == anchor);
 }
 
+/* The overlay declared as `mode`, anchor 0, placed AT_POINTER at (x, y). */
+static uint16_t overlay_at(rmgui_layout_overlay_mode_t mode, int x, int y)
+{
+    rmgui_layout_overlay_t o;
+    uint16_t handle = 0;
+    memset(&o, 0, sizeof o);
+    o.mode = mode;
+    o.placement = RMGUI_LAYOUT_PLACE_AT_POINTER;
+    o.pointer_x = x;
+    o.pointer_y = y;
+    assert(rmgui_layout_overlay_declare(&g_k, &o, &handle) == 0);
+    return handle;
+}
+
+/* A MODELESS layer shares hit testing and focus with the root (tried first,
+ * traversed after it) until a POPUP takes the scope. */
+static void test_modeless_overlay(void)
+{
+    rmgui_layout_overlay_t o;
+    rmgui_layout_node_t n;
+    const rmgui_layout_snapshot_t *s;
+    size_t layer, body, a, window, b, popup, c, got;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    layer = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    body = add((int)layer, &n);
+    n = fixed(3, 40, 20); n.focusable = 1; a = add((int)body, &n);
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS, 100, 40);
+    n.preferred_w = 60; n.preferred_h = 40;
+    window = add((int)layer, &n);
+    n = fixed(5, 30, 15); n.focusable = 1; b = add((int)window, &n);
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+    s = rmgui_layout_snapshot(&g_k);
+    assert(s->overlay_count == 1 && s->overlay_layers[0].node == window &&
+           s->overlay_layers[0].mode == RMGUI_LAYOUT_OVERLAY_MODE_MODELESS);
+    assert(rect_is(rect_of(window), 100, 40, 60, 40) && rect_is(rect_of(b), 100, 40, 30, 15));
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == b);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_PREVIOUS, &got) == 0 && got == b);
+    assert(rmgui_focus_traverse(&g_k, body, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, body, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_set(&g_k, b) == 0 && rmgui_focus_node(&g_k, &got) == 0 && got == b);
+    assert(rmgui_layout_hit_test(&g_k, 105, 45, &got) == 0 && got == b);
+    assert(rmgui_layout_hit_test(&g_k, 5, 5, &got) == 0 && got == a);
+    assert(rmgui_layout_hit_test(&g_k, 140, 70, &got) == 0 && got == window); /* over the body */
+    assert(rmgui_layout_hit_test(&g_k, 90, 70, &got) == 0 && got == body);
+
+    n = decl(6, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_POPUP, 0, 0);
+    popup = add((int)layer, &n);
+    n = fixed(7, 20, 10); n.focusable = 1; c = add((int)popup, &n);
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == c);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == c);
+    assert(rmgui_focus_set(&g_k, b) == -1);
+    assert(rmgui_layout_hit_test(&g_k, 105, 45, &got) == -1);
+    memset(&o, 0, sizeof o);
+    o.mode = (rmgui_layout_overlay_mode_t)(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS + 1);
+    assert(rmgui_layout_overlay_declare(&g_k, &o, NULL) == -1);
+}
+
+/* A MODELESS layer inside a TOOLTIP layer's tree takes neither input nor
+ * focus: only chains of MODELESS overlays up to the root join it. */
+static void test_modeless_under_tooltip(void)
+{
+    rmgui_layout_node_t n;
+    size_t layer, body, a, tip, inner, d, got;
+    rmgui_rect_t r;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    layer = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    body = add((int)layer, &n);
+    n = fixed(3, 40, 20); n.focusable = 1; a = add((int)body, &n);
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_LAYER);
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP, 50, 20);
+    n.preferred_w = 100; n.preferred_h = 60;
+    tip = add((int)layer, &n);
+    n = decl(5, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS, 10, 10);
+    inner = add((int)tip, &n);
+    n = fixed(6, 30, 15); n.focusable = 1; d = add((int)inner, &n);
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+    assert(rmgui_layout_snapshot(&g_k)->overlay_count == 2);
+    r = rect_of(d);
+    assert(rmgui_layout_snapshot_node(&g_k, d)->visible && !rmgui_layout_snapshot_node(&g_k, d)->clipped);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_set(&g_k, d) == -1);
+    assert(rmgui_layout_hit_test(&g_k, r.x + 1, r.y + 1, &got) == 0 && got == body);
+}
+
 /* A refused arrangement leaves the published generation untouched. */
 static void test_refused_arrangement_keeps_snapshot(void)
 {
@@ -757,6 +856,8 @@ int main(void)
     test_stack_depth();
     test_focus_traversal();
     test_overlay_popup();
+    test_modeless_overlay();
+    test_modeless_under_tooltip();
     test_refused_arrangement_keeps_snapshot();
     test_root_switch();
     test_scroll_keys();

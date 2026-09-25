@@ -1,8 +1,11 @@
 /* focus.h — keyboard focus over a layout kernel's published tree. A node is
  * focusable when it is declared focusable, published visible and unclipped,
  * and every ancestor up to the current scope is shown. The scope is the
- * frontmost non-tooltip overlay when one is published, else the given root;
- * nodes inside other overlays are outside it. Order is tree preorder. */
+ * frontmost POPUP or MODAL overlay when one is published, else the given
+ * root; nodes inside other overlays are outside it, except that a scope that
+ * is the published root also holds each MODELESS layer whose overlays up to
+ * that root are all MODELESS (rmgui_layout_overlay_mode_t). Order is tree
+ * preorder: the root's tree, then those MODELESS layers in z-order. */
 #ifndef RMGUI_FOCUS_H
 #define RMGUI_FOCUS_H
 

@@ -10,8 +10,9 @@
  * because a dropped or mis-mapped arm is the plausible painter bug. The
  * input checks cover the edges a hand-written state machine gets wrong: the
  * slider's track ends, a dropdown closed by an outside press, a DISABLED
- * element staying silent, a tab or field disabled mid-press, and tab
- * HOME/END skipping disabled tabs.
+ * element staying silent, a tab or field disabled mid-press, tab HOME/END
+ * skipping disabled tabs, a window drag stopping at its minimum and bounds,
+ * and a button acting on keys it was never given FOCUS_IN for.
  *
  * usage: faces <font.ttf>
  */
@@ -545,6 +546,203 @@ static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
            "window frame painted with a NULL record or window");
 }
 
+static int rect_eq(rmgui_rect_t r, int x, int y, int w, int h)
+{
+    return r.x == x && r.y == y && r.w == w && r.h == h;
+}
+
+static int mid_x(rmgui_rect_t r) { return r.x + r.w / 2; }
+static int mid_y(rmgui_rect_t r) { return r.y + r.h / 2; }
+
+/* The drag fixture: one STANDARD window at {20, 20, 200, 120} inside
+ * {0, 0, 400, 300}. */
+typedef struct {
+    rmgui_window_frame_window_t win;
+    rmgui_window_frame_drag_t drag;
+    rmgui_size_t min;
+    rmgui_rect_t bounds, out;
+} drag_fixture_t;
+
+/* One pointer event at (x, y) through rmgui_window_frame_drag. */
+static rmgui_input_result_t drag_event(drag_fixture_t *f, rmgui_input_kind_t kind, int x,
+                                       int y)
+{
+    rmgui_input_t in = pointer(kind, x, y);
+    return rmgui_window_frame_drag(&f->drag, &f->win, f->min, f->bounds, &in, &f->out);
+}
+
+/* A press at the centre of `grip`, then a MOVE by (dx, dy): the result of
+ * that MOVE; the drag stays held. */
+static rmgui_input_result_t drag_by(drag_fixture_t *f, rmgui_rect_t grip, int dx, int dy)
+{
+    rmgui_input_result_t r = drag_event(f, RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(grip),
+                                        mid_y(grip));
+    EXPECT(r.consumed && r.captured && r.kind == RMGUI_INPUT_RESULT_NONE,
+           "drag press at %d,%d not consumed and captured", mid_x(grip), mid_y(grip));
+    return drag_event(f, RMGUI_INPUT_KIND_POINTER_MOVE, mid_x(grip) + dx, mid_y(grip) + dy);
+}
+
+static void drag_end(drag_fixture_t *f)
+{
+    rmgui_input_result_t r = drag_event(f, RMGUI_INPUT_KIND_POINTER_LEAVE, 0, 0);
+    EXPECT(r.consumed && !r.captured, "LEAVE did not end the held drag");
+}
+
+/* rmgui_window_frame_part_at on the arranged drag fixture: every corner grip
+ * at its outer pixel (the close control covers the top-right grip's
+ * centre), every edge band, the title, both controls and the content at
+ * their centres, and a point outside the frame. */
+static void check_window_frame_parts(const rmgui_window_frame_window_t *w)
+{
+    const struct {
+        int x, y;
+        rmgui_window_frame_part_t part;
+    } probes[] = {
+        {w->resize_lt.x, w->resize_lt.y, RMGUI_WINDOW_FRAME_PART_RESIZE_LT},
+        {w->resize_rt.x + w->resize_rt.w - 1, w->resize_rt.y,
+         RMGUI_WINDOW_FRAME_PART_RESIZE_RT},
+        {w->resize_lb.x, w->resize_lb.y + w->resize_lb.h - 1,
+         RMGUI_WINDOW_FRAME_PART_RESIZE_LB},
+        {w->resize_rb.x + w->resize_rb.w - 1, w->resize_rb.y + w->resize_rb.h - 1,
+         RMGUI_WINDOW_FRAME_PART_RESIZE_RB},
+        {mid_x(w->resize_l), mid_y(w->resize_l), RMGUI_WINDOW_FRAME_PART_RESIZE_L},
+        {mid_x(w->resize_t), mid_y(w->resize_t), RMGUI_WINDOW_FRAME_PART_RESIZE_T},
+        {mid_x(w->resize_r), mid_y(w->resize_r), RMGUI_WINDOW_FRAME_PART_RESIZE_R},
+        {mid_x(w->resize_b), mid_y(w->resize_b), RMGUI_WINDOW_FRAME_PART_RESIZE_B},
+        {mid_x(w->title), mid_y(w->title), RMGUI_WINDOW_FRAME_PART_MOVE},
+        {mid_x(w->close_button), mid_y(w->close_button), RMGUI_WINDOW_FRAME_PART_NONE},
+        {mid_x(w->minimize_button), mid_y(w->minimize_button), RMGUI_WINDOW_FRAME_PART_NONE},
+        {mid_x(w->content), mid_y(w->content), RMGUI_WINDOW_FRAME_PART_NONE},
+        {w->frame.x - 5, w->frame.y - 5, RMGUI_WINDOW_FRAME_PART_NONE},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof probes / sizeof probes[0]; ++i) {
+        rmgui_window_frame_part_t got =
+            rmgui_window_frame_part_at(w, probes[i].x, probes[i].y);
+        EXPECT(got == probes[i].part, "part_at probe %zu at %d,%d is %d, want %d", i,
+               probes[i].x, probes[i].y, (int)got, (int)probes[i].part);
+    }
+    EXPECT(rmgui_window_frame_part_at(NULL, mid_x(w->title), mid_y(w->title)) ==
+               RMGUI_WINDOW_FRAME_PART_NONE,
+           "part_at NULL window");
+}
+
+/*
+ * The drag moves the frame by the pointer's travel, resizes only the
+ * grabbed edges, stops at the minimum size and at the bounds, and ends on
+ * RELEASE or LEAVE.
+ */
+static void check_window_frame_drag(void)
+{
+    rmgui_style_resolved_t rs;
+    drag_fixture_t f;
+    rmgui_window_frame_window_t *w = &f.win;
+    rmgui_rect_t frame = {20, 20, 200, 120};
+    rmgui_input_result_t r;
+    rmgui_input_t in;
+
+    resolve(RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_STATE_NORMAL, &rs);
+    memset(&f, 0, sizeof f);
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, 40, &f.win) == 0, "drag fixture arranges");
+    f.min = rmgui_window_frame_measure(&rs, 40, (rmgui_size_t){40, 20});
+    f.bounds = (rmgui_rect_t){0, 0, 400, 300};
+    EXPECT(f.min.w > 0 && f.min.w < frame.w && f.min.h > 0 && f.min.h < frame.h,
+           "drag fixture minimum %dx%d", f.min.w, f.min.h);
+    check_window_frame_parts(w);
+
+    r = drag_by(&f, w->title, 30, 15);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == RMGUI_WINDOW_FRAME_PART_MOVE &&
+               r.consumed && r.captured && rect_eq(f.out, 50, 35, 200, 120),
+           "move by (30, 15): kind %d value %d frame %d,%d %dx%d", (int)r.kind, r.value,
+           f.out.x, f.out.y, f.out.w, f.out.h);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 5000, 5000);
+    EXPECT(rect_eq(f.out, 200, 180, 200, 120), "move past bounds right/bottom: %d,%d",
+           f.out.x, f.out.y);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, -5000, -5000);
+    EXPECT(rect_eq(f.out, 0, 0, 200, 120), "move past bounds left/top: %d,%d", f.out.x,
+           f.out.y);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_RELEASE, mid_x(w->title), mid_y(w->title));
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE && r.consumed && !r.captured &&
+               rect_eq(f.out, 20, 20, 200, 120),
+           "release at the grab point: kind %d captured %d", (int)r.kind, r.captured);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 300, 200);
+    EXPECT(!r.consumed && r.kind == RMGUI_INPUT_RESULT_NONE, "MOVE after RELEASE consumed");
+
+    r = drag_by(&f, w->resize_rb, -1000, -1000);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == RMGUI_WINDOW_FRAME_PART_RESIZE_RB &&
+               rect_eq(f.out, 20, 20, f.min.w, f.min.h),
+           "resize RB to nothing: frame %d,%d %dx%d, min %dx%d", f.out.x, f.out.y, f.out.w,
+           f.out.h, f.min.w, f.min.h);
+    drag_end(&f);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 300, 200);
+    EXPECT(!r.consumed, "MOVE after LEAVE consumed");
+
+    r = drag_by(&f, w->resize_lt, 10, 5);
+    EXPECT(r.value == RMGUI_WINDOW_FRAME_PART_RESIZE_LT && rect_eq(f.out, 30, 25, 190, 115),
+           "resize LT by (10, 5): frame %d,%d %dx%d", f.out.x, f.out.y, f.out.w, f.out.h);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, -5000, -5000);
+    EXPECT(rect_eq(f.out, 0, 0, 220, 140), "resize LT past bounds: frame %d,%d %dx%d",
+           f.out.x, f.out.y, f.out.w, f.out.h);
+    drag_end(&f);
+
+    r = drag_by(&f, w->resize_r, 1000, 0);
+    EXPECT(r.value == RMGUI_WINDOW_FRAME_PART_RESIZE_R && rect_eq(f.out, 20, 20, 380, 120),
+           "resize R past bounds: frame %d,%d %dx%d", f.out.x, f.out.y, f.out.w, f.out.h);
+    drag_end(&f);
+
+    /* An edge already outside the bounds does not jump back to them. */
+    f.bounds = (rmgui_rect_t){0, 0, 100, 100};
+    r = drag_by(&f, w->resize_r, -5, 0);
+    EXPECT(rect_eq(f.out, 20, 20, 195, 120), "resize R from outside bounds: frame %d,%d %dx%d",
+           f.out.x, f.out.y, f.out.w, f.out.h);
+    drag_end(&f);
+    f.bounds = (rmgui_rect_t){0, 0, 400, 300};
+
+    f.out = (rmgui_rect_t){1, 2, 3, 4};
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(w->content), mid_y(w->content));
+    EXPECT(!r.consumed && !r.captured && f.drag.part == RMGUI_WINDOW_FRAME_PART_NONE,
+           "press on the content started a drag");
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 300, 200);
+    EXPECT(!r.consumed && rect_eq(f.out, 1, 2, 3, 4), "idle MOVE consumed or wrote the frame");
+
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(w->title), mid_y(w->title));
+    r = rmgui_window_frame_drag(NULL, w, f.min, f.bounds, &in, &f.out);
+    EXPECT(!r.consumed && r.kind == RMGUI_INPUT_RESULT_NONE, "NULL drag state accepted");
+    r = rmgui_window_frame_drag(&f.drag, NULL, f.min, f.bounds, &in, &f.out);
+    EXPECT(!r.consumed, "NULL window accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, NULL, &f.out);
+    EXPECT(!r.consumed, "NULL event accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, &in, NULL);
+    EXPECT(!r.consumed, "NULL out_frame accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 0, 300}, &in, &f.out);
+    EXPECT(!r.consumed, "empty bounds accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 400, -1}, &in, &f.out);
+    EXPECT(!r.consumed && f.drag.part == RMGUI_WINDOW_FRAME_PART_NONE,
+           "negative bounds accepted");
+}
+
+/* A button acts on SPACE and ENTER it is given without ever having had
+ * FOCUS_IN: the host decides focus, the element acts on every key. */
+static void check_keys_without_focus_in(void)
+{
+    rmgui_button_t button;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+
+    memset(&button, 0, sizeof button);
+    in = key(RMGUI_INPUT_KEY_SPACE);
+    r = rmgui_button_input(&button, WIDGET, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_ACTIVATE && r.consumed,
+           "SPACE without FOCUS_IN: kind %d consumed %d", (int)r.kind, r.consumed);
+    in = key(RMGUI_INPUT_KEY_ENTER);
+    r = rmgui_button_input(&button, WIDGET, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_ACTIVATE && r.consumed,
+           "ENTER without FOCUS_IN: kind %d consumed %d", (int)r.kind, r.consumed);
+    EXPECT((button.states & RMGUI_STYLE_STATE_FOCUSED) == 0,
+           "keys set FOCUSED on a button never focused");
+}
+
 /*
  * A DISABLED element reports no result for any event, and its value stays
  * put: the same script (focus, click inside, the activating and navigating
@@ -672,6 +870,8 @@ int main(int argc, char **argv)
     check_tab_disabled_mid_press();
     check_field_disabled_mid_drag();
     check_window_frame_refusals(&fb, before);
+    check_window_frame_drag();
+    check_keys_without_focus_in();
     check_disabled_silent();
 
     rmgui_fb_free(&fb);

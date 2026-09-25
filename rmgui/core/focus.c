@@ -44,12 +44,33 @@ static void walk(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, int 
             walk(k, s, child, w);
 }
 
+/* The scope under `root`: the frontmost POPUP or MODAL layer when one is
+ * published, else `root`. *with_modeless is 1 when the scope is the
+ * published root, which MODELESS layers join. */
 static int scope_of(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, size_t root,
-                    size_t *scope)
+                    size_t *scope, int *with_modeless)
 {
     const rmgui_layout_overlay_layer_t *front = rmgui__layout_overlay_front(s);
     *scope = front ? front->node : root;
+    *with_modeless = !front && root == s->root;
     return *scope < k->node_count ? 0 : -1;
+}
+
+/* 1 when every node from `index` up to (not including) `scope` is shown and
+ * is no overlay, or, with `with_modeless`, a MODELESS overlay. */
+static int in_scope(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, size_t index,
+                    size_t scope, int with_modeless)
+{
+    int node;
+    for (node = (int)index; node != (int)scope; node = k->nodes[node].parent) {
+        if (node < 0 || !shown(k, s, (size_t)node))
+            return 0;
+        if (k->nodes[node].overlay &&
+            (!with_modeless || k->overlays[k->nodes[node].overlay - 1u].mode !=
+                                   RMGUI_LAYOUT_OVERLAY_MODE_MODELESS))
+            return 0;
+    }
+    return 1;
 }
 
 int rmgui_focus_traverse(rmgui_layout_t *k, size_t root, rmgui_focus_direction_t direction,
@@ -57,15 +78,21 @@ int rmgui_focus_traverse(rmgui_layout_t *k, size_t root, rmgui_focus_direction_t
 {
     const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(k);
     focus_walk_t w = {0, -1, -1, -1, -1, -1, 0};
-    size_t scope;
-    int target;
+    size_t scope, i;
+    int with_modeless, target;
     if (!s || root >= k->node_count ||
         (direction != RMGUI_FOCUS_DIRECTION_NEXT && direction != RMGUI_FOCUS_DIRECTION_PREVIOUS) ||
-        scope_of(k, s, root, &scope) != 0)
+        scope_of(k, s, root, &scope, &with_modeless) != 0)
         return -1;
     if (k->focus_node)
         w.current = k->nodes[k->focus_node - 1u].id;
     walk(k, s, (int)scope, &w);
+    for (i = 0; with_modeless && i < s->overlay_count; ++i) {
+        size_t layer = s->overlay_layers[i].node;
+        if (s->overlay_layers[i].mode == RMGUI_LAYOUT_OVERLAY_MODE_MODELESS &&
+            layer < k->node_count && in_scope(k, s, layer, scope, 1))
+            walk(k, s, (int)layer, &w);
+    }
     if (direction == RMGUI_FOCUS_DIRECTION_NEXT)
         target = w.found && w.after >= 0 ? w.after : w.first;
     else
@@ -90,14 +117,10 @@ int rmgui_focus_set(rmgui_layout_t *k, size_t index)
 {
     const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(k);
     size_t scope;
-    int node;
-    if (!s || index >= k->node_count || scope_of(k, s, s->root, &scope) != 0 ||
-        !focusable(k, s, index))
+    int with_modeless;
+    if (!s || index >= k->node_count || scope_of(k, s, s->root, &scope, &with_modeless) != 0 ||
+        !focusable(k, s, index) || !in_scope(k, s, index, scope, with_modeless))
         return -1;
-    for (node = (int)index; node != (int)scope; node = k->nodes[node].parent) {
-        if (node < 0 || !shown(k, s, (size_t)node) || k->nodes[node].overlay)
-            return -1;
-    }
     k->focus_node = index + 1u;
     return 0;
 }

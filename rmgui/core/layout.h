@@ -37,9 +37,17 @@
 #define RMGUI_LAYOUT_MAX_FLEX 65535u
 
 /* A TOOLTIP layer paints but takes neither input nor focus. The frontmost
- * POPUP or MODAL layer is the scope of hit testing and focus traversal. */
+ * POPUP or MODAL layer is the scope of hit testing and focus traversal.
+ * A MODELESS layer paints above the root tree and shares input and focus
+ * with it: while no POPUP or MODAL layer is published, hit testing tries the
+ * MODELESS layers frontmost first and then the root, focus traversal from the
+ * published root visits the root's tree and then each MODELESS layer's tree
+ * in z-order, and rmgui_focus_set accepts a node inside one. A MODELESS
+ * layer takes part only when every overlay between it and the published
+ * root is MODELESS too. */
 typedef enum { RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP, RMGUI_LAYOUT_OVERLAY_MODE_POPUP,
-               RMGUI_LAYOUT_OVERLAY_MODE_MODAL } rmgui_layout_overlay_mode_t;
+               RMGUI_LAYOUT_OVERLAY_MODE_MODAL,
+               RMGUI_LAYOUT_OVERLAY_MODE_MODELESS } rmgui_layout_overlay_mode_t;
 /* Where an anchored overlay goes relative to its anchor's arranged rect.
  * AT_POINTER places the overlay's top-left at (pointer_x, pointer_y). */
 typedef enum { RMGUI_LAYOUT_PLACE_BELOW, RMGUI_LAYOUT_PLACE_ABOVE, RMGUI_LAYOUT_PLACE_AFTER,

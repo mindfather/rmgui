@@ -215,7 +215,7 @@ void rmgui__layout_hide_subtree(rmgui_layout_t *k, size_t idx);
 /* Fills the back snapshot's header, paint order and overlay layers, then
  * publishes it. -1 leaves the front snapshot published. */
 int rmgui__layout_publish(rmgui_layout_t *k, size_t root, rmgui_rect_t bounds);
-/* Frontmost non-tooltip overlay layer of `snapshot`, or NULL. */
+/* Frontmost POPUP or MODAL overlay layer of `snapshot`, or NULL. */
 const rmgui_layout_overlay_layer_t *
 rmgui__layout_overlay_front(const rmgui_layout_snapshot_t *snapshot);
 

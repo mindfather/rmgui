@@ -1,7 +1,8 @@
 /* window_frame.h — the window frame element (one window's chrome: arrange,
- * measure, paint, control input) and the desktop chrome catalog a shell
- * host arranges its taskbar, tray, clock, cursor and windows with. Every
- * rectangle is in logical pixels, half-open on its right and bottom edges. */
+ * measure, paint, control input, move/resize drag) and the desktop chrome
+ * catalog a shell host arranges its taskbar, tray, clock, cursor and windows
+ * with. Every rectangle is in logical pixels, half-open on its right and
+ * bottom edges. */
 #ifndef RMGUI_WINDOW_FRAME_H
 #define RMGUI_WINDOW_FRAME_H
 
@@ -146,6 +147,30 @@ typedef struct {
     uint8_t states;  /* HOVER/PRESSED/FOCUSED (input), DISABLED (host) */
 } rmgui_window_frame_t;
 
+/* A part of an arranged window the pointer can drag: the drag handle moves the
+ * frame, a corner grip or edge band resizes it. RESIZE_* follow the resize_*
+ * rects of rmgui_window_frame_window_t. NONE is 0 so a zeroed drag is idle. */
+typedef enum {
+    RMGUI_WINDOW_FRAME_PART_NONE,
+    RMGUI_WINDOW_FRAME_PART_MOVE,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_L,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_T,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_R,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_B,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_LT,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_RT,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_LB,
+    RMGUI_WINDOW_FRAME_PART_RESIZE_RB
+} rmgui_window_frame_part_t;
+
+/* One pointer drag of a window, caller-owned; zero-initialised is idle.
+ * Written only by rmgui_window_frame_drag. */
+typedef struct {
+    rmgui_window_frame_part_t part; /* held part; NONE while idle */
+    int grab_x, grab_y;             /* pointer at the press */
+    rmgui_rect_t start;             /* frame at the press */
+} rmgui_window_frame_drag_t;
+
 /*
  * Arranges a whole desktop. When taskbar cells, tray and clock do not fit,
  * cells first shrink to their minimum, then tray cells drop from the end,
@@ -211,5 +236,36 @@ void rmgui_window_frame_metrics(const rmgui_style_resolved_t *rs,
                                 int taskbar_h, int clock_label_w,
                                 int cursor_w, int cursor_h,
                                 rmgui_window_frame_metrics_t *out);
+
+/*
+ * The part under (x, y): NONE over the close or minimize control, else the
+ * corner grip, else the edge band, else MOVE over drag_handle, else NONE.
+ * window NULL returns NONE.
+ */
+rmgui_window_frame_part_t rmgui_window_frame_part_at(
+    const rmgui_window_frame_window_t *window, int x, int y);
+
+/*
+ * Applies one pointer event to a drag of `window`. PRESS on a part (see
+ * rmgui_window_frame_part_at) starts a drag: consumed and captured; a PRESS
+ * while a drag is held is consumed and changes nothing. MOVE or RELEASE while
+ * one is held writes *out_frame: the frame at the press moved (MOVE) or with
+ * the grabbed edges moved (RESIZE_*) by the pointer's travel since the press.
+ * A moving edge stops where the frame would be narrower or lower than
+ * min_size (negative counts as 0) or leave `bounds`, and never travels
+ * further past a limit its start already crossed; a moved frame is kept
+ * inside bounds (its top-left wins when it is larger). A frame that would not
+ * fit int is written as window->frame. Returns CHANGE, value = the part, when
+ * *out_frame differs from window->frame, else NONE. RELEASE and LEAVE end the
+ * drag (consumed). Other events, and a press off every part, are not
+ * consumed and leave *out_frame unwritten. Call it beside
+ * rmgui_window_frame_input with the same event; a host skips it for a
+ * DISABLED window. self, window, in or out_frame NULL, or bounds with w or
+ * h <= 0, returns NONE and writes nothing.
+ */
+rmgui_input_result_t rmgui_window_frame_drag(
+    rmgui_window_frame_drag_t *self, const rmgui_window_frame_window_t *window,
+    rmgui_size_t min_size, rmgui_rect_t bounds, const rmgui_input_t *in,
+    rmgui_rect_t *out_frame);
 
 #endif /* RMGUI_WINDOW_FRAME_H */

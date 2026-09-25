@@ -1,5 +1,5 @@
-/* window_frame.c — window chrome arrangement, measure, painter and control
- * input, and the desktop chrome catalog. */
+/* window_frame.c — window chrome arrangement, measure, painter, control
+ * input and move/resize drag, and the desktop chrome catalog. */
 #include "window_frame.h"
 
 #include <limits.h>
@@ -837,5 +837,175 @@ rmgui_input_result_t rmgui_window_frame_input(
     }
     r.captured = self->capture;
     r.repaint = self->states != before_states;
+    return r;
+}
+
+/* ------------------------------------------------------------ drag */
+
+enum { EDGE_L = 1, EDGE_T = 2, EDGE_R = 4, EDGE_B = 8 };
+
+/* The frame edges a RESIZE_* part moves; 0 for every other part. */
+static unsigned part_edges(rmgui_window_frame_part_t part)
+{
+    switch (part) {
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_L: return EDGE_L;
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_T: return EDGE_T;
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_R: return EDGE_R;
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_B: return EDGE_B;
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_LT: return EDGE_L | EDGE_T;
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_RT: return EDGE_R | EDGE_T;
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_LB: return EDGE_L | EDGE_B;
+    case RMGUI_WINDOW_FRAME_PART_RESIZE_RB: return EDGE_R | EDGE_B;
+    case RMGUI_WINDOW_FRAME_PART_NONE:
+    case RMGUI_WINDOW_FRAME_PART_MOVE:
+        break;
+    }
+    return 0;
+}
+
+rmgui_window_frame_part_t rmgui_window_frame_part_at(
+    const rmgui_window_frame_window_t *window, int x, int y)
+{
+    if (window == NULL ||
+        control_at(window, x, y) != RMGUI_WINDOW_FRAME_CONTROL_NONE)
+        return RMGUI_WINDOW_FRAME_PART_NONE;
+    if (contains(window->resize_lt, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_LT;
+    if (contains(window->resize_rt, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_RT;
+    if (contains(window->resize_lb, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_LB;
+    if (contains(window->resize_rb, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_RB;
+    if (contains(window->resize_l, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_L;
+    if (contains(window->resize_t, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_T;
+    if (contains(window->resize_r, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_R;
+    if (contains(window->resize_b, x, y))
+        return RMGUI_WINDOW_FRAME_PART_RESIZE_B;
+    if (contains(window->drag_handle, x, y))
+        return RMGUI_WINDOW_FRAME_PART_MOVE;
+    return RMGUI_WINDOW_FRAME_PART_NONE;
+}
+
+/* `from` moved by `delta`, stopped at `low` and `high`; an edge whose start
+ * is already past a limit stays where it is rather than jumping to it. */
+static int64_t travel(int64_t from, int64_t delta, int64_t low, int64_t high)
+{
+    int64_t to = from + delta;
+    if (low > from)
+        low = from;
+    if (high < from)
+        high = from;
+    return to < low ? low : to > high ? high : to;
+}
+
+/* `pos` on one axis for a `size` long frame kept inside [lo, hi); the low
+ * edge wins when the frame is longer than the span. */
+static int64_t keep_inside(int64_t pos, int64_t size, int64_t lo, int64_t hi)
+{
+    if (pos > hi - size)
+        pos = hi - size;
+    return pos < lo ? lo : pos;
+}
+
+/* The frame of a held drag with the pointer at (x, y); window->frame when
+ * the result would not fit int. */
+static rmgui_rect_t dragged_frame(const rmgui_window_frame_drag_t *d,
+                                  const rmgui_window_frame_window_t *window,
+                                  rmgui_size_t min_size, rmgui_rect_t bounds,
+                                  int x, int y)
+{
+    const rmgui_rect_t *s = &d->start;
+    int64_t dx = (int64_t)x - d->grab_x, dy = (int64_t)y - d->grab_y;
+    int64_t min_w = min_size.w > 0 ? min_size.w : 0;
+    int64_t min_h = min_size.h > 0 ? min_size.h : 0;
+    int64_t bounds_r = (int64_t)bounds.x + bounds.w;
+    int64_t bounds_b = (int64_t)bounds.y + bounds.h;
+    int64_t l = s->x, t = s->y;
+    int64_t r = (int64_t)s->x + s->w, b = (int64_t)s->y + s->h;
+    unsigned edges = part_edges(d->part);
+    rmgui_rect_t out = window->frame;
+
+    if (d->part == RMGUI_WINDOW_FRAME_PART_MOVE) {
+        l = keep_inside(l + dx, s->w, bounds.x, bounds_r);
+        t = keep_inside(t + dy, s->h, bounds.y, bounds_b);
+        r = l + s->w;
+        b = t + s->h;
+    }
+    if (edges & EDGE_L)
+        l = travel(l, dx, bounds.x, r - min_w);
+    if (edges & EDGE_R)
+        r = travel(r, dx, l + min_w, bounds_r);
+    if (edges & EDGE_T)
+        t = travel(t, dy, bounds.y, b - min_h);
+    if (edges & EDGE_B)
+        b = travel(b, dy, t + min_h, bounds_b);
+    if (put_rect(&out, l, t, r - l, b - t) != 0)
+        return window->frame;
+    return out;
+}
+
+static int rect_equal(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+rmgui_input_result_t rmgui_window_frame_drag(
+    rmgui_window_frame_drag_t *self, const rmgui_window_frame_window_t *window,
+    rmgui_size_t min_size, rmgui_rect_t bounds, const rmgui_input_t *in,
+    rmgui_rect_t *out_frame)
+{
+    rmgui_input_result_t r = result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    int held;
+
+    if (self == NULL || window == NULL || in == NULL || out_frame == NULL ||
+        bounds.w <= 0 || bounds.h <= 0)
+        return r;
+    held = self->part != RMGUI_WINDOW_FRAME_PART_NONE;
+    switch (in->kind) {
+    case RMGUI_INPUT_KIND_POINTER_PRESS:
+        if (!held) {
+            rmgui_window_frame_part_t part = rmgui_window_frame_part_at(
+                window, in->u.pointer.x, in->u.pointer.y);
+            if (part == RMGUI_WINDOW_FRAME_PART_NONE)
+                return r;
+            self->part = part;
+            self->grab_x = in->u.pointer.x;
+            self->grab_y = in->u.pointer.y;
+            self->start = window->frame;
+        }
+        r.consumed = 1;
+        break;
+    case RMGUI_INPUT_KIND_POINTER_MOVE:
+    case RMGUI_INPUT_KIND_POINTER_RELEASE:
+        if (!held)
+            return r;
+        *out_frame = dragged_frame(self, window, min_size, bounds,
+                                   in->u.pointer.x, in->u.pointer.y);
+        if (!rect_equal(*out_frame, window->frame)) {
+            r.kind = RMGUI_INPUT_RESULT_CHANGE;
+            r.value = (int)self->part;
+        }
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE)
+            self->part = RMGUI_WINDOW_FRAME_PART_NONE;
+        r.consumed = 1;
+        break;
+    case RMGUI_INPUT_KIND_POINTER_LEAVE:
+        if (!held)
+            return r;
+        self->part = RMGUI_WINDOW_FRAME_PART_NONE;
+        r.consumed = 1;
+        break;
+    case RMGUI_INPUT_KIND_FOCUS_IN:
+    case RMGUI_INPUT_KIND_FOCUS_OUT:
+    case RMGUI_INPUT_KIND_WHEEL:
+    case RMGUI_INPUT_KIND_KEY:
+    case RMGUI_INPUT_KIND_TEXT:
+        return r;
+    }
+    r.captured = self->part != RMGUI_WINDOW_FRAME_PART_NONE;
     return r;
 }

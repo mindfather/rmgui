@@ -75,7 +75,7 @@ int rmgui_layout_overlay_declare(rmgui_layout_t *k, const rmgui_layout_overlay_t
                                  uint16_t *handle)
 {
     if (!k || !overlay || k->overlay_count == RMGUI_LAYOUT_MAX_OVERLAYS ||
-        (unsigned)overlay->mode > RMGUI_LAYOUT_OVERLAY_MODE_MODAL ||
+        (unsigned)overlay->mode > RMGUI_LAYOUT_OVERLAY_MODE_MODELESS ||
         (unsigned)overlay->placement > RMGUI_LAYOUT_PLACE_AT_POINTER)
         return -1;
     k->overlays[k->overlay_count] = *overlay;
@@ -100,7 +100,8 @@ rmgui__layout_overlay_front(const rmgui_layout_snapshot_t *snapshot)
 {
     size_t i;
     for (i = snapshot->overlay_count; i > 0; --i)
-        if (snapshot->overlay_layers[i - 1u].mode != RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP)
+        if (snapshot->overlay_layers[i - 1u].mode == RMGUI_LAYOUT_OVERLAY_MODE_POPUP ||
+            snapshot->overlay_layers[i - 1u].mode == RMGUI_LAYOUT_OVERLAY_MODE_MODAL)
             return &snapshot->overlay_layers[i - 1u];
     return NULL;
 }
@@ -133,19 +134,37 @@ static int hit(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, int id
     return rmgui_layout_contains(n, x, y) ? idx : -1;
 }
 
+/* 1 when `layer` is MODELESS and every overlay from its node up to the
+ * published root is declared MODELESS, so it shares the root's input. */
+static int joins_root(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s,
+                      const rmgui_layout_overlay_layer_t *layer)
+{
+    int node;
+    if (layer->mode != RMGUI_LAYOUT_OVERLAY_MODE_MODELESS || layer->node >= k->node_count ||
+        layer->node >= s->node_count)
+        return 0;
+    for (node = layer->node; node >= 0 && (size_t)node != s->root; node = k->nodes[node].parent)
+        if (k->nodes[node].overlay &&
+            k->overlays[k->nodes[node].overlay - 1u].mode != RMGUI_LAYOUT_OVERLAY_MODE_MODELESS)
+            return 0;
+    return node >= 0;
+}
+
 int rmgui_layout_hit_test(const rmgui_layout_t *k, int x, int y, size_t *index)
 {
     const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(k);
     const rmgui_layout_overlay_layer_t *front;
-    size_t scope;
-    int found;
+    size_t scope, i;
+    int found = -1;
     if (!s || !index)
         return -1;
     front = rmgui__layout_overlay_front(s);
+    for (i = front ? 0 : s->overlay_count; i > 0 && found < 0; --i)
+        if (joins_root(k, s, &s->overlay_layers[i - 1u]))
+            found = hit(k, s, s->overlay_layers[i - 1u].node, x, y);
     scope = front ? front->node : s->root;
-    if (scope >= k->node_count || scope >= s->node_count)
-        return -1;
-    found = hit(k, s, (int)scope, x, y);
+    if (found < 0 && scope < k->node_count && scope < s->node_count)
+        found = hit(k, s, (int)scope, x, y);
     if (found < 0)
         return -1;
     *index = (size_t)found;
