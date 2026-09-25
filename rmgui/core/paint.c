@@ -128,14 +128,14 @@ void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
         rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, color);
 }
 
-/* The kernel's measured prefix, then U+2026 where the prefix ends when it
+/* The kernel's measured prefix, then "..." where the prefix ends when it
  * ellipsized: the two runs rmgui__layout_measure_ellipsis measured. */
 static void paint_truncated(rmgui_fb_t *fb, rmgui_font_t *font,
                             const rmgui_layout_snapshot_node_t *node,
                             const char *text, size_t length, int font_px,
                             rmgui_color_t color)
 {
-    static const char ellipsis[] = "\xe2\x80\xa6";
+    static const char ellipsis[] = "...";
     size_t bytes = node->text_bytes < length ? node->text_bytes : length;
     int64_t x;
 

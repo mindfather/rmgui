@@ -199,10 +199,10 @@ int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
  * horizontal overflow policy. */
 int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                     int max_w, int *out_w, int *out_h);
-/* Widest UTF-8 prefix whose width plus the width of U+2026 fits `max_w`,
+/* Widest UTF-8 prefix whose width plus the width of "..." fits `max_w`,
  * the two measured as separate runs, as rmgui_paint_paragraph paints them:
  * *out_bytes is the prefix length and *out_ellipsis 1, or both 0 when not
- * even U+2026 alone fits. */
+ * even "..." alone fits. */
 int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                    int max_w, int natural_h, int *out_w, int *out_h,
                                    unsigned *out_bytes, uint8_t *out_ellipsis);

@@ -179,7 +179,7 @@ typedef struct {
      * otherwise. */
     int flow_w;
     /* Ellipsis text leaves: the fitted UTF-8 prefix length and whether
-     * U+2026 follows it. Painters never re-fit. */
+     * "..." follows it. Painters never re-fit. */
     unsigned text_bytes;
     uint8_t text_ellipsis, text_truncated;
     /* 1 when the node is not hidden and rect meets clip. */

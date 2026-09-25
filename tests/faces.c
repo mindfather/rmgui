@@ -12,7 +12,8 @@
  * slider's track ends, a dropdown closed by an outside press, a DISABLED
  * element staying silent, a tab or field disabled mid-press, tab HOME/END
  * skipping disabled tabs, a window drag stopping at its minimum and bounds,
- * and a button acting on keys it was never given FOCUS_IN for.
+ * a button acting on keys it was never given FOCUS_IN for, and an ellipsized
+ * text leaf painting glyphs the font has.
  *
  * usage: faces <font.ttf>
  */
@@ -546,6 +547,72 @@ static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
            "window frame painted with a NULL record or window");
 }
 
+/*
+ * An ELLIPSIS text leaf narrower than its text paints the kernel's fitted
+ * prefix and then "..." where it ends, pixel for pixel what rmgui_font_draw
+ * paints for those two runs. A painter that appends a code point outside the
+ * font's repertoire paints the replacement glyph there instead.
+ */
+static void check_ellipsis_paint(rmgui_fb_t *fb)
+{
+    static rmgui_layout_t kernel;
+    static const char text[] = "an ellipsized label wider than its box";
+    const rmgui_color_t ink = {230, 230, 230, 255};
+    const rmgui_layout_snapshot_node_t *node;
+    rmgui_layout_node_t leaf;
+    rmgui_fb_t expected;
+    size_t index = 0;
+    int dots_x, dots_w;
+
+    rmgui_layout_init(&kernel);
+    rmgui_layout_set_text_measure(&kernel, rmgui_font_measure_layout, &g_font);
+    memset(&leaf, 0, sizeof leaf);
+    leaf.id = 1;
+    leaf.kind = RMGUI_LAYOUT_NODE_KIND_TEXT;
+    leaf.text = text;
+    leaf.font_px = 14;
+    leaf.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
+    if (rmgui_layout_add_root(&kernel, &leaf, &index) != 0 ||
+        rmgui_layout_arrange(&kernel, index, (rmgui_rect_t){10, 10, 90, 24}) != 0 ||
+        (node = rmgui_layout_snapshot_node(&kernel, index)) == NULL) {
+        printf("FAIL %s:%d ellipsis leaf could not be arranged\n", __FILE__, __LINE__);
+        ++failures;
+        return;
+    }
+    EXPECT(node->text_truncated && node->text_ellipsis && node->text_bytes > 0 &&
+               node->text_bytes < sizeof text - 1u,
+           "ellipsis leaf published truncated=%u ellipsis=%u bytes=%u",
+           node->text_truncated, node->text_ellipsis, node->text_bytes);
+    dots_x = node->text_x + rmgui_font_measure(&g_font, text, node->text_bytes, 14);
+    dots_w = rmgui_font_measure(&g_font, "...", 3, 14);
+    EXPECT(dots_x + dots_w <= node->rect.x + node->rect.w &&
+               node->clip.x <= node->rect.x && node->clip.y <= node->rect.y &&
+               node->clip.x + node->clip.w >= node->rect.x + node->rect.w &&
+               node->clip.y + node->clip.h >= node->rect.y + node->rect.h,
+           "ellipsis run [%d, %d) or rect not inside the leaf's clip", dots_x,
+           dots_x + dots_w);
+
+    if (rmgui_fb_alloc(&expected, FB_W, FB_H) != 0) {
+        printf("FAIL %s:%d rmgui_fb_alloc\n", __FILE__, __LINE__);
+        ++failures;
+        return;
+    }
+    blank(fb);
+    rmgui_paint_paragraph(fb, &g_font, node, text, 14, ink);
+    blank(&expected);
+    rmgui_font_draw(&g_font, &expected, node->rect, node->text_x, node->text_y, text,
+                    node->text_bytes, 14, ink);
+    rmgui_font_draw(&g_font, &expected, node->rect, dots_x, node->text_y, "...", 3, 14,
+                    ink);
+    EXPECT(painted_inside(&expected, (rmgui_rect_t){dots_x, node->rect.y, dots_w,
+                                                    node->rect.h}) > 0,
+           "three full stops painted nothing");
+    EXPECT(memcmp(fb->pixels, expected.pixels,
+                  (size_t)FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL) == 0,
+           "ellipsis leaf is not its prefix followed by three full stops");
+    rmgui_fb_free(&expected);
+}
+
 static int rect_eq(rmgui_rect_t r, int x, int y, int w, int h)
 {
     return r.x == x && r.y == y && r.w == w && r.h == h;
@@ -870,6 +937,7 @@ int main(int argc, char **argv)
     check_tab_disabled_mid_press();
     check_field_disabled_mid_drag();
     check_window_frame_refusals(&fb, before);
+    check_ellipsis_paint(&fb);
     check_window_frame_drag();
     check_keys_without_focus_in();
     check_disabled_silent();

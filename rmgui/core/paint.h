@@ -66,7 +66,7 @@ void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
  * Paints one TEXT node as the kernel published it through `font`, writing
  * only pixels inside the intersection of `node->rect` and `node->clip`:
  *   - `text_truncated`: the first `text_bytes` bytes of `text` as one line
- *     at (text_x, text_y), followed, when `text_ellipsis`, by U+2026 drawn
+ *     at (text_x, text_y), followed, when `text_ellipsis`, by "..." drawn
  *     where that prefix ends (the two runs the kernel measured);
  *   - otherwise every line rmgui_text_flow_line_prefix produces at the
  *     published `flow_w` (0: lines end only at newlines), one line height
