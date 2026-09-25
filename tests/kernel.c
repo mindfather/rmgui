@@ -1,152 +1,565 @@
+/* kernel.c - the layout kernel's contracts: building, arrangement,
+ * incremental re-arrangement, scroll viewports, overlays, focus, stack depth,
+ * and the window-frame chrome catalog. */
 #include "rmgui/rmgui.h"
 #include <assert.h>
-#include <stdio.h>
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
-static size_t load(rmgui_layout_t *k, const char *pkg, const char *kind) {
-    const char *kinds[] = {kind}; size_t slot = 99;
-    rmgui_package_manifest_t m = {pkg, "1.0.0", 1, kinds, 1, 0, 0};
-    assert(rmgui_package_load(k, &m, &slot) == 0); return slot;
-}
+/* Kernels are large; tests share one static instance. */
+static rmgui_layout_t g_k;
+static unsigned g_measures;
+static const char *g_stack_top;
+static size_t g_stack_depth;
 
-/*
- * #290 stack budget. rmgui_layout_arrange used to hold its rollback snapshot in two
- * locals (rmgui_layout_node_t[512] + rmgui_scroll_t[16] = 133 KB of frame), which is
- * more than the whole 64 KB stack an emscripten link hands the browser
- * client: every arranged frame wrote through the bottom of the stack and
- * the trap surfaced as "memory access out of bounds" inside the match
- * pump. Nothing about that is browser-specific except the stack size, so
- * the budget is asserted here, natively, from the deepest point of a real
- * arrange: the text-measure seam, which the kernel calls from inside
- * measure_text_leaf under arrange_node's recursion.
- */
-#define ARRANGE_STACK_BUDGET 65536
-static const char *g_arrange_stack_top;
-static size_t g_arrange_stack_depth;
-
-static int measure_stack_depth(void *ud, const char *text, int font_px,
-                               int max_w, int *out_w, int *out_h) {
+/* Fixed-pitch fake font: every byte is px/2+1 wide, a line is px+2 tall;
+ * max_w > 0 wraps into ceil(w / max_w) lines. */
+static int fake_measure(void *ud, const char *text, int px, int max_w, int *w, int *h)
+{
     char here;
-    size_t depth = (size_t)(g_arrange_stack_top - &here);
-    (void)ud; (void)max_w;
-    if (depth > g_arrange_stack_depth) g_arrange_stack_depth = depth;
-    *out_w = (int)strlen(text) * (font_px / 2 + 1);
-    *out_h = font_px + 2;
+    size_t depth = g_stack_top ? (size_t)(g_stack_top - &here) : 0;
+    int width = (int)strlen(text) * (px / 2 + 1), lines = 1;
+    (void)ud;
+    if (depth > g_stack_depth)
+        g_stack_depth = depth;
+    g_measures++;
+    if (max_w > 0 && width > max_w) {
+        lines = (width + max_w - 1) / max_w;
+        width = max_w;
+    }
+    *w = width;
+    *h = lines * (px + 2);
     return 0;
 }
 
-static void test_arrange_stack_budget(void) {
-    rmgui_layout_t k; rmgui_layout_node_t n; size_t slot, root, leaf; char base;
-    rmgui_layout_init(&k); slot=load(&k,"org.test.stack","org.test.stack.window");
-    rmgui_layout_set_text_measure(&k, measure_stack_depth, NULL);
-    memset(&n,0,sizeof(n)); n.id=1; n.kind=RMGUI_LAYOUT_NODE_KIND_VBOX; n.first_child=1;
-    n.next_sibling=-1; n.align=RMGUI_LAYOUT_ALIGN_STRETCH; n.overflow=RMGUI_LAYOUT_OVERFLOW_CLIP;
-    assert(rmgui_layout_node_add(&k,slot,&n,&root)==0);
-    memset(&n,0,sizeof(n)); n.id=2; n.kind=RMGUI_LAYOUT_NODE_KIND_TEXT; n.parent=0;
-    n.first_child=-1; n.next_sibling=-1; n.text="arrange stack budget";
-    n.font_px=12; n.overflow=RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
-    assert(rmgui_layout_node_add(&k,slot,&n,&leaf)==0);
-    g_arrange_stack_top = &base;
-    g_arrange_stack_depth = 0;
-    assert(rmgui_layout_arrange(&k,root,0,0,120,40)==0);
-    assert(g_arrange_stack_depth > 0);
-    printf("uk kernel: arrange stack depth %zu bytes (budget %d)\n",
-           g_arrange_stack_depth, ARRANGE_STACK_BUDGET);
-    assert(g_arrange_stack_depth < ARRANGE_STACK_BUDGET);
-    rmgui_layout_set_text_measure(&k, NULL, NULL);
+static rmgui_layout_node_t decl(uint64_t id, rmgui_layout_node_kind_t kind)
+{
+    rmgui_layout_node_t n;
+    memset(&n, 0, sizeof n);
+    n.id = id;
+    n.kind = kind;
+    return n;
 }
 
-static void test_layout_determinism_and_hit(void) {
-    rmgui_layout_t k; rmgui_layout_node_t n; rmgui_layout_node_t first[3]; size_t slot, root, a, b;
-    rmgui_layout_init(&k); slot=load(&k,"org.test.layout","org.test.window");
-    memset(&n,0,sizeof(n)); n.id=1; n.kind=RMGUI_LAYOUT_NODE_KIND_HBOX; n.first_child=1;
-    n.next_sibling=-1; n.pad_l=3; n.pad_r=3; n.pad_t=2; n.pad_b=2; n.gap=5;
-    n.align=RMGUI_LAYOUT_ALIGN_STRETCH; n.overflow=RMGUI_LAYOUT_OVERFLOW_CLIP;
-    assert(rmgui_layout_node_add(&k,slot,&n,&root)==0);
-    memset(&n,0,sizeof(n)); n.id=2; n.kind=RMGUI_LAYOUT_NODE_KIND_FIXED; n.parent=0; n.first_child=-1;
-    n.next_sibling=2; n.preferred_w=20; n.preferred_h=10;
-    assert(rmgui_layout_node_add(&k,slot,&n,&a)==0);
-    n.id=3; n.next_sibling=-1; n.preferred_w=30;
-    assert(rmgui_layout_node_add(&k,slot,&n,&b)==0);
-    assert(root==0 && a==1 && b==2); assert(rmgui_layout_arrange(&k,root,7,9,101,30)==0);
-    memcpy(first,k.nodes,sizeof(first));
-    memset(&k.nodes[0].x,0,sizeof(int)*4); memset(&k.nodes[1].x,0,sizeof(int)*4); memset(&k.nodes[2].x,0,sizeof(int)*4);
-    assert(rmgui_layout_arrange(&k,root,7,9,101,30)==0);
-    assert(memcmp(first,k.nodes,sizeof(first))==0);
-    assert(rmgui_layout_hit_test(&k,root,k.nodes[2].x,k.nodes[2].y)->id==3);
+static rmgui_layout_node_t fixed(uint64_t id, int w, int h)
+{
+    rmgui_layout_node_t n = decl(id, RMGUI_LAYOUT_NODE_KIND_FIXED);
+    n.preferred_w = w;
+    n.preferred_h = h;
+    return n;
 }
 
-static void test_quota_recovery(void) {
-    rmgui_layout_t k; size_t slot; rmgui_package_quota_t q={100001,0,0,0,0};
-    rmgui_layout_init(&k); slot=load(&k,"org.test.quota","org.test.quota.window");
-    assert(rmgui_package_charge(&k,slot,q)==-1); assert(k.packages[slot].state==RMGUI_PACKAGE_STATE_KILLED);
-    assert(k.recovery_shell_operable==1);
+static size_t add(int parent, const rmgui_layout_node_t *n)
+{
+    size_t index = 9999;
+    if (parent < 0)
+        assert(rmgui_layout_add_root(&g_k, n, &index) == 0);
+    else
+        assert(rmgui_layout_add_child(&g_k, (size_t)parent, n, &index) == 0);
+    return index;
 }
 
-
-static void test_registry_generation(void) {
-    rmgui_layout_t k; size_t oldslot,newslot; uint64_t oldgen; rmgui_package_window_t *w;
-    const char *kinds[]={"org.test.settings"};
-    rmgui_package_manifest_t good={"org.test.operator","2.0.0",1,kinds,1,0,0};
-    rmgui_package_manifest_t bad={"org.test.operator","2.0.0",99,kinds,1,0,0};
-    rmgui_layout_init(&k); oldslot=load(&k,"org.test.operator","org.test.settings"); oldgen=k.packages[oldslot].generation;
-    assert(rmgui_package_reload(&k,oldslot,&bad,&newslot)==-1); assert(k.packages[oldslot].state==RMGUI_PACKAGE_STATE_ACTIVE);
-    assert(rmgui_package_reload(&k,oldslot,&good,&newslot)==0); assert(k.packages[newslot].generation>oldgen);
-    assert(rmgui_package_window_create(&k,"org.test.settings",&w)==0); assert(w->provider_generation==oldgen);
-    /* First registered generation owns the stable kind until old instances drain. */
-    assert(rmgui_package_window_close(&k, w) == 0);
-    assert(rmgui_package_unload(&k,oldslot)==0);
-    assert(rmgui_package_window_create(&k,"org.test.settings",&w)==0); assert(w->provider_generation==k.packages[newslot].generation);
+static rmgui_rect_t rect_of(size_t index)
+{
+    const rmgui_layout_snapshot_node_t *s = rmgui_layout_snapshot_node(&g_k, index);
+    assert(s != NULL);
+    return s->rect;
 }
 
-static void test_window_close_lifecycle(void) {
-    rmgui_layout_t k;
-    rmgui_layout_t foreign_kernel;
-    rmgui_package_window_t *old_window;
-    rmgui_package_window_t *reused;
-    rmgui_package_window_t foreign;
-    size_t old_slot;
-    size_t new_slot;
-    size_t retained_count;
-    uint64_t old_id;
-    uint64_t old_generation;
-    const char *kinds[] = {"org.test.close.window"};
-    rmgui_package_manifest_t next = {
-        "org.test.close", "2.0.0", 1, kinds, 1, 0, 0
-    };
+static int rect_is(rmgui_rect_t r, int x, int y, int w, int h);
 
-    rmgui_layout_init(&k);
-    rmgui_layout_init(&foreign_kernel);
-    old_slot = load(&k, "org.test.close", kinds[0]);
-    assert(rmgui_package_window_create(&k, kinds[0], &old_window) == 0);
-    old_id = old_window->id;
-    old_generation = old_window->provider_generation;
-    retained_count = k.window_count;
-    assert(k.packages[old_slot].used.windows == 1);
+static void fresh(void)
+{
+    rmgui_layout_init(&g_k);
+    rmgui_layout_set_text_measure(&g_k, fake_measure, NULL);
+    g_measures = 0;
+}
 
-    foreign = *old_window;
-    assert(rmgui_package_window_close(&k, &foreign) == -1);
-    assert(rmgui_package_window_close(&foreign_kernel, old_window) == -1);
-    assert(old_window->open && k.packages[old_slot].used.windows == 1);
+static void test_layout_determinism_and_hit(void)
+{
+    rmgui_layout_node_t n;
+    const rmgui_layout_snapshot_t *s;
+    static rmgui_layout_snapshot_t first;
+    size_t root, a, b, hit;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+    n.pad_l = n.pad_r = 3; n.pad_t = n.pad_b = 2; n.gap = 5;
+    n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    root = add(-1, &n);
+    n = fixed(2, 20, 10); a = add((int)root, &n);
+    n = fixed(3, 30, 10); b = add((int)root, &n);
+    assert(root == 0 && a == 1 && b == 2);
+    assert(rmgui_layout_snapshot(&g_k) == NULL);
+    assert(rmgui_layout_arrange(&g_k, root, 7, 9, 101, 30) == 0);
+    assert(rect_is(rect_of(root), 7, 9, 101, 30));
+    assert(rect_is(rect_of(a), 10, 11, 20, 26));
+    assert(rect_is(rect_of(b), 35, 11, 30, 26));
+    s = rmgui_layout_snapshot(&g_k);
+    assert(s->node_count == 3 && s->paint_count == 3 && s->root == root);
+    first = *s;
+    /* Nothing changed: no new generation, identical publication. */
+    assert(rmgui_layout_arrange(&g_k, root, 7, 9, 101, 30) == 0);
+    assert(rmgui_layout_snapshot(&g_k)->generation == first.generation);
+    assert(memcmp(rmgui_layout_snapshot(&g_k)->nodes, first.nodes,
+                  3 * sizeof first.nodes[0]) == 0);
+    /* A new box publishes a new generation. */
+    assert(rmgui_layout_arrange(&g_k, root, 7, 9, 111, 30) == 0);
+    assert(rmgui_layout_snapshot(&g_k)->generation == first.generation + 1);
+    assert(rect_is(rect_of(b), 35, 11, 30, 26));
+    assert(rmgui_layout_hit_test(&g_k, 36, 12, &hit) == 0 && hit == b);
+    assert(rmgui_layout_hit_test(&g_k, 8, 10, &hit) == 0 && hit == root);
+    assert(rmgui_layout_hit_test(&g_k, 500, 10, &hit) == -1);
+}
 
-    assert(rmgui_package_reload(&k, old_slot, &next, &new_slot) == 0);
-    assert(k.packages[new_slot].generation != old_generation);
-    assert(rmgui_package_window_close(&k, old_window) == 0);
-    assert(!old_window->open && !old_window->recovery);
-    assert(k.packages[old_slot].used.windows == 0);
-    assert(k.packages[new_slot].used.windows == 0);
-    assert(rmgui_package_window_close(&k, old_window) == -1);
+static void test_build_refusals(void)
+{
+    rmgui_layout_node_t n, got;
+    rmgui_layout_links_t links;
+    rmgui_layout_grid_t grid;
+    uint16_t handle;
+    size_t root, leaf, scroll, index, i;
+    int parent;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    root = add(-1, &n);
+    n = fixed(2, 5, 5); n.mar_l = -3; n.text = "t"; n.corner_radius = 99;
+    leaf = add((int)root, &n);
+    assert(rmgui_layout_node_get(&g_k, leaf, &got) == 0);
+    assert(got.id == 2 && got.preferred_w == 5 && got.mar_l == -3 && got.corner_radius == 64);
+    links = rmgui_layout_links(&g_k, leaf);
+    assert(links.parent == (int)root && links.first_child == -1 && links.next_sibling == -1);
+    assert(rmgui_layout_find(&g_k, 2, &index) == 0 && index == leaf);
+    assert(rmgui_layout_find(&g_k, 77, &index) == -1);
 
-    assert(rmgui_package_unload(&k, old_slot) == 0);
-    assert(rmgui_package_window_create(&k, kinds[0], &reused) == 0);
-    assert(reused == old_window);
-    assert(reused->id != old_id && reused->open);
-    assert(reused->provider_generation == k.packages[new_slot].generation);
-    assert(k.window_count == retained_count);
-    assert(k.packages[new_slot].used.windows == 1);
-    assert(rmgui_package_window_close(&k, reused) == 0);
-    assert(k.packages[new_slot].used.windows == 0);
+    n = fixed(3, 1, 1);
+    assert(rmgui_layout_add_child(&g_k, leaf, &n, &index) == -1);     /* leaf parent */
+    n = fixed(2, 1, 1);
+    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* duplicate id */
+    n = fixed(0, 1, 1);
+    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* id 0 */
+    n = fixed(3, 1, 1); n.flex = RMGUI_LAYOUT_MAX_FLEX + 1u;
+    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* flex bound */
+    n = fixed(3, 1, 1); n.pad_l = INT16_MAX + 1;
+    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* inset range */
+    n = decl(3, RMGUI_LAYOUT_NODE_KIND_GRID);
+    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);     /* grid without handle */
+    assert(rmgui_layout_node_get(&g_k, 2, &got) == -1);              /* nothing was added */
+    assert(rmgui_layout_find(&g_k, 3, &index) == -1);
+
+    memset(&grid, 0, sizeof grid);
+    grid.column_count = 1;
+    grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
+    grid.columns[0].value = (int)RMGUI_LAYOUT_MAX_FLEX + 1;
+    assert(rmgui_layout_grid_declare(&g_k, &grid, &handle) == -1);
+
+    n = decl(3, RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    scroll = add((int)root, &n);
+    n = fixed(4, 1, 1);
+    add((int)scroll, &n);
+    n = fixed(5, 1, 1);
+    assert(rmgui_layout_add_child(&g_k, scroll, &n, &index) == -1);   /* second scroll child */
+
+    for (i = 0; i + 2 < RMGUI_LAYOUT_MAX_CHILDREN; ++i) {             /* fill root to the cap */
+        n = fixed(100 + i, 1, 1);
+        add((int)root, &n);
+    }
+    n = fixed(99, 1, 1);
+    assert(rmgui_layout_add_child(&g_k, root, &n, &index) == -1);
+
+    parent = (int)root;                                                /* depth cap */
+    for (i = 1; i <= RMGUI_LAYOUT_MAX_DEPTH; ++i) {
+        size_t next;
+        n = decl(1000 + i, RMGUI_LAYOUT_NODE_KIND_VBOX);
+        if (i == 1) {
+            assert(rmgui_layout_add_root(&g_k, &n, &next) == 0);
+        } else {
+            next = add(parent, &n);
+        }
+        parent = (int)next;
+    }
+    n = fixed(2000, 1, 1);
+    add(parent, &n);                                                   /* depth 32 */
+    n = decl(2001, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    index = add(parent, &n);
+    n = fixed(2002, 1, 1);
+    assert(rmgui_layout_add_child(&g_k, index, &n, &i) == -1);        /* depth 33 */
+
+    n = fixed(2, 9, 9);
+    assert(rmgui_layout_update(&g_k, leaf, &n) == 0);
+    assert(rmgui_layout_node_get(&g_k, leaf, &got) == 0 && got.preferred_w == 9);
+    n.kind = RMGUI_LAYOUT_NODE_KIND_SPACER;
+    assert(rmgui_layout_update(&g_k, leaf, &n) == -1);                /* kind is fixed */
+    n = fixed(5, 9, 9);
+    assert(rmgui_layout_update(&g_k, leaf, &n) == -1);                /* id is fixed */
+
+    rmgui_layout_reset(&g_k);                                          /* node cap + id index */
+    for (i = 0; i < RMGUI_LAYOUT_MAX_NODES; ++i) {
+        n = fixed((uint64_t)(i * 7919u + 1u), 1, 1);
+        assert(rmgui_layout_add_root(&g_k, &n, &index) == 0 && index == i);
+    }
+    n = fixed(UINT64_MAX, 1, 1);
+    assert(rmgui_layout_add_root(&g_k, &n, &index) == -1);
+    for (i = 0; i < RMGUI_LAYOUT_MAX_NODES; ++i)
+        assert(rmgui_layout_find(&g_k, (uint64_t)(i * 7919u + 1u), &index) == 0 && index == i);
+}
+
+/* Scroll content: VBOX of `rows` 20-px FIXED rows under a SCROLL node that
+ * takes the rest of a VBOX root. Returns the first row's index. */
+static size_t scroll_fixture(rmgui_scroll_visibility_t bar, uint16_t *handle, size_t *view,
+                             int rows)
+{
+    rmgui_layout_node_t n;
+    rmgui_scroll_t sd;
+    size_t root, content, first = 0;
+    int i;
+    fresh();
+    memset(&sd, 0, sizeof sd);
+    sd.axes = RMGUI_SCROLL_AXES_Y;
+    sd.scrollbar = bar;
+    assert(rmgui_layout_scroll_declare(&g_k, 42, &sd, handle) == 0);
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    root = add(-1, &n);
+    n = fixed(2, 0, 10);
+    add((int)root, &n);
+    n = decl(3, RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    n.flex = 1;
+    n.scroll = *handle;
+    *view = add((int)root, &n);
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    content = add((int)*view, &n);
+    for (i = 0; i < rows; ++i) {
+        size_t r;
+        n = fixed(10 + (uint64_t)i, 0, 20);
+        r = add((int)content, &n);
+        if (i == 0)
+            first = r;
+    }
+    return first;
+}
+
+/* An offset change re-arranges the viewport although no declaration and no
+ * ancestor changed. */
+static void test_scroll_offset_rearranges(void)
+{
+    uint16_t handle;
+    size_t view, row = scroll_fixture(RMGUI_SCROLL_VISIBILITY_AUTOMATIC, &handle, &view, 10);
+    rmgui_scroll_t *s;
+    uint64_t generation;
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(rect_of(row).y == 10);
+    generation = rmgui_layout_snapshot(&g_k)->generation;
+    s = rmgui_layout_scroll_state(&g_k, handle);
+    assert(s != NULL && s->content_h == 200 && s->viewport_h == 100);
+    s->offset_y = 40;
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(rmgui_layout_snapshot(&g_k)->generation == generation + 1);
+    assert(rect_of(row).y == 10 - 40);
+    assert(rect_is(rect_of(view), 0, 10, 100, 100));
+    s->offset_y = 1000;                                                /* clamped */
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(s->offset_y == 100 && rect_of(row).y == 10 - 100);
+}
+
+/* A hidden scrollbar hides the bar, not the scrolling. */
+static void test_scroll_hidden_bar_keeps_offset(void)
+{
+    uint16_t handle;
+    size_t view, row = scroll_fixture(RMGUI_SCROLL_VISIBILITY_HIDDEN, &handle, &view, 10);
+    rmgui_scroll_t *s;
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    s = rmgui_layout_scroll_state(&g_k, handle);
+    s->offset_y = 40;
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 100, 110) == 0);
+    assert(s->offset_y == 40 && rect_of(row).y == 10 - 40);
+    assert(s->viewport_w == 100 && s->bar_w == 0);
+    assert(rect_of(row).w == 100);
+}
+
+/* Content whose height depends on width is measured at the width it is
+ * arranged at (after the vertical bar), so its bottom stays reachable. */
+static void test_scroll_content_measured_after_bar(void)
+{
+    static const char text[] =
+        "0123456789012345678901234567890123456789012345678901234567890123456789"
+        "012345678901234567890123456789";
+    rmgui_layout_node_t n;
+    rmgui_scroll_t sd, *s;
+    uint16_t handle;
+    size_t view, leaf;
+    rmgui_rect_t r;
+    fresh();
+    memset(&sd, 0, sizeof sd);
+    sd.axes = RMGUI_SCROLL_AXES_Y;
+    sd.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+    assert(rmgui_layout_scroll_declare(&g_k, 7, &sd, &handle) == 0);
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    n.scroll = handle;
+    view = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_TEXT);
+    n.text = text; n.font_px = 12; n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+    leaf = add((int)view, &n);
+    assert(rmgui_layout_arrange(&g_k, view, 0, 0, 140, 50) == 0);
+    s = rmgui_layout_scroll_state(&g_k, handle);
+    assert(s->viewport_w == 140 - RMGUI_SCROLL_BAR_WIDTH);
+    r = rect_of(leaf);
+    assert(r.w == 126 && r.h == 6 * 14 && s->content_h == r.h);
+    assert(rmgui_layout_snapshot_node(&g_k, leaf)->flow_w == 126);
+    s->offset_y = INT_MAX;
+    assert(rmgui_layout_arrange(&g_k, view, 0, 0, 140, 50) == 0);
+    r = rect_of(leaf);
+    assert(s->offset_y == 84 - 50 && r.y + r.h == 50);
+}
+
+/* A preferred-size change or hiding reflows the siblings. */
+static void test_resize_and_hide_reflow(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, a, b;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+    root = add(-1, &n);
+    n = fixed(2, 50, 10); a = add((int)root, &n);
+    n = fixed(3, 50, 10); b = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rect_of(b).x == 50);
+    n = fixed(2, 80, 10);
+    assert(rmgui_layout_update(&g_k, a, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rect_of(a).w == 80 && rect_of(b).x == 80);
+    n.hidden = 1;
+    assert(rmgui_layout_update(&g_k, a, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rect_of(b).x == 0);
+    assert(!rmgui_layout_snapshot_node(&g_k, a)->visible);
+    assert(rmgui_layout_snapshot(&g_k)->paint_count == 2);
+    n.hidden = 0;
+    assert(rmgui_layout_update(&g_k, a, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 200, 20) == 0);
+    assert(rect_of(b).x == 80 && rmgui_layout_snapshot_node(&g_k, a)->visible);
+}
+
+/* Flex shares are 64-bit and flex is bounded, so every target agrees. */
+static void test_flex_extremes(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, a, b;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_HBOX);
+    root = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_SPACER); n.flex = 2000000u;
+    assert(rmgui_layout_add_child(&g_k, root, &n, &a) == -1);
+    n.flex = RMGUI_LAYOUT_MAX_FLEX;
+    a = add((int)root, &n);
+    n = decl(3, RMGUI_LAYOUT_NODE_KIND_SPACER); n.flex = 1;
+    b = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 3000000, 10) == 0);
+    /* 3,000,000 * 65,535 overflows 32 bits; the exact split is 2,999,955 + 45. */
+    assert(rect_of(a).w == 2999955 && rect_of(b).x == 2999955 && rect_of(b).w == 45);
+}
+
+/* Each node is measured once per constraint: an 8-deep chain costs one text
+ * callback on the first arrangement and none when nothing changed. */
+static void test_measure_cache(void)
+{
+    rmgui_layout_node_t n;
+    size_t parent = 0, leaf;
+    int d;
+    fresh();
+    for (d = 0; d < 8; ++d) {
+        n = decl(1 + (uint64_t)d, RMGUI_LAYOUT_NODE_KIND_VBOX);
+        n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+        parent = d == 0 ? add(-1, &n) : add((int)parent, &n);
+    }
+    n = decl(100, RMGUI_LAYOUT_NODE_KIND_TEXT);
+    n.text = "label"; n.font_px = 12;
+    leaf = add((int)parent, &n);
+    g_measures = 0;
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 200, 100) == 0);
+    assert(g_measures == 1);
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 200, 100) == 0);
+    assert(g_measures == 1);
+    n.text = "longer label";                                          /* rewritten text */
+    assert(rmgui_layout_update(&g_k, leaf, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 200, 100) == 0);
+    assert(g_measures == 2 && rect_of(leaf).w == 200);
+    assert(rmgui_layout_arrange(&g_k, 0, 0, 0, 300, 100) == 0);       /* new box, same size */
+    assert(g_measures == 2 && rect_of(leaf).w == 300);
+}
+
+/* Arranges with the stack origin in this frame; called through a volatile
+ * pointer so no compiler folds it into a caller with large locals. */
+static int arrange_from_here(size_t root, int w, int h)
+{
+    char base;
+    int rc;
+    g_stack_top = &base;
+    g_stack_depth = 0;
+    rc = rmgui_layout_arrange(&g_k, root, 0, 0, w, h);
+    g_stack_top = NULL;
+    return rc;
+}
+static int (*volatile g_arrange_from_here)(size_t, int, int) = arrange_from_here;
+
+/* Depth 31 with an ELLIPSIS leaf stays inside a 64 KiB stack (the wasm
+ * default), measured from the caller to the text callback. */
+static void test_stack_depth(void)
+{
+    rmgui_layout_node_t n;
+    size_t parent = 0, leaf;
+    int d;
+    fresh();
+    for (d = 0; d < 31; ++d) {
+        n = decl(1 + (uint64_t)d, RMGUI_LAYOUT_NODE_KIND_VBOX);
+        n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+        parent = d == 0 ? add(-1, &n) : add((int)parent, &n);
+    }
+    n = decl(100, RMGUI_LAYOUT_NODE_KIND_TEXT);
+    n.text = "a label long enough to need an ellipsis at sixty pixels";
+    n.font_px = 12; n.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
+    leaf = add((int)parent, &n);
+    assert(g_arrange_from_here(0, 60, 40) == 0);
+    printf("layout kernel: depth-31 ellipsis arrange stack %zu bytes (budget 65536)\n",
+           g_stack_depth);
+    assert(g_stack_depth > 0 && g_stack_depth < 65536);
+    /* Five 7-px bytes plus the 3-byte ellipsis fit 60 px. */
+    assert(rmgui_layout_snapshot_node(&g_k, leaf)->text_bytes == 5);
+    assert(rmgui_layout_snapshot_node(&g_k, leaf)->text_ellipsis);
+    assert(rmgui_layout_snapshot_node(&g_k, leaf)->text_truncated);
+}
+
+static void test_focus_traversal(void)
+{
+    rmgui_layout_node_t n;
+    size_t root, a, b, c, got;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    root = add(-1, &n);
+    n = fixed(2, 10, 10); n.focusable = 1; a = add((int)root, &n);
+    n = fixed(3, 10, 10); b = add((int)root, &n);
+    n = fixed(4, 10, 10); n.focusable = 1; c = add((int)root, &n);
+    (void)b;
+    assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == -1);
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 50, 50) == 0);
+    assert(rmgui_focus_node(&g_k, &got) == -1);
+    assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == c);
+    assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_PREVIOUS, &got) == 0 && got == c);
+    assert(rmgui_focus_node(&g_k, &got) == 0 && got == c);
+    assert(rmgui_focus_set(&g_k, b) == -1);                            /* not focusable */
+    assert(rmgui_focus_set(&g_k, a) == 0 && rmgui_focus_node(&g_k, &got) == 0 && got == a);
+}
+
+/* A popup anchored below a node is placed there, owns hit testing and focus,
+ * and paints after the base tree. */
+static void test_overlay_popup(void)
+{
+    rmgui_layout_overlay_t o;
+    rmgui_layout_node_t n;
+    const rmgui_layout_snapshot_t *s;
+    uint16_t handle;
+    size_t layer, page, anchor, popup, item, got;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    layer = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    page = add((int)layer, &n);
+    n = fixed(3, 40, 20); n.focusable = 1; anchor = add((int)page, &n);
+    memset(&o, 0, sizeof o);
+    o.anchor_id = 3;
+    o.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
+    o.placement = RMGUI_LAYOUT_PLACE_BELOW;
+    assert(rmgui_layout_overlay_declare(&g_k, &o, &handle) == 0);
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX); n.overlay = handle;
+    assert(rmgui_layout_add_child(&g_k, page, &n, &popup) == -1);     /* not under a LAYER */
+    popup = add((int)layer, &n);
+    n = fixed(5, 30, 15); n.focusable = 1; item = add((int)popup, &n);
+    assert(rmgui_layout_arrange(&g_k, layer, 0, 0, 200, 100) == 0);
+    assert(rect_is(rect_of(popup), 0, 20, 30, 15));
+    s = rmgui_layout_snapshot(&g_k);
+    assert(s->overlay_count == 1 && s->overlay_layers[0].node == popup &&
+           s->overlay_layers[0].id == 4 && s->overlay_layers[0].invoker_id == 3);
+    assert(s->paint_order[s->paint_count - 1] == item);
+    assert(rmgui_layout_hit_test(&g_k, 5, 25, &got) == 0 && got == item);
+    assert(rmgui_layout_hit_test(&g_k, 5, 5, &got) == -1);            /* outside the popup */
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == item);
+    assert(rmgui_focus_traverse(&g_k, layer, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == item);
+    assert(rmgui_focus_set(&g_k, anchor) == -1);                       /* outside the scope */
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX); n.overlay = handle; n.hidden = 1;
+    assert(rmgui_layout_update(&g_k, popup, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, layer, 0, 0, 200, 100) == 0);
+    assert(rmgui_layout_snapshot(&g_k)->overlay_count == 0);
+    assert(rmgui_layout_hit_test(&g_k, 5, 5, &got) == 0 && got == anchor);
+}
+
+/* A refused arrangement leaves the published generation untouched. */
+static void test_refused_arrangement_keeps_snapshot(void)
+{
+    rmgui_layout_node_t n;
+    const rmgui_layout_snapshot_t *s;
+    uint64_t generation;
+    size_t root, box;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    root = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_HBOX); n.overflow = RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS;
+    box = add((int)root, &n);
+    n = fixed(3, 50, 10);
+    add((int)box, &n);
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 60, 20) == 0);
+    s = rmgui_layout_snapshot(&g_k);
+    generation = s->generation;
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 40, 20) == -1);
+    assert(rmgui_layout_snapshot(&g_k) == s && s->generation == generation);
+    assert(rect_is(rect_of(box), 0, 0, 60, 10));
+    assert(rmgui_layout_arrange(&g_k, root, 0, 0, 60, 20) == 0);
+    assert(rmgui_layout_snapshot(&g_k)->generation == generation + 1);
+}
+
+/* Nodes outside the arranged root publish only their id. */
+static void test_root_switch(void)
+{
+    rmgui_layout_node_t n;
+    size_t one, two;
+    fresh();
+    n = fixed(1, 10, 10); one = add(-1, &n);
+    n = fixed(2, 10, 10); two = add(-1, &n);
+    assert(rmgui_layout_arrange(&g_k, one, 0, 0, 10, 10) == 0);
+    assert(rmgui_layout_snapshot_node(&g_k, one)->visible);
+    assert(!rmgui_layout_snapshot_node(&g_k, two)->visible);
+    assert(rmgui_layout_arrange(&g_k, two, 0, 0, 10, 10) == 0);
+    assert(!rmgui_layout_snapshot_node(&g_k, one)->visible);
+    assert(rmgui_layout_snapshot_node(&g_k, one)->id == 1);
+    assert(rmgui_layout_snapshot_node(&g_k, two)->visible);
+}
+
+/* Scroll offsets survive a reset under their key; a full table evicts keys
+ * not redeclared since the reset. */
+static void test_scroll_keys(void)
+{
+    rmgui_scroll_t sd;
+    uint16_t handle, again;
+    uint64_t key;
+    fresh();
+    memset(&sd, 0, sizeof sd);
+    sd.axes = RMGUI_SCROLL_AXES_Y;
+    for (key = 1; key <= RMGUI_LAYOUT_MAX_SCROLLS; ++key)
+        assert(rmgui_layout_scroll_declare(&g_k, key, &sd, &handle) == 0);
+    assert(rmgui_layout_scroll_declare(&g_k, 1000, &sd, &handle) == -1);
+    assert(rmgui_layout_scroll_declare(&g_k, 5, &sd, &handle) == 0);
+    rmgui_layout_scroll_state(&g_k, handle)->offset_y = 33;
+    rmgui_layout_reset(&g_k);
+    assert(rmgui_layout_scroll_state(&g_k, handle) == NULL);
+    assert(rmgui_layout_scroll_declare(&g_k, 5, &sd, &again) == 0 && again == handle);
+    assert(rmgui_layout_scroll_state(&g_k, again)->offset_y == 33);
+    assert(rmgui_layout_scroll_declare(&g_k, 1000, &sd, &handle) == 0 && handle != again);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->offset_y == 0);
 }
 
 static int rect_is(rmgui_rect_t r, int x, int y, int w, int h) {
@@ -272,8 +685,8 @@ static void test_chrome_catalog(void) {
                d.metrics.taskbar_gap == c.clock_cell.x);
     assert(c.clock_cell.x == 1198 && c.clock_cell.w == 72);
 
-    /* A saturated middle cell pins the historical remainder ownership:
-     * cells before it receive the earlier ceiling division. */
+    /* A saturated middle cell: the cells before it receive the earlier
+     * ceiling division. */
     d.window_count = 3;
     d.taskbar_count = 3;
     d.windows[0].taskbar_desired_w = 1000;
@@ -301,142 +714,23 @@ static void test_chrome_catalog(void) {
     assert(rmgui_window_frame_catalog(NULL, &c) == -1);
 }
 
-static void test_manifest_window_constraints(void) {
-    rmgui_layout_t k; size_t slot; rmgui_package_window_t *w;
-    const char *kinds[] = {"org.test.constrained", "org.test.plain"};
-    rmgui_package_manifest_window_t cons[] = {
-        {.kind_id="org.test.constrained",
-         .default_w=320,.default_h=200,.min_w=100,.min_h=50,
-         .max_w=640,.max_h=480},
-        {.kind_id="org.test.plain"},
-    };
-    rmgui_package_manifest_t good = {"org.test.operator", "1.0.0", 1, kinds, 2, cons, 2};
-    rmgui_package_manifest_t bad; rmgui_package_window_kind_t before;
-    rmgui_package_manifest_window_t c_partial[] = {
-        {.kind_id="org.test.constrained",
-         .default_w=320,.min_w=100,.min_h=50,.max_w=640,.max_h=480}};
-    rmgui_package_manifest_window_t c_order[] = {
-        {.kind_id="org.test.constrained",
-         .default_w=100,.default_h=200,.min_w=320,.min_h=50,
-         .max_w=640,.max_h=480}};
-    rmgui_package_manifest_window_t c_unknown[] = {
-        {.kind_id="org.test.nope",
-         .default_w=320,.default_h=200,.min_w=100,.min_h=50,
-         .max_w=640,.max_h=480}};
-    rmgui_package_manifest_window_t c_dupe[] = {
-        {.kind_id="org.test.constrained",
-         .default_w=320,.default_h=200,.min_w=100,.min_h=50,
-         .max_w=640,.max_h=480},
-        {.kind_id="org.test.constrained",
-         .default_w=400,.default_h=300,.min_w=200,.min_h=100,
-         .max_w=800,.max_h=600},
-    };
-
-    rmgui_layout_init(&k);
-    assert(rmgui_package_load(&k, &good, &slot) == 0);
-    assert(k.kind_count == 2);
-    /* Valid constraints propagate to the registered kind. */
-    assert(k.kinds[0].default_w == 320 && k.kinds[0].default_h == 200);
-    assert(k.kinds[0].min_w == 100 && k.kinds[0].min_h == 50);
-    assert(k.kinds[0].max_w == 640 && k.kinds[0].max_h == 480);
-    /* A zero constraint entry leaves the kind dimensions at zero. */
-    assert(k.kinds[1].default_w == 0 && k.kinds[1].default_h == 0);
-    assert(k.kinds[1].min_w == 0 && k.kinds[1].min_h == 0);
-    assert(k.kinds[1].max_w == 0 && k.kinds[1].max_h == 0);
-    /* Window geometry initializes from the matched kind's defaults. */
-    assert(rmgui_package_window_create(&k, "org.test.constrained", &w) == 0);
-    assert(w->w == 320 && w->h == 200 && w->x == 0 && w->y == 0);
-    /* A kind with no default keeps the zero-value fallback. */
-    assert(rmgui_package_window_create(&k, "org.test.plain", &w) == 0);
-    assert(w->w == 0 && w->h == 0);
-
-    /* Malformed constraints are rejected transactionally. */
-    before = k.kinds[0];
-    bad = good; bad.window_constraints = c_partial; bad.window_constraint_count = 1;
-    assert(rmgui_package_load(&k, &bad, &slot) == -1);
-    bad = good; bad.window_constraints = c_order; bad.window_constraint_count = 1;
-    assert(rmgui_package_load(&k, &bad, &slot) == -1);
-    bad = good; bad.window_constraints = c_unknown; bad.window_constraint_count = 1;
-    assert(rmgui_package_load(&k, &bad, &slot) == -1);
-    bad = good; bad.window_constraints = c_dupe; bad.window_constraint_count = 2;
-    assert(rmgui_package_load(&k, &bad, &slot) == -1);
-    /* No partial registration escapes a rejected manifest. */
-    assert(k.kind_count == 2);
-    assert(k.kinds[0].default_w == before.default_w &&
-           k.kinds[0].default_h == before.default_h &&
-           k.kinds[0].min_w == before.min_w && k.kinds[0].max_h == before.max_h);
-    assert(rmgui_package_window_create(&k, "org.test.constrained", &w) == 0);
-    assert(w->w == 320 && w->h == 200);
-}
-
-static void test_package_disable_enable_transaction(void) {
-    rmgui_layout_t k;
-    rmgui_package_window_t *first;
-    rmgui_package_window_t *second;
-    size_t slot = 99;
-    uint64_t disabled_generation;
-    const char *kinds[] = {"org.test.toggle.window"};
-    const char *wrong_kinds[] = {"org.test.wrong.window"};
-    const rmgui_package_manifest_window_t v1_window[] = {
-        {.kind_id="org.test.toggle.window",
-         .default_w=320,.default_h=200,.min_w=160,.min_h=100,
-         .max_w=640,.max_h=400}
-    };
-    const rmgui_package_manifest_window_t v2_window[] = {
-        {.kind_id="org.test.toggle.window",
-         .default_w=480,.default_h=300,.min_w=240,.min_h=150,
-         .max_w=960,.max_h=600}
-    };
-    rmgui_package_manifest_t v1 = {
-        "org.test.toggle", "1.0.0", 1, kinds, 1, v1_window, 1
-    };
-    rmgui_package_manifest_t v2 = {
-        "org.test.toggle", "2.0.0", 1, kinds, 1, v2_window, 1
-    };
-    rmgui_package_manifest_t wrong = {
-        "org.test.other", "2.0.0", 1, wrong_kinds, 1, 0, 0
-    };
-    rmgui_layout_init(&k);
-    assert(rmgui_package_load(&k, &v1, &slot) == 0);
-    assert(rmgui_package_window_create(&k, kinds[0], &first) == 0);
-    disabled_generation = k.packages[slot].generation;
-    assert(rmgui_package_is_enabled(&k, slot));
-    assert(rmgui_package_window_kind_is_enabled(&k, kinds[0]));
-
-    assert(rmgui_package_disable(&k, slot) == 0);
-    assert(rmgui_package_disable(&k, slot) == 0);
-    assert(k.packages[slot].state == RMGUI_PACKAGE_STATE_DISABLED);
-    assert(!first->open && first->recovery);
-    assert(k.packages[slot].used.windows == 0);
-    assert(!rmgui_package_is_enabled(&k, slot));
-    assert(!rmgui_package_window_kind_is_enabled(&k, kinds[0]));
-    assert(rmgui_package_window_create(&k, kinds[0], &second) == -1);
-    assert(k.packages[slot].state == RMGUI_PACKAGE_STATE_DISABLED);
-
-    /* A bad replacement cannot disturb the disabled provider. */
-    assert(rmgui_package_enable(&k, slot, &wrong) == -1);
-    assert(k.packages[slot].state == RMGUI_PACKAGE_STATE_DISABLED);
-    assert(k.packages[slot].generation == disabled_generation);
-    assert(k.kind_count == 1 && k.kinds[0].default_w == 320);
-
-    assert(rmgui_package_enable(&k, slot, &v2) == 0);
-    assert(k.packages[slot].state == RMGUI_PACKAGE_STATE_ACTIVE);
-    assert(k.packages[slot].generation > disabled_generation);
-    assert(k.kind_count == 1 && k.kinds[0].default_w == 480);
-    assert(rmgui_package_is_enabled(&k, slot));
-    assert(rmgui_package_window_kind_is_enabled(&k, kinds[0]));
-    assert(rmgui_package_window_create(&k, kinds[0], &second) == 0);
-    assert(second->w == 480 && second->h == 300);
-}
-
-int main(void) {
+int main(void)
+{
     test_layout_determinism_and_hit();
-    test_quota_recovery();
-    test_registry_generation();
-    test_manifest_window_constraints();
-    test_window_close_lifecycle();
-    test_package_disable_enable_transaction();
+    test_build_refusals();
+    test_scroll_offset_rearranges();
+    test_scroll_hidden_bar_keeps_offset();
+    test_scroll_content_measured_after_bar();
+    test_resize_and_hide_reflow();
+    test_flex_extremes();
+    test_measure_cache();
+    test_stack_depth();
+    test_focus_traversal();
+    test_overlay_popup();
+    test_refused_arrangement_keeps_snapshot();
+    test_root_switch();
+    test_scroll_keys();
     test_chrome_catalog();
-    test_arrange_stack_budget();
-    puts("uk kernel: all tests passed"); return 0;
+    puts("layout kernel: all tests passed");
+    return 0;
 }

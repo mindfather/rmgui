@@ -30,7 +30,6 @@
 #include "style.h"
 #include "style_schema.h"
 #include "scroll.h"
-#include "package.h"
 #include "layout.h"
 #include "focus.h"
 #include "paint.h"

@@ -20,7 +20,7 @@
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
-# Library translation units: 28 core units (the version record among them)
+# Library translation units: 27 core units (the version record among them)
 # and 9 element units.
 RMGUI_SRCS = \
     rmgui/core/version.c \
@@ -36,7 +36,7 @@ RMGUI_SRCS = \
     rmgui/core/layout.c rmgui/core/layout_node.c rmgui/core/layout_text.c \
     rmgui/core/layout_measure.c rmgui/core/layout_arrange.c \
     rmgui/core/layout_snapshot.c rmgui/core/layout_query.c \
-    rmgui/core/package.c rmgui/core/focus.c rmgui/core/scroll.c \
+    rmgui/core/focus.c rmgui/core/scroll.c \
     rmgui/elements/button.c rmgui/elements/choice.c rmgui/elements/slider.c \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
@@ -50,7 +50,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/core/geom.h rmgui/core/input.h rmgui/core/fb.h rmgui/core/draw.h \
     rmgui/core/font.h rmgui/core/text.h \
     rmgui/core/style.h rmgui/core/style_schema.h \
-    rmgui/core/scroll.h rmgui/core/package.h rmgui/core/layout.h \
+    rmgui/core/scroll.h rmgui/core/layout.h \
     rmgui/core/focus.h rmgui/core/paint.h \
     rmgui/elements/button.h rmgui/elements/choice.h rmgui/elements/slider.h \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \

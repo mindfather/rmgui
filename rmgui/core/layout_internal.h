@@ -1,103 +1,188 @@
-/* uk_kernel_internal.h — private cross-unit seam of the trusted-kernel
- * family (#876): the thirteen implementation units under src/rmgui/
- * (uk_kernel.c, uk_chrome.c, uk_package.c, uk_node.c, uk_node_mutation.c,
- * uk_controls.c, uk_textflow.c, uk_textentry.c, uk_measure.c, uk_arrange.c,
- * uk_snapshot.c, uk_query.c, uk_focus.c) meet here, and nowhere else.
+/* layout_internal.h — private seams between the layout kernel's units.
  *
- * Everything declared below was file-static in the single-file kernel and
- * became cross-unit when the split separated a helper's callers from its
- * definition; dropping `static` is the one visibility change this split
- * makes. Single owners stay single: uk_node_mutation.c owns the
- * g_mutation_* scratch, uk_arrange.c owns the g_arrange_saved_* rollback
- * buffers and uk_measure.c owns the #763 stack-sample hook, and none of
- * them appears here because no other unit may touch them. RMGUI_LAYOUT_MAX_DEPTH and
- * RMGUI_LAYOUT_MAX_BOX_CHILDREN bound recursion and fan-out for every walker
- * (measure, arrange, mutation validation, snapshot publication, focus).
+ * Tree invariants every unit relies on, established by rmgui_layout_add_*:
+ * links index existing nodes; a node's children are all added after it;
+ * depth <= RMGUI_LAYOUT_MAX_DEPTH; child_count <= RMGUI_LAYOUT_MAX_CHILDREN;
+ * leaves have no children and a SCROLL at most one; a GRID has a declared
+ * grid; bound scroll/overlay handles name declared slots; resolved overlay
+ * and fitted anchors index earlier nodes.
  *
- * Boundary: family-private. Nothing outside the kernel family includes
- * this header; the public surface is uk_kernel.h plus its passenger
- * headers alone, and the rmgui boundary gate treats it as tier-1.
- *
- * Provenance: extracted from client/src/uk_kernel.c (#876); every
- * declaration is a moved body's signature with `static` dropped, nothing
- * rewritten.
- */
+ * Cache invariants: a node's measure cache is valid exactly when its stored
+ * key (measure_avail_w/_h) equals the canonical key of the request; any
+ * change that can alter its measurement resets the key to
+ * RMGUI__LAYOUT_NO_KEY on the node and every ancestor. A node's published
+ * entry in the front snapshot is valid unless its dirty mask holds
+ * RMGUI__LAYOUT_DIRTY_ARRANGE; RMGUI__LAYOUT_DIRTY_DESCENDANT on a node means
+ * some node below it must be arranged again. */
 #ifndef RMGUI_LAYOUT_INTERNAL_H
 #define RMGUI_LAYOUT_INTERNAL_H
 
+#include <limits.h>
+
 #include "layout.h"
 
-/* Bounded recursion and fan-out: a malformed or hostile tree cannot walk
- * deeper or wider than this regardless of the node budget. */
-#define RMGUI_LAYOUT_MAX_DEPTH 32
-#define RMGUI_LAYOUT_MAX_BOX_CHILDREN 64
+#define RMGUI__LAYOUT_DIRTY_ARRANGE 1u
+#define RMGUI__LAYOUT_DIRTY_DESCENDANT 2u
 
-/* Cross-unit helpers (was file-static; #876 promotion). */
-uint64_t rmgui__layout_revision_next(rmgui_layout_t *k);
+#define RMGUI__LAYOUT_FLAG_FOCUSABLE 1u
+#define RMGUI__LAYOUT_FLAG_HIDDEN 2u
+/* A LAYER with an anchored or fitted child: always re-arranged when reached,
+ * because its children's placement reads other nodes' geometry. */
+#define RMGUI__LAYOUT_FLAG_ANCHORS 4u
 
-void rmgui__layout_dirty_compact(rmgui_layout_t *k);
+#define RMGUI__LAYOUT_NO_KEY INT32_MIN
 
-void rmgui__layout_mark(rmgui_layout_t *k, size_t index, unsigned dirty,
-                      uint64_t revision);
+typedef enum { RMGUI_LAYOUT_AXIS_X, RMGUI_LAYOUT_AXIS_Y } rmgui_layout_axis_t;
+typedef enum {
+    RMGUI_LAYOUT_AXIS_OVERFLOW_CLIP, RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL,
+    RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP, RMGUI_LAYOUT_AXIS_OVERFLOW_ELLIPSIS,
+    RMGUI_LAYOUT_AXIS_OVERFLOW_ASSERT_FITS
+} rmgui_layout_axis_overflow_t;
 
-int rmgui__layout_fixed_island(const rmgui_layout_t *k, size_t index);
+static inline int rmgui__layout_nonneg(int v) { return v < 0 ? 0 : v; }
 
-void rmgui__layout_mark_descendants(rmgui_layout_t *k, size_t index,
-                                  unsigned dirty, uint64_t revision);
+static inline int rmgui__layout_clamp(int v, int lo, int hi)
+{
+    if (v < lo) return lo;
+    return v > hi ? hi : v;
+}
 
-int rmgui__layout_clamp(int v, int lo, int hi);
+/* Clamps a 64-bit intermediate into int. */
+static inline int rmgui__layout_int(int64_t v)
+{
+    if (v < INT_MIN) return INT_MIN;
+    return v > INT_MAX ? INT_MAX : (int)v;
+}
 
-int rmgui__layout_nonneg(int v);
+/* The per-axis policy of a combined overflow spelling (see layout.h). */
+static inline rmgui_layout_axis_overflow_t
+rmgui__layout_axis_policy(unsigned overflow, rmgui_layout_axis_t axis)
+{
+    int x = axis == RMGUI_LAYOUT_AXIS_X;
+    switch (overflow) {
+    case RMGUI_LAYOUT_OVERFLOW_SCROLL_X:
+        return x ? RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL : RMGUI_LAYOUT_AXIS_OVERFLOW_CLIP;
+    case RMGUI_LAYOUT_OVERFLOW_SCROLL_Y:
+        return x ? RMGUI_LAYOUT_AXIS_OVERFLOW_CLIP : RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL;
+    case RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH:
+        return RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL;
+    case RMGUI_LAYOUT_OVERFLOW_WRAP:
+        return x ? RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP : RMGUI_LAYOUT_AXIS_OVERFLOW_CLIP;
+    case RMGUI_LAYOUT_OVERFLOW_ELLIPSIS:
+        return x ? RMGUI_LAYOUT_AXIS_OVERFLOW_ELLIPSIS : RMGUI_LAYOUT_AXIS_OVERFLOW_CLIP;
+    case RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS:
+        return RMGUI_LAYOUT_AXIS_OVERFLOW_ASSERT_FITS;
+    default:
+        return RMGUI_LAYOUT_AXIS_OVERFLOW_CLIP;
+    }
+}
 
-int rmgui__layout_scrolls_x(rmgui_layout_overflow_t overflow);
+/* Width reserved for a vertical scrollbar / height for a horizontal one. */
+static inline int rmgui__layout_reserve_w(unsigned overflow)
+{
+    return rmgui__layout_axis_policy(overflow, RMGUI_LAYOUT_AXIS_Y) ==
+           RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL ? RMGUI_SCROLL_BAR_WIDTH : 0;
+}
 
-int rmgui__layout_scrolls_y(rmgui_layout_overflow_t overflow);
+static inline int rmgui__layout_reserve_h(unsigned overflow)
+{
+    return rmgui__layout_axis_policy(overflow, RMGUI_LAYOUT_AXIS_X) ==
+           RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL ? RMGUI_SCROLL_BAR_WIDTH : 0;
+}
 
-int rmgui__layout_is_text_leaf(rmgui_layout_node_kind_t kind);
+static inline int rmgui__layout_is_text_leaf(unsigned kind)
+{
+    return kind == RMGUI_LAYOUT_NODE_KIND_TEXT || kind == RMGUI_LAYOUT_NODE_KIND_BUTTON ||
+           kind == RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
+}
 
-int rmgui__layout_work_check(rmgui_layout_t *k);
+static inline int rmgui__layout_is_hidden(const rmgui_layout_entry_t *e)
+{
+    return (e->flags & RMGUI__LAYOUT_FLAG_HIDDEN) != 0;
+}
 
-int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_node_t *n,
-                             const char *text, int max_w,
-                             int *out_w, int *out_h);
+/* A rect with negative extents raised to zero. */
+static inline rmgui_rect_t rmgui__layout_rect(int x, int y, int w, int h)
+{
+    rmgui_rect_t r;
+    r.x = x; r.y = y; r.w = rmgui__layout_nonneg(w); r.h = rmgui__layout_nonneg(h);
+    return r;
+}
 
-int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_node_t *n,
-                            int max_w, int natural_h,
-                            int *out_w, int *out_h,
-                            unsigned *out_bytes, unsigned *out_ellipsis);
+static inline rmgui_rect_t rmgui__layout_rect_intersect(rmgui_rect_t a, rmgui_rect_t b)
+{
+    int64_t x0 = a.x > b.x ? a.x : b.x;
+    int64_t y0 = a.y > b.y ? a.y : b.y;
+    int64_t ax1 = (int64_t)a.x + a.w, bx1 = (int64_t)b.x + b.w;
+    int64_t ay1 = (int64_t)a.y + a.h, by1 = (int64_t)b.y + b.h;
+    int64_t x1 = ax1 < bx1 ? ax1 : bx1;
+    int64_t y1 = ay1 < by1 ? ay1 : by1;
+    return rmgui__layout_rect((int)x0, (int)y0, rmgui__layout_int(x1 - x0),
+                              rmgui__layout_int(y1 - y0));
+}
 
-int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_node_t *n, int max_w,
-                             int *out_w, int *out_h);
+static inline int rmgui__layout_rect_equal(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
 
-int rmgui__layout_image_scale(const rmgui_layout_node_t *n, int box_w, int box_h);
+/* The snapshot arrangement writes: the one not currently published. */
+static inline rmgui_layout_snapshot_t *rmgui__layout_back(rmgui_layout_t *k)
+{
+    return &k->snapshots[k->front ^ 1u];
+}
 
-int rmgui__layout_children(const rmgui_layout_t *k, const rmgui_layout_node_t *n, int *out,
-                      int *count);
+/* Records that node `index` must be arranged again and, when
+ * `measure_changed`, that its measurement and every ancestor's must be
+ * recomputed; ancestors learn that a descendant needs arranging. */
+void rmgui__layout_mark(rmgui_layout_t *k, size_t index, int measure_changed);
+/* Index of the node with `id`, or -1. */
+int rmgui__layout_find(const rmgui_layout_t *k, uint64_t id);
 
-int rmgui__layout_max_outer_w(const rmgui_layout_node_t *n);
-
-int rmgui__layout_max_outer_h(const rmgui_layout_node_t *n);
-
-int rmgui__layout_grid_columns(rmgui_layout_t *k, const rmgui_layout_node_t *n, int inner_w,
-                        int depth, int *widths, size_t *out_count);
-
-int rmgui__layout_grid_rows(rmgui_layout_t *k, const int *widths,
-                     size_t columns, int inner_h, int depth,
-                     const int *children, int child_count, int *heights,
-                     int *out_rows);
-
+/* The outer ceiling one axis' maximum puts on a node (BUTTON adds its
+ * insets back to its content-box maximum). Valid only when the axis bound is
+ * enabled in max_bound. */
+int rmgui__layout_max_outer_w(const rmgui_layout_entry_t *e);
+int rmgui__layout_max_outer_h(const rmgui_layout_entry_t *e);
+/* Largest integer scale of an IMAGE inside (box_w, box_h), at least 1. */
+int rmgui__layout_image_scale(const rmgui_layout_entry_t *e, int box_w, int box_h);
+/* Grid column widths for one inner width; widths has
+ * RMGUI_LAYOUT_GRID_MAX_COLUMNS slots. */
+int rmgui__layout_grid_columns(rmgui_layout_t *k, size_t idx, int inner_w,
+                               int *widths, size_t *out_count);
+/* Grid row heights (tallest cell per row) for resolved column widths;
+ * heights has RMGUI_LAYOUT_MAX_CHILDREN slots. */
+int rmgui__layout_grid_rows(rmgui_layout_t *k, size_t idx, const int *widths,
+                            size_t columns, int inner_h, int *heights, int *out_rows);
+/* Outer size of node `idx` under an (avail_w, avail_h) constraint, cached
+ * per canonical key. -1 only when the text callback fails. */
 int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int avail_h,
-                        int depth, int *out_w, int *out_h);
+                               int *out_w, int *out_h);
 
-rmgui_rect_t rmgui__layout_rect(int x, int y, int w, int h);
-
-rmgui_rect_t rmgui__layout_rect_intersect(rmgui_rect_t a, rmgui_rect_t b);
-
-int rmgui__layout_align_offset(rmgui_layout_align_t align, int extent, int size);
-
-rmgui_rect_t rmgui__layout_artwork_rect(const rmgui_layout_node_t *n);
-
-int rmgui__layout_publish_snapshot(rmgui_layout_t *k, size_t root,
-                                    rmgui_rect_t bounds);
+/* One text-callback measurement; -1 on callback failure or a negative size. */
+int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
+                               const char *text, int max_w, int *out_w, int *out_h);
+/* Size of a text leaf's text inside content width `max_w` under its
+ * horizontal overflow policy. */
+int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
+                                    int max_w, int *out_w, int *out_h);
+/* Widest UTF-8 prefix plus U+2026 whose width fits `max_w`: *out_bytes is
+ * the prefix length and *out_ellipsis 1, or both 0 when not even U+2026
+ * alone fits. */
+int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
+                                   int max_w, int natural_h, int *out_w, int *out_h,
+                                   unsigned *out_bytes, uint8_t *out_ellipsis);
+/* Prepares the back snapshot for a pass: entries of nodes whose front entry
+ * is valid are copied, all others reset to their id alone. */
+void rmgui__layout_snapshot_sync(rmgui_layout_t *k);
+/* Resets the back entries of the subtree at `idx` to their ids alone and
+ * marks each node's own arrangement invalid. */
+void rmgui__layout_hide_subtree(rmgui_layout_t *k, size_t idx);
+/* Fills the back snapshot's header, paint order and overlay layers, then
+ * publishes it. -1 leaves the front snapshot published. */
+int rmgui__layout_publish(rmgui_layout_t *k, size_t root, rmgui_rect_t bounds);
+/* Frontmost non-tooltip overlay layer of `snapshot`, or NULL. */
+const rmgui_layout_overlay_layer_t *
+rmgui__layout_overlay_front(const rmgui_layout_snapshot_t *snapshot);
 
 #endif /* RMGUI_LAYOUT_INTERNAL_H */

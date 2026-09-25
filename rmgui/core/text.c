@@ -4,11 +4,9 @@
 
 #include <string.h>
 
-/* A token wider than the whole line has no break point to prefer, so the
- * standard text-entry answer is to break inside it: the largest whole-
- * codepoint prefix that fits, and at least one codepoint so the flow always
- * advances. Word boundaries stay preferred -- this runs only when the first
- * token of a row already overflows (#643). */
+/* Breaks inside a token that alone overflows the line: the largest
+ * whole-codepoint prefix that fits, at least one codepoint so the flow
+ * always advances. */
 static int text_break_anywhere(const char *text, size_t offset, size_t end,
     int font_px, int max_w, rmgui_text_measure_fn measure, void *userdata,
     char *candidate, rmgui_text_line_t *line)

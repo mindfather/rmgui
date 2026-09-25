@@ -1,240 +1,103 @@
-/* uk_focus.c — the shared focus router, retained traversal and keyboard
- * activation (#876).
- *
- * Responsibility: eligibility, overlay scope and declaration order for
- * focus motion over EITHER a trusted retained tree or an authored
- * presented tree (rmgui_focus_router_t adapters only describe links and
- * widget state), retained-tree traversal (rmgui_focus_traverse /
- * rmgui_focus_node / rmgui_focus_set), dependency-aware invalidation, and the
- * one keyboard-activation policy (rmgui_focus_key_activates — text inputs
- * deliberately never activate here).
- *
- * State/authority owner: none at file scope. The focused node is uk_kernel
- * state (focus_node, 1-based; 0 means nothing).
- *
- * Dependencies: libc only, the snapshot hierarchy and node bookkeeping
- * through the family seam.
- *
- * Boundary: library-side (rmgui); the router owns policy, adapters own
- * description — no widget code links here.
- *
- * Provenance: bodies moved byte-verbatim from client/src/uk_kernel.c
- * (#876).
- */
-
+/* focus.c — focus traversal and focus setting over the published tree. */
 #include "focus.h"
 
 #include "layout_internal.h"
 
-static int focus_router_node(const rmgui_focus_router_t *router, size_t index,
-                             rmgui_focus_router_node_t *node) {
-    if (!router || !node || !router->snapshot || !router->describe ||
-        index >= router->node_count ||
-        index >= router->snapshot->node_count)
-        return -1;
-    return router->describe(router->tree, index, node);
-}
+typedef struct {
+    uint64_t current;
+    int first, last, previous, before, after, found;
+} focus_walk_t;
 
-static int focus_router_scope(const rmgui_focus_router_t *router,
-                              size_t *scope) {
-    const rmgui_layout_overlay_layer_t *front;
-    if (!router || !scope || !router->snapshot ||
-        !router->snapshot->generation || !router->node_count ||
-        router->node_count>RMGUI_LAYOUT_MAX_NODES ||
-        router->snapshot->node_count>RMGUI_LAYOUT_MAX_NODES ||
-        router->root >= router->node_count ||
-        router->snapshot->node_count < router->node_count)
-        return -1;
-    front = rmgui_layout_overlay_front(router->snapshot);
-    *scope = front ? front->node : router->root;
-    return *scope < router->node_count ? 0 : -1;
-}
-
-static int focus_router_in_scope(const rmgui_focus_router_t *router,
-                                 size_t index, size_t scope) {
-    unsigned guard = 0;
-    for (;;) {
-        rmgui_focus_router_node_t node;
-        if (focus_router_node(router, index, &node) != 0)
-            return -1;
-        const rmgui_layout_snapshot_node_t *layout=&router->snapshot->nodes[index];
-        if ((node.id && node.id!=layout->id) || !layout->visible)
-            return 0;
-        if (node.hidden)
-            return 0;
-        if (index == scope)
-            return 1;
-        if (node.scope_boundary || node.parent < 0)
-            return 0;
-        if ((size_t)node.parent >= router->node_count ||
-            ++guard > RMGUI_LAYOUT_MAX_NODES)
-            return -1;
-        index = (size_t)node.parent;
-    }
-}
-
-static int focus_router_eligible_in_scope(const rmgui_focus_router_t *router,
-                                          size_t index, size_t scope) {
-    rmgui_focus_router_node_t node;
-    const rmgui_layout_snapshot_node_t *layout;
-    int contained;
-    if (focus_router_node(router, index, &node) != 0)
-        return -1;
-    layout = &router->snapshot->nodes[index];
-    if ((node.id && node.id != layout->id) || !node.focusable ||
-        node.hidden || !layout->visible || layout->clipped)
-        return 0;
-    contained = focus_router_in_scope(router, index, scope);
-    return contained;
-}
-
-int rmgui_focus_router_eligible(const rmgui_focus_router_t *router, size_t index) {
-    size_t scope;
-    if (focus_router_scope(router, &scope) != 0)
-        return -1;
-    return focus_router_eligible_in_scope(router, index, scope);
-}
-
-static int focus_router_collect(const rmgui_focus_router_t *router, size_t index,
-                                size_t scope, int depth, size_t *out,
-                                size_t capacity, size_t *count) {
-    rmgui_focus_router_node_t node;
-    const rmgui_layout_snapshot_node_t *layout;
-    int child, guard = 0;
-    if (depth > RMGUI_LAYOUT_MAX_DEPTH ||
-        focus_router_node(router, index, &node) != 0)
-        return -1;
-    layout = &router->snapshot->nodes[index];
-    if ((node.id && node.id != layout->id) || node.hidden || !layout->visible)
-        return 0;
-    {
-        int eligible = focus_router_eligible_in_scope(router, index, scope);
-        if (eligible < 0)
-            return -1;
-        if (eligible) {
-            if (*count == capacity)
-                return -1;
-            out[(*count)++] = index;
-        }
-    }
-    for (child = node.first_child; child >= 0;) {
-        rmgui_focus_router_node_t child_node;
-        if ((size_t)child >= router->node_count ||
-            ++guard > RMGUI_LAYOUT_MAX_NODES ||
-            focus_router_node(router, (size_t)child, &child_node) != 0)
-            return -1;
-        if (!child_node.scope_boundary &&
-            focus_router_collect(router, (size_t)child, scope, depth + 1,
-                                 out, capacity, count) != 0)
-            return -1;
-        child = child_node.next_sibling;
-    }
-    return 0;
-}
-
-int rmgui_focus_router_move(const rmgui_focus_router_t *router, uint64_t current,
-                         int direction, size_t *out_index) {
-    size_t order[RMGUI_LAYOUT_MAX_NODES];
-    size_t scope, count = 0, i;
-    int start, next;
-    if ((direction != 1 && direction != -1) ||
-        focus_router_scope(router, &scope) != 0)
-        return -1;
-    if (focus_router_collect(router, scope, scope, 0, order,
-                             RMGUI_LAYOUT_MAX_NODES, &count) != 0)
-        return -1;
-    if (!count)
-        return 0;
-    start = direction > 0 ? -1 : 0;
-    for (i = 0; i < count; ++i)
-        if (current && router->snapshot->nodes[order[i]].id == current)
-            start = (int)i;
-    next = start + direction;
-    if (next < 0)
-        next = (int)count - 1;
-    if (next >= (int)count)
-        next = 0;
-    if (out_index)
-        *out_index = order[next];
-    return 1;
-}
-
-int rmgui_focus_key_activates(rmgui_focus_activation_kind_t kind,
-                           int enter, int space) {
-    return (enter || space) &&
-           kind >= RMGUI_FOCUS_ACTIVATION_KIND_BUTTON &&
-           kind <= RMGUI_FOCUS_ACTIVATION_KIND_LIST;
-}
-
-static int kernel_focus_describe(const void *tree, size_t index,
-                                 rmgui_focus_router_node_t *out) {
-    const rmgui_layout_t *k = tree;
-    const rmgui_layout_node_t *node;
-    if (!k || !out || index >= k->node_count)
-        return -1;
-    node = &k->nodes[index];
-    *out = (rmgui_focus_router_node_t){
-        node->id, node->parent, node->first_child, node->next_sibling,
-        node->focusable, node->hidden, node->overlay != 0
-    };
-    return 0;
-}
-
-static rmgui_focus_router_t kernel_focus_router(const rmgui_layout_t *k,
-                                             size_t root) {
-    return (rmgui_focus_router_t){
-        &k->layout_snapshot, k, root, k->node_count, kernel_focus_describe
-    };
-}
-
-static void focus_dependency_dirty(rmgui_layout_t *k, size_t old_focus,
-                                   size_t new_index)
+/* Published, id-matched, shown and visible: its subtree may hold focus. */
+static int shown(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, size_t idx)
 {
-    uint64_t revision;
-    if (old_focus == new_index + 1)
+    return idx < s->node_count && s->nodes[idx].id == k->nodes[idx].id &&
+           s->nodes[idx].visible && !rmgui__layout_is_hidden(&k->nodes[idx]);
+}
+
+static int focusable(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, size_t idx)
+{
+    return shown(k, s, idx) && !s->nodes[idx].clipped &&
+           (k->nodes[idx].flags & RMGUI__LAYOUT_FLAG_FOCUSABLE);
+}
+
+static void walk(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, int idx,
+                 focus_walk_t *w)
+{
+    int child;
+    if (!shown(k, s, (size_t)idx))
         return;
-    revision = rmgui__layout_revision_next(k);
-    if (old_focus && old_focus <= k->node_count)
-        rmgui__layout_mark(k, old_focus - 1, RMGUI_LAYOUT_DIRTY_PAINT, revision);
-    rmgui__layout_mark(k, new_index, RMGUI_LAYOUT_DIRTY_PAINT, revision);
+    if (focusable(k, s, (size_t)idx)) {
+        if (w->first < 0)
+            w->first = idx;
+        w->last = idx;
+        if (w->found && w->after < 0)
+            w->after = idx;
+        if (!w->found && w->current && k->nodes[idx].id == w->current) {
+            w->found = 1;
+            w->before = w->previous;
+        }
+        w->previous = idx;
+    }
+    for (child = k->nodes[idx].first_child; child >= 0; child = k->nodes[child].next_sibling)
+        if (!k->nodes[child].overlay)
+            walk(k, s, child, w);
 }
 
-int rmgui_focus_traverse(rmgui_layout_t *k, size_t root, int direction,
-                      size_t *out_index) {
-    size_t next;
-    uint64_t current = 0;
-    int moved;
-    rmgui_focus_router_t router;
-    if (!k || root >= k->node_count)
+static int scope_of(const rmgui_layout_t *k, const rmgui_layout_snapshot_t *s, size_t root,
+                    size_t *scope)
+{
+    const rmgui_layout_overlay_layer_t *front = rmgui__layout_overlay_front(s);
+    *scope = front ? front->node : root;
+    return *scope < k->node_count ? 0 : -1;
+}
+
+int rmgui_focus_traverse(rmgui_layout_t *k, size_t root, rmgui_focus_direction_t direction,
+                         size_t *out_index)
+{
+    const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(k);
+    focus_walk_t w = {0, -1, -1, -1, -1, -1, 0};
+    size_t scope;
+    int target;
+    if (!s || root >= k->node_count ||
+        (direction != RMGUI_FOCUS_DIRECTION_NEXT && direction != RMGUI_FOCUS_DIRECTION_PREVIOUS) ||
+        scope_of(k, s, root, &scope) != 0)
         return -1;
-    router = kernel_focus_router(k, root);
-    if (k->focus_node && k->focus_node <= k->node_count)
-        current = k->nodes[k->focus_node - 1].id;
-    moved = rmgui_focus_router_move(&router, current, direction, &next);
-    if (moved <= 0)
-        return moved;
-    focus_dependency_dirty(k, k->focus_node, next);
-    k->focus_node = next + 1;
+    if (k->focus_node)
+        w.current = k->nodes[k->focus_node - 1u].id;
+    walk(k, s, (int)scope, &w);
+    if (direction == RMGUI_FOCUS_DIRECTION_NEXT)
+        target = w.found && w.after >= 0 ? w.after : w.first;
+    else
+        target = w.found && w.before >= 0 ? w.before : w.last;
+    if (target < 0)
+        return -1;
+    k->focus_node = (size_t)target + 1u;
     if (out_index)
-        *out_index = next;
-    return 1;
+        *out_index = (size_t)target;
+    return 0;
 }
 
-size_t rmgui_focus_node(const rmgui_layout_t *k) {
-    return k == NULL ? 0 : k->focus_node;
+int rmgui_focus_node(const rmgui_layout_t *k, size_t *index)
+{
+    if (!k || !index || !k->focus_node)
+        return -1;
+    *index = k->focus_node - 1u;
+    return 0;
 }
 
-int rmgui_focus_set(rmgui_layout_t *k, size_t index) {
-    rmgui_focus_router_t router;
-    int eligible;
-    if (!k || index >= k->node_count ||
-        k->layout_snapshot.root >= k->node_count)
+int rmgui_focus_set(rmgui_layout_t *k, size_t index)
+{
+    const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(k);
+    size_t scope;
+    int node;
+    if (!s || index >= k->node_count || scope_of(k, s, s->root, &scope) != 0 ||
+        !focusable(k, s, index))
         return -1;
-    router = kernel_focus_router(k, k->layout_snapshot.root);
-    eligible = rmgui_focus_router_eligible(&router, index);
-    if (eligible != 1)
-        return -1;
-    focus_dependency_dirty(k, k->focus_node, index);
-    k->focus_node = index + 1;
+    for (node = (int)index; node != (int)scope; node = k->nodes[node].parent) {
+        if (node < 0 || !shown(k, s, (size_t)node) || k->nodes[node].overlay)
+            return -1;
+    }
+    k->focus_node = index + 1u;
     return 0;
 }
