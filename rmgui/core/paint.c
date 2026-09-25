@@ -166,7 +166,6 @@ void rmgui_paint_paragraph(rmgui_fb_t *fb,
     int64_t bottom;
     int64_t y;
     int line_height;
-    int max_w;
 
     if (fb == NULL || node == NULL || text == NULL)
         return;
@@ -176,17 +175,16 @@ void rmgui_paint_paragraph(rmgui_fb_t *fb,
         return;
     }
     visible = clip_overlap(node->rect, node->clip);
-    max_w = (int)((int64_t)node->rect.w -
-                  2 * ((int64_t)node->text_x - node->rect.x));
     line_height = rmgui_font_line_height(font_px);
-    if (length == 0 || max_w <= 0 || line_height <= 0 || visible.h == 0)
+    if (length == 0 || line_height <= 0 || visible.h == 0)
         return;
     bottom = (int64_t)visible.y + visible.h;
     y = node->text_y;
     for (offset = 0; offset < length && y < bottom; y += line_height) {
         size_t bytes;
 
-        if (rmgui_text_flow_line_prefix(text, length, offset, font_px, max_w,
+        if (rmgui_text_flow_line_prefix(text, length, offset, font_px,
+                                        node->flow_w,
                                         rmgui_font_measure_layout,
                                         rmgui_font_measure_prefix, NULL,
                                         &flow) != 0 ||

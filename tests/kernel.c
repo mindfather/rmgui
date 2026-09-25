@@ -651,7 +651,7 @@ static void test_chrome_catalog(void) {
     assert(c.windows[0].min_frame_w == 324);
     assert(c.windows[0].min_frame_h == 265);
 
-    d.windows[1].chrome_kind = 1;
+    d.windows[1].kind = RMGUI_WINDOW_FRAME_KIND_CARD;
     assert(rmgui_window_frame_catalog(&d, &c) == 0);
     assert(rect_is(c.windows[1].frame, 992, 16, 280, 761));
     assert(rect_is(c.windows[1].frame_inner, 992, 16, 280, 761));
@@ -672,7 +672,7 @@ static void test_chrome_catalog(void) {
     assert(c.windows[1].card_radius == 12);
     assert(c.windows[1].min_frame_w == 320);
     assert(c.windows[1].min_frame_h == 240);
-    d.windows[1].chrome_kind = 0;
+    d.windows[1].kind = RMGUI_WINDOW_FRAME_KIND_STANDARD;
 
     /* Width pressure uses the shell's deterministic left-to-right
      * proportional shrink while the clock cell remains immovable. */

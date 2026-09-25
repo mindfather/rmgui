@@ -4,24 +4,22 @@
  * (fixture.c, declared.c, sheet.c, checks_basic.c, checks_frame.c,
  * vocabulary.c, completeness.c; shared contract in internal.h).
  *
- * docs/rmgui-conformance-design.md §3.1/§3.2 checks T1, T2, T3 and T5, over
- * the state SET vocabulary of docs/rmgui-tester-round2-design.md §1. The whole
- * point of this harness is what it does NOT link: no wm, no ui_panel_t, no
- * SDL, no libwebsockets, no client_link_objects.sh. It drives the extracted
- * src/rmgui/ui_widget.c and ui_widget_entry.c face family directly over a
- * specimen sheet, one cell per (class, state set), so "does the library render
- * what the declaration says" is answerable without a product paint path.
+ * Checks T1, T2, T3, T5, T9 and T10 over the state SET vocabulary. The
+ * harness links the library archive and nothing else: it drives the
+ * library's element painters directly over a specimen sheet, one cell per
+ * (class, state set), so "does the library render what the declaration
+ * says" is answerable without a product paint path.
  *
- * Checks (design §3.2):
+ * Checks:
  *   T1  per class × state SET pixel conformance: every subset of the five
  *       flags (32 rows) against every class (9 columns), face/border/text/
  *       focus/fill/thumb/notch plus the border_w and track_h thicknesses, the
- *       centred button label and its box model, and the window frame the
- *       kernel arranges. The rows come from RMGUI_STYLE_STATE_FLAG_COUNT, so a
+ *       centred button label and its box model, and the arranged window
+ *       frame. The rows come from RMGUI_STYLE_STATE_FLAG_COUNT, so a
  *       sixth flag widens the sheet without a code change here.
  *   T2  completeness by mutation: flip one declared color per class, require
  *       >= 1 changed pixel on the sheet. The class table's length is asserted
- *       against RMGUI_STYLE_CLASS_COUNT, so a class added to ui_style.h without a
+ *       against RMGUI_STYLE_CLASS_COUNT, so a class added to style.h without a
  *       specimen here is red by construction, and a dropped painter arm is red
  *       because its class stops responding to its own declaration.
  *   T3  per-field mutation: every color field of every library class template,
@@ -36,9 +34,10 @@
  *       must be byte-identical; --sheet writes the raster so the gate script
  *       can hash it and compare runs, processes and targets (T6 parity).
  *
- * This unit owns no family state: the counters, the probe surface and the
- * assertion primitives live in fixture.c, and the checks run in the order
- * T1, T2, T3, T10, T9, T5 with the receipt main prints.
+ * This unit owns the declaration under test (the builtin, or the one
+ * --style decodes) and passes it to every check; the counters and the
+ * assertion primitives live in fixture.c. The checks run in the order T1,
+ * T2, T3, T10, T9, T5 with the receipt main prints.
  */
 #include "rmgui/rmgui.h"
 
@@ -53,11 +52,12 @@
 /* Family fixture contract: geometry, oracle, counters and assertions. */
 #include "internal.h"
 
-/* Test-owned adapter for the #782 bytes-in contract: the library never reads
- * files, so the harness reads the font named by --font and hands the bytes to
- * rmgui_font_init. The wasm lane runs under NODERAWFS, so the same path reaches
- * the same file natively and under node. */
-static unsigned char *rmgui_conf_load_font(const char *path, size_t *length)
+/* The whole file at `path` in a malloc'd buffer (*length bytes), or NULL.
+ * The library never reads files: the harness hands the font bytes to
+ * rmgui_font_init and the style text to rmgui_style_decode_kdl. The wasm
+ * lane runs under NODERAWFS, so the same path reaches the same file natively
+ * and under node. */
+static unsigned char *rmgui_conf_load_file(const char *path, size_t *length)
 {
     FILE *fp = fopen(path, "rb");
     unsigned char *data;
@@ -97,6 +97,7 @@ int main(int argc, char **argv)
     const char *sheet_path = NULL;
     const char *style_path = NULL;
     const char *declaration = "builtin";
+    rmgui_style_snapshot_t style = *rmgui_style_builtin();
     rmgui_fb_t sheet = {0};
     rmgui_fb_t scratch = {0};
     rmgui_fb_t again = {0};
@@ -123,7 +124,7 @@ int main(int argc, char **argv)
     }
 
     size_t font_length = 0;
-    unsigned char *font_bytes = rmgui_conf_load_font(font_path, &font_length);
+    unsigned char *font_bytes = rmgui_conf_load_file(font_path, &font_length);
     if (font_bytes == NULL) {
         fprintf(stderr,
                 "rmgui-conformance: FAIL -- no UI font: could not load %s, "
@@ -138,22 +139,19 @@ int main(int argc, char **argv)
                 "ink\n", font_path);
         return 1;
     }
-    /* The bytes are borrowed for the service's lifetime (#782): they stay
-     * allocated until process exit, never freed here. */
+    /* The bytes are borrowed for the service's lifetime: they stay allocated
+     * until process exit, never freed here. */
     if (style_path != NULL) {
-        char error[RMGUI_STYLE_ERROR_CAP] = "cannot open KDL style file";
-        rmgui_style_snapshot_t *snapshot = NULL;
-        FILE *file = fopen(style_path, "rb");
-        int loaded = file != NULL &&
-                     rmgui_style_decode_kdl_file(file, &snapshot, error,
-                                              sizeof error) == 0 &&
-                     rmgui_style_install(snapshot, error, sizeof error) == 0;
-        if (file != NULL)
-            fclose(file);
+        char error[RMGUI_STYLE_ERROR_CAP] = "cannot read KDL style file";
+        size_t style_length = 0;
+        unsigned char *text = rmgui_conf_load_file(style_path, &style_length);
+        int loaded = text != NULL &&
+                     rmgui_style_decode_kdl((const char *)text, style_length,
+                                            &style, error, sizeof error) == 0;
+        free(text);
         if (!loaded) {
-            rmgui_style_release(snapshot);
             fprintf(stderr,
-                    "rmgui-conformance: FAIL -- could not install %s: %s\n",
+                    "rmgui-conformance: FAIL -- could not decode %s: %s\n",
                     style_path, error);
             return 1;
         }
@@ -162,8 +160,7 @@ int main(int argc, char **argv)
 
     if (rmgui_fb_alloc(&sheet, rmgui_conf_test_sheet_width(), rmgui_conf_test_sheet_height()) != 0 ||
         rmgui_fb_alloc(&scratch, rmgui_conf_test_sheet_width(), rmgui_conf_test_sheet_height()) != 0 ||
-        rmgui_fb_alloc(&again, rmgui_conf_test_sheet_width(), rmgui_conf_test_sheet_height()) != 0 ||
-        rmgui_fb_alloc(&rmgui_conf_test_probe, 1, 1) != 0) {
+        rmgui_fb_alloc(&again, rmgui_conf_test_sheet_width(), rmgui_conf_test_sheet_height()) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- sheet allocation\n");
         return 1;
     }
@@ -175,49 +172,47 @@ int main(int argc, char **argv)
 #else
            "native",
 #endif
-           declaration, rmgui_style_current()->schema_version, sheet.width,
+           declaration, RMGUI_STYLE_SCHEMA_VERSION, sheet.width,
            sheet.height, rmgui_conf_test_library_classes(), STATE_SET_COUNT);
 
-    if (rmgui_conf_test_render_sheet(&sheet, rmgui_style_current()) != 0) {
+    if (rmgui_conf_test_render_sheet(&sheet, &style) != 0) {
         rmgui_fb_free(&sheet);
         rmgui_fb_free(&scratch);
         rmgui_fb_free(&again);
         return 1;
     }
-    fail += rmgui_conf_test_check_cells(&sheet, rmgui_style_current());
-    fail += rmgui_conf_test_check_press_shift(&sheet, rmgui_style_current());
+    fail += rmgui_conf_test_check_cells(&sheet, &style);
+    fail += rmgui_conf_test_check_press_shift(&sheet, &style);
     printf("rmgui-conformance: T1 %d declaration-derived pixel checks over "
            "%zu classes x %u state sets\n",
            rmgui_conf_test_checks, rmgui_conf_test_library_classes(), STATE_SET_COUNT);
 
-    fail += rmgui_conf_test_check_completeness(&sheet, &scratch);
+    fail += rmgui_conf_test_check_completeness(&style, &sheet, &scratch);
     printf("rmgui-conformance: T2 %d classes mutated\n",
            (int)rmgui_conf_test_class_count());
 
-    fail += rmgui_conf_test_check_fields();
+    fail += rmgui_conf_test_check_fields(&style);
     printf("rmgui-conformance: T3 %d declared color fields mutated in their "
            "consuming state\n",
            (int)rmgui_conf_test_field_row_count());
 
-    fail += rmgui_conf_test_check_focus_unnotable(rmgui_style_current(),
+    fail += rmgui_conf_test_check_focus_unnotable(&style,
                                   strcmp(declaration, "builtin") == 0);
     printf("rmgui-conformance: T10 FOCUSED resolves as an attribute over %u "
            "state sets; this declaration's focus stroke is %s\n",
            STATE_SET_COUNT,
-           memcmp(&rmgui_style_current()->button.focus,
-                  &rmgui_style_current()->button.border,
-                  sizeof rmgui_style_current()->button.focus) == 0
+           memcmp(&style.button.focus, &style.button.border,
+                  sizeof style.button.focus) == 0
                ? "unnotable (the ordinary border)"
                : "declared distinct from the border and honoured");
 
-    fail += rmgui_conf_test_check_roundtrip(rmgui_style_current());
+    fail += rmgui_conf_test_check_roundtrip(&style);
 
-    fail += rmgui_conf_test_check_determinism(&sheet, &again, sheet_path);
+    fail += rmgui_conf_test_check_determinism(&style, &sheet, &again, sheet_path);
 
     rmgui_fb_free(&sheet);
     rmgui_fb_free(&scratch);
     rmgui_fb_free(&again);
-    rmgui_fb_free(&rmgui_conf_test_probe);
 
     if (fail != 0) {
         fprintf(stderr,

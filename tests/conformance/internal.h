@@ -11,13 +11,12 @@
  * include or link against it, and the family compiles against the installed
  * public headers only; it declares no program-facing test API. It owns, for
  * the whole family: the specimen-sheet geometry and scale detent, the one
- * independent declared() merge-rule oracle (a second statement of
- * ui_style.c's rule, deliberately not a copy of the production resolver or
+ * independent declared() merge-rule oracle (a second statement of the
+ * resolver's rule, deliberately not a copy of the production resolver or
  * of the other test families' oracles), the sample/check counters, the
  * specimen table and detent definitions, and the sheet pixel/rect/color
- * assertion primitives. Issue #832 (F03c) created it; #855/T03 split the
- * single harness C file along these boundaries and moved the cross-unit
- * declarations in here.
+ * assertion primitives. The declaration under test is owned by main and
+ * passed to every check; the family holds no style state of its own.
  */
 #include "rmgui/rmgui.h"
 #include "rmgui/style_schema.h"
@@ -59,15 +58,13 @@
 extern int rmgui_conf_test_checks;
 extern int rmgui_conf_test_samples;
 extern int rmgui_conf_test_emit_samples;
-/* One reusable 1x1 surface the compositing oracle composites through. */
-extern rmgui_fb_t rmgui_conf_test_probe;
 
 /* ---- fixture types ---- */
 
 typedef struct {
     rmgui_style_class_t class_id;
     const char *name;
-    int library;       /* painted by the src/rmgui/ui_widget* family */
+    int library;       /* painted by a library element */
     const char *owner; /* who paints it when library == 0 */
 } rmgui_conf_test_class_entry_t;
 
@@ -102,7 +99,7 @@ typedef struct {
     rmgui_color_t face;
     rmgui_color_t border;
     rmgui_color_t text;
-    rmgui_color_t focus; /* dropdown chevron, range-slider thumb border */
+    rmgui_color_t focus; /* dropdown chevron */
     rmgui_color_t fill;  /* radio indicator, slider fill, button tint */
     rmgui_color_t thumb;     /* slider thumb */
     rmgui_color_t notch;     /* slider detent */
@@ -142,16 +139,14 @@ int rmgui_conf_test_render_sheet(rmgui_fb_t *fb,
 int rmgui_conf_test_render_cell(rmgui_fb_t *fb, rmgui_style_class_t class_id,
                                 rmgui_style_states_t st,
                                 const rmgui_style_snapshot_t *s);
-/* The kernel-arranged window frame chrome for one resolved record. */
+/* The window frame specimen's arranged chrome for one resolved record. */
 int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *rs,
-                                 rmgui_window_frame_catalog_t *out);
+                                 rmgui_window_frame_window_t *out);
 /* Rect halves and the composite color helpers the checks read through. */
 rmgui_rect_t rmgui_conf_test_top_half(rmgui_rect_t r);
 rmgui_rect_t rmgui_conf_test_bottom_half(rmgui_rect_t r);
 rmgui_rect_t rmgui_conf_test_left_half(rmgui_rect_t r);
 rmgui_rect_t rmgui_conf_test_right_half(rmgui_rect_t r);
-rmgui_color_t rmgui_conf_test_over(rmgui_color_t under,
-                                      rmgui_color_t top);
 rmgui_color_t rmgui_conf_test_background(void);
 rmgui_color_t rmgui_conf_test_tinted(rmgui_color_t under,
                                         const rmgui_conf_test_declared_t *d,
@@ -205,14 +200,16 @@ int rmgui_conf_test_expect_color_eq(rmgui_color_t resolved,
  * deriving the row count with sizeof. */
 extern const rmgui_conf_test_class_entry_t rmgui_conf_test_classes[RMGUI_STYLE_CLASS_COUNT];
 size_t rmgui_conf_test_class_count(void);
-/* Detents of the range slider specimen, in its own value domain; the
- * painter and the T1 check must agree on them. Defined in sheet.c. */
-extern const double rmgui_conf_test_detents[2];
-/* Snapshot plumbing shared by the mutation checks: clone the installed
- * declaration (NULL on out-of-memory) or install a candidate (0, or -1 with
- * the failure named through stderr). Defined in fixture.c. */
-rmgui_style_snapshot_t *rmgui_conf_test_clone_current(void);
-int rmgui_conf_test_install(rmgui_style_snapshot_t *candidate, const char *what);
+/* The detent slider specimen: value domain [0, DETENT_SLIDER_MAX], value
+ * DETENT_SLIDER_VALUE and these detents; the painter and the T1 check must
+ * agree on them. Defined in sheet.c. */
+#define DETENT_SLIDER_MAX 4
+#define DETENT_SLIDER_VALUE 2
+extern const int rmgui_conf_test_detents[2];
+/* 0 when `candidate` is a valid declaration, or -1 with the failure named
+ * through stderr. Defined in fixture.c. */
+int rmgui_conf_test_validate(const rmgui_style_snapshot_t *candidate,
+                             const char *what);
 /* Row count of the per-field mutation table in vocabulary.c. */
 size_t rmgui_conf_test_field_row_count(void);
 
@@ -246,18 +243,19 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
                                        const char *state_name);
 /* T2 completeness by mutation: every class answers its own declaration
  * (completeness.c). */
-int rmgui_conf_test_check_completeness(rmgui_fb_t *sheet,
-                                       rmgui_fb_t *scratch);
+int rmgui_conf_test_check_completeness(const rmgui_style_snapshot_t *s,
+                                       rmgui_fb_t *sheet, rmgui_fb_t *scratch);
 /* T3 per-field mutation: every declared color field moves pixels in the
  * state set that consumes it, and host-owned fields move nothing
  * (vocabulary.c). */
-int rmgui_conf_test_check_fields(void);
+int rmgui_conf_test_check_fields(const rmgui_style_snapshot_t *s);
 /* T10 FOCUSED is an attribute, and by default not a look (vocabulary.c). */
 int rmgui_conf_test_check_focus_unnotable(const rmgui_style_snapshot_t *s,
                                           int is_builtin);
 /* T5 determinism: two fresh renders are byte-identical; --sheet writes the
  * raster the gate script hashes across processes and targets (sheet.c). */
-int rmgui_conf_test_check_determinism(rmgui_fb_t *a, rmgui_fb_t *b,
+int rmgui_conf_test_check_determinism(const rmgui_style_snapshot_t *s,
+                                      rmgui_fb_t *a, rmgui_fb_t *b,
                                       const char *sheet_path);
 /* T9 encoder round trip (completeness.c). */
 int rmgui_conf_test_check_roundtrip(const rmgui_style_snapshot_t *installed);

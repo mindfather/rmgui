@@ -3,26 +3,23 @@
  * primitives of the RMGui conformance harness (contract in internal.h).
  *
  * Responsibility: the family's only mutable state (the check/sample counters
- * and the --samples receipt switch, the reusable 1x1 compositing probe), the
- * sheet pixel/rect/color assertion primitives every check reads through, the
- * compositing oracle (rmgui_conf_test_over/background/tinted — expected
- * composites are produced by the library's own draw primitives, never by
- * restating draw.c's blend arithmetic), and the snapshot plumbing
- * (clone/install) the mutation checks share.
+ * and the --samples receipt switch), the sheet pixel/rect/color assertion
+ * primitives every check reads through, the compositing helpers
+ * (background/tinted; expected composites come from the library's own
+ * rmgui_draw_blend, never from restating its blend arithmetic), and the
+ * declaration validation the mutation checks share.
  *
- * State owner: the counters and rmgui_conf_test_probe defined here are the
- * one copy in the family — allocated in main, incremented by every
- * expectation, never re-sourced from any production counter.
+ * State owner: the counters defined here are the one copy in the family —
+ * incremented by every expectation, never re-sourced from any production
+ * counter.
  *
- * Dependencies: ui_widget.h (framebuffers, draw primitives), the style
- * schema for rmgui_style_current, internal.h. Test-only: the product never
- * includes or links this unit.
+ * Dependencies: the installed rmgui headers, internal.h. Test-only: the
+ * product never includes or links this unit.
  */
 #include "rmgui/rmgui.h"
 
 #include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "rmgui/style_schema.h"
 
@@ -215,29 +212,6 @@ int rmgui_conf_test_expect_color_eq(rmgui_color_t resolved, rmgui_color_t declar
     return 1;
 }
 
-/*
- * A declaration is rgba, so a translucent declared color paints as its own
- * composite over whatever is already there. The expected composite is
- * produced by the library's own primitive on a 1x1 surface instead of by
- * restating draw.c's blend arithmetic here: opaque declarations come back
- * unchanged, translucent ones come back as the pixel the declaration asks
- * for. rmgui_conf_test_probe is allocated once in main.
- */
-rmgui_fb_t rmgui_conf_test_probe;
-
-rmgui_color_t rmgui_conf_test_over(rmgui_color_t under, rmgui_color_t top)
-{
-    rmgui_color_t out;
-
-    rmgui_fb_clear(&rmgui_conf_test_probe, under.r, under.g, under.b, under.a);
-    rmgui_draw_fill_rect(&rmgui_conf_test_probe, 0, 0, 1, 1, top.r, top.g, top.b, top.a);
-    out.r = rmgui_conf_test_probe.pixels[0];
-    out.g = rmgui_conf_test_probe.pixels[1];
-    out.b = rmgui_conf_test_probe.pixels[2];
-    out.a = rmgui_conf_test_probe.pixels[3];
-    return out;
-}
-
 rmgui_color_t rmgui_conf_test_background(void)
 {
     rmgui_color_t bg;
@@ -251,39 +225,27 @@ rmgui_color_t rmgui_conf_test_background(void)
 
 /*
  * BUTTON's DISABLED tint is a translucent overlay the painter composites over
- * everything it drew (§1.3, §2.1), so under DISABLED every BUTTON expectation
- * -- face, stroke and label ink alike -- ends with it.
+ * everything it drew, so under DISABLED every BUTTON expectation -- face,
+ * stroke and label ink alike -- ends with it.
  */
 rmgui_color_t rmgui_conf_test_tinted(rmgui_color_t under, const rmgui_conf_test_declared_t *d,
                                rmgui_style_states_t st)
 {
     if ((st & RMGUI_STYLE_STATE_DISABLED) == 0 || d->fill.a == 0)
         return under;
-    return rmgui_conf_test_over(under, d->fill);
+    return rmgui_draw_blend(under, d->fill);
 }
 
 /* -------------------------------------------------------------- snapshots */
 
-rmgui_style_snapshot_t *rmgui_conf_test_clone_current(void)
-{
-    rmgui_style_snapshot_t *copy = malloc(sizeof *copy);
-    if (copy != NULL)
-        *copy = *rmgui_style_current();
-    return copy;
-}
-
-int rmgui_conf_test_install(rmgui_style_snapshot_t *candidate, const char *what)
+int rmgui_conf_test_validate(const rmgui_style_snapshot_t *candidate,
+                             const char *what)
 {
     char error[RMGUI_STYLE_ERROR_CAP];
 
-    if (candidate == NULL) {
-        fprintf(stderr, "rmgui-conformance: FAIL -- %s: out of memory\n",
-                what);
-        return -1;
-    }
-    if (rmgui_style_install(candidate, error, sizeof error) != 0) {
-        fprintf(stderr, "rmgui-conformance: FAIL -- %s: install refused: %s\n",
-                what, error);
+    if (rmgui_style_validate(candidate, error, sizeof error) != 0) {
+        fprintf(stderr, "rmgui-conformance: FAIL -- %s: refused: %s\n", what,
+                error);
         return -1;
     }
     return 0;

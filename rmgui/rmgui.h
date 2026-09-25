@@ -2,15 +2,15 @@
  *
  * Including this header declares the whole public surface: the core modules
  * (geometry, input events, framebuffer and draw primitives, the bytes-in
- * font service, text flow, the style schema and KDL codec, scrolling,
- * packages, the layout kernel, focus and the shared painters) and the
+ * font service, text flow, the style schema and KDL codec, scrolling, the
+ * layout kernel, focus and the shared painters) and the
  * elements (button, choice, slider, list row, dropdown, tab, field, context
  * menu, window frame). Every public symbol is prefixed rmgui_ (RMGUI_ for
  * macros and enum constants), and each header is also self-contained on its
  * own. Consumers include it as <rmgui/rmgui.h> and link
  * `librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
- * a package's rmgui.target names any further flags its consumers need (the
- * wasm-eh package: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm).
+ * each target's rmgui.target names any further flags its consumers need (the
+ * wasm-eh target: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm).
  *
  * Fonts are bytes-in: the library has no filesystem loader and never
  * searches for a font. The caller supplies rmgui_font_init with trusted,

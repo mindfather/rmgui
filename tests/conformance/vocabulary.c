@@ -21,14 +21,13 @@
  * State owner: the const FIELDS and COLOR_COUNTS tables — nothing mutable.
  *
  * Dependencies: the declared() oracle (declared.c), the single-cell renderer
- * and entry_of (sheet.c), the snapshot plumbing (fixture.c), internal.h.
+ * and entry_of (sheet.c), the declaration validation (fixture.c), internal.h.
  * Test-only: the product never includes or links this unit.
  */
 #include "rmgui/rmgui.h"
 
 #include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "rmgui/style_schema.h"
@@ -86,7 +85,7 @@ static const field_row_t FIELDS[] = {
      1, NULL},
     {FIELD(RMGUI_STYLE_CLASS_DROPDOWN, dropdown, focus), RMGUI_STYLE_STATE_FOCUSED,
      1,
-     NULL}, /* the sheet hands it to the painter as the chevron color */
+     NULL}, /* the dropdown painter strokes the chevron in it */
 
     {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, track), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
@@ -100,8 +99,8 @@ static const field_row_t FIELDS[] = {
      NULL},
     {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, border), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
-    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, focus), RMGUI_STYLE_STATE_NORMAL, 1,
-     NULL},
+    {FIELD(RMGUI_STYLE_CLASS_SLIDER, slider, focus), RMGUI_STYLE_STATE_FOCUSED,
+     1, NULL}, /* the resolver hands it to the painter as style->border */
 
     {FIELD(RMGUI_STYLE_CLASS_RADIO, radio, normal), RMGUI_STYLE_STATE_NORMAL, 1,
      NULL},
@@ -278,7 +277,7 @@ static int cell_changed(const rmgui_fb_t *a, const rmgui_fb_t *b)
                       (size_t)RMGUI_FB_BYTES_PER_PIXEL) != 0;
 }
 
-int rmgui_conf_test_check_fields(void)
+int rmgui_conf_test_check_fields(const rmgui_style_snapshot_t *s)
 {
     size_t row_count = sizeof FIELDS / sizeof FIELDS[0];
     rmgui_fb_t base_cell = {0};
@@ -315,34 +314,20 @@ int rmgui_conf_test_check_fields(void)
     }
     for (i = 0; i < row_count; ++i) {
         const field_row_t *row = &FIELDS[i];
-        rmgui_style_snapshot_t base = *rmgui_style_current();
-        rmgui_style_snapshot_t *candidate = rmgui_conf_test_clone_current();
-        rmgui_color_t *field;
+        rmgui_style_snapshot_t candidate = *s;
+        rmgui_color_t *field =
+            (rmgui_color_t *)((char *)&candidate + row->offset);
         rmgui_conf_test_declared_t before;
         rmgui_conf_test_declared_t after;
         int changed;
 
-        if (candidate == NULL) {
-            fprintf(stderr, "rmgui-conformance: FAIL -- T3 %s: out of "
-                            "memory\n",
-                    row->field);
-            return fail + 1;
-        }
-        field = (rmgui_color_t *)((char *)candidate + row->offset);
         field->r = (uint8_t)(field->r ^ 0xffu);
-        rmgui_conf_test_declared(&base, row->class_id, row->state, &before);
-        rmgui_conf_test_declared(candidate, row->class_id, row->state, &after);
-        if (rmgui_conf_test_render_cell(&base_cell, row->class_id, row->state, &base) != 0) {
-            free(candidate);
-            fail += 1;
-            break;
-        }
-        if (rmgui_conf_test_install(candidate, "T3 mutated declaration") != 0) {
-            fail += 1;
-            break;
-        }
-        if (rmgui_conf_test_render_cell(&mutated_cell, row->class_id, row->state,
-                        rmgui_style_current()) != 0) {
+        rmgui_conf_test_declared(s, row->class_id, row->state, &before);
+        rmgui_conf_test_declared(&candidate, row->class_id, row->state, &after);
+        if (rmgui_conf_test_render_cell(&base_cell, row->class_id, row->state, s) != 0 ||
+            rmgui_conf_test_validate(&candidate, "T3 mutated declaration") != 0 ||
+            rmgui_conf_test_render_cell(&mutated_cell, row->class_id, row->state,
+                                        &candidate) != 0) {
             fail += 1;
             break;
         }
@@ -376,13 +361,6 @@ int rmgui_conf_test_check_fields(void)
                     row->field, rmgui_conf_test_entry_of(row->class_id)->name,
                     rmgui_conf_test_state_name(row->state).text);
             ++fail;
-        }
-        candidate = malloc(sizeof *candidate);
-        if (candidate != NULL)
-            *candidate = base;
-        if (rmgui_conf_test_install(candidate, "T3 declaration restore") != 0) {
-            fail += 1;
-            break;
         }
     }
     rmgui_fb_free(&base_cell);

@@ -4,19 +4,18 @@
  *
  * Responsibility: the specimen table (one row per rmgui_style_class_t, in class
  * order; completeness.c ties its length to RMGUI_STYLE_CLASS_COUNT), the sheet
- * geometry (columns are classes, rows are state SETS), the kernel-arranged
- * window-frame chrome, the per-cell paint dispatch over the extracted
- * painters, the whole-sheet and single-cell renderers, and the T5
+ * geometry (columns are classes, rows are state SETS), the arranged
+ * window-frame chrome, the per-cell paint dispatch over the library's
+ * element painters, the whole-sheet and single-cell renderers, and the T5
  * determinism check (two fresh renders byte-identical; --sheet writes the
  * raster the gate script hashes across processes and targets).
  *
  * State owner: the const specimen table rmgui_conf_test_classes[] and the
- * const range-slider detents rmgui_conf_test_detents[] — the only family
+ * const detent-slider detents rmgui_conf_test_detents[] — the only family
  * definitions here; nothing mutable.
  *
- * Dependencies: ui_widget.h (painters, framebuffers), the style schema for
- * rmgui_style_resolve, uifont.h for label metrics, internal.h. Test-only: the
- * product never includes or links this unit.
+ * Dependencies: the installed rmgui headers (elements, style, font),
+ * internal.h. Test-only: the product never includes or links this unit.
  */
 #include "rmgui/rmgui.h"
 
@@ -132,82 +131,82 @@ rmgui_rect_t rmgui_conf_test_right_half(rmgui_rect_t r)
     return r;
 }
 
-/* Detents of the range slider specimen, in its own value domain. */
-const double rmgui_conf_test_detents[2] = {0.25, 0.75};
+/* Detents of the detent slider specimen, in its value domain. */
+const int rmgui_conf_test_detents[2] = {1, 3};
 
-/*
- * The WINDOW_FRAME specimen: one window declared into its own cell and
- * arranged by the kernel exactly the way the shell arranges its windows
- * (wm.c:799-901 declares, rmgui_window_frame_catalog arranges, rmgui_window_frame_paint
- * paints). The cell is the desktop, the window fills it, and nothing else is
- * declared: the taskbar, tray and clock the catalog also arranges belong to
- * wm.c, which is what the host-owned T3 rows say.
- */
-#define FRAME_TASKBAR_H 24
-#define FRAME_CURSOR_W 12
-#define FRAME_CURSOR_H 20
-
+/* The WINDOW_FRAME specimen: one window filling its cell, arranged by the
+ * element with the specimen text as its measured title. */
 int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *rs,
-                        rmgui_window_frame_catalog_t *out)
+                                 rmgui_window_frame_window_t *out)
 {
-    rmgui_window_frame_decl_t declaration;
+    return rmgui_window_frame_arrange(
+        rs, r, rmgui_font_measure(SPECIMEN_TEXT, rs->font_px), out);
+}
 
-    memset(&declaration, 0, sizeof declaration);
-    declaration.desktop = r;
-    rmgui_window_frame_metrics(rs, FRAME_TASKBAR_H, 0, FRAME_CURSOR_W,
-                             FRAME_CURSOR_H, &declaration.metrics);
-    declaration.window_count = 1;
-    declaration.taskbar_count = 0;
-    declaration.cursor_x = r.x;
-    declaration.cursor_y = r.y;
-    declaration.windows[0].frame = r;
-    declaration.windows[0].title_label_w =
-        rmgui_font_measure(SPECIMEN_TEXT, rs->font_px);
-    return rmgui_window_frame_catalog(&declaration, out);
+/* The FIELD specimen: a field holding SPECIMEN_TEXT laid out in the class's
+ * content box, caret hidden. A field that cannot be bound or laid out paints
+ * its face alone, which the label check reports. */
+static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,
+                        const rmgui_style_resolved_t *rs)
+{
+    char text[] = SPECIMEN_TEXT;
+    rmgui_field_t field = {0};
+    rmgui_field_layout_t layout = {0};
+    const rmgui_field_metrics_t metrics = {
+        rmgui_font_measure_prefix, NULL, rs->font_px, rs->line_height, 1
+    };
+    rmgui_rect_t content = rmgui_paint_content_box(
+        r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs));
+    int laid_out = rmgui_field_bind(&field, text, sizeof text - 1u) == 0 &&
+                   rmgui_field_layout(&field, &metrics, content, &layout) == 0;
+
+    rmgui_field_paint(fb, rs, r, r, laid_out ? &field : NULL, &layout,
+                      RMGUI_FIELD_CARET_HIDDEN);
 }
 
 static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class_id,
-                       const rmgui_style_resolved_t *rs,
-                       const rmgui_style_snapshot_t *s)
+                       const rmgui_style_resolved_t *rs)
 {
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
-        rmgui_button_paint(fb, r, r, rs, SPECIMEN_TEXT, rs->font_px, rs->pad_x,
-                         rs->pad_y);
+        rmgui_button_paint(fb, rs, r, r, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
-        rmgui_dropdown_paint(fb, r, r, rs, SPECIMEN_TEXT, 1,
-                               s->dropdown.chevron_w, rs->focus);
+        rmgui_dropdown_paint(fb, rs, r, r, SPECIMEN_TEXT);
         break;
-    case RMGUI_STYLE_CLASS_SLIDER:
-        /* Both slider painters live in one cell: the integer slider is the
-         * only one that paints the declared border on the thumb, the range
-         * slider the only one that paints detent notches and the focus-colored
-         * thumb border (ui_widget.h:59-68). */
-        rmgui_slider_paint_int(fb, rmgui_conf_test_top_half(r), rs, 1, 2);
-        rmgui_slider_paint(fb, rmgui_conf_test_bottom_half(r), rs, 0.5, 0.0, 1.0, rmgui_conf_test_detents,
-                               sizeof rmgui_conf_test_detents / sizeof rmgui_conf_test_detents[0]);
+    case RMGUI_STYLE_CLASS_SLIDER: {
+        /* Two sliders share the cell: the top one without detents at value
+         * 1 of 2, the bottom one with detents. */
+        const rmgui_slider_t plain = {0, 2, 1, 0, 0};
+        const rmgui_slider_t detent = {0, DETENT_SLIDER_MAX,
+                                       DETENT_SLIDER_VALUE, 0, 0};
+        rmgui_slider_paint(fb, rs, rmgui_conf_test_top_half(r), r, &plain,
+                           NULL, 0);
+        rmgui_slider_paint(fb, rs, rmgui_conf_test_bottom_half(r), r, &detent,
+                           rmgui_conf_test_detents,
+                           sizeof rmgui_conf_test_detents /
+                               sizeof rmgui_conf_test_detents[0]);
         break;
+    }
     case RMGUI_STYLE_CLASS_RADIO:
-        rmgui_choice_paint(fb, rmgui_conf_test_left_half(r), r, rs, SPECIMEN_TEXT, rs->font_px,
-                         (r.h - rmgui_font_line_height(rs->font_px)) / 2, 0);
-        rmgui_choice_paint(fb, rmgui_conf_test_right_half(r), r, rs, SPECIMEN_TEXT, rs->font_px,
-                         (r.h - rmgui_font_line_height(rs->font_px)) / 2, 1);
+        rmgui_choice_paint(fb, rs, rmgui_conf_test_left_half(r), r,
+                           RMGUI_CHOICE_KIND_CHECK, SPECIMEN_TEXT);
+        rmgui_choice_paint(fb, rs, rmgui_conf_test_right_half(r), r,
+                           RMGUI_CHOICE_KIND_RADIO, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
-        rmgui_list_row_paint(fb, r, r, rs, SPECIMEN_TEXT, rs->font_px);
+        rmgui_list_row_paint(fb, rs, r, r, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_FIELD:
-        rmgui_paint_box(fb, r, rs);
+        paint_field(fb, r, rs);
         break;
     case RMGUI_STYLE_CLASS_TAB:
-        rmgui_tab_paint(fb, r, r, rs, SPECIMEN_TEXT);
+        rmgui_tab_paint(fb, rs, r, r, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_WINDOW_FRAME: {
-        rmgui_window_frame_catalog_t chrome;
+        rmgui_window_frame_window_t chrome;
         if (rmgui_conf_test_frame_chrome(r, rs, &chrome) == 0)
-            rmgui_window_frame_paint(fb, &chrome.windows[0], rs, SPECIMEN_TEXT,
-                                   rs->font_px);
+            rmgui_window_frame_paint(fb, rs, &chrome, r, SPECIMEN_TEXT);
         break;
     }
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
@@ -215,7 +214,7 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
         size_t action;
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
             actions[action] = *rs;
-        rmgui_context_menu_paint(fb, r, r, rs, actions);
+        rmgui_context_menu_paint(fb, rs, actions, r, r);
         break;
     }
     default:
@@ -245,7 +244,7 @@ int rmgui_conf_test_render_sheet(rmgui_fb_t *fb, const rmgui_style_snapshot_t *s
                         rmgui_conf_test_classes[i].name, rmgui_conf_test_state_name(st).text);
                 return -1;
             }
-            paint_cell(fb, r, rmgui_conf_test_classes[i].class_id, &rs, s);
+            paint_cell(fb, r, rmgui_conf_test_classes[i].class_id, &rs);
         }
     }
     return 0;
@@ -275,20 +274,21 @@ int rmgui_conf_test_render_cell(rmgui_fb_t *fb, rmgui_style_class_t class_id,
                 rmgui_conf_test_entry_of(class_id)->name, rmgui_conf_test_state_name(st).text);
         return -1;
     }
-    paint_cell(fb, r, class_id, &rs, s);
+    paint_cell(fb, r, class_id, &rs);
     return 0;
 }
 
 /* -------------------------------------------------------------------- T5 */
 
-int rmgui_conf_test_check_determinism(rmgui_fb_t *a, rmgui_fb_t *b,
-                             const char *sheet_path)
+int rmgui_conf_test_check_determinism(const rmgui_style_snapshot_t *s,
+                                      rmgui_fb_t *a, rmgui_fb_t *b,
+                                      const char *sheet_path)
 {
     size_t len = (size_t)a->width * (size_t)a->height *
                  (size_t)RMGUI_FB_BYTES_PER_PIXEL;
 
-    if (rmgui_conf_test_render_sheet(a, rmgui_style_current()) != 0 ||
-        rmgui_conf_test_render_sheet(b, rmgui_style_current()) != 0)
+    if (rmgui_conf_test_render_sheet(a, s) != 0 ||
+        rmgui_conf_test_render_sheet(b, s) != 0)
         return 1;
     ++rmgui_conf_test_checks;
     if (memcmp(a->pixels, b->pixels, len) != 0) {

@@ -16,9 +16,6 @@
 /* Bytes per pixel: R, G, B, A. */
 #define RMGUI_FB_BYTES_PER_PIXEL 4
 
-/* Device pixels per logical pixel for fb: always 1. */
-#define RMGUI_FB_SCALE(fb) ((void)(fb), 1)
-
 /*
  * A software RGBA8 framebuffer: `height` rows of `width` pixels, rows
  * contiguous and unpadded, each pixel RMGUI_FB_BYTES_PER_PIXEL bytes R, G,

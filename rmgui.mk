@@ -13,10 +13,11 @@
 # the reader modules are built, emitter.c is not vendored. Update by copying
 # the same file set from a newer pinned ckdl tree. vendor/stb/stb_truetype.h
 # is stb_truetype v1.26 (MIT or public domain, license at the end of the
-# file) carrying Automugen's STBTT_WORK raster work-checkpoint hooks (marked
-# "Automugen:" in the file); update by re-applying those hooks to the new
-# single header. Its implementation is compiled once, with STBTT_STATIC, in
-# rmgui/core/font.c, so no stbtt_ symbol leaves librmgui.a.
+# file) with STBTT_WORK hook calls added (marked "Automugen:" in the file);
+# nothing defines STBTT_WORK, so every call expands to the header's own
+# ((void)0) default and no build depends on them. Its implementation is
+# compiled once, with STBTT_STATIC, in rmgui/core/font.c, so no stbtt_
+# symbol leaves librmgui.a.
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
@@ -79,10 +80,12 @@ RMGUI_CPPFLAGS = -Irmgui -Irmgui/core -Irmgui/elements \
 # after the consumer's own objects.
 RMGUI_LDLIBS = -lm
 
-# The wasm-eh profile: the same sources for emcc with setjmp/longjmp lowered
-# to wasm exception handling instead of JS invoke_* frames, which a JSPI
-# (or any stack-switching) host cannot suspend across. A codegen change, so
-# it is a separate archive; its consumers compile with RMGUI_WASM_EH_CFLAGS
+# The wasm-eh profile: the same sources for emcc compiled with wasm
+# exception handling, for consumers that lower their own setjmp/longjmp to
+# wasm exceptions instead of JS invoke_* frames, which a JSPI (or any
+# stack-switching) host cannot suspend across; the library itself uses
+# neither setjmp nor longjmp. A codegen change, so it is a separate archive;
+# its consumers compile with RMGUI_WASM_EH_CFLAGS
 # and must link with RMGUI_WASM_EH_LDFLAGS.
 RMGUI_WASM_EH_CFLAGS = -fwasm-exceptions
 RMGUI_WASM_EH_LDFLAGS = -fwasm-exceptions -sSUPPORT_LONGJMP=wasm

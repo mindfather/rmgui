@@ -6,8 +6,8 @@
  * not thread-safe, and every function must be called from one thread at a
  * time.
  *
- * Sizes (`pixel_size`, `font_px`) are final integer device-pixel heights;
- * they are never multiplied by the framebuffer scale. A size below 1 is
+ * Sizes (`pixel_size`, `font_px`) are integer pixel heights; coordinates and
+ * widths are framebuffer pixels. A size below 1 is
  * refused — measures answer 0 (or -1 where they return a status), painters
  * draw nothing — and the refusal counts one diagnostic. Sizes below 12 px
  * rasterize at 2x and box-downfilter once; 12 px and above rasterize
@@ -51,7 +51,7 @@ int rmgui_font_is_ready(void);
  * Initialization rejections are not counted. */
 uint64_t rmgui_font_diagnostic_count(void);
 
-/* Width in device pixels of the NUL-terminated `text`; 0 for NULL or empty
+/* Width in pixels of the NUL-terminated `text`; 0 for NULL or empty
  * text, an invalid size or no installed face. */
 int rmgui_font_measure(const char *text, int pixel_size);
 /* Width of the first `len` bytes of `text` (which need not be
@@ -89,15 +89,15 @@ int rmgui_font_measure_prefix(void *userdata, const char *text, size_t length,
                           size_t start, size_t end, int font_px, void *storage,
                           int *out_w, int *out_h);
 
-/* Paints the NUL-terminated `text` with its line box's top-left at logical
- * (x, y) — mapped through RMGUI_FB_SCALE(fb) — in color (r, g, b) at
+/* Paints the NUL-terminated `text` with its line box's top-left at
+ * (x, y) in color (r, g, b) at
  * coverage-scaled opacity `a`, blended over the framebuffer and clipped to
  * it. Nothing is drawn for a NULL framebuffer or text, `a` == 0, an invalid
  * size or no installed face. */
 void rmgui_font_draw(rmgui_fb_t *fb, int x, int y, const char *text,
                  int pixel_size, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 /* rmgui_font_draw at the size round(pixel_size * scale) (at least 1),
- * clipped also to the half-open logical rectangle (clip_x, clip_y, clip_w,
+ * clipped also to the half-open rectangle (clip_x, clip_y, clip_w,
  * clip_h). At scale 1.0 the size is `pixel_size` exactly. Nothing is drawn
  * for an empty clip or a non-positive or overflowing scale (the latter two
  * count a diagnostic). */

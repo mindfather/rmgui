@@ -3,19 +3,18 @@
  * the RMGui conformance harness (contract in internal.h).
  *
  * Responsibility: the pixel forensics for the specimens a single expectation
- * cannot pin — SLIDER (both painters in one cell: the declared thumb border,
+ * cannot pin — SLIDER (two sliders in one cell: the declared thumb border,
  * the track_h thickness, the detent notches), RADIO (box and disc, the
- * SELECTED indicator), WINDOW_FRAME (the kernel-arranged chrome, the title
+ * SELECTED indicator), WINDOW_FRAME (the arranged chrome, the title
  * gradient stops and the title ink over that gradient), and CONTEXT_MENU
  * (the measured box model, separator, per-action faces). Called only from
  * check_cells in checks_basic.c.
  *
  * State owner: none — every expectation goes through the fixture primitives
- * and increments the family counters owned by fixture.c; the title-gradient
- * probe allocates and frees its own 1-pixel-wide column.
+ * and increments the family counters owned by fixture.c.
  *
  * Dependencies: the declared() oracle (declared.c), the chrome arrangement
- * and rect halves (sheet.c), the compositing helpers (fixture.c), uifont.h,
+ * and rect halves (sheet.c), the compositing helpers (fixture.c), font.h,
  * internal.h. Test-only: the product never includes or links this unit.
  */
 #include "rmgui/rmgui.h"
@@ -34,9 +33,9 @@ int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
 {
     int fail = 0;
     rmgui_rect_t r = rmgui_conf_test_top_half(cell);
-    rmgui_rect_t range = rmgui_conf_test_bottom_half(cell);
+    rmgui_rect_t detent = rmgui_conf_test_bottom_half(cell);
     rmgui_color_t bg = rmgui_conf_test_background();
-    rmgui_color_t track = rmgui_conf_test_over(bg, d->face);
+    rmgui_color_t track = rmgui_draw_blend(bg, d->face);
     int track_x = r.x + rs->thumb_w / 2;
     int track_w = r.w - rs->thumb_w;
     int track_y = r.y + (r.h - rs->track_h) / 2;
@@ -45,40 +44,39 @@ int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
      * only when the declared track_h reaches it. */
     rmgui_color_t under_thumb =
         track_y <= r.y + 2 && r.y + 2 < track_y + rs->track_h ? track : bg;
-    int notch_x;
+    size_t i;
 
-    /* Integer slider: track, fill up to the value, thumb with the declared
-     * border, and nothing above a track that is exactly track_h tall. */
+    /* Plain slider at 1 of 2: track, fill up to the value, thumb with the
+     * declared border, and nothing above a track that is exactly track_h
+     * tall. */
     fail += rmgui_conf_test_expect_px(fb, track_x + track_w - 2, track_y + rs->track_h / 2,
                       track, "T1", "SLIDER", state_name, "track");
     fail += rmgui_conf_test_expect_px(fb, track_x + 1, track_y + rs->track_h / 2,
-                      rmgui_conf_test_over(track, d->fill), "T1", "SLIDER", state_name,
+                      rmgui_draw_blend(track, d->fill), "T1", "SLIDER", state_name,
                       "filled track");
     fail += rmgui_conf_test_expect_px(fb, track_x + track_w - 2, track_y - 1, bg, "T1",
                       "SLIDER", state_name,
                       "track height (row above the declared track_h)");
     fail += rmgui_conf_test_expect_px(fb, thumb_x, r.y + 2 + (r.h - 4) / 2,
-                      rmgui_conf_test_over(track, d->thumb), "T1", "SLIDER", state_name,
+                      rmgui_draw_blend(track, d->thumb), "T1", "SLIDER", state_name,
                       "thumb");
     fail += rmgui_conf_test_expect_px(fb, thumb_x - rs->thumb_w / 2, r.y + 2,
-                      rmgui_conf_test_over(rmgui_conf_test_over(under_thumb, d->thumb), d->border), "T1",
+                      rmgui_draw_blend(rmgui_draw_blend(under_thumb, d->thumb), d->border), "T1",
                       "SLIDER", state_name, "thumb border");
 
-    /* Range slider: detent notches and the focus-colored thumb border. */
-    track_x = range.x + rs->thumb_w / 2;
-    track_w = range.w - rs->thumb_w;
-    track_y = range.y + (range.h - rs->track_h) / 2;
-    under_thumb =
-        track_y <= range.y + 2 && range.y + 2 < track_y + rs->track_h ? track
-                                                                      : bg;
-    notch_x = track_x + (int)(rmgui_conf_test_detents[0] * track_w + 0.5);
-    fail += rmgui_conf_test_expect_px(fb, notch_x, track_y - 2, rmgui_conf_test_over(bg, d->notch), "T1",
-                      "SLIDER", state_name, "detent notch (range slider)");
-    thumb_x = track_x + (int)(0.5 * track_w + 0.5);
-    fail += rmgui_conf_test_expect_px(fb, thumb_x - rs->thumb_w / 2, range.y + 2,
-                      rmgui_conf_test_over(rmgui_conf_test_over(under_thumb, d->thumb), d->focus), "T1",
-                      "SLIDER", state_name,
-                      "focus-colored thumb border (range slider)");
+    /* Detent slider: one notch per detent at the value's track column. */
+    track_x = detent.x + rs->thumb_w / 2;
+    track_w = detent.w - rs->thumb_w;
+    track_y = detent.y + (detent.h - rs->track_h) / 2;
+    for (i = 0; i < sizeof rmgui_conf_test_detents /
+                        sizeof rmgui_conf_test_detents[0]; ++i) {
+        int notch_x = track_x + rmgui_conf_test_detents[i] * track_w /
+                                    DETENT_SLIDER_MAX;
+        fail += rmgui_conf_test_expect_px(fb, notch_x, track_y - 2,
+                          rmgui_draw_blend(bg, d->notch), "T1", "SLIDER",
+                          state_name, i == 0 ? "detent notch (first detent)"
+                                             : "detent notch (last detent)");
+    }
     return fail;
 }
 
@@ -93,9 +91,9 @@ int rmgui_conf_test_check_radio(const rmgui_fb_t *fb, rmgui_rect_t cell,
     rmgui_rect_t indicator;
     rmgui_rect_t band;
     rmgui_color_t bg = rmgui_conf_test_background();
-    rmgui_color_t box_face = rmgui_conf_test_over(bg, d->face);
-    rmgui_color_t rim = rmgui_conf_test_over(bg, d->border);
-    rmgui_color_t disc_face = rmgui_conf_test_over(rim, d->face);
+    rmgui_color_t box_face = rmgui_draw_blend(bg, d->face);
+    rmgui_color_t rim = rmgui_draw_blend(bg, d->border);
+    rmgui_color_t disc_face = rmgui_draw_blend(rim, d->face);
     int size = rs->indicator_size;
     int x;
     int y;
@@ -106,21 +104,21 @@ int rmgui_conf_test_check_radio(const rmgui_fb_t *fb, rmgui_rect_t cell,
     y = box.y + (box.h - size) / 2;
     fail += rmgui_conf_test_expect_px(fb, x + 1, y + 1, box_face, "T1", "RADIO", state_name,
                       "checkbox face");
-    fail += rmgui_conf_test_expect_px(fb, x, y + size / 2, rmgui_conf_test_over(box_face, d->border), "T1",
+    fail += rmgui_conf_test_expect_px(fb, x, y + size / 2, rmgui_draw_blend(box_face, d->border), "T1",
                       "RADIO", state_name, "checkbox border");
     if (selected) {
         indicator.x = x;
         indicator.y = y;
         indicator.w = size;
         indicator.h = size;
-        fail += rmgui_conf_test_expect_present(fb, indicator, rmgui_conf_test_over(box_face, d->fill), "T1",
+        fail += rmgui_conf_test_expect_present(fb, indicator, rmgui_draw_blend(box_face, d->fill), "T1",
                                "RADIO", state_name,
                                "checkbox tick (radio.selected)");
     }
     x = disc.x + 2;
     y = disc.y + (disc.h - size) / 2;
     fail += rmgui_conf_test_expect_px(fb, x + size / 2, y + size / 2,
-                      selected ? rmgui_conf_test_over(disc_face, d->fill) : disc_face, "T1",
+                      selected ? rmgui_draw_blend(disc_face, d->fill) : disc_face, "T1",
                       "RADIO", state_name,
                       selected ? "radio disc (selected)"
                                : "radio disc (face)");
@@ -130,36 +128,34 @@ int rmgui_conf_test_check_radio(const rmgui_fb_t *fb, rmgui_rect_t cell,
     band.y = disc.y + (cell.h - rmgui_font_line_height(rs->font_px)) / 2;
     band.w = disc.x + disc.w - band.x;
     band.h = rmgui_font_line_height(rs->font_px);
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_conf_test_over(bg, d->text), "T1", "RADIO",
+    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(bg, d->text), "T1", "RADIO",
                            state_name, "label ink in the host palette color");
     return fail;
 }
 
 /*
  * The title label sits on the gradient, so the ink it must show is the
- * declared text over the gradient row it lands on. The row colors are
- * produced by the library's own primitive from the three declared stops --
- * the same derivation as rmgui_conf_test_over(), not a restatement of draw.c's ramp.
+ * declared text over the gradient row it lands on. The row colors come
+ * from the library's own rmgui_draw_vgrad_color over the three declared
+ * stops, not from a restatement of the ramp.
  */
 static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
                              rmgui_rect_t title, const rmgui_conf_test_declared_t *d,
                              const char *state_name)
 {
-    rmgui_fb_t column = {0};
     rmgui_draw_vgrad_stop_t bar[3];
     int y;
     int found = 0;
 
     ++rmgui_conf_test_checks;
-    if (title.h <= 0 || rmgui_fb_alloc(&column, 1, title.h) != 0) {
+    if (title.h <= 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- T1 WINDOW_FRAME/%s title "
-                        "gradient probe allocation\n", state_name);
+                        "bar has no height\n", state_name);
         return 1;
     }
     bar[0] = rmgui_window_frame_vgrad_stop(0, d->title_edge);
     bar[1] = rmgui_window_frame_vgrad_stop(1, d->title_top);
     bar[2] = rmgui_window_frame_vgrad_stop(title.h - 1, d->title_bot);
-    rmgui_draw_vgrad(&column, 0, 0, 1, title.h, bar, 3);
     for (y = label.y; !found && y < label.y + label.h; ++y) {
         rmgui_color_t under;
         rmgui_color_t ink;
@@ -168,11 +164,9 @@ static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
 
         if (row < 0 || row >= title.h || y < 0 || y >= fb->height)
             continue;
-        under.r = column.pixels[(size_t)row * RMGUI_FB_BYTES_PER_PIXEL + 0u];
-        under.g = column.pixels[(size_t)row * RMGUI_FB_BYTES_PER_PIXEL + 1u];
-        under.b = column.pixels[(size_t)row * RMGUI_FB_BYTES_PER_PIXEL + 2u];
+        under = rmgui_draw_vgrad_color(bar, 3, row);
         under.a = 255u;
-        ink = rmgui_conf_test_over(under, d->text);
+        ink = rmgui_draw_blend(under, d->text);
         for (x = label.x; x < label.x + label.w; ++x) {
             if (x < 0 || x >= fb->width)
                 continue;
@@ -184,7 +178,6 @@ static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
             }
         }
     }
-    rmgui_fb_free(&column);
     if (found)
         return 0;
     fprintf(stderr,
@@ -200,8 +193,8 @@ int rmgui_conf_test_check_window_frame(const rmgui_fb_t *fb, rmgui_rect_t r,
                               const rmgui_style_resolved_t *rs,
                               const rmgui_conf_test_declared_t *d, const char *state_name)
 {
-    rmgui_window_frame_catalog_t chrome;
-    const rmgui_window_frame_window_t *w;
+    rmgui_window_frame_window_t chrome;
+    const rmgui_window_frame_window_t *w = &chrome;
     int fail = 0;
 
     ++rmgui_conf_test_checks;
@@ -209,15 +202,14 @@ int rmgui_conf_test_check_window_frame(const rmgui_fb_t *fb, rmgui_rect_t r,
         fprintf(stderr,
                 "rmgui-conformance: FAIL -- T1 WINDOW_FRAME/%s: the resolved "
                 "record does not declare an arrangeable window (the chrome "
-                "metrics it publishes were refused by rmgui_window_frame_catalog)\n",
+                "metrics it implies were refused by rmgui_window_frame_arrange)\n",
                 state_name);
         return 1;
     }
-    w = &chrome.windows[0];
     /*
-     * The frame painter is the shell's, moved verbatim: rmgui_window_frame_paint
-     * writes opaque pixels (it passes 255 for every frame color), so the
-     * declared rgb IS the expectation -- there is nothing to composite.
+     * rmgui_window_frame_paint writes opaque pixels in the record's colours,
+     * so the declared rgb IS the expectation -- there is nothing to
+     * composite.
      */
     fail += rmgui_conf_test_expect_px(fb, w->frame.x, w->frame.y + w->frame.h / 2,
                       d->frame_outer, "T1", "WINDOW_FRAME", state_name,
@@ -262,18 +254,16 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
         r, rs, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
     rmgui_rect_t label = copy;
     rmgui_color_t bg = rmgui_conf_test_background();
-    rmgui_color_t surface = rmgui_conf_test_over(bg, d->surface);
-    rmgui_color_t face = rmgui_conf_test_over(surface, d->face);
+    rmgui_color_t surface = rmgui_draw_blend(bg, d->surface);
+    rmgui_color_t face = rmgui_draw_blend(surface, d->face);
     int fail = 0;
-    int menu_w = 0;
-    int menu_h = 0;
+    rmgui_size_t menu = rmgui_context_menu_measure(rs);
     int separator_y = select_all.y - (rs->gap + 1) / 2;
 
-    rmgui_context_menu_measure(rs, &menu_w, &menu_h);
-    fail += rmgui_conf_test_expect_eq_int(menu_w,
+    fail += rmgui_conf_test_expect_eq_int(menu.w,
                           rs->min_w + 2 * (rs->border_w + rs->pad_x), "T1",
                           "CONTEXT_MENU", state_name, "measured width");
-    fail += rmgui_conf_test_expect_eq_int(menu_h,
+    fail += rmgui_conf_test_expect_eq_int(menu.h,
                           2 * (rs->border_w + rs->pad_y) +
                               RMGUI_CONTEXT_MENU_ACTION_COUNT * rs->min_h +
                               rs->gap,
@@ -283,13 +273,13 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
                       r.y + rs->border_w + 1, surface, "T1",
                       "CONTEXT_MENU", state_name, "container surface");
     fail += rmgui_conf_test_expect_px(fb, r.x, r.y + r.h / 2,
-                      rmgui_conf_test_over(surface, d->border), "T1", "CONTEXT_MENU",
+                      rmgui_draw_blend(surface, d->border), "T1", "CONTEXT_MENU",
                       state_name, "outer border");
     fail += rmgui_conf_test_expect_px(fb, copy.x + copy.w - 2, copy.y + copy.h / 2,
                       face, "T1", "CONTEXT_MENU", state_name,
                       "COPY action face");
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w / 2, separator_y,
-                      rmgui_conf_test_over(surface, d->separator), "T1", "CONTEXT_MENU",
+                      rmgui_draw_blend(surface, d->separator), "T1", "CONTEXT_MENU",
                       state_name, "separator before SELECT ALL");
     {
         int action;
@@ -313,7 +303,7 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
     }
     if ((rs->states & RMGUI_STYLE_STATE_FOCUSED) != 0)
         fail += rmgui_conf_test_expect_px(fb, copy.x, copy.y + copy.h / 2,
-                          rmgui_conf_test_over(face, d->focus), "T1", "CONTEXT_MENU",
+                          rmgui_draw_blend(face, d->focus), "T1", "CONTEXT_MENU",
                           state_name, "focused COPY outline");
     return fail;
 }

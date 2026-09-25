@@ -9,15 +9,14 @@
  * decode(encode(s)) == s for the installed declaration and for one with
  * every schema field moved off its builtin default.
  *
- * T9 decodes through the library's KDL codec (rmgui_style_roundtrip_check over
- * rmgui/ui_style_kdl.c, with the encoder), which is part of every link of
- * this harness: the consumer contract always links libckdl.a.
+ * T9 decodes through the library's KDL codec (rmgui_style_roundtrip_check,
+ * with the encoder), which is part of every link of this harness: the
+ * consumer contract always links libckdl.a.
  *
- * State owner: none — the snapshot plumbing (clone/install) belongs to
- * fixture.c; the baseline raster capture below is local to T2 and freed
- * before return.
+ * State owner: none — the declaration under test is main's; every mutated
+ * candidate is a local copy.
  *
- * Dependencies: the specimen table (sheet.c), the snapshot plumbing
+ * Dependencies: the specimen table (sheet.c), the declaration validation
  * (fixture.c), internal.h. Test-only: the product never includes or links
  * this unit.
  */
@@ -33,19 +32,6 @@
 #include "internal.h"
 
 /* -------------------------------------------------------------------- T2 */
-
-static uint8_t *capture(const rmgui_fb_t *fb, size_t *out_len)
-{
-    size_t len = (size_t)fb->width * (size_t)fb->height *
-                 (size_t)RMGUI_FB_BYTES_PER_PIXEL;
-    uint8_t *copy = malloc(len);
-
-    if (copy != NULL)
-        memcpy(copy, fb->pixels, len);
-    if (out_len != NULL)
-        *out_len = len;
-    return copy;
-}
 
 static void mutate_class_color(rmgui_style_snapshot_t *s, rmgui_style_class_t c)
 {
@@ -84,10 +70,13 @@ static void mutate_class_color(rmgui_style_snapshot_t *s, rmgui_style_class_t c)
     }
 }
 
-int rmgui_conf_test_check_completeness(rmgui_fb_t *sheet, rmgui_fb_t *scratch)
+int rmgui_conf_test_check_completeness(const rmgui_style_snapshot_t *s,
+                                       rmgui_fb_t *sheet, rmgui_fb_t *scratch)
 {
     size_t class_count = rmgui_conf_test_class_count();
     size_t i;
+    size_t len = (size_t)sheet->width * (size_t)sheet->height *
+                 (size_t)RMGUI_FB_BYTES_PER_PIXEL;
     int fail = 0;
 
     if (class_count != (size_t)RMGUI_STYLE_CLASS_COUNT) {
@@ -107,40 +96,22 @@ int rmgui_conf_test_check_completeness(rmgui_fb_t *sheet, rmgui_fb_t *scratch)
             return 1;
         }
     }
+    if (rmgui_conf_test_render_sheet(sheet, s) != 0)
+        return 1;
     for (i = 0; i < class_count; ++i) {
-        rmgui_style_snapshot_t base = *rmgui_style_current();
-        rmgui_style_snapshot_t *candidate;
-        uint8_t *baseline;
-        size_t len;
+        rmgui_style_snapshot_t candidate = *s;
 
         if (!rmgui_conf_test_classes[i].library) {
             printf("rmgui-conformance: T2 %s has no library painter: %s\n",
                    rmgui_conf_test_classes[i].name, rmgui_conf_test_classes[i].owner);
             continue;
         }
-        if (rmgui_conf_test_render_sheet(sheet, rmgui_style_current()) != 0)
+        mutate_class_color(&candidate, rmgui_conf_test_classes[i].class_id);
+        if (rmgui_conf_test_validate(&candidate, "T2 mutated declaration") != 0 ||
+            rmgui_conf_test_render_sheet(scratch, &candidate) != 0)
             return fail + 1;
-        baseline = capture(sheet, &len);
-        candidate = rmgui_conf_test_clone_current();
-        if (baseline == NULL || candidate == NULL) {
-            free(baseline);
-            free(candidate);
-            fprintf(stderr, "rmgui-conformance: FAIL -- T2 %s: out of "
-                            "memory\n",
-                    rmgui_conf_test_classes[i].name);
-            return fail + 1;
-        }
-        mutate_class_color(candidate, rmgui_conf_test_classes[i].class_id);
-        if (rmgui_conf_test_install(candidate, "T2 mutated declaration") != 0) {
-            free(baseline);
-            return fail + 1;
-        }
-        if (rmgui_conf_test_render_sheet(scratch, rmgui_style_current()) != 0) {
-            free(baseline);
-            return fail + 1;
-        }
         ++rmgui_conf_test_checks;
-        if (memcmp(baseline, scratch->pixels, len) == 0) {
+        if (memcmp(sheet->pixels, scratch->pixels, len) == 0) {
             fprintf(stderr,
                     "rmgui-conformance: FAIL -- T2 style class %s has no "
                     "visible specimen: flipping its declared color changed "
@@ -148,12 +119,6 @@ int rmgui_conf_test_check_completeness(rmgui_fb_t *sheet, rmgui_fb_t *scratch)
                     rmgui_conf_test_classes[i].name);
             ++fail;
         }
-        free(baseline);
-        candidate = malloc(sizeof *candidate);
-        if (candidate != NULL)
-            *candidate = base;
-        if (rmgui_conf_test_install(candidate, "T2 declaration restore") != 0)
-            return fail + 1;
     }
     return fail;
 }

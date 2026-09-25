@@ -13,6 +13,7 @@
  * being placed or the least recently used band of another size, whichever
  * is older. */
 #include "font_internal.h"
+#include "draw_math.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -575,16 +576,14 @@ static const cached_glyph_t *glyph_get(uint16_t glyph, int size)
 
 /* ---- painters ---- */
 
-static uint8_t blend_channel(uint8_t src, uint8_t dst, uint8_t alpha)
-{
-    int value = (int)alpha * (int)src + (255 - (int)alpha) * (int)dst + 127;
-    return (uint8_t)(value / 255);
-}
-
+/* A half-open framebuffer window, already intersected with the
+ * framebuffer. */
 typedef struct {
-    long long left, top, right, bottom;   /* device pixels, half-open */
+    int left, top, right, bottom;
 } clip_t;
 
+/* Blends the glyph's coverage mask, scaled by `a`, in (r, g, b) with its
+ * top-left at (x, y), over the part of the framebuffer inside `clip`. */
 static void glyph_blit(rmgui_fb_t *fb, const cached_glyph_t *glyph,
                        long long x, long long y, clip_t clip,
                        uint8_t r, uint8_t g, uint8_t b, uint8_t a)
@@ -598,47 +597,41 @@ static void glyph_blit(rmgui_fb_t *fb, const cached_glyph_t *glyph,
         pixels = atlas_pixels(&cache.bands[glyph->band], glyph->slot);
         stride = PAGE_W;
     }
-    long long left = x > clip.left ? x : clip.left;
-    long long top = y > clip.top ? y : clip.top;
-    long long right = x + glyph->width < clip.right ? x + glyph->width : clip.right;
-    long long bottom = y + glyph->height < clip.bottom ? y + glyph->height : clip.bottom;
-    for (long long row = top; row < bottom; ++row) {
-        const unsigned char *src = pixels + (size_t)(row - y) * stride;
-        uint8_t *dst = fb->pixels +
-            ((size_t)row * (size_t)fb->width) * RMGUI_FB_BYTES_PER_PIXEL;
-        for (long long col = left; col < right; ++col) {
-            unsigned coverage = src[col - x];
+    int c0, c1, r0, r1;
+    if (!clip_span((int64_t)clip.left - x, (int64_t)clip.right - x,
+                   glyph->width, &c0, &c1) ||
+        !clip_span((int64_t)clip.top - y, (int64_t)clip.bottom - y,
+                   glyph->height, &r0, &r1))
+        return;
+    for (int row = r0; row < r1; ++row) {
+        const unsigned char *src = pixels + (size_t)row * stride;
+        uint8_t *px = fb->pixels +
+            ((size_t)(y + row) * (size_t)fb->width + (size_t)(x + c0)) *
+                RMGUI_FB_BYTES_PER_PIXEL;
+        for (int col = c0; col < c1; ++col, px += RMGUI_FB_BYTES_PER_PIXEL) {
+            unsigned coverage = src[col];
             if (coverage == 0)
                 continue;
             uint8_t alpha = (uint8_t)((coverage * a + 127u) / 255u);
-            if (alpha == 0)
-                continue;
-            uint8_t *px = dst + (size_t)col * RMGUI_FB_BYTES_PER_PIXEL;
-            px[0] = blend_channel(r, px[0], alpha);
-            px[1] = blend_channel(g, px[1], alpha);
-            px[2] = blend_channel(b, px[2], alpha);
-            int out_alpha = (int)alpha +
-                            ((int)px[3] * (255 - (int)alpha) + 127) / 255;
-            px[3] = (uint8_t)(out_alpha > 255 ? 255 : out_alpha);
+            if (alpha != 0)
+                blend_over(px, r, g, b, alpha);
         }
     }
 }
 
-/* Paints `text` at `pixel_size` with the origin at logical (x, y), within
- * `clip` (device pixels, already intersected with the framebuffer). */
+/* Paints `text` at `pixel_size` with the origin at (x, y), within `clip`. */
 static void draw_clipped(rmgui_fb_t *fb, int x, int y, const char *text,
                          int pixel_size, clip_t clip,
                          uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     const rmgui_font_face_t *face = &rmgui__font_face;
-    int fb_scale = RMGUI_FB_SCALE(fb);
     float scale = rmgui__font_face_scale((float)pixel_size);
     int face_height =
         rmgui__font_round_float((float)(face->ascent - face->descent) * scale);
     int top_pad = (rmgui_font_line_height(pixel_size) - face_height) / 2;
-    long long baseline = (long long)y * fb_scale + top_pad +
+    long long baseline = (long long)y + top_pad +
                          rmgui__font_round_float((float)face->ascent * scale);
-    long long pen = (long long)x * fb_scale;
+    long long pen = x;
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, text, 0, strlen(text), scale);
@@ -699,16 +692,11 @@ void rmgui_font_draw_scaled_clipped(
     int size = scaled_px(pixel_size, scale);
     if (size <= 0 || !drawable(fb, text, a) || !rmgui_font_is_ready())
         return;
-    long long fb_scale = RMGUI_FB_SCALE(fb);
     clip_t clip = {
-        (long long)clip_x * fb_scale, (long long)clip_y * fb_scale,
-        ((long long)clip_x + clip_w) * fb_scale,
-        ((long long)clip_y + clip_h) * fb_scale
+        clip_x > 0 ? clip_x : 0, clip_y > 0 ? clip_y : 0,
+        (long long)clip_x + clip_w < fb->width ? clip_x + clip_w : fb->width,
+        (long long)clip_y + clip_h < fb->height ? clip_y + clip_h : fb->height
     };
-    clip.left = clip.left > 0 ? clip.left : 0;
-    clip.top = clip.top > 0 ? clip.top : 0;
-    clip.right = clip.right < fb->width ? clip.right : fb->width;
-    clip.bottom = clip.bottom < fb->height ? clip.bottom : fb->height;
     if (clip.right <= clip.left || clip.bottom <= clip.top)
         return;
     draw_clipped(fb, x, y, text, size, clip, r, g, b, a);

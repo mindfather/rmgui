@@ -79,9 +79,9 @@ void rmgui_paint_text(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
  * inside the intersection of `node->rect` and `node->clip`:
  *   - `text_truncated`: the first `text_bytes` bytes of `text`, followed by
  *     U+2026 when `text_ellipsis`, as one line at (text_x, text_y);
- *   - otherwise every line rmgui_text_flow_line_prefix produces at the flow
- *     width `rect.w - 2 * (text_x - rect.x)`, one line height apart from
- *     text_y; rows below the visible area are not flowed.
+ *   - otherwise every line rmgui_text_flow_line_prefix produces at the
+ *     published `flow_w` (0: lines end only at newlines), one line height
+ *     apart from text_y; rows below the visible area are not flowed.
  * `text` must be the node's text (strlen < RMGUI_TEXT_MEASURE_CAP; longer
  * text paints nothing on the wrapped path). NULL `fb`, `node` or `text`
  * paints nothing.
