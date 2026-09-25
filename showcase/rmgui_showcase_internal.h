@@ -90,7 +90,7 @@
  * it is showing, and the row budget measures it with the widest numbers the
  * group could ever put in it (inspector_rows_that_fit). */
 #define PAGING_PROSE_FMT                                                      \
-    "fields %zu-%zu of %zu, page %d/%d — drag, step or type a value; "        \
+    "fields %zu-%zu of %zu, page %d/%d - drag, step or type a value; "        \
     "* = nothing here reads it"
 
 #define MAX_TEXT_SLOTS 256
@@ -131,7 +131,6 @@ typedef enum {
     ROLE_EMIT,        /* the values the live elements emitted */
     ROLE_TEXT,
     ROLE_PANEL,       /* the panel the tab strip selects */
-    ROLE_TAB_STRIP,   /* the three-tab strip, ditto */
     ROLE_GROUP_STRIP,
     ROLE_SHEET,       /* the live-element column, for the layout receipt */
     ROLE_INSPECTOR,
@@ -329,6 +328,10 @@ struct showcase_state {
     node_role_t roles[RMGUI_LAYOUT_MAX_NODES];
     char text[MAX_TEXT_SLOTS][RMGUI_SHOWCASE_LINE_CAP];
     int text_count;
+    /* The next free TAG_LABEL index of add_paragraph/add_label: one serial
+     * per build, so every text node id is unique whatever its parent or
+     * slot. */
+    unsigned text_serial;
     size_t text_nodes[MAX_TEXT_SLOTS];
     int text_node_count;
 
@@ -383,6 +386,10 @@ struct showcase_state {
     /* The focused node lay inside the Settings window when the tree was last
      * rebuilt, so a vanished focus falls back to the Settings button. */
     int focus_in_settings;
+    /* The id of the node that anchored the POPUP/MODAL layer holding the
+     * focus when the tree was rebuilt (0: none), so a closed popup hands
+     * the focus back to the node that opened it. */
+    uint64_t focus_invoker;
     /* The host's two bits of the live element's state set: the SELECTED
      * demonstration a completed click toggles, and the DISABLED toggle. */
     int live_selected, live_disabled;
@@ -546,7 +553,7 @@ extern const named_t IMAGE_FIT_NAMES[4];
 extern const named_t MAIN_ALIGN_NAMES[4];
 extern const named_t NODE_KIND_NAMES[RMGUI_LAYOUT_NODE_KIND_COUNT];
 extern const named_t OVERFLOW_NAMES[7];
-extern const named_t OVERLAY_MODE_NAMES[3];
+extern const named_t OVERLAY_MODE_NAMES[4];
 extern const named_t PLACE_NAMES[5];
 extern const named_t SCROLL_AXES_NAMES[3];
 extern const named_t SCROLL_VISIBILITY_NAMES[3];
@@ -558,6 +565,7 @@ extern const named_t STYLE_TEXT_NAMES[RMGUI_STYLE_TEXT_COUNT];
 extern const named_t TAB_FOCUS_NAMES[2];
 extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
+extern const named_t WINDOW_FRAME_PART_NAMES[10];
 /* Every public value macro, in name order. */
 #define LIMIT_ROWS 43
 extern const limit_t LIMITS[LIMIT_ROWS];
@@ -663,6 +671,9 @@ int init_group_tabs(void);
  * `selected`; 0, or -1 when rmgui_tab_init refused it. */
 int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
                size_t selected);
+/* The bytes of RMGUI_SHOWCASE_FONT_PATH (process lifetime, read once), for
+ * every font instance the host initializes; NULL when unreadable. */
+const unsigned char *sheet_font_bytes(size_t *length);
 
 /* rmgui_showcase_vars.c */
 size_t group_fields(int page, int group,
@@ -705,6 +716,8 @@ void class_activate(int slot);
 void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
                           const rmgui_style_resolved_t *rs,
                           const rmgui_layout_snapshot_node_t *node);
+/* The panel under the three-tab strip, then that strip's shelf (the panel
+ * paints after the strip's tabs). */
 void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
                        const rmgui_style_snapshot_t *style);
 
@@ -714,6 +727,9 @@ int inspector_rows_that_fit(void);
 
 /* rmgui_showcase_kernel.c */
 int add_kernel_body(int sheet);
+/* The pointer-probe cell's painter (KERNEL_PAGE's paint hook). */
+void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
+                  int cell);
 
 /* rmgui_showcase_specimens.c */
 rmgui_style_states_t live_states(void);
@@ -728,6 +744,9 @@ rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs);
 int entry_layout(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout);
+/* 1 on the caret's visible blink phase: the caret is the one thing on the
+ * page that is a function of the frame counter. */
+int caret_is_visible(void);
 /* One editable field painted over its retained layout; `focused` shows the
  * caret on its blink phase. */
 void paint_entry(const rmgui_layout_snapshot_node_t *node,

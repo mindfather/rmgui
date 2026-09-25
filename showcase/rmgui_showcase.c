@@ -61,9 +61,10 @@ const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""}
 };
 
-/* The kernel page's body is rmgui_showcase_kernel.c's builder; the page
- * frame paints and routes its specimens like a class page's. */
-const page_hooks_t KERNEL_PAGE = {add_kernel_body, NULL, NULL, NULL, NULL};
+/* The kernel page's body and its pointer-probe painter are
+ * rmgui_showcase_kernel.c's; the page frame paints and routes its specimens
+ * like a class page's. */
+const page_hooks_t KERNEL_PAGE = {add_kernel_body, kernel_paint, NULL, NULL, NULL};
 
 const page_row_t PAGES[] = {
     {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
@@ -184,6 +185,10 @@ const char *text_slot(int *slot, const char *fmt, ...)
     return g.text[g.text_count++];
 }
 
+/* Text node ids are node_id(TAG_LABEL, TEXT_ID_BASE + g.text_serial);
+ * TAG_LABEL indices below it are fixed ids. */
+#define TEXT_ID_BASE 64u
+
 /*
  * Prose: bounded by the kernel, never by this file. A paragraph wraps at the
  * width it was given and rmgui_paint_paragraph paints the lines the
@@ -193,7 +198,7 @@ const char *text_slot(int *slot, const char *fmt, ...)
 int add_paragraph(int parent, const char *text, int slot, int dim,
                   int max_w, int flex)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, 64u + (unsigned)g.text_count),
+    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, TEXT_ID_BASE + g.text_serial++),
                               RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
@@ -229,8 +234,7 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
 int add_label(int parent, const char *text, int slot, int dim,
               int height, size_t *out_index)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, 256u + (unsigned)g.text_count +
-                                                     16u * (unsigned)parent),
+    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, TEXT_ID_BASE + g.text_serial++),
                               RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
@@ -454,18 +458,33 @@ static unsigned char *read_font(size_t *length)
 }
 
 /*
- * The face at RMGUI_SHOWCASE_FONT_PATH, read once into process-lifetime
- * memory and installed into g.font, which borrows the bytes. The file is
- * the repository's own trusted font, which rmgui_font_init's contract
- * requires; nothing else is tried. Returns 0 when g.font holds the face; -1
- * with the diagnostic set otherwise.
+ * The bytes of RMGUI_SHOWCASE_FONT_PATH, read on the first call into
+ * process-lifetime memory that every font instance of the host borrows.
+ * NULL with the diagnostic set when the file cannot be read.
+ */
+const unsigned char *sheet_font_bytes(size_t *length)
+{
+    static unsigned char *bytes;
+    static size_t size;
+
+    if (bytes == NULL && (bytes = read_font(&size)) == NULL)
+        return NULL;
+    *length = size;
+    return bytes;
+}
+
+/*
+ * The sheet's face installed into g.font, which borrows sheet_font_bytes.
+ * The file is the repository's own trusted font, which rmgui_font_init's
+ * contract requires; nothing else is tried. Returns 0 when g.font holds the
+ * face; -1 with the diagnostic set otherwise.
  */
 static int load_font(void)
 {
-    static unsigned char *bytes;
-    static size_t length;
+    size_t length = 0;
+    const unsigned char *bytes = sheet_font_bytes(&length);
 
-    if (bytes == NULL && (bytes = read_font(&length)) == NULL)
+    if (bytes == NULL)
         return -1;
     if (rmgui_font_init(&g.font, bytes, length) != 0) {
         note_diagnostic("rmgui_font_init refused " RMGUI_SHOWCASE_FONT_PATH);
@@ -508,11 +527,9 @@ int rmgui_showcase_init(int width, int height)
     g.value_row = -1;
     g.slider.value = SLIDER_MAX / 2;
     /* The live field's buffer is host storage the element edits: the page
-     * never writes those bytes itself. */
+     * never writes those bytes itself. reset_live_elements binds it. */
     (void)snprintf(g.field_text, sizeof g.field_text, "%s", "type here");
-    if (rmgui_field_bind(&g.field_entry, g.field_text,
-                         sizeof g.field_text - 1u) != 0 ||
-        init_strip(&g.tabs, TAG_TAB, 0, RMGUI_SHOWCASE_PAGE_COUNT, 0) != 0)
+    if (init_strip(&g.tabs, TAG_TAB, 0, RMGUI_SHOWCASE_PAGE_COUNT, 0) != 0)
         return -1;
     reset_live_elements();
     /* The first frame measures the real budget; this is where it starts. */
@@ -558,8 +575,9 @@ int rmgui_showcase_resize(int width, int height)
 /*
  * Focus is retained across a rebuild by node id: build_page recorded the id,
  * and the arranged tree is where the index for it exists. When that node is
- * gone, focus falls back to the Settings button if the window held it (the
- * window was closed or minimized under it), else to the page's first
+ * gone, focus falls back to the node that anchored the popup or modal that
+ * held it (the layer closed), then to the Settings button if the window held
+ * it (the window was closed or minimized under it), else to the page's first
  * focusable node.
  */
 static void restore_focus(void)
@@ -568,6 +586,10 @@ static void restore_focus(void)
     if (g.focus_id == 0 || rmgui_focus_node(&g.kernel, &index) == 0)
         return;
     if (rmgui_layout_find(&g.kernel, g.focus_id, &index) == 0 &&
+        SHOW(rmgui_focus_set)(&g.kernel, index) == 0)
+        return;
+    if (g.focus_invoker != 0 &&
+        rmgui_layout_find(&g.kernel, g.focus_invoker, &index) == 0 &&
         SHOW(rmgui_focus_set)(&g.kernel, index) == 0)
         return;
     if (g.focus_in_settings &&

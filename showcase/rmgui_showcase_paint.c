@@ -43,7 +43,7 @@ int entry_layout(const rmgui_layout_snapshot_node_t *node,
     return rmgui_field_layout(entry, &metrics, content, layout);
 }
 
-static int caret_is_visible(void)
+int caret_is_visible(void)
 {
     return ((g.caret_frame - g.caret_epoch) / CARET_HALF_PERIOD) % 2u == 0u;
 }
@@ -183,7 +183,7 @@ static void format_input_line(char *out, size_t cap)
                           sizeof "RMGUI_FOCUS_DIRECTION_" - 1u));
     if (!g.input.seen) {
         append(out, cap, &used,
-               " | input: none yet — point, click, wheel, type or Tab");
+               " | input: none yet - point, click, wheel, type or Tab");
         return;
     }
     append(out, cap, &used, " | input:");
@@ -239,7 +239,7 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     if (loud)
         rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
     (void)snprintf(line, sizeof line,
-                   "style generation %llu — %d edit%s — sheet %dx%d — %s",
+                   "style generation %llu - %d edit%s - sheet %dx%d - %s",
                    (unsigned long long)g.style_generation, g.edits,
                    g.edits == 1 ? "" : "s", g.fb.width, g.fb.height,
                    g.export_status[0] != '\0'
@@ -282,7 +282,7 @@ static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
 
     if (g.emission_count == 0) {
         static const char none[] =
-            "emitted values: none yet — drive the element above and its "
+            "emitted values: none yet - drive the element above and its "
             "events land here";
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y, none, sizeof none - 1u, SHEET_FONT_PX,
@@ -313,19 +313,52 @@ static rmgui_style_states_t host_states(size_t index)
         (focused_node() == (int)index ? RMGUI_STYLE_STATE_FOCUSED : 0u));
 }
 
+/* A tab strip whose shelf is still to be painted, and its selected tab. */
+typedef struct {
+    rmgui_rect_t strip;
+    rmgui_rect_t selected;
+} shelf_t;
+
+/*
+ * The pending shelves, on top of the tab faces of their strips: a row of tabs
+ * reads as tabs because one rule runs along the strip's bottom edge and stops
+ * under the selected tab, whose own bottom edge the tab painter omitted.
+ */
+static void paint_shelves(shelf_t *shelves, size_t count)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t none = {0, 0, 0, 0};
+    size_t i;
+    int resolved = resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &rs) == 0;
+
+    for (i = 0; i < count; ++i) {
+        if (resolved && shelves[i].strip.w > 0)
+            rmgui_tab_paint_shelf(&g.fb, &rs, shelves[i].strip, shelves[i].strip,
+                                  shelves[i].selected);
+        shelves[i].strip = none;
+        shelves[i].selected = none;
+    }
+}
+
+/* 1 when paint-order node `index` is the root of an overlay's tree. */
+static int starts_overlay(const rmgui_layout_snapshot_t *snapshot, size_t index)
+{
+    size_t i;
+    for (i = 0; i < snapshot->overlay_count; ++i)
+        if (snapshot->overlay_layers[i].node == index)
+            return 1;
+    return 0;
+}
+
 void paint(const rmgui_style_snapshot_t *style)
 {
+    enum { SHELF_PAGE, SHELF_GROUP, SHELF_COUNT };
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     rmgui_color_t bg = backdrop(style);
-    rmgui_rect_t none = {0, 0, 0, 0};
-    rmgui_rect_t page_strip = none;
-    rmgui_rect_t page_selected = none;
-    rmgui_rect_t tab_strip = none;
-    rmgui_rect_t tab_selected = none;
-    rmgui_rect_t group_strip = none;
-    rmgui_rect_t group_selected = none;
+    shelf_t shelves[SHELF_COUNT];
     size_t i;
 
+    memset(shelves, 0, sizeof shelves);
     rmgui_fb_clear(&g.fb, bg);
     if (snapshot == NULL)
         return;
@@ -335,19 +368,20 @@ void paint(const rmgui_style_snapshot_t *style)
         const rmgui_layout_snapshot_node_t *node = &snapshot->nodes[index];
         rmgui_style_resolved_t rs;
 
+        /* A strip's shelf belongs to its own layer: it is painted before
+         * the next overlay's tree, which may cover it. */
+        if (starts_overlay(snapshot, index))
+            paint_shelves(shelves, SHELF_COUNT);
         switch (role->role) {
         case ROLE_PAGE_STRIP:
-            page_strip = node->rect;
-            break;
-        case ROLE_TAB_STRIP:
-            tab_strip = node->rect;
+            shelves[SHELF_PAGE].strip = node->rect;
             break;
         case ROLE_GROUP_STRIP:
-            group_strip = node->rect;
+            shelves[SHELF_GROUP].strip = node->rect;
             break;
         case ROLE_PAGE_TAB:
             if (role->page == g.page)
-                page_selected = node->rect;
+                shelves[SHELF_PAGE].selected = node->rect;
             if (resolve(RMGUI_STYLE_CLASS_TAB,
                         rmgui_tab_states(&g.tabs, (size_t)role->page), &rs) != 0)
                 break;
@@ -380,9 +414,6 @@ void paint(const rmgui_style_snapshot_t *style)
             if (slot < 0)
                 break;
             spec = &g.specimens[slot];
-            if (g.specimen_meta[slot].purpose == SPEC_PANEL_TAB &&
-                (size_t)g.specimen_meta[slot].index == g.panel_tabs.selected)
-                tab_selected = node->rect;
             if (spec->kernel_specimen) {
                 paint_kernel_specimen(slot, spec, style, node);
                 break;
@@ -466,7 +497,7 @@ void paint(const rmgui_style_snapshot_t *style)
         }
         case ROLE_GROUP_TAB:
             if (role->page == g.group)
-                group_selected = node->rect;
+                shelves[SHELF_GROUP].selected = node->rect;
             if (resolve(RMGUI_STYLE_CLASS_TAB,
                         rmgui_tab_states(&g.group_tabs, (size_t)role->page),
                         &rs) != 0)
@@ -552,25 +583,7 @@ void paint(const rmgui_style_snapshot_t *style)
             break;
         }
     }
-    /*
-     * The shelves last, on top of the tab faces: a row of tabs reads as tabs
-     * because one rule runs along the strip's bottom edge and stops under the
-     * selected tab, whose own bottom edge the tab painter omitted.
-     */
-    {
-        rmgui_style_resolved_t rs;
-        if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
-            if (page_strip.w > 0)
-                rmgui_tab_paint_shelf(&g.fb, &rs, page_strip, page_strip,
-                                      page_selected);
-            if (tab_strip.w > 0)
-                rmgui_tab_paint_shelf(&g.fb, &rs, tab_strip, tab_strip,
-                                      tab_selected);
-            if (group_strip.w > 0)
-                rmgui_tab_paint_shelf(&g.fb, &rs, group_strip, group_strip,
-                                      group_selected);
-        }
-    }
+    paint_shelves(shelves, SHELF_COUNT);
 }
 
 /*

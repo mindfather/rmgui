@@ -157,7 +157,7 @@ static int add_heading(int parent, int page)
     switch (PAGES[page].kind) {
     case PAGE_KIND_CLASS:
         text = text_slot(NULL,
-                         "RMGui tester — page %d/%d: %s. One live "
+                         "RMGui tester - page %d/%d: %s. One live "
                          "element per page, painted by "
                          "its rmgui/elements painter from a record "
                          "rmgui_style_resolve resolved for the state SET "
@@ -168,7 +168,7 @@ static int add_heading(int parent, int page)
         break;
     case PAGE_KIND_KERNEL:
         text = text_slot(NULL,
-                         "RMGui tester — page %d/%d: %s. The layout kernel's "
+                         "RMGui tester - page %d/%d: %s. The layout kernel's "
                          "vocabulary, every rect read back from the "
                          "arrangement it produced.",
                          page + 1, RMGUI_SHOWCASE_PAGE_COUNT,
@@ -177,7 +177,7 @@ static int add_heading(int parent, int page)
     case PAGE_KIND_EXHIBIT:
     default:
         text = text_slot(NULL,
-                         "RMGui tester — page %d/%d: %s. Every exhibit is "
+                         "RMGui tester - page %d/%d: %s. Every exhibit is "
                          "painted by the library call its caption names.",
                          page + 1, RMGUI_SHOWCASE_PAGE_COUNT,
                          page_label_of(page));
@@ -198,6 +198,28 @@ static int inside_settings(int index)
     return 0;
 }
 
+/* The anchor id of the innermost published POPUP/MODAL layer holding node
+ * `index`; 0 when none does. */
+static uint64_t popup_invoker_of(int index)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    int depth;
+    size_t i;
+    if (snapshot == NULL)
+        return 0;
+    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+        for (i = 0; i < snapshot->overlay_count; ++i) {
+            const rmgui_layout_overlay_layer_t *layer = &snapshot->overlay_layers[i];
+            if (layer->node == (uint16_t)index &&
+                (layer->mode == RMGUI_LAYOUT_OVERLAY_MODE_POPUP ||
+                 layer->mode == RMGUI_LAYOUT_OVERLAY_MODE_MODAL))
+                return layer->invoker_id;
+        }
+        index = rmgui_layout_links(&g.kernel, (size_t)index).parent;
+    }
+    return 0;
+}
+
 /*
  * Focus is retained by node ID across a rebuild: resizing the sheet must not
  * silently drop the caret. The page strip's one focus stop is the SELECTED
@@ -210,12 +232,14 @@ static void remember_focus(void)
     int focused = focused_node();
     g.focus_id = 0;
     g.focus_in_settings = 0;
+    g.focus_invoker = 0;
     if (focused < 0 || g.dropdown.open)
         return;
     g.focus_id = g.roles[focused].role == ROLE_PAGE_TAB
                      ? node_id(TAG_TAB, (unsigned)g.page)
                      : node_declared((size_t)focused).id;
     g.focus_in_settings = inside_settings(focused);
+    g.focus_invoker = popup_invoker_of(focused);
 }
 
 int build_page(void)
@@ -234,6 +258,7 @@ int build_page(void)
     remember_focus();
     SHOW(rmgui_layout_reset)(&g.kernel);
     g.text_count = 0;
+    g.text_serial = 0;
     g.specimen_count = 0;
     g.variable_count = 0;
     g.inspector_node = 0;

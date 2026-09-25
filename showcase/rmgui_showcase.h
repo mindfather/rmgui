@@ -213,6 +213,11 @@ const char *rmgui_showcase_text_line(int index);
  * demonstration: flex distribution, justification,
  * cross-axis alignment, row wrap and image fit are all read back from the
  * rects the kernel produced, never from the declaration that asked for them.
+ * The last line is the pointer probe: `index=N row=<KIND|-> demo=pointer
+ * probe=hit_test at=X,Y inside=<0|1> hit=<0|1> node=<index> id=0x<id>
+ * contains=<0|1> settings=<0|1>`, what rmgui_layout_hit_test and
+ * rmgui_layout_contains report at the retained pointer (settings=1: the node
+ * is in the Settings window). Zero lines off the kernel page.
  */
 int rmgui_showcase_kernel_count(void);
 const char *rmgui_showcase_kernel_line(int index);

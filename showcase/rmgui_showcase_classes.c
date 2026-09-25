@@ -1086,13 +1086,6 @@ static void outline(rmgui_rect_t r, rmgui_rect_t clip)
         rmgui_draw_rect(&g.fb, r, g.style.colors.text_dim);
 }
 
-/* The caret's blink phase: the caret is the one thing on the page that is a
- * function of the frame counter. */
-static int caret_on_phase(void)
-{
-    return ((g.caret_frame - g.caret_epoch) / CARET_HALF_PERIOD) % 2u == 0u;
-}
-
 /* The live field over its retained layout, with the caret argument the
  * readout names. */
 static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
@@ -1109,7 +1102,7 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
         rmgui_paint_box(&g.fb, node->rect, rs);
         return;
     }
-    ex.field_caret = focused && caret_on_phase() ? RMGUI_FIELD_CARET_SHOWN
+    ex.field_caret = focused && caret_is_visible() ? RMGUI_FIELD_CARET_SHOWN
                                                  : RMGUI_FIELD_CARET_HIDDEN;
     ex.field_painted = 1;
     SHOW(rmgui_field_paint)(&g.fb, &g.font, rs, node->rect, node->clip,

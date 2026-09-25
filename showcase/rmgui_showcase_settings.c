@@ -22,17 +22,7 @@ static const char TITLE[] = "Settings";
 #define SETTINGS_DEFAULT_W 480
 #define SETTINGS_DEFAULT_H 560
 
-/* The window's name tables. The shared record (rmgui_showcase_exhibit.c)
- * carries neither the part enum nor the MODELESS mode yet. */
-static const named_t PART_NAMES[] = {
-    NAMED(RMGUI_WINDOW_FRAME_PART_NONE),      NAMED(RMGUI_WINDOW_FRAME_PART_MOVE),
-    NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_L),  NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_T),
-    NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_R),  NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_B),
-    NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_LT), NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_RT),
-    NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_LB), NAMED(RMGUI_WINDOW_FRAME_PART_RESIZE_RB)};
-static const named_t MODE_NAMES[] = {
-    NAMED(RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP), NAMED(RMGUI_LAYOUT_OVERLAY_MODE_POPUP),
-    NAMED(RMGUI_LAYOUT_OVERLAY_MODE_MODAL), NAMED(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS)};
+/* What the status line drops from the shared name tables' spellings. */
 #define PART_PREFIX (sizeof "RMGUI_WINDOW_FRAME_PART_" - 1u)
 #define MODE_PREFIX (sizeof "RMGUI_LAYOUT_OVERLAY_MODE_" - 1u)
 
@@ -352,10 +342,11 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
     min = min_size(&rs);
     (void)snprintf(line, sizeof line, "layer=%s part=%s min=%dx%d rows=%d",
                    mode < 0 ? "-"
-                            : name_tail(named(MODE_NAMES, NAMES_COUNT(MODE_NAMES),
-                                              mode),
+                            : name_tail(named(OVERLAY_MODE_NAMES,
+                                              NAMES_COUNT(OVERLAY_MODE_NAMES), mode),
                                         MODE_PREFIX),
-                   name_tail(named(PART_NAMES, NAMES_COUNT(PART_NAMES),
+                   name_tail(named(WINDOW_FRAME_PART_NAMES,
+                                   NAMES_COUNT(WINDOW_FRAME_PART_NAMES),
                                    (int)s.hover_part),
                              PART_PREFIX),
                    min.w, min.h, g.variable_count);
@@ -521,7 +512,8 @@ static int push_part(const rmgui_window_frame_window_t *win,
 {
     int xs[4] = {rect.x, rect.x + rect.w - 1, rect.x, rect.x + rect.w - 1};
     int ys[4] = {rect.y, rect.y, rect.y + rect.h - 1, rect.y + rect.h - 1};
-    const char *label = name_tail(name_of(PART_NAMES, NAMES_COUNT(PART_NAMES),
+    const char *label = name_tail(name_of(WINDOW_FRAME_PART_NAMES,
+                                          NAMES_COUNT(WINDOW_FRAME_PART_NAMES),
                                           (int)part),
                                   PART_PREFIX);
     int i;
@@ -581,10 +573,11 @@ const char *settings_line(void)
                    s.open, s.minimized, frame.x, frame.y, frame.w, frame.h,
                    min.w, min.h, g.fb.width, g.fb.height,
                    mode < 0 ? "-"
-                            : name_tail(name_of(MODE_NAMES, NAMES_COUNT(MODE_NAMES),
-                                                mode),
+                            : name_tail(name_of(OVERLAY_MODE_NAMES,
+                                                NAMES_COUNT(OVERLAY_MODE_NAMES), mode),
                                         MODE_PREFIX),
-                   s.open ? name_tail(name_of(PART_NAMES, NAMES_COUNT(PART_NAMES),
+                   s.open ? name_tail(name_of(WINDOW_FRAME_PART_NAMES,
+                                              NAMES_COUNT(WINDOW_FRAME_PART_NAMES),
                                               (int)s.hover_part),
                                       PART_PREFIX)
                           : "-",

@@ -14,7 +14,6 @@
 
 #include <stdarg.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 /* The exhibit cells this page paints. */
@@ -76,35 +75,6 @@ static int role_px[RMGUI_STYLE_TEXT_COUNT];
  * button's text role set to each role in turn. */
 static rmgui_style_snapshot_t role_probe;
 
-static const unsigned char *face_bytes(size_t *length)
-{
-    static unsigned char *bytes;
-    static size_t size;
-    FILE *in;
-    long end;
-
-    if (bytes != NULL) {
-        *length = size;
-        return bytes;
-    }
-    in = fopen(RMGUI_SHOWCASE_FONT_PATH, "rb");
-    if (in == NULL)
-        return NULL;
-    if (fseek(in, 0, SEEK_END) != 0 || (end = ftell(in)) <= 0 ||
-        fseek(in, 0, SEEK_SET) != 0 ||
-        (bytes = (unsigned char *)malloc((size_t)end)) == NULL ||
-        fread(bytes, 1, (size_t)end, in) != (size_t)end) {
-        free(bytes);
-        bytes = NULL;
-        (void)fclose(in);
-        return NULL;
-    }
-    (void)fclose(in);
-    size = (size_t)end;
-    *length = size;
-    return bytes;
-}
-
 static void font_b_enter(void)
 {
     const unsigned char *bytes;
@@ -112,7 +82,7 @@ static void font_b_enter(void)
 
     if (font_b_live)
         return;
-    bytes = face_bytes(&length);
+    bytes = sheet_font_bytes(&length);
     font_b_result = bytes == NULL
                         ? -1
                         : SHOW(rmgui_font_init)(&font_b, bytes, length);

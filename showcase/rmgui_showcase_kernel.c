@@ -10,7 +10,7 @@
 
 const kernel_demo_t KERNEL_DEMOS[] = {
     {DEMO_FLEX, "flex", RMGUI_LAYOUT_NODE_KIND_HBOX, 32, "flex 1:2:1 + gap",
-     "HBOX flex 1:2:1 with a gap — flex-grow by weight: the middle child "
+     "HBOX flex 1:2:1 with a gap - flex-grow by weight: the middle child "
      "takes twice the leftover, and the three widths plus the two gaps are "
      "exactly the content box"},
     {DEMO_JUSTIFY, "justify", RMGUI_LAYOUT_NODE_KIND_VBOX, 4 * 22,
@@ -23,7 +23,7 @@ const kernel_demo_t KERNEL_DEMOS[] = {
      "two children with different intrinsic widths"},
     {DEMO_WRAP, "wrap", RMGUI_LAYOUT_NODE_KIND_HBOX, 0, "row wrap: resize and count rows",
      "RMGUI_LAYOUT_OVERFLOW_WRAP on a row (CSS flex-wrap): eight children re-flow into "
-     "more rows as the sheet narrows — resize the window and count them"},
+     "more rows as the sheet narrows - resize the window and count them"},
     {DEMO_MAX_WIDTH, "max-width", RMGUI_LAYOUT_NODE_KIND_BUTTON, 0,
      "max_w + wrap",
      "max_w with WRAP on a BUTTON: content that would breach the maximum "

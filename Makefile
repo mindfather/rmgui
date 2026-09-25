@@ -29,7 +29,9 @@
 #   make showcase-web   build/showcase-web/: the showcase as a static page
 #                       (index.html, rmgui.js, rmgui-showcase.js/.wasm,
 #                       licenses/) linked from build/wasm-eh
-#   make check-showcase the native showcase's receipts and live states
+#   make check-showcase the native showcase's receipts, live states, scripted
+#                       interactions and its coverage of build/native's
+#                       whole public surface
 #   make clean
 #
 # Each target directory is a package: librmgui.a, libckdl.a,
@@ -499,7 +501,8 @@ showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
               $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/mononoki-OFL.txt
 
 check-showcase: showcase-native $(SHOWCASE_FONT)
-	sh tests/showcase.sh $(N)/showcase-check $(N)/rmgui-showcase
+	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
+	    $(N)/rmgui-showcase
 
 clean:
 	rm -rf build
