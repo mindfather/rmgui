@@ -65,15 +65,14 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     unsigned base = (unsigned)slot * 8u;
     int label_slot = -1;
     int channel;
-
-    const char *name = rmgui_style_field_name(row);
+    const char *name = SHOW(rmgui_style_field_name)(row);
 
     memset(var, 0, sizeof *var);
     var->kind = var_kind_of(row);
     var->minimum = row->min;
     var->maximum = row->max;
     (void)snprintf(var->label, sizeof var->label, "%s.%s",
-                   rmgui_style_schema_section_name(
+                   SHOW(rmgui_style_schema_section_name)(
                        (rmgui_style_section_t)row->section),
                    name);
     var->live = style == NULL ? 1 : field_moves_a_pixel(style, row);
@@ -209,53 +208,118 @@ static int inspector_min_w(size_t column_index)
 }
 
 /*
- * The same minimum for a field that is NOT on the visible page. The column's
- * width must be a property of the GROUP, not of the field page being shown:
- * a width that moved with the page would move the wrap of the column's prose
- * with it, and the row budget measured from that prose would publish four
- * field pages on one page and five on the next. The controls a row carries
- * are decided by the field's kind (add_variable_row's switch, which this
- * mirrors); the row built from those nodes is still measured directly above,
- * and the wider of the two wins, so a drift here costs stability, never
- * containment.
+ * The same minimum for a field whether or not it is on the visible page, at
+ * its widest spelling (`* `-prefixed, as a row that moves nothing here is
+ * labelled): the label, the controls its kind carries at their narrowest
+ * (add_variable_row's switch, which this mirrors), the value readout, and a
+ * gap between each. The row built from those nodes is still measured
+ * directly (inspector_min_w), and the wider of the two wins, so a drift here
+ * costs stability, never containment.
  */
-static int group_row_min_w(const rmgui_style_field_t *const *fields, size_t count,
-                           const rmgui_style_snapshot_t *style)
+static int row_min_w(const rmgui_style_field_t *row)
 {
-    size_t i;
-    int widest = 0;
-    for (i = 0; i < count; ++i) {
-        const rmgui_style_field_t *row = fields[i];
-        int live = style == NULL ? 1 : field_moves_a_pixel(style, row);
-        char label[RMGUI_SHOWCASE_LINE_CAP];
-        int controls;
-        int children;
-        int total;
-        (void)snprintf(label, sizeof label, "%s%s", live ? "" : "* ",
-                       rmgui_style_field_name(row));
-        switch (var_kind_of(row)) {
-        case RMGUI_VAR_COLOR:
-            controls = RMGUI_SHOWCASE_MAX_CHANNELS * VAR_TRACK_MIN_W;
-            children = RMGUI_SHOWCASE_MAX_CHANNELS;
-            break;
-        case RMGUI_VAR_TEXT_STYLE:
-            controls = VAR_CYCLE_W;
-            children = 1;
-            break;
-        case RMGUI_VAR_INT:
-        default:
-            controls = 2 * VAR_STEP_W + VAR_TRACK_MIN_W;
-            children = 3;
-            break;
+    char label[RMGUI_SHOWCASE_LINE_CAP];
+    int controls;
+    int children;
+    (void)snprintf(label, sizeof label, "* %s", rmgui_style_field_name(row));
+    switch (var_kind_of(row)) {
+    case RMGUI_VAR_COLOR:
+        controls = RMGUI_SHOWCASE_MAX_CHANNELS * VAR_TRACK_MIN_W;
+        children = RMGUI_SHOWCASE_MAX_CHANNELS;
+        break;
+    case RMGUI_VAR_TEXT_STYLE:
+        controls = VAR_CYCLE_W;
+        children = 1;
+        break;
+    case RMGUI_VAR_INT:
+    default:
+        controls = 2 * VAR_STEP_W + VAR_TRACK_MIN_W;
+        children = 3;
+        break;
+    }
+    return rmgui_font_measure(&g.font, label, strlen(label), SHEET_FONT_PX) +
+           controls + VAR_VALUE_W + (children + 1) * VAR_GAP;
+}
+
+/*
+ * The narrowest column that holds every row the inspector can show on any
+ * page: every schema field at its widest spelling, the widest group strip
+ * and the action row. The column's width is a property of the WINDOW, not of
+ * the page or the field page it shows: a width that moved with either would
+ * resize the window on a page switch and re-wrap the prose the row budget is
+ * measured from.
+ */
+static int window_min_w(void)
+{
+    int widest = 2 * ACTION_W + VAR_GAP;
+    int groups = 1;
+    int page;
+    int section;
+    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
+        if (group_count_of(page) > groups)
+            groups = group_count_of(page);
+    }
+    if (groups * GROUP_TAB_W + (groups - 1) * VAR_GAP > widest)
+        widest = groups * GROUP_TAB_W + (groups - 1) * VAR_GAP;
+    for (section = 0; section < (int)RMGUI_STYLE_SECTION_COUNT; ++section) {
+        size_t count = 0;
+        const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
+            (rmgui_style_section_t)section, &count);
+        size_t i;
+        for (i = 0; i < count; ++i) {
+            int w = row_min_w(&rows[i]);
+            if (w > widest)
+                widest = w;
         }
-        /* label + controls + value readout, and a gap between each. */
-        total = rmgui_font_measure(&g.font, label, strlen(label),
-                                   SHEET_FONT_PX) +
-                controls + VAR_VALUE_W + (children + 1) * VAR_GAP;
-        if (total > widest)
-            widest = total;
     }
     return widest;
+}
+
+/* The group line, spelled once for the column and for its minimum. */
+#define GROUP_PROSE_FMT                                                       \
+    "%s: %zu of %zu schema fields. SHARED is the typography deltas every "    \
+    "class reads, the fallback palette, and the spacing spellings the KDL "   \
+    "decoder accepts."
+
+/* Height of `text` wrapped at `width`; one line when it cannot be measured. */
+static int wrapped_h(const char *text, int width)
+{
+    int w = 0;
+    int h = 0;
+    if (rmgui_font_measure_layout(&g.font, text, SHEET_FONT_PX, width, &w, &h) != 0)
+        return rmgui_font_line_height(SHEET_FONT_PX);
+    return h;
+}
+
+/*
+ * The lowest column, `width` wide, that shows the group strip, both prose
+ * lines at their longest spelling for any group (the widest group label, the
+ * whole schema's count), the field-page steps, ONE control row and the
+ * actions. A window at this height pages the schema one row at a time and
+ * still has every control inside it.
+ */
+static int window_min_h(int width)
+{
+    char text[RMGUI_SHOWCASE_LINE_CAP];
+    const char *label = "SHARED";
+    size_t fields = rmgui_style_schema_field_count();
+    int label_w = rmgui_font_measure(&g.font, label, strlen(label), SHEET_FONT_PX);
+    size_t i;
+    int height;
+    for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i) {
+        int w = rmgui_font_measure(&g.font, CLASSES[i].name,
+                                   strlen(CLASSES[i].name), SHEET_FONT_PX);
+        if (w > label_w) {
+            label_w = w;
+            label = CLASSES[i].name;
+        }
+    }
+    (void)snprintf(text, sizeof text, GROUP_PROSE_FMT, label, fields, fields);
+    height = wrapped_h(text, width < INSPECTOR_TEXT_W ? width : INSPECTOR_TEXT_W);
+    (void)snprintf(text, sizeof text, PAGING_PROSE_FMT, fields, fields, fields,
+                   (int)fields, (int)fields);
+    height += wrapped_h(text, width);
+    return height + 2 * GROUP_TAB_H + VAR_ROW_H + ACTION_H + 5 * VAR_GAP;
 }
 
 /* The last child `parent` holds, or `parent` itself when it has none. */
@@ -270,10 +334,11 @@ static size_t last_child(size_t parent)
 }
 
 /*
- * The inspector column: group tabs, the field page it is showing, one control
- * row per visible schema field, and the two actions that make the page a
- * playground rather than a viewer (RESET reinstalls the loaded declaration,
- * EXPORT writes the live one as KDL and round-trips it).
+ * The inspector column the Settings window holds: group tabs, the field page
+ * it is showing, one control row per visible schema field, and the two
+ * actions that make the page a playground rather than a viewer (RESET
+ * reinstalls the loaded declaration, EXPORT writes the live one as KDL and
+ * round-trips it).
  */
 int add_inspector(int parent)
 {
@@ -305,22 +370,18 @@ int add_inspector(int parent)
     first = (size_t)g.field_page * (size_t)rows_per_page();
 
     /*
-     * The inspector takes three fifths of the body and the specimen column
-     * two, both elastic: an intrinsic inspector needs ~720 px for a colour
-     * row, which at the 720 px minimum sheet width left the specimen column
-     * zero. Its LABELS stay intrinsic, so the width the page gives up under
-     * pressure is track length, never a field name.
+     * The column fills the window's content: it takes the height the window
+     * gives it (the row budget is measured from that height) and stretches
+     * across its width. Its LABELS stay intrinsic, so the width a narrower
+     * window takes away is track length, never a field name.
      *
-     * `min_w` is filled in at the end of this function, once the rows exist:
-     * flex is a SHRINK weight too, so a column that claims no minimum keeps
-     * giving up three fifths of every deficit long after its tracks have hit
-     * VAR_TRACK_MIN_W — and the width the rows cannot give up then leaves the
-     * column as overflow, which the kernel marks `clipped` and the focus
-     * router refuses. That is a readout a pointer cannot use.
+     * `min_w` and `min_h` are filled in at the end of this function, once
+     * the rows exist: they are what the window measures its own minimum
+     * from, so a resize can never push a control out of the column, where
+     * the kernel marks it `clipped` and the focus router refuses it.
      */
     column.gap = VAR_GAP;
-    column.flex = 3;
-    column.min_w = 0;
+    column.flex = 1;
     column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&column, parent, &column_index) != 0)
         return -1;
@@ -345,13 +406,9 @@ int add_inspector(int parent)
         g.roles[index].page = group;
     }
     if (add_paragraph((int)column_index,
-                      text_slot(NULL,
-                                "%s: %zu of %zu schema fields. SHARED is the "
-                                "typography deltas every class reads, the "
-                                "fallback palette, and the spacing spellings "
-                                "the KDL decoder accepts.",
-                                group_label_of(g.group), total,
-                                rmgui_style_schema_field_count()),
+                      text_slot(NULL, GROUP_PROSE_FMT, group_label_of(g.group),
+                                total,
+                                SHOW(rmgui_style_schema_field_count)()),
                       -1, 1, INSPECTOR_TEXT_W, 0) != 0)
         return -1;
 
@@ -436,18 +493,16 @@ int add_inspector(int parent)
     }
     /*
      * The rows exist now, so the column can claim what they cannot give up —
-     * the rows on THIS page, measured from the declaration, and every other
-     * field of the group, so the column does not change width (and the page
-     * does not re-page) as the operator steps through it. The body's other
-     * column (the specimens) is elastic down to zero, so the deficit this
-     * refuses lands where the page HAS width to give rather than on a control
-     * that would go silently out of reach.
+     * the rows on THIS page, measured from the declaration, and every row
+     * any page can show, so the window keeps one minimum across pages and
+     * field pages — and the height of one field page of one row.
      */
     {
         int minimum = inspector_min_w(column_index);
-        int group_minimum = group_row_min_w(fields, total, style);
+        int window_minimum = window_min_w();
         rmgui_layout_node_t declared = node_declared(column_index);
-        declared.min_w = group_minimum > minimum ? group_minimum : minimum;
+        declared.min_w = window_minimum > minimum ? window_minimum : minimum;
+        declared.min_h = window_min_h(declared.min_w);
         if (rmgui_layout_update(&g.kernel, column_index, &declared) != 0)
             return -1;
     }
@@ -546,8 +601,13 @@ int rmgui_showcase_group(void)
 int rmgui_showcase_select_group(int group)
 {
     uint64_t focus = 0;
-    if (!g.ready || !playground_active() || group < 0 ||
-        group >= group_count_of(g.page))
+    if (!g.ready)
+        return -1;
+    if (!playground_active()) {
+        note_diagnostic("settings window is closed");
+        return -1;
+    }
+    if (group < 0 || group >= group_count_of(g.page))
         return -1;
     if (group == g.group)
         return 0;
@@ -574,8 +634,12 @@ int rmgui_showcase_field_page_count(void)
 int rmgui_showcase_select_field_page(int field_page)
 {
     int pages = rmgui_showcase_field_page_count();
-    if (!g.ready || pages <= 0)
+    if (!g.ready)
         return -1;
+    if (!playground_active()) {
+        note_diagnostic("settings window is closed");
+        return -1;
+    }
     /* Wrap, so the two step controls reach every field without a dead end. */
     if (field_page < 0)
         field_page = pages - 1;

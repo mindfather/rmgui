@@ -11,12 +11,13 @@
 /* -------------------------------------------------- the style variables */
 
 /*
- * A group is a run of schema sections: the shared tokens, or the template of
- * one class this page hosts. Nothing here lists a field name — the table does.
+ * A group is a run of schema sections: the shared tokens (every page), or
+ * the template of one class a class page hosts. Nothing here lists a field
+ * name — the table does.
  */
 static size_t group_sections(int page, int group, rmgui_style_section_t out[3])
 {
-    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT || PAGES[page].kernel)
+    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
         return 0;
     if (group == GROUP_SHARED) {
         out[0] = RMGUI_STYLE_SECTION_TOKENS_SPACING;
@@ -26,7 +27,7 @@ static size_t group_sections(int page, int group, rmgui_style_section_t out[3])
     }
     if (group < 1 || group > (int)PAGES[page].class_count)
         return 0;
-    out[0] = rmgui_style_schema_class_section(PAGES[page].classes[group - 1]);
+    out[0] = SHOW(rmgui_style_schema_class_section)(PAGES[page].classes[group - 1]);
     return 1;
 }
 
@@ -41,7 +42,7 @@ size_t group_fields(int page, int group,
     for (i = 0; i < section_count; ++i) {
         size_t count = 0;
         const rmgui_style_field_t *rows =
-            rmgui_style_schema_section_fields(sections[i], &count);
+            SHOW(rmgui_style_schema_section_fields)(sections[i], &count);
         size_t j;
         for (j = 0; j < count; ++j) {
             if (out != NULL && total < cap)
@@ -142,11 +143,12 @@ int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
         color.g = (unsigned char)(255u - color.g);
         color.b = (unsigned char)(255u - color.b);
         color.a = (unsigned char)(255u - color.a);
-        rmgui_style_field_set_color(&candidate, row, color);
+        (void)SHOW(rmgui_style_field_set_color)(&candidate, row, color);
     } else {
         int value = rmgui_style_field_int(&candidate, row);
-        rmgui_style_field_set_int(&candidate, row,
-                               value == row->max ? row->min : row->max);
+        (void)SHOW(rmgui_style_field_set_int)(&candidate, row,
+                                              value == row->max ? row->min
+                                                                : row->max);
     }
 
     /* The chrome this file paints from the snapshot itself: the sheet
@@ -225,14 +227,14 @@ void refresh_variables(const rmgui_style_snapshot_t *style)
         const rmgui_style_field_t *row = g.variable_rows[i];
         rmgui_variable_t *var = &g.variables[i];
         if (var->kind == RMGUI_VAR_COLOR) {
-            rmgui_color_t color = rmgui_style_field_color(style, row);
+            rmgui_color_t color = SHOW(rmgui_style_field_color)(style, row);
             var->rgba[0] = color.r;
             var->rgba[1] = color.g;
             var->rgba[2] = color.b;
             var->rgba[3] = color.a;
             var->value = 0;
         } else {
-            var->value = rmgui_style_field_int(style, row);
+            var->value = SHOW(rmgui_style_field_int)(style, row);
         }
     }
 }
@@ -254,7 +256,7 @@ void note_diagnostic(const char *message)
 int install_candidate(const rmgui_style_snapshot_t *candidate)
 {
     char error[RMGUI_STYLE_ERROR_CAP];
-    if (rmgui_style_validate(candidate, error, sizeof error) != 0) {
+    if (SHOW(rmgui_style_validate)(candidate, error, sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "style was rejected");
         return -1;
     }
@@ -297,9 +299,9 @@ static int edit_variable(int index, int channel, int value)
         default:
             return -1;
         }
-        (void)rmgui_style_field_set_color(&candidate, row, color);
+        (void)SHOW(rmgui_style_field_set_color)(&candidate, row, color);
     } else {
-        (void)rmgui_style_field_set_int(&candidate, row, value);
+        (void)SHOW(rmgui_style_field_set_int)(&candidate, row, value);
     }
     if (install_candidate(&candidate) != 0)
         return -1;
@@ -321,7 +323,8 @@ static int edit_variable_color(int index, const unsigned char rgba[4])
     color.g = rgba[1];
     color.b = rgba[2];
     color.a = rgba[3];
-    (void)rmgui_style_field_set_color(&candidate, g.variable_rows[index], color);
+    (void)SHOW(rmgui_style_field_set_color)(&candidate, g.variable_rows[index],
+                                            color);
     if (install_candidate(&candidate) != 0)
         return -1;
     edit_landed();
@@ -572,6 +575,10 @@ int rmgui_showcase_variable(int index, rmgui_variable_t *out)
 
 int rmgui_showcase_variable_set(int index, int channel, int value)
 {
+    if (g.ready && !playground_active()) {
+        note_diagnostic("settings window is closed");
+        return -1;
+    }
     if (edit_variable(index, channel, value) != 0)
         return -1;
     /* Re-read immediately so a scripted sequence of sets sees the value it
@@ -600,7 +607,7 @@ int rmgui_showcase_install_text(const char *text, size_t length)
 
     if (!g.ready)
         return -1;
-    if (rmgui_style_decode_kdl(text, length, &decoded, error,
+    if (SHOW(rmgui_style_decode_kdl)(text, length, &decoded, error,
                                sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "style text was rejected");
         return -1;
