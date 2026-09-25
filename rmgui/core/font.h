@@ -1,36 +1,30 @@
-/* uifont.h — runtime-rasterized desktop/interface font service.
+/* font.h — the runtime-rasterized interface font service.
  *
- * Consumes caller-supplied TTF bytes (#782): the library performs no file
- * I/O, keeps no path search and has no filesystem loader. Hosts obtain their
- * face themselves and hand the bytes to rmgui_font_init before any measuring,
- * painting or owner creation. The bytes are borrowed, never copied or freed,
- * and must stay immutable for the service's lifetime. */
+ * Bytes-in: the library performs no file I/O and searches no paths. Hosts
+ * obtain their face themselves and hand the bytes to rmgui_font_init before
+ * any measuring or painting. The service is one process-wide instance; it is
+ * not thread-safe, and every function must be called from one thread at a
+ * time.
+ *
+ * Sizes (`pixel_size`, `font_px`) are final integer device-pixel heights;
+ * they are never multiplied by the framebuffer scale. A size below 1 is
+ * refused — measures answer 0 (or -1 where they return a status), painters
+ * draw nothing — and the refusal counts one diagnostic. Sizes below 12 px
+ * rasterize at 2x and box-downfilter once; 12 px and above rasterize
+ * directly.
+ *
+ * Text is strict UTF-8; each ill-formed maximal subpart counts as one
+ * U+FFFD. The repertoire is printable ASCII, U+0080..U+017F, U+2022 and
+ * U+FFFD. A codepoint outside the repertoire, or absent from the face, is
+ * drawn and measured as the face's U+FFFD when the face has one, otherwise
+ * as a box the width of the face's '?'. Measurements, fits and painting use
+ * the same advances, including the face's kerning. */
 #ifndef RMGUI_FONT_H
 #define RMGUI_FONT_H
 
 #include "fb.h"
 #include <stddef.h>
 #include <stdint.h>
-
-/* pixel_size is the final integer device-pixel font height. It is never
- * multiplied by the destination framebuffer scale. Drawing coordinates
- * remain logical framebuffer coordinates; only the integer origin is mapped
- * through RMGUI_FB_SCALE. Measurements and line heights are device-pixel values.
- *
- * The regular grayscale policy is immutable: sizes below 12 px rasterize at
- * 2x and box-downfilter once; sizes 12 px and above rasterize directly at the
- * requested final size. */
-#define RMGUI_FONT_DEFAULT_PX 12
-/* Retained layout callback, including the production word-wrap policy. */
-int rmgui_font_measure_layout(void *userdata, const char *text, int font_px,
-                          int max_w, int *out_w, int *out_h);
-#define RMGUI_FONT_PREFIX_CURSOR_BYTES 64u
-/* Trusted incremental width provider. `storage` must point to a zeroed
- * RMGUI_FONT_PREFIX_CURSOR_BYTES-byte, suitably aligned cursor. Calls for one
- * cursor extend `end` monotonically over the same immutable range. */
-int rmgui_font_measure_prefix(void *userdata, const char *text, size_t length,
-                          size_t start, size_t end, int font_px, void *storage,
-                          int *out_w, int *out_h);
 
 /* Installs the face from caller-supplied TTF bytes. The bytes MUST be a
  * trusted, complete font the caller has already validated: the rasterizer is
@@ -48,83 +42,68 @@ int rmgui_font_measure_prefix(void *userdata, const char *text, size_t length,
  * initialization always works; initializing with the already-installed
  * buffer and length is idempotent and returns 1. */
 int rmgui_font_init(const unsigned char *bytes, size_t length);
-/* Side-effect-free readiness query for callers that only need to know
- * whether a face is installed (library entry points use it internally; hosts
- * use it to assert their startup initialization). Never loads, allocates or
- * counts a diagnostic. */
+/* 1 once rmgui_font_init has installed a face, else 0. Never loads,
+ * allocates or counts a diagnostic. */
 int rmgui_font_is_ready(void);
-/* Drops rasterized glyphs without reloading the face. The bounded cache uses
- * up to four lazy 512 x 256 atlas pages and standalone storage for glyphs too
- * large for a page. Preference changes must reset the cache. */
-void rmgui_font_cache_reset(void);
-/* Monotonic count of invalid-size and cache-allocation diagnostics.
- * Initialization rejections are caller errors, not service diagnostics, and
- * are not counted. */
+/* Monotonic count of calls refused for an invalid size and of glyphs that
+ * could not be drawn (heap exhaustion, or a glyph bitmap beyond the 16 MiB
+ * oversize budget). A drawn string whose count did not move lost no glyph.
+ * Initialization rejections are not counted. */
 uint64_t rmgui_font_diagnostic_count(void);
 
-/* Text is strict UTF-8. Ill-formed maximal subparts are replaced by U+FFFD.
- * The glyph fallback order is the requested glyph, the bundled face's
- * U+FFFD, then a deterministic tofu box. The phase-2 repertoire is printable
- * ASCII, Latin-1 Supplement, Latin Extended-A, U+2022 BULLET, and U+FFFD;
- * every repertoire codepoint has a visible fallback when mononoki lacks it. */
+/* Width in device pixels of the NUL-terminated `text`; 0 for NULL or empty
+ * text, an invalid size or no installed face. */
 int rmgui_font_measure(const char *text, int pixel_size);
+/* Width of the first `len` bytes of `text` (which need not be
+ * NUL-terminated), saturating at INT_MAX; 0 as rmgui_font_measure. */
 int rmgui_font_measure_n(const char *text, size_t len, int pixel_size);
+/* Line advance of one text line: pixel_size + 2, saturating at INT_MAX; 0
+ * for an invalid size. */
 int rmgui_font_line_height(int pixel_size);
-/* Scale an authored pixel size once for both measurement and rasterization.
- * `scale` must be positive. The clipped draw uses target logical coordinates
- * for both its origin and half-open clip rectangle. At exactly 1.0 it is
- * byte-identical to rmgui_font_measure/rmgui_font_draw for the same pixel size. */
-int rmgui_font_measure_scaled(const char *text, int pixel_size, double scale);
 
-/* Return UTF-8 byte offsets: respectively the largest fitting prefix, the
- * first byte of the largest fitting suffix, and the closest boundary to x.
- * Returned offsets never divide a valid sequence or a malformed maximal
- * subpart. All use the same advances as drawing. */
+/* Byte length of the longest prefix of `text[0, len)` whose width is at most
+ * `max_width`. Never divides a UTF-8 sequence or an ill-formed maximal
+ * subpart. 0 for NULL or empty text, a negative `max_width`, an invalid size
+ * or no installed face. */
 size_t rmgui_font_fit(const char *text, size_t len, int pixel_size, int max_width);
-size_t rmgui_font_tail(const char *text, size_t len, int pixel_size, int max_width);
-size_t rmgui_font_hit(const char *text, size_t len, int pixel_size, int x);
 
+/* rmgui_text_measure_fn over this font; `userdata` is ignored. With
+ * `max_w` <= 0 it measures `text` as one line: *out_w = width, *out_h = line
+ * height. With `max_w` > 0 it wraps `text` exactly as the painters do, with
+ * rmgui_text_flow_line_prefix over rmgui_font_measure_prefix: *out_w is the
+ * widest line clamped to `max_w`, *out_h the sum of the line heights (one
+ * line for empty text). Returns 0, or -1 with the outputs unchanged for NULL
+ * `text`/outputs, an invalid size, no installed face, or (with `max_w` > 0)
+ * text of RMGUI_TEXT_MEASURE_CAP bytes or more. */
+int rmgui_font_measure_layout(void *userdata, const char *text, int font_px,
+                          int max_w, int *out_w, int *out_h);
+/* rmgui_text_prefix_fn over this font; `userdata` is ignored. Writes the
+ * width of `text[start, end)` and the line height. `storage` is a zeroed
+ * rmgui_text_prefix_cursor_t (text.h); successive calls with one cursor must
+ * pass the same `text`, `length`, `start` and `font_px` and a
+ * non-decreasing `end`, and cost only the bytes `end` advanced. Returns 0,
+ * or -1 for NULL arguments, `start > end`, `end > length`, a cursor reused
+ * against different arguments or a retreating `end`, an invalid size or no
+ * installed face. `text` must stay unchanged while the cursor is in use. */
+int rmgui_font_measure_prefix(void *userdata, const char *text, size_t length,
+                          size_t start, size_t end, int font_px, void *storage,
+                          int *out_w, int *out_h);
+
+/* Paints the NUL-terminated `text` with its line box's top-left at logical
+ * (x, y) — mapped through RMGUI_FB_SCALE(fb) — in color (r, g, b) at
+ * coverage-scaled opacity `a`, blended over the framebuffer and clipped to
+ * it. Nothing is drawn for a NULL framebuffer or text, `a` == 0, an invalid
+ * size or no installed face. */
 void rmgui_font_draw(rmgui_fb_t *fb, int x, int y, const char *text,
                  int pixel_size, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+/* rmgui_font_draw at the size round(pixel_size * scale) (at least 1),
+ * clipped also to the half-open logical rectangle (clip_x, clip_y, clip_w,
+ * clip_h). At scale 1.0 the size is `pixel_size` exactly. Nothing is drawn
+ * for an empty clip or a non-positive or overflowing scale (the latter two
+ * count a diagnostic). */
 void rmgui_font_draw_scaled_clipped(
     rmgui_fb_t *fb, int x, int y, const char *text, int pixel_size,
     double scale, int clip_x, int clip_y, int clip_w, int clip_h,
     uint8_t r, uint8_t g, uint8_t b, uint8_t a);
-
-/* Trusted retained raster access. The face is shared and immutable; glyphs,
- * raster scratch and bookkeeping use only these owner allocators. A failed
- * glyph invalidates the cache, never substitutes a host-cached glyph. Release
- * before the owning arena is destroyed. No callback may reenter font code.
- * charge returns nonzero to proceed; denial aborts, it never yields/restarts a
- * glyph. Calls reserve finite block work, including helpers and byte copies;
- * the scheduler must reserve the next glyph before entering this function. */
-typedef struct rmgui_font_owner rmgui_font_owner_t;
-typedef struct {
-    void *userdata;
-    void *(*allocate)(void *userdata, size_t bytes, int pixels);
-    void (*release)(void *userdata, void *allocation);
-    int (*charge)(void *userdata, size_t units);
-} rmgui_font_owner_allocator_t;
-typedef struct {
-    const unsigned char *pixels;
-    int width, height, stride, xoff, yoff, advance;
-    size_t span;
-} rmgui_font_owner_glyph_t;
-/* Exact fixed initialization checkpoint charge; reserve before cache creation. */
-uint64_t rmgui_font_owner_create_units(void);
-rmgui_font_owner_t *rmgui_font_owner_create(const rmgui_font_owner_allocator_t *allocator);
-void rmgui_font_owner_release(rmgui_font_owner_t *owner);
-/* Prospective whole-glyph work reservation, including cache hits. Returns zero
- * for an invalid size. The caller yields BEFORE entry if its current slice
- * cannot reserve this amount, then charges only actual callback work against
- * the unchanged enclosing slice/layer ceilings. next also enforces this bound;
- * crossing it invalidates the owner, not a resumable partial glyph. */
-uint64_t rmgui_font_owner_glyph_units(int pixel_size);
-/* Returns 1 for a glyph (including a spacing glyph), 0 for empty text, -1 on
- * failure. yoff includes the same baseline/top padding as rmgui_font_draw. Pixels
- * remain immutable until release or failure; the 512-entry cache never evicts
- * a glyph still referenced by a retained candidate. */
-int rmgui_font_owner_next(rmgui_font_owner_t *owner, const char *text, size_t bytes,
-                      int pixel_size, rmgui_font_owner_glyph_t *out);
 
 #endif /* RMGUI_FONT_H */

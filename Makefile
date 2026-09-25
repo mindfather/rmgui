@@ -368,9 +368,6 @@ $(N)/test-faces: $(N)/tests/faces.o $(N)/librmgui.a $(N)/libckdl.a
 $(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N)/tests/stb_provider.o $(N_LINK)
 
-$(N)/test-owner: $(N)/tests/owner.o $(N)/librmgui.a $(N)/libckdl.a
-	$(NATIVE_CC) -o $@ $(N)/tests/owner.o $(N_LINK)
-
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
@@ -379,9 +376,6 @@ $(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a
 
 $(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a $(W)/libckdl.a
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_provider.o $(W_LINK)
-
-$(W)/test-owner.js: $(W)/tests/owner.o $(W)/librmgui.a $(W)/libckdl.a
-	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/owner.o $(W_LINK)
 
 $(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W_CONFORMANCE_OBJS) $(W_LINK)
@@ -394,10 +388,6 @@ $(E)/test-stb-provider.js: $(E)/tests/stb_provider.o $(E)/librmgui.a $(E)/libckd
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/stb_provider.o $(E_LINK)
 
-$(E)/test-owner.js: $(E)/tests/owner.o $(E)/librmgui.a $(E)/libckdl.a
-	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
-	    $(E)/tests/owner.o $(E_LINK)
-
 $(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E_CONFORMANCE_OBJS) $(E_LINK)
@@ -407,7 +397,7 @@ $(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a $(S)/libckdl.a Makefil
 
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
-              $(N)/test-stb-provider $(N)/test-owner $(N)/test-conformance
+              $(N)/test-stb-provider $(N)/test-conformance
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(NATIVE_NM)' $(N)/librmgui.a
@@ -416,34 +406,28 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-kernel
 	$(N)/test-faces $(RMGUI_TEST_FONT)
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
-	$(N)/test-owner $(RMGUI_TEST_FONT)
 	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
 
 check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
-            $(W)/test-owner.js $(W)/test-conformance.js
+            $(W)/test-conformance.js
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
-	sh tests/longjmp.sh $(W)/test-owner.js js
 	$(NODE) $(W)/test-consumer.js
 	$(NODE) $(W)/test-stb-provider.js $(RMGUI_TEST_FONT)
-	$(NODE) $(W)/test-owner.js $(RMGUI_TEST_FONT)
 	sh tests/conformance.sh $(W)/conformance $(W)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(W)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(W)/conformance
 
 check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
-               $(E)/test-stb-provider.js $(E)/test-owner.js \
-               $(E)/test-conformance.js
+               $(E)/test-stb-provider.js $(E)/test-conformance.js
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' \
 	    $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
-	sh tests/longjmp.sh $(E)/test-owner.js wasm
 	$(NODE) $(E)/test-consumer.js
 	$(NODE) $(E)/test-stb-provider.js $(RMGUI_TEST_FONT)
-	$(NODE) $(E)/test-owner.js $(RMGUI_TEST_FONT)
 	sh tests/conformance.sh $(E)/conformance $(E)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(E)/test-conformance.js
@@ -524,6 +508,6 @@ clean:
          $(E_CONFORMANCE_OBJS:.o=.d) \
          $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
-         $(N)/tests/stb_provider.d $(N)/tests/owner.d $(W)/tests/consumer.d \
-         $(W)/tests/stb_provider.d $(W)/tests/owner.d $(E)/tests/consumer.d \
-         $(E)/tests/stb_provider.d $(E)/tests/owner.d $(S)/tests/consumer.d
+         $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
+         $(W)/tests/stb_provider.d $(E)/tests/consumer.d \
+         $(E)/tests/stb_provider.d $(S)/tests/consumer.d
