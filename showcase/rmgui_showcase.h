@@ -17,20 +17,25 @@
  * windowing dependency is needed to show or prove the surface.
  *
  * Bounding: the whole vocabulary on one page needs more than RMGUI_LAYOUT_MAX_NODES
- * nodes, so the surface is paged — one style class per page plus the
- * kernel-vocabulary page — and rmgui_showcase_node_count() reports the
- * arranged node count of the live page so a gate can assert the bound instead
- * of trusting it.
+ * nodes, so the surface is paged — one page per style class, the
+ * kernel-vocabulary page and one page per remaining area of the public
+ * surface — and rmgui_showcase_node_count() reports the arranged node count
+ * of the live page so a gate can assert the bound instead of trusting it.
  *
- * The playground: every class page carries an inspector beside its specimen
- * sheet whose control rows ARE the rows of the style KDL schema table
- * (rmgui/core/style_schema.h) — the same table the decoder and the encoder
- * expand, so a schema field cannot be editable here and absent there, or the
- * reverse. Editing a control copies the host's snapshot, writes the one
- * field, validates the candidate with rmgui_style_validate and keeps it as
- * the host's snapshot; this host re-resolves every cell from that snapshot
- * every frame, never caching a resolved record across frames, so the
+ * The playground: a floating Settings window, opened from the top bar,
+ * carries an inspector whose control rows ARE the rows of the style KDL
+ * schema table (rmgui/core/style_schema.h) — the same table the decoder and
+ * the encoder expand, so a schema field cannot be editable here and absent
+ * there, or the reverse. Editing a control copies the host's snapshot, writes
+ * the one field, validates the candidate with rmgui_style_validate and keeps
+ * it as the host's snapshot; this host re-resolves every cell from that
+ * snapshot every frame, never caching a resolved record across frames, so the
  * specimens restyle in the canvas with no reload.
+ *
+ * Coverage: every public function, enum constant and value macro the page
+ * exhibits is recorded, with the pages that showed it, at the moment the
+ * call executes or the label is painted; rmgui_showcase_exhibit_line
+ * publishes that record.
  *
  * Export is the other half of "see what would be produced": the page encodes
  * the live declaration as schema-1 KDL and verifies decode(encode(s)) == s
@@ -57,15 +62,15 @@
 #define RMGUI_SHOWCASE_FONT_PATH "assets/fonts/mononoki-Regular.ttf"
 
 /*
- * Pages, from the page TABLE in rmgui_showcase.c: a page
- * hosts every class whose behaviour is coupled to its own — DROPDOWN hosts
- * LIST_ROW, because a dropdown row IS a list row — plus the
- * kernel-vocabulary page, which is last. The count is the table's length,
- * asserted against this macro where the table is declared, and the gate
- * requires every class to appear on exactly one page.
+ * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
+ * class whose behaviour is coupled to its own — DROPDOWN hosts LIST_ROW,
+ * because a dropdown row IS a list row — then the kernel-vocabulary page,
+ * then the exhibit pages. The count is the table's length, asserted against
+ * this macro where the table is declared, and the gate requires every class
+ * to appear on exactly one page.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 9
-#define RMGUI_SHOWCASE_KERNEL_PAGE (RMGUI_SHOWCASE_PAGE_COUNT - 1)
+#define RMGUI_SHOWCASE_PAGE_COUNT 15
+#define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
 /* Diagnostics and export verdicts, which compose into a receipt line. */
@@ -192,7 +197,8 @@ const char *rmgui_showcase_exposure_line(int index);
 /*
  * Where the three bands of the page ended up, so a gate can assert that the
  * sheet re-PLACES on a resize instead of being clipped by one: the specimen
- * column, the inspector column and the status band.
+ * column, the Settings window's inspector column (all zero while the window
+ * does not show it) and the status band.
  */
 const char *rmgui_showcase_layout_line(void);
 /*
@@ -216,6 +222,22 @@ const char *rmgui_showcase_kernel_line(int index);
  */
 int rmgui_showcase_emit_count(void);
 const char *rmgui_showcase_emit_line(int index);
+/*
+ * The status band's input line: the kind, key and modifiers of the last
+ * event an element received, which element, and what it reported
+ * ("event=- ..." before the first).
+ */
+const char *rmgui_showcase_input_line(void);
+/* The Settings window: open, minimized, frame, minimum and focus state. */
+const char *rmgui_showcase_settings_line(void);
+/*
+ * The exhibit record: one line per public identifier the page has shown
+ * since rmgui_showcase_init, in first-shown order, naming every page (or BOOT,
+ * before the first frame) that showed it. rmgui_showcase_exhibit_line returns
+ * "" for an index outside [0, rmgui_showcase_exhibit_count()).
+ */
+int rmgui_showcase_exhibit_count(void);
+const char *rmgui_showcase_exhibit_line(int index);
 
 /*
  * The style-variable playground. One control row per schema field of the
@@ -323,13 +345,14 @@ const char *rmgui_showcase_export_line(void);
 const char *rmgui_showcase_playground_line(void);
 
 /*
- * Interaction hotspots of the live page: the page tabs, the live element,
- * the DISABLED toggle, the per-page extras (a dropdown option, a list row, a
- * radio of the group, a tab of the strip, a window control), the inspector's
- * group tabs and field-page steps, and the RESET and EXPORT controls, each
- * with its arranged rect and centre. An interaction driver (the CLI host's
- * named targets, a browser test's mouse) reads WHERE to click out of the surface
- * instead of hardcoding geometry that the kernel owns.
+ * Interaction hotspots of the live page: the page tabs and strip steps, the
+ * Settings button, the live element, the DISABLED toggle, the per-page extras
+ * (a dropdown option, a list row, a radio of the group, a tab of the strip, a
+ * window control), the named targets of an exhibit page, and the Settings
+ * window's controls, each with its arranged rect and centre. An interaction
+ * driver (the CLI host's named targets, a browser test's mouse) reads WHERE
+ * to click out of the surface instead of hardcoding geometry that the kernel
+ * owns.
  *
  * The receipt is the whole interaction surface or it is a lie, so a page that
  * arranges more hotspots than the cap REFUSES THE FRAME with a diagnostic
@@ -339,7 +362,7 @@ const char *rmgui_showcase_playground_line(void);
  */
 #ifndef RMGUI_SHOWCASE_MAX_HOTSPOTS
 #define RMGUI_SHOWCASE_MAX_HOTSPOTS \
-    (RMGUI_SHOWCASE_PAGE_COUNT + 20 + RMGUI_SHOWCASE_MAX_VARIABLES)
+    (RMGUI_SHOWCASE_PAGE_COUNT + 64 + RMGUI_SHOWCASE_MAX_VARIABLES)
 #endif
 int rmgui_showcase_hotspot_count(void);
 const char *rmgui_showcase_hotspot_line(int index);
@@ -348,6 +371,12 @@ const char *rmgui_showcase_hotspot_line(int index);
 void rmgui_showcase_pointer_move(int x, int y);
 void rmgui_showcase_pointer_button(int x, int y, int down);
 void rmgui_showcase_pointer_leave(void);
+/*
+ * A wheel turn of `notches` detents (positive moves content toward its end)
+ * at sheet pixel (x, y), delivered to the element under that point; an open
+ * popup sees it first. The retained pointer position is not moved.
+ */
+void rmgui_showcase_wheel(int x, int y, int notches);
 
 /*
  * The keys a platform host forwards, numbered by position: web/rmgui.js
@@ -358,7 +387,7 @@ void rmgui_showcase_pointer_leave(void);
  */
 typedef enum {
     RMGUI_SHOWCASE_KEY_TAB,
-    RMGUI_SHOWCASE_KEY_SHIFT_TAB,
+    RMGUI_SHOWCASE_KEY_SHIFT_TAB, /* TAB with RMGUI_INPUT_MOD_SHIFT added */
     RMGUI_SHOWCASE_KEY_LEFT,
     RMGUI_SHOWCASE_KEY_RIGHT,
     RMGUI_SHOWCASE_KEY_HOME,
@@ -368,11 +397,18 @@ typedef enum {
     RMGUI_SHOWCASE_KEY_BACKSPACE,
     RMGUI_SHOWCASE_KEY_DELETE,
     RMGUI_SHOWCASE_KEY_ESCAPE,
+    RMGUI_SHOWCASE_KEY_UP,
+    RMGUI_SHOWCASE_KEY_DOWN,
+    RMGUI_SHOWCASE_KEY_PAGE_UP,
+    RMGUI_SHOWCASE_KEY_PAGE_DOWN,
     RMGUI_SHOWCASE_KEY_COUNT
 } rmgui_showcase_key_t;
 
-/* One key press; a value outside rmgui_showcase_key_t is ignored. */
-void rmgui_showcase_key(int key);
+/*
+ * One key press with `mods`, a set of RMGUI_INPUT_MOD_* bits (other bits are
+ * ignored). A `key` outside rmgui_showcase_key_t is ignored.
+ */
+void rmgui_showcase_key(int key, unsigned mods);
 /*
  * Printable input, as UTF-8 bytes: the browser forwards a length-1 `keydown`
  * key and the CLI host `--text STRING`. Goes to whichever entry holds the

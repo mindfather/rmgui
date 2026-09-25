@@ -132,11 +132,20 @@ E_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(E)/%.o)
 # the working directory.
 SHOWCASE_FONT = assets/fonts/mononoki-Regular.ttf
 SHOWCASE_SRCS = \
-    showcase/rmgui_showcase.c showcase/rmgui_showcase_vars.c \
-    showcase/rmgui_showcase_pages.c showcase/rmgui_showcase_inspector.c \
-    showcase/rmgui_showcase_kernel.c showcase/rmgui_showcase_specimens.c \
+    showcase/rmgui_showcase.c showcase/rmgui_showcase_exhibit.c \
+    showcase/rmgui_showcase_vars.c showcase/rmgui_showcase_pages.c \
+    showcase/rmgui_showcase_classes.c showcase/rmgui_showcase_inspector.c \
+    showcase/rmgui_showcase_settings.c showcase/rmgui_showcase_kernel.c \
+    showcase/rmgui_showcase_desktop.c showcase/rmgui_showcase_page_draw.c \
+    showcase/rmgui_showcase_page_text.c showcase/rmgui_showcase_page_layout.c \
+    showcase/rmgui_showcase_page_scroll.c \
+    showcase/rmgui_showcase_page_overlay.c \
+    showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_input.c \
     showcase/rmgui_showcase_receipts.c
+# Every showcase frame stays small: page state lives in `g`, never on the
+# stack, which is what keeps the wasm host inside its default stack.
+SHOWCASE_CFLAGS = -Wframe-larger-than=4096
 SHOWCASE_CLI_SRCS = $(SHOWCASE_SRCS) showcase/rmgui_host_cli.c
 N_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(N)/%.o)
 E_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(E)/%.o)
@@ -145,7 +154,7 @@ SHOWCASE_WEB = build/showcase-web
 # browser test drives, plus _malloc/_free, which carry an imported or typed
 # string into the module. One line: emcc rejects the empty entry a
 # continuation's space would make.
-SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_frame,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_malloc,_free
+SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_frame,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_wheel,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_malloc,_free
 # HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
 # lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
 SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
@@ -454,12 +463,13 @@ check-native-san: native-san $(S)/test-consumer
 
 $(N)/showcase/%.o: showcase/%.c $(N_HEADERS)
 	@mkdir -p $(@D)
-	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -MMD -MP -c $< -o $@
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(N)/include -MMD -MP \
+	    -c $< -o $@
 
 $(E)/showcase/%.o: showcase/%.c $(E_HEADERS)
 	@mkdir -p $(@D)
-	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
-	    -MMD -MP -c $< -o $@
+	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) $(SHOWCASE_CFLAGS) \
+	    -I$(E)/include -MMD -MP -c $< -o $@
 
 $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_SHOWCASE_OBJS) $(N_LINK)

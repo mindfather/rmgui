@@ -1,19 +1,23 @@
 /*
  * rmgui_showcase.c — one LIVE element of every RMGui class, painted by the
  * library's own painters from a SET of style states the pointer and the
- * keyboard own, plus the layout vocabulary the kernel arranges.
+ * keyboard own, the layout vocabulary the kernel arranges, and an exhibit of
+ * every other part of the public surface.
  *
  * Structure:
- *   - the page list is a TABLE: a page hosts the classes whose behaviour is
- *     coupled (DROPDOWN hosts LIST_ROW, because a dropdown option IS a list
- *     row), and the last page is the kernel's layout vocabulary. Every class
- *     appears on exactly one page, which the gate asserts from the receipt;
+ *   - the page list is a TABLE: a class page hosts the classes whose
+ *     behaviour is coupled (DROPDOWN hosts LIST_ROW, because a dropdown
+ *     option IS a list row), then the kernel's layout vocabulary, then the
+ *     exhibit pages. Every class appears on exactly one page, which the gate
+ *     asserts from the receipt;
  *   - a class page is one live element, a label showing the SET of states it
  *     is currently in, a DISABLED toggle, the values the element emits, and
  *     the per-class extras that make the class testable (the dropdown's
  *     popup and a list, the radio group, the tab strip over its panel);
  *   - every cell carries an exposure verdict (public / host-only /
- *     kernel-only). The page labels the vocabulary; it never exposes it.
+ *     kernel-only). The page labels the vocabulary; it never exposes it;
+ *   - the style inspector lives in a floating Settings window above the
+ *     page, opened from the top bar.
  *
  * State selection is the HOST's job, exactly as the element headers say: the painters
  * take a resolved record whose state SET this file decides (pointer
@@ -57,18 +61,43 @@ const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""}
 };
 
+/* The kernel page's body is rmgui_showcase_kernel.c's builder; the page
+ * frame paints and routes its specimens like a class page's. */
+const page_hooks_t KERNEL_PAGE = {add_kernel_body, NULL, NULL, NULL, NULL};
+
 const page_row_t PAGES[] = {
-    {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0},
-    {"DROPDOWN", 2, {RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_CLASS_LIST_ROW}, 0},
-    {"SLIDER", 1, {RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_CLASS_SLIDER}, 0},
-    {"RADIO", 1, {RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_CLASS_RADIO}, 0},
-    {"FIELD", 1, {RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_CLASS_FIELD}, 0},
-    {"TAB", 1, {RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_CLASS_TAB}, 0},
+    {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"DROPDOWN", 2, {RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_CLASS_LIST_ROW}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"SLIDER", 1, {RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_CLASS_SLIDER}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"RADIO", 1, {RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_CLASS_RADIO}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"FIELD", 1, {RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_CLASS_FIELD}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"TAB", 1, {RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_CLASS_TAB}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
     {"WINDOW_FRAME", 1,
-     {RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_CLASS_WINDOW_FRAME}, 0},
+     {RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_CLASS_WINDOW_FRAME}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
     {"CONTEXT_MENU", 1,
-     {RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_CLASS_CONTEXT_MENU}, 0},
-    {"KERNEL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 1}
+     {RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_CLASS_CONTEXT_MENU}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"KERNEL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 1,
+     PAGE_KIND_KERNEL, &KERNEL_PAGE},
+    {"DRAW", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &DRAW_PAGE},
+    {"TEXT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &TEXT_PAGE},
+    {"LAYOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &LAYOUT_PAGE},
+    {"SCROLL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &SCROLL_PAGE},
+    {"OVERLAY", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &OVERLAY_PAGE},
+    {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &ABOUT_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[
@@ -105,6 +134,19 @@ int node_append(const rmgui_layout_node_t *node, int parent, size_t *out_index)
         return -1;
     memset(&g.roles[index], 0, sizeof g.roles[index]);
     g.roles[index].specimen = -1;
+    if (out_index != NULL)
+        *out_index = index;
+    return 0;
+}
+
+int exhibit_node(const rmgui_layout_node_t *node, int parent, int cell,
+                 size_t *out_index)
+{
+    size_t index = 0;
+    if (node_append(node, parent, &index) != 0)
+        return -1;
+    g.roles[index].role = ROLE_EXHIBIT;
+    g.roles[index].cell = cell;
     if (out_index != NULL)
         *out_index = index;
     return 0;
@@ -251,24 +293,9 @@ rmgui_rect_t inset(rmgui_rect_t r, int by)
     return r;
 }
 
-/* Half-open intersection, the same convention rmgui_rect_t uses everywhere. */
-rmgui_rect_t intersect(rmgui_rect_t a, rmgui_rect_t b)
-{
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
-    int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
-    rmgui_rect_t out;
-    out.x = x0;
-    out.y = y0;
-    out.w = x1 > x0 ? x1 - x0 : 0;
-    out.h = y1 > y0 ? y1 - y0 : 0;
-    return out;
-}
-
 int rect_inside(rmgui_rect_t inner, rmgui_rect_t outer)
 {
-    rmgui_rect_t both = intersect(inner, outer);
+    rmgui_rect_t both = rmgui_rect_intersect(inner, outer);
     return both.x == inner.x && both.y == inner.y && both.w == inner.w &&
            both.h == inner.h;
 }
@@ -298,9 +325,10 @@ const char *page_label_of(int page)
     return PAGES[page].name;
 }
 
-int page_is_kernel(int page)
+int page_is_class(int page)
 {
-    return page >= 0 && page < RMGUI_SHOWCASE_PAGE_COUNT && PAGES[page].kernel;
+    return page >= 0 && page < RMGUI_SHOWCASE_PAGE_COUNT &&
+           PAGES[page].kind == PAGE_KIND_CLASS;
 }
 
 rmgui_style_class_t page_class(int page)
@@ -308,15 +336,16 @@ rmgui_style_class_t page_class(int page)
     return PAGES[page].classes[0];
 }
 
+/* The inspector edits while the Settings window shows it, on every page. */
 int playground_active(void)
 {
-    return g.page >= 0 && g.page < RMGUI_SHOWCASE_PAGE_COUNT &&
-           !PAGES[g.page].kernel;
+    return settings_is_open();
 }
 
+/* The shared tokens, plus the templates of the classes a class page hosts. */
 int group_count_of(int page)
 {
-    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT || PAGES[page].kernel)
+    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
         return 0;
     return 1 + (int)PAGES[page].class_count;
 }
@@ -326,8 +355,8 @@ int group_count_of(int page)
 int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out)
 {
-    return rmgui_style_resolve(&g.style, class_id, states, SHEET_FONT_PX,
-                               SHEET_SCALE, out);
+    return SHOW(rmgui_style_resolve)(&g.style, class_id, states, SHEET_FONT_PX,
+                                     SHEET_SCALE, out);
 }
 
 /* ----------------------------------------------------- the emitted values */
@@ -365,10 +394,8 @@ static int clamp_size(int value, int min, int max, int fallback)
     return value > max ? max : value;
 }
 
-/* A strip of `count` tabs whose ids are node_id(tag, base + i), selecting
- * `selected`. */
-static int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base,
-                      size_t count, size_t selected)
+int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
+               size_t selected)
 {
     rmgui_tab_item_t items[RMGUI_TAB_MAX];
     size_t i;
@@ -379,7 +406,7 @@ static int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base,
         items[i].panel_id = node_id(TAG_PANEL, base + (unsigned)i);
         items[i].first_focus = 0;
     }
-    return rmgui_tab_init(strip, items, count, 0, selected);
+    return SHOW(rmgui_tab_init)(strip, items, count, 0, selected);
 }
 
 /* The inspector's group strip over the current page's groups. */
@@ -390,84 +417,6 @@ int init_group_tabs(void)
         return 0;
     return init_strip(&g.group_tabs, TAG_GROUP_TAB, 0, (size_t)groups,
                       g.group >= 0 && g.group < groups ? (size_t)g.group : 0);
-}
-
-/* Where the host writes the live element's DISABLED bit: the `states` of
- * the element the current page shows. */
-static uint8_t *live_element_states(void)
-{
-    if (page_is_kernel(g.page))
-        return NULL;
-    switch (page_class(g.page)) {
-    case RMGUI_STYLE_CLASS_BUTTON:
-        return &g.button.states;
-    case RMGUI_STYLE_CLASS_DROPDOWN:
-        return &g.dropdown.states;
-    case RMGUI_STYLE_CLASS_SLIDER:
-        return &g.slider.states;
-    case RMGUI_STYLE_CLASS_RADIO:
-        return &g.check.states;
-    case RMGUI_STYLE_CLASS_FIELD:
-        return &g.field_entry.states;
-    case RMGUI_STYLE_CLASS_TAB:
-        return &g.live_tab.states;
-    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        return &g.menu.states;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-        return &g.frame.states;
-    case RMGUI_STYLE_CLASS_LIST_ROW:
-    case RMGUI_STYLE_CLASS_COUNT:
-    default:
-        return NULL;
-    }
-}
-
-void apply_live_disabled(void)
-{
-    uint8_t *states = live_element_states();
-    if (states == NULL)
-        return;
-    *states = (uint8_t)((*states & ~(unsigned)RMGUI_STYLE_STATE_DISABLED) |
-                        (g.live_disabled ? RMGUI_STYLE_STATE_DISABLED : 0u));
-}
-
-/* The elements a page shows start with no pointer, focus or press on them.
- * The values that outlive a page (slider value, radio choice, dropdown
- * option, list row, panel tab, field text, activation count) are kept; the
- * checkbox and the dropdown's popup start unchecked and closed. */
-void reset_live_elements(void)
-{
-    size_t density = (g.density.selected & 2u) != 0 ? 1u : 0u;
-    rmgui_input_t in;
-
-    memset(&g.button, 0, sizeof g.button);
-    memset(&g.frame, 0, sizeof g.frame);
-    (void)rmgui_slider_init(&g.slider, 0, SLIDER_MAX, g.slider.value);
-    (void)rmgui_choice_init(&g.check, RMGUI_CHOICE_KIND_CHECK, 1, 0);
-    (void)rmgui_choice_init(&g.density, RMGUI_CHOICE_KIND_RADIO, RADIO_OPTIONS,
-                            1u << density);
-    (void)rmgui_dropdown_init(&g.dropdown, DROPDOWN_OPTIONS, DROPDOWN_OPTIONS,
-                              g.dropdown.selected < DROPDOWN_OPTIONS
-                                  ? g.dropdown.selected : 0);
-    (void)rmgui_list_row_init(&g.list, LIST_ROWS,
-                              g.list.selected < LIST_ROWS ? g.list.selected
-                                                          : 0);
-    (void)rmgui_context_menu_init(&g.menu,
-                                  1u << RMGUI_CONTEXT_MENU_ACTION_PASTE);
-    (void)init_strip(&g.live_tab, TAG_CELL, 96u, 1, 0);
-    (void)init_strip(&g.panel_tabs, TAG_CELL, 64u, PANEL_TABS,
-                     g.panel_tabs.selected < PANEL_TABS
-                         ? g.panel_tabs.selected : 0);
-    (void)init_group_tabs();
-    memset(&in, 0, sizeof in);
-    in.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
-    (void)rmgui_field_input(&g.field_entry, &g.field_layout, g.field_layout.content, &in);
-    in.kind = RMGUI_INPUT_KIND_FOCUS_OUT;
-    (void)rmgui_field_input(&g.field_entry, &g.field_layout, g.field_layout.content, &in);
-    g.field_entry.states &= (uint8_t)~(unsigned)RMGUI_STYLE_STATE_DISABLED;
-    g.hover_target = g.press_target = g.focus_target = TARGET_NONE;
-    g.frame_chrome_valid = 0;
-    apply_live_disabled();
 }
 
 /*
@@ -533,6 +482,7 @@ int rmgui_showcase_init(int width, int height)
     if (g.ready)
         rmgui_showcase_shutdown();
     memset(&g, 0, sizeof g);
+    exhibit_reset();
     /* The font takes caller-supplied bytes: this host reads its one face (a
      * real file natively, the embedded filesystem under wasm) before any
      * layout or paint. */
@@ -574,6 +524,8 @@ int rmgui_showcase_init(int width, int height)
 
 void rmgui_showcase_shutdown(void)
 {
+    if (g.ready && PAGES[g.page].hooks->leave != NULL)
+        PAGES[g.page].hooks->leave();
     rmgui_font_fini(&g.font);
     rmgui_fb_free(&g.fb);
     rmgui_fb_free(&g.pattern);
@@ -598,19 +550,32 @@ int rmgui_showcase_resize(int width, int height)
         return 0;
     if (rmgui_fb_resize(&g.fb, w, h) != 0)
         return -1;
+    settings_clamp(w, h);
     g.structure_dirty = 1;
     return rmgui_showcase_frame();
 }
 
-/* Focus is retained across a rebuild by node id: build_page recorded the id,
- * and the arranged tree is where the index for it exists. */
+/*
+ * Focus is retained across a rebuild by node id: build_page recorded the id,
+ * and the arranged tree is where the index for it exists. When that node is
+ * gone, focus falls back to the Settings button if the window held it (the
+ * window was closed or minimized under it), else to the page's first
+ * focusable node.
+ */
 static void restore_focus(void)
 {
     size_t index = 0;
     if (g.focus_id == 0 || rmgui_focus_node(&g.kernel, &index) == 0)
         return;
-    if (rmgui_layout_find(&g.kernel, g.focus_id, &index) == 0)
-        (void)rmgui_focus_set(&g.kernel, index);
+    if (rmgui_layout_find(&g.kernel, g.focus_id, &index) == 0 &&
+        SHOW(rmgui_focus_set)(&g.kernel, index) == 0)
+        return;
+    if (g.focus_in_settings &&
+        rmgui_layout_find(&g.kernel, node_id(TAG_SETTINGS_BUTTON, 0), &index) == 0 &&
+        SHOW(rmgui_focus_set)(&g.kernel, index) == 0)
+        return;
+    (void)rmgui_focus_traverse(&g.kernel, g.root, RMGUI_FOCUS_DIRECTION_NEXT,
+                               NULL);
 }
 
 int rmgui_showcase_frame(void)
@@ -624,13 +589,14 @@ int rmgui_showcase_frame(void)
                              (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
         return -1;
     /*
-     * Page the field list to what the arranged column can hold, in both
-     * directions: a shorter sheet gives rows back, a taller one takes them
-     * again. The measurement is a function of the sheet and the group alone
-     * (the paging line's height is reserved at its longest spelling), so one
-     * re-arrange is the fixed point and the guard is a belt.
+     * Page the inspector's field list to what the window's arranged column
+     * can hold, in both directions: a shorter window gives rows back, a
+     * taller one takes them again. The measurement is a function of the
+     * column and the group alone (the paging line's height is reserved at its
+     * longest spelling), so one re-arrange is the fixed point and the guard
+     * is a belt.
      */
-    {
+    if (settings_is_open()) {
         int guard;
         for (guard = 0; guard < 4; ++guard) {
             int fits = inspector_rows_that_fit();
@@ -654,12 +620,10 @@ int rmgui_showcase_frame(void)
         g.node_count = snapshot != NULL ? (int)snapshot->node_count : 0;
     }
     if (g.rebuilt) {
-        /* A rebuilt tree has new indices: focus is re-found by id and the
-         * elements hear whether they still hold it, then pointer ownership
-         * is re-found from the retained pointer position. */
+        /* A rebuilt tree has new indices: focus is re-found by id, then the
+         * elements and the pointer catch up with the new tree. */
         restore_focus();
-        sync_focus();
-        pointer_rebuilt();
+        input_rebuilt();
     }
     ++g.caret_frame;
     refresh_specimens(&g.style);

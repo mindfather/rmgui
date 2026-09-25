@@ -38,13 +38,18 @@
 
   /*
    * Key codes are rmgui_showcase_key_t's declaration order
-   * (showcase/rmgui_showcase.h): the C enum is the ABI.
+   * (showcase/rmgui_showcase.h): the C enum is the ABI. Shift+Tab is Tab with
+   * the SHIFT modifier, so position 1 is never sent from here.
    */
   var KEYS = {
-    Tab: 0, ShiftTab: 1, ArrowLeft: 2, ArrowRight: 3,
+    Tab: 0, ArrowLeft: 2, ArrowRight: 3,
     Home: 4, End: 5, ' ': 6, Enter: 7,
     Backspace: 8, Delete: 9, Escape: 10,
+    ArrowUp: 11, ArrowDown: 12, PageUp: 13, PageDown: 14,
   };
+  /* RMGUI_INPUT_MOD_SHIFT and RMGUI_INPUT_MOD_CTRL (rmgui/core/input.h). */
+  var MOD_SHIFT = 1;
+  var MOD_CTRL = 2;
 
   function boot(module) {
     var width;
@@ -186,6 +191,15 @@
     canvas.addEventListener('mouseleave', function () {
       module._rmgui_showcase_pointer_leave();
     });
+    /* One wheel event is one notch in the direction it scrolls: positive
+     * moves content toward its end, as rmgui_input_t's WHEEL says. */
+    canvas.addEventListener('wheel', function (event) {
+      var point = at(event);
+      var notches = Math.sign(event.deltaY);
+      event.preventDefault();
+      if (notches !== 0)
+        module._rmgui_showcase_wheel(point.x, point.y, notches);
+    }, {passive: false});
     /* Printable input goes to the host as UTF-8 bytes: a length-1 `key` is a
      * codepoint the focused field should receive, and the host drops it when
      * nothing on the page holds a caret. */
@@ -199,10 +213,11 @@
     }
 
     canvas.addEventListener('keydown', function (event) {
-      var name = event.key === 'Tab' && event.shiftKey ? 'ShiftTab' : event.key;
+      var name = event.key;
       if (name in KEYS) {
         event.preventDefault();
-        module._rmgui_showcase_key(KEYS[name]);
+        module._rmgui_showcase_key(KEYS[name],
+            (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0));
         return;
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;

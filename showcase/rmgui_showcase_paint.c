@@ -4,11 +4,9 @@
  */
 #include "rmgui_showcase_internal.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-
-/* Detents of the lower slider specimen, in the slider's own value domain. */
-static const int DETENTS[] = {SLIDER_MAX / 4, 3 * SLIDER_MAX / 4};
 
 /* --------------------------------------------------------------- painting */
 
@@ -50,13 +48,9 @@ static int caret_is_visible(void)
     return ((g.caret_frame - g.caret_epoch) / CARET_HALF_PERIOD) % 2u == 0u;
 }
 
-/* One editable field, painted by the library over its retained layout: the
- * face, the rows, the selection, the caret and, when the rows outgrow the
- * box, the scrollbar in the gutter the layout reserved. */
-static void paint_entry(const rmgui_layout_snapshot_node_t *node,
-                        const rmgui_style_resolved_t *rs,
-                        const rmgui_field_t *entry,
-                        rmgui_field_layout_t *layout, int focused)
+void paint_entry(const rmgui_layout_snapshot_node_t *node,
+                 const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
+                 rmgui_field_layout_t *layout, int focused)
 {
     if (entry_layout(node, rs, entry, layout) != 0) {
         rmgui_paint_box(&g.fb, node->rect, rs);
@@ -74,76 +68,6 @@ static const char *node_text(size_t index)
     if (rmgui_layout_node_get(&g.kernel, index, &node) != 0 || node.text == NULL)
         return "";
     return node.text;
-}
-
-static void paint_style_specimen(int slot, const rmgui_specimen_t *spec,
-                                 const rmgui_style_resolved_t *rs,
-                                 const rmgui_layout_snapshot_node_t *node)
-{
-    rmgui_fb_t *fb = &g.fb;
-    rmgui_rect_t r = spec->rect;
-    const char *text = g.specimen_text[slot];
-    spec_purpose_t purpose = g.specimen_meta[slot].purpose;
-
-    switch (spec->class_id) {
-    case RMGUI_STYLE_CLASS_BUTTON:
-        rmgui_button_paint(fb, &g.font, rs, r, node->clip, text);
-        break;
-    case RMGUI_STYLE_CLASS_DROPDOWN:
-        rmgui_dropdown_paint(fb, &g.font, rs, r, node->clip,
-                             DROPDOWN_LABELS[g.dropdown.selected]);
-        break;
-    case RMGUI_STYLE_CLASS_SLIDER:
-        /* One slider painted twice over the same value: plain above, with
-         * detent notches below. */
-        rmgui_slider_paint(fb, rs, top_half(r), node->clip, &g.slider, NULL, 0);
-        rmgui_slider_paint(fb, rs, bottom_half(r), node->clip, &g.slider,
-                           DETENTS, sizeof DETENTS / sizeof DETENTS[0]);
-        break;
-    case RMGUI_STYLE_CLASS_RADIO:
-        rmgui_choice_paint(fb, &g.font, rs, r, node->clip,
-                           purpose == SPEC_RADIO ? RMGUI_CHOICE_KIND_RADIO
-                                                 : RMGUI_CHOICE_KIND_CHECK,
-                           text);
-        break;
-    case RMGUI_STYLE_CLASS_LIST_ROW:
-        rmgui_list_row_paint(fb, &g.font, rs, r, node->clip, text);
-        break;
-    case RMGUI_STYLE_CLASS_FIELD:
-        paint_entry(node, rs, &g.field_entry, &g.field_layout,
-                    (g.field_entry.states & RMGUI_STYLE_STATE_FOCUSED) != 0);
-        break;
-    case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
-        /* Each action in its own state set: Copy carries the live set, the
-         * others what the menu element reports for them (Paste DISABLED). */
-        rmgui_style_resolved_t menu;
-        rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
-        int action;
-        if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL,
-                    &menu) != 0)
-            break;
-        for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
-            if (action == RMGUI_CONTEXT_MENU_ACTION_COPY)
-                actions[action] = *rs;
-            else if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU,
-                             rmgui_context_menu_states(
-                                 &g.menu, (rmgui_context_menu_action_t)action),
-                             &actions[action]) != 0)
-                actions[action] = menu;
-        }
-        rmgui_context_menu_paint(fb, &g.font, &menu, actions, r, node->clip);
-        break;
-    }
-    case RMGUI_STYLE_CLASS_TAB:
-        rmgui_tab_paint(fb, &g.font, rs, r, node->clip, text);
-        break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-    default:
-        if (g.frame_chrome_valid)
-            rmgui_window_frame_paint(fb, &g.font, rs, &g.frame_chrome, node->clip,
-                                     "Example window");
-        break;
-    }
 }
 
 static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
@@ -207,12 +131,102 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
     }
 }
 
+/* printf onto the end of `out`, whose first *used bytes are written; a line
+ * that runs out of room stays truncated and terminated. */
+static void append(char *out, size_t cap, size_t *used, const char *fmt, ...)
+{
+    va_list args;
+    int wrote;
+
+    if (*used >= cap)
+        return;
+    va_start(args, fmt);
+    wrote = vsnprintf(out + *used, cap - *used, fmt, args);
+    va_end(args);
+    if (wrote > 0)
+        *used += (size_t)wrote;
+}
+
+/* The display spelling of `value` in `table` less `prefix`, recorded as
+ * exhibited. */
+static const char *shown_name(const named_t *table, size_t count, int value,
+                              size_t prefix)
+{
+    return name_tail(named(table, count, value), prefix);
+}
+
+/*
+ * The input line: which node holds the focus and the direction of the last
+ * Tab traversal; the kinds of every event an element received in the last
+ * frame that had input, in order (the key, notches and bytes are the last
+ * event's of that kind); and what the last element reported. Every name is
+ * read back through the name tables from the record that was delivered or
+ * returned, so the line exhibits the input vocabulary as it is exercised.
+ */
+static void format_input_line(char *out, size_t cap)
+{
+    size_t focus = 0;
+    size_t used = 0;
+    size_t bit;
+    int i;
+
+    out[0] = '\0';
+    if (SHOW(rmgui_focus_node)(&g.kernel, &focus) == 0)
+        append(out, cap, &used, "focus=node %zu", focus);
+    else
+        append(out, cap, &used, "focus=none");
+    if (g.input.traversed)
+        append(out, cap, &used, " (last Tab %s)",
+               shown_name(FOCUS_DIRECTION_NAMES,
+                          NAMES_COUNT(FOCUS_DIRECTION_NAMES),
+                          (int)g.input.direction,
+                          sizeof "RMGUI_FOCUS_DIRECTION_" - 1u));
+    if (!g.input.seen) {
+        append(out, cap, &used,
+               " | input: none yet — point, click, wheel, type or Tab");
+        return;
+    }
+    append(out, cap, &used, " | input:");
+    for (i = 0; i < g.input.trail_count; ++i) {
+        rmgui_input_kind_t kind = g.input.trail[i];
+        append(out, cap, &used, "%s %s", i > 0 ? " >" : "",
+               shown_name(INPUT_KIND_NAMES, NAMES_COUNT(INPUT_KIND_NAMES),
+                          (int)kind, sizeof "RMGUI_INPUT_KIND_" - 1u));
+        if (kind == RMGUI_INPUT_KIND_KEY) {
+            append(out, cap, &used, " %s",
+                   shown_name(INPUT_KEY_NAMES, NAMES_COUNT(INPUT_KEY_NAMES),
+                              (int)g.input.key,
+                              sizeof "RMGUI_INPUT_KEY_" - 1u));
+            for (bit = 0; bit < NAMES_COUNT(INPUT_MOD_NAMES); ++bit)
+                if ((g.input.mods & (unsigned)INPUT_MOD_NAMES[bit].value) != 0)
+                    append(out, cap, &used, "+%s",
+                           shown_name(INPUT_MOD_NAMES,
+                                      NAMES_COUNT(INPUT_MOD_NAMES),
+                                      INPUT_MOD_NAMES[bit].value,
+                                      sizeof "RMGUI_INPUT_MOD_" - 1u));
+        } else if (kind == RMGUI_INPUT_KIND_WHEEL) {
+            append(out, cap, &used, " notches=%d", g.input.notches);
+        } else if (kind == RMGUI_INPUT_KIND_TEXT) {
+            append(out, cap, &used, " bytes=%zu", g.input.text_bytes);
+        }
+    }
+    append(out, cap, &used, " -> %s: %s value=%d",
+           g.input.element != NULL ? g.input.element : "-",
+           g.input.reported
+               ? shown_name(INPUT_RESULT_NAMES, NAMES_COUNT(INPUT_RESULT_NAMES),
+                            (int)g.input.result.kind,
+                            sizeof "RMGUI_INPUT_RESULT_" - 1u)
+               : "-",
+           g.input.reported ? g.input.result.value : 0);
+}
+
 /*
  * The status band: which declaration is installed, how many edits produced
- * it, and the verdict of the last export. A failed round trip or a refused
- * install is filled with a loud host colour first — this band is the page's
- * own chrome, not a styled specimen, which is why it is the one rect painted
- * from a literal colour (the same licence rmgui_scroll_paint takes).
+ * it and the verdict of the last export; the refused install, if any; and the
+ * input line. A failed round trip or a refused install is filled with a loud
+ * host colour first — this band is the page's own chrome, not a styled
+ * specimen, which is why it is the one rect painted from a literal colour
+ * (the same licence rmgui_scroll_paint takes).
  */
 static void paint_status(const rmgui_layout_snapshot_node_t *node,
                          const rmgui_style_snapshot_t *style)
@@ -220,32 +234,31 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     int line_h = rmgui_font_line_height(SHEET_FONT_PX);
     int loud = g.diagnostic[0] != '\0' ||
                (g.export_status[0] != '\0' && !g.export_ok);
-    char first[RMGUI_SHOWCASE_LINE_CAP];
-    char refused[RMGUI_SHOWCASE_LINE_CAP];
+    char line[RMGUI_SHOWCASE_LINE_CAP];
 
     if (loud)
         rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
-    (void)snprintf(first, sizeof first,
-                   "style generation %llu — %d edit%s — sheet %dx%d; page "
-                   "tabs and arrow keys change page, %s",
+    (void)snprintf(line, sizeof line,
+                   "style generation %llu — %d edit%s — sheet %dx%d — %s",
                    (unsigned long long)g.style_generation, g.edits,
                    g.edits == 1 ? "" : "s", g.fb.width, g.fb.height,
-                   playground_active()
-                       ? "the inspector edits the schema live"
-                       : "this page has no template to edit");
+                   g.export_status[0] != '\0'
+                       ? g.export_status
+                       : "page tabs and arrow keys change page; Settings "
+                         "edits the schema live");
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                           node->rect.y, first, strlen(first), SHEET_FONT_PX,
-                           style->colors.text_dim);
-    if (g.export_status[0] != '\0')
-        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                               node->rect.y + line_h, g.export_status, strlen(g.export_status),
-                               SHEET_FONT_PX, style->colors.text);
+                     node->rect.y, line, strlen(line), SHEET_FONT_PX,
+                     style->colors.text_dim);
     if (g.diagnostic[0] != '\0') {
-        (void)snprintf(refused, sizeof refused, "refused: %s", g.diagnostic);
+        (void)snprintf(line, sizeof line, "refused: %s", g.diagnostic);
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                               node->rect.y + 2 * line_h, refused, strlen(refused),
-                               SHEET_FONT_PX, style->colors.text);
+                         node->rect.y + line_h, line, strlen(line),
+                         SHEET_FONT_PX, style->colors.text);
     }
+    format_input_line(line, sizeof line);
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                     node->rect.y + 2 * line_h, line, strlen(line),
+                     SHEET_FONT_PX, style->colors.text);
 }
 
 /* The live element's current state SET, spelled by the library's own namer:
@@ -341,6 +354,26 @@ void paint(const rmgui_style_snapshot_t *style)
             rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                             page_label_of(role->page));
             break;
+        case ROLE_STRIP_STEP:
+        case ROLE_SETTINGS_BUTTON: {
+            rmgui_style_states_t states = host_states(index);
+            if (role->role == ROLE_SETTINGS_BUTTON && settings_is_shown())
+                states = (rmgui_style_states_t)(states | RMGUI_STYLE_STATE_SELECTED);
+            if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) != 0)
+                break;
+            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                               role->role == ROLE_SETTINGS_BUTTON
+                                   ? "Settings"
+                                   : role->channel < 0 ? "<" : ">");
+            break;
+        }
+        case ROLE_EXHIBIT:
+            if (PAGES[g.page].hooks->paint != NULL)
+                PAGES[g.page].hooks->paint(index, node, role->cell);
+            break;
+        case ROLE_SETTINGS:
+            settings_paint(index, node);
+            break;
         case ROLE_SPECIMEN: {
             int slot = role->specimen;
             const rmgui_specimen_t *spec;
@@ -356,7 +389,7 @@ void paint(const rmgui_style_snapshot_t *style)
             }
             if (resolve(spec->class_id, spec->states, &rs) != 0)
                 break;
-            paint_style_specimen(slot, spec, &rs, node);
+            class_paint_specimen(slot, spec, &rs, node);
             break;
         }
         case ROLE_TOGGLE:
@@ -390,21 +423,7 @@ void paint(const rmgui_style_snapshot_t *style)
             break;
         }
         case ROLE_PANEL:
-            if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL,
-                        &rs) != 0)
-                break;
-            rmgui_paint_box(&g.fb, node->rect, &rs);
-            {
-                char line[RMGUI_SHOWCASE_LABEL_CAP];
-                size_t selected = g.panel_tabs.selected < (size_t)PANEL_TABS
-                                      ? g.panel_tabs.selected : 0;
-                (void)snprintf(line, sizeof line, "panel of the \"%s\" tab",
-                               PANEL_LABELS[selected]);
-                rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
-                                 node->rect.x + rs.pad_x + rs.border_w,
-                                 node->rect.y + rs.pad_y + rs.border_w, line, strlen(line),
-                                 rs.font_px, style->colors.text);
-            }
+            class_paint_panel(node, style);
             break;
         case ROLE_DEMO_BUTTON:
             if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL,
@@ -412,7 +431,8 @@ void paint(const rmgui_style_snapshot_t *style)
                 break;
             rs.pad_x = DEMO_CHILD_PAD_X;
             rs.pad_y = DEMO_CHILD_PAD_Y;
-            rmgui_button_paint(&g.fb, &g.font, &rs, intersect(node->rect, node->clip),
+            rmgui_button_paint(&g.fb, &g.font, &rs,
+                               rmgui_rect_intersect(node->rect, node->clip),
                                node->clip, node_text(index));
             break;
         case ROLE_DEMO_BOX: {
@@ -427,7 +447,8 @@ void paint(const rmgui_style_snapshot_t *style)
                 break;
             rs.pad_x = declared.pad_l;
             rs.pad_y = declared.pad_t;
-            rmgui_list_row_paint(&g.fb, &g.font, &rs, intersect(node->rect, node->clip),
+            rmgui_list_row_paint(&g.fb, &g.font, &rs,
+                                 rmgui_rect_intersect(node->rect, node->clip),
                                  node->clip,
                                  declared.text != NULL ? declared.text : "");
             break;

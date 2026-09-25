@@ -6,10 +6,16 @@
  *
  * Units (showcase/):
  *   rmgui_showcase.c            page table, state, tree utilities, lifecycle
+ *   rmgui_showcase_exhibit.c    the exhibit record, name tables, limits table
  *   rmgui_showcase_vars.c       style variables, edits, typed value entry
- *   rmgui_showcase_pages.c      the class pages' retained tree
+ *   rmgui_showcase_pages.c      the page frame: top bar, heading, body, status
+ *   rmgui_showcase_classes.c    the class pages: live elements and extras
  *   rmgui_showcase_inspector.c  the inspector column and its paging
+ *   rmgui_showcase_settings.c   the floating Settings window
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
+ *   rmgui_showcase_desktop.c    the window-frame desktop preview
+ *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
+ *                               OVERLAY ABOUT)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
  *   rmgui_showcase_input.c      pointer and keyboard dispatch
@@ -38,7 +44,6 @@
 #define SHEET_SCALE 100
 
 #define MARGIN 8
-#define TAB_W 126
 #define TAB_H 28
 #define TOGGLE_W 168
 #define TOGGLE_H 28
@@ -75,7 +80,9 @@
 #define PAGE_STEP_W 26
 #define ACTION_W 132
 #define ACTION_H 26
-#define STATUS_H 40
+/* Three host-painted lines: generation and export verdict, diagnostic, and
+ * the input line. */
+#define STATUS_H 60
 /* Prose in the inspector column wraps at this width instead of widening the
  * column to fit one long line. */
 #define INSPECTOR_TEXT_W 320
@@ -86,7 +93,7 @@
     "fields %zu-%zu of %zu, page %d/%d — drag, step or type a value; "        \
     "* = nothing here reads it"
 
-#define MAX_TEXT_SLOTS 96
+#define MAX_TEXT_SLOTS 256
 #define SPECIMEN_TEXT_CAP 64
 /* The live text field's buffer, and one inspector value being typed. */
 #define FIELD_TEXT_CAP 64
@@ -116,6 +123,8 @@ typedef enum {
     ROLE_NONE = 0,
     ROLE_PAGE_STRIP,  /* the tab strip the shelf is drawn under */
     ROLE_PAGE_TAB,
+    ROLE_STRIP_STEP,  /* previous/next page while the strip is paged */
+    ROLE_SETTINGS_BUTTON, /* the top bar's Settings window toggle */
     ROLE_SPECIMEN,
     ROLE_TOGGLE,
     ROLE_STATE_LABEL, /* the live element's current state SET, host-painted */
@@ -137,7 +146,9 @@ typedef enum {
     ROLE_VAR_VALUE,   /* the live value: a readout at rest, a field focused */
     ROLE_RESET,
     ROLE_EXPORT,
-    ROLE_STATUS       /* generation, edit count, export verdict, diagnostic */
+    ROLE_STATUS,      /* generation, edit count, export verdict, diagnostic */
+    ROLE_EXHIBIT,     /* a page-hook cell: the page's hooks paint and route it */
+    ROLE_SETTINGS     /* the Settings window node: settings_paint paints it */
 } role_kind_t;
 
 typedef struct {
@@ -147,7 +158,9 @@ typedef struct {
     int slot;      /* ROLE_TEXT: text slot; ROLE_SCROLLBAR: scroll handle */
     int dim;       /* ROLE_TEXT: paint in the dim palette colour */
     int variable;  /* ROLE_VAR_*: index into g.variables */
-    int channel;   /* ROLE_VAR_TRACK: rgba channel; VAR_STEP/FIELD_STEP: +-1 */
+    int channel;   /* ROLE_VAR_TRACK: rgba channel; VAR_STEP/FIELD_STEP/
+                    * STRIP_STEP: +-1 */
+    int cell;      /* ROLE_EXHIBIT: the page-local cell id its hooks key on */
 } node_role_t;
 
 typedef struct {
@@ -161,19 +174,51 @@ typedef struct {
     const char *owner;
 } class_row_t;
 
+/* What a page shows: one live element of its classes, the kernel's layout
+ * vocabulary, or exhibits of the rest of the public surface. */
+typedef enum { PAGE_KIND_CLASS, PAGE_KIND_KERNEL, PAGE_KIND_EXHIBIT } page_kind_t;
+
 /*
- * The page table. A page hosts one primary
+ * A page's own code, called by the page frame. `build` is required: it
+ * appends the page body under the sheet column `parent` and returns 0, or -1
+ * when the tree refused a node (the frame then fails). The others may be
+ * NULL:
+ *   paint     paints ROLE_EXHIBIT node `index` (page-local id `cell`) of the
+ *             published snapshot, called in paint order, clipped to node->clip;
+ *   event     receives every input event the router aims at ROLE_EXHIBIT node
+ *             `index` (pointer events when under it or captured by it, keys
+ *             and text while it is focused, FOCUS_IN/OUT, WHEEL at it); 1 when
+ *             consumed. The page reports what happened with note_result;
+ *   hotspots  publishes the page's named targets with push_hotspot, called
+ *             every frame after arrange; 0, or -1 when a push was refused;
+ *   leave     releases page-lifetime resources when the page stops being the
+ *             live page (selection of another page, shutdown).
+ */
+typedef struct {
+    int  (*build)(int parent);
+    void (*paint)(size_t index, const rmgui_layout_snapshot_node_t *node, int cell);
+    int  (*event)(size_t index, int cell, const rmgui_input_t *in);
+    int  (*hotspots)(void);
+    void (*leave)(void);
+} page_hooks_t;
+
+/*
+ * The page table. A class page hosts one primary
  * class — the live element — plus the classes inherent to it: a dropdown
  * option and a list row are the same class, so LIST_ROW is on the DROPDOWN
  * page rather than on a page of its own. The gate extracts this mapping from
  * the receipt and requires every rmgui_style_class_t on exactly one page, so a
- * class added without a page is red by construction.
+ * class added without a page is red by construction. Kernel and exhibit pages
+ * host no class (class_count 0; `classes` unused). `kernel` is 1 exactly on
+ * the PAGE_KIND_KERNEL row.
  */
 typedef struct {
     const char *name;
     unsigned char class_count;
     rmgui_style_class_t classes[2];
     unsigned char kernel;
+    page_kind_t kind;
+    const page_hooks_t *hooks; /* never NULL */
 } page_row_t;
 
 /* One row per rmgui_layout_node_kind_t: the exposure receipt's authority. */
@@ -240,10 +285,12 @@ typedef enum {
 } spec_purpose_t;
 
 /*
- * Who receives an input event: one of the page's elements, or a host control
- * (the DISABLED toggle and the inspector's actions and tracks), whose
- * hover/press the host tracks itself. TARGET_LIVE covers the dropdown's
- * popup rows too: they are parts of the live element.
+ * Who receives an input event: one of the page's elements, an exhibit cell
+ * (the page's event hook, identified by node id beside the target), or a host
+ * control (the DISABLED toggle, the top bar's steps and Settings button, and
+ * the inspector's actions and tracks), whose hover/press the host tracks
+ * itself. TARGET_LIVE covers the dropdown's popup rows too: they are parts of
+ * the live element.
  */
 typedef enum {
     TARGET_NONE,
@@ -254,6 +301,7 @@ typedef enum {
     TARGET_DENSITY,
     TARGET_LIST,
     TARGET_VALUE,
+    TARGET_EXHIBIT,
     TARGET_HOST
 } target_t;
 
@@ -275,8 +323,9 @@ struct showcase_state {
     int structure_dirty;
     int rebuilt;
 
-    size_t root;      /* the LAYER the popup is an overlay of */
-    size_t page_root; /* the page's own VBOX, and the focus-traversal root */
+    size_t root;      /* the LAYER every overlay is a child of, and the
+                       * focus-traversal root */
+    size_t page_root; /* the page's own VBOX */
     node_role_t roles[RMGUI_LAYOUT_MAX_NODES];
     char text[MAX_TEXT_SLOTS][RMGUI_SHOWCASE_LINE_CAP];
     int text_count;
@@ -304,9 +353,36 @@ struct showcase_state {
 
     int pointer_x, pointer_y, pointer_inside, pointer_down;
     /* The node under the pointer and the node the press began on (routing
-     * and the host controls' own states), and the targets they belong to. */
+     * and the host controls' own states), and the targets they belong to.
+     * An exhibit target is the cell whose node id rides beside it (0 for
+     * every other target), so two cells of one page are two targets. */
     int hover_node, press_node;
     target_t hover_target, press_target, focus_target;
+    uint64_t hover_exhibit, press_exhibit, focus_exhibit;
+    /* The status band's input line: the last event an element received and
+     * what it reported, the kinds of every event elements received since the
+     * last frame (a click is MOVE, PRESS, FOCUS_IN, RELEASE), the last key,
+     * and the direction of the last Tab traversal. The replay of the pointer
+     * against a rebuilt tree is not input and is not recorded. */
+    struct {
+        int seen;                 /* an element has received an event */
+        rmgui_input_kind_t kind;
+        rmgui_input_key_t key;    /* of the last KIND_KEY event */
+        unsigned mods;            /* of the last KIND_KEY event */
+        int notches;              /* KIND_WHEEL only */
+        size_t text_bytes;        /* KIND_TEXT only */
+        const char *element;      /* static storage; NULL until reported */
+        int reported;             /* `result` belongs to this event */
+        rmgui_input_result_t result;
+        int traversed;            /* a Tab traversal happened */
+        rmgui_focus_direction_t direction;
+        rmgui_input_kind_t trail[8];
+        int trail_count;          /* consecutive repeats count once */
+        unsigned trail_frame;     /* the frame the trail belongs to */
+    } input;
+    /* The focused node lay inside the Settings window when the tree was last
+     * rebuilt, so a vanished focus falls back to the Settings button. */
+    int focus_in_settings;
     /* The host's two bits of the live element's state set: the SELECTED
      * demonstration a completed click toggles, and the DISABLED toggle. */
     int live_selected, live_disabled;
@@ -410,16 +486,148 @@ extern struct showcase_state g;
 #define TAG_OVERLAY 21u
 #define TAG_EMIT 22u
 #define TAG_DEMO 23u
+#define TAG_TOP_BAR 24u
+#define TAG_STRIP_STEP 25u
+#define TAG_SETTINGS_BUTTON 26u
+/* Free for the Settings window's nodes and for exhibit-page cells: ids are
+ * node_id(TAG_SETTINGS, n) and node_id(TAG_EXHIBIT, n), n page-local. */
+#define TAG_SETTINGS 27u
+#define TAG_EXHIBIT 28u
+
+/*
+ * The exhibit record (rmgui_showcase_exhibit.c).
+ *
+ * exhibit(identifier) records that the live page (BOOT before the first
+ * frame) showed `identifier`, a string with static storage duration naming a
+ * public function, enum constant or value macro, and returns it. SHOW, NAMED
+ * and LIMIT stringize their argument, which must be the identifier itself,
+ * never another macro that expands to it:
+ *   SHOW(fn)(args...)     records fn and calls it: one expression, so the
+ *                         note and the call cannot drift apart;
+ *   SHOW(RMGUI_CONST)     records the constant and yields its value;
+ *   named(table, n, v)    records and returns the name of value `v`, READ
+ *                         BACK from what was applied; "?" when v is not in
+ *                         the table (nothing recorded);
+ *   name_of(table, n, v)  the same name without recording, for receipts;
+ *   LIMIT rows            the value macros; a painter records exhibit(name)
+ *                         for each row it paints.
+ */
+const char *exhibit(const char *identifier);
+#define SHOW(id) (exhibit(#id), (id))
+typedef struct { int value; const char *name; } named_t;
+#define NAMED(id) {(int)(id), #id}
+const char *named(const named_t *table, size_t count, int value);
+const char *name_of(const named_t *table, size_t count, int value);
+/* `name` less its first `prefix` bytes ("POINTER_MOVE" of
+ * "RMGUI_INPUT_KIND_POINTER_MOVE"); `name` itself when not longer. */
+const char *name_tail(const char *name, size_t prefix);
+#define NAMES_COUNT(table) (sizeof (table) / sizeof (table)[0])
+typedef struct { const char *name; long long value; const char *text; } limit_t;
+#define LIMIT(id) {#id, (long long)(id), NULL}
+#define LIMIT_TEXT(id) {#id, 0, (id)}
+/* Forget every record (rmgui_showcase_init starts a fresh one). */
+void exhibit_reset(void);
+/* Identifiers the full record could not hold (0 unless it overflowed). */
+int exhibit_dropped(void);
+
+/* One table per public enum type, every constant in declaration order
+ * (the _COUNT constants excepted); flag tables list single bits. */
+extern const named_t CHOICE_KIND_NAMES[2];
+extern const named_t CONTEXT_MENU_ACTION_NAMES[RMGUI_CONTEXT_MENU_ACTION_COUNT];
+extern const named_t FIELD_CARET_NAMES[2];
+extern const named_t FOCUS_DIRECTION_NAMES[2];
+extern const named_t INPUT_KIND_NAMES[9];
+extern const named_t INPUT_KEY_NAMES[14];
+extern const named_t INPUT_MOD_NAMES[2];
+extern const named_t INPUT_RESULT_NAMES[7];
+extern const named_t LAYOUT_ALIGN_NAMES[4];
+extern const named_t GRID_COLUMN_KIND_NAMES[3];
+extern const named_t IMAGE_FIT_NAMES[4];
+extern const named_t MAIN_ALIGN_NAMES[4];
+extern const named_t NODE_KIND_NAMES[RMGUI_LAYOUT_NODE_KIND_COUNT];
+extern const named_t OVERFLOW_NAMES[7];
+extern const named_t OVERLAY_MODE_NAMES[3];
+extern const named_t PLACE_NAMES[5];
+extern const named_t SCROLL_AXES_NAMES[3];
+extern const named_t SCROLL_VISIBILITY_NAMES[3];
+extern const named_t STYLE_CLASS_NAMES[RMGUI_STYLE_CLASS_COUNT];
+extern const named_t STYLE_FIELD_KIND_NAMES[3];
+extern const named_t STYLE_SECTION_NAMES[RMGUI_STYLE_SECTION_COUNT];
+extern const named_t STYLE_STATE_NAMES[RMGUI_STYLE_STATE_FLAG_COUNT];
+extern const named_t STYLE_TEXT_NAMES[RMGUI_STYLE_TEXT_COUNT];
+extern const named_t TAB_FOCUS_NAMES[2];
+extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
+extern const named_t WINDOW_FRAME_KIND_NAMES[2];
+/* Every public value macro, in name order. */
+#define LIMIT_ROWS 43
+extern const limit_t LIMITS[LIMIT_ROWS];
+
+/* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
+ * the eight class pages, KERNEL_PAGE the kernel page. */
+extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
+extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE;
+
+/*
+ * An exhibit node: node_append of `node` under `parent` (-1: root) with role
+ * ROLE_EXHIBIT and page-local cell id `cell`, so the page's paint and event
+ * hooks receive it. 0, or -1 when the tree refused the node.
+ */
+int exhibit_node(const rmgui_layout_node_t *node, int parent, int cell, size_t *out_index);
+/*
+ * Report what `element` (static storage, e.g. "BUTTON", "scroll-y") made of
+ * the event it was just delivered: the status input line shows it and names
+ * r.kind. Call it from the code that called the element's input function.
+ */
+void note_result(const char *element, rmgui_input_result_t r);
+/*
+ * Publish one hotspot of the live page: `kind` and `label` have static
+ * storage (or live until the next frame), `rect` is arranged geometry. 0, or
+ * -1 with a diagnostic when RMGUI_SHOWCASE_MAX_HOTSPOTS is full (the frame
+ * then fails).
+ */
+int push_hotspot(const char *kind, const char *label, int page, rmgui_rect_t rect);
+
+/*
+ * The Settings window (rmgui_showcase_settings.c). Its state outlives page
+ * switches and rebuilds.
+ *   settings_build     appends the window under the root LAYER `root_layer`
+ *                      when it shows (build_page calls it right after the
+ *                      page VBOX, before the page body); 0, or -1 refused;
+ *   settings_pointer   sees every pointer event first while the window
+ *                      shows; 1 when the chrome consumed it (move, resize,
+ *                      controls). Events on the window's content fall
+ *                      through (0) to the host router, which routes the
+ *                      inspector's nodes like any other;
+ *   settings_paint     paints ROLE_SETTINGS node `index` (the chrome);
+ *   settings_toggle    the top-bar button: closed -> open, open -> closed,
+ *                      minimized -> restored; marks the structure dirty;
+ *   settings_clamp     keeps the frame inside a surface_w x surface_h sheet;
+ *   settings_is_open   1 while open and not minimized (the inspector shows);
+ *   settings_is_shown  1 while open, minimized or not (the button is SELECTED);
+ *   settings_hotspots  publishes the window's named targets (push_hotspot);
+ *   settings_line      the SETTINGS receipt body (static storage).
+ */
+int  settings_build(int root_layer);
+int  settings_pointer(const rmgui_input_t *in);
+void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
+void settings_toggle(void);
+void settings_clamp(int surface_w, int surface_h);
+int  settings_is_open(void);
+int  settings_is_shown(void);
+int  settings_hotspots(void);
+const char *settings_line(void);
+
+/* The desktop preview (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME
+ * class page: desktop_build appends it under `parent` (0, or -1 refused);
+ * desktop_paint paints its ROLE_EXHIBIT nodes. */
+int  desktop_build(int parent);
+void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
 
 /* The tables, each defined once beside its owner. */
 extern const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT];
 extern const page_row_t PAGES[RMGUI_SHOWCASE_PAGE_COUNT];
 extern const kind_row_t KIND_ROWS[RMGUI_LAYOUT_NODE_KIND_COUNT];
 extern const kernel_demo_t KERNEL_DEMOS[];
-extern const char *const DROPDOWN_LABELS[DROPDOWN_OPTIONS];
-extern const char *const LIST_LABELS[LIST_ROWS];
-extern const char *const PANEL_LABELS[PANEL_TABS];
-extern const char *const DENSITY_LABELS[RADIO_OPTIONS];
 
 /* rmgui_showcase.c */
 uint64_t node_id(unsigned tag, unsigned index);
@@ -438,13 +646,12 @@ uint32_t composite(rmgui_color_t under, rmgui_color_t top);
 rmgui_color_t backdrop(const rmgui_style_snapshot_t *style);
 uint32_t packed(rmgui_color_t color);
 rmgui_rect_t inset(rmgui_rect_t r, int by);
-rmgui_rect_t intersect(rmgui_rect_t a, rmgui_rect_t b);
 int rect_inside(rmgui_rect_t inner, rmgui_rect_t outer);
 int rect_contains(rmgui_rect_t r, int x, int y);
 rmgui_rect_t top_half(rmgui_rect_t r);
 rmgui_rect_t bottom_half(rmgui_rect_t r);
 const char *page_label_of(int page);
-int page_is_kernel(int page);
+int page_is_class(int page);
 rmgui_style_class_t page_class(int page);
 int playground_active(void);
 int group_count_of(int page);
@@ -452,8 +659,10 @@ void emit_value(const char *event, const char *fmt, ...);
 int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out);
 int init_group_tabs(void);
-void reset_live_elements(void);
-void apply_live_disabled(void);
+/* A strip of `count` tabs whose ids are node_id(tag, base + i), selecting
+ * `selected`; 0, or -1 when rmgui_tab_init refused it. */
+int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
+               size_t selected);
 
 /* rmgui_showcase_vars.c */
 size_t group_fields(int page, int group,
@@ -478,6 +687,27 @@ void commit_value_edit(int commit);
 /* rmgui_showcase_pages.c */
 int build_page(void);
 
+/* rmgui_showcase_classes.c */
+extern const char *const DROPDOWN_LABELS[DROPDOWN_OPTIONS];
+extern const char *const LIST_LABELS[LIST_ROWS];
+extern const char *const PANEL_LABELS[PANEL_TABS];
+extern const char *const DENSITY_LABELS[RADIO_OPTIONS];
+void reset_live_elements(void);
+void apply_live_disabled(void);
+/* The class of the live specimen, RMGUI_STYLE_CLASS_COUNT when none. */
+rmgui_style_class_t live_class(void);
+/* One event to a class-page element target (LIVE, PANEL_STRIP, DENSITY,
+ * LIST) and the page's response; other targets return a zero result. */
+rmgui_input_result_t class_deliver(target_t target, const rmgui_input_t *in);
+/* A completed activation of specimen `slot` the element does not own (a
+ * panel tab reached by the keyboard). */
+void class_activate(int slot);
+void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
+                          const rmgui_style_resolved_t *rs,
+                          const rmgui_layout_snapshot_node_t *node);
+void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
+                       const rmgui_style_snapshot_t *style);
+
 /* rmgui_showcase_inspector.c */
 int add_inspector(int parent);
 int inspector_rows_that_fit(void);
@@ -498,12 +728,27 @@ rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs);
 int entry_layout(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout);
+/* One editable field painted over its retained layout; `focused` shows the
+ * caret on its blink phase. */
+void paint_entry(const rmgui_layout_snapshot_node_t *node,
+                 const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
+                 rmgui_field_layout_t *layout, int focused);
 void paint(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
 
 /* rmgui_showcase_input.c */
 int interactive_at(int x, int y);
-void pointer_rebuilt(void);
-void sync_focus(void);
+/* After a rebuild (and restore of the focus by id): the elements hear whether
+ * they still hold the focus and pointer ownership is re-found from the
+ * retained pointer position; the input line records neither. */
+void input_rebuilt(void);
+/* The arranged rect of node `index`; empty when it is not published. */
+rmgui_rect_t node_rect(size_t index);
+/* The arranged rects of one multi-part element, part i at parts[i]: nodes of
+ * `role` indexed by role.page, or specimens of `purpose` by their index;
+ * parts not on the page stay empty. */
+void part_rects(role_kind_t role, spec_purpose_t purpose, rmgui_rect_t *parts,
+                size_t count);
+rmgui_input_t pointer_event(rmgui_input_kind_t kind, int x, int y);
 
 #endif /* RMGUI_SHOWCASE_INTERNAL_H */

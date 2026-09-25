@@ -1,519 +1,221 @@
 /*
- * rmgui_showcase_pages.c — the class pages' retained tree: the page strip,
- * the live element and its per-class extras, the emit band, and build_page.
+ * rmgui_showcase_pages.c — the page frame every page shares: the top bar
+ * (page strip, its steps, the Settings button), the heading, the body the
+ * page's own builder fills, and the status band; build_page assembles them.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
 
-#include <stdio.h>
 #include <string.h>
 
-const char *const DROPDOWN_LABELS[DROPDOWN_OPTIONS] = {
-    "Nearest neighbour", "Bilinear", "Bicubic", "Lanczos (widest option)"};
-const char *const LIST_LABELS[LIST_ROWS] = {
-    "replay-0001.json", "replay-0002.json", "replay-0003.json"};
-const char *const PANEL_LABELS[PANEL_TABS] = {"Overview", "Metrics",
-                                              "Notes"};
-const char *const DENSITY_LABELS[RADIO_OPTIONS] = {"Compact",
-                                                   "Comfortable"};
+/* The label the Settings button carries. */
+static const char SETTINGS_LABEL[] = "Settings";
 
-/* ------------------------------------------------------------ the pages */
-
-static int add_page_strip(int parent)
+/*
+ * How many page tabs the strip shows at once: every tab when their measured
+ * widths fit `available`, else as many as fit beside the two step buttons.
+ * The count is the largest k whose k WIDEST tabs fit, so whichever window of
+ * k tabs the viewport shows around the selected page fits too.
+ */
+static size_t strip_capacity(const int *widths, int count, int available,
+                             int gap, int step_w)
 {
-    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    size_t strip_index = 0;
-    int page;
+    int sorted[RMGUI_SHOWCASE_PAGE_COUNT];
+    int total = 0;
+    int i;
+    int k;
 
+    for (i = 0; i < count; ++i) {
+        int j = i;
+        total += widths[i] + (i > 0 ? gap : 0);
+        /* Insertion into a descending order. */
+        while (j > 0 && sorted[j - 1] < widths[i]) {
+            sorted[j] = sorted[j - 1];
+            --j;
+        }
+        sorted[j] = widths[i];
+    }
+    if (total <= available)
+        return (size_t)count;
+    available -= 2 * (step_w + gap);
+    total = 0;
+    for (k = 0; k < count; ++k) {
+        total += sorted[k] + (k > 0 ? gap : 0);
+        if (total > available)
+            break;
+    }
+    return k > 0 ? (size_t)k : 1u;
+}
+
+/* One top-bar button: a BUTTON node at the measured size of `label`. */
+static int add_bar_button(int parent, uint64_t id, const char *label,
+                          int height, int focusable, size_t *out_index)
+{
+    rmgui_layout_node_t button = node_new(id, RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    rmgui_style_resolved_t rs;
+
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return -1;
+    button.preferred_w = SHOW(rmgui_button_measure)(&g.font, &rs, label, 0).w;
+    button.preferred_h = height;
+    button.focusable = focusable ? 1u : 0u;
+    return node_append(&button, parent, out_index);
+}
+
+/*
+ * The top bar: the page strip — every tab at its measured width, paged by
+ * rmgui_tab_viewport when they do not all fit, with a step button on each
+ * side while paged — and the Settings button. The selected tab is the
+ * strip's one focus stop; LEFT/RIGHT on it change page.
+ */
+static int add_top_bar(int parent)
+{
+    rmgui_layout_node_t bar = node_new(node_id(TAG_TOP_BAR, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_style_resolved_t tab_rs;
+    rmgui_style_resolved_t button_rs;
+    int widths[RMGUI_SHOWCASE_PAGE_COUNT];
+    int height = TAB_H;
+    int settings_w;
+    int step_w;
+    int paged;
+    size_t bar_index = 0;
+    size_t strip_index = 0;
+    size_t index = 0;
+    size_t first;
+    size_t last;
+    size_t page;
+
+    if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0 ||
+        resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &button_rs) != 0)
+        return -1;
+    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
+        rmgui_size_t size = SHOW(rmgui_tab_measure)(&g.font, &tab_rs,
+                                                    page_label_of((int)page));
+        widths[page] = size.w;
+        if (size.h > height)
+            height = size.h;
+    }
+    settings_w = rmgui_button_measure(&g.font, &button_rs, SETTINGS_LABEL, 0).w;
+    step_w = rmgui_button_measure(&g.font, &button_rs, "<", 0).w;
+    SHOW(rmgui_tab_viewport)(
+        &g.tabs, strip_capacity(widths, RMGUI_SHOWCASE_PAGE_COUNT,
+                                g.fb.width - 2 * MARGIN - settings_w - MARGIN,
+                                g.style.tab.gap, step_w));
+    paged = g.tabs.visible_count < g.tabs.count;
+
+    bar.gap = MARGIN;
+    bar.preferred_h = height;
+    bar.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&bar, parent, &bar_index) != 0)
+        return -1;
+    if (paged) {
+        if (add_bar_button((int)bar_index, node_id(TAG_STRIP_STEP, 0), "<",
+                           height, 0, &index) != 0)
+            return -1;
+        g.roles[index].role = ROLE_STRIP_STEP;
+        g.roles[index].channel = -1;
+    }
     strip.gap = g.style.tab.gap;
-    strip.preferred_h = TAB_H;
-    if (node_append(&strip, parent, &strip_index) != 0)
+    strip.preferred_h = height;
+    strip.flex = 1;
+    strip.min_w = 0;
+    if (node_append(&strip, (int)bar_index, &strip_index) != 0)
         return -1;
     g.roles[strip_index].role = ROLE_PAGE_STRIP;
-    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
+    first = g.tabs.first_visible;
+    last = first + g.tabs.visible_count;
+    for (page = first; page < last; ++page) {
         rmgui_layout_node_t tab = node_new(node_id(TAG_TAB, (unsigned)page),
-                                 RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
-        size_t index = 0;
-        tab.preferred_w = TAB_W;
-        tab.preferred_h = TAB_H;
-        tab.focusable = 1;
+                                           RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+        tab.preferred_w = widths[page];
+        tab.preferred_h = height;
+        tab.focusable = page == g.tabs.selected ? 1u : 0u;
         if (node_append(&tab, (int)strip_index, &index) != 0)
             return -1;
         g.roles[index].role = ROLE_PAGE_TAB;
-        g.roles[index].page = page;
+        g.roles[index].page = (int)page;
     }
+    if (paged) {
+        if (add_bar_button((int)bar_index, node_id(TAG_STRIP_STEP, 1u), ">",
+                           height, 0, &index) != 0)
+            return -1;
+        g.roles[index].role = ROLE_STRIP_STEP;
+        g.roles[index].channel = 1;
+    }
+    if (add_bar_button((int)bar_index, node_id(TAG_SETTINGS_BUTTON, 0),
+                       SETTINGS_LABEL, height, 1, &index) != 0)
+        return -1;
+    g.roles[index].role = ROLE_SETTINGS_BUTTON;
     return 0;
 }
 
-/*
- * One specimen declaration: the node the kernel arranges plus what the
- * specimen IS, which decides its state set and its painter.
- *
- * There is no `pad_x`/`pad_y` here on purpose. A specimen's padding is not a
- * per-call-site choice: it is the content inset of the FACE that paints it,
- * which rmgui_paint_face_inset states once, and add_specimen declares it on
- * the node. That is what makes the kernel's content box the box the painter
- * draws into, and what makes the kernel's own `intrinsic + padding` the
- * element's size — so padding grows the element instead of pushing its
- * content out of it.
- */
-typedef struct {
-    rmgui_style_class_t class_id;
-    spec_purpose_t purpose;
-    int index;
+/* The heading: which page this is and what its exhibits are painted from. */
+static int add_heading(int parent, int page)
+{
     const char *text;
-    rmgui_layout_node_kind_t kind;
-    int preferred_w, preferred_h, min_w, min_h, flex;
-    int focusable;
-    int max_w;
-    rmgui_layout_overflow_t overflow;
-} specimen_decl_t;
-
-static int add_specimen(int parent, const specimen_decl_t *decl,
-                        size_t *out_index)
-{
-    rmgui_layout_node_t cell;
-    rmgui_specimen_t *spec;
-    rmgui_style_resolved_t rs;
-    rmgui_paint_inset_t inset;
-    size_t index = 0;
-    int slot = g.specimen_count;
-
-    if (slot >= RMGUI_SHOWCASE_MAX_SPECIMENS)
-        return -1;
-    /* The padding of the face that paints this specimen, resolved from the
-     * INSTALLED declaration: a re-install re-declares the tree, so an edited
-     * pad_x reaches the kernel's measure here and grows the element. */
-    if (resolve(decl->class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
-        return -1;
-    inset = rmgui_paint_face_inset(decl->class_id, &rs);
-    cell = node_new(node_id(TAG_CELL, (unsigned)slot), decl->kind);
-    cell.preferred_w = decl->preferred_w;
-    cell.preferred_h = decl->preferred_h;
-    cell.min_w = decl->min_w;
-    cell.min_h = decl->min_h;
-    cell.flex = (unsigned)decl->flex;
-    cell.pad_l = cell.pad_r = inset.x;
-    cell.pad_t = cell.pad_b = inset.y;
-    cell.focusable = decl->focusable ? 1u : 0u;
-    cell.overflow = decl->overflow;
-    cell.font_px = SHEET_FONT_PX;
-    cell.text = decl->text;
-    if (decl->max_w > 0) {
-        cell.max_bound = RMGUI_LAYOUT_BOUND_W;
-        cell.max_w = decl->max_w;
+    switch (PAGES[page].kind) {
+    case PAGE_KIND_CLASS:
+        text = text_slot(NULL,
+                         "RMGui tester — page %d/%d: %s. One live "
+                         "element per page, painted by "
+                         "its rmgui/elements painter from a record "
+                         "rmgui_style_resolve resolved for the state SET "
+                         "the label beside it reports. The sheet "
+                         "re-places at every window size.",
+                         page + 1, RMGUI_SHOWCASE_PAGE_COUNT,
+                         page_label_of(page));
+        break;
+    case PAGE_KIND_KERNEL:
+        text = text_slot(NULL,
+                         "RMGui tester — page %d/%d: %s. The layout kernel's "
+                         "vocabulary, every rect read back from the "
+                         "arrangement it produced.",
+                         page + 1, RMGUI_SHOWCASE_PAGE_COUNT,
+                         page_label_of(page));
+        break;
+    case PAGE_KIND_EXHIBIT:
+    default:
+        text = text_slot(NULL,
+                         "RMGui tester — page %d/%d: %s. Every exhibit is "
+                         "painted by the library call its caption names.",
+                         page + 1, RMGUI_SHOWCASE_PAGE_COUNT,
+                         page_label_of(page));
+        break;
     }
-    if (node_append(&cell, parent, &index) != 0)
-        return -1;
-
-    spec = &g.specimens[slot];
-    memset(spec, 0, sizeof *spec);
-    spec->page = g.page;
-    spec->style_specimen = 1;
-    spec->class_id = decl->class_id;
-    spec->live = decl->purpose == SPEC_LIVE;
-    spec->exposure = CLASSES[decl->class_id].exposure;
-    spec->library_painter = CLASSES[decl->class_id].library_painter;
-    (void)snprintf(spec->label, sizeof spec->label, "%s %s",
-                   CLASSES[decl->class_id].name,
-                   exposure_name(CLASSES[decl->class_id].exposure));
-    (void)snprintf(spec->owner, sizeof spec->owner, "%s",
-                   CLASSES[decl->class_id].owner);
-    (void)snprintf(g.specimen_text[slot], sizeof g.specimen_text[0], "%s",
-                   decl->text != NULL ? decl->text : "");
-    g.specimen_nodes[slot] = index;
-    g.specimen_meta[slot].purpose = decl->purpose;
-    g.specimen_meta[slot].index = decl->index;
-    g.roles[index].role = ROLE_SPECIMEN;
-    g.roles[index].specimen = slot;
-    if (decl->purpose == SPEC_LIVE)
-        g.live_specimen = slot;
-    ++g.specimen_count;
-    if (out_index != NULL)
-        *out_index = index;
-    return 0;
+    return add_paragraph(parent, text, -1, 0, 0, 0);
 }
 
-/* The width of the widest state-set name, so the label beside the live
- * element never truncates whatever combination it has to report. */
-static int state_label_width(void)
+/* Whether node `index` of the current tree lies inside the Settings window. */
+static int inside_settings(int index)
 {
-    char name[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
-    (void)rmgui_style_states_name((rmgui_style_states_t)RMGUI_STYLE_STATE_ALL, name,
-                               sizeof name);
-    return rmgui_font_measure(&g.font, name, strlen(name), SHEET_FONT_PX) + 8;
-}
-
-/* The live element of one page, with the state-set label and the DISABLED
- * toggle beside it. */
-static int add_live_row(int parent, const specimen_decl_t *live)
-{
-    rmgui_layout_node_t row = node_new(node_id(TAG_ROW, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t label = node_new(node_id(TAG_LABEL, 1u), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t toggle = node_new(node_id(TAG_TOGGLE, 0), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-    size_t row_index = 0;
-    size_t index = 0;
-
-    row.gap = MARGIN;
-    row.align = RMGUI_LAYOUT_ALIGN_CENTER;
-    if (node_append(&row, parent, &row_index) != 0)
-        return -1;
-    if (add_specimen((int)row_index, live, NULL) != 0)
-        return -1;
-    label.preferred_w = state_label_width();
-    label.preferred_h = rmgui_font_line_height(SHEET_FONT_PX);
-    if (node_append(&label, (int)row_index, &index) != 0)
-        return -1;
-    g.roles[index].role = ROLE_STATE_LABEL;
-    toggle.preferred_w = TOGGLE_W;
-    toggle.preferred_h = TOGGLE_H;
-    toggle.focusable = 1;
-    if (node_append(&toggle, (int)row_index, &index) != 0)
-        return -1;
-    g.roles[index].role = ROLE_TOGGLE;
-    return 0;
-}
-
-static int add_emit_band(int parent)
-{
-    rmgui_layout_node_t band = node_new(node_id(TAG_EMIT, 0), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    size_t index = 0;
-    band.preferred_h = EMIT_LINES * rmgui_font_line_height(SHEET_FONT_PX) + 4;
-    if (node_append(&band, parent, &index) != 0)
-        return -1;
-    g.roles[index].role = ROLE_EMIT;
-    return 0;
-}
-
-static int add_dropdown_extras(int parent)
-{
-    rmgui_layout_node_t box = node_new(node_id(TAG_PANEL, 1u), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    size_t box_index = 0;
-    rmgui_style_resolved_t rs;
-    int i;
-
-    if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
-        return -1;
-    if (add_paragraph(parent,
-                      text_slot(NULL,
-                                "LIST_ROW lives here because a dropdown "
-                                "option IS a list row: the same "
-                                "class paints the popup above and the list "
-                                "below, and each row takes its own state "
-                                "set."),
-                      -1, 1, 0, 0) != 0)
-        return -1;
-    box.gap = 2;
-    box.align = RMGUI_LAYOUT_ALIGN_START;
-    if (node_append(&box, parent, &box_index) != 0)
-        return -1;
-    for (i = 0; i < LIST_ROWS; ++i) {
-        specimen_decl_t decl;
-        memset(&decl, 0, sizeof decl);
-        decl.class_id = RMGUI_STYLE_CLASS_LIST_ROW;
-        decl.purpose = SPEC_LIST_ROW;
-        decl.index = i;
-        decl.text = LIST_LABELS[i];
-        decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        decl.preferred_h = rs.min_h;
-        decl.min_w = 220;
-        decl.focusable = 1;
-        if (add_specimen((int)box_index, &decl, NULL) != 0)
-            return -1;
+    int depth;
+    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+        if (g.roles[index].role == ROLE_SETTINGS)
+            return 1;
+        index = rmgui_layout_links(&g.kernel, (size_t)index).parent;
     }
     return 0;
 }
 
 /*
- * The open popup: an overlay child of the page's LAYER root, anchored below
- * the closed row exactly as the kernel's own overlay contract places it.
- * Its rows are LIST_ROW specimens with their own state sets.
+ * Focus is retained by node ID across a rebuild: resizing the sheet must not
+ * silently drop the caret. The page strip's one focus stop is the SELECTED
+ * tab, so a focused strip follows the selection to its new tab. An open popup
+ * is an input scope of its own that holds no focusable node, so opening one
+ * drops the focus.
  */
-static int add_dropdown_popup(int layer, size_t anchor_node)
+static void remember_focus(void)
 {
-    rmgui_layout_overlay_t overlay;
-    rmgui_layout_node_t popup;
-    rmgui_layout_node_t anchor = node_declared(anchor_node);
-    uint16_t handle = 0;
-    size_t popup_index = 0;
-    rmgui_style_resolved_t rs;
-    int i;
-
-    if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
-        return -1;
-    memset(&overlay, 0, sizeof overlay);
-    overlay.id = node_id(TAG_OVERLAY, 0);
-    overlay.anchor_id = anchor.id;
-    overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
-    overlay.placement = RMGUI_LAYOUT_PLACE_BELOW;
-    if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
-        return -1;
-    popup = node_new(overlay.id, RMGUI_LAYOUT_NODE_KIND_VBOX);
-    popup.overlay = handle;
-    popup.preferred_w = anchor.min_w;
-    popup.preferred_h = DROPDOWN_OPTIONS * rs.min_h + 2;
-    popup.pad_l = popup.pad_t = popup.pad_r = popup.pad_b = 1;
-    popup.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&popup, layer, &popup_index) != 0)
-        return -1;
-    for (i = 0; i < DROPDOWN_OPTIONS; ++i) {
-        specimen_decl_t decl;
-        memset(&decl, 0, sizeof decl);
-        decl.class_id = RMGUI_STYLE_CLASS_LIST_ROW;
-        decl.purpose = SPEC_OPTION;
-        decl.index = i;
-        decl.text = DROPDOWN_LABELS[i];
-        decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        decl.preferred_h = rs.min_h;
-        if (add_specimen((int)popup_index, &decl, NULL) != 0)
-            return -1;
-    }
-    return 0;
-}
-
-static int add_radio_extras(int parent, const rmgui_style_resolved_t *rs)
-{
-    rmgui_layout_node_t row = node_new(node_id(TAG_ROW, 2u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    size_t row_index = 0;
-    int i;
-
-    if (add_paragraph(parent,
-                      text_slot(NULL,
-                                "A two-radio group: selecting one clears its "
-                                "sibling and the group emits its value. The "
-                                "cell height is intrinsic and its minimum "
-                                "comes from the declaration, so the "
-                                "indicator can never be clamped by a fixed "
-                                "row."),
-                      -1, 1, 0, 0) != 0)
-        return -1;
-    row.gap = MARGIN;
-    row.align = RMGUI_LAYOUT_ALIGN_CENTER;
-    if (node_append(&row, parent, &row_index) != 0)
-        return -1;
-    for (i = 0; i < RADIO_OPTIONS; ++i) {
-        specimen_decl_t decl;
-        memset(&decl, 0, sizeof decl);
-        decl.class_id = RMGUI_STYLE_CLASS_RADIO;
-        decl.purpose = SPEC_RADIO;
-        decl.index = i;
-        decl.text = DENSITY_LABELS[i];
-        decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        decl.preferred_w = rmgui_choice_measure(&g.font, rs, DENSITY_LABELS[i]).w;
-        decl.min_h = rs->min_h;
-        decl.focusable = 1;
-        if (add_specimen((int)row_index, &decl, NULL) != 0)
-            return -1;
-    }
-    return 0;
-}
-
-static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
-{
-    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 2u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t panel = node_new(node_id(TAG_PANEL, 2u), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    size_t strip_index = 0;
-    size_t index = 0;
-    int i;
-
-    if (add_paragraph(parent,
-                      text_slot(NULL,
-                                "Three tabs over one panel, selected by "
-                                "click or by Left/Right through "
-                                "rmgui_tab_input: the shelf "
-                                "rule under the strip and the selected tab's "
-                                "missing bottom edge are what make a row of "
-                                "tabs read as tabs."),
-                      -1, 1, 0, 0) != 0)
-        return -1;
-    strip.gap = rs->gap;
-    strip.preferred_h = rs->min_h;
-    if (node_append(&strip, parent, &strip_index) != 0)
-        return -1;
-    g.roles[strip_index].role = ROLE_TAB_STRIP;
-    for (i = 0; i < PANEL_TABS; ++i) {
-        specimen_decl_t decl;
-        memset(&decl, 0, sizeof decl);
-        decl.class_id = RMGUI_STYLE_CLASS_TAB;
-        decl.purpose = SPEC_PANEL_TAB;
-        decl.index = i;
-        decl.text = PANEL_LABELS[i];
-        decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        /* No width is declared: the label is the content, and the kernel
-         * adds the tab face's padding around it. Hand-adding
-         * `2 * pad_x + 2` here is what used to make the element's size and
-         * the painter's content box two different statements of one box. */
-        decl.preferred_h = rs->min_h;
-        decl.focusable = 1;
-        if (add_specimen((int)strip_index, &decl, NULL) != 0)
-            return -1;
-    }
-    panel.preferred_h = 2 * rmgui_font_line_height(SHEET_FONT_PX) + 12;
-    if (node_append(&panel, parent, &index) != 0)
-        return -1;
-    g.roles[index].role = ROLE_PANEL;
-    return 0;
-}
-
-static int add_page_body(int sheet)
-{
-    int page = g.page;
-    rmgui_style_class_t class_id = page_class(page);
-    rmgui_style_resolved_t rs;
-    specimen_decl_t live;
-    size_t live_node = 0;
-
-    if (resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
-        return -1;
-    memset(&live, 0, sizeof live);
-    live.class_id = class_id;
-    live.purpose = SPEC_LIVE;
-    live.focusable = 1;
-    switch (class_id) {
-    case RMGUI_STYLE_CLASS_BUTTON:
-        /* Intrinsic on both axes: add_specimen declares the button face's
-         * content inset (the declaration's padding plus the one-pixel
-         * stroke) as the node's padding, so pad 0 hugs the text
-         * and a larger pad GROWS the element around it. */
-        live.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON;
-        live.text = "Submit";
-        break;
-    case RMGUI_STYLE_CLASS_DROPDOWN:
-        live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live.text = DROPDOWN_LABELS[g.dropdown.selected];
-        live.preferred_h = rs.min_h;
-        live.min_w = rmgui_dropdown_measure(&g.font, &rs, DROPDOWN_LABELS,
-                                            DROPDOWN_OPTIONS).w;
-        break;
-    case RMGUI_STYLE_CLASS_SLIDER:
-        live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live.preferred_w = 260;
-        live.preferred_h = 2 * (rs.thumb_w + 6);
-        break;
-    case RMGUI_STYLE_CLASS_RADIO:
-        live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live.text = "Enabled";
-        live.preferred_w = rmgui_choice_measure(&g.font, &rs, live.text).w;
-        live.min_h = rs.min_h;
-        break;
-    case RMGUI_STYLE_CLASS_FIELD:
-        live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live.preferred_w = 260;
-        /* One text line inside the field face's own content inset. */
-        live.preferred_h = rs.line_height +
-                           2 * rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD,
-                                                    &rs).y;
-        break;
-    case RMGUI_STYLE_CLASS_TAB:
-        live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live.text = "Live tab";
-        /* Intrinsic width: the label plus the tab face's padding, added by
-         * the kernel rather than by this call site. */
-        live.preferred_h = rs.min_h;
-        break;
-    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live.text = "Copy";
-        {
-            rmgui_size_t size = rmgui_context_menu_measure(&rs);
-            live.preferred_w = size.w;
-            live.preferred_h = size.h;
-        }
-        break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-    default:
-        /* Flexible, so the window re-places with the sheet instead of being
-         * a fixed cell the viewport can outgrow. */
-        live.kind = RMGUI_LAYOUT_NODE_KIND_FIXED;
-        live.text = "Example window";
-        live.preferred_h = FRAME_CELL_H;
-        live.min_w = 240;
-        live.flex = 1;
-        break;
-    }
-    if (add_live_row(sheet, &live) != 0)
-        return -1;
-    live_node = g.specimen_nodes[g.live_specimen];
-    if (add_emit_band(sheet) != 0)
-        return -1;
-
-    switch (class_id) {
-    case RMGUI_STYLE_CLASS_BUTTON: {
-        specimen_decl_t wrap;
-        if (add_paragraph(sheet,
-                          text_slot(NULL,
-                                    "A second button with max_w = %d and "
-                                    "RMGUI_LAYOUT_OVERFLOW_WRAP: content that would "
-                                    "breach the maximum wraps inside it, "
-                                    "and the painter draws the "
-                                    "lines the kernel measured.",
-                                    WRAP_BUTTON_MAX_W),
-                          -1, 1, 0, 0) != 0)
-            return -1;
-        memset(&wrap, 0, sizeof wrap);
-        wrap.class_id = RMGUI_STYLE_CLASS_BUTTON;
-        wrap.purpose = SPEC_STATIC;
-        wrap.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON;
-        wrap.text = "Wrap when the maximum width is breached";
-        wrap.max_w = WRAP_BUTTON_MAX_W;
-        wrap.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
-        return add_specimen(sheet, &wrap, NULL);
-    }
-    case RMGUI_STYLE_CLASS_DROPDOWN:
-        if (add_dropdown_extras(sheet) != 0)
-            return -1;
-        if (g.dropdown.open &&
-            add_dropdown_popup((int)g.root, live_node) != 0)
-            return -1;
-        return 0;
-    case RMGUI_STYLE_CLASS_SLIDER:
-        return add_paragraph(sheet,
-                             text_slot(NULL,
-                                       "Press and drag the cell: the integer "
-                                       "slider above takes 0..%d and the "
-                                       "range slider below shows the same "
-                                       "value as a fraction, with two "
-                                       "detents. Every change is emitted.",
-                                       SLIDER_MAX),
-                             -1, 1, 0, 0);
-    case RMGUI_STYLE_CLASS_RADIO:
-        return add_radio_extras(sheet, &rs);
-    case RMGUI_STYLE_CLASS_FIELD:
-        return add_paragraph(sheet,
-                             text_slot(NULL,
-                                       "A live text field bound to a %d-byte "
-                                       "buffer through rmgui_field_bind: "
-                                       "click or Tab to focus it, type, and "
-                                       "Enter submits. FIELD is the framed "
-                                       "surface every text input wears — it "
-                                       "previews nothing.",
-                                       (int)FIELD_TEXT_CAP - 1),
-                             -1, 1, 0, 0);
-    case RMGUI_STYLE_CLASS_TAB:
-        return add_tab_extras(sheet, &rs);
-    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        return add_paragraph(
-            sheet,
-            text_slot(NULL,
-                      "The RMGui context-menu element owns Cut, Copy, Paste "
-                      "and Select all in that order. The live state set is "
-                      "applied to Copy; Paste is disabled to demonstrate the "
-                      "same combinable state model, and picking an action "
-                      "emits it."),
-            -1, 1, 0, 0);
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-    default:
-        return add_paragraph(sheet,
-                             text_slot(NULL,
-                                       "One window arranged by "
-                                       "rmgui_window_frame_arrange and "
-                                       "painted by "
-                                       "rmgui_window_frame_paint: "
-                                       "hover or focus it for the active "
-                                       "title, and clicking the close face "
-                                       "emits its control."),
-                             -1, 1, 0, 0);
-    }
+    int focused = focused_node();
+    g.focus_id = 0;
+    g.focus_in_settings = 0;
+    if (focused < 0 || g.dropdown.open)
+        return;
+    g.focus_id = g.roles[focused].role == ROLE_PAGE_TAB
+                     ? node_id(TAG_TAB, (unsigned)g.page)
+                     : node_declared((size_t)focused).id;
+    g.focus_in_settings = inside_settings(focused);
 }
 
 int build_page(void)
@@ -529,15 +231,8 @@ int build_page(void)
     size_t index = 0;
     int page = g.page;
 
-    /* Focus is retained by node ID across a rebuild: resizing the sheet must
-     * not silently drop the caret. An open popup is an input scope of its
-     * own that holds no focusable node, so opening one drops the focus. */
-    {
-        int focused = focused_node();
-        g.focus_id = focused >= 0 && !g.dropdown.open
-                         ? node_declared((size_t)focused).id : 0;
-    }
-    rmgui_layout_reset(&g.kernel);
+    remember_focus();
+    SHOW(rmgui_layout_reset)(&g.kernel);
     g.text_count = 0;
     g.specimen_count = 0;
     g.variable_count = 0;
@@ -550,9 +245,9 @@ int build_page(void)
 
     /*
      * The root is a LAYER on every page, not only when a popup is open: the
-     * dropdown's popup is an overlay child of it (the same mechanism the
-     * kernel page demonstrates), and a root that changed kind when a menu
-     * opened would re-measure everything underneath it.
+     * Settings window and every popup are overlay children of it (the same
+     * mechanism the kernel page demonstrates), and a root that changed kind
+     * when a menu opened would re-measure everything underneath it.
      */
     root = node_new(node_id(TAG_ROOT, 0), RMGUI_LAYOUT_NODE_KIND_LAYER);
     if (node_append(&root, -1, &g.root) != 0)
@@ -567,28 +262,19 @@ int build_page(void)
     if (node_append(&page_node, (int)g.root, &page_index) != 0)
         return -1;
     g.page_root = page_index;
-
-    if (add_page_strip((int)page_index) != 0)
-        return -1;
-    if (add_paragraph((int)page_index,
-                      text_slot(NULL,
-                                "RMGui tester — page %d/%d: %s. One live "
-                                "element per page, painted by "
-                                "its rmgui/elements painter from a record "
-                                "rmgui_style_resolve resolved for the state SET "
-                                "the label beside it reports. The sheet "
-                                "re-places at every window size.",
-                                page + 1, RMGUI_SHOWCASE_PAGE_COUNT,
-                                page_label_of(page)),
-                      -1, 0, 0, 0) != 0)
+    /* Before the page body: the window's overlay layer is published below
+     * every popup the page declares. */
+    if (settings_build((int)g.root) != 0)
         return -1;
 
-    /* The live element and the inspector are siblings: one HBOX, so a
-     * variable edit and the element it restyles are on screen together. */
+    if (add_top_bar((int)page_index) != 0 ||
+        add_heading((int)page_index, page) != 0)
+        return -1;
+
     body = node_new(node_id(TAG_BODY, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
     body.gap = MARGIN;
-    /* The body takes what the strip, the heading and the status band leave,
-     * so the page fills the window it was given at every size. */
+    /* The body takes what the top bar, the heading and the status band
+     * leave, so the page fills the window it was given at every size. */
     body.flex = 1;
     body.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&body, (int)page_index, &body_index) != 0)
@@ -596,29 +282,21 @@ int build_page(void)
 
     sheet = node_new(node_id(TAG_ROWS, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
     sheet.gap = ROW_GAP;
-    sheet.flex = 2;
+    sheet.flex = 1;
     sheet.min_w = 0;
     sheet.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&sheet, (int)body_index, &sheet_index) != 0)
         return -1;
     g.roles[sheet_index].role = ROLE_SHEET;
-
-    if (page_is_kernel(page)) {
-        if (add_kernel_body((int)sheet_index) != 0)
-            return -1;
-    } else {
-        if (add_page_body((int)sheet_index) != 0)
-            return -1;
-        if (add_inspector((int)body_index) != 0)
-            return -1;
-    }
+    if (PAGES[page].hooks->build((int)sheet_index) != 0)
+        return -1;
 
     /*
-     * The status line is painted by the host, not carried as node text: its
-     * content changes with every install and every export, and a retained
-     * text node would need the tree rebuilt to say so. Keeping it host-
-     * painted is what lets an edit restyle the sheet without touching the
-     * arranged tree at all.
+     * The status band is painted by the host, not carried as node text: its
+     * content changes with every install, export and input event, and a
+     * retained text node would need the tree rebuilt to say so. Keeping it
+     * host-painted is what lets an edit restyle the sheet without touching
+     * the arranged tree at all.
      */
     status = node_new(node_id(TAG_STATUS, 0), RMGUI_LAYOUT_NODE_KIND_FIXED);
     status.preferred_h = STATUS_H;

@@ -61,30 +61,47 @@ static int parse_pair(const char *value, int *a, int *b)
     return 0;
 }
 
-static int key_named(const char *name)
+/*
+ * `--key [shift+][ctrl+]NAME`: the key's position in rmgui_showcase_key_t,
+ * with the modifier prefixes added to *mods; -1 for an unknown name.
+ */
+static int key_named(const char *name, unsigned *mods)
 {
-    if (strcmp(name, "tab") == 0)
-        return RMGUI_SHOWCASE_KEY_TAB;
-    if (strcmp(name, "shift-tab") == 0)
-        return RMGUI_SHOWCASE_KEY_SHIFT_TAB;
-    if (strcmp(name, "left") == 0)
-        return RMGUI_SHOWCASE_KEY_LEFT;
-    if (strcmp(name, "right") == 0)
-        return RMGUI_SHOWCASE_KEY_RIGHT;
-    if (strcmp(name, "home") == 0)
-        return RMGUI_SHOWCASE_KEY_HOME;
-    if (strcmp(name, "end") == 0)
-        return RMGUI_SHOWCASE_KEY_END;
-    if (strcmp(name, "space") == 0)
-        return RMGUI_SHOWCASE_KEY_SPACE;
-    if (strcmp(name, "enter") == 0)
-        return RMGUI_SHOWCASE_KEY_ENTER;
-    if (strcmp(name, "backspace") == 0)
-        return RMGUI_SHOWCASE_KEY_BACKSPACE;
-    if (strcmp(name, "delete") == 0)
-        return RMGUI_SHOWCASE_KEY_DELETE;
-    if (strcmp(name, "escape") == 0)
-        return RMGUI_SHOWCASE_KEY_ESCAPE;
+    static const struct {
+        const char *name;
+        int key;
+    } KEYS[] = {{"tab", RMGUI_SHOWCASE_KEY_TAB},
+                {"shift_tab", RMGUI_SHOWCASE_KEY_SHIFT_TAB},
+                {"left", RMGUI_SHOWCASE_KEY_LEFT},
+                {"right", RMGUI_SHOWCASE_KEY_RIGHT},
+                {"home", RMGUI_SHOWCASE_KEY_HOME},
+                {"end", RMGUI_SHOWCASE_KEY_END},
+                {"space", RMGUI_SHOWCASE_KEY_SPACE},
+                {"enter", RMGUI_SHOWCASE_KEY_ENTER},
+                {"backspace", RMGUI_SHOWCASE_KEY_BACKSPACE},
+                {"delete", RMGUI_SHOWCASE_KEY_DELETE},
+                {"escape", RMGUI_SHOWCASE_KEY_ESCAPE},
+                {"up", RMGUI_SHOWCASE_KEY_UP},
+                {"down", RMGUI_SHOWCASE_KEY_DOWN},
+                {"page_up", RMGUI_SHOWCASE_KEY_PAGE_UP},
+                {"page_down", RMGUI_SHOWCASE_KEY_PAGE_DOWN}};
+    size_t i;
+
+    *mods = 0;
+    for (;;) {
+        if (strncmp(name, "shift+", 6) == 0) {
+            *mods |= RMGUI_INPUT_MOD_SHIFT;
+            name += 6;
+        } else if (strncmp(name, "ctrl+", 5) == 0) {
+            *mods |= RMGUI_INPUT_MOD_CTRL;
+            name += 5;
+        } else {
+            break;
+        }
+    }
+    for (i = 0; i < sizeof KEYS / sizeof KEYS[0]; ++i)
+        if (strcmp(name, KEYS[i].name) == 0)
+            return KEYS[i].key;
     return -1;
 }
 
@@ -154,6 +171,20 @@ static int resolve_target(const char *spec, int *x, int *y)
     if (parse_pair(spec, x, y) == 0)
         return 0;
     return hotspot_center(spec, x, y);
+}
+
+/* The end of a drag: a target as above, or `@DX,DY` relative to its start. */
+static int resolve_drag_end(const char *spec, int from_x, int from_y, int *x,
+                            int *y)
+{
+    if (spec != NULL && spec[0] == '@') {
+        if (parse_pair(spec + 1, x, y) != 0)
+            return -1;
+        *x += from_x;
+        *y += from_y;
+        return 0;
+    }
+    return resolve_target(spec, x, y);
 }
 
 /* Raw RGBA8 rows, which is what the parity comparison and any external
@@ -314,6 +345,24 @@ static void receipt(void)
     (void)snprintf(line, sizeof line, "EXPORT %s",
                    rmgui_showcase_export_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "INPUT %s", rmgui_showcase_input_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "SETTINGS %s",
+                   rmgui_showcase_settings_line());
+    emit(line);
+}
+
+/* The exhibit record: every public identifier shown so far, and where. */
+static void exhibits(void)
+{
+    int i;
+    char line[768];
+
+    for (i = 0; i < rmgui_showcase_exhibit_count(); ++i) {
+        (void)snprintf(line, sizeof line, "EXHIBIT %s",
+                       rmgui_showcase_exhibit_line(i));
+        emit(line);
+    }
 }
 
 static void exposure(void)
@@ -333,8 +382,9 @@ static void usage(void)
     fprintf(stderr,
             "usage: rmgui-showcase [--size WxH] [--resize WxH] [--page N]\n"
             "                      [--pointer X,Y|NAME] [--press] [--release]\n"
-            "                      [--click X,Y|NAME] [--leave] [--key NAME]\n"
-            "                      [--text STRING] [--receipt]\n"
+            "                      [--click X,Y|NAME] [--leave] [--wheel N]\n"
+            "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
+            "                      [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
             "                      [--style PATH] [--group N] [--field-page N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
@@ -342,7 +392,12 @@ static void usage(void)
             "Arguments are applied in order: the surface is a state machine\n"
             "and this host is a script driver for it. A pointer target may be\n"
             "sheet pixels or the name of a published hotspot (live, toggle,\n"
-            "option:2, page:3), which the host reads out of the receipt.\n");
+            "option:2, page:3, settings), which the host reads out of the\n"
+            "receipt. --wheel turns the wheel N notches at the pointer; --drag\n"
+            "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
+            "FROM) and releases, one frame each. Key names: tab shift_tab\n"
+            "left right up down home end page_up page_down space enter\n"
+            "backspace delete escape.\n");
 }
 
 int main(int argc, char **argv)
@@ -409,11 +464,39 @@ int main(int argc, char **argv)
             rmgui_showcase_pointer_leave();
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --leave");
+        } else if (strcmp(arg, "--wheel") == 0 && i + 1 < argc) {
+            rmgui_showcase_wheel(pointer_x, pointer_y, atoi(argv[++i]));
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --wheel");
+        } else if (strcmp(arg, "--drag") == 0 && i + 2 < argc) {
+            int to_x = 0;
+            int to_y = 0;
+            if (resolve_target(argv[i + 1], &pointer_x, &pointer_y) != 0 ||
+                resolve_drag_end(argv[i + 2], pointer_x, pointer_y, &to_x,
+                                 &to_y) != 0)
+                return fail("--drag wants FROM and TO (X,Y, a hotspot name, "
+                            "or @DX,DY for TO)");
+            i += 2;
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag move");
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag press");
+            pointer_x = to_x;
+            pointer_y = to_y;
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag move");
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag release");
         } else if (strcmp(arg, "--key") == 0 && i + 1 < argc) {
-            int key = key_named(argv[++i]);
+            unsigned mods = 0;
+            int key = key_named(argv[++i], &mods);
             if (key < 0)
                 return fail("--key names an unknown key");
-            rmgui_showcase_key(key);
+            rmgui_showcase_key(key, mods);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --key");
         } else if (strcmp(arg, "--text") == 0 && i + 1 < argc) {
@@ -425,6 +508,9 @@ int main(int argc, char **argv)
                 return fail("frame after --text");
         } else if (strcmp(arg, "--receipt") == 0) {
             receipt();
+            emitted = 1;
+        } else if (strcmp(arg, "--exhibits") == 0) {
+            exhibits();
             emitted = 1;
         } else if (strcmp(arg, "--exposure") == 0) {
             exposure();

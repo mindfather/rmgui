@@ -79,6 +79,8 @@ int rmgui_showcase_select_page(int page)
         return -1;
     if (page == g.page)
         return 0;
+    if (PAGES[g.page].hooks->leave != NULL)
+        PAGES[g.page].hooks->leave();
     g.page = page;
     g.live_selected = 0;
     g.live_disabled = 0;
@@ -141,12 +143,14 @@ const char *rmgui_showcase_summary_line(void)
 }
 
 /*
- * The page table, published: which classes this page hosts. The gate requires
- * the union of these lists to be every rmgui_style_class_t exactly once, which
- * is how "one page per class" survives becoming "a page table".
+ * The page table, published: which classes this page hosts and what kind of
+ * page it is. The gate requires the union of the class lists to be every
+ * rmgui_style_class_t exactly once, which is how "one page per class"
+ * survives becoming "a page table".
  */
 const char *rmgui_showcase_page_line(int page)
 {
+    static const char *const KINDS[] = {"class", "kernel", "exhibit"};
     int used;
     int i;
 
@@ -164,6 +168,9 @@ const char *rmgui_showcase_page_line(int page)
         used += snprintf(g.line + used, sizeof g.line - (size_t)used,
                          " class%d=%s", i,
                          CLASSES[PAGES[page].classes[i]].name);
+    if (used > 0 && (size_t)used < sizeof g.line)
+        (void)snprintf(g.line + used, sizeof g.line - (size_t)used,
+                       " kind=%s", KINDS[PAGES[page].kind]);
     return g.line;
 }
 
@@ -464,6 +471,53 @@ const char *rmgui_showcase_emit_line(int index)
     return g.line;
 }
 
+/* The receipt spelling of `value` in `table`: its name less `prefix`. */
+static const char *short_name(const named_t *table, size_t count, int value,
+                              size_t prefix)
+{
+    return name_tail(name_of(table, count, value), prefix);
+}
+
+const char *rmgui_showcase_input_line(void)
+{
+    const char *key = "-";
+    const char *mods = "-";
+    const char *result = "-";
+
+    if (!g.input.seen) {
+        (void)snprintf(g.line, sizeof g.line,
+                       "event=- key=- mods=- target=- result=- value=0");
+        return g.line;
+    }
+    if (g.input.kind == RMGUI_INPUT_KIND_KEY) {
+        unsigned both = RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL;
+        key = short_name(INPUT_KEY_NAMES, NAMES_COUNT(INPUT_KEY_NAMES),
+                         (int)g.input.key, sizeof "RMGUI_INPUT_KEY_" - 1u);
+        mods = (g.input.mods & both) == both ? "SHIFT+CTRL"
+               : (g.input.mods & RMGUI_INPUT_MOD_SHIFT) != 0 ? "SHIFT"
+               : (g.input.mods & RMGUI_INPUT_MOD_CTRL) != 0  ? "CTRL"
+                                                              : "-";
+    }
+    if (g.input.reported)
+        result = short_name(INPUT_RESULT_NAMES, NAMES_COUNT(INPUT_RESULT_NAMES),
+                            (int)g.input.result.kind,
+                            sizeof "RMGUI_INPUT_RESULT_" - 1u);
+    (void)snprintf(g.line, sizeof g.line,
+                   "event=%s key=%s mods=%s target=%s result=%s value=%d",
+                   short_name(INPUT_KIND_NAMES, NAMES_COUNT(INPUT_KIND_NAMES),
+                              (int)g.input.kind,
+                              sizeof "RMGUI_INPUT_KIND_" - 1u),
+                   key, mods,
+                   g.input.element != NULL ? g.input.element : "-", result,
+                   g.input.reported ? g.input.result.value : 0);
+    return g.line;
+}
+
+const char *rmgui_showcase_settings_line(void)
+{
+    return settings_line();
+}
+
 int rmgui_showcase_hotspot_count(void)
 {
     return g.ready ? g.hotspot_count : 0;
@@ -535,7 +589,8 @@ int rmgui_showcase_export(void)
     ++g.export_serial;
     g.export_ok = 0;
     g.export_bytes = 0;
-    needed = rmgui_style_encode_kdl(style, g.export_text, sizeof g.export_text);
+    needed = SHOW(rmgui_style_encode_kdl)(style, g.export_text,
+                                          sizeof g.export_text);
     if (needed == 0 || needed >= sizeof g.export_text) {
         g.export_text[0] = '\0';
         (void)snprintf(g.export_status, sizeof g.export_status,
@@ -544,8 +599,8 @@ int rmgui_showcase_export(void)
                        needed, (size_t)RMGUI_SHOWCASE_EXPORT_CAP);
         return -1;
     }
-    if (rmgui_style_roundtrip_check(g.export_text, needed, style, error,
-                                 sizeof error) != 0) {
+    if (SHOW(rmgui_style_roundtrip_check)(g.export_text, needed, style, error,
+                                          sizeof error) != 0) {
         (void)snprintf(g.export_status, sizeof g.export_status,
                        "EXPORT FAILED: %s", error);
         return -1;

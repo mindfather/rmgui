@@ -373,10 +373,9 @@ void refresh_bands(void)
  * reads WHERE to click out of this receipt cannot tell a truncated list from
  * a page that has no such control, so silently dropping the tail would turn
  * "the control is unreachable" into "the gate clicked somewhere else".
- * Returns -1 with a diagnostic naming the overflow.
  */
-static int push_hotspot(const char *kind, const char *label, int page,
-                        rmgui_rect_t rect)
+int push_hotspot(const char *kind, const char *label, int page,
+                 rmgui_rect_t rect)
 {
     if (g.hotspot_count >= RMGUI_SHOWCASE_MAX_HOTSPOTS) {
         char message[RMGUI_SHOWCASE_MESSAGE_CAP];
@@ -414,6 +413,16 @@ int collect_hotspots(void)
             kind = "page-tab";
             page = role->page;
             label = page_label_of(role->page);
+            break;
+        case ROLE_STRIP_STEP:
+            kind = role->channel < 0 ? "strip-prev" : "strip-next";
+            page = g.page;
+            label = page_label_of(g.page);
+            break;
+        case ROLE_SETTINGS_BUTTON:
+            kind = "settings";
+            page = g.page;
+            label = page_label_of(g.page);
             break;
         case ROLE_TOGGLE:
             kind = "disabled-toggle";
@@ -496,10 +505,14 @@ int collect_hotspots(void)
     }
     /* The window's close face is inside the live cell, so it is a rect the
      * chrome arrangement produced rather than a node of its own. */
-    if (g.frame_chrome_valid && !page_is_kernel(g.page) &&
+    if (g.frame_chrome_valid && page_is_class(g.page) &&
         page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW_FRAME &&
         push_hotspot("window-close", "close", g.page,
                      g.frame_chrome.close_button) != 0)
         return -1;
-    return 0;
+    /* The page's own named targets, then the Settings window's. */
+    if (PAGES[g.page].hooks->hotspots != NULL &&
+        PAGES[g.page].hooks->hotspots() != 0)
+        return -1;
+    return settings_hotspots();
 }
