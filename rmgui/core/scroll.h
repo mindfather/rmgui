@@ -1,25 +1,8 @@
-/* uk_scroll.h — the scroll passenger vocabulary (#876): axes, scrollbar
- * visibility, fixed scrollbar metrics, hit classification and the shared
- * vertical-scroll model struct, plus the standalone uk_scroll_model_*
- * operations implemented in rmgui/uk_query.c (there is no uk_scroll.c
- * unit; ratified in #876). Content, viewport and offset use logical
- * pixels; bar/thumb rectangles use the same half-open coordinates as
- * input.
- *
- * State/authority owner: none — pure vocabulary; a scroll's authority is
- * the kernel side table (rmgui_layout_scroll_declare/rmgui_layout_scroll_state) or the
- * caller's own rmgui_scroll_t for host-painted panes.
- *
- * Dependencies: <stdint.h> (uint64_t state keys); nothing from
- * uk_kernel.h.
- *
- * Boundary: library-side (rmgui) passenger header; included by uk_kernel.h
- * (rmgui_layout_t embeds rmgui_scroll_t by value) so consumers need no new
- * include after the #876 move.
- *
- * Provenance: declarations moved byte-verbatim from client/src/uk_kernel.h
- * (#876); guard, doc and include lines are the split's additions.
- */
+/* scroll.h — the scroll model shared by kernel-backed scroll nodes (the layout
+ * kernel embeds rmgui_scroll_t by value) and host-painted panes: axes,
+ * scrollbar visibility, the vertical scrollbar geometry, its input function
+ * and its painter. Every value is in logical framebuffer pixels; rectangles
+ * are half-open like input coordinates. */
 #ifndef RMGUI_SCROLL_H
 #define RMGUI_SCROLL_H
 
@@ -29,21 +12,33 @@
 #include "geom.h"
 #include "input.h"
 
+/* Axes a scroll node lets its content move along. */
 typedef enum { RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_AXES_Y, RMGUI_SCROLL_AXES_BOTH } rmgui_scroll_axes_t;
+
+/* When the vertical scrollbar is shown: on overflow, always, or never. */
 typedef enum { RMGUI_SCROLL_VISIBILITY_AUTOMATIC, RMGUI_SCROLL_VISIBILITY_ALWAYS,
                RMGUI_SCROLL_VISIBILITY_HIDDEN } rmgui_scroll_visibility_t;
+
+/* RMGUI_SCROLL_BAR_WIDTH: width of the vertical scrollbar gutter.
+ * RMGUI_SCROLL_MIN_THUMB: smallest thumb height (clamped to the track).
+ * RMGUI_SCROLL_WHEEL_STEP: pixels one wheel notch moves the content. */
 enum {
     RMGUI_SCROLL_BAR_WIDTH = 14,
     RMGUI_SCROLL_MIN_THUMB = 18,
     RMGUI_SCROLL_WHEEL_STEP = 30
 };
-typedef enum {
-    RMGUI_SCROLL_HIT_NONE = 0,
-    RMGUI_SCROLL_HIT_TRACK,
-    RMGUI_SCROLL_HIT_THUMB
-} rmgui_scroll_hit_t;
-/* Shared vertical-scroll model. Content, viewport, and offset use logical
- * pixels; bar/thumb rectangles use the same half-open coordinates as input. */
+
+/*
+ * One scroll state. The declaring owner sets key (kernel state key, 0 for a
+ * host pane), axes, scrollbar and thickness; everything else is written by
+ * rmgui_scroll_layout / the kernel arrange and by the operations below.
+ *   offset_x/offset_y: content displacement, 0..max along each axis;
+ *   content_w/h, viewport_w/h: content extent and the visible viewport;
+ *   bar_*: vertical scrollbar track rect (all zero when no bar is laid out);
+ *   thumb_*: thumb rect inside the track;
+ *   drag_y: 1 while a thumb/track drag holds the pointer, else 0;
+ *   drag_anchor_y: pointer offset from the thumb top during that drag.
+ */
 typedef struct {
     uint64_t key;
     rmgui_scroll_axes_t axes;
@@ -56,31 +51,43 @@ typedef struct {
     int drag_y, drag_anchor_y;
 } rmgui_scroll_t;
 
-/* Standalone operations shared by kernel-backed and host-painted panes. */
-void rmgui_scroll_layout(rmgui_scroll_t *scroll, int content_height,
-                            int viewport_height, int track_x, int track_y,
-                            int track_height);
-int rmgui_scroll_max_offset(const rmgui_scroll_t *scroll);
 /*
- * Offset moves clamp against the last arrangement and report whether the
- * offset actually moved, so a caller can gate its relayout/repaint on real
- * movement. Returning the resulting offset instead would make every scroll
- * that lands on the top of the content (Home, page/wheel/arrow reaching row
- * zero) indistinguishable from "nothing happened", and such a scroll then
- * never reaches the surface that must repaint it (#386).
+ * Lay out the vertical model: store content and viewport heights (negative
+ * values count as 0), clamp offset_y to the new maximum and place the track at
+ * (track_x, track_y) with height track_h and the proportional thumb inside it.
+ * With nothing to scroll the bar is zeroed, except that ALWAYS keeps a
+ * full-height thumb over a non-empty track. A drag in progress survives unless
+ * nothing is left to scroll. No-op for NULL.
  */
-int rmgui_scroll_set_offset(rmgui_scroll_t *scroll, int offset);
-int rmgui_scroll_wheel(rmgui_scroll_t *scroll, int wheel_y);
-rmgui_scroll_hit_t rmgui_scroll_hit_test(const rmgui_scroll_t *scroll,
-                                         int x, int y);
-int rmgui_scroll_pointer(rmgui_scroll_t *scroll, int x, int y,
-                            int pressed, int held);
+void rmgui_scroll_layout(rmgui_scroll_t *self, int content_h, int viewport_h,
+                         int track_x, int track_y, int track_h);
+
+/* Largest vertical offset: max(content_h - viewport_h, 0); 0 for NULL. */
+int rmgui_scroll_max_offset(const rmgui_scroll_t *self);
+
+/* Clamp `offset` to 0..max, store it as offset_y and re-place the thumb in
+ * the current track. Returns 1 when offset_y changed, 0 otherwise (or NULL). */
+int rmgui_scroll_set_offset(rmgui_scroll_t *self, int offset);
 
 /*
- * Scrollbar gutter and thumb for a kernel scroll state. Takes no style record:
- * the moved body paints fixed colours, and a style-driven scrollbar would be a
- * pixel change rather than a move.
+ * Apply one event.
+ *   WHEEL: moves offset_y (offset_x when axes is X) by notches *
+ *     RMGUI_SCROLL_WHEEL_STEP, clamped; the host routes wheels by hit test, so
+ *     the pointer position is not checked. consumed = 1 only when it moved, so
+ *     an unconsumed wheel may chain to an outer scroll.
+ *   POINTER_PRESS on the thumb grabs it where pressed; on the track it centres
+ *     the thumb under the pointer; either captures. MOVE while captured drags
+ *     the thumb; RELEASE or LEAVE ends the capture.
+ * CHANGE value = the new offset of the moved axis whenever an offset changed.
+ * Other events are not consumed. NULL arguments yield an all-zero result.
  */
-void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *scroll);
+rmgui_input_result_t rmgui_scroll_input(rmgui_scroll_t *self, const rmgui_input_t *in);
+
+/*
+ * Paint the vertical scrollbar (track, track outline, thumb) in fixed
+ * colours, touching only pixels inside `clip` and the framebuffer. Nothing is
+ * painted when the track is empty or fb/self is NULL.
+ */
+void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip);
 
 #endif /* RMGUI_SCROLL_H */

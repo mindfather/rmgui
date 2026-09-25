@@ -1,29 +1,12 @@
-/* uk_textentry.h — the text-entry passenger vocabulary (#615, #639, #643;
- * split out in #876): the ONE owner's public surface for every editable
- * text buffer in the client. `text` is host storage bound once;
- * `capacity` excludes the terminator; `view_row` is the ONE retained
- * piece of view state — intent, not geometry, clamped by every pass and
- * dropped by any edit or caret motion. Wrap, growth and the visible line
- * window are one deterministic pass, so two painters cannot disagree
- * about a text origin or a scroll offset.
- *
- * State/authority owner: none — pure vocabulary; buffer and view state are
- * the caller's structs, every mutation goes through rmgui/uk_textentry.c.
- *
- * Dependencies: rmgui_rect_t and the measure seams from uk_kernel.h (mutual
- * include; uk_kernel.h defines both before including this header).
- *
- * Boundary: library-side (rmgui) passenger header; included by uk_kernel.h
- * so consumers need no new include after the #876 move. Hosts read `text`
- * and the layout result; they never write the bytes themselves.
- *
- * Provenance: declarations moved byte-verbatim from client/src/uk_kernel.h
- * (#876); guard, doc and include lines are the split's additions.
- */
+/* field.h — the editable text field element: a caller-owned byte buffer, its
+ * caret/selection/view state, a retained wrap layout, the painter and the one
+ * input function. All geometry is in logical framebuffer pixels; all byte
+ * offsets are UTF-8 boundaries into the bound buffer. */
 #ifndef RMGUI_FIELD_H
 #define RMGUI_FIELD_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "fb.h"
 #include "geom.h"
@@ -32,167 +15,156 @@
 #include "style.h"
 #include "text.h"
 
+/* Largest usable capacity in bytes (terminator excluded): every text the field
+ * can hold is accepted by the bounded text flow. */
+#define RMGUI_FIELD_CAPACITY_MAX (RMGUI_TEXT_MEASURE_CAP - 1)
 
-/* ---- Shared text-entry authority (#615, #639, #643) --------------------
- * ONE owner for every editable text buffer in the client: the surface's
- * program text inputs, the bug-report description and the replay-report
- * note. The caret is always derived from THIS buffer, never from a
- * published tree, a painter snapshot or a per-frame append; an insert or a
- * delete is only ever applied here. Hosts read `text` and the layout
- * result; they never write the bytes themselves.
- *
- * Wrap, growth and the visible line window are one deterministic pass:
- * `first` follows the caret and is derived, never retained, so two
- * painters cannot disagree about a text origin or a scroll offset. */
-#define RMGUI_FIELD_FLOW_LINES 64u
-#define RMGUI_FIELD_MENU_ITEMS 4
-#define RMGUI_FIELD_MENU_WIDTH 104
-#define RMGUI_FIELD_MENU_ROW_HEIGHT 20
+/* Most rows a field shows at once; a taller content box leaves the rows below
+ * this count empty and scrolls instead. */
+#define RMGUI_FIELD_VISIBLE_MAX 32
 
-typedef enum {
-    RMGUI_FIELD_MENU_ACTION_COPY = 0,
-    RMGUI_FIELD_MENU_ACTION_CUT,
-    RMGUI_FIELD_MENU_ACTION_PASTE,
-    RMGUI_FIELD_MENU_ACTION_SELECT_ALL
-} rmgui_field_menu_action_t;
+/* Rows a layout retains: the visible window, the row above it and a short
+ * lookahead that lets an edit's reflow stop as soon as the wrap converges. */
+#define RMGUI_FIELD_ROWS_CAP (RMGUI_FIELD_VISIBLE_MAX + 4)
 
-/* `text` is host storage bound once; `capacity` excludes the terminator.
- * `view_row` is the ONE retained piece of view state: the row a scroll
- * gesture asked to see first. It is intent, not geometry -- every pass
- * clamps it against the wrap it just computed -- and any edit or caret
- * motion drops it, so the caret is back in view the moment you type. */
+/* Caret visibility for one paint: the host owns the blink decision. */
+typedef enum { RMGUI_FIELD_CARET_HIDDEN, RMGUI_FIELD_CARET_SHOWN } rmgui_field_caret_t;
+
+/*
+ * Retained state of one field. Zero-initialise before the first
+ * rmgui_field_bind. `text` is host storage (NUL-terminated at `length`);
+ * capacity/length/caret/anchor are bytes excluding the terminator. Hosts read
+ * every field; they write only the DISABLED bit of `states` and never the
+ * bytes of `text`.
+ *   view_row, view_explicit: when view_explicit is 1 the window is pinned with
+ *       view_row as its first row (a wheel or scrollbar gesture); any edit or
+ *       caret key clears it and the window follows the caret again.
+ *   capture: 0 none, 1 text drag, 2 scrollbar drag.
+ *   states: rmgui_style_states_t subset; HOVER/PRESSED/FOCUSED written by
+ *       rmgui_field_input, DISABLED by the host.
+ *   revision: bumped by every byte change so retained layouts detect edits.
+ */
 typedef struct {
     char *text;
-    size_t capacity, length, caret, anchor;
-    unsigned dragging;
-    size_t view_row;
-    unsigned view_explicit;
+    uint32_t capacity, length, caret, anchor, view_row;
+    uint8_t view_explicit, capture, states, revision;
 } rmgui_field_t;
 
+/*
+ * How a field's text is measured and sized. `prefix` is required: an exact
+ * incremental width provider (rmgui_font_measure_prefix for the built-in
+ * font) called with `userdata`. font_px and line_height are > 0; min_rows >= 1
+ * is the row count the field keeps even when its text is shorter.
+ */
 typedef struct {
-    int font_px, line_height, content_w;
-    unsigned min_lines, max_lines;
-    rmgui_text_measure_fn measure;
     rmgui_text_prefix_fn prefix;
     void *userdata;
+    int font_px, line_height, min_rows;
 } rmgui_field_metrics_t;
 
-typedef struct { size_t start, end; } rmgui_field_line_t;
+/* One wrapped row: bytes [start, end) are drawn; `width` is their pixel width. */
+typedef struct { uint16_t start, end; int width; } rmgui_field_row_t;
+
+/*
+ * The retained wrap/scroll layout of one field, produced by rmgui_field_layout
+ * and kept current by rmgui_field_input. Zero-initialise before first use; keep
+ * one per field and give the same record to layout, input and paint.
+ * Public outputs (read-only for hosts):
+ *   rows: rows the whole text wraps to (>= 1); visible: rows the box shows;
+ *   first: first visible row; wrap_w: wrap width after the scrollbar gutter;
+ *   has_bar: 1 when rows > visible and the gutter carries `bar`;
+ *   caret_in_view: 1 when the caret row is painted; caret_x/caret_y: caret
+ *   offset from content.x/content.y (meaningful only when caret_in_view);
+ *   content: the content box the layout was computed for.
+ * Every other member is private bookkeeping.
+ */
 typedef struct {
-    rmgui_field_line_t lines[RMGUI_FIELD_FLOW_LINES];
-    size_t count, first, visible, caret_line;
-    /* Caret offsets are relative to the published text origin of the first
-     * visible row, so every consumer adds the same one origin. */
-    int caret_x, caret_y, content_h;
-    /* 0 when a retained scroll left the caret row outside the window: the
-     * caret offsets are then off the box and no host may paint one. */
-    int caret_in_view;
+    rmgui_field_metrics_t metrics;
+    const char *text;
+    rmgui_rect_t content;
+    rmgui_scroll_t bar;
+    rmgui_field_row_t row[RMGUI_FIELD_ROWS_CAP];
+    uint32_t length, caret, anchor, view_row;
+    int wrap_w, caret_x, caret_y, sel_x0, sel_x1;
+    uint16_t rows, first, visible, base, count, tail;
+    uint16_t caret_row;
+    uint8_t revision, valid, view_explicit, caret_in_view, has_bar;
 } rmgui_field_layout_t;
 
-/* Bind host storage and adopt its current contents. Caret lands at the end. */
-void rmgui_field_bind(rmgui_field_t *entry, char *storage, size_t capacity);
-/* Replace the buffer from an external authority (a program value, a restored
- * draft, a cleared field). Returns 1 when the bytes changed. */
-int rmgui_field_adopt(rmgui_field_t *entry, const char *text, size_t length);
-/* Edits. 1 changed the buffer, 0 was a no-op, -1 refused (no storage, no
- * bytes for a nonzero length). Insert and backspace delete the selection
- * first; a bounded field fills with as many whole codepoints as fit. */
-int rmgui_field_insert(rmgui_field_t *entry, const char *bytes, size_t length);
-int rmgui_field_backspace(rmgui_field_t *entry);
-int rmgui_field_delete_selection(rmgui_field_t *entry);
-/* Caret motion. `delta` is -1/+1 by codepoint, `edge` is -1 home, +1 end.
- * Motion always collapses the selection: one caret, one authority. */
-void rmgui_field_move(rmgui_field_t *entry, int delta, int edge);
-void rmgui_field_caret_set(rmgui_field_t *entry, size_t byte);
-void rmgui_field_select_all(rmgui_field_t *entry);
-void rmgui_field_select_none(rmgui_field_t *entry);
-/* 1 when a non-empty span is selected; `start`/`end` are UTF-8 boundaries. */
-int rmgui_field_selection(const rmgui_field_t *entry,
-    size_t *start, size_t *end);
-/* Clamp `byte` into the buffer and back onto a UTF-8 boundary. */
-size_t rmgui_field_align(const rmgui_field_t *entry, size_t byte);
-/* The one wrap/growth/scroll pass. Returns 0 on success. */
-int rmgui_field_layout(const rmgui_field_t *entry,
-    const rmgui_field_metrics_t *metrics, rmgui_field_layout_t *out);
-/* Scroll the visible window by whole rows, clamped by the same pass that
- * wraps. Returns 1 when the window moved, 0 when the field is already at
- * that end (the host then chains the gesture to its scroll container) and
- * -1 when the layout could not be computed. */
-int rmgui_field_scroll_rows(rmgui_field_t *entry,
-    const rmgui_field_metrics_t *metrics, int rows);
-/* Drop the retained window: the next pass derives it from the caret. */
-void rmgui_field_scroll_to_caret(rmgui_field_t *entry);
-/* Same pass over borrowed immutable bytes, for a field nobody is editing. */
-int rmgui_field_layout_text(const char *text, size_t length, size_t caret,
-    const rmgui_field_metrics_t *metrics, rmgui_field_layout_t *out);
-/* Byte under a point expressed relative to the text origin. */
-size_t rmgui_field_byte_at(const rmgui_field_t *entry,
-    const rmgui_field_metrics_t *metrics,
-    const rmgui_field_layout_t *layout, int dx, int dy);
-/* Menu geometry shared by every host: placement clamped into `bounds`. */
-rmgui_rect_t rmgui_field_menu_rect(int x, int y, int bounds_w, int bounds_h);
-/* Row under a point, or -1 outside the menu. */
-int rmgui_field_menu_row(rmgui_rect_t rect, int x, int y);
+/*
+ * Bind host storage of `capacity` bytes plus one terminator byte and adopt
+ * its current NUL-terminated contents (scanned up to `capacity`); the caret
+ * lands at the end, no selection, view follows the caret, states cleared.
+ * Returns 0, or -1 (self unchanged) when self or storage is NULL, capacity is
+ * 0 or above RMGUI_FIELD_CAPACITY_MAX, or the contents are not well-formed
+ * UTF-8.
+ */
+int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity);
 
 /*
- * The rows, selection and caret of one editable field, at the text origin
- * its host published. `flow` is the entry authority's own layout pass
- * (rmgui_field_layout / _text): this painter re-wraps nothing and
- * re-measures nothing but the selection's own x offsets. Selection is the
- * inversion those pixels have always been; `sel_end <= sel_start` means no
- * selection, and `caret_visible` is the host's blink decision.
+ * Replace the whole text with `length` bytes of `text` (a program value, a
+ * restored draft). Caret and anchor are clamped to the new text; changed
+ * bytes also unpin the view. Returns 0, or -1 (self unchanged) when self is
+ * unbound, text is NULL with length > 0, length exceeds the capacity, or the
+ * bytes contain NUL or are not well-formed UTF-8.
  */
-void rmgui_field_paint_text(rmgui_fb_t *fb, int text_x, int text_y,
-                          rmgui_rect_t clip, const char *text,
-                          const rmgui_field_layout_t *flow,
-                          int line_height, int font_px,
-                          rmgui_color_t color, size_t sel_start,
-                          size_t sel_end, int caret_visible);
+int rmgui_field_adopt(rmgui_field_t *self, const char *text, size_t length);
+
+/* 1 and the ordered UTF-8 bounds of the selection in *start and *end (either may be
+ * NULL) when a non-empty span is selected; 0 otherwise, outputs untouched. */
+int rmgui_field_selection(const rmgui_field_t *self, size_t *start, size_t *end);
+
+/* Select the whole text (anchor 0, caret at the end). No-op when unbound. */
+void rmgui_field_select_all(rmgui_field_t *self);
 
 /*
- * The ONE overflow pass every editable field in the client shares. The
- * caller supplies the metrics its arranged box implies; this flows the text
- * at that full width and, when the rows overflow the box, reserves the
- * RMGUI_SCROLL_BAR_WIDTH gutter its scrollbar occupies and flows again --
- * exactly how a scroll container decides its bar from content measured at
- * the full width (uk_kernel.c arrange_scroll). Narrowing can only add rows,
- * so a field that overflows at the full width still overflows in the
- * gutter's shadow: the decision is a pure function of the text and cannot
- * oscillate. `metrics` is updated in place, so one call serves the painter,
- * the hit test, a drag and the wheel with the same width.
- *
- * `entry` is the authority for a field being edited; pass NULL to flow
- * borrowed bytes. Returns 0 on success, -1 when the flow failed.
+ * Bring `layout` up to date with `self`, `metrics` and the field's content box
+ * (its rect inset by rmgui_paint_face_inset for RMGUI_STYLE_CLASS_FIELD). When
+ * nothing changed it returns without measuring; a caret or view change
+ * re-measures one caret span; content-width, metrics or external text changes
+ * re-wrap the text. Rows wrap at content.w, or at content.w minus
+ * RMGUI_SCROLL_BAR_WIDTH when the text overflows the visible rows at full
+ * width; the text is never truncated. Returns 0, or -1 (layout unchanged) for
+ * NULL arguments, an unbound self, invalid metrics, or a failing prefix call.
  */
-int rmgui_field_flow(const rmgui_field_t *entry, const char *text,
-                         size_t length, size_t caret,
-                         rmgui_field_metrics_t *metrics,
-                         rmgui_field_layout_t *flow);
+int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
+                       rmgui_rect_t content, rmgui_field_layout_t *layout);
+
+/* Minimum outer size: min(metrics->min_rows, RMGUI_FIELD_VISIBLE_MAX) rows plus
+ * the FIELD face inset vertically, one caret column plus the inset
+ * horizontally. {0,0} for NULL arguments or an invalid line_height/min_rows. */
+rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
+                                 const rmgui_field_metrics_t *metrics);
 
 /*
- * The overflow affordance for one editable field. Geometry is the desktop's
- * ONE scroll model (rmgui_scroll_layout) over the entry authority's own
- * flow -- rows are the unit, `line_height` the scale -- laid out in the
- * RMGUI_SCROLL_BAR_WIDTH gutter at `box`'s right edge, where `box` is the
- * field's visible row box: text origin, full inner width, visible rows.
- * Returns 1 when the field overflows its visible rows, which is the only
- * state that has a bar, and otherwise 0 with `out` zeroed. One arrangement
- * feeds all three consumers: rmgui_scroll_paint above paints it,
- * rmgui_scroll_hit_test routes a press to it, and the row below turns
- * that press into the window the entry authority should show.
+ * Paint the face and border of `rect`, then the visible rows, selection
+ * (inverted pixels), caret (when `caret` is SHOWN and the caret row is in
+ * view) and scrollbar from `layout`. Colours come from `rs` (resolved for
+ * the FIELD class and painted state set); text size from the layout's
+ * metrics. Nothing outside rect ∩ clip ∩ framebuffer is touched. When
+ * `layout` is not current for `self` only the face is painted.
  */
-int rmgui_field_scroll(rmgui_rect_t box, const rmgui_field_layout_t *flow,
-                           int line_height, rmgui_scroll_t *out);
+void rmgui_field_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                       rmgui_rect_t clip, const rmgui_field_t *self,
+                       const rmgui_field_layout_t *layout, rmgui_field_caret_t caret);
 
 /*
- * The row a pointer inside the affordance asks to see first: the same
- * absolute thumb placement rmgui_scroll_pointer performs for a track
- * press, expressed in the rows rmgui_field_scroll_rows moves by. Routing
- * is by the bar's x band alone, so a drag that runs off either end still
- * pins the window there instead of dropping the gesture. Returns -1 when
- * the point is outside that band or the bar carries no geometry.
+ * Apply one event to the field whose arranged rect is `rect`, keeping `layout`
+ * current (an edit re-wraps only the rows it affects).
+ *   TEXT: inserts the longest well-formed UTF-8 prefix without NUL that fits,
+ *     replacing the selection -> CHANGE (value 0) when bytes changed.
+ *   KEY SPACE inserts " "; BACKSPACE/DELETE remove the selection or one
+ *     codepoint -> CHANGE when bytes changed; LEFT/RIGHT move one codepoint and
+ *     HOME/END to the text edges, SHIFT extends the selection; ENTER -> SUBMIT;
+ *     ESCAPE drops the selection -> CANCEL. Other keys: consumed = 0.
+ *   POINTER_PRESS inside: places the caret (or drags the scrollbar) and
+ *     captures; MOVE while captured extends the selection; RELEASE ends it.
+ *   WHEEL inside: scrolls one row per notch, consumed only when it moved.
+ *   FOCUS_IN/FOCUS_OUT: set/clear FOCUSED.
+ * While DISABLED only HOVER, FOCUSED and wheel scrolling respond; the result
+ * kind is NONE. NULL self/layout/in yields an all-zero result.
  */
-int rmgui_field_scroll_row(const rmgui_scroll_t *bar, int line_height,
-                               int x, int y);
+rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
+                                       rmgui_rect_t rect, const rmgui_input_t *in);
 
 #endif /* RMGUI_FIELD_H */
