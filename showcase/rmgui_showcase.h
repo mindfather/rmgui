@@ -4,7 +4,7 @@
  * The showcase is a consumer of the installed package, not part of it: it
  * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm and
  * nothing else — no SDL, no runtime, no daemon. Every pixel it shows is
- * painted by the library's ui_widget face family from a record resolved by
+ * painted by the library's element painters from a record resolved by
  * rmgui_style_resolve, which is what makes the page the library's own index
  * instead of a picture of it.
  *
@@ -179,12 +179,12 @@ const char *rmgui_showcase_specimen_line(int index);
  */
 const char *rmgui_showcase_live_line(void);
 /*
- * The live editable specimen's shared overflow pass (rmgui_field_flow /
- * rmgui_field_scroll): the rows the text flowed to, the rows its box
- * shows, the wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the
- * bar in that gutter, and how many of the bar's own pixels still show the
- * field's face. A field that scrolls rows without painting the affordance
- * reports face_px > 0, which is a verdict rather than a screenshot.
+ * The live field's retained layout (rmgui_field_layout), the same record the
+ * painter reads: the rows the text flowed to, the rows its box shows, the
+ * wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the bar in
+ * that gutter, and how many of the bar's own pixels still show the field's
+ * face. A field that scrolls rows without painting the affordance reports
+ * face_px > 0, which is a verdict rather than a screenshot.
  */
 const char *rmgui_showcase_entry_line(void);
 int rmgui_showcase_exposure_count(void);
@@ -349,24 +349,29 @@ void rmgui_showcase_pointer_move(int x, int y);
 void rmgui_showcase_pointer_button(int x, int y, int down);
 void rmgui_showcase_pointer_leave(void);
 
+/*
+ * The keys a platform host forwards, numbered by position: web/rmgui.js
+ * sends these integers, so the order is part of the wasm surface. The page
+ * translates each into an rmgui_input_t key event. While a text entry holds
+ * the focus the motion keys go to it instead of to the page strip, which is
+ * why editing and navigation are one vocabulary.
+ */
 typedef enum {
-    RMGUI_KEY_TAB,
-    RMGUI_KEY_SHIFT_TAB,
-    RMGUI_KEY_LEFT,
-    RMGUI_KEY_RIGHT,
-    RMGUI_KEY_HOME,
-    RMGUI_KEY_END,
-    RMGUI_KEY_SPACE,
-    RMGUI_KEY_ENTER,
-    /* Editing keys. While a text entry holds the focus the motion keys go to
-     * it instead of to the page strip: a field the operator is typing into
-     * owns Left/Right/Home/End, which is why they are one vocabulary. */
-    RMGUI_KEY_BACKSPACE,
-    RMGUI_KEY_DELETE,
-    RMGUI_KEY_ESCAPE,
-    RMGUI_KEY_COUNT
-} rmgui_key_t;
+    RMGUI_SHOWCASE_KEY_TAB,
+    RMGUI_SHOWCASE_KEY_SHIFT_TAB,
+    RMGUI_SHOWCASE_KEY_LEFT,
+    RMGUI_SHOWCASE_KEY_RIGHT,
+    RMGUI_SHOWCASE_KEY_HOME,
+    RMGUI_SHOWCASE_KEY_END,
+    RMGUI_SHOWCASE_KEY_SPACE,
+    RMGUI_SHOWCASE_KEY_ENTER,
+    RMGUI_SHOWCASE_KEY_BACKSPACE,
+    RMGUI_SHOWCASE_KEY_DELETE,
+    RMGUI_SHOWCASE_KEY_ESCAPE,
+    RMGUI_SHOWCASE_KEY_COUNT
+} rmgui_showcase_key_t;
 
+/* One key press; a value outside rmgui_showcase_key_t is ignored. */
 void rmgui_showcase_key(int key);
 /*
  * Printable input, as UTF-8 bytes: the browser forwards a length-1 `keydown`

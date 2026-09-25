@@ -50,8 +50,9 @@ const kernel_demo_t KERNEL_DEMOS[] = {
      "IMAGE integer scale (no resample)",
      "IMAGE RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE: the same pattern at the largest integer "
      "multiple that fits, so no pixel is resampled"},
-    {DEMO_FIXED_LEAF, "fixed", RMGUI_LAYOUT_NODE_KIND_FIXED, 28, "FIXED: arranged by hand",
-     "FIXED: a manually arranged trusted leaf; no authored spelling"},
+    {DEMO_FIXED_LEAF, "fixed", RMGUI_LAYOUT_NODE_KIND_FIXED, 28, "FIXED: a declared-size leaf",
+     "FIXED: a leaf of declared size the kernel places but never measures; "
+     "no authored spelling"},
     {DEMO_SELECTABLE, "selectable", RMGUI_LAYOUT_NODE_KIND_SELECTABLE, 28,
      "SELECTABLE: a trusted row",
      "SELECTABLE: a trusted selectable row; no authored spelling"},
@@ -59,7 +60,7 @@ const kernel_demo_t KERNEL_DEMOS[] = {
      "SPACER: occupies space and paints nothing, by design"},
     {DEMO_GRAPHIC, "graphic", RMGUI_LAYOUT_NODE_KIND_GRAPHIC, 26,
      "GRAPHIC: runtime-typed, no painter",
-     "GRAPHIC: uk_graphic* is runtime-typed, so there is no library painter "
+     "GRAPHIC: a runtime-typed graphic, so there is no library painter "
      "for it here"}
 };
 #define KERNEL_DEMO_COUNT ((int)(sizeof KERNEL_DEMOS / sizeof KERNEL_DEMOS[0]))
@@ -114,6 +115,34 @@ static int add_demo_child(int parent, const char *text, int preferred_w,
     if (out_index != NULL)
         *out_index = index;
     return 0;
+}
+
+/* The DEMO_GRID cell's two-column grid: an intrinsic column beside a
+ * flexible one. Declared before the cell, which carries the handle. */
+static int declare_cell_grid(rmgui_layout_node_t *cell)
+{
+    rmgui_layout_grid_t grid;
+    memset(&grid, 0, sizeof grid);
+    grid.column_count = 2;
+    grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC;
+    grid.columns[1].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
+    grid.columns[1].value = 1;
+    grid.column_gap = MARGIN;
+    grid.row_gap = 2;
+    return rmgui_layout_grid_declare(&g.kernel, &grid, &cell->grid);
+}
+
+/* The DEMO_SCROLL cell's vertical scroll state, with its bar always shown. */
+static int declare_cell_scroll(rmgui_layout_node_t *cell)
+{
+    rmgui_scroll_t scroll;
+    memset(&scroll, 0, sizeof scroll);
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
+    cell->overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    return rmgui_layout_scroll_declare(&g.kernel, node_id(TAG_INNER, 200u),
+                                       &scroll, &cell->scroll);
 }
 
 static int add_kernel_demo(int parent, int demo_index)
@@ -185,6 +214,14 @@ static int add_kernel_demo(int parent, int demo_index)
         break;
     case DEMO_SELECTABLE:
         cell.text = "a trusted selectable row";
+        break;
+    case DEMO_GRID:
+        if (declare_cell_grid(&cell) != 0)
+            return -1;
+        break;
+    case DEMO_SCROLL:
+        if (declare_cell_scroll(&cell) != 0)
+            return -1;
         break;
     default:
         break;
@@ -334,18 +371,6 @@ static int add_kernel_demo(int parent, int demo_index)
     case DEMO_GRID: {
         static const char *const CELLS[4] = {
             "left", "a much longer right cell", "second row", "and its cell"};
-        rmgui_layout_grid_t grid;
-        uint16_t handle = 0;
-        memset(&grid, 0, sizeof grid);
-        grid.column_count = 2;
-        grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC;
-        grid.columns[1].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
-        grid.columns[1].value = 1;
-        grid.column_gap = MARGIN;
-        grid.row_gap = 2;
-        if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0)
-            return -1;
-        g.kernel.nodes[cell_index].grid = handle;
         for (i = 0; i < 4; ++i) {
             size_t child = 0;
             char name[PROBE_NAME_CAP];
@@ -359,18 +384,7 @@ static int add_kernel_demo(int parent, int demo_index)
         return 0;
     }
     case DEMO_SCROLL: {
-        rmgui_scroll_t scroll;
-        uint16_t handle = 0;
         size_t child = 0;
-        memset(&scroll, 0, sizeof scroll);
-        scroll.axes = RMGUI_SCROLL_AXES_Y;
-        scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
-        scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
-        if (rmgui_layout_scroll_declare(&g.kernel, node_id(TAG_INNER, 200u), &scroll,
-                              &handle) != 0)
-            return -1;
-        g.kernel.nodes[cell_index].scroll = handle;
-        g.kernel.nodes[cell_index].overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
         /* Taller than the viewport, so the retained offset and the bar have
          * something to describe. */
         if (add_demo_child((int)cell_index,
@@ -379,7 +393,7 @@ static int add_kernel_demo(int parent, int demo_index)
             return -1;
         g.roles[cell_index].role = ROLE_SCROLLBAR;
         g.roles[cell_index].specimen = slot;
-        g.roles[cell_index].slot = (int)handle;
+        g.roles[cell_index].slot = (int)node_declared(cell_index).scroll;
         return add_probe(demo_index, "child0", child);
     }
     case DEMO_LAYER: {
@@ -407,13 +421,7 @@ static int add_kernel_demo(int parent, int demo_index)
         g.roles[index].role = ROLE_DEMO_BOX;
         return add_probe(demo_index, "child0", index);
     }
-    case DEMO_FIXED_LEAF: {
-        size_t child = 0;
-        if (add_demo_child((int)cell_index, "a manually arranged leaf", 200,
-                           18, 0, ROLE_DEMO_BOX, &child) != 0)
-            return -1;
-        return add_probe(demo_index, "child0", child);
-    }
+    case DEMO_FIXED_LEAF:
     case DEMO_PARAGRAPH:
     case DEMO_IMAGE_CONTAIN:
     case DEMO_IMAGE_INTEGER:
@@ -516,7 +524,7 @@ int rmgui_showcase_kernel_count(void)
 const char *rmgui_showcase_kernel_line(int index)
 {
     const rmgui_layout_snapshot_node_t *node;
-    const rmgui_layout_node_t *declared;
+    rmgui_layout_node_t declared;
     const kernel_demo_t *demo;
     rmgui_rect_t content;
     int used;
@@ -533,19 +541,19 @@ const char *rmgui_showcase_kernel_line(int index)
     }
     /* The content box: the rect the children were distributed inside, which
      * is what a flex or justify assertion measures against. */
-    declared = &g.kernel.nodes[g.probes[index].node];
-    content.x = node->rect.x + declared->pad_l;
-    content.y = node->rect.y + declared->pad_t;
-    content.w = node->rect.w - declared->pad_l - declared->pad_r;
-    content.h = node->rect.h - declared->pad_t - declared->pad_b;
+    declared = node_declared(g.probes[index].node);
+    content.x = node->rect.x + declared.pad_l;
+    content.y = node->rect.y + declared.pad_t;
+    content.w = node->rect.w - declared.pad_l - declared.pad_r;
+    content.h = node->rect.h - declared.pad_t - declared.pad_b;
     used = snprintf(g.line, sizeof g.line,
                     "index=%d row=%s demo=%s probe=%s rect=%d,%d,%d,%d "
                     "content=%d,%d,%d,%d gap=%d basis=%d",
                     index, KIND_ROWS[demo->kind].name, demo->name,
                     g.probes[index].probe, node->rect.x, node->rect.y,
                     node->rect.w, node->rect.h, content.x, content.y,
-                    content.w, content.h, declared->gap,
-                    declared->preferred_w);
+                    content.w, content.h, declared.gap,
+                    declared.preferred_w);
     /* The fitted rect, whenever the kernel produced one: CONTAIN publishes a
      * rect with no integer scale, INTEGER_SCALE publishes both. */
     if (used > 0 && (size_t)used < sizeof g.line && node->image_rect.w > 0)
@@ -556,7 +564,7 @@ const char *rmgui_showcase_kernel_line(int index)
     if (used > 0 && (size_t)used < sizeof g.line)
         (void)snprintf(g.line + used, sizeof g.line - (size_t)used,
                        " truncated=%u flow=%d visible=%u",
-                       node->text_truncated, node->text_flow_width,
+                       node->text_truncated, node->flow_w,
                        node->visible);
     return g.line;
 }

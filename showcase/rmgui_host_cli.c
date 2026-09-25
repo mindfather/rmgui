@@ -64,27 +64,27 @@ static int parse_pair(const char *value, int *a, int *b)
 static int key_named(const char *name)
 {
     if (strcmp(name, "tab") == 0)
-        return RMGUI_KEY_TAB;
+        return RMGUI_SHOWCASE_KEY_TAB;
     if (strcmp(name, "shift-tab") == 0)
-        return RMGUI_KEY_SHIFT_TAB;
+        return RMGUI_SHOWCASE_KEY_SHIFT_TAB;
     if (strcmp(name, "left") == 0)
-        return RMGUI_KEY_LEFT;
+        return RMGUI_SHOWCASE_KEY_LEFT;
     if (strcmp(name, "right") == 0)
-        return RMGUI_KEY_RIGHT;
+        return RMGUI_SHOWCASE_KEY_RIGHT;
     if (strcmp(name, "home") == 0)
-        return RMGUI_KEY_HOME;
+        return RMGUI_SHOWCASE_KEY_HOME;
     if (strcmp(name, "end") == 0)
-        return RMGUI_KEY_END;
+        return RMGUI_SHOWCASE_KEY_END;
     if (strcmp(name, "space") == 0)
-        return RMGUI_KEY_SPACE;
+        return RMGUI_SHOWCASE_KEY_SPACE;
     if (strcmp(name, "enter") == 0)
-        return RMGUI_KEY_ENTER;
+        return RMGUI_SHOWCASE_KEY_ENTER;
     if (strcmp(name, "backspace") == 0)
-        return RMGUI_KEY_BACKSPACE;
+        return RMGUI_SHOWCASE_KEY_BACKSPACE;
     if (strcmp(name, "delete") == 0)
-        return RMGUI_KEY_DELETE;
+        return RMGUI_SHOWCASE_KEY_DELETE;
     if (strcmp(name, "escape") == 0)
-        return RMGUI_KEY_ESCAPE;
+        return RMGUI_SHOWCASE_KEY_ESCAPE;
     return -1;
 }
 

@@ -164,9 +164,10 @@ for page in $(seq 0 $((pages - 2))); do
         --click live --click live --leave --receipt ||
         fail "interaction script failed on page $page"
     # An activated DROPDOWN opens its popup, whose input scope owns the focus,
-    # so FOCUSED is absent from those observations.
+    # so FOCUSED is absent while it is open. A DISABLED dropdown never opens,
+    # so the last observation keeps the focus the click gave it.
     if [ "$label" = "DROPDOWN" ]; then
-        sequence='1 3 17 16 0 24 24'
+        sequence='1 3 17 16 0 24 28'
     else
         sequence='1 3 21 20 4 24 28'
     fi

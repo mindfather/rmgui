@@ -239,14 +239,36 @@ typedef enum {
     SPEC_KERNEL       /* a layout demonstration */
 } spec_purpose_t;
 
+/*
+ * Who receives an input event: one of the page's elements, or a host control
+ * (the DISABLED toggle and the inspector's actions and tracks), whose
+ * hover/press the host tracks itself. TARGET_LIVE covers the dropdown's
+ * popup rows too: they are parts of the live element.
+ */
+typedef enum {
+    TARGET_NONE,
+    TARGET_LIVE,
+    TARGET_PAGE_STRIP,
+    TARGET_GROUP_STRIP,
+    TARGET_PANEL_STRIP,
+    TARGET_DENSITY,
+    TARGET_LIST,
+    TARGET_VALUE,
+    TARGET_HOST
+} target_t;
+
 struct showcase_state {
     int ready;
     rmgui_fb_t fb;
-    rmgui_fb_t probe;   /* 1x1 surface used to composite an expected pixel */
     rmgui_fb_t pattern; /* the procedural image test pattern */
     rmgui_layout_t kernel;
-    size_t slot;
+    /* The declaration every cell resolves from, owned by this host, and the
+     * count of installs that produced it (1 = the declaration it booted
+     * with). */
+    rmgui_style_snapshot_t style;
+    uint64_t style_generation;
     rmgui_tab_t tabs;       /* the page strip */
+    rmgui_tab_t group_tabs; /* the inspector's group strip */
     rmgui_tab_t panel_tabs; /* the TAB page's three-tab strip */
     int page;
     int structure_dirty;
@@ -280,24 +302,37 @@ struct showcase_state {
     unsigned demo_serial;
 
     int pointer_x, pointer_y, pointer_inside, pointer_down;
+    /* The node under the pointer and the node the press began on (routing
+     * and the host controls' own states), and the targets they belong to. */
     int hover_node, press_node;
+    target_t hover_target, press_target, focus_target;
+    /* The host's two bits of the live element's state set: the SELECTED
+     * demonstration a completed click toggles, and the DISABLED toggle. */
     int live_selected, live_disabled;
-    /* The live elements' own values, which are what they emit. */
-    int live_value;   /* the slider, 0..SLIDER_MAX */
-    int live_checked; /* the checkbox */
-    int live_density; /* the radio group */
-    int dropdown_open, dropdown_selected;
-    int list_selected;
+    /* The live elements. The values the page emits are read from them. */
+    rmgui_button_t button;
+    rmgui_slider_t slider;
+    rmgui_choice_t check;   /* the RADIO page's live checkbox */
+    rmgui_choice_t density; /* the RADIO page's two-radio group */
+    rmgui_dropdown_t dropdown;
+    rmgui_list_row_t list;
+    rmgui_tab_t live_tab; /* the TAB page's live tab: a strip of one */
+    rmgui_context_menu_t menu;
+    rmgui_window_frame_t frame;
     int activations; /* the button's activate count */
     char field_text[FIELD_TEXT_CAP];
     rmgui_field_t field_entry;
+    rmgui_field_layout_t field_layout;
     char value_text[VALUE_TEXT_CAP];
     rmgui_field_t value_entry;
+    rmgui_field_layout_t value_layout;
     int value_row; /* the inspector row being typed, or -1 */
-    uint64_t entry_focus_id;
     uint64_t focus_id; /* focus survives a rebuild by id, not by index */
     unsigned caret_frame, caret_epoch;
+    /* The live window's chrome, arranged when its cell or style changes. */
     rmgui_window_frame_window_t frame_chrome;
+    rmgui_rect_t frame_cell;
+    uint64_t frame_generation;
     int frame_chrome_valid;
 
     struct {
@@ -317,8 +352,8 @@ struct showcase_state {
     int hotspot_count;
 
     /* The playground. `baseline` is the declaration the page was loaded with,
-     * which is what RESET reinstalls; every edit is a copy of the installed
-     * snapshot with one field written, handed to rmgui_style_install. */
+     * which is what RESET reinstalls; every edit is a copy of `style` with
+     * one field written, handed to install_candidate. */
     rmgui_style_snapshot_t baseline;
     int group;
     int field_page;
@@ -388,7 +423,9 @@ extern const char *const DENSITY_LABELS[RADIO_OPTIONS];
 /* rmgui_showcase.c */
 uint64_t node_id(unsigned tag, unsigned index);
 rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind);
-int node_append(rmgui_layout_node_t *node, int parent, size_t *out_index);
+int node_append(const rmgui_layout_node_t *node, int parent,
+                size_t *out_index);
+rmgui_layout_node_t node_declared(size_t index);
 int focused_node(void);
 const char *text_slot(int *slot, const char *fmt, ...);
 int add_paragraph(int parent, const char *text, int slot, int dim,
@@ -396,8 +433,6 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
 int add_label(int parent, const char *text, int slot, int dim,
               int height, size_t *out_index);
 const char *exposure_name(rmgui_exposure_t exposure);
-rmgui_color_t composite_color(rmgui_color_t under,
-                                 rmgui_color_t top);
 uint32_t composite(rmgui_color_t under, rmgui_color_t top);
 rmgui_color_t backdrop(const rmgui_style_snapshot_t *style);
 uint32_t packed(rmgui_color_t color);
@@ -413,6 +448,11 @@ rmgui_style_class_t page_class(int page);
 int playground_active(void);
 int group_count_of(int page);
 void emit_value(const char *event, const char *fmt, ...);
+int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
+            rmgui_style_resolved_t *out);
+int init_group_tabs(void);
+void reset_live_elements(void);
+void apply_live_disabled(void);
 
 /* rmgui_showcase_vars.c */
 size_t group_fields(int page, int group,
@@ -429,6 +469,7 @@ void format_variable_value(const rmgui_variable_t *var, char *out,
                            size_t cap);
 void refresh_variables(const rmgui_style_snapshot_t *style);
 void note_diagnostic(const char *message);
+int install_candidate(const rmgui_style_snapshot_t *candidate);
 int value_from_track(const rmgui_variable_t *var, int channel, int x);
 void begin_value_edit(int row);
 void commit_value_edit(int commit);
@@ -445,24 +486,23 @@ int add_kernel_body(int sheet);
 
 /* rmgui_showcase_specimens.c */
 rmgui_style_states_t live_states(void);
+rmgui_rect_t menu_live_rect(void);
 void refresh_specimens(const rmgui_style_snapshot_t *style);
 void refresh_variable_geometry(void);
 void refresh_bands(void);
 int collect_hotspots(void);
 
 /* rmgui_showcase_paint.c */
-int entry_pass(const rmgui_layout_snapshot_node_t *node,
-               const rmgui_style_resolved_t *rs,
-               const rmgui_field_t *entry, rmgui_rect_t *content,
-               rmgui_field_metrics_t *metrics,
-               rmgui_field_layout_t *flow);
-int entry_bar(rmgui_rect_t content,
-              const rmgui_field_metrics_t *metrics,
-              const rmgui_field_layout_t *flow, rmgui_scroll_t *bar);
+rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs);
+int entry_layout(const rmgui_layout_snapshot_node_t *node,
+                 const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
+                 rmgui_field_layout_t *layout);
 void paint(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
 
 /* rmgui_showcase_input.c */
 int interactive_at(int x, int y);
+void pointer_rebuilt(void);
+void sync_focus(void);
 
 #endif /* RMGUI_SHOWCASE_INTERNAL_H */

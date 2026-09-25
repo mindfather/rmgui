@@ -92,30 +92,17 @@ rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind)
     memset(&node, 0, sizeof node);
     node.id = id;
     node.kind = kind;
-    node.parent = -1;
-    node.first_child = -1;
-    node.next_sibling = -1;
     return node;
 }
 
 /* Append `node` as the last child of `parent` (-1 for the root). */
-int node_append(rmgui_layout_node_t *node, int parent, size_t *out_index)
+int node_append(const rmgui_layout_node_t *node, int parent, size_t *out_index)
 {
-    rmgui_layout_t *k = &g.kernel;
     size_t index = 0;
-    node->parent = parent;
-    if (rmgui_layout_node_add(k, g.slot, node, &index) != 0)
+    if ((parent < 0 ? rmgui_layout_add_root(&g.kernel, node, &index)
+                    : rmgui_layout_add_child(&g.kernel, (size_t)parent, node,
+                                             &index)) != 0)
         return -1;
-    if (parent >= 0) {
-        int sibling = k->nodes[parent].first_child;
-        if (sibling < 0) {
-            k->nodes[parent].first_child = (int)index;
-        } else {
-            while (k->nodes[sibling].next_sibling >= 0)
-                sibling = k->nodes[sibling].next_sibling;
-            k->nodes[sibling].next_sibling = (int)index;
-        }
-    }
     memset(&g.roles[index], 0, sizeof g.roles[index]);
     g.roles[index].specimen = -1;
     if (out_index != NULL)
@@ -123,12 +110,20 @@ int node_append(rmgui_layout_node_t *node, int parent, size_t *out_index)
     return 0;
 }
 
-/* The kernel publishes focus as a 1-based slot so that 0 means "no focus";
- * every consumer here wants a node index or -1. */
+/* Node `index`'s current declaration; all-zero for an index the kernel does
+ * not hold. */
+rmgui_layout_node_t node_declared(size_t index)
+{
+    rmgui_layout_node_t node;
+    if (rmgui_layout_node_get(&g.kernel, index, &node) != 0)
+        memset(&node, 0, sizeof node);
+    return node;
+}
+
 int focused_node(void)
 {
-    size_t focus = rmgui_focus_node(&g.kernel);
-    return focus == 0 ? -1 : (int)focus - 1;
+    size_t index = 0;
+    return rmgui_focus_node(&g.kernel, &index) == 0 ? (int)index : -1;
 }
 
 const char *text_slot(int *slot, const char *fmt, ...)
@@ -226,28 +221,12 @@ const char *exposure_name(rmgui_exposure_t exposure)
 
 /*
  * A declaration is rgba, so the pixel a translucent declared colour produces
- * is its own composite over this surface's backdrop. The composite is produced
- * by the library's own primitive on a 1x1 surface rather than by restating
- * draw.c's blend arithmetic here (the idiom the conformance fixture
- * uses, tests/conformance/fixture.c).
+ * is its own composite over this surface's backdrop, derived by the
+ * library's own blend rather than restated here.
  */
-rmgui_color_t composite_color(rmgui_color_t under,
-                                 rmgui_color_t top)
-{
-    rmgui_color_t out;
-    rmgui_fb_clear(&g.probe, under.r, under.g, under.b, under.a);
-    rmgui_draw_fill_rect(&g.probe, 0, 0, 1, 1, top.r, top.g, top.b, top.a);
-    out.r = g.probe.pixels[0];
-    out.g = g.probe.pixels[1];
-    out.b = g.probe.pixels[2];
-    out.a = g.probe.pixels[3];
-    return out;
-}
-
 uint32_t composite(rmgui_color_t under, rmgui_color_t top)
 {
-    rmgui_color_t out = composite_color(under, top);
-    return ((uint32_t)out.r << 16) | ((uint32_t)out.g << 8) | (uint32_t)out.b;
+    return packed(rmgui_draw_blend(under, top));
 }
 
 rmgui_color_t backdrop(const rmgui_style_snapshot_t *style)
@@ -342,6 +321,15 @@ int group_count_of(int page)
     return 1 + (int)PAGES[page].class_count;
 }
 
+/* The record of `class_id` in `states`, from the host's declaration at the
+ * sheet's one font size and scale. */
+int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
+            rmgui_style_resolved_t *out)
+{
+    return rmgui_style_resolve(&g.style, class_id, states, SHEET_FONT_PX,
+                               SHEET_SCALE, out);
+}
+
 /* ----------------------------------------------------- the emitted values */
 
 /*
@@ -377,28 +365,109 @@ static int clamp_size(int value, int min, int max, int fallback)
     return value > max ? max : value;
 }
 
-static int install_tabs(void)
+/* A strip of `count` tabs whose ids are node_id(tag, base + i), selecting
+ * `selected`. */
+static int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base,
+                      size_t count, size_t selected)
 {
-    rmgui_tab_item_t items[RMGUI_SHOWCASE_PAGE_COUNT];
-    rmgui_tab_item_t panels[PANEL_TABS];
-    int page;
-    int i;
-    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
-        memset(&items[page], 0, sizeof items[page]);
-        items[page].tab_id = node_id(TAG_TAB, (unsigned)page);
-        items[page].panel_id = node_id(TAG_PANEL, (unsigned)page);
-    }
-    if (rmgui_tab_init(&g.tabs, items, RMGUI_SHOWCASE_PAGE_COUNT, 0) !=
-        0)
+    rmgui_tab_item_t items[RMGUI_TAB_MAX];
+    size_t i;
+    if (count > RMGUI_TAB_MAX)
         return -1;
-    /* The TAB page's own strip is a second content-tabs group: three tabs
-     * over one panel. */
-    for (i = 0; i < PANEL_TABS; ++i) {
-        memset(&panels[i], 0, sizeof panels[i]);
-        panels[i].tab_id = node_id(TAG_CELL, 64u + (unsigned)i);
-        panels[i].panel_id = node_id(TAG_PANEL, 64u + (unsigned)i);
+    for (i = 0; i < count; ++i) {
+        items[i].tab_id = node_id(tag, base + (unsigned)i);
+        items[i].panel_id = node_id(TAG_PANEL, base + (unsigned)i);
+        items[i].first_focus = 0;
     }
-    return rmgui_tab_init(&g.panel_tabs, panels, PANEL_TABS, 0);
+    return rmgui_tab_init(strip, items, count, 0, selected);
+}
+
+/* The inspector's group strip over the current page's groups. */
+int init_group_tabs(void)
+{
+    int groups = group_count_of(g.page);
+    if (groups <= 0)
+        return 0;
+    return init_strip(&g.group_tabs, TAG_GROUP_TAB, 0, (size_t)groups,
+                      g.group >= 0 && g.group < groups ? (size_t)g.group : 0);
+}
+
+/* Where the host writes the live element's DISABLED bit: the `states` of
+ * the element the current page shows. */
+static uint8_t *live_element_states(void)
+{
+    if (page_is_kernel(g.page))
+        return NULL;
+    switch (page_class(g.page)) {
+    case RMGUI_STYLE_CLASS_BUTTON:
+        return &g.button.states;
+    case RMGUI_STYLE_CLASS_DROPDOWN:
+        return &g.dropdown.states;
+    case RMGUI_STYLE_CLASS_SLIDER:
+        return &g.slider.states;
+    case RMGUI_STYLE_CLASS_RADIO:
+        return &g.check.states;
+    case RMGUI_STYLE_CLASS_FIELD:
+        return &g.field_entry.states;
+    case RMGUI_STYLE_CLASS_TAB:
+        return &g.live_tab.states;
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
+        return &g.menu.states;
+    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+        return &g.frame.states;
+    case RMGUI_STYLE_CLASS_LIST_ROW:
+    case RMGUI_STYLE_CLASS_COUNT:
+    default:
+        return NULL;
+    }
+}
+
+void apply_live_disabled(void)
+{
+    uint8_t *states = live_element_states();
+    if (states == NULL)
+        return;
+    *states = (uint8_t)((*states & ~(unsigned)RMGUI_STYLE_STATE_DISABLED) |
+                        (g.live_disabled ? RMGUI_STYLE_STATE_DISABLED : 0u));
+}
+
+/* The elements a page shows start with no pointer, focus or press on them.
+ * The values that outlive a page (slider value, radio choice, dropdown
+ * option, list row, panel tab, field text, activation count) are kept; the
+ * checkbox and the dropdown's popup start unchecked and closed. */
+void reset_live_elements(void)
+{
+    size_t density = (g.density.selected & 2u) != 0 ? 1u : 0u;
+    rmgui_input_t in;
+
+    memset(&g.button, 0, sizeof g.button);
+    memset(&g.frame, 0, sizeof g.frame);
+    (void)rmgui_slider_init(&g.slider, 0, SLIDER_MAX, g.slider.value);
+    (void)rmgui_choice_init(&g.check, RMGUI_CHOICE_KIND_CHECK, 1, 0);
+    (void)rmgui_choice_init(&g.density, RMGUI_CHOICE_KIND_RADIO, RADIO_OPTIONS,
+                            1u << density);
+    (void)rmgui_dropdown_init(&g.dropdown, DROPDOWN_OPTIONS, DROPDOWN_OPTIONS,
+                              g.dropdown.selected < DROPDOWN_OPTIONS
+                                  ? g.dropdown.selected : 0);
+    (void)rmgui_list_row_init(&g.list, LIST_ROWS,
+                              g.list.selected < LIST_ROWS ? g.list.selected
+                                                          : 0);
+    (void)rmgui_context_menu_init(&g.menu,
+                                  1u << RMGUI_CONTEXT_MENU_ACTION_PASTE);
+    (void)init_strip(&g.live_tab, TAG_CELL, 96u, 1, 0);
+    (void)init_strip(&g.panel_tabs, TAG_CELL, 64u, PANEL_TABS,
+                     g.panel_tabs.selected < PANEL_TABS
+                         ? g.panel_tabs.selected : 0);
+    (void)init_group_tabs();
+    memset(&in, 0, sizeof in);
+    in.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
+    (void)rmgui_field_input(&g.field_entry, &g.field_layout, g.field_layout.content, &in);
+    in.kind = RMGUI_INPUT_KIND_FOCUS_OUT;
+    (void)rmgui_field_input(&g.field_entry, &g.field_layout, g.field_layout.content, &in);
+    g.field_entry.states &= (uint8_t)~(unsigned)RMGUI_STYLE_STATE_DISABLED;
+    g.hover_target = g.press_target = g.focus_target = TARGET_NONE;
+    g.frame_chrome_valid = 0;
+    apply_live_disabled();
 }
 
 /*
@@ -459,7 +528,6 @@ static int load_font(void)
 
 int rmgui_showcase_init(int width, int height)
 {
-    rmgui_package_manifest_t manifest;
     int w = clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W);
     int h = clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H);
 
@@ -471,21 +539,17 @@ int rmgui_showcase_init(int width, int height)
      * any layout or paint. */
     if (load_font() != 0)
         return -1;
-    if (rmgui_fb_alloc(&g.fb, w, h) != 0 || rmgui_fb_alloc(&g.probe, 1, 1) != 0 ||
+    if (rmgui_fb_alloc(&g.fb, w, h) != 0 ||
         rmgui_fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
         return -1;
     paint_pattern();
     rmgui_layout_init(&g.kernel);
     rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, NULL);
-    rmgui_layout_set_text_prefix_measure(&g.kernel, rmgui_font_measure_prefix);
-    memset(&manifest, 0, sizeof manifest);
-    manifest.package_id = "rmgui.showcase";
-    manifest.version = "1.0.0";
-    manifest.api_major = 1;
-    if (rmgui_package_load(&g.kernel, &manifest, &g.slot) != 0)
-        return -1;
-    if (install_tabs() != 0)
-        return -1;
+    /* The declaration the page boots with, which is also what RESET
+     * restores. */
+    g.style = *rmgui_style_builtin();
+    g.style_generation = 1;
+    g.baseline = g.style;
     g.page = 0;
     g.group = 1; /* the live page's own template, not the shared tokens */
     g.field_page = 0;
@@ -493,31 +557,25 @@ int rmgui_showcase_init(int width, int height)
     g.press_node = -1;
     g.live_specimen = -1;
     g.value_row = -1;
-    g.live_value = SLIDER_MAX / 2;
+    g.slider.value = SLIDER_MAX / 2;
+    /* The live field's buffer is host storage the element edits: the page
+     * never writes those bytes itself. */
+    (void)snprintf(g.field_text, sizeof g.field_text, "%s", "type here");
+    if (rmgui_field_bind(&g.field_entry, g.field_text,
+                         sizeof g.field_text - 1u) != 0 ||
+        init_strip(&g.tabs, TAG_TAB, 0, RMGUI_SHOWCASE_PAGE_COUNT, 0) != 0)
+        return -1;
+    reset_live_elements();
     /* The first frame measures the real budget; this is where it starts. */
     g.rows_per_page = RMGUI_SHOWCASE_MAX_VARIABLES;
     g.structure_dirty = 1;
     g.ready = 1;
-    /* The live field's buffer is host storage the entry authority adopts:
-     * the page never writes those bytes itself. */
-    (void)snprintf(g.field_text, sizeof g.field_text, "%s", "type here");
-    rmgui_field_bind(&g.field_entry, g.field_text, sizeof g.field_text - 1u);
-    /* The declaration the page loaded with, which is what RESET restores.
-     * Copied by value: the installed snapshot itself is replaced by every
-     * edit, so a pointer would follow the edits instead of outliving them. */
-    {
-        const rmgui_style_snapshot_t *installed = rmgui_style_current();
-        if (installed == NULL)
-            return -1;
-        g.baseline = *installed;
-    }
     return rmgui_showcase_frame();
 }
 
 void rmgui_showcase_shutdown(void)
 {
     rmgui_fb_free(&g.fb);
-    rmgui_fb_free(&g.probe);
     rmgui_fb_free(&g.pattern);
     memset(&g, 0, sizeof g);
 }
@@ -526,7 +584,8 @@ void rmgui_showcase_shutdown(void)
  * The host hands over the size it actually has,
  * and the page re-arranges at it. Nothing is cached across the change — the
  * tree is rebuilt so every intrinsic measurement is taken again at the new
- * width, which is what makes the layout reactive rather than scaled.
+ * width, which is what makes the layout reactive rather than scaled. A
+ * refused resize keeps the current sheet.
  */
 int rmgui_showcase_resize(int width, int height)
 {
@@ -537,8 +596,7 @@ int rmgui_showcase_resize(int width, int height)
         return -1;
     if (w == g.fb.width && h == g.fb.height)
         return 0;
-    rmgui_fb_free(&g.fb);
-    if (rmgui_fb_alloc(&g.fb, w, h) != 0)
+    if (rmgui_fb_resize(&g.fb, w, h) != 0)
         return -1;
     g.structure_dirty = 1;
     return rmgui_showcase_frame();
@@ -548,25 +606,16 @@ int rmgui_showcase_resize(int width, int height)
  * and the arranged tree is where the index for it exists. */
 static void restore_focus(void)
 {
-    size_t i;
-    if (g.focus_id == 0 || rmgui_focus_node(&g.kernel) != 0)
+    size_t index = 0;
+    if (g.focus_id == 0 || rmgui_focus_node(&g.kernel, &index) == 0)
         return;
-    for (i = 0; i < g.kernel.node_count; ++i) {
-        if (g.kernel.nodes[i].id != g.focus_id)
-            continue;
-        (void)rmgui_focus_set(&g.kernel, i);
-        return;
-    }
+    if (rmgui_layout_find(&g.kernel, g.focus_id, &index) == 0)
+        (void)rmgui_focus_set(&g.kernel, index);
 }
 
 int rmgui_showcase_frame(void)
 {
-    /* Re-read every frame: an in-page rmgui_style_install() (an edit, a reset,
-     * an import) lands here, at a frame boundary, and every cell below
-     * re-resolves from the new generation. */
-    const rmgui_style_snapshot_t *style = rmgui_style_current();
-
-    if (!g.ready || style == NULL)
+    if (!g.ready)
         return -1;
     g.rebuilt = 0;
     if (g.structure_dirty && build_page() != 0)
@@ -604,24 +653,20 @@ int rmgui_showcase_frame(void)
         g.node_count = snapshot != NULL ? (int)snapshot->node_count : 0;
     }
     if (g.rebuilt) {
-        /*
-         * A rebuilt tree has new indices, so pointer ownership is recovered
-         * from the retained pointer position rather than dropped: opening a
-         * popup must not make the element under the cursor forget it is
-         * hovered (or pressed).
-         */
+        /* A rebuilt tree has new indices: focus is re-found by id and the
+         * elements hear whether they still hold it, then pointer ownership
+         * is re-found from the retained pointer position. */
         restore_focus();
-        g.hover_node = g.pointer_inside
-                           ? interactive_at(g.pointer_x, g.pointer_y) : -1;
-        g.press_node = g.pointer_down ? g.hover_node : -1;
+        sync_focus();
+        pointer_rebuilt();
     }
     ++g.caret_frame;
-    refresh_specimens(style);
-    refresh_variables(style);
+    refresh_specimens(&g.style);
+    refresh_variables(&g.style);
     refresh_variable_geometry();
     refresh_bands();
     if (collect_hotspots() != 0)
         return -1;
-    paint(style);
+    paint(&g.style);
     return 0;
 }

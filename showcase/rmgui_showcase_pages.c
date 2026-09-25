@@ -24,9 +24,8 @@ static int add_page_strip(int parent)
     rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
     size_t strip_index = 0;
     int page;
-    const rmgui_style_snapshot_t *style = rmgui_style_current();
 
-    strip.gap = style->tab.gap;
+    strip.gap = g.style.tab.gap;
     strip.preferred_h = TAB_H;
     if (node_append(&strip, parent, &strip_index) != 0)
         return -1;
@@ -85,9 +84,7 @@ static int add_specimen(int parent, const specimen_decl_t *decl,
     /* The padding of the face that paints this specimen, resolved from the
      * INSTALLED declaration: a re-install re-declares the tree, so an edited
      * pad_x reaches the kernel's measure here and grows the element. */
-    if (rmgui_style_resolve(rmgui_style_current(), decl->class_id,
-                         RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX, SHEET_SCALE,
-                         &rs) != 0)
+    if (resolve(decl->class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     inset = rmgui_paint_face_inset(decl->class_id, &rs);
     cell = node_new(node_id(TAG_CELL, (unsigned)slot), decl->kind);
@@ -188,38 +185,14 @@ static int add_emit_band(int parent)
     return 0;
 }
 
-/*
- * The longest option decides the closed row's minimum width. The
- * minimum is an OUTER width, so it is the widest label plus the chevron the
- * face reserves beside it plus that face's own content inset — never a
- * hand-added `2 * pad_x + 2`, which is the sort of caller compensation that
- * disagrees with the painter the moment either number moves.
- */
-static int dropdown_min_width(const rmgui_style_resolved_t *rs,
-                              const rmgui_style_snapshot_t *style)
-{
-    rmgui_paint_inset_t inset =
-        rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs);
-    int widest = 0;
-    int i;
-    for (i = 0; i < DROPDOWN_OPTIONS; ++i) {
-        int width = rmgui_font_measure(DROPDOWN_LABELS[i], rs->font_px);
-        if (width > widest)
-            widest = width;
-    }
-    return widest + style->dropdown.chevron_w + 2 * inset.x;
-}
-
-static int add_dropdown_extras(int parent, const rmgui_style_snapshot_t *style)
+static int add_dropdown_extras(int parent)
 {
     rmgui_layout_node_t box = node_new(node_id(TAG_PANEL, 1u), RMGUI_LAYOUT_NODE_KIND_VBOX);
     size_t box_index = 0;
     rmgui_style_resolved_t rs;
     int i;
 
-    if (rmgui_style_resolve(style, RMGUI_STYLE_CLASS_LIST_ROW,
-                         RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX, SHEET_SCALE,
-                         &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     if (add_paragraph(parent,
                       text_slot(NULL,
@@ -256,30 +229,28 @@ static int add_dropdown_extras(int parent, const rmgui_style_snapshot_t *style)
  * the closed row exactly as the kernel's own overlay contract places it.
  * Its rows are LIST_ROW specimens with their own state sets.
  */
-static int add_dropdown_popup(int layer, size_t anchor_node,
-                              const rmgui_style_snapshot_t *style)
+static int add_dropdown_popup(int layer, size_t anchor_node)
 {
     rmgui_layout_overlay_t overlay;
     rmgui_layout_node_t popup;
+    rmgui_layout_node_t anchor = node_declared(anchor_node);
     uint16_t handle = 0;
     size_t popup_index = 0;
     rmgui_style_resolved_t rs;
     int i;
 
-    if (rmgui_style_resolve(style, RMGUI_STYLE_CLASS_LIST_ROW,
-                         RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX, SHEET_SCALE,
-                         &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     memset(&overlay, 0, sizeof overlay);
     overlay.id = node_id(TAG_OVERLAY, 0);
-    overlay.anchor_id = g.kernel.nodes[anchor_node].id;
+    overlay.anchor_id = anchor.id;
     overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
     overlay.placement = RMGUI_LAYOUT_PLACE_BELOW;
     if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
         return -1;
     popup = node_new(overlay.id, RMGUI_LAYOUT_NODE_KIND_VBOX);
     popup.overlay = handle;
-    popup.preferred_w = g.kernel.nodes[anchor_node].min_w;
+    popup.preferred_w = anchor.min_w;
     popup.preferred_h = DROPDOWN_OPTIONS * rs.min_h + 2;
     popup.pad_l = popup.pad_t = popup.pad_r = popup.pad_b = 1;
     popup.align = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -328,8 +299,7 @@ static int add_radio_extras(int parent, const rmgui_style_resolved_t *rs)
         decl.index = i;
         decl.text = DENSITY_LABELS[i];
         decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        decl.preferred_w = rs->indicator_size + 12 +
-                           rmgui_font_measure(DENSITY_LABELS[i], rs->font_px);
+        decl.preferred_w = rmgui_choice_measure(rs, DENSITY_LABELS[i]).w;
         decl.min_h = rs->min_h;
         decl.focusable = 1;
         if (add_specimen((int)row_index, &decl, NULL) != 0)
@@ -350,7 +320,7 @@ static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
                       text_slot(NULL,
                                 "Three tabs over one panel, selected by "
                                 "click or by Left/Right through "
-                                "uk_content_tabs: the shelf "
+                                "rmgui_tab_input: the shelf "
                                 "rule under the strip and the selected tab's "
                                 "missing bottom edge are what make a row of "
                                 "tabs read as tabs."),
@@ -385,7 +355,7 @@ static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
     return 0;
 }
 
-static int add_page_body(int sheet, const rmgui_style_snapshot_t *style)
+static int add_page_body(int sheet)
 {
     int page = g.page;
     rmgui_style_class_t class_id = page_class(page);
@@ -393,8 +363,7 @@ static int add_page_body(int sheet, const rmgui_style_snapshot_t *style)
     specimen_decl_t live;
     size_t live_node = 0;
 
-    if (rmgui_style_resolve(style, class_id, RMGUI_STYLE_STATE_NORMAL,
-                         SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+    if (resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     memset(&live, 0, sizeof live);
     live.class_id = class_id;
@@ -411,9 +380,10 @@ static int add_page_body(int sheet, const rmgui_style_snapshot_t *style)
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
         live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live.text = DROPDOWN_LABELS[g.dropdown_selected];
+        live.text = DROPDOWN_LABELS[g.dropdown.selected];
         live.preferred_h = rs.min_h;
-        live.min_w = dropdown_min_width(&rs, style);
+        live.min_w = rmgui_dropdown_measure(&rs, DROPDOWN_LABELS,
+                                            DROPDOWN_OPTIONS).w;
         break;
     case RMGUI_STYLE_CLASS_SLIDER:
         live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
@@ -423,8 +393,7 @@ static int add_page_body(int sheet, const rmgui_style_snapshot_t *style)
     case RMGUI_STYLE_CLASS_RADIO:
         live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live.text = "Enabled";
-        live.preferred_w = rs.indicator_size + 12 +
-                           rmgui_font_measure("Enabled", rs.font_px);
+        live.preferred_w = rmgui_choice_measure(&rs, live.text).w;
         live.min_h = rs.min_h;
         break;
     case RMGUI_STYLE_CLASS_FIELD:
@@ -445,8 +414,11 @@ static int add_page_body(int sheet, const rmgui_style_snapshot_t *style)
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
         live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live.text = "Copy";
-        rmgui_context_menu_measure(&rs, &live.preferred_w,
-                                       &live.preferred_h);
+        {
+            rmgui_size_t size = rmgui_context_menu_measure(&rs);
+            live.preferred_w = size.w;
+            live.preferred_h = size.h;
+        }
         break;
     case RMGUI_STYLE_CLASS_WINDOW_FRAME:
     default:
@@ -488,10 +460,10 @@ static int add_page_body(int sheet, const rmgui_style_snapshot_t *style)
         return add_specimen(sheet, &wrap, NULL);
     }
     case RMGUI_STYLE_CLASS_DROPDOWN:
-        if (add_dropdown_extras(sheet, style) != 0)
+        if (add_dropdown_extras(sheet) != 0)
             return -1;
-        if (g.dropdown_open &&
-            add_dropdown_popup((int)g.root, live_node, style) != 0)
+        if (g.dropdown.open &&
+            add_dropdown_popup((int)g.root, live_node) != 0)
             return -1;
         return 0;
     case RMGUI_STYLE_CLASS_SLIDER:
@@ -526,15 +498,16 @@ static int add_page_body(int sheet, const rmgui_style_snapshot_t *style)
                       "The RMGui context-menu element owns Cut, Copy, Paste "
                       "and Select all in that order. The live state set is "
                       "applied to Copy; Paste is disabled to demonstrate the "
-                      "same combinable state model."),
+                      "same combinable state model, and picking an action "
+                      "emits it."),
             -1, 1, 0, 0);
     case RMGUI_STYLE_CLASS_WINDOW_FRAME:
     default:
         return add_paragraph(sheet,
                              text_slot(NULL,
-                                       "One window declared through "
-                                       "rmgui_window_frame_metrics and "
-                                       "rmgui_window_frame_catalog, painted by "
+                                       "One window arranged by "
+                                       "rmgui_window_frame_arrange and "
+                                       "painted by "
                                        "rmgui_window_frame_paint: "
                                        "hover or focus it for the active "
                                        "title, and clicking the close face "
@@ -550,23 +523,21 @@ int build_page(void)
     rmgui_layout_node_t body;
     rmgui_layout_node_t sheet;
     rmgui_layout_node_t status;
-    const rmgui_style_snapshot_t *style = rmgui_style_current();
     size_t page_index = 0;
     size_t body_index = 0;
     size_t sheet_index = 0;
     size_t index = 0;
     int page = g.page;
 
-    if (style == NULL)
-        return -1;
-    /* Focus is retained by node ID across a rebuild: opening a popup or
-     * resizing the sheet must not silently drop the caret. */
+    /* Focus is retained by node ID across a rebuild: resizing the sheet must
+     * not silently drop the caret. An open popup is an input scope of its
+     * own that holds no focusable node, so opening one drops the focus. */
     {
         int focused = focused_node();
-        g.focus_id = focused >= 0 ? g.kernel.nodes[focused].id : 0;
+        g.focus_id = focused >= 0 && !g.dropdown.open
+                         ? node_declared((size_t)focused).id : 0;
     }
-    if (rmgui_layout_nodes_reset(&g.kernel, g.slot) != 0)
-        return -1;
+    rmgui_layout_reset(&g.kernel);
     g.text_count = 0;
     g.specimen_count = 0;
     g.variable_count = 0;
@@ -603,7 +574,7 @@ int build_page(void)
                       text_slot(NULL,
                                 "RMGui tester — page %d/%d: %s. One live "
                                 "element per page, painted by "
-                                "rmgui/ui_widget.c from a record "
+                                "its rmgui/elements painter from a record "
                                 "rmgui_style_resolve resolved for the state SET "
                                 "the label beside it reports. The sheet "
                                 "re-places at every window size.",
@@ -636,7 +607,7 @@ int build_page(void)
         if (add_kernel_body((int)sheet_index) != 0)
             return -1;
     } else {
-        if (add_page_body((int)sheet_index, style) != 0)
+        if (add_page_body((int)sheet_index) != 0)
             return -1;
         if (add_inspector((int)body_index) != 0)
             return -1;

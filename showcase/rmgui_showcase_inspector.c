@@ -66,6 +66,8 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     int label_slot = -1;
     int channel;
 
+    const char *name = rmgui_style_field_name(row);
+
     memset(var, 0, sizeof *var);
     var->kind = var_kind_of(row);
     var->minimum = row->min;
@@ -73,11 +75,11 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     (void)snprintf(var->label, sizeof var->label, "%s.%s",
                    rmgui_style_schema_section_name(
                        (rmgui_style_section_t)row->section),
-                   row->field);
+                   name);
     var->live = style == NULL ? 1 : field_moves_a_pixel(style, row);
     var->consumer = var->live ? "" : consumer_of(row);
     (void)snprintf(var->field, sizeof var->field, "%s%s",
-                   var->live ? "" : "* ", row->field);
+                   var->live ? "" : "* ", name);
     g.variable_rows[slot] = row;
 
     line.gap = VAR_GAP;
@@ -88,11 +90,11 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     g.variable_nodes[slot] = line_index;
 
     if (var->live) {
-        if (add_label((int)line_index, row->field, -1, 0, VAR_ROW_H,
+        if (add_label((int)line_index, name, -1, 0, VAR_ROW_H,
                       &label_index) != 0)
             return -1;
     } else {
-        const char *text = text_slot(&label_slot, "* %s", row->field);
+        const char *text = text_slot(&label_slot, "* %s", name);
         if (add_label((int)line_index, text, label_slot, 1, VAR_ROW_H,
                       &label_index) != 0)
             return -1;
@@ -182,21 +184,23 @@ static int child_min_w(const rmgui_layout_node_t *child)
  */
 static int inspector_min_w(size_t column_index)
 {
-    int row = g.kernel.nodes[column_index].first_child;
+    int row = rmgui_layout_links(&g.kernel, column_index).first_child;
     int widest = 0;
-    for (; row >= 0; row = g.kernel.nodes[row].next_sibling) {
-        const rmgui_layout_node_t *line = &g.kernel.nodes[row];
-        int child = line->first_child;
-        int total = line->pad_l + line->pad_r;
+    for (; row >= 0; row = rmgui_layout_links(&g.kernel, (size_t)row).next_sibling) {
+        rmgui_layout_node_t line = node_declared((size_t)row);
+        int child = rmgui_layout_links(&g.kernel, (size_t)row).first_child;
+        int total = line.pad_l + line.pad_r;
         int children = 0;
-        if (line->kind != RMGUI_LAYOUT_NODE_KIND_HBOX)
+        if (line.kind != RMGUI_LAYOUT_NODE_KIND_HBOX)
             continue;
-        for (; child >= 0; child = g.kernel.nodes[child].next_sibling) {
-            total += child_min_w(&g.kernel.nodes[child]);
+        for (; child >= 0;
+             child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling) {
+            rmgui_layout_node_t declared = node_declared((size_t)child);
+            total += child_min_w(&declared);
             ++children;
         }
         if (children > 1)
-            total += (children - 1) * (int)line->gap;
+            total += (children - 1) * line.gap;
         if (total > widest)
             widest = total;
     }
@@ -227,7 +231,7 @@ static int group_row_min_w(const rmgui_style_field_t *const *fields, size_t coun
         int children;
         int total;
         (void)snprintf(label, sizeof label, "%s%s", live ? "" : "* ",
-                       row->field);
+                       rmgui_style_field_name(row));
         switch (var_kind_of(row)) {
         case RMGUI_VAR_COLOR:
             controls = RMGUI_SHOWCASE_MAX_CHANNELS * VAR_TRACK_MIN_W;
@@ -252,6 +256,17 @@ static int group_row_min_w(const rmgui_style_field_t *const *fields, size_t coun
     return widest;
 }
 
+/* The last child `parent` holds, or `parent` itself when it has none. */
+static size_t last_child(size_t parent)
+{
+    size_t last = parent;
+    int child = rmgui_layout_links(&g.kernel, parent).first_child;
+    for (; child >= 0;
+         child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling)
+        last = (size_t)child;
+    return last;
+}
+
 /*
  * The inspector column: group tabs, the field page it is showing, one control
  * row per visible schema field, and the two actions that make the page a
@@ -260,7 +275,7 @@ static int group_row_min_w(const rmgui_style_field_t *const *fields, size_t coun
  */
 int add_inspector(int parent)
 {
-    const rmgui_style_snapshot_t *style = rmgui_style_current();
+    const rmgui_style_snapshot_t *style = &g.style;
     const rmgui_style_field_t *fields[256];
     rmgui_layout_node_t column = node_new(node_id(TAG_INSPECTOR, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 1u), RMGUI_LAYOUT_NODE_KIND_HBOX);
@@ -272,7 +287,6 @@ int add_inspector(int parent)
     size_t actions_index = 0;
     size_t total;
     size_t first;
-    size_t paging_index = 0;
     size_t i;
     int group;
     int pages;
@@ -375,7 +389,6 @@ int add_inspector(int parent)
      * spelling this sentence can ever take for the group, which is a
      * function of the group alone.
      */
-    paging_index = g.kernel.node_count; /* rmgui_layout_node_add appends in order */
     if (add_paragraph((int)column_index,
                       text_slot(NULL, PAGING_PROSE_FMT,
                                 total == 0 ? 0 : first + 1u,
@@ -386,7 +399,7 @@ int add_inspector(int parent)
                                 total, g.field_page + 1, pages),
                       -1, 1, 0, 0) != 0)
         return -1;
-    g.paging_node = paging_index;
+    g.paging_node = last_child(column_index);
 
     g.variable_count = 0;
     for (i = first;
@@ -431,8 +444,10 @@ int add_inspector(int parent)
     {
         int minimum = inspector_min_w(column_index);
         int group_minimum = group_row_min_w(fields, total, style);
-        g.kernel.nodes[column_index].min_w =
-            group_minimum > minimum ? group_minimum : minimum;
+        rmgui_layout_node_t declared = node_declared(column_index);
+        declared.min_w = group_minimum > minimum ? group_minimum : minimum;
+        if (rmgui_layout_update(&g.kernel, column_index, &declared) != 0)
+            return -1;
     }
     return 0;
 }
@@ -453,7 +468,6 @@ int add_inspector(int parent)
 int inspector_rows_that_fit(void)
 {
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
-    const rmgui_layout_node_t *column;
     int child;
     int others = 0;
     int fixed = 0;
@@ -464,14 +478,14 @@ int inspector_rows_that_fit(void)
     if (snapshot == NULL || g.inspector_node == 0 ||
         g.inspector_node >= snapshot->node_count)
         return rows_per_page();
-    column = &g.kernel.nodes[g.inspector_node];
-    gap = (int)column->gap;
+    gap = node_declared(g.inspector_node).gap;
     if (g.variable_count > 0)
         row_h = snapshot->nodes[g.variable_nodes[0]].rect.h;
     if (row_h <= 0)
         row_h = VAR_ROW_H;
-    for (child = column->first_child; child >= 0;
-         child = g.kernel.nodes[child].next_sibling) {
+    for (child = rmgui_layout_links(&g.kernel, g.inspector_node).first_child;
+         child >= 0;
+         child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling) {
         int slot;
         int is_row = 0;
         int height = snapshot->nodes[child].rect.h;
@@ -529,11 +543,15 @@ int rmgui_showcase_group(void)
 
 int rmgui_showcase_select_group(int group)
 {
+    uint64_t focus = 0;
     if (!g.ready || !playground_active() || group < 0 ||
         group >= group_count_of(g.page))
         return -1;
     if (group == g.group)
         return 0;
+    if (rmgui_tab_select(&g.group_tabs, (size_t)group, 0, RMGUI_TAB_FOCUS_KEEP,
+                         &focus) != 0)
+        return -1;
     g.group = group;
     g.field_page = 0;
     g.value_row = -1;

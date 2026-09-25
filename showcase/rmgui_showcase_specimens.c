@@ -11,81 +11,81 @@
 /* ------------------------------------------------------------- specimens */
 
 /*
- * The live element's state SET: every flag is independent,
- * so SELECTED+FOCUSED is both, and the DISABLED toggle composes with whatever
- * else is true. This is the whole of the host's state decision.
+ * The live element's state SET: HOVER, PRESSED and FOCUSED are what the
+ * element's own input function tracked, DISABLED is the host's toggle
+ * written into the element, and SELECTED is the host's demonstration bit a
+ * completed click toggles — except on the RADIO page, whose checkbox owns
+ * its selection. The live tab is a strip of one, which is always its own
+ * selection, so its SELECTED is the host's bit too.
  */
 rmgui_style_states_t live_states(void)
 {
-    rmgui_style_states_t states = RMGUI_STYLE_STATE_NORMAL;
-    int live_node;
+    rmgui_style_states_t selected =
+        g.live_selected ? RMGUI_STYLE_STATE_SELECTED : 0u;
     if (g.live_specimen < 0)
-        return states;
-    live_node = (int)g.specimen_nodes[g.live_specimen];
-    if (g.hover_node == live_node) {
-        states |= RMGUI_STYLE_STATE_HOVER;
-        if (g.press_node == live_node)
-            states |= RMGUI_STYLE_STATE_PRESSED;
+        return RMGUI_STYLE_STATE_NORMAL;
+    switch (g.specimens[g.live_specimen].class_id) {
+    case RMGUI_STYLE_CLASS_BUTTON:
+        return g.button.states | selected;
+    case RMGUI_STYLE_CLASS_DROPDOWN:
+        return g.dropdown.states | selected;
+    case RMGUI_STYLE_CLASS_SLIDER:
+        return g.slider.states | selected;
+    case RMGUI_STYLE_CLASS_RADIO:
+        return rmgui_choice_states(&g.check, 0);
+    case RMGUI_STYLE_CLASS_FIELD:
+        return g.field_entry.states | selected;
+    case RMGUI_STYLE_CLASS_TAB:
+        return (rmgui_tab_states(&g.live_tab, 0) &
+                ~(rmgui_style_states_t)RMGUI_STYLE_STATE_SELECTED) |
+               selected;
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
+        return rmgui_context_menu_states(&g.menu,
+                                         RMGUI_CONTEXT_MENU_ACTION_COPY) |
+               (g.menu.states & RMGUI_STYLE_STATE_FOCUSED) | selected;
+    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+        return g.frame.states | selected;
+    case RMGUI_STYLE_CLASS_LIST_ROW:
+    case RMGUI_STYLE_CLASS_COUNT:
+    default:
+        return selected;
     }
-    if (focused_node() == live_node)
-        states |= RMGUI_STYLE_STATE_FOCUSED;
-    if (g.live_disabled)
-        states |= RMGUI_STYLE_STATE_DISABLED;
-    if (g.live_selected)
-        states |= RMGUI_STYLE_STATE_SELECTED;
-    return states;
 }
 
+/* A part's state set, from the element the part belongs to. */
 static rmgui_style_states_t specimen_states(int slot)
 {
-    size_t node = g.specimen_nodes[slot];
-    int hovered = g.hover_node == (int)node;
-    int pressed = g.press_node == (int)node;
-    int focused = focused_node() == (int)node;
-    rmgui_style_states_t states = RMGUI_STYLE_STATE_NORMAL;
+    size_t index = (size_t)g.specimen_meta[slot].index;
 
     switch (g.specimen_meta[slot].purpose) {
     case SPEC_LIVE:
         return live_states();
     case SPEC_OPTION:
-        if (hovered)
-            states |= RMGUI_STYLE_STATE_HOVER;
-        if (pressed)
-            states |= RMGUI_STYLE_STATE_PRESSED;
-        if (g.specimen_meta[slot].index == g.dropdown_selected)
-            states |= RMGUI_STYLE_STATE_SELECTED;
-        return states;
+        return rmgui_dropdown_option_states(&g.dropdown, index);
     case SPEC_LIST_ROW:
-        if (hovered)
-            states |= RMGUI_STYLE_STATE_HOVER;
-        if (focused)
-            states |= RMGUI_STYLE_STATE_FOCUSED;
-        if (g.specimen_meta[slot].index == g.list_selected)
-            states |= RMGUI_STYLE_STATE_SELECTED;
-        return states;
+        return rmgui_list_row_states(&g.list, index);
     case SPEC_RADIO:
-        if (hovered)
-            states |= RMGUI_STYLE_STATE_HOVER;
-        if (pressed)
-            states |= RMGUI_STYLE_STATE_PRESSED;
-        if (focused)
-            states |= RMGUI_STYLE_STATE_FOCUSED;
-        if (g.specimen_meta[slot].index == g.live_density)
-            states |= RMGUI_STYLE_STATE_SELECTED;
-        return states;
+        return rmgui_choice_states(&g.density, index);
     case SPEC_PANEL_TAB:
-        if (hovered)
-            states |= RMGUI_STYLE_STATE_HOVER;
-        if (focused)
-            states |= RMGUI_STYLE_STATE_FOCUSED;
-        if ((size_t)g.specimen_meta[slot].index == g.panel_tabs.selected)
-            states |= RMGUI_STYLE_STATE_SELECTED;
-        return states;
+        return rmgui_tab_states(&g.panel_tabs, index);
     case SPEC_STATIC:
     case SPEC_KERNEL:
     default:
         return RMGUI_STYLE_STATE_NORMAL;
     }
+}
+
+/* The Copy action of the live context menu: the part its state set is
+ * applied to, and so where a driver points at the live element. */
+rmgui_rect_t menu_live_rect(void)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t none = {0, 0, 0, 0};
+    if (g.live_specimen < 0 ||
+        resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return none;
+    return rmgui_context_menu_action_rect(g.specimens[g.live_specimen].rect,
+                                          &rs, RMGUI_CONTEXT_MENU_ACTION_COPY);
 }
 
 /*
@@ -110,7 +110,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     spec->sample_rgb = composite(bg, rs->face);
     spec->edge_x = r.x;
     spec->edge_y = r.y + r.h / 2;
-    spec->edge_rgb = composite(composite_color(bg, rs->face), rs->border);
+    spec->edge_rgb = composite(rmgui_draw_blend(bg, rs->face), rs->border);
 
     if (spec->kernel_specimen) {
         rmgui_style_resolved_t box;
@@ -124,16 +124,15 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
          * rmgui_paint_box, so its own border ring is the one pixel no arranged
          * child can reach — including the scroll row's clipped content and
          * the scrollbar the kernel places inside the viewport. */
-        if (rmgui_style_resolve(style, RMGUI_STYLE_CLASS_FIELD,
-                             RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                             SHEET_SCALE, &box) != 0) {
+        if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL,
+                    &box) != 0) {
             spec->sample_rgb = packed(bg);
             spec->edge_rgb = packed(bg);
             return;
         }
         spec->sample_x = r.x;
         spec->sample_y = r.y + r.h / 2;
-        spec->sample_rgb = composite(composite_color(bg, box.face),
+        spec->sample_rgb = composite(rmgui_draw_blend(bg, box.face),
                                      box.border);
         spec->edge_x = r.x + r.w - 1;
         spec->edge_y = r.y + r.h / 2;
@@ -150,8 +149,8 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
          * declaration instead of a snapshot of it.
          */
         if ((spec->states & RMGUI_STYLE_STATE_DISABLED) != 0 && rs->fill.a != 0) {
-            rmgui_color_t face = composite_color(bg, rs->face);
-            rmgui_color_t edge = composite_color(face, rs->border);
+            rmgui_color_t face = rmgui_draw_blend(bg, rs->face);
+            rmgui_color_t edge = rmgui_draw_blend(face, rs->border);
             spec->sample_rgb = composite(face, rs->fill);
             spec->edge_rgb = composite(edge, rs->fill);
         }
@@ -191,7 +190,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
          * travels, so its centre is derived from the value the same way the
          * painter derives it. */
         spec->edge_x = track_x +
-                       (track_w > 0 ? (g.live_value * track_w) / SLIDER_MAX
+                       (track_w > 0 ? (g.slider.value * track_w) / SLIDER_MAX
                                     : 0);
         spec->edge_y = top.y + top.h / 2;
         spec->edge_rgb = composite(bg, rs->thumb);
@@ -223,7 +222,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
         rmgui_rect_t copy = rmgui_context_menu_action_rect(
             r, rs, RMGUI_CONTEXT_MENU_ACTION_COPY);
-        rmgui_color_t surface = composite_color(bg, rs->surface);
+        rmgui_color_t surface = rmgui_draw_blend(bg, rs->surface);
         spec->sample_x = copy.x + copy.w - 2;
         spec->sample_y = copy.y + copy.h / 2;
         spec->sample_rgb = composite(surface, rs->face);
@@ -252,34 +251,22 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     }
 }
 
-/* The one style -> chrome mapping, through the library's own helper: the page
- * declares a window and the kernel produces every rect of it. */
-static int refresh_frame_chrome(const rmgui_style_resolved_t *rs, rmgui_rect_t cell)
+/* The live window's chrome, through the library's own arrangement, taken
+ * again only when its cell or the declaration changed. */
+static void refresh_frame_chrome(const rmgui_style_resolved_t *rs,
+                                 rmgui_rect_t cell)
 {
-    rmgui_window_frame_decl_t declaration;
-    rmgui_window_frame_catalog_t catalog;
-
-    g.frame_chrome_valid = 0;
-    if (cell.w <= 16 || cell.h <= 16)
-        return -1;
-    memset(&declaration, 0, sizeof declaration);
-    declaration.desktop = cell;
-    /* The four metrics the host owns rather than the style: this page has no
-     * taskbar, no clock and no cursor, so they are the minimum the chrome
-     * contract accepts. */
-    rmgui_window_frame_metrics(rs, 1, 0, 1, 1, &declaration.metrics);
-    declaration.metrics.tray_count = 0;
-    declaration.window_count = 1;
-    declaration.taskbar_count = 0;
-    declaration.windows[0].frame = inset(cell, 4);
-    declaration.windows[0].title_label_w =
-        rmgui_font_measure("Example window", rs->font_px);
-    declaration.windows[0].chrome_kind = 0;
-    if (rmgui_window_frame_catalog(&declaration, &catalog) != 0)
-        return -1;
-    g.frame_chrome = catalog.windows[0];
-    g.frame_chrome_valid = 1;
-    return 0;
+    if (g.frame_chrome_valid && g.frame_generation == g.style_generation &&
+        memcmp(&g.frame_cell, &cell, sizeof cell) == 0)
+        return;
+    g.frame_cell = cell;
+    g.frame_generation = g.style_generation;
+    g.frame_chrome_valid =
+        cell.w > 16 && cell.h > 16 &&
+        rmgui_window_frame_arrange(rs, inset(cell, 4),
+                                   rmgui_font_measure("Example window",
+                                                      rs->font_px),
+                                   &g.frame_chrome) == 0;
 }
 
 void refresh_specimens(const rmgui_style_snapshot_t *style)
@@ -295,15 +282,13 @@ void refresh_specimens(const rmgui_style_snapshot_t *style)
             continue;
         spec->rect = node->rect;
         spec->states = specimen_states(i);
-        if (rmgui_style_resolve(style,
-                             spec->kernel_specimen ? RMGUI_STYLE_CLASS_BUTTON
-                                                   : spec->class_id,
-                             spec->states, SHEET_FONT_PX, SHEET_SCALE,
-                             &rs) != 0)
+        if (resolve(spec->kernel_specimen ? RMGUI_STYLE_CLASS_BUTTON
+                                          : spec->class_id,
+                    spec->states, &rs) != 0)
             continue;
         if (spec->style_specimen &&
             spec->class_id == RMGUI_STYLE_CLASS_WINDOW_FRAME)
-            (void)refresh_frame_chrome(&rs, spec->rect);
+            refresh_frame_chrome(&rs, spec->rect);
         specimen_sample(spec, i, &rs, style);
     }
 }
@@ -492,12 +477,22 @@ int collect_hotspots(void)
         default:
             continue;
         }
-        if (push_hotspot(kind, label != NULL ? label : page_label_of(page),
-                         page, snapshot->nodes[i].rect) != 0)
-            return -1;
+        {
+            rmgui_rect_t rect = snapshot->nodes[i].rect;
+            /* The context menu's live state set is its Copy action's, so
+             * that is where a driver points at the live element. */
+            if (role->role == ROLE_SPECIMEN &&
+                g.specimen_meta[role->specimen].purpose == SPEC_LIVE &&
+                g.specimens[role->specimen].class_id ==
+                    RMGUI_STYLE_CLASS_CONTEXT_MENU)
+                rect = menu_live_rect();
+            if (push_hotspot(kind, label != NULL ? label : page_label_of(page),
+                             page, rect) != 0)
+                return -1;
+        }
     }
     /* The window's close face is inside the live cell, so it is a rect the
-     * chrome catalog produced rather than a node of its own. */
+     * chrome arrangement produced rather than a node of its own. */
     if (g.frame_chrome_valid && !page_is_kernel(g.page) &&
         page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW_FRAME &&
         push_hotspot("window-close", "close", g.page,

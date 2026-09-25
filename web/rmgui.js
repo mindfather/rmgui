@@ -37,7 +37,7 @@
   }
 
   /*
-   * Key codes are rmgui_key_t's declaration order
+   * Key codes are rmgui_showcase_key_t's declaration order
    * (showcase/rmgui_showcase.h): the C enum is the ABI.
    */
   var KEYS = {
