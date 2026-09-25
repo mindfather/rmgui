@@ -10,6 +10,7 @@
 
 #include "draw.h"
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
@@ -178,13 +179,15 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
 
 /*
  * Paints STANDARD chrome of an arranged window: outer and inner outlines,
- * the title gradient, `title` (NULL: none) cut with "..." to title_label's
- * width, and the close and minimize faces with bevels and glyphs, opaque in
- * rs's colours. A CARD window paints nothing (card chrome is the host's). No
- * pixel outside the intersection of window->frame and clip is written. fb,
- * rs or window NULL paints nothing.
+ * the title gradient, `title` (NULL: none) in `font` cut with "..." to
+ * title_label's width, and the close and minimize faces with bevels and
+ * glyphs, opaque in rs's colours. A CARD window paints nothing (card chrome
+ * is the host's). No pixel outside the intersection of window->frame and
+ * clip is written. fb, rs or window NULL paints nothing; a NULL font paints
+ * no title.
  */
-void rmgui_window_frame_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                              const rmgui_style_resolved_t *rs,
                               const rmgui_window_frame_window_t *window,
                               rmgui_rect_t clip, const char *title);
 

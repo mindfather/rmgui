@@ -305,7 +305,8 @@ rmgui_style_states_t rmgui_tab_states(const rmgui_tab_t *self, size_t tab)
     return states;
 }
 
-rmgui_size_t rmgui_tab_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_tab_measure(const rmgui_font_t *font,
+                               const rmgui_style_resolved_t *rs,
                                const char *label)
 {
     rmgui_size_t size = {0, 0};
@@ -314,7 +315,9 @@ rmgui_size_t rmgui_tab_measure(const rmgui_style_resolved_t *rs,
     if (rs == NULL)
         return size;
     inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TAB, rs);
-    size.w = rmgui_font_measure(label != NULL ? label : "", rs->font_px) +
+    size.w = (label != NULL ? rmgui_font_measure(font, label, strlen(label),
+                                                 rs->font_px)
+                            : 0) +
              2 * inset.x;
     size.h = rs->line_height + 2 * inset.y;
     if (size.h < rs->min_h)
@@ -322,8 +325,9 @@ rmgui_size_t rmgui_tab_measure(const rmgui_style_resolved_t *rs,
     return size;
 }
 
-void rmgui_tab_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                     rmgui_rect_t rect, rmgui_rect_t clip, const char *label)
+void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                     const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                     rmgui_rect_t clip, const char *label)
 {
     rmgui_rect_t bound;
     int border;
@@ -346,8 +350,10 @@ void rmgui_tab_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
         rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
                           bound, rs->border);
-    rmgui_paint_text(fb, rect, clip, rect.x + rs->pad_x, rect.y + rs->pad_y,
-                     label != NULL ? label : "", rs->font_px, rs->text);
+    if (label != NULL)
+        rmgui_paint_text(fb, font, rect, clip, rect.x + rs->pad_x,
+                         rect.y + rs->pad_y, label, strlen(label), rs->font_px,
+                         rs->text);
 }
 
 void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,

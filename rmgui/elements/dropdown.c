@@ -354,7 +354,8 @@ rmgui_style_states_t rmgui_dropdown_option_states(const rmgui_dropdown_t *self,
     return states;
 }
 
-rmgui_size_t rmgui_dropdown_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_dropdown_measure(const rmgui_font_t *font,
+                                    const rmgui_style_resolved_t *rs,
                                     const char *const *labels, size_t count)
 {
     rmgui_size_t size = {0, 0};
@@ -366,8 +367,10 @@ rmgui_size_t rmgui_dropdown_measure(const rmgui_style_resolved_t *rs,
         return size;
     inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs);
     for (i = 0; i < count; ++i) {
-        int w = rmgui_font_measure(labels[i] != NULL ? labels[i] : "",
-                                   rs->font_px);
+        int w = labels[i] != NULL
+                    ? rmgui_font_measure(font, labels[i], strlen(labels[i]),
+                                         rs->font_px)
+                    : 0;
         if (w > widest)
             widest = w;
     }
@@ -378,23 +381,16 @@ rmgui_size_t rmgui_dropdown_measure(const rmgui_style_resolved_t *rs,
     return size;
 }
 
-static void draw_text(rmgui_fb_t *fb, int x, int y, const char *text,
-                      int font_px, rmgui_rect_t ink, rmgui_color_t color)
-{
-    rmgui_font_draw_scaled_clipped(fb, x, y, text, font_px, 1.0, ink.x, ink.y,
-                                   ink.w, ink.h, color.r, color.g, color.b,
-                                   color.a);
-}
-
 /*
- * Draws `text` from (x, y) cut to `width` pixels: whole when it fits,
- * otherwise the longest prefix that leaves room for "..." followed by "..."
- * (the dots are dropped when they alone are wider than `width`). Nothing is
- * written outside `ink`.
+ * Draws `text` from (x, y) in `font` cut to `width` pixels: whole when it
+ * fits, otherwise the longest prefix that leaves room for "..." followed by
+ * "..." (the dots are dropped when they alone are wider than `width`). The
+ * cut clips the whole text, so a glyph past the prefix that overhangs into
+ * it still paints there. Nothing is written outside `ink`.
  */
-static void draw_fitted(rmgui_fb_t *fb, int x, int y, const char *text,
-                        int font_px, int width, rmgui_rect_t ink,
-                        rmgui_color_t color)
+static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
+                        const char *text, int font_px, int width,
+                        rmgui_rect_t ink, rmgui_color_t color)
 {
     size_t length = strlen(text);
     size_t take;
@@ -406,20 +402,21 @@ static void draw_fitted(rmgui_fb_t *fb, int x, int y, const char *text,
         return;
     if (width < 0)
         width = 0;
-    if (rmgui_font_fit(text, length, font_px, width) == length) {
-        draw_text(fb, x, y, text, font_px, ink, color);
+    if (rmgui_font_fit(font, text, length, font_px, width) == length) {
+        rmgui_font_draw(font, fb, ink, x, y, text, length, font_px, color);
         return;
     }
-    dots_w = rmgui_font_measure(ELLIPSIS, font_px);
-    take = rmgui_font_fit(text, length, font_px,
+    dots_w = rmgui_font_measure(font, ELLIPSIS, sizeof ELLIPSIS - 1u, font_px);
+    take = rmgui_font_fit(font, text, length, font_px,
                           width > dots_w ? width - dots_w : 0);
-    prefix_w = rmgui_font_measure_n(text, take, font_px);
+    prefix_w = rmgui_font_measure(font, text, take, font_px);
     if ((int64_t)x + prefix_w < (int64_t)cut.x + cut.w)
         cut.w = (int)((int64_t)x + prefix_w - cut.x);
     if (cut.w > 0)
-        draw_text(fb, x, y, text, font_px, cut, color);
+        rmgui_font_draw(font, fb, cut, x, y, text, length, font_px, color);
     if (dots_w <= width)
-        draw_text(fb, x + prefix_w, y, ELLIPSIS, font_px, ink, color);
+        rmgui_font_draw(font, fb, ink, x + prefix_w, y, ELLIPSIS,
+                        sizeof ELLIPSIS - 1u, font_px, color);
 }
 
 /* The one-pixel outline of `r` with rmgui_draw_rect's edge ownership. */
@@ -450,9 +447,9 @@ static void paint_chevron(rmgui_fb_t *fb, int cx, int cy, rmgui_rect_t clip,
     }
 }
 
-void rmgui_dropdown_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                          rmgui_rect_t rect, rmgui_rect_t clip,
-                          const char *label)
+void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const char *label)
 {
     rmgui_rect_t bound;
     rmgui_rect_t content;
@@ -466,7 +463,7 @@ void rmgui_dropdown_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs));
     rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->face);
     stroke_rect(fb, rect, bound, rs->border);
-    draw_fitted(fb, content.x, rect.y + (rect.h - rs->line_height) / 2,
+    draw_fitted(fb, font, content.x, rect.y + (rect.h - rs->line_height) / 2,
                 label != NULL ? label : "", rs->font_px,
                 content.w - rs->chevron_w,
                 rmgui_rect_intersect(bound, content), rs->text);

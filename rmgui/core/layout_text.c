@@ -17,8 +17,8 @@ int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
 }
 
 /* Binary search over byte offsets, each snapped down to a UTF-8 boundary:
- * the largest boundary whose prefix plus U+2026 fits wins. Candidates are
- * assembled in the kernel's text scratch. */
+ * the largest boundary whose prefix width plus the U+2026 width fits wins.
+ * Candidate prefixes are NUL-terminated in the kernel's text scratch. */
 int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                    int max_w, int natural_h, int *out_w, int *out_h,
                                    unsigned *out_bytes, uint8_t *out_ellipsis)
@@ -26,10 +26,12 @@ int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t
     static const char ellipsis[] = "\xE2\x80\xA6";
     const char *text = e->text ? e->text : "";
     size_t len = strlen(text), lo = 0, hi, best = 0;
-    int best_w = 0, best_h = 0;
+    int ellipsis_w = 0, ellipsis_h = 0, best_w, best_h;
     if (len >= RMGUI_TEXT_MEASURE_CAP ||
-        rmgui__layout_measure_text(k, e, ellipsis, 0, &best_w, &best_h) != 0)
+        rmgui__layout_measure_text(k, e, ellipsis, 0, &ellipsis_w, &ellipsis_h) != 0)
         return -1;
+    best_w = ellipsis_w;
+    best_h = ellipsis_h;
     *out_bytes = 0;
     *out_ellipsis = 0;
     if (max_w <= 0 || best_w > max_w) {
@@ -44,14 +46,14 @@ int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t
         while (bytes > 0 && bytes < len && ((unsigned char)text[bytes] & 0xc0u) == 0x80u)
             --bytes;
         memcpy(k->text_scratch, text, bytes);
-        memcpy(k->text_scratch + bytes, ellipsis, sizeof ellipsis);
+        k->text_scratch[bytes] = '\0';
         if (rmgui__layout_measure_text(k, e, k->text_scratch, 0, &w, &h) != 0)
             return -1;
-        if (w <= max_w) {
+        if ((int64_t)w + ellipsis_w <= max_w) {
             if (bytes >= best) {
                 best = bytes;
-                best_w = w;
-                best_h = h;
+                best_w = w + ellipsis_w;
+                best_h = h > ellipsis_h ? h : ellipsis_h;
             }
             lo = mid + 1;
         } else {

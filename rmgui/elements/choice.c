@@ -1,6 +1,8 @@
 /* choice.c — the choice element: checkbox and radio groups. */
 #include "choice.h"
 
+#include <string.h>
+
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
@@ -37,7 +39,8 @@ int rmgui_choice_init(rmgui_choice_t *self, rmgui_choice_kind_t kind,
     return 0;
 }
 
-rmgui_size_t rmgui_choice_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
+                                  const rmgui_style_resolved_t *rs,
                                   const char *label)
 {
     rmgui_size_t size = {0, 0};
@@ -46,7 +49,9 @@ rmgui_size_t rmgui_choice_measure(const rmgui_style_resolved_t *rs,
         return size;
     size.w = CHOICE_INDICATOR_X + rs->indicator_size + CHOICE_LABEL_GAP +
              CHOICE_RIGHT_MARGIN +
-             (label != NULL ? rmgui_font_measure(label, rs->font_px) : 0);
+             (label != NULL ? rmgui_font_measure(font, label, strlen(label),
+                                                 rs->font_px)
+                           : 0);
     size.h = rs->min_h;
     return size;
 }
@@ -99,9 +104,10 @@ static void paint_check(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                           2, 2, clip, rs->fill);
 }
 
-void rmgui_choice_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                        rmgui_rect_t rect, rmgui_rect_t clip,
-                        rmgui_choice_kind_t kind, const char *label)
+void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                        rmgui_rect_t clip, rmgui_choice_kind_t kind,
+                        const char *label)
 {
     rmgui_rect_t visible;
     rmgui_rect_t box;
@@ -123,9 +129,9 @@ void rmgui_choice_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     else
         paint_check(fb, rs, box, visible);
     if (label != NULL)
-        rmgui_paint_text(fb, rect, clip, box.x + size + CHOICE_LABEL_GAP,
+        rmgui_paint_text(fb, font, rect, clip, box.x + size + CHOICE_LABEL_GAP,
                          rect.y + (rect.h - rs->line_height) / 2, label,
-                         rs->font_px, rs->text);
+                         strlen(label), rs->font_px, rs->text);
 }
 
 rmgui_style_states_t rmgui_choice_states(const rmgui_choice_t *self,

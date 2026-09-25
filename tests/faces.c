@@ -25,11 +25,12 @@
 #define FB_H 64
 
 static int failures;
+/* The one font every face is painted in. */
+static rmgui_font_t g_font;
 
 /* The library never reads files: the test reads the font named on the
- * command line and hands the bytes to rmgui_font_init. The bytes are
- * borrowed by the service for its lifetime and are intentionally never
- * freed. */
+ * command line and hands the bytes to rmgui_font_init. g_font borrows the
+ * bytes, so they are intentionally never freed. */
 static unsigned char *boundary_load_font(const char *path, size_t *length)
 {
     FILE *fp = fopen(path, "rb");
@@ -182,11 +183,11 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
     resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &style);
     resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_PRESSED, &pressed_style);
     blank(fb);
-    rmgui_button_paint(fb, &style, WIDGET, WIDGET, "Submit");
+    rmgui_button_paint(fb, &g_font, &style, WIDGET, WIDGET, "Submit");
     expect_contained(fb, "button");
     snapshot(fb, before);
     blank(fb);
-    rmgui_button_paint(fb, &pressed_style, WIDGET, WIDGET, "Submit");
+    rmgui_button_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET, "Submit");
     EXPECT(differs(fb, before), "button pressed arm missing");
     /*
      * The DISABLED tint is a painted arm, not a host's overlay: the face
@@ -207,7 +208,7 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
         EXPECT(tint.a != 0 && tint.a != 255,
                "the builtin disabled tint is translucent");
         blank(fb);
-        rmgui_button_paint(fb, &style, WIDGET, WIDGET, "Submit");
+        rmgui_button_paint(fb, &g_font, &style, WIDGET, WIDGET, "Submit");
         face_pixel = ((size_t)(WIDGET.y + 2) * (size_t)fb->width +
                       (size_t)(WIDGET.x + 2)) * 4u;
         pixel = &fb->pixels[face_pixel];
@@ -215,7 +216,7 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
                "the enabled face samples button.normal (got %u,%u,%u)",
                pixel[0], pixel[1], pixel[2]);
         blank(fb);
-        rmgui_button_paint(fb, &disabled_style, WIDGET, WIDGET, "Submit");
+        rmgui_button_paint(fb, &g_font, &disabled_style, WIDGET, WIDGET, "Submit");
         expect_contained(fb, "button disabled");
         pixel = &fb->pixels[face_pixel];
         expect_r = (int)face.r +
@@ -230,24 +231,24 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
     resolve(RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_STATE_NORMAL, &style);
     resolve(RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
     blank(fb);
-    rmgui_choice_paint(fb, &style, WIDGET, WIDGET, RMGUI_CHOICE_KIND_CHECK,
+    rmgui_choice_paint(fb, &g_font, &style, WIDGET, WIDGET, RMGUI_CHOICE_KIND_CHECK,
                        "Enabled");
     expect_contained(fb, "checkbox");
     snapshot(fb, before);
     blank(fb);
-    rmgui_choice_paint(fb, &pressed_style, WIDGET, WIDGET,
+    rmgui_choice_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET,
                        RMGUI_CHOICE_KIND_CHECK, "Enabled");
     EXPECT(differs(fb, before), "checkbox check arm missing");
     expect_contained(fb, "checkbox checked");
     snapshot(fb, before);
     blank(fb);
-    rmgui_choice_paint(fb, &style, WIDGET, WIDGET, RMGUI_CHOICE_KIND_RADIO,
+    rmgui_choice_paint(fb, &g_font, &style, WIDGET, WIDGET, RMGUI_CHOICE_KIND_RADIO,
                        "Enabled");
     EXPECT(differs(fb, before), "radio disc arm missing");
     expect_contained(fb, "radio");
     snapshot(fb, before);
     blank(fb);
-    rmgui_choice_paint(fb, &pressed_style, WIDGET, WIDGET,
+    rmgui_choice_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET,
                        RMGUI_CHOICE_KIND_RADIO, "Enabled");
     EXPECT(differs(fb, before), "radio selected-dot arm missing");
     expect_contained(fb, "radio checked");
@@ -272,19 +273,19 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
 
     resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &style);
     blank(fb);
-    rmgui_tab_paint(fb, &style, WIDGET, WIDGET, "Elements");
+    rmgui_tab_paint(fb, &g_font, &style, WIDGET, WIDGET, "Elements");
     expect_contained(fb, "tab");
     snapshot(fb, before);
     blank(fb);
     resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
-    rmgui_tab_paint(fb, &pressed_style, WIDGET, WIDGET, "Elements");
+    rmgui_tab_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET, "Elements");
     EXPECT(differs(fb, before), "tab selected bottom-edge arm missing");
     snapshot(fb, before);
     blank(fb);
     resolve(RMGUI_STYLE_CLASS_TAB,
             RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED,
             &pressed_style);
-    rmgui_tab_paint(fb, &pressed_style, WIDGET, WIDGET, "Elements");
+    rmgui_tab_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET, "Elements");
     EXPECT(differs(fb, before), "tab focus-edge arm missing");
     blank(fb);
     rmgui_tab_paint_shelf(fb, &style, WIDGET, WIDGET,
@@ -298,13 +299,13 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
 
     resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &style);
     blank(fb);
-    rmgui_list_row_paint(fb, &style, WIDGET, WIDGET, "Row 01");
+    rmgui_list_row_paint(fb, &g_font, &style, WIDGET, WIDGET, "Row 01");
     expect_contained(fb, "list row");
 
     resolve(RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_STATE_NORMAL, &style);
     label = style.text;
     blank(fb);
-    rmgui_dropdown_paint(fb, &style, WIDGET, WIDGET, "Option 01");
+    rmgui_dropdown_paint(fb, &g_font, &style, WIDGET, WIDGET, "Option 01");
     expect_contained(fb, "dropdown closed row");
 
     memset(&scroll, 0, sizeof scroll);
@@ -327,13 +328,25 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
 
     /* Text obeys the clip rect, not the widget rect: the host relies on it. */
     blank(fb);
-    rmgui_paint_text(fb, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
-                     "Clipped text", 14, label);
+    rmgui_paint_text(fb, &g_font, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
+                     "Clipped text", 12, 14, label);
     EXPECT(painted_inside(fb, WIDGET) > 0, "text painted nothing");
+    snapshot(fb, before);
     blank(fb);
-    rmgui_paint_text(fb, WIDGET, (rmgui_rect_t){WIDGET.x, WIDGET.y, 0, 0},
-                     WIDGET.x + 2, WIDGET.y + 2, "Clipped text", 14, label);
+    rmgui_paint_text(fb, &g_font, WIDGET, (rmgui_rect_t){WIDGET.x, WIDGET.y, 0, 0},
+                     WIDGET.x + 2, WIDGET.y + 2, "Clipped text", 12, 14, label);
     EXPECT(painted_inside(fb, WIDGET) == 0, "empty clip still painted text");
+    /* Text is length-bounded: the bytes past `length` are never drawn, so a
+     * span of a longer string paints exactly what that span alone paints. */
+    blank(fb);
+    rmgui_paint_text(fb, &g_font, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
+                     "Clipped text", 7, 14, label);
+    EXPECT(differs(fb, before), "length 7 painted the whole string");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_paint_text(fb, &g_font, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
+                     "Clipped", 7, 14, label);
+    EXPECT(!differs(fb, before), "a span painted differently from its bytes");
 }
 
 /*
@@ -561,7 +574,8 @@ int main(int argc, char **argv)
     }
     font_bytes = boundary_load_font(argv[1], &font_length);
 
-    if (font_bytes == NULL || !rmgui_font_init(font_bytes, font_length)) {
+    if (font_bytes == NULL ||
+        rmgui_font_init(&g_font, font_bytes, font_length) != 0) {
         printf("FAIL font bytes: the font could not be loaded and "
                "installed\n");
         return 1;
@@ -579,6 +593,7 @@ int main(int argc, char **argv)
     check_disabled_silent();
 
     rmgui_fb_free(&fb);
+    rmgui_font_fini(&g_font);
     if (failures != 0) {
         printf("faces: %d FAILURE(S)\n", failures);
         return 1;

@@ -141,7 +141,7 @@ static int state_label_width(void)
     char name[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
     (void)rmgui_style_states_name((rmgui_style_states_t)RMGUI_STYLE_STATE_ALL, name,
                                sizeof name);
-    return rmgui_font_measure(name, SHEET_FONT_PX) + 8;
+    return rmgui_font_measure(&g.font, name, strlen(name), SHEET_FONT_PX) + 8;
 }
 
 /* The live element of one page, with the state-set label and the DISABLED
@@ -299,7 +299,7 @@ static int add_radio_extras(int parent, const rmgui_style_resolved_t *rs)
         decl.index = i;
         decl.text = DENSITY_LABELS[i];
         decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        decl.preferred_w = rmgui_choice_measure(rs, DENSITY_LABELS[i]).w;
+        decl.preferred_w = rmgui_choice_measure(&g.font, rs, DENSITY_LABELS[i]).w;
         decl.min_h = rs->min_h;
         decl.focusable = 1;
         if (add_specimen((int)row_index, &decl, NULL) != 0)
@@ -382,7 +382,7 @@ static int add_page_body(int sheet)
         live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live.text = DROPDOWN_LABELS[g.dropdown.selected];
         live.preferred_h = rs.min_h;
-        live.min_w = rmgui_dropdown_measure(&rs, DROPDOWN_LABELS,
+        live.min_w = rmgui_dropdown_measure(&g.font, &rs, DROPDOWN_LABELS,
                                             DROPDOWN_OPTIONS).w;
         break;
     case RMGUI_STYLE_CLASS_SLIDER:
@@ -393,7 +393,7 @@ static int add_page_body(int sheet)
     case RMGUI_STYLE_CLASS_RADIO:
         live.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live.text = "Enabled";
-        live.preferred_w = rmgui_choice_measure(&rs, live.text).w;
+        live.preferred_w = rmgui_choice_measure(&g.font, &rs, live.text).w;
         live.min_h = rs.min_h;
         break;
     case RMGUI_STYLE_CLASS_FIELD:

@@ -256,6 +256,8 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
 static void refresh_frame_chrome(const rmgui_style_resolved_t *rs,
                                  rmgui_rect_t cell)
 {
+    static const char title[] = "Example window";
+
     if (g.frame_chrome_valid && g.frame_generation == g.style_generation &&
         memcmp(&g.frame_cell, &cell, sizeof cell) == 0)
         return;
@@ -264,7 +266,8 @@ static void refresh_frame_chrome(const rmgui_style_resolved_t *rs,
     g.frame_chrome_valid =
         cell.w > 16 && cell.h > 16 &&
         rmgui_window_frame_arrange(rs, inset(cell, 4),
-                                   rmgui_font_measure("Example window",
+                                   rmgui_font_measure(&g.font, title,
+                                                      sizeof title - 1u,
                                                       rs->font_px),
                                    &g.frame_chrome) == 0;
 }

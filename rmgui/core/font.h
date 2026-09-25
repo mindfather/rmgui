@@ -1,109 +1,141 @@
-/* font.h — the runtime-rasterized interface font service.
+/* font.h — the runtime-rasterized interface font.
  *
  * Bytes-in: the library performs no file I/O and searches no paths. Hosts
- * obtain their face themselves and hand the bytes to rmgui_font_init before
- * any measuring or painting. The service is one process-wide instance; it is
- * not thread-safe, and every function must be called from one thread at a
- * time.
+ * obtain their face themselves and install the bytes into a caller-owned
+ * rmgui_font_t with rmgui_font_init before any measuring or painting.
  *
- * Sizes (`pixel_size`, `font_px`) are integer pixel heights; coordinates and
- * widths are framebuffer pixels. A size below 1 is
- * refused — measures answer 0 (or -1 where they return a status), painters
- * draw nothing — and the refusal counts one diagnostic. Sizes below 12 px
- * rasterize at 2x and box-downfilter once; 12 px and above rasterize
- * directly.
+ * Ownership. A font is plain caller storage of RMGUI_FONT_BYTES: the face
+ * table and the glyph-cache index live inside it, and nothing about a font
+ * lives anywhere else. rmgui_font_draw allocates on glyph-cache misses only:
+ * atlas pages (128 KiB each, at most 4) and bitmaps of glyphs too large for
+ * an atlas cell (at most 16 MiB together) stay until rmgui_font_fini, the
+ * one release site; the rasterizer's scratch is freed before the call
+ * returns. Measuring never allocates, and drawing already-cached glyphs never
+ * allocates. A zero-filled rmgui_font_t (static storage, or one released by
+ * rmgui_font_fini) holds no face: measures answer 0 (-1 where they return a
+ * status) and draws paint nothing.
  *
- * Text is strict UTF-8; each ill-formed maximal subpart counts as one
- * U+FFFD. The repertoire is printable ASCII, U+0080..U+017F, U+2022 and
- * U+FFFD. A codepoint outside the repertoire, or absent from the face, is
- * drawn and measured as the face's U+FFFD when the face has one, otherwise
- * as a box the width of the face's '?'. Measurements, fits and painting use
- * the same advances, including the face's kerning. */
+ * Threads. A `const rmgui_font_t *` parameter only reads the font; any number
+ * of threads may measure one font at once while no thread draws with it,
+ * initializes it or finalizes it. rmgui_font_draw fills the glyph cache (its
+ * `rmgui_font_t *` parameter): a font being drawn with belongs to one thread
+ * at a time, so give each drawing thread its own font.
+ *
+ * Carrier. Every library function that measures or draws text receives its
+ * font explicitly: painters take `rmgui_font_t *` as the parameter after the
+ * framebuffer, measure functions take `const rmgui_font_t *` first. State
+ * that measures between calls borrows a pointer that must outlive it: the
+ * layout kernel through its text-measure userdata
+ * (rmgui_layout_set_text_measure(k, rmgui_font_measure_layout, font)) and
+ * the field through rmgui_field_metrics_t.font.
+ *
+ * Sizes (`font_px`) are integer pixel heights; coordinates and widths are
+ * framebuffer pixels. A size below 1 measures 0 and draws nothing. Sizes
+ * below 12 px rasterize at 2x and box-downfilter once; 12 px and above
+ * rasterize directly.
+ *
+ * Text is `length` bytes of strict UTF-8 (no terminator is read); each
+ * ill-formed maximal subpart counts as one U+FFFD. The repertoire is
+ * printable ASCII, U+0080..U+017F, U+2022 and U+FFFD. A codepoint outside
+ * the repertoire, or absent from the face, is drawn and measured as the
+ * face's U+FFFD when the face has one, otherwise as a box the width of the
+ * face's '?'. Measurements, fits and painting use the same advances,
+ * including the face's kerning, so the width of a run is the distance its
+ * drawing advances the pen. */
 #ifndef RMGUI_FONT_H
 #define RMGUI_FONT_H
 
 #include "fb.h"
+#include "geom.h"
 #include <stddef.h>
 #include <stdint.h>
 
-/* Installs the face from caller-supplied TTF bytes. The bytes MUST be a
- * trusted, complete font the caller has already validated: the rasterizer is
- * stb_truetype, which is not hardened against malformed or hostile font data
- * and reads offsets taken from the font's own tables. `length` does NOT bound
- * those reads — it only caps the accepted size and identifies the buffer — so
- * a truncated or crafted face can make later measuring or painting read
- * outside `bytes`. `bytes` must be non-NULL with a nonzero `length` of at
- * most 16 MiB and must remain valid and immutable for the service's lifetime
- * (the library only borrows it). Returns 1 on success, 0 on rejection: NULL
- * or zero-length bytes, an oversize length, bytes whose header stb_truetype
- * cannot parse (a best-effort check, not validation), or — while a face is
- * live — a different buffer or length (hot face replacement is not
- * supported). A rejected call changes no state, so a later valid
- * initialization always works; initializing with the already-installed
- * buffer and length is idempotent and returns 1. */
-int rmgui_font_init(const unsigned char *bytes, size_t length);
-/* 1 once rmgui_font_init has installed a face, else 0. Never loads,
- * allocates or counts a diagnostic. */
-int rmgui_font_is_ready(void);
-/* Monotonic count of calls refused for an invalid size and of glyphs that
- * could not be drawn (heap exhaustion, or a glyph bitmap beyond the 16 MiB
- * oversize budget). A drawn string whose count did not move lost no glyph.
- * Initialization rejections are not counted. */
-uint64_t rmgui_font_diagnostic_count(void);
+/* Bytes of caller storage one font occupies: the exact size of the
+ * library's font state rounded up to max_align_t (the archive refuses to
+ * build when they disagree). */
+#define RMGUI_FONT_BYTES (sizeof(void *) == 8 ? 25024u : 20872u)
 
-/* Width in pixels of the NUL-terminated `text`; 0 for NULL or empty
- * text, an invalid size or no installed face. */
-int rmgui_font_measure(const char *text, int pixel_size);
-/* Width of the first `len` bytes of `text` (which need not be
- * NUL-terminated), saturating at INT_MAX; 0 as rmgui_font_measure. */
-int rmgui_font_measure_n(const char *text, size_t len, int pixel_size);
-/* Line advance of one text line: pixel_size + 2, saturating at INT_MAX; 0
- * for an invalid size. */
-int rmgui_font_line_height(int pixel_size);
+/* One font: an installed face and its glyph cache. Opaque; callers only
+ * allocate it (any storage duration), pass its address and zero it. */
+typedef union {
+    max_align_t alignment;
+    unsigned char bytes[RMGUI_FONT_BYTES];
+} rmgui_font_t;
 
-/* Byte length of the longest prefix of `text[0, len)` whose width is at most
- * `max_width`. Never divides a UTF-8 sequence or an ill-formed maximal
- * subpart. 0 for NULL or empty text, a negative `max_width`, an invalid size
- * or no installed face. */
-size_t rmgui_font_fit(const char *text, size_t len, int pixel_size, int max_width);
+/* Installs the face in `ttf[0, length)` into `font`, with an empty glyph
+ * cache. The bytes MUST be a trusted, complete font the caller has already
+ * validated: the rasterizer is stb_truetype, which is not hardened against
+ * malformed or hostile font data and reads offsets taken from the font's own
+ * tables. `length` does NOT bound those reads — it only caps the accepted
+ * size — so a truncated or crafted face can make later measuring or painting
+ * read outside `ttf`. `ttf` is borrowed: it must stay valid and unchanged
+ * until rmgui_font_fini. `font` must not hold a live face (fresh storage, or
+ * released by rmgui_font_fini): initializing over a live face leaks its
+ * glyph cache. Returns 0, or -1 with `font` unchanged for a NULL `font` or
+ * `ttf`, a `length` of 0 or above 16 MiB, or bytes whose header stb_truetype
+ * cannot parse (a best-effort check, not validation). */
+int rmgui_font_init(rmgui_font_t *font, const unsigned char *ttf,
+                    size_t length);
+/* Frees everything drawing allocated for `font` and zero-fills it, so it
+ * holds no face and may be initialized again. Cannot fail; NULL is
+ * ignored. */
+void rmgui_font_fini(rmgui_font_t *font);
+/* Monotonic count of glyphs rmgui_font_draw skipped since initialization
+ * because the glyph cache could not store them (heap exhaustion, or a glyph
+ * bitmap beyond the 16 MiB oversize budget). A draw that left the count
+ * unchanged painted every glyph. 0 for NULL. */
+uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font);
 
-/* rmgui_text_measure_fn over this font; `userdata` is ignored. With
- * `max_w` <= 0 it measures `text` as one line: *out_w = width, *out_h = line
- * height. With `max_w` > 0 it wraps `text` exactly as the painters do, with
+/* Width in pixels of `text[0, length)` at `font_px`, saturating at INT_MAX;
+ * the distance rmgui_font_draw advances the pen over the same bytes. 0 for
+ * a NULL font or text, an empty text, `font_px` < 1 or a font holding no
+ * face. */
+int rmgui_font_measure(const rmgui_font_t *font, const char *text,
+                       size_t length, int font_px);
+/* Line advance of one text line: font_px + 2, saturating at INT_MAX; 0 for
+ * `font_px` < 1. The same for every face, so it takes no font. */
+int rmgui_font_line_height(int font_px);
+/* Byte length of the longest prefix of `text[0, length)` whose width is at
+ * most `max_w`. Never divides a UTF-8 sequence or an ill-formed maximal
+ * subpart. 0 for a NULL font or text, an empty text, a negative `max_w`,
+ * `font_px` < 1 or a font holding no face. */
+size_t rmgui_font_fit(const rmgui_font_t *font, const char *text,
+                      size_t length, int font_px, int max_w);
+
+/* rmgui_text_measure_fn over the rmgui_font_t `font` points to (the
+ * layout kernel's userdata). With `max_w` <= 0 it measures the
+ * NUL-terminated `text` as one line: *out_w = width, *out_h = line height.
+ * With `max_w` > 0 it wraps `text` exactly as the painters do, with
  * rmgui_text_flow_line_prefix over rmgui_font_measure_prefix: *out_w is the
  * widest line clamped to `max_w`, *out_h the sum of the line heights (one
- * line for empty text). Returns 0, or -1 with the outputs unchanged for NULL
- * `text`/outputs, an invalid size, no installed face, or (with `max_w` > 0)
- * text of RMGUI_TEXT_MEASURE_CAP bytes or more. */
-int rmgui_font_measure_layout(void *userdata, const char *text, int font_px,
-                          int max_w, int *out_w, int *out_h);
-/* rmgui_text_prefix_fn over this font; `userdata` is ignored. Writes the
- * width of `text[start, end)` and the line height. `storage` is a zeroed
+ * line for empty text). Returns 0, or -1 with the outputs unchanged for a
+ * NULL `font`, `text` or output, `font_px` < 1, a font holding no face, or
+ * (with `max_w` > 0) text of RMGUI_TEXT_MEASURE_CAP bytes or more. */
+int rmgui_font_measure_layout(const void *font, const char *text, int font_px,
+                              int max_w, int *out_w, int *out_h);
+/* rmgui_text_prefix_fn over the rmgui_font_t `font` points to. Writes the
+ * width of `text[start, end)` and the line height. `cursor` is a zeroed
  * rmgui_text_prefix_cursor_t (text.h); successive calls with one cursor must
- * pass the same `text`, `length`, `start` and `font_px` and a
+ * pass the same `font`, `text`, `length`, `start` and `font_px` and a
  * non-decreasing `end`, and cost only the bytes `end` advanced. Returns 0,
  * or -1 for NULL arguments, `start > end`, `end > length`, a cursor reused
- * against different arguments or a retreating `end`, an invalid size or no
- * installed face. `text` must stay unchanged while the cursor is in use. */
-int rmgui_font_measure_prefix(void *userdata, const char *text, size_t length,
-                          size_t start, size_t end, int font_px, void *storage,
-                          int *out_w, int *out_h);
+ * against different arguments or a retreating `end`, `font_px` < 1 or a
+ * font holding no face. `text` must stay unchanged while the cursor is in
+ * use. */
+int rmgui_font_measure_prefix(const void *font, const char *text,
+                              size_t length, size_t start, size_t end,
+                              int font_px, void *cursor, int *out_w,
+                              int *out_h);
 
-/* Paints the NUL-terminated `text` with its line box's top-left at
- * (x, y) in color (r, g, b) at
- * coverage-scaled opacity `a`, blended over the framebuffer and clipped to
- * it. Nothing is drawn for a NULL framebuffer or text, `a` == 0, an invalid
- * size or no installed face. */
-void rmgui_font_draw(rmgui_fb_t *fb, int x, int y, const char *text,
-                 int pixel_size, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
-/* rmgui_font_draw at the size round(pixel_size * scale) (at least 1),
- * clipped also to the half-open rectangle (clip_x, clip_y, clip_w,
- * clip_h). At scale 1.0 the size is `pixel_size` exactly. Nothing is drawn
- * for an empty clip or a non-positive or overflowing scale (the latter two
- * count a diagnostic). */
-void rmgui_font_draw_scaled_clipped(
-    rmgui_fb_t *fb, int x, int y, const char *text, int pixel_size,
-    double scale, int clip_x, int clip_y, int clip_w, int clip_h,
-    uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+/* Paints `text[0, length)` at `font_px` with its line box's top-left at
+ * (x, y) in `color`, coverage scaling `color.a`, blended over the
+ * framebuffer. Writes only pixels inside `clip` and the framebuffer. A glyph
+ * the cache cannot store is skipped and counted by
+ * rmgui_font_dropped_glyphs. Nothing is drawn for a NULL font, framebuffer
+ * or text, `color.a` == 0, an empty `clip`, `font_px` < 1 or a font holding
+ * no face. */
+void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
+                     int x, int y, const char *text, size_t length,
+                     int font_px, rmgui_color_t color);
 
 #endif /* RMGUI_FONT_H */

@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
@@ -23,29 +24,31 @@ typedef struct {
 } rmgui_button_t;
 
 /*
- * Minimum outer size of a BUTTON face showing `label` (NULL = empty):
- * the label flowed with rmgui_text_flow_line_prefix at wrap width
+ * Minimum outer size of a BUTTON face showing `label` (NULL = empty) in
+ * `font`: the label flowed with rmgui_text_flow_line_prefix at wrap width
  * `max_w - 2 * inset.x` (unbounded when `max_w <= 0`), plus the
  * rmgui_paint_face_inset on both sides. The height is at least `rs->min_h`
  * and the width at least `rs->min_w`. `rs` is resolved for BUTTON; a NULL
  * `rs` yields {0, 0}. A label of RMGUI_TEXT_MEASURE_CAP bytes or more, or
- * one the installed font cannot measure, measures as an empty label.
+ * one `font` cannot measure (NULL, or holding no face), measures as an
+ * empty label.
  */
-rmgui_size_t rmgui_button_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
+                                  const rmgui_style_resolved_t *rs,
                                   const char *label, int max_w);
 
 /*
  * Paints the button face (`rs->face`, one-pixel `rs->border` stroke), then
- * `label` flowed at the content-box width exactly as rmgui_button_measure
- * flows it, each line centred horizontally and the block centred
- * vertically (one pixel lower under PRESSED), in `rs->text`; under DISABLED
- * `rs->fill` is composited over the whole face last. Writes only pixels
- * inside the intersection of `rect` and `clip`. NULL `fb` or `rs` paints
- * nothing; NULL `label` paints no label.
+ * `label` in `font` flowed at the content-box width exactly as
+ * rmgui_button_measure flows it, each line centred horizontally and the
+ * block centred vertically (one pixel lower under PRESSED), in `rs->text`;
+ * under DISABLED `rs->fill` is composited over the whole face last. Writes
+ * only pixels inside the intersection of `rect` and `clip`. NULL `fb` or
+ * `rs` paints nothing; NULL `label` or `font` paints no label.
  */
-void rmgui_button_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                        rmgui_rect_t rect, rmgui_rect_t clip,
-                        const char *label);
+void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                        rmgui_rect_t clip, const char *label);
 
 /*
  * Applies one event to the button whose arranged rect is `rect`.

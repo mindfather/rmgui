@@ -58,6 +58,9 @@
 extern int rmgui_conf_test_checks;
 extern int rmgui_conf_test_samples;
 extern int rmgui_conf_test_emit_samples;
+/* The one font every specimen is measured and painted in, installed by
+ * main.c before any check runs. Defined in main.c. */
+extern rmgui_font_t rmgui_conf_font;
 
 /* ---- fixture types ---- */
 

@@ -86,7 +86,8 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
     rmgui_color_t border = rmgui_conf_test_tinted(rmgui_draw_blend(raw_face, d->border), d, st);
     rmgui_color_t ink = rmgui_conf_test_tinted(rmgui_draw_blend(raw_face, d->text), d, st);
     int line_height = rmgui_font_line_height(rs->font_px);
-    int text_w = rmgui_font_measure(SPECIMEN_TEXT, rs->font_px);
+    int text_w = rmgui_font_measure(&rmgui_conf_font, SPECIMEN_TEXT,
+                                    sizeof SPECIMEN_TEXT - 1u, rs->font_px);
 
     /*
      * The box model of §2.1: the one-pixel stroke is reserved OUTSIDE the

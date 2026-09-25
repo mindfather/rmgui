@@ -12,11 +12,14 @@
 #define RMGUI_TEXT_MEASURE_CAP 4096
 
 /* Measures NUL-terminated `text` at `font_px`: max_w 0 measures one
- * unwrapped line, max_w > 0 the text wrapped at that width. Returns 0 with
- * *out_w >= 0 and *out_h >= 0 (the line breaker additionally requires
- * *out_h >= 1); any other return is a failure the caller propagates. */
-typedef int (*rmgui_text_measure_fn)(void *ud, const char *text, int font_px,
-                                  int max_w, int *out_w, int *out_h);
+ * unwrapped line, max_w > 0 the text wrapped at that width. `ud` is the
+ * provider's context (for the built-in font, the rmgui_font_t), which a
+ * measurement only reads. Returns 0 with *out_w >= 0 and *out_h >= 0 (the
+ * line breaker additionally requires *out_h >= 1); any other return is a
+ * failure the caller propagates. */
+typedef int (*rmgui_text_measure_fn)(const void *ud, const char *text,
+                                     int font_px, int max_w, int *out_w,
+                                     int *out_h);
 #define RMGUI_TEXT_PREFIX_CURSOR_BYTES 64u
 /* Opaque provider state for one forward scan; zero it before the first call. */
 typedef union {
@@ -28,7 +31,7 @@ typedef union {
  * the same text and start with non-decreasing `end`. Same return contract
  * as rmgui_text_measure_fn. */
 typedef int (*rmgui_text_prefix_fn)(
-    void *ud, const char *text, size_t length, size_t start, size_t end,
+    const void *ud, const char *text, size_t length, size_t start, size_t end,
     int font_px, void *cursor, int *out_w, int *out_h);
 /* One broken line: text[offset, end) is painted; the next line starts at
  * `next` (after trailing blanks and a consumed newline). */
@@ -39,13 +42,13 @@ typedef struct { size_t end, next; int width, height; } rmgui_text_line_t;
  * codepoint). A newline always ends the line. 0 on success; -1 on bad
  * arguments or a measure failure. */
 int rmgui_text_flow_line(const char *text, size_t length, size_t offset,
-    int font_px, int max_w, rmgui_text_measure_fn measure, void *userdata,
-    rmgui_text_line_t *line);
+    int font_px, int max_w, rmgui_text_measure_fn measure,
+    const void *userdata, rmgui_text_line_t *line);
 /* rmgui_text_flow_line through an exact-prefix provider, linear in the line
  * length; `prefix` NULL falls back to rmgui_text_flow_line. */
 int rmgui_text_flow_line_prefix(
     const char *text, size_t length, size_t offset, int font_px, int max_w,
     rmgui_text_measure_fn measure, rmgui_text_prefix_fn prefix,
-    void *userdata, rmgui_text_line_t *line);
+    const void *userdata, rmgui_text_line_t *line);
 
 #endif /* RMGUI_TEXT_H */

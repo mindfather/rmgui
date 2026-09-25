@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
@@ -92,21 +93,24 @@ uint64_t rmgui_tab_panel(const rmgui_tab_t *self);
 uint64_t rmgui_tab_enter(const rmgui_tab_t *self);
 
 /*
- * Minimum outer size of one tab: the label plus the TAB face inset on both
- * sides; height max(rs->min_h, rs->line_height + both vertical insets). rs
- * NULL returns {0, 0}; a NULL label measures as empty.
+ * Minimum outer size of one tab: the label in `font` plus the TAB face
+ * inset on both sides; height max(rs->min_h, rs->line_height + both
+ * vertical insets). rs NULL returns {0, 0}; a NULL label measures as empty.
  */
-rmgui_size_t rmgui_tab_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_tab_measure(const rmgui_font_t *font,
+                               const rmgui_style_resolved_t *rs,
                                const char *label);
 
 /*
  * Paints one tab into `rect`: face, border_w edges in rs->border on three
- * sides (four unless rs->states has SELECTED), and `label` at the padding
- * origin. No pixel outside the intersection of rect and clip is written. fb
- * or rs NULL paints nothing; a NULL label paints as empty.
+ * sides (four unless rs->states has SELECTED), and `label` in `font` at the
+ * padding origin. No pixel outside the intersection of rect and clip is
+ * written. fb or rs NULL paints nothing; a NULL label paints as empty and a
+ * NULL font paints no label.
  */
-void rmgui_tab_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                     rmgui_rect_t rect, rmgui_rect_t clip, const char *label);
+void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                     const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                     rmgui_rect_t clip, const char *label);
 
 /*
  * Paints the shelf a strip of tabs sits on: a border_w-thick rule (1 when

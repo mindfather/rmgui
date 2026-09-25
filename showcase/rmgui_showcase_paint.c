@@ -12,14 +12,14 @@ static const int DETENTS[] = {SLIDER_MAX / 4, 3 * SLIDER_MAX / 4};
 
 /* --------------------------------------------------------------- painting */
 
-/* A field's text metrics: the record's font through the exact prefix
- * measurer, at least one row. */
+/* A field's text metrics: the record's size in the page's font, at least
+ * one row. */
 rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs)
 {
     rmgui_field_metrics_t metrics;
     int line_height = rmgui_font_line_height(rs->font_px);
     memset(&metrics, 0, sizeof metrics);
-    metrics.prefix = rmgui_font_measure_prefix;
+    metrics.font = &g.font;
     metrics.font_px = rs->font_px;
     metrics.line_height = line_height > 0 ? line_height : 1;
     metrics.min_rows = 1;
@@ -62,7 +62,7 @@ static void paint_entry(const rmgui_layout_snapshot_node_t *node,
         rmgui_paint_box(&g.fb, node->rect, rs);
         return;
     }
-    rmgui_field_paint(&g.fb, rs, node->rect, node->clip, entry, layout,
+    rmgui_field_paint(&g.fb, &g.font, rs, node->rect, node->clip, entry, layout,
                       focused && caret_is_visible() ? RMGUI_FIELD_CARET_SHOWN
                                                     : RMGUI_FIELD_CARET_HIDDEN);
 }
@@ -87,10 +87,10 @@ static void paint_style_specimen(int slot, const rmgui_specimen_t *spec,
 
     switch (spec->class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
-        rmgui_button_paint(fb, rs, r, node->clip, text);
+        rmgui_button_paint(fb, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
-        rmgui_dropdown_paint(fb, rs, r, node->clip,
+        rmgui_dropdown_paint(fb, &g.font, rs, r, node->clip,
                              DROPDOWN_LABELS[g.dropdown.selected]);
         break;
     case RMGUI_STYLE_CLASS_SLIDER:
@@ -101,13 +101,13 @@ static void paint_style_specimen(int slot, const rmgui_specimen_t *spec,
                            DETENTS, sizeof DETENTS / sizeof DETENTS[0]);
         break;
     case RMGUI_STYLE_CLASS_RADIO:
-        rmgui_choice_paint(fb, rs, r, node->clip,
+        rmgui_choice_paint(fb, &g.font, rs, r, node->clip,
                            purpose == SPEC_RADIO ? RMGUI_CHOICE_KIND_RADIO
                                                  : RMGUI_CHOICE_KIND_CHECK,
                            text);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
-        rmgui_list_row_paint(fb, rs, r, node->clip, text);
+        rmgui_list_row_paint(fb, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_FIELD:
         paint_entry(node, rs, &g.field_entry, &g.field_layout,
@@ -131,16 +131,16 @@ static void paint_style_specimen(int slot, const rmgui_specimen_t *spec,
                              &actions[action]) != 0)
                 actions[action] = menu;
         }
-        rmgui_context_menu_paint(fb, &menu, actions, r, node->clip);
+        rmgui_context_menu_paint(fb, &g.font, &menu, actions, r, node->clip);
         break;
     }
     case RMGUI_STYLE_CLASS_TAB:
-        rmgui_tab_paint(fb, rs, r, node->clip, text);
+        rmgui_tab_paint(fb, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_WINDOW_FRAME:
     default:
         if (g.frame_chrome_valid)
-            rmgui_window_frame_paint(fb, rs, &g.frame_chrome, node->clip,
+            rmgui_window_frame_paint(fb, &g.font, rs, &g.frame_chrome, node->clip,
                                      "Example window");
         break;
     }
@@ -160,7 +160,7 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
             rs.pad_x = DEMO_BUTTON_PAD_X;
             rs.pad_y = DEMO_BUTTON_PAD_Y;
-            rmgui_button_paint(&g.fb, &rs, spec->rect, node->clip,
+            rmgui_button_paint(&g.fb, &g.font, &rs, spec->rect, node->clip,
                                node_text(cell));
         }
         return;
@@ -171,12 +171,12 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
     switch (demo->id) {
     case DEMO_PARAGRAPH:
         if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
-            rmgui_paint_paragraph(&g.fb, node, node_text(cell), rs.font_px,
+            rmgui_paint_paragraph(&g.fb, &g.font, node, node_text(cell), rs.font_px,
                                   rs.text);
         break;
     case DEMO_SELECTABLE:
         if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
-            rmgui_list_row_paint(&g.fb, &rs, content, node->clip,
+            rmgui_list_row_paint(&g.fb, &g.font, &rs, content, node->clip,
                                  node_text(cell));
         break;
     case DEMO_IMAGE_CONTAIN:
@@ -196,11 +196,13 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
                                   image.h);
         break;
     }
-    case DEMO_GRAPHIC:
-        rmgui_paint_text(&g.fb, content, node->clip, content.x, content.y,
-                         "runtime-typed: no library painter", SHEET_FONT_PX,
+    case DEMO_GRAPHIC: {
+        static const char note[] = "runtime-typed: no library painter";
+        rmgui_paint_text(&g.fb, &g.font, content, node->clip, content.x,
+                         content.y, note, sizeof note - 1u, SHEET_FONT_PX,
                          style->colors.text_dim);
         break;
+    }
     default:
         break;
     }
@@ -233,17 +235,17 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
                    playground_active()
                        ? "the inspector edits the schema live"
                        : "this page has no template to edit");
-    rmgui_paint_text(&g.fb, node->rect, node->clip, node->rect.x,
-                           node->rect.y, first, SHEET_FONT_PX,
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                           node->rect.y, first, strlen(first), SHEET_FONT_PX,
                            style->colors.text_dim);
     if (g.export_status[0] != '\0')
-        rmgui_paint_text(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y + line_h, g.export_status,
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                               node->rect.y + line_h, g.export_status, strlen(g.export_status),
                                SHEET_FONT_PX, style->colors.text);
     if (g.diagnostic[0] != '\0') {
         (void)snprintf(refused, sizeof refused, "refused: %s", g.diagnostic);
-        rmgui_paint_text(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y + 2 * line_h, refused,
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                               node->rect.y + 2 * line_h, refused, strlen(refused),
                                SHEET_FONT_PX, style->colors.text);
     }
 }
@@ -255,8 +257,8 @@ static void paint_state_label(const rmgui_layout_snapshot_node_t *node,
 {
     char name[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
     (void)rmgui_style_states_name(live_states(), name, sizeof name);
-    rmgui_paint_text(&g.fb, node->rect, node->clip, node->rect.x,
-                           node->rect.y, name, SHEET_FONT_PX,
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                           node->rect.y, name, strlen(name), SHEET_FONT_PX,
                            style->colors.text);
 }
 
@@ -268,11 +270,12 @@ static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
     char line[RMGUI_SHOWCASE_LINE_CAP];
 
     if (g.emission_count == 0) {
-        rmgui_paint_text(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y,
-                               "emitted values: none yet — drive the element "
-                               "above and its events land here",
-                               SHEET_FONT_PX, style->colors.text_dim);
+        static const char none[] =
+            "emitted values: none yet — drive the element above and its "
+            "events land here";
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                         node->rect.y, none, sizeof none - 1u, SHEET_FONT_PX,
+                         style->colors.text_dim);
         return;
     }
     for (i = 0; i < g.emission_count && i < EMIT_LINES; ++i) {
@@ -281,8 +284,8 @@ static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
         (void)snprintf(line, sizeof line, "%s %.23s %.95s",
                        i == 0 ? "->" : "  ", g.emissions[i].event,
                        g.emissions[i].value);
-        rmgui_paint_text(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y + i * line_h, line,
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                               node->rect.y + i * line_h, line, strlen(line),
                                SHEET_FONT_PX,
                                i == 0 ? style->colors.text
                                       : style->colors.text_dim);
@@ -337,7 +340,7 @@ void paint(const rmgui_style_snapshot_t *style)
             if (resolve(RMGUI_STYLE_CLASS_TAB,
                         rmgui_tab_states(&g.tabs, (size_t)role->page), &rs) != 0)
                 break;
-            rmgui_tab_paint(&g.fb, &rs, node->rect, node->clip,
+            rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                             page_label_of(role->page));
             break;
         case ROLE_SPECIMEN: {
@@ -366,7 +369,7 @@ void paint(const rmgui_style_snapshot_t *style)
                                                     : 0u)),
                         &rs) != 0)
                 break;
-            rmgui_button_paint(&g.fb, &rs, node->rect, node->clip,
+            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                                g.live_disabled ? "DISABLED: on"
                                                : "DISABLED: off");
             break;
@@ -385,7 +388,7 @@ void paint(const rmgui_style_snapshot_t *style)
             /* The kernel's own fit: the wrapped lines it measured, or the
              * measured prefix plus an ellipsis. This is the one place bounded
              * text becomes pixels. */
-            rmgui_paint_paragraph(&g.fb, node, text, SHEET_FONT_PX, color);
+            rmgui_paint_paragraph(&g.fb, &g.font, node, text, SHEET_FONT_PX, color);
             break;
         }
         case ROLE_PANEL:
@@ -399,9 +402,9 @@ void paint(const rmgui_style_snapshot_t *style)
                                       ? g.panel_tabs.selected : 0;
                 (void)snprintf(line, sizeof line, "panel of the \"%s\" tab",
                                PANEL_LABELS[selected]);
-                rmgui_paint_text(&g.fb, node->rect, node->clip,
+                rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
                                  node->rect.x + rs.pad_x + rs.border_w,
-                                 node->rect.y + rs.pad_y + rs.border_w, line,
+                                 node->rect.y + rs.pad_y + rs.border_w, line, strlen(line),
                                  rs.font_px, style->colors.text);
             }
             break;
@@ -411,7 +414,7 @@ void paint(const rmgui_style_snapshot_t *style)
                 break;
             rs.pad_x = DEMO_CHILD_PAD_X;
             rs.pad_y = DEMO_CHILD_PAD_Y;
-            rmgui_button_paint(&g.fb, &rs, intersect(node->rect, node->clip),
+            rmgui_button_paint(&g.fb, &g.font, &rs, intersect(node->rect, node->clip),
                                node->clip, node_text(index));
             break;
         case ROLE_DEMO_BOX: {
@@ -426,7 +429,7 @@ void paint(const rmgui_style_snapshot_t *style)
                 break;
             rs.pad_x = declared.pad_l;
             rs.pad_y = declared.pad_t;
-            rmgui_list_row_paint(&g.fb, &rs, intersect(node->rect, node->clip),
+            rmgui_list_row_paint(&g.fb, &g.font, &rs, intersect(node->rect, node->clip),
                                  node->clip,
                                  declared.text != NULL ? declared.text : "");
             break;
@@ -449,7 +452,7 @@ void paint(const rmgui_style_snapshot_t *style)
                         rmgui_tab_states(&g.group_tabs, (size_t)role->page),
                         &rs) != 0)
                 break;
-            rmgui_tab_paint(&g.fb, &rs, node->rect, node->clip,
+            rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                             group_label_of(role->page));
             break;
         case ROLE_FIELD_STEP:
@@ -473,7 +476,7 @@ void paint(const rmgui_style_snapshot_t *style)
                 text = "EXPORT KDL";
             if (resolve(RMGUI_STYLE_CLASS_BUTTON, host_states(index), &rs) != 0)
                 break;
-            rmgui_button_paint(&g.fb, &rs, node->rect, node->clip, text);
+            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, text);
             break;
         }
         case ROLE_VAR_TRACK: {
@@ -515,11 +518,11 @@ void paint(const rmgui_style_snapshot_t *style)
                 break;
             }
             format_variable_value(var, text, sizeof text);
-            rmgui_paint_text(&g.fb, node->rect, node->clip, node->rect.x,
+            rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                              node->rect.y +
                                  (node->rect.h -
                                   rmgui_font_line_height(SHEET_FONT_PX)) / 2,
-                             text, SHEET_FONT_PX, style->colors.text);
+                             text, strlen(text), SHEET_FONT_PX, style->colors.text);
             break;
         }
         case ROLE_STATUS:

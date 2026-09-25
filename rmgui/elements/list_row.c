@@ -2,6 +2,7 @@
 #include "list_row.h"
 
 #include <limits.h>
+#include <string.h>
 
 #include "font.h"
 #include "paint.h"
@@ -21,7 +22,8 @@ int rmgui_list_row_init(rmgui_list_row_t *self, size_t count, size_t selected)
     return 0;
 }
 
-rmgui_size_t rmgui_list_row_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_list_row_measure(const rmgui_font_t *font,
+                                    const rmgui_style_resolved_t *rs,
                                     const char *label)
 {
     rmgui_size_t size = {0, 0};
@@ -30,23 +32,26 @@ rmgui_size_t rmgui_list_row_measure(const rmgui_style_resolved_t *rs,
     if (rs == NULL)
         return size;
     w = 2 * ((int64_t)rs->pad_x + RMGUI_PAINT_STROKE_PX) +
-        (label != NULL ? rmgui_font_measure(label, rs->font_px) : 0);
+        (label != NULL ? rmgui_font_measure(font, label, strlen(label),
+                                            rs->font_px)
+                      : 0);
     size.w = w > INT_MAX ? INT_MAX : (int)w;
     size.h = rs->min_h;
     return size;
 }
 
-void rmgui_list_row_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                          rmgui_rect_t rect, rmgui_rect_t clip,
-                          const char *label)
+void rmgui_list_row_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const char *label)
 {
     if (fb == NULL || rs == NULL)
         return;
     rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->face);
     rmgui__paint_outline(fb, rect, clip, rs->border);
     if (label != NULL)
-        rmgui_paint_text(fb, rect, clip, rect.x + rs->pad_x,
-                         rect.y + rs->pad_y, label, rs->font_px, rs->text);
+        rmgui_paint_text(fb, font, rect, clip, rect.x + rs->pad_x,
+                         rect.y + rs->pad_y, label, strlen(label),
+                         rs->font_px, rs->text);
 }
 
 rmgui_style_states_t rmgui_list_row_states(const rmgui_list_row_t *self,

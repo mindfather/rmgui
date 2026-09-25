@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "input.h"
 #include "scroll.h"
@@ -51,14 +52,15 @@ typedef struct {
 } rmgui_field_t;
 
 /*
- * How a field's text is measured and sized. `prefix` is required: an exact
- * incremental width provider (rmgui_font_measure_prefix for the built-in
- * font) called with `userdata`. font_px and line_height are > 0; min_rows >= 1
- * is the row count the field keeps even when its text is shorter.
+ * How a field's text is measured and sized. `font` is required: the font the
+ * field wraps and places its caret with, borrowed by every layout produced
+ * with these metrics (it must outlive them, and rmgui_field_input measures
+ * with it); rmgui_field_paint draws with the same font. font_px and
+ * line_height are > 0; min_rows >= 1 is the row count the field keeps even
+ * when its text is shorter.
  */
 typedef struct {
-    rmgui_text_prefix_fn prefix;
-    void *userdata;
+    const rmgui_font_t *font;
     int font_px, line_height, min_rows;
 } rmgui_field_metrics_t;
 
@@ -125,7 +127,8 @@ void rmgui_field_select_all(rmgui_field_t *self);
  * re-wrap the text. Rows wrap at content.w, or at content.w minus
  * RMGUI_SCROLL_BAR_WIDTH when the text overflows the visible rows at full
  * width; the text is never truncated. Returns 0, or -1 (layout unchanged) for
- * NULL arguments, an unbound self, invalid metrics, or a failing prefix call.
+ * NULL arguments, an unbound self, invalid metrics, or a measurement the
+ * metrics' font refuses (a font holding no face).
  */
 int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
                        rmgui_rect_t content, rmgui_field_layout_t *layout);
@@ -137,15 +140,16 @@ rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
                                  const rmgui_field_metrics_t *metrics);
 
 /*
- * Paint the face and border of `rect`, then the visible rows, selection
- * (inverted pixels), caret (when `caret` is SHOWN and the caret row is in
- * view) and scrollbar from `layout`. Colours come from `rs` (resolved for
- * the FIELD class and painted state set); text size from the layout's
- * metrics. Nothing outside rect ∩ clip ∩ framebuffer is touched. When
- * `layout` is not current for `self` only the face is painted.
+ * Paint the face and border of `rect`, then the visible rows in `font`,
+ * selection (inverted pixels), caret (when `caret` is SHOWN and the caret
+ * row is in view) and scrollbar from `layout`. Colours come from `rs`
+ * (resolved for the FIELD class and painted state set); text size from the
+ * layout's metrics. Nothing outside rect ∩ clip ∩ framebuffer is touched.
+ * When `layout` is not current for `self`, or `font` is not the font of the
+ * layout's metrics, only the face is painted.
  */
-void rmgui_field_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
-                       rmgui_rect_t clip, const rmgui_field_t *self,
+void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                       rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
                        const rmgui_field_layout_t *layout, rmgui_field_caret_t caret);
 
 /*

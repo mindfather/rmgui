@@ -66,7 +66,8 @@ typedef struct {
     uint8_t slots;
 } band_t;
 
-static struct {
+/* A font's glyph cache-> All-zero is the empty cache-> */
+typedef struct {
     unsigned char *pages[PAGES_MAX];
     band_t bands[BANDS_MAX];
     cached_glyph_t glyphs[GLYPHS_MAX];
@@ -75,26 +76,39 @@ static struct {
     int glyph_count;
     uint32_t clock;
     size_t standalone_bytes;
-} cache;
+    uint64_t dropped;               /* glyphs a draw could not store */
+} glyph_cache_t;
+
+/* The layout of a rmgui_font_t's storage. */
+typedef struct {
+    rmgui_font_face_t face;         /* first: rmgui__font_face reads it */
+    glyph_cache_t cache;
+} font_state_t;
+
+_Static_assert(sizeof(font_state_t) <= RMGUI_FONT_BYTES &&
+               RMGUI_FONT_BYTES - sizeof(font_state_t) < _Alignof(max_align_t),
+               "RMGUI_FONT_BYTES must be the font state rounded to max_align_t");
+_Static_assert(_Alignof(font_state_t) <= _Alignof(rmgui_font_t),
+               "rmgui_font_t storage must align the font state");
 
 /* ---- recency ---- */
 
-static uint32_t cache_tick(void)
+static uint32_t cache_tick(glyph_cache_t *cache)
 {
-    if (++cache.clock != 0)
-        return cache.clock;
+    if (++cache->clock != 0)
+        return cache->clock;
     for (int i = 0; i < GLYPHS_MAX; ++i)
-        cache.glyphs[i].stamp = 0;
+        cache->glyphs[i].stamp = 0;
     for (int i = 0; i < BANDS_MAX; ++i)
-        cache.bands[i].stamp = 0;
-    return cache.clock = 1;
+        cache->bands[i].stamp = 0;
+    return cache->clock = 1;
 }
 
-static void glyph_touch(cached_glyph_t *glyph)
+static void glyph_touch(glyph_cache_t *cache, cached_glyph_t *glyph)
 {
-    glyph->stamp = cache_tick();
+    glyph->stamp = cache_tick(cache);
     if (glyph->band != NO_BAND)
-        cache.bands[glyph->band].stamp = glyph->stamp;
+        cache->bands[glyph->band].stamp = glyph->stamp;
 }
 
 /* ---- index: open addressing, linear probing, backward-shift delete ---- */
@@ -108,14 +122,14 @@ static size_t index_home(uint16_t glyph, int32_t size)
     return hash & (INDEX_CAP - 1u);
 }
 
-static int index_find(uint16_t glyph, int32_t size)
+static int index_find(glyph_cache_t *cache, uint16_t glyph, int32_t size)
 {
     size_t at = index_home(glyph, size);
     for (int probe = 0; probe < INDEX_CAP; ++probe) {
-        unsigned stored = cache.index[at];
+        unsigned stored = cache->index[at];
         if (stored == 0)
             return -1;
-        const cached_glyph_t *candidate = &cache.glyphs[stored - 1u];
+        const cached_glyph_t *candidate = &cache->glyphs[stored - 1u];
         if (candidate->glyph == glyph && candidate->size == size)
             return (int)stored - 1;
         at = (at + 1u) & (INDEX_CAP - 1u);
@@ -125,35 +139,35 @@ static int index_find(uint16_t glyph, int32_t size)
 
 /* At most GLYPHS_MAX < INDEX_CAP slots are occupied, so every probe
  * sequence meets an empty slot within INDEX_CAP steps. */
-static void index_insert(int record)
+static void index_insert(glyph_cache_t *cache, int record)
 {
-    const cached_glyph_t *glyph = &cache.glyphs[record];
+    const cached_glyph_t *glyph = &cache->glyphs[record];
     size_t at = index_home(glyph->glyph, glyph->size);
-    for (int probe = 0; probe < INDEX_CAP && cache.index[at] != 0; ++probe)
+    for (int probe = 0; probe < INDEX_CAP && cache->index[at] != 0; ++probe)
         at = (at + 1u) & (INDEX_CAP - 1u);
-    cache.index[at] = (uint16_t)(record + 1);
+    cache->index[at] = (uint16_t)(record + 1);
 }
 
 /* `record` must be indexed. */
-static void index_delete(int record)
+static void index_delete(glyph_cache_t *cache, int record)
 {
-    const cached_glyph_t *glyph = &cache.glyphs[record];
+    const cached_glyph_t *glyph = &cache->glyphs[record];
     size_t hole = index_home(glyph->glyph, glyph->size);
     for (int probe = 0; probe < INDEX_CAP &&
-         cache.index[hole] != (uint16_t)(record + 1); ++probe)
+         cache->index[hole] != (uint16_t)(record + 1); ++probe)
         hole = (hole + 1u) & (INDEX_CAP - 1u);
     size_t scan = (hole + 1u) & (INDEX_CAP - 1u);
-    for (int probe = 0; probe < INDEX_CAP && cache.index[scan] != 0; ++probe) {
-        const cached_glyph_t *moved = &cache.glyphs[cache.index[scan] - 1u];
+    for (int probe = 0; probe < INDEX_CAP && cache->index[scan] != 0; ++probe) {
+        const cached_glyph_t *moved = &cache->glyphs[cache->index[scan] - 1u];
         size_t home = index_home(moved->glyph, moved->size);
         if (((hole - home) & (INDEX_CAP - 1u)) <
             ((scan - home) & (INDEX_CAP - 1u))) {
-            cache.index[hole] = cache.index[scan];
+            cache->index[hole] = cache->index[scan];
             hole = scan;
         }
         scan = (scan + 1u) & (INDEX_CAP - 1u);
     }
-    cache.index[hole] = 0;
+    cache->index[hole] = 0;
 }
 
 /* ---- bands ---- */
@@ -165,12 +179,12 @@ static uint64_t band_full(const band_t *band)
 }
 
 /* Frees `band` and merges it with its free neighbours on the page. */
-static void band_free(band_t *band)
+static void band_free(glyph_cache_t *cache, band_t *band)
 {
     band->size = 0;
     band->used = 0;
     for (int i = 0; i < BANDS_MAX; ++i) {
-        band_t *other = &cache.bands[i];
+        band_t *other = &cache->bands[i];
         if (other == band || other->h == 0 || other->size != 0 ||
             other->page != band->page)
             continue;
@@ -185,60 +199,60 @@ static void band_free(band_t *band)
     }
 }
 
-static int band_open(int32_t size)
+static int band_open(glyph_cache_t *cache, int32_t size)
 {
     for (int i = 0; i < BANDS_MAX; ++i) {
-        const band_t *band = &cache.bands[i];
+        const band_t *band = &cache->bands[i];
         if (band->h != 0 && band->size == size && band->used != band_full(band))
             return i;
     }
     return -1;
 }
 
-static int band_unused(void)
+static int band_unused(glyph_cache_t *cache)
 {
     for (int i = 0; i < BANDS_MAX; ++i)
-        if (cache.bands[i].h == 0)
+        if (cache->bands[i].h == 0)
             return i;
     return -1;
 }
 
 /* A new page as one free band, or -1 when every page exists or the heap is
  * exhausted. */
-static int band_new_page(void)
+static int band_new_page(glyph_cache_t *cache)
 {
-    int record = band_unused();
-    if (cache.page_count >= PAGES_MAX || record < 0)
+    int record = band_unused(cache);
+    if (cache->page_count >= PAGES_MAX || record < 0)
         return -1;
     unsigned char *pixels = malloc((size_t)PAGE_W * PAGE_H);
     if (pixels == NULL)
         return -1;
-    cache.pages[cache.page_count] = pixels;
-    cache.bands[record] = (band_t){
-        .y = 0, .h = PAGE_H, .page = (uint8_t)cache.page_count++
+    cache->pages[cache->page_count] = pixels;
+    cache->bands[record] = (band_t){
+        .y = 0, .h = PAGE_H, .page = (uint8_t)cache->page_count++
     };
     return record;
 }
 
 /* Carves a band of height >= band_h for `size` out of the smallest free
  * band that holds it (or a new page); -1 when none does. */
-static int band_carve(int32_t size, int cell_w, int band_h)
+static int band_carve(glyph_cache_t *cache, int32_t size, int cell_w, int band_h)
 {
     int best = -1;
     for (int i = 0; i < BANDS_MAX; ++i) {
-        const band_t *band = &cache.bands[i];
+        const band_t *band = &cache->bands[i];
         if (band->h == 0 || band->size != 0 || band->h < band_h)
             continue;
-        if (best < 0 || band->h < cache.bands[best].h)
+        if (best < 0 || band->h < cache->bands[best].h)
             best = i;
     }
-    if (best < 0 && (best = band_new_page()) < 0)
+    if (best < 0 && (best = band_new_page(cache)) < 0)
         return -1;
-    band_t *band = &cache.bands[best];
+    band_t *band = &cache->bands[best];
     int rest = band->h - band_h;
-    int record = rest >= BAND_MIN_H ? band_unused() : -1;
+    int record = rest >= BAND_MIN_H ? band_unused(cache) : -1;
     if (record >= 0) {
-        cache.bands[record] = (band_t){
+        cache->bands[record] = (band_t){
             .y = (uint16_t)(band->y + band_h), .h = (uint16_t)rest,
             .page = band->page
         };
@@ -248,46 +262,46 @@ static int band_carve(int32_t size, int cell_w, int band_h)
     band->cell_w = (uint16_t)cell_w;
     band->slots = (uint8_t)(PAGE_W / cell_w);
     band->used = 0;
-    band->stamp = cache.clock;
+    band->stamp = cache->clock;
     return best;
 }
 
 /* ---- records ---- */
 
 /* Returns the storage `glyph` holds: its standalone bitmap or its cell. */
-static void storage_release(cached_glyph_t *glyph)
+static void storage_release(glyph_cache_t *cache, cached_glyph_t *glyph)
 {
     if (glyph->standalone != NULL) {
-        cache.standalone_bytes -= (size_t)glyph->width * glyph->height;
+        cache->standalone_bytes -= (size_t)glyph->width * glyph->height;
         free(glyph->standalone);
     } else if (glyph->band != NO_BAND) {
-        band_t *band = &cache.bands[glyph->band];
+        band_t *band = &cache->bands[glyph->band];
         band->used &= ~(UINT64_C(1) << glyph->slot);
         if (band->used == 0)
-            band_free(band);
+            band_free(cache, band);
     }
 }
 
-static void glyph_evict(int record)
+static void glyph_evict(glyph_cache_t *cache, int record)
 {
-    index_delete(record);
-    storage_release(&cache.glyphs[record]);
-    memset(&cache.glyphs[record], 0, sizeof(cache.glyphs[record]));
-    --cache.glyph_count;
+    index_delete(cache, record);
+    storage_release(cache, &cache->glyphs[record]);
+    memset(&cache->glyphs[record], 0, sizeof(cache->glyphs[record]));
+    --cache->glyph_count;
 }
 
 /* The least recently used glyph matching `size` (any size when 0) and
  * `placement` (1 atlas, 2 standalone, 0 either); -1 when none. */
-static int glyph_oldest(int32_t size, int placement)
+static int glyph_oldest(glyph_cache_t *cache, int32_t size, int placement)
 {
     int oldest = -1;
     for (int i = 0; i < GLYPHS_MAX; ++i) {
-        const cached_glyph_t *glyph = &cache.glyphs[i];
+        const cached_glyph_t *glyph = &cache->glyphs[i];
         if (glyph->size == 0 || (size != 0 && glyph->size != size) ||
             (placement == 1 && glyph->band == NO_BAND) ||
             (placement == 2 && glyph->standalone == NULL))
             continue;
-        if (oldest < 0 || glyph->stamp < cache.glyphs[oldest].stamp)
+        if (oldest < 0 || glyph->stamp < cache->glyphs[oldest].stamp)
             oldest = i;
     }
     return oldest;
@@ -296,27 +310,27 @@ static int glyph_oldest(int32_t size, int placement)
 /* Evicts toward room for a cell of `size`: the least recently used glyph
  * of that size or every glyph of the least recently used band of another
  * size, whichever is older. 0 when the atlas holds nothing to evict. */
-static int atlas_make_room(int32_t size)
+static int atlas_make_room(glyph_cache_t *cache, int32_t size)
 {
-    int own = glyph_oldest(size, 1);
+    int own = glyph_oldest(cache, size, 1);
     int band = -1;
     for (int i = 0; i < BANDS_MAX; ++i) {
-        const band_t *other = &cache.bands[i];
+        const band_t *other = &cache->bands[i];
         if (other->h == 0 || other->size == 0 || other->size == size)
             continue;
-        if (band < 0 || other->stamp < cache.bands[band].stamp)
+        if (band < 0 || other->stamp < cache->bands[band].stamp)
             band = i;
     }
     if (band >= 0 &&
-        (own < 0 || cache.bands[band].stamp < cache.glyphs[own].stamp)) {
+        (own < 0 || cache->bands[band].stamp < cache->glyphs[own].stamp)) {
         for (int i = 0; i < GLYPHS_MAX; ++i)
-            if (cache.glyphs[i].size != 0 && cache.glyphs[i].band == band)
-                glyph_evict(i);
+            if (cache->glyphs[i].size != 0 && cache->glyphs[i].band == band)
+                glyph_evict(cache, i);
         return 1;
     }
     if (own < 0)
         return 0;
-    glyph_evict(own);
+    glyph_evict(cache, own);
     return 1;
 }
 
@@ -340,16 +354,17 @@ static int is_supersampled(int size)
 
 /* The raster box of `glyph` (0: the tofu box) at `size`, at the supersample
  * resolution when the size is supersampled. */
-static void glyph_raster_box(int glyph, int size, int *x0, int *y0,
-                             int *x1, int *y1)
+static void glyph_raster_box(const rmgui_font_face_t *face, int glyph,
+                             int size, int *x0, int *y0, int *x1, int *y1)
 {
     int factor = is_supersampled(size) ? SUPERSAMPLE_SCALE : 1;
     if (glyph != 0) {
-        rmgui__font_face_glyph_box(glyph,
-            rmgui__font_face_scale((float)size * factor), x0, y0, x1, y1);
+        rmgui__font_face_glyph_box(face, glyph,
+            rmgui__font_face_scale(face, (float)size * factor),
+            x0, y0, x1, y1);
         return;
     }
-    int advance = rmgui__font_tofu_advance(size);
+    int advance = rmgui__font_tofu_advance(face, size);
     *x0 = factor;
     *x1 = advance * factor - factor;
     if (*x1 <= *x0)
@@ -372,14 +387,16 @@ static void downsample_box(int size, int *x0, int *y0, int *x1, int *y1)
 
 /* The atlas cell of `size`: wide and tall enough for every glyph the face
  * draws at that size, padding included. */
-static void atlas_cell(int size, int *cell_w, int *band_h)
+static void atlas_cell(const rmgui_font_face_t *face, int size, int *cell_w,
+                       int *band_h)
 {
     int factor = is_supersampled(size) ? SUPERSAMPLE_SCALE : 1;
     int x0, y0, x1, y1, tx0, ty0, tx1, ty1;
-    rmgui__font_face_repertoire_box(
-        rmgui__font_face_scale((float)size * factor), &x0, &y0, &x1, &y1);
+    rmgui__font_face_repertoire_box(face,
+        rmgui__font_face_scale(face, (float)size * factor),
+        &x0, &y0, &x1, &y1);
     downsample_box(size, &x0, &y0, &x1, &y1);
-    glyph_raster_box(0, size, &tx0, &ty0, &tx1, &ty1);
+    glyph_raster_box(face, 0, size, &tx0, &ty0, &tx1, &ty1);
     downsample_box(size, &tx0, &ty0, &tx1, &ty1);
     long long w = (long long)x1 - x0 > (long long)tx1 - tx0 ?
                   (long long)x1 - x0 : (long long)tx1 - tx0;
@@ -402,7 +419,8 @@ static void tofu_bitmap(unsigned char *bitmap, int width, int height,
 }
 
 /* Rasterizes `glyph` into the zeroed bitmap; 0 on heap exhaustion. */
-static int glyph_render(const cached_glyph_t *glyph, unsigned char *bitmap,
+static int glyph_render(const rmgui_font_face_t *face,
+                        const cached_glyph_t *glyph, unsigned char *bitmap,
                         int stride, int high_x0, int high_y0,
                         int high_x1, int high_y1)
 {
@@ -412,8 +430,9 @@ static int glyph_render(const cached_glyph_t *glyph, unsigned char *bitmap,
         if (glyph->glyph == 0)
             tofu_bitmap(bitmap, glyph->width, glyph->height, stride, 1);
         else
-            rmgui__font_face_render(bitmap, glyph->width, glyph->height,
-                                    stride, rmgui__font_face_scale((float)size),
+            rmgui__font_face_render(face, bitmap, glyph->width,
+                                    glyph->height, stride,
+                                    rmgui__font_face_scale(face, (float)size),
                                     glyph->glyph);
         return 1;
     }
@@ -425,8 +444,9 @@ static int glyph_render(const cached_glyph_t *glyph, unsigned char *bitmap,
     if (glyph->glyph == 0)
         tofu_bitmap(high, high_width, high_height, high_width, factor);
     else
-        rmgui__font_face_render(high, high_width, high_height, high_width,
-            rmgui__font_face_scale((float)size * factor), glyph->glyph);
+        rmgui__font_face_render(face, high, high_width, high_height,
+            high_width, rmgui__font_face_scale(face, (float)size * factor),
+            glyph->glyph);
     for (int row = 0; row < glyph->height; ++row) {
         for (int col = 0; col < glyph->width; ++col) {
             int sum = 0;
@@ -447,29 +467,31 @@ static int glyph_render(const cached_glyph_t *glyph, unsigned char *bitmap,
     return 1;
 }
 
-static unsigned char *atlas_pixels(const band_t *band, unsigned slot)
+static unsigned char *atlas_pixels(const glyph_cache_t *cache,
+                                   const band_t *band, unsigned slot)
 {
-    return cache.pages[band->page] + (size_t)band->y * PAGE_W +
+    return cache->pages[band->page] + (size_t)band->y * PAGE_W +
            (size_t)slot * band->cell_w;
 }
 
 /* Places `glyph` in an atlas cell of its size: 1 placed, 0 when the cell
  * would not fit a page (the caller stores it standalone), -1 when no page
  * can be allocated. */
-static int atlas_place(cached_glyph_t *glyph)
+static int atlas_place(font_state_t *font, cached_glyph_t *glyph)
 {
+    glyph_cache_t *cache = &font->cache;
     int cell_w, band_h;
-    atlas_cell(glyph->size, &cell_w, &band_h);
+    atlas_cell(&font->face, glyph->size, &cell_w, &band_h);
     if (cell_w > PAGE_W || band_h > PAGE_H ||
         glyph->width + ATLAS_PAD > cell_w ||
         glyph->height + ATLAS_PAD > band_h)
         return 0;
     for (int round = 0; round <= GLYPHS_MAX; ++round) {
-        int band = band_open(glyph->size);
+        int band = band_open(cache, glyph->size);
         if (band < 0)
-            band = band_carve(glyph->size, cell_w, band_h);
+            band = band_carve(cache, glyph->size, cell_w, band_h);
         if (band >= 0) {
-            band_t *chosen = &cache.bands[band];
+            band_t *chosen = &cache->bands[band];
             unsigned slot = 0;
             while (chosen->used & (UINT64_C(1) << slot))
                 ++slot;
@@ -478,7 +500,7 @@ static int atlas_place(cached_glyph_t *glyph)
             glyph->slot = (uint8_t)slot;
             return 1;
         }
-        if (!atlas_make_room(glyph->size))
+        if (!atlas_make_room(cache, glyph->size))
             break;
     }
     return -1;
@@ -486,92 +508,97 @@ static int atlas_place(cached_glyph_t *glyph)
 
 /* A zeroed standalone bitmap for `glyph`, evicting standalone glyphs to
  * stay within the budget; NULL when the budget or the heap refuses. */
-static unsigned char *standalone_place(cached_glyph_t *glyph)
+static unsigned char *standalone_place(glyph_cache_t *cache,
+                                       cached_glyph_t *glyph)
 {
     size_t bytes = (size_t)glyph->width * glyph->height;
     if (bytes > STANDALONE_MAX_BYTES)
         return NULL;
-    while (bytes > STANDALONE_MAX_BYTES - cache.standalone_bytes) {
-        int victim = glyph_oldest(0, 2);
+    while (bytes > STANDALONE_MAX_BYTES - cache->standalone_bytes) {
+        int victim = glyph_oldest(cache, 0, 2);
         if (victim < 0)
             return NULL;
-        glyph_evict(victim);
+        glyph_evict(cache, victim);
     }
     glyph->standalone = calloc(bytes, 1);
     if (glyph->standalone != NULL)
-        cache.standalone_bytes += bytes;
+        cache->standalone_bytes += bytes;
     return glyph->standalone;
 }
 
 /* Gives `glyph` storage and rasterizes it there; 0 on failure with nothing
  * held. An empty box needs no storage. */
-static int glyph_store(cached_glyph_t *glyph, int high_x0, int high_y0,
-                       int high_x1, int high_y1)
+static int glyph_store(font_state_t *font, cached_glyph_t *glyph,
+                       int high_x0, int high_y0, int high_x1, int high_y1)
 {
+    glyph_cache_t *cache = &font->cache;
     if (glyph->width == 0 || glyph->height == 0)
         return 1;
     unsigned char *bitmap;
     int stride;
-    int placed = atlas_place(glyph);
+    int placed = atlas_place(font, glyph);
     if (placed < 0)
         return 0;
     if (placed) {
-        bitmap = atlas_pixels(&cache.bands[glyph->band], glyph->slot);
+        bitmap = atlas_pixels(cache, &cache->bands[glyph->band], glyph->slot);
         stride = PAGE_W;
         for (int row = 0; row < glyph->height; ++row)
             memset(bitmap + (size_t)row * PAGE_W, 0, glyph->width);
-    } else if ((bitmap = standalone_place(glyph)) != NULL) {
+    } else if ((bitmap = standalone_place(cache, glyph)) != NULL) {
         stride = glyph->width;
     } else {
         return 0;
     }
-    if (glyph_render(glyph, bitmap, stride, high_x0, high_y0,
+    if (glyph_render(&font->face, glyph, bitmap, stride, high_x0, high_y0,
                      high_x1, high_y1))
         return 1;
-    storage_release(glyph);
+    storage_release(cache, glyph);
     return 0;
 }
 
 /* The cached raster of face glyph `glyph` (0: the tofu box) at `size`,
- * rasterizing it on a miss; NULL, with a diagnostic counted, when it cannot
- * be stored. */
-static const cached_glyph_t *glyph_get(uint16_t glyph, int size)
+ * rasterizing it on a miss; NULL, counted as dropped, when it cannot be
+ * stored. */
+static const cached_glyph_t *glyph_get(font_state_t *font, uint16_t glyph,
+                                       int size)
 {
-    int found = index_find(glyph, size);
+    glyph_cache_t *cache = &font->cache;
+    int found = index_find(cache, glyph, size);
     if (found >= 0) {
-        glyph_touch(&cache.glyphs[found]);
-        return &cache.glyphs[found];
+        glyph_touch(cache, &cache->glyphs[found]);
+        return &cache->glyphs[found];
     }
     int high_x0, high_y0, high_x1, high_y1;
-    glyph_raster_box(glyph, size, &high_x0, &high_y0, &high_x1, &high_y1);
+    glyph_raster_box(&font->face, glyph, size, &high_x0, &high_y0, &high_x1,
+                     &high_y1);
     int x0 = high_x0, y0 = high_y0, x1 = high_x1, y1 = high_y1;
     downsample_box(size, &x0, &y0, &x1, &y1);
     long long width = (long long)x1 - x0, height = (long long)y1 - y0;
     if (width < 0 || height < 0 || width > UINT16_MAX ||
         height > UINT16_MAX || x0 < INT16_MIN || x0 > INT16_MAX ||
         y0 < INT16_MIN || y0 > INT16_MAX) {
-        rmgui__font_diagnostic();
+        ++cache->dropped;
         return NULL;
     }
-    if (cache.glyph_count >= GLYPHS_MAX)
-        glyph_evict(glyph_oldest(0, 0));
+    if (cache->glyph_count >= GLYPHS_MAX)
+        glyph_evict(cache, glyph_oldest(cache, 0, 0));
     cached_glyph_t candidate = {
         .size = size, .glyph = glyph,
         .width = (uint16_t)width, .height = (uint16_t)height,
         .xoff = (int16_t)x0, .yoff = (int16_t)y0, .band = NO_BAND
     };
-    if (!glyph_store(&candidate, high_x0, high_y0, high_x1, high_y1)) {
-        rmgui__font_diagnostic();
+    if (!glyph_store(font, &candidate, high_x0, high_y0, high_x1, high_y1)) {
+        ++cache->dropped;
         return NULL;
     }
     int record = 0;
-    while (record < GLYPHS_MAX - 1 && cache.glyphs[record].size != 0)
+    while (record < GLYPHS_MAX - 1 && cache->glyphs[record].size != 0)
         ++record;
-    cache.glyphs[record] = candidate;
-    index_insert(record);
-    ++cache.glyph_count;
-    glyph_touch(&cache.glyphs[record]);
-    return &cache.glyphs[record];
+    cache->glyphs[record] = candidate;
+    index_insert(cache, record);
+    ++cache->glyph_count;
+    glyph_touch(cache, &cache->glyphs[record]);
+    return &cache->glyphs[record];
 }
 
 /* ---- painters ---- */
@@ -582,11 +609,11 @@ typedef struct {
     int left, top, right, bottom;
 } clip_t;
 
-/* Blends the glyph's coverage mask, scaled by `a`, in (r, g, b) with its
+/* Blends the glyph's coverage mask, scaled by color.a, in `color` with its
  * top-left at (x, y), over the part of the framebuffer inside `clip`. */
-static void glyph_blit(rmgui_fb_t *fb, const cached_glyph_t *glyph,
-                       long long x, long long y, clip_t clip,
-                       uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
+                       const cached_glyph_t *glyph, long long x, long long y,
+                       clip_t clip, rmgui_color_t color)
 {
     const unsigned char *pixels;
     size_t stride;
@@ -594,7 +621,7 @@ static void glyph_blit(rmgui_fb_t *fb, const cached_glyph_t *glyph,
         pixels = glyph->standalone;
         stride = glyph->width;
     } else {
-        pixels = atlas_pixels(&cache.bands[glyph->band], glyph->slot);
+        pixels = atlas_pixels(cache, &cache->bands[glyph->band], glyph->slot);
         stride = PAGE_W;
     }
     int c0, c1, r0, r1;
@@ -612,92 +639,68 @@ static void glyph_blit(rmgui_fb_t *fb, const cached_glyph_t *glyph,
             unsigned coverage = src[col];
             if (coverage == 0)
                 continue;
-            uint8_t alpha = (uint8_t)((coverage * a + 127u) / 255u);
+            uint8_t alpha = (uint8_t)((coverage * color.a + 127u) / 255u);
             if (alpha != 0)
-                blend_over(px, r, g, b, alpha);
+                blend_over(px, color.r, color.g, color.b, alpha);
         }
     }
 }
 
-/* Paints `text` at `pixel_size` with the origin at (x, y), within `clip`. */
-static void draw_clipped(rmgui_fb_t *fb, int x, int y, const char *text,
-                         int pixel_size, clip_t clip,
-                         uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
+                     int x, int y, const char *text, size_t length,
+                     int font_px, rmgui_color_t color)
 {
-    const rmgui_font_face_t *face = &rmgui__font_face;
-    float scale = rmgui__font_face_scale((float)pixel_size);
+    if (font == NULL || fb == NULL || fb->pixels == NULL || text == NULL ||
+        color.a == 0 || font_px < 1 || clip.w <= 0 || clip.h <= 0)
+        return;
+    font_state_t *state = (font_state_t *)(void *)font->bytes;
+    const rmgui_font_face_t *face = &state->face;
+    if (!rmgui__font_has_face(face))
+        return;
+    clip_t window = {
+        clip.x > 0 ? clip.x : 0, clip.y > 0 ? clip.y : 0,
+        (long long)clip.x + clip.w < fb->width ? clip.x + clip.w : fb->width,
+        (long long)clip.y + clip.h < fb->height ? clip.y + clip.h : fb->height
+    };
+    if (window.right <= window.left || window.bottom <= window.top)
+        return;
+    float scale = rmgui__font_face_scale(face, (float)font_px);
     int face_height =
         rmgui__font_round_float((float)(face->ascent - face->descent) * scale);
-    int top_pad = (rmgui_font_line_height(pixel_size) - face_height) / 2;
+    int top_pad = (rmgui_font_line_height(font_px) - face_height) / 2;
     long long baseline = (long long)y + top_pad +
                          rmgui__font_round_float((float)face->ascent * scale);
     long long pen = x;
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
-    rmgui__font_shaper_init(&shaper, text, 0, strlen(text), scale);
+    rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
     while (rmgui__font_shaper_step(&shaper, &step)) {
         const cached_glyph_t *glyph =
-            glyph_get(face->slots[step.slot].glyph, pixel_size);
+            glyph_get(state, face->slots[step.slot].glyph, font_px);
         if (glyph != NULL && glyph->width > 0 && glyph->height > 0)
-            glyph_blit(fb, glyph, pen + glyph->xoff, baseline + glyph->yoff,
-                       clip, r, g, b, a);
+            glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
+                       baseline + glyph->yoff, window, color);
         if (pen > LLONG_MAX - step.advance)
             break;
         pen += step.advance;
     }
 }
 
-static int drawable(const rmgui_fb_t *fb, const char *text, uint8_t a)
+uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)
 {
-    return fb != NULL && fb->pixels != NULL && text != NULL && a != 0;
+    if (font == NULL)
+        return 0;
+    return ((const font_state_t *)(const void *)font->bytes)->cache.dropped;
 }
 
-void rmgui_font_draw(rmgui_fb_t *fb, int x, int y, const char *text,
-                 int pixel_size, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+void rmgui_font_fini(rmgui_font_t *font)
 {
-    if (!drawable(fb, text, a) || !rmgui__font_valid_size(pixel_size) ||
-        !rmgui_font_is_ready())
+    if (font == NULL)
         return;
-    clip_t clip = {0, 0, fb->width, fb->height};
-    draw_clipped(fb, x, y, text, pixel_size, clip, r, g, b, a);
-}
-
-/* round(pixel_size * scale), at least 1; 0 (with a diagnostic) for an
- * invalid size or scale. */
-static int scaled_px(int pixel_size, double scale)
-{
-    if (!rmgui__font_valid_size(pixel_size))
-        return 0;
-    if (!(scale > 0.0) || scale > (double)INT_MAX) {
-        rmgui__font_diagnostic();
-        return 0;
-    }
-    if (scale == 1.0)
-        return pixel_size;
-    double scaled = (double)pixel_size * scale;
-    if (scaled > (double)INT_MAX - 0.5) {
-        rmgui__font_diagnostic();
-        return 0;
-    }
-    return scaled < 1.0 ? 1 : (int)(scaled + 0.5);
-}
-
-void rmgui_font_draw_scaled_clipped(
-    rmgui_fb_t *fb, int x, int y, const char *text, int pixel_size,
-    double scale, int clip_x, int clip_y, int clip_w, int clip_h,
-    uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    if (fb == NULL || clip_w <= 0 || clip_h <= 0)
-        return;
-    int size = scaled_px(pixel_size, scale);
-    if (size <= 0 || !drawable(fb, text, a) || !rmgui_font_is_ready())
-        return;
-    clip_t clip = {
-        clip_x > 0 ? clip_x : 0, clip_y > 0 ? clip_y : 0,
-        (long long)clip_x + clip_w < fb->width ? clip_x + clip_w : fb->width,
-        (long long)clip_y + clip_h < fb->height ? clip_y + clip_h : fb->height
-    };
-    if (clip.right <= clip.left || clip.bottom <= clip.top)
-        return;
-    draw_clipped(fb, x, y, text, size, clip, r, g, b, a);
+    glyph_cache_t *cache = &((font_state_t *)(void *)font->bytes)->cache;
+    for (int i = 0; i < GLYPHS_MAX; ++i)
+        free(cache->glyphs[i].standalone);
+    for (int i = 0; i < cache->page_count; ++i)
+        free(cache->pages[i]);
+    memset(font, 0, sizeof *font);
 }

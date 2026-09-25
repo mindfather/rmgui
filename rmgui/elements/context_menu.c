@@ -1,6 +1,8 @@
 /* context_menu.c — context menu geometry, painter and input. */
 #include "context_menu.h"
 
+#include <string.h>
+
 #include "paint.h"
 #include "paint_internal.h"
 
@@ -108,7 +110,8 @@ rmgui_style_states_t rmgui_context_menu_states(const rmgui_context_menu_t *self,
     return states;
 }
 
-static void paint_action(rmgui_fb_t *fb, const rmgui_style_resolved_t *item,
+static void paint_action(rmgui_fb_t *fb, rmgui_font_t *font,
+                         const rmgui_style_resolved_t *item,
                          rmgui_rect_t row, rmgui_rect_t bound,
                          rmgui_context_menu_action_t action)
 {
@@ -121,14 +124,14 @@ static void paint_action(rmgui_fb_t *fb, const rmgui_style_resolved_t *item,
         rmgui__paint_rule(fb, row.x + row.w - 1, row.y, 1, row.h, bound,
                           item->focus);
     }
-    rmgui_paint_text(fb, row, bound, row.x + item->pad_x,
-                     row.y + (row.h - item->line_height) / 2,
-                     rmgui_context_menu_action_label(action), item->font_px,
-                     item->text);
+    const char *label = rmgui_context_menu_action_label(action);
+    rmgui_paint_text(fb, font, row, bound, row.x + item->pad_x,
+                     row.y + (row.h - item->line_height) / 2, label,
+                     strlen(label), item->font_px, item->text);
 }
 
 void rmgui_context_menu_paint(
-    rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
     const rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT],
     rmgui_rect_t rect, rmgui_rect_t clip)
 {
@@ -161,7 +164,7 @@ void rmgui_context_menu_paint(
                           rect.w - 2 * border, 1, bound, rs->separator);
     }
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
-        paint_action(fb, &actions[action],
+        paint_action(fb, font, &actions[action],
                      rmgui_context_menu_action_rect(
                          rect, rs, (rmgui_context_menu_action_t)action),
                      bound, (rmgui_context_menu_action_t)action);

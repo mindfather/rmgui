@@ -506,11 +506,10 @@ static unsigned char *read_font(size_t *length)
 
 /*
  * The face at RMGUI_SHOWCASE_FONT_PATH, read once into process-lifetime
- * memory and installed with rmgui_font_init, which borrows the bytes and accepts
- * the same buffer again as an idempotent re-initialization. The file is the
- * repository's own trusted font, which rmgui_font_init's contract requires;
- * nothing else is tried. Returns 0 when the font service is ready; -1 with
- * the diagnostic set otherwise.
+ * memory and installed into g.font, which borrows the bytes. The file is
+ * the repository's own trusted font, which rmgui_font_init's contract
+ * requires; nothing else is tried. Returns 0 when g.font holds the face; -1
+ * with the diagnostic set otherwise.
  */
 static int load_font(void)
 {
@@ -519,7 +518,7 @@ static int load_font(void)
 
     if (bytes == NULL && (bytes = read_font(&length)) == NULL)
         return -1;
-    if (!rmgui_font_init(bytes, length)) {
+    if (rmgui_font_init(&g.font, bytes, length) != 0) {
         note_diagnostic("rmgui_font_init refused " RMGUI_SHOWCASE_FONT_PATH);
         return -1;
     }
@@ -534,9 +533,9 @@ int rmgui_showcase_init(int width, int height)
     if (g.ready)
         rmgui_showcase_shutdown();
     memset(&g, 0, sizeof g);
-    /* The font service takes caller-supplied bytes: this host reads its one
-     * face (a real file natively, the embedded filesystem under wasm) before
-     * any layout or paint. */
+    /* The font takes caller-supplied bytes: this host reads its one face (a
+     * real file natively, the embedded filesystem under wasm) before any
+     * layout or paint. */
     if (load_font() != 0)
         return -1;
     if (rmgui_fb_alloc(&g.fb, w, h) != 0 ||
@@ -544,7 +543,7 @@ int rmgui_showcase_init(int width, int height)
         return -1;
     paint_pattern();
     rmgui_layout_init(&g.kernel);
-    rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, NULL);
+    rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, &g.font);
     /* The declaration the page boots with, which is also what RESET
      * restores. */
     g.style = *rmgui_style_builtin();
@@ -575,6 +574,7 @@ int rmgui_showcase_init(int width, int height)
 
 void rmgui_showcase_shutdown(void)
 {
+    rmgui_font_fini(&g.font);
     rmgui_fb_free(&g.fb);
     rmgui_fb_free(&g.pattern);
     memset(&g, 0, sizeof g);

@@ -164,7 +164,8 @@ static int child_min_w(const rmgui_layout_node_t *child)
         int fixed = child->preferred_w;
         if (fixed == 0 && child->text != NULL &&
             child->overflow != RMGUI_LAYOUT_OVERFLOW_WRAP)
-            fixed = rmgui_font_measure(child->text, child->font_px) +
+            fixed = rmgui_font_measure(&g.font, child->text,
+                                       strlen(child->text), child->font_px) +
                     child->pad_l + child->pad_r;
         if (fixed > minimum)
             minimum = fixed;
@@ -248,8 +249,9 @@ static int group_row_min_w(const rmgui_style_field_t *const *fields, size_t coun
             break;
         }
         /* label + controls + value readout, and a gap between each. */
-        total = rmgui_font_measure(label, SHEET_FONT_PX) + controls +
-                VAR_VALUE_W + (children + 1) * VAR_GAP;
+        total = rmgui_font_measure(&g.font, label, strlen(label),
+                                   SHEET_FONT_PX) +
+                controls + VAR_VALUE_W + (children + 1) * VAR_GAP;
         if (total > widest)
             widest = total;
     }
@@ -508,7 +510,7 @@ int inspector_rows_that_fit(void)
             (void)snprintf(worst, sizeof worst, PAGING_PROSE_FMT, fields,
                            fields, fields, g.group_field_count,
                            g.group_field_count);
-            if (rmgui_font_measure_layout(NULL, worst, SHEET_FONT_PX,
+            if (rmgui_font_measure_layout(&g.font, worst, SHEET_FONT_PX,
                                       snapshot->nodes[child].rect.w,
                                       &worst_w, &worst_h) == 0 &&
                 worst_h > height)

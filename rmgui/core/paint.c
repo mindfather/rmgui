@@ -2,15 +2,13 @@
  * painters every element composes. */
 #include "paint.h"
 
+#include <limits.h>
 #include <string.h>
 
 #include "draw.h"
 #include "font.h"
 #include "paint_internal.h"
 #include "text.h"
-
-_Static_assert(RMGUI_PAINT_LINE_CAP >= RMGUI_TEXT_MEASURE_CAP - 1,
-               "a flowed line must fit the paint line scratch");
 
 rmgui_paint_inset_t rmgui_paint_face_inset(rmgui_style_class_t class_id,
                                            const rmgui_style_resolved_t *style)
@@ -88,20 +86,18 @@ static rmgui_rect_t clip_overlap(rmgui_rect_t a, rmgui_rect_t b)
     return out;
 }
 
-void rmgui_paint_text(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
-                      int x, int y, const char *text, int font_px,
-                      rmgui_color_t color)
+void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, const char *text,
+                      size_t length, int font_px, rmgui_color_t color)
 {
     rmgui_rect_t visible;
 
-    if (fb == NULL || text == NULL)
+    if (fb == NULL || font == NULL || text == NULL)
         return;
     visible = clip_overlap(r, clip);
     if (visible.w == 0 || visible.h == 0)
         return;
-    rmgui_font_draw_scaled_clipped(fb, x, y, text, font_px, 1.0, visible.x,
-                                   visible.y, visible.w, visible.h, color.r,
-                                   color.g, color.b, color.a);
+    rmgui_font_draw(font, fb, visible, x, y, text, length, font_px, color);
 }
 
 void rmgui__paint_rule(rmgui_fb_t *fb, int x, int y, int w, int h,
@@ -133,32 +129,33 @@ void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
         rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, color);
 }
 
-/* The kernel's measured prefix, plus U+2026 when it ellipsized, as one line. */
-static void paint_truncated(rmgui_fb_t *fb,
+/* The kernel's measured prefix, then U+2026 where the prefix ends when it
+ * ellipsized: the two runs rmgui__layout_measure_ellipsis measured. */
+static void paint_truncated(rmgui_fb_t *fb, rmgui_font_t *font,
                             const rmgui_layout_snapshot_node_t *node,
                             const char *text, size_t length, int font_px,
-                            rmgui_color_t color,
-                            char line[RMGUI_PAINT_LINE_CAP + 1u])
+                            rmgui_color_t color)
 {
     static const char ellipsis[] = "\xe2\x80\xa6";
     size_t bytes = node->text_bytes < length ? node->text_bytes : length;
+    int64_t x;
 
-    if (bytes > RMGUI_PAINT_LINE_CAP + 1u - sizeof ellipsis)
-        bytes = RMGUI_PAINT_LINE_CAP + 1u - sizeof ellipsis;
-    memcpy(line, text, bytes);
-    line[bytes] = '\0';
-    if (node->text_ellipsis)
-        memcpy(line + bytes, ellipsis, sizeof ellipsis);
-    rmgui_paint_text(fb, node->rect, node->clip, node->text_x, node->text_y,
-                     line, font_px, color);
+    rmgui_paint_text(fb, font, node->rect, node->clip, node->text_x,
+                     node->text_y, text, bytes, font_px, color);
+    if (!node->text_ellipsis)
+        return;
+    x = (int64_t)node->text_x + rmgui_font_measure(font, text, bytes, font_px);
+    if (x > INT_MAX)
+        return;
+    rmgui_paint_text(fb, font, node->rect, node->clip, (int)x, node->text_y,
+                     ellipsis, sizeof ellipsis - 1u, font_px, color);
 }
 
-void rmgui_paint_paragraph(rmgui_fb_t *fb,
+void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
                            const rmgui_layout_snapshot_node_t *node,
                            const char *text, int font_px,
                            rmgui_color_t color)
 {
-    char line[RMGUI_PAINT_LINE_CAP + 1u];
     rmgui_text_line_t flow;
     rmgui_rect_t visible;
     size_t length;
@@ -167,11 +164,11 @@ void rmgui_paint_paragraph(rmgui_fb_t *fb,
     int64_t y;
     int line_height;
 
-    if (fb == NULL || node == NULL || text == NULL)
+    if (fb == NULL || font == NULL || node == NULL || text == NULL)
         return;
     length = strlen(text);
     if (node->text_truncated) {
-        paint_truncated(fb, node, text, length, font_px, color, line);
+        paint_truncated(fb, font, node, text, length, font_px, color);
         return;
     }
     visible = clip_overlap(node->rect, node->clip);
@@ -181,22 +178,17 @@ void rmgui_paint_paragraph(rmgui_fb_t *fb,
     bottom = (int64_t)visible.y + visible.h;
     y = node->text_y;
     for (offset = 0; offset < length && y < bottom; y += line_height) {
-        size_t bytes;
-
         if (rmgui_text_flow_line_prefix(text, length, offset, font_px,
                                         node->flow_w,
                                         rmgui_font_measure_layout,
-                                        rmgui_font_measure_prefix, NULL,
+                                        rmgui_font_measure_prefix, font,
                                         &flow) != 0 ||
             flow.next <= offset)
             return;
-        bytes = flow.end > offset ? flow.end - offset : 0;
-        if (bytes != 0 && y + line_height > visible.y) {
-            memcpy(line, text + offset, bytes);
-            line[bytes] = '\0';
-            rmgui_paint_text(fb, node->rect, node->clip, node->text_x, (int)y,
-                             line, font_px, color);
-        }
+        if (flow.end > offset && y + line_height > visible.y)
+            rmgui_paint_text(fb, font, node->rect, node->clip, node->text_x,
+                             (int)y, text + offset, flow.end - offset,
+                             font_px, color);
         offset = flow.next;
     }
 }

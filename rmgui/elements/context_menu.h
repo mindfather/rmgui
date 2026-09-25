@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
@@ -77,12 +78,13 @@ rmgui_style_states_t rmgui_context_menu_states(const rmgui_context_menu_t *self,
  * Paints the menu at `rect`: rs's surface and border_w border, a one-pixel
  * separator in the gap before SELECT_ALL when rs->gap > 0, and each action
  * row with its own record `actions[a]` (face, focus ring under FOCUSED,
- * label). The host resolves `actions[a]` for rmgui_context_menu_states(a).
- * No pixel outside the intersection of rect and clip is written. fb, rs or
- * actions NULL paints nothing.
+ * label in `font`). The host resolves `actions[a]` for
+ * rmgui_context_menu_states(a). No pixel outside the intersection of rect
+ * and clip is written. fb, rs or actions NULL paints nothing; a NULL font
+ * paints no labels.
  */
 void rmgui_context_menu_paint(
-    rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
     const rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT],
     rmgui_rect_t rect, rmgui_rect_t clip);
 

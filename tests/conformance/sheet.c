@@ -140,7 +140,10 @@ int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *r
                                  rmgui_window_frame_window_t *out)
 {
     return rmgui_window_frame_arrange(
-        rs, r, rmgui_font_measure(SPECIMEN_TEXT, rs->font_px), out);
+        rs, r,
+        rmgui_font_measure(&rmgui_conf_font, SPECIMEN_TEXT,
+                           sizeof SPECIMEN_TEXT - 1u, rs->font_px),
+        out);
 }
 
 /* The FIELD specimen: a field holding SPECIMEN_TEXT laid out in the class's
@@ -153,14 +156,15 @@ static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,
     rmgui_field_t field = {0};
     rmgui_field_layout_t layout = {0};
     const rmgui_field_metrics_t metrics = {
-        rmgui_font_measure_prefix, NULL, rs->font_px, rs->line_height, 1
+        &rmgui_conf_font, rs->font_px, rs->line_height, 1
     };
     rmgui_rect_t content = rmgui_paint_content_box(
         r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs));
     int laid_out = rmgui_field_bind(&field, text, sizeof text - 1u) == 0 &&
                    rmgui_field_layout(&field, &metrics, content, &layout) == 0;
 
-    rmgui_field_paint(fb, rs, r, r, laid_out ? &field : NULL, &layout,
+    rmgui_field_paint(fb, &rmgui_conf_font, rs, r, r,
+                      laid_out ? &field : NULL, &layout,
                       RMGUI_FIELD_CARET_HIDDEN);
 }
 
@@ -169,10 +173,10 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
 {
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
-        rmgui_button_paint(fb, rs, r, r, SPECIMEN_TEXT);
+        rmgui_button_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
-        rmgui_dropdown_paint(fb, rs, r, r, SPECIMEN_TEXT);
+        rmgui_dropdown_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_SLIDER: {
         /* Two sliders share the cell: the top one without detents at value
@@ -189,24 +193,27 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
         break;
     }
     case RMGUI_STYLE_CLASS_RADIO:
-        rmgui_choice_paint(fb, rs, rmgui_conf_test_left_half(r), r,
+        rmgui_choice_paint(fb, &rmgui_conf_font, rs,
+                           rmgui_conf_test_left_half(r), r,
                            RMGUI_CHOICE_KIND_CHECK, SPECIMEN_TEXT);
-        rmgui_choice_paint(fb, rs, rmgui_conf_test_right_half(r), r,
+        rmgui_choice_paint(fb, &rmgui_conf_font, rs,
+                           rmgui_conf_test_right_half(r), r,
                            RMGUI_CHOICE_KIND_RADIO, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
-        rmgui_list_row_paint(fb, rs, r, r, SPECIMEN_TEXT);
+        rmgui_list_row_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_FIELD:
         paint_field(fb, r, rs);
         break;
     case RMGUI_STYLE_CLASS_TAB:
-        rmgui_tab_paint(fb, rs, r, r, SPECIMEN_TEXT);
+        rmgui_tab_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
     case RMGUI_STYLE_CLASS_WINDOW_FRAME: {
         rmgui_window_frame_window_t chrome;
         if (rmgui_conf_test_frame_chrome(r, rs, &chrome) == 0)
-            rmgui_window_frame_paint(fb, rs, &chrome, r, SPECIMEN_TEXT);
+            rmgui_window_frame_paint(fb, &rmgui_conf_font, rs, &chrome, r,
+                                     SPECIMEN_TEXT);
         break;
     }
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
@@ -214,7 +221,7 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
         size_t action;
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
             actions[action] = *rs;
-        rmgui_context_menu_paint(fb, rs, actions, r, r);
+        rmgui_context_menu_paint(fb, &rmgui_conf_font, rs, actions, r, r);
         break;
     }
     default:

@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
@@ -53,12 +54,13 @@ int rmgui_choice_init(rmgui_choice_t *self, rmgui_choice_kind_t kind,
                       size_t count, unsigned selected_mask);
 
 /*
- * Minimum outer size of ONE option showing `label` (NULL = empty): the
- * indicator, its margins and the label's single-line width, by the taller of
- * the text line and the indicator (`rs->min_h`). `rs` is resolved for RADIO;
- * NULL yields {0, 0}.
+ * Minimum outer size of ONE option showing `label` (NULL = empty) in `font`:
+ * the indicator, its margins and the label's single-line width, by the
+ * taller of the text line and the indicator (`rs->min_h`). `rs` is resolved
+ * for RADIO; NULL yields {0, 0}.
  */
-rmgui_size_t rmgui_choice_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
+                                  const rmgui_style_resolved_t *rs,
                                   const char *label);
 
 /*
@@ -66,13 +68,15 @@ rmgui_size_t rmgui_choice_measure(const rmgui_style_resolved_t *rs,
  * `rs->border` stroke; radio: `rs->border` rim, `rs->face` disc) of
  * `rs->indicator_size` (at most rect.h - 4) at rect.x + 2, centred
  * vertically, marked in `rs->fill` when `rs->states` holds SELECTED, then
- * `label` in `rs->text` six pixels right of the indicator, its line box
- * centred vertically. Writes only pixels inside the intersection of `rect`
- * and `clip`. NULL `fb` or `rs` paints nothing; NULL `label` paints no label.
+ * `label` in `font` and `rs->text` six pixels right of the indicator, its
+ * line box centred vertically. Writes only pixels inside the intersection
+ * of `rect` and `clip`. NULL `fb` or `rs` paints nothing; NULL `label` or
+ * `font` paints no label.
  */
-void rmgui_choice_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                        rmgui_rect_t rect, rmgui_rect_t clip,
-                        rmgui_choice_kind_t kind, const char *label);
+void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                        rmgui_rect_t clip, rmgui_choice_kind_t kind,
+                        const char *label);
 
 /*
  * The state set to paint option `option` with: SELECTED from `selected`,

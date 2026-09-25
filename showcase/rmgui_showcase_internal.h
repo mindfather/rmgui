@@ -260,6 +260,7 @@ typedef enum {
 struct showcase_state {
     int ready;
     rmgui_fb_t fb;
+    rmgui_font_t font; /* the one face every measure and paint uses */
     rmgui_fb_t pattern; /* the procedural image test pattern */
     rmgui_layout_t kernel;
     /* The declaration every cell resolves from, owned by this host, and the

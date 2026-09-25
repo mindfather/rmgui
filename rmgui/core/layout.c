@@ -12,7 +12,7 @@ void rmgui_layout_init(rmgui_layout_t *k)
 }
 
 void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
-                                   void *ud)
+                                   const void *ud)
 {
     size_t i;
     if (!k)

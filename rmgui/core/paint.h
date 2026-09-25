@@ -1,29 +1,17 @@
 /* paint.h — element-agnostic painters: the face box model (inset and
  * content box), the face box itself, clipped text and published paragraphs.
- * Every coordinate is a logical framebuffer pixel. */
+ * Every coordinate is a logical framebuffer pixel. Painters that draw text
+ * take the font as the parameter after the framebuffer (see font.h). */
 #ifndef RMGUI_PAINT_H
 #define RMGUI_PAINT_H
 
 #include <stddef.h>
 
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "layout.h"
 #include "style.h"
-
-/*
- * Capacity in bytes, including the terminator, of the scratch an element
- * uses to hold one ellipsized single-row label (rmgui_style_ellipsize output).
- * A label is painted from at most RMGUI_PAINT_TEXT_CAP - 1 of its bytes.
- */
-#define RMGUI_PAINT_TEXT_CAP 96
-
-/*
- * Longest single painted line in bytes, excluding the terminator. Painters
- * copy a line out of its text before drawing it, so a flowed line is never
- * longer than any text the flow accepts (RMGUI_TEXT_MEASURE_CAP - 1 bytes).
- */
-#define RMGUI_PAINT_LINE_CAP 4096
 
 /*
  * The box model every face obeys. A face strokes itself inside the rect it
@@ -65,28 +53,30 @@ void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
                      const rmgui_style_resolved_t *style);
 
 /*
- * Draws the NUL-terminated UTF-8 `text` with its line box's top-left at
- * (x, y) in `color` at `font_px`, writing only pixels inside the
- * intersection of `r` and `clip`. NULL `fb` or `text`, or an empty
+ * Draws the UTF-8 `text[0, length)` with its line box's top-left at (x, y)
+ * in `color` at `font_px` through `font`, writing only pixels inside the
+ * intersection of `r` and `clip`. NULL `fb`, `font` or `text`, or an empty
  * intersection, paints nothing.
  */
-void rmgui_paint_text(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
-                      int x, int y, const char *text, int font_px,
-                      rmgui_color_t color);
+void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, const char *text,
+                      size_t length, int font_px, rmgui_color_t color);
 
 /*
- * Paints one TEXT node as the kernel published it, writing only pixels
- * inside the intersection of `node->rect` and `node->clip`:
- *   - `text_truncated`: the first `text_bytes` bytes of `text`, followed by
- *     U+2026 when `text_ellipsis`, as one line at (text_x, text_y);
+ * Paints one TEXT node as the kernel published it through `font`, writing
+ * only pixels inside the intersection of `node->rect` and `node->clip`:
+ *   - `text_truncated`: the first `text_bytes` bytes of `text` as one line
+ *     at (text_x, text_y), followed, when `text_ellipsis`, by U+2026 drawn
+ *     where that prefix ends (the two runs the kernel measured);
  *   - otherwise every line rmgui_text_flow_line_prefix produces at the
  *     published `flow_w` (0: lines end only at newlines), one line height
  *     apart from text_y; rows below the visible area are not flowed.
- * `text` must be the node's text (strlen < RMGUI_TEXT_MEASURE_CAP; longer
- * text paints nothing on the wrapped path). NULL `fb`, `node` or `text`
- * paints nothing.
+ * `text` must be the node's NUL-terminated text (strlen <
+ * RMGUI_TEXT_MEASURE_CAP; longer text paints nothing on the wrapped path)
+ * and `font` the font the kernel measured it with. NULL `fb`, `font`,
+ * `node` or `text` paints nothing.
  */
-void rmgui_paint_paragraph(rmgui_fb_t *fb,
+void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
                            const rmgui_layout_snapshot_node_t *node,
                            const char *text, int font_px,
                            rmgui_color_t color);

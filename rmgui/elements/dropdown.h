@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "fb.h"
+#include "font.h"
 #include "geom.h"
 #include "input.h"
 #include "style.h"
@@ -51,25 +52,26 @@ int rmgui_dropdown_init(rmgui_dropdown_t *self, size_t count,
                         size_t visible_rows, size_t selected);
 
 /*
- * Minimum outer size of the closed row for `count` option labels: the
- * widest label plus `rs->chevron_w` plus the DROPDOWN face inset on both
+ * Minimum outer size of the closed row for `count` option labels in `font`:
+ * the widest label plus `rs->chevron_w` plus the DROPDOWN face inset on both
  * sides; height max(rs->min_h, rs->line_height + both vertical insets). A
  * NULL label measures as empty. rs NULL, or labels NULL with count > 0,
  * returns {0, 0}.
  */
-rmgui_size_t rmgui_dropdown_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_dropdown_measure(const rmgui_font_t *font,
+                                    const rmgui_style_resolved_t *rs,
                                     const char *const *labels, size_t count);
 
 /*
- * Paints the closed row into `rect`: face, one-pixel border, `label` cut
- * with "..." to the content box less `rs->chevron_w`, and the chevron in
- * `rs->focus`. No pixel outside the intersection of rect and clip is
- * written. fb or rs NULL
- * paints nothing; a NULL label paints as empty.
+ * Paints the closed row into `rect`: face, one-pixel border, `label` in
+ * `font` cut with "..." to the content box less `rs->chevron_w`, and the
+ * chevron in `rs->focus`. No pixel outside the intersection of rect and clip
+ * is written. fb or rs NULL paints nothing; a NULL label paints as empty and
+ * a NULL font paints no label.
  */
-void rmgui_dropdown_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                          rmgui_rect_t rect, rmgui_rect_t clip,
-                          const char *label);
+void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const char *label);
 
 /*
  * State set of popup row `option` for painting with rmgui_list_row_paint:

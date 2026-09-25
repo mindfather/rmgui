@@ -15,7 +15,7 @@ static size_t g_stack_depth;
 
 /* Fixed-pitch fake font: every byte is px/2+1 wide, a line is px+2 tall;
  * max_w > 0 wraps into ceil(w / max_w) lines. */
-static int fake_measure(void *ud, const char *text, int px, int max_w, int *w, int *h)
+static int fake_measure(const void *ud, const char *text, int px, int max_w, int *w, int *h)
 {
     char here;
     size_t depth = g_stack_top ? (size_t)(g_stack_top - &here) : 0;

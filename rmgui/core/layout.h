@@ -245,10 +245,10 @@ typedef struct rmgui_layout {
     size_t overlay_count;
     size_t focus_node;
     rmgui_text_measure_fn measure_text;
-    void *measure_text_ud;
+    const void *measure_text_ud;
     unsigned front;
     rmgui_layout_snapshot_t snapshots[2];
-    char text_scratch[RMGUI_TEXT_MEASURE_CAP + 4];
+    char text_scratch[RMGUI_TEXT_MEASURE_CAP];
 } rmgui_layout_t;
 
 /* ---- lifecycle ----------------------------------------------------------- */
@@ -260,9 +260,12 @@ void rmgui_layout_init(rmgui_layout_t *k);
  * measured with (NULL: text contributes no intrinsic size) and invalidates
  * every cached measurement. The callback returns 0 with a non-negative
  * size, max_w 0 meaning unconstrained and max_w > 0 the width to wrap at;
- * any other return fails the arrangement. NULL `k` is ignored. */
+ * any other return fails the arrangement. `ud` is passed to every call and
+ * borrowed until the callback is replaced: for the built-in font,
+ * rmgui_font_measure_layout with the rmgui_font_t the host paints with.
+ * NULL `k` is ignored. */
 void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
-                                   void *ud);
+                                   const void *ud);
 /* Drops every node, grid and overlay declaration and the focus. Scroll
  * states survive keyed by their state key; a key not redeclared after the
  * reset may be evicted when the scroll table is full. The published snapshot

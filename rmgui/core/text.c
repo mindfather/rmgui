@@ -8,7 +8,7 @@
  * whole-codepoint prefix that fits, at least one codepoint so the flow
  * always advances. */
 static int text_break_anywhere(const char *text, size_t offset, size_t end,
-    int font_px, int max_w, rmgui_text_measure_fn measure, void *userdata,
+    int font_px, int max_w, rmgui_text_measure_fn measure, const void *userdata,
     char *candidate, rmgui_text_line_t *line)
 {
     size_t at = offset, fit = offset;
@@ -37,7 +37,7 @@ static int text_break_anywhere(const char *text, size_t offset, size_t end,
 }
 
 static int text_flow_fallback(const char *text, size_t length, size_t offset,
-    int font_px, int max_w, rmgui_text_measure_fn measure, void *userdata,
+    int font_px, int max_w, rmgui_text_measure_fn measure, const void *userdata,
     rmgui_text_line_t *line)
 {
     char candidate[RMGUI_TEXT_MEASURE_CAP];
@@ -81,7 +81,7 @@ static int text_flow_fallback(const char *text, size_t length, size_t offset,
  * largest fitting whole-codepoint prefix, minimum one codepoint. */
 static int text_break_anywhere_prefix(
     const char *text, size_t length, size_t offset, size_t end, int font_px,
-    int max_w, rmgui_text_prefix_fn prefix, void *userdata,
+    int max_w, rmgui_text_prefix_fn prefix, const void *userdata,
     rmgui_text_line_t *line)
 {
     rmgui_text_prefix_cursor_t scan;
@@ -112,7 +112,7 @@ static int text_break_anywhere_prefix(
 int rmgui_text_flow_line_prefix(
     const char *text, size_t length, size_t offset, int font_px, int max_w,
     rmgui_text_measure_fn measure, rmgui_text_prefix_fn prefix,
-    void *userdata, rmgui_text_line_t *line)
+    const void *userdata, rmgui_text_line_t *line)
 {
     if (!prefix)
         return text_flow_fallback(text, length, offset, font_px, max_w,
@@ -157,7 +157,7 @@ int rmgui_text_flow_line_prefix(
 }
 
 int rmgui_text_flow_line(const char *text, size_t length, size_t offset,
-    int font_px, int max_w, rmgui_text_measure_fn measure, void *userdata,
+    int font_px, int max_w, rmgui_text_measure_fn measure, const void *userdata,
     rmgui_text_line_t *line)
 {
     return text_flow_fallback(text, length, offset, font_px, max_w,

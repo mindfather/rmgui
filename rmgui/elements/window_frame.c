@@ -654,23 +654,16 @@ static void paint_title_bar(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     rmgui_draw_vgrad(fb, band.x, band.y, band.w, band.h, stops, 3);
 }
 
-static void draw_text(rmgui_fb_t *fb, int x, int y, const char *text,
-                      int font_px, rmgui_rect_t ink, rmgui_color_t color)
-{
-    rmgui_font_draw_scaled_clipped(fb, x, y, text, font_px, 1.0, ink.x, ink.y,
-                                   ink.w, ink.h, color.r, color.g, color.b,
-                                   color.a);
-}
-
 /*
- * Draws `text` from (x, y) cut to `width` pixels: whole when it fits,
- * otherwise the longest prefix that leaves room for "..." followed by "..."
- * (the dots are dropped when they alone are wider than `width`). Nothing is
- * written outside `ink`.
+ * Draws `text` from (x, y) in `font` cut to `width` pixels: whole when it
+ * fits, otherwise the longest prefix that leaves room for "..." followed by
+ * "..." (the dots are dropped when they alone are wider than `width`). The
+ * cut clips the whole text, so a glyph past the prefix that overhangs into
+ * it still paints there. Nothing is written outside `ink`.
  */
-static void draw_fitted(rmgui_fb_t *fb, int x, int y, const char *text,
-                        int font_px, int width, rmgui_rect_t ink,
-                        rmgui_color_t color)
+static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
+                        const char *text, int font_px, int width,
+                        rmgui_rect_t ink, rmgui_color_t color)
 {
     size_t length = strlen(text);
     size_t take;
@@ -682,20 +675,21 @@ static void draw_fitted(rmgui_fb_t *fb, int x, int y, const char *text,
         return;
     if (width < 0)
         width = 0;
-    if (rmgui_font_fit(text, length, font_px, width) == length) {
-        draw_text(fb, x, y, text, font_px, ink, color);
+    if (rmgui_font_fit(font, text, length, font_px, width) == length) {
+        rmgui_font_draw(font, fb, ink, x, y, text, length, font_px, color);
         return;
     }
-    dots_w = rmgui_font_measure(ELLIPSIS, font_px);
-    take = rmgui_font_fit(text, length, font_px,
+    dots_w = rmgui_font_measure(font, ELLIPSIS, sizeof ELLIPSIS - 1u, font_px);
+    take = rmgui_font_fit(font, text, length, font_px,
                           width > dots_w ? width - dots_w : 0);
-    prefix_w = rmgui_font_measure_n(text, take, font_px);
+    prefix_w = rmgui_font_measure(font, text, take, font_px);
     if ((int64_t)x + prefix_w < (int64_t)cut.x + cut.w)
         cut.w = (int)((int64_t)x + prefix_w - cut.x);
     if (cut.w > 0)
-        draw_text(fb, x, y, text, font_px, cut, color);
+        rmgui_font_draw(font, fb, cut, x, y, text, length, font_px, color);
     if (dots_w <= width)
-        draw_text(fb, x + prefix_w, y, ELLIPSIS, font_px, ink, color);
+        rmgui_font_draw(font, fb, ink, x + prefix_w, y, ELLIPSIS,
+                        sizeof ELLIPSIS - 1u, font_px, color);
 }
 
 /* A control: opaque face, raised bevel around the whole button. */
@@ -708,7 +702,8 @@ static void paint_control(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                 opaque(rs->bevel_dark));
 }
 
-void rmgui_window_frame_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                              const rmgui_style_resolved_t *rs,
                               const rmgui_window_frame_window_t *window,
                               rmgui_rect_t clip, const char *title)
 {
@@ -734,7 +729,7 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     title_right = window->minimize_button.x;
     if (title_right < title_ink.x + title_ink.w)
         title_ink.w = title_right - title_ink.x;
-    draw_fitted(fb, window->title_label.x, window->title_label.y,
+    draw_fitted(fb, font, window->title_label.x, window->title_label.y,
                 title != NULL ? title : "", rs->font_px, window->title_label.w,
                 rmgui_rect_intersect(title_ink, bound), rs->text);
 

@@ -52,6 +52,8 @@
 /* Family fixture contract: geometry, oracle, counters and assertions. */
 #include "internal.h"
 
+rmgui_font_t rmgui_conf_font;
+
 /* The whole file at `path` in a malloc'd buffer (*length bytes), or NULL.
  * The library never reads files: the harness hands the font bytes to
  * rmgui_font_init and the style text to rmgui_style_decode_kdl. The wasm
@@ -131,7 +133,7 @@ int main(int argc, char **argv)
                 "so no painter can produce label ink\n", font_path);
         return 1;
     }
-    if (!rmgui_font_init(font_bytes, font_length)) {
+    if (rmgui_font_init(&rmgui_conf_font, font_bytes, font_length) != 0) {
         free(font_bytes);
         fprintf(stderr,
                 "rmgui-conformance: FAIL -- no UI font: the bytes of %s were "
@@ -139,8 +141,8 @@ int main(int argc, char **argv)
                 "ink\n", font_path);
         return 1;
     }
-    /* The bytes are borrowed for the service's lifetime: they stay allocated
-     * until process exit, never freed here. */
+    /* The font borrows the bytes: they stay allocated until process exit,
+     * never freed here. */
     if (style_path != NULL) {
         char error[RMGUI_STYLE_ERROR_CAP] = "cannot read KDL style file";
         size_t style_length = 0;
@@ -213,6 +215,7 @@ int main(int argc, char **argv)
     rmgui_fb_free(&sheet);
     rmgui_fb_free(&scratch);
     rmgui_fb_free(&again);
+    rmgui_font_fini(&rmgui_conf_font);
 
     if (fail != 0) {
         fprintf(stderr,

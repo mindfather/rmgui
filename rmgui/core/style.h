@@ -269,17 +269,6 @@ int rmgui_style_resolve(const rmgui_style_snapshot_t *snapshot,
                         rmgui_style_resolved_t *out);
 
 /*
- * Writes into `out` the longest prefix of `text` (NULL reads as "") whose
- * width at `font_px` fits `max_w` pixels, followed by "..." when the text
- * was cut and the suffix fits. The result never splits a UTF-8 sequence and
- * always fits `out_cap` bytes including the NUL; a text that does not fit
- * `out_cap` is cut there. Returns the bytes written excluding the NUL; 0
- * and nothing written when `out` is NULL or `out_cap` is 0.
- */
-size_t rmgui_style_ellipsize(const char *text, int font_px, int max_w,
-                             char *out, size_t out_cap);
-
-/*
  * Writes `snapshot` as schema-1 KDL that rmgui_style_decode_kdl reads back
  * to an equal declaration. snprintf-shaped: returns the bytes the text needs
  * excluding the NUL, writes what fits into `out` (NULL or cap 0 writes

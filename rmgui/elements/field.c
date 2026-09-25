@@ -200,25 +200,15 @@ typedef struct {
     int wrap_w;
 } field_flow_t;
 
-/* The prefix path of the shared flow never calls the generic measurer; a
- * failing stub makes any call to it an explicit flow failure. */
-static int no_measure(void *userdata, const char *text, int font_px, int max_w,
-                      int *out_w, int *out_h)
-{
-    (void)userdata; (void)text; (void)font_px; (void)max_w; (void)out_w; (void)out_h;
-    return -1;
-}
-
 static int metrics_valid(const rmgui_field_metrics_t *m)
 {
-    return m->prefix != NULL && m->font_px > 0 && m->line_height > 0 &&
+    return m->font != NULL && m->font_px > 0 && m->line_height > 0 &&
            m->line_height <= UINT16_MAX && m->min_rows > 0;
 }
 
 static int metrics_equal(const rmgui_field_metrics_t *a, const rmgui_field_metrics_t *b)
 {
-    return a->prefix == b->prefix && a->userdata == b->userdata &&
-           a->font_px == b->font_px && a->line_height == b->line_height &&
+    return a->font == b->font && a->font_px == b->font_px && a->line_height == b->line_height &&
            a->min_rows == b->min_rows;
 }
 
@@ -242,8 +232,9 @@ static int flow_row(const field_flow_t *f, uint32_t start, rmgui_field_row_t *ro
         return 0;
     }
     if (rmgui_text_flow_line_prefix(f->text, f->length, start, f->metrics->font_px,
-                                    f->wrap_w, no_measure, f->metrics->prefix,
-                                    f->metrics->userdata, &line) != 0 ||
+                                    f->wrap_w, rmgui_font_measure_layout,
+                                    rmgui_font_measure_prefix, f->metrics->font,
+                                    &line) != 0 ||
         line.next <= start || line.next > f->length || line.end < start ||
         line.end > line.next)
         return -1;
@@ -263,8 +254,8 @@ static int span_width(const field_flow_t *f, uint32_t start, uint32_t end, void 
 
     *width = 0;
     if (end <= start) return 0;
-    return f->metrics->prefix(f->metrics->userdata, f->text, f->length, start, end,
-                              f->metrics->font_px, cursor, width, &h) != 0 ? -1 : 0;
+    return rmgui_font_measure_prefix(f->metrics->font, f->text, f->length, start, end,
+                                     f->metrics->font_px, cursor, width, &h) != 0 ? -1 : 0;
 }
 
 /* Rows the box can show: content height in rows, 1..RMGUI_FIELD_VISIBLE_MAX. */
@@ -789,11 +780,10 @@ static void invert(rmgui_fb_t *fb, rmgui_rect_t box)
     }
 }
 
-static void paint_row(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                       const rmgui_field_t *self, const rmgui_field_layout_t *layout,
                       unsigned index, rmgui_rect_t clip)
 {
-    char line[RMGUI_FIELD_CAPACITY_MAX + 1];
     const rmgui_field_row_t *row = &layout->row[index - layout->base];
     int line_height = layout->metrics.line_height;
     int y = layout->content.y + (int)(index - layout->first) * line_height;
@@ -801,14 +791,9 @@ static void paint_row(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     uint32_t b = layout->caret < layout->anchor ? layout->anchor : layout->caret;
     uint32_t start = row->start, end = row->end;
 
-    if (end > start) {
-        memcpy(line, self->text + start, end - start);
-        line[end - start] = '\0';
-        rmgui_font_draw_scaled_clipped(fb, layout->content.x, y, line,
-                                       layout->metrics.font_px, 1.0, clip.x, clip.y,
-                                       clip.w, clip.h, rs->text.r, rs->text.g,
-                                       rs->text.b, rs->text.a);
-    }
+    if (end > start)
+        rmgui_font_draw(font, fb, clip, layout->content.x, y, self->text + start,
+                        end - start, layout->metrics.font_px, rs->text);
     if ((a > start ? a : start) < (b < end ? b : end)) {
         int x0 = a > start ? layout->sel_x0 : 0;
         int x1 = b < end ? layout->sel_x1 : row->width;
@@ -817,8 +802,8 @@ static void paint_row(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     }
 }
 
-void rmgui_field_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
-                       rmgui_rect_t clip, const rmgui_field_t *self,
+void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                       rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
                        const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
 {
     rmgui_rect_t surface, visible, text_clip;
@@ -831,14 +816,15 @@ void rmgui_field_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_r
     visible = rmgui_rect_intersect(rmgui_rect_intersect(rect, clip), surface);
     if (visible.w <= 0 || visible.h <= 0) return;
     paint_face(fb, rs, rect, visible);
-    if (self == NULL || layout == NULL || self->text == NULL || !layout_current(layout, self))
+    if (self == NULL || layout == NULL || self->text == NULL || !layout_current(layout, self) ||
+        font != layout->metrics.font)
         return;
     text_clip = rmgui_rect_intersect(layout->content, visible);
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
     end = (unsigned)layout->first + layout->visible;
     if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
     for (index = layout->first; index < end; ++index)
-        paint_row(fb, rs, self, layout, index, text_clip);
+        paint_row(fb, font, rs, self, layout, index, text_clip);
     if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
         rmgui__paint_rule(fb, layout->content.x + layout->caret_x,
                           layout->content.y + layout->caret_y, 1,

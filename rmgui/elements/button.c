@@ -25,12 +25,13 @@ _Static_assert(RMGUI_TEXT_MEASURE_CAP - 1 <= UINT16_MAX,
 /* The row of `label` starting at `offset`, broken at `wrap_w` (0: only at
  * newlines). Returns 0 and fills `row`, or -1 when the flow refuses or does
  * not advance. */
-static int label_row(const char *label, size_t length, size_t offset,
-                     int font_px, int wrap_w, rmgui_text_line_t *row)
+static int label_row(const rmgui_font_t *font, const char *label,
+                     size_t length, size_t offset, int font_px, int wrap_w,
+                     rmgui_text_line_t *row)
 {
     if (rmgui_text_flow_line_prefix(label, length, offset, font_px, wrap_w,
                                     rmgui_font_measure_layout,
-                                    rmgui_font_measure_prefix, NULL,
+                                    rmgui_font_measure_prefix, font,
                                     row) != 0 ||
         row->next <= offset)
         return -1;
@@ -42,7 +43,8 @@ static int clamp_int(int64_t value)
     return value > INT_MAX ? INT_MAX : value < INT_MIN ? INT_MIN : (int)value;
 }
 
-rmgui_size_t rmgui_button_measure(const rmgui_style_resolved_t *rs,
+rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
+                                  const rmgui_style_resolved_t *rs,
                                   const char *label, int max_w)
 {
     rmgui_size_t size = {0, 0};
@@ -67,7 +69,7 @@ rmgui_size_t rmgui_button_measure(const rmgui_style_resolved_t *rs,
     if (length >= RMGUI_TEXT_MEASURE_CAP)
         length = 0;
     for (offset = 0; offset < length; offset = row.next) {
-        if (label_row(label, length, offset, rs->font_px, (int)wrap_w,
+        if (label_row(font, label, length, offset, rs->font_px, (int)wrap_w,
                       &row) != 0) {
             widest = rows = 0;
             break;
@@ -83,29 +85,25 @@ rmgui_size_t rmgui_button_measure(const rmgui_style_resolved_t *rs,
     return size;
 }
 
-static void paint_row(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                      rmgui_rect_t rect, rmgui_rect_t clip,
-                      rmgui_rect_t content, const char *label,
-                      button_row_t row, int64_t y)
+static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font,
+                      const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                      rmgui_rect_t clip, rmgui_rect_t content,
+                      const char *label, button_row_t row, int64_t y)
 {
-    char line[RMGUI_PAINT_LINE_CAP + 1u];
-    size_t bytes = (size_t)row.end - row.start;
-
-    if (bytes == 0)
+    if (row.end == row.start)
         return;
-    memcpy(line, label + row.start, bytes);
-    line[bytes] = '\0';
-    rmgui_paint_text(fb, rect, clip,
+    rmgui_paint_text(fb, font, rect, clip,
                      clamp_int(content.x + ((int64_t)content.w - row.width) / 2),
-                     clamp_int(y), line, rs->font_px, rs->text);
+                     clamp_int(y), label + row.start,
+                     (size_t)row.end - row.start, rs->font_px, rs->text);
 }
 
 /* The label, flowed once: rows are kept while they fit BUTTON_KEPT_ROWS,
  * the rest only counted; a longer label is flowed again to paint, stopping
  * below the visible area. */
-static void paint_label(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                        rmgui_rect_t rect, rmgui_rect_t clip,
-                        const char *label)
+static void paint_label(rmgui_fb_t *fb, rmgui_font_t *font,
+                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                        rmgui_rect_t clip, const char *label)
 {
     button_row_t kept[BUTTON_KEPT_ROWS];
     rmgui_rect_t content = rmgui_paint_content_box(
@@ -123,7 +121,8 @@ static void paint_label(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         line_h <= 0)
         return;
     for (offset = 0; offset < length; offset = row.next, ++count) {
-        if (label_row(label, length, offset, rs->font_px, content.w, &row) != 0)
+        if (label_row(font, label, length, offset, rs->font_px, content.w,
+                      &row) != 0)
             break;
         if (count < BUTTON_KEPT_ROWS)
             kept[count] = (button_row_t){(uint16_t)offset, (uint16_t)row.end,
@@ -133,33 +132,34 @@ static void paint_label(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         ((rs->states & RMGUI_STYLE_STATE_PRESSED) != 0);
     if (count <= BUTTON_KEPT_ROWS) {
         for (i = 0; i < count; ++i, y += line_h)
-            paint_row(fb, rs, rect, clip, content, label, kept[i], y);
+            paint_row(fb, font, rs, rect, clip, content, label, kept[i], y);
         return;
     }
     if ((int64_t)rect.y + rect.h < bottom)
         bottom = (int64_t)rect.y + rect.h;
     for (offset = 0, i = 0; i < count && y < bottom;
          offset = row.next, ++i, y += line_h) {
-        if (label_row(label, length, offset, rs->font_px, content.w, &row) != 0)
+        if (label_row(font, label, length, offset, rs->font_px, content.w,
+                      &row) != 0)
             return;
         if (y + line_h > rect.y && y + line_h > clip.y)
-            paint_row(fb, rs, rect, clip, content, label,
+            paint_row(fb, font, rs, rect, clip, content, label,
                       (button_row_t){(uint16_t)offset, (uint16_t)row.end,
                                      row.width},
                       y);
     }
 }
 
-void rmgui_button_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                        rmgui_rect_t rect, rmgui_rect_t clip,
-                        const char *label)
+void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                        rmgui_rect_t clip, const char *label)
 {
     if (fb == NULL || rs == NULL)
         return;
     rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->face);
     rmgui__paint_outline(fb, rect, clip, rs->border);
     if (label != NULL)
-        paint_label(fb, rs, rect, clip, label);
+        paint_label(fb, font, rs, rect, clip, label);
     if ((rs->states & RMGUI_STYLE_STATE_DISABLED) != 0)
         rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->fill);
 }

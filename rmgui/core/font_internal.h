@@ -1,10 +1,12 @@
 /* font_internal.h — private seams of the font units.
  *
- * font.c owns the installed face (the only unit that calls stb_truetype),
- * its per-repertoire slot table and the diagnostic counter; font_text.c
- * owns UTF-8 decoding and the shaping cursor every measure and painter
- * folds over; font_measure.c the width entry points; font_draw.c the glyph
- * cache and the painters. Nothing here is installed. */
+ * A rmgui_font_t's storage starts with the installed face
+ * (rmgui_font_face_t): font.c writes it at initialization and nothing
+ * writes it afterwards. The glyph cache font_draw.c owns follows it in the
+ * same storage. font.c is the only unit that calls stb_truetype; the
+ * shaping cursor below is what every measure and painter folds over;
+ * font_measure.c holds the width entry points, font_draw.c the glyph cache
+ * and the painter. Nothing here is installed. */
 #ifndef RMGUI_FONT_INTERNAL_H
 #define RMGUI_FONT_INTERNAL_H
 
@@ -35,11 +37,10 @@ typedef struct {
     uint8_t kerns;    /* 0 only if every pair starting with this slot kerns by 0 */
 } rmgui_font_slot_t;
 
-/* The installed face. Invariant: font_data != NULL iff a face is installed,
- * and then every other field is initialized. */
+/* The installed face. Invariant: font.data != NULL iff a face is installed,
+ * and then every other field is initialized; a zero-filled face holds
+ * none. */
 typedef struct {
-    const unsigned char *font_data;
-    size_t font_length;
     stbtt_fontinfo font;
     int ascent, descent;       /* hhea, font units */
     int16_t tofu_advance;      /* advance of '?', font units */
@@ -47,31 +48,43 @@ typedef struct {
      * box_x1 < box_x0 (no drawn glyph has an outline). */
     int box_x0, box_y0, box_x1, box_y1;
     rmgui_font_slot_t slots[RMGUI_FONT_SLOTS];
-    uint64_t diagnostic_count;
+    /* Bit (next & 31) of ascii_pairs[slot][next >> 5] is set iff the ASCII
+     * pair (slot, next) kerns by a nonzero amount: ASCII pairs whose bit is
+     * clear need no kerning query. */
+    uint32_t ascii_pairs[RMGUI_FONT_SLOT_LATIN][(RMGUI_FONT_SLOT_LATIN + 31u) / 32u];
 } rmgui_font_face_t;
 
-/* Defined once, in font.c. */
-extern rmgui_font_face_t rmgui__font_face;
+/* The face at the start of `font`'s storage. */
+static inline const rmgui_font_face_t *rmgui__font_face(const rmgui_font_t *font)
+{
+    return (const rmgui_font_face_t *)(const void *)font->bytes;
+}
+
+/* 1 when `face` holds an installed face. */
+static inline int rmgui__font_has_face(const rmgui_font_face_t *face)
+{
+    return face->font.data != NULL;
+}
 
 /* --- face access (font.c): stb_truetype semantics, glyph indices. --- */
-float rmgui__font_face_scale(float pixel_height);
-int rmgui__font_face_kern(int glyph, int next_glyph);
-void rmgui__font_face_glyph_box(int glyph, float scale,
-                                int *x0, int *y0, int *x1, int *y1);
+float rmgui__font_face_scale(const rmgui_font_face_t *face, float pixel_height);
+int rmgui__font_face_kern(const rmgui_font_face_t *face, int glyph,
+                          int next_glyph);
+void rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
+                                float scale, int *x0, int *y0, int *x1,
+                                int *y1);
 /* The pixel box every repertoire glyph box lies within at `scale`, by the
  * same rounding as rmgui__font_face_glyph_box. */
-void rmgui__font_face_repertoire_box(float scale,
-                                     int *x0, int *y0, int *x1, int *y1);
-void rmgui__font_face_render(unsigned char *out, int width, int height,
+void rmgui__font_face_repertoire_box(const rmgui_font_face_t *face,
+                                     float scale, int *x0, int *y0, int *x1,
+                                     int *y1);
+void rmgui__font_face_render(const rmgui_font_face_t *face,
+                             unsigned char *out, int width, int height,
                              int stride, float scale, int glyph);
-/* Counts one diagnostic. */
-void rmgui__font_diagnostic(void);
-/* 1 for a positive size; otherwise counts a diagnostic and returns 0. */
-int rmgui__font_valid_size(int size);
 
 /* --- text (font_text.c) --- */
-/* Unkerned advance of the tofu box at `pixel_size`, device pixels. */
-int rmgui__font_tofu_advance(int pixel_size);
+/* Unkerned advance of the tofu box at `font_px`, device pixels. */
+int rmgui__font_tofu_advance(const rmgui_font_face_t *face, int font_px);
 
 /* --- the shaping cursor, inline so every fold compiles to one loop --- */
 
@@ -144,6 +157,7 @@ static inline unsigned rmgui__font_decode(const unsigned char *text,
  * iff `span` != 0. `limit` may grow between steps. (units, px) memoizes
  * the last unit-to-pixel rounding; units == INT_MIN means none. */
 typedef struct {
+    const rmgui_font_face_t *face;
     const unsigned char *bytes;
     size_t limit;
     size_t offset;
@@ -161,11 +175,13 @@ typedef struct {
 } rmgui_font_step_t;
 
 /* Starts at `offset` with nothing decoded. `scale` is
- * rmgui__font_face_scale((float)pixel_size) for a valid size of the
- * installed face. */
+ * rmgui__font_face_scale(face, (float)font_px) for a valid size of the
+ * installed `face`. */
 static inline void rmgui__font_shaper_init(rmgui_font_shaper_t *shaper,
-    const char *text, size_t offset, size_t limit, float scale)
+    const rmgui_font_face_t *face, const char *text, size_t offset,
+    size_t limit, float scale)
 {
+    shaper->face = face;
     shaper->bytes = (const unsigned char *)text;
     shaper->limit = limit;
     shaper->offset = offset;
@@ -189,10 +205,16 @@ static inline int rmgui__font_shaper_fill(rmgui_font_shaper_t *shaper)
 static inline int rmgui__font_shaper_advance(rmgui_font_shaper_t *shaper,
                                              unsigned slot, int next)
 {
-    const rmgui_font_slot_t *slots = rmgui__font_face.slots;
+    const rmgui_font_face_t *face = shaper->face;
+    const rmgui_font_slot_t *slots = face->slots;
     int units = slots[slot].advance;
-    if (slots[slot].kerns && next >= 0 && slots[next].glyph != 0)
-        units += rmgui__font_face_kern(slots[slot].glyph, slots[next].glyph);
+    if (slots[slot].kerns && next >= 0 && slots[next].glyph != 0 &&
+        (slot >= RMGUI_FONT_SLOT_LATIN ||
+         (unsigned)next >= RMGUI_FONT_SLOT_LATIN ||
+         ((face->ascii_pairs[slot][(unsigned)next >> 5] >>
+           ((unsigned)next & 31u)) & 1u)))
+        units += rmgui__font_face_kern(face, slots[slot].glyph,
+                                       slots[next].glyph);
     if (units != shaper->units) {
         int px = rmgui__font_round_float((float)units * shaper->scale);
         shaper->units = units;
