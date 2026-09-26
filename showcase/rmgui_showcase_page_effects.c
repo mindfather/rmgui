@@ -658,7 +658,7 @@ static int build_effects(int parent)
     columns.min_w = 0;
     columns.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     readout.preferred_w = READOUT_W;
-    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(SHEET_FONT_PX) + 2 * READOUT_PAD;
+    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) + 2 * READOUT_PAD;
     /* One pixel, so it is published and painted: last in the body's paint
      * order. */
     top.preferred_w = 1;
@@ -715,14 +715,14 @@ static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
 static void paint_stage(const rmgui_layout_snapshot_node_t *node)
 {
     static const char HINT[] = "press or drag here: sparks";
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     rmgui_color_t edge = g.style.colors.border;
 
     edge.a = 90;
     if (rect_inside(node->rect, node->clip))
         rmgui_draw_rect(&g.fb, node->rect, edge);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + 6,
-                     node->rect.y + node->rect.h - line_h - 4, HINT, strlen(HINT), SHEET_FONT_PX,
+                     node->rect.y + node->rect.h - line_h - 4, HINT, strlen(HINT), body_px(),
                      g.style.colors.text_dim);
 }
 
@@ -772,8 +772,8 @@ static void paint_top(void)
 static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, const char *text)
 {
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + READOUT_PAD,
-                     node->rect.y + READOUT_PAD + row * rmgui_font_line_height(SHEET_FONT_PX),
-                     text, strlen(text), SHEET_FONT_PX,
+                     node->rect.y + READOUT_PAD + row * rmgui_font_line_height(body_px()),
+                     text, strlen(text), body_px(),
                      row == 0 ? g.style.colors.text_dim : g.style.colors.text);
 }
 
@@ -781,7 +781,7 @@ static void readout_names(const rmgui_layout_snapshot_node_t *node, int row,
                           const shown_line_t *line)
 {
     shown_line_paint(line, node->rect, node->clip, node->rect.x + READOUT_PAD,
-                     node->rect.y + READOUT_PAD + row * rmgui_font_line_height(SHEET_FONT_PX),
+                     node->rect.y + READOUT_PAD + row * rmgui_font_line_height(body_px()),
                      g.style.colors.text);
 }
 

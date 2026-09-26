@@ -88,12 +88,12 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
     size_t cell = g.specimen_nodes[slot];
     rmgui_style_resolved_t box;
     rmgui_style_resolved_t rs;
-    rmgui_rect_t content = inset(spec->rect, KERNEL_PAD);
+    rmgui_rect_t content = inset(spec->rect, dpx(KERNEL_PAD));
 
     if (demo->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON) {
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
-            rs.pad_x = DEMO_BUTTON_PAD_X;
-            rs.pad_y = DEMO_BUTTON_PAD_Y;
+            rs.pad_x = dpx(DEMO_BUTTON_PAD_X);
+            rs.pad_y = dpx(DEMO_BUTTON_PAD_Y);
             rmgui_button_paint(&g.fb, &g.font, &rs, spec->rect, node->clip,
                                node_text(cell));
         }
@@ -132,7 +132,7 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
     case DEMO_GRAPHIC: {
         static const char note[] = "runtime-typed: no library painter";
         rmgui_paint_text(&g.fb, &g.font, content, node->clip, content.x,
-                         content.y, note, sizeof note - 1u, SHEET_FONT_PX,
+                         content.y, note, sizeof note - 1u, body_px(),
                          style->colors.text_dim);
         break;
     }
@@ -185,17 +185,17 @@ void shown_line_paint(const shown_line_t *line, rmgui_rect_t r,
     int i;
 
     rmgui_paint_text(&g.fb, &g.font, r, clip, x, y, line->text, length,
-                     SHEET_FONT_PX, color);
-    if (y < visible.y || (int64_t)y + rmgui_font_line_height(SHEET_FONT_PX) >
+                     body_px(), color);
+    if (y < visible.y || (int64_t)y + rmgui_font_line_height(body_px()) >
                              (int64_t)visible.y + visible.h)
         return;
     for (i = 0; i < line->name_count; ++i) {
         int64_t left = (int64_t)x + rmgui_font_measure(&g.font, line->text,
                                                        line->names[i].start,
-                                                       SHEET_FONT_PX);
+                                                       body_px());
         int64_t right = (int64_t)x + rmgui_font_measure(&g.font, line->text,
                                                         line->names[i].end,
-                                                        SHEET_FONT_PX);
+                                                        body_px());
         if (left >= visible.x && right > left &&
             right <= (int64_t)visible.x + visible.w)
             (void)exhibit(line->names[i].identifier);
@@ -301,16 +301,16 @@ static int status_tail_rows(void)
 int status_band_h(int width)
 {
     char line[RMGUI_SHOWCASE_LINE_CAP];
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     int w = 0;
     int h = line_h;
     int needed;
 
     format_status(line, sizeof line);
-    if (rmgui_font_measure_layout(&g.font, line, SHEET_FONT_PX, width, &w, &h) != 0)
+    if (rmgui_font_measure_layout(&g.font, line, body_px(), width, &w, &h) != 0)
         h = line_h;
-    needed = STATUS_H - 3 * line_h + (h / line_h + status_tail_rows()) * line_h;
-    return needed > STATUS_H ? needed : STATUS_H;
+    needed = dpx(STATUS_H) - 3 * line_h + (h / line_h + status_tail_rows()) * line_h;
+    return needed > dpx(STATUS_H) ? needed : dpx(STATUS_H);
 }
 
 /*
@@ -327,8 +327,8 @@ int status_band_h(int width)
 static void paint_status(const rmgui_layout_snapshot_node_t *node,
                          const rmgui_style_snapshot_t *style)
 {
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
-    int rows = (node->rect.h - (STATUS_H - 3 * line_h)) / line_h;
+    int line_h = rmgui_font_line_height(body_px());
+    int rows = (node->rect.h - (dpx(STATUS_H) - 3 * line_h)) / line_h;
     int head_rows = rows - status_tail_rows();
     int input_y = node->rect.y + (rows - 1) * line_h;
     int loud = g.diagnostic[0] != '\0' ||
@@ -354,22 +354,22 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     /* The last head row takes the rest of the line, clipped: the band is
      * rebuilt taller whenever the line needs more rows (status_band_h). */
     for (; head_rows > 1 && offset < length; --head_rows, y += line_h) {
-        if (rmgui_text_flow_line_prefix(line, length, offset, SHEET_FONT_PX,
+        if (rmgui_text_flow_line_prefix(line, length, offset, body_px(),
                                         node->rect.w, rmgui_font_measure_layout,
                                         rmgui_font_measure_prefix, &g.font,
                                         &row) != 0)
             break;
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                         y, line + offset, row.end - offset, SHEET_FONT_PX, dim);
+                         y, line + offset, row.end - offset, body_px(), dim);
         offset = row.next;
     }
     if (offset < length)
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                         y, line + offset, length - offset, SHEET_FONT_PX, dim);
+                         y, line + offset, length - offset, body_px(), dim);
     if (g.diagnostic[0] != '\0') {
         (void)snprintf(line, sizeof line, "refused: %s", g.diagnostic);
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                         input_y - line_h, line, strlen(line), SHEET_FONT_PX,
+                         input_y - line_h, line, strlen(line), body_px(),
                          text);
     }
     memset(&input_line, 0, sizeof input_line);
@@ -386,14 +386,14 @@ static void paint_state_label(const rmgui_layout_snapshot_node_t *node,
     char name[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
     (void)rmgui_style_states_name(live_states(), name, sizeof name);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                           node->rect.y, name, strlen(name), SHEET_FONT_PX,
+                           node->rect.y, name, strlen(name), body_px(),
                            style->colors.text);
 }
 
 static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
                             const rmgui_style_snapshot_t *style)
 {
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     int i;
     char line[RMGUI_SHOWCASE_LINE_CAP];
 
@@ -402,7 +402,7 @@ static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
             "emitted values: none yet - drive the element above and its "
             "events land here";
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                         node->rect.y, none, sizeof none - 1u, SHEET_FONT_PX,
+                         node->rect.y, none, sizeof none - 1u, body_px(),
                          style->colors.text_dim);
         return;
     }
@@ -414,7 +414,7 @@ static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
                        g.emissions[i].value);
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                                node->rect.y + i * line_h, line, strlen(line),
-                               SHEET_FONT_PX,
+                               body_px(),
                                i == 0 ? style->colors.text
                                       : style->colors.text_dim);
     }
@@ -586,7 +586,7 @@ void paint(const rmgui_style_snapshot_t *style)
             /* The kernel's own fit: the wrapped lines it measured, or the
              * measured prefix plus an ellipsis. This is the one place bounded
              * text becomes pixels. */
-            rmgui_paint_paragraph(&g.fb, &g.font, node, text, SHEET_FONT_PX, color);
+            rmgui_paint_paragraph(&g.fb, &g.font, node, text, body_px(), color);
             break;
         }
         case ROLE_PANEL:
@@ -596,8 +596,8 @@ void paint(const rmgui_style_snapshot_t *style)
             if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL,
                         &rs) != 0)
                 break;
-            rs.pad_x = DEMO_CHILD_PAD_X;
-            rs.pad_y = DEMO_CHILD_PAD_Y;
+            rs.pad_x = dpx(DEMO_CHILD_PAD_X);
+            rs.pad_y = dpx(DEMO_CHILD_PAD_Y);
             rmgui_button_paint(&g.fb, &g.font, &rs,
                                rmgui_rect_intersect(node->rect, node->clip),
                                node->clip, node_text(index));
@@ -707,8 +707,8 @@ void paint(const rmgui_style_snapshot_t *style)
             rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                              node->rect.y +
                                  (node->rect.h -
-                                  rmgui_font_line_height(SHEET_FONT_PX)) / 2,
-                             text, strlen(text), SHEET_FONT_PX, style->colors.text);
+                                  rmgui_font_line_height(body_px())) / 2,
+                             text, strlen(text), body_px(), style->colors.text);
             break;
         }
         case ROLE_STATUS:

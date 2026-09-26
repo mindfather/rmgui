@@ -560,7 +560,7 @@ static int build_motion(int parent)
     if (node_append(&root, parent, &mo.root) != 0 || node_append(&row, (int)mo.root, &columns) != 0 ||
         build_curves((int)columns) != 0 || build_stage((int)columns) != 0 ||
         add_fixed((int)columns, CELL_READOUT, READOUT_W,
-                  READOUT_LINES * rmgui_font_line_height(SHEET_FONT_PX)) != 0)
+                  READOUT_LINES * rmgui_font_line_height(body_px())) != 0)
         return -1;
     /* One pixel, so it is published and painted: last in the body's paint
      * order. */
@@ -614,9 +614,9 @@ static void plot_tween(rmgui_rect_t area, const rmgui_motion_tween_t *t,
 
 static void paint_caption(rmgui_rect_t cell, rmgui_rect_t clip, const char *text, int line)
 {
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     rmgui_paint_text(&g.fb, &g.font, cell, clip, cell.x + PLOT_W + MARGIN,
-                     cell.y + line * line_h, text, strlen(text), SHEET_FONT_PX,
+                     cell.y + line * line_h, text, strlen(text), body_px(),
                      g.style.colors.text_dim);
 }
 
@@ -644,7 +644,7 @@ static void paint_curve(const rmgui_layout_snapshot_node_t *node, rmgui_motion_e
     shown_line_name(&name, MOTION_EASE_NAMES, NAMES_COUNT(MOTION_EASE_NAMES), (int)ease,
                     EASE_PREFIX);
     shown_line_paint(&name, node->rect, node->clip, node->rect.x + PLOT_W + MARGIN,
-                     node->rect.y + (node->rect.h - rmgui_font_line_height(SHEET_FONT_PX)) / 2,
+                     node->rect.y + (node->rect.h - rmgui_font_line_height(body_px())) / 2,
                      g.style.colors.text);
 }
 
@@ -791,7 +791,7 @@ static void paint_slot(const rmgui_layout_snapshot_node_t *node, int cell)
     rmgui_draw_fill_rect(&g.fb, inset(node->rect, 1), fill);
     rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + 6,
-                     node->rect.y + 2, label, strlen(label), SHEET_FONT_PX,
+                     node->rect.y + 2, label, strlen(label), body_px(),
                      g.style.colors.text_dim);
 }
 
@@ -837,8 +837,8 @@ static void paint_score_value(const rmgui_layout_snapshot_node_t *node)
     if (n <= 0)
         return;
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                     node->rect.y + (node->rect.h - rmgui_font_line_height(SHEET_FONT_PX)) / 2,
-                     text, (size_t)n, SHEET_FONT_PX, g.style.colors.text);
+                     node->rect.y + (node->rect.h - rmgui_font_line_height(body_px())) / 2,
+                     text, (size_t)n, body_px(), g.style.colors.text);
 }
 
 /* The card through its layer, above every neighbour, kept inside the page
@@ -897,8 +897,8 @@ static const char *q16_text(char *out, size_t cap, int32_t v)
 static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, const char *text)
 {
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                     node->rect.y + row * rmgui_font_line_height(SHEET_FONT_PX), text,
-                     strlen(text), SHEET_FONT_PX, row == 0 ? g.style.colors.text_dim
+                     node->rect.y + row * rmgui_font_line_height(body_px()), text,
+                     strlen(text), body_px(), row == 0 ? g.style.colors.text_dim
                                                            : g.style.colors.text);
 }
 
@@ -906,7 +906,7 @@ static void readout_names(const rmgui_layout_snapshot_node_t *node, int row,
                           const shown_line_t *line)
 {
     shown_line_paint(line, node->rect, node->clip, node->rect.x,
-                     node->rect.y + row * rmgui_font_line_height(SHEET_FONT_PX),
+                     node->rect.y + row * rmgui_font_line_height(body_px()),
                      g.style.colors.text);
 }
 

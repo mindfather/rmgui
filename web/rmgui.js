@@ -69,15 +69,30 @@
     var scheduled = false;
     var presented = 0;
 
-    if (module._rmgui_showcase_init(0, 0) !== 0) {
+    /*
+     * The sheet is the canvas's backing store at the screen's real device
+     * resolution, presented 1:1: `devicePixelRatio` device pixels per CSS
+     * pixel, and the C host lays out and paints at the matching UI scale
+     * (percent, 100..400) so the UI keeps its physical size and is sharp.
+     */
+    function ratio() {
+      return window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+    }
+
+    function scaleOf(dpr) {
+      return Math.min(400, Math.max(100, Math.round(dpr * 100)));
+    }
+
+    if (module._rmgui_showcase_init(0, 0, scaleOf(ratio())) !== 0) {
       report('failed', 'the RMGui showcase host refused to initialise: ' +
           module.UTF8ToString(module._rmgui_showcase_diagnostic()));
       return;
     }
     /*
-     * The page is sized by the WINDOW, on boot and on every resize: the C host
-     * re-arranges at the size it is handed, so the layout follows the screen
-     * instead of being fixed at load. Nothing here decides a layout.
+     * The page is sized by the WINDOW, on boot, on every resize and on every
+     * change of the device pixel ratio: the C host re-arranges at the size
+     * and scale it is handed, so the layout follows the screen instead of
+     * being fixed at load. Nothing here decides a layout.
      */
     function sheetSize() {
       var band = status.getBoundingClientRect().height;
@@ -87,19 +102,40 @@
       };
     }
 
-    function adopt() {
-      var want = sheetSize();
-      module._rmgui_showcase_resize(want.width, want.height);
+    /* The blit target follows the host's sheet: a backing store of exactly
+     * its pixels, shown at that size in CSS pixels divided by the ratio. */
+    function follow(dpr) {
       width = module._rmgui_showcase_width();
       height = module._rmgui_showcase_height();
       canvas.width = width;
       canvas.height = height;
+      canvas.style.width = width / dpr + 'px';
+      canvas.style.height = height / dpr + 'px';
       image = context.createImageData(width, height);
+    }
+
+    function adopt() {
+      var dpr = ratio();
+      var want = sheetSize();
+      module._rmgui_showcase_resize(Math.round(want.width * dpr),
+                                    Math.round(want.height * dpr), scaleOf(dpr));
+      follow(dpr);
       kick();
+    }
+
+    /* A media query matches only the ratio it was made for, so it is made
+     * again for the new ratio every time it stops matching. */
+    function watchRatio() {
+      window.matchMedia('(resolution: ' + ratio() + 'dppx)')
+          .addEventListener('change', function () {
+            adopt();
+            watchRatio();
+          }, {once: true});
     }
 
     adopt();
     window.addEventListener('resize', adopt);
+    watchRatio();
 
     /* The C host bumps a serial whenever the in-canvas control produced a
      * declaration; delivering on the change keeps the transport out of the
@@ -178,11 +214,7 @@
           module._rmgui_showcase_height() !== height) {
         /* The host re-arranged at a new size: the blit target follows it
          * before a single pixel is copied. */
-        width = module._rmgui_showcase_width();
-        height = module._rmgui_showcase_height();
-        canvas.width = width;
-        canvas.height = height;
-        image = context.createImageData(width, height);
+        follow(ratio());
       }
       base = module._rmgui_showcase_pixels();
       image.data.set(module.HEAPU8.subarray(base, base + width * height * 4));
@@ -210,7 +242,8 @@
     }
 
     /* Canvas pixels, not CSS pixels: the C host's coordinates are the
-     * framebuffer's, and this is the only arithmetic this file performs. */
+     * framebuffer's device pixels, and this is the only arithmetic this
+     * file performs on an event. */
     function at(event) {
       var box = canvas.getBoundingClientRect();
       return {
@@ -390,6 +423,10 @@
         return module._rmgui_showcase_pixel(x, y) >>> 0;
       },
       size: function () { return {width: width, height: height}; },
+      /* The SCALE receipt: the UI scale the host lays out at. */
+      scale: function () {
+        return module.UTF8ToString(module._rmgui_showcase_scale_line());
+      },
       /* Frames presented since boot: constant while the page is idle. */
       presented: function () { return presented; },
     };

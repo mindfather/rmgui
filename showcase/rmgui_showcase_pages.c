@@ -78,7 +78,7 @@ static int add_bank_strip(int parent, int height, int *used)
 
     if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0)
         return -1;
-    strip.gap = g.style.tab.gap;
+    strip.gap = dpx(g.style.tab.gap);
     strip.preferred_h = height;
     if (node_append(&strip, parent, &strip_index) != 0)
         return -1;
@@ -115,7 +115,7 @@ static int add_top_bar(int parent)
     int widths[RMGUI_TAB_MAX];
     int first_page = bank_first(bank_of(g.page));
     int count = bank_size(bank_of(g.page));
-    int height = TAB_H;
+    int height = dpx(TAB_H);
     int bank_w = 0;
     int settings_w;
     int step_w;
@@ -138,7 +138,7 @@ static int add_top_bar(int parent)
             height = size.h;
     }
 
-    bar.gap = MARGIN;
+    bar.gap = dpx(MARGIN);
     bar.preferred_h = height;
     bar.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&bar, parent, &bar_index) != 0 ||
@@ -148,9 +148,9 @@ static int add_top_bar(int parent)
     step_w = rmgui_button_measure(&g.font, &button_rs, "<", 0).w;
     SHOW(rmgui_tab_viewport)(
         &g.tabs, strip_capacity(widths, count,
-                                g.fb.width - 2 * MARGIN - bank_w - MARGIN -
-                                    settings_w - MARGIN,
-                                g.style.tab.gap, step_w));
+                                g.fb.width - 2 * dpx(MARGIN) - bank_w - dpx(MARGIN) -
+                                    settings_w - dpx(MARGIN),
+                                dpx(g.style.tab.gap), step_w));
     paged = g.tabs.visible_count < g.tabs.count;
     if (paged) {
         if (add_bar_button((int)bar_index, node_id(TAG_STRIP_STEP, 0), "<",
@@ -159,7 +159,7 @@ static int add_top_bar(int parent)
         g.roles[index].role = ROLE_STRIP_STEP;
         g.roles[index].channel = -1;
     }
-    strip.gap = g.style.tab.gap;
+    strip.gap = dpx(g.style.tab.gap);
     strip.preferred_h = height;
     strip.flex = 1;
     strip.min_w = 0;
@@ -297,7 +297,7 @@ static void remember_focus(void)
 /* The status band's width: the page's, inside its margins. */
 static int status_band_w(void)
 {
-    return g.fb.width - 2 * MARGIN;
+    return g.fb.width - 2 * dpx(MARGIN);
 }
 
 int build_page(void)
@@ -336,9 +336,9 @@ int build_page(void)
     if (node_append(&root, -1, &g.root) != 0)
         return -1;
     page_node = node_new(node_id(TAG_PAGE, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    page_node.pad_l = page_node.pad_t = MARGIN;
-    page_node.pad_r = page_node.pad_b = MARGIN;
-    page_node.gap = ROW_GAP;
+    page_node.pad_l = page_node.pad_t = dpx(MARGIN);
+    page_node.pad_r = page_node.pad_b = dpx(MARGIN);
+    page_node.gap = dpx(ROW_GAP);
     page_node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     page_node.align_h = RMGUI_LAYOUT_ALIGN_STRETCH;
     page_node.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -355,7 +355,7 @@ int build_page(void)
         return -1;
 
     body = node_new(node_id(TAG_BODY, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    body.gap = MARGIN;
+    body.gap = dpx(MARGIN);
     /* The body takes what the top bar, the heading and the status band
      * leave, so the page fills the window it was given at every size. */
     body.flex = 1;
@@ -364,7 +364,7 @@ int build_page(void)
         return -1;
 
     sheet = node_new(node_id(TAG_ROWS, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    sheet.gap = ROW_GAP;
+    sheet.gap = dpx(ROW_GAP);
     sheet.flex = 1;
     sheet.min_w = 0;
     sheet.align = RMGUI_LAYOUT_ALIGN_STRETCH;

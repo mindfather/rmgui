@@ -17,7 +17,7 @@ static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t 
     rmgui_layout_node_t node = node_new(node_id(TAG_VAR_CONTROL, tag_index), kind);
     size_t index = 0;
     node.preferred_w = width;
-    node.preferred_h = VAR_ROW_H;
+    node.preferred_h = dpx(VAR_ROW_H);
     /*
      * A draggable track is the row's elastic part: it grows into a wide
      * inspector and shrinks (never below a grabbable width) into a narrow
@@ -26,7 +26,7 @@ static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t 
      */
     if (role == ROLE_VAR_TRACK) {
         node.flex = 1;
-        node.min_w = VAR_TRACK_MIN_W;
+        node.min_w = dpx(VAR_TRACK_MIN_W);
     }
     node.focusable = role == ROLE_VAR_STEP || role == ROLE_VAR_CYCLE ||
                              role == ROLE_VAR_VALUE
@@ -81,20 +81,20 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
                    var->live ? "" : "* ", name);
     g.variable_rows[slot] = row;
 
-    line.gap = VAR_GAP;
-    line.preferred_h = VAR_ROW_H;
+    line.gap = dpx(VAR_GAP);
+    line.preferred_h = dpx(VAR_ROW_H);
     line.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&line, parent, &line_index) != 0)
         return -1;
     g.variable_nodes[slot] = line_index;
 
     if (var->live) {
-        if (add_label((int)line_index, name, -1, 0, VAR_ROW_H,
+        if (add_label((int)line_index, name, -1, 0, dpx(VAR_ROW_H),
                       &label_index) != 0)
             return -1;
     } else {
         const char *text = text_slot(&label_slot, "* %s", name);
-        if (add_label((int)line_index, text, label_slot, 1, VAR_ROW_H,
+        if (add_label((int)line_index, text, label_slot, 1, dpx(VAR_ROW_H),
                       &label_index) != 0)
             return -1;
     }
@@ -105,7 +105,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
         for (channel = 0; channel < RMGUI_SHOWCASE_MAX_CHANNELS; ++channel) {
             size_t track = 0;
             if (add_control((int)line_index, base + (unsigned)channel,
-                            RMGUI_LAYOUT_NODE_KIND_FIXED, VAR_CHANNEL_W, ROLE_VAR_TRACK,
+                            RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_CHANNEL_W), ROLE_VAR_TRACK,
                             slot, channel, &track) != 0)
                 return -1;
             g.variable_tracks[slot][channel] = track;
@@ -114,7 +114,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
         break;
     case RMGUI_VAR_TEXT_STYLE:
         if (add_control((int)line_index, base + 5u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
-                        VAR_CYCLE_W, ROLE_VAR_CYCLE, slot, 0, NULL) != 0)
+                        dpx(VAR_CYCLE_W), ROLE_VAR_CYCLE, slot, 0, NULL) != 0)
             return -1;
         var->track_count = 0;
         break;
@@ -122,11 +122,11 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     default: {
         size_t track = 0;
         if (add_control((int)line_index, base + 6u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
-                        VAR_STEP_W, ROLE_VAR_STEP, slot, -1, NULL) != 0 ||
+                        dpx(VAR_STEP_W), ROLE_VAR_STEP, slot, -1, NULL) != 0 ||
             add_control((int)line_index, base + 0u, RMGUI_LAYOUT_NODE_KIND_FIXED,
-                        VAR_METRIC_W, ROLE_VAR_TRACK, slot, 0, &track) != 0 ||
+                        dpx(VAR_METRIC_W), ROLE_VAR_TRACK, slot, 0, &track) != 0 ||
             add_control((int)line_index, base + 7u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
-                        VAR_STEP_W, ROLE_VAR_STEP, slot, 1, NULL) != 0)
+                        dpx(VAR_STEP_W), ROLE_VAR_STEP, slot, 1, NULL) != 0)
             return -1;
         g.variable_tracks[slot][0] = track;
         var->track_count = 1;
@@ -136,7 +136,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     /* Node ids are (row, control) pairs: channels 0..3, the value entry 4,
      * the text-style cycle 5, the two metric steps 6 and 7. Distinct ids are
      * a kernel requirement, not a style. */
-    if (add_control((int)line_index, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, VAR_VALUE_W,
+    if (add_control((int)line_index, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_VALUE_W),
                     ROLE_VAR_VALUE, slot, 0, &value_index) != 0)
         return -1;
     g.variable_values[slot] = value_index;
@@ -224,21 +224,21 @@ static int row_min_w(const rmgui_style_field_t *row)
     (void)snprintf(label, sizeof label, "* %s", rmgui_style_field_name(row));
     switch (var_kind_of(row)) {
     case RMGUI_VAR_COLOR:
-        controls = RMGUI_SHOWCASE_MAX_CHANNELS * VAR_TRACK_MIN_W;
+        controls = RMGUI_SHOWCASE_MAX_CHANNELS * dpx(VAR_TRACK_MIN_W);
         children = RMGUI_SHOWCASE_MAX_CHANNELS;
         break;
     case RMGUI_VAR_TEXT_STYLE:
-        controls = VAR_CYCLE_W;
+        controls = dpx(VAR_CYCLE_W);
         children = 1;
         break;
     case RMGUI_VAR_INT:
     default:
-        controls = 2 * VAR_STEP_W + VAR_TRACK_MIN_W;
+        controls = 2 * dpx(VAR_STEP_W) + dpx(VAR_TRACK_MIN_W);
         children = 3;
         break;
     }
-    return rmgui_font_measure(&g.font, label, strlen(label), SHEET_FONT_PX) +
-           controls + VAR_VALUE_W + (children + 1) * VAR_GAP;
+    return rmgui_font_measure(&g.font, label, strlen(label), body_px()) +
+           controls + dpx(VAR_VALUE_W) + (children + 1) * dpx(VAR_GAP);
 }
 
 /*
@@ -251,7 +251,7 @@ static int row_min_w(const rmgui_style_field_t *row)
  */
 static int window_min_w(void)
 {
-    int widest = 2 * ACTION_W + VAR_GAP;
+    int widest = 2 * dpx(ACTION_W) + dpx(VAR_GAP);
     int groups = 1;
     int page;
     int section;
@@ -259,8 +259,8 @@ static int window_min_w(void)
         if (group_count_of(page) > groups)
             groups = group_count_of(page);
     }
-    if (groups * GROUP_TAB_W + (groups - 1) * VAR_GAP > widest)
-        widest = groups * GROUP_TAB_W + (groups - 1) * VAR_GAP;
+    if (groups * dpx(GROUP_TAB_W) + (groups - 1) * dpx(VAR_GAP) > widest)
+        widest = groups * dpx(GROUP_TAB_W) + (groups - 1) * dpx(VAR_GAP);
     for (section = 0; section < (int)RMGUI_STYLE_SECTION_COUNT; ++section) {
         size_t count = 0;
         const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
@@ -286,8 +286,8 @@ static int wrapped_h(const char *text, int width)
 {
     int w = 0;
     int h = 0;
-    if (rmgui_font_measure_layout(&g.font, text, SHEET_FONT_PX, width, &w, &h) != 0)
-        return rmgui_font_line_height(SHEET_FONT_PX);
+    if (rmgui_font_measure_layout(&g.font, text, body_px(), width, &w, &h) != 0)
+        return rmgui_font_line_height(body_px());
     return h;
 }
 
@@ -303,24 +303,24 @@ static int window_min_h(int width)
     char text[RMGUI_SHOWCASE_LINE_CAP];
     const char *label = "SHARED";
     size_t fields = rmgui_style_schema_field_count();
-    int label_w = rmgui_font_measure(&g.font, label, strlen(label), SHEET_FONT_PX);
+    int label_w = rmgui_font_measure(&g.font, label, strlen(label), body_px());
     size_t i;
     int height;
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i) {
         int w = rmgui_font_measure(&g.font, CLASSES[i].name,
-                                   strlen(CLASSES[i].name), SHEET_FONT_PX);
+                                   strlen(CLASSES[i].name), body_px());
         if (w > label_w) {
             label_w = w;
             label = CLASSES[i].name;
         }
     }
     (void)snprintf(text, sizeof text, GROUP_PROSE_FMT, label, fields, fields);
-    height = wrapped_h(text, width < INSPECTOR_TEXT_W ? width : INSPECTOR_TEXT_W);
+    height = wrapped_h(text, width < dpx(INSPECTOR_TEXT_W) ? width : dpx(INSPECTOR_TEXT_W));
     (void)snprintf(text, sizeof text, PAGING_PROSE_FMT, fields, fields, fields,
                    (int)fields, (int)fields);
     height += wrapped_h(text, width);
-    return height + settings_choices_h() + 2 * GROUP_TAB_H + VAR_ROW_H +
-           ACTION_H + 5 * VAR_GAP;
+    return height + settings_choices_h() + 2 * dpx(GROUP_TAB_H) + dpx(VAR_ROW_H) +
+           dpx(ACTION_H) + 5 * dpx(VAR_GAP);
 }
 
 /* The last child `parent` holds, or `parent` itself when it has none. */
@@ -383,7 +383,7 @@ int add_inspector(int parent)
      * from, so a resize can never push a control out of the column, where
      * the kernel marks it `clipped` and the focus router refuses it.
      */
-    column.gap = VAR_GAP;
+    column.gap = dpx(VAR_GAP);
     column.flex = 1;
     column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&column, parent, &column_index) != 0)
@@ -393,8 +393,8 @@ int add_inspector(int parent)
     if (settings_choices_build((int)column_index) != 0)
         return -1;
 
-    strip.gap = VAR_GAP;
-    strip.preferred_h = GROUP_TAB_H;
+    strip.gap = dpx(VAR_GAP);
+    strip.preferred_h = dpx(GROUP_TAB_H);
     if (node_append(&strip, (int)column_index, &strip_index) != 0)
         return -1;
     g.roles[strip_index].role = ROLE_GROUP_STRIP;
@@ -402,8 +402,8 @@ int add_inspector(int parent)
         rmgui_layout_node_t tab = node_new(node_id(TAG_GROUP_TAB, (unsigned)group),
                                  RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
-        tab.preferred_w = GROUP_TAB_W;
-        tab.preferred_h = GROUP_TAB_H;
+        tab.preferred_w = dpx(GROUP_TAB_W);
+        tab.preferred_h = dpx(GROUP_TAB_H);
         tab.focusable = 1;
         if (node_append(&tab, (int)strip_index, &index) != 0)
             return -1;
@@ -414,11 +414,11 @@ int add_inspector(int parent)
                       text_slot(NULL, GROUP_PROSE_FMT, group_label_of(g.group),
                                 total,
                                 SHOW(rmgui_style_schema_field_count)()),
-                      -1, 1, INSPECTOR_TEXT_W, 0) != 0)
+                      -1, 1, dpx(INSPECTOR_TEXT_W), 0) != 0)
         return -1;
 
-    steps.gap = VAR_GAP;
-    steps.preferred_h = GROUP_TAB_H;
+    steps.gap = dpx(VAR_GAP);
+    steps.preferred_h = dpx(GROUP_TAB_H);
     steps.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&steps, (int)column_index, &steps_index) != 0)
         return -1;
@@ -426,11 +426,11 @@ int add_inspector(int parent)
         rmgui_layout_node_t back = node_new(node_id(TAG_ACTION, 0), RMGUI_LAYOUT_NODE_KIND_BUTTON);
         rmgui_layout_node_t forward = node_new(node_id(TAG_ACTION, 1u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
         size_t index = 0;
-        back.preferred_w = PAGE_STEP_W;
-        back.preferred_h = GROUP_TAB_H;
+        back.preferred_w = dpx(PAGE_STEP_W);
+        back.preferred_h = dpx(GROUP_TAB_H);
         back.focusable = 1;
-        forward.preferred_w = PAGE_STEP_W;
-        forward.preferred_h = GROUP_TAB_H;
+        forward.preferred_w = dpx(PAGE_STEP_W);
+        forward.preferred_h = dpx(GROUP_TAB_H);
         forward.focusable = 1;
         if (node_append(&back, (int)steps_index, &index) != 0)
             return -1;
@@ -474,8 +474,8 @@ int add_inspector(int parent)
         ++g.variable_count;
     }
 
-    actions.gap = VAR_GAP;
-    actions.preferred_h = ACTION_H;
+    actions.gap = dpx(VAR_GAP);
+    actions.preferred_h = dpx(ACTION_H);
     if (node_append(&actions, (int)column_index, &actions_index) != 0)
         return -1;
     {
@@ -483,11 +483,11 @@ int add_inspector(int parent)
         rmgui_layout_node_t export_button = node_new(node_id(TAG_ACTION, 3u),
                                            RMGUI_LAYOUT_NODE_KIND_BUTTON);
         size_t index = 0;
-        reset.preferred_w = ACTION_W;
-        reset.preferred_h = ACTION_H;
+        reset.preferred_w = dpx(ACTION_W);
+        reset.preferred_h = dpx(ACTION_H);
         reset.focusable = 1;
-        export_button.preferred_w = ACTION_W;
-        export_button.preferred_h = ACTION_H;
+        export_button.preferred_w = dpx(ACTION_W);
+        export_button.preferred_h = dpx(ACTION_H);
         export_button.focusable = 1;
         if (node_append(&reset, (int)actions_index, &index) != 0)
             return -1;
@@ -534,7 +534,7 @@ int inspector_rows_that_fit(void)
     int others = 0;
     int fixed = 0;
     int gap;
-    int row_h = VAR_ROW_H;
+    int row_h = dpx(VAR_ROW_H);
     int budget;
 
     if (snapshot == NULL || g.inspector_node == 0 ||
@@ -544,7 +544,7 @@ int inspector_rows_that_fit(void)
     if (g.variable_count > 0)
         row_h = snapshot->nodes[g.variable_nodes[0]].rect.h;
     if (row_h <= 0)
-        row_h = VAR_ROW_H;
+        row_h = dpx(VAR_ROW_H);
     for (child = rmgui_layout_links(&g.kernel, g.inspector_node).first_child;
          child >= 0;
          child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling) {
@@ -570,7 +570,7 @@ int inspector_rows_that_fit(void)
             (void)snprintf(worst, sizeof worst, PAGING_PROSE_FMT, fields,
                            fields, fields, g.group_field_count,
                            g.group_field_count);
-            if (rmgui_font_measure_layout(&g.font, worst, SHEET_FONT_PX,
+            if (rmgui_font_measure_layout(&g.font, worst, body_px(),
                                       snapshot->nodes[child].rect.w,
                                       &worst_w, &worst_h) == 0 &&
                 worst_h > height)

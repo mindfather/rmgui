@@ -40,12 +40,12 @@
     gap: 8px;
     padding: 12px;
   }
-  /* The C host owns the sheet's size; the canvas is presented at exactly the
-     framebuffer's pixel dimensions so a pixel probe means what it says. */
+  /* The C host owns the sheet's size; the canvas's backing store is the
+     framebuffer at the screen's device resolution and rmgui.js sets its CSS
+     size so each framebuffer pixel is one device pixel: never resampled. */
   canvas {
     display: block;
     background: #05080c;
-    image-rendering: pixelated;
     outline: none;
   }
   #rmgui-status[data-state="failed"] { color: #ff8f8f; }

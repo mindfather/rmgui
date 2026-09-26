@@ -8,12 +8,16 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The justify demonstration: four rows this tall, this far apart. */
+#define JUSTIFY_ROW_H 18
+#define JUSTIFY_GAP 2
+
 const kernel_demo_t KERNEL_DEMOS[] = {
     {DEMO_FLEX, "flex", RMGUI_LAYOUT_NODE_KIND_HBOX, 32, "flex 1:2:1 + gap",
      "HBOX flex 1:2:1 with a gap - flex-grow by weight: the middle child "
      "takes twice the leftover, and the three widths plus the two gaps are "
      "exactly the content box"},
-    {DEMO_JUSTIFY, "justify", RMGUI_LAYOUT_NODE_KIND_VBOX, 4 * 22,
+    {DEMO_JUSTIFY, "justify", RMGUI_LAYOUT_NODE_KIND_VBOX, 0,
      "main_align, one row per policy",
      "main_align (CSS justify-content) START, CENTER, END, SPACE_BETWEEN: "
      "four rows of the same three children, one per policy"},
@@ -111,14 +115,14 @@ static int add_demo_child(int parent, const char *text, int preferred_w,
                                                         : RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
     size_t index = 0;
     child.text = text;
-    child.font_px = SHEET_FONT_PX;
+    child.font_px = body_px();
     child.preferred_w = preferred_w;
     child.preferred_h = preferred_h;
     child.flex = (unsigned)flex;
     /* The painted pads plus the face's stroke: the kernel then measures the
      * same content box the painter draws into. */
-    child.pad_l = child.pad_r = DEMO_CHILD_PAD_X + RMGUI_PAINT_STROKE_PX;
-    child.pad_t = child.pad_b = DEMO_CHILD_PAD_Y + RMGUI_PAINT_STROKE_PX;
+    child.pad_l = child.pad_r = dpx(DEMO_CHILD_PAD_X) + RMGUI_PAINT_STROKE_PX;
+    child.pad_t = child.pad_b = dpx(DEMO_CHILD_PAD_Y) + RMGUI_PAINT_STROKE_PX;
     if (node_append(&child, parent, &index) != 0)
         return -1;
     g.roles[index].role = role;
@@ -137,8 +141,8 @@ static int declare_cell_grid(rmgui_layout_node_t *cell)
     grid.columns[0].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_INTRINSIC;
     grid.columns[1].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
     grid.columns[1].value = 1;
-    grid.column_gap = MARGIN;
-    grid.row_gap = 2;
+    grid.column_gap = dpx(MARGIN);
+    grid.row_gap = dpx(2);
     return rmgui_layout_grid_declare(&g.kernel, &grid, &cell->grid);
 }
 
@@ -170,7 +174,7 @@ static int add_kernel_demo(int parent, int demo_index)
 
     if (slot >= RMGUI_SHOWCASE_MAX_SPECIMENS)
         return -1;
-    group.gap = 2;
+    group.gap = dpx(2);
     group.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&group, parent, &group_index) != 0)
         return -1;
@@ -184,10 +188,10 @@ static int add_kernel_demo(int parent, int demo_index)
 
     cell = node_new(node_id(TAG_CELL, 128u + (unsigned)demo_index),
                     demo->kind);
-    cell.preferred_h = demo->height;
-    cell.pad_l = cell.pad_t = cell.pad_r = cell.pad_b = KERNEL_PAD;
-    cell.gap = MARGIN;
-    cell.font_px = SHEET_FONT_PX;
+    cell.preferred_h = dpx(demo->height);
+    cell.pad_l = cell.pad_t = cell.pad_r = cell.pad_b = dpx(KERNEL_PAD);
+    cell.gap = dpx(MARGIN);
+    cell.font_px = body_px();
     switch (demo->id) {
     case DEMO_WRAP:
         cell.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
@@ -203,18 +207,22 @@ static int add_kernel_demo(int parent, int demo_index)
     case DEMO_MAX_WIDTH:
         cell.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
         cell.max_bound = RMGUI_LAYOUT_BOUND_W;
-        cell.max_w = WRAP_BUTTON_MAX_W;
+        cell.max_w = dpx(WRAP_BUTTON_MAX_W);
         cell.text = "Wrap when the maximum width is breached";
         /* The pads the button painter is handed, plus its stroke: the label
          * wraps at the width the kernel measured, not two pixels wider. */
-        cell.pad_l = cell.pad_r = DEMO_BUTTON_PAD_X + RMGUI_PAINT_STROKE_PX;
-        cell.pad_t = cell.pad_b = DEMO_BUTTON_PAD_Y + RMGUI_PAINT_STROKE_PX;
+        cell.pad_l = cell.pad_r = dpx(DEMO_BUTTON_PAD_X) + RMGUI_PAINT_STROKE_PX;
+        cell.pad_t = cell.pad_b = dpx(DEMO_BUTTON_PAD_Y) + RMGUI_PAINT_STROKE_PX;
         break;
     case DEMO_ALIGN:
         cell.align = RMGUI_LAYOUT_ALIGN_START;
         break;
     case DEMO_JUSTIFY:
-        cell.gap = 2;
+        /* The rows, their gaps and the pads, summed from the scaled parts
+         * so rounding never clips the last row, plus 2 px to spare. */
+        cell.gap = dpx(JUSTIFY_GAP);
+        cell.preferred_h = 4 * dpx(JUSTIFY_ROW_H) + 3 * dpx(JUSTIFY_GAP) +
+                           2 * dpx(KERNEL_PAD) + dpx(2);
         /* The four rows must FILL the cell, or every main_align policy has no
          * leftover to place and they all look alike. */
         cell.align = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -288,7 +296,7 @@ static int add_kernel_demo(int parent, int demo_index)
         for (i = 0; i < 3; ++i) {
             size_t child = 0;
             char name[PROBE_NAME_CAP];
-            if (add_demo_child((int)cell_index, LABELS[i], FLEX_BASIS_W, 0,
+            if (add_demo_child((int)cell_index, LABELS[i], dpx(FLEX_BASIS_W), 0,
                                WEIGHTS[i], ROLE_DEMO_BUTTON, &child) != 0)
                 return -1;
             (void)snprintf(name, sizeof name, "child%d", i);
@@ -308,8 +316,8 @@ static int add_kernel_demo(int parent, int demo_index)
             size_t row_index = 0;
             int child_index;
             row.main_align = POLICIES[i];
-            row.gap = 4;
-            row.preferred_h = 18;
+            row.gap = dpx(4);
+            row.preferred_h = dpx(JUSTIFY_ROW_H);
             if (node_append(&row, (int)cell_index, &row_index) != 0)
                 return -1;
             /* The first child is the row's caption: the policy the kernel
@@ -324,7 +332,7 @@ static int add_kernel_demo(int parent, int demo_index)
                                 sizeof "RMGUI_LAYOUT_MAIN_ALIGN_" - 1u)
                         : DEMO_CHILDREN[child_index];
                 if (add_demo_child((int)row_index, text,
-                                   child_index == 0 ? 0 : 44, 16, 0,
+                                   child_index == 0 ? 0 : dpx(44), dpx(16), 0,
                                    ROLE_DEMO_BOX, &child) != 0)
                     return -1;
                 if (child_index == 1)
@@ -348,7 +356,7 @@ static int add_kernel_demo(int parent, int demo_index)
             int child_index;
             char name[PROBE_NAME_CAP];
             column.align = POLICIES[i];
-            column.gap = 2;
+            column.gap = dpx(2);
             column.flex = 1;
             if (node_append(&column, (int)cell_index, &column_index) != 0)
                 return -1;
@@ -362,7 +370,7 @@ static int add_kernel_demo(int parent, int demo_index)
                                 (int)node_declared(column_index).align,
                                 sizeof "RMGUI_LAYOUT_ALIGN_" - 1u)
                         : "x";
-                if (add_demo_child((int)column_index, text, 0, 20, 0,
+                if (add_demo_child((int)column_index, text, 0, dpx(20), 0,
                                    ROLE_DEMO_BOX, &child) != 0)
                     return -1;
                 (void)snprintf(name, sizeof name, "%s.child%d",
@@ -380,7 +388,7 @@ static int add_kernel_demo(int parent, int demo_index)
         for (i = 0; i < 8; ++i) {
             size_t child = 0;
             char name[PROBE_NAME_CAP];
-            if (add_demo_child((int)cell_index, DEMO_CHILDREN[i], 128, 20,
+            if (add_demo_child((int)cell_index, DEMO_CHILDREN[i], dpx(128), dpx(20),
                                0, ROLE_DEMO_BOX, &child) != 0)
                 return -1;
             (void)snprintf(name, sizeof name, "child%d", i);
@@ -408,7 +416,7 @@ static int add_kernel_demo(int parent, int demo_index)
         for (i = 0; i < 4; ++i) {
             size_t child = 0;
             char name[PROBE_NAME_CAP];
-            if (add_demo_child((int)cell_index, CELLS[i], 0, 20, 0,
+            if (add_demo_child((int)cell_index, CELLS[i], 0, dpx(20), 0,
                                ROLE_DEMO_BOX, &child) != 0)
                 return -1;
             (void)snprintf(name, sizeof name, "cell%d", i);
@@ -423,7 +431,7 @@ static int add_kernel_demo(int parent, int demo_index)
          * something to describe. */
         if (add_demo_child((int)cell_index,
                            "content three viewports tall", 0,
-                           KERNEL_CELL_H * 3, 0, ROLE_DEMO_BOX, &child) != 0)
+                           3 * dpx(KERNEL_CELL_H), 0, ROLE_DEMO_BOX, &child) != 0)
             return -1;
         g.roles[cell_index].role = ROLE_SCROLLBAR;
         g.roles[cell_index].specimen = slot;
@@ -439,12 +447,12 @@ static int add_kernel_demo(int parent, int demo_index)
                                              RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
         child.text = "an aligned child";
-        child.font_px = SHEET_FONT_PX;
-        child.preferred_w = 148;
-        child.preferred_h = 20;
+        child.font_px = body_px();
+        child.preferred_w = dpx(148);
+        child.preferred_h = dpx(20);
         child.align_h = RMGUI_LAYOUT_ALIGN_END;
         child.align_v = RMGUI_LAYOUT_ALIGN_START;
-        child.pad_l = child.pad_r = 6;
+        child.pad_l = child.pad_r = dpx(6);
         if (node_append(&child, (int)cell_index, &index) != 0)
             return -1;
         g.roles[index].role = ROLE_DEMO_BOX;
@@ -517,7 +525,7 @@ static int add_pointer_probe(int sheet)
 {
     rmgui_layout_node_t cell = node_new(node_id(TAG_EXHIBIT, 0u),
                                         RMGUI_LAYOUT_NODE_KIND_FIXED);
-    cell.preferred_h = 2 * rmgui_font_line_height(SHEET_FONT_PX) + 2 * KERNEL_PAD;
+    cell.preferred_h = 2 * rmgui_font_line_height(body_px()) + 2 * dpx(KERNEL_PAD);
     return exhibit_node(&cell, sheet, 0, NULL);
 }
 
@@ -531,8 +539,8 @@ void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
 {
     pointer_probe_t probe = probe_pointer();
     char line[RMGUI_SHOWCASE_LINE_CAP];
-    rmgui_rect_t box = inset(node->rect, KERNEL_PAD);
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    rmgui_rect_t box = inset(node->rect, dpx(KERNEL_PAD));
+    int line_h = rmgui_font_line_height(body_px());
     const char *second;
 
     (void)index;
@@ -560,9 +568,9 @@ void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
                  : "in the page tree: an open Settings window's MODELESS "
                    "layer would be tried first";
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, box.x, box.y,
-                     line, strlen(line), SHEET_FONT_PX, g.style.colors.text);
+                     line, strlen(line), body_px(), g.style.colors.text);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, box.x,
-                     box.y + line_h, second, strlen(second), SHEET_FONT_PX,
+                     box.y + line_h, second, strlen(second), body_px(),
                      g.style.colors.text_dim);
 }
 
@@ -604,8 +612,8 @@ int add_kernel_body(int sheet)
     grid.columns[1].value = 1;
     grid.columns[2].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
     grid.columns[2].value = 1;
-    grid.column_gap = MARGIN;
-    grid.row_gap = ROW_GAP;
+    grid.column_gap = dpx(MARGIN);
+    grid.row_gap = dpx(ROW_GAP);
     if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0) {
         note_diagnostic("the kernel page's column grid was refused");
         return -1;

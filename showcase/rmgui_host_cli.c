@@ -85,6 +85,31 @@ static int parse_u32(const char *value, uint32_t *out)
     return 0;
 }
 
+/* `--resize WxH[@PCT]`: the size, and the scale when `@PCT` follows it
+ * (*scale unchanged otherwise). */
+static int parse_resize(const char *value, int *w, int *h, int *scale)
+{
+    char pair[32];
+    const char *at = strchr(value, '@');
+    size_t length = at != NULL ? (size_t)(at - value) : strlen(value);
+    char *end = NULL;
+    long parsed;
+
+    if (length >= sizeof pair)
+        return -1;
+    memcpy(pair, value, length);
+    pair[length] = '\0';
+    if (parse_pair(pair, w, h) != 0)
+        return -1;
+    if (at == NULL)
+        return 0;
+    parsed = strtol(at + 1, &end, 10);
+    if (end == at + 1 || *end != '\0' || parsed <= 0 || parsed > 100000)
+        return -1;
+    *scale = (int)parsed;
+    return 0;
+}
+
 /*
  * `--key [shift+][ctrl+]NAME`: the key's position in rmgui_showcase_key_t,
  * with the modifier prefixes added to *mods; -1 for an unknown name.
@@ -403,6 +428,8 @@ static void receipt(void)
     emit(line);
     (void)snprintf(line, sizeof line, "CLOCK %s", rmgui_showcase_clock_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "SCALE %s", rmgui_showcase_scale_line());
+    emit(line);
 }
 
 /* The exhibit record: every public identifier shown so far, and where, then
@@ -442,7 +469,8 @@ static void usage(void)
     int i;
 
     fprintf(stderr,
-            "usage: rmgui-showcase [--size WxH] [--resize WxH] [--page N]\n"
+            "usage: rmgui-showcase [--size WxH] [--scale PCT] [--page N]\n"
+            "                      [--resize WxH[@PCT]]\n"
             "                      [--pointer X,Y|NAME|@DX,DY] [--press] [--release]\n"
             "                      [--click X,Y|NAME] [--leave] [--wheel N]\n"
             "                      [--advance MS] [--seed N]\n"
@@ -455,7 +483,10 @@ static void usage(void)
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
             "Arguments are applied in order: the surface is a state machine\n"
-            "and this host is a script driver for it. A pointer target may be\n"
+            "and this host is a script driver for it. --size and --scale are\n"
+            "the sheet the run starts on: device pixels, and the UI scale in\n"
+            "percent (100..400, default 100) the sheet lays out and paints\n"
+            "at; --resize WxH@PCT changes both at once. A pointer target may be\n"
             "sheet pixels or the name of a published hotspot (live, toggle,\n"
             "option:2, page:3, settings), which the host reads out of the\n"
             "receipt. --pointer @DX,DY moves the pointer by DX,DY from where it\n"
@@ -489,6 +520,7 @@ int main(int argc, char **argv)
 {
     int width = 0;
     int height = 0;
+    int scale = 100;
     int i;
     int pointer_x = 0;
     int pointer_y = 0;
@@ -499,30 +531,35 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
             if (parse_pair(argv[++i], &width, &height) != 0)
                 return fail("--size wants WxH");
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            uint32_t pct = 0;
+            if (parse_u32(argv[++i], &pct) != 0 || pct < 100u || pct > 400u)
+                return fail("--scale wants PCT, a percent in 100..400");
+            scale = (int)pct;
         } else if (strcmp(argv[i], "--help") == 0) {
             usage();
             return 0;
         }
     }
-    if (rmgui_showcase_init(width, height) != 0)
+    if (rmgui_showcase_init(width, height, scale) != 0)
         return fail("the showcase surface did not initialise");
 
     for (i = 1; i < argc; ++i) {
         const char *arg = argv[i];
-        if (strcmp(arg, "--size") == 0) {
+        if (strcmp(arg, "--size") == 0 || strcmp(arg, "--scale") == 0) {
             ++i; /* consumed above */
         } else if (strcmp(arg, "--page") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_page(atoi(argv[++i])) != 0)
                 return fail("--page is out of range");
         } else if (strcmp(arg, "--resize") == 0 && i + 1 < argc) {
-            /* Resize from a script: hand the page a new size and
-             * let it re-place, exactly as the browser's resize listener
-             * does. */
+            /* Resize from a script: hand the page a new size (and scale)
+             * and let it re-place, exactly as the browser's resize and
+             * resolution listeners do. */
             int w = 0;
             int h = 0;
-            if (parse_pair(argv[++i], &w, &h) != 0)
-                return fail("--resize wants WxH");
-            if (rmgui_showcase_resize(w, h) != 0)
+            if (parse_resize(argv[++i], &w, &h, &scale) != 0)
+                return fail("--resize wants WxH or WxH@PCT");
+            if (rmgui_showcase_resize(w, h, scale) != 0)
                 return fail("--resize could not re-arrange the page");
         } else if (strcmp(arg, "--pointer") == 0 && i + 1 < argc) {
             if (resolve_relative(argv[++i], pointer_x, pointer_y, &pointer_x,

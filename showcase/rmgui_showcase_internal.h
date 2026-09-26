@@ -31,17 +31,35 @@
 #include <rmgui/rmgui.h>
 #include <rmgui/font.h>
 
+#include <limits.h>
+
+/*
+ * Lengths in this header and in the page files are LOGICAL px: the sheet is
+ * laid out and painted at one UI scale, g.scale_percent device px per 100
+ * logical px, and every length the host declares, compares with arranged
+ * geometry or paints goes through dpx() (motion quantities through
+ * dpx_q16()). Arranged rects, pointer coordinates, the framebuffer and every
+ * receipt are device px. A 1 px stroke stays 1 device px, as the library's
+ * own RMGUI_PAINT_STROKE_PX does.
+ *
+ * The default and minimum sheet are logical sizes (the device minimum rounds
+ * up); the maximum is a device-px bound on the framebuffer.
+ */
 #define SHEET_DEFAULT_W 1180
 #define SHEET_DEFAULT_H 760
 #define SHEET_MIN_W 720
 #define SHEET_MIN_H 520
-#define SHEET_MAX_W 3840
-#define SHEET_MAX_H 2160
+#define SHEET_MAX_W 5120
+#define SHEET_MAX_H 2880
+#define SCALE_MIN_PERCENT 100
+#define SCALE_MAX_PERCENT 400
+_Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W * 100 &&
+                   (int64_t)SHEET_MIN_H * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_H * 100,
+               "the minimum sheet fits the maximum at every scale");
 
-/* The sheet resolves at one font size and one scale: the scale path is
- * native.scale-invariance's subject, not this surface's. */
+/* The sheet resolves at one font size, SHEET_FONT_PX logical (the body
+ * font); rmgui_style_resolve scales it and body_px() is its device size. */
 #define SHEET_FONT_PX 16
-#define SHEET_SCALE 100
 
 #define MARGIN 8
 #define TAB_H 28
@@ -380,6 +398,8 @@ typedef enum {
 
 struct showcase_state {
     int ready;
+    /* The UI scale in [SCALE_MIN_PERCENT, SCALE_MAX_PERCENT]; dpx(). */
+    int scale_percent;
     rmgui_fb_t fb;
     rmgui_font_t font; /* the one font every sheet measure and paint uses:
                         * the interface class's regular variant, initialized
@@ -567,6 +587,38 @@ struct showcase_state {
 
 extern struct showcase_state g;
 
+/*
+ * `logical` px in device px at g.scale_percent, rounded half away from zero:
+ * dpx(0) == 0, dpx(-n) == -dpx(n), n <= m implies dpx(n) <= dpx(m), and
+ * dpx(n) == n at scale 100. Saturates at INT_MAX.
+ */
+static inline int dpx(int logical)
+{
+    int64_t magnitude = logical < 0 ? -(int64_t)logical : (int64_t)logical;
+    int64_t device = (magnitude * g.scale_percent + 50) / 100;
+    if (device > INT_MAX)
+        device = INT_MAX;
+    return logical < 0 ? -(int)device : (int)device;
+}
+
+/* A Q16 length, speed or acceleration (px, px/s, px/s^2 in 16.16) in device
+ * units, rounded as dpx() and saturated to int32_t. */
+static inline int32_t dpx_q16(int32_t logical_q16)
+{
+    int64_t magnitude = logical_q16 < 0 ? -(int64_t)logical_q16 : (int64_t)logical_q16;
+    int64_t device = (magnitude * g.scale_percent + 50) / 100;
+    if (device > INT32_MAX)
+        device = INT32_MAX;
+    return logical_q16 < 0 ? -(int32_t)device : (int32_t)device;
+}
+
+/* The body font in device px: what node.font_px and every host-painted
+ * sheet text use. */
+static inline int body_px(void)
+{
+    return dpx(SHEET_FONT_PX);
+}
+
 #define TAG_ROOT 1u
 #define TAG_STRIP 2u
 #define TAG_TAB 3u
@@ -728,6 +780,9 @@ int  settings_pointer(const rmgui_input_t *in);
 void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
 void settings_toggle(void);
 void settings_clamp(int surface_w, int surface_h);
+/* The window's frame, held in device px, carried from scale `from_percent`
+ * to `to_percent`; a drag in flight is dropped. */
+void settings_rescale(int from_percent, int to_percent);
 int  settings_is_open(void);
 int  settings_is_shown(void);
 int  settings_hotspots(void);
@@ -790,6 +845,9 @@ uint32_t packed(rmgui_color_t color);
 rmgui_rect_t inset(rmgui_rect_t r, int by);
 int rect_inside(rmgui_rect_t inner, rmgui_rect_t outer);
 int rect_contains(rmgui_rect_t r, int x, int y);
+/* `device` px at scale `from_percent` in device px at scale `to_percent`
+ * (both > 0), rounded half away from zero. */
+int rescale_px(int device, int from_percent, int to_percent);
 rmgui_rect_t top_half(rmgui_rect_t r);
 rmgui_rect_t bottom_half(rmgui_rect_t r);
 const char *page_label_of(int page);
@@ -939,7 +997,7 @@ void shown_line_printf(shown_line_t *line, const char *fmt, ...);
  * (never recorded) when `value` is not in the table. */
 void shown_line_name(shown_line_t *line, const named_t *table, size_t count,
                      int value, size_t prefix);
-/* Paint line->text at SHEET_FONT_PX with its line box's top-left at (x, y),
+/* Paint line->text at body_px() with its line box's top-left at (x, y),
  * writing only pixels inside r and clip, then record every name it painted
  * whole. */
 void shown_line_paint(const shown_line_t *line, rmgui_rect_t r,

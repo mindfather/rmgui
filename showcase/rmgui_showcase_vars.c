@@ -170,9 +170,9 @@ int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
         for (states = 0; states <= (rmgui_style_states_t)RMGUI_STYLE_STATE_ALL;
              ++states) {
             int had = rmgui_style_resolve(style, class_id, states, SHEET_FONT_PX,
-                                       SHEET_SCALE, &before);
+                                       g.scale_percent, &before);
             int has = rmgui_style_resolve(&candidate, class_id, states,
-                                       SHEET_FONT_PX, SHEET_SCALE, &after);
+                                       SHEET_FONT_PX, g.scale_percent, &after);
             if (had != has)
                 return 1;
             /* rmgui_style_resolve zeroes `out` first, so padding compares. */

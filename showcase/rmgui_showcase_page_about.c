@@ -67,7 +67,7 @@ static int add_row(int parent, row_kind_t kind, int arg, int served,
         return -1;
     node = node_new(node_id(TAG_EXHIBIT, row_count), RMGUI_LAYOUT_NODE_KIND_TEXT);
     node.text = text;
-    node.font_px = SHEET_FONT_PX;
+    node.font_px = body_px();
     /* ELLIPSIS publishes the truncation verdict the painter checks. */
     node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
     node.min_w = 0;
@@ -319,7 +319,7 @@ static void paint_about(size_t index, const rmgui_layout_snapshot_node_t *node,
 
     if (cell < 0 || (unsigned)cell >= row_count || declared.text == NULL)
         return;
-    rmgui_paint_paragraph(&g.fb, &g.font, node, declared.text, SHEET_FONT_PX,
+    rmgui_paint_paragraph(&g.fb, &g.font, node, declared.text, body_px(),
                           rows[cell].kind == ROW_HEADING ? g.style.colors.text_dim
                                                          : g.style.colors.text);
     if (node->visible && !node->clipped && !node->text_truncated &&

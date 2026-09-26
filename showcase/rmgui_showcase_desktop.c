@@ -52,10 +52,10 @@ int desktop_build(int parent)
 {
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, DESKTOP_CELL), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    node.preferred_w = DESKTOP_W;
-    node.preferred_h = DESKTOP_H;
+    node.preferred_w = dpx(DESKTOP_W);
+    node.preferred_h = dpx(DESKTOP_H);
     node.min_w = 0;
-    node.min_h = DESKTOP_H;
+    node.min_h = dpx(DESKTOP_H);
     return exhibit_node(&node, parent, DESKTOP_CELL, NULL);
 }
 
@@ -91,23 +91,23 @@ static int text_w(const char *text, int font_px)
 static int declare(const rmgui_style_resolved_t *rs, rmgui_rect_t desk)
 {
     int line_h = rmgui_font_line_height(rs->font_px);
-    int area_h = desk.h - TASKBAR_H;
+    int area_h = desk.h - dpx(TASKBAR_H);
     size_t i;
 
     if (area_h <= 0 || desk.w <= 0)
         return -1;
     memset(&decl, 0, sizeof decl);
     decl.desktop = desk;
-    SHOW(rmgui_window_frame_metrics)(rs, TASKBAR_H, text_w(CLOCK, rs->font_px),
-                                     CURSOR_W, CURSOR_H, &decl.metrics);
+    SHOW(rmgui_window_frame_metrics)(rs, dpx(TASKBAR_H), text_w(CLOCK, rs->font_px),
+                                     dpx(CURSOR_W), dpx(CURSOR_H), &decl.metrics);
     decl.metrics.taskbar_y = area_h;
     decl.metrics.tray_count = SHOW(RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS);
     for (i = 0; i < PREVIEW_WINDOWS; ++i) {
         rmgui_window_frame_window_decl_t *wd = &decl.windows[i];
         int title_w = text_w(PREVIEW[i].title, rs->font_px);
         rmgui_size_t content = {
-            text_w(caption_of(PREVIEW[i].kind), SHEET_FONT_PX) + 2 * CAPTION_PAD,
-            line_h + 2 * CAPTION_PAD};
+            text_w(caption_of(PREVIEW[i].kind), body_px()) + 2 * dpx(CAPTION_PAD),
+            line_h + 2 * dpx(CAPTION_PAD)};
         rmgui_size_t floor = content;
 
         if (PREVIEW[i].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD) {
@@ -216,8 +216,8 @@ static void paint_taskbar(const rmgui_style_resolved_t *rs, rmgui_rect_t clip)
               PREVIEW[i].title, rs->font_px, rs->text);
     }
     for (i = 0; i < catalog.tray_count; ++i) {
-        rmgui_rect_t cell = inset(catalog.tray_cells[i], TRAY_INSET);
-        if (catalog.tray_cells[i].w <= 2 * TRAY_INSET)
+        rmgui_rect_t cell = inset(catalog.tray_cells[i], dpx(TRAY_INSET));
+        if (catalog.tray_cells[i].w <= 2 * dpx(TRAY_INSET))
             continue;
         fill(cell, clip, palette(rs->orb_pal[1 + i % 5u]));
         bevel(cell, clip, opaque(rs->bevel_dark), opaque(rs->bevel_light));
@@ -230,7 +230,7 @@ static void paint_taskbar(const rmgui_style_resolved_t *rs, rmgui_rect_t clip)
     fill(catalog.clock_separator, clip, opaque(rs->bevel_dark));
     /* Concentric rings, outermost first; entry 0 is the transparent key. */
     for (i = 1; i < sizeof rs->orb_pal / sizeof rs->orb_pal[0]; ++i)
-        rounded(inset(catalog.start_orb, (int)i - 1), catalog.start_orb.h / 2, clip,
+        rounded(inset(catalog.start_orb, dpx((int)i - 1)), catalog.start_orb.h / 2, clip,
                 palette(rs->orb_pal[i]));
 }
 
@@ -257,9 +257,9 @@ static void paint_window(const rmgui_style_resolved_t *rs, size_t i,
     const rmgui_window_frame_window_t *w = &catalog.windows[i];
     rmgui_window_frame_kind_t kind = decl.windows[i].kind;
     const char *caption = caption_of(kind);
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
-    rmgui_rect_t text = {w->content.x + CAPTION_PAD, w->content.y + CAPTION_PAD,
-                         text_w(caption, SHEET_FONT_PX), line_h};
+    int line_h = rmgui_font_line_height(body_px());
+    rmgui_rect_t text = {w->content.x + dpx(CAPTION_PAD), w->content.y + dpx(CAPTION_PAD),
+                         text_w(caption, body_px()), line_h};
 
     if (kind == RMGUI_WINDOW_FRAME_KIND_CARD) {
         text.y = w->content.y + (w->content.h - line_h) / 2;
@@ -269,7 +269,7 @@ static void paint_window(const rmgui_style_resolved_t *rs, size_t i,
         fill(w->frame, clip, backdrop(&g.style));
         rmgui_window_frame_paint(&g.fb, &g.font, rs, w, clip, PREVIEW[i].title);
     }
-    label(rmgui_rect_intersect(text, w->content), clip, caption, SHEET_FONT_PX,
+    label(rmgui_rect_intersect(text, w->content), clip, caption, body_px(),
           g.style.colors.text);
     if (rect_inside(text, w->content) && rect_inside(text, catalog.desktop_fill) &&
         rect_inside(text, clip) && !covered(i, text))
@@ -298,7 +298,7 @@ static void paint_cursor(const rmgui_style_resolved_t *rs, rmgui_rect_t clip)
 static void paint_readout(const rmgui_layout_snapshot_node_t *node, int arranged)
 {
     char lines[READOUT_LINES][RMGUI_SHOWCASE_LABEL_CAP];
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     size_t tray_shown = 0;
     size_t cells_shown = 0;
     size_t i;
@@ -327,14 +327,14 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node, int arranged
     for (n = 0; n < READOUT_LINES; ++n)
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y + n * line_h, lines[n], strlen(lines[n]),
-                         SHEET_FONT_PX, n == 0 ? g.style.colors.text
+                         body_px(), n == 0 ? g.style.colors.text
                                                : g.style.colors.text_dim);
 }
 
 void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
-    int top = READOUT_LINES * rmgui_font_line_height(SHEET_FONT_PX) + READOUT_GAP;
+    int top = READOUT_LINES * rmgui_font_line_height(body_px()) + dpx(READOUT_GAP);
     rmgui_rect_t desk = node->rect;
     rmgui_rect_t clip = node->clip;
     int arranged;

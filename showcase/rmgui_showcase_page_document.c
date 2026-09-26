@@ -1029,7 +1029,7 @@ static int add_legend(int parent)
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, BOX_BASE + box_serial++),
                  RMGUI_LAYOUT_NODE_KIND_HBOX);
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     size_t legend = 0;
     int slot = -1;
     int role;
@@ -1046,7 +1046,7 @@ static int add_legend(int parent)
             name_of(STYLE_SYNTAX_NAMES, NAMES_COUNT(STYLE_SYNTAX_NAMES), role),
             SYNTAX_PREFIX);
         int w = SWATCH + SWATCH_GAP +
-                rmgui_font_measure(&g.font, name, strlen(name), SHEET_FONT_PX);
+                rmgui_font_measure(&g.font, name, strlen(name), body_px());
         if (add_cell((int)legend, CELL_ROLE_BASE + role, w, line_h, 0) != 0)
             return -1;
     }
@@ -1054,7 +1054,7 @@ static int add_legend(int parent)
                    SYNTAX_COUNT.value);
     return add_cell((int)legend, CELL_COUNT_ENTRY,
                     rmgui_font_measure(&g.font, count_text, strlen(count_text),
-                                       SHEET_FONT_PX),
+                                       body_px()),
                     line_h, 0);
 }
 
@@ -1117,7 +1117,7 @@ static void paint_refusal(const rmgui_layout_snapshot_node_t *node,
     (void)snprintf(text, sizeof text, "rmgui_font_init refused %d face(s)",
                    refused_of(mask));
     rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + PANE_PAD,
-                     view.y + PANE_PAD, text, strlen(text), SHEET_FONT_PX,
+                     view.y + PANE_PAD, text, strlen(text), body_px(),
                      g.style.colors.text_dim);
 }
 
@@ -1352,7 +1352,7 @@ static void paint_legend_entry(const rmgui_layout_snapshot_node_t *node, int rol
 static void paint_count_entry(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                     node->rect.y, count_text, strlen(count_text), SHEET_FONT_PX,
+                     node->rect.y, count_text, strlen(count_text), body_px(),
                      g.style.colors.text_dim);
     if (node->visible && !node->clipped)
         (void)exhibit(SYNTAX_COUNT.name);

@@ -210,7 +210,7 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
                               RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
-    node.font_px = SHEET_FONT_PX;
+    node.font_px = body_px();
     node.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     /* Intrinsic on the main axis and stretched on the cross axis: a heading
      * wraps to as many lines as it needs and NEVER absorbs the leftover
@@ -246,7 +246,7 @@ int add_label(int parent, const char *text, int slot, int dim,
                               RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
-    node.font_px = SHEET_FONT_PX;
+    node.font_px = body_px();
     node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
     node.align_v = RMGUI_LAYOUT_ALIGN_CENTER;
     node.preferred_h = height;
@@ -315,6 +315,15 @@ int rect_inside(rmgui_rect_t inner, rmgui_rect_t outer)
 int rect_contains(rmgui_rect_t r, int x, int y)
 {
     return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
+int rescale_px(int device, int from_percent, int to_percent)
+{
+    int64_t magnitude = (device < 0 ? -(int64_t)device : (int64_t)device) * to_percent;
+    int64_t rescaled = (magnitude + from_percent / 2) / from_percent;
+    if (rescaled > INT_MAX)
+        rescaled = INT_MAX;
+    return device < 0 ? -(int)rescaled : (int)rescaled;
 }
 
 rmgui_rect_t top_half(rmgui_rect_t r)
@@ -391,7 +400,7 @@ int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out)
 {
     return SHOW(rmgui_style_resolve)(&g.style, class_id, states, SHEET_FONT_PX,
-                                     SHEET_SCALE, out);
+                                     g.scale_percent, out);
 }
 
 /* ----------------------------------------------------- the emitted values */
@@ -420,13 +429,33 @@ void emit_value(const char *event, const char *fmt, ...)
 
 /* -------------------------------------------------------------- lifecycle */
 
-static int clamp_size(int value, int min, int max, int fallback)
+static int scale_valid(int scale_percent)
 {
+    return scale_percent >= SCALE_MIN_PERCENT && scale_percent <= SCALE_MAX_PERCENT;
+}
+
+/* `value` device px as a sheet extent at `scale_percent`: `logical_default`
+ * scaled when value <= 0, else clamped to [`logical_min` scaled and rounded
+ * up, `device_max`]. */
+static int clamp_size(int value, int logical_min, int device_max,
+                      int logical_default, int scale_percent)
+{
+    int min = (int)(((int64_t)logical_min * scale_percent + 99) / 100);
     if (value <= 0)
-        return fallback;
+        return (int)(((int64_t)logical_default * scale_percent + 50) / 100);
     if (value < min)
         return min;
-    return value > max ? max : value;
+    return value > device_max ? device_max : value;
+}
+
+static int sheet_w(int width, int scale_percent)
+{
+    return clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W, scale_percent);
+}
+
+static int sheet_h(int height, int scale_percent)
+{
+    return clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H, scale_percent);
 }
 
 int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
@@ -776,15 +805,20 @@ const char *rmgui_showcase_font_class_line(int font_class)
     return g.line;
 }
 
-int rmgui_showcase_init(int width, int height)
+int rmgui_showcase_init(int width, int height, int scale_percent)
 {
-    int w = clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W);
-    int h = clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H);
+    int w;
+    int h;
     int choice;
 
+    if (!scale_valid(scale_percent))
+        return -1;
+    w = sheet_w(width, scale_percent);
+    h = sheet_h(height, scale_percent);
     if (g.ready)
         rmgui_showcase_shutdown();
     memset(&g, 0, sizeof g);
+    g.scale_percent = scale_percent;
     exhibit_reset();
     /* The font takes caller-supplied bytes: this host reads its interface
      * font (a real file natively, the embedded filesystem under wasm) before
@@ -840,26 +874,53 @@ void rmgui_showcase_shutdown(void)
 }
 
 /*
- * The host hands over the size it actually has,
- * and the page re-arranges at it. Nothing is cached across the change — the
- * tree is rebuilt so every intrinsic measurement is taken again at the new
- * width, which is what makes the layout reactive rather than scaled. A
+ * The host hands over the size and scale it actually has, and the page
+ * re-arranges at them. Nothing is cached across the change — the tree is
+ * rebuilt so every intrinsic measurement is taken again at the new width,
+ * which is what makes the layout reactive rather than scaled. A new scale is
+ * a re-entry of the live page (its leave hook runs and its build starts
+ * over), so no page-lifetime state carries device px across scales. A
  * refused resize keeps the current sheet.
  */
-int rmgui_showcase_resize(int width, int height)
+int rmgui_showcase_resize(int width, int height, int scale_percent)
 {
-    int w = clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W);
-    int h = clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H);
+    int w;
+    int h;
+    int scale_changed;
 
-    if (!g.ready)
+    if (!g.ready || !scale_valid(scale_percent))
         return -1;
-    if (w == g.fb.width && h == g.fb.height)
+    w = sheet_w(width, scale_percent);
+    h = sheet_h(height, scale_percent);
+    scale_changed = scale_percent != g.scale_percent;
+    if (w == g.fb.width && h == g.fb.height && !scale_changed)
         return 0;
     if (rmgui_fb_resize(&g.fb, w, h) != 0)
         return -1;
+    if (scale_changed) {
+        settings_rescale(g.scale_percent, scale_percent);
+        g.pointer_x = rescale_px(g.pointer_x, g.scale_percent, scale_percent);
+        g.pointer_y = rescale_px(g.pointer_y, g.scale_percent, scale_percent);
+        if (PAGES[g.page].hooks->leave != NULL)
+            PAGES[g.page].hooks->leave();
+        g.scale_percent = scale_percent;
+        g.frame_chrome_valid = 0;
+    }
     settings_clamp(w, h);
     g.structure_dirty = 1;
     return rmgui_showcase_frame();
+}
+
+const char *rmgui_showcase_scale_line(void)
+{
+    if (!g.ready)
+        return "";
+    (void)snprintf(g.line, sizeof g.line, "percent=%d logical=%dx%d min=%dx%d",
+                   g.scale_percent,
+                   (int)((int64_t)g.fb.width * 100 / g.scale_percent),
+                   (int)((int64_t)g.fb.height * 100 / g.scale_percent),
+                   sheet_w(1, g.scale_percent), sheet_h(1, g.scale_percent));
+    return g.line;
 }
 
 /*

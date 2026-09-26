@@ -220,7 +220,7 @@ static int add_specimen(int parent, const specimen_decl_t *decl,
     cell.pad_t = cell.pad_b = inset.y;
     cell.focusable = decl->focusable ? 1u : 0u;
     cell.overflow = decl->overflow;
-    cell.font_px = SHEET_FONT_PX;
+    cell.font_px = body_px();
     cell.text = decl->text;
     if (decl->max_w > 0) {
         cell.max_bound = RMGUI_LAYOUT_BOUND_W;
@@ -264,7 +264,7 @@ static int state_label_width(void)
     char name[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
     (void)rmgui_style_states_name((rmgui_style_states_t)RMGUI_STYLE_STATE_ALL, name,
                                sizeof name);
-    return rmgui_font_measure(&g.font, name, strlen(name), SHEET_FONT_PX) + 8;
+    return rmgui_font_measure(&g.font, name, strlen(name), body_px()) + dpx(8);
 }
 
 /* The live element of one page, with the state-set label and the DISABLED
@@ -277,19 +277,19 @@ static int add_live_row(int parent, const specimen_decl_t *live)
     size_t row_index = 0;
     size_t index = 0;
 
-    row.gap = MARGIN;
+    row.gap = dpx(MARGIN);
     row.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&row, parent, &row_index) != 0)
         return -1;
     if (add_specimen((int)row_index, live, NULL) != 0)
         return -1;
     label.preferred_w = state_label_width();
-    label.preferred_h = rmgui_font_line_height(SHEET_FONT_PX);
+    label.preferred_h = rmgui_font_line_height(body_px());
     if (node_append(&label, (int)row_index, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_STATE_LABEL;
-    toggle.preferred_w = TOGGLE_W;
-    toggle.preferred_h = TOGGLE_H;
+    toggle.preferred_w = dpx(TOGGLE_W);
+    toggle.preferred_h = dpx(TOGGLE_H);
     toggle.focusable = 1;
     if (node_append(&toggle, (int)row_index, &index) != 0)
         return -1;
@@ -301,7 +301,7 @@ static int add_emit_band(int parent)
 {
     rmgui_layout_node_t band = node_new(node_id(TAG_EMIT, 0), RMGUI_LAYOUT_NODE_KIND_FIXED);
     size_t index = 0;
-    band.preferred_h = EMIT_LINES * rmgui_font_line_height(SHEET_FONT_PX) + 4;
+    band.preferred_h = EMIT_LINES * rmgui_font_line_height(body_px()) + dpx(4);
     if (node_append(&band, parent, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_EMIT;
@@ -315,9 +315,9 @@ static int add_column(int parent, unsigned serial, size_t *out_index)
 {
     rmgui_layout_node_t column = node_new(node_id(TAG_PANEL, 8u + serial),
                                           RMGUI_LAYOUT_NODE_KIND_VBOX);
-    column.gap = ROW_GAP;
+    column.gap = dpx(ROW_GAP);
     column.flex = 1;
-    column.preferred_w = FLEX_BASIS_W;
+    column.preferred_w = dpx(FLEX_BASIS_W);
     column.min_w = 0;
     column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     return node_append(&column, parent, out_index);
@@ -359,7 +359,7 @@ static int add_readout(int parent, rmgui_style_class_t class_id)
         return -1;
     inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, &rs);
     panel.preferred_h = (READOUT_COMMON_LINES + readout_class_lines(class_id)) *
-                            rmgui_font_line_height(SHEET_FONT_PX) +
+                            rmgui_font_line_height(body_px()) +
                         2 * inset.y;
     return exhibit_node(&panel, parent, CELL_READOUT, NULL);
 }
@@ -382,7 +382,7 @@ static int add_dropdown_extras(int parent)
                                 "set."),
                       -1, 1, 0, 0) != 0)
         return -1;
-    box.gap = 2;
+    box.gap = dpx(2);
     box.align = RMGUI_LAYOUT_ALIGN_START;
     if (node_append(&box, parent, &box_index) != 0)
         return -1;
@@ -397,7 +397,7 @@ static int add_dropdown_extras(int parent)
         /* Each row declared at the height the element measures its label. */
         decl.preferred_h =
             SHOW(rmgui_list_row_measure)(&g.font, &rs, LIST_LABELS[i]).h;
-        decl.min_w = 220;
+        decl.min_w = dpx(220);
         decl.focusable = 1;
         if (add_specimen((int)box_index, &decl, NULL) != 0)
             return -1;
@@ -468,7 +468,7 @@ static int add_radio_extras(int parent, const rmgui_style_resolved_t *rs)
                                 "row."),
                       -1, 1, 0, 0) != 0)
         return -1;
-    row.gap = MARGIN;
+    row.gap = dpx(MARGIN);
     row.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&row, parent, &row_index) != 0)
         return -1;
@@ -534,7 +534,7 @@ static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
             return -1;
     }
     /* The selected tab's panel, and the first focus target of that tab. */
-    panel.preferred_h = 2 * rmgui_font_line_height(SHEET_FONT_PX) + 12;
+    panel.preferred_h = 2 * rmgui_font_line_height(body_px()) + dpx(12);
     panel.focusable = 1;
     if (node_append(&panel, parent, &index) != 0)
         return -1;
@@ -567,7 +567,7 @@ static int add_adopt_button(int parent)
     button.pad_l = button.pad_r = inset.x;
     button.pad_t = button.pad_b = inset.y;
     button.focusable = 1;
-    button.font_px = SHEET_FONT_PX;
+    button.font_px = body_px();
     button.text = "Load sample";
     return exhibit_node(&button, (int)row_index, CELL_ADOPT, &ex.adopt_node);
 }
@@ -601,8 +601,8 @@ static int declare_live(rmgui_style_class_t class_id,
         /* Two sliders stacked, each at least the element's own minimum. */
         rmgui_size_t min = SHOW(rmgui_slider_measure)(rs);
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live->preferred_w = 260;
-        live->preferred_h = 2 * (rs->thumb_w + 6);
+        live->preferred_w = dpx(260);
+        live->preferred_h = 2 * (rs->thumb_w + dpx(6));
         live->min_w = min.w;
         live->min_h = 2 * min.h;
         return 0;
@@ -617,7 +617,7 @@ static int declare_live(rmgui_style_class_t class_id,
         rmgui_field_metrics_t metrics = entry_metrics(rs);
         rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics);
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        live->preferred_w = 260;
+        live->preferred_w = dpx(260);
         live->min_w = size.w;
         live->preferred_h = size.h;
         return 0;
@@ -648,9 +648,9 @@ static int declare_live(rmgui_style_class_t class_id,
         live->text = WINDOW_TITLE;
         live->preferred_h =
             ex.window_minimized
-                ? SHOW(rmgui_window_frame_measure)(rs, title_w, none).h + 8
-                : FRAME_CELL_H;
-        live->min_w = 240;
+                ? SHOW(rmgui_window_frame_measure)(rs, title_w, none).h + dpx(8)
+                : dpx(FRAME_CELL_H);
+        live->min_w = dpx(240);
         live->flex = 1;
         return 0;
     }
@@ -677,7 +677,7 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
                                     "lines the kernel measured. The "
                                     "readout sets rmgui_button_measure "
                                     "beside the arranged size.",
-                                    WRAP_BUTTON_MAX_W),
+                                    dpx(WRAP_BUTTON_MAX_W)),
                           -1, 1, 0, 0) != 0)
             return -1;
         memset(&wrap, 0, sizeof wrap);
@@ -685,7 +685,7 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
         wrap.purpose = SPEC_STATIC;
         wrap.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON;
         wrap.text = WRAP_LABEL;
-        wrap.max_w = WRAP_BUTTON_MAX_W;
+        wrap.max_w = dpx(WRAP_BUTTON_MAX_W);
         wrap.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
         return add_specimen(parent, &wrap, &ex.wrap_node);
     }
@@ -780,7 +780,7 @@ static int add_class_body(int sheet)
         return -1;
     if (class_id != RMGUI_STYLE_CLASS_WINDOW_FRAME)
         return add_readout(sheet, class_id);
-    lower.gap = MARGIN;
+    lower.gap = dpx(MARGIN);
     lower.align = RMGUI_LAYOUT_ALIGN_START;
     if (node_append(&lower, sheet, &lower_index) != 0 ||
         add_column((int)lower_index, 0, &left) != 0 ||
@@ -1143,7 +1143,7 @@ static void paint_live_menu(const rmgui_layout_snapshot_node_t *node,
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
         outline(inset(SHOW(rmgui_context_menu_action_rect)(
                           &menu, r, (rmgui_context_menu_action_t)action),
-                      2),
+                      dpx(2)),
                 node->clip);
 }
 
@@ -1224,7 +1224,7 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
     size_t selected = g.panel_tabs.selected < (size_t)PANEL_TABS
                           ? g.panel_tabs.selected : 0;
     int focus = focused_node();
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     int focused = focus >= 0 &&
                   rmgui_layout_snapshot_node(&g.kernel, (size_t)focus) == node;
 
@@ -1269,7 +1269,7 @@ static void readout(readout_t *out, int dim, const char *fmt, ...)
     (void)vsnprintf(line, sizeof line, fmt, args);
     va_end(args);
     rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, out->x,
-                     out->y, line, strlen(line), SHEET_FONT_PX,
+                     out->y, line, strlen(line), body_px(),
                      dim ? g.style.colors.text_dim : g.style.colors.text);
     out->y += out->line_h;
 }
@@ -1297,10 +1297,10 @@ static void readout_common(readout_t *out)
                 named(STYLE_CLASS_NAMES, NAMES_COUNT(STYLE_CLASS_NAMES),
                       (int)row->classes[0]));
     rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, x,
-                     out->y, legend, sizeof legend - 1u, SHEET_FONT_PX,
+                     out->y, legend, sizeof legend - 1u, body_px(),
                      g.style.colors.text_dim);
     x += rmgui_font_measure(&g.font, legend, sizeof legend - 1u,
-                            SHEET_FONT_PX) + 8;
+                            body_px()) + dpx(8);
     for (i = 0; i < NAMES_COUNT(STYLE_STATE_NAMES); ++i) {
         const char *name = name_tail(
             named(STYLE_STATE_NAMES, NAMES_COUNT(STYLE_STATE_NAMES),
@@ -1309,9 +1309,9 @@ static void readout_common(readout_t *out)
         size_t length = strlen(name);
         int lit = (live & (rmgui_style_states_t)STYLE_STATE_NAMES[i].value) != 0;
         rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, x,
-                         out->y, name, length, SHEET_FONT_PX,
+                         out->y, name, length, body_px(),
                          lit ? g.style.colors.text : g.style.colors.text_dim);
-        x += rmgui_font_measure(&g.font, name, length, SHEET_FONT_PX) + 8;
+        x += rmgui_font_measure(&g.font, name, length, body_px()) + dpx(8);
     }
     out->y += out->line_h;
     (void)SHOW(rmgui_style_states_name)(live, names, sizeof names);
@@ -1326,7 +1326,7 @@ static rmgui_rect_t live_rect(void)
 static void readout_button(readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_paint_inset_t inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_BUTTON, rs);
-    int wrap_max = WRAP_BUTTON_MAX_W + 2 * inset.x;
+    int wrap_max = dpx(WRAP_BUTTON_MAX_W) + 2 * inset.x;
     rmgui_size_t live = SHOW(rmgui_button_measure)(&g.font, rs, "Submit", 0);
     rmgui_size_t wrap = SHOW(rmgui_button_measure)(&g.font, rs, WRAP_LABEL,
                                                    wrap_max);
@@ -1506,7 +1506,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     out.node = node;
     out.x = node->rect.x + inset.x;
     out.y = node->rect.y + inset.y;
-    out.line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    out.line_h = rmgui_font_line_height(body_px());
     readout_common(&out);
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:

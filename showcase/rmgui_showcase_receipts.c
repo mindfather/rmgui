@@ -221,8 +221,8 @@ static int specimen_content_box(int index, rmgui_rect_t *content,
         const kernel_demo_t *demo =
             &KERNEL_DEMOS[g.specimen_meta[index].index];
         if (demo->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON) {
-            face->x = DEMO_BUTTON_PAD_X + RMGUI_PAINT_STROKE_PX;
-            face->y = DEMO_BUTTON_PAD_Y + RMGUI_PAINT_STROKE_PX;
+            face->x = dpx(DEMO_BUTTON_PAD_X) + RMGUI_PAINT_STROKE_PX;
+            face->y = dpx(DEMO_BUTTON_PAD_Y) + RMGUI_PAINT_STROKE_PX;
         }
         return 0;
     }
@@ -424,7 +424,7 @@ const char *rmgui_showcase_layout_line(void)
                    g.sheet_rect.x, g.sheet_rect.y, g.sheet_rect.w,
                    g.sheet_rect.h, g.inspector_rect.x, g.inspector_rect.y,
                    g.inspector_rect.w, g.inspector_rect.h, g.status_rect.x,
-                   g.status_rect.y, g.status_rect.w, g.status_rect.h, MARGIN);
+                   g.status_rect.y, g.status_rect.w, g.status_rect.h, dpx(MARGIN));
     return g.line;
 }
 

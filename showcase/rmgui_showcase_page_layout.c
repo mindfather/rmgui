@@ -126,7 +126,7 @@ static rmgui_layout_node_t box_node(int cell, rmgui_layout_node_kind_t kind,
     node.preferred_w = w;
     node.preferred_h = h;
     node.pad_l = node.pad_t = node.pad_r = node.pad_b = BOX_PAD;
-    node.font_px = SHEET_FONT_PX;
+    node.font_px = body_px();
     return node;
 }
 
@@ -185,7 +185,7 @@ static int run_probe(void)
      * fit; at its intrinsic width it would fit any box. */
     root.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     text.text = SENTENCE;
-    text.font_px = SHEET_FONT_PX;
+    text.font_px = body_px();
     text.overflow = RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS;
     if (SHOW(rmgui_layout_add_root)(&page.probe, &root, &root_index) != 0 ||
         SHOW(rmgui_layout_add_child)(&page.probe, root_index, &text,
@@ -312,7 +312,7 @@ static int add_overflow_section(int body)
                       -1, 0, 0, 1) != 0)
         return -1;
     grow.text = "Grow the CLIP box";
-    grow.font_px = SHEET_FONT_PX;
+    grow.font_px = body_px();
     grow.focusable = 1;
     grow.pad_l = grow.pad_r = DEMO_BUTTON_PAD_X + RMGUI_PAINT_STROKE_PX;
     grow.pad_t = grow.pad_b = DEMO_BUTTON_PAD_Y + RMGUI_PAINT_STROKE_PX;
@@ -460,7 +460,7 @@ static int add_bounds_section(int body)
 static int add_api_section(int body)
 {
     rmgui_layout_node_t cell = box_node(CELL_API, RMGUI_LAYOUT_NODE_KIND_FIXED, 0,
-                                        API_LINES * rmgui_font_line_height(SHEET_FONT_PX) +
+                                        API_LINES * rmgui_font_line_height(body_px()) +
                                             2 * BOX_PAD);
     if (add_paragraph(body,
                       text_slot(NULL, "%s",
@@ -639,13 +639,13 @@ static void paint_pattern_into(rmgui_rect_t image, rmgui_rect_t clip)
 static void paint_lines(const rmgui_layout_snapshot_node_t *node,
                         char lines[][RMGUI_SHOWCASE_LINE_CAP], int count)
 {
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     int i;
     for (i = 0; i < count; ++i)
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
                          node->rect.x + BOX_PAD,
                          node->rect.y + BOX_PAD + i * line_h, lines[i],
-                         strlen(lines[i]), SHEET_FONT_PX,
+                         strlen(lines[i]), body_px(),
                          i == 0 ? g.style.colors.text : g.style.colors.text_dim);
 }
 
@@ -751,7 +751,7 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
     }
     if (cell >= CELL_SCROLL_TEXT && cell < CELL_SCROLL_TEXT + 3) {
         rmgui_paint_paragraph(&g.fb, &g.font, node, node_declared(index).text,
-                              SHEET_FONT_PX, g.style.colors.text);
+                              body_px(), g.style.colors.text);
         return;
     }
     if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
@@ -776,7 +776,7 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
     } else {
         held = node_declared(index);
         rmgui_paint_paragraph(&g.fb, &g.font, node, held.text != NULL ? held.text : "",
-                              SHEET_FONT_PX, g.style.colors.text);
+                              body_px(), g.style.colors.text);
     }
 }
 

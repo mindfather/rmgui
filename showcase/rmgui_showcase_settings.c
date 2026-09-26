@@ -49,7 +49,7 @@ static struct {
 /* The status line above the inspector. */
 static int status_h(void)
 {
-    return rmgui_font_line_height(SHEET_FONT_PX) + VAR_GAP;
+    return rmgui_font_line_height(body_px()) + dpx(VAR_GAP);
 }
 
 /* Distances from the frame's edges to the content the window holds. */
@@ -85,10 +85,10 @@ static insets_t content_insets(const rmgui_window_frame_window_t *win)
     in.b = at_least(f.y + f.h - (c.y + c.h), f.y + f.h - win->resize_b.y);
     in.b = at_least(in.b, f.y + f.h - win->resize_lb.y);
     in.b = at_least(in.b, f.y + f.h - win->resize_rb.y);
-    in.l += VAR_GAP;
-    in.t += VAR_GAP;
-    in.r += VAR_GAP;
-    in.b += VAR_GAP;
+    in.l += dpx(VAR_GAP);
+    in.t += dpx(VAR_GAP);
+    in.r += dpx(VAR_GAP);
+    in.b += dpx(VAR_GAP);
     return in;
 }
 
@@ -193,17 +193,17 @@ static int top_bar_bottom(void)
         rmgui_layout_find(&g.kernel, node_id(TAG_TOP_BAR, 0), &index) == 0 &&
         index < snapshot->node_count)
         return snapshot->nodes[index].rect.y + snapshot->nodes[index].rect.h;
-    return MARGIN + TAB_H;
+    return dpx(MARGIN + TAB_H);
 }
 
 static void place_default(void)
 {
     int top = top_bar_bottom();
-    int room = g.fb.height - top - 2 * MARGIN;
-    s.frame.w = SETTINGS_DEFAULT_W;
-    s.frame.h = SETTINGS_DEFAULT_H < room ? SETTINGS_DEFAULT_H : room;
-    s.frame.x = g.fb.width - s.frame.w - MARGIN;
-    s.frame.y = top + MARGIN;
+    int room = g.fb.height - top - 2 * dpx(MARGIN);
+    s.frame.w = dpx(SETTINGS_DEFAULT_W);
+    s.frame.h = dpx(SETTINGS_DEFAULT_H) < room ? dpx(SETTINGS_DEFAULT_H) : room;
+    s.frame.x = g.fb.width - s.frame.w - dpx(MARGIN);
+    s.frame.y = top + dpx(MARGIN);
     s.placed = 1;
 }
 
@@ -475,7 +475,7 @@ int settings_choices_h(void)
     int h = 0;
     int choice;
     for (choice = 0; choice < CHOICE_COUNT; ++choice)
-        h += choice_size((settings_choice_t)choice).h + VAR_GAP;
+        h += choice_size((settings_choice_t)choice).h + dpx(VAR_GAP);
     return h;
 }
 
@@ -487,7 +487,7 @@ static int caption_w(void)
     int choice;
     for (choice = 0; choice < CHOICE_COUNT; ++choice) {
         int w = rmgui_font_measure(&g.font, CHOICES[choice].label,
-                                   strlen(CHOICES[choice].label), SHEET_FONT_PX);
+                                   strlen(CHOICES[choice].label), body_px());
         if (w > widest)
             widest = w;
     }
@@ -509,7 +509,7 @@ static int choice_build(settings_choice_t choice, int column)
     size_t caption_index = 0;
     size_t index = 0;
 
-    row.gap = VAR_GAP;
+    row.gap = dpx(VAR_GAP);
     row.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&row, column, &row_index) != 0 ||
         add_label((int)row_index, CHOICES[choice].label, -1, 0, size.h,
@@ -895,6 +895,18 @@ void settings_clamp(int surface_w, int surface_h)
     rmgui_style_resolved_t rs;
     if (s.placed && chrome_rs(&rs) == 0)
         keep_inside(&rs, surface_w, surface_h);
+}
+
+void settings_rescale(int from_percent, int to_percent)
+{
+    s.frame.x = rescale_px(s.frame.x, from_percent, to_percent);
+    s.frame.y = rescale_px(s.frame.y, from_percent, to_percent);
+    s.frame.w = rescale_px(s.frame.w, from_percent, to_percent);
+    s.frame.h = rescale_px(s.frame.h, from_percent, to_percent);
+    s.content_min.w = rescale_px(s.content_min.w, from_percent, to_percent);
+    s.content_min.h = rescale_px(s.content_min.h, from_percent, to_percent);
+    memset(&s.drag, 0, sizeof s.drag);
+    s.hover_part = RMGUI_WINDOW_FRAME_PART_NONE;
 }
 
 int settings_is_open(void)

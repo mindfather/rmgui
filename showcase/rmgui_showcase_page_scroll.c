@@ -101,7 +101,7 @@ static char pane_labels[PANE_COUNT + 1][96];
 
 static int line_height(void)
 {
-    return rmgui_font_line_height(SHEET_FONT_PX);
+    return rmgui_font_line_height(body_px());
 }
 
 static const pane_row_t *pane_of(int cell)
@@ -182,7 +182,7 @@ static int add_item(int parent, int w, int h, const char *text)
                  RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
     size_t index = 0;
     node.text = text;
-    node.font_px = SHEET_FONT_PX;
+    node.font_px = body_px();
     node.preferred_w = w;
     node.preferred_h = h;
     node.pad_l = node.pad_r = DEMO_CHILD_PAD_X + RMGUI_PAINT_STROKE_PX;
@@ -337,7 +337,7 @@ static void paint_lines(const rmgui_layout_snapshot_node_t *node,
     for (i = 0; i < count; ++i)
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y + i * line_h, lines[i], strlen(lines[i]),
-                         SHEET_FONT_PX, i == 0 ? g.style.colors.text
+                         body_px(), i == 0 ? g.style.colors.text
                                                : g.style.colors.text_dim);
 }
 
@@ -447,7 +447,7 @@ static void paint_host(const rmgui_layout_snapshot_node_t *node)
             break;
         (void)snprintf(text, sizeof text, "host line %03d of %d", i + 1, HOST_LINES);
         rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + HOST_PAD, y,
-                         text, strlen(text), SHEET_FONT_PX, g.style.colors.text);
+                         text, strlen(text), body_px(), g.style.colors.text);
     }
     SHOW(rmgui_scroll_paint)(&g.fb, &host, node->clip);
 }

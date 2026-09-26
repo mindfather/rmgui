@@ -188,7 +188,7 @@ static int widest(const char *const *lines, size_t count)
     size_t i;
     for (i = 0; i < count; ++i) {
         int line_w = rmgui_font_measure(&g.font, lines[i], strlen(lines[i]),
-                                        SHEET_FONT_PX);
+                                        body_px());
         if (line_w > w)
             w = line_w;
     }
@@ -220,7 +220,7 @@ static int add_popup(void)
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     node.pad_l = node.pad_r = node.pad_b = OVERLAY_PAD;
-    node.pad_t = OVERLAY_PAD + POPUP_LINES * rmgui_font_line_height(SHEET_FONT_PX);
+    node.pad_t = OVERLAY_PAD + POPUP_LINES * rmgui_font_line_height(body_px());
     node.preferred_w = widest(WIDEST, sizeof WIDEST / sizeof WIDEST[0]) +
                        2 * OVERLAY_PAD;
     node.preferred_h = node.pad_t +
@@ -266,7 +266,7 @@ static int add_modal(void)
         return -1;
     dialog.preferred_w = DIALOG_W;
     dialog.pad_l = dialog.pad_r = dialog.pad_b = 2 * OVERLAY_PAD;
-    dialog.pad_t = 2 * OVERLAY_PAD + rmgui_font_line_height(SHEET_FONT_PX);
+    dialog.pad_t = 2 * OVERLAY_PAD + rmgui_font_line_height(body_px());
     dialog.gap = ROW_GAP;
     dialog.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (add_cell(&dialog, (int)ov.nodes[CELL_SCRIM], CELL_DIALOG) != 0 ||
@@ -308,7 +308,7 @@ static int build_overlay(int parent)
         add_button((int)row, CELL_TOOLTIP_ANCHOR) != 0)
         return -1;
 
-    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(SHEET_FONT_PX) +
+    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) +
                           OVERLAY_PAD;
     if (add_cell(&readout, parent, CELL_READOUT) != 0 ||
         add_spacer(parent, 3u) != 0)
@@ -434,11 +434,11 @@ static void describe(const rmgui_layout_snapshot_t *s, int index, char *out,
 static void paint_line(const rmgui_layout_snapshot_node_t *node, int line,
                        const char *text, int dim)
 {
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
                      node->rect.x + OVERLAY_PAD,
                      node->rect.y + OVERLAY_PAD / 2 + line * line_h, text,
-                     strlen(text), SHEET_FONT_PX,
+                     strlen(text), body_px(),
                      dim ? g.style.colors.text_dim : g.style.colors.text);
 }
 
@@ -654,7 +654,7 @@ static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node,
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
                          node->rect.x + 2 * OVERLAY_PAD,
                          node->rect.y + OVERLAY_PAD, line, strlen(line),
-                         SHEET_FONT_PX, g.style.colors.text);
+                         body_px(), g.style.colors.text);
         break;
     }
     default:

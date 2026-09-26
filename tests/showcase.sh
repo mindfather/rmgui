@@ -1311,6 +1311,135 @@ set -- $(effects "$f" 1 parallax far | tr ',' ' ') $(effects "$f" 2 parallax far
     [ "$(effects "$f" 3 parallax far)" = "$(effects "$f" 2 parallax far)" ] ||
     fail "x-idle-drift: drift on/off read far $1,$2 -> $3,$4 near $5,$6 -> $7,$8, wakes $(effects "$f" 1 wake) $(effects "$f" 2 wake) $(effects "$f" 3 wake)"
 
+# x-scale: the UI scale. Every page of $scale_pages at --scale 200 on a
+# 2360x1520 sheet (1180x760 logical, the default) against scale 100 on
+# 1180x760: with the Settings window closed it arranges as many nodes and
+# every TEXT line boxed at 100 (inside=1 truncated=0) is boxed at 200; with
+# the window open every TEXT line is boxed and the window pages at least as
+# many inspector rows (a line box at 2x font is up to 2 px short of 2x, so
+# the measured row budget may admit one more); in both the chrome is twice
+# the size within a pixel: the page-tab strip's y and height, the status
+# band's height and bottom gap, and the published margin. Catches a length
+# left unscaled — a fixed height that now clips or ellipsizes its 2x text, a
+# strip or band still 1x — and a font scaled without its box. The same sheet
+# reached by --resize 2360x1520@200 from scale 100 matches the fresh one:
+# catches a rescale that keeps device-pixel state (the Settings frame, the
+# pointer, a page's own) from the old scale. A page joins the list once its
+# own lengths go through dpx().
+scale_pages="0 1 2 3 4 5 6 7 8"
+# boxed_at <file-100> <file-200>: every TEXT index boxed in the first is
+# boxed in the second, and both list the same TEXT indices
+boxed_at() {
+    awk '
+        function boxed(line) { return line ~ / inside=1 / && line ~ / truncated=0 / }
+        /^rmgui-showcase: TEXT / {
+            split($3, kv, "=")
+            if (FNR == NR) { one[kv[2]] = boxed($0); next }
+            if (!(kv[2] in one)) { print "extra " $0; bad = 1; next }
+            if (one[kv[2]] && !boxed($0)) { print; bad = 1 }
+            two[kv[2]] = 1
+        }
+        END {
+            for (i in one) if (!(i in two)) { print "missing TEXT index=" i; bad = 1 }
+            exit bad ? 1 : 0
+        }' "$1" "$2"
+}
+# chrome_of <file>: "tab_y tab_h status_gap status_h margin" of its receipt
+chrome_of() {
+    awk '
+        /^rmgui-showcase: HOT hotspot=page-tab / && tab == "" {
+            for (i = 3; i <= NF; ++i)
+                if ($i ~ /^rect=/) { split(substr($i, 6), r, ","); tab = r[2] " " r[4] }
+        }
+        /^rmgui-showcase: LAYOUT / {
+            for (i = 3; i <= NF; ++i) {
+                split($i, kv, "=")
+                v[kv[1]] = kv[2]
+            }
+            split(v["size"], size, "x")
+            split(v["status"], s, ",")
+            layout = (size[2] - s[2] - s[4]) " " s[4] " " v["margin"]
+        }
+        END { print tab " " layout }' "$1"
+}
+# rects_2x <file-100> <file-200>: each HOT rect (by hotspot, page and
+# label), SPEC rect (by order) and single-line TEXT rect (flow=0, by text)
+# of the first that the second also has is 1.75x..2.25x as large on each
+# axis there, 2 px of slack: text measures are hinted, so a 2x label is not
+# exactly 2x wide, but a length left at 1x reads 1x
+rects_2x() {
+    awk '
+        function rect_of(    i) {
+            for (i = 3; i <= NF; ++i) if ($i ~ /^rect=/) return substr($i, 6)
+            return ""
+        }
+        function key(    k) {
+            if ($2 == "HOT") return substr($0, 1, index($0, " rect="))
+            if ($2 == "SPEC") return "SPEC " (++spec[FILENAME])
+            if ($2 != "TEXT" || $0 !~ / flow=0 /) return ""
+            k = substr($0, index($0, " text="))
+            return k " #" (++seen[FILENAME, k])
+        }
+        FNR == NR { k = key(); if (k != "") one[k] = rect_of(); next }
+        {
+            k = key()
+            if (k == "" || !(k in one)) next
+            split(one[k], a, ","); split(rect_of(), b, ",")
+            for (i = 3; i <= 4; ++i)
+                if (b[i] < 1.75 * a[i] - 2 || b[i] > 2.25 * a[i] + 2) {
+                    print "was " one[k] ": " $0; bad = 1; break
+                }
+        }
+        END { exit bad ? 1 : 0 }' "$1" "$2"
+}
+for page in $scale_pages; do
+    show "x-scale-$page" --size 2360x1520 --scale 200 --page "$page" --receipt ||
+        fail "x-scale: page $page did not render at --scale 200"
+    show "x-scale-settings-$page" --size 2360x1520 --scale 200 --page "$page" \
+        --click settings --receipt ||
+        fail "x-scale: page $page did not open the Settings window at --scale 200"
+    receipt_has "$out/x-scale-$page.txt" 1 '^rmgui-showcase: SCALE percent=200 logical=1180x760 ' ||
+        fail "x-scale: page $page does not report scale 200 at 1180x760 logical"
+    one=$out/receipt-$page.txt
+    two=$out/x-scale-$page.txt
+    [ "$(nodes_of "$one")" = "$(nodes_of "$two")" ] ||
+        fail "x-scale: page $page arranges $(nodes_of "$one") nodes at scale 100, $(nodes_of "$two") at 200"
+    if [ "$(kind_of "$page")" != exhibit ]; then
+        specs_agree "$two" "$page" ||
+            fail "x-scale: a specimen's painted pixel disagrees with the declaration at scale 200 (page $page)"
+    fi
+    rects_2x "$one" "$two" &&
+        rects_2x "$out/settings-$page.txt" "$out/x-scale-settings-$page.txt" ||
+        fail "x-scale: page $page has a target, specimen or label that is not 2x at scale 200"
+    boxed_at "$one" "$two" ||
+        fail "x-scale: page $page leaves a text box at scale 200 that is boxed at 100"
+    rows_one=$(field_of "$out/settings-$page.txt" SETTINGS 1 rows)
+    rows_two=$(field_of "$out/x-scale-settings-$page.txt" SETTINGS 1 rows)
+    [ -n "$rows_one" ] && [ -n "$rows_two" ] && [ "$rows_two" -ge "$rows_one" ] ||
+        fail "x-scale: page $page Settings window pages $rows_two inspector rows at scale 200, $rows_one at 100"
+    text_boxed "$out/x-scale-settings-$page.txt" ||
+        fail "x-scale: page $page with the Settings window paints text outside its box at scale 200"
+    for pair in "receipt-$page x-scale-$page" "settings-$page x-scale-settings-$page"; do
+        # shellcheck disable=SC2046
+        set -- $(chrome_of "$out/${pair% *}.txt") $(chrome_of "$out/${pair#* }.txt")
+        [ "$#" = 10 ] || fail "x-scale: page $page publishes no page-tab or LAYOUT geometry"
+        awk -v a="$1 $2 $3 $4 $5" -v b="$6 $7 $8 $9 ${10}" 'BEGIN {
+            n = split(a, x, " "); split(b, y, " ")
+            for (i = 1; i <= n; ++i) if (y[i] - 2 * x[i] > 1 || 2 * x[i] - y[i] > 1) exit 1
+        }' || fail "x-scale: page $page chrome (tab y h, status gap h, margin) $1 $2 $3 $4 $5 at 100 is $6 $7 $8 $9 ${10} at 200, not 2x (${pair#* })"
+    done
+done
+show x-scale-fresh --size 2360x1520 --scale 200 --page 0 --click settings \
+    --pointer live --receipt || fail "x-scale: page 0 did not hover its live element at --scale 200"
+show x-scale-rescaled --page 0 --click settings --pointer live \
+    --resize 2360x1520@200 --receipt || fail "x-scale: --resize 2360x1520@200 did not re-arrange"
+for key in LAYOUT SETTINGS SCALE LIVE; do
+    a=$(grep "^rmgui-showcase: $key " "$out/x-scale-fresh.txt")
+    b=$(grep "^rmgui-showcase: $key " "$out/x-scale-rescaled.txt")
+    [ -n "$a" ] && [ "$a" = "$b" ] ||
+        fail "x-scale: rescaled from 100, $key reads '$b'; fresh at 200 it reads '$a'"
+done
+
 set -- "$out"/x-*.txt
 scripted=$#
 

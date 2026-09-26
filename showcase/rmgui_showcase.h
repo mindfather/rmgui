@@ -136,10 +136,22 @@ typedef struct {
     char owner[RMGUI_SHOWCASE_LABEL_CAP];
 } rmgui_specimen_t;
 
-/* Lifecycle. width/height <= 0 select the default sheet size. */
-int rmgui_showcase_init(int width, int height);
+/*
+ * Lifecycle. The sheet is `width` x `height` device px, laid out and painted
+ * at UI scale `scale_percent` (device px per 100 logical px, 100..400): the
+ * UI keeps its physical size on a denser screen. width/height <= 0 select
+ * the default sheet, 1180x760 logical; a size is clamped up to the minimum,
+ * 720x520 logical rounded up to device px, and down to 5120x2880 device px.
+ * init returns -1 on a scale out of range; resize refuses one with -1 and
+ * keeps the current sheet, as it does on a failed re-arrangement. Scale and
+ * size change together so a host moved to another screen re-lays out once.
+ */
+int rmgui_showcase_init(int width, int height, int scale_percent);
 void rmgui_showcase_shutdown(void);
-int rmgui_showcase_resize(int width, int height);
+int rmgui_showcase_resize(int width, int height, int scale_percent);
+/* The SCALE receipt body: `percent=<s> logical=<w>x<h> min=<w>x<h>`, the
+ * sheet's size in logical px (rounded down) and its device-px minimum. */
+const char *rmgui_showcase_scale_line(void);
 
 /*
  * One frame: poll the style seam, rebuild the page's retained tree when its

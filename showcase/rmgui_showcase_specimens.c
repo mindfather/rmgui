@@ -264,8 +264,8 @@ static void refresh_frame_chrome(const rmgui_style_resolved_t *rs,
     g.frame_cell = cell;
     g.frame_generation = g.style_generation;
     g.frame_chrome_valid =
-        cell.w > 16 && cell.h > 16 &&
-        SHOW(rmgui_window_frame_arrange)(rs, inset(cell, 4),
+        cell.w > dpx(16) && cell.h > dpx(16) &&
+        SHOW(rmgui_window_frame_arrange)(rs, inset(cell, dpx(4)),
                                          rmgui_font_measure(&g.font, title,
                                                             sizeof title - 1u,
                                                             rs->font_px),

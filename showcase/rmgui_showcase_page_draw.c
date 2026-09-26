@@ -421,15 +421,15 @@ static void paint_blit(rmgui_rect_t area, int scale)
 static void paint_text_clip(rmgui_rect_t area, rmgui_color_t ink,
                             rmgui_color_t edge)
 {
-    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     rmgui_rect_t narrow = {area.x, area.y + line_h + 8, area.w * 3 / 5,
                            line_h + 8};
 
     SHOW(rmgui_paint_text)(&g.fb, &g.font, area, area, area.x, area.y + 4,
-                           CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, SHEET_FONT_PX,
+                           CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, body_px(),
                            ink);
     SHOW(rmgui_paint_text)(&g.fb, &g.font, area, narrow, area.x, narrow.y + 4,
-                           CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, SHEET_FONT_PX,
+                           CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, body_px(),
                            ink);
     rmgui_draw_rect(&g.fb, narrow, edge);
 }
