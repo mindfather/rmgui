@@ -96,6 +96,45 @@ text_boxed() {
         END { exit bad ? 1 : 0 }' "$1"
 }
 
+# specs_agree <file> <page>: every sampled specimen pixel of <file> is the
+# colour the installed declaration assigns. `rgb`/`edge_rgb` are
+# declaration-derived, `painted`/`edge_painted` are what the painters left
+# there. `sampled=0` means the kernel clipped the specimen out of its
+# viewport: reported, never compared. Exhibit pages register no specimens.
+specs_agree() {
+    awk -v page="$2" '
+        /^rmgui-showcase: SPEC / {
+            rgb = ""; painted = ""; edge = ""; edge_painted = ""; sampled = "";
+            for (i = 1; i <= NF; ++i) {
+                if ($i ~ /^rgb=/) rgb = substr($i, 5);
+                if ($i ~ /^painted=/) painted = substr($i, 9);
+                if ($i ~ /^edge_rgb=/) edge = substr($i, 10);
+                if ($i ~ /^edge_painted=/) edge_painted = substr($i, 14);
+                if ($i ~ /^sampled=/) sampled = substr($i, 9);
+            }
+            if (rgb == "" || painted == "" || edge == "" ||
+                edge_painted == "" || sampled == "") {
+                printf("page %s: a specimen row is missing its sample pair\n",
+                       page);
+                bad = 1;
+            } else if (sampled == "1" &&
+                       (rgb != painted || edge != edge_painted)) {
+                printf("page %s: %s\n", page, $0);
+                bad = 1;
+            }
+            rows++;
+            if (sampled == "1") sampled_rows++;
+        }
+        END {
+            if (rows == 0) { printf("page %s painted no specimen\n", page); bad = 1 }
+            if (sampled_rows == 0) {
+                printf("page %s clipped every specimen it has\n", page);
+                bad = 1;
+            }
+            exit bad ? 1 : 0
+        }' "$1"
+}
+
 # ------------------------------------------------------ the vocabularies
 skeletons=$(grep -l '^ \* Skeleton:' showcase/*.c || true)
 [ -z "$skeletons" ] ||
@@ -181,42 +220,8 @@ for page in $(seq 0 $((pages - 1))); do
     [ "$nodes" -lt "$NODE_CAP" ] ||
         fail "page $page arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
     [ "$nodes" -le "$max_nodes" ] || max_nodes=$nodes
-    # `rgb`/`edge_rgb` are declaration-derived, `painted`/`edge_painted` are
-    # what the painters left there. `sampled=0` means the kernel clipped the
-    # specimen out of its viewport: reported, never compared. Exhibit pages
-    # register no specimens.
     if [ "$kind" != exhibit ]; then
-        awk -v page="$page" '
-            /^rmgui-showcase: SPEC / {
-                rgb = ""; painted = ""; edge = ""; edge_painted = ""; sampled = "";
-                for (i = 1; i <= NF; ++i) {
-                    if ($i ~ /^rgb=/) rgb = substr($i, 5);
-                    if ($i ~ /^painted=/) painted = substr($i, 9);
-                    if ($i ~ /^edge_rgb=/) edge = substr($i, 10);
-                    if ($i ~ /^edge_painted=/) edge_painted = substr($i, 14);
-                    if ($i ~ /^sampled=/) sampled = substr($i, 9);
-                }
-                if (rgb == "" || painted == "" || edge == "" ||
-                    edge_painted == "" || sampled == "") {
-                    printf("page %s: a specimen row is missing its sample pair\n",
-                           page);
-                    bad = 1;
-                } else if (sampled == "1" &&
-                           (rgb != painted || edge != edge_painted)) {
-                    printf("page %s: %s\n", page, $0);
-                    bad = 1;
-                }
-                rows++;
-                if (sampled == "1") sampled_rows++;
-            }
-            END {
-                if (rows == 0) { printf("page %s painted no specimen\n", page); bad = 1 }
-                if (sampled_rows == 0) {
-                    printf("page %s clipped every specimen it has\n", page);
-                    bad = 1;
-                }
-                exit bad ? 1 : 0
-            }' "$out/receipt-$page.txt" ||
+        specs_agree "$out/receipt-$page.txt" "$page" ||
             fail "a specimen's painted pixel disagrees with the installed declaration (page $page)"
     fi
     text_boxed "$out/receipt-$page.txt" ||
@@ -628,6 +633,69 @@ show x-lifecycle --page 9 --page 10 --page 0 --receipt || fail "x-lifecycle did 
 grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)' "$f" &&
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*TEXT(,|$)' "$f" ||
     fail "x-lifecycle: leaving DRAW did not free its framebuffer, or leaving TEXT did not finalize its font"
+# Every built-in colour scheme, picked from the Settings window's Colour
+# scheme dropdown on the DROPDOWN page (after `--scheme` has applied the last
+# one): each receipt names it, every specimen still paints the colour the
+# recoloured declaration assigns, and the sheet's background differs between
+# every two schemes. A colour edit afterwards is reported as a modified
+# scheme, and an unknown `--scheme` name is refused.
+f=$out/x-scheme.txt
+schemes=$(enum_members RMGUI_STYLE_SCHEME_DEFAULT | grep -v '_COUNT$')
+scheme_count=$(printf '%s\n' "$schemes" | wc -l | tr -d ' ')
+[ "$scheme_count" -gt 1 ] || fail "x-scheme: fewer than two colour schemes in the header"
+# rmgui_style_scheme_name spells RMGUI_STYLE_SCHEME_GRUVBOX_DARK gruvbox-dark.
+scheme_name() {
+    printf '%s\n' "${1#RMGUI_STYLE_SCHEME_}" | tr 'A-Z_' 'a-z-'
+}
+last_scheme=$(scheme_name "$(printf '%s\n' "$schemes" | tail -n 1)")
+color_var=$(awk '$2 == "VAR" && / kind=color / { sub(/^index=/, "", $3); print $3; exit }' \
+    "$out/settings-1.txt")
+[ -n "$color_var" ] || fail "x-scheme: the DROPDOWN page's Settings window shows no colour control"
+set -- --page 1 --scheme "$last_scheme" --receipt --click settings
+n=0
+for scheme in $schemes; do
+    set -- "$@" --click scheme --click "scheme-option:$n" --receipt \
+        --sheet "$out/scheme-$n.raw"
+    n=$((n + 1))
+done
+set -- "$@" --var "$color_var,3,254" --receipt
+show x-scheme "$@" || fail "x-scheme did not run"
+receipt_has "$f" 1 "^rmgui-showcase: STYLE scheme=$last_scheme modified=0\$" ||
+    fail "x-scheme: --scheme $last_scheme did not recolour the sheet"
+n=0
+for scheme in $schemes; do
+    receipt_has "$f" $((n + 2)) \
+        "^rmgui-showcase: STYLE scheme=$(scheme_name "$scheme") modified=0\$" ||
+        fail "x-scheme: option $n of the Colour scheme dropdown did not apply $(scheme_name "$scheme")"
+    n=$((n + 1))
+done
+receipt_has "$f" $((scheme_count + 2)) \
+    "^rmgui-showcase: STYLE scheme=$(scheme_name "$scheme") modified=1\$" ||
+    fail "x-scheme: a colour edit after a scheme did not report the scheme as modified"
+specs_agree "$f" 1 ||
+    fail "x-scheme: a specimen's painted pixel disagrees with a recoloured declaration"
+surface=$(sed -n 's/^rmgui-showcase: SETTINGS .* surface=\([0-9]*x[0-9]*\) .*/\1/p' "$f" |
+    tail -n 1)
+sheet_w=${surface%x*}
+sheet_h=${surface#*x}
+[ -n "$sheet_w" ] && [ -n "$sheet_h" ] || fail "x-scheme: no surface size in the receipt"
+# The bottom-right pixel is sheet background under every page and window.
+n=0
+: > "$out/scheme-backgrounds.txt"
+while [ "$n" -lt "$scheme_count" ]; do
+    od -An -tu1 -j $(((sheet_h * sheet_w - 1) * 4)) -N3 "$out/scheme-$n.raw" |
+        tr -s ' ' >> "$out/scheme-backgrounds.txt"
+    rm -f "$out/scheme-$n.raw"
+    n=$((n + 1))
+done
+distinct=$(sort -u "$out/scheme-backgrounds.txt" | grep -c .)
+[ "$distinct" = "$scheme_count" ] ||
+    fail "x-scheme: $scheme_count schemes painted only $distinct distinct sheet backgrounds"
+# shellcheck disable=SC2086
+if $runner --scheme no-such-scheme > "$out/scheme-unknown.txt" 2>&1; then
+    fail "x-scheme: --scheme accepted a name no scheme has"
+fi
+
 set -- "$out"/x-*.txt
 scripted=$#
 

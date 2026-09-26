@@ -32,7 +32,7 @@ RMGUI_SRCS = \
     rmgui/core/text.c \
     rmgui/core/style.c rmgui/core/style_builtin.c rmgui/core/style_resolve.c \
     rmgui/core/style_schema.c rmgui/core/style_decode.c \
-    rmgui/core/style_kdl.c rmgui/core/style_encode.c \
+    rmgui/core/style_kdl.c rmgui/core/style_encode.c rmgui/core/style_scheme.c \
     rmgui/core/paint.c \
     rmgui/core/layout.c rmgui/core/layout_node.c rmgui/core/layout_text.c \
     rmgui/core/layout_measure.c rmgui/core/layout_arrange.c \

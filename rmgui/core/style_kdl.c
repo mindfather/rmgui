@@ -5,13 +5,17 @@
  *
  * Grammar:
  *   schema 1
+ *   scheme "<scheme>"                             (optional, at most once)
  *   tokens { spacing xs=.. ; colors { name r g b a } ; typography body=.. }
  *   templates { <template> { field value ; colors { name r g b a } ; ... } }
  *   template "<template>" { ... }                 (shorthand, same body)
  * where a leaf may also be written as a property of its group
  * (`spacing xs=2`), a palette as one flat node of RGBA quadruples
  * (`orb-pal 0 0 0 0 11 61 22 255 ...`) or as indexed children
- * (`orb-pal { 0 0 0 0 0 }`), and a value as a token name.
+ * (`orb-pal { 0 0 0 0 0 }`), and a value as a token name. `<scheme>` is a
+ * rmgui_style_scheme_name spelling; the scheme is the base every declared
+ * field replaces, wherever the node stands, so a text naming one is read
+ * twice: once to find the node, once over the scheme's base.
  *
  * Working memory is bounded and on the stack: STYLE_MAX_DEPTH frames and one
  * argument buffer for the innermost open node (KDL delivers a node's
@@ -83,7 +87,9 @@ static int kdl_scalar(style_decode_t *decode, const kdl_value *input,
         out->kind = STYLE_VALUE_NAME;
         if (rmgui__style_normalized_name(input->string.data, input->string.len,
                                          out->name) != 0)
-            return rmgui__style_fail(decode, "KDL string is invalid or too long");
+            return rmgui__style_fail(decode, "KDL string \"%.*s\" is invalid or too long",
+                                     (int)(input->string.len < 32u ? input->string.len : 32u),
+                                     input->string.data);
         return 0;
     }
     if (input->type != KDL_TYPE_NUMBER)
@@ -218,6 +224,30 @@ static int kdl_property(kdl_reader_t *reader, const char *field,
     return rmgui__style_fail(decode, "property %s is not valid here", field);
 }
 
+/* `scheme "<name>"`: one known name, at most once. The message spells the
+ * name as the scheme table does ('-' where the normalizer wrote '_'). */
+static int kdl_end_scheme(kdl_reader_t *reader, const kdl_frame_t *frame)
+{
+    style_decode_t *decode = reader->decode;
+    char spelled[STYLE_NAME_CAP];
+    rmgui_style_scheme_t scheme;
+    size_t i;
+    if (frame->property_count != 0 || frame->child_count != 0 ||
+        frame->argument_count != 1 ||
+        reader->arguments[0].kind != STYLE_VALUE_NAME)
+        return rmgui__style_fail(decode,
+                                 "scheme node must be exactly scheme \"<name>\"");
+    for (i = 0; i < sizeof spelled; ++i)
+        spelled[i] = frame->first_name[i] == '_' ? '-' : frame->first_name[i];
+    if (decode->scheme_seen)
+        return rmgui__style_fail(decode, "duplicate scheme node \"%s\"", spelled);
+    if (rmgui__style_scheme_find(frame->first_name, &scheme) != 0)
+        return rmgui__style_fail(decode, "unknown style scheme \"%s\"", spelled);
+    decode->scheme_seen = 1;
+    decode->scheme = (uint8_t)scheme;
+    return 0;
+}
+
 static int kdl_end_root(kdl_reader_t *reader, const kdl_frame_t *frame)
 {
     style_decode_t *decode = reader->decode;
@@ -232,6 +262,8 @@ static int kdl_end_root(kdl_reader_t *reader, const kdl_frame_t *frame)
         decode->schema_seen = 1;
         return 0;
     }
+    if (is(frame->name, "scheme"))
+        return kdl_end_scheme(reader, frame);
     if (is(frame->name, "tokens") || is(frame->name, "templates")) {
         if (frame->argument_count != 0 || frame->property_count != 0)
             return rmgui__style_fail(decode, "%s takes no values", frame->name);
@@ -499,26 +531,49 @@ static int kdl_parse(kdl_reader_t *reader)
     return result;
 }
 
+/* One parser pass over the whole text into `decode`. */
+static int kdl_pass(style_decode_t *decode, const char *text, size_t length)
+{
+    kdl_reader_t reader;
+    memset(&reader, 0, sizeof reader);
+    reader.decode = decode;
+    reader.text = text;
+    reader.length = length;
+    reader.line = 1u;
+    return kdl_parse(&reader);
+}
+
+/*
+ * The first pass decodes over the builtin and finds the scheme node; a text
+ * that names a scheme other than the builtin's is decoded again over that
+ * scheme, so the scheme precedes every declared field (token copies
+ * included) wherever the node stands. Both passes read the same bytes, so
+ * the second meets exactly the grammar the first accepted.
+ */
 int rmgui_style_decode_kdl(const char *text, size_t length,
                            rmgui_style_snapshot_t *out,
                            char *error, size_t error_cap)
 {
     style_decode_t decode;
-    kdl_reader_t reader;
+    rmgui_style_scheme_t scheme;
     if (text == NULL || out == NULL) {
         rmgui__style_copy_error(error, error_cap, "no style text or destination");
         return -1;
     }
-    rmgui__style_decode_begin(&decode, error, error_cap);
+    rmgui__style_decode_begin(&decode, RMGUI_STYLE_SCHEME_DEFAULT, error,
+                              error_cap);
     if (length > RMGUI_STYLE_MAX_BYTES)
         return rmgui__style_fail(&decode, "style text exceeds %u bytes",
                                  (unsigned)RMGUI_STYLE_MAX_BYTES);
-    memset(&reader, 0, sizeof reader);
-    reader.decode = &decode;
-    reader.text = text;
-    reader.length = length;
-    reader.line = 1u;
-    if (kdl_parse(&reader) != 0 || rmgui__style_decode_finish(&decode) != 0)
+    if (kdl_pass(&decode, text, length) != 0)
+        return -1;
+    scheme = (rmgui_style_scheme_t)decode.scheme;
+    if (decode.scheme_seen && scheme != RMGUI_STYLE_SCHEME_DEFAULT) {
+        rmgui__style_decode_begin(&decode, scheme, error, error_cap);
+        if (kdl_pass(&decode, text, length) != 0)
+            return -1;
+    }
+    if (rmgui__style_decode_finish(&decode) != 0)
         return -1;
     *out = decode.candidate;
     return 0;

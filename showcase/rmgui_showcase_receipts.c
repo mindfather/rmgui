@@ -674,6 +674,13 @@ const char *rmgui_showcase_playground_line(void)
     return g.line;
 }
 
+const char *rmgui_showcase_style_line(void)
+{
+    (void)snprintf(g.line, sizeof g.line, "scheme=%s modified=%d",
+                   rmgui_style_scheme_name(g.scheme), scheme_modified());
+    return g.line;
+}
+
 /*
  * One control row, with the geometry a driver clicks and the value the
  * installed declaration currently holds. `field` is what the row PAINTS (the

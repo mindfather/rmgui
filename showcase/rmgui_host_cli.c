@@ -337,6 +337,8 @@ static void receipt(void)
     (void)snprintf(line, sizeof line, "PLAY %s",
                    rmgui_showcase_playground_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "STYLE %s", rmgui_showcase_style_line());
+    emit(line);
     for (i = 0; i < rmgui_showcase_variable_count(); ++i) {
         (void)snprintf(line, sizeof line, "VAR %s",
                        rmgui_showcase_variable_line(i));
@@ -384,6 +386,8 @@ static void exposure(void)
 
 static void usage(void)
 {
+    int scheme;
+
     fprintf(stderr,
             "usage: rmgui-showcase [--size WxH] [--resize WxH] [--page N]\n"
             "                      [--pointer X,Y|NAME] [--press] [--release]\n"
@@ -391,7 +395,8 @@ static void usage(void)
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
             "                      [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
-            "                      [--style PATH] [--group N] [--field-page N]\n"
+            "                      [--style PATH] [--scheme NAME] [--group N]\n"
+            "                      [--field-page N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
             "Arguments are applied in order: the surface is a state machine\n"
@@ -402,7 +407,11 @@ static void usage(void)
             "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
             "FROM) and releases, one frame each. Key names: tab shift_tab\n"
             "left right up down home end page_up page_down space enter\n"
-            "backspace delete escape.\n");
+            "backspace delete escape. --scheme recolours the whole sheet with\n"
+            "a built-in colour scheme, as Settings > Colour scheme does:");
+    for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
+        fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
+    fprintf(stderr, ".\n");
 }
 
 int main(int argc, char **argv)
@@ -542,6 +551,9 @@ int main(int argc, char **argv)
             /* fail() carries the host's own refusal text. */
             if (load_style(argv[++i]) != 0)
                 return fail("--style could not install that declaration");
+        } else if (strcmp(arg, "--scheme") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_scheme(argv[++i]) != 0)
+                return fail("--scheme names no built-in colour scheme");
         } else if (strcmp(arg, "--reset") == 0) {
             if (rmgui_showcase_reset() != 0)
                 return fail("--reset could not reinstall the loaded style");

@@ -54,6 +54,8 @@ int interactive_at(int x, int y)
         case ROLE_VAR_VALUE:
         case ROLE_RESET:
         case ROLE_EXPORT:
+        case ROLE_SCHEME:
+        case ROLE_SCHEME_OPTION:
             interactive = 1;
             break;
         case ROLE_EXHIBIT:
@@ -113,6 +115,9 @@ static target_t target_of(int index)
             return TARGET_NONE;
         }
     }
+    case ROLE_SCHEME:
+    case ROLE_SCHEME_OPTION:
+        return TARGET_SCHEME;
     case ROLE_VAR_VALUE:
         return g.value_row == g.roles[index].variable ? TARGET_VALUE
                                                       : TARGET_HOST;
@@ -181,6 +186,17 @@ rmgui_input_t pointer_event(rmgui_input_kind_t kind, int x, int y)
     in.u.pointer.x = x;
     in.u.pointer.y = y;
     return in;
+}
+
+/* The target whose popup is open: while published it sees every press, wheel
+ * and key first. */
+static target_t popup_target(void)
+{
+    if (g.dropdown.open)
+        return TARGET_LIVE;
+    if (g.scheme_dropdown.open)
+        return TARGET_SCHEME;
+    return TARGET_NONE;
 }
 
 static rmgui_input_t plain_event(rmgui_input_kind_t kind)
@@ -267,7 +283,8 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
     if (target == TARGET_NONE || target == TARGET_HOST ||
         (target == TARGET_VALUE &&
          (g.value_row < 0 || g.value_row >= g.variable_count)) ||
-        (target == TARGET_GROUP_STRIP && !playground_active()))
+        (target == TARGET_GROUP_STRIP && !playground_active()) ||
+        (target == TARGET_SCHEME && !settings_is_open()))
         return r;
     note_event(in);
     switch (target) {
@@ -293,6 +310,8 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
             (void)rmgui_showcase_select_group(r.value);
         break;
+    case TARGET_SCHEME:
+        return settings_scheme_deliver(in);
     case TARGET_VALUE:
         r = rmgui_field_input(&g.value_entry, &g.value_layout,
                               node_rect(g.variable_values[g.value_row]), in);
@@ -535,8 +554,8 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
     if (down) {
         /* An open popup sees every press first: one outside it closes it and
          * is then routed on to what is under the pointer. */
-        if (g.dropdown.open && target != TARGET_LIVE)
-            (void)deliver(TARGET_LIVE, 0, &in);
+        if (popup_target() != TARGET_NONE && target != popup_target())
+            (void)deliver(popup_target(), 0, &in);
         g.press_node = hit;
         g.press_target = target;
         g.press_exhibit = cell_id;
@@ -636,8 +655,8 @@ void rmgui_showcase_wheel(int x, int y, int notches)
     hit = interactive_at(x, y);
     target = target_of(hit);
     /* An open popup sees the wheel first, wherever the pointer is. */
-    if (g.dropdown.open && target != TARGET_LIVE &&
-        deliver(TARGET_LIVE, 0, &in).consumed)
+    if (popup_target() != TARGET_NONE && target != popup_target() &&
+        deliver(popup_target(), 0, &in).consumed)
         return;
     (void)deliver(target, exhibit_of(hit), &in);
 }
@@ -691,8 +710,8 @@ void rmgui_showcase_key(int key, unsigned mods)
         mods |= RMGUI_INPUT_MOD_SHIFT;
     in = key_event(KEYS[key], mods);
     /* An open popup sees every key first. */
-    if (g.dropdown.open && g.focus_target != TARGET_LIVE &&
-        deliver(TARGET_LIVE, 0, &in).consumed)
+    if (popup_target() != TARGET_NONE && g.focus_target != popup_target() &&
+        deliver(popup_target(), 0, &in).consumed)
         return;
     r = deliver(g.focus_target, g.focus_exhibit, &in);
     focus = focused_node();

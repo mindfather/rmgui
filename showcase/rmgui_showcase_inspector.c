@@ -292,11 +292,11 @@ static int wrapped_h(const char *text, int width)
 }
 
 /*
- * The lowest column, `width` wide, that shows the group strip, both prose
- * lines at their longest spelling for any group (the widest group label, the
- * whole schema's count), the field-page steps, ONE control row and the
- * actions. A window at this height pages the schema one row at a time and
- * still has every control inside it.
+ * The lowest column, `width` wide, that shows the Colour scheme row, the
+ * group strip, both prose lines at their longest spelling for any group (the
+ * widest group label, the whole schema's count), the field-page steps, ONE
+ * control row and the actions. A window at this height pages the schema one
+ * row at a time and still has every control inside it.
  */
 static int window_min_h(int width)
 {
@@ -319,7 +319,8 @@ static int window_min_h(int width)
     (void)snprintf(text, sizeof text, PAGING_PROSE_FMT, fields, fields, fields,
                    (int)fields, (int)fields);
     height += wrapped_h(text, width);
-    return height + 2 * GROUP_TAB_H + VAR_ROW_H + ACTION_H + 5 * VAR_GAP;
+    return height + settings_scheme_h() + 2 * GROUP_TAB_H + VAR_ROW_H +
+           ACTION_H + 6 * VAR_GAP;
 }
 
 /* The last child `parent` holds, or `parent` itself when it has none. */
@@ -334,11 +335,11 @@ static size_t last_child(size_t parent)
 }
 
 /*
- * The inspector column the Settings window holds: group tabs, the field page
- * it is showing, one control row per visible schema field, and the two
- * actions that make the page a playground rather than a viewer (RESET
- * reinstalls the loaded declaration, EXPORT writes the live one as KDL and
- * round-trips it).
+ * The inspector column the Settings window holds: the Colour scheme that
+ * recolours the whole sheet, group tabs, the field page it is showing, one
+ * control row per visible schema field, and the two actions that make the
+ * page a playground rather than a viewer (RESET reinstalls the loaded
+ * declaration, EXPORT writes the live one as KDL and round-trips it).
  */
 int add_inspector(int parent)
 {
@@ -387,6 +388,8 @@ int add_inspector(int parent)
         return -1;
     g.roles[column_index].role = ROLE_INSPECTOR;
     g.inspector_node = column_index;
+    if (settings_scheme_build((int)column_index) != 0)
+        return -1;
 
     strip.gap = VAR_GAP;
     strip.preferred_h = GROUP_TAB_H;
@@ -512,8 +515,8 @@ int add_inspector(int parent)
 /*
  * How many control rows the arranged inspector column can hold, from the
  * column the kernel just produced: its height less what its non-row children
- * (the group strip, the two prose lines, the field-page steps and the action
- * row) took, divided by a row plus its gap.
+ * (the Colour scheme row, the group strip, the two prose lines, the
+ * field-page steps and the action row) took, divided by a row plus its gap.
  *
  * This is the vertical half of the same property the column's `min_w` gives
  * horizontally. A row the column cannot hold is not shrunk — it is arranged

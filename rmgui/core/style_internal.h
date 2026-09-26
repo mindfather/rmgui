@@ -250,6 +250,9 @@ void rmgui__style_field_store(rmgui_style_snapshot_t *style,
 /* snprintf of `message` into a caller error buffer; NULL or cap 0 is a
  * no-op. */
 void rmgui__style_copy_error(char *error, size_t cap, const char *message);
+/* The scheme whose name, normalized, is `name` (so "gruvbox_dark" finds
+ * gruvbox-dark): 0 with `*out` set, or -1 when no scheme is spelled so. */
+int rmgui__style_scheme_find(const char *name, rmgui_style_scheme_t *out);
 
 /* One declared value as the frontend read it. */
 typedef enum {
@@ -266,16 +269,19 @@ typedef struct {
 } style_value_t;
 
 /*
- * One decode in flight: the candidate declaration (starts as the builtin),
- * the pending token references of template rows, and the error channel.
- * Tokens apply in document order as they are read; a template value that
- * names a token resolves against the final tokens when the decode finishes.
+ * One decode in flight: the candidate declaration (starts as the builtin
+ * with the decode's base scheme applied), the pending token references of
+ * template rows, the scheme node read so far, and the error channel. Tokens
+ * apply in document order as they are read; a template value that names a
+ * token resolves against the final tokens when the decode finishes.
  */
 typedef struct {
     rmgui_style_snapshot_t candidate;
     uint8_t token_ref[STYLE_ROW_COUNT]; /* 0, or 1 + the token row it names */
     uint16_t nodes, values;
     uint8_t schema_seen;
+    uint8_t scheme_seen;
+    uint8_t scheme;                     /* rmgui_style_scheme_t, once seen */
     uint8_t failed;
     char *error;
     size_t error_cap;
@@ -291,9 +297,10 @@ typedef enum {
     STYLE_FIELD_IGNORED         /* `overflow ellipsis`: declared, stores nothing */
 } style_field_shape_t;
 
-/* Starts a decode writing its first failure into `error`. */
-void rmgui__style_decode_begin(style_decode_t *decode, char *error,
-                               size_t error_cap);
+/* Starts a decode over the builtin with `base` applied, writing its first
+ * failure into `error`. Precondition: `base` is in range. */
+void rmgui__style_decode_begin(style_decode_t *decode, rmgui_style_scheme_t base,
+                               char *error, size_t error_cap);
 /* Records the first failure (formatted) and returns -1; later failures
  * leave the first message in place. */
 int rmgui__style_fail(style_decode_t *decode, const char *format, ...);

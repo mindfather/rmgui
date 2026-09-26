@@ -147,7 +147,9 @@ typedef enum {
     ROLE_EXPORT,
     ROLE_STATUS,      /* generation, edit count, export verdict, diagnostic */
     ROLE_EXHIBIT,     /* a page-hook cell: the page's hooks paint and route it */
-    ROLE_SETTINGS     /* the Settings window node: settings_paint paints it */
+    ROLE_SETTINGS,    /* the Settings window node: settings_paint paints it */
+    ROLE_SCHEME,      /* the Settings window's Colour scheme dropdown row */
+    ROLE_SCHEME_OPTION /* a row of its open popup; `page` is the popup row */
 } role_kind_t;
 
 typedef struct {
@@ -300,6 +302,7 @@ typedef enum {
     TARGET_DENSITY,
     TARGET_LIST,
     TARGET_VALUE,
+    TARGET_SCHEME,
     TARGET_EXHIBIT,
     TARGET_HOST
 } target_t;
@@ -393,6 +396,11 @@ struct showcase_state {
     /* The host's two bits of the live element's state set: the SELECTED
      * demonstration a completed click toggles, and the DISABLED toggle. */
     int live_selected, live_disabled;
+    /* The built-in colour scheme the declaration was last recoloured with
+     * (RMGUI_STYLE_SCHEME_DEFAULT at boot), and the Settings window's
+     * dropdown that picks it. */
+    rmgui_style_scheme_t scheme;
+    rmgui_dropdown_t scheme_dropdown;
     /* The live elements. The values the page emits are read from them. */
     rmgui_button_t button;
     rmgui_slider_t slider;
@@ -557,6 +565,7 @@ extern const named_t SCROLL_AXES_NAMES[3];
 extern const named_t SCROLL_VISIBILITY_NAMES[3];
 extern const named_t STYLE_CLASS_NAMES[RMGUI_STYLE_CLASS_COUNT];
 extern const named_t STYLE_FIELD_KIND_NAMES[3];
+extern const named_t STYLE_SCHEME_NAMES[RMGUI_STYLE_SCHEME_COUNT];
 extern const named_t STYLE_SECTION_NAMES[RMGUI_STYLE_SECTION_COUNT];
 extern const named_t STYLE_STATE_NAMES[RMGUI_STYLE_STATE_FLAG_COUNT];
 extern const named_t STYLE_TEXT_NAMES[RMGUI_STYLE_TEXT_COUNT];
@@ -627,6 +636,24 @@ int  settings_is_open(void);
 int  settings_is_shown(void);
 int  settings_hotspots(void);
 const char *settings_line(void);
+/*
+ * The Settings window's Colour scheme control: a library dropdown listing
+ * rmgui_style_scheme_name of every scheme, at the top of the inspector.
+ *   settings_scheme_build    appends its row under the inspector column
+ *                            `column`; 0, or -1 refused;
+ *   settings_scheme_h        the row's height, for the column's minimum;
+ *   settings_scheme_reset    closes the dropdown and selects g.scheme,
+ *                            keeping the focus it holds;
+ *   settings_scheme_deliver  one event to the dropdown (TARGET_SCHEME); a
+ *                            picked option installs that scheme;
+ *   settings_scheme_paint    paints a ROLE_SCHEME or ROLE_SCHEME_OPTION node.
+ */
+int  settings_scheme_build(int column);
+int  settings_scheme_h(void);
+void settings_scheme_reset(void);
+rmgui_input_result_t settings_scheme_deliver(const rmgui_input_t *in);
+void settings_scheme_paint(const node_role_t *role,
+                           const rmgui_layout_snapshot_node_t *node);
 
 /* The desktop preview (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME
  * class page: desktop_build appends it under `parent` (0, or -1 refused);
@@ -697,6 +724,11 @@ int install_candidate(const rmgui_style_snapshot_t *candidate);
 int value_from_track(const rmgui_variable_t *var, int channel, int x);
 void begin_value_edit(int row);
 void commit_value_edit(int commit);
+/* Recolour the installed declaration, and the one RESET restores, with
+ * `scheme`; 0, or -1 (nothing changes) when it is refused. */
+int install_scheme(rmgui_style_scheme_t scheme);
+/* 1 when a colour of the installed declaration is not `g.scheme`'s. */
+int scheme_modified(void);
 
 /* rmgui_showcase_pages.c */
 int build_page(void);

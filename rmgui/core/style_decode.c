@@ -14,11 +14,12 @@
 #include <stdio.h>
 #include <string.h>
 
-void rmgui__style_decode_begin(style_decode_t *decode, char *error,
-                               size_t error_cap)
+void rmgui__style_decode_begin(style_decode_t *decode, rmgui_style_scheme_t base,
+                               char *error, size_t error_cap)
 {
     memset(decode, 0, sizeof *decode);
     decode->candidate = *rmgui_style_builtin();
+    (void)rmgui_style_scheme_apply(&decode->candidate, base);
     decode->error = error;
     decode->error_cap = error_cap;
     rmgui__style_copy_error(error, error_cap, "");

@@ -600,6 +600,69 @@ int rmgui_showcase_reset(void)
     return rmgui_showcase_frame();
 }
 
+/*
+ * A scheme recolours the whole sheet as one bundle: every colour of the
+ * installed declaration, and of the one RESET restores (so RESET undoes
+ * edits, not the scheme). Metrics are untouched, so metric edits survive
+ * and stay counted. The export verdict is about the previous declaration
+ * and is retired.
+ */
+int install_scheme(rmgui_style_scheme_t scheme)
+{
+    rmgui_style_snapshot_t candidate = g.style;
+    rmgui_style_snapshot_t baseline = g.baseline;
+
+    if (SHOW(rmgui_style_scheme_apply)(&candidate, scheme) != 0 ||
+        rmgui_style_scheme_apply(&baseline, scheme) != 0) {
+        note_diagnostic("no such colour scheme");
+        return -1;
+    }
+    if (install_candidate(&candidate) != 0)
+        return -1;
+    g.baseline = baseline;
+    g.scheme = scheme;
+    g.export_status[0] = '\0';
+    g.export_bytes = 0;
+    g.export_ok = 0;
+    if (g.scheme_dropdown.selected != (uint16_t)scheme || g.scheme_dropdown.open)
+        settings_scheme_reset();
+    refresh_variables(&g.style);
+    return 0;
+}
+
+/* `scheme` recolouring `style` changes nothing. */
+static int has_scheme(const rmgui_style_snapshot_t *style,
+                      rmgui_style_scheme_t scheme)
+{
+    rmgui_style_snapshot_t pure = *style;
+    return rmgui_style_scheme_apply(&pure, scheme) == 0 &&
+           memcmp(&pure, style, sizeof pure) == 0;
+}
+
+int scheme_modified(void)
+{
+    return !has_scheme(&g.style, g.scheme);
+}
+
+int rmgui_showcase_select_scheme(const char *name)
+{
+    int scheme;
+
+    if (!g.ready || name == NULL)
+        return -1;
+    for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
+        if (strcmp(name, rmgui_style_scheme_name((rmgui_style_scheme_t)scheme)) == 0)
+            break;
+    }
+    if (scheme == (int)RMGUI_STYLE_SCHEME_COUNT) {
+        note_diagnostic("no such colour scheme");
+        return -1;
+    }
+    if (install_scheme((rmgui_style_scheme_t)scheme) != 0)
+        return -1;
+    return rmgui_showcase_frame();
+}
+
 int rmgui_showcase_install_text(const char *text, size_t length)
 {
     rmgui_style_snapshot_t decoded;
@@ -617,6 +680,19 @@ int rmgui_showcase_install_text(const char *text, size_t length)
     /* A loaded declaration is what RESET now restores: the page is playing
      * with this style, not with the one it happened to boot with. */
     g.baseline = g.style;
+    /* A declaration whose colours are exactly one scheme's (an export made
+     * under it, or KDL naming it with nothing recoloured) is under that
+     * scheme; any other keeps the last one, reported as modified. */
+    {
+        int scheme;
+        for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
+            if (has_scheme(&g.style, (rmgui_style_scheme_t)scheme)) {
+                g.scheme = (rmgui_style_scheme_t)scheme;
+                settings_scheme_reset();
+                break;
+            }
+        }
+    }
     g.edits = 0;
     g.export_status[0] = '\0';
     g.export_bytes = 0;

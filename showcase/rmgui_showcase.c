@@ -532,6 +532,8 @@ int rmgui_showcase_init(int width, int height)
     if (init_strip(&g.tabs, TAG_TAB, 0, RMGUI_SHOWCASE_PAGE_COUNT, 0) != 0)
         return -1;
     reset_live_elements();
+    /* g.scheme is RMGUI_STYLE_SCHEME_DEFAULT: the builtin's own colours. */
+    settings_scheme_reset();
     /* The first frame measures the real budget; this is where it starts. */
     g.rows_per_page = RMGUI_SHOWCASE_MAX_VARIABLES;
     g.structure_dirty = 1;

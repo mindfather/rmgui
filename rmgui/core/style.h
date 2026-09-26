@@ -243,6 +243,38 @@ typedef struct {
 const rmgui_style_snapshot_t *rmgui_style_builtin(void);
 
 /*
+ * A built-in colour scheme: one published palette mapped onto every colour
+ * field of a declaration. DEFAULT is the builtin's own colours.
+ */
+typedef enum {
+    RMGUI_STYLE_SCHEME_DEFAULT,
+    RMGUI_STYLE_SCHEME_GRUVBOX_DARK,
+    RMGUI_STYLE_SCHEME_GRUVBOX_LIGHT,
+    RMGUI_STYLE_SCHEME_SOLARIZED_DARK,
+    RMGUI_STYLE_SCHEME_SOLARIZED_LIGHT,
+    RMGUI_STYLE_SCHEME_TOKYO_NIGHT,
+    RMGUI_STYLE_SCHEME_NORD,
+    RMGUI_STYLE_SCHEME_DRACULA,
+    RMGUI_STYLE_SCHEME_CATPPUCCIN_MOCHA,
+    RMGUI_STYLE_SCHEME_CATPPUCCIN_LATTE,
+    RMGUI_STYLE_SCHEME_COUNT
+} rmgui_style_scheme_t;
+
+/* The scheme's lower-case kebab name ("gruvbox-dark"), the spelling the KDL
+ * `scheme` node takes: static storage, NULL when `scheme` is out of range. */
+const char *rmgui_style_scheme_name(rmgui_style_scheme_t scheme);
+
+/*
+ * Rewrites every colour field of `*snapshot` — the colour tokens and every
+ * template colour, the window-frame sprite palettes included — from
+ * `scheme`; metrics and typography are unchanged. A valid snapshot stays
+ * valid. Returns 0, or -1 when `snapshot` is NULL or `scheme` is out of
+ * range, in which case `*snapshot` is unchanged.
+ */
+int rmgui_style_scheme_apply(rmgui_style_snapshot_t *snapshot,
+                             rmgui_style_scheme_t scheme);
+
+/*
  * The one validity check: every field inside its schema row's range
  * (style_schema.h) and the spacing tokens ordered xs <= sm <= md <= lg <= xl.
  * Returns 0 when `snapshot` is valid (and writes "" to `error`), -1 when it
@@ -280,13 +312,16 @@ size_t rmgui_style_encode_kdl(const rmgui_style_snapshot_t *snapshot, char *out,
 
 /*
  * Decodes `length` bytes of schema-1 KDL (at most RMGUI_STYLE_MAX_BYTES)
- * into `*out`: the builtin declaration with every declared field replaced,
- * then validated. Returns 0 on success (and writes "" to `error`); -1 when
- * an argument is NULL, the text is too long, malformed, names an unknown
- * node, template, field or token, or declares an invalid value, in which
- * case `*out` is unchanged and `error` names the token that failed. `error`
- * may be NULL or `error_cap` 0. Allocates nothing itself; the KDL parser
- * (vendored ckdl) allocates and frees its own buffers within the call.
+ * into `*out`: the builtin declaration — with the scheme a top-level
+ * `scheme "<name>"` node names applied first (rmgui_style_scheme_apply),
+ * wherever the node stands — with every declared field replaced, then
+ * validated. Returns 0 on success (and writes "" to `error`); -1 when an
+ * argument is NULL, the text is too long, malformed, names an unknown node,
+ * template, field, token or scheme, declares a second scheme, or declares an
+ * invalid value, in which case `*out` is unchanged and `error` names the
+ * token that failed. `error` may be NULL or `error_cap` 0. Allocates nothing
+ * itself; the KDL parser (vendored ckdl) allocates and frees its own buffers
+ * within the call.
  */
 int rmgui_style_decode_kdl(const char *text, size_t length,
                            rmgui_style_snapshot_t *out,

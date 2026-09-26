@@ -327,6 +327,20 @@ int rmgui_showcase_variable_set(int index, int channel, int value);
 /* Restore the declaration the page was loaded with. */
 int rmgui_showcase_reset(void);
 /*
+ * Recolour the whole sheet with the built-in colour scheme spelled `name`
+ * (rmgui_style_scheme_name): every colour of the installed declaration and
+ * of the one RESET restores, as the Settings window's Colour scheme
+ * dropdown does. Metrics and edit count are untouched. Returns -1 with
+ * rmgui_showcase_diagnostic() set for an unknown name (nothing changes).
+ */
+int rmgui_showcase_select_scheme(const char *name);
+/*
+ * The STYLE receipt body: `scheme=<name>` last applied (default at boot)
+ * and `modified=1` once any colour of the installed declaration differs
+ * from that scheme's (a colour edit, or a loaded declaration), else 0.
+ */
+const char *rmgui_showcase_style_line(void);
+/*
  * Load a declaration from schema-1 KDL bytes: decode with the real decoder,
  * install it, and make it the declaration RESET restores. This is the inverse
  * of the export, so an exported file can be handed back to the page (which is

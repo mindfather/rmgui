@@ -261,13 +261,21 @@ static void format_input_line(shown_line_t *out)
                       g.input.reported ? g.input.result.value : 0);
 }
 
+/* Rec. 709 luma of `c`, scaled: orders two colours by lightness. */
+static uint32_t luma(rmgui_color_t c)
+{
+    return 2126u * c.r + 7152u * c.g + 722u * c.b;
+}
+
 /*
  * The status band: which declaration is installed, how many edits produced
  * it and the verdict of the last export; the refused install, if any; and the
  * input line. A failed round trip or a refused install is filled with a loud
  * host colour first — this band is the page's own chrome, not a styled
  * specimen, which is why it is the one rect painted from a literal colour
- * (the same licence rmgui_scroll_paint takes).
+ * (the same licence rmgui_scroll_paint takes). The fill is dark, so its text
+ * is the lighter of the declaration's text and surface colours: legible on
+ * it under a dark scheme and a light one alike.
  */
 static void paint_status(const rmgui_layout_snapshot_node_t *node,
                          const rmgui_style_snapshot_t *style)
@@ -275,11 +283,18 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     int line_h = rmgui_font_line_height(SHEET_FONT_PX);
     int loud = g.diagnostic[0] != '\0' ||
                (g.export_status[0] != '\0' && !g.export_ok);
+    rmgui_color_t text = style->colors.text;
+    rmgui_color_t dim = style->colors.text_dim;
     char line[RMGUI_SHOWCASE_LINE_CAP];
     shown_line_t input_line;
 
-    if (loud)
+    if (loud) {
         rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
+        if (luma(backdrop(style)) > luma(text)) {
+            text = backdrop(style);
+            dim = text;
+        }
+    }
     (void)snprintf(line, sizeof line,
                    "style generation %llu - %d edit%s - sheet %dx%d - %s",
                    (unsigned long long)g.style_generation, g.edits,
@@ -289,18 +304,17 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
                        : "page tabs and arrow keys change page; Settings "
                          "edits the schema live");
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                     node->rect.y, line, strlen(line), SHEET_FONT_PX,
-                     style->colors.text_dim);
+                     node->rect.y, line, strlen(line), SHEET_FONT_PX, dim);
     if (g.diagnostic[0] != '\0') {
         (void)snprintf(line, sizeof line, "refused: %s", g.diagnostic);
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y + line_h, line, strlen(line),
-                         SHEET_FONT_PX, style->colors.text);
+                         SHEET_FONT_PX, text);
     }
     memset(&input_line, 0, sizeof input_line);
     format_input_line(&input_line);
     shown_line_paint(&input_line, node->rect, node->clip, node->rect.x,
-                     node->rect.y + 2 * line_h, style->colors.text);
+                     node->rect.y + 2 * line_h, text);
 }
 
 /* The live element's current state SET, spelled by the library's own namer:
@@ -449,6 +463,10 @@ void paint(const rmgui_style_snapshot_t *style)
             break;
         case ROLE_SETTINGS:
             settings_paint(index, node);
+            break;
+        case ROLE_SCHEME:
+        case ROLE_SCHEME_OPTION:
+            settings_scheme_paint(role, node);
             break;
         case ROLE_SPECIMEN: {
             int slot = role->specimen;
