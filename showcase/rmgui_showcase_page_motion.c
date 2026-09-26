@@ -109,14 +109,9 @@ _Static_assert((CARD_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
                    (TOGGLE_H * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX,
                "a motion layer outgrows RMGUI_LAYER_MAX_PX at the largest scale");
 
-/* The press shake: a sine of SHAKE_PERIOD_MS, SHAKE_AMP px, decaying over
- * SHAKE_MS; the refusal: noise sampled every REFUSE_CELL_MS. */
-#define SHAKE_MS 360u
+/* Oscillation/noise periods shape the shakes; amplitude and lifetime are styled. */
 #define SHAKE_PERIOD_MS 72u
-#define SHAKE_AMP 8
-#define REFUSE_MS 420u
 #define REFUSE_CELL_MS 36u
-#define REFUSE_AMP 7
 #define POP_IN_MS 380u
 #define POP_OUT_MS 240u
 #define SCORE_MS 1000u
@@ -126,28 +121,16 @@ _Static_assert((CARD_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
 #define HOVER_MS 240u
 #define PULSE_PERIOD_MS 1200u
 
-/* The card. The lift spring runs 0..LIFT_UNITS (unitless) so its rest
- * thresholds (1/64 of a unit) are finer than one step of the scale, rise or
- * shadow it drives; the sway spring runs in Q16 degrees for the same reason.
- * Lengths are logical px. */
+/* Exhibit-only timing and geometry; all authored effect magnitudes live in
+ * the resolved BUTTON motion record. */
 #define LIFT_UNITS 16
 #define LIFT_RISE_PX 6
-#define LIFT_SCALE_Q16 3932 /* +0.06 */
-#define LIFT_SHADOW_ALPHA 160
-#define SHADOW_BLUR 6
 #define SHADOW_RADIUS 3
-#define SHADOW_NEAR 2 /* the shadow's drop at rest */
-#define SHADOW_FAR 14 /* and fully lifted */
-#define GLOW_BLUR 8
+#define SHADOW_NEAR 2
+#define SHADOW_FAR 14
 #define SWAY_MAX_DEG 8
 #define SWAY_FULL_PX_S 1000
 #define SWAY_IDLE_MS 50u
-#define LIFT_K 900
-#define LIFT_C 40
-#define SWAY_K 420
-#define SWAY_C 18
-#define FLIP_K 700
-#define FLIP_C 45
 /* The step-response plot: two springs, SPRING_PLOT_MS per sample, PLOT_W
  * samples stretched across the plot's device width. */
 #define SPRING_PLOT_MS 10
@@ -165,10 +148,13 @@ static struct {
     rmgui_button_t buttons[CELL_BUTTON_COUNT];
     rmgui_button_t card_button;
     rmgui_motion_tween_t shake, refuse, pop, score, flash, hover;
+    rmgui_style_motion_resolved_t motion;
+    uint64_t motion_generation;
     int pop_shown, score_started, hovered, nearest, show_bounds;
     rmgui_motion_rng_t rng;
     uint32_t rng_from; /* the g.seed the generator was seeded with */
     uint32_t refuse_seed;
+    uint32_t shake_at, refuse_at; /* explicit showcase clock time of each trigger */
     rmgui_motion_spring_t lift, sway, dx, dy; /* sway in Q16 degrees */
     int held, slot;
     int grab_x, grab_y, last_x;
@@ -215,16 +201,25 @@ static int decaying_px(const rmgui_motion_tween_t *t, int amplitude, int32_t wav
 
 static int shake_dx(void)
 {
-    int32_t turns = (int32_t)(mo.shake.elapsed_ms * (uint32_t)RMGUI_MOTION_ONE /
-                              SHAKE_PERIOD_MS);
-    return decaying_px(&mo.shake, dpx(SHAKE_AMP), SHOW(rmgui_motion_sine)(turns));
+    uint32_t elapsed;
+    int32_t turns;
+    if (!tween_running(&mo.shake))
+        return 0;
+    elapsed = g.clock_ms - mo.shake_at;
+    turns = (int32_t)((elapsed % SHAKE_PERIOD_MS) * RMGUI_MOTION_ONE /
+                      SHAKE_PERIOD_MS);
+    return decaying_px(&mo.shake, mo.motion.press_shake_amplitude_px,
+                       SHOW(rmgui_motion_sine)(turns));
 }
 
 static int refuse_dx(void)
 {
-    int32_t x = (int32_t)(mo.refuse.elapsed_ms * (uint32_t)RMGUI_MOTION_ONE /
-                          REFUSE_CELL_MS);
-    return decaying_px(&mo.refuse, dpx(REFUSE_AMP),
+    int32_t x;
+    if (!tween_running(&mo.refuse))
+        return 0;
+    x = (int32_t)((uint64_t)(g.clock_ms - mo.refuse_at) * RMGUI_MOTION_ONE /
+                  REFUSE_CELL_MS);
+    return decaying_px(&mo.refuse, mo.motion.refusal_shake_amplitude_px,
                        SHOW(rmgui_motion_noise)(mo.refuse_seed, x));
 }
 
@@ -232,7 +227,8 @@ static int refuse_dx(void)
 static int32_t pop_scale(void)
 {
     int32_t p = tween_progress(&mo.pop);
-    return mo.pop_shown ? p : RMGUI_MOTION_ONE - p;
+    return mo.pop_shown ? rmgui_motion_mix(0, mo.motion.press_pop_scale_q16, p)
+                        : rmgui_motion_mix(mo.motion.press_pop_scale_q16, 0, p);
 }
 
 static int pop_opacity(void)
@@ -270,7 +266,7 @@ static int32_t pulse_wave(void)
 static rmgui_color_t pulse_face(rmgui_color_t face)
 {
     int32_t w = pulse_wave();
-    return SHOW(rmgui_motion_mix_color)(face, g.style.colors.focus,
+    return SHOW(rmgui_motion_mix_color)(face, mo.motion.hover_glow,
                                         rmgui_motion_mix(0, w / 3, hover_on()));
 }
 
@@ -287,17 +283,8 @@ static int32_t lift_progress(void)
 
 static int shadow_alpha(void)
 {
-    int a = rmgui_motion_mix(0, LIFT_SHADOW_ALPHA, lift_progress());
+    int a = rmgui_motion_mix(0, mo.motion.lift_shadow.a, lift_progress());
     return a < 0 ? 0 : a > 255 ? 255 : a;
-}
-
-/* A blur radius of `logical` px in device px, clamped to what a layer
- * shadow takes: RMGUI_LAYER_BLUR_MAX binds from the scale where dpx(logical)
- * exceeds it, and the blur stops growing there. */
-static int blur_px(int logical)
-{
-    int device = dpx(logical);
-    return device < RMGUI_LAYER_BLUR_MAX ? device : RMGUI_LAYER_BLUR_MAX;
 }
 
 /* The card's transform and shadow for its arranged rect `r`; 1 when the
@@ -312,7 +299,8 @@ static int card_transform(rmgui_rect_t r, rmgui_layer_transform_t *t,
     t->offset_x_q16 = mo.dx.value_q16;
     t->offset_y_q16 =
         mo.dy.value_q16 - rmgui_motion_mix(0, dpx(LIFT_RISE_PX) * RMGUI_MOTION_ONE, lift);
-    t->scale_x_q16 = t->scale_y_q16 = RMGUI_MOTION_ONE + rmgui_motion_mix(0, LIFT_SCALE_Q16, lift);
+    t->scale_x_q16 = t->scale_y_q16 =
+        rmgui_motion_mix(RMGUI_MOTION_ONE, mo.motion.lift_scale_q16, lift);
     t->rotation_turns_q16 = mo.sway.value_q16 / 360;
     t->pivot_x_q16 = (mo.grab_x - r.w / 2) * RMGUI_MOTION_ONE;
     t->pivot_y_q16 = (mo.grab_y - r.h / 2) * RMGUI_MOTION_ONE;
@@ -320,8 +308,9 @@ static int card_transform(rmgui_rect_t r, rmgui_layer_transform_t *t,
     shadow->offset_x = 0;
     shadow->offset_y = rmgui_motion_mix(dpx(SHADOW_NEAR), dpx(SHADOW_FAR), lift);
     shadow->corner_radius = dpx(SHADOW_RADIUS);
-    shadow->blur_px = blur_px(SHADOW_BLUR);
-    shadow->color = (rmgui_color_t){0, 0, 0, (uint8_t)alpha};
+    shadow->blur_px = mo.motion.lift_shadow_blur_px;
+    shadow->color = mo.motion.lift_shadow;
+    shadow->color.a = (uint8_t)alpha;
     shadow->mode = RMGUI_DRAW_MODE_OVER;
     return alpha > 0;
 }
@@ -350,7 +339,7 @@ static rmgui_rect_t card_bounds(rmgui_rect_t r)
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
     int casts = card_transform(r, &t, &shadow);
-    return SHOW(rmgui_layer_bounds)(r, &t, casts ? &shadow : NULL);
+    return SHOW(rmgui_layer_bounds)(r, &t, casts ? &shadow : NULL, g.scale_percent);
 }
 
 /* ------------------------------------------------------------- lifetime */
@@ -369,18 +358,19 @@ static void sync_seed(void)
         reseed();
 }
 
-/* Two step responses sampled every SPRING_PLOT_MS: a lift-like spring and a
- * bouncy one, both from 0 to SPRING_PLOT_TO. */
+/* Plot the styled response against a faster, less damped comparison. */
 static int plot_springs(void)
 {
-    static const uint16_t K[2] = {LIFT_K, 600};
-    static const uint16_t C[2] = {LIFT_C, 8};
     int series;
     int x;
 
     for (series = 0; series < 2; ++series) {
         rmgui_motion_spring_t s;
-        if (SHOW(rmgui_motion_spring_init)(&s, 0, K[series], C[series]) != 0)
+        uint16_t stiffness = series ? 2 * mo.motion.spring_stiffness
+                                    : mo.motion.spring_stiffness;
+        uint16_t damping = series ? mo.motion.spring_damping / 2
+                                  : mo.motion.spring_damping;
+        if (SHOW(rmgui_motion_spring_init)(&s, 0, stiffness, damping) != 0)
             return -1;
         s.target_q16 = SPRING_PLOT_TO;
         for (x = 0; x < PLOT_W; ++x) {
@@ -396,6 +386,41 @@ static void finish(rmgui_motion_tween_t *t, uint32_t duration_ms, rmgui_motion_e
     *t = (rmgui_motion_tween_t){duration_ms, duration_ms, ease};
 }
 
+/* Preserve a running tween's phase when its authored duration changes.
+ * Finished tweens stay finished, including a disabled (zero-ms) shake. */
+static void retime(rmgui_motion_tween_t *t, uint16_t duration_ms)
+{
+    if (t->duration_ms == duration_ms)
+        return;
+    if (tween_running(t) && duration_ms != 0)
+        t->elapsed_ms = (t->elapsed_ms * duration_ms + t->duration_ms / 2) /
+                        t->duration_ms;
+    else
+        t->elapsed_ms = duration_ms;
+    t->duration_ms = duration_ms;
+}
+
+/* Generation changes are explicit style edits; spring position and velocity
+ * survive a preset change, while their coefficients and paint use the new
+ * resolved BUTTON record immediately. */
+static int sync_style_motion(void)
+{
+    rmgui_style_resolved_t rs;
+    if (mo.motion_generation == g.style_generation)
+        return 0;
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return -1;
+    retime(&mo.shake, rs.motion.press_shake_duration_ms);
+    retime(&mo.refuse, rs.motion.refusal_shake_duration_ms);
+    mo.motion = rs.motion;
+    mo.motion_generation = g.style_generation;
+    mo.lift.stiffness = mo.sway.stiffness = mo.dx.stiffness = mo.dy.stiffness =
+        mo.motion.spring_stiffness;
+    mo.lift.damping = mo.sway.damping = mo.dx.damping = mo.dy.damping =
+        mo.motion.spring_damping;
+    return plot_springs();
+}
+
 static void leave_motion(void)
 {
     SHOW(rmgui_layer_free)(&mo.card_layer);
@@ -409,25 +434,39 @@ static void leave_motion(void)
  * the generator seeded. */
 static int enter_motion(void)
 {
+    rmgui_style_resolved_t rs;
     memset(&mo, 0, sizeof mo);
-    if (SHOW(rmgui_layer_alloc)(&mo.card_layer, dpx(CARD_W), dpx(CARD_H)) != 0 ||
-        rmgui_layer_alloc(&mo.badge_layer, dpx(BADGE_W), dpx(TOGGLE_H)) != 0 ||
-        rmgui_layer_alloc(&mo.pulse_layer, dpx(BUTTON_W), dpx(TOGGLE_H)) != 0) {
+    if (SHOW(rmgui_layer_alloc)(&mo.card_layer, dpx(CARD_W), dpx(CARD_H),
+                                g.scale_percent) != 0 ||
+        rmgui_layer_alloc(&mo.badge_layer, dpx(BADGE_W), dpx(TOGGLE_H),
+                          g.scale_percent) != 0 ||
+        rmgui_layer_alloc(&mo.pulse_layer, dpx(BUTTON_W), dpx(TOGGLE_H),
+                          g.scale_percent) != 0) {
         leave_motion();
         note_diagnostic("the motion page's layers could not be allocated");
         return -1;
     }
-    if (rmgui_motion_spring_init(&mo.lift, 0, LIFT_K, LIFT_C) != 0 ||
-        rmgui_motion_spring_init(&mo.sway, 0, SWAY_K, SWAY_C) != 0 ||
-        rmgui_motion_spring_init(&mo.dx, 0, FLIP_K, FLIP_C) != 0 ||
-        rmgui_motion_spring_init(&mo.dy, 0, FLIP_K, FLIP_C) != 0 ||
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0) {
+        leave_motion();
+        return -1;
+    }
+    mo.motion = rs.motion;
+    mo.motion_generation = g.style_generation;
+    if (rmgui_motion_spring_init(&mo.lift, 0, mo.motion.spring_stiffness,
+                                 mo.motion.spring_damping) != 0 ||
+        rmgui_motion_spring_init(&mo.sway, 0, mo.motion.spring_stiffness,
+                                 mo.motion.spring_damping) != 0 ||
+        rmgui_motion_spring_init(&mo.dx, 0, mo.motion.spring_stiffness,
+                                 mo.motion.spring_damping) != 0 ||
+        rmgui_motion_spring_init(&mo.dy, 0, mo.motion.spring_stiffness,
+                                 mo.motion.spring_damping) != 0 ||
         plot_springs() != 0) {
         leave_motion();
         note_diagnostic("a motion page spring was refused");
         return -1;
     }
-    finish(&mo.shake, SHAKE_MS, RMGUI_MOTION_EASE_OUT_QUAD);
-    finish(&mo.refuse, REFUSE_MS, RMGUI_MOTION_EASE_OUT_QUAD);
+    finish(&mo.shake, mo.motion.press_shake_duration_ms, RMGUI_MOTION_EASE_OUT_QUAD);
+    finish(&mo.refuse, mo.motion.refusal_shake_duration_ms, RMGUI_MOTION_EASE_OUT_QUAD);
     finish(&mo.pop, POP_OUT_MS, RMGUI_MOTION_EASE_IN_QUAD);
     finish(&mo.score, SCORE_MS, RMGUI_MOTION_EASE_LINEAR);
     finish(&mo.flash, FLASH_MS, RMGUI_MOTION_EASE_OUT_QUAD);
@@ -558,7 +597,7 @@ static int build_stage(int parent)
                             "one button painted plainly, then through "
                             "RMGUI_LAYER_IDENTITY.",
                             dpx(CARD_W), dpx(CARD_H), SHOW(RMGUI_LAYER_MAX_PX),
-                            blur_px(SHADOW_BLUR),
+                            mo.motion.lift_shadow_blur_px,
                             SHOW(RMGUI_LAYER_BLUR_MAX))) != 0 ||
         add_box((int)column, 6, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_fixed((int)row, CELL_IDENTITY_PLAIN, dpx(IDENTITY_W), dpx(TOGGLE_H)) != 0 ||
@@ -576,6 +615,8 @@ static int build_motion(int parent)
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 7), RMGUI_LAYOUT_NODE_KIND_HBOX);
 
     if (!mo.entered && enter_motion() != 0)
+        return -1;
+    if (sync_style_motion() != 0)
         return -1;
     memset(mo.built, 0, sizeof mo.built);
     root.flex = 1;
@@ -626,7 +667,7 @@ static void plot_frame(rmgui_rect_t area, int32_t lo, int32_t hi, int32_t mark)
 {
     rmgui_draw_rect(&g.fb, area, g.style.colors.border);
     rmgui_draw_hline(&g.fb, area.x + 1, plot_y(area, mark, lo, hi), area.w - 2,
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
 }
 
 /* `count` (> 1) samples of `v`, stretched across the area's width. */
@@ -689,7 +730,7 @@ static void paint_caption(rmgui_rect_t cell, rmgui_rect_t clip, const char *text
     int line_h = rmgui_font_line_height(body_px());
     rmgui_paint_text(&g.fb, &g.font, cell, clip, cell.x + dpx(PLOT_W) + dpx(MARGIN),
                      cell.y + line * line_h, text, strlen(text), body_px(),
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
 }
 
 static void paint_curve(const rmgui_layout_snapshot_node_t *node, rmgui_motion_ease_t ease)
@@ -778,20 +819,20 @@ static void paint_shaken(const rmgui_layout_snapshot_node_t *node,
     SHOW(rmgui_layer_end)(&mo.direct);
 }
 
-/* The pulse: a face mixed toward the focus colour and an ADD glow, both on
- * the clock's wave and faded by the hover. */
+/* The pulse's face and ADD glow follow the styled hover colour and blur. */
 static void paint_pulse(const rmgui_layout_snapshot_node_t *node, rmgui_style_resolved_t *rs)
 {
-    rmgui_layer_shadow_t glow = {0, 0, dpx(SHADOW_RADIUS), blur_px(GLOW_BLUR),
-                                 g.style.colors.focus, RMGUI_DRAW_MODE_ADD};
+    rmgui_layer_shadow_t glow = {0, 0, dpx(SHADOW_RADIUS),
+                                 mo.motion.hover_glow_blur_px,
+                                 mo.motion.hover_glow, RMGUI_DRAW_MODE_ADD};
     rmgui_layer_target_t out;
     int alpha = glow_alpha();
 
-    glow.color.a = (uint8_t)alpha;
-    rs->face = pulse_face(rs->face);
+    glow.color.a = (uint8_t)(alpha * (int)mo.motion.hover_glow.a / 255);
+    rs->background = pulse_face(rs->background);
     /* The glow spills past the button's row, inside the page body. */
     if (rmgui_layer_begin(&mo.pulse_layer, &g.fb, node->rect, body_clip(), &IDENTITY,
-                          alpha > 0 ? &glow : NULL, &out) != 0)
+                          glow.color.a > 0 ? &glow : NULL, &out) != 0)
         return;
     rmgui_button_paint(out.fb, &g.font, rs, out.rect, out.clip, BUTTON_LABELS[CELL_PULSE]);
     rmgui_layer_end(&mo.pulse_layer);
@@ -832,8 +873,8 @@ static void paint_badge(const rmgui_layout_snapshot_node_t *node)
     if (scale < RMGUI_MOTION_ONE / 256 ||
         resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_FOCUSED, &rs) != 0)
         return;
-    rs.face = g.style.colors.focus;
-    rs.text = g.style.colors.surface;
+    rs.background = g.style.colors.focus;
+    rs.text = g.style.colors.background;
     t.scale_x_q16 = t.scale_y_q16 = scale;
     t.opacity = (uint8_t)pop_opacity();
     if (rmgui_layer_begin(&mo.badge_layer, &g.fb, node->rect, body_clip(), &t, NULL, &out) != 0)
@@ -844,7 +885,7 @@ static void paint_badge(const rmgui_layout_snapshot_node_t *node)
 
 static void paint_slot(const rmgui_layout_snapshot_node_t *node, int cell)
 {
-    rmgui_color_t fill = g.style.colors.text_dim;
+    rmgui_color_t fill = g.style.colors.text_muted;
     const char *label = cell == CELL_SLOT_A ? "slot A" : "slot B";
 
     if (!rect_inside(node->rect, node->clip))
@@ -854,7 +895,7 @@ static void paint_slot(const rmgui_layout_snapshot_node_t *node, int cell)
     rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(6),
                      node->rect.y + dpx(2), label, strlen(label), body_px(),
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
 }
 
 /* The identity pair: after the second is painted, 1 when every row of the
@@ -960,7 +1001,7 @@ static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, cons
 {
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                      node->rect.y + row * rmgui_font_line_height(body_px()), text,
-                     strlen(text), body_px(), row == 0 ? g.style.colors.text_dim
+                     strlen(text), body_px(), row == 0 ? g.style.colors.text_muted
                                                            : g.style.colors.text);
 }
 
@@ -1009,7 +1050,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 
     (void)card_transform(r, &t, &shadow);
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, button_states(CELL_PULSE), &rs) == 0)
-        face = pulse_face(rs.face);
+        face = pulse_face(rs.background);
     (void)snprintf(line, sizeof line, "clock %lu ms  moving %d", (unsigned long)g.clock_ms,
                    motion_moving());
     readout_line(node, 0, line);
@@ -1064,6 +1105,8 @@ static void paint_motion(size_t index, const rmgui_layout_snapshot_node_t *node,
 {
     (void)index;
     if (!mo.entered || cell < 0 || cell >= CELL_COUNT)
+        return;
+    if (sync_style_motion() != 0)
         return;
     if (cell < CELL_BUTTON_COUNT) {
         paint_button(node, cell);
@@ -1133,6 +1176,8 @@ static unsigned advance_motion(uint16_t dt_ms)
 
     if (!mo.entered)
         return 0;
+    if (sync_style_motion() != 0)
+        return 0;
     if (dt_ms > 0)
         sync_seed();
     (void)SHOW(rmgui_motion_tween_step)(&mo.shake, dt_ms);
@@ -1164,7 +1209,8 @@ static void activate(int cell)
 {
     switch (cell) {
     case CELL_SHAKE:
-        start(&mo.shake, SHAKE_MS, RMGUI_MOTION_EASE_OUT_QUAD);
+        start(&mo.shake, mo.motion.press_shake_duration_ms, RMGUI_MOTION_EASE_OUT_QUAD);
+        mo.shake_at = g.clock_ms;
         break;
     case CELL_POP:
         mo.pop_shown = !mo.pop_shown;
@@ -1225,10 +1271,10 @@ static void grab(rmgui_rect_t r, int x, int y)
  * since the last move with time between sets the sway target. */
 static void drag(rmgui_rect_t r, int x, int y)
 {
-    if (rmgui_motion_spring_init(&mo.dx, (x - mo.grab_x - r.x) * RMGUI_MOTION_ONE, FLIP_K,
-                                 FLIP_C) != 0 ||
-        rmgui_motion_spring_init(&mo.dy, (y - mo.grab_y - r.y) * RMGUI_MOTION_ONE, FLIP_K,
-                                 FLIP_C) != 0)
+    if (rmgui_motion_spring_init(&mo.dx, (x - mo.grab_x - r.x) * RMGUI_MOTION_ONE,
+                                 mo.motion.spring_stiffness, mo.motion.spring_damping) != 0 ||
+        rmgui_motion_spring_init(&mo.dy, (y - mo.grab_y - r.y) * RMGUI_MOTION_ONE,
+                                 mo.motion.spring_stiffness, mo.motion.spring_damping) != 0)
         return;
     if (g.clock_ms != mo.last_ms) {
         int64_t vx = (int64_t)(x - mo.last_x) * 1000 / (int64_t)(g.clock_ms - mo.last_ms);
@@ -1264,10 +1310,10 @@ static void drop(int x, int y, int at_pointer)
     mo.idle_pending = 0;
     mo.lift.target_q16 = 0;
     mo.sway.target_q16 = 0;
-    if (rmgui_motion_spring_init(&mo.dx, mo.dx.value_q16 - move_x * RMGUI_MOTION_ONE, FLIP_K,
-                                 FLIP_C) != 0 ||
-        rmgui_motion_spring_init(&mo.dy, mo.dy.value_q16 - move_y * RMGUI_MOTION_ONE, FLIP_K,
-                                 FLIP_C) != 0)
+    if (rmgui_motion_spring_init(&mo.dx, mo.dx.value_q16 - move_x * RMGUI_MOTION_ONE,
+                                 mo.motion.spring_stiffness, mo.motion.spring_damping) != 0 ||
+        rmgui_motion_spring_init(&mo.dy, mo.dy.value_q16 - move_y * RMGUI_MOTION_ONE,
+                                 mo.motion.spring_stiffness, mo.motion.spring_damping) != 0)
         return;
     mo.dx.target_q16 = 0;
     mo.dy.target_q16 = 0;
@@ -1312,16 +1358,22 @@ static int event_motion(size_t index, int cell, const rmgui_input_t *in)
 
     if (!mo.entered)
         return 0;
+    if (sync_style_motion() != 0)
+        return 0;
     if (cell == CELL_CARD)
         return card_event(r, in);
     if (cell < 0 || cell >= CELL_BUTTON_COUNT)
         return 0;
-    if (cell == CELL_LOCKED && is_refused_attempt(r, in)) {
+    res = SHOW(rmgui_button_input)(&mo.buttons[cell], r, in);
+    if (cell == CELL_LOCKED &&
+        (res.kind == RMGUI_INPUT_RESULT_REFUSED || is_refused_attempt(r, in))) {
+        res.kind = RMGUI_INPUT_RESULT_REFUSED;
+        res.consumed = 1;
         sync_seed();
         mo.refuse_seed = rmgui_motion_rng_next(&mo.rng);
-        start(&mo.refuse, REFUSE_MS, RMGUI_MOTION_EASE_OUT_QUAD);
+        mo.refuse_at = g.clock_ms;
+        start(&mo.refuse, mo.motion.refusal_shake_duration_ms, RMGUI_MOTION_EASE_OUT_QUAD);
     }
-    res = SHOW(rmgui_button_input)(&mo.buttons[cell], r, in);
     note_result(CELL_NAMES[cell], res);
     if (cell == CELL_PULSE)
         set_hovered((mo.buttons[cell].states & RMGUI_STYLE_STATE_HOVER) != 0);
@@ -1392,12 +1444,16 @@ const char *rmgui_showcase_motion_line(void)
         g.line[0] = '\0';
         return g.line;
     }
+    if (sync_style_motion() != 0) {
+        g.line[0] = '\0';
+        return g.line;
+    }
     wake = rmgui_showcase_advance(0);
     r = cell_rect(CELL_CARD);
     b = card_bounds(r);
     casts = card_transform(r, &t, &shadow);
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, button_states(CELL_PULSE), &rs) == 0)
-        face = pulse_face(rs.face);
+        face = pulse_face(rs.background);
     (void)snprintf(
         g.line, sizeof g.line,
         "clock=%lu moving=%d wake=%u shake=dx:%d,digest:%08lx refuse=dx:%d "
