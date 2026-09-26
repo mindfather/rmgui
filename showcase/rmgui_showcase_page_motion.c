@@ -80,14 +80,14 @@ static const char IDENTITY_LABEL[] = "Same";
 #define MODE_PREFIX (sizeof "RMGUI_DRAW_MODE_" - 1u)
 #define FILTER_PREFIX (sizeof "RMGUI_LAYER_FILTER_" - 1u)
 
-/* Geometry, px. */
+/* Geometry, logical px: every use goes through dpx(). */
 #define BUTTON_W 88
 #define PLOT_W 112
+/* The noise plot: one noise lattice step per NOISE_CELL_PX logical px. */
+#define NOISE_CELL_PX 14
 #define PLOT_H 36
 #define CURVE_W 216
 #define READOUT_W 312
-/* The stage's narrowest width: its widest row of buttons. */
-#define STAGE_W (4 * BUTTON_W + SCORE_W + 4 * MARGIN)
 #define READOUT_LINES 16
 #define SLOT_W 216
 #define SLOT_H 128
@@ -98,6 +98,16 @@ static const char IDENTITY_LABEL[] = "Same";
 #define IDENTITY_W 88
 #define PLOT_PAD 2
 #define MARKER 5
+
+/* Every allocated layer's extent (the card, the badge, the pulse button)
+ * fits RMGUI_LAYER_MAX_PX at the largest scale, so an allocation is never
+ * refused for size. */
+_Static_assert((CARD_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
+                   (BUTTON_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
+                   (BADGE_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
+                   (CARD_H * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
+                   (TOGGLE_H * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX,
+               "a motion layer outgrows RMGUI_LAYER_MAX_PX at the largest scale");
 
 /* The press shake: a sine of SHAKE_PERIOD_MS, SHAKE_AMP px, decaying over
  * SHAKE_MS; the refusal: noise sampled every REFUSE_CELL_MS. */
@@ -116,15 +126,19 @@ static const char IDENTITY_LABEL[] = "Same";
 #define HOVER_MS 240u
 #define PULSE_PERIOD_MS 1200u
 
-/* The card. The lift spring runs 0..LIFT_UNITS px so its rest thresholds
- * (1/64 of a unit) are finer than one step of the scale, rise or shadow it
- * drives; the sway spring runs in Q16 degrees for the same reason. */
+/* The card. The lift spring runs 0..LIFT_UNITS (unitless) so its rest
+ * thresholds (1/64 of a unit) are finer than one step of the scale, rise or
+ * shadow it drives; the sway spring runs in Q16 degrees for the same reason.
+ * Lengths are logical px. */
 #define LIFT_UNITS 16
 #define LIFT_RISE_PX 6
 #define LIFT_SCALE_Q16 3932 /* +0.06 */
 #define LIFT_SHADOW_ALPHA 160
 #define SHADOW_BLUR 6
 #define SHADOW_RADIUS 3
+#define SHADOW_NEAR 2 /* the shadow's drop at rest */
+#define SHADOW_FAR 14 /* and fully lifted */
+#define GLOW_BLUR 8
 #define SWAY_MAX_DEG 8
 #define SWAY_FULL_PX_S 1000
 #define SWAY_IDLE_MS 50u
@@ -134,7 +148,8 @@ static const char IDENTITY_LABEL[] = "Same";
 #define SWAY_C 18
 #define FLIP_K 700
 #define FLIP_C 45
-/* The step-response plot: two springs, SPRING_PLOT_MS per plotted px. */
+/* The step-response plot: two springs, SPRING_PLOT_MS per sample, PLOT_W
+ * samples stretched across the plot's device width. */
 #define SPRING_PLOT_MS 10
 #define SPRING_PLOT_TO (32 * RMGUI_MOTION_ONE)
 
@@ -191,7 +206,7 @@ static int spring_moving(const rmgui_motion_spring_t *spring)
     return rmgui_motion_spring_step(&probe, 1);
 }
 
-/* A wave of `amplitude` px decaying with `t`: the shake's offset. */
+/* A wave of `amplitude` device px decaying with `t`: the shake's offset. */
 static int decaying_px(const rmgui_motion_tween_t *t, int amplitude, int32_t wave)
 {
     int32_t decay = RMGUI_MOTION_ONE - tween_progress(t);
@@ -202,14 +217,14 @@ static int shake_dx(void)
 {
     int32_t turns = (int32_t)(mo.shake.elapsed_ms * (uint32_t)RMGUI_MOTION_ONE /
                               SHAKE_PERIOD_MS);
-    return decaying_px(&mo.shake, SHAKE_AMP, SHOW(rmgui_motion_sine)(turns));
+    return decaying_px(&mo.shake, dpx(SHAKE_AMP), SHOW(rmgui_motion_sine)(turns));
 }
 
 static int refuse_dx(void)
 {
     int32_t x = (int32_t)(mo.refuse.elapsed_ms * (uint32_t)RMGUI_MOTION_ONE /
                           REFUSE_CELL_MS);
-    return decaying_px(&mo.refuse, REFUSE_AMP,
+    return decaying_px(&mo.refuse, dpx(REFUSE_AMP),
                        SHOW(rmgui_motion_noise)(mo.refuse_seed, x));
 }
 
@@ -276,6 +291,15 @@ static int shadow_alpha(void)
     return a < 0 ? 0 : a > 255 ? 255 : a;
 }
 
+/* A blur radius of `logical` px in device px, clamped to what a layer
+ * shadow takes: RMGUI_LAYER_BLUR_MAX binds from the scale where dpx(logical)
+ * exceeds it, and the blur stops growing there. */
+static int blur_px(int logical)
+{
+    int device = dpx(logical);
+    return device < RMGUI_LAYER_BLUR_MAX ? device : RMGUI_LAYER_BLUR_MAX;
+}
+
 /* The card's transform and shadow for its arranged rect `r`; 1 when the
  * shadow casts. */
 static int card_transform(rmgui_rect_t r, rmgui_layer_transform_t *t,
@@ -286,16 +310,17 @@ static int card_transform(rmgui_rect_t r, rmgui_layer_transform_t *t,
 
     *t = IDENTITY;
     t->offset_x_q16 = mo.dx.value_q16;
-    t->offset_y_q16 = mo.dy.value_q16 - rmgui_motion_mix(0, LIFT_RISE_PX * RMGUI_MOTION_ONE, lift);
+    t->offset_y_q16 =
+        mo.dy.value_q16 - rmgui_motion_mix(0, dpx(LIFT_RISE_PX) * RMGUI_MOTION_ONE, lift);
     t->scale_x_q16 = t->scale_y_q16 = RMGUI_MOTION_ONE + rmgui_motion_mix(0, LIFT_SCALE_Q16, lift);
     t->rotation_turns_q16 = mo.sway.value_q16 / 360;
     t->pivot_x_q16 = (mo.grab_x - r.w / 2) * RMGUI_MOTION_ONE;
     t->pivot_y_q16 = (mo.grab_y - r.h / 2) * RMGUI_MOTION_ONE;
     t->filter = mo.nearest ? RMGUI_LAYER_FILTER_NEAREST : RMGUI_LAYER_FILTER_BILINEAR;
     shadow->offset_x = 0;
-    shadow->offset_y = rmgui_motion_mix(2, 14, lift);
-    shadow->corner_radius = SHADOW_RADIUS;
-    shadow->blur_px = SHADOW_BLUR;
+    shadow->offset_y = rmgui_motion_mix(dpx(SHADOW_NEAR), dpx(SHADOW_FAR), lift);
+    shadow->corner_radius = dpx(SHADOW_RADIUS);
+    shadow->blur_px = blur_px(SHADOW_BLUR);
     shadow->color = (rmgui_color_t){0, 0, 0, (uint8_t)alpha};
     shadow->mode = RMGUI_DRAW_MODE_OVER;
     return alpha > 0;
@@ -379,13 +404,15 @@ static void leave_motion(void)
     memset(&mo, 0, sizeof mo);
 }
 
-/* Page entry: the layers, every value at rest, the generator seeded. */
+/* Page entry: the layers sized for the current scale (a scale change leaves
+ * the page, so they are re-sized on the next entry), every value at rest,
+ * the generator seeded. */
 static int enter_motion(void)
 {
     memset(&mo, 0, sizeof mo);
-    if (SHOW(rmgui_layer_alloc)(&mo.card_layer, CARD_W, CARD_H) != 0 ||
-        rmgui_layer_alloc(&mo.badge_layer, BADGE_W, TOGGLE_H) != 0 ||
-        rmgui_layer_alloc(&mo.pulse_layer, BUTTON_W, TOGGLE_H) != 0) {
+    if (SHOW(rmgui_layer_alloc)(&mo.card_layer, dpx(CARD_W), dpx(CARD_H)) != 0 ||
+        rmgui_layer_alloc(&mo.badge_layer, dpx(BADGE_W), dpx(TOGGLE_H)) != 0 ||
+        rmgui_layer_alloc(&mo.pulse_layer, dpx(BUTTON_W), dpx(TOGGLE_H)) != 0) {
         leave_motion();
         note_diagnostic("the motion page's layers could not be allocated");
         return -1;
@@ -435,8 +462,8 @@ static int add_button(int parent, int cell)
 {
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-    node.preferred_w = BUTTON_W;
-    node.preferred_h = TOGGLE_H;
+    node.preferred_w = dpx(BUTTON_W);
+    node.preferred_h = dpx(TOGGLE_H);
     node.focusable = 1;
     return add_cell(&node, parent, cell);
 }
@@ -445,7 +472,7 @@ static int add_box(int parent, unsigned serial, rmgui_layout_node_kind_t kind,
                    int w, unsigned flex, size_t *out_index)
 {
     rmgui_layout_node_t node = node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + serial), kind);
-    node.gap = kind == RMGUI_LAYOUT_NODE_KIND_HBOX ? MARGIN : ROW_GAP;
+    node.gap = kind == RMGUI_LAYOUT_NODE_KIND_HBOX ? dpx(MARGIN) : dpx(ROW_GAP);
     node.preferred_w = w;
     node.min_w = 0;
     node.flex = flex;
@@ -466,13 +493,14 @@ static int add_slot(int parent, int cell, int slot)
 {
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    node.preferred_w = SLOT_W;
-    node.preferred_h = SLOT_H;
+    node.preferred_w = dpx(SLOT_W);
+    node.preferred_h = dpx(SLOT_H);
     node.align = RMGUI_LAYOUT_ALIGN_CENTER;
     node.main_align = RMGUI_LAYOUT_MAIN_ALIGN_CENTER;
     if (add_cell(&node, parent, cell) != 0)
         return -1;
-    return mo.slot == slot ? add_fixed((int)mo.nodes[cell], CELL_CARD, CARD_W, CARD_H) : 0;
+    return mo.slot == slot ? add_fixed((int)mo.nodes[cell], CELL_CARD, dpx(CARD_W), dpx(CARD_H))
+                           : 0;
 }
 
 static int build_curves(int parent)
@@ -480,14 +508,14 @@ static int build_curves(int parent)
     size_t column = 0;
     int ease;
 
-    if (add_box(parent, 1, RMGUI_LAYOUT_NODE_KIND_VBOX, CURVE_W, 0, &column) != 0)
+    if (add_box(parent, 1, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(CURVE_W), 0, &column) != 0)
         return -1;
     for (ease = 0; ease <= (int)RMGUI_MOTION_EASE_OUT_BACK; ++ease)
-        if (add_fixed((int)column, CELL_CURVE + ease, CURVE_W, PLOT_H) != 0)
+        if (add_fixed((int)column, CELL_CURVE + ease, dpx(CURVE_W), dpx(PLOT_H)) != 0)
             return -1;
-    if (add_fixed((int)column, CELL_SPRING_PLOT, CURVE_W, PLOT_H) != 0 ||
-        add_fixed((int)column, CELL_SINE, CURVE_W, PLOT_H) != 0 ||
-        add_fixed((int)column, CELL_NOISE, CURVE_W, PLOT_H) != 0)
+    if (add_fixed((int)column, CELL_SPRING_PLOT, dpx(CURVE_W), dpx(PLOT_H)) != 0 ||
+        add_fixed((int)column, CELL_SINE, dpx(CURVE_W), dpx(PLOT_H)) != 0 ||
+        add_fixed((int)column, CELL_NOISE, dpx(CURVE_W), dpx(PLOT_H)) != 0)
         return -1;
     return add_prose((int)column,
                      text_slot(NULL,
@@ -500,8 +528,11 @@ static int build_stage(int parent)
 {
     size_t column = 0;
     size_t row = 0;
+    /* The stage's narrowest width: its widest row, four buttons and the
+     * score with the four gaps between them. */
+    int stage_w = 4 * dpx(BUTTON_W) + dpx(SCORE_W) + 4 * dpx(MARGIN);
 
-    if (add_box(parent, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, STAGE_W, 1, &column) != 0 ||
+    if (add_box(parent, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, stage_w, 1, &column) != 0 ||
         add_prose((int)column,
                   "Shake shakes on activate; Locked is DISABLED, so a press "
                   "is refused with a jitter; hover Pulse; Pop toggles the "
@@ -510,10 +541,10 @@ static int build_stage(int parent)
         add_box((int)column, 3, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_button((int)row, CELL_SHAKE) != 0 || add_button((int)row, CELL_LOCKED) != 0 ||
         add_button((int)row, CELL_PULSE) != 0 || add_button((int)row, CELL_SCORE) != 0 ||
-        add_fixed((int)row, CELL_SCORE_VALUE, SCORE_W, TOGGLE_H) != 0 ||
+        add_fixed((int)row, CELL_SCORE_VALUE, dpx(SCORE_W), dpx(TOGGLE_H)) != 0 ||
         add_box((int)column, 4, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_button((int)row, CELL_POP) != 0 ||
-        add_fixed((int)row, CELL_BADGE, BADGE_W, TOGGLE_H) != 0 ||
+        add_fixed((int)row, CELL_BADGE, dpx(BADGE_W), dpx(TOGGLE_H)) != 0 ||
         add_button((int)row, CELL_FLASH) != 0 || add_button((int)row, CELL_PIXEL) != 0 ||
         add_button((int)row, CELL_BOUNDS) != 0 ||
         add_box((int)column, 5, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
@@ -526,11 +557,12 @@ static int build_stage(int parent)
                             "its shadow blur %d (RMGUI_LAYER_BLUR_MAX=%d). Below: "
                             "one button painted plainly, then through "
                             "RMGUI_LAYER_IDENTITY.",
-                            CARD_W, CARD_H, SHOW(RMGUI_LAYER_MAX_PX), SHADOW_BLUR,
+                            dpx(CARD_W), dpx(CARD_H), SHOW(RMGUI_LAYER_MAX_PX),
+                            blur_px(SHADOW_BLUR),
                             SHOW(RMGUI_LAYER_BLUR_MAX))) != 0 ||
         add_box((int)column, 6, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
-        add_fixed((int)row, CELL_IDENTITY_PLAIN, IDENTITY_W, TOGGLE_H) != 0 ||
-        add_fixed((int)row, CELL_IDENTITY_LAYER, IDENTITY_W, TOGGLE_H) != 0)
+        add_fixed((int)row, CELL_IDENTITY_PLAIN, dpx(IDENTITY_W), dpx(TOGGLE_H)) != 0 ||
+        add_fixed((int)row, CELL_IDENTITY_LAYER, dpx(IDENTITY_W), dpx(TOGGLE_H)) != 0)
         return -1;
     return 0;
 }
@@ -552,14 +584,14 @@ static int build_motion(int parent)
     /* The columns take the body's height, so a column's wrapped prose never
      * outgrows the height it was measured at; a sheet too narrow for all
      * three moves the readout under the others. */
-    row.gap = MARGIN;
+    row.gap = dpx(MARGIN);
     row.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     row.flex = 1;
     row.min_w = 0;
     row.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&root, parent, &mo.root) != 0 || node_append(&row, (int)mo.root, &columns) != 0 ||
         build_curves((int)columns) != 0 || build_stage((int)columns) != 0 ||
-        add_fixed((int)columns, CELL_READOUT, READOUT_W,
+        add_fixed((int)columns, CELL_READOUT, dpx(READOUT_W),
                   READOUT_LINES * rmgui_font_line_height(body_px())) != 0)
         return -1;
     /* One pixel, so it is published and painted: last in the body's paint
@@ -573,13 +605,21 @@ static int build_motion(int parent)
  * the bottom row, hi_q16 at the top. */
 static rmgui_rect_t plot_area(rmgui_rect_t cell)
 {
-    return (rmgui_rect_t){cell.x, cell.y, PLOT_W, cell.h};
+    return (rmgui_rect_t){cell.x, cell.y, dpx(PLOT_W), cell.h};
 }
 
 static int plot_y(rmgui_rect_t area, int32_t v, int32_t lo, int32_t hi)
 {
-    int64_t span = (int64_t)area.h - 1 - 2 * PLOT_PAD;
-    return area.y + PLOT_PAD + (int)(span - ((int64_t)v - lo) * span / ((int64_t)hi - lo));
+    int64_t span = (int64_t)area.h - 1 - 2 * dpx(PLOT_PAD);
+    return area.y + dpx(PLOT_PAD) +
+           (int)(span - ((int64_t)v - lo) * span / ((int64_t)hi - lo));
+}
+
+/* The column sample `i` of `count` (> 1) lands on: the samples span the
+ * area's width, one per column when count == area.w. */
+static int plot_x(rmgui_rect_t area, int i, int count)
+{
+    return area.x + (int)((int64_t)i * (area.w - 1) / (count - 1));
 }
 
 static void plot_frame(rmgui_rect_t area, int32_t lo, int32_t hi, int32_t mark)
@@ -589,13 +629,43 @@ static void plot_frame(rmgui_rect_t area, int32_t lo, int32_t hi, int32_t mark)
                      g.style.colors.text_dim);
 }
 
+/* `count` (> 1) samples of `v`, stretched across the area's width. */
 static void plot_series(rmgui_rect_t area, const int32_t *v, int count, int32_t lo,
                         int32_t hi, rmgui_color_t color)
 {
     int x;
     for (x = 1; x < count; ++x)
-        rmgui_draw_line(&g.fb, area.x + x - 1, plot_y(area, v[x - 1], lo, hi),
-                        area.x + x, plot_y(area, v[x], lo, hi), color);
+        rmgui_draw_line(&g.fb, plot_x(area, x - 1, count), plot_y(area, v[x - 1], lo, hi),
+                        plot_x(area, x, count), plot_y(area, v[x], lo, hi), color);
+}
+
+/* Sample `x` of `count` (> 1) of the curve a CELL_CURVE + ease, CELL_SINE or
+ * CELL_NOISE cell plots: the ease over its whole domain, one turn of the
+ * sine, and a noise cell every NOISE_CELL_PX logical px of the plot. */
+static int32_t curve_sample(int cell, int x, int count)
+{
+    if (cell == CELL_SINE)
+        return rmgui_motion_sine((int32_t)(x * RMGUI_MOTION_ONE / count));
+    if (cell == CELL_NOISE)
+        return rmgui_motion_noise(mo.refuse_seed,
+                                  (int32_t)((int64_t)x * RMGUI_MOTION_ONE * PLOT_W /
+                                            ((int64_t)NOISE_CELL_PX * count)));
+    return rmgui_motion_ease((rmgui_motion_ease_t)(cell - CELL_CURVE), (uint32_t)x,
+                             (uint32_t)(count - 1));
+}
+
+/* A cell's curve sampled once per device column of the area. */
+static void plot_curve(rmgui_rect_t area, int cell, int32_t lo, int32_t hi,
+                       rmgui_color_t color)
+{
+    int32_t prev = curve_sample(cell, 0, area.w);
+    int x;
+    for (x = 1; x < area.w; ++x) {
+        int32_t v = curve_sample(cell, x, area.w);
+        rmgui_draw_line(&g.fb, area.x + x - 1, plot_y(area, prev, lo, hi), area.x + x,
+                        plot_y(area, v, lo, hi), color);
+        prev = v;
+    }
 }
 
 /* A dot where `t`, running on `ease`, is on that curve. */
@@ -608,14 +678,16 @@ static void plot_tween(rmgui_rect_t area, const rmgui_motion_tween_t *t,
         return;
     x = area.x + (int)((uint64_t)t->elapsed_ms * (uint64_t)(area.w - 1) / t->duration_ms);
     y = plot_y(area, tween_progress(t), lo, hi);
-    rmgui_draw_fill_rounded(&g.fb, (rmgui_rect_t){x - MARKER / 2, y - MARKER / 2, MARKER, MARKER},
-                            MARKER / 2, g.style.colors.focus);
+    rmgui_draw_fill_rounded(&g.fb,
+                            (rmgui_rect_t){x - dpx(MARKER) / 2, y - dpx(MARKER) / 2,
+                                           dpx(MARKER), dpx(MARKER)},
+                            dpx(MARKER) / 2, g.style.colors.focus);
 }
 
 static void paint_caption(rmgui_rect_t cell, rmgui_rect_t clip, const char *text, int line)
 {
     int line_h = rmgui_font_line_height(body_px());
-    rmgui_paint_text(&g.fb, &g.font, cell, clip, cell.x + PLOT_W + MARGIN,
+    rmgui_paint_text(&g.fb, &g.font, cell, clip, cell.x + dpx(PLOT_W) + dpx(MARGIN),
                      cell.y + line * line_h, text, strlen(text), body_px(),
                      g.style.colors.text_dim);
 }
@@ -625,14 +697,10 @@ static void paint_curve(const rmgui_layout_snapshot_node_t *node, rmgui_motion_e
     const int32_t lo = -RMGUI_MOTION_ONE / 8;
     const int32_t hi = RMGUI_MOTION_ONE + RMGUI_MOTION_ONE / 5;
     rmgui_rect_t area = plot_area(node->rect);
-    int32_t v[PLOT_W];
     shown_line_t name;
-    int x;
 
-    for (x = 0; x < PLOT_W; ++x)
-        v[x] = rmgui_motion_ease(ease, (uint32_t)x, PLOT_W - 1);
     plot_frame(area, lo, hi, RMGUI_MOTION_ONE);
-    plot_series(area, v, PLOT_W, lo, hi, g.style.colors.text);
+    plot_curve(area, CELL_CURVE + (int)ease, lo, hi, g.style.colors.text);
     plot_tween(area, &mo.shake, ease, lo, hi);
     plot_tween(area, &mo.refuse, ease, lo, hi);
     plot_tween(area, &mo.pop, ease, lo, hi);
@@ -643,7 +711,7 @@ static void paint_curve(const rmgui_layout_snapshot_node_t *node, rmgui_motion_e
     memset(&name, 0, sizeof name);
     shown_line_name(&name, MOTION_EASE_NAMES, NAMES_COUNT(MOTION_EASE_NAMES), (int)ease,
                     EASE_PREFIX);
-    shown_line_paint(&name, node->rect, node->clip, node->rect.x + PLOT_W + MARGIN,
+    shown_line_paint(&name, node->rect, node->clip, node->rect.x + dpx(PLOT_W) + dpx(MARGIN),
                      node->rect.y + (node->rect.h - rmgui_font_line_height(body_px())) / 2,
                      g.style.colors.text);
 }
@@ -651,8 +719,6 @@ static void paint_curve(const rmgui_layout_snapshot_node_t *node, rmgui_motion_e
 static void paint_waves(const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_rect_t area = plot_area(node->rect);
-    int32_t v[PLOT_W];
-    int x;
 
     if (cell == CELL_SPRING_PLOT) {
         plot_frame(area, 0, SPRING_PLOT_TO * 7 / 4, SPRING_PLOT_TO);
@@ -664,12 +730,8 @@ static void paint_waves(const rmgui_layout_snapshot_node_t *node, int cell)
         paint_caption(node->rect, node->clip, "k600 c8", 1);
         return;
     }
-    for (x = 0; x < PLOT_W; ++x)
-        v[x] = cell == CELL_SINE
-                   ? rmgui_motion_sine((int32_t)(x * RMGUI_MOTION_ONE / PLOT_W))
-                   : rmgui_motion_noise(mo.refuse_seed, x * RMGUI_MOTION_ONE / 14);
     plot_frame(area, -RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, 0);
-    plot_series(area, v, PLOT_W, -RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, g.style.colors.text);
+    plot_curve(area, cell, -RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, g.style.colors.text);
     paint_caption(node->rect, node->clip, cell == CELL_SINE ? "sine" : "noise", 0);
 }
 
@@ -720,8 +782,8 @@ static void paint_shaken(const rmgui_layout_snapshot_node_t *node,
  * the clock's wave and faded by the hover. */
 static void paint_pulse(const rmgui_layout_snapshot_node_t *node, rmgui_style_resolved_t *rs)
 {
-    rmgui_layer_shadow_t glow = {0, 0, SHADOW_RADIUS, 8, g.style.colors.focus,
-                                 RMGUI_DRAW_MODE_ADD};
+    rmgui_layer_shadow_t glow = {0, 0, dpx(SHADOW_RADIUS), blur_px(GLOW_BLUR),
+                                 g.style.colors.focus, RMGUI_DRAW_MODE_ADD};
     rmgui_layer_target_t out;
     int alpha = glow_alpha();
 
@@ -790,8 +852,8 @@ static void paint_slot(const rmgui_layout_snapshot_node_t *node, int cell)
     fill.a = 28;
     rmgui_draw_fill_rect(&g.fb, inset(node->rect, 1), fill);
     rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + 6,
-                     node->rect.y + 2, label, strlen(label), body_px(),
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(6),
+                     node->rect.y + dpx(2), label, strlen(label), body_px(),
                      g.style.colors.text_dim);
 }
 
@@ -1170,7 +1232,7 @@ static void drag(rmgui_rect_t r, int x, int y)
         return;
     if (g.clock_ms != mo.last_ms) {
         int64_t vx = (int64_t)(x - mo.last_x) * 1000 / (int64_t)(g.clock_ms - mo.last_ms);
-        int64_t deg = vx * (SWAY_MAX_DEG * RMGUI_MOTION_ONE) / SWAY_FULL_PX_S;
+        int64_t deg = vx * (SWAY_MAX_DEG * RMGUI_MOTION_ONE) / dpx(SWAY_FULL_PX_S);
         int64_t max = SWAY_MAX_DEG * RMGUI_MOTION_ONE;
         mo.sway.target_q16 = (int32_t)(deg > max ? max : deg < -max ? -max : deg);
         mo.last_x = x;
