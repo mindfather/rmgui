@@ -69,7 +69,7 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 17
+#define RMGUI_SHOWCASE_PAGE_COUNT 18
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -278,6 +278,27 @@ const char *rmgui_showcase_doc_line(int index);
  * painted plainly.
  */
 const char *rmgui_showcase_motion_line(void);
+/*
+ * The EFFECTS page's state as the last frame painted it, one line; "" off
+ * the EFFECTS page:
+ *   `clock=<ms> moving=<0|1> wake=<ms> seed=<n>
+ *    confetti=live:<n>/256,spawned:<n>,refused:<n>,out:<n>,digest:<fnv8>
+ *    sparks=live:<n>/128,lit:<n> trail=live:<n>/96
+ *    parallax=far:<x>,<y>,near:<x>,<y> glow=<x>,<y>|off
+ *    stop0=#rrggbb surface=#rrggbb`.
+ * `moving` is 1 while a particle lives, a parallax spring is off its
+ * target, drift is on or a pointer emitter is still armed; `wake` what
+ * rmgui_showcase_advance(0) reports; `seed` the generator's seed
+ * (rmgui_showcase_seed plus the Seed button's presses). `spawned` is the
+ * last confetti burst's count and `refused` every confetti particle a full
+ * pool refused since the page was entered; `out` counts live confetti whose
+ * position lies outside the page body; `digest` is the FNV-1a of every
+ * confetti slot's fields. `lit` counts the live spark heads the sparks'
+ * last paint brightened. `parallax` gives the star tiles' offsets, `glow`
+ * the pointer glow's centre, `stop0` the backdrop base palette's entry 0
+ * and `surface` the style's surface colour.
+ */
+const char *rmgui_showcase_effects_line(void);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.

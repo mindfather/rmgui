@@ -146,7 +146,7 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_scroll.c \
     showcase/rmgui_showcase_page_overlay.c \
     showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
-    showcase/rmgui_showcase_page_motion.c \
+    showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_input.c \
     showcase/rmgui_showcase_receipts.c

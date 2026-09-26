@@ -635,12 +635,12 @@ grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_layer_free pages=([A-Z_]+,)*MOTION(,|$)' "$f" ||
     fail "x-lifecycle: leaving DRAW did not free its framebuffer, leaving TEXT did not finalize its font, or leaving MOTION did not free its layers"
 
-# The MOTION page (page 16). motion <file> <n> <group> [<key>]: on the n-th
-# MOTION line of <file>, the value of `<group>=` (or `<group>:`), or of
-# `<key>:` inside it (`card=rect:X,Y,W,H,slot:B,...` -> rect gives X,Y,W,H).
-motion() {
-    awk -v n="$2" -v grp="$3" -v key="${4:-}" '
-        $2 == "MOTION" && ++seen == n {
+# record <kind> <file> <n> <group> [<key>]: on the n-th <kind> line of
+# <file>, the value of `<group>=` (or `<group>:`), or of `<key>:` inside it
+# (`card=rect:X,Y,W,H,slot:B,...` -> rect gives X,Y,W,H).
+record() {
+    awk -v kind="$1" -v n="$3" -v grp="$4" -v key="${5:-}" '
+        $2 == kind && ++seen == n {
             for (i = 3; i <= NF; ++i) {
                 if (index($i, grp "=") != 1 && index($i, grp ":") != 1) continue
                 v = substr($i, length(grp) + 2)
@@ -657,7 +657,12 @@ motion() {
                 }
                 print out; exit
             }
-        }' "$1"
+        }' "$2"
+}
+# The MOTION page (page 16). motion <file> <n> <group> [<key>]: record of
+# the n-th MOTION line.
+motion() {
+    record MOTION "$@"
 }
 # pixel <raw> <width> <x> <y>: "R G B" of one sheet pixel
 pixel() {
@@ -796,6 +801,175 @@ rm -f "$out"/flash-*.raw
 # identity routed through the surface.
 [ "$(motion "$out/receipt-16.txt" 1 identity_equal)" = 1 ] ||
     fail "x-motion-identity: the identity layer did not paint what plain painting paints"
+
+# The EFFECTS page (page 17). effects <file> <n> <group> [<key>]: record of
+# the n-th FX line; live <file> <n> <pool>: that pool's live count.
+effects() {
+    record FX "$@"
+}
+live() {
+    v=$(effects "$1" "$2" "$3" live)
+    printf '%s\n' "${v%/*}"
+}
+# shellcheck disable=SC2046
+set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=backdrop .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
+    "$out/receipt-17.txt")
+[ "$#" = 4 ] || fail "x-fx: page 17 publishes no backdrop (page body) hotspot"
+body_x=$1 body_y=$2 body_w=$3 body_h=$4
+
+# x-fx-pool: a burst takes its count, a full pool refuses the rest and
+# counts them, and every particle dies, idling the host. Catches a pool
+# written past its capacity, a refusal not counted, and particles that
+# never die (or a wake that never returns to 0).
+f=$out/x-fx-pool.txt
+show x-fx-pool --page 17 --seed 7 --click confetti --advance 16 --receipt \
+    --click confetti --click confetti --advance 16 --receipt --advance 6000 --receipt ||
+    fail "x-fx-pool did not run"
+[ "$(effects "$f" 1 confetti live)" = 160/256 ] && [ "$(effects "$f" 1 confetti spawned)" = 160 ] &&
+    [ "$(effects "$f" 1 confetti refused)" = 0 ] && [ "$(effects "$f" 1 wake)" = 1 ] &&
+    [ "$(effects "$f" 2 confetti live)" = 256/256 ] && [ "$(effects "$f" 2 confetti refused)" = 224 ] &&
+    [ "$(effects "$f" 3 confetti live)" = 0/256 ] && [ "$(effects "$f" 3 moving)" = 0 ] &&
+    [ "$(effects "$f" 3 wake)" = 0 ] ||
+    fail "x-fx-pool: bursts of 160 into 256 slots read $(effects "$f" 1 confetti), $(effects "$f" 2 confetti), then $(effects "$f" 3 confetti) wake=$(effects "$f" 3 wake)"
+
+# x-fx-seed: the same seed paints the same burst, in another process and
+# after another seed ran in this one; another seed paints another. Catches
+# hidden global or time-based randomness, a generator --seed does not
+# reseed, and a seed the particles ignore.
+for run in a b; do
+    show "x-fx-seed-$run" --page 17 --seed 7 --click confetti --advance 300 \
+        --sheet "$out/seed-$run.raw" || fail "x-fx-seed did not run"
+done
+show x-fx-seed-c --page 17 --seed 8 --click confetti --advance 300 --sheet "$out/seed-c.raw" ||
+    fail "x-fx-seed did not run"
+cmp -s "$out/seed-a.raw" "$out/seed-b.raw" && ! cmp -s "$out/seed-a.raw" "$out/seed-c.raw" ||
+    fail "x-fx-seed: seed 7 painted two different sheets, or seed 8 painted seed 7's"
+rm -f "$out"/seed-*.raw
+f=$out/x-fx-seed.txt
+show x-fx-seed --page 17 --seed 7 --click confetti --advance 300 --receipt --advance 6000 \
+    --seed 8 --click confetti --advance 300 --receipt --advance 6000 \
+    --seed 7 --click confetti --advance 300 --receipt || fail "x-fx-seed did not run"
+d1=$(effects "$f" 1 confetti digest)
+[ "$(effects "$f" 1 seed)" = 7 ] && [ "$(effects "$f" 2 seed)" = 8 ] &&
+    [ "$(effects "$f" 3 seed)" = 7 ] && [ "$(effects "$f" 3 confetti digest)" = "$d1" ] &&
+    [ "$(effects "$f" 2 confetti digest)" != "$d1" ] ||
+    fail "x-fx-seed: seeds 7, 8, 7 in one run gave confetti digests $d1, $(effects "$f" 2 confetti digest), $(effects "$f" 3 confetti digest)"
+
+# x-fx-sparks: the burst lights the pixels its heads land on, and dies.
+# Catches sparks that paint nothing or darken, and sparks that never die.
+f=$out/x-fx-sparks.txt
+show x-fx-sparks --page 17 --click sparks --advance 40 --receipt --advance 2000 --receipt ||
+    fail "x-fx-sparks did not run"
+[ "$(live "$f" 1 sparks)" -gt 0 ] && [ "$(effects "$f" 1 sparks lit)" -gt 0 ] &&
+    [ "$(effects "$f" 2 sparks live)" = 0/128 ] && [ "$(effects "$f" 2 sparks lit)" = 0 ] &&
+    [ "$(effects "$f" 2 wake)" = 0 ] ||
+    fail "x-fx-sparks: the burst read $(effects "$f" 1 sparks), then $(effects "$f" 2 sparks) wake=$(effects "$f" 2 wake)"
+
+# x-fx-drag: a press on the stage bursts sparks at the pointer, a drag
+# sprays more, and the spray stops at the release (no spark dies within
+# 250 ms). Catches a drag that emits nothing and a spray outliving it.
+f=$out/x-fx-drag.txt
+show x-fx-drag --page 17 --pointer stage --press --advance 16 --receipt --pointer @60,0 \
+    --advance 50 --receipt --release --pointer @60,0 --advance 50 --receipt --advance 2000 \
+    --receipt || fail "x-fx-drag did not run"
+[ "$(live "$f" 1 sparks)" -gt 0 ] && [ "$(live "$f" 2 sparks)" -gt "$(live "$f" 1 sparks)" ] &&
+    [ "$(live "$f" 3 sparks)" = "$(live "$f" 2 sparks)" ] &&
+    [ "$(live "$f" 4 sparks)" = 0 ] && [ "$(effects "$f" 4 wake)" = 0 ] ||
+    fail "x-fx-drag: press, drag, release and rest left $(live "$f" 1 sparks), $(live "$f" 2 sparks), $(live "$f" 3 sparks), $(live "$f" 4 sparks) sparks"
+
+# x-fx-trail: with Trail on, pointer moves drop dots that fade; with it off
+# they drop none. Catches a trail that ignores its toggle or never fades.
+f=$out/x-fx-trail.txt
+show x-fx-trail --page 17 --click trail --pointer stage --advance 16 --pointer @40,0 \
+    --advance 16 --pointer @40,0 --advance 16 --receipt --advance 2000 --receipt \
+    --click trail --pointer stage --advance 16 --pointer @40,0 --advance 16 --receipt ||
+    fail "x-fx-trail did not run"
+[ "$(live "$f" 1 trail)" -gt 0 ] && [ "$(live "$f" 2 trail)" = 0 ] &&
+    [ "$(effects "$f" 2 wake)" = 0 ] && [ "$(live "$f" 3 trail)" = 0 ] ||
+    fail "x-fx-trail: on, rested and off read $(live "$f" 1 trail), $(live "$f" 2 trail), $(live "$f" 3 trail) dots"
+
+# x-fx-partition: one script (a burst, a trail and a drag spray, whose
+# emitters fire on the clock) with its last advance split two ways paints
+# the same bytes, the first split inside the emitters' window. Catches
+# emission per frame or per call, and integrators without fixed substeps.
+fx_script="--page 17 --click trail --click confetti --pointer stage --press --advance 10
+    --pointer @40,0 --advance 7 --pointer @40,10"
+for split in "150:30 120" "3000:1234 1766"; do
+    whole=${split%%:*}
+    parts=${split#*:}
+    # shellcheck disable=SC2046
+    set -- $(for ms in $parts; do printf -- '--advance %s ' "$ms"; done)
+    # shellcheck disable=SC2086
+    show x-fx-partition-a $fx_script --advance "$whole" --sheet "$out/fx-part-a.raw" &&
+        show x-fx-partition-b $fx_script "$@" --sheet "$out/fx-part-b.raw" ||
+        fail "x-fx-partition did not run"
+    cmp -s "$out/fx-part-a.raw" "$out/fx-part-b.raw" ||
+        fail "x-fx-partition: --advance $whole and --advance $parts paint different sheets"
+done
+rm -f "$out"/fx-part-*.raw
+
+# x-fx-clip: mid-burst, confetti has flown outside the page body, and no
+# pixel outside the body differs from the same run once every particle is
+# gone. Catches particles painted outside the page body.
+f=$out/x-fx-clip.txt
+show x-fx-clip --page 17 --click confetti --advance 250 --receipt --sheet "$out/clip-1.raw" \
+    --advance 6000 --sheet "$out/clip-0.raw" || fail "x-fx-clip did not run"
+[ "$(effects "$f" 1 confetti out)" -gt 0 ] ||
+    fail "x-fx-clip: no confetti left the page body, so the clip is untested"
+{ cmp -l "$out/clip-0.raw" "$out/clip-1.raw" || true; } |
+    awk -v w=1180 -v x0="$body_x" -v y0="$body_y" -v bw="$body_w" -v bh="$body_h" '
+        { p = int(($1 - 1) / 4); x = p % w; y = int(p / w); ++changed
+          if (x < x0 || y < y0 || x >= x0 + bw || y >= y0 + bh) { print x "," y; bad = 1; exit } }
+        END { exit bad || changed == 0 ? 1 : 0 }' > "$out/clip-outside.txt" ||
+    fail "x-fx-clip: a particle painted outside the page body (at $(cat "$out/clip-outside.txt"))"
+rm -f "$out"/clip-*.raw
+
+# x-fx-parallax: with the pointer at rest the near stars sit twice as far
+# along as the far ones, both follow the pointer, and the springs settle.
+# Catches single-depth and static parallax.
+for side in -150,0 150,40; do
+    show "x-fx-parallax-${side%%,*}" --page 17 --pointer stage --pointer "@$side" --advance 2000 \
+        --receipt || fail "x-fx-parallax did not run"
+done
+pa=$out/x-fx-parallax--150.txt
+pb=$out/x-fx-parallax-150.txt
+for p in "$pa" "$pb"; do
+    # shellcheck disable=SC2046
+    set -- $(effects "$p" 1 parallax far | tr ',' ' ') $(effects "$p" 1 parallax near | tr ',' ' ')
+    [ "$#" = 4 ] && [ $(($3 - 2 * $1)) -ge 0 ] && [ $(($3 - 2 * $1)) -le 1 ] &&
+        [ $(($4 - 2 * $2)) -ge 0 ] && [ $(($4 - 2 * $2)) -le 1 ] &&
+        [ "$(effects "$p" 1 wake)" = 0 ] ||
+        fail "x-fx-parallax: far $1,$2 and near $3,$4 are not one depth and twice it, or the springs did not settle"
+done
+[ "$(effects "$pa" 1 parallax far)" != "$(effects "$pb" 1 parallax far)" ] ||
+    fail "x-fx-parallax: the far stars did not follow the pointer"
+
+# x-fx-scheme: the backdrop's base palette starts at the scheme's surface
+# colour, under two schemes, and a scheme picked while the page shows paints
+# what entering the page under it paints. Catches hard-coded backdrop
+# colours and a backdrop cache that ignores a scheme change.
+for scheme in gruvbox-dark solarized-light; do
+    show "x-fx-scheme-$scheme" --scheme "$scheme" --page 17 --receipt ||
+        fail "x-fx-scheme did not run"
+    p=$out/x-fx-scheme-$scheme.txt
+    [ -n "$(effects "$p" 1 stop0)" ] && [ "$(effects "$p" 1 stop0)" = "$(effects "$p" 1 surface)" ] ||
+        fail "x-fx-scheme: under $scheme stop0 $(effects "$p" 1 stop0) is not the surface $(effects "$p" 1 surface)"
+done
+[ "$(effects "$out/x-fx-scheme-gruvbox-dark.txt" 1 stop0)" != \
+    "$(effects "$out/x-fx-scheme-solarized-light.txt" 1 stop0)" ] ||
+    fail "x-fx-scheme: two schemes built the same backdrop palette"
+show x-fx-scheme-entered --scheme solarized-light --page 17 --sheet "$out/scheme-entered.raw" &&
+    show x-fx-scheme-switched --page 17 --scheme solarized-light --sheet "$out/scheme-switched.raw" ||
+    fail "x-fx-scheme did not run"
+cmp -s "$out/scheme-entered.raw" "$out/scheme-switched.raw" ||
+    fail "x-fx-scheme: a scheme picked on the page paints another backdrop than entering under it"
+rm -f "$out"/scheme-entered.raw "$out"/scheme-switched.raw
+
+# x-fx-lifecycle: leaving EFFECTS frees its backdrop cache and star tiles.
+show x-fx-lifecycle --page 17 --page 0 --receipt || fail "x-fx-lifecycle did not run"
+grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*EFFECTS(,|$)' \
+    "$out/x-fx-lifecycle.txt" ||
+    fail "x-fx-lifecycle: leaving EFFECTS did not free its framebuffers"
 # Every built-in colour scheme, picked from the Settings window's Colour
 # scheme dropdown on the DROPDOWN page (after `--scheme` has applied the last
 # one): each receipt names it, every specimen still paints the colour the
@@ -1120,6 +1294,22 @@ for page in $(seq 0 $((pages - 1))); do
     grep -q '^rmgui-showcase: CLOCK clock=0 wake=0 ' "$out/receipt-$page.txt" ||
         fail "x-idle: page $page at rest wakes the host ($(sed -n 's/^rmgui-showcase: CLOCK //p' "$out/receipt-$page.txt"))"
 done
+# x-idle on EFFECTS: Drift scrolls the stars on the clock (the near tile
+# twice as fast) and wakes every frame while on; off, with the pointer at
+# rest, the page idles and the stars stay where drift left them. Catches a
+# drift that never stops waking the host and one that runs while off.
+f=$out/x-idle-drift.txt
+show x-idle-drift --page 17 --pointer drift --advance 2000 --receipt --press --release \
+    --advance 800 --receipt --press --release --advance 2000 --receipt ||
+    fail "x-idle-drift did not run"
+# shellcheck disable=SC2046
+set -- $(effects "$f" 1 parallax far | tr ',' ' ') $(effects "$f" 2 parallax far | tr ',' ' ') \
+    $(effects "$f" 1 parallax near | tr ',' ' ') $(effects "$f" 2 parallax near | tr ',' ' ')
+[ "$#" = 8 ] && [ "$(effects "$f" 1 wake)" = 0 ] && [ "$(effects "$f" 2 wake)" = 1 ] &&
+    [ "$3" -gt "$1" ] && [ $(($7 - $5)) -eq $((2 * ($3 - $1))) ] &&
+    [ "$(effects "$f" 3 moving)" = 0 ] && [ "$(effects "$f" 3 wake)" = 0 ] &&
+    [ "$(effects "$f" 3 parallax far)" = "$(effects "$f" 2 parallax far)" ] ||
+    fail "x-idle-drift: drift on/off read far $1,$2 -> $3,$4 near $5,$6 -> $7,$8, wakes $(effects "$f" 1 wake) $(effects "$f" 2 wake) $(effects "$f" 3 wake)"
 
 set -- "$out"/x-*.txt
 scripted=$#

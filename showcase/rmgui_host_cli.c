@@ -316,6 +316,7 @@ static void receipt(void)
     int i;
     char line[768];
     const char *motion;
+    const char *effects;
 
     (void)snprintf(line, sizeof line, "target=%s %s", HOST_TARGET,
                    rmgui_showcase_summary_line());
@@ -358,6 +359,11 @@ static void receipt(void)
     motion = rmgui_showcase_motion_line();
     if (motion[0] != '\0') {
         (void)snprintf(line, sizeof line, "MOTION %s", motion);
+        emit(line);
+    }
+    effects = rmgui_showcase_effects_line();
+    if (effects[0] != '\0') {
+        (void)snprintf(line, sizeof line, "FX %s", effects);
         emit(line);
     }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
