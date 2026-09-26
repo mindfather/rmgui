@@ -464,20 +464,21 @@ int collect_hotspots(void)
         }
         case ROLE_GROUP_TAB:
             /* `page` is the group this tab selects, so its label is the
-             * group's, not the sheet page's. */
-            kind = "group-tab";
+             * group's, not the sheet page's; INTERFACE, which holds no
+             * schema group, has a name of its own. */
+            kind = role->page == interface_group(g.page) ? "interface-tab"
+                                                         : "group-tab";
             page = role->page;
             label = group_label_of(role->page);
-            break;
-        case ROLE_FIELD_STEP:
-            kind = role->channel < 0 ? "field-page-prev" : "field-page-next";
-            page = g.page;
-            label = page_label_of(g.page);
             break;
         case ROLE_VAR_VALUE:
             /* The typed-value entry of one control row: the gate clicks it by
              * name and then types into it, which is the only way to prove the
-             * parse path through the surface's own interaction. */
+             * parse path through the surface's own interaction. A row the
+             * inspector's list has scrolled (partly) out of view is no
+             * target: a click at its rect lands on something else. */
+            if (!snapshot->nodes[i].visible || snapshot->nodes[i].clipped)
+                continue;
             kind = "var-value";
             page = g.page;
             label = g.variables[role->variable].field;

@@ -53,34 +53,27 @@ size_t group_fields(int page, int group,
     return total;
 }
 
-/* The rows one field page may show: the measured budget, never wider than the
- * side tables this file indexes with it. */
-int rows_per_page(void)
+int interface_group(int page)
 {
-    int rows = g.rows_per_page;
-    if (rows > RMGUI_SHOWCASE_MAX_VARIABLES)
-        rows = RMGUI_SHOWCASE_MAX_VARIABLES;
-    return rows < 1 ? 1 : rows;
+    return 1 + (int)PAGES[page].class_count;
 }
 
-int field_page_count(void)
+const char *group_label_at(int page, int group)
 {
-    int fields = (int)group_fields(g.page, g.group, NULL, 0);
-    int rows = rows_per_page();
-    if (fields <= 0)
-        return 1;
-    return (fields + rows - 1) / rows;
+    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
+        return "";
+    if (group == GROUP_SHARED)
+        return "SHARED";
+    if (group == interface_group(page))
+        return "INTERFACE";
+    if (group < 1 || group > (int)PAGES[page].class_count)
+        return "";
+    return CLASSES[PAGES[page].classes[group - 1]].name;
 }
 
 const char *group_label_of(int group)
 {
-    if (!playground_active())
-        return "";
-    if (group == GROUP_SHARED)
-        return "SHARED";
-    if (group < 1 || group > (int)PAGES[g.page].class_count)
-        return "";
-    return CLASSES[PAGES[g.page].classes[group - 1]].name;
+    return playground_active() ? group_label_at(g.page, group) : "";
 }
 
 rmgui_var_kind_t var_kind_of(const rmgui_style_field_t *row)

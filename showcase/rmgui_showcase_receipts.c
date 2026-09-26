@@ -101,14 +101,19 @@ int rmgui_showcase_select_page(int page)
         return 0;
     if (PAGES[g.page].hooks->leave != NULL)
         PAGES[g.page].hooks->leave();
-    g.page = page;
+    {
+        /* The class group follows the page, so the inspector never shows
+         * another page's template; INTERFACE stays open across pages. The
+         * list starts at the top of the new tab. */
+        int keep_interface = g.group == interface_group(g.page);
+        g.page = page;
+        g.group = keep_interface ? interface_group(page)
+                  : PAGES[page].class_count > 0 ? 1 : GROUP_SHARED;
+        g.inspector_scroll_top = 1;
+    }
     g.live_selected = 0;
     g.live_disabled = 0;
     g.emission_count = 0;
-    /* The class group follows the page, so the inspector never shows another
-     * page's template; the field page starts at the top of the new group. */
-    g.group = group_count_of(page) > 1 ? 1 : 0;
-    g.field_page = 0;
     g.value_row = -1;
     reset_live_elements();
     g.structure_dirty = 1;
@@ -670,7 +675,7 @@ const char *rmgui_showcase_export_line(void)
     return g.line;
 }
 
-/* Visible control rows whose field moves no pixel of this sheet. */
+/* Control rows whose field moves no pixel of this sheet. */
 static int declaration_only_count(void)
 {
     int count = 0;
@@ -684,13 +689,12 @@ const char *rmgui_showcase_playground_line(void)
 {
     (void)snprintf(g.line, sizeof g.line,
                    "page=%d label=%s group=%d group-label=%s groups=%d "
-                   "field-page=%d field-pages=%d group-fields=%d controls=%d "
+                   "group-fields=%d controls=%d "
                    "declaration-only=%d schema-fields=%zu generation=%llu "
                    "edits=%d export-ok=%d diagnostic=\"%s\"",
                    g.page, page_label_of(g.page), g.group,
                    rmgui_showcase_group_label(g.group),
-                   rmgui_showcase_group_count(), g.field_page,
-                   rmgui_showcase_field_page_count(), g.group_field_count,
+                   rmgui_showcase_group_count(), g.group_field_count,
                    g.variable_count, declaration_only_count(),
                    rmgui_style_schema_field_count(),
                    (unsigned long long)rmgui_showcase_style_generation(),

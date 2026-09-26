@@ -522,7 +522,6 @@ static void usage(void)
             "                      [--exposure] [--sheet PATH]\n"
             "                      [--style PATH] [--scheme NAME] [--font CLASS]\n"
             "                      [--font-family CLASS=FONT] [--group N]\n"
-            "                      [--field-page N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
             "Arguments are applied in order: the surface is a state machine\n"
@@ -542,18 +541,20 @@ static void usage(void)
             "left right up down home end page_up page_down space enter\n"
             "backspace delete escape; ctrl+a and ctrl+c are the select-all and\n"
             "copy commands. --mods none|shift|ctrl|shift+ctrl holds modifiers\n"
-            "for the pointer events after it (shift+click). --scheme recolours\n"
-            "the whole sheet with a built-in colour scheme, as Settings >\n"
-            "Colour scheme does:");
+            "for pointer events after it (shift+click). --group N opens tab N\n"
+            "of the Settings window (0 SHARED, then the page's classes, last\n"
+            "INTERFACE). --scheme recolours the whole sheet with a built-in\n"
+            "colour scheme, as Settings > INTERFACE > Colour scheme does:");
     for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
         fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
     fprintf(stderr, ".\n--font sets the interface, every sheet surface's measure and\n"
                     "paint, in the font assigned to one generic class, as Settings >\n"
-                    "Interface font does:");
+                    "INTERFACE > Interface font does:");
     for (i = 0; (name = rmgui_showcase_font_class_name(i)) != NULL; ++i)
         fprintf(stderr, " %s", name);
-    fprintf(stderr, ".\n--font-family assigns a font to a class, as Settings > Sans-serif,\n"
-                    "Serif and Mono font do; page content set in that class follows it.\n"
+    fprintf(stderr, ".\n--font-family assigns a font to a class, as Settings > INTERFACE >\n"
+                    "Sans-serif, Serif and Mono font do; page content set in that\n"
+                    "class follows it.\n"
                     "Any font may take any class; a variant the font lacks falls back\n"
                     "to its regular file. Fonts:");
     for (i = 0; (name = rmgui_showcase_font_name(i)) != NULL; ++i)
@@ -719,9 +720,6 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--group") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_group(atoi(argv[++i])) != 0)
                 return fail("--group is out of range for this page");
-        } else if (strcmp(arg, "--field-page") == 0 && i + 1 < argc) {
-            if (rmgui_showcase_select_field_page(atoi(argv[++i])) != 0)
-                return fail("--field-page is out of range");
         } else if (strcmp(arg, "--var") == 0 && i + 1 < argc) {
             int index = 0;
             int channel = 0;

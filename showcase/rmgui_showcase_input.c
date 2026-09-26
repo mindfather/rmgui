@@ -44,7 +44,6 @@ int interactive_at(int x, int y)
         case ROLE_SETTINGS_BUTTON:
         case ROLE_TOGGLE:
         case ROLE_GROUP_TAB:
-        case ROLE_FIELD_STEP:
         case ROLE_VAR_TRACK:
         case ROLE_VAR_STEP:
         case ROLE_VAR_CYCLE:
@@ -123,7 +122,6 @@ static target_t target_of(int index)
     case ROLE_STRIP_STEP:
     case ROLE_SETTINGS_BUTTON:
     case ROLE_TOGGLE:
-    case ROLE_FIELD_STEP:
     case ROLE_VAR_TRACK:
     case ROLE_VAR_STEP:
     case ROLE_VAR_CYCLE:
@@ -498,10 +496,6 @@ static void activate_host(int index)
     case ROLE_SPECIMEN:
         class_activate(g.roles[index].specimen);
         break;
-    case ROLE_FIELD_STEP:
-        (void)rmgui_showcase_select_field_page(g.field_page +
-                                               g.roles[index].channel);
-        break;
     case ROLE_VAR_STEP: {
         int variable = g.roles[index].variable;
         (void)rmgui_showcase_variable_set(
@@ -778,6 +772,8 @@ static void traverse(unsigned mods)
                                             ? RMGUI_FOCUS_DIRECTION_PREVIOUS
                                             : RMGUI_FOCUS_DIRECTION_NEXT;
     size_t target = 0;
+    if (settings_prepare_traversal() != 0)
+        return;
     if (SHOW(rmgui_focus_traverse)(&g.kernel, g.root, direction, &target) != 0)
         return;
     g.input.traversed = 1;

@@ -805,9 +805,9 @@ rm -f "$out"/flash-*.raw
 [ "$(motion "$out/receipt-16.txt" 1 identity_equal)" = 1 ] ||
     fail "x-motion-identity: the identity layer did not paint what plain painting paints"
 
-# Every built-in colour scheme, picked from the Settings window's Colour
-# scheme dropdown on the DROPDOWN page (after `--scheme` has applied the last
-# one): each receipt names it, every specimen still paints the colour the
+# Every built-in colour scheme, picked from the Settings window's INTERFACE
+# tab on the DROPDOWN page (after `--scheme` has applied the last one): each
+# receipt names it, every specimen still paints the colour the
 # recoloured declaration assigns, and the sheet's background differs between
 # every two schemes. A colour edit afterwards is reported as a modified
 # scheme, and an unknown `--scheme` name is refused.
@@ -823,14 +823,14 @@ last_scheme=$(scheme_name "$(printf '%s\n' "$schemes" | tail -n 1)")
 color_var=$(awk '$2 == "VAR" && / kind=color / { sub(/^index=/, "", $3); print $3; exit }' \
     "$out/settings-1.txt")
 [ -n "$color_var" ] || fail "x-scheme: the DROPDOWN page's Settings window shows no colour control"
-set -- --page 1 --scheme "$last_scheme" --receipt --click settings
+set -- --page 1 --scheme "$last_scheme" --receipt --click settings --click interface-tab
 n=0
 for scheme in $schemes; do
     set -- "$@" --click scheme --click "scheme-option:$n" --receipt \
         --sheet "$out/scheme-$n.raw"
     n=$((n + 1))
 done
-set -- "$@" --var "$color_var,3,254" --receipt
+set -- "$@" --click group-tab:1 --var "$color_var,3,254" --receipt
 show x-scheme "$@" || fail "x-scheme did not run"
 receipt_has "$f" 1 "^rmgui-showcase: STYLE scheme=$last_scheme modified=0\$" ||
     fail "x-scheme: --scheme $last_scheme did not recolour the sheet"
@@ -953,9 +953,9 @@ done
 #   set with `--font` while the window is open, then carried across page
 #   switches: every receipt names the class in force, and every text node of
 #   pages 0, 4, 12 and 15 stays in its box untruncated. The layout follows the
-#   class: the Colour scheme caption, laid out at its intrinsic width, takes a
-#   different width under each class in the receipt taken right after the
-#   switch.
+#   class: the Colour scheme caption of the Settings window's INTERFACE tab,
+#   laid out at its intrinsic width, takes a different width under each class
+#   in the receipt taken right after the switch.
 # - Page content follows the assignment, not the interface: at 720x520 the
 #   DOCUMENT article breaks into other lines with Noto Sans as the serif font
 #   while every sheet text node stays identical, and into the same lines with
@@ -967,7 +967,8 @@ done
 #   the surface's diagnostic and changes nothing: the run exits 1 and its
 #   next receipt reads the fonts the previous one did.
 f=$out/x-font.txt
-show x-font --page 0 --click settings --click font --receipt || fail "x-font did not run"
+show x-font --page 0 --click settings --click interface-tab --click font --receipt ||
+    fail "x-font did not run"
 font_classes=$(sed -n 's/^rmgui-showcase: HOT hotspot=font-option .* label="\([a-z-]*\)" .*/\1/p' "$f")
 font_class_count=$(printf '%s\n' "$font_classes" | grep -c . || true)
 [ "$font_class_count" = 3 ] || fail "x-font: the Interface font dropdown offers $font_class_count classes, not mono, sans-serif and serif"
@@ -976,9 +977,11 @@ pages_shown="0 4 12 15"
 n=0
 for font_class in $font_classes; do
     if [ "$n" = $((font_class_count - 1)) ]; then
-        set -- --page 0 --click settings --click font --click "font-option:$n" --receipt
+        set -- --page 0 --click settings --click interface-tab --click font \
+            --click "font-option:$n" --receipt
     else
-        set -- --page 0 --click settings --font "$font_class" --receipt
+        set -- --page 0 --click settings --click interface-tab --font "$font_class" \
+            --receipt
     fi
     for page in $pages_shown; do
         [ "$page" = 0 ] || set -- "$@" --page "$page" --receipt
@@ -1238,8 +1241,8 @@ for page in $scale_pages; do
         fail "x-scale: page $page leaves a text box at scale 200 that is boxed at 100"
     rows_one=$(field_of "$out/settings-$page.txt" SETTINGS 1 rows)
     rows_two=$(field_of "$out/x-scale-settings-$page.txt" SETTINGS 1 rows)
-    [ -n "$rows_one" ] && [ -n "$rows_two" ] && [ "$rows_two" -ge "$rows_one" ] ||
-        fail "x-scale: page $page Settings window pages $rows_two inspector rows at scale 200, $rows_one at 100"
+    [ -n "$rows_one" ] && [ "$rows_one" = "$rows_two" ] ||
+        fail "x-scale: page $page Settings tab holds $rows_two rows at scale 200, $rows_one at 100 (the tab changed its rows)"
     text_boxed "$out/x-scale-settings-$page.txt" ||
         fail "x-scale: page $page with the Settings window paints text outside its box at scale 200"
     for pair in "receipt-$page x-scale-$page" "settings-$page x-scale-settings-$page"; do

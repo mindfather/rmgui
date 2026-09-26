@@ -641,7 +641,6 @@ void paint(const rmgui_style_snapshot_t *style)
             rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                             group_label_of(role->page));
             break;
-        case ROLE_FIELD_STEP:
         case ROLE_VAR_STEP:
         case ROLE_VAR_CYCLE:
         case ROLE_RESET:
@@ -650,9 +649,7 @@ void paint(const rmgui_style_snapshot_t *style)
              * button template restyles the controls that edit it, which is
              * the most direct demonstration the page can give. */
             const char *text;
-            if (role->role == ROLE_FIELD_STEP)
-                text = role->channel < 0 ? "<" : ">";
-            else if (role->role == ROLE_VAR_STEP)
+            if (role->role == ROLE_VAR_STEP)
                 text = role->channel < 0 ? "-" : "+";
             else if (role->role == ROLE_VAR_CYCLE)
                 text = text_style_name_of(g.variables[role->variable].value);

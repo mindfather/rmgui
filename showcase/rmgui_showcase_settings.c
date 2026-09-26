@@ -43,7 +43,10 @@ static struct {
     int built;                    /* the current tree holds the window */
     size_t node;                  /* ... at this index */
     int choice_built[CHOICE_COUNT]; /* ... and each choice row */
+    size_t choice_row[CHOICE_COUNT];  /* ... its row */
     size_t choice_node[CHOICE_COUNT]; /* ... its dropdown's node */
+    uint64_t revealed;            /* the focus settings_reveal_focus last saw */
+    char list_label[48];          /* the settings-list hotspot's label */
 } s;
 
 /* The status line above the inspector. */
@@ -265,6 +268,9 @@ int settings_build(int root_layer)
 
     s.built = 0;
     memset(s.choice_built, 0, sizeof s.choice_built);
+    g.inspector_scroll = 0;
+    g.inspector_scroll_node = 0;
+    g.inspector_rows = 0;
     if (!s.open)
         return 0;
     if (chrome_rs(&rs) != 0)
@@ -470,12 +476,15 @@ static rmgui_size_t choice_size(settings_choice_t choice)
                                   option_count(choice));
 }
 
-int settings_choices_h(void)
+int settings_choice_h(void)
 {
     int h = 0;
     int choice;
-    for (choice = 0; choice < CHOICE_COUNT; ++choice)
-        h += choice_size((settings_choice_t)choice).h + dpx(VAR_GAP);
+    for (choice = 0; choice < CHOICE_COUNT; ++choice) {
+        int row_h = choice_size((settings_choice_t)choice).h;
+        if (row_h > h)
+            h = row_h;
+    }
     return h;
 }
 
@@ -494,8 +503,20 @@ static int caption_w(void)
     return widest;
 }
 
-/* The row of `choice` under the inspector column `column`: its caption and
- * its closed dropdown. 0, or -1 refused. */
+int settings_choices_w(void)
+{
+    int widest = 0;
+    int choice;
+    for (choice = 0; choice < CHOICE_COUNT; ++choice) {
+        int w = choice_size((settings_choice_t)choice).w;
+        if (w > widest)
+            widest = w;
+    }
+    return caption_w() + dpx(VAR_GAP) + widest;
+}
+
+/* The row of `choice` under the column `column`: its caption and its closed
+ * dropdown. 0, or -1 refused. */
 static int choice_build(settings_choice_t choice, int column)
 {
     rmgui_layout_node_t row = node_new(node_id(TAG_SETTINGS, CHOICE_ID(choice)),
@@ -526,6 +547,7 @@ static int choice_build(settings_choice_t choice, int column)
         return -1;
     g.roles[index].role = ROLE_CHOICE;
     g.roles[index].cell = (int)choice;
+    s.choice_row[choice] = row_index;
     s.choice_node[choice] = index;
     s.choice_built[choice] = 1;
     return 0;
@@ -691,7 +713,17 @@ void settings_choice_paint(const node_role_t *role,
                              option_label(choice, option));
 }
 
-/* The closed row and, while open, each popup row by the option it shows. */
+/* Whether node `index` of the published tree shows whole: a control the
+ * list has scrolled (partly) out of view is no pointer target. */
+static int shown_whole(size_t index)
+{
+    const rmgui_layout_snapshot_node_t *node =
+        rmgui_layout_snapshot_node(&g.kernel, index);
+    return node != NULL && node->visible && !node->clipped;
+}
+
+/* The closed row while it shows whole and, while open, each popup row by
+ * the option it shows. */
 static int choice_hotspots(settings_choice_t choice)
 {
     const choice_row_t *c = &CHOICES[choice];
@@ -701,7 +733,8 @@ static int choice_hotspots(settings_choice_t choice)
 
     if (!s.choice_built[choice])
         return 0;
-    if (push_hotspot(c->hotspot, option_name(choice, choice_value(choice)),
+    if (shown_whole(s.choice_node[choice]) &&
+        push_hotspot(c->hotspot, option_name(choice, choice_value(choice)),
                      g.page, node_rect(s.choice_node[choice])) != 0)
         return -1;
     if (!dd->open)
@@ -717,6 +750,8 @@ static int choice_hotspots(settings_choice_t choice)
 }
 
 /* ----------------------------------------------------------------- paint */
+
+static int tab_rows(void);
 
 void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
 {
@@ -748,8 +783,7 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
     shown_line_name(&line, WINDOW_FRAME_PART_NAMES,
                     NAMES_COUNT(WINDOW_FRAME_PART_NAMES), (int)s.hover_part,
                     PART_PREFIX);
-    shown_line_printf(&line, " min=%dx%d rows=%d", min.w, min.h,
-                      g.variable_count);
+    shown_line_printf(&line, " min=%dx%d rows=%d", min.w, min.h, tab_rows());
     {
         insets_t in = content_insets(&win);
         shown_line_paint(&line, win.content, node->clip, win.frame.x + in.l,
@@ -770,14 +804,152 @@ static void close_window(void)
     close_choices();
 }
 
+/* The open tab's rows: the INTERFACE tab's choice rows, else one control
+ * row per schema field; 0 while the inspector is not in the tree. */
+static int tab_rows(void)
+{
+    if (g.inspector_rows == 0)
+        return 0;
+    return g.group == interface_group(g.page) ? CHOICE_COUNT : g.variable_count;
+}
+
+/* The node of row `row` (0 <= row < tab_rows()). */
+static size_t row_node(int row)
+{
+    return g.group == interface_group(g.page) ? s.choice_row[row]
+                                              : g.variable_nodes[row];
+}
+
+/* The row of the open tab holding node `index`, or -1. */
+static int row_of(size_t index)
+{
+    int node = (int)index;
+    int depth;
+    int row;
+    for (depth = 0; node >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+        int parent = rmgui_layout_links(&g.kernel, (size_t)node).parent;
+        if (parent >= 0 && (size_t)parent == g.inspector_rows)
+            break;
+        node = parent;
+    }
+    for (row = 0; node >= 0 && row < tab_rows(); ++row) {
+        if (row_node(row) == (size_t)node)
+            return row;
+    }
+    return -1;
+}
+
+/* The list's viewport as it shows: its arranged rect inside its clip. */
+static rmgui_rect_t list_view(void)
+{
+    const rmgui_layout_snapshot_node_t *node =
+        rmgui_layout_snapshot_node(&g.kernel, g.inspector_scroll_node);
+    rmgui_rect_t none = {0, 0, 0, 0};
+    if (node == NULL || !node->visible)
+        return none;
+    return rmgui_rect_intersect(node->rect, node->clip);
+}
+
+/*
+ * The list's own pointer events: a wheel over its viewport, and a press on
+ * its scrollbar with every move and the release that press captures, go to
+ * rmgui_scroll_input on the kernel-held state (the next arrangement shows
+ * the new offset). 1 when the list took the event.
+ */
+static int list_pointer(const rmgui_input_t *in)
+{
+    rmgui_scroll_t *scroll = inspector_scroll_state();
+    rmgui_input_result_t r;
+
+    if (scroll == NULL)
+        return 0;
+    switch (in->kind) {
+    case RMGUI_INPUT_KIND_WHEEL:
+        if (!rect_contains(list_view(), in->u.wheel.x, in->u.wheel.y))
+            return 0;
+        break;
+    case RMGUI_INPUT_KIND_POINTER_PRESS:
+        if (!rect_contains((rmgui_rect_t){scroll->bar_x, scroll->bar_y,
+                                          scroll->bar_w, scroll->bar_h},
+                           in->u.pointer.x, in->u.pointer.y))
+            return 0;
+        break;
+    case RMGUI_INPUT_KIND_POINTER_MOVE:
+    case RMGUI_INPUT_KIND_POINTER_RELEASE:
+    case RMGUI_INPUT_KIND_POINTER_LEAVE:
+        if (!scroll->drag_y)
+            return 0;
+        break;
+    default:
+        return 0;
+    }
+    note_event(in);
+    r = SHOW(rmgui_scroll_input)(scroll, in);
+    note_result("settings-list", r);
+    return 1;
+}
+
+int settings_reveal_focus(void)
+{
+    rmgui_scroll_t *scroll = inspector_scroll_state();
+    const rmgui_layout_snapshot_node_t *row_rect;
+    rmgui_rect_t view;
+    uint64_t id;
+    int focus = focused_node();
+    int row;
+    int margin;
+    int offset;
+
+    if (scroll == NULL || focus < 0)
+        return 0;
+    id = node_declared((size_t)focus).id;
+    if (id == s.revealed)
+        return 0;
+    s.revealed = id;
+    row = row_of((size_t)focus);
+    if (row < 0)
+        return 0;
+    row_rect = rmgui_layout_snapshot_node(&g.kernel, row_node(row));
+    view = node_rect(g.inspector_scroll_node);
+    if (row_rect == NULL)
+        return 0;
+    margin = row_rect->rect.h + dpx(VAR_GAP);
+    offset = scroll->offset_y;
+    if (row_rect->rect.y + row_rect->rect.h + margin > view.y + scroll->viewport_h)
+        offset += row_rect->rect.y + row_rect->rect.h + margin -
+                  (view.y + scroll->viewport_h);
+    if (row_rect->rect.y - margin < view.y)
+        offset -= view.y - (row_rect->rect.y - margin);
+    return rmgui_scroll_set_offset(scroll, offset);
+}
+
+int settings_prepare_traversal(void)
+{
+    int focus = focused_node();
+    if (focus < 0 || inspector_scroll_state() == NULL ||
+        row_of((size_t)focus) < 0)
+        return 0;
+    /* A wheel may leave the focused row offscreen. Before the kernel walks
+     * its visible/unclipped focus stops, reveal this row and its neighbours
+     * without changing the focus; the next stop is then the logical next
+     * control, not one elsewhere on the sheet. */
+    s.revealed = 0;
+    if (!settings_reveal_focus())
+        return 0;
+    return rmgui_layout_arrange(&g.kernel, g.root,
+                                (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+}
+
 /*
  * Every pointer event while the window shows, before the page router: the
  * drag first (a press on the title bar moves, one on a grip or edge
  * resizes; minimized, only the title bar moves), then the chrome's controls
- * with the same event. Returns 1 when the chrome took the event: a drag or a
- * control press is held, or the pointer is on the frame outside the content;
- * the status input line then reports the event as the window's. Content
- * events return 0 and reach the inspector through the host router.
+ * with the same event, then the inspector list's wheel and scrollbar.
+ * Returns 1 when the window took the event: a drag, a control press or a
+ * scrollbar press is held, the pointer is on the frame outside the content,
+ * or the wheel turned over the list; the status input line then reports the
+ * event as the window's. Other content events return 0 and reach the
+ * inspector through the host router.
  */
 int settings_pointer(const rmgui_input_t *in)
 {
@@ -801,6 +973,7 @@ int settings_pointer(const rmgui_input_t *in)
         rmgui_input_t leave;
         memset(&leave, 0, sizeof leave);
         leave.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
+        (void)list_pointer(&leave);
         (void)rmgui_window_frame_drag(&s.drag, &win, min_size(&rs),
                                       (rmgui_rect_t){0, 0, g.fb.width,
                                                      g.fb.height},
@@ -810,6 +983,8 @@ int settings_pointer(const rmgui_input_t *in)
         return 0;
     }
     if (in->kind == RMGUI_INPUT_KIND_WHEEL) {
+        if (list_pointer(in))
+            return 1;
         x = in->u.wheel.x;
         y = in->u.wheel.y;
         return rect_contains(win.frame, x, y) &&
@@ -828,6 +1003,11 @@ int settings_pointer(const rmgui_input_t *in)
     on_chrome = rect_contains(win.frame, x, y) &&
                 (s.minimized || s.hover_part != RMGUI_WINDOW_FRAME_PART_NONE ||
                  !rect_contains(win.content, x, y));
+    if (!held && list_pointer(in)) {
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_MOVE)
+            (void)rmgui_window_frame_input(&s.chrome, &win, in);
+        return 1;
+    }
     if (!held && !on_chrome) {
         /* Over the content or off the window: the controls lose their
          * hover, and the event is the page's. */
@@ -854,6 +1034,7 @@ int settings_pointer(const rmgui_input_t *in)
             s.frame.h = out.h;
         }
         g.structure_dirty = 1;
+        s.revealed = 0;
     }
     c = SHOW(rmgui_window_frame_input)(&s.chrome, &win, in);
     note_result("settings-window",
@@ -893,12 +1074,25 @@ void settings_toggle(void)
 void settings_clamp(int surface_w, int surface_h)
 {
     rmgui_style_resolved_t rs;
-    if (s.placed && chrome_rs(&rs) == 0)
+    if (s.placed && chrome_rs(&rs) == 0) {
         keep_inside(&rs, surface_w, surface_h);
+        s.revealed = 0;
+    }
 }
 
 void settings_rescale(int from_percent, int to_percent)
 {
+    rmgui_scroll_t *scroll = inspector_scroll_state();
+    if (scroll != NULL) {
+        scroll->offset_y = rescale_px(scroll->offset_y, from_percent, to_percent);
+        scroll->drag_y = 0;
+    } else {
+        /* The scroll key survives a reset even while the window is closed
+         * or minimized, but its old offset cannot be rescaled without the
+         * active handle. Open at the top rather than reusing stale pixels. */
+        g.inspector_scroll_top = 1;
+    }
+    s.revealed = 0;
     s.frame.x = rescale_px(s.frame.x, from_percent, to_percent);
     s.frame.y = rescale_px(s.frame.y, from_percent, to_percent);
     s.frame.w = rescale_px(s.frame.w, from_percent, to_percent);
@@ -946,6 +1140,25 @@ static int push_part(const rmgui_window_frame_window_t *win,
     return push_hotspot("settings-part", label, g.page, rect);
 }
 
+/* The list's viewport, labelled with its offset and maximum, and while it
+ * overflows the scrollbar's thumb, which a drag moves. */
+static int list_hotspots(void)
+{
+    const rmgui_scroll_t *scroll = inspector_scroll_state();
+    const char *label = s.list_label;
+    if (scroll == NULL)
+        return 0;
+    (void)snprintf(s.list_label, sizeof s.list_label, "offset=%d max=%d",
+                   scroll->offset_y, rmgui_scroll_max_offset(scroll));
+    if (push_hotspot("settings-list", label, g.page, list_view()) != 0)
+        return -1;
+    if (scroll->thumb_h <= 0)
+        return 0;
+    return push_hotspot("settings-thumb", label, g.page,
+                        (rmgui_rect_t){scroll->thumb_x, scroll->thumb_y,
+                                       scroll->thumb_w, scroll->thumb_h});
+}
+
 int settings_hotspots(void)
 {
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
@@ -976,7 +1189,29 @@ int settings_hotspots(void)
         if (choice_hotspots((settings_choice_t)choice) != 0)
             return -1;
     }
-    return push_hotspot("settings-content", TITLE, g.page, win.content);
+    if (push_hotspot("settings-content", TITLE, g.page, win.content) != 0)
+        return -1;
+    return list_hotspots();
+}
+
+/* The rows of the open tab wholly inside the list's viewport, as FIRST-LAST
+ * ("-" for none) in `out`. */
+static void shown_rows(char *out, size_t cap)
+{
+    int first = -1;
+    int last = -1;
+    int row;
+    for (row = 0; row < tab_rows(); ++row) {
+        if (!shown_whole(row_node(row)))
+            continue;
+        if (first < 0)
+            first = row;
+        last = row;
+    }
+    if (first < 0)
+        (void)snprintf(out, cap, "-");
+    else
+        (void)snprintf(out, cap, "%d-%d", first, last);
 }
 
 const char *settings_line(void)
@@ -984,15 +1219,20 @@ const char *settings_line(void)
     rmgui_style_resolved_t rs;
     rmgui_rect_t frame = s.frame;
     rmgui_size_t min = {0, 0};
+    const rmgui_scroll_t *scroll = inspector_scroll_state();
+    char shown[32];
     int mode = published_mode();
+    int focus = focused_node();
 
+    shown_rows(shown, sizeof shown);
     if (chrome_rs(&rs) == 0) {
         frame = shown_frame(&rs);
         min = min_size(&rs);
     }
     (void)snprintf(g.line, sizeof g.line,
                    "open=%d minimized=%d frame=%d,%d,%d,%d min=%d,%d "
-                   "surface=%dx%d layer=%s part=%s rows=%d focus=%d",
+                   "surface=%dx%d layer=%s part=%s rows=%d scroll=%d,%d "
+                   "shown=%s focus-row=%d focus=%d",
                    s.open, s.minimized, frame.x, frame.y, frame.w, frame.h,
                    min.w, min.h, g.fb.width, g.fb.height,
                    mode < 0 ? "-"
@@ -1004,6 +1244,10 @@ const char *settings_line(void)
                                               (int)s.hover_part),
                                       PART_PREFIX)
                           : "-",
-                   settings_is_open() ? g.variable_count : 0, focus_inside());
+                   settings_is_open() ? tab_rows() : 0,
+                   scroll != NULL ? scroll->offset_y : 0,
+                   rmgui_scroll_max_offset(scroll), shown,
+                   focus >= 0 && tab_rows() > 0 ? row_of((size_t)focus) : -1,
+                   focus_inside());
     return g.line;
 }

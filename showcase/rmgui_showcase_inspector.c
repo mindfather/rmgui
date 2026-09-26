@@ -1,7 +1,7 @@
 /*
- * rmgui_showcase_inspector.c — the inspector column: group tabs, control
- * rows, the field-page budget, and group/field-page selection. Part of the
- * showcase host; see rmgui_showcase_internal.h.
+ * rmgui_showcase_inspector.c — the inspector column: the group tabs, the
+ * open tab's rows in one scrolled list, the actions, and group selection.
+ * Part of the showcase host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -208,11 +208,11 @@ static int inspector_min_w(size_t column_index)
 }
 
 /*
- * The same minimum for a field whether or not it is on the visible page, at
- * its widest spelling (`* `-prefixed, as a row that moves nothing here is
+ * The same minimum for a field whether or not its tab is open, at its
+ * widest spelling (`* `-prefixed, as a row that moves nothing here is
  * labelled): the label, the controls its kind carries at their narrowest
  * (add_variable_row's switch, which this mirrors), the value readout, and a
- * gap between each. The row built from those nodes is still measured
+ * gap between each. The rows built from those nodes are still measured
  * directly (inspector_min_w), and the wider of the two wins, so a drift here
  * costs stability, never containment.
  */
@@ -241,26 +241,11 @@ static int row_min_w(const rmgui_style_field_t *row)
            controls + dpx(VAR_VALUE_W) + (children + 1) * dpx(VAR_GAP);
 }
 
-/*
- * The narrowest column that holds every row the inspector can show on any
- * page: every schema field at its widest spelling, the widest group strip
- * and the action row. The column's width is a property of the WINDOW, not of
- * the page or the field page it shows: a width that moved with either would
- * resize the window on a page switch and re-wrap the prose the row budget is
- * measured from.
- */
-static int window_min_w(void)
+/* The widest schema row any tab of any page can show. */
+static int fields_min_w(void)
 {
-    int widest = 2 * dpx(ACTION_W) + dpx(VAR_GAP);
-    int groups = 1;
-    int page;
+    int widest = 0;
     int section;
-    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
-        if (group_count_of(page) > groups)
-            groups = group_count_of(page);
-    }
-    if (groups * dpx(GROUP_TAB_W) + (groups - 1) * dpx(VAR_GAP) > widest)
-        widest = groups * dpx(GROUP_TAB_W) + (groups - 1) * dpx(VAR_GAP);
     for (section = 0; section < (int)RMGUI_STYLE_SECTION_COUNT; ++section) {
         size_t count = 0;
         const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
@@ -275,11 +260,49 @@ static int window_min_w(void)
     return widest;
 }
 
-/* The group line, spelled once for the column and for its minimum. */
+/* The group strip of `page`: every tab at its measured width. */
+static int strip_w(const rmgui_style_resolved_t *tab_rs, int page)
+{
+    int groups = group_count_of(page);
+    int w = (groups - 1) * dpx(VAR_GAP);
+    int group;
+    for (group = 0; group < groups; ++group)
+        w += rmgui_tab_measure(&g.font, tab_rs, group_label_at(page, group)).w;
+    return w;
+}
+
+/*
+ * The narrowest column that holds what any tab of any page shows: the
+ * widest group strip, the action row, and the widest list row (a schema
+ * field or a choice row) beside the scrollbar gutter the list reserves. The
+ * column's width is a property of the WINDOW, not of the page or the tab: a
+ * width that moved with either would resize the window on a switch.
+ */
+static int window_min_w(const rmgui_style_resolved_t *tab_rs)
+{
+    int widest = 2 * dpx(ACTION_W) + dpx(VAR_GAP);
+    int rows = fields_min_w();
+    int page;
+    if (settings_choices_w() > rows)
+        rows = settings_choices_w();
+    if (rows + RMGUI_SCROLL_BAR_WIDTH > widest)
+        widest = rows + RMGUI_SCROLL_BAR_WIDTH;
+    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
+        int w = strip_w(tab_rs, page);
+        if (w > widest)
+            widest = w;
+    }
+    return widest;
+}
+
+/* The group line of a schema tab, and the INTERFACE tab's. */
 #define GROUP_PROSE_FMT                                                       \
     "%s: %zu of %zu schema fields. SHARED is the typography deltas every "    \
     "class reads, the fallback palette, and the spacing spellings the KDL "   \
-    "decoder accepts."
+    "decoder accepts. Drag, step or type a value; * = nothing here reads it."
+#define INTERFACE_PROSE                                                       \
+    "INTERFACE: the colour scheme the whole sheet is recoloured with, the "   \
+    "class the interface is set in, and the font each class is assigned."
 
 /* Height of `text` wrapped at `width`; one line when it cannot be measured. */
 static int wrapped_h(const char *text, int width)
@@ -292,117 +315,64 @@ static int wrapped_h(const char *text, int width)
 }
 
 /*
- * The lowest column, `width` wide, that shows the choice rows (colour scheme
- * and fonts), the group strip, both prose lines at their longest spelling for
- * any group (the widest group label, the whole schema's count), the
- * field-page steps, ONE control row and the actions. A window at this height
- * pages the schema one row at a time and still has every control inside it.
+ * The tallest a tab's prose wraps to in a list `width` wide: the INTERFACE
+ * line, and the group line under every group label with the whole schema's
+ * count, which no group's own count is wider than.
  */
-static int window_min_h(int width)
+static int prose_max_h(int width)
 {
     char text[RMGUI_SHOWCASE_LINE_CAP];
-    const char *label = "SHARED";
     size_t fields = rmgui_style_schema_field_count();
-    int label_w = rmgui_font_measure(&g.font, label, strlen(label), body_px());
-    size_t i;
-    int height;
-    for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i) {
-        int w = rmgui_font_measure(&g.font, CLASSES[i].name,
-                                   strlen(CLASSES[i].name), body_px());
-        if (w > label_w) {
-            label_w = w;
-            label = CLASSES[i].name;
-        }
+    int w = width < dpx(INSPECTOR_TEXT_W) ? width : dpx(INSPECTOR_TEXT_W);
+    int tallest = wrapped_h(INTERFACE_PROSE, w);
+    int i;
+    for (i = -1; i < (int)RMGUI_STYLE_CLASS_COUNT; ++i) {
+        int h;
+        (void)snprintf(text, sizeof text, GROUP_PROSE_FMT,
+                       i < 0 ? "SHARED" : CLASSES[i].name, fields, fields);
+        h = wrapped_h(text, w);
+        if (h > tallest)
+            tallest = h;
     }
-    (void)snprintf(text, sizeof text, GROUP_PROSE_FMT, label, fields, fields);
-    height = wrapped_h(text, width < dpx(INSPECTOR_TEXT_W) ? width : dpx(INSPECTOR_TEXT_W));
-    (void)snprintf(text, sizeof text, PAGING_PROSE_FMT, fields, fields, fields,
-                   (int)fields, (int)fields);
-    height += wrapped_h(text, width);
-    return height + settings_choices_h() + 2 * dpx(GROUP_TAB_H) + dpx(VAR_ROW_H) +
-           dpx(ACTION_H) + 5 * dpx(VAR_GAP);
-}
-
-/* The last child `parent` holds, or `parent` itself when it has none. */
-static size_t last_child(size_t parent)
-{
-    size_t last = parent;
-    int child = rmgui_layout_links(&g.kernel, parent).first_child;
-    for (; child >= 0;
-         child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling)
-        last = (size_t)child;
-    return last;
+    return tallest;
 }
 
 /*
- * The inspector column the Settings window holds: the choice rows (the
- * Colour scheme that recolours the whole sheet, the Interface font class it
- * is set in, and the font each class is assigned), group tabs, the field page
- * it is showing, one control row per visible schema field, and the two
- * actions that make the page a playground rather than a viewer (RESET
- * reinstalls the loaded declaration, EXPORT writes the live one as KDL and
- * round-trips it).
+ * The lowest column `width` wide: the group strip, a list viewport holding
+ * the tallest prose and INSPECTOR_MIN_ROWS rows of the tallest kind under
+ * it, and the action row. At the top of any tab the first row then shows
+ * whole, so keyboard traversal enters the list, and a window at this height
+ * scrolls every row of every tab through that viewport.
  */
-int add_inspector(int parent)
+static int window_min_h(int width)
 {
-    const rmgui_style_snapshot_t *style = &g.style;
-    const rmgui_style_field_t *fields[256];
-    rmgui_layout_node_t column = node_new(node_id(TAG_INSPECTOR, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    int row_h = settings_choice_h() > dpx(VAR_ROW_H) ? settings_choice_h()
+                                                     : dpx(VAR_ROW_H);
+    return dpx(GROUP_TAB_H) + prose_max_h(width - RMGUI_SCROLL_BAR_WIDTH) +
+           INSPECTOR_MIN_ROWS * (row_h + dpx(VAR_GAP)) + dpx(ACTION_H) +
+           2 * dpx(VAR_GAP);
+}
+
+/* The group strip: one tab per group of the live page, each at its
+ * measured width. */
+static int add_group_strip(int column, const rmgui_style_resolved_t *tab_rs)
+{
     rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 1u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t steps = node_new(node_id(TAG_ROW, 96u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t actions = node_new(node_id(TAG_ROW, 97u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    size_t column_index = 0;
     size_t strip_index = 0;
-    size_t steps_index = 0;
-    size_t actions_index = 0;
-    size_t total;
-    size_t first;
-    size_t i;
-    int group;
-    int pages;
     int groups = group_count_of(g.page);
-
-    total = group_fields(g.page, g.group, fields,
-                         sizeof fields / sizeof fields[0]);
-    g.group_field_count = (int)total;
-    pages = field_page_count();
-    if (g.field_page >= pages)
-        g.field_page = pages - 1;
-    if (g.field_page < 0)
-        g.field_page = 0;
-    first = (size_t)g.field_page * (size_t)rows_per_page();
-
-    /*
-     * The column fills the window's content: it takes the height the window
-     * gives it (the row budget is measured from that height) and stretches
-     * across its width. Its LABELS stay intrinsic, so the width a narrower
-     * window takes away is track length, never a field name.
-     *
-     * `min_w` and `min_h` are filled in at the end of this function, once
-     * the rows exist: they are what the window measures its own minimum
-     * from, so a resize can never push a control out of the column, where
-     * the kernel marks it `clipped` and the focus router refuses it.
-     */
-    column.gap = dpx(VAR_GAP);
-    column.flex = 1;
-    column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&column, parent, &column_index) != 0)
-        return -1;
-    g.roles[column_index].role = ROLE_INSPECTOR;
-    g.inspector_node = column_index;
-    if (settings_choices_build((int)column_index) != 0)
-        return -1;
+    int group;
 
     strip.gap = dpx(VAR_GAP);
     strip.preferred_h = dpx(GROUP_TAB_H);
-    if (node_append(&strip, (int)column_index, &strip_index) != 0)
+    if (node_append(&strip, column, &strip_index) != 0)
         return -1;
     g.roles[strip_index].role = ROLE_GROUP_STRIP;
     for (group = 0; group < groups; ++group) {
         rmgui_layout_node_t tab = node_new(node_id(TAG_GROUP_TAB, (unsigned)group),
                                  RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
-        tab.preferred_w = dpx(GROUP_TAB_W);
+        tab.preferred_w = rmgui_tab_measure(&g.font, tab_rs,
+                                            group_label_at(g.page, group)).w;
         tab.preferred_h = dpx(GROUP_TAB_H);
         tab.focusable = 1;
         if (node_append(&tab, (int)strip_index, &index) != 0)
@@ -410,178 +380,175 @@ int add_inspector(int parent)
         g.roles[index].role = ROLE_GROUP_TAB;
         g.roles[index].page = group;
     }
-    if (add_paragraph((int)column_index,
-                      text_slot(NULL, GROUP_PROSE_FMT, group_label_of(g.group),
-                                total,
-                                SHOW(rmgui_style_schema_field_count)()),
-                      -1, 1, dpx(INSPECTOR_TEXT_W), 0) != 0)
-        return -1;
-
-    steps.gap = dpx(VAR_GAP);
-    steps.preferred_h = dpx(GROUP_TAB_H);
-    steps.align = RMGUI_LAYOUT_ALIGN_CENTER;
-    if (node_append(&steps, (int)column_index, &steps_index) != 0)
-        return -1;
-    {
-        rmgui_layout_node_t back = node_new(node_id(TAG_ACTION, 0), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-        rmgui_layout_node_t forward = node_new(node_id(TAG_ACTION, 1u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-        size_t index = 0;
-        back.preferred_w = dpx(PAGE_STEP_W);
-        back.preferred_h = dpx(GROUP_TAB_H);
-        back.focusable = 1;
-        forward.preferred_w = dpx(PAGE_STEP_W);
-        forward.preferred_h = dpx(GROUP_TAB_H);
-        forward.focusable = 1;
-        if (node_append(&back, (int)steps_index, &index) != 0)
-            return -1;
-        g.roles[index].role = ROLE_FIELD_STEP;
-        g.roles[index].channel = -1;
-        if (node_append(&forward, (int)steps_index, &index) != 0)
-            return -1;
-        g.roles[index].role = ROLE_FIELD_STEP;
-        g.roles[index].channel = 1;
-    }
-    /*
-     * Prose, not a name, and on its own line of the column: it wraps to the
-     * inspector's width instead of being elided inside the 26 px step row.
-     *
-     * Its NODE is remembered because the row budget is measured from this
-     * column: the digits this line prints move with the paging it describes,
-     * so a budget that trusted its arranged height would depend on the field
-     * page it is showing (and publish 4 pages on one and 5 on the next).
-     * inspector_rows_that_fit() therefore reserves the height of the longest
-     * spelling this sentence can ever take for the group, which is a
-     * function of the group alone.
-     */
-    if (add_paragraph((int)column_index,
-                      text_slot(NULL, PAGING_PROSE_FMT,
-                                total == 0 ? 0 : first + 1u,
-                                total == 0 ? 0
-                                : (first + (size_t)rows_per_page() < total
-                                       ? first + (size_t)rows_per_page()
-                                       : total),
-                                total, g.field_page + 1, pages),
-                      -1, 1, 0, 0) != 0)
-        return -1;
-    g.paging_node = last_child(column_index);
-
-    g.variable_count = 0;
-    for (i = first;
-         i < total && g.variable_count < rows_per_page(); ++i) {
-        if (add_variable_row((int)column_index, g.variable_count, fields[i],
-                             style) != 0)
-            return -1;
-        ++g.variable_count;
-    }
-
-    actions.gap = dpx(VAR_GAP);
-    actions.preferred_h = dpx(ACTION_H);
-    if (node_append(&actions, (int)column_index, &actions_index) != 0)
-        return -1;
-    {
-        rmgui_layout_node_t reset = node_new(node_id(TAG_ACTION, 2u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-        rmgui_layout_node_t export_button = node_new(node_id(TAG_ACTION, 3u),
-                                           RMGUI_LAYOUT_NODE_KIND_BUTTON);
-        size_t index = 0;
-        reset.preferred_w = dpx(ACTION_W);
-        reset.preferred_h = dpx(ACTION_H);
-        reset.focusable = 1;
-        export_button.preferred_w = dpx(ACTION_W);
-        export_button.preferred_h = dpx(ACTION_H);
-        export_button.focusable = 1;
-        if (node_append(&reset, (int)actions_index, &index) != 0)
-            return -1;
-        g.roles[index].role = ROLE_RESET;
-        if (node_append(&export_button, (int)actions_index, &index) != 0)
-            return -1;
-        g.roles[index].role = ROLE_EXPORT;
-    }
-    /*
-     * The rows exist now, so the column can claim what they cannot give up —
-     * the rows on THIS page, measured from the declaration, and every row
-     * any page can show, so the window keeps one minimum across pages and
-     * field pages — and the height of one field page of one row.
-     */
-    {
-        int minimum = inspector_min_w(column_index);
-        int window_minimum = window_min_w();
-        rmgui_layout_node_t declared = node_declared(column_index);
-        declared.min_w = window_minimum > minimum ? window_minimum : minimum;
-        declared.min_h = window_min_h(declared.min_w);
-        if (rmgui_layout_update(&g.kernel, column_index, &declared) != 0)
-            return -1;
-    }
     return 0;
 }
 
 /*
- * How many control rows the arranged inspector column can hold, from the
- * column the kernel just produced: its height less what its non-row children
- * (the choice rows, the group strip, the two prose lines, the field-page
- * steps and the action row) took, divided by a row plus its gap.
- *
- * This is the vertical half of the same property the column's `min_w` gives
- * horizontally. A row the column cannot hold is not shrunk — it is arranged
- * below the column's edge, where `clipped` makes it unfocusable, so its value
- * readout publishes a hotspot no pointer can use. Paging to what fits is the
- * only answer that keeps every row of every field page reachable at every
- * sheet height.
+ * The open tab's list: a SCROLL_Y viewport growing from a one-pixel basis
+ * into the column's free height, its scroll state keyed by its node id (so
+ * the offset survives every rebuild), over a column of the tab's prose and
+ * a column of its rows, whose index is returned in *rows.
  */
-int inspector_rows_that_fit(void)
+static int add_list(int column, const char *prose, size_t *rows)
 {
-    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
-    int child;
-    int others = 0;
-    int fixed = 0;
-    int gap;
-    int row_h = dpx(VAR_ROW_H);
-    int budget;
+    rmgui_layout_node_t list = node_new(node_id(TAG_INSPECTOR, 1u), RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    rmgui_layout_node_t content = node_new(node_id(TAG_INSPECTOR, 2u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t row_column = node_new(node_id(TAG_INSPECTOR, 3u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_scroll_t scroll;
+    size_t list_index = 0;
+    size_t content_index = 0;
+    uint16_t handle = 0;
 
-    if (snapshot == NULL || g.inspector_node == 0 ||
-        g.inspector_node >= snapshot->node_count)
-        return rows_per_page();
-    gap = node_declared(g.inspector_node).gap;
-    if (g.variable_count > 0)
-        row_h = snapshot->nodes[g.variable_nodes[0]].rect.h;
-    if (row_h <= 0)
-        row_h = dpx(VAR_ROW_H);
-    for (child = rmgui_layout_links(&g.kernel, g.inspector_node).first_child;
-         child >= 0;
-         child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling) {
-        int slot;
-        int is_row = 0;
-        int height = snapshot->nodes[child].rect.h;
-        for (slot = 0; slot < g.variable_count; ++slot) {
-            if (g.variable_nodes[slot] == (size_t)child)
-                is_row = 1;
-        }
-        if (is_row)
-            continue;
-        if ((size_t)child == g.paging_node) {
-            /* The longest spelling this line can take for the group: every
-             * number it prints is bounded by the group's field count, and
-             * the page count cannot exceed it either (one row per page). The
-             * budget reserves that height, so it is a function of the group
-             * and the sheet, never of the field page being shown. */
-            char worst[RMGUI_SHOWCASE_LINE_CAP];
-            size_t fields = (size_t)g.group_field_count;
-            int worst_w = 0;
-            int worst_h = 0;
-            (void)snprintf(worst, sizeof worst, PAGING_PROSE_FMT, fields,
-                           fields, fields, g.group_field_count,
-                           g.group_field_count);
-            if (rmgui_font_measure_layout(&g.font, worst, body_px(),
-                                      snapshot->nodes[child].rect.w,
-                                      &worst_w, &worst_h) == 0 &&
-                worst_h > height)
-                height = worst_h;
-        }
-        fixed += height;
-        ++others;
+    memset(&scroll, 0, sizeof scroll);
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
+    if (rmgui_layout_scroll_declare(&g.kernel, list.id, &scroll, &handle) != 0)
+        return -1;
+    if (g.inspector_scroll_top) {
+        rmgui_scroll_t *state = rmgui_layout_scroll_state(&g.kernel, handle);
+        if (state == NULL)
+            return -1;
+        state->offset_y = 0;
+        g.inspector_scroll_top = 0;
     }
-    budget = snapshot->nodes[g.inspector_node].rect.h - fixed -
-             (others > 0 ? (others - 1) * gap : 0);
-    return budget / (row_h + gap);
+    list.scroll = handle;
+    list.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    list.flex = 1;
+    list.preferred_h = 1;
+    list.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&list, column, &list_index) != 0)
+        return -1;
+    g.roles[list_index].role = ROLE_SCROLLBAR;
+    g.roles[list_index].specimen = -1;
+    g.roles[list_index].slot = (int)handle;
+
+    content.gap = dpx(VAR_GAP);
+    content.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    row_column.gap = dpx(VAR_GAP);
+    row_column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&content, (int)list_index, &content_index) != 0 ||
+        add_paragraph((int)content_index, prose, -1, 1, dpx(INSPECTOR_TEXT_W), 0) != 0 ||
+        node_append(&row_column, (int)content_index, rows) != 0)
+        return -1;
+    g.inspector_scroll_node = list_index;
+    g.inspector_scroll = handle;
+    g.inspector_rows = *rows;
+    return 0;
+}
+
+/* RESET reinstalls the loaded declaration; EXPORT writes the live one as
+ * KDL and round-trips it. */
+static int add_actions(int column)
+{
+    rmgui_layout_node_t actions = node_new(node_id(TAG_ROW, 97u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t reset = node_new(node_id(TAG_ACTION, 2u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    rmgui_layout_node_t export_button = node_new(node_id(TAG_ACTION, 3u),
+                                                 RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    size_t actions_index = 0;
+    size_t index = 0;
+
+    actions.gap = dpx(VAR_GAP);
+    actions.preferred_h = dpx(ACTION_H);
+    reset.preferred_w = export_button.preferred_w = dpx(ACTION_W);
+    reset.preferred_h = export_button.preferred_h = dpx(ACTION_H);
+    reset.focusable = export_button.focusable = 1;
+    if (node_append(&actions, column, &actions_index) != 0 ||
+        node_append(&reset, (int)actions_index, &index) != 0)
+        return -1;
+    g.roles[index].role = ROLE_RESET;
+    if (node_append(&export_button, (int)actions_index, &index) != 0)
+        return -1;
+    g.roles[index].role = ROLE_EXPORT;
+    return 0;
+}
+
+/*
+ * The inspector column the Settings window holds: the group tabs, the open
+ * tab's rows in one scrolled list — one control row per schema field of the
+ * group, or the INTERFACE tab's choice rows (the Colour scheme that
+ * recolours the whole sheet, the Interface font class it is set in, and the
+ * font each class is assigned) — and the two actions that make the page a
+ * playground rather than a viewer.
+ *
+ * The column fills the window's content and the list takes the height the
+ * strip and the actions leave. Its LABELS stay intrinsic, so the width a
+ * narrower window takes away is track length, never a field name. `min_w`
+ * and `min_h` are claimed once the rows exist: they are what the window
+ * measures its own minimum from, so a resize can never push a control out
+ * of the column sideways, and the list keeps INSPECTOR_MIN_ROWS rows in
+ * view.
+ */
+int add_inspector(int parent)
+{
+    const rmgui_style_field_t *fields[RMGUI_SHOWCASE_MAX_VARIABLES];
+    rmgui_layout_node_t column = node_new(node_id(TAG_INSPECTOR, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t declared;
+    rmgui_style_resolved_t tab_rs;
+    size_t column_index = 0;
+    size_t rows = 0;
+    size_t total = group_fields(g.page, g.group, NULL, 0);
+    int interface = g.group == interface_group(g.page);
+    int minimum;
+    size_t i;
+
+    if (total > RMGUI_SHOWCASE_MAX_VARIABLES) {
+        char message[RMGUI_SHOWCASE_MESSAGE_CAP];
+        (void)snprintf(message, sizeof message,
+                       "group %s has %zu schema fields, more than "
+                       "RMGUI_SHOWCASE_MAX_VARIABLES=%d rows",
+                       group_label_of(g.group), total,
+                       (int)RMGUI_SHOWCASE_MAX_VARIABLES);
+        note_diagnostic(message);
+        return -1;
+    }
+    (void)group_fields(g.page, g.group, fields, RMGUI_SHOWCASE_MAX_VARIABLES);
+    g.group_field_count = (int)total;
+    if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0)
+        return -1;
+
+    column.gap = dpx(VAR_GAP);
+    column.flex = 1;
+    column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&column, parent, &column_index) != 0)
+        return -1;
+    g.roles[column_index].role = ROLE_INSPECTOR;
+    g.inspector_node = column_index;
+    if (add_group_strip((int)column_index, &tab_rs) != 0 ||
+        add_list((int)column_index,
+                 interface ? INTERFACE_PROSE
+                           : text_slot(NULL, GROUP_PROSE_FMT,
+                                       group_label_of(g.group), total,
+                                       SHOW(rmgui_style_schema_field_count)()),
+                 &rows) != 0)
+        return -1;
+    if (interface) {
+        if (settings_choices_build((int)rows) != 0)
+            return -1;
+    } else {
+        for (i = 0; i < total; ++i) {
+            if (add_variable_row((int)rows, (int)i, fields[i], &g.style) != 0)
+                return -1;
+            g.variable_count = (int)i + 1;
+        }
+    }
+    if (add_actions((int)column_index) != 0)
+        return -1;
+
+    minimum = inspector_min_w(rows) + RMGUI_SCROLL_BAR_WIDTH;
+    declared = node_declared(column_index);
+    declared.min_w = window_min_w(&tab_rs);
+    if (minimum > declared.min_w)
+        declared.min_w = minimum;
+    declared.min_h = window_min_h(declared.min_w);
+    return rmgui_layout_update(&g.kernel, column_index, &declared);
+}
+
+rmgui_scroll_t *inspector_scroll_state(void)
+{
+    if (g.inspector_scroll == 0)
+        return NULL;
+    return rmgui_layout_scroll_state(&g.kernel, g.inspector_scroll);
 }
 
 /* ------------------------------------------------------ the playground */
@@ -620,40 +587,8 @@ int rmgui_showcase_select_group(int group)
                          &focus) != 0)
         return -1;
     g.group = group;
-    g.field_page = 0;
     g.value_row = -1;
-    g.structure_dirty = 1;
-    return rmgui_showcase_frame();
-}
-
-int rmgui_showcase_field_page(void)
-{
-    return g.field_page;
-}
-
-int rmgui_showcase_field_page_count(void)
-{
-    return playground_active() ? field_page_count() : 0;
-}
-
-int rmgui_showcase_select_field_page(int field_page)
-{
-    int pages = rmgui_showcase_field_page_count();
-    if (!g.ready)
-        return -1;
-    if (!playground_active()) {
-        note_diagnostic("settings window is closed");
-        return -1;
-    }
-    /* Wrap, so the two step controls reach every field without a dead end. */
-    if (field_page < 0)
-        field_page = pages - 1;
-    if (field_page >= pages)
-        field_page = 0;
-    if (field_page == g.field_page)
-        return 0;
-    g.field_page = field_page;
-    g.value_row = -1;
+    g.inspector_scroll_top = 1;
     g.structure_dirty = 1;
     return rmgui_showcase_frame();
 }

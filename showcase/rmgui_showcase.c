@@ -388,12 +388,13 @@ int playground_active(void)
     return settings_is_open();
 }
 
-/* The shared tokens, plus the templates of the classes a class page hosts. */
+/* The shared tokens, the templates of the classes a class page hosts, and
+ * INTERFACE. */
 int group_count_of(int page)
 {
     if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
         return 0;
-    return 1 + (int)PAGES[page].class_count;
+    return interface_group(page) + 1;
 }
 
 /* The record of `class_id` in `states`, from the host's declaration at the
@@ -842,7 +843,6 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     g.baseline = g.style;
     g.page = 0;
     g.group = 1; /* the live page's own template, not the shared tokens */
-    g.field_page = 0;
     g.hover_node = -1;
     g.press_node = -1;
     g.live_specimen = -1;
@@ -858,8 +858,6 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     /* g.scheme is RMGUI_STYLE_SCHEME_DEFAULT: the builtin's own colours. */
     for (choice = 0; choice < CHOICE_COUNT; ++choice)
         settings_choice_reset((settings_choice_t)choice);
-    /* The first frame measures the real budget; this is where it starts. */
-    g.rows_per_page = RMGUI_SHOWCASE_MAX_VARIABLES;
     g.structure_dirty = 1;
     g.ready = 1;
     return rmgui_showcase_frame();
@@ -1029,33 +1027,6 @@ int rmgui_showcase_frame(void)
     if (rmgui_layout_arrange(&g.kernel, g.root,
                              (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
         return -1;
-    /*
-     * Page the inspector's field list to what the window's arranged column
-     * can hold, in both directions: a shorter window gives rows back, a
-     * taller one takes them again. The measurement is a function of the
-     * column and the group alone (the paging line's height is reserved at its
-     * longest spelling), so one re-arrange is the fixed point and the guard
-     * is a belt.
-     */
-    if (settings_is_open()) {
-        int guard;
-        for (guard = 0; guard < 4; ++guard) {
-            int fits = inspector_rows_that_fit();
-            if (fits > RMGUI_SHOWCASE_MAX_VARIABLES)
-                fits = RMGUI_SHOWCASE_MAX_VARIABLES;
-            if (fits < 1)
-                fits = 1;
-            if (fits == rows_per_page())
-                break;
-            g.rows_per_page = fits;
-            g.structure_dirty = 1;
-            if (build_page() != 0)
-                return -1;
-            if (rmgui_layout_arrange(&g.kernel, g.root,
-                                     (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
-                return -1;
-        }
-    }
     {
         const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
         g.node_count = snapshot != NULL ? (int)snapshot->node_count : 0;
@@ -1066,6 +1037,13 @@ int rmgui_showcase_frame(void)
         restore_focus();
         input_rebuilt();
     }
+    /* Keyboard traversal lands on a row the viewport shows whole; the list
+     * then scrolls its neighbours into view, so the next step finds them
+     * unclipped. */
+    if (settings_reveal_focus() &&
+        rmgui_layout_arrange(&g.kernel, g.root,
+                             (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
+        return -1;
     ++g.frame_serial;
     refresh_specimens(&g.style);
     refresh_variables(&g.style);

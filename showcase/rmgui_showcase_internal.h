@@ -10,7 +10,7 @@
  *   rmgui_showcase_vars.c       style variables, edits, typed value entry
  *   rmgui_showcase_pages.c      the page frame: top bar, heading, body, status
  *   rmgui_showcase_classes.c    the class pages: live elements and extras
- *   rmgui_showcase_inspector.c  the inspector column and its paging
+ *   rmgui_showcase_inspector.c  the inspector column and its scrolled tabs
  *   rmgui_showcase_settings.c   the floating Settings window
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
  *   rmgui_showcase_desktop.c    the window-frame desktop preview
@@ -82,10 +82,9 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 #define DEMO_CHILD_PAD_X 4
 #define DEMO_CHILD_PAD_Y 1
 
-/* The inspector column. Only the controls are fixed-width: the label is
- * intrinsic and the column is as wide as its widest row, never a
- * hand-tuned constant. */
-#define GROUP_TAB_W 120
+/* The inspector column. Only the controls are fixed-width: the label and
+ * the group tabs are intrinsic and the column is as wide as its widest row,
+ * never a hand-tuned constant. */
 #define GROUP_TAB_H 26
 #define VAR_ROW_H 24
 #define VAR_CHANNEL_W 48
@@ -96,7 +95,6 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 #define VAR_VALUE_W 104
 #define VAR_CYCLE_W 96
 #define VAR_GAP 4
-#define PAGE_STEP_W 26
 #define ACTION_W 132
 #define ACTION_H 26
 /* Three host-painted rows at least: generation and export verdict (wrapped,
@@ -106,12 +104,10 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 /* Prose in the inspector column wraps at this width instead of widening the
  * column to fit one long line. */
 #define INSPECTOR_TEXT_W 320
-/* The field-page line, spelled once: the inspector prints it with the range
- * it is showing, and the row budget measures it with the widest numbers the
- * group could ever put in it (inspector_rows_that_fit). */
-#define PAGING_PROSE_FMT                                                      \
-    "fields %zu-%zu of %zu, page %d/%d - drag, step or type a value; "        \
-    "* = nothing here reads it"
+/* Rows the inspector's scrolled list shows at least: the row holding the
+ * focus and one on each side, so keyboard traversal always finds the next
+ * row unclipped (settings_reveal_focus). */
+#define INSPECTOR_MIN_ROWS 3
 
 #define MAX_TEXT_SLOTS 256
 #define SPECIMEN_TEXT_CAP 64
@@ -133,9 +129,10 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 #define IMAGE_W 64
 #define IMAGE_H 48
 
-/* Group 0 is the shared tokens (four schema sections); groups 1.. are the
- * templates of the classes this page hosts. Paging the schema this way is
- * what keeps the arranged tree under RMGUI_LAYOUT_MAX_NODES. */
+/* Group 0 is the shared tokens (three schema sections); groups 1.. are the
+ * templates of the classes this page hosts; the last group is INTERFACE (the
+ * colour scheme and the fonts, no schema field). Splitting the schema this
+ * way is what keeps the arranged tree under RMGUI_LAYOUT_MAX_NODES. */
 #define GROUP_SHARED 0
 
 typedef enum {
@@ -159,7 +156,6 @@ typedef enum {
     ROLE_DEMO_BOX,    /* ... or as a list row */
     ROLE_SCROLLBAR,
     ROLE_GROUP_TAB,   /* inspector group selector */
-    ROLE_FIELD_STEP,  /* previous/next field page */
     ROLE_VAR_TRACK,   /* draggable channel of one schema field */
     ROLE_VAR_STEP,    /* single-unit -/+ on a metric */
     ROLE_VAR_CYCLE,   /* next declared name of a text style */
@@ -182,8 +178,8 @@ typedef struct {
     int slot;      /* ROLE_TEXT: text slot; ROLE_SCROLLBAR: scroll handle */
     int dim;       /* ROLE_TEXT: paint in the dim palette colour */
     int variable;  /* ROLE_VAR_*: index into g.variables */
-    int channel;   /* ROLE_VAR_TRACK: rgba channel; VAR_STEP/FIELD_STEP/
-                    * STRIP_STEP: +-1 */
+    int channel;   /* ROLE_VAR_TRACK: rgba channel; VAR_STEP/STRIP_STEP:
+                    * +-1 */
     int cell;      /* ROLE_EXHIBIT: the page-local cell id its hooks key on;
                     * ROLE_CHOICE*: the settings_choice_t */
 } node_role_t;
@@ -567,7 +563,6 @@ struct showcase_state {
      * one field written, handed to install_candidate. */
     rmgui_style_snapshot_t baseline;
     int group;
-    int field_page;
     int edits;
     char diagnostic[RMGUI_SHOWCASE_MESSAGE_CAP];
     rmgui_variable_t variables[RMGUI_SHOWCASE_MAX_VARIABLES];
@@ -579,13 +574,15 @@ struct showcase_state {
                           [RMGUI_SHOWCASE_MAX_CHANNELS];
     int variable_count;
     int group_field_count;
-    /* How many control rows one field page shows: NOT a constant, because a
-     * row the column cannot hold is a row the kernel clips and the focus
-     * router refuses. Re-measured from the arranged column every time the
-     * tree is rebuilt, bounded above by the side tables' capacity. */
-    int rows_per_page;
     size_t inspector_node;
-    size_t paging_node; /* the field-page prose, whose height the budget fixes */
+    /* The open tab's scrolled list, as add_inspector last built it: the
+     * SCROLL node, its scroll-state handle (0 while the inspector is not in
+     * the tree) and the column its rows are the children of. */
+    size_t inspector_scroll_node;
+    uint16_t inspector_scroll;
+    size_t inspector_rows;
+    /* The next add_inspector starts the list at its top (a new tab). */
+    int inspector_scroll_top;
     char export_text[RMGUI_SHOWCASE_EXPORT_CAP];
     char export_status[RMGUI_SHOWCASE_MESSAGE_CAP];
     size_t export_bytes;
@@ -649,7 +646,7 @@ static inline int body_px(void)
 #define TAG_INNER 11u
 #define TAG_PANEL 12u
 /* Inspector nodes. Ids are stable per (tag, index), so the retained tree is
- * rebuilt identically whenever the group or the field page changes. */
+ * rebuilt identically whenever the group changes or the window resizes. */
 #define TAG_BODY 13u
 #define TAG_INSPECTOR 14u
 #define TAG_GROUP_TAB 15u
@@ -786,8 +783,9 @@ int push_hotspot(const char *kind, const char *label, int page, rmgui_rect_t rec
  *                      when it shows (build_page calls it right after the
  *                      page VBOX, before the page body); 0, or -1 refused;
  *   settings_pointer   sees every pointer event first while the window
- *                      shows; 1 when the chrome consumed it (move, resize,
- *                      controls). Events on the window's content fall
+ *                      shows; 1 when the window consumed it (move, resize,
+ *                      controls, and the inspector list's wheel and
+ *                      scrollbar). Other events on the window's content fall
  *                      through (0) to the host router, which routes the
  *                      inspector's nodes like any other;
  *   settings_paint     paints ROLE_SETTINGS node `index` (the chrome);
@@ -797,6 +795,15 @@ int push_hotspot(const char *kind, const char *label, int page, rmgui_rect_t rec
  *   settings_is_open   1 while open and not minimized (the inspector shows);
  *   settings_is_shown  1 while open, minimized or not (the button is SELECTED);
  *   settings_hotspots  publishes the window's named targets (push_hotspot);
+ *   settings_reveal_focus  after an arrangement: when the focus moved onto
+ *                      a row of the inspector's list since the last call,
+ *                      scrolls that row and one row on each side into the
+ *                      viewport; 1 when the offset changed (the caller
+ *                      arranges again), else 0;
+ *   settings_prepare_traversal  before Tab: reveals the focused list row
+ *                      and its neighbours if a wheel hid them, then arranges
+ *                      so focus_traverse sees the next stop; 0, or -1 on
+ *                      an arrangement failure;
  *   settings_line      the SETTINGS receipt body (static storage).
  */
 int  settings_build(int root_layer);
@@ -810,17 +817,18 @@ void settings_rescale(int from_percent, int to_percent);
 int  settings_is_open(void);
 int  settings_is_shown(void);
 int  settings_hotspots(void);
+int  settings_reveal_focus(void);
+int  settings_prepare_traversal(void);
 const char *settings_line(void);
 /*
- * The Settings window's choice rows at the top of the inspector, each a
+ * The Settings window's choice rows, the INTERFACE tab's content, each a
  * library dropdown: Colour scheme lists rmgui_style_scheme_name of every
  * scheme, Interface font the generic classes, and each class's font row
  * every font of the font table by its readable name.
  *   settings_choices_build   appends every row, in settings_choice_t order,
- *                            under the inspector column `column`; 0, or -1
- *                            refused;
- *   settings_choices_h       the rows' heights, each with the column gap
- *                            under it, for the column's minimum;
+ *                            under the column `column`; 0, or -1 refused;
+ *   settings_choices_w       the narrowest column holding every row;
+ *   settings_choice_h        the tallest row;
  *   settings_choice_reset    closes the dropdown and selects the value in
  *                            force, keeping the focus it holds;
  *   settings_choice_sync     settings_choice_reset, unless the dropdown is
@@ -830,7 +838,8 @@ const char *settings_line(void);
  *   settings_choice_paint    paints a ROLE_CHOICE or ROLE_CHOICE_OPTION node.
  */
 int  settings_choices_build(int column);
-int  settings_choices_h(void);
+int  settings_choices_w(void);
+int  settings_choice_h(void);
 void settings_choice_reset(settings_choice_t choice);
 void settings_choice_sync(settings_choice_t choice);
 rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
@@ -919,8 +928,12 @@ const unsigned char *class_font_bytes(font_class_t cls, font_variant_t variant,
 /* rmgui_showcase_vars.c */
 size_t group_fields(int page, int group,
                     const rmgui_style_field_t **out, size_t cap);
-int rows_per_page(void);
-int field_page_count(void);
+/* The INTERFACE group of page `page` (0 <= page < RMGUI_SHOWCASE_PAGE_COUNT):
+ * its last group. */
+int interface_group(int page);
+/* The tab label of group `group` of page `page`; "" out of range. */
+const char *group_label_at(int page, int group);
+/* group_label_at of the live page while the playground is active, else "". */
 const char *group_label_of(int group);
 rmgui_var_kind_t var_kind_of(const rmgui_style_field_t *row);
 const char *text_style_name_of(int value);
@@ -975,8 +988,16 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
                        const rmgui_style_snapshot_t *style);
 
 /* rmgui_showcase_inspector.c */
+/*
+ * The inspector column under `parent`: the group strip, the open tab's rows
+ * in one scrolled list, and the RESET / EXPORT actions; 0, or -1 refused
+ * (a group with more rows than RMGUI_SHOWCASE_MAX_VARIABLES sets the
+ * diagnostic).
+ */
 int add_inspector(int parent);
-int inspector_rows_that_fit(void);
+/* The live scroll state of the inspector's list; NULL while it is not in
+ * the tree. */
+rmgui_scroll_t *inspector_scroll_state(void);
 
 /* rmgui_showcase_kernel.c */
 int add_kernel_body(int sheet);

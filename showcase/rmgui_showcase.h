@@ -82,11 +82,13 @@
  */
 #define RMGUI_SHOWCASE_MAX_SPECIMENS 40
 /*
- * Inspector rows visible at once. The bound is the node cap: a
- * whole-snapshot inspector has hundreds of nodes and does not fit under
- * RMGUI_LAYOUT_MAX_NODES, so the schema is paged by group and then by field page.
+ * Control rows one inspector tab holds: every schema field of its group, in
+ * one scrolled column. A whole-snapshot inspector has hundreds of nodes and
+ * does not fit under RMGUI_LAYOUT_MAX_NODES, so the schema is split into
+ * groups (tabs); the largest group must fit here, and a group that does not
+ * refuses the frame with a diagnostic rather than dropping rows.
  */
-#define RMGUI_SHOWCASE_MAX_VARIABLES 16
+#define RMGUI_SHOWCASE_MAX_VARIABLES 64
 /* Channels of one control row: four for a colour, one for a metric. */
 #define RMGUI_SHOWCASE_MAX_CHANNELS 4
 /* The encoded declaration is ~4 KB; the cap leaves room for a schema that
@@ -347,7 +349,12 @@ const char *rmgui_showcase_emit_line(int index);
  * ("event=- ..." before the first).
  */
 const char *rmgui_showcase_input_line(void);
-/* The Settings window: open, minimized, frame, minimum and focus state. */
+/*
+ * The Settings window: open, minimized, frame, minimum, the open tab's rows,
+ * its scroll offset and maximum, the rows wholly inside the viewport
+ * (`shown=FIRST-LAST`, `-` for none) and the row holding the focus
+ * (`focus-row`, -1 for none), and whether the focus is in the window.
+ */
 const char *rmgui_showcase_settings_line(void);
 /*
  * The exhibit record: one line per public identifier the page has shown
@@ -366,7 +373,8 @@ int rmgui_showcase_exhibit_dropped(void);
  * The style-variable playground. One control row per schema field of the
  * selected group; a group is either the shared tokens or the live page's own
  * template, so "which variables" is answered by the table and by the page,
- * never by a hand-written list here.
+ * never by a hand-written list here. The last group of every page is
+ * INTERFACE: the colour scheme and the fonts, and no schema field.
  */
 typedef enum {
     RMGUI_VAR_INT,
@@ -422,10 +430,7 @@ int rmgui_showcase_group_count(void);
 const char *rmgui_showcase_group_label(int group);
 int rmgui_showcase_group(void);
 int rmgui_showcase_select_group(int group);
-int rmgui_showcase_field_page(void);
-int rmgui_showcase_field_page_count(void);
-int rmgui_showcase_select_field_page(int field_page);
-/* Schema rows of the selected group, total and visible. */
+/* Schema rows of the selected group; every one is a control row. */
 int rmgui_showcase_group_field_count(void);
 int rmgui_showcase_variable_count(void);
 int rmgui_showcase_variable(int index, rmgui_variable_t *out);
