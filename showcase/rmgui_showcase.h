@@ -295,22 +295,24 @@ const char *rmgui_showcase_motion_line(void);
 /*
  * The EFFECTS page's state as the last frame painted it, one line; "" off
  * the EFFECTS page:
- *   `clock=<ms> moving=<0|1> wake=<ms> seed=<n>
- *    confetti=live:<n>/256,spawned:<n>,refused:<n>,out:<n>,digest:<fnv8>
- *    sparks=live:<n>/128,lit:<n> trail=live:<n>/96
- *    parallax=far:<x>,<y>,near:<x>,<y> glow=<x>,<y>|off
- *    stop0=#rrggbb surface=#rrggbb`.
- * `moving` is 1 while a particle lives, a parallax spring is off its
- * target, drift is on or a pointer emitter is still armed; `wake` what
- * rmgui_showcase_advance(0) reports; `seed` the generator's seed
- * (rmgui_showcase_seed plus the Seed button's presses). `spawned` is the
- * last confetti burst's count and `refused` every confetti particle a full
- * pool refused since the page was entered; `out` counts live confetti whose
- * position lies outside the page body; `digest` is the FNV-1a of every
- * confetti slot's fields. `lit` counts the live spark heads the sparks'
- * last paint brightened. `parallax` gives the star tiles' offsets, `glow`
- * the pointer glow's centre, `stop0` the backdrop base palette's entry 0
- * and `surface` the style's surface colour.
+ *   `clock=<ms> moving=<0|1> wake=<0|1> seed=<n> burst=<name>
+ *    knobs=count:<n>,gravity:<px/s2>,drag:<n>,spread:<deg>,shape:<SHAPE>,
+ *          blend:<auto|OVER|ADD>
+ *    last=burst:<name>,spawned:<n>,x:<x>,y:<y>|none
+ *    live=<pool>:<n>,... refused=<n> out=<n> box=<x0>,<y0>,<x1>,<y1>|none
+ *    digest=<fnv8>`.
+ * `burst` is the active burst (confetti sparks fireworks embers smoke
+ * shockwave glitter snow coins) and `knobs` its parameters (gravity in the
+ * device px/s^2 used). `last` is the last click's burst, the count it
+ * spawned and the device point it was emitted at. `live` counts the live
+ * particles of every pool: one per burst, then `stars` (the fireworks'
+ * second emission) and `trail`. `moving` is 1 while a particle lives or a
+ * pointer emitter is still armed; `wake` what rmgui_showcase_advance(0)
+ * reports; `seed` the generator's seed (rmgui_showcase_seed plus the Seed
+ * button's presses). `refused` counts every particle a full pool refused
+ * since the page was entered; `out` the live particles whose position lies
+ * outside the page body; `box` the inclusive bounds of every live position;
+ * `digest` the FNV-1a of every slot's fields over every pool.
  */
 const char *rmgui_showcase_effects_line(void);
 /*
