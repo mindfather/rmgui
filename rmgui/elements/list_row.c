@@ -96,6 +96,9 @@ static void list_pointer(rmgui_list_row_t *self, const rmgui_rect_t *rows,
 
     self->hover = hit < self->count ? (uint16_t)hit : RMGUI_LIST_ROW_NONE;
     res->consumed = (uint8_t)(hit < self->count || held != RMGUI_LIST_ROW_NONE);
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && hit < self->count &&
+        !enabled)
+        res->kind = RMGUI_INPUT_RESULT_REFUSED;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
         if (hit < self->count && enabled)
             self->pressed = (uint16_t)hit;

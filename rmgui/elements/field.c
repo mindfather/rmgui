@@ -203,13 +203,20 @@ typedef struct {
 static int metrics_valid(const rmgui_field_metrics_t *m)
 {
     return m->font != NULL && m->font_px > 0 && m->line_height > 0 &&
-           m->line_height <= UINT16_MAX && m->min_rows > 0;
+           m->line_height <= UINT16_MAX && m->min_rows > 0 &&
+           m->scale_percent >= 1 && m->scale_percent <= 400;
 }
 
 static int metrics_equal(const rmgui_field_metrics_t *a, const rmgui_field_metrics_t *b)
 {
     return a->font == b->font && a->font_px == b->font_px && a->line_height == b->line_height &&
-           a->min_rows == b->min_rows;
+           a->min_rows == b->min_rows && a->scale_percent == b->scale_percent;
+}
+
+static int bar_width(const rmgui_field_metrics_t *metrics)
+{
+    int width = (RMGUI_SCROLL_BAR_WIDTH * metrics->scale_percent + 50) / 100;
+    return width > 0 ? width : 1;
 }
 
 static field_flow_t flow_of(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
@@ -319,8 +326,8 @@ static int flow_full(rmgui_field_layout_t *layout, const rmgui_field_t *self)
     layout->has_bar = 0;
     f = flow_of(layout, self);
     if (flow_scan(layout, &f) != 0) return -1;
-    if (layout->rows > rows_cap && layout->content.w > RMGUI_SCROLL_BAR_WIDTH) {
-        layout->wrap_w = layout->content.w - RMGUI_SCROLL_BAR_WIDTH;
+    if (layout->rows > rows_cap && layout->content.w > bar_width(&layout->metrics)) {
+        layout->wrap_w = layout->content.w - bar_width(&layout->metrics);
         layout->has_bar = 1;
         f.wrap_w = layout->wrap_w;
         if (flow_scan(layout, &f) != 0) return -1;
@@ -521,11 +528,12 @@ static void place_bar(rmgui_field_layout_t *layout)
     }
     layout->bar.axes = RMGUI_SCROLL_AXES_Y;
     layout->bar.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    layout->bar.thickness = RMGUI_SCROLL_BAR_WIDTH;
+    layout->bar.scale_percent = layout->metrics.scale_percent;
     layout->bar.offset_y = (int)layout->first * line_height;
-    rmgui_scroll_layout(&layout->bar, (int)layout->rows * line_height, view_h,
-                        layout->content.x + layout->content.w - RMGUI_SCROLL_BAR_WIDTH,
-                        layout->content.y, view_h);
+    rmgui_scroll_layout(&layout->bar, layout->content.w,
+                        (int)layout->rows * line_height,
+                        (rmgui_rect_t){layout->content.x, layout->content.y,
+                                       layout->content.w, view_h});
 }
 
 /* Copy the field's caret/view state into the layout and derive the window,
@@ -689,7 +697,7 @@ static int bar_flipped(const rmgui_field_layout_t *layout, const rmgui_field_t *
     int exceeds = 0;
 
     *flipped = 0;
-    if (layout->content.w <= RMGUI_SCROLL_BAR_WIDTH) return 0;
+    if (layout->content.w <= bar_width(&layout->metrics)) return 0;
     if (!layout->has_bar) {
         *flipped = layout->rows > rows_cap;
         return 0;
@@ -829,7 +837,7 @@ void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_res
         rmgui__paint_rule(fb, layout->content.x + layout->caret_x,
                           layout->content.y + layout->caret_y, 1,
                           layout->metrics.line_height, text_clip, rs->text);
-    if (layout->has_bar) rmgui_scroll_paint(fb, &layout->bar, text_clip);
+    if (layout->has_bar) rmgui_scroll_paint(fb, &layout->bar, visible);
 }
 
 /* ------------------------------------------------------------------ input */
@@ -888,7 +896,7 @@ static void set_state(rmgui_field_t *self, unsigned bit, int on, rmgui_input_res
 static void end_capture(rmgui_field_t *self, rmgui_field_layout_t *layout,
                         rmgui_input_result_t *result)
 {
-    if (self->capture == CAPTURE_BAR) layout->bar.drag_y = 0;
+    if (self->capture == CAPTURE_BAR) layout->bar.vertical.dragging = 0;
     self->capture = CAPTURE_NONE;
     set_state(self, RMGUI_STYLE_STATE_PRESSED, 0, result);
 }
@@ -922,14 +930,16 @@ static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmg
                           const rmgui_input_t *in, rmgui_input_result_t *result)
 {
     int x = in->u.pointer.x, y = in->u.pointer.y;
-    rmgui_rect_t bar = {layout->bar.bar_x, layout->bar.bar_y, layout->bar.bar_w,
-                        layout->bar.bar_h};
+    rmgui_rect_t bar = layout->bar.vertical.track;
     int current = layout_current(layout, self);
 
     if (!contains(rect, x, y)) return;
     result->consumed = 1;
     set_state(self, RMGUI_STYLE_STATE_HOVER, 1, result);
-    if (self->states & RMGUI_STYLE_STATE_DISABLED) return;
+    if (self->states & RMGUI_STYLE_STATE_DISABLED) {
+        result->kind = RMGUI_INPUT_RESULT_REFUSED;
+        return;
+    }
     set_state(self, RMGUI_STYLE_STATE_PRESSED, 1, result);
     result->captured = 1;
     if (current && layout->has_bar && contains(bar, x, y)) {
@@ -973,7 +983,7 @@ static void wheel(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui
 {
     if (!contains(rect, in->u.wheel.x, in->u.wheel.y) || !layout_current(layout, self))
         return;
-    if (scroll_to(self, layout, (int64_t)layout->first + in->u.wheel.notches))
+    if (scroll_to(self, layout, (int64_t)layout->first + in->u.wheel.notches_y))
         result->consumed = result->repaint = 1;
 }
 

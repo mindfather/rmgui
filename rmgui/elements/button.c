@@ -193,6 +193,8 @@ rmgui_input_result_t rmgui_button_input(rmgui_button_t *self, rmgui_rect_t rect,
         inside = rmgui__paint_contains(rect, in->u.pointer.x, in->u.pointer.y);
         set_state(self, RMGUI_STYLE_STATE_HOVER, inside);
         res.consumed = (uint8_t)(inside || self->capture);
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside && !enabled)
+            res.kind = RMGUI_INPUT_RESULT_REFUSED;
         if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside && enabled)
             self->capture = 1;
         if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE && self->capture) {

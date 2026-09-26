@@ -77,10 +77,10 @@ rmgui_style_states_t rmgui_list_row_states(const rmgui_list_row_t *self,
  * first/last row, clamped; the focus row moves and becomes the selection;
  * ENTER/SPACE report ACTIVATE with the focus row. A selection change
  * reports CHANGE with the new row. LEAVE clears hover and the held press;
- * FOCUS_IN/FOCUS_OUT set/clear column FOCUSED. While DISABLED no result is
- * reported, nothing is held or selected and the focus row does not move;
- * hover and FOCUSED are still tracked. NULL `self`, `rows` or `in`, or a
- * zero `count`, returns an all-zero result.
+ * FOCUS_IN/FOCUS_OUT set/clear column FOCUSED. While DISABLED, an inside
+ * PRESS reports REFUSED (value 0, consumed 1, captured 0); other events
+ * report NONE, selection/focus do not move and hover/FOCUSED still track.
+ * NULL `self`, `rows` or `in`, or a zero `count`, returns an all-zero result.
  */
 rmgui_input_result_t rmgui_list_row_input(rmgui_list_row_t *self,
                                           const rmgui_rect_t *rows,

@@ -85,10 +85,10 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
  * max(1, (maximum - minimum) / 10), HOME minimum, END maximum, clamped.
  * Every value change reports CHANGE with the new value. LEAVE clears HOVER,
  * PRESSED and the capture; FOCUS_IN/FOCUS_OUT set/clear FOCUSED. While
- * DISABLED no result is reported, the value never changes, PRESSED and the
- * capture are cleared, and HOVER/FOCUSED are still tracked. NULL `self`,
- * `rs` or `in`, or a state breaking the invariant, returns an all-zero
- * result.
+ * DISABLED an inside PRESS reports REFUSED (value 0, consumed 1, captured
+ * 0); otherwise result kind stays NONE, value stays fixed, PRESSED/capture
+ * clear and HOVER/FOCUSED still track. NULL `self`, `rs` or `in`, or a state
+ * breaking the invariant, returns an all-zero result.
  */
 rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
                                         const rmgui_style_resolved_t *rs,

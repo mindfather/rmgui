@@ -1,17 +1,19 @@
 /* choice.c — the choice element: checkbox and radio groups. */
 #include "choice.h"
 
+#include <limits.h>
 #include <string.h>
 
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
 
-/* Option geometry: indicator inset from the option's left edge, gap between
- * indicator and label, and the margin measure adds right of the label. */
-#define CHOICE_INDICATOR_X 2
-#define CHOICE_LABEL_GAP 6
-#define CHOICE_RIGHT_MARGIN 4
+/* Base pixels at 100%; style-resolved indicator and font metrics are already
+ * device pixels and must not be scaled again. */
+static int scaled(int px, int scale_percent)
+{
+    return (px * scale_percent + 50) / 100;
+}
 
 int rmgui_choice_init(rmgui_choice_t *self, rmgui_choice_kind_t kind,
                       size_t count, unsigned selected_mask)
@@ -41,18 +43,24 @@ int rmgui_choice_init(rmgui_choice_t *self, rmgui_choice_kind_t kind,
 
 rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
                                   const rmgui_style_resolved_t *rs,
-                                  const char *label)
+                                  int scale_percent, const char *label)
 {
     rmgui_size_t size = {0, 0};
+    int64_t width;
+    int64_t min_h;
 
-    if (rs == NULL)
+    if (rs == NULL || scale_percent < 1 || scale_percent > 400)
         return size;
-    size.w = CHOICE_INDICATOR_X + rs->indicator_size + CHOICE_LABEL_GAP +
-             CHOICE_RIGHT_MARGIN +
-             (label != NULL ? rmgui_font_measure(font, label, strlen(label),
-                                                 rs->font_px)
+    width = (int64_t)scaled(2, scale_percent) + rs->indicator_size +
+            scaled(6, scale_percent) + scaled(4, scale_percent) +
+            (label != NULL ? rmgui_font_measure(font, label, strlen(label),
+                                                rs->font_px)
                            : 0);
-    size.h = rs->min_h;
+    min_h = (int64_t)rs->indicator_size + scaled(4, scale_percent);
+    if (width < 0 || width > INT_MAX || min_h < 0 || min_h > INT_MAX)
+        return size;
+    size.w = (int)width;
+    size.h = rs->min_h > min_h ? rs->min_h : (int)min_h;
     return size;
 }
 
@@ -75,61 +83,79 @@ static void fill_disc(rmgui_fb_t *fb, int cx, int cy, int radius,
 }
 
 static void paint_radio(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                        rmgui_rect_t box, rmgui_rect_t clip)
+                        rmgui_rect_t box, rmgui_rect_t clip, int scale_percent)
 {
     int cx = box.x + box.w / 2;
     int cy = box.y + box.w / 2;
+    int radius = box.w / 2;
+    int rim = scaled(1, scale_percent);
 
-    fill_disc(fb, cx, cy, box.w / 2, clip, rs->border);
-    fill_disc(fb, cx, cy, box.w / 2 - 1, clip, rs->face);
+    if (rim < 1) rim = 1;
+    if (box.w <= 0) return;
+    fill_disc(fb, cx, cy, radius, clip, rs->border);
+    if (radius >= rim)
+        fill_disc(fb, cx, cy, radius - rim, clip, rs->face);
     if ((rs->states & RMGUI_STYLE_STATE_SELECTED) != 0)
         fill_disc(fb, cx, cy, box.w / 4, clip, rs->fill);
 }
 
 static void paint_check(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
-                        rmgui_rect_t box, rmgui_rect_t clip)
+                        rmgui_rect_t box, rmgui_rect_t clip, int scale_percent)
 {
     int size = box.w;
+    int stroke = scaled(2, scale_percent);
+    int inset = scaled(2, scale_percent);
+    int rim = scaled(1, scale_percent);
     int i;
 
-    rmgui__paint_rule(fb, box.x, box.y, size, size, clip, rs->face);
-    rmgui__paint_outline(fb, box, clip, rs->border);
+    if (stroke < 1) stroke = 1;
+    if (inset < 1) inset = 1;
+    if (rim < 1) rim = 1;
+    if (size <= 0) return;
+    rmgui__paint_rule(fb, box.x, box.y, size, size, clip, rs->border);
+    if (size > 2 * rim)
+        rmgui__paint_rule(fb, box.x + rim, box.y + rim,
+                          size - 2 * rim, size - 2 * rim, clip, rs->face);
     if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
         return;
     for (i = 0; i < size / 3; ++i)
-        rmgui__paint_rule(fb, box.x + 2 + i, box.y + size / 2 + i, 2, 2, clip,
-                          rs->fill);
+        rmgui__paint_rule(fb, box.x + inset + i, box.y + size / 2 + i,
+                          stroke, stroke, clip, rs->fill);
     for (i = 0; i < size / 2; ++i)
-        rmgui__paint_rule(fb, box.x + size / 3 + i, box.y + 2 * size / 3 - i,
-                          2, 2, clip, rs->fill);
+        rmgui__paint_rule(fb, box.x + size / 3 + i,
+                          box.y + 2 * size / 3 - i, stroke, stroke, clip,
+                          rs->fill);
 }
 
 void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
-                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
-                        rmgui_rect_t clip, rmgui_choice_kind_t kind,
-                        const char *label)
+                        const rmgui_style_resolved_t *rs, int scale_percent,
+                        rmgui_rect_t rect, rmgui_rect_t clip,
+                        rmgui_choice_kind_t kind, const char *label)
 {
     rmgui_rect_t visible;
     rmgui_rect_t box;
     int size;
+    int inset;
 
-    if (fb == NULL || rs == NULL)
+    if (fb == NULL || rs == NULL || scale_percent < 1 || scale_percent > 400)
         return;
     visible = rmgui_rect_intersect(rect, clip);
+    inset = scaled(2, scale_percent);
     size = rs->indicator_size;
-    if (size > rect.h - 4)
-        size = rect.h - 4;
+    if (size > rect.h - scaled(4, scale_percent))
+        size = rect.h - scaled(4, scale_percent);
     if (size < 0)
         size = 0;
-    box.x = rect.x + CHOICE_INDICATOR_X;
+    box.x = rect.x + inset;
     box.y = rect.y + (rect.h - size) / 2;
     box.w = box.h = size;
     if (kind == RMGUI_CHOICE_KIND_RADIO)
-        paint_radio(fb, rs, box, visible);
+        paint_radio(fb, rs, box, visible, scale_percent);
     else
-        paint_check(fb, rs, box, visible);
+        paint_check(fb, rs, box, visible, scale_percent);
     if (label != NULL)
-        rmgui_paint_text(fb, font, rect, clip, box.x + size + CHOICE_LABEL_GAP,
+        rmgui_paint_text(fb, font, rect, clip,
+                         box.x + size + scaled(6, scale_percent),
                          rect.y + (rect.h - rs->line_height) / 2, label,
                          strlen(label), rs->font_px, rs->text);
 }
@@ -184,6 +210,9 @@ static void choice_pointer(rmgui_choice_t *self, const rmgui_rect_t *options,
 
     self->hover = hit < self->count ? (uint8_t)hit : RMGUI_CHOICE_NONE;
     res->consumed = (uint8_t)(hit < self->count || held != RMGUI_CHOICE_NONE);
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && hit < self->count &&
+        !enabled)
+        res->kind = RMGUI_INPUT_RESULT_REFUSED;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
         if (hit < self->count && enabled)
             self->pressed = (uint8_t)hit;

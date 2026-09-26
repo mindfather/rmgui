@@ -163,7 +163,7 @@ static rmgui_input_result_t wheel(rmgui_dropdown_t *self, rmgui_rect_t row,
                         option_at(self, options, x, y) == RMGUI_DROPDOWN_NONE))
         return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
     last_first = (int64_t)self->count - self->visible_rows;
-    first = (int64_t)self->first_visible + in->u.wheel.notches;
+    first = (int64_t)self->first_visible + in->u.wheel.notches_y;
     if (first < 0)
         first = 0;
     if (first > last_first)
@@ -234,9 +234,11 @@ static rmgui_input_result_t focus(rmgui_dropdown_t *self, int focused)
 }
 
 static rmgui_input_result_t disabled(rmgui_dropdown_t *self, rmgui_rect_t row,
+                                     const rmgui_rect_t *options,
                                      const rmgui_input_t *in)
 {
     rmgui_input_result_t r = result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    int inside = 0;
 
     self->capture = CAPTURE_NONE;
     self->pressed = RMGUI_DROPDOWN_NONE;
@@ -245,7 +247,12 @@ static rmgui_input_result_t disabled(rmgui_dropdown_t *self, rmgui_rect_t row,
     case RMGUI_INPUT_KIND_POINTER_MOVE:
     case RMGUI_INPUT_KIND_POINTER_PRESS:
     case RMGUI_INPUT_KIND_POINTER_RELEASE:
+        inside = contains(row, in->u.pointer.x, in->u.pointer.y) ||
+                 option_at(self, options, in->u.pointer.x,
+                           in->u.pointer.y) != RMGUI_DROPDOWN_NONE;
         track(self, row, NULL, in->u.pointer.x, in->u.pointer.y);
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside)
+            r = result(RMGUI_INPUT_RESULT_REFUSED, 0, 1);
         break;
     case RMGUI_INPUT_KIND_POINTER_LEAVE:
         self->states &= (uint8_t)~POINTER_STATES;
@@ -261,6 +268,8 @@ static rmgui_input_result_t disabled(rmgui_dropdown_t *self, rmgui_rect_t row,
     if (self->open) {
         popup_close(self);
         r.kind = RMGUI_INPUT_RESULT_CANCEL;
+        r.value = 0;
+        r.consumed = 0;
     }
     return r;
 }
@@ -301,7 +310,7 @@ rmgui_input_result_t rmgui_dropdown_input(rmgui_dropdown_t *self,
         return r;
     before = *self;
     if (self->states & RMGUI_STYLE_STATE_DISABLED) {
-        r = disabled(self, row, in);
+        r = disabled(self, row, options, in);
     } else {
         switch (in->kind) {
         case RMGUI_INPUT_KIND_POINTER_MOVE:

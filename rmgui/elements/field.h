@@ -56,12 +56,12 @@ typedef struct {
  * field wraps and places its caret with, borrowed by every layout produced
  * with these metrics (it must outlive them, and rmgui_field_input measures
  * with it); rmgui_field_paint draws with the same font. font_px and
- * line_height are > 0; min_rows >= 1 is the row count the field keeps even
- * when its text is shorter.
+ * line_height are > 0; min_rows >= 1 is the minimum visible row count;
+ * scale_percent is 1..400 and sizes the scrollbar gutter in device pixels.
  */
 typedef struct {
     const rmgui_font_t *font;
-    int font_px, line_height, min_rows;
+    int font_px, line_height, min_rows, scale_percent;
 } rmgui_field_metrics_t;
 
 /* One wrapped row: bytes [start, end) are drawn; `width` is their pixel width. */
@@ -125,11 +125,11 @@ void rmgui_field_select_all(rmgui_field_t *self);
  * (its rect inset by rmgui_paint_face_inset for RMGUI_STYLE_CLASS_FIELD). When
  * nothing changed it returns without measuring; a caret or view change
  * re-measures one caret span; content-width, metrics or external text changes
- * re-wrap the text. Rows wrap at content.w, or at content.w minus
- * RMGUI_SCROLL_BAR_WIDTH when the text overflows the visible rows at full
- * width; the text is never truncated. Returns 0, or -1 (layout unchanged) for
- * NULL arguments, an unbound self, invalid metrics, or a measurement the
- * metrics' font refuses (a font holding no face).
+ * re-wrap the text. Rows wrap at content.w, or at content.w minus the
+ * scale_percent-rounded scrollbar gutter when the text overflows the visible
+ * rows at full width; the text is never truncated. Returns 0, or -1 (layout
+ * unchanged) for NULL arguments, an unbound self, invalid metrics, or a
+ * measurement the metrics' font refuses (a font holding no face).
  */
 int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
                        rmgui_rect_t content, rmgui_field_layout_t *layout);
@@ -164,10 +164,12 @@ void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_res
  *     ESCAPE drops the selection -> CANCEL. Other keys: consumed = 0.
  *   POINTER_PRESS inside: places the caret (or drags the scrollbar) and
  *     captures; MOVE while captured extends the selection; RELEASE ends it.
- *   WHEEL inside: scrolls one row per notch, consumed only when it moved.
+ *   WHEEL inside: scrolls one row per `notches_y`, consumed only when it
+ *     moved; `notches_x` is ignored.
  *   FOCUS_IN/FOCUS_OUT: set/clear FOCUSED.
- * While DISABLED only HOVER, FOCUSED and wheel scrolling respond; the result
- * kind is NONE. NULL self/layout/in yields an all-zero result.
+ * While DISABLED only HOVER, FOCUSED and wheel scrolling respond; an inside
+ * PRESS reports REFUSED (value 0, consumed 1, captured 0), others report
+ * NONE. NULL self/layout/in yields an all-zero result.
  */
 rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
                                        rmgui_rect_t rect, const rmgui_input_t *in);

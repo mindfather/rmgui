@@ -190,6 +190,8 @@ static void slider_pointer(rmgui_slider_t *self,
 
     set_state(self, RMGUI_STYLE_STATE_HOVER, inside);
     res->consumed = (uint8_t)(inside || self->capture);
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside && !enabled)
+        res->kind = RMGUI_INPUT_RESULT_REFUSED;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside && enabled)
         self->capture = 1;
     if (!self->capture)

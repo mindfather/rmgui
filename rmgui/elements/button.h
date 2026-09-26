@@ -56,9 +56,10 @@ void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
  * holds while the captured pointer is inside; RELEASE ends the capture and
  * reports ACTIVATE (value 0) when it lands inside. LEAVE clears HOVER,
  * PRESSED and the capture. KEY SPACE/ENTER reports ACTIVATE.
- * FOCUS_IN/FOCUS_OUT set/clear FOCUSED. While DISABLED no result is
- * reported, PRESSED and the capture are cleared, and HOVER/FOCUSED are
- * still tracked. NULL `self` or `in` returns an all-zero result.
+ * FOCUS_IN/FOCUS_OUT set/clear FOCUSED. While DISABLED an inside PRESS
+ * reports REFUSED (value 0, consumed 1, captured 0); other events report
+ * NONE, PRESSED/capture clear, HOVER/FOCUSED still track. NULL `self` or `in`
+ * returns an all-zero result.
  */
 rmgui_input_result_t rmgui_button_input(rmgui_button_t *self, rmgui_rect_t rect,
                                         const rmgui_input_t *in);

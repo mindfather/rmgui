@@ -91,14 +91,15 @@ void rmgui_context_menu_paint(
 /*
  * Applies one event to the menu arranged at `rect` with container record
  * `rs`. A click (press and release on the same enabled action) or ENTER on
- * the focused enabled action returns ACTION, value = the action; UP/DOWN move
- * focus to the previous/next enabled action, wrapping; ESC, or a press
- * outside `rect`, returns CANCEL (the outside press is not consumed so the
- * host routes it on). ACTION and CANCEL reset hover, pressed and focus: the
- * host closes the menu. While the menu is open the host delivers every
- * pointer and key event to it first. Other keys
- * are not consumed. While DISABLED: returns NONE and tracks only HOVER and
- * FOCUSED. self, rs or in NULL returns NONE.
+ * the focused enabled action returns ACTION, value = the action; a press on
+ * a disabled action returns REFUSED (value 0, consumed 1, captured 0).
+ * UP/DOWN move focus to the previous/next enabled action, wrapping; ESC or
+ * a press outside `rect` returns CANCEL (outside press is not consumed).
+ * ACTION and CANCEL reset hover, pressed and focus: the host closes the
+ * menu. While open the host delivers every pointer and key event first.
+ * Other keys are not consumed. A DISABLED menu refuses every inside press,
+ * tracks HOVER/FOCUSED, and still cancels on an outside press; other events
+ * report NONE. self, rs or in NULL returns NONE.
  */
 rmgui_input_result_t rmgui_context_menu_input(rmgui_context_menu_t *self,
                                               const rmgui_style_resolved_t *rs,

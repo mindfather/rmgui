@@ -54,29 +54,26 @@ int rmgui_choice_init(rmgui_choice_t *self, rmgui_choice_kind_t kind,
                       size_t count, unsigned selected_mask);
 
 /*
- * Minimum outer size of ONE option showing `label` (NULL = empty) in `font`:
- * the indicator, its margins and the label's single-line width, by the
- * taller of the text line and the indicator (`rs->min_h`). `rs` is resolved
- * for RADIO; NULL yields {0, 0}.
+ * Minimum outer size of ONE option showing `label` (NULL = empty) in `font`.
+ * The indicator's scaled inset, label gap, right margin and vertical floor
+ * are added to the already resolved device-pixel indicator/font metrics.
+ * `scale_percent` is 1..400; NULL `rs` or invalid scale yields {0, 0}.
  */
 rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
                                   const rmgui_style_resolved_t *rs,
-                                  const char *label);
+                                  int scale_percent, const char *label);
 
 /*
- * Paints one option in `rect`: a `kind` indicator (checkbox: `rs->face` box,
- * `rs->border` stroke; radio: `rs->border` rim, `rs->face` disc) of
- * `rs->indicator_size` (at most rect.h - 4) at rect.x + 2, centred
- * vertically, marked in `rs->fill` when `rs->states` holds SELECTED, then
- * `label` in `font` and `rs->text` six pixels right of the indicator, its
- * line box centred vertically. Writes only pixels inside the intersection
- * of `rect` and `clip`. NULL `fb` or `rs` paints nothing; NULL `label` or
- * `font` paints no label.
+ * Paints one option in `rect`: a checkbox or radio indicator using `rs`'s
+ * resolved device-pixel metrics, followed by `label`. Inset, gap, vertical
+ * floor and indicator strokes round at `scale_percent` (1..400); the
+ * resolved metrics are not scaled again. Writes only inside rect ∩ clip.
+ * NULL fb/rs or invalid scale paints nothing; NULL label/font omits text.
  */
 void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
-                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
-                        rmgui_rect_t clip, rmgui_choice_kind_t kind,
-                        const char *label);
+                        const rmgui_style_resolved_t *rs, int scale_percent,
+                        rmgui_rect_t rect, rmgui_rect_t clip,
+                        rmgui_choice_kind_t kind, const char *label);
 
 /*
  * The state set to paint option `option` with: SELECTED from `selected`,
@@ -96,10 +93,10 @@ rmgui_style_states_t rmgui_choice_states(const rmgui_choice_t *self,
  * RADIO, select it. Acting on option i reports CHANGE value i: CHECK toggles
  * i; RADIO selects i and reports only when i was not already selected. A
  * completed click also moves the focus option to i. LEAVE clears hover and
- * the held press; FOCUS_IN/FOCUS_OUT set/clear group FOCUSED. While DISABLED
- * no result is reported, nothing is held or selected and the focus option
- * does not move; hover and FOCUSED are still tracked. NULL `self`, `options`
- * or `in` returns an all-zero result.
+ * the held press; FOCUS_IN/FOCUS_OUT set/clear group FOCUSED. While DISABLED,
+ * an inside PRESS reports REFUSED (value 0, consumed 1, captured 0); other
+ * events report NONE, selection and focus do not move, and hover/FOCUSED
+ * remain tracked. NULL `self`, `options` or `in` returns an all-zero result.
  */
 rmgui_input_result_t rmgui_choice_input(rmgui_choice_t *self,
                                         const rmgui_rect_t *options,

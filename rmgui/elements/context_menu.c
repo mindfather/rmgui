@@ -224,9 +224,11 @@ static rmgui_input_result_t pointer(rmgui_context_menu_t *self,
     case RMGUI_INPUT_KIND_POINTER_PRESS:
         if (!inside)
             return finish(self, RMGUI_INPUT_RESULT_CANCEL, 0, 0);
-        if (self->hover != RMGUI_CONTEXT_MENU_NONE &&
-            action_is_enabled(self, self->hover))
-            self->pressed = self->hover;
+        if (self->hover == RMGUI_CONTEXT_MENU_NONE)
+            return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
+        if (!action_is_enabled(self, self->hover))
+            return result(RMGUI_INPUT_RESULT_REFUSED, 0, 1);
+        self->pressed = self->hover;
         return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
     case RMGUI_INPUT_KIND_POINTER_RELEASE:
         if (pressed == RMGUI_CONTEXT_MENU_NONE)
@@ -284,6 +286,11 @@ static rmgui_input_result_t disabled_input(rmgui_context_menu_t *self,
                           ? action_at(rs, rect, in->u.pointer.x,
                                       in->u.pointer.y)
                           : RMGUI_CONTEXT_MENU_NONE;
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
+            if (!contains(rect, in->u.pointer.x, in->u.pointer.y))
+                return finish(self, RMGUI_INPUT_RESULT_CANCEL, 0, 0);
+            return result(RMGUI_INPUT_RESULT_REFUSED, 0, 1);
+        }
         break;
     case RMGUI_INPUT_KIND_POINTER_LEAVE:
         self->hover = RMGUI_CONTEXT_MENU_NONE;
