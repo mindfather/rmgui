@@ -550,8 +550,8 @@ static void test_focus_traversal(void)
     assert(rmgui_focus_set(&g_k, a) == 0 && rmgui_focus_node(&g_k, &got) == 0 && got == a);
 }
 
-/* A popup anchored below a node is placed there, owns hit testing and focus,
- * and paints after the base tree. */
+/* A popup anchored below a node is placed there (RMGUI_LAYOUT_OVERLAY_GAP
+ * under it), owns hit testing and focus, and paints after the base tree. */
 static void test_overlay_popup(void)
 {
     rmgui_layout_overlay_t o;
@@ -577,7 +577,7 @@ static void test_overlay_popup(void)
     popup = add((int)layer, &n);
     n = fixed(5, 30, 15); n.focusable = 1; item = add((int)popup, &n);
     assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
-    assert(rect_is(rect_of(popup), 0, 20, 30, 15));
+    assert(rect_is(rect_of(popup), 0, 24, 30, 15));
     s = rmgui_layout_snapshot(&g_k);
     assert(s->overlay_count == 1 && s->overlay_layers[0].node == popup &&
            s->overlay_layers[0].id == 4 && s->overlay_layers[0].invoker_id == 3);
@@ -592,6 +592,58 @@ static void test_overlay_popup(void)
     assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
     assert(rmgui_layout_snapshot(&g_k)->overlay_count == 0);
     assert(rmgui_layout_hit_test(&g_k, 5, 5, &got) == 0 && got == anchor);
+}
+
+/* Each anchored placement leaves RMGUI_LAYOUT_OVERLAY_GAP (4 px) between the
+ * anchor edge and the overlay, also after a flip, and the flip test counts
+ * the gap; the clamp into the layer eats the gap only when neither side has
+ * room. A 30x15 overlay against a 40-wide anchor in a 200x100 layer. */
+static void test_overlay_gap(void)
+{
+    static const struct {
+        rmgui_layout_place_t place;
+        int ax, ay, ah; /* anchor position and height */
+        int x, y;       /* the overlay's arranged top-left */
+    } cases[] = {
+        {RMGUI_LAYOUT_PLACE_BELOW, 80, 40, 20, 80, 64},
+        {RMGUI_LAYOUT_PLACE_ABOVE, 80, 40, 20, 80, 21},
+        {RMGUI_LAYOUT_PLACE_AFTER, 80, 40, 20, 124, 40},
+        {RMGUI_LAYOUT_PLACE_BEFORE, 80, 40, 20, 46, 40},
+        {RMGUI_LAYOUT_PLACE_BELOW, 80, 70, 20, 80, 51},   /* flipped above */
+        {RMGUI_LAYOUT_PLACE_BELOW, 80, 65, 20, 80, 46},   /* flipped: only the gap overflows */
+        {RMGUI_LAYOUT_PLACE_ABOVE, 80, 10, 20, 80, 34},   /* flipped below */
+        {RMGUI_LAYOUT_PLACE_ABOVE, 80, 17, 20, 80, 41},   /* flipped: only the gap overflows */
+        {RMGUI_LAYOUT_PLACE_AFTER, 150, 40, 20, 116, 40}, /* flipped before */
+        {RMGUI_LAYOUT_PLACE_BEFORE, 20, 40, 20, 64, 40},  /* flipped after */
+        {RMGUI_LAYOUT_PLACE_BELOW, 80, 5, 90, 80, 0},     /* no room either side: clamped */
+    };
+    size_t anchors[sizeof cases / sizeof cases[0]];
+    size_t overlays[sizeof cases / sizeof cases[0]];
+    rmgui_layout_overlay_t o;
+    rmgui_layout_node_t n;
+    size_t layer, i;
+    uint16_t handle;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    layer = add(-1, &n);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        n = fixed(10 + i, 40, cases[i].ah);
+        n.mar_l = cases[i].ax; n.mar_t = cases[i].ay;
+        anchors[i] = add((int)layer, &n);
+        memset(&o, 0, sizeof o);
+        o.anchor_id = 10 + i;
+        o.mode = RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP;
+        o.placement = cases[i].place;
+        assert(rmgui_layout_overlay_declare(&g_k, &o, &handle) == 0);
+        n = fixed(40 + i, 30, 15); n.overlay = handle;
+        overlays[i] = add((int)layer, &n);
+    }
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){0, 0, 200, 100}) == 0);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        assert(rect_is(rect_of(anchors[i]), cases[i].ax, cases[i].ay, 40, cases[i].ah));
+        assert(rect_is(rect_of(overlays[i]), cases[i].x, cases[i].y, 30, 15));
+    }
 }
 
 /* The overlay declared as `mode`, anchor 0, placed AT_POINTER at (x, y). */
@@ -960,6 +1012,7 @@ int main(void)
     test_stack_depth();
     test_focus_traversal();
     test_overlay_popup();
+    test_overlay_gap();
     test_modeless_overlay();
     test_modeless_under_tooltip();
     test_modeless_z_order();

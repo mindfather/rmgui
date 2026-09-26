@@ -7,8 +7,9 @@
  * (clamped into the layer), hovering `Hover me` shows a TOOLTIP layer, and
  * `Open modal` opens a MODAL layer that holds the pointer and the focus until
  * it is dismissed. Every mode and placement label is named from what the
- * kernel published: the layer's mode, and the side of the anchor the popup
- * was actually arranged on. Part of the showcase host; see
+ * kernel published: the layer's mode, the side of the anchor the popup was
+ * actually arranged on, and the gap left between them (measured against
+ * RMGUI_LAYOUT_OVERLAY_GAP). Part of the showcase host; see
  * rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
@@ -69,7 +70,7 @@ static const char DIALOG_TEXT[] =
 #define CANVAS_W 440
 #define CANVAS_H 72
 #define OVERLAY_PAD 6
-#define POPUP_LINES 3
+#define POPUP_LINES 4
 #define READOUT_LINES 4
 #define DIALOG_W 420
 
@@ -210,7 +211,7 @@ static int add_popup(void)
         "MODELESS layer, node 511", "asked AT_POINTER at 9999,9999",
         "asked BEFORE, placed AFTER: flipped",
         "placed 9999,9999: clamped into the layer",
-        "rect 9999,9999 9999x9999"};
+        "rect 9999,9999 9999x9999", "gap -9999 px != RMGUI_LAYOUT_OVERLAY_GAP"};
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, CELL_POPUP), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_style_resolved_t rs;
@@ -391,6 +392,22 @@ static int arranged_side(rmgui_rect_t anchor, rmgui_rect_t popup)
     return -1;
 }
 
+/* The pixels between `anchor` and `popup` across `side` (an arranged_side
+ * result), read from their arranged rects. */
+static int arranged_gap(rmgui_rect_t anchor, rmgui_rect_t popup, int side)
+{
+    switch (side) {
+    case RMGUI_LAYOUT_PLACE_BELOW:
+        return popup.y - (anchor.y + anchor.h);
+    case RMGUI_LAYOUT_PLACE_ABOVE:
+        return anchor.y - (popup.y + popup.h);
+    case RMGUI_LAYOUT_PLACE_AFTER:
+        return popup.x - (anchor.x + anchor.w);
+    default:
+        return anchor.x - (popup.x + popup.w);
+    }
+}
+
 /* What a node is, for the readout: the page's cell name, or its index. */
 static void describe(const rmgui_layout_snapshot_t *s, int index, char *out,
                      size_t cap)
@@ -488,8 +505,33 @@ static void paint_readout(const rmgui_layout_snapshot_t *s,
     paint_line(node, 3, line, 0);
 }
 
-/* The popup's caption: its published mode, the placement it asked for and
- * the side it was arranged on (or where the pointer put it). */
+/* The popup's gap line: the pixels the kernel left between the anchor and
+ * the popup `r` arranged on `placed`, against RMGUI_LAYOUT_OVERLAY_GAP.
+ * Writes the receipt field ("gap=N", or "gap=-" with no anchor side). */
+static void paint_gap(const rmgui_layout_snapshot_t *s,
+                      const rmgui_layout_snapshot_node_t *node, rmgui_rect_t r,
+                      int placed, char *field, size_t cap)
+{
+    char line[RMGUI_SHOWCASE_LINE_CAP];
+    int gap;
+
+    (void)snprintf(field, cap, "gap=-");
+    if (ov.popup == CELL_CANVAS) {
+        (void)snprintf(line, sizeof line, "at the pointer: no gap");
+    } else if (placed < 0) {
+        (void)snprintf(line, sizeof line, "gap: none, clamped over the anchor");
+    } else {
+        gap = arranged_gap(s->nodes[ov.nodes[ov.popup]].rect, r, placed);
+        (void)snprintf(line, sizeof line, "gap %d px %s RMGUI_LAYOUT_OVERLAY_GAP",
+                       gap, gap == SHOW(RMGUI_LAYOUT_OVERLAY_GAP) ? "=" : "!=");
+        (void)snprintf(field, cap, "gap=%d", gap);
+    }
+    paint_line(node, 3, line, 1);
+}
+
+/* The popup's caption: its published mode, the placement it asked for, the
+ * side it was arranged on (or where the pointer put it) and, when anchored,
+ * the gap the kernel left against RMGUI_LAYOUT_OVERLAY_GAP. */
 static void paint_popup(const rmgui_layout_snapshot_t *s,
                         const rmgui_layout_snapshot_node_t *node, size_t index)
 {
@@ -499,6 +541,7 @@ static void paint_popup(const rmgui_layout_snapshot_t *s,
     rmgui_rect_t area = s->nodes[g.root].rect;
     int placed;
     int moved = 0;
+    char gap[16];
 
     paint_box(node, RMGUI_STYLE_CLASS_CONTEXT_MENU);
     (void)snprintf(line, sizeof line, "%s layer, node %u",
@@ -533,14 +576,15 @@ static void paint_popup(const rmgui_layout_snapshot_t *s,
         (void)snprintf(line, sizeof line, "rect %d,%d %dx%d", r.x, r.y, r.w, r.h);
     }
     paint_line(node, 2, line, 1);
+    paint_gap(s, node, r, placed, gap, sizeof gap);
     if (!ov.popup_reported) {
         ov.popup_reported = 1;
-        emit_value("placed", "asked=%s placed=%s rect=%d,%d,%d,%d%s",
+        emit_value("placed", "asked=%s placed=%s rect=%d,%d,%d,%d%s %s",
                    name_tail(name_of(PLACE_NAMES, PLACES, ov.popup), PLACE_PREFIX),
                    placed < 0 ? "-"
                               : name_tail(name_of(PLACE_NAMES, PLACES, placed),
                                           PLACE_PREFIX),
-                   r.x, r.y, r.w, r.h, moved ? " clamped" : "");
+                   r.x, r.y, r.w, r.h, moved ? " clamped" : "", gap);
     }
 }
 

@@ -400,30 +400,32 @@ static int arrange_scroll(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui
         rmgui__layout_rect_intersect(clip, rmgui__layout_rect(box.x, box.y, view_w, view_h)));
 }
 
-/* Placement of an overlay child against its anchor, flipped to the opposite
- * edge when it would leave `area`, then clamped into `area`. */
+/* Placement of an overlay child against its anchor, RMGUI_LAYOUT_OVERLAY_GAP
+ * off the anchor edge, flipped to the opposite edge (keeping the gap) when it
+ * would leave `area`, then clamped into `area`. */
 static void place_overlay(const rmgui_layout_overlay_t *o, rmgui_rect_t anchor,
                           rmgui_rect_t area, int cw, int ch, int *cx, int *cy)
 {
+    const int gap = RMGUI_LAYOUT_OVERLAY_GAP;
     switch (o->placement) {
     case RMGUI_LAYOUT_PLACE_ABOVE:
-        *cx = anchor.x; *cy = anchor.y - ch;
-        if (*cy < area.y) *cy = anchor.y + anchor.h;
+        *cx = anchor.x; *cy = anchor.y - gap - ch;
+        if (*cy < area.y) *cy = anchor.y + anchor.h + gap;
         break;
     case RMGUI_LAYOUT_PLACE_AFTER:
-        *cx = anchor.x + anchor.w; *cy = anchor.y;
-        if (*cx + cw > area.x + area.w) *cx = anchor.x - cw;
+        *cx = anchor.x + anchor.w + gap; *cy = anchor.y;
+        if (*cx + cw > area.x + area.w) *cx = anchor.x - gap - cw;
         break;
     case RMGUI_LAYOUT_PLACE_BEFORE:
-        *cx = anchor.x - cw; *cy = anchor.y;
-        if (*cx < area.x) *cx = anchor.x + anchor.w;
+        *cx = anchor.x - gap - cw; *cy = anchor.y;
+        if (*cx < area.x) *cx = anchor.x + anchor.w + gap;
         break;
     case RMGUI_LAYOUT_PLACE_AT_POINTER:
         *cx = o->pointer_x; *cy = o->pointer_y;
         break;
     default:
-        *cx = anchor.x; *cy = anchor.y + anchor.h;
-        if (*cy + ch > area.y + area.h) *cy = anchor.y - ch;
+        *cx = anchor.x; *cy = anchor.y + anchor.h + gap;
+        if (*cy + ch > area.y + area.h) *cy = anchor.y - gap - ch;
         break;
     }
     *cx = rmgui__layout_clamp(*cx, area.x, area.x + rmgui__layout_nonneg(area.w - cw));

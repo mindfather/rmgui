@@ -35,6 +35,9 @@
 #define RMGUI_LAYOUT_MAX_DEPTH 32
 /* Largest box flex and grid column weight. */
 #define RMGUI_LAYOUT_MAX_FLEX 65535u
+/* Logical pixels between an anchored overlay and its anchor edge (see
+ * rmgui_layout_place_t). */
+#define RMGUI_LAYOUT_OVERLAY_GAP 4
 
 /* A TOOLTIP layer paints but takes neither input nor focus. The frontmost
  * POPUP or MODAL layer is the scope of hit testing and focus traversal.
@@ -49,7 +52,13 @@ typedef enum { RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP, RMGUI_LAYOUT_OVERLAY_MODE_POPU
                RMGUI_LAYOUT_OVERLAY_MODE_MODAL,
                RMGUI_LAYOUT_OVERLAY_MODE_MODELESS } rmgui_layout_overlay_mode_t;
 /* Where an anchored overlay goes relative to its anchor's arranged rect.
- * AT_POINTER places the overlay's top-left at (pointer_x, pointer_y). */
+ * BELOW, ABOVE, AFTER and BEFORE put the overlay RMGUI_LAYOUT_OVERLAY_GAP
+ * pixels off the named anchor edge on the placement axis (BELOW and ABOVE
+ * align left edges, AFTER and BEFORE top edges); an overlay that would then
+ * leave the layer flips to the opposite edge, the same gap off it. The final
+ * clamp into the layer reduces the gap only when the layer lacks the room.
+ * AT_POINTER places the overlay's top-left at (pointer_x, pointer_y), and an
+ * overlay without an anchor keeps its own alignment; neither has a gap. */
 typedef enum { RMGUI_LAYOUT_PLACE_BELOW, RMGUI_LAYOUT_PLACE_ABOVE, RMGUI_LAYOUT_PLACE_AFTER,
                RMGUI_LAYOUT_PLACE_BEFORE, RMGUI_LAYOUT_PLACE_AT_POINTER } rmgui_layout_place_t;
 /* An overlay declaration, attached to one child of a LAYER node through
