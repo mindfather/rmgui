@@ -15,7 +15,7 @@
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
  *   rmgui_showcase_desktop.c    the window-frame desktop preview
  *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
- *                               OVERLAY ABOUT)
+ *                               OVERLAY ABOUT DOCUMENT)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
  *   rmgui_showcase_input.c      pointer and keyboard dispatch
@@ -567,6 +567,7 @@ extern const named_t STYLE_CLASS_NAMES[RMGUI_STYLE_CLASS_COUNT];
 extern const named_t STYLE_FIELD_KIND_NAMES[3];
 extern const named_t STYLE_SCHEME_NAMES[RMGUI_STYLE_SCHEME_COUNT];
 extern const named_t STYLE_SECTION_NAMES[RMGUI_STYLE_SECTION_COUNT];
+extern const named_t STYLE_SYNTAX_NAMES[RMGUI_STYLE_SYNTAX_COUNT];
 extern const named_t STYLE_STATE_NAMES[RMGUI_STYLE_STATE_FLAG_COUNT];
 extern const named_t STYLE_TEXT_NAMES[RMGUI_STYLE_TEXT_COUNT];
 extern const named_t TAB_FOCUS_NAMES[2];
@@ -580,7 +581,8 @@ extern const limit_t LIMITS[LIMIT_ROWS];
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
  * the eight class pages, KERNEL_PAGE the kernel page. */
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
-extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE;
+extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE,
+    DOCUMENT_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role

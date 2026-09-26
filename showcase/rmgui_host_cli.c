@@ -324,6 +324,10 @@ static void receipt(void)
                        rmgui_showcase_kernel_line(i));
         emit(line);
     }
+    for (i = 0; i < rmgui_showcase_doc_count(); ++i) {
+        (void)snprintf(line, sizeof line, "DOC %s", rmgui_showcase_doc_line(i));
+        emit(line);
+    }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
         (void)snprintf(line, sizeof line, "EMIT %s",
                        rmgui_showcase_emit_line(i));

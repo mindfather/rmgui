@@ -145,7 +145,8 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_text.c showcase/rmgui_showcase_page_layout.c \
     showcase/rmgui_showcase_page_scroll.c \
     showcase/rmgui_showcase_page_overlay.c \
-    showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_specimens.c \
+    showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
+    showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_input.c \
     showcase/rmgui_showcase_receipts.c
 # Every showcase frame stays small: page state lives in `g`, never on the

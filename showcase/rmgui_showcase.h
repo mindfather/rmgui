@@ -67,7 +67,7 @@
  * this macro where the table is declared, and the gate requires every class
  * to appear on exactly one page.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 15
+#define RMGUI_SHOWCASE_PAGE_COUNT 16
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -219,6 +219,24 @@ const char *rmgui_showcase_text_line(int index);
  */
 int rmgui_showcase_kernel_count(void);
 const char *rmgui_showcase_kernel_line(int index);
+/*
+ * The DOCUMENT page's two host-painted panes as the last frame laid them out
+ * and painted them, 2 + RMGUI_STYLE_SYNTAX_COUNT lines:
+ *   `pane=prose lines=N paragraphs=P width=W faces=<list> refused=R
+ *    capped=<0|1> offset=O max=M` — the article broken at W pixels;
+ *   `pane=code lines=N columns=C clipped=K faces=<list> refused=R offset=O
+ *    max=M` — the listing, its widest line in columns and the lines wider
+ *    than the pane shows;
+ *   `pane=code role=<ROLE> tokens=N sample=X,Y rgb=R,G,B`, one per
+ *    rmgui_style_syntax_t: the tokens of that role in the listing, the most
+ *    inked pixel of the first token of it the last frame painted whole
+ *    (-1,-1 when none), and the colour rmgui_style_scheme_syntax gives the
+ *    role under the active scheme.
+ * `faces` names the faces the pane draws with, `refused` how many of them
+ * rmgui_font_init refused. Zero lines off the DOCUMENT page.
+ */
+int rmgui_showcase_doc_count(void);
+const char *rmgui_showcase_doc_line(int index);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.

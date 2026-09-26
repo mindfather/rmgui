@@ -696,6 +696,84 @@ if $runner --scheme no-such-scheme > "$out/scheme-unknown.txt" 2>&1; then
     fail "x-scheme: --scheme accepted a name no scheme has"
 fi
 
+# The DOCUMENT page (page 15): every syntax role the header declares, PLAIN
+# aside, has tokens in the listing; every face in assets/fonts loaded (the
+# showcase embeds each); the article breaks into more lines on the narrower
+# 720x520 pane; the wheel scrolls the listing by notches; the most inked
+# pixel of a keyword, at the point the receipt names, is the KEYWORD colour
+# of the scheme in force under gruvbox-dark and under solarized-light, and
+# the two differ; leaving the page finalizes its faces.
+f=$out/x-document.txt
+show x-document --page 15 --receipt --pointer doc-code --wheel 3 --receipt \
+    --page 0 || fail "x-document did not run"
+# doc_field <file> <n> <ERE> <key>: <key>'s value on the DOC line of the
+# n-th receipt of <file> that matches <ERE>
+doc_field() {
+    awk -v n="$2" -v re="$3" -v key="$4" '
+        /^rmgui-showcase: target=/ { ++r }
+        r == n && /^rmgui-showcase: DOC / && $0 ~ re {
+            for (i = 3; i <= NF; ++i)
+                if (index($i, key "=") == 1) {
+                    print substr($i, length(key) + 2)
+                    exit
+                }
+        }' "$1"
+}
+for role in $(enum_members RMGUI_STYLE_SYNTAX_PLAIN | grep -v '_COUNT$' |
+    sed 's/^RMGUI_STYLE_SYNTAX_//'); do
+    [ "$role" != PLAIN ] || continue
+    tokens=$(doc_field "$f" 1 " role=$role " tokens)
+    [ -n "$tokens" ] && [ "$tokens" -gt 0 ] ||
+        fail "x-document: the listing has no $role token (${tokens:-no DOC line})"
+done
+set -- assets/fonts/*.ttf
+loaded=$({ doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' faces
+    doc_field "$f" 1 '^rmgui-showcase: DOC pane=code lines=' faces; } |
+    tr ',' '\n' | sort -u | grep -c . || true)
+[ "$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' refused)" = 0 ] &&
+    [ "$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=code lines=' refused)" = 0 ] &&
+    [ "$loaded" = $# ] ||
+    fail "x-document: the panes draw with $loaded faces of $#, or rmgui_font_init refused one"
+show doc-narrow --size 720x520 --page 15 --receipt || fail "x-document: 720x520 did not run"
+wide=$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' lines)
+narrow=$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
+[ "$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' width)" -lt \
+    "$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' width)" ] &&
+    [ "$narrow" -gt "$wide" ] ||
+    fail "x-document: the article did not reflow into more lines at 720x520 ($wide -> $narrow)"
+max=$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=code lines=' max)
+expected=$((3 * step < max ? 3 * step : max))
+[ "$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=code lines=' offset)" = 0 ] &&
+    [ "$expected" -gt 0 ] &&
+    [ "$(doc_field "$f" 2 '^rmgui-showcase: DOC pane=code lines=' offset)" = "$expected" ] ||
+    fail "x-document: three notches on doc-code did not scroll the listing to $expected"
+grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*DOCUMENT(,|$)' "$f" ||
+    fail "x-document: leaving DOCUMENT did not finalize its faces"
+: > "$out/doc-keyword-pixels.txt"
+for scheme in gruvbox-dark solarized-light; do
+    g=$out/doc-$scheme.txt
+    show "doc-$scheme" --scheme "$scheme" --page 15 --receipt \
+        --sheet "$out/doc-$scheme.raw" || fail "x-document: --scheme $scheme did not run"
+    sample=$(doc_field "$g" 1 ' role=KEYWORD ' sample)
+    rgb=$(doc_field "$g" 1 ' role=KEYWORD ' rgb)
+    width=$(sed -n 's/^rmgui-showcase: target=[a-z]* size=\([0-9]*\)x.*/\1/p' "$g")
+    x=${sample%,*}
+    y=${sample#*,}
+    [ -n "$width" ] && [ "${x:--1}" -ge 0 ] && [ "${y:--1}" -ge 0 ] ||
+        fail "x-document: no keyword painted whole under $scheme"
+    pixel=$(od -An -tu1 -j $(((y * width + x) * 4)) -N3 "$out/doc-$scheme.raw" |
+        tr -s ' ' '\n' | grep . | paste -sd, -)
+    rm -f "$out/doc-$scheme.raw"
+    awk -v p="$pixel" -v e="$rgb" 'BEGIN {
+        if (split(p, a, ",") != 3 || split(e, b, ",") != 3) exit 1
+        for (i = 1; i <= 3; ++i)
+            if (a[i] - b[i] > 8 || b[i] - a[i] > 8) exit 1
+    }' || fail "x-document: under $scheme the keyword pixel at $sample is $pixel, not KEYWORD's $rgb"
+    printf '%s\n' "$pixel" >> "$out/doc-keyword-pixels.txt"
+done
+[ "$(sort -u "$out/doc-keyword-pixels.txt" | grep -c .)" = 2 ] ||
+    fail "x-document: a keyword paints the same pixel under gruvbox-dark and solarized-light"
+
 set -- "$out"/x-*.txt
 scripted=$#
 
