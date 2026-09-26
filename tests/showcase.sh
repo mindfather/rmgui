@@ -369,9 +369,9 @@ show x-field --page 4 --click live --key end --text xy --key backspace --key hom
     --key delete --key shift+right --key shift+right --key ctrl+end --receipt \
     --click field-adopt --pointer live --wheel 2 --click live --key enter --receipt ||
     fail "x-field did not run"
-receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=END mods=CTRL target=FIELD' &&
+receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=END mods=CTRL target=TEXT_FIELD' &&
     receipt_has "$f" 1 '^rmgui-showcase: EMIT n=0 event=change value=text="ype herex"$' &&
-    receipt_has "$f" 2 '^rmgui-showcase: INPUT event=KEY key=ENTER .*target=FIELD result=SUBMIT' &&
+    receipt_has "$f" 2 '^rmgui-showcase: INPUT event=KEY key=ENTER .*target=TEXT_FIELD result=SUBMIT' &&
     receipt_has "$f" 2 '^rmgui-showcase: EMIT n=0 event=submit ' ||
     fail "x-field: typing, deletion, the modified keys and the SUBMIT of the adopted text did not all land"
 
@@ -406,9 +406,9 @@ show x-window --page 6 --pointer window-minimize --click window-minimize --recei
     --click window-minimize --click close --receipt || fail "x-window did not run"
 minimize=$(enum_index RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE)
 close=$(enum_index RMGUI_WINDOW_FRAME_CONTROL_CLOSE)
-receipt_has "$f" 1 "^rmgui-showcase: INPUT .*target=WINDOW_FRAME result=ACTION value=$minimize\$" &&
+receipt_has "$f" 1 "^rmgui-showcase: INPUT .*target=WINDOW result=ACTION value=$minimize\$" &&
     receipt_has "$f" 1 '^rmgui-showcase: EMIT n=0 event=activate value=control=minimize minimized=1$' &&
-    receipt_has "$f" 2 "^rmgui-showcase: INPUT .*target=WINDOW_FRAME result=ACTION value=$close\$" &&
+    receipt_has "$f" 2 "^rmgui-showcase: INPUT .*target=WINDOW result=ACTION value=$close\$" &&
     receipt_has "$f" 2 '^rmgui-showcase: EMIT n=1 event=activate value=control=minimize minimized=0$' ||
     fail "x-window: minimize, restore and close did not report their controls"
 

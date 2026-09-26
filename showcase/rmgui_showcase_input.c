@@ -552,7 +552,7 @@ static int is_live_node(int index)
  * toggles, on every page whose element does not own a selection. */
 static void toggle_live_selected(void)
 {
-    if (live_class() != RMGUI_STYLE_CLASS_RADIO)
+    if (live_class() != RMGUI_STYLE_CLASS_CHOICE)
         g.live_selected = !g.live_selected;
 }
 
@@ -680,7 +680,7 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
     if (g.press_target != TARGET_HOST)
         r = deliver(g.press_target, g.press_exhibit, &in);
     if (hit >= 0 && hit == g.press_node && is_live_node(hit) &&
-        !(live_class() == RMGUI_STYLE_CLASS_WINDOW_FRAME &&
+        !(live_class() == RMGUI_STYLE_CLASS_WINDOW &&
           r.kind == RMGUI_INPUT_RESULT_ACTION))
         toggle_live_selected();
     g.press_node = -1;
@@ -820,7 +820,7 @@ void rmgui_showcase_key(int key, unsigned mods)
      * types the space and submits instead. */
     if ((in.u.key.key == RMGUI_INPUT_KEY_SPACE ||
          in.u.key.key == RMGUI_INPUT_KEY_ENTER) &&
-        is_live_node(focus) && live_class() != RMGUI_STYLE_CLASS_FIELD) {
+        is_live_node(focus) && live_class() != RMGUI_STYLE_CLASS_TEXT_FIELD) {
         toggle_live_selected();
         return;
     }
@@ -855,7 +855,7 @@ void rmgui_showcase_text(const char *utf8)
         return;
     if (g.focus_target != TARGET_VALUE && g.focus_target != TARGET_EXHIBIT &&
         !(g.focus_target == TARGET_LIVE &&
-          live_class() == RMGUI_STYLE_CLASS_FIELD))
+          live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD))
         return;
     memset(&in, 0, sizeof in);
     in.kind = RMGUI_INPUT_KIND_TEXT;
@@ -870,7 +870,7 @@ int rmgui_showcase_paste_text(const char *text, size_t length)
         return -1;
     if (g.focus_target == TARGET_VALUE || g.focus_target == TARGET_EXHIBIT ||
         (g.focus_target == TARGET_LIVE &&
-         live_class() == RMGUI_STYLE_CLASS_FIELD)) {
+         live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD)) {
         rmgui_style_snapshot_t decoded;
         char error[RMGUI_STYLE_ERROR_CAP];
         if (rmgui_style_decode_kdl(text, length, &decoded, error,

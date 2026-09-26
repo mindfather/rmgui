@@ -32,7 +32,7 @@ static const rmgui_style_snapshot_t BUILTIN = {
             .press_shake_amplitude = 8, .press_shake_duration_ms = 360,
             .refusal_shake_amplitude = 7, .refusal_shake_duration_ms = 420,
             .press_pop_scale_pct = 106, .hover_glow_blur = 8,
-            .lift_scale_pct = 100, .lift_shadow_blur = 6,
+            .lift_scale_pct = 106, .lift_shadow_blur = 6,
             .hover_glow = FOCUS, .lift_shadow = RGBA(0, 0, 0, 160),
         },
     },

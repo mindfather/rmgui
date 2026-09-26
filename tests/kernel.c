@@ -274,7 +274,7 @@ static void test_scroll_hidden_bar_keeps_offset(void)
     s->offset_y = 40;
     assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
     assert(s->offset_y == 40 && rect_of(row).y == 10 - 40);
-    assert(s->viewport_w == 100 && s->bar_w == 0);
+    assert(s->viewport_w == 100 && s->vertical.track.w == 0);
     assert(rect_of(row).w == 100);
 }
 
@@ -328,7 +328,8 @@ static void test_scroll_hidden_content_empties_viewport(void)
     s = rmgui_layout_scroll_state(&g_k, handle);
     s->offset_y = 40;
     assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 110}) == 0);
-    assert(s->offset_y == 40 && s->bar_w > 0 && s->thumb_h > 0);
+    assert(s->offset_y == 40 && s->vertical.track.w > 0 &&
+           s->vertical.thumb.h > 0);
     n = decl(4, RMGUI_LAYOUT_NODE_KIND_VBOX);
     n.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     n.hidden = 1;
@@ -337,7 +338,9 @@ static void test_scroll_hidden_content_empties_viewport(void)
     assert(s->content_w == 0 && s->content_h == 0);
     assert(s->viewport_w == 100 && s->viewport_h == 100);
     assert(s->offset_x == 0 && s->offset_y == 0);
-    assert(s->bar_w == 0 && s->bar_h == 0 && s->thumb_w == 0 && s->thumb_h == 0);
+    assert(s->vertical.track.w == 0 && s->vertical.track.h == 0 &&
+           s->vertical.thumb.w == 0 && s->vertical.thumb.h == 0 &&
+           s->horizontal.track.w == 0 && s->horizontal.thumb.w == 0);
     out = rmgui_layout_snapshot_node(&g_k, view);
     assert(out->content_h == 0 && out->viewport_w == 100 && out->viewport_h == 100);
 }
@@ -858,33 +861,32 @@ static int rect_is(rmgui_rect_t r, int x, int y, int w, int h) {
 static void chrome_fixture(rmgui_window_frame_decl_t *d) {
     memset(d, 0, sizeof(*d));
     d->desktop = (rmgui_rect_t){0, 0, 1280, 800};
-    d->metrics.border = 2;
-    d->metrics.frame_inner_inset = 1;
-    d->metrics.title_h = 21;
+    d->metrics.border_width = 2;
+    d->metrics.inner_border_inset = 1;
+    d->metrics.title_height = 21;
     d->metrics.content_top = 23;
-    d->metrics.close_w = 15;
-    d->metrics.close_h = 15;
-    d->metrics.close_right = 5;
-    d->metrics.close_top = 5;
-    d->metrics.close_face_inset = 1;
-    d->metrics.card_margin = 8;
-    d->metrics.card_close_hit = 32;
-    d->metrics.card_close_face = 18;
-    d->metrics.resize_grip = 12;
-    d->metrics.resize_edge = 8;
+    d->metrics.title_button_width = 15;
+    d->metrics.title_button_height = 15;
+    d->metrics.title_button_margin_right = 5;
+    d->metrics.title_button_top = 5;
+    d->metrics.title_button_bevel_width = 1;
+    d->metrics.card_close_margin_right_pct = 1;
+    d->metrics.card_close_size_pct = 6;
+    d->metrics.resize_corner_size = 12;
+    d->metrics.resize_edge_width = 8;
     d->metrics.title_label_top = 5;
-    d->metrics.font_h = 14;
-    d->metrics.taskbar_y = 0;
-    d->metrics.taskbar_h = 16;
-    d->metrics.taskbar_first_x = 24;
-    d->metrics.taskbar_gap = 2;
-    d->metrics.taskbar_label_pad_x = 4;
-    d->metrics.clock_w = 72;
-    d->metrics.clock_right_pad = 10;
-    d->metrics.clock_label_w = 56;
+    d->metrics.font_height = 14;
+    d->metrics.taskbar_top = 0;
+    d->metrics.taskbar_height = 16;
+    d->metrics.taskbar_buttons_left = 24;
+    d->metrics.taskbar_button_gap = 2;
+    d->metrics.taskbar_button_padding_x = 4;
+    d->metrics.clock_min_width = 72;
+    d->metrics.clock_margin_right = 10;
+    d->metrics.clock_label_width = 56;
     d->metrics.start_orb = (rmgui_rect_t){6, 1, 14, 14};
-    d->metrics.cursor_w = 12;
-    d->metrics.cursor_h = 18;
+    d->metrics.cursor_width = 12;
+    d->metrics.cursor_height = 18;
     d->window_count = 2;
     d->taskbar_count = 2;
     d->cursor_x = 77;
@@ -945,17 +947,13 @@ static void test_chrome_catalog(void) {
     assert(rect_is(c.windows[1].frame, 992, 16, 280, 761));
     assert(rect_is(c.windows[1].frame_inner, 992, 16, 280, 761));
     assert(rect_is(c.windows[1].content, 992, 16, 280, 761));
-    /* Card controls stay in the authored title band, not a second fitted
-     * page floating inside the retained content rectangle. */
-    assert(c.windows[1].close_button.y >= 16 + 15 * 761 / 500);
+    /* The close hit is a percent of this card's actual pixels and remains
+     * inside its 3%..11% authored height band. */
+    assert(rect_is(c.windows[1].close_button, 1223, 46, 46, 46));
+    assert(c.windows[1].close_button.y >= 16 + (3 * 761 + 50) / 100);
     assert(c.windows[1].close_button.y + c.windows[1].close_button.h <=
-           16 + (55 * 761 + 250) / 500);
-    assert(c.windows[1].close_face.x >= c.windows[1].close_button.x);
-    assert(c.windows[1].close_face.y >= c.windows[1].close_button.y);
-    assert(c.windows[1].close_face.x + c.windows[1].close_face.w <=
-           c.windows[1].close_button.x + c.windows[1].close_button.w);
-    assert(c.windows[1].close_face.y + c.windows[1].close_face.h <=
-           c.windows[1].close_button.y + c.windows[1].close_button.h);
+           16 + (11 * 761 + 50) / 100);
+    assert(rect_is(c.windows[1].close_face, 1223, 46, 46, 46));
     assert(c.windows[1].drag_handle.x + c.windows[1].drag_handle.w <=
            c.windows[1].close_button.x);
     assert(c.windows[1].card_radius == 12);
@@ -971,7 +969,7 @@ static void test_chrome_catalog(void) {
     assert(rect_is(c.taskbar_cells[0], 24, 0, 785, 16));
     assert(rect_is(c.taskbar_cells[1], 811, 0, 385, 16));
     assert(c.taskbar_cells[1].x + c.taskbar_cells[1].w +
-               d.metrics.taskbar_gap == c.clock_cell.x);
+               d.metrics.taskbar_button_gap == c.clock_cell.x);
     assert(c.clock_cell.x == 1198 && c.clock_cell.w == 72);
 
     /* A saturated middle cell: the cells before it receive the earlier
@@ -987,12 +985,12 @@ static void test_chrome_catalog(void) {
     assert(rect_is(c.taskbar_cells[1], 872, 0, 30, 16));
     assert(rect_is(c.taskbar_cells[2], 904, 0, 292, 16));
     assert(c.taskbar_cells[2].x + c.taskbar_cells[2].w +
-               d.metrics.taskbar_gap == c.clock_cell.x);
+               d.metrics.taskbar_button_gap == c.clock_cell.x);
 
     /* Failed declarations are transactional: no partial catalog escapes. */
     memset(&c, 0xA5, sizeof(c));
     before = c;
-    d.metrics.close_w = 0;
+    d.metrics.title_button_width = 0;
     assert(rmgui_window_frame_catalog(&d, &c) == -1);
     assert(memcmp(&c, &before, sizeof(c)) == 0);
     chrome_fixture(&d);

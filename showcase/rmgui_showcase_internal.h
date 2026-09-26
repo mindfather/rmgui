@@ -712,7 +712,7 @@ extern const named_t FOCUS_DIRECTION_NAMES[2];
 extern const named_t INPUT_KIND_NAMES[9];
 extern const named_t INPUT_KEY_NAMES[14];
 extern const named_t INPUT_MOD_NAMES[2];
-extern const named_t INPUT_RESULT_NAMES[7];
+extern const named_t INPUT_RESULT_NAMES[8];
 extern const named_t LAYER_FILTER_NAMES[2];
 extern const named_t LAYOUT_ALIGN_NAMES[4];
 extern const named_t GRID_COLUMN_KIND_NAMES[3];

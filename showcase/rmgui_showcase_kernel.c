@@ -571,7 +571,7 @@ void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
                      line, strlen(line), body_px(), g.style.colors.text);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, box.x,
                      box.y + line_h, second, strlen(second), body_px(),
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
 }
 
 /* The pointer probe's receipt line: what the readout shows. */

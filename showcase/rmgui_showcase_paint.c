@@ -37,7 +37,7 @@ int entry_layout(const rmgui_layout_snapshot_node_t *node,
 {
     rmgui_field_metrics_t metrics = entry_metrics(rs);
     rmgui_rect_t content = rmgui_paint_content_box(
-        node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs));
+        node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
     if (entry->text == NULL)
         return -1;
     return rmgui_field_layout(entry, &metrics, content, layout);
@@ -50,7 +50,7 @@ int caret_is_visible(void)
 
 unsigned caret_wake(void)
 {
-    int live_field = live_class() == RMGUI_STYLE_CLASS_FIELD &&
+    int live_field = live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD &&
                      (g.field_entry.states & RMGUI_STYLE_STATE_FOCUSED) != 0;
     if (!live_field && g.value_row < 0)
         return 0;
@@ -92,14 +92,14 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
 
     if (demo->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON) {
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
-            rs.pad_x = dpx(DEMO_BUTTON_PAD_X);
-            rs.pad_y = dpx(DEMO_BUTTON_PAD_Y);
+            rs.padding_x = dpx(DEMO_BUTTON_PAD_X);
+            rs.padding_y = dpx(DEMO_BUTTON_PAD_Y);
             rmgui_button_paint(&g.fb, &g.font, &rs, spec->rect, node->clip,
                                node_text(cell));
         }
         return;
     }
-    if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) != 0)
         return;
     rmgui_paint_box(&g.fb, spec->rect, &box);
     switch (demo->id) {
@@ -133,7 +133,7 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
         static const char note[] = "runtime-typed: no library painter";
         rmgui_paint_text(&g.fb, &g.font, content, node->clip, content.x,
                          content.y, note, sizeof note - 1u, body_px(),
-                         style->colors.text_dim);
+                         style->colors.text_muted);
         break;
     }
     default:
@@ -321,8 +321,8 @@ int status_band_h(int width)
  * colour first — this band is the page's own chrome, not a styled specimen,
  * which is why it is the one rect painted from a literal colour (the same
  * licence rmgui_scroll_paint takes). The fill is dark, so its text is the
- * lighter of the declaration's text and surface colours: legible on it under
- * a dark scheme and a light one alike.
+ * lighter of the declaration's text and background colours: legible on it
+ * under either a dark or a light scheme.
  */
 static void paint_status(const rmgui_layout_snapshot_node_t *node,
                          const rmgui_style_snapshot_t *style)
@@ -334,7 +334,7 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     int loud = g.diagnostic[0] != '\0' ||
                (g.export_status[0] != '\0' && !g.export_ok);
     rmgui_color_t text = style->colors.text;
-    rmgui_color_t dim = style->colors.text_dim;
+    rmgui_color_t dim = style->colors.text_muted;
     char line[RMGUI_SHOWCASE_LINE_CAP];
     shown_line_t input_line;
     rmgui_text_line_t row;
@@ -403,7 +403,7 @@ static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
             "events land here";
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y, none, sizeof none - 1u, body_px(),
-                         style->colors.text_dim);
+                         style->colors.text_muted);
         return;
     }
     for (i = 0; i < g.emission_count && i < EMIT_LINES; ++i) {
@@ -416,7 +416,7 @@ static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
                                node->rect.y + i * line_h, line, strlen(line),
                                body_px(),
                                i == 0 ? style->colors.text
-                                      : style->colors.text_dim);
+                                      : style->colors.text_muted);
     }
 }
 
@@ -579,7 +579,7 @@ void paint(const rmgui_style_snapshot_t *style)
             break;
         case ROLE_TEXT: {
             rmgui_color_t color =
-                role->dim ? style->colors.text_dim : style->colors.text;
+                role->dim ? style->colors.text_muted : style->colors.text;
             const char *text = role->slot >= 0 && role->slot < g.text_count
                                    ? g.text[role->slot]
                                    : node_text(index);
@@ -596,8 +596,8 @@ void paint(const rmgui_style_snapshot_t *style)
             if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL,
                         &rs) != 0)
                 break;
-            rs.pad_x = dpx(DEMO_CHILD_PAD_X);
-            rs.pad_y = dpx(DEMO_CHILD_PAD_Y);
+            rs.padding_x = dpx(DEMO_CHILD_PAD_X);
+            rs.padding_y = dpx(DEMO_CHILD_PAD_Y);
             rmgui_button_paint(&g.fb, &g.font, &rs,
                                rmgui_rect_intersect(node->rect, node->clip),
                                node->clip, node_text(index));
@@ -612,8 +612,8 @@ void paint(const rmgui_style_snapshot_t *style)
             if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL,
                         &rs) != 0)
                 break;
-            rs.pad_x = declared.pad_l;
-            rs.pad_y = declared.pad_t;
+            rs.padding_x = declared.pad_l;
+            rs.padding_y = declared.pad_t;
             rmgui_list_row_paint(&g.fb, &g.font, &rs,
                                  rmgui_rect_intersect(node->rect, node->clip),
                                  node->clip,
@@ -657,8 +657,7 @@ void paint(const rmgui_style_snapshot_t *style)
                 format_variable_value(&g.variables[role->variable],
                                       cycle_text, sizeof cycle_text);
                 text = cycle_text;
-            }
-            else if (role->role == ROLE_RESET)
+            } else if (role->role == ROLE_RESET)
                 text = "RESET";
             else if (role->role == ROLE_IMPORT)
                 text = "IMPORT KDL";
@@ -699,7 +698,7 @@ void paint(const rmgui_style_snapshot_t *style)
              * layout. The hex spelling is what an operator types.
              */
             if (g.value_row == role->variable) {
-                if (resolve(RMGUI_STYLE_CLASS_FIELD,
+                if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD,
                             (rmgui_style_states_t)(g.value_entry.states |
                                                    RMGUI_STYLE_STATE_FOCUSED),
                             &rs) != 0)
