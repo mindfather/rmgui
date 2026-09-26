@@ -1,0 +1,36 @@
+# Doxyfile — render the public header contracts to browsable HTML.
+# `make docs` runs doxygen on this file with @RMGUI_VERSION_STRING@
+# replaced by rmgui/rmgui.h's version, so the rendered docs can never
+# disagree with the code's own version macro. Only the public headers
+# are input: the contracts are what consumers read; implementation
+# comments are not documentation.
+
+DOXYFILE_ENCODING      = UTF-8
+PROJECT_NAME           = RMGui
+PROJECT_NUMBER         = @RMGUI_VERSION_STRING@
+PROJECT_BRIEF          = "C11 retained-mode UI library: layout kernel, style schema, widget painters, fonts, software framebuffer"
+
+INPUT                  = rmgui
+FILE_PATTERNS          = *.h
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = *_internal.h
+
+OPTIMIZE_OUTPUT_FOR_C  = YES
+EXTRACT_ALL            = NO
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = NO
+SORT_MEMBER_DOCS       = NO
+SORT_BRIEF_DOCS        = YES
+
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_NO_PARAMDOC       = NO
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+OUTPUT_DIRECTORY       = build/docs
+HTML_OUTPUT            = html
+DISABLE_INDEX          = NO
+GENERATE_TREEVIEW      = YES
+HAVE_DOT               = NO
