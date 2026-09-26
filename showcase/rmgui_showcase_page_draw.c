@@ -17,12 +17,14 @@
 #define SCRATCH_SMALL_H 32
 #define SCRATCH_LARGE_W 64
 #define SCRATCH_LARGE_H 48
-/* A canvas's drawing area holds the larger scratch magnified twice. */
+/* A canvas's drawing area holds the larger scratch magnified twice, at any
+ * scale >= 100: dpx(INNER_H) >= INNER_H. */
 #define CANVAS_PAD 4
 #define INNER_H (2 * SCRATCH_LARGE_H)
-#define CANVAS_H (INNER_H + 2 * CANVAS_PAD)
-/* The gradient row the vgrad cell marks and reads back. */
+/* The gradient row the vgrad cell marks and reads back, and the swatch's
+ * extent above and below it. */
 #define MARK_ROW (INNER_H / 3)
+#define SWATCH_HALF 8
 /* Node ids of the cells' groups and of the grid, above the cell ids. */
 #define GROUP_ID_BASE 32u
 #define GRID_ID 64u
@@ -51,7 +53,7 @@ static const char *const CAPTIONS[CELL_COUNT] = {
     "rmgui_draw_pixel: 1 px and 4 px checkers",
     "rmgui_draw_hline, rmgui_draw_vline at a=160",
     "rmgui_draw_fill_rect a=128 and rmgui_draw_rect over stripes",
-    "rmgui_draw_fill_rounded radius 0, 6, 16",
+    NULL, /* caption(): the radii are printed at the sheet's scale */
     "rmgui_draw_line: shallow and steep fan",
     "rmgui_draw_vgrad, 3 stops; swatch: rmgui_draw_vgrad_color",
     "rmgui_draw_blend: under, top; blend computed (upper), painted (lower)",
@@ -75,17 +77,18 @@ static const rmgui_color_t AMBER = {236, 176, 40, 255};
 static const rmgui_color_t WHITE = {255, 255, 255, 255};
 static const rmgui_color_t INK = {24, 28, 36, 255};
 
-/* The gradient's stops, rows counted from the top of the drawing area. */
-static const rmgui_draw_vgrad_stop_t GRAD_STOPS[3] = {
-    {0, {214, 64, 56, 255}},
-    {INNER_H / 2, {236, 176, 40, 255}},
-    {INNER_H - 1, {56, 104, 214, 255}}};
+/* The gradient's colours, top to bottom: grad_stops() places them. */
+static const rmgui_color_t GRAD_COLORS[3] = {
+    {214, 64, 56, 255}, {236, 176, 40, 255}, {56, 104, 214, 255}};
+
+/* The rounded cell's corner radii, left to right. */
+static const int RADII[3] = {0, 6, 16};
 
 /* The blend cell's two colours: an opaque ground and a half-covering top. */
 static const rmgui_color_t BLEND_UNDER = {56, 104, 214, 255};
 static const rmgui_color_t BLEND_TOP = {236, 176, 40, 128};
 
-/* The intersect cell's two rects, relative to the drawing area. */
+/* The intersect cell's two rects, relative to the drawing area; scaled(). */
 static const rmgui_rect_t RECT_A = {8, 8, 72, 56};
 static const rmgui_rect_t RECT_B = {44, 32, 80, 56};
 
@@ -99,6 +102,25 @@ static rmgui_rect_t offset(rmgui_rect_t r, rmgui_rect_t by)
     r.x += by.x;
     r.y += by.y;
     return r;
+}
+
+/* A logical rect in device px. */
+static rmgui_rect_t scaled(rmgui_rect_t r)
+{
+    return (rmgui_rect_t){dpx(r.x), dpx(r.y), dpx(r.w), dpx(r.h)};
+}
+
+/* The gradient's stops over the drawing area's dpx(INNER_H) rows: the top,
+ * middle and bottom row. */
+static void grad_stops(rmgui_draw_vgrad_stop_t stops[3])
+{
+    int rows = dpx(INNER_H);
+    stops[0].row = 0;
+    stops[1].row = rows / 2;
+    stops[2].row = rows - 1;
+    stops[0].color = GRAD_COLORS[0];
+    stops[1].color = GRAD_COLORS[1];
+    stops[2].color = GRAD_COLORS[2];
 }
 
 static rmgui_color_t with_alpha(rmgui_color_t color, uint8_t alpha)
@@ -143,8 +165,11 @@ static const char *readout(draw_cell_t cell)
 {
     switch (cell) {
     case CELL_VGRAD: {
-        rmgui_color_t c = SHOW(rmgui_draw_vgrad_color)(GRAD_STOPS, 3, MARK_ROW);
-        return text_slot(NULL, "row %d = %u,%u,%u", MARK_ROW, c.r, c.g, c.b);
+        rmgui_draw_vgrad_stop_t stops[3];
+        rmgui_color_t c;
+        grad_stops(stops);
+        c = SHOW(rmgui_draw_vgrad_color)(stops, 3, dpx(MARK_ROW));
+        return text_slot(NULL, "row %d = %u,%u,%u", dpx(MARK_ROW), c.r, c.g, c.b);
     }
     case CELL_BLEND: {
         rmgui_color_t c = SHOW(rmgui_draw_blend)(BLEND_UNDER, BLEND_TOP);
@@ -152,7 +177,7 @@ static const char *readout(draw_cell_t cell)
                          BLEND_TOP.a, c.r, c.g, c.b, c.a);
     }
     case CELL_INTERSECT: {
-        rmgui_rect_t both = SHOW(rmgui_rect_intersect)(RECT_A, RECT_B);
+        rmgui_rect_t both = SHOW(rmgui_rect_intersect)(scaled(RECT_A), scaled(RECT_B));
         return text_slot(NULL, "intersection %d,%d %dx%d", both.x, both.y,
                          both.w, both.h);
     }
@@ -176,6 +201,15 @@ static const char *readout(draw_cell_t cell)
     }
 }
 
+/* The caption above a cell. */
+static const char *caption(draw_cell_t cell)
+{
+    if (cell == CELL_ROUNDED)
+        return text_slot(NULL, "rmgui_draw_fill_rounded radius %d, %d, %d",
+                         dpx(RADII[0]), dpx(RADII[1]), dpx(RADII[2]));
+    return text_slot(NULL, "%s", CAPTIONS[cell]);
+}
+
 /* The Resize button: a BUTTON the width of its cell. */
 static int add_resize_button(int parent)
 {
@@ -186,7 +220,7 @@ static int add_resize_button(int parent)
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     button.preferred_w = SHOW(rmgui_button_measure)(&g.font, &rs, RESIZE_LABEL, 0).w;
-    button.preferred_h = TOGGLE_H;
+    button.preferred_h = dpx(TOGGLE_H);
     button.focusable = 1;
     return exhibit_node(&button, parent, CELL_SCRATCH, NULL);
 }
@@ -200,16 +234,15 @@ static int add_cell(int parent, draw_cell_t cell)
     size_t group_index = 0;
     const char *text;
 
-    group.gap = CELL_GAP;
+    group.gap = dpx(CELL_GAP);
     group.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&group, parent, &group_index) != 0 ||
-        add_paragraph((int)group_index, text_slot(NULL, "%s", CAPTIONS[cell]),
-                      -1, 0, 0, 0) != 0)
+        add_paragraph((int)group_index, caption(cell), -1, 0, 0, 0) != 0)
         return -1;
     if (cell != CELL_SCRATCH) {
         rmgui_layout_node_t canvas =
             node_new(node_id(TAG_EXHIBIT, cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
-        canvas.preferred_h = CANVAS_H;
+        canvas.preferred_h = dpx(INNER_H) + 2 * dpx(CANVAS_PAD);
         if (exhibit_node(&canvas, (int)group_index, (int)cell, NULL) != 0)
             return -1;
     }
@@ -243,8 +276,8 @@ static int build_draw(int parent)
         grid.columns[i].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
         grid.columns[i].value = 1;
     }
-    grid.column_gap = MARGIN;
-    grid.row_gap = ROW_GAP;
+    grid.column_gap = dpx(MARGIN);
+    grid.row_gap = dpx(ROW_GAP);
     if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0) {
         note_diagnostic("the draw page's cell grid was refused");
         return -1;
@@ -276,11 +309,11 @@ static void paint_pixels(rmgui_rect_t area, rmgui_color_t color)
 
 static void paint_hatch(rmgui_rect_t area)
 {
-    int i;
-    for (i = 0; i < area.h; i += 6)
+    int i, step = dpx(6);
+    for (i = 0; i < area.h; i += step)
         SHOW(rmgui_draw_hline)(&g.fb, area.x, area.y + i, area.w,
                                with_alpha(RED, 160));
-    for (i = 0; i < area.w; i += 6)
+    for (i = 0; i < area.w; i += step)
         SHOW(rmgui_draw_vline)(&g.fb, area.x + i, area.y, area.h,
                                with_alpha(BLUE, 160));
 }
@@ -291,10 +324,10 @@ static void paint_rects(rmgui_rect_t area)
                         area.h / 2};
     int i;
 
-    for (i = 0; i * 8 < area.w; ++i)
-        SHOW(rmgui_draw_fill_rect)(&g.fb,
-                                   (rmgui_rect_t){area.x + i * 8, area.y, 4, area.h},
-                                   (i & 1) ? GREEN : AMBER);
+    for (i = 0; i * dpx(8) < area.w; ++i)
+        SHOW(rmgui_draw_fill_rect)(
+            &g.fb, (rmgui_rect_t){area.x + i * dpx(8), area.y, dpx(4), area.h},
+            (i & 1) ? GREEN : AMBER);
     SHOW(rmgui_draw_fill_rect)(&g.fb, box, with_alpha(BLUE, 128));
     SHOW(rmgui_draw_rect)(&g.fb, box, WHITE);
     SHOW(rmgui_draw_rect)(&g.fb, area, RED);
@@ -302,14 +335,14 @@ static void paint_rects(rmgui_rect_t area)
 
 static void paint_rounded(rmgui_rect_t area)
 {
-    static const int RADII[3] = {0, 6, 16};
-    int w = (area.w - 2 * CANVAS_PAD) / 3;
+    int w = (area.w - 2 * dpx(CANVAS_PAD)) / 3;
     int i;
 
     for (i = 0; i < 3; ++i)
         SHOW(rmgui_draw_fill_rounded)(
-            &g.fb, (rmgui_rect_t){area.x + i * (w + CANVAS_PAD), area.y, w, area.h},
-            RADII[i], i == 1 ? GREEN : BLUE);
+            &g.fb,
+            (rmgui_rect_t){area.x + i * (w + dpx(CANVAS_PAD)), area.y, w, area.h},
+            dpx(RADII[i]), i == 1 ? GREEN : BLUE);
 }
 
 static void paint_fan(rmgui_rect_t area)
@@ -328,25 +361,28 @@ static void paint_fan(rmgui_rect_t area)
 
 static void paint_vgrad(rmgui_rect_t area, rmgui_color_t ink)
 {
+    rmgui_draw_vgrad_stop_t stops[3];
     rmgui_rect_t ramp = {area.x, area.y, area.w * 2 / 3, area.h};
-    rmgui_rect_t swatch = {ramp.x + ramp.w + CANVAS_PAD, area.y + MARK_ROW - 8,
-                           area.w - ramp.w - CANVAS_PAD, 17};
+    int mark = area.y + dpx(MARK_ROW);
+    rmgui_rect_t swatch = {ramp.x + ramp.w + dpx(CANVAS_PAD), mark - dpx(SWATCH_HALF),
+                           area.w - ramp.w - dpx(CANVAS_PAD), 2 * dpx(SWATCH_HALF) + 1};
 
-    SHOW(rmgui_draw_vgrad)(&g.fb, ramp, GRAD_STOPS, 3);
+    grad_stops(stops);
+    SHOW(rmgui_draw_vgrad)(&g.fb, ramp, stops, 3);
     rmgui_fb_fill_rect(&g.fb, swatch,
-                       SHOW(rmgui_draw_vgrad_color)(GRAD_STOPS, 3, MARK_ROW));
-    /* The marker: a tick at the ramp's right edge on the row the swatch
-     * reports. */
-    rmgui_draw_hline(&g.fb, ramp.x + ramp.w - 6, area.y + MARK_ROW, 6 + CANVAS_PAD,
+                       SHOW(rmgui_draw_vgrad_color)(stops, 3, dpx(MARK_ROW)));
+    /* The marker: a 1 px tick from inside the ramp's right edge to the
+     * swatch, on the row the swatch reports. */
+    rmgui_draw_hline(&g.fb, ramp.x + ramp.w - dpx(6), mark, dpx(6) + dpx(CANVAS_PAD),
                      ink);
 }
 
 static void paint_blend(rmgui_rect_t area)
 {
-    int w = (area.w - 2 * CANVAS_PAD) / 3;
+    int w = (area.w - 2 * dpx(CANVAS_PAD)) / 3;
     rmgui_rect_t under = {area.x, area.y, w, area.h};
-    rmgui_rect_t top = {under.x + w + CANVAS_PAD, area.y, w, area.h};
-    rmgui_rect_t blended = {top.x + w + CANVAS_PAD, area.y, w, area.h / 2};
+    rmgui_rect_t top = {under.x + w + dpx(CANVAS_PAD), area.y, w, area.h};
+    rmgui_rect_t blended = {top.x + w + dpx(CANVAS_PAD), area.y, w, area.h / 2};
     rmgui_rect_t painted = {blended.x, area.y + area.h / 2, w,
                             area.h - area.h / 2};
 
@@ -362,9 +398,9 @@ static void paint_blend(rmgui_rect_t area)
 static void paint_bevels(rmgui_rect_t area)
 {
     rmgui_style_resolved_t rs;
-    int w = (area.w - CANVAS_PAD) / 2;
+    int w = (area.w - dpx(CANVAS_PAD)) / 2;
     rmgui_rect_t raised = {area.x, area.y, w, area.h};
-    rmgui_rect_t recessed = {area.x + w + CANVAS_PAD, area.y, w, area.h};
+    rmgui_rect_t recessed = {area.x + w + dpx(CANVAS_PAD), area.y, w, area.h};
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
@@ -381,8 +417,8 @@ static void paint_bevels(rmgui_rect_t area)
 
 static void paint_intersect(rmgui_rect_t area)
 {
-    rmgui_rect_t a = offset(RECT_A, area);
-    rmgui_rect_t b = offset(RECT_B, area);
+    rmgui_rect_t a = offset(scaled(RECT_A), area);
+    rmgui_rect_t b = offset(scaled(RECT_B), area);
 
     rmgui_draw_fill_rect(&g.fb, SHOW(rmgui_rect_intersect)(a, b),
                          with_alpha(AMBER, 176));
@@ -393,7 +429,7 @@ static void paint_intersect(rmgui_rect_t area)
 static void paint_face_box(rmgui_rect_t area, rmgui_color_t accent)
 {
     rmgui_style_resolved_t rs;
-    rmgui_rect_t box = inset(area, 8);
+    rmgui_rect_t box = inset(area, dpx(8));
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
@@ -422,13 +458,13 @@ static void paint_text_clip(rmgui_rect_t area, rmgui_color_t ink,
                             rmgui_color_t edge)
 {
     int line_h = rmgui_font_line_height(body_px());
-    rmgui_rect_t narrow = {area.x, area.y + line_h + 8, area.w * 3 / 5,
-                           line_h + 8};
+    rmgui_rect_t narrow = {area.x, area.y + line_h + dpx(8), area.w * 3 / 5,
+                           line_h + dpx(8)};
 
-    SHOW(rmgui_paint_text)(&g.fb, &g.font, area, area, area.x, area.y + 4,
+    SHOW(rmgui_paint_text)(&g.fb, &g.font, area, area, area.x, area.y + dpx(4),
                            CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, body_px(),
                            ink);
-    SHOW(rmgui_paint_text)(&g.fb, &g.font, area, narrow, area.x, narrow.y + 4,
+    SHOW(rmgui_paint_text)(&g.fb, &g.font, area, narrow, area.x, narrow.y + dpx(4),
                            CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, body_px(),
                            ink);
     rmgui_draw_rect(&g.fb, narrow, edge);
@@ -453,7 +489,7 @@ static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (!rect_inside(node->rect, node->clip))
         return;
     rmgui_draw_rect(&g.fb, node->rect, colors->border);
-    area = inset(node->rect, CANVAS_PAD);
+    area = inset(node->rect, dpx(CANVAS_PAD));
     switch ((draw_cell_t)cell) {
     case CELL_PIXEL:
         paint_pixels(area, colors->text);

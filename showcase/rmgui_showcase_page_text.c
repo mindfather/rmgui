@@ -136,12 +136,12 @@ static int readout(int parent, int dim, const char *fmt, ...)
     (void)vsnprintf(line, sizeof line, fmt, args);
     va_end(args);
     return add_label(parent, text_slot(&slot, "%s", line), slot, dim,
-                     rmgui_font_line_height(body_px()) + 2, NULL);
+                     rmgui_font_line_height(body_px()) + dpx(2), NULL);
 }
 
 static int panel(int column, unsigned n, const char *caption, size_t *out_index)
 {
-    if (add_box(column, RMGUI_LAYOUT_NODE_KIND_VBOX, n, 2, 0, out_index) != 0)
+    if (add_box(column, RMGUI_LAYOUT_NODE_KIND_VBOX, n, dpx(2), 0, out_index) != 0)
         return -1;
     return readout((int)*out_index, 0, "%s", caption);
 }
@@ -169,21 +169,21 @@ static int build_font_b(int column)
 static int build_sizes(int column)
 {
     size_t p = 0;
-    int i, height = 2 * CANVAS_PAD;
+    int i, height = 2 * dpx(CANVAS_PAD);
     if (panel(column, 11, "rmgui_font_measure / _line_height", &p) != 0)
         return -1;
     for (i = 0; i < SAMPLE_SIZES; ++i) {
+        int px = dpx(SAMPLE_PX[i]);
         size_w[i] = SHOW(rmgui_font_measure)(&font_b, SAMPLE_TEXT,
-                                             sizeof SAMPLE_TEXT - 1u,
-                                             SAMPLE_PX[i]);
-        size_lh[i] = SHOW(rmgui_font_line_height)(SAMPLE_PX[i]);
-        height += size_lh[i] + BAR_H + CANVAS_PAD;
+                                             sizeof SAMPLE_TEXT - 1u, px);
+        size_lh[i] = SHOW(rmgui_font_line_height)(px);
+        height += size_lh[i] + dpx(BAR_H) + dpx(CANVAS_PAD);
     }
     if (add_canvas((int)p, CELL_SIZES, height) != 0)
         return -1;
     for (i = 0; i < SAMPLE_SIZES; ++i)
         if (readout((int)p, 1, "%2d px: width %3d, line height %2d",
-                    SAMPLE_PX[i], size_w[i], size_lh[i]) != 0)
+                    dpx(SAMPLE_PX[i]), size_w[i], size_lh[i]) != 0)
             return -1;
     return readout((int)p, 1, "drawn by rmgui_font_draw, bar = width");
 }
@@ -194,12 +194,12 @@ static int build_fit(int column)
     if (panel(column, 12, "rmgui_font_fit", &p) != 0)
         return -1;
     fit_bytes = SHOW(rmgui_font_fit)(&font_b, FIT_TEXT, sizeof FIT_TEXT - 1u,
-                                     body_px(), FIT_W);
+                                     body_px(), dpx(FIT_W));
     fit_w = rmgui_font_measure(&font_b, FIT_TEXT, fit_bytes, body_px());
     if (add_canvas((int)p, CELL_FIT,
-                   rmgui_font_line_height(body_px()) + 2 * CANVAS_PAD) != 0)
+                   rmgui_font_line_height(body_px()) + 2 * dpx(CANVAS_PAD)) != 0)
         return -1;
-    return readout((int)p, 1, "max_w %d: %zu of %zu bytes, %d px", FIT_W,
+    return readout((int)p, 1, "max_w %d: %zu of %zu bytes, %d px", dpx(FIT_W),
                    fit_bytes, sizeof FIT_TEXT - 1u, fit_w);
 }
 
@@ -231,8 +231,8 @@ static int build_prefix(int column)
         while (end < length && ((unsigned char)PREFIX_TEXT[end] & 0xC0u) == 0x80u);
     }
     if (add_canvas((int)p, CELL_PREFIX,
-                   rmgui_font_line_height(body_px()) + TICK_H +
-                       2 * CANVAS_PAD) != 0)
+                   rmgui_font_line_height(body_px()) + dpx(TICK_H) +
+                       2 * dpx(CANVAS_PAD)) != 0)
         return -1;
     if (failed)
         return readout((int)p, 1, "measure_prefix refused at byte %zu", end);
@@ -252,7 +252,7 @@ static int build_dropped(int column)
     if (panel(column, 21, "rmgui_font_dropped_glyphs", &p) != 0)
         return -1;
     if (add_canvas((int)p, CELL_DROPPED,
-                   2 * rmgui_font_line_height(body_px()) + 2 * CANVAS_PAD) != 0)
+                   2 * rmgui_font_line_height(body_px()) + 2 * dpx(CANVAS_PAD)) != 0)
         return -1;
     return readout((int)p, 1, "tofu is drawn; only cache refusals count");
 }
@@ -260,7 +260,7 @@ static int build_dropped(int column)
 static int build_typography(int column)
 {
     size_t p = 0;
-    int t, height = 2 * CANVAS_PAD;
+    int t, height = 2 * dpx(CANVAS_PAD);
     if (panel(column, 22, "typography roles (rmgui_style_text_t)", &p) != 0)
         return -1;
     for (t = 0; t < (int)RMGUI_STYLE_TEXT_COUNT; ++t) {
@@ -297,10 +297,10 @@ static int break_paragraph(void)
     while (b < length && flow_count < MAX_FLOW_LINES) {
         rmgui_text_line_t plain, prefix;
         if (SHOW(rmgui_text_flow_line)(PARAGRAPH, length, a, body_px(),
-                                       FLOW_W, rmgui_font_measure_layout,
+                                       dpx(FLOW_W), rmgui_font_measure_layout,
                                        &font_b, &plain) != 0 ||
             SHOW(rmgui_text_flow_line_prefix)(
-                PARAGRAPH, length, b, body_px(), FLOW_W,
+                PARAGRAPH, length, b, body_px(), dpx(FLOW_W),
                 rmgui_font_measure_layout, rmgui_font_measure_prefix, &font_b,
                 &prefix) != 0)
             return 0;
@@ -326,7 +326,7 @@ static int build_flow(int column)
     identical = break_paragraph();
     if (readout((int)p, 1, "%zu bytes (< RMGUI_TEXT_MEASURE_CAP %d)",
                 sizeof PARAGRAPH - 1u, (int)SHOW(RMGUI_TEXT_MEASURE_CAP)) != 0 ||
-        readout((int)p, 1, "at %d px wide: %d lines, identical=%d", FLOW_W,
+        readout((int)p, 1, "at %d px wide: %d lines, identical=%d", dpx(FLOW_W),
                 flow_count, identical) != 0)
         return -1;
     for (i = 0; i < flow_count; ++i)
@@ -335,12 +335,12 @@ static int build_flow(int column)
             return -1;
     if (add_canvas((int)p, CELL_FLOW,
                    flow_count * rmgui_font_line_height(body_px()) +
-                       2 * CANVAS_PAD) != 0)
+                       2 * dpx(CANVAS_PAD)) != 0)
         return -1;
     measured = SHOW(rmgui_font_measure_layout)(&font_b, PARAGRAPH,
-                                               body_px(), FLOW_W, &w, &h);
+                                               body_px(), dpx(FLOW_W), &w, &h);
     return readout((int)p, 1, "measure_layout = %d: wrapped at %d: %dx%d",
-                   measured, FLOW_W, w, h);
+                   measured, dpx(FLOW_W), w, h);
 }
 
 static int build_paragraph(int column)
@@ -356,7 +356,7 @@ static int build_paragraph(int column)
     text.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     text.min_w = 0;
     text.max_bound = RMGUI_LAYOUT_BOUND_W;
-    text.max_w = FLOW_W;
+    text.max_w = dpx(FLOW_W);
     return exhibit_node(&text, (int)p, CELL_PARAGRAPH, NULL);
 }
 
@@ -365,17 +365,17 @@ static int build_text(int parent)
     size_t row = 0, a = 0, b = 0, c = 0;
 
     font_b_enter();
-    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, MARGIN, 1, &row) != 0)
+    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, dpx(MARGIN), 1, &row) != 0)
         return -1;
-    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 1, ROW_GAP, 1, &a) != 0 ||
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 1, dpx(ROW_GAP), 1, &a) != 0 ||
         build_font_b((int)a) != 0 || build_sizes((int)a) != 0 ||
         build_fit((int)a) != 0)
         return -1;
-    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, ROW_GAP, 1, &b) != 0 ||
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, dpx(ROW_GAP), 1, &b) != 0 ||
         build_prefix((int)b) != 0 || build_dropped((int)b) != 0 ||
         build_typography((int)b) != 0)
         return -1;
-    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, ROW_GAP, 1, &c) != 0 ||
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, dpx(ROW_GAP), 1, &c) != 0 ||
         build_flow((int)c) != 0 || build_paragraph((int)c) != 0)
         return -1;
     return 0;
@@ -399,23 +399,24 @@ static void paint_sizes(rmgui_rect_t clip, int x, int y)
 {
     int i;
     for (i = 0; i < SAMPLE_SIZES; ++i) {
-        draw_b(clip, x, y, SAMPLE_TEXT, sizeof SAMPLE_TEXT - 1u, SAMPLE_PX[i],
+        draw_b(clip, x, y, SAMPLE_TEXT, sizeof SAMPLE_TEXT - 1u, dpx(SAMPLE_PX[i]),
                g.style.colors.text);
         y += size_lh[i];
-        fill((rmgui_rect_t){x, y, size_w[i], BAR_H}, clip, g.style.colors.focus);
-        y += BAR_H + CANVAS_PAD;
+        fill((rmgui_rect_t){x, y, size_w[i], dpx(BAR_H)}, clip, g.style.colors.focus);
+        y += dpx(BAR_H) + dpx(CANVAS_PAD);
     }
 }
 
 static void paint_fit(rmgui_rect_t clip, int x, int y)
 {
     int h = rmgui_font_line_height(body_px());
-    rmgui_rect_t box = {x, y - 2, FIT_W, h + 4};
+    rmgui_rect_t box = {x, y - dpx(2), dpx(FIT_W), h + 2 * dpx(2)};
     rmgui_draw_rect(&g.fb, rmgui_rect_intersect(box, clip), g.style.colors.border);
     draw_b(clip, x, y, FIT_TEXT, fit_bytes, body_px(), g.style.colors.text);
     /* The cut, then what fit() left out, past the box. */
-    fill((rmgui_rect_t){x + fit_w, y - 2, 1, h + 4}, clip, g.style.colors.focus);
-    draw_b(clip, x + FIT_W + CANVAS_PAD, y, FIT_TEXT + fit_bytes,
+    fill((rmgui_rect_t){x + fit_w, y - dpx(2), 1, h + 2 * dpx(2)}, clip,
+         g.style.colors.focus);
+    draw_b(clip, x + dpx(FIT_W) + dpx(CANVAS_PAD), y, FIT_TEXT + fit_bytes,
            sizeof FIT_TEXT - 1u - fit_bytes, body_px(),
            g.style.colors.text_dim);
 }
@@ -426,7 +427,7 @@ static void paint_prefix(rmgui_rect_t clip, int x, int y)
     draw_b(clip, x, y, PREFIX_TEXT, sizeof PREFIX_TEXT - 1u, body_px(),
            g.style.colors.text);
     for (i = 0; i < tick_count; ++i)
-        fill((rmgui_rect_t){x + tick_x[i], y + h, 1, TICK_H}, clip,
+        fill((rmgui_rect_t){x + tick_x[i], y + h, 1, dpx(TICK_H)}, clip,
              g.style.colors.focus);
 }
 
@@ -447,7 +448,7 @@ static void paint_flow(rmgui_rect_t clip, int x, int y)
 {
     int i, h = rmgui_font_line_height(body_px());
     /* The width both breakers were given. */
-    fill((rmgui_rect_t){x + FLOW_W, y, 1, flow_count * h}, clip,
+    fill((rmgui_rect_t){x + dpx(FLOW_W), y, 1, flow_count * h}, clip,
          g.style.colors.focus);
     for (i = 0; i < flow_count; ++i, y += h)
         draw_b(clip, x, y, PARAGRAPH + flow_offsets[i],
@@ -473,7 +474,7 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
                        int cell)
 {
     rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
-    int x = node->rect.x + CANVAS_PAD, y = node->rect.y + CANVAS_PAD;
+    int x = node->rect.x + dpx(CANVAS_PAD), y = node->rect.y + dpx(CANVAS_PAD);
 
     (void)index;
     if (cell == CELL_PARAGRAPH) {

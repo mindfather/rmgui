@@ -72,7 +72,7 @@ static int add_row(int parent, row_kind_t kind, int arg, int served,
     node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
     node.min_w = 0;
     if (kind == ROW_HEADING)
-        node.mar_t = ROW_GAP;
+        node.mar_t = dpx(ROW_GAP);
     if (exhibit_node(&node, parent, (int)row_count, NULL) != 0)
         return -1;
     rows[row_count].kind = kind;
@@ -99,7 +99,7 @@ static int add_columns(int parent, size_t *columns, size_t count)
 {
     size_t band = 0;
     size_t i;
-    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, PANEL_GAP, 0, &band) != 0)
+    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(PANEL_GAP), 0, &band) != 0)
         return -1;
     for (i = 0; i < count; ++i) {
         if (add_box((int)band, RMGUI_LAYOUT_NODE_KIND_VBOX, 0, 1, &columns[i]) != 0)
@@ -273,7 +273,7 @@ static int build_about(int parent)
 
     row_count = 0;
     box_count = 0;
-    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, ROW_GAP, 0, &about) != 0 ||
+    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP), 0, &about) != 0 ||
         add_columns((int)about, panels, 3) != 0 ||
         add_version((int)panels[0]) != 0 ||
         add_builtin((int)panels[0]) != 0 ||
