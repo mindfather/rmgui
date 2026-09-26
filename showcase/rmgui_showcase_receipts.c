@@ -338,6 +338,8 @@ const char *rmgui_showcase_entry_line(void)
     const rmgui_layout_snapshot_node_t *node;
     const rmgui_field_layout_t *layout = &g.field_layout;
     const rmgui_scroll_t *bar = &g.field_layout.bar;
+    rmgui_rect_t track;
+    rmgui_rect_t sampled;
     rmgui_style_resolved_t rs;
     uint32_t face_rgb;
     int overflow;
@@ -364,9 +366,14 @@ const char *rmgui_showcase_entry_line(void)
                ((uint32_t)rs.background.g << 8) |
                (uint32_t)rs.background.b;
     overflow = layout->has_bar;
-    for (y = 0; overflow && y < bar->bar_h; ++y) {
-        for (x = 0; x < bar->bar_w; ++x) {
-            if (rmgui_showcase_pixel(bar->bar_x + x, bar->bar_y + y) ==
+    track = overflow ? bar->vertical.track : (rmgui_rect_t){0};
+    sampled = rmgui_rect_intersect(
+        rmgui_rect_intersect(track, node->rect), node->clip);
+    sampled = rmgui_rect_intersect(
+        sampled, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    for (y = 0; y < sampled.h; ++y) {
+        for (x = 0; x < sampled.w; ++x) {
+            if (rmgui_showcase_pixel(sampled.x + x, sampled.y + y) ==
                 face_rgb)
                 ++face_px;
             else
@@ -383,9 +390,8 @@ const char *rmgui_showcase_entry_line(void)
                    layout->content.y, layout->content.w, layout->content.h,
                    layout->content.w, layout->wrap_w, (unsigned)layout->rows,
                    (unsigned)layout->visible, (unsigned)layout->first,
-                   overflow, overflow ? bar->bar_x : 0,
-                   overflow ? bar->bar_y : 0, overflow ? bar->bar_w : 0,
-                   overflow ? bar->bar_h : 0, (unsigned)rs.background.r,
+                   overflow, track.x, track.y, track.w, track.h,
+                   (unsigned)rs.background.r,
                    (unsigned)rs.background.g, (unsigned)rs.background.b,
                    face_px, ink_px,
                    name_tail(name_of(FIELD_CARET_NAMES,
