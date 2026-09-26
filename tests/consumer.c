@@ -376,6 +376,129 @@ static void check_scheme_kdl(void)
            "a schemed declaration round-trips", error);
 }
 
+/* ------------------------------------------------------------- syntax */
+
+/* A comment colour is non-text-sized emphasis a reader skims past: it meets
+ * the WCAG 2.x large-text / non-text floor (3:1), every other role 4.5:1. */
+#define COMMENT_CONTRAST 3.0
+
+static int same_color(rmgui_color_t a, rmgui_color_t b)
+{
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+/*
+ * The rule `c`, the colour of `role`, breaks against the snapshot of its
+ * scheme, or NULL: each role opaque, PLAIN the text colour, every other
+ * role but PUNCTUATION distinct from PLAIN, each legible on the surface.
+ */
+static const char *syntax_fault(int role, rmgui_color_t c,
+                                const rmgui_style_snapshot_t *s)
+{
+    int plain = same_color(c, s->colors.text);
+    double minimum = role == RMGUI_STYLE_SYNTAX_COMMENT ? COMMENT_CONTRAST
+                                                        : TEXT_CONTRAST;
+    if (c.a != 255)
+        return "not opaque";
+    if (role == RMGUI_STYLE_SYNTAX_PLAIN)
+        return plain ? NULL : "PLAIN is not the text colour";
+    if (plain && role != RMGUI_STYLE_SYNTAX_PUNCTUATION)
+        return "the same as PLAIN";
+    if (contrast(c, s->colors.surface) < minimum)
+        return "below its contrast floor";
+    return NULL;
+}
+
+/* Every role of `palette` judged by syntax_fault. */
+static legibility_t syntax_legibility(const rmgui_color_t palette[],
+                                      const rmgui_style_snapshot_t *s)
+{
+    legibility_t v;
+    int role;
+    memset(&v, 0, sizeof v);
+    for (role = 0; role < (int)RMGUI_STYLE_SYNTAX_COUNT; ++role) {
+        const char *fault = syntax_fault(role, palette[role], s);
+        if (fault != NULL && v.failures++ == 0)
+            (void)snprintf(v.first, sizeof v.first, "role %d %s: %.2f on the surface",
+                           role, fault, contrast(palette[role], s->colors.surface));
+    }
+    return v;
+}
+
+/* Fills `palette` with every role of `scheme`; each lookup must succeed. */
+static void syntax_palette(rmgui_style_scheme_t scheme, rmgui_color_t palette[])
+{
+    int role;
+    for (role = 0; role < (int)RMGUI_STYLE_SYNTAX_COUNT; ++role) {
+        palette[role] = (rmgui_color_t){255, 0, 255, 0};
+        expect(rmgui_style_scheme_syntax(scheme, (rmgui_style_syntax_t)role,
+                                         &palette[role]) == 0,
+               "every scheme colours every syntax role",
+               rmgui_style_scheme_name(scheme));
+    }
+}
+
+/* Refusals: NULL, a scheme or a role outside its enum; `*out` untouched. */
+static void check_syntax_refusals(void)
+{
+    const rmgui_color_t sentinel = {1, 2, 3, 4};
+    rmgui_color_t c = sentinel;
+    expect(rmgui_style_scheme_syntax(RMGUI_STYLE_SCHEME_NORD,
+                                     RMGUI_STYLE_SYNTAX_KEYWORD, NULL) == -1,
+           "syntax refuses a NULL out", "");
+    expect(rmgui_style_scheme_syntax(RMGUI_STYLE_SCHEME_COUNT,
+                                     RMGUI_STYLE_SYNTAX_KEYWORD, &c) == -1 &&
+               rmgui_style_scheme_syntax((rmgui_style_scheme_t)-1,
+                                         RMGUI_STYLE_SYNTAX_KEYWORD, &c) == -1 &&
+               rmgui_style_scheme_syntax(RMGUI_STYLE_SCHEME_NORD,
+                                         RMGUI_STYLE_SYNTAX_COUNT, &c) == -1 &&
+               rmgui_style_scheme_syntax(RMGUI_STYLE_SCHEME_NORD,
+                                         (rmgui_style_syntax_t)-1, &c) == -1 &&
+               same_color(c, sentinel),
+           "syntax refuses an out-of-range scheme or role and leaves *out", "");
+}
+
+/* Every scheme's palette keeps every rule on the surface the scheme paints. */
+static void check_syntax_legibility(void)
+{
+    int a;
+    for (a = 0; a < (int)RMGUI_STYLE_SCHEME_COUNT; ++a) {
+        rmgui_style_scheme_t scheme = (rmgui_style_scheme_t)a;
+        rmgui_style_snapshot_t s = schemed(scheme);
+        rmgui_color_t palette[RMGUI_STYLE_SYNTAX_COUNT];
+        legibility_t v;
+        char detail[2 * RMGUI_STYLE_ERROR_CAP];
+        syntax_palette(scheme, palette);
+        v = syntax_legibility(palette, &s);
+        (void)snprintf(detail, sizeof detail, "%s: %d failures, first %s",
+                       rmgui_style_scheme_name(scheme), v.failures, v.first);
+        expect(v.failures == 0, "every syntax palette is legible", detail);
+    }
+}
+
+/* The palette check discriminates: a string painted in the ground, a keyword
+ * indistinguishable from plain text, and a PLAIN that is not the text colour
+ * are each caught. */
+static void check_syntax_discriminates(void)
+{
+    rmgui_style_snapshot_t s = schemed(RMGUI_STYLE_SCHEME_DRACULA);
+    rmgui_color_t palette[RMGUI_STYLE_SYNTAX_COUNT];
+    rmgui_color_t broken[RMGUI_STYLE_SYNTAX_COUNT];
+    syntax_palette(RMGUI_STYLE_SCHEME_DRACULA, palette);
+    memcpy(broken, palette, sizeof broken);
+    broken[RMGUI_STYLE_SYNTAX_STRING] = s.colors.surface;
+    expect(syntax_legibility(broken, &s).failures > 0,
+           "a string painted in the ground fails the syntax check", "");
+    memcpy(broken, palette, sizeof broken);
+    broken[RMGUI_STYLE_SYNTAX_KEYWORD] = s.colors.text;
+    expect(syntax_legibility(broken, &s).failures > 0,
+           "a keyword equal to PLAIN fails the syntax check", "");
+    memcpy(broken, palette, sizeof broken);
+    broken[RMGUI_STYLE_SYNTAX_PLAIN] = s.colors.text_dim;
+    expect(syntax_legibility(broken, &s).failures > 0,
+           "a PLAIN other than the text colour fails the syntax check", "");
+}
+
 static void check_schemes(void)
 {
     check_scheme_names();
@@ -383,6 +506,9 @@ static void check_schemes(void)
     check_scheme_legibility();
     check_legibility_discriminates();
     check_scheme_kdl();
+    check_syntax_refusals();
+    check_syntax_legibility();
+    check_syntax_discriminates();
 }
 
 /* Every draw.h primitive and fb.h function handed a NULL framebuffer (as

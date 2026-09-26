@@ -275,6 +275,35 @@ int rmgui_style_scheme_apply(rmgui_style_snapshot_t *snapshot,
                              rmgui_style_scheme_t scheme);
 
 /*
+ * A lexical role in source code, the unit a syntax highlighter colours.
+ * PLAIN is everything no other role claims (identifiers, whitespace).
+ */
+typedef enum {
+    RMGUI_STYLE_SYNTAX_PLAIN,
+    RMGUI_STYLE_SYNTAX_KEYWORD,
+    RMGUI_STYLE_SYNTAX_TYPE,
+    RMGUI_STYLE_SYNTAX_FUNCTION,
+    RMGUI_STYLE_SYNTAX_STRING,
+    RMGUI_STYLE_SYNTAX_NUMBER,
+    RMGUI_STYLE_SYNTAX_COMMENT,
+    RMGUI_STYLE_SYNTAX_PREPROCESSOR,
+    RMGUI_STYLE_SYNTAX_PUNCTUATION,
+    RMGUI_STYLE_SYNTAX_COUNT
+} rmgui_style_syntax_t;
+
+/*
+ * Writes to `*out` the opaque colour `scheme` gives source text in `role`,
+ * for painting on the scheme's text surface: `colors.surface` of a snapshot
+ * `scheme` was applied to (rmgui_style_scheme_apply). PLAIN is that
+ * snapshot's `colors.text`; every other role differs from PLAIN (PUNCTUATION
+ * may equal PLAIN or `colors.text_dim`) and contrasts with the surface at
+ * least 4.5:1, COMMENT at least 3:1. Returns 0, or -1 when `out` is NULL or
+ * `scheme` or `role` is out of range, in which case `*out` is unchanged.
+ */
+int rmgui_style_scheme_syntax(rmgui_style_scheme_t scheme,
+                              rmgui_style_syntax_t role, rmgui_color_t *out);
+
+/*
  * The one validity check: every field inside its schema row's range
  * (style_schema.h) and the spacing tokens ordered xs <= sm <= md <= lg <= xl.
  * Returns 0 when `snapshot` is valid (and writes "" to `error`), -1 when it

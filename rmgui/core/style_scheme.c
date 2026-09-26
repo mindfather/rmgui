@@ -19,6 +19,39 @@
  * light variant mirrors it with base02 and base01): the published body tones
  * base0/base1 do not reach 4.5:1 on any raised face.
  *
+ * Syntax palettes (scheme_row_t.syntax; PLAIN is always the text role, so
+ * `syntax[PLAIN]` is unused) take each role from the project's published
+ * highlight mapping:
+ *   gruvbox     colors/gruvbox.vim: Statement/Keyword red, Type yellow,
+ *               Function green, String green, Number purple, Comment gray,
+ *               PreProc aqua, Operator Normal (the bright_* entries on dark,
+ *               the faded_* entries on light)
+ *   solarized   https://github.com/altercation/vim-colors-solarized
+ *               (colors/solarized.vim): Statement green, Type yellow,
+ *               Identifier (Function) blue, Constant (String, Number) cyan,
+ *               Comment base01 on dark and base1 on light, PreProc orange,
+ *               punctuation Normal (here the text role)
+ *   tokyo night lua/tokyonight/groups/treesitter.lua and base.lua: @keyword
+ *               purple, Type blue1, Function blue, String green, Number
+ *               (Constant) orange, Comment comment, PreProc cyan,
+ *               @punctuation.bracket fg_dark
+ *   nord        https://github.com/nordtheme/vim (colors/nord.vim): Keyword,
+ *               Type and PreProc nord9, Function nord8, String nord14, Number
+ *               nord15, Comment nord3_gui_bright (#616e88), Delimiter nord6
+ *   dracula     https://draculatheme.com/spec (Syntax Highlighting Rules):
+ *               keywords pink, functions green, types cyan, strings yellow,
+ *               numbers orange, comments comment, braces foreground; PreProc
+ *               pink from https://github.com/dracula/vim
+ *               (colors/dracula_base.vim)
+ *   catppuccin  https://github.com/catppuccin/catppuccin
+ *               (docs/style-guide.md, code editors): keywords mauve, types
+ *               yellow, functions blue, strings green, numbers peach,
+ *               comments overlay2, macros rosewater, braces overlay2
+ * A published entry that contrasts with the scheme's surface below 4.5:1
+ * (3:1 for COMMENT) is written MIX(entry, text, p) with the least whole `p`
+ * that reaches it, and marked "nudged". DEFAULT's palette is the builtin's
+ * own: cool hues around its focus blue, for its surface (9, 11, 16).
+ *
  * The window-frame sprite palettes follow the scheme: the cursor's fill and
  * shade are the taskbar's colours over a fixed black outline, and the orb
  * and tray are a ramp through the accent. Entry 0 of both stays the
@@ -59,13 +92,26 @@ typedef struct {
     rgb_t accent, focus;
 } scheme_roles_t;
 
+/* A designated index into scheme_row_t.syntax. */
+#define SYNTAX(role) [RMGUI_STYLE_SYNTAX_##role]
+
 typedef struct {
     char name[20];
     scheme_roles_t roles; /* unused for DEFAULT */
+    rgb_t syntax[RMGUI_STYLE_SYNTAX_COUNT]; /* [PLAIN] unused: the text role */
 } scheme_row_t;
 
 static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
-    [RMGUI_STYLE_SCHEME_DEFAULT] = {"default", {0}},
+    [RMGUI_STYLE_SCHEME_DEFAULT] = {"default", {0}, {
+        SYNTAX(KEYWORD) = 0x74b1e0,      /* the builtin's focus blue */
+        SYNTAX(TYPE) = 0x5fcfc8,         /* teal */
+        SYNTAX(FUNCTION) = 0x9ab8ff,     /* periwinkle */
+        SYNTAX(STRING) = 0x8fd6a8,       /* mint */
+        SYNTAX(NUMBER) = 0xb7a4f7,       /* lavender */
+        SYNTAX(COMMENT) = 0x748497,      /* the builtin's control border */
+        SYNTAX(PREPROCESSOR) = 0xe0a3dc, /* orchid */
+        SYNTAX(PUNCTUATION) = 0xabb5c2,  /* the builtin's dim text */
+    }},
     [RMGUI_STYLE_SCHEME_GRUVBOX_DARK] = {"gruvbox-dark", {
         .base = 0x282828,          /* dark0 */
         .panel = 0x32302f,         /* dark0_soft */
@@ -78,6 +124,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x7c6f64, /* dark4 */
         .accent = 0xd79921,        /* neutral_yellow */
         .focus = 0x83a598,         /* bright_blue */
+    }, {
+        SYNTAX(KEYWORD) = MIX(0xfb4934, 0xebdbb2, 8), /* bright_red, nudged */
+        SYNTAX(TYPE) = 0xfabd2f,                      /* bright_yellow */
+        SYNTAX(FUNCTION) = 0xb8bb26,                  /* bright_green */
+        SYNTAX(STRING) = 0xb8bb26,                    /* bright_green */
+        SYNTAX(NUMBER) = 0xd3869b,                    /* bright_purple */
+        SYNTAX(COMMENT) = 0x928374,                   /* gray */
+        SYNTAX(PREPROCESSOR) = 0x8ec07c,              /* bright_aqua */
+        SYNTAX(PUNCTUATION) = 0xebdbb2,               /* light1 (Normal) */
     }},
     [RMGUI_STYLE_SCHEME_GRUVBOX_LIGHT] = {"gruvbox-light", {
         .base = 0xfbf1c7,          /* light0 */
@@ -91,6 +146,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x928374, /* gray */
         .accent = 0xb57614,        /* faded_yellow */
         .focus = 0x076678,         /* faded_blue */
+    }, {
+        SYNTAX(KEYWORD) = 0x9d0006,                   /* faded_red */
+        SYNTAX(TYPE) = MIX(0xb57614, 0x3c3836, 29),   /* faded_yellow, nudged */
+        SYNTAX(FUNCTION) = MIX(0x79740e, 0x3c3836, 6), /* faded_green, nudged */
+        SYNTAX(STRING) = MIX(0x79740e, 0x3c3836, 6),  /* faded_green, nudged */
+        SYNTAX(NUMBER) = 0x8f3f71,                    /* faded_purple */
+        SYNTAX(COMMENT) = 0x928374,                   /* gray */
+        SYNTAX(PREPROCESSOR) = MIX(0x427b58, 0x3c3836, 3), /* faded_aqua, nudged */
+        SYNTAX(PUNCTUATION) = 0x3c3836,               /* dark1 (Normal) */
     }},
     [RMGUI_STYLE_SCHEME_SOLARIZED_DARK] = {"solarized-dark", {
         .base = 0x002b36,                        /* base03 */
@@ -104,6 +168,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x839496,               /* base0 */
         .accent = 0x268bd2,                      /* blue */
         .focus = 0x2aa198,                       /* cyan */
+    }, {
+        SYNTAX(KEYWORD) = 0x859900,                   /* green (Statement) */
+        SYNTAX(TYPE) = 0xb58900,                      /* yellow (Type) */
+        SYNTAX(FUNCTION) = MIX(0x268bd2, 0xeee8d5, 10), /* blue, nudged */
+        SYNTAX(STRING) = 0x2aa198,                    /* cyan (Constant) */
+        SYNTAX(NUMBER) = 0x2aa198,                    /* cyan (Constant) */
+        SYNTAX(COMMENT) = MIX(0x586e75, 0xeee8d5, 4), /* base01, nudged */
+        SYNTAX(PREPROCESSOR) = MIX(0xcb4b16, 0xeee8d5, 25), /* orange, nudged */
+        SYNTAX(PUNCTUATION) = 0xeee8d5,               /* the text role (Normal) */
     }},
     [RMGUI_STYLE_SCHEME_SOLARIZED_LIGHT] = {"solarized-light", {
         .base = 0xfdf6e3,                        /* base3 */
@@ -117,6 +190,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x657b83,               /* base00 */
         .accent = 0x268bd2,                      /* blue */
         .focus = 0x6c71c4,                       /* violet */
+    }, {
+        SYNTAX(KEYWORD) = MIX(0x859900, 0x073642, 31), /* green, nudged */
+        SYNTAX(TYPE) = MIX(0xb58900, 0x073642, 30),   /* yellow, nudged */
+        SYNTAX(FUNCTION) = MIX(0x268bd2, 0x073642, 24), /* blue, nudged */
+        SYNTAX(STRING) = MIX(0x2aa198, 0x073642, 34), /* cyan, nudged */
+        SYNTAX(NUMBER) = MIX(0x2aa198, 0x073642, 34), /* cyan, nudged */
+        SYNTAX(COMMENT) = MIX(0x93a1a1, 0x073642, 14), /* base1, nudged */
+        SYNTAX(PREPROCESSOR) = MIX(0xcb4b16, 0x073642, 4), /* orange, nudged */
+        SYNTAX(PUNCTUATION) = 0x073642,               /* the text role (Normal) */
     }},
     [RMGUI_STYLE_SCHEME_TOKYO_NIGHT] = {"tokyo-night", {
         .base = 0x1a1b26,          /* bg */
@@ -130,6 +212,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x545c7e, /* dark3 */
         .accent = 0x7aa2f7,        /* blue */
         .focus = 0x7dcfff,         /* cyan */
+    }, {
+        SYNTAX(KEYWORD) = 0x9d7cd8,                   /* purple (@keyword) */
+        SYNTAX(TYPE) = 0x2ac3de,                      /* blue1 */
+        SYNTAX(FUNCTION) = 0x7aa2f7,                  /* blue */
+        SYNTAX(STRING) = 0x9ece6a,                    /* green */
+        SYNTAX(NUMBER) = 0xff9e64,                    /* orange (Constant) */
+        SYNTAX(COMMENT) = MIX(0x565f89, 0xc0caf5, 6), /* comment, nudged */
+        SYNTAX(PREPROCESSOR) = 0x7dcfff,              /* cyan */
+        SYNTAX(PUNCTUATION) = 0xa9b1d6,               /* fg_dark (brackets) */
     }},
     [RMGUI_STYLE_SCHEME_NORD] = {"nord", {
         .base = 0x2e3440,          /* nord0 */
@@ -143,6 +234,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x81a1c1, /* nord9 */
         .accent = 0x5e81ac,        /* nord10 */
         .focus = 0x88c0d0,         /* nord8 */
+    }, {
+        SYNTAX(KEYWORD) = 0x81a1c1,                   /* nord9 */
+        SYNTAX(TYPE) = 0x81a1c1,                      /* nord9 */
+        SYNTAX(FUNCTION) = 0x88c0d0,                  /* nord8 */
+        SYNTAX(STRING) = 0xa3be8c,                    /* nord14 */
+        SYNTAX(NUMBER) = MIX(0xb48ead, 0xeceff4, 3),  /* nord15, nudged */
+        SYNTAX(COMMENT) = MIX(0x616e88, 0xeceff4, 12), /* nord3 bright, nudged */
+        SYNTAX(PREPROCESSOR) = 0x81a1c1,              /* nord9 */
+        SYNTAX(PUNCTUATION) = 0xeceff4,               /* nord6 (Delimiter) */
     }},
     [RMGUI_STYLE_SCHEME_DRACULA] = {"dracula", {
         .base = 0x282a36,                        /* background */
@@ -156,6 +256,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = MIX(0x6272a4, 0xf8f8f2, 30), /* comment..foreground */
         .accent = 0xbd93f9,                      /* purple */
         .focus = 0xff79c6,                       /* pink */
+    }, {
+        SYNTAX(KEYWORD) = 0xff79c6,                   /* pink */
+        SYNTAX(TYPE) = 0x8be9fd,                      /* cyan */
+        SYNTAX(FUNCTION) = 0x50fa7b,                  /* green */
+        SYNTAX(STRING) = 0xf1fa8c,                    /* yellow */
+        SYNTAX(NUMBER) = 0xffb86c,                    /* orange */
+        SYNTAX(COMMENT) = 0x6272a4,                   /* comment */
+        SYNTAX(PREPROCESSOR) = 0xff79c6,              /* pink (PreProc) */
+        SYNTAX(PUNCTUATION) = 0xf8f8f2,               /* foreground */
     }},
     [RMGUI_STYLE_SCHEME_CATPPUCCIN_MOCHA] = {"catppuccin-mocha", {
         .base = 0x1e1e2e,          /* base */
@@ -169,6 +278,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x6c7086, /* overlay0 */
         .accent = 0xcba6f7,        /* mauve */
         .focus = 0xb4befe,         /* lavender */
+    }, {
+        SYNTAX(KEYWORD) = 0xcba6f7,                   /* mauve */
+        SYNTAX(TYPE) = 0xf9e2af,                      /* yellow */
+        SYNTAX(FUNCTION) = 0x89b4fa,                  /* blue */
+        SYNTAX(STRING) = 0xa6e3a1,                    /* green */
+        SYNTAX(NUMBER) = 0xfab387,                    /* peach */
+        SYNTAX(COMMENT) = 0x9399b2,                   /* overlay2 */
+        SYNTAX(PREPROCESSOR) = 0xf5e0dc,              /* rosewater (macros) */
+        SYNTAX(PUNCTUATION) = 0x9399b2,               /* overlay2 */
     }},
     [RMGUI_STYLE_SCHEME_CATPPUCCIN_LATTE] = {"catppuccin-latte", {
         .base = 0xeff1f5,                        /* base */
@@ -182,6 +300,15 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         .border_strong = 0x8c8fa1,               /* overlay1 */
         .accent = 0x8839ef,                      /* mauve */
         .focus = 0x1e66f5,                       /* blue */
+    }, {
+        SYNTAX(KEYWORD) = 0x8839ef,                   /* mauve */
+        SYNTAX(TYPE) = MIX(0xdf8e1d, 0x4c4f69, 60),   /* yellow, nudged */
+        SYNTAX(FUNCTION) = MIX(0x1e66f5, 0x4c4f69, 7), /* blue, nudged */
+        SYNTAX(STRING) = MIX(0x40a02b, 0x4c4f69, 48), /* green, nudged */
+        SYNTAX(NUMBER) = MIX(0xfe640b, 0x4c4f69, 50), /* peach, nudged */
+        SYNTAX(COMMENT) = 0x7c7f93,                   /* overlay2 */
+        SYNTAX(PREPROCESSOR) = MIX(0xdc8a78, 0x4c4f69, 61), /* rosewater, nudged */
+        SYNTAX(PUNCTUATION) = MIX(0x7c7f93, 0x4c4f69, 39), /* overlay2, nudged */
     }},
 };
 
@@ -374,5 +501,20 @@ int rmgui_style_scheme_apply(rmgui_style_snapshot_t *snapshot,
             (void)rmgui_style_field_set_color(snapshot, row,
                                               rmgui_style_field_color(&colours, row));
     }
+    return 0;
+}
+
+int rmgui_style_scheme_syntax(rmgui_style_scheme_t scheme,
+                              rmgui_style_syntax_t role, rmgui_color_t *out)
+{
+    if (out == NULL || (unsigned)scheme >= (unsigned)RMGUI_STYLE_SCHEME_COUNT ||
+        (unsigned)role >= (unsigned)RMGUI_STYLE_SYNTAX_COUNT)
+        return -1;
+    if (role != RMGUI_STYLE_SYNTAX_PLAIN)
+        *out = opaque(SCHEMES[scheme].syntax[role]);
+    else if (scheme == RMGUI_STYLE_SCHEME_DEFAULT)
+        *out = rmgui_style_builtin()->colors.text;
+    else
+        *out = opaque(SCHEMES[scheme].roles.text);
     return 0;
 }
