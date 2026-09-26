@@ -785,4 +785,4 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
 }
 
 const page_hooks_t LAYOUT_PAGE = {build_layout, layout_paint, layout_event,
-                                  layout_hotspots, layout_leave, NULL, NULL};
+                                  layout_hotspots, layout_leave, NULL, NULL, NULL};

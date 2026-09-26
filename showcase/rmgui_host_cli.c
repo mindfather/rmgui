@@ -154,6 +154,39 @@ static int key_named(const char *name, unsigned *mods)
     return -1;
 }
 
+/* `--key ctrl+a` / `ctrl+c`: the edit command a platform shortcut
+ * forwards (rmgui_showcase_command_t); -1 for any other name. */
+static int command_named(const char *name)
+{
+    if (strcmp(name, "ctrl+a") == 0)
+        return RMGUI_SHOWCASE_COMMAND_SELECT_ALL;
+    if (strcmp(name, "ctrl+c") == 0)
+        return RMGUI_SHOWCASE_COMMAND_COPY;
+    return -1;
+}
+
+/* `--mods none|shift|ctrl|shift+ctrl`: the RMGUI_INPUT_MOD_* set held for
+ * the pointer events after it; 0, or -1 for another spelling. */
+static int mods_named(const char *name, unsigned *mods)
+{
+    static const struct {
+        const char *name;
+        unsigned mods;
+    } MODS[] = {{"none", 0u},
+                {"shift", RMGUI_INPUT_MOD_SHIFT},
+                {"ctrl", RMGUI_INPUT_MOD_CTRL},
+                {"shift+ctrl", RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL}};
+    size_t i;
+
+    for (i = 0; i < sizeof MODS / sizeof MODS[0]; ++i) {
+        if (strcmp(name, MODS[i].name) == 0) {
+            *mods = MODS[i].mods;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 /*
  * A pointer target is either literal sheet pixels (`120,300`) or the NAME of
  * a published hotspot (`live`, `toggle`, `dropdown-option:2`), in which case
@@ -485,7 +518,7 @@ static void usage(void)
             "                      [--leave] [--wheel N]\n"
             "                      [--advance MS] [--seed N]\n"
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
-            "                      [--text STRING] [--receipt] [--exhibits]\n"
+            "                      [--mods MODS] [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
             "                      [--style PATH] [--scheme NAME] [--font CLASS]\n"
             "                      [--font-family CLASS=FONT] [--group N]\n"
@@ -507,8 +540,11 @@ static void usage(void)
             "caret blink follow the clock, never the frame count. --seed\n"
             "reseeds every effect generator. Key names: tab shift_tab\n"
             "left right up down home end page_up page_down space enter\n"
-            "backspace delete escape. --scheme recolours the whole sheet with\n"
-            "a built-in colour scheme, as Settings > Colour scheme does:");
+            "backspace delete escape; ctrl+a and ctrl+c are the select-all and\n"
+            "copy commands. --mods none|shift|ctrl|shift+ctrl holds modifiers\n"
+            "for the pointer events after it (shift+click). --scheme recolours\n"
+            "the whole sheet with a built-in colour scheme, as Settings >\n"
+            "Colour scheme does:");
     for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
         fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
     fprintf(stderr, ".\n--font sets the interface, every sheet surface's measure and\n"
@@ -649,12 +685,21 @@ int main(int argc, char **argv)
                 return fail("frame after --drag release");
         } else if (strcmp(arg, "--key") == 0 && i + 1 < argc) {
             unsigned mods = 0;
-            int key = key_named(argv[++i], &mods);
+            int command = command_named(argv[++i]);
+            int key = command >= 0 ? 0 : key_named(argv[i], &mods);
             if (key < 0)
                 return fail("--key names an unknown key");
-            rmgui_showcase_key(key, mods);
+            if (command >= 0)
+                (void)rmgui_showcase_command(command);
+            else
+                rmgui_showcase_key(key, mods);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --key");
+        } else if (strcmp(arg, "--mods") == 0 && i + 1 < argc) {
+            unsigned mods = 0;
+            if (mods_named(argv[++i], &mods) != 0)
+                return fail("--mods wants none, shift, ctrl or shift+ctrl");
+            rmgui_showcase_pointer_mods(mods);
         } else if (strcmp(arg, "--text") == 0 && i + 1 < argc) {
             /* Printable input, the same entry point the browser's keydown
              * forwards one codepoint at a time. With no focused entry the

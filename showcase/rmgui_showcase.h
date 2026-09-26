@@ -255,7 +255,7 @@ int rmgui_showcase_kernel_count(void);
 const char *rmgui_showcase_kernel_line(int index);
 /*
  * The DOCUMENT page's two host-painted panes as the last frame laid them out
- * and painted them, 2 + RMGUI_STYLE_SYNTAX_COUNT lines:
+ * and painted them, 3 + RMGUI_STYLE_SYNTAX_COUNT lines:
  *   `pane=prose lines=N paragraphs=P width=W faces=<list> refused=R
  *    capped=<0|1> offset=O max=M` — the article broken at W pixels;
  *   `pane=code lines=N columns=C clipped=K faces=<list> refused=R offset=O
@@ -265,7 +265,12 @@ const char *rmgui_showcase_kernel_line(int index);
  *    rmgui_style_syntax_t: the tokens of that role in the listing, the most
  *    inked pixel of the first token of it the last frame painted whole
  *    (-1,-1 when none), and the colour rmgui_style_scheme_syntax gives the
- *    role under the active scheme.
+ *    role under the active scheme;
+ *   `selection pane=<prose|code|none> start=S end=E bytes=B
+ *    focus=<prose|code|none> menu=<prose|code|none>` — the selection, bytes
+ *    [S, E) of that pane's source text (the article's blocks joined by '\n',
+ *    the listing's lines joined by '\n'), the pane holding the focus, and
+ *    the pane the context menu is open on.
  * `faces` names the faces the pane draws with, each a font class and variant
  * (sans-serif-bold, mono), `refused` how many of them rmgui_font_init
  * refused. Zero lines off the DOCUMENT page.
@@ -560,6 +565,27 @@ const char *rmgui_showcase_clipboard(void);
 unsigned rmgui_showcase_clipboard_serial(void);
 /* "serial=<n> bytes=<n> fnv=<8 hex>" over the clipboard's bytes. */
 const char *rmgui_showcase_clipboard_line(void);
+/*
+ * Edit commands a platform host forwards from its own shortcuts (Ctrl+A,
+ * Ctrl+C, the system copy event), numbered by position: web/rmgui.js sends
+ * these integers.
+ */
+typedef enum {
+    RMGUI_SHOWCASE_COMMAND_SELECT_ALL,
+    RMGUI_SHOWCASE_COMMAND_COPY,
+    RMGUI_SHOWCASE_COMMAND_COUNT
+} rmgui_showcase_command_t;
+/*
+ * `command` (an rmgui_showcase_command_t) to the live page: 1 when the page
+ * acted on it (a copy lands on the showcase clipboard), else 0, also for a
+ * value outside the enum. A host keeps its own default for a 0.
+ */
+int rmgui_showcase_command(int command);
+/*
+ * The RMGUI_INPUT_MOD_* set held down for the pointer events that follow
+ * (shift+click); other bits are dropped. 0 until a host reports one.
+ */
+void rmgui_showcase_pointer_mods(unsigned mods);
 void rmgui_showcase_pointer_leave(void);
 /*
  * A wheel turn of `notches` detents (positive moves content toward its end)

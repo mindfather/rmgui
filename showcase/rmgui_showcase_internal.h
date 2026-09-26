@@ -227,7 +227,10 @@ typedef enum { PAGE_KIND_CLASS, PAGE_KIND_KERNEL, PAGE_KIND_EXHIBIT } page_kind_
  *   context   receives a secondary (context) click at device px (x, y) on
  *             the live page; 1 when the page consumed it (opened a menu,
  *             acted), 0 when it has nothing there. NULL for a page without
- *             a context action.
+ *             a context action;
+ *   command   receives an rmgui_showcase_command_t the host forwarded
+ *             (select all, copy); 1 when the page acted on it. NULL for a
+ *             page without edit commands.
  */
 typedef struct {
     int  (*build)(int parent);
@@ -237,6 +240,7 @@ typedef struct {
     void (*leave)(void);
     unsigned (*advance)(uint16_t dt_ms);
     int (*context)(int x, int y);
+    int (*command)(int command);
 } page_hooks_t;
 
 /*
@@ -593,6 +597,9 @@ struct showcase_state {
     char clipboard[RMGUI_SHOWCASE_CLIPBOARD_CAP];
     size_t clipboard_bytes;
     unsigned clipboard_serial;
+    /* The RMGUI_INPUT_MOD_* set the host reported held for pointer events
+     * (rmgui_showcase_pointer_mods). */
+    unsigned pointer_mods;
 
     char line[RMGUI_SHOWCASE_LINE_CAP];
 };

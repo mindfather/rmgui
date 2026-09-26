@@ -1004,4 +1004,4 @@ const char *rmgui_showcase_backdrops_line(void)
 
 const page_hooks_t BACKDROPS_PAGE = {build_backdrops, paint_backdrops, event_backdrops,
                                      hotspots_backdrops, leave_backdrops, advance_backdrops,
-                                     NULL};
+                                     NULL, NULL};

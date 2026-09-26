@@ -66,7 +66,7 @@ const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
  * rmgui_showcase_kernel.c's; the page frame paints and routes its specimens
  * like a class page's. */
 const page_hooks_t KERNEL_PAGE = {add_kernel_body, kernel_paint, NULL, NULL, NULL,
-                                  NULL, NULL};
+                                  NULL, NULL, NULL};
 
 const page_row_t PAGES[] = {
     {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
@@ -943,6 +943,19 @@ int rmgui_showcase_context_click(int x, int y)
             return 0;
     }
     return PAGES[g.page].hooks->context(x, y) == 1;
+}
+
+int rmgui_showcase_command(int command)
+{
+    if (!g.ready || command < 0 || command >= RMGUI_SHOWCASE_COMMAND_COUNT ||
+        PAGES[g.page].hooks->command == NULL)
+        return 0;
+    return PAGES[g.page].hooks->command(command) == 1;
+}
+
+void rmgui_showcase_pointer_mods(unsigned mods)
+{
+    g.pointer_mods = mods & (RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL);
 }
 
 int showcase_copy(const char *text, size_t length)

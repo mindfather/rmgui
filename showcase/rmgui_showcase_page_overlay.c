@@ -903,4 +903,4 @@ static void leave_overlay(void)
 }
 
 const page_hooks_t OVERLAY_PAGE = {build_overlay, paint_cell, event_cell,
-                                   overlay_hotspots, leave_overlay, NULL, NULL};
+                                   overlay_hotspots, leave_overlay, NULL, NULL, NULL};

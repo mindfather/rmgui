@@ -1700,4 +1700,4 @@ static void class_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
 /* The eight class pages share one body builder; their specimens are painted
  * and routed by the page frame, their exhibit cells by these hooks. */
 const page_hooks_t CLASS_PAGE = {add_class_body, class_paint, class_event,
-                                 class_hotspots, NULL, NULL, class_context};
+                                 class_hotspots, NULL, NULL, class_context, NULL};
