@@ -1,18 +1,24 @@
 /*
- * Standalone proof for the RMGui widget faces: the painters link and run
- * against the library archive through the installed headers alone, every
- * painted arm is reachable, and every face stays inside the rect it was
- * handed.
+ * Standalone proof for the RMGui element faces and element input: the
+ * painters and input functions link and run against the library archive
+ * through the installed headers alone, every painted arm is reachable, every
+ * face stays inside the rect it was handed, and the input contracts a host
+ * cannot observe from pixels hold.
  *
- * The behavioural checks are arm presence (pressed vs released, checked vs
- * unchecked, selected vs unselected, chevron on vs off, detents vs none,
- * thumb vs gutter) because the extraction's only plausible bug class is a
- * dropped or mis-mapped arm.
+ * The paint checks are arm presence (pressed vs released, checked vs
+ * unchecked, selected vs unselected, detents vs none, thumb vs gutter)
+ * because a dropped or mis-mapped arm is the plausible painter bug. The
+ * input checks cover the edges a hand-written state machine gets wrong: the
+ * slider's track ends, a dropdown closed by an outside press, a DISABLED
+ * element staying silent, a tab or field disabled mid-press, tab HOME/END
+ * skipping disabled tabs, a window drag stopping at its minimum and bounds,
+ * a button acting on keys it was never given FOCUS_IN for, and an ellipsized
+ * text leaf painting glyphs the font has.
  *
  * usage: faces <font.ttf>
  */
-#include "rmgui/ui_widget.h"
-#include "rmgui/uifont.h"
+#include "rmgui/rmgui.h"
+#include "rmgui/font.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,11 +28,12 @@
 #define FB_H 64
 
 static int failures;
+/* The one font every face is painted in. */
+static rmgui_font_t g_font;
 
-/* Test-owned adapter for the #782 bytes-in contract: the library never reads
- * files, so the harness reads the font named on the command line and hands
- * the bytes to uifont_init. The bytes are borrowed by the service for its
- * lifetime and are intentionally never freed. */
+/* The library never reads files: the test reads the font named on the
+ * command line and hands the bytes to rmgui_font_init. g_font borrows the
+ * bytes, so they are intentionally never freed. */
 static unsigned char *boundary_load_font(const char *path, size_t *length)
 {
     FILE *fp = fopen(path, "rb");
@@ -64,14 +71,14 @@ static unsigned char *boundary_load_font(const char *path, size_t *length)
         }                                                                     \
     } while (0)
 
-static const uk_rect_t WIDGET = {20, 8, 100, 44};
+static const rmgui_rect_t WIDGET = {20, 8, 100, 44};
 
-static void blank(Framebuffer *fb)
+static void blank(rmgui_fb_t *fb)
 {
-    fb_clear(fb, 0, 0, 0, 255);
+    rmgui_fb_clear(fb, (rmgui_color_t){0, 0, 0, 255});
 }
 
-static size_t painted_inside(const Framebuffer *fb, uk_rect_t r)
+static size_t painted_inside(const rmgui_fb_t *fb, rmgui_rect_t r)
 {
     size_t count = 0;
     for (int y = r.y; y < r.y + r.h; ++y)
@@ -83,7 +90,7 @@ static size_t painted_inside(const Framebuffer *fb, uk_rect_t r)
     return count;
 }
 
-static size_t painted_outside(const Framebuffer *fb, uk_rect_t r)
+static size_t painted_outside(const rmgui_fb_t *fb, rmgui_rect_t r)
 {
     size_t count = 0;
     for (int y = 0; y < fb->height; ++y)
@@ -99,31 +106,31 @@ static size_t painted_outside(const Framebuffer *fb, uk_rect_t r)
     return count;
 }
 
-static void snapshot(const Framebuffer *fb, uint8_t *out)
+static void snapshot(const rmgui_fb_t *fb, uint8_t *out)
 {
     memcpy(out, fb->pixels,
-           (size_t)fb->width * (size_t)fb->height * FB_BYTES_PER_PIXEL);
+           (size_t)fb->width * (size_t)fb->height * RMGUI_FB_BYTES_PER_PIXEL);
 }
 
-static int differs(const Framebuffer *fb, const uint8_t *previous)
+static int differs(const rmgui_fb_t *fb, const uint8_t *previous)
 {
     return memcmp(fb->pixels, previous,
                   (size_t)fb->width * (size_t)fb->height *
-                      FB_BYTES_PER_PIXEL) != 0;
+                      RMGUI_FB_BYTES_PER_PIXEL) != 0;
 }
 
-static void resolve(ui_style_class_t class_id, ui_style_states_t state,
-                    ui_style_resolved_t *out)
+static void resolve(rmgui_style_class_t class_id, rmgui_style_states_t state,
+                    rmgui_style_resolved_t *out)
 {
-    if (ui_style_metrics(ui_style_current(), class_id, state, 14, 100,
-                         out) != 0) {
+    if (rmgui_style_resolve(rmgui_style_builtin(), class_id, state, 14, 100,
+                            out) != 0) {
         printf("FAIL resolve class=%d state=%d\n", (int)class_id, (int)state);
         ++failures;
         memset(out, 0, sizeof *out);
     }
 }
 
-static void expect_contained(Framebuffer *fb, const char *name)
+static void expect_contained(rmgui_fb_t *fb, const char *name)
 {
     EXPECT(painted_inside(fb, WIDGET) > 0, "%s painted nothing", name);
     EXPECT(painted_outside(fb, WIDGET) == 0,
@@ -131,81 +138,89 @@ static void expect_contained(Framebuffer *fb, const char *name)
            painted_outside(fb, WIDGET));
 }
 
-int main(int argc, char **argv)
+static rmgui_input_t pointer(rmgui_input_kind_t kind, int x, int y)
 {
-    Framebuffer fb;
-    uint8_t before[(size_t)FB_W * FB_H * FB_BYTES_PER_PIXEL];
-    ui_style_resolved_t style;
-    ui_style_resolved_t pressed_style;
-    ui_style_color_t label = ui_style_current()->colors.text;
+    rmgui_input_t in;
+
+    memset(&in, 0, sizeof in);
+    in.kind = kind;
+    in.u.pointer.x = x;
+    in.u.pointer.y = y;
+    return in;
+}
+
+static rmgui_input_t key(rmgui_input_key_t k)
+{
+    rmgui_input_t in;
+
+    memset(&in, 0, sizeof in);
+    in.kind = RMGUI_INPUT_KIND_KEY;
+    in.u.key.key = k;
+    return in;
+}
+
+static rmgui_input_t event(rmgui_input_kind_t kind)
+{
+    rmgui_input_t in;
+
+    memset(&in, 0, sizeof in);
+    in.kind = kind;
+    return in;
+}
+
+static void check_paint(rmgui_fb_t *fb, uint8_t *before)
+{
+    rmgui_style_resolved_t style;
+    rmgui_style_resolved_t pressed_style;
+    rmgui_color_t label;
     size_t face_pixel;
-    const double detents[] = {0.25, 0.5, 0.75};
-    uk_scroll_t scroll;
-    size_t font_length = 0;
-    unsigned char *font_bytes;
+    rmgui_slider_t slider;
+    const int detents[] = {25, 50, 75};
+    rmgui_scroll_t scroll;
 
-    if (argc != 2) {
-        printf("usage: faces <font.ttf>\n");
-        return 2;
-    }
-    font_bytes = boundary_load_font(argv[1], &font_length);
+    resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_FOCUSED, &style);
+    blank(fb);
+    rmgui_paint_box(fb, WIDGET, &style);
+    expect_contained(fb, "box");
 
-    if (font_bytes == NULL || !uifont_init(font_bytes, font_length)) {
-        printf("FAIL uifont bytes: the installed font could not be loaded "
-               "and installed\n");
-        return 1;
-    }
-
-    if (fb_alloc(&fb, FB_W, FB_H) != 0) {
-        printf("FAIL fb_alloc\n");
-        return 1;
-    }
-
-    resolve(UI_STYLE_CLASS_FIELD, UI_STYLE_STATE_FOCUSED, &style);
-    blank(&fb);
-    ui_widget_box(&fb, WIDGET, &style);
-    expect_contained(&fb, "box");
-
-    resolve(UI_STYLE_CLASS_BUTTON, UI_STYLE_STATE_NORMAL, &style);
-    resolve(UI_STYLE_CLASS_BUTTON, UI_STYLE_STATE_PRESSED, &pressed_style);
-    blank(&fb);
-    ui_widget_button(&fb, WIDGET, WIDGET, &style, "Submit", 14, 8, 6);
-    expect_contained(&fb, "button");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_button(&fb, WIDGET, WIDGET, &pressed_style, "Submit", 14, 8, 6);
-    EXPECT(differs(&fb, before), "button pressed arm missing");
+    resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_PRESSED, &pressed_style);
+    blank(fb);
+    rmgui_button_paint(fb, &g_font, &style, WIDGET, WIDGET, "Submit");
+    expect_contained(fb, "button");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_button_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET, "Submit");
+    EXPECT(differs(fb, before), "button pressed arm missing");
     /*
-     * The DISABLED tint is a painted arm, not a host's overlay: the face
-     * under the label must composite button.disabled over button.normal, so
-     * a painter that ignores `fill` leaves the NORMAL pixels untouched.
+     * DISABLED overlay is painted by the button, not by a host: it
+     * composites over its background without changing the text.
      */
     {
-        ui_style_resolved_t disabled_style;
+        rmgui_style_resolved_t disabled_style;
         const uint8_t *pixel;
-        ui_style_color_t face;
-        ui_style_color_t tint;
+        rmgui_color_t face;
+        rmgui_color_t tint;
         int expect_r;
 
-        resolve(UI_STYLE_CLASS_BUTTON, UI_STYLE_STATE_DISABLED,
+        resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_DISABLED,
                 &disabled_style);
-        face = disabled_style.face;
-        tint = disabled_style.fill;
+        face = disabled_style.background;
+        tint = disabled_style.overlay_disabled;
         EXPECT(tint.a != 0 && tint.a != 255,
                "the builtin disabled tint is translucent");
-        blank(&fb);
-        ui_widget_button(&fb, WIDGET, WIDGET, &style, "Submit", 14, 8, 6);
-        face_pixel = ((size_t)(WIDGET.y + 2) * (size_t)fb.width +
+        blank(fb);
+        rmgui_button_paint(fb, &g_font, &style, WIDGET, WIDGET, "Submit");
+        face_pixel = ((size_t)(WIDGET.y + 2) * (size_t)fb->width +
                       (size_t)(WIDGET.x + 2)) * 4u;
-        pixel = &fb.pixels[face_pixel];
+        pixel = &fb->pixels[face_pixel];
         EXPECT(pixel[0] == face.r && pixel[1] == face.g && pixel[2] == face.b,
                "the enabled face samples button.normal (got %u,%u,%u)",
                pixel[0], pixel[1], pixel[2]);
-        blank(&fb);
-        ui_widget_button(&fb, WIDGET, WIDGET, &disabled_style, "Submit", 14,
-                         8, 6);
-        expect_contained(&fb, "button disabled");
-        pixel = &fb.pixels[face_pixel];
+        blank(fb);
+        rmgui_button_paint(fb, &g_font, &disabled_style, WIDGET, WIDGET, "Submit");
+        expect_contained(fb, "button disabled");
+        pixel = &fb->pixels[face_pixel];
         expect_r = (int)face.r +
                    (((int)tint.r - (int)face.r) * (int)tint.a + 127) / 255;
         EXPECT(pixel[0] != face.r || pixel[1] != face.g || pixel[2] != face.b,
@@ -215,135 +230,659 @@ int main(int argc, char **argv)
                "(want ~%d, got %u)", expect_r, pixel[0]);
     }
 
-    resolve(UI_STYLE_CLASS_RADIO, UI_STYLE_STATE_NORMAL, &style);
-    resolve(UI_STYLE_CLASS_RADIO, UI_STYLE_STATE_SELECTED, &pressed_style);
-    blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &style, "Enabled", 14, 6, 0);
-    expect_contained(&fb, "checkbox");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &pressed_style, "Enabled", 14, 6,
-                     0);
-    EXPECT(differs(&fb, before), "checkbox check arm missing");
-    expect_contained(&fb, "checkbox checked");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &style, "Enabled", 14, 6, 1);
-    EXPECT(differs(&fb, before), "radio disc arm missing");
-    expect_contained(&fb, "radio");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_choice(&fb, WIDGET, WIDGET, &pressed_style, "Enabled", 14, 6,
-                     1);
-    EXPECT(differs(&fb, before), "radio selected-dot arm missing");
-    expect_contained(&fb, "radio checked");
+    resolve(RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
+    blank(fb);
+    rmgui_choice_paint(fb, &g_font, &style, 100, WIDGET, WIDGET, RMGUI_CHOICE_KIND_CHECK,
+                       "Enabled");
+    expect_contained(fb, "checkbox");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_choice_paint(fb, &g_font, &pressed_style, 100, WIDGET, WIDGET,
+                       RMGUI_CHOICE_KIND_CHECK, "Enabled");
+    EXPECT(differs(fb, before), "checkbox check arm missing");
+    expect_contained(fb, "checkbox checked");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_choice_paint(fb, &g_font, &style, 100, WIDGET, WIDGET, RMGUI_CHOICE_KIND_RADIO,
+                       "Enabled");
+    EXPECT(differs(fb, before), "radio disc arm missing");
+    expect_contained(fb, "radio");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_choice_paint(fb, &g_font, &pressed_style, 100, WIDGET, WIDGET,
+                       RMGUI_CHOICE_KIND_RADIO, "Enabled");
+    EXPECT(differs(fb, before), "radio selected-dot arm missing");
+    expect_contained(fb, "radio checked");
 
-    resolve(UI_STYLE_CLASS_SLIDER, UI_STYLE_STATE_NORMAL, &style);
-    blank(&fb);
-    ui_widget_slider(&fb, WIDGET, &style, 0, 10);
-    expect_contained(&fb, "slider min");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_slider(&fb, WIDGET, &style, 10, 10);
-    EXPECT(differs(&fb, before), "slider fill arm missing");
-    expect_contained(&fb, "slider max");
+    resolve(RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_STATE_NORMAL, &style);
+    EXPECT(rmgui_slider_init(&slider, 0, 100, 0) == 0, "slider init");
+    blank(fb);
+    rmgui_slider_paint(fb, &style, WIDGET, WIDGET, &slider, NULL, 0);
+    expect_contained(fb, "slider min");
+    snapshot(fb, before);
+    slider.value = 100;
+    blank(fb);
+    rmgui_slider_paint(fb, &style, WIDGET, WIDGET, &slider, NULL, 0);
+    EXPECT(differs(fb, before), "slider fill and thumb travel arm missing");
+    expect_contained(fb, "slider max");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_slider_paint(fb, &style, WIDGET, WIDGET, &slider, detents,
+                       sizeof detents / sizeof detents[0]);
+    EXPECT(differs(fb, before), "slider detent arm missing");
+    expect_contained(fb, "slider detents");
 
-    blank(&fb);
-    ui_widget_slider_range(&fb, WIDGET, &style, 0.0, 0.0, 1.0, NULL, 0);
-    expect_contained(&fb, "range slider min");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_slider_range(&fb, WIDGET, &style, 1.0, 0.0, 1.0, NULL, 0);
-    EXPECT(differs(&fb, before), "range slider thumb travel arm missing");
-    expect_contained(&fb, "range slider max");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_slider_range(&fb, WIDGET, &style, 1.0, 0.0, 1.0, detents,
-                           sizeof detents / sizeof detents[0]);
-    EXPECT(differs(&fb, before), "range slider detent arm missing");
-    expect_contained(&fb, "range slider detents");
-
-    resolve(UI_STYLE_CLASS_TAB, UI_STYLE_STATE_NORMAL, &style);
-    blank(&fb);
-    ui_widget_tab(&fb, WIDGET, WIDGET, &style, "Elements");
-    expect_contained(&fb, "tab");
-    snapshot(&fb, before);
-    blank(&fb);
-    resolve(UI_STYLE_CLASS_TAB, UI_STYLE_STATE_SELECTED, &pressed_style);
-    ui_widget_tab(&fb, WIDGET, WIDGET, &pressed_style, "Elements");
-    EXPECT(differs(&fb, before), "tab selected bottom-edge arm missing");
-    snapshot(&fb, before);
-    blank(&fb);
-    resolve(UI_STYLE_CLASS_TAB,
-            UI_STYLE_STATE_SELECTED | UI_STYLE_STATE_FOCUSED,
+    resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &style);
+    blank(fb);
+    rmgui_tab_paint(fb, &g_font, &style, WIDGET, WIDGET, "Elements");
+    expect_contained(fb, "tab");
+    snapshot(fb, before);
+    blank(fb);
+    resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
+    rmgui_tab_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET, "Elements");
+    EXPECT(differs(fb, before), "tab selected bottom-edge arm missing");
+    snapshot(fb, before);
+    blank(fb);
+    resolve(RMGUI_STYLE_CLASS_TAB,
+            RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED,
             &pressed_style);
-    ui_widget_tab(&fb, WIDGET, WIDGET, &pressed_style, "Elements");
-    EXPECT(differs(&fb, before), "tab focus-edge arm missing");
-    blank(&fb);
-    ui_widget_tab_shelf(&fb, WIDGET, WIDGET, &style,
-                        (uk_rect_t){WIDGET.x + 10, WIDGET.y, 20, WIDGET.h});
-    expect_contained(&fb, "tab shelf");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_tab_shelf(&fb, WIDGET, WIDGET, &style,
-                        (uk_rect_t){0, 0, 0, 0});
-    EXPECT(differs(&fb, before),
+    rmgui_tab_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET, "Elements");
+    EXPECT(differs(fb, before), "tab focus-edge arm missing");
+    blank(fb);
+    rmgui_tab_paint_shelf(fb, &style, WIDGET, WIDGET,
+                          (rmgui_rect_t){WIDGET.x + 10, WIDGET.y, 20, WIDGET.h});
+    expect_contained(fb, "tab shelf");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_tab_paint_shelf(fb, &style, WIDGET, WIDGET, (rmgui_rect_t){0, 0, 0, 0});
+    EXPECT(differs(fb, before),
            "tab shelf selection interruption arm missing");
 
-    resolve(UI_STYLE_CLASS_LIST_ROW, UI_STYLE_STATE_NORMAL, &style);
-    blank(&fb);
-    ui_widget_list_row(&fb, WIDGET, WIDGET, &style, "Row 01", 14);
-    expect_contained(&fb, "list row");
+    resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &style);
+    blank(fb);
+    rmgui_list_row_paint(fb, &g_font, &style, WIDGET, WIDGET, "Row 01");
+    expect_contained(fb, "list row");
 
-    resolve(UI_STYLE_CLASS_DROPDOWN, UI_STYLE_STATE_NORMAL, &style);
-    blank(&fb);
-    ui_widget_dropdown_row(&fb, WIDGET, WIDGET, &style, "Option 01", 0, 0,
-                           label);
-    expect_contained(&fb, "dropdown option");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_dropdown_row(&fb, WIDGET, WIDGET, &style, "Option 01", 1, 12,
-                           label);
-    EXPECT(differs(&fb, before), "dropdown chevron arm missing");
-    expect_contained(&fb, "dropdown closed row");
+    resolve(RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_STATE_NORMAL, &style);
+    label = style.text;
+    blank(fb);
+    rmgui_dropdown_paint(fb, &g_font, &style, WIDGET, WIDGET, "Option 01");
+    expect_contained(fb, "dropdown closed row");
 
     memset(&scroll, 0, sizeof scroll);
-    scroll.bar_x = WIDGET.x;
-    scroll.bar_y = WIDGET.y;
-    scroll.bar_w = 12;
-    scroll.bar_h = WIDGET.h;
-    blank(&fb);
-    ui_widget_scrollbar(&fb, &scroll);
-    expect_contained(&fb, "scrollbar gutter");
-    snapshot(&fb, before);
-    scroll.thumb_x = WIDGET.x;
-    scroll.thumb_y = WIDGET.y + 4;
-    scroll.thumb_w = 12;
-    scroll.thumb_h = 16;
-    blank(&fb);
-    ui_widget_scrollbar(&fb, &scroll);
-    EXPECT(differs(&fb, before), "scrollbar thumb arm missing");
-    expect_contained(&fb, "scrollbar thumb");
+    scroll.vertical.track = (rmgui_rect_t){WIDGET.x, WIDGET.y, 12, WIDGET.h};
+    blank(fb);
+    rmgui_scroll_paint(fb, &scroll, WIDGET);
+    expect_contained(fb, "scrollbar gutter");
+    snapshot(fb, before);
+    scroll.vertical.thumb = (rmgui_rect_t){WIDGET.x, WIDGET.y + 4, 12, 16};
+    blank(fb);
+    rmgui_scroll_paint(fb, &scroll, WIDGET);
+    EXPECT(differs(fb, before), "scrollbar thumb arm missing");
+    expect_contained(fb, "scrollbar thumb");
 
     /* Text obeys the clip rect, not the widget rect: the host relies on it. */
-    blank(&fb);
-    ui_widget_text_clipped(&fb, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
-                           "Clipped text", 14, label);
-    EXPECT(painted_inside(&fb, WIDGET) > 0, "text painted nothing");
-    snapshot(&fb, before);
-    blank(&fb);
-    ui_widget_text_clipped(&fb, WIDGET,
-                           (uk_rect_t){WIDGET.x, WIDGET.y, 0, 0},
-                           WIDGET.x + 2, WIDGET.y + 2, "Clipped text", 14,
-                           label);
-    EXPECT(painted_inside(&fb, WIDGET) == 0, "empty clip still painted text");
+    blank(fb);
+    rmgui_paint_text(fb, &g_font, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
+                     "Clipped text", 12, 14, label);
+    EXPECT(painted_inside(fb, WIDGET) > 0, "text painted nothing");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_paint_text(fb, &g_font, WIDGET, (rmgui_rect_t){WIDGET.x, WIDGET.y, 0, 0},
+                     WIDGET.x + 2, WIDGET.y + 2, "Clipped text", 12, 14, label);
+    EXPECT(painted_inside(fb, WIDGET) == 0, "empty clip still painted text");
+    /* Text is length-bounded: the bytes past `length` are never drawn, so a
+     * span of a longer string paints exactly what that span alone paints. */
+    blank(fb);
+    rmgui_paint_text(fb, &g_font, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
+                     "Clipped text", 7, 14, label);
+    EXPECT(differs(fb, before), "length 7 painted the whole string");
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_paint_text(fb, &g_font, WIDGET, WIDGET, WIDGET.x + 2, WIDGET.y + 2,
+                     "Clipped", 7, 14, label);
+    EXPECT(!differs(fb, before), "a span painted differently from its bytes");
+}
 
-    fb_free(&fb);
+/*
+ * The pointer reaches both ends of the value range at the slider's outer
+ * pixels and clamps past them, and the thumb painted at either end stays
+ * inside the slider's rect. A non-zero minimum and a range that does not
+ * divide the track catch a mapping that drops `minimum` or rounds the last
+ * column short of `maximum`.
+ */
+static void check_slider_ends(void)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_slider_t slider;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+    rmgui_rect_t thumb;
+    int y = WIDGET.y + WIDGET.h / 2;
+    int last = WIDGET.x + WIDGET.w - 1;
+
+    resolve(RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_STATE_NORMAL, &rs);
+    EXPECT(rmgui_slider_init(&slider, -5, 37, 10) == 0, "slider init");
+
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, WIDGET.x, y);
+    r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == -5 &&
+               slider.value == -5 && r.captured,
+           "press on the slider's first pixel sets the minimum (kind %d, "
+           "value %d)", (int)r.kind, slider.value);
+    in = pointer(RMGUI_INPUT_KIND_POINTER_MOVE, WIDGET.x - 40, y);
+    r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
+    EXPECT(slider.value == -5 && r.kind == RMGUI_INPUT_RESULT_NONE,
+           "dragging left of the track clamps at the minimum (value %d)",
+           slider.value);
+    in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, WIDGET.x - 40, y);
+    r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
+    EXPECT(!r.captured && slider.capture == 0, "release ends the drag");
+    thumb = rmgui_slider_thumb_rect(&slider, &rs, WIDGET);
+    EXPECT(thumb.x >= WIDGET.x, "thumb at the minimum starts inside the rect "
+           "(x %d)", thumb.x);
+
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, last, y);
+    r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == 37 &&
+               slider.value == 37,
+           "press on the slider's last pixel sets the maximum (kind %d, "
+           "value %d)", (int)r.kind, slider.value);
+    in = pointer(RMGUI_INPUT_KIND_POINTER_MOVE, last + 40, y);
+    r = rmgui_slider_input(&slider, &rs, WIDGET, &in);
+    EXPECT(slider.value == 37 && r.kind == RMGUI_INPUT_RESULT_NONE,
+           "dragging right of the track clamps at the maximum (value %d)",
+           slider.value);
+    in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, last + 40, y);
+    rmgui_slider_input(&slider, &rs, WIDGET, &in);
+    thumb = rmgui_slider_thumb_rect(&slider, &rs, WIDGET);
+    EXPECT(thumb.x + thumb.w <= WIDGET.x + WIDGET.w,
+           "thumb at the maximum ends inside the rect (%d > %d)",
+           thumb.x + thumb.w, WIDGET.x + WIDGET.w);
+}
+
+/*
+ * An open dropdown closes with CANCEL on a press outside its row and every
+ * option, leaves the committed option alone, and does not consume the press
+ * (the host routes it on to whatever lies under it).
+ */
+static void check_dropdown_outside_press(void)
+{
+    const rmgui_rect_t row = {WIDGET.x, WIDGET.y, WIDGET.w, 12};
+    const rmgui_rect_t options[2] = {{WIDGET.x, WIDGET.y + 12, WIDGET.w, 12},
+                                     {WIDGET.x, WIDGET.y + 24, WIDGET.w, 12}};
+    rmgui_dropdown_t dd;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+
+    EXPECT(rmgui_dropdown_init(&dd, 4, 2, 1) == 0, "dropdown init");
+    in = key(RMGUI_INPUT_KEY_ENTER);
+    r = rmgui_dropdown_input(&dd, row, options, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_OPEN && dd.open == 1,
+           "ENTER opens the dropdown (kind %d)", (int)r.kind);
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, 2, 2);
+    r = rmgui_dropdown_input(&dd, row, options, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CANCEL && dd.open == 0,
+           "a press outside the open dropdown cancels it (kind %d, open %u)",
+           (int)r.kind, dd.open);
+    EXPECT(!r.consumed, "the cancelling outside press is left to the host");
+    EXPECT(dd.selected == 1, "cancel keeps the committed option (%u)",
+           dd.selected);
+}
+
+/*
+ * HOME and END select the first and last ENABLED tab: with the strip's end
+ * tabs disabled, a selection that lands on index 0 or count - 1 is wrong.
+ */
+static void check_tab_home_end(void)
+{
+    const rmgui_tab_item_t items[4] = {
+        {1, 101, 0}, {2, 102, 0}, {3, 103, 0}, {4, 104, 0}};
+    const rmgui_rect_t tabs[4] = {{WIDGET.x, WIDGET.y, 20, 12},
+                                  {WIDGET.x + 20, WIDGET.y, 20, 12},
+                                  {WIDGET.x + 40, WIDGET.y, 20, 12},
+                                  {WIDGET.x + 60, WIDGET.y, 20, 12}};
+    rmgui_tab_t tab;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+
+    EXPECT(rmgui_tab_init(&tab, items, 4, 0x9u, 1) == 0, "tab init");
+    in = key(RMGUI_INPUT_KEY_END);
+    r = rmgui_tab_input(&tab, tabs, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == 2 &&
+               tab.selected == 2,
+           "END selects the last enabled tab (kind %d, selected %u)",
+           (int)r.kind, tab.selected);
+    in = key(RMGUI_INPUT_KEY_HOME);
+    r = rmgui_tab_input(&tab, tabs, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == 1 &&
+               tab.selected == 1,
+           "HOME selects the first enabled tab (kind %d, selected %u)",
+           (int)r.kind, tab.selected);
+}
+
+/*
+ * A tab the host disables between press and release is not selected by the
+ * release, and never reports PRESSED while disabled.
+ */
+static void check_tab_disabled_mid_press(void)
+{
+    const rmgui_tab_item_t items[2] = {{1, 101, 0}, {2, 102, 0}};
+    const rmgui_rect_t tabs[2] = {{WIDGET.x, WIDGET.y, 20, 12},
+                                  {WIDGET.x + 20, WIDGET.y, 20, 12}};
+    rmgui_tab_t tab;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+
+    EXPECT(rmgui_tab_init(&tab, items, 2, 0u, 0) == 0, "tab init");
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, WIDGET.x + 25, WIDGET.y + 5);
+    (void)rmgui_tab_input(&tab, tabs, &in);
+    tab.disabled |= 1u << 1;
+    EXPECT(!(rmgui_tab_states(&tab, 1) & RMGUI_STYLE_STATE_PRESSED),
+           "a disabled tab reports PRESSED (states 0x%x)",
+           (unsigned)rmgui_tab_states(&tab, 1));
+    in = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, WIDGET.x + 25, WIDGET.y + 5);
+    r = rmgui_tab_input(&tab, tabs, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE && tab.selected == 0,
+           "release on a tab disabled mid-press selected it (kind %d, "
+           "selected %u)", (int)r.kind, tab.selected);
+}
+
+/*
+ * A field the host disables mid-drag drops the drag: the next move neither
+ * shows PRESSED nor moves the caret.
+ */
+static void check_field_disabled_mid_drag(void)
+{
+    static char text[64] = "hello world this is text";
+    const rmgui_rect_t rect = {0, 0, 300, 24};
+    const rmgui_rect_t content = {2, 2, 296, 20};
+    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100};
+    rmgui_field_t field;
+    rmgui_field_layout_t layout;
+    rmgui_input_t in;
+    uint32_t caret;
+
+    memset(&field, 0, sizeof field);
+    memset(&layout, 0, sizeof layout);
+    EXPECT(rmgui_field_bind(&field, text, sizeof text - 1) == 0 &&
+               rmgui_field_layout(&field, &metrics, content, &layout) == 0,
+           "field setup");
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, 10, 10);
+    (void)rmgui_field_input(&field, &layout, rect, &in);
+    caret = field.caret;
+    field.states |= RMGUI_STYLE_STATE_DISABLED;
+    in = pointer(RMGUI_INPUT_KIND_POINTER_MOVE, 200, 10);
+    (void)rmgui_field_input(&field, &layout, rect, &in);
+    EXPECT(!(field.states & RMGUI_STYLE_STATE_PRESSED),
+           "a field disabled mid-drag shows PRESSED (states 0x%x)",
+           (unsigned)field.states);
+    EXPECT(field.caret == caret,
+           "a field disabled mid-drag moved its caret %u -> %u",
+           (unsigned)caret, (unsigned)field.caret);
+}
+
+/* The window frame painter handed a NULL record or window paints nothing. */
+static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_window_frame_window_t window;
+
+    resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs);
+    memset(&window, 0, sizeof window);
+    window.frame = WIDGET;
+    blank(fb);
+    snapshot(fb, before);
+    rmgui_window_frame_paint(fb, &g_font, NULL, &window, WIDGET, "t");
+    rmgui_window_frame_paint(fb, &g_font, &rs, NULL, WIDGET, "t");
+    EXPECT(!differs(fb, before),
+           "window frame painted with a NULL record or window");
+}
+
+
+static int rect_eq(rmgui_rect_t r, int x, int y, int w, int h)
+{
+    return r.x == x && r.y == y && r.w == w && r.h == h;
+}
+
+static int mid_x(rmgui_rect_t r) { return r.x + r.w / 2; }
+static int mid_y(rmgui_rect_t r) { return r.y + r.h / 2; }
+
+/* The drag fixture: one STANDARD window at {20, 20, 200, 120} inside
+ * {0, 0, 400, 300}. */
+typedef struct {
+    rmgui_window_frame_window_t win;
+    rmgui_window_frame_drag_t drag;
+    rmgui_size_t min;
+    rmgui_rect_t bounds, out;
+} drag_fixture_t;
+
+/* One pointer event at (x, y) through rmgui_window_frame_drag. */
+static rmgui_input_result_t drag_event(drag_fixture_t *f, rmgui_input_kind_t kind, int x,
+                                       int y)
+{
+    rmgui_input_t in = pointer(kind, x, y);
+    return rmgui_window_frame_drag(&f->drag, &f->win, f->min, f->bounds, &in, &f->out);
+}
+
+/* A press at the centre of `grip`, then a MOVE by (dx, dy): the result of
+ * that MOVE; the drag stays held. */
+static rmgui_input_result_t drag_by(drag_fixture_t *f, rmgui_rect_t grip, int dx, int dy)
+{
+    rmgui_input_result_t r = drag_event(f, RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(grip),
+                                        mid_y(grip));
+    EXPECT(r.consumed && r.captured && r.kind == RMGUI_INPUT_RESULT_NONE,
+           "drag press at %d,%d not consumed and captured", mid_x(grip), mid_y(grip));
+    return drag_event(f, RMGUI_INPUT_KIND_POINTER_MOVE, mid_x(grip) + dx, mid_y(grip) + dy);
+}
+
+static void drag_end(drag_fixture_t *f)
+{
+    rmgui_input_result_t r = drag_event(f, RMGUI_INPUT_KIND_POINTER_LEAVE, 0, 0);
+    EXPECT(r.consumed && !r.captured, "LEAVE did not end the held drag");
+}
+
+/* rmgui_window_frame_part_at on the arranged drag fixture: every corner grip
+ * at its outer pixel (the close control covers the top-right grip's
+ * centre), every edge band, the title, both controls and the content at
+ * their centres, and a point outside the frame. */
+static void check_window_frame_parts(const rmgui_window_frame_window_t *w)
+{
+    const struct {
+        int x, y;
+        rmgui_window_frame_part_t part;
+    } probes[] = {
+        {w->resize_lt.x, w->resize_lt.y, RMGUI_WINDOW_FRAME_PART_RESIZE_LT},
+        {w->resize_rt.x + w->resize_rt.w - 1, w->resize_rt.y,
+         RMGUI_WINDOW_FRAME_PART_RESIZE_RT},
+        {w->resize_lb.x, w->resize_lb.y + w->resize_lb.h - 1,
+         RMGUI_WINDOW_FRAME_PART_RESIZE_LB},
+        {w->resize_rb.x + w->resize_rb.w - 1, w->resize_rb.y + w->resize_rb.h - 1,
+         RMGUI_WINDOW_FRAME_PART_RESIZE_RB},
+        {mid_x(w->resize_l), mid_y(w->resize_l), RMGUI_WINDOW_FRAME_PART_RESIZE_L},
+        {mid_x(w->resize_t), mid_y(w->resize_t), RMGUI_WINDOW_FRAME_PART_RESIZE_T},
+        {mid_x(w->resize_r), mid_y(w->resize_r), RMGUI_WINDOW_FRAME_PART_RESIZE_R},
+        {mid_x(w->resize_b), mid_y(w->resize_b), RMGUI_WINDOW_FRAME_PART_RESIZE_B},
+        {mid_x(w->title), mid_y(w->title), RMGUI_WINDOW_FRAME_PART_MOVE},
+        {mid_x(w->close_button), mid_y(w->close_button), RMGUI_WINDOW_FRAME_PART_NONE},
+        {mid_x(w->minimize_button), mid_y(w->minimize_button), RMGUI_WINDOW_FRAME_PART_NONE},
+        {mid_x(w->content), mid_y(w->content), RMGUI_WINDOW_FRAME_PART_NONE},
+        {w->frame.x - 5, w->frame.y - 5, RMGUI_WINDOW_FRAME_PART_NONE},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof probes / sizeof probes[0]; ++i) {
+        rmgui_window_frame_part_t got =
+            rmgui_window_frame_part_at(w, probes[i].x, probes[i].y);
+        EXPECT(got == probes[i].part, "part_at probe %zu at %d,%d is %d, want %d", i,
+               probes[i].x, probes[i].y, (int)got, (int)probes[i].part);
+    }
+    EXPECT(rmgui_window_frame_part_at(NULL, mid_x(w->title), mid_y(w->title)) ==
+               RMGUI_WINDOW_FRAME_PART_NONE,
+           "part_at NULL window");
+}
+
+/*
+ * The drag moves the frame by the pointer's travel, resizes only the
+ * grabbed edges, stops at the minimum size and at the bounds, and ends on
+ * RELEASE or LEAVE.
+ */
+static void check_window_frame_drag(void)
+{
+    rmgui_style_resolved_t rs;
+    drag_fixture_t f;
+    rmgui_window_frame_window_t *w = &f.win;
+    rmgui_rect_t frame = {20, 20, 200, 120};
+    rmgui_input_result_t r;
+    rmgui_input_t in;
+
+    resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs);
+    memset(&f, 0, sizeof f);
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, 40, &f.win) == 0, "drag fixture arranges");
+    f.min = rmgui_window_frame_measure(&rs, 40, (rmgui_size_t){40, 20});
+    f.bounds = (rmgui_rect_t){0, 0, 400, 300};
+    EXPECT(f.min.w > 0 && f.min.w < frame.w && f.min.h > 0 && f.min.h < frame.h,
+           "drag fixture minimum %dx%d", f.min.w, f.min.h);
+    check_window_frame_parts(w);
+
+    r = drag_by(&f, w->title, 30, 15);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == RMGUI_WINDOW_FRAME_PART_MOVE &&
+               r.consumed && r.captured && rect_eq(f.out, 50, 35, 200, 120),
+           "move by (30, 15): kind %d value %d frame %d,%d %dx%d", (int)r.kind, r.value,
+           f.out.x, f.out.y, f.out.w, f.out.h);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 5000, 5000);
+    EXPECT(rect_eq(f.out, 200, 180, 200, 120), "move past bounds right/bottom: %d,%d",
+           f.out.x, f.out.y);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, -5000, -5000);
+    EXPECT(rect_eq(f.out, 0, 0, 200, 120), "move past bounds left/top: %d,%d", f.out.x,
+           f.out.y);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_RELEASE, mid_x(w->title), mid_y(w->title));
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE && r.consumed && !r.captured &&
+               rect_eq(f.out, 20, 20, 200, 120),
+           "release at the grab point: kind %d captured %d", (int)r.kind, r.captured);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 300, 200);
+    EXPECT(!r.consumed && r.kind == RMGUI_INPUT_RESULT_NONE, "MOVE after RELEASE consumed");
+
+    r = drag_by(&f, w->resize_rb, -1000, -1000);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_CHANGE && r.value == RMGUI_WINDOW_FRAME_PART_RESIZE_RB &&
+               rect_eq(f.out, 20, 20, f.min.w, f.min.h),
+           "resize RB to nothing: frame %d,%d %dx%d, min %dx%d", f.out.x, f.out.y, f.out.w,
+           f.out.h, f.min.w, f.min.h);
+    drag_end(&f);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 300, 200);
+    EXPECT(!r.consumed, "MOVE after LEAVE consumed");
+
+    r = drag_by(&f, w->resize_lt, 10, 5);
+    EXPECT(r.value == RMGUI_WINDOW_FRAME_PART_RESIZE_LT && rect_eq(f.out, 30, 25, 190, 115),
+           "resize LT by (10, 5): frame %d,%d %dx%d", f.out.x, f.out.y, f.out.w, f.out.h);
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, -5000, -5000);
+    EXPECT(rect_eq(f.out, 0, 0, 220, 140), "resize LT past bounds: frame %d,%d %dx%d",
+           f.out.x, f.out.y, f.out.w, f.out.h);
+    drag_end(&f);
+
+    r = drag_by(&f, w->resize_r, 1000, 0);
+    EXPECT(r.value == RMGUI_WINDOW_FRAME_PART_RESIZE_R && rect_eq(f.out, 20, 20, 380, 120),
+           "resize R past bounds: frame %d,%d %dx%d", f.out.x, f.out.y, f.out.w, f.out.h);
+    drag_end(&f);
+
+    /* An edge already outside the bounds does not jump back to them. */
+    f.bounds = (rmgui_rect_t){0, 0, 100, 100};
+    r = drag_by(&f, w->resize_r, -5, 0);
+    EXPECT(rect_eq(f.out, 20, 20, 195, 120), "resize R from outside bounds: frame %d,%d %dx%d",
+           f.out.x, f.out.y, f.out.w, f.out.h);
+    drag_end(&f);
+    f.bounds = (rmgui_rect_t){0, 0, 400, 300};
+
+    f.out = (rmgui_rect_t){1, 2, 3, 4};
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(w->content), mid_y(w->content));
+    EXPECT(!r.consumed && !r.captured && f.drag.part == RMGUI_WINDOW_FRAME_PART_NONE,
+           "press on the content started a drag");
+    r = drag_event(&f, RMGUI_INPUT_KIND_POINTER_MOVE, 300, 200);
+    EXPECT(!r.consumed && rect_eq(f.out, 1, 2, 3, 4), "idle MOVE consumed or wrote the frame");
+
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(w->title), mid_y(w->title));
+    r = rmgui_window_frame_drag(NULL, w, f.min, f.bounds, &in, &f.out);
+    EXPECT(!r.consumed && r.kind == RMGUI_INPUT_RESULT_NONE, "NULL drag state accepted");
+    r = rmgui_window_frame_drag(&f.drag, NULL, f.min, f.bounds, &in, &f.out);
+    EXPECT(!r.consumed, "NULL window accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, NULL, &f.out);
+    EXPECT(!r.consumed, "NULL event accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, f.bounds, &in, NULL);
+    EXPECT(!r.consumed, "NULL out_frame accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 0, 300}, &in, &f.out);
+    EXPECT(!r.consumed, "empty bounds accepted");
+    r = rmgui_window_frame_drag(&f.drag, w, f.min, (rmgui_rect_t){0, 0, 400, -1}, &in, &f.out);
+    EXPECT(!r.consumed && f.drag.part == RMGUI_WINDOW_FRAME_PART_NONE,
+           "negative bounds accepted");
+}
+
+/* A button acts on SPACE and ENTER it is given without ever having had
+ * FOCUS_IN: the host decides focus, the element acts on every key. */
+static void check_keys_without_focus_in(void)
+{
+    rmgui_button_t button;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+
+    memset(&button, 0, sizeof button);
+    in = key(RMGUI_INPUT_KEY_SPACE);
+    r = rmgui_button_input(&button, WIDGET, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_ACTIVATE && r.consumed,
+           "SPACE without FOCUS_IN: kind %d consumed %d", (int)r.kind, r.consumed);
+    in = key(RMGUI_INPUT_KEY_ENTER);
+    r = rmgui_button_input(&button, WIDGET, &in);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_ACTIVATE && r.consumed,
+           "ENTER without FOCUS_IN: kind %d consumed %d", (int)r.kind, r.consumed);
+    EXPECT((button.states & RMGUI_STYLE_STATE_FOCUSED) == 0,
+           "keys set FOCUSED on a button never focused");
+}
+
+/*
+ * A DISABLED element refuses a primary press inside without capturing it.
+ * Focus, movement, release, keys and wheel still produce no action; no
+ * selectable value changes across the same event script for every control.
+ */
+static void check_disabled_refusal(void)
+{
+    const int x = WIDGET.x + WIDGET.w / 2;
+    const int y = WIDGET.y + 6;
+    rmgui_input_t script[12];
+    size_t n = 0;
+    size_t i;
+    rmgui_style_resolved_t slider_rs;
+    rmgui_style_resolved_t menu_rs;
+    rmgui_button_t button = {RMGUI_STYLE_STATE_DISABLED, 0};
+    rmgui_slider_t slider;
+    rmgui_choice_t choice;
+    rmgui_list_row_t list;
+    rmgui_dropdown_t dd;
+    rmgui_tab_t tab;
+    rmgui_context_menu_t menu;
+    const rmgui_tab_item_t items[2] = {{1, 101, 0}, {2, 102, 0}};
+    const rmgui_rect_t halves[2] = {{WIDGET.x, WIDGET.y, WIDGET.w / 2, 12},
+                                    {WIDGET.x + WIDGET.w / 2, WIDGET.y,
+                                     WIDGET.w / 2, 12}};
+    const rmgui_rect_t row = {WIDGET.x, WIDGET.y, WIDGET.w, 12};
+    const rmgui_rect_t options[2] = {{WIDGET.x, WIDGET.y + 12, WIDGET.w, 12},
+                                     {WIDGET.x, WIDGET.y + 24, WIDGET.w, 12}};
+    const rmgui_input_key_t keys[] = {
+        RMGUI_INPUT_KEY_SPACE, RMGUI_INPUT_KEY_ENTER, RMGUI_INPUT_KEY_RIGHT,
+        RMGUI_INPUT_KEY_DOWN,  RMGUI_INPUT_KEY_END,   RMGUI_INPUT_KEY_HOME};
+
+    script[n++] = event(RMGUI_INPUT_KIND_FOCUS_IN);
+    script[n++] = pointer(RMGUI_INPUT_KIND_POINTER_MOVE, x, y);
+    script[n++] = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, x, y);
+    script[n++] = pointer(RMGUI_INPUT_KIND_POINTER_RELEASE, x, y);
+    for (i = 0; i < sizeof keys / sizeof keys[0]; ++i)
+        script[n++] = key(keys[i]);
+    script[n] = event(RMGUI_INPUT_KIND_WHEEL);
+    script[n].u.wheel.x = x;
+    script[n].u.wheel.y = y;
+    script[n++].u.wheel.notches_y = 1;
+
+    resolve(RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_STATE_DISABLED, &slider_rs);
+    resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_DISABLED,
+            &menu_rs);
+    EXPECT(rmgui_slider_init(&slider, 0, 10, 5) == 0 &&
+               rmgui_choice_init(&choice, RMGUI_CHOICE_KIND_RADIO, 2, 1u) == 0 &&
+               rmgui_list_row_init(&list, 2, 0) == 0 &&
+               rmgui_dropdown_init(&dd, 2, 2, 0) == 0 &&
+               rmgui_tab_init(&tab, items, 2, 0u, 0) == 0 &&
+               rmgui_context_menu_init(&menu, 0u) == 0,
+           "disabled fixtures init");
+    slider.states = RMGUI_STYLE_STATE_DISABLED;
+    choice.states = RMGUI_STYLE_STATE_DISABLED;
+    list.states = RMGUI_STYLE_STATE_DISABLED;
+    dd.states = RMGUI_STYLE_STATE_DISABLED;
+    tab.states = RMGUI_STYLE_STATE_DISABLED;
+    menu.states = RMGUI_STYLE_STATE_DISABLED;
+
+    for (i = 0; i < n; ++i) {
+        const rmgui_input_t *in = &script[i];
+        struct {
+            const char *name;
+            rmgui_input_result_t r;
+        } got[] = {
+            {"button", rmgui_button_input(&button, WIDGET, in)},
+            {"slider", rmgui_slider_input(&slider, &slider_rs, WIDGET, in)},
+            {"choice", rmgui_choice_input(&choice, halves, in)},
+            {"list row", rmgui_list_row_input(&list, halves, in)},
+            {"dropdown", rmgui_dropdown_input(&dd, row, options, in)},
+            {"tab", rmgui_tab_input(&tab, halves, in)},
+            {"context menu",
+             rmgui_context_menu_input(&menu, &menu_rs, WIDGET, in)},
+        };
+        size_t e;
+
+        for (e = 0; e < sizeof got / sizeof got[0]; ++e) {
+            if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS)
+                EXPECT(got[e].r.kind == RMGUI_INPUT_RESULT_REFUSED &&
+                           got[e].r.consumed && !got[e].r.captured,
+                       "DISABLED %s press: kind %d consumed %u captured %u",
+                       got[e].name, (int)got[e].r.kind,
+                       (unsigned)got[e].r.consumed, (unsigned)got[e].r.captured);
+            else
+                EXPECT(got[e].r.kind == RMGUI_INPUT_RESULT_NONE,
+                       "DISABLED %s reported result %d for event %zu",
+                       got[e].name, (int)got[e].r.kind, i);
+        }
+    }
+    EXPECT(slider.value == 5, "DISABLED slider value moved to %d",
+           slider.value);
+    EXPECT(choice.selected == 1u, "DISABLED choice selection moved to %u",
+           (unsigned)choice.selected);
+    EXPECT(list.selected == 0, "DISABLED list selection moved to %u",
+           list.selected);
+    EXPECT(dd.selected == 0 && dd.open == 0,
+           "DISABLED dropdown selected %u open %u", dd.selected, dd.open);
+    EXPECT(tab.selected == 0, "DISABLED tab selection moved to %u",
+           tab.selected);
+}
+
+int main(int argc, char **argv)
+{
+    rmgui_fb_t fb;
+    static uint8_t before[(size_t)FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL];
+    size_t font_length = 0;
+    unsigned char *font_bytes;
+
+    if (argc != 2) {
+        printf("usage: faces <font.ttf>\n");
+        return 2;
+    }
+    font_bytes = boundary_load_font(argv[1], &font_length);
+
+    if (font_bytes == NULL ||
+        rmgui_font_init(&g_font, font_bytes, font_length) != 0) {
+        printf("FAIL font bytes: the font could not be loaded and "
+               "installed\n");
+        return 1;
+    }
+
+    if (rmgui_fb_alloc(&fb, FB_W, FB_H) != 0) {
+        printf("FAIL rmgui_fb_alloc\n");
+        return 1;
+    }
+
+    check_paint(&fb, before);
+    check_slider_ends();
+    check_dropdown_outside_press();
+    check_tab_home_end();
+    check_tab_disabled_mid_press();
+    check_field_disabled_mid_drag();
+    check_window_frame_refusals(&fb, before);
+    check_window_frame_drag();
+    check_keys_without_focus_in();
+    check_disabled_refusal();
+
+    rmgui_fb_free(&fb);
+    rmgui_font_fini(&g_font);
     if (failures != 0) {
         printf("faces: %d FAILURE(S)\n", failures);
         return 1;
     }
-    printf("faces: widget faces link standalone, every arm "
-           "reachable, every face contained PASS\n");
+    printf("faces: element faces link standalone, every arm reachable, every "
+           "face contained, element input contracts hold PASS\n");
     return 0;
 }

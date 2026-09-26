@@ -1,87 +1,165 @@
-schema 1
+schema 2
+scheme "nord"
 
-// Deliberately different declared geometry and colors than the builtin
-// defaults, used by the conformance check to prove that it re-derives every
-// expectation from whatever declaration is installed rather than pinning
-// literal numbers pulled out of one style sheet.
-
-tokens {
-    spacing xs=3 sm=7 md=11 lg=15 xl=21
-    colors {
-        surface 12 14 19 255
-        text 232 233 234 255
-        text-dim 152 153 154 255
-        border 80 82 84 255
-        focus 240 200 60 255
-    }
-    typography body=1 heading=2 button=1
+// Both live references and deliberately nonbuiltin literals exercise the sheet.
+spacing xs=3 sm=7 md=11 lg=15 xl=21
+font-size-delta body=1 heading=2 control=1
+colors {
+    background 12 14 19 255
+    panel 22 30 39 255
+    raised 32 44 56 255
+    hover 42 57 72 255
+    pressed 27 35 45 255
+    text 232 233 234 255
+    text-muted 152 153 154 255
+    border 80 82 84 255
+    border-strong 101 107 115 255
+    accent 188 88 60 255
+    focus 240 200 60 255
 }
-
-template button {
-    pad lg
-    gap sm
-    text-style button
-    overflow ellipsis
-    colors pressed=surface text=text disabled=text-dim border=border focus=focus {
-        normal 210 90 30 255
-        hover 20 200 90 255
-    }
+button {
+    padding-x lg
+    padding-y sm
+    text-style control
+    background 210 90 30 255
+    background-hover hover
+    background-pressed pressed
+    text text
+    overlay-disabled 105 108 115 190
+    border border
+    border-focused focus
+    press-shake-amplitude 5
+    press-shake-duration-ms 317
+    refusal-shake-amplitude 9
+    refusal-shake-duration-ms 503
+    press-pop-scale-pct 109
+    hover-glow focus
+    hover-glow-blur 7
+    lift-scale-pct 107
+    lift-shadow 20 15 30 160
+    lift-shadow-blur 9
+    spring-preset springy
 }
-
-template tab {
-    pad-x 9
-    pad-y 5
-    gap 4
-    border-w 2
-    text-style button
-    overflow ellipsis
-    colors pressed=surface selected=surface text=text disabled=text-dim border=border focus=focus {
-        normal 210 90 30 255
-        hover 20 200 90 255
-    }
+dropdown {
+    min-height 26
+    padding-x sm
+    padding-y sm
+    chevron-width 12
+    text-style control
+    background 210 90 30 255
+    background-hover hover
+    text text
+    background-disabled panel
+    border border
+    border-focused focus
+    chevron accent
 }
-
-template slider {
-    track-h 9
-    thumb-w 19
-    colors track=surface thumb=focus thumb-pressed=text notch=border border=border focus=focus {
-        fill 20 200 90 255
-    }
+slider {
+    track-height 9
+    thumb-width 19
+    track 210 90 30 255
+    track-filled accent
+    thumb focus
+    thumb-pressed text
+    tick border
+    thumb-border border
+    thumb-border-focused focus
 }
-
-template radio {
+choice {
     indicator-size 21
-    colors normal=surface pressed=border border=border focus=focus {
-        hover 210 90 30 255
-        selected 20 200 90 255
-    }
+    indicator 210 90 30 255
+    indicator-hover hover
+    indicator-pressed pressed
+    mark accent
+    indicator-border border
+    indicator-border-focused focus
+    text text
+    text-disabled text-muted
 }
-
-template dropdown {
-    min-h 26
-    pad sm
-    gap xs
-    text-style button
-    colors text=text disabled=text-dim border=border focus=focus {
-        normal 210 90 30 255
-        hover 20 200 90 255
-    }
-}
-
-template field {
-    pad 6
-    border-w 3
-    colors surface=surface border=border focus=focus
-}
-
-template list-row {
-    min-h 26
-    pad-x 10
-    pad-y 7
-    gap sm
+list-row {
+    min-height 26
+    padding-x 10
+    padding-y 7
     text-style body
-    colors normal=surface text=text selected-text=text disabled=text-dim border=border focus=focus {
-        hover 210 90 30 255
-        selected 20 200 90 255
+    background panel
+    background-hover 210 90 30 255
+    background-selected 20 200 90 255
+    text text
+    text-selected text
+    text-disabled text-muted
+    border border
+    border-focused focus
+}
+text-field {
+    padding 6
+    border-width 3
+    background 210 90 30 255
+    border border
+    border-focused focus
+    text text
+    text-disabled text-muted
+}
+tab {
+    padding-x 9
+    padding-y 5
+    gap 4
+    border-width 2
+    text-style control
+    background 210 90 30 255
+    background-hover hover
+    background-pressed pressed
+    background-selected panel
+    text text
+    background-disabled panel
+    border border
+    border-focused focus
+}
+window {
+    title-highlight-focused focus
+    title-top-focused 85 99 119 255
+    title-bottom-focused panel
+    title-highlight 90 103 120 255
+    title-top panel
+    title-bottom background
+    border border-strong
+    text text
+    text-disabled text-muted
+}
+context-menu {
+    background panel
+    item-background 210 90 30 255
+    item-background-hover hover
+    item-background-pressed pressed
+    item-background-selected accent
+    text text
+    text-selected text
+    text-disabled text-muted
+    border border
+    item-border-focused focus
+    separator border-strong
+}
+desktop {
+    taskbar-button-gap 3
+    taskbar-highlight focus
+    taskbar-top panel
+    taskbar-middle raised
+    taskbar-bottom background
+    taskbar-button raised
+    taskbar-button-selected accent
+    taskbar-text-shadow 17 18 19 255
+    background 12 14 19 255
+    cursor-palette {
+        "0" 0 0 0 0
+        "1" 0 0 0 255
+        "2" 61 150 157 255
+        "3" 198 239 237 255
+    }
+    start-orb-palette {
+        "0" 0 0 0 0
+        "1" 11 61 22 255
+        "2" 23 122 43 255
+        "3" 35 168 60 255
+        "4" 60 210 92 255
+        "5" 201 245 210 255
     }
 }

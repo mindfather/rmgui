@@ -1,0 +1,157 @@
+/* font_measure.c — the width entry points: measure, fit, the incremental
+ * prefix provider and the layout callback, all folds over the shaping
+ * cursor, so they agree with the painter by construction. None writes the
+ * font. */
+#include "font_internal.h"
+#include "text.h"
+
+#include <string.h>
+
+/* The face of `font` when `text` can be shaped with it at `font_px`, else
+ * NULL. */
+static const rmgui_font_face_t *shaping_face(const rmgui_font_t *font,
+                                             const char *text, int font_px)
+{
+    if (font == NULL || text == NULL || font_px < 1)
+        return NULL;
+    const rmgui_font_face_t *face = rmgui__font_face(font);
+    return rmgui__font_has_face(face) ? face : NULL;
+}
+
+int rmgui_font_measure(const rmgui_font_t *font, const char *text,
+                       size_t length, int font_px)
+{
+    const rmgui_font_face_t *face = shaping_face(font, text, font_px);
+    if (face == NULL || length == 0)
+        return 0;
+    rmgui_font_shaper_t shaper;
+    rmgui_font_step_t step;
+    int width = 0;
+    rmgui__font_shaper_init(&shaper, face, text, 0, length,
+                            rmgui__font_face_scale(face, (float)font_px));
+    while (rmgui__font_shaper_step(&shaper, &step)) {
+        if (width > INT_MAX - step.advance)
+            return INT_MAX;
+        width += step.advance;
+    }
+    return width;
+}
+
+size_t rmgui_font_fit(const rmgui_font_t *font, const char *text,
+                      size_t length, int font_px, int max_w)
+{
+    const rmgui_font_face_t *face = shaping_face(font, text, font_px);
+    if (face == NULL || length == 0 || max_w < 0)
+        return 0;
+    rmgui_font_shaper_t shaper;
+    rmgui_font_step_t step;
+    int width = 0;
+    size_t fitted = 0;
+    rmgui__font_shaper_init(&shaper, face, text, 0, length,
+                            rmgui__font_face_scale(face, (float)font_px));
+    while (rmgui__font_shaper_step(&shaper, &step) &&
+           step.advance <= max_w - width) {
+        width += step.advance;
+        fitted = step.next;
+    }
+    return fitted;
+}
+
+/* The cursor behind rmgui_font_measure_prefix: the shaper position over
+ * text[start, end) plus the width of every codepoint before the pending
+ * one. A zeroed cursor (text == NULL) is unused. */
+typedef struct {
+    const rmgui_font_t *font;
+    const char *text;
+    size_t length;
+    size_t start;
+    size_t offset;
+    uint64_t width_before;
+    float scale;
+    int font_px;
+    uint16_t slot;
+    uint8_t span;
+} font_prefix_t;
+
+_Static_assert(sizeof(font_prefix_t) <= sizeof(rmgui_text_prefix_cursor_t),
+               "the prefix cursor outgrew rmgui_text_prefix_cursor_t");
+
+int rmgui_font_measure_prefix(const void *font, const char *text,
+                              size_t length, size_t start, size_t end,
+                              int font_px, void *cursor, int *out_w,
+                              int *out_h)
+{
+    const rmgui_font_face_t *face = shaping_face(font, text, font_px);
+    font_prefix_t *state = cursor;
+    if (face == NULL || state == NULL || out_w == NULL || out_h == NULL ||
+        start > end || end > length)
+        return -1;
+    if (state->text == NULL) {
+        *state = (font_prefix_t){
+            .font = font, .text = text, .length = length, .start = start,
+            .offset = start,
+            .scale = rmgui__font_face_scale(face, (float)font_px),
+            .font_px = font_px
+        };
+    } else if (state->font != font || state->text != text ||
+               state->length != length || state->start != start ||
+               state->font_px != font_px ||
+               end < state->offset + state->span) {
+        return -1;
+    }
+    rmgui_font_shaper_t shaper;
+    rmgui_font_step_t step;
+    rmgui__font_shaper_init(&shaper, face, text, state->offset, end,
+                            state->scale);
+    shaper.slot = state->slot;
+    shaper.span = state->span;
+    /* Every codepoint with a successor before `end` is final; the last one
+     * is measured unkerned and stays pending for a later, longer `end`. */
+    while (rmgui__font_shaper_fill(&shaper) &&
+           shaper.offset + shaper.span < end &&
+           rmgui__font_shaper_step(&shaper, &step))
+        state->width_before += (uint64_t)step.advance;
+    uint64_t width = state->width_before;
+    if (rmgui__font_shaper_fill(&shaper))
+        width += (uint64_t)rmgui__font_shaper_advance(&shaper, shaper.slot, -1);
+    state->offset = shaper.offset;
+    state->slot = shaper.slot;
+    state->span = shaper.span;
+    *out_w = width > (uint64_t)INT_MAX ? INT_MAX : (int)width;
+    *out_h = rmgui_font_line_height(font_px);
+    return 0;
+}
+
+int rmgui_font_measure_layout(const void *font, const char *text,
+                              int font_px, int max_w, int *out_w, int *out_h)
+{
+    if (shaping_face(font, text, font_px) == NULL || out_w == NULL ||
+        out_h == NULL)
+        return -1;
+    size_t length = strlen(text);
+    if (max_w <= 0) {
+        *out_w = rmgui_font_measure(font, text, length, font_px);
+        *out_h = rmgui_font_line_height(font_px);
+        return 0;
+    }
+    /* The lines the paragraph painter flows: one per call while bytes
+     * remain, at least one; a line that consumes nothing ends the text. */
+    int widest = 0, height = 0;
+    for (size_t offset = 0;;) {
+        rmgui_text_line_t line;
+        if (rmgui_text_flow_line_prefix(text, length, offset, font_px, max_w,
+                                        rmgui_font_measure_layout,
+                                        rmgui_font_measure_prefix, font,
+                                        &line) != 0 ||
+            height > INT_MAX - line.height)
+            return -1;
+        widest = line.width > widest ? line.width : widest;
+        height += line.height;
+        if (line.next <= offset || line.next >= length)
+            break;
+        offset = line.next;
+    }
+    *out_w = widest < max_w ? widest : max_w;
+    *out_h = height;
+    return 0;
+}

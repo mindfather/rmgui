@@ -1,0 +1,1110 @@
+/* field.c — the text field element: validated byte edits, the retained and
+ * incrementally updated wrap layout, the painter and the input function.
+ *
+ * Layout invariants (rmgui_field_layout_t, when valid):
+ *   - row[0..count) are rows base..base+count of the text wrapped at wrap_w;
+ *     starts strictly increase; `tail` is the start of row base+count when
+ *     base+count < rows.
+ *   - the retained range covers first-1 (when first > 0) .. first+visible.
+ *   - text/length/revision equal the field's at the last update, so a row
+ *     never indexes past the field's bytes while the layout is current. */
+#include "field.h"
+
+#include <string.h>
+
+#include "font.h"
+#include "paint.h"
+#include "paint_internal.h"
+
+#define NO_ROW UINT32_MAX
+#define ROW_NONE UINT16_MAX
+#define LOOKAHEAD_ROWS 2u
+
+enum { CAPTURE_NONE, CAPTURE_TEXT, CAPTURE_BAR };
+
+/* ------------------------------------------------------------------ UTF-8 */
+
+static int is_continuation(unsigned char c) { return (c & 0xC0u) == 0x80u; }
+
+/* Bytes of the well-formed, non-NUL UTF-8 sequence at s[0..avail), else 0. */
+static size_t utf8_sequence(const unsigned char *s, size_t avail)
+{
+    unsigned lead = s[0], low = 0x80u, high = 0xBFu;
+    size_t n, i;
+
+    if (lead == 0) return 0;
+    if (lead < 0x80u) return 1;
+    if (lead < 0xC2u) return 0;
+    if (lead < 0xE0u) n = 2;
+    else if (lead < 0xF0u) {
+        n = 3;
+        if (lead == 0xE0u) low = 0xA0u;
+        if (lead == 0xEDu) high = 0x9Fu;
+    } else if (lead < 0xF5u) {
+        n = 4;
+        if (lead == 0xF0u) low = 0x90u;
+        if (lead == 0xF4u) high = 0x8Fu;
+    } else return 0;
+    if (avail < n || s[1] < low || s[1] > high) return 0;
+    for (i = 2; i < n; ++i)
+        if (!is_continuation(s[i])) return 0;
+    return n;
+}
+
+/* Longest well-formed, NUL-free prefix of text[0..length) of at most `limit`
+ * bytes, ending on a codepoint boundary. */
+static size_t utf8_prefix(const char *text, size_t length, size_t limit)
+{
+    size_t at = 0;
+
+    while (at < length) {
+        size_t n = utf8_sequence((const unsigned char *)text + at, length - at);
+        if (n == 0 || n > limit - at) break;
+        at += n;
+    }
+    return at;
+}
+
+static uint32_t prev_boundary(const char *text, uint32_t at)
+{
+    if (at == 0) return 0;
+    --at;
+    while (at > 0 && is_continuation((unsigned char)text[at])) --at;
+    return at;
+}
+
+static uint32_t next_boundary(const char *text, uint32_t length, uint32_t at)
+{
+    if (at >= length) return length;
+    ++at;
+    while (at < length && is_continuation((unsigned char)text[at])) ++at;
+    return at;
+}
+
+/* -------------------------------------------------------------- the model */
+
+int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity)
+{
+    size_t length = 0;
+    uint8_t revision;
+
+    if (self == NULL || storage == NULL || capacity == 0 ||
+        capacity > RMGUI_FIELD_CAPACITY_MAX)
+        return -1;
+    while (length < capacity && storage[length] != '\0') ++length;
+    if (utf8_prefix(storage, length, length) != length) return -1;
+    revision = (uint8_t)(self->revision + 1u);
+    memset(self, 0, sizeof *self);
+    storage[length] = '\0';
+    self->text = storage;
+    self->capacity = (uint32_t)capacity;
+    self->length = self->caret = self->anchor = (uint32_t)length;
+    self->revision = revision;
+    return 0;
+}
+
+int rmgui_field_adopt(rmgui_field_t *self, const char *text, size_t length)
+{
+    if (self == NULL || self->text == NULL || length > self->capacity ||
+        (text == NULL && length > 0))
+        return -1;
+    if (length > 0 && utf8_prefix(text, length, length) != length) return -1;
+    if (length == self->length && (length == 0 || memcmp(self->text, text, length) == 0))
+        return 0;
+    memmove(self->text, text, length);
+    self->text[length] = '\0';
+    self->length = (uint32_t)length;
+    if (self->caret > length) self->caret = (uint32_t)length;
+    if (self->anchor > length) self->anchor = (uint32_t)length;
+    while (self->caret > 0 && is_continuation((unsigned char)self->text[self->caret]))
+        --self->caret;
+    while (self->anchor > 0 && is_continuation((unsigned char)self->text[self->anchor]))
+        --self->anchor;
+    self->view_explicit = 0;
+    ++self->revision;
+    return 0;
+}
+
+int rmgui_field_selection(const rmgui_field_t *self, size_t *start, size_t *end)
+{
+    if (self == NULL || self->text == NULL || self->caret == self->anchor) return -1;
+    if (start != NULL) *start = self->caret < self->anchor ? self->caret : self->anchor;
+    if (end != NULL) *end = self->caret < self->anchor ? self->anchor : self->caret;
+    return 0;
+}
+
+void rmgui_field_select_all(rmgui_field_t *self)
+{
+    if (self == NULL || self->text == NULL) return;
+    self->anchor = 0;
+    self->caret = self->length;
+}
+
+/* One byte replacement: [at, at+removed) becomes `inserted` bytes. The caller
+ * guarantees the bounds and the capacity. */
+typedef struct { uint32_t at, removed, inserted; } field_edit_t;
+
+static field_edit_t field_replace(rmgui_field_t *self, uint32_t at, uint32_t removed,
+                                  const char *bytes, uint32_t inserted)
+{
+    field_edit_t edit = {at, removed, inserted};
+    char *text = self->text;
+
+    memmove(text + at + inserted, text + at + removed, self->length - at - removed);
+    if (inserted > 0) memcpy(text + at, bytes, inserted);
+    self->length = self->length - removed + inserted;
+    text[self->length] = '\0';
+    self->caret = self->anchor = at + inserted;
+    self->view_explicit = 0;
+    ++self->revision;
+    return edit;
+}
+
+/* Replace the selection (or insert at the caret) with the longest valid
+ * prefix of `bytes` that fits. Returns 1 and the edit when bytes changed. */
+static int field_insert(rmgui_field_t *self, const char *bytes, size_t length,
+                        field_edit_t *edit)
+{
+    uint32_t start = self->caret < self->anchor ? self->caret : self->anchor;
+    uint32_t end = self->caret < self->anchor ? self->anchor : self->caret;
+    size_t room = self->capacity - (self->length - (end - start));
+    size_t fit = bytes != NULL ? utf8_prefix(bytes, length, room) : 0;
+
+    if (fit == 0) return 0;
+    *edit = field_replace(self, start, end - start, bytes, (uint32_t)fit);
+    return 1;
+}
+
+/* Remove the selection, else the codepoint before (backward) or after the
+ * caret. Returns 1 and the edit when bytes changed. */
+static int field_erase(rmgui_field_t *self, int backward, field_edit_t *edit)
+{
+    uint32_t start = self->caret < self->anchor ? self->caret : self->anchor;
+    uint32_t end = self->caret < self->anchor ? self->anchor : self->caret;
+
+    if (start == end) {
+        if (backward) start = prev_boundary(self->text, self->caret);
+        else end = next_boundary(self->text, self->length, self->caret);
+    }
+    if (start == end) return 0;
+    *edit = field_replace(self, start, end - start, NULL, 0);
+    return 1;
+}
+
+/* --------------------------------------------------------- the text flow */
+
+typedef struct {
+    const char *text;
+    uint32_t length;
+    const rmgui_field_metrics_t *metrics;
+    int wrap_w;
+} field_flow_t;
+
+static int metrics_valid(const rmgui_field_metrics_t *m)
+{
+    return m->font != NULL && m->font_px > 0 && m->line_height > 0 &&
+           m->line_height <= UINT16_MAX && m->min_rows > 0 &&
+           m->scale_percent >= 1 && m->scale_percent <= 400;
+}
+
+static int metrics_equal(const rmgui_field_metrics_t *a, const rmgui_field_metrics_t *b)
+{
+    return a->font == b->font && a->font_px == b->font_px && a->line_height == b->line_height &&
+           a->min_rows == b->min_rows && a->scale_percent == b->scale_percent;
+}
+
+static int bar_width(const rmgui_field_metrics_t *metrics)
+{
+    int width = (RMGUI_SCROLL_BAR_WIDTH * metrics->scale_percent + 50) / 100;
+    return width > 0 ? width : 1;
+}
+
+static field_flow_t flow_of(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    field_flow_t flow = {self->text, self->length, &layout->metrics, layout->wrap_w};
+    return flow;
+}
+
+/* Wrap the row starting at `start`; *next is the following row's start or
+ * NO_ROW. A text ending in '\n' owns one more empty row at its end. */
+static int flow_row(const field_flow_t *f, uint32_t start, rmgui_field_row_t *row,
+                    uint32_t *next)
+{
+    rmgui_text_line_t line;
+
+    if (start >= f->length) {
+        row->start = row->end = (uint16_t)f->length;
+        row->width = 0;
+        *next = NO_ROW;
+        return 0;
+    }
+    if (rmgui_text_flow_line_prefix(f->text, f->length, start, f->metrics->font_px,
+                                    f->wrap_w, rmgui_font_measure_layout,
+                                    rmgui_font_measure_prefix, f->metrics->font,
+                                    &line) != 0 ||
+        line.next <= start || line.next > f->length || line.end < start ||
+        line.end > line.next)
+        return -1;
+    row->start = (uint16_t)start;
+    row->end = (uint16_t)line.end;
+    row->width = line.width;
+    if (line.next < f->length) *next = (uint32_t)line.next;
+    else if (f->text[f->length - 1] == '\n') *next = f->length;
+    else *next = NO_ROW;
+    return 0;
+}
+
+static int span_width(const field_flow_t *f, uint32_t start, uint32_t end, void *cursor,
+                      int *width)
+{
+    int h = 0;
+
+    *width = 0;
+    if (end <= start) return 0;
+    return rmgui_font_measure_prefix(f->metrics->font, f->text, f->length, start, end,
+                                     f->metrics->font_px, cursor, width, &h) != 0 ? -1 : 0;
+}
+
+/* Rows the box can show: content height in rows, 1..RMGUI_FIELD_VISIBLE_MAX. */
+static unsigned rows_cap_of(const rmgui_field_layout_t *layout)
+{
+    int rows = layout->content.h / layout->metrics.line_height;
+
+    if (rows < 1) return 1;
+    return rows > RMGUI_FIELD_VISIBLE_MAX ? RMGUI_FIELD_VISIBLE_MAX : (unsigned)rows;
+}
+
+/* Count every row and retain rows 0..CAP. */
+static int flow_scan(rmgui_field_layout_t *layout, const field_flow_t *f)
+{
+    uint32_t start = 0, next;
+    unsigned n = 0;
+    rmgui_field_row_t row;
+
+    layout->base = layout->count = layout->tail = 0;
+    while (start != NO_ROW) {
+        if (n > RMGUI_FIELD_CAPACITY_MAX + 1u || flow_row(f, start, &row, &next) != 0)
+            return -1;
+        if (n < RMGUI_FIELD_ROWS_CAP) layout->row[n] = row;
+        ++n;
+        if (n == RMGUI_FIELD_ROWS_CAP && next != NO_ROW) layout->tail = (uint16_t)next;
+        start = next;
+    }
+    layout->rows = (uint16_t)n;
+    layout->count = (uint16_t)(n < RMGUI_FIELD_ROWS_CAP ? n : RMGUI_FIELD_ROWS_CAP);
+    return 0;
+}
+
+/* 1 when the text wraps to more than `limit` rows at `wrap_w`; stops early. */
+static int flow_exceeds(const field_flow_t *f, unsigned limit, int *exceeds)
+{
+    uint32_t start = 0, next;
+    unsigned n = 0;
+    rmgui_field_row_t row;
+
+    *exceeds = 0;
+    while (start != NO_ROW) {
+        if (flow_row(f, start, &row, &next) != 0) return -1;
+        if (++n > limit) {
+            *exceeds = 1;
+            return 0;
+        }
+        start = next;
+    }
+    return 0;
+}
+
+/* Wrap the whole text: full width first, narrowed by the scrollbar gutter
+ * when the rows overflow the box. Narrowing only adds rows, so the decision
+ * cannot oscillate. */
+static int flow_full(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    field_flow_t f;
+    unsigned rows_cap = rows_cap_of(layout);
+
+    layout->wrap_w = layout->content.w > 0 ? layout->content.w : 0;
+    layout->has_bar = 0;
+    f = flow_of(layout, self);
+    if (flow_scan(layout, &f) != 0) return -1;
+    if (layout->rows > rows_cap && layout->content.w > bar_width(&layout->metrics)) {
+        layout->wrap_w = layout->content.w - bar_width(&layout->metrics);
+        layout->has_bar = 1;
+        f.wrap_w = layout->wrap_w;
+        if (flow_scan(layout, &f) != 0) return -1;
+    }
+    return 0;
+}
+
+/* Index into row[] of the retained row holding `byte`, or -1 outside. */
+static int retained_row_of(const rmgui_field_layout_t *layout, uint32_t byte)
+{
+    int low = 0, high = (int)layout->count - 1;
+
+    if (layout->count == 0 || byte < layout->row[0].start) return -1;
+    if ((unsigned)layout->base + layout->count < layout->rows && byte >= layout->tail)
+        return -1;
+    while (low < high) {
+        int mid = (low + high + 1) / 2;
+        if (layout->row[mid].start <= byte) low = mid;
+        else high = mid - 1;
+    }
+    return low;
+}
+
+/* Nearest known row start at or before row `row`: the retained range when it
+ * reaches that far, else the text start. */
+static void known_start(const rmgui_field_layout_t *layout, unsigned row,
+                        uint32_t *start, unsigned *index)
+{
+    unsigned end = (unsigned)layout->base + layout->count;
+
+    *start = 0;
+    *index = 0;
+    if (layout->count == 0 || row < layout->base) return;
+    if (row < end) {
+        *start = layout->row[row - layout->base].start;
+        *index = row;
+    } else if (end < layout->rows) {
+        *start = layout->tail;
+        *index = end;
+    }
+}
+
+/* Make row[] hold rows base..base+CAP (fewer at the end of the text). */
+static int retain(rmgui_field_layout_t *layout, const field_flow_t *f, unsigned base)
+{
+    uint32_t start, next;
+    unsigned index, kept = 0;
+    rmgui_field_row_t row;
+
+    known_start(layout, base, &start, &index);
+    if (index == base && layout->count > 0 && base >= layout->base &&
+        base < (unsigned)layout->base + layout->count) {
+        kept = (unsigned)layout->base + layout->count - base;
+        memmove(layout->row, layout->row + (base - layout->base), kept * sizeof row);
+        start = (unsigned)layout->base + layout->count < layout->rows ? layout->tail : NO_ROW;
+        index = base + kept;
+    }
+    for (; index < base; ++index) {
+        if (start == NO_ROW || flow_row(f, start, &row, &next) != 0) return -1;
+        start = next;
+    }
+    while (kept < RMGUI_FIELD_ROWS_CAP && start != NO_ROW) {
+        if (flow_row(f, start, &layout->row[kept], &next) != 0) return -1;
+        ++kept;
+        start = next;
+    }
+    if ((start == NO_ROW) != (base + kept == layout->rows)) return -1;
+    layout->base = (uint16_t)base;
+    layout->count = (uint16_t)kept;
+    layout->tail = start == NO_ROW ? 0 : (uint16_t)start;
+    return 0;
+}
+
+/* Row index holding `byte`, flowing forward from the nearest known start. */
+static int locate(const rmgui_field_layout_t *layout, const field_flow_t *f, uint32_t byte,
+                  unsigned *out)
+{
+    uint32_t start = 0, next;
+    unsigned index = 0;
+    rmgui_field_row_t row;
+    int local = retained_row_of(layout, byte);
+
+    if (local >= 0) {
+        *out = layout->base + (unsigned)local;
+        return 0;
+    }
+    if (layout->count > 0 && (unsigned)layout->base + layout->count < layout->rows &&
+        byte >= layout->tail) {
+        start = layout->tail;
+        index = (unsigned)layout->base + layout->count;
+    }
+    for (; index < layout->rows; ++index) {
+        if (flow_row(f, start, &row, &next) != 0) return -1;
+        if (next == NO_ROW || next > byte) {
+            *out = index;
+            return 0;
+        }
+        start = next;
+    }
+    return -1;
+}
+
+/* ------------------------------------------------ window, caret, selection */
+
+static unsigned visible_of(const rmgui_field_layout_t *layout)
+{
+    unsigned cap = rows_cap_of(layout);
+    unsigned least = (unsigned)layout->metrics.min_rows < cap ? (unsigned)layout->metrics.min_rows : cap;
+
+    if (layout->rows < least) return least;
+    return layout->rows > cap ? cap : layout->rows;
+}
+
+static int place_window(rmgui_field_layout_t *layout, const field_flow_t *f)
+{
+    unsigned visible = visible_of(layout);
+    unsigned max_first = layout->rows > visible ? layout->rows - visible : 0;
+    unsigned first, base, want_end;
+
+    layout->visible = (uint16_t)visible;
+    if (layout->view_explicit) {
+        first = layout->view_row < max_first ? layout->view_row : max_first;
+    } else {
+        unsigned caret_row;
+        if (locate(layout, f, layout->caret, &caret_row) != 0) return -1;
+        first = layout->first;
+        if (first + visible <= caret_row) first = caret_row + 1 - visible;
+        if (first > caret_row) first = caret_row;
+        if (first > max_first) first = max_first;
+    }
+    layout->first = (uint16_t)first;
+    base = first > 0 ? first - 1 : 0;
+    want_end = first + visible + LOOKAHEAD_ROWS;
+    if (want_end > layout->rows) want_end = layout->rows;
+    if (layout->count == 0 || base < layout->base ||
+        want_end > (unsigned)layout->base + layout->count)
+        return retain(layout, f, base);
+    return 0;
+}
+
+/* Pixel offset of `byte` within its retained row, clamped to the row's ink. */
+static int row_offset(const rmgui_field_layout_t *layout, const field_flow_t *f, int local,
+                      uint32_t byte, int *x)
+{
+    rmgui_text_prefix_cursor_t cursor;
+    const rmgui_field_row_t *row = &layout->row[local];
+
+    memset(&cursor, 0, sizeof cursor);
+    return span_width(f, row->start, byte, cursor.bytes, x);
+}
+
+static int place_caret(rmgui_field_layout_t *layout, const field_flow_t *f)
+{
+    int local = retained_row_of(layout, layout->caret);
+    unsigned row;
+
+    layout->caret_in_view = 0;
+    layout->caret_row = ROW_NONE;
+    layout->caret_x = layout->caret_y = 0;
+    if (local < 0) return 0;
+    row = layout->base + (unsigned)local;
+    layout->caret_row = (uint16_t)row;
+    if (row < layout->first || row >= (unsigned)layout->first + layout->visible) return 0;
+    layout->caret_in_view = 1;
+    layout->caret_y = (int)(row - layout->first) * layout->metrics.line_height;
+    return row_offset(layout, f, local, layout->caret, &layout->caret_x);
+}
+
+static int place_selection(rmgui_field_layout_t *layout, const field_flow_t *f)
+{
+    uint32_t a = layout->caret < layout->anchor ? layout->caret : layout->anchor;
+    uint32_t b = layout->caret < layout->anchor ? layout->anchor : layout->caret;
+    int la, lb;
+
+    layout->sel_x0 = layout->sel_x1 = 0;
+    if (a == b) return 0;
+    la = retained_row_of(layout, a);
+    lb = retained_row_of(layout, b);
+    if (la >= 0) {
+        uint32_t end = layout->row[la].end;
+        if (row_offset(layout, f, la, a < end ? a : end, &layout->sel_x0) != 0) return -1;
+    }
+    if (lb >= 0) {
+        uint32_t end = layout->row[lb].end;
+        if (row_offset(layout, f, lb, b < end ? b : end, &layout->sel_x1) != 0) return -1;
+    }
+    return 0;
+}
+
+static void place_bar(rmgui_field_layout_t *layout)
+{
+    int line_height = layout->metrics.line_height;
+    int view_h = (int)layout->visible * line_height;
+
+    if (!layout->has_bar) {
+        memset(&layout->bar, 0, sizeof layout->bar);
+        return;
+    }
+    layout->bar.axes = RMGUI_SCROLL_AXES_Y;
+    layout->bar.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    layout->bar.scale_percent = layout->metrics.scale_percent;
+    layout->bar.offset_y = (int)layout->first * line_height;
+    rmgui_scroll_layout(&layout->bar, layout->content.w,
+                        (int)layout->rows * line_height,
+                        (rmgui_rect_t){layout->content.x, layout->content.y,
+                                       layout->content.w, view_h});
+}
+
+/* Copy the field's caret/view state into the layout and derive the window,
+ * caret offsets, selection offsets and scrollbar from the retained rows. */
+static int sync(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    field_flow_t f = flow_of(layout, self);
+
+    layout->caret = self->caret;
+    layout->anchor = self->anchor;
+    layout->view_explicit = self->view_explicit;
+    layout->view_row = self->view_row;
+    if (place_window(layout, &f) != 0 || place_caret(layout, &f) != 0 ||
+        place_selection(layout, &f) != 0)
+        return -1;
+    place_bar(layout);
+    return 0;
+}
+
+static int layout_current(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    return layout->valid && layout->text == self->text && layout->length == self->length &&
+           layout->revision == self->revision;
+}
+
+static void stamp(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    layout->text = self->text;
+    layout->length = self->length;
+    layout->revision = self->revision;
+    layout->valid = 1;
+}
+
+int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
+                       rmgui_rect_t content, rmgui_field_layout_t *layout)
+{
+    rmgui_field_layout_t next;
+    int rewrap;
+
+    if (self == NULL || metrics == NULL || layout == NULL || self->text == NULL ||
+        !metrics_valid(metrics))
+        return -1;
+    rewrap = !layout_current(layout, self) || !metrics_equal(&layout->metrics, metrics) ||
+             content.w != layout->content.w || content.h != layout->content.h;
+    if (!rewrap && content.x == layout->content.x && content.y == layout->content.y &&
+        self->caret == layout->caret && self->anchor == layout->anchor &&
+        self->view_explicit == layout->view_explicit &&
+        (!self->view_explicit || self->view_row == layout->view_row))
+        return 0;
+    next = *layout;
+    next.metrics = *metrics;
+    next.content = content;
+    if (!layout_current(layout, self)) next.first = 0;
+    if (rewrap && flow_full(&next, self) != 0) return -1;
+    stamp(&next, self);
+    if (sync(&next, self) != 0) return -1;
+    *layout = next;
+    return 0;
+}
+
+/* --------------------------------------------------- incremental re-wrap */
+
+static int breaks_in(const char *text, uint32_t start, uint32_t end)
+{
+    for (; start < end; ++start)
+        if (text[start] == ' ' || text[start] == '\t' || text[start] == '\n') return 1;
+    return 0;
+}
+
+/* First retained row an edit at byte `at` can change: the row holding it,
+ * extended upward while the preceding row's break decision reads the token
+ * that reaches `at`. -1 when that row is not retained. */
+static int first_affected(const rmgui_field_layout_t *layout, const char *text, uint32_t at)
+{
+    int local = retained_row_of(layout, at);
+
+    if (local < 0) return -1;
+    while (local > 0 && !breaks_in(text, layout->row[local].start, at)) --local;
+    if (local == 0 && layout->base > 0 && !breaks_in(text, layout->row[0].start, at))
+        return -1;
+    return local;
+}
+
+typedef struct {
+    rmgui_field_row_t row[RMGUI_FIELD_ROWS_CAP];
+    unsigned produced;  /* rows produced from base, may exceed the cap */
+    uint32_t tail;      /* start of row base+CAP once produced passes the cap */
+} field_rows_t;
+
+static void rows_push(field_rows_t *out, const rmgui_field_row_t *row, uint32_t start)
+{
+    if (out->produced < RMGUI_FIELD_ROWS_CAP) out->row[out->produced] = *row;
+    else if (out->produced == RMGUI_FIELD_ROWS_CAP) out->tail = start;
+    ++out->produced;
+}
+
+/* Re-wrap after one replacement, from the first affected row until a new row
+ * start equals an old one shifted by the edit (the wrap has converged) or the
+ * text ends. Returns 1 when the retained rows cannot answer (full re-wrap). */
+static int rewrap_edit(rmgui_field_layout_t *layout, const rmgui_field_t *self,
+                       field_edit_t edit)
+{
+    field_flow_t f = flow_of(layout, self);
+    field_rows_t out;
+    int64_t delta = (int64_t)edit.inserted - edit.removed;
+    uint32_t hi_new = edit.at + edit.inserted, start, next;
+    unsigned old_end = (unsigned)layout->base + layout->count;
+    unsigned old_rows = layout->rows, m;
+    int local = first_affected(layout, self->text, edit.at), converged = 0;
+    int has_tail = old_end < old_rows;
+
+    if (local < 0) return 1;
+    memcpy(out.row, layout->row, (size_t)local * sizeof out.row[0]);
+    out.produced = (unsigned)local;
+    out.tail = 0;
+    start = layout->row[local].start;
+    m = (unsigned)local;
+    while (start != NO_ROW && !converged) {
+        rmgui_field_row_t row;
+        if (start >= hi_new) {
+            int64_t old_start = (int64_t)start - delta;
+            while (m < layout->count && layout->row[m].start < old_start) ++m;
+            converged = (m < layout->count && layout->row[m].start == old_start) ||
+                        (m == layout->count && has_tail && layout->tail == old_start);
+            if (converged) break;
+        }
+        if (layout->base + out.produced > RMGUI_FIELD_CAPACITY_MAX + 1u ||
+            flow_row(&f, start, &row, &next) != 0)
+            return -1;
+        rows_push(&out, &row, start);
+        start = next;
+    }
+    if (converged) {
+        unsigned new_index = layout->base + out.produced;
+        layout->rows = (uint16_t)(old_rows + new_index - (layout->base + m));
+        for (; m < layout->count && out.produced <= RMGUI_FIELD_ROWS_CAP; ++m) {
+            rmgui_field_row_t row = layout->row[m];
+            row.start = (uint16_t)(row.start + delta);
+            row.end = (uint16_t)(row.end + delta);
+            rows_push(&out, &row, row.start);
+        }
+        if (out.produced <= RMGUI_FIELD_ROWS_CAP && has_tail)
+            out.tail = (uint32_t)(layout->tail + delta);
+    } else {
+        layout->rows = (uint16_t)(layout->base + out.produced);
+    }
+    layout->count = (uint16_t)(out.produced < RMGUI_FIELD_ROWS_CAP ? out.produced
+                                                                   : RMGUI_FIELD_ROWS_CAP);
+    memcpy(layout->row, out.row, layout->count * sizeof out.row[0]);
+    layout->tail = (unsigned)layout->base + layout->count < layout->rows ? (uint16_t)out.tail : 0;
+    return 0;
+}
+
+/* The scrollbar decision is made at full width: re-wrap fully when an edit
+ * flips it. Costs at most rows_cap + 1 rows while a bar is shown. */
+static int bar_flipped(const rmgui_field_layout_t *layout, const rmgui_field_t *self,
+                       int *flipped)
+{
+    unsigned rows_cap = rows_cap_of(layout);
+    field_flow_t f = flow_of(layout, self);
+    int exceeds = 0;
+
+    *flipped = 0;
+    if (layout->content.w <= bar_width(&layout->metrics)) return 0;
+    if (!layout->has_bar) {
+        *flipped = layout->rows > rows_cap;
+        return 0;
+    }
+    f.wrap_w = layout->content.w;
+    if (flow_exceeds(&f, rows_cap, &exceeds) != 0) return -1;
+    *flipped = !exceeds;
+    return 0;
+}
+
+/* Keep a layout that was current before `edit` current after it; a layout
+ * that cannot be updated is invalidated for the next rmgui_field_layout. */
+static void layout_after_edit(rmgui_field_layout_t *layout, const rmgui_field_t *self,
+                              field_edit_t edit, int was_current)
+{
+    int status, flipped = 0;
+
+    if (!was_current) return;
+    status = rewrap_edit(layout, self, edit);
+    if (status == 0 && bar_flipped(layout, self, &flipped) != 0) status = -1;
+    if (status == 1 || (status == 0 && flipped)) status = flow_full(layout, self);
+    stamp(layout, self);
+    if (status != 0 || sync(layout, self) != 0) layout->valid = 0;
+}
+
+/* Caret, selection or view moved without an edit. */
+static void layout_after_move(rmgui_field_layout_t *layout, const rmgui_field_t *self)
+{
+    if (layout_current(layout, self) && sync(layout, self) != 0) layout->valid = 0;
+}
+
+/* ---------------------------------------------------------------- measure */
+
+rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
+                                 const rmgui_field_metrics_t *metrics)
+{
+    rmgui_size_t size = {0, 0};
+    rmgui_paint_inset_t inset;
+    int rows;
+
+    if (rs == NULL || metrics == NULL || metrics->line_height <= 0 ||
+        metrics->line_height > UINT16_MAX || metrics->min_rows <= 0)
+        return size;
+    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs);
+    rows = metrics->min_rows < RMGUI_FIELD_VISIBLE_MAX ? metrics->min_rows
+                                                       : RMGUI_FIELD_VISIBLE_MAX;
+    size.w = 1 + 2 * inset.x;
+    size.h = rows * metrics->line_height + 2 * inset.y;
+    return size;
+}
+
+/* ------------------------------------------------------------------ paint */
+
+static void paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t c)
+{
+    rmgui__paint_rule(fb, r.x, r.y, r.w, 1, clip, c);
+    if (r.h > 1) rmgui__paint_rule(fb, r.x, r.y + r.h - 1, r.w, 1, clip, c);
+    if (r.h > 2) {
+        rmgui__paint_rule(fb, r.x, r.y + 1, 1, r.h - 2, clip, c);
+        if (r.w > 1) rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, c);
+    }
+}
+
+static void paint_face(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_rect_t r,
+                       rmgui_rect_t clip)
+{
+    int inset;
+
+    rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->background);
+    for (inset = 0; inset < rs->border_width && r.w > 2 * inset && r.h > 2 * inset; ++inset) {
+        rmgui_rect_t ring = {r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset};
+        paint_outline(fb, ring, clip, rs->border);
+    }
+}
+
+/* Invert RGB of every pixel in `box`; `box` lies inside the framebuffer. */
+static void invert(rmgui_fb_t *fb, rmgui_rect_t box)
+{
+    int x, y;
+
+    for (y = box.y; y < box.y + box.h; ++y) {
+        uint8_t *pixel = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)box.x) * 4u;
+        for (x = 0; x < box.w; ++x, pixel += 4) {
+            pixel[0] = (uint8_t)(255u - pixel[0]);
+            pixel[1] = (uint8_t)(255u - pixel[1]);
+            pixel[2] = (uint8_t)(255u - pixel[2]);
+        }
+    }
+}
+
+static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                      const rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                      unsigned index, rmgui_rect_t clip)
+{
+    const rmgui_field_row_t *row = &layout->row[index - layout->base];
+    int line_height = layout->metrics.line_height;
+    int y = layout->content.y + (int)(index - layout->first) * line_height;
+    uint32_t a = layout->caret < layout->anchor ? layout->caret : layout->anchor;
+    uint32_t b = layout->caret < layout->anchor ? layout->anchor : layout->caret;
+    uint32_t start = row->start, end = row->end;
+
+    if (end > start)
+        rmgui_font_draw(font, fb, clip, layout->content.x, y, self->text + start,
+                        end - start, layout->metrics.font_px, rs->text);
+    if ((a > start ? a : start) < (b < end ? b : end)) {
+        int x0 = a > start ? layout->sel_x0 : 0;
+        int x1 = b < end ? layout->sel_x1 : row->width;
+        rmgui_rect_t box = {layout->content.x + x0, y, x1 - x0, line_height};
+        invert(fb, rmgui_rect_intersect(box, clip));
+    }
+}
+
+void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                       rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
+                       const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
+{
+    rmgui_rect_t surface, visible, text_clip;
+    unsigned index, end;
+
+    if (fb == NULL || fb->pixels == NULL || rs == NULL) return;
+    surface.x = surface.y = 0;
+    surface.w = fb->width;
+    surface.h = fb->height;
+    visible = rmgui_rect_intersect(rmgui_rect_intersect(rect, clip), surface);
+    if (visible.w <= 0 || visible.h <= 0) return;
+    paint_face(fb, rs, rect, visible);
+    if (self == NULL || layout == NULL || self->text == NULL || !layout_current(layout, self) ||
+        font != layout->metrics.font)
+        return;
+    text_clip = rmgui_rect_intersect(layout->content, visible);
+    if (text_clip.w <= 0 || text_clip.h <= 0) return;
+    end = (unsigned)layout->first + layout->visible;
+    if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
+    for (index = layout->first; index < end; ++index)
+        paint_row(fb, font, rs, self, layout, index, text_clip);
+    if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
+        rmgui__paint_rule(fb, layout->content.x + layout->caret_x,
+                          layout->content.y + layout->caret_y, 1,
+                          layout->metrics.line_height, text_clip, rs->text);
+    if (layout->has_bar) rmgui_scroll_paint(fb, &layout->bar, visible);
+}
+
+/* ------------------------------------------------------------------ input */
+
+static int contains(rmgui_rect_t r, int x, int y)
+{
+    return x >= r.x && y >= r.y && (int64_t)x < (int64_t)r.x + r.w &&
+           (int64_t)y < (int64_t)r.y + r.h;
+}
+
+static int64_t floor_div(int value, int divisor)
+{
+    return value >= 0 ? value / divisor : -((-(int64_t)value + divisor - 1) / divisor);
+}
+
+/* Byte boundary nearest to the point, on a retained row of the window (one row
+ * above or below it lets a drag pull the window along). */
+static uint32_t byte_at(const rmgui_field_layout_t *layout, const rmgui_field_t *self,
+                        int x, int y)
+{
+    field_flow_t f = flow_of(layout, self);
+    rmgui_text_prefix_cursor_t cursor;
+    int64_t index = (int64_t)layout->first +
+                    floor_div(y - layout->content.y, layout->metrics.line_height);
+    int64_t last = (int64_t)layout->base + layout->count - 1;
+    const rmgui_field_row_t *row;
+    int dx = x - layout->content.x, previous = 0;
+    uint32_t at;
+
+    if (index < layout->base) index = layout->base;
+    if (index > last) index = last;
+    row = &layout->row[index - layout->base];
+    if (dx <= 0) return row->start;
+    memset(&cursor, 0, sizeof cursor);
+    for (at = row->start; at < row->end;) {
+        uint32_t next = next_boundary(self->text, row->end, at);
+        int width = 0;
+        if (span_width(&f, row->start, next, cursor.bytes, &width) != 0 ||
+            dx < previous + (width - previous) / 2)
+            return at;
+        previous = width;
+        at = next;
+    }
+    return row->end;
+}
+
+static void set_state(rmgui_field_t *self, unsigned bit, int on, rmgui_input_result_t *result)
+{
+    uint8_t before = self->states;
+
+    if (on) self->states = (uint8_t)(self->states | bit);
+    else self->states = (uint8_t)(self->states & ~bit);
+    if (self->states != before) result->repaint = 1;
+}
+
+static void end_capture(rmgui_field_t *self, rmgui_field_layout_t *layout,
+                        rmgui_input_result_t *result)
+{
+    if (self->capture == CAPTURE_BAR) layout->bar.vertical.dragging = 0;
+    self->capture = CAPTURE_NONE;
+    set_state(self, RMGUI_STYLE_STATE_PRESSED, 0, result);
+}
+
+/* Pin the window at `row` (clamped); 1 when the window moved. */
+static int scroll_to(rmgui_field_t *self, rmgui_field_layout_t *layout, int64_t row)
+{
+    int64_t max_first = layout->rows > layout->visible ? layout->rows - layout->visible : 0;
+
+    if (row < 0) row = 0;
+    if (row > max_first) row = max_first;
+    if (row == layout->first) return 0;
+    self->view_row = (uint32_t)row;
+    self->view_explicit = 1;
+    layout_after_move(layout, self);
+    return 1;
+}
+
+static void bar_event(rmgui_field_t *self, rmgui_field_layout_t *layout,
+                      const rmgui_input_t *in, rmgui_input_result_t *result)
+{
+    rmgui_input_result_t bar = rmgui_scroll_input(&layout->bar, in);
+    int line_height = layout->metrics.line_height;
+
+    if (bar.kind == RMGUI_INPUT_RESULT_CHANGE &&
+        scroll_to(self, layout, ((int64_t)bar.value + line_height / 2) / line_height))
+        result->repaint = 1;
+}
+
+static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmgui_rect_t rect,
+                          const rmgui_input_t *in, rmgui_input_result_t *result)
+{
+    int x = in->u.pointer.x, y = in->u.pointer.y;
+    rmgui_rect_t bar = layout->bar.vertical.track;
+    int current = layout_current(layout, self);
+
+    if (!contains(rect, x, y)) return;
+    result->consumed = 1;
+    set_state(self, RMGUI_STYLE_STATE_HOVER, 1, result);
+    if (self->states & RMGUI_STYLE_STATE_DISABLED) {
+        result->kind = RMGUI_INPUT_RESULT_REFUSED;
+        return;
+    }
+    set_state(self, RMGUI_STYLE_STATE_PRESSED, 1, result);
+    result->captured = 1;
+    if (current && layout->has_bar && contains(bar, x, y)) {
+        self->capture = CAPTURE_BAR;
+        bar_event(self, layout, in, result);
+        return;
+    }
+    self->capture = CAPTURE_TEXT;
+    if (!current) return;
+    self->caret = self->anchor = byte_at(layout, self, x, y);
+    self->view_explicit = 0;
+    layout_after_move(layout, self);
+    result->repaint = 1;
+}
+
+static void pointer_move(rmgui_field_t *self, rmgui_field_layout_t *layout, rmgui_rect_t rect,
+                         const rmgui_input_t *in, rmgui_input_result_t *result)
+{
+    int x = in->u.pointer.x, y = in->u.pointer.y;
+    int inside = contains(rect, x, y);
+
+    set_state(self, RMGUI_STYLE_STATE_HOVER, inside, result);
+    if (self->capture == CAPTURE_NONE) return;
+    result->consumed = result->captured = 1;
+    set_state(self, RMGUI_STYLE_STATE_PRESSED, inside, result);
+    if (self->capture == CAPTURE_BAR) {
+        bar_event(self, layout, in, result);
+        return;
+    }
+    if (!layout_current(layout, self)) return;
+    uint32_t caret = byte_at(layout, self, x, y);
+    if (caret == self->caret) return;
+    self->caret = caret;
+    self->view_explicit = 0;
+    layout_after_move(layout, self);
+    result->repaint = 1;
+}
+
+static void wheel(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_input_t *in,
+                  rmgui_rect_t rect, rmgui_input_result_t *result)
+{
+    if (!contains(rect, in->u.wheel.x, in->u.wheel.y) || !layout_current(layout, self))
+        return;
+    if (scroll_to(self, layout, (int64_t)layout->first + in->u.wheel.notches_y))
+        result->consumed = result->repaint = 1;
+}
+
+/* Caret key: codepoint or edge motion; SHIFT keeps the anchor. */
+static void move_caret(rmgui_field_t *self, rmgui_input_key_t key, unsigned mods)
+{
+    uint32_t low = self->caret < self->anchor ? self->caret : self->anchor;
+    uint32_t high = self->caret < self->anchor ? self->anchor : self->caret;
+    int extend = (mods & RMGUI_INPUT_MOD_SHIFT) != 0;
+    uint32_t caret = self->caret;
+
+    if (key == RMGUI_INPUT_KEY_HOME) caret = 0;
+    else if (key == RMGUI_INPUT_KEY_END) caret = self->length;
+    else if (!extend && low != high) caret = key == RMGUI_INPUT_KEY_LEFT ? low : high;
+    else if (key == RMGUI_INPUT_KEY_LEFT) caret = prev_boundary(self->text, caret);
+    else caret = next_boundary(self->text, self->length, caret);
+    self->caret = caret;
+    if (!extend) self->anchor = caret;
+    self->view_explicit = 0;
+}
+
+static void edited(rmgui_field_layout_t *layout, const rmgui_field_t *self, field_edit_t edit,
+                   int was_current, rmgui_input_result_t *result)
+{
+    layout_after_edit(layout, self, edit, was_current);
+    result->kind = RMGUI_INPUT_RESULT_CHANGE;
+    result->value = 0;
+    result->repaint = 1;
+}
+
+static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_input_t *in,
+                rmgui_input_result_t *result)
+{
+    rmgui_input_key_t k = in->u.key.key;
+    int current = layout_current(layout, self);
+    field_edit_t edit;
+
+    result->consumed = 1;
+    switch (k) {
+    case RMGUI_INPUT_KEY_LEFT:
+    case RMGUI_INPUT_KEY_RIGHT:
+    case RMGUI_INPUT_KEY_HOME:
+    case RMGUI_INPUT_KEY_END:
+        move_caret(self, k, in->u.key.mods);
+        layout_after_move(layout, self);
+        result->repaint = 1;
+        return;
+    case RMGUI_INPUT_KEY_SPACE:
+        if (field_insert(self, " ", 1, &edit)) edited(layout, self, edit, current, result);
+        return;
+    case RMGUI_INPUT_KEY_BACKSPACE:
+    case RMGUI_INPUT_KEY_DELETE:
+        if (field_erase(self, k == RMGUI_INPUT_KEY_BACKSPACE, &edit))
+            edited(layout, self, edit, current, result);
+        return;
+    case RMGUI_INPUT_KEY_ENTER:
+        result->kind = RMGUI_INPUT_RESULT_SUBMIT;
+        return;
+    case RMGUI_INPUT_KEY_ESCAPE:
+        if (self->anchor != self->caret) {
+            self->anchor = self->caret;
+            layout_after_move(layout, self);
+            result->repaint = 1;
+        }
+        result->kind = RMGUI_INPUT_RESULT_CANCEL;
+        return;
+    default:
+        result->consumed = 0;
+        return;
+    }
+}
+
+rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
+                                       rmgui_rect_t rect, const rmgui_input_t *in)
+{
+    rmgui_input_result_t result = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+    int disabled;
+    field_edit_t edit;
+
+    if (self == NULL || layout == NULL || in == NULL || self->text == NULL) return result;
+    disabled = (self->states & RMGUI_STYLE_STATE_DISABLED) != 0;
+    if (disabled && self->capture != CAPTURE_NONE) end_capture(self, layout, &result);
+    switch (in->kind) {
+    case RMGUI_INPUT_KIND_FOCUS_IN:
+    case RMGUI_INPUT_KIND_FOCUS_OUT:
+        result.consumed = 1;
+        set_state(self, RMGUI_STYLE_STATE_FOCUSED, in->kind == RMGUI_INPUT_KIND_FOCUS_IN,
+                  &result);
+        if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT) end_capture(self, layout, &result);
+        break;
+    case RMGUI_INPUT_KIND_POINTER_LEAVE:
+        set_state(self, RMGUI_STYLE_STATE_HOVER, 0, &result);
+        end_capture(self, layout, &result);
+        break;
+    case RMGUI_INPUT_KIND_POINTER_MOVE:
+        pointer_move(self, layout, rect, in, &result);
+        break;
+    case RMGUI_INPUT_KIND_POINTER_PRESS:
+        pointer_press(self, layout, rect, in, &result);
+        break;
+    case RMGUI_INPUT_KIND_POINTER_RELEASE:
+        if (self->capture == CAPTURE_NONE) break;
+        result.consumed = 1;
+        if (self->capture == CAPTURE_BAR) bar_event(self, layout, in, &result);
+        end_capture(self, layout, &result);
+        break;
+    case RMGUI_INPUT_KIND_WHEEL:
+        wheel(self, layout, in, rect, &result);
+        break;
+    case RMGUI_INPUT_KIND_KEY:
+        if (!disabled) key(self, layout, in, &result);
+        break;
+    case RMGUI_INPUT_KIND_TEXT: {
+        int current = layout_current(layout, self);
+        if (disabled) break;
+        result.consumed = 1;
+        if (field_insert(self, in->u.text.utf8, in->u.text.length, &edit))
+            edited(layout, self, edit, current, &result);
+        break;
+    }
+    }
+    result.captured = self->capture != CAPTURE_NONE;
+    return result;
+}

@@ -1,0 +1,515 @@
+/*
+ * rmgui_showcase_page_text.c — the TEXT exhibit page: a second font
+ * instance, measurement, fitting, prefix widths, the two line breakers, the
+ * kernel's paragraph painter and the typography roles.
+ * Part of the showcase host; see rmgui_showcase_internal.h.
+ *
+ * Every number on the page is the return value of the library call its
+ * caption names, taken at build time (readouts) or at paint time (the
+ * dropped-glyph counter around the draw it counts). The canvases draw with
+ * font B, an instance of the serif class's regular variant, a second font
+ * that measures differently from the sheet's; it lives while this page does:
+ * initialized when the page is built (again when the serif class is assigned
+ * another font) and finalized when it is left.
+ */
+#include "rmgui_showcase_internal.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+/* The exhibit cells this page paints. */
+enum {
+    CELL_SIZES,
+    CELL_FIT,
+    CELL_PREFIX,
+    CELL_DROPPED,
+    CELL_FLOW,
+    CELL_PARAGRAPH,
+    CELL_TYPOGRAPHY,
+    /* Container ids start here: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
+    CONTAINER_BASE = 64
+};
+
+#define SAMPLE_SIZES 3
+#define CANVAS_PAD 4
+#define TICK_H 5
+#define BAR_H 2
+/* The width the fitted string is cut at and the paragraph is broken at. */
+#define FIT_W 168
+#define FLOW_W 300
+#define MAX_FLOW_LINES 12
+/* Codepoint boundaries of PREFIX_TEXT, plus one. */
+#define MAX_TICKS 32
+
+static const int SAMPLE_PX[SAMPLE_SIZES] = {12, 16, 24};
+static const char SAMPLE_TEXT[] = "Quartz 0123 \xc3\x84\xc3\xa9\xc3\x91";
+static const char FIT_TEXT[] = "fit() keeps the prefix that fits the box";
+static const char PREFIX_TEXT[] = "na\xc3\xafve \xc2\xb7 caf\xc3\xa9";
+/* CJK ideographs and a symbol the face has no glyph for. */
+static const char MISSING_TEXT[] = "\xe6\xbc\xa2\xe5\xad\x97 \xe2\x98\x83 ok";
+static const char PARAGRAPH[] =
+    "The line breaker ends a line at the last blank that fits the width, "
+    "and inside a token only when one word alone overflows it: "
+    "pneumonoultramicroscopicsilicovolcanoconiosis.";
+/*
+ * Font B: its own glyph cache over the font assigned to the serif class, a
+ * trusted repository font. The bytes are read once and borrowed for the
+ * process lifetime, as rmgui_font_init requires; the instance itself lives
+ * from the first build of this page to its leave hook. font_b_generation is
+ * the g.font_generation it was loaded at.
+ */
+static rmgui_font_t font_b;
+static int font_b_live;
+static int font_b_result;
+static unsigned font_b_generation;
+static unsigned font_b_inits, font_b_finis;
+
+/* Build-time measurements the canvases draw. */
+static int size_w[SAMPLE_SIZES], size_lh[SAMPLE_SIZES];
+static size_t fit_bytes;
+static int fit_w;
+static int tick_x[MAX_TICKS];
+static int tick_count;
+static rmgui_text_line_t flow_lines[MAX_FLOW_LINES];
+static size_t flow_offsets[MAX_FLOW_LINES];
+static int flow_count;
+static int role_px[RMGUI_STYLE_TEXT_COUNT];
+/* The declaration the typography probe resolves: the installed one with the
+ * button's text role set to each role in turn. */
+static rmgui_style_snapshot_t role_probe;
+
+static void leave_text(void)
+{
+    if (!font_b_live)
+        return;
+    SHOW(rmgui_font_fini)(&font_b);
+    font_b_live = 0;
+    ++font_b_finis;
+}
+
+/* Load font B from the serif class's font, unless it is loaded already. */
+static void font_b_enter(void)
+{
+    const unsigned char *bytes;
+    size_t length = 0;
+
+    if (font_b_live && font_b_generation == g.font_generation)
+        return;
+    leave_text();
+    bytes = class_font_bytes(FONT_CLASS_SERIF, FONT_VARIANT_REGULAR, &length);
+    font_b_result = bytes == NULL
+                        ? -1
+                        : SHOW(rmgui_font_init)(&font_b, bytes, length);
+    font_b_live = font_b_result == 0;
+    font_b_inits += (unsigned)font_b_live;
+    font_b_generation = g.font_generation;
+}
+
+static int add_box(int parent, rmgui_layout_node_kind_t kind, unsigned n,
+                   int gap, int flex, size_t *out_index)
+{
+    rmgui_layout_node_t box =
+        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + n), kind);
+    box.gap = gap;
+    box.flex = (unsigned)flex;
+    box.min_w = 0;
+    box.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    return node_append(&box, parent, out_index);
+}
+
+static int add_canvas(int parent, int cell, int height)
+{
+    rmgui_layout_node_t canvas =
+        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    canvas.preferred_h = height;
+    return exhibit_node(&canvas, parent, cell, NULL);
+}
+
+/* One single-line readout, in the dim palette colour when `dim`. */
+static int readout(int parent, int dim, const char *fmt, ...)
+{
+    char line[RMGUI_SHOWCASE_LINE_CAP];
+    int slot = -1;
+    va_list args;
+    va_start(args, fmt);
+    (void)vsnprintf(line, sizeof line, fmt, args);
+    va_end(args);
+    return add_label(parent, text_slot(&slot, "%s", line), slot, dim,
+                     rmgui_font_line_height(body_px()) + dpx(2), NULL);
+}
+
+static int panel(int column, unsigned n, const char *caption, size_t *out_index)
+{
+    if (add_box(column, RMGUI_LAYOUT_NODE_KIND_VBOX, n, dpx(2), 0, out_index) != 0)
+        return -1;
+    return readout((int)*out_index, 0, "%s", caption);
+}
+
+static int build_font_b(int column)
+{
+    const char *serif = font_label(g.class_font[FONT_CLASS_SERIF]);
+    char caption[RMGUI_SHOWCASE_LINE_CAP];
+    size_t p = 0;
+
+    (void)snprintf(caption, sizeof caption,
+                   "font B (%s): rmgui_font_init / _fini", serif);
+    if (panel(column, 10, caption, &p) != 0)
+        return -1;
+    if (font_b_result != 0)
+        return readout((int)p, 1, "init refused %s (%d)", serif, font_b_result);
+    return readout((int)p, 1, "init = %d, RMGUI_FONT_BYTES = %u",
+                   font_b_result, (unsigned)SHOW(RMGUI_FONT_BYTES)) != 0 ||
+                   readout((int)p, 1, "inits %u, finis %u (leave, reassign)",
+                           font_b_inits, font_b_finis) != 0
+               ? -1
+               : 0;
+}
+
+static int build_sizes(int column)
+{
+    size_t p = 0;
+    int i, height = 2 * dpx(CANVAS_PAD);
+    if (panel(column, 11, "rmgui_font_measure / _line_height", &p) != 0)
+        return -1;
+    for (i = 0; i < SAMPLE_SIZES; ++i) {
+        int px = dpx(SAMPLE_PX[i]);
+        size_w[i] = SHOW(rmgui_font_measure)(&font_b, SAMPLE_TEXT,
+                                             sizeof SAMPLE_TEXT - 1u, px);
+        size_lh[i] = SHOW(rmgui_font_line_height)(px);
+        height += size_lh[i] + dpx(BAR_H) + dpx(CANVAS_PAD);
+    }
+    if (add_canvas((int)p, CELL_SIZES, height) != 0)
+        return -1;
+    for (i = 0; i < SAMPLE_SIZES; ++i)
+        if (readout((int)p, 1, "%2d px: width %3d, line height %2d",
+                    dpx(SAMPLE_PX[i]), size_w[i], size_lh[i]) != 0)
+            return -1;
+    return readout((int)p, 1, "drawn by rmgui_font_draw, bar = width");
+}
+
+static int build_fit(int column)
+{
+    size_t p = 0;
+    if (panel(column, 12, "rmgui_font_fit", &p) != 0)
+        return -1;
+    fit_bytes = SHOW(rmgui_font_fit)(&font_b, FIT_TEXT, sizeof FIT_TEXT - 1u,
+                                     body_px(), dpx(FIT_W));
+    fit_w = rmgui_font_measure(&font_b, FIT_TEXT, fit_bytes, body_px());
+    if (add_canvas((int)p, CELL_FIT,
+                   rmgui_font_line_height(body_px()) + 2 * dpx(CANVAS_PAD)) != 0)
+        return -1;
+    return readout((int)p, 1, "max_w %d: %zu of %zu bytes, %d px", dpx(FIT_W),
+                   fit_bytes, sizeof FIT_TEXT - 1u, fit_w);
+}
+
+static int build_prefix(int column)
+{
+    rmgui_text_prefix_cursor_t cursor;
+    size_t p = 0, end = 0, length = sizeof PREFIX_TEXT - 1u;
+    int w = 0, h = 0, failed = 0;
+
+    if (panel(column, 20, "rmgui_font_measure_prefix", &p) != 0)
+        return -1;
+    memset(&cursor, 0, sizeof cursor);
+    tick_count = 0;
+    /* One cursor, every codepoint boundary in order: each call costs only
+     * the bytes `end` advanced. */
+    for (;;) {
+        if (SHOW(rmgui_font_measure_prefix)(&font_b, PREFIX_TEXT, length, 0,
+                                            end, body_px(), cursor.bytes,
+                                            &w, &h) != 0) {
+            failed = 1;
+            break;
+        }
+        if (tick_count < MAX_TICKS)
+            tick_x[tick_count++] = w;
+        if (end == length)
+            break;
+        do
+            ++end;
+        while (end < length && ((unsigned char)PREFIX_TEXT[end] & 0xC0u) == 0x80u);
+    }
+    if (add_canvas((int)p, CELL_PREFIX,
+                   rmgui_font_line_height(body_px()) + dpx(TICK_H) +
+                       2 * dpx(CANVAS_PAD)) != 0)
+        return -1;
+    if (failed)
+        return readout((int)p, 1, "measure_prefix refused at byte %zu", end);
+    return readout((int)p, 1, "%d boundaries, last %d = measure %d",
+                   tick_count, tick_x[tick_count - 1],
+                   rmgui_font_measure(&font_b, PREFIX_TEXT, length,
+                                      body_px())) != 0 ||
+                   readout((int)p, 1, "cursor: RMGUI_TEXT_PREFIX_CURSOR_BYTES %u",
+                           (unsigned)SHOW(RMGUI_TEXT_PREFIX_CURSOR_BYTES)) != 0
+               ? -1
+               : 0;
+}
+
+static int build_dropped(int column)
+{
+    size_t p = 0;
+    if (panel(column, 21, "rmgui_font_dropped_glyphs", &p) != 0)
+        return -1;
+    if (add_canvas((int)p, CELL_DROPPED,
+                   2 * rmgui_font_line_height(body_px()) + 2 * dpx(CANVAS_PAD)) != 0)
+        return -1;
+    return readout((int)p, 1, "tofu is drawn; only cache refusals count");
+}
+
+static int build_typography(int column)
+{
+    size_t p = 0;
+    int t, height = 2 * dpx(CANVAS_PAD);
+    if (panel(column, 22, "typography roles (rmgui_style_text_t)", &p) != 0)
+        return -1;
+    for (t = 0; t < (int)RMGUI_STYLE_TEXT_COUNT; ++t) {
+        rmgui_style_resolved_t rs;
+        role_probe = g.style;
+        role_probe.button.text_style = (int16_t)t;
+        if (SHOW(rmgui_style_resolve)(&role_probe, RMGUI_STYLE_CLASS_BUTTON,
+                                      RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
+                                      g.scale_percent, &rs) != 0) {
+            role_px[t] = 0;
+            if (readout((int)p, 1, "role %d: resolve refused", t) != 0)
+                return -1;
+            continue;
+        }
+        role_px[t] = rs.font_px;
+        height += rmgui_font_line_height(rs.font_px);
+        if (readout((int)p, 1, "%s: %d %+d = %d px",
+                    named(STYLE_TEXT_NAMES, NAMES_COUNT(STYLE_TEXT_NAMES),
+                          (int)rs.text_style),
+                    body_px(), rs.font_px - body_px(), rs.font_px) != 0)
+            return -1;
+    }
+    return add_canvas((int)p, CELL_TYPOGRAPHY, height);
+}
+
+/* Both breakers over PARAGRAPH at FLOW_W; 1 when they broke it identically.
+ * flow_lines keeps the prefix breaker's lines, which the canvas draws. */
+static int break_paragraph(void)
+{
+    size_t length = sizeof PARAGRAPH - 1u, a = 0, b = 0;
+    int identical = 1;
+
+    flow_count = 0;
+    while (b < length && flow_count < MAX_FLOW_LINES) {
+        rmgui_text_line_t plain, prefix;
+        if (SHOW(rmgui_text_flow_line)(PARAGRAPH, length, a, body_px(),
+                                       dpx(FLOW_W), rmgui_font_measure_layout,
+                                       &font_b, &plain) != 0 ||
+            SHOW(rmgui_text_flow_line_prefix)(
+                PARAGRAPH, length, b, body_px(), dpx(FLOW_W),
+                rmgui_font_measure_layout, rmgui_font_measure_prefix, &font_b,
+                &prefix) != 0)
+            return 0;
+        identical = identical && a == b && plain.end == prefix.end &&
+                    plain.next == prefix.next && plain.width == prefix.width;
+        flow_offsets[flow_count] = b;
+        flow_lines[flow_count++] = prefix;
+        if (prefix.next <= b || plain.next <= a)
+            return 0;
+        a = plain.next;
+        b = prefix.next;
+    }
+    return identical && b >= length;
+}
+
+static int build_flow(int column)
+{
+    size_t p = 0;
+    int i, identical, w = 0, h = 0, measured;
+
+    if (panel(column, 30, "rmgui_text_flow_line / _prefix", &p) != 0)
+        return -1;
+    identical = break_paragraph();
+    if (readout((int)p, 1, "%zu bytes (< RMGUI_TEXT_MEASURE_CAP %d)",
+                sizeof PARAGRAPH - 1u, (int)SHOW(RMGUI_TEXT_MEASURE_CAP)) != 0 ||
+        readout((int)p, 1, "at %d px wide: %d lines, identical=%d", dpx(FLOW_W),
+                flow_count, identical) != 0)
+        return -1;
+    for (i = 0; i < flow_count; ++i)
+        if (readout((int)p, 1, "[%3zu,%3zu) w %3d", flow_offsets[i],
+                    flow_lines[i].end, flow_lines[i].width) != 0)
+            return -1;
+    if (add_canvas((int)p, CELL_FLOW,
+                   flow_count * rmgui_font_line_height(body_px()) +
+                       2 * dpx(CANVAS_PAD)) != 0)
+        return -1;
+    measured = SHOW(rmgui_font_measure_layout)(&font_b, PARAGRAPH,
+                                               body_px(), dpx(FLOW_W), &w, &h);
+    return readout((int)p, 1, "measure_layout = %d: wrapped at %d: %dx%d",
+                   measured, dpx(FLOW_W), w, h);
+}
+
+static int build_paragraph(int column)
+{
+    rmgui_layout_node_t text =
+        node_new(node_id(TAG_EXHIBIT, CELL_PARAGRAPH), RMGUI_LAYOUT_NODE_KIND_TEXT);
+    size_t p = 0;
+    if (panel(column, 31, "rmgui_paint_paragraph (kernel flow, sheet face)",
+              &p) != 0)
+        return -1;
+    text.text = PARAGRAPH;
+    text.font_px = body_px();
+    text.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+    text.min_w = 0;
+    text.max_bound = RMGUI_LAYOUT_BOUND_W;
+    text.max_w = dpx(FLOW_W);
+    return exhibit_node(&text, (int)p, CELL_PARAGRAPH, NULL);
+}
+
+static int build_text(int parent)
+{
+    size_t row = 0, a = 0, b = 0, c = 0;
+
+    font_b_enter();
+    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, dpx(MARGIN), 1, &row) != 0)
+        return -1;
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 1, dpx(ROW_GAP), 1, &a) != 0 ||
+        build_font_b((int)a) != 0 || build_sizes((int)a) != 0 ||
+        build_fit((int)a) != 0)
+        return -1;
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, dpx(ROW_GAP), 1, &b) != 0 ||
+        build_prefix((int)b) != 0 || build_dropped((int)b) != 0 ||
+        build_typography((int)b) != 0)
+        return -1;
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, dpx(ROW_GAP), 1, &c) != 0 ||
+        build_flow((int)c) != 0 || build_paragraph((int)c) != 0)
+        return -1;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ paint */
+
+static void fill(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
+{
+    rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(r, clip), color);
+}
+
+static void draw_b(rmgui_rect_t clip, int x, int y, const char *text,
+                   size_t length, int font_px, rmgui_color_t color)
+{
+    SHOW(rmgui_font_draw)(&font_b, &g.fb, clip, x, y, text, length, font_px,
+                          color);
+}
+
+static void paint_sizes(rmgui_rect_t clip, int x, int y)
+{
+    int i;
+    for (i = 0; i < SAMPLE_SIZES; ++i) {
+        draw_b(clip, x, y, SAMPLE_TEXT, sizeof SAMPLE_TEXT - 1u, dpx(SAMPLE_PX[i]),
+               g.style.colors.text);
+        y += size_lh[i];
+        fill((rmgui_rect_t){x, y, size_w[i], dpx(BAR_H)}, clip, g.style.colors.focus);
+        y += dpx(BAR_H) + dpx(CANVAS_PAD);
+    }
+}
+
+static void paint_fit(rmgui_rect_t clip, int x, int y)
+{
+    int h = rmgui_font_line_height(body_px());
+    rmgui_rect_t box = {x, y - dpx(2), dpx(FIT_W), h + 2 * dpx(2)};
+    rmgui_draw_rect(&g.fb, rmgui_rect_intersect(box, clip), g.style.colors.border);
+    draw_b(clip, x, y, FIT_TEXT, fit_bytes, body_px(), g.style.colors.text);
+    /* The cut, then what fit() left out, past the box. */
+    fill((rmgui_rect_t){x + fit_w, y - dpx(2), 1, h + 2 * dpx(2)}, clip,
+         g.style.colors.focus);
+    draw_b(clip, x + dpx(FIT_W) + dpx(CANVAS_PAD), y, FIT_TEXT + fit_bytes,
+           sizeof FIT_TEXT - 1u - fit_bytes, body_px(),
+           g.style.colors.text_muted);
+}
+
+static void paint_prefix(rmgui_rect_t clip, int x, int y)
+{
+    int i, h = rmgui_font_line_height(body_px());
+    draw_b(clip, x, y, PREFIX_TEXT, sizeof PREFIX_TEXT - 1u, body_px(),
+           g.style.colors.text);
+    for (i = 0; i < tick_count; ++i)
+        fill((rmgui_rect_t){x + tick_x[i], y + h, 1, dpx(TICK_H)}, clip,
+             g.style.colors.focus);
+}
+
+static void paint_dropped(rmgui_rect_t clip, int x, int y)
+{
+    char line[64];
+    uint64_t before = SHOW(rmgui_font_dropped_glyphs)(&font_b), after;
+    draw_b(clip, x, y, MISSING_TEXT, sizeof MISSING_TEXT - 1u, body_px(),
+           g.style.colors.text);
+    after = rmgui_font_dropped_glyphs(&font_b);
+    (void)snprintf(line, sizeof line, "dropped glyphs: %llu -> %llu",
+                   (unsigned long long)before, (unsigned long long)after);
+    draw_b(clip, x, y + rmgui_font_line_height(body_px()), line,
+           strlen(line), body_px(), g.style.colors.text_muted);
+}
+
+static void paint_flow(rmgui_rect_t clip, int x, int y)
+{
+    int i, h = rmgui_font_line_height(body_px());
+    /* The width both breakers were given. */
+    fill((rmgui_rect_t){x + dpx(FLOW_W), y, 1, flow_count * h}, clip,
+         g.style.colors.focus);
+    for (i = 0; i < flow_count; ++i, y += h)
+        draw_b(clip, x, y, PARAGRAPH + flow_offsets[i],
+               flow_lines[i].end - flow_offsets[i], body_px(),
+               g.style.colors.text);
+}
+
+static void paint_typography(rmgui_rect_t clip, int x, int y)
+{
+    static const char *const SAMPLES[RMGUI_STYLE_TEXT_COUNT] = {
+        "Body text", "Heading text", "Button text"};
+    int t;
+    for (t = 0; t < (int)RMGUI_STYLE_TEXT_COUNT; ++t) {
+        if (role_px[t] <= 0)
+            continue;
+        draw_b(clip, x, y, SAMPLES[t], strlen(SAMPLES[t]), role_px[t],
+               g.style.colors.text);
+        y += rmgui_font_line_height(role_px[t]);
+    }
+}
+
+static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
+                       int cell)
+{
+    rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
+    int x = node->rect.x + dpx(CANVAS_PAD), y = node->rect.y + dpx(CANVAS_PAD);
+
+    (void)index;
+    if (cell == CELL_PARAGRAPH) {
+        /* The kernel measured and flowed this node with the sheet's font;
+         * its painter replays that flow. */
+        SHOW(rmgui_paint_paragraph)(&g.fb, &g.font, node, PARAGRAPH,
+                                    body_px(), g.style.colors.text);
+        return;
+    }
+    rmgui_draw_rect(&g.fb, clip, g.style.colors.border);
+    if (!font_b_live)
+        return;
+    switch (cell) {
+    case CELL_SIZES:
+        paint_sizes(clip, x, y);
+        break;
+    case CELL_FIT:
+        paint_fit(clip, x, y);
+        break;
+    case CELL_PREFIX:
+        paint_prefix(clip, x, y);
+        break;
+    case CELL_DROPPED:
+        paint_dropped(clip, x, y);
+        break;
+    case CELL_FLOW:
+        paint_flow(clip, x, y);
+        break;
+    case CELL_TYPOGRAPHY:
+        paint_typography(clip, x, y);
+        break;
+    default:
+        break;
+    }
+}
+
+const page_hooks_t TEXT_PAGE = {build_text, paint_text, NULL, NULL, leave_text, NULL, NULL,
+                                NULL};

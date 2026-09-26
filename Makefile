@@ -22,12 +22,16 @@
 #   make check-native-san  the consumer built from build/native-san with
 #                       RMGUI_SAN_CFLAGS and RMGUI_SAN_LDFLAGS, run with
 #                       every AddressSanitizer and UBSan report fatal
+#   make check-lib      all five archives, then the installed header set and
+#                       the symbol namespace of native, wasm and wasm-eh
 #   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
 #                       host; run it from the repository root
 #   make showcase-web   build/showcase-web/: the showcase as a static page
 #                       (index.html, rmgui.js, rmgui-showcase.js/.wasm,
 #                       licenses/) linked from build/wasm-eh
-#   make check-showcase the native showcase's receipts and live states
+#   make check-showcase the native showcase's receipts, live states, scripted
+#                       interactions and its coverage of build/native's
+#                       whole public surface
 #   make clean
 #
 # Each target directory is a package: librmgui.a, libckdl.a,
@@ -55,12 +59,11 @@ WINDOWS_CC = x86_64-w64-mingw32-gcc
 WINDOWS_AR = x86_64-w64-mingw32-ar
 NODE = node
 # The library is bytes-in and ships no font; the painter checks need one.
-# The default is the repository's own test face, never packaged: mononoki
-# Regular, Version 1.006 (its name table), Copyright (c) 2022 Matthias
-# Tellen, SIL Open Font License 1.1 (assets/fonts/OFL.txt). Both files are
-# byte copies of mindfather/automugen client/assets/fonts/ as added in
-# commit d5316ce0d703df5101aa18b98e313e8a7e7aad45.
-RMGUI_TEST_FONT = assets/fonts/mononoki-Regular.ttf
+# The default is the repository's own test face, never packaged: Noto Sans
+# Regular, the static instance from Debian fonts-noto-core 20201225-2,
+# Copyright 2022 The Noto Project Authors, SIL Open Font License 1.1
+# (assets/fonts/OFL.txt).
+RMGUI_TEST_FONT = assets/fonts/NotoSans-Regular.ttf
 
 N = build/native
 W = build/wasm
@@ -86,31 +89,35 @@ PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
 
 N_LIB_OBJS = $(RMGUI_SRCS:%.c=$(N)/obj/%.o)
 N_CKDL_OBJS = $(CKDL_SRCS:%.c=$(N)/obj/%.o)
-N_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(N)/include/%)
+N_HEADERS = $(addprefix $(N)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 N_LINK = $(N)/librmgui.a $(N)/libckdl.a $(RMGUI_LDLIBS)
 
 W_LIB_OBJS = $(RMGUI_SRCS:%.c=$(W)/obj/%.o)
 W_CKDL_OBJS = $(CKDL_SRCS:%.c=$(W)/obj/%.o)
-W_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(W)/include/%)
+W_HEADERS = $(addprefix $(W)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 W_LINK = $(W)/librmgui.a $(W)/libckdl.a $(RMGUI_LDLIBS)
 
 E_LIB_OBJS = $(RMGUI_SRCS:%.c=$(E)/obj/%.o)
 E_CKDL_OBJS = $(CKDL_SRCS:%.c=$(E)/obj/%.o)
-E_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(E)/include/%)
+E_HEADERS = $(addprefix $(E)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 E_LINK = $(E)/librmgui.a $(E)/libckdl.a $(RMGUI_LDLIBS)
 
 X_LIB_OBJS = $(RMGUI_SRCS:%.c=$(X)/obj/%.o)
 X_CKDL_OBJS = $(CKDL_SRCS:%.c=$(X)/obj/%.o)
-X_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(X)/include/%)
+X_HEADERS = $(addprefix $(X)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 
 S_LIB_OBJS = $(RMGUI_SRCS:%.c=$(S)/obj/%.o)
 S_CKDL_OBJS = $(CKDL_SRCS:%.c=$(S)/obj/%.o)
-S_HEADERS = $(RMGUI_PUBLIC_HEADERS:%=$(S)/include/%)
+S_HEADERS = $(addprefix $(S)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 S_LINK = $(S)/librmgui.a $(S)/libckdl.a $(RMGUI_LDLIBS)
 
 # NODERAWFS: the wasm harness reads the font and fixture and writes its sheet
 # on the host filesystem, so parity compares the same bytes, not a loader.
-WASM_TEST_LDFLAGS = -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1
+# STACK_SIZE: the consumer drivers' own frames (schema-2 round-trip text
+# buffers, snapshot copies) inlined past wasm's 64 KiB default at -O2; the
+# library's frames stay within the 64 KiB budget test-kernel asserts.
+WASM_TEST_LDFLAGS = -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 \
+    -sSTACK_SIZE=262144
 
 CONFORMANCE_SRCS = \
     tests/conformance/main.c tests/conformance/fixture.c \
@@ -123,18 +130,33 @@ W_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(W)/%.o)
 E_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(E)/%.o)
 
 # The showcase (showcase/) is a consumer like the tests: it compiles against
-# <target>/include and links the built archives. Its font is the repository
-# test face at the path showcase/rmgui_showcase.h spells as
-# RMGUI_SHOWCASE_FONT_PATH; the web tree embeds exactly that file at that
-# path in the module's filesystem, and the native host opens it relative to
-# the working directory.
-SHOWCASE_FONT = assets/fonts/mononoki-Regular.ttf
+# <target>/include and links the built archives. Its faces are the variant
+# files the FONTS table in showcase/rmgui_showcase.c names, and this list must
+# name exactly those: the web tree embeds each at its own path in the module's
+# filesystem, and the native host opens each relative to the working
+# directory.
+SHOWCASE_FACES = \
+    assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf \
+    assets/fonts/NotoSans-Italic.ttf assets/fonts/NotoSerif-Regular.ttf \
+    assets/fonts/NotoSerif-Italic.ttf assets/fonts/NotoSansMono-Regular.ttf \
+    assets/fonts/NotoSansMono-Bold.ttf
 SHOWCASE_SRCS = \
-    showcase/rmgui_showcase.c showcase/rmgui_showcase_vars.c \
-    showcase/rmgui_showcase_pages.c showcase/rmgui_showcase_inspector.c \
-    showcase/rmgui_showcase_kernel.c showcase/rmgui_showcase_specimens.c \
+    showcase/rmgui_showcase.c showcase/rmgui_showcase_exhibit.c \
+    showcase/rmgui_showcase_vars.c showcase/rmgui_showcase_pages.c \
+    showcase/rmgui_showcase_classes.c showcase/rmgui_showcase_inspector.c \
+    showcase/rmgui_showcase_settings.c showcase/rmgui_showcase_kernel.c \
+    showcase/rmgui_showcase_desktop.c showcase/rmgui_showcase_page_draw.c \
+    showcase/rmgui_showcase_page_text.c showcase/rmgui_showcase_page_layout.c \
+    showcase/rmgui_showcase_page_scroll.c \
+    showcase/rmgui_showcase_page_overlay.c \
+    showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
+    showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
+    showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_input.c \
     showcase/rmgui_showcase_receipts.c
+# Every showcase frame stays small: page state lives in `g`, never on the
+# stack, which is what keeps the wasm host inside its default stack.
+SHOWCASE_CFLAGS = -Wframe-larger-than=4096
 SHOWCASE_CLI_SRCS = $(SHOWCASE_SRCS) showcase/rmgui_host_cli.c
 N_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(N)/%.o)
 E_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(E)/%.o)
@@ -143,16 +165,20 @@ SHOWCASE_WEB = build/showcase-web
 # browser test drives, plus _malloc/_free, which carry an imported or typed
 # string into the module. One line: emcc rejects the empty entry a
 # continuation's space would make.
-SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_frame,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_malloc,_free
+SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_scale_line,_rmgui_showcase_frame,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_wheel,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_paste_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_import_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_rmgui_showcase_advance,_rmgui_showcase_context_click,_rmgui_showcase_command,_rmgui_showcase_pointer_mods,_rmgui_showcase_clipboard,_rmgui_showcase_clipboard_serial,_rmgui_showcase_seed,_malloc,_free
 # HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
 # lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
 SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
+# The sheet bound is 8192x4608 device px. Each RGBA framebuffer or backdrop
+# cache can occupy 144 MiB, so both together need 288 MiB plus fonts, page
+# state, allocator overhead and wasm's growth headroom.
 SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
-    -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 \
+    -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=512MB \
+    -sSTACK_SIZE=262144 \
     -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS) \
     -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS) \
-    --embed-file $(SHOWCASE_FONT)@$(SHOWCASE_FONT)
+    $(foreach face,$(SHOWCASE_FACES),--embed-file $(face)@$(face))
 
 all: native
 
@@ -234,7 +260,31 @@ $(N)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(N)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(N)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(N)/include/rmgui/%.h: rmgui/effects/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(W)/include/rmgui/%.h: rmgui/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/effects/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -242,11 +292,47 @@ $(E)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(E)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(E)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(E)/include/rmgui/%.h: rmgui/effects/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(X)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(X)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(X)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(X)/include/rmgui/%.h: rmgui/effects/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(S)/include/rmgui/%.h: rmgui/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/effects/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -326,46 +412,60 @@ $(N)/test-faces: $(N)/tests/faces.o $(N)/librmgui.a $(N)/libckdl.a
 $(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N)/tests/stb_provider.o $(N_LINK)
 
-$(N)/test-owner: $(N)/tests/owner.o $(N)/librmgui.a $(N)/libckdl.a
-	$(NATIVE_CC) -o $@ $(N)/tests/owner.o $(N_LINK)
-
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
-$(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a
+# The effects tests. Each prints its contract result, and with --digest one
+# line hashing a fixed scene; every target's line must equal the native one.
+# FX_ARGS_<test> is the test's trailing argument list.
+FX_TESTS = motion layer particle backdrop
+FX_ARGS_layer = $(RMGUI_TEST_FONT)
+
+$(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
+                                        $(N)/libckdl.a
+	$(NATIVE_CC) -o $@ $< $(N_LINK)
+
+$(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/consumer.o $(W_LINK)
 
-$(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a $(W)/libckdl.a
+$(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_provider.o $(W_LINK)
 
-$(W)/test-owner.js: $(W)/tests/owner.o $(W)/librmgui.a $(W)/libckdl.a
-	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/owner.o $(W_LINK)
-
-$(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a
+$(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W_CONFORMANCE_OBJS) $(W_LINK)
 
-$(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a $(E)/libckdl.a
+$(FX_TESTS:%=$(W)/test-%.js): $(W)/test-%.js: $(W)/tests/%.o $(W)/librmgui.a \
+                                              $(W)/libckdl.a Makefile
+	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $< $(W_LINK)
+
+$(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/consumer.o $(E_LINK)
 
-$(E)/test-stb-provider.js: $(E)/tests/stb_provider.o $(E)/librmgui.a $(E)/libckdl.a
+$(E)/test-stb-provider.js: $(E)/tests/stb_provider.o $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/stb_provider.o $(E_LINK)
 
-$(E)/test-owner.js: $(E)/tests/owner.o $(E)/librmgui.a $(E)/libckdl.a
-	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
-	    $(E)/tests/owner.o $(E_LINK)
-
-$(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a
+$(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E_CONFORMANCE_OBJS) $(E_LINK)
+
+$(FX_TESTS:%=$(E)/test-%.js): $(E)/test-%.js: $(E)/tests/%.o $(E)/librmgui.a \
+                                              $(E)/libckdl.a Makefile
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
+	    $< $(E_LINK)
 
 $(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a $(S)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $(S)/tests/consumer.o $(S_LINK)
 
+$(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
+                                        $(S)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $< $(S_LINK)
+
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
-              $(N)/test-stb-provider $(N)/test-owner $(N)/test-conformance
+              $(N)/test-stb-provider $(N)/test-conformance \
+              $(FX_TESTS:%=$(N)/test-%)
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(NATIVE_NM)' $(N)/librmgui.a
@@ -374,55 +474,73 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-kernel
 	$(N)/test-faces $(RMGUI_TEST_FONT)
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
-	$(N)/test-owner $(RMGUI_TEST_FONT)
-	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/ui_style.h \
+	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
+	$(foreach t,$(FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) && \
+	    $(N)/test-$(t) --digest $(FX_ARGS_$(t)) > $(N)/$(t).digest &&) true
 
 check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
-            $(W)/test-owner.js $(W)/test-conformance.js
+            $(W)/test-conformance.js $(FX_TESTS:%=$(W)/test-%.js)
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
-	sh tests/longjmp.sh $(W)/test-owner.js js
 	$(NODE) $(W)/test-consumer.js
 	$(NODE) $(W)/test-stb-provider.js $(RMGUI_TEST_FONT)
-	$(NODE) $(W)/test-owner.js $(RMGUI_TEST_FONT)
-	sh tests/conformance.sh $(W)/conformance $(W)/include/rmgui/ui_style.h \
+	sh tests/conformance.sh $(W)/conformance $(W)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(W)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(W)/conformance
+	$(foreach t,$(FX_TESTS),$(NODE) $(W)/test-$(t).js $(FX_ARGS_$(t)) && \
+	    $(NODE) $(W)/test-$(t).js --digest $(FX_ARGS_$(t)) > $(W)/$(t).digest && \
+	    cmp $(N)/$(t).digest $(W)/$(t).digest &&) true
 
 check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
-               $(E)/test-stb-provider.js $(E)/test-owner.js \
-               $(E)/test-conformance.js
+               $(E)/test-stb-provider.js $(E)/test-conformance.js \
+               $(FX_TESTS:%=$(E)/test-%.js)
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' \
 	    $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
-	sh tests/longjmp.sh $(E)/test-owner.js wasm
 	$(NODE) $(E)/test-consumer.js
 	$(NODE) $(E)/test-stb-provider.js $(RMGUI_TEST_FONT)
-	$(NODE) $(E)/test-owner.js $(RMGUI_TEST_FONT)
-	sh tests/conformance.sh $(E)/conformance $(E)/include/rmgui/ui_style.h \
+	sh tests/conformance.sh $(E)/conformance $(E)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(E)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(E)/conformance
+	$(foreach t,$(FX_TESTS),$(NODE) $(E)/test-$(t).js $(FX_ARGS_$(t)) && \
+	    $(NODE) $(E)/test-$(t).js --digest $(FX_ARGS_$(t)) > $(E)/$(t).digest && \
+	    cmp $(N)/$(t).digest $(E)/$(t).digest &&) true
 
-# The consumer under both sanitizers, each made fatal: UBSan recovers and
-# exits 0 unless halt_on_error is set.
-check-native-san: native-san $(S)/test-consumer
+# Every archive under the strict flags, then each package's installed
+# headers (exactly the public set, each self-contained) and its symbol
+# namespace (every defined global rmgui_-prefixed).
+check-lib: native wasm wasm-eh windows-x86_64 native-san
+	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include $(RMGUI_PUBLIC_HEADERS)
+	sh tests/symbols.sh '$(NATIVE_NM)' $(N)/librmgui.a
+	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include $(RMGUI_PUBLIC_HEADERS)
+	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
+	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' $(E)/include $(RMGUI_PUBLIC_HEADERS)
+	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
+
+# The consumer and the effects tests under both sanitizers, each made fatal:
+# UBSan recovers and exits 0 unless halt_on_error is set.
+check-native-san: native-san $(RMGUI_TEST_FONT) $(S)/test-consumer \
+                  $(FX_TESTS:%=$(S)/test-%)
 	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 	    $(S)/test-consumer
+	$(foreach t,$(FX_TESTS),env ASAN_OPTIONS=halt_on_error=1 \
+	    UBSAN_OPTIONS=halt_on_error=1 $(S)/test-$(t) $(FX_ARGS_$(t)) &&) true
 
 # ------------------------------------------------------------ showcase
 
 $(N)/showcase/%.o: showcase/%.c $(N_HEADERS)
 	@mkdir -p $(@D)
-	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -MMD -MP -c $< -o $@
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(N)/include -MMD -MP \
+	    -c $< -o $@
 
 $(E)/showcase/%.o: showcase/%.c $(E_HEADERS)
 	@mkdir -p $(@D)
-	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
-	    -MMD -MP -c $< -o $@
+	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) $(SHOWCASE_CFLAGS) \
+	    -I$(E)/include -MMD -MP -c $< -o $@
 
 $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_SHOWCASE_OBJS) $(N_LINK)
@@ -430,7 +548,7 @@ $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
 $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
-                                   $(E)/libckdl.a $(SHOWCASE_FONT)
+                                   $(E)/libckdl.a $(SHOWCASE_FACES) Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
 	    $(E_SHOWCASE_OBJS) $(E_LINK)
@@ -439,9 +557,9 @@ $(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js: $(SHOWCASE_WEB)/%: web/%
 	@mkdir -p $(@D)
 	cp $< $@
 
-# The notices of everything the module carries: the archives' and the font's.
-$(SHOWCASE_WEB)/licenses/mononoki-OFL.txt: assets/fonts/OFL.txt \
-                                           $(E)/rmgui.target
+# The notices of everything the module carries: the archives' and the faces'.
+$(SHOWCASE_WEB)/licenses/noto-OFL.txt: assets/fonts/OFL.txt \
+                                       $(E)/rmgui.target
 	@mkdir -p $(@D)
 	cp $(E)/licenses/* $(@D)/
 	cp assets/fonts/OFL.txt $@
@@ -449,16 +567,17 @@ $(SHOWCASE_WEB)/licenses/mononoki-OFL.txt: assets/fonts/OFL.txt \
 showcase-native: $(N)/rmgui-showcase
 
 showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
-              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/mononoki-OFL.txt
+              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/noto-OFL.txt
 
-check-showcase: showcase-native $(SHOWCASE_FONT)
-	sh tests/showcase.sh $(N)/showcase-check $(N)/rmgui-showcase
+check-showcase: showcase-native $(SHOWCASE_FACES)
+	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
+	    $(N)/rmgui-showcase
 
 clean:
 	rm -rf build
 
 .PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \
-        check-wasm check-wasm-eh check-native-san showcase-native \
+        check-wasm check-wasm-eh check-native-san check-lib showcase-native \
         showcase-web check-showcase clean
 .DELETE_ON_ERROR:
 
@@ -471,6 +590,7 @@ clean:
          $(E_CONFORMANCE_OBJS:.o=.d) \
          $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
-         $(N)/tests/stb_provider.d $(N)/tests/owner.d $(W)/tests/consumer.d \
-         $(W)/tests/stb_provider.d $(W)/tests/owner.d $(E)/tests/consumer.d \
-         $(E)/tests/stb_provider.d $(E)/tests/owner.d $(S)/tests/consumer.d
+         $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
+         $(W)/tests/stb_provider.d $(E)/tests/consumer.d \
+         $(E)/tests/stb_provider.d $(S)/tests/consumer.d \
+         $(foreach t,$(N) $(W) $(E) $(S),$(FX_TESTS:%=$(t)/tests/%.d))

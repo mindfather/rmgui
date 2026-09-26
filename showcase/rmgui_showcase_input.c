@@ -1,23 +1,35 @@
 /*
- * rmgui_showcase_input.c — pointer and keyboard dispatch: hit testing, focus,
- * activation and drags. Part of the showcase host; see
+ * rmgui_showcase_input.c — routing: pointer, wheel and keyboard events become
+ * rmgui_input_t events for the page's elements, whose input functions own
+ * hover, press, focus, selection and values; the host keeps its own controls
+ * (the DISABLED toggle, the top bar and the inspector), the SELECTED
+ * demonstration bit and the focus policy, and records what the last element
+ * made of its event for the status band. The Settings window's chrome sees
+ * every pointer event first. Part of the showcase host; see
  * rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
 
 #include <string.h>
 
-/* ------------------------------------------------------------------ input */
+/* ---------------------------------------------------------- hit testing */
+
+/* Whether the live page routes events to its exhibit cells at all. */
+static int exhibits_take_input(void)
+{
+    return PAGES[g.page].hooks->event != NULL;
+}
 
 /*
  * Hit testing walks the published snapshot in reverse paint order and uses the
- * library's own contour (uk_layout_contains), so the surface never keeps a
+ * library's own contour (rmgui_layout_contains), so the surface never keeps a
  * second idea of where a node is. Overlay paths are painted last, so an open
- * popup is hit before the row that anchors it.
+ * popup is hit before the row that anchors it. The Settings window is opaque:
+ * a point inside it that none of its controls take reaches nothing beneath.
  */
 int interactive_at(int x, int y)
 {
-    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     size_t i;
 
     if (snapshot == NULL)
@@ -27,180 +39,439 @@ int interactive_at(int x, int y)
         int interactive;
         switch (g.roles[index].role) {
         case ROLE_PAGE_TAB:
+        case ROLE_BANK_TAB:
+        case ROLE_STRIP_STEP:
+        case ROLE_SETTINGS_BUTTON:
         case ROLE_TOGGLE:
         case ROLE_GROUP_TAB:
-        case ROLE_FIELD_STEP:
         case ROLE_VAR_TRACK:
         case ROLE_VAR_STEP:
         case ROLE_VAR_CYCLE:
         case ROLE_VAR_VALUE:
         case ROLE_RESET:
         case ROLE_EXPORT:
+        case ROLE_IMPORT:
+        case ROLE_CHOICE:
+        case ROLE_CHOICE_OPTION:
             interactive = 1;
+            break;
+        case ROLE_EXHIBIT:
+            interactive = exhibits_take_input();
             break;
         case ROLE_SPECIMEN: {
             int slot = g.roles[index].specimen;
-            if (slot < 0) {
-                interactive = 0;
-                break;
-            }
-            switch (g.specimen_meta[slot].purpose) {
-            case SPEC_LIVE:
-            case SPEC_OPTION:
-            case SPEC_LIST_ROW:
-            case SPEC_RADIO:
-            case SPEC_PANEL_TAB:
-                interactive = 1;
-                break;
-            default:
-                interactive = 0;
-                break;
-            }
+            interactive = slot >= 0 &&
+                          g.specimen_meta[slot].purpose != SPEC_STATIC &&
+                          g.specimen_meta[slot].purpose != SPEC_KERNEL;
             break;
         }
+        case ROLE_SETTINGS:
+            if (rmgui_layout_contains(&snapshot->nodes[index], x, y))
+                return -1;
+            continue;
         default:
             interactive = 0;
             break;
         }
-        if (!interactive)
-            continue;
-        if (uk_layout_contains(&snapshot->nodes[index], x, y))
+        if (interactive &&
+            rmgui_layout_contains(&snapshot->nodes[index], x, y))
             return (int)index;
     }
     return -1;
 }
 
-/* The entry the focus is on, or NULL: the live text field, or the inspector
- * value being typed. One focus, one caret, one authority. */
-static uk_textentry_t *focused_entry(void)
+/* Who receives the events aimed at node `index`. */
+static target_t target_of(int index)
 {
-    int focus = focused_node();
-    if (focus < 0)
-        return NULL;
-    if (g.live_specimen >= 0 && focus == (int)g.specimen_nodes[g.live_specimen] &&
-        g.specimens[g.live_specimen].style_specimen &&
-        g.specimens[g.live_specimen].class_id == UI_STYLE_CLASS_FIELD)
-        return &g.field_entry;
-    if (g.roles[focus].role == ROLE_VAR_VALUE &&
-        g.value_row == g.roles[focus].variable)
-        return &g.value_entry;
-    return NULL;
+    if (index < 0)
+        return TARGET_NONE;
+    switch (g.roles[index].role) {
+    case ROLE_PAGE_TAB:
+        return TARGET_PAGE_STRIP;
+    case ROLE_BANK_TAB:
+        return TARGET_BANK_STRIP;
+    case ROLE_GROUP_TAB:
+        return TARGET_GROUP_STRIP;
+    case ROLE_EXHIBIT:
+        return exhibits_take_input() ? TARGET_EXHIBIT : TARGET_NONE;
+    case ROLE_SPECIMEN: {
+        int slot = g.roles[index].specimen;
+        if (slot < 0)
+            return TARGET_NONE;
+        switch (g.specimen_meta[slot].purpose) {
+        case SPEC_LIVE:
+        case SPEC_OPTION:
+            return TARGET_LIVE;
+        case SPEC_LIST_ROW:
+            return TARGET_LIST;
+        case SPEC_RADIO:
+            return TARGET_DENSITY;
+        case SPEC_PANEL_TAB:
+            return TARGET_PANEL_STRIP;
+        case SPEC_STATIC:
+        case SPEC_KERNEL:
+        default:
+            return TARGET_NONE;
+        }
+    }
+    case ROLE_CHOICE:
+    case ROLE_CHOICE_OPTION:
+        return (target_t)(TARGET_CHOICE + g.roles[index].cell);
+    case ROLE_VAR_VALUE:
+        return g.value_row == g.roles[index].variable ? TARGET_VALUE
+                                                      : TARGET_HOST;
+    case ROLE_STRIP_STEP:
+    case ROLE_SETTINGS_BUTTON:
+    case ROLE_TOGGLE:
+    case ROLE_VAR_TRACK:
+    case ROLE_VAR_STEP:
+    case ROLE_VAR_CYCLE:
+    case ROLE_RESET:
+    case ROLE_EXPORT:
+    case ROLE_IMPORT:
+        return TARGET_HOST;
+    default:
+        return TARGET_NONE;
+    }
 }
 
+/* The exhibit cell node `index` is, by node id; 0 for any other node. */
+static uint64_t exhibit_of(int index)
+{
+    if (index < 0 || target_of(index) != TARGET_EXHIBIT)
+        return 0;
+    return node_declared((size_t)index).id;
+}
+
+rmgui_rect_t node_rect(size_t index)
+{
+    const rmgui_layout_snapshot_node_t *node =
+        rmgui_layout_snapshot_node(&g.kernel, index);
+    rmgui_rect_t none = {0, 0, 0, 0};
+    return node != NULL ? node->rect : none;
+}
+
+void part_rects(role_kind_t role, spec_purpose_t purpose, rmgui_rect_t *parts,
+                size_t count)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t i;
+
+    memset(parts, 0, count * sizeof parts[0]);
+    if (snapshot == NULL)
+        return;
+    for (i = 0; i < snapshot->node_count; ++i) {
+        const node_role_t *r = &g.roles[i];
+        int part = -1;
+        if (r->role != role)
+            continue;
+        if (role == ROLE_SPECIMEN) {
+            if (r->specimen < 0 || g.specimen_meta[r->specimen].purpose != purpose)
+                continue;
+            part = g.specimen_meta[r->specimen].index;
+        } else if (role == ROLE_PAGE_TAB) {
+            part = r->page - bank_first(bank_of(g.page));
+        } else {
+            part = r->page;
+        }
+        if (part >= 0 && (size_t)part < count)
+            parts[part] = snapshot->nodes[i].rect;
+    }
+}
+
+rmgui_input_t pointer_event(rmgui_input_kind_t kind, int x, int y)
+{
+    rmgui_input_t in;
+    memset(&in, 0, sizeof in);
+    in.kind = kind;
+    in.u.pointer.x = x;
+    in.u.pointer.y = y;
+    return in;
+}
+
+/* 1 when the live element is inside a published POPUP layer: its popup is
+ * the element itself. */
+static int live_is_popped(void)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    int index;
+    int depth;
+    size_t i;
+
+    if (snapshot == NULL || live_class() != RMGUI_STYLE_CLASS_CONTEXT_MENU)
+        return 0;
+    index = (int)g.specimen_nodes[g.live_specimen];
+    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+        for (i = 0; i < snapshot->overlay_count; ++i) {
+            if (snapshot->overlay_layers[i].node == (uint16_t)index &&
+                snapshot->overlay_layers[i].mode == RMGUI_LAYOUT_OVERLAY_MODE_POPUP)
+                return 1;
+        }
+        index = rmgui_layout_links(&g.kernel, (size_t)index).parent;
+    }
+    return 0;
+}
+
+/* The target whose popup is open: while published it sees every press, wheel
+ * and key first. */
+static target_t popup_target(void)
+{
+    int choice;
+
+    if (g.dropdown.open || live_is_popped())
+        return TARGET_LIVE;
+    for (choice = 0; choice < CHOICE_COUNT; ++choice) {
+        if (g.choice_dropdown[choice].open)
+            return (target_t)(TARGET_CHOICE + choice);
+    }
+    return TARGET_NONE;
+}
+
+/* 1 when `target` is one of the Settings window's choice rows. */
+static int is_choice(target_t target)
+{
+    return target >= TARGET_CHOICE && target <= TARGET_CHOICE_LAST;
+}
+
+static rmgui_input_t plain_event(rmgui_input_kind_t kind)
+{
+    rmgui_input_t in;
+    memset(&in, 0, sizeof in);
+    in.kind = kind;
+    return in;
+}
+
+/* ------------------------------------------------------- the input line */
+
+/* Set while the pointer is replayed against a rebuilt tree: that replay is
+ * not input, so the input line does not record it. */
+static int replaying;
+
+void note_event(const rmgui_input_t *in)
+{
+    if (replaying)
+        return;
+    if (g.input.trail_frame != g.frame_serial) {
+        g.input.trail_count = 0;
+        g.input.trail_frame = g.frame_serial;
+    }
+    if (g.input.trail_count == 0 ||
+        g.input.trail[g.input.trail_count - 1] != in->kind) {
+        if (g.input.trail_count < (int)(sizeof g.input.trail /
+                                        sizeof g.input.trail[0]))
+            ++g.input.trail_count;
+        g.input.trail[g.input.trail_count - 1] = in->kind;
+    }
+    g.input.seen = 1;
+    g.input.kind = in->kind;
+    if (in->kind == RMGUI_INPUT_KIND_KEY) {
+        g.input.key = in->u.key.key;
+        g.input.mods = in->u.key.mods;
+    }
+    g.input.notches_x = in->kind == RMGUI_INPUT_KIND_WHEEL
+                            ? in->u.wheel.notches_x : 0;
+    g.input.notches_y = in->kind == RMGUI_INPUT_KIND_WHEEL
+                            ? in->u.wheel.notches_y : 0;
+    g.input.text_bytes = in->kind == RMGUI_INPUT_KIND_TEXT ? in->u.text.length
+                                                           : 0u;
+    g.input.element = NULL;
+    g.input.reported = 0;
+}
+
+void note_result(const char *element, rmgui_input_result_t r)
+{
+    if (replaying)
+        return;
+    g.input.element = element;
+    g.input.reported = 1;
+    g.input.result = r;
+}
+
+/* ------------------------------------------------------------- delivery */
+
 /*
- * Focus owns the entries: a value row being typed commits when the focus
- * leaves it, and the row the focus lands on starts
- * editing. Called after every focus change, from one place.
+ * LEFT on the page strip's first tab and RIGHT on its last step into the
+ * neighbouring bank, so the keyboard walks every page in order and wraps from
+ * the last page to the first. 1, with *r the strip's CHANGE, when `in` was
+ * such a step; 0 leaves it to the strip.
  */
-static void sync_entry_focus(void)
+static int step_across_banks(const rmgui_input_t *in, rmgui_input_result_t *r)
+{
+    int step;
+    int page;
+
+    if (in->kind != RMGUI_INPUT_KIND_KEY)
+        return 0;
+    if (in->u.key.key == RMGUI_INPUT_KEY_LEFT && g.tabs.selected == 0)
+        step = -1;
+    else if (in->u.key.key == RMGUI_INPUT_KEY_RIGHT &&
+             g.tabs.selected + 1u == g.tabs.count)
+        step = 1;
+    else
+        return 0;
+    page = (g.page + step + RMGUI_SHOWCASE_PAGE_COUNT) % RMGUI_SHOWCASE_PAGE_COUNT;
+    if (bank_of(page) == bank_of(g.page))
+        return 0;
+    memset(r, 0, sizeof *r);
+    r->consumed = 1;
+    if (rmgui_showcase_select_page(page) != 0)
+        return 1;
+    r->kind = RMGUI_INPUT_RESULT_CHANGE;
+    r->value = page - bank_first(bank_of(page));
+    r->repaint = 1;
+    return 1;
+}
+
+/* One event to the exhibit cell whose node id is `cell_id`, through the
+ * page's event hook. */
+static rmgui_input_result_t deliver_exhibit(uint64_t cell_id,
+                                            const rmgui_input_t *in)
+{
+    rmgui_input_result_t r;
+    size_t index = 0;
+
+    memset(&r, 0, sizeof r);
+    if (!exhibits_take_input() ||
+        rmgui_layout_find(&g.kernel, cell_id, &index) != 0 ||
+        g.roles[index].role != ROLE_EXHIBIT)
+        return r;
+    r.consumed = PAGES[g.page].hooks->event(index, g.roles[index].cell, in) != 0;
+    return r;
+}
+
+/* One event to one target's element (an exhibit target is the cell whose
+ * node id is `cell_id`), and the page's response to it. */
+static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
+                                    const rmgui_input_t *in)
+{
+    rmgui_rect_t parts[RMGUI_TAB_MAX];
+    rmgui_input_result_t r;
+
+    memset(&r, 0, sizeof r);
+    /* A target whose element is not on the surface receives nothing. */
+    if (target == TARGET_NONE || target == TARGET_HOST ||
+        (target == TARGET_VALUE &&
+         (g.value_row < 0 || g.value_row >= g.variable_count)) ||
+        (target == TARGET_GROUP_STRIP && !playground_active()) ||
+        (is_choice(target) && !settings_is_open()))
+        return r;
+    note_event(in);
+    if (is_choice(target))
+        return settings_choice_deliver((settings_choice_t)(target - TARGET_CHOICE),
+                                       in);
+    switch (target) {
+    case TARGET_LIVE:
+    case TARGET_PANEL_STRIP:
+    case TARGET_DENSITY:
+    case TARGET_LIST:
+        return class_deliver(target, in);
+    case TARGET_EXHIBIT:
+        return deliver_exhibit(cell_id, in);
+    case TARGET_PAGE_STRIP:
+        if (step_across_banks(in, &r)) {
+            note_result("page-strip", r);
+            break;
+        }
+        part_rects(ROLE_PAGE_TAB, SPEC_STATIC, parts, RMGUI_TAB_MAX);
+        r = SHOW(rmgui_tab_input)(&g.tabs, &parts[g.tabs.first_visible], in);
+        note_result("page-strip", r);
+        if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
+            (void)rmgui_showcase_select_page(bank_first(bank_of(g.page)) + r.value);
+        break;
+    case TARGET_BANK_STRIP:
+        part_rects(ROLE_BANK_TAB, SPEC_STATIC, parts, BANK_COUNT);
+        r = rmgui_tab_input(&g.bank_tabs, &parts[g.bank_tabs.first_visible], in);
+        note_result("bank-strip", r);
+        if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
+            (void)rmgui_showcase_select_page(bank_first((bank_t)r.value));
+        break;
+    case TARGET_GROUP_STRIP:
+        part_rects(ROLE_GROUP_TAB, SPEC_STATIC, parts, RMGUI_TAB_MAX);
+        r = rmgui_tab_input(&g.group_tabs, parts, in);
+        note_result("group-strip", r);
+        if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
+            (void)rmgui_showcase_select_group(r.value);
+        break;
+    case TARGET_VALUE:
+        r = rmgui_field_input(&g.value_entry, &g.value_layout,
+                              node_rect(g.variable_values[g.value_row]), in);
+        note_result("value-entry", r);
+        if (r.kind == RMGUI_INPUT_RESULT_SUBMIT)
+            commit_value_edit(1);
+        else if (r.kind == RMGUI_INPUT_RESULT_CANCEL)
+            commit_value_edit(0);
+        if (r.consumed && in->kind != RMGUI_INPUT_KIND_POINTER_MOVE)
+            g.caret_epoch_ms = g.clock_ms;
+        break;
+    case TARGET_NONE:
+    case TARGET_HOST:
+    default:
+        break;
+    }
+    return r;
+}
+
+/* --------------------------------------------------------------- focus */
+
+/*
+ * Focus is the kernel's; the elements learn of it here. A value row the focus
+ * leaves commits what was typed, the row it lands on starts editing, and the
+ * element that lost the focus hears FOCUS_OUT before the one that gained it
+ * hears FOCUS_IN. Host controls carry no element state: the host paints their
+ * FOCUSED from the kernel directly.
+ */
+static void sync_focus(void)
 {
     int focus = focused_node();
     int row = focus >= 0 && g.roles[focus].role == ROLE_VAR_VALUE
                   ? g.roles[focus].variable : -1;
+    target_t target;
+    uint64_t cell_id;
+    rmgui_input_t in;
+
     if (g.value_row >= 0 && g.value_row != row) {
         commit_value_edit(1);
         g.value_row = -1;
     }
     if (row >= 0 && g.value_row != row)
         begin_value_edit(row);
-    g.entry_focus_id = focus >= 0 ? g.kernel.nodes[focus].id : 0;
-    g.caret_epoch = g.caret_frame;
-}
-
-static void set_focus(int index)
-{
-    if (index >= 0 && g.kernel.nodes[index].focusable)
-        (void)uk_focus_set(&g.kernel, (size_t)index);
-    sync_entry_focus();
-}
-
-/* The live slider's value from a pointer x, through the same inverse the
- * inspector's tracks use: the thumb centre travels the track. */
-static void drag_live_slider(int x)
-{
-    const rmgui_specimen_t *spec;
-    ui_style_resolved_t rs;
-    const ui_style_snapshot_t *style = ui_style_current();
-    uk_rect_t top;
-    int track_x;
-    int track_w;
-    long offset;
-    int value;
-
-    if (g.live_specimen < 0 || style == NULL)
-        return;
-    spec = &g.specimens[g.live_specimen];
-    if (ui_style_metrics(style, UI_STYLE_CLASS_SLIDER, spec->states,
-                         SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
-        return;
-    top = top_half(spec->rect);
-    track_x = top.x + rs.thumb_w / 2;
-    track_w = top.w - rs.thumb_w;
-    if (track_w <= 0)
-        return;
-    offset = (long)x - track_x;
-    if (offset < 0)
-        offset = 0;
-    if (offset > track_w)
-        offset = track_w;
-    value = (int)((offset * SLIDER_MAX + track_w / 2) / track_w);
-    if (value == g.live_value)
-        return;
-    g.live_value = value;
-    emit_value("change", "value=%d of %d", g.live_value, SLIDER_MAX);
-}
-
-/* What the live element does when it is activated, on top of the selection
- * toggle every live element shares: this is where the page's elements EMIT. */
-static void activate_live(void)
-{
-    const rmgui_specimen_t *spec = &g.specimens[g.live_specimen];
-    switch (spec->class_id) {
-    case UI_STYLE_CLASS_BUTTON:
-        ++g.activations;
-        emit_value("activate", "count=%d", g.activations);
-        g.live_selected = !g.live_selected;
-        break;
-    case UI_STYLE_CLASS_DROPDOWN:
-        g.dropdown_open = !g.dropdown_open;
-        g.structure_dirty = 1;
-        emit_value("change", "open=%d", g.dropdown_open);
-        g.live_selected = !g.live_selected;
-        break;
-    case UI_STYLE_CLASS_RADIO:
-        g.live_checked = !g.live_checked;
-        emit_value("change", "checked=%d", g.live_checked);
-        g.live_selected = !g.live_selected;
-        break;
-    case UI_STYLE_CLASS_WINDOW_FRAME:
-        /* The close face is a rect the chrome catalog produced, not a node:
-         * a click inside it is the window's control, not the cell's
-         * selection. */
-        if (g.frame_chrome_valid &&
-            rect_contains(g.frame_chrome.close_button, g.pointer_x,
-                          g.pointer_y)) {
-            emit_value("activate", "control=close");
-            break;
-        }
-        if (g.frame_chrome_valid &&
-            rect_contains(g.frame_chrome.minimize_button, g.pointer_x,
-                          g.pointer_y)) {
-            emit_value("activate", "control=minimize");
-            break;
-        }
-        g.live_selected = !g.live_selected;
-        break;
-    case UI_STYLE_CLASS_SLIDER:
-    case UI_STYLE_CLASS_FIELD:
-    case UI_STYLE_CLASS_TAB:
-    case UI_STYLE_CLASS_LIST_ROW:
-    default:
-        g.live_selected = !g.live_selected;
-        break;
+    target = target_of(focus);
+    cell_id = exhibit_of(focus);
+    if (target == TARGET_HOST)
+        target = TARGET_NONE;
+    if (target != g.focus_target || cell_id != g.focus_exhibit) {
+        in = plain_event(RMGUI_INPUT_KIND_FOCUS_OUT);
+        (void)deliver(g.focus_target, g.focus_exhibit, &in);
+        in = plain_event(RMGUI_INPUT_KIND_FOCUS_IN);
+        (void)deliver(target, cell_id, &in);
+        g.focus_target = target;
+        g.focus_exhibit = cell_id;
+        g.caret_epoch_ms = g.clock_ms;
     }
 }
 
-static void activate(int index)
+/*
+ * Focus follows a completed primary click: the focusable node it completed
+ * on (`index`) takes it; any other click (index -1, a node that takes no
+ * focus, or one an open popup's scope refuses) clears it, together with the
+ * ids that would carry it across the next rebuild.
+ */
+static void click_focus(int index)
+{
+    if (index < 0 || SHOW(rmgui_focus_set)(&g.kernel, (size_t)index) != 0) {
+        (void)SHOW(rmgui_focus_clear)(&g.kernel);
+        g.focus_id = 0;
+        g.focus_invoker = 0;
+        g.focus_in_settings = 0;
+    }
+    sync_focus();
+}
+
+/* ------------------------------------------------------- host controls */
+
+/* A completed click (or SPACE/ENTER) on one of the host's own controls, or on
+ * a strip tab the keyboard reached, which selects it. */
+static void activate_host(int index)
 {
     if (index < 0)
         return;
@@ -208,52 +479,26 @@ static void activate(int index)
     case ROLE_PAGE_TAB:
         (void)rmgui_showcase_select_page(g.roles[index].page);
         break;
-    case ROLE_TOGGLE:
-        g.live_disabled = !g.live_disabled;
+    case ROLE_BANK_TAB:
+        (void)rmgui_showcase_select_page(bank_first((bank_t)g.roles[index].page));
         break;
-    case ROLE_SPECIMEN: {
-        int slot = g.roles[index].specimen;
-        int which = g.specimen_meta[slot].index;
-        switch (g.specimen_meta[slot].purpose) {
-        case SPEC_LIVE:
-            activate_live();
-            break;
-        case SPEC_OPTION:
-            g.dropdown_selected = which;
-            g.dropdown_open = 0;
-            g.structure_dirty = 1;
-            emit_value("change", "selected=%d label=\"%s\"", which,
-                       DROPDOWN_LABELS[which]);
-            break;
-        case SPEC_LIST_ROW:
-            g.list_selected = which;
-            emit_value("change", "row=%d label=\"%s\"", which,
-                       LIST_LABELS[which]);
-            break;
-        case SPEC_RADIO:
-            g.live_density = which;
-            emit_value("change", "group=density value=\"%s\"",
-                       DENSITY_LABELS[which]);
-            break;
-        case SPEC_PANEL_TAB: {
-            uint64_t focus = 0;
-            if (uk_content_tabs_select(&g.panel_tabs, (size_t)which, 0, 0,
-                                       &focus) == 0)
-                emit_value("change", "selected=%d label=\"%s\"", which,
-                           PANEL_LABELS[which]);
-            break;
-        }
-        default:
-            break;
-        }
+    case ROLE_STRIP_STEP:
+        (void)rmgui_showcase_select_page(
+            (g.page + g.roles[index].channel + RMGUI_SHOWCASE_PAGE_COUNT) %
+            RMGUI_SHOWCASE_PAGE_COUNT);
         break;
-    }
+    case ROLE_SETTINGS_BUTTON:
+        settings_toggle();
+        break;
     case ROLE_GROUP_TAB:
         (void)rmgui_showcase_select_group(g.roles[index].page);
         break;
-    case ROLE_FIELD_STEP:
-        (void)rmgui_showcase_select_field_page(g.field_page +
-                                               g.roles[index].channel);
+    case ROLE_TOGGLE:
+        g.live_disabled = !g.live_disabled;
+        apply_live_disabled();
+        break;
+    case ROLE_SPECIMEN:
+        class_activate(g.roles[index].specimen);
         break;
     case ROLE_VAR_STEP: {
         int variable = g.roles[index].variable;
@@ -265,21 +510,21 @@ static void activate(int index)
         int variable = g.roles[index].variable;
         (void)rmgui_showcase_variable_set(
             variable, 0,
-            (g.variables[variable].value + 1) % (int)UI_STYLE_TEXT_COUNT);
+            (g.variables[variable].value + 1) %
+                (g.variables[variable].kind == RMGUI_VAR_SPRING
+                     ? (int)RMGUI_STYLE_SPRING_COUNT : (int)RMGUI_STYLE_TEXT_COUNT));
         break;
     }
-    case ROLE_VAR_VALUE:
-        /* Focus started the edit; activating it again only re-selects the
-         * text, which is what clicking a focused field does. */
-        if (g.value_row == g.roles[index].variable)
-            uk_textentry_select_all(&g.value_entry);
-        break;
     case ROLE_RESET:
         (void)rmgui_showcase_reset();
         break;
     case ROLE_EXPORT:
         (void)rmgui_showcase_export();
         break;
+    case ROLE_IMPORT:
+        ++g.import_serial;
+        break;
+    case ROLE_VAR_VALUE:
     case ROLE_NONE:
     default:
         break;
@@ -299,19 +544,53 @@ static void drag_track(int index, int x)
         value_from_track(&g.variables[role->variable], role->channel, x));
 }
 
-static int live_slider_node(int index)
+static int is_live_node(int index)
 {
-    int slot;
-    if (index < 0 || g.roles[index].role != ROLE_SPECIMEN)
-        return 0;
-    slot = g.roles[index].specimen;
-    return slot >= 0 && g.specimen_meta[slot].purpose == SPEC_LIVE &&
-           g.specimens[slot].style_specimen &&
-           g.specimens[slot].class_id == UI_STYLE_CLASS_SLIDER;
+    return index >= 0 && g.live_specimen >= 0 &&
+           (size_t)index == g.specimen_nodes[g.live_specimen];
+}
+
+/* The SELECTED demonstration bit a completed activation of the live element
+ * toggles, on every page whose element does not own a selection. */
+static void toggle_live_selected(void)
+{
+    if (live_class() != RMGUI_STYLE_CLASS_CHOICE)
+        g.live_selected = !g.live_selected;
+}
+
+/* --------------------------------------------------------------- pointer */
+
+/* Pointer ownership after a move: the element holding a press sees every
+ * move, the element under the pointer sees it too, and the one the pointer
+ * left hears LEAVE unless it is the one holding the press. A pointer the
+ * Settings window's chrome took (`covered`) is over no page element. */
+static void route_move(int x, int y, int covered)
+{
+    rmgui_input_t in = pointer_event(RMGUI_INPUT_KIND_POINTER_MOVE, x, y);
+    int hit = g.pointer_inside && !covered ? interactive_at(x, y) : -1;
+    target_t target = target_of(hit);
+    uint64_t cell_id = exhibit_of(hit);
+
+    g.hover_node = hit;
+    if (g.press_target != TARGET_NONE)
+        (void)deliver(g.press_target, g.press_exhibit, &in);
+    if (target != g.hover_target || cell_id != g.hover_exhibit) {
+        if (g.hover_target != g.press_target ||
+            g.hover_exhibit != g.press_exhibit) {
+            rmgui_input_t leave = plain_event(RMGUI_INPUT_KIND_POINTER_LEAVE);
+            (void)deliver(g.hover_target, g.hover_exhibit, &leave);
+        }
+        g.hover_target = target;
+        g.hover_exhibit = cell_id;
+    }
+    if (target != g.press_target || cell_id != g.press_exhibit)
+        (void)deliver(target, cell_id, &in);
 }
 
 void rmgui_showcase_pointer_move(int x, int y)
 {
+    rmgui_input_t in = pointer_event(RMGUI_INPUT_KIND_POINTER_MOVE, x, y);
+
     if (!g.ready)
         return;
     g.pointer_x = x;
@@ -321,40 +600,72 @@ void rmgui_showcase_pointer_move(int x, int y)
         drag_track(g.press_node, x);
         return;
     }
-    if (g.press_node >= 0 && live_slider_node(g.press_node)) {
-        drag_live_slider(x);
-        return;
-    }
-    g.hover_node = g.pointer_inside ? interactive_at(x, y) : -1;
+    route_move(x, y, settings_pointer(&in));
+}
+
+/* A press or release the Settings window's chrome took: no page element
+ * holds the press. */
+static void end_page_press(int down)
+{
+    g.pointer_down = down;
+    g.press_node = -1;
+    g.press_target = TARGET_NONE;
+    g.press_exhibit = 0;
 }
 
 void rmgui_showcase_pointer_button(int x, int y, int down)
 {
+    rmgui_input_t in;
+    rmgui_input_result_t r;
     int hit;
+    target_t target;
+    uint64_t cell_id;
+
     if (!g.ready)
         return;
     if (!down && g.press_node >= 0 &&
         g.roles[g.press_node].role == ROLE_VAR_TRACK) {
         /* The drag installed every value the pointer passed through, so the
          * release only ends it — re-writing the same value here would count a
-         * second edit for one gesture. */
-        g.press_node = -1;
-        g.pointer_down = 0;
+         * second edit for one gesture. A track takes no focus. */
+        end_page_press(0);
+        click_focus(-1);
         rmgui_showcase_pointer_move(x, y);
         return;
     }
     rmgui_showcase_pointer_move(x, y);
+    in = pointer_event(down ? RMGUI_INPUT_KIND_POINTER_PRESS
+                            : RMGUI_INPUT_KIND_POINTER_RELEASE,
+                       x, y);
+    /* A page element holding the press owns its release wherever it lands:
+     * the window owns only presses that began on its chrome, whose controls
+     * take no focus. */
+    if ((down || g.press_target == TARGET_NONE) && settings_pointer(&in)) {
+        end_page_press(down);
+        if (!down)
+            click_focus(-1);
+        return;
+    }
     hit = g.hover_node;
+    target = g.hover_target;
+    cell_id = g.hover_exhibit;
     if (down) {
+        /* An open popup sees every press first: one outside it closes it and
+         * is then routed on to what is under the pointer. */
+        if (popup_target() != TARGET_NONE && target != popup_target())
+            (void)deliver(popup_target(), 0, &in);
         g.press_node = hit;
+        g.press_target = target;
+        g.press_exhibit = cell_id;
         g.pointer_down = 1;
-        if (hit >= 0 && g.roles[hit].role == ROLE_VAR_TRACK)
+        if (target == TARGET_HOST)
             drag_track(hit, x);
-        else if (live_slider_node(hit))
-            drag_live_slider(x);
+        else
+            (void)deliver(target, cell_id, &in);
         return;
     }
     g.pointer_down = 0;
+    memset(&r, 0, sizeof r);
     if (hit >= 0 && hit == g.press_node) {
         /*
          * Focus follows the completed click, not the press: pressing a
@@ -362,119 +673,177 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
          * label must report HOVER+PRESSED while it is in flight rather than
          * claiming the focus too early.
          */
-        set_focus(hit);
-        activate(hit);
+        click_focus(hit);
+        if (g.press_target == TARGET_HOST)
+            activate_host(hit);
+    } else {
+        click_focus(-1);
     }
+    if (g.press_target != TARGET_HOST)
+        r = deliver(g.press_target, g.press_exhibit, &in);
+    if (hit >= 0 && hit == g.press_node && is_live_node(hit) &&
+        !(live_class() == RMGUI_STYLE_CLASS_WINDOW &&
+          r.kind == RMGUI_INPUT_RESULT_ACTION))
+        toggle_live_selected();
     g.press_node = -1;
+    g.press_target = TARGET_NONE;
+    g.press_exhibit = 0;
 }
 
 void rmgui_showcase_pointer_leave(void)
 {
+    rmgui_input_t in = plain_event(RMGUI_INPUT_KIND_POINTER_LEAVE);
+    uint64_t hovered = g.hover_exhibit;
+    uint64_t pressed = g.press_exhibit;
+    target_t target;
+
     if (!g.ready)
         return;
+    (void)settings_pointer(&in);
     g.pointer_inside = 0;
     g.pointer_down = 0;
     g.hover_node = -1;
     g.press_node = -1;
+    g.hover_target = g.press_target = TARGET_NONE;
+    g.hover_exhibit = g.press_exhibit = 0;
+    for (target = TARGET_LIVE; target < TARGET_EXHIBIT; ++target)
+        (void)deliver(target, 0, &in);
+    if (hovered != 0)
+        (void)deliver(TARGET_EXHIBIT, hovered, &in);
+    if (pressed != 0 && pressed != hovered)
+        (void)deliver(TARGET_EXHIBIT, pressed, &in);
 }
 
-static void field_changed(void)
+/*
+ * A rebuilt tree has new indices. The elements hear whether they still hold
+ * the focus (build_page re-found it by id), and pointer ownership is
+ * recovered from the retained pointer position rather than dropped: opening
+ * a popup must not make the element under the cursor forget it is hovered
+ * (or pressed). Only a press a page element holds is recovered: one the
+ * Settings window's chrome holds stays the window's wherever the pointer
+ * is. Neither is input, so the input line records neither: after a click
+ * opens the dropdown it still reports the click's OPEN.
+ */
+void input_rebuilt(void)
 {
-    emit_value("change", "text=\"%s\"", g.field_text);
+    replaying = 1;
+    sync_focus();
+    g.hover_node = g.pointer_inside
+                       ? interactive_at(g.pointer_x, g.pointer_y) : -1;
+    g.press_node = g.pointer_down && g.press_target != TARGET_NONE
+                       ? g.hover_node : -1;
+    if (!g.pointer_down && g.pointer_inside)
+        route_move(g.pointer_x, g.pointer_y, 0);
+    replaying = 0;
 }
 
-void rmgui_showcase_key(int key)
+void rmgui_showcase_wheel(int x, int y, int notches_x, int notches_y)
 {
-    uk_textentry_t *entry = focused_entry();
-    uint64_t focus = 0;
-    size_t target = 0;
+    rmgui_input_t in;
+    int hit;
+    target_t target;
 
     if (!g.ready)
         return;
-    switch (key) {
-    case RMGUI_KEY_TAB:
-    case RMGUI_KEY_SHIFT_TAB:
-        if (uk_focus_traverse(&g.kernel, g.page_root,
-                              key == RMGUI_KEY_TAB ? 1 : -1, &target) == 0) {
-            (void)uk_focus_set(&g.kernel, target);
-            sync_entry_focus();
-        }
+    memset(&in, 0, sizeof in);
+    in.kind = RMGUI_INPUT_KIND_WHEEL;
+    in.u.wheel.x = x;
+    in.u.wheel.y = y;
+    in.u.wheel.notches_x = notches_x;
+    in.u.wheel.notches_y = notches_y;
+    if (settings_pointer(&in))
+        return;
+    hit = interactive_at(x, y);
+    target = target_of(hit);
+    /* An open popup sees the wheel first, wherever the pointer is. */
+    if (popup_target() != TARGET_NONE && target != popup_target() &&
+        deliver(popup_target(), 0, &in).consumed)
+        return;
+    (void)deliver(target, exhibit_of(hit), &in);
+}
+
+/* ------------------------------------------------------------- keyboard */
+
+static rmgui_input_t key_event(rmgui_input_key_t key, unsigned mods)
+{
+    rmgui_input_t in;
+    memset(&in, 0, sizeof in);
+    in.kind = RMGUI_INPUT_KIND_KEY;
+    in.u.key.key = key;
+    in.u.key.mods = mods;
+    return in;
+}
+
+/* TAB and SHIFT+TAB move the focus through the published tree: the page, then
+ * any overlay layer that takes focus, wrapping. */
+static void traverse(unsigned mods)
+{
+    rmgui_focus_direction_t direction = (mods & RMGUI_INPUT_MOD_SHIFT) != 0
+                                            ? RMGUI_FOCUS_DIRECTION_PREVIOUS
+                                            : RMGUI_FOCUS_DIRECTION_NEXT;
+    size_t target = 0;
+    if (settings_prepare_traversal() != 0)
+        return;
+    if (SHOW(rmgui_focus_traverse)(&g.kernel, g.root, direction, &target) != 0)
+        return;
+    g.input.traversed = 1;
+    g.input.direction = direction;
+    sync_focus();
+}
+
+void rmgui_showcase_key(int key, unsigned mods)
+{
+    static const rmgui_input_key_t KEYS[RMGUI_SHOWCASE_KEY_COUNT] = {
+        RMGUI_INPUT_KEY_TAB,       RMGUI_INPUT_KEY_TAB,
+        RMGUI_INPUT_KEY_LEFT,      RMGUI_INPUT_KEY_RIGHT,
+        RMGUI_INPUT_KEY_HOME,      RMGUI_INPUT_KEY_END,
+        RMGUI_INPUT_KEY_SPACE,     RMGUI_INPUT_KEY_ENTER,
+        RMGUI_INPUT_KEY_BACKSPACE, RMGUI_INPUT_KEY_DELETE,
+        RMGUI_INPUT_KEY_ESCAPE,    RMGUI_INPUT_KEY_UP,
+        RMGUI_INPUT_KEY_DOWN,      RMGUI_INPUT_KEY_PAGE_UP,
+        RMGUI_INPUT_KEY_PAGE_DOWN};
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+    int focus;
+
+    if (!g.ready || key < 0 || key >= RMGUI_SHOWCASE_KEY_COUNT)
+        return;
+    mods &= RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL;
+    if (key == RMGUI_SHOWCASE_KEY_SHIFT_TAB)
+        mods |= RMGUI_INPUT_MOD_SHIFT;
+    in = key_event(KEYS[key], mods);
+    /* An open popup sees every key first. */
+    if (popup_target() != TARGET_NONE && g.focus_target != popup_target() &&
+        deliver(popup_target(), 0, &in).consumed)
+        return;
+    r = deliver(g.focus_target, g.focus_exhibit, &in);
+    focus = focused_node();
+    /* SPACE and ENTER on the live element are its activation, which toggles
+     * the demonstration bit whatever the element made of the key; the field
+     * types the space and submits instead. */
+    if ((in.u.key.key == RMGUI_INPUT_KEY_SPACE ||
+         in.u.key.key == RMGUI_INPUT_KEY_ENTER) &&
+        is_live_node(focus) && live_class() != RMGUI_STYLE_CLASS_TEXT_FIELD) {
+        toggle_live_selected();
+        return;
+    }
+    if (r.consumed)
+        return;
+    switch (in.u.key.key) {
+    case RMGUI_INPUT_KEY_TAB:
+        traverse(mods);
         break;
-    case RMGUI_KEY_LEFT:
-    case RMGUI_KEY_RIGHT:
-        /* A focused entry owns the motion keys; with no caret on the page
-         * they are the page strip's. */
-        if (entry != NULL) {
-            uk_textentry_move(entry, key == RMGUI_KEY_RIGHT ? 1 : -1, 0);
-            g.caret_epoch = g.caret_frame;
-            break;
-        }
-        if (uk_content_tabs_navigate(&g.tabs,
-                                     key == RMGUI_KEY_RIGHT ? 1 : -1, 0, 0,
-                                     &focus) == 0)
-            (void)rmgui_showcase_select_page((int)g.tabs.selected);
+    case RMGUI_INPUT_KEY_LEFT:
+    case RMGUI_INPUT_KEY_RIGHT:
+    case RMGUI_INPUT_KEY_HOME:
+    case RMGUI_INPUT_KEY_END:
+        /* Motion the focused element did not use is the page strip's. */
+        if (g.focus_target != TARGET_PAGE_STRIP)
+            (void)deliver(TARGET_PAGE_STRIP, 0, &in);
         break;
-    case RMGUI_KEY_HOME:
-    case RMGUI_KEY_END:
-        if (entry != NULL) {
-            uk_textentry_move(entry, 0, key == RMGUI_KEY_HOME ? -1 : 1);
-            g.caret_epoch = g.caret_frame;
-            break;
-        }
-        if (uk_content_tabs_navigate(&g.tabs, 0,
-                                     key == RMGUI_KEY_HOME ? 1 : -1, 0,
-                                     &focus) == 0)
-            (void)rmgui_showcase_select_page((int)g.tabs.selected);
-        break;
-    case RMGUI_KEY_SPACE:
-        if (entry != NULL) {
-            if (uk_textentry_insert(entry, " ", 1u) == 1 &&
-                entry == &g.field_entry)
-                field_changed();
-            g.caret_epoch = g.caret_frame;
-            break;
-        }
-        activate(focused_node());
-        break;
-    case RMGUI_KEY_ENTER:
-        if (entry == &g.value_entry) {
-            commit_value_edit(1);
-            break;
-        }
-        if (entry == &g.field_entry) {
-            emit_value("submit", "text=\"%s\"", g.field_text);
-            break;
-        }
-        activate(focused_node());
-        break;
-    case RMGUI_KEY_BACKSPACE:
-        if (entry != NULL && uk_textentry_backspace(entry) == 1 &&
-            entry == &g.field_entry)
-            field_changed();
-        g.caret_epoch = g.caret_frame;
-        break;
-    case RMGUI_KEY_DELETE:
-        if (entry != NULL) {
-            size_t start = 0;
-            size_t end = 0;
-            int changed;
-            if (uk_textentry_selection(entry, &start, &end)) {
-                changed = uk_textentry_delete_selection(entry) == 1;
-            } else {
-                uk_textentry_move(entry, 1, 0);
-                changed = uk_textentry_backspace(entry) == 1;
-            }
-            if (changed && entry == &g.field_entry)
-                field_changed();
-            g.caret_epoch = g.caret_frame;
-        }
-        break;
-    case RMGUI_KEY_ESCAPE:
-        /* A half-typed value reverts; a field only drops its selection. */
-        if (entry == &g.value_entry)
-            commit_value_edit(0);
-        else if (entry != NULL)
-            uk_textentry_select_none(entry);
+    case RMGUI_INPUT_KEY_SPACE:
+    case RMGUI_INPUT_KEY_ENTER:
+        activate_host(focus);
         break;
     default:
         break;
@@ -483,17 +852,35 @@ void rmgui_showcase_key(int key)
 
 void rmgui_showcase_text(const char *utf8)
 {
-    uk_textentry_t *entry;
-    size_t length;
+    rmgui_input_t in;
 
-    if (!g.ready || utf8 == NULL)
+    if (!g.ready || utf8 == NULL || utf8[0] == '\0')
         return;
-    entry = focused_entry();
-    length = strlen(utf8);
-    if (entry == NULL || length == 0)
+    if (g.focus_target != TARGET_VALUE && g.focus_target != TARGET_EXHIBIT &&
+        !(g.focus_target == TARGET_LIVE &&
+          live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD))
         return;
-    if (uk_textentry_insert(entry, utf8, length) == 1 &&
-        entry == &g.field_entry)
-        field_changed();
-    g.caret_epoch = g.caret_frame;
+    memset(&in, 0, sizeof in);
+    in.kind = RMGUI_INPUT_KIND_TEXT;
+    in.u.text.utf8 = utf8;
+    in.u.text.length = strlen(utf8);
+    (void)deliver(g.focus_target, g.focus_exhibit, &in);
+}
+
+int rmgui_showcase_paste_text(const char *text, size_t length)
+{
+    if (!g.ready || text == NULL)
+        return -1;
+    if (g.focus_target == TARGET_VALUE || g.focus_target == TARGET_EXHIBIT ||
+        (g.focus_target == TARGET_LIVE &&
+         live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD)) {
+        rmgui_style_snapshot_t decoded;
+        char error[RMGUI_STYLE_ERROR_CAP];
+        if (rmgui_style_decode_kdl(text, length, &decoded, error,
+                                   sizeof error) != 0) {
+            rmgui_showcase_text(text);
+            return 0;
+        }
+    }
+    return rmgui_showcase_install_text(text, length);
 }

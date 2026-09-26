@@ -4,8 +4,8 @@
  * The showcase is a consumer of the installed package, not part of it: it
  * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm and
  * nothing else — no SDL, no runtime, no daemon. Every pixel it shows is
- * painted by the library's ui_widget face family from a record resolved by
- * ui_style_metrics, which is what makes the page the library's own index
+ * painted by the library's element painters from a record resolved by
+ * rmgui_style_resolve, which is what makes the page the library's own index
  * instead of a picture of it.
  *
  * Two platform hosts drive this API and both are thin:
@@ -16,32 +16,38 @@
  * Presentation and input arrive through the exported entry points, so no
  * windowing dependency is needed to show or prove the surface.
  *
- * Bounding: the whole vocabulary on one page needs more than UK_MAX_NODES
- * nodes, so the surface is paged — one style class per page plus the
- * kernel-vocabulary page — and rmgui_showcase_node_count() reports the
- * arranged node count of the live page so a gate can assert the bound instead
- * of trusting it.
+ * Bounding: the whole vocabulary on one page needs more than RMGUI_LAYOUT_MAX_NODES
+ * nodes, so the surface is paged — one page per style class, the
+ * kernel-vocabulary page and one page per remaining area of the public
+ * surface — and rmgui_showcase_node_count() reports the arranged node count
+ * of the live page so a gate can assert the bound instead of trusting it.
  *
- * The playground: every class page carries an inspector beside its specimen
- * sheet whose control rows ARE the rows of the style KDL schema table
- * (rmgui/ui_style_schema.h) — the same table the decoder and the encoder
- * expand, so a schema field cannot be editable here and absent there, or the
- * reverse. Editing a control copies the installed snapshot, writes the one
- * field and calls ui_style_install; this host re-reads ui_style_current()
- * every frame and re-resolves every cell from it, never caching a resolved
- * record across frames, so the specimens restyle in the canvas with no
- * reload and no page rebuild.
+ * The playground: a floating Settings window, opened from the top bar,
+ * carries an inspector whose control rows ARE the rows of the style KDL
+ * schema table (rmgui/core/style_schema.h) — the same table the decoder and
+ * the encoder expand, so a schema field cannot be editable here and absent
+ * there, or the reverse. Editing a control copies the host's snapshot, writes
+ * the one field, validates the candidate with rmgui_style_validate and keeps
+ * it as the host's snapshot; this host re-resolves every cell from that
+ * snapshot every frame, never caching a resolved record across frames, so the
+ * specimens restyle in the canvas with no reload.
+ *
+ * Coverage: every public function, enum constant and value macro the page
+ * exhibits is recorded, with the pages that showed it, at the moment the
+ * call executes or the label is painted; rmgui_showcase_exhibit_line
+ * publishes that record.
  *
  * Export is the other half of "see what would be produced": the page encodes
- * the live declaration as schema-1 KDL and verifies decode(encode(s)) == s
+ * the live declaration as schema-2 KDL and verifies decode(encode(s)) == s
  * with the real decoder before offering the bytes, so a broken round trip is
  * visible ON the page rather than discovered in a file later.
  *
- * The interface font is read by the host from RMGUI_SHOWCASE_FONT_PATH,
- * relative to the working directory (the repository root natively; the same
- * path in the module's embedded filesystem on wasm). There is no search and
- * no fallback: rmgui_showcase_init fails and rmgui_showcase_diagnostic()
- * names the path when the face cannot be read or is refused.
+ * The faces are read by the host from assets/fonts/, relative to the working
+ * directory (the repository root natively; the same paths in the module's
+ * embedded filesystem on wasm); the interface face is Noto Sans Regular.
+ * There is no search and no fallback: rmgui_showcase_init fails and
+ * rmgui_showcase_diagnostic() names the file when the interface face cannot
+ * be read or is refused.
  */
 #ifndef RMGUI_SHOWCASE_H
 #define RMGUI_SHOWCASE_H
@@ -49,23 +55,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <rmgui/render.h>
-#include <rmgui/ui_style.h>
-#include <rmgui/uk_kernel.h>
-
-/* The one font the showcase loads, relative to the working directory. */
-#define RMGUI_SHOWCASE_FONT_PATH "assets/fonts/mononoki-Regular.ttf"
+#include <rmgui/fb.h>
+#include <rmgui/style.h>
+#include <rmgui/rmgui.h>
 
 /*
- * Pages, from the page TABLE in rmgui_showcase.c: a page
- * hosts every class whose behaviour is coupled to its own — DROPDOWN hosts
- * LIST_ROW, because a dropdown row IS a list row — plus the
- * kernel-vocabulary page, which is last. The count is the table's length,
- * asserted against this macro where the table is declared, and the gate
- * requires every class to appear on exactly one page.
+ * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
+ * class whose behaviour is coupled to its own — DROPDOWN hosts LIST_ROW,
+ * because a dropdown row IS a list row — then the kernel-vocabulary page,
+ * then the exhibit pages. The count is the table's length, asserted against
+ * this macro where the table is declared, and the gate requires every class
+ * to appear on exactly one page. The top bar shows the pages in two banks,
+ * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
+ * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 9
-#define RMGUI_SHOWCASE_KERNEL_PAGE (RMGUI_SHOWCASE_PAGE_COUNT - 1)
+#define RMGUI_SHOWCASE_PAGE_COUNT 19
+#define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
 /* Diagnostics and export verdicts, which compose into a receipt line. */
@@ -77,16 +82,20 @@
  */
 #define RMGUI_SHOWCASE_MAX_SPECIMENS 40
 /*
- * Inspector rows visible at once. The bound is the node cap: a
- * whole-snapshot inspector has hundreds of nodes and does not fit under
- * UK_MAX_NODES, so the schema is paged by group and then by field page.
+ * Control rows one inspector tab holds: every schema field of its group, in
+ * one scrolled column. A whole-snapshot inspector has hundreds of nodes and
+ * does not fit under RMGUI_LAYOUT_MAX_NODES, so the schema is split into
+ * groups (tabs); the largest group must fit here, and a group that does not
+ * refuses the frame with a diagnostic rather than dropping rows.
  */
-#define RMGUI_SHOWCASE_MAX_VARIABLES 16
+#define RMGUI_SHOWCASE_MAX_VARIABLES 64
 /* Channels of one control row: four for a colour, one for a metric. */
 #define RMGUI_SHOWCASE_MAX_CHANNELS 4
 /* The encoded declaration is ~4 KB; the cap leaves room for a schema that
  * grows without the page silently truncating an export. */
 #define RMGUI_SHOWCASE_EXPORT_CAP 16384
+/* Bytes the showcase clipboard holds, its NUL included. */
+#define RMGUI_SHOWCASE_CLIPBOARD_CAP 16384
 /*
  * Whether a program bundle, run by an embedding runtime, can author the
  * vocabulary entry a specimen shows. The labels are informational: the
@@ -115,11 +124,11 @@ typedef enum {
 typedef struct {
     int page;
     int style_specimen;          /* 1: class_id/states are meaningful */
-    ui_style_class_t class_id;
-    ui_style_states_t states;    /* the SET this specimen is resolved for */
+    rmgui_style_class_t class_id;
+    rmgui_style_states_t states;    /* the SET this specimen is resolved for */
     int kernel_specimen;         /* 1: kind is meaningful */
-    uk_node_kind_t kind;
-    uk_rect_t rect;
+    rmgui_layout_node_kind_t kind;
+    rmgui_rect_t rect;
     int sample_x, sample_y;
     uint32_t sample_rgb;         /* 0xRRGGBB expected at (sample_x, sample_y) */
     int edge_x, edge_y;
@@ -131,10 +140,22 @@ typedef struct {
     char owner[RMGUI_SHOWCASE_LABEL_CAP];
 } rmgui_specimen_t;
 
-/* Lifecycle. width/height <= 0 select the default sheet size. */
-int rmgui_showcase_init(int width, int height);
+/*
+ * Lifecycle. The sheet is `width` x `height` device px, laid out and painted
+ * at UI scale `scale_percent` (device px per 100 logical px, 100..400): the
+ * UI keeps its physical size on a denser screen. width/height <= 0 select
+ * the default sheet, 1180x760 logical; a size is clamped up to the minimum,
+ * 720x520 logical rounded up to device px, and down to 5120x2880 device px.
+ * init returns -1 on a scale out of range; resize refuses one with -1 and
+ * keeps the current sheet, as it does on a failed re-arrangement. Scale and
+ * size change together so a host moved to another screen re-lays out once.
+ */
+int rmgui_showcase_init(int width, int height, int scale_percent);
 void rmgui_showcase_shutdown(void);
-int rmgui_showcase_resize(int width, int height);
+int rmgui_showcase_resize(int width, int height, int scale_percent);
+/* The SCALE receipt body: `percent=<s> logical=<w>x<h> min=<w>x<h>`, the
+ * sheet's size in logical px (rounded down) and its device-px minimum. */
+const char *rmgui_showcase_scale_line(void);
 
 /*
  * One frame: poll the style seam, rebuild the page's retained tree when its
@@ -142,7 +163,7 @@ int rmgui_showcase_resize(int width, int height);
  */
 int rmgui_showcase_frame(void);
 
-const Framebuffer *rmgui_showcase_framebuffer(void);
+const rmgui_fb_t *rmgui_showcase_framebuffer(void);
 int rmgui_showcase_width(void);
 int rmgui_showcase_height(void);
 /* Base of the RGBA8 rows the browser blits straight into an ImageData. */
@@ -154,13 +175,29 @@ int rmgui_showcase_page_count(void);
 const char *rmgui_showcase_page_label(int page);
 int rmgui_showcase_page(void);
 int rmgui_showcase_select_page(int page);
-/* Arranged nodes of the live page; the UK_MAX_NODES bound is asserted on it. */
+/*
+ * The showcase clock: milliseconds since init, moved only by
+ * rmgui_showcase_advance. It adds `dt_ms` to the clock and steps the live
+ * page's animations by it, then returns the wake: 0 when nothing on the page
+ * changes with time, 1 when the next frame differs, N when the next change
+ * is N ms away (the caret's next blink phase). A `dt_ms` of 0 moves nothing
+ * and reports the wake. What is painted is a function of the input sequence
+ * and the clock, never of how many frames ran. 0 before init.
+ */
+unsigned rmgui_showcase_advance(uint32_t dt_ms);
+/* Seed every effect generator of the showcase derives its sequence from; a
+ * page reseeds what it holds before its next step. */
+void rmgui_showcase_seed(uint32_t seed);
+/* The CLOCK receipt body: `clock=<ms> wake=<ms> seed=<n>`, the wake as
+ * rmgui_showcase_advance(0) reports it. */
+const char *rmgui_showcase_clock_line(void);
+/* Arranged nodes of the live page; the RMGUI_LAYOUT_MAX_NODES bound is asserted on it. */
 int rmgui_showcase_node_count(void);
 int rmgui_showcase_specimen_count(void);
 int rmgui_showcase_specimen(int index, rmgui_specimen_t *out);
 /* Index of the pointer/focus-driven specimen of the live page, or -1. */
 int rmgui_showcase_live_specimen(void);
-/* The SET the live specimen is resolved for (a ui_style_states_t), or -1. */
+/* The SET the live specimen is resolved for (a rmgui_style_states_t), or -1. */
 int rmgui_showcase_live_state(void);
 uint64_t rmgui_showcase_style_generation(void);
 
@@ -179,12 +216,14 @@ const char *rmgui_showcase_specimen_line(int index);
  */
 const char *rmgui_showcase_live_line(void);
 /*
- * The live editable specimen's shared overflow pass (ui_widget_field_flow /
- * ui_widget_field_scroll): the rows the text flowed to, the rows its box
- * shows, the wrap width once the UK_SCROLLBAR_WIDTH gutter was reserved, the
- * bar in that gutter, and how many of the bar's own pixels still show the
- * field's face. A field that scrolls rows without painting the affordance
- * reports face_px > 0, which is a verdict rather than a screenshot.
+ * The live field's retained layout (rmgui_field_layout), the same record the
+ * painter reads: the rows the text flowed to, the rows its box shows, the
+ * wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the bar in
+ * that gutter, how many of the bar's own pixels still show the field's
+ * face, and the caret argument (SHOWN or HIDDEN) its blink phase on the
+ * showcase clock gives the painter. A field that scrolls rows without
+ * painting the affordance reports face_px > 0, which is a verdict rather
+ * than a screenshot.
  */
 const char *rmgui_showcase_entry_line(void);
 int rmgui_showcase_exposure_count(void);
@@ -192,7 +231,8 @@ const char *rmgui_showcase_exposure_line(int index);
 /*
  * Where the three bands of the page ended up, so a gate can assert that the
  * sheet re-PLACES on a resize instead of being clipped by one: the specimen
- * column, the inspector column and the status band.
+ * column, the Settings window's inspector column (all zero while the window
+ * does not show it) and the status band.
  */
 const char *rmgui_showcase_layout_line(void);
 /*
@@ -207,44 +247,152 @@ const char *rmgui_showcase_text_line(int index);
  * demonstration: flex distribution, justification,
  * cross-axis alignment, row wrap and image fit are all read back from the
  * rects the kernel produced, never from the declaration that asked for them.
+ * The last line is the pointer probe: `index=N row=<KIND|-> demo=pointer
+ * probe=hit_test at=X,Y inside=<0|1> hit=<0|1> node=<index> id=0x<id>
+ * contains=<0|1> settings=<0|1>`, what rmgui_layout_hit_test and
+ * rmgui_layout_contains report at the retained pointer (settings=1: the node
+ * is in the Settings window). Zero lines off the kernel page.
  */
 int rmgui_showcase_kernel_count(void);
 const char *rmgui_showcase_kernel_line(int index);
+/*
+ * The DOCUMENT page's two host-painted panes as the last frame laid them out
+ * and painted them, 3 + RMGUI_STYLE_SYNTAX_COUNT lines:
+ *   `pane=prose lines=N paragraphs=P width=W faces=<list> refused=R
+ *    capped=<0|1> offset=O max=M` — the article broken at W pixels;
+ *   `pane=code lines=N columns=C clipped=K faces=<list> refused=R offset=O
+ *    max=M` — the listing, its widest line in columns and the lines wider
+ *    than the pane shows;
+ *   `pane=code role=<ROLE> tokens=N sample=X,Y rgb=R,G,B`, one per
+ *    rmgui_style_syntax_t: the tokens of that role in the listing, the most
+ *    inked pixel of the first token of it the last frame painted whole
+ *    (-1,-1 when none), and the colour rmgui_style_scheme_syntax gives the
+ *    role under the active scheme;
+ *   `selection pane=<prose|code|none> start=S end=E bytes=B
+ *    focus=<prose|code|none> menu=<prose|code|none>` — the selection, bytes
+ *    [S, E) of that pane's source text (the article's blocks joined by '\n',
+ *    the listing's lines joined by '\n'), the pane holding the focus, and
+ *    the pane the context menu is open on.
+ * `faces` names the faces the pane draws with, each a font class and variant
+ * (sans-serif-bold, mono), `refused` how many of them rmgui_font_init
+ * refused. Zero lines off the DOCUMENT page.
+ */
+int rmgui_showcase_doc_count(void);
+const char *rmgui_showcase_doc_line(int index);
+/*
+ * The MOTION page's state as the last frame painted it, one line; "" off the
+ * MOTION page:
+ *   `clock=<ms> moving=<0|1> wake=<ms> shake=dx:<px>,digest:<fnv8>
+ *    refuse=dx:<px> pop=scale:<q16>,opacity:<0-255> score=<n>/<to>
+ *    flash=alpha:<a> pulse=face:#rrggbb card=rect:x,y,w,h,slot:<A|B>,
+ *    held:<0|1>,offset:<q16>,<q16>,scale:<q16>,rotation:<q16>,shadow:<a>
+ *    bounds=x,y,w,h hit_visual:<cell|other|none> identity_equal=<0|1>
+ *    filter=<NEAREST|BILINEAR>`.
+ * `moving` is 1 while any tween or spring of the page is not at rest (or the
+ * pulse is hovered), `wake` what rmgui_showcase_advance(0) reports; `digest`
+ * the FNV-1a of the shake button's arranged-rect pixels; the card's rect is
+ * its arranged rect and the rest its visual transform; `bounds` is
+ * rmgui_layer_bounds of that transform and its shadow; `hit_visual` is what
+ * rmgui_layout_hit_test finds at the first bounds corner, inset by 1 px,
+ * outside the arranged rect; `identity_equal` is 1 when a button painted
+ * through RMGUI_LAYER_IDENTITY left the same bytes as the same button
+ * painted plainly.
+ */
+const char *rmgui_showcase_motion_line(void);
+/*
+ * The EFFECTS page's state as the last frame painted it, one line; "" off
+ * the EFFECTS page:
+ *   `clock=<ms> moving=<0|1> wake=<0|1> seed=<n> burst=<name>
+ *    knobs=count:<n>,gravity:<px/s2>,drag:<n>,spread:<deg>,shape:<SHAPE>,
+ *          blend:<auto|OVER|ADD>
+ *    last=burst:<name>,spawned:<n>,x:<x>,y:<y>|none
+ *    live=<pool>:<n>,... refused=<n> out=<n> box=<x0>,<y0>,<x1>,<y1>|none
+ *    digest=<fnv8>`.
+ * `burst` is the active burst (confetti sparks fireworks embers smoke
+ * shockwave glitter snow coins) and `knobs` its parameters (gravity in the
+ * device px/s^2 used). `last` is the last click's burst, the count it
+ * spawned and the device point it was emitted at. `live` counts the live
+ * particles of every pool: one per burst, then `stars` (the fireworks'
+ * second emission) and `trail`. `moving` is 1 while a particle lives or a
+ * pointer emitter is still armed; `wake` what rmgui_showcase_advance(0)
+ * reports; `seed` the generator's seed (rmgui_showcase_seed plus the Seed
+ * button's presses). `refused` counts every particle a full pool refused
+ * since the page was entered; `out` the live particles whose position lies
+ * outside the page body; `box` the inclusive bounds of every live position;
+ * `digest` the FNV-1a of every slot's fields over every pool.
+ */
+const char *rmgui_showcase_effects_line(void);
+/*
+ * The BACKDROPS page's state as the last frame painted it, one line; "" off
+ * the BACKDROPS page:
+ *   `clock=<ms> moving=<0|1> wake=<ms> drift=<on|off> drift_ms=<ms>
+ *    parallax=far:<x>,<y>,near:<x>,<y> glow=<x>,<y>|off
+ *    stop0=#rrggbb surface=#rrggbb cache=<w>x<h> heap=<bytes>`.
+ * `moving` is 1 while drift is on or a parallax spring is off its target;
+ * `wake` what rmgui_showcase_advance(0) reports; `drift_ms` the drift clock
+ * the scrolling offsets derive from. `parallax` gives the star tiles'
+ * offsets, `glow` the scene's pointer glow centre, `stop0` the base
+ * palette's entry 0 and `surface` the style's surface colour. `cache` is the
+ * scene cache's size (0x0 before the scene first paints) and `heap` the
+ * bytes of every pixel block the page holds (tiles and cache).
+ */
+const char *rmgui_showcase_backdrops_line(void);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.
  */
 int rmgui_showcase_emit_count(void);
 const char *rmgui_showcase_emit_line(int index);
+/*
+ * The status band's input line: the kind, key and modifiers of the last
+ * event an element received, which element, and what it reported
+ * ("event=- ..." before the first).
+ */
+const char *rmgui_showcase_input_line(void);
+/*
+ * The Settings window: open, minimized, frame, minimum, the open tab's rows,
+ * its scroll offset and maximum, the rows wholly inside the viewport
+ * (`shown=FIRST-LAST`, `-` for none) and the row holding the focus
+ * (`focus-row`, -1 for none), and whether the focus is in the window.
+ */
+const char *rmgui_showcase_settings_line(void);
+/*
+ * The exhibit record: one line per public identifier the page has shown
+ * since rmgui_showcase_init, in first-shown order, naming every page (or BOOT,
+ * before the first frame) that showed it. rmgui_showcase_exhibit_line returns
+ * "" for an index outside [0, rmgui_showcase_exhibit_count()).
+ * rmgui_showcase_exhibit_dropped counts the identifiers shown since then that
+ * the full record could not hold: any other value than 0 means the record
+ * is incomplete.
+ */
+int rmgui_showcase_exhibit_count(void);
+const char *rmgui_showcase_exhibit_line(int index);
+int rmgui_showcase_exhibit_dropped(void);
 
 /*
- * The style-variable playground. One control row per schema field of the
- * selected group; a group is either the shared tokens or the live page's own
- * template, so "which variables" is answered by the table and by the page,
- * never by a hand-written list here.
+ * The style-variable playground. One control row per schema-2 field in the
+ * selected group: shared tokens, one live page class, the WINDOW page's
+ * DESKTOP section, or INTERFACE (scheme, fonts and import). The schema table
+ * determines the rows; none is silently omitted.
  */
 typedef enum {
     RMGUI_VAR_INT,
     RMGUI_VAR_COLOR,
-    RMGUI_VAR_TEXT_STYLE
+    RMGUI_VAR_TEXT_STYLE,
+    RMGUI_VAR_SPRING
 } rmgui_var_kind_t;
 
 typedef struct {
-    /* "button.normal", "tokens.spacing.md": section name plus field. This is
-     * the row's IDENTITY, which a receipt consumer matches on. */
+    /* "button.background", "spacing.md": schema-2 section and field. */
     char label[RMGUI_SHOWCASE_LABEL_CAP];
-    /*
-     * What the inspector PAINTS beside the control: the field alone, because
-     * the group header already names the section. The prefix is
-     * what pushed `window_frame.control_face_inset` past its cell.
-     */
+    /* The field name shown beside the control; the group names its section. */
     char field[RMGUI_SHOWCASE_LABEL_CAP];
     rmgui_var_kind_t kind;
-    int minimum, maximum;     /* the range ui_style_validate enforces */
-    int value;                /* INT and TEXT_STYLE rows */
+    int minimum, maximum;     /* the range rmgui_style_validate enforces */
+    int value;                /* INT, TEXT_STYLE and SPRING rows */
     unsigned char rgba[4];    /* COLOR rows */
-    uk_rect_t rect;           /* the arranged row */
-    uk_rect_t label_rect;     /* the arranged label */
+    rmgui_rect_t rect;           /* the arranged row */
+    rmgui_rect_t label_rect;     /* the arranged label */
     /*
      * The kernel's verdict on that label: a name must never
      * truncate, so the label node is intrinsic and single-line, and this is
@@ -254,16 +402,16 @@ typedef struct {
      */
     int truncated;
     /* The value readout, which is also a text entry when it is focused. */
-    uk_rect_t value_rect;
+    rmgui_rect_t value_rect;
     /* Draggable tracks: four channels for a colour, one for a metric, none
      * for a text style (whose control cycles the three declared names). */
-    uk_rect_t track[RMGUI_SHOWCASE_MAX_CHANNELS];
+    rmgui_rect_t track[RMGUI_SHOWCASE_MAX_CHANNELS];
     int track_count;
     /*
      * Whether editing this row moves a pixel of this sheet. It is PROBED,
      * never listed: the surface perturbs the field in a copy of the installed
      * declaration and asks whether any class it paints resolves differently
-     * (ui_style_metrics) or whether its own chrome colours changed. A row
+     * (rmgui_style_resolve) or whether its own chrome colours changed. A row
      * that moves nothing is declaration-only — the export still carries it,
      * and the inspector marks it with a leading `*` instead of pretending the
      * control does something. `consumer` names who reads it instead, and is
@@ -277,26 +425,79 @@ int rmgui_showcase_group_count(void);
 const char *rmgui_showcase_group_label(int group);
 int rmgui_showcase_group(void);
 int rmgui_showcase_select_group(int group);
-int rmgui_showcase_field_page(void);
-int rmgui_showcase_field_page_count(void);
-int rmgui_showcase_select_field_page(int field_page);
-/* Schema rows of the selected group, total and visible. */
+/* Schema rows of the selected group; every one is a control row. */
 int rmgui_showcase_group_field_count(void);
 int rmgui_showcase_variable_count(void);
 int rmgui_showcase_variable(int index, rmgui_variable_t *out);
 const char *rmgui_showcase_variable_line(int index);
 /*
  * Set one channel of one visible control: the scripted equivalent of
- * dragging its track, and the same code path (copy the installed snapshot,
- * write the field, ui_style_install). Returns -1 when install refused the
- * candidate, in which case the previous generation stays installed and
- * rmgui_showcase_diagnostic() says why.
+ * dragging its track, and the same code path (copy the host's snapshot,
+ * write the field, validate with rmgui_style_validate, keep). Returns -1
+ * when validation refused the candidate, in which case the previous
+ * generation stays installed and rmgui_showcase_diagnostic() says why.
  */
 int rmgui_showcase_variable_set(int index, int channel, int value);
 /* Restore the declaration the page was loaded with. */
 int rmgui_showcase_reset(void);
 /*
- * Load a declaration from schema-1 KDL bytes: decode with the real decoder,
+ * Recolour the whole sheet with the built-in colour scheme spelled `name`
+ * (rmgui_style_scheme_name): every colour of the installed declaration and
+ * of the one RESET restores, as the Settings window's Colour scheme
+ * dropdown does. Metrics and edit count are untouched. Returns -1 with
+ * rmgui_showcase_diagnostic() set for an unknown name (nothing changes).
+ */
+int rmgui_showcase_select_scheme(const char *name);
+/*
+ * The STYLE receipt body: `scheme=<name>` last applied (default at boot)
+ * and `modified=1` once any colour of the installed declaration differs
+ * from that scheme's (a colour edit, or a loaded declaration), else 0.
+ */
+const char *rmgui_showcase_style_line(void);
+/*
+ * The name of generic font class `font_class` (mono, sans-serif, serif, in
+ * that order from 0); NULL past the last.
+ */
+const char *rmgui_showcase_font_class_name(int font_class);
+/*
+ * The kebab name of font `font` of the showcase's font table (noto-sans,
+ * noto-serif, noto-sans-mono, in that order from 0); NULL past the last.
+ */
+const char *rmgui_showcase_font_name(int font);
+/*
+ * Set the interface, every sheet surface's measure and paint, in the font
+ * assigned to the class spelled `font_class` (rmgui_showcase_font_class_name;
+ * sans-serif at boot), as the Settings window's Interface font dropdown
+ * does. Returns -1 with rmgui_showcase_diagnostic() set for an unknown name
+ * (nothing changes) or a font that cannot be installed (the previous one
+ * stays).
+ */
+int rmgui_showcase_select_interface_font(const char *font_class);
+/*
+ * Assign the font spelled `font` (rmgui_showcase_font_name) to the class
+ * spelled `font_class`, as the Settings window's Sans-serif, Serif and Mono
+ * font dropdowns do. Any font may take any class; at boot each font takes
+ * its own. Page content set in a class follows it, and the interface does
+ * when it is set in that class. Returns -1 with rmgui_showcase_diagnostic()
+ * set for an unknown name (nothing changes) or a font that cannot be
+ * installed (the previous assignment stays).
+ */
+int rmgui_showcase_assign_font(const char *font_class, const char *font);
+/*
+ * The FONT receipt body: `interface=<class> sans-serif=<font> serif=<font>
+ * mono=<font>`, the interface class and each class's font by name.
+ */
+const char *rmgui_showcase_font_line(void);
+/*
+ * The FONT receipt body of class `font_class`: `class=<class> font=<font>
+ * regular=<file> bold=<file> italic=<file> fallback=<variants>`, the file
+ * each variant resolved to (a font without a bold or italic file resolves it
+ * to its regular one) and the comma-separated variants that fell back, or
+ * `none`. NULL past the last class.
+ */
+const char *rmgui_showcase_font_class_line(int font_class);
+/*
+ * Load a declaration from schema-2 KDL bytes: decode with the real decoder,
  * install it, and make it the declaration RESET restores. This is the inverse
  * of the export, so an exported file can be handed back to the page (which is
  * how a gate proves the export reproduces the sheet it came from). Returns -1
@@ -304,12 +505,16 @@ int rmgui_showcase_reset(void);
  * declaration; the previous generation stays installed.
  */
 int rmgui_showcase_install_text(const char *text, size_t length);
+/* Paste into the focused text control unless the bytes decode as a complete
+ * style declaration. Without a focused text control, a rejected declaration
+ * reports its diagnostic like install_text. Returns -1 on install refusal. */
+int rmgui_showcase_paste_text(const char *text, size_t length);
 /* The last install refusal or round-trip failure; "" when nothing failed. */
 const char *rmgui_showcase_diagnostic(void);
 int rmgui_showcase_edit_count(void);
 
 /*
- * Export: encode the installed declaration as schema-1 KDL and require
+ * Export: encode the installed declaration as schema-2 KDL and require
  * decode(encode(s)) == s before publishing the bytes. Returns 0 when the
  * round trip held. The serial lets a presentation host notice a new export
  * without polling the text.
@@ -317,19 +522,24 @@ int rmgui_showcase_edit_count(void);
 int rmgui_showcase_export(void);
 int rmgui_showcase_export_ok(void);
 int rmgui_showcase_export_serial(void);
+/* Increments once per activation of the Settings INTERFACE import button.
+ * The host uses the change to request a file; this function performs no I/O. */
+unsigned rmgui_showcase_import_serial(void);
 const char *rmgui_showcase_export_text(void);
 const char *rmgui_showcase_export_filename(void);
 const char *rmgui_showcase_export_line(void);
 const char *rmgui_showcase_playground_line(void);
 
 /*
- * Interaction hotspots of the live page: the page tabs, the live element,
- * the DISABLED toggle, the per-page extras (a dropdown option, a list row, a
- * radio of the group, a tab of the strip, a window control), the inspector's
- * group tabs and field-page steps, and the RESET and EXPORT controls, each
- * with its arranged rect and centre. An interaction driver (the CLI host's
- * named targets, a browser test's mouse) reads WHERE to click out of the surface
- * instead of hardcoding geometry that the kernel owns.
+ * Interaction hotspots of the live page: the bank tabs, the page tabs of the
+ * live page's bank and the strip steps, the
+ * Settings button, the live element, the DISABLED toggle, the per-page extras
+ * (a dropdown option, a list row, a radio of the group, a tab of the strip, a
+ * window control), the named targets of an exhibit page, and the Settings
+ * window's controls, each with its arranged rect and centre. An interaction
+ * driver (the CLI host's named targets, a browser test's mouse) reads WHERE
+ * to click out of the surface instead of hardcoding geometry that the kernel
+ * owns.
  *
  * The receipt is the whole interaction surface or it is a lie, so a page that
  * arranges more hotspots than the cap REFUSES THE FRAME with a diagnostic
@@ -339,7 +549,7 @@ const char *rmgui_showcase_playground_line(void);
  */
 #ifndef RMGUI_SHOWCASE_MAX_HOTSPOTS
 #define RMGUI_SHOWCASE_MAX_HOTSPOTS \
-    (RMGUI_SHOWCASE_PAGE_COUNT + 20 + RMGUI_SHOWCASE_MAX_VARIABLES)
+    (RMGUI_SHOWCASE_PAGE_COUNT + 64 + RMGUI_SHOWCASE_MAX_VARIABLES)
 #endif
 int rmgui_showcase_hotspot_count(void);
 const char *rmgui_showcase_hotspot_line(int index);
@@ -347,27 +557,81 @@ const char *rmgui_showcase_hotspot_line(int index);
 /* Input. Coordinates are sheet pixels; the host owns state selection. */
 void rmgui_showcase_pointer_move(int x, int y);
 void rmgui_showcase_pointer_button(int x, int y, int down);
-void rmgui_showcase_pointer_leave(void);
-
+/*
+ * A secondary (context) click at device px (x, y): the live page's context
+ * action there, if any. 1 when something consumed it, else 0 (and the host
+ * may show nothing). Not a primary press: it neither focuses nor activates.
+ */
+int rmgui_showcase_context_click(int x, int y);
+/*
+ * The showcase clipboard: the last text a page copied (NUL-terminated, ""
+ * before any copy) and a serial that changes on every copy, so a host
+ * forwards each copy to the system clipboard exactly once.
+ */
+const char *rmgui_showcase_clipboard(void);
+unsigned rmgui_showcase_clipboard_serial(void);
+/* "serial=<n> bytes=<n> fnv=<8 hex>" over the clipboard's bytes. */
+const char *rmgui_showcase_clipboard_line(void);
+/*
+ * Edit commands a platform host forwards from its own shortcuts (Ctrl+A,
+ * Ctrl+C, the system copy event), numbered by position: web/rmgui.js sends
+ * these integers.
+ */
 typedef enum {
-    RMGUI_KEY_TAB,
-    RMGUI_KEY_SHIFT_TAB,
-    RMGUI_KEY_LEFT,
-    RMGUI_KEY_RIGHT,
-    RMGUI_KEY_HOME,
-    RMGUI_KEY_END,
-    RMGUI_KEY_SPACE,
-    RMGUI_KEY_ENTER,
-    /* Editing keys. While a text entry holds the focus the motion keys go to
-     * it instead of to the page strip: a field the operator is typing into
-     * owns Left/Right/Home/End, which is why they are one vocabulary. */
-    RMGUI_KEY_BACKSPACE,
-    RMGUI_KEY_DELETE,
-    RMGUI_KEY_ESCAPE,
-    RMGUI_KEY_COUNT
-} rmgui_key_t;
+    RMGUI_SHOWCASE_COMMAND_SELECT_ALL,
+    RMGUI_SHOWCASE_COMMAND_COPY,
+    RMGUI_SHOWCASE_COMMAND_COUNT
+} rmgui_showcase_command_t;
+/*
+ * `command` (an rmgui_showcase_command_t) to the live page: 1 when the page
+ * acted on it (a copy lands on the showcase clipboard), else 0, also for a
+ * value outside the enum. A host keeps its own default for a 0.
+ */
+int rmgui_showcase_command(int command);
+/*
+ * The RMGUI_INPUT_MOD_* set held down for the pointer events that follow
+ * (shift+click); other bits are dropped. 0 until a host reports one.
+ */
+void rmgui_showcase_pointer_mods(unsigned mods);
+void rmgui_showcase_pointer_leave(void);
+/*
+ * A two-axis wheel turn in integer detents (positive moves content toward
+ * its end) at sheet pixel (x, y), delivered to the element under that point;
+ * an open popup sees it first. The retained pointer position is not moved.
+ */
+void rmgui_showcase_wheel(int x, int y, int notches_x, int notches_y);
 
-void rmgui_showcase_key(int key);
+/*
+ * The keys a platform host forwards, numbered by position: web/rmgui.js
+ * sends these integers, so the order is part of the wasm surface. The page
+ * translates each into an rmgui_input_t key event. While a text entry holds
+ * the focus the motion keys go to it instead of to the page strip, which is
+ * why editing and navigation are one vocabulary.
+ */
+typedef enum {
+    RMGUI_SHOWCASE_KEY_TAB,
+    RMGUI_SHOWCASE_KEY_SHIFT_TAB, /* TAB with RMGUI_INPUT_MOD_SHIFT added */
+    RMGUI_SHOWCASE_KEY_LEFT,
+    RMGUI_SHOWCASE_KEY_RIGHT,
+    RMGUI_SHOWCASE_KEY_HOME,
+    RMGUI_SHOWCASE_KEY_END,
+    RMGUI_SHOWCASE_KEY_SPACE,
+    RMGUI_SHOWCASE_KEY_ENTER,
+    RMGUI_SHOWCASE_KEY_BACKSPACE,
+    RMGUI_SHOWCASE_KEY_DELETE,
+    RMGUI_SHOWCASE_KEY_ESCAPE,
+    RMGUI_SHOWCASE_KEY_UP,
+    RMGUI_SHOWCASE_KEY_DOWN,
+    RMGUI_SHOWCASE_KEY_PAGE_UP,
+    RMGUI_SHOWCASE_KEY_PAGE_DOWN,
+    RMGUI_SHOWCASE_KEY_COUNT
+} rmgui_showcase_key_t;
+
+/*
+ * One key press with `mods`, a set of RMGUI_INPUT_MOD_* bits (other bits are
+ * ignored). A `key` outside rmgui_showcase_key_t is ignored.
+ */
+void rmgui_showcase_key(int key, unsigned mods);
 /*
  * Printable input, as UTF-8 bytes: the browser forwards a length-1 `keydown`
  * key and the CLI host `--text STRING`. Goes to whichever entry holds the

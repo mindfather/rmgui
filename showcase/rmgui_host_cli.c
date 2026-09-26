@@ -10,8 +10,8 @@
  *
  * Presentation is `--sheet` here and a canvas blit in the browser, so the
  * surface never needs a windowing dependency to be shown or proved. Run it
- * from the repository root: the font is read from RMGUI_SHOWCASE_FONT_PATH,
- * relative to the working directory.
+ * from the repository root: the faces are read from assets/fonts/, relative
+ * to the working directory.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +33,15 @@ static int fail(const char *what)
     const char *why = rmgui_showcase_diagnostic();
     fprintf(stderr, "rmgui-showcase: FAIL -- %s%s%s\n", what,
             why[0] != '\0' ? ": " : "", why);
+    return 1;
+}
+
+/* A transition the surface refused and left undone: said with the surface's
+ * reason, and the run goes on. Returns 1, the exit status the run owes. */
+static int refuse(const char *what)
+{
+    fprintf(stderr, "rmgui-showcase: REFUSED -- %s: %s\n", what,
+            rmgui_showcase_diagnostic());
     return 1;
 }
 
@@ -61,30 +70,120 @@ static int parse_pair(const char *value, int *a, int *b)
     return 0;
 }
 
-static int key_named(const char *name)
+/* A decimal in [0, UINT32_MAX], all of `value`. */
+static int parse_u32(const char *value, uint32_t *out)
 {
-    if (strcmp(name, "tab") == 0)
-        return RMGUI_KEY_TAB;
-    if (strcmp(name, "shift-tab") == 0)
-        return RMGUI_KEY_SHIFT_TAB;
-    if (strcmp(name, "left") == 0)
-        return RMGUI_KEY_LEFT;
-    if (strcmp(name, "right") == 0)
-        return RMGUI_KEY_RIGHT;
-    if (strcmp(name, "home") == 0)
-        return RMGUI_KEY_HOME;
-    if (strcmp(name, "end") == 0)
-        return RMGUI_KEY_END;
-    if (strcmp(name, "space") == 0)
-        return RMGUI_KEY_SPACE;
-    if (strcmp(name, "enter") == 0)
-        return RMGUI_KEY_ENTER;
-    if (strcmp(name, "backspace") == 0)
-        return RMGUI_KEY_BACKSPACE;
-    if (strcmp(name, "delete") == 0)
-        return RMGUI_KEY_DELETE;
-    if (strcmp(name, "escape") == 0)
-        return RMGUI_KEY_ESCAPE;
+    char *end = NULL;
+    unsigned long parsed;
+
+    if (value == NULL || value[0] < '0' || value[0] > '9')
+        return -1;
+    parsed = strtoul(value, &end, 10);
+    if (*end != '\0' || parsed > UINT32_MAX)
+        return -1;
+    *out = (uint32_t)parsed;
+    return 0;
+}
+
+/* `--resize WxH[@PCT]`: the size, and the scale when `@PCT` follows it
+ * (*scale unchanged otherwise). */
+static int parse_resize(const char *value, int *w, int *h, int *scale)
+{
+    char pair[32];
+    const char *at = strchr(value, '@');
+    size_t length = at != NULL ? (size_t)(at - value) : strlen(value);
+    char *end = NULL;
+    long parsed;
+
+    if (length >= sizeof pair)
+        return -1;
+    memcpy(pair, value, length);
+    pair[length] = '\0';
+    if (parse_pair(pair, w, h) != 0)
+        return -1;
+    if (at == NULL)
+        return 0;
+    parsed = strtol(at + 1, &end, 10);
+    if (end == at + 1 || *end != '\0' || parsed <= 0 || parsed > 100000)
+        return -1;
+    *scale = (int)parsed;
+    return 0;
+}
+
+/*
+ * `--key [shift+][ctrl+]NAME`: the key's position in rmgui_showcase_key_t,
+ * with the modifier prefixes added to *mods; -1 for an unknown name.
+ */
+static int key_named(const char *name, unsigned *mods)
+{
+    static const struct {
+        const char *name;
+        int key;
+    } KEYS[] = {{"tab", RMGUI_SHOWCASE_KEY_TAB},
+                {"shift_tab", RMGUI_SHOWCASE_KEY_SHIFT_TAB},
+                {"left", RMGUI_SHOWCASE_KEY_LEFT},
+                {"right", RMGUI_SHOWCASE_KEY_RIGHT},
+                {"home", RMGUI_SHOWCASE_KEY_HOME},
+                {"end", RMGUI_SHOWCASE_KEY_END},
+                {"space", RMGUI_SHOWCASE_KEY_SPACE},
+                {"enter", RMGUI_SHOWCASE_KEY_ENTER},
+                {"backspace", RMGUI_SHOWCASE_KEY_BACKSPACE},
+                {"delete", RMGUI_SHOWCASE_KEY_DELETE},
+                {"escape", RMGUI_SHOWCASE_KEY_ESCAPE},
+                {"up", RMGUI_SHOWCASE_KEY_UP},
+                {"down", RMGUI_SHOWCASE_KEY_DOWN},
+                {"page_up", RMGUI_SHOWCASE_KEY_PAGE_UP},
+                {"page_down", RMGUI_SHOWCASE_KEY_PAGE_DOWN}};
+    size_t i;
+
+    *mods = 0;
+    for (;;) {
+        if (strncmp(name, "shift+", 6) == 0) {
+            *mods |= RMGUI_INPUT_MOD_SHIFT;
+            name += 6;
+        } else if (strncmp(name, "ctrl+", 5) == 0) {
+            *mods |= RMGUI_INPUT_MOD_CTRL;
+            name += 5;
+        } else {
+            break;
+        }
+    }
+    for (i = 0; i < sizeof KEYS / sizeof KEYS[0]; ++i)
+        if (strcmp(name, KEYS[i].name) == 0)
+            return KEYS[i].key;
+    return -1;
+}
+
+/* `--key ctrl+a` / `ctrl+c`: the edit command a platform shortcut
+ * forwards (rmgui_showcase_command_t); -1 for any other name. */
+static int command_named(const char *name)
+{
+    if (strcmp(name, "ctrl+a") == 0)
+        return RMGUI_SHOWCASE_COMMAND_SELECT_ALL;
+    if (strcmp(name, "ctrl+c") == 0)
+        return RMGUI_SHOWCASE_COMMAND_COPY;
+    return -1;
+}
+
+/* `--mods none|shift|ctrl|shift+ctrl`: the RMGUI_INPUT_MOD_* set held for
+ * the pointer events after it; 0, or -1 for another spelling. */
+static int mods_named(const char *name, unsigned *mods)
+{
+    static const struct {
+        const char *name;
+        unsigned mods;
+    } MODS[] = {{"none", 0u},
+                {"shift", RMGUI_INPUT_MOD_SHIFT},
+                {"ctrl", RMGUI_INPUT_MOD_CTRL},
+                {"shift+ctrl", RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL}};
+    size_t i;
+
+    for (i = 0; i < sizeof MODS / sizeof MODS[0]; ++i) {
+        if (strcmp(name, MODS[i].name) == 0) {
+            *mods = MODS[i].mods;
+            return 0;
+        }
+    }
     return -1;
 }
 
@@ -110,6 +209,7 @@ static int hotspot_center(const char *spec, int *x, int *y)
                    {"tab", "panel-tab"},
                    {"close", "window-close"},
                    {"page", "page-tab"},
+                   {"bank", "bank-tab"},
                    {"value", "var-value"}};
     char kind[64];
     char head[80];
@@ -156,17 +256,32 @@ static int resolve_target(const char *spec, int *x, int *y)
     return hotspot_center(spec, x, y);
 }
 
+/* A pointer move or the end of a drag: a target as above, or `@DX,DY`
+ * relative to (from_x, from_y). */
+static int resolve_relative(const char *spec, int from_x, int from_y, int *x,
+                            int *y)
+{
+    if (spec != NULL && spec[0] == '@') {
+        if (parse_pair(spec + 1, x, y) != 0)
+            return -1;
+        *x += from_x;
+        *y += from_y;
+        return 0;
+    }
+    return resolve_target(spec, x, y);
+}
+
 /* Raw RGBA8 rows, which is what the parity comparison and any external
  * viewer want: no container, no compression, no timestamp. */
 static int write_sheet(const char *path)
 {
-    const Framebuffer *fb = rmgui_showcase_framebuffer();
+    const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
     size_t bytes;
     FILE *out;
 
     if (fb == NULL)
         return -1;
-    bytes = (size_t)fb->width * (size_t)fb->height * (size_t)FB_BYTES_PER_PIXEL;
+    bytes = (size_t)fb->width * (size_t)fb->height * (size_t)RMGUI_FB_BYTES_PER_PIXEL;
     out = fopen(path, "wb");
     if (out == NULL)
         return -1;
@@ -177,7 +292,7 @@ static int write_sheet(const char *path)
     return fclose(out) == 0 ? 0 : -1;
 }
 
-/* Raw schema-1 KDL, exactly the bytes the page offers for download. */
+/* Raw schema-2 KDL, exactly the bytes the page offers for download. */
 static int write_export(const char *path)
 {
     const char *text = rmgui_showcase_export_text();
@@ -209,12 +324,12 @@ static int load_style(const char *path)
 
     if (in == NULL)
         return -1;
-    text = (char *)malloc(UI_STYLE_MAX_BYTES + 1u);
+    text = (char *)malloc(RMGUI_STYLE_MAX_BYTES + 1u);
     if (text == NULL) {
         (void)fclose(in);
         return -1;
     }
-    got = fread(text, 1, UI_STYLE_MAX_BYTES, in);
+    got = fread(text, 1, RMGUI_STYLE_MAX_BYTES, in);
     if (ferror(in)) {
         (void)fclose(in);
         free(text);
@@ -258,6 +373,9 @@ static void receipt(void)
 {
     int i;
     char line[768];
+    const char *motion;
+    const char *effects;
+    const char *backdrops;
 
     (void)snprintf(line, sizeof line, "target=%s %s", HOST_TARGET,
                    rmgui_showcase_summary_line());
@@ -293,6 +411,25 @@ static void receipt(void)
                        rmgui_showcase_kernel_line(i));
         emit(line);
     }
+    for (i = 0; i < rmgui_showcase_doc_count(); ++i) {
+        (void)snprintf(line, sizeof line, "DOC %s", rmgui_showcase_doc_line(i));
+        emit(line);
+    }
+    motion = rmgui_showcase_motion_line();
+    if (motion[0] != '\0') {
+        (void)snprintf(line, sizeof line, "MOTION %s", motion);
+        emit(line);
+    }
+    effects = rmgui_showcase_effects_line();
+    if (effects[0] != '\0') {
+        (void)snprintf(line, sizeof line, "FX %s", effects);
+        emit(line);
+    }
+    backdrops = rmgui_showcase_backdrops_line();
+    if (backdrops[0] != '\0') {
+        (void)snprintf(line, sizeof line, "BD %s", backdrops);
+        emit(line);
+    }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
         (void)snprintf(line, sizeof line, "EMIT %s",
                        rmgui_showcase_emit_line(i));
@@ -306,6 +443,15 @@ static void receipt(void)
     (void)snprintf(line, sizeof line, "PLAY %s",
                    rmgui_showcase_playground_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "STYLE %s", rmgui_showcase_style_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "FONT %s", rmgui_showcase_font_line());
+    emit(line);
+    for (i = 0; rmgui_showcase_font_class_name(i) != NULL; ++i) {
+        (void)snprintf(line, sizeof line, "FONT %s",
+                       rmgui_showcase_font_class_line(i));
+        emit(line);
+    }
     for (i = 0; i < rmgui_showcase_variable_count(); ++i) {
         (void)snprintf(line, sizeof line, "VAR %s",
                        rmgui_showcase_variable_line(i));
@@ -313,6 +459,39 @@ static void receipt(void)
     }
     (void)snprintf(line, sizeof line, "EXPORT %s",
                    rmgui_showcase_export_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "IMPORT serial=%u",
+                   rmgui_showcase_import_serial());
+    emit(line);
+    (void)snprintf(line, sizeof line, "INPUT %s", rmgui_showcase_input_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "SETTINGS %s",
+                   rmgui_showcase_settings_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "CLOCK %s", rmgui_showcase_clock_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "SCALE %s", rmgui_showcase_scale_line());
+    emit(line);
+    (void)snprintf(line, sizeof line, "CLIPBOARD %s",
+                   rmgui_showcase_clipboard_line());
+    emit(line);
+}
+
+/* The exhibit record: every public identifier shown so far, and where, then
+ * how many identifiers the record dropped. */
+static void exhibits(void)
+{
+    int i;
+    char line[768];
+
+    for (i = 0; i < rmgui_showcase_exhibit_count(); ++i) {
+        (void)snprintf(line, sizeof line, "EXHIBIT %s",
+                       rmgui_showcase_exhibit_line(i));
+        emit(line);
+    }
+    (void)snprintf(line, sizeof line, "EXHIBITS recorded=%d dropped=%d",
+                   rmgui_showcase_exhibit_count(),
+                   rmgui_showcase_exhibit_dropped());
     emit(line);
 }
 
@@ -330,62 +509,112 @@ static void exposure(void)
 
 static void usage(void)
 {
+    const char *name;
+    int scheme;
+    int i;
+
     fprintf(stderr,
-            "usage: rmgui-showcase [--size WxH] [--resize WxH] [--page N]\n"
-            "                      [--pointer X,Y|NAME] [--press] [--release]\n"
-            "                      [--click X,Y|NAME] [--leave] [--key NAME]\n"
-            "                      [--text STRING] [--receipt]\n"
+            "usage: rmgui-showcase [--size WxH] [--scale PCT] [--page N]\n"
+            "                      [--resize WxH[@PCT]]\n"
+            "                      [--pointer X,Y|NAME|@DX,DY] [--press] [--release]\n"
+            "                      [--click X,Y|NAME] [--context X,Y|NAME]\n"
+            "                      [--leave] [--wheel Y|X,Y]\n"
+            "                      [--advance MS] [--seed N]\n"
+            "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
+            "                      [--mods MODS] [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
-            "                      [--style PATH] [--group N] [--field-page N]\n"
+            "                      [--style PATH] [--scheme NAME] [--font CLASS]\n"
+            "                      [--font-family CLASS=FONT] [--group N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
             "Arguments are applied in order: the surface is a state machine\n"
-            "and this host is a script driver for it. A pointer target may be\n"
+            "and this host is a script driver for it. --size and --scale are\n"
+            "the sheet the run starts on: device pixels, and the UI scale in\n"
+            "percent (100..400, default 100) the sheet lays out and paints\n"
+            "at; --resize WxH@PCT changes both at once. A pointer target may be\n"
             "sheet pixels or the name of a published hotspot (live, toggle,\n"
-            "option:2, page:3), which the host reads out of the receipt.\n");
+            "option:2, page:3, settings), which the host reads out of the\n"
+            "receipt. --pointer @DX,DY moves the pointer by DX,DY from where it\n"
+            "is. --wheel turns Y (or X,Y) detents at the pointer; --drag\n"
+            "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
+            "FROM) and releases, one frame each. --advance moves the showcase\n"
+            "clock by MS milliseconds, then renders a frame: animation and the\n"
+            "caret blink follow the clock, never the frame count. --seed\n"
+            "reseeds every effect generator. Key names: tab shift_tab\n"
+            "left right up down home end page_up page_down space enter\n"
+            "backspace delete escape; ctrl+a and ctrl+c are the select-all and\n"
+            "copy commands. --mods none|shift|ctrl|shift+ctrl holds modifiers\n"
+            "for pointer events after it (shift+click). --group N opens tab N\n"
+            "of the Settings window (0 SHARED, then the page's classes, last\n"
+            "INTERFACE). --scheme recolours the whole sheet with a built-in\n"
+            "colour scheme, as Settings > INTERFACE > Colour scheme does:");
+    for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
+        fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
+    fprintf(stderr, ".\n--font sets the interface, every sheet surface's measure and\n"
+                    "paint, in the font assigned to one generic class, as Settings >\n"
+                    "INTERFACE > Interface font does:");
+    for (i = 0; (name = rmgui_showcase_font_class_name(i)) != NULL; ++i)
+        fprintf(stderr, " %s", name);
+    fprintf(stderr, ".\n--font-family assigns a font to a class, as Settings > INTERFACE >\n"
+                    "Sans-serif, Serif and Mono font do; page content set in that\n"
+                    "class follows it.\n"
+                    "Any font may take any class; a variant the font lacks falls back\n"
+                    "to its regular file. Fonts:");
+    for (i = 0; (name = rmgui_showcase_font_name(i)) != NULL; ++i)
+        fprintf(stderr, " %s", name);
+    fprintf(stderr, ".\nA refused --font or --font-family changes nothing: the run goes on\n"
+                    "and exits 1.\n");
 }
 
 int main(int argc, char **argv)
 {
     int width = 0;
     int height = 0;
+    int scale = 100;
     int i;
     int pointer_x = 0;
     int pointer_y = 0;
     int emitted = 0;
+    int refused = 0;
 
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
             if (parse_pair(argv[++i], &width, &height) != 0)
                 return fail("--size wants WxH");
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            uint32_t pct = 0;
+            if (parse_u32(argv[++i], &pct) != 0 || pct < 100u || pct > 400u)
+                return fail("--scale wants PCT, a percent in 100..400");
+            scale = (int)pct;
         } else if (strcmp(argv[i], "--help") == 0) {
             usage();
             return 0;
         }
     }
-    if (rmgui_showcase_init(width, height) != 0)
+    if (rmgui_showcase_init(width, height, scale) != 0)
         return fail("the showcase surface did not initialise");
 
     for (i = 1; i < argc; ++i) {
         const char *arg = argv[i];
-        if (strcmp(arg, "--size") == 0) {
+        if (strcmp(arg, "--size") == 0 || strcmp(arg, "--scale") == 0) {
             ++i; /* consumed above */
         } else if (strcmp(arg, "--page") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_page(atoi(argv[++i])) != 0)
                 return fail("--page is out of range");
         } else if (strcmp(arg, "--resize") == 0 && i + 1 < argc) {
-            /* Resize from a script: hand the page a new size and
-             * let it re-place, exactly as the browser's resize listener
-             * does. */
+            /* Resize from a script: hand the page a new size (and scale)
+             * and let it re-place, exactly as the browser's resize and
+             * resolution listeners do. */
             int w = 0;
             int h = 0;
-            if (parse_pair(argv[++i], &w, &h) != 0)
-                return fail("--resize wants WxH");
-            if (rmgui_showcase_resize(w, h) != 0)
+            if (parse_resize(argv[++i], &w, &h, &scale) != 0)
+                return fail("--resize wants WxH or WxH@PCT");
+            if (rmgui_showcase_resize(w, h, scale) != 0)
                 return fail("--resize could not re-arrange the page");
         } else if (strcmp(arg, "--pointer") == 0 && i + 1 < argc) {
-            if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
-                return fail("--pointer wants X,Y or a published hotspot name");
+            if (resolve_relative(argv[++i], pointer_x, pointer_y, &pointer_x,
+                                 &pointer_y) != 0)
+                return fail("--pointer wants X,Y, @DX,DY or a published hotspot name");
             rmgui_showcase_pointer_move(pointer_x, pointer_y);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --pointer");
@@ -405,17 +634,84 @@ int main(int argc, char **argv)
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --click");
+        } else if (strcmp(arg, "--context") == 0 && i + 1 < argc) {
+            if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
+                return fail("--context wants X,Y or a published hotspot name");
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            (void)rmgui_showcase_context_click(pointer_x, pointer_y);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --context");
         } else if (strcmp(arg, "--leave") == 0) {
             rmgui_showcase_pointer_leave();
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --leave");
+        } else if (strcmp(arg, "--wheel") == 0 && i + 1 < argc) {
+            const char *wheel = argv[++i];
+            int x_notches = 0, y_notches = 0;
+            if (strchr(wheel, ',') != NULL) {
+                if (parse_pair(wheel, &x_notches, &y_notches) != 0)
+                    return fail("--wheel wants Y or X,Y detents");
+            } else {
+                y_notches = atoi(wheel);
+            }
+            rmgui_showcase_wheel(pointer_x, pointer_y, x_notches, y_notches);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --wheel");
+        } else if (strcmp(arg, "--advance") == 0 && i + 1 < argc) {
+            uint32_t ms = 0;
+            if (parse_u32(argv[++i], &ms) != 0)
+                return fail("--advance wants MS, a count of milliseconds");
+            /* The wake is the receipt's CLOCK line to report. */
+            (void)rmgui_showcase_advance(ms);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --advance");
+        } else if (strcmp(arg, "--seed") == 0 && i + 1 < argc) {
+            uint32_t seed = 0;
+            if (parse_u32(argv[++i], &seed) != 0)
+                return fail("--seed wants N, an unsigned 32-bit integer");
+            rmgui_showcase_seed(seed);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --seed");
+        } else if (strcmp(arg, "--drag") == 0 && i + 2 < argc) {
+            int to_x = 0;
+            int to_y = 0;
+            if (resolve_target(argv[i + 1], &pointer_x, &pointer_y) != 0 ||
+                resolve_relative(argv[i + 2], pointer_x, pointer_y, &to_x,
+                                 &to_y) != 0)
+                return fail("--drag wants FROM and TO (X,Y, a hotspot name, "
+                            "or @DX,DY for TO)");
+            i += 2;
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag move");
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag press");
+            pointer_x = to_x;
+            pointer_y = to_y;
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag move");
+            rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --drag release");
         } else if (strcmp(arg, "--key") == 0 && i + 1 < argc) {
-            int key = key_named(argv[++i]);
+            unsigned mods = 0;
+            int command = command_named(argv[++i]);
+            int key = command >= 0 ? 0 : key_named(argv[i], &mods);
             if (key < 0)
                 return fail("--key names an unknown key");
-            rmgui_showcase_key(key);
+            if (command >= 0)
+                (void)rmgui_showcase_command(command);
+            else
+                rmgui_showcase_key(key, mods);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --key");
+        } else if (strcmp(arg, "--mods") == 0 && i + 1 < argc) {
+            unsigned mods = 0;
+            if (mods_named(argv[++i], &mods) != 0)
+                return fail("--mods wants none, shift, ctrl or shift+ctrl");
+            rmgui_showcase_pointer_mods(mods);
         } else if (strcmp(arg, "--text") == 0 && i + 1 < argc) {
             /* Printable input, the same entry point the browser's keydown
              * forwards one codepoint at a time. With no focused entry the
@@ -426,15 +722,15 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--receipt") == 0) {
             receipt();
             emitted = 1;
+        } else if (strcmp(arg, "--exhibits") == 0) {
+            exhibits();
+            emitted = 1;
         } else if (strcmp(arg, "--exposure") == 0) {
             exposure();
             emitted = 1;
         } else if (strcmp(arg, "--group") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_group(atoi(argv[++i])) != 0)
                 return fail("--group is out of range for this page");
-        } else if (strcmp(arg, "--field-page") == 0 && i + 1 < argc) {
-            if (rmgui_showcase_select_field_page(atoi(argv[++i])) != 0)
-                return fail("--field-page is out of range");
         } else if (strcmp(arg, "--var") == 0 && i + 1 < argc) {
             int index = 0;
             int channel = 0;
@@ -451,6 +747,21 @@ int main(int argc, char **argv)
             /* fail() carries the host's own refusal text. */
             if (load_style(argv[++i]) != 0)
                 return fail("--style could not install that declaration");
+        } else if (strcmp(arg, "--scheme") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_scheme(argv[++i]) != 0)
+                return fail("--scheme names no built-in colour scheme");
+        } else if (strcmp(arg, "--font") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_interface_font(argv[++i]) != 0)
+                refused |= refuse("--font");
+        } else if (strcmp(arg, "--font-family") == 0 && i + 1 < argc) {
+            char spec[64];
+            char *font;
+            if (snprintf(spec, sizeof spec, "%s", argv[++i]) >= (int)sizeof spec ||
+                (font = strchr(spec, '=')) == NULL)
+                return fail("--font-family wants CLASS=FONT");
+            *font++ = '\0';
+            if (rmgui_showcase_assign_font(spec, font) != 0)
+                refused |= refuse("--font-family");
         } else if (strcmp(arg, "--reset") == 0) {
             if (rmgui_showcase_reset() != 0)
                 return fail("--reset could not reinstall the loaded style");
@@ -479,5 +790,5 @@ int main(int argc, char **argv)
     if (!emitted)
         receipt();
     rmgui_showcase_shutdown();
-    return 0;
+    return refused;
 }

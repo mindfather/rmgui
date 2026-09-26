@@ -1,0 +1,193 @@
+/* paint.c — the face box model, face box, clipped text and paragraph
+ * painters every element composes. */
+#include "paint.h"
+
+#include <limits.h>
+#include <string.h>
+
+#include "draw.h"
+#include "font.h"
+#include "paint_internal.h"
+#include "text.h"
+
+rmgui_paint_inset_t rmgui_paint_face_inset(rmgui_style_class_t class_id,
+                                           const rmgui_style_resolved_t *style)
+{
+    rmgui_paint_inset_t inset = {0, 0};
+
+    if (style == NULL)
+        return inset;
+    inset.x = style->padding_x;
+    inset.y = style->padding_y;
+    switch (class_id) {
+    case RMGUI_STYLE_CLASS_BUTTON:
+        inset.x += RMGUI_PAINT_STROKE_PX;
+        inset.y += RMGUI_PAINT_STROKE_PX;
+        break;
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
+        inset.x += style->border_width;
+        inset.y += style->border_width;
+        break;
+    default:
+        break;
+    }
+    return inset;
+}
+
+rmgui_rect_t rmgui_paint_content_box(rmgui_rect_t r, rmgui_paint_inset_t inset)
+{
+    rmgui_rect_t content;
+    int x = inset.x > 0 ? inset.x : 0;
+    int y = inset.y > 0 ? inset.y : 0;
+
+    if (2 * (int64_t)x > r.w) x = r.w > 0 ? r.w / 2 : 0;
+    if (2 * (int64_t)y > r.h) y = r.h > 0 ? r.h / 2 : 0;
+    content.x = r.x + x;
+    content.y = r.y + y;
+    content.w = r.w > 2 * x ? r.w - 2 * x : 0;
+    content.h = r.h > 2 * y ? r.h - 2 * y : 0;
+    return content;
+}
+
+void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
+                     const rmgui_style_resolved_t *style)
+{
+    int inset;
+
+    if (fb == NULL || style == NULL)
+        return;
+    rmgui_draw_fill_rect(fb, r, style->background);
+    for (inset = 0;
+         inset < style->border_width && r.w > 2 * inset && r.h > 2 * inset;
+         ++inset)
+        rmgui_draw_rect(fb,
+                        (rmgui_rect_t){r.x + inset, r.y + inset,
+                                       r.w - 2 * inset, r.h - 2 * inset},
+                        style->border);
+}
+
+/* The overlap of `a` and `b`, computed without int overflow; empty overlap
+ * has zero extent. */
+static rmgui_rect_t clip_overlap(rmgui_rect_t a, rmgui_rect_t b)
+{
+    int64_t left = a.x > b.x ? a.x : b.x;
+    int64_t top = a.y > b.y ? a.y : b.y;
+    int64_t a_right = (int64_t)a.x + a.w, b_right = (int64_t)b.x + b.w;
+    int64_t a_bottom = (int64_t)a.y + a.h, b_bottom = (int64_t)b.y + b.h;
+    int64_t right = a_right < b_right ? a_right : b_right;
+    int64_t bottom = a_bottom < b_bottom ? a_bottom : b_bottom;
+    rmgui_rect_t out;
+
+    out.x = (int)left;
+    out.y = (int)top;
+    out.w = right > left ? (int)(right - left) : 0;
+    out.h = bottom > top ? (int)(bottom - top) : 0;
+    return out;
+}
+
+void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, const char *text,
+                      size_t length, int font_px, rmgui_color_t color)
+{
+    rmgui_rect_t visible;
+
+    if (fb == NULL || font == NULL || text == NULL)
+        return;
+    visible = clip_overlap(r, clip);
+    if (visible.w == 0 || visible.h == 0)
+        return;
+    rmgui_font_draw(font, fb, visible, x, y, text, length, font_px, color);
+}
+
+void rmgui__paint_rule(rmgui_fb_t *fb, int x, int y, int w, int h,
+                       rmgui_rect_t clip, rmgui_color_t color)
+{
+    rmgui_rect_t span;
+
+    if (w <= 0 || h <= 0)
+        return;
+    span = clip_overlap((rmgui_rect_t){x, y, w, h}, clip);
+    if (span.w == 0 || span.h == 0)
+        return;
+    rmgui_draw_fill_rect(fb, span, color);
+}
+
+void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                          rmgui_color_t color)
+{
+    if (r.w <= 0 || r.h <= 0)
+        return;
+    rmgui__paint_rule(fb, r.x, r.y, r.w, 1, clip, color);
+    if (r.h > 1)
+        rmgui__paint_rule(fb, r.x, r.y + r.h - 1, r.w, 1, clip, color);
+    if (r.h <= 2)
+        return;
+    rmgui__paint_rule(fb, r.x, r.y + 1, 1, r.h - 2, clip, color);
+    if (r.w > 1)
+        rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, color);
+}
+
+/* The kernel's measured prefix, then U+2026 where the prefix ends when it
+ * ellipsized: the two runs rmgui__layout_measure_ellipsis measured. */
+static void paint_truncated(rmgui_fb_t *fb, rmgui_font_t *font,
+                            const rmgui_layout_snapshot_node_t *node,
+                            const char *text, size_t length, int font_px,
+                            rmgui_color_t color)
+{
+    static const char ellipsis[] = "\xe2\x80\xa6";
+    size_t bytes = node->text_bytes < length ? node->text_bytes : length;
+    int64_t x;
+
+    rmgui_paint_text(fb, font, node->rect, node->clip, node->text_x,
+                     node->text_y, text, bytes, font_px, color);
+    if (!node->text_ellipsis)
+        return;
+    x = (int64_t)node->text_x + rmgui_font_measure(font, text, bytes, font_px);
+    if (x > INT_MAX)
+        return;
+    rmgui_paint_text(fb, font, node->rect, node->clip, (int)x, node->text_y,
+                     ellipsis, sizeof ellipsis - 1u, font_px, color);
+}
+
+void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
+                           const rmgui_layout_snapshot_node_t *node,
+                           const char *text, int font_px,
+                           rmgui_color_t color)
+{
+    rmgui_text_line_t flow;
+    rmgui_rect_t visible;
+    size_t length;
+    size_t offset;
+    int64_t bottom;
+    int64_t y;
+    int line_height;
+
+    if (fb == NULL || font == NULL || node == NULL || text == NULL)
+        return;
+    length = strlen(text);
+    if (node->text_truncated) {
+        paint_truncated(fb, font, node, text, length, font_px, color);
+        return;
+    }
+    visible = clip_overlap(node->rect, node->clip);
+    line_height = rmgui_font_line_height(font_px);
+    if (length == 0 || line_height <= 0 || visible.h == 0)
+        return;
+    bottom = (int64_t)visible.y + visible.h;
+    y = node->text_y;
+    for (offset = 0; offset < length && y < bottom; y += line_height) {
+        if (rmgui_text_flow_line_prefix(text, length, offset, font_px,
+                                        node->flow_w,
+                                        rmgui_font_measure_layout,
+                                        rmgui_font_measure_prefix, font,
+                                        &flow) != 0 ||
+            flow.next <= offset)
+            return;
+        if (flow.end > offset && y + line_height > visible.y)
+            rmgui_paint_text(fb, font, node->rect, node->clip, node->text_x,
+                             (int)y, text + offset, flow.end - offset,
+                             font_px, color);
+        offset = flow.next;
+    }
+}

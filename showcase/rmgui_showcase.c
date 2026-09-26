@@ -1,23 +1,27 @@
 /*
  * rmgui_showcase.c — one LIVE element of every RMGui class, painted by the
  * library's own painters from a SET of style states the pointer and the
- * keyboard own, plus the layout vocabulary the kernel arranges.
+ * keyboard own, the layout vocabulary the kernel arranges, and an exhibit of
+ * every other part of the public surface.
  *
  * Structure:
- *   - the page list is a TABLE: a page hosts the classes whose behaviour is
- *     coupled (DROPDOWN hosts LIST_ROW, because a dropdown option IS a list
- *     row), and the last page is the kernel's layout vocabulary. Every class
- *     appears on exactly one page, which the gate asserts from the receipt;
+ *   - the page list is a TABLE: a class page hosts the classes whose
+ *     behaviour is coupled (DROPDOWN hosts LIST_ROW, because a dropdown
+ *     option IS a list row), then the kernel's layout vocabulary, then the
+ *     exhibit pages. Every class appears on exactly one page, which the gate
+ *     asserts from the receipt;
  *   - a class page is one live element, a label showing the SET of states it
  *     is currently in, a DISABLED toggle, the values the element emits, and
  *     the per-class extras that make the class testable (the dropdown's
  *     popup and a list, the radio group, the tab strip over its panel);
  *   - every cell carries an exposure verdict (public / host-only /
- *     kernel-only). The page labels the vocabulary; it never exposes it.
+ *     kernel-only). The page labels the vocabulary; it never exposes it;
+ *   - the style inspector lives in a floating Settings window above the
+ *     page, opened from the top bar.
  *
- * State selection is the HOST's job, exactly as ui_widget.h says: the painters
+ * State selection is the HOST's job, exactly as the element headers say: the painters
  * take a resolved record whose state SET this file decides (pointer
- * ownership, focus, selection, the disabled toggle) and ui_style_metrics
+ * ownership, focus, selection, the disabled toggle) and rmgui_style_resolve
  * merges; nothing here knows which colour a state consumes.
  *
  * Nothing is sized by a constant a viewport can outgrow: the sheet is
@@ -29,9 +33,10 @@
  *
  * Determinism: no wall clock, no random, no
  * uninitialised pixel — the sheet is a pure function of (sheet size, installed
- * declaration, input applied so far), which is what makes the native/wasm
- * parity comparison byte-exact. The caret blinks on the page's own frame
- * counter, which is part of that input history.
+ * declaration, input applied so far, showcase clock), which is what makes the
+ * native/wasm parity comparison byte-exact. The clock moves only through
+ * rmgui_showcase_advance, whose steps the host supplies; the caret blinks on
+ * it.
  *
  * This unit holds the page table, the state record, the tree utilities and
  * the lifecycle; rmgui_showcase_internal.h names the units beside it.
@@ -43,32 +48,67 @@
 #include <stdlib.h>
 #include <string.h>
 
-const class_row_t CLASSES[UI_STYLE_CLASS_COUNT] = {
-    {UI_STYLE_CLASS_BUTTON, "BUTTON", "button", RMGUI_EXPOSURE_PUBLIC, 1, ""},
-    {UI_STYLE_CLASS_DROPDOWN, "DROPDOWN", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_SLIDER, "SLIDER", "slider", RMGUI_EXPOSURE_PUBLIC, 1, ""},
-    {UI_STYLE_CLASS_RADIO, "RADIO", "radio", RMGUI_EXPOSURE_PUBLIC, 1, ""},
-    {UI_STYLE_CLASS_LIST_ROW, "LIST_ROW", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_FIELD, "FIELD", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_TAB, "TAB", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_WINDOW_FRAME, "WINDOW_FRAME", "",
+const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
+    {RMGUI_STYLE_CLASS_BUTTON, "BUTTON", "button", RMGUI_EXPOSURE_PUBLIC, 1, ""},
+    {RMGUI_STYLE_CLASS_DROPDOWN, "DROPDOWN", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_SLIDER, "SLIDER", "slider", RMGUI_EXPOSURE_PUBLIC, 1, ""},
+    {RMGUI_STYLE_CLASS_CHOICE, "CHOICE", "radio", RMGUI_EXPOSURE_PUBLIC, 1, ""},
+    {RMGUI_STYLE_CLASS_LIST_ROW, "LIST_ROW", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_TEXT_FIELD, "TEXT_FIELD", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_TAB, "TAB", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_WINDOW, "WINDOW", "",
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {UI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", "",
+    {RMGUI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", "",
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""}
 };
 
+/* The kernel page's body and its pointer-probe painter are
+ * rmgui_showcase_kernel.c's; the page frame paints and routes its specimens
+ * like a class page's. */
+const page_hooks_t KERNEL_PAGE = {add_kernel_body, kernel_paint, NULL, NULL, NULL,
+                                  NULL, NULL, NULL};
+
 const page_row_t PAGES[] = {
-    {"BUTTON", 1, {UI_STYLE_CLASS_BUTTON, UI_STYLE_CLASS_BUTTON}, 0},
-    {"DROPDOWN", 2, {UI_STYLE_CLASS_DROPDOWN, UI_STYLE_CLASS_LIST_ROW}, 0},
-    {"SLIDER", 1, {UI_STYLE_CLASS_SLIDER, UI_STYLE_CLASS_SLIDER}, 0},
-    {"RADIO", 1, {UI_STYLE_CLASS_RADIO, UI_STYLE_CLASS_RADIO}, 0},
-    {"FIELD", 1, {UI_STYLE_CLASS_FIELD, UI_STYLE_CLASS_FIELD}, 0},
-    {"TAB", 1, {UI_STYLE_CLASS_TAB, UI_STYLE_CLASS_TAB}, 0},
-    {"WINDOW_FRAME", 1,
-     {UI_STYLE_CLASS_WINDOW_FRAME, UI_STYLE_CLASS_WINDOW_FRAME}, 0},
+    {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"DROPDOWN", 2, {RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_CLASS_LIST_ROW}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"SLIDER", 1, {RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_CLASS_SLIDER}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"CHOICE", 1, {RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_CLASS_CHOICE}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"TEXT_FIELD", 1, {RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_CLASS_TEXT_FIELD}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"TAB", 1, {RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_CLASS_TAB}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"WINDOW", 1,
+     {RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_CLASS_WINDOW}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
     {"CONTEXT_MENU", 1,
-     {UI_STYLE_CLASS_CONTEXT_MENU, UI_STYLE_CLASS_CONTEXT_MENU}, 0},
-    {"KERNEL", 0, {UI_STYLE_CLASS_BUTTON, UI_STYLE_CLASS_BUTTON}, 1}
+     {RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_CLASS_CONTEXT_MENU}, 0,
+     PAGE_KIND_CLASS, &CLASS_PAGE},
+    {"KERNEL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 1,
+     PAGE_KIND_KERNEL, &KERNEL_PAGE},
+    {"DRAW", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &DRAW_PAGE},
+    {"TEXT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &TEXT_PAGE},
+    {"LAYOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &LAYOUT_PAGE},
+    {"SCROLL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &SCROLL_PAGE},
+    {"OVERLAY", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &OVERLAY_PAGE},
+    {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &ABOUT_PAGE},
+    {"DOCUMENT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &DOCUMENT_PAGE},
+    {"MOTION", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &MOTION_PAGE},
+    {"EFFECTS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &EFFECTS_PAGE},
+    {"BACKDROPS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &BACKDROPS_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[
@@ -86,36 +126,23 @@ uint64_t node_id(unsigned tag, unsigned index)
            (uint64_t)index;
 }
 
-uk_node_t node_new(uint64_t id, uk_node_kind_t kind)
+rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind)
 {
-    uk_node_t node;
+    rmgui_layout_node_t node;
     memset(&node, 0, sizeof node);
     node.id = id;
     node.kind = kind;
-    node.parent = -1;
-    node.first_child = -1;
-    node.next_sibling = -1;
     return node;
 }
 
 /* Append `node` as the last child of `parent` (-1 for the root). */
-int node_append(uk_node_t *node, int parent, size_t *out_index)
+int node_append(const rmgui_layout_node_t *node, int parent, size_t *out_index)
 {
-    uk_kernel_t *k = &g.kernel;
     size_t index = 0;
-    node->parent = parent;
-    if (uk_node_add(k, g.slot, node, &index) != 0)
+    if ((parent < 0 ? rmgui_layout_add_root(&g.kernel, node, &index)
+                    : rmgui_layout_add_child(&g.kernel, (size_t)parent, node,
+                                             &index)) != 0)
         return -1;
-    if (parent >= 0) {
-        int sibling = k->nodes[parent].first_child;
-        if (sibling < 0) {
-            k->nodes[parent].first_child = (int)index;
-        } else {
-            while (k->nodes[sibling].next_sibling >= 0)
-                sibling = k->nodes[sibling].next_sibling;
-            k->nodes[sibling].next_sibling = (int)index;
-        }
-    }
     memset(&g.roles[index], 0, sizeof g.roles[index]);
     g.roles[index].specimen = -1;
     if (out_index != NULL)
@@ -123,12 +150,33 @@ int node_append(uk_node_t *node, int parent, size_t *out_index)
     return 0;
 }
 
-/* The kernel publishes focus as a 1-based slot so that 0 means "no focus";
- * every consumer here wants a node index or -1. */
+int exhibit_node(const rmgui_layout_node_t *node, int parent, int cell,
+                 size_t *out_index)
+{
+    size_t index = 0;
+    if (node_append(node, parent, &index) != 0)
+        return -1;
+    g.roles[index].role = ROLE_EXHIBIT;
+    g.roles[index].cell = cell;
+    if (out_index != NULL)
+        *out_index = index;
+    return 0;
+}
+
+/* Node `index`'s current declaration; all-zero for an index the kernel does
+ * not hold. */
+rmgui_layout_node_t node_declared(size_t index)
+{
+    rmgui_layout_node_t node;
+    if (rmgui_layout_node_get(&g.kernel, index, &node) != 0)
+        memset(&node, 0, sizeof node);
+    return node;
+}
+
 int focused_node(void)
 {
-    size_t focus = uk_focus_node(&g.kernel);
-    return focus == 0 ? -1 : (int)focus - 1;
+    size_t index = 0;
+    return rmgui_focus_node(&g.kernel, &index) == 0 ? (int)index : -1;
 }
 
 const char *text_slot(int *slot, const char *fmt, ...)
@@ -147,21 +195,25 @@ const char *text_slot(int *slot, const char *fmt, ...)
     return g.text[g.text_count++];
 }
 
+/* Text node ids are node_id(TAG_LABEL, TEXT_ID_BASE + g.text_serial);
+ * TAG_LABEL indices below it are fixed ids. */
+#define TEXT_ID_BASE 64u
+
 /*
  * Prose: bounded by the kernel, never by this file. A paragraph wraps at the
- * width it was given and ui_widget_paragraph paints the lines the
+ * width it was given and rmgui_paint_paragraph paints the lines the
  * kernel measured, so the two agree by construction. `max_w` bounds the
  * measure where the node must not widen its own column.
  */
 int add_paragraph(int parent, const char *text, int slot, int dim,
                   int max_w, int flex)
 {
-    uk_node_t node = node_new(node_id(TAG_LABEL, 64u + (unsigned)g.text_count),
-                              UK_NODE_TEXT);
+    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, TEXT_ID_BASE + g.text_serial++),
+                              RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
-    node.font_px = SHEET_FONT_PX;
-    node.overflow = UK_OVERFLOW_WRAP;
+    node.font_px = body_px();
+    node.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     /* Intrinsic on the main axis and stretched on the cross axis: a heading
      * wraps to as many lines as it needs and NEVER absorbs the leftover
      * height that belongs to the page's body (flex on a VBOX child grows the
@@ -172,7 +224,7 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
      * height). The caller knows which axis it is on. */
     node.flex = (unsigned)(flex > 0 ? flex : 0);
     if (max_w > 0) {
-        node.max_bound = UK_BOUND_W;
+        node.max_bound = RMGUI_LAYOUT_BOUND_W;
         node.max_w = max_w;
     }
     if (node_append(&node, parent, &index) != 0)
@@ -192,14 +244,13 @@ int add_paragraph(int parent, const char *text, int slot, int dim,
 int add_label(int parent, const char *text, int slot, int dim,
               int height, size_t *out_index)
 {
-    uk_node_t node = node_new(node_id(TAG_LABEL, 256u + (unsigned)g.text_count +
-                                                     16u * (unsigned)parent),
-                              UK_NODE_TEXT);
+    rmgui_layout_node_t node = node_new(node_id(TAG_LABEL, TEXT_ID_BASE + g.text_serial++),
+                              RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t index = 0;
     node.text = text;
-    node.font_px = SHEET_FONT_PX;
-    node.overflow = UK_OVERFLOW_ELLIPSIS;
-    node.align_v = UK_ALIGN_CENTER;
+    node.font_px = body_px();
+    node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
+    node.align_v = RMGUI_LAYOUT_ALIGN_CENTER;
     node.preferred_h = height;
     if (node_append(&node, parent, &index) != 0)
         return -1;
@@ -226,44 +277,28 @@ const char *exposure_name(rmgui_exposure_t exposure)
 
 /*
  * A declaration is rgba, so the pixel a translucent declared colour produces
- * is its own composite over this surface's backdrop. The composite is produced
- * by the library's own primitive on a 1x1 surface rather than by restating
- * draw.c's blend arithmetic here (the idiom the conformance fixture
- * uses, tests/conformance/fixture.c).
+ * is its own composite over this surface's backdrop, derived by the
+ * library's own blend rather than restated here.
  */
-ui_style_color_t composite_color(ui_style_color_t under,
-                                 ui_style_color_t top)
+uint32_t composite(rmgui_color_t under, rmgui_color_t top)
 {
-    ui_style_color_t out;
-    fb_clear(&g.probe, under.r, under.g, under.b, under.a);
-    draw_fill_rect(&g.probe, 0, 0, 1, 1, top.r, top.g, top.b, top.a);
-    out.r = g.probe.pixels[0];
-    out.g = g.probe.pixels[1];
-    out.b = g.probe.pixels[2];
-    out.a = g.probe.pixels[3];
-    return out;
+    return packed(rmgui_draw_blend(under, top));
 }
 
-uint32_t composite(ui_style_color_t under, ui_style_color_t top)
+rmgui_color_t backdrop(const rmgui_style_snapshot_t *style)
 {
-    ui_style_color_t out = composite_color(under, top);
-    return ((uint32_t)out.r << 16) | ((uint32_t)out.g << 8) | (uint32_t)out.b;
-}
-
-ui_style_color_t backdrop(const ui_style_snapshot_t *style)
-{
-    ui_style_color_t color = style->colors.surface;
+    rmgui_color_t color = style->colors.background;
     color.a = 255;
     return color;
 }
 
-uint32_t packed(ui_style_color_t color)
+uint32_t packed(rmgui_color_t color)
 {
     return ((uint32_t)color.r << 16) | ((uint32_t)color.g << 8) |
            (uint32_t)color.b;
 }
 
-uk_rect_t inset(uk_rect_t r, int by)
+rmgui_rect_t inset(rmgui_rect_t r, int by)
 {
     r.x += by;
     r.y += by;
@@ -272,40 +307,34 @@ uk_rect_t inset(uk_rect_t r, int by)
     return r;
 }
 
-/* Half-open intersection, the same convention uk_rect_t uses everywhere. */
-uk_rect_t intersect(uk_rect_t a, uk_rect_t b)
+int rect_inside(rmgui_rect_t inner, rmgui_rect_t outer)
 {
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
-    int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
-    uk_rect_t out;
-    out.x = x0;
-    out.y = y0;
-    out.w = x1 > x0 ? x1 - x0 : 0;
-    out.h = y1 > y0 ? y1 - y0 : 0;
-    return out;
-}
-
-int rect_inside(uk_rect_t inner, uk_rect_t outer)
-{
-    uk_rect_t both = intersect(inner, outer);
+    rmgui_rect_t both = rmgui_rect_intersect(inner, outer);
     return both.x == inner.x && both.y == inner.y && both.w == inner.w &&
            both.h == inner.h;
 }
 
-int rect_contains(uk_rect_t r, int x, int y)
+int rect_contains(rmgui_rect_t r, int x, int y)
 {
     return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
 
-uk_rect_t top_half(uk_rect_t r)
+int rescale_px(int device, int from_percent, int to_percent)
+{
+    int64_t magnitude = (device < 0 ? -(int64_t)device : (int64_t)device) * to_percent;
+    int64_t rescaled = (magnitude + from_percent / 2) / from_percent;
+    if (rescaled > INT_MAX)
+        rescaled = INT_MAX;
+    return device < 0 ? -(int)rescaled : (int)rescaled;
+}
+
+rmgui_rect_t top_half(rmgui_rect_t r)
 {
     r.h /= 2;
     return r;
 }
 
-uk_rect_t bottom_half(uk_rect_t r)
+rmgui_rect_t bottom_half(rmgui_rect_t r)
 {
     r.y += r.h / 2;
     r.h -= r.h / 2;
@@ -319,27 +348,62 @@ const char *page_label_of(int page)
     return PAGES[page].name;
 }
 
-int page_is_kernel(int page)
+int page_is_class(int page)
 {
-    return page >= 0 && page < RMGUI_SHOWCASE_PAGE_COUNT && PAGES[page].kernel;
+    return page >= 0 && page < RMGUI_SHOWCASE_PAGE_COUNT &&
+           PAGES[page].kind == PAGE_KIND_CLASS;
 }
 
-ui_style_class_t page_class(int page)
+rmgui_style_class_t page_class(int page)
 {
     return PAGES[page].classes[0];
 }
 
-int playground_active(void)
+static const char *const BANK_LABELS[BANK_COUNT] = {"ELEMENTS", "LIBRARY"};
+
+bank_t bank_of(int page)
 {
-    return g.page >= 0 && g.page < RMGUI_SHOWCASE_PAGE_COUNT &&
-           !PAGES[g.page].kernel;
+    return page < BANK_LIBRARY_FIRST ? BANK_ELEMENTS : BANK_LIBRARY;
 }
 
+int bank_first(bank_t bank)
+{
+    return bank == BANK_ELEMENTS ? 0 : BANK_LIBRARY_FIRST;
+}
+
+int bank_size(bank_t bank)
+{
+    return bank == BANK_ELEMENTS ? BANK_LIBRARY_FIRST
+                                 : RMGUI_SHOWCASE_PAGE_COUNT - BANK_LIBRARY_FIRST;
+}
+
+const char *bank_label(bank_t bank)
+{
+    return (unsigned)bank < (unsigned)BANK_COUNT ? BANK_LABELS[bank] : "";
+}
+
+/* The inspector edits while the Settings window shows it, on every page. */
+int playground_active(void)
+{
+    return settings_is_open();
+}
+
+/* The shared tokens, the templates of the classes a class page hosts, and
+ * INTERFACE. */
 int group_count_of(int page)
 {
-    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT || PAGES[page].kernel)
+    if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
         return 0;
-    return 1 + (int)PAGES[page].class_count;
+    return interface_group(page) + 1;
+}
+
+/* The record of `class_id` in `states`, from the host's declaration at the
+ * sheet's one font size and scale. */
+int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
+            rmgui_style_resolved_t *out)
+{
+    return SHOW(rmgui_style_resolve)(&g.style, class_id, states, SHEET_FONT_PX,
+                                     g.scale_percent, out);
 }
 
 /* ----------------------------------------------------- the emitted values */
@@ -368,66 +432,182 @@ void emit_value(const char *event, const char *fmt, ...)
 
 /* -------------------------------------------------------------- lifecycle */
 
-static int clamp_size(int value, int min, int max, int fallback)
+static int scale_valid(int scale_percent)
 {
-    if (value <= 0)
-        return fallback;
-    if (value < min)
-        return min;
-    return value > max ? max : value;
+    return scale_percent >= SCALE_MIN_PERCENT && scale_percent <= SCALE_MAX_PERCENT;
 }
 
-static int install_tabs(void)
+static const char size_refusal[] = "requested device sheet ";
+
+/* Positive requested device extents above the supported sheet are refused
+ * before touching either the framebuffer or the current UI scale. */
+static int sheet_size_valid(int width, int height)
 {
-    uk_content_tab_t items[RMGUI_SHOWCASE_PAGE_COUNT];
-    uk_content_tab_t panels[PANEL_TABS];
-    int page;
-    int i;
-    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
-        memset(&items[page], 0, sizeof items[page]);
-        items[page].tab_id = node_id(TAG_TAB, (unsigned)page);
-        items[page].panel_id = node_id(TAG_PANEL, (unsigned)page);
-    }
-    if (uk_content_tabs_init(&g.tabs, items, RMGUI_SHOWCASE_PAGE_COUNT, 0) !=
-        0)
+    char message[RMGUI_SHOWCASE_MESSAGE_CAP];
+    if (width <= SHEET_MAX_W && height <= SHEET_MAX_H)
+        return 1;
+    (void)snprintf(message, sizeof message,
+                   "%s%dx%d exceeds maximum %dx%d",
+                   size_refusal, width, height, SHEET_MAX_W, SHEET_MAX_H);
+    note_diagnostic(message);
+    return 0;
+}
+
+/* `value` device px as a sheet extent at `scale_percent`: `logical_default`
+ * scaled when value <= 0, else clamped to `logical_min` scaled and rounded up.
+ * The upper bound is checked by sheet_size_valid before this conversion. */
+static int clamp_size(int value, int logical_min, int logical_default,
+                      int scale_percent)
+{
+    int min = (int)(((int64_t)logical_min * scale_percent + 99) / 100);
+    if (value <= 0)
+        return (int)(((int64_t)logical_default * scale_percent + 50) / 100);
+    return value < min ? min : value;
+}
+
+static int sheet_w(int width, int scale_percent)
+{
+    return clamp_size(width, SHEET_MIN_W, SHEET_DEFAULT_W, scale_percent);
+}
+
+static int sheet_h(int height, int scale_percent)
+{
+    return clamp_size(height, SHEET_MIN_H, SHEET_DEFAULT_H, scale_percent);
+}
+
+int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
+               size_t selected)
+{
+    rmgui_tab_item_t items[RMGUI_TAB_MAX];
+    size_t i;
+    if (count > RMGUI_TAB_MAX)
         return -1;
-    /* The TAB page's own strip is a second content-tabs group: three tabs
-     * over one panel. */
-    for (i = 0; i < PANEL_TABS; ++i) {
-        memset(&panels[i], 0, sizeof panels[i]);
-        panels[i].tab_id = node_id(TAG_CELL, 64u + (unsigned)i);
-        panels[i].panel_id = node_id(TAG_PANEL, 64u + (unsigned)i);
+    for (i = 0; i < count; ++i) {
+        items[i].tab_id = node_id(tag, base + (unsigned)i);
+        items[i].panel_id = node_id(TAG_PANEL, base + (unsigned)i);
+        items[i].first_focus = 0;
     }
-    return uk_content_tabs_init(&g.panel_tabs, panels, PANEL_TABS, 0);
+    return SHOW(rmgui_tab_init)(strip, items, count, 0, selected);
+}
+
+/* The inspector's group strip over the current page's groups. */
+int init_group_tabs(void)
+{
+    int groups = group_count_of(g.page);
+    if (groups <= 0)
+        return 0;
+    return init_strip(&g.group_tabs, TAG_GROUP_TAB, 0, (size_t)groups,
+                      g.group >= 0 && g.group < groups ? (size_t)g.group : 0);
 }
 
 /*
- * Read the whole of RMGUI_SHOWCASE_FONT_PATH into a fresh allocation. Returns
- * the buffer and sets *length, or returns NULL with the diagnostic naming the
- * path and the step that failed.
+ * The font table: every font the showcase loads, by kebab name and readable
+ * name, with the file of each variant it carries relative to the working
+ * directory (the repository root natively, the same path in the module's
+ * embedded filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds
+ * each). A NULL bold or italic resolves to the regular file. `generic` is the
+ * class the font takes at boot; a class no row claims takes row 0.
  */
-static unsigned char *read_font(size_t *length)
+static const struct {
+    const char *name;
+    const char *label;
+    const char *file[FONT_VARIANT_COUNT];
+    font_class_t generic;
+} FONTS[] = {
+    {"noto-sans", "Noto Sans",
+     {"assets/fonts/NotoSans-Regular.ttf", "assets/fonts/NotoSans-Bold.ttf",
+      "assets/fonts/NotoSans-Italic.ttf"},
+     FONT_CLASS_SANS_SERIF},
+    {"noto-serif", "Noto Serif",
+     {"assets/fonts/NotoSerif-Regular.ttf", NULL,
+      "assets/fonts/NotoSerif-Italic.ttf"},
+     FONT_CLASS_SERIF},
+    {"noto-sans-mono", "Noto Sans Mono",
+     {"assets/fonts/NotoSansMono-Regular.ttf",
+      "assets/fonts/NotoSansMono-Bold.ttf", NULL},
+     FONT_CLASS_MONO},
+};
+#define FONT_COUNT (sizeof FONTS / sizeof FONTS[0])
+
+_Static_assert(FONT_COUNT <= CHOICE_OPTIONS_MAX && FONT_COUNT <= UINT8_MAX,
+               "the font table outgrows its dropdowns or g.class_font");
+
+static const char *const CLASS_NAMES[FONT_CLASS_COUNT] = {
+    [FONT_CLASS_MONO] = "mono",
+    [FONT_CLASS_SANS_SERIF] = "sans-serif",
+    [FONT_CLASS_SERIF] = "serif",
+};
+
+static const char *const VARIANT_NAMES[FONT_VARIANT_COUNT] = {
+    [FONT_VARIANT_REGULAR] = "regular",
+    [FONT_VARIANT_BOLD] = "bold",
+    [FONT_VARIANT_ITALIC] = "italic",
+};
+
+size_t font_count(void)
 {
-    FILE *in = fopen(RMGUI_SHOWCASE_FONT_PATH, "rb");
+    return FONT_COUNT;
+}
+
+const char *font_label(size_t font)
+{
+    return font < FONT_COUNT ? FONTS[font].label : "";
+}
+
+const char *rmgui_showcase_font_name(int font)
+{
+    return font >= 0 && (size_t)font < FONT_COUNT ? FONTS[font].name : NULL;
+}
+
+const char *rmgui_showcase_font_class_name(int font_class)
+{
+    return font_class >= 0 && font_class < FONT_CLASS_COUNT
+               ? CLASS_NAMES[font_class]
+               : NULL;
+}
+
+/* The variant whose file `variant` of `font` loads: itself when the font
+ * carries it, regular otherwise. */
+static font_variant_t resolved_variant(size_t font, font_variant_t variant)
+{
+    return FONTS[font].file[variant] != NULL ? variant : FONT_VARIANT_REGULAR;
+}
+
+/* The diagnostic "<what> <subject>". */
+static void note_font_failure(const char *what, const char *subject)
+{
+    char message[RMGUI_SHOWCASE_MESSAGE_CAP];
+    (void)snprintf(message, sizeof message, "%s %s", what, subject);
+    note_diagnostic(message);
+}
+
+/*
+ * Read the whole of `path` into a fresh allocation. Returns the buffer and
+ * sets *length, or returns NULL with the diagnostic naming the path and the
+ * step that failed.
+ */
+static unsigned char *read_font_file(const char *path, size_t *length)
+{
+    FILE *in = fopen(path, "rb");
     unsigned char *data = NULL;
     long end = -1;
 
     if (in == NULL) {
-        note_diagnostic("cannot open " RMGUI_SHOWCASE_FONT_PATH);
+        note_font_failure("cannot open", path);
         return NULL;
     }
     if (fseek(in, 0, SEEK_END) == 0)
         end = ftell(in);
     if (end <= 0 || fseek(in, 0, SEEK_SET) != 0) {
         (void)fclose(in);
-        note_diagnostic("cannot size " RMGUI_SHOWCASE_FONT_PATH);
+        note_font_failure("cannot size", path);
         return NULL;
     }
     data = (unsigned char *)malloc((size_t)end);
     if (data == NULL || fread(data, 1, (size_t)end, in) != (size_t)end) {
         (void)fclose(in);
         free(data);
-        note_diagnostic("cannot read " RMGUI_SHOWCASE_FONT_PATH);
+        note_font_failure("cannot read", path);
         return NULL;
     }
     (void)fclose(in);
@@ -435,193 +615,511 @@ static unsigned char *read_font(size_t *length)
     return data;
 }
 
-/*
- * The face at RMGUI_SHOWCASE_FONT_PATH, read once into process-lifetime
- * memory and installed with uifont_init, which borrows the bytes and accepts
- * the same buffer again as an idempotent re-initialization. The file is the
- * repository's own trusted font, which uifont_init's contract requires;
- * nothing else is tried. Returns 0 when the font service is ready; -1 with
- * the diagnostic set otherwise.
- */
-static int load_font(void)
+/* class_font_bytes of font table row `font`, which is in range. */
+static const unsigned char *font_bytes(size_t font, font_variant_t variant,
+                                       size_t *length)
 {
-    static unsigned char *bytes;
-    static size_t length;
+    static unsigned char *bytes[FONT_COUNT][FONT_VARIANT_COUNT];
+    static size_t size[FONT_COUNT][FONT_VARIANT_COUNT];
 
-    if (bytes == NULL && (bytes = read_font(&length)) == NULL)
+    variant = resolved_variant(font, variant);
+    if (bytes[font][variant] == NULL &&
+        (bytes[font][variant] = read_font_file(FONTS[font].file[variant],
+                                               &size[font][variant])) == NULL)
+        return NULL;
+    *length = size[font][variant];
+    return bytes[font][variant];
+}
+
+const unsigned char *class_font_bytes(font_class_t cls, font_variant_t variant,
+                                      size_t *length)
+{
+    return font_bytes(g.class_font[cls], variant, length);
+}
+
+/*
+ * The regular variant of `font` installed into g.font, which must hold no
+ * font; g.font borrows font_bytes. The files are the repository's own trusted
+ * fonts, which rmgui_font_init's contract requires. Returns 0 when g.font
+ * holds the font; -1 with the diagnostic set and g.font still holding none
+ * otherwise.
+ */
+static int load_font(size_t font)
+{
+    size_t length = 0;
+    const unsigned char *bytes = font_bytes(font, FONT_VARIANT_REGULAR, &length);
+
+    if (bytes == NULL)
         return -1;
-    if (!uifont_init(bytes, length)) {
-        note_diagnostic("uifont_init refused " RMGUI_SHOWCASE_FONT_PATH);
+    if (rmgui_font_init(&g.font, bytes, length) != 0) {
+        note_font_failure("rmgui_font_init refused",
+                          FONTS[font].file[FONT_VARIANT_REGULAR]);
         return -1;
     }
     return 0;
 }
 
-int rmgui_showcase_init(int width, int height)
+/* Each class takes the first font whose generic class it is, else row 0. */
+static void assign_generic_fonts(void)
 {
-    uk_manifest_t manifest;
-    int w = clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W);
-    int h = clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H);
+    int cls;
+    for (cls = 0; cls < FONT_CLASS_COUNT; ++cls) {
+        size_t font = 0;
+        while (font < FONT_COUNT && FONTS[font].generic != (font_class_t)cls)
+            ++font;
+        g.class_font[cls] = (uint8_t)(font < FONT_COUNT ? font : 0);
+    }
+}
 
+/*
+ * The font is initialized in place, so every borrower of &g.font (the page
+ * kernel's and the probe kernels' text measure, field metrics) stays valid.
+ * What they measured with the previous font is retaken: the tree is rebuilt,
+ * the specimen window chrome re-arranged, and both field layouts re-wrapped
+ * (their metrics compare the font by address, which did not change).
+ */
+int install_fonts(font_class_t interface,
+                  const uint8_t assignment[FONT_CLASS_COUNT])
+{
+    size_t from = g.class_font[g.interface_class];
+    size_t to = assignment[interface];
+    size_t length = 0;
+    int choice;
+
+    if (to != from) {
+        if (font_bytes(to, FONT_VARIANT_REGULAR, &length) == NULL)
+            return -1;
+        rmgui_font_fini(&g.font);
+        if (load_font(to) != 0) {
+            if (load_font(from) != 0)
+                g.ready = 0;
+            return -1;
+        }
+        g.frame_chrome_valid = 0;
+        memset(&g.field_layout, 0, sizeof g.field_layout);
+        memset(&g.value_layout, 0, sizeof g.value_layout);
+    }
+    if (memcmp(g.class_font, assignment, sizeof g.class_font) != 0) {
+        memcpy(g.class_font, assignment, sizeof g.class_font);
+        ++g.font_generation;
+    }
+    g.interface_class = interface;
+    note_diagnostic("");
+    g.structure_dirty = 1;
+    for (choice = CHOICE_INTERFACE_FONT; choice <= CHOICE_MONO_FONT; ++choice)
+        settings_choice_sync((settings_choice_t)choice);
+    return 0;
+}
+
+/* The index `name` spells among name_of(0), name_of(1), ... up to its first
+ * NULL; -1 with the diagnostic "<what> <name>" when none does. */
+static int index_named(const char *name, const char *(*name_of)(int),
+                       const char *what)
+{
+    const char *candidate;
+    int i;
+
+    for (i = 0; (candidate = name_of(i)) != NULL; ++i) {
+        if (strcmp(name, candidate) == 0)
+            return i;
+    }
+    note_font_failure(what, name);
+    return -1;
+}
+
+int rmgui_showcase_select_interface_font(const char *font_class)
+{
+    int cls;
+
+    if (!g.ready || font_class == NULL)
+        return -1;
+    cls = index_named(font_class, rmgui_showcase_font_class_name,
+                      "no such font class");
+    if (cls < 0 || install_fonts((font_class_t)cls, g.class_font) != 0)
+        return -1;
+    return rmgui_showcase_frame();
+}
+
+int rmgui_showcase_assign_font(const char *font_class, const char *font)
+{
+    uint8_t assignment[FONT_CLASS_COUNT];
+    int cls;
+    int row;
+
+    if (!g.ready || font_class == NULL || font == NULL)
+        return -1;
+    cls = index_named(font_class, rmgui_showcase_font_class_name,
+                      "no such font class");
+    if (cls < 0)
+        return -1;
+    row = index_named(font, rmgui_showcase_font_name, "no such font");
+    if (row < 0)
+        return -1;
+    memcpy(assignment, g.class_font, sizeof assignment);
+    assignment[cls] = (uint8_t)row;
+    if (install_fonts(g.interface_class, assignment) != 0)
+        return -1;
+    return rmgui_showcase_frame();
+}
+
+const char *rmgui_showcase_font_line(void)
+{
+    (void)snprintf(g.line, sizeof g.line,
+                   "interface=%s sans-serif=%s serif=%s mono=%s",
+                   CLASS_NAMES[g.interface_class],
+                   FONTS[g.class_font[FONT_CLASS_SANS_SERIF]].name,
+                   FONTS[g.class_font[FONT_CLASS_SERIF]].name,
+                   FONTS[g.class_font[FONT_CLASS_MONO]].name);
+    return g.line;
+}
+
+/* Append to g.line, whose first *used bytes are written; stops at its end. */
+static void line_append(size_t *used, const char *fmt, ...)
+{
+    va_list args;
+    int wrote;
+
+    if (*used >= sizeof g.line)
+        return;
+    va_start(args, fmt);
+    wrote = vsnprintf(g.line + *used, sizeof g.line - *used, fmt, args);
+    va_end(args);
+    if (wrote > 0)
+        *used += (size_t)wrote;
+}
+
+/* What follows the last '/' of `path`. */
+static const char *file_name(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return slash != NULL ? slash + 1 : path;
+}
+
+const char *rmgui_showcase_font_class_line(int font_class)
+{
+    size_t font;
+    size_t used = 0;
+    int fallbacks = 0;
+    int variant;
+
+    if (font_class < 0 || font_class >= FONT_CLASS_COUNT)
+        return NULL;
+    font = g.class_font[font_class];
+    line_append(&used, "class=%s font=%s", CLASS_NAMES[font_class],
+                FONTS[font].name);
+    for (variant = 0; variant < FONT_VARIANT_COUNT; ++variant)
+        line_append(&used, " %s=%s", VARIANT_NAMES[variant],
+                    file_name(FONTS[font].file[resolved_variant(
+                        font, (font_variant_t)variant)]));
+    line_append(&used, " fallback=");
+    for (variant = 0; variant < FONT_VARIANT_COUNT; ++variant) {
+        if (FONTS[font].file[variant] == NULL)
+            line_append(&used, "%s%s", fallbacks++ > 0 ? "," : "",
+                        VARIANT_NAMES[variant]);
+    }
+    if (fallbacks == 0)
+        line_append(&used, "none");
+    return g.line;
+}
+
+int rmgui_showcase_init(int width, int height, int scale_percent)
+{
+    int w;
+    int h;
+    int choice;
+
+    if (!scale_valid(scale_percent) || !sheet_size_valid(width, height))
+        return -1;
+    w = sheet_w(width, scale_percent);
+    h = sheet_h(height, scale_percent);
     if (g.ready)
         rmgui_showcase_shutdown();
     memset(&g, 0, sizeof g);
-    /* The font service takes caller-supplied bytes: this host reads its one
-     * face (a real file natively, the embedded filesystem under wasm) before
+    g.scale_percent = scale_percent;
+    exhibit_reset();
+    /* The font takes caller-supplied bytes: this host reads its interface
+     * font (a real file natively, the embedded filesystem under wasm) before
      * any layout or paint. */
-    if (load_font() != 0)
+    assign_generic_fonts();
+    g.interface_class = FONT_CLASS_SANS_SERIF;
+    if (load_font(g.class_font[g.interface_class]) != 0)
         return -1;
-    if (fb_alloc(&g.fb, w, h) != 0 || fb_alloc(&g.probe, 1, 1) != 0 ||
-        fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
+    if (rmgui_fb_alloc(&g.fb, w, h) != 0 ||
+        rmgui_fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
         return -1;
     paint_pattern();
-    uk_kernel_init(&g.kernel);
-    uk_kernel_set_text_measure(&g.kernel, uifont_measure_layout, NULL);
-    uk_kernel_set_text_prefix_measure(&g.kernel, uifont_measure_prefix);
-    memset(&manifest, 0, sizeof manifest);
-    manifest.package_id = "rmgui.showcase";
-    manifest.version = "1.0.0";
-    manifest.api_major = 1;
-    if (uk_package_load(&g.kernel, &manifest, &g.slot) != 0)
-        return -1;
-    if (install_tabs() != 0)
-        return -1;
+    rmgui_layout_init(&g.kernel);
+    rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, &g.font);
+    /* The declaration the page boots with, which is also what RESET
+     * restores. */
+    g.style = *rmgui_style_builtin();
+    g.scheme = (rmgui_style_scheme_t)g.style.scheme;
+    g.style_generation = 1;
+    g.baseline = g.style;
     g.page = 0;
     g.group = 1; /* the live page's own template, not the shared tokens */
-    g.field_page = 0;
     g.hover_node = -1;
     g.press_node = -1;
     g.live_specimen = -1;
     g.value_row = -1;
-    g.live_value = SLIDER_MAX / 2;
-    /* The first frame measures the real budget; this is where it starts. */
-    g.rows_per_page = RMGUI_SHOWCASE_MAX_VARIABLES;
+    g.slider.value = SLIDER_MAX / 2;
+    /* The live field's buffer is host storage the element edits: the page
+     * never writes those bytes itself. reset_live_elements binds it. */
+    (void)snprintf(g.field_text, sizeof g.field_text, "%s", "type here");
+    if (init_strip(&g.bank_tabs, TAG_BANK_TAB, 0, BANK_COUNT, BANK_ELEMENTS) != 0 ||
+        init_strip(&g.tabs, TAG_TAB, 0, (size_t)bank_size(BANK_ELEMENTS), 0) != 0)
+        return -1;
+    reset_live_elements();
+    for (choice = 0; choice < CHOICE_COUNT; ++choice)
+        settings_choice_reset((settings_choice_t)choice);
     g.structure_dirty = 1;
     g.ready = 1;
-    /* The live field's buffer is host storage the entry authority adopts:
-     * the page never writes those bytes itself. */
-    (void)snprintf(g.field_text, sizeof g.field_text, "%s", "type here");
-    uk_textentry_bind(&g.field_entry, g.field_text, sizeof g.field_text - 1u);
-    /* The declaration the page loaded with, which is what RESET restores.
-     * Copied by value: the installed snapshot itself is replaced by every
-     * edit, so a pointer would follow the edits instead of outliving them. */
-    {
-        const ui_style_snapshot_t *installed = ui_style_current();
-        if (installed == NULL)
-            return -1;
-        g.baseline = *installed;
-    }
     return rmgui_showcase_frame();
 }
 
 void rmgui_showcase_shutdown(void)
 {
-    fb_free(&g.fb);
-    fb_free(&g.probe);
-    fb_free(&g.pattern);
+    if (g.ready && PAGES[g.page].hooks->leave != NULL)
+        PAGES[g.page].hooks->leave();
+    rmgui_font_fini(&g.font);
+    rmgui_fb_free(&g.fb);
+    rmgui_fb_free(&g.pattern);
     memset(&g, 0, sizeof g);
 }
 
 /*
- * The host hands over the size it actually has,
- * and the page re-arranges at it. Nothing is cached across the change — the
- * tree is rebuilt so every intrinsic measurement is taken again at the new
- * width, which is what makes the layout reactive rather than scaled.
+ * The host hands over the size and scale it actually has, and the page
+ * re-arranges at them. Nothing is cached across the change — the tree is
+ * rebuilt so every intrinsic measurement is taken again at the new width,
+ * which is what makes the layout reactive rather than scaled. A new scale is
+ * a re-entry of the live page (its leave hook runs and its build starts
+ * over), so no page-lifetime state carries device px across scales. A
+ * refused resize keeps the current sheet.
  */
-int rmgui_showcase_resize(int width, int height)
+int rmgui_showcase_resize(int width, int height, int scale_percent)
 {
-    int w = clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W);
-    int h = clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H);
+    int w;
+    int h;
+    int scale_changed;
 
-    if (!g.ready)
+    if (!g.ready || !scale_valid(scale_percent) ||
+        !sheet_size_valid(width, height))
         return -1;
-    if (w == g.fb.width && h == g.fb.height)
+    w = sheet_w(width, scale_percent);
+    h = sheet_h(height, scale_percent);
+    scale_changed = scale_percent != g.scale_percent;
+    if (w == g.fb.width && h == g.fb.height && !scale_changed) {
+        if (strncmp(g.diagnostic, size_refusal, sizeof size_refusal - 1) == 0)
+            note_diagnostic("");
         return 0;
-    fb_free(&g.fb);
-    if (fb_alloc(&g.fb, w, h) != 0)
+    }
+    if (rmgui_fb_resize(&g.fb, w, h) != 0)
         return -1;
+    if (strncmp(g.diagnostic, size_refusal, sizeof size_refusal - 1) == 0)
+        note_diagnostic("");
+    if (scale_changed) {
+        settings_rescale(g.scale_percent, scale_percent);
+        g.pointer_x = rescale_px(g.pointer_x, g.scale_percent, scale_percent);
+        g.pointer_y = rescale_px(g.pointer_y, g.scale_percent, scale_percent);
+        if (PAGES[g.page].hooks->leave != NULL)
+            PAGES[g.page].hooks->leave();
+        g.scale_percent = scale_percent;
+        g.frame_chrome_valid = 0;
+    }
+    settings_clamp(w, h);
     g.structure_dirty = 1;
     return rmgui_showcase_frame();
 }
 
-/* Focus is retained across a rebuild by node id: build_page recorded the id,
- * and the arranged tree is where the index for it exists. */
+const char *rmgui_showcase_scale_line(void)
+{
+    if (!g.ready)
+        return "";
+    (void)snprintf(g.line, sizeof g.line, "percent=%d logical=%dx%d min=%dx%d",
+                   g.scale_percent,
+                   (int)((int64_t)g.fb.width * 100 / g.scale_percent),
+                   (int)((int64_t)g.fb.height * 100 / g.scale_percent),
+                   sheet_w(1, g.scale_percent), sheet_h(1, g.scale_percent));
+    return g.line;
+}
+
+unsigned rmgui_showcase_import_serial(void)
+{
+    return g.import_serial;
+}
+
+int rmgui_showcase_context_click(int x, int y)
+{
+    const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(&g.kernel);
+    size_t body = 0;
+    size_t i;
+
+    if (!g.ready || s == NULL || PAGES[g.page].hooks->context == NULL ||
+        rmgui_layout_find(&g.kernel, node_id(TAG_BODY, 0), &body) != 0 ||
+        body >= s->node_count || !rmgui_layout_contains(&s->nodes[body], x, y))
+        return 0;
+    /* The Settings window is opaque to a right click as to every other. */
+    for (i = 0; i < s->paint_count; ++i) {
+        size_t index = s->paint_order[i];
+        if (g.roles[index].role == ROLE_SETTINGS &&
+            rmgui_layout_contains(&s->nodes[index], x, y))
+            return 0;
+    }
+    return PAGES[g.page].hooks->context(x, y) == 1;
+}
+
+int rmgui_showcase_command(int command)
+{
+    if (!g.ready || command < 0 || command >= RMGUI_SHOWCASE_COMMAND_COUNT ||
+        PAGES[g.page].hooks->command == NULL)
+        return 0;
+    return PAGES[g.page].hooks->command(command) == 1;
+}
+
+void rmgui_showcase_pointer_mods(unsigned mods)
+{
+    g.pointer_mods = mods & (RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL);
+}
+
+int showcase_copy(const char *text, size_t length)
+{
+    if (text == NULL || length >= sizeof g.clipboard)
+        return -1;
+    memcpy(g.clipboard, text, length);
+    g.clipboard[length] = '\0';
+    g.clipboard_bytes = length;
+    ++g.clipboard_serial;
+    return 0;
+}
+
+const char *rmgui_showcase_clipboard(void)
+{
+    return g.clipboard;
+}
+
+unsigned rmgui_showcase_clipboard_serial(void)
+{
+    return g.clipboard_serial;
+}
+
+const char *rmgui_showcase_clipboard_line(void)
+{
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < g.clipboard_bytes; ++i)
+        hash = (hash ^ (unsigned char)g.clipboard[i]) * 16777619u;
+    (void)snprintf(g.line, sizeof g.line, "serial=%u bytes=%zu fnv=%08x",
+                   g.clipboard_serial, g.clipboard_bytes, (unsigned)hash);
+    return g.line;
+}
+
+/*
+ * Focus is retained across a rebuild by node id: build_page recorded the id,
+ * and the arranged tree is where the index for it exists. When that node is
+ * gone, focus falls back to the node that anchored the popup or modal that
+ * held it (the layer closed), then to the Settings button if the window held
+ * it (the window was closed or minimized under it), else to the page's first
+ * focusable node.
+ */
 static void restore_focus(void)
 {
-    size_t i;
-    if (g.focus_id == 0 || uk_focus_node(&g.kernel) != 0)
+    size_t index = 0;
+    if (g.focus_id == 0 || rmgui_focus_node(&g.kernel, &index) == 0)
         return;
-    for (i = 0; i < g.kernel.node_count; ++i) {
-        if (g.kernel.nodes[i].id != g.focus_id)
-            continue;
-        (void)uk_focus_set(&g.kernel, i);
+    if (rmgui_layout_find(&g.kernel, g.focus_id, &index) == 0 &&
+        SHOW(rmgui_focus_set)(&g.kernel, index) == 0)
         return;
-    }
+    if (g.focus_invoker != 0 &&
+        rmgui_layout_find(&g.kernel, g.focus_invoker, &index) == 0 &&
+        SHOW(rmgui_focus_set)(&g.kernel, index) == 0)
+        return;
+    if (g.focus_in_settings &&
+        rmgui_layout_find(&g.kernel, node_id(TAG_SETTINGS_BUTTON, 0), &index) == 0 &&
+        SHOW(rmgui_focus_set)(&g.kernel, index) == 0)
+        return;
+    (void)rmgui_focus_traverse(&g.kernel, g.root, RMGUI_FOCUS_DIRECTION_NEXT,
+                               NULL);
 }
 
 int rmgui_showcase_frame(void)
 {
-    /* Re-read every frame: an in-page ui_style_install() (an edit, a reset,
-     * an import) lands here, at a frame boundary, and every cell below
-     * re-resolves from the new generation. */
-    const ui_style_snapshot_t *style = ui_style_current();
-
-    if (!g.ready || style == NULL)
+    if (!g.ready)
         return -1;
     g.rebuilt = 0;
+    if (!g.structure_dirty && status_band_stale())
+        g.structure_dirty = 1;
     if (g.structure_dirty && build_page() != 0)
         return -1;
-    if (uk_arrange(&g.kernel, g.root, 0, 0, g.fb.width, g.fb.height) != 0)
+    if (rmgui_layout_arrange(&g.kernel, g.root,
+                             (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
         return -1;
-    /*
-     * Page the field list to what the arranged column can hold, in both
-     * directions: a shorter sheet gives rows back, a taller one takes them
-     * again. The measurement is a function of the sheet and the group alone
-     * (the paging line's height is reserved at its longest spelling), so one
-     * re-arrange is the fixed point and the guard is a belt.
-     */
     {
-        int guard;
-        for (guard = 0; guard < 4; ++guard) {
-            int fits = inspector_rows_that_fit();
-            if (fits > RMGUI_SHOWCASE_MAX_VARIABLES)
-                fits = RMGUI_SHOWCASE_MAX_VARIABLES;
-            if (fits < 1)
-                fits = 1;
-            if (fits == rows_per_page())
-                break;
-            g.rows_per_page = fits;
-            g.structure_dirty = 1;
-            if (build_page() != 0)
-                return -1;
-            if (uk_arrange(&g.kernel, g.root, 0, 0, g.fb.width,
-                           g.fb.height) != 0)
-                return -1;
-        }
-    }
-    {
-        const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
+        const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
         g.node_count = snapshot != NULL ? (int)snapshot->node_count : 0;
     }
     if (g.rebuilt) {
-        /*
-         * A rebuilt tree has new indices, so pointer ownership is recovered
-         * from the retained pointer position rather than dropped: opening a
-         * popup must not make the element under the cursor forget it is
-         * hovered (or pressed).
-         */
+        /* A rebuilt tree has new indices: focus is re-found by id, then the
+         * elements and the pointer catch up with the new tree. */
         restore_focus();
-        g.hover_node = g.pointer_inside
-                           ? interactive_at(g.pointer_x, g.pointer_y) : -1;
-        g.press_node = g.pointer_down ? g.hover_node : -1;
+        input_rebuilt();
     }
-    ++g.caret_frame;
-    refresh_specimens(style);
-    refresh_variables(style);
+    /* Keyboard traversal lands on a row the viewport shows whole; the list
+     * then scrolls its neighbours into view, so the next step finds them
+     * unclipped. */
+    if (settings_reveal_focus() &&
+        rmgui_layout_arrange(&g.kernel, g.root,
+                             (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
+        return -1;
+    ++g.frame_serial;
+    refresh_specimens(&g.style);
+    refresh_variables(&g.style);
     refresh_variable_geometry();
     refresh_bands();
     if (collect_hotspots() != 0)
         return -1;
-    paint(style);
+    paint(&g.style);
     return 0;
+}
+
+/* The earlier of two wakes, 0 standing for "never". */
+static unsigned earlier_wake(unsigned a, unsigned b)
+{
+    if (a == 0)
+        return b;
+    if (b == 0)
+        return a;
+    return a < b ? a : b;
+}
+
+unsigned rmgui_showcase_advance(uint32_t dt_ms)
+{
+    unsigned (*step)(uint16_t) = NULL;
+    unsigned page_wake = 0;
+    uint32_t left = dt_ms;
+
+    if (!g.ready)
+        return 0;
+    step = PAGES[g.page].hooks->advance;
+    /* The hook takes at most UINT16_MAX ms per call: dt_ms / UINT16_MAX + 1
+     * turns at most. */
+    do {
+        uint16_t chunk = left > UINT16_MAX ? (uint16_t)UINT16_MAX : (uint16_t)left;
+        g.clock_ms += chunk;
+        left -= chunk;
+        page_wake = step != NULL ? step(chunk) : 0u;
+    } while (left > 0);
+    return earlier_wake(page_wake, caret_wake());
+}
+
+void rmgui_showcase_seed(uint32_t seed)
+{
+    if (g.ready)
+        g.seed = seed;
+}
+
+const char *rmgui_showcase_clock_line(void)
+{
+    unsigned wake = rmgui_showcase_advance(0);
+    (void)snprintf(g.line, sizeof g.line, "clock=%lu wake=%u seed=%lu",
+                   (unsigned long)g.clock_ms, wake, (unsigned long)g.seed);
+    return g.line;
 }

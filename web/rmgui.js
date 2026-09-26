@@ -9,11 +9,15 @@
  * platform shim:
  *
  *   1. boot          — instantiate rmgui-showcase.js and size the module;
- *   2. present       — blit the exported RGBA8 framebuffer into the canvas;
- *   3. forward       — hand pointer and key events to the C entry points;
+ *   2. present       — step the host's clock and blit the exported RGBA8
+ *                      framebuffer into the canvas, only while the host's
+ *                      wake says a frame changes or an event asked for one;
+ *   3. forward       — hand pointer, context-click, key and command events
+ *                      to the C entry points;
  *   4. deliver       — when the in-canvas EXPORT control produces a verified
  *                      declaration, hand its bytes to the download and
- *                      clipboard transports;
+ *                      clipboard transports, and hand every copy the host
+ *                      makes to the clipboard;
  *   5. accept        — carry the bytes of a picked or pasted file back into
  *                      the host, which DECODES AND VALIDATES them and refuses
  *                      in the canvas if they are not a declaration.
@@ -29,59 +33,129 @@
 (function () {
   var canvas = document.getElementById('rmgui-canvas');
   var importer = document.getElementById('rmgui-import');
-  var status = document.getElementById('rmgui-status');
+  var errorBox = document.getElementById('rmgui-error');
 
   function report(state, text) {
-    status.dataset.state = state;
-    status.textContent = text;
+    if (state !== 'failed' && state !== 'refused') return;
+    errorBox.textContent = text;
+    errorBox.hidden = false;
+  }
+  function clearReport() {
+    errorBox.hidden = true;
+    errorBox.textContent = '';
   }
 
   /*
-   * Key codes are rmgui_key_t's declaration order
-   * (showcase/rmgui_showcase.h): the C enum is the ABI.
+   * Key codes are rmgui_showcase_key_t's declaration order
+   * (showcase/rmgui_showcase.h): the C enum is the ABI. Shift+Tab is Tab with
+   * the SHIFT modifier, so position 1 is never sent from here.
    */
   var KEYS = {
-    Tab: 0, ShiftTab: 1, ArrowLeft: 2, ArrowRight: 3,
+    Tab: 0, ArrowLeft: 2, ArrowRight: 3,
     Home: 4, End: 5, ' ': 6, Enter: 7,
     Backspace: 8, Delete: 9, Escape: 10,
+    ArrowUp: 11, ArrowDown: 12, PageUp: 13, PageDown: 14,
   };
+  /* RMGUI_INPUT_MOD_SHIFT and RMGUI_INPUT_MOD_CTRL (rmgui/core/input.h). */
+  var MOD_SHIFT = 1;
+  var MOD_CTRL = 2;
+  /* rmgui_showcase_command_t (showcase/rmgui_showcase.h), by the key that
+   * asks for it with Ctrl (Cmd on a Mac). */
+  var COMMANDS = {a: 0, c: 1};
+  var COMMAND_COPY = 1;
+
+  function modsOf(event) {
+    return (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0);
+  }
 
   function boot(module) {
     var width;
     var height;
     var image;
     var context = canvas.getContext('2d', {alpha: false});
+    /*
+     * The frame loop's state. `due` is the wake the last presented frame
+     * reported (rmgui_showcase_advance: 0 idle, 1 next frame, N ms); `last`
+     * is that frame's rAF time while a next frame is due, 0 once idle.
+     */
+    var last = 0;
+    var due = 0;
+    var timer = 0;
+    var scheduled = false;
+    var presented = 0;
+    var resizeFailed = false;
 
-    if (module._rmgui_showcase_init(0, 0) !== 0) {
+    /*
+     * The sheet is the canvas's backing store at the screen's real device
+     * resolution, presented 1:1: `devicePixelRatio` device pixels per CSS
+     * pixel, and the C host lays out and paints at the matching UI scale
+     * (percent, 100..400) so the UI keeps its physical size and is sharp.
+     */
+    function ratio() {
+      return window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+    }
+
+    function scaleOf(dpr) {
+      return Math.min(400, Math.max(100, Math.round(dpr * 100)));
+    }
+
+    if (module._rmgui_showcase_init(0, 0, scaleOf(ratio())) !== 0) {
       report('failed', 'the RMGui showcase host refused to initialise: ' +
           module.UTF8ToString(module._rmgui_showcase_diagnostic()));
       return;
     }
     /*
-     * The page is sized by the WINDOW, on boot and on every resize: the C host
-     * re-arranges at the size it is handed, so the layout follows the screen
-     * instead of being fixed at load. Nothing here decides a layout.
+     * The page is sized by the WINDOW, on boot, on every resize and on every
+     * change of the device pixel ratio: the C host re-arranges at the size
+     * and scale it is handed, so the layout follows the screen instead of
+     * being fixed at load. Nothing here decides a layout.
      */
     function sheetSize() {
-      var band = status.getBoundingClientRect().height;
-      return {
-        width: Math.floor(window.innerWidth - 24),
-        height: Math.floor(window.innerHeight - band - 24),
-      };
+      return {width: window.innerWidth, height: window.innerHeight};
     }
 
-    function adopt() {
-      var want = sheetSize();
-      module._rmgui_showcase_resize(want.width, want.height);
+    /* The blit target follows the host's sheet: a backing store of exactly
+     * its pixels, shown at that size in CSS pixels divided by the ratio. */
+    function follow(dpr) {
       width = module._rmgui_showcase_width();
       height = module._rmgui_showcase_height();
       canvas.width = width;
       canvas.height = height;
+      canvas.style.width = width / dpr + 'px';
+      canvas.style.height = height / dpr + 'px';
       image = context.createImageData(width, height);
+    }
+
+    function adopt() {
+      var dpr = ratio();
+      var want = sheetSize();
+      if (module._rmgui_showcase_resize(Math.round(want.width * dpr),
+                                        Math.round(want.height * dpr),
+                                        scaleOf(dpr)) !== 0) {
+        resizeFailed = true;
+        report('failed', 'the RMGui showcase host refused this viewport: ' +
+            module.UTF8ToString(module._rmgui_showcase_diagnostic()));
+        return;
+      }
+      resizeFailed = false;
+      clearReport();
+      follow(dpr);
+      kick();
+    }
+
+    /* A media query matches only the ratio it was made for, so it is made
+     * again for the new ratio every time it stops matching. */
+    function watchRatio() {
+      window.matchMedia('(resolution: ' + ratio() + 'dppx)')
+          .addEventListener('change', function () {
+            adopt();
+            watchRatio();
+          }, {once: true});
     }
 
     adopt();
     window.addEventListener('resize', adopt);
+    watchRatio();
 
     /* The C host bumps a serial whenever the in-canvas control produced a
      * declaration; delivering on the change keeps the transport out of the
@@ -115,7 +189,7 @@
     /* The inverse transport of `deliver`: bytes in. The host owns the decode,
      * the validation, the install and the refusal — this moves a string into
      * the module's memory and reads nothing out of it. */
-    function accept(text) {
+    function accept(text, pasted) {
       var bytes = module.lengthBytesUTF8(text);
       var buffer = module._malloc(bytes + 1);
       if (buffer === 0) {
@@ -123,13 +197,37 @@
         return;
       }
       module.stringToUTF8(text, buffer, bytes + 1);
-      module._rmgui_showcase_install_text(buffer, bytes);
+      if (pasted)
+        module._rmgui_showcase_paste_text(buffer, bytes);
+      else
+        module._rmgui_showcase_install_text(buffer, bytes);
       module._free(buffer);
+      settle();
     }
 
-    function present() {
+    /* Ask for one presented frame at the next animation frame. */
+    function kick() {
+      if (scheduled) return;
+      scheduled = true;
+      clearTimeout(timer);
+      timer = 0;
+      window.requestAnimationFrame(present);
+    }
+
+    /*
+     * One presented frame: the clock moves by the real time since the last
+     * one — at most max(due, 100) ms, so a stalled tab resumes rather than
+     * replays — then the host renders and the canvas takes its pixels. The
+     * wake decides what follows: the next animation frame, a timer for a
+     * change N ms away (the caret's blink), or nothing until an event.
+     */
+    function present(now) {
       var base;
-      var refusal;
+      var wake;
+      var dt = last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
+      scheduled = false;
+      if (resizeFailed) return;
+      wake = module._rmgui_showcase_advance(Math.max(dt, 0)) >>> 0;
       if (module._rmgui_showcase_frame() !== 0) {
         report('failed', 'the RMGui showcase host failed a frame: ' +
             module.UTF8ToString(module._rmgui_showcase_diagnostic()));
@@ -139,29 +237,29 @@
           module._rmgui_showcase_height() !== height) {
         /* The host re-arranged at a new size: the blit target follows it
          * before a single pixel is copied. */
-        width = module._rmgui_showcase_width();
-        height = module._rmgui_showcase_height();
-        canvas.width = width;
-        canvas.height = height;
-        image = context.createImageData(width, height);
+        follow(ratio());
       }
       base = module._rmgui_showcase_pixels();
       image.data.set(module.HEAPU8.subarray(base, base + width * height * 4));
       context.putImageData(image, 0, 0);
       deliver();
-      /* The host's refusal is painted in its own status band; the page's
-       * status line repeats the host's words rather than inventing any. */
-      refusal = module.UTF8ToString(module._rmgui_showcase_diagnostic());
-      if (refusal.length > 0)
-        report('refused', 'the host refused that declaration: ' + refusal);
+      syncClipboard();
+      ++presented;
+      due = wake;
+      if (wake === 0) {
+        last = 0;
+        return;
+      }
+      last = now;
+      if (wake === 1)
+        kick();
       else
-        report('ready',
-               module.UTF8ToString(module._rmgui_showcase_summary_line()));
-      window.requestAnimationFrame(present);
+        timer = setTimeout(kick, wake);
     }
 
     /* Canvas pixels, not CSS pixels: the C host's coordinates are the
-     * framebuffer's, and this is the only arithmetic this file performs. */
+     * framebuffer's device pixels, and this is the only arithmetic this
+     * file performs on an event. */
     function at(event) {
       var box = canvas.getBoundingClientRect();
       return {
@@ -170,22 +268,106 @@
       };
     }
 
+    /*
+     * The host's clipboard reaches the system clipboard once per copy: the
+     * serial changes on every copy the host makes, and whatever handled the
+     * input that made it (or the frame after it) writes the text. A refused
+     * write is reported on the status line until a later write succeeds.
+     */
+    var clipboardSerial = module._rmgui_showcase_clipboard_serial() >>> 0;
+    var clipboardRefusal = '';
+
+    function syncClipboard() {
+      var serial = module._rmgui_showcase_clipboard_serial() >>> 0;
+      var text;
+      if (serial === clipboardSerial) return;
+      clipboardSerial = serial;
+      text = module.UTF8ToString(module._rmgui_showcase_clipboard());
+      if (typeof navigator === 'undefined' ||
+          !navigator.clipboard || !navigator.clipboard.writeText) {
+        clipboardRefusal = 'this browser offers no clipboard to copy to';
+        report('refused', clipboardRefusal);
+        return;
+      }
+      try {
+        navigator.clipboard.writeText(text).then(function () {
+          clipboardRefusal = '';
+          clearReport();
+        }, function (error) {
+          clipboardRefusal = 'the browser refused the clipboard write: ' + error;
+          report('refused', clipboardRefusal);
+        });
+      } catch (error) {
+        clipboardRefusal = 'the browser refused the clipboard write: ' + error;
+        report('refused', clipboardRefusal);
+      }
+    }
+
+    /* After an event reached the host: its copy, if it made one, and one
+     * frame. */
+    function settle() {
+      syncClipboard();
+      kick();
+    }
+
+    /* The chooser needs the trusted event's activation, not a later frame. */
+    var requestedSerial = module._rmgui_showcase_import_serial() >>> 0;
+    function requestImport() {
+      var serial = module._rmgui_showcase_import_serial() >>> 0;
+      if (serial === requestedSerial) return;
+      requestedSerial = serial;
+      importer.click();
+    }
+
+    /* Every event hands its input to the host, then asks for one frame. Only
+     * the primary button is a pointer button; the secondary one is the
+     * context click, and the browser's own menu never opens over the sheet.
+     * The modifiers ride with every pointer event. */
     canvas.addEventListener('mousemove', function (event) {
       var point = at(event);
+      module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_move(point.x, point.y);
+      settle();
     });
     canvas.addEventListener('mousedown', function (event) {
       var point = at(event);
       canvas.focus();
+      if (event.button !== 0) return;
+      module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 1);
+      settle();
     });
     canvas.addEventListener('mouseup', function (event) {
       var point = at(event);
+      if (event.button !== 0) return;
+      module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 0);
+      requestImport();
+      settle();
+    });
+    canvas.addEventListener('contextmenu', function (event) {
+      var point = at(event);
+      event.preventDefault();
+      module._rmgui_showcase_pointer_mods(modsOf(event));
+      module._rmgui_showcase_pointer_move(point.x, point.y);
+      module._rmgui_showcase_context_click(point.x, point.y);
+      settle();
     });
     canvas.addEventListener('mouseleave', function () {
       module._rmgui_showcase_pointer_leave();
+      settle();
     });
+    /* Wheel axes stay independent: positive detents move content toward
+     * each axis' end, as rmgui_input_t's WHEEL says. */
+    canvas.addEventListener('wheel', function (event) {
+      var point = at(event);
+      var notchesX = Math.sign(event.deltaX);
+      var notchesY = Math.sign(event.deltaY);
+      event.preventDefault();
+      if (notchesX === 0 && notchesY === 0) return;
+      module._rmgui_showcase_wheel(point.x, point.y, notchesX, notchesY);
+      settle();
+    }, {passive: false});
     /* Printable input goes to the host as UTF-8 bytes: a length-1 `key` is a
      * codepoint the focused field should receive, and the host drops it when
      * nothing on the page holds a caret. */
@@ -198,17 +380,37 @@
       module._free(buffer);
     }
 
+    /* Ctrl/Cmd+A and Ctrl/Cmd+C are the live page's commands when it takes
+     * them; the browser keeps them otherwise. */
     canvas.addEventListener('keydown', function (event) {
-      var name = event.key === 'Tab' && event.shiftKey ? 'ShiftTab' : event.key;
+      var name = event.key;
+      var command = name.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && command in COMMANDS) {
+        if (module._rmgui_showcase_command(COMMANDS[command]) === 1)
+          event.preventDefault();
+        settle();
+        return;
+      }
       if (name in KEYS) {
         event.preventDefault();
-        module._rmgui_showcase_key(KEYS[name]);
+        module._rmgui_showcase_key(KEYS[name], modsOf(event));
+        requestImport();
+        settle();
         return;
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (Array.from(event.key).length !== 1) return;
       event.preventDefault();
       type(event.key);
+      settle();
+    });
+    /* The browser's own Copy (its menu bar, or a key it handled) while the
+     * sheet has the keyboard is the page's COPY when the page takes it. */
+    document.addEventListener('copy', function (event) {
+      if (document.activeElement !== canvas) return;
+      if (module._rmgui_showcase_command(COMMAND_COPY) === 1)
+        event.preventDefault();
+      settle();
     });
 
     /* The two ways a browser can hand a file's bytes to a page. Both end in
@@ -219,16 +421,23 @@
       if (!file) return;
       reader = new FileReader();
       reader.addEventListener('load', function () {
+        importer.value = '';
+        clearReport();
         accept(String(reader.result));
+      });
+      reader.addEventListener('error', function () {
+        importer.value = '';
+        report('failed', 'the browser could not read the selected file');
       });
       reader.readAsText(file);
     });
     document.addEventListener('paste', function (event) {
+      if (document.activeElement !== canvas || event.target !== canvas) return;
       var text = event.clipboardData
           ? event.clipboardData.getData('text/plain') : '';
       if (!text) return;
       event.preventDefault();
-      accept(text);
+      accept(text, true);
     });
 
     /* A receipt reader for browser tests. It returns the C host's own
@@ -278,6 +487,7 @@
         return module.UTF8ToString(module._rmgui_showcase_export_text());
       },
       exportSerial: function () { return module._rmgui_showcase_export_serial(); },
+      importSerial: function () { return module._rmgui_showcase_import_serial(); },
       group: function () { return module._rmgui_showcase_group(); },
       groupLabel: function (group) {
         return module.UTF8ToString(module._rmgui_showcase_group_label(group));
@@ -323,8 +533,14 @@
         return module._rmgui_showcase_pixel(x, y) >>> 0;
       },
       size: function () { return {width: width, height: height}; },
+      /* The SCALE receipt: the UI scale the host lays out at. */
+      scale: function () {
+        return module.UTF8ToString(module._rmgui_showcase_scale_line());
+      },
+      /* Frames presented since boot: constant while the page is idle. */
+      presented: function () { return presented; },
     };
-    window.requestAnimationFrame(present);
+    kick();
   }
 
   if (typeof createRmguiShowcase !== 'function') {

@@ -1,48 +1,47 @@
 /*
- * rmgui_conformance/sheet.c — the specimen sheet of the RMGui conformance
+ * tests/conformance/sheet.c — the specimen sheet of the RMGui conformance
  * harness (contract in internal.h).
  *
- * Responsibility: the specimen table (one row per ui_style_class_t, in class
- * order; completeness.c ties its length to UI_STYLE_CLASS_COUNT), the sheet
- * geometry (columns are classes, rows are state SETS), the kernel-arranged
- * window-frame chrome, the per-cell paint dispatch over the extracted
- * painters, the whole-sheet and single-cell renderers, and the T5
+ * Responsibility: the specimen table (one row per rmgui_style_class_t, in class
+ * order; completeness.c ties its length to RMGUI_STYLE_CLASS_COUNT), the sheet
+ * geometry (columns are classes, rows are state SETS), the arranged
+ * window-frame chrome, the per-cell paint dispatch over the library's
+ * element painters, the whole-sheet and single-cell renderers, and the T5
  * determinism check (two fresh renders byte-identical; --sheet writes the
  * raster the gate script hashes across processes and targets).
  *
  * State owner: the const specimen table rmgui_conf_test_classes[] and the
- * const range-slider detents rmgui_conf_test_detents[] — the only family
+ * const detent-slider detents rmgui_conf_test_detents[] — the only family
  * definitions here; nothing mutable.
  *
- * Dependencies: ui_widget.h (painters, framebuffers), the style schema for
- * ui_style_metrics, uifont.h for label metrics, internal.h. Test-only: the
- * product never includes or links this unit.
+ * Dependencies: the installed rmgui headers (elements, style, font),
+ * internal.h. Test-only: the product never includes or links this unit.
  */
-#include "rmgui/ui_widget.h"
+#include "rmgui/rmgui.h"
 
 #include <stdio.h>
 #include <string.h>
 
-#include "rmgui/ui_style_schema.h"
-#include "rmgui/uifont.h"
+#include "rmgui/style_schema.h"
+#include "rmgui/font.h"
 
 /* Family fixture contract: geometry, oracle, counters and assertions. */
 #include "internal.h"
 
 /*
- * One row per ui_style_class_t; the length assertion in check_completeness()
+ * One row per rmgui_style_class_t; the length assertion in check_completeness()
  * ties this table to the enum.
  */
 const rmgui_conf_test_class_entry_t rmgui_conf_test_classes[] = {
-    {UI_STYLE_CLASS_BUTTON, "BUTTON", 1, NULL},
-    {UI_STYLE_CLASS_DROPDOWN, "DROPDOWN", 1, NULL},
-    {UI_STYLE_CLASS_SLIDER, "SLIDER", 1, NULL},
-    {UI_STYLE_CLASS_RADIO, "RADIO", 1, NULL},
-    {UI_STYLE_CLASS_LIST_ROW, "LIST_ROW", 1, NULL},
-    {UI_STYLE_CLASS_FIELD, "FIELD", 1, NULL},
-    {UI_STYLE_CLASS_TAB, "TAB", 1, NULL},
-    {UI_STYLE_CLASS_WINDOW_FRAME, "WINDOW_FRAME", 1, NULL},
-    {UI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", 1, NULL},
+    {RMGUI_STYLE_CLASS_BUTTON, "BUTTON", 1, NULL},
+    {RMGUI_STYLE_CLASS_DROPDOWN, "DROPDOWN", 1, NULL},
+    {RMGUI_STYLE_CLASS_SLIDER, "SLIDER", 1, NULL},
+    {RMGUI_STYLE_CLASS_CHOICE, "CHOICE", 1, NULL},
+    {RMGUI_STYLE_CLASS_LIST_ROW, "LIST_ROW", 1, NULL},
+    {RMGUI_STYLE_CLASS_TEXT_FIELD, "TEXT_FIELD", 1, NULL},
+    {RMGUI_STYLE_CLASS_TAB, "TAB", 1, NULL},
+    {RMGUI_STYLE_CLASS_WINDOW, "WINDOW", 1, NULL},
+    {RMGUI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", 1, NULL},
 };
 
 size_t rmgui_conf_test_class_count(void)
@@ -61,7 +60,7 @@ size_t rmgui_conf_test_library_classes(void)
     return count;
 }
 
-int rmgui_conf_test_column_of(ui_style_class_t class_id)
+int rmgui_conf_test_column_of(rmgui_style_class_t class_id)
 {
     size_t i;
     int column = 0;
@@ -75,7 +74,7 @@ int rmgui_conf_test_column_of(ui_style_class_t class_id)
     return -1;
 }
 
-const rmgui_conf_test_class_entry_t *rmgui_conf_test_entry_of(ui_style_class_t class_id)
+const rmgui_conf_test_class_entry_t *rmgui_conf_test_entry_of(rmgui_style_class_t class_id)
 {
     size_t i;
     for (i = 0; i < sizeof rmgui_conf_test_classes / sizeof rmgui_conf_test_classes[0]; ++i)
@@ -84,9 +83,9 @@ const rmgui_conf_test_class_entry_t *rmgui_conf_test_entry_of(ui_style_class_t c
     return NULL;
 }
 
-uk_rect_t rmgui_conf_test_cell_rect(ui_style_class_t class_id, ui_style_states_t state)
+rmgui_rect_t rmgui_conf_test_cell_rect(rmgui_style_class_t class_id, rmgui_style_states_t state)
 {
-    uk_rect_t r;
+    rmgui_rect_t r;
     r.x = GUTTER + rmgui_conf_test_column_of(class_id) * (CELL_W + GUTTER);
     r.y = GUTTER + (int)state * (CELL_H + GUTTER);
     r.w = CELL_W;
@@ -106,116 +105,123 @@ int rmgui_conf_test_sheet_height(void)
 
 /* ----------------------------------------------------------- the painters */
 
-uk_rect_t rmgui_conf_test_top_half(uk_rect_t r)
+rmgui_rect_t rmgui_conf_test_top_half(rmgui_rect_t r)
 {
     r.h /= 2;
     return r;
 }
 
-uk_rect_t rmgui_conf_test_bottom_half(uk_rect_t r)
+rmgui_rect_t rmgui_conf_test_bottom_half(rmgui_rect_t r)
 {
     r.y += r.h / 2;
     r.h -= r.h / 2;
     return r;
 }
 
-uk_rect_t rmgui_conf_test_left_half(uk_rect_t r)
+rmgui_rect_t rmgui_conf_test_left_half(rmgui_rect_t r)
 {
     r.w /= 2;
     return r;
 }
 
-uk_rect_t rmgui_conf_test_right_half(uk_rect_t r)
+rmgui_rect_t rmgui_conf_test_right_half(rmgui_rect_t r)
 {
     r.x += r.w / 2;
     r.w -= r.w / 2;
     return r;
 }
 
-/* Detents of the range slider specimen, in its own value domain. */
-const double rmgui_conf_test_detents[2] = {0.25, 0.75};
+/* Detents of the detent slider specimen, in its value domain. */
+const int rmgui_conf_test_detents[2] = {1, 3};
 
-/*
- * The WINDOW_FRAME specimen: one window declared into its own cell and
- * arranged by the kernel exactly the way the shell arranges its windows
- * (wm.c:799-901 declares, uk_chrome_catalog arranges, ui_widget_window_frame
- * paints). The cell is the desktop, the window fills it, and nothing else is
- * declared: the taskbar, tray and clock the catalog also arranges belong to
- * wm.c, which is what the host-owned T3 rows say.
- */
-#define FRAME_TASKBAR_H 24
-#define FRAME_CURSOR_W 12
-#define FRAME_CURSOR_H 20
-
-int rmgui_conf_test_frame_chrome(uk_rect_t r, const ui_style_resolved_t *rs,
-                        uk_chrome_catalog_t *out)
+/* The WINDOW_FRAME specimen: one window filling its cell, arranged by the
+ * element with the specimen text as its measured title. */
+int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *rs,
+                                 rmgui_window_frame_window_t *out)
 {
-    uk_chrome_decl_t declaration;
-
-    memset(&declaration, 0, sizeof declaration);
-    declaration.desktop = r;
-    ui_widget_chrome_metrics(rs, FRAME_TASKBAR_H, 0, FRAME_CURSOR_W,
-                             FRAME_CURSOR_H, &declaration.metrics);
-    declaration.window_count = 1;
-    declaration.taskbar_count = 0;
-    declaration.cursor_x = r.x;
-    declaration.cursor_y = r.y;
-    declaration.windows[0].frame = r;
-    declaration.windows[0].title_label_w =
-        uifont_measure(SPECIMEN_TEXT, rs->font_px);
-    return uk_chrome_catalog(&declaration, out);
+    return rmgui_window_frame_arrange(
+        rs, r,
+        rmgui_font_measure(&rmgui_conf_font, SPECIMEN_TEXT,
+                           sizeof SPECIMEN_TEXT - 1u, rs->font_px),
+        out);
 }
 
-static void paint_cell(Framebuffer *fb, uk_rect_t r, ui_style_class_t class_id,
-                       const ui_style_resolved_t *rs,
-                       const ui_style_snapshot_t *s)
+/* The FIELD specimen: a field holding SPECIMEN_TEXT laid out in the class's
+ * content box, caret hidden. A field that cannot be bound or laid out paints
+ * its face alone, which the label check reports. */
+static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,
+                        const rmgui_style_resolved_t *rs)
+{
+    char text[] = SPECIMEN_TEXT;
+    rmgui_field_t field = {0};
+    rmgui_field_layout_t layout = {0};
+    const rmgui_field_metrics_t metrics = {
+        &rmgui_conf_font, rs->font_px, rs->line_height, 1, 100
+    };
+    rmgui_rect_t content = rmgui_paint_content_box(
+        r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
+    int laid_out = rmgui_field_bind(&field, text, sizeof text - 1u) == 0 &&
+                   rmgui_field_layout(&field, &metrics, content, &layout) == 0;
+
+    rmgui_field_paint(fb, &rmgui_conf_font, rs, r, r,
+                      laid_out ? &field : NULL, &layout,
+                      RMGUI_FIELD_CARET_HIDDEN);
+}
+
+static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class_id,
+                       const rmgui_style_resolved_t *rs)
 {
     switch (class_id) {
-    case UI_STYLE_CLASS_BUTTON:
-        ui_widget_button(fb, r, r, rs, SPECIMEN_TEXT, rs->font_px, rs->pad_x,
-                         rs->pad_y);
+    case RMGUI_STYLE_CLASS_BUTTON:
+        rmgui_button_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
-    case UI_STYLE_CLASS_DROPDOWN:
-        ui_widget_dropdown_row(fb, r, r, rs, SPECIMEN_TEXT, 1,
-                               s->dropdown.chevron_w, rs->focus);
+    case RMGUI_STYLE_CLASS_DROPDOWN:
+        rmgui_dropdown_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
-    case UI_STYLE_CLASS_SLIDER:
-        /* Both slider painters live in one cell: the integer slider is the
-         * only one that paints the declared border on the thumb, the range
-         * slider the only one that paints detent notches and the focus-colored
-         * thumb border (ui_widget.h:59-68). */
-        ui_widget_slider(fb, rmgui_conf_test_top_half(r), rs, 1, 2);
-        ui_widget_slider_range(fb, rmgui_conf_test_bottom_half(r), rs, 0.5, 0.0, 1.0, rmgui_conf_test_detents,
-                               sizeof rmgui_conf_test_detents / sizeof rmgui_conf_test_detents[0]);
-        break;
-    case UI_STYLE_CLASS_RADIO:
-        ui_widget_choice(fb, rmgui_conf_test_left_half(r), r, rs, SPECIMEN_TEXT, rs->font_px,
-                         (r.h - uifont_line_height(rs->font_px)) / 2, 0);
-        ui_widget_choice(fb, rmgui_conf_test_right_half(r), r, rs, SPECIMEN_TEXT, rs->font_px,
-                         (r.h - uifont_line_height(rs->font_px)) / 2, 1);
-        break;
-    case UI_STYLE_CLASS_LIST_ROW:
-        ui_widget_list_row(fb, r, r, rs, SPECIMEN_TEXT, rs->font_px);
-        break;
-    case UI_STYLE_CLASS_FIELD:
-        ui_widget_box(fb, r, rs);
-        break;
-    case UI_STYLE_CLASS_TAB:
-        ui_widget_tab(fb, r, r, rs, SPECIMEN_TEXT);
-        break;
-    case UI_STYLE_CLASS_WINDOW_FRAME: {
-        uk_chrome_catalog_t chrome;
-        if (rmgui_conf_test_frame_chrome(r, rs, &chrome) == 0)
-            ui_widget_window_frame(fb, &chrome.windows[0], rs, SPECIMEN_TEXT,
-                                   rs->font_px);
+    case RMGUI_STYLE_CLASS_SLIDER: {
+        /* Two sliders share the cell: the top one without detents at value
+         * 1 of 2, the bottom one with detents. */
+        const rmgui_slider_t plain = {0, 2, 1, 0, 0};
+        const rmgui_slider_t detent = {0, DETENT_SLIDER_MAX,
+                                       DETENT_SLIDER_VALUE, 0, 0};
+        rmgui_slider_paint(fb, rs, rmgui_conf_test_top_half(r), r, &plain,
+                           NULL, 0);
+        rmgui_slider_paint(fb, rs, rmgui_conf_test_bottom_half(r), r, &detent,
+                           rmgui_conf_test_detents,
+                           sizeof rmgui_conf_test_detents /
+                               sizeof rmgui_conf_test_detents[0]);
         break;
     }
-    case UI_STYLE_CLASS_CONTEXT_MENU: {
-        ui_style_resolved_t actions[UI_WIDGET_CONTEXT_ACTION_COUNT];
+    case RMGUI_STYLE_CLASS_CHOICE:
+        rmgui_choice_paint(fb, &rmgui_conf_font, rs, 100,
+                           rmgui_conf_test_left_half(r), r,
+                           RMGUI_CHOICE_KIND_CHECK, SPECIMEN_TEXT);
+        rmgui_choice_paint(fb, &rmgui_conf_font, rs, 100,
+                           rmgui_conf_test_right_half(r), r,
+                           RMGUI_CHOICE_KIND_RADIO, SPECIMEN_TEXT);
+        break;
+    case RMGUI_STYLE_CLASS_LIST_ROW:
+        rmgui_list_row_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
+        break;
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
+        paint_field(fb, r, rs);
+        break;
+    case RMGUI_STYLE_CLASS_TAB:
+        rmgui_tab_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
+        break;
+    case RMGUI_STYLE_CLASS_WINDOW: {
+        rmgui_window_frame_window_t chrome;
+        if (rmgui_conf_test_frame_chrome(r, rs, &chrome) == 0)
+            rmgui_window_frame_paint(fb, &rmgui_conf_font, rs, &chrome, r,
+                                     SPECIMEN_TEXT);
+        break;
+    }
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
+        rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
         size_t action;
-        for (action = 0; action < UI_WIDGET_CONTEXT_ACTION_COUNT; ++action)
+        for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
             actions[action] = *rs;
-        ui_widget_context_menu(fb, r, r, rs, actions);
+        rmgui_context_menu_paint(fb, &rmgui_conf_font, rs, actions, r, r);
         break;
     }
     default:
@@ -226,26 +232,26 @@ static void paint_cell(Framebuffer *fb, uk_rect_t r, ui_style_class_t class_id,
 /*
  * Render the whole specimen sheet from the installed declaration.
  */
-int rmgui_conf_test_render_sheet(Framebuffer *fb, const ui_style_snapshot_t *s)
+int rmgui_conf_test_render_sheet(rmgui_fb_t *fb, const rmgui_style_snapshot_t *s)
 {
     size_t i;
-    ui_style_states_t st;
+    rmgui_style_states_t st;
 
-    fb_clear(fb, BG_R, BG_G, BG_B, BG_A);
+    rmgui_fb_clear(fb, rmgui_conf_test_background());
     for (i = 0; i < sizeof rmgui_conf_test_classes / sizeof rmgui_conf_test_classes[0]; ++i) {
         if (!rmgui_conf_test_classes[i].library)
             continue;
         for (st = 0; st < STATE_SET_COUNT; ++st) {
-            ui_style_resolved_t rs;
-            uk_rect_t r = rmgui_conf_test_cell_rect(rmgui_conf_test_classes[i].class_id, st);
-            if (ui_style_metrics(s, rmgui_conf_test_classes[i].class_id, st, SHEET_FONT_PX,
+            rmgui_style_resolved_t rs;
+            rmgui_rect_t r = rmgui_conf_test_cell_rect(rmgui_conf_test_classes[i].class_id, st);
+            if (rmgui_style_resolve(s, rmgui_conf_test_classes[i].class_id, st, SHEET_FONT_PX,
                                  SHEET_SCALE, &rs) != 0) {
                 fprintf(stderr,
                         "rmgui-conformance: FAIL -- %s/%s did not resolve\n",
                         rmgui_conf_test_classes[i].name, rmgui_conf_test_state_name(st).text);
                 return -1;
             }
-            paint_cell(fb, r, rmgui_conf_test_classes[i].class_id, &rs, s);
+            paint_cell(fb, r, rmgui_conf_test_classes[i].class_id, &rs);
         }
     }
     return 0;
@@ -258,37 +264,38 @@ int rmgui_conf_test_render_sheet(Framebuffer *fb, const ui_style_snapshot_t *s)
  * comparison for a 250th of the work, which is what keeps the wasm parity arm
  * (T6, the same C under node) inside a sane runtime.
  */
-int rmgui_conf_test_render_cell(Framebuffer *fb, ui_style_class_t class_id,
-                       ui_style_states_t st, const ui_style_snapshot_t *s)
+int rmgui_conf_test_render_cell(rmgui_fb_t *fb, rmgui_style_class_t class_id,
+                       rmgui_style_states_t st, const rmgui_style_snapshot_t *s)
 {
-    ui_style_resolved_t rs;
-    uk_rect_t r;
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t r;
 
     r.x = 0;
     r.y = 0;
     r.w = CELL_W;
     r.h = CELL_H;
-    fb_clear(fb, BG_R, BG_G, BG_B, BG_A);
-    if (ui_style_metrics(s, class_id, st, SHEET_FONT_PX, SHEET_SCALE,
+    rmgui_fb_clear(fb, rmgui_conf_test_background());
+    if (rmgui_style_resolve(s, class_id, st, SHEET_FONT_PX, SHEET_SCALE,
                          &rs) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- %s/%s did not resolve\n",
                 rmgui_conf_test_entry_of(class_id)->name, rmgui_conf_test_state_name(st).text);
         return -1;
     }
-    paint_cell(fb, r, class_id, &rs, s);
+    paint_cell(fb, r, class_id, &rs);
     return 0;
 }
 
 /* -------------------------------------------------------------------- T5 */
 
-int rmgui_conf_test_check_determinism(Framebuffer *a, Framebuffer *b,
-                             const char *sheet_path)
+int rmgui_conf_test_check_determinism(const rmgui_style_snapshot_t *s,
+                                      rmgui_fb_t *a, rmgui_fb_t *b,
+                                      const char *sheet_path)
 {
     size_t len = (size_t)a->width * (size_t)a->height *
-                 (size_t)FB_BYTES_PER_PIXEL;
+                 (size_t)RMGUI_FB_BYTES_PER_PIXEL;
 
-    if (rmgui_conf_test_render_sheet(a, ui_style_current()) != 0 ||
-        rmgui_conf_test_render_sheet(b, ui_style_current()) != 0)
+    if (rmgui_conf_test_render_sheet(a, s) != 0 ||
+        rmgui_conf_test_render_sheet(b, s) != 0)
         return 1;
     ++rmgui_conf_test_checks;
     if (memcmp(a->pixels, b->pixels, len) != 0) {

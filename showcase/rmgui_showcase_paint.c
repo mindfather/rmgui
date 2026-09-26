@@ -4,330 +4,408 @@
  */
 #include "rmgui_showcase_internal.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-/* Detents of the range-slider specimen, in its own value domain (the same two
- * tests/conformance uses, so the two sheets are comparable by eye). */
-static const double DETENTS[] = {0.25, 0.75};
-
 /* --------------------------------------------------------------- painting */
 
-static uk_textentry_metrics_t entry_metrics(const uk_layout_node_t *node,
-                                            int font_px, int pad)
+/* A field's text metrics: the record's size in the page's font, at least
+ * one row. */
+rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs)
 {
-    uk_textentry_metrics_t metrics;
-    int line_height = uifont_line_height(font_px);
-    int usable = node->rect.h - 2 * pad;
-    int width = node->rect.w - 2 * pad;
+    rmgui_field_metrics_t metrics;
+    int line_height = rmgui_font_line_height(rs->font_px);
     memset(&metrics, 0, sizeof metrics);
-    metrics.font_px = font_px;
+    metrics.font = &g.font;
+    metrics.font_px = rs->font_px;
     metrics.line_height = line_height > 0 ? line_height : 1;
-    metrics.content_w = width > 0 ? width : 0;
-    metrics.min_lines = 1;
-    metrics.max_lines = line_height > 0 && usable >= line_height
-                            ? (unsigned)(usable / line_height) : 1u;
-    if (metrics.max_lines == 0u)
-        metrics.max_lines = 1u;
-    metrics.measure = uifont_measure_layout;
-    metrics.prefix = uifont_measure_prefix;
+    metrics.min_rows = 1;
+    metrics.scale_percent = g.scale_percent;
     return metrics;
 }
 
-static int caret_is_visible(void)
+/*
+ * Bring a field's retained layout up to the arranged node: its content box is
+ * the node's rect less the field face's inset, so a field whose padding grew
+ * is a SMALLER content box inside the same element, never a text origin
+ * outside it. The layout re-wraps only what changed; the painter, the input
+ * function and the ENTRY receipt all read this one record.
+ */
+int entry_layout(const rmgui_layout_snapshot_node_t *node,
+                 const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
+                 rmgui_field_layout_t *layout)
 {
-    return ((g.caret_frame - g.caret_epoch) / CARET_HALF_PERIOD) % 2u == 0u;
-}
-
-/* The ONE overflow pass for an editable field on this surface: the arranged
- * box's metrics plus the family's shared rule (ui_widget_field_flow), which
- * flows the text at the full inner width and, when the rows outgrow the box,
- * reserves the UK_SCROLLBAR_WIDTH gutter its scrollbar occupies and flows
- * again. Narrowing can only add rows, so the decision is a pure function of
- * the text and cannot oscillate. Every consumer -- the painter below and the
- * ENTRY receipt -- comes through here, so none of them can report a wrap the
- * pixels did not have. */
-int entry_pass(const uk_layout_node_t *node,
-               const ui_style_resolved_t *rs,
-               const uk_textentry_t *entry, uk_rect_t *content,
-               uk_textentry_metrics_t *metrics,
-               uk_textentry_layout_t *flow)
-{
-    ui_widget_inset_t inset = ui_widget_face_inset(UI_STYLE_CLASS_FIELD, rs);
-
-    *content = ui_widget_content_box(node->rect, inset);
-    *metrics = entry_metrics(node, rs->font_px, inset.x);
+    rmgui_field_metrics_t metrics = entry_metrics(rs);
+    rmgui_rect_t content = rmgui_paint_content_box(
+        node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
     if (entry->text == NULL)
         return -1;
-    return ui_widget_field_flow(entry, NULL, 0, 0, metrics, flow);
+    return rmgui_field_layout(entry, &metrics, content, layout);
 }
 
-/* The affordance's arrangement over that pass: the visible row box is the
- * text origin, the FULL inner width (the gutter the wrap reserved sits at its
- * right edge) and the rows the box shows. Empty unless the field overflows,
- * the only state that has a bar. */
-int entry_bar(uk_rect_t content,
-              const uk_textentry_metrics_t *metrics,
-              const uk_textentry_layout_t *flow, uk_scroll_t *bar)
+int caret_is_visible(void)
 {
-    return ui_widget_field_scroll(
-        (uk_rect_t){content.x, content.y, content.w,
-                    (int)flow->visible * metrics->line_height},
-        flow, metrics->line_height, bar);
+    return ((g.clock_ms - g.caret_epoch_ms) / CARET_HALF_PERIOD_MS) % 2u == 0u;
 }
 
-/* One editable field, painted by the library from the entry authority's own
- * layout pass: the box, then the rows, the selection and the caret.
- *
- * The rows live in the field's own content box (its rect less the face's
- * inset) and are clipped to it, not merely to the band the node hangs in: a
- * field whose padding grew is a SMALLER content box inside the same element,
- * never a text origin outside it. */
-static void paint_entry(const uk_layout_node_t *node,
-                        const ui_style_resolved_t *rs, uk_textentry_t *entry,
-                        int focused)
+unsigned caret_wake(void)
 {
-    uk_rect_t content;
-    uk_textentry_metrics_t metrics;
-    uk_textentry_layout_t flow;
-    uk_scroll_t bar;
-    size_t start = 0;
-    size_t end = 0;
+    int live_field = live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD &&
+                     (g.field_entry.states & RMGUI_STYLE_STATE_FOCUSED) != 0;
+    if (!live_field && g.value_row < 0)
+        return 0;
+    return CARET_HALF_PERIOD_MS -
+           (g.clock_ms - g.caret_epoch_ms) % CARET_HALF_PERIOD_MS;
+}
 
-    ui_widget_box(&g.fb, node->rect, rs);
-    if (entry_pass(node, rs, entry, &content, &metrics, &flow) != 0)
+void paint_entry(const rmgui_layout_snapshot_node_t *node,
+                 const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
+                 rmgui_field_layout_t *layout, int focused)
+{
+    if (entry_layout(node, rs, entry, layout) != 0) {
+        rmgui_paint_box(&g.fb, node->rect, rs);
         return;
-    if (!uk_textentry_selection(entry, &start, &end))
-        start = end = 0;
-    ui_widget_field_text(&g.fb, content.x, content.y,
-                         intersect(node->clip, content), entry->text,
-                         &flow, metrics.line_height, rs->font_px, rs->text,
-                         start, end, focused && caret_is_visible());
-    /* A field whose rows outgrow its box also paints the affordance that says
-     * so, in the gutter its own pass reserved: rows that scroll with nothing
-     * on screen admitting the scroll exists would be a defect. The library's scrollbar
-     * face takes no clip, so paint it only where the whole bar is inside this
-     * node's: a partly clipped field loses the affordance instead of leaking
-     * pixels past its box. */
-    if (entry_bar(content, &metrics, &flow, &bar)) {
-        uk_rect_t rect = {bar.bar_x, bar.bar_y, bar.bar_w, bar.bar_h};
-        uk_rect_t visible = intersect(node->clip, rect);
-        if (visible.w == rect.w && visible.h == rect.h)
-            ui_widget_scrollbar(&g.fb, &bar);
     }
+    rmgui_field_paint(&g.fb, &g.font, rs, node->rect, node->clip, entry, layout,
+                      focused && caret_is_visible() ? RMGUI_FIELD_CARET_SHOWN
+                                                    : RMGUI_FIELD_CARET_HIDDEN);
 }
 
+/* The text node `index` borrows, or "". */
 static const char *node_text(size_t index)
 {
-    const char *text = g.kernel.nodes[index].text;
-    return text != NULL ? text : "";
-}
-
-static void paint_style_specimen(int slot, const rmgui_specimen_t *spec,
-                                 const ui_style_resolved_t *rs,
-                                 const ui_style_snapshot_t *style,
-                                 const uk_layout_node_t *node)
-{
-    Framebuffer *fb = &g.fb;
-    uk_rect_t r = spec->rect;
-    const char *text = g.specimen_text[slot];
-    spec_purpose_t purpose = g.specimen_meta[slot].purpose;
-
-    switch (spec->class_id) {
-    case UI_STYLE_CLASS_BUTTON:
-        ui_widget_button(fb, r, node->clip, rs, text, rs->font_px, rs->pad_x,
-                         rs->pad_y);
-        break;
-    case UI_STYLE_CLASS_DROPDOWN:
-        ui_widget_dropdown_row(fb, r, node->clip, rs,
-                               DROPDOWN_LABELS[g.dropdown_selected], 1,
-                               style->dropdown.chevron_w, rs->focus);
-        break;
-    case UI_STYLE_CLASS_SLIDER:
-        /* Both slider painters, because they are two painters: only the
-         * integer one borders its thumb with `border`, only the range one
-         * paints detent notches and a focus-coloured thumb border. */
-        ui_widget_slider(fb, top_half(r), rs, g.live_value, SLIDER_MAX);
-        ui_widget_slider_range(fb, bottom_half(r), rs,
-                               (double)g.live_value / (double)SLIDER_MAX, 0.0,
-                               1.0, DETENTS,
-                               sizeof DETENTS / sizeof DETENTS[0]);
-        break;
-    case UI_STYLE_CLASS_RADIO:
-        ui_widget_choice(fb, r, node->clip, rs, text, rs->font_px,
-                         (r.h - uifont_line_height(rs->font_px)) / 2,
-                         purpose == SPEC_RADIO);
-        break;
-    case UI_STYLE_CLASS_LIST_ROW:
-        ui_widget_list_row(fb, r, node->clip, rs, text, rs->font_px);
-        break;
-    case UI_STYLE_CLASS_FIELD:
-        paint_entry(node, rs, &g.field_entry,
-                    focused_node() == (int)g.specimen_nodes[slot]);
-        break;
-    case UI_STYLE_CLASS_CONTEXT_MENU: {
-        ui_style_resolved_t menu;
-        ui_style_resolved_t actions[UI_WIDGET_CONTEXT_ACTION_COUNT];
-        int action;
-        if (ui_style_metrics(style, UI_STYLE_CLASS_CONTEXT_MENU,
-                             UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                             SHEET_SCALE, &menu) != 0)
-            break;
-        for (action = 0; action < UI_WIDGET_CONTEXT_ACTION_COUNT; ++action)
-            actions[action] = menu;
-        actions[UI_WIDGET_CONTEXT_COPY] = *rs;
-        if (ui_style_metrics(style, UI_STYLE_CLASS_CONTEXT_MENU,
-                             UI_STYLE_STATE_DISABLED, SHEET_FONT_PX,
-                             SHEET_SCALE,
-                             &actions[UI_WIDGET_CONTEXT_PASTE]) != 0)
-            break;
-        ui_widget_context_menu(fb, r, node->clip, &menu, actions);
-        break;
-    }
-    case UI_STYLE_CLASS_TAB:
-        ui_widget_tab(fb, r, node->clip, rs, text);
-        break;
-    case UI_STYLE_CLASS_WINDOW_FRAME:
-    default:
-        if (g.frame_chrome_valid)
-            ui_widget_window_frame(fb, &g.frame_chrome, rs, "Example window",
-                                   rs->font_px);
-        break;
-    }
+    rmgui_layout_node_t node;
+    if (rmgui_layout_node_get(&g.kernel, index, &node) != 0 || node.text == NULL)
+        return "";
+    return node.text;
 }
 
 static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
-                                  const ui_style_snapshot_t *style,
-                                  const uk_layout_node_t *node)
+                                  const rmgui_style_snapshot_t *style,
+                                  const rmgui_layout_snapshot_node_t *node)
 {
     const kernel_demo_t *demo = &KERNEL_DEMOS[g.specimen_meta[slot].index];
     size_t cell = g.specimen_nodes[slot];
-    ui_style_resolved_t box;
-    ui_style_resolved_t rs;
-    uk_rect_t content = inset(spec->rect, KERNEL_PAD);
+    rmgui_style_resolved_t box;
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t content = inset(spec->rect, dpx(KERNEL_PAD));
 
-    if (demo->kind == UK_NODE_BUTTON) {
-        if (ui_style_metrics(style, UI_STYLE_CLASS_BUTTON,
-                             UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                             SHEET_SCALE, &rs) == 0)
-            ui_widget_button(&g.fb, spec->rect, node->clip, &rs,
-                             node_text(cell), rs.font_px, DEMO_BUTTON_PAD_X,
-                             DEMO_BUTTON_PAD_Y);
+    if (demo->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON) {
+        if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
+            rs.padding_x = dpx(DEMO_BUTTON_PAD_X);
+            rs.padding_y = dpx(DEMO_BUTTON_PAD_Y);
+            rmgui_button_paint(&g.fb, &g.font, &rs, spec->rect, node->clip,
+                               node_text(cell));
+        }
         return;
     }
-    if (ui_style_metrics(style, UI_STYLE_CLASS_FIELD, UI_STYLE_STATE_NORMAL,
-                         SHEET_FONT_PX, SHEET_SCALE, &box) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) != 0)
         return;
-    ui_widget_box(&g.fb, spec->rect, &box);
+    rmgui_paint_box(&g.fb, spec->rect, &box);
     switch (demo->id) {
     case DEMO_PARAGRAPH:
-        if (ui_style_metrics(style, UI_STYLE_CLASS_LIST_ROW,
-                             UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                             SHEET_SCALE, &rs) == 0)
-            ui_widget_paragraph(&g.fb, node, node_text(cell), rs.font_px,
-                                rs.text);
+        if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
+            rmgui_paint_paragraph(&g.fb, &g.font, node, node_text(cell), rs.font_px,
+                                  rs.text);
         break;
     case DEMO_SELECTABLE:
-        if (ui_style_metrics(style, UI_STYLE_CLASS_LIST_ROW,
-                             UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                             SHEET_SCALE, &rs) == 0)
-            ui_widget_list_row(&g.fb, content, node->clip, &rs,
-                               node_text(cell), rs.font_px);
+        if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
+            rmgui_list_row_paint(&g.fb, &g.font, &rs, content, node->clip,
+                                 node_text(cell));
         break;
     case DEMO_IMAGE_CONTAIN:
     case DEMO_IMAGE_INTEGER: {
         /* The kernel fitted the rect; the host only moves pixels into it. A
          * partially clipped fit is skipped rather than blitted outside the
-         * box the kernel gave it: fb_blit_* clip to the surface, not to a
+         * box the kernel gave it: rmgui_fb_blit_* clip to the surface, not to a
          * node's clip rect. */
-        uk_rect_t image = node->image_rect;
+        rmgui_rect_t image = node->image_rect;
         if (image.w <= 0 || image.h <= 0 || !rect_inside(image, node->clip))
             break;
         if (demo->id == DEMO_IMAGE_INTEGER && node->image_scale > 0)
-            fb_blit_scaled(&g.fb, &g.pattern, image.x, image.y,
-                           node->image_scale);
+            rmgui_fb_blit_scaled(&g.fb, &g.pattern, image.x, image.y,
+                                 node->image_scale);
         else
-            fb_blit_stretch(&g.fb, &g.pattern, image.x, image.y, image.w,
-                            image.h);
+            rmgui_fb_blit_stretch(&g.fb, &g.pattern, image);
         break;
     }
-    case DEMO_GRAPHIC:
-        ui_widget_text_clipped(&g.fb, content, node->clip, content.x,
-                               content.y, "runtime-typed: no library painter",
-                               SHEET_FONT_PX, style->colors.text_dim);
+    case DEMO_GRAPHIC: {
+        static const char note[] = "runtime-typed: no library painter";
+        rmgui_paint_text(&g.fb, &g.font, content, node->clip, content.x,
+                         content.y, note, sizeof note - 1u, body_px(),
+                         style->colors.text_muted);
         break;
+    }
     default:
         break;
     }
 }
 
+/* ------------------------------------------------------ lines of names */
+
+void shown_line_printf(shown_line_t *line, const char *fmt, ...)
+{
+    va_list args;
+    int wrote;
+
+    if (line->used >= sizeof line->text)
+        return;
+    va_start(args, fmt);
+    wrote = vsnprintf(line->text + line->used, sizeof line->text - line->used,
+                      fmt, args);
+    va_end(args);
+    if (wrote > 0)
+        line->used += (size_t)wrote;
+}
+
+void shown_line_name(shown_line_t *line, const named_t *table, size_t count,
+                     int value, size_t prefix)
+{
+    const char *name = name_of(table, count, value);
+    size_t start = line->used;
+
+    shown_line_printf(line, "%s", name_tail(name, prefix));
+    if (name[0] == '?' || line->used >= sizeof line->text ||
+        line->name_count >= SHOWN_LINE_NAMES)
+        return;
+    line->names[line->name_count].start = start;
+    line->names[line->name_count].end = line->used;
+    line->names[line->name_count].identifier = name;
+    ++line->name_count;
+}
+
+void shown_line_paint(const shown_line_t *line, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, rmgui_color_t color)
+{
+    rmgui_rect_t visible = rmgui_rect_intersect(
+        rmgui_rect_intersect(r, clip),
+        (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    size_t length = line->used < sizeof line->text ? line->used
+                                                   : sizeof line->text - 1u;
+    int i;
+
+    rmgui_paint_text(&g.fb, &g.font, r, clip, x, y, line->text, length,
+                     body_px(), color);
+    if (y < visible.y || (int64_t)y + rmgui_font_line_height(body_px()) >
+                             (int64_t)visible.y + visible.h)
+        return;
+    for (i = 0; i < line->name_count; ++i) {
+        int64_t left = (int64_t)x + rmgui_font_measure(&g.font, line->text,
+                                                       line->names[i].start,
+                                                       body_px());
+        int64_t right = (int64_t)x + rmgui_font_measure(&g.font, line->text,
+                                                        line->names[i].end,
+                                                        body_px());
+        if (left >= visible.x && right > left &&
+            right <= (int64_t)visible.x + visible.w)
+            (void)exhibit(line->names[i].identifier);
+    }
+}
+
+/*
+ * The input line: which node holds the focus and the direction of the last
+ * Tab traversal; the kinds of every event an element received in the last
+ * frame that had input, in order (the key, notches and bytes are the last
+ * event's of that kind); and what the last element reported. Every name is
+ * read back through the name tables from the record that was delivered or
+ * returned, so the painted line exhibits the input vocabulary as it is
+ * exercised.
+ */
+static void format_input_line(shown_line_t *out)
+{
+    size_t focus = 0;
+    size_t bit;
+    int i;
+
+    if (SHOW(rmgui_focus_node)(&g.kernel, &focus) == 0)
+        shown_line_printf(out, "focus=node %zu", focus);
+    else
+        shown_line_printf(out, "focus=none");
+    if (g.input.traversed) {
+        shown_line_printf(out, " (last Tab ");
+        shown_line_name(out, FOCUS_DIRECTION_NAMES,
+                        NAMES_COUNT(FOCUS_DIRECTION_NAMES),
+                        (int)g.input.direction,
+                        sizeof "RMGUI_FOCUS_DIRECTION_" - 1u);
+        shown_line_printf(out, ")");
+    }
+    if (!g.input.seen) {
+        shown_line_printf(out,
+                          " | input: none yet - point, click, wheel, type or Tab");
+        return;
+    }
+    shown_line_printf(out, " | input:");
+    for (i = 0; i < g.input.trail_count; ++i) {
+        rmgui_input_kind_t kind = g.input.trail[i];
+        shown_line_printf(out, "%s ", i > 0 ? " >" : "");
+        shown_line_name(out, INPUT_KIND_NAMES, NAMES_COUNT(INPUT_KIND_NAMES),
+                        (int)kind, sizeof "RMGUI_INPUT_KIND_" - 1u);
+        if (kind == RMGUI_INPUT_KIND_KEY) {
+            shown_line_printf(out, " ");
+            shown_line_name(out, INPUT_KEY_NAMES, NAMES_COUNT(INPUT_KEY_NAMES),
+                            (int)g.input.key, sizeof "RMGUI_INPUT_KEY_" - 1u);
+            for (bit = 0; bit < NAMES_COUNT(INPUT_MOD_NAMES); ++bit) {
+                if ((g.input.mods & (unsigned)INPUT_MOD_NAMES[bit].value) == 0)
+                    continue;
+                shown_line_printf(out, "+");
+                shown_line_name(out, INPUT_MOD_NAMES,
+                                NAMES_COUNT(INPUT_MOD_NAMES),
+                                INPUT_MOD_NAMES[bit].value,
+                                sizeof "RMGUI_INPUT_MOD_" - 1u);
+            }
+        } else if (kind == RMGUI_INPUT_KIND_WHEEL) {
+            shown_line_printf(out, " notches=%d,%d",
+                              g.input.notches_x, g.input.notches_y);
+        } else if (kind == RMGUI_INPUT_KIND_TEXT) {
+            shown_line_printf(out, " bytes=%zu", g.input.text_bytes);
+        }
+    }
+    shown_line_printf(out, " -> %s: ",
+                      g.input.element != NULL ? g.input.element : "-");
+    if (g.input.reported)
+        shown_line_name(out, INPUT_RESULT_NAMES, NAMES_COUNT(INPUT_RESULT_NAMES),
+                        (int)g.input.result.kind,
+                        sizeof "RMGUI_INPUT_RESULT_" - 1u);
+    else
+        shown_line_printf(out, "-");
+    shown_line_printf(out, " value=%d",
+                      g.input.reported ? g.input.result.value : 0);
+}
+
+/* Rec. 709 luma of `c`, scaled: orders two colours by lightness. */
+static uint32_t luma(rmgui_color_t c)
+{
+    return 2126u * c.r + 7152u * c.g + 722u * c.b;
+}
+
+/* The status band's first line: the installed declaration's generation,
+ * the edit count, the sheet size, and the last export verdict (a hint before
+ * any). */
+static void format_status(char *line, size_t cap)
+{
+    (void)snprintf(line, cap, "style generation %llu - %d edit%s - sheet %dx%d - %s",
+                   (unsigned long long)g.style_generation, g.edits,
+                   g.edits == 1 ? "" : "s", g.fb.width, g.fb.height,
+                   g.export_status[0] != '\0'
+                       ? g.export_status
+                       : "page tabs and arrow keys change page; Settings "
+                         "edits the schema live");
+}
+
+/* Rows the band keeps under the first line: the refused install while there
+ * is one, and the input line. */
+static int status_tail_rows(void)
+{
+    return g.diagnostic[0] != '\0' ? 2 : 1;
+}
+
+int status_band_h(int width)
+{
+    char line[RMGUI_SHOWCASE_LINE_CAP];
+    int line_h = rmgui_font_line_height(body_px());
+    int w = 0;
+    int h = line_h;
+    int needed;
+
+    format_status(line, sizeof line);
+    if (rmgui_font_measure_layout(&g.font, line, body_px(), width, &w, &h) != 0)
+        h = line_h;
+    needed = dpx(STATUS_H) - 3 * line_h + (h / line_h + status_tail_rows()) * line_h;
+    return needed > dpx(STATUS_H) ? needed : dpx(STATUS_H);
+}
+
 /*
  * The status band: which declaration is installed, how many edits produced
- * it, and the verdict of the last export. A failed round trip or a refused
- * install is filled with a loud host colour first — this band is the page's
- * own chrome, not a styled specimen, which is why it is the one rect painted
- * from a literal colour (the same licence ui_widget_scrollbar takes).
+ * it and the verdict of the last export, wrapped over the rows the band has
+ * above its tail; the refused install, if any; and the input line on the last
+ * row. A failed round trip or a refused install is filled with a loud host
+ * colour first — this band is the page's own chrome, not a styled specimen,
+ * which is why it is the one rect painted from a literal colour (the same
+ * licence rmgui_scroll_paint takes). The fill is dark, so its text is the
+ * lighter of the declaration's text and background colours: legible on it
+ * under either a dark or a light scheme.
  */
-static void paint_status(const uk_layout_node_t *node,
-                         const ui_style_snapshot_t *style)
+static void paint_status(const rmgui_layout_snapshot_node_t *node,
+                         const rmgui_style_snapshot_t *style)
 {
-    int line_h = uifont_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
+    int rows = (node->rect.h - (dpx(STATUS_H) - 3 * line_h)) / line_h;
+    int head_rows = rows - status_tail_rows();
+    int input_y = node->rect.y + (rows - 1) * line_h;
     int loud = g.diagnostic[0] != '\0' ||
                (g.export_status[0] != '\0' && !g.export_ok);
-    char first[RMGUI_SHOWCASE_LINE_CAP];
-    char refused[RMGUI_SHOWCASE_LINE_CAP];
+    rmgui_color_t text = style->colors.text;
+    rmgui_color_t dim = style->colors.text_muted;
+    char line[RMGUI_SHOWCASE_LINE_CAP];
+    shown_line_t input_line;
+    rmgui_text_line_t row;
+    size_t length;
+    size_t offset = 0;
+    int y = node->rect.y;
 
-    if (loud)
-        draw_fill_rect(&g.fb, node->rect.x, node->rect.y, node->rect.w,
-                       node->rect.h, 150, 36, 44, 255);
-    (void)snprintf(first, sizeof first,
-                   "style generation %llu — %d edit%s — sheet %dx%d; page "
-                   "tabs and arrow keys change page, %s",
-                   (unsigned long long)style->generation, g.edits,
-                   g.edits == 1 ? "" : "s", g.fb.width, g.fb.height,
-                   playground_active()
-                       ? "the inspector edits the schema live"
-                       : "this page has no template to edit");
-    ui_widget_text_clipped(&g.fb, node->rect, node->clip, node->rect.x,
-                           node->rect.y, first, SHEET_FONT_PX,
-                           style->colors.text_dim);
-    if (g.export_status[0] != '\0')
-        ui_widget_text_clipped(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y + line_h, g.export_status,
-                               SHEET_FONT_PX, style->colors.text);
-    if (g.diagnostic[0] != '\0') {
-        (void)snprintf(refused, sizeof refused, "refused: %s", g.diagnostic);
-        ui_widget_text_clipped(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y + 2 * line_h, refused,
-                               SHEET_FONT_PX, style->colors.text);
+    if (loud) {
+        rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
+        if (luma(backdrop(style)) > luma(text)) {
+            text = backdrop(style);
+            dim = text;
+        }
     }
+    format_status(line, sizeof line);
+    length = strlen(line);
+    /* The last head row takes the rest of the line, clipped: the band is
+     * rebuilt taller whenever the line needs more rows (status_band_h). */
+    for (; head_rows > 1 && offset < length; --head_rows, y += line_h) {
+        if (rmgui_text_flow_line_prefix(line, length, offset, body_px(),
+                                        node->rect.w, rmgui_font_measure_layout,
+                                        rmgui_font_measure_prefix, &g.font,
+                                        &row) != 0)
+            break;
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                         y, line + offset, row.end - offset, body_px(), dim);
+        offset = row.next;
+    }
+    if (offset < length)
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                         y, line + offset, length - offset, body_px(), dim);
+    if (g.diagnostic[0] != '\0') {
+        (void)snprintf(line, sizeof line, "refused: %s", g.diagnostic);
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                         input_y - line_h, line, strlen(line), body_px(),
+                         text);
+    }
+    memset(&input_line, 0, sizeof input_line);
+    format_input_line(&input_line);
+    shown_line_paint(&input_line, node->rect, node->clip, node->rect.x, input_y,
+                     text);
 }
 
 /* The live element's current state SET, spelled by the library's own namer:
  * the label to the right of the element. */
-static void paint_state_label(const uk_layout_node_t *node,
-                              const ui_style_snapshot_t *style)
+static void paint_state_label(const rmgui_layout_snapshot_node_t *node,
+                              const rmgui_style_snapshot_t *style)
 {
-    char name[8u * UI_STYLE_STATE_FLAG_COUNT + 8u];
-    (void)ui_style_states_name(live_states(), name, sizeof name);
-    ui_widget_text_clipped(&g.fb, node->rect, node->clip, node->rect.x,
-                           node->rect.y, name, SHEET_FONT_PX,
+    char name[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
+    (void)rmgui_style_states_name(live_states(), name, sizeof name);
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                           node->rect.y, name, strlen(name), body_px(),
                            style->colors.text);
 }
 
-static void paint_emit_band(const uk_layout_node_t *node,
-                            const ui_style_snapshot_t *style)
+static void paint_emit_band(const rmgui_layout_snapshot_node_t *node,
+                            const rmgui_style_snapshot_t *style)
 {
-    int line_h = uifont_line_height(SHEET_FONT_PX);
+    int line_h = rmgui_font_line_height(body_px());
     int i;
     char line[RMGUI_SHOWCASE_LINE_CAP];
 
     if (g.emission_count == 0) {
-        ui_widget_text_clipped(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y,
-                               "emitted values: none yet — drive the element "
-                               "above and its events land here",
-                               SHEET_FONT_PX, style->colors.text_dim);
+        static const char none[] =
+            "emitted values: none yet - drive the element above and its "
+            "events land here";
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                         node->rect.y, none, sizeof none - 1u, body_px(),
+                         style->colors.text_muted);
         return;
     }
     for (i = 0; i < g.emission_count && i < EMIT_LINES; ++i) {
@@ -336,103 +414,165 @@ static void paint_emit_band(const uk_layout_node_t *node,
         (void)snprintf(line, sizeof line, "%s %.23s %.95s",
                        i == 0 ? "->" : "  ", g.emissions[i].event,
                        g.emissions[i].value);
-        ui_widget_text_clipped(&g.fb, node->rect, node->clip, node->rect.x,
-                               node->rect.y + i * line_h, line,
-                               SHEET_FONT_PX,
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                               node->rect.y + i * line_h, line, strlen(line),
+                               body_px(),
                                i == 0 ? style->colors.text
-                                      : style->colors.text_dim);
+                                      : style->colors.text_muted);
     }
 }
 
-void paint(const ui_style_snapshot_t *style)
+/* A host control's state set: the host tracks its pointer and reads the
+ * kernel's focus. */
+static rmgui_style_states_t host_states(size_t index)
 {
-    const uk_layout_snapshot_t *snapshot = uk_layout_snapshot(&g.kernel);
-    ui_style_color_t bg = backdrop(style);
-    uk_rect_t page_strip;
-    uk_rect_t page_selected;
-    uk_rect_t tab_strip;
-    uk_rect_t tab_selected;
-    uk_rect_t group_strip;
-    uk_rect_t group_selected;
+    return (rmgui_style_states_t)(
+        (g.press_node == (int)index ? RMGUI_STYLE_STATE_PRESSED : 0u) |
+        (g.hover_node == (int)index ? RMGUI_STYLE_STATE_HOVER : 0u) |
+        (focused_node() == (int)index ? RMGUI_STYLE_STATE_FOCUSED : 0u));
+}
+
+/* A tab strip whose shelf is still to be painted, and its selected tab. */
+typedef struct {
+    rmgui_rect_t strip;
+    rmgui_rect_t selected;
+} shelf_t;
+
+/*
+ * The pending shelves, on top of the tab faces of their strips: a row of tabs
+ * reads as tabs because one rule runs along the strip's bottom edge and stops
+ * under the selected tab, whose own bottom edge the tab painter omitted.
+ */
+static void paint_shelves(shelf_t *shelves, size_t count)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t none = {0, 0, 0, 0};
+    size_t i;
+    int resolved = resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &rs) == 0;
+
+    for (i = 0; i < count; ++i) {
+        if (resolved && shelves[i].strip.w > 0)
+            rmgui_tab_paint_shelf(&g.fb, &rs, shelves[i].strip, shelves[i].strip,
+                                  shelves[i].selected);
+        shelves[i].strip = none;
+        shelves[i].selected = none;
+    }
+}
+
+/* 1 when paint-order node `index` is the root of an overlay's tree. */
+static int starts_overlay(const rmgui_layout_snapshot_t *snapshot, size_t index)
+{
+    size_t i;
+    for (i = 0; i < snapshot->overlay_count; ++i)
+        if (snapshot->overlay_layers[i].node == index)
+            return 1;
+    return 0;
+}
+
+void paint(const rmgui_style_snapshot_t *style)
+{
+    enum { SHELF_BANK, SHELF_PAGE, SHELF_GROUP, SHELF_COUNT };
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    rmgui_color_t bg = backdrop(style);
+    shelf_t shelves[SHELF_COUNT];
     size_t i;
 
-    memset(&page_strip, 0, sizeof page_strip);
-    memset(&page_selected, 0, sizeof page_selected);
-    memset(&tab_strip, 0, sizeof tab_strip);
-    memset(&tab_selected, 0, sizeof tab_selected);
-    memset(&group_strip, 0, sizeof group_strip);
-    memset(&group_selected, 0, sizeof group_selected);
-
-    fb_clear(&g.fb, bg.r, bg.g, bg.b, bg.a);
+    memset(shelves, 0, sizeof shelves);
+    rmgui_fb_clear(&g.fb, bg);
     if (snapshot == NULL)
         return;
     for (i = 0; i < snapshot->paint_count; ++i) {
         size_t index = snapshot->paint_order[i];
         const node_role_t *role = &g.roles[index];
-        const uk_layout_node_t *node = &snapshot->nodes[index];
-        ui_style_resolved_t rs;
+        const rmgui_layout_snapshot_node_t *node = &snapshot->nodes[index];
+        rmgui_style_resolved_t rs;
 
+        /* A strip's shelf belongs to its own layer: it is painted before
+         * the next overlay's tree, which may cover it. */
+        if (starts_overlay(snapshot, index))
+            paint_shelves(shelves, SHELF_COUNT);
         switch (role->role) {
-        case ROLE_PAGE_STRIP:
-            page_strip = node->rect;
+        case ROLE_BANK_STRIP:
+            shelves[SHELF_BANK].strip = node->rect;
             break;
-        case ROLE_TAB_STRIP:
-            tab_strip = node->rect;
+        case ROLE_PAGE_STRIP:
+            shelves[SHELF_PAGE].strip = node->rect;
             break;
         case ROLE_GROUP_STRIP:
-            group_strip = node->rect;
+            shelves[SHELF_GROUP].strip = node->rect;
             break;
-        case ROLE_PAGE_TAB: {
-            int selected = role->page == g.page;
-            ui_style_states_t states =
-                (ui_style_states_t)((selected ? UI_STYLE_STATE_SELECTED : 0u) |
-                (g.press_node == (int)index ? UI_STYLE_STATE_PRESSED : 0u) |
-                (g.hover_node == (int)index ? UI_STYLE_STATE_HOVER : 0u) |
-                (focused_node() == (int)index ? UI_STYLE_STATE_FOCUSED : 0u));
-            if (selected)
-                page_selected = node->rect;
-            if (ui_style_metrics(style, UI_STYLE_CLASS_TAB, states,
-                                 SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+        case ROLE_BANK_TAB:
+            if (role->page == (int)bank_of(g.page))
+                shelves[SHELF_BANK].selected = node->rect;
+            if (resolve(RMGUI_STYLE_CLASS_TAB,
+                        rmgui_tab_states(&g.bank_tabs, (size_t)role->page), &rs) != 0)
                 break;
-            ui_widget_tab(&g.fb, node->rect, node->clip, &rs,
-                          page_label_of(role->page));
+            rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                            bank_label((bank_t)role->page));
+            break;
+        case ROLE_PAGE_TAB:
+            if (role->page == g.page)
+                shelves[SHELF_PAGE].selected = node->rect;
+            if (resolve(RMGUI_STYLE_CLASS_TAB,
+                        rmgui_tab_states(&g.tabs,
+                                         (size_t)(role->page -
+                                                  bank_first(bank_of(g.page)))),
+                        &rs) != 0)
+                break;
+            rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                            page_label_of(role->page));
+            break;
+        case ROLE_STRIP_STEP:
+        case ROLE_SETTINGS_BUTTON: {
+            rmgui_style_states_t states = host_states(index);
+            if (role->role == ROLE_SETTINGS_BUTTON && settings_is_shown())
+                states = (rmgui_style_states_t)(states | RMGUI_STYLE_STATE_SELECTED);
+            if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) != 0)
+                break;
+            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                               role->role == ROLE_SETTINGS_BUTTON
+                                   ? "Settings"
+                                   : role->channel < 0 ? "<" : ">");
             break;
         }
+        case ROLE_EXHIBIT:
+            if (PAGES[g.page].hooks->paint != NULL)
+                PAGES[g.page].hooks->paint(index, node, role->cell);
+            break;
+        case ROLE_SETTINGS:
+            settings_paint(index, node);
+            break;
+        case ROLE_CHOICE:
+        case ROLE_CHOICE_OPTION:
+            settings_choice_paint(role, node);
+            break;
         case ROLE_SPECIMEN: {
             int slot = role->specimen;
             const rmgui_specimen_t *spec;
             if (slot < 0)
                 break;
             spec = &g.specimens[slot];
-            if (g.specimen_meta[slot].purpose == SPEC_PANEL_TAB &&
-                (size_t)g.specimen_meta[slot].index == g.panel_tabs.selected)
-                tab_selected = node->rect;
             if (spec->kernel_specimen) {
                 paint_kernel_specimen(slot, spec, style, node);
                 break;
             }
-            if (ui_style_metrics(style, spec->class_id, spec->states,
-                                 SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+            if (resolve(spec->class_id, spec->states, &rs) != 0)
                 break;
-            paint_style_specimen(slot, spec, &rs, style, node);
+            class_paint_specimen(slot, spec, &rs, node);
             break;
         }
-        case ROLE_TOGGLE: {
-            ui_style_states_t states =
-                (ui_style_states_t)(
-                (g.press_node == (int)index ? UI_STYLE_STATE_PRESSED : 0u) |
-                (g.live_disabled ? UI_STYLE_STATE_SELECTED : 0u) |
-                (g.hover_node == (int)index ? UI_STYLE_STATE_HOVER : 0u) |
-                (focused_node() == (int)index ? UI_STYLE_STATE_FOCUSED : 0u));
-            if (ui_style_metrics(style, UI_STYLE_CLASS_BUTTON, states,
-                                 SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+        case ROLE_TOGGLE:
+            if (resolve(RMGUI_STYLE_CLASS_BUTTON,
+                        (rmgui_style_states_t)(host_states(index) |
+                                               (g.live_disabled
+                                                    ? RMGUI_STYLE_STATE_SELECTED
+                                                    : 0u)),
+                        &rs) != 0)
                 break;
-            ui_widget_button(&g.fb, node->rect, node->clip, &rs,
-                             g.live_disabled ? "DISABLED: on"
-                                             : "DISABLED: off",
-                             rs.font_px, rs.pad_x, rs.pad_y);
+            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                               g.live_disabled ? "DISABLED: on"
+                                               : "DISABLED: off");
             break;
-        }
         case ROLE_STATE_LABEL:
             paint_state_label(node, style);
             break;
@@ -440,174 +580,140 @@ void paint(const ui_style_snapshot_t *style)
             paint_emit_band(node, style);
             break;
         case ROLE_TEXT: {
-            ui_style_color_t color =
-                role->dim ? style->colors.text_dim : style->colors.text;
+            rmgui_color_t color =
+                role->dim ? style->colors.text_muted : style->colors.text;
             const char *text = role->slot >= 0 && role->slot < g.text_count
                                    ? g.text[role->slot]
-                                   : NULL;
-            if (text == NULL)
-                text = g.kernel.nodes[index].text;
-            if (text == NULL)
-                break;
+                                   : node_text(index);
             /* The kernel's own fit: the wrapped lines it measured, or the
              * measured prefix plus an ellipsis. This is the one place bounded
              * text becomes pixels. */
-            ui_widget_paragraph(&g.fb, node, text, SHEET_FONT_PX, color);
+            rmgui_paint_paragraph(&g.fb, &g.font, node, text, body_px(), color);
             break;
         }
         case ROLE_PANEL:
-            if (ui_style_metrics(style, UI_STYLE_CLASS_FIELD,
-                                 UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                                 SHEET_SCALE, &rs) != 0)
-                break;
-            ui_widget_box(&g.fb, node->rect, &rs);
-            {
-                char line[RMGUI_SHOWCASE_LABEL_CAP];
-                size_t selected = g.panel_tabs.selected < (size_t)PANEL_TABS
-                                      ? g.panel_tabs.selected : 0;
-                (void)snprintf(line, sizeof line, "panel of the \"%s\" tab",
-                               PANEL_LABELS[selected]);
-                ui_widget_text_clipped(&g.fb, node->rect, node->clip,
-                                       node->rect.x + rs.pad_x + rs.border_w,
-                                       node->rect.y + rs.pad_y + rs.border_w,
-                                       line, rs.font_px, style->colors.text);
-            }
+            class_paint_panel(node, style);
             break;
         case ROLE_DEMO_BUTTON:
-            if (ui_style_metrics(style, UI_STYLE_CLASS_BUTTON,
-                                 UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                                 SHEET_SCALE, &rs) != 0)
+            if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL,
+                        &rs) != 0)
                 break;
-            ui_widget_button(&g.fb, intersect(node->rect, node->clip),
-                             node->clip, &rs, node_text(index), rs.font_px,
-                             DEMO_CHILD_PAD_X, DEMO_CHILD_PAD_Y);
+            rs.padding_x = dpx(DEMO_CHILD_PAD_X);
+            rs.padding_y = dpx(DEMO_CHILD_PAD_Y);
+            rmgui_button_paint(&g.fb, &g.font, &rs,
+                               rmgui_rect_intersect(node->rect, node->clip),
+                               node->clip, node_text(index));
             break;
-        case ROLE_DEMO_BOX:
-            /* The library painters fill the rect they are given; clipping an
-             * overflowing child to the viewport the kernel published is the
-             * HOST's job, and the scroll row's content is exactly the case
-             * that proves it (its declared height is three viewports).
-             *
-             * On THIS page the node is the authority for its own box: these
+        case ROLE_DEMO_BOX: {
+            /* On THIS page the node is the authority for its own box: these
              * cells demonstrate layout, so their padding is declared per
              * demonstration rather than taken from a class template. The
              * face is handed the padding the kernel measured, so the label
              * cannot sit outside the content box of its own element. */
-            if (ui_style_metrics(style, UI_STYLE_CLASS_LIST_ROW,
-                                 UI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
-                                 SHEET_SCALE, &rs) != 0)
+            rmgui_layout_node_t declared = node_declared(index);
+            if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL,
+                        &rs) != 0)
                 break;
-            rs.pad_x = g.kernel.nodes[index].pad_l;
-            rs.pad_y = g.kernel.nodes[index].pad_t;
-            ui_widget_list_row(&g.fb, intersect(node->rect, node->clip),
-                               node->clip, &rs, node_text(index), rs.font_px);
+            rs.padding_x = declared.pad_l;
+            rs.padding_y = declared.pad_t;
+            rmgui_list_row_paint(&g.fb, &g.font, &rs,
+                                 rmgui_rect_intersect(node->rect, node->clip),
+                                 node->clip,
+                                 declared.text != NULL ? declared.text : "");
             break;
+        }
         case ROLE_SCROLLBAR: {
             const rmgui_specimen_t *spec =
                 role->specimen >= 0 ? &g.specimens[role->specimen] : NULL;
-            const uk_scroll_t *scroll =
-                uk_scroll_state(&g.kernel, (uint16_t)role->slot);
+            const rmgui_scroll_t *scroll =
+                rmgui_layout_scroll_state(&g.kernel, (uint16_t)role->slot);
             if (spec != NULL)
                 paint_kernel_specimen(role->specimen, spec, style, node);
             if (scroll != NULL)
-                ui_widget_scrollbar(&g.fb, scroll);
+                rmgui_scroll_paint(&g.fb, scroll, node->clip);
             break;
         }
-        case ROLE_GROUP_TAB: {
-            int selected = role->page == g.group;
-            ui_style_states_t states =
-                (ui_style_states_t)((selected ? UI_STYLE_STATE_SELECTED : 0u) |
-                (g.press_node == (int)index ? UI_STYLE_STATE_PRESSED : 0u) |
-                (g.hover_node == (int)index ? UI_STYLE_STATE_HOVER : 0u) |
-                (focused_node() == (int)index ? UI_STYLE_STATE_FOCUSED : 0u));
-            if (selected)
-                group_selected = node->rect;
-            if (ui_style_metrics(style, UI_STYLE_CLASS_TAB, states,
-                                 SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+        case ROLE_GROUP_TAB:
+            if (role->page == g.group)
+                shelves[SHELF_GROUP].selected = node->rect;
+            if (resolve(RMGUI_STYLE_CLASS_TAB,
+                        rmgui_tab_states(&g.group_tabs, (size_t)role->page),
+                        &rs) != 0)
                 break;
-            ui_widget_tab(&g.fb, node->rect, node->clip, &rs,
-                          group_label_of(role->page));
+            rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                            group_label_of(role->page));
             break;
-        }
-        case ROLE_FIELD_STEP:
         case ROLE_VAR_STEP:
         case ROLE_VAR_CYCLE:
         case ROLE_RESET:
-        case ROLE_EXPORT: {
+        case ROLE_EXPORT:
+        case ROLE_IMPORT: {
             /* Every inspector action is a BUTTON specimen too: editing the
              * button template restyles the controls that edit it, which is
              * the most direct demonstration the page can give. */
-            const char *text = "";
-            ui_style_states_t states =
-                (ui_style_states_t)(
-                (g.press_node == (int)index ? UI_STYLE_STATE_PRESSED : 0u) |
-                (g.hover_node == (int)index ? UI_STYLE_STATE_HOVER : 0u) |
-                (focused_node() == (int)index ? UI_STYLE_STATE_FOCUSED : 0u));
-            if (role->role == ROLE_FIELD_STEP)
-                text = role->channel < 0 ? "<" : ">";
-            else if (role->role == ROLE_VAR_STEP)
+            const char *text;
+            char cycle_text[RMGUI_SHOWCASE_LABEL_CAP];
+            if (role->role == ROLE_VAR_STEP)
                 text = role->channel < 0 ? "-" : "+";
-            else if (role->role == ROLE_VAR_CYCLE)
-                text = text_style_name_of(g.variables[role->variable].value);
-            else if (role->role == ROLE_RESET)
+            else if (role->role == ROLE_VAR_CYCLE) {
+                format_variable_value(&g.variables[role->variable],
+                                      cycle_text, sizeof cycle_text);
+                text = cycle_text;
+            } else if (role->role == ROLE_RESET)
                 text = "RESET";
+            else if (role->role == ROLE_IMPORT)
+                text = "IMPORT KDL";
             else
                 text = "EXPORT KDL";
-            if (ui_style_metrics(style, UI_STYLE_CLASS_BUTTON, states,
-                                 SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+            if (resolve(RMGUI_STYLE_CLASS_BUTTON, host_states(index), &rs) != 0)
                 break;
-            ui_widget_button(&g.fb, node->rect, node->clip, &rs, text,
-                             rs.font_px, rs.pad_x, rs.pad_y);
+            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, text);
             break;
         }
         case ROLE_VAR_TRACK: {
+            /* The control is the library's slider over the field's range,
+             * resolved from the installed declaration: the SLIDER template
+             * styles the very widgets that edit it. */
             const rmgui_variable_t *var = &g.variables[role->variable];
-            int pressed = g.press_node == (int)index;
-            double value = var->kind == RMGUI_VAR_COLOR
-                               ? (double)var->rgba[role->channel]
-                               : (double)var->value;
-            double minimum = var->kind == RMGUI_VAR_COLOR
-                                 ? 0.0 : (double)var->minimum;
-            double maximum = var->kind == RMGUI_VAR_COLOR
-                                 ? 255.0 : (double)var->maximum;
-            /* The control is the library's own range slider, resolved from
-             * the installed declaration: the SLIDER template styles the very
-             * widgets that edit it. */
-            if (ui_style_metrics(style, UI_STYLE_CLASS_SLIDER,
-                                 (ui_style_states_t)(
-                                     (pressed ? UI_STYLE_STATE_PRESSED : 0u) |
-                                     (g.hover_node == (int)index
-                                          ? UI_STYLE_STATE_HOVER : 0u)),
-                                 SHEET_FONT_PX, SHEET_SCALE, &rs) != 0)
+            int color = var->kind == RMGUI_VAR_COLOR;
+            rmgui_slider_t track;
+            if (rmgui_slider_init(&track, color ? 0 : var->minimum,
+                                  color ? 255 : var->maximum,
+                                  color ? var->rgba[role->channel]
+                                        : var->value) != 0)
                 break;
-            ui_widget_slider_range(&g.fb, node->rect, &rs, value, minimum,
-                                   maximum, NULL, 0);
+            if (resolve(RMGUI_STYLE_CLASS_SLIDER,
+                        (rmgui_style_states_t)(host_states(index) &
+                                               ~(unsigned)RMGUI_STYLE_STATE_FOCUSED),
+                        &rs) != 0)
+                break;
+            rmgui_slider_paint(&g.fb, &rs, node->rect, node->clip, &track,
+                               NULL, 0);
             break;
         }
         case ROLE_VAR_VALUE: {
             const rmgui_variable_t *var = &g.variables[role->variable];
-            int editing = g.value_row == role->variable;
             char text[VALUE_TEXT_CAP];
             /*
              * At rest a label; focused, a real text field with a caret and a
-             * selection, painted by the library over the entry authority's
+             * selection, painted by the library over the entry's retained
              * layout. The hex spelling is what an operator types.
              */
-            if (editing) {
-                if (ui_style_metrics(style, UI_STYLE_CLASS_FIELD,
-                                     UI_STYLE_STATE_FOCUSED, SHEET_FONT_PX,
-                                     SHEET_SCALE, &rs) != 0)
+            if (g.value_row == role->variable) {
+                if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD,
+                            (rmgui_style_states_t)(g.value_entry.states |
+                                                   RMGUI_STYLE_STATE_FOCUSED),
+                            &rs) != 0)
                     break;
-                paint_entry(node, &rs, &g.value_entry, 1);
+                paint_entry(node, &rs, &g.value_entry, &g.value_layout, 1);
                 break;
             }
             format_variable_value(var, text, sizeof text);
-            ui_widget_text_clipped(&g.fb, node->rect, node->clip,
-                                   node->rect.x,
-                                   node->rect.y +
-                                       (node->rect.h -
-                                        uifont_line_height(SHEET_FONT_PX)) / 2,
-                                   text, SHEET_FONT_PX, style->colors.text);
+            rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                             node->rect.y +
+                                 (node->rect.h -
+                                  rmgui_font_line_height(body_px())) / 2,
+                             text, strlen(text), body_px(), style->colors.text);
             break;
         }
         case ROLE_STATUS:
@@ -618,26 +724,7 @@ void paint(const ui_style_snapshot_t *style)
             break;
         }
     }
-    /*
-     * The shelves last, on top of the tab faces: a row of tabs reads as tabs
-     * because one rule runs along the strip's bottom edge and stops under the
-     * selected tab, whose own bottom edge the tab painter omitted.
-     */
-    {
-        ui_style_resolved_t rs;
-        if (ui_style_metrics(style, UI_STYLE_CLASS_TAB, UI_STYLE_STATE_NORMAL,
-                             SHEET_FONT_PX, SHEET_SCALE, &rs) == 0) {
-            if (page_strip.w > 0)
-                ui_widget_tab_shelf(&g.fb, page_strip, page_strip, &rs,
-                                    page_selected);
-            if (tab_strip.w > 0)
-                ui_widget_tab_shelf(&g.fb, tab_strip, tab_strip, &rs,
-                                    tab_selected);
-            if (group_strip.w > 0)
-                ui_widget_tab_shelf(&g.fb, group_strip, group_strip, &rs,
-                                    group_selected);
-        }
-    }
+    paint_shelves(shelves, SHELF_COUNT);
 }
 
 /*
@@ -648,25 +735,28 @@ void paint(const ui_style_snapshot_t *style)
  */
 void paint_pattern(void)
 {
-    static const unsigned char BARS[8][3] = {
-        {192, 192, 192}, {192, 192, 32}, {32, 192, 192}, {32, 192, 32},
-        {192, 32, 192},  {192, 32, 32},  {32, 32, 192},  {24, 24, 24}};
+    static const rmgui_color_t BARS[8] = {
+        {192, 192, 192, 255}, {192, 192, 32, 255}, {32, 192, 192, 255},
+        {32, 192, 32, 255},   {192, 32, 192, 255}, {192, 32, 32, 255},
+        {32, 32, 192, 255},   {24, 24, 24, 255}};
     int bars = (int)(sizeof BARS / sizeof BARS[0]);
     int i;
 
-    fb_clear(&g.pattern, 12, 14, 18, 255);
+    rmgui_fb_clear(&g.pattern, (rmgui_color_t){12, 14, 18, 255});
     for (i = 0; i < bars; ++i) {
         int x = i * IMAGE_W / bars;
         int w = (i + 1) * IMAGE_W / bars - x;
-        draw_fill_rect(&g.pattern, x, 0, w, IMAGE_H * 3 / 4, BARS[i][0],
-                       BARS[i][1], BARS[i][2], 255);
+        rmgui_draw_fill_rect(&g.pattern, (rmgui_rect_t){x, 0, w, IMAGE_H * 3 / 4},
+                             BARS[i]);
     }
     /* A quarter-height ramp under the bars, and a border that makes a
      * non-integer resample visible. */
     for (i = 0; i < IMAGE_W; ++i) {
-        unsigned char level = (unsigned char)(i * 255 / (IMAGE_W - 1));
-        draw_fill_rect(&g.pattern, i, IMAGE_H * 3 / 4, 1, IMAGE_H / 4, level,
-                       level, level, 255);
+        uint8_t level = (uint8_t)(i * 255 / (IMAGE_W - 1));
+        rmgui_draw_fill_rect(&g.pattern,
+                             (rmgui_rect_t){i, IMAGE_H * 3 / 4, 1, IMAGE_H / 4},
+                             (rmgui_color_t){level, level, level, 255});
     }
-    draw_rect(&g.pattern, 0, 0, IMAGE_W, IMAGE_H, 255, 255, 255, 255);
+    rmgui_draw_rect(&g.pattern, (rmgui_rect_t){0, 0, IMAGE_W, IMAGE_H},
+                    (rmgui_color_t){255, 255, 255, 255});
 }

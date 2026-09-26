@@ -4,7 +4,7 @@
 # and T5 across processes here.
 #
 #   1. the builtin declaration must pass, and its sheet must cover every one of
-#      the 2^N state sets of the N flags the installed ui_style.h declares;
+#      the 2^N state sets of the N flags the installed style.h declares;
 #   2. a second process rendering the same declaration must write the same
 #      sheet bytes (T5); the digest is reported, never pinned;
 #   3. the authored KDL fixture, decoded and installed through the library's
@@ -14,12 +14,12 @@
 # Every receipt is also written with its target token and output directory
 # normalised (receipt-<run>.logical), so two targets' runs can be compared.
 #
-# usage: conformance.sh <out-dir> <installed ui_style.h> <font.ttf>
+# usage: conformance.sh <out-dir> <installed style.h> <font.ttf>
 #                       <style.kdl> <runner>...
 set -eu
 
 [ "$#" -ge 5 ] || {
-    echo "usage: conformance.sh <out-dir> <ui_style.h> <font.ttf> <style.kdl> <runner>..." >&2
+    echo "usage: conformance.sh <out-dir> <style.h> <font.ttf> <style.kdl> <runner>..." >&2
     exit 2
 }
 out=$1
@@ -55,10 +55,10 @@ run builtin --samples --sheet "$out/sheet-builtin.raw" ||
     fail "builtin declaration conformance"
 grep '^rmgui-conformance: \(T[0-9]\|PASS\)' "$out/receipt-builtin.txt"
 
-flag_count=$(sed -n 's/^#define UI_STYLE_STATE_FLAG_COUNT *\([0-9]*\)u*$/\1/p' \
+flag_count=$(sed -n 's/^#define RMGUI_STYLE_STATE_FLAG_COUNT *\([0-9]*\)u*$/\1/p' \
     "$style_header")
 [ -n "$flag_count" ] ||
-    fail "could not read UI_STYLE_STATE_FLAG_COUNT out of $style_header"
+    fail "could not read RMGUI_STYLE_STATE_FLAG_COUNT out of $style_header"
 state_sets=$((1 << flag_count))
 grep -q "state_sets=$state_sets\$" "$out/receipt-builtin.txt" ||
     fail "the sheet does not cover all $state_sets sets of the $flag_count declared state flags"
