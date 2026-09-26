@@ -5,10 +5,10 @@
  * that can be negative is divided through floor_div, never shifted.
  *
  * Magnitudes: a source region is at most LINE_MAX_PX + 2 px wide, a pivot
- * at most 32768 px, and each scale in [SCALE_MIN_Q16, SCALE_MAX_Q16]. So a
- * source distance is below 2^31.1 (Q16), a destination distance inside a
- * composite box below 2^38.1 (Q16), and an inverse-map derivative at most
- * 2^24: every product below stays under 2^62.2.
+ * at most 32768 px, and each transform scale in [SCALE_MIN_Q16,
+ * SCALE_MAX_Q16]. Source distance stays below 2^31.1 (Q16), destination
+ * distance inside a composite box below 2^38.1 (Q16), and inverse-map
+ * derivative at most 2^24: every product stays under 2^62.2.
  */
 #include "layer.h"
 
@@ -28,8 +28,8 @@
 
 /* The mask margin: three box passes of radius b reach 3b past the rect. */
 #define MASK_MARGIN_PER_BLUR 3
-/* The longest mask line a blur pass reads. */
-#define LINE_MAX_PX (RMGUI_LAYER_MAX_PX + 6 * RMGUI_LAYER_BLUR_MAX)
+/* The longest mask line a blur pass reads at the maximum caller scale. */
+#define LINE_MAX_PX (4 * RMGUI_LAYER_MAX_PX + 6 * (4 * RMGUI_LAYER_BLUR_MAX))
 
 enum { PHASE_IDLE, PHASE_DIRECT, PHASE_SURFACE };
 
@@ -75,6 +75,22 @@ static int scale_valid(int32_t scale_q16)
     return scale_q16 >= SCALE_MIN_Q16 && scale_q16 <= SCALE_MAX_Q16;
 }
 
+static int percent_valid(int scale_percent)
+{
+    return scale_percent >= 1 && scale_percent <= 400;
+}
+
+static int scaled(int pixels, int scale_percent)
+{
+    return (pixels * scale_percent + 50) / 100;
+}
+
+static int max_extent(int scale_percent)
+{
+    int extent = scaled(RMGUI_LAYER_MAX_PX, scale_percent);
+    return extent > 0 ? extent : 1;
+}
+
 static int transform_valid(const rmgui_layer_transform_t *t)
 {
     return scale_valid(t->scale_x_q16) && scale_valid(t->scale_y_q16) &&
@@ -82,9 +98,9 @@ static int transform_valid(const rmgui_layer_transform_t *t)
             t->filter == RMGUI_LAYER_FILTER_BILINEAR);
 }
 
-static int shadow_valid(const rmgui_layer_shadow_t *s)
+static int shadow_valid(const rmgui_layer_shadow_t *s, int scale_percent)
 {
-    return s->blur_px >= 0 && s->blur_px <= RMGUI_LAYER_BLUR_MAX &&
+    return s->blur_px >= 0 && s->blur_px <= scaled(RMGUI_LAYER_BLUR_MAX, scale_percent) &&
            (s->mode == RMGUI_DRAW_MODE_OVER || s->mode == RMGUI_DRAW_MODE_ADD);
 }
 
@@ -441,14 +457,16 @@ static void composite_shadow(rmgui_layer_t *layer, const affine_t *element)
 
 /* ------------------------------------------------------------ public */
 
-int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h)
+int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h, int scale_percent)
 {
     rmgui_fb_t surface = {0, 0, NULL}, mask = {0, 0, NULL};
-    int margin = 2 * MASK_MARGIN_PER_BLUR * RMGUI_LAYER_BLUR_MAX;
-    if (layer == NULL || layer->surface.pixels != NULL || layer->mask.pixels != NULL)
+    if (layer == NULL || !percent_valid(scale_percent) ||
+        layer->surface.pixels != NULL || layer->mask.pixels != NULL)
         return -1;
-    if (max_w < 1 || max_w > RMGUI_LAYER_MAX_PX || max_h < 1 || max_h > RMGUI_LAYER_MAX_PX)
+    int limit = max_extent(scale_percent);
+    if (max_w < 1 || max_w > limit || max_h < 1 || max_h > limit)
         return -1;
+    int margin = 2 * MASK_MARGIN_PER_BLUR * scaled(RMGUI_LAYER_BLUR_MAX, scale_percent);
     if (rmgui_fb_alloc(&surface, max_w, max_h) != 0)
         return -1;
     if (rmgui_fb_alloc(&mask, max_w + margin, max_h + margin) != 0) {
@@ -458,6 +476,7 @@ int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h)
     layer->surface = surface;
     layer->mask = mask;
     layer->mask_w = 0;
+    layer->scale_percent = scale_percent;
     return 0;
 }
 
@@ -516,7 +535,7 @@ int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
     if (layer == NULL || dst == NULL || transform == NULL || out == NULL)
         return -1;
     if (rect.w <= 0 || rect.h <= 0 || !transform_valid(transform) ||
-        (shadow != NULL && !shadow_valid(shadow)))
+        (shadow != NULL && !shadow_valid(shadow, layer->scale_percent)))
         return -1;
     if (layer->phase != PHASE_IDLE || dst == &layer->surface || dst == &layer->mask)
         return -1;
@@ -555,11 +574,11 @@ void rmgui_layer_end(rmgui_layer_t *layer)
 }
 
 rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
-                                const rmgui_layer_shadow_t *shadow)
+                                const rmgui_layer_shadow_t *shadow, int scale_percent)
 {
     const rmgui_rect_t none = {rect.x, rect.y, 0, 0};
-    if (transform == NULL || rect.w <= 0 || rect.h <= 0 || !transform_valid(transform) ||
-        (shadow != NULL && !shadow_valid(shadow)))
+    if (!percent_valid(scale_percent) || transform == NULL || rect.w <= 0 || rect.h <= 0 ||
+        !transform_valid(transform) || (shadow != NULL && !shadow_valid(shadow, scale_percent)))
         return none;
     int casts = casts_shadow(shadow);
     if (!casts && is_direct(transform)) {
@@ -568,7 +587,7 @@ rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t
         box_t moved = {x - 1, y - 1, x + rect.w + 1, y + rect.h + 1};
         return rect_from_box(moved);
     }
-    if (rect.w > RMGUI_LAYER_MAX_PX || rect.h > RMGUI_LAYER_MAX_PX)
+    if (rect.w > max_extent(scale_percent) || rect.h > max_extent(scale_percent))
         return none;
     affine_t m = element_affine(rect, transform);
     box_t box = affine_box(&m);

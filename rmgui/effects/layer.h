@@ -30,9 +30,9 @@
 #include "geom.h"
 #include "motion.h"
 
-/* Largest element extent, per axis, a layer surface holds. */
+/* Largest element extent per axis at 100%; scaled by the allocation percent. */
 #define RMGUI_LAYER_MAX_PX 1024
-/* Largest shadow blur radius, px (each of the three box passes). */
+/* Largest shadow blur radius at 100%; scaled by the allocation percent. */
 #define RMGUI_LAYER_BLUR_MAX 16
 
 /* Surface sampling for scale and rotation. */
@@ -69,7 +69,7 @@ typedef struct {
 typedef struct {
     int offset_x, offset_y;
     int corner_radius;
-    int blur_px; /* 0..RMGUI_LAYER_BLUR_MAX */
+    int blur_px; /* 0..round(RMGUI_LAYER_BLUR_MAX * scale_percent / 100) */
     rmgui_color_t color;
     rmgui_draw_mode_t mode;
 } rmgui_layer_shadow_t;
@@ -78,6 +78,7 @@ typedef struct {
  * Caller-owned layer. All-zero is valid and supports only direct painting
  * without a shadow. `surface` and `mask` belong to the layer: allocated by
  * rmgui_layer_alloc, released by rmgui_layer_free, read-only to the host.
+ * `scale_percent` is recorded at allocation and used to validate blur.
  * Every other member is private.
  */
 typedef struct {
@@ -88,17 +89,19 @@ typedef struct {
     rmgui_layer_transform_t transform;
     rmgui_layer_shadow_t shadow;
     int mask_w, mask_h, mask_radius, mask_blur; /* key of the cached mask; mask_w 0: none */
+    int scale_percent;                         /* 0: unallocated; otherwise 1..400 */
     uint8_t phase;                              /* 0 idle, 1 direct, 2 surface */
 } rmgui_layer_t;
 
 /*
- * Allocates the surface (max_w x max_h) and the shadow mask
- * ((max_w + 6*RMGUI_LAYER_BLUR_MAX) x (max_h + 6*RMGUI_LAYER_BLUR_MAX)) of
- * an all-zero `layer`. Returns 0; -1, leaving *layer unchanged, when layer
- * is NULL or already allocated, a size is outside 1..RMGUI_LAYER_MAX_PX, or
- * an allocation fails.
+ * Allocates the surface (max_w x max_h) and a shadow mask with 6 times the
+ * scaled maximum blur added to each axis of an all-zero `layer`. Valid
+ * scale_percent is 1..400. Each size must be 1..max(1,
+ * round(RMGUI_LAYER_MAX_PX * scale_percent / 100)). Returns 0; -1 leaving
+ * *layer unchanged on invalid arguments, an already allocated layer, or
+ * allocation failure. Allocation is proportional to the requested sizes.
  */
-int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h);
+int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h, int scale_percent);
 
 /* Releases both surfaces and zero-fills `layer`. NULL or all-zero: no-op. */
 void rmgui_layer_free(rmgui_layer_t *layer);
@@ -122,13 +125,14 @@ typedef struct {
  *   surface (anything else): {&layer->surface, {0, 0, rect.w, rect.h},
  *           the same rect}, cleared to transparent black.
  * The shadow mask is rebuilt only when rect.w, rect.h, corner_radius or
- * blur_px differ from the cached one.
+ * blur_px differ from the cached one; scale is fixed per allocation.
  * Returns 0. Returns -1, changing nothing, when an argument other than
- * `shadow` is NULL, rect is empty, a scale is outside the range stated at
- * rmgui_layer_transform_t, filter, mode or blur_px is out of range, dst is
+ * `shadow` is NULL, rect is empty, a scale is outside the transform range,
+ * filter, mode or blur_px is out of range for the allocated percent, dst is
  * the layer's own surface or mask, a begin is already open on `layer`, or
  * the surface path or a shadow is needed and the layer is unallocated or
- * smaller than rect.
+ * smaller than rect. An all-zero layer still supports direct painting
+ * without a shadow.
  */
 int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *transform,
@@ -145,12 +149,14 @@ void rmgui_layer_end(rmgui_layer_t *layer);
  * The destination rect holding every pixel begin/end may write for these
  * arguments (unclipped): the transformed rect grown by one source pixel,
  * joined with the shadow's rect grown by 3 * blur_px, transformed and moved
- * by its offset. `shadow` may be NULL. Edges beyond the int range saturate,
- * and a span still wider than INT_MAX starts at 0, below which no fb pixel
- * lies. An empty rect, a NULL transform, or arguments rmgui_layer_begin
- * refuses for every layer give {rect.x, rect.y, 0, 0}.
+ * by its offset. `shadow` may be NULL; scale_percent must be 1..400, and
+ * governs the maximum element extent and blur as in rmgui_layer_alloc.
+ * Edges beyond the int range saturate, and a span still wider than INT_MAX
+ * starts at 0, below which no fb pixel lies. An empty rect, a NULL
+ * transform, or invalid arguments give {rect.x, rect.y, 0, 0}. Direct
+ * painting without a shadow needs no allocation and permits larger rects.
  */
 rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
-                                const rmgui_layer_shadow_t *shadow);
+                                const rmgui_layer_shadow_t *shadow, int scale_percent);
 
 #endif /* RMGUI_LAYER_H */
