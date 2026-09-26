@@ -866,6 +866,98 @@ after=$(awk '/^rmgui-showcase: target=/ { ++r } r == 2 && /^rmgui-showcase: FONT
 [ "$rc" = 1 ] && [ "$refusals" = 4 ] && [ -n "$before" ] && [ "$before" = "$after" ] ||
     fail "x-font: unknown font names exited $rc with $refusals of 4 refusals, or changed the fonts"
 
+# The navigation banks: a two-tab bank strip beside a page strip holding the
+# live bank's pages, ELEMENTS being the class pages. RIGHT on ELEMENTS' last
+# page tab steps into LIBRARY and LEFT steps back; a click on a bank tab
+# selects that bank's first page, and RIGHT on the bank tab a second click
+# focused (the selected tab is the strip's focus stop) the other bank; RIGHT
+# on the last page wraps to page 0; the pointer moved relatively
+# (@DX,DY) from one bank tab onto the other selects it (read as sheet pixels
+# it would land above the strip); at 720x520 the paged strip's `>` crosses
+# banks. Every receipt publishes both bank tabs and at most RMGUI_TAB_MAX
+# page tabs, each of the live page's bank.
+f=$out/x-bank.txt
+tab_max=$(sed -n 's/^#define RMGUI_TAB_MAX \([0-9]*\).*/\1/p' rmgui/elements/tab.h)
+[ -n "$tab_max" ] || fail "x-bank: could not read RMGUI_TAB_MAX from rmgui/elements/tab.h"
+# center_of <file> <ERE>: "x y" of the first HOT line of <file> matching <ERE>
+center_of() {
+    sed -n "s/^rmgui-showcase: HOT $2 .*center=\([0-9]*\),\([0-9]*\)\$/\1 \2/p" "$1" |
+        head -n 1
+}
+# shellcheck disable=SC2046
+set -- $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=0') \
+    $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=1')
+[ "$#" = 4 ] || fail "x-bank: page 0 publishes no two bank-tab hotspots"
+show x-bank --page 7 --click page:7 --key right --receipt --key left --receipt \
+    --click bank:1 --receipt --click bank:0 --click bank:0 --key right --receipt \
+    --page 15 --click page:7 --key right --receipt \
+    --pointer bank:0 --pointer "@$(($3 - $1)),$(($4 - $2))" --press --release --receipt \
+    --resize 720x520 --page 7 --click strip-next --receipt || fail "x-bank did not run"
+n=1
+for expected in 8 7 8 8 0 8 8; do
+    receipt_has "$f" "$n" "^rmgui-showcase: target=[a-z]* .* page=$expected label=" ||
+        fail "x-bank: receipt $n is not on page $expected"
+    n=$((n + 1))
+done
+awk -v max="$tab_max" '
+    function value(key,    i) {
+        for (i = 3; i <= NF; ++i)
+            if (index($i, key "=") == 1) return substr($i, length(key) + 2)
+        return ""
+    }
+    function finish(    i) {
+        if (r == 0) return
+        if (banks != 2 || tabs < 1 || tabs > max) {
+            printf("receipt %d: %d bank tabs, %d page tabs\n", r, banks, tabs); bad = 1
+        }
+        for (i = 1; i <= tabs; ++i)
+            if ((kind[tab[i]] == "class") != (kind[live] == "class")) {
+                printf("receipt %d: page tab %s is not in the bank of page %s\n", r, tab[i], live)
+                bad = 1
+            }
+    }
+    /^rmgui-showcase: target=/ { finish(); ++r; banks = 0; tabs = 0; live = value("page") }
+    /^rmgui-showcase: PAGE / { kind[value("page")] = value("kind") }
+    /^rmgui-showcase: HOT hotspot=bank-tab / { ++banks }
+    /^rmgui-showcase: HOT hotspot=page-tab / { tab[++tabs] = value("page") }
+    END { finish(); exit bad ? 1 : 0 }' "$f" ||
+    fail "x-bank: a receipt does not publish both bank tabs and only the live bank's page tabs"
+
+# The showcase clock. A focused field's caret blinks on 500 ms phases of the
+# clock, never the frame count: shown at clock 0, hidden at 600, shown again
+# at 1000, and an edit restarts the phase shown (wake 500 where the old phase
+# had 400 left); the wake counts down to the next phase. The sheet follows
+# the phase: clock 0 and clock 1000 paint the same bytes after a different
+# number of frames, clock 600 differs. Leaving the field idles the host.
+f=$out/x-clock.txt
+show x-clock --page 4 --click live --receipt --sheet "$out/clock-0.raw" \
+    --advance 600 --receipt --sheet "$out/clock-600.raw" \
+    --advance 400 --receipt --sheet "$out/clock-1000.raw" \
+    --advance 100 --text x --receipt --advance 499 --receipt --advance 1 --receipt \
+    --page 0 --receipt || fail "x-clock did not run"
+n=1
+for expected in 0,500,SHOWN 600,400,HIDDEN 1000,500,SHOWN 1100,500,SHOWN \
+    1599,1,SHOWN 1600,500,HIDDEN; do
+    clock=${expected%%,*}
+    rest=${expected#*,}
+    receipt_has "$f" "$n" "^rmgui-showcase: CLOCK clock=$clock wake=${rest%,*} " &&
+        receipt_has "$f" "$n" "^rmgui-showcase: ENTRY page=4 .* caret=${rest#*,} " ||
+        fail "x-clock: receipt $n does not read clock=$clock wake=${rest%,*} caret=${rest#*,}"
+    n=$((n + 1))
+done
+receipt_has "$f" "$n" '^rmgui-showcase: CLOCK clock=1600 wake=0 ' ||
+    fail "x-clock: leaving the field did not idle the host"
+cmp -s "$out/clock-0.raw" "$out/clock-1000.raw" &&
+    ! cmp -s "$out/clock-0.raw" "$out/clock-600.raw" ||
+    fail "x-clock: the sheet does not follow the caret's phase on the clock"
+rm -f "$out"/clock-*.raw
+
+# x-idle: at rest, with nothing focused, no page wakes the host.
+for page in $(seq 0 $((pages - 1))); do
+    grep -q '^rmgui-showcase: CLOCK clock=0 wake=0 ' "$out/receipt-$page.txt" ||
+        fail "x-idle: page $page at rest wakes the host ($(sed -n 's/^rmgui-showcase: CLOCK //p' "$out/receipt-$page.txt"))"
+done
+
 set -- "$out"/x-*.txt
 scripted=$#
 

@@ -875,7 +875,7 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
         else if (r.kind == RMGUI_INPUT_RESULT_SUBMIT)
             emit_value("submit", "text=\"%s\"", g.field_text);
         if (r.consumed && in->kind != RMGUI_INPUT_KIND_POINTER_MOVE)
-            g.caret_epoch = g.caret_frame;
+            g.caret_epoch_ms = g.clock_ms;
         break;
     case RMGUI_STYLE_CLASS_TAB:
         r = SHOW(rmgui_tab_input)(&g.live_tab, &rect, in);
@@ -984,6 +984,7 @@ rmgui_input_result_t class_deliver(target_t target, const rmgui_input_t *in)
         break;
     case TARGET_NONE:
     case TARGET_PAGE_STRIP:
+    case TARGET_BANK_STRIP:
     case TARGET_GROUP_STRIP:
     case TARGET_VALUE:
     case TARGET_EXHIBIT:
@@ -1086,6 +1087,14 @@ static void outline(rmgui_rect_t r, rmgui_rect_t clip)
         rmgui_draw_rect(&g.fb, r, g.style.colors.text_dim);
 }
 
+rmgui_field_caret_t live_field_caret(void)
+{
+    return (g.field_entry.states & RMGUI_STYLE_STATE_FOCUSED) != 0 &&
+                   caret_is_visible()
+               ? RMGUI_FIELD_CARET_SHOWN
+               : RMGUI_FIELD_CARET_HIDDEN;
+}
+
 /* The live field over its retained layout, with the caret argument the
  * readout names. */
 static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
@@ -1094,7 +1103,6 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
     rmgui_field_metrics_t metrics = entry_metrics(rs);
     rmgui_rect_t content = rmgui_paint_content_box(
         node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs));
-    int focused = (g.field_entry.states & RMGUI_STYLE_STATE_FOCUSED) != 0;
 
     if (g.field_entry.text == NULL ||
         SHOW(rmgui_field_layout)(&g.field_entry, &metrics, content,
@@ -1102,8 +1110,7 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
         rmgui_paint_box(&g.fb, node->rect, rs);
         return;
     }
-    ex.field_caret = focused && caret_is_visible() ? RMGUI_FIELD_CARET_SHOWN
-                                                 : RMGUI_FIELD_CARET_HIDDEN;
+    ex.field_caret = live_field_caret();
     ex.field_painted = 1;
     SHOW(rmgui_field_paint)(&g.fb, &g.font, rs, node->rect, node->clip,
                             &g.field_entry, &g.field_layout, ex.field_caret);
@@ -1557,4 +1564,4 @@ static void class_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
 /* The eight class pages share one body builder; their specimens are painted
  * and routed by the page frame, their exhibit cells by these hooks. */
 const page_hooks_t CLASS_PAGE = {add_class_body, class_paint, class_event,
-                                 class_hotspots, NULL};
+                                 class_hotspots, NULL, NULL};

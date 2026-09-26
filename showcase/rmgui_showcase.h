@@ -65,7 +65,9 @@
  * because a dropdown row IS a list row — then the kernel-vocabulary page,
  * then the exhibit pages. The count is the table's length, asserted against
  * this macro where the table is declared, and the gate requires every class
- * to appear on exactly one page.
+ * to appear on exactly one page. The top bar shows the pages in two banks,
+ * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
+ * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
 #define RMGUI_SHOWCASE_PAGE_COUNT 16
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
@@ -157,6 +159,22 @@ int rmgui_showcase_page_count(void);
 const char *rmgui_showcase_page_label(int page);
 int rmgui_showcase_page(void);
 int rmgui_showcase_select_page(int page);
+/*
+ * The showcase clock: milliseconds since init, moved only by
+ * rmgui_showcase_advance. It adds `dt_ms` to the clock and steps the live
+ * page's animations by it, then returns the wake: 0 when nothing on the page
+ * changes with time, 1 when the next frame differs, N when the next change
+ * is N ms away (the caret's next blink phase). A `dt_ms` of 0 moves nothing
+ * and reports the wake. What is painted is a function of the input sequence
+ * and the clock, never of how many frames ran. 0 before init.
+ */
+unsigned rmgui_showcase_advance(uint32_t dt_ms);
+/* Seed every effect generator of the showcase derives its sequence from; a
+ * page reseeds what it holds before its next step. */
+void rmgui_showcase_seed(uint32_t seed);
+/* The CLOCK receipt body: `clock=<ms> wake=<ms> seed=<n>`, the wake as
+ * rmgui_showcase_advance(0) reports it. */
+const char *rmgui_showcase_clock_line(void);
 /* Arranged nodes of the live page; the RMGUI_LAYOUT_MAX_NODES bound is asserted on it. */
 int rmgui_showcase_node_count(void);
 int rmgui_showcase_specimen_count(void);
@@ -185,9 +203,11 @@ const char *rmgui_showcase_live_line(void);
  * The live field's retained layout (rmgui_field_layout), the same record the
  * painter reads: the rows the text flowed to, the rows its box shows, the
  * wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the bar in
- * that gutter, and how many of the bar's own pixels still show the field's
- * face. A field that scrolls rows without painting the affordance reports
- * face_px > 0, which is a verdict rather than a screenshot.
+ * that gutter, how many of the bar's own pixels still show the field's
+ * face, and the caret argument (SHOWN or HIDDEN) its blink phase on the
+ * showcase clock gives the painter. A field that scrolls rows without
+ * painting the affordance reports face_px > 0, which is a verdict rather
+ * than a screenshot.
  */
 const char *rmgui_showcase_entry_line(void);
 int rmgui_showcase_exposure_count(void);
@@ -427,7 +447,8 @@ const char *rmgui_showcase_export_line(void);
 const char *rmgui_showcase_playground_line(void);
 
 /*
- * Interaction hotspots of the live page: the page tabs and strip steps, the
+ * Interaction hotspots of the live page: the bank tabs, the page tabs of the
+ * live page's bank and the strip steps, the
  * Settings button, the live element, the DISABLED toggle, the per-page extras
  * (a dropdown option, a list row, a radio of the group, a tab of the strip, a
  * window control), the named targets of an exhibit page, and the Settings

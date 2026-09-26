@@ -9,7 +9,9 @@
  * platform shim:
  *
  *   1. boot          — instantiate rmgui-showcase.js and size the module;
- *   2. present       — blit the exported RGBA8 framebuffer into the canvas;
+ *   2. present       — step the host's clock and blit the exported RGBA8
+ *                      framebuffer into the canvas, only while the host's
+ *                      wake says a frame changes or an event asked for one;
  *   3. forward       — hand pointer and key events to the C entry points;
  *   4. deliver       — when the in-canvas EXPORT control produces a verified
  *                      declaration, hand its bytes to the download and
@@ -56,6 +58,16 @@
     var height;
     var image;
     var context = canvas.getContext('2d', {alpha: false});
+    /*
+     * The frame loop's state. `due` is the wake the last presented frame
+     * reported (rmgui_showcase_advance: 0 idle, 1 next frame, N ms); `last`
+     * is that frame's rAF time while a next frame is due, 0 once idle.
+     */
+    var last = 0;
+    var due = 0;
+    var timer = 0;
+    var scheduled = false;
+    var presented = 0;
 
     if (module._rmgui_showcase_init(0, 0) !== 0) {
       report('failed', 'the RMGui showcase host refused to initialise: ' +
@@ -83,6 +95,7 @@
       canvas.width = width;
       canvas.height = height;
       image = context.createImageData(width, height);
+      kick();
     }
 
     adopt();
@@ -130,11 +143,32 @@
       module.stringToUTF8(text, buffer, bytes + 1);
       module._rmgui_showcase_install_text(buffer, bytes);
       module._free(buffer);
+      kick();
     }
 
-    function present() {
+    /* Ask for one presented frame at the next animation frame. */
+    function kick() {
+      if (scheduled) return;
+      scheduled = true;
+      clearTimeout(timer);
+      timer = 0;
+      window.requestAnimationFrame(present);
+    }
+
+    /*
+     * One presented frame: the clock moves by the real time since the last
+     * one — at most max(due, 100) ms, so a stalled tab resumes rather than
+     * replays — then the host renders and the canvas takes its pixels. The
+     * wake decides what follows: the next animation frame, a timer for a
+     * change N ms away (the caret's blink), or nothing until an event.
+     */
+    function present(now) {
       var base;
       var refusal;
+      var wake;
+      var dt = last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
+      scheduled = false;
+      wake = module._rmgui_showcase_advance(Math.max(dt, 0)) >>> 0;
       if (module._rmgui_showcase_frame() !== 0) {
         report('failed', 'the RMGui showcase host failed a frame: ' +
             module.UTF8ToString(module._rmgui_showcase_diagnostic()));
@@ -162,7 +196,17 @@
       else
         report('ready',
                module.UTF8ToString(module._rmgui_showcase_summary_line()));
-      window.requestAnimationFrame(present);
+      ++presented;
+      due = wake;
+      if (wake === 0) {
+        last = 0;
+        return;
+      }
+      last = now;
+      if (wake === 1)
+        kick();
+      else
+        timer = setTimeout(kick, wake);
     }
 
     /* Canvas pixels, not CSS pixels: the C host's coordinates are the
@@ -175,21 +219,26 @@
       };
     }
 
+    /* Every event hands its input to the host, then asks for one frame. */
     canvas.addEventListener('mousemove', function (event) {
       var point = at(event);
       module._rmgui_showcase_pointer_move(point.x, point.y);
+      kick();
     });
     canvas.addEventListener('mousedown', function (event) {
       var point = at(event);
       canvas.focus();
       module._rmgui_showcase_pointer_button(point.x, point.y, 1);
+      kick();
     });
     canvas.addEventListener('mouseup', function (event) {
       var point = at(event);
       module._rmgui_showcase_pointer_button(point.x, point.y, 0);
+      kick();
     });
     canvas.addEventListener('mouseleave', function () {
       module._rmgui_showcase_pointer_leave();
+      kick();
     });
     /* One wheel event is one notch in the direction it scrolls: positive
      * moves content toward its end, as rmgui_input_t's WHEEL says. */
@@ -197,8 +246,9 @@
       var point = at(event);
       var notches = Math.sign(event.deltaY);
       event.preventDefault();
-      if (notches !== 0)
-        module._rmgui_showcase_wheel(point.x, point.y, notches);
+      if (notches === 0) return;
+      module._rmgui_showcase_wheel(point.x, point.y, notches);
+      kick();
     }, {passive: false});
     /* Printable input goes to the host as UTF-8 bytes: a length-1 `key` is a
      * codepoint the focused field should receive, and the host drops it when
@@ -218,12 +268,14 @@
         event.preventDefault();
         module._rmgui_showcase_key(KEYS[name],
             (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0));
+        kick();
         return;
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (Array.from(event.key).length !== 1) return;
       event.preventDefault();
       type(event.key);
+      kick();
     });
 
     /* The two ways a browser can hand a file's bytes to a page. Both end in
@@ -338,8 +390,10 @@
         return module._rmgui_showcase_pixel(x, y) >>> 0;
       },
       size: function () { return {width: width, height: height}; },
+      /* Frames presented since boot: constant while the page is idle. */
+      presented: function () { return presented; },
     };
-    window.requestAnimationFrame(present);
+    kick();
   }
 
   if (typeof createRmguiShowcase !== 'function') {

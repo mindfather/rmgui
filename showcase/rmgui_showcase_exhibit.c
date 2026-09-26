@@ -12,8 +12,9 @@
 /* Open addressing over a power-of-two table; the public surface is a few
  * hundred identifiers, so the table never runs past a quarter full. */
 #define EXHIBIT_SLOTS 1024u
-/* Page p is bit p; the boot frame (before the first page frame) is this bit. */
-#define EXHIBIT_BOOT_BIT 16u
+/* Page p is bit p; the boot frame (before the first page frame) is this bit,
+ * the page mask's last. */
+#define EXHIBIT_BOOT_BIT 31u
 
 typedef char rmgui_exhibit_pages_fit_bits[
     RMGUI_SHOWCASE_PAGE_COUNT <= (int)EXHIBIT_BOOT_BIT ? 1 : -1];

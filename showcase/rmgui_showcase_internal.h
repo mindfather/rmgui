@@ -99,10 +99,9 @@
 /* The live text field's buffer, and one inspector value being typed. */
 #define FIELD_TEXT_CAP 64
 #define VALUE_TEXT_CAP 48
-/* Frames between caret phases: the caret is the one thing on the page that is
- * a function of the frame counter, and the counter is part of the input
- * history the parity comparison replays. */
-#define CARET_HALF_PERIOD 30
+/* Milliseconds of the showcase clock per caret blink phase; the phase
+ * restarts, caret shown, at every edit or focus change. */
+#define CARET_HALF_PERIOD_MS 500u
 #define SLIDER_MAX 10
 #define DROPDOWN_OPTIONS 4
 #define LIST_ROWS 3
@@ -125,6 +124,8 @@ typedef enum {
     ROLE_PAGE_STRIP,  /* the tab strip the shelf is drawn under */
     ROLE_PAGE_TAB,
     ROLE_STRIP_STEP,  /* previous/next page while the strip is paged */
+    ROLE_BANK_STRIP,  /* the bank strip, left of the page strip */
+    ROLE_BANK_TAB,
     ROLE_SETTINGS_BUTTON, /* the top bar's Settings window toggle */
     ROLE_SPECIMEN,
     ROLE_TOGGLE,
@@ -156,7 +157,8 @@ typedef enum {
 
 typedef struct {
     role_kind_t role;
-    int page;      /* ROLE_PAGE_TAB: page; ROLE_GROUP_TAB: group */
+    int page;      /* ROLE_PAGE_TAB: page; ROLE_GROUP_TAB: group;
+                    * ROLE_BANK_TAB: bank */
     int specimen;  /* ROLE_SPECIMEN: index into g.specimens */
     int slot;      /* ROLE_TEXT: text slot; ROLE_SCROLLBAR: scroll handle */
     int dim;       /* ROLE_TEXT: paint in the dim palette colour */
@@ -196,7 +198,13 @@ typedef enum { PAGE_KIND_CLASS, PAGE_KIND_KERNEL, PAGE_KIND_EXHIBIT } page_kind_
  *   hotspots  publishes the page's named targets with push_hotspot, called
  *             every frame after arrange; 0, or -1 when a push was refused;
  *   leave     releases page-lifetime resources when the page stops being the
- *             live page (selection of another page, shutdown).
+ *             live page (selection of another page, shutdown);
+ *   advance   steps the page's animations by `dt_ms` of the showcase clock
+ *             (g.clock_ms already includes it) and returns the page's wake:
+ *             0 when nothing it shows changes with time, 1 when its next
+ *             frame differs, N when its next change is N ms away. With
+ *             dt_ms 0 it changes nothing and reports the wake. NULL for a
+ *             page without motion.
  */
 typedef struct {
     int  (*build)(int parent);
@@ -204,7 +212,27 @@ typedef struct {
     int  (*event)(size_t index, int cell, const rmgui_input_t *in);
     int  (*hotspots)(void);
     void (*leave)(void);
+    unsigned (*advance)(uint16_t dt_ms);
 } page_hooks_t;
+
+/*
+ * The navigation banks: the top bar's bank strip selects one, and the page
+ * strip holds that bank's pages, bank_first(b) up to the next bank's first
+ * page. Page numbers are global; each bank fits one rmgui_tab_t.
+ */
+typedef enum { BANK_ELEMENTS, BANK_LIBRARY, BANK_COUNT } bank_t;
+#define BANK_LIBRARY_FIRST RMGUI_SHOWCASE_KERNEL_PAGE
+_Static_assert(BANK_LIBRARY_FIRST > 0 && BANK_LIBRARY_FIRST <= RMGUI_TAB_MAX &&
+                   RMGUI_SHOWCASE_PAGE_COUNT > BANK_LIBRARY_FIRST &&
+                   RMGUI_SHOWCASE_PAGE_COUNT - BANK_LIBRARY_FIRST <= RMGUI_TAB_MAX &&
+                   BANK_COUNT <= RMGUI_TAB_MAX,
+               "every bank fits one tab strip");
+/* The bank page `page` (0 <= page < RMGUI_SHOWCASE_PAGE_COUNT) is in, its
+ * first page, how many pages it holds, and its label. */
+bank_t bank_of(int page);
+int bank_first(bank_t bank);
+int bank_size(bank_t bank);
+const char *bank_label(bank_t bank);
 
 /*
  * The page table. A class page hosts one primary
@@ -338,6 +366,7 @@ typedef enum {
     TARGET_NONE,
     TARGET_LIVE,
     TARGET_PAGE_STRIP,
+    TARGET_BANK_STRIP,
     TARGET_GROUP_STRIP,
     TARGET_PANEL_STRIP,
     TARGET_DENSITY,
@@ -362,7 +391,9 @@ struct showcase_state {
      * with). */
     rmgui_style_snapshot_t style;
     uint64_t style_generation;
-    rmgui_tab_t tabs;       /* the page strip */
+    rmgui_tab_t tabs;       /* the page strip: the live bank's pages, tab i
+                             * is page bank_first(bank) + i */
+    rmgui_tab_t bank_tabs;  /* the bank strip: tab b is bank b */
     rmgui_tab_t group_tabs; /* the inspector's group strip */
     rmgui_tab_t panel_tabs; /* the TAB page's three-tab strip */
     int page;
@@ -470,7 +501,15 @@ struct showcase_state {
     rmgui_field_layout_t value_layout;
     int value_row; /* the inspector row being typed, or -1 */
     uint64_t focus_id; /* focus survives a rebuild by id, not by index */
-    unsigned caret_frame, caret_epoch;
+    /* Frames painted since init: the input line's per-frame trail. */
+    unsigned frame_serial;
+    /* The showcase clock (rmgui_showcase_advance) and the clock time the
+     * caret's blink phase last restarted. */
+    uint32_t clock_ms, caret_epoch_ms;
+    /* What every effect generator derives its sequence from
+     * (rmgui_showcase_seed); a page holding a generator reseeds it when
+     * this differs from the seed it was derived from. */
+    uint32_t seed;
     /* The live window's chrome, arranged when its cell or style changes. */
     rmgui_window_frame_window_t frame_chrome;
     rmgui_rect_t frame_cell;
@@ -558,6 +597,7 @@ extern struct showcase_state g;
  * node_id(TAG_SETTINGS, n) and node_id(TAG_EXHIBIT, n), n page-local. */
 #define TAG_SETTINGS 27u
 #define TAG_EXHIBIT 28u
+#define TAG_BANK_TAB 29u
 
 /*
  * The exhibit record (rmgui_showcase_exhibit.c).
@@ -831,6 +871,9 @@ void reset_live_elements(void);
 void apply_live_disabled(void);
 /* The class of the live specimen, RMGUI_STYLE_CLASS_COUNT when none. */
 rmgui_style_class_t live_class(void);
+/* The caret argument the live field is painted with: SHOWN while it holds
+ * the focus and the caret is on its visible blink phase. */
+rmgui_field_caret_t live_field_caret(void);
 /* One event to a class-page element target (LIVE, PANEL_STRIP, DENSITY,
  * LIST) and the page's response; other targets return a zero result. */
 rmgui_input_result_t class_deliver(target_t target, const rmgui_input_t *in);
@@ -901,9 +944,12 @@ rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs);
 int entry_layout(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout);
-/* 1 on the caret's visible blink phase: the caret is the one thing on the
- * page that is a function of the frame counter. */
+/* 1 on the caret's visible blink phase, a function of the showcase clock. */
 int caret_is_visible(void);
+/* The ms until the caret's next blink phase while an entry holding the
+ * focus paints one (the live field, an inspector value being typed); 0 when
+ * none does. */
+unsigned caret_wake(void);
 /* One editable field painted over its retained layout; `focused` shows the
  * caret on its blink phase. */
 void paint_entry(const rmgui_layout_snapshot_node_t *node,

@@ -414,6 +414,12 @@ int collect_hotspots(void)
             page = role->page;
             label = page_label_of(role->page);
             break;
+        case ROLE_BANK_TAB:
+            /* `page` is the bank this tab selects, like a group tab's. */
+            kind = "bank-tab";
+            page = role->page;
+            label = bank_label((bank_t)role->page);
+            break;
         case ROLE_STRIP_STEP:
             kind = role->channel < 0 ? "strip-prev" : "strip-next";
             page = g.page;

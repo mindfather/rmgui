@@ -12,10 +12,6 @@
 
 #include <string.h>
 
-/* The page strip's part rects are indexed by page. */
-typedef char rmgui_page_strip_fits_a_tab_strip[
-    RMGUI_SHOWCASE_PAGE_COUNT <= RMGUI_TAB_MAX ? 1 : -1];
-
 /* ---------------------------------------------------------- hit testing */
 
 /* Whether the live page routes events to its exhibit cells at all. */
@@ -43,6 +39,7 @@ int interactive_at(int x, int y)
         int interactive;
         switch (g.roles[index].role) {
         case ROLE_PAGE_TAB:
+        case ROLE_BANK_TAB:
         case ROLE_STRIP_STEP:
         case ROLE_SETTINGS_BUTTON:
         case ROLE_TOGGLE:
@@ -91,6 +88,8 @@ static target_t target_of(int index)
     switch (g.roles[index].role) {
     case ROLE_PAGE_TAB:
         return TARGET_PAGE_STRIP;
+    case ROLE_BANK_TAB:
+        return TARGET_BANK_STRIP;
     case ROLE_GROUP_TAB:
         return TARGET_GROUP_STRIP;
     case ROLE_EXHIBIT:
@@ -170,6 +169,8 @@ void part_rects(role_kind_t role, spec_purpose_t purpose, rmgui_rect_t *parts,
             if (r->specimen < 0 || g.specimen_meta[r->specimen].purpose != purpose)
                 continue;
             part = g.specimen_meta[r->specimen].index;
+        } else if (role == ROLE_PAGE_TAB) {
+            part = r->page - bank_first(bank_of(g.page));
         } else {
             part = r->page;
         }
@@ -227,9 +228,9 @@ void note_event(const rmgui_input_t *in)
 {
     if (replaying)
         return;
-    if (g.input.trail_frame != g.caret_frame) {
+    if (g.input.trail_frame != g.frame_serial) {
         g.input.trail_count = 0;
-        g.input.trail_frame = g.caret_frame;
+        g.input.trail_frame = g.frame_serial;
     }
     if (g.input.trail_count == 0 ||
         g.input.trail[g.input.trail_count - 1] != in->kind) {
@@ -262,6 +263,39 @@ void note_result(const char *element, rmgui_input_result_t r)
 }
 
 /* ------------------------------------------------------------- delivery */
+
+/*
+ * LEFT on the page strip's first tab and RIGHT on its last step into the
+ * neighbouring bank, so the keyboard walks every page in order and wraps from
+ * the last page to the first. 1, with *r the strip's CHANGE, when `in` was
+ * such a step; 0 leaves it to the strip.
+ */
+static int step_across_banks(const rmgui_input_t *in, rmgui_input_result_t *r)
+{
+    int step;
+    int page;
+
+    if (in->kind != RMGUI_INPUT_KIND_KEY)
+        return 0;
+    if (in->u.key.key == RMGUI_INPUT_KEY_LEFT && g.tabs.selected == 0)
+        step = -1;
+    else if (in->u.key.key == RMGUI_INPUT_KEY_RIGHT &&
+             g.tabs.selected + 1u == g.tabs.count)
+        step = 1;
+    else
+        return 0;
+    page = (g.page + step + RMGUI_SHOWCASE_PAGE_COUNT) % RMGUI_SHOWCASE_PAGE_COUNT;
+    if (bank_of(page) == bank_of(g.page))
+        return 0;
+    memset(r, 0, sizeof *r);
+    r->consumed = 1;
+    if (rmgui_showcase_select_page(page) != 0)
+        return 1;
+    r->kind = RMGUI_INPUT_RESULT_CHANGE;
+    r->value = page - bank_first(bank_of(page));
+    r->repaint = 1;
+    return 1;
+}
 
 /* One event to the exhibit cell whose node id is `cell_id`, through the
  * page's event hook. */
@@ -309,12 +343,22 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
     case TARGET_EXHIBIT:
         return deliver_exhibit(cell_id, in);
     case TARGET_PAGE_STRIP:
-        part_rects(ROLE_PAGE_TAB, SPEC_STATIC, parts,
-                   RMGUI_SHOWCASE_PAGE_COUNT);
+        if (step_across_banks(in, &r)) {
+            note_result("page-strip", r);
+            break;
+        }
+        part_rects(ROLE_PAGE_TAB, SPEC_STATIC, parts, RMGUI_TAB_MAX);
         r = SHOW(rmgui_tab_input)(&g.tabs, &parts[g.tabs.first_visible], in);
         note_result("page-strip", r);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
-            (void)rmgui_showcase_select_page(r.value);
+            (void)rmgui_showcase_select_page(bank_first(bank_of(g.page)) + r.value);
+        break;
+    case TARGET_BANK_STRIP:
+        part_rects(ROLE_BANK_TAB, SPEC_STATIC, parts, BANK_COUNT);
+        r = rmgui_tab_input(&g.bank_tabs, &parts[g.bank_tabs.first_visible], in);
+        note_result("bank-strip", r);
+        if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
+            (void)rmgui_showcase_select_page(bank_first((bank_t)r.value));
         break;
     case TARGET_GROUP_STRIP:
         part_rects(ROLE_GROUP_TAB, SPEC_STATIC, parts, RMGUI_TAB_MAX);
@@ -332,7 +376,7 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
         else if (r.kind == RMGUI_INPUT_RESULT_CANCEL)
             commit_value_edit(0);
         if (r.consumed && in->kind != RMGUI_INPUT_KIND_POINTER_MOVE)
-            g.caret_epoch = g.caret_frame;
+            g.caret_epoch_ms = g.clock_ms;
         break;
     case TARGET_NONE:
     case TARGET_HOST:
@@ -377,7 +421,7 @@ static void sync_focus(void)
         (void)deliver(target, cell_id, &in);
         g.focus_target = target;
         g.focus_exhibit = cell_id;
-        g.caret_epoch = g.caret_frame;
+        g.caret_epoch_ms = g.clock_ms;
     }
 }
 
@@ -399,6 +443,9 @@ static void activate_host(int index)
     switch (g.roles[index].role) {
     case ROLE_PAGE_TAB:
         (void)rmgui_showcase_select_page(g.roles[index].page);
+        break;
+    case ROLE_BANK_TAB:
+        (void)rmgui_showcase_select_page(bank_first((bank_t)g.roles[index].page));
         break;
     case ROLE_STRIP_STEP:
         (void)rmgui_showcase_select_page(

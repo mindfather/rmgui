@@ -70,6 +70,21 @@ static int parse_pair(const char *value, int *a, int *b)
     return 0;
 }
 
+/* A decimal in [0, UINT32_MAX], all of `value`. */
+static int parse_u32(const char *value, uint32_t *out)
+{
+    char *end = NULL;
+    unsigned long parsed;
+
+    if (value == NULL || value[0] < '0' || value[0] > '9')
+        return -1;
+    parsed = strtoul(value, &end, 10);
+    if (*end != '\0' || parsed > UINT32_MAX)
+        return -1;
+    *out = (uint32_t)parsed;
+    return 0;
+}
+
 /*
  * `--key [shift+][ctrl+]NAME`: the key's position in rmgui_showcase_key_t,
  * with the modifier prefixes added to *mods; -1 for an unknown name.
@@ -136,6 +151,7 @@ static int hotspot_center(const char *spec, int *x, int *y)
                    {"tab", "panel-tab"},
                    {"close", "window-close"},
                    {"page", "page-tab"},
+                   {"bank", "bank-tab"},
                    {"value", "var-value"}};
     char kind[64];
     char head[80];
@@ -182,8 +198,9 @@ static int resolve_target(const char *spec, int *x, int *y)
     return hotspot_center(spec, x, y);
 }
 
-/* The end of a drag: a target as above, or `@DX,DY` relative to its start. */
-static int resolve_drag_end(const char *spec, int from_x, int from_y, int *x,
+/* A pointer move or the end of a drag: a target as above, or `@DX,DY`
+ * relative to (from_x, from_y). */
+static int resolve_relative(const char *spec, int from_x, int from_y, int *x,
                             int *y)
 {
     if (spec != NULL && spec[0] == '@') {
@@ -372,6 +389,8 @@ static void receipt(void)
     (void)snprintf(line, sizeof line, "SETTINGS %s",
                    rmgui_showcase_settings_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "CLOCK %s", rmgui_showcase_clock_line());
+    emit(line);
 }
 
 /* The exhibit record: every public identifier shown so far, and where, then
@@ -412,8 +431,9 @@ static void usage(void)
 
     fprintf(stderr,
             "usage: rmgui-showcase [--size WxH] [--resize WxH] [--page N]\n"
-            "                      [--pointer X,Y|NAME] [--press] [--release]\n"
+            "                      [--pointer X,Y|NAME|@DX,DY] [--press] [--release]\n"
             "                      [--click X,Y|NAME] [--leave] [--wheel N]\n"
+            "                      [--advance MS] [--seed N]\n"
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
             "                      [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
@@ -426,9 +446,13 @@ static void usage(void)
             "and this host is a script driver for it. A pointer target may be\n"
             "sheet pixels or the name of a published hotspot (live, toggle,\n"
             "option:2, page:3, settings), which the host reads out of the\n"
-            "receipt. --wheel turns the wheel N notches at the pointer; --drag\n"
+            "receipt. --pointer @DX,DY moves the pointer by DX,DY from where it\n"
+            "is. --wheel turns the wheel N notches at the pointer; --drag\n"
             "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
-            "FROM) and releases, one frame each. Key names: tab shift_tab\n"
+            "FROM) and releases, one frame each. --advance moves the showcase\n"
+            "clock by MS milliseconds, then renders a frame: animation and the\n"
+            "caret blink follow the clock, never the frame count. --seed\n"
+            "reseeds every effect generator. Key names: tab shift_tab\n"
             "left right up down home end page_up page_down space enter\n"
             "backspace delete escape. --scheme recolours the whole sheet with\n"
             "a built-in colour scheme, as Settings > Colour scheme does:");
@@ -489,8 +513,9 @@ int main(int argc, char **argv)
             if (rmgui_showcase_resize(w, h) != 0)
                 return fail("--resize could not re-arrange the page");
         } else if (strcmp(arg, "--pointer") == 0 && i + 1 < argc) {
-            if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
-                return fail("--pointer wants X,Y or a published hotspot name");
+            if (resolve_relative(argv[++i], pointer_x, pointer_y, &pointer_x,
+                                 &pointer_y) != 0)
+                return fail("--pointer wants X,Y, @DX,DY or a published hotspot name");
             rmgui_showcase_pointer_move(pointer_x, pointer_y);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --pointer");
@@ -518,11 +543,26 @@ int main(int argc, char **argv)
             rmgui_showcase_wheel(pointer_x, pointer_y, atoi(argv[++i]));
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --wheel");
+        } else if (strcmp(arg, "--advance") == 0 && i + 1 < argc) {
+            uint32_t ms = 0;
+            if (parse_u32(argv[++i], &ms) != 0)
+                return fail("--advance wants MS, a count of milliseconds");
+            /* The wake is the receipt's CLOCK line to report. */
+            (void)rmgui_showcase_advance(ms);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --advance");
+        } else if (strcmp(arg, "--seed") == 0 && i + 1 < argc) {
+            uint32_t seed = 0;
+            if (parse_u32(argv[++i], &seed) != 0)
+                return fail("--seed wants N, an unsigned 32-bit integer");
+            rmgui_showcase_seed(seed);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --seed");
         } else if (strcmp(arg, "--drag") == 0 && i + 2 < argc) {
             int to_x = 0;
             int to_y = 0;
             if (resolve_target(argv[i + 1], &pointer_x, &pointer_y) != 0 ||
-                resolve_drag_end(argv[i + 2], pointer_x, pointer_y, &to_x,
+                resolve_relative(argv[i + 2], pointer_x, pointer_y, &to_x,
                                  &to_y) != 0)
                 return fail("--drag wants FROM and TO (X,Y, a hotspot name, "
                             "or @DX,DY for TO)");

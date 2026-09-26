@@ -1,7 +1,8 @@
 /*
  * rmgui_showcase_pages.c — the page frame every page shares: the top bar
- * (page strip, its steps, the Settings button), the heading, the body the
- * page's own builder fills, and the status band; build_page assembles them.
+ * (bank strip, the live bank's page strip, its steps, the Settings button),
+ * the heading, the body the page's own builder fills, and the status band;
+ * build_page assembles them.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
@@ -20,7 +21,7 @@ static const char SETTINGS_LABEL[] = "Settings";
 static size_t strip_capacity(const int *widths, int count, int available,
                              int gap, int step_w)
 {
-    int sorted[RMGUI_SHOWCASE_PAGE_COUNT];
+    int sorted[RMGUI_TAB_MAX];
     int total = 0;
     int i;
     int k;
@@ -63,10 +64,47 @@ static int add_bar_button(int parent, uint64_t id, const char *label,
 }
 
 /*
- * The top bar: the page strip — every tab at its measured width, paged by
- * rmgui_tab_viewport when they do not all fit, with a step button on each
- * side while paged — and the Settings button. The selected tab is the
- * strip's one focus stop; LEFT/RIGHT on it change page.
+ * The bank strip: one tab per bank at its measured width, the live page's
+ * bank selected and its tab the strip's one focus stop. Its width is added
+ * to *used.
+ */
+static int add_bank_strip(int parent, int height, int *used)
+{
+    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 3u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_style_resolved_t tab_rs;
+    size_t strip_index = 0;
+    size_t index = 0;
+    int bank;
+
+    if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0)
+        return -1;
+    strip.gap = g.style.tab.gap;
+    strip.preferred_h = height;
+    if (node_append(&strip, parent, &strip_index) != 0)
+        return -1;
+    g.roles[strip_index].role = ROLE_BANK_STRIP;
+    for (bank = 0; bank < BANK_COUNT; ++bank) {
+        rmgui_layout_node_t tab = node_new(node_id(TAG_BANK_TAB, (unsigned)bank),
+                                           RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+        tab.preferred_w = rmgui_tab_measure(&g.font, &tab_rs,
+                                            bank_label((bank_t)bank)).w;
+        tab.preferred_h = height;
+        tab.focusable = (size_t)bank == g.bank_tabs.selected ? 1u : 0u;
+        if (node_append(&tab, (int)strip_index, &index) != 0)
+            return -1;
+        g.roles[index].role = ROLE_BANK_TAB;
+        g.roles[index].page = bank;
+        *used += tab.preferred_w + (bank > 0 ? strip.gap : 0);
+    }
+    return 0;
+}
+
+/*
+ * The top bar: the bank strip, then the page strip of the live bank — every
+ * tab at its measured width, paged by rmgui_tab_viewport when they do not all
+ * fit, with a step button on each side while paged — and the Settings
+ * button. Each strip's selected tab is its one focus stop; LEFT/RIGHT on a
+ * strip change bank or page.
  */
 static int add_top_bar(int parent)
 {
@@ -74,8 +112,11 @@ static int add_top_bar(int parent)
     rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_style_resolved_t tab_rs;
     rmgui_style_resolved_t button_rs;
-    int widths[RMGUI_SHOWCASE_PAGE_COUNT];
+    int widths[RMGUI_TAB_MAX];
+    int first_page = bank_first(bank_of(g.page));
+    int count = bank_size(bank_of(g.page));
     int height = TAB_H;
+    int bank_w = 0;
     int settings_w;
     int step_w;
     int paged;
@@ -84,31 +125,33 @@ static int add_top_bar(int parent)
     size_t index = 0;
     size_t first;
     size_t last;
-    size_t page;
+    size_t tab;
 
     if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0 ||
         resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &button_rs) != 0)
         return -1;
-    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
-        rmgui_size_t size = SHOW(rmgui_tab_measure)(&g.font, &tab_rs,
-                                                    page_label_of((int)page));
-        widths[page] = size.w;
+    for (tab = 0; tab < (size_t)count; ++tab) {
+        rmgui_size_t size = SHOW(rmgui_tab_measure)(
+            &g.font, &tab_rs, page_label_of(first_page + (int)tab));
+        widths[tab] = size.w;
         if (size.h > height)
             height = size.h;
     }
-    settings_w = rmgui_button_measure(&g.font, &button_rs, SETTINGS_LABEL, 0).w;
-    step_w = rmgui_button_measure(&g.font, &button_rs, "<", 0).w;
-    SHOW(rmgui_tab_viewport)(
-        &g.tabs, strip_capacity(widths, RMGUI_SHOWCASE_PAGE_COUNT,
-                                g.fb.width - 2 * MARGIN - settings_w - MARGIN,
-                                g.style.tab.gap, step_w));
-    paged = g.tabs.visible_count < g.tabs.count;
 
     bar.gap = MARGIN;
     bar.preferred_h = height;
     bar.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&bar, parent, &bar_index) != 0)
+    if (node_append(&bar, parent, &bar_index) != 0 ||
+        add_bank_strip((int)bar_index, height, &bank_w) != 0)
         return -1;
+    settings_w = rmgui_button_measure(&g.font, &button_rs, SETTINGS_LABEL, 0).w;
+    step_w = rmgui_button_measure(&g.font, &button_rs, "<", 0).w;
+    SHOW(rmgui_tab_viewport)(
+        &g.tabs, strip_capacity(widths, count,
+                                g.fb.width - 2 * MARGIN - bank_w - MARGIN -
+                                    settings_w - MARGIN,
+                                g.style.tab.gap, step_w));
+    paged = g.tabs.visible_count < g.tabs.count;
     if (paged) {
         if (add_bar_button((int)bar_index, node_id(TAG_STRIP_STEP, 0), "<",
                            height, 0, &index) != 0)
@@ -125,16 +168,17 @@ static int add_top_bar(int parent)
     g.roles[strip_index].role = ROLE_PAGE_STRIP;
     first = g.tabs.first_visible;
     last = first + g.tabs.visible_count;
-    for (page = first; page < last; ++page) {
-        rmgui_layout_node_t tab = node_new(node_id(TAG_TAB, (unsigned)page),
-                                           RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
-        tab.preferred_w = widths[page];
-        tab.preferred_h = height;
-        tab.focusable = page == g.tabs.selected ? 1u : 0u;
-        if (node_append(&tab, (int)strip_index, &index) != 0)
+    for (tab = first; tab < last; ++tab) {
+        int page = first_page + (int)tab;
+        rmgui_layout_node_t node = node_new(node_id(TAG_TAB, (unsigned)page),
+                                            RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+        node.preferred_w = widths[tab];
+        node.preferred_h = height;
+        node.focusable = tab == g.tabs.selected ? 1u : 0u;
+        if (node_append(&node, (int)strip_index, &index) != 0)
             return -1;
         g.roles[index].role = ROLE_PAGE_TAB;
-        g.roles[index].page = (int)page;
+        g.roles[index].page = page;
     }
     if (paged) {
         if (add_bar_button((int)bar_index, node_id(TAG_STRIP_STEP, 1u), ">",
@@ -222,10 +266,10 @@ static uint64_t popup_invoker_of(int index)
 
 /*
  * Focus is retained by node ID across a rebuild: resizing the sheet must not
- * silently drop the caret. The page strip's one focus stop is the SELECTED
- * tab, so a focused strip follows the selection to its new tab. An open popup
- * is an input scope of its own that holds no focusable node, so opening one
- * drops the focus.
+ * silently drop the caret. Each strip's one focus stop is its SELECTED tab,
+ * so a focused page or bank strip follows the selection to its new tab. An
+ * open popup is an input scope of its own that holds no focusable node, so
+ * opening one drops the focus.
  */
 static void remember_focus(void)
 {
@@ -235,9 +279,17 @@ static void remember_focus(void)
     g.focus_invoker = 0;
     if (focused < 0 || g.dropdown.open)
         return;
-    g.focus_id = g.roles[focused].role == ROLE_PAGE_TAB
-                     ? node_id(TAG_TAB, (unsigned)g.page)
-                     : node_declared((size_t)focused).id;
+    switch (g.roles[focused].role) {
+    case ROLE_PAGE_TAB:
+        g.focus_id = node_id(TAG_TAB, (unsigned)g.page);
+        break;
+    case ROLE_BANK_TAB:
+        g.focus_id = node_id(TAG_BANK_TAB, (unsigned)bank_of(g.page));
+        break;
+    default:
+        g.focus_id = node_declared((size_t)focused).id;
+        break;
+    }
     g.focus_in_settings = inside_settings(focused);
     g.focus_invoker = popup_invoker_of(focused);
 }

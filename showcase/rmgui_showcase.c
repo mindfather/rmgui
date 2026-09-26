@@ -33,9 +33,10 @@
  *
  * Determinism: no wall clock, no random, no
  * uninitialised pixel — the sheet is a pure function of (sheet size, installed
- * declaration, input applied so far), which is what makes the native/wasm
- * parity comparison byte-exact. The caret blinks on the page's own frame
- * counter, which is part of that input history.
+ * declaration, input applied so far, showcase clock), which is what makes the
+ * native/wasm parity comparison byte-exact. The clock moves only through
+ * rmgui_showcase_advance, whose steps the host supplies; the caret blinks on
+ * it.
  *
  * This unit holds the page table, the state record, the tree utilities and
  * the lifecycle; rmgui_showcase_internal.h names the units beside it.
@@ -64,7 +65,8 @@ const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
 /* The kernel page's body and its pointer-probe painter are
  * rmgui_showcase_kernel.c's; the page frame paints and routes its specimens
  * like a class page's. */
-const page_hooks_t KERNEL_PAGE = {add_kernel_body, kernel_paint, NULL, NULL, NULL};
+const page_hooks_t KERNEL_PAGE = {add_kernel_body, kernel_paint, NULL, NULL, NULL,
+                                  NULL};
 
 const page_row_t PAGES[] = {
     {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
@@ -340,6 +342,29 @@ int page_is_class(int page)
 rmgui_style_class_t page_class(int page)
 {
     return PAGES[page].classes[0];
+}
+
+static const char *const BANK_LABELS[BANK_COUNT] = {"ELEMENTS", "LIBRARY"};
+
+bank_t bank_of(int page)
+{
+    return page < BANK_LIBRARY_FIRST ? BANK_ELEMENTS : BANK_LIBRARY;
+}
+
+int bank_first(bank_t bank)
+{
+    return bank == BANK_ELEMENTS ? 0 : BANK_LIBRARY_FIRST;
+}
+
+int bank_size(bank_t bank)
+{
+    return bank == BANK_ELEMENTS ? BANK_LIBRARY_FIRST
+                                 : RMGUI_SHOWCASE_PAGE_COUNT - BANK_LIBRARY_FIRST;
+}
+
+const char *bank_label(bank_t bank)
+{
+    return (unsigned)bank < (unsigned)BANK_COUNT ? BANK_LABELS[bank] : "";
 }
 
 /* The inspector edits while the Settings window shows it, on every page. */
@@ -786,7 +811,8 @@ int rmgui_showcase_init(int width, int height)
     /* The live field's buffer is host storage the element edits: the page
      * never writes those bytes itself. reset_live_elements binds it. */
     (void)snprintf(g.field_text, sizeof g.field_text, "%s", "type here");
-    if (init_strip(&g.tabs, TAG_TAB, 0, RMGUI_SHOWCASE_PAGE_COUNT, 0) != 0)
+    if (init_strip(&g.bank_tabs, TAG_BANK_TAB, 0, BANK_COUNT, BANK_ELEMENTS) != 0 ||
+        init_strip(&g.tabs, TAG_TAB, 0, (size_t)bank_size(BANK_ELEMENTS), 0) != 0)
         return -1;
     reset_live_elements();
     /* g.scheme is RMGUI_STYLE_SCHEME_DEFAULT: the builtin's own colours. */
@@ -909,7 +935,7 @@ int rmgui_showcase_frame(void)
         restore_focus();
         input_rebuilt();
     }
-    ++g.caret_frame;
+    ++g.frame_serial;
     refresh_specimens(&g.style);
     refresh_variables(&g.style);
     refresh_variable_geometry();
@@ -918,4 +944,48 @@ int rmgui_showcase_frame(void)
         return -1;
     paint(&g.style);
     return 0;
+}
+
+/* The earlier of two wakes, 0 standing for "never". */
+static unsigned earlier_wake(unsigned a, unsigned b)
+{
+    if (a == 0)
+        return b;
+    if (b == 0)
+        return a;
+    return a < b ? a : b;
+}
+
+unsigned rmgui_showcase_advance(uint32_t dt_ms)
+{
+    unsigned (*step)(uint16_t) = NULL;
+    unsigned page_wake = 0;
+    uint32_t left = dt_ms;
+
+    if (!g.ready)
+        return 0;
+    step = PAGES[g.page].hooks->advance;
+    /* The hook takes at most UINT16_MAX ms per call: dt_ms / UINT16_MAX + 1
+     * turns at most. */
+    do {
+        uint16_t chunk = left > UINT16_MAX ? (uint16_t)UINT16_MAX : (uint16_t)left;
+        g.clock_ms += chunk;
+        left -= chunk;
+        page_wake = step != NULL ? step(chunk) : 0u;
+    } while (left > 0);
+    return earlier_wake(page_wake, caret_wake());
+}
+
+void rmgui_showcase_seed(uint32_t seed)
+{
+    if (g.ready)
+        g.seed = seed;
+}
+
+const char *rmgui_showcase_clock_line(void)
+{
+    unsigned wake = rmgui_showcase_advance(0);
+    (void)snprintf(g.line, sizeof g.line, "clock=%lu wake=%u seed=%lu",
+                   (unsigned long)g.clock_ms, wake, (unsigned long)g.seed);
+    return g.line;
 }

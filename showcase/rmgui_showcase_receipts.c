@@ -69,14 +69,34 @@ int rmgui_showcase_page(void)
     return g.page;
 }
 
+/*
+ * A page of the live bank is selected in the page strip; a page of the other
+ * bank re-populates the page strip with that bank's pages (the strip keeps
+ * its focus state) and selects the bank. A refusal changes nothing.
+ */
 int rmgui_showcase_select_page(int page)
 {
     uint64_t focus = 0;
+    bank_t bank;
+    int first;
+
     if (!g.ready || page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
         return -1;
-    if (rmgui_tab_select(&g.tabs, (size_t)page, 0, RMGUI_TAB_FOCUS_KEEP,
-                         &focus) != 0)
+    bank = bank_of(page);
+    first = bank_first(bank);
+    if (bank != bank_of(g.page)) {
+        rmgui_tab_t strip;
+        if (init_strip(&strip, TAG_TAB, (unsigned)first, (size_t)bank_size(bank),
+                       (size_t)(page - first)) != 0 ||
+            rmgui_tab_select(&g.bank_tabs, (size_t)bank, 0, RMGUI_TAB_FOCUS_KEEP,
+                             &focus) != 0)
+            return -1;
+        strip.states = g.tabs.states;
+        g.tabs = strip;
+    } else if (rmgui_tab_select(&g.tabs, (size_t)(page - first), 0,
+                                RMGUI_TAB_FOCUS_KEEP, &focus) != 0) {
         return -1;
+    }
     if (page == g.page)
         return 0;
     if (PAGES[g.page].hooks->leave != NULL)
@@ -351,7 +371,7 @@ const char *rmgui_showcase_entry_line(void)
                    "page=%d label=%s present=1 rect=%d,%d,%d,%d "
                    "content=%d,%d,%d,%d inner_w=%d wrap_w=%d rows=%u "
                    "visible=%u first=%u overflow=%d bar=%d,%d,%d,%d "
-                   "face_rgb=%u,%u,%u face_px=%d ink_px=%d text=\"%s\"",
+                   "face_rgb=%u,%u,%u face_px=%d ink_px=%d caret=%s text=\"%s\"",
                    g.page, page_label_of(g.page), spec->rect.x, spec->rect.y,
                    spec->rect.w, spec->rect.h, layout->content.x,
                    layout->content.y, layout->content.w, layout->content.h,
@@ -361,6 +381,10 @@ const char *rmgui_showcase_entry_line(void)
                    overflow ? bar->bar_y : 0, overflow ? bar->bar_w : 0,
                    overflow ? bar->bar_h : 0, (unsigned)rs.face.r,
                    (unsigned)rs.face.g, (unsigned)rs.face.b, face_px, ink_px,
+                   name_tail(name_of(FIELD_CARET_NAMES,
+                                     NAMES_COUNT(FIELD_CARET_NAMES),
+                                     (int)live_field_caret()),
+                             sizeof "RMGUI_FIELD_CARET_" - 1u),
                    g.field_text);
     return g.line;
 }

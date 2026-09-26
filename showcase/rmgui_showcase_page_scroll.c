@@ -662,4 +662,4 @@ static void leave_scroll(void)
 }
 
 const page_hooks_t SCROLL_PAGE = {build_scroll, paint_scroll, scroll_event,
-                                  scroll_hotspots, leave_scroll};
+                                  scroll_hotspots, leave_scroll, NULL};

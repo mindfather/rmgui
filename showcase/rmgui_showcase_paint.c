@@ -45,7 +45,17 @@ int entry_layout(const rmgui_layout_snapshot_node_t *node,
 
 int caret_is_visible(void)
 {
-    return ((g.caret_frame - g.caret_epoch) / CARET_HALF_PERIOD) % 2u == 0u;
+    return ((g.clock_ms - g.caret_epoch_ms) / CARET_HALF_PERIOD_MS) % 2u == 0u;
+}
+
+unsigned caret_wake(void)
+{
+    int live_field = live_class() == RMGUI_STYLE_CLASS_FIELD &&
+                     (g.field_entry.states & RMGUI_STYLE_STATE_FOCUSED) != 0;
+    if (!live_field && g.value_row < 0)
+        return 0;
+    return CARET_HALF_PERIOD_MS -
+           (g.clock_ms - g.caret_epoch_ms) % CARET_HALF_PERIOD_MS;
 }
 
 void paint_entry(const rmgui_layout_snapshot_node_t *node,
@@ -459,7 +469,7 @@ static int starts_overlay(const rmgui_layout_snapshot_t *snapshot, size_t index)
 
 void paint(const rmgui_style_snapshot_t *style)
 {
-    enum { SHELF_PAGE, SHELF_GROUP, SHELF_COUNT };
+    enum { SHELF_BANK, SHELF_PAGE, SHELF_GROUP, SHELF_COUNT };
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     rmgui_color_t bg = backdrop(style);
     shelf_t shelves[SHELF_COUNT];
@@ -480,17 +490,32 @@ void paint(const rmgui_style_snapshot_t *style)
         if (starts_overlay(snapshot, index))
             paint_shelves(shelves, SHELF_COUNT);
         switch (role->role) {
+        case ROLE_BANK_STRIP:
+            shelves[SHELF_BANK].strip = node->rect;
+            break;
         case ROLE_PAGE_STRIP:
             shelves[SHELF_PAGE].strip = node->rect;
             break;
         case ROLE_GROUP_STRIP:
             shelves[SHELF_GROUP].strip = node->rect;
             break;
+        case ROLE_BANK_TAB:
+            if (role->page == (int)bank_of(g.page))
+                shelves[SHELF_BANK].selected = node->rect;
+            if (resolve(RMGUI_STYLE_CLASS_TAB,
+                        rmgui_tab_states(&g.bank_tabs, (size_t)role->page), &rs) != 0)
+                break;
+            rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                            bank_label((bank_t)role->page));
+            break;
         case ROLE_PAGE_TAB:
             if (role->page == g.page)
                 shelves[SHELF_PAGE].selected = node->rect;
             if (resolve(RMGUI_STYLE_CLASS_TAB,
-                        rmgui_tab_states(&g.tabs, (size_t)role->page), &rs) != 0)
+                        rmgui_tab_states(&g.tabs,
+                                         (size_t)(role->page -
+                                                  bank_first(bank_of(g.page)))),
+                        &rs) != 0)
                 break;
             rmgui_tab_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                             page_label_of(role->page));

@@ -327,4 +327,4 @@ static void paint_about(size_t index, const rmgui_layout_snapshot_node_t *node,
         record_row((unsigned)cell);
 }
 
-const page_hooks_t ABOUT_PAGE = {build_about, paint_about, NULL, NULL, NULL};
+const page_hooks_t ABOUT_PAGE = {build_about, paint_about, NULL, NULL, NULL, NULL};

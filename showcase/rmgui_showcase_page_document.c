@@ -1445,7 +1445,7 @@ static void leave_document(void)
 
 const page_hooks_t DOCUMENT_PAGE = {build_document, paint_document,
                                     document_event, document_hotspots,
-                                    leave_document};
+                                    leave_document, NULL};
 
 /* -------------------------------------------------------------- receipt */
 

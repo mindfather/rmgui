@@ -484,7 +484,7 @@ void begin_value_edit(int row)
     if (row < 0 || row >= g.variable_count)
         return;
     g.value_row = row;
-    g.caret_epoch = g.caret_frame;
+    g.caret_epoch_ms = g.clock_ms;
     load_value_entry(row);
 }
 
