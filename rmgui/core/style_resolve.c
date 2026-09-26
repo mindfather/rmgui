@@ -1,303 +1,243 @@
-/*
- * Resolution: one template, one state set -> one paint record.
- *
- * The merge rule, per painted role, reading the state set independently:
- *   face    DISABLED > PRESSED > SELECTED > HOVER > normal, with the
- *           per-class fall-throughs named at each class;
- *   border  FOCUSED -> focus, else border, independent of face, so
- *           SELECTED|FOCUSED is visibly both;
- *   text    DISABLED > SELECTED > text;
- *   fill    the button's DISABLED tint (painted last), the slider's filled
- *           track, the radio indicator (painted under SELECTED);
- *   thumb   slider PRESSED.
- * FOCUSED changes only the stroke: it is an attribute keyboard routing reads,
- * not a look.
- */
+/* A validated, immutable declaration resolves to a caller-owned paint record. */
 #include "style.h"
-
+#include "style_internal.h"
 #include "font.h"
+#include "../effects/layer.h"
 
 #include <limits.h>
 #include <string.h>
+
+#define HAS(states, flag) (((states) & RMGUI_STYLE_STATE_##flag) != 0u)
+#define I(section, field) rmgui_style_field_int(style, rmgui_style_schema_field(STYLE_ROW_##section##_##field))
+#define C(section, field) rmgui_style_field_color(style, rmgui_style_schema_field(STYLE_ROW_##section##_##field))
 
 static int clamp_int(int64_t value)
 {
     return value > INT_MAX ? INT_MAX : (int)value;
 }
 
-/* A non-negative metric at `percent` scale, rounded half up. */
 static int scale(int value, int percent)
 {
     return clamp_int(((int64_t)value * percent + 50) / 100);
 }
 
-#define HAS(states, flag) (((states) & RMGUI_STYLE_STATE_##flag) != 0u)
+static int text_row_height(const rmgui_style_resolved_t *out)
+{
+    return clamp_int((int64_t)out->line_height + 2 * (int64_t)out->padding_y + 2);
+}
+
+static int text_delta(const rmgui_style_snapshot_t *style, int text_style)
+{
+    switch (text_style) {
+    case RMGUI_STYLE_TEXT_HEADING: return style->font_size_delta.heading;
+    case RMGUI_STYLE_TEXT_CONTROL: return style->font_size_delta.control;
+    default: return style->font_size_delta.body;
+    }
+}
+
+/* Presets are in 1/s^2 and 1/s respectively, within motion_spring_init bounds. */
+static const uint16_t SPRINGS[RMGUI_STYLE_SPRING_COUNT][2] = {
+    {240, 26}, {360, 20}, {120, 24}
+};
+
+static void resolve_motion(const rmgui_style_snapshot_t *style,
+                           rmgui_style_class_t class_id, int percent,
+                           rmgui_style_motion_resolved_t *out)
+{
+    rmgui_style_section_t section = rmgui_style_schema_class_section(class_id);
+    const rmgui_style_field_t *rows;
+    size_t count;
+    int preset;
+    rows = rmgui_style_schema_section_fields(section, &count);
+    /* The last eleven rows of every class are in the declared motion order. */
+    rows += count - 11;
+    out->press_shake_amplitude_px = scale(rmgui_style_field_int(style, &rows[0]), percent);
+    out->press_shake_duration_ms = (uint16_t)rmgui_style_field_int(style, &rows[1]);
+    out->refusal_shake_amplitude_px = scale(rmgui_style_field_int(style, &rows[2]), percent);
+    out->refusal_shake_duration_ms = (uint16_t)rmgui_style_field_int(style, &rows[3]);
+    out->press_pop_scale_q16 = (int32_t)(((int64_t)rmgui_style_field_int(style, &rows[4]) * 65536 + 50) / 100);
+    out->hover_glow_blur_px = scale(rmgui_style_field_int(style, &rows[5]), percent);
+    out->lift_scale_q16 = (int32_t)(((int64_t)rmgui_style_field_int(style, &rows[6]) * 65536 + 50) / 100);
+    out->lift_shadow_blur_px = scale(rmgui_style_field_int(style, &rows[7]), percent);
+    if (out->hover_glow_blur_px > RMGUI_LAYER_BLUR_MAX)
+        out->hover_glow_blur_px = RMGUI_LAYER_BLUR_MAX;
+    if (out->lift_shadow_blur_px > RMGUI_LAYER_BLUR_MAX)
+        out->lift_shadow_blur_px = RMGUI_LAYER_BLUR_MAX;
+    preset = rmgui_style_field_int(style, &rows[8]);
+    out->spring_stiffness = SPRINGS[preset][0];
+    out->spring_damping = SPRINGS[preset][1];
+    out->hover_glow = rmgui_style_field_color(style, &rows[9]);
+    out->lift_shadow = rmgui_style_field_color(style, &rows[10]);
+}
 
 static void resolve_button(const rmgui_style_snapshot_t *style,
                            rmgui_style_states_t states, int percent,
                            rmgui_style_resolved_t *out)
 {
-    const rmgui_button_style_t *t = &style->button;
-    out->pad_x = scale(t->pad_x, percent);
-    out->pad_y = scale(t->pad_y, percent);
-    out->gap = scale(t->gap, percent);
-    /* DISABLED declares no face: it is the normal face plus the tint. */
-    out->face = HAS(states, DISABLED) ? t->normal
-                : HAS(states, PRESSED) ? t->pressed
-                : HAS(states, SELECTED) || HAS(states, HOVER) ? t->hover
-                : t->normal;
-    if (HAS(states, DISABLED))
-        out->fill = t->disabled;
-    out->text = t->text;
-    out->border = HAS(states, FOCUSED) ? t->focus : t->border;
-    out->focus = t->focus;
+    out->padding_x = scale(I(BUTTON, padding_x), percent);
+    out->padding_y = scale(I(BUTTON, padding_y), percent);
+    out->background = HAS(states, DISABLED) ? C(BUTTON, background)
+        : HAS(states, PRESSED) ? C(BUTTON, background_pressed)
+        : HAS(states, SELECTED) || HAS(states, HOVER) ? C(BUTTON, background_hover)
+        : C(BUTTON, background);
+    out->overlay_disabled = HAS(states, DISABLED) ? C(BUTTON, overlay_disabled)
+                                                   : (rmgui_color_t){0};
+    out->text = C(BUTTON, text);
+    out->border = HAS(states, FOCUSED) ? C(BUTTON, border_focused) : C(BUTTON, border);
+    out->min_height = text_row_height(out);
 }
 
 static void resolve_dropdown(const rmgui_style_snapshot_t *style,
                              rmgui_style_states_t states, int percent,
                              rmgui_style_resolved_t *out)
 {
-    const rmgui_dropdown_style_t *t = &style->dropdown;
-    out->pad_x = scale(t->pad_x, percent);
-    out->pad_y = scale(t->pad_y, percent);
-    out->gap = scale(t->gap, percent);
-    out->chevron_w = scale(t->chevron_w, percent);
-    out->face = HAS(states, DISABLED) ? t->disabled
-                : HAS(states, PRESSED) || HAS(states, SELECTED) ||
-                          HAS(states, HOVER)
-                    ? t->hover
-                    : t->normal;
-    out->text = t->text;
-    out->border = HAS(states, FOCUSED) ? t->focus : t->border;
-    out->focus = t->focus;
+    out->padding_x = scale(I(DROPDOWN, padding_x), percent);
+    out->padding_y = scale(I(DROPDOWN, padding_y), percent);
+    out->chevron_width = scale(I(DROPDOWN, chevron_width), percent);
+    out->background = HAS(states, DISABLED) ? C(DROPDOWN, background_disabled)
+        : HAS(states, PRESSED) || HAS(states, SELECTED) || HAS(states, HOVER)
+            ? C(DROPDOWN, background_hover) : C(DROPDOWN, background);
+    out->border = HAS(states, FOCUSED) ? C(DROPDOWN, border_focused) : C(DROPDOWN, border);
+    out->text = C(DROPDOWN, text);
+    out->chevron = C(DROPDOWN, chevron);
+    out->min_height = text_row_height(out);
+    if (out->min_height < scale(I(DROPDOWN, min_height), percent))
+        out->min_height = scale(I(DROPDOWN, min_height), percent);
 }
 
 static void resolve_slider(const rmgui_style_snapshot_t *style,
                            rmgui_style_states_t states, int percent,
                            rmgui_style_resolved_t *out)
 {
-    const rmgui_slider_style_t *t = &style->slider;
-    out->track_h = scale(t->track_h, percent);
-    out->thumb_w = scale(t->thumb_w, percent);
-    out->face = t->track;
-    out->fill = t->fill;
-    out->thumb = HAS(states, PRESSED) ? t->thumb_pressed : t->thumb;
-    out->border = HAS(states, FOCUSED) ? t->focus : t->border;
-    out->focus = t->focus;
-    out->notch = t->notch;
+    out->track_height = scale(I(SLIDER, track_height), percent);
+    out->thumb_width = scale(I(SLIDER, thumb_width), percent);
+    out->background = C(SLIDER, track);
+    out->track_filled = C(SLIDER, track_filled);
+    out->thumb = HAS(states, PRESSED) ? C(SLIDER, thumb_pressed) : C(SLIDER, thumb);
+    out->border = HAS(states, FOCUSED) ? C(SLIDER, thumb_border_focused)
+                                       : C(SLIDER, thumb_border);
+    out->tick = C(SLIDER, tick);
 }
 
-/* RADIO declares no DISABLED or SELECTED face: DISABLED dims the label, and
- * SELECTED is the indicator the painter fills with `fill`. */
-static void resolve_radio(const rmgui_style_snapshot_t *style,
-                          rmgui_style_states_t states, int percent,
-                          rmgui_style_resolved_t *out)
+static void resolve_choice(const rmgui_style_snapshot_t *style,
+                           rmgui_style_states_t states, int percent,
+                           rmgui_style_resolved_t *out)
 {
-    const rmgui_choice_style_t *t = &style->radio;
-    out->indicator_size = scale(t->indicator_size, percent);
-    out->face = HAS(states, PRESSED) ? t->pressed
-                : HAS(states, HOVER) ? t->hover
-                : t->normal;
-    out->fill = t->selected;
-    out->border = HAS(states, FOCUSED) ? t->focus : t->border;
-    out->focus = t->focus;
-    if (HAS(states, DISABLED))
-        out->text = style->colors.text_dim;
+    out->indicator_size = scale(I(CHOICE, indicator_size), percent);
+    out->background = HAS(states, PRESSED) ? C(CHOICE, indicator_pressed)
+        : HAS(states, HOVER) ? C(CHOICE, indicator_hover) : C(CHOICE, indicator);
+    out->mark = C(CHOICE, mark);
+    out->border = HAS(states, FOCUSED) ? C(CHOICE, indicator_border_focused)
+                                       : C(CHOICE, indicator_border);
+    out->text = HAS(states, DISABLED) ? C(CHOICE, text_disabled) : C(CHOICE, text);
+    out->text_disabled = C(CHOICE, text_disabled);
+    out->min_height = clamp_int((int64_t)out->indicator_size + 4);
+    if (out->line_height > out->min_height)
+        out->min_height = out->line_height;
 }
 
-/* Selection is not focus: a selected row takes the selected face and keeps
- * its own border until it is the focused one. */
 static void resolve_list_row(const rmgui_style_snapshot_t *style,
                              rmgui_style_states_t states, int percent,
                              rmgui_style_resolved_t *out)
 {
-    const rmgui_list_row_style_t *t = &style->list_row;
-    out->pad_x = scale(t->pad_x, percent);
-    out->pad_y = scale(t->pad_y, percent);
-    out->gap = scale(t->gap, percent);
-    out->face = HAS(states, PRESSED) ? t->hover
-                : HAS(states, SELECTED) ? t->selected
-                : HAS(states, HOVER) ? t->hover
-                : t->normal;
-    out->text = HAS(states, DISABLED) ? t->disabled
-                : HAS(states, SELECTED) ? t->selected_text
-                : t->text;
-    out->border = HAS(states, FOCUSED) ? t->focus : t->border;
-    out->focus = t->focus;
+    out->padding_x = scale(I(LIST_ROW, padding_x), percent);
+    out->padding_y = scale(I(LIST_ROW, padding_y), percent);
+    out->background = HAS(states, PRESSED) ? C(LIST_ROW, background_hover)
+        : HAS(states, SELECTED) ? C(LIST_ROW, background_selected)
+        : HAS(states, HOVER) ? C(LIST_ROW, background_hover) : C(LIST_ROW, background);
+    out->text = HAS(states, DISABLED) ? C(LIST_ROW, text_disabled)
+        : HAS(states, SELECTED) ? C(LIST_ROW, text_selected) : C(LIST_ROW, text);
+    out->text_disabled = C(LIST_ROW, text_disabled);
+    out->border = HAS(states, FOCUSED) ? C(LIST_ROW, border_focused) : C(LIST_ROW, border);
+    out->min_height = text_row_height(out);
+    if (out->min_height < scale(I(LIST_ROW, min_height), percent))
+        out->min_height = scale(I(LIST_ROW, min_height), percent);
 }
 
-/* A DISABLED field dims its text and keeps its border. */
-static void resolve_field(const rmgui_style_snapshot_t *style,
-                          rmgui_style_states_t states, int percent,
-                          rmgui_style_resolved_t *out)
+static void resolve_text_field(const rmgui_style_snapshot_t *style,
+                               rmgui_style_states_t states, int percent,
+                               rmgui_style_resolved_t *out)
 {
-    const rmgui_field_style_t *t = &style->field;
-    out->pad_x = scale(t->pad, percent);
-    out->pad_y = out->pad_x;
-    out->border_w = scale(t->border_w, percent);
-    out->face = t->surface;
-    out->border = HAS(states, FOCUSED) ? t->focus : t->border;
-    if (HAS(states, DISABLED))
-        out->text = style->colors.text_dim;
+    out->padding_x = out->padding_y = scale(I(TEXT_FIELD, padding), percent);
+    out->border_width = scale(I(TEXT_FIELD, border_width), percent);
+    out->background = C(TEXT_FIELD, background);
+    out->border = HAS(states, FOCUSED) ? C(TEXT_FIELD, border_focused)
+                                       : C(TEXT_FIELD, border);
+    out->text = HAS(states, DISABLED) ? C(TEXT_FIELD, text_disabled) : C(TEXT_FIELD, text);
+    out->text_disabled = C(TEXT_FIELD, text_disabled);
 }
 
 static void resolve_tab(const rmgui_style_snapshot_t *style,
                         rmgui_style_states_t states, int percent,
                         rmgui_style_resolved_t *out)
 {
-    const rmgui_tab_style_t *t = &style->tab;
-    out->pad_x = scale(t->pad_x, percent);
-    out->pad_y = scale(t->pad_y, percent);
-    out->gap = scale(t->gap, percent);
-    out->border_w = scale(t->border_w, percent);
-    out->face = HAS(states, DISABLED) ? t->disabled
-                : HAS(states, PRESSED) ? t->pressed
-                : HAS(states, SELECTED) ? t->selected
-                : HAS(states, HOVER) ? t->hover
-                : t->normal;
-    out->text = t->text;
-    out->border = HAS(states, FOCUSED) ? t->focus : t->border;
-    out->focus = t->focus;
+    out->padding_x = scale(I(TAB, padding_x), percent);
+    out->padding_y = scale(I(TAB, padding_y), percent);
+    out->gap = scale(I(TAB, gap), percent);
+    out->border_width = scale(I(TAB, border_width), percent);
+    out->background = HAS(states, DISABLED) ? C(TAB, background_disabled)
+        : HAS(states, PRESSED) ? C(TAB, background_pressed)
+        : HAS(states, SELECTED) ? C(TAB, background_selected)
+        : HAS(states, HOVER) ? C(TAB, background_hover) : C(TAB, background);
+    out->text = C(TAB, text);
+    out->border = HAS(states, FOCUSED) ? C(TAB, border_focused) : C(TAB, border);
+    out->min_height = text_row_height(out);
 }
 
-static void resolve_window_frame_metrics(const rmgui_window_frame_style_t *t,
-                                         int percent,
-                                         rmgui_style_resolved_t *out)
+static void resolve_window(const rmgui_style_snapshot_t *style,
+                           rmgui_style_states_t states, int percent,
+                           rmgui_style_resolved_t *out)
 {
-    out->title_pad_h = scale(t->title_pad_h, percent);
-    out->border_w = scale(t->border_w, percent);
-    out->control_size = scale(t->control_size, percent);
-    out->control_gap = scale(t->control_gap, percent);
-    out->frame_inner_inset = scale(t->frame_inner_inset, percent);
-    out->control_right = scale(t->control_right, percent);
-    out->control_face_inset = scale(t->control_face_inset, percent);
-    out->card_margin = scale(t->card_margin, percent);
-    out->card_close_hit = scale(t->card_close_hit, percent);
-    out->card_close_face = scale(t->card_close_face, percent);
-    out->tab_gap = scale(t->tab_gap, percent);
-    out->tab_pad_x = scale(t->tab_pad_x, percent);
-    out->tab_start_x = scale(t->tab_start_x, percent);
-    out->orb_x = scale(t->orb_x, percent);
-    out->orb_y = scale(t->orb_y, percent);
-    out->orb_w = scale(t->orb_w, percent);
-    out->orb_h = scale(t->orb_h, percent);
-    out->clock_w = scale(t->clock_w, percent);
-    out->clock_right_pad = scale(t->clock_right_pad, percent);
-    out->mixer_w = scale(t->mixer_w, percent);
-    out->mixer_h = scale(t->mixer_h, percent);
-    out->mixer_margin = scale(t->mixer_margin, percent);
-    out->resize_grip = scale(t->resize_grip, percent);
-    out->resize_edge = scale(t->resize_edge, percent);
-}
-
-/* The title bar reads FOCUSED as the active window; the generic face,
- * border and fill roles alias the title gradient. */
-static void resolve_window_frame(const rmgui_style_snapshot_t *style,
-                                 rmgui_style_states_t states, int percent,
-                                 rmgui_style_resolved_t *out)
-{
-    const rmgui_window_frame_style_t *t = &style->window_frame;
-    int active = HAS(states, FOCUSED);
-    resolve_window_frame_metrics(t, percent, out);
-    out->taskbar_hi = t->taskbar_hi;
-    out->taskbar_top = t->taskbar_top;
-    out->taskbar_mid = t->taskbar_mid;
-    out->taskbar_bot = t->taskbar_bot;
-    out->title_edge = active ? t->title_edge : t->title_edge_inactive;
-    out->title_top = active ? t->title_top : t->title_top_inactive;
-    out->title_bot = active ? t->title_bot : t->title_bot_inactive;
-    out->frame_inner = t->frame_inner;
-    out->frame_outer = t->frame_outer;
-    out->bevel_light = t->bevel_light;
-    out->bevel_dark = t->bevel_dark;
-    out->button_face = t->control_face;
-    out->tab_face = HAS(states, SELECTED) ? t->tab_face_selected : t->tab_face;
-    out->text = HAS(states, DISABLED) ? t->text_disabled : t->text;
-    out->text_dim = t->text_disabled;
-    out->text_edge = t->text_edge;
-    out->desktop = t->desktop;
-    out->border = out->title_edge;
-    out->face = out->title_top;
-    out->fill = out->title_bot;
-    memcpy(out->cursor_pal, t->cursor_pal, sizeof out->cursor_pal);
-    memcpy(out->orb_pal, t->orb_pal, sizeof out->orb_pal);
+    out->title_extra_height = scale(I(WINDOW, title_extra_height), percent);
+    out->border_width = scale(I(WINDOW, border_width), percent);
+    out->title_button_size = scale(I(WINDOW, title_button_size), percent);
+    out->title_button_gap = scale(I(WINDOW, title_button_gap), percent);
+    out->inner_border_inset = scale(I(WINDOW, inner_border_inset), percent);
+    out->title_button_margin_right = scale(I(WINDOW, title_button_margin_right), percent);
+    out->title_button_bevel_width = scale(I(WINDOW, title_button_bevel_width), percent);
+    out->card_close_margin_right_pct = I(WINDOW, card_close_margin_right_pct);
+    out->card_close_size_pct = I(WINDOW, card_close_size_pct);
+    out->resize_corner_size = scale(I(WINDOW, resize_corner_size), percent);
+    out->resize_edge_width = scale(I(WINDOW, resize_edge_width), percent);
+    out->title_highlight = HAS(states, FOCUSED) ? C(WINDOW, title_highlight_focused)
+                                                 : C(WINDOW, title_highlight);
+    out->title_top = HAS(states, FOCUSED) ? C(WINDOW, title_top_focused)
+                                          : C(WINDOW, title_top);
+    out->title_bottom = HAS(states, FOCUSED) ? C(WINDOW, title_bottom_focused)
+                                             : C(WINDOW, title_bottom);
+    out->background = out->title_top;
+    out->inner_border = C(WINDOW, inner_border);
+    out->border = C(WINDOW, border);
+    out->bevel_light = C(WINDOW, bevel_light);
+    out->bevel_dark = C(WINDOW, bevel_dark);
+    out->title_button = C(WINDOW, title_button);
+    out->text = HAS(states, DISABLED) ? C(WINDOW, text_disabled) : C(WINDOW, text);
+    out->text_disabled = C(WINDOW, text_disabled);
+    out->min_height = clamp_int((int64_t)out->line_height + out->title_extra_height);
 }
 
 static void resolve_context_menu(const rmgui_style_snapshot_t *style,
                                  rmgui_style_states_t states, int percent,
                                  rmgui_style_resolved_t *out)
 {
-    const rmgui_context_menu_style_t *t = &style->context_menu;
-    out->min_w = scale(t->min_w, percent);
-    out->min_h = scale(t->min_h, percent);
-    out->pad_x = scale(t->pad_x, percent);
-    out->pad_y = scale(t->pad_y, percent);
-    out->gap = scale(t->gap, percent);
-    out->border_w = scale(t->border_w, percent);
-    out->surface = t->surface;
-    out->separator = t->separator;
-    out->face = HAS(states, DISABLED) ? t->normal
-                : HAS(states, PRESSED) ? t->pressed
-                : HAS(states, SELECTED) ? t->selected
-                : HAS(states, HOVER) ? t->hover
-                : t->normal;
-    out->text = HAS(states, DISABLED) ? t->disabled
-                : HAS(states, SELECTED) ? t->selected_text
-                : t->text;
-    out->border = t->border;
-    out->focus = t->focus;
-}
-
-/* Height of a padded one-line text row: the stroke is reserved outside the
- * padding, so an intrinsic node hugs text + pad + the one-pixel border. */
-static int text_row_h(const rmgui_style_resolved_t *rs)
-{
-    return clamp_int((int64_t)rs->line_height + 2 * (int64_t)rs->pad_y + 2);
-}
-
-/*
- * The typography token of a text-bearing class. Returns 0 for the classes
- * whose text is sized by the caller's font size alone.
- */
-static int class_text_style(const rmgui_style_snapshot_t *style,
-                            rmgui_style_class_t class_id, int *text_style)
-{
-    switch (class_id) {
-    case RMGUI_STYLE_CLASS_BUTTON:
-        *text_style = style->button.text_style;
-        return 1;
-    case RMGUI_STYLE_CLASS_DROPDOWN:
-        *text_style = style->dropdown.text_style;
-        return 1;
-    case RMGUI_STYLE_CLASS_LIST_ROW:
-        *text_style = style->list_row.text_style;
-        return 1;
-    case RMGUI_STYLE_CLASS_TAB:
-        *text_style = style->tab.text_style;
-        return 1;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-        *text_style = style->window_frame.text_style;
-        return 1;
-    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        *text_style = style->context_menu.text_style;
-        return 1;
-    case RMGUI_STYLE_CLASS_SLIDER:
-    case RMGUI_STYLE_CLASS_RADIO:
-    case RMGUI_STYLE_CLASS_FIELD:
-    case RMGUI_STYLE_CLASS_COUNT:
-        break;
-    }
-    *text_style = RMGUI_STYLE_TEXT_BODY;
-    return 0;
-}
-
-static int typography_delta(const rmgui_style_snapshot_t *style, int text_style)
-{
-    if (text_style == RMGUI_STYLE_TEXT_HEADING)
-        return style->typography.heading;
-    if (text_style == RMGUI_STYLE_TEXT_BUTTON)
-        return style->typography.button;
-    return style->typography.body;
+    out->min_width = scale(I(CONTEXT_MENU, min_width), percent);
+    out->item_height = scale(I(CONTEXT_MENU, item_height), percent);
+    out->padding_x = scale(I(CONTEXT_MENU, padding_x), percent);
+    out->padding_y = scale(I(CONTEXT_MENU, padding_y), percent);
+    out->separator_gap = scale(I(CONTEXT_MENU, separator_gap), percent);
+    out->border_width = scale(I(CONTEXT_MENU, border_width), percent);
+    out->background = C(CONTEXT_MENU, background);
+    out->item_background = HAS(states, DISABLED) ? C(CONTEXT_MENU, item_background)
+        : HAS(states, PRESSED) ? C(CONTEXT_MENU, item_background_pressed)
+        : HAS(states, SELECTED) ? C(CONTEXT_MENU, item_background_selected)
+        : HAS(states, HOVER) ? C(CONTEXT_MENU, item_background_hover)
+        : C(CONTEXT_MENU, item_background);
+    out->text = HAS(states, DISABLED) ? C(CONTEXT_MENU, text_disabled)
+        : HAS(states, SELECTED) ? C(CONTEXT_MENU, text_selected) : C(CONTEXT_MENU, text);
+    out->text_disabled = C(CONTEXT_MENU, text_disabled);
+    out->border = C(CONTEXT_MENU, border);
+    out->item_border_focused = C(CONTEXT_MENU, item_border_focused);
+    out->separator = C(CONTEXT_MENU, separator);
 }
 
 int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
@@ -305,76 +245,91 @@ int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
                         int font_px, int scale_percent,
                         rmgui_style_resolved_t *out)
 {
-    int text_style;
-    int64_t text_px = font_px;
+    rmgui_style_resolved_t result = {0};
+    int text_style = RMGUI_STYLE_TEXT_BODY;
+    int64_t text_px;
     if (style == NULL || out == NULL ||
         (unsigned)class_id >= (unsigned)RMGUI_STYLE_CLASS_COUNT ||
         (states & ~(rmgui_style_states_t)RMGUI_STYLE_STATE_ALL) != 0u ||
-        font_px <= 0 || scale_percent <= 0)
+        font_px <= 0 || scale_percent < 1 || scale_percent > 400)
         return -1;
-    if (class_text_style(style, class_id, &text_style))
-        text_px += typography_delta(style, text_style);
+    switch (class_id) {
+    case RMGUI_STYLE_CLASS_BUTTON: text_style = I(BUTTON, text_style); break;
+    case RMGUI_STYLE_CLASS_DROPDOWN: text_style = I(DROPDOWN, text_style); break;
+    case RMGUI_STYLE_CLASS_LIST_ROW: text_style = I(LIST_ROW, text_style); break;
+    case RMGUI_STYLE_CLASS_TAB: text_style = I(TAB, text_style); break;
+    case RMGUI_STYLE_CLASS_WINDOW: text_style = I(WINDOW, text_style); break;
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU: text_style = I(CONTEXT_MENU, text_style); break;
+    default: break;
+    }
+    text_px = (int64_t)font_px + text_delta(style, text_style);
     if (text_px <= 0 || text_px > INT_MAX)
         return -1;
-
-    memset(out, 0, sizeof *out);
-    out->states = states;
-    out->text_style = (rmgui_style_text_t)text_style;
-    out->text = style->colors.text;
-    out->border = style->colors.border;
-    out->focus = style->colors.focus;
-    out->font_px = scale((int)text_px, scale_percent);
+    result.states = states;
+    result.text_style = (rmgui_style_text_t)text_style;
+    result.font_px = scale((int)text_px, scale_percent);
     if (class_id != RMGUI_STYLE_CLASS_SLIDER)
-        out->line_height = rmgui_font_line_height(out->font_px);
+        result.line_height = rmgui_font_line_height(result.font_px);
     switch (class_id) {
-    case RMGUI_STYLE_CLASS_BUTTON:
-        resolve_button(style, states, scale_percent, out);
-        out->min_h = text_row_h(out);
-        break;
-    case RMGUI_STYLE_CLASS_DROPDOWN:
-        resolve_dropdown(style, states, scale_percent, out);
-        out->min_h = text_row_h(out);
-        if (out->min_h < scale(style->dropdown.min_h, scale_percent))
-            out->min_h = scale(style->dropdown.min_h, scale_percent);
-        break;
-    case RMGUI_STYLE_CLASS_SLIDER:
-        resolve_slider(style, states, scale_percent, out);
-        break;
-    case RMGUI_STYLE_CLASS_RADIO:
-        resolve_radio(style, states, scale_percent, out);
-        /* The painter clamps the indicator to row height - 4, so the
-         * intrinsic cell never clamps it. */
-        out->min_h = clamp_int((int64_t)out->indicator_size + 4);
-        if (out->line_height > out->min_h)
-            out->min_h = out->line_height;
-        break;
-    case RMGUI_STYLE_CLASS_LIST_ROW:
-        resolve_list_row(style, states, scale_percent, out);
-        out->min_h = text_row_h(out);
-        if (out->min_h < scale(style->list_row.min_h, scale_percent))
-            out->min_h = scale(style->list_row.min_h, scale_percent);
-        break;
-    case RMGUI_STYLE_CLASS_FIELD:
-        resolve_field(style, states, scale_percent, out);
-        break;
-    case RMGUI_STYLE_CLASS_TAB:
-        resolve_tab(style, states, scale_percent, out);
-        out->min_h = text_row_h(out);
-        break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-        resolve_window_frame(style, states, scale_percent, out);
-        out->min_h = clamp_int((int64_t)out->line_height + out->title_pad_h);
-        break;
-    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        resolve_context_menu(style, states, scale_percent, out);
-        break;
-    case RMGUI_STYLE_CLASS_COUNT:
-        break;
+    case RMGUI_STYLE_CLASS_BUTTON: resolve_button(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_DROPDOWN: resolve_dropdown(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_SLIDER: resolve_slider(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_CHOICE: resolve_choice(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_LIST_ROW: resolve_list_row(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_TEXT_FIELD: resolve_text_field(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_TAB: resolve_tab(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_WINDOW: resolve_window(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_CONTEXT_MENU: resolve_context_menu(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_COUNT: return -1;
     }
+    resolve_motion(style, class_id, scale_percent, &result.motion);
+    *out = result;
     return 0;
 }
 
-/* snprintf-shaped append: writes what fits, returns what the text needs. */
+int rmgui_style_resolve_desktop(const rmgui_style_snapshot_t *style,
+                                int scale_percent,
+                                rmgui_desktop_style_resolved_t *out)
+{
+    rmgui_desktop_style_resolved_t result = {0};
+    unsigned i;
+    if (style == NULL || out == NULL || scale_percent < 1 || scale_percent > 400)
+        return -1;
+    result.taskbar_button_gap = scale(I(DESKTOP, taskbar_button_gap), scale_percent);
+    result.taskbar_button_padding_x = scale(I(DESKTOP, taskbar_button_padding_x), scale_percent);
+    result.taskbar_buttons_left = scale(I(DESKTOP, taskbar_buttons_left), scale_percent);
+    result.start_orb_left = scale(I(DESKTOP, start_orb_left), scale_percent);
+    result.start_orb_top = scale(I(DESKTOP, start_orb_top), scale_percent);
+    result.start_orb_width = scale(I(DESKTOP, start_orb_width), scale_percent);
+    result.start_orb_height = scale(I(DESKTOP, start_orb_height), scale_percent);
+    result.clock_min_width = scale(I(DESKTOP, clock_min_width), scale_percent);
+    result.clock_margin_right = scale(I(DESKTOP, clock_margin_right), scale_percent);
+    result.volume_mixer_width = scale(I(DESKTOP, volume_mixer_width), scale_percent);
+    result.volume_mixer_height = scale(I(DESKTOP, volume_mixer_height), scale_percent);
+    result.volume_mixer_margin = scale(I(DESKTOP, volume_mixer_margin), scale_percent);
+    result.taskbar_highlight = C(DESKTOP, taskbar_highlight);
+    result.taskbar_top = C(DESKTOP, taskbar_top);
+    result.taskbar_middle = C(DESKTOP, taskbar_middle);
+    result.taskbar_bottom = C(DESKTOP, taskbar_bottom);
+    result.taskbar_button = C(DESKTOP, taskbar_button);
+    result.taskbar_button_selected = C(DESKTOP, taskbar_button_selected);
+    result.taskbar_text_shadow = C(DESKTOP, taskbar_text_shadow);
+    result.background = C(DESKTOP, background);
+    for (i = 0; i < 4; ++i) {
+        rmgui_color_t c = rmgui_style_field_color(style,
+            rmgui_style_schema_field(STYLE_ROW_DESKTOP_cursor_palette_0 + i));
+        memcpy(result.cursor_palette[i], &c, sizeof c);
+    }
+    for (i = 0; i < 6; ++i) {
+        rmgui_color_t c = rmgui_style_field_color(style,
+            rmgui_style_schema_field(STYLE_ROW_DESKTOP_start_orb_palette_0 + i));
+        memcpy(result.start_orb_palette[i], &c, sizeof c);
+    }
+    *out = result;
+    return 0;
+}
+
+/* snprintf-shaped append: writes what fits, returns the required length. */
 static size_t name_append(char *out, size_t cap, size_t length, const char *text)
 {
     size_t needed = strlen(text);
