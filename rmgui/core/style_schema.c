@@ -1,264 +1,221 @@
-/*
- * The schema table as read-only data: rows, the name pool they index,
- * per-section spans, and the typed field accessors over caller snapshots.
- * Everything here is const and position-independent (no pointers in any
- * table), so it lives in rodata.
- */
+/* Fixed read-only schema: row offsets, KDL spellings and contiguous sections. */
 #include "style_schema.h"
-
 #include "style_internal.h"
-
 #include <string.h>
 
-/* ------------------------------------------------------------ name pool */
+#define NAME_MEMBER_INT(S,n,k,m,lo,hi,f) char S##_##n[sizeof k];
+#define NAME_MEMBER_COLOR(S,n,k,m,f) char S##_##n[sizeof k];
+#define NAME_MEMBER_TEXT(S,n,k,m) char S##_##n[sizeof k];
+#define NAME_MEMBER_SPRING(S,n,k,m,lo,hi,f) char S##_##n[sizeof k];
+#define NAME_MEMBERS(S) STYLE_ROWS_##S(S,NAME_MEMBER_INT,NAME_MEMBER_COLOR,NAME_MEMBER_TEXT,NAME_MEMBER_SPRING)
+#define NAME_TEXT_INT(S,n,k,m,lo,hi,f) k,
+#define NAME_TEXT_COLOR(S,n,k,m,f) k,
+#define NAME_TEXT_TEXT(S,n,k,m) k,
+#define NAME_TEXT_SPRING(S,n,k,m,lo,hi,f) k,
+#define NAME_TEXTS(S) STYLE_ROWS_##S(S,NAME_TEXT_INT,NAME_TEXT_COLOR,NAME_TEXT_TEXT,NAME_TEXT_SPRING)
+typedef struct { STYLE_SECTIONS(NAME_MEMBERS) } style_name_pool_t;
+static const style_name_pool_t NAMES = { STYLE_SECTIONS(NAME_TEXTS) };
+_Static_assert(sizeof(style_name_pool_t) <= UINT16_MAX, "name offsets fit uint16_t");
 
-/* One char array per row, so offsetof gives each name's pool position. */
-#define NAME_MEMBER_INT(S, name, member, lo, hi, flags) char S##_##name[sizeof #name];
-#define NAME_MEMBER_COLOR(S, name, member, flags) char S##_##name[sizeof #name];
-#define NAME_MEMBER_TEXT(S, member) char S##_text_style[sizeof "text_style"];
-#define NAME_MEMBERS(S) STYLE_ROWS_##S(S, NAME_MEMBER_INT, NAME_MEMBER_COLOR, NAME_MEMBER_TEXT)
-
-#define NAME_TEXT_INT(S, name, member, lo, hi, flags) #name,
-#define NAME_TEXT_COLOR(S, name, member, flags) #name,
-#define NAME_TEXT_TEXT(S, member) "text_style",
-#define NAME_TEXTS(S) STYLE_ROWS_##S(S, NAME_TEXT_INT, NAME_TEXT_COLOR, NAME_TEXT_TEXT)
-
-typedef struct {
-    STYLE_SECTIONS(NAME_MEMBERS)
-} style_name_pool_t;
-
-static const style_name_pool_t NAMES = {STYLE_SECTIONS(NAME_TEXTS)};
-
-_Static_assert(sizeof(style_name_pool_t) <= UINT16_MAX,
-               "row name offsets are uint16_t");
-
-/* ------------------------------------------------------------ the rows */
-
-#define ROW_INT(S, name, member, lo, hi, row_flags)                           \
-    {(uint16_t)offsetof(style_name_pool_t, S##_##name),                       \
-     (uint16_t)offsetof(rmgui_style_snapshot_t, member), (int16_t)(lo),       \
-     (int16_t)(hi), (uint8_t)RMGUI_STYLE_SECTION_##S,                         \
-     (uint8_t)RMGUI_STYLE_FIELD_KIND_INT, (uint8_t)(row_flags)},
-#define ROW_COLOR(S, name, member, row_flags)                                 \
-    {(uint16_t)offsetof(style_name_pool_t, S##_##name),                       \
-     (uint16_t)offsetof(rmgui_style_snapshot_t, member), 0, 255,              \
-     (uint8_t)RMGUI_STYLE_SECTION_##S,                                        \
-     (uint8_t)RMGUI_STYLE_FIELD_KIND_COLOR, (uint8_t)(row_flags)},
-#define ROW_TEXT(S, member)                                                   \
-    {(uint16_t)offsetof(style_name_pool_t, S##_text_style),                   \
-     (uint16_t)offsetof(rmgui_style_snapshot_t, member), 0,                   \
-     (int16_t)((int)RMGUI_STYLE_TEXT_COUNT - 1),                              \
-     (uint8_t)RMGUI_STYLE_SECTION_##S,                                        \
-     (uint8_t)RMGUI_STYLE_FIELD_KIND_TEXT_STYLE, 0u},
-#define ROWS(S) STYLE_ROWS_##S(S, ROW_INT, ROW_COLOR, ROW_TEXT)
-
-static const rmgui_style_field_t SCHEMA[STYLE_ROW_COUNT] = {STYLE_SECTIONS(ROWS)};
-
-/*
- * Completeness: the rows account for every byte of the snapshot, so a
- * member without a row (or a row dropped) fails the build, and the snapshot
- * carries no padding.
- */
-#define BYTES_INT(S, name, member, lo, hi, flags)                             \
-    +sizeof(((rmgui_style_snapshot_t *)0)->member)
-#define BYTES_COLOR(S, name, member, flags)                                   \
-    +sizeof(((rmgui_style_snapshot_t *)0)->member)
-#define BYTES_TEXT(S, member) +sizeof(((rmgui_style_snapshot_t *)0)->member)
-#define BYTES(S) STYLE_ROWS_##S(S, BYTES_INT, BYTES_COLOR, BYTES_TEXT)
-
-_Static_assert(0 STYLE_SECTIONS(BYTES) == sizeof(rmgui_style_snapshot_t),
-               "the schema must declare every byte of rmgui_style_snapshot_t");
-
-/* Storage widths are what the accessors below read and write. */
-#define WIDTH_INT(S, name, member, lo, hi, flags)                             \
-    _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->member) ==           \
-                       sizeof(int16_t), #member " must be int16_t");
-#define WIDTH_COLOR(S, name, member, flags)                                   \
-    _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->member) ==           \
-                       sizeof(rmgui_color_t), #member " must be 4 bytes");
-#define WIDTH_TEXT(S, member)                                                 \
-    _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->member) ==           \
-                       sizeof(int16_t), #member " must be int16_t");
-#define WIDTHS(S) STYLE_ROWS_##S(S, WIDTH_INT, WIDTH_COLOR, WIDTH_TEXT)
+#define ROW_INT(S,n,k,m,lo,hi,f) {(uint16_t)offsetof(style_name_pool_t,S##_##n), (uint16_t)offsetof(rmgui_style_snapshot_t,m), (lo), (hi), RMGUI_STYLE_SECTION_##S, RMGUI_STYLE_FIELD_KIND_INT, (f)},
+#define ROW_COLOR(S,n,k,m,f) {(uint16_t)offsetof(style_name_pool_t,S##_##n), (uint16_t)offsetof(rmgui_style_snapshot_t,m), 0, 255, RMGUI_STYLE_SECTION_##S, RMGUI_STYLE_FIELD_KIND_COLOR, (f)},
+#define ROW_TEXT(S,n,k,m) {(uint16_t)offsetof(style_name_pool_t,S##_##n), (uint16_t)offsetof(rmgui_style_snapshot_t,m), 0, RMGUI_STYLE_TEXT_COUNT-1, RMGUI_STYLE_SECTION_##S, RMGUI_STYLE_FIELD_KIND_TEXT_STYLE, 0u},
+#define ROW_SPRING(S,n,k,m,lo,hi,f) {(uint16_t)offsetof(style_name_pool_t,S##_##n), (uint16_t)offsetof(rmgui_style_snapshot_t,m), (lo), (hi), RMGUI_STYLE_SECTION_##S, RMGUI_STYLE_FIELD_KIND_SPRING, (f)},
+#define ROWS(S) STYLE_ROWS_##S(S,ROW_INT,ROW_COLOR,ROW_TEXT,ROW_SPRING)
+static const rmgui_style_field_t SCHEMA[STYLE_ROW_COUNT] = { STYLE_SECTIONS(ROWS) };
+_Static_assert(sizeof(rmgui_style_snapshot_t) <= UINT16_MAX, "snapshot offsets fit uint16_t");
+_Static_assert(sizeof(rmgui_color_t) == 4u, "palette entries are RGBA bytes");
+#define BYTES_INT(S,n,k,m,lo,hi,f) +sizeof(((rmgui_style_snapshot_t *)0)->m)
+#define BYTES_COLOR(S,n,k,m,f) +sizeof(((rmgui_style_snapshot_t *)0)->m)
+#define BYTES_TEXT(S,n,k,m) +sizeof(((rmgui_style_snapshot_t *)0)->m)
+#define BYTES_SPRING(S,n,k,m,lo,hi,f) +sizeof(((rmgui_style_snapshot_t *)0)->m)
+#define BYTES(S) STYLE_ROWS_##S(S,BYTES_INT,BYTES_COLOR,BYTES_TEXT,BYTES_SPRING)
+_Static_assert(0 STYLE_SECTIONS(BYTES) == offsetof(rmgui_style_snapshot_t,token_ref),
+               "all declaration bytes must have exactly one row");
+_Static_assert(offsetof(rmgui_style_snapshot_t,scheme) ==
+               offsetof(rmgui_style_snapshot_t,token_ref) + 320,
+               "all 320 reference slots precede scheme metadata");
+#define WIDTH_INT(S,n,k,m,lo,hi,f) _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->m)==sizeof(int16_t), #m " must be int16_t");
+#define WIDTH_COLOR(S,n,k,m,f) _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->m)==sizeof(rmgui_color_t), #m " must be RGBA");
+#define WIDTH_TEXT(S,n,k,m) _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->m)==sizeof(int16_t), #m " must be int16_t");
+#define WIDTH_SPRING(S,n,k,m,lo,hi,f) WIDTH_INT(S,n,k,m,lo,hi,f)
+#define WIDTHS(S) STYLE_ROWS_##S(S,WIDTH_INT,WIDTH_COLOR,WIDTH_TEXT,WIDTH_SPRING)
 STYLE_SECTIONS(WIDTHS)
-_Static_assert(sizeof(rmgui_color_t) == 4u,
-               "palette rows alias uint8_t[4] with rmgui_color_t");
-
-/* ------------------------------------------------------------ sections */
-
-/* Each section's first and last row index, in table order. */
-#define ONE_INT(S, name, member, lo, hi, flags) +1
-#define ONE_COLOR(S, name, member, flags) +1
-#define ONE_TEXT(S, member) +1
-#define SPAN(S)                                                               \
-    SPAN_FIRST_##S,                                                           \
-    SPAN_LAST_##S = SPAN_FIRST_##S +                                          \
-        (0 STYLE_ROWS_##S(S, ONE_INT, ONE_COLOR, ONE_TEXT)) - 1,
+#define ONE_INT(S,n,k,m,lo,hi,f) +1
+#define ONE_COLOR(S,n,k,m,f) +1
+#define ONE_TEXT(S,n,k,m) +1
+#define ONE_SPRING(S,n,k,m,lo,hi,f) +1
+#define SPAN(S) SPAN_FIRST_##S, SPAN_LAST_##S=SPAN_FIRST_##S+(0 STYLE_ROWS_##S(S,ONE_INT,ONE_COLOR,ONE_TEXT,ONE_SPRING))-1,
 enum { STYLE_SECTIONS(SPAN) SPAN_END };
-_Static_assert((int)SPAN_END == (int)STYLE_ROW_COUNT,
-               "every row belongs to one section");
-
-/* STYLE_SECTIONS lists sections in rmgui_style_section_t order. */
+_Static_assert((int)SPAN_END == (int)STYLE_ROW_COUNT, "all rows included in spans");
 #define SEQUENCE(S) SEQUENCE_##S,
 enum { STYLE_SECTIONS(SEQUENCE) SEQUENCE_END };
-#define ORDER(S)                                                              \
-    _Static_assert((int)SEQUENCE_##S == (int)RMGUI_STYLE_SECTION_##S,         \
-                   "STYLE_SECTIONS follows rmgui_style_section_t");
+#define ORDER(S) _Static_assert((int)SEQUENCE_##S==(int)RMGUI_STYLE_SECTION_##S, "section enum/table order");
 STYLE_SECTIONS(ORDER)
-_Static_assert((int)SEQUENCE_END == (int)RMGUI_STYLE_SECTION_COUNT,
-               "STYLE_SECTIONS lists every section");
-
-typedef struct {
-    char name[20];  /* KDL spelling */
-    uint8_t first;  /* first row index */
-    uint8_t count;  /* rows */
-} section_row_t;
-
-_Static_assert(STYLE_ROW_COUNT <= UINT8_MAX, "section spans are uint8_t");
-
-#define SECTION_SPAN(S)                                                       \
-    (uint8_t)SPAN_FIRST_##S, (uint8_t)(SPAN_LAST_##S - SPAN_FIRST_##S + 1)
+_Static_assert((int)SEQUENCE_END==(int)RMGUI_STYLE_SECTION_COUNT, "every section listed");
+typedef struct { const char *name; uint16_t first, count; } section_row_t;
+#define SECTION_SPAN(S) (uint16_t)SPAN_FIRST_##S, (uint16_t)(SPAN_LAST_##S-SPAN_FIRST_##S+1)
 static const section_row_t SECTIONS[RMGUI_STYLE_SECTION_COUNT] = {
-    {"tokens.spacing", SECTION_SPAN(TOKENS_SPACING)},
-    {"tokens.colors", SECTION_SPAN(TOKENS_COLORS)},
-    {"tokens.typography", SECTION_SPAN(TOKENS_TYPOGRAPHY)},
+    {"spacing", SECTION_SPAN(SPACING)},
+    {"font-size-delta", SECTION_SPAN(FONT_SIZE_DELTA)},
+    {"colors", SECTION_SPAN(COLORS)},
     {"button", SECTION_SPAN(BUTTON)},
     {"dropdown", SECTION_SPAN(DROPDOWN)},
     {"slider", SECTION_SPAN(SLIDER)},
-    {"radio", SECTION_SPAN(RADIO)},
-    {"list_row", SECTION_SPAN(LIST_ROW)},
-    {"field", SECTION_SPAN(FIELD)},
+    {"choice", SECTION_SPAN(CHOICE)},
+    {"list-row", SECTION_SPAN(LIST_ROW)},
+    {"text-field", SECTION_SPAN(TEXT_FIELD)},
     {"tab", SECTION_SPAN(TAB)},
-    {"window_frame", SECTION_SPAN(WINDOW_FRAME)},
-    {"context_menu", SECTION_SPAN(CONTEXT_MENU)}
+    {"window", SECTION_SPAN(WINDOW)},
+    {"context-menu", SECTION_SPAN(CONTEXT_MENU)},
+    {"desktop", SECTION_SPAN(DESKTOP)}
 };
-
-/* The template sections follow the class enum's order. */
-_Static_assert((int)RMGUI_STYLE_SECTION_CONTEXT_MENU -
-                       (int)RMGUI_STYLE_SECTION_BUTTON ==
-                   (int)RMGUI_STYLE_CLASS_CONTEXT_MENU -
-                       (int)RMGUI_STYLE_CLASS_BUTTON,
-               "one template section per style class, in class order");
-
+_Static_assert((int)RMGUI_STYLE_SECTION_CONTEXT_MENU-(int)RMGUI_STYLE_SECTION_BUTTON ==
+               (int)RMGUI_STYLE_CLASS_CONTEXT_MENU-(int)RMGUI_STYLE_CLASS_BUTTON,
+               "classes map to contiguous template sections");
 const char rmgui__style_text_names[RMGUI_STYLE_TEXT_COUNT][8] = {
-    "body", "heading", "button"
+    "body", "heading", "control"
 };
-
-/* ------------------------------------------------------------ accessors */
-
-size_t rmgui_style_schema_field_count(void)
-{
-    return (size_t)STYLE_ROW_COUNT;
-}
-
+const char rmgui__style_spring_names[RMGUI_STYLE_SPRING_COUNT][9] = {
+    "balanced", "springy", "soft"
+};
+size_t rmgui_style_schema_field_count(void) { return STYLE_ROW_COUNT; }
 const rmgui_style_field_t *rmgui_style_schema_field(size_t index)
+{ return index < STYLE_ROW_COUNT ? &SCHEMA[index] : NULL; }
+const rmgui_style_field_t *rmgui_style_schema_section_fields(rmgui_style_section_t section, size_t *count)
 {
-    return index < (size_t)STYLE_ROW_COUNT ? &SCHEMA[index] : NULL;
-}
-
-const rmgui_style_field_t *rmgui_style_schema_section_fields(rmgui_style_section_t section,
-                                                             size_t *count)
-{
-    if ((unsigned)section >= (unsigned)RMGUI_STYLE_SECTION_COUNT) {
-        if (count != NULL)
-            *count = 0;
+    if ((unsigned)section >= RMGUI_STYLE_SECTION_COUNT) {
+        if (count) *count = 0;
         return NULL;
     }
-    if (count != NULL)
-        *count = SECTIONS[section].count;
+    if (count) *count = SECTIONS[section].count;
     return &SCHEMA[SECTIONS[section].first];
 }
-
 const char *rmgui_style_schema_section_name(rmgui_style_section_t section)
-{
-    return (unsigned)section < (unsigned)RMGUI_STYLE_SECTION_COUNT
-               ? SECTIONS[section].name : "";
-}
-
+{ return (unsigned)section < RMGUI_STYLE_SECTION_COUNT ? SECTIONS[section].name : ""; }
 rmgui_style_section_t rmgui_style_schema_class_section(rmgui_style_class_t class_id)
 {
-    if ((unsigned)class_id >= (unsigned)RMGUI_STYLE_CLASS_COUNT)
-        return RMGUI_STYLE_SECTION_COUNT;
-    return (rmgui_style_section_t)((int)RMGUI_STYLE_SECTION_BUTTON + (int)class_id);
+    return (unsigned)class_id < RMGUI_STYLE_CLASS_COUNT
+        ? (rmgui_style_section_t)(RMGUI_STYLE_SECTION_BUTTON + class_id)
+        : RMGUI_STYLE_SECTION_COUNT;
 }
-
-const rmgui_style_field_t *rmgui__style_schema_find(rmgui_style_section_t section,
-                                                    const char *name)
+const rmgui_style_field_t *rmgui__style_schema_find(rmgui_style_section_t section, const char *name)
 {
-    size_t count;
-    size_t i;
-    const rmgui_style_field_t *rows =
-        rmgui_style_schema_section_fields(section, &count);
-    for (i = 0; i < count; ++i)
-        if (strcmp(rmgui_style_field_name(&rows[i]), name) == 0)
-            return &rows[i];
+    const rmgui_style_field_t *rows;
+    size_t count, i;
+    rows = rmgui_style_schema_section_fields(section, &count);
+    if (!rows || !name) return NULL;
+    for (i=0;i<count;++i) {
+        const char *spelling=rmgui_style_field_name(&rows[i]);
+        size_t j=0;
+        while (name[j] && spelling[j] &&
+               (name[j]==spelling[j] || (name[j]=='_' && spelling[j]=='-'))) ++j;
+        if (!name[j] && !spelling[j]) return &rows[i];
+    }
     return NULL;
 }
-
 const char *rmgui_style_field_name(const rmgui_style_field_t *field)
+{ return (const char *)(const void *)&NAMES + field->name_offset; }
+static size_t row_index(const rmgui_style_field_t *field)
+{ return (size_t)(field-SCHEMA); } /* field is a schema row (public precondition) */
+const rmgui_style_field_t *rmgui_style_field_reference(const rmgui_style_snapshot_t *style,
+                                                       const rmgui_style_field_t *field)
 {
-    return (const char *)(const void *)&NAMES + field->name_offset;
+    unsigned ref;
+    if (!style || !field) return NULL;
+    ref=style->token_ref[row_index(field)];
+    return ref && ref <= STYLE_ROW_COUNT ? &SCHEMA[ref-1u] : NULL;
 }
-
+static int token_compatible(const rmgui_style_field_t *field,
+                            const rmgui_style_field_t *token)
+{
+    if (field->section < RMGUI_STYLE_SECTION_BUTTON ||
+        field->kind == RMGUI_STYLE_FIELD_KIND_TEXT_STYLE ||
+        field->kind == RMGUI_STYLE_FIELD_KIND_SPRING) return 0;
+    return field->kind == RMGUI_STYLE_FIELD_KIND_COLOR
+        ? token->section == RMGUI_STYLE_SECTION_COLORS &&
+          token->kind == RMGUI_STYLE_FIELD_KIND_COLOR
+        : token->section == RMGUI_STYLE_SECTION_SPACING &&
+          token->kind == RMGUI_STYLE_FIELD_KIND_INT &&
+          !(field->flags & RMGUI_STYLE_FIELD_LITERAL);
+}
+static int literal_int(const rmgui_style_snapshot_t *style,
+                       const rmgui_style_field_t *field)
+{
+    int16_t value;
+    memcpy(&value,(const unsigned char *)style+field->offset,sizeof value);
+    return value;
+}
+int rmgui_style_field_set_reference(rmgui_style_snapshot_t *style,
+                                    const rmgui_style_field_t *field,
+                                    const rmgui_style_field_t *token)
+{
+    if (!style || !field || field->section < RMGUI_STYLE_SECTION_BUTTON ||
+        (field->kind != RMGUI_STYLE_FIELD_KIND_INT &&
+         field->kind != RMGUI_STYLE_FIELD_KIND_COLOR))
+        return -1;
+    if (token) {
+        int value;
+        if (!token_compatible(field,token)) return -1;
+        if (field->kind == RMGUI_STYLE_FIELD_KIND_INT) {
+            value=literal_int(style,token);
+            if (value < field->min || value > field->max) return -1;
+        }
+    }
+    style->token_ref[row_index(field)] = token ? (uint8_t)(row_index(token)+1u) : 0;
+    return 0;
+}
 int rmgui_style_field_int(const rmgui_style_snapshot_t *style,
                           const rmgui_style_field_t *field)
 {
-    int16_t value;
-    if (style == NULL || field == NULL ||
-        field->kind == RMGUI_STYLE_FIELD_KIND_COLOR)
-        return 0;
-    memcpy(&value, (const unsigned char *)(const void *)style + field->offset,
-           sizeof value);
-    return value;
+    const rmgui_style_field_t *token;
+    if (!style || !field || field->kind == RMGUI_STYLE_FIELD_KIND_COLOR) return 0;
+    token=rmgui_style_field_reference(style,field);
+    return literal_int(style,token ? token : field);
 }
-
 void rmgui__style_field_store(rmgui_style_snapshot_t *style,
                               const rmgui_style_field_t *field, int value)
 {
-    int16_t stored = (int16_t)value;
-    memcpy((unsigned char *)(void *)style + field->offset, &stored,
-           sizeof stored);
+    int16_t stored=(int16_t)value;
+    memcpy((unsigned char *)style+field->offset,&stored,sizeof stored);
 }
-
 int rmgui_style_field_set_int(rmgui_style_snapshot_t *style,
                               const rmgui_style_field_t *field, int value)
 {
-    if (style == NULL || field == NULL ||
-        field->kind == RMGUI_STYLE_FIELD_KIND_COLOR)
-        return 0;
-    if (value < field->min)
-        value = field->min;
-    if (value > field->max)
-        value = field->max;
-    if (rmgui_style_field_int(style, field) == value)
-        return 0;
-    rmgui__style_field_store(style, field, value);
-    return 1;
+    int changed;
+    if (!style || !field || field->kind == RMGUI_STYLE_FIELD_KIND_COLOR) return 0;
+    if (value < field->min) value=field->min;
+    if (value > field->max) value=field->max;
+    changed=rmgui_style_field_int(style,field)!=value ||
+            style->token_ref[row_index(field)]!=0;
+    rmgui__style_field_store(style,field,value);
+    style->token_ref[row_index(field)]=0;
+    return changed;
 }
-
 rmgui_color_t rmgui_style_field_color(const rmgui_style_snapshot_t *style,
                                       const rmgui_style_field_t *field)
 {
-    rmgui_color_t color = {0, 0, 0, 0};
-    if (style == NULL || field == NULL ||
-        field->kind != RMGUI_STYLE_FIELD_KIND_COLOR)
-        return color;
-    memcpy(&color, (const unsigned char *)(const void *)style + field->offset,
-           sizeof color);
+    rmgui_color_t color={0,0,0,0};
+    const rmgui_style_field_t *token;
+    if (!style || !field || field->kind != RMGUI_STYLE_FIELD_KIND_COLOR) return color;
+    token=rmgui_style_field_reference(style,field);
+    memcpy(&color,(const unsigned char *)style+(token ? token : field)->offset,sizeof color);
     return color;
 }
-
 int rmgui_style_field_set_color(rmgui_style_snapshot_t *style,
                                 const rmgui_style_field_t *field,
                                 rmgui_color_t color)
 {
     unsigned char *at;
-    if (style == NULL || field == NULL ||
-        field->kind != RMGUI_STYLE_FIELD_KIND_COLOR)
-        return 0;
-    at = (unsigned char *)(void *)style + field->offset;
-    if (memcmp(at, &color, sizeof color) == 0)
-        return 0;
-    memcpy(at, &color, sizeof color);
-    return 1;
+    int changed;
+    if (!style || !field || field->kind != RMGUI_STYLE_FIELD_KIND_COLOR) return 0;
+    {
+        rmgui_color_t effective=rmgui_style_field_color(style,field);
+        changed=memcmp(&effective,&color,sizeof color)!=0;
+    }
+    at=(unsigned char *)style+field->offset;
+    changed = changed || style->token_ref[row_index(field)] != 0;
+    memcpy(at,&color,sizeof color);
+    style->token_ref[row_index(field)]=0;
+    return changed;
 }
