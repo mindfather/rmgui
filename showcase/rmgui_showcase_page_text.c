@@ -418,7 +418,7 @@ static void paint_fit(rmgui_rect_t clip, int x, int y)
          g.style.colors.focus);
     draw_b(clip, x + dpx(FIT_W) + dpx(CANVAS_PAD), y, FIT_TEXT + fit_bytes,
            sizeof FIT_TEXT - 1u - fit_bytes, body_px(),
-           g.style.colors.text_dim);
+           g.style.colors.text_muted);
 }
 
 static void paint_prefix(rmgui_rect_t clip, int x, int y)
@@ -441,7 +441,7 @@ static void paint_dropped(rmgui_rect_t clip, int x, int y)
     (void)snprintf(line, sizeof line, "dropped glyphs: %llu -> %llu",
                    (unsigned long long)before, (unsigned long long)after);
     draw_b(clip, x, y + rmgui_font_line_height(body_px()), line,
-           strlen(line), body_px(), g.style.colors.text_dim);
+           strlen(line), body_px(), g.style.colors.text_muted);
 }
 
 static void paint_flow(rmgui_rect_t clip, int x, int y)

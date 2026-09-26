@@ -87,15 +87,15 @@ static uint8_t *live_element_states(void)
         return &g.dropdown.states;
     case RMGUI_STYLE_CLASS_SLIDER:
         return &g.slider.states;
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         return &g.check.states;
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         return &g.field_entry.states;
     case RMGUI_STYLE_CLASS_TAB:
         return &g.live_tab.states;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
         return &g.menu.states;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
         return &g.frame.states;
     case RMGUI_STYLE_CLASS_LIST_ROW:
     case RMGUI_STYLE_CLASS_COUNT:
@@ -355,11 +355,11 @@ static int readout_class_lines(rmgui_style_class_t class_id)
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
     case RMGUI_STYLE_CLASS_SLIDER:
-    case RMGUI_STYLE_CLASS_RADIO:
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_CHOICE:
+    case RMGUI_STYLE_CLASS_WINDOW:
         return 3;
     case RMGUI_STYLE_CLASS_DROPDOWN:
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
     case RMGUI_STYLE_CLASS_TAB:
         return 4;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
@@ -380,9 +380,9 @@ static int add_readout(int parent, rmgui_style_class_t class_id)
     rmgui_style_resolved_t rs;
     rmgui_paint_inset_t inset;
 
-    if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
-    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, &rs);
+    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, &rs);
     panel.preferred_h = (READOUT_COMMON_LINES + readout_class_lines(class_id)) *
                             rmgui_font_line_height(body_px()) +
                         2 * inset.y;
@@ -457,7 +457,7 @@ static int add_dropdown_popup(int layer, size_t anchor_node)
     popup = node_new(overlay.id, RMGUI_LAYOUT_NODE_KIND_VBOX);
     popup.overlay = handle;
     popup.preferred_w = anchor.min_w;
-    popup.preferred_h = DROPDOWN_OPTIONS * rs.min_h + 2;
+    popup.preferred_h = DROPDOWN_OPTIONS * rs.min_height + 2;
     popup.pad_l = popup.pad_t = popup.pad_r = popup.pad_b = 1;
     popup.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&popup, layer, &popup_index) != 0)
@@ -470,7 +470,7 @@ static int add_dropdown_popup(int layer, size_t anchor_node)
         decl.index = i;
         decl.text = DROPDOWN_LABELS[i];
         decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
-        decl.preferred_h = rs.min_h;
+        decl.preferred_h = rs.min_height;
         if (add_specimen((int)popup_index, &decl, NULL) != 0)
             return -1;
     }
@@ -500,14 +500,14 @@ static int add_radio_extras(int parent, const rmgui_style_resolved_t *rs)
     for (i = 0; i < RADIO_OPTIONS; ++i) {
         specimen_decl_t decl;
         memset(&decl, 0, sizeof decl);
-        decl.class_id = RMGUI_STYLE_CLASS_RADIO;
+        decl.class_id = RMGUI_STYLE_CLASS_CHOICE;
         decl.purpose = SPEC_RADIO;
         decl.index = i;
         decl.text = DENSITY_LABELS[i];
         decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         decl.preferred_w =
             SHOW(rmgui_choice_measure)(&g.font, rs, DENSITY_LABELS[i]).w;
-        decl.min_h = rs->min_h;
+        decl.min_h = rs->min_height;
         decl.focusable = 1;
         if (add_specimen((int)row_index, &decl, NULL) != 0)
             return -1;
@@ -536,7 +536,7 @@ static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
                       -1, 1, 0, 0) != 0)
         return -1;
     strip.gap = rs->gap;
-    strip.preferred_h = rs->min_h;
+    strip.preferred_h = rs->min_height;
     if (node_append(&strip, parent, &strip_index) != 0)
         return -1;
     ex.panel_strip_node = strip_index;
@@ -553,7 +553,7 @@ static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
          * adds the tab face's padding around it. Hand-adding
          * `2 * pad_x + 2` here is what used to make the element's size and
          * the painter's content box two different statements of one box. */
-        decl.preferred_h = rs->min_h;
+        decl.preferred_h = rs->min_height;
         decl.focusable = 1;
         if (add_specimen((int)strip_index, &decl, NULL) != 0)
             return -1;
@@ -618,7 +618,7 @@ static int declare_live(rmgui_style_class_t class_id,
     case RMGUI_STYLE_CLASS_DROPDOWN:
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live->text = DROPDOWN_LABELS[g.dropdown.selected];
-        live->preferred_h = rs->min_h;
+        live->preferred_h = rs->min_height;
         live->min_w = SHOW(rmgui_dropdown_measure)(&g.font, rs, DROPDOWN_LABELS,
                                                    DROPDOWN_OPTIONS).w;
         return 0;
@@ -627,18 +627,18 @@ static int declare_live(rmgui_style_class_t class_id,
         rmgui_size_t min = SHOW(rmgui_slider_measure)(rs);
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live->preferred_w = dpx(260);
-        live->preferred_h = 2 * (rs->thumb_w + dpx(6));
+        live->preferred_h = 2 * (rs->thumb_width + dpx(6));
         live->min_w = min.w;
         live->min_h = 2 * min.h;
         return 0;
     }
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live->text = "Enabled";
         live->preferred_w = SHOW(rmgui_choice_measure)(&g.font, rs, live->text).w;
-        live->min_h = rs->min_h;
+        live->min_h = rs->min_height;
         return 0;
-    case RMGUI_STYLE_CLASS_FIELD: {
+    case RMGUI_STYLE_CLASS_TEXT_FIELD: {
         rmgui_field_metrics_t metrics = entry_metrics(rs);
         rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics);
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
@@ -652,7 +652,7 @@ static int declare_live(rmgui_style_class_t class_id,
         live->text = "Live tab";
         /* Intrinsic width: the label plus the tab face's padding, added by
          * the kernel rather than by this call site. */
-        live->preferred_h = rs->min_h;
+        live->preferred_h = rs->min_height;
         return 0;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
         rmgui_size_t size = SHOW(rmgui_context_menu_measure)(rs);
@@ -662,7 +662,7 @@ static int declare_live(rmgui_style_class_t class_id,
         live->preferred_h = size.h;
         return 0;
     }
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME: {
+    case RMGUI_STYLE_CLASS_WINDOW: {
         /* Flexible, so the window re-places with the sheet instead of being
          * a fixed cell the viewport can outgrow. Minimized, the cell holds
          * the smallest frame the chrome accepts: its title bar. */
@@ -733,9 +733,9 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
                                        "is emitted.",
                                        SLIDER_MAX),
                              -1, 1, 0, 0);
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         return add_radio_extras(parent, rs);
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         if (add_paragraph(parent,
                           text_slot(NULL,
                                     "A live text field bound to a %d-byte "
@@ -766,7 +766,7 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
                       "close. Copy shows the live state set; Paste is "
                       "disabled."),
             -1, 1, 0, 0);
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
         return add_paragraph(parent,
                              text_slot(NULL,
                                        "One window arranged by "
@@ -846,7 +846,7 @@ static int add_class_body(int sheet)
         g.focus_id = ex.menu_focus;
         ex.menu_focus_pending = 0;
     }
-    if (class_id != RMGUI_STYLE_CLASS_WINDOW_FRAME)
+    if (class_id != RMGUI_STYLE_CLASS_WINDOW)
         return add_readout(sheet, class_id);
     lower.gap = dpx(MARGIN);
     lower.align = RMGUI_LAYOUT_ALIGN_START;
@@ -1017,12 +1017,12 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
             emit_value("change", "value=%d of %d", g.slider.value,
                        SLIDER_MAX);
         break;
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         r = SHOW(rmgui_choice_input)(&g.check, &rect, in);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
             emit_value("change", "checked=%d", g.check.selected & 1u);
         break;
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         r = SHOW(rmgui_field_input)(&g.field_entry, &g.field_layout, rect, in);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
             field_changed();
@@ -1037,7 +1037,7 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
         r = deliver_menu(rect, in);
         break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
         if (!g.frame_chrome_valid)
             break;
         r = SHOW(rmgui_window_frame_input)(&g.frame, &g.frame_chrome, in);
@@ -1175,7 +1175,7 @@ static int class_hotspots(void)
     if (!page_is_class(g.page) || g.live_specimen < 0)
         return 0;
     switch (page_class(g.page)) {
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         return push_hotspot("field-adopt", "Load sample", g.page,
                             node_rect(ex.adopt_node));
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
@@ -1189,7 +1189,7 @@ static int class_hotspots(void)
                                  (rmgui_context_menu_action_t)action)) != 0)
                 return -1;
         return 0;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
         if (!g.frame_chrome_valid)
             return 0;
         if (push_hotspot("window-close", "close", g.page,
@@ -1200,7 +1200,7 @@ static int class_hotspots(void)
     case RMGUI_STYLE_CLASS_BUTTON:
     case RMGUI_STYLE_CLASS_DROPDOWN:
     case RMGUI_STYLE_CLASS_SLIDER:
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
     case RMGUI_STYLE_CLASS_TAB:
     case RMGUI_STYLE_CLASS_LIST_ROW:
     case RMGUI_STYLE_CLASS_COUNT:
@@ -1219,7 +1219,7 @@ static const int DETENTS[] = {SLIDER_MAX / 4, 3 * SLIDER_MAX / 4};
 static void outline(rmgui_rect_t r, rmgui_rect_t clip)
 {
     if (r.w > 0 && r.h > 0 && rect_inside(r, clip))
-        rmgui_draw_rect(&g.fb, r, g.style.colors.text_dim);
+        rmgui_draw_rect(&g.fb, r, g.style.colors.text_muted);
 }
 
 rmgui_field_caret_t live_field_caret(void)
@@ -1237,7 +1237,7 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
 {
     rmgui_field_metrics_t metrics = entry_metrics(rs);
     rmgui_rect_t content = rmgui_paint_content_box(
-        node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs));
+        node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
 
     if (g.field_entry.text == NULL ||
         SHOW(rmgui_field_layout)(&g.field_entry, &metrics, content,
@@ -1316,7 +1316,7 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
         outline(thumb, node->clip);
         break;
     }
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         /* Painted with the kind of the element the specimen belongs to. */
         SHOW(rmgui_choice_paint)(fb, &g.font, rs, r, node->clip,
                                  (rmgui_choice_kind_t)(purpose == SPEC_RADIO
@@ -1327,7 +1327,7 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
     case RMGUI_STYLE_CLASS_LIST_ROW:
         SHOW(rmgui_list_row_paint)(fb, &g.font, rs, r, node->clip, text);
         break;
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         paint_live_field(node, rs);
         break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
@@ -1336,7 +1336,7 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
     case RMGUI_STYLE_CLASS_TAB:
         SHOW(rmgui_tab_paint)(fb, &g.font, rs, r, node->clip, text);
         break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
     default:
         if (g.frame_chrome_valid)
             SHOW(rmgui_window_frame_paint)(fb, &g.font, rs, &g.frame_chrome,
@@ -1363,7 +1363,7 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
     int focused = focus >= 0 &&
                   rmgui_layout_snapshot_node(&g.kernel, (size_t)focus) == node;
 
-    if (resolve(RMGUI_STYLE_CLASS_FIELD,
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD,
                 focused ? RMGUI_STYLE_STATE_FOCUSED : RMGUI_STYLE_STATE_NORMAL,
                 &rs) != 0)
         return;
@@ -1371,16 +1371,16 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
     (void)snprintf(line, sizeof line, "panel of the \"%s\" tab",
                    PANEL_LABELS[selected]);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
-                     node->rect.x + rs.pad_x + rs.border_w,
-                     node->rect.y + rs.pad_y + rs.border_w, line, strlen(line),
+                     node->rect.x + rs.padding_x + rs.border_width,
+                     node->rect.y + rs.padding_y + rs.border_width, line, strlen(line),
                      rs.font_px, style->colors.text);
     (void)snprintf(line, sizeof line, "panel=%#llx enter=%#llx",
                    (unsigned long long)SHOW(rmgui_tab_panel)(&g.panel_tabs),
                    (unsigned long long)SHOW(rmgui_tab_enter)(&g.panel_tabs));
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
-                     node->rect.x + rs.pad_x + rs.border_w,
-                     node->rect.y + rs.pad_y + rs.border_w + line_h, line,
-                     strlen(line), rs.font_px, style->colors.text_dim);
+                     node->rect.x + rs.padding_x + rs.border_width,
+                     node->rect.y + rs.padding_y + rs.border_width + line_h, line,
+                     strlen(line), rs.font_px, style->colors.text_muted);
     if (strip.w <= 0 ||
         resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab) != 0)
         return;
@@ -1405,7 +1405,7 @@ static void readout(readout_t *out, int dim, const char *fmt, ...)
     va_end(args);
     rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, out->x,
                      out->y, line, strlen(line), body_px(),
-                     dim ? g.style.colors.text_dim : g.style.colors.text);
+                     dim ? g.style.colors.text_muted : g.style.colors.text);
     out->y += out->line_h;
 }
 
@@ -1433,7 +1433,7 @@ static void readout_common(readout_t *out)
                       (int)row->classes[0]));
     rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, x,
                      out->y, legend, sizeof legend - 1u, body_px(),
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
     x += rmgui_font_measure(&g.font, legend, sizeof legend - 1u,
                             body_px()) + dpx(8);
     for (i = 0; i < NAMES_COUNT(STYLE_STATE_NAMES); ++i) {
@@ -1445,7 +1445,7 @@ static void readout_common(readout_t *out)
         int lit = (live & (rmgui_style_states_t)STYLE_STATE_NAMES[i].value) != 0;
         rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, x,
                          out->y, name, length, body_px(),
-                         lit ? g.style.colors.text : g.style.colors.text_dim);
+                         lit ? g.style.colors.text : g.style.colors.text_muted);
         x += rmgui_font_measure(&g.font, name, length, body_px()) + dpx(8);
     }
     out->y += out->line_h;
@@ -1633,12 +1633,12 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     rmgui_paint_inset_t inset;
     readout_t out;
 
-    if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) != 0 ||
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) != 0 ||
         resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         g.live_specimen < 0)
         return;
     rmgui_paint_box(&g.fb, node->rect, &box);
-    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, &box);
+    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, &box);
     out.node = node;
     out.x = node->rect.x + inset.x;
     out.y = node->rect.y + inset.y;
@@ -1654,16 +1654,16 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     case RMGUI_STYLE_CLASS_SLIDER:
         readout_slider(&out, &rs);
         break;
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         readout_radio(&out, &rs);
         break;
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         readout_field(&out, &rs);
         break;
     case RMGUI_STYLE_CLASS_TAB:
         readout_tab(&out, &rs);
         break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
         readout_window(&out);
         break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:

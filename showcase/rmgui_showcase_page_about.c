@@ -340,7 +340,7 @@ static void paint_about(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (cell < 0 || (unsigned)cell >= row_count || declared.text == NULL)
         return;
     rmgui_paint_paragraph(&g.fb, &g.font, node, declared.text, body_px(),
-                          rows[cell].kind == ROW_HEADING ? g.style.colors.text_dim
+                          rows[cell].kind == ROW_HEADING ? g.style.colors.text_muted
                                                          : g.style.colors.text);
     if (node->visible && !node->clipped && !node->text_truncated &&
         !node->text_ellipsis)

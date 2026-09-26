@@ -1451,7 +1451,7 @@ static int build_document(int parent)
 
 static rmgui_color_t ink(int dim)
 {
-    return dim ? g.style.colors.text_dim : g.style.colors.text;
+    return dim ? g.style.colors.text_muted : g.style.colors.text;
 }
 
 /* The colour a selection is highlighted with, under the text. */
@@ -1471,7 +1471,7 @@ static rmgui_rect_t paint_page(const rmgui_layout_snapshot_node_t *node,
     rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
     rmgui_rect_t view = inset(node->rect, 1);
 
-    rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.surface);
+    rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.background);
     rmgui_draw_rect(&g.fb, clip,
                     focused_pane() == pane ? g.style.colors.focus
                                         : g.style.colors.border);
@@ -1488,7 +1488,7 @@ static void paint_refusal(const rmgui_layout_snapshot_node_t *node,
                    refused_of(mask));
     rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + dpx(PANE_PAD),
                      view.y + dpx(PANE_PAD), text, strlen(text), body_px(),
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
 }
 
 /* The selected part of `line` (box top y, fragments from x): each selected
@@ -1557,7 +1557,7 @@ static void paint_prose_line(const line_t *line, rmgui_rect_t view, int left,
     if (kind == BLOCK_BULLET && line->lead)
         SHOW(rmgui_font_draw)(&fonts[ARTICLE[line->block].spans[0].face], &g.fb,
                               view, left + dpx(BULLET_X), y, BULLET,
-                              sizeof BULLET - 1u, px, g.style.colors.text_dim);
+                              sizeof BULLET - 1u, px, g.style.colors.text_muted);
     for (i = 0; i < line->count; ++i) {
         const fragment_t *f = &prose.fragments[line->first + i];
         SHOW(rmgui_font_draw)(&fonts[f->face], &g.fb, view,
@@ -1699,7 +1699,7 @@ static void paint_code_line(const code_pen_t *pen, rmgui_rect_t view,
 
     (void)snprintf(number, sizeof number, "%*zu", digits, i + 1u);
     SHOW(rmgui_font_draw)(&fonts[FACE_MONO], &g.fb, view, gutter_x, y, number,
-                          strlen(number), dpx(CODE_PX), g.style.colors.text_dim);
+                          strlen(number), dpx(CODE_PX), g.style.colors.text_muted);
     paint_code_selection(pen, i, y);
     while (next_token(line, length, at, &carry, &token)) {
         column = advance_columns(line + at, token.start - at, column);
@@ -1736,7 +1736,7 @@ static void paint_code(const rmgui_layout_snapshot_node_t *node)
     pen.x = code_text_x(node->rect);
     pen.clip = rmgui_rect_intersect(
         view, (rmgui_rect_t){pen.x, view.y, code.text_w, view.h});
-    pen.under = g.style.colors.surface;
+    pen.under = g.style.colors.background;
     rmgui_draw_fill_rect(&g.fb,
                          rmgui_rect_intersect((rmgui_rect_t){node->rect.x + code.gutter_w,
                                                              view.y, 1, view.h},
@@ -1773,7 +1773,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node, int pane)
                        ", %zu bytes selected", end - start);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                      node->rect.y + 1, text, strlen(text), dpx(READOUT_PX),
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
 }
 
 /* A role's swatch in its colour under the active scheme, then its name; the
@@ -1803,7 +1803,7 @@ static void paint_count_entry(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                      node->rect.y, count_text, strlen(count_text), body_px(),
-                     g.style.colors.text_dim);
+                     g.style.colors.text_muted);
     if (node->visible && !node->clipped)
         (void)exhibit(SYNTAX_COUNT.name);
 }

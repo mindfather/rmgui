@@ -339,7 +339,7 @@ static void paint_lines(const rmgui_layout_snapshot_node_t *node,
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y + i * line_h, lines[i], strlen(lines[i]),
                          body_px(), i == 0 ? g.style.colors.text
-                                               : g.style.colors.text_dim);
+                                               : g.style.colors.text_muted);
 }
 
 static void paint_readout(const rmgui_layout_snapshot_node_t *node)
@@ -420,7 +420,7 @@ static void paint_host_caption(const rmgui_layout_snapshot_node_t *node)
 static void paint_well(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t box;
-    if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) == 0)
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) == 0)
         rmgui_paint_box(&g.fb, rmgui_rect_intersect(node->rect, node->clip), &box);
 }
 

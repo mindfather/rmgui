@@ -322,10 +322,10 @@ static int build_ramps(rmgui_color_t surface, rmgui_color_t rim)
 static int build_palettes(void)
 {
     const rmgui_style_colors_t *c = &g.style.colors;
-    rmgui_color_t surface = with_alpha(c->surface, 255);
+    rmgui_color_t surface = with_alpha(c->background, 255);
     rmgui_color_t rim = mix(surface, (rmgui_color_t){0, 0, 0, 255}, 40);
 
-    bd.light = is_light(c->surface);
+    bd.light = is_light(c->background);
     if (build_ramps(surface, rim) != 0)
         return -1;
     {
@@ -409,7 +409,7 @@ static void set_pixel(rmgui_fb_t *tile, int x, int y, rmgui_color_t c)
 static void paint_patterns(void)
 {
     const rmgui_style_colors_t *c = &g.style.colors;
-    rmgui_color_t surface = with_alpha(c->surface, 255);
+    rmgui_color_t surface = with_alpha(c->background, 255);
     rmgui_color_t stripe_a = mix(surface, with_alpha(c->focus, 255), 30);
     rmgui_color_t stripe_b = mix(surface, with_alpha(c->focus, 255), 12);
     rmgui_color_t check_a = mix(surface, with_alpha(c->text, 255), 12);
@@ -712,7 +712,7 @@ static void paint_radial(rmgui_rect_t vis, rmgui_rect_t r)
  * top-left and shifted by (dx, dy). */
 static void paint_nebula(rmgui_rect_t vis, rmgui_rect_t r, int dx, int dy)
 {
-    rmgui_fb_fill_rect(&g.fb, vis, with_alpha(g.style.colors.surface, 255));
+    rmgui_fb_fill_rect(&g.fb, vis, with_alpha(g.style.colors.background, 255));
     SHOW(rmgui_backdrop_noise)(&g.fb, vis, g.seed, cell_log2(NEBULA_CELL), dx - r.x, dy - r.y,
                                &bd.nebula, RMGUI_DRAW_MODE_OVER);
     rmgui_backdrop_noise(&g.fb, vis, g.seed ^ 0x9e3779b9u, cell_log2(GRAIN_CELL), -r.x, -r.y,
@@ -753,7 +753,7 @@ static void paint_tiles(rmgui_rect_t vis, rmgui_rect_t r)
             continue;
         if (i == PATTERN_DOTS)
             rmgui_fb_fill_rect(&g.fb, in,
-                               mix(with_alpha(g.style.colors.surface, 255),
+                               mix(with_alpha(g.style.colors.background, 255),
                                    with_alpha(g.style.colors.text, 255), 6));
         tile_at(in, band, &bd.patterns[i], i == PATTERN_DOTS ? 0 : d,
                 i == PATTERN_STRIPES ? 0 : d, RMGUI_DRAW_MODE_OVER);
@@ -876,7 +876,7 @@ static void paint_canvas(int cell, rmgui_rect_t vis, rmgui_rect_t r)
 /* A card's panel: the surface, mostly opaque, so the scene shows through. */
 static void paint_card(const rmgui_layout_snapshot_node_t *node)
 {
-    rmgui_color_t panel = g.style.colors.surface;
+    rmgui_color_t panel = g.style.colors.background;
     panel.a = 214;
     if (rect_inside(node->rect, node->clip))
         rmgui_draw_fill_rounded(&g.fb, node->rect, dpx(CARD_RADIUS), panel);
@@ -997,7 +997,7 @@ const char *rmgui_showcase_backdrops_line(void)
                    (unsigned long)g.clock_ms, backdrops_moving(), wake,
                    bd.drift_on ? "on" : "off", (unsigned long)bd.drift_ms, far_x, far_y,
                    near_x, near_y, glow, (unsigned long)packed(bd.base.colors[0]),
-                   (unsigned long)packed(g.style.colors.surface), bd.cache.width,
+                   (unsigned long)packed(g.style.colors.background), bd.cache.width,
                    bd.cache.height, heap_bytes());
     return g.line;
 }

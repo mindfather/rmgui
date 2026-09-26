@@ -650,7 +650,7 @@ static void paint_lines(const rmgui_layout_snapshot_node_t *node,
                          node->rect.x + dpx(BOX_PAD),
                          node->rect.y + dpx(BOX_PAD) + i * line_h, lines[i],
                          strlen(lines[i]), body_px(),
-                         i == 0 ? g.style.colors.text : g.style.colors.text_dim);
+                         i == 0 ? g.style.colors.text : g.style.colors.text_muted);
 }
 
 static void paint_assert(const rmgui_layout_snapshot_node_t *node)
@@ -747,8 +747,8 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (cell == CELL_GROW) {
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, page.grow.states, &rs) != 0)
             return;
-        rs.pad_x = dpx(DEMO_BUTTON_PAD_X);
-        rs.pad_y = dpx(DEMO_BUTTON_PAD_Y);
+        rs.padding_x = dpx(DEMO_BUTTON_PAD_X);
+        rs.padding_y = dpx(DEMO_BUTTON_PAD_Y);
         rmgui_button_paint(&g.fb, &g.font, &rs, shown, node->clip,
                            node_declared(index).text);
         return;
@@ -758,7 +758,7 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
                               body_px(), g.style.colors.text);
         return;
     }
-    if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     rmgui_paint_box(&g.fb, shown, &rs);
     if (cell >= CELL_SCROLL && cell < CELL_SCROLL + 3) {

@@ -402,10 +402,10 @@ static void paint_bevels(rmgui_rect_t area)
     rmgui_rect_t raised = {area.x, area.y, w, area.h};
     rmgui_rect_t recessed = {area.x + w + dpx(CANVAS_PAD), area.y, w, area.h};
 
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_fb_fill_rect(&g.fb, raised, rs.button_face);
-    rmgui_fb_fill_rect(&g.fb, recessed, rs.button_face);
+    rmgui_fb_fill_rect(&g.fb, raised, rs.title_button);
+    rmgui_fb_fill_rect(&g.fb, recessed, rs.title_button);
     /* Two nested rings each: the 2 px bevel of a classic control. */
     SHOW(rmgui_draw_bevel_raised)(&g.fb, raised, rs.bevel_light, rs.bevel_dark);
     SHOW(rmgui_draw_bevel_raised)(&g.fb, inset(raised, 1), rs.bevel_light,
@@ -531,7 +531,7 @@ static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
         SHOW(rmgui_fb_blit_stretch)(&g.fb, &scratch, area);
         break;
     case CELL_TEXT_CLIP:
-        paint_text_clip(area, colors->text, colors->text_dim);
+        paint_text_clip(area, colors->text, colors->text_muted);
         break;
     case CELL_SCRATCH:
     case CELL_COUNT:

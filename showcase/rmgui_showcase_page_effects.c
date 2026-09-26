@@ -434,13 +434,13 @@ static int build_colors(void)
     set_palette(PAL_SPARK, (rmgui_color_t[]){focus, num, text}, 3);
     set_palette(PAL_WARM, (rmgui_color_t[]){num, kw, str, focus}, 4);
     set_palette(PAL_SMOKE,
-                (rmgui_color_t[]){with_alpha(c->text_dim, 150), with_alpha(c->border, 170),
+                (rmgui_color_t[]){with_alpha(c->text_muted, 150), with_alpha(c->border, 170),
                                   with_alpha(c->text, 90)},
                 3);
     set_palette(PAL_COOL, (rmgui_color_t[]){focus, type, fn, text}, 4);
-    set_palette(PAL_SNOW, (rmgui_color_t[]){text, with_alpha(c->text_dim, 255)}, 2);
+    set_palette(PAL_SNOW, (rmgui_color_t[]){text, with_alpha(c->text_muted, 255)}, 2);
     set_palette(PAL_TRAIL, (rmgui_color_t[]){focus, type}, 2);
-    fx.light = is_light(c->surface);
+    fx.light = is_light(c->background);
     return 0;
 }
 
@@ -704,7 +704,7 @@ static void paint_stage(const rmgui_layout_snapshot_node_t *node)
         (void)snprintf(hint, sizeof hint, "click anywhere: %s", BURST[fx.active].label);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(HINT_X),
                      node->rect.y + node->rect.h - line_h - dpx(HINT_BOTTOM), hint,
-                     strlen(hint), body_px(), g.style.colors.text_dim);
+                     strlen(hint), body_px(), g.style.colors.text_muted);
 }
 
 static void paint_top(void)
@@ -726,7 +726,7 @@ static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, cons
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(READOUT_PAD),
                      node->rect.y + dpx(READOUT_PAD) + row * rmgui_font_line_height(body_px()),
                      text, strlen(text), body_px(),
-                     row == 0 ? g.style.colors.text_dim : g.style.colors.text);
+                     row == 0 ? g.style.colors.text_muted : g.style.colors.text);
 }
 
 /* "<SHAPE> <MODE> fade <EASE>" of the active burst, every name recorded

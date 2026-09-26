@@ -441,7 +441,7 @@ static void paint_line(const rmgui_layout_snapshot_node_t *node, int line,
                      node->rect.x + dpx(OVERLAY_PAD),
                      node->rect.y + dpx(OVERLAY_PAD) / 2 + line * line_h, text,
                      strlen(text), body_px(),
-                     dim ? g.style.colors.text_dim : g.style.colors.text);
+                     dim ? g.style.colors.text_muted : g.style.colors.text);
 }
 
 static void paint_box(const rmgui_layout_snapshot_node_t *node,
@@ -599,7 +599,7 @@ static void paint_canvas(const rmgui_layout_snapshot_node_t *node)
         return;
     rmgui_paint_box(&g.fb, r, &rs);
     if (ov.canvas_focused)
-        rmgui_draw_rect(&g.fb, inset(r, 1), rs.focus);
+        rmgui_draw_rect(&g.fb, inset(r, 1), g.style.colors.focus);
     paint_line(node, 0, "Click anywhere here (or Enter while focused): a", 0);
     paint_line(node, 1, "POPUP layer opens AT_POINTER, clamped into the", 0);
     paint_line(node, 2, "layer when it would leave it.", 0);
@@ -650,7 +650,7 @@ static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node,
     case CELL_DIALOG: {
         char line[96];
         int layer = layer_of(s, index);
-        paint_box(node, RMGUI_STYLE_CLASS_WINDOW_FRAME);
+        paint_box(node, RMGUI_STYLE_CLASS_WINDOW);
         (void)snprintf(line, sizeof line, "%s layer: it holds the input",
                        layer < 0 ? "?" : mode_label(s->overlay_layers[layer].mode));
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
