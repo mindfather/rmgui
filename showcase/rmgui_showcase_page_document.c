@@ -1023,12 +1023,10 @@ static int code_content_h(void)
 /* key 0: no kernel node stands behind these states. They outlive rebuilds;
  * leaving the page zeroes their offsets. */
 static rmgui_scroll_t panes[PANE_COUNT] = {
-    {.axes = RMGUI_SCROLL_AXES_Y,
-     .scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC,
-     .thickness = RMGUI_SCROLL_BAR_WIDTH},
-    {.axes = RMGUI_SCROLL_AXES_Y,
-     .scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC,
-     .thickness = RMGUI_SCROLL_BAR_WIDTH}};
+    {.axes = RMGUI_SCROLL_AXES_Y, .scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC,
+     .scale_percent = 100},
+    {.axes = RMGUI_SCROLL_AXES_Y, .scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC,
+     .scale_percent = 100}};
 static const char *const PANE_HOTSPOTS[PANE_COUNT] = {"doc-prose", "doc-code"};
 
 /* Node index of every cell in the current tree. */
@@ -1048,25 +1046,31 @@ static int code_text_x(rmgui_rect_t r)
 
 static int code_text_w(rmgui_rect_t r)
 {
-    return r.x + r.w - RMGUI_SCROLL_BAR_WIDTH - 1 - code_text_x(r);
+    return r.x + panes[CELL_CODE].viewport_w - 1 - code_text_x(r);
 }
 
-/* Break the article at the prose pane's text width when it changed, then
- * lay out both scrollbars in their panes' right RMGUI_SCROLL_BAR_WIDTH
- * pixels. */
+/* First break at full width. If overflow reserves a gutter, break again at
+ * the actual viewport width: that second break can only increase height. */
 static void lay_out_panes(void)
 {
     rmgui_rect_t r = node_rect(cell_nodes[CELL_PROSE]);
-    int width = r.w - 2 * dpx(PANE_PAD) - RMGUI_SCROLL_BAR_WIDTH;
+    int width = r.w - 2 * dpx(PANE_PAD);
     size_t i;
 
-    if (width != prose.width)
+    if (prose.width < 0 || r.w != panes[CELL_PROSE].viewport_w +
+                                   panes[CELL_PROSE].vertical.track.w ||
+        r.h != panes[CELL_PROSE].viewport_h ||
+        panes[CELL_PROSE].scale_percent != g.scale_percent)
         break_article(width);
-    SHOW(rmgui_scroll_layout)(&panes[CELL_PROSE], prose.content_h, r.h,
-                              r.x + r.w - RMGUI_SCROLL_BAR_WIDTH, r.y, r.h);
+    panes[CELL_PROSE].scale_percent = panes[CELL_CODE].scale_percent = g.scale_percent;
+    SHOW(rmgui_scroll_layout)(&panes[CELL_PROSE], r.w, prose.content_h, r);
+    width = panes[CELL_PROSE].viewport_w - 2 * dpx(PANE_PAD);
+    if (width != prose.width) {
+        break_article(width);
+        SHOW(rmgui_scroll_layout)(&panes[CELL_PROSE], r.w, prose.content_h, r);
+    }
     r = node_rect(cell_nodes[CELL_CODE]);
-    SHOW(rmgui_scroll_layout)(&panes[CELL_CODE], code_content_h(), r.h,
-                              r.x + r.w - RMGUI_SCROLL_BAR_WIDTH, r.y, r.h);
+    SHOW(rmgui_scroll_layout)(&panes[CELL_CODE], r.w, code_content_h(), r);
     code.text_w = code_text_w(r);
     code.clipped = 0;
     for (i = 0; i < LISTING_LINES; ++i)
@@ -1471,7 +1475,8 @@ static rmgui_rect_t paint_page(const rmgui_layout_snapshot_node_t *node,
     rmgui_draw_rect(&g.fb, clip,
                     focused_pane() == pane ? g.style.colors.focus
                                         : g.style.colors.border);
-    view.w -= panes[pane].bar_w;
+    view.w = panes[pane].viewport_w > 2 ? panes[pane].viewport_w - 2 : 0;
+    view.h = panes[pane].viewport_h > 2 ? panes[pane].viewport_h - 2 : 0;
     return rmgui_rect_intersect(view, node->clip);
 }
 
@@ -1758,11 +1763,11 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node, int pane)
     if (pane == CELL_PROSE)
         used = snprintf(text, sizeof text, "%d lines at %d px, offset %d of %d",
                         prose.line_count, prose.width, s->offset_y,
-                        rmgui_scroll_max_offset(s));
+                        rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y));
     else
         used = snprintf(text, sizeof text, "%s: offset %d of %d, %d of %zu lines clip",
                         rmgui_style_scheme_name(g.scheme), s->offset_y,
-                        rmgui_scroll_max_offset(s), code.clipped, LISTING_LINES);
+                        rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y), code.clipped, LISTING_LINES);
     if (used > 0 && (size_t)used < sizeof text && selection_in(pane, &start, &end))
         (void)snprintf(text + used, sizeof text - (size_t)used,
                        ", %zu bytes selected", end - start);
@@ -2078,17 +2083,16 @@ static int document_hotspots(void)
     for (pane = 0; pane < PANE_COUNT; ++pane) {
         const rmgui_scroll_t *s = &panes[pane];
         (void)snprintf(labels[pane], sizeof labels[pane], "offset=%d max=%d",
-                       s->offset_y, rmgui_scroll_max_offset(s));
+                       s->offset_y, rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y));
         if (push_hotspot(PANE_HOTSPOTS[pane], labels[pane], g.page,
                          node_rect(cell_nodes[pane])) != 0)
             return -1;
     }
     for (pane = 0; pane < PANE_COUNT; ++pane) {
         const rmgui_scroll_t *s = &panes[pane];
-        if (s->thumb_w > 0 && s->thumb_h > 0 &&
+        if (s->vertical.thumb.w > 0 && s->vertical.thumb.h > 0 &&
             push_hotspot("doc-thumb", PANE_HOTSPOTS[pane], g.page,
-                         (rmgui_rect_t){s->thumb_x, s->thumb_y, s->thumb_w,
-                                        s->thumb_h}) != 0)
+                         s->vertical.thumb) != 0)
             return -1;
     }
     return menu_built ? menu_hotspots() : 0;
@@ -2102,7 +2106,7 @@ static void leave_document(void)
     int pane;
     faces_leave();
     for (pane = 0; pane < PANE_COUNT; ++pane) {
-        panes[pane].drag_y = 0;
+        panes[pane].vertical.dragging = 0;
         panes[pane].offset_y = 0;
     }
     prose.width = -1;
@@ -2200,14 +2204,14 @@ const char *rmgui_showcase_doc_line(int index)
                            "refused=%d capped=%d offset=%d max=%d",
                            prose.line_count, ARTICLE_BLOCKS, prose.width, faces,
                            refused_of(prose.faces), prose.capped, s->offset_y,
-                           rmgui_scroll_max_offset(s));
+                           rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y));
         else
             (void)snprintf(g.line, sizeof g.line,
                            "pane=code lines=%zu columns=%d clipped=%d faces=%s "
                            "refused=%d offset=%d max=%d",
                            LISTING_LINES, code.widest, code.clipped, faces,
                            refused_of(CODE_FACES), s->offset_y,
-                           rmgui_scroll_max_offset(s));
+                           rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y));
         return g.line;
     }
     if (index == PANE_COUNT + (int)RMGUI_STYLE_SYNTAX_COUNT)

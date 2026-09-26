@@ -64,19 +64,17 @@ static const pane_row_t PANES[] = {
     {CELL_BOTH, CELL_BOTH_CAPTION, "scroll-both", RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH,
      RMGUI_SCROLL_AXES_BOTH, RMGUI_SCROLL_VISIBILITY_ALWAYS},
     {CELL_X, CELL_X_CAPTION, "scroll-x", RMGUI_LAYOUT_OVERFLOW_SCROLL_X,
-     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_HIDDEN}};
+     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_AUTOMATIC}};
 #define PANE_COUNT (sizeof PANES / sizeof PANES[0])
 
 /* Node index of every cell in the current tree, and the content id counter. */
 static size_t cell_nodes[CELL_COUNT];
 static unsigned content_serial;
 
-/* The host pane's scroll state: key 0, no kernel node behind it. It holds
- * device px, so leaving the page restores it to HOST_BOOT (at the top). */
-#define HOST_BOOT                                                              \
-    {0, RMGUI_SCROLL_AXES_Y, RMGUI_SCROLL_VISIBILITY_AUTOMATIC,                \
-     RMGUI_SCROLL_BAR_WIDTH, 0, 0, 0, 0, 0, 0,                                  \
-     0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+/* Host-owned state persists while the page is open. */
+#define HOST_BOOT {.axes = RMGUI_SCROLL_AXES_Y,                              \
+                   .scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC,           \
+                   .scale_percent = 100}
 static rmgui_scroll_t host = HOST_BOOT;
 
 /* The Top/Bottom buttons' element states (index 0 Top, 1 Bottom). */
@@ -89,12 +87,11 @@ static struct {
     int x, y, offset_x, offset_y;
 } pan = {-1, 0, 0, 0, 0};
 
-/* The last wheel that moved a pane, for the notch readout. */
+/* The last wheel to move either axis, for the readout. */
 static struct {
     const char *pane; /* NULL: none yet */
-    int notches;
-    char axis;
-    int before, after;
+    int notches_x, notches_y;
+    int before_x, before_y, after_x, after_y;
 } last_wheel;
 
 /* Per-frame hotspot labels: one per viewport plus the host pane. */
@@ -131,11 +128,6 @@ static rmgui_scroll_t *state_of(int cell)
                                            node_declared(cell_nodes[cell]).scroll);
 }
 
-/* Largest horizontal offset: the kernel publishes only the vertical one. */
-static int max_offset_x(const rmgui_scroll_t *s)
-{
-    return s->content_w > s->viewport_w ? s->content_w - s->viewport_w : 0;
-}
 
 /* --------------------------------------------------------------- build */
 
@@ -234,10 +226,18 @@ static int add_content(int pane, int cell)
             node_append(&node, pane, &box) != 0)
             return -1;
         for (i = 0; i < GRID_COLUMNS * GRID_ROWS; ++i) {
-            if (add_item((int)box, dpx(GRID_CELL_W), dpx(GRID_CELL_H),
-                         text_slot(NULL, "row %d, column %d",
-                                   i / GRID_COLUMNS + 1,
-                                   i % GRID_COLUMNS + 1)) != 0)
+            size_t cell = 0;
+            int row = i / GRID_COLUMNS + 1, col = i % GRID_COLUMNS + 1;
+            if (add_box((int)box, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(2),
+                        0, 0, &cell) != 0 ||
+                add_item((int)cell, dpx(GRID_CELL_W), dpx(ROW_H),
+                         text_slot(NULL, "ROW %02d / COL %02d", row, col)) != 0 ||
+                add_item((int)cell, dpx(GRID_CELL_W), dpx(ROW_H),
+                         text_slot(NULL, "X %03d-%03d", (col - 1) * GRID_CELL_W,
+                                   col * GRID_CELL_W)) != 0 ||
+                add_item((int)cell, dpx(GRID_CELL_W), dpx(ROW_H),
+                         text_slot(NULL, "Y %03d-%03d", (row - 1) * GRID_CELL_H,
+                                   row * GRID_CELL_H)) != 0)
                 return -1;
         }
         return 0;
@@ -258,7 +258,7 @@ static int add_viewport(int parent, const pane_row_t *row)
     memset(&declaration, 0, sizeof declaration);
     declaration.axes = row->axes;
     declaration.scrollbar = row->scrollbar;
-    declaration.thickness = RMGUI_SCROLL_BAR_WIDTH;
+    declaration.scale_percent = g.scale_percent;
     if (SHOW(rmgui_layout_scroll_declare)(&g.kernel, node.id, &declaration,
                                           &node.scroll) != 0)
         return -1;
@@ -347,31 +347,24 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     static char lines[READOUT_LINES][RMGUI_SHOWCASE_LINE_CAP];
 
     (void)snprintf(lines[0], sizeof lines[0],
-                   "bar %d px (RMGUI_SCROLL_BAR_WIDTH), min thumb %d px "
-                   "(RMGUI_SCROLL_MIN_THUMB), one notch = %d px "
-                   "(RMGUI_SCROLL_WHEEL_STEP)",
-                   SHOW(RMGUI_SCROLL_BAR_WIDTH), SHOW(RMGUI_SCROLL_MIN_THUMB),
-                   SHOW(RMGUI_SCROLL_WHEEL_STEP));
+                   "scale %d%%: bar %d px, min thumb %d px, wheel step %d px",
+                   g.scale_percent, dpx(RMGUI_SCROLL_BAR_WIDTH),
+                   dpx(RMGUI_SCROLL_MIN_THUMB), dpx(RMGUI_SCROLL_WHEEL_STEP));
     if (last_wheel.pane == NULL)
         (void)snprintf(lines[1], sizeof lines[1],
                        "last wheel: none yet. Wheel over a pane, drag its "
                        "thumb, press its track, or drag its content.");
     else
         (void)snprintf(lines[1], sizeof lines[1],
-                       "last wheel: %s, %d notch%s moved %c %d -> %d = %d px "
-                       "per notch (rmgui_scroll_input)",
-                       last_wheel.pane, last_wheel.notches,
-                       last_wheel.notches == 1 || last_wheel.notches == -1 ? "" : "es",
-                       last_wheel.axis, last_wheel.before, last_wheel.after,
-                       last_wheel.notches != 0
-                           ? (last_wheel.after - last_wheel.before) / last_wheel.notches
-                           : 0);
+                       "last wheel %s: detents x=%d y=%d; offsets x=%d->%d y=%d->%d",
+                       last_wheel.pane, last_wheel.notches_x, last_wheel.notches_y,
+                       last_wheel.before_x, last_wheel.after_x,
+                       last_wheel.before_y, last_wheel.after_y);
     paint_lines(node, lines, READOUT_LINES);
 }
 
-/* A viewport's caption: the node's overflow and the kernel-held axes,
- * visibility and offsets, all read back; for a pane that scrolls x, how x
- * moves, since the scrollbar is vertical only. */
+/* A viewport's caption reads live offsets and the unchanged viewport rect
+ * from the same state that lays out both scrollbars. */
 static void paint_viewport_caption(const rmgui_layout_snapshot_node_t *node,
                                    const pane_row_t *row)
 {
@@ -387,17 +380,17 @@ static void paint_viewport_caption(const rmgui_layout_snapshot_node_t *node,
     (void)snprintf(lines[1], sizeof lines[1], "axes %s",
                    named(SCROLL_AXES_NAMES, NAMES_COUNT(SCROLL_AXES_NAMES),
                          (int)s->axes));
-    (void)snprintf(lines[2], sizeof lines[2], "bar %s (%s)",
+    (void)snprintf(lines[2], sizeof lines[2], "bar %s (x:%s y:%s)",
                    named(SCROLL_VISIBILITY_NAMES,
                          NAMES_COUNT(SCROLL_VISIBILITY_NAMES), (int)s->scrollbar),
-                   s->bar_w > 0 ? "shown" : "no bar");
-    (void)snprintf(lines[3], sizeof lines[3], "offset %d,%d of max %d,%d",
-                   s->offset_x, s->offset_y, max_offset_x(s),
-                   SHOW(rmgui_scroll_max_offset)(s));
-    (void)snprintf(lines[4], sizeof lines[4], "%s",
-                   s->axes == RMGUI_SCROLL_AXES_Y
-                       ? ""
-                       : "no horizontal bar in ABI 2: drag to pan x");
+                   s->horizontal.track.w > 0 ? "shown" : "hidden",
+                   s->vertical.track.h > 0 ? "shown" : "hidden");
+    (void)snprintf(lines[3], sizeof lines[3], "offset x=%d/%d y=%d/%d",
+                   s->offset_x, SHOW(rmgui_scroll_max_offset)(s, RMGUI_SCROLL_AXES_X),
+                   s->offset_y, SHOW(rmgui_scroll_max_offset)(s, RMGUI_SCROLL_AXES_Y));
+    (void)snprintf(lines[4], sizeof lines[4], "viewport (%d,%d) %dx%d",
+                   node_rect(cell_nodes[row->cell]).x,
+                   node_rect(cell_nodes[row->cell]).y, s->viewport_w, s->viewport_h);
     paint_lines(node, lines, CAPTION_LINES);
 }
 
@@ -405,19 +398,22 @@ static void paint_host_caption(const rmgui_layout_snapshot_node_t *node)
 {
     static char lines[CAPTION_LINES][RMGUI_SHOWCASE_LINE_CAP];
     int proportional =
-        host.content_h > 0 ? (int)((long long)host.bar_h * host.viewport_h /
-                                   host.content_h)
-                           : 0;
+        host.content_h > 0 ? (int)((long long)host.vertical.track.h * host.viewport_h /
+                                   host.content_h) : 0;
 
     (void)snprintf(lines[0], sizeof lines[0], "host pane: key %llu, no kernel node",
                    (unsigned long long)host.key);
     (void)snprintf(lines[1], sizeof lines[1],
                    "%d lines, rmgui_scroll_layout every frame", HOST_LINES);
-    (void)snprintf(lines[2], sizeof lines[2], "offset %d of max %d",
-                   host.offset_y, SHOW(rmgui_scroll_max_offset)(&host));
+    (void)snprintf(lines[2], sizeof lines[2], "offset x=%d/%d y=%d/%d",
+                   host.offset_x, SHOW(rmgui_scroll_max_offset)(&host, RMGUI_SCROLL_AXES_X),
+                   host.offset_y, SHOW(rmgui_scroll_max_offset)(&host, RMGUI_SCROLL_AXES_Y));
     (void)snprintf(lines[3], sizeof lines[3],
-                   "thumb %d px (proportional %d, floor %d)", host.thumb_h,
-                   proportional, RMGUI_SCROLL_MIN_THUMB);
+                   "thumb %d px (proportional %d, floor %d)",
+                   host.vertical.thumb.h, proportional, dpx(RMGUI_SCROLL_MIN_THUMB));
+    (void)snprintf(lines[4], sizeof lines[4], "viewport (%d,%d) %dx%d",
+                   node_rect(cell_nodes[CELL_HOST]).x,
+                   node_rect(cell_nodes[CELL_HOST]).y, host.viewport_w, host.viewport_h);
     paint_lines(node, lines, CAPTION_LINES);
 }
 
@@ -428,8 +424,8 @@ static void paint_well(const rmgui_layout_snapshot_node_t *node)
         rmgui_paint_box(&g.fb, rmgui_rect_intersect(node->rect, node->clip), &box);
 }
 
-/* The host pane's content: only the lines the viewport shows, each at its
- * content position less offset_y, clipped left of the bar. */
+/* The host pane's visible lines are clipped to the scroll model's viewport,
+ * leaving the right gutter for the library's painted vertical control. */
 static void paint_host(const rmgui_layout_snapshot_node_t *node)
 {
     int line_h = line_height();
@@ -438,7 +434,8 @@ static void paint_host(const rmgui_layout_snapshot_node_t *node)
     int i;
 
     paint_well(node);
-    view.w -= host.bar_w;
+    view.w = host.viewport_w;
+    view.h = host.viewport_h;
     view = rmgui_rect_intersect(view, node->clip);
     for (i = (host.offset_y - dpx(HOST_PAD)) / line_h; i < HOST_LINES; ++i) {
         int y = node->rect.y + dpx(HOST_PAD) + i * line_h - host.offset_y;
@@ -501,35 +498,41 @@ static void paint_scroll(size_t index, const rmgui_layout_snapshot_node_t *node,
 
 /* --------------------------------------------------------------- input */
 
-/* A press the scrollbar did not take grabs the content: moves write the
- * offsets (the kernel clamps and re-arranges on the next frame). */
+/* A press inside the viewport (never either gutter/corner) grabs the content. */
 static int pan_content(int cell, rmgui_scroll_t *s, const rmgui_input_t *in)
 {
+    rmgui_rect_t box;
     switch (in->kind) {
     case RMGUI_INPUT_KIND_POINTER_PRESS:
+        box = node_rect(cell_nodes[cell]);
+        if (in->u.pointer.x < box.x || in->u.pointer.y < box.y ||
+            (int64_t)in->u.pointer.x >= (int64_t)box.x + s->viewport_w ||
+            (int64_t)in->u.pointer.y >= (int64_t)box.y + s->viewport_h)
+            return 0;
         pan.cell = cell;
         pan.x = in->u.pointer.x;
         pan.y = in->u.pointer.y;
         pan.offset_x = s->offset_x;
         pan.offset_y = s->offset_y;
         return 1;
-    case RMGUI_INPUT_KIND_POINTER_MOVE: {
-        int x;
-        if (pan.cell != cell)
-            return 0;
+    case RMGUI_INPUT_KIND_POINTER_MOVE:
+        if (pan.cell != cell) return 0;
         if (s->axes != RMGUI_SCROLL_AXES_Y) {
-            x = pan.offset_x - (in->u.pointer.x - pan.x);
-            s->offset_x = x < 0 ? 0 : x > max_offset_x(s) ? max_offset_x(s) : x;
+            int64_t target = (int64_t)pan.offset_x - ((int64_t)in->u.pointer.x - pan.x);
+            int max = SHOW(rmgui_scroll_max_offset)(s, RMGUI_SCROLL_AXES_X);
+            (void)SHOW(rmgui_scroll_set_offset)(
+                s, RMGUI_SCROLL_AXES_X, (int)(target < 0 ? 0 : target > max ? max : target));
         }
-        if (s->axes != RMGUI_SCROLL_AXES_X)
-            (void)SHOW(rmgui_scroll_set_offset)(s, pan.offset_y -
-                                                       (in->u.pointer.y - pan.y));
+        if (s->axes != RMGUI_SCROLL_AXES_X) {
+            int64_t target = (int64_t)pan.offset_y - ((int64_t)in->u.pointer.y - pan.y);
+            int max = SHOW(rmgui_scroll_max_offset)(s, RMGUI_SCROLL_AXES_Y);
+            (void)SHOW(rmgui_scroll_set_offset)(
+                s, RMGUI_SCROLL_AXES_Y, (int)(target < 0 ? 0 : target > max ? max : target));
+        }
         return 1;
-    }
     case RMGUI_INPUT_KIND_POINTER_RELEASE:
     case RMGUI_INPUT_KIND_POINTER_LEAVE:
-        if (pan.cell != cell)
-            return 0;
+        if (pan.cell != cell) return 0;
         pan.cell = -1;
         return in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE;
     default:
@@ -543,23 +546,21 @@ static int pane_event(int cell, const rmgui_input_t *in)
     rmgui_input_result_t r;
     int before_x, before_y;
 
-    if (s == NULL)
-        return 0;
+    if (s == NULL) return 0;
     before_x = s->offset_x;
     before_y = s->offset_y;
     r = SHOW(rmgui_scroll_input)(s, in);
     note_result(pane_name(cell), r);
-    if (in->kind == RMGUI_INPUT_KIND_WHEEL &&
-        r.kind == RMGUI_INPUT_RESULT_CHANGE) {
-        int along_x = s->axes == RMGUI_SCROLL_AXES_X;
+    if (in->kind == RMGUI_INPUT_KIND_WHEEL && r.kind == RMGUI_INPUT_RESULT_CHANGE) {
         last_wheel.pane = pane_name(cell);
-        last_wheel.notches = in->u.wheel.notches;
-        last_wheel.axis = along_x ? 'X' : 'Y';
-        last_wheel.before = along_x ? before_x : before_y;
-        last_wheel.after = along_x ? s->offset_x : s->offset_y;
+        last_wheel.notches_x = in->u.wheel.notches_x;
+        last_wheel.notches_y = in->u.wheel.notches_y;
+        last_wheel.before_x = before_x;
+        last_wheel.before_y = before_y;
+        last_wheel.after_x = s->offset_x;
+        last_wheel.after_y = s->offset_y;
     }
-    if (r.consumed || in->kind == RMGUI_INPUT_KIND_WHEEL)
-        return r.consumed;
+    if (r.consumed || in->kind == RMGUI_INPUT_KIND_WHEEL) return r.consumed;
     return pan_content(cell, s, in);
 }
 
@@ -571,7 +572,8 @@ static int button_event(size_t index, int cell, const rmgui_input_t *in)
     note_result(cell == CELL_TOP ? "pane-top" : "pane-bottom", r);
     if (r.kind == RMGUI_INPUT_RESULT_ACTIVATE)
         (void)SHOW(rmgui_scroll_set_offset)(
-            &host, cell == CELL_TOP ? 0 : SHOW(rmgui_scroll_max_offset)(&host));
+            &host, RMGUI_SCROLL_AXES_Y,
+            cell == CELL_TOP ? 0 : SHOW(rmgui_scroll_max_offset)(&host, RMGUI_SCROLL_AXES_Y));
     return r.consumed;
 }
 
@@ -595,7 +597,7 @@ static int scroll_event(size_t index, int cell, const rmgui_input_t *in)
 
 static const char *state_label(char *out, size_t cap, const rmgui_scroll_t *s)
 {
-    (void)snprintf(out, cap, "axes=%s bar=%s offset=%d,%d max=%d,%d",
+    (void)snprintf(out, cap, "axes=%s bar=%s offset=%d,%d max=%d,%d view=%dx%d",
                    name_tail(name_of(SCROLL_AXES_NAMES,
                                      NAMES_COUNT(SCROLL_AXES_NAMES), (int)s->axes),
                              strlen("RMGUI_SCROLL_AXES_")),
@@ -603,36 +605,34 @@ static const char *state_label(char *out, size_t cap, const rmgui_scroll_t *s)
                                      NAMES_COUNT(SCROLL_VISIBILITY_NAMES),
                                      (int)s->scrollbar),
                              strlen("RMGUI_SCROLL_VISIBILITY_")),
-                   s->offset_x, s->offset_y, max_offset_x(s),
-                   rmgui_scroll_max_offset(s));
+                   s->offset_x, s->offset_y,
+                   rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_X),
+                   rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y),
+                   s->viewport_w, s->viewport_h);
     return out;
 }
 
-/* One shown thumb; nothing for a pane without a bar (or not in the tree). */
-static int push_thumb(const rmgui_scroll_t *s)
+/* An independent target for each shown thumb. */
+static int push_thumb(const rmgui_scroll_t *s, rmgui_scroll_axes_t axis)
 {
-    rmgui_rect_t thumb;
-    if (s == NULL || s->thumb_w <= 0 || s->thumb_h <= 0)
-        return 0;
-    thumb = (rmgui_rect_t){s->thumb_x, s->thumb_y, s->thumb_w, s->thumb_h};
-    return push_hotspot("scroll-thumb", "", g.page, thumb);
+    const rmgui_scroll_bar_t *bar;
+    if (s == NULL) return 0;
+    bar = axis == RMGUI_SCROLL_AXES_X ? &s->horizontal : &s->vertical;
+    if (bar->thumb.w <= 0 || bar->thumb.h <= 0) return 0;
+    return push_hotspot(axis == RMGUI_SCROLL_AXES_X ? "scroll-thumb-x" : "scroll-thumb-y",
+                        "", g.page, bar->thumb);
 }
 
-/*
- * The first hook after arrange each frame, so the host pane is laid out here
- * from its arranged rect before anything reads its bar: the track is the
- * rect's right RMGUI_SCROLL_BAR_WIDTH pixels. Then the page's targets:
- * scroll-y, scroll-both, scroll-x and scroll-pane (labels carry the live
- * state), scroll-thumb for each shown thumb in the order Y, BOTH, host pane,
- * and pane-top, pane-bottom.
- */
+/* After arrange, lay out the independent host pane against its full rect;
+ * then publish each viewport and actual X/Y thumb independently. */
 static int scroll_hotspots(void)
 {
     rmgui_rect_t r = node_rect(cell_nodes[CELL_HOST]);
     size_t i;
 
-    SHOW(rmgui_scroll_layout)(&host, HOST_LINES * line_height() + 2 * dpx(HOST_PAD), r.h,
-                              r.x + r.w - RMGUI_SCROLL_BAR_WIDTH, r.y, r.h);
+    host.scale_percent = g.scale_percent;
+    SHOW(rmgui_scroll_layout)(&host, r.w,
+                              HOST_LINES * line_height() + 2 * dpx(HOST_PAD), r);
     for (i = 0; i < PANE_COUNT; ++i) {
         const rmgui_scroll_t *s = state_of(PANES[i].cell);
         if (s == NULL ||
@@ -645,8 +645,11 @@ static int scroll_hotspots(void)
                      state_label(pane_labels[PANE_COUNT],
                                  sizeof pane_labels[PANE_COUNT], &host),
                      g.page, r) != 0 ||
-        push_thumb(state_of(CELL_Y)) != 0 || push_thumb(state_of(CELL_BOTH)) != 0 ||
-        push_thumb(&host) != 0 ||
+        push_thumb(state_of(CELL_Y), RMGUI_SCROLL_AXES_Y) != 0 ||
+        push_thumb(state_of(CELL_BOTH), RMGUI_SCROLL_AXES_X) != 0 ||
+        push_thumb(state_of(CELL_BOTH), RMGUI_SCROLL_AXES_Y) != 0 ||
+        push_thumb(state_of(CELL_X), RMGUI_SCROLL_AXES_X) != 0 ||
+        push_thumb(&host, RMGUI_SCROLL_AXES_Y) != 0 ||
         push_hotspot("pane-top", "Top", g.page, node_rect(cell_nodes[CELL_TOP])) != 0 ||
         push_hotspot("pane-bottom", "Bottom", g.page,
                      node_rect(cell_nodes[CELL_BOTTOM])) != 0)
