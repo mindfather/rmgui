@@ -27,5 +27,9 @@ int rmgui_focus_node(const rmgui_layout_t *k, size_t *index);
  * published snapshot's root. -1: not focusable or bad arguments; focus
  * unchanged. */
 int rmgui_focus_set(rmgui_layout_t *k, size_t index);
+/* Clears the focus: afterwards rmgui_focus_node reports none and the next
+ * rmgui_focus_traverse starts from an end. 0, also when nothing was focused;
+ * -1 when k is NULL. */
+int rmgui_focus_clear(rmgui_layout_t *k);
 
 #endif /* RMGUI_FOCUS_H */

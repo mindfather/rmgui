@@ -12,10 +12,12 @@
  *   2. present       — step the host's clock and blit the exported RGBA8
  *                      framebuffer into the canvas, only while the host's
  *                      wake says a frame changes or an event asked for one;
- *   3. forward       — hand pointer and key events to the C entry points;
+ *   3. forward       — hand pointer, context-click, key and command events
+ *                      to the C entry points;
  *   4. deliver       — when the in-canvas EXPORT control produces a verified
  *                      declaration, hand its bytes to the download and
- *                      clipboard transports;
+ *                      clipboard transports, and hand every copy the host
+ *                      makes to the clipboard;
  *   5. accept        — carry the bytes of a picked or pasted file back into
  *                      the host, which DECODES AND VALIDATES them and refuses
  *                      in the canvas if they are not a declaration.
@@ -52,6 +54,14 @@
   /* RMGUI_INPUT_MOD_SHIFT and RMGUI_INPUT_MOD_CTRL (rmgui/core/input.h). */
   var MOD_SHIFT = 1;
   var MOD_CTRL = 2;
+  /* rmgui_showcase_command_t (showcase/rmgui_showcase.h), by the key that
+   * asks for it with Ctrl (Cmd on a Mac). */
+  var COMMANDS = {a: 0, c: 1};
+  var COMMAND_COPY = 1;
+
+  function modsOf(event) {
+    return (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0);
+  }
 
   function boot(module) {
     var width;
@@ -179,7 +189,7 @@
       module.stringToUTF8(text, buffer, bytes + 1);
       module._rmgui_showcase_install_text(buffer, bytes);
       module._free(buffer);
-      kick();
+      settle();
     }
 
     /* Ask for one presented frame at the next animation frame. */
@@ -220,11 +230,14 @@
       image.data.set(module.HEAPU8.subarray(base, base + width * height * 4));
       context.putImageData(image, 0, 0);
       deliver();
+      syncClipboard();
       /* The host's refusal is painted in its own status band; the page's
        * status line repeats the host's words rather than inventing any. */
       refusal = module.UTF8ToString(module._rmgui_showcase_diagnostic());
       if (refusal.length > 0)
         report('refused', 'the host refused that declaration: ' + refusal);
+      else if (clipboardRefusal.length > 0)
+        report('refused', clipboardRefusal);
       else
         report('ready',
                module.UTF8ToString(module._rmgui_showcase_summary_line()));
@@ -252,26 +265,83 @@
       };
     }
 
-    /* Every event hands its input to the host, then asks for one frame. */
+    /*
+     * The host's clipboard reaches the system clipboard once per copy: the
+     * serial changes on every copy the host makes, and whatever handled the
+     * input that made it (or the frame after it) writes the text. A refused
+     * write is reported on the status line until a later write succeeds.
+     */
+    var clipboardSerial = module._rmgui_showcase_clipboard_serial() >>> 0;
+    var clipboardRefusal = '';
+
+    function syncClipboard() {
+      var serial = module._rmgui_showcase_clipboard_serial() >>> 0;
+      var text;
+      if (serial === clipboardSerial) return;
+      clipboardSerial = serial;
+      text = module.UTF8ToString(module._rmgui_showcase_clipboard());
+      if (typeof navigator === 'undefined' ||
+          !navigator.clipboard || !navigator.clipboard.writeText) {
+        clipboardRefusal = 'this browser offers no clipboard to copy to';
+        report('refused', clipboardRefusal);
+        return;
+      }
+      try {
+        navigator.clipboard.writeText(text).then(function () {
+          clipboardRefusal = '';
+        }, function (error) {
+          clipboardRefusal = 'the browser refused the clipboard write: ' + error;
+          report('refused', clipboardRefusal);
+        });
+      } catch (error) {
+        clipboardRefusal = 'the browser refused the clipboard write: ' + error;
+        report('refused', clipboardRefusal);
+      }
+    }
+
+    /* After an event reached the host: its copy, if it made one, and one
+     * frame. */
+    function settle() {
+      syncClipboard();
+      kick();
+    }
+
+    /* Every event hands its input to the host, then asks for one frame. Only
+     * the primary button is a pointer button; the secondary one is the
+     * context click, and the browser's own menu never opens over the sheet.
+     * The modifiers ride with every pointer event. */
     canvas.addEventListener('mousemove', function (event) {
       var point = at(event);
+      module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_move(point.x, point.y);
-      kick();
+      settle();
     });
     canvas.addEventListener('mousedown', function (event) {
       var point = at(event);
       canvas.focus();
+      if (event.button !== 0) return;
+      module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 1);
-      kick();
+      settle();
     });
     canvas.addEventListener('mouseup', function (event) {
       var point = at(event);
+      if (event.button !== 0) return;
+      module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 0);
-      kick();
+      settle();
+    });
+    canvas.addEventListener('contextmenu', function (event) {
+      var point = at(event);
+      event.preventDefault();
+      module._rmgui_showcase_pointer_mods(modsOf(event));
+      module._rmgui_showcase_pointer_move(point.x, point.y);
+      module._rmgui_showcase_context_click(point.x, point.y);
+      settle();
     });
     canvas.addEventListener('mouseleave', function () {
       module._rmgui_showcase_pointer_leave();
-      kick();
+      settle();
     });
     /* One wheel event is one notch in the direction it scrolls: positive
      * moves content toward its end, as rmgui_input_t's WHEEL says. */
@@ -281,7 +351,7 @@
       event.preventDefault();
       if (notches === 0) return;
       module._rmgui_showcase_wheel(point.x, point.y, notches);
-      kick();
+      settle();
     }, {passive: false});
     /* Printable input goes to the host as UTF-8 bytes: a length-1 `key` is a
      * codepoint the focused field should receive, and the host drops it when
@@ -295,20 +365,36 @@
       module._free(buffer);
     }
 
+    /* Ctrl/Cmd+A and Ctrl/Cmd+C are the live page's commands when it takes
+     * them; the browser keeps them otherwise. */
     canvas.addEventListener('keydown', function (event) {
       var name = event.key;
+      var command = name.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && command in COMMANDS) {
+        if (module._rmgui_showcase_command(COMMANDS[command]) === 1)
+          event.preventDefault();
+        settle();
+        return;
+      }
       if (name in KEYS) {
         event.preventDefault();
-        module._rmgui_showcase_key(KEYS[name],
-            (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0));
-        kick();
+        module._rmgui_showcase_key(KEYS[name], modsOf(event));
+        settle();
         return;
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (Array.from(event.key).length !== 1) return;
       event.preventDefault();
       type(event.key);
-      kick();
+      settle();
+    });
+    /* The browser's own Copy (its menu bar, or a key it handled) while the
+     * sheet has the keyboard is the page's COPY when the page takes it. */
+    document.addEventListener('copy', function (event) {
+      if (document.activeElement !== canvas) return;
+      if (module._rmgui_showcase_command(COMMAND_COPY) === 1)
+        event.preventDefault();
+      settle();
     });
 
     /* The two ways a browser can hand a file's bytes to a page. Both end in

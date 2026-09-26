@@ -11,14 +11,14 @@
   rmgui-showcase.js/.wasm pair sit side by side and are found by relative
   URL, so any static file server can serve the directory at any path.
 
-  JavaScript here is boot, canvas presentation, forwarding pointer/key
-  events, and the transports for a declaration — the clipboard/download side
-  for one the C host already produced and verified, and the file-pick/paste
-  side for one an operator hands back. The import is transport only: the
-  bytes go straight to the host, which DECODES AND VALIDATES them and refuses
-  in-canvas when they are not a declaration. No style parsing, no DOM program
-  or configuration UI, no layout in JS — the C host owns all of it, including
-  every playground control, which is painted inside the canvas like any other
+  JavaScript here boots the canvas, presents the framebuffer, forwards
+  pointer, context-click, key and command events, and carries the host's
+  copies to the system clipboard. The only DOM control is the file picker:
+  it carries bytes to rmgui_showcase_install_text and nothing else. The
+  import is transport only: its bytes go straight to the host, which
+  DECODES AND VALIDATES them and refuses in-canvas when they are not a
+  declaration. No style parsing, DOM program or layout in JS — the C host
+  owns every playground control, painted inside the canvas like any other
   element.
 -->
 <html lang="en">

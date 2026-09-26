@@ -54,6 +54,16 @@ static struct {
     int window_minimized;         /* the live window shows its title bar only */
     int window_action;            /* last ACTION control, -1 none */
     int menu_action;              /* last picked action, -1 none */
+    /* The CONTEXT_MENU page's live menu is either docked in the live row or,
+     * after a right click, a POPUP layer placed at menu_x,menu_y (device
+     * px). menu_return_focus is the node id that held the focus when it
+     * opened (0: none). While menu_focus_pending, the next build hands the
+     * focus to menu_focus (0: none) instead of keeping what held it. */
+    int menu_open;
+    int menu_x, menu_y;
+    uint64_t menu_return_focus;
+    int menu_focus_pending;
+    uint64_t menu_focus;
     int tab_focus_mode;           /* last rmgui_tab_select mode, -1 none */
     uint64_t tab_focus_target;    /* where that select sent the focus */
     uint64_t enter_focus;         /* focus the next build hands to the panel */
@@ -135,6 +145,8 @@ void reset_live_elements(void)
     ex.window_minimized = 0;
     ex.window_action = -1;
     ex.menu_action = -1;
+    ex.menu_open = 0;
+    ex.menu_focus_pending = 0;
     ex.tab_focus_mode = -1;
     ex.tab_focus_target = 0;
     ex.enter_focus = 0;
@@ -267,13 +279,23 @@ static int state_label_width(void)
     return rmgui_font_measure(&g.font, name, strlen(name), body_px()) + dpx(8);
 }
 
+/* 1 while the CONTEXT_MENU page's live menu is open as a popup rather than
+ * docked in its live row. */
+static int menu_is_popped(void)
+{
+    return page_is_class(g.page) &&
+           page_class(g.page) == RMGUI_STYLE_CLASS_CONTEXT_MENU && ex.menu_open;
+}
+
 /* The live element of one page, with the state-set label and the DISABLED
- * toggle beside it. */
+ * toggle beside it. A popped menu leaves an empty cell of its own size in
+ * the row, so the row does not re-place while it is open. */
 static int add_live_row(int parent, const specimen_decl_t *live)
 {
     rmgui_layout_node_t row = node_new(node_id(TAG_ROW, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_layout_node_t label = node_new(node_id(TAG_LABEL, 1u), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t toggle = node_new(node_id(TAG_TOGGLE, 0), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    rmgui_layout_node_t dock = node_new(node_id(TAG_LABEL, 2u), RMGUI_LAYOUT_NODE_KIND_FIXED);
     size_t row_index = 0;
     size_t index = 0;
 
@@ -281,7 +303,10 @@ static int add_live_row(int parent, const specimen_decl_t *live)
     row.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&row, parent, &row_index) != 0)
         return -1;
-    if (add_specimen((int)row_index, live, NULL) != 0)
+    dock.preferred_w = live->preferred_w;
+    dock.preferred_h = live->preferred_h;
+    if (menu_is_popped() ? node_append(&dock, (int)row_index, NULL) != 0
+                         : add_specimen((int)row_index, live, NULL) != 0)
         return -1;
     label.preferred_w = state_label_width();
     label.preferred_h = rmgui_font_line_height(body_px());
@@ -727,15 +752,19 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
     case RMGUI_STYLE_CLASS_TAB:
         return add_tab_extras(parent, rs);
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
+        if (add_paragraph(parent,
+                          text_slot(NULL, "Right-click anywhere on this page: "
+                                          "the menu opens at the pointer."),
+                          -1, 0, 0, 0) != 0)
+            return -1;
         return add_paragraph(
             parent,
             text_slot(NULL,
-                      "The RMGui context-menu element owns Cut, Copy, Paste "
-                      "and Select all in that order. The live state set is "
-                      "applied to Copy; Paste is disabled to demonstrate the "
-                      "same combinable state model, and picking an action "
-                      "emits it. Each action's rect is outlined on the "
-                      "menu."),
+                      "Cut, Copy, Paste and Select all, in a POPUP layer "
+                      "placed AT_POINTER and kept inside the window: Up/Down "
+                      "and Enter or a click pick, Escape or a click outside "
+                      "close. Copy shows the live state set; Paste is "
+                      "disabled."),
             -1, 1, 0, 0);
     case RMGUI_STYLE_CLASS_WINDOW_FRAME:
         return add_paragraph(parent,
@@ -754,6 +783,39 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
     default:
         return -1;
     }
+}
+
+/*
+ * The popped live menu: a POPUP layer, an overlay child of the page's LAYER
+ * root placed AT_POINTER at the right click (the kernel keeps it inside the
+ * layer), holding the live specimen. The focus the open or the close
+ * decided replaces the one remember_focus kept.
+ */
+static int add_menu_popup(const specimen_decl_t *live)
+{
+    rmgui_layout_overlay_t overlay;
+    rmgui_layout_node_t popup = node_new(node_id(TAG_OVERLAY, 1u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    uint16_t handle = 0;
+    size_t popup_index = 0;
+    size_t live_index = 0;
+
+    memset(&overlay, 0, sizeof overlay);
+    overlay.id = popup.id;
+    overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
+    overlay.placement = RMGUI_LAYOUT_PLACE_AT_POINTER;
+    overlay.pointer_x = ex.menu_x;
+    overlay.pointer_y = ex.menu_y;
+    if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
+        return -1;
+    popup.overlay = handle;
+    popup.preferred_w = live->preferred_w;
+    popup.preferred_h = live->preferred_h;
+    if (node_append(&popup, (int)g.root, &popup_index) != 0 ||
+        add_specimen((int)popup_index, live, &live_index) != 0)
+        return -1;
+    if (ex.menu_focus_pending)
+        ex.menu_focus = node_declared(live_index).id;
+    return 0;
 }
 
 /*
@@ -776,8 +838,14 @@ static int add_class_body(int sheet)
         declare_live(class_id, &rs, &live) != 0 ||
         add_live_row(sheet, &live) != 0 || add_emit_band(sheet) != 0 ||
         add_class_extras(sheet, class_id, &rs,
-                         g.specimen_nodes[g.live_specimen]) != 0)
+                         g.live_specimen >= 0 ? g.specimen_nodes[g.live_specimen]
+                                              : 0u) != 0 ||
+        (menu_is_popped() && add_menu_popup(&live) != 0))
         return -1;
+    if (ex.menu_focus_pending) {
+        g.focus_id = ex.menu_focus;
+        ex.menu_focus_pending = 0;
+    }
     if (class_id != RMGUI_STYLE_CLASS_WINDOW_FRAME)
         return add_readout(sheet, class_id);
     lower.gap = dpx(MARGIN);
@@ -816,6 +884,92 @@ static void window_action(int control)
     } else {
         emit_value("activate", "control=close");
     }
+}
+
+/* Closes the popped menu, which docks back in its row. A close the keyboard
+ * or a pick made hands the focus back to what held it when the menu opened;
+ * a press outside leaves the focus to the click it begins. */
+static void close_menu(const rmgui_input_t *in)
+{
+    ex.menu_open = 0;
+    ex.menu_focus_pending = in->kind != RMGUI_INPUT_KIND_POINTER_PRESS;
+    ex.menu_focus = ex.menu_return_focus;
+    g.structure_dirty = 1;
+    emit_value("close", "at=%d,%d", ex.menu_x, ex.menu_y);
+}
+
+/* 1 when `in` dismisses a menu arranged at `rect`: Escape, or a press
+ * outside it. A DISABLED menu reports neither, but a popped one must still
+ * close. */
+static int dismisses_menu(rmgui_rect_t rect, const rmgui_input_t *in)
+{
+    if (in->kind == RMGUI_INPUT_KIND_KEY)
+        return in->u.key.key == RMGUI_INPUT_KEY_ESCAPE;
+    return in->kind == RMGUI_INPUT_KIND_POINTER_PRESS &&
+           !rect_contains(rect, in->u.pointer.x, in->u.pointer.y);
+}
+
+/* The live menu arranged at `rect`: a pick is emitted, and a pick or a
+ * dismissal closes it when it is popped. Docked, it stays shown, so the
+ * pointer resting on it hovers it again. */
+static rmgui_input_result_t deliver_menu(rmgui_rect_t rect,
+                                         const rmgui_input_t *in)
+{
+    rmgui_input_result_t r;
+    rmgui_style_resolved_t rs;
+    rmgui_input_t move;
+
+    memset(&r, 0, sizeof r);
+    if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return r;
+    r = SHOW(rmgui_context_menu_input)(&g.menu, &rs, rect, in);
+    if (r.kind == RMGUI_INPUT_RESULT_ACTION) {
+        ex.menu_action = r.value;
+        emit_value("activate", "action=%s",
+                   SHOW(rmgui_context_menu_action_label)(
+                       (rmgui_context_menu_action_t)r.value));
+    }
+    if (menu_is_popped()) {
+        if (r.kind == RMGUI_INPUT_RESULT_ACTION || r.kind == RMGUI_INPUT_RESULT_CANCEL ||
+            dismisses_menu(rect, in)) {
+            if (in->kind == RMGUI_INPUT_KIND_KEY)
+                r.consumed = 1;
+            close_menu(in);
+        }
+        return r;
+    }
+    if (r.kind != RMGUI_INPUT_RESULT_ACTION && r.kind != RMGUI_INPUT_RESULT_CANCEL)
+        return r;
+    move = pointer_event(RMGUI_INPUT_KIND_POINTER_MOVE, g.pointer_x, g.pointer_y);
+    if (g.pointer_inside)
+        (void)rmgui_context_menu_input(&g.menu, &rs, rect, &move);
+    return r;
+}
+
+/*
+ * A right click on the CONTEXT_MENU page's body pops the live menu up at
+ * (x, y), or moves it there when it is already open; one on the open menu
+ * itself does nothing. The focus moves into the menu and returns to what
+ * held it when the menu closes.
+ */
+static int class_context(int x, int y)
+{
+    int focused = focused_node();
+
+    if (!page_is_class(g.page) || page_class(g.page) != RMGUI_STYLE_CLASS_CONTEXT_MENU)
+        return 0;
+    if (menu_is_popped() && g.live_specimen >= 0 &&
+        rect_contains(g.specimens[g.live_specimen].rect, x, y))
+        return 1;
+    if (!menu_is_popped())
+        ex.menu_return_focus = focused >= 0 ? node_declared((size_t)focused).id : 0u;
+    ex.menu_open = 1;
+    ex.menu_x = x;
+    ex.menu_y = y;
+    ex.menu_focus_pending = 1;
+    g.structure_dirty = 1;
+    emit_value("open", "at=%d,%d", x, y);
+    return 1;
 }
 
 /* The live element's input function, and what the page does with each
@@ -881,26 +1035,7 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
         r = SHOW(rmgui_tab_input)(&g.live_tab, &rect, in);
         break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL,
-                    &rs) != 0)
-            break;
-        r = SHOW(rmgui_context_menu_input)(&g.menu, &rs, rect, in);
-        if (r.kind == RMGUI_INPUT_RESULT_ACTION) {
-            ex.menu_action = r.value;
-            emit_value("activate", "action=%s",
-                       SHOW(rmgui_context_menu_action_label)(
-                           (rmgui_context_menu_action_t)r.value));
-        }
-        if (r.kind == RMGUI_INPUT_RESULT_ACTION ||
-            r.kind == RMGUI_INPUT_RESULT_CANCEL) {
-            /* The menu is a permanent specimen, not a popup the pick
-             * closes: it stays shown, so the pointer resting on it hovers
-             * it again. */
-            rmgui_input_t move = pointer_event(RMGUI_INPUT_KIND_POINTER_MOVE,
-                                               g.pointer_x, g.pointer_y);
-            if (g.pointer_inside)
-                (void)rmgui_context_menu_input(&g.menu, &rs, rect, &move);
-        }
+        r = deliver_menu(rect, in);
         break;
     case RMGUI_STYLE_CLASS_WINDOW_FRAME:
         if (!g.frame_chrome_valid)
@@ -1482,11 +1617,12 @@ static void readout_menu(readout_t *out, const rmgui_style_resolved_t *rs)
                 SHOW(rmgui_context_menu_action_label)(a), r.x, r.y, r.w, r.h,
                 states);
     }
-    readout(out, 1, "picked=%s",
+    readout(out, 1, "picked=%s, %s %d,%d",
             ex.menu_action >= 0
                 ? named(CONTEXT_MENU_ACTION_NAMES,
                         NAMES_COUNT(CONTEXT_MENU_ACTION_NAMES), ex.menu_action)
-                : "-");
+                : "-",
+            menu_is_popped() ? "popped up at" : "docked at", menu.x, menu.y);
 }
 
 static void paint_readout(const rmgui_layout_snapshot_node_t *node)
@@ -1564,4 +1700,4 @@ static void class_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
 /* The eight class pages share one body builder; their specimens are painted
  * and routed by the page frame, their exhibit cells by these hooks. */
 const page_hooks_t CLASS_PAGE = {add_class_body, class_paint, class_event,
-                                 class_hotspots, NULL, NULL, NULL};
+                                 class_hotspots, NULL, NULL, class_context};

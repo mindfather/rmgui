@@ -189,13 +189,36 @@ rmgui_input_t pointer_event(rmgui_input_kind_t kind, int x, int y)
     return in;
 }
 
+/* 1 when the live element is inside a published POPUP layer: its popup is
+ * the element itself. */
+static int live_is_popped(void)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    int index;
+    int depth;
+    size_t i;
+
+    if (snapshot == NULL || live_class() != RMGUI_STYLE_CLASS_CONTEXT_MENU)
+        return 0;
+    index = (int)g.specimen_nodes[g.live_specimen];
+    for (depth = 0; index >= 0 && depth <= RMGUI_LAYOUT_MAX_DEPTH; ++depth) {
+        for (i = 0; i < snapshot->overlay_count; ++i) {
+            if (snapshot->overlay_layers[i].node == (uint16_t)index &&
+                snapshot->overlay_layers[i].mode == RMGUI_LAYOUT_OVERLAY_MODE_POPUP)
+                return 1;
+        }
+        index = rmgui_layout_links(&g.kernel, (size_t)index).parent;
+    }
+    return 0;
+}
+
 /* The target whose popup is open: while published it sees every press, wheel
  * and key first. */
 static target_t popup_target(void)
 {
     int choice;
 
-    if (g.dropdown.open)
+    if (g.dropdown.open || live_is_popped())
         return TARGET_LIVE;
     for (choice = 0; choice < CHOICE_COUNT; ++choice) {
         if (g.choice_dropdown[choice].open)
@@ -425,10 +448,20 @@ static void sync_focus(void)
     }
 }
 
-static void set_focus(int index)
+/*
+ * Focus follows a completed primary click: the focusable node it completed
+ * on (`index`) takes it; any other click (index -1, a node that takes no
+ * focus, or one an open popup's scope refuses) clears it, together with the
+ * ids that would carry it across the next rebuild.
+ */
+static void click_focus(int index)
 {
-    if (index >= 0)
-        (void)SHOW(rmgui_focus_set)(&g.kernel, (size_t)index);
+    if (index < 0 || SHOW(rmgui_focus_set)(&g.kernel, (size_t)index) != 0) {
+        (void)SHOW(rmgui_focus_clear)(&g.kernel);
+        g.focus_id = 0;
+        g.focus_invoker = 0;
+        g.focus_in_settings = 0;
+    }
     sync_focus();
 }
 
@@ -591,8 +624,9 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
         g.roles[g.press_node].role == ROLE_VAR_TRACK) {
         /* The drag installed every value the pointer passed through, so the
          * release only ends it — re-writing the same value here would count a
-         * second edit for one gesture. */
+         * second edit for one gesture. A track takes no focus. */
         end_page_press(0);
+        click_focus(-1);
         rmgui_showcase_pointer_move(x, y);
         return;
     }
@@ -601,9 +635,12 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
                             : RMGUI_INPUT_KIND_POINTER_RELEASE,
                        x, y);
     /* A page element holding the press owns its release wherever it lands:
-     * the window owns only presses that began on its chrome. */
+     * the window owns only presses that began on its chrome, whose controls
+     * take no focus. */
     if ((down || g.press_target == TARGET_NONE) && settings_pointer(&in)) {
         end_page_press(down);
+        if (!down)
+            click_focus(-1);
         return;
     }
     hit = g.hover_node;
@@ -631,11 +668,13 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
          * Focus follows the completed click, not the press: pressing a
          * control is a gesture that can still be abandoned, and the state
          * label must report HOVER+PRESSED while it is in flight rather than
-         * claiming the focus too early. An open popup's scope refuses it.
+         * claiming the focus too early.
          */
-        set_focus(hit);
+        click_focus(hit);
         if (g.press_target == TARGET_HOST)
             activate_host(hit);
+    } else {
+        click_focus(-1);
     }
     if (g.press_target != TARGET_HOST)
         r = deliver(g.press_target, g.press_exhibit, &in);

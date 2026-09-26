@@ -927,8 +927,21 @@ const char *rmgui_showcase_scale_line(void)
 
 int rmgui_showcase_context_click(int x, int y)
 {
-    if (!g.ready || PAGES[g.page].hooks->context == NULL)
+    const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(&g.kernel);
+    size_t body = 0;
+    size_t i;
+
+    if (!g.ready || s == NULL || PAGES[g.page].hooks->context == NULL ||
+        rmgui_layout_find(&g.kernel, node_id(TAG_BODY, 0), &body) != 0 ||
+        body >= s->node_count || !rmgui_layout_contains(&s->nodes[body], x, y))
         return 0;
+    /* The Settings window is opaque to a right click as to every other. */
+    for (i = 0; i < s->paint_count; ++i) {
+        size_t index = s->paint_order[i];
+        if (g.roles[index].role == ROLE_SETTINGS &&
+            rmgui_layout_contains(&s->nodes[index], x, y))
+            return 0;
+    }
     return PAGES[g.page].hooks->context(x, y) == 1;
 }
 

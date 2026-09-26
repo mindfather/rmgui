@@ -124,3 +124,11 @@ int rmgui_focus_set(rmgui_layout_t *k, size_t index)
     k->focus_node = index + 1u;
     return 0;
 }
+
+int rmgui_focus_clear(rmgui_layout_t *k)
+{
+    if (!k)
+        return -1;
+    k->focus_node = 0;
+    return 0;
+}

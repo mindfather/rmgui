@@ -548,6 +548,12 @@ static void test_focus_traversal(void)
     assert(rmgui_focus_node(&g_k, &got) == 0 && got == c);
     assert(rmgui_focus_set(&g_k, b) == -1);                            /* not focusable */
     assert(rmgui_focus_set(&g_k, a) == 0 && rmgui_focus_node(&g_k, &got) == 0 && got == a);
+    /* Cleared, nothing is focused and traversal restarts at the first node
+     * (from a it would reach c). */
+    assert(rmgui_focus_clear(&g_k) == 0 && rmgui_focus_node(&g_k, &got) == -1);
+    assert(rmgui_focus_clear(&g_k) == 0 && rmgui_focus_node(&g_k, &got) == -1);
+    assert(rmgui_focus_traverse(&g_k, root, RMGUI_FOCUS_DIRECTION_NEXT, &got) == 0 && got == a);
+    assert(rmgui_focus_clear(NULL) == -1);
 }
 
 /* A popup anchored below a node is placed there (RMGUI_LAYOUT_OVERLAY_GAP

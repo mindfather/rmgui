@@ -375,10 +375,13 @@ receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=END mods=CTRL target=FI
     receipt_has "$f" 2 '^rmgui-showcase: EMIT n=0 event=submit ' ||
     fail "x-field: typing, deletion, the modified keys and the SUBMIT of the adopted text did not all land"
 
+# The actions are picked from the popup after a context click, not from the
+# docked demonstration: the popup is the menu a user actually opens. Paste
+# stays open because it is disabled; the next action uses that same popup.
 f=$out/x-menu.txt
 set -- --page 7
 for action in $(enum_members RMGUI_CONTEXT_MENU_ACTION_CUT | grep -v '_COUNT$'); do
-    set -- "$@" --click "menu-action:$(enum_index "$action")" --receipt
+    set -- "$@" --context 500,400 --click "menu-action:$(enum_index "$action")" --receipt
 done
 show x-menu "$@" || fail "x-menu did not run"
 for action in $(enum_members RMGUI_CONTEXT_MENU_ACTION_CUT | grep -v '_COUNT$'); do
