@@ -259,6 +259,10 @@ $(N)/include/rmgui/%.h: rmgui/elements/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(N)/include/rmgui/%.h: rmgui/effects/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(W)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
@@ -268,6 +272,10 @@ $(W)/include/rmgui/%.h: rmgui/core/%.h
 	cp $< $@
 
 $(W)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/effects/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -283,6 +291,10 @@ $(E)/include/rmgui/%.h: rmgui/elements/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(E)/include/rmgui/%.h: rmgui/effects/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(X)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
@@ -295,6 +307,10 @@ $(X)/include/rmgui/%.h: rmgui/elements/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(X)/include/rmgui/%.h: rmgui/effects/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(S)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
@@ -304,6 +320,10 @@ $(S)/include/rmgui/%.h: rmgui/core/%.h
 	cp $< $@
 
 $(S)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/effects/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -386,6 +406,9 @@ $(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
+$(N)/test-motion: $(N)/tests/motion.o $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) -o $@ $(N)/tests/motion.o $(N_LINK)
+
 $(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/consumer.o $(W_LINK)
 
@@ -394,6 +417,9 @@ $(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a $(W)/libckd
 
 $(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W_CONFORMANCE_OBJS) $(W_LINK)
+
+$(W)/test-motion.js: $(W)/tests/motion.o $(W)/librmgui.a $(W)/libckdl.a
+	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/motion.o $(W_LINK)
 
 $(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a $(E)/libckdl.a
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
@@ -407,12 +433,21 @@ $(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E_CONFORMANCE_OBJS) $(E_LINK)
 
+$(E)/test-motion.js: $(E)/tests/motion.o $(E)/librmgui.a $(E)/libckdl.a
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
+	    $(E)/tests/motion.o $(E_LINK)
+
 $(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a $(S)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $(S)/tests/consumer.o $(S_LINK)
 
+$(S)/test-motion: $(S)/tests/motion.o $(S)/librmgui.a $(S)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $(S)/tests/motion.o $(S_LINK)
+
+# test-motion --digest prints one line hashing a fixed motion scene; every
+# target's line must equal the native one.
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
-              $(N)/test-stb-provider $(N)/test-conformance
+              $(N)/test-stb-provider $(N)/test-conformance $(N)/test-motion
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(NATIVE_NM)' $(N)/librmgui.a
@@ -423,9 +458,11 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
 	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
+	$(N)/test-motion
+	$(N)/test-motion --digest > $(N)/motion.digest
 
 check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
-            $(W)/test-conformance.js
+            $(W)/test-conformance.js $(W)/test-motion.js
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
@@ -435,9 +472,13 @@ check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(W)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(W)/conformance
+	$(NODE) $(W)/test-motion.js
+	$(NODE) $(W)/test-motion.js --digest > $(W)/motion.digest
+	cmp $(N)/motion.digest $(W)/motion.digest
 
 check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
-               $(E)/test-stb-provider.js $(E)/test-conformance.js
+               $(E)/test-stb-provider.js $(E)/test-conformance.js \
+               $(E)/test-motion.js
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' \
 	    $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
@@ -447,6 +488,9 @@ check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(E)/test-conformance.js
 	sh tests/parity.sh $(N)/conformance $(E)/conformance
+	$(NODE) $(E)/test-motion.js
+	$(NODE) $(E)/test-motion.js --digest > $(E)/motion.digest
+	cmp $(N)/motion.digest $(E)/motion.digest
 
 # Every archive under the strict flags, then each package's installed
 # headers (exactly the public set, each self-contained) and its symbol
@@ -461,9 +505,11 @@ check-lib: native wasm wasm-eh windows-x86_64 native-san
 
 # The consumer under both sanitizers, each made fatal: UBSan recovers and
 # exits 0 unless halt_on_error is set.
-check-native-san: native-san $(S)/test-consumer
+check-native-san: native-san $(S)/test-consumer $(S)/test-motion
 	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 	    $(S)/test-consumer
+	env ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+	    $(S)/test-motion
 
 # ------------------------------------------------------------ showcase
 
@@ -527,4 +573,6 @@ clean:
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
          $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
          $(W)/tests/stb_provider.d $(E)/tests/consumer.d \
-         $(E)/tests/stb_provider.d $(S)/tests/consumer.d
+         $(E)/tests/stb_provider.d $(S)/tests/consumer.d \
+         $(N)/tests/motion.d $(W)/tests/motion.d $(E)/tests/motion.d \
+         $(S)/tests/motion.d

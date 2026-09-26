@@ -122,4 +122,13 @@ void rmgui_draw_bevel_raised(rmgui_fb_t *fb, rmgui_rect_t rect,
 void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, rmgui_rect_t rect,
                                rmgui_color_t light, rmgui_color_t dark);
 
+/*
+ * How a colour at coverage a combines with the pixel under it:
+ *   OVER  the straight-over rule above (what rmgui_draw_fill_rect does);
+ *   ADD   each colour channel becomes min(255, dst + round(a*src/255)) and
+ *         alpha becomes min(255, dst_alpha + a): light accumulates.
+ * Used by the effect painters (layer.h, particle.h, backdrop.h).
+ */
+typedef enum { RMGUI_DRAW_MODE_OVER, RMGUI_DRAW_MODE_ADD } rmgui_draw_mode_t;
+
 #endif /* RMGUI_DRAW_H */

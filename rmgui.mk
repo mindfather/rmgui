@@ -21,8 +21,8 @@
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
-# Library translation units: 27 core units (the version record among them)
-# and 9 element units.
+# Library translation units: 27 core units (the version record among them),
+# 9 element units and 1 effect unit.
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
@@ -41,7 +41,8 @@ RMGUI_SRCS = \
     rmgui/elements/button.c rmgui/elements/choice.c rmgui/elements/slider.c \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
-    rmgui/elements/window_frame.c
+    rmgui/elements/window_frame.c \
+    rmgui/effects/motion.c
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
 # (basenames are unique); consumers include <rmgui/rmgui.h> or any single
@@ -56,7 +57,8 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/elements/button.h rmgui/elements/choice.h rmgui/elements/slider.h \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
     rmgui/elements/field.h rmgui/elements/context_menu.h \
-    rmgui/elements/window_frame.h
+    rmgui/elements/window_frame.h \
+    rmgui/effects/motion.h
 
 # Implementation seams; never installed, never included by a consumer.
 RMGUI_PRIVATE_HEADERS = \
@@ -73,7 +75,7 @@ CKDL_SRCS = \
 
 # One compiler contract for every target and every unit, library or test.
 RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2
-RMGUI_CPPFLAGS = -Irmgui -Irmgui/core -Irmgui/elements \
+RMGUI_CPPFLAGS = -Irmgui -Irmgui/core -Irmgui/elements -Irmgui/effects \
                  -isystem vendor/stb -isystem vendor/ckdl/include
 
 # The consumer link contract is `librmgui.a libckdl.a $(RMGUI_LDLIBS)`,
