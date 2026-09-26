@@ -1235,4 +1235,4 @@ const char *rmgui_showcase_effects_line(void)
 }
 
 const page_hooks_t EFFECTS_PAGE = {build_effects, paint_effects, event_effects,
-                                   hotspots_effects, leave_effects, advance_effects};
+                                   hotspots_effects, leave_effects, advance_effects, NULL};

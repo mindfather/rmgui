@@ -92,6 +92,8 @@
 /* The encoded declaration is ~4 KB; the cap leaves room for a schema that
  * grows without the page silently truncating an export. */
 #define RMGUI_SHOWCASE_EXPORT_CAP 16384
+/* Bytes the showcase clipboard holds, its NUL included. */
+#define RMGUI_SHOWCASE_CLIPBOARD_CAP 16384
 /*
  * Whether a program bundle, run by an embedding runtime, can author the
  * vocabulary entry a specimen shows. The labels are informational: the
@@ -526,6 +528,21 @@ const char *rmgui_showcase_hotspot_line(int index);
 /* Input. Coordinates are sheet pixels; the host owns state selection. */
 void rmgui_showcase_pointer_move(int x, int y);
 void rmgui_showcase_pointer_button(int x, int y, int down);
+/*
+ * A secondary (context) click at device px (x, y): the live page's context
+ * action there, if any. 1 when something consumed it, else 0 (and the host
+ * may show nothing). Not a primary press: it neither focuses nor activates.
+ */
+int rmgui_showcase_context_click(int x, int y);
+/*
+ * The showcase clipboard: the last text a page copied (NUL-terminated, ""
+ * before any copy) and a serial that changes on every copy, so a host
+ * forwards each copy to the system clipboard exactly once.
+ */
+const char *rmgui_showcase_clipboard(void);
+unsigned rmgui_showcase_clipboard_serial(void);
+/* "serial=<n> bytes=<n> fnv=<8 hex>" over the clipboard's bytes. */
+const char *rmgui_showcase_clipboard_line(void);
 void rmgui_showcase_pointer_leave(void);
 /*
  * A wheel turn of `notches` detents (positive moves content toward its end)

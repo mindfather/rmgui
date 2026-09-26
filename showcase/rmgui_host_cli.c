@@ -430,6 +430,9 @@ static void receipt(void)
     emit(line);
     (void)snprintf(line, sizeof line, "SCALE %s", rmgui_showcase_scale_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "CLIPBOARD %s",
+                   rmgui_showcase_clipboard_line());
+    emit(line);
 }
 
 /* The exhibit record: every public identifier shown so far, and where, then
@@ -472,7 +475,8 @@ static void usage(void)
             "usage: rmgui-showcase [--size WxH] [--scale PCT] [--page N]\n"
             "                      [--resize WxH[@PCT]]\n"
             "                      [--pointer X,Y|NAME|@DX,DY] [--press] [--release]\n"
-            "                      [--click X,Y|NAME] [--leave] [--wheel N]\n"
+            "                      [--click X,Y|NAME] [--context X,Y|NAME]\n"
+            "                      [--leave] [--wheel N]\n"
             "                      [--advance MS] [--seed N]\n"
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
             "                      [--text STRING] [--receipt] [--exhibits]\n"
@@ -584,6 +588,13 @@ int main(int argc, char **argv)
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --click");
+        } else if (strcmp(arg, "--context") == 0 && i + 1 < argc) {
+            if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
+                return fail("--context wants X,Y or a published hotspot name");
+            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            (void)rmgui_showcase_context_click(pointer_x, pointer_y);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --context");
         } else if (strcmp(arg, "--leave") == 0) {
             rmgui_showcase_pointer_leave();
             if (rmgui_showcase_frame() != 0)

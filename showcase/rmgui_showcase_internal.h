@@ -222,7 +222,11 @@ typedef enum { PAGE_KIND_CLASS, PAGE_KIND_KERNEL, PAGE_KIND_EXHIBIT } page_kind_
  *             0 when nothing it shows changes with time, 1 when its next
  *             frame differs, N when its next change is N ms away. With
  *             dt_ms 0 it changes nothing and reports the wake. NULL for a
- *             page without motion.
+ *             page without motion;
+ *   context   receives a secondary (context) click at device px (x, y) on
+ *             the live page; 1 when the page consumed it (opened a menu,
+ *             acted), 0 when it has nothing there. NULL for a page without
+ *             a context action.
  */
 typedef struct {
     int  (*build)(int parent);
@@ -231,6 +235,7 @@ typedef struct {
     int  (*hotspots)(void);
     void (*leave)(void);
     unsigned (*advance)(uint16_t dt_ms);
+    int (*context)(int x, int y);
 } page_hooks_t;
 
 /*
@@ -582,6 +587,12 @@ struct showcase_state {
     int export_ok;
     int export_serial;
 
+    /* The showcase clipboard: the last text a page copied, NUL-terminated,
+     * and a serial bumped on every copy so a host can forward it once. */
+    char clipboard[RMGUI_SHOWCASE_CLIPBOARD_CAP];
+    size_t clipboard_bytes;
+    unsigned clipboard_serial;
+
     char line[RMGUI_SHOWCASE_LINE_CAP];
 };
 
@@ -747,6 +758,11 @@ int exhibit_node(const rmgui_layout_node_t *node, int parent, int cell, size_t *
  */
 void note_event(const rmgui_input_t *in);
 void note_result(const char *element, rmgui_input_result_t r);
+/*
+ * Copy `text[0, length)` to the showcase clipboard: 0, or -1 (clipboard
+ * unchanged) when text is NULL or length >= RMGUI_SHOWCASE_CLIPBOARD_CAP.
+ */
+int showcase_copy(const char *text, size_t length);
 /*
  * Publish one hotspot of the live page: `kind` and `label` have static
  * storage (or live until the next frame), `rect` is arranged geometry. 0, or

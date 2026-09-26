@@ -1354,4 +1354,4 @@ const char *rmgui_showcase_motion_line(void)
 }
 
 const page_hooks_t MOTION_PAGE = {build_motion, paint_motion, event_motion,
-                                  hotspots_motion, leave_motion, advance_motion};
+                                  hotspots_motion, leave_motion, advance_motion, NULL};

@@ -510,4 +510,4 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
     }
 }
 
-const page_hooks_t TEXT_PAGE = {build_text, paint_text, NULL, NULL, leave_text, NULL};
+const page_hooks_t TEXT_PAGE = {build_text, paint_text, NULL, NULL, leave_text, NULL, NULL};

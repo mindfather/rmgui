@@ -535,4 +535,4 @@ static void leave_draw(void)
 }
 
 const page_hooks_t DRAW_PAGE = {build_draw, paint_draw, event_draw, hotspots_draw,
-                                leave_draw, NULL};
+                                leave_draw, NULL, NULL};

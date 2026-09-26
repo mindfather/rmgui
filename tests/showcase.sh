@@ -1326,7 +1326,8 @@ set -- $(effects "$f" 1 parallax far | tr ',' ' ') $(effects "$f" 2 parallax far
 # catches a rescale that keeps device-pixel state (the Settings frame, the
 # pointer, a page's own) from the old scale. A page joins the list once its
 # own lengths go through dpx().
-scale_pages="0 1 2 3 4 5 6 7 8"
+# Pages converted later list themselves in tests/showcase.d/*.pages.
+scale_pages="0 1 2 3 4 5 6 7 8 $(cat tests/showcase.d/*.pages 2>/dev/null | tr '\n' ' ')"
 # boxed_at <file-100> <file-200>: every TEXT index boxed in the first is
 # boxed in the second, and both list the same TEXT indices
 boxed_at() {
@@ -1442,6 +1443,14 @@ done
 
 set -- "$out"/x-*.txt
 scripted=$#
+
+# ---------------------------------------------- 3b. the per-area gates
+# Every tests/showcase.d/*.sh, in name order, with the helpers above.
+for gate in tests/showcase.d/*.sh; do
+    [ -e "$gate" ] || continue
+    # shellcheck disable=SC1090
+    . "./$gate"
+done
 
 # ------------------------------------------------- 4. the public surface
 # A full record drops identifiers, which would otherwise surface below as

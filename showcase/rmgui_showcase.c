@@ -66,7 +66,7 @@ const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
  * rmgui_showcase_kernel.c's; the page frame paints and routes its specimens
  * like a class page's. */
 const page_hooks_t KERNEL_PAGE = {add_kernel_body, kernel_paint, NULL, NULL, NULL,
-                                  NULL};
+                                  NULL, NULL};
 
 const page_row_t PAGES[] = {
     {"BUTTON", 1, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
@@ -920,6 +920,44 @@ const char *rmgui_showcase_scale_line(void)
                    (int)((int64_t)g.fb.width * 100 / g.scale_percent),
                    (int)((int64_t)g.fb.height * 100 / g.scale_percent),
                    sheet_w(1, g.scale_percent), sheet_h(1, g.scale_percent));
+    return g.line;
+}
+
+int rmgui_showcase_context_click(int x, int y)
+{
+    if (!g.ready || PAGES[g.page].hooks->context == NULL)
+        return 0;
+    return PAGES[g.page].hooks->context(x, y) == 1;
+}
+
+int showcase_copy(const char *text, size_t length)
+{
+    if (text == NULL || length >= sizeof g.clipboard)
+        return -1;
+    memcpy(g.clipboard, text, length);
+    g.clipboard[length] = '\0';
+    g.clipboard_bytes = length;
+    ++g.clipboard_serial;
+    return 0;
+}
+
+const char *rmgui_showcase_clipboard(void)
+{
+    return g.clipboard;
+}
+
+unsigned rmgui_showcase_clipboard_serial(void)
+{
+    return g.clipboard_serial;
+}
+
+const char *rmgui_showcase_clipboard_line(void)
+{
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < g.clipboard_bytes; ++i)
+        hash = (hash ^ (unsigned char)g.clipboard[i]) * 16777619u;
+    (void)snprintf(g.line, sizeof g.line, "serial=%u bytes=%zu fnv=%08x",
+                   g.clipboard_serial, g.clipboard_bytes, (unsigned)hash);
     return g.line;
 }
 
