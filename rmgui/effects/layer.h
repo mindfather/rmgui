@@ -1,0 +1,152 @@
+/* layer.h — paint an element through a visual transform: offset, scale,
+ * rotation about a pivot, opacity, and a soft shadow or glow cast by the
+ * element's rounded rect. The transform is paint-only: hit testing and
+ * layout keep the arranged rect.
+ *
+ * Protocol: rmgui_layer_begin names where to paint the element (a target
+ * fb, rect and clip); the host calls the element's ordinary painter with
+ * them; rmgui_layer_end puts the result into the destination. A transform
+ * that is a whole-pixel translation at scale 1, rotation 0 and opacity 255
+ * paints directly into the destination at the offset rect, so it is
+ * byte-identical to plain painting and needs no allocation. Any other
+ * transform paints into the layer's surface and is composited at end.
+ *
+ * Surface contents are premultiplied RGBA: begin clears the target rect to
+ * transparent black, and every rmgui draw, paint and element painter
+ * accumulates premultiplied colour there. rmgui_fb_fill_rect and
+ * rmgui_fb_clear with alpha < 255 write straight colour and must not be used
+ * inside a surface. */
+#ifndef RMGUI_LAYER_H
+#define RMGUI_LAYER_H
+
+#include <stdint.h>
+
+#include "draw.h"
+#include "fb.h"
+#include "geom.h"
+#include "motion.h"
+
+/* Largest element extent, per axis, a layer surface holds. */
+#define RMGUI_LAYER_MAX_PX 1024
+/* Largest shadow blur radius, px (each of the three box passes). */
+#define RMGUI_LAYER_BLUR_MAX 16
+
+/* Surface sampling for scale and rotation. */
+typedef enum {
+    RMGUI_LAYER_FILTER_NEAREST,  /* the source pixel containing the sample point */
+    RMGUI_LAYER_FILTER_BILINEAR  /* 8-bit-weight two-stage lerp of the 4 nearest; outside the element is transparent */
+} rmgui_layer_filter_t;
+
+/*
+ * The visual transform of an element arranged at rect r. With C the centre
+ * of r plus the pivot, a surface point p lands at
+ *   C + offset + R(rotation) * S(scale) * (p - C).
+ * Each scale lies in [RMGUI_MOTION_ONE / 256, 64 * RMGUI_MOTION_ONE].
+ */
+typedef struct {
+    int32_t offset_x_q16, offset_y_q16; /* px */
+    int32_t scale_x_q16, scale_y_q16;   /* > 0; RMGUI_MOTION_ONE is 1 */
+    int32_t rotation_turns_q16;         /* clockwise */
+    int32_t pivot_x_q16, pivot_y_q16;   /* px from the centre of the arranged rect */
+    uint8_t opacity;                    /* 255 opaque, 0 invisible */
+    rmgui_layer_filter_t filter;
+} rmgui_layer_transform_t;
+
+/* The identity transform: no offset, scale 1, no rotation, opaque, bilinear. */
+#define RMGUI_LAYER_IDENTITY \
+    {0, 0, RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, 0, 0, 0, 255, RMGUI_LAYER_FILTER_BILINEAR}
+
+/*
+ * A shadow (OVER) or glow (ADD) cast by the rounded rect of the element,
+ * `corner_radius` px, blurred by three box passes of `blur_px`. It is
+ * transformed with the element and then moved by offset_x, offset_y
+ * destination pixels. color.a scales its coverage; color.a == 0 casts none.
+ */
+typedef struct {
+    int offset_x, offset_y;
+    int corner_radius;
+    int blur_px; /* 0..RMGUI_LAYER_BLUR_MAX */
+    rmgui_color_t color;
+    rmgui_draw_mode_t mode;
+} rmgui_layer_shadow_t;
+
+/*
+ * Caller-owned layer. All-zero is valid and supports only direct painting
+ * without a shadow. `surface` and `mask` belong to the layer: allocated by
+ * rmgui_layer_alloc, released by rmgui_layer_free, read-only to the host.
+ * Every other member is private.
+ */
+typedef struct {
+    rmgui_fb_t surface;
+    rmgui_fb_t mask;
+    rmgui_fb_t *dst;
+    rmgui_rect_t rect, clip;
+    rmgui_layer_transform_t transform;
+    rmgui_layer_shadow_t shadow;
+    int mask_w, mask_h, mask_radius, mask_blur; /* key of the cached mask; mask_w 0: none */
+    uint8_t phase;                              /* 0 idle, 1 direct, 2 surface */
+} rmgui_layer_t;
+
+/*
+ * Allocates the surface (max_w x max_h) and the shadow mask
+ * ((max_w + 6*RMGUI_LAYER_BLUR_MAX) x (max_h + 6*RMGUI_LAYER_BLUR_MAX)) of
+ * an all-zero `layer`. Returns 0; -1, leaving *layer unchanged, when layer
+ * is NULL or already allocated, a size is outside 1..RMGUI_LAYER_MAX_PX, or
+ * an allocation fails.
+ */
+int rmgui_layer_alloc(rmgui_layer_t *layer, int max_w, int max_h);
+
+/* Releases both surfaces and zero-fills `layer`. NULL or all-zero: no-op. */
+void rmgui_layer_free(rmgui_layer_t *layer);
+
+/* Where rmgui_layer_begin wants the element painted. */
+typedef struct {
+    rmgui_fb_t *fb;
+    rmgui_rect_t rect, clip;
+} rmgui_layer_target_t;
+
+/*
+ * Starts painting the element arranged at `rect` into `dst` through
+ * `transform` (and `shadow`, NULL for none); the result is kept inside
+ * `clip` (destination space). Fills *out with where to call the element's
+ * painter:
+ *   direct  (whole-pixel translation, scale 1, rotation 0, opacity 255):
+ *           {dst, rect moved by the offset, clip}; a shadow is composited
+ *           into dst now, below the element. A moved rect whose origin
+ *           leaves the int range lies outside every fb and gets the empty
+ *           clip {0, 0, 0, 0};
+ *   surface (anything else): {&layer->surface, {0, 0, rect.w, rect.h},
+ *           the same rect}, cleared to transparent black.
+ * The shadow mask is rebuilt only when rect.w, rect.h, corner_radius or
+ * blur_px differ from the cached one.
+ * Returns 0. Returns -1, changing nothing, when an argument other than
+ * `shadow` is NULL, rect is empty, a scale is outside the range stated at
+ * rmgui_layer_transform_t, filter, mode or blur_px is out of range, dst is
+ * the layer's own surface or mask, a begin is already open on `layer`, or
+ * the surface path or a shadow is needed and the layer is unallocated or
+ * smaller than rect.
+ */
+int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
+                      rmgui_rect_t clip, const rmgui_layer_transform_t *transform,
+                      const rmgui_layer_shadow_t *shadow, rmgui_layer_target_t *out);
+
+/*
+ * Finishes the open begin: on the surface path, composites the shadow and
+ * then the surface into the begin's dst inside its clip (see
+ * rmgui_layer_transform_t). Closes the layer. No open begin, or NULL: no-op.
+ */
+void rmgui_layer_end(rmgui_layer_t *layer);
+
+/*
+ * The destination rect holding every pixel begin/end may write for these
+ * arguments (unclipped): the transformed rect grown by one source pixel,
+ * joined with the shadow's rect grown by 3 * blur_px, transformed and moved
+ * by its offset. `shadow` may be NULL. Edges beyond the int range saturate,
+ * and a span still wider than INT_MAX starts at 0, below which no fb pixel
+ * lies. An empty rect, a NULL transform, or arguments rmgui_layer_begin
+ * refuses for every layer give {rect.x, rect.y, 0, 0}.
+ */
+rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
+                                const rmgui_layer_shadow_t *shadow);
+
+#endif /* RMGUI_LAYER_H */

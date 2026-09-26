@@ -1,0 +1,958 @@
+/*
+ * The layer.h contract, through the installed headers and the link contract
+ * only. Each check names the invariant it holds and, in its comment, the
+ * wrong implementation that breaks it. The element painted through every
+ * layer is rmgui_button_paint with a translucent face, over an opaque
+ * vertical gradient.
+ *
+ * usage: test-layer FONT            run every check; exit 1 on any failure
+ *        test-layer --digest FONT   print digest=<fnv-1a 32, 8 hex digits> of
+ *                                   a fixed layered scene; the line must be
+ *                                   equal on every target
+ */
+#include "rmgui/rmgui.h"
+#include "rmgui/layer.h"
+
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ONE RMGUI_MOTION_ONE
+#define HALF (RMGUI_MOTION_ONE / 2)
+#define W 320
+#define H 240
+#define CARD_W 150
+#define CARD_H 90
+/* The largest mask region of the card: every blur up to the maximum. */
+#define MASK_BYTES ((CARD_W + 6 * RMGUI_LAYER_BLUR_MAX) * (CARD_H + 6 * RMGUI_LAYER_BLUR_MAX))
+#define LINE_BYTES (RMGUI_LAYER_MAX_PX + 6 * RMGUI_LAYER_BLUR_MAX)
+
+static int failures;
+static rmgui_font_t g_font;
+static unsigned char *g_font_bytes;
+static rmgui_style_resolved_t g_rs;
+static rmgui_fb_t g_dst, g_expect, g_saved;
+
+static const rmgui_rect_t CARD = {60, 50, CARD_W, CARD_H};
+static const rmgui_rect_t FULL = {0, 0, W, H};
+static const rmgui_layer_shadow_t SHADOW = {10, 14, 8, 6, {0, 0, 0, 110}, RMGUI_DRAW_MODE_OVER};
+static const rmgui_layer_shadow_t GLOW = {0, 0, 8, 8, {255, 200, 120, 140}, RMGUI_DRAW_MODE_ADD};
+
+static void expect(int condition, const char *what, const char *detail)
+{
+    if (condition)
+        return;
+    printf("FAIL %s (%s)\n", what, detail);
+    ++failures;
+}
+
+/* The library never reads files: the test reads the font named on the
+ * command line and hands the bytes to rmgui_font_init. */
+static unsigned char *load_file(const char *path, size_t *length)
+{
+    FILE *fp = fopen(path, "rb");
+    unsigned char *data = NULL;
+    long end;
+    if (fp == NULL)
+        return NULL;
+    if (fseek(fp, 0, SEEK_END) == 0 && (end = ftell(fp)) > 0 && fseek(fp, 0, SEEK_SET) == 0) {
+        data = (unsigned char *)malloc((size_t)end);
+        if (data != NULL && fread(data, 1, (size_t)end, fp) != (size_t)end) {
+            free(data);
+            data = NULL;
+        }
+        *length = (size_t)end;
+    }
+    if (fclose(fp) != 0) {
+        free(data);
+        return NULL;
+    }
+    return data;
+}
+
+static rmgui_layer_transform_t identity(void)
+{
+    const rmgui_layer_transform_t t = RMGUI_LAYER_IDENTITY;
+    return t;
+}
+
+/* A lifted card: sub-pixel offset, scale 1.053, a small
+ * clockwise sway about an off-centre pivot. */
+static rmgui_layer_transform_t lift(void)
+{
+    rmgui_layer_transform_t t = RMGUI_LAYER_IDENTITY;
+    t.offset_x_q16 = 3 * ONE + 21000;
+    t.offset_y_q16 = -6 * ONE;
+    t.scale_x_q16 = t.scale_y_q16 = 69000;
+    t.rotation_turns_q16 = 1234;
+    t.pivot_x_q16 = 20 * ONE;
+    t.pivot_y_q16 = -10 * ONE;
+    return t;
+}
+
+static void background(rmgui_fb_t *fb)
+{
+    const rmgui_draw_vgrad_stop_t stops[3] = {
+        {0, {30, 60, 120, 255}}, {H / 2, {200, 120, 40, 255}}, {H - 1, {20, 160, 90, 255}}};
+    rmgui_draw_vgrad(fb, (rmgui_rect_t){0, 0, fb->width, fb->height}, stops, 3);
+}
+
+static void paint_card(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip)
+{
+    rmgui_button_paint(fb, &g_font, &g_rs, rect, clip, "Lift me");
+}
+
+/* begin, the card's painter, end; returns begin's result. */
+static int layered(rmgui_layer_t *layer, rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                   const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *s)
+{
+    rmgui_layer_target_t out;
+    int rc = rmgui_layer_begin(layer, fb, rect, clip, t, s, &out);
+    if (rc == 0) {
+        paint_card(out.fb, out.rect, out.clip);
+        rmgui_layer_end(layer);
+    }
+    return rc;
+}
+
+static size_t fb_bytes(const rmgui_fb_t *fb)
+{
+    return (size_t)fb->width * (size_t)fb->height * 4u;
+}
+
+static int fb_equal(const rmgui_fb_t *a, const rmgui_fb_t *b)
+{
+    return a->width == b->width && a->height == b->height &&
+           memcmp(a->pixels, b->pixels, fb_bytes(a)) == 0;
+}
+
+static void save(const rmgui_fb_t *fb)
+{
+    memcpy(g_saved.pixels, fb->pixels, fb_bytes(fb));
+}
+
+static int zero_bytes(const void *p, size_t n)
+{
+    const unsigned char *b = (const unsigned char *)p;
+    for (size_t i = 0; i < n; ++i)
+        if (b[i] != 0)
+            return 0;
+    return 1;
+}
+
+/* ------------------------------------------------------------ direct path */
+
+/* Identity through begin/painter/end equals plain painting, byte for byte,
+ * on an all-zero (never allocated) layer and on an allocated one, clipped
+ * and unclipped. Catches identity routed through the premultiplied surface
+ * (it differs by up to 2 per channel) or a direct path that needs memory. */
+static void check_identity(void)
+{
+    rmgui_layer_t zero, big;
+    rmgui_layer_transform_t t = identity();
+    const rmgui_rect_t clips[2] = {FULL, {80, 40, 90, 70}};
+    memset(&zero, 0, sizeof zero);
+    memset(&big, 0, sizeof big);
+    if (rmgui_layer_alloc(&big, 200, 120) != 0) {
+        expect(0, "identity: alloc", "200x120 refused");
+        return;
+    }
+    for (int c = 0; c < 2; ++c) {
+        background(&g_expect);
+        paint_card(&g_expect, CARD, clips[c]);
+        background(&g_dst);
+        expect(layered(&zero, &g_dst, CARD, clips[c], &t, NULL) == 0 &&
+                   fb_equal(&g_dst, &g_expect),
+               "identity on an all-zero layer equals plain paint", c ? "clipped" : "full");
+        background(&g_dst);
+        expect(layered(&big, &g_dst, CARD, clips[c], &t, NULL) == 0 &&
+                   fb_equal(&g_dst, &g_expect),
+               "identity on an allocated layer equals plain paint", c ? "clipped" : "full");
+    }
+    rmgui_layer_free(&big);
+}
+
+/* A whole-pixel offset equals plain painting at the moved rect, and so do
+ * rotations by whole turns in either direction. Catches an offset applied
+ * with the wrong sign or scale, or a rotation that does not wrap. */
+static void check_whole_pixel_offset(void)
+{
+    rmgui_layer_t zero;
+    const int32_t turns[3] = {0, ONE, -3 * ONE};
+    memset(&zero, 0, sizeof zero);
+    background(&g_expect);
+    paint_card(&g_expect, (rmgui_rect_t){CARD.x + 7, CARD.y - 5, CARD.w, CARD.h}, FULL);
+    for (int i = 0; i < 3; ++i) {
+        rmgui_layer_transform_t t = identity();
+        t.offset_x_q16 = 7 * ONE;
+        t.offset_y_q16 = -5 * ONE;
+        t.rotation_turns_q16 = turns[i];
+        background(&g_dst);
+        expect(layered(&zero, &g_dst, CARD, FULL, &t, NULL) == 0 && fb_equal(&g_dst, &g_expect),
+               "a whole-pixel offset equals plain paint shifted", i ? "whole turns" : "rotation 0");
+    }
+}
+
+/* On the surface path too, rotation by +1 and -1 turn is byte-equal to 0,
+ * while a quarter turn differs. Catches a sine argument that overflows or
+ * does not wrap, or a rotation that is ignored. */
+static void check_full_turn(void)
+{
+    rmgui_layer_t layer;
+    rmgui_layer_transform_t t = identity();
+    const int32_t turns[3] = {ONE, -ONE, 16384};
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        expect(0, "full turn: alloc", "refused");
+        return;
+    }
+    t.scale_x_q16 = t.scale_y_q16 = 68812;
+    t.opacity = 200;
+    background(&g_expect);
+    expect(layered(&layer, &g_expect, CARD, FULL, &t, &SHADOW) == 0, "full turn: begin", "rotation 0");
+    for (int i = 0; i < 3; ++i) {
+        t.rotation_turns_q16 = turns[i];
+        background(&g_dst);
+        expect(layered(&layer, &g_dst, CARD, FULL, &t, &SHADOW) == 0, "full turn: begin", "turned");
+        expect(fb_equal(&g_dst, &g_expect) == (i < 2),
+               i < 2 ? "a whole turn on the surface path equals rotation 0"
+                     : "a quarter turn differs from rotation 0",
+               i == 0 ? "+1 turn" : i == 1 ? "-1 turn" : "+1/4 turn");
+    }
+    rmgui_layer_free(&layer);
+}
+
+/* Offset 0.5 px at scale 1 and rotation 0 is not the direct path: it
+ * differs from offset 0 and from offset 1. Catches an offset truncated to
+ * whole pixels (which would equal one of them). */
+static void check_subpixel(void)
+{
+    rmgui_layer_t layer;
+    rmgui_layer_transform_t t = identity();
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        expect(0, "subpixel: alloc", "refused");
+        return;
+    }
+    background(&g_expect);
+    paint_card(&g_expect, CARD, FULL);
+    save(&g_expect);
+    background(&g_expect);
+    paint_card(&g_expect, (rmgui_rect_t){CARD.x + 1, CARD.y, CARD.w, CARD.h}, FULL);
+    t.offset_x_q16 = HALF;
+    background(&g_dst);
+    expect(layered(&layer, &g_dst, CARD, FULL, &t, NULL) == 0 && !fb_equal(&g_dst, &g_saved) &&
+               !fb_equal(&g_dst, &g_expect),
+           "offset 0.5 px differs from offsets 0 and 1", "bilinear");
+    rmgui_layer_free(&layer);
+}
+
+/* ------------------------------------------------------------ shadow mask */
+
+/* The mask region of `layer` for rect size (w, h) and blur b. */
+static size_t mask_copy(const rmgui_layer_t *layer, int w, int h, int b, uint8_t *out)
+{
+    size_t n = 0;
+    for (int y = 0; y < h + 6 * b; ++y)
+        for (int x = 0; x < w + 6 * b; ++x)
+            out[n++] = layer->mask.pixels[((size_t)y * (size_t)layer->mask.width + (size_t)x) * 4u + 3];
+    return n;
+}
+
+/* A mask cache hit composites identical bytes and does not rebuild: a byte
+ * poked into the cached mask survives a begin with the same key, and a key
+ * change rebuilds exactly what a fresh layer builds. Catches a mask rebuilt
+ * every begin (the poke is erased) or never rebuilt on a key change. */
+static void check_mask_cache(void)
+{
+    static uint8_t first[MASK_BYTES], again[MASK_BYTES], fresh[MASK_BYTES];
+    rmgui_layer_t layer, other;
+    rmgui_layer_transform_t t = lift();
+    rmgui_layer_shadow_t round = SHADOW;
+    size_t n, poke;
+    memset(&layer, 0, sizeof layer);
+    memset(&other, 0, sizeof other);
+    if (rmgui_layer_alloc(&layer, 200, 120) != 0 || rmgui_layer_alloc(&other, 200, 120) != 0) {
+        expect(0, "mask cache: alloc", "refused");
+        rmgui_layer_free(&layer);
+        return;
+    }
+    background(&g_expect);
+    expect(layered(&layer, &g_expect, CARD, FULL, &t, &SHADOW) == 0, "mask cache: begin", "first");
+    n = mask_copy(&layer, CARD.w, CARD.h, SHADOW.blur_px, first);
+    background(&g_dst);
+    expect(layered(&layer, &g_dst, CARD, FULL, &t, &SHADOW) == 0 && fb_equal(&g_dst, &g_expect),
+           "a mask cache hit composites identical bytes", "same key twice");
+    poke = ((size_t)(3 * SHADOW.blur_px + 20) * (size_t)layer.mask.width + 30) * 4u + 3;
+    layer.mask.pixels[poke] ^= 0x5A;
+    background(&g_dst);
+    expect(layered(&layer, &g_dst, CARD, FULL, &t, &SHADOW) == 0, "mask cache: begin", "poked");
+    expect(layer.mask.pixels[poke] == (uint8_t)(first[(size_t)(3 * SHADOW.blur_px + 20) * (size_t)(CARD.w + 6 * SHADOW.blur_px) + 30] ^ 0x5A),
+           "a mask cache hit does not rebuild the mask", "the poked byte survived");
+    round.corner_radius = 30;
+    expect(layered(&layer, &g_dst, CARD, FULL, &t, &round) == 0 &&
+               layered(&other, &g_dst, CARD, FULL, &t, &round) == 0,
+           "mask cache: begin", "radius 30");
+    mask_copy(&layer, CARD.w, CARD.h, round.blur_px, again);
+    mask_copy(&other, CARD.w, CARD.h, round.blur_px, fresh);
+    expect(memcmp(again, fresh, n) == 0 && memcmp(again, first, n) != 0,
+           "a key change rebuilds the mask a fresh layer builds", "radius 8 -> 30");
+    expect(layered(&layer, &g_dst, CARD, FULL, &t, &SHADOW) == 0, "mask cache: begin", "back");
+    mask_copy(&layer, CARD.w, CARD.h, SHADOW.blur_px, again);
+    expect(memcmp(again, first, n) == 0, "returning to a key rebuilds it unpoked", "radius 30 -> 8");
+    rmgui_layer_free(&layer);
+    rmgui_layer_free(&other);
+}
+
+/* 3 horizontal then 3 vertical passes of the windowed mean
+ * (sum * floor(65536/(2b+1)) + 32768) >> 16, samples outside 0. */
+static void reference_blur(uint8_t *a, int w, int h, int b)
+{
+    static uint8_t line[2][LINE_BYTES];
+    uint32_t recip = 65536u / (uint32_t)(2 * b + 1);
+    for (int axis = 0; axis < 2; ++axis) {
+        int n = axis ? h : w, lines = axis ? w : h;
+        for (int l = 0; l < lines; ++l) {
+            for (int i = 0; i < n; ++i)
+                line[0][i] = a[axis ? (size_t)i * (size_t)w + (size_t)l : (size_t)l * (size_t)w + (size_t)i];
+            for (int pass = 0; pass < 3; ++pass) {
+                const uint8_t *in = line[pass & 1];
+                uint8_t *out = line[(pass & 1) ^ 1];
+                for (int i = 0; i < n; ++i) {
+                    uint32_t sum = 0;
+                    for (int k = i - b; k <= i + b; ++k)
+                        sum += (k >= 0 && k < n) ? in[k] : 0u;
+                    out[i] = (uint8_t)((sum * recip + 32768u) >> 16);
+                }
+            }
+            for (int i = 0; i < n; ++i)
+                a[axis ? (size_t)i * (size_t)w + (size_t)l : (size_t)l * (size_t)w + (size_t)i] = line[1][i];
+        }
+    }
+}
+
+/* The cached mask equals a direct windowed-sum blur of the rounded rect for
+ * blur 0, 1, 6 and 16. Catches a sliding window that adds or drops a sample
+ * at either end, or a margin smaller than 3b (a clipped tail). */
+static void check_mask_reference(void)
+{
+    static uint8_t got[MASK_BYTES], want[MASK_BYTES];
+    const int blurs[4] = {0, 1, 6, 16};
+    rmgui_layer_t layer;
+    rmgui_fb_t shape = {0, 0, NULL};
+    rmgui_layer_transform_t t = lift();
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        expect(0, "mask reference: alloc", "refused");
+        return;
+    }
+    for (int i = 0; i < 4; ++i) {
+        rmgui_layer_shadow_t s = SHADOW;
+        int b = blurs[i], mw = CARD.w + 6 * b, mh = CARD.h + 6 * b;
+        s.blur_px = b;
+        if (rmgui_fb_alloc(&shape, mw, mh) != 0) {
+            expect(0, "mask reference: alloc", "shape");
+            break;
+        }
+        rmgui_draw_fill_rounded(&shape, (rmgui_rect_t){3 * b, 3 * b, CARD.w, CARD.h}, s.corner_radius,
+                                (rmgui_color_t){255, 255, 255, 255});
+        for (size_t p = 0; p < (size_t)mw * (size_t)mh; ++p)
+            want[p] = shape.pixels[p * 4u + 3];
+        if (b > 0)
+            reference_blur(want, mw, mh, b);
+        rmgui_fb_free(&shape);
+        background(&g_dst);
+        expect(layered(&layer, &g_dst, CARD, FULL, &t, &s) == 0, "mask reference: begin", "blur");
+        size_t n = mask_copy(&layer, CARD.w, CARD.h, b, got);
+        expect(memcmp(got, want, n) == 0, "the mask equals the windowed-sum blur",
+               b == 0 ? "b=0" : b == 1 ? "b=1" : b == 6 ? "b=6" : "b=16");
+    }
+    rmgui_layer_free(&layer);
+}
+
+/* ------------------------------------------------------------ refusals */
+
+/* A failed allocation leaves the layer all-zero, and begin/end through it
+ * leave the destination untouched: on the surface path, and for a shadow
+ * at identity. Catches a half-assigned layer after a failed alloc, or a
+ * begin that paints before discovering it has no surface. */
+static void check_failed_alloc(void)
+{
+    rmgui_layer_t layer;
+    rmgui_layer_transform_t t = lift();
+    rmgui_layer_transform_t id = identity();
+    rmgui_layer_target_t out;
+    memset(&layer, 0, sizeof layer);
+    expect(rmgui_layer_alloc(NULL, 10, 10) == -1, "alloc refuses NULL", "NULL");
+    expect(rmgui_layer_alloc(&layer, 0, 10) == -1 && rmgui_layer_alloc(&layer, 10, RMGUI_LAYER_MAX_PX + 1) == -1 &&
+               zero_bytes(&layer, sizeof layer),
+           "a refused alloc leaves the layer all-zero", "sizes 0 and MAX+1");
+    background(&g_dst);
+    save(&g_dst);
+    expect(rmgui_layer_begin(&layer, &g_dst, CARD, FULL, &t, NULL, &out) == -1,
+           "begin on a failed alloc refuses the surface path", "lift");
+    rmgui_layer_end(&layer);
+    expect(rmgui_layer_begin(&layer, &g_dst, CARD, FULL, &id, &SHADOW, &out) == -1,
+           "begin on a failed alloc refuses a shadow", "identity");
+    rmgui_layer_end(&layer);
+    expect(fb_equal(&g_dst, &g_saved) && zero_bytes(&layer, sizeof layer),
+           "begin/end after a failed alloc leave dst and layer untouched", "both refusals");
+    if (rmgui_layer_alloc(&layer, 40, 30) != 0) {
+        expect(0, "failed alloc: alloc", "40x30");
+        return;
+    }
+    rmgui_layer_t before;
+    memcpy(&before, &layer, sizeof layer);
+    expect(rmgui_layer_alloc(&layer, 50, 50) == -1 && memcmp(&before, &layer, sizeof layer) == 0,
+           "a second alloc refuses and changes nothing", "already allocated");
+    rmgui_layer_free(&layer);
+    expect(zero_bytes(&layer, sizeof layer), "free zero-fills the layer", "after alloc");
+    rmgui_layer_free(&layer);
+    rmgui_layer_free(NULL);
+    rmgui_layer_end(NULL);
+}
+
+/* Every refusal returns -1 and changes neither dst nor the layer, and end
+ * is then a no-op. Catches validation after mutation (a half-open layer, a
+ * cleared surface, a shadow composited before the refusal). */
+static void check_refusals(void)
+{
+    rmgui_layer_t layer, before;
+    rmgui_layer_target_t out;
+    rmgui_layer_transform_t bad[6];
+    rmgui_layer_shadow_t shadows[4];
+    const rmgui_layer_transform_t t = lift();
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        expect(0, "refusals: alloc", "refused");
+        return;
+    }
+    for (int i = 0; i < 6; ++i)
+        bad[i] = t;
+    bad[0].scale_x_q16 = 0;
+    bad[1].scale_y_q16 = -ONE;
+    bad[2].scale_x_q16 = ONE / 256 - 1;
+    bad[3].scale_y_q16 = 64 * ONE + 1;
+    bad[4].filter = (rmgui_layer_filter_t)2;
+    bad[5] = identity();
+    bad[5].filter = (rmgui_layer_filter_t)2;
+    for (int i = 0; i < 4; ++i)
+        shadows[i] = SHADOW;
+    shadows[0].blur_px = -1;
+    shadows[1].blur_px = RMGUI_LAYER_BLUR_MAX + 1;
+    shadows[2].mode = (rmgui_draw_mode_t)2;
+    shadows[3].mode = (rmgui_draw_mode_t)-1;
+    background(&g_dst);
+    save(&g_dst);
+    memcpy(&before, &layer, sizeof layer);
+    int refused = 1;
+    refused &= rmgui_layer_begin(NULL, &g_dst, CARD, FULL, &t, NULL, &out) == -1;
+    refused &= rmgui_layer_begin(&layer, NULL, CARD, FULL, &t, NULL, &out) == -1;
+    refused &= rmgui_layer_begin(&layer, &g_dst, CARD, FULL, NULL, NULL, &out) == -1;
+    refused &= rmgui_layer_begin(&layer, &g_dst, CARD, FULL, &t, NULL, NULL) == -1;
+    refused &= rmgui_layer_begin(&layer, &g_dst, (rmgui_rect_t){0, 0, 0, 5}, FULL, &t, NULL, &out) == -1;
+    refused &= rmgui_layer_begin(&layer, &g_dst, (rmgui_rect_t){0, 0, 5, -1}, FULL, &t, NULL, &out) == -1;
+    for (int i = 0; i < 6; ++i)
+        refused &= rmgui_layer_begin(&layer, &g_dst, CARD, FULL, &bad[i], NULL, &out) == -1;
+    for (int i = 0; i < 4; ++i)
+        refused &= rmgui_layer_begin(&layer, &g_dst, CARD, FULL, &t, &shadows[i], &out) == -1;
+    refused &= rmgui_layer_begin(&layer, &g_dst, (rmgui_rect_t){0, 0, CARD.w + 1, CARD.h}, FULL, &t, NULL, &out) == -1;
+    refused &= rmgui_layer_begin(&layer, &layer.surface, CARD, FULL, &t, NULL, &out) == -1;
+    refused &= rmgui_layer_begin(&layer, &layer.mask, CARD, FULL, &t, NULL, &out) == -1;
+    rmgui_layer_end(&layer);
+    expect(refused, "every invalid begin returns -1", "NULLs, empty rects, scales, filter, mode, blur, size, aliasing");
+    expect(fb_equal(&g_dst, &g_saved) && memcmp(&before, &layer, sizeof layer) == 0,
+           "refused begins change neither dst nor the layer, and end is a no-op", "all refusals");
+
+    /* A second begin while one is open is refused; end closes the first. */
+    background(&g_expect);
+    expect(layered(&layer, &g_expect, CARD, FULL, &t, &SHADOW) == 0, "refusals: begin", "reference");
+    background(&g_dst);
+    expect(rmgui_layer_begin(&layer, &g_dst, CARD, FULL, &t, &SHADOW, &out) == 0, "refusals: begin", "open");
+    rmgui_layer_target_t first, second;
+    memcpy(&first, &out, sizeof out);
+    memcpy(&second, &out, sizeof out);
+    memcpy(&before, &layer, sizeof layer);
+    expect(rmgui_layer_begin(&layer, &g_dst, CARD, FULL, &t, NULL, &second) == -1 &&
+               memcmp(&before, &layer, sizeof layer) == 0 && memcmp(&first, &second, sizeof first) == 0,
+           "a second begin while one is open is refused and changes nothing", "open begin");
+    paint_card(first.fb, first.rect, first.clip);
+    rmgui_layer_end(&layer);
+    expect(fb_equal(&g_dst, &g_expect), "end after a refused second begin finishes the first", "dst");
+    save(&g_dst);
+    rmgui_layer_end(&layer);
+    expect(fb_equal(&g_dst, &g_saved), "end with no open begin is a no-op", "second end");
+    rmgui_layer_free(&layer);
+}
+
+/* ------------------------------------------------------------ composite */
+
+static uint8_t sentinel(size_t i)
+{
+    return (uint8_t)(i * 2654435761u >> 13);
+}
+
+/* Composites (t, s) over a sentinel-filled dst of size w x h and returns
+ * the count of changed bytes outside bounds ∩ clip; *inside gets the count
+ * changed inside. */
+static size_t outside_writes(rmgui_layer_t *layer, rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                             const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *s,
+                             size_t *inside)
+{
+    rmgui_rect_t b = rmgui_layer_bounds(rect, t, s);
+    size_t bad = 0;
+    int64_t bx1 = (int64_t)b.x + b.w, by1 = (int64_t)b.y + b.h;
+    int64_t cx1 = (int64_t)clip.x + clip.w, cy1 = (int64_t)clip.y + clip.h;
+    for (size_t i = 0; i < fb_bytes(fb); ++i)
+        fb->pixels[i] = sentinel(i);
+    *inside = 0;
+    if (layered(layer, fb, rect, clip, t, s) != 0)
+        return (size_t)-1;
+    for (int y = 0; y < fb->height; ++y)
+        for (int x = 0; x < fb->width; ++x) {
+            size_t p = ((size_t)y * (size_t)fb->width + (size_t)x) * 4u;
+            int in = x >= b.x && x < bx1 && y >= b.y && y < by1 && x >= clip.x && x < cx1 &&
+                     y >= clip.y && y < cy1;
+            for (int c = 0; c < 4; ++c)
+                if (fb->pixels[p + (size_t)c] != sentinel(p + (size_t)c))
+                    *(in ? inside : &bad) += 1;
+        }
+    return bad;
+}
+
+/* Nothing is written outside rmgui_layer_bounds ∩ clip, for the surface
+ * path, the direct path with a shadow, a glow and a partial clip, and
+ * something is written inside. Catches a work box or span that is too wide,
+ * or bounds that omit the shadow. */
+static void check_bounds(void)
+{
+    rmgui_layer_t layer;
+    rmgui_layer_transform_t ts[4] = {lift(), identity(), lift(), identity()};
+    const rmgui_layer_shadow_t *ss[4] = {&SHADOW, &SHADOW, &GLOW, &GLOW};
+    const rmgui_rect_t clips[4] = {FULL, FULL, {90, 60, 120, 70}, {40, 30, 100, 200}};
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        expect(0, "bounds: alloc", "refused");
+        return;
+    }
+    ts[1].offset_x_q16 = 9 * ONE;
+    ts[2].filter = RMGUI_LAYER_FILTER_NEAREST;
+    ts[2].rotation_turns_q16 = -9000;
+    ts[2].scale_x_q16 = 40000;
+    ts[3].opacity = 90;
+    for (int i = 0; i < 4; ++i) {
+        size_t inside, bad = outside_writes(&layer, &g_dst, CARD, clips[i], &ts[i], ss[i], &inside);
+        expect(bad == 0 && inside > 0, "writes stay inside bounds and clip",
+               i == 0 ? "lift+shadow" : i == 1 ? "direct+shadow" : i == 2 ? "nearest glow clipped" : "fade glow");
+    }
+    rmgui_rect_t none = rmgui_layer_bounds(CARD, NULL, NULL);
+    rmgui_layer_transform_t bad = lift();
+    bad.scale_x_q16 = 0;
+    rmgui_rect_t refused = rmgui_layer_bounds(CARD, &bad, NULL);
+    rmgui_rect_t empty = rmgui_layer_bounds((rmgui_rect_t){5, 6, 0, 3}, &ts[0], NULL);
+    expect(none.x == CARD.x && none.y == CARD.y && none.w == 0 && none.h == 0 && refused.w == 0 &&
+               refused.h == 0 && empty.x == 5 && empty.y == 6 && empty.w == 0 && empty.h == 0,
+           "bounds of NULL, refused or empty arguments are empty at rect's origin", "three cases");
+    rmgui_layer_free(&layer);
+}
+
+/* Opacity 0 changes nothing, shadow or not. Catches opacity applied to the
+ * element but not to its shadow. */
+static void check_opacity_zero(void)
+{
+    rmgui_layer_t layer;
+    rmgui_layer_transform_t t = lift();
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        expect(0, "opacity 0: alloc", "refused");
+        return;
+    }
+    t.opacity = 0;
+    background(&g_dst);
+    save(&g_dst);
+    expect(layered(&layer, &g_dst, CARD, FULL, &t, &SHADOW) == 0 &&
+               layered(&layer, &g_dst, CARD, FULL, &t, &GLOW) == 0 && fb_equal(&g_dst, &g_saved),
+           "opacity 0 changes nothing", "shadow and glow");
+    rmgui_layer_free(&layer);
+}
+
+/* Over an opaque background every pixel stays opaque after compositing
+ * painter-built surfaces, shadows and glows. Catches a straight-alpha
+ * surface composited as premultiplied, or an over rule that drops alpha. */
+static void check_premultiplied(void)
+{
+    rmgui_layer_t layer;
+    rmgui_layer_transform_t ts[3] = {lift(), lift(), lift()};
+    int opaque = 1;
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        expect(0, "premultiplied: alloc", "refused");
+        return;
+    }
+    ts[1].opacity = 150;
+    ts[2].rotation_turns_q16 = 30000;
+    ts[2].filter = RMGUI_LAYER_FILTER_NEAREST;
+    background(&g_dst);
+    for (int i = 0; i < 3; ++i)
+        opaque &= layered(&layer, &g_dst, CARD, FULL, &ts[i], i == 1 ? &GLOW : &SHADOW) == 0;
+    for (size_t p = 3; p < fb_bytes(&g_dst); p += 4)
+        opaque &= g_dst.pixels[p] == 255;
+    expect(opaque, "every pixel over an opaque background stays opaque", "3 composites");
+    rmgui_layer_free(&layer);
+}
+
+/* ------------------------------------------------------------ reference */
+
+static int64_t fdiv(int64_t a, int64_t d)
+{
+    int64_t q = a / d;
+    return (a % d != 0 && a < 0) ? q - 1 : q;
+}
+
+static unsigned d255(unsigned n)
+{
+    unsigned v = n + 128;
+    return (v + (v >> 8)) >> 8;
+}
+
+typedef struct {
+    int64_t du_dx, du_dy, dv_dx, dv_dy, cs_x, cs_y, cd_x, cd_y;
+    int w, h;
+} ref_map_t;
+
+/* The sampling map: destination pixel centre q samples cs + D (q - cd),
+ * with c, s the sine of the rotation plus a quarter turn and of the
+ * rotation, inv = 2^32 / scale, and D = floor-Q16 of [c inv_x, s inv_x;
+ * -s inv_y, c inv_y]; for the shadow, over the rect grown by 3 * blur. */
+static ref_map_t ref_map(rmgui_rect_t r, const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *s)
+{
+    ref_map_t m;
+    int64_t c = rmgui_motion_sine((int32_t)(((uint32_t)t->rotation_turns_q16 + 16384u) & 0xFFFFu));
+    int64_t sn = rmgui_motion_sine((int32_t)((uint32_t)t->rotation_turns_q16 & 0xFFFFu));
+    int64_t ix = ((int64_t)1 << 32) / t->scale_x_q16, iy = ((int64_t)1 << 32) / t->scale_y_q16;
+    int margin = s ? 3 * s->blur_px : 0;
+    m.du_dx = fdiv(c * ix, ONE);
+    m.du_dy = fdiv(sn * ix, ONE);
+    m.dv_dx = -fdiv(sn * iy, ONE);
+    m.dv_dy = fdiv(c * iy, ONE);
+    m.cs_x = (int64_t)r.w * HALF + t->pivot_x_q16 + (int64_t)margin * ONE;
+    m.cs_y = (int64_t)r.h * HALF + t->pivot_y_q16 + (int64_t)margin * ONE;
+    m.cd_x = (int64_t)r.x * ONE + (int64_t)r.w * HALF + t->pivot_x_q16 + t->offset_x_q16 +
+             (s ? (int64_t)s->offset_x * ONE : 0);
+    m.cd_y = (int64_t)r.y * ONE + (int64_t)r.h * HALF + t->pivot_y_q16 + t->offset_y_q16 +
+             (s ? (int64_t)s->offset_y * ONE : 0);
+    m.w = r.w + 2 * margin;
+    m.h = r.h + 2 * margin;
+    return m;
+}
+
+static void ref_tap(const rmgui_fb_t *src, const ref_map_t *m, int64_t i, int64_t j, unsigned px[4])
+{
+    for (int c = 0; c < 4; ++c)
+        px[c] = (i < 0 || j < 0 || i >= m->w || j >= m->h)
+                    ? 0u
+                    : src->pixels[((size_t)j * (size_t)src->width + (size_t)i) * 4u + (size_t)c];
+}
+
+/* Per pixel, per channel, with no stepping, narrowing or fast path: the
+ * sample, the tint or opacity, then OVER or ADD. */
+static void ref_composite(rmgui_fb_t *dst, rmgui_rect_t area, const rmgui_fb_t *src, const ref_map_t *m,
+                          const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *s)
+{
+    for (int y = area.y; y < area.y + area.h; ++y)
+        for (int x = area.x; x < area.x + area.w; ++x) {
+            int64_t dx = (int64_t)x * ONE + HALF - m->cd_x, dy = (int64_t)y * ONE + HALF - m->cd_y;
+            int64_t u = m->cs_x + fdiv(m->du_dx * dx, ONE) + fdiv(m->du_dy * dy, ONE);
+            int64_t v = m->cs_y + fdiv(m->dv_dx * dx, ONE) + fdiv(m->dv_dy * dy, ONE);
+            unsigned sp[4], p00[4], p10[4], p01[4], p11[4];
+            if (t->filter == RMGUI_LAYER_FILTER_NEAREST) {
+                ref_tap(src, m, fdiv(u, ONE), fdiv(v, ONE), sp);
+            } else {
+                int64_t i0 = fdiv(u - HALF, ONE), j0 = fdiv(v - HALF, ONE);
+                unsigned fx = (unsigned)((u - HALF - i0 * ONE) >> 8), fy = (unsigned)((v - HALF - j0 * ONE) >> 8);
+                ref_tap(src, m, i0, j0, p00);
+                ref_tap(src, m, i0 + 1, j0, p10);
+                ref_tap(src, m, i0, j0 + 1, p01);
+                ref_tap(src, m, i0 + 1, j0 + 1, p11);
+                for (int c = 0; c < 4; ++c) {
+                    unsigned top = (p00[c] * (256 - fx) + p10[c] * fx + 128) >> 8;
+                    unsigned bottom = (p01[c] * (256 - fx) + p11[c] * fx + 128) >> 8;
+                    sp[c] = (top * (256 - fy) + bottom * fy + 128) >> 8;
+                }
+            }
+            if (s != NULL) {
+                unsigned cov = d255(sp[3] * s->color.a);
+                const unsigned tint[4] = {s->color.r, s->color.g, s->color.b, 255};
+                if (t->opacity != 255)
+                    cov = d255(cov * t->opacity);
+                for (int c = 0; c < 4; ++c)
+                    sp[c] = d255(tint[c] * cov);
+            } else if (t->opacity != 255) {
+                for (int c = 0; c < 4; ++c)
+                    sp[c] = d255(sp[c] * t->opacity);
+            }
+            uint8_t *d = dst->pixels + ((size_t)y * (size_t)dst->width + (size_t)x) * 4u;
+            for (int c = 0; c < 4; ++c) {
+                unsigned o = (s != NULL && s->mode == RMGUI_DRAW_MODE_ADD) ? d[c] + sp[c]
+                                                                           : sp[c] + d255(d[c] * (255 - sp[3]));
+                d[c] = (uint8_t)(o > 255 ? 255 : o);
+            }
+        }
+}
+
+/* The library's composite equals the per-pixel reference on
+ * the whole fb, for bilinear and nearest, rotations of both signs and a half
+ * turn, anisotropic scales, opacity, whole- and sub-pixel translations,
+ * shadows and glows, and a partial clip. Catches a span narrowed off by one
+ * pixel, drift in the per-pixel stepping, a fast path that is not a copy, a
+ * work box that cuts ink, and a SWAR kernel that differs from its channel
+ * formula. */
+static void check_reference(void)
+{
+    enum { CASES = 7 };
+    rmgui_layer_t layer;
+    rmgui_fb_t surface = {0, 0, NULL};
+    rmgui_layer_transform_t ts[CASES];
+    const rmgui_layer_shadow_t *ss[CASES] = {&SHADOW, NULL, &GLOW, &SHADOW, NULL, NULL, &GLOW};
+    rmgui_rect_t clips[CASES];
+    const char *names[CASES] = {"lift+shadow", "nearest fade", "anisotropic glow", "half turn clipped",
+                                "whole-pixel fade", "half scale", "nearest whole-pixel glow"};
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0 || rmgui_fb_alloc(&surface, CARD.w, CARD.h) != 0) {
+        expect(0, "reference: alloc", "refused");
+        rmgui_layer_free(&layer);
+        return;
+    }
+    paint_card(&surface, (rmgui_rect_t){0, 0, CARD.w, CARD.h}, (rmgui_rect_t){0, 0, CARD.w, CARD.h});
+    for (int i = 0; i < CASES; ++i) {
+        ts[i] = lift();
+        clips[i] = FULL;
+    }
+    ts[1].filter = RMGUI_LAYER_FILTER_NEAREST;
+    ts[1].rotation_turns_q16 = -3000;
+    ts[1].opacity = 180;
+    ts[2].scale_x_q16 = 50000;
+    ts[2].scale_y_q16 = 90000;
+    ts[2].rotation_turns_q16 = -7000;
+    ts[2].opacity = 200;
+    ts[3].rotation_turns_q16 = 32768;
+    ts[3].pivot_x_q16 = -CARD.w / 2 * ONE;
+    clips[3] = (rmgui_rect_t){70, 40, 110, 90};
+    ts[4] = identity();
+    ts[4].offset_x_q16 = -4 * ONE;
+    ts[4].offset_y_q16 = 11 * ONE;
+    ts[4].opacity = 128;
+    ts[5] = identity();
+    ts[5].scale_x_q16 = ts[5].scale_y_q16 = HALF;
+    ts[5].offset_x_q16 = ONE / 4;
+    ts[6] = ts[4];
+    ts[6].filter = RMGUI_LAYER_FILTER_NEAREST;
+    for (int i = 0; i < CASES; ++i) {
+        rmgui_rect_t area = rmgui_rect_intersect(rmgui_rect_intersect(rmgui_layer_bounds(CARD, &ts[i], ss[i]), clips[i]), FULL);
+        background(&g_dst);
+        background(&g_expect);
+        if (layered(&layer, &g_dst, CARD, clips[i], &ts[i], ss[i]) != 0) {
+            expect(0, "reference: begin", names[i]);
+            continue;
+        }
+        if (ss[i] != NULL) {
+            ref_map_t sm = ref_map(CARD, &ts[i], ss[i]);
+            ref_composite(&g_expect, area, &layer.mask, &sm, &ts[i], ss[i]);
+        }
+        ref_map_t em = ref_map(CARD, &ts[i], NULL);
+        ref_composite(&g_expect, area, &surface, &em, &ts[i], NULL);
+        expect(fb_equal(&g_dst, &g_expect), "the composite equals the per-pixel reference", names[i]);
+    }
+    rmgui_fb_free(&surface);
+    rmgui_layer_free(&layer);
+}
+
+/* ------------------------------------------------------------ domain */
+
+/* The extremes of the transform domain on a small dst: smallest and largest
+ * scales at 45 degrees, pivots and offsets at the int32 limits, a rect near
+ * INT_MAX and INT_MIN, shadow offsets at the int limits, the largest blur
+ * and rect. None overflows (UBSan in the native-san run), nothing lands
+ * outside bounds ∩ clip, and a direct rect moved past INT_MAX gets an empty
+ * clip. Catches an int64 product that exceeds 63 bits, or a box that is
+ * formed in int before clipping. */
+static void check_domain(void)
+{
+    enum { CASES = 6 };
+    rmgui_layer_t layer;
+    rmgui_fb_t small = {0, 0, NULL};
+    rmgui_layer_transform_t ts[CASES];
+    rmgui_rect_t rects[CASES];
+    rmgui_layer_shadow_t far = SHADOW;
+    int ok = 1;
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, RMGUI_LAYER_MAX_PX, RMGUI_LAYER_MAX_PX) != 0 ||
+        rmgui_fb_alloc(&small, 64, 48) != 0) {
+        expect(0, "domain: alloc", "refused");
+        rmgui_layer_free(&layer);
+        return;
+    }
+    far.blur_px = RMGUI_LAYER_BLUR_MAX;
+    for (int i = 0; i < CASES; ++i) {
+        ts[i] = identity();
+        ts[i].rotation_turns_q16 = 8192;
+        rects[i] = (rmgui_rect_t){-500, -500, RMGUI_LAYER_MAX_PX, RMGUI_LAYER_MAX_PX};
+    }
+    ts[0].scale_x_q16 = ONE / 256;
+    ts[0].scale_y_q16 = 64 * ONE;
+    ts[1].scale_x_q16 = 64 * ONE;
+    ts[1].scale_y_q16 = ONE / 256;
+    ts[1].pivot_x_q16 = INT32_MIN;
+    ts[1].pivot_y_q16 = INT32_MAX;
+    ts[2].scale_x_q16 = ts[2].scale_y_q16 = 64 * ONE;
+    ts[2].pivot_x_q16 = INT32_MAX;
+    ts[2].offset_y_q16 = INT32_MIN;
+    ts[3].offset_x_q16 = INT32_MAX;
+    ts[3].scale_x_q16 = ONE / 256;
+    rects[3] = (rmgui_rect_t){INT_MAX - 10, INT_MIN + 5, 7, 9};
+    ts[4] = identity();
+    ts[4].offset_x_q16 = 100 * ONE;
+    rects[4] = (rmgui_rect_t){INT_MAX - 10, 0, 7, 9};
+    ts[5].rotation_turns_q16 = INT32_MAX;
+    ts[5].scale_x_q16 = ts[5].scale_y_q16 = ONE / 256;
+    for (int i = 0; i < CASES; ++i) {
+        size_t inside;
+        ok &= outside_writes(&layer, &small, rects[i], (rmgui_rect_t){0, 0, 64, 48}, &ts[i], &far, &inside) == 0;
+        far.offset_x = i & 1 ? INT_MIN : INT_MAX;
+        far.offset_y = i & 1 ? INT_MAX : INT_MIN;
+        ok &= outside_writes(&layer, &small, rects[i], (rmgui_rect_t){0, 0, 64, 48}, &ts[i], &far, &inside) == 0;
+        far.offset_x = far.offset_y = 0;
+        ok &= outside_writes(&layer, &small, rects[i], (rmgui_rect_t){0, 0, 64, 48}, &ts[i], NULL, &inside) == 0;
+    }
+    rmgui_layer_target_t out;
+    expect(rmgui_layer_begin(&layer, &small, rects[4], (rmgui_rect_t){0, 0, 64, 48}, &ts[4], NULL, &out) == 0 &&
+               out.fb == &small && out.clip.w == 0 && out.clip.h == 0,
+           "a direct rect moved past INT_MAX gets an empty clip", "rect.x = INT_MAX - 10, +100 px");
+    rmgui_layer_end(&layer);
+    rmgui_rect_t huge = rmgui_layer_bounds((rmgui_rect_t){INT_MAX - 3, INT_MIN, 50, 50}, &ts[4], NULL);
+    expect(huge.x == INT_MAX && huge.w == 0 && huge.y == INT_MIN && huge.h == 51,
+           "bounds saturate at the int range", "x past INT_MAX, y at INT_MIN");
+    expect(ok, "domain extremes stay inside bounds and clip", "6 transforms x 3 shadows");
+    rmgui_fb_free(&small);
+    rmgui_layer_free(&layer);
+}
+
+/* ------------------------------------------------------------ digest */
+
+static uint32_t fnv;
+
+static void hash_fb(const rmgui_fb_t *fb)
+{
+    for (size_t i = 0; i < fb_bytes(fb); ++i) {
+        fnv ^= fb->pixels[i];
+        fnv *= 16777619u;
+    }
+}
+
+/* A fixed scene: the lifted card with its shadow, a faded nearest card, a
+ * glow at identity (direct path), a sub-pixel slide and a half turn. */
+static int print_digest(void)
+{
+    rmgui_layer_t layer;
+    rmgui_layer_transform_t t;
+    int rc = 0;
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h) != 0) {
+        printf("FAIL the digest scene's layer alloc was refused\n");
+        return 1;
+    }
+    fnv = 2166136261u;
+    background(&g_dst);
+    t = lift();
+    rc |= layered(&layer, &g_dst, CARD, FULL, &t, &SHADOW);
+    t.filter = RMGUI_LAYER_FILTER_NEAREST;
+    t.opacity = 180;
+    t.rotation_turns_q16 = -3000;
+    rc |= layered(&layer, &g_dst, (rmgui_rect_t){150, 120, 140, 80}, FULL, &t, &SHADOW);
+    t = identity();
+    rc |= layered(&layer, &g_dst, (rmgui_rect_t){20, 170, 120, 50}, FULL, &t, &GLOW);
+    t.offset_x_q16 = 5 * ONE + 12345;
+    t.opacity = 220;
+    rc |= layered(&layer, &g_dst, (rmgui_rect_t){180, 10, 120, 50}, FULL, &t, NULL);
+    t = lift();
+    t.rotation_turns_q16 = 32768 + 900;
+    rc |= layered(&layer, &g_dst, (rmgui_rect_t){10, 10, 100, 60}, (rmgui_rect_t){0, 0, 200, 100}, &t, &GLOW);
+    hash_fb(&g_dst);
+    hash_fb(&layer.mask);
+    rmgui_layer_free(&layer);
+    if (rc != 0) {
+        printf("FAIL a digest scene begin was refused\n");
+        return 1;
+    }
+    printf("digest=%08lx\n", (unsigned long)fnv);
+    return 0;
+}
+
+static int setup(const char *font_path)
+{
+    size_t length = 0;
+    g_font_bytes = load_file(font_path, &length);
+    if (g_font_bytes == NULL || rmgui_font_init(&g_font, g_font_bytes, length) != 0) {
+        printf("FAIL font %s: not readable, or refused by rmgui_font_init\n", font_path);
+        return -1;
+    }
+    if (rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL,
+                            14, 100, &g_rs) != 0) {
+        printf("FAIL the BUTTON style did not resolve\n");
+        return -1;
+    }
+    g_rs.face.a = 160;
+    if (rmgui_fb_alloc(&g_dst, W, H) != 0 || rmgui_fb_alloc(&g_expect, W, H) != 0 ||
+        rmgui_fb_alloc(&g_saved, W, H) != 0) {
+        printf("FAIL the test framebuffers could not be allocated\n");
+        return -1;
+    }
+    return 0;
+}
+
+static void teardown(void)
+{
+    rmgui_fb_free(&g_dst);
+    rmgui_fb_free(&g_expect);
+    rmgui_fb_free(&g_saved);
+    free(g_font_bytes);
+}
+
+int main(int argc, char **argv)
+{
+    int digest = argc == 3 && strcmp(argv[1], "--digest") == 0;
+    int rc;
+    if (!digest && argc != 2) {
+        fprintf(stderr, "usage: test-layer [--digest] FONT\n");
+        return 2;
+    }
+    if (setup(argv[argc - 1]) != 0) {
+        teardown();
+        return 1;
+    }
+    if (digest) {
+        rc = print_digest();
+        teardown();
+        return rc;
+    }
+    check_identity();
+    check_whole_pixel_offset();
+    check_full_turn();
+    check_subpixel();
+    check_mask_cache();
+    check_mask_reference();
+    check_failed_alloc();
+    check_refusals();
+    check_bounds();
+    check_opacity_zero();
+    check_premultiplied();
+    check_reference();
+    check_domain();
+    teardown();
+    if (failures != 0)
+        return 1;
+    printf("layer: direct path, surface composite, shadow mask, bounds and "
+           "refusal contract PASS\n");
+    return 0;
+}
