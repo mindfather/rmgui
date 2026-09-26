@@ -349,19 +349,20 @@ const char *rmgui_showcase_entry_line(void)
     spec = g.ready && g.live_specimen >= 0 ? &g.specimens[g.live_specimen]
                                            : NULL;
     node = spec != NULL && spec->style_specimen &&
-                   spec->class_id == RMGUI_STYLE_CLASS_FIELD
+                   spec->class_id == RMGUI_STYLE_CLASS_TEXT_FIELD
                ? rmgui_layout_snapshot_node(&g.kernel,
                                             g.specimen_nodes[g.live_specimen])
                : NULL;
     if (node == NULL ||
-        resolve(RMGUI_STYLE_CLASS_FIELD, spec->states, &rs) != 0 ||
+        resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, spec->states, &rs) != 0 ||
         entry_layout(node, &rs, &g.field_entry, &g.field_layout) != 0) {
         (void)snprintf(g.line, sizeof g.line, "page=%d label=%s present=0",
                        g.page, page_label_of(g.page));
         return g.line;
     }
-    face_rgb = ((uint32_t)rs.face.r << 16) | ((uint32_t)rs.face.g << 8) |
-               (uint32_t)rs.face.b;
+    face_rgb = ((uint32_t)rs.background.r << 16) |
+               ((uint32_t)rs.background.g << 8) |
+               (uint32_t)rs.background.b;
     overflow = layout->has_bar;
     for (y = 0; overflow && y < bar->bar_h; ++y) {
         for (x = 0; x < bar->bar_w; ++x) {
@@ -384,8 +385,9 @@ const char *rmgui_showcase_entry_line(void)
                    (unsigned)layout->visible, (unsigned)layout->first,
                    overflow, overflow ? bar->bar_x : 0,
                    overflow ? bar->bar_y : 0, overflow ? bar->bar_w : 0,
-                   overflow ? bar->bar_h : 0, (unsigned)rs.face.r,
-                   (unsigned)rs.face.g, (unsigned)rs.face.b, face_px, ink_px,
+                   overflow ? bar->bar_h : 0, (unsigned)rs.background.r,
+                   (unsigned)rs.background.g, (unsigned)rs.background.b,
+                   face_px, ink_px,
                    name_tail(name_of(FIELD_CARET_NAMES,
                                      NAMES_COUNT(FIELD_CARET_NAMES),
                                      (int)live_field_caret()),
@@ -601,12 +603,8 @@ const char *rmgui_showcase_exposure_line(int index)
     return g.line;
 }
 
-/*
- * Export. The bytes are produced by rmgui_style_encode_kdl from the schema table
- * and then handed straight back to the real decoder: the page publishes a
- * declaration only when decode(encode(s)) == s, and says out loud which field
- * lost its value when it does not.
- */
+/* Export only a schema-2 declaration whose references, scheme and literals
+ * survive decode(encode(style)) unchanged. */
 int rmgui_showcase_export(void)
 {
     const rmgui_style_snapshot_t *style = &g.style;
@@ -637,8 +635,8 @@ int rmgui_showcase_export(void)
     g.export_bytes = needed;
     g.export_ok = 1;
     (void)snprintf(g.export_status, sizeof g.export_status,
-                   "export OK: %zu bytes of schema-1 KDL, %zu fields, "
-                   "decode(encode(style)) == style",
+                   "export OK: %zu bytes of schema-2 KDL, %zu fields, "
+                   "decode(encode(style)) == style (references and scheme)",
                    needed, rmgui_style_schema_field_count());
     return 0;
 }
@@ -705,7 +703,8 @@ const char *rmgui_showcase_playground_line(void)
 const char *rmgui_showcase_style_line(void)
 {
     (void)snprintf(g.line, sizeof g.line, "scheme=%s modified=%d",
-                   rmgui_style_scheme_name(g.scheme), scheme_modified());
+                   rmgui_style_scheme_name((rmgui_style_scheme_t)g.style.scheme),
+                   scheme_modified());
     return g.line;
 }
 
@@ -729,7 +728,8 @@ const char *rmgui_showcase_variable_line(int index)
     }
     var = &g.variables[index];
     kind = var->kind == RMGUI_VAR_COLOR ? "color"
-           : var->kind == RMGUI_VAR_TEXT_STYLE ? "text-style" : "int";
+           : var->kind == RMGUI_VAR_TEXT_STYLE ? "text-style"
+           : var->kind == RMGUI_VAR_SPRING ? "spring" : "int";
     if (var->kind == RMGUI_VAR_COLOR)
         used = snprintf(g.line, sizeof g.line,
                         "index=%d field=%s painted=%s kind=%s "
@@ -768,10 +768,14 @@ const char *rmgui_showcase_variable_line(int index)
                          t.y, t.w, t.h, channel, t.x + t.w / 2,
                          t.y + t.h / 2);
     }
-    /* Last, because the consumer note is prose: a reader splits on the
-     * fixed fields and takes the rest of the line. */
-    if (used > 0 && (size_t)used < sizeof g.line)
+    /* A literal and a linked equal-valued field have distinct identities. */
+    if (used > 0 && (size_t)used < sizeof g.line) {
+        const rmgui_style_field_t *ref =
+            SHOW(rmgui_style_field_reference)(&g.style, g.variable_rows[index]);
         (void)snprintf(g.line + used, sizeof g.line - (size_t)used,
-                       " live=%d consumer=\"%s\"", var->live, var->consumer);
+                       " reference=%s live=%d consumer=\"%s\"",
+                       ref != NULL ? rmgui_style_field_name(ref) : "-",
+                       var->live, var->consumer);
+    }
     return g.line;
 }

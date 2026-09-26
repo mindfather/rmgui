@@ -15,15 +15,26 @@
  * the template of one class a class page hosts. Nothing here lists a field
  * name — the table does.
  */
+static int desktop_group(int page)
+{
+    return PAGES[page].kind == PAGE_KIND_CLASS &&
+                   PAGES[page].classes[0] == RMGUI_STYLE_CLASS_WINDOW
+               ? 1 + (int)PAGES[page].class_count : -1;
+}
+
 static size_t group_sections(int page, int group, rmgui_style_section_t out[3])
 {
     if (page < 0 || page >= RMGUI_SHOWCASE_PAGE_COUNT)
         return 0;
     if (group == GROUP_SHARED) {
-        out[0] = RMGUI_STYLE_SECTION_TOKENS_SPACING;
-        out[1] = RMGUI_STYLE_SECTION_TOKENS_COLORS;
-        out[2] = RMGUI_STYLE_SECTION_TOKENS_TYPOGRAPHY;
+        out[0] = RMGUI_STYLE_SECTION_SPACING;
+        out[1] = RMGUI_STYLE_SECTION_COLORS;
+        out[2] = RMGUI_STYLE_SECTION_FONT_SIZE_DELTA;
         return 3;
+    }
+    if (group == desktop_group(page)) {
+        out[0] = RMGUI_STYLE_SECTION_DESKTOP;
+        return 1;
     }
     if (group < 1 || group > (int)PAGES[page].class_count)
         return 0;
@@ -55,7 +66,7 @@ size_t group_fields(int page, int group,
 
 int interface_group(int page)
 {
-    return 1 + (int)PAGES[page].class_count;
+    return 1 + (int)PAGES[page].class_count + (desktop_group(page) >= 0);
 }
 
 const char *group_label_at(int page, int group)
@@ -66,6 +77,8 @@ const char *group_label_at(int page, int group)
         return "SHARED";
     if (group == interface_group(page))
         return "INTERFACE";
+    if (group == desktop_group(page))
+        return "DESKTOP";
     if (group < 1 || group > (int)PAGES[page].class_count)
         return "";
     return CLASSES[PAGES[page].classes[group - 1]].name;
@@ -83,6 +96,8 @@ rmgui_var_kind_t var_kind_of(const rmgui_style_field_t *row)
         return RMGUI_VAR_COLOR;
     case RMGUI_STYLE_FIELD_KIND_TEXT_STYLE:
         return RMGUI_VAR_TEXT_STYLE;
+    case RMGUI_STYLE_FIELD_KIND_SPRING:
+        return RMGUI_VAR_SPRING;
     case RMGUI_STYLE_FIELD_KIND_INT:
     default:
         return RMGUI_VAR_INT;
@@ -94,32 +109,24 @@ const char *text_style_name_of(int value)
     switch (value) {
     case RMGUI_STYLE_TEXT_HEADING:
         return "heading";
-    case RMGUI_STYLE_TEXT_BUTTON:
-        return "button";
+    case RMGUI_STYLE_TEXT_CONTROL:
+        return "control";
     case RMGUI_STYLE_TEXT_BODY:
     default:
         return "body";
     }
 }
 
-/*
- * Does this field move anything THIS PAGE resolves?
- *
- * The page paints a declaration through exactly two doors: rmgui_style_resolve,
- * for the classes the live page hosts, and its own chrome (the backdrop and
- * the two label colours paint() reads straight out of the snapshot). So the
- * answer is probed, not listed: perturb the field in a copy of the installed
- * declaration and ask both doors whether anything changed, over every state
- * SET the merge rule can produce. A row that moves neither is
- * declaration-only — the export still carries it and it is consumed elsewhere
- * (or nowhere), and the inspector says so instead of offering a control that
- * silently edits nothing.
- *
- * The probe is the RESOLVER, not a painter's member list: a window-frame
- * field that reaches the resolved record without reaching this page's frame
- * (the taskbar palette) counts as live here. Narrowing it further would mean
- * listing members, which is the thing this probe exists to avoid.
- */
+static const char *spring_name_of(int value)
+{
+    static const char *const names[] = {"balanced", "springy", "soft"};
+    return value >= 0 && value < (int)RMGUI_STYLE_SPRING_COUNT
+               ? names[value] : "";
+}
+
+/* Compare the page's class records, its desktop record when present, and
+ * backdrop/label colours after a one-row mutation. Rows with no visible
+ * consumer stay editable and exportable but carry a declaration-only badge. */
 int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
                         const rmgui_style_field_t *row)
 {
@@ -147,13 +154,22 @@ int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
     /* The chrome this file paints from the snapshot itself: the sheet
      * backdrop (paint()) and the two label colours (ROLE_TEXT, paint_status).
      */
-    if (memcmp(&style->colors.surface, &candidate.colors.surface,
-               sizeof style->colors.surface) != 0 ||
+    if (memcmp(&style->colors.background, &candidate.colors.background,
+               sizeof style->colors.background) != 0 ||
         memcmp(&style->colors.text, &candidate.colors.text,
                sizeof style->colors.text) != 0 ||
-        memcmp(&style->colors.text_dim, &candidate.colors.text_dim,
-               sizeof style->colors.text_dim) != 0)
+        memcmp(&style->colors.text_muted, &candidate.colors.text_muted,
+               sizeof style->colors.text_muted) != 0)
         return 1;
+    if (desktop_group(g.page) >= 0) {
+        rmgui_desktop_style_resolved_t shell_before, shell_after;
+        if (rmgui_style_resolve_desktop(style, g.scale_percent,
+                                        &shell_before) != 0 ||
+            rmgui_style_resolve_desktop(&candidate, g.scale_percent,
+                                        &shell_after) != 0 ||
+            memcmp(&shell_before, &shell_after, sizeof shell_before) != 0)
+            return 1;
+    }
 
     for (class_index = 0; class_index < PAGES[g.page].class_count;
          ++class_index) {
@@ -185,6 +201,8 @@ int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
 const char *consumer_of(const rmgui_style_field_t *row)
 {
     size_t i;
+    if ((rmgui_style_section_t)row->section == RMGUI_STYLE_SECTION_DESKTOP)
+        return "the WINDOW page paints the desktop shell";
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i) {
         if ((rmgui_style_section_t)row->section !=
             rmgui_style_schema_class_section(CLASSES[i].class_id))
@@ -200,12 +218,26 @@ const char *consumer_of(const rmgui_style_field_t *row)
 void format_variable_value(const rmgui_variable_t *var, char *out,
                            size_t cap)
 {
+    int i;
+    for (i = 0; i < g.variable_count; ++i) {
+        if (var == &g.variables[i]) {
+            const rmgui_style_field_t *ref =
+                SHOW(rmgui_style_field_reference)(&g.style, g.variable_rows[i]);
+            if (ref != NULL) {
+                (void)snprintf(out, cap, "%s", rmgui_style_field_name(ref));
+                return;
+            }
+            break;
+        }
+    }
     if (var->kind == RMGUI_VAR_COLOR)
         (void)snprintf(out, cap, "#%02x%02x%02x%02x", (unsigned)var->rgba[0],
                        (unsigned)var->rgba[1], (unsigned)var->rgba[2],
                        (unsigned)var->rgba[3]);
     else if (var->kind == RMGUI_VAR_TEXT_STYLE)
         (void)snprintf(out, cap, "%s", text_style_name_of(var->value));
+    else if (var->kind == RMGUI_VAR_SPRING)
+        (void)snprintf(out, cap, "%s", spring_name_of(var->value));
     else
         (void)snprintf(out, cap, "%d", var->value);
 }
@@ -282,6 +314,9 @@ static int edit_variable(int index, int channel, int value)
     candidate = g.style;
     if (g.variables[index].kind == RMGUI_VAR_COLOR) {
         rmgui_color_t color = rmgui_style_field_color(&candidate, row);
+        if (SHOW(rmgui_style_field_reference)(&candidate, row) != NULL &&
+            SHOW(rmgui_style_field_set_reference)(&candidate, row, NULL) != 0)
+            return -1;
         unsigned char component = (unsigned char)(value < 0 ? 0
                                   : value > 255 ? 255 : value);
         switch (channel) {
@@ -294,6 +329,9 @@ static int edit_variable(int index, int channel, int value)
         }
         (void)SHOW(rmgui_style_field_set_color)(&candidate, row, color);
     } else {
+        if (SHOW(rmgui_style_field_reference)(&candidate, row) != NULL &&
+            SHOW(rmgui_style_field_set_reference)(&candidate, row, NULL) != 0)
+            return -1;
         (void)SHOW(rmgui_style_field_set_int)(&candidate, row, value);
     }
     if (install_candidate(&candidate) != 0)
@@ -312,6 +350,10 @@ static int edit_variable_color(int index, const unsigned char rgba[4])
     if (!g.ready || index < 0 || index >= g.variable_count)
         return -1;
     candidate = g.style;
+    if (SHOW(rmgui_style_field_reference)(&candidate, g.variable_rows[index]) != NULL &&
+        SHOW(rmgui_style_field_set_reference)(&candidate, g.variable_rows[index],
+                                        NULL) != 0)
+        return -1;
     color.r = rgba[0];
     color.g = rgba[1];
     color.b = rgba[2];
@@ -462,6 +504,39 @@ static int parse_text_style(const char *text, int *out)
     return -1;
 }
 
+/* A token name is an explicit link, never a colour copy or numeric edit. */
+static int edit_variable_reference(int index, const char *name)
+{
+    const rmgui_style_field_t *target = g.variable_rows[index];
+    rmgui_style_section_t section =
+        target->kind == RMGUI_STYLE_FIELD_KIND_COLOR
+            ? RMGUI_STYLE_SECTION_COLORS : RMGUI_STYLE_SECTION_SPACING;
+    const rmgui_style_field_t *tokens;
+    rmgui_style_snapshot_t candidate;
+    size_t count = 0;
+    size_t i;
+
+    if (target->kind != RMGUI_STYLE_FIELD_KIND_COLOR &&
+        target->kind != RMGUI_STYLE_FIELD_KIND_INT)
+        return 0;
+    tokens = rmgui_style_schema_section_fields(section, &count);
+    for (i = 0; i < count; ++i) {
+        if (strcmp(name, rmgui_style_field_name(&tokens[i])) != 0)
+            continue;
+        candidate = g.style;
+        if (SHOW(rmgui_style_field_set_reference)(&candidate, target,
+                                                   &tokens[i]) != 0) {
+            note_diagnostic("that token cannot be linked to this field");
+            return -1;
+        }
+        if (install_candidate(&candidate) != 0)
+            return -1;
+        edit_landed();
+        return 1;
+    }
+    return 0;
+}
+
 static void load_value_entry(int row)
 {
     format_variable_value(&g.variables[row], g.value_text,
@@ -504,6 +579,14 @@ void commit_value_edit(int commit)
     format_variable_value(&g.variables[row], canonical, sizeof canonical);
     if (strcmp(canonical, g.value_text) == 0)
         return; /* nothing was typed: not an edit */
+    {
+        int linked = edit_variable_reference(row, g.value_text);
+        if (linked != 0) {
+            refresh_variables(&g.style);
+            load_value_entry(row);
+            return;
+        }
+    }
     switch (g.variables[row].kind) {
     case RMGUI_VAR_COLOR: {
         unsigned char rgba[4];
@@ -524,13 +607,26 @@ void commit_value_edit(int commit)
         if (parse_text_style(g.value_text, &style) != 0) {
             (void)snprintf(message, sizeof message,
                            "\"%s\" is not a text style: body, heading or "
-                           "button",
+                           "control",
                            g.value_text);
             note_diagnostic(message);
             load_value_entry(row);
             return;
         }
         (void)edit_variable(row, 0, style);
+        break;
+    }
+    case RMGUI_VAR_SPRING: {
+        int preset;
+        for (preset = 0; preset < (int)RMGUI_STYLE_SPRING_COUNT; ++preset)
+            if (strcmp(g.value_text, spring_name_of(preset)) == 0)
+                break;
+        if (preset == (int)RMGUI_STYLE_SPRING_COUNT) {
+            note_diagnostic("spring preset must be balanced, springy or soft");
+            load_value_entry(row);
+            return;
+        }
+        (void)edit_variable(row, 0, preset);
         break;
     }
     case RMGUI_VAR_INT:
@@ -594,11 +690,8 @@ int rmgui_showcase_reset(void)
 }
 
 /*
- * A scheme recolours the whole sheet as one bundle: every colour of the
- * installed declaration, and of the one RESET restores (so RESET undoes
- * edits, not the scheme). Metrics are untouched, so metric edits survive
- * and stay counted. The export verdict is about the previous declaration
- * and is retired.
+ * A scheme changes named tokens, not authored template colours or motion.
+ * RESET adopts that palette while preserving the baseline's other declarations.
  */
 int install_scheme(rmgui_style_scheme_t scheme)
 {
@@ -622,18 +715,27 @@ int install_scheme(rmgui_style_scheme_t scheme)
     return 0;
 }
 
-/* `scheme` recolouring `style` changes nothing. */
-static int has_scheme(const rmgui_style_snapshot_t *style,
-                      rmgui_style_scheme_t scheme)
-{
-    rmgui_style_snapshot_t pure = *style;
-    return rmgui_style_scheme_apply(&pure, scheme) == 0 &&
-           memcmp(&pure, style, sizeof pure) == 0;
-}
-
+/* The selected metadata names the intended palette; modifications compare
+ * only its eleven tokens, not coincidentally equal authored template literals. */
 int scheme_modified(void)
 {
-    return !has_scheme(&g.style, g.scheme);
+    rmgui_style_snapshot_t palette = g.style;
+    rmgui_style_scheme_t selected = (rmgui_style_scheme_t)g.style.scheme;
+    const rmgui_style_field_t *tokens;
+    size_t count = 0;
+    size_t i;
+
+    if (rmgui_style_scheme_apply(&palette, selected) != 0)
+        return 1;
+    tokens = rmgui_style_schema_section_fields(RMGUI_STYLE_SECTION_COLORS,
+                                                &count);
+    for (i = 0; i < count; ++i) {
+        rmgui_color_t actual = rmgui_style_field_color(&g.style, &tokens[i]);
+        rmgui_color_t expected = rmgui_style_field_color(&palette, &tokens[i]);
+        if (memcmp(&actual, &expected, sizeof actual) != 0)
+            return 1;
+    }
+    return 0;
 }
 
 int rmgui_showcase_select_scheme(const char *name)
@@ -672,19 +774,8 @@ int rmgui_showcase_install_text(const char *text, size_t length)
     /* A loaded declaration is what RESET now restores: the page is playing
      * with this style, not with the one it happened to boot with. */
     g.baseline = g.style;
-    /* A declaration whose colours are exactly one scheme's (an export made
-     * under it, or KDL naming it with nothing recoloured) is under that
-     * scheme; any other keeps the last one, reported as modified. */
-    {
-        int scheme;
-        for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
-            if (has_scheme(&g.style, (rmgui_style_scheme_t)scheme)) {
-                g.scheme = (rmgui_style_scheme_t)scheme;
-                settings_choice_reset(CHOICE_SCHEME);
-                break;
-            }
-        }
-    }
+    g.scheme = (rmgui_style_scheme_t)g.style.scheme;
+    settings_choice_reset(CHOICE_SCHEME);
     g.edits = 0;
     g.export_status[0] = '\0';
     g.export_bytes = 0;

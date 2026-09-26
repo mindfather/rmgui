@@ -44,7 +44,7 @@ static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t 
 /*
  * One schema row, one control row. The row's shape comes from the field's
  * kind: a metric gets a track plus single-unit steps, a colour gets one track
- * per RGBA channel, and a text style cycles the three declared names. Nothing
+ * per RGBA channel, and text styles and spring presets cycle their three names. Nothing
  * in here names a field.
  *
  * The label is the FIELD alone: the group header already names the
@@ -112,6 +112,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
         }
         var->track_count = RMGUI_SHOWCASE_MAX_CHANNELS;
         break;
+    case RMGUI_VAR_SPRING:
     case RMGUI_VAR_TEXT_STYLE:
         if (add_control((int)line_index, base + 5u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
                         dpx(VAR_CYCLE_W), ROLE_VAR_CYCLE, slot, 0, NULL) != 0)
@@ -134,7 +135,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     }
     }
     /* Node ids are (row, control) pairs: channels 0..3, the value entry 4,
-     * the text-style cycle 5, the two metric steps 6 and 7. Distinct ids are
+     * the named-value cycle 5, the two metric steps 6 and 7. Distinct ids are
      * a kernel requirement, not a style. */
     if (add_control((int)line_index, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_VALUE_W),
                     ROLE_VAR_VALUE, slot, 0, &value_index) != 0)
@@ -227,6 +228,7 @@ static int row_min_w(const rmgui_style_field_t *row)
         controls = RMGUI_SHOWCASE_MAX_CHANNELS * dpx(VAR_TRACK_MIN_W);
         children = RMGUI_SHOWCASE_MAX_CHANNELS;
         break;
+    case RMGUI_VAR_SPRING:
     case RMGUI_VAR_TEXT_STYLE:
         controls = dpx(VAR_CYCLE_W);
         children = 1;
@@ -297,12 +299,13 @@ static int window_min_w(const rmgui_style_resolved_t *tab_rs)
 
 /* The group line of a schema tab, and the INTERFACE tab's. */
 #define GROUP_PROSE_FMT                                                       \
-    "%s: %zu of %zu schema fields. SHARED is the typography deltas every "    \
-    "class reads, the fallback palette, and the spacing spellings the KDL "   \
-    "decoder accepts. Drag, step or type a value; * = nothing here reads it."
+    "%s: %zu of %zu schema fields. SHARED holds spacing, named colours and "  \
+    "font-size deltas; WINDOW and DESKTOP declare separate chrome. "          \
+    "Type a token name to link a row; drag, step or type a literal to unlink. " \
+    "* marks fields this page does not paint."
 #define INTERFACE_PROSE                                                       \
-    "INTERFACE: the colour scheme the whole sheet is recoloured with, the "   \
-    "class the interface is set in, and the font each class is assigned."
+    "INTERFACE: the named colour scheme, the class the interface uses, and "  \
+    "the font each class is assigned. CanvasImport and surface size are below."
 
 /* Height of `text` wrapped at `width`; one line when it cannot be measured. */
 static int wrapped_h(const char *text, int width)
@@ -326,10 +329,12 @@ static int prose_max_h(int width)
     int w = width < dpx(INSPECTOR_TEXT_W) ? width : dpx(INSPECTOR_TEXT_W);
     int tallest = wrapped_h(INTERFACE_PROSE, w);
     int i;
-    for (i = -1; i < (int)RMGUI_STYLE_CLASS_COUNT; ++i) {
+    for (i = -2; i < (int)RMGUI_STYLE_CLASS_COUNT; ++i) {
         int h;
         (void)snprintf(text, sizeof text, GROUP_PROSE_FMT,
-                       i < 0 ? "SHARED" : CLASSES[i].name, fields, fields);
+                       i == -2 ? "DESKTOP" : i < 0 ? "SHARED"
+                                                  : CLASSES[i].name,
+                       fields, fields);
         h = wrapped_h(text, w);
         if (h > tallest)
             tallest = h;

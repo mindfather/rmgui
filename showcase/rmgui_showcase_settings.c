@@ -117,7 +117,7 @@ static int chrome_rs(rmgui_style_resolved_t *rs)
     rmgui_style_states_t states = s.chrome.states;
     if (focus_inside())
         states = (rmgui_style_states_t)(states | RMGUI_STYLE_STATE_FOCUSED);
-    return resolve(RMGUI_STYLE_CLASS_WINDOW_FRAME, states, rs);
+    return resolve(RMGUI_STYLE_CLASS_WINDOW, states, rs);
 }
 
 static int title_w(const rmgui_style_resolved_t *rs)
@@ -426,7 +426,7 @@ static size_t choice_value(settings_choice_t choice)
 {
     switch (choice) {
     case CHOICE_SCHEME:
-        return (size_t)g.scheme;
+        return (size_t)g.style.scheme;
     case CHOICE_INTERFACE_FONT:
         return (size_t)g.interface_class;
     default:
@@ -592,7 +592,7 @@ static int add_choice_popup(settings_choice_t choice, int layer)
     popup = node_new(overlay.id, RMGUI_LAYOUT_NODE_KIND_VBOX);
     popup.overlay = handle;
     popup.preferred_w = node_declared(s.choice_node[choice]).min_w;
-    popup.preferred_h = dd->visible_rows * rs.min_h + 2;
+    popup.preferred_h = dd->visible_rows * rs.min_height + 2;
     popup.pad_l = popup.pad_t = popup.pad_r = popup.pad_b = 1;
     popup.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&popup, layer, &popup_index) != 0)
@@ -604,7 +604,7 @@ static int add_choice_popup(settings_choice_t choice, int layer)
         size_t index = 0;
         option.text = option_label(choice, (size_t)dd->first_visible + i);
         option.font_px = rs.font_px;
-        option.preferred_h = rs.min_h;
+        option.preferred_h = rs.min_height;
         if (node_append(&option, (int)popup_index, &index) != 0)
             return -1;
         g.roles[index].role = ROLE_CHOICE_OPTION;
@@ -700,10 +700,10 @@ void settings_choice_paint(const node_role_t *role,
             return;
         rmgui_dropdown_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                              option_label(choice, dd->selected));
-        /* The row shows the scheme the declaration was recoloured with. */
+        /* The row exhibits the scheme named by the installed snapshot. */
         if (choice == CHOICE_SCHEME && node->visible && !node->clipped)
             (void)named(STYLE_SCHEME_NAMES, NAMES_COUNT(STYLE_SCHEME_NAMES),
-                        (int)g.scheme);
+                        (int)g.style.scheme);
         return;
     }
     option = (size_t)dd->first_visible + (size_t)role->page;
@@ -787,7 +787,7 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
     {
         insets_t in = content_insets(&win);
         shown_line_paint(&line, win.content, node->clip, win.frame.x + in.l,
-                         win.frame.y + in.t, g.style.colors.text_dim);
+                         win.frame.y + in.t, g.style.colors.text_muted);
     }
 }
 

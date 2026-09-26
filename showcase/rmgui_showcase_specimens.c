@@ -14,7 +14,7 @@
  * The live element's state SET: HOVER, PRESSED and FOCUSED are what the
  * element's own input function tracked, DISABLED is the host's toggle
  * written into the element, and SELECTED is the host's demonstration bit a
- * completed click toggles — except on the RADIO page, whose checkbox owns
+ * completed click toggles — except on the CHOICE page, whose checkbox owns
  * its selection. The live tab is a strip of one, which is always its own
  * selection, so its SELECTED is the host's bit too.
  */
@@ -31,9 +31,9 @@ rmgui_style_states_t live_states(void)
         return g.dropdown.states | selected;
     case RMGUI_STYLE_CLASS_SLIDER:
         return g.slider.states | selected;
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         return SHOW(rmgui_choice_states)(&g.check, 0);
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         return g.field_entry.states | selected;
     case RMGUI_STYLE_CLASS_TAB:
         return (SHOW(rmgui_tab_states)(&g.live_tab, 0) &
@@ -43,7 +43,7 @@ rmgui_style_states_t live_states(void)
         return SHOW(rmgui_context_menu_states)(&g.menu,
                                                RMGUI_CONTEXT_MENU_ACTION_COPY) |
                (g.menu.states & RMGUI_STYLE_STATE_FOCUSED) | selected;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
         return g.frame.states | selected;
     case RMGUI_STYLE_CLASS_LIST_ROW:
     case RMGUI_STYLE_CLASS_COUNT:
@@ -107,10 +107,10 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
      * left edge at mid height. Classes that paint differently override. */
     spec->sample_x = r.x + r.w - 2;
     spec->sample_y = r.y + r.h - 2;
-    spec->sample_rgb = composite(bg, rs->face);
+    spec->sample_rgb = composite(bg, rs->background);
     spec->edge_x = r.x;
     spec->edge_y = r.y + r.h / 2;
-    spec->edge_rgb = composite(rmgui_draw_blend(bg, rs->face), rs->border);
+    spec->edge_rgb = composite(rmgui_draw_blend(bg, rs->background), rs->border);
 
     if (spec->kernel_specimen) {
         rmgui_style_resolved_t box;
@@ -120,11 +120,10 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
             /* The max-width row is a real BUTTON painted by the button
              * painter, so the default face/stroke pair is already right. */
             return;
-        /* Every other layout demonstration's frame is a FIELD box painted by
-         * rmgui_paint_box, so its own border ring is the one pixel no arranged
-         * child can reach — including the scroll row's clipped content and
-         * the scrollbar the kernel places inside the viewport. */
-        if (resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_NORMAL,
+        /* Every other layout demonstration's frame is a TEXT_FIELD box
+         * painted by rmgui_paint_box; its border ring is outside the
+         * arranged child and the scrollbar inside the viewport. */
+        if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL,
                     &box) != 0) {
             spec->sample_rgb = packed(bg);
             spec->edge_rgb = packed(bg);
@@ -132,7 +131,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         }
         spec->sample_x = r.x;
         spec->sample_y = r.y + r.h / 2;
-        spec->sample_rgb = composite(rmgui_draw_blend(bg, box.face),
+        spec->sample_rgb = composite(rmgui_draw_blend(bg, box.background),
                                      box.border);
         spec->edge_x = r.x + r.w - 1;
         spec->edge_y = r.y + r.h / 2;
@@ -148,29 +147,30 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
          * than pinning a literal is what keeps the comparison a test of the
          * declaration instead of a snapshot of it.
          */
-        if ((spec->states & RMGUI_STYLE_STATE_DISABLED) != 0 && rs->fill.a != 0) {
-            rmgui_color_t face = rmgui_draw_blend(bg, rs->face);
+        if ((spec->states & RMGUI_STYLE_STATE_DISABLED) != 0 &&
+            rs->overlay_disabled.a != 0) {
+            rmgui_color_t face = rmgui_draw_blend(bg, rs->background);
             rmgui_color_t edge = rmgui_draw_blend(face, rs->border);
-            spec->sample_rgb = composite(face, rs->fill);
-            spec->edge_rgb = composite(edge, rs->fill);
+            spec->sample_rgb = composite(face, rs->overlay_disabled);
+            spec->edge_rgb = composite(edge, rs->overlay_disabled);
         }
         return;
     case RMGUI_STYLE_CLASS_DROPDOWN:
     case RMGUI_STYLE_CLASS_LIST_ROW:
         return;
-    case RMGUI_STYLE_CLASS_FIELD:
-        spec->sample_x = r.x + r.w - 1 - rs->border_w;
-        spec->sample_y = r.y + r.h - 1 - rs->border_w;
-        spec->sample_rgb = composite(bg, rs->face);
-        spec->edge_x = r.x + rs->border_w - 1;
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
+        spec->sample_x = r.x + r.w - 1 - rs->border_width;
+        spec->sample_y = r.y + r.h - 1 - rs->border_width;
+        spec->sample_rgb = composite(bg, rs->background);
+        spec->edge_x = r.x + rs->border_width - 1;
         spec->edge_y = r.y + r.h / 2;
         spec->edge_rgb = composite(bg, rs->border);
         return;
     case RMGUI_STYLE_CLASS_TAB: {
-        int border = rs->border_w;
+        int border = rs->border_width;
         spec->sample_x = r.x + r.w - border - 2;
         spec->sample_y = r.y + border;
-        spec->sample_rgb = composite(bg, rs->face);
+        spec->sample_rgb = composite(bg, rs->background);
         /* The tab's own top edge, which the resolver strokes with `focus`
          * under FOCUSED. */
         spec->edge_x = r.x + r.w / 2;
@@ -180,12 +180,12 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     }
     case RMGUI_STYLE_CLASS_SLIDER: {
         rmgui_rect_t top = top_half(r);
-        int track_x = top.x + rs->thumb_w / 2;
-        int track_w = top.w - rs->thumb_w;
-        int track_y = top.y + (top.h - rs->track_h) / 2;
+        int track_x = top.x + rs->thumb_width / 2;
+        int track_w = top.w - rs->thumb_width;
+        int track_y = top.y + (top.h - rs->track_height) / 2;
         spec->sample_x = track_x + track_w - 2;
-        spec->sample_y = track_y + rs->track_h / 2;
-        spec->sample_rgb = composite(bg, rs->face);
+        spec->sample_y = track_y + rs->track_height / 2;
+        spec->sample_rgb = composite(bg, rs->background);
         /* The integer slider's thumb, whose colour the set moves: the thumb
          * travels, so its centre is derived from the value the same way the
          * painter derives it. */
@@ -196,7 +196,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->edge_rgb = composite(bg, rs->thumb);
         return;
     }
-    case RMGUI_STYLE_CLASS_RADIO: {
+    case RMGUI_STYLE_CLASS_CHOICE: {
         int size = rs->indicator_size;
         int radio = g.specimen_meta[slot].purpose == SPEC_RADIO;
         int x;
@@ -207,7 +207,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         y = r.y + (r.h - size) / 2;
         spec->sample_x = x + 1;
         spec->sample_y = y + 1;
-        spec->sample_rgb = composite(bg, rs->face);
+        spec->sample_rgb = composite(bg, rs->background);
         /*
          * The indicator's own ring. A checkbox's is a rectangle, so its
          * top-left corner IS the stroke; a radio's is a disc, whose corner is
@@ -222,16 +222,16 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
         rmgui_rect_t copy = rmgui_context_menu_action_rect(
             rs, r, RMGUI_CONTEXT_MENU_ACTION_COPY);
-        rmgui_color_t surface = rmgui_draw_blend(bg, rs->surface);
+        rmgui_color_t surface = rmgui_draw_blend(bg, rs->background);
         spec->sample_x = copy.x + copy.w - 2;
         spec->sample_y = copy.y + copy.h / 2;
-        spec->sample_rgb = composite(surface, rs->face);
+        spec->sample_rgb = composite(surface, rs->item_background);
         spec->edge_x = r.x;
         spec->edge_y = r.y + r.h / 2;
         spec->edge_rgb = composite(surface, rs->border);
         return;
     }
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+    case RMGUI_STYLE_CLASS_WINDOW:
     default:
         if (!g.frame_chrome_valid) {
             spec->sample_rgb = packed(bg);
@@ -246,7 +246,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->sample_rgb = packed(rs->title_top);
         spec->edge_x = g.frame_chrome.frame.x;
         spec->edge_y = g.frame_chrome.frame.y + g.frame_chrome.frame.h / 2;
-        spec->edge_rgb = packed(rs->frame_outer);
+        spec->edge_rgb = packed(rs->border);
         return;
     }
 }
@@ -290,7 +290,7 @@ void refresh_specimens(const rmgui_style_snapshot_t *style)
                     spec->states, &rs) != 0)
             continue;
         if (spec->style_specimen &&
-            spec->class_id == RMGUI_STYLE_CLASS_WINDOW_FRAME)
+            spec->class_id == RMGUI_STYLE_CLASS_WINDOW)
             refresh_frame_chrome(&rs, spec->rect);
         specimen_sample(spec, i, &rs, style);
     }
