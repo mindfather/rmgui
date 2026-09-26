@@ -75,14 +75,16 @@ int rmgui_motion_tween_step(rmgui_motion_tween_t *tween, uint16_t dt_ms);
 /*
  * A damped spring pulling value toward target: acceleration =
  * stiffness * (target - position) - damping * velocity, integrated in 1 ms
- * semi-implicit Euler substeps on 2^-24 px state. It comes to rest (position
- * = target exactly, velocity 0) at the first substep where it lies within
- * 1/64 px of the target and moves slower than 1/4 px/s. Positions and
- * targets are within +-32767 px.
+ * semi-implicit Euler substeps on 2^-26 px state; each substep moves the
+ * position by exactly the velocity, so no sub-unit motion is lost. It comes
+ * to rest (position = target exactly, velocity 0) at the first substep
+ * where it lies within 1/64 px of the target and moves slower than
+ * 1/4 px/s, and it does so for every stiffness and damping init accepts.
+ * Positions and targets are within +-32767 px.
  */
 typedef struct {
-    int64_t position;   /* private: px in 2^-24 units */
-    int64_t velocity;   /* private: px/s in 2^-24 units */
+    int64_t position;   /* private: px in 2^-26 units */
+    int64_t velocity;   /* private: px per 1 ms substep in 2^-26 units */
     int32_t value_q16;  /* the position rounded to Q16 (saturated); written by init and step */
     int32_t target_q16; /* rest position; the host writes it at any time */
     uint16_t stiffness; /* 1/s^2, >= 1; written by init */

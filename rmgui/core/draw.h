@@ -123,8 +123,12 @@ void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, rmgui_rect_t rect,
                                rmgui_color_t light, rmgui_color_t dark);
 
 /*
- * How a colour at coverage a combines with the pixel under it:
- *   OVER  the straight-over rule above (what rmgui_draw_fill_rect does);
+ * How a source pixel combines with the pixel under it:
+ *   OVER  source over destination. A straight colour (r, g, b) at coverage
+ *         a follows the straight-over rule above (what rmgui_draw_fill_rect
+ *         does). A premultiplied source s of alpha a (a layer surface or
+ *         shadow, a backdrop tile) makes every channel, alpha included,
+ *         s + round(dst * (255-a) / 255);
  *   ADD   each colour channel becomes min(255, dst + round(a*src/255)) and
  *         alpha becomes min(255, dst_alpha + a): light accumulates.
  * Used by the effect painters (layer.h, particle.h, backdrop.h).

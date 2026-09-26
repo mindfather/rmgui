@@ -248,6 +248,8 @@ static void check_spring_init(void)
     }
     expect(rmgui_motion_spring_init(NULL, 0, 10, 10) == -1,
            "spring init refuses NULL", "");
+    expect(rmgui_motion_spring_step(NULL, 10) == 0,
+           "spring step ignores NULL", "");
     expect(rmgui_motion_spring_init(&s, -3 * ONE, 1,
                                     RMGUI_MOTION_SPRING_DAMPING_MAX) == 0 &&
                s.value_q16 == -3 * ONE && s.target_q16 == -3 * ONE &&
@@ -270,25 +272,76 @@ static int settle(rmgui_motion_spring_t *s, int max_s)
     return -1;
 }
 
-/* Every constant pair of the grid comes to rest exactly on target within
- * 300 s, and then stays put. Catches a dead zone that never rests or a
- * limit cycle around the target. */
+/*
+ * Whole 1000 ms calls within which a spring at stiffness k and damping c
+ * rests after a jump of distance_px: 1.5 times the time its continuous
+ * envelope needs to shrink by 256 * distance_px * (1 + sqrt k) at its
+ * slowest decay rate (c / 2 underdamped, (c - sqrt(c^2 - 4k)) / 2
+ * otherwise), plus 2. The factor covers both rest thresholds: 1/64 px, and
+ * 1/4 px/s where speed reaches sqrt k times the offset.
+ */
+static int settle_bound_s(uint16_t k, uint16_t c, double distance_px)
+{
+    double disc = (double)c * c - 4.0 * k;
+    double rate = disc < 0 ? c / 2.0 : (c - sqrt(disc)) / 2.0;
+    return (int)ceil(1.5 * log(256.0 * distance_px * (1.0 + sqrt(k))) / rate) +
+           2;
+}
+
+/* Every constant pair of the grid comes to rest exactly on target, and then
+ * stays put. Catches a dead zone that never rests or a limit cycle around
+ * the target. */
 static void check_spring_grid(void)
 {
-    static const uint16_t K[] = {50, 300, 1000, 4000, 20000, 65535};
+    static const uint16_t K[] = {1, 50, 300, 1000, 4000, 20000, 65535};
     static const uint16_t C[] = {1, 5, 20, 60, 200, 1000};
     char detail[64];
-    for (size_t i = 0; i < 6; ++i) {
-        for (size_t j = 0; j < 6; ++j) {
+    for (size_t i = 0; i < sizeof K / sizeof K[0]; ++i) {
+        for (size_t j = 0; j < sizeof C / sizeof C[0]; ++j) {
             rmgui_motion_spring_t s;
             int rc = rmgui_motion_spring_init(&s, 0, K[i], C[j]);
             s.target_q16 = 1000 * ONE;
-            int calls = settle(&s, 300);
+            int calls = settle(&s, settle_bound_s(K[i], C[j], 1000));
             snprintf(detail, sizeof detail, "k=%u c=%u calls=%d",
                      (unsigned)K[i], (unsigned)C[j], calls);
             expect(rc == 0 && calls > 0 && s.value_q16 == s.target_q16 &&
                        rmgui_motion_spring_step(&s, 1) == 0,
                    "the spring comes to rest on its target", detail);
+        }
+    }
+}
+
+/*
+ * Across the accepted constants (both stiffness edges and every power of
+ * two between, damping at both edges and around 525), a 1 px jump and the
+ * full -32767 to +32767 px travel both rest on target within
+ * settle_bound_s, and the full travel never overflows (UBSan in the
+ * native-san run). Catches a position update that drops the sub-unit part
+ * of velocity * 1 ms (at k=1 and c >= 526 such a spring stops about
+ * 0.03 px short and reports motion forever), and a 32-bit velocity or a
+ * Q16 position.
+ */
+static void check_spring_range(void)
+{
+    static const uint16_t C[] = {1, 2, 3, 10, 60, 200, 525, 526,
+                                 RMGUI_MOTION_SPRING_DAMPING_MAX};
+    static const int32_t FROM_PX[] = {0, -32767};
+    static const int32_t TO_PX[] = {1, 32767};
+    char detail[64];
+    for (uint32_t k = 1; k <= 65535; k = k < 32768 ? k * 2 : k + 32767) {
+        for (size_t j = 0; j < sizeof C / sizeof C[0]; ++j) {
+            for (size_t t = 0; t < 2; ++t) {
+                rmgui_motion_spring_t s;
+                int rc = rmgui_motion_spring_init(&s, FROM_PX[t] * ONE,
+                                                  (uint16_t)k, C[j]);
+                s.target_q16 = TO_PX[t] * ONE;
+                int calls = settle(&s, settle_bound_s((uint16_t)k, C[j],
+                                                      TO_PX[t] - FROM_PX[t]));
+                snprintf(detail, sizeof detail, "k=%u c=%u to=%d calls=%d",
+                         (unsigned)k, (unsigned)C[j], (int)TO_PX[t], calls);
+                expect(rc == 0 && calls > 0 && s.value_q16 == TO_PX[t] * ONE,
+                       "every accepted spring rests in bounded time", detail);
+            }
         }
     }
 }
@@ -347,23 +400,6 @@ static void check_spring_partition(void)
                    springs_equal(&whole, &mixed),
                "spring steps are partition-invariant", detail);
     }
-}
-
-/* The widest travel at the stiffest, least damped constants neither
- * overflows (UBSan in the native-san run) nor fails to settle. Catches a
- * 32-bit velocity or a Q16 position. */
-static void check_spring_domain(void)
-{
-    rmgui_motion_spring_t s;
-    int rc = rmgui_motion_spring_init(&s, -32767 * ONE, 65535, 1);
-    s.target_q16 = 32767 * ONE;
-    int calls = settle(&s, 300);
-    char detail[32];
-    snprintf(detail, sizeof detail, "calls=%d", calls);
-    expect(rc == 0 && calls > 0 && s.value_q16 == 32767 * ONE,
-           "-32767 to +32767 px at k=65535 c=1 settles", detail);
-    expect(rmgui_motion_spring_step(NULL, 10) == 0,
-           "spring step ignores NULL", "");
 }
 
 /* ------------------------------------------------------------- tween */
@@ -494,7 +530,7 @@ int main(int argc, char **argv)
     check_spring_grid();
     check_spring_no_overshoot();
     check_spring_partition();
-    check_spring_domain();
+    check_spring_range();
     check_tween();
     check_rng();
     if (failures != 0)

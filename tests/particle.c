@@ -34,7 +34,9 @@ static void expect(int condition, const char *what, const char *detail)
 static const rmgui_particle_physics_t FALL = {0, 900, 300};
 static const rmgui_particle_physics_t EMBER = {0, 1600, 768};
 
-/* Confetti in the shape of the design's burst, launched up from (cx, cy). */
+/* Confetti launched up from (cx, cy) across spread_w px: +-30 degrees about
+ * straight up, 450..950 px/s, 1.4..2.2 s lives, spinning 4..6 x 7..10 px
+ * rects in four colours, two of them translucent. */
 static rmgui_particle_emitter_t confetti(int cx, int cy, int spread_w)
 {
     rmgui_particle_emitter_t e = {
@@ -397,7 +399,14 @@ static void check_partition(void)
            "step never touches a slot past capacity", "canary");
 }
 
-/* §3.4 written out per substep with nothing skipped: the oracle. */
+/*
+ * The oracle: every 1 ms substep of a live particle, nothing skipped. The
+ * Q16 velocity gains gravity * 65536 / 1000 and saturates to int32, then
+ * loses velocity * drag / 256000; the Q16 position gains velocity / 1000
+ * and saturates; spin gains spin_rate modulo 65536; age gains 1 and the
+ * slot zeroes when age reaches life. Every division rounds half away from
+ * zero.
+ */
 static int64_t ref_div(int64_t a, int64_t d)
 {
     return a >= 0 ? (a + d / 2) / d : -((-a + d / 2) / d);

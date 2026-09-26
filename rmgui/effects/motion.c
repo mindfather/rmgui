@@ -14,11 +14,14 @@
 #define EASE_BACK_C1 111514
 #define EASE_BACK_C3 (EASE_BACK_C1 + RMGUI_MOTION_ONE)
 
-/* The spring's state unit: 2^-24 px, so a Q16 value is state / 256. */
-#define SPRING_Q16_TO_STATE 256
-/* Rest thresholds in state units: 1/64 px and 1/4 px/s. */
-#define SPRING_REST_OFFSET (1 << 18)
-#define SPRING_REST_SPEED (1 << 22)
+/* The spring's position unit: 2^-26 px, so a Q16 value is state / 1024.
+ * Velocity is in position units per 1 ms substep, so a substep moves the
+ * position by exactly the velocity. */
+#define SPRING_Q16_TO_STATE 1024
+/* Rest thresholds: 1/64 px in position units; 1/4 px/s in position units
+ * per second. */
+#define SPRING_REST_OFFSET (1 << 20)
+#define SPRING_REST_SPEED_PER_S (1 << 24)
 /* Substeps per second: each substep is 1 ms. */
 #define SPRING_SUBSTEPS_PER_S 1000
 
@@ -165,14 +168,19 @@ int rmgui_motion_spring_init(rmgui_motion_spring_t *spring, int32_t value_q16,
 static int spring_substep(rmgui_motion_spring_t *spring, int64_t target)
 {
     int64_t accel = (int64_t)spring->stiffness * (target - spring->position) -
-                    (int64_t)spring->damping * spring->velocity;
-    spring->velocity += div_round(accel, SPRING_SUBSTEPS_PER_S);
-    spring->position += div_round(spring->velocity, SPRING_SUBSTEPS_PER_S);
+                    (int64_t)SPRING_SUBSTEPS_PER_S * spring->damping *
+                        spring->velocity;
+    spring->velocity += div_round(accel, (int64_t)SPRING_SUBSTEPS_PER_S *
+                                             SPRING_SUBSTEPS_PER_S);
+    spring->position += spring->velocity;
     int64_t offset = target - spring->position;
+    int64_t speed = spring->velocity;
     if (offset < 0)
         offset = -offset;
-    if (offset > SPRING_REST_OFFSET || spring->velocity <= -SPRING_REST_SPEED ||
-        spring->velocity >= SPRING_REST_SPEED)
+    if (speed < 0)
+        speed = -speed;
+    if (offset > SPRING_REST_OFFSET ||
+        speed * SPRING_SUBSTEPS_PER_S >= SPRING_REST_SPEED_PER_S)
         return 0;
     spring->position = target;
     spring->velocity = 0;

@@ -13,9 +13,13 @@
  *
  * Surface contents are premultiplied RGBA: begin clears the target rect to
  * transparent black, and every rmgui draw, paint and element painter
- * accumulates premultiplied colour there. rmgui_fb_fill_rect and
- * rmgui_fb_clear with alpha < 255 write straight colour and must not be used
- * inside a surface. */
+ * accumulates premultiplied colour there. Precondition: every colour
+ * channel of every surface pixel stays at most its alpha, so no pixel with
+ * alpha < 255 is written verbatim into a surface unless it is already
+ * premultiplied. The verbatim writers are rmgui_fb_fill_rect and
+ * rmgui_fb_clear (the colour given) and rmgui_fb_blit, rmgui_fb_blit_scaled
+ * and rmgui_fb_blit_stretch (every source pixel): a translucent image is
+ * blitted into a surface only in premultiplied form. */
 #ifndef RMGUI_LAYER_H
 #define RMGUI_LAYER_H
 
