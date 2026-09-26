@@ -92,17 +92,24 @@ rmgui__layout_axis_policy(unsigned overflow, rmgui_layout_axis_t axis)
     }
 }
 
-/* Width reserved for a vertical scrollbar / height for a horizontal one. */
-static inline int rmgui__layout_reserve_w(unsigned overflow)
+/* Device-pixel scrollbar reserve at this kernel's explicit scale. */
+static inline int rmgui__layout_bar_width(int scale_percent)
 {
-    return rmgui__layout_axis_policy(overflow, RMGUI_LAYOUT_AXIS_Y) ==
-           RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL ? RMGUI_SCROLL_BAR_WIDTH : 0;
+    int width = (RMGUI_SCROLL_BAR_WIDTH * scale_percent + 50) / 100;
+    return width > 0 ? width : 1;
 }
 
-static inline int rmgui__layout_reserve_h(unsigned overflow)
+/* Width reserved for a vertical scrollbar / height for a horizontal one. */
+static inline int rmgui__layout_reserve_w(unsigned overflow, int scale_percent)
+{
+    return rmgui__layout_axis_policy(overflow, RMGUI_LAYOUT_AXIS_Y) ==
+           RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL ? rmgui__layout_bar_width(scale_percent) : 0;
+}
+
+static inline int rmgui__layout_reserve_h(unsigned overflow, int scale_percent)
 {
     return rmgui__layout_axis_policy(overflow, RMGUI_LAYOUT_AXIS_X) ==
-           RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL ? RMGUI_SCROLL_BAR_WIDTH : 0;
+           RMGUI_LAYOUT_AXIS_OVERFLOW_SCROLL ? rmgui__layout_bar_width(scale_percent) : 0;
 }
 
 static inline int rmgui__layout_is_text_leaf(unsigned kind)
@@ -188,10 +195,10 @@ void rmgui__layout_mark(rmgui_layout_t *k, size_t index, int measure_changed);
 int rmgui__layout_find(const rmgui_layout_t *k, uint64_t id);
 
 /* The outer ceiling one axis' maximum puts on a node (BUTTON adds its
- * insets back to its content-box maximum). Valid only when the axis bound is
- * enabled in max_bound. */
-int rmgui__layout_max_outer_w(const rmgui_layout_entry_t *e);
-int rmgui__layout_max_outer_h(const rmgui_layout_entry_t *e);
+ * insets and scaled scrollbar reserve back to its content-box maximum).
+ * Valid only when the axis bound is enabled in max_bound. */
+int rmgui__layout_max_outer_w(const rmgui_layout_entry_t *e, int scale_percent);
+int rmgui__layout_max_outer_h(const rmgui_layout_entry_t *e, int scale_percent);
 /* Largest integer scale of an IMAGE inside (box_w, box_h), at least 1. An
  * RMGUI__LAYOUT_UNBOUNDED axis does not limit it; with neither axis limiting
  * (max_bound included) it is 1. */
@@ -227,10 +234,10 @@ int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
  * horizontal overflow policy; RMGUI__LAYOUT_UNBOUNDED is no limit. */
 int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                     int max_w, int *out_w, int *out_h);
-/* Widest UTF-8 prefix whose width plus the width of "..." fits `max_w`,
- * the two measured as separate runs, as rmgui_paint_paragraph paints them:
- * *out_bytes is the prefix length and *out_ellipsis 1, or both 0 when not
- * even "..." alone fits. */
+/* Widest UTF-8 prefix whose width plus the width of U+2026 fits
+ * `max_w`, the two measured as separate runs, as rmgui_paint_paragraph
+ * paints them: *out_bytes is the prefix length and *out_ellipsis 1, or
+ * both 0 when U+2026 alone does not fit. */
 int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                    int max_w, int natural_h, int *out_w, int *out_h,
                                    unsigned *out_bytes, uint8_t *out_ellipsis);

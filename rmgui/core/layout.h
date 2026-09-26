@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "geom.h"
+#include "layer.h"
 #include "scroll.h"
 #include "text.h"
 
@@ -35,8 +36,8 @@
 #define RMGUI_LAYOUT_MAX_DEPTH 32
 /* Largest box flex and grid column weight. */
 #define RMGUI_LAYOUT_MAX_FLEX 65535u
-/* Logical pixels between an anchored overlay and its anchor edge (see
- * rmgui_layout_place_t). */
+/* Base pixel gap between an anchored overlay and its anchor edge, scaled
+ * by the kernel's geometry percent (see rmgui_layout_place_t). */
 #define RMGUI_LAYOUT_OVERLAY_GAP 4
 
 /* A TOOLTIP layer paints but takes neither input nor focus. The frontmost
@@ -125,10 +126,23 @@ typedef struct {
     int column_gap, row_gap;
 } rmgui_layout_grid_t;
 
+/* Optional visual effect for an arranged node. Zero-initialized means
+ * identity, no shadow and ordinary sibling order. `raise` reorders its
+ * whole subtree even when `enabled` is 0. When enabled, transform and
+ * shadow must satisfy layer constraints at the kernel's scale. Visual
+ * geometry never changes layout or hit testing. */
+typedef struct {
+    uint8_t enabled, raise;
+    rmgui_layer_transform_t transform;
+    rmgui_layer_shadow_t shadow;
+} rmgui_layout_visual_t;
+
 /* One node's declaration, copied by rmgui_layout_add_* / rmgui_layout_update.
- * Pixel fields are logical pixels. Padding, gap and margins lie in
- * [INT16_MIN, INT16_MAX]; font_px, image_max_scale in [0, INT16_MAX];
- * sizes and image dimensions are non-negative. */
+ * Pixel fields are framebuffer pixels supplied by the caller unchanged;
+ * geometry scale affects kernel-owned gutters and anchored overlay gaps.
+ * Padding, gap and margins lie in [INT16_MIN, INT16_MAX]; font_px and
+ * image_max_scale in [0, INT16_MAX]; sizes and image dimensions are
+ * non-negative. */
 typedef struct {
     /* Nonzero and unique among the kernel's nodes. */
     uint64_t id;
@@ -168,6 +182,7 @@ typedef struct {
     /* Clamped to [0, 64] and to half the arranged extent. */
     int corner_radius;
     rmgui_layout_align_t text_align;
+    rmgui_layout_visual_t visual;
 } rmgui_layout_node_t;
 
 /* Tree links of one node; -1 where there is none. */
@@ -181,6 +196,9 @@ typedef struct {
     uint64_t id;
     rmgui_rect_t rect;
     rmgui_rect_t clip;
+    /* Bounds that painting through visual may cover; no extra clipping to
+     * the node's arranged rect. Zero for nodes not arranged or hidden. */
+    rmgui_rect_t visual_bounds;
     /* IMAGE/GRAPHIC only: where the artwork lands and its clip. */
     rmgui_rect_t image_rect, image_clip;
     /* Text origin: the content box's left edge (offset by text_align) and top. */
@@ -192,7 +210,7 @@ typedef struct {
      * otherwise. */
     int flow_w;
     /* Ellipsis text leaves: the fitted UTF-8 prefix length and whether
-     * "..." follows it. Painters never re-fit. */
+     * U+2026 follows it. Painters never re-fit. */
     unsigned text_bytes;
     uint8_t text_ellipsis, text_truncated;
     /* 1 when the node is not hidden and rect meets clip. */
@@ -201,6 +219,7 @@ typedef struct {
     uint8_t clipped;
     uint8_t corner_radius;
     uint8_t overflow; /* rmgui_layout_overflow_t */
+    rmgui_layout_visual_t visual;
 } rmgui_layout_snapshot_node_t;
 
 /* One published overlay: `node` is its index, `parent_id` the id of the
@@ -213,7 +232,9 @@ typedef struct {
 } rmgui_layout_overlay_layer_t;
 
 /* One arrangement generation. paint_order lists visible node indices: the
- * root's tree first, then each overlay's tree in z-order. */
+ * root's tree first, then each overlay's tree in z-order. A node precedes
+ * its descendants; raised sibling subtrees follow ordinary siblings within
+ * the same scope. This does not change input priority. */
 typedef struct {
     uint64_t generation;
     size_t root;
@@ -238,6 +259,7 @@ typedef struct {
     int16_t font_px, image_max_scale, fitted_y, fitted_right;
     int16_t parent, first_child, last_child, next_sibling, fitted;
     uint16_t flex, grid, scroll, overlay;
+    rmgui_layout_visual_t visual;
     uint8_t kind, align, align_h, align_v, main_align, overflow, image_fit;
     uint8_t text_align, max_bound, corner_radius, depth, child_count;
     uint8_t flags, dirty;
@@ -265,6 +287,7 @@ typedef struct rmgui_layout {
     rmgui_layout_overlay_bind_t overlay_binds[RMGUI_LAYOUT_MAX_OVERLAYS];
     size_t overlay_count;
     size_t focus_node;
+    int scale_percent;
     rmgui_text_measure_fn measure_text;
     const void *measure_text_ud;
     unsigned front;
@@ -274,9 +297,15 @@ typedef struct rmgui_layout {
 
 /* ---- lifecycle ----------------------------------------------------------- */
 
-/* Empties `k`: no nodes, declarations, focus, snapshot or text callback.
- * NULL is ignored. */
+/* Empties `k`: no nodes, declarations, focus, snapshot or text callback;
+ * sets its geometry scale to 100 percent. NULL is ignored. */
 void rmgui_layout_init(rmgui_layout_t *k);
+/* Sets this kernel's geometry scale (1..400 percent); invalid scale or an
+ * existing enabled shadow whose blur exceeds the target scale's layer limit
+ * returns -1 without changing the kernel or its published snapshot. On
+ * success, invalidates cached measurements/arrangement when scale changes;
+ * the current snapshot remains published until the next arrangement. */
+int rmgui_layout_set_scale(rmgui_layout_t *k, int scale_percent);
 /* Installs the text-measure callback TEXT, BUTTON and SELECTABLE nodes are
  * measured with (NULL: text contributes no intrinsic size) and invalidates
  * every cached measurement. The callback returns 0 with a non-negative
@@ -287,18 +316,20 @@ void rmgui_layout_init(rmgui_layout_t *k);
  * NULL `k` is ignored. */
 void rmgui_layout_set_text_measure(rmgui_layout_t *k, rmgui_text_measure_fn callback,
                                    const void *ud);
-/* Drops every node, grid and overlay declaration and the focus. Scroll
- * states survive keyed by their state key; a key not redeclared after the
- * reset may be evicted when the scroll table is full. The published snapshot
- * stays readable until the next arrangement. NULL is ignored. */
+/* Drops every node, grid and overlay declaration and the focus. Scale and
+ * scroll states survive; scroll states remain keyed by their state key, and
+ * a key not redeclared after reset may be evicted when the table is full.
+ * The published snapshot stays readable until the next arrangement.
+ * NULL is ignored. */
 void rmgui_layout_reset(rmgui_layout_t *k);
 
 /* ---- declaration ----------------------------------------------------------- */
 
 /* Adds `node` as a new root (depth 0). On 0, *index (if non-NULL) is its
- * index, which is also its snapshot index. -1: invalid declaration, id in
- * use, handle already bound, or RMGUI_LAYOUT_MAX_NODES reached; the kernel
- * is unchanged. */
+ * index, which is also its snapshot index. -1: invalid declaration (including
+ * an enabled visual with invalid layer transform/shadow at kernel scale), id
+ * in use, handle already bound, or RMGUI_LAYOUT_MAX_NODES reached; the
+ * kernel and the current published snapshot are unchanged. */
 int rmgui_layout_add_root(rmgui_layout_t *k, const rmgui_layout_node_t *node, size_t *index);
 /* Adds `node` as the last child of container `parent`. Refused (-1, kernel
  * unchanged) as rmgui_layout_add_root, and when `parent` is out of range, a
@@ -307,9 +338,10 @@ int rmgui_layout_add_root(rmgui_layout_t *k, const rmgui_layout_node_t *node, si
 int rmgui_layout_add_child(rmgui_layout_t *k, size_t parent,
                            const rmgui_layout_node_t *node, size_t *index);
 /* Replaces node `index`'s declaration; its id, kind, grid, scroll, overlay
- * and fitted_anchor must be unchanged. A non-NULL text always counts as
- * changed, so calling this is how a host reports rewritten text behind the
- * same pointer. -1: out of range or invalid; the node is unchanged. */
+ * and fitted_anchor must be unchanged. An enabled visual is validated at
+ * the kernel's current scale. A non-NULL text always counts as changed, so
+ * calling this is how a host reports rewritten text behind the same
+ * pointer. -1: out of range or invalid; node and snapshot are unchanged. */
 int rmgui_layout_update(rmgui_layout_t *k, size_t index, const rmgui_layout_node_t *node);
 /* Copies node `index`'s current declaration into *out (corner_radius as
  * clamped). -1: out of range or NULL; *out unchanged. */
@@ -324,9 +356,10 @@ int rmgui_layout_find(const rmgui_layout_t *k, uint64_t id, size_t *index);
  * weight above RMGUI_LAYOUT_MAX_FLEX. */
 int rmgui_layout_grid_declare(rmgui_layout_t *k, const rmgui_layout_grid_t *grid, uint16_t *handle);
 /* Declares the scroll state keyed by nonzero `state_key` with the axes and
- * scrollbar visibility of `declaration`; an existing key keeps its offsets.
- * *handle is 1-based and valid until reset. -1: invalid fields, or the table
- * is full of keys declared since the last reset. */
+ * scrollbar visibility of `declaration`; the kernel supplies its own scale
+ * percent and an existing key keeps its offsets. *handle is 1-based and
+ * valid until reset. -1: invalid fields, or the table is full of keys
+ * declared since the last reset. */
 int rmgui_layout_scroll_declare(rmgui_layout_t *k, uint64_t state_key,
                                 const rmgui_scroll_t *declaration, uint16_t *handle);
 /* The live scroll state of `handle`, or NULL. The host may drive it
@@ -358,11 +391,13 @@ const rmgui_layout_snapshot_t *rmgui_layout_snapshot(const rmgui_layout_t *k);
 /* Published node `index`, or NULL when out of the published range. */
 const rmgui_layout_snapshot_node_t *rmgui_layout_snapshot_node(const rmgui_layout_t *k,
                                                                size_t index);
-/* 1 when (x, y) is inside a visible node's rounded rect and its clip. */
+/* 1 when (x, y) is inside a visible node's arranged rounded rect and clip,
+ * independent of its visual transform and raised paint ordering. */
 int rmgui_layout_contains(const rmgui_layout_snapshot_node_t *node, int x, int y);
-/* The frontmost node under (x, y) in the published generation: inside the
- * frontmost non-tooltip overlay when one is open, else under the snapshot
- * root; later siblings win. 0 with *index set; -1 when nothing is hit. */
+/* The frontmost arranged node under (x, y) in the published generation:
+ * inside the frontmost non-tooltip overlay when one is open, else under the
+ * snapshot root; later declared siblings win, independent of visual bounds
+ * and raised paint ordering. 0 with *index set; -1 when nothing is hit. */
 int rmgui_layout_hit_test(const rmgui_layout_t *k, int x, int y, size_t *index);
 
 #endif /* RMGUI_LAYOUT_H */

@@ -97,12 +97,50 @@ static int ranges_valid(const rmgui_layout_node_t *d)
             (in_range(d->fitted_y, 0, 1000) && in_range(d->fitted_right, 0, 256)));
 }
 
+/* Layer begin/bounds validation belongs at the declaration boundary, where
+ * refusal can leave the tree and its published generation unchanged. */
+static int visual_valid(const rmgui_layout_t *k, const rmgui_layout_visual_t *v)
+{
+    const rmgui_layer_transform_t *t = &v->transform;
+    const rmgui_layer_shadow_t *s = &v->shadow;
+    if (v->enabled > 1 || v->raise > 1)
+        return 0;
+    if (!v->enabled)
+        return 1;
+    return t->scale_x_q16 >= RMGUI_MOTION_ONE / 256 &&
+           t->scale_x_q16 <= 64 * RMGUI_MOTION_ONE &&
+           t->scale_y_q16 >= RMGUI_MOTION_ONE / 256 &&
+           t->scale_y_q16 <= 64 * RMGUI_MOTION_ONE &&
+           (t->filter == RMGUI_LAYER_FILTER_NEAREST ||
+            t->filter == RMGUI_LAYER_FILTER_BILINEAR) &&
+           s->blur_px >= 0 &&
+           s->blur_px <= (RMGUI_LAYER_BLUR_MAX * k->scale_percent + 50) / 100 &&
+           (s->mode == RMGUI_DRAW_MODE_OVER || s->mode == RMGUI_DRAW_MODE_ADD);
+}
+
+static int visual_equal(const rmgui_layout_visual_t *a, const rmgui_layout_visual_t *b)
+{
+    const rmgui_layer_transform_t *x = &a->transform, *y = &b->transform;
+    const rmgui_layer_shadow_t *u = &a->shadow, *v = &b->shadow;
+    return a->enabled == b->enabled && a->raise == b->raise &&
+           x->offset_x_q16 == y->offset_x_q16 && x->offset_y_q16 == y->offset_y_q16 &&
+           x->scale_x_q16 == y->scale_x_q16 && x->scale_y_q16 == y->scale_y_q16 &&
+           x->rotation_turns_q16 == y->rotation_turns_q16 &&
+           x->pivot_x_q16 == y->pivot_x_q16 && x->pivot_y_q16 == y->pivot_y_q16 &&
+           x->opacity == y->opacity && x->filter == y->filter &&
+           u->offset_x == v->offset_x && u->offset_y == v->offset_y &&
+           u->corner_radius == v->corner_radius && u->blur_px == v->blur_px &&
+           u->color.r == v->color.r && u->color.g == v->color.g &&
+           u->color.b == v->color.b && u->color.a == v->color.a && u->mode == v->mode;
+}
+
 /* Converts a declaration into the stored form; links, anchors and caches are
  * the caller's. -1 on any invalid field. */
 static int entry_from(const rmgui_layout_t *k, const rmgui_layout_node_t *d,
                       rmgui_layout_entry_t *e)
 {
-    if (!d || !d->id || !enums_valid(d) || !ranges_valid(d) || !text_fits(d->text) ||
+    if (!d || !d->id || !enums_valid(d) || !ranges_valid(d) || !visual_valid(k, &d->visual) ||
+        !text_fits(d->text) ||
         (d->kind == RMGUI_LAYOUT_NODE_KIND_GRID) != (d->grid != 0) ||
         d->grid > k->grid_count ||
         (d->scroll && (d->kind != RMGUI_LAYOUT_NODE_KIND_SCROLL ||
@@ -136,6 +174,11 @@ static int entry_from(const rmgui_layout_t *k, const rmgui_layout_node_t *d,
     e->image_fit = (uint8_t)d->image_fit;
     e->max_bound = (uint8_t)d->max_bound;
     e->corner_radius = (uint8_t)rmgui__layout_clamp(d->corner_radius, 0, 64);
+    e->visual = d->visual;
+    if (!e->visual.enabled) {
+        memset(&e->visual.transform, 0, sizeof e->visual.transform);
+        memset(&e->visual.shadow, 0, sizeof e->visual.shadow);
+    }
     e->flags = (uint8_t)((d->focusable ? RMGUI__LAYOUT_FLAG_FOCUSABLE : 0u) |
                          (d->hidden ? RMGUI__LAYOUT_FLAG_HIDDEN : 0u));
     return 0;
@@ -271,7 +314,8 @@ int rmgui_layout_update(rmgui_layout_t *k, size_t index, const rmgui_layout_node
         node->fitted_anchor != fitted_id)
         return -1;
     if (intrinsic_equal(cur, &e) && !e.text && e.flags == cur->flags &&
-        e.corner_radius == cur->corner_radius && e.text_align == cur->text_align)
+        e.corner_radius == cur->corner_radius && e.text_align == cur->text_align &&
+        visual_equal(&e.visual, &cur->visual))
         return 0;
     {
         int measure_changed = !intrinsic_equal(cur, &e) || e.text != NULL;
@@ -322,6 +366,7 @@ int rmgui_layout_node_get(const rmgui_layout_t *k, size_t index, rmgui_layout_no
     out->image_fit = (rmgui_layout_image_fit_t)e->image_fit;
     out->corner_radius = e->corner_radius;
     out->text_align = (rmgui_layout_align_t)e->text_align;
+    out->visual = e->visual;
     return 0;
 }
 

@@ -57,9 +57,12 @@ static int paint_order_collect(const rmgui_layout_t *k, rmgui_layout_snapshot_t 
     if (s->paint_count == RMGUI_LAYOUT_MAX_NODES)
         return -1;
     s->paint_order[s->paint_count++] = (uint16_t)node;
-    for (child = k->nodes[node].first_child; child >= 0; child = k->nodes[child].next_sibling)
-        if (paint_order_collect(k, s, child, 0) != 0)
-            return -1;
+    for (int raised = 0; raised != 2; ++raised)
+        for (child = k->nodes[node].first_child; child >= 0;
+             child = k->nodes[child].next_sibling)
+            if (k->nodes[child].visual.raise == (unsigned)raised &&
+                paint_order_collect(k, s, child, 0) != 0)
+                return -1;
     return 0;
 }
 
