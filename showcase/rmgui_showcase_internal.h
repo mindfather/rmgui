@@ -701,9 +701,27 @@ int init_group_tabs(void);
  * `selected`; 0, or -1 when rmgui_tab_init refused it. */
 int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
                size_t selected);
-/* The bytes of RMGUI_SHOWCASE_FONT_PATH (process lifetime, read once), for
- * every font instance the host initializes; NULL when unreadable. */
-const unsigned char *sheet_font_bytes(size_t *length);
+/*
+ * The faces the showcase loads. FACE_SANS is the interface face every sheet
+ * surface paints with; the others serve pages that show more than one face.
+ */
+typedef enum {
+    FACE_SANS,
+    FACE_SANS_BOLD,
+    FACE_SANS_ITALIC,
+    FACE_SERIF,
+    FACE_SERIF_ITALIC,
+    FACE_MONO,
+    FACE_MONO_BOLD,
+    FACE_COUNT
+} showcase_face_t;
+/*
+ * The bytes of `face`, read from its file on the first successful call into
+ * process-lifetime memory that every font instance of the host borrows, and
+ * *length set. NULL, *length unchanged and the diagnostic naming the file set
+ * when the file cannot be read or `face` is out of range.
+ */
+const unsigned char *face_bytes(showcase_face_t face, size_t *length);
 
 /* rmgui_showcase_vars.c */
 size_t group_fields(int page, int group,

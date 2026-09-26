@@ -59,12 +59,11 @@ WINDOWS_CC = x86_64-w64-mingw32-gcc
 WINDOWS_AR = x86_64-w64-mingw32-ar
 NODE = node
 # The library is bytes-in and ships no font; the painter checks need one.
-# The default is the repository's own test face, never packaged: mononoki
-# Regular, Version 1.006 (its name table), Copyright (c) 2022 Matthias
-# Tellen, SIL Open Font License 1.1 (assets/fonts/OFL.txt). Both files are
-# byte copies of mindfather/automugen client/assets/fonts/ as added in
-# commit d5316ce0d703df5101aa18b98e313e8a7e7aad45.
-RMGUI_TEST_FONT = assets/fonts/mononoki-Regular.ttf
+# The default is the repository's own test face, never packaged: Noto Sans
+# Regular, the static instance from Debian fonts-noto-core 20201225-2,
+# Copyright 2022 The Noto Project Authors, SIL Open Font License 1.1
+# (assets/fonts/OFL.txt).
+RMGUI_TEST_FONT = assets/fonts/NotoSans-Regular.ttf
 
 N = build/native
 W = build/wasm
@@ -127,12 +126,16 @@ W_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(W)/%.o)
 E_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(E)/%.o)
 
 # The showcase (showcase/) is a consumer like the tests: it compiles against
-# <target>/include and links the built archives. Its font is the repository
-# test face at the path showcase/rmgui_showcase.h spells as
-# RMGUI_SHOWCASE_FONT_PATH; the web tree embeds exactly that file at that
-# path in the module's filesystem, and the native host opens it relative to
-# the working directory.
-SHOWCASE_FONT = assets/fonts/mononoki-Regular.ttf
+# <target>/include and links the built archives. Its faces are the files the
+# FACE_PATH table in showcase/rmgui_showcase.c names, and this list must name
+# exactly those: the web tree embeds each at its own path in the module's
+# filesystem, and the native host opens each relative to the working
+# directory.
+SHOWCASE_FACES = \
+    assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf \
+    assets/fonts/NotoSans-Italic.ttf assets/fonts/NotoSerif-Regular.ttf \
+    assets/fonts/NotoSerif-Italic.ttf assets/fonts/NotoSansMono-Regular.ttf \
+    assets/fonts/NotoSansMono-Bold.ttf
 SHOWCASE_SRCS = \
     showcase/rmgui_showcase.c showcase/rmgui_showcase_exhibit.c \
     showcase/rmgui_showcase_vars.c showcase/rmgui_showcase_pages.c \
@@ -165,7 +168,7 @@ SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 \
     -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS) \
     -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS) \
-    --embed-file $(SHOWCASE_FONT)@$(SHOWCASE_FONT)
+    $(foreach face,$(SHOWCASE_FACES),--embed-file $(face)@$(face))
 
 all: native
 
@@ -479,7 +482,7 @@ $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
 $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
-                                   $(E)/libckdl.a $(SHOWCASE_FONT)
+                                   $(E)/libckdl.a $(SHOWCASE_FACES)
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
 	    $(E_SHOWCASE_OBJS) $(E_LINK)
@@ -488,9 +491,9 @@ $(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js: $(SHOWCASE_WEB)/%: web/%
 	@mkdir -p $(@D)
 	cp $< $@
 
-# The notices of everything the module carries: the archives' and the font's.
-$(SHOWCASE_WEB)/licenses/mononoki-OFL.txt: assets/fonts/OFL.txt \
-                                           $(E)/rmgui.target
+# The notices of everything the module carries: the archives' and the faces'.
+$(SHOWCASE_WEB)/licenses/noto-OFL.txt: assets/fonts/OFL.txt \
+                                       $(E)/rmgui.target
 	@mkdir -p $(@D)
 	cp $(E)/licenses/* $(@D)/
 	cp assets/fonts/OFL.txt $@
@@ -498,9 +501,9 @@ $(SHOWCASE_WEB)/licenses/mononoki-OFL.txt: assets/fonts/OFL.txt \
 showcase-native: $(N)/rmgui-showcase
 
 showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
-              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/mononoki-OFL.txt
+              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/noto-OFL.txt
 
-check-showcase: showcase-native $(SHOWCASE_FONT)
+check-showcase: showcase-native $(SHOWCASE_FACES)
 	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
 	    $(N)/rmgui-showcase
 

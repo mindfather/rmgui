@@ -154,6 +154,10 @@ rmgui_color_t rmgui_conf_test_background(void);
 rmgui_color_t rmgui_conf_test_tinted(rmgui_color_t under,
                                         const rmgui_conf_test_declared_t *d,
                                         rmgui_style_states_t st);
+/* The colour of the most covered pixel of SPECIMEN_TEXT painted in `text`
+ * over `under` at font_px: the label ink a painted label must contain. */
+rmgui_color_t rmgui_conf_test_label_ink(rmgui_color_t under,
+                                        rmgui_color_t text, int font_px);
 
 /* ---- sheet pixel/rect/color assertion primitives ---- */
 

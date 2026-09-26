@@ -424,32 +424,55 @@ int init_group_tabs(void)
 }
 
 /*
- * Read the whole of RMGUI_SHOWCASE_FONT_PATH into a fresh allocation. Returns
- * the buffer and sets *length, or returns NULL with the diagnostic naming the
- * path and the step that failed.
+ * Every face the showcase loads, relative to the working directory: the
+ * repository root natively, the same path in the module's embedded
+ * filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds each.
  */
-static unsigned char *read_font(size_t *length)
+static const char *const FACE_PATH[FACE_COUNT] = {
+    [FACE_SANS] = "assets/fonts/NotoSans-Regular.ttf",
+    [FACE_SANS_BOLD] = "assets/fonts/NotoSans-Bold.ttf",
+    [FACE_SANS_ITALIC] = "assets/fonts/NotoSans-Italic.ttf",
+    [FACE_SERIF] = "assets/fonts/NotoSerif-Regular.ttf",
+    [FACE_SERIF_ITALIC] = "assets/fonts/NotoSerif-Italic.ttf",
+    [FACE_MONO] = "assets/fonts/NotoSansMono-Regular.ttf",
+    [FACE_MONO_BOLD] = "assets/fonts/NotoSansMono-Bold.ttf",
+};
+
+/* The diagnostic "<what> <path>". */
+static void note_face_failure(const char *what, const char *path)
 {
-    FILE *in = fopen(RMGUI_SHOWCASE_FONT_PATH, "rb");
+    char message[RMGUI_SHOWCASE_MESSAGE_CAP];
+    (void)snprintf(message, sizeof message, "%s %s", what, path);
+    note_diagnostic(message);
+}
+
+/*
+ * Read the whole of `path` into a fresh allocation. Returns the buffer and
+ * sets *length, or returns NULL with the diagnostic naming the path and the
+ * step that failed.
+ */
+static unsigned char *read_face(const char *path, size_t *length)
+{
+    FILE *in = fopen(path, "rb");
     unsigned char *data = NULL;
     long end = -1;
 
     if (in == NULL) {
-        note_diagnostic("cannot open " RMGUI_SHOWCASE_FONT_PATH);
+        note_face_failure("cannot open", path);
         return NULL;
     }
     if (fseek(in, 0, SEEK_END) == 0)
         end = ftell(in);
     if (end <= 0 || fseek(in, 0, SEEK_SET) != 0) {
         (void)fclose(in);
-        note_diagnostic("cannot size " RMGUI_SHOWCASE_FONT_PATH);
+        note_face_failure("cannot size", path);
         return NULL;
     }
     data = (unsigned char *)malloc((size_t)end);
     if (data == NULL || fread(data, 1, (size_t)end, in) != (size_t)end) {
         (void)fclose(in);
         free(data);
-        note_diagnostic("cannot read " RMGUI_SHOWCASE_FONT_PATH);
+        note_face_failure("cannot read", path);
         return NULL;
     }
     (void)fclose(in);
@@ -457,37 +480,37 @@ static unsigned char *read_font(size_t *length)
     return data;
 }
 
-/*
- * The bytes of RMGUI_SHOWCASE_FONT_PATH, read on the first call into
- * process-lifetime memory that every font instance of the host borrows.
- * NULL with the diagnostic set when the file cannot be read.
- */
-const unsigned char *sheet_font_bytes(size_t *length)
+const unsigned char *face_bytes(showcase_face_t face, size_t *length)
 {
-    static unsigned char *bytes;
-    static size_t size;
+    static unsigned char *bytes[FACE_COUNT];
+    static size_t size[FACE_COUNT];
 
-    if (bytes == NULL && (bytes = read_font(&size)) == NULL)
+    if ((unsigned)face >= FACE_COUNT) {
+        note_diagnostic("no such face");
         return NULL;
-    *length = size;
-    return bytes;
+    }
+    if (bytes[face] == NULL &&
+        (bytes[face] = read_face(FACE_PATH[face], &size[face])) == NULL)
+        return NULL;
+    *length = size[face];
+    return bytes[face];
 }
 
 /*
- * The sheet's face installed into g.font, which borrows sheet_font_bytes.
- * The file is the repository's own trusted font, which rmgui_font_init's
- * contract requires; nothing else is tried. Returns 0 when g.font holds the
- * face; -1 with the diagnostic set otherwise.
+ * The interface face, FACE_SANS, installed into g.font, which borrows
+ * face_bytes. The file is the repository's own trusted font, which
+ * rmgui_font_init's contract requires; nothing else is tried. Returns 0 when
+ * g.font holds the face; -1 with the diagnostic set otherwise.
  */
 static int load_font(void)
 {
     size_t length = 0;
-    const unsigned char *bytes = sheet_font_bytes(&length);
+    const unsigned char *bytes = face_bytes(FACE_SANS, &length);
 
     if (bytes == NULL)
         return -1;
     if (rmgui_font_init(&g.font, bytes, length) != 0) {
-        note_diagnostic("rmgui_font_init refused " RMGUI_SHOWCASE_FONT_PATH);
+        note_face_failure("rmgui_font_init refused", FACE_PATH[FACE_SANS]);
         return -1;
     }
     return 0;

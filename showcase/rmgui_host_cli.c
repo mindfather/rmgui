@@ -10,8 +10,8 @@
  *
  * Presentation is `--sheet` here and a canvas blit in the browser, so the
  * surface never needs a windowing dependency to be shown or proved. Run it
- * from the repository root: the font is read from RMGUI_SHOWCASE_FONT_PATH,
- * relative to the working directory.
+ * from the repository root: the faces are read from assets/fonts/, relative
+ * to the working directory.
  */
 #include <stdio.h>
 #include <stdlib.h>

@@ -128,20 +128,22 @@ int rmgui_conf_test_check_radio(const rmgui_fb_t *fb, rmgui_rect_t cell,
     band.y = disc.y + (cell.h - rmgui_font_line_height(rs->font_px)) / 2;
     band.w = disc.x + disc.w - band.x;
     band.h = rmgui_font_line_height(rs->font_px);
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(bg, d->text), "T1", "RADIO",
+    fail += rmgui_conf_test_expect_present(fb, band,
+                           rmgui_conf_test_label_ink(bg, d->text, rs->font_px),
+                           "T1", "RADIO",
                            state_name, "label ink in the host palette color");
     return fail;
 }
 
 /*
  * The title label sits on the gradient, so the ink it must show is the
- * declared text over the gradient row it lands on. The row colors come
- * from the library's own rmgui_draw_vgrad_color over the three declared
- * stops, not from a restatement of the ramp.
+ * declared text's most covered pixel over the gradient row it lands on. The
+ * row colors come from the library's own rmgui_draw_vgrad_color over the
+ * three declared stops, not from a restatement of the ramp.
  */
 static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
                              rmgui_rect_t title, const rmgui_conf_test_declared_t *d,
-                             const char *state_name)
+                             int font_px, const char *state_name)
 {
     rmgui_draw_vgrad_stop_t bar[3];
     int y;
@@ -166,7 +168,7 @@ static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
             continue;
         under = rmgui_draw_vgrad_color(bar, 3, row);
         under.a = 255u;
-        ink = rmgui_draw_blend(under, d->text);
+        ink = rmgui_conf_test_label_ink(under, d->text, font_px);
         for (x = label.x; x < label.x + label.w; ++x) {
             if (x < 0 || x >= fb->width)
                 continue;
@@ -240,7 +242,8 @@ int rmgui_conf_test_check_window_frame(const rmgui_fb_t *fb, rmgui_rect_t r,
      * so DISABLED is visible here without the gradient in the way. */
     fail += rmgui_conf_test_expect_present(fb, w->close_face, d->text, "T1", "WINDOW_FRAME",
                            state_name, "close glyph ink");
-    fail += check_frame_label(fb, w->title_label, w->title, d, state_name);
+    fail += check_frame_label(fb, w->title_label, w->title, d, rs->font_px,
+                              state_name);
     return fail;
 }
 

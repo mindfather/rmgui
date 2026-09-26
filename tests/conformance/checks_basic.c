@@ -84,7 +84,8 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
     rmgui_color_t raw_face = rmgui_draw_blend(rmgui_conf_test_background(), d->face);
     rmgui_color_t face = rmgui_conf_test_tinted(raw_face, d, st);
     rmgui_color_t border = rmgui_conf_test_tinted(rmgui_draw_blend(raw_face, d->border), d, st);
-    rmgui_color_t ink = rmgui_conf_test_tinted(rmgui_draw_blend(raw_face, d->text), d, st);
+    rmgui_color_t ink = rmgui_conf_test_tinted(
+        rmgui_conf_test_label_ink(raw_face, d->text, rs->font_px), d, st);
     int line_height = rmgui_font_line_height(rs->font_px);
     int text_w = rmgui_font_measure(&rmgui_conf_font, SPECIMEN_TEXT,
                                     sizeof SPECIMEN_TEXT - 1u, rs->font_px);
@@ -168,7 +169,9 @@ static int check_dropdown(const rmgui_fb_t *fb, rmgui_rect_t r,
     band.y = r.y + (r.h - rs->line_height) / 2;
     band.w = r.w - 2 * rs->pad_x - s->dropdown.chevron_w;
     band.h = rs->line_height;
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(face, d->text), "T1", "DROPDOWN",
+    fail += rmgui_conf_test_expect_present(fb, band,
+                           rmgui_conf_test_label_ink(face, d->text, rs->font_px),
+                           "T1", "DROPDOWN",
                            state_name,
                            "label ink inside the chevron reservation");
     cx = r.x + r.w - rs->pad_x - 3;
@@ -198,7 +201,9 @@ static int check_list_row(const rmgui_fb_t *fb, rmgui_rect_t r,
     band.y = r.y + rs->pad_y;
     band.w = r.w - 2 * rs->pad_x;
     band.h = rmgui_font_line_height(rs->font_px);
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(face, d->text), "T1", "LIST_ROW",
+    fail += rmgui_conf_test_expect_present(fb, band,
+                           rmgui_conf_test_label_ink(face, d->text, rs->font_px),
+                           "T1", "LIST_ROW",
                            state_name, "label ink at (pad_x, pad_y)");
     return fail;
 }
@@ -225,7 +230,8 @@ static int check_field(const rmgui_fb_t *fb, rmgui_rect_t r,
                       "surface immediately inside border_w");
     /* The specimen text is the field's first row, at its content origin. */
     band.h = rs->line_height;
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(face, d->text),
+    fail += rmgui_conf_test_expect_present(fb, band,
+                           rmgui_conf_test_label_ink(face, d->text, rs->font_px),
                            "T1", "FIELD", state_name,
                            "text ink in the first content row");
     return fail;
@@ -262,7 +268,9 @@ static int check_tab(const rmgui_fb_t *fb, rmgui_rect_t r,
     band.y = r.y + rs->pad_y;
     band.w = r.w - 2 * rs->pad_x;
     band.h = rmgui_font_line_height(rs->font_px);
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(face, d->text), "T1", "TAB",
+    fail += rmgui_conf_test_expect_present(fb, band,
+                           rmgui_conf_test_label_ink(face, d->text, rs->font_px),
+                           "T1", "TAB",
                            state_name, "label ink at (pad_x, pad_y)");
     return fail;
 }
@@ -389,20 +397,34 @@ int rmgui_conf_test_check_press_shift(const rmgui_fb_t *fb,
                                     RMGUI_STYLE_STATE_PRESSED);
     rmgui_conf_test_declared_t normal;
     rmgui_conf_test_declared_t pressed;
+    rmgui_style_resolved_t rs_normal;
+    rmgui_style_resolved_t rs_pressed;
     int row_normal = 0;
     int row_pressed = 0;
 
+    if (rmgui_style_resolve(s, RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL,
+                            SHEET_FONT_PX, SHEET_SCALE, &rs_normal) != 0 ||
+        rmgui_style_resolve(s, RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_PRESSED,
+                            SHEET_FONT_PX, SHEET_SCALE, &rs_pressed) != 0) {
+        fprintf(stderr, "rmgui-conformance: FAIL -- T1 BUTTON NORMAL/PRESSED "
+                        "did not resolve for the press shift\n");
+        return 1;
+    }
     rmgui_conf_test_declared(s, RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &normal);
     rmgui_conf_test_declared(s, RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_PRESSED, &pressed);
     if (first_ink_row(fb, interior(r_normal),
-                      rmgui_draw_blend(rmgui_draw_blend(rmgui_conf_test_background(), normal.face), normal.text),
+                      rmgui_conf_test_label_ink(
+                          rmgui_draw_blend(rmgui_conf_test_background(), normal.face),
+                          normal.text, rs_normal.font_px),
                       &row_normal) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- T1 BUTTON/NORMAL label "
                         "has no ink to measure the press shift against\n");
         return 1;
     }
     if (first_ink_row(fb, interior(r_pressed),
-                      rmgui_draw_blend(rmgui_draw_blend(rmgui_conf_test_background(), pressed.face), pressed.text),
+                      rmgui_conf_test_label_ink(
+                          rmgui_draw_blend(rmgui_conf_test_background(), pressed.face),
+                          pressed.text, rs_pressed.font_px),
                       &row_pressed) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- T1 BUTTON/PRESSED label "
                         "has no ink\n");

@@ -7,8 +7,9 @@
  * Every number on the page is the return value of the library call its
  * caption names, taken at build time (readouts) or at paint time (the
  * dropped-glyph counter around the draw it counts). The canvases draw with
- * font B, an instance of the sheet's face that lives while this page does:
- * initialized when the page is built and finalized when it is left.
+ * font B, an instance of FACE_SERIF, a second face that measures differently
+ * from the sheet's FACE_SANS; it lives while this page does: initialized
+ * when the page is built and finalized when it is left.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -51,10 +52,10 @@ static const char PARAGRAPH[] =
     "and inside a token only when one word alone overflows it: "
     "pneumonoultramicroscopicsilicovolcanoconiosis.";
 /*
- * Font B: its own glyph cache over the same trusted face the sheet loads
- * (RMGUI_SHOWCASE_FONT_PATH). The bytes are read once and borrowed for the
- * process lifetime, as rmgui_font_init requires; the instance itself lives
- * from the first build of this page to its leave hook.
+ * Font B: its own glyph cache over FACE_SERIF, a trusted repository face.
+ * The bytes are read once and borrowed for the process lifetime, as
+ * rmgui_font_init requires; the instance itself lives from the first build of
+ * this page to its leave hook.
  */
 static rmgui_font_t font_b;
 static int font_b_live;
@@ -82,7 +83,7 @@ static void font_b_enter(void)
 
     if (font_b_live)
         return;
-    bytes = sheet_font_bytes(&length);
+    bytes = face_bytes(FACE_SERIF, &length);
     font_b_result = bytes == NULL
                         ? -1
                         : SHOW(rmgui_font_init)(&font_b, bytes, length);
@@ -142,11 +143,12 @@ static int panel(int column, unsigned n, const char *caption, size_t *out_index)
 static int build_font_b(int column)
 {
     size_t p = 0;
-    if (panel(column, 10, "font B: rmgui_font_init / _fini", &p) != 0)
+    if (panel(column, 10, "font B (Noto Serif): rmgui_font_init / _fini",
+              &p) != 0)
         return -1;
     if (font_b_result != 0)
-        return readout((int)p, 1, "init refused %s (%d)",
-                       RMGUI_SHOWCASE_FONT_PATH, font_b_result);
+        return readout((int)p, 1, "init refused Noto Serif (%d)",
+                       font_b_result);
     return readout((int)p, 1, "init = %d, RMGUI_FONT_BYTES = %u",
                    font_b_result, (unsigned)SHOW(RMGUI_FONT_BYTES)) != 0 ||
                    readout((int)p, 1, "inits %u, finis %u (fini on leave)",
@@ -337,7 +339,8 @@ static int build_paragraph(int column)
     rmgui_layout_node_t text =
         node_new(node_id(TAG_EXHIBIT, CELL_PARAGRAPH), RMGUI_LAYOUT_NODE_KIND_TEXT);
     size_t p = 0;
-    if (panel(column, 31, "rmgui_paint_paragraph (kernel flow)", &p) != 0)
+    if (panel(column, 31, "rmgui_paint_paragraph (kernel flow, sheet face)",
+              &p) != 0)
         return -1;
     text.text = PARAGRAPH;
     text.font_px = SHEET_FONT_PX;

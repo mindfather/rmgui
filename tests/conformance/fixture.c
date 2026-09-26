@@ -5,8 +5,9 @@
  * Responsibility: the family's only mutable state (the check/sample counters
  * and the --samples receipt switch), the sheet pixel/rect/color assertion
  * primitives every check reads through, the compositing helpers
- * (background/tinted; expected composites come from the library's own
- * rmgui_draw_blend, never from restating its blend arithmetic), and the
+ * (background/tinted/label_ink; expected composites come from the library's
+ * own rmgui_draw_blend and rmgui_font_draw, never from restating their
+ * arithmetic), and the
  * declaration validation the mutation checks share.
  *
  * State owner: the counters defined here are the one copy in the family —
@@ -20,6 +21,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "rmgui/style_schema.h"
 
@@ -234,6 +236,56 @@ rmgui_color_t rmgui_conf_test_tinted(rmgui_color_t under, const rmgui_conf_test_
     if ((st & RMGUI_STYLE_STATE_DISABLED) == 0 || d->fill.a == 0)
         return under;
     return rmgui_draw_blend(under, d->fill);
+}
+
+/*
+ * Anti-aliased ink is the declared text colour only where a glyph covers a
+ * whole pixel, which a face need not do at a given size, so the label ink a
+ * check can demand is the MOST covered pixel's: SPECIMEN_TEXT drawn by
+ * rmgui_font_draw in `text` over `under` at font_px, read where the same
+ * draw in opaque white over opaque black is brightest (a pixel's red channel
+ * there IS its coverage). Every label painter draws SPECIMEN_TEXT through
+ * rmgui_font_draw at whole-pixel pen positions and glyph rasters do not
+ * depend on the pen position, so a label painted in `text` over `under`
+ * holds a pixel of exactly this colour. Exits the harness when the scratch
+ * raster cannot be allocated.
+ */
+rmgui_color_t rmgui_conf_test_label_ink(rmgui_color_t under,
+                                        rmgui_color_t text, int font_px)
+{
+    static const rmgui_color_t BLACK = {0, 0, 0, 255};
+    static const rmgui_color_t WHITE = {255, 255, 255, 255};
+    int text_w = rmgui_font_measure(&rmgui_conf_font, SPECIMEN_TEXT,
+                                    sizeof SPECIMEN_TEXT - 1u, font_px);
+    rmgui_fb_t scratch = {0};
+    rmgui_rect_t all;
+    rmgui_color_t ink;
+    size_t i, count, peak = 0;
+
+    if (rmgui_fb_alloc(&scratch, text_w + 2 * font_px,
+                       rmgui_font_line_height(font_px)) != 0) {
+        fprintf(stderr, "rmgui-conformance: FAIL -- no scratch raster for "
+                        "the label's peak coverage\n");
+        exit(1);
+    }
+    all = (rmgui_rect_t){0, 0, scratch.width, scratch.height};
+    count = (size_t)scratch.width * (size_t)scratch.height;
+    rmgui_fb_clear(&scratch, BLACK);
+    rmgui_font_draw(&rmgui_conf_font, &scratch, all, font_px, 0,
+                    SPECIMEN_TEXT, sizeof SPECIMEN_TEXT - 1u, font_px, WHITE);
+    for (i = 1; i < count; ++i)
+        if (scratch.pixels[i * RMGUI_FB_BYTES_PER_PIXEL] >
+            scratch.pixels[peak * RMGUI_FB_BYTES_PER_PIXEL])
+            peak = i;
+    rmgui_fb_clear(&scratch, under);
+    rmgui_font_draw(&rmgui_conf_font, &scratch, all, font_px, 0,
+                    SPECIMEN_TEXT, sizeof SPECIMEN_TEXT - 1u, font_px, text);
+    ink.r = scratch.pixels[peak * RMGUI_FB_BYTES_PER_PIXEL];
+    ink.g = scratch.pixels[peak * RMGUI_FB_BYTES_PER_PIXEL + 1u];
+    ink.b = scratch.pixels[peak * RMGUI_FB_BYTES_PER_PIXEL + 2u];
+    ink.a = scratch.pixels[peak * RMGUI_FB_BYTES_PER_PIXEL + 3u];
+    rmgui_fb_free(&scratch);
+    return ink;
 }
 
 /* -------------------------------------------------------------- snapshots */

@@ -24,8 +24,8 @@
 # specimen is red by construction, as is a public identifier without an
 # exhibit.
 #
-# Run from the repository root: the host reads its font from
-# assets/fonts/mononoki-Regular.ttf relative to the working directory.
+# Run from the repository root: the host reads its faces from assets/fonts/
+# relative to the working directory.
 #
 # usage: showcase.sh <out-dir> <nm> <cc> <target-dir> <runner>...
 set -eu

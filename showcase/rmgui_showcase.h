@@ -42,11 +42,12 @@
  * with the real decoder before offering the bytes, so a broken round trip is
  * visible ON the page rather than discovered in a file later.
  *
- * The interface font is read by the host from RMGUI_SHOWCASE_FONT_PATH,
- * relative to the working directory (the repository root natively; the same
- * path in the module's embedded filesystem on wasm). There is no search and
- * no fallback: rmgui_showcase_init fails and rmgui_showcase_diagnostic()
- * names the path when the face cannot be read or is refused.
+ * The faces are read by the host from assets/fonts/, relative to the working
+ * directory (the repository root natively; the same paths in the module's
+ * embedded filesystem on wasm); the interface face is Noto Sans Regular.
+ * There is no search and no fallback: rmgui_showcase_init fails and
+ * rmgui_showcase_diagnostic() names the file when the interface face cannot
+ * be read or is refused.
  */
 #ifndef RMGUI_SHOWCASE_H
 #define RMGUI_SHOWCASE_H
@@ -57,9 +58,6 @@
 #include <rmgui/fb.h>
 #include <rmgui/style.h>
 #include <rmgui/rmgui.h>
-
-/* The one font the showcase loads, relative to the working directory. */
-#define RMGUI_SHOWCASE_FONT_PATH "assets/fonts/mononoki-Regular.ttf"
 
 /*
  * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
