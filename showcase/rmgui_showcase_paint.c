@@ -267,26 +267,70 @@ static uint32_t luma(rmgui_color_t c)
     return 2126u * c.r + 7152u * c.g + 722u * c.b;
 }
 
+/* The status band's first line: the installed declaration's generation,
+ * the edit count, the sheet size, and the last export verdict (a hint before
+ * any). */
+static void format_status(char *line, size_t cap)
+{
+    (void)snprintf(line, cap, "style generation %llu - %d edit%s - sheet %dx%d - %s",
+                   (unsigned long long)g.style_generation, g.edits,
+                   g.edits == 1 ? "" : "s", g.fb.width, g.fb.height,
+                   g.export_status[0] != '\0'
+                       ? g.export_status
+                       : "page tabs and arrow keys change page; Settings "
+                         "edits the schema live");
+}
+
+/* Rows the band keeps under the first line: the refused install while there
+ * is one, and the input line. */
+static int status_tail_rows(void)
+{
+    return g.diagnostic[0] != '\0' ? 2 : 1;
+}
+
+int status_band_h(int width)
+{
+    char line[RMGUI_SHOWCASE_LINE_CAP];
+    int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int w = 0;
+    int h = line_h;
+    int needed;
+
+    format_status(line, sizeof line);
+    if (rmgui_font_measure_layout(&g.font, line, SHEET_FONT_PX, width, &w, &h) != 0)
+        h = line_h;
+    needed = STATUS_H - 3 * line_h + (h / line_h + status_tail_rows()) * line_h;
+    return needed > STATUS_H ? needed : STATUS_H;
+}
+
 /*
  * The status band: which declaration is installed, how many edits produced
- * it and the verdict of the last export; the refused install, if any; and the
- * input line. A failed round trip or a refused install is filled with a loud
- * host colour first — this band is the page's own chrome, not a styled
- * specimen, which is why it is the one rect painted from a literal colour
- * (the same licence rmgui_scroll_paint takes). The fill is dark, so its text
- * is the lighter of the declaration's text and surface colours: legible on
- * it under a dark scheme and a light one alike.
+ * it and the verdict of the last export, wrapped over the rows the band has
+ * above its tail; the refused install, if any; and the input line on the last
+ * row. A failed round trip or a refused install is filled with a loud host
+ * colour first — this band is the page's own chrome, not a styled specimen,
+ * which is why it is the one rect painted from a literal colour (the same
+ * licence rmgui_scroll_paint takes). The fill is dark, so its text is the
+ * lighter of the declaration's text and surface colours: legible on it under
+ * a dark scheme and a light one alike.
  */
 static void paint_status(const rmgui_layout_snapshot_node_t *node,
                          const rmgui_style_snapshot_t *style)
 {
     int line_h = rmgui_font_line_height(SHEET_FONT_PX);
+    int rows = (node->rect.h - (STATUS_H - 3 * line_h)) / line_h;
+    int head_rows = rows - status_tail_rows();
+    int input_y = node->rect.y + (rows - 1) * line_h;
     int loud = g.diagnostic[0] != '\0' ||
                (g.export_status[0] != '\0' && !g.export_ok);
     rmgui_color_t text = style->colors.text;
     rmgui_color_t dim = style->colors.text_dim;
     char line[RMGUI_SHOWCASE_LINE_CAP];
     shown_line_t input_line;
+    rmgui_text_line_t row;
+    size_t length;
+    size_t offset = 0;
+    int y = node->rect.y;
 
     if (loud) {
         rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
@@ -295,26 +339,33 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
             dim = text;
         }
     }
-    (void)snprintf(line, sizeof line,
-                   "style generation %llu - %d edit%s - sheet %dx%d - %s",
-                   (unsigned long long)g.style_generation, g.edits,
-                   g.edits == 1 ? "" : "s", g.fb.width, g.fb.height,
-                   g.export_status[0] != '\0'
-                       ? g.export_status
-                       : "page tabs and arrow keys change page; Settings "
-                         "edits the schema live");
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                     node->rect.y, line, strlen(line), SHEET_FONT_PX, dim);
+    format_status(line, sizeof line);
+    length = strlen(line);
+    /* The last head row takes the rest of the line, clipped: the band is
+     * rebuilt taller whenever the line needs more rows (status_band_h). */
+    for (; head_rows > 1 && offset < length; --head_rows, y += line_h) {
+        if (rmgui_text_flow_line_prefix(line, length, offset, SHEET_FONT_PX,
+                                        node->rect.w, rmgui_font_measure_layout,
+                                        rmgui_font_measure_prefix, &g.font,
+                                        &row) != 0)
+            break;
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                         y, line + offset, row.end - offset, SHEET_FONT_PX, dim);
+        offset = row.next;
+    }
+    if (offset < length)
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+                         y, line + offset, length - offset, SHEET_FONT_PX, dim);
     if (g.diagnostic[0] != '\0') {
         (void)snprintf(line, sizeof line, "refused: %s", g.diagnostic);
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                         node->rect.y + line_h, line, strlen(line),
-                         SHEET_FONT_PX, text);
+                         input_y - line_h, line, strlen(line), SHEET_FONT_PX,
+                         text);
     }
     memset(&input_line, 0, sizeof input_line);
     format_input_line(&input_line);
-    shown_line_paint(&input_line, node->rect, node->clip, node->rect.x,
-                     node->rect.y + 2 * line_h, text);
+    shown_line_paint(&input_line, node->rect, node->clip, node->rect.x, input_y,
+                     text);
 }
 
 /* The live element's current state SET, spelled by the library's own namer:
@@ -466,7 +517,9 @@ void paint(const rmgui_style_snapshot_t *style)
             break;
         case ROLE_SCHEME:
         case ROLE_SCHEME_OPTION:
-            settings_scheme_paint(role, node);
+        case ROLE_FACE:
+        case ROLE_FACE_OPTION:
+            settings_choice_paint(role, node);
             break;
         case ROLE_SPECIMEN: {
             int slot = role->specimen;

@@ -625,7 +625,7 @@ int install_scheme(rmgui_style_scheme_t scheme)
     g.export_bytes = 0;
     g.export_ok = 0;
     if (g.scheme_dropdown.selected != (uint16_t)scheme || g.scheme_dropdown.open)
-        settings_scheme_reset();
+        settings_choice_reset(CHOICE_SCHEME);
     refresh_variables(&g.style);
     return 0;
 }
@@ -688,7 +688,7 @@ int rmgui_showcase_install_text(const char *text, size_t length)
         for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
             if (has_scheme(&g.style, (rmgui_style_scheme_t)scheme)) {
                 g.scheme = (rmgui_style_scheme_t)scheme;
-                settings_scheme_reset();
+                settings_choice_reset(CHOICE_SCHEME);
                 break;
             }
         }

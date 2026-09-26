@@ -774,6 +774,73 @@ done
 [ "$(sort -u "$out/doc-keyword-pixels.txt" | grep -c .)" = 2 ] ||
     fail "x-document: a keyword paints the same pixel under gruvbox-dark and solarized-light"
 
+# The Interface font: every face the Settings window's dropdown offers (its
+# open popup names them), the last picked from that dropdown and the others
+# set with `--font` while the window is open, then carried across page
+# switches. Every receipt names the face in force, and every text node of
+# pages 0, 4, 12 and 15 stays in its box untruncated. The layout follows the
+# face: the Colour scheme caption, laid out at its intrinsic width, measures
+# differently in Noto Sans and in Noto Sans Mono in the receipt taken right
+# after the switch. The DOCUMENT article is set in faces of its own, so it
+# breaks into as many lines under either interface face, in the wide pane and
+# in the 720x520 one. An unknown `--font` name is refused.
+f=$out/x-font.txt
+show x-font --page 0 --click settings --click font --receipt || fail "x-font did not run"
+faces=$(sed -n 's/^rmgui-showcase: HOT hotspot=font-option .* label="\([a-z-]*\)" .*/\1/p' "$f")
+face_count=$(printf '%s\n' "$faces" | grep -c . || true)
+[ "$face_count" -gt 1 ] || fail "x-font: the Interface font dropdown offers $face_count faces"
+pages_shown="0 4 12 15"
+n=0
+for face in $faces; do
+    if [ "$n" = $((face_count - 1)) ]; then
+        set -- --page 0 --click settings --click font --click "font-option:$n" --receipt
+    else
+        set -- --page 0 --click settings --font "$face" --receipt
+    fi
+    for page in $pages_shown; do
+        [ "$page" = 0 ] || set -- "$@" --page "$page" --receipt
+    done
+    show "font-$face" "$@" || fail "x-font: $face did not run"
+    g=$out/font-$face.txt
+    r=1
+    for page in $pages_shown; do
+        receipt_has "$g" "$r" "^rmgui-showcase: FONT face=$face\$" ||
+            fail "x-font: receipt $r (page $page) does not name $face as the interface font"
+        r=$((r + 1))
+    done
+    text_boxed "$g" ||
+        fail "x-font: under $face a page paints text outside its box, or truncates a name"
+    n=$((n + 1))
+done
+# caption_w <face>: the Colour scheme caption's width in the first receipt
+caption_w() {
+    awk '/^rmgui-showcase: target=/ { ++r }
+        r == 1 && /^rmgui-showcase: TEXT .* text="Colour scheme"$/ {
+            for (i = 3; i <= NF; ++i)
+                if ($i ~ /^rect=/) { split(substr($i, 6), a, ","); print a[3]; exit }
+        }' "$out/font-$1.txt"
+}
+sans_w=$(caption_w noto-sans)
+mono_w=$(caption_w noto-sans-mono)
+[ -n "$sans_w" ] && [ -n "$mono_w" ] && [ "$sans_w" != "$mono_w" ] ||
+    fail "x-font: the Colour scheme caption measures ${sans_w:-?} px in noto-sans and ${mono_w:-?} px in noto-sans-mono (the layout did not follow the face)"
+sans_lines=$(doc_field "$out/font-noto-sans.txt" 4 '^rmgui-showcase: DOC pane=prose ' lines)
+mono_lines=$(doc_field "$out/font-noto-sans-mono.txt" 4 '^rmgui-showcase: DOC pane=prose ' lines)
+[ -n "$sans_lines" ] && [ "$sans_lines" = "$mono_lines" ] ||
+    fail "x-font: the DOCUMENT article breaks into ${sans_lines:-?} lines under noto-sans and ${mono_lines:-?} under noto-sans-mono"
+for face in noto-sans noto-sans-mono; do
+    show "font-doc-narrow-$face" --size 720x520 --font "$face" --page 15 --receipt ||
+        fail "x-font: $face at 720x520 did not run"
+done
+sans_lines=$(doc_field "$out/font-doc-narrow-noto-sans.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
+mono_lines=$(doc_field "$out/font-doc-narrow-noto-sans-mono.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
+[ -n "$sans_lines" ] && [ "$sans_lines" = "$mono_lines" ] ||
+    fail "x-font: at 720x520 the DOCUMENT article breaks into ${sans_lines:-?} lines under noto-sans and ${mono_lines:-?} under noto-sans-mono"
+# shellcheck disable=SC2086
+if $runner --font no-such-face > "$out/font-unknown.txt" 2>&1; then
+    fail "x-font: --font accepted a name no face has"
+fi
+
 set -- "$out"/x-*.txt
 scripted=$#
 

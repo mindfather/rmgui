@@ -242,6 +242,12 @@ static void remember_focus(void)
     g.focus_invoker = popup_invoker_of(focused);
 }
 
+/* The status band's width: the page's, inside its margins. */
+static int status_band_w(void)
+{
+    return g.fb.width - 2 * MARGIN;
+}
+
 int build_page(void)
 {
     rmgui_layout_node_t root;
@@ -321,14 +327,22 @@ int build_page(void)
      * content changes with every install, export and input event, and a
      * retained text node would need the tree rebuilt to say so. Keeping it
      * host-painted is what lets an edit restyle the sheet without touching
-     * the arranged tree at all.
+     * the arranged tree at all. Its height is taken here, at the page's inner
+     * width, for the first line as it reads at this build.
      */
     status = node_new(node_id(TAG_STATUS, 0), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    status.preferred_h = STATUS_H;
+    status.preferred_h = status_band_h(status_band_w());
     if (node_append(&status, (int)page_index, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_STATUS;
     g.structure_dirty = 0;
     g.rebuilt = 1;
     return 0;
+}
+
+int status_band_stale(void)
+{
+    size_t index = 0;
+    return rmgui_layout_find(&g.kernel, node_id(TAG_STATUS, 0), &index) == 0 &&
+           node_declared(index).preferred_h != status_band_h(status_band_w());
 }

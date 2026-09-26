@@ -426,19 +426,40 @@ int init_group_tabs(void)
 }
 
 /*
- * Every face the showcase loads, relative to the working directory: the
- * repository root natively, the same path in the module's embedded
- * filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds each.
+ * Every face the showcase loads: its file, relative to the working directory
+ * (the repository root natively, the same path in the module's embedded
+ * filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds each), its
+ * readable name and its kebab spelling.
  */
-static const char *const FACE_PATH[FACE_COUNT] = {
-    [FACE_SANS] = "assets/fonts/NotoSans-Regular.ttf",
-    [FACE_SANS_BOLD] = "assets/fonts/NotoSans-Bold.ttf",
-    [FACE_SANS_ITALIC] = "assets/fonts/NotoSans-Italic.ttf",
-    [FACE_SERIF] = "assets/fonts/NotoSerif-Regular.ttf",
-    [FACE_SERIF_ITALIC] = "assets/fonts/NotoSerif-Italic.ttf",
-    [FACE_MONO] = "assets/fonts/NotoSansMono-Regular.ttf",
-    [FACE_MONO_BOLD] = "assets/fonts/NotoSansMono-Bold.ttf",
+static const struct {
+    const char *path;
+    const char *label;
+    const char *name;
+} FACES[FACE_COUNT] = {
+    [FACE_SANS] = {"assets/fonts/NotoSans-Regular.ttf", "Noto Sans", "noto-sans"},
+    [FACE_SANS_BOLD] = {"assets/fonts/NotoSans-Bold.ttf", "Noto Sans Bold",
+                        "noto-sans-bold"},
+    [FACE_SANS_ITALIC] = {"assets/fonts/NotoSans-Italic.ttf", "Noto Sans Italic",
+                          "noto-sans-italic"},
+    [FACE_SERIF] = {"assets/fonts/NotoSerif-Regular.ttf", "Noto Serif",
+                    "noto-serif"},
+    [FACE_SERIF_ITALIC] = {"assets/fonts/NotoSerif-Italic.ttf",
+                           "Noto Serif Italic", "noto-serif-italic"},
+    [FACE_MONO] = {"assets/fonts/NotoSansMono-Regular.ttf", "Noto Sans Mono",
+                   "noto-sans-mono"},
+    [FACE_MONO_BOLD] = {"assets/fonts/NotoSansMono-Bold.ttf",
+                        "Noto Sans Mono Bold", "noto-sans-mono-bold"},
 };
+
+const char *face_label(showcase_face_t face)
+{
+    return (unsigned)face < FACE_COUNT ? FACES[face].label : "";
+}
+
+const char *rmgui_showcase_face_name(int face)
+{
+    return face >= 0 && face < FACE_COUNT ? FACES[face].name : NULL;
+}
 
 /* The diagnostic "<what> <path>". */
 static void note_face_failure(const char *what, const char *path)
@@ -492,30 +513,81 @@ const unsigned char *face_bytes(showcase_face_t face, size_t *length)
         return NULL;
     }
     if (bytes[face] == NULL &&
-        (bytes[face] = read_face(FACE_PATH[face], &size[face])) == NULL)
+        (bytes[face] = read_face(FACES[face].path, &size[face])) == NULL)
         return NULL;
     *length = size[face];
     return bytes[face];
 }
 
 /*
- * The interface face, FACE_SANS, installed into g.font, which borrows
- * face_bytes. The file is the repository's own trusted font, which
- * rmgui_font_init's contract requires; nothing else is tried. Returns 0 when
- * g.font holds the face; -1 with the diagnostic set otherwise.
+ * `face` installed into g.font, which must hold no face; g.font borrows
+ * face_bytes. The files are the repository's own trusted fonts, which
+ * rmgui_font_init's contract requires. Returns 0 when g.font holds the face;
+ * -1 with the diagnostic set and g.font still holding none otherwise.
  */
-static int load_font(void)
+static int load_font(showcase_face_t face)
 {
     size_t length = 0;
-    const unsigned char *bytes = face_bytes(FACE_SANS, &length);
+    const unsigned char *bytes = face_bytes(face, &length);
 
     if (bytes == NULL)
         return -1;
     if (rmgui_font_init(&g.font, bytes, length) != 0) {
-        note_face_failure("rmgui_font_init refused", FACE_PATH[FACE_SANS]);
+        note_face_failure("rmgui_font_init refused", FACES[face].path);
         return -1;
     }
     return 0;
+}
+
+/*
+ * The font is initialized in place, so every borrower of &g.font (the page
+ * kernel's and the probe kernels' text measure, field metrics) stays valid.
+ * What they measured with the previous face is retaken: the tree is rebuilt,
+ * the specimen window chrome re-arranged, and both field layouts re-wrapped
+ * (their metrics compare the font by address, which did not change).
+ */
+int install_face(showcase_face_t face)
+{
+    size_t length = 0;
+    int installed;
+
+    if (face_bytes(face, &length) == NULL)
+        return -1;
+    rmgui_font_fini(&g.font);
+    installed = load_font(face) == 0;
+    if (installed) {
+        g.face = face;
+        note_diagnostic("");
+    } else if (load_font(g.face) != 0) {
+        g.ready = 0;
+        return -1;
+    }
+    g.frame_chrome_valid = 0;
+    memset(&g.field_layout, 0, sizeof g.field_layout);
+    memset(&g.value_layout, 0, sizeof g.value_layout);
+    g.structure_dirty = 1;
+    if (g.face_dropdown.selected != (uint16_t)g.face || g.face_dropdown.open)
+        settings_choice_reset(CHOICE_FACE);
+    return installed ? 0 : -1;
+}
+
+int rmgui_showcase_select_face(const char *name)
+{
+    int face;
+
+    if (!g.ready || name == NULL)
+        return -1;
+    for (face = 0; face < FACE_COUNT; ++face) {
+        if (strcmp(name, FACES[face].name) == 0)
+            break;
+    }
+    if (face == FACE_COUNT) {
+        note_diagnostic("no such face");
+        return -1;
+    }
+    if (install_face((showcase_face_t)face) != 0)
+        return -1;
+    return rmgui_showcase_frame();
 }
 
 int rmgui_showcase_init(int width, int height)
@@ -527,10 +599,11 @@ int rmgui_showcase_init(int width, int height)
         rmgui_showcase_shutdown();
     memset(&g, 0, sizeof g);
     exhibit_reset();
-    /* The font takes caller-supplied bytes: this host reads its one face (a
-     * real file natively, the embedded filesystem under wasm) before any
-     * layout or paint. */
-    if (load_font() != 0)
+    /* The font takes caller-supplied bytes: this host reads its interface
+     * face (a real file natively, the embedded filesystem under wasm) before
+     * any layout or paint. */
+    g.face = FACE_SANS;
+    if (load_font(g.face) != 0)
         return -1;
     if (rmgui_fb_alloc(&g.fb, w, h) != 0 ||
         rmgui_fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
@@ -558,7 +631,8 @@ int rmgui_showcase_init(int width, int height)
         return -1;
     reset_live_elements();
     /* g.scheme is RMGUI_STYLE_SCHEME_DEFAULT: the builtin's own colours. */
-    settings_scheme_reset();
+    settings_choice_reset(CHOICE_SCHEME);
+    settings_choice_reset(CHOICE_FACE);
     /* The first frame measures the real budget; this is where it starts. */
     g.rows_per_page = RMGUI_SHOWCASE_MAX_VARIABLES;
     g.structure_dirty = 1;
@@ -632,6 +706,8 @@ int rmgui_showcase_frame(void)
     if (!g.ready)
         return -1;
     g.rebuilt = 0;
+    if (!g.structure_dirty && status_band_stale())
+        g.structure_dirty = 1;
     if (g.structure_dirty && build_page() != 0)
         return -1;
     if (rmgui_layout_arrange(&g.kernel, g.root,

@@ -343,6 +343,8 @@ static void receipt(void)
     emit(line);
     (void)snprintf(line, sizeof line, "STYLE %s", rmgui_showcase_style_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "FONT %s", rmgui_showcase_font_line());
+    emit(line);
     for (i = 0; i < rmgui_showcase_variable_count(); ++i) {
         (void)snprintf(line, sizeof line, "VAR %s",
                        rmgui_showcase_variable_line(i));
@@ -390,7 +392,9 @@ static void exposure(void)
 
 static void usage(void)
 {
+    const char *face;
     int scheme;
+    int i;
 
     fprintf(stderr,
             "usage: rmgui-showcase [--size WxH] [--resize WxH] [--page N]\n"
@@ -399,7 +403,8 @@ static void usage(void)
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
             "                      [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
-            "                      [--style PATH] [--scheme NAME] [--group N]\n"
+            "                      [--style PATH] [--scheme NAME] [--font NAME]\n"
+            "                      [--group N]\n"
             "                      [--field-page N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
@@ -415,6 +420,10 @@ static void usage(void)
             "a built-in colour scheme, as Settings > Colour scheme does:");
     for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
         fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
+    fprintf(stderr, ".\n--font sets the interface font every sheet surface is laid out\n"
+                    "and painted in, as Settings > Interface font does:");
+    for (i = 0; (face = rmgui_showcase_face_name(i)) != NULL; ++i)
+        fprintf(stderr, " %s", face);
     fprintf(stderr, ".\n");
 }
 
@@ -558,6 +567,9 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--scheme") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_scheme(argv[++i]) != 0)
                 return fail("--scheme names no built-in colour scheme");
+        } else if (strcmp(arg, "--font") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_face(argv[++i]) != 0)
+                return fail("--font could not install that interface font");
         } else if (strcmp(arg, "--reset") == 0) {
             if (rmgui_showcase_reset() != 0)
                 return fail("--reset could not reinstall the loaded style");

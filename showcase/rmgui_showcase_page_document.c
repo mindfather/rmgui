@@ -8,10 +8,11 @@
  *
  * The layout kernel measures text with one font, so both panes are
  * host-painted cells, each scrolled by an rmgui_scroll_t this file owns (bar,
- * wheel and thumb drag through rmgui_scroll_input). The faces other than the
- * sheet's FACE_SANS are font instances that live while this page does:
- * initialized when the page is built and finalized when it is left. The
- * article is broken again whenever the prose pane's text width changes.
+ * wheel and thumb drag through rmgui_scroll_input). The panes draw with font
+ * instances of their own, independent of the interface face g.font: they live
+ * while this page does, initialized when the page is built and finalized when
+ * it is left. The article is broken again whenever the prose pane's text
+ * width changes.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -62,17 +63,13 @@ static const char *const FACE_NAMES[FACE_COUNT] = {
     "sans", "sans-bold", "sans-italic", "serif", "serif-italic", "mono",
     "mono-bold"};
 
-/* The page's own instances; the FACE_SANS slot stays empty: that face is
- * the sheet's g.font. face_result[f] is rmgui_font_init's result for face f
- * while the page is live (0 for FACE_SANS). */
+/* The page's own instances of every face, the interface face's included: the
+ * article is page content and keeps Noto Sans whatever g.font holds.
+ * face_result[f] is rmgui_font_init's result for face f while the page is
+ * live. */
 static rmgui_font_t fonts[FACE_COUNT];
 static int face_result[FACE_COUNT];
 static int faces_live;
-
-static rmgui_font_t *font_of(showcase_face_t face)
-{
-    return face == FACE_SANS ? &g.font : &fonts[face];
-}
 
 static void faces_enter(void)
 {
@@ -80,8 +77,7 @@ static void faces_enter(void)
 
     if (faces_live)
         return;
-    face_result[FACE_SANS] = 0;
-    for (face = FACE_SANS + 1; face < FACE_COUNT; ++face) {
+    for (face = 0; face < FACE_COUNT; ++face) {
         size_t length = 0;
         const unsigned char *bytes = face_bytes((showcase_face_t)face, &length);
         face_result[face] = bytes == NULL ? -1
@@ -95,7 +91,7 @@ static void faces_leave(void)
 {
     int face;
 
-    for (face = FACE_SANS + 1; face < FACE_COUNT; ++face) {
+    for (face = 0; face < FACE_COUNT; ++face) {
         if (face_result[face] == 0)
             SHOW(rmgui_font_fini)(&fonts[face]);
         face_result[face] = -1;
@@ -295,7 +291,7 @@ typedef struct {
 
 static int run_width(const run_t *run, int px)
 {
-    return SHOW(rmgui_font_measure)(font_of(run->face), run->text, run->length,
+    return SHOW(rmgui_font_measure)(&fonts[run->face], run->text, run->length,
                                     px);
 }
 
@@ -342,7 +338,7 @@ static int place(breaker_t *b, const run_t *runs, size_t n, int commit)
         if (has_tail && tail.face == (uint8_t)run->face &&
             tail.text + tail.length == run->text) {
             tail.length = (uint16_t)(tail.length + run->length);
-            pen = tail.x + rmgui_font_measure(font_of(run->face), tail.text,
+            pen = tail.x + rmgui_font_measure(&fonts[run->face], tail.text,
                                               tail.length, b->px);
             if (commit)
                 prose.fragments[prose.fragment_count - 1].length = tail.length;
@@ -392,7 +388,7 @@ static int set_on_empty_line(breaker_t *b, run_t *word, size_t n, int *y)
          * add up. */
         while (whole + 1 < n && pen + run_width(&word[whole], b->px) <= b->max_w)
             pen += run_width(&word[whole++], b->px);
-        fit = SHOW(rmgui_font_fit)(font_of(word[whole].face), word[whole].text,
+        fit = SHOW(rmgui_font_fit)(&fonts[word[whole].face], word[whole].text,
                                    word[whole].length, b->px, b->max_w - pen);
         if (fit == 0 && whole == 0)
             fit = codepoint_bytes(word[0].text, word[0].length);
@@ -869,7 +865,7 @@ static void measure_listing(void)
         ++digits;
     code.advance = refused_of(CODE_FACES) != 0
                        ? 0
-                       : rmgui_font_measure(font_of(FACE_MONO), "0", 1, CODE_PX);
+                       : rmgui_font_measure(&fonts[FACE_MONO], "0", 1, CODE_PX);
     code.gutter_w = 2 * GUTTER_PAD + digits * code.advance;
 }
 
@@ -1105,13 +1101,13 @@ static void paint_prose_line(const line_t *line, rmgui_rect_t view, int left,
                                                   view),
                              g.style.colors.focus);
     if (kind == BLOCK_BULLET && line->lead)
-        SHOW(rmgui_font_draw)(font_of(ARTICLE[line->block].spans[0].face), &g.fb,
+        SHOW(rmgui_font_draw)(&fonts[ARTICLE[line->block].spans[0].face], &g.fb,
                               view, left + BULLET_X, y, BULLET,
                               sizeof BULLET - 1u, style->px,
                               g.style.colors.text_dim);
     for (i = 0; i < line->count; ++i) {
         const fragment_t *f = &prose.fragments[line->first + i];
-        SHOW(rmgui_font_draw)(font_of((showcase_face_t)f->face), &g.fb, view,
+        SHOW(rmgui_font_draw)(&fonts[(showcase_face_t)f->face], &g.fb, view,
                               x + f->x, y, f->text, f->length, style->px,
                               ink(style->dim));
     }
@@ -1193,7 +1189,7 @@ static int draw_token(const code_pen_t *pen, const char *text, size_t length,
             int after = advance_columns(text + at, run - at, column);
             rmgui_rect_t box = {pen->x + column * code.advance, y,
                                 (after - column) * code.advance, line_h};
-            SHOW(rmgui_font_draw)(font_of(face), &g.fb, pen->clip, box.x, y,
+            SHOW(rmgui_font_draw)(&fonts[face], &g.fb, pen->clip, box.x, y,
                                   text + at, run - at, CODE_PX,
                                   pen->palette[role]);
             if ((code.sampled >> role & 1u) == 0 && rect_inside(box, pen->clip)) {
@@ -1222,7 +1218,7 @@ static void paint_code_line(const code_pen_t *pen, rmgui_rect_t view,
     int digits = (code.gutter_w - 2 * GUTTER_PAD) / code.advance;
 
     (void)snprintf(number, sizeof number, "%*zu", digits, i + 1u);
-    SHOW(rmgui_font_draw)(font_of(FACE_MONO), &g.fb, view, gutter_x, y, number,
+    SHOW(rmgui_font_draw)(&fonts[FACE_MONO], &g.fb, view, gutter_x, y, number,
                           strlen(number), CODE_PX, g.style.colors.text_dim);
     while (next_token(line, length, at, &carry, &token)) {
         column = advance_columns(line + at, token.start - at, column);

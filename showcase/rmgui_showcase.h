@@ -357,6 +357,24 @@ int rmgui_showcase_select_scheme(const char *name);
  */
 const char *rmgui_showcase_style_line(void);
 /*
+ * The kebab name of interface face `face` (noto-sans, noto-sans-bold,
+ * noto-sans-italic, noto-serif, noto-serif-italic, noto-sans-mono,
+ * noto-sans-mono-bold, in that order from 0); NULL past the last.
+ */
+const char *rmgui_showcase_face_name(int face);
+/*
+ * Re-initialize the interface font, the face every sheet surface measures
+ * and paints with, from the face spelled `name` (rmgui_showcase_face_name)
+ * and re-lay out the whole sheet, as the Settings window's Interface font
+ * dropdown does. Page content set in faces of its own keeps them. Returns
+ * -1 with rmgui_showcase_diagnostic() set for an unknown name (nothing
+ * changes) or a face that cannot be installed (the previous face stays).
+ */
+int rmgui_showcase_select_face(const char *name);
+/* The FONT receipt body: `face=<name>` of the interface face (noto-sans at
+ * boot). */
+const char *rmgui_showcase_font_line(void);
+/*
  * Load a declaration from schema-1 KDL bytes: decode with the real decoder,
  * install it, and make it the declaration RESET restores. This is the inverse
  * of the export, so an exported file can be handed back to the page (which is

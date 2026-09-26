@@ -80,8 +80,9 @@
 #define PAGE_STEP_W 26
 #define ACTION_W 132
 #define ACTION_H 26
-/* Three host-painted lines: generation and export verdict, diagnostic, and
- * the input line. */
+/* Three host-painted rows at least: generation and export verdict (wrapped,
+ * over the diagnostic row while there is no diagnostic; status_band_h),
+ * diagnostic, and the input line. */
 #define STATUS_H 60
 /* Prose in the inspector column wraps at this width instead of widening the
  * column to fit one long line. */
@@ -149,7 +150,9 @@ typedef enum {
     ROLE_EXHIBIT,     /* a page-hook cell: the page's hooks paint and route it */
     ROLE_SETTINGS,    /* the Settings window node: settings_paint paints it */
     ROLE_SCHEME,      /* the Settings window's Colour scheme dropdown row */
-    ROLE_SCHEME_OPTION /* a row of its open popup; `page` is the popup row */
+    ROLE_SCHEME_OPTION, /* a row of its open popup; `page` is the popup row */
+    ROLE_FACE,        /* the Settings window's Interface font dropdown row */
+    ROLE_FACE_OPTION  /* a row of its open popup; `page` is the popup row */
 } role_kind_t;
 
 typedef struct {
@@ -286,6 +289,22 @@ typedef enum {
 } spec_purpose_t;
 
 /*
+ * The faces the showcase loads. g.face is the interface face every sheet
+ * surface paints with (FACE_SANS at boot); pages that show more than one
+ * face hold instances of their own.
+ */
+typedef enum {
+    FACE_SANS,
+    FACE_SANS_BOLD,
+    FACE_SANS_ITALIC,
+    FACE_SERIF,
+    FACE_SERIF_ITALIC,
+    FACE_MONO,
+    FACE_MONO_BOLD,
+    FACE_COUNT
+} showcase_face_t;
+
+/*
  * Who receives an input event: one of the page's elements, an exhibit cell
  * (the page's event hook, identified by node id beside the target), or a host
  * control (the DISABLED toggle, the top bar's steps and Settings button, and
@@ -303,6 +322,7 @@ typedef enum {
     TARGET_LIST,
     TARGET_VALUE,
     TARGET_SCHEME,
+    TARGET_FACE,
     TARGET_EXHIBIT,
     TARGET_HOST
 } target_t;
@@ -310,7 +330,8 @@ typedef enum {
 struct showcase_state {
     int ready;
     rmgui_fb_t fb;
-    rmgui_font_t font; /* the one face every measure and paint uses */
+    rmgui_font_t font; /* the one face every sheet measure and paint uses:
+                        * g.face's, initialized in place */
     rmgui_fb_t pattern; /* the procedural image test pattern */
     rmgui_layout_t kernel;
     /* The declaration every cell resolves from, owned by this host, and the
@@ -401,6 +422,10 @@ struct showcase_state {
      * dropdown that picks it. */
     rmgui_style_scheme_t scheme;
     rmgui_dropdown_t scheme_dropdown;
+    /* The interface face g.font holds, and the Settings window's dropdown
+     * that picks it. */
+    showcase_face_t face;
+    rmgui_dropdown_t face_dropdown;
     /* The live elements. The values the page emits are read from them. */
     rmgui_button_t button;
     rmgui_slider_t slider;
@@ -639,22 +664,26 @@ int  settings_is_shown(void);
 int  settings_hotspots(void);
 const char *settings_line(void);
 /*
- * The Settings window's Colour scheme control: a library dropdown listing
- * rmgui_style_scheme_name of every scheme, at the top of the inspector.
- *   settings_scheme_build    appends its row under the inspector column
+ * The Settings window's choice rows at the top of the inspector, each a
+ * library dropdown: Colour scheme lists rmgui_style_scheme_name of every
+ * scheme, Interface font the label of every face.
+ *   settings_choice_build    appends the row under the inspector column
  *                            `column`; 0, or -1 refused;
- *   settings_scheme_h        the row's height, for the column's minimum;
- *   settings_scheme_reset    closes the dropdown and selects g.scheme,
- *                            keeping the focus it holds;
- *   settings_scheme_deliver  one event to the dropdown (TARGET_SCHEME); a
- *                            picked option installs that scheme;
- *   settings_scheme_paint    paints a ROLE_SCHEME or ROLE_SCHEME_OPTION node.
+ *   settings_choice_h        the row's height, for the column's minimum;
+ *   settings_choice_reset    closes the dropdown and selects the value in
+ *                            force (g.scheme, g.face), keeping the focus it
+ *                            holds;
+ *   settings_choice_deliver  one event to the dropdown (TARGET_SCHEME,
+ *                            TARGET_FACE); a picked option installs it;
+ *   settings_choice_paint    paints a ROLE_SCHEME, ROLE_FACE or option node.
  */
-int  settings_scheme_build(int column);
-int  settings_scheme_h(void);
-void settings_scheme_reset(void);
-rmgui_input_result_t settings_scheme_deliver(const rmgui_input_t *in);
-void settings_scheme_paint(const node_role_t *role,
+typedef enum { CHOICE_SCHEME, CHOICE_FACE, CHOICE_COUNT } settings_choice_t;
+int  settings_choice_build(settings_choice_t choice, int column);
+int  settings_choice_h(settings_choice_t choice);
+void settings_choice_reset(settings_choice_t choice);
+rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
+                                             const rmgui_input_t *in);
+void settings_choice_paint(const node_role_t *role,
                            const rmgui_layout_snapshot_node_t *node);
 
 /* The desktop preview (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME
@@ -703,20 +732,19 @@ int init_group_tabs(void);
  * `selected`; 0, or -1 when rmgui_tab_init refused it. */
 int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
                size_t selected);
+/* The readable name of `face` ("Noto Sans Mono Bold"); "" out of range. Its
+ * kebab spelling is rmgui_showcase_face_name's. */
+const char *face_label(showcase_face_t face);
 /*
- * The faces the showcase loads. FACE_SANS is the interface face every sheet
- * surface paints with; the others serve pages that show more than one face.
+ * Re-initialize g.font from `face` and mark the whole tree for a rebuild:
+ * every measurement the layout, the window chrome and the fields took with
+ * the previous face is retaken. 0; or -1 with the diagnostic set and the
+ * previous face still installed when the face cannot be read or
+ * rmgui_font_init refuses it. Should the previous face then not reinstall
+ * either (its bytes are the ones rmgui_font_init accepted, so its contract
+ * rules that out), the surface is unusable: g.ready is cleared.
  */
-typedef enum {
-    FACE_SANS,
-    FACE_SANS_BOLD,
-    FACE_SANS_ITALIC,
-    FACE_SERIF,
-    FACE_SERIF_ITALIC,
-    FACE_MONO,
-    FACE_MONO_BOLD,
-    FACE_COUNT
-} showcase_face_t;
+int install_face(showcase_face_t face);
 /*
  * The bytes of `face`, read from its file on the first successful call into
  * process-lifetime memory that every font instance of the host borrows, and
@@ -752,6 +780,10 @@ int scheme_modified(void);
 
 /* rmgui_showcase_pages.c */
 int build_page(void);
+/* 1 when the status band's height is no longer status_band_h of the page's
+ * inner width (its first line or the diagnostic changed): the tree is
+ * stale. */
+int status_band_stale(void);
 
 /* rmgui_showcase_classes.c */
 extern const char *const DROPDOWN_LABELS[DROPDOWN_OPTIONS];
@@ -795,6 +827,10 @@ void refresh_bands(void);
 int collect_hotspots(void);
 
 /* rmgui_showcase_paint.c */
+/* The status band's height at `width`: STATUS_H, or taller when the first
+ * line as it reads now wraps into more rows than the band leaves it above the
+ * diagnostic (while there is one) and the input line. */
+int status_band_h(int width);
 /*
  * One painted text line that spells names from the name tables. A name is
  * recorded as exhibited only when shown_line_paint paints its whole glyph

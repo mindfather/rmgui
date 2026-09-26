@@ -42,8 +42,8 @@ static struct {
     rmgui_window_frame_part_t hover_part;
     int built;                    /* the current tree holds the window */
     size_t node;                  /* ... at this index */
-    int scheme_built;             /* ... and its Colour scheme row */
-    size_t scheme_node;           /* ... the dropdown's node */
+    int choice_built[CHOICE_COUNT]; /* ... and each choice row */
+    size_t choice_node[CHOICE_COUNT]; /* ... its dropdown's node */
 } s;
 
 /* The status line above the inspector. */
@@ -240,7 +240,7 @@ static int published_mode(void)
 
 /* ------------------------------------------------------------ the tree */
 
-static int add_scheme_popup(int layer);
+static int add_choice_popup(settings_choice_t choice, int layer);
 
 /*
  * The window node and, unless minimized, the inspector inside it. The node's
@@ -263,7 +263,7 @@ int settings_build(int root_layer)
     size_t index = 0;
 
     s.built = 0;
-    s.scheme_built = 0;
+    memset(s.choice_built, 0, sizeof s.choice_built);
     if (!s.open)
         return 0;
     if (chrome_rs(&rs) != 0)
@@ -321,64 +321,155 @@ int settings_build(int root_layer)
         if (rmgui_layout_update(&g.kernel, index, &node) != 0)
             return -1;
     }
-    return add_scheme_popup(root_layer);
+    if (add_choice_popup(CHOICE_SCHEME, root_layer) != 0)
+        return -1;
+    return add_choice_popup(CHOICE_FACE, root_layer);
 }
 
-/* ------------------------------------------------------ the colour scheme */
+/* ------------------------------------------------------- the choice rows */
 
-static const char SCHEME_LABEL[] = "Colour scheme";
+/* Options one choice may list: its popup rows take that many node ids. */
+#define CHOICE_OPTIONS_MAX 16u
 
-/* Every built-in scheme by the library's own spelling, in enum order: the
- * dropdown's options. */
-static const char *const *scheme_labels(void)
+/*
+ * A choice row of the inspector: its caption, the hotspot kinds of the
+ * closed row and of each open popup row, the input line's element name, the
+ * roles of its nodes, how many options it lists, its dropdown, and its node
+ * ids: node_id(TAG_SETTINGS, id) the row, id + 1 the dropdown, id + 2 the
+ * popup, option_id + i popup row i.
+ */
+typedef struct {
+    const char *label;
+    const char *hotspot;
+    const char *option_hotspot;
+    const char *element;
+    role_kind_t role;
+    role_kind_t option_role;
+    size_t count;
+    rmgui_dropdown_t *dropdown;
+    unsigned id;
+    unsigned option_id;
+} choice_row_t;
+
+static const choice_row_t CHOICES[CHOICE_COUNT] = {
+    [CHOICE_SCHEME] = {"Colour scheme", "scheme", "scheme-option",
+                       "colour-scheme", ROLE_SCHEME, ROLE_SCHEME_OPTION,
+                       RMGUI_STYLE_SCHEME_COUNT, &g.scheme_dropdown, 2u, 16u},
+    [CHOICE_FACE] = {"Interface font", "font", "font-option", "interface-font",
+                     ROLE_FACE, ROLE_FACE_OPTION, FACE_COUNT, &g.face_dropdown,
+                     5u, 16u + CHOICE_OPTIONS_MAX},
+};
+
+_Static_assert(RMGUI_STYLE_SCHEME_COUNT <= CHOICE_OPTIONS_MAX &&
+                   FACE_COUNT <= CHOICE_OPTIONS_MAX,
+               "a choice lists more options than its popup has node ids");
+
+/* How option `option` of `choice` reads: the library's spelling of a
+ * scheme, the readable name of a face. */
+static const char *option_label(settings_choice_t choice, size_t option)
 {
-    static const char *labels[RMGUI_STYLE_SCHEME_COUNT];
-    size_t count = SHOW(RMGUI_STYLE_SCHEME_COUNT);
+    if (choice == CHOICE_SCHEME)
+        return rmgui_style_scheme_name((rmgui_style_scheme_t)option);
+    return face_label((showcase_face_t)option);
+}
+
+/* Its kebab spelling, which names it in the hotspot receipt. */
+static const char *option_name(settings_choice_t choice, size_t option)
+{
+    if (choice == CHOICE_SCHEME)
+        return rmgui_style_scheme_name((rmgui_style_scheme_t)option);
+    return rmgui_showcase_face_name((int)option);
+}
+
+/* The option in force, which the closed row shows. */
+static size_t choice_value(settings_choice_t choice)
+{
+    return choice == CHOICE_SCHEME ? (size_t)g.scheme : (size_t)g.face;
+}
+
+/* Install option `option` of `choice`; 0, or -1 refused. */
+static int choice_install(settings_choice_t choice, size_t option)
+{
+    if (choice == CHOICE_SCHEME)
+        return install_scheme((rmgui_style_scheme_t)option);
+    return install_face((showcase_face_t)option);
+}
+
+/* Every option of `choice` in order: the dropdown's labels. */
+static const char *const *choice_labels(settings_choice_t choice)
+{
+    static const char *labels[CHOICE_COUNT][CHOICE_OPTIONS_MAX];
+    size_t count = choice == CHOICE_SCHEME ? SHOW(RMGUI_STYLE_SCHEME_COUNT)
+                                           : CHOICES[choice].count;
     size_t i;
     for (i = 0; i < count; ++i)
-        labels[i] = SHOW(rmgui_style_scheme_name)((rmgui_style_scheme_t)i);
-    return labels;
+        labels[choice][i] = choice == CHOICE_SCHEME
+                                ? SHOW(rmgui_style_scheme_name)((rmgui_style_scheme_t)i)
+                                : option_label(choice, i);
+    return labels[choice];
 }
 
-/* The closed row's size: the widest scheme name in the DROPDOWN template. */
-static rmgui_size_t scheme_size(void)
+/* The closed row's size: the widest option in the DROPDOWN template. */
+static rmgui_size_t choice_size(settings_choice_t choice)
 {
     rmgui_style_resolved_t rs;
     rmgui_size_t none = {0, 0};
     if (resolve(RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return none;
-    return rmgui_dropdown_measure(&g.font, &rs, scheme_labels(),
-                                  RMGUI_STYLE_SCHEME_COUNT);
+    return rmgui_dropdown_measure(&g.font, &rs, choice_labels(choice),
+                                  CHOICES[choice].count);
 }
 
-int settings_scheme_h(void)
+int settings_choice_h(settings_choice_t choice)
 {
-    return scheme_size().h;
+    return choice_size(choice).h;
 }
 
-int settings_scheme_build(int column)
+/* The widest choice caption: every caption takes this width, so the
+ * dropdowns line up in one column. */
+static int caption_w(void)
 {
-    rmgui_layout_node_t row = node_new(node_id(TAG_SETTINGS, 2u),
+    int widest = 0;
+    int choice;
+    for (choice = 0; choice < CHOICE_COUNT; ++choice) {
+        int w = rmgui_font_measure(&g.font, CHOICES[choice].label,
+                                   strlen(CHOICES[choice].label), SHEET_FONT_PX);
+        if (w > widest)
+            widest = w;
+    }
+    return widest;
+}
+
+int settings_choice_build(settings_choice_t choice, int column)
+{
+    const choice_row_t *c = &CHOICES[choice];
+    rmgui_layout_node_t row = node_new(node_id(TAG_SETTINGS, c->id),
                                        RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t control = node_new(node_id(TAG_SETTINGS, 3u),
+    rmgui_layout_node_t control = node_new(node_id(TAG_SETTINGS, c->id + 1u),
                                            RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
-    rmgui_size_t size = scheme_size();
+    rmgui_layout_node_t caption;
+    rmgui_size_t size = choice_size(choice);
     size_t row_index = 0;
+    size_t caption_index = 0;
     size_t index = 0;
 
     row.gap = VAR_GAP;
     row.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&row, column, &row_index) != 0 ||
-        add_label((int)row_index, SCHEME_LABEL, -1, 0, size.h, NULL) != 0)
+        add_label((int)row_index, c->label, -1, 0, size.h, &caption_index) != 0)
+        return -1;
+    caption = node_declared(caption_index);
+    caption.min_w = caption_w();
+    if (rmgui_layout_update(&g.kernel, caption_index, &caption) != 0)
         return -1;
     control.min_w = control.preferred_w = size.w;
     control.preferred_h = size.h;
     control.focusable = 1;
     if (node_append(&control, (int)row_index, &index) != 0)
         return -1;
-    g.roles[index].role = ROLE_SCHEME;
-    s.scheme_node = index;
-    s.scheme_built = 1;
+    g.roles[index].role = c->role;
+    s.choice_node[choice] = index;
+    s.choice_built[choice] = 1;
     return 0;
 }
 
@@ -387,99 +478,115 @@ int settings_scheme_build(int column)
  * row, declared after the window so it paints (and is hit) above it, one
  * LIST_ROW per visible option, as the DROPDOWN class page declares its own.
  */
-static int add_scheme_popup(int layer)
+static int add_choice_popup(settings_choice_t choice, int layer)
 {
+    const choice_row_t *c = &CHOICES[choice];
+    const rmgui_dropdown_t *dd = c->dropdown;
     rmgui_layout_overlay_t overlay;
     rmgui_layout_node_t popup;
     rmgui_style_resolved_t rs;
     uint16_t handle = 0;
     size_t popup_index = 0;
-    int i;
+    unsigned i;
 
-    if (!s.scheme_built || !g.scheme_dropdown.open)
+    if (!s.choice_built[choice] || !dd->open)
         return 0;
     if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     memset(&overlay, 0, sizeof overlay);
-    overlay.id = node_id(TAG_SETTINGS, 4u);
-    overlay.anchor_id = node_declared(s.scheme_node).id;
+    overlay.id = node_id(TAG_SETTINGS, c->id + 2u);
+    overlay.anchor_id = node_declared(s.choice_node[choice]).id;
     overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
     overlay.placement = RMGUI_LAYOUT_PLACE_BELOW;
     if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
         return -1;
     popup = node_new(overlay.id, RMGUI_LAYOUT_NODE_KIND_VBOX);
     popup.overlay = handle;
-    popup.preferred_w = node_declared(s.scheme_node).min_w;
-    popup.preferred_h = g.scheme_dropdown.visible_rows * rs.min_h + 2;
+    popup.preferred_w = node_declared(s.choice_node[choice]).min_w;
+    popup.preferred_h = dd->visible_rows * rs.min_h + 2;
     popup.pad_l = popup.pad_t = popup.pad_r = popup.pad_b = 1;
     popup.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&popup, layer, &popup_index) != 0)
         return -1;
-    for (i = 0; i < (int)g.scheme_dropdown.visible_rows; ++i) {
-        rmgui_layout_node_t option = node_new(node_id(TAG_SETTINGS, 16u + (unsigned)i),
+    for (i = 0; i < dd->visible_rows; ++i) {
+        rmgui_layout_node_t option = node_new(node_id(TAG_SETTINGS, c->option_id + i),
                                               RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
-        option.text = rmgui_style_scheme_name((rmgui_style_scheme_t)(
-            g.scheme_dropdown.first_visible + (unsigned)i));
+        option.text = option_label(choice, (size_t)dd->first_visible + i);
         option.font_px = rs.font_px;
         option.preferred_h = rs.min_h;
         if (node_append(&option, (int)popup_index, &index) != 0)
             return -1;
-        g.roles[index].role = ROLE_SCHEME_OPTION;
-        g.roles[index].page = i;
+        g.roles[index].role = c->option_role;
+        g.roles[index].page = (int)i;
     }
     return 0;
 }
 
-void settings_scheme_reset(void)
+void settings_choice_reset(settings_choice_t choice)
 {
+    const choice_row_t *c = &CHOICES[choice];
     int focus = focused_node();
-    (void)SHOW(rmgui_dropdown_init)(&g.scheme_dropdown, RMGUI_STYLE_SCHEME_COUNT,
-                                    RMGUI_STYLE_SCHEME_COUNT, (size_t)g.scheme);
+    (void)SHOW(rmgui_dropdown_init)(c->dropdown, c->count, c->count,
+                                    choice_value(choice));
     g.structure_dirty = 1;
-    if (focus >= 0 && g.roles[focus].role == ROLE_SCHEME) {
+    if (focus >= 0 && g.roles[focus].role == c->role) {
         rmgui_input_t in;
         memset(&in, 0, sizeof in);
         in.kind = RMGUI_INPUT_KIND_FOCUS_IN;
-        (void)rmgui_dropdown_input(&g.scheme_dropdown, node_rect((size_t)focus),
-                                   NULL, &in);
+        (void)rmgui_dropdown_input(c->dropdown, node_rect((size_t)focus), NULL,
+                                   &in);
     }
 }
 
-rmgui_input_result_t settings_scheme_deliver(const rmgui_input_t *in)
+/* Close every open choice popup. */
+static void close_choices(void)
 {
-    rmgui_rect_t options[RMGUI_STYLE_SCHEME_COUNT];
+    int choice;
+    for (choice = 0; choice < CHOICE_COUNT; ++choice) {
+        if (CHOICES[choice].dropdown->open)
+            settings_choice_reset((settings_choice_t)choice);
+    }
+}
+
+rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
+                                             const rmgui_input_t *in)
+{
+    const choice_row_t *c = &CHOICES[choice];
+    rmgui_rect_t options[CHOICE_OPTIONS_MAX];
     rmgui_input_result_t r;
 
     memset(&r, 0, sizeof r);
-    if (!s.scheme_built)
+    if (!s.choice_built[choice])
         return r;
-    part_rects(ROLE_SCHEME_OPTION, SPEC_STATIC, options, RMGUI_STYLE_SCHEME_COUNT);
-    r = rmgui_dropdown_input(&g.scheme_dropdown, node_rect(s.scheme_node),
-                             g.scheme_dropdown.open ? options : NULL, in);
-    note_result("colour-scheme", r);
+    part_rects(c->option_role, SPEC_STATIC, options, c->count);
+    r = rmgui_dropdown_input(c->dropdown, node_rect(s.choice_node[choice]),
+                             c->dropdown->open ? options : NULL, in);
+    note_result(c->element, r);
     if (r.kind == RMGUI_INPUT_RESULT_OPEN || r.kind == RMGUI_INPUT_RESULT_CANCEL)
         g.structure_dirty = 1;
     else if (r.kind == RMGUI_INPUT_RESULT_CHANGE &&
-             install_scheme((rmgui_style_scheme_t)r.value) != 0)
-        settings_scheme_reset();
+             choice_install(choice, (size_t)r.value) != 0)
+        settings_choice_reset(choice);
     return r;
 }
 
-void settings_scheme_paint(const node_role_t *role,
+void settings_choice_paint(const node_role_t *role,
                            const rmgui_layout_snapshot_node_t *node)
 {
-    const rmgui_dropdown_t *dd = &g.scheme_dropdown;
+    settings_choice_t choice =
+        role->role == ROLE_FACE || role->role == ROLE_FACE_OPTION ? CHOICE_FACE
+                                                                  : CHOICE_SCHEME;
+    const rmgui_dropdown_t *dd = CHOICES[choice].dropdown;
     rmgui_style_resolved_t rs;
 
-    if (role->role == ROLE_SCHEME) {
+    if (role->role == CHOICES[choice].role) {
         if (resolve(RMGUI_STYLE_CLASS_DROPDOWN, dd->states, &rs) != 0)
             return;
         rmgui_dropdown_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
-                             rmgui_style_scheme_name(
-                                 (rmgui_style_scheme_t)dd->selected));
+                             option_label(choice, dd->selected));
         /* The row shows the scheme the declaration was recoloured with. */
-        if (node->visible && !node->clipped)
+        if (choice == CHOICE_SCHEME && node->visible && !node->clipped)
             (void)named(STYLE_SCHEME_NAMES, NAMES_COUNT(STYLE_SCHEME_NAMES),
                         (int)g.scheme);
         return;
@@ -489,29 +596,28 @@ void settings_scheme_paint(const node_role_t *role,
         if (resolve(RMGUI_STYLE_CLASS_LIST_ROW,
                     rmgui_dropdown_option_states(dd, option), &rs) == 0)
             rmgui_list_row_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
-                                 rmgui_style_scheme_name(
-                                     (rmgui_style_scheme_t)option));
+                                 option_label(choice, option));
     }
 }
 
-/* The closed row and, while open, each popup row by the scheme it shows. */
-static int scheme_hotspots(void)
+/* The closed row and, while open, each popup row by the option it shows. */
+static int choice_hotspots(settings_choice_t choice)
 {
-    rmgui_rect_t options[RMGUI_STYLE_SCHEME_COUNT];
+    const choice_row_t *c = &CHOICES[choice];
+    rmgui_rect_t options[CHOICE_OPTIONS_MAX];
     size_t i;
 
-    if (!s.scheme_built)
+    if (!s.choice_built[choice])
         return 0;
-    if (push_hotspot("scheme", rmgui_style_scheme_name(g.scheme), g.page,
-                     node_rect(s.scheme_node)) != 0)
+    if (push_hotspot(c->hotspot, option_name(choice, choice_value(choice)),
+                     g.page, node_rect(s.choice_node[choice])) != 0)
         return -1;
-    if (!g.scheme_dropdown.open)
+    if (!c->dropdown->open)
         return 0;
-    part_rects(ROLE_SCHEME_OPTION, SPEC_STATIC, options, RMGUI_STYLE_SCHEME_COUNT);
-    for (i = 0; i < g.scheme_dropdown.visible_rows; ++i) {
-        if (push_hotspot("scheme-option",
-                         rmgui_style_scheme_name((rmgui_style_scheme_t)(
-                             g.scheme_dropdown.first_visible + i)),
+    part_rects(c->option_role, SPEC_STATIC, options, c->count);
+    for (i = 0; i < c->dropdown->visible_rows; ++i) {
+        if (push_hotspot(c->option_hotspot,
+                         option_name(choice, c->dropdown->first_visible + i),
                          g.page, options[i]) != 0)
             return -1;
     }
@@ -569,8 +675,7 @@ static void close_window(void)
     s.hover_part = RMGUI_WINDOW_FRAME_PART_NONE;
     g.value_row = -1;
     g.structure_dirty = 1;
-    if (g.scheme_dropdown.open)
-        settings_scheme_reset();
+    close_choices();
 }
 
 /*
@@ -668,8 +773,7 @@ int settings_pointer(const rmgui_input_t *in)
             s.minimized = !s.minimized;
             g.value_row = -1;
             g.structure_dirty = 1;
-            if (g.scheme_dropdown.open)
-                settings_scheme_reset();
+            close_choices();
         }
     }
     return 1;
@@ -763,7 +867,7 @@ int settings_hotspots(void)
         push_part(&win, RMGUI_WINDOW_FRAME_PART_RESIZE_LB, win.resize_lb) != 0 ||
         push_part(&win, RMGUI_WINDOW_FRAME_PART_RESIZE_RB, win.resize_rb) != 0)
         return -1;
-    if (scheme_hotspots() != 0)
+    if (choice_hotspots(CHOICE_SCHEME) != 0 || choice_hotspots(CHOICE_FACE) != 0)
         return -1;
     return push_hotspot("settings-content", TITLE, g.page, win.content);
 }

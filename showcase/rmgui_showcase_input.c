@@ -56,6 +56,8 @@ int interactive_at(int x, int y)
         case ROLE_EXPORT:
         case ROLE_SCHEME:
         case ROLE_SCHEME_OPTION:
+        case ROLE_FACE:
+        case ROLE_FACE_OPTION:
             interactive = 1;
             break;
         case ROLE_EXHIBIT:
@@ -118,6 +120,9 @@ static target_t target_of(int index)
     case ROLE_SCHEME:
     case ROLE_SCHEME_OPTION:
         return TARGET_SCHEME;
+    case ROLE_FACE:
+    case ROLE_FACE_OPTION:
+        return TARGET_FACE;
     case ROLE_VAR_VALUE:
         return g.value_row == g.roles[index].variable ? TARGET_VALUE
                                                       : TARGET_HOST;
@@ -196,6 +201,8 @@ static target_t popup_target(void)
         return TARGET_LIVE;
     if (g.scheme_dropdown.open)
         return TARGET_SCHEME;
+    if (g.face_dropdown.open)
+        return TARGET_FACE;
     return TARGET_NONE;
 }
 
@@ -284,7 +291,7 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
         (target == TARGET_VALUE &&
          (g.value_row < 0 || g.value_row >= g.variable_count)) ||
         (target == TARGET_GROUP_STRIP && !playground_active()) ||
-        (target == TARGET_SCHEME && !settings_is_open()))
+        ((target == TARGET_SCHEME || target == TARGET_FACE) && !settings_is_open()))
         return r;
     note_event(in);
     switch (target) {
@@ -311,7 +318,9 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
             (void)rmgui_showcase_select_group(r.value);
         break;
     case TARGET_SCHEME:
-        return settings_scheme_deliver(in);
+        return settings_choice_deliver(CHOICE_SCHEME, in);
+    case TARGET_FACE:
+        return settings_choice_deliver(CHOICE_FACE, in);
     case TARGET_VALUE:
         r = rmgui_field_input(&g.value_entry, &g.value_layout,
                               node_rect(g.variable_values[g.value_row]), in);
