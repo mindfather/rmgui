@@ -13,7 +13,7 @@
 #include "style.h"
 
 /* Largest tab count of one strip; `disabled` has one bit per tab. */
-#define RMGUI_TAB_MAX 16
+#define RMGUI_TAB_MAX 32
 /* The `hover` / `pressed` value meaning "no tab". */
 #define RMGUI_TAB_NONE 0xFFu
 
@@ -48,7 +48,7 @@ typedef enum {
 typedef struct {
     rmgui_tab_item_t items[RMGUI_TAB_MAX];
     uint64_t saved_focus[RMGUI_TAB_MAX]; /* focus to restore per panel, 0 none */
-    uint16_t disabled;                   /* bit i: tab i disabled */
+    uint32_t disabled;                   /* bit i: tab i disabled */
     uint8_t count, selected, first_visible, visible_count;
     uint8_t hover;   /* tab under the pointer */
     uint8_t pressed; /* tab the held press began on */
@@ -63,7 +63,7 @@ typedef struct {
  * disabled, or an id is 0 or repeated.
  */
 int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
-                   size_t count, unsigned disabled_mask, size_t selected);
+                   size_t count, uint32_t disabled_mask, size_t selected);
 
 /*
  * Shows at most `capacity` tabs (0 counts as 1), moving first_visible the
@@ -136,9 +136,10 @@ rmgui_style_states_t rmgui_tab_states(const rmgui_tab_t *self, size_t tab);
  * tab) selects it; LEFT/RIGHT select the previous/next enabled tab, wrapping;
  * HOME/END select the first/last enabled tab. Selecting another tab returns
  * CHANGE, value = its index; the host then asks rmgui_tab_enter where focus
- * goes. Other keys are not consumed. Remembered
- * panel focus is not touched (rmgui_tab_select does that). While DISABLED:
- * returns NONE and tracks only HOVER and FOCUSED. self or in NULL returns
+ * goes. Other keys are not consumed. A primary press inside a disabled tab
+ * or disabled strip returns REFUSED (value 0, consumed 1, captured 0);
+ * a tab disabled while pressed cannot activate on release. Disabled keyboard
+ * input returns NONE; hover and focus still track. self or in NULL returns
  * NONE.
  */
 rmgui_input_result_t rmgui_tab_input(rmgui_tab_t *self,

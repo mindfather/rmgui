@@ -29,7 +29,8 @@ static rmgui_input_result_t result(rmgui_input_result_kind_t kind, int value,
 
 static int tab_is_enabled(const rmgui_tab_t *self, size_t tab)
 {
-    return ((self->disabled >> tab) & 1u) == 0;
+    return tab < RMGUI_TAB_MAX &&
+           (self->disabled & (UINT32_C(1) << tab)) == 0;
 }
 
 static int is_tab_id(const rmgui_tab_t *self, uint64_t id)
@@ -64,14 +65,15 @@ void rmgui_tab_viewport(rmgui_tab_t *self, size_t capacity)
 }
 
 int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
-                   size_t count, unsigned disabled_mask, size_t selected)
+                   size_t count, uint32_t disabled_mask, size_t selected)
 {
     size_t i;
     size_t j;
 
     if (self == NULL || items == NULL || count == 0 || count > RMGUI_TAB_MAX ||
-        (disabled_mask >> count) != 0 || selected >= count ||
-        ((disabled_mask >> selected) & 1u) != 0)
+        (count < 32 && (disabled_mask >> count) != 0) ||
+        selected >= count ||
+        (disabled_mask & (UINT32_C(1) << selected)) != 0)
         return -1;
     for (i = 0; i < count; ++i) {
         if (items[i].tab_id == 0 || items[i].panel_id == 0)
@@ -83,7 +85,7 @@ int rmgui_tab_init(rmgui_tab_t *self, const rmgui_tab_item_t *items,
     }
     memset(self, 0, sizeof *self);
     memcpy(self->items, items, count * sizeof *items);
-    self->disabled = (uint16_t)disabled_mask;
+    self->disabled = disabled_mask;
     self->count = (uint8_t)count;
     self->selected = (uint8_t)selected;
     self->hover = self->pressed = RMGUI_TAB_NONE;
@@ -185,8 +187,11 @@ static rmgui_input_result_t pointer(rmgui_tab_t *self, const rmgui_rect_t *tabs,
     case RMGUI_INPUT_KIND_POINTER_PRESS:
         if (self->hover == RMGUI_TAB_NONE)
             return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
-        if (tab_is_enabled(self, self->hover))
-            self->pressed = self->hover;
+        if (!tab_is_enabled(self, self->hover)) {
+            self->pressed = RMGUI_TAB_NONE;
+            return result(RMGUI_INPUT_RESULT_REFUSED, 0, 1);
+        }
+        self->pressed = self->hover;
         return result(RMGUI_INPUT_RESULT_NONE, 0, 1);
     case RMGUI_INPUT_KIND_POINTER_RELEASE:
         if (pressed == RMGUI_TAB_NONE)
@@ -230,6 +235,9 @@ static rmgui_input_result_t disabled_input(rmgui_tab_t *self,
     default:
         break;
     }
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS &&
+        self->hover != RMGUI_TAB_NONE)
+        return result(RMGUI_INPUT_RESULT_REFUSED, 0, 1);
     return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
 }
 
@@ -250,6 +258,9 @@ rmgui_input_result_t rmgui_tab_input(rmgui_tab_t *self,
     before_hover = self->hover;
     before_pressed = self->pressed;
     before_selected = self->selected;
+    if (self->pressed != RMGUI_TAB_NONE &&
+        !tab_is_enabled(self, self->pressed))
+        self->pressed = RMGUI_TAB_NONE;
     if (self->states & RMGUI_STYLE_STATE_DISABLED) {
         r = disabled_input(self, tabs, in);
     } else {
