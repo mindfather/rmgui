@@ -60,7 +60,7 @@ rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
     if (width < 0 || width > INT_MAX || min_h < 0 || min_h > INT_MAX)
         return size;
     size.w = (int)width;
-    size.h = rs->min_h > min_h ? rs->min_h : (int)min_h;
+    size.h = rs->min_height > min_h ? rs->min_height : (int)min_h;
     return size;
 }
 
@@ -94,9 +94,9 @@ static void paint_radio(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if (box.w <= 0) return;
     fill_disc(fb, cx, cy, radius, clip, rs->border);
     if (radius >= rim)
-        fill_disc(fb, cx, cy, radius - rim, clip, rs->face);
+        fill_disc(fb, cx, cy, radius - rim, clip, rs->background);
     if ((rs->states & RMGUI_STYLE_STATE_SELECTED) != 0)
-        fill_disc(fb, cx, cy, box.w / 4, clip, rs->fill);
+        fill_disc(fb, cx, cy, box.w / 4, clip, rs->mark);
 }
 
 static void paint_check(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
@@ -115,16 +115,16 @@ static void paint_check(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     rmgui__paint_rule(fb, box.x, box.y, size, size, clip, rs->border);
     if (size > 2 * rim)
         rmgui__paint_rule(fb, box.x + rim, box.y + rim,
-                          size - 2 * rim, size - 2 * rim, clip, rs->face);
+                          size - 2 * rim, size - 2 * rim, clip, rs->background);
     if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
         return;
     for (i = 0; i < size / 3; ++i)
         rmgui__paint_rule(fb, box.x + inset + i, box.y + size / 2 + i,
-                          stroke, stroke, clip, rs->fill);
+                          stroke, stroke, clip, rs->mark);
     for (i = 0; i < size / 2; ++i)
         rmgui__paint_rule(fb, box.x + size / 3 + i,
                           box.y + 2 * size / 3 - i, stroke, stroke, clip,
-                          rs->fill);
+                          rs->mark);
 }
 
 void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,

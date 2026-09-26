@@ -383,10 +383,10 @@ rmgui_size_t rmgui_dropdown_measure(const rmgui_font_t *font,
         if (w > widest)
             widest = w;
     }
-    size.w = widest + rs->chevron_w + 2 * inset.x;
+    size.w = widest + rs->chevron_width + 2 * inset.x;
     size.h = rs->line_height + 2 * inset.y;
-    if (size.h < rs->min_h)
-        size.h = rs->min_h;
+    if (size.h < rs->min_height)
+        size.h = rs->min_height;
     return size;
 }
 
@@ -470,12 +470,12 @@ void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         return;
     content = rmgui_paint_content_box(
         rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs));
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->face);
+    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
     stroke_rect(fb, rect, bound, rs->border);
     draw_fitted(fb, font, content.x, rect.y + (rect.h - rs->line_height) / 2,
                 label != NULL ? label : "", rs->font_px,
-                content.w - rs->chevron_w,
+                content.w - rs->chevron_width,
                 rmgui_rect_intersect(bound, content), rs->text);
     paint_chevron(fb, content.x + content.w - 3, rect.y + rect.h / 2 - 1,
-                  bound, rs->focus);
+                  bound, rs->chevron);
 }

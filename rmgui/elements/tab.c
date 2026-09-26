@@ -333,8 +333,8 @@ rmgui_size_t rmgui_tab_measure(const rmgui_font_t *font,
                             : 0) +
              2 * inset.x;
     size.h = rs->line_height + 2 * inset.y;
-    if (size.h < rs->min_h)
-        size.h = rs->min_h;
+    if (size.h < rs->min_height)
+        size.h = rs->min_height;
     return size;
 }
 
@@ -350,12 +350,12 @@ void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     bound = rmgui_rect_intersect(rect, clip);
     if (bound.w <= 0 || bound.h <= 0)
         return;
-    border = rs->border_w;
+    border = rs->border_width;
     if (border > rect.w)
         border = rect.w;
     if (border > rect.h)
         border = rect.h;
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->face);
+    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
     rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
     rmgui__paint_rule(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
     rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
@@ -364,8 +364,8 @@ void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
                           bound, rs->border);
     if (label != NULL)
-        rmgui_paint_text(fb, font, rect, clip, rect.x + rs->pad_x,
-                         rect.y + rs->pad_y, label, strlen(label), rs->font_px,
+        rmgui_paint_text(fb, font, rect, clip, rect.x + rs->padding_x,
+                         rect.y + rs->padding_y, label, strlen(label), rs->font_px,
                          rs->text);
 }
 
@@ -381,7 +381,7 @@ void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
 
     if (fb == NULL || rs == NULL || strip.w <= 0 || strip.h <= 0)
         return;
-    border = rs->border_w > 0 ? rs->border_w : 1;
+    border = rs->border_width > 0 ? rs->border_width : 1;
     if (border > strip.h)
         border = strip.h;
     y = strip.y + strip.h - border;

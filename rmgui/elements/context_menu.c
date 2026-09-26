@@ -62,9 +62,9 @@ rmgui_size_t rmgui_context_menu_measure(const rmgui_style_resolved_t *rs)
     rmgui_size_t size = {0, 0};
     if (rs == NULL)
         return size;
-    size.w = rs->min_w + 2 * (rs->border_w + rs->pad_x);
-    size.h = 2 * (rs->border_w + rs->pad_y) +
-             RMGUI_CONTEXT_MENU_ACTION_COUNT * rs->min_h + rs->gap;
+    size.w = rs->min_width + 2 * (rs->border_width + rs->padding_x);
+    size.h = 2 * (rs->border_width + rs->padding_y) +
+             RMGUI_CONTEXT_MENU_ACTION_COUNT * rs->item_height + rs->separator_gap;
     return size;
 }
 
@@ -76,12 +76,12 @@ rmgui_rect_t rmgui_context_menu_action_rect(const rmgui_style_resolved_t *rs,
     if (rs == NULL || action < RMGUI_CONTEXT_MENU_ACTION_CUT ||
         action >= RMGUI_CONTEXT_MENU_ACTION_COUNT)
         return row;
-    row.x += rs->border_w;
-    row.y += rs->border_w + rs->pad_y + (int)action * rs->min_h;
+    row.x += rs->border_width;
+    row.y += rs->border_width + rs->padding_y + (int)action * rs->item_height;
     if (action >= RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL)
-        row.y += rs->gap;
-    row.w = menu.w - 2 * rs->border_w;
-    row.h = rs->min_h;
+        row.y += rs->separator_gap;
+    row.w = menu.w - 2 * rs->border_width;
+    row.h = rs->item_height;
     if (row.w < 0)
         row.w = 0;
     if (row.h < 0)
@@ -115,17 +115,17 @@ static void paint_action(rmgui_fb_t *fb, rmgui_font_t *font,
                          rmgui_rect_t row, rmgui_rect_t bound,
                          rmgui_context_menu_action_t action)
 {
-    rmgui__paint_rule(fb, row.x, row.y, row.w, row.h, bound, item->face);
+    rmgui__paint_rule(fb, row.x, row.y, row.w, row.h, bound, item->item_background);
     if ((item->states & RMGUI_STYLE_STATE_FOCUSED) != 0) {
-        rmgui__paint_rule(fb, row.x, row.y, row.w, 1, bound, item->focus);
+        rmgui__paint_rule(fb, row.x, row.y, row.w, 1, bound, item->item_border_focused);
         rmgui__paint_rule(fb, row.x, row.y + row.h - 1, row.w, 1, bound,
-                          item->focus);
-        rmgui__paint_rule(fb, row.x, row.y, 1, row.h, bound, item->focus);
+                          item->item_border_focused);
+        rmgui__paint_rule(fb, row.x, row.y, 1, row.h, bound, item->item_border_focused);
         rmgui__paint_rule(fb, row.x + row.w - 1, row.y, 1, row.h, bound,
-                          item->focus);
+                          item->item_border_focused);
     }
     const char *label = rmgui_context_menu_action_label(action);
-    rmgui_paint_text(fb, font, row, bound, row.x + item->pad_x,
+    rmgui_paint_text(fb, font, row, bound, row.x + item->padding_x,
                      row.y + (row.h - item->line_height) / 2, label,
                      strlen(label), item->font_px, item->text);
 }
@@ -144,8 +144,8 @@ void rmgui_context_menu_paint(
     bound = rmgui_rect_intersect(rect, clip);
     if (bound.w <= 0 || bound.h <= 0)
         return;
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->surface);
-    border = rs->border_w;
+    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
+    border = rs->border_width;
     if (border > 0) {
         rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound,
                           rs->border);
@@ -156,11 +156,11 @@ void rmgui_context_menu_paint(
         rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
                           bound, rs->border);
     }
-    if (rs->gap > 0) {
+    if (rs->separator_gap > 0) {
         rmgui_rect_t select_all = rmgui_context_menu_action_rect(
             rs, rect, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
         rmgui__paint_rule(fb, rect.x + border,
-                          select_all.y - (rs->gap + 1) / 2,
+                          select_all.y - (rs->separator_gap + 1) / 2,
                           rect.w - 2 * border, 1, bound, rs->separator);
     }
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)

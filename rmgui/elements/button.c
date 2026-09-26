@@ -80,8 +80,8 @@ rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
     }
     w = widest + 2 * (int64_t)inset.x;
     h = rows * rs->line_height + 2 * (int64_t)inset.y;
-    size.w = clamp_int(w > rs->min_w ? w : rs->min_w);
-    size.h = clamp_int(h > rs->min_h ? h : rs->min_h);
+    size.w = clamp_int(w > rs->min_width ? w : rs->min_width);
+    size.h = clamp_int(h > rs->min_height ? h : rs->min_height);
     return size;
 }
 
@@ -156,12 +156,12 @@ void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     if (fb == NULL || rs == NULL)
         return;
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->face);
+    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
     rmgui__paint_outline(fb, rect, clip, rs->border);
     if (label != NULL)
         paint_label(fb, font, rs, rect, clip, label);
     if ((rs->states & RMGUI_STYLE_STATE_DISABLED) != 0)
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->fill);
+        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->overlay_disabled);
 }
 
 static void set_state(rmgui_button_t *self, unsigned state, int on)

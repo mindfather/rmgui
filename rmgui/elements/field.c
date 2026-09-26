@@ -741,7 +741,7 @@ rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
     if (rs == NULL || metrics == NULL || metrics->line_height <= 0 ||
         metrics->line_height > UINT16_MAX || metrics->min_rows <= 0)
         return size;
-    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs);
+    inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs);
     rows = metrics->min_rows < RMGUI_FIELD_VISIBLE_MAX ? metrics->min_rows
                                                        : RMGUI_FIELD_VISIBLE_MAX;
     size.w = 1 + 2 * inset.x;
@@ -766,8 +766,8 @@ static void paint_face(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_r
 {
     int inset;
 
-    rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->face);
-    for (inset = 0; inset < rs->border_w && r.w > 2 * inset && r.h > 2 * inset; ++inset) {
+    rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->background);
+    for (inset = 0; inset < rs->border_width && r.w > 2 * inset && r.h > 2 * inset; ++inset) {
         rmgui_rect_t ring = {r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset};
         paint_outline(fb, ring, clip, rs->border);
     }

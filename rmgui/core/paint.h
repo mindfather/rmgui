@@ -17,10 +17,10 @@
  * The box model every face obeys. A face strokes itself inside the rect it
  * is given, so an element's content box is its rect inset by the declared
  * padding plus the stroke the class reserves:
- *   BUTTON        pad + RMGUI_PAINT_STROKE_PX
- *   FIELD         pad + border_w
- *   CONTEXT_MENU  pad + border_w
- *   other classes pad (their stroke lies under the padding)
+ *   BUTTON        padding + RMGUI_PAINT_STROKE_PX
+ *   TEXT_FIELD    padding + border_width
+ *   CONTEXT_MENU  padding + border_width
+ *   other classes padding (their stroke lies under the padding)
  * A host that declares exactly this inset as a node's padding makes the
  * kernel's content box the box the painter draws into.
  */
@@ -45,9 +45,9 @@ rmgui_paint_inset_t rmgui_paint_face_inset(rmgui_style_class_t class_id,
 rmgui_rect_t rmgui_paint_content_box(rmgui_rect_t r, rmgui_paint_inset_t inset);
 
 /*
- * Fills `r` with `style->face` and strokes `style->border_w` nested one-pixel
- * rings of `style->border` inside it. Writes only pixels of `r` that lie in
- * the framebuffer. NULL `fb` or `style` paints nothing.
+ * Fills `r` with `style->background` and strokes `style->border_width`
+ * nested one-pixel rings of `style->border` inside it. Writes only pixels
+ * of `r` that lie in the framebuffer. NULL `fb` or `style` paints nothing.
  */
 void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
                      const rmgui_style_resolved_t *style);

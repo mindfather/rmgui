@@ -35,21 +35,21 @@ int rmgui_slider_init(rmgui_slider_t *self, int minimum, int maximum,
                       int value);
 
 /*
- * Minimum outer size of a slider: {2 * thumb_w, max(thumb_w, track_h) + 4},
+ * Minimum outer size of a slider: {2 * thumb_width, max(thumb_width, track_height) + 4},
  * so the thumb travels at least its own width, stands at least as tall as
  * it is wide inside its 2-pixel top and bottom margins, and the detent
- * notches (track_h + 4 tall) fit. `rs` is resolved for SLIDER; NULL yields
+ * ticks (track_height + 4 tall) fit. `rs` is resolved for SLIDER; NULL yields
  * {0, 0}.
  */
 rmgui_size_t rmgui_slider_measure(const rmgui_style_resolved_t *rs);
 
 /*
  * The thumb's rect for `self`'s value in the slider arranged at `rect`:
- * with track_x = rect.x + thumb_w / 2 and track_w = max(0, rect.w - thumb_w),
+ * with track_x = rect.x + thumb_width / 2 and track_w = max(0, rect.w - thumb_width),
  * its centre column is
  *   thumb_x = track_x + (value - minimum) * track_w / (maximum - minimum)
- * (int64_t, truncating), its rect {thumb_x - thumb_w / 2, rect.y + 2,
- * thumb_w, max(0, rect.h - 4)}. A value outside the range is clamped; a
+ * (int64_t, truncating), its rect {thumb_x - thumb_width / 2, rect.y + 2,
+ * thumb_width, max(0, rect.h - 4)}. A value outside the range is clamped; a
  * state with minimum >= maximum places the thumb at track_x. NULL `rs` or
  * `self` yields a zero rect.
  */
@@ -58,10 +58,10 @@ rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_slider_t *self,
                                      rmgui_rect_t rect);
 
 /*
- * Paints the slider arranged at `rect`: the track (`rs->face`, track_w wide,
- * `rs->track_h` tall, centred vertically), the filled part from track_x up
- * to the thumb column (`rs->fill`), one `rs->notch` notch per detent (1
- * pixel wide, track_h + 4 tall, at the detent's thumb column; detents
+ * Paints the slider arranged at `rect`: the track (`rs->background`, track_w wide,
+ * `rs->track_height` tall, centred vertically), the filled part from track_x up
+ * to the thumb column (`rs->track_filled`), one `rs->tick` mark per detent (1
+ * pixel wide, track_height + 4 tall, at the detent's thumb column; detents
  * outside [minimum, maximum] are skipped), then the thumb
  * (rmgui_slider_thumb_rect, `rs->thumb` with a `rs->border` stroke).
  * Writes only pixels inside the intersection of `rect` and `clip`. NULL

@@ -16,8 +16,8 @@ static slider_track_t slider_track(const rmgui_style_resolved_t *rs,
 {
     slider_track_t track;
 
-    track.x = (int64_t)rect.x + rs->thumb_w / 2;
-    track.w = (int64_t)rect.w - rs->thumb_w;
+    track.x = (int64_t)rect.x + rs->thumb_width / 2;
+    track.w = (int64_t)rect.w - rs->thumb_width;
     if (track.w < 0)
         track.w = 0;
     return track;
@@ -62,9 +62,9 @@ rmgui_size_t rmgui_slider_measure(const rmgui_style_resolved_t *rs)
 
     if (rs == NULL)
         return size;
-    size.w = clamp_int(2 * (int64_t)rs->thumb_w);
-    size.h = clamp_int(
-        (int64_t)(rs->thumb_w > rs->track_h ? rs->thumb_w : rs->track_h) + 4);
+    size.w = clamp_int(2 * (int64_t)rs->thumb_width);
+    size.h = clamp_int((int64_t)(rs->thumb_width > rs->track_height
+                                  ? rs->thumb_width : rs->track_height) + 4);
     return size;
 }
 
@@ -79,9 +79,9 @@ rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_slider_t *self,
         return thumb;
     column = slider_column(slider_track(rs, rect), self->minimum,
                            self->maximum, self->value);
-    thumb.x = clamp_int(column - rs->thumb_w / 2);
+    thumb.x = clamp_int(column - rs->thumb_width / 2);
     thumb.y = clamp_int((int64_t)rect.y + 2);
-    thumb.w = rs->thumb_w;
+    thumb.w = rs->thumb_width;
     thumb.h = rect.h > 4 ? rect.h - 4 : 0;
     return thumb;
 }
@@ -105,19 +105,19 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     visible = rmgui_rect_intersect(rect, clip);
     track = slider_track(rs, rect);
     track_x = clamp_int(track.x);
-    track_y = clamp_int((int64_t)rect.y + ((int64_t)rect.h - rs->track_h) / 2);
+    track_y = clamp_int((int64_t)rect.y + ((int64_t)rect.h - rs->track_height) / 2);
     column = slider_column(track, self->minimum, self->maximum, self->value);
-    rmgui__paint_rule(fb, track_x, track_y, clamp_int(track.w), rs->track_h,
-                      visible, rs->face);
+    rmgui__paint_rule(fb, track_x, track_y, clamp_int(track.w), rs->track_height,
+                      visible, rs->background);
     rmgui__paint_rule(fb, track_x, track_y, clamp_int(column - track.x),
-                      rs->track_h, visible, rs->fill);
+                      rs->track_height, visible, rs->track_filled);
     for (i = 0; i < detent_count && self->minimum < self->maximum; ++i) {
         if (detents[i] < self->minimum || detents[i] > self->maximum)
             continue;
         rmgui__paint_rule(fb,
                           clamp_int(slider_column(track, self->minimum,
                                                   self->maximum, detents[i])),
-                          track_y - 2, 1, rs->track_h + 4, visible, rs->notch);
+                          track_y - 2, 1, rs->track_height + 4, visible, rs->tick);
     }
     thumb = rmgui_slider_thumb_rect(self, rs, rect);
     rmgui__paint_rule(fb, thumb.x, thumb.y, thumb.w, thumb.h, visible,

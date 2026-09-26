@@ -31,12 +31,12 @@ rmgui_size_t rmgui_list_row_measure(const rmgui_font_t *font,
 
     if (rs == NULL)
         return size;
-    w = 2 * ((int64_t)rs->pad_x + RMGUI_PAINT_STROKE_PX) +
+    w = 2 * ((int64_t)rs->padding_x + RMGUI_PAINT_STROKE_PX) +
         (label != NULL ? rmgui_font_measure(font, label, strlen(label),
                                             rs->font_px)
                       : 0);
     size.w = w > INT_MAX ? INT_MAX : (int)w;
-    size.h = rs->min_h;
+    size.h = rs->min_height;
     return size;
 }
 
@@ -46,11 +46,11 @@ void rmgui_list_row_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     if (fb == NULL || rs == NULL)
         return;
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->face);
+    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
     rmgui__paint_outline(fb, rect, clip, rs->border);
     if (label != NULL)
-        rmgui_paint_text(fb, font, rect, clip, rect.x + rs->pad_x,
-                         rect.y + rs->pad_y, label, strlen(label),
+        rmgui_paint_text(fb, font, rect, clip, rect.x + rs->padding_x,
+                         rect.y + rs->padding_y, label, strlen(label),
                          rs->font_px, rs->text);
 }
 

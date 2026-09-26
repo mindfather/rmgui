@@ -53,8 +53,8 @@ int rmgui_dropdown_init(rmgui_dropdown_t *self, size_t count,
 
 /*
  * Minimum outer size of the closed row for `count` option labels in `font`:
- * the widest label plus `rs->chevron_w` plus the DROPDOWN face inset on both
- * sides; height max(rs->min_h, rs->line_height + both vertical insets). A
+ * the widest label plus `rs->chevron_width` plus the DROPDOWN face inset on both
+ * sides; height max(rs->min_height, rs->line_height + both vertical insets). A
  * NULL label measures as empty. rs NULL, or labels NULL with count > 0,
  * returns {0, 0}.
  */
@@ -63,9 +63,9 @@ rmgui_size_t rmgui_dropdown_measure(const rmgui_font_t *font,
                                     const char *const *labels, size_t count);
 
 /*
- * Paints the closed row into `rect`: face, one-pixel border, `label` in
- * `font` cut with "..." to the content box less `rs->chevron_w`, and the
- * chevron in `rs->focus`. No pixel outside the intersection of rect and clip
+ * Paints the closed row into `rect`: background, one-pixel border, `label` in
+ * `font` cut with "..." to the content box less `rs->chevron_width`, and the
+ * chevron in `rs->chevron`. No pixel outside the intersection of rect and clip
  * is written. fb or rs NULL paints nothing; a NULL label paints as empty and
  * a NULL font paints no label.
  */

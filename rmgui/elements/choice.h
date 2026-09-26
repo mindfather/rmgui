@@ -64,10 +64,11 @@ rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
                                   int scale_percent, const char *label);
 
 /*
- * Paints one option in `rect`: a checkbox or radio indicator using `rs`'s
- * resolved device-pixel metrics, followed by `label`. Inset, gap, vertical
- * floor and indicator strokes round at `scale_percent` (1..400); the
- * resolved metrics are not scaled again. Writes only inside rect ∩ clip.
+ * Paints one option in `rect`: a checkbox or radio indicator with its
+ * resolved `background`, `border`, and selected `mark`, followed by `label`
+ * in resolved `text` (including disabled text). Inset, gap, vertical floor
+ * and indicator strokes round at `scale_percent` (1..400); the resolved
+ * metrics are not scaled again. Writes only inside rect ∩ clip.
  * NULL fb/rs or invalid scale paints nothing; NULL label/font omits text.
  */
 void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,

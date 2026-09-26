@@ -41,17 +41,17 @@ int rmgui_list_row_init(rmgui_list_row_t *self, size_t count, size_t selected);
 
 /*
  * Minimum outer size of one row showing `label` (NULL = empty) in `font`:
- * the label's single-line width plus pad_x and the one-pixel stroke on both
- * sides, by `rs->min_h`. `rs` is resolved for LIST_ROW; NULL yields {0, 0}.
+ * the label's single-line width plus padding_x and the one-pixel stroke on both
+ * sides, by `rs->min_height`. `rs` is resolved for LIST_ROW; NULL yields {0, 0}.
  */
 rmgui_size_t rmgui_list_row_measure(const rmgui_font_t *font,
                                     const rmgui_style_resolved_t *rs,
                                     const char *label);
 
 /*
- * Paints one row in `rect`: `rs->face` fill, one-pixel `rs->border` stroke,
+ * Paints one row in `rect`: `rs->background` fill, one-pixel `rs->border` stroke,
  * then `label` in `font` and `rs->text` with its line box's top-left at
- * (rect.x + pad_x, rect.y + pad_y). Writes only pixels inside the
+ * (rect.x + padding_x, rect.y + padding_y). Writes only pixels inside the
  * intersection of `rect` and `clip`. NULL `fb` or `rs` paints nothing; NULL
  * `label` or `font` paints no label.
  */

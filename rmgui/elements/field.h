@@ -122,7 +122,7 @@ void rmgui_field_select_all(rmgui_field_t *self);
 
 /*
  * Bring `layout` up to date with `self`, `metrics` and the field's content box
- * (its rect inset by rmgui_paint_face_inset for RMGUI_STYLE_CLASS_FIELD). When
+ * (its rect inset by rmgui_paint_face_inset for RMGUI_STYLE_CLASS_TEXT_FIELD). When
  * nothing changed it returns without measuring; a caret or view change
  * re-measures one caret span; content-width, metrics or external text changes
  * re-wrap the text. Rows wrap at content.w, or at content.w minus the
@@ -135,7 +135,7 @@ int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *m
                        rmgui_rect_t content, rmgui_field_layout_t *layout);
 
 /* Minimum outer size: min(metrics->min_rows, RMGUI_FIELD_VISIBLE_MAX) rows plus
- * the FIELD face inset vertically, one caret column plus the inset
+ * the TEXT_FIELD face inset vertically, one caret column plus the inset
  * horizontally. {0,0} for NULL arguments or an invalid line_height/min_rows. */
 rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
                                  const rmgui_field_metrics_t *metrics);
@@ -143,9 +143,10 @@ rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
 /*
  * Paint the face and border of `rect`, then the visible rows in `font`,
  * selection (inverted pixels), caret (when `caret` is SHOWN and the caret
- * row is in view) and scrollbar from `layout`. Colours come from `rs`
- * (resolved for the FIELD class and painted state set); text size from the
- * layout's metrics. Nothing outside rect ∩ clip ∩ framebuffer is touched.
+ * row is in view) and scrollbar from `layout`. Background, border and
+ * text/caret colours come from `rs` (resolved for TEXT_FIELD and its state);
+ * text size comes from the layout's metrics. Nothing outside rect ∩ clip ∩
+ * framebuffer is touched.
  * When `layout` is not current for `self`, or `font` is not the font of the
  * layout's metrics, only the face is painted.
  */

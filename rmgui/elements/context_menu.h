@@ -49,18 +49,18 @@ int rmgui_context_menu_init(rmgui_context_menu_t *self, unsigned disabled_mask);
 const char *rmgui_context_menu_action_label(rmgui_context_menu_action_t action);
 
 /*
- * Outer size of the menu: rs->min_w wide action rows plus border and
- * padding on both sides; RMGUI_CONTEXT_MENU_ACTION_COUNT rows of rs->min_h,
- * the separator gap and border and padding on both ends. rs NULL returns
- * {0, 0}.
+ * Outer size of the menu: rs->min_width-wide action rows plus border and
+ * padding on both sides; RMGUI_CONTEXT_MENU_ACTION_COUNT rows of
+ * rs->item_height, the separator gap and border and padding on both ends.
+ * rs NULL returns {0, 0}.
  */
 rmgui_size_t rmgui_context_menu_measure(const rmgui_style_resolved_t *rs);
 
 /*
- * Row rect of `action` inside a menu arranged at `menu`: inset by border_w
- * horizontally, stacked from border_w + pad_y at rs->min_h per row, with the
- * separator gap before SELECT_ALL. rs NULL or an action outside the enum
- * returns a zero-size rect at menu's origin.
+ * Row rect of `action` inside a menu arranged at `menu`: inset by
+ * border_width horizontally, stacked from border_width + padding_y at
+ * rs->item_height per row, with the separator gap before SELECT_ALL.
+ * rs NULL or an action outside the enum returns a zero-size rect at menu's origin.
  */
 rmgui_rect_t rmgui_context_menu_action_rect(const rmgui_style_resolved_t *rs,
                                             rmgui_rect_t menu,
@@ -75,10 +75,11 @@ rmgui_style_states_t rmgui_context_menu_states(const rmgui_context_menu_t *self,
                                                rmgui_context_menu_action_t action);
 
 /*
- * Paints the menu at `rect`: rs's surface and border_w border, a one-pixel
- * separator in the gap before SELECT_ALL when rs->gap > 0, and each action
- * row with its own record `actions[a]` (face, focus ring under FOCUSED,
- * label in `font`). The host resolves `actions[a]` for
+ * Paints the menu at `rect`: rs's background and border_width border,
+ * a one-pixel separator before SELECT_ALL when rs->separator_gap > 0,
+ * and each action
+ * row with its own record `actions[a]` (item_background, item_border_focused
+ * ring under FOCUSED, label in `font`). The host resolves `actions[a]` for
  * rmgui_context_menu_states(a). No pixel outside the intersection of rect
  * and clip is written. fb, rs or actions NULL paints nothing; a NULL font
  * paints no labels.

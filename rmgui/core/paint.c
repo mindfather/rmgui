@@ -17,17 +17,17 @@ rmgui_paint_inset_t rmgui_paint_face_inset(rmgui_style_class_t class_id,
 
     if (style == NULL)
         return inset;
-    inset.x = style->pad_x;
-    inset.y = style->pad_y;
+    inset.x = style->padding_x;
+    inset.y = style->padding_y;
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
         inset.x += RMGUI_PAINT_STROKE_PX;
         inset.y += RMGUI_PAINT_STROKE_PX;
         break;
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        inset.x += style->border_w;
-        inset.y += style->border_w;
+        inset.x += style->border_width;
+        inset.y += style->border_width;
         break;
     default:
         break;
@@ -57,9 +57,9 @@ void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
 
     if (fb == NULL || style == NULL)
         return;
-    rmgui_draw_fill_rect(fb, r, style->face);
+    rmgui_draw_fill_rect(fb, r, style->background);
     for (inset = 0;
-         inset < style->border_w && r.w > 2 * inset && r.h > 2 * inset;
+         inset < style->border_width && r.w > 2 * inset && r.h > 2 * inset;
          ++inset)
         rmgui_draw_rect(fb,
                         (rmgui_rect_t){r.x + inset, r.y + inset,
