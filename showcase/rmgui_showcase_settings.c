@@ -869,15 +869,14 @@ static int list_pointer(const rmgui_input_t *in)
             return 0;
         break;
     case RMGUI_INPUT_KIND_POINTER_PRESS:
-        if (!rect_contains((rmgui_rect_t){scroll->bar_x, scroll->bar_y,
-                                          scroll->bar_w, scroll->bar_h},
-                           in->u.pointer.x, in->u.pointer.y))
+        if (!rect_contains(scroll->vertical.track, in->u.pointer.x,
+                           in->u.pointer.y))
             return 0;
         break;
     case RMGUI_INPUT_KIND_POINTER_MOVE:
     case RMGUI_INPUT_KIND_POINTER_RELEASE:
     case RMGUI_INPUT_KIND_POINTER_LEAVE:
-        if (!scroll->drag_y)
+        if (!scroll->vertical.dragging)
             return 0;
         break;
     default:
@@ -920,7 +919,7 @@ int settings_reveal_focus(void)
                   (view.y + scroll->viewport_h);
     if (row_rect->rect.y - margin < view.y)
         offset -= view.y - (row_rect->rect.y - margin);
-    return rmgui_scroll_set_offset(scroll, offset);
+    return rmgui_scroll_set_offset(scroll, RMGUI_SCROLL_AXES_Y, offset);
 }
 
 int settings_prepare_traversal(void)
@@ -1085,7 +1084,7 @@ void settings_rescale(int from_percent, int to_percent)
     rmgui_scroll_t *scroll = inspector_scroll_state();
     if (scroll != NULL) {
         scroll->offset_y = rescale_px(scroll->offset_y, from_percent, to_percent);
-        scroll->drag_y = 0;
+        scroll->vertical.dragging = 0;
     } else {
         /* The scroll key survives a reset even while the window is closed
          * or minimized, but its old offset cannot be rescaled without the
@@ -1149,14 +1148,12 @@ static int list_hotspots(void)
     if (scroll == NULL)
         return 0;
     (void)snprintf(s.list_label, sizeof s.list_label, "offset=%d max=%d",
-                   scroll->offset_y, rmgui_scroll_max_offset(scroll));
+                   scroll->offset_y, rmgui_scroll_max_offset(scroll, RMGUI_SCROLL_AXES_Y));
     if (push_hotspot("settings-list", label, g.page, list_view()) != 0)
         return -1;
-    if (scroll->thumb_h <= 0)
+    if (scroll->vertical.thumb.h <= 0)
         return 0;
-    return push_hotspot("settings-thumb", label, g.page,
-                        (rmgui_rect_t){scroll->thumb_x, scroll->thumb_y,
-                                       scroll->thumb_w, scroll->thumb_h});
+    return push_hotspot("settings-thumb", label, g.page, scroll->vertical.thumb);
 }
 
 int settings_hotspots(void)
@@ -1246,7 +1243,7 @@ const char *settings_line(void)
                           : "-",
                    settings_is_open() ? tab_rows() : 0,
                    scroll != NULL ? scroll->offset_y : 0,
-                   rmgui_scroll_max_offset(scroll), shown,
+                   rmgui_scroll_max_offset(scroll, RMGUI_SCROLL_AXES_Y), shown,
                    focus >= 0 && tab_rows() > 0 ? row_of((size_t)focus) : -1,
                    focus_inside());
     return g.line;
