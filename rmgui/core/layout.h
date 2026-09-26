@@ -90,7 +90,11 @@ typedef enum { RMGUI_LAYOUT_MAIN_ALIGN_START, RMGUI_LAYOUT_MAIN_ALIGN_CENTER, RM
  * SCROLL_BOTH=(scroll,scroll), WRAP=(wrap,clip), ELLIPSIS=(ellipsis,clip),
  * ASSERT_FITS=(assert-fits,assert-fits). A scrolling axis reserves
  * RMGUI_SCROLL_BAR_WIDTH on the other axis; ASSERT_FITS refuses the
- * arrangement when the node's measurement exceeds its arranged box. */
+ * arrangement when the node's measurement exceeds its arranged box. A
+ * SCROLL node's child is measured at its natural extent on each axis its
+ * scroll state scrolls (no wrapping, flexible space at its basis) and within
+ * the viewport on any other axis, and is arranged at the larger of that
+ * extent and the viewport. */
 typedef enum { RMGUI_LAYOUT_OVERFLOW_CLIP, RMGUI_LAYOUT_OVERFLOW_SCROLL_X, RMGUI_LAYOUT_OVERFLOW_SCROLL_Y,
                RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH, RMGUI_LAYOUT_OVERFLOW_WRAP,
                RMGUI_LAYOUT_OVERFLOW_ELLIPSIS, RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS } rmgui_layout_overflow_t;

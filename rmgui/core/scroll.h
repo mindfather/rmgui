@@ -33,7 +33,8 @@ enum {
  * host pane), axes, scrollbar and thickness; everything else is written by
  * rmgui_scroll_layout / the kernel arrange and by the operations below.
  *   offset_x/offset_y: content displacement, 0..max along each axis;
- *   content_w/h, viewport_w/h: content extent and the visible viewport;
+ *   content_w/h, viewport_w/h: content extent (for a kernel scroll node, its
+ *     natural extent on each scrolling axis) and the visible viewport;
  *   bar_*: vertical scrollbar track rect (all zero when no bar is laid out);
  *   thumb_*: thumb rect inside the track;
  *   drag_y: 1 while a thumb/track drag holds the pointer, else 0;

@@ -54,6 +54,21 @@ static inline int rmgui__layout_int(int64_t v)
     return v > INT_MAX ? INT_MAX : (int)v;
 }
 
+/* A measurement constraint (avail or inner extent) of
+ * RMGUI__LAYOUT_UNBOUNDED on an axis imposes no limit there: every node
+ * reports its natural extent on that axis (see rmgui__layout_measure_node).
+ * A SCROLL node measures its content this way on each scrolling axis. */
+#define RMGUI__LAYOUT_UNBOUNDED INT_MAX
+
+/* Constraint `avail` less `used` (margins, insets), at least 0; an unbounded
+ * constraint stays unbounded. */
+static inline int rmgui__layout_avail_less(int avail, int64_t used)
+{
+    if (avail == RMGUI__LAYOUT_UNBOUNDED)
+        return avail;
+    return rmgui__layout_nonneg(rmgui__layout_int((int64_t)avail - used));
+}
+
 /* The per-axis policy of a combined overflow spelling (see layout.h). */
 static inline rmgui_layout_axis_overflow_t
 rmgui__layout_axis_policy(unsigned overflow, rmgui_layout_axis_t axis)
@@ -177,7 +192,9 @@ int rmgui__layout_find(const rmgui_layout_t *k, uint64_t id);
  * enabled in max_bound. */
 int rmgui__layout_max_outer_w(const rmgui_layout_entry_t *e);
 int rmgui__layout_max_outer_h(const rmgui_layout_entry_t *e);
-/* Largest integer scale of an IMAGE inside (box_w, box_h), at least 1. */
+/* Largest integer scale of an IMAGE inside (box_w, box_h), at least 1. An
+ * RMGUI__LAYOUT_UNBOUNDED axis does not limit it; with neither axis limiting
+ * (max_bound included) it is 1. */
 int rmgui__layout_image_scale(const rmgui_layout_entry_t *e, int box_w, int box_h);
 /* Grid column widths for one inner width; widths has
  * RMGUI_LAYOUT_GRID_MAX_COLUMNS slots. */
@@ -188,7 +205,18 @@ int rmgui__layout_grid_columns(rmgui_layout_t *k, size_t idx, int inner_w,
 int rmgui__layout_grid_rows(rmgui_layout_t *k, size_t idx, const int *widths,
                             size_t columns, int inner_h, int *heights, int *out_rows);
 /* Outer size of node `idx` under an (avail_w, avail_h) constraint, cached
- * per canonical key. -1 only when the text callback fails. */
+ * per canonical key. -1 only when the text callback fails.
+ * An RMGUI__LAYOUT_UNBOUNDED axis yields the natural extent there:
+ * preferred, min and max_bound sizes apply as under any constraint; boxes
+ * and LAYERs sum or take the largest natural extent of their children, and
+ * a wrap HBOX keeps every child on one row; a grid's FIXED and INTRINSIC
+ * columns keep their widths and FLEXIBLE columns receive no share (they
+ * have no basis); WRAP text does not wrap (the text callback sees max_w 0)
+ * and ELLIPSIS text is not truncated; IMAGE (all fits but INTEGER_SCALE)
+ * and GRAPHIC fit their aspect to the bounded axis, or take the source
+ * size when both axes are unbounded; INTEGER_SCALE follows
+ * rmgui__layout_image_scale; a nested SCROLL takes its content's natural
+ * extent. */
 int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int avail_h,
                                int *out_w, int *out_h);
 
@@ -196,7 +224,7 @@ int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int a
 int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                const char *text, int max_w, int *out_w, int *out_h);
 /* Size of a text leaf's text inside content width `max_w` under its
- * horizontal overflow policy. */
+ * horizontal overflow policy; RMGUI__LAYOUT_UNBOUNDED is no limit. */
 int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                     int max_w, int *out_w, int *out_h);
 /* Widest UTF-8 prefix whose width plus the width of "..." fits `max_w`,

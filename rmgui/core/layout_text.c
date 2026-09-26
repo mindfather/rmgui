@@ -77,7 +77,7 @@ int rmgui__layout_measure_text_leaf(rmgui_layout_t *k, const rmgui_layout_entry_
     int natural_w = 0, natural_h = 0;
     unsigned bytes;
     uint8_t shown;
-    if (x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP && max_w > 0)
+    if (x == RMGUI_LAYOUT_AXIS_OVERFLOW_WRAP && max_w > 0 && max_w != RMGUI__LAYOUT_UNBOUNDED)
         return rmgui__layout_measure_text(k, e, text, max_w, out_w, out_h);
     if (rmgui__layout_measure_text(k, e, text, 0, &natural_w, &natural_h) != 0)
         return -1;

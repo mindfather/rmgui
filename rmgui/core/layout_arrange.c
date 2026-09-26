@@ -285,11 +285,23 @@ static int arrange_grid(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
     return 0;
 }
 
-/* Decides both scrollbars before measuring content at the width the content
- * is finally arranged at: a vertical bar narrows the viewport and may make
- * width-dependent content taller, and a horizontal bar may call for a
- * vertical one. At most three measurements, each cached. `child` < 0 is
- * no content: the viewport is empty, and only ALWAYS bars are shown. */
+/* The SCROLL content's natural extent on each scrolling axis and its extent
+ * within the viewport (view_w, view_h) on each other axis. */
+static int measure_scroll_content(rmgui_layout_t *k, int child, int scroll_x, int scroll_y,
+                                  int view_w, int view_h, int *content_w, int *content_h)
+{
+    return rmgui__layout_measure_node(k, (size_t)child,
+                                      scroll_x ? RMGUI__LAYOUT_UNBOUNDED : view_w,
+                                      scroll_y ? RMGUI__LAYOUT_UNBOUNDED : view_h,
+                                      content_w, content_h);
+}
+
+/* Decides both scrollbars before measuring content at the extent it is
+ * finally arranged against: a vertical bar narrows the viewport and, when x
+ * does not scroll, may make width-dependent content taller; a horizontal bar
+ * may call for a vertical one. At most three measurements, each cached.
+ * `child` < 0 is no content: the viewport is empty, and only ALWAYS bars are
+ * shown. */
 static int scroll_viewport(rmgui_layout_t *k, int child, const rmgui_scroll_t *s,
                            rmgui_rect_t box, int *bar_v, int *bar_h,
                            int *content_w, int *content_h)
@@ -306,12 +318,14 @@ static int scroll_viewport(rmgui_layout_t *k, int child, const rmgui_scroll_t *s
         return 0;
     if (*bar_v) view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
     if (*bar_h) view_h = rmgui__layout_nonneg(box.h - RMGUI_SCROLL_BAR_WIDTH);
-    if (rmgui__layout_measure_node(k, (size_t)child, view_w, view_h, content_w, content_h) != 0)
+    if (measure_scroll_content(k, child, scroll_x, scroll_y, view_w, view_h,
+                               content_w, content_h) != 0)
         return -1;
     if (shown && scroll_y && !*bar_v && *content_h > view_h) {
         *bar_v = 1;
         view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
-        if (rmgui__layout_measure_node(k, (size_t)child, view_w, view_h, content_w, content_h) != 0)
+        if (measure_scroll_content(k, child, scroll_x, scroll_y, view_w, view_h,
+                                   content_w, content_h) != 0)
             return -1;
     }
     if (shown && scroll_x && !*bar_h && *content_w > view_w) {
@@ -320,7 +334,8 @@ static int scroll_viewport(rmgui_layout_t *k, int child, const rmgui_scroll_t *s
         if (scroll_y && !*bar_v && *content_h > view_h) {
             *bar_v = 1;
             view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
-            if (rmgui__layout_measure_node(k, (size_t)child, view_w, view_h, content_w, content_h) != 0)
+            if (measure_scroll_content(k, child, scroll_x, scroll_y, view_w, view_h,
+                                       content_w, content_h) != 0)
                 return -1;
         }
     }

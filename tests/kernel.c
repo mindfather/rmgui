@@ -342,6 +342,74 @@ static void test_scroll_hidden_content_empties_viewport(void)
     assert(out->content_h == 0 && out->viewport_w == 100 && out->viewport_h == 100);
 }
 
+/* 60 bytes at font_px 12: 420 px on one line under fake_measure. */
+static const char g_long_line[] =
+    "012345678901234567890123456789012345678901234567890123456789";
+
+/* A SCROLL root on `axes` whose content is either a WRAP text leaf or an
+ * HBOX of two flex children: that text (its basis is its natural width)
+ * and a basis-0 spacer. Returns the content node. */
+static size_t scroll_x_fixture(rmgui_scroll_axes_t axes, int flex_row, uint16_t *handle)
+{
+    rmgui_layout_node_t n;
+    rmgui_scroll_t sd;
+    size_t view, content = 0;
+    fresh();
+    memset(&sd, 0, sizeof sd);
+    sd.axes = axes;
+    sd.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    assert(rmgui_layout_scroll_declare(&g_k, 11, &sd, handle) == 0);
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    n.scroll = *handle;
+    n.overflow = axes == RMGUI_SCROLL_AXES_X ? RMGUI_LAYOUT_OVERFLOW_SCROLL_X
+                                             : RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH;
+    view = add(-1, &n);
+    if (flex_row) {
+        n = decl(3, RMGUI_LAYOUT_NODE_KIND_HBOX);
+        content = add((int)view, &n);
+    }
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_TEXT);
+    n.text = g_long_line; n.font_px = 12; n.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+    if (!flex_row)
+        return add((int)view, &n);
+    n.flex = 1;
+    add((int)content, &n);
+    n = decl(4, RMGUI_LAYOUT_NODE_KIND_SPACER);
+    n.flex = 1;
+    add((int)content, &n);
+    return content;
+}
+
+/* On a scrolling x axis the content keeps its natural width: it overflows a
+ * narrow viewport and pans to its right edge, and a wider viewport stretches
+ * it without shrinking it below that width. */
+static void test_scroll_x_content_keeps_natural_width(void)
+{
+    static const rmgui_scroll_axes_t axes[] = { RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_AXES_BOTH };
+    size_t a;
+    int flex_row;
+    for (a = 0; a < sizeof axes / sizeof axes[0]; ++a) {
+        for (flex_row = 0; flex_row < 2; ++flex_row) {
+            uint16_t handle;
+            size_t content = scroll_x_fixture(axes[a], flex_row, &handle);
+            rmgui_scroll_t *s;
+            rmgui_rect_t r;
+            assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){5, 0, 200, 100}) == 0);
+            s = rmgui_layout_scroll_state(&g_k, handle);
+            assert(s->viewport_w == 200 && s->content_w == 420);
+            s->offset_x = INT_MAX;
+            assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){5, 0, 200, 100}) == 0);
+            r = rect_of(content);
+            assert(s->offset_x == 420 - 200);
+            assert(r.x == 5 - s->offset_x && r.w == 420);
+            assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){5, 0, 600, 100}) == 0);
+            r = rect_of(content);
+            assert(s->content_w == 420 && s->viewport_w == 600 && s->offset_x == 0);
+            assert(r.x == 5 && r.w == 600);
+        }
+    }
+}
+
 /* A preferred-size change or hiding reflows the siblings. */
 static void test_resize_and_hide_reflow(void)
 {
@@ -885,6 +953,7 @@ int main(void)
     test_scroll_hidden_bar_keeps_offset();
     test_scroll_content_measured_after_bar();
     test_scroll_hidden_content_empties_viewport();
+    test_scroll_x_content_keeps_natural_width();
     test_resize_and_hide_reflow();
     test_flex_extremes();
     test_measure_cache();

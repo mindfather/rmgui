@@ -36,28 +36,36 @@ int rmgui__layout_image_scale(const rmgui_layout_entry_t *e, int box_w, int box_
         return 0;
     if ((e->max_bound & RMGUI_LAYOUT_BOUND_W) && e->max_w < box_w) box_w = e->max_w;
     if ((e->max_bound & RMGUI_LAYOUT_BOUND_H) && e->max_h < box_h) box_h = e->max_h;
-    by_w = box_w / e->image_w;
-    by_h = box_h / e->image_h;
+    if (box_w == RMGUI__LAYOUT_UNBOUNDED && box_h == RMGUI__LAYOUT_UNBOUNDED)
+        return 1;
+    by_w = box_w == RMGUI__LAYOUT_UNBOUNDED ? INT_MAX : box_w / e->image_w;
+    by_h = box_h == RMGUI__LAYOUT_UNBOUNDED ? INT_MAX : box_h / e->image_h;
     scale = by_w < by_h ? by_w : by_h;
     if (e->image_max_scale > 0 && scale > e->image_max_scale)
         scale = e->image_max_scale;
     return scale < 1 ? 1 : scale;
 }
 
+/* The artwork's aspect fitted inside the box. An unbounded axis does not
+ * limit the fit; with both unbounded the fit is the source size. */
 static void image_contain_size(const rmgui_layout_entry_t *e, int box_w, int box_h,
                                int *out_w, int *out_h)
 {
-    int64_t by_width_h;
     if (e->image_w <= 0 || e->image_h <= 0 || box_w <= 0 || box_h <= 0) {
         *out_w = *out_h = 0;
         return;
     }
-    by_width_h = (int64_t)box_w * e->image_h / e->image_w;
-    if (by_width_h <= box_h) {
+    if (box_w == RMGUI__LAYOUT_UNBOUNDED && box_h == RMGUI__LAYOUT_UNBOUNDED) {
+        box_w = e->image_w;
+        box_h = e->image_h;
+    }
+    if (box_w != RMGUI__LAYOUT_UNBOUNDED &&
+        (box_h == RMGUI__LAYOUT_UNBOUNDED ||
+         (int64_t)box_w * e->image_h / e->image_w <= box_h)) {
         *out_w = box_w;
-        *out_h = (int)by_width_h;
+        *out_h = rmgui__layout_int((int64_t)box_w * e->image_h / e->image_w);
     } else {
-        *out_w = (int)((int64_t)box_h * e->image_w / e->image_h);
+        *out_w = rmgui__layout_int((int64_t)box_h * e->image_w / e->image_h);
         *out_h = box_h;
     }
 }
@@ -92,7 +100,7 @@ int rmgui__layout_grid_columns(rmgui_layout_t *k, size_t idx, int inner_w,
     for (col = 0; col < count; ++col)
         used += widths[col];
     leftover = (int64_t)inner_w - used - (int64_t)grid->column_gap * (int64_t)(count - 1u);
-    if (leftover > 0 && flex_total > 0) {
+    if (inner_w != RMGUI__LAYOUT_UNBOUNDED && leftover > 0 && flex_total > 0) {
         int64_t assigned = 0, remainder;
         for (col = 0; col < count; ++col) {
             int64_t share;
@@ -212,12 +220,12 @@ static int measure_box(rmgui_layout_t *k, size_t idx, int inner_w, int inner_h,
         if (rmgui__layout_is_hidden(c))
             continue;
         if (rmgui__layout_measure_node(k, (size_t)child,
-                rmgui__layout_nonneg(inner_w - c->mar_l - c->mar_r),
-                rmgui__layout_nonneg(inner_h - c->mar_t - c->mar_b), &cw, &ch) != 0)
+                rmgui__layout_avail_less(inner_w, (int64_t)c->mar_l + c->mar_r),
+                rmgui__layout_avail_less(inner_h, (int64_t)c->mar_t + c->mar_b), &cw, &ch) != 0)
             return -1;
         ow = (int64_t)cw + c->mar_l + c->mar_r;
         oh = (int64_t)ch + c->mar_t + c->mar_b;
-        if (wrap) {
+        if (wrap && inner_w != RMGUI__LAYOUT_UNBOUNDED) {
             if (ow > inner_w)
                 ow = inner_w;
             if (row_w > 0 && row_w + n->gap + ow > inner_w) {
@@ -240,12 +248,28 @@ static int measure_box(rmgui_layout_t *k, size_t idx, int inner_w, int inner_h,
         }
         placed++;
     }
-    if (wrap && placed > 0) {
+    if (wrap && inner_w != RMGUI__LAYOUT_UNBOUNDED && placed > 0) {
         if (row_w > w) w = row_w;
         h += row_h + (rows > 0 ? n->gap : 0);
     }
     *out_w = rmgui__layout_int(w);
     *out_h = rmgui__layout_int(h);
+    return 0;
+}
+
+/* A viewport claims the space it is offered; its content extent is resolved
+ * during arrangement. On an unbounded axis it takes its content's natural
+ * extent, 0 without shown content. */
+static int measure_viewport(rmgui_layout_t *k, size_t idx, int inner_w, int inner_h,
+                            int *out_w, int *out_h)
+{
+    int child = k->nodes[idx].first_child, cw = 0, ch = 0;
+    int free_w = inner_w == RMGUI__LAYOUT_UNBOUNDED, free_h = inner_h == RMGUI__LAYOUT_UNBOUNDED;
+    if ((free_w || free_h) && child >= 0 && !rmgui__layout_is_hidden(&k->nodes[child]) &&
+        rmgui__layout_measure_node(k, (size_t)child, inner_w, inner_h, &cw, &ch) != 0)
+        return -1;
+    *out_w = free_w ? cw : inner_w;
+    *out_h = free_h ? ch : inner_h;
     return 0;
 }
 
@@ -262,19 +286,10 @@ static int measure_content(rmgui_layout_t *k, size_t idx, int inner_w, int inner
     case RMGUI_LAYOUT_NODE_KIND_GRID:
         return measure_grid(k, idx, inner_w, inner_h, out_w, out_h);
     case RMGUI_LAYOUT_NODE_KIND_SCROLL:
-        /* A viewport claims the space it is offered; its content extent is
-         * resolved during arrangement. */
-        *out_w = inner_w;
-        *out_h = inner_h;
-        return 0;
+        return measure_viewport(k, idx, inner_w, inner_h, out_w, out_h);
     case RMGUI_LAYOUT_NODE_KIND_GRAPHIC:
-        if (n->image_w > 0 && n->image_h > 0 && inner_w && inner_h) {
-            *out_w = inner_w;
-            *out_h = (int)((int64_t)inner_w * n->image_h / n->image_w);
-            if (*out_h > inner_h) {
-                *out_h = inner_h;
-                *out_w = (int)((int64_t)inner_h * n->image_w / n->image_h);
-            }
+        image_contain_size(n, inner_w, inner_h, out_w, out_h);
+        if (*out_w || *out_h) {
             if (!*out_w) *out_w = 1;
             if (!*out_h) *out_h = 1;
         }
@@ -286,7 +301,8 @@ static int measure_content(rmgui_layout_t *k, size_t idx, int inner_w, int inner
             int scale = rmgui__layout_image_scale(n, inner_w, inner_h);
             *out_w = rmgui__layout_int((int64_t)n->image_w * scale);
             *out_h = rmgui__layout_int((int64_t)n->image_h * scale);
-        } else if (n->image_fit == RMGUI_LAYOUT_IMAGE_FIT_CONTAIN) {
+        } else if (n->image_fit == RMGUI_LAYOUT_IMAGE_FIT_CONTAIN ||
+                   inner_w == RMGUI__LAYOUT_UNBOUNDED || inner_h == RMGUI__LAYOUT_UNBOUNDED) {
             image_contain_size(n, inner_w, inner_h, out_w, out_h);
         } else {
             *out_w = inner_w;
@@ -315,15 +331,15 @@ static void inner_box(const rmgui_layout_entry_t *n, int avail_w, int avail_h,
     int64_t insets_w = (int64_t)n->pad_l + n->pad_r + rmgui__layout_reserve_w(n->overflow);
     int64_t insets_h = (int64_t)n->pad_t + n->pad_b + rmgui__layout_reserve_h(n->overflow);
     if (is_button(n)) {
-        w = rmgui__layout_nonneg(rmgui__layout_int(w - insets_w));
-        h = rmgui__layout_nonneg(rmgui__layout_int(h - insets_h));
+        w = rmgui__layout_avail_less(w, insets_w);
+        h = rmgui__layout_avail_less(h, insets_h);
         if ((n->max_bound & RMGUI_LAYOUT_BOUND_W) && w > n->max_w) w = n->max_w;
         if ((n->max_bound & RMGUI_LAYOUT_BOUND_H) && h > n->max_h) h = n->max_h;
     } else {
         if ((n->max_bound & RMGUI_LAYOUT_BOUND_W) && w > n->max_w) w = n->max_w;
         if ((n->max_bound & RMGUI_LAYOUT_BOUND_H) && h > n->max_h) h = n->max_h;
-        w = rmgui__layout_nonneg(rmgui__layout_int(w - insets_w));
-        h = rmgui__layout_nonneg(rmgui__layout_int(h - insets_h));
+        w = rmgui__layout_avail_less(w, insets_w);
+        h = rmgui__layout_avail_less(h, insets_h);
     }
     *inner_w = w;
     *inner_h = h;

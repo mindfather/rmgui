@@ -30,7 +30,7 @@ enum {
 
 /* Content ids start past the cells: node_id(TAG_EXHIBIT, CONTENT_BASE + n). */
 #define CONTENT_BASE 64u
-#define CAPTION_LINES 4
+#define CAPTION_LINES 5
 #define READOUT_LINES 2
 #define ROW_COUNT 20
 #define ROW_H 28
@@ -369,7 +369,8 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 }
 
 /* A viewport's caption: the node's overflow and the kernel-held axes,
- * visibility and offsets, all read back. */
+ * visibility and offsets, all read back; for a pane that scrolls x, how x
+ * moves, since the scrollbar is vertical only. */
 static void paint_viewport_caption(const rmgui_layout_snapshot_node_t *node,
                                    const pane_row_t *row)
 {
@@ -392,6 +393,10 @@ static void paint_viewport_caption(const rmgui_layout_snapshot_node_t *node,
     (void)snprintf(lines[3], sizeof lines[3], "offset %d,%d of max %d,%d",
                    s->offset_x, s->offset_y, max_offset_x(s),
                    SHOW(rmgui_scroll_max_offset)(s));
+    (void)snprintf(lines[4], sizeof lines[4], "%s",
+                   s->axes == RMGUI_SCROLL_AXES_Y
+                       ? ""
+                       : "no horizontal bar in ABI 2: drag to pan x");
     paint_lines(node, lines, CAPTION_LINES);
 }
 

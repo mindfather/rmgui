@@ -551,11 +551,15 @@ step=$(grep -o 'RMGUI_SCROLL_WHEEL_STEP *= *[0-9]*' "$out/umbrella.txt" | sed 's
 [ -n "$step" ] || fail "could not read RMGUI_SCROLL_WHEEL_STEP from <rmgui/rmgui.h>"
 show x-scroll --page 12 --pointer scroll-y --wheel 2 --pointer scroll-x --wheel 3 \
     --pointer scroll-both --wheel 1 --receipt --drag scroll-thumb:0 @0,40 \
-    --click pane-bottom --click pane-top --receipt || fail "x-scroll did not run"
+    --click pane-bottom --click pane-top --receipt \
+    --drag scroll-both @-200,0 --receipt || fail "x-scroll did not run"
 receipt_has "$f" 1 "^rmgui-showcase: INPUT event=WHEEL .*target=scroll-both result=CHANGE value=$step\$" &&
     receipt_has "$f" 2 "^rmgui-showcase: HOT hotspot=scroll-x .* offset=$((3 * step)),0 " &&
     receipt_has "$f" 2 '^rmgui-showcase: INPUT .*target=pane-top result=ACTIVATE' ||
     fail "x-scroll: one notch did not move by RMGUI_SCROLL_WHEEL_STEP=$step, or the X pane or the host pane did not scroll"
+receipt_has "$f" 2 "^rmgui-showcase: HOT hotspot=scroll-both .* offset=0,$step max=[1-9][0-9]*," &&
+    receipt_has "$f" 3 "^rmgui-showcase: HOT hotspot=scroll-both .* offset=200,$step " ||
+    fail "x-scroll: dragging the BOTH pane's content 200 px left did not pan its x offset from 0 to 200"
 
 f=$out/x-overlay.txt
 places=$(enum_members RMGUI_LAYOUT_PLACE_BELOW | sed 's/^RMGUI_LAYOUT_PLACE_//')
@@ -604,6 +608,9 @@ after=$(clip_w "$f")
 [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ] &&
     receipt_has "$f" 1 '^rmgui-showcase: INPUT .*target=layout-grow result=ACTIVATE' ||
     fail "x-layout: the grow button did not update the CLIP box ($before -> $after)"
+receipt_has "$f" 1 '^rmgui-showcase: HOT hotspot=layout-scroll .* label="axes=X content=[0-9]*x[0-9]* max=[1-9][0-9]*,0"' &&
+    receipt_has "$f" 1 '^rmgui-showcase: HOT hotspot=layout-scroll .* label="axes=BOTH content=[0-9]*x[0-9]* max=[1-9][0-9]*,[1-9][0-9]*"' ||
+    fail "x-layout: the SCROLL_X box does not overflow x, or the SCROLL_BOTH box does not overflow both axes"
 
 f=$out/x-draw.txt
 show x-draw --page 9 --click draw-resize --receipt || fail "x-draw did not run"

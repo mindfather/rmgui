@@ -56,8 +56,10 @@ static const rmgui_layout_overflow_t TEXT_POLICIES[3] = {
     RMGUI_LAYOUT_OVERFLOW_CLIP, RMGUI_LAYOUT_OVERFLOW_WRAP,
     RMGUI_LAYOUT_OVERFLOW_ELLIPSIS};
 
-/* A SCROLL node per scrolling policy; the child's width decides which axis
- * overflows (0: stretched to the viewport). */
+/* A SCROLL node per scrolling policy. On a scrolling x axis the child keeps
+ * its natural width, so SCROLL_X's WRAP sentence stays on one line and
+ * overflows; SCROLL_BOTH's child is given twice the box width, so its
+ * paragraph wraps there and overflows both axes. */
 static const struct {
     rmgui_layout_overflow_t overflow;
     rmgui_scroll_axes_t axes;
@@ -66,7 +68,7 @@ static const struct {
     int child_w;
 } SCROLL_DEMOS[3] = {
     {RMGUI_LAYOUT_OVERFLOW_SCROLL_X, RMGUI_SCROLL_AXES_X,
-     RMGUI_LAYOUT_OVERFLOW_CLIP, SENTENCE, 0},
+     RMGUI_LAYOUT_OVERFLOW_WRAP, SENTENCE, 0},
     {RMGUI_LAYOUT_OVERFLOW_SCROLL_Y, RMGUI_SCROLL_AXES_Y,
      RMGUI_LAYOUT_OVERFLOW_WRAP, LONG_TEXT, 0},
     {RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH, RMGUI_SCROLL_AXES_BOTH,
@@ -570,13 +572,34 @@ static int layout_event(size_t index, int cell, const rmgui_input_t *in)
     return 0;
 }
 
+/* layout-grow, then layout-scroll per scroll box in SCROLL_DEMOS order,
+ * labelled with the kernel's content extent and largest offsets. */
 static int layout_hotspots(void)
 {
+    static char labels[3][96];
     size_t index = 0;
+    int i;
     if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, CELL_GROW), &index) != 0)
         return 0;
-    return push_hotspot("layout-grow", "Grow the CLIP box", g.page,
-                        node_rect(index));
+    if (push_hotspot("layout-grow", "Grow the CLIP box", g.page, node_rect(index)) != 0)
+        return -1;
+    for (i = 0; i < 3; ++i) {
+        const rmgui_scroll_t *s = rmgui_layout_scroll_state(&g.kernel, page.scrolls[i]);
+        if (s == NULL ||
+            rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, CELL_SCROLL + (unsigned)i),
+                              &index) != 0)
+            continue;
+        (void)snprintf(labels[i], sizeof labels[i], "axes=%s content=%dx%d max=%d,%d",
+                       name_tail(named(SCROLL_AXES_NAMES, NAMES_COUNT(SCROLL_AXES_NAMES),
+                                       (int)s->axes),
+                                 strlen("RMGUI_SCROLL_AXES_")),
+                       s->content_w, s->content_h,
+                       s->content_w > s->viewport_w ? s->content_w - s->viewport_w : 0,
+                       rmgui_scroll_max_offset(s));
+        if (push_hotspot("layout-scroll", labels[i], g.page, node_rect(index)) != 0)
+            return -1;
+    }
+    return 0;
 }
 
 static void layout_leave(void)
