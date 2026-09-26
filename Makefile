@@ -75,7 +75,10 @@ S = build/native-san
 # UBSan instrumentation on every library and ckdl object. A codegen change,
 # so it is a separate archive; its consumers compile with RMGUI_SAN_CFLAGS
 # and must link with RMGUI_SAN_LDFLAGS, which pulls in both runtimes.
-RMGUI_SAN_CFLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g
+# -g1 (line tables, no full DWARF): the instrumented archive stays under
+# the 2 MiB release asset cap (1.27 MB packaged at 0.3.0, against 2.18 MB
+# with -g) while keeping line-level symbolization of library frames.
+RMGUI_SAN_CFLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g1
 RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined
 
 # The windows-x86_64 profile: ckdl declares its API dllimport on _WIN32
