@@ -140,8 +140,9 @@ skeletons=$(grep -l '^ \* Skeleton:' showcase/*.c || true)
 [ -z "$skeletons" ] ||
     fail "page sources are still skeletons: $(echo $skeletons)"
 
-CLASSES=$(sed -n 's/^ *RMGUI_STYLE_CLASS_\([A-Z_0-9]*\),$/\1/p' rmgui/core/style.h |
-    grep -v '^COUNT$')
+CLASSES=$(sed -n '/RMGUI_STYLE_CLASS_BUTTON/,/RMGUI_STYLE_CLASS_COUNT/p' rmgui/core/style.h |
+    grep -o 'RMGUI_STYLE_CLASS_[A-Z_]*' | grep -v '^RMGUI_STYLE_CLASS_COUNT$' |
+    sed 's/^RMGUI_STYLE_CLASS_//')
 # The flag names every receipt's `names=` field is spelled from.
 STATES=$(sed -n '/const char \*const FLAGS\[RMGUI_STYLE_STATE_FLAG_COUNT\]/,/};/p' \
     rmgui/core/style_resolve.c | grep -o '"[A-Z_]*"' | tr -d '"')
@@ -766,17 +767,18 @@ cmp -s "$out/part-a.raw" "$out/part-b.raw" ||
     fail "x-motion-partition: a held card paints differently after --advance 120 and --advance 60 --advance 60 (its idle deadline falls in the first 60)"
 rm -f "$out"/lift-*.raw "$out"/part-*.raw
 
-# x-motion-pop: the badge pops in past full size and settles at it. Catches
-# a linear or clamped pop.
+# x-motion-pop: the badge overshoots and settles at its authored visible
+# BUTTON press-pop scale, rather than a fixed host-selected endpoint.
 f=$out/x-motion-pop.txt
 show x-motion-pop --page 16 --click pop --advance 120 --receipt --advance 120 --receipt \
     --advance 400 --receipt || fail "x-motion-pop did not run"
 s1=$(motion "$f" 1 pop scale)
 s2=$(motion "$f" 2 pop scale)
-{ [ "$s1" -gt 65536 ] || [ "$s2" -gt 65536 ]; } &&
-    [ "$(motion "$f" 3 pop scale)" = 65536 ] && [ "$(motion "$f" 3 pop opacity)" = 255 ] &&
+settled=$(motion "$f" 3 pop scale)
+[ "$s1" -gt 0 ] && [ "$s2" -gt "$settled" ] &&
+    [ "$settled" -gt 65536 ] && [ "$(motion "$f" 3 pop opacity)" = 255 ] &&
     [ "$(motion "$f" 3 moving)" = 0 ] ||
-    fail "x-motion-pop: the badge did not overshoot ($s1, $s2) and settle at scale 65536"
+    fail "x-motion-pop: the badge did not overshoot ($s1, $s2), then settle at its authored scale $settled"
 
 # x-motion-score: 0 -> 1250 on a linear 1000 ms tween reads 313 at 250 ms
 # (the round-half-up mix of 0..1250 at 16384) and 1250 from 1000 ms. Catches
@@ -809,8 +811,8 @@ rm -f "$out"/flash-*.raw
 # tab on the DROPDOWN page (after `--scheme` has applied the last one): each
 # receipt names it, every specimen still paints the colour the
 # recoloured declaration assigns, and the sheet's background differs between
-# every two schemes. A colour edit afterwards is reported as a modified
-# scheme, and an unknown `--scheme` name is refused.
+# every two schemes. Editing a SHARED palette token reports a modified
+# scheme; editing a literal template role does not.
 f=$out/x-scheme.txt
 schemes=$(enum_members RMGUI_STYLE_SCHEME_DEFAULT | grep -v '_COUNT$')
 scheme_count=$(printf '%s\n' "$schemes" | wc -l | tr -d ' ')
@@ -820,9 +822,11 @@ scheme_name() {
     printf '%s\n' "${1#RMGUI_STYLE_SCHEME_}" | tr 'A-Z_' 'a-z-'
 }
 last_scheme=$(scheme_name "$(printf '%s\n' "$schemes" | tail -n 1)")
-color_var=$(awk '$2 == "VAR" && / kind=color / { sub(/^index=/, "", $3); print $3; exit }' \
-    "$out/settings-1.txt")
-[ -n "$color_var" ] || fail "x-scheme: the DROPDOWN page's Settings window shows no colour control"
+show x-scheme-token --page 1 --click settings --click group-tab:0 --receipt ||
+    fail "x-scheme: could not inspect shared palette tokens"
+color_var=$(awk '$2 == "VAR" && /field=colors.background / {
+    sub(/^index=/, "", $3); print $3; exit }' "$out/x-scheme-token.txt")
+[ -n "$color_var" ] || fail "x-scheme: no shared background token control"
 set -- --page 1 --scheme "$last_scheme" --receipt --click settings --click interface-tab
 n=0
 for scheme in $schemes; do
@@ -830,7 +834,7 @@ for scheme in $schemes; do
         --sheet "$out/scheme-$n.raw"
     n=$((n + 1))
 done
-set -- "$@" --click group-tab:1 --var "$color_var,3,254" --receipt
+set -- "$@" --click group-tab:0 --var "$color_var,0,254" --receipt
 show x-scheme "$@" || fail "x-scheme did not run"
 receipt_has "$f" 1 "^rmgui-showcase: STYLE scheme=$last_scheme modified=0\$" ||
     fail "x-scheme: --scheme $last_scheme did not recolour the sheet"
@@ -843,7 +847,7 @@ for scheme in $schemes; do
 done
 receipt_has "$f" $((scheme_count + 2)) \
     "^rmgui-showcase: STYLE scheme=$(scheme_name "$scheme") modified=1\$" ||
-    fail "x-scheme: a colour edit after a scheme did not report the scheme as modified"
+    fail "x-scheme: a shared palette edit did not report the scheme as modified"
 specs_agree "$f" 1 ||
     fail "x-scheme: a specimen's painted pixel disagrees with a recoloured declaration"
 surface=$(sed -n 's/^rmgui-showcase: SETTINGS .* surface=\([0-9]*x[0-9]*\) .*/\1/p' "$f" |
@@ -867,6 +871,33 @@ distinct=$(sort -u "$out/scheme-backgrounds.txt" | grep -c .)
 if $runner --scheme no-such-scheme > "$out/scheme-unknown.txt" 2>&1; then
     fail "x-scheme: --scheme accepted a name no scheme has"
 fi
+
+# x-token-link: typing a SHARED token's name into a role row's value entry
+# links the row to that token through rmgui_style_field_set_reference: the
+# receipt names it in reference= and the row's colour becomes the token's.
+# Typing a literal colour afterwards unlinks the row (reference=-, the
+# literal's rgba). Catches a link that copies the colour without the
+# reference, or an unlink that keeps the token attached.
+show x-token-probe --page 0 --click settings --click group-tab:1 --receipt ||
+    fail "x-token-link: the BUTTON group's rows could not be read"
+# shellcheck disable=SC2046
+set -- $(awk '/^rmgui-showcase: VAR/ && /kind=color/ {
+    for (i = 1; i <= NF; ++i) if ($i ~ /^value_rect=/) {
+        split(substr($i, 12), r, ",")
+        print (r[1] + r[3] / 2) "," (r[2] + r[4] / 2); exit } }' \
+    "$out/x-token-probe.txt")
+[ -n "$1" ] || fail "x-token-link: the BUTTON group shows no colour row"
+f=$out/x-token-link.txt
+show x-token-link --page 0 --click settings --click group-tab:1 \
+    --click "$1" --text background --key enter --receipt \
+    --text "10,20,30" --key enter --receipt ||
+    fail "x-token-link did not run"
+receipt_has "$f" 1 'reference=background ' ||
+    fail "x-token-link: the typed token name did not link the row"
+receipt_has "$f" 1 'kind=color rgba=9,11,16,255 ' ||
+    fail "x-token-link: the linked row did not take the token's colour"
+receipt_has "$f" 2 'kind=color rgba=10,20,30,255 .*reference=- ' ||
+    fail "x-token-link: the typed literal did not unlink the row"
 
 # The DOCUMENT page (page 15): every syntax role the header declares, PLAIN
 # aside, has tokens in the listing; every face in assets/fonts loaded (the
@@ -1200,7 +1231,7 @@ rects_2x() {
         }
         function key(    k) {
             if ($2 == "HOT")
-                return ($3 == "hotspot=scroll-thumb" || $3 == "hotspot=doc-thumb") ? "" : substr($0, 1, index($0, " rect="))
+                return ($3 ~ /^hotspot=scroll-thumb/ || $3 == "hotspot=doc-thumb") ? "" : substr($0, 1, index($0, " rect="))
             if ($2 == "SPEC") return "SPEC " (++spec[FILENAME])
             if ($2 != "TEXT" || $0 !~ / flow=0 /) return ""
             k = substr($0, index($0, " text="))

@@ -995,7 +995,7 @@ static int setup(const char *font_path)
         printf("FAIL the BUTTON style did not resolve\n");
         return -1;
     }
-    g_rs.face.a = 160;
+    g_rs.background.a = 160;
     if (rmgui_fb_alloc(&g_dst, W, H) != 0 || rmgui_fb_alloc(&g_expect, W, H) != 0 ||
         rmgui_fb_alloc(&g_saved, W, H) != 0) {
         printf("FAIL the test framebuffers could not be allocated\n");

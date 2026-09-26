@@ -199,14 +199,15 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     case RMGUI_STYLE_CLASS_CHOICE: {
         int size = rs->indicator_size;
         int radio = g.specimen_meta[slot].purpose == SPEC_RADIO;
+        int rim = dpx(1) > 0 ? dpx(1) : 1;
         int x;
         int y;
-        if (size > r.h - 4)
-            size = r.h - 4;
-        x = r.x + 2;
+        if (size > r.h - dpx(4))
+            size = r.h - dpx(4);
+        x = r.x + dpx(2);
         y = r.y + (r.h - size) / 2;
-        spec->sample_x = x + 1;
-        spec->sample_y = y + 1;
+        spec->sample_x = x + size / 2;
+        spec->sample_y = y + rim + 1;
         spec->sample_rgb = composite(bg, rs->background);
         /*
          * The indicator's own ring. A checkbox's is a rectangle, so its

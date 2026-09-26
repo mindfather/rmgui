@@ -315,6 +315,8 @@ int build_page(void)
 
     remember_focus();
     SHOW(rmgui_layout_reset)(&g.kernel);
+    if (SHOW(rmgui_layout_set_scale)(&g.kernel, g.scale_percent) != 0)
+        return -1;
     g.text_count = 0;
     g.text_serial = 0;
     g.specimen_count = 0;

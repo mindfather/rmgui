@@ -205,11 +205,14 @@ receipt_has "$f" 1 '^rmgui-showcase: FONT interface=sans-serif sans-serif=noto-s
 # A wheel may hide a focused row. The next Tab must continue from that row,
 # not jump to the last visible row or leave the window: without the pre-Tab
 # reveal the kernel excludes the clipped focused node from its traversal.
+# Four Tabs land mid-way through row 0's focus stops (schema-2 gives the
+# group strip and each row's controls stops of their own), so the focused
+# row is 0 both before and after the wheel.
 f=$out/settings-focus-wheel.txt
 show settings-focus-wheel --page 6 --click settings \
     --drag "settings-part:$settings_rb" @-3000,-3000 \
     --click interface-tab --click group-tab:1 \
-    --key tab --key tab --receipt \
+    --key tab --key tab --key tab --key tab --receipt \
     --pointer settings-list --wheel 100 --receipt \
     --key tab --receipt ||
     fail "settings: focus-after-wheel scenario did not run"

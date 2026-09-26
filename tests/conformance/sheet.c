@@ -156,7 +156,7 @@ static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,
     rmgui_field_t field = {0};
     rmgui_field_layout_t layout = {0};
     const rmgui_field_metrics_t metrics = {
-        &rmgui_conf_font, rs->font_px, rs->line_height, 1
+        &rmgui_conf_font, rs->font_px, rs->line_height, 1, 100
     };
     rmgui_rect_t content = rmgui_paint_content_box(
         r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
@@ -193,10 +193,10 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
         break;
     }
     case RMGUI_STYLE_CLASS_CHOICE:
-        rmgui_choice_paint(fb, &rmgui_conf_font, rs,
+        rmgui_choice_paint(fb, &rmgui_conf_font, rs, 100,
                            rmgui_conf_test_left_half(r), r,
                            RMGUI_CHOICE_KIND_CHECK, SPECIMEN_TEXT);
-        rmgui_choice_paint(fb, &rmgui_conf_font, rs,
+        rmgui_choice_paint(fb, &rmgui_conf_font, rs, 100,
                            rmgui_conf_test_right_half(r), r,
                            RMGUI_CHOICE_KIND_RADIO, SPECIMEN_TEXT);
         break;

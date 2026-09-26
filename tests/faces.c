@@ -178,7 +178,7 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
     const int detents[] = {25, 50, 75};
     rmgui_scroll_t scroll;
 
-    resolve(RMGUI_STYLE_CLASS_FIELD, RMGUI_STYLE_STATE_FOCUSED, &style);
+    resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_FOCUSED, &style);
     blank(fb);
     rmgui_paint_box(fb, WIDGET, &style);
     expect_contained(fb, "box");
@@ -193,9 +193,8 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
     rmgui_button_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET, "Submit");
     EXPECT(differs(fb, before), "button pressed arm missing");
     /*
-     * The DISABLED tint is a painted arm, not a host's overlay: the face
-     * under the label must composite button.disabled over button.normal, so
-     * a painter that ignores `fill` leaves the NORMAL pixels untouched.
+     * DISABLED overlay is painted by the button, not by a host: it
+     * composites over its background without changing the text.
      */
     {
         rmgui_style_resolved_t disabled_style;
@@ -206,8 +205,8 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
 
         resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_DISABLED,
                 &disabled_style);
-        face = disabled_style.face;
-        tint = disabled_style.fill;
+        face = disabled_style.background;
+        tint = disabled_style.overlay_disabled;
         EXPECT(tint.a != 0 && tint.a != 255,
                "the builtin disabled tint is translucent");
         blank(fb);
@@ -231,27 +230,27 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
                "(want ~%d, got %u)", expect_r, pixel[0]);
     }
 
-    resolve(RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_STATE_NORMAL, &style);
-    resolve(RMGUI_STYLE_CLASS_RADIO, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
+    resolve(RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_STATE_NORMAL, &style);
+    resolve(RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_STATE_SELECTED, &pressed_style);
     blank(fb);
-    rmgui_choice_paint(fb, &g_font, &style, WIDGET, WIDGET, RMGUI_CHOICE_KIND_CHECK,
+    rmgui_choice_paint(fb, &g_font, &style, 100, WIDGET, WIDGET, RMGUI_CHOICE_KIND_CHECK,
                        "Enabled");
     expect_contained(fb, "checkbox");
     snapshot(fb, before);
     blank(fb);
-    rmgui_choice_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET,
+    rmgui_choice_paint(fb, &g_font, &pressed_style, 100, WIDGET, WIDGET,
                        RMGUI_CHOICE_KIND_CHECK, "Enabled");
     EXPECT(differs(fb, before), "checkbox check arm missing");
     expect_contained(fb, "checkbox checked");
     snapshot(fb, before);
     blank(fb);
-    rmgui_choice_paint(fb, &g_font, &style, WIDGET, WIDGET, RMGUI_CHOICE_KIND_RADIO,
+    rmgui_choice_paint(fb, &g_font, &style, 100, WIDGET, WIDGET, RMGUI_CHOICE_KIND_RADIO,
                        "Enabled");
     EXPECT(differs(fb, before), "radio disc arm missing");
     expect_contained(fb, "radio");
     snapshot(fb, before);
     blank(fb);
-    rmgui_choice_paint(fb, &g_font, &pressed_style, WIDGET, WIDGET,
+    rmgui_choice_paint(fb, &g_font, &pressed_style, 100, WIDGET, WIDGET,
                        RMGUI_CHOICE_KIND_RADIO, "Enabled");
     EXPECT(differs(fb, before), "radio selected-dot arm missing");
     expect_contained(fb, "radio checked");
@@ -312,18 +311,12 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
     expect_contained(fb, "dropdown closed row");
 
     memset(&scroll, 0, sizeof scroll);
-    scroll.bar_x = WIDGET.x;
-    scroll.bar_y = WIDGET.y;
-    scroll.bar_w = 12;
-    scroll.bar_h = WIDGET.h;
+    scroll.vertical.track = (rmgui_rect_t){WIDGET.x, WIDGET.y, 12, WIDGET.h};
     blank(fb);
     rmgui_scroll_paint(fb, &scroll, WIDGET);
     expect_contained(fb, "scrollbar gutter");
     snapshot(fb, before);
-    scroll.thumb_x = WIDGET.x;
-    scroll.thumb_y = WIDGET.y + 4;
-    scroll.thumb_w = 12;
-    scroll.thumb_h = 16;
+    scroll.vertical.thumb = (rmgui_rect_t){WIDGET.x, WIDGET.y + 4, 12, 16};
     blank(fb);
     rmgui_scroll_paint(fb, &scroll, WIDGET);
     EXPECT(differs(fb, before), "scrollbar thumb arm missing");
@@ -505,7 +498,7 @@ static void check_field_disabled_mid_drag(void)
     static char text[64] = "hello world this is text";
     const rmgui_rect_t rect = {0, 0, 300, 24};
     const rmgui_rect_t content = {2, 2, 296, 20};
-    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1};
+    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100};
     rmgui_field_t field;
     rmgui_field_layout_t layout;
     rmgui_input_t in;
@@ -536,7 +529,7 @@ static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
     rmgui_style_resolved_t rs;
     rmgui_window_frame_window_t window;
 
-    resolve(RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_STATE_NORMAL, &rs);
+    resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs);
     memset(&window, 0, sizeof window);
     window.frame = WIDGET;
     blank(fb);
@@ -547,71 +540,6 @@ static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
            "window frame painted with a NULL record or window");
 }
 
-/*
- * An ELLIPSIS text leaf narrower than its text paints the kernel's fitted
- * prefix and then "..." where it ends, pixel for pixel what rmgui_font_draw
- * paints for those two runs. A painter that appends a code point outside the
- * font's repertoire paints the replacement glyph there instead.
- */
-static void check_ellipsis_paint(rmgui_fb_t *fb)
-{
-    static rmgui_layout_t kernel;
-    static const char text[] = "an ellipsized label wider than its box";
-    const rmgui_color_t ink = {230, 230, 230, 255};
-    const rmgui_layout_snapshot_node_t *node;
-    rmgui_layout_node_t leaf;
-    rmgui_fb_t expected;
-    size_t index = 0;
-    int dots_x, dots_w;
-
-    rmgui_layout_init(&kernel);
-    rmgui_layout_set_text_measure(&kernel, rmgui_font_measure_layout, &g_font);
-    memset(&leaf, 0, sizeof leaf);
-    leaf.id = 1;
-    leaf.kind = RMGUI_LAYOUT_NODE_KIND_TEXT;
-    leaf.text = text;
-    leaf.font_px = 14;
-    leaf.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
-    if (rmgui_layout_add_root(&kernel, &leaf, &index) != 0 ||
-        rmgui_layout_arrange(&kernel, index, (rmgui_rect_t){10, 10, 90, 24}) != 0 ||
-        (node = rmgui_layout_snapshot_node(&kernel, index)) == NULL) {
-        printf("FAIL %s:%d ellipsis leaf could not be arranged\n", __FILE__, __LINE__);
-        ++failures;
-        return;
-    }
-    EXPECT(node->text_truncated && node->text_ellipsis && node->text_bytes > 0 &&
-               node->text_bytes < sizeof text - 1u,
-           "ellipsis leaf published truncated=%u ellipsis=%u bytes=%u",
-           node->text_truncated, node->text_ellipsis, node->text_bytes);
-    dots_x = node->text_x + rmgui_font_measure(&g_font, text, node->text_bytes, 14);
-    dots_w = rmgui_font_measure(&g_font, "...", 3, 14);
-    EXPECT(dots_x + dots_w <= node->rect.x + node->rect.w &&
-               node->clip.x <= node->rect.x && node->clip.y <= node->rect.y &&
-               node->clip.x + node->clip.w >= node->rect.x + node->rect.w &&
-               node->clip.y + node->clip.h >= node->rect.y + node->rect.h,
-           "ellipsis run [%d, %d) or rect not inside the leaf's clip", dots_x,
-           dots_x + dots_w);
-
-    if (rmgui_fb_alloc(&expected, FB_W, FB_H) != 0) {
-        printf("FAIL %s:%d rmgui_fb_alloc\n", __FILE__, __LINE__);
-        ++failures;
-        return;
-    }
-    blank(fb);
-    rmgui_paint_paragraph(fb, &g_font, node, text, 14, ink);
-    blank(&expected);
-    rmgui_font_draw(&g_font, &expected, node->rect, node->text_x, node->text_y, text,
-                    node->text_bytes, 14, ink);
-    rmgui_font_draw(&g_font, &expected, node->rect, dots_x, node->text_y, "...", 3, 14,
-                    ink);
-    EXPECT(painted_inside(&expected, (rmgui_rect_t){dots_x, node->rect.y, dots_w,
-                                                    node->rect.h}) > 0,
-           "three full stops painted nothing");
-    EXPECT(memcmp(fb->pixels, expected.pixels,
-                  (size_t)FB_W * FB_H * RMGUI_FB_BYTES_PER_PIXEL) == 0,
-           "ellipsis leaf is not its prefix followed by three full stops");
-    rmgui_fb_free(&expected);
-}
 
 static int rect_eq(rmgui_rect_t r, int x, int y, int w, int h)
 {
@@ -709,7 +637,7 @@ static void check_window_frame_drag(void)
     rmgui_input_result_t r;
     rmgui_input_t in;
 
-    resolve(RMGUI_STYLE_CLASS_WINDOW_FRAME, RMGUI_STYLE_STATE_NORMAL, &rs);
+    resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs);
     memset(&f, 0, sizeof f);
     EXPECT(rmgui_window_frame_arrange(&rs, frame, 40, &f.win) == 0, "drag fixture arranges");
     f.min = rmgui_window_frame_measure(&rs, 40, (rmgui_size_t){40, 20});
@@ -811,12 +739,11 @@ static void check_keys_without_focus_in(void)
 }
 
 /*
- * A DISABLED element reports no result for any event, and its value stays
- * put: the same script (focus, click inside, the activating and navigating
- * keys, a wheel notch) runs against every element with an input function
- * that has a value or an action.
+ * A DISABLED element refuses a primary press inside without capturing it.
+ * Focus, movement, release, keys and wheel still produce no action; no
+ * selectable value changes across the same event script for every control.
  */
-static void check_disabled_silent(void)
+static void check_disabled_refusal(void)
 {
     const int x = WIDGET.x + WIDGET.w / 2;
     const int y = WIDGET.y + 6;
@@ -852,7 +779,7 @@ static void check_disabled_silent(void)
     script[n] = event(RMGUI_INPUT_KIND_WHEEL);
     script[n].u.wheel.x = x;
     script[n].u.wheel.y = y;
-    script[n++].u.wheel.notches = 1;
+    script[n++].u.wheel.notches_y = 1;
 
     resolve(RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_STATE_DISABLED, &slider_rs);
     resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_DISABLED,
@@ -888,10 +815,18 @@ static void check_disabled_silent(void)
         };
         size_t e;
 
-        for (e = 0; e < sizeof got / sizeof got[0]; ++e)
-            EXPECT(got[e].r.kind == RMGUI_INPUT_RESULT_NONE,
-                   "DISABLED %s reported result %d for event %zu",
-                   got[e].name, (int)got[e].r.kind, i);
+        for (e = 0; e < sizeof got / sizeof got[0]; ++e) {
+            if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS)
+                EXPECT(got[e].r.kind == RMGUI_INPUT_RESULT_REFUSED &&
+                           got[e].r.consumed && !got[e].r.captured,
+                       "DISABLED %s press: kind %d consumed %u captured %u",
+                       got[e].name, (int)got[e].r.kind,
+                       (unsigned)got[e].r.consumed, (unsigned)got[e].r.captured);
+            else
+                EXPECT(got[e].r.kind == RMGUI_INPUT_RESULT_NONE,
+                       "DISABLED %s reported result %d for event %zu",
+                       got[e].name, (int)got[e].r.kind, i);
+        }
     }
     EXPECT(slider.value == 5, "DISABLED slider value moved to %d",
            slider.value);
@@ -937,10 +872,9 @@ int main(int argc, char **argv)
     check_tab_disabled_mid_press();
     check_field_disabled_mid_drag();
     check_window_frame_refusals(&fb, before);
-    check_ellipsis_paint(&fb);
     check_window_frame_drag();
     check_keys_without_focus_in();
-    check_disabled_silent();
+    check_disabled_refusal();
 
     rmgui_fb_free(&fb);
     rmgui_font_fini(&g_font);

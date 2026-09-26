@@ -64,7 +64,7 @@ static const pane_row_t PANES[] = {
     {CELL_BOTH, CELL_BOTH_CAPTION, "scroll-both", RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH,
      RMGUI_SCROLL_AXES_BOTH, RMGUI_SCROLL_VISIBILITY_ALWAYS},
     {CELL_X, CELL_X_CAPTION, "scroll-x", RMGUI_LAYOUT_OVERFLOW_SCROLL_X,
-     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_AUTOMATIC}};
+     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_HIDDEN}};
 #define PANE_COUNT (sizeof PANES / sizeof PANES[0])
 
 /* Node index of every cell in the current tree, and the content id counter. */
@@ -348,8 +348,9 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 
     (void)snprintf(lines[0], sizeof lines[0],
                    "scale %d%%: bar %d px, min thumb %d px, wheel step %d px",
-                   g.scale_percent, dpx(RMGUI_SCROLL_BAR_WIDTH),
-                   dpx(RMGUI_SCROLL_MIN_THUMB), dpx(RMGUI_SCROLL_WHEEL_STEP));
+                   g.scale_percent, dpx(SHOW(RMGUI_SCROLL_BAR_WIDTH)),
+                   dpx(SHOW(RMGUI_SCROLL_MIN_THUMB)),
+                   dpx(SHOW(RMGUI_SCROLL_WHEEL_STEP)));
     if (last_wheel.pane == NULL)
         (void)snprintf(lines[1], sizeof lines[1],
                        "last wheel: none yet. Wheel over a pane, drag its "

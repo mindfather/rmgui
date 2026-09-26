@@ -21,6 +21,7 @@ rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs)
     metrics.font_px = rs->font_px;
     metrics.line_height = line_height > 0 ? line_height : 1;
     metrics.min_rows = 1;
+    metrics.scale_percent = g.scale_percent;
     return metrics;
 }
 

@@ -53,14 +53,14 @@ static void check_rejections(void)
     rejects("schema 2\nbutton { colors text=text }\n", "old colors wrapper rejected");
     rejects("schema 2\nbutton { pad-x 8 }\n", "old metric alias rejected");
     rejects("schema 2\nbutton { text-style button }\n", "old text style rejected");
-    rejects("schema 2\nwindow { cursor-palette { 1 0 0 0 255 } }\n", "desktop palette under window rejected");
+    rejects("schema 2\nwindow { cursor-palette { \"1\" 0 0 0 255 } }\n", "desktop palette under window rejected");
     rejects("schema 2\ndesktop { cursor-palette-1 1 2 3 255 }\n", "flat palette rejected");
     rejects("schema 2\nbutton { spring-preset elastic }\n", "unknown spring rejected");
     rejects("schema 2\nbutton { press-shake-amplitude 33 }\n", "amplitude outside range rejected");
     rejects("schema 2\nbutton { press-shake-amplitude 0 }\n", "zero amplitude with live duration rejected");
     rejects("schema 2\nbutton { press-shake-duration-ms 0 }\n", "zero duration with live amplitude rejected");
     rejects("schema 2\nscheme \"nord\"\nscheme \"dracula\"\n", "duplicate schemes rejected");
-    rejects("schema 2\ndesktop { cursor-palette { 4 0 0 0 255 } }\n", "invalid palette index rejected");
+    rejects("schema 2\ndesktop { cursor-palette { \"4\" 0 0 0 255 } }\n", "invalid palette index rejected");
     rejects("schema 2\nbutton { background 256 2 3 255 }\n", "invalid RGBA rejected");
     rejects("scheme \"nord\"\n", "missing schema rejected");
     if (oversize == NULL) {

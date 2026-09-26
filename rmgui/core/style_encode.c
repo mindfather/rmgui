@@ -91,19 +91,19 @@ static void encode_colors(sink_t *sink, const rmgui_style_snapshot_t *style)
     sink_printf(sink, "}\n");
 }
 
-/* A palette run is contiguous rows ending in _0, _1, ... . */
+/* Indexed palette rows have dashed schema names ending in -0, -1, ... . */
 static size_t encode_palette(sink_t *sink, const rmgui_style_snapshot_t *style,
                              const rmgui_style_field_t *rows, size_t count)
 {
     const char *name = rmgui_style_field_name(rows);
-    const char *tail = strrchr(name, '_');
+    const char *tail = strrchr(name, '-');
     char stem[STYLE_NAME_CAP], spelled[STYLE_NAME_CAP];
     size_t i = 0, prefix = (size_t)(tail - name);
     memcpy(stem, name, prefix);
     stem[prefix] = '\0';
     sink_printf(sink, "    %s {\n", dashed(stem, spelled));
     do {
-        sink_printf(sink, "        %u ", (unsigned)i);
+        sink_printf(sink, "        \"%u\" ", (unsigned)i);
         encode_value(sink, style, &rows[i]);
         sink_printf(sink, "\n");
         ++i;

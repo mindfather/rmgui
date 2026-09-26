@@ -184,13 +184,15 @@ for doc_scale in 100 200; do
     doc_size=$((1180 * doc_scale / 100))x$((760 * doc_scale / 100))
     show "doc-probe-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 15 \
         --receipt || fail "x-doc-drag: page 15 did not render at scale $doc_scale"
-    # The scrollbar's width is the library's fixed 14 device px at both
-    # scales; the x-scale comparator rightly exempts these two HOT rects.
+    # The scrollbar's width is the library's 14 logical px scaled by the
+    # kernel (14 at 100, 28 at 200); the x-scale comparator rightly exempts
+    # these two HOT rects (their lengths track the scroll range, not 2x).
+    doc_thumb_w=$((14 * doc_scale / 100))
     for thumb in 1 2; do
         # shellcheck disable=SC2046
         set -- $(doc_hot "$out/doc-probe-$doc_scale.txt" 1 doc-thumb "$thumb")
-        [ "$#" = 4 ] && [ "$3" = 14 ] && [ "$4" -gt 0 ] ||
-            fail "x-doc-drag: thumb $thumb is not 14 device px wide at scale $doc_scale"
+        [ "$#" = 4 ] && [ "$3" = "$doc_thumb_w" ] && [ "$4" -gt 0 ] ||
+            fail "x-doc-drag: thumb $thumb is not $doc_thumb_w device px wide at scale $doc_scale"
     done
     # shellcheck disable=SC2046
     set -- $(doc_hot "$out/doc-probe-$doc_scale.txt" 1 doc-prose 1)
