@@ -22,7 +22,7 @@
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
 # Library translation units: 27 core units (the version record among them),
-# 9 element units and 1 effect unit.
+# 9 element units and 4 effect units.
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
@@ -42,7 +42,10 @@ RMGUI_SRCS = \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
     rmgui/elements/window_frame.c \
-    rmgui/effects/motion.c
+    rmgui/effects/motion.c \
+    rmgui/effects/layer.c \
+    rmgui/effects/particle.c \
+    rmgui/effects/backdrop.c
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
 # (basenames are unique); consumers include <rmgui/rmgui.h> or any single
@@ -58,7 +61,10 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
     rmgui/elements/field.h rmgui/elements/context_menu.h \
     rmgui/elements/window_frame.h \
-    rmgui/effects/motion.h
+    rmgui/effects/motion.h \
+    rmgui/effects/layer.h \
+    rmgui/effects/particle.h \
+    rmgui/effects/backdrop.h
 
 # Implementation seams; never installed, never included by a consumer.
 RMGUI_PRIVATE_HEADERS = \
