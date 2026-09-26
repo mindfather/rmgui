@@ -36,12 +36,12 @@
  *
  * Text is `length` bytes of strict UTF-8 (no terminator is read); each
  * ill-formed maximal subpart counts as one U+FFFD. The repertoire is
- * printable ASCII, U+0080..U+017F, U+2022 and U+FFFD. A codepoint outside
- * the repertoire, or absent from the face, is drawn and measured as the
- * face's U+FFFD when the face has one, otherwise as a box the width of the
- * face's '?'. Measurements, fits and painting use the same advances,
- * including the face's kerning, so the width of a run is the distance its
- * drawing advances the pen. */
+ * printable ASCII, U+0080..U+017F, U+2010..U+2015, U+2018..U+201F,
+ * U+2022, U+2026 and U+FFFD. A codepoint outside the repertoire, or absent
+ * from the face, is drawn and measured as the face's U+FFFD when the face has
+ * one, otherwise as a box the width of the face's '?'. Measurements, fits
+ * and painting use the same advances, including the face's kerning, so the
+ * width of a run is the distance its drawing advances the pen. */
 #ifndef RMGUI_FONT_H
 #define RMGUI_FONT_H
 
@@ -53,7 +53,7 @@
 /* Bytes of caller storage one font occupies: the exact size of the
  * library's font state rounded up to max_align_t (the archive refuses to
  * build when they disagree). */
-#define RMGUI_FONT_BYTES (sizeof(void *) == 8 ? 25024u : 20872u)
+#define RMGUI_FONT_BYTES (sizeof(void *) == 8 ? 25120u : 20960u)
 
 /* One font: an installed face and its glyph cache. Opaque; callers only
  * allocate it (any storage duration), pass its address and zero it. */

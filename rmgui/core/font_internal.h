@@ -22,10 +22,13 @@
 
 /* Repertoire slots: every codepoint maps to exactly one slot. */
 #define RMGUI_FONT_SLOT_LATIN 95u        /* U+0080 -> first Latin slot */
-#define RMGUI_FONT_SLOT_BULLET 351u      /* U+2022 */
-#define RMGUI_FONT_SLOT_REPLACEMENT 352u /* U+FFFD */
-#define RMGUI_FONT_SLOT_OTHER 353u       /* any codepoint outside the repertoire */
-#define RMGUI_FONT_SLOTS 354u
+#define RMGUI_FONT_SLOT_DASH 351u        /* U+2010..U+2015 */
+#define RMGUI_FONT_SLOT_QUOTE 357u       /* U+2018..U+201F */
+#define RMGUI_FONT_SLOT_BULLET 365u      /* U+2022 */
+#define RMGUI_FONT_SLOT_ELLIPSIS 366u    /* U+2026 */
+#define RMGUI_FONT_SLOT_REPLACEMENT 367u /* U+FFFD */
+#define RMGUI_FONT_SLOT_OTHER 368u       /* any codepoint outside the repertoire */
+#define RMGUI_FONT_SLOTS 369u
 #define RMGUI_FONT_REPLACEMENT 0xfffdu
 
 #define RMGUI_FONT_FACE_MAX_BYTES (16u * 1024u * 1024u)
@@ -104,8 +107,14 @@ static inline unsigned rmgui__font_slot(uint32_t codepoint)
         return codepoint - 0x20u;
     if (codepoint - 0x80u <= 0x17fu - 0x80u)
         return RMGUI_FONT_SLOT_LATIN + (codepoint - 0x80u);
+    if (codepoint - 0x2010u <= 0x2015u - 0x2010u)
+        return RMGUI_FONT_SLOT_DASH + (codepoint - 0x2010u);
+    if (codepoint - 0x2018u <= 0x201fu - 0x2018u)
+        return RMGUI_FONT_SLOT_QUOTE + (codepoint - 0x2018u);
     if (codepoint == 0x2022u)
         return RMGUI_FONT_SLOT_BULLET;
+    if (codepoint == 0x2026u)
+        return RMGUI_FONT_SLOT_ELLIPSIS;
     if (codepoint == RMGUI_FONT_REPLACEMENT)
         return RMGUI_FONT_SLOT_REPLACEMENT;
     return RMGUI_FONT_SLOT_OTHER;

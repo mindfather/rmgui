@@ -180,6 +180,86 @@ static int check_isolation(const unsigned char *bytes, size_t length)
     return fail;
 }
 
+/* A supported punctuation codepoint uses its face glyph rather than the
+ * replacement used for unsupported and malformed UTF-8. Check the face's
+ * actual glyph availability instead of assuming every font includes it. */
+static int check_repertoire(const stbtt_fontinfo *own)
+{
+    static const unsigned codepoints[] = {
+        0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015,
+        0x2018, 0x2019, 0x201a, 0x201b, 0x201c, 0x201d, 0x201e, 0x201f,
+        0x2022, 0x2026
+    };
+    static const char replacement[] = "\xef\xbf\xbd";
+    static const char unsupported[] = "\xe2\x98\x83"; /* U+2603 */
+    static const char malformed[] = "\xe2\x80";      /* truncated three-byte sequence */
+    static unsigned char pixels[PROBE_BYTES], fallback[PROBE_BYTES];
+    rmgui_fb_t fb = {.width = PROBE_W, .height = PROBE_H, .pixels = pixels};
+    const int px = 32;
+    float scale = stbtt_ScaleForPixelHeight(own, (float)px);
+    int replacement_glyph = stbtt_FindGlyphIndex(own, 0xfffd);
+    int fallback_w = rmgui_font_measure(&g_font, replacement, 3, px);
+    int distinct_dash = 0, distinct_quote = 0, distinct_ellipsis = 0;
+    int fail = 0;
+
+    paint(&g_font, &fb, replacement, px);
+    memcpy(fallback, pixels, PROBE_BYTES);
+    const char *fallbacks[] = {unsupported, malformed};
+    const size_t lengths[] = {3, 2};
+    for (size_t i = 0; i < 2; ++i) {
+        if (rmgui_font_measure(&g_font, fallbacks[i], lengths[i], px) != fallback_w ||
+            rmgui_font_fit(&g_font, fallbacks[i], lengths[i], px, fallback_w) != lengths[i]) {
+            printf("FAIL unsupported or malformed UTF-8 did not fit replacement width\n");
+            ++fail;
+        }
+        paint(&g_font, &fb, fallbacks[i], px);
+        if (memcmp(fallback, pixels, PROBE_BYTES) != 0) {
+            printf("FAIL unsupported or malformed UTF-8 did not paint replacement\n");
+            ++fail;
+        }
+    }
+    for (size_t i = 0; i < sizeof codepoints / sizeof codepoints[0]; ++i) {
+        unsigned cp = codepoints[i];
+        char text[4] = {(char)0xe2, (char)(0x80u | (cp >> 6 & 0x3fu)),
+                        (char)(0x80u | (cp & 0x3fu)), 0};
+        int glyph = stbtt_FindGlyphIndex(own, (int)cp);
+        int advance = 0, expected = fallback_w;
+        if (glyph != 0) {
+            stbtt_GetGlyphHMetrics(own, glyph, &advance, NULL);
+            expected = (int)((float)advance * scale + 0.5f);
+            if (expected < 1)
+                expected = 1;
+        }
+        int measured = rmgui_font_measure(&g_font, text, 3, px);
+        if (measured != expected ||
+            rmgui_font_fit(&g_font, text, 3, px, measured) != 3 ||
+            rmgui_font_fit(&g_font, text, 3, px, measured - 1) != 0) {
+            printf("FAIL U+%04X: width/fit %d, face expected %d\n", cp, measured, expected);
+            ++fail;
+        }
+        paint(&g_font, &fb, text, px);
+        int different = measured != fallback_w ||
+                        memcmp(fallback, pixels, PROBE_BYTES) != 0;
+        if (glyph == 0 && different) {
+            printf("FAIL absent U+%04X did not use replacement\n", cp);
+            ++fail;
+        }
+        if (glyph != 0 && glyph != replacement_glyph && different) {
+            if (cp <= 0x2015u)
+                distinct_dash = 1;
+            else if (cp <= 0x201fu)
+                distinct_quote = 1;
+            else if (cp == 0x2026u)
+                distinct_ellipsis = 1;
+        }
+    }
+    if (!distinct_dash || !distinct_quote || !distinct_ellipsis) {
+        printf("FAIL face has no distinguishable dash, quote or ellipsis glyph\n");
+        ++fail;
+    }
+    return fail;
+}
+
 int main(int argc, char **argv)
 {
     stbtt_fontinfo own;
@@ -216,12 +296,13 @@ int main(int argc, char **argv)
         printf("FAIL rmgui_font_measure returned %d beside a second stb\n", measured);
         return 1;
     }
-    fail = check_churn() + check_wrap() + check_isolation(bytes, length);
+    fail = check_repertoire(&own) + check_churn() + check_wrap() +
+           check_isolation(bytes, length);
     rmgui_font_fini(&g_font);
     if (fail != 0)
         return 1;
     printf("stb_provider: consumer stb (advance %d units) and rmgui font "
-           "(\"MMMM\" = %d px) coexist in one link; glyph cache, wrap and "
-           "font isolation contracts PASS\n", own_advance, measured);
+           "(\"MMMM\" = %d px) coexist in one link; repertoire, glyph cache, "
+           "wrap and font isolation contracts PASS\n", own_advance, measured);
     return 0;
 }

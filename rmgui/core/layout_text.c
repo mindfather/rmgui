@@ -17,13 +17,13 @@ int rmgui__layout_measure_text(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
 }
 
 /* Binary search over byte offsets, each snapped down to a UTF-8 boundary:
- * the largest boundary whose prefix width plus the "..." width fits wins.
+ * the largest boundary whose prefix width plus the U+2026 width fits wins.
  * Candidate prefixes are NUL-terminated in the kernel's text scratch. */
 int rmgui__layout_measure_ellipsis(rmgui_layout_t *k, const rmgui_layout_entry_t *e,
                                    int max_w, int natural_h, int *out_w, int *out_h,
                                    unsigned *out_bytes, uint8_t *out_ellipsis)
 {
-    static const char ellipsis[] = "...";
+    static const char ellipsis[] = "\xe2\x80\xa6";
     const char *text = e->text ? e->text : "";
     size_t len = strlen(text), lo = 0, hi, best = 0;
     int ellipsis_w = 0, ellipsis_h = 0, best_w, best_h;

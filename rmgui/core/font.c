@@ -55,10 +55,16 @@ static unsigned slot_codepoint(unsigned slot)
 {
     if (slot < RMGUI_FONT_SLOT_LATIN)
         return 0x20u + slot;
-    if (slot < RMGUI_FONT_SLOT_BULLET)
+    if (slot < RMGUI_FONT_SLOT_DASH)
         return 0x80u + (slot - RMGUI_FONT_SLOT_LATIN);
+    if (slot < RMGUI_FONT_SLOT_QUOTE)
+        return 0x2010u + (slot - RMGUI_FONT_SLOT_DASH);
+    if (slot < RMGUI_FONT_SLOT_BULLET)
+        return 0x2018u + (slot - RMGUI_FONT_SLOT_QUOTE);
     if (slot == RMGUI_FONT_SLOT_BULLET)
         return 0x2022u;
+    if (slot == RMGUI_FONT_SLOT_ELLIPSIS)
+        return 0x2026u;
     return RMGUI_FONT_REPLACEMENT;
 }
 
