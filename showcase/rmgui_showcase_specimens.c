@@ -493,6 +493,13 @@ int collect_hotspots(void)
             page = g.page;
             label = page_label_of(g.page);
             break;
+        case ROLE_IMPORT:
+            if (!snapshot->nodes[i].visible || snapshot->nodes[i].clipped)
+                continue;
+            kind = "import";
+            page = g.page;
+            label = "IMPORT KDL";
+            break;
         default:
             continue;
         }

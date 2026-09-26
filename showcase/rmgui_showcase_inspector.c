@@ -437,6 +437,29 @@ static int add_list(int column, const char *prose, size_t *rows)
     return 0;
 }
 
+/* An import request is an in-canvas action; the size is the host's current
+ * device framebuffer and UI scale, recalculated when the tree rebuilds. */
+static int add_interface_import(int rows)
+{
+    rmgui_layout_node_t button = node_new(node_id(TAG_ACTION, 4u),
+                                          RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    size_t index = 0;
+    int slot = -1;
+    const char *size = text_slot(&slot,
+                                 "Device %dx%d  Logical %dx%d  Scale %d%%",
+                                 g.fb.width, g.fb.height,
+                                 (int)((int64_t)g.fb.width * 100 / g.scale_percent),
+                                 (int)((int64_t)g.fb.height * 100 / g.scale_percent),
+                                 g.scale_percent);
+    button.preferred_w = dpx(ACTION_W);
+    button.preferred_h = dpx(ACTION_H);
+    button.focusable = 1;
+    if (node_append(&button, rows, &index) != 0)
+        return -1;
+    g.roles[index].role = ROLE_IMPORT;
+    return add_label(rows, size, slot, 1, dpx(ACTION_H), NULL);
+}
+
 /* RESET reinstalls the loaded declaration; EXPORT writes the live one as
  * KDL and round-trips it. */
 static int add_actions(int column)
@@ -466,10 +489,8 @@ static int add_actions(int column)
 /*
  * The inspector column the Settings window holds: the group tabs, the open
  * tab's rows in one scrolled list — one control row per schema field of the
- * group, or the INTERFACE tab's choice rows (the Colour scheme that
- * recolours the whole sheet, the Interface font class it is set in, and the
- * font each class is assigned) — and the two actions that make the page a
- * playground rather than a viewer.
+ * group, or the INTERFACE tab's font and scheme choices, import request, and
+ * current sheet size — and the fixed RESET and EXPORT actions.
  *
  * The column fills the window's content and the list takes the height the
  * strip and the actions leave. Its LABELS stay intrinsic, so the width a
@@ -523,7 +544,8 @@ int add_inspector(int parent)
                  &rows) != 0)
         return -1;
     if (interface) {
-        if (settings_choices_build((int)rows) != 0)
+        if (settings_choices_build((int)rows) != 0 ||
+            add_interface_import((int)rows) != 0)
             return -1;
     } else {
         for (i = 0; i < total; ++i) {

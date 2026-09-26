@@ -33,11 +33,16 @@
 (function () {
   var canvas = document.getElementById('rmgui-canvas');
   var importer = document.getElementById('rmgui-import');
-  var status = document.getElementById('rmgui-status');
+  var errorBox = document.getElementById('rmgui-error');
 
   function report(state, text) {
-    status.dataset.state = state;
-    status.textContent = text;
+    if (state !== 'failed' && state !== 'refused') return;
+    errorBox.textContent = text;
+    errorBox.hidden = false;
+  }
+  function clearReport() {
+    errorBox.hidden = true;
+    errorBox.textContent = '';
   }
 
   /*
@@ -106,11 +111,7 @@
      * being fixed at load. Nothing here decides a layout.
      */
     function sheetSize() {
-      var band = status.getBoundingClientRect().height;
-      return {
-        width: Math.floor(window.innerWidth - 24),
-        height: Math.floor(window.innerHeight - band - 24),
-      };
+      return {width: window.innerWidth, height: window.innerHeight};
     }
 
     /* The blit target follows the host's sheet: a backing store of exactly
@@ -137,6 +138,7 @@
         return;
       }
       resizeFailed = false;
+      clearReport();
       follow(dpr);
       kick();
     }
@@ -187,7 +189,7 @@
     /* The inverse transport of `deliver`: bytes in. The host owns the decode,
      * the validation, the install and the refusal — this moves a string into
      * the module's memory and reads nothing out of it. */
-    function accept(text) {
+    function accept(text, pasted) {
       var bytes = module.lengthBytesUTF8(text);
       var buffer = module._malloc(bytes + 1);
       if (buffer === 0) {
@@ -195,7 +197,10 @@
         return;
       }
       module.stringToUTF8(text, buffer, bytes + 1);
-      module._rmgui_showcase_install_text(buffer, bytes);
+      if (pasted)
+        module._rmgui_showcase_paste_text(buffer, bytes);
+      else
+        module._rmgui_showcase_install_text(buffer, bytes);
       module._free(buffer);
       settle();
     }
@@ -218,7 +223,6 @@
      */
     function present(now) {
       var base;
-      var refusal;
       var wake;
       var dt = last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
       scheduled = false;
@@ -240,16 +244,6 @@
       context.putImageData(image, 0, 0);
       deliver();
       syncClipboard();
-      /* The host's refusal is painted in its own status band; the page's
-       * status line repeats the host's words rather than inventing any. */
-      refusal = module.UTF8ToString(module._rmgui_showcase_diagnostic());
-      if (refusal.length > 0)
-        report('refused', 'the host refused that declaration: ' + refusal);
-      else if (clipboardRefusal.length > 0)
-        report('refused', clipboardRefusal);
-      else
-        report('ready',
-               module.UTF8ToString(module._rmgui_showcase_summary_line()));
       ++presented;
       due = wake;
       if (wake === 0) {
@@ -298,6 +292,7 @@
       try {
         navigator.clipboard.writeText(text).then(function () {
           clipboardRefusal = '';
+          clearReport();
         }, function (error) {
           clipboardRefusal = 'the browser refused the clipboard write: ' + error;
           report('refused', clipboardRefusal);
@@ -313,6 +308,15 @@
     function settle() {
       syncClipboard();
       kick();
+    }
+
+    /* The chooser needs the trusted event's activation, not a later frame. */
+    var requestedSerial = module._rmgui_showcase_import_serial() >>> 0;
+    function requestImport() {
+      var serial = module._rmgui_showcase_import_serial() >>> 0;
+      if (serial === requestedSerial) return;
+      requestedSerial = serial;
+      importer.click();
     }
 
     /* Every event hands its input to the host, then asks for one frame. Only
@@ -338,6 +342,7 @@
       if (event.button !== 0) return;
       module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 0);
+      requestImport();
       settle();
     });
     canvas.addEventListener('contextmenu', function (event) {
@@ -388,6 +393,7 @@
       if (name in KEYS) {
         event.preventDefault();
         module._rmgui_showcase_key(KEYS[name], modsOf(event));
+        requestImport();
         settle();
         return;
       }
@@ -414,16 +420,23 @@
       if (!file) return;
       reader = new FileReader();
       reader.addEventListener('load', function () {
+        importer.value = '';
+        clearReport();
         accept(String(reader.result));
+      });
+      reader.addEventListener('error', function () {
+        importer.value = '';
+        report('failed', 'the browser could not read the selected file');
       });
       reader.readAsText(file);
     });
     document.addEventListener('paste', function (event) {
+      if (document.activeElement !== canvas || event.target !== canvas) return;
       var text = event.clipboardData
           ? event.clipboardData.getData('text/plain') : '';
       if (!text) return;
       event.preventDefault();
-      accept(text);
+      accept(text, true);
     });
 
     /* A receipt reader for browser tests. It returns the C host's own
@@ -473,6 +486,7 @@
         return module.UTF8ToString(module._rmgui_showcase_export_text());
       },
       exportSerial: function () { return module._rmgui_showcase_export_serial(); },
+      importSerial: function () { return module._rmgui_showcase_import_serial(); },
       group: function () { return module._rmgui_showcase_group(); },
       groupLabel: function (group) {
         return module.UTF8ToString(module._rmgui_showcase_group_label(group));

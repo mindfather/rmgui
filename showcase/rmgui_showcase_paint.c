@@ -644,7 +644,8 @@ void paint(const rmgui_style_snapshot_t *style)
         case ROLE_VAR_STEP:
         case ROLE_VAR_CYCLE:
         case ROLE_RESET:
-        case ROLE_EXPORT: {
+        case ROLE_EXPORT:
+        case ROLE_IMPORT: {
             /* Every inspector action is a BUTTON specimen too: editing the
              * button template restyles the controls that edit it, which is
              * the most direct demonstration the page can give. */
@@ -655,6 +656,8 @@ void paint(const rmgui_style_snapshot_t *style)
                 text = text_style_name_of(g.variables[role->variable].value);
             else if (role->role == ROLE_RESET)
                 text = "RESET";
+            else if (role->role == ROLE_IMPORT)
+                text = "IMPORT KDL";
             else
                 text = "EXPORT KDL";
             if (resolve(RMGUI_STYLE_CLASS_BUTTON, host_states(index), &rs) != 0)

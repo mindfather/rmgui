@@ -460,6 +460,9 @@ static void receipt(void)
     (void)snprintf(line, sizeof line, "EXPORT %s",
                    rmgui_showcase_export_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "IMPORT serial=%u",
+                   rmgui_showcase_import_serial());
+    emit(line);
     (void)snprintf(line, sizeof line, "INPUT %s", rmgui_showcase_input_line());
     emit(line);
     (void)snprintf(line, sizeof line, "SETTINGS %s",

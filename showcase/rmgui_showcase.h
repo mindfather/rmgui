@@ -510,6 +510,10 @@ const char *rmgui_showcase_font_class_line(int font_class);
  * declaration; the previous generation stays installed.
  */
 int rmgui_showcase_install_text(const char *text, size_t length);
+/* Paste into the focused text control unless the bytes decode as a complete
+ * style declaration. Without a focused text control, a rejected declaration
+ * reports its diagnostic like install_text. Returns -1 on install refusal. */
+int rmgui_showcase_paste_text(const char *text, size_t length);
 /* The last install refusal or round-trip failure; "" when nothing failed. */
 const char *rmgui_showcase_diagnostic(void);
 int rmgui_showcase_edit_count(void);
@@ -523,6 +527,9 @@ int rmgui_showcase_edit_count(void);
 int rmgui_showcase_export(void);
 int rmgui_showcase_export_ok(void);
 int rmgui_showcase_export_serial(void);
+/* Increments once per activation of the Settings INTERFACE import button.
+ * The host uses the change to request a file; this function performs no I/O. */
+unsigned rmgui_showcase_import_serial(void);
 const char *rmgui_showcase_export_text(void);
 const char *rmgui_showcase_export_filename(void);
 const char *rmgui_showcase_export_line(void);

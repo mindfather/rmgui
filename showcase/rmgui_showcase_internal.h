@@ -162,6 +162,7 @@ typedef enum {
     ROLE_VAR_VALUE,   /* the live value: a readout at rest, a field focused */
     ROLE_RESET,
     ROLE_EXPORT,
+    ROLE_IMPORT,     /* in-canvas import request; the host opens the picker */
     ROLE_STATUS,      /* generation, edit count, export verdict, diagnostic */
     ROLE_EXHIBIT,     /* a page-hook cell: the page's hooks paint and route it */
     ROLE_SETTINGS,    /* the Settings window node: settings_paint paints it */
@@ -588,6 +589,7 @@ struct showcase_state {
     size_t export_bytes;
     int export_ok;
     int export_serial;
+    unsigned import_serial;
 
     /* The showcase clipboard: the last text a page copied, NUL-terminated,
      * and a serial bumped on every copy so a host can forward it once. */

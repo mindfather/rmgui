@@ -943,6 +943,11 @@ const char *rmgui_showcase_scale_line(void)
     return g.line;
 }
 
+unsigned rmgui_showcase_import_serial(void)
+{
+    return g.import_serial;
+}
+
 int rmgui_showcase_context_click(int x, int y)
 {
     const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(&g.kernel);

@@ -50,6 +50,7 @@ int interactive_at(int x, int y)
         case ROLE_VAR_VALUE:
         case ROLE_RESET:
         case ROLE_EXPORT:
+        case ROLE_IMPORT:
         case ROLE_CHOICE:
         case ROLE_CHOICE_OPTION:
             interactive = 1;
@@ -127,6 +128,7 @@ static target_t target_of(int index)
     case ROLE_VAR_CYCLE:
     case ROLE_RESET:
     case ROLE_EXPORT:
+    case ROLE_IMPORT:
         return TARGET_HOST;
     default:
         return TARGET_NONE;
@@ -515,6 +517,9 @@ static void activate_host(int index)
     case ROLE_EXPORT:
         (void)rmgui_showcase_export();
         break;
+    case ROLE_IMPORT:
+        ++g.import_serial;
+        break;
     case ROLE_VAR_VALUE:
     case ROLE_NONE:
     default:
@@ -855,4 +860,22 @@ void rmgui_showcase_text(const char *utf8)
     in.u.text.utf8 = utf8;
     in.u.text.length = strlen(utf8);
     (void)deliver(g.focus_target, g.focus_exhibit, &in);
+}
+
+int rmgui_showcase_paste_text(const char *text, size_t length)
+{
+    if (!g.ready || text == NULL)
+        return -1;
+    if (g.focus_target == TARGET_VALUE || g.focus_target == TARGET_EXHIBIT ||
+        (g.focus_target == TARGET_LIVE &&
+         live_class() == RMGUI_STYLE_CLASS_FIELD)) {
+        rmgui_style_snapshot_t decoded;
+        char error[RMGUI_STYLE_ERROR_CAP];
+        if (rmgui_style_decode_kdl(text, length, &decoded, error,
+                                   sizeof error) != 0) {
+            rmgui_showcase_text(text);
+            return 0;
+        }
+    }
+    return rmgui_showcase_install_text(text, length);
 }
