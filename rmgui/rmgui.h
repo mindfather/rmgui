@@ -62,14 +62,14 @@
 
 /* Version of the headers being compiled against. */
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 2
-#define RMGUI_VERSION_PATCH 1
-#define RMGUI_VERSION_STRING "0.2.1"
+#define RMGUI_VERSION_MINOR 3
+#define RMGUI_VERSION_PATCH 0
+#define RMGUI_VERSION_STRING "0.3.0"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly. Headers and archive
  * agree exactly when rmgui_abi_version() == RMGUI_ABI_VERSION. */
-#define RMGUI_ABI_VERSION 2
+#define RMGUI_ABI_VERSION 3
 
 /* The version the linked archive was built as: a static NUL-terminated
  * "MAJOR.MINOR.PATCH" string, never NULL. */

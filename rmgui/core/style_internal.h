@@ -217,8 +217,8 @@
     INT(S, inner_border_inset, "inner-border-inset", window.inner_border_inset, 0, 16, 0u) \
     INT(S, title_button_margin_right, "title-button-margin-right", window.title_button_margin_right, 0, 16, 0u) \
     INT(S, title_button_bevel_width, "title-button-bevel-width", window.title_button_bevel_width, 0, 16, 0u) \
-    INT(S, card_close_margin_right, "card-close-margin-right", window.card_close_margin_right, 0, 100, 0u) \
-    INT(S, card_close_size, "card-close-size", window.card_close_size, 1, 100, 0u) \
+    INT(S, card_close_margin_right_pct, "card-close-margin-right-pct", window.card_close_margin_right_pct, 0, 100, 0u) \
+    INT(S, card_close_size_pct, "card-close-size-pct", window.card_close_size_pct, 1, 100, 0u) \
     INT(S, resize_corner_size, "resize-corner-size", window.resize_corner_size, 1, 48, 0u) \
     INT(S, resize_edge_width, "resize-edge-width", window.resize_edge_width, 1, 16, 0u) \
     TEXT(S, text_style, "text-style", window.text_style) \

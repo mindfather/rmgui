@@ -38,7 +38,7 @@
  * publishes that record.
  *
  * Export is the other half of "see what would be produced": the page encodes
- * the live declaration as schema-1 KDL and verifies decode(encode(s)) == s
+ * the live declaration as schema-2 KDL and verifies decode(encode(s)) == s
  * with the real decoder before offering the bytes, so a broken round trip is
  * visible ON the page rather than discovered in a file later.
  *
@@ -370,31 +370,26 @@ const char *rmgui_showcase_exhibit_line(int index);
 int rmgui_showcase_exhibit_dropped(void);
 
 /*
- * The style-variable playground. One control row per schema field of the
- * selected group; a group is either the shared tokens or the live page's own
- * template, so "which variables" is answered by the table and by the page,
- * never by a hand-written list here. The last group of every page is
- * INTERFACE: the colour scheme and the fonts, and no schema field.
+ * The style-variable playground. One control row per schema-2 field in the
+ * selected group: shared tokens, one live page class, the WINDOW page's
+ * DESKTOP section, or INTERFACE (scheme, fonts and import). The schema table
+ * determines the rows; none is silently omitted.
  */
 typedef enum {
     RMGUI_VAR_INT,
     RMGUI_VAR_COLOR,
-    RMGUI_VAR_TEXT_STYLE
+    RMGUI_VAR_TEXT_STYLE,
+    RMGUI_VAR_SPRING
 } rmgui_var_kind_t;
 
 typedef struct {
-    /* "button.normal", "tokens.spacing.md": section name plus field. This is
-     * the row's IDENTITY, which a receipt consumer matches on. */
+    /* "button.background", "spacing.md": schema-2 section and field. */
     char label[RMGUI_SHOWCASE_LABEL_CAP];
-    /*
-     * What the inspector PAINTS beside the control: the field alone, because
-     * the group header already names the section. The prefix is
-     * what pushed `window_frame.control_face_inset` past its cell.
-     */
+    /* The field name shown beside the control; the group names its section. */
     char field[RMGUI_SHOWCASE_LABEL_CAP];
     rmgui_var_kind_t kind;
     int minimum, maximum;     /* the range rmgui_style_validate enforces */
-    int value;                /* INT and TEXT_STYLE rows */
+    int value;                /* INT, TEXT_STYLE and SPRING rows */
     unsigned char rgba[4];    /* COLOR rows */
     rmgui_rect_t rect;           /* the arranged row */
     rmgui_rect_t label_rect;     /* the arranged label */
@@ -502,7 +497,7 @@ const char *rmgui_showcase_font_line(void);
  */
 const char *rmgui_showcase_font_class_line(int font_class);
 /*
- * Load a declaration from schema-1 KDL bytes: decode with the real decoder,
+ * Load a declaration from schema-2 KDL bytes: decode with the real decoder,
  * install it, and make it the declaration RESET restores. This is the inverse
  * of the export, so an exported file can be handed back to the page (which is
  * how a gate proves the export reproduces the sheet it came from). Returns -1
@@ -519,7 +514,7 @@ const char *rmgui_showcase_diagnostic(void);
 int rmgui_showcase_edit_count(void);
 
 /*
- * Export: encode the installed declaration as schema-1 KDL and require
+ * Export: encode the installed declaration as schema-2 KDL and require
  * decode(encode(s)) == s before publishing the bytes. Returns 0 when the
  * round trip held. The serial lets a presentation host notice a new export
  * without polling the text.

@@ -11,20 +11,20 @@ static int is_button(const rmgui_layout_entry_t *e)
     return e->kind == RMGUI_LAYOUT_NODE_KIND_BUTTON;
 }
 
-int rmgui__layout_max_outer_w(const rmgui_layout_entry_t *e)
+int rmgui__layout_max_outer_w(const rmgui_layout_entry_t *e, int scale_percent)
 {
     if (!is_button(e))
         return e->max_w;
     return rmgui__layout_int((int64_t)e->max_w + e->pad_l + e->pad_r +
-                             rmgui__layout_reserve_w(e->overflow));
+                             rmgui__layout_reserve_w(e->overflow, scale_percent));
 }
 
-int rmgui__layout_max_outer_h(const rmgui_layout_entry_t *e)
+int rmgui__layout_max_outer_h(const rmgui_layout_entry_t *e, int scale_percent)
 {
     if (!is_button(e))
         return e->max_h;
     return rmgui__layout_int((int64_t)e->max_h + e->pad_t + e->pad_b +
-                             rmgui__layout_reserve_h(e->overflow));
+                             rmgui__layout_reserve_h(e->overflow, scale_percent));
 }
 
 /* A maximum below one source pixel grid still yields scale 1: the excess is
@@ -324,12 +324,14 @@ static int measure_content(rmgui_layout_t *k, size_t idx, int inner_w, int inner
  * BUTTON the maximum bounds the content box after the insets come off, so
  * padding grows the button instead of narrowing its label. */
 static void inner_box(const rmgui_layout_entry_t *n, int avail_w, int avail_h,
-                      int *inner_w, int *inner_h)
+                      int scale_percent, int *inner_w, int *inner_h)
 {
     int w = n->preferred_w > 0 ? n->preferred_w : avail_w;
     int h = n->preferred_h > 0 ? n->preferred_h : avail_h;
-    int64_t insets_w = (int64_t)n->pad_l + n->pad_r + rmgui__layout_reserve_w(n->overflow);
-    int64_t insets_h = (int64_t)n->pad_t + n->pad_b + rmgui__layout_reserve_h(n->overflow);
+    int64_t insets_w = (int64_t)n->pad_l + n->pad_r +
+                       rmgui__layout_reserve_w(n->overflow, scale_percent);
+    int64_t insets_h = (int64_t)n->pad_t + n->pad_b +
+                       rmgui__layout_reserve_h(n->overflow, scale_percent);
     if (is_button(n)) {
         w = rmgui__layout_avail_less(w, insets_w);
         h = rmgui__layout_avail_less(h, insets_h);
@@ -362,22 +364,26 @@ int rmgui__layout_measure_node(rmgui_layout_t *k, size_t idx, int avail_w, int a
         *out_h = n->measured_h;
         return 0;
     }
-    inner_box(n, avail_w, avail_h, &inner_w, &inner_h);
+    inner_box(n, avail_w, avail_h, k->scale_percent, &inner_w, &inner_h);
     if ((n->preferred_w <= 0 || n->preferred_h <= 0) &&
         measure_content(k, idx, inner_w, inner_h, &content_w, &content_h) != 0)
         return -1;
     w = n->preferred_w > 0 ? n->preferred_w
-        : (int64_t)content_w + n->pad_l + n->pad_r + rmgui__layout_reserve_w(n->overflow);
+        : (int64_t)content_w + n->pad_l + n->pad_r +
+          rmgui__layout_reserve_w(n->overflow, k->scale_percent);
     h = n->preferred_h > 0 ? n->preferred_h
-        : (int64_t)content_h + n->pad_t + n->pad_b + rmgui__layout_reserve_h(n->overflow);
+        : (int64_t)content_h + n->pad_t + n->pad_b +
+          rmgui__layout_reserve_h(n->overflow, k->scale_percent);
     if (w < n->min_w) w = n->min_w;
     if (h < n->min_h) h = n->min_h;
     if (!(n->kind == RMGUI_LAYOUT_NODE_KIND_IMAGE &&
           n->image_fit == RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE)) {
-        if ((n->max_bound & RMGUI_LAYOUT_BOUND_W) && w > rmgui__layout_max_outer_w(n))
-            w = rmgui__layout_nonneg(rmgui__layout_max_outer_w(n));
-        if ((n->max_bound & RMGUI_LAYOUT_BOUND_H) && h > rmgui__layout_max_outer_h(n))
-            h = rmgui__layout_nonneg(rmgui__layout_max_outer_h(n));
+        if ((n->max_bound & RMGUI_LAYOUT_BOUND_W) &&
+            w > rmgui__layout_max_outer_w(n, k->scale_percent))
+            w = rmgui__layout_nonneg(rmgui__layout_max_outer_w(n, k->scale_percent));
+        if ((n->max_bound & RMGUI_LAYOUT_BOUND_H) &&
+            h > rmgui__layout_max_outer_h(n, k->scale_percent))
+            h = rmgui__layout_nonneg(rmgui__layout_max_outer_h(n, k->scale_percent));
     }
     *out_w = rmgui__layout_int(w);
     *out_h = rmgui__layout_int(h);

@@ -129,10 +129,9 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 #define IMAGE_W 64
 #define IMAGE_H 48
 
-/* Group 0 is the shared tokens (three schema sections); groups 1.. are the
- * templates of the classes this page hosts; the last group is INTERFACE (the
- * colour scheme and the fonts, no schema field). Splitting the schema this
- * way is what keeps the arranged tree under RMGUI_LAYOUT_MAX_NODES. */
+/* Group 0 is shared tokens; class groups follow. WINDOW adds DESKTOP after
+ * its class group. INTERFACE is last (scheme, fonts, import; no schema rows).
+ * Paging the schema keeps the arranged tree under RMGUI_LAYOUT_MAX_NODES. */
 #define GROUP_SHARED 0
 
 typedef enum {
@@ -728,12 +727,13 @@ extern const named_t PARTICLE_SHAPE_NAMES[3];
 extern const named_t SCROLL_AXES_NAMES[3];
 extern const named_t SCROLL_VISIBILITY_NAMES[3];
 extern const named_t STYLE_CLASS_NAMES[RMGUI_STYLE_CLASS_COUNT];
-extern const named_t STYLE_FIELD_KIND_NAMES[3];
+extern const named_t STYLE_FIELD_KIND_NAMES[4];
 extern const named_t STYLE_SCHEME_NAMES[RMGUI_STYLE_SCHEME_COUNT];
 extern const named_t STYLE_SECTION_NAMES[RMGUI_STYLE_SECTION_COUNT];
 extern const named_t STYLE_SYNTAX_NAMES[RMGUI_STYLE_SYNTAX_COUNT];
 extern const named_t STYLE_STATE_NAMES[RMGUI_STYLE_STATE_FLAG_COUNT];
 extern const named_t STYLE_TEXT_NAMES[RMGUI_STYLE_TEXT_COUNT];
+extern const named_t STYLE_SPRING_NAMES[RMGUI_STYLE_SPRING_COUNT];
 extern const named_t TAB_FOCUS_NAMES[2];
 extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];

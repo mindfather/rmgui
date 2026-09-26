@@ -22,6 +22,7 @@ typedef enum {
     ROW_LIMIT,      /* LIMITS[arg] */
     ROW_VOCABULARY, /* VOCABULARY[arg] */
     ROW_FIELD_KIND, /* the rmgui_style_field_kind_t arg */
+    ROW_SPRING,     /* named spring preset */
     ROW_SECTION     /* the rmgui_style_section_t arg, and the class `served` */
 } row_kind_t;
 
@@ -36,7 +37,8 @@ typedef enum {
 /* The enum sizes: each is the count of its type's constants. */
 static const limit_t VOCABULARY[] = {
     LIMIT(RMGUI_STYLE_CLASS_COUNT), LIMIT(RMGUI_STYLE_SECTION_COUNT),
-    LIMIT(RMGUI_STYLE_TEXT_COUNT), LIMIT(RMGUI_LAYOUT_NODE_KIND_COUNT)};
+    LIMIT(RMGUI_STYLE_TEXT_COUNT), LIMIT(RMGUI_STYLE_SPRING_COUNT),
+    LIMIT(RMGUI_LAYOUT_NODE_KIND_COUNT)};
 
 static struct {
     row_kind_t kind;
@@ -230,12 +232,25 @@ static int add_sections(int column,
                     SHOW(rmgui_style_schema_section_name)(section), count,
                     count == census[section] ? "" : " (census differs)",
                     served < 0
-                        ? "shared"
+                        ? (section == RMGUI_STYLE_SECTION_DESKTOP ? "desktop" : "shared")
                         : name_tail(name_of(STYLE_CLASS_NAMES,
                                             NAMES_COUNT(STYLE_CLASS_NAMES), served),
                                     CLASS_PREFIX)) != 0)
             return -1;
     }
+    return 0;
+}
+
+/* Paint each named spring preset, not just the number of presets. */
+static int add_springs(int column)
+{
+    size_t i;
+    if (add_row(column, ROW_HEADING, 0, -1, "Motion spring presets") != 0)
+        return -1;
+    for (i = 0; i < NAMES_COUNT(STYLE_SPRING_NAMES); ++i)
+        if (add_row(column, ROW_SPRING, STYLE_SPRING_NAMES[i].value, -1,
+                    "%s", STYLE_SPRING_NAMES[i].name) != 0)
+            return -1;
     return 0;
 }
 
@@ -279,7 +294,8 @@ static int build_about(int parent)
         add_builtin((int)panels[0]) != 0 ||
         add_vocabulary((int)panels[1]) != 0 ||
         add_census((int)panels[1], census) != 0 ||
-        add_sections((int)panels[2], census) != 0)
+        add_sections((int)panels[2], census) != 0 ||
+        add_springs((int)panels[0]) != 0)
         return -1;
     return add_limits((int)about);
 }
@@ -296,6 +312,10 @@ static void record_row(unsigned cell)
         break;
     case ROW_FIELD_KIND:
         (void)named(STYLE_FIELD_KIND_NAMES, NAMES_COUNT(STYLE_FIELD_KIND_NAMES),
+                    rows[cell].arg);
+        break;
+    case ROW_SPRING:
+        (void)named(STYLE_SPRING_NAMES, NAMES_COUNT(STYLE_SPRING_NAMES),
                     rows[cell].arg);
         break;
     case ROW_SECTION:

@@ -292,7 +292,7 @@ static int write_sheet(const char *path)
     return fclose(out) == 0 ? 0 : -1;
 }
 
-/* Raw schema-1 KDL, exactly the bytes the page offers for download. */
+/* Raw schema-2 KDL, exactly the bytes the page offers for download. */
 static int write_export(const char *path)
 {
     const char *text = rmgui_showcase_export_text();

@@ -18,13 +18,14 @@ static int align_offset(unsigned align, int extent, int size)
 }
 
 /* The node's content box: its box less padding and scrollbar reserve. */
-static rmgui_rect_t inner_rect(const rmgui_layout_entry_t *n, rmgui_rect_t box)
+static rmgui_rect_t inner_rect(const rmgui_layout_entry_t *n, rmgui_rect_t box,
+                               int scale_percent)
 {
     return rmgui__layout_rect(box.x + n->pad_l, box.y + n->pad_t,
         rmgui__layout_int((int64_t)box.w - n->pad_l - n->pad_r -
-                          rmgui__layout_reserve_w(n->overflow)),
+                          rmgui__layout_reserve_w(n->overflow, scale_percent)),
         rmgui__layout_int((int64_t)box.h - n->pad_t - n->pad_b -
-                          rmgui__layout_reserve_h(n->overflow)));
+                          rmgui__layout_reserve_h(n->overflow, scale_percent)));
 }
 
 static rmgui_rect_t clip_overflow(rmgui_rect_t clip, rmgui_rect_t box, unsigned overflow)
@@ -168,7 +169,7 @@ static int arrange_box(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_re
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     int horizontal = n->kind == RMGUI_LAYOUT_NODE_KIND_HBOX;
-    rmgui_rect_t in = inner_rect(n, box);
+    rmgui_rect_t in = inner_rect(n, box, k->scale_percent);
     int main_extent = horizontal ? in.w : in.h;
     int cross_extent = horizontal ? in.h : in.w;
     int sizes[RMGUI_LAYOUT_MAX_CHILDREN], crosses[RMGUI_LAYOUT_MAX_CHILDREN];
@@ -228,11 +229,11 @@ static int arrange_box(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_re
         int cross_pos;
         rmgui_rect_t r;
         if (horizontal && (e->max_bound & RMGUI_LAYOUT_BOUND_H) &&
-            cross_size > rmgui__layout_max_outer_h(e))
-            cross_size = rmgui__layout_nonneg(rmgui__layout_max_outer_h(e));
+            cross_size > rmgui__layout_max_outer_h(e, k->scale_percent))
+            cross_size = rmgui__layout_nonneg(rmgui__layout_max_outer_h(e, k->scale_percent));
         if (!horizontal && (e->max_bound & RMGUI_LAYOUT_BOUND_W) &&
-            cross_size > rmgui__layout_max_outer_w(e))
-            cross_size = rmgui__layout_nonneg(rmgui__layout_max_outer_w(e));
+            cross_size > rmgui__layout_max_outer_w(e, k->scale_percent))
+            cross_size = rmgui__layout_nonneg(rmgui__layout_max_outer_w(e, k->scale_percent));
         cross_pos = (horizontal ? in.y : in.x) + cross_lead +
                     align_offset(n->align, cross_avail, cross_size);
         r = horizontal ? rmgui__layout_rect(cursor + main_lead, cross_pos, main_size, cross_size)
@@ -248,7 +249,7 @@ static int arrange_grid(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     const rmgui_layout_grid_t *grid = &k->grids[n->grid - 1u];
-    rmgui_rect_t in = inner_rect(n, box);
+    rmgui_rect_t in = inner_rect(n, box, k->scale_percent);
     int widths[RMGUI_LAYOUT_GRID_MAX_COLUMNS];
     int heights[RMGUI_LAYOUT_MAX_CHILDREN];
     size_t columns = 0, col;
@@ -296,12 +297,9 @@ static int measure_scroll_content(rmgui_layout_t *k, int child, int scroll_x, in
                                       content_w, content_h);
 }
 
-/* Decides both scrollbars before measuring content at the extent it is
- * finally arranged against: a vertical bar narrows the viewport and, when x
- * does not scroll, may make width-dependent content taller; a horizontal bar
- * may call for a vertical one. At most three measurements, each cached.
- * `child` < 0 is no content: the viewport is empty, and only ALWAYS bars are
- * shown. */
+/* Resolve natural content against the final two bar reservations. Each
+ * measurement is cached; a mutually dependent bar pair gets at most five
+ * passes before arrangement refuses it. */
 static int scroll_viewport(rmgui_layout_t *k, int child, const rmgui_scroll_t *s,
                            rmgui_rect_t box, int *bar_v, int *bar_h,
                            int *content_w, int *content_h)
@@ -310,36 +308,30 @@ static int scroll_viewport(rmgui_layout_t *k, int child, const rmgui_scroll_t *s
     int scroll_y = s->axes == RMGUI_SCROLL_AXES_Y || s->axes == RMGUI_SCROLL_AXES_BOTH;
     int shown = s->scrollbar != RMGUI_SCROLL_VISIBILITY_HIDDEN;
     int always = s->scrollbar == RMGUI_SCROLL_VISIBILITY_ALWAYS;
-    int view_w = box.w, view_h = box.h;
-    *bar_v = shown && scroll_y && always;
-    *bar_h = shown && scroll_x && always;
+    int thickness = rmgui__layout_bar_width(k->scale_percent);
+    int pass;
+    *bar_v = child >= 0 && shown && scroll_y && always;
+    *bar_h = child >= 0 && shown && scroll_x && always;
     *content_w = *content_h = 0;
     if (child < 0)
         return 0;
-    if (*bar_v) view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
-    if (*bar_h) view_h = rmgui__layout_nonneg(box.h - RMGUI_SCROLL_BAR_WIDTH);
-    if (measure_scroll_content(k, child, scroll_x, scroll_y, view_w, view_h,
-                               content_w, content_h) != 0)
-        return -1;
-    if (shown && scroll_y && !*bar_v && *content_h > view_h) {
-        *bar_v = 1;
-        view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
+    for (pass = 0; pass < 5; ++pass) {
+        int view_w = rmgui__layout_nonneg(box.w - (*bar_v ? thickness : 0));
+        int view_h = rmgui__layout_nonneg(box.h - (*bar_h ? thickness : 0));
+        int want_v, want_h;
         if (measure_scroll_content(k, child, scroll_x, scroll_y, view_w, view_h,
                                    content_w, content_h) != 0)
             return -1;
+        want_v = shown && scroll_y && *content_h > 0 &&
+                 (always || *content_h > view_h);
+        want_h = shown && scroll_x && *content_w > 0 &&
+                 (always || *content_w > view_w);
+        if (want_v == *bar_v && want_h == *bar_h)
+            return 0;
+        *bar_v = want_v;
+        *bar_h = want_h;
     }
-    if (shown && scroll_x && !*bar_h && *content_w > view_w) {
-        *bar_h = 1;
-        view_h = rmgui__layout_nonneg(box.h - RMGUI_SCROLL_BAR_WIDTH);
-        if (scroll_y && !*bar_v && *content_h > view_h) {
-            *bar_v = 1;
-            view_w = rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH);
-            if (measure_scroll_content(k, child, scroll_x, scroll_y, view_w, view_h,
-                                       content_w, content_h) != 0)
-                return -1;
-        }
-    }
-    return 0;
+    return -1;
 }
 
 /* A SCROLL node's single child scrolls inside the node's box. A bound node
@@ -349,10 +341,10 @@ static int arrange_scroll(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     rmgui_layout_snapshot_node_t *out = &rmgui__layout_back(k)->nodes[idx];
-    rmgui_scroll_t *s;
+    rmgui_scroll_t *s, next;
     rmgui_layout_scroll_bind_t *bind;
     int child = n->first_child, bar_v, bar_h, content_w, content_h;
-    int scroll_x, scroll_y, view_w, view_h;
+    int scroll_x, scroll_y, view_w, view_h, thickness;
     if (child >= 0 && rmgui__layout_is_hidden(&k->nodes[child])) {
         rmgui__layout_hide_subtree(k, (size_t)child);
         child = -1;
@@ -362,51 +354,46 @@ static int arrange_scroll(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui
                                             rmgui__layout_rect_intersect(clip, box));
     s = &k->scrolls[n->scroll - 1u];
     bind = &k->scroll_binds[n->scroll - 1u];
-    if (scroll_viewport(k, child, s, box, &bar_v, &bar_h, &content_w, &content_h) != 0)
+    next = *s;
+    next.scale_percent = k->scale_percent;
+    if (scroll_viewport(k, child, &next, box, &bar_v, &bar_h, &content_w, &content_h) != 0)
         return -1;
-    scroll_x = s->axes == RMGUI_SCROLL_AXES_X || s->axes == RMGUI_SCROLL_AXES_BOTH;
-    scroll_y = s->axes == RMGUI_SCROLL_AXES_Y || s->axes == RMGUI_SCROLL_AXES_BOTH;
-    view_w = bar_v ? rmgui__layout_nonneg(box.w - RMGUI_SCROLL_BAR_WIDTH) : box.w;
-    view_h = bar_h ? rmgui__layout_nonneg(box.h - RMGUI_SCROLL_BAR_WIDTH) : box.h;
-    s->offset_x = scroll_x ? rmgui__layout_clamp(s->offset_x, 0,
-                                                 rmgui__layout_nonneg(content_w - view_w)) : 0;
-    s->content_w = content_w;
-    s->viewport_w = view_w;
-    if (bar_v) {
-        rmgui_scroll_layout(s, content_h, view_h, box.x + view_w, box.y, view_h);
-    } else {
-        s->content_h = content_h;
-        s->viewport_h = view_h;
-        s->offset_y = scroll_y ? rmgui__layout_clamp(s->offset_y, 0,
-                                                     rmgui__layout_nonneg(content_h - view_h)) : 0;
-        s->bar_x = s->bar_y = s->bar_w = s->bar_h = 0;
-        s->thumb_x = s->thumb_y = s->thumb_w = s->thumb_h = 0;
-        s->drag_y = 0;
-    }
+    scroll_x = next.axes == RMGUI_SCROLL_AXES_X || next.axes == RMGUI_SCROLL_AXES_BOTH;
+    scroll_y = next.axes == RMGUI_SCROLL_AXES_Y || next.axes == RMGUI_SCROLL_AXES_BOTH;
+    thickness = rmgui__layout_bar_width(next.scale_percent);
+    view_w = rmgui__layout_nonneg(box.w - (bar_v ? thickness : 0));
+    view_h = rmgui__layout_nonneg(box.h - (bar_h ? thickness : 0));
+    rmgui_scroll_layout(&next, content_w, content_h, box);
+    if (next.viewport_w != view_w || next.viewport_h != view_h ||
+        (next.vertical.track.h > 0) != bar_v ||
+        (next.horizontal.track.w > 0) != bar_h)
+        return -1;
+    *s = next;
     bind->axes = (uint8_t)s->axes;
     bind->scrollbar = (uint8_t)s->scrollbar;
     bind->offset_x = s->offset_x;
     bind->offset_y = s->offset_y;
     out->content_w = content_w;
     out->content_h = content_h;
-    out->viewport_w = view_w;
-    out->viewport_h = view_h;
+    out->viewport_w = s->viewport_w;
+    out->viewport_h = s->viewport_h;
     if (child < 0)
         return 0;
     return arrange_node(k, (size_t)child,
         rmgui__layout_rect(box.x - s->offset_x, box.y - s->offset_y,
                            scroll_x && content_w > view_w ? content_w : view_w,
                            scroll_y && content_h > view_h ? content_h : view_h),
-        rmgui__layout_rect_intersect(clip, rmgui__layout_rect(box.x, box.y, view_w, view_h)));
+        rmgui__layout_rect_intersect(clip,
+                                    rmgui__layout_rect(box.x, box.y, view_w, view_h)));
 }
 
-/* Placement of an overlay child against its anchor, RMGUI_LAYOUT_OVERLAY_GAP
- * off the anchor edge, flipped to the opposite edge (keeping the gap) when it
- * would leave `area`, then clamped into `area`. */
+/* Place an anchored overlay one scaled gap from its anchor, flip when it
+ * would leave the layer, then clamp inside. Pointer placement has no gap. */
 static void place_overlay(const rmgui_layout_overlay_t *o, rmgui_rect_t anchor,
-                          rmgui_rect_t area, int cw, int ch, int *cx, int *cy)
+                          rmgui_rect_t area, int cw, int ch, int scale_percent,
+                          int *cx, int *cy)
 {
-    const int gap = RMGUI_LAYOUT_OVERLAY_GAP;
+    const int gap = (RMGUI_LAYOUT_OVERLAY_GAP * scale_percent + 50) / 100;
     switch (o->placement) {
     case RMGUI_LAYOUT_PLACE_ABOVE:
         *cx = anchor.x; *cy = anchor.y - gap - ch;
@@ -436,7 +423,7 @@ static int arrange_layer(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     const rmgui_layout_snapshot_t *s = rmgui__layout_back(k);
-    rmgui_rect_t area = inner_rect(n, box);
+    rmgui_rect_t area = inner_rect(n, box, k->scale_percent);
     int c;
     for (c = n->first_child; c >= 0; c = k->nodes[c].next_sibling) {
         const rmgui_layout_entry_t *e = &k->nodes[c];
@@ -451,18 +438,20 @@ static int arrange_layer(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_
             return -1;
         if (e->align_h == RMGUI_LAYOUT_ALIGN_STRETCH) cw = avail_w;
         if (e->align_v == RMGUI_LAYOUT_ALIGN_STRETCH) ch = avail_h;
-        if ((e->max_bound & RMGUI_LAYOUT_BOUND_W) && cw > rmgui__layout_max_outer_w(e))
-            cw = rmgui__layout_nonneg(rmgui__layout_max_outer_w(e));
-        if ((e->max_bound & RMGUI_LAYOUT_BOUND_H) && ch > rmgui__layout_max_outer_h(e))
-            ch = rmgui__layout_nonneg(rmgui__layout_max_outer_h(e));
+        if ((e->max_bound & RMGUI_LAYOUT_BOUND_W) &&
+            cw > rmgui__layout_max_outer_w(e, k->scale_percent))
+            cw = rmgui__layout_nonneg(rmgui__layout_max_outer_w(e, k->scale_percent));
+        if ((e->max_bound & RMGUI_LAYOUT_BOUND_H) &&
+            ch > rmgui__layout_max_outer_h(e, k->scale_percent))
+            ch = rmgui__layout_nonneg(rmgui__layout_max_outer_h(e, k->scale_percent));
         cx = area.x + e->mar_l + align_offset(e->align_h, avail_w, cw);
         cy = area.y + e->mar_t + align_offset(e->align_v, avail_h, ch);
         if (e->overlay) {
             const rmgui_layout_overlay_t *o = &k->overlays[e->overlay - 1u];
             int anchor = k->overlay_binds[e->overlay - 1u].anchor;
             if (anchor >= 0 || o->placement == RMGUI_LAYOUT_PLACE_AT_POINTER)
-                place_overlay(o, anchor >= 0 ? s->nodes[anchor].rect : area, area, cw, ch,
-                              &cx, &cy);
+                place_overlay(o, anchor >= 0 ? s->nodes[anchor].rect : area, area,
+                              cw, ch, k->scale_percent, &cx, &cy);
         }
         if (e->fitted >= 0) {
             rmgui_rect_t art = s->nodes[e->fitted].image_rect;
@@ -573,8 +562,10 @@ static void publish_extent(rmgui_layout_t *k, size_t idx, rmgui_rect_t box,
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     const rmgui_layout_snapshot_t *s = rmgui__layout_back(k);
     int c;
-    out->viewport_w = rmgui__layout_nonneg(box.w - rmgui__layout_reserve_w(n->overflow));
-    out->viewport_h = rmgui__layout_nonneg(box.h - rmgui__layout_reserve_h(n->overflow));
+    out->viewport_w = rmgui__layout_nonneg(
+        box.w - rmgui__layout_reserve_w(n->overflow, k->scale_percent));
+    out->viewport_h = rmgui__layout_nonneg(
+        box.h - rmgui__layout_reserve_h(n->overflow, k->scale_percent));
     out->content_w = out->viewport_w;
     out->content_h = out->viewport_h;
     for (c = next_shown(k, n->first_child); c >= 0; c = next_shown(k, k->nodes[c].next_sibling)) {
@@ -591,8 +582,10 @@ static int arrange_children(rmgui_layout_t *k, size_t idx, rmgui_rect_t box,
 {
     const rmgui_layout_entry_t *n = &k->nodes[idx];
     rmgui_rect_t inherited = clip_overflow(clip,
-        rmgui__layout_rect(box.x, box.y, box.w - rmgui__layout_reserve_w(n->overflow),
-                           box.h - rmgui__layout_reserve_h(n->overflow)), n->overflow);
+        rmgui__layout_rect(box.x, box.y,
+                           box.w - rmgui__layout_reserve_w(n->overflow, k->scale_percent),
+                           box.h - rmgui__layout_reserve_h(n->overflow, k->scale_percent)),
+        n->overflow);
     switch (n->kind) {
     case RMGUI_LAYOUT_NODE_KIND_VBOX:
     case RMGUI_LAYOUT_NODE_KIND_HBOX:
@@ -625,10 +618,12 @@ static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
     rmgui_rect_t seen;
     if (box.w < n->min_w) box.w = n->min_w;
     if (box.h < n->min_h) box.h = n->min_h;
-    if ((n->max_bound & RMGUI_LAYOUT_BOUND_W) && box.w > rmgui__layout_max_outer_w(n))
-        box.w = rmgui__layout_nonneg(rmgui__layout_max_outer_w(n));
-    if ((n->max_bound & RMGUI_LAYOUT_BOUND_H) && box.h > rmgui__layout_max_outer_h(n))
-        box.h = rmgui__layout_nonneg(rmgui__layout_max_outer_h(n));
+    if ((n->max_bound & RMGUI_LAYOUT_BOUND_W) &&
+        box.w > rmgui__layout_max_outer_w(n, k->scale_percent))
+        box.w = rmgui__layout_nonneg(rmgui__layout_max_outer_w(n, k->scale_percent));
+    if ((n->max_bound & RMGUI_LAYOUT_BOUND_H) &&
+        box.h > rmgui__layout_max_outer_h(n, k->scale_percent))
+        box.h = rmgui__layout_nonneg(rmgui__layout_max_outer_h(n, k->scale_percent));
     if (!n->dirty && !(n->flags & RMGUI__LAYOUT_FLAG_ANCHORS) &&
         rmgui__layout_rect_equal(out->rect, box) && rmgui__layout_rect_equal(out->clip, clip))
         return 0;
@@ -647,6 +642,14 @@ static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
     if (out->corner_radius > box.h / 2) out->corner_radius = (uint8_t)(box.h / 2);
     seen = rmgui__layout_rect_intersect(box, clip);
     out->visible = !rmgui__layout_is_hidden(n) && seen.w > 0 && seen.h > 0;
+    out->visual = n->visual;
+    out->visual_bounds = !out->visible
+        ? (rmgui_rect_t){0, 0, 0, 0}
+        : n->visual.enabled
+            ? rmgui_layer_bounds(box, &n->visual.transform,
+                                 n->visual.shadow.color.a ? &n->visual.shadow : NULL,
+                                 k->scale_percent)
+            : box;
     publish_image(n, box, out);
     if (publish_text(k, n, box, out) != 0 || arrange_children(k, idx, box, clip) != 0)
         return -1;

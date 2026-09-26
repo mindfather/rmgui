@@ -853,6 +853,7 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     /* The declaration the page boots with, which is also what RESET
      * restores. */
     g.style = *rmgui_style_builtin();
+    g.scheme = (rmgui_style_scheme_t)g.style.scheme;
     g.style_generation = 1;
     g.baseline = g.style;
     g.page = 0;
@@ -869,7 +870,6 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
         init_strip(&g.tabs, TAG_TAB, 0, (size_t)bank_size(BANK_ELEMENTS), 0) != 0)
         return -1;
     reset_live_elements();
-    /* g.scheme is RMGUI_STYLE_SCHEME_DEFAULT: the builtin's own colours. */
     for (choice = 0; choice < CHOICE_COUNT; ++choice)
         settings_choice_reset((settings_choice_t)choice);
     g.structure_dirty = 1;

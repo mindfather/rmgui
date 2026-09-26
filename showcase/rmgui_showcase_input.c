@@ -508,7 +508,9 @@ static void activate_host(int index)
         int variable = g.roles[index].variable;
         (void)rmgui_showcase_variable_set(
             variable, 0,
-            (g.variables[variable].value + 1) % (int)RMGUI_STYLE_TEXT_COUNT);
+            (g.variables[variable].value + 1) %
+                (g.variables[variable].kind == RMGUI_VAR_SPRING
+                     ? (int)RMGUI_STYLE_SPRING_COUNT : (int)RMGUI_STYLE_TEXT_COUNT));
         break;
     }
     case ROLE_RESET:

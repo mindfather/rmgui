@@ -650,10 +650,14 @@ void paint(const rmgui_style_snapshot_t *style)
              * button template restyles the controls that edit it, which is
              * the most direct demonstration the page can give. */
             const char *text;
+            char cycle_text[RMGUI_SHOWCASE_LABEL_CAP];
             if (role->role == ROLE_VAR_STEP)
                 text = role->channel < 0 ? "-" : "+";
-            else if (role->role == ROLE_VAR_CYCLE)
-                text = text_style_name_of(g.variables[role->variable].value);
+            else if (role->role == ROLE_VAR_CYCLE) {
+                format_variable_value(&g.variables[role->variable],
+                                      cycle_text, sizeof cycle_text);
+                text = cycle_text;
+            }
             else if (role->role == ROLE_RESET)
                 text = "RESET";
             else if (role->role == ROLE_IMPORT)
