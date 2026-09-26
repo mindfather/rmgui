@@ -36,11 +36,11 @@ const rmgui_conf_test_class_entry_t rmgui_conf_test_classes[] = {
     {RMGUI_STYLE_CLASS_BUTTON, "BUTTON", 1, NULL},
     {RMGUI_STYLE_CLASS_DROPDOWN, "DROPDOWN", 1, NULL},
     {RMGUI_STYLE_CLASS_SLIDER, "SLIDER", 1, NULL},
-    {RMGUI_STYLE_CLASS_RADIO, "RADIO", 1, NULL},
+    {RMGUI_STYLE_CLASS_CHOICE, "CHOICE", 1, NULL},
     {RMGUI_STYLE_CLASS_LIST_ROW, "LIST_ROW", 1, NULL},
-    {RMGUI_STYLE_CLASS_FIELD, "FIELD", 1, NULL},
+    {RMGUI_STYLE_CLASS_TEXT_FIELD, "TEXT_FIELD", 1, NULL},
     {RMGUI_STYLE_CLASS_TAB, "TAB", 1, NULL},
-    {RMGUI_STYLE_CLASS_WINDOW_FRAME, "WINDOW_FRAME", 1, NULL},
+    {RMGUI_STYLE_CLASS_WINDOW, "WINDOW", 1, NULL},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", 1, NULL},
 };
 
@@ -159,7 +159,7 @@ static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,
         &rmgui_conf_font, rs->font_px, rs->line_height, 1
     };
     rmgui_rect_t content = rmgui_paint_content_box(
-        r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs));
+        r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
     int laid_out = rmgui_field_bind(&field, text, sizeof text - 1u) == 0 &&
                    rmgui_field_layout(&field, &metrics, content, &layout) == 0;
 
@@ -192,7 +192,7 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
                                sizeof rmgui_conf_test_detents[0]);
         break;
     }
-    case RMGUI_STYLE_CLASS_RADIO:
+    case RMGUI_STYLE_CLASS_CHOICE:
         rmgui_choice_paint(fb, &rmgui_conf_font, rs,
                            rmgui_conf_test_left_half(r), r,
                            RMGUI_CHOICE_KIND_CHECK, SPECIMEN_TEXT);
@@ -203,13 +203,13 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
     case RMGUI_STYLE_CLASS_LIST_ROW:
         rmgui_list_row_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
-    case RMGUI_STYLE_CLASS_FIELD:
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
         paint_field(fb, r, rs);
         break;
     case RMGUI_STYLE_CLASS_TAB:
         rmgui_tab_paint(fb, &rmgui_conf_font, rs, r, r, SPECIMEN_TEXT);
         break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME: {
+    case RMGUI_STYLE_CLASS_WINDOW: {
         rmgui_window_frame_window_t chrome;
         if (rmgui_conf_test_frame_chrome(r, rs, &chrome) == 0)
             rmgui_window_frame_paint(fb, &rmgui_conf_font, rs, &chrome, r,

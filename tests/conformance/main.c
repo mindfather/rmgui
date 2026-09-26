@@ -22,14 +22,10 @@
  *       against RMGUI_STYLE_CLASS_COUNT, so a class added to style.h without a
  *       specimen here is red by construction, and a dropped painter arm is red
  *       because its class stops responding to its own declaration.
- *   T3  per-field mutation: every color field of every library class template,
- *       flipped, must change pixels in the state set that consumes it — and
- *       must change nothing when the field is host-owned (the row then names
- *       who consumes it). Row counts are asserted against the templates'
- *       color blocks, so a new color field is red until it has a row.
- *   T9  encoder round trip: decode(encode(s)) == s for the installed
- *       declaration and for one with every schema field moved off its
- *       builtin default.
+ *   T3  painted template colours change their class/state pixels; each
+ *       desktop declaration changes desktop resolution, not window chrome.
+ *   T9  installed and independently altered declarations survive schema-2
+ *       encode/decode with their authored references.
  *   T5  determinism: the sheet is rendered twice into fresh framebuffers and
  *       must be byte-identical; --sheet writes the raster so the gate script
  *       can hash it and compare runs, processes and targets (T6 parity).
@@ -197,18 +193,13 @@ int main(int argc, char **argv)
     printf("rmgui-conformance: T3 %d declared color fields mutated in their "
            "consuming state\n",
            (int)rmgui_conf_test_field_row_count());
+    fail += rmgui_conf_test_check_desktop(&style);
 
-    fail += rmgui_conf_test_check_focus_unnotable(&style,
-                                  strcmp(declaration, "builtin") == 0);
-    printf("rmgui-conformance: T10 FOCUSED resolves as an attribute over %u "
-           "state sets; this declaration's focus stroke is %s\n",
-           STATE_SET_COUNT,
-           memcmp(&style.button.focus, &style.button.border,
-                  sizeof style.button.focus) == 0
-               ? "unnotable (the ordinary border)"
-               : "declared distinct from the border and honoured");
-
+    fail += rmgui_conf_test_check_focus_unnotable(&style);
+    printf("rmgui-conformance: T10 FOCUSED resolves as an attribute over %u state sets\n",
+           STATE_SET_COUNT);
     fail += rmgui_conf_test_check_roundtrip(&style);
+
 
     fail += rmgui_conf_test_check_determinism(&style, &sheet, &again, sheet_path);
 

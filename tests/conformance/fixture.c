@@ -233,9 +233,9 @@ rmgui_color_t rmgui_conf_test_background(void)
 rmgui_color_t rmgui_conf_test_tinted(rmgui_color_t under, const rmgui_conf_test_declared_t *d,
                                rmgui_style_states_t st)
 {
-    if ((st & RMGUI_STYLE_STATE_DISABLED) == 0 || d->fill.a == 0)
+    if ((st & RMGUI_STYLE_STATE_DISABLED) == 0 || d->overlay_disabled.a == 0)
         return under;
-    return rmgui_draw_blend(under, d->fill);
+    return rmgui_draw_blend(under, d->overlay_disabled);
 }
 
 /*

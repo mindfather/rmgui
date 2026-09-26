@@ -1,61 +1,37 @@
-/*
- * tests/conformance/declared.c — the ONE independent declaration oracle of
- * the RMGui conformance harness (contract in internal.h).
- *
- * Responsibility: rmgui_conf_test_declared() restates the state merge rule
- * over the declaration, per class and
- * state SET, straight from the installed snapshot; rmgui_conf_test_state_name()
- * spells a state set through the library's own vocabulary
- * (rmgui_style_states_name). This unit is deliberately the only place the
- * expectations' declared side comes from.
- *
- * Declaration-derived, never pinned (the WYSIWYM rule):
- *   - every expected COLOR is read out of the installed rmgui_style_snapshot_t
- *     template field that the merge rule (rmgui/core/style_resolve.c, restated
- *     independently in rmgui_conf_test_declared() here) says that state set
- *     consumes;
- *   - every expected COORDINATE is computed from the resolved record
- *     (pad_x/pad_y/border_w/track_h/thumb_w/indicator_size/font_px) or from
- *     the kernel's own arrangement (rmgui_window_frame_catalog, for WINDOW_FRAME).
- * Install a different declaration (--style <kdl>, or a mutated snapshot) and
- * every expectation re-derives. Two independent statements of the merge rule
- * is the point: a resolver that dropped FOCUSED because SELECTED was also set,
- * or a painter that ignored border_w, disagrees with the declaration and is
- * red here even though resolver and painter agree with each other.
- *
- * State owner: none — a pure function of its arguments, no counters, no
- * tables. It must never be re-sourced from the production resolver
- * (rmgui/core/style_resolve.c) or from another test family's oracle: the second,
- * independent statement of the rule is the property the gate exists to
- * protect.
- *
- * Dependencies: style.h (snapshot layout, state flags),
- * internal.h. Test-only: the product never includes or links this unit.
- */
 #include "rmgui/rmgui.h"
+#include "rmgui/style_schema.h"
+#include "internal.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-
-#include "rmgui/style_schema.h"
-
-/* Family fixture contract: geometry, oracle, counters and assertions. */
-#include "internal.h"
 
 rmgui_conf_test_state_name_t rmgui_conf_test_state_name(rmgui_style_states_t states)
 {
     rmgui_conf_test_state_name_t out;
-
-    if (rmgui_style_states_name(states, out.text, sizeof out.text) >=
-        sizeof out.text)
+    if (rmgui_style_states_name(states, out.text, sizeof out.text) >= sizeof out.text)
         (void)snprintf(out.text, sizeof out.text, "set:%u", states);
     return out;
 }
 
-/* ------------------------------------------------------- the declaration */
+/* The oracle selects authored rows independently of the production resolver;
+ * the schema getter follows an authored reference at its current token value. */
+static rmgui_color_t declared_color(const rmgui_style_snapshot_t *s, size_t offset)
+{
+    size_t i;
+    for (i = 0; i < rmgui_style_schema_field_count(); ++i) {
+        const rmgui_style_field_t *row = rmgui_style_schema_field(i);
+        if (row->offset == offset && row->kind == RMGUI_STYLE_FIELD_KIND_COLOR)
+            return rmgui_style_field_color(s, row);
+    }
+    return (rmgui_color_t){0, 0, 0, 0};
+}
+#define COLOR(member) declared_color(s, offsetof(rmgui_style_snapshot_t, member))
 
-void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s, rmgui_style_class_t class_id,
-                     rmgui_style_states_t st, rmgui_conf_test_declared_t *d)
+void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
+                              rmgui_style_class_t class_id,
+                              rmgui_style_states_t st,
+                              rmgui_conf_test_declared_t *d)
 {
     const int hover = (st & RMGUI_STYLE_STATE_HOVER) != 0;
     const int pressed = (st & RMGUI_STYLE_STATE_PRESSED) != 0;
@@ -64,130 +40,97 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s, rmgui_style_class
     const int selected = (st & RMGUI_STYLE_STATE_SELECTED) != 0;
 
     memset(d, 0, sizeof *d);
-    /* The palette is what a class that declares no role of its own keeps. */
-    d->text = s->colors.text;
-    d->border = s->colors.border;
-    d->focus = s->colors.focus;
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
-        /*
-         * FOCUSED names the declaration's `focus` stroke and nothing else --
-         * no focus face, and it is not folded into the selected treatment
-         * (operator ruling, 2026-09-16). The builtin assigns `focus` the
-         * same colour as `border`, which is how the DEFAULT focus is
-         * unnotable while a declaration that assigns a different one still
-         * shows it; check_focus_unnotable() below asserts both halves.
-         */
-        d->face = disabled                ? s->button.normal
-                  : pressed               ? s->button.pressed
-                  : (selected || hover)   ? s->button.hover
-                                          : s->button.normal;
-        if (disabled)
-            d->fill = s->button.disabled; /* the tint, composited last */
-        d->border = focused ? s->button.focus : s->button.border;
-        d->focus = s->button.focus;
-        d->text = s->button.text;
+        d->background = disabled ? COLOR(button.background)
+            : pressed ? COLOR(button.background_pressed)
+            : (selected || hover) ? COLOR(button.background_hover)
+            : COLOR(button.background);
+        d->overlay_disabled = disabled ? COLOR(button.overlay_disabled)
+                                        : (rmgui_color_t){0};
+        d->border = focused ? COLOR(button.border_focused) : COLOR(button.border);
+        d->text = COLOR(button.text);
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
-        d->face = disabled                             ? s->dropdown.disabled
-                  : (pressed || selected || hover)     ? s->dropdown.hover
-                                                       : s->dropdown.normal;
-        d->border = focused ? s->dropdown.focus : s->dropdown.border;
-        /* The chevron colour is the host's argument, not a class field; the
-         * sheet passes the resolved focus colour to prove the painter uses
-         * what it is handed. */
-        d->focus = s->dropdown.focus;
-        d->text = s->dropdown.text;
+        d->background = disabled ? COLOR(dropdown.background_disabled)
+            : (pressed || selected || hover) ? COLOR(dropdown.background_hover)
+            : COLOR(dropdown.background);
+        d->border = focused ? COLOR(dropdown.border_focused) : COLOR(dropdown.border);
+        d->chevron = COLOR(dropdown.chevron);
+        d->text = COLOR(dropdown.text);
         break;
     case RMGUI_STYLE_CLASS_SLIDER:
-        d->face = s->slider.track;
-        d->fill = s->slider.fill;
-        d->thumb = pressed ? s->slider.thumb_pressed : s->slider.thumb;
-        d->border = focused ? s->slider.focus : s->slider.border;
-        d->focus = s->slider.focus;
-        d->notch = s->slider.notch;
+        d->background = COLOR(slider.track);
+        d->track_filled = COLOR(slider.track_filled);
+        d->thumb = pressed ? COLOR(slider.thumb_pressed) : COLOR(slider.thumb);
+        d->border = focused ? COLOR(slider.thumb_border_focused)
+                            : COLOR(slider.thumb_border);
+        d->tick = COLOR(slider.tick);
         break;
-    case RMGUI_STYLE_CLASS_RADIO:
-        d->face = pressed ? s->radio.pressed
-                  : hover ? s->radio.hover
-                          : s->radio.normal;
-        d->fill = s->radio.selected; /* the indicator, painted iff SELECTED */
-        d->border = focused ? s->radio.focus : s->radio.border;
-        d->focus = s->radio.focus;
-        if (disabled)
-            d->text = s->colors.text_dim;
+    case RMGUI_STYLE_CLASS_CHOICE:
+        d->background = pressed ? COLOR(choice.indicator_pressed)
+            : hover ? COLOR(choice.indicator_hover) : COLOR(choice.indicator);
+        d->mark = COLOR(choice.mark);
+        d->border = focused ? COLOR(choice.indicator_border_focused)
+                            : COLOR(choice.indicator_border);
+        d->text_disabled = COLOR(choice.text_disabled);
+        d->text = disabled ? COLOR(choice.text_disabled) : COLOR(choice.text);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
-        d->face = pressed    ? s->list_row.hover
-                  : selected ? s->list_row.selected
-                  : hover    ? s->list_row.hover
-                             : s->list_row.normal;
-        d->text = disabled   ? s->list_row.disabled
-                  : selected ? s->list_row.selected_text
-                             : s->list_row.text;
-        /* Selection is not focus: the selected row keeps its own border. */
-        d->border = focused ? s->list_row.focus : s->list_row.border;
-        d->focus = s->list_row.focus;
+        d->background = pressed ? COLOR(list_row.background_hover)
+            : selected ? COLOR(list_row.background_selected)
+            : hover ? COLOR(list_row.background_hover) : COLOR(list_row.background);
+        d->text_disabled = COLOR(list_row.text_disabled);
+        d->text = disabled ? COLOR(list_row.text_disabled)
+            : selected ? COLOR(list_row.text_selected) : COLOR(list_row.text);
+        d->border = focused ? COLOR(list_row.border_focused) : COLOR(list_row.border);
         break;
-    case RMGUI_STYLE_CLASS_FIELD:
-        d->face = s->field.surface;
-        d->border = focused ? s->field.focus : s->field.border;
-        if (disabled)
-            d->text = s->colors.text_dim;
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
+        d->background = COLOR(text_field.background);
+        d->border = focused ? COLOR(text_field.border_focused)
+                            : COLOR(text_field.border);
+        d->text_disabled = COLOR(text_field.text_disabled);
+        d->text = disabled ? COLOR(text_field.text_disabled) : COLOR(text_field.text);
         break;
     case RMGUI_STYLE_CLASS_TAB:
-        d->face = disabled   ? s->tab.disabled
-                  : pressed  ? s->tab.pressed
-                  : selected ? s->tab.selected
-                  : hover    ? s->tab.hover
-                             : s->tab.normal;
-        d->text = s->tab.text;
-        d->border = focused ? s->tab.focus : s->tab.border;
-        d->focus = s->tab.focus;
+        d->background = disabled ? COLOR(tab.background_disabled)
+            : pressed ? COLOR(tab.background_pressed)
+            : selected ? COLOR(tab.background_selected)
+            : hover ? COLOR(tab.background_hover) : COLOR(tab.background);
+        d->text = COLOR(tab.text);
+        d->border = focused ? COLOR(tab.border_focused) : COLOR(tab.border);
         break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-        d->title_edge = focused ? s->window_frame.title_edge
-                                : s->window_frame.title_edge_inactive;
-        d->title_top = focused ? s->window_frame.title_top
-                               : s->window_frame.title_top_inactive;
-        d->title_bot = focused ? s->window_frame.title_bot
-                               : s->window_frame.title_bot_inactive;
-        d->frame_inner = s->window_frame.frame_inner;
-        d->frame_outer = s->window_frame.frame_outer;
-        d->bevel_light = s->window_frame.bevel_light;
-        d->bevel_dark = s->window_frame.bevel_dark;
-        d->button_face = s->window_frame.control_face;
-        d->tab_face = selected ? s->window_frame.tab_face_selected
-                               : s->window_frame.tab_face;
-        d->taskbar_hi = s->window_frame.taskbar_hi;
-        d->taskbar_top = s->window_frame.taskbar_top;
-        d->taskbar_mid = s->window_frame.taskbar_mid;
-        d->taskbar_bot = s->window_frame.taskbar_bot;
-        d->text = disabled ? s->window_frame.text_disabled
-                           : s->window_frame.text;
-        d->text_dim = s->window_frame.text_disabled;
-        d->text_edge = s->window_frame.text_edge;
-        d->desktop = s->window_frame.desktop;
-        /* The three roles the frame shares with every other class. */
-        d->border = d->title_edge;
-        d->face = d->title_top;
-        d->fill = d->title_bot;
+    case RMGUI_STYLE_CLASS_WINDOW:
+        d->title_highlight = focused ? COLOR(window.title_highlight_focused)
+                                     : COLOR(window.title_highlight);
+        d->title_top = focused ? COLOR(window.title_top_focused) : COLOR(window.title_top);
+        d->title_bottom = focused ? COLOR(window.title_bottom_focused)
+                                  : COLOR(window.title_bottom);
+        d->background = d->title_top;
+        d->inner_border = COLOR(window.inner_border);
+        d->border = COLOR(window.border);
+        d->bevel_light = COLOR(window.bevel_light);
+        d->bevel_dark = COLOR(window.bevel_dark);
+        d->title_button = COLOR(window.title_button);
+        d->text_disabled = COLOR(window.text_disabled);
+        d->text = disabled ? d->text_disabled : COLOR(window.text);
         break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        d->surface = s->context_menu.surface;
-        d->separator = s->context_menu.separator;
-        d->face = disabled                ? s->context_menu.normal
-                  : pressed               ? s->context_menu.pressed
-                  : selected              ? s->context_menu.selected
-                  : hover                 ? s->context_menu.hover
-                                          : s->context_menu.normal;
-        d->text = disabled   ? s->context_menu.disabled
-                  : selected ? s->context_menu.selected_text
-                             : s->context_menu.text;
-        d->border = s->context_menu.border;
-        d->focus = s->context_menu.focus;
+        d->background = COLOR(context_menu.background);
+        d->item_background = disabled ? COLOR(context_menu.item_background)
+            : pressed ? COLOR(context_menu.item_background_pressed)
+            : selected ? COLOR(context_menu.item_background_selected)
+            : hover ? COLOR(context_menu.item_background_hover)
+            : COLOR(context_menu.item_background);
+        d->text_disabled = COLOR(context_menu.text_disabled);
+        d->text = disabled ? COLOR(context_menu.text_disabled)
+            : selected ? COLOR(context_menu.text_selected) : COLOR(context_menu.text);
+        d->border = COLOR(context_menu.border);
+        d->item_border_focused = COLOR(context_menu.item_border_focused);
+        d->separator = COLOR(context_menu.separator);
         break;
     default:
         break;
     }
 }
+#undef COLOR

@@ -78,43 +78,13 @@ typedef struct {
     char text[9u * RMGUI_STYLE_STATE_FLAG_COUNT + 1u];
 } rmgui_conf_test_state_name_t;
 
-/*
- * The state merge rule -- stated once
- * in the resolver (rmgui/core/style_resolve.c) and restated here over the
- * declaration, independently, because two independent statements of the
- * same rule is what makes a resolver bug visible.
- *
- * Every painted role reads the SET on its own:
- *   face    DISABLED > PRESSED > SELECTED > HOVER > normal, with the
- *           per-class fall-throughs (BUTTON declares no DISABLED face: it
- *           is the normal face plus a tint; RADIO declares neither DISABLED
- *           nor SELECTED; LIST_ROW's PRESSED falls through to hover);
- *   border  FOCUSED -> the class focus colour, else the class border --
- *           independent of face, so SELECTED|FOCUSED is a selected face AND
- *           a focus ring;
- *   text    DISABLED > SELECTED > text, where the class that declares no
- *           disabled text uses colors.text_dim;
- *   fill    BUTTON's DISABLED tint, RADIO's indicator, SLIDER's filled
- *           track;
- *   thumb   SLIDER PRESSED.
- */
+/* Independent expected colour roles; desktop fields never inhabit a WINDOW record. */
 typedef struct {
-    rmgui_color_t face;
-    rmgui_color_t border;
-    rmgui_color_t text;
-    rmgui_color_t focus; /* dropdown chevron */
-    rmgui_color_t fill;  /* radio indicator, slider fill, button tint */
-    rmgui_color_t thumb;     /* slider thumb */
-    rmgui_color_t notch;     /* slider detent */
-    rmgui_color_t surface;   /* context-menu container */
-    rmgui_color_t separator; /* context-menu group separator */
-    /* WINDOW_FRAME publishes its own roles; every other class leaves them
-     * zeroed, which is itself asserted (a class may not leak frame colors). */
-    rmgui_color_t frame_outer, frame_inner;
-    rmgui_color_t title_edge, title_top, title_bot;
-    rmgui_color_t bevel_light, bevel_dark, button_face, tab_face;
-    rmgui_color_t taskbar_hi, taskbar_top, taskbar_mid, taskbar_bot;
-    rmgui_color_t text_dim, text_edge, desktop;
+    rmgui_color_t background, border, text, text_disabled, overlay_disabled;
+    rmgui_color_t track_filled, thumb, tick, mark, chevron;
+    rmgui_color_t item_background, item_border_focused, separator;
+    rmgui_color_t title_highlight, title_top, title_bottom, inner_border;
+    rmgui_color_t bevel_light, bevel_dark, title_button;
 } rmgui_conf_test_declared_t;
 
 /* ---- the declaration oracle and the vocabulary/sheet fixture surface ---- */
@@ -236,7 +206,7 @@ int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
                                  const rmgui_style_resolved_t *rs,
                                  const rmgui_conf_test_declared_t *d,
                                  const char *state_name);
-int rmgui_conf_test_check_radio(const rmgui_fb_t *fb, rmgui_rect_t cell,
+int rmgui_conf_test_check_choice(const rmgui_fb_t *fb, rmgui_rect_t cell,
                                 const rmgui_style_resolved_t *rs,
                                 const rmgui_conf_test_declared_t *d,
                                 rmgui_style_states_t st, const char *state_name);
@@ -252,13 +222,12 @@ int rmgui_conf_test_check_context_menu(const rmgui_fb_t *fb, rmgui_rect_t r,
  * (completeness.c). */
 int rmgui_conf_test_check_completeness(const rmgui_style_snapshot_t *s,
                                        rmgui_fb_t *sheet, rmgui_fb_t *scratch);
-/* T3 per-field mutation: every declared color field moves pixels in the
- * state set that consumes it, and host-owned fields move nothing
- * (vocabulary.c). */
+/* T3 template colours must paint their consuming class state. */
 int rmgui_conf_test_check_fields(const rmgui_style_snapshot_t *s);
+/* Desktop rows resolve to host data without painting a WINDOW frame cell. */
+int rmgui_conf_test_check_desktop(const rmgui_style_snapshot_t *s);
 /* T10 FOCUSED is an attribute, and by default not a look (vocabulary.c). */
-int rmgui_conf_test_check_focus_unnotable(const rmgui_style_snapshot_t *s,
-                                          int is_builtin);
+int rmgui_conf_test_check_focus_unnotable(const rmgui_style_snapshot_t *s);
 /* T5 determinism: two fresh renders are byte-identical; --sheet writes the
  * raster the gate script hashes across processes and targets (sheet.c). */
 int rmgui_conf_test_check_determinism(const rmgui_style_snapshot_t *s,

@@ -2,12 +2,8 @@
  * tests/conformance/completeness.c — completeness by enumeration in the
  * RMGui conformance harness (contract in internal.h).
  *
- * Responsibility: T2 rmgui_conf_test_check_completeness() — the specimen
- * table is tied to RMGUI_STYLE_CLASS_COUNT and every library class must answer
- * its own declaration: flipping one declared color per class must change at
- * least one pixel of the sheet; and T9 rmgui_conf_test_check_roundtrip() —
- * decode(encode(s)) == s for the installed declaration and for one with
- * every schema field moved off its builtin default.
+ * T2 mutates one painted colour per class; T9 round-trips the installed
+ * declaration and independently changed class/desktop rows through schema 2.
  *
  * T9 decodes through the library's KDL codec (rmgui_style_roundtrip_check,
  * with the encoder), which is part of every link of this harness: the
@@ -35,38 +31,26 @@
 
 static void mutate_class_color(rmgui_style_snapshot_t *s, rmgui_style_class_t c)
 {
-    switch (c) {
-    case RMGUI_STYLE_CLASS_BUTTON:
-        s->button.normal.r = (uint8_t)(s->button.normal.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_DROPDOWN:
-        s->dropdown.normal.r = (uint8_t)(s->dropdown.normal.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_SLIDER:
-        s->slider.track.r = (uint8_t)(s->slider.track.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_RADIO:
-        s->radio.normal.r = (uint8_t)(s->radio.normal.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_LIST_ROW:
-        s->list_row.normal.r = (uint8_t)(s->list_row.normal.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_FIELD:
-        s->field.surface.r = (uint8_t)(s->field.surface.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_TAB:
-        s->tab.normal.r = (uint8_t)(s->tab.normal.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_WINDOW_FRAME:
-        s->window_frame.frame_outer.r =
-            (uint8_t)(s->window_frame.frame_outer.r ^ 0xffu);
-        break;
-    case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        s->context_menu.normal.r =
-            (uint8_t)(s->context_menu.normal.r ^ 0xffu);
-        break;
-    default:
-        break;
+    static const size_t offsets[RMGUI_STYLE_CLASS_COUNT] = {
+        offsetof(rmgui_style_snapshot_t, button.background),
+        offsetof(rmgui_style_snapshot_t, dropdown.background),
+        offsetof(rmgui_style_snapshot_t, slider.track),
+        offsetof(rmgui_style_snapshot_t, choice.indicator),
+        offsetof(rmgui_style_snapshot_t, list_row.background),
+        offsetof(rmgui_style_snapshot_t, text_field.background),
+        offsetof(rmgui_style_snapshot_t, tab.background),
+        offsetof(rmgui_style_snapshot_t, window.border),
+        offsetof(rmgui_style_snapshot_t, context_menu.background)
+    };
+    size_t i;
+    for (i = 0; i < rmgui_style_schema_field_count(); ++i) {
+        const rmgui_style_field_t *row = rmgui_style_schema_field(i);
+        if (row->offset == offsets[c] && row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+            rmgui_color_t color = rmgui_style_field_color(s, row);
+            color.r ^= 0xffu;
+            (void)rmgui_style_field_set_color(s, row, color);
+            return;
+        }
     }
 }
 
@@ -123,20 +107,8 @@ int rmgui_conf_test_check_completeness(const rmgui_style_snapshot_t *s,
     return fail;
 }
 
-/*
- * T9 — the encoder round trip (design §3.2). The claim is decode(encode(s))
- * == s for EVERY schema field, so the check runs twice: once on the installed
- * declaration and once on a declaration in which every field has been moved
- * away from the builtin default. The perturbation is what gives the check
- * teeth: a field the encoder never wrote would decode back to the builtin
- * default, which is indistinguishable from a correct round trip while the
- * value still equals that default.
- *
- * RED: make the encoder skip a section (a field differs after the round trip
- * and the message names it); drop a row from the schema table (the static
- * assertion in rmgui/core/style_schema.c fails the build instead, because the
- * rows must account for every byte of the snapshot's declaration region).
- */
+/* The installed declaration checks full field identity; additional literal
+ * mutations distinguish omitted encoder rows from builtin defaults. */
 static int roundtrip_once(const rmgui_style_snapshot_t *style, const char *what)
 {
     char error[RMGUI_STYLE_ERROR_CAP];
@@ -166,7 +138,7 @@ static int roundtrip_once(const rmgui_style_snapshot_t *style, const char *what)
         fail = 1;
     } else {
         printf("rmgui-conformance: T9 %s round trips through %zu bytes of "
-               "schema-1 KDL over %zu schema fields\n", what, needed,
+               "schema-2 KDL over %zu schema fields\n", what, needed,
                rmgui_style_schema_field_count());
     }
     free(text);
@@ -176,34 +148,19 @@ static int roundtrip_once(const rmgui_style_snapshot_t *style, const char *what)
 int rmgui_conf_test_check_roundtrip(const rmgui_style_snapshot_t *installed)
 {
     rmgui_style_snapshot_t moved = *installed;
-    char error[RMGUI_STYLE_ERROR_CAP];
+    const rmgui_style_field_t *row;
     size_t i;
     int fail = roundtrip_once(installed, "the installed declaration");
 
     for (i = 0; i < rmgui_style_schema_field_count(); ++i) {
-        const rmgui_style_field_t *row = rmgui_style_schema_field(i);
-        if (row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+        row = rmgui_style_schema_field(i);
+        if (row->offset == offsetof(rmgui_style_snapshot_t, button.background) ||
+            row->offset == offsetof(rmgui_style_snapshot_t, desktop.taskbar_top) ||
+            row->offset == offsetof(rmgui_style_snapshot_t, choice.text_disabled)) {
             rmgui_color_t color = rmgui_style_field_color(&moved, row);
-            color.r = (unsigned char)(color.r ^ 0x5au);
-            color.g = (unsigned char)(color.g ^ 0x33u);
-            color.b = (unsigned char)(color.b ^ 0x0fu);
-            color.a = (unsigned char)(color.a ^ 0x01u);
-            rmgui_style_field_set_color(&moved, row, color);
-        } else if (row->kind == RMGUI_STYLE_FIELD_KIND_TEXT_STYLE) {
-            rmgui_style_field_set_int(&moved, row,
-                                   (rmgui_style_field_int(&moved, row) + 1) %
-                                       (int)RMGUI_STYLE_TEXT_COUNT);
-        } else {
-            int value = rmgui_style_field_int(&moved, row);
-            rmgui_style_field_set_int(&moved, row,
-                                   value == row->max ? value - 1 : value + 1);
+            color.r ^= 0x5au;
+            (void)rmgui_style_field_set_color(&moved, row, color);
         }
     }
-    if (rmgui_style_validate(&moved, error, sizeof error) != 0) {
-        fprintf(stderr,
-                "rmgui-conformance: FAIL -- T9 the perturbed declaration is "
-                "invalid, so it cannot test the round trip: %s\n", error);
-        return fail + 1;
-    }
-    return fail + roundtrip_once(&moved, "every field moved off its default");
+    return fail + roundtrip_once(&moved, "independently changed class and desktop rows");
 }

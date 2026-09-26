@@ -40,31 +40,26 @@ static int check_resolution(const rmgui_style_resolved_t *rs, const rmgui_conf_t
 
 #define ROLE(NAME)                                                            \
     (fail += rmgui_conf_test_expect_color_eq(rs->NAME, d->NAME, class_name, state_name, #NAME))
-    ROLE(face);
+    ROLE(background);
     ROLE(border);
     ROLE(text);
-    ROLE(focus);
-    ROLE(fill);
+    ROLE(text_disabled);
+    ROLE(overlay_disabled);
+    ROLE(track_filled);
     ROLE(thumb);
-    ROLE(notch);
-    ROLE(surface);
+    ROLE(tick);
+    ROLE(mark);
+    ROLE(chevron);
+    ROLE(item_background);
+    ROLE(item_border_focused);
     ROLE(separator);
-    ROLE(frame_outer);
-    ROLE(frame_inner);
-    ROLE(title_edge);
+    ROLE(title_highlight);
     ROLE(title_top);
-    ROLE(title_bot);
+    ROLE(title_bottom);
+    ROLE(inner_border);
     ROLE(bevel_light);
     ROLE(bevel_dark);
-    ROLE(button_face);
-    ROLE(tab_face);
-    ROLE(taskbar_hi);
-    ROLE(taskbar_top);
-    ROLE(taskbar_mid);
-    ROLE(taskbar_bot);
-    ROLE(text_dim);
-    ROLE(text_edge);
-    ROLE(desktop);
+    ROLE(title_button);
 #undef ROLE
     return fail;
 }
@@ -81,7 +76,7 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
     rmgui_rect_t content;
     rmgui_rect_t block;
     rmgui_rect_t margin;
-    rmgui_color_t raw_face = rmgui_draw_blend(rmgui_conf_test_background(), d->face);
+    rmgui_color_t raw_face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
     rmgui_color_t face = rmgui_conf_test_tinted(raw_face, d, st);
     rmgui_color_t border = rmgui_conf_test_tinted(rmgui_draw_blend(raw_face, d->border), d, st);
     rmgui_color_t ink = rmgui_conf_test_tinted(
@@ -96,10 +91,10 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
      * the content box that leaves -- horizontally per line, vertically as a
      * block, one pixel lower while PRESSED.
      */
-    content.x = r.x + rs->pad_x + 1;
-    content.y = r.y + rs->pad_y + 1;
-    content.w = r.w - 2 * (rs->pad_x + 1);
-    content.h = r.h - 2 * (rs->pad_y + 1);
+    content.x = r.x + rs->padding_x + 1;
+    content.y = r.y + rs->padding_y + 1;
+    content.w = r.w - 2 * (rs->padding_x + 1);
+    content.h = r.h - 2 * (rs->padding_y + 1);
     block.x = content.x + (content.w - text_w) / 2;
     block.y = content.y + (content.h - line_height) / 2 +
               ((st & RMGUI_STYLE_STATE_PRESSED) != 0);
@@ -112,13 +107,7 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
                       state_name, "border (left edge)");
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w - 1, r.y + r.h / 2, border, "T1", "BUTTON",
                       state_name, "border (right edge)");
-    /*
-     * A declaration may hide its own label: an OPAQUE disabled tint paints
-     * over the ink, and then "where is the label" has no declared answer --
-     * the fixture declares exactly that (disabled=text-dim, alpha 255). The
-     * label assertions therefore run when, and only when, the declaration
-     * makes the ink distinguishable from the face it sits on.
-     */
+    /* Opaque disabled overlays can hide the label entirely. */
     if (!rmgui_conf_test_same_color_rgb(ink, face)) {
         fail += rmgui_conf_test_expect_present(fb, block, ink, "T1", "BUTTON", state_name,
                                "label ink centred in the content box");
@@ -153,11 +142,11 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
 
 static int check_dropdown(const rmgui_fb_t *fb, rmgui_rect_t r,
                           const rmgui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
-                          const rmgui_style_snapshot_t *s, const char *state_name)
+                          const char *state_name)
 {
     int fail = 0;
     rmgui_rect_t band;
-    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->face);
+    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
     int cx;
     int cy;
 
@@ -165,23 +154,23 @@ static int check_dropdown(const rmgui_fb_t *fb, rmgui_rect_t r,
                       state_name, "face");
     fail += rmgui_conf_test_expect_px(fb, r.x, r.y + r.h / 2, rmgui_draw_blend(face, d->border), "T1",
                       "DROPDOWN", state_name, "border (left edge)");
-    band.x = r.x + rs->pad_x;
+    band.x = r.x + rs->padding_x;
     band.y = r.y + (r.h - rs->line_height) / 2;
-    band.w = r.w - 2 * rs->pad_x - s->dropdown.chevron_w;
+    band.w = r.w - 2 * rs->padding_x - rs->chevron_width;
     band.h = rs->line_height;
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
                            "T1", "DROPDOWN",
                            state_name,
                            "label ink inside the chevron reservation");
-    cx = r.x + r.w - rs->pad_x - 3;
+    cx = r.x + r.w - rs->padding_x - 3;
     cy = r.y + r.h / 2 - 1;
     band.x = cx - 4;
     band.y = cy - 3;
     band.w = 9;
     band.h = 7;
-    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(face, d->focus), "T1", "DROPDOWN",
-                           state_name, "chevron in the record's focus color");
+    fail += rmgui_conf_test_expect_present(fb, band, rmgui_draw_blend(face, d->chevron), "T1", "DROPDOWN",
+                           state_name, "chevron in its independently authored colour");
     return fail;
 }
 
@@ -191,15 +180,15 @@ static int check_list_row(const rmgui_fb_t *fb, rmgui_rect_t r,
 {
     int fail = 0;
     rmgui_rect_t band;
-    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->face);
+    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
 
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w - 2, r.y + r.h - 2, face, "T1", "LIST_ROW",
                       state_name, "face");
     fail += rmgui_conf_test_expect_px(fb, r.x, r.y + r.h / 2, rmgui_draw_blend(face, d->border), "T1",
                       "LIST_ROW", state_name, "border");
-    band.x = r.x + rs->pad_x;
-    band.y = r.y + rs->pad_y;
-    band.w = r.w - 2 * rs->pad_x;
+    band.x = r.x + rs->padding_x;
+    band.y = r.y + rs->padding_y;
+    band.w = r.w - 2 * rs->padding_x;
     band.h = rmgui_font_line_height(rs->font_px);
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
@@ -213,26 +202,26 @@ static int check_field(const rmgui_fb_t *fb, rmgui_rect_t r,
                        const char *state_name)
 {
     rmgui_rect_t band = rmgui_paint_content_box(
-        r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_FIELD, rs));
+        r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
     int fail = 0;
-    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->face);
+    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
 
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w / 2, r.y + r.h / 2, face, "T1",
-                      "FIELD", state_name, "surface");
+                      "TEXT_FIELD", state_name, "surface");
     /* The field face strokes exactly border_w nested rings: the innermost
      * ring pixel is border, the next pixel inward is the surface. A painter
      * that drew one ring regardless of the declaration fails here. */
-    fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_w - 1, r.y + r.h / 2,
-                      rmgui_draw_blend(face, d->border), "T1", "FIELD", state_name,
+    fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_width - 1, r.y + r.h / 2,
+                      rmgui_draw_blend(face, d->border), "T1", "TEXT_FIELD", state_name,
                       "innermost border ring at border_w");
-    fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_w, r.y + r.h / 2, face, "T1",
-                      "FIELD", state_name,
+    fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_width, r.y + r.h / 2, face, "T1",
+                      "TEXT_FIELD", state_name,
                       "surface immediately inside border_w");
     /* The specimen text is the field's first row, at its content origin. */
     band.h = rs->line_height;
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
-                           "T1", "FIELD", state_name,
+                           "T1", "TEXT_FIELD", state_name,
                            "text ink in the first content row");
     return fail;
 }
@@ -243,9 +232,9 @@ static int check_tab(const rmgui_fb_t *fb, rmgui_rect_t r,
 {
     int fail = 0;
     int selected = (st & RMGUI_STYLE_STATE_SELECTED) != 0;
-    int probe_x = r.x + r.w - rs->border_w - 2;
+    int probe_x = r.x + r.w - rs->border_width - 2;
     rmgui_rect_t band;
-    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->face);
+    rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
     /* The tab's edge IS the record's border role: FOCUSED strokes `focus`
      * whatever the face is, which is how SELECTED|FOCUSED reads as both. */
     rmgui_color_t edge = rmgui_draw_blend(face, d->border);
@@ -256,17 +245,17 @@ static int check_tab(const rmgui_fb_t *fb, rmgui_rect_t r,
                       "left edge");
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w - 1, r.y + r.h / 2, edge, "T1", "TAB",
                       state_name, "right edge");
-    fail += rmgui_conf_test_expect_px(fb, probe_x, r.y + rs->border_w - 1, edge, "T1", "TAB",
+    fail += rmgui_conf_test_expect_px(fb, probe_x, r.y + rs->border_width - 1, edge, "T1", "TAB",
                       state_name, "top edge is border_w thick");
-    fail += rmgui_conf_test_expect_px(fb, probe_x, r.y + rs->border_w, face, "T1", "TAB",
+    fail += rmgui_conf_test_expect_px(fb, probe_x, r.y + rs->border_width, face, "T1", "TAB",
                       state_name, "face immediately inside border_w");
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w / 2, r.y + r.h - 1,
                       selected ? face : edge, "T1", "TAB", state_name,
                       selected ? "selected tab notches into the panel"
                                : "unselected tab closes its bottom edge");
-    band.x = r.x + rs->pad_x;
-    band.y = r.y + rs->pad_y;
-    band.w = r.w - 2 * rs->pad_x;
+    band.x = r.x + rs->padding_x;
+    band.y = r.y + rs->padding_y;
+    band.w = r.w - 2 * rs->padding_x;
     band.h = rmgui_font_line_height(rs->font_px);
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
@@ -310,8 +299,8 @@ int rmgui_conf_test_check_cells(const rmgui_fb_t *fb, const rmgui_style_snapshot
             }
             rmgui_conf_test_declared(s, rmgui_conf_test_classes[i].class_id, st, &d);
             fail += check_resolution(&rs, &d, rmgui_conf_test_classes[i].name, name.text);
-            if (rs.min_h > CELL_H)
-                fail += rmgui_conf_test_expect_eq_int(CELL_H, rs.min_h, "T1", rmgui_conf_test_classes[i].name,
+            if (rs.min_height > CELL_H)
+                fail += rmgui_conf_test_expect_eq_int(CELL_H, rs.min_height, "T1", rmgui_conf_test_classes[i].name,
                                       name.text,
                                       "specimen cell is smaller than the "
                                       "declared minimum height");
@@ -320,24 +309,24 @@ int rmgui_conf_test_check_cells(const rmgui_fb_t *fb, const rmgui_style_snapshot
                 fail += check_button(fb, r, &rs, &d, st, name.text);
                 break;
             case RMGUI_STYLE_CLASS_DROPDOWN:
-                fail += check_dropdown(fb, r, &rs, &d, s, name.text);
+                fail += check_dropdown(fb, r, &rs, &d, name.text);
                 break;
             case RMGUI_STYLE_CLASS_SLIDER:
                 fail += rmgui_conf_test_check_slider(fb, r, &rs, &d, name.text);
                 break;
-            case RMGUI_STYLE_CLASS_RADIO:
-                fail += rmgui_conf_test_check_radio(fb, r, &rs, &d, st, name.text);
+            case RMGUI_STYLE_CLASS_CHOICE:
+                fail += rmgui_conf_test_check_choice(fb, r, &rs, &d, st, name.text);
                 break;
             case RMGUI_STYLE_CLASS_LIST_ROW:
                 fail += check_list_row(fb, r, &rs, &d, name.text);
                 break;
-            case RMGUI_STYLE_CLASS_FIELD:
+            case RMGUI_STYLE_CLASS_TEXT_FIELD:
                 fail += check_field(fb, r, &rs, &d, name.text);
                 break;
             case RMGUI_STYLE_CLASS_TAB:
                 fail += check_tab(fb, r, &rs, &d, st, name.text);
                 break;
-            case RMGUI_STYLE_CLASS_WINDOW_FRAME:
+            case RMGUI_STYLE_CLASS_WINDOW:
                 fail += rmgui_conf_test_check_window_frame(fb, r, &rs, &d, name.text);
                 break;
             case RMGUI_STYLE_CLASS_CONTEXT_MENU:
@@ -414,7 +403,7 @@ int rmgui_conf_test_check_press_shift(const rmgui_fb_t *fb,
     rmgui_conf_test_declared(s, RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_PRESSED, &pressed);
     if (first_ink_row(fb, interior(r_normal),
                       rmgui_conf_test_label_ink(
-                          rmgui_draw_blend(rmgui_conf_test_background(), normal.face),
+                          rmgui_draw_blend(rmgui_conf_test_background(), normal.background),
                           normal.text, rs_normal.font_px),
                       &row_normal) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- T1 BUTTON/NORMAL label "
@@ -423,7 +412,7 @@ int rmgui_conf_test_check_press_shift(const rmgui_fb_t *fb,
     }
     if (first_ink_row(fb, interior(r_pressed),
                       rmgui_conf_test_label_ink(
-                          rmgui_draw_blend(rmgui_conf_test_background(), pressed.face),
+                          rmgui_draw_blend(rmgui_conf_test_background(), pressed.background),
                           pressed.text, rs_pressed.font_px),
                       &row_pressed) != 0) {
         fprintf(stderr, "rmgui-conformance: FAIL -- T1 BUTTON/PRESSED label "
