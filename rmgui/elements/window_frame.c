@@ -9,9 +9,6 @@
 #include "font.h"
 #include "paint_internal.h"
 
-/* CARD geometry is authored against a 793 x 500 card. */
-#define CARD_ASPECT_W 793
-#define CARD_ASPECT_H 500
 #define CARD_RADIUS 12
 
 #define POINTER_STATES (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)
@@ -44,30 +41,38 @@ static int contains(rmgui_rect_t r, int x, int y)
 /* Width the two controls and their right margin take from a STANDARD frame. */
 static int64_t controls_w(const rmgui_window_frame_metrics_t *m)
 {
-    return (int64_t)m->close_right + 2 * (int64_t)m->close_w + m->minimize_gap;
+    return (int64_t)m->title_button_margin_right +
+           2 * (int64_t)m->title_button_width + m->title_button_gap;
 }
 
 static int window_metrics_valid(const rmgui_window_frame_metrics_t *m)
 {
-    return m->border > 0 && m->frame_inner_inset > 0 && m->title_h > 0 &&
-           (int64_t)m->content_top >= (int64_t)m->border + m->title_h &&
-           m->close_w > 0 && m->close_h > 0 && m->close_right >= 0 &&
-           m->close_top >= 0 && m->close_face_inset >= 0 &&
-           2 * (int64_t)m->close_face_inset <= m->close_w &&
-           2 * (int64_t)m->close_face_inset <= m->close_h &&
-           m->card_margin >= 0 && m->card_close_hit >= 0 &&
-           m->card_close_face >= 0 && m->card_close_face <= m->card_close_hit &&
-           m->minimize_gap >= 0 && m->resize_grip > 0 && m->resize_edge > 0 &&
-           m->title_label_top >= 0 && m->font_h > 0;
+    return m->border_width > 0 && m->inner_border_inset > 0 &&
+           m->title_height > 0 &&
+           (int64_t)m->content_top >=
+               (int64_t)m->border_width + m->title_height &&
+           m->title_button_width > 0 && m->title_button_height > 0 &&
+           m->title_button_margin_right >= 0 && m->title_button_top >= 0 &&
+           m->title_button_bevel_width >= 0 &&
+           2 * (int64_t)m->title_button_bevel_width <= m->title_button_width &&
+           2 * (int64_t)m->title_button_bevel_width <= m->title_button_height &&
+           m->card_close_margin_right_pct >= 0 &&
+           m->card_close_margin_right_pct <= 100 &&
+           m->card_close_size_pct >= 1 && m->card_close_size_pct <= 100 &&
+           m->title_button_gap >= 0 && m->resize_corner_size > 0 &&
+           m->resize_edge_width > 0 && m->title_label_top >= 0 &&
+           m->font_height > 0;
 }
 
 static int desktop_metrics_valid(const rmgui_window_frame_metrics_t *m)
 {
-    return m->taskbar_y >= 0 && m->taskbar_h > 0 && m->taskbar_first_x >= 0 &&
-           m->taskbar_gap >= 0 && m->taskbar_label_pad_x >= 0 &&
-           m->tray_cell_w >= 0 && m->clock_w >= 0 && m->clock_right_pad >= 0 &&
-           m->clock_label_w >= 0 && m->cursor_w > 0 && m->cursor_h > 0 &&
-           m->start_orb.w >= 0 && m->start_orb.h >= 0 &&
+    return m->taskbar_top >= 0 && m->taskbar_height > 0 &&
+           m->taskbar_buttons_left >= 0 && m->taskbar_button_gap >= 0 &&
+           m->taskbar_button_padding_x >= 0 && m->tray_cell_width >= 0 &&
+           m->clock_min_width >= 0 && m->clock_margin_right >= 0 &&
+           m->clock_label_width >= 0 && m->cursor_width > 0 &&
+           m->cursor_height > 0 && m->start_orb.w >= 0 &&
+           m->start_orb.h >= 0 &&
            m->tray_count <= RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS;
 }
 
@@ -77,8 +82,8 @@ static int place_title_label(const rmgui_window_frame_metrics_t *m,
                              const rmgui_rect_t *f, int title_label_w,
                              rmgui_rect_t *out)
 {
-    int64_t left = (int64_t)f->x + m->border;
-    int64_t right = (int64_t)f->x + f->w - m->border;
+    int64_t left = (int64_t)f->x + m->border_width;
+    int64_t right = (int64_t)f->x + f->w - m->border_width;
     int64_t controls_left = (int64_t)f->x + f->w - controls_w(m);
     int64_t w = title_label_w;
     int64_t x;
@@ -92,7 +97,8 @@ static int place_title_label(const rmgui_window_frame_metrics_t *m,
         x = right - w;
     if (x < left)
         x = left;
-    return put_rect(out, x, (int64_t)f->y + m->title_label_top, w, m->font_h);
+    return put_rect(out, x, (int64_t)f->y + m->title_label_top, w,
+                    m->font_height);
 }
 
 static int arrange_standard(const rmgui_window_frame_metrics_t *m,
@@ -100,76 +106,87 @@ static int arrange_standard(const rmgui_window_frame_metrics_t *m,
                             rmgui_window_frame_window_t *w)
 {
     const rmgui_rect_t *f = &wd->frame;
-    int64_t inset = m->frame_inner_inset;
-    int64_t close_x = (int64_t)f->x + f->w - m->close_right - m->close_w;
-    int64_t minimize_x = close_x - m->close_w - m->minimize_gap;
-    int64_t control_y = (int64_t)f->y + m->close_top;
-    int64_t face = m->close_face_inset;
+    int64_t inset = m->inner_border_inset;
+    int64_t close_x = (int64_t)f->x + f->w -
+                      m->title_button_margin_right - m->title_button_width;
+    int64_t minimize_x = close_x - m->title_button_width - m->title_button_gap;
+    int64_t control_y = (int64_t)f->y + m->title_button_top;
+    int64_t face = m->title_button_bevel_width;
 
-    if ((int64_t)f->w < 2 * (int64_t)m->border ||
-        (int64_t)f->h < (int64_t)m->content_top + m->border ||
+    if ((int64_t)f->w < 2 * (int64_t)m->border_width ||
+        (int64_t)f->h < (int64_t)m->content_top + m->border_width ||
         2 * inset > f->w || 2 * inset > f->h || controls_w(m) > f->w ||
-        (int64_t)m->close_top + m->close_h > f->h ||
-        (int64_t)wd->min_content_w + 2 * (int64_t)m->border > INT_MAX ||
-        (int64_t)wd->min_content_h + m->content_top + m->border > INT_MAX)
+        (int64_t)m->title_button_top + m->title_button_height > f->h ||
+        (int64_t)wd->min_content_w + 2 * (int64_t)m->border_width > INT_MAX ||
+        (int64_t)wd->min_content_h + m->content_top + m->border_width > INT_MAX)
         return -1;
     if (put_rect(&w->frame, f->x, f->y, f->w, f->h) != 0 ||
         put_rect(&w->frame_inner, f->x + inset, f->y + inset,
                  f->w - 2 * inset, f->h - 2 * inset) != 0 ||
-        put_rect(&w->title, (int64_t)f->x + m->border,
-                 (int64_t)f->y + m->border,
-                 (int64_t)f->w - 2 * (int64_t)m->border, m->title_h) != 0 ||
+        put_rect(&w->title, (int64_t)f->x + m->border_width,
+                 (int64_t)f->y + m->border_width,
+                 (int64_t)f->w - 2 * (int64_t)m->border_width,
+                 m->title_height) != 0 ||
         place_title_label(m, f, wd->title_label_w, &w->title_label) != 0 ||
-        put_rect(&w->content, (int64_t)f->x + m->border,
+        put_rect(&w->content, (int64_t)f->x + m->border_width,
                  (int64_t)f->y + m->content_top,
-                 (int64_t)f->w - 2 * (int64_t)m->border,
-                 (int64_t)f->h - m->content_top - m->border) != 0 ||
-        put_rect(&w->close_button, close_x, control_y, m->close_w,
-                 m->close_h) != 0 ||
+                 (int64_t)f->w - 2 * (int64_t)m->border_width,
+                 (int64_t)f->h - m->content_top - m->border_width) != 0 ||
+        put_rect(&w->close_button, close_x, control_y, m->title_button_width,
+                 m->title_button_height) != 0 ||
         put_rect(&w->close_face, close_x + face, control_y + face,
-                 m->close_w - 2 * face, m->close_h - 2 * face) != 0 ||
-        put_rect(&w->minimize_button, minimize_x, control_y, m->close_w,
-                 m->close_h) != 0 ||
+                 m->title_button_width - 2 * face,
+                 m->title_button_height - 2 * face) != 0 ||
+        put_rect(&w->minimize_button, minimize_x, control_y,
+                 m->title_button_width,
+                 m->title_button_height) != 0 ||
         put_rect(&w->minimize_face, minimize_x + face, control_y + face,
-                 m->close_w - 2 * face, m->close_h - 2 * face) != 0)
+                 m->title_button_width - 2 * face,
+                 m->title_button_height - 2 * face) != 0)
         return -1;
     w->drag_handle = w->title;
-    w->min_frame_w = (int)((int64_t)wd->min_content_w + 2 * (int64_t)m->border);
+    w->min_frame_w =
+        (int)((int64_t)wd->min_content_w + 2 * (int64_t)m->border_width);
     w->min_frame_h =
-        (int)((int64_t)wd->min_content_h + m->content_top + m->border);
+        (int)((int64_t)wd->min_content_h + m->content_top + m->border_width);
     return 0;
 }
 
-/* A card fills its whole frame; its close control sits in the band between
- * 15 and 55 authored rows. */
+/* A card fills its frame; the close button fits the 3%..11% height band. */
 static int arrange_card(const rmgui_window_frame_metrics_t *m,
                         const rmgui_window_frame_window_decl_t *wd,
                         rmgui_window_frame_window_t *w)
 {
     const rmgui_rect_t *f = &wd->frame;
     int64_t band_top, band_bottom, hit_size, inset, hit_x, hit_y;
+    int64_t drag_width, drag_height;
 
-    if (m->card_close_hit <= 0 || f->w < m->card_close_hit ||
-        f->h < m->card_close_hit)
+    if (f->w <= 0 || f->h <= 0)
         return -1;
-    band_top = (int64_t)f->y +
-               (15 * (int64_t)f->h + CARD_ASPECT_H / 2) / CARD_ASPECT_H;
-    band_bottom = (int64_t)f->y +
-                  (55 * (int64_t)f->h + CARD_ASPECT_H / 2) / CARD_ASPECT_H;
-    hit_size = ((int64_t)m->card_close_hit * f->h + CARD_ASPECT_H / 2) /
-               CARD_ASPECT_H;
+    band_top = (int64_t)f->y + (3 * (int64_t)f->h + 50) / 100;
+    band_bottom = (int64_t)f->y + (11 * (int64_t)f->h + 50) / 100;
+    if (band_bottom <= band_top)
+        return -1;
+    hit_size = ((int64_t)m->card_close_size_pct * f->h + 50) / 100;
     if (hit_size < 1)
         hit_size = 1;
     if (hit_size > band_bottom - band_top)
         hit_size = band_bottom - band_top;
-    inset = ((int64_t)m->card_margin * f->w + CARD_ASPECT_W / 2) /
-            CARD_ASPECT_W;
+    inset = ((int64_t)m->card_close_margin_right_pct * f->w + 50) / 100;
+    if (inset + hit_size > f->w)
+        return -1;
     hit_x = (int64_t)f->x + f->w - inset - hit_size;
-    hit_y = (band_top + band_bottom - hit_size) / 2;
+    hit_y = band_top + (band_bottom - band_top - hit_size) / 2;
+    drag_width = hit_x - f->x - 1;
+    drag_height = band_bottom - f->y - 1;
+    if (drag_width < 0)
+        drag_width = 0;
+    if (drag_height < 0)
+        drag_height = 0;
     if (put_rect(&w->frame, f->x, f->y, f->w, f->h) != 0 ||
         put_rect(&w->close_button, hit_x, hit_y, hit_size, hit_size) != 0 ||
         put_rect(&w->drag_handle, (int64_t)f->x + 1, (int64_t)f->y + 1,
-                 hit_x - f->x - 1, band_bottom - f->y - 1) != 0)
+                 drag_width, drag_height) != 0)
         return -1;
     w->frame_inner = w->content = w->frame;
     w->close_face = w->close_button;
@@ -182,10 +199,10 @@ static int arrange_card(const rmgui_window_frame_metrics_t *m,
 static int arrange_grips(const rmgui_window_frame_metrics_t *m,
                          rmgui_rect_t f, rmgui_window_frame_window_t *w)
 {
-    int64_t grip_w = f.w < m->resize_grip ? f.w : m->resize_grip;
-    int64_t grip_h = f.h < m->resize_grip ? f.h : m->resize_grip;
-    int64_t edge_w = f.w < m->resize_edge ? f.w : m->resize_edge;
-    int64_t edge_h = f.h < m->resize_edge ? f.h : m->resize_edge;
+    int64_t grip_w = f.w < m->resize_corner_size ? f.w : m->resize_corner_size;
+    int64_t grip_h = f.h < m->resize_corner_size ? f.h : m->resize_corner_size;
+    int64_t edge_w = f.w < m->resize_edge_width ? f.w : m->resize_edge_width;
+    int64_t edge_h = f.h < m->resize_edge_width ? f.h : m->resize_edge_width;
     int64_t right = (int64_t)f.x + f.w;
     int64_t bottom = (int64_t)f.y + f.h;
 
@@ -244,28 +261,30 @@ typedef struct {
 static int64_t plan_demand(const rmgui_window_frame_metrics_t *m,
                            int64_t minimum_total, size_t tabs, int64_t group_w)
 {
-    return minimum_total + (int64_t)tabs * m->taskbar_gap + group_w;
+    return minimum_total + (int64_t)tabs * m->taskbar_button_gap + group_w;
 }
 
 static int plan_taskbar(const rmgui_window_frame_decl_t *d,
                         taskbar_plan_t *plan)
 {
     const rmgui_window_frame_metrics_t *m = &d->metrics;
-    int64_t tab_x = (int64_t)d->desktop.x + m->taskbar_first_x;
+    int64_t tab_x = (int64_t)d->desktop.x + m->taskbar_buttons_left;
     int64_t desired_total = 0;
     int64_t minimum_total = 0;
     int64_t group_w;
     int64_t available;
     size_t i;
 
-    plan->right_edge = (int64_t)d->desktop.x + d->desktop.w - m->clock_right_pad;
+    plan->right_edge =
+        (int64_t)d->desktop.x + d->desktop.w - m->clock_margin_right;
     if (plan->right_edge < d->desktop.x)
         plan->right_edge = d->desktop.x;
-    plan->clock_w = m->clock_w;
-    if ((int64_t)m->clock_label_w + 2 * (int64_t)m->taskbar_label_pad_x >
+    plan->clock_w = m->clock_min_width;
+    if ((int64_t)m->clock_label_width +
+            2 * (int64_t)m->taskbar_button_padding_x >
         plan->clock_w)
-        plan->clock_w =
-            (int64_t)m->clock_label_w + 2 * (int64_t)m->taskbar_label_pad_x;
+        plan->clock_w = (int64_t)m->clock_label_width +
+                        2 * (int64_t)m->taskbar_button_padding_x;
     for (i = 0; i < d->taskbar_count; ++i) {
         const rmgui_window_frame_window_decl_t *wd = &d->windows[i];
         if (wd->taskbar_min_w < 0 || wd->taskbar_desired_w < wd->taskbar_min_w)
@@ -276,7 +295,7 @@ static int plan_taskbar(const rmgui_window_frame_decl_t *d,
     plan->visible_tabs = d->taskbar_count;
     plan->visible_tray = m->tray_count;
     plan->degraded = 0;
-    group_w = (int64_t)plan->visible_tray * m->tray_cell_w + plan->clock_w;
+    group_w = (int64_t)plan->visible_tray * m->tray_cell_width + plan->clock_w;
     available = plan->right_edge - tab_x;
     if (plan_demand(m, minimum_total, plan->visible_tabs, group_w) > available) {
         plan->degraded = 1;
@@ -284,7 +303,7 @@ static int plan_taskbar(const rmgui_window_frame_decl_t *d,
                plan_demand(m, minimum_total, plan->visible_tabs, group_w) >
                    available) {
             --plan->visible_tray;
-            group_w -= m->tray_cell_w;
+            group_w -= m->tray_cell_width;
         }
         if (plan_demand(m, minimum_total, plan->visible_tabs, group_w) >
                 available &&
@@ -300,7 +319,7 @@ static int plan_taskbar(const rmgui_window_frame_decl_t *d,
         }
     }
     plan->excess = tab_x + desired_total +
-                   (int64_t)d->taskbar_count * m->taskbar_gap + group_w -
+                   (int64_t)d->taskbar_count * m->taskbar_button_gap + group_w -
                    plan->right_edge;
     if (plan->degraded || plan->excess < 0)
         plan->excess = 0;
@@ -313,10 +332,10 @@ static int place_taskbar(const rmgui_window_frame_decl_t *d,
                          rmgui_window_frame_catalog_t *out)
 {
     const rmgui_window_frame_metrics_t *m = &d->metrics;
-    int64_t tab_x = (int64_t)d->desktop.x + m->taskbar_first_x;
+    int64_t tab_x = (int64_t)d->desktop.x + m->taskbar_buttons_left;
     int64_t excess = plan->excess;
     int64_t label_y =
-        (int64_t)taskbar_y + ((int64_t)m->taskbar_h - m->font_h) / 2;
+        (int64_t)taskbar_y + ((int64_t)m->taskbar_height - m->font_height) / 2;
     size_t i;
 
     for (i = 0; i < d->taskbar_count; ++i) {
@@ -336,14 +355,16 @@ static int place_taskbar(const rmgui_window_frame_decl_t *d,
             cell_w = wd->taskbar_desired_w - shrink;
             excess -= shrink;
         }
-        label_w = cell_w - 2 * (int64_t)m->taskbar_label_pad_x;
+        label_w = cell_w - 2 * (int64_t)m->taskbar_button_padding_x;
         if (label_w < 0)
             label_w = 0;
-        if (put_rect(&cell, tab_x, taskbar_y, cell_w, m->taskbar_h) != 0 ||
-            put_rect(&label, tab_x + (cell_w > 0 ? m->taskbar_label_pad_x : 0),
-                     label_y, label_w, m->font_h) != 0 ||
+        if (put_rect(&cell, tab_x, taskbar_y, cell_w, m->taskbar_height) != 0 ||
+            put_rect(&label,
+                     tab_x + (cell_w > 0 ? m->taskbar_button_padding_x : 0),
+                     label_y, label_w, m->font_height) != 0 ||
             put_rect(&separator, tab_x + cell_w, taskbar_y,
-                     cell_w > 0 ? m->taskbar_gap : 0, m->taskbar_h) != 0)
+                     cell_w > 0 ? m->taskbar_button_gap : 0,
+                     m->taskbar_height) != 0)
             return -1;
         if (out != NULL) {
             out->taskbar_cells[i] = cell;
@@ -351,7 +372,7 @@ static int place_taskbar(const rmgui_window_frame_decl_t *d,
             out->taskbar_separators[i] = separator;
         }
         if (cell_w > 0)
-            tab_x += cell_w + m->taskbar_gap;
+            tab_x += cell_w + m->taskbar_button_gap;
     }
     return 0;
 }
@@ -363,7 +384,7 @@ static int place_tray(const rmgui_window_frame_decl_t *d,
                       rmgui_window_frame_catalog_t *out)
 {
     const rmgui_window_frame_metrics_t *m = &d->metrics;
-    int64_t tray_w = (int64_t)plan->visible_tray * m->tray_cell_w;
+    int64_t tray_w = (int64_t)plan->visible_tray * m->tray_cell_width;
     int64_t group_w = tray_w + plan->clock_w;
     int64_t group_x = plan->right_edge - group_w;
     int64_t cell_x = group_x;
@@ -371,27 +392,29 @@ static int place_tray(const rmgui_window_frame_decl_t *d,
     rmgui_rect_t tray, cell, clock_cell, clock_label, clock_separator;
     size_t i;
 
-    if (put_rect(&tray, group_x, taskbar_y, tray_w, m->taskbar_h) != 0)
+    if (put_rect(&tray, group_x, taskbar_y, tray_w, m->taskbar_height) != 0)
         return -1;
     for (i = 0; i < m->tray_count; ++i) {
-        int64_t cell_w = i < plan->visible_tray ? m->tray_cell_w : 0;
-        if (put_rect(&cell, cell_x, taskbar_y, cell_w, m->taskbar_h) != 0)
+        int64_t cell_w = i < plan->visible_tray ? m->tray_cell_width : 0;
+        if (put_rect(&cell, cell_x, taskbar_y, cell_w, m->taskbar_height) != 0)
             return -1;
         if (out != NULL)
             out->tray_cells[i] = cell;
         cell_x += cell_w;
     }
     if (put_rect(&clock_cell, cell_x, taskbar_y, plan->clock_w,
-                 m->taskbar_h) != 0 ||
+                 m->taskbar_height) != 0 ||
         put_rect(&clock_label,
-                 cell_x + (clock_shown ? (plan->clock_w - m->clock_label_w) / 2
+                 cell_x + (clock_shown ? (plan->clock_w - m->clock_label_width) / 2
                                        : 0),
-                 (int64_t)taskbar_y + ((int64_t)m->taskbar_h - m->font_h) / 2,
-                 clock_shown ? m->clock_label_w : 0,
-                 clock_shown ? m->font_h : 0) != 0 ||
+                 (int64_t)taskbar_y +
+                     ((int64_t)m->taskbar_height - m->font_height) / 2,
+                 clock_shown ? m->clock_label_width : 0,
+                 clock_shown ? m->font_height : 0) != 0 ||
         put_rect(&clock_separator,
-                 group_w > 0 ? group_x - m->taskbar_gap : group_x, taskbar_y,
-                 group_w > 0 ? m->taskbar_gap : 0, m->taskbar_h) != 0)
+                 group_w > 0 ? group_x - m->taskbar_button_gap : group_x,
+                 taskbar_y, group_w > 0 ? m->taskbar_button_gap : 0,
+                 m->taskbar_height) != 0)
         return -1;
     if (out != NULL) {
         out->tray = tray;
@@ -416,13 +439,13 @@ static int catalog_pass(const rmgui_window_frame_decl_t *d,
 
     if (put_rect(&fill, d->desktop.x, d->desktop.y, d->desktop.w,
                  d->desktop.h) != 0 ||
-        put_rect(&taskbar, d->desktop.x, (int64_t)d->desktop.y + m->taskbar_y,
-                 d->desktop.w, m->taskbar_h) != 0 ||
+        put_rect(&taskbar, d->desktop.x, (int64_t)d->desktop.y + m->taskbar_top,
+                 d->desktop.w, m->taskbar_height) != 0 ||
         put_rect(&orb, (int64_t)d->desktop.x + m->start_orb.x,
-                 (int64_t)d->desktop.y + m->taskbar_y + m->start_orb.y,
+                 (int64_t)d->desktop.y + m->taskbar_top + m->start_orb.y,
                  m->start_orb.w, m->start_orb.h) != 0 ||
-        put_rect(&cursor, d->cursor_x, d->cursor_y, m->cursor_w,
-                 m->cursor_h) != 0 ||
+        put_rect(&cursor, d->cursor_x, d->cursor_y, m->cursor_width,
+                 m->cursor_height) != 0 ||
         plan_taskbar(d, &plan) != 0 ||
         place_taskbar(d, &plan, taskbar.y, out) != 0 ||
         place_tray(d, &plan, taskbar.y, out) != 0)
@@ -463,50 +486,52 @@ int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *d,
 
 /* ------------------------------------------------------------ element */
 
-/* The window part of the metrics a WINDOW_FRAME record implies. */
+/* Window-only metrics shared by standalone and catalog arrangement. */
 static void style_metrics(const rmgui_style_resolved_t *rs,
                           rmgui_window_frame_metrics_t *m)
 {
     memset(m, 0, sizeof *m);
-    m->border = rs->border_w;
-    m->frame_inner_inset = rs->frame_inner_inset;
-    m->title_h = rs->min_h;
-    m->content_top = rs->border_w + rs->min_h;
-    m->close_w = m->close_h = rs->control_size;
-    m->close_right = rs->border_w + rs->control_right;
-    m->close_face_inset = rs->control_face_inset;
-    m->card_margin = rs->card_margin;
-    m->card_close_hit = rs->card_close_hit;
-    m->card_close_face = rs->card_close_face;
-    m->minimize_gap = rs->control_gap;
-    m->resize_grip = rs->resize_grip;
-    m->resize_edge = rs->resize_edge;
-    m->font_h = rs->line_height;
-    /* The close control aligns to the label's row. */
-    m->title_label_top = rs->border_w + (rs->min_h - rs->line_height) / 2;
-    m->close_top = m->title_label_top;
+    m->border_width = rs->border_width;
+    m->inner_border_inset = rs->inner_border_inset;
+    m->title_height = rs->min_height;
+    m->content_top = rs->border_width + rs->min_height;
+    m->title_button_width = m->title_button_height = rs->title_button_size;
+    m->title_button_margin_right =
+        rs->border_width + rs->title_button_margin_right;
+    m->title_button_bevel_width = rs->title_button_bevel_width;
+    m->card_close_margin_right_pct = rs->card_close_margin_right_pct;
+    m->card_close_size_pct = rs->card_close_size_pct;
+    m->title_button_gap = rs->title_button_gap;
+    m->resize_corner_size = rs->resize_corner_size;
+    m->resize_edge_width = rs->resize_edge_width;
+    m->font_height = rs->line_height;
+    m->title_label_top =
+        rs->border_width + (rs->min_height - rs->line_height) / 2;
+    m->title_button_top = m->title_label_top;
 }
 
-void rmgui_window_frame_metrics(const rmgui_style_resolved_t *rs,
-                                int taskbar_h, int clock_label_w,
-                                int cursor_w, int cursor_h,
+void rmgui_window_frame_metrics(const rmgui_style_resolved_t *window,
+                                const rmgui_desktop_style_resolved_t *desktop,
+                                int taskbar_height, int clock_label_width,
+                                int cursor_width, int cursor_height,
                                 rmgui_window_frame_metrics_t *out)
 {
-    if (rs == NULL || out == NULL)
+    if (window == NULL || desktop == NULL || out == NULL)
         return;
-    style_metrics(rs, out);
-    out->taskbar_h = taskbar_h;
-    out->taskbar_first_x = rs->tab_start_x;
-    out->taskbar_gap = rs->tab_gap;
-    out->taskbar_label_pad_x = rs->tab_pad_x;
-    /* Tray slots are square and therefore always fit the taskbar's height. */
-    out->tray_cell_w = taskbar_h;
-    out->clock_w = rs->clock_w;
-    out->clock_right_pad = rs->clock_right_pad;
-    out->clock_label_w = clock_label_w;
-    out->start_orb = (rmgui_rect_t){rs->orb_x, rs->orb_y, rs->orb_w, rs->orb_h};
-    out->cursor_w = cursor_w;
-    out->cursor_h = cursor_h;
+    style_metrics(window, out);
+    out->taskbar_height = taskbar_height;
+    out->taskbar_buttons_left = desktop->taskbar_buttons_left;
+    out->taskbar_button_gap = desktop->taskbar_button_gap;
+    out->taskbar_button_padding_x = desktop->taskbar_button_padding_x;
+    out->tray_cell_width = taskbar_height;
+    out->clock_min_width = desktop->clock_min_width;
+    out->clock_margin_right = desktop->clock_margin_right;
+    out->clock_label_width = clock_label_width;
+    out->start_orb = (rmgui_rect_t){
+        desktop->start_orb_left, desktop->start_orb_top,
+        desktop->start_orb_width, desktop->start_orb_height};
+    out->cursor_width = cursor_width;
+    out->cursor_height = cursor_height;
 }
 
 int rmgui_window_frame_arrange(const rmgui_style_resolved_t *rs,
@@ -552,12 +577,12 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
     if (rs == NULL)
         return size;
     style_metrics(rs, &m);
-    side = controls_w(&m) > m.border ? controls_w(&m) : m.border;
-    w = max3(content_w + 2 * (int64_t)m.border, label + 2 * side,
-             2 * (int64_t)m.frame_inner_inset);
-    h = max3(content_h + m.content_top + m.border,
-             (int64_t)m.close_top + m.close_h,
-             2 * (int64_t)m.frame_inner_inset);
+    side = controls_w(&m) > m.border_width ? controls_w(&m) : m.border_width;
+    w = max3(content_w + 2 * (int64_t)m.border_width, label + 2 * side,
+             2 * (int64_t)m.inner_border_inset);
+    h = max3(content_h + m.content_top + m.border_width,
+             (int64_t)m.title_button_top + m.title_button_height,
+             2 * (int64_t)m.inner_border_inset);
     size.w = w > INT_MAX ? INT_MAX : (int)w;
     size.h = h > INT_MAX ? INT_MAX : (int)h;
     return size;
@@ -636,9 +661,9 @@ static void paint_title_bar(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if (band.w <= 0 || band.h <= 0)
         return;
     skip = band.y - title.y;
-    stops[0] = (rmgui_draw_vgrad_stop_t){0 - skip, rs->title_edge};
+    stops[0] = (rmgui_draw_vgrad_stop_t){0 - skip, rs->title_highlight};
     stops[1] = (rmgui_draw_vgrad_stop_t){1 - skip, rs->title_top};
-    stops[2] = (rmgui_draw_vgrad_stop_t){title.h - 1 - skip, rs->title_bot};
+    stops[2] = (rmgui_draw_vgrad_stop_t){title.h - 1 - skip, rs->title_bottom};
     rmgui_draw_vgrad(fb, band, stops, 3);
 }
 
@@ -685,7 +710,7 @@ static void paint_control(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                           rmgui_rect_t button, rmgui_rect_t face,
                           rmgui_rect_t clip)
 {
-    fill_opaque(fb, face, clip, rs->button_face);
+    fill_opaque(fb, face, clip, rs->title_button);
     stroke_rect(fb, button, clip, opaque(rs->bevel_light),
                 opaque(rs->bevel_dark));
 }
@@ -710,10 +735,10 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     bound = rmgui_rect_intersect(window->frame, clip);
     if (bound.w <= 0 || bound.h <= 0)
         return;
-    stroke_rect(fb, window->frame, bound, opaque(rs->frame_outer),
-                opaque(rs->frame_outer));
-    stroke_rect(fb, window->frame_inner, bound, opaque(rs->frame_inner),
-                opaque(rs->frame_inner));
+    stroke_rect(fb, window->frame, bound, opaque(rs->border),
+                opaque(rs->border));
+    stroke_rect(fb, window->frame_inner, bound, opaque(rs->inner_border),
+                opaque(rs->inner_border));
     paint_title_bar(fb, rs, window->title, bound);
 
     title_ink = window->title;
@@ -775,9 +800,13 @@ static rmgui_input_result_t pointer(rmgui_window_frame_t *self,
 
     self->hover = inside ? control_at(window, x, y)
                          : (uint8_t)RMGUI_WINDOW_FRAME_CONTROL_NONE;
-    if (enabled && in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside) {
-        self->capture = 1;
-        self->pressed = self->hover;
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside) {
+        if (enabled) {
+            self->capture = 1;
+            self->pressed = self->hover;
+        } else {
+            r.kind = RMGUI_INPUT_RESULT_REFUSED;
+        }
     } else if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE && self->capture) {
         self->capture = 0;
         self->pressed = RMGUI_WINDOW_FRAME_CONTROL_NONE;

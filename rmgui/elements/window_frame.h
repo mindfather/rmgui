@@ -35,35 +35,35 @@ typedef enum {
 
 /*
  * Chrome metrics. Window offsets are from the frame's top-left, desktop
- * offsets from the desktop's top-left.
+ * offsets from the desktop's top-left. Card percentages refer to the actual
+ * card dimensions and are not multiplied by UI scale a second time.
  */
 typedef struct {
-    int border;            /* frame edge thickness; title and content sit inside it, > 0 */
-    int frame_inner_inset; /* inset of the inner outline from the frame, > 0 */
-    int title_h;           /* title bar height, > 0 */
-    int content_top;       /* content top offset, >= border + title_h */
-    int close_w, close_h;  /* size of each control, > 0 */
-    int close_right;       /* frame right edge to the close control's right edge, >= 0 */
-    int close_top;         /* control top offset, >= 0 */
-    int close_face_inset;  /* face inset inside a control, 2 * inset <= close_w, close_h */
-    int card_margin;       /* CARD: close control right inset, in 793-unit card widths */
-    int card_close_hit;    /* CARD: close control size, in 500-unit card heights */
-    int card_close_face;   /* CARD: close face size, <= card_close_hit */
-    int minimize_gap;      /* gap between the minimize and close controls, >= 0 */
-    int resize_grip;       /* corner resize grip size, > 0 */
-    int resize_edge;       /* edge resize band thickness, > 0 */
-    int title_label_top;   /* title label top offset, >= 0 */
-    int font_h;            /* label line height, > 0 */
-    int taskbar_y, taskbar_h;      /* taskbar band offset (>= 0) and height (> 0) */
-    int taskbar_first_x;           /* first taskbar cell offset, >= 0 */
-    int taskbar_gap;               /* gap after each taskbar cell, >= 0 */
-    int taskbar_label_pad_x;       /* label inset inside a taskbar or clock cell, >= 0 */
-    int tray_cell_w;               /* tray cell width, >= 0 */
-    int clock_w, clock_right_pad;  /* clock cell minimum width and right margin, >= 0 */
-    int clock_label_w;             /* measured clock label width, >= 0 */
-    rmgui_rect_t start_orb;        /* start orb offset from the taskbar origin; w, h >= 0 */
-    int cursor_w, cursor_h;        /* cursor sprite size, > 0 */
-    size_t tray_count;             /* tray cells, <= RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS */
+    int border_width;              /* frame edge thickness, > 0 */
+    int inner_border_inset;        /* inner outline inset, > 0 */
+    int title_height;              /* title bar height, > 0 */
+    int content_top;               /* content top offset, >= border_width + title_height */
+    int title_button_width, title_button_height; /* each control size, > 0 */
+    int title_button_margin_right; /* frame right edge to close button, >= 0 */
+    int title_button_top;          /* control top offset, >= 0 */
+    int title_button_bevel_width;  /* face inset, twice <= button dimensions */
+    int card_close_margin_right_pct; /* 0..100% of actual card width */
+    int card_close_size_pct;       /* 1..100% of actual card height */
+    int title_button_gap;          /* gap between controls, >= 0 */
+    int resize_corner_size;        /* corner resize grip, > 0 */
+    int resize_edge_width;         /* edge resize band, > 0 */
+    int title_label_top;           /* label top offset, >= 0 */
+    int font_height;               /* label line height, > 0 */
+    int taskbar_top, taskbar_height; /* band offset (>= 0) and height (> 0) */
+    int taskbar_buttons_left;      /* first taskbar cell offset, >= 0 */
+    int taskbar_button_gap;        /* gap after each taskbar cell, >= 0 */
+    int taskbar_button_padding_x;  /* taskbar and clock label inset, >= 0 */
+    int tray_cell_width;           /* tray cell width, >= 0 */
+    int clock_min_width, clock_margin_right; /* clock cell minimum and right margin, >= 0 */
+    int clock_label_width;         /* measured clock label width, >= 0 */
+    rmgui_rect_t start_orb;        /* offset from taskbar origin; w, h >= 0 */
+    int cursor_width, cursor_height; /* cursor sprite dimensions, > 0 */
+    size_t tray_count;             /* <= RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS */
 } rmgui_window_frame_metrics_t;
 
 /* One declared window of a catalog. */
@@ -183,7 +183,7 @@ int rmgui_window_frame_catalog(const rmgui_window_frame_decl_t *declaration,
 
 /*
  * Arranges one STANDARD window at `frame` with the chrome metrics the
- * WINDOW_FRAME record `rs` implies and a `title_label_w` wide title. Returns
+ * WINDOW record `rs` implies and a `title_label_w` wide title. Returns
  * 0, or -1 (*out unchanged) when rs or out is NULL, title_label_w < 0, the
  * record's metrics are invalid, or the frame is smaller than its chrome.
  */
@@ -220,21 +220,24 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
  * the pointer (PRESSED while it stays inside the frame); releasing it over
  * the control the press began on returns ACTION, value = that
  * rmgui_window_frame_control_t. HOVER follows the pointer over the frame.
- * Keys are not consumed. While DISABLED: returns NONE and tracks only HOVER
- * and FOCUSED. self, window or in NULL returns NONE.
+ * Keys are not consumed. While DISABLED an inside press returns REFUSED,
+ * consumed without capture or action; HOVER and FOCUSED still track.
+ * self, window or in NULL returns NONE.
  */
 rmgui_input_result_t rmgui_window_frame_input(
     rmgui_window_frame_t *self, const rmgui_window_frame_window_t *window,
     const rmgui_input_t *in);
 
 /*
- * Fills `out` with the metrics a WINDOW_FRAME record implies plus the host's
+ * Fills `out` from a WINDOW and a DESKTOP resolved record, plus the host's
  * taskbar height, measured clock label width and cursor size; tray_count is
- * 0. rs or out NULL writes nothing.
+ * 0. NULL window, desktop or out writes nothing. The host sizes are pixel
+ * dimensions and must not be scaled again.
  */
-void rmgui_window_frame_metrics(const rmgui_style_resolved_t *rs,
-                                int taskbar_h, int clock_label_w,
-                                int cursor_w, int cursor_h,
+void rmgui_window_frame_metrics(const rmgui_style_resolved_t *window,
+                                const rmgui_desktop_style_resolved_t *desktop,
+                                int taskbar_height, int clock_label_width,
+                                int cursor_width, int cursor_height,
                                 rmgui_window_frame_metrics_t *out);
 
 /*
