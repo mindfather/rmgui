@@ -342,6 +342,7 @@ static void receipt(void)
     char line[768];
     const char *motion;
     const char *effects;
+    const char *backdrops;
 
     (void)snprintf(line, sizeof line, "target=%s %s", HOST_TARGET,
                    rmgui_showcase_summary_line());
@@ -389,6 +390,11 @@ static void receipt(void)
     effects = rmgui_showcase_effects_line();
     if (effects[0] != '\0') {
         (void)snprintf(line, sizeof line, "FX %s", effects);
+        emit(line);
+    }
+    backdrops = rmgui_showcase_backdrops_line();
+    if (backdrops[0] != '\0') {
+        (void)snprintf(line, sizeof line, "BD %s", backdrops);
         emit(line);
     }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {

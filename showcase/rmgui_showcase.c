@@ -106,7 +106,9 @@ const page_row_t PAGES[] = {
     {"MOTION", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, &MOTION_PAGE},
     {"EFFECTS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
-     PAGE_KIND_EXHIBIT, &EFFECTS_PAGE}
+     PAGE_KIND_EXHIBIT, &EFFECTS_PAGE},
+    {"BACKDROPS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &BACKDROPS_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[

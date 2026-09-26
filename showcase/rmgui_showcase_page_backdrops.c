@@ -1,0 +1,1007 @@
+/*
+ * rmgui_showcase_page_backdrops.c — the BACKDROPS exhibit page: backdrop.h
+ * fields, palettes and tiles, animated with motion.h. Part of the showcase
+ * host; see rmgui_showcase_internal.h.
+ *
+ * The page body is the scene, every technique layered: a cached radial
+ * vignette, nebula and grain noise and a halo, two star tiles that follow
+ * the pointer through springs (the near tile twice as far as the far one)
+ * and a glow under the pointer. Over it, a grid of cards, each one
+ * technique on its own canvas, painted by the calls its caption names.
+ * Every palette is built from the colour scheme in force. Drift scrolls the
+ * noise, the pattern tiles and the stars on the showcase clock.
+ *
+ * Everything is a function of the input sequence, the showcase clock, the
+ * seed and the UI scale: every length is a dpx() of a logical one, and the
+ * drift offsets advance one device px per that many ms scaled, so the drift
+ * moves as far per second at every scale. The tiles live while the page
+ * does (allocated on entry at the scale in force), the scene cache from the
+ * scene's first paint; all are freed when the page is left.
+ */
+#include "rmgui_showcase_internal.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/* The exhibit cells: the grid's canvases in grid order, the Drift button,
+ * the page body's root, then the panels under the controls and the cards. */
+enum {
+    CELL_RADIAL,
+    CELL_NOISE,
+    CELL_DRIFTING,
+    CELL_PARALLAX,
+    CELL_TILES,
+    CELL_RAMPS,
+    CELL_BLEND,
+    CELL_GRID_COUNT,
+    CELL_DRIFT = CELL_GRID_COUNT,
+    /* The page body's root: paints the scene, first in the body, and hears
+     * the pointer moves the cells over it miss. */
+    CELL_SCENE,
+    CELL_INTRO_CARD,
+    /* Card i is CELL_CARD + i. */
+    CELL_CARD,
+    CELL_COUNT = CELL_CARD + CELL_GRID_COUNT,
+    /* Container ids: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
+    CONTAINER_BASE = 64
+};
+
+/* Hotspot names of the canvases, the button and the scene. */
+static const char *const CELL_NAMES[CELL_INTRO_CARD] = {
+    "radial", "noise", "drifting", "parallax", "tiles", "ramps", "blend", "drift", "scene"};
+
+static const char *const CAPTIONS[CELL_GRID_COUNT] = {
+    "rmgui_backdrop_radial: vignette, glow",
+    "rmgui_backdrop_noise: nebula, grain",
+    "rmgui_backdrop_noise offset by Drift",
+    "rmgui_backdrop_tile x2 on rmgui_motion springs",
+    "rmgui_backdrop_tile: stripes, checker, dots",
+    "rmgui_backdrop_palette from scheme stops",
+    "RMGUI_DRAW_MODE_OVER left, RMGUI_DRAW_MODE_ADD right"};
+
+static const char DRIFT_LABEL[] = "Drift";
+static const char INTRO[] =
+    "The page is the scene: a cached radial and noise, two star tiles following the "
+    "pointer, a glow under it. Palettes come from the colour scheme; Drift scrolls "
+    "noise, tiles and stars.";
+
+/* Geometry, logical px. */
+#define GRID_COLUMNS 4
+#define CELL_GAP 4
+#define CANVAS_H 64
+#define CARD_PAD 4
+#define CARD_RADIUS 6
+#define GLOW_RADIUS 150
+#define CELL_GLOW_RADIUS 48
+/* The star tiles' side, and the noise cells' and pattern cells' sides. */
+#define STAR_TILE 192
+#define NEBULA_CELL 32
+#define GRAIN_CELL 4
+#define PATTERN_CELL 8
+#define DOT_RADIUS 3
+#define RAMP_GAP 3
+#define TICK_H 5
+#define FAR_STARS 90
+#define NEAR_STARS 22
+
+/* The drift: an offset moves one logical px per that many ms of drift. */
+#define NOISE_X_MS 40u
+#define NOISE_Y_MS 100u
+#define FAR_X_MS 50u
+#define FAR_Y_MS 100u
+#define PATTERN_MS 50u
+/* The pointer's parallax springs. */
+#define PARALLAX_K 90
+#define PARALLAX_C 19
+
+/* The pattern tiles, indexed as the tiles cell paints them top to bottom. */
+enum { PATTERN_STRIPES, PATTERN_CHECKER, PATTERN_DOTS, PATTERNS };
+
+/* What the look or the scene cache was built from. */
+typedef struct {
+    uint64_t generation; /* g.style_generation */
+    uint32_t seed;
+    int w, h, noise_x, noise_y;
+    int valid;
+} look_key_t;
+
+/* Page state: entered with the page, dropped when it is left. The palettes
+ * are static storage; the tiles and the cache are rmgui_fb_t blocks the page
+ * owns. */
+static struct {
+    int entered;
+    rmgui_button_t drift_button;
+    int drift_on;
+    /* Wraps at 2^32 ms; every offset derived from it fits an int. */
+    uint32_t drift_ms;
+    int pointer_known, pointer_x, pointer_y;
+    rmgui_motion_spring_t px, py; /* the pointer in the body, px Q16 */
+    look_key_t look, cached;
+    rmgui_backdrop_palette_t base, nebula, grain, halo, glow, focus_ramp, syntax_ramp;
+    rmgui_color_t keyword;
+    int light; /* the surface is light: glows paint OVER, else ADD */
+    rmgui_fb_t far, near, patterns[PATTERNS], cache;
+    size_t nodes[CELL_COUNT];
+    int built[CELL_COUNT];
+} bd;
+
+/* The ramps cell's stops: base 3, focus 3, syntax 6. */
+static const uint8_t BASE_AT[3] = {0, 120, 255};
+static const uint8_t FOCUS_AT[3] = {0, 128, 255};
+static const uint8_t SYNTAX_AT[6] = {0, 51, 102, 153, 204, 255};
+
+/* ------------------------------------------------------------ the values */
+
+static int page_is_live(void)
+{
+    return g.ready && bd.entered && PAGES[g.page].hooks == &BACKDROPS_PAGE;
+}
+
+static rmgui_rect_t cell_rect(int cell, int visible_only)
+{
+    const rmgui_layout_snapshot_node_t *node;
+    rmgui_rect_t none = {0, 0, 0, 0};
+    if (!bd.built[cell])
+        return none;
+    node = rmgui_layout_snapshot_node(&g.kernel, bd.nodes[cell]);
+    if (node == NULL)
+        return none;
+    return visible_only ? rmgui_rect_intersect(node->rect, node->clip) : node->rect;
+}
+
+/* ⌊v / 65536⌋ for any int32. */
+static int floor_px(int32_t v)
+{
+    int64_t q = (int64_t)v;
+    return (int)(q >= 0 ? q / 65536 : -((-q + 65535) / 65536));
+}
+
+/* ⌊a / b⌋ for b > 0. */
+static int floor_div(int a, int b)
+{
+    return a >= 0 ? a / b : -((-a + b - 1) / b);
+}
+
+/* The drift's offset in device px at one logical px per `ms_per_px` ms:
+ * at most (2^32 - 1) * 4 / ms_per_px, so twice it stays below 2^31 for
+ * every ms_per_px >= 16. */
+static int drift_px(uint32_t ms_per_px)
+{
+    int64_t scaled = ((int64_t)bd.drift_ms * g.scale_percent + 50) / 100;
+    return (int)(scaled / (int64_t)ms_per_px);
+}
+
+/* The parallax and drift offsets of the far and near star tiles; the near
+ * tile moves exactly twice as far with the drift. */
+static void parallax(int *far_x, int *far_y, int *near_x, int *near_y)
+{
+    int x = floor_px(bd.px.value_q16);
+    int y = floor_px(bd.py.value_q16);
+    *far_x = floor_div(x, 16) + drift_px(FAR_X_MS);
+    *far_y = floor_div(y, 16) + drift_px(FAR_Y_MS);
+    *near_x = floor_div(x, 8) + 2 * drift_px(FAR_X_MS);
+    *near_y = floor_div(y, 8) + 2 * drift_px(FAR_Y_MS);
+}
+
+/* 1 when the pointer is over the scene; its position then. */
+static int glow_at(int *x, int *y)
+{
+    if (!g.pointer_inside || !rect_contains(cell_rect(CELL_SCENE, 1), g.pointer_x, g.pointer_y))
+        return 0;
+    *x = g.pointer_x;
+    *y = g.pointer_y;
+    return 1;
+}
+
+/* 1 while `spring` is off its target or moving: a copy stepped by 1 ms
+ * reports a change exactly then. */
+static int spring_moving(const rmgui_motion_spring_t *spring)
+{
+    rmgui_motion_spring_t probe = *spring;
+    return rmgui_motion_spring_step(&probe, 1);
+}
+
+static int backdrops_moving(void)
+{
+    return bd.drift_on || spring_moving(&bd.px) || spring_moving(&bd.py);
+}
+
+static rmgui_draw_mode_t ink_mode(void)
+{
+    return bd.light ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD;
+}
+
+static size_t fb_bytes(const rmgui_fb_t *fb)
+{
+    return (size_t)fb->width * (size_t)fb->height * RMGUI_FB_BYTES_PER_PIXEL;
+}
+
+static size_t heap_bytes(void)
+{
+    size_t total = fb_bytes(&bd.far) + fb_bytes(&bd.near) + fb_bytes(&bd.cache);
+    int i;
+    for (i = 0; i < PATTERNS; ++i)
+        total += fb_bytes(&bd.patterns[i]);
+    return total;
+}
+
+/* The pattern tiles' side: two pattern cells, so every pattern wraps. */
+static int pattern_side(void)
+{
+    return 2 * dpx(PATTERN_CELL);
+}
+
+/* The lattice exponent whose cell side 2^k is nearest dpx(logical), in 1..8. */
+static int cell_log2(int logical)
+{
+    int want = dpx(logical);
+    int best = 1;
+    int k;
+    for (k = 2; k <= 8; ++k) {
+        int d = (1 << k) - want;
+        int d_best = (1 << best) - want;
+        if ((d < 0 ? -d : d) < (d_best < 0 ? -d_best : d_best))
+            best = k;
+    }
+    return best;
+}
+
+static int isqrt(int64_t v)
+{
+    int64_t r = 0;
+    int64_t bit = (int64_t)1 << 62;
+    while (bit > v)
+        bit >>= 2;
+    while (bit != 0) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (int)r;
+}
+
+/* --------------------------------------------------------------- the look */
+
+static rmgui_color_t with_alpha(rmgui_color_t c, uint8_t a)
+{
+    c.a = a;
+    return c;
+}
+
+static rmgui_color_t mix(rmgui_color_t from, rmgui_color_t to, int percent)
+{
+    return rmgui_motion_mix_color(from, to, RMGUI_MOTION_ONE * percent / 100);
+}
+
+static int is_light(rmgui_color_t c)
+{
+    return (299 * c.r + 587 * c.g + 114 * c.b) / 1000 >= 128;
+}
+
+static int palette(rmgui_backdrop_palette_t *out, const rmgui_backdrop_stop_t *stops,
+                   size_t count)
+{
+    return SHOW(rmgui_backdrop_palette)(out, stops, count);
+}
+
+/* The ramps: the base (surface to its vignette rim), surface through focus
+ * to text, and the scheme's six syntax accents. */
+static int build_ramps(rmgui_color_t surface, rmgui_color_t rim)
+{
+    static const rmgui_style_syntax_t ROLES[6] = {
+        RMGUI_STYLE_SYNTAX_KEYWORD, RMGUI_STYLE_SYNTAX_TYPE,   RMGUI_STYLE_SYNTAX_FUNCTION,
+        RMGUI_STYLE_SYNTAX_STRING,  RMGUI_STYLE_SYNTAX_NUMBER, RMGUI_STYLE_SYNTAX_PREPROCESSOR};
+    const rmgui_style_colors_t *c = &g.style.colors;
+    rmgui_backdrop_stop_t base[3] = {
+        {BASE_AT[0], surface}, {BASE_AT[1], surface}, {BASE_AT[2], rim}};
+    rmgui_backdrop_stop_t focus[3] = {{FOCUS_AT[0], surface},
+                                      {FOCUS_AT[1], with_alpha(c->focus, 255)},
+                                      {FOCUS_AT[2], with_alpha(c->text, 255)}};
+    rmgui_backdrop_stop_t syntax[6];
+    size_t i;
+
+    for (i = 0; i < 6; ++i) {
+        syntax[i].at = SYNTAX_AT[i];
+        if (rmgui_style_scheme_syntax(g.scheme, ROLES[i], &syntax[i].color) != 0)
+            return -1;
+        syntax[i].color.a = 255;
+    }
+    bd.keyword = syntax[0].color;
+    return palette(&bd.base, base, 3) != 0 || palette(&bd.focus_ramp, focus, 3) != 0 ||
+                   palette(&bd.syntax_ramp, syntax, 6) != 0
+               ? -1
+               : 0;
+}
+
+/* Every palette from the scheme's colours: the nebula and the halo tint
+ * toward the focus colour, the grain is faint text, the glow is focus. */
+static int build_palettes(void)
+{
+    const rmgui_style_colors_t *c = &g.style.colors;
+    rmgui_color_t surface = with_alpha(c->surface, 255);
+    rmgui_color_t rim = mix(surface, (rmgui_color_t){0, 0, 0, 255}, 40);
+
+    bd.light = is_light(c->surface);
+    if (build_ramps(surface, rim) != 0)
+        return -1;
+    {
+        rmgui_backdrop_stop_t nebula[4] = {{0, with_alpha(c->focus, 0)},
+                                           {110, with_alpha(c->focus, 0)},
+                                           {185, with_alpha(c->focus, 48)},
+                                           {255, with_alpha(bd.keyword, 84)}};
+        rmgui_backdrop_stop_t grain[2] = {{200, with_alpha(c->text, 0)},
+                                          {255, with_alpha(c->text, 22)}};
+        rmgui_backdrop_stop_t halo[2] = {{0, with_alpha(c->focus, 64)},
+                                         {255, with_alpha(c->focus, 0)}};
+        rmgui_backdrop_stop_t glow[3] = {{0, with_alpha(c->focus, bd.light ? 70 : 130)},
+                                         {90, with_alpha(c->focus, bd.light ? 30 : 48)},
+                                         {255, with_alpha(c->focus, 0)}};
+        return palette(&bd.nebula, nebula, 4) != 0 || palette(&bd.grain, grain, 2) != 0 ||
+                       palette(&bd.halo, halo, 2) != 0 || palette(&bd.glow, glow, 3) != 0
+                   ? -1
+                   : 0;
+    }
+}
+
+/* A square of side `size` of one colour, premultiplied, wrapping, kept where
+ * a brighter pixel already is. */
+static void star_block(rmgui_fb_t *tile, int x, int y, int size, rmgui_color_t c, int a)
+{
+    int dy, dx;
+    for (dy = 0; dy < size; ++dy)
+        for (dx = 0; dx < size; ++dx) {
+            int px = ((x + dx) % tile->width + tile->width) % tile->width;
+            int py = ((y + dy) % tile->height + tile->height) % tile->height;
+            uint8_t *p = tile->pixels +
+                         ((size_t)py * (size_t)tile->width + (size_t)px) * RMGUI_FB_BYTES_PER_PIXEL;
+            if (a <= p[3])
+                continue;
+            p[0] = (uint8_t)((c.r * a + 127) / 255);
+            p[1] = (uint8_t)((c.g * a + 127) / 255);
+            p[2] = (uint8_t)((c.b * a + 127) / 255);
+            p[3] = (uint8_t)a;
+        }
+}
+
+/* A field of `count` stars; a near star is a core of two star px with a
+ * faint cross, one star px being dpx(1). */
+static void paint_stars(rmgui_fb_t *tile, rmgui_motion_rng_t *rng, int count, int near)
+{
+    int unit = dpx(1);
+    int i;
+    rmgui_fb_clear(tile, (rmgui_color_t){0, 0, 0, 0});
+    for (i = 0; i < count; ++i) {
+        uint32_t r = rmgui_motion_rng_next(rng);
+        int x = (int)((r & 0xFFFFu) % (uint32_t)tile->width);
+        int y = (int)((rmgui_motion_rng_next(rng) & 0xFFFFu) % (uint32_t)tile->height);
+        int a = near ? 170 + (int)((r >> 16) % 70) : 60 + (int)((r >> 16) % 110);
+        rmgui_color_t c = (r >> 24) % 5 == 0   ? g.style.colors.focus
+                          : (r >> 24) % 5 == 1 ? bd.keyword
+                                               : g.style.colors.text;
+        if (!near) {
+            star_block(tile, x, y, unit, c, a);
+            continue;
+        }
+        star_block(tile, x, y, 2 * unit, c, a);
+        star_block(tile, x - unit, y, unit, c, a / 3);
+        star_block(tile, x + 2 * unit, y + unit, unit, c, a / 3);
+        star_block(tile, x, y - unit, unit, c, a / 3);
+        star_block(tile, x + unit, y + 2 * unit, unit, c, a / 3);
+    }
+}
+
+static void set_pixel(rmgui_fb_t *tile, int x, int y, rmgui_color_t c)
+{
+    uint8_t *p =
+        tile->pixels + ((size_t)y * (size_t)tile->width + (size_t)x) * RMGUI_FB_BYTES_PER_PIXEL;
+    p[0] = c.r;
+    p[1] = c.g;
+    p[2] = c.b;
+    p[3] = c.a;
+}
+
+/* The three pattern tiles, each two pattern cells square: diagonal stripes
+ * and a checker (opaque), and a dot per cell (transparent around it). */
+static void paint_patterns(void)
+{
+    const rmgui_style_colors_t *c = &g.style.colors;
+    rmgui_color_t surface = with_alpha(c->surface, 255);
+    rmgui_color_t stripe_a = mix(surface, with_alpha(c->focus, 255), 30);
+    rmgui_color_t stripe_b = mix(surface, with_alpha(c->focus, 255), 12);
+    rmgui_color_t check_a = mix(surface, with_alpha(c->text, 255), 12);
+    rmgui_color_t dot = with_alpha(bd.keyword, 255);
+    int side = pattern_side();
+    int cell = side / 2;
+    int r2 = 4 * dpx(DOT_RADIUS) * dpx(DOT_RADIUS);
+    int x, y;
+
+    rmgui_fb_clear(&bd.patterns[PATTERN_DOTS], (rmgui_color_t){0, 0, 0, 0});
+    for (y = 0; y < side; ++y)
+        for (x = 0; x < side; ++x) {
+            int dx = 2 * (x % cell) + 1 - cell;
+            int dy = 2 * (y % cell) + 1 - cell;
+            set_pixel(&bd.patterns[PATTERN_STRIPES], x, y,
+                      (x + y) % side < cell ? stripe_a : stripe_b);
+            set_pixel(&bd.patterns[PATTERN_CHECKER], x, y,
+                      (x < cell) == (y < cell) ? check_a : surface);
+            if (dx * dx + dy * dy <= r2)
+                set_pixel(&bd.patterns[PATTERN_DOTS], x, y, dot);
+        }
+}
+
+/* The palettes, the star tiles and the pattern tiles for the style and seed
+ * in force; 0, or -1 with the diagnostic set. */
+static int sync_look(void)
+{
+    rmgui_motion_rng_t stars;
+
+    if (bd.look.valid && bd.look.generation == g.style_generation && bd.look.seed == g.seed)
+        return 0;
+    bd.look.valid = 0;
+    if (build_palettes() != 0) {
+        note_diagnostic("the backdrops page could not build its palettes");
+        return -1;
+    }
+    SHOW(rmgui_motion_rng_seed)(&stars, g.seed ^ 0x5eed5eedu);
+    paint_stars(&bd.far, &stars, FAR_STARS, 0);
+    paint_stars(&bd.near, &stars, NEAR_STARS, 1);
+    paint_patterns();
+    bd.look.generation = g.style_generation;
+    bd.look.seed = g.seed;
+    bd.look.valid = 1;
+    return 0;
+}
+
+/* The scene cache, w x h: the base radial (opaque), the nebula and grain
+ * noise at the drift's offset, and the halo. 0, or -1 with the diagnostic
+ * set. */
+static int sync_cache(int w, int h)
+{
+    int nx = drift_px(NOISE_X_MS);
+    int ny = drift_px(NOISE_Y_MS);
+    rmgui_rect_t all = {0, 0, w, h};
+    int cx = w / 2;
+    int cy = h / 3;
+
+    if (bd.cached.valid && bd.cached.generation == bd.look.generation &&
+        bd.cached.seed == bd.look.seed && bd.cached.w == w && bd.cached.h == h &&
+        bd.cached.noise_x == nx && bd.cached.noise_y == ny)
+        return 0;
+    bd.cached.valid = 0;
+    if ((bd.cache.width != w || bd.cache.height != h) &&
+        SHOW(rmgui_fb_resize)(&bd.cache, w, h) != 0) {
+        note_diagnostic("the backdrops page could not allocate its scene cache");
+        return -1;
+    }
+    rmgui_backdrop_radial(&bd.cache, all, cx, cy,
+                          isqrt((int64_t)cx * cx + (int64_t)(h - cy) * (h - cy)) + 1, &bd.base,
+                          RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_noise(&bd.cache, all, bd.look.seed, cell_log2(4 * NEBULA_CELL), nx, ny,
+                         &bd.nebula, RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_noise(&bd.cache, all, bd.look.seed ^ 0x9e3779b9u, cell_log2(GRAIN_CELL),
+                         2 * nx, 2 * ny, &bd.grain, RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_radial(&bd.cache, all, cx, h / 5, h, &bd.halo, RMGUI_DRAW_MODE_OVER);
+    bd.cached = bd.look;
+    bd.cached.w = w;
+    bd.cached.h = h;
+    bd.cached.noise_x = nx;
+    bd.cached.noise_y = ny;
+    bd.cached.valid = 1;
+    return 0;
+}
+
+/* ------------------------------------------------------------- lifetime */
+
+static void leave_backdrops(void)
+{
+    int i;
+    SHOW(rmgui_fb_free)(&bd.cache);
+    rmgui_fb_free(&bd.far);
+    rmgui_fb_free(&bd.near);
+    for (i = 0; i < PATTERNS; ++i)
+        rmgui_fb_free(&bd.patterns[i]);
+    memset(&bd, 0, sizeof bd);
+}
+
+/* Page entry at the scale in force: the tiles, the springs at rest. */
+static int enter_backdrops(void)
+{
+    int star = dpx(STAR_TILE);
+    int side = pattern_side();
+    int i;
+
+    memset(&bd, 0, sizeof bd);
+    if (SHOW(rmgui_fb_alloc)(&bd.far, star, star) != 0 ||
+        rmgui_fb_alloc(&bd.near, star, star) != 0) {
+        leave_backdrops();
+        note_diagnostic("the backdrops page's star tiles could not be allocated");
+        return -1;
+    }
+    for (i = 0; i < PATTERNS; ++i)
+        if (rmgui_fb_alloc(&bd.patterns[i], side, side) != 0) {
+            leave_backdrops();
+            note_diagnostic("the backdrops page's pattern tiles could not be allocated");
+            return -1;
+        }
+    if (SHOW(rmgui_motion_spring_init)(&bd.px, 0, PARALLAX_K, PARALLAX_C) != 0 ||
+        rmgui_motion_spring_init(&bd.py, 0, PARALLAX_K, PARALLAX_C) != 0) {
+        leave_backdrops();
+        note_diagnostic("a backdrops page spring was refused");
+        return -1;
+    }
+    bd.entered = 1;
+    return 0;
+}
+
+/* ----------------------------------------------------------------- build */
+
+static int add_cell(rmgui_layout_node_t *node, int parent, int cell)
+{
+    if (exhibit_node(node, parent, cell, &bd.nodes[cell]) != 0)
+        return -1;
+    bd.built[cell] = 1;
+    return 0;
+}
+
+/* The drift speed of one logical px per `ms_per_px` ms in device px/s, one
+ * decimal, in one of two buffers `which`. */
+static const char *rate(uint32_t ms_per_px, int which)
+{
+    static char text[2][16];
+    int tenths = (int)((100 * g.scale_percent + ms_per_px / 2) / ms_per_px);
+    (void)snprintf(text[which], sizeof text[which], "%d.%d", tenths / 10, tenths % 10);
+    return text[which];
+}
+
+/* The readout under a grid cell, or NULL: the device values its painter
+ * uses. */
+static const char *readout(int cell)
+{
+    switch (cell) {
+    case CELL_RADIAL:
+        return text_slot(NULL, "glow r %d px", dpx(CELL_GLOW_RADIUS));
+    case CELL_NOISE:
+        return text_slot(NULL, "cells %d and %d px", 1 << cell_log2(NEBULA_CELL),
+                         1 << cell_log2(GRAIN_CELL));
+    case CELL_DRIFTING:
+        return text_slot(NULL, "%s and %s px/s", rate(NOISE_X_MS, 0), rate(NOISE_Y_MS, 1));
+    case CELL_PARALLAX:
+        return text_slot(NULL, "tiles %d px, far 1/16, near 1/8", dpx(STAR_TILE));
+    case CELL_TILES:
+        return text_slot(NULL, "tiles %d px at %s px/s", pattern_side(), rate(PATTERN_MS, 0));
+    case CELL_RAMPS:
+        return text_slot(NULL, "3, 3 and 6 stops of %d", SHOW(RMGUI_BACKDROP_STOPS_MAX));
+    default:
+        return NULL;
+    }
+}
+
+/* A card: a padded box of `kind` whose panel cell `cell` paints. */
+static int add_card(int parent, int cell, rmgui_layout_node_kind_t kind)
+{
+    rmgui_layout_node_t card = node_new(node_id(TAG_EXHIBIT, (unsigned)cell), kind);
+
+    card.gap = kind == RMGUI_LAYOUT_NODE_KIND_HBOX ? dpx(MARGIN) : dpx(CELL_GAP);
+    card.min_w = 0;
+    card.align = kind == RMGUI_LAYOUT_NODE_KIND_HBOX ? RMGUI_LAYOUT_ALIGN_START
+                                                    : RMGUI_LAYOUT_ALIGN_STRETCH;
+    card.pad_l = card.pad_t = card.pad_r = card.pad_b = dpx(CARD_PAD);
+    return add_cell(&card, parent, cell);
+}
+
+/* One grid cell's card: canvas, caption, then the readout when it has one;
+ * the canvases of a grid row line up whatever their captions wrap to. */
+static int add_grid_cell(int parent, int cell)
+{
+    rmgui_layout_node_t canvas =
+        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    const char *text = readout(cell);
+    int card = CELL_CARD + cell;
+
+    canvas.preferred_h = dpx(CANVAS_H);
+    canvas.min_w = 0;
+    if (add_card(parent, card, RMGUI_LAYOUT_NODE_KIND_VBOX) != 0 ||
+        add_cell(&canvas, (int)bd.nodes[card], cell) != 0 ||
+        add_paragraph((int)bd.nodes[card], CAPTIONS[cell], -1, 0, 0, 0) != 0)
+        return -1;
+    return text != NULL ? add_paragraph((int)bd.nodes[card], text, -1, 1, 0, 0) : 0;
+}
+
+static int add_grid(int parent)
+{
+    rmgui_layout_node_t node =
+        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE), RMGUI_LAYOUT_NODE_KIND_GRID);
+    rmgui_layout_grid_t grid;
+    uint16_t handle = 0;
+    size_t index = 0;
+    int i;
+
+    memset(&grid, 0, sizeof grid);
+    grid.column_count = GRID_COLUMNS;
+    for (i = 0; i < GRID_COLUMNS; ++i) {
+        grid.columns[i].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FLEXIBLE;
+        grid.columns[i].value = 1;
+    }
+    grid.column_gap = dpx(MARGIN);
+    grid.row_gap = dpx(ROW_GAP);
+    if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0) {
+        note_diagnostic("the backdrops page's cell grid was refused");
+        return -1;
+    }
+    node.grid = handle;
+    node.min_w = 0;
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&node, parent, &index) != 0)
+        return -1;
+    for (i = 0; i < CELL_GRID_COUNT; ++i)
+        if (add_grid_cell((int)index, i) != 0)
+            return -1;
+    return 0;
+}
+
+/* The Drift button beside the page's introduction, on a card. */
+static int add_controls(int parent)
+{
+    rmgui_layout_node_t button =
+        node_new(node_id(TAG_EXHIBIT, CELL_DRIFT), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    rmgui_style_resolved_t rs;
+
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return -1;
+    button.preferred_w = rmgui_button_measure(&g.font, &rs, DRIFT_LABEL, 0).w;
+    button.preferred_h = dpx(TOGGLE_H);
+    button.focusable = 1;
+    if (add_card(parent, CELL_INTRO_CARD, RMGUI_LAYOUT_NODE_KIND_HBOX) != 0 ||
+        add_cell(&button, (int)bd.nodes[CELL_INTRO_CARD], CELL_DRIFT) != 0)
+        return -1;
+    return add_paragraph((int)bd.nodes[CELL_INTRO_CARD], INTRO, -1, 0, 0, 1);
+}
+
+static int build_backdrops(int parent)
+{
+    rmgui_layout_node_t root =
+        node_new(node_id(TAG_EXHIBIT, CELL_SCENE), RMGUI_LAYOUT_NODE_KIND_VBOX);
+
+    if (!bd.entered && enter_backdrops() != 0)
+        return -1;
+    memset(bd.built, 0, sizeof bd.built);
+    root.flex = 1;
+    root.min_w = 0;
+    root.gap = dpx(ROW_GAP);
+    root.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    root.pad_l = root.pad_t = root.pad_r = root.pad_b = dpx(MARGIN);
+    if (add_cell(&root, parent, CELL_SCENE) != 0 || add_controls((int)bd.nodes[CELL_SCENE]) != 0)
+        return -1;
+    return add_grid((int)bd.nodes[CELL_SCENE]);
+}
+
+/* ---------------------------------------------------------------- paint */
+
+/* `tile` over `vis` (a part of `anchor`), its pixel (offset_x, offset_y)
+ * at anchor's top-left. */
+static void tile_at(rmgui_rect_t vis, rmgui_rect_t anchor, const rmgui_fb_t *tile, int offset_x,
+                    int offset_y, rmgui_draw_mode_t mode)
+{
+    SHOW(rmgui_backdrop_tile)(&g.fb, vis, tile, offset_x + (vis.x - anchor.x),
+                              offset_y + (vis.y - anchor.y), mode);
+}
+
+/* The base vignette over `r`: surface at the centre, the rim at the
+ * corners. */
+static void paint_vignette(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    int hw = r.w / 2;
+    int hh = r.h / 2;
+    SHOW(rmgui_backdrop_radial)(&g.fb, vis, r.x + hw, r.y + hh,
+                                isqrt((int64_t)hw * hw + (int64_t)hh * hh) + 1, &bd.base,
+                                RMGUI_DRAW_MODE_OVER);
+}
+
+static void paint_radial(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    paint_vignette(vis, r);
+    rmgui_backdrop_radial(&g.fb, vis, r.x + r.w / 3, r.y + r.h / 2, dpx(CELL_GLOW_RADIUS),
+                          &bd.glow, ink_mode());
+}
+
+/* The nebula and the grain over the surface, their lattice anchored at r's
+ * top-left and shifted by (dx, dy). */
+static void paint_nebula(rmgui_rect_t vis, rmgui_rect_t r, int dx, int dy)
+{
+    rmgui_fb_fill_rect(&g.fb, vis, with_alpha(g.style.colors.surface, 255));
+    SHOW(rmgui_backdrop_noise)(&g.fb, vis, g.seed, cell_log2(NEBULA_CELL), dx - r.x, dy - r.y,
+                               &bd.nebula, RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_noise(&g.fb, vis, g.seed ^ 0x9e3779b9u, cell_log2(GRAIN_CELL), -r.x, -r.y,
+                         &bd.grain, RMGUI_DRAW_MODE_OVER);
+}
+
+/* Two nebula layers drifting at different speeds and directions. */
+static void paint_drifting(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    paint_nebula(vis, r, drift_px(NOISE_X_MS), drift_px(NOISE_Y_MS));
+    rmgui_backdrop_noise(&g.fb, vis, g.seed ^ 0x51ed270bu, cell_log2(NEBULA_CELL / 2),
+                         -2 * drift_px(NOISE_X_MS) - r.x, drift_px(NOISE_X_MS) - r.y,
+                         &bd.nebula, RMGUI_DRAW_MODE_OVER);
+}
+
+static void paint_parallax(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    int far_x, far_y, near_x, near_y;
+    parallax(&far_x, &far_y, &near_x, &near_y);
+    paint_vignette(vis, r);
+    tile_at(vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
+    tile_at(vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
+}
+
+/* Three bands: stripes scrolling left, a checker scrolling diagonally,
+ * dots over a tinted ground scrolling up. */
+static void paint_tiles(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    int d = drift_px(PATTERN_MS);
+    int band_h = r.h / 3;
+    int i;
+
+    for (i = 0; i < PATTERNS; ++i) {
+        rmgui_rect_t band = {r.x, r.y + i * band_h, r.w, i == PATTERNS - 1 ? r.h - 2 * band_h
+                                                                            : band_h};
+        rmgui_rect_t in = rmgui_rect_intersect(band, vis);
+        if (in.w <= 0 || in.h <= 0)
+            continue;
+        if (i == PATTERN_DOTS)
+            rmgui_fb_fill_rect(&g.fb, in,
+                               mix(with_alpha(g.style.colors.surface, 255),
+                                   with_alpha(g.style.colors.text, 255), 6));
+        tile_at(in, band, &bd.patterns[i], i == PATTERN_DOTS ? 0 : d,
+                i == PATTERN_STRIPES ? 0 : d, RMGUI_DRAW_MODE_OVER);
+    }
+}
+
+/* One ramp: `pal` across `band`, a tick at each of the `count` stops `at`. */
+static void paint_ramp(rmgui_rect_t vis, rmgui_rect_t band, const rmgui_backdrop_palette_t *pal,
+                       const uint8_t *at, size_t count)
+{
+    int span = band.w > 1 ? band.w - 1 : 1;
+    int x;
+    size_t i;
+
+    for (x = 0; x < band.w; ++x) {
+        rmgui_rect_t column = rmgui_rect_intersect((rmgui_rect_t){band.x + x, band.y, 1, band.h}, vis);
+        if (column.w > 0 && column.h > 0)
+            rmgui_fb_fill_rect(&g.fb, column, pal->colors[x * 255 / span]);
+    }
+    for (i = 0; i < count; ++i) {
+        rmgui_rect_t tick = rmgui_rect_intersect(
+            (rmgui_rect_t){band.x + at[i] * span / 255, band.y + band.h - dpx(TICK_H), 1,
+                           dpx(TICK_H)},
+            vis);
+        if (tick.w > 0 && tick.h > 0)
+            rmgui_draw_fill_rect(&g.fb, tick, g.style.colors.text);
+    }
+}
+
+static void paint_ramps(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    int gap = dpx(RAMP_GAP);
+    int band_h = (r.h - 2 * gap) / 3;
+    rmgui_rect_t band = {r.x, r.y, r.w, band_h};
+
+    paint_ramp(vis, band, &bd.base, BASE_AT, 3);
+    band.y += band_h + gap;
+    paint_ramp(vis, band, &bd.focus_ramp, FOCUS_AT, 3);
+    band.y += band_h + gap;
+    band.h = r.y + r.h - band.y;
+    paint_ramp(vis, band, &bd.syntax_ramp, SYNTAX_AT, 6);
+}
+
+/* The same glow and near stars over the surface-to-text ramp, OVER left
+ * and ADD right. */
+static void paint_blend(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    static const rmgui_draw_mode_t MODES[2] = {RMGUI_DRAW_MODE_OVER, RMGUI_DRAW_MODE_ADD};
+    int half = r.w / 2;
+    int i;
+
+    (void)SHOW(RMGUI_DRAW_MODE_OVER);
+    (void)SHOW(RMGUI_DRAW_MODE_ADD);
+    for (i = 0; i < 2; ++i) {
+        rmgui_rect_t side = {r.x + i * half, r.y, i == 0 ? half : r.w - half, r.h};
+        rmgui_rect_t in = rmgui_rect_intersect(side, vis);
+        if (in.w <= 0 || in.h <= 0)
+            continue;
+        paint_ramp(in, side, &bd.focus_ramp, FOCUS_AT, 0);
+        rmgui_backdrop_radial(&g.fb, in, side.x + side.w / 2, side.y + side.h / 2,
+                              dpx(CELL_GLOW_RADIUS), &bd.glow, MODES[i]);
+        tile_at(in, side, &bd.near, 0, 0, MODES[i]);
+    }
+}
+
+/* The cache, the far and near stars at their parallax, and the glow. */
+static void paint_scene(rmgui_rect_t vis, rmgui_rect_t r)
+{
+    int far_x, far_y, near_x, near_y, gx, gy;
+
+    if (sync_cache(r.w, r.h) != 0)
+        return;
+    parallax(&far_x, &far_y, &near_x, &near_y);
+    tile_at(vis, r, &bd.cache, 0, 0, RMGUI_DRAW_MODE_OVER);
+    tile_at(vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
+    tile_at(vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
+    if (glow_at(&gx, &gy))
+        rmgui_backdrop_radial(&g.fb, vis, gx, gy, dpx(GLOW_RADIUS), &bd.glow, ink_mode());
+}
+
+static void paint_drift_button(const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_style_resolved_t rs;
+    unsigned states = bd.drift_button.states;
+    if (bd.drift_on)
+        states |= RMGUI_STYLE_STATE_SELECTED;
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)states, &rs) == 0)
+        rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, DRIFT_LABEL);
+}
+
+static void paint_canvas(int cell, rmgui_rect_t vis, rmgui_rect_t r)
+{
+    switch (cell) {
+    case CELL_RADIAL:
+        paint_radial(vis, r);
+        break;
+    case CELL_NOISE:
+        paint_nebula(vis, r, 0, 0);
+        break;
+    case CELL_DRIFTING:
+        paint_drifting(vis, r);
+        break;
+    case CELL_PARALLAX:
+        paint_parallax(vis, r);
+        break;
+    case CELL_TILES:
+        paint_tiles(vis, r);
+        break;
+    case CELL_RAMPS:
+        paint_ramps(vis, r);
+        break;
+    default:
+        paint_blend(vis, r);
+        break;
+    }
+    if (rect_inside(r, vis))
+        rmgui_draw_rect(&g.fb, r, g.style.colors.border);
+}
+
+/* A card's panel: the surface, mostly opaque, so the scene shows through. */
+static void paint_card(const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_color_t panel = g.style.colors.surface;
+    panel.a = 214;
+    if (rect_inside(node->rect, node->clip))
+        rmgui_draw_fill_rounded(&g.fb, node->rect, dpx(CARD_RADIUS), panel);
+}
+
+static void paint_backdrops(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    rmgui_rect_t vis = rmgui_rect_intersect(node->rect, node->clip);
+
+    (void)index;
+    if (!bd.entered || cell < 0 || cell >= CELL_COUNT)
+        return;
+    if (cell == CELL_DRIFT) {
+        paint_drift_button(node);
+        return;
+    }
+    if (vis.w <= 0 || vis.h <= 0 || sync_look() != 0)
+        return;
+    if (cell == CELL_SCENE)
+        paint_scene(vis, node->rect);
+    else if (cell >= CELL_INTRO_CARD)
+        paint_card(node);
+    else
+        paint_canvas(cell, vis, node->rect);
+}
+
+/* ----------------------------------------------------------------- time */
+
+static unsigned advance_backdrops(uint16_t dt_ms)
+{
+    if (!bd.entered)
+        return 0;
+    (void)SHOW(rmgui_motion_spring_step)(&bd.px, dt_ms);
+    (void)rmgui_motion_spring_step(&bd.py, dt_ms);
+    if (bd.drift_on)
+        bd.drift_ms += dt_ms;
+    return backdrops_moving() ? 1u : 0u;
+}
+
+/* ---------------------------------------------------------------- input */
+
+/* A pointer move over the page: the parallax springs' target, relative to
+ * the page body. A move to where the pointer already is (a rebuild's replay)
+ * moves nothing. */
+static void note_pointer(int x, int y)
+{
+    rmgui_rect_t body = cell_rect(CELL_SCENE, 1);
+    int bx = x - body.x;
+    int by = y - body.y;
+
+    if (bd.pointer_known && x == bd.pointer_x && y == bd.pointer_y)
+        return;
+    bd.pointer_known = 1;
+    bd.pointer_x = x;
+    bd.pointer_y = y;
+    bx = bx < -32767 ? -32767 : bx > 32767 ? 32767 : bx;
+    by = by < -32767 ? -32767 : by > 32767 ? 32767 : by;
+    bd.px.target_q16 = bx * RMGUI_MOTION_ONE;
+    bd.py.target_q16 = by * RMGUI_MOTION_ONE;
+}
+
+static int event_backdrops(size_t index, int cell, const rmgui_input_t *in)
+{
+    rmgui_input_result_t res;
+
+    if (!bd.entered)
+        return 0;
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_MOVE)
+        note_pointer(in->u.pointer.x, in->u.pointer.y);
+    if (cell != CELL_DRIFT)
+        return 0;
+    res = SHOW(rmgui_button_input)(&bd.drift_button, node_rect(index), in);
+    note_result(CELL_NAMES[CELL_DRIFT], res);
+    if (res.kind == RMGUI_INPUT_RESULT_ACTIVATE)
+        bd.drift_on = !bd.drift_on;
+    return res.consumed;
+}
+
+static int hotspots_backdrops(void)
+{
+    int cell;
+    for (cell = 0; cell < CELL_INTRO_CARD; ++cell) {
+        const rmgui_layout_snapshot_node_t *node;
+        if (!bd.built[cell])
+            continue;
+        node = rmgui_layout_snapshot_node(&g.kernel, bd.nodes[cell]);
+        if (node == NULL || !node->visible)
+            continue;
+        if (push_hotspot(CELL_NAMES[cell], CELL_NAMES[cell], g.page,
+                         cell == CELL_SCENE ? cell_rect(CELL_SCENE, 1) : node->rect) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------- receipt */
+
+const char *rmgui_showcase_backdrops_line(void)
+{
+    char glow[32];
+    int far_x, far_y, near_x, near_y, gx, gy;
+    unsigned wake;
+
+    if (!page_is_live()) {
+        g.line[0] = '\0';
+        return g.line;
+    }
+    wake = rmgui_showcase_advance(0);
+    parallax(&far_x, &far_y, &near_x, &near_y);
+    if (glow_at(&gx, &gy))
+        (void)snprintf(glow, sizeof glow, "%d,%d", gx, gy);
+    else
+        (void)snprintf(glow, sizeof glow, "off");
+    (void)snprintf(g.line, sizeof g.line,
+                   "clock=%lu moving=%d wake=%u drift=%s drift_ms=%lu "
+                   "parallax=far:%d,%d,near:%d,%d glow=%s stop0=#%06lx surface=#%06lx "
+                   "cache=%dx%d heap=%zu",
+                   (unsigned long)g.clock_ms, backdrops_moving(), wake,
+                   bd.drift_on ? "on" : "off", (unsigned long)bd.drift_ms, far_x, far_y,
+                   near_x, near_y, glow, (unsigned long)packed(bd.base.colors[0]),
+                   (unsigned long)packed(g.style.colors.surface), bd.cache.width,
+                   bd.cache.height, heap_bytes());
+    return g.line;
+}
+
+const page_hooks_t BACKDROPS_PAGE = {build_backdrops, paint_backdrops, event_backdrops,
+                                     hotspots_backdrops, leave_backdrops, advance_backdrops,
+                                     NULL};

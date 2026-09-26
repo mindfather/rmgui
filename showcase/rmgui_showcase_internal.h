@@ -15,7 +15,8 @@
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
  *   rmgui_showcase_desktop.c    the window-frame desktop preview
  *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
- *                               OVERLAY ABOUT DOCUMENT MOTION EFFECTS)
+ *                               OVERLAY ABOUT DOCUMENT MOTION EFFECTS
+ *                               BACKDROPS)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
  *   rmgui_showcase_input.c      pointer and keyboard dispatch
@@ -739,7 +740,7 @@ extern const limit_t LIMITS[LIMIT_ROWS];
  * the eight class pages, KERNEL_PAGE the kernel page. */
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE,
-    DOCUMENT_PAGE, MOTION_PAGE, EFFECTS_PAGE;
+    DOCUMENT_PAGE, MOTION_PAGE, EFFECTS_PAGE, BACKDROPS_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role

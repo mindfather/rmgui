@@ -69,7 +69,7 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 18
+#define RMGUI_SHOWCASE_PAGE_COUNT 19
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -313,6 +313,21 @@ const char *rmgui_showcase_motion_line(void);
  * and `surface` the style's surface colour.
  */
 const char *rmgui_showcase_effects_line(void);
+/*
+ * The BACKDROPS page's state as the last frame painted it, one line; "" off
+ * the BACKDROPS page:
+ *   `clock=<ms> moving=<0|1> wake=<ms> drift=<on|off> drift_ms=<ms>
+ *    parallax=far:<x>,<y>,near:<x>,<y> glow=<x>,<y>|off
+ *    stop0=#rrggbb surface=#rrggbb cache=<w>x<h> heap=<bytes>`.
+ * `moving` is 1 while drift is on or a parallax spring is off its target;
+ * `wake` what rmgui_showcase_advance(0) reports; `drift_ms` the drift clock
+ * the scrolling offsets derive from. `parallax` gives the star tiles'
+ * offsets, `glow` the scene's pointer glow centre, `stop0` the base
+ * palette's entry 0 and `surface` the style's surface colour. `cache` is the
+ * scene cache's size (0x0 before the scene first paints) and `heap` the
+ * bytes of every pixel block the page holds (tiles and cache).
+ */
+const char *rmgui_showcase_backdrops_line(void);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.
