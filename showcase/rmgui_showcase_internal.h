@@ -149,10 +149,9 @@ typedef enum {
     ROLE_STATUS,      /* generation, edit count, export verdict, diagnostic */
     ROLE_EXHIBIT,     /* a page-hook cell: the page's hooks paint and route it */
     ROLE_SETTINGS,    /* the Settings window node: settings_paint paints it */
-    ROLE_SCHEME,      /* the Settings window's Colour scheme dropdown row */
-    ROLE_SCHEME_OPTION, /* a row of its open popup; `page` is the popup row */
-    ROLE_FACE,        /* the Settings window's Interface font dropdown row */
-    ROLE_FACE_OPTION  /* a row of its open popup; `page` is the popup row */
+    ROLE_CHOICE,      /* a Settings choice row's dropdown; `cell` is the choice */
+    ROLE_CHOICE_OPTION /* a row of its open popup; `cell` is the choice,
+                        * `page` the popup row */
 } role_kind_t;
 
 typedef struct {
@@ -164,7 +163,8 @@ typedef struct {
     int variable;  /* ROLE_VAR_*: index into g.variables */
     int channel;   /* ROLE_VAR_TRACK: rgba channel; VAR_STEP/FIELD_STEP/
                     * STRIP_STEP: +-1 */
-    int cell;      /* ROLE_EXHIBIT: the page-local cell id its hooks key on */
+    int cell;      /* ROLE_EXHIBIT: the page-local cell id its hooks key on;
+                    * ROLE_CHOICE*: the settings_choice_t */
 } node_role_t;
 
 typedef struct {
@@ -289,20 +289,42 @@ typedef enum {
 } spec_purpose_t;
 
 /*
- * The faces the showcase loads. g.face is the interface face every sheet
- * surface paints with (FACE_SANS at boot); pages that show more than one
- * face hold instances of their own.
+ * The generic font classes content asks for, in the order the Interface
+ * font dropdown lists them. Each class is assigned one font of the font
+ * table (rmgui_showcase.c); any font may take any class.
  */
 typedef enum {
-    FACE_SANS,
-    FACE_SANS_BOLD,
-    FACE_SANS_ITALIC,
-    FACE_SERIF,
-    FACE_SERIF_ITALIC,
-    FACE_MONO,
-    FACE_MONO_BOLD,
-    FACE_COUNT
-} showcase_face_t;
+    FONT_CLASS_MONO,
+    FONT_CLASS_SANS_SERIF,
+    FONT_CLASS_SERIF,
+    FONT_CLASS_COUNT
+} font_class_t;
+
+/* The variant files a font may carry. Regular is required; a missing bold
+ * or italic resolves to the font's regular file. */
+typedef enum {
+    FONT_VARIANT_REGULAR,
+    FONT_VARIANT_BOLD,
+    FONT_VARIANT_ITALIC,
+    FONT_VARIANT_COUNT
+} font_variant_t;
+
+/*
+ * The Settings window's choice rows, in the order the inspector stacks them:
+ * the colour scheme, the interface font's class, and the font assigned to
+ * each class.
+ */
+typedef enum {
+    CHOICE_SCHEME,
+    CHOICE_INTERFACE_FONT,
+    CHOICE_SANS_SERIF_FONT,
+    CHOICE_SERIF_FONT,
+    CHOICE_MONO_FONT,
+    CHOICE_COUNT
+} settings_choice_t;
+
+/* Options one choice may list: its popup rows take that many node ids. */
+#define CHOICE_OPTIONS_MAX 16u
 
 /*
  * Who receives an input event: one of the page's elements, an exhibit cell
@@ -310,7 +332,7 @@ typedef enum {
  * control (the DISABLED toggle, the top bar's steps and Settings button, and
  * the inspector's actions and tracks), whose hover/press the host tracks
  * itself. TARGET_LIVE covers the dropdown's popup rows too: they are parts of
- * the live element.
+ * the live element. Choice c of the Settings window is TARGET_CHOICE + c.
  */
 typedef enum {
     TARGET_NONE,
@@ -321,8 +343,8 @@ typedef enum {
     TARGET_DENSITY,
     TARGET_LIST,
     TARGET_VALUE,
-    TARGET_SCHEME,
-    TARGET_FACE,
+    TARGET_CHOICE,
+    TARGET_CHOICE_LAST = TARGET_CHOICE + CHOICE_COUNT - 1,
     TARGET_EXHIBIT,
     TARGET_HOST
 } target_t;
@@ -330,8 +352,9 @@ typedef enum {
 struct showcase_state {
     int ready;
     rmgui_fb_t fb;
-    rmgui_font_t font; /* the one face every sheet measure and paint uses:
-                        * g.face's, initialized in place */
+    rmgui_font_t font; /* the one font every sheet measure and paint uses:
+                        * the interface class's regular variant, initialized
+                        * in place */
     rmgui_fb_t pattern; /* the procedural image test pattern */
     rmgui_layout_t kernel;
     /* The declaration every cell resolves from, owned by this host, and the
@@ -418,14 +441,16 @@ struct showcase_state {
      * demonstration a completed click toggles, and the DISABLED toggle. */
     int live_selected, live_disabled;
     /* The built-in colour scheme the declaration was last recoloured with
-     * (RMGUI_STYLE_SCHEME_DEFAULT at boot), and the Settings window's
-     * dropdown that picks it. */
+     * (RMGUI_STYLE_SCHEME_DEFAULT at boot). */
     rmgui_style_scheme_t scheme;
-    rmgui_dropdown_t scheme_dropdown;
-    /* The interface face g.font holds, and the Settings window's dropdown
-     * that picks it. */
-    showcase_face_t face;
-    rmgui_dropdown_t face_dropdown;
+    /* The class the interface is set in (sans-serif at boot), the font table
+     * row each class is assigned, and the count of assignment changes, which
+     * pages holding font instances of their own compare to refresh them. */
+    font_class_t interface_class;
+    uint8_t class_font[FONT_CLASS_COUNT];
+    unsigned font_generation;
+    /* Each Settings choice row's dropdown. */
+    rmgui_dropdown_t choice_dropdown[CHOICE_COUNT];
     /* The live elements. The values the page emits are read from them. */
     rmgui_button_t button;
     rmgui_slider_t slider;
@@ -666,21 +691,25 @@ const char *settings_line(void);
 /*
  * The Settings window's choice rows at the top of the inspector, each a
  * library dropdown: Colour scheme lists rmgui_style_scheme_name of every
- * scheme, Interface font the label of every face.
- *   settings_choice_build    appends the row under the inspector column
- *                            `column`; 0, or -1 refused;
- *   settings_choice_h        the row's height, for the column's minimum;
+ * scheme, Interface font the generic classes, and each class's font row
+ * every font of the font table by its readable name.
+ *   settings_choices_build   appends every row, in settings_choice_t order,
+ *                            under the inspector column `column`; 0, or -1
+ *                            refused;
+ *   settings_choices_h       the rows' heights, each with the column gap
+ *                            under it, for the column's minimum;
  *   settings_choice_reset    closes the dropdown and selects the value in
- *                            force (g.scheme, g.face), keeping the focus it
- *                            holds;
- *   settings_choice_deliver  one event to the dropdown (TARGET_SCHEME,
- *                            TARGET_FACE); a picked option installs it;
- *   settings_choice_paint    paints a ROLE_SCHEME, ROLE_FACE or option node.
+ *                            force, keeping the focus it holds;
+ *   settings_choice_sync     settings_choice_reset, unless the dropdown is
+ *                            closed on the value in force already;
+ *   settings_choice_deliver  one event to the dropdown (TARGET_CHOICE +
+ *                            choice); a picked option installs it;
+ *   settings_choice_paint    paints a ROLE_CHOICE or ROLE_CHOICE_OPTION node.
  */
-typedef enum { CHOICE_SCHEME, CHOICE_FACE, CHOICE_COUNT } settings_choice_t;
-int  settings_choice_build(settings_choice_t choice, int column);
-int  settings_choice_h(settings_choice_t choice);
+int  settings_choices_build(int column);
+int  settings_choices_h(void);
 void settings_choice_reset(settings_choice_t choice);
+void settings_choice_sync(settings_choice_t choice);
 rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
                                              const rmgui_input_t *in);
 void settings_choice_paint(const node_role_t *role,
@@ -732,26 +761,34 @@ int init_group_tabs(void);
  * `selected`; 0, or -1 when rmgui_tab_init refused it. */
 int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
                size_t selected);
-/* The readable name of `face` ("Noto Sans Mono Bold"); "" out of range. Its
- * kebab spelling is rmgui_showcase_face_name's. */
-const char *face_label(showcase_face_t face);
+/* How many fonts the font table holds; rows are numbered from 0. */
+size_t font_count(void);
+/* The readable name of font `font` ("Noto Sans Mono"); "" out of range. Its
+ * kebab spelling is rmgui_showcase_font_name's. */
+const char *font_label(size_t font);
 /*
- * Re-initialize g.font from `face` and mark the whole tree for a rebuild:
- * every measurement the layout, the window chrome and the fields took with
- * the previous face is retaken. 0; or -1 with the diagnostic set and the
- * previous face still installed when the face cannot be read or
- * rmgui_font_init refuses it. Should the previous face then not reinstall
- * either (its bytes are the ones rmgui_font_init accepted, so its contract
- * rules that out), the surface is unusable: g.ready is cleared.
+ * Put `interface` and `assignment` (a font table row per class) in force.
+ * When the interface class's font changes, g.font is re-initialized in place
+ * from that font's regular variant, and every measurement the layout, the
+ * window chrome and the fields took with the previous font is retaken. Any
+ * change marks the tree for a rebuild; a changed assignment also advances
+ * g.font_generation, so pages holding font instances refresh them. 0; or -1
+ * with the diagnostic set and nothing changed when the new interface font
+ * cannot be read or rmgui_font_init refuses it. Should the previous font then
+ * not reinstall either (its bytes are the ones rmgui_font_init accepted, so
+ * its contract rules that out), the surface is unusable: g.ready is cleared.
  */
-int install_face(showcase_face_t face);
+int install_fonts(font_class_t interface,
+                  const uint8_t assignment[FONT_CLASS_COUNT]);
 /*
- * The bytes of `face`, read from its file on the first successful call into
- * process-lifetime memory that every font instance of the host borrows, and
- * *length set. NULL, *length unchanged and the diagnostic naming the file set
- * when the file cannot be read or `face` is out of range.
+ * The bytes of the file `variant` of the font assigned to `cls` resolves to
+ * (the font's regular file when it has no such variant), read on the first
+ * successful call into process-lifetime memory that every font instance of
+ * the host borrows, and *length set. NULL, *length unchanged and the
+ * diagnostic naming the file set when the file cannot be read.
  */
-const unsigned char *face_bytes(showcase_face_t face, size_t *length);
+const unsigned char *class_font_bytes(font_class_t cls, font_variant_t variant,
+                                      size_t *length);
 
 /* rmgui_showcase_vars.c */
 size_t group_fields(int page, int group,

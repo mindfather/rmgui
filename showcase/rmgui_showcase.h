@@ -232,8 +232,9 @@ const char *rmgui_showcase_kernel_line(int index);
  *    inked pixel of the first token of it the last frame painted whole
  *    (-1,-1 when none), and the colour rmgui_style_scheme_syntax gives the
  *    role under the active scheme.
- * `faces` names the faces the pane draws with, `refused` how many of them
- * rmgui_font_init refused. Zero lines off the DOCUMENT page.
+ * `faces` names the faces the pane draws with, each a font class and variant
+ * (sans-serif-bold, mono), `refused` how many of them rmgui_font_init
+ * refused. Zero lines off the DOCUMENT page.
  */
 int rmgui_showcase_doc_count(void);
 const char *rmgui_showcase_doc_line(int index);
@@ -357,23 +358,47 @@ int rmgui_showcase_select_scheme(const char *name);
  */
 const char *rmgui_showcase_style_line(void);
 /*
- * The kebab name of interface face `face` (noto-sans, noto-sans-bold,
- * noto-sans-italic, noto-serif, noto-serif-italic, noto-sans-mono,
- * noto-sans-mono-bold, in that order from 0); NULL past the last.
+ * The name of generic font class `font_class` (mono, sans-serif, serif, in
+ * that order from 0); NULL past the last.
  */
-const char *rmgui_showcase_face_name(int face);
+const char *rmgui_showcase_font_class_name(int font_class);
 /*
- * Re-initialize the interface font, the face every sheet surface measures
- * and paints with, from the face spelled `name` (rmgui_showcase_face_name)
- * and re-lay out the whole sheet, as the Settings window's Interface font
- * dropdown does. Page content set in faces of its own keeps them. Returns
- * -1 with rmgui_showcase_diagnostic() set for an unknown name (nothing
- * changes) or a face that cannot be installed (the previous face stays).
+ * The kebab name of font `font` of the showcase's font table (noto-sans,
+ * noto-serif, noto-sans-mono, in that order from 0); NULL past the last.
  */
-int rmgui_showcase_select_face(const char *name);
-/* The FONT receipt body: `face=<name>` of the interface face (noto-sans at
- * boot). */
+const char *rmgui_showcase_font_name(int font);
+/*
+ * Set the interface, every sheet surface's measure and paint, in the font
+ * assigned to the class spelled `font_class` (rmgui_showcase_font_class_name;
+ * sans-serif at boot), as the Settings window's Interface font dropdown
+ * does. Returns -1 with rmgui_showcase_diagnostic() set for an unknown name
+ * (nothing changes) or a font that cannot be installed (the previous one
+ * stays).
+ */
+int rmgui_showcase_select_interface_font(const char *font_class);
+/*
+ * Assign the font spelled `font` (rmgui_showcase_font_name) to the class
+ * spelled `font_class`, as the Settings window's Sans-serif, Serif and Mono
+ * font dropdowns do. Any font may take any class; at boot each font takes
+ * its own. Page content set in a class follows it, and the interface does
+ * when it is set in that class. Returns -1 with rmgui_showcase_diagnostic()
+ * set for an unknown name (nothing changes) or a font that cannot be
+ * installed (the previous assignment stays).
+ */
+int rmgui_showcase_assign_font(const char *font_class, const char *font);
+/*
+ * The FONT receipt body: `interface=<class> sans-serif=<font> serif=<font>
+ * mono=<font>`, the interface class and each class's font by name.
+ */
 const char *rmgui_showcase_font_line(void);
+/*
+ * The FONT receipt body of class `font_class`: `class=<class> font=<font>
+ * regular=<file> bold=<file> italic=<file> fallback=<variants>`, the file
+ * each variant resolved to (a font without a bold or italic file resolves it
+ * to its regular one) and the comma-separated variants that fell back, or
+ * `none`. NULL past the last class.
+ */
+const char *rmgui_showcase_font_class_line(int font_class);
 /*
  * Load a declaration from schema-1 KDL bytes: decode with the real decoder,
  * install it, and make it the declaration RESET restores. This is the inverse

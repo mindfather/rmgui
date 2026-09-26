@@ -7,9 +7,10 @@
  * Every number on the page is the return value of the library call its
  * caption names, taken at build time (readouts) or at paint time (the
  * dropped-glyph counter around the draw it counts). The canvases draw with
- * font B, an instance of FACE_SERIF, a second face that measures differently
- * from the sheet's FACE_SANS; it lives while this page does: initialized
- * when the page is built and finalized when it is left.
+ * font B, an instance of the serif class's regular variant, a second font
+ * that measures differently from the sheet's; it lives while this page does:
+ * initialized when the page is built (again when the serif class is assigned
+ * another font) and finalized when it is left.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -52,14 +53,16 @@ static const char PARAGRAPH[] =
     "and inside a token only when one word alone overflows it: "
     "pneumonoultramicroscopicsilicovolcanoconiosis.";
 /*
- * Font B: its own glyph cache over FACE_SERIF, a trusted repository face.
- * The bytes are read once and borrowed for the process lifetime, as
- * rmgui_font_init requires; the instance itself lives from the first build of
- * this page to its leave hook.
+ * Font B: its own glyph cache over the font assigned to the serif class, a
+ * trusted repository font. The bytes are read once and borrowed for the
+ * process lifetime, as rmgui_font_init requires; the instance itself lives
+ * from the first build of this page to its leave hook. font_b_generation is
+ * the g.font_generation it was loaded at.
  */
 static rmgui_font_t font_b;
 static int font_b_live;
 static int font_b_result;
+static unsigned font_b_generation;
 static unsigned font_b_inits, font_b_finis;
 
 /* Build-time measurements the canvases draw. */
@@ -76,21 +79,6 @@ static int role_px[RMGUI_STYLE_TEXT_COUNT];
  * button's text role set to each role in turn. */
 static rmgui_style_snapshot_t role_probe;
 
-static void font_b_enter(void)
-{
-    const unsigned char *bytes;
-    size_t length = 0;
-
-    if (font_b_live)
-        return;
-    bytes = face_bytes(FACE_SERIF, &length);
-    font_b_result = bytes == NULL
-                        ? -1
-                        : SHOW(rmgui_font_init)(&font_b, bytes, length);
-    font_b_live = font_b_result == 0;
-    font_b_inits += (unsigned)font_b_live;
-}
-
 static void leave_text(void)
 {
     if (!font_b_live)
@@ -98,6 +86,24 @@ static void leave_text(void)
     SHOW(rmgui_font_fini)(&font_b);
     font_b_live = 0;
     ++font_b_finis;
+}
+
+/* Load font B from the serif class's font, unless it is loaded already. */
+static void font_b_enter(void)
+{
+    const unsigned char *bytes;
+    size_t length = 0;
+
+    if (font_b_live && font_b_generation == g.font_generation)
+        return;
+    leave_text();
+    bytes = class_font_bytes(FONT_CLASS_SERIF, FONT_VARIANT_REGULAR, &length);
+    font_b_result = bytes == NULL
+                        ? -1
+                        : SHOW(rmgui_font_init)(&font_b, bytes, length);
+    font_b_live = font_b_result == 0;
+    font_b_inits += (unsigned)font_b_live;
+    font_b_generation = g.font_generation;
 }
 
 static int add_box(int parent, rmgui_layout_node_kind_t kind, unsigned n,
@@ -142,16 +148,19 @@ static int panel(int column, unsigned n, const char *caption, size_t *out_index)
 
 static int build_font_b(int column)
 {
+    const char *serif = font_label(g.class_font[FONT_CLASS_SERIF]);
+    char caption[RMGUI_SHOWCASE_LINE_CAP];
     size_t p = 0;
-    if (panel(column, 10, "font B (Noto Serif): rmgui_font_init / _fini",
-              &p) != 0)
+
+    (void)snprintf(caption, sizeof caption,
+                   "font B (%s): rmgui_font_init / _fini", serif);
+    if (panel(column, 10, caption, &p) != 0)
         return -1;
     if (font_b_result != 0)
-        return readout((int)p, 1, "init refused Noto Serif (%d)",
-                       font_b_result);
+        return readout((int)p, 1, "init refused %s (%d)", serif, font_b_result);
     return readout((int)p, 1, "init = %d, RMGUI_FONT_BYTES = %u",
                    font_b_result, (unsigned)SHOW(RMGUI_FONT_BYTES)) != 0 ||
-                   readout((int)p, 1, "inits %u, finis %u (fini on leave)",
+                   readout((int)p, 1, "inits %u, finis %u (leave, reassign)",
                            font_b_inits, font_b_finis) != 0
                ? -1
                : 0;

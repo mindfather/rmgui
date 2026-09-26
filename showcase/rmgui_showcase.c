@@ -426,46 +426,83 @@ int init_group_tabs(void)
 }
 
 /*
- * Every face the showcase loads: its file, relative to the working directory
- * (the repository root natively, the same path in the module's embedded
- * filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds each), its
- * readable name and its kebab spelling.
+ * The font table: every font the showcase loads, by kebab name and readable
+ * name, with the file of each variant it carries relative to the working
+ * directory (the repository root natively, the same path in the module's
+ * embedded filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds
+ * each). A NULL bold or italic resolves to the regular file. `generic` is the
+ * class the font takes at boot; a class no row claims takes row 0.
  */
 static const struct {
-    const char *path;
-    const char *label;
     const char *name;
-} FACES[FACE_COUNT] = {
-    [FACE_SANS] = {"assets/fonts/NotoSans-Regular.ttf", "Noto Sans", "noto-sans"},
-    [FACE_SANS_BOLD] = {"assets/fonts/NotoSans-Bold.ttf", "Noto Sans Bold",
-                        "noto-sans-bold"},
-    [FACE_SANS_ITALIC] = {"assets/fonts/NotoSans-Italic.ttf", "Noto Sans Italic",
-                          "noto-sans-italic"},
-    [FACE_SERIF] = {"assets/fonts/NotoSerif-Regular.ttf", "Noto Serif",
-                    "noto-serif"},
-    [FACE_SERIF_ITALIC] = {"assets/fonts/NotoSerif-Italic.ttf",
-                           "Noto Serif Italic", "noto-serif-italic"},
-    [FACE_MONO] = {"assets/fonts/NotoSansMono-Regular.ttf", "Noto Sans Mono",
-                   "noto-sans-mono"},
-    [FACE_MONO_BOLD] = {"assets/fonts/NotoSansMono-Bold.ttf",
-                        "Noto Sans Mono Bold", "noto-sans-mono-bold"},
+    const char *label;
+    const char *file[FONT_VARIANT_COUNT];
+    font_class_t generic;
+} FONTS[] = {
+    {"noto-sans", "Noto Sans",
+     {"assets/fonts/NotoSans-Regular.ttf", "assets/fonts/NotoSans-Bold.ttf",
+      "assets/fonts/NotoSans-Italic.ttf"},
+     FONT_CLASS_SANS_SERIF},
+    {"noto-serif", "Noto Serif",
+     {"assets/fonts/NotoSerif-Regular.ttf", NULL,
+      "assets/fonts/NotoSerif-Italic.ttf"},
+     FONT_CLASS_SERIF},
+    {"noto-sans-mono", "Noto Sans Mono",
+     {"assets/fonts/NotoSansMono-Regular.ttf",
+      "assets/fonts/NotoSansMono-Bold.ttf", NULL},
+     FONT_CLASS_MONO},
+};
+#define FONT_COUNT (sizeof FONTS / sizeof FONTS[0])
+
+_Static_assert(FONT_COUNT <= CHOICE_OPTIONS_MAX && FONT_COUNT <= UINT8_MAX,
+               "the font table outgrows its dropdowns or g.class_font");
+
+static const char *const CLASS_NAMES[FONT_CLASS_COUNT] = {
+    [FONT_CLASS_MONO] = "mono",
+    [FONT_CLASS_SANS_SERIF] = "sans-serif",
+    [FONT_CLASS_SERIF] = "serif",
 };
 
-const char *face_label(showcase_face_t face)
+static const char *const VARIANT_NAMES[FONT_VARIANT_COUNT] = {
+    [FONT_VARIANT_REGULAR] = "regular",
+    [FONT_VARIANT_BOLD] = "bold",
+    [FONT_VARIANT_ITALIC] = "italic",
+};
+
+size_t font_count(void)
 {
-    return (unsigned)face < FACE_COUNT ? FACES[face].label : "";
+    return FONT_COUNT;
 }
 
-const char *rmgui_showcase_face_name(int face)
+const char *font_label(size_t font)
 {
-    return face >= 0 && face < FACE_COUNT ? FACES[face].name : NULL;
+    return font < FONT_COUNT ? FONTS[font].label : "";
 }
 
-/* The diagnostic "<what> <path>". */
-static void note_face_failure(const char *what, const char *path)
+const char *rmgui_showcase_font_name(int font)
+{
+    return font >= 0 && (size_t)font < FONT_COUNT ? FONTS[font].name : NULL;
+}
+
+const char *rmgui_showcase_font_class_name(int font_class)
+{
+    return font_class >= 0 && font_class < FONT_CLASS_COUNT
+               ? CLASS_NAMES[font_class]
+               : NULL;
+}
+
+/* The variant whose file `variant` of `font` loads: itself when the font
+ * carries it, regular otherwise. */
+static font_variant_t resolved_variant(size_t font, font_variant_t variant)
+{
+    return FONTS[font].file[variant] != NULL ? variant : FONT_VARIANT_REGULAR;
+}
+
+/* The diagnostic "<what> <subject>". */
+static void note_font_failure(const char *what, const char *subject)
 {
     char message[RMGUI_SHOWCASE_MESSAGE_CAP];
-    (void)snprintf(message, sizeof message, "%s %s", what, path);
+    (void)snprintf(message, sizeof message, "%s %s", what, subject);
     note_diagnostic(message);
 }
 
@@ -474,28 +511,28 @@ static void note_face_failure(const char *what, const char *path)
  * sets *length, or returns NULL with the diagnostic naming the path and the
  * step that failed.
  */
-static unsigned char *read_face(const char *path, size_t *length)
+static unsigned char *read_font_file(const char *path, size_t *length)
 {
     FILE *in = fopen(path, "rb");
     unsigned char *data = NULL;
     long end = -1;
 
     if (in == NULL) {
-        note_face_failure("cannot open", path);
+        note_font_failure("cannot open", path);
         return NULL;
     }
     if (fseek(in, 0, SEEK_END) == 0)
         end = ftell(in);
     if (end <= 0 || fseek(in, 0, SEEK_SET) != 0) {
         (void)fclose(in);
-        note_face_failure("cannot size", path);
+        note_font_failure("cannot size", path);
         return NULL;
     }
     data = (unsigned char *)malloc((size_t)end);
     if (data == NULL || fread(data, 1, (size_t)end, in) != (size_t)end) {
         (void)fclose(in);
         free(data);
-        note_face_failure("cannot read", path);
+        note_font_failure("cannot read", path);
         return NULL;
     }
     (void)fclose(in);
@@ -503,107 +540,229 @@ static unsigned char *read_face(const char *path, size_t *length)
     return data;
 }
 
-const unsigned char *face_bytes(showcase_face_t face, size_t *length)
+/* class_font_bytes of font table row `font`, which is in range. */
+static const unsigned char *font_bytes(size_t font, font_variant_t variant,
+                                       size_t *length)
 {
-    static unsigned char *bytes[FACE_COUNT];
-    static size_t size[FACE_COUNT];
+    static unsigned char *bytes[FONT_COUNT][FONT_VARIANT_COUNT];
+    static size_t size[FONT_COUNT][FONT_VARIANT_COUNT];
 
-    if ((unsigned)face >= FACE_COUNT) {
-        note_diagnostic("no such face");
+    variant = resolved_variant(font, variant);
+    if (bytes[font][variant] == NULL &&
+        (bytes[font][variant] = read_font_file(FONTS[font].file[variant],
+                                               &size[font][variant])) == NULL)
         return NULL;
-    }
-    if (bytes[face] == NULL &&
-        (bytes[face] = read_face(FACES[face].path, &size[face])) == NULL)
-        return NULL;
-    *length = size[face];
-    return bytes[face];
+    *length = size[font][variant];
+    return bytes[font][variant];
+}
+
+const unsigned char *class_font_bytes(font_class_t cls, font_variant_t variant,
+                                      size_t *length)
+{
+    return font_bytes(g.class_font[cls], variant, length);
 }
 
 /*
- * `face` installed into g.font, which must hold no face; g.font borrows
- * face_bytes. The files are the repository's own trusted fonts, which
- * rmgui_font_init's contract requires. Returns 0 when g.font holds the face;
- * -1 with the diagnostic set and g.font still holding none otherwise.
+ * The regular variant of `font` installed into g.font, which must hold no
+ * font; g.font borrows font_bytes. The files are the repository's own trusted
+ * fonts, which rmgui_font_init's contract requires. Returns 0 when g.font
+ * holds the font; -1 with the diagnostic set and g.font still holding none
+ * otherwise.
  */
-static int load_font(showcase_face_t face)
+static int load_font(size_t font)
 {
     size_t length = 0;
-    const unsigned char *bytes = face_bytes(face, &length);
+    const unsigned char *bytes = font_bytes(font, FONT_VARIANT_REGULAR, &length);
 
     if (bytes == NULL)
         return -1;
     if (rmgui_font_init(&g.font, bytes, length) != 0) {
-        note_face_failure("rmgui_font_init refused", FACES[face].path);
+        note_font_failure("rmgui_font_init refused",
+                          FONTS[font].file[FONT_VARIANT_REGULAR]);
         return -1;
     }
     return 0;
 }
 
+/* Each class takes the first font whose generic class it is, else row 0. */
+static void assign_generic_fonts(void)
+{
+    int cls;
+    for (cls = 0; cls < FONT_CLASS_COUNT; ++cls) {
+        size_t font = 0;
+        while (font < FONT_COUNT && FONTS[font].generic != (font_class_t)cls)
+            ++font;
+        g.class_font[cls] = (uint8_t)(font < FONT_COUNT ? font : 0);
+    }
+}
+
 /*
  * The font is initialized in place, so every borrower of &g.font (the page
  * kernel's and the probe kernels' text measure, field metrics) stays valid.
- * What they measured with the previous face is retaken: the tree is rebuilt,
+ * What they measured with the previous font is retaken: the tree is rebuilt,
  * the specimen window chrome re-arranged, and both field layouts re-wrapped
  * (their metrics compare the font by address, which did not change).
  */
-int install_face(showcase_face_t face)
+int install_fonts(font_class_t interface,
+                  const uint8_t assignment[FONT_CLASS_COUNT])
 {
+    size_t from = g.class_font[g.interface_class];
+    size_t to = assignment[interface];
     size_t length = 0;
-    int installed;
+    int choice;
 
-    if (face_bytes(face, &length) == NULL)
-        return -1;
-    rmgui_font_fini(&g.font);
-    installed = load_font(face) == 0;
-    if (installed) {
-        g.face = face;
-        note_diagnostic("");
-    } else if (load_font(g.face) != 0) {
-        g.ready = 0;
-        return -1;
+    if (to != from) {
+        if (font_bytes(to, FONT_VARIANT_REGULAR, &length) == NULL)
+            return -1;
+        rmgui_font_fini(&g.font);
+        if (load_font(to) != 0) {
+            if (load_font(from) != 0)
+                g.ready = 0;
+            return -1;
+        }
+        g.frame_chrome_valid = 0;
+        memset(&g.field_layout, 0, sizeof g.field_layout);
+        memset(&g.value_layout, 0, sizeof g.value_layout);
     }
-    g.frame_chrome_valid = 0;
-    memset(&g.field_layout, 0, sizeof g.field_layout);
-    memset(&g.value_layout, 0, sizeof g.value_layout);
+    if (memcmp(g.class_font, assignment, sizeof g.class_font) != 0) {
+        memcpy(g.class_font, assignment, sizeof g.class_font);
+        ++g.font_generation;
+    }
+    g.interface_class = interface;
+    note_diagnostic("");
     g.structure_dirty = 1;
-    if (g.face_dropdown.selected != (uint16_t)g.face || g.face_dropdown.open)
-        settings_choice_reset(CHOICE_FACE);
-    return installed ? 0 : -1;
+    for (choice = CHOICE_INTERFACE_FONT; choice <= CHOICE_MONO_FONT; ++choice)
+        settings_choice_sync((settings_choice_t)choice);
+    return 0;
 }
 
-int rmgui_showcase_select_face(const char *name)
+/* The index `name` spells among name_of(0), name_of(1), ... up to its first
+ * NULL; -1 with the diagnostic "<what> <name>" when none does. */
+static int index_named(const char *name, const char *(*name_of)(int),
+                       const char *what)
 {
-    int face;
+    const char *candidate;
+    int i;
 
-    if (!g.ready || name == NULL)
-        return -1;
-    for (face = 0; face < FACE_COUNT; ++face) {
-        if (strcmp(name, FACES[face].name) == 0)
-            break;
+    for (i = 0; (candidate = name_of(i)) != NULL; ++i) {
+        if (strcmp(name, candidate) == 0)
+            return i;
     }
-    if (face == FACE_COUNT) {
-        note_diagnostic("no such face");
+    note_font_failure(what, name);
+    return -1;
+}
+
+int rmgui_showcase_select_interface_font(const char *font_class)
+{
+    int cls;
+
+    if (!g.ready || font_class == NULL)
         return -1;
-    }
-    if (install_face((showcase_face_t)face) != 0)
+    cls = index_named(font_class, rmgui_showcase_font_class_name,
+                      "no such font class");
+    if (cls < 0 || install_fonts((font_class_t)cls, g.class_font) != 0)
         return -1;
     return rmgui_showcase_frame();
+}
+
+int rmgui_showcase_assign_font(const char *font_class, const char *font)
+{
+    uint8_t assignment[FONT_CLASS_COUNT];
+    int cls;
+    int row;
+
+    if (!g.ready || font_class == NULL || font == NULL)
+        return -1;
+    cls = index_named(font_class, rmgui_showcase_font_class_name,
+                      "no such font class");
+    if (cls < 0)
+        return -1;
+    row = index_named(font, rmgui_showcase_font_name, "no such font");
+    if (row < 0)
+        return -1;
+    memcpy(assignment, g.class_font, sizeof assignment);
+    assignment[cls] = (uint8_t)row;
+    if (install_fonts(g.interface_class, assignment) != 0)
+        return -1;
+    return rmgui_showcase_frame();
+}
+
+const char *rmgui_showcase_font_line(void)
+{
+    (void)snprintf(g.line, sizeof g.line,
+                   "interface=%s sans-serif=%s serif=%s mono=%s",
+                   CLASS_NAMES[g.interface_class],
+                   FONTS[g.class_font[FONT_CLASS_SANS_SERIF]].name,
+                   FONTS[g.class_font[FONT_CLASS_SERIF]].name,
+                   FONTS[g.class_font[FONT_CLASS_MONO]].name);
+    return g.line;
+}
+
+/* Append to g.line, whose first *used bytes are written; stops at its end. */
+static void line_append(size_t *used, const char *fmt, ...)
+{
+    va_list args;
+    int wrote;
+
+    if (*used >= sizeof g.line)
+        return;
+    va_start(args, fmt);
+    wrote = vsnprintf(g.line + *used, sizeof g.line - *used, fmt, args);
+    va_end(args);
+    if (wrote > 0)
+        *used += (size_t)wrote;
+}
+
+/* What follows the last '/' of `path`. */
+static const char *file_name(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return slash != NULL ? slash + 1 : path;
+}
+
+const char *rmgui_showcase_font_class_line(int font_class)
+{
+    size_t font;
+    size_t used = 0;
+    int fallbacks = 0;
+    int variant;
+
+    if (font_class < 0 || font_class >= FONT_CLASS_COUNT)
+        return NULL;
+    font = g.class_font[font_class];
+    line_append(&used, "class=%s font=%s", CLASS_NAMES[font_class],
+                FONTS[font].name);
+    for (variant = 0; variant < FONT_VARIANT_COUNT; ++variant)
+        line_append(&used, " %s=%s", VARIANT_NAMES[variant],
+                    file_name(FONTS[font].file[resolved_variant(
+                        font, (font_variant_t)variant)]));
+    line_append(&used, " fallback=");
+    for (variant = 0; variant < FONT_VARIANT_COUNT; ++variant) {
+        if (FONTS[font].file[variant] == NULL)
+            line_append(&used, "%s%s", fallbacks++ > 0 ? "," : "",
+                        VARIANT_NAMES[variant]);
+    }
+    if (fallbacks == 0)
+        line_append(&used, "none");
+    return g.line;
 }
 
 int rmgui_showcase_init(int width, int height)
 {
     int w = clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W);
     int h = clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H);
+    int choice;
 
     if (g.ready)
         rmgui_showcase_shutdown();
     memset(&g, 0, sizeof g);
     exhibit_reset();
     /* The font takes caller-supplied bytes: this host reads its interface
-     * face (a real file natively, the embedded filesystem under wasm) before
+     * font (a real file natively, the embedded filesystem under wasm) before
      * any layout or paint. */
-    g.face = FACE_SANS;
-    if (load_font(g.face) != 0)
+    assign_generic_fonts();
+    g.interface_class = FONT_CLASS_SANS_SERIF;
+    if (load_font(g.class_font[g.interface_class]) != 0)
         return -1;
     if (rmgui_fb_alloc(&g.fb, w, h) != 0 ||
         rmgui_fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
@@ -631,8 +790,8 @@ int rmgui_showcase_init(int width, int height)
         return -1;
     reset_live_elements();
     /* g.scheme is RMGUI_STYLE_SCHEME_DEFAULT: the builtin's own colours. */
-    settings_choice_reset(CHOICE_SCHEME);
-    settings_choice_reset(CHOICE_FACE);
+    for (choice = 0; choice < CHOICE_COUNT; ++choice)
+        settings_choice_reset((settings_choice_t)choice);
     /* The first frame measures the real budget; this is where it starts. */
     g.rows_per_page = RMGUI_SHOWCASE_MAX_VARIABLES;
     g.structure_dirty = 1;

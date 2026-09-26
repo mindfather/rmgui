@@ -126,9 +126,9 @@ W_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(W)/%.o)
 E_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(E)/%.o)
 
 # The showcase (showcase/) is a consumer like the tests: it compiles against
-# <target>/include and links the built archives. Its faces are the files the
-# FACE_PATH table in showcase/rmgui_showcase.c names, and this list must name
-# exactly those: the web tree embeds each at its own path in the module's
+# <target>/include and links the built archives. Its faces are the variant
+# files the FONTS table in showcase/rmgui_showcase.c names, and this list must
+# name exactly those: the web tree embeds each at its own path in the module's
 # filesystem, and the native host opens each relative to the working
 # directory.
 SHOWCASE_FACES = \

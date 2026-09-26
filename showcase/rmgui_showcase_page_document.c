@@ -1,18 +1,20 @@
 /*
  * rmgui_showcase_page_document.c — the DOCUMENT exhibit page: an article set
- * in five Noto faces by one greedy line breaker over (face, text) spans, and
- * a C listing in Noto Sans Mono whose tokens take the colour
- * rmgui_style_scheme_syntax gives their role under the active scheme, with a
- * legend of every role. Part of the showcase host; see
+ * in the serif and sans-serif font classes by one greedy line breaker over
+ * (face, text) spans, and a C listing in the mono class whose tokens take the
+ * colour rmgui_style_scheme_syntax gives their role under the active scheme,
+ * with a legend of every role. Part of the showcase host; see
  * rmgui_showcase_internal.h.
  *
  * The layout kernel measures text with one font, so both panes are
  * host-painted cells, each scrolled by an rmgui_scroll_t this file owns (bar,
  * wheel and thumb drag through rmgui_scroll_input). The panes draw with font
- * instances of their own, independent of the interface face g.font: they live
- * while this page does, initialized when the page is built and finalized when
- * it is left. The article is broken again whenever the prose pane's text
- * width changes.
+ * instances of their own, independent of the interface font g.font, each a
+ * class in one variant, loaded from the font assigned to that class: they
+ * live while this page does, initialized when the page is built (again when
+ * the assignment changes) and finalized when it is left. The article is
+ * broken again whenever the page is built or the prose pane's text width
+ * changes.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -59,44 +61,84 @@ enum {
 
 /* ---------------------------------------------------------------- faces */
 
-static const char *const FACE_NAMES[FACE_COUNT] = {
-    "sans", "sans-bold", "sans-italic", "serif", "serif-italic", "mono",
-    "mono-bold"};
+/* The faces the panes draw with, each a class in one variant. */
+typedef enum {
+    FACE_SANS,
+    FACE_SANS_BOLD,
+    FACE_SANS_ITALIC,
+    FACE_SERIF,
+    FACE_SERIF_ITALIC,
+    FACE_MONO,
+    FACE_MONO_BOLD,
+    FACE_COUNT
+} face_t;
 
-/* The page's own instances of every face, the interface face's included: the
- * article is page content and keeps Noto Sans whatever g.font holds.
- * face_result[f] is rmgui_font_init's result for face f while the page is
- * live. */
+static const struct {
+    font_class_t cls;
+    font_variant_t variant;
+    const char *name;
+} FACES[FACE_COUNT] = {
+    [FACE_SANS] = {FONT_CLASS_SANS_SERIF, FONT_VARIANT_REGULAR, "sans-serif"},
+    [FACE_SANS_BOLD] = {FONT_CLASS_SANS_SERIF, FONT_VARIANT_BOLD,
+                        "sans-serif-bold"},
+    [FACE_SANS_ITALIC] = {FONT_CLASS_SANS_SERIF, FONT_VARIANT_ITALIC,
+                          "sans-serif-italic"},
+    [FACE_SERIF] = {FONT_CLASS_SERIF, FONT_VARIANT_REGULAR, "serif"},
+    [FACE_SERIF_ITALIC] = {FONT_CLASS_SERIF, FONT_VARIANT_ITALIC, "serif-italic"},
+    [FACE_MONO] = {FONT_CLASS_MONO, FONT_VARIANT_REGULAR, "mono"},
+    [FACE_MONO_BOLD] = {FONT_CLASS_MONO, FONT_VARIANT_BOLD, "mono-bold"},
+};
+
+/* The page's own instance of every face. face_result[f] is rmgui_font_init's
+ * result for face f while the page is live; faces_generation the
+ * g.font_generation the instances were loaded at. */
 static rmgui_font_t fonts[FACE_COUNT];
 static int face_result[FACE_COUNT];
 static int faces_live;
+static unsigned faces_generation;
 
-static void faces_enter(void)
-{
-    int face;
-
-    if (faces_live)
-        return;
-    for (face = 0; face < FACE_COUNT; ++face) {
-        size_t length = 0;
-        const unsigned char *bytes = face_bytes((showcase_face_t)face, &length);
-        face_result[face] = bytes == NULL ? -1
-                                          : SHOW(rmgui_font_init)(&fonts[face],
-                                                                  bytes, length);
-    }
-    faces_live = 1;
-}
+/* The article's caption, naming the fonts it is set in. */
+static char caption[160];
 
 static void faces_leave(void)
 {
     int face;
 
+    if (!faces_live)
+        return;
     for (face = 0; face < FACE_COUNT; ++face) {
         if (face_result[face] == 0)
             SHOW(rmgui_font_fini)(&fonts[face]);
         face_result[face] = -1;
     }
     faces_live = 0;
+}
+
+/* Load every face from the fonts assigned now, unless they are loaded
+ * already. */
+static void faces_enter(void)
+{
+    int face;
+
+    if (faces_live && faces_generation == g.font_generation)
+        return;
+    faces_leave();
+    for (face = 0; face < FACE_COUNT; ++face) {
+        size_t length = 0;
+        const unsigned char *bytes =
+            class_font_bytes(FACES[face].cls, FACES[face].variant, &length);
+        face_result[face] = bytes == NULL ? -1
+                                          : SHOW(rmgui_font_init)(&fonts[face],
+                                                                  bytes, length);
+    }
+    faces_live = 1;
+    faces_generation = g.font_generation;
+    (void)snprintf(caption, sizeof caption,
+                   "Set in %s and %s; the listing in %s. Noto fonts by the "
+                   "Noto Project Authors, SIL Open Font License 1.1.",
+                   font_label(g.class_font[FONT_CLASS_SERIF]),
+                   font_label(g.class_font[FONT_CLASS_SANS_SERIF]),
+                   font_label(g.class_font[FONT_CLASS_MONO]));
 }
 
 /* How many faces of `mask` (bit f: face f) are not usable. */
@@ -122,7 +164,7 @@ typedef enum {
 } block_kind_t;
 
 typedef struct {
-    showcase_face_t face;
+    face_t face;
     const char *text;
 } span_t;
 
@@ -233,11 +275,7 @@ static const block_t ARTICLE[] = {
             "beside it asks rmgui_style_scheme_syntax for one colour per "
             "syntax role, so moving from a dark scheme to a light one "
             "recolours both panes in the same frame."})},
-    {BLOCK_CAPTION,
-     SPANS({FACE_SANS,
-            "Set in Noto Serif and Noto Sans; the listing in Noto Sans "
-            "Mono. Noto fonts by the Noto Project Authors, SIL Open Font "
-            "License 1.1."})}};
+    {BLOCK_CAPTION, SPANS({FACE_SANS, caption})}};
 #define ARTICLE_BLOCKS NAMES_COUNT(ARTICLE)
 
 static const char BULLET[] = "\xe2\x80\xa2";
@@ -273,7 +311,7 @@ static struct {
 typedef struct {
     const char *text;
     size_t length;
-    showcase_face_t face;
+    face_t face;
 } run_t;
 
 /* Where the breaker is: the block it breaks, at what size and width, and
@@ -1037,11 +1075,11 @@ static int build_document(int parent)
                 stacked ? RMGUI_LAYOUT_NODE_KIND_VBOX : RMGUI_LAYOUT_NODE_KIND_HBOX,
                 MARGIN, 1, 0, &row) != 0 ||
         add_pane_column((int)row, CELL_PROSE,
-                        "Noto Serif and Sans, one greedy breaker over (face, "
-                        "text) spans.",
+                        "Serif body, sans-serif headings: one greedy breaker "
+                        "over (face, text) spans.",
                         PROSE_FLEX, !stacked) != 0 ||
         add_pane_column((int)row, CELL_CODE,
-                        "C in Noto Sans Mono coloured by "
+                        "C in the mono font, coloured by "
                         "rmgui_style_scheme_syntax. Tabs are 4 columns; long "
                         "lines are not wrapped: they clip.",
                         CODE_FLEX, !stacked) != 0 ||
@@ -1107,7 +1145,7 @@ static void paint_prose_line(const line_t *line, rmgui_rect_t view, int left,
                               g.style.colors.text_dim);
     for (i = 0; i < line->count; ++i) {
         const fragment_t *f = &prose.fragments[line->first + i];
-        SHOW(rmgui_font_draw)(&fonts[(showcase_face_t)f->face], &g.fb, view,
+        SHOW(rmgui_font_draw)(&fonts[f->face], &g.fb, view,
                               x + f->x, y, f->text, f->length, style->px,
                               ink(style->dim));
     }
@@ -1176,7 +1214,7 @@ static void sample_ink(rmgui_rect_t box, rmgui_color_t under, int *out_x,
 static int draw_token(const code_pen_t *pen, const char *text, size_t length,
                       int column, int y, rmgui_style_syntax_t role)
 {
-    showcase_face_t face =
+    face_t face =
         role == RMGUI_STYLE_SYNTAX_KEYWORD ? FACE_MONO_BOLD : FACE_MONO;
     int line_h = rmgui_font_line_height(CODE_PX);
     size_t at = 0;
@@ -1421,7 +1459,7 @@ static void faces_field(char *out, size_t cap, unsigned mask)
         if ((mask >> face & 1u) == 0)
             continue;
         wrote = snprintf(out + used, cap - used, "%s%s", used > 0 ? "," : "",
-                         FACE_NAMES[face]);
+                         FACES[face].name);
         if (wrote < 0)
             return;
         used += (size_t)wrote;

@@ -515,10 +515,8 @@ void paint(const rmgui_style_snapshot_t *style)
         case ROLE_SETTINGS:
             settings_paint(index, node);
             break;
-        case ROLE_SCHEME:
-        case ROLE_SCHEME_OPTION:
-        case ROLE_FACE:
-        case ROLE_FACE_OPTION:
+        case ROLE_CHOICE:
+        case ROLE_CHOICE_OPTION:
             settings_choice_paint(role, node);
             break;
         case ROLE_SPECIMEN: {

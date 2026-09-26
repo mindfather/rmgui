@@ -54,10 +54,8 @@ int interactive_at(int x, int y)
         case ROLE_VAR_VALUE:
         case ROLE_RESET:
         case ROLE_EXPORT:
-        case ROLE_SCHEME:
-        case ROLE_SCHEME_OPTION:
-        case ROLE_FACE:
-        case ROLE_FACE_OPTION:
+        case ROLE_CHOICE:
+        case ROLE_CHOICE_OPTION:
             interactive = 1;
             break;
         case ROLE_EXHIBIT:
@@ -117,12 +115,9 @@ static target_t target_of(int index)
             return TARGET_NONE;
         }
     }
-    case ROLE_SCHEME:
-    case ROLE_SCHEME_OPTION:
-        return TARGET_SCHEME;
-    case ROLE_FACE:
-    case ROLE_FACE_OPTION:
-        return TARGET_FACE;
+    case ROLE_CHOICE:
+    case ROLE_CHOICE_OPTION:
+        return (target_t)(TARGET_CHOICE + g.roles[index].cell);
     case ROLE_VAR_VALUE:
         return g.value_row == g.roles[index].variable ? TARGET_VALUE
                                                       : TARGET_HOST;
@@ -197,13 +192,21 @@ rmgui_input_t pointer_event(rmgui_input_kind_t kind, int x, int y)
  * and key first. */
 static target_t popup_target(void)
 {
+    int choice;
+
     if (g.dropdown.open)
         return TARGET_LIVE;
-    if (g.scheme_dropdown.open)
-        return TARGET_SCHEME;
-    if (g.face_dropdown.open)
-        return TARGET_FACE;
+    for (choice = 0; choice < CHOICE_COUNT; ++choice) {
+        if (g.choice_dropdown[choice].open)
+            return (target_t)(TARGET_CHOICE + choice);
+    }
     return TARGET_NONE;
+}
+
+/* 1 when `target` is one of the Settings window's choice rows. */
+static int is_choice(target_t target)
+{
+    return target >= TARGET_CHOICE && target <= TARGET_CHOICE_LAST;
 }
 
 static rmgui_input_t plain_event(rmgui_input_kind_t kind)
@@ -291,9 +294,12 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
         (target == TARGET_VALUE &&
          (g.value_row < 0 || g.value_row >= g.variable_count)) ||
         (target == TARGET_GROUP_STRIP && !playground_active()) ||
-        ((target == TARGET_SCHEME || target == TARGET_FACE) && !settings_is_open()))
+        (is_choice(target) && !settings_is_open()))
         return r;
     note_event(in);
+    if (is_choice(target))
+        return settings_choice_deliver((settings_choice_t)(target - TARGET_CHOICE),
+                                       in);
     switch (target) {
     case TARGET_LIVE:
     case TARGET_PANEL_STRIP:
@@ -317,10 +323,6 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
             (void)rmgui_showcase_select_group(r.value);
         break;
-    case TARGET_SCHEME:
-        return settings_choice_deliver(CHOICE_SCHEME, in);
-    case TARGET_FACE:
-        return settings_choice_deliver(CHOICE_FACE, in);
     case TARGET_VALUE:
         r = rmgui_field_input(&g.value_entry, &g.value_layout,
                               node_rect(g.variable_values[g.value_row]), in);

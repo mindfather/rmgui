@@ -681,13 +681,6 @@ const char *rmgui_showcase_style_line(void)
     return g.line;
 }
 
-const char *rmgui_showcase_font_line(void)
-{
-    (void)snprintf(g.line, sizeof g.line, "face=%s",
-                   rmgui_showcase_face_name((int)g.face));
-    return g.line;
-}
-
 /*
  * One control row, with the geometry a driver clicks and the value the
  * installed declaration currently holds. `field` is what the row PAINTS (the

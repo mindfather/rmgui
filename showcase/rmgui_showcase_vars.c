@@ -624,8 +624,7 @@ int install_scheme(rmgui_style_scheme_t scheme)
     g.export_status[0] = '\0';
     g.export_bytes = 0;
     g.export_ok = 0;
-    if (g.scheme_dropdown.selected != (uint16_t)scheme || g.scheme_dropdown.open)
-        settings_choice_reset(CHOICE_SCHEME);
+    settings_choice_sync(CHOICE_SCHEME);
     refresh_variables(&g.style);
     return 0;
 }

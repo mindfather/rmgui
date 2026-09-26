@@ -774,72 +774,97 @@ done
 [ "$(sort -u "$out/doc-keyword-pixels.txt" | grep -c .)" = 2 ] ||
     fail "x-document: a keyword paints the same pixel under gruvbox-dark and solarized-light"
 
-# The Interface font: every face the Settings window's dropdown offers (its
-# open popup names them), the last picked from that dropdown and the others
-# set with `--font` while the window is open, then carried across page
-# switches. Every receipt names the face in force, and every text node of
-# pages 0, 4, 12 and 15 stays in its box untruncated. The layout follows the
-# face: the Colour scheme caption, laid out at its intrinsic width, measures
-# differently in Noto Sans and in Noto Sans Mono in the receipt taken right
-# after the switch. The DOCUMENT article is set in faces of its own, so it
-# breaks into as many lines under either interface face, in the wide pane and
-# in the 720x520 one. An unknown `--font` name is refused.
+# The fonts: the interface is set in one generic class, and each class is
+# assigned a font of the showcase's table.
+# - Every class the Settings window's Interface font dropdown offers (its
+#   open popup names them), the last picked from that dropdown and the others
+#   set with `--font` while the window is open, then carried across page
+#   switches: every receipt names the class in force, and every text node of
+#   pages 0, 4, 12 and 15 stays in its box untruncated. The layout follows the
+#   class: the Colour scheme caption, laid out at its intrinsic width, takes a
+#   different width under each class in the receipt taken right after the
+#   switch.
+# - Page content follows the assignment, not the interface: at 720x520 the
+#   DOCUMENT article breaks into other lines with Noto Sans as the serif font
+#   while every sheet text node stays identical, and into the same lines with
+#   the interface in mono.
+# - A font without a variant falls back to its regular file, and says so:
+#   with Noto Serif as the mono font, the mono class's FONT line resolves bold
+#   to NotoSerif-Regular.ttf and the code pane loads every face.
+# - An unknown class or font, the old face names included, is refused with
+#   the surface's diagnostic and changes nothing: the run exits 1 and its
+#   next receipt reads the fonts the previous one did.
 f=$out/x-font.txt
 show x-font --page 0 --click settings --click font --receipt || fail "x-font did not run"
-faces=$(sed -n 's/^rmgui-showcase: HOT hotspot=font-option .* label="\([a-z-]*\)" .*/\1/p' "$f")
-face_count=$(printf '%s\n' "$faces" | grep -c . || true)
-[ "$face_count" -gt 1 ] || fail "x-font: the Interface font dropdown offers $face_count faces"
+font_classes=$(sed -n 's/^rmgui-showcase: HOT hotspot=font-option .* label="\([a-z-]*\)" .*/\1/p' "$f")
+font_class_count=$(printf '%s\n' "$font_classes" | grep -c . || true)
+[ "$font_class_count" = 3 ] || fail "x-font: the Interface font dropdown offers $font_class_count classes, not mono, sans-serif and serif"
 pages_shown="0 4 12 15"
+: > "$out/font-caption-widths.txt"
 n=0
-for face in $faces; do
-    if [ "$n" = $((face_count - 1)) ]; then
+for font_class in $font_classes; do
+    if [ "$n" = $((font_class_count - 1)) ]; then
         set -- --page 0 --click settings --click font --click "font-option:$n" --receipt
     else
-        set -- --page 0 --click settings --font "$face" --receipt
+        set -- --page 0 --click settings --font "$font_class" --receipt
     fi
     for page in $pages_shown; do
         [ "$page" = 0 ] || set -- "$@" --page "$page" --receipt
     done
-    show "font-$face" "$@" || fail "x-font: $face did not run"
-    g=$out/font-$face.txt
+    show "font-$font_class" "$@" || fail "x-font: $font_class did not run"
+    g=$out/font-$font_class.txt
     r=1
     for page in $pages_shown; do
-        receipt_has "$g" "$r" "^rmgui-showcase: FONT face=$face\$" ||
-            fail "x-font: receipt $r (page $page) does not name $face as the interface font"
+        receipt_has "$g" "$r" "^rmgui-showcase: FONT interface=$font_class " ||
+            fail "x-font: receipt $r (page $page) does not name $font_class as the interface class"
         r=$((r + 1))
     done
     text_boxed "$g" ||
-        fail "x-font: under $face a page paints text outside its box, or truncates a name"
-    n=$((n + 1))
-done
-# caption_w <face>: the Colour scheme caption's width in the first receipt
-caption_w() {
+        fail "x-font: under $font_class a page paints text outside its box, or truncates a name"
     awk '/^rmgui-showcase: target=/ { ++r }
         r == 1 && /^rmgui-showcase: TEXT .* text="Colour scheme"$/ {
             for (i = 3; i <= NF; ++i)
                 if ($i ~ /^rect=/) { split(substr($i, 6), a, ","); print a[3]; exit }
-        }' "$out/font-$1.txt"
-}
-sans_w=$(caption_w noto-sans)
-mono_w=$(caption_w noto-sans-mono)
-[ -n "$sans_w" ] && [ -n "$mono_w" ] && [ "$sans_w" != "$mono_w" ] ||
-    fail "x-font: the Colour scheme caption measures ${sans_w:-?} px in noto-sans and ${mono_w:-?} px in noto-sans-mono (the layout did not follow the face)"
-sans_lines=$(doc_field "$out/font-noto-sans.txt" 4 '^rmgui-showcase: DOC pane=prose ' lines)
-mono_lines=$(doc_field "$out/font-noto-sans-mono.txt" 4 '^rmgui-showcase: DOC pane=prose ' lines)
-[ -n "$sans_lines" ] && [ "$sans_lines" = "$mono_lines" ] ||
-    fail "x-font: the DOCUMENT article breaks into ${sans_lines:-?} lines under noto-sans and ${mono_lines:-?} under noto-sans-mono"
-for face in noto-sans noto-sans-mono; do
-    show "font-doc-narrow-$face" --size 720x520 --font "$face" --page 15 --receipt ||
-        fail "x-font: $face at 720x520 did not run"
+        }' "$g" >> "$out/font-caption-widths.txt"
+    n=$((n + 1))
 done
-sans_lines=$(doc_field "$out/font-doc-narrow-noto-sans.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
-mono_lines=$(doc_field "$out/font-doc-narrow-noto-sans-mono.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
-[ -n "$sans_lines" ] && [ "$sans_lines" = "$mono_lines" ] ||
-    fail "x-font: at 720x520 the DOCUMENT article breaks into ${sans_lines:-?} lines under noto-sans and ${mono_lines:-?} under noto-sans-mono"
+widths=$(paste -sd' ' "$out/font-caption-widths.txt")
+[ "$(sort -u "$out/font-caption-widths.txt" | grep -c .)" = "$font_class_count" ] ||
+    fail "x-font: the Colour scheme caption measures $widths px under $(printf '%s\n' "$font_classes" | paste -sd' ' -) (the layout did not follow the class)"
+show font-doc-default --size 720x520 --page 15 --receipt &&
+    show font-doc-serif-sans --size 720x520 --font-family serif=noto-sans \
+        --page 15 --receipt &&
+    show font-doc-interface-mono --size 720x520 --font mono --page 15 --receipt ||
+    fail "x-font: the 720x520 DOCUMENT runs did not run"
+lines_default=$(doc_field "$out/font-doc-default.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
+lines_serif=$(doc_field "$out/font-doc-serif-sans.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
+lines_mono=$(doc_field "$out/font-doc-interface-mono.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
+[ -n "$lines_default" ] && [ -n "$lines_serif" ] && [ "$lines_default" != "$lines_serif" ] ||
+    fail "x-font: at 720x520 the DOCUMENT article breaks into ${lines_default:-?} lines with Noto Serif as the serif font and ${lines_serif:-?} with Noto Sans (the article did not follow the assignment)"
+sed -n '/^rmgui-showcase: TEXT /p' "$out/font-doc-default.txt" > "$out/font-doc-default.text"
+sed -n '/^rmgui-showcase: TEXT /p' "$out/font-doc-serif-sans.txt" > "$out/font-doc-serif-sans.text"
+[ -s "$out/font-doc-default.text" ] &&
+    cmp -s "$out/font-doc-default.text" "$out/font-doc-serif-sans.text" ||
+    fail "x-font: assigning the serif font changed the interface's text nodes"
+[ "$lines_default" = "$lines_mono" ] ||
+    fail "x-font: at 720x520 the DOCUMENT article breaks into $lines_default lines under the sans-serif interface and ${lines_mono:-?} under mono (the article followed the interface)"
+show font-fallback --font-family mono=noto-serif --page 15 --receipt ||
+    fail "x-font: mono=noto-serif did not run"
+g=$out/font-fallback.txt
+grep -q '^rmgui-showcase: FONT class=mono font=noto-sans-mono .* bold=NotoSansMono-Bold.ttf .* fallback=italic$' "$f" &&
+    grep -q '^rmgui-showcase: FONT class=mono font=noto-serif regular=NotoSerif-Regular.ttf bold=NotoSerif-Regular.ttf italic=NotoSerif-Italic.ttf fallback=bold$' "$g" &&
+    [ "$(doc_field "$g" 1 '^rmgui-showcase: DOC pane=code lines=' refused)" = 0 ] ||
+    fail "x-font: with Noto Serif as the mono font, the mono FONT line does not resolve bold to its regular file, or the code pane refused a face"
+rc=0
 # shellcheck disable=SC2086
-if $runner --font no-such-face > "$out/font-unknown.txt" 2>&1; then
-    fail "x-font: --font accepted a name no face has"
-fi
+$runner --receipt --font noto-sans-mono --font no-such-class \
+    --font-family serif=no-such-font --font-family no-such-class=noto-sans \
+    --receipt > "$out/font-unknown.txt" 2> "$out/font-unknown.err" || rc=$?
+refusals=$(grep -c '^rmgui-showcase: REFUSED -- --font\(-family\)\{0,1\}: no such font' "$out/font-unknown.err" || true)
+before=$(awk '/^rmgui-showcase: target=/ { ++r } r == 1 && /^rmgui-showcase: FONT /' "$out/font-unknown.txt")
+after=$(awk '/^rmgui-showcase: target=/ { ++r } r == 2 && /^rmgui-showcase: FONT /' "$out/font-unknown.txt")
+[ "$rc" = 1 ] && [ "$refusals" = 4 ] && [ -n "$before" ] && [ "$before" = "$after" ] ||
+    fail "x-font: unknown font names exited $rc with $refusals of 4 refusals, or changed the fonts"
 
 set -- "$out"/x-*.txt
 scripted=$#

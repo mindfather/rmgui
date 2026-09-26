@@ -36,6 +36,15 @@ static int fail(const char *what)
     return 1;
 }
 
+/* A transition the surface refused and left undone: said with the surface's
+ * reason, and the run goes on. Returns 1, the exit status the run owes. */
+static int refuse(const char *what)
+{
+    fprintf(stderr, "rmgui-showcase: REFUSED -- %s: %s\n", what,
+            rmgui_showcase_diagnostic());
+    return 1;
+}
+
 static void emit(const char *line)
 {
     printf("rmgui-showcase: %s\n", line);
@@ -345,6 +354,11 @@ static void receipt(void)
     emit(line);
     (void)snprintf(line, sizeof line, "FONT %s", rmgui_showcase_font_line());
     emit(line);
+    for (i = 0; rmgui_showcase_font_class_name(i) != NULL; ++i) {
+        (void)snprintf(line, sizeof line, "FONT %s",
+                       rmgui_showcase_font_class_line(i));
+        emit(line);
+    }
     for (i = 0; i < rmgui_showcase_variable_count(); ++i) {
         (void)snprintf(line, sizeof line, "VAR %s",
                        rmgui_showcase_variable_line(i));
@@ -392,7 +406,7 @@ static void exposure(void)
 
 static void usage(void)
 {
-    const char *face;
+    const char *name;
     int scheme;
     int i;
 
@@ -403,8 +417,8 @@ static void usage(void)
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
             "                      [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
-            "                      [--style PATH] [--scheme NAME] [--font NAME]\n"
-            "                      [--group N]\n"
+            "                      [--style PATH] [--scheme NAME] [--font CLASS]\n"
+            "                      [--font-family CLASS=FONT] [--group N]\n"
             "                      [--field-page N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
@@ -420,11 +434,19 @@ static void usage(void)
             "a built-in colour scheme, as Settings > Colour scheme does:");
     for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
         fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
-    fprintf(stderr, ".\n--font sets the interface font every sheet surface is laid out\n"
-                    "and painted in, as Settings > Interface font does:");
-    for (i = 0; (face = rmgui_showcase_face_name(i)) != NULL; ++i)
-        fprintf(stderr, " %s", face);
-    fprintf(stderr, ".\n");
+    fprintf(stderr, ".\n--font sets the interface, every sheet surface's measure and\n"
+                    "paint, in the font assigned to one generic class, as Settings >\n"
+                    "Interface font does:");
+    for (i = 0; (name = rmgui_showcase_font_class_name(i)) != NULL; ++i)
+        fprintf(stderr, " %s", name);
+    fprintf(stderr, ".\n--font-family assigns a font to a class, as Settings > Sans-serif,\n"
+                    "Serif and Mono font do; page content set in that class follows it.\n"
+                    "Any font may take any class; a variant the font lacks falls back\n"
+                    "to its regular file. Fonts:");
+    for (i = 0; (name = rmgui_showcase_font_name(i)) != NULL; ++i)
+        fprintf(stderr, " %s", name);
+    fprintf(stderr, ".\nA refused --font or --font-family changes nothing: the run goes on\n"
+                    "and exits 1.\n");
 }
 
 int main(int argc, char **argv)
@@ -435,6 +457,7 @@ int main(int argc, char **argv)
     int pointer_x = 0;
     int pointer_y = 0;
     int emitted = 0;
+    int refused = 0;
 
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
@@ -568,8 +591,17 @@ int main(int argc, char **argv)
             if (rmgui_showcase_select_scheme(argv[++i]) != 0)
                 return fail("--scheme names no built-in colour scheme");
         } else if (strcmp(arg, "--font") == 0 && i + 1 < argc) {
-            if (rmgui_showcase_select_face(argv[++i]) != 0)
-                return fail("--font could not install that interface font");
+            if (rmgui_showcase_select_interface_font(argv[++i]) != 0)
+                refused |= refuse("--font");
+        } else if (strcmp(arg, "--font-family") == 0 && i + 1 < argc) {
+            char spec[64];
+            char *font;
+            if (snprintf(spec, sizeof spec, "%s", argv[++i]) >= (int)sizeof spec ||
+                (font = strchr(spec, '=')) == NULL)
+                return fail("--font-family wants CLASS=FONT");
+            *font++ = '\0';
+            if (rmgui_showcase_assign_font(spec, font) != 0)
+                refused |= refuse("--font-family");
         } else if (strcmp(arg, "--reset") == 0) {
             if (rmgui_showcase_reset() != 0)
                 return fail("--reset could not reinstall the loaded style");
@@ -598,5 +630,5 @@ int main(int argc, char **argv)
     if (!emitted)
         receipt();
     rmgui_showcase_shutdown();
-    return 0;
+    return refused;
 }
