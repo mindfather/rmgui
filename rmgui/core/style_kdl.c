@@ -1,27 +1,8 @@
 /*
- * The KDL frontend: drives ckdl's event parser over schema-1 text, checks
- * the node grammar (schema 1, token groups, templates, palettes) and hands
- * each declared value to the decode core as it is read.
- *
- * Grammar:
- *   schema 1
- *   scheme "<scheme>"                             (optional, at most once)
- *   tokens { spacing xs=.. ; colors { name r g b a } ; typography body=.. }
- *   templates { <template> { field value ; colors { name r g b a } ; ... } }
- *   template "<template>" { ... }                 (shorthand, same body)
- * where a leaf may also be written as a property of its group
- * (`spacing xs=2`), a palette as one flat node of RGBA quadruples
- * (`orb-pal 0 0 0 0 11 61 22 255 ...`) or as indexed children
- * (`orb-pal { 0 0 0 0 0 }`), and a value as a token name. `<scheme>` is a
- * rmgui_style_scheme_name spelling; the scheme is the base every declared
- * field replaces, wherever the node stands, so a text naming one is read
- * twice: once to find the node, once over the scheme's base.
- *
- * Working memory is bounded and on the stack: STYLE_MAX_DEPTH frames and one
- * argument buffer for the innermost open node (KDL delivers a node's
- * arguments before its children, so an outer node's arguments are never
- * read after a child opens, except the template shorthand's name, which each
- * frame keeps).
+ * Bounded schema-2 KDL frontend. Token groups and element templates are
+ * top-level sections; template fields are flat. Desktop palettes contain
+ * indexed RGBA entries. A second pass makes a scheme the base for every
+ * declaration regardless of its location in the document.
  */
 #include "style_internal.h"
 
@@ -30,9 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 
-/* An argument of the innermost open node: its kind and integer value. A
- * name argument keeps its text in the frame (first argument only; a name
- * anywhere else is never valid). */
+/* Arguments belong to the innermost node. Only a first-position name
+ * survives in its frame; every other position must be numeric. */
 typedef struct {
     uint8_t kind;     /* style_value_kind_t: INTEGER or NAME */
     int16_t integer;
@@ -157,71 +137,49 @@ static int is(const char *a, const char *b)
 {
     return strcmp(a, b) == 0;
 }
-
-/* The template section the open frames are inside, or COUNT for an unknown
- * template or a node outside any template. `*base` is the depth of the
- * template's own node (2 under `templates`, 1 for the shorthand, 0 outside
- * a template) and `*name` its spelling. */
-static rmgui_style_section_t kdl_template(const kdl_reader_t *reader,
-                                          size_t *base, const char **name)
+static const char *spelled(const char *name, char out[STYLE_NAME_CAP])
 {
-    const kdl_frame_t *root = &reader->frames[0];
-    *base = 0;
-    *name = "";
-    if (reader->depth >= 2 && is(root->name, "templates")) {
-        *base = 2;
-        *name = reader->frames[1].name;
-    } else if (reader->depth >= 1 && is(root->name, "template") &&
-               root->argument_count == 1 && root->first_name[0] != '\0') {
-        *base = 1;
-        *name = root->first_name;
-    }
-    return *base != 0 ? rmgui__style_template_section(*name)
-                      : RMGUI_STYLE_SECTION_COUNT;
+    size_t i;
+    for (i = 0; name[i] != '\0' && i + 1u < STYLE_NAME_CAP; ++i)
+        out[i] = name[i] == '_' ? '-' : name[i];
+    out[i] = '\0';
+    return out;
 }
 
-/* Section of a token group name, or COUNT. */
+/* The three top-level token sections. */
 static rmgui_style_section_t kdl_token_group(const char *name)
 {
     if (is(name, "spacing"))
-        return RMGUI_STYLE_SECTION_TOKENS_SPACING;
+        return RMGUI_STYLE_SECTION_SPACING;
     if (is(name, "colors"))
-        return RMGUI_STYLE_SECTION_TOKENS_COLORS;
-    if (is(name, "typography"))
-        return RMGUI_STYLE_SECTION_TOKENS_TYPOGRAPHY;
+        return RMGUI_STYLE_SECTION_COLORS;
+    if (is(name, "font_size_delta"))
+        return RMGUI_STYLE_SECTION_FONT_SIZE_DELTA;
     return RMGUI_STYLE_SECTION_COUNT;
 }
 
-static int kdl_template_value(style_decode_t *decode, rmgui_style_section_t section,
-                              const char *field, const style_value_t *value)
+static int kdl_section_value(style_decode_t *decode, rmgui_style_section_t section,
+                             const char *field, const style_value_t *value)
 {
     if (section == RMGUI_STYLE_SECTION_COUNT)
         return rmgui__style_fail(decode, "invalid KDL style hierarchy");
-    if (rmgui__style_field_shape(section, field) == STYLE_FIELD_UNKNOWN)
-        return rmgui__style_fail(decode, "unknown field %s.%s",
-                                 rmgui_style_schema_section_name(section), field);
     return rmgui__style_decode_set(decode, section, field, value);
 }
 
 static int kdl_property(kdl_reader_t *reader, const char *field,
                         const style_value_t *value)
 {
-    style_decode_t *decode = reader->decode;
-    const kdl_frame_t *frames = reader->frames;
-    size_t depth = reader->depth;
-    size_t base;
-    const char *template_name;
     rmgui_style_section_t section;
-    if (depth == 2 && is(frames[0].name, "tokens")) {
-        section = kdl_token_group(frames[1].name);
-        if (section != RMGUI_STYLE_SECTION_COUNT)
-            return rmgui__style_decode_set(decode, section, field, value);
-    }
-    section = kdl_template(reader, &base, &template_name);
-    if (section != RMGUI_STYLE_SECTION_COUNT &&
-        (depth == base || (depth == base + 1u && is(frames[base].name, "colors"))))
-        return kdl_template_value(decode, section, field, value);
-    return rmgui__style_fail(decode, "property %s is not valid here", field);
+    char name[STYLE_NAME_CAP];
+    if (reader->depth != 1)
+        return rmgui__style_fail(reader->decode, "property %s is not valid here",
+                                 spelled(field, name));
+    section = kdl_token_group(reader->frames[0].name);
+    if (section != RMGUI_STYLE_SECTION_SPACING &&
+        section != RMGUI_STYLE_SECTION_FONT_SIZE_DELTA)
+        return rmgui__style_fail(reader->decode, "property %s is not valid here",
+                                 spelled(field, name));
+    return kdl_section_value(reader->decode, section, field, value);
 }
 
 /* `scheme "<name>"`: one known name, at most once. The message spells the
@@ -229,20 +187,18 @@ static int kdl_property(kdl_reader_t *reader, const char *field,
 static int kdl_end_scheme(kdl_reader_t *reader, const kdl_frame_t *frame)
 {
     style_decode_t *decode = reader->decode;
-    char spelled[STYLE_NAME_CAP];
+    char name[STYLE_NAME_CAP];
     rmgui_style_scheme_t scheme;
-    size_t i;
     if (frame->property_count != 0 || frame->child_count != 0 ||
         frame->argument_count != 1 ||
         reader->arguments[0].kind != STYLE_VALUE_NAME)
         return rmgui__style_fail(decode,
                                  "scheme node must be exactly scheme \"<name>\"");
-    for (i = 0; i < sizeof spelled; ++i)
-        spelled[i] = frame->first_name[i] == '_' ? '-' : frame->first_name[i];
+    (void)spelled(frame->first_name, name);
     if (decode->scheme_seen)
-        return rmgui__style_fail(decode, "duplicate scheme node \"%s\"", spelled);
+        return rmgui__style_fail(decode, "duplicate scheme node \"%s\"", name);
     if (rmgui__style_scheme_find(frame->first_name, &scheme) != 0)
-        return rmgui__style_fail(decode, "unknown style scheme \"%s\"", spelled);
+        return rmgui__style_fail(decode, "unknown style scheme \"%s\"", name);
     decode->scheme_seen = 1;
     decode->scheme = (uint8_t)scheme;
     return 0;
@@ -251,11 +207,12 @@ static int kdl_end_scheme(kdl_reader_t *reader, const kdl_frame_t *frame)
 static int kdl_end_root(kdl_reader_t *reader, const kdl_frame_t *frame)
 {
     style_decode_t *decode = reader->decode;
+    char name[STYLE_NAME_CAP];
     if (is(frame->name, "schema")) {
         if (decode->schema_seen || frame->property_count != 0 ||
             frame->child_count != 0 || frame->argument_count != 1 ||
             reader->arguments[0].kind != STYLE_VALUE_INTEGER)
-            return rmgui__style_fail(decode, "schema node must be exactly schema 1");
+            return rmgui__style_fail(decode, "schema node must be exactly schema 2");
         if (reader->arguments[0].integer != (int)RMGUI_STYLE_SCHEMA_VERSION)
             return rmgui__style_fail(decode, "unknown style schema version %d",
                                      reader->arguments[0].integer);
@@ -264,169 +221,126 @@ static int kdl_end_root(kdl_reader_t *reader, const kdl_frame_t *frame)
     }
     if (is(frame->name, "scheme"))
         return kdl_end_scheme(reader, frame);
-    if (is(frame->name, "tokens") || is(frame->name, "templates")) {
-        if (frame->argument_count != 0 || frame->property_count != 0)
-            return rmgui__style_fail(decode, "%s takes no values", frame->name);
+    if (kdl_token_group(frame->name) != RMGUI_STYLE_SECTION_COUNT ||
+        rmgui__style_template_section(frame->name) != RMGUI_STYLE_SECTION_COUNT) {
+        if (frame->argument_count != 0 ||
+            (kdl_token_group(frame->name) == RMGUI_STYLE_SECTION_COLORS &&
+             frame->property_count != 0) ||
+            (rmgui__style_template_section(frame->name) != RMGUI_STYLE_SECTION_COUNT &&
+             frame->property_count != 0))
+            return rmgui__style_fail(decode, "%s takes no values",
+                                     spelled(frame->name, name));
         return 0;
     }
-    if (is(frame->name, "template")) {
-        if (frame->argument_count != 1 || frame->first_name[0] == '\0' ||
-            rmgui__style_template_section(frame->first_name) ==
-                RMGUI_STYLE_SECTION_COUNT)
-            return rmgui__style_fail(decode, "template shorthand requires one name");
-        return 0;
-    }
-    return rmgui__style_fail(decode, "unknown top-level KDL node %s", frame->name);
+    return rmgui__style_fail(decode, "unknown top-level KDL node %s",
+                             spelled(frame->name, name));
 }
 
-static int kdl_end_token(kdl_reader_t *reader, const kdl_frame_t *frame)
+static int kdl_end_token(kdl_reader_t *reader, const kdl_frame_t *frame,
+                         rmgui_style_section_t group)
 {
-    style_decode_t *decode = reader->decode;
-    const kdl_frame_t *parent = &reader->frames[reader->depth - 2u];
-    rmgui_style_section_t group;
     style_value_t value;
-    if (reader->depth == 2 &&
-        kdl_token_group(frame->name) != RMGUI_STYLE_SECTION_COUNT) {
-        if (frame->argument_count != 0)
-            return rmgui__style_fail(decode, "%s token group takes no arguments",
-                                     frame->name);
-        return 0;
+    char name[STYLE_NAME_CAP];
+    if (reader->depth != 2 || frame->property_count != 0 ||
+        frame->child_count != 0)
+        return rmgui__style_fail(reader->decode, "invalid token row %s",
+                                 spelled(frame->name, name));
+    if (group == RMGUI_STYLE_SECTION_COLORS) {
+        if (kdl_color(reader, frame, 0, frame->argument_count, &value) != 0)
+            return -1;
+    } else if (kdl_single(reader, frame, &value) != 0) {
+        return rmgui__style_fail(reader->decode, "%s requires one value",
+                                 spelled(frame->name, name));
     }
-    group = reader->depth == 3 ? kdl_token_group(parent->name)
-                               : RMGUI_STYLE_SECTION_COUNT;
-    if (group == RMGUI_STYLE_SECTION_TOKENS_COLORS) {
-        if (frame->property_count != 0 || frame->child_count != 0 ||
-            kdl_color(reader, frame, 0, frame->argument_count, &value) != 0)
-            return rmgui__style_fail(decode, "invalid token color %s", frame->name);
-        return rmgui__style_decode_set(decode, group, frame->name, &value);
-    }
-    if (group != RMGUI_STYLE_SECTION_COUNT) {
-        if (frame->property_count != 0 || frame->child_count != 0 ||
-            kdl_single(reader, frame, &value) != 0)
-            return rmgui__style_fail(decode, "%s requires one value", frame->name);
-        return rmgui__style_decode_set(decode, group, frame->name, &value);
-    }
-    return rmgui__style_fail(decode, "invalid node in tokens: %s", frame->name);
+    return kdl_section_value(reader->decode, group, frame->name, &value);
 }
 
-/* A palette node (`cursor-pal`, `orb-pal`) in its flat form: every entry's
- * four components as arguments of the one node. */
-static int kdl_end_palette(kdl_reader_t *reader, const kdl_frame_t *frame,
-                           rmgui_style_section_t section, size_t entries)
+/* Only indexed children are legal inside a desktop palette. */
+static size_t palette_entries(const char *name)
 {
-    style_decode_t *decode = reader->decode;
-    char field[STYLE_NAME_CAP];
-    style_value_t value;
-    size_t i;
-    if (frame->argument_count == 0)
-        return 0; /* indexed children carried the entries */
-    if (frame->argument_count != entries * 4u || frame->child_count != 0 ||
-        frame->property_count != 0)
-        return rmgui__style_fail(decode, "%s requires %u RGBA components",
-                                 frame->name, (unsigned)(entries * 4u));
-    for (i = 0; i < entries; ++i) {
-        if (kdl_color(reader, frame, i * 4u, 4u, &value) != 0)
-            return -1;
-        (void)snprintf(field, sizeof field, "%s_%u", frame->name, (unsigned)i);
-        if (kdl_template_value(decode, section, field, &value) != 0)
-            return -1;
-    }
-    return 0;
+    return is(name, "cursor_palette") ? 4u :
+           is(name, "start_orb_palette") ? 6u : 0u;
 }
 
-/* One indexed palette entry (`orb-pal { 3 r g b a }`). */
 static int kdl_end_palette_entry(kdl_reader_t *reader, const kdl_frame_t *frame,
-                                 rmgui_style_section_t section,
                                  const char *palette, size_t entries)
 {
-    style_decode_t *decode = reader->decode;
     char field[STYLE_NAME_CAP];
     style_value_t value;
-    size_t index = 0;
-    const char *digit;
-    for (digit = frame->name; *digit >= '0' && *digit <= '9' && index < entries;
-         ++digit)
-        index = index * 10u + (size_t)(*digit - '0');
-    if (*digit != '\0')
-        index = entries;
+    size_t index;
+    if (frame->name[0] < '0' || frame->name[0] > '9' ||
+        frame->name[1] != '\0')
+        return rmgui__style_fail(reader->decode, "invalid palette entry %s",
+                                 frame->name);
+    index = (size_t)(frame->name[0] - '0');
     if (index >= entries || frame->property_count != 0 ||
         frame->child_count != 0 ||
         kdl_color(reader, frame, 0, frame->argument_count, &value) != 0)
-        return rmgui__style_fail(decode, "invalid palette entry %s", frame->name);
+        return rmgui__style_fail(reader->decode, "invalid palette entry %s",
+                                 frame->name);
     (void)snprintf(field, sizeof field, "%s_%u", palette, (unsigned)index);
-    return kdl_template_value(decode, section, field, &value);
+    return kdl_section_value(reader->decode, RMGUI_STYLE_SECTION_DESKTOP,
+                             field, &value);
 }
 
-static size_t palette_entries(const char *name)
+static int kdl_end_template(kdl_reader_t *reader, const kdl_frame_t *frame,
+                            rmgui_style_section_t section)
 {
-    return is(name, "cursor_pal") ? 4u : is(name, "orb_pal") ? 6u : 0u;
-}
-
-static int kdl_end_template(kdl_reader_t *reader, const kdl_frame_t *frame)
-{
-    style_decode_t *decode = reader->decode;
-    size_t base;
-    const char *template_name;
-    rmgui_style_section_t section = kdl_template(reader, &base, &template_name);
+    style_field_shape_t shape;
     style_value_t value;
-    if (section == RMGUI_STYLE_SECTION_COUNT) {
-        if (base != 0)
-            return rmgui__style_fail(decode, "invalid template %s", template_name);
-        return rmgui__style_fail(decode, "invalid KDL style hierarchy");
-    }
-    if (reader->depth == base) {
-        if (frame->argument_count != 0)
-            return rmgui__style_fail(decode, "invalid template %s", frame->name);
-        return 0;
-    }
-    if (reader->depth == base + 1u) {
-        style_field_shape_t shape;
-        if (is(frame->name, "colors")) {
+    char name[STYLE_NAME_CAP];
+    if (reader->depth == 2) {
+        if (frame->property_count != 0)
+            return rmgui__style_fail(reader->decode, "unknown template field %s",
+                                     spelled(frame->name, name));
+        if (section == RMGUI_STYLE_SECTION_DESKTOP &&
+            palette_entries(frame->name) != 0u) {
             if (frame->argument_count != 0)
-                return rmgui__style_fail(decode, "colors takes no arguments");
+                return rmgui__style_fail(reader->decode,
+                                         "%s requires indexed children",
+                                         spelled(frame->name, name));
             return 0;
         }
-        if (palette_entries(frame->name) != 0)
-            return kdl_end_palette(reader, frame, section,
-                                   palette_entries(frame->name));
+        if (frame->child_count != 0)
+            return rmgui__style_fail(reader->decode, "unknown template field %s",
+                                     spelled(frame->name, name));
         shape = rmgui__style_field_shape(section, frame->name);
-        if (frame->property_count != 0 || frame->child_count != 0 ||
-            shape == STYLE_FIELD_UNKNOWN)
-            return rmgui__style_fail(decode, "unknown template field %s", frame->name);
+        if (shape == STYLE_FIELD_UNKNOWN ||
+            (rmgui__style_schema_find(section, frame->name) != NULL &&
+             (rmgui__style_schema_find(section, frame->name)->flags &
+              RMGUI_STYLE_FIELD_PALETTE) != 0u))
+            return rmgui__style_fail(reader->decode, "unknown template field %s",
+                                     spelled(frame->name, name));
         if (shape == STYLE_FIELD_COLOR) {
             if (kdl_color(reader, frame, 0, frame->argument_count, &value) != 0)
                 return -1;
         } else if (kdl_single(reader, frame, &value) != 0) {
-            return rmgui__style_fail(decode, "%s requires one value", frame->name);
+            return rmgui__style_fail(reader->decode, "%s requires one value",
+                                     spelled(frame->name, name));
         }
-        return kdl_template_value(decode, section, frame->name, &value);
+        return kdl_section_value(reader->decode, section, frame->name, &value);
     }
-    if (reader->depth == base + 2u) {
-        const char *group = reader->frames[base].name;
-        if (is(group, "colors")) {
-            if (frame->property_count != 0 || frame->child_count != 0 ||
-                kdl_color(reader, frame, 0, frame->argument_count, &value) != 0)
-                return rmgui__style_fail(decode, "invalid template color %s",
-                                         frame->name);
-            return kdl_template_value(decode, section, frame->name, &value);
-        }
-        if (palette_entries(group) != 0)
-            return kdl_end_palette_entry(reader, frame, section, group,
-                                         palette_entries(group));
-    }
-    return rmgui__style_fail(decode, "style nesting is not valid");
+    if (reader->depth == 3 && section == RMGUI_STYLE_SECTION_DESKTOP &&
+        palette_entries(reader->frames[1].name) != 0u)
+        return kdl_end_palette_entry(reader, frame, reader->frames[1].name,
+                                     palette_entries(reader->frames[1].name));
+    return rmgui__style_fail(reader->decode, "style nesting is not valid");
 }
 
-/* The innermost node closed: validate it against the grammar and apply
- * what it declares. */
+/* Classify each completed node solely by its top-level section. */
 static int kdl_end_node(kdl_reader_t *reader)
 {
     const kdl_frame_t *frame = &reader->frames[reader->depth - 1u];
+    rmgui_style_section_t group, section;
     if (reader->depth == 1)
         return kdl_end_root(reader, frame);
-    if (is(reader->frames[0].name, "tokens"))
-        return kdl_end_token(reader, frame);
-    return kdl_end_template(reader, frame);
+    group = kdl_token_group(reader->frames[0].name);
+    if (group != RMGUI_STYLE_SECTION_COUNT)
+        return kdl_end_token(reader, frame, group);
+    section = rmgui__style_template_section(reader->frames[0].name);
+    if (section != RMGUI_STYLE_SECTION_COUNT)
+        return kdl_end_template(reader, frame, section);
+    return rmgui__style_fail(reader->decode, "invalid KDL style hierarchy");
 }
 
 static int kdl_start_node(kdl_reader_t *reader, const kdl_event_data *event)
@@ -498,7 +412,7 @@ static int kdl_dispatch(kdl_reader_t *reader, const kdl_event_data *event)
                                  (unsigned)reader->line);
     case KDL_EVENT_EOF:
     case KDL_EVENT_COMMENT:
-        break;
+        return 0;
     }
     return rmgui__style_fail(reader->decode, "unsupported KDL parser event");
 }

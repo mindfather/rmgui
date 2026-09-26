@@ -1,22 +1,14 @@
-/*
- * The schema-1 KDL writer and the round-trip check, both walking the schema
- * rows the decoder accepts, so what is written cannot drift from what is
- * read.
- */
-#include "style_schema.h"
-
+/* Canonical schema-2 KDL writer and semantic round-trip comparison. */
 #include "style_internal.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-/* snprintf-shaped sink: `length` counts the bytes the text needs whether or
- * not `out` held them; what fits is written and terminated. */
+/* snprintf-shaped sink: length counts needed bytes, even if the buffer fills. */
 typedef struct {
     char *out;
-    size_t cap;
-    size_t length;
+    size_t cap, length;
 } sink_t;
 
 static void sink_printf(sink_t *sink, const char *format, ...)
@@ -32,7 +24,6 @@ static void sink_printf(sink_t *sink, const char *format, ...)
         sink->length += (size_t)written;
 }
 
-/* KDL spells the schema's names with dashes. */
 static const char *dashed(const char *normalized, char out[STYLE_NAME_CAP])
 {
     size_t i;
@@ -42,167 +33,159 @@ static const char *dashed(const char *normalized, char out[STYLE_NAME_CAP])
     return out;
 }
 
-static void encode_colors(sink_t *sink, const rmgui_style_snapshot_t *style,
-                          const rmgui_style_field_t *rows, size_t count)
+static void encode_value(sink_t *sink, const rmgui_style_snapshot_t *style,
+                         const rmgui_style_field_t *row)
 {
-    char spelled[STYLE_NAME_CAP];
-    size_t i;
-    int opened = 0;
-    for (i = 0; i < count; ++i) {
-        rmgui_color_t color;
-        if (rows[i].kind != RMGUI_STYLE_FIELD_KIND_COLOR ||
-            (rows[i].flags & RMGUI_STYLE_FIELD_PALETTE) != 0u)
-            continue;
-        if (!opened) {
-            sink_printf(sink, "    colors {\n");
-            opened = 1;
-        }
-        color = rmgui_style_field_color(style, &rows[i]);
-        sink_printf(sink, "        %s %u %u %u %u\n",
-                    dashed(rmgui_style_field_name(&rows[i]), spelled),
-                    (unsigned)color.r, (unsigned)color.g, (unsigned)color.b,
-                    (unsigned)color.a);
+    const rmgui_style_field_t *ref = rmgui_style_field_reference(style, row);
+    char name[STYLE_NAME_CAP];
+    int value;
+    if (ref != NULL) {
+        sink_printf(sink, "%s", dashed(rmgui_style_field_name(ref), name));
+        return;
     }
-    if (opened)
-        sink_printf(sink, "    }\n");
-}
-
-/* A palette is a run of PALETTE rows named <palette>_<index>; each run is
- * written as one flat node of RGBA quadruples. */
-static void encode_palettes(sink_t *sink, const rmgui_style_snapshot_t *style,
-                            const rmgui_style_field_t *rows, size_t count)
-{
-    char spelled[STYLE_NAME_CAP];
-    size_t i = 0;
-    while (i < count) {
-        const char *name = rmgui_style_field_name(&rows[i]);
-        const char *tail = strrchr(name, '_');
-        size_t stem;
-        if ((rows[i].flags & RMGUI_STYLE_FIELD_PALETTE) == 0u || tail == NULL) {
-            ++i;
-            continue;
-        }
-        stem = (size_t)(tail - name);
-        memcpy(spelled, name, stem);
-        spelled[stem] = '\0';
-        sink_printf(sink, "    %s", dashed(spelled, spelled));
-        for (; i < count && (rows[i].flags & RMGUI_STYLE_FIELD_PALETTE) != 0u &&
-               strncmp(rmgui_style_field_name(&rows[i]), name, stem + 1u) == 0;
-             ++i) {
-            rmgui_color_t color = rmgui_style_field_color(style, &rows[i]);
-            sink_printf(sink, " %u %u %u %u", (unsigned)color.r,
-                        (unsigned)color.g, (unsigned)color.b, (unsigned)color.a);
-        }
-        sink_printf(sink, "\n");
+    if (row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+        rmgui_color_t color = rmgui_style_field_color(style, row);
+        sink_printf(sink, "%u %u %u %u", (unsigned)color.r, (unsigned)color.g,
+                    (unsigned)color.b, (unsigned)color.a);
+        return;
+    }
+    value = rmgui_style_field_int(style, row);
+    if (row->kind == RMGUI_STYLE_FIELD_KIND_TEXT_STYLE) {
+        sink_printf(sink, "%s", value >= 0 && value < (int)RMGUI_STYLE_TEXT_COUNT
+                                      ? rmgui__style_text_names[value] : "invalid");
+    } else if (row->kind == RMGUI_STYLE_FIELD_KIND_SPRING) {
+        sink_printf(sink, "%s", value >= 0 && value < (int)RMGUI_STYLE_SPRING_COUNT
+                                      ? rmgui__style_spring_names[value] : "invalid");
+    } else {
+        sink_printf(sink, "%d", value);
     }
 }
 
-/* `spacing xs=2 sm=4 ...`: a token group as properties of one node. */
-static void encode_token_ints(sink_t *sink, const rmgui_style_snapshot_t *style,
-                              rmgui_style_section_t section, const char *node)
+static void encode_int_tokens(sink_t *sink, const rmgui_style_snapshot_t *style,
+                              rmgui_style_section_t section)
 {
-    char spelled[STYLE_NAME_CAP];
-    size_t count;
-    size_t i;
+    size_t i, count;
+    char name[STYLE_NAME_CAP];
     const rmgui_style_field_t *rows =
         rmgui_style_schema_section_fields(section, &count);
-    sink_printf(sink, "    %s", node);
+    sink_printf(sink, "%s", rmgui_style_schema_section_name(section));
     for (i = 0; i < count; ++i)
         sink_printf(sink, " %s=%d",
-                    dashed(rmgui_style_field_name(&rows[i]), spelled),
+                    dashed(rmgui_style_field_name(&rows[i]), name),
                     rmgui_style_field_int(style, &rows[i]));
     sink_printf(sink, "\n");
+}
+
+static void encode_colors(sink_t *sink, const rmgui_style_snapshot_t *style)
+{
+    size_t i, count;
+    char name[STYLE_NAME_CAP];
+    const rmgui_style_field_t *rows =
+        rmgui_style_schema_section_fields(RMGUI_STYLE_SECTION_COLORS, &count);
+    sink_printf(sink, "colors {\n");
+    for (i = 0; i < count; ++i) {
+        sink_printf(sink, "    %s ", dashed(rmgui_style_field_name(&rows[i]), name));
+        encode_value(sink, style, &rows[i]);
+        sink_printf(sink, "\n");
+    }
+    sink_printf(sink, "}\n");
+}
+
+/* A palette run is contiguous rows ending in _0, _1, ... . */
+static size_t encode_palette(sink_t *sink, const rmgui_style_snapshot_t *style,
+                             const rmgui_style_field_t *rows, size_t count)
+{
+    const char *name = rmgui_style_field_name(rows);
+    const char *tail = strrchr(name, '_');
+    char stem[STYLE_NAME_CAP], spelled[STYLE_NAME_CAP];
+    size_t i = 0, prefix = (size_t)(tail - name);
+    memcpy(stem, name, prefix);
+    stem[prefix] = '\0';
+    sink_printf(sink, "    %s {\n", dashed(stem, spelled));
+    do {
+        sink_printf(sink, "        %u ", (unsigned)i);
+        encode_value(sink, style, &rows[i]);
+        sink_printf(sink, "\n");
+        ++i;
+    } while (i < count && (rows[i].flags & RMGUI_STYLE_FIELD_PALETTE) != 0u &&
+             strncmp(rmgui_style_field_name(&rows[i]), name, prefix + 1u) == 0);
+    sink_printf(sink, "    }\n");
+    return i;
 }
 
 static void encode_template(sink_t *sink, const rmgui_style_snapshot_t *style,
                             rmgui_style_section_t section)
 {
+    size_t i, count;
     char spelled[STYLE_NAME_CAP];
-    size_t count;
-    size_t i;
     const rmgui_style_field_t *rows =
         rmgui_style_schema_section_fields(section, &count);
-    sink_printf(sink, "\ntemplate %s {\n",
-                dashed(rmgui_style_schema_section_name(section), spelled));
+    sink_printf(sink, "\n%s {\n", rmgui_style_schema_section_name(section));
     for (i = 0; i < count; ++i) {
-        int value = rmgui_style_field_int(style, &rows[i]);
-        if (rows[i].kind == RMGUI_STYLE_FIELD_KIND_INT)
-            sink_printf(sink, "    %s %d\n",
-                        dashed(rmgui_style_field_name(&rows[i]), spelled), value);
-        else if (rows[i].kind == RMGUI_STYLE_FIELD_KIND_TEXT_STYLE)
-            sink_printf(sink, "    text-style %s\n",
-                        value >= 0 && value < (int)RMGUI_STYLE_TEXT_COUNT
-                            ? rmgui__style_text_names[value]
-                            : rmgui__style_text_names[RMGUI_STYLE_TEXT_BODY]);
+        if ((rows[i].flags & RMGUI_STYLE_FIELD_PALETTE) != 0u) {
+            i += encode_palette(sink, style, rows + i, count - i) - 1u;
+            continue;
+        }
+        sink_printf(sink, "    %s ",
+                    dashed(rmgui_style_field_name(&rows[i]), spelled));
+        encode_value(sink, style, &rows[i]);
+        sink_printf(sink, "\n");
     }
-    encode_colors(sink, style, rows, count);
-    encode_palettes(sink, style, rows, count);
     sink_printf(sink, "}\n");
 }
 
 size_t rmgui_style_encode_kdl(const rmgui_style_snapshot_t *style, char *out,
                               size_t cap)
 {
-    sink_t sink;
-    size_t count;
-    const rmgui_style_field_t *colors =
-        rmgui_style_schema_section_fields(RMGUI_STYLE_SECTION_TOKENS_COLORS, &count);
+    sink_t sink = {out, cap, 0};
     int section;
     if (out != NULL && cap != 0)
         out[0] = '\0';
     if (style == NULL)
         return 0;
-    sink.out = out;
-    sink.cap = cap;
-    sink.length = 0;
-    sink_printf(&sink,
-                "// rmgui style, written by rmgui_style_encode_kdl from the\n"
-                "// rmgui style schema. Every value below is literal:\n"
-                "// decode(encode(s)) == s.\n\n");
-    sink_printf(&sink, "schema %u\n\ntokens {\n", RMGUI_STYLE_SCHEMA_VERSION);
-    encode_token_ints(&sink, style, RMGUI_STYLE_SECTION_TOKENS_SPACING, "spacing");
-    encode_colors(&sink, style, colors, count);
-    encode_token_ints(&sink, style, RMGUI_STYLE_SECTION_TOKENS_TYPOGRAPHY,
-                      "typography");
-    sink_printf(&sink, "}\n");
+    sink_printf(&sink, "schema %u\nscheme \"%s\"\n\n",
+                RMGUI_STYLE_SCHEMA_VERSION,
+                rmgui_style_scheme_name((rmgui_style_scheme_t)style->scheme));
+    encode_int_tokens(&sink, style, RMGUI_STYLE_SECTION_SPACING);
+    encode_int_tokens(&sink, style, RMGUI_STYLE_SECTION_FONT_SIZE_DELTA);
+    encode_colors(&sink, style);
     for (section = (int)RMGUI_STYLE_SECTION_BUTTON;
          section < (int)RMGUI_STYLE_SECTION_COUNT; ++section)
         encode_template(&sink, style, (rmgui_style_section_t)section);
     return sink.length;
 }
 
-/* -1 when every schema field of `a` and `b` agrees, otherwise the index of
- * the first differing row, described in `out`. */
+/* Compare effective row values and reference identity, never stale literals
+ * beneath live references. A scheme is snapshot state, not inferred RGBA. */
 static long first_difference(const rmgui_style_snapshot_t *a,
                              const rmgui_style_snapshot_t *b,
                              char *out, size_t out_cap)
 {
     size_t i;
+    if (a->scheme != b->scheme) {
+        rmgui__style_copy_error(out, out_cap, "scheme differs");
+        return 0;
+    }
     for (i = 0; i < (size_t)STYLE_ROW_COUNT; ++i) {
         const rmgui_style_field_t *row = rmgui_style_schema_field(i);
-        const char *section = rmgui_style_schema_section_name(
-            (rmgui_style_section_t)row->section);
-        const char *name = rmgui_style_field_name(row);
-        if (row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+        const rmgui_style_field_t *left_ref = rmgui_style_field_reference(a, row);
+        const rmgui_style_field_t *right_ref = rmgui_style_field_reference(b, row);
+        int differs = left_ref != right_ref;
+        if (!differs && row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
             rmgui_color_t left = rmgui_style_field_color(a, row);
             rmgui_color_t right = rmgui_style_field_color(b, row);
-            if (memcmp(&left, &right, sizeof left) == 0)
-                continue;
+            differs = memcmp(&left, &right, sizeof left) != 0;
+        } else if (!differs) {
+            differs = rmgui_style_field_int(a, row) != rmgui_style_field_int(b, row);
+        }
+        if (differs) {
             if (out != NULL && out_cap != 0)
-                (void)snprintf(out, out_cap, "%s.%s %u,%u,%u,%u != %u,%u,%u,%u",
-                               section, name, (unsigned)left.r, (unsigned)left.g,
-                               (unsigned)left.b, (unsigned)left.a,
-                               (unsigned)right.r, (unsigned)right.g,
-                               (unsigned)right.b, (unsigned)right.a);
+                (void)snprintf(out, out_cap, "%s.%s differs",
+                               rmgui_style_schema_section_name(
+                                   (rmgui_style_section_t)row->section),
+                               rmgui_style_field_name(row));
             return (long)i;
         }
-        if (rmgui_style_field_int(a, row) == rmgui_style_field_int(b, row))
-            continue;
-        if (out != NULL && out_cap != 0)
-            (void)snprintf(out, out_cap, "%s.%s %d != %d", section, name,
-                           rmgui_style_field_int(a, row),
-                           rmgui_style_field_int(b, row));
-        return (long)i;
     }
     return -1;
 }

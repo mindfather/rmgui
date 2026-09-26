@@ -61,10 +61,17 @@ rmgui_style_section_t rmgui__style_template_section(const char *name)
 {
     int section;
     for (section = (int)RMGUI_STYLE_SECTION_BUTTON;
-         section < (int)RMGUI_STYLE_SECTION_COUNT; ++section)
-        if (strcmp(rmgui_style_schema_section_name((rmgui_style_section_t)section),
-                   name) == 0)
+         section < (int)RMGUI_STYLE_SECTION_COUNT; ++section) {
+        const char *spelled = rmgui_style_schema_section_name(
+            (rmgui_style_section_t)section);
+        size_t i = 0;
+        while (spelled[i] != '\0' &&
+               (spelled[i] == name[i] ||
+                (spelled[i] == '-' && name[i] == '_')))
+            ++i;
+        if (spelled[i] == '\0' && name[i] == '\0')
             return (rmgui_style_section_t)section;
+    }
     return RMGUI_STYLE_SECTION_COUNT;
 }
 
@@ -80,18 +87,13 @@ style_field_shape_t rmgui__style_field_shape(rmgui_style_section_t section,
             return STYLE_FIELD_COLOR;
         case RMGUI_STYLE_FIELD_KIND_TEXT_STYLE:
             return STYLE_FIELD_TEXT_STYLE;
+        case RMGUI_STYLE_FIELD_KIND_SPRING:
+            return STYLE_FIELD_SPRING;
         }
-        return STYLE_FIELD_UNKNOWN;
     }
-    /* Every template's text overflow is ellipsis; the key exists so a
-     * declaration can say so. */
-    if (section >= RMGUI_STYLE_SECTION_BUTTON && strcmp(field, "overflow") == 0)
-        return STYLE_FIELD_IGNORED;
-    /* `pad N` is the shorthand for pad-x and pad-y where both exist (field
-     * declares its own single `pad`, found above). */
-    if (strcmp(field, "pad") == 0 &&
-        rmgui__style_schema_find(section, "pad_x") != NULL &&
-        rmgui__style_schema_find(section, "pad_y") != NULL)
+    if (strcmp(field, "padding") == 0 &&
+        rmgui__style_schema_find(section, "padding_x") != NULL &&
+        rmgui__style_schema_find(section, "padding_y") != NULL)
         return STYLE_FIELD_PAD_SHORTHAND;
     return STYLE_FIELD_UNKNOWN;
 }
@@ -101,23 +103,19 @@ static size_t row_index(const rmgui_style_field_t *row)
     return (size_t)(row - rmgui_style_schema_field(0));
 }
 
-static int text_style_of(const char *name, int *out)
+static int named_value(const char *name, const char *names, size_t stride,
+                       size_t count, int *out)
 {
-    int i;
-    for (i = 0; i < (int)RMGUI_STYLE_TEXT_COUNT; ++i) {
-        if (strcmp(rmgui__style_text_names[i], name) == 0) {
-            *out = i;
+    size_t i;
+    for (i = 0; i < count; ++i)
+        if (strcmp(names + i * stride, name) == 0) {
+            *out = (int)i;
             return 0;
         }
-    }
     return -1;
 }
 
-/*
- * A template value that names a token takes the token's final value; a
- * token colour that names another token takes that token's value as
- * declared so far (tokens apply in document order).
- */
+/* Token colours copy by value; template references remain live in snapshot. */
 static int apply_token(style_decode_t *decode, const rmgui_style_field_t *row,
                        const rmgui_style_field_t *token)
 {
@@ -137,36 +135,45 @@ static int apply_row(style_decode_t *decode, const rmgui_style_field_t *row,
                      const style_value_t *value)
 {
     const rmgui_style_field_t *token;
-    int text_style;
+    int named;
     decode->token_ref[row_index(row)] = 0u;
     switch ((rmgui_style_field_kind_t)row->kind) {
     case RMGUI_STYLE_FIELD_KIND_INT:
         if (value->kind == STYLE_VALUE_INTEGER) {
             rmgui__style_field_store(&decode->candidate, row, value->integer);
+            decode->candidate.token_ref[row_index(row)] = 0u;
             return 0;
         }
         if (value->kind != STYLE_VALUE_NAME ||
             (row->flags & RMGUI_STYLE_FIELD_LITERAL) != 0u)
             return -1;
-        token = rmgui__style_schema_find(RMGUI_STYLE_SECTION_TOKENS_SPACING,
+        token = rmgui__style_schema_find(RMGUI_STYLE_SECTION_SPACING,
                                          value->name);
         return token != NULL ? apply_token(decode, row, token) : -1;
     case RMGUI_STYLE_FIELD_KIND_COLOR:
         if (value->kind == STYLE_VALUE_COLOR) {
-            (void)rmgui_style_field_set_color(&decode->candidate, row,
-                                              value->color);
+            (void)rmgui_style_field_set_color(&decode->candidate, row, value->color);
             return 0;
         }
         if (value->kind != STYLE_VALUE_NAME)
             return -1;
-        token = rmgui__style_schema_find(RMGUI_STYLE_SECTION_TOKENS_COLORS,
-                                         value->name);
+        token = rmgui__style_schema_find(RMGUI_STYLE_SECTION_COLORS, value->name);
         return token != NULL ? apply_token(decode, row, token) : -1;
     case RMGUI_STYLE_FIELD_KIND_TEXT_STYLE:
         if (value->kind != STYLE_VALUE_NAME ||
-            text_style_of(value->name, &text_style) != 0)
+            named_value(value->name, &rmgui__style_text_names[0][0],
+                        sizeof rmgui__style_text_names[0], RMGUI_STYLE_TEXT_COUNT,
+                        &named) != 0)
             return -1;
-        rmgui__style_field_store(&decode->candidate, row, text_style);
+        rmgui__style_field_store(&decode->candidate, row, named);
+        return 0;
+    case RMGUI_STYLE_FIELD_KIND_SPRING:
+        if (value->kind != STYLE_VALUE_NAME ||
+            named_value(value->name, &rmgui__style_spring_names[0][0],
+                        sizeof rmgui__style_spring_names[0], RMGUI_STYLE_SPRING_COUNT,
+                        &named) != 0)
+            return -1;
+        rmgui__style_field_store(&decode->candidate, row, named);
         return 0;
     }
     return -1;
@@ -175,11 +182,13 @@ static int apply_row(style_decode_t *decode, const rmgui_style_field_t *row,
 static int fail_value(style_decode_t *decode, rmgui_style_section_t section,
                       const char *field)
 {
-    const char *name = rmgui_style_schema_section_name(section);
-    if (section < RMGUI_STYLE_SECTION_BUTTON)
-        return rmgui__style_fail(decode, "invalid value for %s.%s", name, field);
-    return rmgui__style_fail(decode, "unknown or invalid style key templates.%s.%s",
-                             name, field);
+    char dashed[STYLE_NAME_CAP];
+    size_t i;
+    for (i = 0; field[i] != '\0' && i + 1u < sizeof dashed; ++i)
+        dashed[i] = field[i] == '_' ? '-' : field[i];
+    dashed[i] = '\0';
+    return rmgui__style_fail(decode, "unknown or invalid style key %s.%s",
+                             rmgui_style_schema_section_name(section), dashed);
 }
 
 int rmgui__style_decode_set(style_decode_t *decode, rmgui_style_section_t section,
@@ -190,18 +199,15 @@ int rmgui__style_decode_set(style_decode_t *decode, rmgui_style_section_t sectio
     case STYLE_FIELD_INT:
     case STYLE_FIELD_COLOR:
     case STYLE_FIELD_TEXT_STYLE:
+    case STYLE_FIELD_SPRING:
         row = rmgui__style_schema_find(section, field);
         return apply_row(decode, row, value) == 0
                    ? 0 : fail_value(decode, section, field);
     case STYLE_FIELD_PAD_SHORTHAND:
-        if (apply_row(decode, rmgui__style_schema_find(section, "pad_x"), value) != 0 ||
-            apply_row(decode, rmgui__style_schema_find(section, "pad_y"), value) != 0)
-            return fail_value(decode, section, "pad_x");
+        if (apply_row(decode, rmgui__style_schema_find(section, "padding_x"), value) != 0 ||
+            apply_row(decode, rmgui__style_schema_find(section, "padding_y"), value) != 0)
+            return fail_value(decode, section, "padding");
         return 0;
-    case STYLE_FIELD_IGNORED:
-        return value->kind == STYLE_VALUE_NAME &&
-                       strcmp(value->name, "ellipsis") == 0
-                   ? 0 : fail_value(decode, section, field);
     case STYLE_FIELD_UNKNOWN:
         break;
     }
@@ -214,21 +220,16 @@ int rmgui__style_decode_finish(style_decode_t *decode)
     if (decode->failed)
         return -1;
     if (!decode->schema_seen)
-        return rmgui__style_fail(decode, "mandatory top-level schema 1 is missing");
+        return rmgui__style_fail(decode, "mandatory top-level schema 2 is missing");
     for (i = 0; i < (size_t)STYLE_ROW_COUNT; ++i) {
-        const rmgui_style_field_t *row;
-        const rmgui_style_field_t *token;
+        const rmgui_style_field_t *row, *token;
         if (decode->token_ref[i] == 0u)
             continue;
         row = rmgui_style_schema_field(i);
         token = rmgui_style_schema_field(decode->token_ref[i] - 1u);
-        if (row->kind == RMGUI_STYLE_FIELD_KIND_COLOR)
-            (void)rmgui_style_field_set_color(
-                &decode->candidate, row,
-                rmgui_style_field_color(&decode->candidate, token));
-        else
-            rmgui__style_field_store(&decode->candidate, row,
-                                     rmgui_style_field_int(&decode->candidate, token));
+        if (rmgui_style_field_set_reference(&decode->candidate, row, token) != 0)
+            return fail_value(decode, (rmgui_style_section_t)row->section,
+                              rmgui_style_field_name(row));
     }
     if (rmgui_style_validate(&decode->candidate, decode->error,
                              decode->error_cap) != 0) {
