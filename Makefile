@@ -584,5 +584,4 @@ clean:
          $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
          $(W)/tests/stb_provider.d $(E)/tests/consumer.d \
          $(E)/tests/stb_provider.d $(S)/tests/consumer.d \
-         $(N)/tests/motion.d $(W)/tests/motion.d $(E)/tests/motion.d \
-         $(S)/tests/motion.d
+         $(foreach t,$(N) $(W) $(E) $(S),$(FX_TESTS:%=$(t)/tests/%.d))
