@@ -278,7 +278,15 @@ static int kdl_end_palette_entry(kdl_reader_t *reader, const kdl_frame_t *frame,
         kdl_color(reader, frame, 0, frame->argument_count, &value) != 0)
         return rmgui__style_fail(reader->decode, "invalid palette entry %s",
                                  frame->name);
-    (void)snprintf(field, sizeof field, "%s_%u", palette, (unsigned)index);
+    {
+        size_t length = strlen(palette);
+        if (length > sizeof field - 3u)
+            return rmgui__style_fail(reader->decode, "invalid palette %s", palette);
+        memcpy(field, palette, length);
+        field[length] = '_';
+        field[length + 1u] = (char)('0' + index);
+        field[length + 2u] = '\0';
+    }
     return kdl_section_value(reader->decode, RMGUI_STYLE_SECTION_DESKTOP,
                              field, &value);
 }
