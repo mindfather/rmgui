@@ -71,12 +71,13 @@ static const pane_row_t PANES[] = {
 static size_t cell_nodes[CELL_COUNT];
 static unsigned content_serial;
 
-/* The host pane's scroll state: key 0, no kernel node behind it. It outlives
- * rebuilds and page switches like the kernel-held states do. */
-static rmgui_scroll_t host = {0, RMGUI_SCROLL_AXES_Y,
-                              RMGUI_SCROLL_VISIBILITY_AUTOMATIC,
-                              RMGUI_SCROLL_BAR_WIDTH, 0, 0, 0, 0, 0, 0,
-                              0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+/* The host pane's scroll state: key 0, no kernel node behind it. It holds
+ * device px, so leaving the page restores it to HOST_BOOT (at the top). */
+#define HOST_BOOT                                                              \
+    {0, RMGUI_SCROLL_AXES_Y, RMGUI_SCROLL_VISIBILITY_AUTOMATIC,                \
+     RMGUI_SCROLL_BAR_WIDTH, 0, 0, 0, 0, 0, 0,                                  \
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+static rmgui_scroll_t host = HOST_BOOT;
 
 /* The Top/Bottom buttons' element states (index 0 Top, 1 Bottom). */
 static rmgui_button_t buttons[2];
@@ -185,8 +186,8 @@ static int add_item(int parent, int w, int h, const char *text)
     node.font_px = body_px();
     node.preferred_w = w;
     node.preferred_h = h;
-    node.pad_l = node.pad_r = DEMO_CHILD_PAD_X + RMGUI_PAINT_STROKE_PX;
-    node.pad_t = node.pad_b = DEMO_CHILD_PAD_Y + RMGUI_PAINT_STROKE_PX;
+    node.pad_l = node.pad_r = dpx(DEMO_CHILD_PAD_X) + RMGUI_PAINT_STROKE_PX;
+    node.pad_t = node.pad_b = dpx(DEMO_CHILD_PAD_Y) + RMGUI_PAINT_STROKE_PX;
     if (node_append(&node, parent, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_DEMO_BOX;
@@ -200,19 +201,19 @@ static int add_content(int pane, int cell)
 
     switch (cell) {
     case CELL_Y:
-        if (add_box(pane, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, 0, 0, &box) != 0)
+        if (add_box(pane, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(2), 0, 0, &box) != 0)
             return -1;
         for (i = 0; i < ROW_COUNT; ++i) {
-            if (add_item((int)box, 0, ROW_H,
+            if (add_item((int)box, 0, dpx(ROW_H),
                          text_slot(NULL, "row %02d of %d", i + 1, ROW_COUNT)) != 0)
                 return -1;
         }
         return 0;
     case CELL_X:
-        if (add_box(pane, RMGUI_LAYOUT_NODE_KIND_HBOX, ROW_GAP, 0, 0, &box) != 0)
+        if (add_box(pane, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(ROW_GAP), 0, 0, &box) != 0)
             return -1;
         for (i = 0; i < CHIP_COUNT; ++i) {
-            if (add_item((int)box, CHIP_W, ROW_H,
+            if (add_item((int)box, dpx(CHIP_W), dpx(ROW_H),
                          text_slot(NULL, "chip %02d", i + 1)) != 0)
                 return -1;
         }
@@ -226,14 +227,14 @@ static int add_content(int pane, int cell)
         grid.column_count = GRID_COLUMNS;
         for (i = 0; i < GRID_COLUMNS; ++i) {
             grid.columns[i].kind = RMGUI_LAYOUT_GRID_COLUMN_KIND_FIXED;
-            grid.columns[i].value = GRID_CELL_W;
+            grid.columns[i].value = dpx(GRID_CELL_W);
         }
-        grid.column_gap = grid.row_gap = ROW_GAP;
+        grid.column_gap = grid.row_gap = dpx(ROW_GAP);
         if (rmgui_layout_grid_declare(&g.kernel, &grid, &node.grid) != 0 ||
             node_append(&node, pane, &box) != 0)
             return -1;
         for (i = 0; i < GRID_COLUMNS * GRID_ROWS; ++i) {
-            if (add_item((int)box, GRID_CELL_W, GRID_CELL_H,
+            if (add_item((int)box, dpx(GRID_CELL_W), dpx(GRID_CELL_H),
                          text_slot(NULL, "row %d, column %d",
                                    i / GRID_COLUMNS + 1,
                                    i % GRID_COLUMNS + 1)) != 0)
@@ -266,7 +267,7 @@ static int add_viewport(int parent, const pane_row_t *row)
     node.min_w = 0;
     node.min_h = 0;
     if (row->cell == CELL_X) {
-        node.preferred_h = X_PANE_H;
+        node.preferred_h = dpx(X_PANE_H);
     } else {
         node.preferred_h = 1;
         node.flex = 1;
@@ -285,7 +286,7 @@ static int add_button(int parent, int cell, const char *label)
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     node.preferred_w = rmgui_button_measure(&g.font, &rs, label, 0).w;
-    node.preferred_h = TAB_H;
+    node.preferred_h = dpx(TAB_H);
     node.focusable = 1;
     return exhibit_node(&node, parent, cell, &cell_nodes[cell]);
 }
@@ -294,7 +295,7 @@ static int add_button(int parent, int cell, const char *label)
  * pane row's equal shares. */
 static int add_column(int parent, int caption, int grow, size_t *out_index)
 {
-    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, ROW_GAP, grow, 1, out_index) != 0)
+    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP), grow, 1, out_index) != 0)
         return -1;
     return add_cell((int)*out_index, caption, RMGUI_LAYOUT_NODE_KIND_FIXED,
                     CAPTION_LINES * line_height(), 0);
@@ -309,7 +310,7 @@ static int build_scroll(int parent)
     content_serial = 0;
     if (add_cell(parent, CELL_READOUT, RMGUI_LAYOUT_NODE_KIND_FIXED,
                  READOUT_LINES * line_height(), 0) != 0 ||
-        add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, MARGIN, 1, 0, &row) != 0)
+        add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), 1, 0, &row) != 0)
         return -1;
     if (add_column((int)row, CELL_Y_CAPTION, 1, &column) != 0 ||
         add_viewport((int)column, &PANES[0]) != 0 ||
@@ -317,7 +318,7 @@ static int build_scroll(int parent)
         add_viewport((int)column, &PANES[1]) != 0 ||
         add_column((int)row, CELL_HOST_CAPTION, 1, &column) != 0 ||
         add_cell((int)column, CELL_HOST, RMGUI_LAYOUT_NODE_KIND_FIXED, 0, 1) != 0 ||
-        add_box((int)column, RMGUI_LAYOUT_NODE_KIND_HBOX, MARGIN, 0, 0, &bar) != 0 ||
+        add_box((int)column, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), 0, 0, &bar) != 0 ||
         add_button((int)bar, CELL_TOP, "Top") != 0 ||
         add_button((int)bar, CELL_BOTTOM, "Bottom") != 0)
         return -1;
@@ -439,14 +440,14 @@ static void paint_host(const rmgui_layout_snapshot_node_t *node)
     paint_well(node);
     view.w -= host.bar_w;
     view = rmgui_rect_intersect(view, node->clip);
-    for (i = (host.offset_y - HOST_PAD) / line_h; i < HOST_LINES; ++i) {
-        int y = node->rect.y + HOST_PAD + i * line_h - host.offset_y;
+    for (i = (host.offset_y - dpx(HOST_PAD)) / line_h; i < HOST_LINES; ++i) {
+        int y = node->rect.y + dpx(HOST_PAD) + i * line_h - host.offset_y;
         if (i < 0)
             continue;
         if (y >= view.y + view.h)
             break;
         (void)snprintf(text, sizeof text, "host line %03d of %d", i + 1, HOST_LINES);
-        rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + HOST_PAD, y,
+        rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + dpx(HOST_PAD), y,
                          text, strlen(text), body_px(), g.style.colors.text);
     }
     SHOW(rmgui_scroll_paint)(&g.fb, &host, node->clip);
@@ -630,7 +631,7 @@ static int scroll_hotspots(void)
     rmgui_rect_t r = node_rect(cell_nodes[CELL_HOST]);
     size_t i;
 
-    SHOW(rmgui_scroll_layout)(&host, HOST_LINES * line_height() + 2 * HOST_PAD, r.h,
+    SHOW(rmgui_scroll_layout)(&host, HOST_LINES * line_height() + 2 * dpx(HOST_PAD), r.h,
                               r.x + r.w - RMGUI_SCROLL_BAR_WIDTH, r.y, r.h);
     for (i = 0; i < PANE_COUNT; ++i) {
         const rmgui_scroll_t *s = state_of(PANES[i].cell);
@@ -653,12 +654,16 @@ static int scroll_hotspots(void)
     return 0;
 }
 
-/* Leaving the page drops what only a pointer on it could end. */
+/* Leaving the page drops what only a pointer on it could end, and the
+ * page's own device-px state (the host pane's offset and the wheel readout),
+ * which would be stale at another UI scale. */
 static void leave_scroll(void)
 {
+    static const rmgui_scroll_t host_boot = HOST_BOOT;
     memset(buttons, 0, sizeof buttons);
     pan.cell = -1;
-    host.drag_y = 0;
+    host = host_boot;
+    memset(&last_wheel, 0, sizeof last_wheel);
 }
 
 const page_hooks_t SCROLL_PAGE = {build_scroll, paint_scroll, scroll_event,

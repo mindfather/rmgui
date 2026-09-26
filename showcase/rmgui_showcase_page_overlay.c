@@ -73,6 +73,8 @@ static const char DIALOG_TEXT[] =
 #define POPUP_LINES 4
 #define READOUT_LINES 4
 #define DIALOG_W 420
+/* The click marker's arm on each side of the 1 px centre stroke. */
+#define CROSS_ARM 6
 
 /* What the page has open, and the node each cell was built at. It outlives
  * rebuilds (the tree is rebuilt whenever a layer opens or closes) and is
@@ -146,7 +148,7 @@ static int add_row(int parent, unsigned serial, rmgui_layout_align_t align,
 {
     rmgui_layout_node_t node = node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + serial),
                                         RMGUI_LAYOUT_NODE_KIND_HBOX);
-    node.gap = MARGIN;
+    node.gap = dpx(MARGIN);
     node.align = align;
     return node_append(&node, parent, out_index);
 }
@@ -219,10 +221,10 @@ static int add_popup(void)
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
-    node.pad_l = node.pad_r = node.pad_b = OVERLAY_PAD;
-    node.pad_t = OVERLAY_PAD + POPUP_LINES * rmgui_font_line_height(body_px());
+    node.pad_l = node.pad_r = node.pad_b = dpx(OVERLAY_PAD);
+    node.pad_t = dpx(OVERLAY_PAD) + POPUP_LINES * rmgui_font_line_height(body_px());
     node.preferred_w = widest(WIDEST, sizeof WIDEST / sizeof WIDEST[0]) +
-                       2 * OVERLAY_PAD;
+                       2 * dpx(OVERLAY_PAD);
     node.preferred_h = node.pad_t +
                        rmgui_button_measure(&g.font, &rs, "Close", 0).h +
                        node.pad_b;
@@ -239,7 +241,7 @@ static int add_tooltip(void)
 {
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, CELL_TOOLTIP), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    node.pad_l = node.pad_r = node.pad_t = node.pad_b = OVERLAY_PAD;
+    node.pad_l = node.pad_r = node.pad_t = node.pad_b = dpx(OVERLAY_PAD);
     if (add_layer(&node, CELL_TOOLTIP, RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP,
                   RMGUI_LAYOUT_PLACE_AFTER,
                   node_id(TAG_EXHIBIT, CELL_TOOLTIP_ANCHOR), 0, 0) != 0)
@@ -264,10 +266,10 @@ static int add_modal(void)
     if (add_layer(&scrim, CELL_SCRIM, RMGUI_LAYOUT_OVERLAY_MODE_MODAL,
                   RMGUI_LAYOUT_PLACE_BELOW, 0u, 0, 0) != 0)
         return -1;
-    dialog.preferred_w = DIALOG_W;
-    dialog.pad_l = dialog.pad_r = dialog.pad_b = 2 * OVERLAY_PAD;
-    dialog.pad_t = 2 * OVERLAY_PAD + rmgui_font_line_height(body_px());
-    dialog.gap = ROW_GAP;
+    dialog.preferred_w = dpx(DIALOG_W);
+    dialog.pad_l = dialog.pad_r = dialog.pad_b = 2 * dpx(OVERLAY_PAD);
+    dialog.pad_t = 2 * dpx(OVERLAY_PAD) + rmgui_font_line_height(body_px());
+    dialog.gap = dpx(ROW_GAP);
     dialog.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (add_cell(&dialog, (int)ov.nodes[CELL_SCRIM], CELL_DIALOG) != 0 ||
         add_prose((int)ov.nodes[CELL_DIALOG], DIALOG_TEXT, 0, 0) != 0 ||
@@ -309,14 +311,14 @@ static int build_overlay(int parent)
         return -1;
 
     readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) +
-                          OVERLAY_PAD;
+                          dpx(OVERLAY_PAD);
     if (add_cell(&readout, parent, CELL_READOUT) != 0 ||
         add_spacer(parent, 3u) != 0)
         return -1;
 
     /* The bottom row sits on the sheet's bottom edge: no room below it. */
-    canvas.preferred_w = CANVAS_W;
-    canvas.preferred_h = CANVAS_H;
+    canvas.preferred_w = dpx(CANVAS_W);
+    canvas.preferred_h = dpx(CANVAS_H);
     canvas.focusable = 1;
     if (add_row(parent, 4u, RMGUI_LAYOUT_ALIGN_END, &row) != 0 ||
         add_button((int)row, CELL_PLACE_BELOW) != 0 || add_spacer((int)row, 5u) != 0 ||
@@ -436,8 +438,8 @@ static void paint_line(const rmgui_layout_snapshot_node_t *node, int line,
 {
     int line_h = rmgui_font_line_height(body_px());
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
-                     node->rect.x + OVERLAY_PAD,
-                     node->rect.y + OVERLAY_PAD / 2 + line * line_h, text,
+                     node->rect.x + dpx(OVERLAY_PAD),
+                     node->rect.y + dpx(OVERLAY_PAD) / 2 + line * line_h, text,
                      strlen(text), body_px(),
                      dim ? g.style.colors.text_dim : g.style.colors.text);
 }
@@ -602,10 +604,10 @@ static void paint_canvas(const rmgui_layout_snapshot_node_t *node)
     paint_line(node, 1, "POPUP layer opens AT_POINTER, clamped into the", 0);
     paint_line(node, 2, "layer when it would leave it.", 0);
     if (ov.popup == CELL_CANVAS) {
-        rmgui_draw_hline(&g.fb, ov.pointer_x - 6, ov.pointer_y, 13,
-                         g.style.colors.text);
-        rmgui_draw_vline(&g.fb, ov.pointer_x, ov.pointer_y - 6, 13,
-                         g.style.colors.text);
+        rmgui_draw_hline(&g.fb, ov.pointer_x - dpx(CROSS_ARM), ov.pointer_y,
+                         2 * dpx(CROSS_ARM) + 1, g.style.colors.text);
+        rmgui_draw_vline(&g.fb, ov.pointer_x, ov.pointer_y - dpx(CROSS_ARM),
+                         2 * dpx(CROSS_ARM) + 1, g.style.colors.text);
     }
 }
 
@@ -652,8 +654,8 @@ static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node,
         (void)snprintf(line, sizeof line, "%s layer: it holds the input",
                        layer < 0 ? "?" : mode_label(s->overlay_layers[layer].mode));
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
-                         node->rect.x + 2 * OVERLAY_PAD,
-                         node->rect.y + OVERLAY_PAD, line, strlen(line),
+                         node->rect.x + 2 * dpx(OVERLAY_PAD),
+                         node->rect.y + dpx(OVERLAY_PAD), line, strlen(line),
                          body_px(), g.style.colors.text);
         break;
     }
