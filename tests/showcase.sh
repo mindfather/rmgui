@@ -629,10 +629,173 @@ after=$(scratch "$f")
     fail "x-draw: the resize button did not resize the scratch framebuffer ($before -> $after)"
 
 f=$out/x-lifecycle.txt
-show x-lifecycle --page 9 --page 10 --page 0 --receipt || fail "x-lifecycle did not run"
+show x-lifecycle --page 9 --page 10 --page 16 --page 0 --receipt || fail "x-lifecycle did not run"
 grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)' "$f" &&
-    grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*TEXT(,|$)' "$f" ||
-    fail "x-lifecycle: leaving DRAW did not free its framebuffer, or leaving TEXT did not finalize its font"
+    grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*TEXT(,|$)' "$f" &&
+    grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_layer_free pages=([A-Z_]+,)*MOTION(,|$)' "$f" ||
+    fail "x-lifecycle: leaving DRAW did not free its framebuffer, leaving TEXT did not finalize its font, or leaving MOTION did not free its layers"
+
+# The MOTION page (page 16). motion <file> <n> <group> [<key>]: on the n-th
+# MOTION line of <file>, the value of `<group>=` (or `<group>:`), or of
+# `<key>:` inside it (`card=rect:X,Y,W,H,slot:B,...` -> rect gives X,Y,W,H).
+motion() {
+    awk -v n="$2" -v grp="$3" -v key="${4:-}" '
+        $2 == "MOTION" && ++seen == n {
+            for (i = 3; i <= NF; ++i) {
+                if (index($i, grp "=") != 1 && index($i, grp ":") != 1) continue
+                v = substr($i, length(grp) + 2)
+                if (key == "") { print v; exit }
+                m = split(v, part, ",")
+                out = ""; on = 0
+                for (j = 1; j <= m; ++j) {
+                    if (part[j] ~ /^[a-z_]+:/) {
+                        if (on) break
+                        if (index(part[j], key ":") == 1) { on = 1; out = substr(part[j], length(key) + 2) }
+                    } else if (on) {
+                        out = out "," part[j]
+                    }
+                }
+                print out; exit
+            }
+        }' "$1"
+}
+# pixel <raw> <width> <x> <y>: "R G B" of one sheet pixel
+pixel() {
+    od -An -tu1 -j $((($4 * $2 + $3) * 4)) -N3 "$1" | tr -s ' '
+}
+
+# x-motion-shake: activate starts the sine shake, and it returns to rest on
+# exactly the pixels it left. Catches a shake that never starts (R2's pixels
+# equal R1's) and one that does not come back exactly (R3's differ).
+f=$out/x-motion-shake.txt
+show x-motion-shake --page 16 --click shake --leave --advance 2000 --receipt \
+    --key space --advance 80 --receipt --advance 2000 --receipt ||
+    fail "x-motion-shake did not run"
+rest=$(motion "$f" 1 shake digest)
+[ "$(motion "$f" 1 shake dx)" = 0 ] && [ "$(motion "$f" 2 shake dx)" != 0 ] &&
+    [ "$(motion "$f" 2 moving)" = 1 ] && [ "$(motion "$f" 2 shake digest)" != "$rest" ] &&
+    [ "$(motion "$f" 3 shake dx)" = 0 ] && [ "$(motion "$f" 3 moving)" = 0 ] &&
+    [ "$(motion "$f" 3 wake)" = 0 ] && [ "$(motion "$f" 3 shake digest)" = "$rest" ] ||
+    fail "x-motion-shake: SPACE did not shake the button, or it did not return to its resting pixels"
+
+# x-motion-refuse: a press on the DISABLED button reports no activation and
+# starts the noise refusal shake, which settles. Catches a refusal routed as
+# an activation, and a refusal with no feedback.
+f=$out/x-motion-refuse.txt
+show x-motion-refuse --page 16 --click locked --advance 60 --receipt --advance 2000 \
+    --receipt || fail "x-motion-refuse did not run"
+receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=locked result=NONE ' &&
+    [ "$(motion "$f" 1 refuse dx)" != 0 ] && [ "$(motion "$f" 1 moving)" = 1 ] &&
+    [ "$(motion "$f" 2 refuse dx)" = 0 ] && [ "$(motion "$f" 2 moving)" = 0 ] ||
+    fail "x-motion-refuse: a press on the DISABLED button activated it, or did not shake it and settle"
+
+# x-motion-lift: a grabbed card lifts (scale, shadow), sways with the
+# pointer's velocity (right: clockwise, then back), paints above slot B's
+# border it is dragged over, and is not hit where only its visual lies; the
+# drop, off slot B's centre, commits the layout (a hit test at the drop point
+# finds the card inside slot B) and every spring, the offset carrying the
+# card from the drop point to its new place included, comes to rest.
+# Catches sway ignoring velocity, a lift painted under its neighbours, hit
+# testing moved by the transform, a layout never committed, and a drop that
+# never settles.
+f=$out/x-motion-lift.txt
+lift_script="--page 16 --pointer card --press --advance 100 --pointer @40,0 --advance 16
+    --pointer @40,0 --advance 16"
+# shellcheck disable=SC2086
+show x-motion-lift $lift_script --receipt --sheet "$out/lift-1.raw" \
+    --pointer @-40,0 --advance 16 --pointer @-40,0 --advance 16 --receipt \
+    --pointer slot-b --pointer @30,20 --advance 16 --release --advance 3000 --receipt \
+    --pointer @0,0 --receipt || fail "x-motion-lift did not run"
+rot1=$(motion "$f" 1 card rotation)
+rot2=$(motion "$f" 2 card rotation)
+[ "$(motion "$f" 1 card held)" = 1 ] && [ "$(motion "$f" 1 card scale)" -gt 65536 ] &&
+    [ "$(motion "$f" 1 card shadow)" -gt 0 ] && [ "$rot1" -gt 0 ] &&
+    [ "$(motion "$f" 1 hit_visual)" != card ] && [ "$rot2" -lt "$rot1" ] ||
+    fail "x-motion-lift: the held card did not lift, sway with the pointer ($rot1 then $rot2) or keep its hit area"
+# shellcheck disable=SC2046
+set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=slot-b .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
+    "$out/receipt-16.txt") $(motion "$f" 1 card rect | tr ',' ' ')
+[ "$#" = 8 ] || fail "x-motion-lift: no slot-b hotspot or card rect"
+slot_x=$1 slot_y=$2 slot_w=$3 slot_h=$4 card_y=$6 card_h=$8
+show x-motion-rest --page 16 --sheet "$out/lift-0.raw" || fail "x-motion-lift: the resting sheet did not render"
+[ "$(pixel "$out/lift-1.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" != \
+    "$(pixel "$out/lift-0.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" ] ||
+    fail "x-motion-lift: slot B's border shows through the lifted card (painted under its neighbour)"
+# shellcheck disable=SC2046
+set -- $(motion "$f" 3 card rect | tr ',' ' ')
+[ "$(motion "$f" 3 card held)" = 0 ] && [ "$(motion "$f" 3 moving)" = 0 ] &&
+    [ "$(motion "$f" 3 wake)" = 0 ] && [ "$(motion "$f" 3 card slot)" = B ] &&
+    [ "$(motion "$f" 3 card offset)" = 0,0 ] && [ "$(motion "$f" 3 card scale)" = 65536 ] &&
+    [ "$(motion "$f" 3 card rotation)" = 0 ] && [ "$(motion "$f" 3 card shadow)" = 0 ] &&
+    [ "$1" -ge "$slot_x" ] && [ $(($1 + $3)) -le $((slot_x + slot_w)) ] &&
+    [ "$2" -ge "$slot_y" ] && [ $(($2 + $4)) -le $((slot_y + slot_h)) ] &&
+    receipt_has "$f" 4 '^rmgui-showcase: INPUT event=POINTER_MOVE .*target=card ' ||
+    fail "x-motion-lift: the dropped card did not come to rest arranged in slot B"
+
+# x-motion-partition: the lift script with one advance split two ways
+# paints the same bytes, in flight and at rest, while held across the
+# pointer's idle deadline too. Catches frame-count dependence, per-call
+# rounding, and a sway that drops at the next call instead of at the
+# deadline.
+for split in "150:50 100" "3000:1234 1766"; do
+    whole=${split%%:*}
+    parts=${split#*:}
+    set --
+    for ms in $parts; do set -- "$@" --advance "$ms"; done
+    # shellcheck disable=SC2086
+    show x-motion-partition-a $lift_script --pointer slot-b --pointer @30,20 --advance 16 \
+        --release --advance "$whole" --sheet "$out/part-a.raw" &&
+        show x-motion-partition-b $lift_script --pointer slot-b --pointer @30,20 --advance 16 \
+            --release "$@" --sheet "$out/part-b.raw" || fail "x-motion-partition did not run"
+    cmp -s "$out/part-a.raw" "$out/part-b.raw" ||
+        fail "x-motion-partition: --advance $whole and --advance $parts after the drop paint different sheets"
+done
+# shellcheck disable=SC2086
+show x-motion-partition-a $lift_script --advance 120 --sheet "$out/part-a.raw" &&
+    show x-motion-partition-b $lift_script --advance 60 --advance 60 \
+        --sheet "$out/part-b.raw" || fail "x-motion-partition did not run"
+cmp -s "$out/part-a.raw" "$out/part-b.raw" ||
+    fail "x-motion-partition: a held card paints differently after --advance 120 and --advance 60 --advance 60 (its idle deadline falls in the first 60)"
+rm -f "$out"/lift-*.raw "$out"/part-*.raw
+
+# x-motion-pop: the badge pops in past full size and settles at it. Catches
+# a linear or clamped pop.
+f=$out/x-motion-pop.txt
+show x-motion-pop --page 16 --click pop --advance 120 --receipt --advance 120 --receipt \
+    --advance 400 --receipt || fail "x-motion-pop did not run"
+s1=$(motion "$f" 1 pop scale)
+s2=$(motion "$f" 2 pop scale)
+{ [ "$s1" -gt 65536 ] || [ "$s2" -gt 65536 ]; } &&
+    [ "$(motion "$f" 3 pop scale)" = 65536 ] && [ "$(motion "$f" 3 pop opacity)" = 255 ] &&
+    [ "$(motion "$f" 3 moving)" = 0 ] ||
+    fail "x-motion-pop: the badge did not overshoot ($s1, $s2) and settle at scale 65536"
+
+# x-motion-score: 0 -> 1250 on a linear 1000 ms tween reads 313 at 250 ms
+# (the round-half-up mix of 0..1250 at 16384) and 1250 from 1000 ms. Catches
+# a wrong mix rounding and a tween that does not saturate.
+f=$out/x-motion-score.txt
+show x-motion-score --page 16 --click score --advance 250 --receipt --advance 750 \
+    --receipt || fail "x-motion-score did not run"
+[ "$(motion "$f" 1 score)" = 313/1250 ] && [ "$(motion "$f" 2 score)" = 1250/1250 ] ||
+    fail "x-motion-score: the count-up read $(motion "$f" 1 score) and $(motion "$f" 2 score)"
+
+# x-motion-flash: the flash covers the sheet's background, then is gone
+# from it. Catches a flash that sticks.
+f=$out/x-motion-flash.txt
+show x-motion-flash --page 16 --click flash --receipt --sheet "$out/flash-1.raw" \
+    --advance 260 --receipt --sheet "$out/flash-2.raw" || fail "x-motion-flash did not run"
+show x-motion-flash-bg --page 16 --sheet "$out/flash-0.raw" || fail "x-motion-flash did not run"
+bg=$(pixel "$out/flash-0.raw" 1180 1179 759)
+[ "$(motion "$f" 1 flash alpha)" = 200 ] && [ "$(pixel "$out/flash-1.raw" 1180 1179 759)" != "$bg" ] &&
+    [ "$(motion "$f" 2 flash alpha)" = 0 ] && [ "$(pixel "$out/flash-2.raw" 1180 1179 759)" = "$bg" ] ||
+    fail "x-motion-flash: the flash did not cover the background, or did not leave it"
+rm -f "$out"/flash-*.raw
+
+# x-motion-identity: a button through rmgui_layer_begin with
+# RMGUI_LAYER_IDENTITY leaves the bytes plain painting leaves. Catches the
+# identity routed through the surface.
+[ "$(motion "$out/receipt-16.txt" 1 identity_equal)" = 1 ] ||
+    fail "x-motion-identity: the identity layer did not paint what plain painting paints"
 # Every built-in colour scheme, picked from the Settings window's Colour
 # scheme dropdown on the DROPDOWN page (after `--scheme` has applied the last
 # one): each receipt names it, every specimen still paints the colour the
@@ -890,7 +1053,7 @@ set -- $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=0') \
 [ "$#" = 4 ] || fail "x-bank: page 0 publishes no two bank-tab hotspots"
 show x-bank --page 7 --click page:7 --key right --receipt --key left --receipt \
     --click bank:1 --receipt --click bank:0 --click bank:0 --key right --receipt \
-    --page 15 --click page:7 --key right --receipt \
+    --page $((pages - 1)) --click "page:$((pages - 1 - 8))" --key right --receipt \
     --pointer bank:0 --pointer "@$(($3 - $1)),$(($4 - $2))" --press --release --receipt \
     --resize 720x520 --page 7 --click strip-next --receipt || fail "x-bank did not run"
 n=1

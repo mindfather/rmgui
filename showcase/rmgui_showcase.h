@@ -69,7 +69,7 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 16
+#define RMGUI_SHOWCASE_PAGE_COUNT 17
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -258,6 +258,26 @@ const char *rmgui_showcase_kernel_line(int index);
  */
 int rmgui_showcase_doc_count(void);
 const char *rmgui_showcase_doc_line(int index);
+/*
+ * The MOTION page's state as the last frame painted it, one line; "" off the
+ * MOTION page:
+ *   `clock=<ms> moving=<0|1> wake=<ms> shake=dx:<px>,digest:<fnv8>
+ *    refuse=dx:<px> pop=scale:<q16>,opacity:<0-255> score=<n>/<to>
+ *    flash=alpha:<a> pulse=face:#rrggbb card=rect:x,y,w,h,slot:<A|B>,
+ *    held:<0|1>,offset:<q16>,<q16>,scale:<q16>,rotation:<q16>,shadow:<a>
+ *    bounds=x,y,w,h hit_visual:<cell|other|none> identity_equal=<0|1>
+ *    filter=<NEAREST|BILINEAR>`.
+ * `moving` is 1 while any tween or spring of the page is not at rest (or the
+ * pulse is hovered), `wake` what rmgui_showcase_advance(0) reports; `digest`
+ * the FNV-1a of the shake button's arranged-rect pixels; the card's rect is
+ * its arranged rect and the rest its visual transform; `bounds` is
+ * rmgui_layer_bounds of that transform and its shadow; `hit_visual` is what
+ * rmgui_layout_hit_test finds at the first bounds corner, inset by 1 px,
+ * outside the arranged rect; `identity_equal` is 1 when a button painted
+ * through RMGUI_LAYER_IDENTITY left the same bytes as the same button
+ * painted plainly.
+ */
+const char *rmgui_showcase_motion_line(void);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.

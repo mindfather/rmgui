@@ -15,7 +15,7 @@
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
  *   rmgui_showcase_desktop.c    the window-frame desktop preview
  *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
- *                               OVERLAY ABOUT DOCUMENT)
+ *                               OVERLAY ABOUT DOCUMENT MOTION)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
  *   rmgui_showcase_input.c      pointer and keyboard dispatch
@@ -637,12 +637,14 @@ void exhibit_reset(void);
  * (the _COUNT constants excepted); flag tables list single bits. */
 extern const named_t CHOICE_KIND_NAMES[2];
 extern const named_t CONTEXT_MENU_ACTION_NAMES[RMGUI_CONTEXT_MENU_ACTION_COUNT];
+extern const named_t DRAW_MODE_NAMES[2];
 extern const named_t FIELD_CARET_NAMES[2];
 extern const named_t FOCUS_DIRECTION_NAMES[2];
 extern const named_t INPUT_KIND_NAMES[9];
 extern const named_t INPUT_KEY_NAMES[14];
 extern const named_t INPUT_MOD_NAMES[2];
 extern const named_t INPUT_RESULT_NAMES[7];
+extern const named_t LAYER_FILTER_NAMES[2];
 extern const named_t LAYOUT_ALIGN_NAMES[4];
 extern const named_t GRID_COLUMN_KIND_NAMES[3];
 extern const named_t IMAGE_FIT_NAMES[4];
@@ -651,6 +653,7 @@ extern const named_t NODE_KIND_NAMES[RMGUI_LAYOUT_NODE_KIND_COUNT];
 extern const named_t OVERFLOW_NAMES[7];
 extern const named_t OVERLAY_MODE_NAMES[4];
 extern const named_t PLACE_NAMES[5];
+extern const named_t MOTION_EASE_NAMES[5];
 extern const named_t SCROLL_AXES_NAMES[3];
 extern const named_t SCROLL_VISIBILITY_NAMES[3];
 extern const named_t STYLE_CLASS_NAMES[RMGUI_STYLE_CLASS_COUNT];
@@ -665,14 +668,14 @@ extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
 extern const named_t WINDOW_FRAME_PART_NAMES[10];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 44
+#define LIMIT_ROWS 48
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
  * the eight class pages, KERNEL_PAGE the kernel page. */
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE,
-    DOCUMENT_PAGE;
+    DOCUMENT_PAGE, MOTION_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role

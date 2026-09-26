@@ -315,6 +315,7 @@ static void receipt(void)
 {
     int i;
     char line[768];
+    const char *motion;
 
     (void)snprintf(line, sizeof line, "target=%s %s", HOST_TARGET,
                    rmgui_showcase_summary_line());
@@ -352,6 +353,11 @@ static void receipt(void)
     }
     for (i = 0; i < rmgui_showcase_doc_count(); ++i) {
         (void)snprintf(line, sizeof line, "DOC %s", rmgui_showcase_doc_line(i));
+        emit(line);
+    }
+    motion = rmgui_showcase_motion_line();
+    if (motion[0] != '\0') {
+        (void)snprintf(line, sizeof line, "MOTION %s", motion);
         emit(line);
     }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
