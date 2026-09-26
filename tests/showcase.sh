@@ -1367,9 +1367,9 @@ chrome_of() {
 # label), SPEC rect (by order) and single-line TEXT rect (flow=0, by text)
 # of the first that the second also has is 1.75x..2.25x as large on each
 # axis there, 2 px of slack: text measures are hinted, so a 2x label is not
-# exactly 2x wide, but a length left at 1x reads 1x. A scroll-thumb is
-# library-sized (RMGUI_SCROLL_BAR_WIDTH wide, RMGUI_SCROLL_MIN_THUMB floor
-# at every scale), so it is not compared.
+# exactly 2x wide, but a length left at 1x reads 1x. The scroll and
+# document thumbs are library-sized (RMGUI_SCROLL_BAR_WIDTH wide and
+# RMGUI_SCROLL_MIN_THUMB tall), so their rects are not compared.
 rects_2x() {
     awk '
         function rect_of(    i) {
@@ -1378,7 +1378,7 @@ rects_2x() {
         }
         function key(    k) {
             if ($2 == "HOT")
-                return $3 == "hotspot=scroll-thumb" ? "" : substr($0, 1, index($0, " rect="))
+                return ($3 == "hotspot=scroll-thumb" || $3 == "hotspot=doc-thumb") ? "" : substr($0, 1, index($0, " rect="))
             if ($2 == "SPEC") return "SPEC " (++spec[FILENAME])
             if ($2 != "TEXT" || $0 !~ / flow=0 /) return ""
             k = substr($0, index($0, " text="))
