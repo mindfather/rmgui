@@ -357,14 +357,15 @@
       module._rmgui_showcase_pointer_leave();
       settle();
     });
-    /* One wheel event is one notch in the direction it scrolls: positive
-     * moves content toward its end, as rmgui_input_t's WHEEL says. */
+    /* Wheel axes stay independent: positive detents move content toward
+     * each axis' end, as rmgui_input_t's WHEEL says. */
     canvas.addEventListener('wheel', function (event) {
       var point = at(event);
-      var notches = Math.sign(event.deltaY);
+      var notchesX = Math.sign(event.deltaX);
+      var notchesY = Math.sign(event.deltaY);
       event.preventDefault();
-      if (notches === 0) return;
-      module._rmgui_showcase_wheel(point.x, point.y, notches);
+      if (notchesX === 0 && notchesY === 0) return;
+      module._rmgui_showcase_wheel(point.x, point.y, notchesX, notchesY);
       settle();
     }, {passive: false});
     /* Printable input goes to the host as UTF-8 bytes: a length-1 `key` is a

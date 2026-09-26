@@ -557,17 +557,17 @@ bytes=$(sed -n 's/^rmgui-showcase: export serial=[0-9]* ok=1 bytes=\([0-9]*\) .*
 f=$out/x-scroll.txt
 step=$(grep -o 'RMGUI_SCROLL_WHEEL_STEP *= *[0-9]*' "$out/umbrella.txt" | sed 's/.*= *//')
 [ -n "$step" ] || fail "could not read RMGUI_SCROLL_WHEEL_STEP from <rmgui/rmgui.h>"
-show x-scroll --page 12 --pointer scroll-y --wheel 2 --pointer scroll-x --wheel 3 \
-    --pointer scroll-both --wheel 1 --receipt --drag scroll-thumb:0 @0,40 \
+show x-scroll --page 12 --pointer scroll-y --wheel 2 --pointer scroll-x --wheel 3,0 \
+    --pointer scroll-both --wheel 1,1 --receipt --drag scroll-thumb-y:0 @0,40 \
     --click pane-bottom --click pane-top --receipt \
     --drag scroll-both @-200,0 --receipt || fail "x-scroll did not run"
 receipt_has "$f" 1 "^rmgui-showcase: INPUT event=WHEEL .*target=scroll-both result=CHANGE value=$step\$" &&
     receipt_has "$f" 2 "^rmgui-showcase: HOT hotspot=scroll-x .* offset=$((3 * step)),0 " &&
     receipt_has "$f" 2 '^rmgui-showcase: INPUT .*target=pane-top result=ACTIVATE' ||
     fail "x-scroll: one notch did not move by RMGUI_SCROLL_WHEEL_STEP=$step, or the X pane or the host pane did not scroll"
-receipt_has "$f" 2 "^rmgui-showcase: HOT hotspot=scroll-both .* offset=0,$step max=[1-9][0-9]*," &&
-    receipt_has "$f" 3 "^rmgui-showcase: HOT hotspot=scroll-both .* offset=200,$step " ||
-    fail "x-scroll: dragging the BOTH pane's content 200 px left did not pan its x offset from 0 to 200"
+receipt_has "$f" 2 "^rmgui-showcase: HOT hotspot=scroll-both .* offset=$step,$step max=[1-9][0-9]*," &&
+    receipt_has "$f" 3 "^rmgui-showcase: HOT hotspot=scroll-both .* offset=$((200 + step)),$step " ||
+    fail "x-scroll: dragging BOTH content 200 px left did not add 200 to its x-wheel offset"
 
 f=$out/x-overlay.txt
 places=$(enum_members RMGUI_LAYOUT_PLACE_BELOW | sed 's/^RMGUI_LAYOUT_PLACE_//')

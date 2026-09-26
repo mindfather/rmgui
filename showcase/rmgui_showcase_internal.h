@@ -476,7 +476,7 @@ struct showcase_state {
         rmgui_input_kind_t kind;
         rmgui_input_key_t key;    /* of the last KIND_KEY event */
         unsigned mods;            /* of the last KIND_KEY event */
-        int notches;              /* KIND_WHEEL only */
+        int notches_x, notches_y; /* KIND_WHEEL only */
         size_t text_bytes;        /* KIND_TEXT only */
         const char *element;      /* static storage; NULL until reported */
         int reported;             /* `result` belongs to this event */

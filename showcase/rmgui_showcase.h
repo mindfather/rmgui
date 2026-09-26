@@ -595,11 +595,11 @@ int rmgui_showcase_command(int command);
 void rmgui_showcase_pointer_mods(unsigned mods);
 void rmgui_showcase_pointer_leave(void);
 /*
- * A wheel turn of `notches` detents (positive moves content toward its end)
- * at sheet pixel (x, y), delivered to the element under that point; an open
- * popup sees it first. The retained pointer position is not moved.
+ * A two-axis wheel turn in integer detents (positive moves content toward
+ * its end) at sheet pixel (x, y), delivered to the element under that point;
+ * an open popup sees it first. The retained pointer position is not moved.
  */
-void rmgui_showcase_wheel(int x, int y, int notches);
+void rmgui_showcase_wheel(int x, int y, int notches_x, int notches_y);
 
 /*
  * The keys a platform host forwards, numbered by position: web/rmgui.js

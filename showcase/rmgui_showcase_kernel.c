@@ -153,7 +153,6 @@ static int declare_cell_scroll(rmgui_layout_node_t *cell)
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
-    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
     cell->overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
     return rmgui_layout_scroll_declare(&g.kernel, node_id(TAG_INNER, 200u),
                                        &scroll, &cell->scroll);
@@ -627,7 +626,6 @@ int add_kernel_body(int sheet)
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
     if (rmgui_layout_scroll_declare(&g.kernel, node_id(TAG_ROWS, 2u), &scroll,
                           &scroll_handle) != 0) {
         note_diagnostic("the kernel page's scroll viewport was refused");

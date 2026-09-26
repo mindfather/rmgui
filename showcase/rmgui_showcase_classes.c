@@ -506,7 +506,7 @@ static int add_radio_extras(int parent, const rmgui_style_resolved_t *rs)
         decl.text = DENSITY_LABELS[i];
         decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         decl.preferred_w =
-            SHOW(rmgui_choice_measure)(&g.font, rs, DENSITY_LABELS[i]).w;
+            SHOW(rmgui_choice_measure)(&g.font, rs, g.scale_percent, DENSITY_LABELS[i]).w;
         decl.min_h = rs->min_height;
         decl.focusable = 1;
         if (add_specimen((int)row_index, &decl, NULL) != 0)
@@ -635,7 +635,8 @@ static int declare_live(rmgui_style_class_t class_id,
     case RMGUI_STYLE_CLASS_CHOICE:
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live->text = "Enabled";
-        live->preferred_w = SHOW(rmgui_choice_measure)(&g.font, rs, live->text).w;
+        live->preferred_w = SHOW(rmgui_choice_measure)(
+            &g.font, rs, g.scale_percent, live->text).w;
         live->min_h = rs->min_height;
         return 0;
     case RMGUI_STYLE_CLASS_TEXT_FIELD: {
@@ -1318,7 +1319,7 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
     }
     case RMGUI_STYLE_CLASS_CHOICE:
         /* Painted with the kind of the element the specimen belongs to. */
-        SHOW(rmgui_choice_paint)(fb, &g.font, rs, r, node->clip,
+        SHOW(rmgui_choice_paint)(fb, &g.font, rs, g.scale_percent, r, node->clip,
                                  (rmgui_choice_kind_t)(purpose == SPEC_RADIO
                                                            ? g.density.kind
                                                            : g.check.kind),
@@ -1512,7 +1513,8 @@ static void readout_slider(readout_t *out, const rmgui_style_resolved_t *rs)
 
 static void readout_radio(readout_t *out, const rmgui_style_resolved_t *rs)
 {
-    rmgui_size_t size = SHOW(rmgui_choice_measure)(&g.font, rs, "Enabled");
+    rmgui_size_t size = SHOW(rmgui_choice_measure)(
+        &g.font, rs, g.scale_percent, "Enabled");
     int i;
 
     readout(out, 0, "\"Enabled\" %s, measure %dx%d",
@@ -1520,7 +1522,8 @@ static void readout_radio(readout_t *out, const rmgui_style_resolved_t *rs)
                   g.check.kind),
             size.w, size.h);
     for (i = 0; i < RADIO_OPTIONS; ++i) {
-        size = SHOW(rmgui_choice_measure)(&g.font, rs, DENSITY_LABELS[i]);
+        size = SHOW(rmgui_choice_measure)(
+            &g.font, rs, g.scale_percent, DENSITY_LABELS[i]);
         readout(out, 0, "\"%s\" %s, measure %dx%d", DENSITY_LABELS[i],
                 named(CHOICE_KIND_NAMES, NAMES_COUNT(CHOICE_KIND_NAMES),
                       g.density.kind),

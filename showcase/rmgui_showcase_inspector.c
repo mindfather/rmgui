@@ -407,7 +407,6 @@ static int add_list(int column, const char *prose, size_t *rows)
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
     if (rmgui_layout_scroll_declare(&g.kernel, list.id, &scroll, &handle) != 0)
         return -1;
     if (g.inspector_scroll_top) {

@@ -254,7 +254,8 @@ static void format_input_line(shown_line_t *out)
                                 sizeof "RMGUI_INPUT_MOD_" - 1u);
             }
         } else if (kind == RMGUI_INPUT_KIND_WHEEL) {
-            shown_line_printf(out, " notches=%d", g.input.notches);
+            shown_line_printf(out, " notches=%d,%d",
+                              g.input.notches_x, g.input.notches_y);
         } else if (kind == RMGUI_INPUT_KIND_TEXT) {
             shown_line_printf(out, " bytes=%zu", g.input.text_bytes);
         }

@@ -268,8 +268,10 @@ void note_event(const rmgui_input_t *in)
         g.input.key = in->u.key.key;
         g.input.mods = in->u.key.mods;
     }
-    g.input.notches = in->kind == RMGUI_INPUT_KIND_WHEEL ? in->u.wheel.notches
-                                                         : 0;
+    g.input.notches_x = in->kind == RMGUI_INPUT_KIND_WHEEL
+                            ? in->u.wheel.notches_x : 0;
+    g.input.notches_y = in->kind == RMGUI_INPUT_KIND_WHEEL
+                            ? in->u.wheel.notches_y : 0;
     g.input.text_bytes = in->kind == RMGUI_INPUT_KIND_TEXT ? in->u.text.length
                                                            : 0u;
     g.input.element = NULL;
@@ -735,7 +737,7 @@ void input_rebuilt(void)
     replaying = 0;
 }
 
-void rmgui_showcase_wheel(int x, int y, int notches)
+void rmgui_showcase_wheel(int x, int y, int notches_x, int notches_y)
 {
     rmgui_input_t in;
     int hit;
@@ -747,7 +749,8 @@ void rmgui_showcase_wheel(int x, int y, int notches)
     in.kind = RMGUI_INPUT_KIND_WHEEL;
     in.u.wheel.x = x;
     in.u.wheel.y = y;
-    in.u.wheel.notches = notches;
+    in.u.wheel.notches_x = notches_x;
+    in.u.wheel.notches_y = notches_y;
     if (settings_pointer(&in))
         return;
     hit = interactive_at(x, y);

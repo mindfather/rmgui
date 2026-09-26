@@ -518,7 +518,7 @@ static void usage(void)
             "                      [--resize WxH[@PCT]]\n"
             "                      [--pointer X,Y|NAME|@DX,DY] [--press] [--release]\n"
             "                      [--click X,Y|NAME] [--context X,Y|NAME]\n"
-            "                      [--leave] [--wheel N]\n"
+            "                      [--leave] [--wheel Y|X,Y]\n"
             "                      [--advance MS] [--seed N]\n"
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
             "                      [--mods MODS] [--text STRING] [--receipt] [--exhibits]\n"
@@ -535,7 +535,7 @@ static void usage(void)
             "sheet pixels or the name of a published hotspot (live, toggle,\n"
             "option:2, page:3, settings), which the host reads out of the\n"
             "receipt. --pointer @DX,DY moves the pointer by DX,DY from where it\n"
-            "is. --wheel turns the wheel N notches at the pointer; --drag\n"
+            "is. --wheel turns Y (or X,Y) detents at the pointer; --drag\n"
             "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
             "FROM) and releases, one frame each. --advance moves the showcase\n"
             "clock by MS milliseconds, then renders a frame: animation and the\n"
@@ -646,7 +646,15 @@ int main(int argc, char **argv)
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --leave");
         } else if (strcmp(arg, "--wheel") == 0 && i + 1 < argc) {
-            rmgui_showcase_wheel(pointer_x, pointer_y, atoi(argv[++i]));
+            const char *wheel = argv[++i];
+            int x_notches = 0, y_notches = 0;
+            if (strchr(wheel, ',') != NULL) {
+                if (parse_pair(wheel, &x_notches, &y_notches) != 0)
+                    return fail("--wheel wants Y or X,Y detents");
+            } else {
+                y_notches = atoi(wheel);
+            }
+            rmgui_showcase_wheel(pointer_x, pointer_y, x_notches, y_notches);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --wheel");
         } else if (strcmp(arg, "--advance") == 0 && i + 1 < argc) {

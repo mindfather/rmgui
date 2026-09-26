@@ -276,7 +276,6 @@ static int add_scroll_box(int row, int i)
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = SCROLL_DEMOS[i].axes;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
     if (add_column(row, &column, &slot, &caption) != 0 ||
         rmgui_layout_scroll_declare(&g.kernel, box.id, &scroll,
                                     &page.scrolls[i]) != 0)
@@ -492,7 +491,6 @@ static int build_layout(int parent)
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    scroll.thickness = RMGUI_SCROLL_BAR_WIDTH;
     if (rmgui_layout_scroll_declare(&g.kernel, viewport.id, &scroll,
                                     &page.viewport_scroll) != 0)
         return -1;
@@ -598,8 +596,8 @@ static int layout_hotspots(void)
                                        (int)s->axes),
                                  strlen("RMGUI_SCROLL_AXES_")),
                        s->content_w, s->content_h,
-                       s->content_w > s->viewport_w ? s->content_w - s->viewport_w : 0,
-                       rmgui_scroll_max_offset(s));
+                       rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_X),
+                       rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y));
         if (push_hotspot("layout-scroll", labels[i], g.page, node_rect(index)) != 0)
             return -1;
     }
