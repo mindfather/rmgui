@@ -437,28 +437,42 @@ static int scale_valid(int scale_percent)
     return scale_percent >= SCALE_MIN_PERCENT && scale_percent <= SCALE_MAX_PERCENT;
 }
 
+static const char size_refusal[] = "requested device sheet ";
+
+/* Positive requested device extents above the supported sheet are refused
+ * before touching either the framebuffer or the current UI scale. */
+static int sheet_size_valid(int width, int height)
+{
+    char message[RMGUI_SHOWCASE_MESSAGE_CAP];
+    if (width <= SHEET_MAX_W && height <= SHEET_MAX_H)
+        return 1;
+    (void)snprintf(message, sizeof message,
+                   "%s%dx%d exceeds maximum %dx%d",
+                   size_refusal, width, height, SHEET_MAX_W, SHEET_MAX_H);
+    note_diagnostic(message);
+    return 0;
+}
+
 /* `value` device px as a sheet extent at `scale_percent`: `logical_default`
- * scaled when value <= 0, else clamped to [`logical_min` scaled and rounded
- * up, `device_max`]. */
-static int clamp_size(int value, int logical_min, int device_max,
-                      int logical_default, int scale_percent)
+ * scaled when value <= 0, else clamped to `logical_min` scaled and rounded up.
+ * The upper bound is checked by sheet_size_valid before this conversion. */
+static int clamp_size(int value, int logical_min, int logical_default,
+                      int scale_percent)
 {
     int min = (int)(((int64_t)logical_min * scale_percent + 99) / 100);
     if (value <= 0)
         return (int)(((int64_t)logical_default * scale_percent + 50) / 100);
-    if (value < min)
-        return min;
-    return value > device_max ? device_max : value;
+    return value < min ? min : value;
 }
 
 static int sheet_w(int width, int scale_percent)
 {
-    return clamp_size(width, SHEET_MIN_W, SHEET_MAX_W, SHEET_DEFAULT_W, scale_percent);
+    return clamp_size(width, SHEET_MIN_W, SHEET_DEFAULT_W, scale_percent);
 }
 
 static int sheet_h(int height, int scale_percent)
 {
-    return clamp_size(height, SHEET_MIN_H, SHEET_MAX_H, SHEET_DEFAULT_H, scale_percent);
+    return clamp_size(height, SHEET_MIN_H, SHEET_DEFAULT_H, scale_percent);
 }
 
 int init_strip(rmgui_tab_t *strip, unsigned tag, unsigned base, size_t count,
@@ -814,7 +828,7 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     int h;
     int choice;
 
-    if (!scale_valid(scale_percent))
+    if (!scale_valid(scale_percent) || !sheet_size_valid(width, height))
         return -1;
     w = sheet_w(width, scale_percent);
     h = sheet_h(height, scale_percent);
@@ -888,15 +902,21 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
     int h;
     int scale_changed;
 
-    if (!g.ready || !scale_valid(scale_percent))
+    if (!g.ready || !scale_valid(scale_percent) ||
+        !sheet_size_valid(width, height))
         return -1;
     w = sheet_w(width, scale_percent);
     h = sheet_h(height, scale_percent);
     scale_changed = scale_percent != g.scale_percent;
-    if (w == g.fb.width && h == g.fb.height && !scale_changed)
+    if (w == g.fb.width && h == g.fb.height && !scale_changed) {
+        if (strncmp(g.diagnostic, size_refusal, sizeof size_refusal - 1) == 0)
+            note_diagnostic("");
         return 0;
+    }
     if (rmgui_fb_resize(&g.fb, w, h) != 0)
         return -1;
+    if (strncmp(g.diagnostic, size_refusal, sizeof size_refusal - 1) == 0)
+        note_diagnostic("");
     if (scale_changed) {
         settings_rescale(g.scale_percent, scale_percent);
         g.pointer_x = rescale_px(g.pointer_x, g.scale_percent, scale_percent);

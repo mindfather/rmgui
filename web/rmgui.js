@@ -78,6 +78,7 @@
     var timer = 0;
     var scheduled = false;
     var presented = 0;
+    var resizeFailed = false;
 
     /*
      * The sheet is the canvas's backing store at the screen's real device
@@ -127,8 +128,15 @@
     function adopt() {
       var dpr = ratio();
       var want = sheetSize();
-      module._rmgui_showcase_resize(Math.round(want.width * dpr),
-                                    Math.round(want.height * dpr), scaleOf(dpr));
+      if (module._rmgui_showcase_resize(Math.round(want.width * dpr),
+                                        Math.round(want.height * dpr),
+                                        scaleOf(dpr)) !== 0) {
+        resizeFailed = true;
+        report('failed', 'the RMGui showcase host refused this viewport: ' +
+            module.UTF8ToString(module._rmgui_showcase_diagnostic()));
+        return;
+      }
+      resizeFailed = false;
       follow(dpr);
       kick();
     }
@@ -214,6 +222,7 @@
       var wake;
       var dt = last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
       scheduled = false;
+      if (resizeFailed) return;
       wake = module._rmgui_showcase_advance(Math.max(dt, 0)) >>> 0;
       if (module._rmgui_showcase_frame() !== 0) {
         report('failed', 'the RMGui showcase host failed a frame: ' +

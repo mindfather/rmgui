@@ -50,8 +50,8 @@
 #define SHEET_DEFAULT_H 760
 #define SHEET_MIN_W 720
 #define SHEET_MIN_H 520
-#define SHEET_MAX_W 5120
-#define SHEET_MAX_H 2880
+#define SHEET_MAX_W 8192
+#define SHEET_MAX_H 4608
 #define SCALE_MIN_PERCENT 100
 #define SCALE_MAX_PERCENT 400
 _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W * 100 &&
