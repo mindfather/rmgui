@@ -35,11 +35,12 @@
 #   make check-showcase the native showcase's receipts, live states, scripted
 #                       interactions and its coverage of build/native's
 #                       whole public surface
-#   make compile-commands  compile_commands.json for clangd: the native
-#                       compile line of every source (convenience; the
-#                       build never reads it)
-#   make docs          the public header contracts as HTML in
-#                       build/docs/html/ (needs doxygen)
+#   make compile-commands  compile_commands.json for clangd: every source's
+#                       native compile flags plus the staged
+#                       build/native/include, which it stages first
+#                       (convenience; the build never reads it)
+#   make docs          README.md and the public headers' contract comments
+#                       as HTML in build/docs/html/ (needs doxygen)
 #
 # Each target directory is a package: librmgui.a, libckdl.a,
 # include/rmgui/*.h (public headers only), licenses/ (the notices of all code
@@ -605,28 +606,30 @@ clean:
 showcase-windows: $(X)/rmgui-showcase.exe
 
 # The compile database for clangd and any other compile_commands.json
-# reader: every source that builds into build/native, with the exact
-# flags rmgui.mk names. Convenience only - the build never reads it.
+# reader: every source that builds into build/native, with rmgui.mk's
+# flags plus -I$(N)/include, the staged public headers the tests and the
+# showcase include as <rmgui/...>. Depending on $(N_HEADERS) stages them
+# before the database names them. Convenience only - the build never
+# reads it.
 COMPILE_COMMAND_SRCS = $(CKDL_SRCS) $(RMGUI_SRCS) $(SHOWCASE_CLI_SRCS) \
                        tests/consumer.c tests/kernel.c tests/faces.c \
                        tests/stb_provider.c $(CONFORMANCE_SRCS) \
                        $(FX_TESTS:%=tests/%.c)
-compile-commands:
+compile-commands: $(N_HEADERS)
 	sh tools/compile_commands.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' \
-	    '$(RMGUI_CPPFLAGS)' $(COMPILE_COMMAND_SRCS)
+	    '$(RMGUI_CPPFLAGS) -I$(N)/include' $(COMPILE_COMMAND_SRCS)
 
-# The header contracts as browsable HTML. Doxygen is the one tool this
-# Makefile does not ship; the version stamped into the rendered docs is
-# read from rmgui/rmgui.h so it cannot disagree with the code.
+# The header contracts and README as browsable HTML. Doxygen is the one
+# tool this Makefile does not ship. The Doxyfile reads the input set and
+# version from the environment: rmgui.mk's public headers, and the version
+# rmgui/rmgui.h defines.
 docs:
 	@command -v doxygen >/dev/null 2>&1 || { \
 	    echo "docs: doxygen is not installed (renders the header contracts to build/docs/html)" >&2; \
 	    exit 1; }
-	@mkdir -p build/docs
-	@sed 's/@RMGUI_VERSION_STRING@/'"$(shell sed -n \
-	    's/^#define RMGUI_VERSION_STRING "\(.*\)"$$/\1/p' rmgui/rmgui.h)"'/' \
-	    Doxyfile > build/docs/Doxyfile
-	doxygen build/docs/Doxyfile
+	RMGUI_PUBLIC_HEADERS='$(RMGUI_PUBLIC_HEADERS)' \
+	RMGUI_VERSION_STRING="$$(sed -n 's/^#define RMGUI_VERSION_STRING "\(.*\)"$$/\1/p' rmgui/rmgui.h)" \
+	    doxygen Doxyfile
 	@echo "docs: build/docs/html/index.html"
 
 .PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \

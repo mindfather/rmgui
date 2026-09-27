@@ -28,13 +28,15 @@ they are declared. `rmgui.h` includes core, then elements, then effects.
 
 ## The fastest way in
 
-* `rmgui/rmgui.h` — one header declaring the whole surface; every public
-  symbol's doc-comment states its contract.
-* `build/native/rmgui-showcase --receipt` — the showcase's CLI host is a
-  queryable behavior oracle: it prints geometry, state sets, hotspots,
-  and paint receipts for all 19 pages, and `--exhibits` names every
-  public identifier a run demonstrated. `make showcase-native` builds it;
-  run it from the repository root.
+* `rmgui/rmgui.h` — one header declaring the whole surface; the comments
+  in each module header state its contracts.
+* `build/native/rmgui-showcase --page N --receipt` — the showcase's CLI
+  host is a queryable behavior oracle, one page per run: the receipt
+  lists every page as a `PAGE` index line and reports page N in detail
+  (its specimen's geometry, state set and painted samples, the live
+  element's state, text flow and hotspots). `--exhibits` names every
+  public identifier the run demonstrated. `make showcase-native` builds
+  it; run it from the repository root.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`) for browsing in a browser.
 
@@ -45,7 +47,7 @@ they are declared. `rmgui.h` includes core, then elements, then effects.
 | `make check-native` | consumer contract, headers self-contained, symbol namespace, kernel, faces, conformance pixels, effects digests |
 | `make check-native-san` | the consumer and effects under ASan+UBSan, fatal |
 | `make check-wasm` / `check-wasm-eh` | the same archive through emcc on both longjmp lowerings |
-| `make check-showcase` | receipts, live states, 73 scripted interactions, exhibit completeness: every public symbol demonstrated or red |
+| `make check-showcase` | receipts, live states, scripted interactions, exhibit completeness: every public symbol demonstrated or red; its PASS line reports the page, interaction and surface counts |
 | `make windows-x86_64` | MinGW archive; headers + consumer links (PE images linked, not executed) |
 
 A public symbol added without a showcase demonstration fails
@@ -64,6 +66,8 @@ showcase is attached to every packages run.
 
 `make native wasm wasm-eh native-san windows-x86_64 showcase-native
 showcase-web` — one GNU make, one checkout, pinned toolchains in CI.
-`make compile-commands` writes `compile_commands.json` for clangd;
-`make docs` renders the header contracts to `build/docs/html/` with
-Doxygen.
+`make compile-commands` writes `compile_commands.json` for clangd, with
+the staged `build/native/include` the tests and showcase include;
+`make docs` renders this README and the public headers' contract comments
+to `build/docs/html/` with Doxygen (`tools/doc_comments.awk` presents the
+plain comments to it as doc comments).

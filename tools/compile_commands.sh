@@ -1,8 +1,9 @@
 #!/bin/sh
 # compile_commands.sh — emit compile_commands.json for clangd (and any
-# compile database consumer) from the flags the caller's make expansion
-# supplies: the exact line that compiles each source into build/native,
-# minus the dependency and output flags a compiler database does not want.
+# compile database consumer): one entry per source, compiled with the
+# given cc, cflags and cppflags and no dependency or output flags. The
+# cppflags name every include root any listed source uses; the directories
+# they name must exist when the database is read.
 #
 # The database is a convenience for editors and agents; the build itself
 # never reads it. Regenerate after adding sources or changing rmgui.mk
