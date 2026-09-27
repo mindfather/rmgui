@@ -144,9 +144,10 @@ static int add_builtin(int column)
                    valid == 0 ? "" : ": ", valid == 0 ? "" : error) ||
            add_row(column, ROW_READOUT, 0, -1, "KDL encode -> %zu bytes, schema %u",
                    bytes, (unsigned)RMGUI_STYLE_SCHEMA_VERSION) ||
-           add_row(column, ROW_READOUT, 0, -1, "RESET source is the builtin: %s",
-                   memcmp(&g.baseline, builtin, sizeof g.baseline) == 0 ? "yes"
-                                                                        : "no")
+           add_row(column, ROW_READOUT, 0, -1, "RESET source is the starting preset: %s",
+                   memcmp(&g.baseline, preset_declaration(), sizeof g.baseline) == 0
+                       ? "yes"
+                       : "no")
                ? -1
                : 0;
 }

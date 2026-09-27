@@ -660,8 +660,8 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
         g.pointer_down = 1;
         if (target == TARGET_HOST)
             drag_track(hit, x);
-        else
-            (void)deliver(target, cell_id, &in);
+        else if (deliver(target, cell_id, &in).kind == RMGUI_INPUT_RESULT_REFUSED)
+            anim_refuse(hit);
         return;
     }
     g.pointer_down = 0;

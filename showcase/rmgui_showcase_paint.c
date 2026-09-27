@@ -481,6 +481,7 @@ void paint(const rmgui_style_snapshot_t *style)
     rmgui_fb_clear(&g.fb, bg);
     if (snapshot == NULL)
         return;
+    anim_sync();
     for (i = 0; i < snapshot->paint_count; ++i) {
         size_t index = snapshot->paint_order[i];
         const node_role_t *role = &g.roles[index];
@@ -488,9 +489,13 @@ void paint(const rmgui_style_snapshot_t *style)
         rmgui_style_resolved_t rs;
 
         /* A strip's shelf belongs to its own layer: it is painted before
-         * the next overlay's tree, which may cover it. */
-        if (starts_overlay(snapshot, index))
+         * the next overlay's tree, which may cover it, and inside the
+         * Settings window's motion group when the strip is the window's. */
+        if (starts_overlay(snapshot, index)) {
             paint_shelves(shelves, SHELF_COUNT);
+            anim_group_end();
+        }
+        anim_paint_begin(index, node);
         switch (role->role) {
         case ROLE_BANK_STRIP:
             shelves[SHELF_BANK].strip = node->rect;
@@ -723,8 +728,11 @@ void paint(const rmgui_style_snapshot_t *style)
         default:
             break;
         }
+        anim_paint_end();
     }
     paint_shelves(shelves, SHELF_COUNT);
+    anim_group_end();
+    anim_frame_done();
 }
 
 /*

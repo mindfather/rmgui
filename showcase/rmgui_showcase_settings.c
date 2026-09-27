@@ -1107,6 +1107,12 @@ int settings_is_open(void)
     return s.open && !s.minimized;
 }
 
+int settings_lifted_node(void)
+{
+    return s.open && s.built && s.drag.part == RMGUI_WINDOW_FRAME_PART_MOVE ? (int)s.node
+                                                                          : -1;
+}
+
 int settings_is_shown(void)
 {
     return s.open;

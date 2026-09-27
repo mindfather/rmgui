@@ -155,8 +155,8 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
     showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_specimens.c \
-    showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_input.c \
-    showcase/rmgui_showcase_receipts.c
+    showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
+    showcase/rmgui_showcase_input.c showcase/rmgui_showcase_receipts.c
 # Every showcase frame stays small: page state lives in `g`, never on the
 # stack, which is what keeps the wasm host inside its default stack.
 SHOWCASE_CFLAGS = -Wframe-larger-than=4096
@@ -421,7 +421,7 @@ $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 # The effects tests. Each prints its contract result, and with --digest one
 # line hashing a fixed scene; every target's line must equal the native one.
 # FX_ARGS_<test> is the test's trailing argument list.
-FX_TESTS = motion layer particle backdrop
+FX_TESTS = motion element_motion layer particle backdrop
 FX_ARGS_layer = $(RMGUI_TEST_FONT)
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \

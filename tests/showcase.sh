@@ -1134,9 +1134,11 @@ awk -v max="$tab_max" '
 # at 1000, and an edit restarts the phase shown (wake 500 where the old phase
 # had 400 left); the wake counts down to the next phase. The sheet follows
 # the phase: clock 0 and clock 1000 paint the same bytes after a different
-# number of frames, clock 600 differs. Leaving the field idles the host.
+# number of frames, clock 600 differs. Leaving the field idles the host. The
+# pointer leaves the sheet before the clock runs, so the field's hover
+# motion (which wakes every frame while it moves) never starts.
 f=$out/x-clock.txt
-show x-clock --page 4 --click live --receipt --sheet "$out/clock-0.raw" \
+show x-clock --page 4 --click live --leave --receipt --sheet "$out/clock-0.raw" \
     --advance 600 --receipt --sheet "$out/clock-600.raw" \
     --advance 400 --receipt --sheet "$out/clock-1000.raw" \
     --advance 100 --text x --receipt --advance 499 --receipt --advance 1 --receipt \

@@ -992,6 +992,8 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
         if (r.kind == RMGUI_INPUT_RESULT_ACTIVATE) {
             ++g.activations;
             emit_value("activate", "count=%d", g.activations);
+            /* A completed activation is the button's attention shake. */
+            anim_shake((int)g.specimen_nodes[g.live_specimen]);
         }
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:

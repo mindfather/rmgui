@@ -19,6 +19,7 @@
  *                               BACKDROPS)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
+ *   rmgui_showcase_anim.c       interaction motion of every interactive element
  *   rmgui_showcase_input.c      pointer and keyboard dispatch
  *   rmgui_showcase_receipts.c   receipt lines, exposure table, export
  */
@@ -817,6 +818,9 @@ void settings_clamp(int surface_w, int surface_h);
  * to `to_percent`; a drag in flight is dropped. */
 void settings_rescale(int from_percent, int to_percent);
 int  settings_is_open(void);
+/* The Settings window's node while its title bar is being dragged (the
+ * window is lifted), else -1. */
+int  settings_lifted_node(void);
 int  settings_is_shown(void);
 int  settings_hotspots(void);
 int  settings_reveal_focus(void);
@@ -955,6 +959,16 @@ void commit_value_edit(int commit);
 int install_scheme(rmgui_style_scheme_t scheme);
 /* 1 when a colour of the installed declaration is not `g.scheme`'s. */
 int scheme_modified(void);
+/*
+ * The declaration the showcase starts with, which RESET restores until a
+ * declaration is loaded: the builtin with authored interaction motion on
+ * every interactive class (the playful preset), decoded from KDL over the
+ * builtin. install_preset installs it as generation 1; 0, or -1 with the
+ * diagnostic set when it does not decode or validate. preset_declaration is
+ * the decoded preset once installed.
+ */
+int install_preset(void);
+const rmgui_style_snapshot_t *preset_declaration(void);
 
 /* rmgui_showcase_pages.c */
 int build_page(void);
@@ -1066,6 +1080,36 @@ void paint_entry(const rmgui_layout_snapshot_node_t *node,
                  rmgui_field_layout_t *layout, int focused);
 void paint(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
+
+/*
+ * rmgui_showcase_anim.c. The motion store: elements whose authored motion
+ * is in flight, keyed by node id.
+ *   anim_sync         holds every element's levels as the input state says
+ *                     (hover, press, the Settings window's title drag),
+ *                     taking and releasing slots; idempotent;
+ *   anim_advance      anim_sync, then steps every slot by dt_ms of the
+ *                     showcase clock; 1 while a slot still moves, else 0;
+ *   anim_refuse       the refusal shake of node `index` (a disabled element
+ *                     refused a press); anim_shake its attention shake;
+ *                     index < 0 or a node without motion: no-op;
+ *   anim_paint_begin  before painting node `index`: sets the paint up
+ *                     through the element's visual; anim_paint_end after it;
+ *                     the Settings window's node opens a group that
+ *                     anim_group_end closes, called where its overlay tree
+ *                     ends (the next overlay's root, the end of paint);
+ *   anim_frame_done   after paint: releases the scratch while no slot is
+ *                     in use;
+ *   anim_reset        releases every slot and the scratch.
+ */
+void anim_sync(void);
+unsigned anim_advance(uint16_t dt_ms);
+void anim_refuse(int index);
+void anim_shake(int index);
+void anim_paint_begin(size_t index, const rmgui_layout_snapshot_node_t *node);
+void anim_paint_end(void);
+void anim_group_end(void);
+void anim_frame_done(void);
+void anim_reset(void);
 
 /* rmgui_showcase_input.c */
 int interactive_at(int x, int y);

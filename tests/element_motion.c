@@ -1,0 +1,776 @@
+/*
+ * The element_motion.h contract, through the installed umbrella header and
+ * the link contract only. Each check names the invariant it holds and, in
+ * its comment, the wrong implementation that breaks it.
+ *
+ * usage: test-element_motion            run every check; exit 1 on any failure
+ *        test-element_motion --digest   print digest=<fnv-1a 32, 8 hex digits>
+ *                                       of a fixed scene; the line must be
+ *                                       equal on every target
+ */
+#include "rmgui/rmgui.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define ONE RMGUI_MOTION_ONE
+#define FRAME_MS 16
+#define LEVELS_ALL \
+    (RMGUI_ELEMENT_MOTION_HOVER | RMGUI_ELEMENT_MOTION_PRESSED | RMGUI_ELEMENT_MOTION_LIFTED)
+#define CORNER_PX 4
+
+static int failures;
+
+static void expect(int condition, const char *what, const char *detail)
+{
+    if (condition)
+        return;
+    printf("FAIL %s (%s)\n", what, detail);
+    ++failures;
+}
+
+/* The resolved motion record of builtin `class_id` at scale_percent. */
+static int builtin_motion(rmgui_style_class_t class_id, int scale_percent,
+                          rmgui_style_motion_resolved_t *out)
+{
+    rmgui_style_resolved_t rs;
+    if (rmgui_style_resolve(rmgui_style_builtin(), class_id, RMGUI_STYLE_STATE_NORMAL,
+                            13, scale_percent, &rs) != 0)
+        return -1;
+    *out = rs.motion;
+    return 0;
+}
+
+/* A visual as read back: flags plus every field of both records. */
+typedef struct {
+    unsigned flags;
+    rmgui_layer_transform_t t;
+    rmgui_layer_shadow_t shadow;
+} visual_t;
+
+static visual_t visual_of(const rmgui_element_motion_t *m,
+                          const rmgui_style_motion_resolved_t *style, int scale_percent)
+{
+    visual_t v;
+    memset(&v, 0, sizeof v);
+    v.flags = rmgui_element_motion_visual(m, style, CORNER_PX, scale_percent, &v.t, &v.shadow);
+    return v;
+}
+
+/* Field-wise equality: struct padding is never compared. */
+static int visuals_equal(const visual_t *a, const visual_t *b)
+{
+    return a->flags == b->flags && a->t.offset_x_q16 == b->t.offset_x_q16 &&
+           a->t.offset_y_q16 == b->t.offset_y_q16 && a->t.scale_x_q16 == b->t.scale_x_q16 &&
+           a->t.scale_y_q16 == b->t.scale_y_q16 &&
+           a->t.rotation_turns_q16 == b->t.rotation_turns_q16 &&
+           a->t.pivot_x_q16 == b->t.pivot_x_q16 && a->t.pivot_y_q16 == b->t.pivot_y_q16 &&
+           a->t.opacity == b->t.opacity && a->t.filter == b->t.filter &&
+           a->shadow.offset_x == b->shadow.offset_x && a->shadow.offset_y == b->shadow.offset_y &&
+           a->shadow.corner_radius == b->shadow.corner_radius &&
+           a->shadow.blur_px == b->shadow.blur_px && a->shadow.color.r == b->shadow.color.r &&
+           a->shadow.color.g == b->shadow.color.g && a->shadow.color.b == b->shadow.color.b &&
+           a->shadow.color.a == b->shadow.color.a && a->shadow.mode == b->shadow.mode;
+}
+
+static int springs_equal(const rmgui_motion_spring_t *a, const rmgui_motion_spring_t *b)
+{
+    return a->position == b->position && a->velocity == b->velocity &&
+           a->value_q16 == b->value_q16 && a->target_q16 == b->target_q16 &&
+           a->stiffness == b->stiffness && a->damping == b->damping;
+}
+
+static int tweens_equal(const rmgui_motion_tween_t *a, const rmgui_motion_tween_t *b)
+{
+    return a->elapsed_ms == b->elapsed_ms && a->duration_ms == b->duration_ms &&
+           a->ease == b->ease;
+}
+
+static int states_equal(const rmgui_element_motion_t *a, const rmgui_element_motion_t *b)
+{
+    return springs_equal(&a->hover, &b->hover) && springs_equal(&a->press, &b->press) &&
+           springs_equal(&a->lift, &b->lift) && tweens_equal(&a->shake, &b->shake) &&
+           tweens_equal(&a->refusal, &b->refusal) && a->shake_ms == b->shake_ms &&
+           a->refusal_ms == b->refusal_ms && a->refusal_seed == b->refusal_seed &&
+           a->levels == b->levels;
+}
+
+/* Steps `m` by total_ms in FRAME_MS calls. */
+static void run(rmgui_element_motion_t *m, const rmgui_style_motion_resolved_t *style,
+                unsigned total_ms)
+{
+    while (total_ms > 0) {
+        unsigned dt = total_ms < FRAME_MS ? total_ms : FRAME_MS;
+        (void)rmgui_element_motion_step(m, style, (uint16_t)dt);
+        total_ms -= dt;
+    }
+}
+
+/* ------------------------------------------------------------- splits */
+
+/*
+ * From every level and both shakes started at once, one step of T ms and
+ * 64 deterministic random partitions of T (parts 1..97 ms) leave equal state
+ * and equal visuals, while moving and across coming to rest, and again after
+ * the levels are released. Catches a shake phase or decay read from a call
+ * count, per-call rounding, or constants re-applied in a way that depends on
+ * the partition.
+ */
+static void check_split_invariance(void)
+{
+    static const uint16_t TOTALS[] = {1, 50, 333, 1200, 4000};
+    rmgui_style_motion_resolved_t style;
+    rmgui_motion_rng_t rng;
+    char detail[64];
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 150, &style) != 0) {
+        expect(0, "split invariance: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_motion_rng_seed(&rng, 0x5117u);
+    for (int phase = 0; phase < 2; ++phase) {
+        for (size_t i = 0; i < sizeof TOTALS / sizeof TOTALS[0]; ++i) {
+            rmgui_element_motion_t start, whole;
+            int ok = 1;
+            rmgui_element_motion_init(&start, &style);
+            rmgui_element_motion_set_levels(&start, LEVELS_ALL);
+            rmgui_element_motion_shake(&start, &style);
+            rmgui_element_motion_refuse(&start, &style, 0xABCDu);
+            if (phase == 1) {
+                run(&start, &style, 180);
+                rmgui_element_motion_set_levels(&start, 0);
+            }
+            whole = start;
+            (void)rmgui_element_motion_step(&whole, &style, TOTALS[i]);
+            visual_t want = visual_of(&whole, &style, 150);
+            for (int split = 0; split < 64; ++split) {
+                rmgui_element_motion_t parts = start;
+                unsigned left = TOTALS[i];
+                while (left > 0) {
+                    unsigned dt = 1 + rmgui_motion_rng_next(&rng) % 97u;
+                    if (dt > left)
+                        dt = left;
+                    (void)rmgui_element_motion_step(&parts, &style, (uint16_t)dt);
+                    left -= dt;
+                }
+                visual_t got = visual_of(&parts, &style, 150);
+                if (!states_equal(&whole, &parts) || !visuals_equal(&want, &got))
+                    ok = 0;
+            }
+            snprintf(detail, sizeof detail, "phase %d, total %u ms", phase,
+                     (unsigned)TOTALS[i]);
+            expect(ok, "random dt partitions equal one step (state and visual)", detail);
+        }
+    }
+}
+
+/* ------------------------------------------------------------- rest */
+
+/*
+ * Every frame: step returns 1 exactly while moving was 1 before it, and a
+ * frame that starts not moving leaves the visual unchanged. With every
+ * level held and both shakes running the motion settles (moving 0) within
+ * 3 s but is not at rest; after release it reaches at_rest with visual 0
+ * and the identity. Catches a moving that ignores a spring or a shake, an
+ * at_rest that ignores held levels, or a spring that never settles.
+ */
+static void check_rest(void)
+{
+    rmgui_style_motion_resolved_t style;
+    rmgui_element_motion_t m;
+    rmgui_layer_transform_t identity = RMGUI_LAYER_IDENTITY;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "rest: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_motion_init(&m, &style);
+    expect(rmgui_element_motion_is_at_rest(&m) && !rmgui_element_motion_is_moving(&m) &&
+               visual_of(&m, &style, 100).flags == 0,
+           "a fresh state is at rest, still and plain", "");
+    expect(rmgui_element_motion_set_levels(&m, LEVELS_ALL) == 1 &&
+               rmgui_element_motion_set_levels(&m, LEVELS_ALL | 0x80u) == 0 &&
+               rmgui_element_motion_shake(&m, &style) == 1 &&
+               rmgui_element_motion_refuse(&m, &style, 7u) == 1,
+           "set_levels reports a change only; authored shakes report they started", "");
+    expect(!rmgui_element_motion_is_at_rest(&m) && rmgui_element_motion_is_moving(&m),
+           "held levels and running shakes are neither at rest nor still", "");
+    for (int phase = 0; phase < 2; ++phase) {
+        int consistent = 1, settled_ms = -1;
+        for (int ms = 0; ms < 3000; ms += FRAME_MS) {
+            int moving = rmgui_element_motion_is_moving(&m);
+            visual_t before = visual_of(&m, &style, 100);
+            int stepped = rmgui_element_motion_step(&m, &style, FRAME_MS);
+            visual_t after = visual_of(&m, &style, 100);
+            if (stepped != moving || (!moving && !visuals_equal(&before, &after)))
+                consistent = 0;
+            if (!rmgui_element_motion_is_moving(&m) && settled_ms < 0)
+                settled_ms = ms;
+        }
+        expect(consistent, "step changes exactly while moving; still means an unchanged visual",
+               phase == 0 ? "held" : "released");
+        expect(settled_ms >= 0, "the motion settles within 3 s",
+               phase == 0 ? "held" : "released");
+        if (phase == 0) {
+            visual_t held = visual_of(&m, &style, 100);
+            expect(!rmgui_element_motion_is_at_rest(&m) && held.t.offset_x_q16 == 0 &&
+                       held.t.scale_x_q16 > ONE && (held.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW),
+                   "settled while held: not at rest, shakes over, pop and lift shown", "");
+            rmgui_element_motion_set_levels(&m, 0);
+            expect(rmgui_element_motion_is_moving(&m) && !rmgui_element_motion_is_at_rest(&m),
+                   "releasing held levels starts motion", "");
+        }
+    }
+    visual_t rest = visual_of(&m, &style, 100);
+    expect(rmgui_element_motion_is_at_rest(&m) && rest.flags == 0 &&
+               rest.t.offset_x_q16 == identity.offset_x_q16 &&
+               rest.t.scale_x_q16 == identity.scale_x_q16 &&
+               rest.t.scale_y_q16 == identity.scale_y_q16 && rest.shadow.color.a == 0,
+           "released motion reaches rest: visual 0, identity, no shadow", "");
+}
+
+/* ------------------------------------------------------------- zero */
+
+/*
+ * A MOTION_DEFAULT-shaped style (builtin TAB: pop and lift 100%, everything
+ * else 0) gives visual 0, identity and no shadow for every level set and
+ * trigger at every frame and scale, and its shakes never start, even with
+ * nonzero durations. Catches a pop or lift applied as a fixed factor, a
+ * glow cast from a zero colour, or a shake that runs (and wakes the host)
+ * at zero amplitude.
+ */
+static void check_zero_motion(void)
+{
+    static const int SCALES[] = {100, 175, 400};
+    int ok = 1, shape = 1, still = 1;
+    for (size_t s = 0; s < sizeof SCALES / sizeof SCALES[0]; ++s) {
+        rmgui_style_motion_resolved_t style;
+        if (builtin_motion(RMGUI_STYLE_CLASS_TAB, SCALES[s], &style) != 0) {
+            expect(0, "zero motion: builtin TAB resolves", "");
+            return;
+        }
+        if (style.press_pop_scale_q16 != ONE || style.lift_scale_q16 != ONE ||
+            style.press_shake_amplitude_px != 0 || style.refusal_shake_amplitude_px != 0 ||
+            style.hover_glow.a != 0 || style.lift_shadow.a != 0)
+            shape = 0;
+        style.press_shake_duration_ms = 360;
+        style.refusal_shake_duration_ms = 420;
+        for (unsigned levels = 0; levels <= LEVELS_ALL; ++levels) {
+            for (int trigger = 0; trigger < 4; ++trigger) {
+                rmgui_element_motion_t m;
+                rmgui_element_motion_init(&m, &style);
+                if ((trigger & 1) && rmgui_element_motion_shake(&m, &style) != 0)
+                    still = 0;
+                if ((trigger & 2) && rmgui_element_motion_refuse(&m, &style, 99u) != 0)
+                    still = 0;
+                if (levels == 0 && rmgui_element_motion_is_moving(&m))
+                    still = 0;
+                rmgui_element_motion_set_levels(&m, levels);
+                for (int ms = 0; ms <= 1500; ms += FRAME_MS) {
+                    visual_t v = visual_of(&m, &style, SCALES[s]);
+                    if (v.flags != 0 || v.t.offset_x_q16 != 0 || v.t.scale_x_q16 != ONE ||
+                        v.t.scale_y_q16 != ONE || v.shadow.color.a != 0)
+                        ok = 0;
+                    (void)rmgui_element_motion_step(&m, &style, FRAME_MS);
+                }
+            }
+        }
+    }
+    expect(shape, "builtin TAB motion is MOTION_DEFAULT-shaped", "");
+    expect(ok, "a zero-motion style yields visual 0 for every input", "");
+    expect(still, "zero-amplitude shakes never start", "");
+}
+
+/* ------------------------------------------------------------- shake */
+
+/*
+ * A shake or refusal alone: every frame's visual is a whole-pixel x offset
+ * at scale ONE, opacity 255, rotation 0 and no shadow, and an all-zero
+ * layer (direct path only) accepts it; some frame is off 0 and the offset
+ * returns to 0 once the duration ends; moving is 1 exactly while a step
+ * still advances the shake. Catches a sub-pixel (surface path) offset, a
+ * shake that also pops, a decay that never reaches 0, or a moving that
+ * ignores a running shake (the host stops waking mid-shake).
+ */
+static void check_shake_direct(void)
+{
+    rmgui_style_motion_resolved_t style;
+    rmgui_fb_t fb;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 150, &style) != 0 ||
+        rmgui_fb_alloc(&fb, 64, 32) != 0) {
+        expect(0, "shake: builtin BUTTON resolves and a fb allocates", "");
+        return;
+    }
+    for (int kind = 0; kind < 2; ++kind) {
+        rmgui_element_motion_t m;
+        int whole = 1, direct = 1, moved = 0, wakes = 1;
+        rmgui_element_motion_init(&m, &style);
+        if (kind == 0)
+            rmgui_element_motion_shake(&m, &style);
+        else
+            rmgui_element_motion_refuse(&m, &style, 0x1234u);
+        for (int ms = 0; ms <= 600; ++ms) {
+            visual_t v = visual_of(&m, &style, 150);
+            rmgui_layer_t layer;
+            rmgui_layer_target_t target;
+            memset(&layer, 0, sizeof layer);
+            if ((v.flags & ~RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM) != 0 ||
+                v.t.offset_x_q16 % ONE != 0 || v.t.offset_y_q16 != 0 ||
+                v.t.scale_x_q16 != ONE || v.t.scale_y_q16 != ONE ||
+                v.t.rotation_turns_q16 != 0 || v.t.opacity != 255 || v.shadow.color.a != 0 ||
+                (v.flags != 0) != (v.t.offset_x_q16 != 0))
+                whole = 0;
+            if (rmgui_layer_begin(&layer, &fb, (rmgui_rect_t){16, 8, 24, 12},
+                                  (rmgui_rect_t){0, 0, 64, 32}, &v.t, NULL, &target) != 0 ||
+                target.fb != &fb)
+                direct = 0;
+            else
+                rmgui_layer_end(&layer);
+            if (v.t.offset_x_q16 != 0)
+                moved = 1;
+            int moving = rmgui_element_motion_is_moving(&m);
+            if (rmgui_element_motion_step(&m, &style, 1) != moving)
+                wakes = 0;
+        }
+        const char *name = kind == 0 ? "shake" : "refusal";
+        expect(whole, "a shake alone is a whole-pixel x offset, scale ONE, no shadow", name);
+        expect(direct, "a shake alone stays on the layer's direct path", name);
+        expect(wakes, "moving is 1 exactly while the shake advances", name);
+        expect(moved && visual_of(&m, &style, 150).flags == 0 &&
+                   !rmgui_element_motion_is_moving(&m),
+               "a shake moves, then ends at offset 0", name);
+    }
+    rmgui_fb_free(&fb);
+}
+
+/*
+ * At every crest of the 72 ms wave (elapsed 18 + 72k ms, where the sine is
+ * exactly ONE) the shake's offset is its amplitude times 1 - OUT_QUAD of
+ * elapsed over the duration. Catches a linear decay, a wave of another
+ * period or phase, or an amplitude left in logical px.
+ */
+static void check_shake_envelope(void)
+{
+    rmgui_style_motion_resolved_t style;
+    rmgui_element_motion_t m;
+    unsigned elapsed = 0;
+    int ok = 1, crests = 0;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 150, &style) != 0) {
+        expect(0, "envelope: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_motion_init(&m, &style);
+    rmgui_element_motion_shake(&m, &style);
+    for (unsigned crest = 18; crest < style.press_shake_duration_ms; crest += 72) {
+        (void)rmgui_element_motion_step(&m, &style, (uint16_t)(crest - elapsed));
+        elapsed = crest;
+        int32_t decay = ONE - rmgui_motion_ease(RMGUI_MOTION_EASE_OUT_QUAD, crest,
+                                                style.press_shake_duration_ms);
+        int32_t want = rmgui_motion_mix(0, style.press_shake_amplitude_px, decay);
+        if (visual_of(&m, &style, 150).t.offset_x_q16 != want * ONE)
+            ok = 0;
+        ++crests;
+    }
+    expect(ok && crests >= 3, "shake crests follow amplitude * (1 - OUT_QUAD)", "");
+}
+
+/* A shake of amplitude 40 px and duration_ms under builtin BUTTON at 100%,
+ * started and stepped to since_ms. */
+static int shake_until(rmgui_element_motion_t *m, rmgui_style_motion_resolved_t *style,
+                       uint16_t duration_ms, uint16_t since_ms)
+{
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, style) != 0)
+        return -1;
+    style->press_shake_amplitude_px = 40;
+    style->press_shake_duration_ms = duration_ms;
+    rmgui_element_motion_init(m, style);
+    if (rmgui_element_motion_shake(m, style) != 1)
+        return -1;
+    (void)rmgui_element_motion_step(m, style, since_ms);
+    return 0;
+}
+
+/*
+ * A duration edit mid-shake (360 -> 720 ms) retimes the envelope to the
+ * same fraction while the wave phase keeps counting from the trigger: at
+ * each crest just after the edit the offset is 40 * (1 - OUT_QUAD(2e + 1 of
+ * 720)) for the pre-edit elapsed e. The retimed shake then ends exactly
+ * when its remaining envelope runs out; 1 ms partitions after the edit
+ * leave the state one step does; a shake cut to 0 ms, or one already
+ * finished, stays finished. Catches a phase read from the retimed elapsed
+ * (the crest lands mid-wave), a duration edit that is ignored (ends at 360)
+ * or restarts the shake (ends at 881), and a finished shake revived.
+ */
+static void check_shake_retime(void)
+{
+    static const uint16_t CRESTS[] = {90, 162, 234};
+    rmgui_style_motion_resolved_t style, longer;
+    rmgui_element_motion_t m;
+    int crest_ok = 1;
+    for (size_t i = 0; i < sizeof CRESTS / sizeof CRESTS[0]; ++i) {
+        if (shake_until(&m, &style, 360, (uint16_t)(CRESTS[i] - 1)) != 0) {
+            expect(0, "retime: builtin BUTTON shakes", "");
+            return;
+        }
+        longer = style;
+        longer.press_shake_duration_ms = 720;
+        (void)rmgui_element_motion_step(&m, &longer, 1);
+        int32_t decay = ONE - rmgui_motion_ease(RMGUI_MOTION_EASE_OUT_QUAD,
+                                                2u * (CRESTS[i] - 1u) + 1u, 720);
+        if (visual_of(&m, &longer, 100).t.offset_x_q16 != rmgui_motion_mix(0, 40, decay) * ONE)
+            crest_ok = 0;
+    }
+    expect(crest_ok, "a retimed shake keeps its envelope fraction and wave phase", "");
+
+    rmgui_element_motion_t whole, ones;
+    int ends_ok = 1, parts_ok = 1;
+    (void)shake_until(&m, &style, 360, 161);
+    longer = style;
+    longer.press_shake_duration_ms = 720;
+    whole = ones = m;
+    (void)rmgui_element_motion_step(&whole, &longer, 300);
+    for (int ms = 0; ms < 300; ++ms)
+        (void)rmgui_element_motion_step(&ones, &longer, 1);
+    if (!states_equal(&whole, &ones))
+        parts_ok = 0;
+    /* Envelope 161 -> 322 at the edit; it ends 398 ms later, 559 ms after
+     * the trigger. */
+    (void)rmgui_element_motion_step(&m, &longer, 558 - 161);
+    if (!rmgui_element_motion_is_moving(&m))
+        ends_ok = 0;
+    (void)rmgui_element_motion_step(&m, &longer, 1);
+    if (rmgui_element_motion_is_moving(&m) || visual_of(&m, &longer, 100).flags != 0)
+        ends_ok = 0;
+    expect(parts_ok, "steps after a retime are partition-invariant", "");
+    expect(ends_ok, "a retimed shake ends when its retimed envelope does", "");
+
+    rmgui_style_motion_resolved_t cut;
+    int finished_ok = 1;
+    (void)shake_until(&m, &style, 360, 100);
+    cut = style;
+    cut.press_shake_duration_ms = 0;
+    if (rmgui_element_motion_step(&m, &cut, 1) != 1 || rmgui_element_motion_is_moving(&m) ||
+        visual_of(&m, &cut, 100).flags != 0)
+        finished_ok = 0;
+    (void)shake_until(&m, &style, 360, 400);
+    longer = style;
+    longer.press_shake_duration_ms = 720;
+    if (rmgui_element_motion_step(&m, &longer, 16) != 0 || rmgui_element_motion_is_moving(&m))
+        finished_ok = 0;
+    expect(finished_ok, "a shake cut to 0 ms or already over stays finished", "");
+}
+
+/* ------------------------------------------------------------- shadow */
+
+/*
+ * Hover alone casts the ADD glow in the hover colour with no offset; lift
+ * held with hover casts the OVER lift shadow in the shadow colour, dropped
+ * below the element; a zero glow blur casts nothing. Catches the glow
+ * winning over the lift, the modes swapped, or a glow cast without blur.
+ */
+static void check_shadow_precedence(void)
+{
+    rmgui_style_motion_resolved_t style, no_blur;
+    rmgui_element_motion_t m;
+    visual_t v;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "shadow: builtin BUTTON resolves", "");
+        return;
+    }
+    expect(style.hover_glow.a > 0 && style.hover_glow_blur_px > 0 && style.lift_shadow.a > 0,
+           "builtin BUTTON authors both a glow and a lift shadow", "");
+    rmgui_element_motion_init(&m, &style);
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    run(&m, &style, 400);
+    v = visual_of(&m, &style, 100);
+    expect((v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) && v.shadow.mode == RMGUI_DRAW_MODE_ADD &&
+               v.shadow.color.r == style.hover_glow.r && v.shadow.color.a > 0 &&
+               v.shadow.offset_y == 0 && v.shadow.blur_px == style.hover_glow_blur_px &&
+               v.shadow.corner_radius == CORNER_PX,
+           "hover alone casts the ADD glow", "");
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER | RMGUI_ELEMENT_MOTION_LIFTED);
+    run(&m, &style, 400);
+    v = visual_of(&m, &style, 100);
+    expect((v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) && v.shadow.mode == RMGUI_DRAW_MODE_OVER &&
+               v.shadow.color.r == style.lift_shadow.r &&
+               v.shadow.color.g == style.lift_shadow.g && v.shadow.color.a > 0 &&
+               v.shadow.offset_y >= 2 && v.shadow.blur_px == style.lift_shadow_blur_px,
+           "lift beats hover for the shadow", "");
+    no_blur = style;
+    no_blur.hover_glow_blur_px = 0;
+    rmgui_element_motion_init(&m, &no_blur);
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    run(&m, &no_blur, 400);
+    v = visual_of(&m, &no_blur, 100);
+    expect(!(v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) && v.shadow.color.a == 0,
+           "a zero glow blur casts no glow", "");
+}
+
+/* ------------------------------------------------------------- constants */
+
+/*
+ * Mid-rise, one 1 ms step under stiffer, less damped constants moves the
+ * hover spring by nearly what the old constants would (velocity kept) and
+ * the new constants are in force. Catches a re-init that zeroes velocity
+ * (the step barely moves) or snaps the position (a jump), and constants
+ * that are never re-applied.
+ */
+static void check_live_constants(void)
+{
+    rmgui_style_motion_resolved_t style, springy;
+    rmgui_element_motion_t m, old_step, new_step;
+    if (builtin_motion(RMGUI_STYLE_CLASS_TAB, 100, &style) != 0) {
+        expect(0, "constants: builtin TAB resolves", "");
+        return;
+    }
+    springy = style;
+    springy.spring_stiffness = (uint16_t)(style.spring_stiffness * 2);
+    springy.spring_damping = (uint16_t)(style.spring_damping / 2);
+    rmgui_element_motion_init(&m, &style);
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    run(&m, &style, 48);
+    old_step = m;
+    new_step = m;
+    (void)rmgui_element_motion_step(&old_step, &style, 1);
+    (void)rmgui_element_motion_step(&new_step, &springy, 1);
+    int32_t old_move = old_step.hover.value_q16 - m.hover.value_q16;
+    int32_t new_move = new_step.hover.value_q16 - m.hover.value_q16;
+    int32_t gap = new_move - old_move;
+    char detail[80];
+    snprintf(detail, sizeof detail, "old move %ld, new move %ld", (long)old_move,
+             (long)new_move);
+    expect(old_move > 2000 && gap < 1000 && gap > -1000,
+           "a live constant change keeps position and velocity", detail);
+    expect(new_step.hover.stiffness == springy.spring_stiffness &&
+               new_step.hover.damping == springy.spring_damping,
+           "step applies the style's current spring constants", "");
+}
+
+/* ------------------------------------------------------------- levels */
+
+/*
+ * Every level set, held for 1 s under a style with both shakes authored,
+ * never offsets the element, and holding nothing stays still. Catches a
+ * PRESSED level that implies the attention shake.
+ */
+static void check_levels_never_shake(void)
+{
+    rmgui_style_motion_resolved_t style;
+    int ok = 1;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "levels: builtin BUTTON resolves", "");
+        return;
+    }
+    expect(style.press_shake_amplitude_px > 0 && style.press_shake_duration_ms > 0,
+           "builtin BUTTON authors a press shake", "");
+    for (unsigned levels = 0; levels <= LEVELS_ALL; ++levels) {
+        rmgui_element_motion_t m;
+        rmgui_element_motion_init(&m, &style);
+        if (rmgui_element_motion_set_levels(&m, levels) != (levels != 0))
+            ok = 0;
+        if (levels == 0 && rmgui_element_motion_is_moving(&m))
+            ok = 0;
+        for (int ms = 0; ms <= 1000; ms += FRAME_MS) {
+            if (visual_of(&m, &style, 100).t.offset_x_q16 != 0)
+                ok = 0;
+            (void)rmgui_element_motion_step(&m, &style, FRAME_MS);
+        }
+    }
+    expect(ok, "set_levels alone never starts a shake", "");
+}
+
+/* ------------------------------------------------------------- progress */
+
+/*
+ * The channel query: NULL, zero, several bits or an unknown bit read 0;
+ * the envelopes read ONE until triggered, then OUT_QUAD of their elapsed
+ * time, ONE again once finished; the SHAKE and REFUSAL bits never act as
+ * levels. Each level's progress is the one its visual is mixed by, and it
+ * runs 0 -> ONE -> 0 through intermediate values even under a style that
+ * shows nothing. Catches a query that answers for the wrong spring, a
+ * progress read back from the visual (0 under a zero-motion style), a
+ * level that jumps when its style shows nothing, and set_levels taking
+ * the query bits as levels.
+ */
+static void check_progress(void)
+{
+    rmgui_style_motion_resolved_t style, still;
+    rmgui_element_motion_t m;
+    visual_t v;
+    int32_t p;
+    int ok = 1;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0 ||
+        builtin_motion(RMGUI_STYLE_CLASS_TAB, 100, &still) != 0) {
+        expect(0, "progress: builtin BUTTON and TAB resolve", "");
+        return;
+    }
+    rmgui_element_motion_init(&m, &style);
+    expect(rmgui_element_motion_progress(NULL, RMGUI_ELEMENT_MOTION_SHAKE) == 0 &&
+               rmgui_element_motion_progress(&m, 0) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE |
+                                                     RMGUI_ELEMENT_MOTION_REFUSAL) == 0 &&
+               rmgui_element_motion_progress(&m, 0x20u) == 0,
+           "NULL, no channel, two channels or an unknown bit read 0", "");
+    expect(rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_HOVER) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_PRESSED) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_LIFTED) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) == ONE &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) == ONE,
+           "at init the levels read 0 and the untriggered envelopes ONE", "");
+    expect(rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_SHAKE |
+                                                   RMGUI_ELEMENT_MOTION_REFUSAL) == 0 &&
+               !rmgui_element_motion_is_moving(&m) &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) == ONE,
+           "the SHAKE and REFUSAL bits are never levels", "");
+
+    rmgui_element_motion_shake(&m, &style);
+    rmgui_element_motion_refuse(&m, &style, 5u);
+    if (rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) != 0 ||
+        rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) != 0)
+        ok = 0;
+    run(&m, &style, 96);
+    if (rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) !=
+            rmgui_motion_ease(RMGUI_MOTION_EASE_OUT_QUAD, 96, style.press_shake_duration_ms) ||
+        rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) !=
+            rmgui_motion_ease(RMGUI_MOTION_EASE_OUT_QUAD, 96, style.refusal_shake_duration_ms))
+        ok = 0;
+    run(&m, &style, 2000);
+    if (rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) != ONE ||
+        rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) != ONE)
+        ok = 0;
+    expect(ok, "an envelope reads 0 when triggered, OUT_QUAD while running, ONE when done", "");
+
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    run(&m, &style, 48);
+    v = visual_of(&m, &style, 100);
+    p = rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    expect(p > 0 && p < ONE && v.shadow.color.a == rmgui_motion_mix(0, style.hover_glow.a, p),
+           "HOVER reads the progress the glow alpha is mixed by", "");
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_PRESSED);
+    style.lift_scale_q16 = ONE;
+    run(&m, &style, 48);
+    v = visual_of(&m, &style, 100);
+    p = rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_PRESSED);
+    expect(p > 0 && p < ONE && v.t.scale_x_q16 == rmgui_motion_mix(ONE, style.press_pop_scale_q16, p),
+           "PRESSED reads the progress the pop scale is mixed by", "");
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_LIFTED);
+    run(&m, &style, 48);
+    v = visual_of(&m, &style, 100);
+    p = rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_LIFTED);
+    expect(p > 0 && p < ONE && v.shadow.color.a == rmgui_motion_mix(0, style.lift_shadow.a, p),
+           "LIFTED reads the progress the lift shadow alpha is mixed by", "");
+
+    ok = 1;
+    rmgui_element_motion_init(&m, &still);
+    rmgui_element_motion_set_levels(&m, LEVELS_ALL);
+    run(&m, &still, 48);
+    for (unsigned bit = RMGUI_ELEMENT_MOTION_HOVER; bit <= RMGUI_ELEMENT_MOTION_LIFTED; bit <<= 1) {
+        p = rmgui_element_motion_progress(&m, bit);
+        if (p <= 0 || p >= ONE)
+            ok = 0;
+    }
+    run(&m, &still, 2000);
+    for (unsigned bit = RMGUI_ELEMENT_MOTION_HOVER; bit <= RMGUI_ELEMENT_MOTION_LIFTED; bit <<= 1)
+        if (rmgui_element_motion_progress(&m, bit) != ONE)
+            ok = 0;
+    rmgui_element_motion_set_levels(&m, 0);
+    run(&m, &still, 2000);
+    for (unsigned bit = RMGUI_ELEMENT_MOTION_HOVER; bit <= RMGUI_ELEMENT_MOTION_LIFTED; bit <<= 1)
+        if (rmgui_element_motion_progress(&m, bit) != 0)
+            ok = 0;
+    expect(ok && visual_of(&m, &still, 100).flags == 0,
+           "levels progress smoothly under a style that shows nothing", "");
+}
+
+/* ------------------------------------------------------------- digest */
+
+static uint32_t fnv;
+
+static void hash_bytes(uint64_t value, int bytes)
+{
+    for (int i = 0; i < bytes; ++i) {
+        fnv ^= (uint8_t)(value >> (8 * i));
+        fnv *= 16777619u;
+    }
+}
+
+static void hash32(int32_t value)
+{
+    hash_bytes((uint32_t)value, 4);
+}
+
+static void hash_visual(const visual_t *v)
+{
+    hash32((int32_t)v->flags);
+    hash32(v->t.offset_x_q16);
+    hash32(v->t.scale_x_q16);
+    hash32(v->t.scale_y_q16);
+    hash32(v->shadow.offset_y);
+    hash32(v->shadow.blur_px);
+    hash_bytes(v->shadow.color.a, 1);
+    hash_bytes((uint64_t)v->shadow.mode, 1);
+}
+
+/* A fixed script of levels and triggers over BUTTON at two scales,
+ * serialised field by field, so the digest is independent of layout. */
+static int print_digest(void)
+{
+    static const int SCALES[] = {100, 250};
+    static const unsigned SCRIPT[] = {
+        RMGUI_ELEMENT_MOTION_HOVER, RMGUI_ELEMENT_MOTION_HOVER | RMGUI_ELEMENT_MOTION_PRESSED,
+        RMGUI_ELEMENT_MOTION_HOVER, LEVELS_ALL, RMGUI_ELEMENT_MOTION_LIFTED, 0,
+    };
+    fnv = 2166136261u;
+    for (size_t s = 0; s < sizeof SCALES / sizeof SCALES[0]; ++s) {
+        rmgui_style_motion_resolved_t style;
+        rmgui_element_motion_t m;
+        if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, SCALES[s], &style) != 0) {
+            printf("FAIL the digest scene's style did not resolve\n");
+            return 1;
+        }
+        rmgui_element_motion_init(&m, &style);
+        for (size_t i = 0; i < sizeof SCRIPT / sizeof SCRIPT[0]; ++i) {
+            rmgui_element_motion_set_levels(&m, SCRIPT[i]);
+            if (i == 1)
+                rmgui_element_motion_shake(&m, &style);
+            if (i == 4)
+                rmgui_element_motion_refuse(&m, &style, 0xC0FFEEu);
+            for (int frame = 0; frame < 40; ++frame) {
+                visual_t v;
+                hash_bytes((uint64_t)rmgui_element_motion_step(&m, &style, 13), 1);
+                hash_bytes((uint64_t)rmgui_element_motion_is_moving(&m), 1);
+                hash_bytes((uint64_t)rmgui_element_motion_is_at_rest(&m), 1);
+                v = visual_of(&m, &style, SCALES[s]);
+                hash_visual(&v);
+                for (unsigned bit = 1; bit <= RMGUI_ELEMENT_MOTION_REFUSAL; bit <<= 1)
+                    hash32(rmgui_element_motion_progress(&m, bit));
+            }
+        }
+    }
+    printf("digest=%08lx\n", (unsigned long)fnv);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[1], "--digest") == 0)
+        return print_digest();
+    if (argc != 1) {
+        fprintf(stderr, "usage: test-element_motion [--digest]\n");
+        return 2;
+    }
+    check_split_invariance();
+    check_rest();
+    check_zero_motion();
+    check_shake_direct();
+    check_shake_envelope();
+    check_shake_retime();
+    check_shadow_precedence();
+    check_live_constants();
+    check_levels_never_shake();
+    check_progress();
+    if (failures != 0)
+        return 1;
+    printf("element_motion: split invariance, rest, zero motion, direct shake, "
+           "shake envelope, shake retime, shadow precedence, live constants, level "
+           "contract and progress PASS\n");
+    return 0;
+}
