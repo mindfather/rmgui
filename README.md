@@ -13,18 +13,21 @@ the library arranges and paints. Headers and archive agree when
 
     rmgui/core       geom, fb, draw, font, text, style(+schema,KDL),
                      layout kernel, scroll, focus, input, paint
-    rmgui/effects    motion, layers, particles, backdrops — built on
-                     core's fb/draw/geom
+    rmgui/effects    motion, element motion, layers, particles,
+                     backdrops — built on core's fb/draw/geom
     rmgui/elements   the widget painters (button, choice, slider,
                      dropdown, list row, field, tab, context menu,
                      window frame) — built on core
     rmgui/rmgui.h    the umbrella: the whole public surface
 
-The one cross-module edge to know: `core/layout.h` includes
+Two cross-module edges to know. `core/layout.h` includes
 `effects/layer.h` and embeds its `rmgui_layer_transform_t` /
 `rmgui_layer_shadow_t` by value in every layout node's visual record —
 those two types are shared value types, part of the layout ABI wherever
-they are declared. `rmgui.h` includes core, then elements, then effects.
+they are declared. `effects/element_motion.h` includes `core/style.h`:
+it turns a class's resolved motion (`rmgui_style_motion_resolved_t`)
+into a layer transform and shadow. `rmgui.h` includes core, then
+elements, then effects.
 
 ## The fastest way in
 
