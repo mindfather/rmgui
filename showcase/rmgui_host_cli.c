@@ -468,6 +468,12 @@ static void receipt(void)
     (void)snprintf(line, sizeof line, "SETTINGS %s",
                    rmgui_showcase_settings_line());
     emit(line);
+    for (i = 0; i < rmgui_showcase_anim_count(); ++i) {
+        (void)snprintf(line, sizeof line, "ANIM %s", rmgui_showcase_anim_line(i));
+        emit(line);
+    }
+    (void)snprintf(line, sizeof line, "ANIMS %s", rmgui_showcase_anims_line());
+    emit(line);
     (void)snprintf(line, sizeof line, "CLOCK %s", rmgui_showcase_clock_line());
     emit(line);
     (void)snprintf(line, sizeof line, "SCALE %s", rmgui_showcase_scale_line());

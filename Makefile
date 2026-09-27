@@ -155,8 +155,8 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
     showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_specimens.c \
-    showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_input.c \
-    showcase/rmgui_showcase_receipts.c
+    showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
+    showcase/rmgui_showcase_input.c showcase/rmgui_showcase_receipts.c
 # Every showcase frame stays small: page state lives in `g`, never on the
 # stack, which is what keeps the wasm host inside its default stack.
 SHOWCASE_CFLAGS = -Wframe-larger-than=4096

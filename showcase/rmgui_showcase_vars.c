@@ -690,6 +690,86 @@ int rmgui_showcase_reset(void)
 }
 
 /*
+ * The playful preset: authored interaction motion on every interactive
+ * class, its glows in the focus and accent tokens so a scheme recolours
+ * them. Every field it does not name keeps the builtin's value.
+ */
+static const char PRESET_KDL[] =
+    "schema 2\n"
+    "button {\n"
+    "    press-pop-scale-pct 106\n"
+    "    hover-glow-blur 8\n"
+    "    spring-preset springy\n"
+    "    hover-glow focus\n"
+    "}\n"
+    "dropdown {\n"
+    "    refusal-shake-amplitude 6\n"
+    "    refusal-shake-duration-ms 360\n"
+    "    press-pop-scale-pct 104\n"
+    "    hover-glow-blur 6\n"
+    "    hover-glow focus\n"
+    "}\n"
+    "slider {\n"
+    "    press-pop-scale-pct 102\n"
+    "    hover-glow-blur 6\n"
+    "    hover-glow accent\n"
+    "}\n"
+    "choice {\n"
+    "    refusal-shake-amplitude 6\n"
+    "    refusal-shake-duration-ms 360\n"
+    "    press-pop-scale-pct 110\n"
+    "    hover-glow-blur 6\n"
+    "    spring-preset springy\n"
+    "    hover-glow accent\n"
+    "}\n"
+    "list-row {\n"
+    "    press-pop-scale-pct 102\n"
+    "    hover-glow-blur 4\n"
+    "    hover-glow accent\n"
+    "}\n"
+    "text-field {\n"
+    "    refusal-shake-amplitude 6\n"
+    "    refusal-shake-duration-ms 360\n"
+    "    hover-glow-blur 4\n"
+    "    hover-glow focus\n"
+    "}\n"
+    "tab {\n"
+    "    press-pop-scale-pct 104\n"
+    "    hover-glow-blur 6\n"
+    "    hover-glow accent\n"
+    "}\n"
+    "window {\n"
+    "    lift-scale-pct 103\n"
+    "    lift-shadow-blur 10\n"
+    "    lift-shadow 0 0 0 140\n"
+    "}\n";
+
+static rmgui_style_snapshot_t preset;
+
+int install_preset(void)
+{
+    char error[RMGUI_STYLE_ERROR_CAP];
+
+    error[0] = '\0';
+    if (rmgui_style_decode_kdl(PRESET_KDL, sizeof PRESET_KDL - 1u, &preset, error,
+                               sizeof error) != 0 ||
+        rmgui_style_validate(&preset, error, sizeof error) != 0) {
+        note_diagnostic(error[0] != '\0' ? error : "the preset declaration was rejected");
+        return -1;
+    }
+    g.style = preset;
+    g.scheme = (rmgui_style_scheme_t)g.style.scheme;
+    g.style_generation = 1;
+    g.baseline = g.style;
+    return 0;
+}
+
+const rmgui_style_snapshot_t *preset_declaration(void)
+{
+    return &preset;
+}
+
+/*
  * A scheme changes named tokens, not authored template colours or motion.
  * RESET adopts that palette while preserving the baseline's other declarations.
  */

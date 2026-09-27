@@ -835,6 +835,7 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     if (g.ready)
         rmgui_showcase_shutdown();
     memset(&g, 0, sizeof g);
+    anim_reset();
     g.scale_percent = scale_percent;
     exhibit_reset();
     /* The font takes caller-supplied bytes: this host reads its interface
@@ -852,10 +853,8 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, &g.font);
     /* The declaration the page boots with, which is also what RESET
      * restores. */
-    g.style = *rmgui_style_builtin();
-    g.scheme = (rmgui_style_scheme_t)g.style.scheme;
-    g.style_generation = 1;
-    g.baseline = g.style;
+    if (install_preset() != 0)
+        return -1;
     g.page = 0;
     g.group = 1; /* the live page's own template, not the shared tokens */
     g.hover_node = -1;
@@ -884,6 +883,7 @@ void rmgui_showcase_shutdown(void)
     rmgui_font_fini(&g.font);
     rmgui_fb_free(&g.fb);
     rmgui_fb_free(&g.pattern);
+    anim_reset();
     memset(&g, 0, sizeof g);
 }
 
@@ -1094,20 +1094,22 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
 {
     unsigned (*step)(uint16_t) = NULL;
     unsigned page_wake = 0;
+    unsigned anim_wake = 0;
     uint32_t left = dt_ms;
 
     if (!g.ready)
         return 0;
     step = PAGES[g.page].hooks->advance;
-    /* The hook takes at most UINT16_MAX ms per call: dt_ms / UINT16_MAX + 1
+    /* The hooks take at most UINT16_MAX ms per call: dt_ms / UINT16_MAX + 1
      * turns at most. */
     do {
         uint16_t chunk = left > UINT16_MAX ? (uint16_t)UINT16_MAX : (uint16_t)left;
         g.clock_ms += chunk;
         left -= chunk;
         page_wake = step != NULL ? step(chunk) : 0u;
+        anim_wake = anim_advance(chunk);
     } while (left > 0);
-    return earlier_wake(page_wake, caret_wake());
+    return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());
 }
 
 void rmgui_showcase_seed(uint32_t seed)
