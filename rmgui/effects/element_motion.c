@@ -90,40 +90,80 @@ void rmgui_element_motion_init(rmgui_element_motion_t *m,
     spring_rest_at_zero(&m->lift, style);
     m->shake = (rmgui_motion_tween_t){0, 0, RMGUI_MOTION_EASE_OUT_QUAD};
     m->refusal = (rmgui_motion_tween_t){0, 0, RMGUI_MOTION_EASE_OUT_QUAD};
+    m->shake_ms = 0;
+    m->refusal_ms = 0;
     m->refusal_seed = 0;
     m->levels = 0;
 }
 
-void rmgui_element_motion_set_levels(rmgui_element_motion_t *m, unsigned levels)
+int rmgui_element_motion_set_levels(rmgui_element_motion_t *m, unsigned levels)
 {
-    if (m == NULL)
-        return;
-    m->levels = levels & LEVELS_ALL;
-    m->hover.target_q16 = (m->levels & RMGUI_ELEMENT_MOTION_HOVER) ? PROGRESS_UNITS * ONE : 0;
-    m->press.target_q16 = (m->levels & RMGUI_ELEMENT_MOTION_PRESSED) ? PROGRESS_UNITS * ONE : 0;
-    m->lift.target_q16 = (m->levels & RMGUI_ELEMENT_MOTION_LIFTED) ? PROGRESS_UNITS * ONE : 0;
+    unsigned held = levels & LEVELS_ALL;
+    if (m == NULL || m->levels == held)
+        return 0;
+    m->levels = held;
+    m->hover.target_q16 = (held & RMGUI_ELEMENT_MOTION_HOVER) ? PROGRESS_UNITS * ONE : 0;
+    m->press.target_q16 = (held & RMGUI_ELEMENT_MOTION_PRESSED) ? PROGRESS_UNITS * ONE : 0;
+    m->lift.target_q16 = (held & RMGUI_ELEMENT_MOTION_LIFTED) ? PROGRESS_UNITS * ONE : 0;
+    return 1;
 }
 
-void rmgui_element_motion_shake(rmgui_element_motion_t *m,
-                                const rmgui_style_motion_resolved_t *style)
+int rmgui_element_motion_shake(rmgui_element_motion_t *m,
+                               const rmgui_style_motion_resolved_t *style)
 {
     if (m == NULL || style == NULL || style->press_shake_amplitude_px == 0 ||
         style->press_shake_duration_ms == 0)
-        return;
+        return 0;
     m->shake = (rmgui_motion_tween_t){0, style->press_shake_duration_ms,
                                       RMGUI_MOTION_EASE_OUT_QUAD};
+    m->shake_ms = 0;
+    return 1;
 }
 
-void rmgui_element_motion_refuse(rmgui_element_motion_t *m,
-                                 const rmgui_style_motion_resolved_t *style,
-                                 uint32_t seed)
+int rmgui_element_motion_refuse(rmgui_element_motion_t *m,
+                                const rmgui_style_motion_resolved_t *style,
+                                uint32_t seed)
 {
     if (m == NULL || style == NULL || style->refusal_shake_amplitude_px == 0 ||
         style->refusal_shake_duration_ms == 0)
-        return;
+        return 0;
     m->refusal = (rmgui_motion_tween_t){0, style->refusal_shake_duration_ms,
                                         RMGUI_MOTION_EASE_OUT_QUAD};
+    m->refusal_ms = 0;
     m->refusal_seed = seed;
+    return 1;
+}
+
+/* Gives `t` the authored duration_ms keeping a running envelope's fraction
+ * (elapsed scaled by new / old, rounded); a finished envelope, or one
+ * retimed to 0 ms, is finished at the new duration. Returns 1 when it
+ * changed a running envelope. */
+static int retime(rmgui_motion_tween_t *t, uint16_t duration_ms)
+{
+    int running = tween_running(t);
+    if (t->duration_ms == duration_ms)
+        return 0;
+    if (running && duration_ms != 0)
+        t->elapsed_ms = (uint32_t)(((uint64_t)t->elapsed_ms * duration_ms +
+                                    t->duration_ms / 2) / t->duration_ms);
+    else
+        t->elapsed_ms = duration_ms;
+    t->duration_ms = duration_ms;
+    return running;
+}
+
+/* Advances a shake's envelope by dt_ms and its phase counter by exactly as
+ * much as the envelope moved, so both are partition-invariant. Returns 1
+ * when the envelope moved. */
+static int shake_step(rmgui_motion_tween_t *t, uint32_t *phase_ms, uint16_t dt_ms)
+{
+    uint32_t before = t->elapsed_ms;
+    uint32_t moved;
+    if (!rmgui_motion_tween_step(t, dt_ms))
+        return 0;
+    moved = t->elapsed_ms - before;
+    *phase_ms = *phase_ms > UINT32_MAX - moved ? UINT32_MAX : *phase_ms + moved;
+    return 1;
 }
 
 int rmgui_element_motion_step(rmgui_element_motion_t *m,
@@ -136,15 +176,17 @@ int rmgui_element_motion_step(rmgui_element_motion_t *m,
     apply_constants(&m->hover, style);
     apply_constants(&m->press, style);
     apply_constants(&m->lift, style);
+    changed |= retime(&m->shake, style->press_shake_duration_ms);
+    changed |= retime(&m->refusal, style->refusal_shake_duration_ms);
     changed |= rmgui_motion_spring_step(&m->hover, dt_ms);
     changed |= rmgui_motion_spring_step(&m->press, dt_ms);
     changed |= rmgui_motion_spring_step(&m->lift, dt_ms);
-    changed |= rmgui_motion_tween_step(&m->shake, dt_ms);
-    changed |= rmgui_motion_tween_step(&m->refusal, dt_ms);
+    changed |= shake_step(&m->shake, &m->shake_ms, dt_ms);
+    changed |= shake_step(&m->refusal, &m->refusal_ms, dt_ms);
     return changed;
 }
 
-int rmgui_element_motion_moving(const rmgui_element_motion_t *m)
+int rmgui_element_motion_is_moving(const rmgui_element_motion_t *m)
 {
     if (m == NULL)
         return 0;
@@ -153,12 +195,12 @@ int rmgui_element_motion_moving(const rmgui_element_motion_t *m)
            tween_running(&m->refusal);
 }
 
-int rmgui_element_motion_at_rest(const rmgui_element_motion_t *m)
+int rmgui_element_motion_is_at_rest(const rmgui_element_motion_t *m)
 {
     if (m == NULL)
         return 0;
     return m->levels == 0 && m->hover.target_q16 == 0 && m->press.target_q16 == 0 &&
-           m->lift.target_q16 == 0 && !rmgui_element_motion_moving(m);
+           m->lift.target_q16 == 0 && !rmgui_element_motion_is_moving(m);
 }
 
 /* A wave of `amplitude` device px decaying with `t` (1 - its curve). */
@@ -174,7 +216,7 @@ static int shake_px(const rmgui_element_motion_t *m,
     int32_t turns;
     if (!tween_running(&m->shake))
         return 0;
-    turns = (int32_t)((m->shake.elapsed_ms % SHAKE_PERIOD_MS) * ONE / SHAKE_PERIOD_MS);
+    turns = (int32_t)((m->shake_ms % SHAKE_PERIOD_MS) * ONE / SHAKE_PERIOD_MS);
     return decaying_px(&m->shake, style->press_shake_amplitude_px, rmgui_motion_sine(turns));
 }
 
@@ -184,7 +226,7 @@ static int refusal_px(const rmgui_element_motion_t *m,
     int32_t x;
     if (!tween_running(&m->refusal))
         return 0;
-    x = (int32_t)((uint64_t)m->refusal.elapsed_ms * ONE / REFUSAL_CELL_MS);
+    x = clamp((int64_t)m->refusal_ms * ONE / REFUSAL_CELL_MS, 0, INT32_MAX);
     return decaying_px(&m->refusal, style->refusal_shake_amplitude_px,
                        rmgui_motion_noise(m->refusal_seed, x));
 }

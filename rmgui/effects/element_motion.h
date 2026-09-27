@@ -39,7 +39,8 @@
  */
 typedef struct {
     rmgui_motion_spring_t hover, press, lift; /* progress on a scaled target */
-    rmgui_motion_tween_t shake, refusal;      /* elapsed since the trigger */
+    rmgui_motion_tween_t shake, refusal;      /* decay envelope of each shake */
+    uint32_t shake_ms, refusal_ms;            /* wave phase: ms since the trigger */
     uint32_t refusal_seed;
     unsigned levels;
 } rmgui_element_motion_t;
@@ -57,40 +58,48 @@ void rmgui_element_motion_init(rmgui_element_motion_t *m,
  * Holds exactly `levels` (a bitwise OR of the RMGUI_ELEMENT_MOTION_ level
  * flags; other bits are ignored): each held level's spring heads to full
  * progress, each released one back to 0. Sets spring targets only; never
- * starts a shake. NULL m: no-op.
+ * starts a shake. Returns 1 when the held levels changed, 0 otherwise
+ * (including NULL m).
  */
-void rmgui_element_motion_set_levels(rmgui_element_motion_t *m, unsigned levels);
+int rmgui_element_motion_set_levels(rmgui_element_motion_t *m, unsigned levels);
 
 /*
  * Starts the attention shake from its beginning (restarting one already
- * running): a sine wave of 72 ms period and press_shake_amplitude_px device
- * px, decaying to 0 as 1 - OUT_QUAD over press_shake_duration_ms. The
- * duration is read now; the amplitude is read by each visual. Only the host
- * triggers it; PRESSED never implies it. No-op when the amplitude or the
+ * running): a sine wave of 72 ms period, phase counted from the trigger,
+ * and press_shake_amplitude_px device px, decaying to 0 as 1 - OUT_QUAD
+ * over press_shake_duration_ms. The amplitude is read by each visual; the
+ * duration is read now and by each step (see rmgui_element_motion_step).
+ * Only the host triggers it; PRESSED never implies it. Returns 1 when it
+ * started the shake; 0, changing nothing, when the amplitude or the
  * duration is 0, or m or style is NULL.
  */
-void rmgui_element_motion_shake(rmgui_element_motion_t *m,
-                                const rmgui_style_motion_resolved_t *style);
+int rmgui_element_motion_shake(rmgui_element_motion_t *m,
+                               const rmgui_style_motion_resolved_t *style);
 
 /*
  * Starts the refusal shake from its beginning (restarting one already
- * running): value noise of `seed`, one lattice cell per 36 ms, of
- * refusal_shake_amplitude_px device px, decaying to 0 as 1 - OUT_QUAD over
- * refusal_shake_duration_ms. The duration is read now; the amplitude is read
- * by each visual. No-op when the amplitude or the duration is 0, or m or
- * style is NULL.
+ * running): value noise of `seed`, one lattice cell per 36 ms counted from
+ * the trigger, of refusal_shake_amplitude_px device px, decaying to 0 as
+ * 1 - OUT_QUAD over refusal_shake_duration_ms. The amplitude is read by
+ * each visual; the duration is read now and by each step. Returns 1 when it
+ * started the shake; 0, changing nothing, when the amplitude or the
+ * duration is 0, or m or style is NULL.
  */
-void rmgui_element_motion_refuse(rmgui_element_motion_t *m,
-                                 const rmgui_style_motion_resolved_t *style,
-                                 uint32_t seed);
+int rmgui_element_motion_refuse(rmgui_element_motion_t *m,
+                                const rmgui_style_motion_resolved_t *style,
+                                uint32_t seed);
 
 /*
- * Advances *m by dt_ms. First re-applies style's spring constants (clamped
- * as at init) keeping each spring's position and velocity, so a live style
- * edit takes effect without a jump. Returns 1 when a spring or a shake
- * advanced, 0 otherwise (all at rest, dt 0, or m or style NULL). Stepping by
- * a then by b under one style leaves exactly the state stepping by a + b
- * leaves.
+ * Advances *m by dt_ms. First applies the style's current values without a
+ * jump: re-applies its spring constants (clamped as at init) keeping each
+ * spring's position and velocity, and retimes each running shake whose
+ * authored duration changed so its envelope keeps the same fraction
+ * (elapsed scaled by new / old, rounded) while its wave phase keeps
+ * counting from the trigger; a shake retimed to 0 ms, or already finished,
+ * is finished. Returns 1 when a spring or a shake advanced or a running
+ * shake was retimed, 0 otherwise (all at rest with no retime, dt 0 with no
+ * retime, or m or style NULL). Stepping by a then by b under
+ * one style leaves exactly the state stepping by a + b leaves.
  */
 int rmgui_element_motion_step(rmgui_element_motion_t *m,
                               const rmgui_style_motion_resolved_t *style,
@@ -101,14 +110,14 @@ int rmgui_element_motion_step(rmgui_element_motion_t *m,
  * host may then drop the state (a fresh init with the same style is
  * equivalent). 0 otherwise, or for NULL.
  */
-int rmgui_element_motion_at_rest(const rmgui_element_motion_t *m);
+int rmgui_element_motion_is_at_rest(const rmgui_element_motion_t *m);
 
 /*
  * 1 when the next step of any dt > 0 would advance a spring or a shake, so
  * the visual may change and the host should keep waking; 0 guarantees no
  * step changes the visual until a level or trigger changes. NULL: 0.
  */
-int rmgui_element_motion_moving(const rmgui_element_motion_t *m);
+int rmgui_element_motion_is_moving(const rmgui_element_motion_t *m);
 
 /* Visual flag: *t is not the identity (an offset or a scale). */
 #define RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM 0x1u

@@ -90,7 +90,8 @@ static int states_equal(const rmgui_element_motion_t *a, const rmgui_element_mot
 {
     return springs_equal(&a->hover, &b->hover) && springs_equal(&a->press, &b->press) &&
            springs_equal(&a->lift, &b->lift) && tweens_equal(&a->shake, &b->shake) &&
-           tweens_equal(&a->refusal, &b->refusal) && a->refusal_seed == b->refusal_seed &&
+           tweens_equal(&a->refusal, &b->refusal) && a->shake_ms == b->shake_ms &&
+           a->refusal_ms == b->refusal_ms && a->refusal_seed == b->refusal_seed &&
            a->levels == b->levels;
 }
 
@@ -182,24 +183,26 @@ static void check_rest(void)
         return;
     }
     rmgui_element_motion_init(&m, &style);
-    expect(rmgui_element_motion_at_rest(&m) && !rmgui_element_motion_moving(&m) &&
+    expect(rmgui_element_motion_is_at_rest(&m) && !rmgui_element_motion_is_moving(&m) &&
                visual_of(&m, &style, 100).flags == 0,
            "a fresh state is at rest, still and plain", "");
-    rmgui_element_motion_set_levels(&m, LEVELS_ALL);
-    rmgui_element_motion_shake(&m, &style);
-    rmgui_element_motion_refuse(&m, &style, 7u);
-    expect(!rmgui_element_motion_at_rest(&m) && rmgui_element_motion_moving(&m),
+    expect(rmgui_element_motion_set_levels(&m, LEVELS_ALL) == 1 &&
+               rmgui_element_motion_set_levels(&m, LEVELS_ALL | 0x80u) == 0 &&
+               rmgui_element_motion_shake(&m, &style) == 1 &&
+               rmgui_element_motion_refuse(&m, &style, 7u) == 1,
+           "set_levels reports a change only; authored shakes report they started", "");
+    expect(!rmgui_element_motion_is_at_rest(&m) && rmgui_element_motion_is_moving(&m),
            "held levels and running shakes are neither at rest nor still", "");
     for (int phase = 0; phase < 2; ++phase) {
         int consistent = 1, settled_ms = -1;
         for (int ms = 0; ms < 3000; ms += FRAME_MS) {
-            int moving = rmgui_element_motion_moving(&m);
+            int moving = rmgui_element_motion_is_moving(&m);
             visual_t before = visual_of(&m, &style, 100);
             int stepped = rmgui_element_motion_step(&m, &style, FRAME_MS);
             visual_t after = visual_of(&m, &style, 100);
             if (stepped != moving || (!moving && !visuals_equal(&before, &after)))
                 consistent = 0;
-            if (!rmgui_element_motion_moving(&m) && settled_ms < 0)
+            if (!rmgui_element_motion_is_moving(&m) && settled_ms < 0)
                 settled_ms = ms;
         }
         expect(consistent, "step changes exactly while moving; still means an unchanged visual",
@@ -208,16 +211,16 @@ static void check_rest(void)
                phase == 0 ? "held" : "released");
         if (phase == 0) {
             visual_t held = visual_of(&m, &style, 100);
-            expect(!rmgui_element_motion_at_rest(&m) && held.t.offset_x_q16 == 0 &&
+            expect(!rmgui_element_motion_is_at_rest(&m) && held.t.offset_x_q16 == 0 &&
                        held.t.scale_x_q16 > ONE && (held.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW),
                    "settled while held: not at rest, shakes over, pop and lift shown", "");
             rmgui_element_motion_set_levels(&m, 0);
-            expect(rmgui_element_motion_moving(&m) && !rmgui_element_motion_at_rest(&m),
+            expect(rmgui_element_motion_is_moving(&m) && !rmgui_element_motion_is_at_rest(&m),
                    "releasing held levels starts motion", "");
         }
     }
     visual_t rest = visual_of(&m, &style, 100);
-    expect(rmgui_element_motion_at_rest(&m) && rest.flags == 0 &&
+    expect(rmgui_element_motion_is_at_rest(&m) && rest.flags == 0 &&
                rest.t.offset_x_q16 == identity.offset_x_q16 &&
                rest.t.scale_x_q16 == identity.scale_x_q16 &&
                rest.t.scale_y_q16 == identity.scale_y_q16 && rest.shadow.color.a == 0,
@@ -254,11 +257,11 @@ static void check_zero_motion(void)
             for (int trigger = 0; trigger < 4; ++trigger) {
                 rmgui_element_motion_t m;
                 rmgui_element_motion_init(&m, &style);
-                if (trigger & 1)
-                    rmgui_element_motion_shake(&m, &style);
-                if (trigger & 2)
-                    rmgui_element_motion_refuse(&m, &style, 99u);
-                if (levels == 0 && rmgui_element_motion_moving(&m))
+                if ((trigger & 1) && rmgui_element_motion_shake(&m, &style) != 0)
+                    still = 0;
+                if ((trigger & 2) && rmgui_element_motion_refuse(&m, &style, 99u) != 0)
+                    still = 0;
+                if (levels == 0 && rmgui_element_motion_is_moving(&m))
                     still = 0;
                 rmgui_element_motion_set_levels(&m, levels);
                 for (int ms = 0; ms <= 1500; ms += FRAME_MS) {
@@ -323,7 +326,7 @@ static void check_shake_direct(void)
                 rmgui_layer_end(&layer);
             if (v.t.offset_x_q16 != 0)
                 moved = 1;
-            int moving = rmgui_element_motion_moving(&m);
+            int moving = rmgui_element_motion_is_moving(&m);
             if (rmgui_element_motion_step(&m, &style, 1) != moving)
                 wakes = 0;
         }
@@ -332,7 +335,7 @@ static void check_shake_direct(void)
         expect(direct, "a shake alone stays on the layer's direct path", name);
         expect(wakes, "moving is 1 exactly while the shake advances", name);
         expect(moved && visual_of(&m, &style, 150).flags == 0 &&
-                   !rmgui_element_motion_moving(&m),
+                   !rmgui_element_motion_is_moving(&m),
                "a shake moves, then ends at offset 0", name);
     }
     rmgui_fb_free(&fb);
@@ -367,6 +370,92 @@ static void check_shake_envelope(void)
         ++crests;
     }
     expect(ok && crests >= 3, "shake crests follow amplitude * (1 - OUT_QUAD)", "");
+}
+
+/* A shake of amplitude 40 px and duration_ms under builtin BUTTON at 100%,
+ * started and stepped to since_ms. */
+static int shake_until(rmgui_element_motion_t *m, rmgui_style_motion_resolved_t *style,
+                       uint16_t duration_ms, uint16_t since_ms)
+{
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, style) != 0)
+        return -1;
+    style->press_shake_amplitude_px = 40;
+    style->press_shake_duration_ms = duration_ms;
+    rmgui_element_motion_init(m, style);
+    if (rmgui_element_motion_shake(m, style) != 1)
+        return -1;
+    (void)rmgui_element_motion_step(m, style, since_ms);
+    return 0;
+}
+
+/*
+ * A duration edit mid-shake (360 -> 720 ms) retimes the envelope to the
+ * same fraction while the wave phase keeps counting from the trigger: at
+ * each crest just after the edit the offset is 40 * (1 - OUT_QUAD(2e + 1 of
+ * 720)) for the pre-edit elapsed e. The retimed shake then ends exactly
+ * when its remaining envelope runs out; 1 ms partitions after the edit
+ * leave the state one step does; a shake cut to 0 ms, or one already
+ * finished, stays finished. Catches a phase read from the retimed elapsed
+ * (the crest lands mid-wave), a duration edit that is ignored (ends at 360)
+ * or restarts the shake (ends at 881), and a finished shake revived.
+ */
+static void check_shake_retime(void)
+{
+    static const uint16_t CRESTS[] = {90, 162, 234};
+    rmgui_style_motion_resolved_t style, longer;
+    rmgui_element_motion_t m;
+    int crest_ok = 1;
+    for (size_t i = 0; i < sizeof CRESTS / sizeof CRESTS[0]; ++i) {
+        if (shake_until(&m, &style, 360, (uint16_t)(CRESTS[i] - 1)) != 0) {
+            expect(0, "retime: builtin BUTTON shakes", "");
+            return;
+        }
+        longer = style;
+        longer.press_shake_duration_ms = 720;
+        (void)rmgui_element_motion_step(&m, &longer, 1);
+        int32_t decay = ONE - rmgui_motion_ease(RMGUI_MOTION_EASE_OUT_QUAD,
+                                                2u * (CRESTS[i] - 1u) + 1u, 720);
+        if (visual_of(&m, &longer, 100).t.offset_x_q16 != rmgui_motion_mix(0, 40, decay) * ONE)
+            crest_ok = 0;
+    }
+    expect(crest_ok, "a retimed shake keeps its envelope fraction and wave phase", "");
+
+    rmgui_element_motion_t whole, ones;
+    int ends_ok = 1, parts_ok = 1;
+    (void)shake_until(&m, &style, 360, 161);
+    longer = style;
+    longer.press_shake_duration_ms = 720;
+    whole = ones = m;
+    (void)rmgui_element_motion_step(&whole, &longer, 300);
+    for (int ms = 0; ms < 300; ++ms)
+        (void)rmgui_element_motion_step(&ones, &longer, 1);
+    if (!states_equal(&whole, &ones))
+        parts_ok = 0;
+    /* Envelope 161 -> 322 at the edit; it ends 398 ms later, 559 ms after
+     * the trigger. */
+    (void)rmgui_element_motion_step(&m, &longer, 558 - 161);
+    if (!rmgui_element_motion_is_moving(&m))
+        ends_ok = 0;
+    (void)rmgui_element_motion_step(&m, &longer, 1);
+    if (rmgui_element_motion_is_moving(&m) || visual_of(&m, &longer, 100).flags != 0)
+        ends_ok = 0;
+    expect(parts_ok, "steps after a retime are partition-invariant", "");
+    expect(ends_ok, "a retimed shake ends when its retimed envelope does", "");
+
+    rmgui_style_motion_resolved_t cut;
+    int finished_ok = 1;
+    (void)shake_until(&m, &style, 360, 100);
+    cut = style;
+    cut.press_shake_duration_ms = 0;
+    if (rmgui_element_motion_step(&m, &cut, 1) != 1 || rmgui_element_motion_is_moving(&m) ||
+        visual_of(&m, &cut, 100).flags != 0)
+        finished_ok = 0;
+    (void)shake_until(&m, &style, 360, 400);
+    longer = style;
+    longer.press_shake_duration_ms = 720;
+    if (rmgui_element_motion_step(&m, &longer, 16) != 0 || rmgui_element_motion_is_moving(&m))
+        finished_ok = 0;
+    expect(finished_ok, "a shake cut to 0 ms or already over stays finished", "");
 }
 
 /* ------------------------------------------------------------- shadow */
@@ -475,8 +564,9 @@ static void check_levels_never_shake(void)
     for (unsigned levels = 0; levels <= LEVELS_ALL; ++levels) {
         rmgui_element_motion_t m;
         rmgui_element_motion_init(&m, &style);
-        rmgui_element_motion_set_levels(&m, levels);
-        if (levels == 0 && rmgui_element_motion_moving(&m))
+        if (rmgui_element_motion_set_levels(&m, levels) != (levels != 0))
+            ok = 0;
+        if (levels == 0 && rmgui_element_motion_is_moving(&m))
             ok = 0;
         for (int ms = 0; ms <= 1000; ms += FRAME_MS) {
             if (visual_of(&m, &style, 100).t.offset_x_q16 != 0)
@@ -543,8 +633,8 @@ static int print_digest(void)
             for (int frame = 0; frame < 40; ++frame) {
                 visual_t v;
                 hash_bytes((uint64_t)rmgui_element_motion_step(&m, &style, 13), 1);
-                hash_bytes((uint64_t)rmgui_element_motion_moving(&m), 1);
-                hash_bytes((uint64_t)rmgui_element_motion_at_rest(&m), 1);
+                hash_bytes((uint64_t)rmgui_element_motion_is_moving(&m), 1);
+                hash_bytes((uint64_t)rmgui_element_motion_is_at_rest(&m), 1);
                 v = visual_of(&m, &style, SCALES[s]);
                 hash_visual(&v);
             }
@@ -567,13 +657,14 @@ int main(int argc, char **argv)
     check_zero_motion();
     check_shake_direct();
     check_shake_envelope();
+    check_shake_retime();
     check_shadow_precedence();
     check_live_constants();
     check_levels_never_shake();
     if (failures != 0)
         return 1;
     printf("element_motion: split invariance, rest, zero motion, direct shake, "
-           "shake envelope, shadow precedence, live constants and level contract "
-           "PASS\n");
+           "shake envelope, shake retime, shadow precedence, live constants and level "
+           "contract PASS\n");
     return 0;
 }
