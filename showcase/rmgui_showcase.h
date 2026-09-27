@@ -304,11 +304,13 @@ const char *rmgui_showcase_motion_line(void);
  * per element whose motion is in flight (index 0 up to
  * rmgui_showcase_anim_count() - 1; "" outside), in store order:
  *   `node=<tag>.<n> role=<role> class=<CLASS> levels=<h|-><p|-><l|->
- *    rest=<0|1> moving=<0|1> dx=<px> scale=<q16> shadow=<none|over|add>:<a>
- *    blur=<px> dy=<px> path=<plain|direct|surface|fallback>`,
- * where levels are the held hover, press and lift, rest and moving are the
- * element's rmgui_element_motion_is_at_rest and _is_moving, dx, scale and
- * shadow its rmgui_element_motion_visual (blur and dy 0 without a shadow),
+ *    hover=<q16> press=<q16> lift=<q16> rest=<0|1> moving=<0|1> dx=<px>
+ *    scale=<q16> shadow=<none|over|add>:<a> blur=<px> dy=<px>
+ *    path=<plain|direct|surface|fallback>`,
+ * where levels are the held hover, press and lift, hover, press and lift
+ * their rmgui_element_motion_progress, rest and moving the element's
+ * rmgui_element_motion_is_at_rest and _is_moving, dx, scale and shadow its
+ * rmgui_element_motion_visual (blur and dy 0 without a shadow),
  * and path how the last frame painted it. rmgui_showcase_anims_line is
  * `active=<n> fallback=<n> wake=<0|1>`: slots in use, elements painted
  * plainly although their motion had a visual since init (store full, layer

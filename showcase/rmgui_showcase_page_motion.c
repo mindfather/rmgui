@@ -244,44 +244,35 @@ static int32_t pulse_wave(void)
 }
 
 /* The driver's hover glow on the pulse, its alpha breathing with the pulse
- * wave. Returns how far the glow is on, Q16, recovered from the driver's
- * alpha (0 while the style casts no glow). */
-static int32_t pulse_glow(rmgui_layer_shadow_t *glow)
+ * wave. */
+static void pulse_glow(rmgui_layer_shadow_t *glow)
 {
     rmgui_layer_transform_t t;
-    int32_t on;
 
     (void)element_visual(&mo.pulse_motion, &t, glow);
-    if (glow->color.a == 0 || mo.motion.hover_glow.a == 0)
-        return 0;
-    on = (int32_t)((int64_t)glow->color.a * RMGUI_MOTION_ONE / mo.motion.hover_glow.a);
     glow->color.a =
         (uint8_t)(glow->color.a * rmgui_motion_mix(150, 255, pulse_wave()) / 255);
-    return on;
 }
 
 /* The pulse's face tinted toward the glow colour by the wave, as far as the
- * glow is `on` (Q16). */
-static rmgui_color_t pulse_face(rmgui_color_t face, int32_t on)
+ * driver's HOVER level has come on, whatever the glow's alpha or blur. */
+static rmgui_color_t pulse_face(rmgui_color_t face)
 {
+    int32_t on = SHOW(rmgui_element_motion_progress)(&mo.pulse_motion,
+                                                     RMGUI_ELEMENT_MOTION_HOVER);
     return SHOW(rmgui_motion_mix_color)(face, mo.motion.hover_glow,
                                         rmgui_motion_mix(0, pulse_wave() / 3, on));
 }
 
 /* The card's transform and shadow for its arranged rect `r`; 1 when the
- * shadow casts. The driver gives the lift's scale and shadow; the rise,
- * sway, grab pivot and slot offsets compose on top. The card holds no
- * PRESSED level, so the driver's scale is the lift's alone and the rise
- * follows the lift progress it recovers: a lift that does not grow the
- * card does not raise it. */
+ * shadow casts. The driver gives the lift's scale and shadow; the rise
+ * (by the driver's LIFTED progress, whatever the lift scale), sway, grab
+ * pivot and slot offsets compose on top. */
 static int card_transform(rmgui_rect_t r, rmgui_layer_transform_t *t,
                           rmgui_layer_shadow_t *shadow)
 {
     unsigned flags = element_visual(&mo.card_motion, t, shadow);
-    int32_t growth = mo.motion.lift_scale_q16 - RMGUI_MOTION_ONE;
-    int32_t lift = growth == 0 ? 0
-                               : (int32_t)((int64_t)(t->scale_x_q16 - RMGUI_MOTION_ONE) *
-                                           RMGUI_MOTION_ONE / growth);
+    int32_t lift = rmgui_element_motion_progress(&mo.card_motion, RMGUI_ELEMENT_MOTION_LIFTED);
 
     t->offset_x_q16 = mo.dx.value_q16;
     t->offset_y_q16 =
@@ -680,20 +671,36 @@ static void plot_curve(rmgui_rect_t area, int cell, int32_t lo, int32_t hi,
     }
 }
 
-/* A dot where `t`, running on `ease`, is on that curve. */
-static void plot_tween(rmgui_rect_t area, const rmgui_motion_tween_t *t,
-                       rmgui_motion_ease_t ease, int32_t lo, int32_t hi)
+static void plot_dot(int x, int y)
 {
-    int x;
-    int y;
-    if (!tween_running(t) || t->ease != ease)
-        return;
-    x = area.x + (int)((uint64_t)t->elapsed_ms * (uint64_t)(area.w - 1) / t->duration_ms);
-    y = plot_y(area, tween_progress(t), lo, hi);
     rmgui_draw_fill_rounded(&g.fb,
                             (rmgui_rect_t){x - dpx(MARKER) / 2, y - dpx(MARKER) / 2,
                                            dpx(MARKER), dpx(MARKER)},
                             dpx(MARKER) / 2, g.style.colors.focus);
+}
+
+/* A dot where `t`, running on `ease`, is on that curve. */
+static void plot_tween(rmgui_rect_t area, const rmgui_motion_tween_t *t,
+                       rmgui_motion_ease_t ease, int32_t lo, int32_t hi)
+{
+    if (!tween_running(t) || t->ease != ease)
+        return;
+    plot_dot(area.x + (int)((uint64_t)t->elapsed_ms * (uint64_t)(area.w - 1) / t->duration_ms),
+             plot_y(area, tween_progress(t), lo, hi));
+}
+
+/* A dot where a driver channel's progress `p`, strictly between 0 and ONE,
+ * is on the `on` curve: the first column that curve reaches p. The curve
+ * plotted is `ease`; `on` is non-decreasing. */
+static void plot_progress(rmgui_rect_t area, rmgui_motion_ease_t ease, rmgui_motion_ease_t on,
+                          int32_t p, int32_t lo, int32_t hi)
+{
+    int x = 0;
+    if (ease != on || p <= 0 || p >= RMGUI_MOTION_ONE)
+        return;
+    while (x < area.w - 1 && curve_sample(CELL_CURVE + (int)on, x, area.w) < p)
+        ++x;
+    plot_dot(area.x + x, plot_y(area, p, lo, hi));
 }
 
 static void paint_caption(rmgui_rect_t cell, rmgui_rect_t clip, const char *text, int line)
@@ -717,6 +724,17 @@ static void paint_curve(const rmgui_layout_snapshot_node_t *node, rmgui_motion_e
     if (mo.score_started)
         plot_tween(area, &mo.score, ease, lo, hi);
     plot_tween(area, &mo.flash, ease, lo, hi);
+    plot_progress(area, ease, RMGUI_MOTION_EASE_OUT_QUAD,
+                  rmgui_element_motion_progress(&mo.shake_motion,
+                                                SHOW(RMGUI_ELEMENT_MOTION_SHAKE)),
+                  lo, hi);
+    plot_progress(area, ease, RMGUI_MOTION_EASE_OUT_QUAD,
+                  rmgui_element_motion_progress(&mo.locked_motion,
+                                                SHOW(RMGUI_ELEMENT_MOTION_REFUSAL)),
+                  lo, hi);
+    plot_progress(area, ease, RMGUI_MOTION_EASE_IN_OUT_QUAD,
+                  rmgui_element_motion_progress(&mo.pulse_motion, RMGUI_ELEMENT_MOTION_HOVER),
+                  lo, hi);
     memset(&name, 0, sizeof name);
     shown_line_name(&name, MOTION_EASE_NAMES, NAMES_COUNT(MOTION_EASE_NAMES), (int)ease,
                     EASE_PREFIX);
@@ -795,9 +813,9 @@ static void paint_pulse(const rmgui_layout_snapshot_node_t *node, rmgui_style_re
 {
     rmgui_layer_shadow_t glow;
     rmgui_layer_target_t out;
-    int32_t on = pulse_glow(&glow);
 
-    rs->background = pulse_face(rs->background, on);
+    pulse_glow(&glow);
+    rs->background = pulse_face(rs->background);
     /* The glow spills past the button's row, inside the page body. */
     if (rmgui_layer_begin(&mo.pulse_layer, &g.fb, node->rect, body_clip(), &IDENTITY,
                           glow.color.a > 0 ? &glow : NULL, &out) != 0)
@@ -991,8 +1009,11 @@ static void readout_springs(const rmgui_layout_snapshot_node_t *node, int row)
     char c[24];
     char line[96];
 
-    (void)snprintf(line, sizeof line, "lift held %d  moving %d  at rest %d", mo.held,
-                   rmgui_element_motion_is_moving(&mo.card_motion),
+    (void)snprintf(line, sizeof line, "lift %s  held %d  moving %d  rest %d",
+                   q16_text(c, sizeof c,
+                            rmgui_element_motion_progress(&mo.card_motion,
+                                                          RMGUI_ELEMENT_MOTION_LIFTED)),
+                   mo.held, rmgui_element_motion_is_moving(&mo.card_motion),
                    SHOW(rmgui_element_motion_is_at_rest)(&mo.card_motion));
     readout_line(node, row, line);
     (void)snprintf(line, sizeof line, "sway %s -> %s deg", q16_text(a, sizeof a, mo.sway.value_q16),
@@ -1007,7 +1028,7 @@ static void readout_springs(const rmgui_layout_snapshot_node_t *node, int row)
 static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_layer_transform_t t;
-    rmgui_layer_shadow_t shadow, glow;
+    rmgui_layer_shadow_t shadow;
     rmgui_rect_t r = cell_rect(CELL_CARD);
     rmgui_rect_t b = card_bounds(r);
     char a[24];
@@ -1019,7 +1040,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 
     (void)card_transform(r, &t, &shadow);
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, button_states(CELL_PULSE), &rs) == 0)
-        face = pulse_face(rs.background, pulse_glow(&glow));
+        face = pulse_face(rs.background);
     (void)snprintf(line, sizeof line, "clock %lu ms  moving %d", (unsigned long)g.clock_ms,
                    motion_moving());
     readout_line(node, 0, line);
@@ -1400,7 +1421,7 @@ static const char *hit_visual(rmgui_rect_t r, rmgui_rect_t bounds)
 const char *rmgui_showcase_motion_line(void)
 {
     rmgui_layer_transform_t t;
-    rmgui_layer_shadow_t shadow, glow;
+    rmgui_layer_shadow_t shadow;
     rmgui_style_resolved_t rs;
     rmgui_color_t face = {0, 0, 0, 255};
     rmgui_rect_t r;
@@ -1421,7 +1442,7 @@ const char *rmgui_showcase_motion_line(void)
     b = card_bounds(r);
     casts = card_transform(r, &t, &shadow);
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, button_states(CELL_PULSE), &rs) == 0)
-        face = pulse_face(rs.background, pulse_glow(&glow));
+        face = pulse_face(rs.background);
     (void)snprintf(
         g.line, sizeof g.line,
         "clock=%lu moving=%d wake=%u shake=dx:%d,digest:%08lx refuse=dx:%d "

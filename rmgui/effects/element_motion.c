@@ -203,6 +203,26 @@ int rmgui_element_motion_is_at_rest(const rmgui_element_motion_t *m)
            m->lift.target_q16 == 0 && !rmgui_element_motion_is_moving(m);
 }
 
+int32_t rmgui_element_motion_progress(const rmgui_element_motion_t *m, unsigned channel)
+{
+    if (m == NULL)
+        return 0;
+    switch (channel) {
+    case RMGUI_ELEMENT_MOTION_HOVER:
+        return progress(&m->hover);
+    case RMGUI_ELEMENT_MOTION_PRESSED:
+        return progress(&m->press);
+    case RMGUI_ELEMENT_MOTION_LIFTED:
+        return progress(&m->lift);
+    case RMGUI_ELEMENT_MOTION_SHAKE:
+        return rmgui_motion_ease(m->shake.ease, m->shake.elapsed_ms, m->shake.duration_ms);
+    case RMGUI_ELEMENT_MOTION_REFUSAL:
+        return rmgui_motion_ease(m->refusal.ease, m->refusal.elapsed_ms, m->refusal.duration_ms);
+    default:
+        return 0;
+    }
+}
+
 /* A wave of `amplitude` device px decaying with `t` (1 - its curve). */
 static int decaying_px(const rmgui_motion_tween_t *t, int amplitude, int32_t wave)
 {

@@ -577,6 +577,109 @@ static void check_levels_never_shake(void)
     expect(ok, "set_levels alone never starts a shake", "");
 }
 
+/* ------------------------------------------------------------- progress */
+
+/*
+ * The channel query: NULL, zero, several bits or an unknown bit read 0;
+ * the envelopes read ONE until triggered, then OUT_QUAD of their elapsed
+ * time, ONE again once finished; the SHAKE and REFUSAL bits never act as
+ * levels. Each level's progress is the one its visual is mixed by, and it
+ * runs 0 -> ONE -> 0 through intermediate values even under a style that
+ * shows nothing. Catches a query that answers for the wrong spring, a
+ * progress read back from the visual (0 under a zero-motion style), a
+ * level that jumps when its style shows nothing, and set_levels taking
+ * the query bits as levels.
+ */
+static void check_progress(void)
+{
+    rmgui_style_motion_resolved_t style, still;
+    rmgui_element_motion_t m;
+    visual_t v;
+    int32_t p;
+    int ok = 1;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0 ||
+        builtin_motion(RMGUI_STYLE_CLASS_TAB, 100, &still) != 0) {
+        expect(0, "progress: builtin BUTTON and TAB resolve", "");
+        return;
+    }
+    rmgui_element_motion_init(&m, &style);
+    expect(rmgui_element_motion_progress(NULL, RMGUI_ELEMENT_MOTION_SHAKE) == 0 &&
+               rmgui_element_motion_progress(&m, 0) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE |
+                                                     RMGUI_ELEMENT_MOTION_REFUSAL) == 0 &&
+               rmgui_element_motion_progress(&m, 0x20u) == 0,
+           "NULL, no channel, two channels or an unknown bit read 0", "");
+    expect(rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_HOVER) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_PRESSED) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_LIFTED) == 0 &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) == ONE &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) == ONE,
+           "at init the levels read 0 and the untriggered envelopes ONE", "");
+    expect(rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_SHAKE |
+                                                   RMGUI_ELEMENT_MOTION_REFUSAL) == 0 &&
+               !rmgui_element_motion_is_moving(&m) &&
+               rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) == ONE,
+           "the SHAKE and REFUSAL bits are never levels", "");
+
+    rmgui_element_motion_shake(&m, &style);
+    rmgui_element_motion_refuse(&m, &style, 5u);
+    if (rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) != 0 ||
+        rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) != 0)
+        ok = 0;
+    run(&m, &style, 96);
+    if (rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) !=
+            rmgui_motion_ease(RMGUI_MOTION_EASE_OUT_QUAD, 96, style.press_shake_duration_ms) ||
+        rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) !=
+            rmgui_motion_ease(RMGUI_MOTION_EASE_OUT_QUAD, 96, style.refusal_shake_duration_ms))
+        ok = 0;
+    run(&m, &style, 2000);
+    if (rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_SHAKE) != ONE ||
+        rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_REFUSAL) != ONE)
+        ok = 0;
+    expect(ok, "an envelope reads 0 when triggered, OUT_QUAD while running, ONE when done", "");
+
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    run(&m, &style, 48);
+    v = visual_of(&m, &style, 100);
+    p = rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_HOVER);
+    expect(p > 0 && p < ONE && v.shadow.color.a == rmgui_motion_mix(0, style.hover_glow.a, p),
+           "HOVER reads the progress the glow alpha is mixed by", "");
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_PRESSED);
+    style.lift_scale_q16 = ONE;
+    run(&m, &style, 48);
+    v = visual_of(&m, &style, 100);
+    p = rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_PRESSED);
+    expect(p > 0 && p < ONE && v.t.scale_x_q16 == rmgui_motion_mix(ONE, style.press_pop_scale_q16, p),
+           "PRESSED reads the progress the pop scale is mixed by", "");
+    rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_LIFTED);
+    run(&m, &style, 48);
+    v = visual_of(&m, &style, 100);
+    p = rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_LIFTED);
+    expect(p > 0 && p < ONE && v.shadow.color.a == rmgui_motion_mix(0, style.lift_shadow.a, p),
+           "LIFTED reads the progress the lift shadow alpha is mixed by", "");
+
+    ok = 1;
+    rmgui_element_motion_init(&m, &still);
+    rmgui_element_motion_set_levels(&m, LEVELS_ALL);
+    run(&m, &still, 48);
+    for (unsigned bit = RMGUI_ELEMENT_MOTION_HOVER; bit <= RMGUI_ELEMENT_MOTION_LIFTED; bit <<= 1) {
+        p = rmgui_element_motion_progress(&m, bit);
+        if (p <= 0 || p >= ONE)
+            ok = 0;
+    }
+    run(&m, &still, 2000);
+    for (unsigned bit = RMGUI_ELEMENT_MOTION_HOVER; bit <= RMGUI_ELEMENT_MOTION_LIFTED; bit <<= 1)
+        if (rmgui_element_motion_progress(&m, bit) != ONE)
+            ok = 0;
+    rmgui_element_motion_set_levels(&m, 0);
+    run(&m, &still, 2000);
+    for (unsigned bit = RMGUI_ELEMENT_MOTION_HOVER; bit <= RMGUI_ELEMENT_MOTION_LIFTED; bit <<= 1)
+        if (rmgui_element_motion_progress(&m, bit) != 0)
+            ok = 0;
+    expect(ok && visual_of(&m, &still, 100).flags == 0,
+           "levels progress smoothly under a style that shows nothing", "");
+}
+
 /* ------------------------------------------------------------- digest */
 
 static uint32_t fnv;
@@ -637,6 +740,8 @@ static int print_digest(void)
                 hash_bytes((uint64_t)rmgui_element_motion_is_at_rest(&m), 1);
                 v = visual_of(&m, &style, SCALES[s]);
                 hash_visual(&v);
+                for (unsigned bit = 1; bit <= RMGUI_ELEMENT_MOTION_REFUSAL; bit <<= 1)
+                    hash32(rmgui_element_motion_progress(&m, bit));
             }
         }
     }
@@ -661,10 +766,11 @@ int main(int argc, char **argv)
     check_shadow_precedence();
     check_live_constants();
     check_levels_never_shake();
+    check_progress();
     if (failures != 0)
         return 1;
     printf("element_motion: split invariance, rest, zero motion, direct shake, "
-           "shake envelope, shake retime, shadow precedence, live constants and level "
-           "contract PASS\n");
+           "shake envelope, shake retime, shadow precedence, live constants, level "
+           "contract and progress PASS\n");
     return 0;
 }

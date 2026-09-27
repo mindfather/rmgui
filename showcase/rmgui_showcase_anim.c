@@ -622,14 +622,19 @@ const char *rmgui_showcase_anim_line(int n)
     (void)rmgui_element_motion_visual(&slot->motion, &style, radius, g.scale_percent, &t,
                                       &shadow);
     (void)snprintf(g.line, sizeof g.line,
-                   "node=%u.%u role=%s class=%s levels=%c%c%c rest=%d moving=%d dx=%ld "
-                   "scale=%ld shadow=%s:%u blur=%d dy=%d path=%s",
+                   "node=%u.%u role=%s class=%s levels=%c%c%c hover=%ld press=%ld lift=%ld "
+                   "rest=%d moving=%d dx=%ld scale=%ld shadow=%s:%u blur=%d dy=%d path=%s",
                    (unsigned)((slot->id >> 20) & 0xfffffu), (unsigned)(slot->id & 0xfffffu),
                    found ? role_name(g.roles[index].role) : "-",
                    CLASSES[slot->class_id].name,
                    (slot->levels & RMGUI_ELEMENT_MOTION_HOVER) != 0 ? 'h' : '-',
                    (slot->levels & RMGUI_ELEMENT_MOTION_PRESSED) != 0 ? 'p' : '-',
                    (slot->levels & RMGUI_ELEMENT_MOTION_LIFTED) != 0 ? 'l' : '-',
+                   (long)rmgui_element_motion_progress(&slot->motion, RMGUI_ELEMENT_MOTION_HOVER),
+                   (long)rmgui_element_motion_progress(&slot->motion,
+                                                       RMGUI_ELEMENT_MOTION_PRESSED),
+                   (long)rmgui_element_motion_progress(&slot->motion,
+                                                       RMGUI_ELEMENT_MOTION_LIFTED),
                    rmgui_element_motion_is_at_rest(&slot->motion),
                    rmgui_element_motion_is_moving(&slot->motion),
                    (long)(t.offset_x_q16 / RMGUI_MOTION_ONE), (long)t.scale_x_q16,

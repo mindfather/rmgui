@@ -32,6 +32,12 @@
 #define RMGUI_ELEMENT_MOTION_PRESSED 0x2u
 /* Level: the element is being dragged (drives the lift scale and shadow). */
 #define RMGUI_ELEMENT_MOTION_LIFTED 0x4u
+/* Query channel: the attention shake's envelope (see
+ * rmgui_element_motion_progress); never a level. */
+#define RMGUI_ELEMENT_MOTION_SHAKE 0x8u
+/* Query channel: the refusal shake's envelope (see
+ * rmgui_element_motion_progress); never a level. */
+#define RMGUI_ELEMENT_MOTION_REFUSAL 0x10u
 
 /*
  * One element's motion state. Members are private: the host reads and
@@ -56,10 +62,10 @@ void rmgui_element_motion_init(rmgui_element_motion_t *m,
 
 /*
  * Holds exactly `levels` (a bitwise OR of the RMGUI_ELEMENT_MOTION_ level
- * flags; other bits are ignored): each held level's spring heads to full
- * progress, each released one back to 0. Sets spring targets only; never
- * starts a shake. Returns 1 when the held levels changed, 0 otherwise
- * (including NULL m).
+ * flags; other bits, the SHAKE and REFUSAL query channels included, are
+ * ignored): each held level's spring heads to full progress, each released
+ * one back to 0. Sets spring targets only; never starts a shake. Returns 1
+ * when the held levels changed, 0 otherwise (including NULL m).
  */
 int rmgui_element_motion_set_levels(rmgui_element_motion_t *m, unsigned levels);
 
@@ -114,10 +120,19 @@ int rmgui_element_motion_is_at_rest(const rmgui_element_motion_t *m);
 
 /*
  * 1 when the next step of any dt > 0 would advance a spring or a shake, so
- * the visual may change and the host should keep waking; 0 guarantees no
+ * the visual may change and the host should keep waking; a spring's last
+ * settling toward its rest may change nothing visible. 0 guarantees no
  * step changes the visual until a level or trigger changes. NULL: 0.
  */
 int rmgui_element_motion_is_moving(const rmgui_element_motion_t *m);
+
+/*
+ * Q16 progress of exactly one channel. HOVER, PRESSED, LIFTED: the level's
+ * spring progress, 0 at rest-off and ONE at rest-on; may overshoot. SHAKE,
+ * REFUSAL: the envelope's OUT_QUAD progress, ONE when finished or never
+ * started. NULL, zero, or more than one bit returns 0.
+ */
+int32_t rmgui_element_motion_progress(const rmgui_element_motion_t *m, unsigned channel);
 
 /* Visual flag: *t is not the identity (an offset or a scale). */
 #define RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM 0x1u
