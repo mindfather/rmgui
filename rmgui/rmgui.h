@@ -5,11 +5,11 @@
  * font service, text flow, the style schema and KDL codec, scrolling, the
  * layout kernel, focus and the shared painters), the elements (button,
  * choice, slider, list row, dropdown, tab, field, context menu, window
- * frame) and the effects (motion, layer, particle, backdrop). Every public
- * symbol is prefixed rmgui_ (RMGUI_ for macros and enum constants), and each
- * header is also self-contained on its own. Consumers include it as
- * <rmgui/rmgui.h> and link `librmgui.a libckdl.a -lm`, in that order. The
- * headers are C11 (not C++);
+ * frame) and the effects (motion, element motion, layer, particle,
+ * backdrop). Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
+ * enum constants), and each header is also self-contained on its own.
+ * Consumers include it as <rmgui/rmgui.h> and link
+ * `librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
  * each target's rmgui.target names any further flags its consumers need (the
  * wasm-eh target: -fwasm-exceptions -sSUPPORT_LONGJMP=wasm).
  *
@@ -57,6 +57,7 @@
 #include "window_frame.h"
 #include "motion.h"
 #include "layer.h"
+#include "element_motion.h"
 #include "particle.h"
 #include "backdrop.h"
 

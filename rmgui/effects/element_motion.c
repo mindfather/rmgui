@@ -1,0 +1,270 @@
+/*
+ * element_motion.c — the level springs, trigger shakes and composed visual
+ * of element_motion.h. Integer-only Q16: products that can exceed 31 bits
+ * are int64_t.
+ */
+#include "element_motion.h"
+
+#include <stddef.h>
+
+#define ONE RMGUI_MOTION_ONE
+
+/* A level spring runs from 0 to PROGRESS_UNITS px: progress is value / units,
+ * so the spring's 1/64 px rest snap is 1/1024 of full progress. */
+#define PROGRESS_UNITS 16
+
+/* The shake wave's period and the refusal noise's lattice cell. */
+#define SHAKE_PERIOD_MS 72u
+#define REFUSAL_CELL_MS 36u
+
+/* The lift shadow drops from SHADOW_NEAR to SHADOW_FAR logical px. */
+#define SHADOW_NEAR 2
+#define SHADOW_FAR 14
+
+/* layer.h's transform scale range. */
+#define SCALE_MIN_Q16 (ONE / 256)
+#define SCALE_MAX_Q16 (64 * ONE)
+
+/* The largest whole-pixel offset whose Q16 fits int32. */
+#define OFFSET_MAX_PX 32767
+
+#define LEVELS_ALL \
+    (RMGUI_ELEMENT_MOTION_HOVER | RMGUI_ELEMENT_MOTION_PRESSED | RMGUI_ELEMENT_MOTION_LIFTED)
+
+static int clamp(int64_t value, int64_t lo, int64_t hi)
+{
+    return (int)(value < lo ? lo : value > hi ? hi : value);
+}
+
+/* value * percent / 100, rounded half away from zero. */
+static int scaled(int value, int percent)
+{
+    int64_t magnitude = value < 0 ? -(int64_t)value : (int64_t)value;
+    int64_t device = (magnitude * percent + 50) / 100;
+    return (int)(value < 0 ? -device : device);
+}
+
+/* Writes style's constants, clamped into what rmgui_motion_spring_init
+ * accepts, keeping position and velocity. */
+static void apply_constants(rmgui_motion_spring_t *spring,
+                            const rmgui_style_motion_resolved_t *style)
+{
+    spring->stiffness = style->spring_stiffness == 0 ? 1 : style->spring_stiffness;
+    spring->damping = (uint16_t)clamp(style->spring_damping, 1,
+                                      RMGUI_MOTION_SPRING_DAMPING_MAX);
+}
+
+static void spring_rest_at_zero(rmgui_motion_spring_t *spring,
+                                const rmgui_style_motion_resolved_t *style)
+{
+    *spring = (rmgui_motion_spring_t){0, 0, 0, 0, 1, 1};
+    apply_constants(spring, style);
+}
+
+/* 1 while `spring` is off its target or moving: a copy stepped by 1 ms
+ * reports a change exactly then. */
+static int spring_moving(const rmgui_motion_spring_t *spring)
+{
+    rmgui_motion_spring_t probe = *spring;
+    return rmgui_motion_spring_step(&probe, 1);
+}
+
+static int tween_running(const rmgui_motion_tween_t *t)
+{
+    return t->elapsed_ms < t->duration_ms;
+}
+
+/* Level progress, Q16 (overshoots with the spring). */
+static int32_t progress(const rmgui_motion_spring_t *spring)
+{
+    return spring->value_q16 / PROGRESS_UNITS;
+}
+
+void rmgui_element_motion_init(rmgui_element_motion_t *m,
+                               const rmgui_style_motion_resolved_t *style)
+{
+    if (m == NULL || style == NULL)
+        return;
+    spring_rest_at_zero(&m->hover, style);
+    spring_rest_at_zero(&m->press, style);
+    spring_rest_at_zero(&m->lift, style);
+    m->shake = (rmgui_motion_tween_t){0, 0, RMGUI_MOTION_EASE_OUT_QUAD};
+    m->refusal = (rmgui_motion_tween_t){0, 0, RMGUI_MOTION_EASE_OUT_QUAD};
+    m->refusal_seed = 0;
+    m->levels = 0;
+}
+
+void rmgui_element_motion_set_levels(rmgui_element_motion_t *m, unsigned levels)
+{
+    if (m == NULL)
+        return;
+    m->levels = levels & LEVELS_ALL;
+    m->hover.target_q16 = (m->levels & RMGUI_ELEMENT_MOTION_HOVER) ? PROGRESS_UNITS * ONE : 0;
+    m->press.target_q16 = (m->levels & RMGUI_ELEMENT_MOTION_PRESSED) ? PROGRESS_UNITS * ONE : 0;
+    m->lift.target_q16 = (m->levels & RMGUI_ELEMENT_MOTION_LIFTED) ? PROGRESS_UNITS * ONE : 0;
+}
+
+void rmgui_element_motion_shake(rmgui_element_motion_t *m,
+                                const rmgui_style_motion_resolved_t *style)
+{
+    if (m == NULL || style == NULL || style->press_shake_amplitude_px == 0 ||
+        style->press_shake_duration_ms == 0)
+        return;
+    m->shake = (rmgui_motion_tween_t){0, style->press_shake_duration_ms,
+                                      RMGUI_MOTION_EASE_OUT_QUAD};
+}
+
+void rmgui_element_motion_refuse(rmgui_element_motion_t *m,
+                                 const rmgui_style_motion_resolved_t *style,
+                                 uint32_t seed)
+{
+    if (m == NULL || style == NULL || style->refusal_shake_amplitude_px == 0 ||
+        style->refusal_shake_duration_ms == 0)
+        return;
+    m->refusal = (rmgui_motion_tween_t){0, style->refusal_shake_duration_ms,
+                                        RMGUI_MOTION_EASE_OUT_QUAD};
+    m->refusal_seed = seed;
+}
+
+int rmgui_element_motion_step(rmgui_element_motion_t *m,
+                              const rmgui_style_motion_resolved_t *style,
+                              uint16_t dt_ms)
+{
+    int changed = 0;
+    if (m == NULL || style == NULL)
+        return 0;
+    apply_constants(&m->hover, style);
+    apply_constants(&m->press, style);
+    apply_constants(&m->lift, style);
+    changed |= rmgui_motion_spring_step(&m->hover, dt_ms);
+    changed |= rmgui_motion_spring_step(&m->press, dt_ms);
+    changed |= rmgui_motion_spring_step(&m->lift, dt_ms);
+    changed |= rmgui_motion_tween_step(&m->shake, dt_ms);
+    changed |= rmgui_motion_tween_step(&m->refusal, dt_ms);
+    return changed;
+}
+
+int rmgui_element_motion_moving(const rmgui_element_motion_t *m)
+{
+    if (m == NULL)
+        return 0;
+    return spring_moving(&m->hover) || spring_moving(&m->press) ||
+           spring_moving(&m->lift) || tween_running(&m->shake) ||
+           tween_running(&m->refusal);
+}
+
+int rmgui_element_motion_at_rest(const rmgui_element_motion_t *m)
+{
+    if (m == NULL)
+        return 0;
+    return m->levels == 0 && m->hover.target_q16 == 0 && m->press.target_q16 == 0 &&
+           m->lift.target_q16 == 0 && !rmgui_element_motion_moving(m);
+}
+
+/* A wave of `amplitude` device px decaying with `t` (1 - its curve). */
+static int decaying_px(const rmgui_motion_tween_t *t, int amplitude, int32_t wave)
+{
+    int32_t decay = ONE - rmgui_motion_ease(t->ease, t->elapsed_ms, t->duration_ms);
+    return rmgui_motion_mix(0, rmgui_motion_mix(0, amplitude, wave), decay);
+}
+
+static int shake_px(const rmgui_element_motion_t *m,
+                    const rmgui_style_motion_resolved_t *style)
+{
+    int32_t turns;
+    if (!tween_running(&m->shake))
+        return 0;
+    turns = (int32_t)((m->shake.elapsed_ms % SHAKE_PERIOD_MS) * ONE / SHAKE_PERIOD_MS);
+    return decaying_px(&m->shake, style->press_shake_amplitude_px, rmgui_motion_sine(turns));
+}
+
+static int refusal_px(const rmgui_element_motion_t *m,
+                      const rmgui_style_motion_resolved_t *style)
+{
+    int32_t x;
+    if (!tween_running(&m->refusal))
+        return 0;
+    x = (int32_t)((uint64_t)m->refusal.elapsed_ms * ONE / REFUSAL_CELL_MS);
+    return decaying_px(&m->refusal, style->refusal_shake_amplitude_px,
+                       rmgui_motion_noise(m->refusal_seed, x));
+}
+
+/* mix(ONE, pop, p_press) * mix(ONE, lift, p_lift) / ONE, rounded, in range. */
+static int32_t element_scale(const rmgui_element_motion_t *m,
+                             const rmgui_style_motion_resolved_t *style)
+{
+    int64_t pop = rmgui_motion_mix(ONE, style->press_pop_scale_q16, progress(&m->press));
+    int64_t lift = rmgui_motion_mix(ONE, style->lift_scale_q16, progress(&m->lift));
+    int64_t product = pop * lift;
+    int64_t rounded = (product >= 0 ? product + ONE / 2 : product - ONE / 2) / ONE;
+    return clamp(rounded, SCALE_MIN_Q16, SCALE_MAX_Q16);
+}
+
+/* color.a mixed from 0 by `p`, clamped to a byte. */
+static uint8_t mixed_alpha(rmgui_color_t color, int32_t p)
+{
+    return (uint8_t)clamp(rmgui_motion_mix(0, color.a, p), 0, 255);
+}
+
+/* Fills *shadow with the casting lift shadow, else the casting hover glow,
+ * else a non-casting shadow. Returns 1 when it casts. */
+static int element_shadow(const rmgui_element_motion_t *m,
+                          const rmgui_style_motion_resolved_t *style,
+                          int corner_radius_px, int scale_percent,
+                          rmgui_layer_shadow_t *shadow)
+{
+    int blur_max = scaled(RMGUI_LAYER_BLUR_MAX, scale_percent);
+    int32_t lift = progress(&m->lift);
+    int32_t hover = progress(&m->hover);
+    uint8_t lift_alpha = lift > 0 ? mixed_alpha(style->lift_shadow, lift) : 0;
+    uint8_t glow_alpha = hover > 0 && style->hover_glow_blur_px > 0
+                             ? mixed_alpha(style->hover_glow, hover) : 0;
+
+    *shadow = (rmgui_layer_shadow_t){0, 0, corner_radius_px, 0, {0, 0, 0, 0},
+                                     RMGUI_DRAW_MODE_OVER};
+    if (lift_alpha > 0) {
+        shadow->offset_y = rmgui_motion_mix(scaled(SHADOW_NEAR, scale_percent),
+                                            scaled(SHADOW_FAR, scale_percent), lift);
+        shadow->blur_px = clamp(style->lift_shadow_blur_px, 0, blur_max);
+        shadow->color = style->lift_shadow;
+        shadow->color.a = lift_alpha;
+        return 1;
+    }
+    if (glow_alpha > 0) {
+        shadow->blur_px = clamp(style->hover_glow_blur_px, 0, blur_max);
+        shadow->color = style->hover_glow;
+        shadow->color.a = glow_alpha;
+        shadow->mode = RMGUI_DRAW_MODE_ADD;
+        return 1;
+    }
+    return 0;
+}
+
+unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
+                                     const rmgui_style_motion_resolved_t *style,
+                                     int corner_radius_px, int scale_percent,
+                                     rmgui_layer_transform_t *t,
+                                     rmgui_layer_shadow_t *shadow)
+{
+    static const rmgui_layer_transform_t IDENTITY = RMGUI_LAYER_IDENTITY;
+    unsigned flags = 0;
+    int offset_px;
+
+    if (t == NULL || shadow == NULL)
+        return 0;
+    *t = IDENTITY;
+    *shadow = (rmgui_layer_shadow_t){0, 0, corner_radius_px, 0, {0, 0, 0, 0},
+                                     RMGUI_DRAW_MODE_OVER};
+    if (m == NULL || style == NULL)
+        return 0;
+    scale_percent = clamp(scale_percent, 1, 400);
+    offset_px = clamp((int64_t)shake_px(m, style) + refusal_px(m, style),
+                      -OFFSET_MAX_PX, OFFSET_MAX_PX);
+    t->offset_x_q16 = offset_px * ONE;
+    t->scale_x_q16 = t->scale_y_q16 = element_scale(m, style);
+    if (offset_px != 0 || t->scale_x_q16 != ONE)
+        flags |= RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM;
+    if (element_shadow(m, style, corner_radius_px, scale_percent, shadow))
+        flags |= RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
+    return flags;
+}
