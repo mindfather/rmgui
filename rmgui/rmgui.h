@@ -63,9 +63,9 @@
 
 /* Version of the headers being compiled against. */
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 3
+#define RMGUI_VERSION_MINOR 4
 #define RMGUI_VERSION_PATCH 0
-#define RMGUI_VERSION_STRING "0.3.0"
+#define RMGUI_VERSION_STRING "0.4.0"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly. Headers and archive
