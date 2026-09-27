@@ -1,0 +1,43 @@
+# Doxyfile — render the public header contracts and the README to
+# browsable HTML. Run through `make docs`, which supplies two environment
+# variables: RMGUI_PUBLIC_HEADERS (rmgui.mk's installed header set, so no
+# private header renders) and RMGUI_VERSION_STRING (read from
+# rmgui/rmgui.h, so the stamped version is the code's own).
+#
+# The headers carry plain /* */ contract comments. tools/doc_comments.awk
+# presents them to doxygen as doc comments while it reads each header:
+# a header's banner documents the file, a block directly above a
+# declaration documents it, and a same-line trailing comment documents its
+# member. The header files themselves are not changed. EXTRACT_ALL renders
+# every declaration of the input headers, including members whose contract
+# is their struct's comment.
+
+DOXYFILE_ENCODING      = UTF-8
+PROJECT_NAME           = RMGui
+PROJECT_NUMBER         = $(RMGUI_VERSION_STRING)
+PROJECT_BRIEF          = "C11 retained-mode UI library: layout kernel, style schema, widget painters, fonts, software framebuffer"
+
+INPUT                  = $(RMGUI_PUBLIC_HEADERS) README.md
+USE_MDFILE_AS_MAINPAGE = README.md
+RECURSIVE              = NO
+FILTER_PATTERNS        = "*.h=awk -f tools/doc_comments.awk"
+FULL_PATH_NAMES        = NO
+
+OPTIMIZE_OUTPUT_FOR_C  = YES
+TYPEDEF_HIDES_STRUCT   = YES
+JAVADOC_AUTOBRIEF      = YES
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = NO
+SORT_MEMBER_DOCS       = NO
+SORT_BRIEF_DOCS        = NO
+
+QUIET                  = YES
+WARNINGS               = YES
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+OUTPUT_DIRECTORY       = build/docs
+HTML_OUTPUT            = html
+DISABLE_INDEX          = NO
+GENERATE_TREEVIEW      = YES
+HAVE_DOT               = NO

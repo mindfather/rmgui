@@ -26,13 +26,21 @@
 #                       the symbol namespace of native, wasm and wasm-eh
 #   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
 #                       host; run it from the repository root
+#   make showcase-windows  build/windows-x86_64/rmgui-showcase.exe: the
+#                       same CLI host, statically linked against the
+#                       windows-x86_64 archives
 #   make showcase-web   build/showcase-web/: the showcase as a static page
 #                       (index.html, rmgui.js, rmgui-showcase.js/.wasm,
 #                       licenses/) linked from build/wasm-eh
 #   make check-showcase the native showcase's receipts, live states, scripted
 #                       interactions and its coverage of build/native's
 #                       whole public surface
-#   make clean
+#   make compile-commands  compile_commands.json for clangd: every source's
+#                       native compile flags plus the staged
+#                       build/native/include, which it stages first
+#                       (convenience; the build never reads it)
+#   make docs          README.md and the public headers' contract comments
+#                       as HTML in build/docs/html/ (needs doxygen)
 #
 # Each target directory is a package: librmgui.a, libckdl.a,
 # include/rmgui/*.h (public headers only), licenses/ (the notices of all code
@@ -108,6 +116,7 @@ E_LINK = $(E)/librmgui.a $(E)/libckdl.a $(RMGUI_LDLIBS)
 X_LIB_OBJS = $(RMGUI_SRCS:%.c=$(X)/obj/%.o)
 X_CKDL_OBJS = $(CKDL_SRCS:%.c=$(X)/obj/%.o)
 X_HEADERS = $(addprefix $(X)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
+X_LINK = $(X)/librmgui.a $(X)/libckdl.a $(RMGUI_LDLIBS)
 
 S_LIB_OBJS = $(RMGUI_SRCS:%.c=$(S)/obj/%.o)
 S_CKDL_OBJS = $(CKDL_SRCS:%.c=$(S)/obj/%.o)
@@ -548,6 +557,21 @@ $(E)/showcase/%.o: showcase/%.c $(E_HEADERS)
 $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_SHOWCASE_OBJS) $(N_LINK)
 
+# The showcase's CLI host on windows-x86_64: the same driver sources and
+# archives, statically linked (no MinGW runtime DLL beside the exe). The
+# host reads assets/fonts/ relative to its working directory, exactly as
+# the native and wasm hosts do.
+X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o)
+
+$(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS)
+	@mkdir -p $(@D)
+	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
+	    -MMD -MP -c $< -o $@
+
+$(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
+                         Makefile
+	$(WINDOWS_CC) -static -o $@ $(X_SHOWCASE_OBJS) $(X_LINK)
+
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
 $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
@@ -579,9 +603,39 @@ check-showcase: showcase-native $(SHOWCASE_FACES)
 clean:
 	rm -rf build
 
+showcase-windows: $(X)/rmgui-showcase.exe
+
+# The compile database for clangd and any other compile_commands.json
+# reader: every source that builds into build/native, with rmgui.mk's
+# flags plus -I$(N)/include, the staged public headers the tests and the
+# showcase include as <rmgui/...>. Depending on $(N_HEADERS) stages them
+# before the database names them. Convenience only - the build never
+# reads it.
+COMPILE_COMMAND_SRCS = $(CKDL_SRCS) $(RMGUI_SRCS) $(SHOWCASE_CLI_SRCS) \
+                       tests/consumer.c tests/kernel.c tests/faces.c \
+                       tests/stb_provider.c $(CONFORMANCE_SRCS) \
+                       $(FX_TESTS:%=tests/%.c)
+compile-commands: $(N_HEADERS)
+	sh tools/compile_commands.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' \
+	    '$(RMGUI_CPPFLAGS) -I$(N)/include' $(COMPILE_COMMAND_SRCS)
+
+# The header contracts and README as browsable HTML. Doxygen is the one
+# tool this Makefile does not ship. The Doxyfile reads the input set and
+# version from the environment: rmgui.mk's public headers, and the version
+# rmgui/rmgui.h defines.
+docs:
+	@command -v doxygen >/dev/null 2>&1 || { \
+	    echo "docs: doxygen is not installed (renders the header contracts to build/docs/html)" >&2; \
+	    exit 1; }
+	RMGUI_PUBLIC_HEADERS='$(RMGUI_PUBLIC_HEADERS)' \
+	RMGUI_VERSION_STRING="$$(sed -n 's/^#define RMGUI_VERSION_STRING "\(.*\)"$$/\1/p' rmgui/rmgui.h)" \
+	    doxygen Doxyfile
+	@echo "docs: build/docs/html/index.html"
+
 .PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \
-        check-wasm check-wasm-eh check-native-san check-lib showcase-native \
-        showcase-web check-showcase clean
+        check-wasm check-wasm-eh check-native-san check-lib \
+        showcase-native showcase-web showcase-windows check-showcase \
+        compile-commands docs clean
 .DELETE_ON_ERROR:
 
 -include $(N_LIB_OBJS:.o=.d) $(N_CKDL_OBJS:.o=.d) \
