@@ -58,6 +58,7 @@
 #include "motion.h"
 #include "layer.h"
 #include "element_motion.h"
+#include "motion_store.h"
 #include "particle.h"
 #include "backdrop.h"
 
