@@ -387,8 +387,18 @@ static int arrange_scroll(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui
                                     rmgui__layout_rect(box.x, box.y, view_w, view_h)));
 }
 
+/* The start of an overlay `size` long on one axis with a corner at `point`:
+ * extending forward from it when that fits before `end`, else backward when
+ * that fits after `start`, else forward (the caller's clamp settles it). */
+static int corner_at(int point, int size, int start, int end)
+{
+    if ((int64_t)point + size > end && (int64_t)point - size >= start)
+        return point - size;
+    return point;
+}
+
 /* Place an anchored overlay one scaled gap from its anchor, flip when it
- * would leave the layer, then clamp inside. Pointer placement has no gap. */
+ * would leave the layer, then clamp inside. Pointer placements have no gap. */
 static void place_overlay(const rmgui_layout_overlay_t *o, rmgui_rect_t anchor,
                           rmgui_rect_t area, int cw, int ch, int scale_percent,
                           int *cx, int *cy)
@@ -409,6 +419,10 @@ static void place_overlay(const rmgui_layout_overlay_t *o, rmgui_rect_t anchor,
         break;
     case RMGUI_LAYOUT_PLACE_AT_POINTER:
         *cx = o->pointer_x; *cy = o->pointer_y;
+        break;
+    case RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER:
+        *cx = corner_at(o->pointer_x, cw, area.x, area.x + area.w);
+        *cy = corner_at(o->pointer_y, ch, area.y, area.y + area.h);
         break;
     default:
         *cx = anchor.x; *cy = anchor.y + anchor.h + gap;
@@ -449,7 +463,8 @@ static int arrange_layer(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_
         if (e->overlay) {
             const rmgui_layout_overlay_t *o = &k->overlays[e->overlay - 1u];
             int anchor = k->overlay_binds[e->overlay - 1u].anchor;
-            if (anchor >= 0 || o->placement == RMGUI_LAYOUT_PLACE_AT_POINTER)
+            if (anchor >= 0 || o->placement == RMGUI_LAYOUT_PLACE_AT_POINTER ||
+                o->placement == RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER)
                 place_overlay(o, anchor >= 0 ? s->nodes[anchor].rect : area, area,
                               cw, ch, k->scale_percent, &cx, &cy);
         }

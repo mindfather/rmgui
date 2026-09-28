@@ -655,6 +655,63 @@ static void test_overlay_gap(void)
     }
 }
 
+/* CORNER_AT_POINTER puts the corner that fits at the pointer, per axis, and
+ * clamps only an axis with room on neither side; AT_POINTER keeps the
+ * top-left at the pointer and clamps. A 200x100 layer at (10, 20). */
+static void test_overlay_corner(void)
+{
+    static const struct {
+        rmgui_layout_place_t place;
+        int px, py; /* the pointer */
+        int w, h;   /* the overlay's size */
+        int x, y;   /* its arranged top-left */
+    } cases[] = {
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 60, 50, 60, 40, 60, 50},    /* top-left */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 180, 50, 60, 40, 120, 50},  /* top-right */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 60, 100, 60, 40, 60, 60},   /* bottom-left */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 180, 100, 60, 40, 120, 60}, /* bottom-right */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 150, 80, 60, 40, 150, 80},  /* ends on the edges */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 151, 81, 60, 40, 91, 41},   /* one past: flipped */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 130, 80, 120, 60, 10, 20},  /* flipped onto the edges */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 110, 70, 150, 70, 60, 50},  /* neither side: clamped */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 110, 100, 150, 30, 60, 70}, /* x clamped, y flipped */
+        {RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER, 110, 70, 250, 120, 10, 20}, /* larger than the layer */
+        {RMGUI_LAYOUT_PLACE_AT_POINTER, 60, 50, 60, 40, 60, 50},
+        {RMGUI_LAYOUT_PLACE_AT_POINTER, 180, 100, 60, 40, 150, 80},        /* clamped, not flipped */
+    };
+    size_t overlays[sizeof cases / sizeof cases[0]];
+    rmgui_layout_overlay_t o;
+    rmgui_layout_node_t n;
+    size_t layer, anchor, i;
+    uint16_t handle;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER);
+    n.align_h = n.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    layer = add(-1, &n);
+    n = fixed(2, 40, 20);
+    anchor = add((int)layer, &n);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        memset(&o, 0, sizeof o);
+        o.anchor_id = i % 2 ? 2 : 0; /* the anchor is ignored */
+        o.mode = RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP;
+        o.placement = cases[i].place;
+        o.pointer_x = cases[i].px;
+        o.pointer_y = cases[i].py;
+        assert(rmgui_layout_overlay_declare(&g_k, &o, &handle) == 0);
+        n = fixed(10 + i, cases[i].w, cases[i].h); n.overlay = handle;
+        overlays[i] = add((int)layer, &n);
+    }
+    assert(rmgui_layout_arrange(&g_k, layer, (rmgui_rect_t){10, 20, 200, 100}) == 0);
+    assert(rect_is(rect_of(anchor), 10, 20, 40, 20));
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        rmgui_rect_t r = rect_of(overlays[i]);
+        assert(r.x == cases[i].x && r.y == cases[i].y);
+    }
+    memset(&o, 0, sizeof o);
+    o.placement = (rmgui_layout_place_t)(RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER + 1);
+    assert(rmgui_layout_overlay_declare(&g_k, &o, NULL) == -1);
+}
+
 /* The overlay declared as `mode`, anchor 0, placed AT_POINTER at (x, y). */
 static uint16_t overlay_at(rmgui_layout_overlay_mode_t mode, int x, int y)
 {
@@ -1017,6 +1074,7 @@ int main(void)
     test_focus_traversal();
     test_overlay_popup();
     test_overlay_gap();
+    test_overlay_corner();
     test_modeless_overlay();
     test_modeless_under_tooltip();
     test_modeless_z_order();
