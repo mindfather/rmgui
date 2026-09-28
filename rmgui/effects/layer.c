@@ -249,11 +249,17 @@ static inline uint32_t shade(uint32_t sp, const ink_t *ink)
     return ink->opacity == 255 ? sp : premul_scale(sp, ink->opacity);
 }
 
+/* An opaque source put OVER replaces the destination: premul_over(d, s)
+ * is s + premul_scale(d, 0) = s. */
 static inline void put(uint8_t *px, uint32_t sp, rmgui_draw_mode_t mode)
 {
     uint32_t d;
     if (sp == 0)
         return;
+    if (mode != RMGUI_DRAW_MODE_ADD && premul_alpha(sp) == 255) {
+        memcpy(px, &sp, sizeof sp);
+        return;
+    }
     d = load_px(px);
     d = mode == RMGUI_DRAW_MODE_ADD ? premul_add(d, sp) : premul_over(d, sp);
     memcpy(px, &d, sizeof d);
@@ -267,7 +273,7 @@ static inline uint32_t tap(const rmgui_fb_t *src, int w, int h, int64_t i, int64
 }
 
 /*
- * The source colour at (u, v), Q16. Precondition (narrow() in composite):
+ * The source colour at (u, v), Q16. Precondition (narrow() in pass_row):
  * NEAREST has 0 <= u < w and 0 <= v < h; BILINEAR has u, v >= -1/2, so the
  * biased coordinates below are non-negative and shift exactly.
  */
@@ -318,9 +324,10 @@ static void narrow(int64_t a, int64_t d, int64_t lo, int64_t hi, int64_t *k0, in
 }
 
 /* A translation by whole pixels: both filters reduce to a copy of the
- * source pixel (x + tx, y + ty). */
+ * source pixel (x + tx, y + ty). cover is cover_table()'s for a tinted
+ * ink, else NULL. */
 static void composite_translate(rmgui_fb_t *dst, box_t box, const rmgui_fb_t *src,
-                                const affine_t *m, const ink_t *ink)
+                                const affine_t *m, const ink_t *ink, const uint32_t *cover)
 {
     int64_t tx = (m->cs_x - m->cd_x) / Q16_ONE, ty = (m->cs_y - m->cd_y) / Q16_ONE;
     box.x0 = box.x0 > -tx ? box.x0 : -tx;
@@ -332,7 +339,222 @@ static void composite_translate(rmgui_fb_t *dst, box_t box, const rmgui_fb_t *sr
         const uint8_t *sp = src->pixels +
             ((size_t)(y + ty) * (size_t)src->width + (size_t)(box.x0 + tx)) * 4u;
         for (int64_t x = box.x0; x < box.x1; ++x, px += 4, sp += 4)
-            put(px, shade(load_px(sp), ink), ink->mode);
+            put(px, cover != NULL ? cover[sp[3]] : shade(load_px(sp), ink), ink->mode);
+    }
+}
+
+/*
+ * A tinted ink reads only the sample's alpha: cover[a] is shade() of every
+ * pixel of alpha a.
+ */
+static void cover_table(const ink_t *ink, uint32_t cover[256])
+{
+    for (unsigned a = 0; a < 256; ++a) {
+        const uint8_t rgba[4] = {0, 0, 0, (uint8_t)a};
+        uint32_t px;
+        memcpy(&px, rgba, sizeof px);
+        cover[a] = shade(px, ink);
+    }
+}
+
+/* The alpha lane of sample()'s bilinear blend of the 2x2 taps at p; four
+ * equal alphas blend to themselves. */
+static inline unsigned bilinear_alpha(const uint8_t *p, size_t stride, unsigned fx, unsigned fy)
+{
+    unsigned a00 = p[3], a10 = p[7], a01 = p[stride + 3], a11 = p[stride + 7];
+    unsigned gx = 256u - fx;
+    if (a00 == a10 && a00 == a01 && a00 == a11)
+        return a00;
+    unsigned top = (a00 * gx + a10 * fx + 128u) >> 8;
+    unsigned bottom = (a01 * gx + a11 * fx + 128u) >> 8;
+    return (top * (256u - fy) + bottom * fy + 128u) >> 8;
+}
+
+/* sample()'s bilinear blend of the 2x2 taps at p. Four equal taps blend
+ * to themselves: per channel (c * (256 - f) + c * f + 128) >> 8 = c. */
+static inline uint32_t bilinear_px(const uint8_t *p, size_t stride, unsigned fx, unsigned fy)
+{
+    uint32_t p00 = load_px(p), p10 = load_px(p + 4);
+    uint32_t p01 = load_px(p + stride), p11 = load_px(p + stride + 4);
+    if (p00 == p10 && p00 == p01 && p00 == p11)
+        return p00;
+    return premul_lerp(premul_lerp(p00, p10, fx), premul_lerp(p01, p11, fx), fy);
+}
+
+/*
+ * The region fits Q16 in 32 bits: a region is at most LINE_MAX_PX + 2 px
+ * on each axis, so a coordinate inside it is below 2^16 * (LINE_MAX_PX + 2)
+ * < 2^32, and unsigned stepping wraps only past a span's last sample.
+ */
+_Static_assert(LINE_MAX_PX + 2 <= 65535, "a region coordinate outgrows 32-bit Q16");
+
+/*
+ * One composite: the source region of m put into dst through m with one
+ * ink, inside box (affine_box inside the clip and dst). cover is
+ * cover_table()'s for a tinted ink, else NULL.
+ */
+typedef struct {
+    const rmgui_fb_t *src;
+    const affine_t *m;
+    rmgui_layer_filter_t filter;
+    const ink_t *ink;
+    const uint32_t *cover;
+    box_t box;
+} pass_t;
+
+/*
+ * One destination row of a pass: columns [a0, a1) sample the source as
+ * narrow() admits them; of those, [b0, b1) take every tap inside the
+ * region (empty: b0 = b1 = a1). (u, v) is the sample of column box.x0.
+ */
+typedef struct {
+    int64_t a0, a1, b0, b1, u, v;
+} row_t;
+
+static pass_t pass_make(const rmgui_fb_t *dst, rmgui_rect_t clip, const rmgui_fb_t *src,
+                        const affine_t *m, rmgui_layer_filter_t filter, const ink_t *ink,
+                        const uint32_t *cover)
+{
+    pass_t p;
+    p.src = src;
+    p.m = m;
+    p.filter = filter;
+    p.ink = ink;
+    p.cover = cover;
+    p.box = box_clip(affine_box(m), clip, dst->width, dst->height);
+    return p;
+}
+
+static int box_empty(box_t box)
+{
+    return box.x0 >= box.x1 || box.y0 >= box.y1;
+}
+
+/* Fills *r for row y; 0 when the row samples nothing. */
+static int pass_row(const pass_t *p, int64_t y, row_t *r)
+{
+    const affine_t *m = p->m;
+    if (y < p->box.y0 || y >= p->box.y1)
+        return 0;
+    int64_t margin = p->filter == RMGUI_LAYER_FILTER_BILINEAR ? Q16_HALF : 0;
+    int64_t hi_u = (int64_t)m->w * Q16_ONE + margin, hi_v = (int64_t)m->h * Q16_ONE + margin;
+    int64_t dy = y * Q16_ONE + Q16_HALF - m->cd_y;
+    int64_t dx = p->box.x0 * Q16_ONE + Q16_HALF - m->cd_x;
+    int64_t u = m->cs_x + floor_div(m->du_dx * dx, Q16_ONE) + floor_div(m->du_dy * dy, Q16_ONE);
+    int64_t v = m->cs_y + floor_div(m->dv_dx * dx, Q16_ONE) + floor_div(m->dv_dy * dy, Q16_ONE);
+    int64_t k0 = 0, k1 = p->box.x1 - p->box.x0;
+    narrow(u, m->du_dx, -margin, hi_u, &k0, &k1);
+    narrow(v, m->dv_dx, -margin, hi_v, &k0, &k1);
+    if (k0 >= k1)
+        return 0;
+    int64_t i0 = k0, i1 = k1;
+    narrow(u, m->du_dx, margin, hi_u - 2 * margin, &i0, &i1);
+    narrow(v, m->dv_dx, margin, hi_v - 2 * margin, &i0, &i1);
+    if (i0 >= i1)
+        i0 = i1 = k1;
+    r->a0 = p->box.x0 + k0;
+    r->a1 = p->box.x0 + k1;
+    r->b0 = p->box.x0 + i0;
+    r->b1 = p->box.x0 + i1;
+    r->u = u;
+    r->v = v;
+    return 1;
+}
+
+/* An interior coordinate: biased by 1/2 for BILINEAR as in sample(), so
+ * the tap origin (c >> 16) - 1 is >= 0; as is for NEAREST. */
+static inline uint32_t interior_coord(int64_t c, rmgui_layer_filter_t filter)
+{
+    return (uint32_t)(filter == RMGUI_LAYER_FILTER_BILINEAR ? c + Q16_HALF : c);
+}
+
+/* sample() at interior coordinates (u, v). */
+static inline uint32_t interior_px(const rmgui_fb_t *src, size_t stride,
+                                   rmgui_layer_filter_t filter, uint32_t u, uint32_t v)
+{
+    if (filter == RMGUI_LAYER_FILTER_NEAREST)
+        return load_px(src->pixels + (size_t)(v >> 16) * stride + (size_t)(u >> 16) * 4u);
+    return bilinear_px(src->pixels + (size_t)((v >> 16) - 1u) * stride +
+                           (size_t)((u >> 16) - 1u) * 4u,
+                       stride, (u >> 8) & 255u, (v >> 8) & 255u);
+}
+
+/* The alpha of sample() at interior coordinates (u, v). */
+static inline unsigned interior_alpha(const rmgui_fb_t *src, size_t stride,
+                                      rmgui_layer_filter_t filter, uint32_t u, uint32_t v)
+{
+    if (filter == RMGUI_LAYER_FILTER_NEAREST)
+        return src->pixels[(size_t)(v >> 16) * stride + (size_t)(u >> 16) * 4u + 3u];
+    return bilinear_alpha(src->pixels + (size_t)((v >> 16) - 1u) * stride +
+                              (size_t)((u >> 16) - 1u) * 4u,
+                          stride, (u >> 8) & 255u, (v >> 8) & 255u);
+}
+
+/* Puts columns [x0, x1) of row r, all interior, at px (column x0). */
+static void span_interior(const pass_t *p, const row_t *r, uint8_t *px, int64_t x0, int64_t x1)
+{
+    size_t stride = (size_t)p->src->width * 4u;
+    uint32_t du = (uint32_t)p->m->du_dx, dv = (uint32_t)p->m->dv_dx;
+    uint32_t u = interior_coord(r->u + p->m->du_dx * (x0 - p->box.x0), p->filter);
+    uint32_t v = interior_coord(r->v + p->m->dv_dx * (x0 - p->box.x0), p->filter);
+    if (p->cover != NULL) {
+        for (int64_t x = x0; x < x1; ++x, px += 4, u += du, v += dv)
+            put(px, p->cover[interior_alpha(p->src, stride, p->filter, u, v)], p->ink->mode);
+        return;
+    }
+    for (int64_t x = x0; x < x1; ++x, px += 4, u += du, v += dv)
+        put(px, shade(interior_px(p->src, stride, p->filter, u, v), p->ink), p->ink->mode);
+}
+
+/* Puts columns [x0, x1) of row r through sample(), at px (column x0). */
+static void span_edge(const pass_t *p, const row_t *r, uint8_t *px, int64_t x0, int64_t x1)
+{
+    const affine_t *m = p->m;
+    int64_t u = r->u + m->du_dx * (x0 - p->box.x0), v = r->v + m->dv_dx * (x0 - p->box.x0);
+    for (int64_t x = x0; x < x1; ++x, px += 4, u += m->du_dx, v += m->dv_dx) {
+        uint32_t sp = sample(p->src, m->w, m->h, u, v, p->filter);
+        put(px, p->cover != NULL ? p->cover[premul_alpha(sp)] : shade(sp, p->ink), p->ink->mode);
+    }
+}
+
+/* Puts the columns [x0, x1) of row r that it samples into the dst row
+ * whose column 0 is at line. */
+static void pass_span(const pass_t *p, const row_t *r, uint8_t *line, int64_t x0, int64_t x1)
+{
+    int64_t lo = x0 > r->a0 ? x0 : r->a0, hi = x1 < r->b0 ? x1 : r->b0;
+    if (lo < hi)
+        span_edge(p, r, line + lo * 4, lo, hi);
+    lo = x0 > r->b0 ? x0 : r->b0;
+    hi = x1 < r->b1 ? x1 : r->b1;
+    if (lo < hi)
+        span_interior(p, r, line + lo * 4, lo, hi);
+    lo = x0 > r->b1 ? x0 : r->b1;
+    hi = x1 < r->a1 ? x1 : r->a1;
+    if (lo < hi)
+        span_edge(p, r, line + lo * 4, lo, hi);
+}
+
+/*
+ * Puts columns [x0, x1), interior to both rows, of the shadow pass s and
+ * then of the element pass e, at px (column x0). Precondition: e is
+ * untinted OVER and s tinted. An element pixel of alpha 255 put OVER
+ * replaces the destination, so the shadow is not put under it.
+ */
+static void span_fused(const pass_t *s, const row_t *sr, const pass_t *e, const row_t *er,
+                       uint8_t *px, int64_t x0, int64_t x1)
+{
+    size_t s_stride = (size_t)s->src->width * 4u, e_stride = (size_t)e->src->width * 4u;
+    uint32_t sdu = (uint32_t)s->m->du_dx, sdv = (uint32_t)s->m->dv_dx;
+    uint32_t edu = (uint32_t)e->m->du_dx, edv = (uint32_t)e->m->dv_dx;
+    uint32_t su = interior_coord(sr->u + s->m->du_dx * (x0 - s->box.x0), s->filter);
+    uint32_t sv = interior_coord(sr->v + s->m->dv_dx * (x0 - s->box.x0), s->filter);
+    uint32_t eu = interior_coord(er->u + e->m->du_dx * (x0 - e->box.x0), e->filter);
+    uint32_t ev = interior_coord(er->v + e->m->dv_dx * (x0 - e->box.x0), e->filter);
+    for (int64_t x = x0; x < x1; ++x, px += 4, su += sdu, sv += sdv, eu += edu, ev += edv) {
+        uint32_t ep = shade(interior_px(e->src, e_stride, e->filter, eu, ev), e->ink);
+        if (premul_alpha(ep) != 255)
+            put(px, s->cover[interior_alpha(s->src, s_stride, s->filter, su, sv)], s->ink->mode);
+        put(px, ep, RMGUI_DRAW_MODE_OVER);
     }
 }
 
@@ -340,31 +562,63 @@ static void composite_translate(rmgui_fb_t *dst, box_t box, const rmgui_fb_t *sr
 static void composite(rmgui_fb_t *dst, rmgui_rect_t clip, const rmgui_fb_t *src,
                       const affine_t *m, rmgui_layer_filter_t filter, const ink_t *ink)
 {
-    box_t box = box_clip(affine_box(m), clip, dst->width, dst->height);
-    if (box.x0 >= box.x1 || box.y0 >= box.y1)
+    uint32_t table[256];
+    if (ink->tint_a != 0)
+        cover_table(ink, table);
+    pass_t p = pass_make(dst, clip, src, m, filter, ink, ink->tint_a != 0 ? table : NULL);
+    if (box_empty(p.box))
         return;
     if (is_translation(m)) {
-        composite_translate(dst, box, src, m, ink);
+        composite_translate(dst, p.box, src, m, ink, p.cover);
         return;
     }
-    int64_t margin = filter == RMGUI_LAYER_FILTER_BILINEAR ? Q16_HALF : 0;
-    int64_t lo = -margin, hi_u = (int64_t)m->w * Q16_ONE + margin;
-    int64_t hi_v = (int64_t)m->h * Q16_ONE + margin;
-    for (int64_t y = box.y0; y < box.y1; ++y) {
-        int64_t dy = y * Q16_ONE + Q16_HALF - m->cd_y;
-        int64_t dx = box.x0 * Q16_ONE + Q16_HALF - m->cd_x;
-        int64_t u = m->cs_x + floor_div(m->du_dx * dx, Q16_ONE) + floor_div(m->du_dy * dy, Q16_ONE);
-        int64_t v = m->cs_y + floor_div(m->dv_dx * dx, Q16_ONE) + floor_div(m->dv_dy * dy, Q16_ONE);
-        int64_t k0 = 0, k1 = box.x1 - box.x0;
-        narrow(u, m->du_dx, lo, hi_u, &k0, &k1);
-        narrow(v, m->dv_dx, lo, hi_v, &k0, &k1);
-        if (k0 >= k1)
-            continue;
-        u += m->du_dx * k0;
-        v += m->dv_dx * k0;
-        uint8_t *px = dst->pixels + ((size_t)y * (size_t)dst->width + (size_t)(box.x0 + k0)) * 4u;
-        for (int64_t k = k0; k < k1; ++k, px += 4, u += m->du_dx, v += m->dv_dx)
-            put(px, shade(sample(src, m->w, m->h, u, v, filter), ink), ink->mode);
+    for (int64_t y = p.box.y0; y < p.box.y1; ++y) {
+        row_t r;
+        if (pass_row(&p, y, &r))
+            pass_span(&p, &r, dst->pixels + (size_t)y * (size_t)dst->width * 4u, INT64_MIN,
+                      INT64_MAX);
+    }
+}
+
+/*
+ * composite() of the shadow pass s and then of the element pass e, rows
+ * interleaved: per destination pixel the shadow's put precedes the
+ * element's, and where both rows are interior they run fused.
+ * Precondition: as span_fused(); neither map is a translation.
+ */
+static void composite_pair(rmgui_fb_t *dst, const pass_t *s, const pass_t *e)
+{
+    int64_t y0 = INT64_MAX, y1 = INT64_MIN;
+    if (!box_empty(s->box)) {
+        y0 = s->box.y0;
+        y1 = s->box.y1;
+    }
+    if (!box_empty(e->box)) {
+        y0 = e->box.y0 < y0 ? e->box.y0 : y0;
+        y1 = e->box.y1 > y1 ? e->box.y1 : y1;
+    }
+    for (int64_t y = y0; y < y1; ++y) {
+        uint8_t *line = dst->pixels + (size_t)y * (size_t)dst->width * 4u;
+        row_t sr, er;
+        int has_s = pass_row(s, y, &sr), has_e = pass_row(e, y, &er);
+        int64_t f0 = INT64_MAX, f1 = INT64_MAX;
+        if (has_s && has_e) {
+            int64_t lo = sr.b0 > er.b0 ? sr.b0 : er.b0, hi = sr.b1 < er.b1 ? sr.b1 : er.b1;
+            if (lo < hi) {
+                f0 = lo;
+                f1 = hi;
+            }
+        }
+        if (has_s) {
+            pass_span(s, &sr, line, INT64_MIN, f0);
+            pass_span(s, &sr, line, f1, INT64_MAX);
+        }
+        if (f0 < f1)
+            span_fused(s, &sr, e, &er, line + f0 * 4, f0, f1);
+        if (has_e) {
+            pass_span(e, &er, line, INT64_MIN, f0);
+            pass_span(e, &er, line, f1, INT64_MAX);
+        }
     }
 }
 
@@ -395,30 +649,76 @@ static uint8_t falloff(int64_t d_q8, int b)
     return (uint8_t)((cover * 255 + half) >> 16);
 }
 
-/*
- * The signed distance, in 1/256 px, from the centre of region pixel (x, y)
- * to the rounded rect [0, w) x [0, h) of radius r (0 <= r <= min(w, h) / 2);
- * negative inside. Lengths are doubled so every pixel centre is whole.
- */
-static int64_t rounded_distance_q8(int x, int y, int w, int h, int r)
+/* floor(sqrt(value)) for 0 <= value < 2^44. */
+static int64_t isqrt_floor(int64_t value)
 {
-    int64_t ax = 2 * (int64_t)x + 1 - w, ay = 2 * (int64_t)y + 1 - h;
-    int64_t qx = (ax < 0 ? -ax : ax) - (w - 2 * (int64_t)r);
-    int64_t qy = (ay < 0 ? -ay : ay) - (h - 2 * (int64_t)r);
-    int64_t outer;
-    if (qx > 0 && qy > 0)
-        outer = isqrt_bounded((qx * qx + qy * qy) * 16384, (int)((qx + qy) * 128));
-    else
-        outer = (qx > qy ? qx : qy) * 128;
-    return outer - (int64_t)r * 256;
+    int64_t root = 0;
+    for (int64_t bit = (int64_t)1 << 21; bit != 0; bit >>= 1) {
+        int64_t t = root + bit;
+        if (t * t <= value)
+            root = t;
+    }
+    return root;
+}
+
+/* floor(sqrt(value)) for 0 <= value < 2^44, given that it lies in
+ * [above - 256, above]. */
+static int64_t isqrt_below(int64_t value, int64_t above)
+{
+    int64_t root = above > 256 ? above - 256 : 0;
+    for (int64_t step = 256; step != 0; step >>= 1) {
+        int64_t t = root + step;
+        if (t * t <= value)
+            root = t;
+    }
+    return root;
+}
+
+/*
+ * falloff(., b) for a rect of corner radius r, taking the distance as
+ * outer_q8 - r_q8. falloff(d, b) is 0 for d >= zero_q8 (there x >= 3/2)
+ * and 255 for d <= full_q8 (there x <= -3/2); between, it is evaluated.
+ */
+typedef struct {
+    int b;
+    int64_t r_q8, zero_q8, full_q8;
+} halo_t;
+
+static halo_t halo_make(int b, int r)
+{
+    halo_t h;
+    h.b = b;
+    h.r_q8 = (int64_t)r * 256;
+    h.zero_q8 = (int64_t)768 * b;
+    h.full_q8 = floor_div(-(int64_t)98303 * b - 1, 128);
+    return h;
+}
+
+/* falloff() of the distance outer_q8 - r_q8. */
+static inline uint8_t halo_at(const halo_t *h, int64_t outer_q8)
+{
+    int64_t d = outer_q8 - h->r_q8;
+    return d >= h->zero_q8 ? 0 : d <= h->full_q8 ? 255 : falloff(d, h->b);
+}
+
+/* One pixel of a shaped mask: v, or 0 where a hollow mask's fill covers. */
+static inline void put_mask(uint8_t *px, uint8_t v, int hollow)
+{
+    memset(px, hollow && px[3] != 0 ? 0 : v, 4);
 }
 
 /*
  * Makes the mask region [0, mw) x [0, mh) hold, for the rect at (margin,
- * margin) of w x h: with blur > 0, the falloff of every pixel's distance
- * from the rounded rect; with blur 0, the rounded fill already there. A
- * hollow mask is 0 on every pixel rmgui_draw_fill_rounded covers.
- * Precondition: the region holds exactly that rounded fill, opaque.
+ * margin) of w x h and blur > 0, the falloff of every pixel's signed
+ * distance from the rounded rect of radius r (clamped to 0..min(w, h)/2):
+ * with doubled lengths so every pixel centre is whole, q = |2p + 1 - m| -
+ * (extent - 2r) per axis, the distance in 1/256 px is 128 max(qx, qy) -
+ * 256 r, or floor(128 sqrt(qx^2 + qy^2)) - 256 r where both are positive.
+ * q depends on |2p + 1 - m| alone, so one quadrant is computed and
+ * mirrored. Along a quadrant row qx falls by 2 per pixel, so the root falls
+ * by at most 256 and is found from the previous one. A hollow mask is 0 on
+ * every pixel rmgui_draw_fill_rounded covers; precondition for hollow: the
+ * region holds exactly that rounded fill, opaque.
  */
 static void shape_mask(rmgui_fb_t *mask, int margin, int w, int h, int radius, int blur,
                        int hollow)
@@ -426,15 +726,48 @@ static void shape_mask(rmgui_fb_t *mask, int margin, int w, int h, int radius, i
     int mw = w + 2 * margin, mh = h + 2 * margin;
     int r = radius < 0 ? 0 : radius;
     r = r > (w < h ? w : h) / 2 ? (w < h ? w : h) / 2 : r;
-    for (int y = 0; y < mh; ++y) {
-        uint8_t *px = mask->pixels + (size_t)y * (size_t)mask->width * 4u;
-        for (int x = 0; x < mw; ++x, px += 4) {
-            uint8_t v = px[3];
-            if (hollow && v != 0)
-                v = 0;
-            else if (blur > 0)
-                v = falloff(rounded_distance_q8(x - margin, y - margin, w, h, r), blur);
-            memset(px, v, 4);
+    halo_t halo = halo_make(blur, r);
+    /* A corner's root: 0 from s_zero up, 255 below s_full. */
+    int64_t zero_root = halo.zero_q8 + halo.r_q8, full_root = halo.full_q8 + halo.r_q8;
+    int64_t s_zero = zero_root * zero_root;
+    int64_t s_full = full_root >= 0 ? (full_root + 1) * (full_root + 1) : 0;
+    size_t stride = (size_t)mask->width * 4u;
+    for (int y = 0; y < (mh + 1) / 2; ++y) {
+        int y2 = mh - 1 - y;
+        uint8_t *top = mask->pixels + (size_t)y * stride;
+        uint8_t *bottom = mask->pixels + (size_t)y2 * stride;
+        int64_t qy = (int64_t)mh - 1 - 2 * (int64_t)y - (h - 2 * (int64_t)r);
+        int64_t root = -1, last_outer = INT64_MIN;
+        uint8_t last = 0;
+        for (int x = 0; x < (mw + 1) / 2; ++x) {
+            int x2 = mw - 1 - x;
+            int64_t qx = (int64_t)mw - 1 - 2 * (int64_t)x - (w - 2 * (int64_t)r);
+            uint8_t v;
+            if (qx > 0 && qy > 0) {
+                int64_t s = (qx * qx + qy * qy) * 16384;
+                if (s >= s_zero || s < s_full) {
+                    v = s >= s_zero ? 0 : 255;
+                    root = -1;
+                } else {
+                    root = root < 0 ? isqrt_floor(s) : isqrt_below(s, root);
+                    v = halo_at(&halo, root);
+                }
+            } else {
+                int64_t outer = (qx > qy ? qx : qy) * 128;
+                if (outer != last_outer) {
+                    last_outer = outer;
+                    last = halo_at(&halo, outer);
+                }
+                v = last;
+            }
+            put_mask(top + (size_t)x * 4u, v, hollow);
+            if (x2 != x)
+                put_mask(top + (size_t)x2 * 4u, v, hollow);
+            if (y2 != y) {
+                put_mask(bottom + (size_t)x * 4u, v, hollow);
+                if (x2 != x)
+                    put_mask(bottom + (size_t)x2 * 4u, v, hollow);
+            }
         }
     }
 }
@@ -456,12 +789,15 @@ static void refresh_mask(rmgui_layer_t *layer, int w, int h, const rmgui_layer_s
     if (layer->mask_w == w && layer->mask_h == h && layer->mask_radius == s->corner_radius &&
         layer->mask_blur == key_blur)
         return;
-    for (int y = 0; y < mh; ++y)
-        memset(layer->mask.pixels + (size_t)y * (size_t)layer->mask.width * 4u, 0,
-               (size_t)mw * 4u);
-    rmgui_draw_fill_rounded(&layer->mask, (rmgui_rect_t){margin, margin, w, h},
-                            s->corner_radius, opaque);
-    if (blur > 0 || hollow)
+    if (hollow || blur == 0) {
+        for (int y = 0; y < mh; ++y)
+            memset(layer->mask.pixels + (size_t)y * (size_t)layer->mask.width * 4u, 0,
+                   (size_t)mw * 4u);
+        if (!hollow || blur > 0)
+            rmgui_draw_fill_rounded(&layer->mask, (rmgui_rect_t){margin, margin, w, h},
+                                    s->corner_radius, opaque);
+    }
+    if (blur > 0)
         shape_mask(&layer->mask, margin, w, h, s->corner_radius, blur, hollow);
     layer->mask_w = w;
     layer->mask_h = h;
@@ -485,6 +821,27 @@ static void composite_shadow(rmgui_layer_t *layer, const affine_t *element)
     affine_t m = shadow_affine(*element, &layer->shadow);
     ink_t ink = shadow_ink(&layer->shadow, layer->transform.opacity);
     composite(layer->dst, layer->clip, &layer->mask, &m, layer->transform.filter, &ink);
+}
+
+/* The shadow and then the surface, through the element's map `element`
+ * with the surface's ink. The shadow's map differs from the element's by
+ * whole pixels, so either both are translations or neither is. */
+static void composite_cast(rmgui_layer_t *layer, const affine_t *element, const ink_t *ink)
+{
+    uint32_t table[256];
+    affine_t m = shadow_affine(*element, &layer->shadow);
+    ink_t shadow = shadow_ink(&layer->shadow, layer->transform.opacity);
+    if (is_translation(element)) {
+        composite_shadow(layer, element);
+        composite(layer->dst, layer->clip, &layer->surface, element, layer->transform.filter, ink);
+        return;
+    }
+    cover_table(&shadow, table);
+    pass_t s = pass_make(layer->dst, layer->clip, &layer->mask, &m, layer->transform.filter,
+                         &shadow, table);
+    pass_t e = pass_make(layer->dst, layer->clip, &layer->surface, element,
+                         layer->transform.filter, ink, NULL);
+    composite_pair(layer->dst, &s, &e);
 }
 
 /* ------------------------------------------------------------ public */
@@ -599,8 +956,9 @@ void rmgui_layer_end(rmgui_layer_t *layer)
         affine_t m = element_affine(layer->rect, &layer->transform);
         ink_t ink = {0, 0, layer->transform.opacity, RMGUI_DRAW_MODE_OVER};
         if (layer->shadow.color.a != 0)
-            composite_shadow(layer, &m);
-        composite(layer->dst, layer->clip, &layer->surface, &m, layer->transform.filter, &ink);
+            composite_cast(layer, &m, &ink);
+        else
+            composite(layer->dst, layer->clip, &layer->surface, &m, layer->transform.filter, &ink);
     }
     layer->phase = PHASE_IDLE;
 }

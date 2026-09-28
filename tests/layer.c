@@ -964,6 +964,309 @@ static void check_reference(void)
     rmgui_layer_free(&layer);
 }
 
+/* ------------------------------------------------------------ differential */
+
+static uint32_t rng_state = 0x9E3779B9u;
+
+/* xorshift32: the same sequence on every target. */
+static uint32_t rnd(void)
+{
+    rng_state ^= rng_state << 13;
+    rng_state ^= rng_state >> 17;
+    rng_state ^= rng_state << 5;
+    return rng_state;
+}
+
+/* Uniform in [lo, hi]; hi - lo < 2^31. */
+static int rnd_in(int lo, int hi)
+{
+    return (int)((int64_t)lo + (int64_t)(rnd() % ((uint32_t)((int64_t)hi - lo) + 1u)));
+}
+
+/* floor(sqrt(value)) searched over [0, limit]. */
+static int64_t ref_isqrt_bounded(int64_t value, int limit)
+{
+    int64_t low = 0, high = limit, result = 0;
+    while (low <= high) {
+        int64_t mid = low + (high - low) / 2;
+        if (mid * mid <= value) {
+            result = mid;
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    return result;
+}
+
+/* The coverage at distance d_q8 (1/256 px, positive outside) for blur b >
+ * 0: 1 - the cumulative quadratic B-spline of support [-3b, 3b] at x = d /
+ * 2b in Q16, rounded to 0..255. */
+static uint8_t ref_falloff(int64_t d_q8, int b)
+{
+    const int64_t one = ONE, half = ONE / 2, three_halves = 3 * ONE / 2;
+    int64_t x = fdiv(d_q8 * (ONE / 512), b);
+    int64_t ax = x < 0 ? -x : x, cover;
+    if (ax >= three_halves) {
+        cover = 0;
+    } else if (ax >= half) {
+        int64_t t = three_halves - ax;
+        cover = t * t * t / (6 * one * one);
+    } else {
+        cover = half - 3 * ax / 4 + ax * ax * ax / (3 * one * one);
+    }
+    if (x < 0)
+        cover = one - cover;
+    return (uint8_t)((cover * 255 + half) >> 16);
+}
+
+/* The signed distance in 1/256 px from the centre of pixel (x, y) to the
+ * rounded rect [0, w) x [0, h) of radius r, lengths doubled. */
+static int64_t ref_distance_q8(int x, int y, int w, int h, int r)
+{
+    int64_t ax = 2 * (int64_t)x + 1 - w, ay = 2 * (int64_t)y + 1 - h;
+    int64_t qx = (ax < 0 ? -ax : ax) - (w - 2 * (int64_t)r);
+    int64_t qy = (ay < 0 ? -ay : ay) - (h - 2 * (int64_t)r);
+    int64_t outer;
+    if (qx > 0 && qy > 0)
+        outer = ref_isqrt_bounded((qx * qx + qy * qy) * 16384, (int)((qx + qy) * 128));
+    else
+        outer = (qx > qy ? qx : qy) * 128;
+    return outer - (int64_t)r * 256;
+}
+
+/*
+ * The per-pixel reference of a shadow mask of the w x h rect: the rounded
+ * fill at margin 3 * blur on zero, then for blur > 0 or a hollow glow each
+ * pixel set to 0 where a hollow mask's fill covers, else to the falloff of
+ * its own distance (blur > 0) or its fill (blur 0), in all four bytes.
+ */
+static void ref_mask(rmgui_fb_t *out, int w, int h, int radius, int blur, int hollow)
+{
+    int margin = 3 * blur, mw = w + 2 * margin, mh = h + 2 * margin;
+    int r = radius < 0 ? 0 : radius;
+    r = r > (w < h ? w : h) / 2 ? (w < h ? w : h) / 2 : r;
+    memset(out->pixels, 0, fb_bytes(out));
+    rmgui_draw_fill_rounded(out, (rmgui_rect_t){margin, margin, w, h}, radius,
+                            (rmgui_color_t){255, 255, 255, 255});
+    if (blur == 0 && !hollow)
+        return;
+    for (int y = 0; y < mh; ++y)
+        for (int x = 0; x < mw; ++x) {
+            uint8_t *px = out->pixels + ((size_t)y * (size_t)out->width + (size_t)x) * 4u;
+            uint8_t v = px[3];
+            if (hollow && v != 0)
+                v = 0;
+            else if (blur > 0)
+                v = ref_falloff(ref_distance_q8(x - margin, y - margin, w, h, r), blur);
+            memset(px, v, 4);
+        }
+}
+
+/*
+ * The cached mask equals the per-pixel reference byte for byte over its
+ * whole region, for shadows and glows at 400% (blur 0..64): fixed boundary
+ * shapes (1 px rects, radius at, past and below the min/2 clamp, odd and
+ * even sides, the largest blur) and random sizes, radii and blurs. Catches
+ * a mirrored quadrant off by one, an incremental root searched over too
+ * narrow a window, a saturation threshold that cuts into the falloff, and
+ * a hollow cut skipped on a mirrored pixel.
+ */
+static void check_mask_differential(void)
+{
+    enum { MAX_W = 160, MAX_H = 120, RANDOM = 120, BLUR = 4 * RMGUI_LAYER_BLUR_MAX };
+    static const int fixed[][4] = {
+        {1, 1, 0, 1},       {1, 1, 5, BLUR},     {2, 3, 1, 1},       {MAX_W, MAX_H, 60, BLUR},
+        {MAX_W, MAX_H, 61, 9}, {MAX_W, MAX_H, -5, 7}, {159, 119, 59, 16}, {7, MAX_H, 3, BLUR},
+        {MAX_W, 1, 0, 33},  {100, 100, 50, 1},   {100, 100, 49, 2},  {50, 40, 10, 0},
+        {33, 17, 8, 64},    {MAX_W, MAX_H, 0, 1}};
+    enum { FIXED = sizeof fixed / sizeof fixed[0] };
+    rmgui_layer_t layer;
+    rmgui_fb_t want = {0, 0, NULL}, sink = {0, 0, NULL};
+    int bad = 0, cases = 0;
+    char detail[96] = "";
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, MAX_W, MAX_H, 400) != 0 ||
+        rmgui_fb_alloc(&want, MAX_W + 6 * BLUR, MAX_H + 6 * BLUR) != 0 ||
+        rmgui_fb_alloc(&sink, 16, 16) != 0) {
+        expect(0, "mask differential: alloc", "refused");
+        rmgui_fb_free(&want);
+        rmgui_layer_free(&layer);
+        return;
+    }
+    for (int i = 0; i < 2 * (FIXED + RANDOM); ++i) {
+        int k = i / 2, w, h, radius, blur;
+        if (k < FIXED) {
+            w = fixed[k][0];
+            h = fixed[k][1];
+            radius = fixed[k][2];
+            blur = fixed[k][3];
+        } else {
+            w = rnd_in(1, MAX_W);
+            h = rnd_in(1, MAX_H);
+            radius = rnd_in(-2, (w < h ? w : h) / 2 + 2);
+            blur = rnd() % 8 == 0 ? 0 : rnd() % 4 == 0 ? rnd_in(1, BLUR) : rnd_in(1, 20);
+        }
+        rmgui_layer_shadow_t s = {0, 0, radius, blur, {0, 0, 0, 255},
+                                  (i & 1) ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER};
+        rmgui_layer_transform_t t = identity();
+        rmgui_layer_target_t out;
+        if (rmgui_layer_begin(&layer, &sink, (rmgui_rect_t){0, 0, w, h}, (rmgui_rect_t){0, 0, 16, 16},
+                              &t, &s, &out) != 0) {
+            expect(0, "mask differential: begin", "refused");
+            break;
+        }
+        rmgui_layer_end(&layer);
+        ref_mask(&want, w, h, radius, blur, (i & 1) != 0);
+        int same = 1;
+        for (int y = 0; y < h + 6 * blur; ++y)
+            same &= memcmp(layer.mask.pixels + (size_t)y * (size_t)layer.mask.width * 4u,
+                           want.pixels + (size_t)y * (size_t)want.width * 4u,
+                           (size_t)(w + 6 * blur) * 4u) == 0;
+        if (!same && bad++ == 0)
+            snprintf(detail, sizeof detail, "first: %dx%d r=%d b=%d %s", w, h, radius, blur,
+                     (i & 1) ? "glow" : "shadow");
+        ++cases;
+    }
+    expect(bad == 0 && cases == 2 * (FIXED + RANDOM), "the mask equals the per-pixel reference",
+           detail);
+    rmgui_fb_free(&sink);
+    rmgui_fb_free(&want);
+    rmgui_layer_free(&layer);
+}
+
+/* A premultiplied colour: transparent, opaque or translucent. */
+static void random_premul(uint8_t px[4])
+{
+    int pick = (int)(rnd() % 4u);
+    unsigned a = pick == 0 ? 0u : pick == 1 ? rnd() % 256u : 255u;
+    for (int c = 0; c < 3; ++c)
+        px[c] = (uint8_t)(rnd() % (a + 1u));
+    px[3] = (uint8_t)a;
+}
+
+/* Runs of random premultiplied colours; a row repeats the one above half
+ * the time, so flat 2x2 blocks, opaque spans and edges all occur. */
+static void paint_random(rmgui_fb_t *fb, rmgui_rect_t r)
+{
+    for (int y = r.y; y < r.y + r.h; ++y) {
+        uint8_t *line = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)r.x) * 4u;
+        if (y > r.y && rnd() % 2u == 0) {
+            memcpy(line, line - (size_t)fb->width * 4u, (size_t)r.w * 4u);
+            continue;
+        }
+        uint8_t colour[4] = {0, 0, 0, 0};
+        int run = 0;
+        for (int x = 0; x < r.w; ++x, --run) {
+            if (run <= 0) {
+                random_premul(colour);
+                run = rnd_in(1, 24);
+            }
+            memcpy(line + (size_t)x * 4u, colour, 4);
+        }
+    }
+}
+
+static int32_t random_scale(void)
+{
+    switch (rnd() % 4u) {
+    case 0:
+        return ONE;
+    case 1:
+        return ONE + rnd_in(-8000, 8000);
+    case 2:
+        return rnd_in(ONE / 4, 4 * ONE);
+    default:
+        return rnd_in(ONE / 256, ONE / 16 << (rnd() % 11u));
+    }
+}
+
+static rmgui_layer_transform_t random_transform(void)
+{
+    rmgui_layer_transform_t t = identity();
+    int turn = (int)(rnd() % 4u);
+    t.scale_x_q16 = random_scale();
+    t.scale_y_q16 = rnd() % 2u == 0 ? t.scale_x_q16 : random_scale();
+    t.rotation_turns_q16 = turn == 0 ? 0 : turn == 1 ? rnd_in(-4, 4) * 16384 : rnd_in(-70000, 70000);
+    t.offset_x_q16 = rnd() % 2u == 0 ? rnd_in(-60, 60) * ONE : rnd_in(-60 * ONE, 60 * ONE);
+    t.offset_y_q16 = rnd() % 2u == 0 ? rnd_in(-60, 60) * ONE : rnd_in(-60 * ONE, 60 * ONE);
+    t.pivot_x_q16 = rnd() % 2u == 0 ? 0 : rnd_in(-80 * ONE, 80 * ONE);
+    t.pivot_y_q16 = rnd() % 2u == 0 ? 0 : rnd_in(-80 * ONE, 80 * ONE);
+    t.opacity = (uint8_t)(rnd() % 2u == 0 ? 255 : rnd() % 8u == 0 ? 0 : rnd() % 256u);
+    t.filter = rnd() % 2u == 0 ? RMGUI_LAYER_FILTER_BILINEAR : RMGUI_LAYER_FILTER_NEAREST;
+    return t;
+}
+
+/*
+ * The composite equals the per-pixel reference on the whole fb for random
+ * transforms (scales 1/256..64 per axis, any rotation, whole and sub-pixel
+ * offsets and pivots, any opacity, both filters), random rects, random
+ * clips cutting through them, no shadow or a random shadow or glow, over
+ * an opaque gradient or random bytes, with a surface of random
+ * premultiplied runs. Catches an interior span that admits a tap outside
+ * the region, 32-bit stepping that drifts from the 64-bit, a flat-tap
+ * shortcut that is not exact, and a shadow skipped under an element pixel
+ * that is not opaque.
+ */
+static void check_composite_differential(void)
+{
+    enum { CASES = 400, MAX_W = 120, MAX_H = 90 };
+    rmgui_layer_t layer;
+    int bad = 0, cases = 0;
+    char detail[96] = "";
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, MAX_W, MAX_H, 100) != 0) {
+        expect(0, "composite differential: alloc", "refused");
+        return;
+    }
+    for (int i = 0; i < CASES; ++i) {
+        rmgui_rect_t rect = {rnd_in(-40, W - 20), rnd_in(-40, H - 20), rnd_in(1, MAX_W), rnd_in(1, MAX_H)};
+        rmgui_rect_t clip = FULL;
+        rmgui_layer_transform_t t = random_transform();
+        rmgui_layer_shadow_t shadow = {rnd_in(-20, 20), rnd_in(-20, 20), 0, rnd_in(0, 16),
+                                       {(uint8_t)rnd(), (uint8_t)rnd(), (uint8_t)rnd(), (uint8_t)rnd_in(1, 255)},
+                                       rnd() % 2u == 0 ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD};
+        const rmgui_layer_shadow_t *s = rnd() % 4u == 0 ? NULL : &shadow;
+        rmgui_layer_target_t out;
+        shadow.corner_radius = rnd_in(-2, (rect.w < rect.h ? rect.w : rect.h) / 2 + 2);
+        if (rnd() % 4u != 0)
+            clip = (rmgui_rect_t){rnd_in(-20, W), rnd_in(-20, H), rnd_in(0, W + 40), rnd_in(0, H + 40)};
+        if (rnd() % 2u == 0) {
+            background(&g_dst);
+        } else {
+            for (size_t b = 0; b < fb_bytes(&g_dst); ++b)
+                g_dst.pixels[b] = (uint8_t)rnd();
+        }
+        memcpy(g_expect.pixels, g_dst.pixels, fb_bytes(&g_dst));
+        if (rmgui_layer_begin(&layer, &g_dst, rect, clip, &t, s, &out) != 0) {
+            expect(0, "composite differential: begin", "refused");
+            break;
+        }
+        int direct = out.fb == &g_dst;
+        if (!direct)
+            paint_random(out.fb, out.rect);
+        rmgui_layer_end(&layer);
+        rmgui_rect_t area = rmgui_rect_intersect(
+            rmgui_rect_intersect(rmgui_layer_bounds(rect, &t, s, 100), clip), FULL);
+        if (s != NULL) {
+            ref_map_t sm = ref_map(rect, &t, s);
+            ref_composite(&g_expect, area, &layer.mask, &sm, &t, s);
+        }
+        if (!direct) {
+            ref_map_t em = ref_map(rect, &t, NULL);
+            ref_composite(&g_expect, area, &layer.surface, &em, &t, NULL);
+        }
+        if (!fb_equal(&g_dst, &g_expect) && bad++ == 0)
+            snprintf(detail, sizeof detail, "first: case %d, %s, %s", i,
+                     t.filter == RMGUI_LAYER_FILTER_NEAREST ? "nearest" : "bilinear",
+                     s == NULL ? "no shadow" : s->mode == RMGUI_DRAW_MODE_ADD ? "glow" : "shadow");
+        ++cases;
+    }
+    expect(bad == 0 && cases == CASES, "the composite equals the per-pixel reference on random input",
+           detail);
+    rmgui_layer_free(&layer);
+}
+
 /* ------------------------------------------------------------ domain */
 
 /* The extremes of the transform domain on a small dst: smallest and largest
@@ -1146,6 +1449,8 @@ int main(int argc, char **argv)
     check_opacity_zero();
     check_premultiplied();
     check_reference();
+    check_mask_differential();
+    check_composite_differential();
     check_domain();
     teardown();
     if (failures != 0)
