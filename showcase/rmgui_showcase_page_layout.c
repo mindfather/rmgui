@@ -733,7 +733,6 @@ static void paint_api(const rmgui_layout_snapshot_node_t *node)
 static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
                          int cell)
 {
-    rmgui_rect_t shown = rmgui_rect_intersect(node->rect, node->clip);
     rmgui_style_resolved_t rs;
     rmgui_layout_node_t held;
 
@@ -747,7 +746,7 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
             return;
         rs.padding_x = dpx(DEMO_BUTTON_PAD_X);
         rs.padding_y = dpx(DEMO_BUTTON_PAD_Y);
-        rmgui_button_paint(&g.fb, &g.font, &rs, shown, node->clip,
+        rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                            node_declared(index).text);
         return;
     }
@@ -758,7 +757,7 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
     }
     if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box(&g.fb, shown, &rs);
+    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
     if (cell >= CELL_SCROLL && cell < CELL_SCROLL + 3) {
         rmgui_scroll_paint(&g.fb,
                            rmgui_layout_scroll_state(&g.kernel,

@@ -168,6 +168,110 @@ static rmgui_input_t event(rmgui_input_kind_t kind)
     return in;
 }
 
+/*
+ * A box cut by its clip keeps its geometry: inside the clip every pixel is
+ * the unclipped box's, outside nothing is written. Catches a painter that
+ * draws the box at the clipped rect (its top ring lands on the clip edge,
+ * where the unclipped box has fill) and one that ignores the clip.
+ */
+static void check_box_clipped(rmgui_fb_t *fb, uint8_t *before)
+{
+    const rmgui_rect_t clip = {WIDGET.x + 7, WIDGET.y + 9, WIDGET.w, WIDGET.h - 20};
+    rmgui_style_resolved_t style;
+    size_t outside = 0;
+    size_t differ = 0;
+    size_t inside = 0;
+
+    resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_FOCUSED, &style);
+    EXPECT(style.border_width > 0, "the TEXT_FIELD record strokes a border");
+    blank(fb);
+    rmgui_paint_box(fb, WIDGET, &style);
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_paint_box_clipped(fb, WIDGET, (rmgui_rect_t){0, 0, FB_W, FB_H}, &style);
+    EXPECT(!differs(fb, before), "an uncut clipped box differs from rmgui_paint_box");
+    blank(fb);
+    rmgui_paint_box_clipped(fb, WIDGET, clip, &style);
+    for (int y = 0; y < FB_H; ++y)
+        for (int x = 0; x < FB_W; ++x) {
+            size_t at = ((size_t)y * FB_W + (size_t)x) * 4u;
+            int in = x >= clip.x && x < clip.x + clip.w && y >= clip.y &&
+                     y < clip.y + clip.h;
+            const uint8_t *p = &fb->pixels[at];
+            if (!in && (p[0] || p[1] || p[2] || p[3] != 255))
+                ++outside;
+            if (in && memcmp(p, &before[at], 4) != 0)
+                ++differ;
+            inside += in;
+        }
+    EXPECT(inside > 0 && outside == 0, "the cut box wrote %zu pixels outside its clip",
+           outside);
+    EXPECT(differ == 0, "%zu pixels of the cut box are not the whole box's", differ);
+    blank(fb);
+    rmgui_paint_box_clipped(NULL, WIDGET, clip, &style);
+    rmgui_paint_box_clipped(fb, WIDGET, clip, NULL);
+    rmgui_paint_box_clipped(fb, WIDGET, (rmgui_rect_t){0, 0, 0, 0}, &style);
+    EXPECT(painted_inside(fb, (rmgui_rect_t){0, 0, FB_W, FB_H}) == 0,
+           "a NULL argument or an empty clip painted");
+}
+
+/*
+ * The indicator rect is where rmgui_choice_paint draws the indicator: an
+ * option painted without a label paints from the rect's top-left corner
+ * and no further than its right and bottom edges (a radio's disc spans
+ * 2 * (w / 2) + 1 columns, so it may take one more), at 100% and 200%, in
+ * a full row and one short enough to shrink the indicator. Catches a rect
+ * missing the inset, the vertical centring or the fit to a short row.
+ */
+static void check_choice_indicator(rmgui_fb_t *fb)
+{
+    rmgui_style_resolved_t style;
+    rmgui_rect_t box;
+    int kind, row, scale;
+
+    resolve(RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_STATE_SELECTED, &style);
+    for (kind = 0; kind < 2; ++kind)
+        for (row = 0; row < 2; ++row)
+            for (scale = 100; scale <= 200; scale += 100) {
+                rmgui_rect_t r = row == 0 ? WIDGET
+                                          : (rmgui_rect_t){20, 8, 100,
+                                                           (style.indicator_size - 4) *
+                                                               scale / 100};
+                int left = FB_W, top = FB_H, right = -1, bottom = -1;
+                int slack = kind == RMGUI_CHOICE_KIND_RADIO ? 1 : 0;
+                box = rmgui_choice_indicator_rect(&style, scale, r);
+                blank(fb);
+                rmgui_choice_paint(fb, &g_font, &style, scale, r, r,
+                                   (rmgui_choice_kind_t)kind, NULL);
+                for (int y = 0; y < FB_H; ++y)
+                    for (int x = 0; x < FB_W; ++x) {
+                        const uint8_t *p = &fb->pixels[((size_t)y * FB_W + (size_t)x) * 4u];
+                        if (!(p[0] || p[1] || p[2] || p[3] != 255))
+                            continue;
+                        left = x < left ? x : left;
+                        top = y < top ? y : top;
+                        right = x > right ? x : right;
+                        bottom = y > bottom ? y : bottom;
+                    }
+                EXPECT(box.w == box.h && box.w > 0 && box.y >= r.y &&
+                           box.y + box.h <= r.y + r.h,
+                       "indicator %d,%d,%d,%d is not a square inside its row", box.x,
+                       box.y, box.w, box.h);
+                EXPECT(left == box.x && top == box.y &&
+                           right >= box.x + box.w - 1 && right <= box.x + box.w - 1 + slack &&
+                           bottom >= box.y + box.h - 1 &&
+                           bottom <= box.y + box.h - 1 + slack,
+                       "kind %d row %d scale %d: painted %d,%d..%d,%d for indicator "
+                       "%d,%d,%d,%d",
+                       kind, row, scale, left, top, right, bottom, box.x, box.y, box.w,
+                       box.h);
+            }
+    box = rmgui_choice_indicator_rect(NULL, 100, WIDGET);
+    EXPECT(box.w == 0 && box.h == 0, "NULL rs yields a non-zero indicator rect");
+    box = rmgui_choice_indicator_rect(&style, 401, WIDGET);
+    EXPECT(box.w == 0 && box.h == 0, "scale 401 yields a non-zero indicator rect");
+}
+
 static void check_paint(rmgui_fb_t *fb, uint8_t *before)
 {
     rmgui_style_resolved_t style;
@@ -993,6 +1097,8 @@ int main(int argc, char **argv)
     }
 
     check_paint(&fb, before);
+    check_box_clipped(&fb, before);
+    check_choice_indicator(&fb);
     check_slider_ends();
     check_dropdown_outside_press();
     check_tab_home_end();

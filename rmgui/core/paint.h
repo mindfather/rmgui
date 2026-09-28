@@ -53,6 +53,17 @@ void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
                      const rmgui_style_resolved_t *style);
 
 /*
+ * rmgui_paint_box's pixels for `r`, written only where they lie inside
+ * `clip`: the box keeps the place and size of `r`, so a box `clip` cuts
+ * loses the rings and fill outside it rather than drawing them at the
+ * clip's edge. With `clip` covering `r` the result equals
+ * rmgui_paint_box(fb, r, style). NULL `fb` or `style`, or an empty overlap
+ * of `r` and `clip`, paints nothing.
+ */
+void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                             const rmgui_style_resolved_t *style);
+
+/*
  * Draws the UTF-8 `text[0, length)` with its line box's top-left at (x, y)
  * in `color` at `font_px` through `font`, writing only pixels inside the
  * intersection of `r` and `clip`. NULL `fb`, `font` or `text`, or an empty

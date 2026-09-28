@@ -16,16 +16,26 @@
  * Motion advances only by the showcase clock's dt. An element whose motion
  * yields no visual is painted exactly as it is without motion.
  *
+ * A hover glow is cast from the element's selector part (a choice's
+ * indicator, a tab above its bottom edge, any other element's rect) when
+ * its visual root (anim_glows_under) has painted and before any node under
+ * that root does, so it lies on the background beneath the element and
+ * every sibling: a neighbour's face and text paint over it. A lifted
+ * element leans with the pointer's horizontal speed (rmgui_element_sway_*)
+ * by at most LIFT_SWAY_MAX_DEG, about its grab point.
+ *
  * Painters draw into g.fb at the node's arranged rect. The surface path
- * (a scale) and a moved direct path (a shake) therefore paint the element
- * into a sheet-sized scratch at its arranged rect, with g.fb holding the
- * scratch meanwhile: the surface path copies the element's rect into the
- * layer's surface, the moved direct path stages the sheet's pixels under the
- * moved rect beneath it first and copies the result back to the moved rect.
- * The Settings window paints as one group: every node of its overlay tree
- * goes through the window's one layer. Inside a group holding the scratch,
- * an element that needs the scratch too paints plainly and counts a
- * fallback; one needing only a direct shadow still gets it.
+ * (a scale or a lean) and a moved direct path (a shake) therefore paint the
+ * element into a sheet-sized scratch at its arranged rect, with g.fb
+ * holding the scratch meanwhile: the surface path copies the element's rect
+ * into the layer's surface, the moved direct path stages the sheet's pixels
+ * under the moved rect beneath it first and copies the result back to the
+ * moved rect. The Settings window paints as one group: every node of its
+ * overlay tree goes through the window's one layer. Inside a group holding
+ * the scratch, an element that needs the scratch too paints plainly and
+ * counts a fallback; one needing only a direct shadow or glow still gets
+ * it. Page code paints its own motion through the same machinery with
+ * anim_layer_open / anim_layer_close.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -33,6 +43,9 @@
 #include <string.h>
 
 #define ANIM_SLOTS 32
+/* The largest lean of a lifted element, degrees: a gentle sway, a quarter
+ * of the MOTION page's card. */
+#define LIFT_SWAY_MAX_DEG 2
 
 typedef enum { PATH_PLAIN, PATH_DIRECT, PATH_SURFACE, PATH_FALLBACK } anim_path_t;
 
@@ -43,8 +56,13 @@ typedef struct {
     rmgui_style_class_t class_id;
     unsigned levels; /* the RMGUI_ELEMENT_MOTION_ levels last set */
     rmgui_element_motion_t motion;
+    rmgui_element_sway_t sway;
+    int swaying;          /* 1 from the lift's grab to its drop */
+    int sway_x;           /* the pointer's x at the sway's last sample */
+    int pivot_x, pivot_y; /* the grab point from the arranged rect's centre, px */
     rmgui_layer_t layer;
-    anim_path_t path; /* how the last frame painted the element */
+    anim_path_t path;      /* how the last frame painted the element */
+    anim_path_t glow_path; /* how this frame cast its glow, until painted */
 } anim_slot_t;
 
 /* How one open paint reaches the sheet. */
@@ -57,7 +75,7 @@ typedef enum {
 
 typedef struct {
     paint_mode_t mode;
-    anim_slot_t *slot;
+    rmgui_layer_t *layer;
     rmgui_rect_t rect, clip;
     rmgui_fb_t *target; /* PAINT_SURFACE: where the layer wants the element */
     /* PAINT_MOVED: the destination pixels the element may cover, and the
@@ -69,12 +87,15 @@ typedef struct {
 static struct {
     anim_slot_t slots[ANIM_SLOTS];
     unsigned fallbacks; /* plain paints of an element with a visual, since init */
-    /* Sheet-sized; allocated while a slot is in use and paints through it.
-     * While `staged`, g.fb holds it and this holds the sheet. */
+    /* Sheet-sized; allocated while a slot is in use or page code painted
+     * through it this frame (host_used). While `staged`, g.fb holds it and
+     * this holds the sheet. */
     rmgui_fb_t scratch;
     int staged;
+    int host_used;
     anim_paint_t element; /* the element being painted */
     anim_paint_t group;   /* the Settings window's open group */
+    anim_paint_t host;    /* page code's open anim_layer_open */
 } an;
 
 /* ------------------------------------------------------------ the store */
@@ -216,7 +237,41 @@ static anim_slot_t *slot_take(size_t index)
     slot->id = id;
     slot->class_id = class_id;
     SHOW(rmgui_element_motion_init)(&slot->motion, &style);
+    rmgui_element_sway_init(&slot->sway, &style);
     return slot;
+}
+
+/* The lean follows the pointer while node `index` is lifted: grabbed where
+ * the lift begins (the pivot is the grab point), fed the pointer's
+ * horizontal travel, released at the drop. */
+static void sway_follow(anim_slot_t *slot, size_t index)
+{
+    const rmgui_layout_snapshot_node_t *node =
+        rmgui_layout_snapshot_node(&g.kernel, index);
+    int lifted = (slot->levels & RMGUI_ELEMENT_MOTION_LIFTED) != 0;
+
+    if (lifted && !slot->swaying && node != NULL) {
+        (void)rmgui_element_sway_grab(&slot->sway);
+        slot->swaying = 1;
+        slot->sway_x = g.pointer_x;
+        slot->pivot_x = g.pointer_x - (node->rect.x + node->rect.w / 2);
+        slot->pivot_y = g.pointer_y - (node->rect.y + node->rect.h / 2);
+    } else if (lifted && slot->swaying && g.pointer_x != slot->sway_x) {
+        (void)rmgui_element_sway_drag(&slot->sway, g.pointer_x - slot->sway_x,
+                                      g.scale_percent);
+        slot->sway_x = g.pointer_x;
+    } else if (!lifted && slot->swaying) {
+        (void)rmgui_element_sway_release(&slot->sway);
+        slot->swaying = 0;
+    }
+}
+
+/* 1 when neither the slot's motion nor its lean has anything left to do:
+ * the slot may be released and the element paints plainly. */
+static int slot_at_rest(const anim_slot_t *slot)
+{
+    return SHOW(rmgui_element_motion_is_at_rest)(&slot->motion) && !slot->swaying &&
+           !rmgui_element_sway_is_moving(&slot->sway);
 }
 
 /* Hold the levels node `index` has, taking its slot when it holds any. */
@@ -232,6 +287,7 @@ static void hold_levels(int index)
         return;
     slot->levels = levels;
     (void)SHOW(rmgui_element_motion_set_levels)(&slot->motion, levels);
+    sway_follow(slot, (size_t)index);
 }
 
 void anim_sync(void)
@@ -250,7 +306,8 @@ void anim_sync(void)
         }
         slot->levels = levels_of(index);
         (void)rmgui_element_motion_set_levels(&slot->motion, slot->levels);
-        if (SHOW(rmgui_element_motion_is_at_rest)(&slot->motion))
+        sway_follow(slot, index);
+        if (slot_at_rest(slot))
             slot_release(slot);
     }
     hold_levels(g.hover_node);
@@ -274,11 +331,13 @@ unsigned anim_advance(uint16_t dt_ms)
             continue;
         }
         (void)SHOW(rmgui_element_motion_step)(&slot->motion, &style, dt_ms);
-        if (rmgui_element_motion_is_at_rest(&slot->motion)) {
+        (void)rmgui_element_sway_step(&slot->sway, &style, dt_ms);
+        if (slot_at_rest(slot)) {
             slot_release(slot);
             continue;
         }
-        moving |= SHOW(rmgui_element_motion_is_moving)(&slot->motion);
+        moving |= SHOW(rmgui_element_motion_is_moving)(&slot->motion) ||
+                  rmgui_element_sway_is_moving(&slot->sway);
     }
     return moving ? 1u : 0u;
 }
@@ -288,7 +347,8 @@ static unsigned anim_wake(void)
 {
     size_t i;
     for (i = 0; i < ANIM_SLOTS; ++i) {
-        if (an.slots[i].id != 0 && rmgui_element_motion_is_moving(&an.slots[i].motion))
+        if (an.slots[i].id != 0 && (rmgui_element_motion_is_moving(&an.slots[i].motion) ||
+                                    rmgui_element_sway_is_moving(&an.slots[i].sway)))
             return 1;
     }
     return 0;
@@ -315,20 +375,7 @@ void anim_refuse(int index)
         style_of(slot->class_id, &style) != 0)
         return;
     if (!SHOW(rmgui_element_motion_refuse)(&slot->motion, &style, refusal_seed(slot->id)) &&
-        rmgui_element_motion_is_at_rest(&slot->motion))
-        slot_release(slot);
-}
-
-void anim_shake(int index)
-{
-    rmgui_style_motion_resolved_t style;
-    anim_slot_t *slot;
-
-    if (index < 0 || (slot = slot_take((size_t)index)) == NULL ||
-        style_of(slot->class_id, &style) != 0)
-        return;
-    if (!SHOW(rmgui_element_motion_shake)(&slot->motion, &style) &&
-        rmgui_element_motion_is_at_rest(&slot->motion))
+        slot_at_rest(slot))
         slot_release(slot);
 }
 
@@ -394,21 +441,14 @@ static int scratch_fit(void)
     return rmgui_fb_resize(&an.scratch, g.fb.width, g.fb.height);
 }
 
-static void fall_back(anim_paint_t *p)
-{
-    p->slot->path = PATH_FALLBACK;
-    p->mode = PAINT_NONE;
-    ++an.fallbacks;
-}
-
 /*
- * Where the visual of node `index` may reach: inside the nearest ancestor
- * that scrolls its content or roots an overlay's tree (the viewport or
- * layer the element lives in), else inside the whole tree's root. Every
- * container clips its children to its own rect, so the node's own clip
- * would cut a glow or shadow at its parent's edge.
+ * The node whose clip bounds the visual of node `index`: the nearest
+ * ancestor's child that scrolls its content or roots an overlay's tree (the
+ * viewport or layer the element lives in), else the whole tree's root.
+ * Every container clips its children to its own rect, so the node's own
+ * clip would cut a glow or shadow at its parent's edge.
  */
-static rmgui_rect_t visual_clip(const rmgui_layout_snapshot_t *snapshot, size_t index)
+static size_t visual_root(const rmgui_layout_snapshot_t *snapshot, size_t index)
 {
     size_t at = index;
     size_t steps;
@@ -430,67 +470,102 @@ static rmgui_rect_t visual_clip(const rmgui_layout_snapshot_t *snapshot, size_t 
             break;
         at = (size_t)parent;
     }
-    return snapshot->nodes[at].clip;
+    return at;
 }
 
-/* Open paint `p` of node `index` through `slot`'s visual. p->mode says how
- * the node is to be painted; PAINT_NONE paints it plainly. */
-static void paint_open(anim_paint_t *p, anim_slot_t *slot, size_t index,
-                       const rmgui_layout_snapshot_node_t *node)
+/*
+ * The rect node `index`'s glow is cast from, the glow's corner radius in
+ * shadow->corner_radius, and *clip narrowed to where the glow may land: a
+ * choice glows around its indicator and stops where its label begins; a
+ * tab glows above its bottom edge (never into the panel under the strip);
+ * any other element glows around its arranged rect.
+ */
+static rmgui_rect_t glow_source(size_t index, const rmgui_layout_snapshot_node_t *node,
+                                rmgui_layer_shadow_t *shadow, rmgui_rect_t *clip)
 {
-    rmgui_style_motion_resolved_t style;
-    rmgui_layer_transform_t t;
-    rmgui_layer_shadow_t shadow;
+    rmgui_style_class_t class_id = animated_class(index);
+    rmgui_rect_t source = node->rect;
+    rmgui_style_resolved_t rs;
+    int edge;
+
+    if (class_id == RMGUI_STYLE_CLASS_TAB) {
+        edge = node->rect.y + node->rect.h;
+        if (clip->y + clip->h > edge)
+            clip->h = edge > clip->y ? edge - clip->y : 0;
+    } else if (class_id == RMGUI_STYLE_CLASS_CHOICE &&
+               resolve(RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
+        int slot = g.roles[index].specimen;
+        rmgui_choice_kind_t kind = slot >= 0 && g.specimen_meta[slot].purpose == SPEC_RADIO
+                                       ? g.density.kind
+                                       : g.check.kind;
+        source = SHOW(rmgui_choice_indicator_rect)(&rs, g.scale_percent, node->rect);
+        shadow->corner_radius = kind == RMGUI_CHOICE_KIND_RADIO ? source.w / 2 : 0;
+        /* The label's line box starts the scaled 6 px gap past the box. */
+        edge = source.x + source.w + (6 * g.scale_percent + 50) / 100;
+        if (clip->x + clip->w > edge)
+            clip->w = edge > clip->x ? edge - clip->x : 0;
+    }
+    return source;
+}
+
+/* Composites node `index`'s glow `shadow` onto g.fb inside `clip`, cast
+ * from its selector part. 0, or -1 when the layer cannot be had. */
+static int cast_glow(anim_slot_t *slot, size_t index, const rmgui_layout_snapshot_node_t *node,
+                     rmgui_layer_shadow_t shadow, rmgui_rect_t clip)
+{
+    const rmgui_layer_transform_t identity = RMGUI_LAYER_IDENTITY;
     rmgui_layer_target_t out;
-    unsigned flags;
-    int transformed;
-    int surface;
-    int casts;
+    rmgui_rect_t source = glow_source(index, node, &shadow, &clip);
+
+    if (source.w <= 0 || source.h <= 0 || clip.w <= 0 || clip.h <= 0)
+        return 0;
+    if (layer_fit(&slot->layer, node->rect) != 0 ||
+        SHOW(rmgui_layer_begin)(&slot->layer, &g.fb, source, clip, &identity, &shadow,
+                                &out) != 0)
+        return -1;
+    SHOW(rmgui_layer_end)(&slot->layer);
+    return 0;
+}
+
+/*
+ * Opens paint `p` of an element arranged at `rect` through `layer` with
+ * transform `t` and `shadow` (NULL for none), kept inside `clip`: the
+ * painters then draw at `rect` into g.fb and paint_close puts the result
+ * on the sheet. The layer paints directly for a whole-pixel translation at
+ * scale 1, rotation 0 and opacity 255, through its surface otherwise. 0, or
+ * -1 (p->mode PAINT_NONE: paint plainly) when the scratch is held by an
+ * open group or cannot be had, or the layer cannot hold the element.
+ */
+static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
+                      rmgui_rect_t clip, const rmgui_layer_transform_t *t,
+                      const rmgui_layer_shadow_t *shadow)
+{
+    rmgui_layer_target_t out;
+    int surface = t->scale_x_q16 != RMGUI_MOTION_ONE || t->scale_y_q16 != RMGUI_MOTION_ONE ||
+                  t->rotation_turns_q16 != 0 || t->opacity != 255;
 
     memset(p, 0, sizeof *p);
-    p->slot = slot;
-    slot->path = PATH_PLAIN;
-    if (style_of(slot->class_id, &style) != 0)
-        return;
-    flags = SHOW(rmgui_element_motion_visual)(&slot->motion, &style, node->corner_radius,
-                                              g.scale_percent, &t, &shadow);
-    if (flags == 0)
-        return;
-    casts = (flags & SHOW(RMGUI_ELEMENT_MOTION_VISUAL_SHADOW)) != 0;
-    transformed = (flags & SHOW(RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM)) != 0;
-    /* The layer paints directly for a whole-pixel translation at scale 1,
-     * through its surface otherwise. */
-    surface = transformed &&
-              (t.scale_x_q16 != RMGUI_MOTION_ONE || t.scale_y_q16 != RMGUI_MOTION_ONE);
-    p->rect = node->rect;
-    p->clip = visual_clip(rmgui_layout_snapshot(&g.kernel), index);
-    p->dx = transformed && !surface ? t.offset_x_q16 / RMGUI_MOTION_ONE : 0;
-    p->dy = transformed && !surface ? t.offset_y_q16 / RMGUI_MOTION_ONE : 0;
-    if ((surface || p->dx != 0 || p->dy != 0) && (an.staged || scratch_fit() != 0)) {
-        fall_back(p);
-        return;
-    }
-    if ((surface || casts) && layer_fit(&slot->layer, p->rect) != 0) {
-        fall_back(p);
-        return;
-    }
-    if (SHOW(rmgui_layer_begin)(&slot->layer, &g.fb, p->rect, p->clip, &t,
-                                casts ? &shadow : NULL, &out) != 0) {
-        fall_back(p);
-        return;
-    }
+    p->layer = layer;
+    p->rect = rect;
+    p->clip = clip;
+    p->dx = surface ? 0 : t->offset_x_q16 / RMGUI_MOTION_ONE;
+    p->dy = surface ? 0 : t->offset_y_q16 / RMGUI_MOTION_ONE;
+    if ((surface || p->dx != 0 || p->dy != 0) && (an.staged || scratch_fit() != 0))
+        return -1;
+    if ((surface || shadow != NULL) && layer_fit(layer, rect) != 0)
+        return -1;
+    if (SHOW(rmgui_layer_begin)(layer, &g.fb, rect, clip, t, shadow, &out) != 0)
+        return -1;
     if (surface) {
-        rmgui_fb_fill_rect(&an.scratch, p->rect, (rmgui_color_t){0, 0, 0, 0});
+        rmgui_fb_fill_rect(&an.scratch, rect, (rmgui_color_t){0, 0, 0, 0});
         swap_scratch();
         p->mode = PAINT_SURFACE;
         p->target = out.fb;
-        slot->path = PATH_SURFACE;
-        return;
+        return 0;
     }
-    slot->path = PATH_DIRECT;
     if (p->dx == 0 && p->dy == 0) {
         p->mode = PAINT_DIRECT;
-        return;
+        return 0;
     }
     /* The element paints at its arranged rect over what the sheet holds
      * under its moved rect. */
@@ -498,17 +573,111 @@ static void paint_open(anim_paint_t *p, anim_slot_t *slot, size_t index,
     copy_moved(&an.scratch, &g.fb, p->moved, -p->dx, -p->dy);
     swap_scratch();
     p->mode = PAINT_MOVED;
+    return 0;
+}
+
+/* The lifted element's lean as `t`'s rotation about its grab point; 1 when
+ * it leans. */
+static int lean(const anim_slot_t *slot, rmgui_layer_transform_t *t)
+{
+    t->rotation_turns_q16 = SHOW(rmgui_element_sway_turns_q16)(
+        &slot->sway, LIFT_SWAY_MAX_DEG * RMGUI_MOTION_ONE);
+    if (t->rotation_turns_q16 == 0)
+        return 0;
+    t->pivot_x_q16 = slot->pivot_x * RMGUI_MOTION_ONE;
+    t->pivot_y_q16 = slot->pivot_y * RMGUI_MOTION_ONE;
+    return 1;
+}
+
+/* The visual of `slot`'s element at node `index`: *t with the lean added,
+ * *shadow; the RMGUI_ELEMENT_MOTION_VISUAL_ flags, 0 when it paints plainly
+ * or its style does not resolve. */
+static unsigned visual_of(anim_slot_t *slot, const rmgui_layout_snapshot_node_t *node,
+                          rmgui_layer_transform_t *t, rmgui_layer_shadow_t *shadow)
+{
+    rmgui_style_motion_resolved_t style;
+    unsigned flags;
+
+    if (style_of(slot->class_id, &style) != 0)
+        return 0;
+    flags = SHOW(rmgui_element_motion_visual)(&slot->motion, &style, node->corner_radius,
+                                              g.scale_percent, t, shadow);
+    if (lean(slot, t))
+        flags |= SHOW(RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM);
+    return flags;
+}
+
+/* 1 when the visual's shadow is a hover glow, which anim_glows_under casts
+ * beneath the element rather than its own paint. */
+static int glows(unsigned flags, const rmgui_layer_shadow_t *shadow)
+{
+    return (flags & SHOW(RMGUI_ELEMENT_MOTION_VISUAL_SHADOW)) != 0 &&
+           shadow->mode == RMGUI_DRAW_MODE_ADD;
+}
+
+/* Open paint `p` of node `index` through `slot`'s visual (its glow, if any,
+ * was cast when its visual root painted). p->mode says how the node is to
+ * be painted; PAINT_NONE paints it plainly. */
+static void paint_open(anim_paint_t *p, anim_slot_t *slot, size_t index,
+                       const rmgui_layout_snapshot_node_t *node)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t root = visual_root(snapshot, index);
+    rmgui_layer_transform_t t;
+    rmgui_layer_shadow_t shadow;
+    unsigned flags = visual_of(slot, node, &t, &shadow);
+
+    memset(p, 0, sizeof *p);
+    if (glows(flags, &shadow) && root == index)
+        slot->glow_path = cast_glow(slot, index, node, shadow, node->clip) == 0
+                              ? PATH_DIRECT
+                              : PATH_FALLBACK;
+    slot->path = glows(flags, &shadow) ? slot->glow_path : PATH_PLAIN;
+    slot->glow_path = PATH_PLAIN;
+    if (glows(flags, &shadow))
+        flags &= ~RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
+    if (flags == 0)
+        return;
+    if (open_layer(p, &slot->layer, node->rect, snapshot->nodes[root].clip, &t,
+                   (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL) != 0) {
+        slot->path = PATH_FALLBACK;
+        ++an.fallbacks;
+        return;
+    }
+    slot->path = p->mode == PAINT_SURFACE ? PATH_SURFACE : PATH_DIRECT;
+}
+
+void anim_glows_under(size_t root)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t i;
+
+    for (i = 0; snapshot != NULL && i < ANIM_SLOTS; ++i) {
+        anim_slot_t *slot = &an.slots[i];
+        rmgui_layer_transform_t t;
+        rmgui_layer_shadow_t shadow;
+        size_t index = 0;
+        if (slot->id == 0 || rmgui_layout_find(&g.kernel, slot->id, &index) != 0 ||
+            index >= snapshot->node_count || index == root ||
+            animated_class(index) != slot->class_id || !snapshot->nodes[index].visible ||
+            visual_root(snapshot, index) != root ||
+            !glows(visual_of(slot, &snapshot->nodes[index], &t, &shadow), &shadow))
+            continue;
+        slot->glow_path = cast_glow(slot, index, &snapshot->nodes[index], shadow,
+                                    snapshot->nodes[root].clip) == 0
+                              ? PATH_DIRECT
+                              : PATH_FALLBACK;
+        an.fallbacks += slot->glow_path == PATH_FALLBACK;
+    }
 }
 
 static void paint_close(anim_paint_t *p)
 {
-    rmgui_layer_t *layer = p->slot != NULL ? &p->slot->layer : NULL;
-
     switch (p->mode) {
     case PAINT_SURFACE:
         swap_scratch();
         rmgui_fb_blit(p->target, &an.scratch, -p->rect.x, -p->rect.y);
-        SHOW(rmgui_layer_end)(layer);
+        SHOW(rmgui_layer_end)(p->layer);
         break;
     case PAINT_MOVED:
         swap_scratch();
@@ -516,10 +685,10 @@ static void paint_close(anim_paint_t *p)
                    (rmgui_rect_t){p->moved.x - p->dx, p->moved.y - p->dy, p->moved.w,
                                   p->moved.h},
                    p->dx, p->dy);
-        rmgui_layer_end(layer);
+        rmgui_layer_end(p->layer);
         break;
     case PAINT_DIRECT:
-        rmgui_layer_end(layer);
+        rmgui_layer_end(p->layer);
         break;
     case PAINT_NONE:
     default:
@@ -553,10 +722,23 @@ void anim_group_end(void)
     paint_close(&an.group);
 }
 
+int anim_layer_open(rmgui_layer_t *layer, rmgui_rect_t rect, rmgui_rect_t clip,
+                    const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *shadow)
+{
+    an.host_used = 1;
+    return open_layer(&an.host, layer, rect, clip, t, shadow);
+}
+
+void anim_layer_close(void)
+{
+    paint_close(&an.host);
+}
+
 void anim_frame_done(void)
 {
-    if (active_count() == 0)
+    if (active_count() == 0 && !an.host_used)
         rmgui_fb_free(&an.scratch);
+    an.host_used = 0;
 }
 
 /* ------------------------------------------------------------- receipts */
@@ -623,7 +805,8 @@ const char *rmgui_showcase_anim_line(int n)
                                       &shadow);
     (void)snprintf(g.line, sizeof g.line,
                    "node=%u.%u role=%s class=%s levels=%c%c%c hover=%ld press=%ld lift=%ld "
-                   "rest=%d moving=%d dx=%ld scale=%ld shadow=%s:%u blur=%d dy=%d path=%s",
+                   "rest=%d moving=%d dx=%ld scale=%ld shadow=%s:%u blur=%d dy=%d path=%s "
+                   "turn=%ld sway=%d",
                    (unsigned)((slot->id >> 20) & 0xfffffu), (unsigned)(slot->id & 0xfffffu),
                    found ? role_name(g.roles[index].role) : "-",
                    CLASSES[slot->class_id].name,
@@ -641,7 +824,10 @@ const char *rmgui_showcase_anim_line(int n)
                    shadow.color.a == 0 ? "none"
                                        : SHADOW_MODES[shadow.mode == RMGUI_DRAW_MODE_ADD],
                    (unsigned)shadow.color.a, shadow.color.a == 0 ? 0 : shadow.blur_px,
-                   shadow.color.a == 0 ? 0 : shadow.offset_y, PATH_NAMES[slot->path]);
+                   shadow.color.a == 0 ? 0 : shadow.offset_y, PATH_NAMES[slot->path],
+                   (long)rmgui_element_sway_turns_q16(&slot->sway,
+                                                      LIFT_SWAY_MAX_DEG * RMGUI_MOTION_ONE),
+                   rmgui_element_sway_is_moving(&slot->sway));
     return g.line;
 }
 

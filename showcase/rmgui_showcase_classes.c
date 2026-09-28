@@ -1011,8 +1011,6 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
         if (r.kind == RMGUI_INPUT_RESULT_ACTIVATE) {
             ++g.activations;
             emit_value("activate", "count=%d", g.activations);
-            /* A completed activation is the button's attention shake. */
-            anim_shake((int)g.specimen_nodes[g.live_specimen]);
         }
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
@@ -1293,7 +1291,7 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
     if (g.field_entry.text == NULL ||
         SHOW(rmgui_field_layout)(&g.field_entry, &metrics, content,
                                  &g.field_layout) != 0) {
-        rmgui_paint_box(&g.fb, node->rect, rs);
+        rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, rs);
         return;
     }
     ex.field_caret = live_field_caret();
@@ -1419,7 +1417,7 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
                 focused ? RMGUI_STYLE_STATE_FOCUSED : RMGUI_STYLE_STATE_NORMAL,
                 &rs) != 0)
         return;
-    rmgui_paint_box(&g.fb, node->rect, &rs);
+    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
     (void)snprintf(line, sizeof line, "panel of the \"%s\" tab",
                    PANEL_LABELS[selected]);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
@@ -1695,7 +1693,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         g.live_specimen < 0)
         return;
-    rmgui_paint_box(&g.fb, node->rect, &box);
+    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &box);
     inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, &box);
     out.node = node;
     out.x = node->rect.x + inset.x;

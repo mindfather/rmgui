@@ -88,13 +88,14 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
  * never a hand-tuned constant. */
 #define GROUP_TAB_H 26
 #define VAR_ROW_H 24
-#define VAR_CHANNEL_W 48
-#define VAR_METRIC_W 176
 /* Narrowest a track may shrink to and still be draggable. */
 #define VAR_TRACK_MIN_W 24
 #define VAR_STEP_W 22
 #define VAR_VALUE_W 104
-#define VAR_CYCLE_W 96
+/* Every row's controls, right-aligned in one column: four 36 px colour
+ * channels, their gaps and the value readout; a metric's track and a named
+ * value's cycle take what the other controls of their row leave. */
+#define VAR_CONTROLS_W (4 * 36 + 4 * VAR_GAP + VAR_VALUE_W)
 #define VAR_GAP 4
 #define ACTION_W 132
 #define ACTION_H 26
@@ -656,6 +657,8 @@ static inline int body_px(void)
 #define TAG_GROUP_TAB 15u
 #define TAG_VAR_ROW 16u
 #define TAG_VAR_CONTROL 17u
+/* One per row: the box right-aligning that row's controls. */
+#define TAG_VAR_CONTROLS 10u
 #define TAG_ACTION 18u
 #define TAG_STATUS 19u
 #define TAG_PAGE 20u
@@ -1094,28 +1097,42 @@ void paint_pattern(void);
  * is in flight, keyed by node id.
  *   anim_sync         holds every element's levels as the input state says
  *                     (hover, press, the Settings window's title drag),
- *                     taking and releasing slots; idempotent;
+ *                     and a lifted element's lean, taking and releasing
+ *                     slots; idempotent;
  *   anim_advance      anim_sync, then steps every slot by dt_ms of the
  *                     showcase clock; 1 while a slot still moves, else 0;
  *   anim_refuse       the refusal shake of node `index` (a disabled element
- *                     refused a press); anim_shake its attention shake;
- *                     index < 0 or a node without motion: no-op;
+ *                     refused a press); index < 0 or a node without motion:
+ *                     no-op;
  *   anim_paint_begin  before painting node `index`: sets the paint up
- *                     through the element's visual; anim_paint_end after it;
- *                     the Settings window's node opens a group that
+ *                     through the element's visual; anim_paint_end after
+ *                     it; the Settings window's node opens a group that
  *                     anim_group_end closes, called where its overlay tree
  *                     ends (the next overlay's root, the end of paint);
+ *   anim_glows_under  after node `root` painted (anim_paint_end): casts the
+ *                     hover glow of every element whose visual root it is,
+ *                     beneath everything its subtree paints next;
+ *   anim_layer_open   page code painting its own motion: the painters that
+ *                     follow draw at `rect` into g.fb and anim_layer_close
+ *                     puts them on the sheet through `layer` (the caller's,
+ *                     fitted to rect at the sheet's scale), transform `t`
+ *                     and `shadow` (NULL for none), kept inside `clip`; 0,
+ *                     or -1 when the element is to be painted plainly (no
+ *                     close then needed); never inside another open paint;
  *   anim_frame_done   after paint: releases the scratch while no slot is
- *                     in use;
+ *                     in use and no page painted through it this frame;
  *   anim_reset        releases every slot and the scratch.
  */
 void anim_sync(void);
 unsigned anim_advance(uint16_t dt_ms);
 void anim_refuse(int index);
-void anim_shake(int index);
 void anim_paint_begin(size_t index, const rmgui_layout_snapshot_node_t *node);
 void anim_paint_end(void);
 void anim_group_end(void);
+void anim_glows_under(size_t root);
+int anim_layer_open(rmgui_layer_t *layer, rmgui_rect_t rect, rmgui_rect_t clip,
+                    const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *shadow);
+void anim_layer_close(void);
 void anim_frame_done(void);
 void anim_reset(void);
 

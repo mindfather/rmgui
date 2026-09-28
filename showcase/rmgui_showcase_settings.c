@@ -503,7 +503,9 @@ static int caption_w(void)
     return widest;
 }
 
-int settings_choices_w(void)
+/* The widest closed dropdown: every choice's control takes this width, so
+ * the right-aligned dropdowns share both edges. */
+static int choice_control_w(void)
 {
     int widest = 0;
     int choice;
@@ -512,11 +514,17 @@ int settings_choices_w(void)
         if (w > widest)
             widest = w;
     }
-    return caption_w() + dpx(VAR_GAP) + widest;
+    return widest;
 }
 
-/* The row of `choice` under the column `column`: its caption and its closed
- * dropdown. 0, or -1 refused. */
+int settings_choices_w(void)
+{
+    return caption_w() + dpx(VAR_GAP) + choice_control_w();
+}
+
+/* The row of `choice` under the column `column`: its caption at the left
+ * and its closed dropdown at the right, spaced apart as the variable rows
+ * are. 0, or -1 refused. */
 static int choice_build(settings_choice_t choice, int column)
 {
     rmgui_layout_node_t row = node_new(node_id(TAG_SETTINGS, CHOICE_ID(choice)),
@@ -532,6 +540,7 @@ static int choice_build(settings_choice_t choice, int column)
 
     row.gap = dpx(VAR_GAP);
     row.align = RMGUI_LAYOUT_ALIGN_CENTER;
+    row.main_align = RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN;
     if (node_append(&row, column, &row_index) != 0 ||
         add_label((int)row_index, CHOICES[choice].label, -1, 0, size.h,
                   &caption_index) != 0)
@@ -540,7 +549,7 @@ static int choice_build(settings_choice_t choice, int column)
     caption.min_w = caption_w();
     if (rmgui_layout_update(&g.kernel, caption_index, &caption) != 0)
         return -1;
-    control.min_w = control.preferred_w = size.w;
+    control.min_w = control.preferred_w = choice_control_w();
     control.preferred_h = size.h;
     control.focusable = 1;
     if (node_append(&control, (int)row_index, &index) != 0)

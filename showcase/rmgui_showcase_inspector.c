@@ -9,24 +9,19 @@
 #include <string.h>
 
 /* One control node of a variable row. `kind` decides the painter; the role
- * decides what the pointer does with it. */
+ * decides what the pointer does with it. A track and a named value's cycle
+ * are `elastic`: they fill what the fixed controls of their row leave. */
 static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t kind,
-                       int width, role_kind_t role, int variable, int channel,
-                       size_t *out_index)
+                       int width, int elastic, role_kind_t role, int variable,
+                       int channel, size_t *out_index)
 {
     rmgui_layout_node_t node = node_new(node_id(TAG_VAR_CONTROL, tag_index), kind);
     size_t index = 0;
     node.preferred_w = width;
     node.preferred_h = dpx(VAR_ROW_H);
-    /*
-     * A draggable track is the row's elastic part: it grows into a wide
-     * inspector and shrinks (never below a grabbable width) into a narrow
-     * one, so the LABEL — which must never truncate — and the typed
-     * value keep their intrinsic widths at every sheet size.
-     */
-    if (role == ROLE_VAR_TRACK) {
+    if (elastic) {
         node.flex = 1;
-        node.min_w = dpx(VAR_TRACK_MIN_W);
+        node.min_w = width;
     }
     node.focusable = role == ROLE_VAR_STEP || role == ROLE_VAR_CYCLE ||
                              role == ROLE_VAR_VALUE
@@ -47,6 +42,10 @@ static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t 
  * per RGBA channel, and text styles and spring presets cycle their three names. Nothing
  * in here names a field.
  *
+ * The row spaces its two children apart (RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN):
+ * the label at the left, the controls at the right in a box VAR_CONTROLS_W
+ * wide on every row, so every row's controls line up in one column.
+ *
  * The label is the FIELD alone: the group header already names the
  * section, and the node is intrinsic so a long name widens the column instead
  * of being cut off. A row whose field moves nothing this page resolves is
@@ -58,13 +57,17 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
 {
     rmgui_layout_node_t line = node_new(node_id(TAG_VAR_ROW, (unsigned)slot),
                               RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t controls = node_new(node_id(TAG_VAR_CONTROLS, (unsigned)slot),
+                                            RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_variable_t *var = &g.variables[slot];
     size_t line_index = 0;
     size_t label_index = 0;
+    size_t controls_index = 0;
     size_t value_index = 0;
     unsigned base = (unsigned)slot * 8u;
     int label_slot = -1;
     int channel;
+    int box;
     const char *name = SHOW(rmgui_style_field_name)(row);
 
     memset(var, 0, sizeof *var);
@@ -84,6 +87,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     line.gap = dpx(VAR_GAP);
     line.preferred_h = dpx(VAR_ROW_H);
     line.align = RMGUI_LAYOUT_ALIGN_CENTER;
+    line.main_align = SHOW(RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN);
     if (node_append(&line, parent, &line_index) != 0)
         return -1;
     g.variable_nodes[slot] = line_index;
@@ -100,13 +104,21 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     }
     g.variable_labels[slot] = label_index;
 
+    controls.gap = dpx(VAR_GAP);
+    controls.preferred_w = controls.min_w = dpx(VAR_CONTROLS_W);
+    controls.preferred_h = dpx(VAR_ROW_H);
+    controls.align = RMGUI_LAYOUT_ALIGN_CENTER;
+    if (node_append(&controls, (int)line_index, &controls_index) != 0)
+        return -1;
+    box = (int)controls_index;
+
     switch (var->kind) {
     case RMGUI_VAR_COLOR:
         for (channel = 0; channel < RMGUI_SHOWCASE_MAX_CHANNELS; ++channel) {
             size_t track = 0;
-            if (add_control((int)line_index, base + (unsigned)channel,
-                            RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_CHANNEL_W), ROLE_VAR_TRACK,
-                            slot, channel, &track) != 0)
+            if (add_control(box, base + (unsigned)channel, RMGUI_LAYOUT_NODE_KIND_FIXED,
+                            dpx(VAR_TRACK_MIN_W), 1, ROLE_VAR_TRACK, slot, channel,
+                            &track) != 0)
                 return -1;
             g.variable_tracks[slot][channel] = track;
         }
@@ -114,20 +126,20 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
         break;
     case RMGUI_VAR_SPRING:
     case RMGUI_VAR_TEXT_STYLE:
-        if (add_control((int)line_index, base + 5u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
-                        dpx(VAR_CYCLE_W), ROLE_VAR_CYCLE, slot, 0, NULL) != 0)
+        if (add_control(box, base + 5u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
+                        dpx(VAR_TRACK_MIN_W), 1, ROLE_VAR_CYCLE, slot, 0, NULL) != 0)
             return -1;
         var->track_count = 0;
         break;
     case RMGUI_VAR_INT:
     default: {
         size_t track = 0;
-        if (add_control((int)line_index, base + 6u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
-                        dpx(VAR_STEP_W), ROLE_VAR_STEP, slot, -1, NULL) != 0 ||
-            add_control((int)line_index, base + 0u, RMGUI_LAYOUT_NODE_KIND_FIXED,
-                        dpx(VAR_METRIC_W), ROLE_VAR_TRACK, slot, 0, &track) != 0 ||
-            add_control((int)line_index, base + 7u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
-                        dpx(VAR_STEP_W), ROLE_VAR_STEP, slot, 1, NULL) != 0)
+        if (add_control(box, base + 6u, RMGUI_LAYOUT_NODE_KIND_BUTTON, dpx(VAR_STEP_W), 0,
+                        ROLE_VAR_STEP, slot, -1, NULL) != 0 ||
+            add_control(box, base + 0u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_TRACK_MIN_W),
+                        1, ROLE_VAR_TRACK, slot, 0, &track) != 0 ||
+            add_control(box, base + 7u, RMGUI_LAYOUT_NODE_KIND_BUTTON, dpx(VAR_STEP_W), 0,
+                        ROLE_VAR_STEP, slot, 1, NULL) != 0)
             return -1;
         g.variable_tracks[slot][0] = track;
         var->track_count = 1;
@@ -137,7 +149,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     /* Node ids are (row, control) pairs: channels 0..3, the value entry 4,
      * the named-value cycle 5, the two metric steps 6 and 7. Distinct ids are
      * a kernel requirement, not a style. */
-    if (add_control((int)line_index, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_VALUE_W),
+    if (add_control(box, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_VALUE_W), 0,
                     ROLE_VAR_VALUE, slot, 0, &value_index) != 0)
         return -1;
     g.variable_values[slot] = value_index;
@@ -211,36 +223,17 @@ static int inspector_min_w(size_t column_index)
 /*
  * The same minimum for a field whether or not its tab is open, at its
  * widest spelling (`* `-prefixed, as a row that moves nothing here is
- * labelled): the label, the controls its kind carries at their narrowest
- * (add_variable_row's switch, which this mirrors), the value readout, and a
- * gap between each. The rows built from those nodes are still measured
- * directly (inspector_min_w), and the wider of the two wins, so a drift here
- * costs stability, never containment.
+ * labelled): the label, a gap and the controls box add_variable_row gives
+ * every row. The rows built from those nodes are still measured directly
+ * (inspector_min_w), and the wider of the two wins, so a drift here costs
+ * stability, never containment.
  */
 static int row_min_w(const rmgui_style_field_t *row)
 {
     char label[RMGUI_SHOWCASE_LINE_CAP];
-    int controls;
-    int children;
     (void)snprintf(label, sizeof label, "* %s", rmgui_style_field_name(row));
-    switch (var_kind_of(row)) {
-    case RMGUI_VAR_COLOR:
-        controls = RMGUI_SHOWCASE_MAX_CHANNELS * dpx(VAR_TRACK_MIN_W);
-        children = RMGUI_SHOWCASE_MAX_CHANNELS;
-        break;
-    case RMGUI_VAR_SPRING:
-    case RMGUI_VAR_TEXT_STYLE:
-        controls = dpx(VAR_CYCLE_W);
-        children = 1;
-        break;
-    case RMGUI_VAR_INT:
-    default:
-        controls = 2 * dpx(VAR_STEP_W) + dpx(VAR_TRACK_MIN_W);
-        children = 3;
-        break;
-    }
-    return rmgui_font_measure(&g.font, label, strlen(label), body_px()) +
-           controls + dpx(VAR_VALUE_W) + (children + 1) * dpx(VAR_GAP);
+    return rmgui_font_measure(&g.font, label, strlen(label), body_px()) + dpx(VAR_GAP) +
+           dpx(VAR_CONTROLS_W);
 }
 
 /* The widest schema row any tab of any page can show. */

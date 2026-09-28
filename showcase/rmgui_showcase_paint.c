@@ -64,7 +64,7 @@ void paint_entry(const rmgui_layout_snapshot_node_t *node,
                  rmgui_field_layout_t *layout, int focused)
 {
     if (entry_layout(node, rs, entry, layout) != 0) {
-        rmgui_paint_box(&g.fb, node->rect, rs);
+        rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, rs);
         return;
     }
     SHOW(rmgui_field_paint)(&g.fb, &g.font, rs, node->rect, node->clip, entry, layout,
@@ -102,7 +102,7 @@ static void paint_kernel_specimen(int slot, const rmgui_specimen_t *spec,
     }
     if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) != 0)
         return;
-    rmgui_paint_box(&g.fb, spec->rect, &box);
+    SHOW(rmgui_paint_box_clipped)(&g.fb, spec->rect, node->clip, &box);
     switch (demo->id) {
     case DEMO_PARAGRAPH:
         if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
@@ -605,9 +605,8 @@ void paint(const rmgui_style_snapshot_t *style)
                 break;
             rs.padding_x = dpx(DEMO_CHILD_PAD_X);
             rs.padding_y = dpx(DEMO_CHILD_PAD_Y);
-            rmgui_button_paint(&g.fb, &g.font, &rs,
-                               rmgui_rect_intersect(node->rect, node->clip),
-                               node->clip, node_text(index));
+            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+                               node_text(index));
             break;
         case ROLE_DEMO_BOX: {
             /* On THIS page the node is the authority for its own box: these
@@ -621,9 +620,7 @@ void paint(const rmgui_style_snapshot_t *style)
                 break;
             rs.padding_x = declared.pad_l;
             rs.padding_y = declared.pad_t;
-            rmgui_list_row_paint(&g.fb, &g.font, &rs,
-                                 rmgui_rect_intersect(node->rect, node->clip),
-                                 node->clip,
+            rmgui_list_row_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                                  declared.text != NULL ? declared.text : "");
             break;
         }
@@ -729,6 +726,7 @@ void paint(const rmgui_style_snapshot_t *style)
             break;
         }
         anim_paint_end();
+        anim_glows_under(index);
     }
     paint_shelves(shelves, SHELF_COUNT);
     anim_group_end();

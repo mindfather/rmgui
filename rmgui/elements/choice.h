@@ -77,6 +77,17 @@ void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                         rmgui_choice_kind_t kind, const char *label);
 
 /*
+ * The indicator box rmgui_choice_paint draws for one option arranged at
+ * `rect`: at the scaled 2-pixel inset from rect's left edge, centred
+ * vertically, rs->indicator_size square, shrunk to fit rect.h less the
+ * scaled 4-pixel vertical floor (never below 0). The label's line box
+ * starts the scaled 6-pixel gap right of it. NULL `rs` or a scale_percent
+ * outside 1..400 yields a zero rect.
+ */
+rmgui_rect_t rmgui_choice_indicator_rect(const rmgui_style_resolved_t *rs,
+                                         int scale_percent, rmgui_rect_t rect);
+
+/*
  * The state set to paint option `option` with: SELECTED from `selected`,
  * HOVER when hovered, PRESSED when pressed and hovered (never while
  * DISABLED), FOCUSED when the group is FOCUSED and `option` is the focus
