@@ -2071,8 +2071,9 @@ static int menu_hotspots(void)
 /*
  * The first hook after arrange each frame, so both panes are laid out here
  * from their arranged rects before anything paints or reads them. Then the
- * page's targets: doc-prose and doc-code (labels carry the offsets),
- * doc-thumb for each shown thumb, prose first, and the open menu.
+ * page's targets: doc-prose and doc-code (labels carry the offsets; both
+ * panes are offered to middle-button panning), doc-thumb for each shown
+ * thumb, prose first, and the open menu.
  */
 static int document_hotspots(void)
 {
@@ -2085,7 +2086,8 @@ static int document_hotspots(void)
         (void)snprintf(labels[pane], sizeof labels[pane], "offset=%d max=%d",
                        s->offset_y, rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y));
         if (push_hotspot(PANE_HOTSPOTS[pane], labels[pane], g.page,
-                         node_rect(cell_nodes[pane])) != 0)
+                         node_rect(cell_nodes[pane])) != 0 ||
+            pan_offer(cell_nodes[pane], &panes[pane]) != 0)
             return -1;
     }
     for (pane = 0; pane < PANE_COUNT; ++pane) {

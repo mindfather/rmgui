@@ -596,7 +596,21 @@ const char *rmgui_showcase_hotspot_line(int index);
 
 /* Input. Coordinates are sheet pixels; the host owns state selection. */
 void rmgui_showcase_pointer_move(int x, int y);
+/* The primary button at sheet pixel (x, y): 1 pressed, 0 released. */
 void rmgui_showcase_pointer_button(int x, int y, int down);
+/*
+ * The middle button at sheet pixel (x, y): 1 pressed, 0 released. A press
+ * grabs the scrollable nearest the frontmost node under the point (a kernel
+ * SCROLL viewport, or a pane a page paints itself) that has room to scroll,
+ * unless the primary button is down; the release lets it go, as does
+ * rmgui_showcase_pointer_leave. While it is held, every
+ * rmgui_showcase_pointer_move drags the content with the pointer: each
+ * enabled axis' offset is its offset at the press minus the pointer's
+ * travel since, clamped to [0, max], and the bars follow. Middle presses and
+ * the moves they hold reach no element: nothing is pressed, focused,
+ * hovered anew or activated.
+ */
+void rmgui_showcase_pointer_middle(int x, int y, int down);
 /*
  * A secondary (context) click at device px (x, y): the live page's context
  * action there, if any. 1 when something consumed it, else 0 (and the host

@@ -528,6 +528,7 @@ static void usage(void)
             "usage: rmgui-showcase [--size WxH] [--scale PCT] [--page N]\n"
             "                      [--resize WxH[@PCT]]\n"
             "                      [--pointer X,Y|NAME|@DX,DY] [--press] [--release]\n"
+            "                      [--press-middle] [--release-middle]\n"
             "                      [--click X,Y|NAME] [--context X,Y|NAME]\n"
             "                      [--leave] [--wheel Y|X,Y]\n"
             "                      [--advance MS] [--seed N]\n"
@@ -546,7 +547,10 @@ static void usage(void)
             "sheet pixels or the name of a published hotspot (live, toggle,\n"
             "option:2, page:3, settings), which the host reads out of the\n"
             "receipt. --pointer @DX,DY moves the pointer by DX,DY from where it\n"
-            "is. --wheel turns Y (or X,Y) detents at the pointer; --drag\n"
+            "is. --press and --release are the primary button at the pointer,\n"
+            "--press-middle and --release-middle the middle one, which drags\n"
+            "the scrollable under it with the pointer while held. --wheel\n"
+            "turns Y (or X,Y) detents at the pointer; --drag\n"
             "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
             "FROM) and releases, one frame each. --advance moves the showcase\n"
             "clock by MS milliseconds, then renders a frame: animation and the\n"
@@ -637,6 +641,14 @@ int main(int argc, char **argv)
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
             if (rmgui_showcase_frame() != 0)
                 return fail("frame after --release");
+        } else if (strcmp(arg, "--press-middle") == 0) {
+            rmgui_showcase_pointer_middle(pointer_x, pointer_y, 1);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --press-middle");
+        } else if (strcmp(arg, "--release-middle") == 0) {
+            rmgui_showcase_pointer_middle(pointer_x, pointer_y, 0);
+            if (rmgui_showcase_frame() != 0)
+                return fail("frame after --release-middle");
         } else if (strcmp(arg, "--click") == 0 && i + 1 < argc) {
             if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
                 return fail("--click wants X,Y or a published hotspot name");

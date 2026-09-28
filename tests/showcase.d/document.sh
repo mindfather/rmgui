@@ -1,4 +1,4 @@
-# document.sh — the DOCUMENT page's selectable text (page 15), sourced by
+# document.sh — the DOCUMENT page's selectable text (page 14), sourced by
 # tests/showcase.sh with its helpers in scope.
 #
 # The expected text of every selection is computed here from the page's C
@@ -182,8 +182,8 @@ doc_listing_bytes=$(wc -c < "$out/doc-listing.src" | tr -d ' ')
 # wrong offsets. At scale 100 the range crosses fragments in three faces.
 for doc_scale in 100 200; do
     doc_size=$((1180 * doc_scale / 100))x$((760 * doc_scale / 100))
-    show "doc-probe-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 15 \
-        --receipt || fail "x-doc-drag: page 15 did not render at scale $doc_scale"
+    show "doc-probe-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 14 \
+        --receipt || fail "x-doc-drag: page 14 did not render at scale $doc_scale"
     # The scrollbar's width is the library's 14 logical px scaled by the
     # kernel (14 at 100, 28 at 200); the x-scale comparator rightly exempts
     # these two HOT rects (their lengths track the scroll range, not 2x).
@@ -198,7 +198,7 @@ for doc_scale in 100 200; do
     set -- $(doc_hot "$out/doc-probe-$doc_scale.txt" 1 doc-prose 1)
     [ "$#" = 4 ] || fail "x-doc-drag: no doc-prose hotspot at scale $doc_scale"
     f=$out/doc-drag-$doc_scale.txt
-    show "doc-drag-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 15 \
+    show "doc-drag-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 14 \
         --drag "$(($1 + $3 * 40 / 100)),$(($2 + $4 * 64 / 100))" \
         "$(($1 + $3 * 30 / 100)),$(($2 + $4 * 73 / 100))" --key ctrl+c --receipt ||
         fail "x-doc-drag: the drag did not run at scale $doc_scale"
@@ -239,7 +239,7 @@ for doc_scale in 100 200; do
     doc_from="$(($1 + 2)),$((doc_top + doc_line_h + doc_line_h / 2))"
     doc_to="$(($1 + $3 - 16)),$((doc_top + 4 * doc_line_h + doc_line_h / 2))"
     f=$out/doc-code-slice-$doc_scale.txt
-    show "doc-code-slice-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 15 \
+    show "doc-code-slice-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 14 \
         --drag "$doc_from" "$doc_to" --key ctrl+c --receipt ||
         fail "x-doc-code-slice: the drag did not run at scale $doc_scale"
     [ "$(doc_sel "$f" 1 start) $(doc_sel "$f" 1 end)" = "$doc_expected_start $doc_expected_end" ] &&
@@ -267,7 +267,7 @@ while [ "$y" -lt $((doc_y + doc_h - 4)) ]; do
     y=$((y + 6))
 done
 # shellcheck disable=SC2086
-show doc-utf8-rows --page 15 --pointer doc-prose --wheel 20 $args ||
+show doc-utf8-rows --page 14 --pointer doc-prose --wheel 20 $args ||
     fail "x-doc-utf8: the row probe did not run"
 # The row holding the umlaut: the last whose line starts at or before it.
 doc_row_y=$(doc_starts "$out/doc-utf8-rows.txt" |
@@ -284,7 +284,7 @@ while [ "$x" -lt $((doc_x + doc_w - 16)) ]; do
     x=$((x + 1))
 done
 # shellcheck disable=SC2086
-show doc-utf8 --page 15 --pointer doc-prose --wheel 20 $args ||
+show doc-utf8 --page 14 --pointer doc-prose --wheel 20 $args ||
     fail "x-doc-utf8: the sweep did not run"
 doc_starts "$out/doc-utf8.txt" > "$out/doc-utf8.offsets"
 while read -r offset; do
@@ -301,7 +301,7 @@ grep -qx "$doc_umlaut" "$out/doc-utf8.offsets" &&
 # source text, for each pane. Catches a copy of the visible lines only, or a
 # joining of blocks or listing lines other than by one '\n'.
 f=$out/doc-all.txt
-show doc-all --page 15 --click doc-prose --key ctrl+a --key ctrl+c --receipt \
+show doc-all --page 14 --click doc-prose --key ctrl+a --key ctrl+c --receipt \
     --click doc-code --key ctrl+a --key ctrl+c --receipt ||
     fail "x-doc-all: select-all did not run"
 [ "$(doc_sel "$f" 1 pane) $(doc_sel "$f" 1 start) $(doc_sel "$f" 1 end)" = \
@@ -317,7 +317,7 @@ show doc-all --page 15 --click doc-prose --key ctrl+a --key ctrl+c --receipt \
 # selection; Copy there must not put the first pane's bytes on the clipboard.
 # Catches a menu action that acts on a stale selection from the wrong pane.
 f=$out/doc-pane-switch.txt
-show doc-pane-switch --page 15 --click doc-prose --key ctrl+a --key ctrl+c \
+show doc-pane-switch --page 14 --click doc-prose --key ctrl+a --key ctrl+c \
     --context doc-code --receipt --click doc-menu-action:1 --receipt ||
     fail "x-doc-pane-switch: the script did not run"
 [ "$(doc_sel "$f" 1 pane) $(doc_sel "$f" 1 bytes) $(doc_sel "$f" 1 menu)" = "code 0 code" ] &&
@@ -338,7 +338,7 @@ for doc_scale in 100 200; do
     [ "$#" = 4 ] || fail "x-doc-menu: no doc-code hotspot at scale $doc_scale"
     cx=$(($1 + $3 / 2)) cy=$(($2 + $4 / 2))
     f=$out/doc-menu-$doc_scale.txt
-    show "doc-menu-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 15 \
+    show "doc-menu-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page 14 \
         --drag "$(($1 + $3 / 10)),$(($2 + $4 / 5))" "$cx,$(($2 + $4 / 3))" \
         --context "$cx,$cy" --receipt \
         --click doc-menu-action:1 --receipt \
@@ -385,7 +385,7 @@ done
 # shellcheck disable=SC2046
 set -- $(doc_hot "$out/doc-probe-100.txt" 1 doc-code 1)
 f=$out/doc-shift.txt
-show doc-shift --page 15 --drag "$(($1 + $3 / 10)),$(($2 + $4 / 5))" \
+show doc-shift --page 14 --drag "$(($1 + $3 / 10)),$(($2 + $4 / 5))" \
     "$(($1 + $3 / 3)),$(($2 + $4 / 4))" --receipt \
     --mods shift --click "$(($1 + $3 / 2)),$(($2 + $4 / 2))" --mods none --receipt \
     --click "$(($1 + $3 / 2)),$(($2 + $4 / 2))" --receipt ||
@@ -405,10 +405,10 @@ at=$(doc_sel "$f" 3 start)
 # shellcheck disable=SC2046
 set -- $(doc_hot "$out/doc-probe-100.txt" 1 doc-code 1)
 f=$out/doc-scroll.txt
-show doc-scroll --page 15 --drag "$(($1 + 4)),$(($2 + $4 / 8))" "$(($1 + $3 / 2)),$(($2 + $4 / 2))" \
+show doc-scroll --page 14 --drag "$(($1 + 4)),$(($2 + $4 / 8))" "$(($1 + $3 / 2)),$(($2 + $4 / 2))" \
     --receipt --sheet "$out/doc-scroll-1.raw" --pointer doc-code --wheel 1 --receipt \
     --sheet "$out/doc-scroll-2.raw" || fail "x-doc-scroll: the script did not run"
-show doc-scroll-plain --page 15 --receipt --sheet "$out/doc-scroll-0.raw" ||
+show doc-scroll-plain --page 14 --receipt --sheet "$out/doc-scroll-0.raw" ||
     fail "x-doc-scroll: the plain run did not run"
 offset=$(doc_field "$f" 2 '^rmgui-showcase: DOC pane=code lines=' offset)
 [ "$(doc_sel "$f" 1 start) $(doc_sel "$f" 1 end)" = "$(doc_sel "$f" 2 start) $(doc_sel "$f" 2 end)" ] &&
@@ -429,9 +429,9 @@ rm -f "$out"/doc-scroll-*.raw
 # changes: every DOC line after --resize 2360x1520@200 from a scrolled page
 # at 100 equals a fresh --scale 200 run's. Catches offsets carried across
 # the scale.
-show doc-fresh --size 2360x1520 --scale 200 --page 15 --receipt ||
+show doc-fresh --size 2360x1520 --scale 200 --page 14 --receipt ||
     fail "x-doc-rescale: the fresh run did not run"
-show doc-rescaled --page 15 --pointer doc-prose --wheel 4 --pointer doc-code --wheel 2 \
+show doc-rescaled --page 14 --pointer doc-prose --wheel 4 --pointer doc-code --wheel 2 \
     --resize 2360x1520@200 --receipt || fail "x-doc-rescale: the rescaled run did not run"
 grep '^rmgui-showcase: DOC ' "$out/doc-fresh.txt" > "$out/doc-fresh.doc"
 grep '^rmgui-showcase: DOC ' "$out/doc-rescaled.txt" > "$out/doc-rescaled.doc"

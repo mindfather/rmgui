@@ -283,8 +283,9 @@ for page in $class_pages; do
         "$out/receipt-$page.txt")
     # Seven observations in one process: hover; hover+pressed;
     # hover+focused+selected; focused+selected (pointer left); focused
-    # (clicked again, selection cleared); disabled+selected;
-    # focused+disabled+selected.
+    # (clicked again, selection cleared); disabled+selected; and
+    # disabled+selected again after two clicks on the DISABLED element, which
+    # neither focus it nor toggle SELECTED.
     show "interact-$page" --page "$page" \
         --pointer live --receipt \
         --press --receipt \
@@ -295,12 +296,11 @@ for page in $class_pages; do
         --click live --click live --leave --receipt ||
         fail "interaction script failed on page $page"
     # An activated DROPDOWN opens its popup, whose input scope owns the focus,
-    # so FOCUSED is absent while it is open. A DISABLED dropdown never opens,
-    # so the last observation keeps the focus the click gave it.
+    # so FOCUSED is absent while it is open.
     if [ "$label" = "DROPDOWN" ]; then
-        sequence='1 3 17 16 0 24 28'
+        sequence='1 3 17 16 0 24 24'
     else
-        sequence='1 3 21 20 4 24 28'
+        sequence='1 3 21 20 4 24 24'
     fi
     n=1
     for expected in $sequence; do
@@ -344,6 +344,45 @@ show x-button --page 0 --click live --key space --receipt --key enter --receipt 
 receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=SPACE .*result=ACTIVATE' &&
     receipt_has "$f" 2 '^rmgui-showcase: INPUT event=KEY key=ENTER .*result=ACTIVATE' ||
     fail "x-button: SPACE and ENTER on the focused button did not both ACTIVATE"
+
+# x-disabled: a DISABLED live BUTTON is not clickable. A click on it leaves
+# its state set DISABLED alone (no FOCUSED, no SELECTED), activates nothing
+# and still shakes for the refused press; once Tab alone has focused it,
+# SPACE and then ENTER leave it FOCUSED+DISABLED and activate nothing.
+# Catches a host that focuses the element or toggles SELECTED after a
+# refused press (the click), or on a disabled element's SPACE (the key).
+f=$out/x-disabled.txt
+show x-disabled --page 0 --click disabled-toggle --leave --receipt \
+    --click live --leave --advance 30 --receipt || fail "x-disabled did not run"
+set -- --page 0 --click disabled-toggle --leave
+tab=0
+while [ "$tab" -lt 24 ]; do
+    set -- "$@" --key tab --receipt
+    tab=$((tab + 1))
+done
+show x-disabled-tabs "$@" || fail "x-disabled: the Tab walk did not run"
+tabs=$(awk '/^rmgui-showcase: target=/ { ++r }
+    /^rmgui-showcase: LIVE .* names=FOCUSED\+DISABLED / { print r; exit }' \
+    "$out/x-disabled-tabs.txt")
+[ -n "$tabs" ] || fail "x-disabled: Tab never focused the DISABLED live element"
+set -- --page 0 --click disabled-toggle --leave
+tab=0
+while [ "$tab" -lt "$tabs" ]; do
+    set -- "$@" --key tab
+    tab=$((tab + 1))
+done
+g=$out/x-disabled-keys.txt
+show x-disabled-keys "$@" --key space --receipt --key enter --receipt ||
+    fail "x-disabled: the keys did not run"
+disabled_live=' names=DISABLED .* activations=0$'
+focused_live=' names=FOCUSED\+DISABLED .* activations=0$'
+receipt_has "$f" 1 "^rmgui-showcase: LIVE .*$disabled_live" &&
+    receipt_has "$f" 2 "^rmgui-showcase: LIVE .*$disabled_live" &&
+    receipt_has "$f" 2 '^rmgui-showcase: ANIM .* role=specimen .* dx=-?[1-9]' &&
+    receipt_has "$g" 1 "^rmgui-showcase: LIVE .*$focused_live" &&
+    receipt_has "$g" 2 "^rmgui-showcase: LIVE .*$focused_live" &&
+    ! grep -q '^rmgui-showcase: EMIT .* event=activate ' "$f" "$g" ||
+    fail "x-disabled: a click or SPACE/ENTER on the DISABLED button changed its state set or activated it: $(grep -E ': (LIVE|INPUT|EMIT) ' "$f" "$g" | tr '\n' '|')"
 
 f=$out/x-slider.txt
 show x-slider --page 2 --click live --key right --key left --key up --key down \
@@ -633,7 +672,7 @@ after=$(scratch "$f")
     fail "x-draw: the resize button did not resize the scratch framebuffer ($before -> $after)"
 
 f=$out/x-lifecycle.txt
-show x-lifecycle --page 9 --page 10 --page 16 --page 0 --receipt || fail "x-lifecycle did not run"
+show x-lifecycle --page 9 --page 10 --page 15 --page 0 --receipt || fail "x-lifecycle did not run"
 grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)' "$f" &&
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*TEXT(,|$)' "$f" &&
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_layer_free pages=([A-Z_]+,)*MOTION(,|$)' "$f" ||
@@ -663,7 +702,7 @@ record() {
             }
         }' "$2"
 }
-# The MOTION page (page 16). motion <file> <n> <group> [<key>]: record of
+# The MOTION page (page 15). motion <file> <n> <group> [<key>]: record of
 # the n-th MOTION line.
 motion() {
     record MOTION "$@"
@@ -677,7 +716,7 @@ pixel() {
 # exactly the pixels it left. Catches a shake that never starts (R2's pixels
 # equal R1's) and one that does not come back exactly (R3's differ).
 f=$out/x-motion-shake.txt
-show x-motion-shake --page 16 --click shake --leave --advance 2000 --receipt \
+show x-motion-shake --page 15 --click shake --leave --advance 2000 --receipt \
     --key space --advance 80 --receipt --advance 2000 --receipt ||
     fail "x-motion-shake did not run"
 rest=$(motion "$f" 1 shake digest)
@@ -691,7 +730,7 @@ rest=$(motion "$f" 1 shake digest)
 # starts the noise refusal shake, which settles. Catches a refusal routed as
 # an activation, and a refusal with no feedback.
 f=$out/x-motion-refuse.txt
-show x-motion-refuse --page 16 --click locked --advance 60 --receipt --advance 2000 \
+show x-motion-refuse --page 15 --click locked --advance 60 --receipt --advance 2000 \
     --receipt || fail "x-motion-refuse did not run"
 receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=locked result=NONE ' &&
     [ "$(motion "$f" 1 refuse dx)" != 0 ] && [ "$(motion "$f" 1 moving)" = 1 ] &&
@@ -708,7 +747,7 @@ receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=locked
 # testing moved by the transform, a layout never committed, and a drop that
 # never settles.
 f=$out/x-motion-lift.txt
-lift_script="--page 16 --pointer card --press --advance 100 --pointer @40,0 --advance 16
+lift_script="--page 15 --pointer card --press --advance 100 --pointer @40,0 --advance 16
     --pointer @40,0 --advance 16"
 # shellcheck disable=SC2086
 show x-motion-lift $lift_script --receipt --sheet "$out/lift-1.raw" \
@@ -723,10 +762,10 @@ rot2=$(motion "$f" 2 card rotation)
     fail "x-motion-lift: the held card did not lift, sway with the pointer ($rot1 then $rot2) or keep its hit area"
 # shellcheck disable=SC2046
 set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=slot-b .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
-    "$out/receipt-16.txt") $(motion "$f" 1 card rect | tr ',' ' ')
+    "$out/receipt-15.txt") $(motion "$f" 1 card rect | tr ',' ' ')
 [ "$#" = 8 ] || fail "x-motion-lift: no slot-b hotspot or card rect"
 slot_x=$1 slot_y=$2 slot_w=$3 slot_h=$4 card_y=$6 card_h=$8
-show x-motion-rest --page 16 --sheet "$out/lift-0.raw" || fail "x-motion-lift: the resting sheet did not render"
+show x-motion-rest --page 15 --sheet "$out/lift-0.raw" || fail "x-motion-lift: the resting sheet did not render"
 [ "$(pixel "$out/lift-1.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" != \
     "$(pixel "$out/lift-0.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" ] ||
     fail "x-motion-lift: slot B's border shows through the lifted card (painted under its neighbour)"
@@ -770,7 +809,7 @@ rm -f "$out"/lift-*.raw "$out"/part-*.raw
 # x-motion-pop: the badge overshoots and settles at its authored visible
 # BUTTON press-pop scale, rather than a fixed host-selected endpoint.
 f=$out/x-motion-pop.txt
-show x-motion-pop --page 16 --click pop --advance 120 --receipt --advance 120 --receipt \
+show x-motion-pop --page 15 --click pop --advance 120 --receipt --advance 120 --receipt \
     --advance 400 --receipt || fail "x-motion-pop did not run"
 s1=$(motion "$f" 1 pop scale)
 s2=$(motion "$f" 2 pop scale)
@@ -784,7 +823,7 @@ settled=$(motion "$f" 3 pop scale)
 # (the round-half-up mix of 0..1250 at 16384) and 1250 from 1000 ms. Catches
 # a wrong mix rounding and a tween that does not saturate.
 f=$out/x-motion-score.txt
-show x-motion-score --page 16 --click score --advance 250 --receipt --advance 750 \
+show x-motion-score --page 15 --click score --advance 250 --receipt --advance 750 \
     --receipt || fail "x-motion-score did not run"
 [ "$(motion "$f" 1 score)" = 313/1250 ] && [ "$(motion "$f" 2 score)" = 1250/1250 ] ||
     fail "x-motion-score: the count-up read $(motion "$f" 1 score) and $(motion "$f" 2 score)"
@@ -792,9 +831,9 @@ show x-motion-score --page 16 --click score --advance 250 --receipt --advance 75
 # x-motion-flash: the flash covers the sheet's background, then is gone
 # from it. Catches a flash that sticks.
 f=$out/x-motion-flash.txt
-show x-motion-flash --page 16 --click flash --receipt --sheet "$out/flash-1.raw" \
+show x-motion-flash --page 15 --click flash --receipt --sheet "$out/flash-1.raw" \
     --advance 260 --receipt --sheet "$out/flash-2.raw" || fail "x-motion-flash did not run"
-show x-motion-flash-bg --page 16 --sheet "$out/flash-0.raw" || fail "x-motion-flash did not run"
+show x-motion-flash-bg --page 15 --sheet "$out/flash-0.raw" || fail "x-motion-flash did not run"
 bg=$(pixel "$out/flash-0.raw" 1180 1179 759)
 [ "$(motion "$f" 1 flash alpha)" = 200 ] && [ "$(pixel "$out/flash-1.raw" 1180 1179 759)" != "$bg" ] &&
     [ "$(motion "$f" 2 flash alpha)" = 0 ] && [ "$(pixel "$out/flash-2.raw" 1180 1179 759)" = "$bg" ] ||
@@ -804,7 +843,7 @@ rm -f "$out"/flash-*.raw
 # x-motion-identity: a button through rmgui_layer_begin with
 # RMGUI_LAYER_IDENTITY leaves the bytes plain painting leaves. Catches the
 # identity routed through the surface.
-[ "$(motion "$out/receipt-16.txt" 1 identity_equal)" = 1 ] ||
+[ "$(motion "$out/receipt-15.txt" 1 identity_equal)" = 1 ] ||
     fail "x-motion-identity: the identity layer did not paint what plain painting paints"
 
 # Every built-in colour scheme, picked from the Settings window's INTERFACE
@@ -899,7 +938,7 @@ receipt_has "$f" 1 'kind=color rgba=9,11,16,255 ' ||
 receipt_has "$f" 2 'kind=color rgba=10,20,30,255 .*reference=- ' ||
     fail "x-token-link: the typed literal did not unlink the row"
 
-# The DOCUMENT page (page 15): every syntax role the header declares, PLAIN
+# The DOCUMENT page (page 14): every syntax role the header declares, PLAIN
 # aside, has tokens in the listing; every face in assets/fonts loaded (the
 # showcase embeds each); the article breaks into more lines on the narrower
 # 720x520 pane; the wheel scrolls the listing by notches; the most inked
@@ -907,7 +946,7 @@ receipt_has "$f" 2 'kind=color rgba=10,20,30,255 .*reference=- ' ||
 # of the scheme in force under gruvbox-dark and under solarized-light, and
 # the two differ; leaving the page finalizes its faces.
 f=$out/x-document.txt
-show x-document --page 15 --receipt --pointer doc-code --wheel 3 --receipt \
+show x-document --page 14 --receipt --pointer doc-code --wheel 3 --receipt \
     --page 0 || fail "x-document did not run"
 # doc_field <file> <n> <ERE> <key>: <key>'s value on the DOC line of the
 # n-th receipt of <file> that matches <ERE>
@@ -937,7 +976,7 @@ loaded=$({ doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' faces
     [ "$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=code lines=' refused)" = 0 ] &&
     [ "$loaded" = $# ] ||
     fail "x-document: the panes draw with $loaded faces of $#, or rmgui_font_init refused one"
-show doc-narrow --size 720x520 --page 15 --receipt || fail "x-document: 720x520 did not run"
+show doc-narrow --size 720x520 --page 14 --receipt || fail "x-document: 720x520 did not run"
 wide=$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 narrow=$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 [ "$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' width)" -lt \
@@ -955,7 +994,7 @@ grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*DOCUMEN
 : > "$out/doc-keyword-pixels.txt"
 for scheme in gruvbox-dark solarized-light; do
     g=$out/doc-$scheme.txt
-    show "doc-$scheme" --scheme "$scheme" --page 15 --receipt \
+    show "doc-$scheme" --scheme "$scheme" --page 14 --receipt \
         --sheet "$out/doc-$scheme.raw" || fail "x-document: --scheme $scheme did not run"
     sample=$(doc_field "$g" 1 ' role=KEYWORD ' sample)
     rgb=$(doc_field "$g" 1 ' role=KEYWORD ' rgb)
@@ -983,7 +1022,7 @@ done
 #   open popup names them), the last picked from that dropdown and the others
 #   set with `--font` while the window is open, then carried across page
 #   switches: every receipt names the class in force, and every text node of
-#   pages 0, 4, 12 and 15 stays in its box untruncated. The layout follows the
+#   pages 0, 4, 12 and 14 stays in its box untruncated. The layout follows the
 #   class: the Colour scheme caption of the Settings window's INTERFACE tab,
 #   laid out at its intrinsic width, takes a different width under each class
 #   in the receipt taken right after the switch.
@@ -1003,7 +1042,7 @@ show x-font --page 0 --click settings --click interface-tab --click font --recei
 font_classes=$(sed -n 's/^rmgui-showcase: HOT hotspot=font-option .* label="\([a-z-]*\)" .*/\1/p' "$f")
 font_class_count=$(printf '%s\n' "$font_classes" | grep -c . || true)
 [ "$font_class_count" = 3 ] || fail "x-font: the Interface font dropdown offers $font_class_count classes, not mono, sans-serif and serif"
-pages_shown="0 4 12 15"
+pages_shown="0 4 12 14"
 : > "$out/font-caption-widths.txt"
 n=0
 for font_class in $font_classes; do
@@ -1037,10 +1076,10 @@ done
 widths=$(paste -sd' ' "$out/font-caption-widths.txt")
 [ "$(sort -u "$out/font-caption-widths.txt" | grep -c .)" = "$font_class_count" ] ||
     fail "x-font: the Colour scheme caption measures $widths px under $(printf '%s\n' "$font_classes" | paste -sd' ' -) (the layout did not follow the class)"
-show font-doc-default --size 720x520 --page 15 --receipt &&
+show font-doc-default --size 720x520 --page 14 --receipt &&
     show font-doc-serif-sans --size 720x520 --font-family serif=noto-sans \
-        --page 15 --receipt &&
-    show font-doc-interface-mono --size 720x520 --font mono --page 15 --receipt ||
+        --page 14 --receipt &&
+    show font-doc-interface-mono --size 720x520 --font mono --page 14 --receipt ||
     fail "x-font: the 720x520 DOCUMENT runs did not run"
 lines_default=$(doc_field "$out/font-doc-default.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 lines_serif=$(doc_field "$out/font-doc-serif-sans.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
@@ -1054,7 +1093,7 @@ sed -n '/^rmgui-showcase: TEXT /p' "$out/font-doc-serif-sans.txt" > "$out/font-d
     fail "x-font: assigning the serif font changed the interface's text nodes"
 [ "$lines_default" = "$lines_mono" ] ||
     fail "x-font: at 720x520 the DOCUMENT article breaks into $lines_default lines under the sans-serif interface and ${lines_mono:-?} under mono (the article followed the interface)"
-show font-fallback --font-family mono=noto-serif --page 15 --receipt ||
+show font-fallback --font-family mono=noto-serif --page 14 --receipt ||
     fail "x-font: mono=noto-serif did not run"
 g=$out/font-fallback.txt
 grep -q '^rmgui-showcase: FONT class=mono font=noto-sans-mono .* bold=NotoSansMono-Bold.ttf .* fallback=italic$' "$f" &&

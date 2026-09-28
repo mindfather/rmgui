@@ -99,10 +99,11 @@ show sw-split-a --pointer "$sw_tab" --advance 120 --sheet "$out/sw-split-a.raw" 
     fail "sw-split: +120 and +60+60 (or +90 and +45+45 of a press) paint different sheets"
 
 # sw-4 press: the live BUTTON pops (scale above 1, through the layer's
-# surface) while pressed; its completed activation starts the attention
-# shake; after both the scale is 1 and the offset 0. Catches PRESSED not
-# held as a level, a pop that sticks after release, and an activation that
-# never reaches rmgui_element_motion_shake.
+# surface) while pressed; its completed activation does not shake it (the
+# shake is the refusal of a DISABLED press, sw-5); after both the scale is 1
+# and the offset 0. Catches PRESSED not held as a level, a pop that sticks
+# after release, and a host that still starts the attention shake on a
+# normal click.
 f=$out/sw-press.txt
 show sw-press --pointer live-specimen --press --advance 150 --receipt \
     --release --advance 60 --receipt --advance 2000 --receipt || fail "sw-press did not run"
@@ -110,12 +111,13 @@ show sw-press --pointer live-specimen --press --advance 150 --receipt \
     [ "$(sw_anim "$f" 1 specimen levels)" = hp- ] &&
     [ "$(sw_anim "$f" 1 specimen scale)" -gt 65536 ] &&
     [ "$(sw_anim "$f" 1 specimen path)" = surface ] &&
+    receipt_has "$f" 2 '^rmgui-showcase: EMIT n=0 event=activate ' &&
     [ "$(sw_anim "$f" 2 specimen levels)" = h-- ] &&
-    [ "$(sw_anim "$f" 2 specimen dx)" != 0 ] &&
+    [ "$(sw_anim "$f" 2 specimen dx)" = 0 ] &&
     [ "$(sw_anim "$f" 3 specimen scale)" = 65536 ] &&
     [ "$(sw_anim "$f" 3 specimen dx)" = 0 ] &&
     [ "$(sw_anim "$f" 3 specimen moving)" = 0 ] ||
-    fail "sw-press: the pressed BUTTON did not pop, shake on activation and come back: $(grep -E ': ANIM ' "$f" | tr '\n' '|')"
+    fail "sw-press: the pressed BUTTON did not pop, stay unshaken on activation and come back: $(grep -E ': ANIM ' "$f" | tr '\n' '|')"
 
 # sw-5 refusal: a press on the DISABLED live element is REFUSED and shakes
 # it (offset, no hover or press levels) until the authored duration ends,
