@@ -9,7 +9,10 @@
  * that is a whole-pixel translation at scale 1, rotation 0 and opacity 255
  * paints directly into the destination at the offset rect, so it is
  * byte-identical to plain painting and needs no allocation. Any other
- * transform paints into the layer's surface and is composited at end.
+ * transform paints into the layer's surface and is composited at end. An
+ * element the surface cannot hold (RMGUI_LAYER_MAX_PX caps it) is painted
+ * by the host into an fb of its own and put through rmgui_layer_composite,
+ * which takes only the shadow's mask from the layer.
  *
  * Surface contents are premultiplied RGBA: begin clears the target rect to
  * transparent black, and every rmgui draw, paint and element painter
@@ -34,6 +37,12 @@
 #define RMGUI_LAYER_MAX_PX 1024
 /* Largest shadow blur radius at 100%; scaled by the allocation percent. */
 #define RMGUI_LAYER_BLUR_MAX 16
+/*
+ * Largest element extent per axis at any scale that rmgui_layer_composite
+ * composites, a direct begin casts a shadow for, and rmgui_layer_bounds
+ * bounds; the element's own pixels are the caller's, not the layer's.
+ */
+#define RMGUI_LAYER_SOURCE_MAX_PX 16384
 
 /* Surface sampling for scale and rotation. */
 typedef enum {
@@ -136,16 +145,21 @@ typedef struct {
  *           clip {0, 0, 0, 0};
  *   surface (anything else): {&layer->surface, {0, 0, rect.w, rect.h},
  *           the same rect}, cleared to transparent black.
- * The shadow mask is rebuilt only when rect.w, rect.h, corner_radius,
- * blur_px or the mode (OVER vs ADD) differ from the cached one; scale is
- * fixed per allocation.
+ * The shadow mask is the rect grown by 3 * blur_px per side. When the
+ * layer's mask holds it, it is rebuilt only when rect.w, rect.h,
+ * corner_radius, blur_px or the mode (OVER vs ADD) differ from the cached
+ * one; scale is fixed per allocation. A larger mask is generated and
+ * composited in tiles of the layer's mask, byte-identical to compositing
+ * it whole, and leaves no mask cached.
  * Returns 0. Returns -1, changing nothing, when an argument other than
  * `shadow` is NULL, rect is empty, a scale is outside the transform range,
  * filter, mode or blur_px is out of range for the allocated percent, dst is
- * the layer's own surface or mask, a begin is already open on `layer`, or
- * the surface path or a shadow is needed and the layer is unallocated or
- * smaller than rect. An all-zero layer still supports direct painting
- * without a shadow.
+ * the layer's own surface or mask, a begin is already open on `layer`, the
+ * surface path is needed and the layer is unallocated or smaller than
+ * rect, or a shadow is needed and the layer is unallocated, rect exceeds
+ * RMGUI_LAYER_SOURCE_MAX_PX on either axis, or the shadow mask must be
+ * tiled and the layer's mask is smaller than 2 x 2. An all-zero layer still
+ * supports direct painting without a shadow.
  */
 int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *transform,
@@ -159,11 +173,36 @@ int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
 void rmgui_layer_end(rmgui_layer_t *layer);
 
 /*
- * The destination rect holding every pixel begin/end may write for these
- * arguments (unclipped): the transformed rect grown by one source pixel,
- * joined with the shadow's rect grown by 3 * blur_px, transformed and moved
- * by its offset. `shadow` may be NULL; scale_percent must be 1..400, and
- * governs the maximum element extent and blur as in rmgui_layer_alloc.
+ * Composites the element arranged at `rect`, already painted into the
+ * region {0, 0, rect.w, rect.h} of the caller-owned `src` in the surface's
+ * premultiplied form (layer.h's precondition), into `dst` through
+ * `transform` and `shadow` (NULL for none), inside `clip`. The result is
+ * byte-identical to rmgui_layer_begin's surface path and rmgui_layer_end
+ * with a surface holding the same region, for any rect up to
+ * RMGUI_LAYER_SOURCE_MAX_PX per axis: src bears the element's memory, so
+ * RMGUI_LAYER_MAX_PX does not apply. The layer supplies only the shadow's
+ * mask, cached or tiled as rmgui_layer_begin describes; without a shadow
+ * an all-zero layer suffices. src is only read. Returns 0. Returns -1,
+ * changing nothing, when layer, dst, src or transform is NULL, rect is
+ * empty or exceeds RMGUI_LAYER_SOURCE_MAX_PX or src on either axis, the
+ * transform or shadow is invalid as for rmgui_layer_begin, dst shares its
+ * pixels with src or the layer's surface or mask, src shares its pixels
+ * with the layer's mask, a begin is open on `layer`, or a shadow is cast
+ * and the layer is unallocated or its mask must be tiled and is smaller
+ * than 2 x 2.
+ */
+int rmgui_layer_composite(rmgui_layer_t *layer, rmgui_fb_t *dst, const rmgui_fb_t *src,
+                          rmgui_rect_t rect, rmgui_rect_t clip,
+                          const rmgui_layer_transform_t *transform,
+                          const rmgui_layer_shadow_t *shadow);
+
+/*
+ * The destination rect holding every pixel begin/end or
+ * rmgui_layer_composite may write for these arguments (unclipped): the
+ * transformed rect grown by one source pixel, joined with the shadow's rect
+ * grown by 3 * blur_px, transformed and moved by its offset. `shadow` may
+ * be NULL; scale_percent must be 1..400 and governs the blur limit as in
+ * rmgui_layer_alloc; rect may be up to RMGUI_LAYER_SOURCE_MAX_PX per axis.
  * Edges beyond the int range saturate, and a span still wider than INT_MAX
  * starts at 0, below which no fb pixel lies. An empty rect, a NULL
  * transform, or invalid arguments give {rect.x, rect.y, 0, 0}. Direct

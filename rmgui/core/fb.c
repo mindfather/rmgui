@@ -239,3 +239,262 @@ void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
         stretch_advance(&rows);
     }
 }
+
+/* The bilinear axis total and the largest src_rect a filtered blit reads:
+ * W = Tx * Ty stays at most 2^47, so 2 * C + A < 2^64. */
+#define FILTER_ONE 65536
+#define FILTER_MAX_PIXELS ((uint64_t)1 << 47)
+
+/*
+ * The taps of one destination position on one source axis (fb.h's
+ * rmgui_fb_blit_filtered): `count` source positions from `relative`
+ * (within src_rect) or `first` (within src), weights summing to `total`.
+ * A box axis (unit > 0) weighs relative position k by the part of
+ * [lo, hi) within [k * unit, (k + 1) * unit); a bilinear axis (unit == 0)
+ * weighs its taps weight[0] and weight[1].
+ */
+typedef struct {
+    int64_t first, relative, count, lo, hi, unit;
+    uint64_t weight[2], total;
+} filter_axis_t;
+
+/* The taps of position i of a destination extent d over a source extent
+ * s starting at `origin`. Preconditions: 0 <= i < d, s >= 1. */
+static filter_axis_t filter_axis(int64_t origin, int64_t s, int64_t d,
+                                 int64_t i)
+{
+    filter_axis_t a;
+    memset(&a, 0, sizeof a);
+    if (s > 2 * d) {
+        a.lo = i * s;
+        a.hi = a.lo + s;
+        a.unit = d;
+        a.relative = a.lo / d;
+        a.count = (a.hi + d - 1) / d - a.relative;
+        a.total = (uint64_t)s;
+    } else {
+        int64_t last = 2 * d * (s - 1);
+        int64_t t = (2 * i + 1) * s - d;
+        t = t < 0 ? 0 : t > last ? last : t;
+        uint64_t far = ((uint64_t)(t % (2 * d)) * FILTER_ONE + (uint64_t)d) /
+                       (uint64_t)(2 * d);
+        a.relative = t / (2 * d);
+        a.count = far == 0 || far == FILTER_ONE ? 1 : 2;
+        a.weight[0] = FILTER_ONE - far;
+        a.weight[1] = far;
+        if (far == FILTER_ONE) {
+            ++a.relative;
+            a.weight[0] = FILTER_ONE;
+        }
+        a.total = FILTER_ONE;
+    }
+    a.first = origin + a.relative;
+    return a;
+}
+
+/* The weight of tap n (0 <= n < count) of `a`. */
+static uint64_t filter_weight(const filter_axis_t *a, int64_t n)
+{
+    if (a->unit == 0)
+        return a->weight[n];
+    int64_t lo = (a->relative + n) * a->unit;
+    int64_t hi = lo + a->unit;
+    if (lo < a->lo)
+        lo = a->lo;
+    if (hi > a->hi)
+        hi = a->hi;
+    return (uint64_t)(hi - lo);
+}
+
+/* The filtered pixel of src under the taps x and y, as a pixel word. */
+static uint32_t filter_sample(const rmgui_fb_t *src, const filter_axis_t *x,
+                              const filter_axis_t *y)
+{
+    size_t stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
+    const uint8_t *row = src->pixels + (size_t)y->first * stride +
+                         (size_t)x->first * RMGUI_FB_BYTES_PER_PIXEL;
+    uint32_t out;
+    if (x->count == 1 && y->count == 1) {
+        memcpy(&out, row, sizeof out);
+        return out;
+    }
+    /* r, g, b: sum(w * alpha * c); [3]: sum(w * alpha) */
+    uint64_t sum[4] = {0, 0, 0, 0};
+    for (int64_t n = 0; n < y->count; ++n, row += stride) {
+        uint64_t part[4] = {0, 0, 0, 0};
+        const uint8_t *px = row;
+        for (int64_t m = 0; m < x->count;
+             ++m, px += RMGUI_FB_BYTES_PER_PIXEL) {
+            uint64_t weighted = filter_weight(x, m) * px[3];
+            part[0] += weighted * px[0];
+            part[1] += weighted * px[1];
+            part[2] += weighted * px[2];
+            part[3] += weighted;
+        }
+        uint64_t wy = filter_weight(y, n);
+        for (int c = 0; c < 4; ++c)
+            sum[c] += wy * part[c];
+    }
+    uint8_t rgba[4] = {0, 0, 0, 0};
+    if (sum[3] != 0) {
+        uint64_t total = x->total * y->total;
+        for (int c = 0; c < 3; ++c)
+            rgba[c] = (uint8_t)((2 * sum[c] + sum[3]) / (2 * sum[3]));
+        rgba[3] = (uint8_t)((2 * sum[3] + total) / (2 * total));
+    }
+    memcpy(&out, rgba, sizeof out);
+    return out;
+}
+
+/* 1 when a filtered blit may read src_rect of src into dst. */
+static int filter_source_valid(const rmgui_fb_t *dst, const rmgui_fb_t *src,
+                               rmgui_rect_t src_rect)
+{
+    return dst != NULL && src != NULL && dst != src && src_rect.w > 0 &&
+           src_rect.h > 0 && src_rect.x >= 0 && src_rect.y >= 0 &&
+           (int64_t)src_rect.x + src_rect.w <= src->width &&
+           (int64_t)src_rect.y + src_rect.h <= src->height &&
+           (uint64_t)src_rect.w * (uint64_t)src_rect.h <= FILTER_MAX_PIXELS;
+}
+
+/* The overlap of the half-open spans [a, a + an) and [b, b + bn) clipped
+ * to [0, limit): 1 and the bounds, or 0 when empty. */
+static int clip_overlap(int a, int an, int b, int bn, int limit, int *lo,
+                        int *hi)
+{
+    int64_t start = a > b ? a : b;
+    int64_t end_a = (int64_t)a + an, end_b = (int64_t)b + bn;
+    return an > 0 && bn > 0 &&
+           clip_span(start, end_a < end_b ? end_a : end_b, limit, lo, hi);
+}
+
+void rmgui_fb_blit_filtered(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                            rmgui_rect_t src_rect, rmgui_rect_t rect,
+                            rmgui_rect_t clip)
+{
+    int c0, c1, r0, r1;
+    if (!filter_source_valid(dst, src, src_rect) ||
+        !clip_overlap(rect.x, rect.w, clip.x, clip.w, dst->width, &c0, &c1) ||
+        !clip_overlap(rect.y, rect.h, clip.y, clip.h, dst->height, &r0, &r1))
+        return;
+    size_t stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    for (int row = r0; row < r1; ++row) {
+        filter_axis_t y = filter_axis(src_rect.y, src_rect.h, rect.h,
+                                      (int64_t)row - rect.y);
+        uint8_t *px = dst->pixels + (size_t)row * stride +
+                      (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
+        for (int col = c0; col < c1; ++col, px += RMGUI_FB_BYTES_PER_PIXEL) {
+            filter_axis_t x = filter_axis(src_rect.x, src_rect.w, rect.w,
+                                          (int64_t)col - rect.x);
+            uint32_t sample = filter_sample(src, &x, &y);
+            memcpy(px, &sample, sizeof sample);
+        }
+    }
+}
+
+/* The largest mask corner radius, Q8 (cover_disc_spans' bound). */
+#define MASK_MAX_RADIUS ((int64_t)1 << 24)
+
+/* A rounded rect, Q8: the box [x0, x1) x [y0, y1) with corner radius r,
+ * 0 <= r <= half the smaller side. */
+typedef struct {
+    int64_t x0, y0, x1, y1, r;
+} mask_shape_t;
+
+/* cover_disc_spans of the disc (cx, cy, r) at any Q8 centre: the disc is
+ * rasterized about the pixel holding its centre and shifted back by whole
+ * pixels, which moves no sample relative to it. */
+static void mask_disc(cover_spans_t *s, int64_t cx, int64_t cy, int64_t r,
+                      int64_t y, int64_t k0, int64_t k1)
+{
+    int64_t ox = floor_div(cx, COVER_Q8_ONE), oy = floor_div(cy, COVER_Q8_ONE);
+    int64_t shift = ox * COVER_SUB;
+    cover_disc_spans(s, cx - ox * COVER_Q8_ONE, cy - oy * COVER_Q8_ONE, r,
+                     y - oy, k0 - shift, k1 - shift);
+    for (int j = 0; j < COVER_SUB; ++j) {
+        s->lo[j] += shift;
+        s->hi[j] += shift;
+    }
+}
+
+/* Pixel row y of `m` for sample columns [k0, k1): the hull of its middle
+ * band and its four corner discs, found over the whole shape before the
+ * clamp so the pixels a clip keeps are the unclipped shape's. */
+static void mask_spans(const mask_shape_t *m, int64_t y, int64_t k0,
+                       int64_t k1, cover_row_t *row)
+{
+    int64_t first = floor_div(m->x0, COVER_STEP);
+    int64_t last = floor_div(m->x1, COVER_STEP);
+    cover_box_spans(&row->in, m->x0, m->x1, m->y0 + m->r, m->y1 - m->r, y,
+                    first, last);
+    if (m->r > 0) {
+        const int64_t cx[2] = {m->x0 + m->r, m->x1 - m->r};
+        const int64_t cy[2] = {m->y0 + m->r, m->y1 - m->r};
+        for (int i = 0; i < 4; ++i) {
+            mask_disc(&row->out, cx[i & 1], cy[i >> 1], m->r, y, first, last);
+            cover_spans_hull(&row->in, &row->out);
+        }
+    }
+    cover_spans_clamp(&row->in, k0, k1);
+    cover_spans_clear(&row->out);
+}
+
+/* Blends the filtered, tinted sample under (x, y) onto px at coverage c. */
+static void mask_blend(uint8_t *px, uint32_t sample, rmgui_color_t tint,
+                       int coverage)
+{
+    uint8_t s[4];
+    memcpy(s, &sample, sizeof s);
+    unsigned alpha = divide_255((unsigned)s[3] * tint.a);
+    alpha = (alpha * (unsigned)coverage + COVER_FULL / 2) / COVER_FULL;
+    if (alpha == 0)
+        return;
+    blend_over(px, divide_255((unsigned)s[0] * tint.r),
+               divide_255((unsigned)s[1] * tint.g),
+               divide_255((unsigned)s[2] * tint.b), (uint8_t)alpha);
+}
+
+void rmgui_fb_blit_masked(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                          rmgui_rect_t src_rect, rmgui_rect_t rect,
+                          rmgui_rect_t clip, rmgui_rect_t mask, int radius,
+                          rmgui_color_t tint)
+{
+    int c0, c1, r0, r1;
+    if (tint.a == 0 || !filter_source_valid(dst, src, src_rect) ||
+        !clip_overlap(rect.x, rect.w, clip.x, clip.w, dst->width, &c0, &c1) ||
+        !clip_overlap(rect.y, rect.h, clip.y, clip.h, dst->height, &r0, &r1) ||
+        !clip_overlap(c0, c1 - c0, mask.x, mask.w, dst->width, &c0, &c1) ||
+        !clip_overlap(r0, r1 - r0, mask.y, mask.h, dst->height, &r0, &r1))
+        return;
+    int64_t r = radius > 0 ? (int64_t)radius * COVER_Q8_ONE : 0;
+    int64_t half = (int64_t)(mask.w < mask.h ? mask.w : mask.h) *
+                   (COVER_Q8_ONE / 2);
+    r = r < half ? r : half;
+    r = r < MASK_MAX_RADIUS ? r : MASK_MAX_RADIUS;
+    const mask_shape_t shape = {
+        (int64_t)mask.x * COVER_Q8_ONE, (int64_t)mask.y * COVER_Q8_ONE,
+        ((int64_t)mask.x + mask.w) * COVER_Q8_ONE,
+        ((int64_t)mask.y + mask.h) * COVER_Q8_ONE, r};
+    size_t stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    for (int row = r0; row < r1; ++row) {
+        cover_row_t cover;
+        mask_spans(&shape, row, (int64_t)c0 * COVER_SUB,
+                   (int64_t)c1 * COVER_SUB, &cover);
+        if (!cover_row_prepare(&cover))
+            continue;
+        filter_axis_t y = filter_axis(src_rect.y, src_rect.h, rect.h,
+                                      (int64_t)row - rect.y);
+        uint8_t *line = dst->pixels + (size_t)row * stride;
+        for (int64_t col = cover.first; col < cover.end;) {
+            int coverage;
+            int64_t end = cover_run(&cover, col, &coverage);
+            for (; coverage != 0 && col < end; ++col) {
+                filter_axis_t x = filter_axis(src_rect.x, src_rect.w, rect.w,
+                                              col - rect.x);
+                mask_blend(line + (size_t)col * RMGUI_FB_BYTES_PER_PIXEL,
+                           filter_sample(src, &x, &y), tint, coverage);
+            }
+            col = end;
+        }
+    }
+}

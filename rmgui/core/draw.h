@@ -1,7 +1,7 @@
 /*
  * draw.h — blended RGBA8 draw primitives over an rmgui_fb_t: pixels, runs,
- * rectangle outlines and fills, rounded fills, lines, vertical gradients
- * and bevels.
+ * rectangle outlines and fills, rounded fills, lines, vertical gradients,
+ * bevels, and anti-aliased discs, rings, thick lines and convex polygons.
  *
  * Every primitive shares these invariants:
  *   - Integer-only: the same inputs yield the same bytes on every platform.
@@ -134,5 +134,75 @@ void rmgui_draw_bevel_recessed(rmgui_fb_t *fb, rmgui_rect_t rect,
  * Used by the effect painters (layer.h, particle.h, backdrop.h).
  */
 typedef enum { RMGUI_DRAW_MODE_OVER, RMGUI_DRAW_MODE_ADD } rmgui_draw_mode_t;
+
+/*
+ * The anti-aliased shapes (rmgui_draw_aa_*). Positions and lengths are Q16
+ * device px: 65536 is one px, the `_q16` fixed point of motion.h, so a
+ * caller mapping a logical canvas to device px passes the scaled values.
+ * Geometry is resolved to 1/256 px: every position and radius is rounded
+ * to the nearest 1/256 px, halves up. Each pixel (x, y) holds 16 x 16
+ * sample points, sample (i, j) at (x + (2i+1)/32, y + (2j+1)/32) px, and
+ * its coverage c, 0..256, is the count of its samples inside the shape by
+ * the inside test each shape states below. A pixel with c > 0
+ * is painted once with `color` at alpha (color.a * c + 128) / 256 in
+ * `mode` (the OVER straight-over rule or the ADD rule at
+ * rmgui_draw_mode_t); c == 256 paints color.a exactly, c == 0 leaves the
+ * pixel untouched. Painting is clipped to fb and to `clip`. Any int32
+ * position or length is safe: the work is bounded by the visible pixels
+ * and every intermediate stays in 64 bits. Painting nothing: a NULL fb or
+ * points, color.a == 0, an empty clip, a mode or cap outside its enum.
+ */
+
+/* A point in Q16 device px. */
+typedef struct {
+    int32_t x_q16, y_q16;
+} rmgui_draw_point_t;
+
+/* The end of an rmgui_draw_aa_line: BUTT stops at the end point, ROUND
+ * adds a half disc of the line's width around it. */
+typedef enum { RMGUI_DRAW_CAP_BUTT, RMGUI_DRAW_CAP_ROUND } rmgui_draw_cap_t;
+
+/* The disc of `radius_q16` about `centre`: samples s with |s - centre| <
+ * radius. radius_q16 below 128 (under 1/512 px) paints nothing. */
+void rmgui_draw_aa_disc(rmgui_fb_t *fb, rmgui_rect_t clip,
+                        rmgui_draw_point_t centre, int32_t radius_q16,
+                        rmgui_color_t color, rmgui_draw_mode_t mode);
+
+/*
+ * The ring about `centre`: samples s with inner <= |s - centre| < outer,
+ * the disc of outer less the disc of inner. inner_q16 that rounds to <= 0
+ * is rmgui_draw_aa_disc of outer_q16; inner >= outer paints nothing.
+ */
+void rmgui_draw_aa_ring(rmgui_fb_t *fb, rmgui_rect_t clip,
+                        rmgui_draw_point_t centre, int32_t outer_q16,
+                        int32_t inner_q16, rmgui_color_t color,
+                        rmgui_draw_mode_t mode);
+
+/*
+ * The line of `width_q16` from `from` to `to`. With h the half width
+ * (width_q16 / 512 rounded half up, in 1/256 px) and n the vector of
+ * length h perpendicular to to - from, rounded to 1/256 px per component
+ * (halves away from zero): BUTT is the rectangle with corners from + n,
+ * to + n, to - n, from - n (rmgui_draw_aa_polygon of them); ROUND adds the
+ * discs of radius h about from and to, each sample row covering the hull
+ * of the three pieces' spans. Swapping from and to paints the same pixels.
+ * h == 0 paints nothing, as does a zero-length BUTT line; a zero-length
+ * ROUND line is rmgui_draw_aa_disc of radius width_q16 / 2.
+ */
+void rmgui_draw_aa_line(rmgui_fb_t *fb, rmgui_rect_t clip,
+                        rmgui_draw_point_t from, rmgui_draw_point_t to,
+                        int32_t width_q16, rmgui_draw_cap_t cap,
+                        rmgui_color_t color, rmgui_draw_mode_t mode);
+
+/*
+ * The convex polygon through points[0 .. count-1], either winding: the
+ * samples strictly inside every edge, the inside of an edge being the
+ * side the polygon's first non-zero turn bends toward. Zero-length edges
+ * are ignored. A non-convex input paints the intersection of those edge
+ * half-planes; count < 3, or every point on one line, paints nothing.
+ */
+void rmgui_draw_aa_polygon(rmgui_fb_t *fb, rmgui_rect_t clip,
+                           const rmgui_draw_point_t *points, int count,
+                           rmgui_color_t color, rmgui_draw_mode_t mode);
 
 #endif /* RMGUI_DRAW_H */

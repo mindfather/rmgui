@@ -78,6 +78,10 @@ static const struct {
 static const rmgui_layout_image_fit_t IMAGE_FITS[4] = {
     RMGUI_LAYOUT_IMAGE_FIT_CONTAIN, RMGUI_LAYOUT_IMAGE_FIT_STRETCH,
     RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE, RMGUI_LAYOUT_IMAGE_FIT_COVER};
+/* Each IMAGE box's corner_radius, logical px: CONTAIN rounds its corners,
+ * COVER asks for more than half its height, which the kernel clamps to a
+ * pill. */
+static const int IMAGE_RADII[4] = {12, 0, 0, 64};
 
 static const rmgui_layout_grid_column_t GRID_COLUMNS[4] = {
     {RMGUI_LAYOUT_GRID_COLUMN_KIND_FIXED, GRID_FIXED_W},
@@ -348,7 +352,11 @@ static int add_image_section(int body)
                       text_slot(NULL, "%s",
                                 "Image fit: the 64x48 test pattern in four IMAGE "
                                 "boxes of one size, captioned with the fit the "
-                                "kernel holds."),
+                                "kernel holds. CONTAIN and COVER composite it "
+                                "filtered inside the node's corner_radius "
+                                "(rmgui_fb_blit_masked), STRETCH copies it "
+                                "filtered (rmgui_fb_blit_filtered), "
+                                "INTEGER_SCALE stays nearest-neighbour."),
                       -1, 0, 0, 0) != 0 ||
         add_container(body, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), &row) != 0)
         return -1;
@@ -361,6 +369,7 @@ static int add_image_section(int body)
         image.image_h = IMAGE_H;
         image.image_max_scale = 4;
         image.image_fit = IMAGE_FITS[i];
+        image.corner_radius = dpx(IMAGE_RADII[i]);
         if (add_column((int)row, &column, &slot, &caption) != 0 ||
             exhibit_node(&image, (int)column, CELL_IMAGE + i, &index) != 0)
             return -1;
@@ -632,9 +641,7 @@ static void layout_leave(void)
 /* ---------------------------------------------------------------- paint */
 
 /* The test pattern resampled into `image`, only where `clip` shows it:
- * nearest-neighbour, the pattern's corners on the rect's corners. COVER's
- * rect is larger than the box, and the library's blits clip to the surface
- * alone. */
+ * nearest-neighbour, the pattern's corners on the rect's corners. */
 static void paint_pattern_into(rmgui_rect_t image, rmgui_rect_t clip)
 {
     rmgui_rect_t visible = rmgui_rect_intersect(
@@ -654,6 +661,33 @@ static void paint_pattern_into(rmgui_rect_t image, rmgui_rect_t clip)
                                       (size_t)sx) * RMGUI_FB_BYTES_PER_PIXEL],
                    RMGUI_FB_BYTES_PER_PIXEL);
         }
+    }
+}
+
+/* IMAGE box `fit` (an IMAGE_FITS index) painted from what its node
+ * publishes, in one library call for every fit but INTEGER_SCALE, whose
+ * whole-number scale stays nearest-neighbour. CONTAIN and COVER composite
+ * the pattern inside the visible artwork (image_rect within image_clip)
+ * rounded by the node's corner_radius. */
+static void paint_image(const rmgui_layout_snapshot_node_t *node, int fit)
+{
+    const rmgui_rect_t source = {0, 0, g.pattern.width, g.pattern.height};
+    const rmgui_color_t untinted = {255, 255, 255, 255};
+    rmgui_rect_t clip = rmgui_rect_intersect(node->image_clip, node->clip);
+
+    switch (IMAGE_FITS[fit]) {
+    case RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE:
+        paint_pattern_into(node->image_rect, clip);
+        break;
+    case RMGUI_LAYOUT_IMAGE_FIT_STRETCH:
+        SHOW(rmgui_fb_blit_filtered)(&g.fb, &g.pattern, source, node->image_rect, clip);
+        break;
+    case RMGUI_LAYOUT_IMAGE_FIT_CONTAIN:
+    case RMGUI_LAYOUT_IMAGE_FIT_COVER:
+        SHOW(rmgui_fb_blit_masked)(&g.fb, &g.pattern, source, node->image_rect, node->clip,
+                                   rmgui_rect_intersect(node->image_rect, node->image_clip),
+                                   node->corner_radius, untinted);
+        break;
     }
 }
 
@@ -783,8 +817,7 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
                                                      page.scrolls[cell - CELL_SCROLL]),
                            node->clip);
     } else if (cell >= CELL_IMAGE && cell < CELL_IMAGE + 4) {
-        paint_pattern_into(node->image_rect,
-                           rmgui_rect_intersect(node->image_clip, node->clip));
+        paint_image(node, cell - CELL_IMAGE);
     } else if (cell >= CELL_GRID && cell < CELL_GRID + 4) {
         char lines[1][RMGUI_SHOWCASE_LINE_CAP];
         (void)snprintf(lines[0], sizeof lines[0], "%d px", node->rect.w);

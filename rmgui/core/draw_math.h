@@ -1,8 +1,9 @@
 /*
  * draw_math.h — private integer kernels shared by the library's painters:
  * span clipping, the straight-over blend, opaque and blended rectangle
- * rasterization, a bounded integer square root, floor division, and the
- * premultiplied per-pixel kernels of the effect painters. Every helper is
+ * rasterization, a bounded integer square root, floor division, the
+ * premultiplied per-pixel kernels of the effect painters, and the
+ * sample-coverage kernel of the anti-aliased shapes. Every helper is
  * static inline and stateless; the caller owns the framebuffer. Not
  * installed.
  */
@@ -12,6 +13,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "draw.h"
 #include "fb.h"
 
 /*
@@ -289,6 +291,329 @@ static inline uint32_t premul_add(uint32_t d, uint32_t s)
     low |= ((low >> 8) & 0x00010001u) * 0xFFu;
     high |= ((high >> 8) & 0x00010001u) * 0xFFu;
     return (low & PREMUL_LANES) | ((high & PREMUL_LANES) << 8);
+}
+
+/*
+ * The coverage kernel of draw.h's anti-aliased shapes. Geometry is Q8,
+ * COVER_Q8_ONE units per px. Pixel (x, y) holds COVER_SUB x COVER_SUB
+ * sample points, sample (i, j) at (256x + 16i + 8, 256y + 16j + 8); along a
+ * pixel row, sample column k = COVER_SUB * x + i. A pixel's coverage is the
+ * count of its samples inside the shape, 0 .. COVER_FULL, by the inside
+ * test of the span generator. A shape rasterizes one pixel row at a time:
+ * a span generator fills the sample columns it covers on each of the row's
+ * COVER_SUB sample rows (cover_disc_spans, cover_box_spans,
+ * cover_polygon_spans, merged by cover_spans_hull: a rounded rect is the
+ * hull of its four corner discs and its middle band), cover_row_prepare
+ * derives the row's zones, and
+ * cover_run walks the row in runs of fully covered, uncovered and single
+ * partial pixels, which a painter applies as it chooses (a colour, or a
+ * mask over an image).
+ */
+#define COVER_SUB 16
+#define COVER_FULL (COVER_SUB * COVER_SUB)
+#define COVER_Q8_ONE 256
+/* Q8 distance between neighbouring samples. */
+#define COVER_STEP (COVER_Q8_ONE / COVER_SUB)
+
+/* A Q16 value rounded to the nearest Q8 unit, halves up. */
+static inline int64_t cover_q8(int32_t q16)
+{
+    return floor_div((int64_t)q16 + COVER_Q8_ONE / 2, COVER_Q8_ONE);
+}
+
+/* The Q8 y of sample row j of pixel row y. */
+static inline int64_t cover_sample_y(int64_t y, int j)
+{
+    return y * COVER_Q8_ONE + (int64_t)j * COVER_STEP + COVER_STEP / 2;
+}
+
+/* ceil(a / d) for any int64 a. Precondition: d > 0. */
+static inline int64_t ceil_div(int64_t a, int64_t d)
+{
+    return -floor_div(-a, d);
+}
+
+/* Per sample row j of one pixel row, the covered sample columns
+ * [lo[j], hi[j]); lo[j] >= hi[j] covers none. */
+typedef struct {
+    int64_t lo[COVER_SUB], hi[COVER_SUB];
+} cover_spans_t;
+
+/* Every sample row of `s` empty. */
+static inline void cover_spans_clear(cover_spans_t *s)
+{
+    for (int j = 0; j < COVER_SUB; ++j)
+        s->lo[j] = s->hi[j] = 0;
+}
+
+/* Stores sample row j's columns [lo, hi) clamped to [k0, k1). */
+static inline void cover_span_set(cover_spans_t *s, int j, int64_t lo,
+                                  int64_t hi, int64_t k0, int64_t k1)
+{
+    s->lo[j] = lo > k0 ? lo : k0;
+    s->hi[j] = hi < k1 ? hi : k1;
+}
+
+/* Every sample row of `s` clamped to the columns [k0, k1). */
+static inline void cover_spans_clamp(cover_spans_t *s, int64_t k0, int64_t k1)
+{
+    for (int j = 0; j < COVER_SUB; ++j)
+        cover_span_set(s, j, s->lo[j], s->hi[j], k0, k1);
+}
+
+/*
+ * Fills `s` with the samples of pixel row y strictly inside the disc of
+ * centre (cx, cy) and radius r, Q8, clamped to sample columns [k0, k1):
+ * (sx - cx)^2 + (sy - cy)^2 < r^2. Preconditions: 0 < r <= 2^24,
+ * |cx|, |cy| <= 2^25 and |y| < 2^38; a square is formed only for
+ * |sy - cy| < r, so each stays below 2^48.
+ */
+static inline void cover_disc_spans(cover_spans_t *s, int64_t cx, int64_t cy,
+                                    int64_t r, int64_t y, int64_t k0,
+                                    int64_t k1)
+{
+    for (int j = 0; j < COVER_SUB; ++j) {
+        int64_t dy = cover_sample_y(y, j) - cy;
+        s->lo[j] = s->hi[j] = 0;
+        if (dy <= -r || dy >= r)
+            continue;
+        /* the largest |sx - cx| with (sx - cx)^2 < r^2 - dy^2 */
+        int64_t h = isqrt_bounded(r * r - dy * dy - 1, (int)r);
+        cover_span_set(s, j, ceil_div(cx - h - COVER_STEP / 2, COVER_STEP),
+                       floor_div(cx + h - COVER_STEP / 2, COVER_STEP) + 1, k0,
+                       k1);
+    }
+}
+
+/*
+ * Fills `s` with the samples of pixel row y strictly inside the Q8 box
+ * x0 < sx < x1, y0 < sy < y1, clamped to sample columns [k0, k1); x0 >= x1
+ * or y0 >= y1 covers none. Preconditions: |x0|, |x1|, |y0|, |y1| < 2^60
+ * and |y| < 2^50.
+ */
+static inline void cover_box_spans(cover_spans_t *s, int64_t x0, int64_t x1,
+                                   int64_t y0, int64_t y1, int64_t y,
+                                   int64_t k0, int64_t k1)
+{
+    for (int j = 0; j < COVER_SUB; ++j) {
+        int64_t sy = cover_sample_y(y, j);
+        s->lo[j] = s->hi[j] = 0;
+        if (sy <= y0 || sy >= y1)
+            continue;
+        cover_span_set(s, j, floor_div(x0 - COVER_STEP / 2, COVER_STEP) + 1,
+                       ceil_div(x1 - COVER_STEP / 2, COVER_STEP), k0, k1);
+    }
+}
+
+/*
+ * A polygon's vertices for cover_polygon_spans: `count` points, read from
+ * `q16` through cover_q8 when it is non-NULL, else from `q8`; and the side
+ * of every edge a -> b that is inside, `orient` * cross(b - a, s - a) > 0.
+ */
+typedef struct {
+    const rmgui_draw_point_t *q16;
+    const int64_t (*q8)[2];
+    int count;
+    int orient;
+} cover_polygon_t;
+
+/* Vertex i (mod count) of `p`, Q8. Precondition: count > 0. */
+static inline void cover_vertex(const cover_polygon_t *p, int i, int64_t v[2])
+{
+    i %= p->count;
+    if (p->q16 != NULL) {
+        v[0] = cover_q8(p->q16[i].x_q16);
+        v[1] = cover_q8(p->q16[i].y_q16);
+    } else {
+        v[0] = p->q8[i][0];
+        v[1] = p->q8[i][1];
+    }
+}
+
+/*
+ * The sign of the first non-zero turn cross(b - a, c - b) over consecutive
+ * vertices a, b, c of `p` (the winding of a convex polygon); 0 when every
+ * turn is 0 (fewer than three distinct non-collinear points). Precondition:
+ * every vertex coordinate within +-2^25, so each cross stays below 2^53.
+ */
+static inline int cover_polygon_orient(const cover_polygon_t *p)
+{
+    int64_t a[2], b[2], c[2];
+    if (p->count < 3)
+        return 0;
+    cover_vertex(p, 0, a);
+    cover_vertex(p, 1, b);
+    for (int i = 0; i < p->count; ++i) {
+        cover_vertex(p, i + 2, c);
+        int64_t turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+        if (turn != 0)
+            return turn > 0 ? 1 : -1;
+        memcpy(a, b, sizeof a);
+        memcpy(b, c, sizeof b);
+    }
+    return 0;
+}
+
+/*
+ * Fills `s` with the samples of pixel row y strictly inside every edge of
+ * `p` (orient != 0), clamped to sample columns [k0, k1). An edge a -> b is
+ * E(s) = A * sx + B with A = -orient * (b.y - a.y) and B = orient *
+ * (b.x - a.x) * (sy - a.y) - A * a.x; a zero-length edge is skipped.
+ * Preconditions: every vertex coordinate within +-2^25 and y within 2 px of
+ * the vertices' rows, so every product stays below 2^53.
+ */
+static inline void cover_polygon_spans(cover_spans_t *s,
+                                       const cover_polygon_t *p, int64_t y,
+                                       int64_t k0, int64_t k1)
+{
+    for (int j = 0; j < COVER_SUB; ++j) {
+        s->lo[j] = k0;
+        s->hi[j] = k1;
+    }
+    int64_t a[2], b[2];
+    cover_vertex(p, 0, a);
+    for (int i = 1; i <= p->count; ++i, memcpy(a, b, sizeof a)) {
+        cover_vertex(p, i, b);
+        int64_t dx = b[0] - a[0], dy = b[1] - a[1];
+        if (dx == 0 && dy == 0)
+            continue;
+        int64_t coef = -p->orient * dy;
+        for (int j = 0; j < COVER_SUB; ++j) {
+            int64_t sy = cover_sample_y(y, j);
+            int64_t off = p->orient * dx * (sy - a[1]) - coef * a[0];
+            /* E = coef * (16k + 8) + off > 0 */
+            if (coef > 0) {
+                int64_t lo = ceil_div(1 - off - coef * (COVER_STEP / 2),
+                                      coef * COVER_STEP);
+                if (lo > s->lo[j])
+                    s->lo[j] = lo;
+            } else if (coef < 0) {
+                int64_t hi = floor_div(off - 1 + coef * (COVER_STEP / 2),
+                                       -coef * COVER_STEP) + 1;
+                if (hi < s->hi[j])
+                    s->hi[j] = hi;
+            } else if (off <= 0) {
+                s->hi[j] = s->lo[j];
+            }
+        }
+    }
+}
+
+/* Each sample row of `s` becomes the hull of its span and t's: the union
+ * when the two overlap or touch. An empty span adds nothing. */
+static inline void cover_spans_hull(cover_spans_t *s, const cover_spans_t *t)
+{
+    for (int j = 0; j < COVER_SUB; ++j) {
+        if (t->lo[j] >= t->hi[j])
+            continue;
+        if (s->lo[j] >= s->hi[j]) {
+            s->lo[j] = t->lo[j];
+            s->hi[j] = t->hi[j];
+            continue;
+        }
+        if (t->lo[j] < s->lo[j])
+            s->lo[j] = t->lo[j];
+        if (t->hi[j] > s->hi[j])
+            s->hi[j] = t->hi[j];
+    }
+}
+
+/*
+ * One pixel row's coverage: the samples of `in` less those of `out`, each
+ * sample row of `out` inside the same row of `in`, every column >= 0.
+ * cover_row_prepare fills the pixel zones: [first, end) holds every pixel
+ * with a sample of `in`; `in` covers all of [full_lo, full_hi), `out`
+ * touches no pixel outside [out_lo, out_hi) and covers all of
+ * [void_lo, void_hi).
+ */
+typedef struct {
+    cover_spans_t in, out;
+    int64_t first, end, full_lo, full_hi, out_lo, out_hi, void_lo, void_hi;
+} cover_row_t;
+
+/* Of the non-empty sample rows of `s`: the pixels any sample touches, the
+ * pixels every row covers whole (empty unless every row is non-empty), and
+ * whether any row is non-empty. */
+static inline int cover_spans_zones(const cover_spans_t *s, int64_t *touch_lo,
+                                    int64_t *touch_hi, int64_t *all_lo,
+                                    int64_t *all_hi)
+{
+    int64_t lo_min = INT64_MAX, lo_max = 0, hi_min = INT64_MAX, hi_max = 0;
+    int rows = 0;
+    for (int j = 0; j < COVER_SUB; ++j) {
+        if (s->lo[j] >= s->hi[j])
+            continue;
+        ++rows;
+        lo_min = s->lo[j] < lo_min ? s->lo[j] : lo_min;
+        lo_max = s->lo[j] > lo_max ? s->lo[j] : lo_max;
+        hi_min = s->hi[j] < hi_min ? s->hi[j] : hi_min;
+        hi_max = s->hi[j] > hi_max ? s->hi[j] : hi_max;
+    }
+    *touch_lo = *touch_hi = *all_lo = *all_hi = 0;
+    if (rows == 0)
+        return 0;
+    *touch_lo = lo_min / COVER_SUB;
+    *touch_hi = (hi_max + COVER_SUB - 1) / COVER_SUB;
+    if (rows == COVER_SUB) {
+        *all_lo = (lo_max + COVER_SUB - 1) / COVER_SUB;
+        *all_hi = hi_min / COVER_SUB;
+        if (*all_hi < *all_lo)
+            *all_hi = *all_lo;
+    }
+    return 1;
+}
+
+/* Fills row's zones from its spans. Returns 0 when `in` covers no sample. */
+static inline int cover_row_prepare(cover_row_t *row)
+{
+    if (!cover_spans_zones(&row->in, &row->first, &row->end, &row->full_lo,
+                           &row->full_hi))
+        return 0;
+    cover_spans_zones(&row->out, &row->out_lo, &row->out_hi, &row->void_lo,
+                      &row->void_hi);
+    return 1;
+}
+
+/* The count of samples of `s` in pixel column x. */
+static inline int cover_spans_pixel(const cover_spans_t *s, int64_t x)
+{
+    int64_t left = x * COVER_SUB, right = left + COVER_SUB;
+    int count = 0;
+    for (int j = 0; j < COVER_SUB; ++j) {
+        int64_t lo = s->lo[j] > left ? s->lo[j] : left;
+        int64_t hi = s->hi[j] < right ? s->hi[j] : right;
+        if (hi > lo)
+            count += (int)(hi - lo);
+    }
+    return count;
+}
+
+/* The coverage of pixel column x of a prepared row. */
+static inline int cover_pixel(const cover_row_t *row, int64_t x)
+{
+    return cover_spans_pixel(&row->in, x) - cover_spans_pixel(&row->out, x);
+}
+
+/*
+ * The run of a prepared row starting at pixel x, first <= x < end: returns
+ * its end and stores its coverage, the same for every pixel of the run.
+ * COVER_FULL and 0 runs may span many pixels; any other coverage is a
+ * one-pixel run.
+ */
+static inline int64_t cover_run(const cover_row_t *row, int64_t x, int *coverage)
+{
+    if (x >= row->full_lo && x < row->full_hi &&
+        (x < row->out_lo || x >= row->out_hi)) {
+        *coverage = COVER_FULL;
+        return x < row->out_lo && row->out_lo < row->full_hi ? row->out_lo
+                                                             : row->full_hi;
+    }
+    if (x >= row->void_lo && x < row->void_hi) {
+        *coverage = 0;
+        return row->void_hi;
+    }
+    *coverage = cover_pixel(row, x);
+    return x + 1;
 }
 
 #endif /* RMGUI_DRAW_MATH_H */

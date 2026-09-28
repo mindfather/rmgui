@@ -1,14 +1,18 @@
 /*
- * The glyph-motion contract of field.h (rmgui_field_glyphs_*), through the
- * installed headers and the link contract only. Each check names the
- * invariant it holds and, in its comment, the wrong implementation that
- * breaks it. Edits go through rmgui_field_glyphs_input exactly as a host
- * sends them; paints land on an opaque framebuffer cleared before each one.
+ * The glyph-motion contract of field.h (rmgui_field_glyphs_* and the
+ * animated label rmgui_label_glyphs_*), through the installed headers and
+ * the link contract only. Each check names the invariant it holds and, in
+ * its comment, the wrong implementation that breaks it. Edits go through
+ * rmgui_field_glyphs_input exactly as a host sends them, label changes
+ * through rmgui_label_glyphs_note; paints land on an opaque framebuffer
+ * cleared before each one.
  *
  * usage: test-field_glyphs FONT            run every check; exit 1 on failure
  *        test-field_glyphs --digest FONT   print digest=<fnv-1a 32, 8 hex
- *                                          digits> of a fixed animated scene;
- *                                          the line must be equal on every
+ *                                          digits> of a fixed animated field
+ *                                          scene and label_digest=<...> of a
+ *                                          fixed animated label scene; the
+ *                                          lines must be equal on every
  *                                          target
  */
 #include "rmgui/rmgui.h"
@@ -710,6 +714,406 @@ static void check_refusals(void)
     expect(!rmgui_field_glyphs_is_moving(NULL), "a NULL record is moving", "NULL");
 }
 
+/* ------------------------------------------------------ animated label */
+
+static const rmgui_color_t BLACK = {0, 0, 0, 255};
+static const rmgui_color_t GREEN = {0, 255, 0, 255};
+static const rmgui_color_t RED = {255, 0, 0, 255};
+static const rmgui_color_t NONE = {0, 0, 0, 0};
+static const rmgui_color_t INK = {230, 230, 210, 255};
+static const rmgui_rect_t LABEL = {8, 6, 220, 68};
+/* A flow width that wraps the long texts below. */
+#define LABEL_WRAP 90
+
+static rmgui_fb_t g_c;
+static rmgui_label_glyphs_t g_label, g_label_twin, g_label_red, g_label_green;
+
+static rmgui_label_text_t label_of(const char *text, const rmgui_label_run_t *runs,
+                                   uint32_t run_count, rmgui_color_t color)
+{
+    rmgui_label_text_t label = {text, (uint32_t)strlen(text), runs, run_count, color};
+    return label;
+}
+
+static void paint_label(rmgui_fb_t *fb, rmgui_color_t ground, const rmgui_label_text_t *label,
+                        int wrap_w, const rmgui_label_glyphs_t *glyphs,
+                        rmgui_field_glyphs_mode_t mode)
+{
+    rmgui_fb_fill_rect(fb, ALL, ground);
+    rmgui_label_glyphs_paint(fb, &g_font, LABEL, ALL, PX, wrap_w, label, glyphs, mode);
+}
+
+/* The kernel's paragraph painter over a TEXT node at LABEL. */
+static void paint_paragraph(rmgui_fb_t *fb, const char *text, int wrap_w, rmgui_color_t color)
+{
+    rmgui_layout_snapshot_node_t node;
+    memset(&node, 0, sizeof node);
+    node.rect = LABEL;
+    node.clip = ALL;
+    node.text_x = LABEL.x;
+    node.text_y = LABEL.y;
+    node.flow_w = wrap_w;
+    clear(fb);
+    rmgui_paint_paragraph(fb, &g_font, &node, text, PX, color);
+}
+
+/* A one-line styled label drawn run by run with rmgui_paint_text, each run
+ * at the width of the text before it; `rest` colours bytes past the runs. */
+static void paint_runs(rmgui_fb_t *fb, const char *text, const rmgui_label_run_t *runs,
+                       unsigned run_count, rmgui_color_t rest)
+{
+    size_t at = 0, length = strlen(text);
+    clear(fb);
+    for (unsigned i = 0; i <= run_count && at < length; ++i) {
+        size_t end = i < run_count ? at + runs[i].length : length;
+        if (end > length)
+            end = length;
+        rmgui_paint_text(fb, &g_font, LABEL, ALL, LABEL.x + width_of(text, at), LABEL.y,
+                         text + at, end - at, PX, i < run_count ? runs[i].color : rest);
+        at = end;
+    }
+}
+
+/*
+ * At rest a label paints its static paint, byte for byte: one colour is
+ * rmgui_paint_paragraph's paint (one line, newlines, wrapped, empty, a
+ * trailing newline), styled runs are each run drawn at the width before it,
+ * whether the record is NULL, zeroed, retired after an insertion at
+ * RMGUI_FIELD_GLYPHS_DURATION_MS and after a deletion at
+ * RMGUI_FIELD_GLYPHS_ERASE_MS (each still moving a millisecond earlier),
+ * stale, or handed with an unknown mode. Catches a label painter that flows
+ * rows unlike the paragraph painter, places runs by a different width,
+ * retires early or never, or trusts a record of another text.
+ */
+static void check_label_rest(void)
+{
+    static const struct {
+        const char *text;
+        int wrap_w;
+    } CASES[] = {{"Plain label", 0},
+                 {"two\nlines", 0},
+                 {"A label long enough to wrap at the flow width more than once", LABEL_WRAP},
+                 {"", 0},
+                 {"ends in a newline\n", LABEL_WRAP}};
+    static const rmgui_label_run_t RUNS[] = {{5, {0, 255, 0, 255}}, {6, {255, 0, 0, 255}},
+                                             {0, {0, 0, 255, 255}}, {3, {0, 255, 0, 255}}};
+    rmgui_label_text_t before, after;
+    char detail[96];
+
+    memset(&g_label, 0, sizeof g_label);
+    for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; ++i) {
+        rmgui_label_text_t label = label_of(CASES[i].text, NULL, 0, INK);
+        (void)snprintf(detail, sizeof detail, "\"%s\" wrap %d", CASES[i].text, CASES[i].wrap_w);
+        paint_paragraph(&g_a, CASES[i].text, CASES[i].wrap_w, INK);
+        paint_label(&g_b, CLEAR, &label, CASES[i].wrap_w, &g_label, RMGUI_FIELD_GLYPHS_WIPE);
+        expect(same(&g_a, &g_b), "a zeroed label record paints unlike rmgui_paint_paragraph",
+               detail);
+        paint_label(&g_b, CLEAR, &label, CASES[i].wrap_w, NULL, RMGUI_FIELD_GLYPHS_LAND);
+        expect(same(&g_a, &g_b), "a label without a record paints unlike rmgui_paint_paragraph",
+               detail);
+    }
+
+    before = label_of("A label", NULL, 0, INK);
+    after = label_of("A label long enough to wrap", NULL, 0, INK);
+    expect(rmgui_label_glyphs_note(&g_label, &before, &after) == 0, "a label note was refused",
+           "append");
+    (void)rmgui_label_glyphs_step(&g_label, DURATION - 1);
+    expect(rmgui_label_glyphs_is_moving(&g_label), "an insertion stopped before the duration",
+           "append");
+    (void)rmgui_label_glyphs_step(&g_label, 1);
+    paint_paragraph(&g_a, after.text, LABEL_WRAP, INK);
+    paint_label(&g_b, CLEAR, &after, LABEL_WRAP, &g_label, RMGUI_FIELD_GLYPHS_LAND);
+    expect(!rmgui_label_glyphs_is_moving(&g_label) && same(&g_a, &g_b),
+           "a label did not rest at its static paint at RMGUI_FIELD_GLYPHS_DURATION_MS",
+           "append");
+
+    before = after;
+    after = label_of("A long enough to wrap", NULL, 0, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    (void)rmgui_label_glyphs_step(&g_label, RMGUI_FIELD_GLYPHS_ERASE_MS - 1);
+    expect(rmgui_label_glyphs_is_moving(&g_label), "a deletion stopped before its duration",
+           "delete");
+    (void)rmgui_label_glyphs_step(&g_label, 1);
+    paint_paragraph(&g_a, after.text, LABEL_WRAP, INK);
+    paint_label(&g_b, CLEAR, &after, LABEL_WRAP, &g_label, RMGUI_FIELD_GLYPHS_WIPE);
+    expect(!rmgui_label_glyphs_is_moving(&g_label) && same(&g_a, &g_b),
+           "a label did not rest at its static paint at RMGUI_FIELD_GLYPHS_ERASE_MS", "delete");
+
+    after = label_of("Hello there, you", RUNS, 4, INK);
+    paint_runs(&g_a, after.text, RUNS, 4, INK);
+    paint_label(&g_b, CLEAR, &after, 0, NULL, RMGUI_FIELD_GLYPHS_WIPE);
+    expect(same(&g_a, &g_b), "a styled label paints unlike its runs drawn one by one", "runs");
+
+    before = label_of("Hello", RUNS, 4, INK);
+    memset(&g_label, 0, sizeof g_label);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    before = label_of("Hello there, you all", RUNS, 4, INK);
+    paint_label(&g_b, CLEAR, &before, 0, &g_label, RMGUI_FIELD_GLYPHS_LAND);
+    paint_runs(&g_a, before.text, RUNS, 4, INK);
+    expect(same(&g_a, &g_b), "a record of another text animated the label", "stale");
+    paint_label(&g_b, CLEAR, &after, 0, &g_label, (rmgui_field_glyphs_mode_t)7);
+    paint_runs(&g_a, after.text, RUNS, 4, INK);
+    expect(same(&g_a, &g_b), "an unknown mode animated the label", "mode 7");
+}
+
+/* Count of pixels breaking the colour separation of frame `a` against the
+ * red-only frame `red` and the green-only frame `green`: blue ink, red ink
+ * where no red glyph drew, green ink where no green glyph drew. Adds the
+ * red and green ink `a` shows to *reds and *greens. */
+static int colour_breaks(const rmgui_fb_t *a, const rmgui_fb_t *red, const rmgui_fb_t *green,
+                         long *reds, long *greens)
+{
+    int breaks = 0;
+    for (size_t i = 0; i < (size_t)W * H * 4u; i += 4) {
+        const uint8_t *p = a->pixels + i;
+        breaks += p[2] != 0 || (p[0] != 0 && red->pixels[i] == 0) ||
+                  (p[1] != 0 && green->pixels[i + 1] == 0);
+        *reds += p[0] != 0;
+        *greens += p[1] != 0;
+    }
+    return breaks;
+}
+
+/*
+ * Styled runs keep their colours in every frame: a mixed red/green
+ * insertion appended to green text, then the deletion of a mixed run, in
+ * both modes, painted at every 60 Hz frame over black. Each frame is
+ * checked against the same label with its green runs transparent and with
+ * its red runs transparent: no blue ink, no red ink where no red glyph
+ * drew, no green where no green drew. The first frame differs from the
+ * label at rest (the motion is painted) and every frame shows both colours.
+ * Catches moving glyphs drawn in one colour (the fallback, the first run's,
+ * the insertion's first run's) and ghosts drawn in the new text's colours.
+ */
+static void check_label_colors(void)
+{
+    static const char *const TEXTS[] = {"Ann:", "Ann: Bob hi", "Ann: hi"};
+    static const uint32_t LENGTHS[][3] = {{4, 0, 0}, {4, 4, 3}, {4, 3, 0}};
+    static const uint32_t RUN_COUNTS[] = {1, 3, 2};
+    /* Run colours: green, red, green; per variant (full, red only, green only). */
+    rmgui_label_run_t runs[3][3][3];
+    rmgui_label_text_t text[3][3];
+    rmgui_label_glyphs_t *record[3] = {&g_label, &g_label_red, &g_label_green};
+    char detail[96];
+
+    for (int v = 0; v < 3; ++v)
+        for (int t = 0; t < 3; ++t) {
+            for (int r = 0; r < 3; ++r) {
+                rmgui_color_t c = r == 1 ? RED : GREEN;
+                if ((v == 1 && r != 1) || (v == 2 && r == 1))
+                    c = NONE;
+                runs[v][t][r].length = LENGTHS[t][r];
+                runs[v][t][r].color = c;
+            }
+            text[v][t] = label_of(TEXTS[t], runs[v][t], RUN_COUNTS[t], (rmgui_color_t){0, 0, 255, 255});
+        }
+    for (int mode = RMGUI_FIELD_GLYPHS_WIPE; mode <= RMGUI_FIELD_GLYPHS_LAND; ++mode)
+        for (int edit = 0; edit < 2; ++edit) {
+            int life = edit == 0 ? DURATION : RMGUI_FIELD_GLYPHS_ERASE_MS;
+            int breaks = 0, still = 1;
+            long reds = 0, greens = 0;
+            for (int v = 0; v < 3; ++v) {
+                memset(record[v], 0, sizeof *record[v]);
+                (void)rmgui_label_glyphs_note(record[v], &text[v][edit], &text[v][edit + 1]);
+            }
+            paint_label(&g_c, BLACK, &text[0][edit + 1], 0, NULL, RMGUI_FIELD_GLYPHS_WIPE);
+            for (int age = 0; age < life; age += 16) {
+                paint_label(&g_a, BLACK, &text[0][edit + 1], 0, record[0],
+                            (rmgui_field_glyphs_mode_t)mode);
+                if (age == 0)
+                    still = same(&g_a, &g_c);
+                paint_label(&g_b, BLACK, &text[1][edit + 1], 0, record[1],
+                            (rmgui_field_glyphs_mode_t)mode);
+                paint_label(&g_c, BLACK, &text[2][edit + 1], 0, record[2],
+                            (rmgui_field_glyphs_mode_t)mode);
+                breaks += colour_breaks(&g_a, &g_b, &g_c, &reds, &greens);
+                for (int v = 0; v < 3; ++v)
+                    (void)rmgui_label_glyphs_step(record[v], 16);
+            }
+            (void)snprintf(detail, sizeof detail, "mode %d %s: %d breaking px, red %ld green %ld",
+                           mode, edit == 0 ? "insert" : "delete", breaks, reds, greens);
+            expect(breaks == 0, "a moving glyph lost its run's colour", detail);
+            expect(!still && reds > 0 && greens > 0, "the styled motion was not painted", detail);
+        }
+}
+
+/*
+ * Steps compose for a label as for a field: step(a) then step(b) leaves
+ * the record (glyphs, ghost colours, count) and the paint step(a + b)
+ * leaves, for splits inside and across both durations. Catches ages that
+ * round per step and ghost colours that do not move with their slot.
+ */
+static void check_label_split(void)
+{
+    static const uint32_t SPLITS[][2] = {{17, 53}, {1, 138}, {70, 70}, {139, 1}, {0, 90}, {174, 1}};
+    static const rmgui_label_run_t R1[] = {{4, {0, 255, 0, 255}}, {4, {255, 0, 0, 255}}};
+    static const rmgui_label_run_t R2[] = {{4, {0, 255, 0, 255}}, {7, {255, 0, 0, 255}}};
+    static const rmgui_label_run_t R3[] = {{4, {0, 255, 0, 255}}, {4, {255, 0, 0, 255}}};
+    rmgui_label_text_t t1 = label_of("Ann: go", R1, 2, INK);
+    rmgui_label_text_t t2 = label_of("Ann: go on", R2, 2, INK);
+    rmgui_label_text_t t3 = label_of("Ann:  on", R3, 2, INK);
+    char detail[96];
+
+    for (size_t s = 0; s < sizeof SPLITS / sizeof SPLITS[0]; ++s) {
+        memset(&g_label, 0, sizeof g_label);
+        (void)rmgui_label_glyphs_note(&g_label, &t1, &t2);
+        (void)rmgui_label_glyphs_step(&g_label, 25);
+        (void)rmgui_label_glyphs_note(&g_label, &t2, &t3);
+        g_label_twin = g_label;
+        (void)rmgui_label_glyphs_step(&g_label, SPLITS[s][0]);
+        (void)rmgui_label_glyphs_step(&g_label, SPLITS[s][1]);
+        (void)rmgui_label_glyphs_step(&g_label_twin, SPLITS[s][0] + SPLITS[s][1]);
+        paint_label(&g_a, CLEAR, &t3, 0, &g_label, RMGUI_FIELD_GLYPHS_WIPE);
+        paint_label(&g_b, CLEAR, &t3, 0, &g_label_twin, RMGUI_FIELD_GLYPHS_WIPE);
+        (void)snprintf(detail, sizeof detail, "%u+%u: counts %u and %u",
+                       (unsigned)SPLITS[s][0], (unsigned)SPLITS[s][1],
+                       (unsigned)g_label.count, (unsigned)g_label_twin.count);
+        expect(g_label.count == g_label_twin.count &&
+                   memcmp(g_label.glyph, g_label_twin.glyph,
+                          g_label.count * sizeof g_label.glyph[0]) == 0 &&
+                   memcmp(g_label.ghost_color, g_label_twin.ghost_color,
+                          g_label.count * sizeof g_label.ghost_color[0]) == 0 &&
+                   same(&g_a, &g_b),
+               "split label steps do not compose", detail);
+    }
+    expect(rmgui_label_glyphs_step(&g_label, 0) == 0 && rmgui_label_glyphs_step(NULL, 5) == 0 &&
+               !rmgui_label_glyphs_is_moving(NULL),
+           "a label step reported a change with nothing to age", "dt 0, NULL");
+    memset(&g_label, 0, sizeof g_label);
+    (void)rmgui_label_glyphs_note(&g_label, &t1, &t2);
+    expect(rmgui_label_glyphs_step(&g_label, UINT32_MAX) == 1 && g_label.count == 0 &&
+               rmgui_label_glyphs_step(&g_label, 5) == 0,
+           "a huge label step did not retire every edit", "dt UINT32_MAX");
+}
+
+/*
+ * The record follows the text: one edit between the common prefix and
+ * suffix, on codepoint boundaries; ghosts keep the colours `before` gave
+ * each byte, also after an older ghost retires; RMGUI_FIELD_GLYPHS_CAP + 3
+ * appends keep the newest RMGUI_FIELD_GLYPHS_CAP; a deletion over
+ * RMGUI_FIELD_GLYPHS_GHOST_CAP bytes, or holding '\n', leaves no ghost; a
+ * record of another length is discarded; bad texts are refused with the
+ * record unchanged. A full record paints. Catches a diff that splits a
+ * codepoint, ghost colours read from the new text or left behind when
+ * slots move, an unbounded record, and an edit recorded against a stale
+ * record.
+ */
+static void check_label_record(void)
+{
+    static const rmgui_label_run_t MIXED[] = {{5, {0, 255, 0, 255}}, {3, {255, 0, 0, 255}},
+                                              {3, {0, 0, 255, 255}}};
+    static const rmgui_label_run_t SPLIT_AB[] = {{2, {255, 0, 0, 255}}, {2, {0, 255, 0, 255}}};
+    static const rmgui_label_run_t SPLIT_BCD[] = {{1, {255, 0, 0, 255}}, {2, {0, 255, 0, 255}}};
+    static const rmgui_label_run_t SPLIT_BC[] = {{1, {255, 0, 0, 255}}, {1, {0, 255, 0, 255}}};
+    char text[RMGUI_FIELD_GLYPHS_CAP + 8];
+    char long_text[64];
+    rmgui_label_text_t before, after;
+    char detail[96];
+
+    memset(&g_label, 0, sizeof g_label);
+    before = label_of("hello world", NULL, 0, INK);
+    after = label_of("hello big world", NULL, 0, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    (void)snprintf(detail, sizeof detail, "count %u at %u length %u", (unsigned)g_label.count,
+                   (unsigned)g_label.glyph[0].at, (unsigned)g_label.glyph[0].length);
+    expect(g_label.count == 1 && g_label.glyph[0].at == 6 && g_label.glyph[0].length == 4 &&
+               g_label.length == 15,
+           "an insertion was recorded off its bytes", detail);
+
+    memset(&g_label, 0, sizeof g_label);
+    before = label_of("caf\xc3\xa9!", NULL, 0, INK);
+    after = label_of("caf\xc3\xa8!", NULL, 0, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    (void)snprintf(detail, sizeof detail, "count %u ghost at %u of %u", (unsigned)g_label.count,
+                   (unsigned)g_label.glyph[0].at, (unsigned)g_label.glyph[0].ghost_length);
+    expect(g_label.count == 2 && g_label.glyph[0].ghost_length == 2 && g_label.glyph[0].at == 5 &&
+               g_label.glyph[1].at == 3 && g_label.glyph[1].length == 2,
+           "a replacement split a codepoint", detail);
+
+    memset(&g_label, 0, sizeof g_label);
+    before = label_of("Ann: Bob hi", MIXED, 3, INK);
+    after = label_of("Ann: hi", MIXED, 1, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    expect(g_label.count == 1 && g_label.glyph[0].ghost_length == 4 &&
+               memcmp(g_label.glyph[0].ghost, "Bob ", 4) == 0 &&
+               g_label.ghost_color[0][0].r == 255 && g_label.ghost_color[0][2].r == 255 &&
+               g_label.ghost_color[0][3].b == 255 && g_label.ghost_color[0][3].r == 0,
+           "a ghost did not keep the colours its bytes had", "Bob ");
+
+    memset(&g_label, 0, sizeof g_label);
+    before = label_of("abcd", SPLIT_AB, 2, INK);
+    after = label_of("bcd", SPLIT_BCD, 2, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    (void)rmgui_label_glyphs_step(&g_label, 100);
+    before = after;
+    after = label_of("bc", SPLIT_BC, 2, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    (void)rmgui_label_glyphs_step(&g_label, 50);
+    expect(g_label.count == 1 && g_label.glyph[0].ghost[0] == 'd' &&
+               g_label.ghost_color[0][0].g == 255 && g_label.ghost_color[0][0].r == 0,
+           "a ghost lost its colours when an older ghost retired", "d after a");
+
+    memset(&g_label, 0, sizeof g_label);
+    for (int i = 0; i < RMGUI_FIELD_GLYPHS_CAP + 3; ++i) {
+        memset(text, 'a', (size_t)i + 1u);
+        text[i + 1] = '\0';
+        before = label_of(text, NULL, 0, INK);
+        before.length = (uint32_t)i;
+        after = label_of(text, NULL, 0, INK);
+        expect(rmgui_label_glyphs_note(&g_label, &before, &after) == 0,
+               "an in-place append was refused", "append");
+        (void)rmgui_label_glyphs_step(&g_label, 1);
+    }
+    (void)snprintf(detail, sizeof detail, "count %u, oldest at %u", (unsigned)g_label.count,
+                   (unsigned)g_label.glyph[0].at);
+    expect(g_label.count == RMGUI_FIELD_GLYPHS_CAP && g_label.glyph[0].at == 3 &&
+               g_label.glyph[RMGUI_FIELD_GLYPHS_CAP - 1].at == RMGUI_FIELD_GLYPHS_CAP + 2,
+           "a full label record did not retire its oldest edits", detail);
+    paint_label(&g_a, CLEAR, &after, 0, &g_label, RMGUI_FIELD_GLYPHS_LAND);
+    paint_label(&g_b, CLEAR, &after, 0, NULL, RMGUI_FIELD_GLYPHS_LAND);
+    expect(!same(&g_a, &g_b), "a full label record painted nothing", "cap");
+
+    memset(long_text, 'x', sizeof long_text - 1u);
+    long_text[sizeof long_text - 1u] = '\0';
+    memset(&g_label, 0, sizeof g_label);
+    before = label_of(long_text, NULL, 0, INK);
+    after = label_of("x", NULL, 0, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    expect(g_label.count == 0, "a deletion over the ghost cap kept a ghost", "62 bytes");
+    before = label_of("one\ntwo", NULL, 0, INK);
+    after = label_of("onetwo", NULL, 0, INK);
+    g_label.length = before.length;
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    expect(g_label.count == 0, "a deletion of a line break kept a ghost", "newline");
+
+    before = label_of("ab", NULL, 0, INK);
+    after = label_of("abc", NULL, 0, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    before = label_of("wxyz", NULL, 0, INK);
+    after = label_of("wxyzv", NULL, 0, INK);
+    (void)rmgui_label_glyphs_note(&g_label, &before, &after);
+    expect(g_label.count == 1 && g_label.glyph[0].at == 4,
+           "an edit kept a record of another text", "stale");
+
+    g_label_twin = g_label;
+    before = label_of("wxyzv", NULL, 0, INK);
+    after = label_of("wxyzvu", NULL, 0, INK);
+    before.text = NULL;
+    expect(rmgui_label_glyphs_note(&g_label, &before, &after) == -1 &&
+               rmgui_label_glyphs_note(NULL, &after, &after) == -1 &&
+               rmgui_label_glyphs_note(&g_label, &after, NULL) == -1,
+           "a bad label note was accepted", "NULL");
+    before = label_of("wxyzv", NULL, 0, INK);
+    after.length = RMGUI_TEXT_MEASURE_CAP;
+    expect(rmgui_label_glyphs_note(&g_label, &before, &after) == -1,
+           "a label note of RMGUI_TEXT_MEASURE_CAP bytes was accepted", "length");
+    after = label_of("wxyzvu", NULL, 1, INK);
+    expect(rmgui_label_glyphs_note(&g_label, &before, &after) == -1,
+           "a label note with NULL runs was accepted", "runs");
+    expect(memcmp(&g_label, &g_label_twin, sizeof g_label) == 0,
+           "a refused label note changed the record", "refusals");
+}
+
 /* ------------------------------------------------------------ digest */
 
 static uint32_t fnv = 2166136261u;
@@ -720,6 +1124,39 @@ static void hash_fb(const rmgui_fb_t *fb)
         fnv ^= fb->pixels[i];
         fnv *= 16777619u;
     }
+}
+
+/* A fixed label scene: a styled, wrapped insertion in each mode at 0, 40,
+ * 80 and 160 ms, then the deletion of a styled span 40 ms old. */
+static int print_label_digest(void)
+{
+    static const rmgui_label_run_t R1[] = {{4, {0, 255, 0, 255}}};
+    static const rmgui_label_run_t R2[] = {{4, {0, 255, 0, 255}}, {12, {255, 80, 0, 255}},
+                                           {9, {90, 160, 255, 255}}};
+    static const rmgui_label_run_t R3[] = {{4, {0, 255, 0, 255}}, {6, {255, 80, 0, 255}},
+                                           {9, {90, 160, 255, 255}}};
+    rmgui_label_text_t t1 = label_of("Ann:", R1, 1, INK);
+    rmgui_label_text_t t2 = label_of("Ann: lands in a wrapped label", R2, 3, INK);
+    rmgui_label_text_t t3 = label_of("Ann: lands wrapped label", R3, 3, INK);
+
+    fnv = 2166136261u;
+    for (int mode = RMGUI_FIELD_GLYPHS_WIPE; mode <= RMGUI_FIELD_GLYPHS_LAND; ++mode) {
+        memset(&g_label, 0, sizeof g_label);
+        (void)rmgui_label_glyphs_note(&g_label, &t1, &t2);
+        for (int age = 0; age <= 160; age += age < 80 ? 40 : 80) {
+            paint_label(&g_a, CLEAR, &t2, LABEL_WRAP, &g_label, (rmgui_field_glyphs_mode_t)mode);
+            hash_fb(&g_a);
+            (void)rmgui_label_glyphs_step(&g_label, age < 80 ? 40 : 80);
+        }
+    }
+    (void)rmgui_label_glyphs_note(&g_label, &t2, &t3);
+    (void)rmgui_label_glyphs_step(&g_label, 40);
+    paint_label(&g_a, CLEAR, &t3, LABEL_WRAP, &g_label, RMGUI_FIELD_GLYPHS_WIPE);
+    hash_fb(&g_a);
+    if (failures != 0)
+        return 1;
+    printf("label_digest=%08lx\n", (unsigned long)fnv);
+    return 0;
 }
 
 /* A fixed scene: "abc" typed at once in each mode at 0, 40 and 80 ms, and
@@ -742,7 +1179,7 @@ static int print_digest(void)
     if (failures != 0)
         return 1;
     printf("digest=%08lx\n", (unsigned long)fnv);
-    return 0;
+    return print_label_digest();
 }
 
 static int setup(const char *font_path)
@@ -758,7 +1195,8 @@ static int setup(const char *font_path)
         printf("FAIL the TEXT_FIELD style did not resolve\n");
         return -1;
     }
-    if (rmgui_fb_alloc(&g_a, W, H) != 0 || rmgui_fb_alloc(&g_b, W, H) != 0) {
+    if (rmgui_fb_alloc(&g_a, W, H) != 0 || rmgui_fb_alloc(&g_b, W, H) != 0 ||
+        rmgui_fb_alloc(&g_c, W, H) != 0) {
         printf("FAIL the test framebuffers could not be allocated\n");
         return -1;
     }
@@ -769,6 +1207,7 @@ static void teardown(void)
 {
     rmgui_fb_free(&g_a);
     rmgui_fb_free(&g_b);
+    rmgui_fb_free(&g_c);
     rmgui_font_fini(&g_font);
     free(g_font_bytes);
 }
@@ -802,10 +1241,15 @@ int main(int argc, char **argv)
     check_split();
     check_wrapped();
     check_refusals();
+    check_label_rest();
+    check_label_colors();
+    check_label_split();
+    check_label_record();
     teardown();
     if (failures != 0)
         return 1;
     printf("field_glyphs: rest identity, wipe, land, ghosts, record, bounds, line break and "
            "split contract PASS\n");
+    printf("label_glyphs: rest identity, run colours, split and record contract PASS\n");
     return 0;
 }
