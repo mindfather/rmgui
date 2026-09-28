@@ -34,8 +34,8 @@
  * overlay tree goes through the window's one layer. Inside a group holding
  * the scratch, an element that needs the scratch too paints plainly and
  * counts a fallback; one needing only a direct shadow or glow still gets
- * it. Page code paints its own motion through the same machinery with
- * anim_layer_open / anim_layer_close.
+ * it. A page-painted element that lifts under a drag (anim_lift_t) leans
+ * the same way and paints through the same machinery.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -56,10 +56,7 @@ typedef struct {
     rmgui_style_class_t class_id;
     unsigned levels; /* the RMGUI_ELEMENT_MOTION_ levels last set */
     rmgui_element_motion_t motion;
-    rmgui_element_sway_t sway;
-    int swaying;          /* 1 from the lift's grab to its drop */
-    int sway_x;           /* the pointer's x at the sway's last sample */
-    int pivot_x, pivot_y; /* the grab point from the arranged rect's centre, px */
+    anim_lean_t lean;
     rmgui_layer_t layer;
     anim_path_t path;      /* how the last frame painted the element */
     anim_path_t glow_path; /* how this frame cast its glow, until painted */
@@ -95,7 +92,7 @@ static struct {
     int host_used;
     anim_paint_t element; /* the element being painted */
     anim_paint_t group;   /* the Settings window's open group */
-    anim_paint_t host;    /* page code's open anim_layer_open */
+    anim_paint_t host;    /* the open anim_lift_open */
 } an;
 
 /* ------------------------------------------------------------ the store */
@@ -237,41 +234,69 @@ static anim_slot_t *slot_take(size_t index)
     slot->id = id;
     slot->class_id = class_id;
     SHOW(rmgui_element_motion_init)(&slot->motion, &style);
-    rmgui_element_sway_init(&slot->sway, &style);
+    rmgui_element_sway_init(&slot->lean.sway, &style);
     return slot;
 }
 
-/* The lean follows the pointer while node `index` is lifted: grabbed where
- * the lift begins (the pivot is the grab point), fed the pointer's
- * horizontal travel, released at the drop. */
+/* The lean follows the pointer while `lifted`: grabbed where the lift
+ * begins (the pivot is the grab point, from the centre of `rect`), fed the
+ * pointer's horizontal travel, released at the drop. */
+static void lean_follow(anim_lean_t *l, int lifted, rmgui_rect_t rect)
+{
+    if (lifted && !l->swaying) {
+        (void)rmgui_element_sway_grab(&l->sway);
+        l->swaying = 1;
+        l->sway_x = g.pointer_x;
+        l->pivot_x = g.pointer_x - (rect.x + rect.w / 2);
+        l->pivot_y = g.pointer_y - (rect.y + rect.h / 2);
+    } else if (lifted && g.pointer_x != l->sway_x) {
+        (void)rmgui_element_sway_drag(&l->sway, g.pointer_x - l->sway_x, g.scale_percent);
+        l->sway_x = g.pointer_x;
+    } else if (!lifted && l->swaying) {
+        (void)rmgui_element_sway_release(&l->sway);
+        l->swaying = 0;
+    }
+}
+
+/* 1 while the lean is held or still settling. */
+static int lean_active(const anim_lean_t *l)
+{
+    return l->swaying || rmgui_element_sway_is_moving(&l->sway);
+}
+
+/* The lean's rotation in Q16 turns at LIFT_SWAY_MAX_DEG. */
+static int32_t lean_turns(const anim_lean_t *l)
+{
+    return SHOW(rmgui_element_sway_turns_q16)(&l->sway, LIFT_SWAY_MAX_DEG * RMGUI_MOTION_ONE);
+}
+
+/* The lean as `t`'s rotation about the grab point; 1 when it leans. */
+static int lean_apply(const anim_lean_t *l, rmgui_layer_transform_t *t)
+{
+    t->rotation_turns_q16 = lean_turns(l);
+    if (t->rotation_turns_q16 == 0)
+        return 0;
+    t->pivot_x_q16 = l->pivot_x * RMGUI_MOTION_ONE;
+    t->pivot_y_q16 = l->pivot_y * RMGUI_MOTION_ONE;
+    return 1;
+}
+
+/* The lean of the element at node `index` follows its lift. */
 static void sway_follow(anim_slot_t *slot, size_t index)
 {
     const rmgui_layout_snapshot_node_t *node =
         rmgui_layout_snapshot_node(&g.kernel, index);
-    int lifted = (slot->levels & RMGUI_ELEMENT_MOTION_LIFTED) != 0;
 
-    if (lifted && !slot->swaying && node != NULL) {
-        (void)rmgui_element_sway_grab(&slot->sway);
-        slot->swaying = 1;
-        slot->sway_x = g.pointer_x;
-        slot->pivot_x = g.pointer_x - (node->rect.x + node->rect.w / 2);
-        slot->pivot_y = g.pointer_y - (node->rect.y + node->rect.h / 2);
-    } else if (lifted && slot->swaying && g.pointer_x != slot->sway_x) {
-        (void)rmgui_element_sway_drag(&slot->sway, g.pointer_x - slot->sway_x,
-                                      g.scale_percent);
-        slot->sway_x = g.pointer_x;
-    } else if (!lifted && slot->swaying) {
-        (void)rmgui_element_sway_release(&slot->sway);
-        slot->swaying = 0;
-    }
+    if (node != NULL)
+        lean_follow(&slot->lean, (slot->levels & RMGUI_ELEMENT_MOTION_LIFTED) != 0,
+                    node->rect);
 }
 
 /* 1 when neither the slot's motion nor its lean has anything left to do:
  * the slot may be released and the element paints plainly. */
 static int slot_at_rest(const anim_slot_t *slot)
 {
-    return SHOW(rmgui_element_motion_is_at_rest)(&slot->motion) && !slot->swaying &&
-           !rmgui_element_sway_is_moving(&slot->sway);
+    return SHOW(rmgui_element_motion_is_at_rest)(&slot->motion) && !lean_active(&slot->lean);
 }
 
 /* Hold the levels node `index` has, taking its slot when it holds any. */
@@ -331,13 +356,13 @@ unsigned anim_advance(uint16_t dt_ms)
             continue;
         }
         (void)SHOW(rmgui_element_motion_step)(&slot->motion, &style, dt_ms);
-        (void)rmgui_element_sway_step(&slot->sway, &style, dt_ms);
+        (void)rmgui_element_sway_step(&slot->lean.sway, &style, dt_ms);
         if (slot_at_rest(slot)) {
             slot_release(slot);
             continue;
         }
         moving |= SHOW(rmgui_element_motion_is_moving)(&slot->motion) ||
-                  rmgui_element_sway_is_moving(&slot->sway);
+                  rmgui_element_sway_is_moving(&slot->lean.sway);
     }
     return moving ? 1u : 0u;
 }
@@ -348,7 +373,7 @@ static unsigned anim_wake(void)
     size_t i;
     for (i = 0; i < ANIM_SLOTS; ++i) {
         if (an.slots[i].id != 0 && (rmgui_element_motion_is_moving(&an.slots[i].motion) ||
-                                    rmgui_element_sway_is_moving(&an.slots[i].sway)))
+                                    rmgui_element_sway_is_moving(&an.slots[i].lean.sway)))
             return 1;
     }
     return 0;
@@ -576,19 +601,6 @@ static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
     return 0;
 }
 
-/* The lifted element's lean as `t`'s rotation about its grab point; 1 when
- * it leans. */
-static int lean(const anim_slot_t *slot, rmgui_layer_transform_t *t)
-{
-    t->rotation_turns_q16 = SHOW(rmgui_element_sway_turns_q16)(
-        &slot->sway, LIFT_SWAY_MAX_DEG * RMGUI_MOTION_ONE);
-    if (t->rotation_turns_q16 == 0)
-        return 0;
-    t->pivot_x_q16 = slot->pivot_x * RMGUI_MOTION_ONE;
-    t->pivot_y_q16 = slot->pivot_y * RMGUI_MOTION_ONE;
-    return 1;
-}
-
 /* The visual of `slot`'s element at node `index`: *t with the lean added,
  * *shadow; the RMGUI_ELEMENT_MOTION_VISUAL_ flags, 0 when it paints plainly
  * or its style does not resolve. */
@@ -602,7 +614,7 @@ static unsigned visual_of(anim_slot_t *slot, const rmgui_layout_snapshot_node_t 
         return 0;
     flags = SHOW(rmgui_element_motion_visual)(&slot->motion, &style, node->corner_radius,
                                               g.scale_percent, t, shadow);
-    if (lean(slot, t))
+    if (lean_apply(&slot->lean, t))
         flags |= SHOW(RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM);
     return flags;
 }
@@ -722,14 +734,92 @@ void anim_group_end(void)
     paint_close(&an.group);
 }
 
-int anim_layer_open(rmgui_layer_t *layer, rmgui_rect_t rect, rmgui_rect_t clip,
-                    const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *shadow)
+/* ------------------------------------------------------ page-painted lifts */
+
+/* Drops `lift`: at rest, no layer. */
+static void lift_drop(anim_lift_t *lift)
 {
-    an.host_used = 1;
-    return open_layer(&an.host, layer, rect, clip, t, shadow);
+    rmgui_layer_free(&lift->layer);
+    memset(lift, 0, sizeof *lift);
 }
 
-void anim_layer_close(void)
+void anim_lift_hold(anim_lift_t *lift, rmgui_style_class_t class_id, int lifted,
+                    rmgui_rect_t rect)
+{
+    rmgui_style_motion_resolved_t style;
+
+    if (!lift->live) {
+        if (!lifted || style_of(class_id, &style) != 0 || !style_moves(&style))
+            return;
+        rmgui_element_motion_init(&lift->motion, &style);
+        rmgui_element_sway_init(&lift->lean.sway, &style);
+        lift->live = 1;
+    }
+    (void)rmgui_element_motion_set_levels(&lift->motion,
+                                          lifted ? RMGUI_ELEMENT_MOTION_LIFTED : 0u);
+    lean_follow(&lift->lean, lifted, rect);
+}
+
+unsigned anim_lift_step(anim_lift_t *lift, rmgui_style_class_t class_id, uint16_t dt_ms)
+{
+    rmgui_style_motion_resolved_t style;
+
+    if (!lift->live)
+        return 0;
+    if (style_of(class_id, &style) != 0) {
+        lift_drop(lift);
+        return 0;
+    }
+    (void)rmgui_element_motion_step(&lift->motion, &style, dt_ms);
+    (void)rmgui_element_sway_step(&lift->lean.sway, &style, dt_ms);
+    if (rmgui_element_motion_is_at_rest(&lift->motion) && !lean_active(&lift->lean)) {
+        lift_drop(lift);
+        return 0;
+    }
+    return rmgui_element_motion_is_moving(&lift->motion) ||
+                   rmgui_element_sway_is_moving(&lift->lean.sway)
+               ? 1u
+               : 0u;
+}
+
+unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
+                          int corner_radius, rmgui_layer_transform_t *t,
+                          rmgui_layer_shadow_t *shadow)
+{
+    static const rmgui_layer_transform_t identity = RMGUI_LAYER_IDENTITY;
+    rmgui_style_motion_resolved_t style;
+    unsigned flags;
+
+    *t = identity;
+    memset(shadow, 0, sizeof *shadow);
+    if (!lift->live || style_of(class_id, &style) != 0)
+        return 0;
+    flags = rmgui_element_motion_visual(&lift->motion, &style, corner_radius, g.scale_percent,
+                                        t, shadow);
+    if (lean_apply(&lift->lean, t))
+        flags |= RMGUI_ELEMENT_MOTION_VISUAL_TRANSFORM;
+    return flags;
+}
+
+int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
+                   rmgui_rect_t clip, int corner_radius)
+{
+    rmgui_layer_transform_t t;
+    rmgui_layer_shadow_t shadow;
+    unsigned flags = anim_lift_visual(lift, class_id, corner_radius, &t, &shadow);
+
+    if (flags == 0 || an.host.mode != PAINT_NONE)
+        return -1;
+    an.host_used = 1;
+    if (open_layer(&an.host, &lift->layer, rect, clip, &t,
+                   (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL) != 0) {
+        ++an.fallbacks;
+        return -1;
+    }
+    return 0;
+}
+
+void anim_lift_close(void)
 {
     paint_close(&an.host);
 }
@@ -825,9 +915,8 @@ const char *rmgui_showcase_anim_line(int n)
                                        : SHADOW_MODES[shadow.mode == RMGUI_DRAW_MODE_ADD],
                    (unsigned)shadow.color.a, shadow.color.a == 0 ? 0 : shadow.blur_px,
                    shadow.color.a == 0 ? 0 : shadow.offset_y, PATH_NAMES[slot->path],
-                   (long)rmgui_element_sway_turns_q16(&slot->sway,
-                                                      LIFT_SWAY_MAX_DEG * RMGUI_MOTION_ONE),
-                   rmgui_element_sway_is_moving(&slot->sway));
+                   (long)lean_turns(&slot->lean),
+                   rmgui_element_sway_is_moving(&slot->lean.sway));
     return g.line;
 }
 

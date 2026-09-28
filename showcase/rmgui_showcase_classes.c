@@ -71,7 +71,33 @@ static struct {
     int field_painted;            /* field_caret is this frame's argument */
     rmgui_field_caret_t field_caret;
     rmgui_rect_t thumb;           /* the detent slider's thumb, as painted */
+    /* The live slider's painted value glides to g.slider.value after a key
+     * or a track press, from glide_from (in value * GLIDE_Q) along `glide`;
+     * a finished glide paints the value itself. */
+    rmgui_motion_tween_t glide;
+    int32_t glide_from;
 } ex;
+
+/* The glide's resolution (steps per slider value) and length. */
+#define GLIDE_Q 1024
+#define GLIDE_MS 140u
+
+/* Where the live slider's thumb is painted, in value * GLIDE_Q. */
+static int32_t glide_value(void)
+{
+    return SHOW(rmgui_motion_mix)(
+        ex.glide_from, g.slider.value * GLIDE_Q,
+        SHOW(rmgui_motion_ease)(ex.glide.ease, ex.glide.elapsed_ms, ex.glide.duration_ms));
+}
+
+rmgui_slider_t slider_shown(void)
+{
+    rmgui_slider_t shown = g.slider;
+    shown.minimum = g.slider.minimum * GLIDE_Q;
+    shown.maximum = g.slider.maximum * GLIDE_Q;
+    shown.value = glide_value();
+    return shown;
+}
 
 /* ------------------------------------------------------ element state */
 
@@ -153,6 +179,7 @@ void reset_live_elements(void)
     ex.tab_focus_target = 0;
     ex.enter_focus = 0;
     ex.field_painted = 0;
+    ex.glide = (rmgui_motion_tween_t){0, 0, RMGUI_MOTION_EASE_OUT_QUAD};
     (void)SHOW(rmgui_slider_init)(&g.slider, 0, SLIDER_MAX, g.slider.value);
     (void)SHOW(rmgui_choice_init)(&g.check, RMGUI_CHOICE_KIND_CHECK, 1, 0);
     (void)SHOW(rmgui_choice_init)(&g.density, RMGUI_CHOICE_KIND_RADIO,
@@ -1027,16 +1054,27 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
                        DROPDOWN_LABELS[g.dropdown.selected]);
         }
         break;
-    case RMGUI_STYLE_CLASS_SLIDER:
+    case RMGUI_STYLE_CLASS_SLIDER: {
+        int32_t from = glide_value();
         if (resolve(RMGUI_STYLE_CLASS_SLIDER, live_states(), &rs) != 0)
             break;
         /* The whole cell: both painted halves share its x and width, which
          * is all the value mapping reads. */
         r = SHOW(rmgui_slider_input)(&g.slider, &rs, rect, in);
-        if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
-            emit_value("change", "value=%d of %d", g.slider.value,
-                       SLIDER_MAX);
+        if (r.kind != RMGUI_INPUT_RESULT_CHANGE)
+            break;
+        emit_value("change", "value=%d of %d", g.slider.value, SLIDER_MAX);
+        /* A step or a jump glides; the captured drag stays under the
+         * pointer. */
+        ex.glide_from = from;
+        ex.glide = (rmgui_motion_tween_t){
+            0,
+            in->kind == RMGUI_INPUT_KIND_KEY || in->kind == RMGUI_INPUT_KIND_POINTER_PRESS
+                ? GLIDE_MS
+                : 0u,
+            RMGUI_MOTION_EASE_OUT_QUAD};
         break;
+    }
     case RMGUI_STYLE_CLASS_CHOICE:
         r = SHOW(rmgui_choice_input)(&g.check, &rect, in);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
@@ -1353,11 +1391,12 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
         /* One slider painted twice over the same value: plain above, with
          * detent notches below, whose thumb rect is outlined. */
         rmgui_rect_t thumb;
-        SHOW(rmgui_slider_paint)(fb, rs, top_half(r), node->clip, &g.slider,
-                                 NULL, 0);
-        rmgui_slider_paint(fb, rs, bottom_half(r), node->clip, &g.slider,
-                           DETENTS, sizeof DETENTS / sizeof DETENTS[0]);
-        ex.thumb = SHOW(rmgui_slider_thumb_rect)(&g.slider, rs, bottom_half(r));
+        rmgui_slider_t shown = slider_shown();
+        const int detents[] = {DETENTS[0] * GLIDE_Q, DETENTS[1] * GLIDE_Q};
+        SHOW(rmgui_slider_paint)(fb, rs, top_half(r), node->clip, &shown, NULL, 0);
+        rmgui_slider_paint(fb, rs, bottom_half(r), node->clip, &shown, detents,
+                           sizeof detents / sizeof detents[0]);
+        ex.thumb = SHOW(rmgui_slider_thumb_rect)(&shown, rs, bottom_half(r));
         thumb = ex.thumb;
         thumb.x -= 1;
         thumb.y -= 1;
@@ -1763,14 +1802,25 @@ static void class_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
         paint_glyphs_button(node);
 }
 
-/* The FIELD page's clock: the live field's glyph motion ages by `dt_ms` and
- * wakes the host every frame while it moves. Other class pages idle. */
+/* The class pages' clocks: the FIELD page's glyph motion, the SLIDER
+ * page's thumb glide and the WINDOW page's desktop lifts age by `dt_ms`
+ * and wake the host every frame while they move. Other class pages idle. */
 static unsigned class_advance(uint16_t dt_ms)
 {
-    if (!page_is_class(g.page) || page_class(g.page) != RMGUI_STYLE_CLASS_TEXT_FIELD)
+    if (!page_is_class(g.page))
         return 0;
-    (void)SHOW(rmgui_field_glyphs_step)(&g.field_glyphs, dt_ms);
-    return SHOW(rmgui_field_glyphs_is_moving)(&g.field_glyphs) ? 1u : 0u;
+    switch (page_class(g.page)) {
+    case RMGUI_STYLE_CLASS_TEXT_FIELD:
+        (void)SHOW(rmgui_field_glyphs_step)(&g.field_glyphs, dt_ms);
+        return SHOW(rmgui_field_glyphs_is_moving)(&g.field_glyphs) ? 1u : 0u;
+    case RMGUI_STYLE_CLASS_SLIDER:
+        (void)SHOW(rmgui_motion_tween_step)(&ex.glide, dt_ms);
+        return ex.glide.elapsed_ms < ex.glide.duration_ms ? 1u : 0u;
+    case RMGUI_STYLE_CLASS_WINDOW:
+        return desktop_advance(dt_ms);
+    default:
+        return 0;
+    }
 }
 
 /* The eight class pages share one body builder; their specimens are painted

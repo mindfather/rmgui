@@ -371,9 +371,12 @@ const char *rmgui_showcase_backdrops_line(void);
  * declared window i:
  *   `window=<name> state=<open|minimized|closed> frame=x,y,w,h
  *    title=x,y,w,h label=x,y,w,h close=x,y,w,h minimize=x,y,w,h
- *    task=x,y,w,h`,
+ *    task=x,y,w,h scale=<q16> turn=<q16> shadow=<0-255>`,
  * its arranged frame, drag handle, title label, controls and taskbar cell;
- * a closed window's rects and a removed control's are 0,0,0,0.
+ * a closed window's rects and a removed control's are 0,0,0,0. `scale`,
+ * `turn` and `shadow` are its paint-only lift under a title drag: the
+ * layer scale, the lean in Q16 turns and the lift shadow's alpha (65536,
+ * 0 and 0 at rest).
  */
 int rmgui_showcase_desktop_count(void);
 const char *rmgui_showcase_desktop_line(int index);

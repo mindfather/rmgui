@@ -863,12 +863,15 @@ void settings_choice_paint(const node_role_t *role,
  * page: desktop_build appends its readout under `readout_parent` and the
  * desktop under `desktop_parent` (0, or -1 refused); desktop_paint paints
  * its ROLE_EXHIBIT nodes, desktop_event routes the pointer events aimed at
- * them (1 when consumed) and desktop_hotspots publishes the desktop's
- * named targets (0, or -1 when a push was refused). */
+ * them (1 when consumed), desktop_hotspots publishes the desktop's named
+ * targets (0, or -1 when a push was refused) and desktop_advance steps the
+ * lift of every window a title drag holds or let go by dt_ms of the
+ * showcase clock (1 while one moves, else 0). */
 int  desktop_build(int readout_parent, int desktop_parent);
 void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
 int  desktop_event(size_t index, const rmgui_input_t *in);
 int  desktop_hotspots(void);
+unsigned desktop_advance(uint16_t dt_ms);
 
 /* The tables, each defined once beside its owner. */
 extern const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT];
@@ -995,6 +998,10 @@ extern const char *const PANEL_LABELS[PANEL_TABS];
 extern const char *const DENSITY_LABELS[RADIO_OPTIONS];
 void reset_live_elements(void);
 void apply_live_disabled(void);
+/* The live slider as its thumb is painted: g.slider over a finer range
+ * whose value is where a key's or a track press's glide has the thumb;
+ * the same thumb rect as g.slider once the glide has finished. */
+rmgui_slider_t slider_shown(void);
 /* The class of the live specimen, RMGUI_STYLE_CLASS_COUNT when none. */
 rmgui_style_class_t live_class(void);
 /* The caret argument the live field is painted with: SHOWN while it holds
@@ -1112,13 +1119,24 @@ void paint_pattern(void);
  *   anim_glows_under  after node `root` painted (anim_paint_end): casts the
  *                     hover glow of every element whose visual root it is,
  *                     beneath everything its subtree paints next;
- *   anim_layer_open   page code painting its own motion: the painters that
- *                     follow draw at `rect` into g.fb and anim_layer_close
- *                     puts them on the sheet through `layer` (the caller's,
- *                     fitted to rect at the sheet's scale), transform `t`
- *                     and `shadow` (NULL for none), kept inside `clip`; 0,
- *                     or -1 when the element is to be painted plainly (no
- *                     close then needed); never inside another open paint;
+ *   anim_lift_*       an element page code paints itself that lifts while
+ *                     the pointer drags it (the WINDOW page's desktop
+ *                     windows): anim_lift_hold sets whether it is lifted
+ *                     (its arranged rect at the grab gives the lean's
+ *                     pivot) and feeds the pointer's travel to its lean,
+ *                     after every pointer event; anim_lift_step steps it
+ *                     by dt_ms of the showcase clock, 1 while it moves,
+ *                     and drops it (layer freed) once at rest and let go;
+ *                     anim_lift_visual is its lift of class `class_id`
+ *                     plus the lean as `*t` and `*shadow` (identity and a
+ *                     non-casting shadow when at rest), its
+ *                     RMGUI_ELEMENT_MOTION_VISUAL_ flags; anim_lift_open
+ *                     opens that visual over the element arranged at
+ *                     `rect`, kept inside `clip`: the painters that follow
+ *                     draw at `rect` into g.fb and anim_lift_close puts
+ *                     them on the sheet. 0, or -1 when the element is to be
+ *                     painted plainly (no close then needed); never inside
+ *                     another open lift;
  *   anim_frame_done   after paint: releases the scratch while no slot is
  *                     in use and no page painted through it this frame;
  *   anim_reset        releases every slot and the scratch.
@@ -1130,9 +1148,30 @@ void anim_paint_begin(size_t index, const rmgui_layout_snapshot_node_t *node);
 void anim_paint_end(void);
 void anim_group_end(void);
 void anim_glows_under(size_t root);
-int anim_layer_open(rmgui_layer_t *layer, rmgui_rect_t rect, rmgui_rect_t clip,
-                    const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *shadow);
-void anim_layer_close(void);
+/* A lifted element's lean (rmgui_element_sway_*), by at most the Settings
+ * window's angle about the point where the drag grabbed it. */
+typedef struct {
+    rmgui_element_sway_t sway;
+    int swaying;          /* 1 from the lift's grab to its drop */
+    int sway_x;           /* the pointer's x at the sway's last sample */
+    int pivot_x, pivot_y; /* the grab point from the element's centre, px */
+} anim_lean_t;
+/* One page-painted lift; zero-initialised is at rest. */
+typedef struct {
+    rmgui_element_motion_t motion;
+    anim_lean_t lean;
+    rmgui_layer_t layer;
+    int live; /* motion and lean hold state: lifted, or not yet at rest */
+} anim_lift_t;
+void anim_lift_hold(anim_lift_t *lift, rmgui_style_class_t class_id, int lifted,
+                    rmgui_rect_t rect);
+unsigned anim_lift_step(anim_lift_t *lift, rmgui_style_class_t class_id, uint16_t dt_ms);
+unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
+                          int corner_radius, rmgui_layer_transform_t *t,
+                          rmgui_layer_shadow_t *shadow);
+int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
+                   rmgui_rect_t clip, int corner_radius);
+void anim_lift_close(void);
 void anim_frame_done(void);
 void anim_reset(void);
 
