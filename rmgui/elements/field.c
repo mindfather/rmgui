@@ -140,16 +140,104 @@ void rmgui_field_select_all(rmgui_field_t *self)
     self->caret = self->length;
 }
 
-/* One byte replacement: [at, at+removed) becomes `inserted` bytes. The caller
- * guarantees the bounds and the capacity. */
+/* ------------------------------------------------------ glyph motion */
+
+/* The record describes the field as the last recording call left it. */
+static int glyphs_current(const rmgui_field_glyphs_t *g, const rmgui_field_t *self)
+{
+    return g->text == self->text && g->length == self->length && g->revision == self->revision;
+}
+
+static void glyphs_stamp(rmgui_field_glyphs_t *g, const rmgui_field_t *self)
+{
+    g->text = self->text;
+    g->length = self->length;
+    g->revision = self->revision;
+}
+
+static void glyph_remove(rmgui_field_glyphs_t *g, unsigned i)
+{
+    memmove(&g->glyph[i], &g->glyph[i + 1], (g->count - i - 1u) * sizeof g->glyph[0]);
+    --g->count;
+}
+
+/* Insert `glyph` at index `at` (0..count), retiring the oldest edit first
+ * when the record is full. Ghosts keep their visual order: the array lists
+ * them left to right. */
+static void glyph_insert(rmgui_field_glyphs_t *g, unsigned at, const rmgui_field_glyph_t *glyph)
+{
+    if (g->count == RMGUI_FIELD_GLYPHS_CAP) {
+        unsigned i, oldest = 0;
+        for (i = 1; i < g->count; ++i)
+            if (g->glyph[i].age_ms > g->glyph[oldest].age_ms) oldest = i;
+        glyph_remove(g, oldest);
+        if (oldest < at) --at;
+    }
+    memmove(&g->glyph[at + 1], &g->glyph[at], (g->count - at) * sizeof g->glyph[0]);
+    g->glyph[at] = *glyph;
+    ++g->count;
+}
+
+/* Record the replacement of `removed` bytes at `at` (still readable at
+ * `gone`) by `inserted` bytes. Recorded spans after the edit move with it; a
+ * span the edit reaches into is retired. A ghost at `at` moves past the
+ * inserted bytes and stays left of this edit's ghost, a ghost at
+ * `at + removed` right of it. */
+static void glyphs_note(rmgui_field_glyphs_t *g, uint32_t at, uint32_t removed,
+                        const char *gone, uint32_t inserted)
+{
+    rmgui_field_glyph_t glyph;
+    unsigned i = 0, left = 0;
+
+    while (i < g->count) {
+        rmgui_field_glyph_t *r = &g->glyph[i];
+        if (r->ghost_length > 0) {
+            if (r->at <= at) {
+                if (r->at == at) r->at = at + inserted;
+                left = i + 1;
+            } else if (r->at < at + removed) {
+                glyph_remove(g, i);
+                continue;
+            } else {
+                r->at = r->at - removed + inserted;
+            }
+        } else if (r->at + r->length > at) {
+            if (r->at < at + removed) {
+                glyph_remove(g, i);
+                continue;
+            }
+            r->at = r->at - removed + inserted;
+        }
+        ++i;
+    }
+    memset(&glyph, 0, sizeof glyph);
+    if (removed > 0 && removed <= RMGUI_FIELD_GLYPHS_GHOST_CAP) {
+        glyph.at = at + inserted;
+        glyph.ghost_length = (uint8_t)removed;
+        memcpy(glyph.ghost, gone, removed);
+        glyph_insert(g, left, &glyph);
+    }
+    if (inserted > 0) {
+        memset(&glyph, 0, sizeof glyph);
+        glyph.at = at;
+        glyph.length = inserted;
+        glyph_insert(g, g->count, &glyph);
+    }
+}
+
+/* One byte replacement: [at, at+removed) becomes `inserted` bytes, recorded
+ * in `glyphs` when not NULL. The caller guarantees the bounds and the
+ * capacity. */
 typedef struct { uint32_t at, removed, inserted; } field_edit_t;
 
 static field_edit_t field_replace(rmgui_field_t *self, uint32_t at, uint32_t removed,
-                                  const char *bytes, uint32_t inserted)
+                                  const char *bytes, uint32_t inserted,
+                                  rmgui_field_glyphs_t *glyphs)
 {
     field_edit_t edit = {at, removed, inserted};
     char *text = self->text;
 
+    if (glyphs != NULL) glyphs_note(glyphs, at, removed, text + at, inserted);
     memmove(text + at + inserted, text + at + removed, self->length - at - removed);
     if (inserted > 0) memcpy(text + at, bytes, inserted);
     self->length = self->length - removed + inserted;
@@ -163,7 +251,7 @@ static field_edit_t field_replace(rmgui_field_t *self, uint32_t at, uint32_t rem
 /* Replace the selection (or insert at the caret) with the longest valid
  * prefix of `bytes` that fits. Returns 1 and the edit when bytes changed. */
 static int field_insert(rmgui_field_t *self, const char *bytes, size_t length,
-                        field_edit_t *edit)
+                        field_edit_t *edit, rmgui_field_glyphs_t *glyphs)
 {
     uint32_t start = self->caret < self->anchor ? self->caret : self->anchor;
     uint32_t end = self->caret < self->anchor ? self->anchor : self->caret;
@@ -171,13 +259,14 @@ static int field_insert(rmgui_field_t *self, const char *bytes, size_t length,
     size_t fit = bytes != NULL ? utf8_prefix(bytes, length, room) : 0;
 
     if (fit == 0) return 0;
-    *edit = field_replace(self, start, end - start, bytes, (uint32_t)fit);
+    *edit = field_replace(self, start, end - start, bytes, (uint32_t)fit, glyphs);
     return 1;
 }
 
 /* Remove the selection, else the codepoint before (backward) or after the
  * caret. Returns 1 and the edit when bytes changed. */
-static int field_erase(rmgui_field_t *self, int backward, field_edit_t *edit)
+static int field_erase(rmgui_field_t *self, int backward, field_edit_t *edit,
+                       rmgui_field_glyphs_t *glyphs)
 {
     uint32_t start = self->caret < self->anchor ? self->caret : self->anchor;
     uint32_t end = self->caret < self->anchor ? self->anchor : self->caret;
@@ -187,7 +276,7 @@ static int field_erase(rmgui_field_t *self, int backward, field_edit_t *edit)
         else end = next_boundary(self->text, self->length, self->caret);
     }
     if (start == end) return 0;
-    *edit = field_replace(self, start, end - start, NULL, 0);
+    *edit = field_replace(self, start, end - start, NULL, 0, glyphs);
     return 1;
 }
 
@@ -810,12 +899,196 @@ static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_reso
     }
 }
 
-void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
-                       rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
-                       const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
+/* Glyph motion geometry, in Q16 fixed point (Q16 is 1). */
+#define Q16 65536
+/* Size a landing glyph starts at over its own, in percent. */
+#define LAND_GROW_PCT 35
+/* Breakpoints of one row: its two ends and two per recorded edit. */
+#define ROW_POINTS (2 * RMGUI_FIELD_GLYPHS_CAP + 2)
+
+/* Ease-out quad of an edit's age: 0 at the edit, Q16 at the duration. */
+static int32_t glyph_progress(uint16_t age_ms)
+{
+    int64_t left = Q16 - (int64_t)age_ms * Q16 / RMGUI_FIELD_GLYPHS_DURATION_MS;
+    return (int32_t)(Q16 - ((left * left) >> 16));
+}
+
+/* Width a deleted span still occupies: its glyphs' width shrinking to 0. */
+static int ghost_gap(const rmgui_font_t *font, int font_px, const rmgui_field_glyph_t *glyph)
+{
+    int64_t width = rmgui_font_measure(font, glyph->ghost, glyph->ghost_length, font_px);
+    return (int)((width * (Q16 - glyph_progress(glyph->age_ms)) + Q16 / 2) >> 16);
+}
+
+/* A ghost belongs to the retained row that holds its byte. */
+static int ghost_on_row(const rmgui_field_layout_t *layout, const rmgui_field_glyph_t *glyph,
+                        int local)
+{
+    return glyph->ghost_length > 0 && retained_row_of(layout, glyph->at) == local;
+}
+
+static int insertion_on_row(const rmgui_field_row_t *row, const rmgui_field_glyph_t *glyph)
+{
+    return glyph->length > 0 && glyph->at < row->end && glyph->at + glyph->length > row->start;
+}
+
+static int row_animated(const rmgui_field_glyphs_t *g, const rmgui_field_layout_t *layout,
+                        int local)
+{
+    unsigned i;
+
+    for (i = 0; i < g->count; ++i)
+        if (ghost_on_row(layout, &g->glyph[i], local) ||
+            insertion_on_row(&layout->row[local], &g->glyph[i]))
+            return 1;
+    return 0;
+}
+
+/* Width the row's ghosts occupy left of `byte`; a ghost at `byte` itself
+ * counts when `at_too`. A ghost past the row's ink sits at its end. */
+static int ghost_shift(const rmgui_field_glyphs_t *g, const rmgui_field_layout_t *layout,
+                       const rmgui_font_t *font, int local, uint32_t byte, int at_too)
+{
+    uint32_t end = layout->row[local].end;
+    int shift = 0;
+    unsigned i;
+
+    for (i = 0; i < g->count; ++i) {
+        const rmgui_field_glyph_t *r = &g->glyph[i];
+        uint32_t at = r->at < end ? r->at : end;
+        if (ghost_on_row(layout, r, local) && (at < byte || (at_too && at == byte)))
+            shift += ghost_gap(font, layout->metrics.font_px, r);
+    }
+    return shift;
+}
+
+/* Inserted bytes text[0, length), `width` wide at (x, y), at the stage of
+ * an edit `age_ms` old: WIPE reveals them from the left, LAND draws them
+ * larger about their own centre. */
+static void paint_insertion(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_color_t color,
+                            rmgui_rect_t clip, int x, int y, int width, const char *text,
+                            uint32_t length, int font_px, uint16_t age_ms,
+                            rmgui_field_glyphs_mode_t mode)
+{
+    int32_t progress = glyph_progress(age_ms);
+
+    if (mode == RMGUI_FIELD_GLYPHS_WIPE) {
+        int reveal = (int)(((int64_t)width * progress + Q16 / 2) >> 16);
+        rmgui_rect_t shown = {x, clip.y, reveal, clip.h};
+        rmgui_font_draw(font, fb, rmgui_rect_intersect(shown, clip), x, y, text, length, font_px,
+                        color);
+    } else {
+        int big = font_px + (int)(((int64_t)font_px * LAND_GROW_PCT * (Q16 - progress) / 100 +
+                                   Q16 / 2) >> 16);
+        int big_w = rmgui_font_measure(font, text, length, big);
+        int lift = (rmgui_font_line_height(big) - rmgui_font_line_height(font_px)) / 2;
+        rmgui_font_draw(font, fb, clip, x + (width - big_w) / 2, y - lift, text, length, big,
+                        color);
+    }
+}
+
+/* Sort the row's breakpoints and drop duplicates; returns how many remain. */
+static unsigned sort_points(uint32_t *point, unsigned n)
+{
+    unsigned i, j, kept = 0;
+
+    for (i = 1; i < n; ++i)
+        for (j = i; j > 0 && point[j - 1] > point[j]; --j) {
+            uint32_t swap = point[j];
+            point[j] = point[j - 1];
+            point[j - 1] = swap;
+        }
+    for (i = 0; i < n; ++i)
+        if (kept == 0 || point[kept - 1] != point[i]) point[kept++] = point[i];
+    return kept;
+}
+
+/*
+ * paint_row for a row holding animating glyphs. The row splits at every
+ * edit boundary; each ghost opens a gap of its current width at its byte
+ * and draws its deleted glyphs inside that gap only, every later glyph,
+ * the selection and the caret moving right by the gaps before them.
+ */
+static void paint_row_glyphs(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                             const rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                             unsigned index, rmgui_rect_t clip, const rmgui_field_glyphs_t *g,
+                             rmgui_field_glyphs_mode_t mode)
+{
+    int local = (int)(index - layout->base);
+    const rmgui_field_row_t *row = &layout->row[local];
+    field_flow_t f = flow_of(layout, self);
+    rmgui_text_prefix_cursor_t cursor;
+    uint32_t point[ROW_POINTS];
+    int x_of[ROW_POINTS];
+    uint32_t start = row->start, end = row->end;
+    uint32_t a = layout->caret < layout->anchor ? layout->caret : layout->anchor;
+    uint32_t b = layout->caret < layout->anchor ? layout->anchor : layout->caret;
+    int px = layout->metrics.font_px, line_height = layout->metrics.line_height;
+    int y = layout->content.y + (int)(index - layout->first) * line_height;
+    int shift = 0;
+    unsigned n = 0, k, i;
+
+    point[n++] = start;
+    point[n++] = end;
+    for (i = 0; i < g->count; ++i) {
+        const rmgui_field_glyph_t *r = &g->glyph[i];
+        if (ghost_on_row(layout, r, local)) {
+            point[n++] = r->at < end ? r->at : end;
+        } else if (insertion_on_row(row, r)) {
+            point[n++] = r->at > start ? r->at : start;
+            point[n++] = r->at + r->length < end ? r->at + r->length : end;
+        }
+    }
+    n = sort_points(point, n);
+    memset(&cursor, 0, sizeof cursor);
+    for (k = 0; k < n; ++k)
+        if (span_width(&f, start, point[k], cursor.bytes, &x_of[k]) != 0) {
+            paint_row(fb, font, rs, self, layout, index, clip);
+            return;
+        }
+    for (k = 0; k < n; ++k) {
+        for (i = 0; i < g->count; ++i) {
+            const rmgui_field_glyph_t *r = &g->glyph[i];
+            int x = layout->content.x + x_of[k] + shift, gap;
+            rmgui_rect_t inside;
+            if (!ghost_on_row(layout, r, local) || (r->at < end ? r->at : end) != point[k])
+                continue;
+            gap = ghost_gap(font, px, r);
+            inside = rmgui_rect_intersect((rmgui_rect_t){x, clip.y, gap, clip.h}, clip);
+            rmgui_font_draw(font, fb, inside, x, y, r->ghost, r->ghost_length, px, rs->text);
+            shift += gap;
+        }
+        if (k + 1 == n) break;
+        for (i = 0; i < g->count; ++i)
+            if (g->glyph[i].length > 0 && g->glyph[i].at <= point[k] &&
+                point[k + 1] <= g->glyph[i].at + g->glyph[i].length)
+                break;
+        if (i < g->count)
+            paint_insertion(fb, font, rs->text, clip, layout->content.x + x_of[k] + shift, y,
+                            x_of[k + 1] - x_of[k], self->text + point[k], point[k + 1] - point[k],
+                            px, g->glyph[i].age_ms, mode);
+        else
+            rmgui_font_draw(font, fb, clip, layout->content.x + x_of[k] + shift, y,
+                            self->text + point[k], point[k + 1] - point[k], px, rs->text);
+    }
+    if ((a > start ? a : start) < (b < end ? b : end)) {
+        int x0 = a > start ? layout->sel_x0 + ghost_shift(g, layout, font, local, a, 1) : 0;
+        int x1 = b < end ? layout->sel_x1 + ghost_shift(g, layout, font, local, b, 0)
+                         : row->width + shift;
+        rmgui_rect_t box = {layout->content.x + x0, y, x1 - x0, line_height};
+        invert(fb, rmgui_rect_intersect(box, clip));
+    }
+}
+
+/* rmgui_field_paint, animating the rows `glyphs` (when not NULL) touches. */
+static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                        rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
+                        const rmgui_field_layout_t *layout, rmgui_field_caret_t caret,
+                        const rmgui_field_glyphs_t *glyphs, rmgui_field_glyphs_mode_t mode)
 {
     rmgui_rect_t surface, visible, text_clip;
     unsigned index, end;
+    int caret_x;
 
     if (fb == NULL || fb->pixels == NULL || rs == NULL) return;
     surface.x = surface.y = 0;
@@ -831,13 +1104,38 @@ void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_res
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
     end = (unsigned)layout->first + layout->visible;
     if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
-    for (index = layout->first; index < end; ++index)
-        paint_row(fb, font, rs, self, layout, index, text_clip);
+    for (index = layout->first; index < end; ++index) {
+        if (glyphs != NULL && row_animated(glyphs, layout, (int)(index - layout->base)))
+            paint_row_glyphs(fb, font, rs, self, layout, index, text_clip, glyphs, mode);
+        else
+            paint_row(fb, font, rs, self, layout, index, text_clip);
+    }
+    caret_x = layout->caret_x;
+    if (glyphs != NULL && layout->caret_in_view)
+        caret_x += ghost_shift(glyphs, layout, font, (int)(layout->caret_row - layout->base),
+                               layout->caret, 0);
     if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
-        rmgui__paint_rule(fb, layout->content.x + layout->caret_x,
-                          layout->content.y + layout->caret_y, 1,
+        rmgui__paint_rule(fb, layout->content.x + caret_x, layout->content.y + layout->caret_y, 1,
                           layout->metrics.line_height, text_clip, rs->text);
     if (layout->has_bar) rmgui_scroll_paint(fb, &layout->bar, visible);
+}
+
+void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                       rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
+                       const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
+{
+    field_paint(fb, font, rs, rect, clip, self, layout, caret, NULL, RMGUI_FIELD_GLYPHS_WIPE);
+}
+
+void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                              rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
+                              const rmgui_field_layout_t *layout, rmgui_field_caret_t caret,
+                              const rmgui_field_glyphs_t *glyphs, rmgui_field_glyphs_mode_t mode)
+{
+    if (glyphs == NULL || self == NULL || glyphs->count == 0 || !glyphs_current(glyphs, self) ||
+        (mode != RMGUI_FIELD_GLYPHS_WIPE && mode != RMGUI_FIELD_GLYPHS_LAND))
+        glyphs = NULL;
+    field_paint(fb, font, rs, rect, clip, self, layout, caret, glyphs, mode);
 }
 
 /* ------------------------------------------------------------------ input */
@@ -1015,7 +1313,7 @@ static void edited(rmgui_field_layout_t *layout, const rmgui_field_t *self, fiel
 }
 
 static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_input_t *in,
-                rmgui_input_result_t *result)
+                rmgui_input_result_t *result, rmgui_field_glyphs_t *glyphs)
 {
     rmgui_input_key_t k = in->u.key.key;
     int current = layout_current(layout, self);
@@ -1032,11 +1330,12 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
         result->repaint = 1;
         return;
     case RMGUI_INPUT_KEY_SPACE:
-        if (field_insert(self, " ", 1, &edit)) edited(layout, self, edit, current, result);
+        if (field_insert(self, " ", 1, &edit, glyphs))
+            edited(layout, self, edit, current, result);
         return;
     case RMGUI_INPUT_KEY_BACKSPACE:
     case RMGUI_INPUT_KEY_DELETE:
-        if (field_erase(self, k == RMGUI_INPUT_KEY_BACKSPACE, &edit))
+        if (field_erase(self, k == RMGUI_INPUT_KEY_BACKSPACE, &edit, glyphs))
             edited(layout, self, edit, current, result);
         return;
     case RMGUI_INPUT_KEY_ENTER:
@@ -1056,8 +1355,10 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
     }
 }
 
-rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
-                                       rmgui_rect_t rect, const rmgui_input_t *in)
+/* rmgui_field_input, recording each byte edit in `glyphs` when not NULL. */
+static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
+                                        rmgui_rect_t rect, const rmgui_input_t *in,
+                                        rmgui_field_glyphs_t *glyphs)
 {
     rmgui_input_result_t result = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
     int disabled;
@@ -1094,17 +1395,62 @@ rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t
         wheel(self, layout, in, rect, &result);
         break;
     case RMGUI_INPUT_KIND_KEY:
-        if (!disabled) key(self, layout, in, &result);
+        if (!disabled) key(self, layout, in, &result, glyphs);
         break;
     case RMGUI_INPUT_KIND_TEXT: {
         int current = layout_current(layout, self);
         if (disabled) break;
         result.consumed = 1;
-        if (field_insert(self, in->u.text.utf8, in->u.text.length, &edit))
+        if (field_insert(self, in->u.text.utf8, in->u.text.length, &edit, glyphs))
             edited(layout, self, edit, current, &result);
         break;
     }
     }
     result.captured = self->capture != CAPTURE_NONE;
     return result;
+}
+
+rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
+                                       rmgui_rect_t rect, const rmgui_input_t *in)
+{
+    return field_input(self, layout, rect, in, NULL);
+}
+
+rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgui_field_t *self,
+                                              rmgui_field_layout_t *layout, rmgui_rect_t rect,
+                                              const rmgui_input_t *in)
+{
+    rmgui_input_result_t result = {RMGUI_INPUT_RESULT_NONE, 0, 0, 0, 0};
+
+    if (glyphs == NULL || self == NULL || layout == NULL || in == NULL || self->text == NULL)
+        return result;
+    if (!glyphs_current(glyphs, self)) {
+        glyphs->count = 0;
+        glyphs_stamp(glyphs, self);
+    }
+    result = field_input(self, layout, rect, in, glyphs);
+    glyphs_stamp(glyphs, self);
+    return result;
+}
+
+int rmgui_field_glyphs_step(rmgui_field_glyphs_t *glyphs, uint32_t dt_ms)
+{
+    unsigned i = 0;
+
+    if (glyphs == NULL || glyphs->count == 0 || dt_ms == 0) return 0;
+    while (i < glyphs->count) {
+        rmgui_field_glyph_t *r = &glyphs->glyph[i];
+        if (dt_ms >= (uint32_t)(RMGUI_FIELD_GLYPHS_DURATION_MS - r->age_ms)) {
+            glyph_remove(glyphs, i);
+            continue;
+        }
+        r->age_ms = (uint16_t)(r->age_ms + dt_ms);
+        ++i;
+    }
+    return 1;
+}
+
+int rmgui_field_glyphs_is_moving(const rmgui_field_glyphs_t *glyphs)
+{
+    return glyphs != NULL && glyphs->count > 0;
 }

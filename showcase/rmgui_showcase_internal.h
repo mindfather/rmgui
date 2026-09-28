@@ -523,6 +523,8 @@ struct showcase_state {
     char field_text[FIELD_TEXT_CAP];
     rmgui_field_t field_entry;
     rmgui_field_layout_t field_layout;
+    rmgui_field_glyphs_t field_glyphs;          /* the live field's recent edits */
+    rmgui_field_glyphs_mode_t field_glyph_mode; /* how they animate (Glyphs button) */
     char value_text[VALUE_TEXT_CAP];
     rmgui_field_t value_entry;
     rmgui_field_layout_t value_layout;
@@ -709,6 +711,7 @@ extern const named_t CHOICE_KIND_NAMES[2];
 extern const named_t CONTEXT_MENU_ACTION_NAMES[RMGUI_CONTEXT_MENU_ACTION_COUNT];
 extern const named_t DRAW_MODE_NAMES[2];
 extern const named_t FIELD_CARET_NAMES[2];
+extern const named_t FIELD_GLYPHS_MODE_NAMES[2];
 extern const named_t FOCUS_DIRECTION_NAMES[2];
 extern const named_t INPUT_KIND_NAMES[9];
 extern const named_t INPUT_KEY_NAMES[14];
@@ -740,7 +743,7 @@ extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
 extern const named_t WINDOW_FRAME_PART_NAMES[10];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 50
+#define LIMIT_ROWS 53
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
