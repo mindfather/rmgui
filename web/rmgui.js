@@ -290,6 +290,7 @@
       presentSheet();
       deliver();
       syncClipboard();
+      syncCursor();
       ++presented;
       due = wake;
       if (wake === 0) {
@@ -347,6 +348,20 @@
         clipboardRefusal = 'the browser refused the clipboard write: ' + error;
         report('refused', clipboardRefusal);
       }
+    }
+
+    /*
+     * A page that paints its own cursor (TARGET's crosshair while targeting
+     * is armed) asks for the system one to go: the canvas hides it while
+     * the host says so, and shows it again the frame the host stops.
+     */
+    var cursorHidden = 0;
+
+    function syncCursor() {
+      var hidden = module._rmgui_showcase_cursor_hidden();
+      if (hidden === cursorHidden) return;
+      cursorHidden = hidden;
+      canvas.style.cursor = hidden ? 'none' : '';
     }
 
     /* After an event reached the host: its copy, if it made one, and one

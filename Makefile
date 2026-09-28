@@ -180,7 +180,8 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_overlay.c \
     showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
     showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
-    showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_specimens.c \
+    showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_page_target.c \
+    showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
     showcase/rmgui_showcase_input.c showcase/rmgui_showcase_receipts.c
 # Every showcase frame stays small: page state lives in `g`, never on the
@@ -197,7 +198,7 @@ SHOWCASE_WEB = build/showcase-web
 # browser test drives, plus _malloc/_free, which carry an imported or typed
 # string into the module. One line: emcc rejects the empty entry a
 # continuation's space would make.
-SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_scale_line,_rmgui_showcase_frame,_rmgui_showcase_damage,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_move_repaints,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_middle,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_wheel,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_paste_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_import_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_rmgui_showcase_advance,_rmgui_showcase_context_click,_rmgui_showcase_command,_rmgui_showcase_pointer_mods,_rmgui_showcase_clipboard,_rmgui_showcase_clipboard_serial,_rmgui_showcase_seed,_malloc,_free
+SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_scale_line,_rmgui_showcase_frame,_rmgui_showcase_damage,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_move_repaints,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_middle,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_wheel,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_paste_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_import_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_rmgui_showcase_advance,_rmgui_showcase_context_click,_rmgui_showcase_command,_rmgui_showcase_pointer_mods,_rmgui_showcase_clipboard,_rmgui_showcase_clipboard_serial,_rmgui_showcase_seed,_rmgui_showcase_cursor_hidden,_malloc,_free
 # HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
 # lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
 SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
@@ -658,10 +659,12 @@ $(X)/rmgui-showcase-window.exe: $(X_WINDOW_OBJS) $(X)/librmgui.a $(X)/libckdl.a 
 	$(WINDOWS_CC) -static -s -mwindows -municode -o $@ $(X_WINDOW_OBJS) $(X_LINK) \
 	    -luser32 -lgdi32 -lcomdlg32
 
-# The window gate's probe: plain Xlib (no XTest), no library.
+# The window gate's probe: plain Xlib (no XTest) and Xfixes, which reads the
+# cursor the server shows; no library.
 $(N)/window-probe: tests/window_probe.c
 	@mkdir -p $(@D)
-	$(NATIVE_CC) $(RMGUI_CFLAGS) $(X11_CFLAGS) -o $@ tests/window_probe.c $(X11_LIBS)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(X11_CFLAGS) -o $@ tests/window_probe.c $(X11_LIBS) \
+	    $(shell $(PKG_CONFIG) --libs xfixes)
 
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.

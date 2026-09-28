@@ -9,7 +9,9 @@
 #      typing edits the TEXT_FIELD entry, Ctrl+A Ctrl+C puts a DOCUMENT
 #      pane's text on the CLIPBOARD selection, Ctrl+V installs a declaration
 #      another client holds there, the wheel scrolls the SCROLL page on both
-#      axes;
+#      axes; the TARGET page's armed crosshair hides the X cursor over the
+#      window (the probe reads it with XFixesGetCursorImage) and Escape
+#      gives it back;
 #   3. an idle page costs ~0 CPU over 10 s, and a MOTION animation runs in
 #      real time: the window stops changing about as long after the click as
 #      the animation lasts, on the frame the CLI host paints at that clock;
@@ -150,7 +152,7 @@ title_is() {
 # --------------------------------------------------------------- 1. pages
 
 page=0
-while [ "$page" -lt 19 ]; do
+while [ "$page" -lt 20 ]; do
     sheet "page-$page" --page "$page"
     label=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]*\) .*/\1/p' "$out/page-$page.txt")
     start "page-$page" --page "$page"
@@ -240,6 +242,31 @@ sheet wheel-x --page 12 --pointer "$y_x,$y_y" --wheel 1 --wheel 1 --wheel 1 --ad
 ! cmp -s "$out/wheel-x.rgba" "$out/wheel-y.rgba" || fail "wheel-x: the CLI script scrolled nothing"
 expect wheel-x
 stop wheel
+
+# The TARGET crosshair arms targeting: the frame matches the CLI's, and the
+# cursor the server shows over the window (XFixesGetCursorImage) is the
+# default one at rest, blank while armed and the default again after
+# Escape. The probe moves the real pointer onto the crosshair icon, where
+# the synthetic click also lands, so the real moves paint what the CLI's
+# --pointer does.
+set -- $(center "$out/page-18.txt" crosshair)
+cross_x=$1 cross_y=$2
+start target --page 18
+"$probe" cursor "$wid" "$cross_x" "$cross_y" shown 3000 > "$out/cursor-rest.txt" ||
+    fail "target: the cursor over the resting page is $(cat "$out/cursor-rest.txt"), not shown"
+"$probe" click "$wid" "$cross_x" "$cross_y"
+# shellcheck disable=SC2046
+sheet target-armed --page 18 $(click "$cross_x" "$cross_y")
+grep -q '^rmgui-showcase: CURSOR hidden=1$' "$out/target-armed.txt" ||
+    fail "target-armed: the CLI script did not arm targeting"
+expect target-armed
+"$probe" cursor "$wid" "$cross_x" "$cross_y" hidden 3000 > "$out/cursor-armed.txt" ||
+    fail "target: the cursor over the armed page is $(cat "$out/cursor-armed.txt"), not blank"
+"$probe" key "$wid" Escape
+"$probe" cursor "$wid" "$cross_x" "$cross_y" shown 3000 > "$out/cursor-cancel.txt" ||
+    fail "target: the cursor after Escape is $(cat "$out/cursor-cancel.txt"), not shown"
+"$probe" warp 1919 1199
+stop target
 
 # ---------------------------------------------------------- 3. idle, time
 
@@ -416,6 +443,6 @@ stop import-arg
 cmp -s "$out/no-dialog/style.kdl" "$out/expected-plain.kdl" ||
     fail "no-dialog: style.kdl is not the CLI's export"
 
-echo "window: PASS pages=19 expose=1 input=tab,type,copy,paste,wheel-y,wheel-x idle_ticks=$idle_ticks" \
+echo "window: PASS pages=20 expose=1 input=tab,type,copy,paste,wheel-y,wheel-x cursor=target idle_ticks=$idle_ticks" \
     "motion_rest_ms=$settled motion_clock=$matched resize=1000x700,1600x1100,1600x1100@200" \
     "dialogs=kdialog-import,kdialog-cancel,kdialog-export,zenity-import,none-export,import-arg"

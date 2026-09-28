@@ -24,6 +24,9 @@
  *             commands, Ctrl+V as a paste of the clipboard.
  *   clipboard every copy the page makes goes to the clipboard as
  *             CF_UNICODETEXT.
+ *   cursor    while rmgui_showcase_cursor_hidden() reads 1 (a page paints
+ *             its own cursor) WM_SETCURSOR sets no cursor over the client
+ *             area; otherwise the class arrow.
  *   files     export and import go through GetSaveFileNameW and
  *             GetOpenFileNameW, opened from the message loop (never from
  *             inside a window procedure); a cancel does nothing.
@@ -106,6 +109,8 @@ static int want_export_dialog;
 static int want_import_dialog;
 static int title_page = -1;
 static char notice[NOTICE_CAP];
+/* rmgui_showcase_cursor_hidden() as the last frame read it. */
+static int cursor_hidden;
 
 static int animating;
 static unsigned due;
@@ -483,6 +488,30 @@ static void note_requests(void)
     }
 }
 
+/* Over the client area the cursor is none while the page paints its own,
+ * else the class arrow. */
+static int set_client_cursor(void)
+{
+    SetCursor(cursor_hidden ? NULL : LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
+    return 1;
+}
+
+/* A change of rmgui_showcase_cursor_hidden applies at once when the pointer
+ * is over the client area, not at its next move. */
+static void sync_cursor(void)
+{
+    int hidden = rmgui_showcase_cursor_hidden();
+    POINT at;
+    RECT client;
+
+    if (hidden == cursor_hidden)
+        return;
+    cursor_hidden = hidden;
+    if (GetCursorPos(&at) && WindowFromPoint(at) == hwnd && ScreenToClient(hwnd, &at) &&
+        GetClientRect(hwnd, &client) && PtInRect(&client, at))
+        (void)set_client_cursor();
+}
+
 /* ------------------------------------------------------------- frame */
 
 /* One frame: the clock by the real time since the last one while the page
@@ -518,6 +547,7 @@ static int step(unsigned long long now)
     note_requests();
     sync_clipboard();
     update_title();
+    sync_cursor();
     due = wake;
     animating = wake != 0;
     last_ms = now;
@@ -770,6 +800,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         text_input((unsigned long)wparam);
         return FALSE;
     case WM_CLOSE: DestroyWindow(window); return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lparam) == HTCLIENT)
+            return set_client_cursor();
+        return DefWindowProcW(window, message, wparam, lparam);
     case WM_DESTROY: PostQuitMessage(0); return 0;
     default: return DefWindowProcW(window, message, wparam, lparam);
     }

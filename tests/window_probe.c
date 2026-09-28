@@ -1,7 +1,8 @@
 /*
  * window_probe.c — the window gate's hands and eyes on an X server, in plain
  * Xlib: it finds the showcase's window, reads its pixels back and sends it
- * synthetic input with XSendEvent (no XTest). tests/window.sh drives it.
+ * synthetic input with XSendEvent (no XTest); Xfixes reads the cursor the
+ * server shows. tests/window.sh drives it.
  *
  *   find TIMEOUT_MS            print "XID W H" of the viewable top-level
  *                              whose WM_CLASS name is rmgui-showcase-window
@@ -29,6 +30,11 @@
  *   serve-clipboard FILE MS    own CLIPBOARD as FILE's bytes for MS ms, or
  *                              until another client takes it (prints
  *                              "serving" once it owns it)
+ *   cursor XID X Y hidden|shown TIMEOUT_MS  move the real pointer to window
+ *                              pixel (X, Y) and poll until the cursor the
+ *                              server shows there (XFixesGetCursorImage) is
+ *                              blank (no pixel with alpha > 0) or not;
+ *                              print "cursor WxH opaque=N" of the last read
  *   close XID                  send WM_DELETE_WINDOW
  *
  * Every event goes to the client that created the window, and each is
@@ -46,6 +52,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/extensions/Xfixes.h>
 
 static Display *dpy;
 
@@ -515,10 +522,54 @@ static int serve_clipboard(const char *path, long ms)
     return 0;
 }
 
+/* Warp the real pointer to window pixel (x, y) and poll the cursor image
+ * until it is blank (want_hidden) or visible. */
+static int cursor(Window window, int x, int y, int want_hidden, long timeout_ms)
+{
+    long long start = now_ms();
+    int event_base, error_base;
+    Window child;
+    int root_x, root_y;
+
+    if (!XFixesQueryExtension(dpy, &event_base, &error_base)) {
+        fprintf(stderr, "window_probe: the server has no XFIXES\n");
+        return 1;
+    }
+    if (!XTranslateCoordinates(dpy, window, DefaultRootWindow(dpy), x, y, &root_x, &root_y,
+                               &child))
+        return 1;
+    XWarpPointer(dpy, None, DefaultRootWindow(dpy), 0, 0, 0, 0, root_x, root_y);
+    XSync(dpy, False);
+    for (;;) {
+        XFixesCursorImage *image = XFixesGetCursorImage(dpy);
+        long opaque = 0;
+        int w = 0, h = 0;
+        long i;
+
+        if (image != NULL) {
+            w = image->width;
+            h = image->height;
+            for (i = 0; i < (long)w * h; ++i)
+                if ((image->pixels[i] >> 24 & 0xfful) != 0)
+                    ++opaque;
+            XFree(image);
+        }
+        if (image != NULL && (opaque == 0) == want_hidden) {
+            printf("cursor %dx%d opaque=%ld\n", w, h, opaque);
+            return 0;
+        }
+        if (now_ms() - start >= timeout_ms) {
+            printf("cursor %dx%d opaque=%ld\n", w, h, opaque);
+            return 1;
+        }
+        pause_ms(20);
+    }
+}
+
 static int usage(void)
 {
     fprintf(stderr, "usage: window_probe find|title|expect|settle|move|click|wheel|key|type|"
-                    "resize|warp|dpi|occlude|clipboard|serve-clipboard|close ...\n");
+                    "resize|warp|dpi|occlude|clipboard|serve-clipboard|cursor|close ...\n");
     return 2;
 }
 
@@ -588,6 +639,10 @@ int main(int argc, char **argv)
         XWarpPointer(dpy, None, DefaultRootWindow(dpy), 0, 0, 0, 0, atoi(argv[2]),
                      atoi(argv[3]));
         XSync(dpy, False);
+    } else if (strcmp(verb, "cursor") == 0 && argc == 7 &&
+               (strcmp(argv[5], "hidden") == 0 || strcmp(argv[5], "shown") == 0)) {
+        status = cursor(window, atoi(argv[3]), atoi(argv[4]), strcmp(argv[5], "hidden") == 0,
+                        atol(argv[6]));
     } else if (strcmp(verb, "close") == 0) {
         XEvent event;
         memset(&event, 0, sizeof event);
