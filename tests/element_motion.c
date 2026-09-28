@@ -867,6 +867,264 @@ static void check_sway_rest(void)
            "NULL arguments read 0", "");
 }
 
+/* The builtin spring presets' constants (stiffness, damping). */
+static const uint16_t SWAY_PRESETS[][2] = {{240, 26}, {360, 20}, {120, 24}};
+#define SWAY_PRESET_COUNT (sizeof SWAY_PRESETS / sizeof SWAY_PRESETS[0])
+
+/* `base` with spring constants (stiffness, damping). */
+static rmgui_style_motion_resolved_t with_spring(const rmgui_style_motion_resolved_t *base,
+                                                 uint16_t stiffness, uint16_t damping)
+{
+    rmgui_style_motion_resolved_t style = *base;
+    style.spring_stiffness = stiffness;
+    style.spring_damping = damping;
+    return style;
+}
+
+/* The lean's furthest swing each way over total_ms of 1 ms steps, Q16
+ * full leans. */
+static void sway_swings(rmgui_element_sway_t s, const rmgui_style_motion_resolved_t *style,
+                        unsigned total_ms, int32_t *most, int32_t *least)
+{
+    *most = *least = 0;
+    for (unsigned t = 0; t < total_ms; ++t) {
+        int32_t lean;
+        (void)rmgui_element_sway_step(&s, style, 1);
+        lean = s.lean.value_q16 / 16;
+        *most = lean > *most ? lean : *most;
+        *least = lean < *least ? lean : *least;
+    }
+}
+
+/*
+ * An impulse kicks an upright sway at rest off rest: it returns 1, the
+ * sway reads moving, and the lean swings first the impulse's way. Its
+ * amplitude is in full leans of undamped swing: under damping 1 at
+ * stiffness 400, 1000 and 3000 the first swing reaches within 5% under the
+ * amplitude and the swing back within 15%; the damped builtin presets
+ * swing less. Amplitude 0 and NULL change nothing.
+ * Catches an impulse that writes position (the lean jumps instead of
+ * swinging), a velocity not scaled by sqrt(stiffness) (the swing changes
+ * with stiffness), a unit off by the lean's PROGRESS_UNITS or the 1 ms
+ * substep, and a flipped sign.
+ */
+static void check_sway_impulse_swing(void)
+{
+    static const uint16_t STIFF[] = {400, 1000, 3000};
+    rmgui_style_motion_resolved_t base, style;
+    rmgui_element_sway_t s, before;
+    int32_t most, least;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &base) != 0) {
+        expect(0, "sway impulse: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_sway_init(&s, &base);
+    before = s;
+    expect(rmgui_element_sway_impulse(&s, 0) == 0 && sways_equal(&s, &before) &&
+               rmgui_element_sway_impulse(NULL, ONE) == 0,
+           "an impulse of 0, or of NULL, changes nothing", "");
+    expect(rmgui_element_sway_impulse(&s, ONE) == 1 && rmgui_element_sway_is_moving(&s) &&
+               s.lean.value_q16 == 0 && s.lean.target_q16 == 0,
+           "an impulse sets an upright sway moving without moving the lean yet", "");
+    expect(rmgui_element_sway_step(&s, &base, FRAME_MS) == 1 &&
+               rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) > 0,
+           "a positive impulse swings clockwise first", "");
+    rmgui_element_sway_init(&s, &base);
+    (void)rmgui_element_sway_impulse(&s, -ONE);
+    (void)rmgui_element_sway_step(&s, &base, FRAME_MS);
+    expect(rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) < 0,
+           "a negative impulse swings counter-clockwise first", "");
+    for (size_t i = 0; i < sizeof STIFF / sizeof STIFF[0]; ++i) {
+        style = with_spring(&base, STIFF[i], 1);
+        rmgui_element_sway_init(&s, &style);
+        (void)rmgui_element_sway_impulse(&s, ONE / 2);
+        sway_swings(s, &style, 400, &most, &least);
+        if (most > ONE / 2 || most < ONE / 2 * 95 / 100 || -least > ONE / 2 ||
+            -least < ONE / 2 * 85 / 100) {
+            char detail[80];
+            (void)snprintf(detail, sizeof detail, "stiffness %u: +%ld -%ld of %d",
+                           STIFF[i], (long)most, (long)-least, ONE / 2);
+            expect(0, "a nearly undamped lean swings the impulse's amplitude each way", detail);
+        }
+    }
+    for (size_t i = 0; i < SWAY_PRESET_COUNT; ++i) {
+        style = with_spring(&base, SWAY_PRESETS[i][0], SWAY_PRESETS[i][1]);
+        rmgui_element_sway_init(&s, &style);
+        (void)rmgui_element_sway_impulse(&s, ONE);
+        sway_swings(s, &style, 1000, &most, &least);
+        expect(most > ONE / 4 && most < ONE, "a builtin preset damps the first swing",
+               "between a quarter and one full lean");
+    }
+}
+
+/*
+ * Under every builtin preset an impulsed sway comes to rest upright within
+ * 1024 ms after an impulse of one full lean and within 1500 ms after the
+ * largest impulse. Along the way is_moving reads 1 while a step moves the
+ * lean, and once it reads 0 the rotation is 0 and a step changes nothing.
+ * Catches a sway that never settles, a host told to sleep while the lean
+ * still rings, and a host woken by a sway at rest.
+ */
+static void check_sway_impulse_rest(void)
+{
+    rmgui_style_motion_resolved_t base, style;
+    rmgui_element_sway_t s, probe;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &base) != 0) {
+        expect(0, "sway impulse rest: builtin BUTTON resolves", "");
+        return;
+    }
+    for (size_t i = 0; i < 2 * SWAY_PRESET_COUNT; ++i) {
+        int largest = i >= SWAY_PRESET_COUNT;
+        int32_t amplitude = largest ? 16 * ONE : ONE;
+        unsigned bound_ms = largest ? 1500 : 1024, t = 0;
+        int consistent = 1;
+        char detail[64];
+        style = with_spring(&base, SWAY_PRESETS[i % SWAY_PRESET_COUNT][0],
+                            SWAY_PRESETS[i % SWAY_PRESET_COUNT][1]);
+        rmgui_element_sway_init(&s, &style);
+        (void)rmgui_element_sway_impulse(&s, amplitude);
+        for (; t < 4000 && rmgui_element_sway_is_moving(&s); t += FRAME_MS) {
+            probe = s;
+            consistent &= rmgui_element_sway_step(&probe, &style, 1) == 1;
+            consistent &= rmgui_element_sway_step(&s, &style, FRAME_MS) == 1;
+        }
+        (void)snprintf(detail, sizeof detail, "stiffness %u damping %u amplitude %ld: %u ms",
+                       style.spring_stiffness, style.spring_damping, (long)amplitude, t);
+        expect(t <= bound_ms && !rmgui_element_sway_is_moving(&s) && s.lean.value_q16 == 0 &&
+                   rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) == 0 &&
+                   rmgui_element_sway_step(&s, &style, FRAME_MS) == 0,
+               "an impulsed sway comes to rest upright within its bound", detail);
+        expect(consistent, "is_moving reads 1 while a step moves the rung lean", detail);
+    }
+}
+
+/*
+ * Stepping an impulsed sway by one call equals stepping it by frames or by
+ * uneven pieces of the same time, with a second impulse fired between two
+ * steps at the same clock time in each split. Catches an impulse that
+ * depends on the step split (spread over a step, or applied per call).
+ */
+static void check_sway_impulse_split(void)
+{
+    static const uint16_t PIECES[] = {1, 7, 16, 33, 3, 90, 50};
+    rmgui_style_motion_resolved_t style;
+    rmgui_element_sway_t whole, framed, pieces;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "sway impulse split: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_sway_init(&whole, &style);
+    (void)rmgui_element_sway_impulse(&whole, ONE);
+    framed = pieces = whole;
+    (void)rmgui_element_sway_step(&whole, &style, 200);
+    for (int i = 0; i < 200 / 8; ++i)
+        (void)rmgui_element_sway_step(&framed, &style, 8);
+    for (size_t i = 0; i < 4; ++i)
+        (void)rmgui_element_sway_step(&pieces, &style, PIECES[i]);
+    (void)rmgui_element_sway_step(&pieces, &style, (uint16_t)(200 - 1 - 7 - 16 - 33));
+    (void)rmgui_element_sway_impulse(&whole, -ONE / 3);
+    (void)rmgui_element_sway_impulse(&framed, -ONE / 3);
+    (void)rmgui_element_sway_impulse(&pieces, -ONE / 3);
+    (void)rmgui_element_sway_step(&whole, &style, 143);
+    for (int i = 0; i < 143; ++i)
+        (void)rmgui_element_sway_step(&framed, &style, 1);
+    for (size_t i = 4; i < 7; ++i)
+        (void)rmgui_element_sway_step(&pieces, &style, PIECES[i]);
+    expect(whole.lean.value_q16 != 0 && sways_equal(&whole, &framed) &&
+               sways_equal(&whole, &pieces),
+           "an impulsed sway stepped whole equals the same time split", "200 ms, impulse, 143 ms");
+}
+
+/*
+ * Impulses add: kicking by a then b leaves the velocity the two kicks give
+ * from rest summed, equal and opposite kicks at one clock time leave the
+ * sway at rest, and the velocity saturates at the largest impulse's (an
+ * amplitude past +-16 full leans kicks as +-16). Catches an impulse that
+ * replaces the velocity, one that adds position, and an unbounded
+ * velocity.
+ */
+static void check_sway_impulse_add(void)
+{
+    rmgui_style_motion_resolved_t style;
+    rmgui_element_sway_t s, a, b, max;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "sway impulse add: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_sway_init(&s, &style);
+    a = b = max = s;
+    (void)rmgui_element_sway_impulse(&a, ONE / 3);
+    (void)rmgui_element_sway_impulse(&b, 5 * ONE / 7);
+    (void)rmgui_element_sway_impulse(&s, ONE / 3);
+    expect(rmgui_element_sway_impulse(&s, 5 * ONE / 7) == 1 && s.lean.velocity != 0 &&
+               s.lean.velocity == a.lean.velocity + b.lean.velocity &&
+               s.lean.value_q16 == 0,
+           "two impulses add their velocities", "");
+    (void)rmgui_element_sway_step(&s, &style, 37);
+    a = s;
+    expect(rmgui_element_sway_impulse(&s, ONE) == 1 && rmgui_element_sway_impulse(&s, -ONE) == 1 &&
+               sways_equal(&s, &a),
+           "equal and opposite impulses mid-swing cancel", "");
+    rmgui_element_sway_init(&s, &style);
+    (void)rmgui_element_sway_impulse(&s, 3);
+    expect(rmgui_element_sway_impulse(&s, -3) == 1 && !rmgui_element_sway_is_moving(&s),
+           "equal and opposite impulses at rest leave the sway at rest", "");
+    (void)rmgui_element_sway_impulse(&max, 16 * ONE);
+    rmgui_element_sway_init(&s, &style);
+    (void)rmgui_element_sway_impulse(&s, INT32_MAX);
+    a = s;
+    expect(sways_equal(&s, &max) && rmgui_element_sway_impulse(&s, ONE) == 0 &&
+               sways_equal(&s, &a) && rmgui_element_sway_impulse(&s, -ONE) == 1,
+           "an impulse past 16 full leans kicks as 16, and the velocity saturates there", "");
+}
+
+/*
+ * During a drag an impulse rings the lean about the drag's lean: it
+ * changes neither the target, the speed sample nor the rest deadline; the
+ * rotation departs from an unkicked twin's, and after the same moves the
+ * two sways are equal again. Kicked before a grab, the ringing survives
+ * the grab. Kicked with no drag, a move still changes nothing. Catches an
+ * impulse that sends the lean upright, restarts or ends the drag, or is
+ * dropped by a grab.
+ */
+static void check_sway_impulse_drag(void)
+{
+    rmgui_style_motion_resolved_t style;
+    rmgui_element_sway_t s, twin, before;
+    int departed = 0;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "sway impulse drag: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_sway_init(&s, &style);
+    (void)rmgui_element_sway_grab(&s);
+    sway_drag_for(&s, &style, 500, 100, 2000);
+    twin = before = s;
+    expect(rmgui_element_sway_impulse(&s, -ONE) == 1 && s.lean.target_q16 == before.lean.target_q16 &&
+               s.lean.target_q16 != 0 && s.travel_px == before.travel_px &&
+               s.sample_ms == before.sample_ms && s.idle_ms == before.idle_ms && s.dragging == 1,
+           "an impulse during a drag changes only the lean's velocity", "");
+    for (unsigned t = FRAME_MS; t <= 1000; t += FRAME_MS) {
+        (void)rmgui_element_sway_step(&s, &style, FRAME_MS);
+        (void)rmgui_element_sway_step(&twin, &style, FRAME_MS);
+        (void)rmgui_element_sway_drag(&s, 8, 100);
+        (void)rmgui_element_sway_drag(&twin, 8, 100);
+        departed |= rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) !=
+                    rmgui_element_sway_turns_q16(&twin, SWAY_DEG * ONE);
+    }
+    expect(departed && sways_equal(&s, &twin),
+           "a kicked drag rings about the drag's lean and settles back onto it", "");
+    rmgui_element_sway_init(&s, &style);
+    (void)rmgui_element_sway_impulse(&s, ONE);
+    (void)rmgui_element_sway_step(&s, &style, 30);
+    before = s;
+    expect(rmgui_element_sway_drag(&s, 40, 100) == 0 && sways_equal(&s, &before),
+           "an impulse starts no drag", "");
+    expect(rmgui_element_sway_grab(&s) == 1 && s.lean.velocity == before.lean.velocity &&
+               s.lean.velocity != 0 && rmgui_element_sway_is_moving(&s),
+           "a grab keeps an impulse's ringing", "");
+}
+
 /* ------------------------------------------------------------- digest */
 
 static uint32_t fnv;
@@ -897,7 +1155,8 @@ static void hash_visual(const visual_t *v)
 }
 
 /* A fixed drag of a sway: grab, a zig-zag of moves of uneven size and
- * spacing, a pause past the rest deadline, a release, each step's result,
+ * spacing, an impulse mid-drag, a pause past the rest deadline, a release,
+ * an impulse after it, each step's result, each impulse's result,
  * is_moving and rotation hashed. */
 static void hash_sway(const rmgui_style_motion_resolved_t *style, int scale_percent)
 {
@@ -911,8 +1170,12 @@ static void hash_sway(const rmgui_style_motion_resolved_t *style, int scale_perc
         if (frame < 30 || frame >= 40)
             hash_bytes((uint64_t)rmgui_element_sway_drag(&sw, MOVES[frame % 10],
                                                          scale_percent), 1);
+        if (frame == 20)
+            hash_bytes((uint64_t)rmgui_element_sway_impulse(&sw, -3 * ONE / 4), 1);
         if (frame == 50)
             hash_bytes((uint64_t)rmgui_element_sway_release(&sw), 1);
+        if (frame == 52)
+            hash_bytes((uint64_t)rmgui_element_sway_impulse(&sw, 5 * ONE / 4), 1);
         hash_bytes((uint64_t)rmgui_element_sway_is_moving(&sw), 1);
         hash32(rmgui_element_sway_turns_q16(&sw, 8 * ONE));
     }
@@ -981,10 +1244,16 @@ int main(int argc, char **argv)
     check_sway_lean();
     check_sway_timing();
     check_sway_rest();
+    check_sway_impulse_swing();
+    check_sway_impulse_rest();
+    check_sway_impulse_split();
+    check_sway_impulse_add();
+    check_sway_impulse_drag();
     if (failures != 0)
         return 1;
     printf("element_motion: split invariance, rest, zero motion, direct shake, "
            "shake envelope, shake retime, shadow precedence, live constants, level "
-           "contract, progress, sway lean, sway timing and sway rest PASS\n");
+           "contract, progress, sway lean, sway timing, sway rest, sway impulse "
+           "swing, rest, split, add and drag PASS\n");
     return 0;
 }

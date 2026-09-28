@@ -9,15 +9,15 @@
  * responses, the wave and the noise), the stage (a press shake, a refusal
  * shake on a DISABLED button, a pop-in badge, a hover pulse with an ADD
  * glow, a count-up, a sheet flash, the card that lifts, sways with the
- * pointer's velocity and springs into the slot it is dropped on, and an
- * identity pair), and a readout of every value.
+ * pointer's velocity, rocks when kicked and springs into the slot it is
+ * dropped on, and an identity pair), and a readout of every value.
  *
  * The Shake, Locked and Pulse buttons and the card's lift take their
  * interaction motion (shake, refusal, hover glow, lift scale and shadow)
  * from rmgui_element_motion_* under the resolved BUTTON record, and the
- * card's drag sway from rmgui_element_sway_* at the page's own largest
- * angle; the page composes only its exhibit-only pulse wave, rise, grab
- * pivot and slot springs on top of the driver's visual.
+ * card's drag sway and kick from rmgui_element_sway_* at the page's own
+ * largest angle; the page composes only its exhibit-only pulse wave,
+ * rise, grab pivot and slot springs on top of the driver's visual.
  *
  * Everything that moves is a function of the input sequence and the showcase
  * clock: the advance hook steps each tween, spring, element motion and the
@@ -34,7 +34,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The exhibit cells. The eight buttons come first, in hotspot order. */
+/* The exhibit cells. The nine buttons come first, in hotspot order. */
 enum {
     CELL_SHAKE,
     CELL_LOCKED,
@@ -44,6 +44,7 @@ enum {
     CELL_FLASH,
     CELL_PIXEL,
     CELL_BOUNDS,
+    CELL_KICK,
     CELL_BUTTON_COUNT,
     CELL_CARD = CELL_BUTTON_COUNT,
     CELL_SLOT_A,
@@ -71,14 +72,14 @@ typedef char rmgui_motion_curve_per_ease[
 static const char *const CELL_NAMES[CELL_COUNT] = {
     "shake",        "locked",         "pulse",        "score",
     "pop",          "flash",          "pixel",        "bounds",
-    "card",         "slot-a",         "slot-b",       "badge",
-    "score-value",  "identity-plain", "identity-layer",
+    "kick",         "card",           "slot-a",       "slot-b",
+    "badge",        "score-value",    "identity-plain", "identity-layer",
     "curve-linear", "curve-in-quad",  "curve-out-quad", "curve-in-out-quad",
     "curve-out-back", "spring-plot",  "sine",         "noise",
     "readout",      "top"};
 
 static const char *const BUTTON_LABELS[CELL_BUTTON_COUNT] = {
-    "Shake", "Locked", "Pulse", "Score", "Pop", "Flash", "Pixel", "Bounds"};
+    "Shake", "Locked", "Pulse", "Score", "Pop", "Flash", "Pixel", "Bounds", "Kick"};
 
 static const char CARD_LABEL[] = "Grab me";
 static const char BADGE_LABEL[] = "+1";
@@ -131,6 +132,8 @@ _Static_assert((CARD_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
 #define SHADOW_RADIUS 3
 /* The card's largest sway angle, degrees. */
 #define SWAY_MAX_DEG 8
+/* Kick's impulse: two full leans of undamped swing. */
+#define KICK_Q16 (2 * RMGUI_MOTION_ONE)
 /* The step-response plot: two springs, SPRING_PLOT_MS per sample, PLOT_W
  * samples stretched across the plot's device width. */
 #define SPRING_PLOT_MS 10
@@ -160,7 +163,10 @@ static struct {
     rmgui_element_sway_t sway;
     rmgui_motion_spring_t dx, dy;
     int held, slot;
+    /* The sway's pivot, px from the card's arranged corner: the grab point,
+     * its base's centre until the first grab. */
     int grab_x, grab_y, last_x; /* last_x: the pointer's x at the last grab or drag */
+    unsigned kicks;             /* Kick activations since the page was entered */
     int32_t spring_curve[2][PLOT_W];
     /* Written by the last paint. */
     uint32_t shake_digest;
@@ -437,6 +443,8 @@ static int enter_motion(void)
     finish(&mo.flash, FLASH_MS, RMGUI_MOTION_EASE_OUT_QUAD);
     mo.buttons[CELL_LOCKED].states = RMGUI_STYLE_STATE_DISABLED;
     mo.slot = SLOT_A;
+    mo.grab_x = dpx(CARD_W) / 2;
+    mo.grab_y = dpx(CARD_H);
     reseed();
     mo.entered = 1;
     return 0;
@@ -531,16 +539,17 @@ static int build_stage(int parent)
 {
     size_t column = 0;
     size_t row = 0;
-    /* The stage's narrowest width: its widest row, four buttons and the
-     * score with the four gaps between them. */
-    int stage_w = 4 * dpx(BUTTON_W) + dpx(SCORE_W) + 4 * dpx(MARGIN);
+    /* The stage's narrowest width: its widest row, five buttons and the
+     * badge with the five gaps between them. */
+    int stage_w = 5 * dpx(BUTTON_W) + dpx(BADGE_W) + 5 * dpx(MARGIN);
 
     if (add_box(parent, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, stage_w, 1, &column) != 0 ||
         add_prose((int)column,
                   "Shake shakes on activate; Locked is DISABLED, so a press "
                   "is refused with a jitter; hover Pulse; Pop toggles the "
                   "badge. Grab the card and throw it: it lifts, sways with "
-                  "the pointer's speed and springs into the slot it lands on.") != 0 ||
+                  "the pointer's speed and springs into the slot it lands on; "
+                  "Kick rocks it with a sway impulse.") != 0 ||
         add_box((int)column, 3, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_button((int)row, CELL_SHAKE) != 0 || add_button((int)row, CELL_LOCKED) != 0 ||
         add_button((int)row, CELL_PULSE) != 0 || add_button((int)row, CELL_SCORE) != 0 ||
@@ -549,7 +558,7 @@ static int build_stage(int parent)
         add_button((int)row, CELL_POP) != 0 ||
         add_fixed((int)row, CELL_BADGE, dpx(BADGE_W), dpx(TOGGLE_H)) != 0 ||
         add_button((int)row, CELL_FLASH) != 0 || add_button((int)row, CELL_PIXEL) != 0 ||
-        add_button((int)row, CELL_BOUNDS) != 0 ||
+        add_button((int)row, CELL_BOUNDS) != 0 || add_button((int)row, CELL_KICK) != 0 ||
         add_box((int)column, 5, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &row) != 0 ||
         add_slot((int)row, CELL_SLOT_A, SLOT_A) != 0 ||
         add_slot((int)row, CELL_SLOT_B, SLOT_B) != 0)
@@ -1018,11 +1027,11 @@ static void readout_springs(const rmgui_layout_snapshot_node_t *node, int row)
                    mo.held, rmgui_element_motion_is_moving(&mo.card_motion),
                    SHOW(rmgui_element_motion_is_at_rest)(&mo.card_motion));
     readout_line(node, row, line);
-    (void)snprintf(line, sizeof line, "sway turn %s (max %d deg)  moving %d",
+    (void)snprintf(line, sizeof line, "sway turn %s (max %d deg)  moving %d  kicks %u",
                    q16_text(a, sizeof a,
                             rmgui_element_sway_turns_q16(&mo.sway,
                                                          SWAY_MAX_DEG * RMGUI_MOTION_ONE)),
-                   SWAY_MAX_DEG, rmgui_element_sway_is_moving(&mo.sway));
+                   SWAY_MAX_DEG, rmgui_element_sway_is_moving(&mo.sway), mo.kicks);
     readout_line(node, row + 1, line);
     (void)snprintf(line, sizeof line, "dx %s  dy %s px -> %s",
                    q16_text(a, sizeof a, mo.dx.value_q16), q16_text(b, sizeof b, mo.dy.value_q16),
@@ -1208,6 +1217,10 @@ static void activate(int cell)
         break;
     case CELL_BOUNDS:
         mo.show_bounds = !mo.show_bounds;
+        break;
+    case CELL_KICK:
+        (void)SHOW(rmgui_element_sway_impulse)(&mo.sway, KICK_Q16);
+        ++mo.kicks;
         break;
     default:
         break;
@@ -1425,7 +1438,7 @@ const char *rmgui_showcase_motion_line(void)
         "clock=%lu moving=%d wake=%u shake=dx:%d,digest:%08lx refuse=dx:%d "
         "pop=scale:%ld,opacity:%d score=%d/%d flash=alpha:%d pulse=face:#%06lx "
         "card=rect:%d,%d,%d,%d,slot:%c,held:%d,offset:%ld,%ld,scale:%ld,rotation:%ld,"
-        "shadow:%d bounds=%d,%d,%d,%d hit_visual:%s identity_equal=%d filter=%s",
+        "shadow:%d bounds=%d,%d,%d,%d hit_visual:%s identity_equal=%d filter=%s kicks=%u",
         (unsigned long)g.clock_ms, motion_moving(), wake, shake_px(&mo.shake_motion),
         (unsigned long)mo.shake_digest, shake_px(&mo.locked_motion), (long)pop_scale(),
         pop_opacity(), score_shown(), SCORE_TO, flash_alpha(), (unsigned long)packed(face),
@@ -1433,7 +1446,8 @@ const char *rmgui_showcase_motion_line(void)
         (long)t.offset_y_q16, (long)t.scale_x_q16, (long)t.rotation_turns_q16,
         casts ? shadow.color.a : 0, b.x, b.y, b.w, b.h, hit_visual(r, b), mo.identity_equal,
         name_tail(name_of(LAYER_FILTER_NAMES, NAMES_COUNT(LAYER_FILTER_NAMES), (int)t.filter),
-                  FILTER_PREFIX));
+                  FILTER_PREFIX),
+        mo.kicks);
     return g.line;
 }
 
