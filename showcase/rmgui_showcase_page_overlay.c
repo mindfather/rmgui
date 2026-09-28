@@ -3,8 +3,10 @@
  * every mode and every placement, each a child of the page's root LAYER
  * declared with rmgui_layout_overlay_declare. Four anchor buttons open
  * anchored POPUP layers (the two at the sheet's edges have no room on their
- * side, so the kernel flips them), a click on the canvas opens one AT_POINTER
- * (clamped into the layer), hovering `Hover me` shows a TOOLTIP layer, and
+ * side, so the kernel flips them), a click on the upper canvas opens one
+ * AT_POINTER (clamped into the layer), one on the lower canvas opens one
+ * CORNER_AT_POINTER (the corner that fits at the pointer), hovering
+ * `Hover me` shows a TOOLTIP layer, and
  * `Open modal` opens a MODAL layer that holds the pointer and the focus until
  * it is dismissed. Every mode and placement label is named from what the
  * kernel published: the layer's mode, the side of the anchor the popup was
@@ -17,13 +19,15 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Page-local cell ids. The four anchors are the placement they declare. */
+/* Page-local cell ids. The four anchors and the two canvases are the
+ * placement they declare. */
 enum {
     CELL_PLACE_BELOW = RMGUI_LAYOUT_PLACE_BELOW,
     CELL_PLACE_ABOVE = RMGUI_LAYOUT_PLACE_ABOVE,
     CELL_PLACE_AFTER = RMGUI_LAYOUT_PLACE_AFTER,
     CELL_PLACE_BEFORE = RMGUI_LAYOUT_PLACE_BEFORE,
     CELL_CANVAS = RMGUI_LAYOUT_PLACE_AT_POINTER,
+    CELL_CORNER_CANVAS = RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER,
     CELL_TOOLTIP_ANCHOR,
     CELL_MODAL_OPEN,
     CELL_READOUT,
@@ -37,24 +41,34 @@ enum {
     CELL_COUNT
 };
 
-/* The places the page opens a popup at: the four anchors, then the canvas. */
-#define PLACES 5
+/* The places the page opens a popup at: the four anchors, then the two
+ * canvases. */
+#define PLACES 6
 #define NO_POPUP (-1)
 /* Ids of the page's plain containers, above every cell id. */
 #define CONTAINER_BASE 64u
 
-typedef char rmgui_overlay_canvas_is_the_pointer_place[
-    CELL_CANVAS == PLACES - 1 ? 1 : -1];
+typedef char rmgui_overlay_canvases_are_the_pointer_places[
+    CELL_CANVAS == PLACES - 2 && CELL_CORNER_CANVAS == PLACES - 1 ? 1 : -1];
+
+/* Each canvas' caption, three lines. */
+static const char *const CANVAS_TEXT[2][3] = {
+    {"Click anywhere here (or Enter while focused): a",
+     "POPUP layer opens AT_POINTER, clamped into the",
+     "layer when it would leave it."},
+    {"Click anywhere here (or Enter while focused): a",
+     "POPUP layer opens CORNER_AT_POINTER: the corner",
+     "that fits goes at the pointer, flipped, not shifted."}};
 
 static const char *const CELL_NAMES[CELL_COUNT] = {
     "place-below", "place-above", "place-after", "place-before",
-    "canvas",      "tooltip-anchor", "modal-open", "readout",
+    "canvas",      "corner-canvas", "tooltip-anchor", "modal-open", "readout",
     "popup",       "popup-close",    "tooltip",    "modal-scrim",
     "modal-dialog", "modal-ok",      "modal-cancel"};
 
 /* The label a button cell carries; NULL for the cells that are not buttons. */
 static const char *const BUTTON_LABELS[CELL_COUNT] = {
-    "BELOW", "ABOVE", "AFTER", "BEFORE", NULL, "Hover me", "Open modal",
+    "BELOW", "ABOVE", "AFTER", "BEFORE", NULL, NULL, "Hover me", "Open modal",
     NULL,    NULL,    "Close", NULL,     NULL, NULL,       "OK",
     "Cancel"};
 
@@ -82,9 +96,11 @@ static const char DIALOG_TEXT[] =
 static struct {
     rmgui_button_t buttons[CELL_COUNT];
     int popup;              /* NO_POPUP, or the place it was opened from */
-    int pointer_x, pointer_y; /* the click an AT_POINTER popup opened at */
-    int canvas_pressed;     /* a press on the canvas is held */
-    int canvas_focused;
+    int pointer_x, pointer_y; /* the click a canvas popup opened at */
+    /* Per canvas, indexed by cell - CELL_CANVAS: a press on it is held; it
+     * holds the focus. */
+    int canvas_pressed[2];
+    int canvas_focused[2];
     int popup_reported;     /* its arranged placement was emitted */
     int tooltip;
     int modal;
@@ -106,6 +122,13 @@ static int in_modal(int cell)
 static int in_popup(int cell)
 {
     return cell == CELL_POPUP || cell == CELL_POPUP_CLOSE;
+}
+
+/* The canvases open their popup at the pointer, the other places against
+ * their anchor. */
+static int is_canvas(int cell)
+{
+    return cell == CELL_CANVAS || cell == CELL_CORNER_CANVAS;
 }
 
 static void forget_buttons(int first, int last)
@@ -205,19 +228,20 @@ static int add_prose(int parent, const char *text, int dim, int flex)
 }
 
 /* The open popup: a POPUP layer against the anchor it was opened from, or at
- * the canvas click. Its caption is painted from what the kernel arranged, so
+ * a canvas click. Its caption is painted from what the kernel arranged, so
  * the node is sized for the widest caption it can carry. */
 static int add_popup(void)
 {
     static const char *const WIDEST[] = {
-        "MODELESS layer, node 511", "asked AT_POINTER at 9999,9999",
+        "MODELESS layer, node 511", "asked CORNER_AT_POINTER at 9999,9999",
         "asked BEFORE, placed AFTER: flipped",
         "placed 9999,9999: clamped into the layer",
+        "placed 9999,9999: its bottom-right corner",
         "rect 9999,9999 9999x9999", "gap -9999 px != RMGUI_LAYOUT_OVERLAY_GAP"};
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, CELL_POPUP), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_style_resolved_t rs;
-    int at_pointer = ov.popup == CELL_CANVAS;
+    int at_pointer = is_canvas(ov.popup);
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
@@ -286,7 +310,12 @@ static int build_overlay(int parent)
         node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t canvas =
         node_new(node_id(TAG_EXHIBIT, CELL_CANVAS), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t corner =
+        node_new(node_id(TAG_EXHIBIT, CELL_CORNER_CANVAS), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t column =
+        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 6u), RMGUI_LAYOUT_NODE_KIND_VBOX);
     size_t row = 0;
+    size_t canvases = 0;
 
     memset(ov.built, 0, sizeof ov.built);
     if (add_prose(parent,
@@ -316,13 +345,17 @@ static int build_overlay(int parent)
         add_spacer(parent, 3u) != 0)
         return -1;
 
-    /* The bottom row sits on the sheet's bottom edge: no room below it. */
-    canvas.preferred_w = dpx(CANVAS_W);
-    canvas.preferred_h = dpx(CANVAS_H);
-    canvas.focusable = 1;
+    /* The bottom row sits on the sheet's bottom edge: no room below it. The
+     * corner canvas is its lowest cell. */
+    canvas.preferred_w = corner.preferred_w = dpx(CANVAS_W);
+    canvas.preferred_h = corner.preferred_h = dpx(CANVAS_H);
+    canvas.focusable = corner.focusable = 1;
+    column.gap = dpx(MARGIN);
     if (add_row(parent, 4u, RMGUI_LAYOUT_ALIGN_END, &row) != 0 ||
         add_button((int)row, CELL_PLACE_BELOW) != 0 || add_spacer((int)row, 5u) != 0 ||
-        add_cell(&canvas, (int)row, CELL_CANVAS) != 0)
+        node_append(&column, (int)row, &canvases) != 0 ||
+        add_cell(&canvas, (int)canvases, CELL_CANVAS) != 0 ||
+        add_cell(&corner, (int)canvases, CELL_CORNER_CANVAS) != 0)
         return -1;
 
     /* Declared in z-order: the modal covers everything the page opened. */
@@ -518,7 +551,7 @@ static void paint_gap(const rmgui_layout_snapshot_t *s,
     int gap;
 
     (void)snprintf(field, cap, "gap=-");
-    if (ov.popup == CELL_CANVAS) {
+    if (is_canvas(ov.popup)) {
         (void)snprintf(line, sizeof line, "at the pointer: no gap");
     } else if (placed < 0) {
         (void)snprintf(line, sizeof line, "gap: none, clamped over the anchor");
@@ -529,6 +562,17 @@ static void paint_gap(const rmgui_layout_snapshot_t *s,
         (void)snprintf(field, cap, "gap=%d", gap);
     }
     paint_line(node, 3, line, 1);
+}
+
+/* Where CORNER_AT_POINTER puts an overlay `size` long on one axis of the
+ * layer [start, end) with a corner at `point`: forward from it when that
+ * fits, else backward when that fits, else forward clamped into the layer. */
+static int corner_expected(int point, int size, int start, int end)
+{
+    int at = point + size > end && point - size >= start ? point - size : point;
+    if (at > end - size)
+        at = end - size;
+    return at < start ? start : at;
 }
 
 /* The popup's caption: its published mode, the placement it asked for, the
@@ -550,7 +594,23 @@ static void paint_popup(const rmgui_layout_snapshot_t *s,
                    layer < 0 ? "?" : mode_label(s->overlay_layers[layer].mode),
                    (unsigned)index);
     paint_line(node, 0, line, 0);
-    if (ov.popup == CELL_CANVAS) {
+    if (ov.popup == CELL_CORNER_CANVAS) {
+        int x = corner_expected(ov.pointer_x, r.w, area.x, area.x + area.w);
+        int y = corner_expected(ov.pointer_y, r.h, area.y, area.y + area.h);
+        int left = r.x == ov.pointer_x, right = r.x + r.w == ov.pointer_x;
+        int top = r.y == ov.pointer_y, bottom = r.y + r.h == ov.pointer_y;
+        placed = r.x == x && r.y == y ? RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER : -1;
+        moved = !(left || right) || !(top || bottom);
+        (void)snprintf(line, sizeof line, "asked %s at %d,%d",
+                       place_label(ov.popup), ov.pointer_x, ov.pointer_y);
+        paint_line(node, 1, line, 0);
+        if (moved)
+            (void)snprintf(line, sizeof line, "placed %d,%d: clamped into the layer",
+                           r.x, r.y);
+        else
+            (void)snprintf(line, sizeof line, "placed %d,%d: its %s-%s corner",
+                           r.x, r.y, top ? "top" : "bottom", left ? "left" : "right");
+    } else if (ov.popup == CELL_CANVAS) {
         int x = ov.pointer_x, y = ov.pointer_y;
         if (x > area.x + area.w - r.w)
             x = area.x + area.w - r.w;
@@ -590,24 +650,27 @@ static void paint_popup(const rmgui_layout_snapshot_t *s,
     }
 }
 
-static void paint_canvas(const rmgui_layout_snapshot_node_t *node)
+/* A canvas: a click on it opens the popup at the placement it is named for,
+ * and the click is marked while that popup is open. */
+static void paint_canvas(const rmgui_layout_snapshot_node_t *node, int cell)
 {
+    const char *const *text = CANVAS_TEXT[cell - CELL_CANVAS];
     rmgui_style_resolved_t rs;
 
     if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
-    if (ov.canvas_focused) {
+    if (ov.canvas_focused[cell - CELL_CANVAS]) {
         /* The focus ring: a one-pixel border, no fill, one pixel inside. */
         rs.background = (rmgui_color_t){0, 0, 0, 0};
         rs.border = g.style.colors.focus;
         rs.border_width = 1;
         rmgui_paint_box_clipped(&g.fb, inset(node->rect, 1), node->clip, &rs);
     }
-    paint_line(node, 0, "Click anywhere here (or Enter while focused): a", 0);
-    paint_line(node, 1, "POPUP layer opens AT_POINTER, clamped into the", 0);
-    paint_line(node, 2, "layer when it would leave it.", 0);
-    if (ov.popup == CELL_CANVAS) {
+    paint_line(node, 0, text[0], 0);
+    paint_line(node, 1, text[1], 0);
+    paint_line(node, 2, text[2], 0);
+    if (ov.popup == cell) {
         rmgui_draw_hline(&g.fb, ov.pointer_x - dpx(CROSS_ARM), ov.pointer_y,
                          2 * dpx(CROSS_ARM) + 1, g.style.colors.text);
         rmgui_draw_vline(&g.fb, ov.pointer_x, ov.pointer_y - dpx(CROSS_ARM),
@@ -636,7 +699,8 @@ static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node,
     }
     switch (cell) {
     case CELL_CANVAS:
-        paint_canvas(node);
+    case CELL_CORNER_CANVAS:
+        paint_canvas(node, cell);
         break;
     case CELL_READOUT:
         paint_readout(s, node);
@@ -834,13 +898,14 @@ static int event_cell(size_t index, int cell, const rmgui_input_t *in)
         return r.consumed;
     }
     case CELL_CANVAS:
+    case CELL_CORNER_CANVAS:
         /* A completed click opens the popup where it was released; Enter or
          * Space opens it at the canvas centre. */
         switch (in->kind) {
         case RMGUI_INPUT_KIND_FOCUS_IN:
         case RMGUI_INPUT_KIND_FOCUS_OUT:
-            ov.canvas_focused = in->kind == RMGUI_INPUT_KIND_FOCUS_IN;
-            if (ov.canvas_focused)
+            ov.canvas_focused[cell - CELL_CANVAS] = in->kind == RMGUI_INPUT_KIND_FOCUS_IN;
+            if (ov.canvas_focused[cell - CELL_CANVAS])
                 note_focus(index, cell);
             return 1;
         case RMGUI_INPUT_KIND_KEY:
@@ -849,18 +914,18 @@ static int event_cell(size_t index, int cell, const rmgui_input_t *in)
                 return 0;
             {
                 rmgui_rect_t r = node_rect(index);
-                open_popup(CELL_CANVAS, r.x + r.w / 2, r.y + r.h / 2);
+                open_popup(cell, r.x + r.w / 2, r.y + r.h / 2);
             }
             return 1;
         case RMGUI_INPUT_KIND_POINTER_PRESS:
-            ov.canvas_pressed = 1;
+            ov.canvas_pressed[cell - CELL_CANVAS] = 1;
             return 1;
         case RMGUI_INPUT_KIND_POINTER_RELEASE:
-            if (!ov.canvas_pressed)
+            if (!ov.canvas_pressed[cell - CELL_CANVAS])
                 return 0;
-            ov.canvas_pressed = 0;
+            ov.canvas_pressed[cell - CELL_CANVAS] = 0;
             if (rect_contains(node_rect(index), in->u.pointer.x, in->u.pointer.y))
-                open_popup(CELL_CANVAS, in->u.pointer.x, in->u.pointer.y);
+                open_popup(cell, in->u.pointer.x, in->u.pointer.y);
             return 1;
         default:
             return 0;
@@ -883,7 +948,8 @@ static int push_cell(const char *kind, int cell)
     return push_hotspot(kind, CELL_NAMES[cell], g.page, node->rect);
 }
 
-/* `place:0..4` in placement order (4 = the AT_POINTER canvas). */
+/* `place:0..5` in placement order (4 = the AT_POINTER canvas, 5 = the
+ * CORNER_AT_POINTER canvas). */
 static int overlay_hotspots(void)
 {
     int place;

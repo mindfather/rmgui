@@ -807,7 +807,8 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
             parent,
             text_slot(NULL,
                       "Cut, Copy, Paste and Select all, in a POPUP layer "
-                      "placed AT_POINTER and kept inside the window: Up/Down "
+                      "placed CORNER_AT_POINTER, the corner that fits at the "
+                      "pointer: Up/Down "
                       "and Enter or a click pick, Escape or a click outside "
                       "close. Copy shows the live state set; Paste is "
                       "disabled."),
@@ -833,8 +834,9 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
 
 /*
  * The popped live menu: a POPUP layer, an overlay child of the page's LAYER
- * root placed AT_POINTER at the right click (the kernel keeps it inside the
- * layer), holding the live specimen. The focus the open or the close
+ * root placed CORNER_AT_POINTER at the right click (the corner that fits
+ * goes at the pointer; the kernel clamps it into the layer only when neither
+ * side fits), holding the live specimen. The focus the open or the close
  * decided replaces the one remember_focus kept.
  */
 static int add_menu_popup(const specimen_decl_t *live)
@@ -848,7 +850,7 @@ static int add_menu_popup(const specimen_decl_t *live)
     memset(&overlay, 0, sizeof overlay);
     overlay.id = popup.id;
     overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_POPUP;
-    overlay.placement = RMGUI_LAYOUT_PLACE_AT_POINTER;
+    overlay.placement = RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER;
     overlay.pointer_x = ex.menu_x;
     overlay.pointer_y = ex.menu_y;
     if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)

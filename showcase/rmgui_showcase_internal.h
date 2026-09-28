@@ -746,7 +746,7 @@ extern const named_t MAIN_ALIGN_NAMES[4];
 extern const named_t NODE_KIND_NAMES[RMGUI_LAYOUT_NODE_KIND_COUNT];
 extern const named_t OVERFLOW_NAMES[7];
 extern const named_t OVERLAY_MODE_NAMES[4];
-extern const named_t PLACE_NAMES[5];
+extern const named_t PLACE_NAMES[6];
 extern const named_t MOTION_EASE_NAMES[5];
 extern const named_t PARTICLE_SHAPE_NAMES[3];
 extern const named_t SCROLL_AXES_NAMES[3];

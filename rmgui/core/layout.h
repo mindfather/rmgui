@@ -59,16 +59,24 @@ typedef enum { RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP, RMGUI_LAYOUT_OVERLAY_MODE_POPU
  * leave the layer flips to the opposite edge, the same gap off it. The final
  * clamp into the layer reduces the gap only when the layer lacks the room.
  * AT_POINTER places the overlay's top-left at (pointer_x, pointer_y), and an
- * overlay without an anchor keeps its own alignment; neither has a gap. */
+ * overlay without an anchor keeps its own alignment; neither has a gap.
+ * CORNER_AT_POINTER puts a corner of the overlay at (pointer_x, pointer_y),
+ * chosen per axis: the overlay extends right of and below the pointer when
+ * it fits between the pointer and the layer's right (bottom) edge, else left
+ * of (above) it when it fits between the layer's left (top) edge and the
+ * pointer; only an axis with room on neither side is clamped into the
+ * layer. It ignores the anchor and has no gap. */
 typedef enum { RMGUI_LAYOUT_PLACE_BELOW, RMGUI_LAYOUT_PLACE_ABOVE, RMGUI_LAYOUT_PLACE_AFTER,
-               RMGUI_LAYOUT_PLACE_BEFORE, RMGUI_LAYOUT_PLACE_AT_POINTER } rmgui_layout_place_t;
+               RMGUI_LAYOUT_PLACE_BEFORE, RMGUI_LAYOUT_PLACE_AT_POINTER,
+               RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER } rmgui_layout_place_t;
 /* An overlay declaration, attached to one child of a LAYER node through
  * rmgui_layout_node_t.overlay. anchor_id 0 keeps the child inside the layer
  * box under its own alignment; a non-zero anchor_id names an already-added
  * node against whose arranged rect the child is placed (flipping to the
  * opposite edge when it would leave the layer) and then clamped into the
  * layer. `id` is the published layer id; 0 publishes the node's id.
- * pointer_x/pointer_y are layer-space pixels, read only by AT_POINTER. */
+ * pointer_x/pointer_y are layer-space pixels, read only by AT_POINTER and
+ * CORNER_AT_POINTER. */
 typedef struct {
     uint64_t id, anchor_id;
     rmgui_layout_overlay_mode_t mode;

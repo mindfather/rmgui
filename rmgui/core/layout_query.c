@@ -76,7 +76,7 @@ int rmgui_layout_overlay_declare(rmgui_layout_t *k, const rmgui_layout_overlay_t
 {
     if (!k || !overlay || k->overlay_count == RMGUI_LAYOUT_MAX_OVERLAYS ||
         (unsigned)overlay->mode > RMGUI_LAYOUT_OVERLAY_MODE_MODELESS ||
-        (unsigned)overlay->placement > RMGUI_LAYOUT_PLACE_AT_POINTER)
+        (unsigned)overlay->placement > RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER)
         return -1;
     k->overlays[k->overlay_count] = *overlay;
     k->overlay_binds[k->overlay_count].node = -1;

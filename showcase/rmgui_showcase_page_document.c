@@ -1428,8 +1428,8 @@ static int add_layer(rmgui_layout_node_t *node, int cell,
 }
 
 /* The open menu: a transparent layer over the whole sheet that takes every
- * press outside the menu, then the menu itself AT_POINTER, anchored to its
- * pane so the focus returns there when it closes. */
+ * press outside the menu, then the menu itself CORNER_AT_POINTER, anchored
+ * to its pane so the focus returns there when it closes. */
 static int add_menu(void)
 {
     rmgui_layout_node_t catcher =
@@ -1448,7 +1448,7 @@ static int add_menu(void)
     node.focusable = 1;
     if (add_layer(&catcher, CELL_CATCHER, RMGUI_LAYOUT_PLACE_BELOW, 0u) != 0)
         return -1;
-    return add_layer(&node, CELL_MENU, RMGUI_LAYOUT_PLACE_AT_POINTER,
+    return add_layer(&node, CELL_MENU, RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER,
                      node_id(TAG_EXHIBIT, (unsigned)menu.pane));
 }
 
