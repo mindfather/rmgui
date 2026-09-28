@@ -200,7 +200,7 @@ typedef enum {
 #define RMGUI_FIELD_GLYPHS_CAP 8
 
 /* Longest deletion, in bytes, whose glyphs are kept for the wipe-out; a
- * longer deletion vanishes at once. */
+ * longer deletion, or one removing a '\n', vanishes at once. */
 #define RMGUI_FIELD_GLYPHS_GHOST_CAP 32
 
 /* One recorded edit: inserted bytes [at, at + length) of the current text,
@@ -229,10 +229,10 @@ typedef struct {
 /*
  * rmgui_field_input, and when the event changed the field's bytes, record
  * that edit in `glyphs` at age 0: the inserted bytes, and the deleted bytes
- * when there are at most RMGUI_FIELD_GLYPHS_GHOST_CAP of them. Recorded
- * spans follow later recorded edits; an edit inside or across a span
- * retires it. NULL glyphs, self, layout or in yields an all-zero result and
- * changes nothing.
+ * when there are at most RMGUI_FIELD_GLYPHS_GHOST_CAP of them and none is
+ * '\n' (a deletion joining rows vanishes at once). Recorded spans follow
+ * later recorded edits; an edit inside or across a span retires it. NULL
+ * glyphs, self, layout or in yields an all-zero result and changes nothing.
  */
 rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgui_field_t *self,
                                               rmgui_field_layout_t *layout, rmgui_rect_t rect,

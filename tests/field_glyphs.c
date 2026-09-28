@@ -485,6 +485,43 @@ static void check_bounds(void)
 }
 
 /*
+ * A deletion that removes a line break records no ghost: the joined rows
+ * paint as rmgui_field_paint of the shorter text at once. Covers a
+ * backspace at a row start and a selection crossing the break. Catches a
+ * '\n' kept in a ghost, which the font draws as a missing-glyph box.
+ */
+static void check_line_break_ghost(void)
+{
+    static const rmgui_rect_t LINES = {8, 4, 220, 70};
+    char detail[128];
+
+    rig_init(&g_rig, "ab\ncd", LINES, 2);
+    press(&g_rig, RMGUI_INPUT_KEY_LEFT, 0);
+    press(&g_rig, RMGUI_INPUT_KEY_LEFT, 0);
+    press(&g_rig, RMGUI_INPUT_KEY_BACKSPACE, 0);
+    (void)rmgui_field_glyphs_step(&g_rig.glyphs, 20);
+    paint_static(&g_rig, &g_a, RMGUI_FIELD_CARET_HIDDEN);
+    paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_HIDDEN);
+    (void)snprintf(detail, sizeof detail, "text \"%s\", %d pixels differ at age 20", g_rig.text,
+                   differing(&g_a, &g_b, ALL));
+    expect(strcmp(g_rig.text, "abcd") == 0 && same(&g_a, &g_b),
+           "a backspaced line break paints a ghost", detail);
+
+    rig_init(&g_rig, "ab\ncd", LINES, 2);
+    press(&g_rig, RMGUI_INPUT_KEY_LEFT, 0);
+    for (int i = 0; i < 3; ++i)
+        press(&g_rig, RMGUI_INPUT_KEY_LEFT, RMGUI_INPUT_MOD_SHIFT);
+    press(&g_rig, RMGUI_INPUT_KEY_BACKSPACE, 0);
+    (void)rmgui_field_glyphs_step(&g_rig.glyphs, 20);
+    paint_static(&g_rig, &g_a, RMGUI_FIELD_CARET_HIDDEN);
+    paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_HIDDEN);
+    (void)snprintf(detail, sizeof detail, "text \"%s\", %d pixels differ at age 20", g_rig.text,
+                   differing(&g_a, &g_b, ALL));
+    expect(strcmp(g_rig.text, "ad") == 0 && same(&g_a, &g_b),
+           "a deleted selection across a line break paints a ghost", detail);
+}
+
+/*
  * Steps compose: step(a) then step(b) leaves the record and the paint that
  * step(a + b) leaves, for splits inside and across the duration, and a
  * huge step retires everything. step reports 0 with nothing animating or
@@ -671,13 +708,14 @@ int main(int argc, char **argv)
     check_record();
     check_ghost_order();
     check_bounds();
+    check_line_break_ghost();
     check_split();
     check_wrapped();
     check_refusals();
     teardown();
     if (failures != 0)
         return 1;
-    printf("field_glyphs: rest identity, wipe, land, ghosts, record, bounds and split "
-           "contract PASS\n");
+    printf("field_glyphs: rest identity, wipe, land, ghosts, record, bounds, line break and "
+           "split contract PASS\n");
     return 0;
 }

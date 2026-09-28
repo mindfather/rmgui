@@ -182,7 +182,8 @@ static void glyph_insert(rmgui_field_glyphs_t *g, unsigned at, const rmgui_field
  * `gone`) by `inserted` bytes. Recorded spans after the edit move with it; a
  * span the edit reaches into is retired. A ghost at `at` moves past the
  * inserted bytes and stays left of this edit's ghost, a ghost at
- * `at + removed` right of it. */
+ * `at + removed` right of it. Removed bytes holding a '\n' leave no ghost:
+ * the font would draw the line break as a glyph. */
 static void glyphs_note(rmgui_field_glyphs_t *g, uint32_t at, uint32_t removed,
                         const char *gone, uint32_t inserted)
 {
@@ -211,7 +212,8 @@ static void glyphs_note(rmgui_field_glyphs_t *g, uint32_t at, uint32_t removed,
         ++i;
     }
     memset(&glyph, 0, sizeof glyph);
-    if (removed > 0 && removed <= RMGUI_FIELD_GLYPHS_GHOST_CAP) {
+    if (removed > 0 && removed <= RMGUI_FIELD_GLYPHS_GHOST_CAP &&
+        memchr(gone, '\n', removed) == NULL) {
         glyph.at = at + inserted;
         glyph.ghost_length = (uint8_t)removed;
         memcpy(glyph.ghost, gone, removed);
