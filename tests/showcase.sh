@@ -1485,6 +1485,41 @@ for scale in 100 200; do
 done
 [ "$damage_narrow" -gt 0 ] || fail "damage: no frame of $damage_frames painted less than the sheet"
 
+# A clocked state an input starts and one advance carries to rest: the
+# SLIDER thumb's glide after a key, the TEXT_FIELD glyph motion and caret
+# phase after an edit, a DISABLED element's refusal shake, a WINDOW desktop
+# lift after a title drag. The input's frame paints the state in flight and
+# the advance's frame must paint it at rest. Catches a clock that damages
+# the sheet only while its wake after the step says it still moves (the
+# glide's advance painting nothing).
+n=0
+for script in \
+    "--page 2 --click live --leave --advance 600 --key right --advance 150" \
+    "--page 4 --click live --leave --advance 600 --text a --advance 400 --text b --advance 1000" \
+    "--page 0 --click disabled-toggle --leave --advance 600 --click live --leave --advance 2000" \
+    "--page 6 --leave --advance 600 --drag desk-title-notes @40,30 --leave --advance 3000"; do
+    n=$((n + 1))
+    # shellcheck disable=SC2086
+    $runner --damage-check $script > "$out/damage-settle-$n.txt" ||
+        fail "damage: a state settled inside one advance left a frame unlike the whole repaint ($script)"
+done
+
+# The TAB page's panel shelf under a translucent tab border (alpha 96, set
+# through the Settings window's TAB group): a panel tab's hover glow damages
+# part of the panel node, and the shelf's rule must not blend again over
+# pixels the frame did not clear. Catches a shelf painted to its whole strip
+# rather than to the frame's damage.
+show damage-tab-vars --page 5 --click settings --receipt ||
+    fail "damage: the TAB page's Settings rows could not be read"
+border=$(sed -n 's/^rmgui-showcase: VAR index=\([0-9]*\) field=tab\.border .*/\1/p' \
+    "$out/damage-tab-vars.txt")
+[ -n "$border" ] || fail "damage: the TAB group has no tab.border row"
+# shellcheck disable=SC2086
+$runner --damage-check --page 5 --click settings --var "$border,3,96" --click settings-close \
+    --leave --advance 600 --pointer panel-tab --advance 16 --advance 200 --leave --advance 16 \
+    --advance 600 > "$out/damage-tab-border.txt" ||
+    fail "damage: a frame under a translucent tab border differs from the whole repaint"
+
 # ------------------------------------------------- 4. the public surface
 # A full record drops identifiers, which would otherwise surface below as
 # unexhibited names without their cause.

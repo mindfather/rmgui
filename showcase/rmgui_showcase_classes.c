@@ -1474,7 +1474,8 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
         resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab) != 0)
         return;
     part_rects(ROLE_SPECIMEN, SPEC_PANEL_TAB, parts, PANEL_TABS);
-    SHOW(rmgui_tab_paint_shelf)(&g.fb, &tab, strip, strip, parts[selected]);
+    SHOW(rmgui_tab_paint_shelf)(&g.fb, &tab, strip, rmgui_rect_intersect(strip, g.paint_damage),
+                                parts[selected]);
 }
 
 /* ------------------------------------------------------------ readout */

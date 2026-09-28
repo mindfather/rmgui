@@ -140,6 +140,10 @@
      * reports 0. */
     var presentWhole = true;
     var damageRect = module._malloc(16);
+    if (damageRect === 0) {
+      report('failed', 'the RMGui showcase module is out of memory');
+      return;
+    }
     function presentSheet() {
       var changed = module._rmgui_showcase_damage(damageRect, damageRect + 4, damageRect + 8,
                                                   damageRect + 12);
@@ -151,6 +155,12 @@
         context.putImageData(sheetImage(), 0, 0, rect[0], rect[1], rect[2], rect[3]);
       }
     }
+    /* A restored context starts cleared: the next present puts the whole
+     * sheet. */
+    canvas.addEventListener('contextrestored', function () {
+      presentWhole = true;
+      kick();
+    });
 
     function sheetImage() {
       var base = module._rmgui_showcase_pixels();

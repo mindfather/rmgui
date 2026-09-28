@@ -1105,12 +1105,13 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
     unsigned (*step)(uint16_t) = NULL;
     unsigned page_wake = 0;
     unsigned anim_wake = 0;
-    unsigned moving = g.page_wake;
+    unsigned moving;
     uint32_t left = dt_ms;
 
     if (!g.ready)
         return 0;
     step = PAGES[g.page].hooks->advance;
+    moving = step != NULL ? step(0) : 0u;
     /* The hooks take at most UINT16_MAX ms per call: dt_ms / UINT16_MAX + 1
      * turns at most. */
     do {
@@ -1127,7 +1128,6 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
     if (step != NULL && moving != 0 &&
         !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD))
         damage_full();
-    g.page_wake = page_wake;
     return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());
 }
 

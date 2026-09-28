@@ -613,9 +613,6 @@ struct showcase_state {
      * frame since rmgui_showcase_damage last read it; empty: none. */
     rmgui_rect_t frame_damage;
     rmgui_rect_t presented;
-    /* The live page's advance hook's wake at the last
-     * rmgui_showcase_advance. */
-    unsigned page_wake;
     /* What the last paint read, for the next frame to compare: 0 before
      * the first paint; the caret's blink phase; the arrangement's key; each
      * ROLE_TEXT node's text key. */
