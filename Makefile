@@ -25,11 +25,19 @@
 #   make check-lib      all five archives, then the installed header set and
 #                       the symbol namespace of native, wasm and wasm-eh
 #   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
-#                       host; its faces are linked in, so it runs from any
-#                       directory
+#                       host, a script driver that prints receipts and
+#                       writes sheets (the check-showcase oracle; it opens
+#                       no window); its faces are linked in, so it runs
+#                       from any directory
 #   make showcase-windows  build/windows-x86_64/rmgui-showcase.exe: the
 #                       same CLI host, statically linked against the
 #                       windows-x86_64 archives
+#   make showcase-x11   build/native/rmgui-showcase-window: the showcase in
+#                       an X11 desktop window (links libX11, found with
+#                       pkg-config x11)
+#   make showcase-win32 build/windows-x86_64/rmgui-showcase-window.exe: the
+#                       showcase in a Win32 desktop window, statically
+#                       linked; it imports only system DLLs
 #   make showcase-web   build/showcase-web/: the showcase as a static page
 #                       (index.html, rmgui.js, rmgui-showcase.js/.wasm,
 #                       licenses/) linked from build/wasm-eh
@@ -37,6 +45,10 @@
 #                       interactions, quiet pointer moves, damaged frames
 #                       (each checked against a whole repaint) and its coverage
 #                       of build/native's whole public surface
+#   make check-window   the X11 window host under Xvfb (/usr/bin/Xvfb,
+#                       display :57): its pixels, input, idle CPU, resize and
+#                       file dialogs against the CLI host; run locally, not
+#                       in CI
 #   make compile-commands  compile_commands.json for clangd: every source's
 #                       native compile flags plus the staged
 #                       build/native/include, which it stages first
@@ -593,7 +605,11 @@ $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o) \
                   $(X)/obj/showcase/faces.o
 
-$(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS)
+# A static pattern rule: $(X)/obj/%.o, the library's rule, also matches
+# these paths, and GNU make would take it on a tree whose headers are not
+# staged yet.
+X_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o)
+$(X_SHOWCASE_SRC_OBJS): $(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS)
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
 	    -MMD -MP -c $< -o $@
@@ -605,6 +621,45 @@ $(X)/obj/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 $(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
                          Makefile
 	$(WINDOWS_CC) -static -o $@ $(X_SHOWCASE_OBJS) $(X_LINK)
+
+# The window hosts: the showcase sources and faces with a desktop platform
+# host in place of the CLI driver. They live in showcase/window/, outside
+# the showcase/*.c set check-showcase requires a native object for. X11 links libX11 as pkg-config
+# reports it (read only when these rules run); Win32 links the system DLLs
+# MinGW ships import libraries for, statically otherwise, as a GUI-subsystem
+# program with a wide-character main. Both are linked stripped (-s): the
+# showcase archives carry both hosts under the publisher's 2 MiB asset cap.
+PKG_CONFIG = pkg-config
+X11_CFLAGS = $(shell $(PKG_CONFIG) --cflags x11)
+X11_LIBS = $(shell $(PKG_CONFIG) --libs x11)
+N_WINDOW_OBJS = $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/window/rmgui_host_x11.o \
+                $(N)/showcase/faces.o
+X_WINDOW_OBJS = $(SHOWCASE_SRCS:%.c=$(X)/obj/%.o) \
+                $(X)/obj/showcase/window/rmgui_host_win32.o $(X)/obj/showcase/faces.o
+
+$(N)/showcase/window/rmgui_host_x11.o: showcase/window/rmgui_host_x11.c $(N_HEADERS)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) $(X11_CFLAGS) -I$(N)/include \
+	    -MMD -MP -c $< -o $@
+
+$(X)/obj/showcase/window/rmgui_host_win32.o: showcase/window/rmgui_host_win32.c \
+                                              $(X_HEADERS)
+	@mkdir -p $(@D)
+	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
+	    -MMD -MP -c $< -o $@
+
+$(N)/rmgui-showcase-window: $(N_WINDOW_OBJS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) -s -o $@ $(N_WINDOW_OBJS) $(N_LINK) $(X11_LIBS)
+
+$(X)/rmgui-showcase-window.exe: $(X_WINDOW_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
+                                Makefile
+	$(WINDOWS_CC) -static -s -mwindows -municode -o $@ $(X_WINDOW_OBJS) $(X_LINK) \
+	    -luser32 -lgdi32 -lcomdlg32
+
+# The window gate's probe: plain Xlib (no XTest), no library.
+$(N)/window-probe: tests/window_probe.c
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(X11_CFLAGS) -o $@ tests/window_probe.c $(X11_LIBS)
 
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
@@ -634,10 +689,18 @@ check-showcase: showcase-native $(SHOWCASE_FACES)
 	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
 	    $(N)/rmgui-showcase --quiet-check --damage-check
 
+check-window: showcase-native showcase-x11 $(N)/window-probe
+	sh tests/window.sh $(N)/window-check $(N)/rmgui-showcase-window \
+	    $(N)/rmgui-showcase $(N)/window-probe
+
 clean:
 	rm -rf build
 
 showcase-windows: $(X)/rmgui-showcase.exe
+
+showcase-x11: $(N)/rmgui-showcase-window
+
+showcase-win32: $(X)/rmgui-showcase-window.exe
 
 # The compile database for clangd and any other compile_commands.json
 # reader: every source that builds into build/native, with rmgui.mk's
@@ -646,6 +709,7 @@ showcase-windows: $(X)/rmgui-showcase.exe
 # before the database names them. Convenience only - the build never
 # reads it.
 COMPILE_COMMAND_SRCS = $(CKDL_SRCS) $(RMGUI_SRCS) $(SHOWCASE_CLI_SRCS) \
+                       showcase/window/rmgui_host_x11.c tests/window_probe.c \
                        tests/consumer.c tests/kernel.c tests/faces.c \
                        tests/stb_provider.c $(CONFORMANCE_SRCS) \
                        $(FX_TESTS:%=tests/%.c)
@@ -669,6 +733,7 @@ docs:
 .PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \
         check-wasm check-wasm-eh check-native-san check-lib \
         showcase-native showcase-web showcase-windows check-showcase \
+        showcase-x11 showcase-win32 check-window \
         compile-commands docs clean
 .DELETE_ON_ERROR:
 
@@ -680,6 +745,8 @@ docs:
          $(N_CONFORMANCE_OBJS:.o=.d) $(W_CONFORMANCE_OBJS:.o=.d) \
          $(E_CONFORMANCE_OBJS:.o=.d) \
          $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
+         $(N)/showcase/window/rmgui_host_x11.d \
+         $(X)/obj/showcase/window/rmgui_host_win32.d \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
          $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
          $(W)/tests/stb_provider.d $(E)/tests/consumer.d \

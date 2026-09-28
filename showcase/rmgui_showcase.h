@@ -8,13 +8,18 @@
  * rmgui_style_resolve, which is what makes the page the library's own index
  * instead of a picture of it.
  *
- * Two platform hosts drive this API and both are thin:
+ * Four platform hosts drive this API and all are thin:
  *   - showcase/rmgui_host_cli.c — a script driver: argv in, receipt lines
- *     and raw sheet bytes out, a pure function of the arguments;
+ *     and raw sheet bytes out, a pure function of the arguments; it opens no
+ *     window and is the oracle the gates compare with;
  *   - web/rmgui.js — boot, canvas presentation and pointer/key forwarding
- *     only: no style parsing, no layout, no DOM program UI.
- * Presentation and input arrive through the exported entry points, so no
- * windowing dependency is needed to show or prove the surface.
+ *     only: no style parsing, no layout, no DOM program UI;
+ *   - showcase/window/rmgui_host_x11.c and rmgui_host_win32.c — a desktop
+ *     window each (Xlib; user32, gdi32 and comdlg32), with the browser
+ *     host's key numbering, frame pacing and transports.
+ * Presentation and input arrive through the exported entry points, so the
+ * surface needs no windowing dependency to be shown or proved; only a
+ * window host links one.
  *
  * Bounding: the whole vocabulary on one page needs more than RMGUI_LAYOUT_MAX_NODES
  * nodes, so the surface is paged — one page per style class, the

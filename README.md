@@ -44,6 +44,32 @@ elements, then effects.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`) for browsing in a browser.
 
+## Running the showcase
+
+Three kinds of host drive the same showcase core (`showcase/`):
+
+* `rmgui-showcase` (`.exe` on Windows) is the scripted test host: it
+  opens no window, applies its arguments as an interaction script and
+  prints receipts or writes raw RGBA sheets (`--help` lists the script).
+  `check-showcase` and every pixel gate compare against it.
+* `rmgui-showcase-window` (`.exe` on Windows) opens the showcase in a
+  desktop window: `make showcase-x11` builds it for X11
+  (`build/native/`, links libX11; Wayland sessions run it through
+  XWayland) and `make showcase-win32` for Windows
+  (`build/windows-x86_64/`, static, system DLLs only). Run it with no
+  arguments, or `--page N` to open page N and `--import PATH` to start
+  with a style declaration. The UI scale follows the desktop (Xft.dpi on
+  X11, the monitor's DPI on Windows). Settings > INTERFACE import and
+  export open the system file picker (kdialog, else zenity, on X11);
+  without either tool on X11, export writes the file into the working
+  directory and import takes a pasted declaration (Ctrl+V).
+* the browser page from `make showcase-web`.
+
+`make check-window` runs the X11 window under Xvfb (display `:57`)
+against the scripted host: pixels of every page, input, clipboard, idle
+CPU, animation timing, resize and the file dialogs through stub tools.
+It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
+
 ## Gates (each script's header comment states its full contract)
 
 | Gate | Proves |
@@ -53,6 +79,7 @@ elements, then effects.
 | `make check-wasm` / `check-wasm-eh` | the same archive through emcc on both longjmp lowerings |
 | `make check-showcase` | receipts, live states, scripted interactions, exhibit completeness: every public symbol demonstrated or red; its PASS line reports the page, interaction and surface counts |
 | `make windows-x86_64` | MinGW archive; headers + consumer links (PE images linked, not executed) |
+| `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
 `check-showcase` by construction; a header drifting from the staged set
@@ -64,15 +91,17 @@ Tagged builds at
 <https://git.youssefamahmoud.com/mindfather/rmgui/releases>: five static
 library archives (native, native-san, wasm, wasm-eh, windows-x86_64),
 three showcase archives (showcase-web, the static page;
-showcase-linux-x86_64 and showcase-windows-x86_64, the CLI host, which
-needs no other file) plus `SHA256SUMS`, built by the tag run from one
-checkout. The browser showcase is also attached to every packages run.
+showcase-linux-x86_64 and showcase-windows-x86_64, each holding the
+desktop window `rmgui-showcase-window` and the scripted host
+`rmgui-showcase`, which need no other file; the Linux window needs
+libX11) plus `SHA256SUMS`, built by the tag run from one checkout. The browser showcase is also attached to every packages run.
 
 ## Building
 
 `make native wasm wasm-eh native-san windows-x86_64 showcase-native
-showcase-web showcase-windows` — one GNU make, one checkout, pinned
-toolchains in CI.
+showcase-web showcase-windows showcase-x11 showcase-win32` — one GNU
+make, one checkout, pinned toolchains in CI (`showcase-x11` also needs
+libX11's headers and pkg-config).
 `make compile-commands` writes `compile_commands.json` for clangd, with
 the staged `build/native/include` the tests and showcase include;
 `make docs` renders this README and the public headers' contract comments
