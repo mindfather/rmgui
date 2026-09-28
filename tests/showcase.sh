@@ -12,7 +12,9 @@
 #      focus, selection and the DISABLED toggle, its pixels follow each set,
 #      and Tab alone reaches it;
 #   3. the scripted interactions (x-*) reach every behaviour a static page
-#      cannot show, each with the receipt it must produce;
+#      cannot show, each with the receipt it must produce, and a pointer move
+#      the surface reports quiet repaints nothing, whether its frame is
+#      painted or skipped;
 #   4. every public function, enum constant and value macro of the target —
 #      read from its archive and its preprocessed umbrella header, never
 #      listed here — is named by an EXHIBIT line of some run, every EXHIBIT
@@ -1351,6 +1353,74 @@ for gate in tests/showcase.d/*.sh; do
     . "./$gate"
 done
 
+# ---------------------------------------------- 3c. quiet pointer moves
+# A --pointer move the surface reports quiet must repaint nothing, and a
+# host that skips its frame must end where one that painted it does. Every
+# page at scale 100, and pages 0 and 17 at scale 200, take a pointer sweep
+# over the sheet (a grid; a Tab step in the middle of every other row, so
+# the moves after it rest on the element the key found them over, and the
+# clock between rows) twice: with --quiet-check, which paints each quiet
+# move's frame and fails unless the sheet's bytes are unchanged, and with
+# --quiet-skip, which paints none of them, as the browser does; the two
+# runs' receipts, their sheets after every Tab step and their final sheets
+# must be identical. Catches a quiet verdict on a move that changed a
+# hover, an element's state, the input line or a pointer-following painter
+# (a stale frame), and a skipped frame the next event can tell from a
+# painted one (the input line's trail). The runs follow the scripted
+# interactions' runner, so --quiet-check there holds every scripted
+# --pointer to the same check.
+# sweep_args <width> <height> <step> <sheet-prefix>: the sweep's arguments
+sweep_args() {
+    awk -v w="$1" -v h="$2" -v step="$3" -v sheet="$4" 'BEGIN {
+        row = 0
+        tabs = 0
+        for (y = step / 2; y < h; y += step) {
+            for (x = step / 4; x < w; x += step / 2) {
+                printf(" --pointer %d,%d", x, y)
+                if (row % 2 == 1 && x < w / 2 && x + step / 2 >= w / 2)
+                    printf(" --key tab --sheet %s-%d.raw", sheet, ++tabs)
+            }
+            printf(" --advance 40")
+            ++row
+        }
+        printf(" --receipt --sheet %s-end.raw --quiet-counts", sheet)
+    }'
+}
+quiet_moves=0
+quiet_skipped=0
+for run in $(seq 0 $((pages - 1)) | sed 's/$/:100/') 0:200 17:200; do
+    page=${run%:*}
+    scale=${run#*:}
+    w=$((1180 * scale / 100))
+    h=$((760 * scale / 100))
+    name=q-$page-$scale
+    for mode in check skip; do
+        # shellcheck disable=SC2046,SC2086
+        $runner --size "${w}x$h" --scale "$scale" --page "$page" "--quiet-$mode" \
+            $(sweep_args "$w" "$h" $((80 * scale / 100)) "$out/$name-$mode") \
+            > "$out/$name-$mode.txt" ||
+            fail "quiet: page $page at $scale: the --quiet-$mode run failed (a quiet move repainted the sheet?)"
+    done
+    counts=$(sed -n 's/^rmgui-showcase: QUIET mode=check moves=\([0-9]*\) quiet=\([0-9]*\) checked=\([0-9]*\)$/\1 \2 \3/p' \
+        "$out/$name-check.txt")
+    # shellcheck disable=SC2086
+    set -- $counts
+    [ "$#" = 3 ] && [ "$2" = "$3" ] ||
+        fail "quiet: page $page at $scale: the check run verified '$counts' (moves quiet checked)"
+    grep -q "^rmgui-showcase: QUIET mode=skip moves=$1 quiet=$2 checked=0\$" "$out/$name-skip.txt" &&
+        [ "$(grep -v '^rmgui-showcase: QUIET ' "$out/$name-check.txt")" = \
+          "$(grep -v '^rmgui-showcase: QUIET ' "$out/$name-skip.txt")" ] ||
+        fail "quiet: page $page at $scale: skipping the quiet frames changed the receipt"
+    for sheet in "$out/$name-check-"*.raw; do
+        cmp -s "$sheet" "$out/$name-skip-${sheet##*-check-}" ||
+            fail "quiet: page $page at $scale: skipping the quiet frames changed sheet ${sheet##*-check-}"
+    done
+    quiet_moves=$((quiet_moves + $1))
+    quiet_skipped=$((quiet_skipped + $2))
+    rm -f "$out/$name-check-"*.raw "$out/$name-skip-"*.raw
+done
+[ "$quiet_skipped" -gt 0 ] || fail "quiet: no pointer move of the sweep was quiet"
+
 # ------------------------------------------------- 4. the public surface
 # A full record drops identifiers, which would otherwise surface below as
 # unexhibited names without their cause.
@@ -1383,7 +1453,7 @@ enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')
 macros=$(wc -l < "$out/surface-macros.txt" | tr -d ' ')
 surface=$(wc -l < "$out/surface.txt" | tr -d ' ')
 
-printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 unexhibited\n' \
+printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 unexhibited; %s of %s swept pointer moves quiet\n' \
     "$pages" "$class_page_count" "$class_count" "$kind_count" "$state_count" \
     "$max_nodes" "$max_open" "$NODE_CAP" "$scripted" "$functions" "$enums" "$macros" \
-    "$surface"
+    "$surface" "$quiet_skipped" "$quiet_moves"

@@ -599,6 +599,16 @@ const char *rmgui_showcase_hotspot_line(int index);
 
 /* Input. Coordinates are sheet pixels; the host owns state selection. */
 void rmgui_showcase_pointer_move(int x, int y);
+/*
+ * rmgui_showcase_pointer_move, then whether the next rmgui_showcase_frame
+ * can paint anything other than a frame taken just before the move would:
+ * 0 when it would paint the same bytes (the move is quiet; a host whose
+ * sheet is current may skip that frame), 1 when it may differ. A move is
+ * quiet only when no button, pan or Settings window is involved, it stays
+ * on the element it was over and leaves that element's state unchanged,
+ * and no painter of the live page reads the pointer at either end.
+ */
+int rmgui_showcase_pointer_move_repaints(int x, int y);
 /* The primary button at sheet pixel (x, y): 1 pressed, 0 released. */
 void rmgui_showcase_pointer_button(int x, int y, int down);
 /*

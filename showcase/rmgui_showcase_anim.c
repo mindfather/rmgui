@@ -84,10 +84,13 @@ typedef struct {
 static struct {
     anim_slot_t slots[ANIM_SLOTS];
     unsigned fallbacks; /* plain paints of an element with a visual, since init */
-    /* Sheet-sized; allocated while a slot is in use or page code painted
-     * through it this frame (host_used). While `staged`, g.fb holds it and
-     * this holds the sheet. */
+    /* Sheet-sized; allocated by the first element or page painting through
+     * it, and kept while the sheet's size and the live page (scratch_page)
+     * stay those it was fitted for. Every pixel read from it is written
+     * earlier in the same frame. While `staged`, g.fb holds it and this
+     * holds the sheet. */
     rmgui_fb_t scratch;
+    int scratch_page;
     int staged;
     int host_used;
     anim_paint_t element; /* the element being painted */
@@ -459,6 +462,7 @@ static int layer_fit(rmgui_layer_t *layer, rmgui_rect_t rect)
 /* The scratch at the sheet's size; 0, or -1 when it cannot be had. */
 static int scratch_fit(void)
 {
+    an.scratch_page = g.page;
     if (an.scratch.width == g.fb.width && an.scratch.height == g.fb.height)
         return 0;
     if (an.scratch.pixels == NULL)
@@ -826,7 +830,9 @@ void anim_lift_close(void)
 
 void anim_frame_done(void)
 {
-    if (active_count() == 0 && !an.host_used)
+    if (active_count() == 0 && !an.host_used &&
+        (an.scratch.width != g.fb.width || an.scratch.height != g.fb.height ||
+         an.scratch_page != g.page))
         rmgui_fb_free(&an.scratch);
     an.host_used = 0;
 }

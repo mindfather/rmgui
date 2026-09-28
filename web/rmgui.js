@@ -9,9 +9,10 @@
  * platform shim:
  *
  *   1. boot          — instantiate rmgui-showcase.js and size the module;
- *   2. present       — step the host's clock and blit the exported RGBA8
- *                      framebuffer into the canvas, only while the host's
- *                      wake says a frame changes or an event asked for one;
+ *   2. present       — step the host's clock and hand the canvas the RGBA8
+ *                      framebuffer where it lies in the module's memory,
+ *                      only while the host's wake says a frame changes or
+ *                      an event that may change one asked for it;
  *   3. forward       — hand pointer, context-click, key and command events
  *                      to the C entry points;
  *   4. deliver       — when the in-canvas EXPORT control produces a verified
@@ -71,7 +72,13 @@
   function boot(module) {
     var width;
     var height;
-    var image;
+    /* An ImageData over the framebuffer's bytes in the module's memory: the
+     * canvas reads the pixels where the host painted them. It is made again
+     * whenever the sheet's size, its base or the memory's buffer (which a
+     * memory growth replaces) differs from the one it was made over. */
+    var image = null;
+    var imageBuffer = null;
+    var imageBase = 0;
     var context = canvas.getContext('2d', {alpha: false});
     /*
      * The frame loop's state. `due` is the wake the last presented frame
@@ -123,7 +130,19 @@
       canvas.height = height;
       canvas.style.width = width / dpr + 'px';
       canvas.style.height = height / dpr + 'px';
-      image = context.createImageData(width, height);
+    }
+
+    function sheetImage() {
+      var base = module._rmgui_showcase_pixels();
+      var buffer = module.HEAPU8.buffer;
+      if (image === null || imageBuffer !== buffer || imageBase !== base ||
+          image.width !== width || image.height !== height) {
+        image = new ImageData(new Uint8ClampedArray(buffer, base, width * height * 4),
+                              width, height);
+        imageBuffer = buffer;
+        imageBase = base;
+      }
+      return image;
     }
 
     function adopt() {
@@ -222,7 +241,6 @@
      * change N ms away (the caret's blink), or nothing until an event.
      */
     function present(now) {
-      var base;
       var wake;
       var dt = last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
       scheduled = false;
@@ -236,12 +254,10 @@
       if (module._rmgui_showcase_width() !== width ||
           module._rmgui_showcase_height() !== height) {
         /* The host re-arranged at a new size: the blit target follows it
-         * before a single pixel is copied. */
+         * before a single pixel is presented. */
         follow(ratio());
       }
-      base = module._rmgui_showcase_pixels();
-      image.data.set(module.HEAPU8.subarray(base, base + width * height * 4));
-      context.putImageData(image, 0, 0);
+      context.putImageData(sheetImage(), 0, 0);
       deliver();
       syncClipboard();
       ++presented;
@@ -319,7 +335,9 @@
       importer.click();
     }
 
-    /* Every event hands its input to the host, then asks for one frame. The
+    /* Every event hands its input to the host, then asks for one frame,
+     * except a pointer move the host reports quiet: its frame would repaint
+     * the bytes the canvas already shows, or one already asked for. The
      * primary button is the pointer button; the middle one pans the
      * scrollable under it (the browser's autoscroll never starts over the
      * sheet); the secondary one is the context click, and the browser's own
@@ -328,8 +346,8 @@
     canvas.addEventListener('mousemove', function (event) {
       var point = at(event);
       module._rmgui_showcase_pointer_mods(modsOf(event));
-      module._rmgui_showcase_pointer_move(point.x, point.y);
-      settle();
+      if (module._rmgui_showcase_pointer_move_repaints(point.x, point.y) !== 0)
+        settle();
     });
     canvas.addEventListener('mousedown', function (event) {
       var point = at(event);

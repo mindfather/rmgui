@@ -767,6 +767,119 @@ void rmgui_showcase_pointer_move(int x, int y)
     route_move(x, y, settings_pointer(&in));
 }
 
+/* ------------------------------------------------------- quiet moves */
+
+/*
+ * Every field of g a pointer move reaching no Settings window, no exhibit
+ * cell and no held press can write: the pointer's routing, the input line,
+ * each element a move is delivered to, and what a delivery's result would
+ * change (a rebuild, a page, an emission, a focus, an edit, a copy). The
+ * pointer position itself is judged by pointer_paints_at.
+ */
+#define MOVE_WRITES(X)                                                           \
+    X(input) X(pointer_inside) X(pointer_down) X(hover_node) X(press_node)       \
+    X(hover_target) X(press_target) X(focus_target) X(hover_exhibit)             \
+    X(press_exhibit) X(focus_exhibit) X(structure_dirty) X(page) X(tabs)         \
+    X(bank_tabs) X(group_tabs) X(panel_tabs) X(live_selected) X(live_disabled)   \
+    X(choice_dropdown) X(button) X(slider) X(check) X(density) X(dropdown)       \
+    X(list) X(live_tab) X(menu) X(frame) X(activations) X(field_text)            \
+    X(field_entry) X(field_layout) X(field_glyphs) X(field_glyph_mode)           \
+    X(value_text) X(value_entry) X(value_layout) X(value_row) X(focus_id)        \
+    X(caret_epoch_ms) X(emissions) X(emission_count) X(edits)                    \
+    X(style_generation) X(export_serial) X(import_serial) X(clipboard_serial)
+#define MOVE_BYTES(field) +sizeof g.field
+#define MOVE_COPY(field)                                                         \
+    memcpy(out + at, &g.field, sizeof g.field);                                  \
+    at += sizeof g.field;
+
+enum { MOVE_STATE_BYTES = 0 MOVE_WRITES(MOVE_BYTES) };
+static unsigned char move_before[MOVE_STATE_BYTES];
+static unsigned char move_after[MOVE_STATE_BYTES];
+
+static void move_state(unsigned char *out)
+{
+    size_t at = 0;
+    MOVE_WRITES(MOVE_COPY)
+}
+
+/*
+ * 1 when a painter of the live page reads the pointer position at (x, y):
+ * the KERNEL probe and the OVERLAY hit-test line print it wherever it is;
+ * the WINDOW desktop's cursor and the BACKDROPS glow follow it inside their
+ * exhibit cells, so any exhibit rect counts.
+ */
+static int pointer_paints_at(int x, int y)
+{
+    const page_hooks_t *hooks = PAGES[g.page].hooks;
+    const rmgui_layout_snapshot_t *snapshot;
+    size_t i;
+
+    if (hooks == &KERNEL_PAGE || hooks == &OVERLAY_PAGE)
+        return 1;
+    if (hooks != &BACKDROPS_PAGE &&
+        !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW))
+        return 0;
+    snapshot = rmgui_layout_snapshot(&g.kernel);
+    if (snapshot == NULL)
+        return 1;
+    for (i = 0; i < snapshot->node_count; ++i) {
+        if (g.roles[i].role == ROLE_EXHIBIT && rect_contains(snapshot->nodes[i].rect, x, y))
+            return 1;
+    }
+    return 0;
+}
+
+/* 1 when a move delivered to `target` writes only state MOVE_WRITES holds. */
+static int target_is_plain(target_t target)
+{
+    switch (target) {
+    case TARGET_NONE:
+    case TARGET_HOST:
+    case TARGET_PAGE_STRIP:
+    case TARGET_BANK_STRIP:
+    case TARGET_LIVE:
+    case TARGET_PANEL_STRIP:
+    case TARGET_DENSITY:
+    case TARGET_LIST:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * A move is quiet when nothing it can write changed and no painter reads
+ * the pointer at either end: no press, pan or Settings window is involved
+ * (their state lives outside g), the pointer stays on the target it was on,
+ * and every MOVE_WRITES field is byte-identical. The input line's trail may
+ * have been restarted for this frame with the same content; a quiet move
+ * puts its frame mark back, so the trail of the next event is the one it
+ * would get after a painted frame.
+ */
+int rmgui_showcase_pointer_move_repaints(int x, int y)
+{
+    int from_x = g.pointer_x;
+    int from_y = g.pointer_y;
+    unsigned trail_frame = g.input.trail_frame;
+    unsigned moved_frame;
+
+    if (!g.ready || g.pointer_down || g.press_target != TARGET_NONE || pan.held ||
+        settings_is_shown() || !target_is_plain(g.hover_target) ||
+        pointer_paints_at(from_x, from_y) || pointer_paints_at(x, y)) {
+        rmgui_showcase_pointer_move(x, y);
+        return 1;
+    }
+    move_state(move_before);
+    rmgui_showcase_pointer_move(x, y);
+    moved_frame = g.input.trail_frame;
+    g.input.trail_frame = trail_frame;
+    move_state(move_after);
+    if (memcmp(move_before, move_after, sizeof move_before) == 0)
+        return 0;
+    g.input.trail_frame = moved_frame;
+    return 1;
+}
+
 /* A press or release the Settings window's chrome took: no page element
  * holds the press. */
 static void end_page_press(int down)

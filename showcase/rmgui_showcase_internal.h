@@ -1137,8 +1137,9 @@ void paint_pattern(void);
  *                     them on the sheet. 0, or -1 when the element is to be
  *                     painted plainly (no close then needed); never inside
  *                     another open lift;
- *   anim_frame_done   after paint: releases the scratch while no slot is
- *                     in use and no page painted through it this frame;
+ *   anim_frame_done   after paint: while no slot is in use and no page
+ *                     painted through the scratch this frame, releases it
+ *                     unless it still fits the sheet's size and live page;
  *   anim_reset        releases every slot and the scratch.
  */
 void anim_sync(void);
