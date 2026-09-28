@@ -30,14 +30,17 @@
  * the sheet's pixels under the arranged rect in the layer's surface and
  * clears the rect to transparent, and its close swaps the two back, so the
  * surface holds the element and the sheet its own pixels again before the
- * composite; the moved direct path parks them in an element-sized scratch,
- * stages the sheet's pixels under the moved rect beneath the element, and
- * its close swaps the parked pixels back and moves the painted ones to the
- * moved rect. This equals painting into a separate sheet-sized copy
- * because every painter called while such a paint is open writes only
- * inside the element's arranged rect (library painters write inside
- * rect ∩ clip, and every node of the Settings window's tree is clipped to
- * its rect), and a glow or direct shadow cast meanwhile is kept inside it.
+ * composite (an element beyond the surface cap parks them in the scratch
+ * instead, which rmgui_layer_composite then composites, the layer lending
+ * only its shadow mask); the moved direct path parks them in an
+ * element-sized scratch, stages the sheet's pixels under the moved rect
+ * beneath the element, and its close swaps the parked pixels back and
+ * moves the painted ones to the moved rect. This equals painting into a
+ * separate sheet-sized copy because every painter called while such a
+ * paint is open writes only inside the element's arranged rect (library
+ * painters write inside rect ∩ clip, and every node of the Settings
+ * window's tree is clipped to its rect), and a glow or direct shadow cast
+ * meanwhile is kept inside it.
  * The Settings window paints as one group: every node of its overlay tree
  * goes through the window's one layer. Inside a group holding the sheet's
  * pixels, an element that needs them too paints plainly and counts a
@@ -89,6 +92,12 @@ typedef struct {
     rmgui_layer_t *layer;
     rmgui_rect_t rect;
     rmgui_fb_t *target; /* PAINT_SURFACE: where the layer wants the element */
+    /* PAINT_SURFACE of an element the layer's surface cannot hold: the
+     * element is painted into `source`, a view of the scratch, and
+     * rmgui_layer_composite puts it inside `clip` at the close. */
+    int composed;
+    rmgui_fb_t source;
+    rmgui_rect_t clip;
     /* PAINT_SURFACE and PAINT_MOVED: the sheet pixels under the arranged
      * rect, parked until the close. */
     rmgui_rect_t held;
@@ -125,8 +134,9 @@ typedef struct {
 static struct {
     anim_slot_t slots[ANIM_SLOTS];
     unsigned fallbacks; /* plain paints of an element with a visual, since init */
-    /* PAINT_MOVED's parked pixels: at least the largest arranged rect a
-     * frame moved, released after a frame that moved none. */
+    /* PAINT_MOVED's parked pixels, or a composed PAINT_SURFACE's element:
+     * at least the largest arranged rect a frame moved or composed,
+     * released after a frame that used none. */
     uint8_t *scratch;
     size_t scratch_bytes;
     int scratch_used;
@@ -559,15 +569,20 @@ static void block_move(plane_t p, rmgui_rect_t from, int dx, int dy)
     }
 }
 
-/* A layer exactly the size of `rect` at the sheet's scale; 0, or -1 when
- * the layer cannot hold it. */
+/* A layer the size of `rect`, each axis at most the surface cap
+ * round(RMGUI_LAYER_MAX_PX * scale / 100), at the sheet's scale; 0, or -1
+ * when it cannot be had. A rect beyond the cap is composed: its layer
+ * supplies only the shadow's mask. */
 static int layer_fit(rmgui_layer_t *layer, rmgui_rect_t rect)
 {
-    if (layer->scale_percent == g.scale_percent && layer->surface.width == rect.w &&
-        layer->surface.height == rect.h)
+    int cap = (RMGUI_LAYER_MAX_PX * g.scale_percent + 50) / 100;
+    int w = rect.w < cap ? rect.w : cap, h = rect.h < cap ? rect.h : cap;
+
+    if (layer->scale_percent == g.scale_percent && layer->surface.width == w &&
+        layer->surface.height == h)
         return 0;
     rmgui_layer_free(layer);
-    return SHOW(rmgui_layer_alloc)(layer, rect.w, rect.h, g.scale_percent);
+    return SHOW(rmgui_layer_alloc)(layer, w, h, g.scale_percent);
 }
 
 /* The scratch as `w` x `h` pixels (both > 0) in *out; 0, or -1 when it
@@ -804,10 +819,14 @@ static int cast_glow(anim_slot_t *slot, size_t index, const rmgui_layout_snapsho
  * paint's damage: the painters then draw at `rect` into g.fb and paint_close
  * puts the result on the sheet. The layer paints directly for a whole-pixel
  * translation at scale 1, rotation 0 and opacity 255, through its surface
- * otherwise. A surface or moved paint stages: it holds the sheet's pixels
- * under the rect until its close. p->bounds is bounded by `clip` alone. 0, or
- * -1 (p->mode PAINT_NONE: paint plainly) when it would stage inside a staged
- * paint, the scratch cannot be had, or the layer cannot hold the element.
+ * otherwise; an element the surface cap cannot hold is composed instead:
+ * the scratch takes the surface's part and rmgui_layer_composite the end's.
+ * A surface or moved paint stages: it holds the sheet's pixels under the
+ * rect until its close. p->bounds is bounded by `clip` alone. 0, or -1
+ * (p->mode PAINT_NONE: paint plainly) when it would stage inside a staged
+ * paint, the scratch cannot be had, the layer cannot be allocated, or the
+ * layer refuses the element (for a composed one: it exceeds
+ * RMGUI_LAYER_SOURCE_MAX_PX, or rmgui_layer_bounds refuses t or shadow).
  */
 static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *t,
@@ -832,11 +851,17 @@ static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
         return -1;
     if ((surface || shadow != NULL) && layer_fit(layer, rect) != 0)
         return -1;
+    p->composed = surface && (rect.w > layer->surface.width || rect.h > layer->surface.height);
+    if (p->composed && (rect.w > SHOW(RMGUI_LAYER_SOURCE_MAX_PX) ||
+                        rect.h > RMGUI_LAYER_SOURCE_MAX_PX ||
+                        rmgui_layer_bounds(rect, t, shadow, g.scale_percent).w == 0 ||
+                        scratch_fit(rect.w, rect.h, &scratch) != 0))
+        return -1;
     /* Direct inside a staged paint, it writes only the pixels that holds. */
     if (an.staged)
         clip = rmgui_rect_intersect(clip, an.held);
-    if (SHOW(rmgui_layer_begin)(layer, &g.fb, rect, rmgui_rect_intersect(clip, g.paint_damage),
-                                t, shadow, &out) != 0)
+    p->clip = rmgui_rect_intersect(clip, g.paint_damage);
+    if (!p->composed && SHOW(rmgui_layer_begin)(layer, &g.fb, rect, p->clip, t, shadow, &out) != 0)
         return -1;
     p->t = *t;
     p->shadowed = shadow != NULL;
@@ -849,12 +874,19 @@ static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
     }
     p->held = held;
     if (surface) {
-        /* The surface parks the sheet's pixels; the element paints over
+        /* The surface (composed: the scratch, cleared as begin clears the
+         * surface) parks the sheet's pixels; the element paints over
          * transparent, as it would into the surface. */
         p->mode = PAINT_SURFACE;
+        if (p->composed) {
+            p->source = (rmgui_fb_t){rect.w, rect.h, scratch.pixels};
+            memset(scratch.pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
+            out.fb = &p->source;
+        }
         p->target = out.fb;
         if (!rect_empty(held)) {
-            block_copy(plane_of(out.fb), held.x - rect.x, held.y - rect.y, plane_of(&g.fb), held);
+            block_copy(plane_of(p->target), held.x - rect.x, held.y - rect.y, plane_of(&g.fb),
+                       held);
             rmgui_fb_fill_rect(&g.fb, held, (rmgui_color_t){0, 0, 0, 0});
         }
     } else {
@@ -967,12 +999,18 @@ static void paint_close(anim_paint_t *p)
 
     switch (p->mode) {
     case PAINT_SURFACE:
-        /* The surface takes the element, the sheet its pixels back. */
+        /* The surface (composed: the scratch) takes the element, the sheet
+         * its pixels back. A composite refused at the close loses the
+         * element's frame and counts a fallback. */
         an.staged = 0;
         if (!rect_empty(p->held))
             block_swap(plane_of(&g.fb), p->held, plane_of(p->target), p->held.x - p->rect.x,
                        p->held.y - p->rect.y);
-        SHOW(rmgui_layer_end)(p->layer);
+        if (!p->composed)
+            SHOW(rmgui_layer_end)(p->layer);
+        else if (SHOW(rmgui_layer_composite)(p->layer, &g.fb, &p->source, p->rect, p->clip,
+                                             &p->t, p->shadowed ? &p->shadow : NULL) != 0)
+            ++an.fallbacks;
         break;
     case PAINT_MOVED:
         /* The scratch takes the element, the sheet its pixels back; then

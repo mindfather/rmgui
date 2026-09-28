@@ -1,15 +1,17 @@
 /*
  * layer.c — the direct path, the surface path with its affine composite,
- * and the cached distance-falloff shadow mask of layer.h. Integer-only Q16
- * fixed point: every intermediate that can exceed 31 bits is int64_t, and a
+ * and the cached distance-falloff shadow mask of layer.h, generated in
+ * tiles when the layer's mask cannot hold it. Integer-only Q16 fixed
+ * point: every intermediate that can exceed 31 bits is int64_t, and a
  * value that can be negative is divided through floor_div, never shifted.
  *
  * Magnitudes: a source region is at most LINE_MAX_PX + 2 px wide, a pivot
  * at most 32768 px, and each transform scale in [SCALE_MIN_Q16,
- * SCALE_MAX_Q16]. Source distance stays below 2^31.1 (Q16), destination
- * distance inside a composite box below 2^38.1 (Q16), and inverse-map
- * derivative at most 2^24: every product stays under 2^62.2. A mask
- * distance is below 2^14 doubled px, so its squares stay under 2^43.
+ * SCALE_MAX_Q16]. Source distance stays below 2^31.6 (Q16), destination
+ * distance inside a composite box below 2^38.6 (Q16), and inverse-map
+ * derivative at most 2^24: every product stays under 2^62.6. A mask
+ * distance is below 2^15.1 doubled px, so its squares, times 2^14, stay
+ * under 2^46.
  */
 #include "layer.h"
 
@@ -29,8 +31,9 @@
 
 /* The mask margin: the falloff reaches 0 at 3 * blur_px outside the rect. */
 #define MASK_MARGIN_PER_BLUR 3
-/* The longest mask line at the maximum caller scale. */
-#define LINE_MAX_PX (4 * RMGUI_LAYER_MAX_PX + 6 * (4 * RMGUI_LAYER_BLUR_MAX))
+/* The longest mask line: the largest source extent grown by the largest
+ * mask margin. */
+#define LINE_MAX_PX (RMGUI_LAYER_SOURCE_MAX_PX + 6 * (4 * RMGUI_LAYER_BLUR_MAX))
 
 enum { PHASE_IDLE, PHASE_DIRECT, PHASE_SURFACE };
 
@@ -391,7 +394,8 @@ _Static_assert(LINE_MAX_PX + 2 <= 65535, "a region coordinate outgrows 32-bit Q1
 /*
  * One composite: the source region of m put into dst through m with one
  * ink, inside box (affine_box inside the clip and dst). cover is
- * cover_table()'s for a tinted ink, else NULL.
+ * cover_table()'s for a tinted ink, else NULL. An interior_only pass admits
+ * only the samples whose every tap lies inside the region.
  */
 typedef struct {
     const rmgui_fb_t *src;
@@ -400,6 +404,7 @@ typedef struct {
     const ink_t *ink;
     const uint32_t *cover;
     box_t box;
+    int interior_only;
 } pass_t;
 
 /*
@@ -422,6 +427,7 @@ static pass_t pass_make(const rmgui_fb_t *dst, rmgui_rect_t clip, const rmgui_fb
     p.ink = ink;
     p.cover = cover;
     p.box = box_clip(affine_box(m), clip, dst->width, dst->height);
+    p.interior_only = 0;
     return p;
 }
 
@@ -450,8 +456,15 @@ static int pass_row(const pass_t *p, int64_t y, row_t *r)
     int64_t i0 = k0, i1 = k1;
     narrow(u, m->du_dx, margin, hi_u - 2 * margin, &i0, &i1);
     narrow(v, m->dv_dx, margin, hi_v - 2 * margin, &i0, &i1);
-    if (i0 >= i1)
+    if (i0 >= i1) {
+        if (p->interior_only)
+            return 0;
         i0 = i1 = k1;
+    }
+    if (p->interior_only) {
+        k0 = i0;
+        k1 = i1;
+    }
     r->a0 = p->box.x0 + k0;
     r->a1 = p->box.x0 + k1;
     r->b0 = p->box.x0 + i0;
@@ -662,6 +675,28 @@ static void span_fused(const pass_t *s, const row_t *sr, const pass_t *e, const 
     }
 }
 
+/* Puts every row of pass p into dst. */
+static void pass_rows(rmgui_fb_t *dst, const pass_t *p)
+{
+    for (int64_t y = p->box.y0; y < p->box.y1; ++y) {
+        row_t r;
+        if (pass_row(p, y, &r))
+            pass_span(p, &r, dst->pixels + (size_t)y * (size_t)dst->width * 4u, INT64_MIN,
+                      INT64_MAX);
+    }
+}
+
+/* 1 when some row of pass p samples its source. */
+static int pass_samples(const pass_t *p)
+{
+    for (int64_t y = p->box.y0; y < p->box.y1; ++y) {
+        row_t r;
+        if (pass_row(p, y, &r))
+            return 1;
+    }
+    return 0;
+}
+
 /* Puts the source region of `m` into dst through `m`, inside clip. */
 static void composite(rmgui_fb_t *dst, rmgui_rect_t clip, const rmgui_fb_t *src,
                       const affine_t *m, rmgui_layer_filter_t filter, const ink_t *ink)
@@ -676,12 +711,7 @@ static void composite(rmgui_fb_t *dst, rmgui_rect_t clip, const rmgui_fb_t *src,
         composite_translate(dst, p.box, src, m, ink, p.cover);
         return;
     }
-    for (int64_t y = p.box.y0; y < p.box.y1; ++y) {
-        row_t r;
-        if (pass_row(&p, y, &r))
-            pass_span(&p, &r, dst->pixels + (size_t)y * (size_t)dst->width * 4u, INT64_MIN,
-                      INT64_MAX);
-    }
+    pass_rows(dst, &p);
 }
 
 /*
@@ -753,11 +783,11 @@ static uint8_t falloff(int64_t d_q8, int b)
     return (uint8_t)((cover * 255 + half) >> 16);
 }
 
-/* floor(sqrt(value)) for 0 <= value < 2^44. */
+/* floor(sqrt(value)) for 0 <= value < 2^46. */
 static int64_t isqrt_floor(int64_t value)
 {
     int64_t root = 0;
-    for (int64_t bit = (int64_t)1 << 21; bit != 0; bit >>= 1) {
+    for (int64_t bit = (int64_t)1 << 22; bit != 0; bit >>= 1) {
         int64_t t = root + bit;
         if (t * t <= value)
             root = t;
@@ -920,32 +950,173 @@ static ink_t shadow_ink(const rmgui_layer_shadow_t *s, uint8_t opacity)
     return ink;
 }
 
-static void composite_shadow(rmgui_layer_t *layer, const affine_t *element)
+/* shape_mask()'s value at the pixel whose doubled offsets are (qx, qy). */
+static uint8_t mask_value(const halo_t *halo, int64_t qx, int64_t qy)
 {
-    affine_t m = shadow_affine(*element, &layer->shadow);
-    ink_t ink = shadow_ink(&layer->shadow, layer->transform.opacity);
-    composite(layer->dst, layer->clip, &layer->mask, &m, layer->transform.filter, &ink);
+    if (qx > 0 && qy > 0)
+        return halo_at(halo, isqrt_floor((qx * qx + qy * qy) * 16384));
+    return halo_at(halo, (qx > qy ? qx : qy) * 128);
 }
 
-/* The shadow and then the surface, through the element's map `element`
- * with the surface's ink. The shadow's map differs from the element's by
- * whole pixels, so either both are translations or neither is. */
-static void composite_cast(rmgui_layer_t *layer, const affine_t *element, const ink_t *ink)
+/* |2p + 1 - m| - extent: shape_mask()'s doubled offset of pixel p. */
+static int64_t mask_offset(int64_t p, int64_t m, int64_t extent)
+{
+    int64_t d = 2 * p + 1 - m;
+    return (d < 0 ? -d : d) - extent;
+}
+
+/*
+ * Makes the region [0, bw) x [0, bh) of `mask` hold the pixels [ox, ox +
+ * bw) x [oy, oy + bh) of the mask refresh_mask() makes for (w, h, s), and 0
+ * where they lie outside its region: the same rounded fill, and each
+ * falloff pixel from mask_value(), which is what shape_mask() computes by
+ * mirroring and root stepping.
+ */
+static void mask_window(rmgui_fb_t *mask, int w, int h, const rmgui_layer_shadow_t *s, int ox,
+                        int oy, int bw, int bh)
+{
+    int blur = s->blur_px, margin = MASK_MARGIN_PER_BLUR * blur;
+    int mw = w + 2 * margin, mh = h + 2 * margin, hollow = s->mode == RMGUI_DRAW_MODE_ADD;
+    int r = s->corner_radius < 0 ? 0 : s->corner_radius, least = w < h ? w : h;
+    size_t stride = (size_t)mask->width * 4u;
+    const rmgui_color_t opaque = {255, 255, 255, 255};
+    for (int y = 0; y < bh; ++y)
+        memset(mask->pixels + (size_t)y * stride, 0, (size_t)bw * 4u);
+    if (hollow == (blur > 0))
+        rmgui_draw_fill_rounded(mask, (rmgui_rect_t){margin - ox, margin - oy, w, h},
+                                s->corner_radius, opaque);
+    if (blur == 0)
+        return;
+    r = r > least / 2 ? least / 2 : r;
+    halo_t halo = halo_make(blur, r);
+    int x0 = ox < 0 ? -ox : 0, y0 = oy < 0 ? -oy : 0;
+    int x1 = mw - ox < bw ? mw - ox : bw, y1 = mh - oy < bh ? mh - oy : bh;
+    for (int y = y0; y < y1; ++y) {
+        uint8_t *line = mask->pixels + (size_t)y * stride;
+        int64_t qy = mask_offset((int64_t)oy + y, mh, h - 2 * (int64_t)r);
+        for (int x = x0; x < x1; ++x)
+            put_mask(line + (size_t)x * 4u,
+                     mask_value(&halo, mask_offset((int64_t)ox + x, mw, w - 2 * (int64_t)r), qy),
+                     hollow);
+    }
+}
+
+/* 1 when the layer's mask holds the whole mask of s for a w x h element. */
+static int mask_holds(const rmgui_layer_t *layer, int w, int h, const rmgui_layer_shadow_t *s)
+{
+    int64_t grow = 2 * MASK_MARGIN_PER_BLUR * (int64_t)s->blur_px;
+    return layer->mask.pixels != NULL && w + grow <= layer->mask.width &&
+           h + grow <= layer->mask.height;
+}
+
+/* 1 when the layer can cast s for a w x h element: its mask holds the
+ * whole mask, or tiles it (at least 2 x 2, for BILINEAR's second tap). */
+static int mask_casts(const rmgui_layer_t *layer, int w, int h, const rmgui_layer_shadow_t *s)
+{
+    if (layer->mask.pixels == NULL || w > RMGUI_LAYER_SOURCE_MAX_PX || h > RMGUI_LAYER_SOURCE_MAX_PX)
+        return 0;
+    return mask_holds(layer, w, h, s) || (layer->mask.width >= 2 && layer->mask.height >= 2);
+}
+
+/*
+ * composite() of the mask of s for the element's map `element`, made in
+ * tiles of the layer's mask. A destination pixel's sample (u, v) has one
+ * key per axis: (u + 1/2) >> 16, whose tap and the one before it BILINEAR
+ * reads, or u >> 16, the one pixel NEAREST reads. The whole composite
+ * samples keys [0, m + apron) per axis, m the mask's extent and apron 1
+ * for BILINEAR, 0 for NEAREST. A tile takes the keys [k, k + n), holds the
+ * mask pixels [k - apron, k + n) (0 outside the mask, as tap() reads), and
+ * admits only the samples whose every tap lies inside it: exactly those
+ * keys. Every tile pass keeps the whole composite's box and its row
+ * samples, shifted by the tile's origin, so each pixel of that box takes
+ * the whole composite's one put, from one tile.
+ */
+static void composite_shadow_tiled(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t clip,
+                                   const affine_t *element, const rmgui_layer_shadow_t *s,
+                                   const rmgui_layer_transform_t *t)
 {
     uint32_t table[256];
-    affine_t m = shadow_affine(*element, &layer->shadow);
-    ink_t shadow = shadow_ink(&layer->shadow, layer->transform.opacity);
-    if (is_translation(element)) {
-        composite_shadow(layer, element);
-        composite(layer->dst, layer->clip, &layer->surface, element, layer->transform.filter, ink);
+    affine_t m = shadow_affine(*element, s);
+    ink_t ink = shadow_ink(s, t->opacity);
+    int apron = t->filter == RMGUI_LAYER_FILTER_BILINEAR;
+    int keys_x = m.w + apron, keys_y = m.h + apron;
+    int step_x = layer->mask.width - apron, step_y = layer->mask.height - apron;
+    box_t box = box_clip(affine_box(&m), clip, dst->width, dst->height);
+    layer->mask_w = 0;
+    if (box_empty(box))
+        return;
+    cover_table(&ink, table);
+    for (int ky = 0; ky < keys_y; ky += step_y) {
+        for (int kx = 0; kx < keys_x; kx += step_x) {
+            affine_t tile = m;
+            pass_t p = {&layer->mask, &tile, t->filter, &ink, table, box, 1};
+            tile.w = (keys_x - kx < step_x ? keys_x - kx : step_x) + apron;
+            tile.h = (keys_y - ky < step_y ? keys_y - ky : step_y) + apron;
+            tile.cs_x -= (int64_t)(kx - apron) * Q16_ONE;
+            tile.cs_y -= (int64_t)(ky - apron) * Q16_ONE;
+            if (!pass_samples(&p))
+                continue;
+            mask_window(&layer->mask, element->w, element->h, s, kx - apron, ky - apron, tile.w,
+                        tile.h);
+            pass_rows(dst, &p);
+        }
+    }
+}
+
+/* The mask of s through the element's map `element`: the cached mask when
+ * the layer's holds it, else in tiles. */
+static void composite_shadow(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t clip,
+                             const affine_t *element, const rmgui_layer_shadow_t *s,
+                             const rmgui_layer_transform_t *t)
+{
+    if (!mask_holds(layer, element->w, element->h, s)) {
+        composite_shadow_tiled(layer, dst, clip, element, s, t);
         return;
     }
+    affine_t m = shadow_affine(*element, s);
+    ink_t ink = shadow_ink(s, t->opacity);
+    refresh_mask(layer, element->w, element->h, s);
+    composite(dst, clip, &layer->mask, &m, t->filter, &ink);
+}
+
+/* The shadow s and then the region of src, through the element's map
+ * `element`, src with `ink`. The shadow's map differs from the element's
+ * by whole pixels, so either both are translations or neither is. */
+static void composite_cast(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t clip,
+                           const rmgui_fb_t *src, const affine_t *element,
+                           const rmgui_layer_shadow_t *s, const rmgui_layer_transform_t *t,
+                           const ink_t *ink)
+{
+    uint32_t table[256];
+    if (is_translation(element) || !mask_holds(layer, element->w, element->h, s)) {
+        composite_shadow(layer, dst, clip, element, s, t);
+        composite(dst, clip, src, element, t->filter, ink);
+        return;
+    }
+    affine_t m = shadow_affine(*element, s);
+    ink_t shadow = shadow_ink(s, t->opacity);
+    refresh_mask(layer, element->w, element->h, s);
     cover_table(&shadow, table);
-    pass_t s = pass_make(layer->dst, layer->clip, &layer->mask, &m, layer->transform.filter,
-                         &shadow, table);
-    pass_t e = pass_make(layer->dst, layer->clip, &layer->surface, element,
-                         layer->transform.filter, ink, NULL);
-    composite_pair(layer->dst, &s, &e);
+    pass_t sp = pass_make(dst, clip, &layer->mask, &m, t->filter, &shadow, table);
+    pass_t ep = pass_make(dst, clip, src, element, t->filter, ink, NULL);
+    composite_pair(dst, &sp, &ep);
+}
+
+/* The surface path's composite: the shadow s (NULL: none) and then the
+ * element painted into the region {0, 0, rect.w, rect.h} of src, through
+ * t, into dst inside clip. */
+static void put_element(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t clip,
+                        const rmgui_fb_t *src, rmgui_rect_t rect,
+                        const rmgui_layer_transform_t *t, const rmgui_layer_shadow_t *s)
+{
+    if (t->opacity == 0)
+        return;
+    affine_t m = element_affine(rect, t);
+    ink_t ink = {0, 0, t->opacity, RMGUI_DRAW_MODE_OVER};
+    if (s != NULL)
+        composite_cast(layer, dst, clip, src, &m, s, t, &ink);
+    else
+        composite(dst, clip, src, &m, t->filter, &ink);
 }
 
 /* ------------------------------------------------------------ public */
@@ -1005,7 +1176,7 @@ static void begin_direct(rmgui_layer_t *layer, rmgui_layer_target_t *out)
     }
     if (layer->shadow.color.a != 0) {
         affine_t m = element_affine(layer->rect, t);
-        composite_shadow(layer, &m);
+        composite_shadow(layer, layer->dst, layer->clip, &m, &layer->shadow, t);
     }
 }
 
@@ -1033,14 +1204,16 @@ int rmgui_layer_begin(rmgui_layer_t *layer, rmgui_fb_t *dst, rmgui_rect_t rect,
     if (layer->phase != PHASE_IDLE || dst == &layer->surface || dst == &layer->mask)
         return -1;
     int direct = is_direct(transform), casts = casts_shadow(shadow);
-    if ((casts || !direct) && !layer_holds(layer, rect))
+    if (!direct && !layer_holds(layer, rect))
+        return -1;
+    if (casts && !mask_casts(layer, rect.w, rect.h, shadow))
         return -1;
     layer->dst = dst;
     layer->rect = rect;
     layer->clip = clip;
     layer->transform = *transform;
     layer->shadow = casts ? *shadow : none;
-    if (casts)
+    if (casts && mask_holds(layer, rect.w, rect.h, shadow))
         refresh_mask(layer, rect.w, rect.h, shadow);
     if (direct) {
         layer->phase = PHASE_DIRECT;
@@ -1056,15 +1229,38 @@ void rmgui_layer_end(rmgui_layer_t *layer)
 {
     if (layer == NULL || (layer->phase != PHASE_DIRECT && layer->phase != PHASE_SURFACE))
         return;
-    if (layer->phase == PHASE_SURFACE && layer->transform.opacity != 0) {
-        affine_t m = element_affine(layer->rect, &layer->transform);
-        ink_t ink = {0, 0, layer->transform.opacity, RMGUI_DRAW_MODE_OVER};
-        if (layer->shadow.color.a != 0)
-            composite_cast(layer, &m, &ink);
-        else
-            composite(layer->dst, layer->clip, &layer->surface, &m, layer->transform.filter, &ink);
-    }
+    if (layer->phase == PHASE_SURFACE)
+        put_element(layer, layer->dst, layer->clip, &layer->surface, layer->rect,
+                    &layer->transform, layer->shadow.color.a != 0 ? &layer->shadow : NULL);
     layer->phase = PHASE_IDLE;
+}
+
+/* 1 when a and b share their pixels. */
+static int fb_shares(const rmgui_fb_t *a, const rmgui_fb_t *b)
+{
+    return a->pixels != NULL && a->pixels == b->pixels;
+}
+
+int rmgui_layer_composite(rmgui_layer_t *layer, rmgui_fb_t *dst, const rmgui_fb_t *src,
+                          rmgui_rect_t rect, rmgui_rect_t clip,
+                          const rmgui_layer_transform_t *transform,
+                          const rmgui_layer_shadow_t *shadow)
+{
+    if (layer == NULL || dst == NULL || src == NULL || transform == NULL)
+        return -1;
+    if (rect.w <= 0 || rect.h <= 0 || rect.w > RMGUI_LAYER_SOURCE_MAX_PX ||
+        rect.h > RMGUI_LAYER_SOURCE_MAX_PX || rect.w > src->width || rect.h > src->height ||
+        !transform_valid(transform) ||
+        (shadow != NULL && !shadow_valid(shadow, layer->scale_percent)))
+        return -1;
+    if (layer->phase != PHASE_IDLE || fb_shares(dst, src) || fb_shares(dst, &layer->surface) ||
+        fb_shares(dst, &layer->mask) || fb_shares(src, &layer->mask))
+        return -1;
+    int casts = casts_shadow(shadow);
+    if (casts && !mask_casts(layer, rect.w, rect.h, shadow))
+        return -1;
+    put_element(layer, dst, clip, src, rect, transform, casts ? shadow : NULL);
+    return 0;
 }
 
 rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
@@ -1081,7 +1277,7 @@ rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t
         box_t moved = {x - 1, y - 1, x + rect.w + 1, y + rect.h + 1};
         return rect_from_box(moved);
     }
-    if (rect.w > max_extent(scale_percent) || rect.h > max_extent(scale_percent))
+    if (rect.w > RMGUI_LAYER_SOURCE_MAX_PX || rect.h > RMGUI_LAYER_SOURCE_MAX_PX)
         return none;
     affine_t m = element_affine(rect, transform);
     box_t box = affine_box(&m);
