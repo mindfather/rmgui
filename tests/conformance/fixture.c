@@ -226,9 +226,9 @@ rmgui_color_t rmgui_conf_test_background(void)
 }
 
 /*
- * BUTTON's DISABLED tint is a translucent overlay the painter composites over
- * everything it drew, so under DISABLED every BUTTON expectation -- face,
- * stroke and label ink alike -- ends with it.
+ * BUTTON's DISABLED overlay is composited over the face the painter drew,
+ * before its stroke and label: under DISABLED the BUTTON face expectation
+ * ends with it, and the stroke and label ink are expected over that face.
  */
 rmgui_color_t rmgui_conf_test_tinted(rmgui_color_t under, const rmgui_conf_test_declared_t *d,
                                rmgui_style_states_t st)

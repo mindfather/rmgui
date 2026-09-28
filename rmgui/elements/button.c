@@ -157,11 +157,11 @@ void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     if (fb == NULL || rs == NULL)
         return;
     rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
+    if ((rs->states & RMGUI_STYLE_STATE_DISABLED) != 0)
+        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->overlay_disabled);
     rmgui__paint_outline(fb, rect, clip, rs->border);
     if (label != NULL)
         paint_label(fb, font, rs, rect, clip, label);
-    if ((rs->states & RMGUI_STYLE_STATE_DISABLED) != 0)
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->overlay_disabled);
 }
 
 static void set_state(rmgui_button_t *self, unsigned state, int on)

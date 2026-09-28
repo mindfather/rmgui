@@ -228,7 +228,15 @@ int rmgui_style_scheme_syntax(rmgui_style_scheme_t scheme,
 int rmgui_style_validate(const rmgui_style_snapshot_t *snapshot,
                          char *error, size_t error_cap);
 /* Resolve a validated snapshot at positive font_px and scale_percent 1..400;
- * invalid inputs return -1 without changing out. */
+ * invalid inputs return -1 without changing out. DISABLED paints from the
+ * declaration: a text-bearing class's `text` is its text_disabled, or the
+ * border_strong token for one that declares none (button, dropdown, tab),
+ * which is also its `text_disabled`; a dropdown's chevron and a choice's
+ * mark take that ink too, an unfocused choice ring the border token, a
+ * slider's filled track and thumb its thumb_border colour, a
+ * list row's face, a context-menu item's face and a window's title band the
+ * background token, and a window's title-button bevel highlight its
+ * text_disabled. */
 int rmgui_style_resolve(const rmgui_style_snapshot_t *snapshot,
                         rmgui_style_class_t class_id, rmgui_style_states_t states,
                         int font_px, int scale_percent,

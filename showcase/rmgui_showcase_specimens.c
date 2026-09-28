@@ -141,18 +141,17 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     switch (spec->class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
         /*
-         * The button painter composites the disabled tint LAST, over face,
-         * stroke and label alike (rmgui_button_paint's `fill` overlay), so the
-         * expected colours carry the same overlay. Deriving it here rather
-         * than pinning a literal is what keeps the comparison a test of the
-         * declaration instead of a snapshot of it.
+         * Under DISABLED the button painter composites the disabled overlay
+         * over its face before the stroke, so the face sample carries it and
+         * the stroke, painted over it, is the border over the tinted face.
+         * Deriving it here rather than pinning a literal is what keeps the
+         * comparison a test of the declaration instead of a snapshot of it.
          */
-        if ((spec->states & RMGUI_STYLE_STATE_DISABLED) != 0 &&
-            rs->overlay_disabled.a != 0) {
-            rmgui_color_t face = rmgui_draw_blend(bg, rs->background);
-            rmgui_color_t edge = rmgui_draw_blend(face, rs->border);
-            spec->sample_rgb = composite(face, rs->overlay_disabled);
-            spec->edge_rgb = composite(edge, rs->overlay_disabled);
+        if ((spec->states & RMGUI_STYLE_STATE_DISABLED) != 0) {
+            rmgui_color_t face = rmgui_draw_blend(rmgui_draw_blend(bg, rs->background),
+                                                  rs->overlay_disabled);
+            spec->sample_rgb = packed(face);
+            spec->edge_rgb = composite(face, rs->border);
         }
         return;
     case RMGUI_STYLE_CLASS_DROPDOWN:
