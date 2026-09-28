@@ -1,9 +1,11 @@
 /*
  * rmgui_showcase_page_draw.c — the DRAW exhibit page: every draw.h and fb.h
  * primitive, rmgui_rect_intersect and the paint.h face-box and text painters,
- * each painted into a captioned canvas cell. A scratch framebuffer lives as
- * long as the page does: allocated when the page is built with none, resized
- * by the page's one button, freed when the page is left.
+ * each painted into a captioned canvas cell, and a scope crosshair drawn
+ * with the anti-aliased shapes beside the same crosshair hard-edged. A
+ * scratch framebuffer lives as long as the page does: allocated when the
+ * page is built with none, resized by the page's one button, freed when the
+ * page is left.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
@@ -46,6 +48,11 @@ typedef enum {
     CELL_BLIT_SCALED,
     CELL_BLIT_STRETCH,
     CELL_TEXT_CLIP,
+    CELL_AA_DISC,
+    CELL_AA_RING,
+    CELL_AA_LINE,
+    CELL_AA_POLYGON,
+    CELL_CROSSHAIR,
     CELL_COUNT
 } draw_cell_t;
 
@@ -65,6 +72,11 @@ static const char *const CAPTIONS[CELL_COUNT] = {
     "rmgui_fb_blit_scaled k=2",
     "rmgui_fb_blit_stretch into the cell",
     "rmgui_paint_text: full clip, then a narrower clip",
+    "rmgui_draw_aa_disc; one clipped",
+    "rmgui_draw_aa_ring: 0.5 to 4 px",
+    "rmgui_draw_aa_line: BUTT, ROUND",
+    "rmgui_draw_aa_polygon: OVER, ADD",
+    "crosshair: AA left, hard right",
 };
 
 static const char RESIZE_LABEL[] = "Resize scratch";
@@ -91,6 +103,18 @@ static const rmgui_color_t BLEND_TOP = {236, 176, 40, 128};
 /* The intersect cell's two rects, relative to the drawing area; scaled(). */
 static const rmgui_rect_t RECT_A = {8, 8, 72, 56};
 static const rmgui_rect_t RECT_B = {44, 32, 80, 56};
+
+/* The crosshair specimen, logical px: the red ring's outer and inner
+ * radius, the red centre disc's radius, and the green bars' width and their
+ * two segments' radial extents, notched where they cross the ring. */
+#define CROSS_RING_OUTER 30
+#define CROSS_RING_INNER 27
+#define CROSS_DOT 3
+#define CROSS_BAR_W 4
+static const int CROSS_BARS[2][2] = {{8, 22}, {34, 44}};
+
+/* One px in Q16. */
+#define Q16_PX RMGUI_MOTION_ONE
 
 /* Page-lifetime state: the scratch framebuffer and the Resize button. */
 static rmgui_fb_t scratch;
@@ -470,6 +494,163 @@ static void paint_text_clip(rmgui_rect_t area, rmgui_color_t ink,
     rmgui_draw_rect(&g.fb, narrow, edge);
 }
 
+/* The logical Q16 offset (x, y) from area's origin, in device Q16. */
+static rmgui_draw_point_t at(rmgui_rect_t area, int32_t x_q16, int32_t y_q16)
+{
+    rmgui_draw_point_t p = {area.x * Q16_PX + dpx_q16(x_q16), area.y * Q16_PX + dpx_q16(y_q16)};
+    return p;
+}
+
+/* Discs of radius 0.5 to 9 px, each centre a further third of a px off the
+ * pixel grid, then a large disc clipped to the outlined rect below them. */
+static void paint_aa_discs(rmgui_rect_t area)
+{
+    static const int32_t RADII_Q16[6] = {Q16_PX / 2, Q16_PX, 2 * Q16_PX, 7 * Q16_PX / 2,
+                                         6 * Q16_PX, 9 * Q16_PX};
+    rmgui_rect_t clip = {area.x + dpx(40), area.y + dpx(50), dpx(120), dpx(40)};
+    int32_t x = 4 * Q16_PX;
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        x += RADII_Q16[i];
+        SHOW(rmgui_draw_aa_disc)(&g.fb, area, at(area, x + i * Q16_PX / 3, 20 * Q16_PX + i * Q16_PX / 3),
+                                 dpx_q16(RADII_Q16[i]), i % 2 ? AMBER : RED, RMGUI_DRAW_MODE_OVER);
+        x += RADII_Q16[i] + 6 * Q16_PX;
+    }
+    rmgui_draw_aa_disc(&g.fb, rmgui_rect_intersect(clip, area),
+                       at(area, 70 * Q16_PX + Q16_PX / 3, 76 * Q16_PX), dpx_q16(24 * Q16_PX),
+                       BLUE, RMGUI_DRAW_MODE_OVER);
+    rmgui_draw_rect(&g.fb, clip, WHITE);
+}
+
+/* Concentric rings, band 0.5 px outermost to 4 px innermost, and a
+ * translucent ring over them. */
+static void paint_aa_rings(rmgui_rect_t area)
+{
+    static const int32_t BANDS_Q16[5] = {Q16_PX / 2, Q16_PX, 3 * Q16_PX / 2, 5 * Q16_PX / 2,
+                                         4 * Q16_PX};
+    int32_t outer = 44 * Q16_PX;
+    int i;
+
+    for (i = 0; i < 5; ++i) {
+        SHOW(rmgui_draw_aa_ring)(&g.fb, area, at(area, 60 * Q16_PX, 47 * Q16_PX + Q16_PX / 2),
+                                 dpx_q16(outer), dpx_q16(outer - BANDS_Q16[i]),
+                                 i % 2 ? GREEN : WHITE, RMGUI_DRAW_MODE_OVER);
+        outer -= BANDS_Q16[i] + 5 * Q16_PX;
+    }
+    rmgui_draw_aa_ring(&g.fb, area, at(area, 120 * Q16_PX + Q16_PX / 4, 47 * Q16_PX),
+                       dpx_q16(34 * Q16_PX), dpx_q16(22 * Q16_PX), with_alpha(BLUE, 160),
+                       RMGUI_DRAW_MODE_OVER);
+}
+
+/* Seven lines of widths 0.5 to 6.5 px, BUTT capped in the upper half and
+ * ROUND capped in the lower. */
+static void paint_aa_lines(rmgui_rect_t area)
+{
+    int i;
+
+    for (i = 0; i < 7; ++i) {
+        int32_t x = (10 + i * 28) * Q16_PX, w = dpx_q16(i * Q16_PX + Q16_PX / 2);
+        SHOW(rmgui_draw_aa_line)(&g.fb, area, at(area, x, 40 * Q16_PX),
+                                 at(area, x + 14 * Q16_PX, 6 * Q16_PX), w,
+                                 SHOW(RMGUI_DRAW_CAP_BUTT), RED, RMGUI_DRAW_MODE_OVER);
+        rmgui_draw_aa_line(&g.fb, area, at(area, x, 56 * Q16_PX),
+                           at(area, x + 14 * Q16_PX, 90 * Q16_PX), w,
+                           SHOW(RMGUI_DRAW_CAP_ROUND), BLUE, RMGUI_DRAW_MODE_OVER);
+    }
+}
+
+/* A triangle and a hexagon OVER; three overlapping lights in ADD. */
+static void paint_aa_polygons(rmgui_rect_t area)
+{
+    /* A hexagon about (64, 44) logical px, and the three lights' centres. */
+    static const int HEX[6][2] = {{64, 20}, {84, 32}, {84, 56}, {64, 68}, {44, 56}, {44, 32}};
+    static const int LIGHT_AT[3][2] = {{140, 34}, {128, 56}, {152, 56}};
+    static const rmgui_color_t LIGHTS[3] = {{255, 60, 40, 200}, {60, 255, 80, 200},
+                                            {60, 100, 255, 200}};
+    rmgui_draw_point_t shape[6];
+    int i, l;
+
+    shape[0] = at(area, 4 * Q16_PX, 88 * Q16_PX);
+    shape[1] = at(area, 20 * Q16_PX + Q16_PX / 3, 6 * Q16_PX);
+    shape[2] = at(area, 38 * Q16_PX, 80 * Q16_PX);
+    SHOW(rmgui_draw_aa_polygon)(&g.fb, area, shape, 3, AMBER, RMGUI_DRAW_MODE_OVER);
+    for (i = 0; i < 6; ++i)
+        shape[i] = at(area, HEX[i][0] * Q16_PX + Q16_PX / 2, (HEX[i][1] + 4) * Q16_PX);
+    rmgui_draw_aa_polygon(&g.fb, area, shape, 6, GREEN, RMGUI_DRAW_MODE_OVER);
+    for (l = 0; l < 3; ++l) {
+        for (i = 0; i < 6; ++i)
+            shape[i] = at(area, (LIGHT_AT[l][0] * 4 + (HEX[i][0] - 64) * 3) * Q16_PX / 4,
+                          (LIGHT_AT[l][1] * 4 + (HEX[i][1] - 44) * 3) * Q16_PX / 4);
+        rmgui_draw_aa_polygon(&g.fb, area, shape, 6, LIGHTS[l], RMGUI_DRAW_MODE_ADD);
+    }
+}
+
+/* `c` moved by the logical px (dx, dy) times `length`, in device Q16. */
+static rmgui_draw_point_t along(rmgui_draw_point_t c, int dx, int dy, int length)
+{
+    int32_t d = dpx_q16(length * Q16_PX);
+    rmgui_draw_point_t p = {c.x_q16 + dx * d, c.y_q16 + dy * d};
+    return p;
+}
+
+/* The crosshair about the device Q16 point `c` with the anti-aliased
+ * shapes, clipped to `clip`. */
+static void crosshair_aa(rmgui_rect_t clip, rmgui_draw_point_t c)
+{
+    int d, s;
+
+    rmgui_draw_aa_ring(&g.fb, clip, c, dpx_q16(CROSS_RING_OUTER * Q16_PX),
+                       dpx_q16(CROSS_RING_INNER * Q16_PX), RED, RMGUI_DRAW_MODE_OVER);
+    rmgui_draw_aa_disc(&g.fb, clip, c, dpx_q16(CROSS_DOT * Q16_PX), RED, RMGUI_DRAW_MODE_OVER);
+    for (d = 0; d < 4; ++d)
+        for (s = 0; s < 2; ++s) {
+            int dx = d == 0 ? 1 : d == 1 ? -1 : 0, dy = d == 2 ? 1 : d == 3 ? -1 : 0;
+            rmgui_draw_aa_line(&g.fb, clip, along(c, dx, dy, CROSS_BARS[s][0]),
+                               along(c, dx, dy, CROSS_BARS[s][1]),
+                               dpx_q16(CROSS_BAR_W * Q16_PX), RMGUI_DRAW_CAP_BUTT, GREEN,
+                               RMGUI_DRAW_MODE_OVER);
+        }
+}
+
+/* The same crosshair hard-edged, about the device pixel corner (cx, cy):
+ * a rounded fill, the ring's pixels by their centres, rect bars. */
+static void crosshair_hard(int cx, int cy)
+{
+    int outer = dpx(CROSS_RING_OUTER), inner = dpx(CROSS_RING_INNER), dot = dpx(CROSS_DOT);
+    int bar = dpx(CROSS_BAR_W);
+    int x, y, s;
+
+    for (y = -outer; y < outer; ++y)
+        for (x = -outer; x < outer; ++x) {
+            int64_t r2 = (int64_t)(2 * x + 1) * (2 * x + 1) + (int64_t)(2 * y + 1) * (2 * y + 1);
+            if (r2 < 4 * (int64_t)outer * outer && r2 >= 4 * (int64_t)inner * inner)
+                rmgui_draw_pixel(&g.fb, cx + x, cy + y, RED);
+        }
+    rmgui_draw_fill_rounded(&g.fb, (rmgui_rect_t){cx - dot, cy - dot, 2 * dot, 2 * dot}, dot,
+                            RED);
+    for (s = 0; s < 2; ++s) {
+        int near = dpx(CROSS_BARS[s][0]), len = dpx(CROSS_BARS[s][1]) - near;
+        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx + near, cy - bar / 2, len, bar}, GREEN);
+        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx - near - len, cy - bar / 2, len, bar}, GREEN);
+        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx - bar / 2, cy + near, bar, len}, GREEN);
+        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx - bar / 2, cy - near - len, bar, len}, GREEN);
+    }
+}
+
+/* The scope crosshair twice about the same pixel corner of each half:
+ * anti-aliased in the left half, hard-edged in the right. */
+static void paint_crosshair(rmgui_rect_t area)
+{
+    int half = area.w / 2;
+    rmgui_rect_t left = {area.x, area.y, half, area.h};
+    int cy = area.y + dpx(INNER_H / 2);
+    rmgui_draw_point_t c = {(area.x + half / 2) * Q16_PX, cy * Q16_PX};
+
+    crosshair_aa(left, c);
+    crosshair_hard(area.x + half + half / 2, cy);
+}
+
 static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
                        int cell)
 {
@@ -532,6 +713,21 @@ static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
         break;
     case CELL_TEXT_CLIP:
         paint_text_clip(area, colors->text, colors->text_muted);
+        break;
+    case CELL_AA_DISC:
+        paint_aa_discs(area);
+        break;
+    case CELL_AA_RING:
+        paint_aa_rings(area);
+        break;
+    case CELL_AA_LINE:
+        paint_aa_lines(area);
+        break;
+    case CELL_AA_POLYGON:
+        paint_aa_polygons(area);
+        break;
+    case CELL_CROSSHAIR:
+        paint_crosshair(area);
         break;
     case CELL_SCRATCH:
     case CELL_COUNT:
