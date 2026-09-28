@@ -9,6 +9,7 @@
 #include "rmgui_showcase_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* One box size for every demonstration, so the policies compare. */
@@ -97,11 +98,13 @@ static const struct {
 #define BOUND_PREFIX (sizeof "RMGUI_LAYOUT_" - 1u)
 
 /*
- * Page state. The probe kernel is a whole rmgui_layout_t, so it is static,
- * never a local. Indices and handles are those of the last build.
+ * Page state. Indices and handles are those of the last build. The probe
+ * kernel is a whole rmgui_layout_t: heap storage that exists only while
+ * build_layout runs (probe is NULL otherwise); the build keeps what the
+ * page shows of it in the probe_* scalars.
  */
 static struct {
-    rmgui_layout_t probe;
+    rmgui_layout_t *probe;
     size_t probe_text;
     int probe_wide, probe_boxed;
     uint64_t probe_generation, probe_generation_after;
@@ -178,8 +181,8 @@ static int run_probe(void)
     const rmgui_layout_snapshot_t *snapshot;
     size_t root_index = 0;
 
-    SHOW(rmgui_layout_init)(&page.probe);
-    SHOW(rmgui_layout_set_text_measure)(&page.probe, rmgui_font_measure_layout,
+    SHOW(rmgui_layout_init)(page.probe);
+    SHOW(rmgui_layout_set_text_measure)(page.probe, rmgui_font_measure_layout,
                                         &g.font);
     /* STRETCH hands the sentence the root's width, which is what it must
      * fit; at its intrinsic width it would fit any box. */
@@ -187,18 +190,18 @@ static int run_probe(void)
     text.text = SENTENCE;
     text.font_px = body_px();
     text.overflow = RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS;
-    if (SHOW(rmgui_layout_add_root)(&page.probe, &root, &root_index) != 0 ||
-        SHOW(rmgui_layout_add_child)(&page.probe, root_index, &text,
+    if (SHOW(rmgui_layout_add_root)(page.probe, &root, &root_index) != 0 ||
+        SHOW(rmgui_layout_add_child)(page.probe, root_index, &text,
                                      &page.probe_text) != 0)
         return -1;
     page.probe_wide = SHOW(rmgui_layout_arrange)(
-        &page.probe, root_index,
+        page.probe, root_index,
         (rmgui_rect_t){0, 0, dpx(PROBE_WIDE_W), dpx(BOX_H)});
-    snapshot = rmgui_layout_snapshot(&page.probe);
+    snapshot = rmgui_layout_snapshot(page.probe);
     page.probe_generation = snapshot != NULL ? snapshot->generation : 0;
     page.probe_boxed = SHOW(rmgui_layout_arrange)(
-        &page.probe, root_index, (rmgui_rect_t){0, 0, dpx(BOX_W), dpx(BOX_H)});
-    snapshot = rmgui_layout_snapshot(&page.probe);
+        page.probe, root_index, (rmgui_rect_t){0, 0, dpx(BOX_W), dpx(BOX_H)});
+    snapshot = rmgui_layout_snapshot(page.probe);
     page.probe_generation_after = snapshot != NULL ? snapshot->generation : 0;
     return 0;
 }
@@ -254,7 +257,7 @@ static int add_assert_box(int row)
 
     if (add_column(row, &column, &slot, &caption) != 0 ||
         exhibit_node(&box, (int)column, CELL_ASSERT, NULL) != 0 ||
-        SHOW(rmgui_layout_node_get)(&page.probe, page.probe_text, &held) != 0)
+        SHOW(rmgui_layout_node_get)(page.probe, page.probe_text, &held) != 0)
         return -1;
     spell(slot, name_tail(named(OVERFLOW_NAMES, NAMES_COUNT(OVERFLOW_NAMES),
                                 (int)held.overflow),
@@ -473,7 +476,8 @@ static int add_api_section(int body)
     return exhibit_node(&cell, body, CELL_API, NULL);
 }
 
-static int build_layout(int parent)
+/* The page's tree, with page.probe live (heap) throughout. */
+static int build_body(int parent)
 {
     rmgui_layout_node_t viewport = node_new(node_id(TAG_EXHIBIT, CELL_VIEWPORT),
                                             RMGUI_LAYOUT_NODE_KIND_SCROLL);
@@ -481,8 +485,6 @@ static int build_layout(int parent)
     rmgui_scroll_t scroll;
     size_t viewport_index = 0, body = 0;
 
-    page.serial = 0;
-    page.clip_caption_slot = -1;
     if (run_probe() != 0) {
         note_diagnostic("the LAYOUT page's probe kernel refused its tree");
         return -1;
@@ -510,6 +512,23 @@ static int build_layout(int parent)
         add_api_section((int)body) != 0)
         return -1;
     return 0;
+}
+
+static int build_layout(int parent)
+{
+    int built;
+
+    page.serial = 0;
+    page.clip_caption_slot = -1;
+    page.probe = malloc(sizeof *page.probe);
+    if (page.probe == NULL) {
+        note_diagnostic("the LAYOUT page's probe kernel could not be allocated");
+        return -1;
+    }
+    built = build_body(parent);
+    free(page.probe);
+    page.probe = NULL;
+    return built;
 }
 
 /* ---------------------------------------------------------------- input */

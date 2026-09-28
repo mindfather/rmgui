@@ -16,6 +16,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The exhibit cells this page paints. */
@@ -55,11 +56,12 @@ static const char PARAGRAPH[] =
 /*
  * Font B: its own glyph cache over the font assigned to the serif class, a
  * trusted repository font. The bytes are read once and borrowed for the
- * process lifetime, as rmgui_font_init requires; the instance itself lives
- * from the first build of this page to its leave hook. font_b_generation is
- * the g.font_generation it was loaded at.
+ * process lifetime, as rmgui_font_init requires. font_b is the instance's
+ * heap storage, non-NULL from the first build of this page to its leave
+ * hook; font_b_live says it holds a face. font_b_generation is the
+ * g.font_generation it was loaded at.
  */
-static rmgui_font_t font_b;
+static rmgui_font_t *font_b;
 static int font_b_live;
 static int font_b_result;
 static unsigned font_b_generation;
@@ -79,31 +81,45 @@ static int role_px[RMGUI_STYLE_TEXT_COUNT];
  * button's text role set to each role in turn. */
 static rmgui_style_snapshot_t role_probe;
 
-static void leave_text(void)
+/* Finalizes font B if it holds a face; its storage stays. */
+static void font_b_fini(void)
 {
     if (!font_b_live)
         return;
-    SHOW(rmgui_font_fini)(&font_b);
+    SHOW(rmgui_font_fini)(font_b);
     font_b_live = 0;
     ++font_b_finis;
 }
 
-/* Load font B from the serif class's font, unless it is loaded already. */
-static void font_b_enter(void)
+static void leave_text(void)
+{
+    font_b_fini();
+    free(font_b);
+    font_b = NULL;
+}
+
+/* Load font B from the serif class's font, unless it is loaded already. 0;
+ * or -1 with the diagnostic set when its storage cannot be allocated. */
+static int font_b_enter(void)
 {
     const unsigned char *bytes;
     size_t length = 0;
 
     if (font_b_live && font_b_generation == g.font_generation)
-        return;
-    leave_text();
+        return 0;
+    font_b_fini();
+    if (font_b == NULL && (font_b = calloc(1, sizeof *font_b)) == NULL) {
+        note_diagnostic("the TEXT page's font B could not be allocated");
+        return -1;
+    }
     bytes = class_font_bytes(FONT_CLASS_SERIF, FONT_VARIANT_REGULAR, &length);
     font_b_result = bytes == NULL
                         ? -1
-                        : SHOW(rmgui_font_init)(&font_b, bytes, length);
+                        : SHOW(rmgui_font_init)(font_b, bytes, length);
     font_b_live = font_b_result == 0;
     font_b_inits += (unsigned)font_b_live;
     font_b_generation = g.font_generation;
+    return 0;
 }
 
 static int add_box(int parent, rmgui_layout_node_kind_t kind, unsigned n,
@@ -174,7 +190,7 @@ static int build_sizes(int column)
         return -1;
     for (i = 0; i < SAMPLE_SIZES; ++i) {
         int px = dpx(SAMPLE_PX[i]);
-        size_w[i] = SHOW(rmgui_font_measure)(&font_b, SAMPLE_TEXT,
+        size_w[i] = SHOW(rmgui_font_measure)(font_b, SAMPLE_TEXT,
                                              sizeof SAMPLE_TEXT - 1u, px);
         size_lh[i] = SHOW(rmgui_font_line_height)(px);
         height += size_lh[i] + dpx(BAR_H) + dpx(CANVAS_PAD);
@@ -193,9 +209,9 @@ static int build_fit(int column)
     size_t p = 0;
     if (panel(column, 12, "rmgui_font_fit", &p) != 0)
         return -1;
-    fit_bytes = SHOW(rmgui_font_fit)(&font_b, FIT_TEXT, sizeof FIT_TEXT - 1u,
+    fit_bytes = SHOW(rmgui_font_fit)(font_b, FIT_TEXT, sizeof FIT_TEXT - 1u,
                                      body_px(), dpx(FIT_W));
-    fit_w = rmgui_font_measure(&font_b, FIT_TEXT, fit_bytes, body_px());
+    fit_w = rmgui_font_measure(font_b, FIT_TEXT, fit_bytes, body_px());
     if (add_canvas((int)p, CELL_FIT,
                    rmgui_font_line_height(body_px()) + 2 * dpx(CANVAS_PAD)) != 0)
         return -1;
@@ -216,7 +232,7 @@ static int build_prefix(int column)
     /* One cursor, every codepoint boundary in order: each call costs only
      * the bytes `end` advanced. */
     for (;;) {
-        if (SHOW(rmgui_font_measure_prefix)(&font_b, PREFIX_TEXT, length, 0,
+        if (SHOW(rmgui_font_measure_prefix)(font_b, PREFIX_TEXT, length, 0,
                                             end, body_px(), cursor.bytes,
                                             &w, &h) != 0) {
             failed = 1;
@@ -238,7 +254,7 @@ static int build_prefix(int column)
         return readout((int)p, 1, "measure_prefix refused at byte %zu", end);
     return readout((int)p, 1, "%d boundaries, last %d = measure %d",
                    tick_count, tick_x[tick_count - 1],
-                   rmgui_font_measure(&font_b, PREFIX_TEXT, length,
+                   rmgui_font_measure(font_b, PREFIX_TEXT, length,
                                       body_px())) != 0 ||
                    readout((int)p, 1, "cursor: RMGUI_TEXT_PREFIX_CURSOR_BYTES %u",
                            (unsigned)SHOW(RMGUI_TEXT_PREFIX_CURSOR_BYTES)) != 0
@@ -298,10 +314,10 @@ static int break_paragraph(void)
         rmgui_text_line_t plain, prefix;
         if (SHOW(rmgui_text_flow_line)(PARAGRAPH, length, a, body_px(),
                                        dpx(FLOW_W), rmgui_font_measure_layout,
-                                       &font_b, &plain) != 0 ||
+                                       font_b, &plain) != 0 ||
             SHOW(rmgui_text_flow_line_prefix)(
                 PARAGRAPH, length, b, body_px(), dpx(FLOW_W),
-                rmgui_font_measure_layout, rmgui_font_measure_prefix, &font_b,
+                rmgui_font_measure_layout, rmgui_font_measure_prefix, font_b,
                 &prefix) != 0)
             return 0;
         identical = identical && a == b && plain.end == prefix.end &&
@@ -337,7 +353,7 @@ static int build_flow(int column)
                    flow_count * rmgui_font_line_height(body_px()) +
                        2 * dpx(CANVAS_PAD)) != 0)
         return -1;
-    measured = SHOW(rmgui_font_measure_layout)(&font_b, PARAGRAPH,
+    measured = SHOW(rmgui_font_measure_layout)(font_b, PARAGRAPH,
                                                body_px(), dpx(FLOW_W), &w, &h);
     return readout((int)p, 1, "measure_layout = %d: wrapped at %d: %dx%d",
                    measured, dpx(FLOW_W), w, h);
@@ -364,7 +380,8 @@ static int build_text(int parent)
 {
     size_t row = 0, a = 0, b = 0, c = 0;
 
-    font_b_enter();
+    if (font_b_enter() != 0)
+        return -1;
     if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, dpx(MARGIN), 1, &row) != 0)
         return -1;
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 1, dpx(ROW_GAP), 1, &a) != 0 ||
@@ -391,7 +408,7 @@ static void fill(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
 static void draw_b(rmgui_rect_t clip, int x, int y, const char *text,
                    size_t length, int font_px, rmgui_color_t color)
 {
-    SHOW(rmgui_font_draw)(&font_b, &g.fb, clip, x, y, text, length, font_px,
+    SHOW(rmgui_font_draw)(font_b, &g.fb, clip, x, y, text, length, font_px,
                           color);
 }
 
@@ -434,10 +451,10 @@ static void paint_prefix(rmgui_rect_t clip, int x, int y)
 static void paint_dropped(rmgui_rect_t clip, int x, int y)
 {
     char line[64];
-    uint64_t before = SHOW(rmgui_font_dropped_glyphs)(&font_b), after;
+    uint64_t before = SHOW(rmgui_font_dropped_glyphs)(font_b), after;
     draw_b(clip, x, y, MISSING_TEXT, sizeof MISSING_TEXT - 1u, body_px(),
            g.style.colors.text);
-    after = rmgui_font_dropped_glyphs(&font_b);
+    after = rmgui_font_dropped_glyphs(font_b);
     (void)snprintf(line, sizeof line, "dropped glyphs: %llu -> %llu",
                    (unsigned long long)before, (unsigned long long)after);
     draw_b(clip, x, y + rmgui_font_line_height(body_px()), line,

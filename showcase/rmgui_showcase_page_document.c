@@ -8,9 +8,10 @@
  *
  * The layout kernel measures text with one font, so both panes are
  * host-painted cells, each scrolled by an rmgui_scroll_t this file owns (bar,
- * wheel and thumb drag through rmgui_scroll_input). The panes draw with font
- * instances of their own, independent of the interface font g.font, each a
- * class in one variant, loaded from the font assigned to that class: they
+ * wheel and thumb drag through rmgui_scroll_input). The panes draw with
+ * faces, each a class in one variant, loaded from the font assigned to that
+ * class. A face whose file is the one the interface font g.font holds draws
+ * with g.font; every other face is a font instance of the page's own. They
  * live while this page does, initialized when the page is built (again when
  * the assignment changes) and finalized when it is left. The article is
  * broken again whenever the page is built or the prose pane's text width
@@ -107,10 +108,23 @@ static const struct {
     [FACE_MONO_BOLD] = {FONT_CLASS_MONO, FONT_VARIANT_BOLD, "mono-bold"},
 };
 
-/* The page's own instance of every face. face_result[f] is rmgui_font_init's
- * result for face f while the page is live; faces_generation the
- * g.font_generation the instances were loaded at. */
-static rmgui_font_t fonts[FACE_COUNT];
+/*
+ * The page's faces. `own` is heap storage for an instance of every face,
+ * allocated at the first build after entry and freed when the page is left.
+ * While faces_live, face f draws with font_of(f): g.font while bit f of
+ * `shared` is set, else own[f]. Bit f is set only while g.font holds exactly
+ * the bytes face f was loaded from (face_bytes[f], face_length[f]): the
+ * interface font's regular file, loaded into g.font while
+ * g.class_font[g.interface_class] == shared_font and g.ready. own[f] of a
+ * shared face holds no face. face_result[f] is rmgui_font_init's result
+ * for face f (0 for a shared face); faces_generation the g.font_generation
+ * the faces were loaded at.
+ */
+static rmgui_font_t *own;
+static const unsigned char *face_bytes[FACE_COUNT];
+static size_t face_length[FACE_COUNT];
+static unsigned shared;
+static uint8_t shared_font;
 static int face_result[FACE_COUNT];
 static int faces_live;
 static unsigned faces_generation;
@@ -118,36 +132,56 @@ static unsigned faces_generation;
 /* The article's caption, naming the fonts it is set in. */
 static char caption[160];
 
-static void faces_leave(void)
+/* Finalizes every face; their storage stays. */
+static void faces_fini(void)
 {
     int face;
 
     if (!faces_live)
         return;
     for (face = 0; face < FACE_COUNT; ++face) {
-        if (face_result[face] == 0)
-            SHOW(rmgui_font_fini)(&fonts[face]);
+        if (face_result[face] == 0 && (shared >> face & 1u) == 0)
+            SHOW(rmgui_font_fini)(&own[face]);
         face_result[face] = -1;
     }
+    shared = 0;
     faces_live = 0;
 }
 
 /* Load every face from the fonts assigned now, unless they are loaded
- * already. */
-static void faces_enter(void)
+ * already: a face whose bytes are g.font's shares it. 0; or -1 with the
+ * diagnostic set and no face live when the storage cannot be allocated. */
+static int faces_enter(void)
 {
+    size_t interface_length = 0;
+    const unsigned char *interface_bytes;
     int face;
 
     if (faces_live && faces_generation == g.font_generation)
-        return;
-    faces_leave();
+        return 0;
+    faces_fini();
+    if (own == NULL && (own = calloc(FACE_COUNT, sizeof *own)) == NULL) {
+        note_diagnostic("the DOCUMENT page's faces could not be allocated");
+        return -1;
+    }
+    interface_bytes =
+        g.ready ? class_font_bytes(g.interface_class, FONT_VARIANT_REGULAR,
+                                   &interface_length)
+                : NULL;
+    shared_font = g.class_font[g.interface_class];
     for (face = 0; face < FACE_COUNT; ++face) {
-        size_t length = 0;
-        const unsigned char *bytes =
-            class_font_bytes(FACES[face].cls, FACES[face].variant, &length);
-        face_result[face] = bytes == NULL ? -1
-                                          : SHOW(rmgui_font_init)(&fonts[face],
-                                                                  bytes, length);
+        face_length[face] = 0;
+        face_bytes[face] = class_font_bytes(FACES[face].cls, FACES[face].variant,
+                                            &face_length[face]);
+        if (face_bytes[face] != NULL && face_bytes[face] == interface_bytes) {
+            shared |= 1u << face;
+            face_result[face] = 0;
+        } else {
+            face_result[face] = face_bytes[face] == NULL
+                                    ? -1
+                                    : SHOW(rmgui_font_init)(&own[face], face_bytes[face],
+                                                            face_length[face]);
+        }
     }
     faces_live = 1;
     faces_generation = g.font_generation;
@@ -157,6 +191,21 @@ static void faces_enter(void)
                    font_label(g.class_font[FONT_CLASS_SERIF]),
                    font_label(g.class_font[FONT_CLASS_SANS_SERIF]),
                    font_label(g.class_font[FONT_CLASS_MONO]));
+    return 0;
+}
+
+/* The instance face `face` draws with; the faces are live. A shared face
+ * whose bytes g.font no longer holds (the interface font changed since the
+ * faces were loaded) first takes an instance of its own of the same bytes. */
+static rmgui_font_t *font_of(face_t face)
+{
+    if ((shared >> face & 1u) == 0)
+        return &own[face];
+    if (g.ready && g.class_font[g.interface_class] == shared_font)
+        return &g.font;
+    shared &= ~(1u << face);
+    face_result[face] = rmgui_font_init(&own[face], face_bytes[face], face_length[face]);
+    return &own[face];
 }
 
 /* How many faces of `mask` (bit f: face f) are not usable. */
@@ -355,7 +404,7 @@ typedef struct {
 
 static int run_width(const run_t *run, int px)
 {
-    return SHOW(rmgui_font_measure)(&fonts[run->face], run->text, run->length,
+    return SHOW(rmgui_font_measure)(font_of(run->face), run->text, run->length,
                                     px);
 }
 
@@ -402,7 +451,7 @@ static int place(breaker_t *b, const run_t *runs, size_t n, int commit)
         if (has_tail && tail.face == (uint8_t)run->face &&
             tail.text + tail.length == run->text) {
             tail.length = (uint16_t)(tail.length + run->length);
-            pen = tail.x + rmgui_font_measure(&fonts[run->face], tail.text,
+            pen = tail.x + rmgui_font_measure(font_of(run->face), tail.text,
                                               tail.length, b->px);
             if (commit)
                 prose.fragments[prose.fragment_count - 1].length = tail.length;
@@ -455,7 +504,7 @@ static int set_on_empty_line(breaker_t *b, run_t *word, size_t n, int *y)
          * add up. */
         while (whole + 1 < n && pen + run_width(&word[whole], b->px) <= b->max_w)
             pen += run_width(&word[whole++], b->px);
-        fit = SHOW(rmgui_font_fit)(&fonts[word[whole].face], word[whole].text,
+        fit = SHOW(rmgui_font_fit)(font_of(word[whole].face), word[whole].text,
                                    word[whole].length, b->px, b->max_w - pen);
         if (fit == 0 && whole == 0)
             fit = codepoint_bytes(word[0].text, word[0].length);
@@ -1008,7 +1057,7 @@ static void measure_listing(void)
         ++digits;
     code.advance = refused_of(CODE_FACES) != 0
                        ? 0
-                       : rmgui_font_measure(&fonts[FACE_MONO], "0", 1, dpx(CODE_PX));
+                       : rmgui_font_measure(font_of(FACE_MONO), "0", 1, dpx(CODE_PX));
     code.gutter_w = 2 * dpx(GUTTER_PAD) + digits * code.advance;
 }
 
@@ -1159,7 +1208,7 @@ static size_t line_end(const line_t *line)
 /* The boundary in fragment `f` nearest `dx` px from its left edge. */
 static size_t nearest_in(const fragment_t *f, int dx, int px)
 {
-    const rmgui_font_t *font = &fonts[f->face];
+    const rmgui_font_t *font = font_of(f->face);
     size_t fit = rmgui_font_fit(font, f->text, f->length, px, dx);
     size_t next;
 
@@ -1183,7 +1232,7 @@ static size_t line_offset_at(const line_t *line, int64_t dx)
         const fragment_t *f = &prose.fragments[line->first + i];
         if (dx < f->x)
             return f->at;
-        if (dx < f->x + rmgui_font_measure(&fonts[f->face], f->text, f->length, px))
+        if (dx < f->x + rmgui_font_measure(font_of(f->face), f->text, f->length, px))
             return f->at + nearest_in(f, (int)(dx - f->x), px);
     }
     return line_end(line);
@@ -1413,7 +1462,8 @@ static int build_document(int parent)
 
     box_serial = 0;
     menu_built = 0;
-    faces_enter();
+    if (faces_enter() != 0)
+        return -1;
     prose.faces = article_faces();
     prose.width = -1;
     index_article();
@@ -1507,7 +1557,7 @@ static void paint_prose_selection(const line_t *line, rmgui_rect_t view,
         return;
     for (i = 0; i < line->count; ++i) {
         const fragment_t *f = &prose.fragments[line->first + i];
-        const rmgui_font_t *font = &fonts[f->face];
+        const rmgui_font_t *font = font_of(f->face);
         size_t a = start > f->at ? start - f->at : 0;
         size_t b = end < (size_t)f->at + f->length ? end - f->at : f->length;
         int x0, x1;
@@ -1523,7 +1573,7 @@ static void paint_prose_selection(const line_t *line, rmgui_rect_t view,
     }
     if (line->count > 0 && end > line_end(line)) {
         const fragment_t *f = &prose.fragments[line->first + line->count - 1u];
-        const rmgui_font_t *font = &fonts[f->face];
+        const rmgui_font_t *font = font_of(f->face);
         rmgui_draw_fill_rect(
             &g.fb,
             rmgui_rect_intersect(
@@ -1555,12 +1605,12 @@ static void paint_prose_line(const line_t *line, rmgui_rect_t view, int left,
                                                   view),
                              g.style.colors.focus);
     if (kind == BLOCK_BULLET && line->lead)
-        SHOW(rmgui_font_draw)(&fonts[ARTICLE[line->block].spans[0].face], &g.fb,
+        SHOW(rmgui_font_draw)(font_of(ARTICLE[line->block].spans[0].face), &g.fb,
                               view, left + dpx(BULLET_X), y, BULLET,
                               sizeof BULLET - 1u, px, g.style.colors.text_muted);
     for (i = 0; i < line->count; ++i) {
         const fragment_t *f = &prose.fragments[line->first + i];
-        SHOW(rmgui_font_draw)(&fonts[f->face], &g.fb, view,
+        SHOW(rmgui_font_draw)(font_of(f->face), &g.fb, view,
                               x + f->x, y, f->text, f->length, px,
                               ink(style->dim));
     }
@@ -1642,7 +1692,7 @@ static int draw_token(const code_pen_t *pen, const char *text, size_t length,
             int after = advance_columns(text + at, run - at, column);
             rmgui_rect_t box = {pen->x + column * code.advance, y,
                                 (after - column) * code.advance, line_h};
-            SHOW(rmgui_font_draw)(&fonts[face], &g.fb, pen->clip, box.x, y,
+            SHOW(rmgui_font_draw)(font_of(face), &g.fb, pen->clip, box.x, y,
                                   text + at, run - at, dpx(CODE_PX),
                                   pen->palette[role]);
             if ((code.sampled >> role & 1u) == 0 && rect_inside(box, pen->clip)) {
@@ -1698,7 +1748,7 @@ static void paint_code_line(const code_pen_t *pen, rmgui_rect_t view,
     int digits = (code.gutter_w - 2 * dpx(GUTTER_PAD)) / code.advance;
 
     (void)snprintf(number, sizeof number, "%*zu", digits, i + 1u);
-    SHOW(rmgui_font_draw)(&fonts[FACE_MONO], &g.fb, view, gutter_x, y, number,
+    SHOW(rmgui_font_draw)(font_of(FACE_MONO), &g.fb, view, gutter_x, y, number,
                           strlen(number), dpx(CODE_PX), g.style.colors.text_muted);
     paint_code_selection(pen, i, y);
     while (next_token(line, length, at, &carry, &token)) {
@@ -1995,8 +2045,12 @@ static int pane_event(int pane, const rmgui_input_t *in)
     return r.consumed;
 }
 
+/* Nothing reaches the page without its faces (a build that could not
+ * allocate them). */
 static int document_event(size_t index, int cell, const rmgui_input_t *in)
 {
+    if (!faces_live)
+        return 0;
     switch (cell) {
     case CELL_PROSE:
     case CELL_CODE:
@@ -2106,7 +2160,9 @@ static int document_hotspots(void)
 static void leave_document(void)
 {
     int pane;
-    faces_leave();
+    faces_fini();
+    free(own);
+    own = NULL;
     for (pane = 0; pane < PANE_COUNT; ++pane) {
         panes[pane].vertical.dragging = 0;
         panes[pane].offset_y = 0;
