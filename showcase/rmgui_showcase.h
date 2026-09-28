@@ -42,9 +42,9 @@
  * with the real decoder before offering the bytes, so a broken round trip is
  * visible ON the page rather than discovered in a file later.
  *
- * The faces are read by the host from assets/fonts/, relative to the working
- * directory (the repository root natively; the same paths in the module's
- * embedded filesystem on wasm); the interface face is Noto Sans Regular.
+ * The faces are the stripped Noto files under assets/fonts/, linked into the
+ * program as static read-only arrays on every target (no file is read at run
+ * time); the interface face is Noto Sans Regular.
  * There is no search and no fallback: rmgui_showcase_init fails and
  * rmgui_showcase_diagnostic() names the file when the interface face cannot
  * be read or is refused.

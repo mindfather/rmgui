@@ -9,9 +9,9 @@
  * real mouse events.
  *
  * Presentation is `--sheet` here and a canvas blit in the browser, so the
- * surface never needs a windowing dependency to be shown or proved. Run it
- * from the repository root: the faces are read from assets/fonts/, relative
- * to the working directory.
+ * surface never needs a windowing dependency to be shown or proved. The
+ * faces are linked in; the working directory matters only for --style and
+ * output paths.
  */
 #include <stdio.h>
 #include <stdlib.h>

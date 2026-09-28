@@ -55,8 +55,8 @@ static const char PARAGRAPH[] =
     "pneumonoultramicroscopicsilicovolcanoconiosis.";
 /*
  * Font B: its own glyph cache over the font assigned to the serif class, a
- * trusted repository font. The bytes are read once and borrowed for the
- * process lifetime, as rmgui_font_init requires. font_b is the instance's
+ * trusted repository font. The bytes are the linked-in static array, which
+ * outlives the instance, as rmgui_font_init requires. font_b is the instance's
  * heap storage, non-NULL from the first build of this page to its leave
  * hook; font_b_live says it holds a face. font_b_generation is the
  * g.font_generation it was loaded at.
