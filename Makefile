@@ -454,7 +454,7 @@ $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 # The pixel-contract tests. Each prints its contract result, and with
 # --digest one line hashing a fixed scene; every target's line must equal the
 # native one. FX_ARGS_<test> is the test's trailing argument list.
-FX_TESTS = motion element_motion layer particle backdrop field_glyphs
+FX_TESTS = motion element_motion motion_store layer particle backdrop field_glyphs
 FX_ARGS_layer = $(RMGUI_TEST_FONT)
 FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
 

@@ -333,9 +333,11 @@ const char *rmgui_showcase_motion_line(void);
  * rmgui_element_motion_is_at_rest and _is_moving, dx, scale and shadow its
  * rmgui_element_motion_visual (blur and dy 0 without a shadow),
  * and path how the last frame painted it. rmgui_showcase_anims_line is
- * `active=<n> fallback=<n> wake=<0|1>`: slots in use, elements painted
- * plainly although their motion had a visual since init (store full, layer
- * refused, nested in a lifted window), and 1 while any slot still moves.
+ * `active=<n> fallback=<n> wake=<0|1> generation=<n>`: slots in use,
+ * elements painted plainly although their motion had a visual since init
+ * (store full with none at rest, layer refused, nested in a lifted
+ * window), 1 while any slot still moves, and the motion store's
+ * rmgui_motion_store_generation.
  */
 int rmgui_showcase_anim_count(void);
 const char *rmgui_showcase_anim_line(int index);
