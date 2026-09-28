@@ -62,9 +62,19 @@ typedef struct {
 
 /*
  * A shadow (OVER) or glow (ADD) cast by the rounded rect of the element,
- * `corner_radius` px, blurred by three box passes of `blur_px`. It is
- * transformed with the element and then moved by offset_x, offset_y
- * destination pixels. color.a scales its coverage; color.a == 0 casts none.
+ * `corner_radius` px. With blur_px > 0 its coverage at each pixel is a
+ * smooth function of the signed distance d from the pixel centre to the
+ * rounded rect: 1/2 on the edge, 1 at d <= -3 * blur_px, 0 at d >=
+ * 3 * blur_px and decreasing between (the profile a triple box blur of
+ * radius blur_px gives a straight edge), so every point of the halo at
+ * one distance, beside a corner or an edge, is equally bright. With
+ * blur_px 0 it is the rounded rect as rmgui_draw_fill_rounded fills it. A
+ * glow is hollow: 0 on every pixel that fill covers, so on the direct path
+ * it lights no pixel of the element's rounded face, whatever the element
+ * paints there (a translucent face and its text included); a glow with
+ * blur_px 0 lights nothing. The cast is transformed with the
+ * element and then moved by offset_x, offset_y destination pixels.
+ * color.a scales its coverage; color.a == 0 casts none.
  */
 typedef struct {
     int offset_x, offset_y;
@@ -88,7 +98,8 @@ typedef struct {
     rmgui_rect_t rect, clip;
     rmgui_layer_transform_t transform;
     rmgui_layer_shadow_t shadow;
-    int mask_w, mask_h, mask_radius, mask_blur; /* key of the cached mask; mask_w 0: none */
+    /* The cached mask's key; mask_w 0: none. A glow's mask_blur is ~blur_px. */
+    int mask_w, mask_h, mask_radius, mask_blur;
     int scale_percent;                         /* 0: unallocated; otherwise 1..400 */
     uint8_t phase;                              /* 0 idle, 1 direct, 2 surface */
 } rmgui_layer_t;

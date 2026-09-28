@@ -26,7 +26,6 @@
 #define CARD_H 90
 /* The largest mask region of the card: every blur up to the maximum. */
 #define MASK_BYTES ((CARD_W + 6 * RMGUI_LAYER_BLUR_MAX) * (CARD_H + 6 * RMGUI_LAYER_BLUR_MAX))
-#define LINE_BYTES (RMGUI_LAYER_MAX_PX + 6 * RMGUI_LAYER_BLUR_MAX)
 
 static int failures;
 static rmgui_font_t g_font;
@@ -305,69 +304,173 @@ static void check_mask_cache(void)
     rmgui_layer_free(&other);
 }
 
-/* 3 horizontal then 3 vertical passes of the windowed mean
- * (sum * floor(65536/(2b+1)) + 32768) >> 16, samples outside 0. */
-static void reference_blur(uint8_t *a, int w, int h, int b)
+/* The mask alpha of `layer` at region pixel (x, y). */
+static int mask_at(const rmgui_layer_t *layer, int x, int y)
 {
-    static uint8_t line[2][LINE_BYTES];
-    uint32_t recip = 65536u / (uint32_t)(2 * b + 1);
-    for (int axis = 0; axis < 2; ++axis) {
-        int n = axis ? h : w, lines = axis ? w : h;
-        for (int l = 0; l < lines; ++l) {
-            for (int i = 0; i < n; ++i)
-                line[0][i] = a[axis ? (size_t)i * (size_t)w + (size_t)l : (size_t)l * (size_t)w + (size_t)i];
-            for (int pass = 0; pass < 3; ++pass) {
-                const uint8_t *in = line[pass & 1];
-                uint8_t *out = line[(pass & 1) ^ 1];
-                for (int i = 0; i < n; ++i) {
-                    uint32_t sum = 0;
-                    for (int k = i - b; k <= i + b; ++k)
-                        sum += (k >= 0 && k < n) ? in[k] : 0u;
-                    out[i] = (uint8_t)((sum * recip + 32768u) >> 16);
-                }
-            }
-            for (int i = 0; i < n; ++i)
-                a[axis ? (size_t)i * (size_t)w + (size_t)l : (size_t)l * (size_t)w + (size_t)i] = line[1][i];
-        }
-    }
+    return layer->mask.pixels[((size_t)y * (size_t)layer->mask.width + (size_t)x) * 4u + 3];
 }
 
-/* The cached mask equals a direct windowed-sum blur of the rounded rect for
- * blur 0, 1, 6 and 16. Catches a sliding window that adds or drops a sample
- * at either end, or a margin smaller than 3b (a clipped tail). */
-static void check_mask_reference(void)
+/* floor(sqrt(v)), v >= 0. */
+static int64_t isqrt64(int64_t v)
+{
+    int64_t lo = 0, hi = 3037000499;
+    while (lo < hi) {
+        int64_t mid = lo + (hi - lo + 1) / 2;
+        if (mid * mid <= v)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo;
+}
+
+/* The mask at half-integer distance j + 1/2 px from the card's left edge
+ * along its middle row (j < 0: inside). */
+static int edge_profile(const rmgui_layer_t *layer, int b, int j)
+{
+    return mask_at(layer, 3 * b - 1 - j, 3 * b + CARD.h / 2);
+}
+
+/*
+ * Checks the cached mask of a shadow of blur b >= 4 and corner radius r on
+ * the card. Along the middle row, the profile is symmetric about the edge
+ * (pixels at +-d sum to 255 within 1), nonincreasing outward, and at most
+ * 1 at the margin's outer ring (d = 3b - 1/2). Along the top-left corner's
+ * diagonal, every pixel outside the corner at distance d < 3b - 1/2 from
+ * its arc reads the row profile linearly interpolated at d, within 1 LSB
+ * (from b = 4 the profile's curvature keeps that interpolation within half
+ * an LSB). Returns the number of corner pixels compared; 0 on a failed
+ * begin.
+ */
+static int check_falloff_shape(rmgui_layer_t *layer, int b, int r, const char *name)
+{
+    rmgui_layer_shadow_t s = SHADOW;
+    rmgui_layer_transform_t t = identity();
+    int m = 3 * b, symmetric = 1, monotone = 1, corner = 1, samples = 0;
+    s.blur_px = b;
+    s.corner_radius = r;
+    background(&g_dst);
+    if (layered(layer, &g_dst, CARD, FULL, &t, &s) != 0) {
+        expect(0, "mask falloff: begin", name);
+        return 0;
+    }
+    for (int k = 0; k < m; ++k) {
+        int sum = edge_profile(layer, b, k) + edge_profile(layer, b, -k - 1);
+        symmetric &= sum >= 254 && sum <= 256;
+        if (k + 1 < m)
+            monotone &= edge_profile(layer, b, k + 1) <= edge_profile(layer, b, k);
+    }
+    for (int i = 0; i < m + r; ++i) {
+        int64_t a = 2 * (int64_t)(m + r) - (2 * i + 1);
+        int64_t d_q10 = isqrt64(a * a * ((int64_t)1 << 19)) - (int64_t)r * 1024;
+        if (d_q10 <= 0 || d_q10 >= (int64_t)m * 1024 - 512)
+            continue;
+        int64_t e = d_q10 - 512, j = e >= 0 ? e / 1024 : -1, frac = e - j * 1024;
+        int64_t lo = edge_profile(layer, b, (int)j), hi = edge_profile(layer, b, (int)j + 1);
+        int64_t want_q10 = lo * 1024 + (hi - lo) * frac;
+        int64_t got_q10 = (int64_t)mask_at(layer, i, i) * 1024;
+        corner &= got_q10 - want_q10 <= 1024 && want_q10 - got_q10 <= 1024;
+        ++samples;
+    }
+    expect(symmetric, "the falloff is symmetric about the edge", name);
+    expect(monotone, "the falloff never brightens outward", name);
+    expect(edge_profile(layer, b, m - 1) <= 1, "the falloff has run out at the margin", name);
+    expect(corner, "a corner's halo equals an edge's at the same distance", name);
+    return samples;
+}
+
+/*
+ * The shadow mask is the rounded fill at blur 0 and, at blur 4, 8 and 16,
+ * for a square corner and a radius-30 corner, a function of the distance
+ * from the rounded rect alone (see check_falloff_shape), compared at 3 or
+ * more corner distances each. Catches the separable box blur (a corner
+ * reads about half an edge's value at one distance), a distance off by half
+ * a pixel (the symmetric pair misses 255), a falloff longer than the 3b
+ * margin (a lit outer ring), and a blur-0 mask that is not the fill.
+ */
+static void check_mask_falloff(void)
 {
     static uint8_t got[MASK_BYTES], want[MASK_BYTES];
-    const int blurs[4] = {0, 1, 6, 16};
+    static const int blurs[3] = {4, 8, 16}, radii[2] = {0, 30};
+    static const char *names[3][2] = {{"b=4 square", "b=4 r=30"}, {"b=8 square", "b=8 r=30"},
+                                      {"b=16 square", "b=16 r=30"}};
     rmgui_layer_t layer;
     rmgui_fb_t shape = {0, 0, NULL};
     rmgui_layer_transform_t t = lift();
     memset(&layer, 0, sizeof layer);
-    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h, 100) != 0) {
-        expect(0, "mask reference: alloc", "refused");
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h, 100) != 0 ||
+        rmgui_fb_alloc(&shape, CARD.w, CARD.h) != 0) {
+        expect(0, "mask falloff: alloc", "refused");
+        rmgui_layer_free(&layer);
         return;
     }
-    for (int i = 0; i < 4; ++i) {
-        rmgui_layer_shadow_t s = SHADOW;
-        int b = blurs[i], mw = CARD.w + 6 * b, mh = CARD.h + 6 * b;
-        s.blur_px = b;
-        if (rmgui_fb_alloc(&shape, mw, mh) != 0) {
-            expect(0, "mask reference: alloc", "shape");
-            break;
-        }
-        rmgui_draw_fill_rounded(&shape, (rmgui_rect_t){3 * b, 3 * b, CARD.w, CARD.h}, s.corner_radius,
-                                (rmgui_color_t){255, 255, 255, 255});
-        for (size_t p = 0; p < (size_t)mw * (size_t)mh; ++p)
-            want[p] = shape.pixels[p * 4u + 3];
-        if (b > 0)
-            reference_blur(want, mw, mh, b);
-        rmgui_fb_free(&shape);
-        background(&g_dst);
-        expect(layered(&layer, &g_dst, CARD, FULL, &t, &s) == 0, "mask reference: begin", "blur");
-        size_t n = mask_copy(&layer, CARD.w, CARD.h, b, got);
-        expect(memcmp(got, want, n) == 0, "the mask equals the windowed-sum blur",
-               b == 0 ? "b=0" : b == 1 ? "b=1" : b == 6 ? "b=6" : "b=16");
+    rmgui_draw_fill_rounded(&shape, (rmgui_rect_t){0, 0, CARD.w, CARD.h}, SHADOW.corner_radius,
+                            (rmgui_color_t){255, 255, 255, 255});
+    for (size_t p = 0; p < (size_t)CARD.w * (size_t)CARD.h; ++p)
+        want[p] = shape.pixels[p * 4u + 3];
+    rmgui_fb_free(&shape);
+    rmgui_layer_shadow_t sharp = SHADOW;
+    sharp.blur_px = 0;
+    background(&g_dst);
+    expect(layered(&layer, &g_dst, CARD, FULL, &t, &sharp) == 0, "mask falloff: begin", "b=0");
+    size_t n = mask_copy(&layer, CARD.w, CARD.h, 0, got);
+    expect(memcmp(got, want, n) == 0, "the blur-0 mask is the rounded fill", "b=0");
+    for (int i = 0; i < 3; ++i)
+        for (int k = 0; k < 2; ++k)
+            expect(check_falloff_shape(&layer, blurs[i], radii[k], names[i][k]) >= 3,
+                   "the corner is compared at 3 or more distances", names[i][k]);
+    rmgui_layer_free(&layer);
+}
+
+/*
+ * A glow's mask is the shadow's falloff outside the face and 0 on every
+ * pixel rmgui_draw_fill_rounded covers; so at identity, under the card's
+ * translucent face, no pixel of that fill differs from an unglowed paint,
+ * and pixels beside the face are lit. Catches a glow cast from the full
+ * falloff (it tints the face and its text through the translucency), and a
+ * hole wider than the fill (the rect's corners outside a rounded face stay
+ * dark).
+ */
+static void check_glow_hollow(void)
+{
+    static uint8_t shadow_mask[MASK_BYTES], glow_mask[MASK_BYTES];
+    rmgui_layer_t layer;
+    rmgui_fb_t shape = {0, 0, NULL};
+    rmgui_layer_transform_t id = identity();
+    rmgui_layer_shadow_t over = GLOW;
+    int b = GLOW.blur_px, m = 3 * b, mw = CARD.w + 6 * b, hollow = 1, face_same = 1, lit = 0;
+    over.mode = RMGUI_DRAW_MODE_OVER;
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, CARD.w, CARD.h, 100) != 0 ||
+        rmgui_fb_alloc(&shape, mw, CARD.h + 6 * b) != 0) {
+        expect(0, "glow hollow: alloc", "refused");
+        rmgui_layer_free(&layer);
+        return;
     }
+    rmgui_draw_fill_rounded(&shape, (rmgui_rect_t){m, m, CARD.w, CARD.h}, GLOW.corner_radius,
+                            (rmgui_color_t){255, 255, 255, 255});
+    background(&g_expect);
+    expect(layered(&layer, &g_expect, CARD, FULL, &id, &over) == 0, "glow hollow: begin", "over");
+    size_t n = mask_copy(&layer, CARD.w, CARD.h, b, shadow_mask);
+    background(&g_expect);
+    expect(layered(&layer, &g_expect, CARD, FULL, &id, NULL) == 0, "glow hollow: begin", "plain");
+    background(&g_dst);
+    expect(layered(&layer, &g_dst, CARD, FULL, &id, &GLOW) == 0, "glow hollow: begin", "glow");
+    mask_copy(&layer, CARD.w, CARD.h, b, glow_mask);
+    for (size_t p = 0; p < n; ++p)
+        hollow &= glow_mask[p] == (shape.pixels[p * 4u + 3] != 0 ? 0 : shadow_mask[p]);
+    for (int y = 0; y < CARD.h + 6 * b; ++y)
+        for (int x = 0; x < mw; ++x) {
+            size_t at = ((size_t)(CARD.y - m + y) * W + (size_t)(CARD.x - m + x)) * 4u;
+            int differs = memcmp(g_dst.pixels + at, g_expect.pixels + at, 4) != 0;
+            if (shape.pixels[((size_t)y * (size_t)mw + (size_t)x) * 4u + 3] != 0)
+                face_same &= !differs;
+            else
+                lit |= differs;
+        }
+    expect(hollow, "a glow's mask is the falloff with the fill cut out", "");
+    expect(face_same && lit, "a glow leaves the face's pixels as an unglowed paint", "translucent face");
+    rmgui_fb_free(&shape);
     rmgui_layer_free(&layer);
 }
 
@@ -1034,7 +1137,8 @@ int main(int argc, char **argv)
     check_full_turn();
     check_subpixel();
     check_mask_cache();
-    check_mask_reference();
+    check_mask_falloff();
+    check_glow_hollow();
     check_failed_alloc();
     check_scale_limits();
     check_refusals();
@@ -1046,7 +1150,7 @@ int main(int argc, char **argv)
     teardown();
     if (failures != 0)
         return 1;
-    printf("layer: direct path, surface composite, shadow mask, bounds and "
-           "refusal contract PASS\n");
+    printf("layer: direct path, surface composite, distance-falloff shadow mask, hollow "
+           "glow, bounds and refusal contract PASS\n");
     return 0;
 }

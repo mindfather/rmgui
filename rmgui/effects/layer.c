@@ -1,14 +1,15 @@
 /*
  * layer.c — the direct path, the surface path with its affine composite,
- * and the cached box-blurred shadow mask of layer.h. Integer-only Q16 fixed
- * point: every intermediate that can exceed 31 bits is int64_t, and a value
- * that can be negative is divided through floor_div, never shifted.
+ * and the cached distance-falloff shadow mask of layer.h. Integer-only Q16
+ * fixed point: every intermediate that can exceed 31 bits is int64_t, and a
+ * value that can be negative is divided through floor_div, never shifted.
  *
  * Magnitudes: a source region is at most LINE_MAX_PX + 2 px wide, a pivot
  * at most 32768 px, and each transform scale in [SCALE_MIN_Q16,
  * SCALE_MAX_Q16]. Source distance stays below 2^31.1 (Q16), destination
  * distance inside a composite box below 2^38.1 (Q16), and inverse-map
- * derivative at most 2^24: every product stays under 2^62.2.
+ * derivative at most 2^24: every product stays under 2^62.2. A mask
+ * distance is below 2^14 doubled px, so its squares stay under 2^43.
  */
 #include "layer.h"
 
@@ -26,9 +27,9 @@
 #define SCALE_MIN_Q16 (RMGUI_MOTION_ONE / 256)
 #define SCALE_MAX_Q16 (64 * RMGUI_MOTION_ONE)
 
-/* The mask margin: three box passes of radius b reach 3b past the rect. */
+/* The mask margin: the falloff reaches 0 at 3 * blur_px outside the rect. */
 #define MASK_MARGIN_PER_BLUR 3
-/* The longest mask line a blur pass reads at the maximum caller scale. */
+/* The longest mask line at the maximum caller scale. */
 #define LINE_MAX_PX (4 * RMGUI_LAYER_MAX_PX + 6 * (4 * RMGUI_LAYER_BLUR_MAX))
 
 enum { PHASE_IDLE, PHASE_DIRECT, PHASE_SURFACE };
@@ -369,72 +370,103 @@ static void composite(rmgui_fb_t *dst, rmgui_rect_t clip, const rmgui_fb_t *src,
 
 /* ------------------------------------------------------------ shadow mask */
 
-/* One box pass of radius r over n samples; samples outside [0, n) are 0.
- * Each output is (sum * floor(65536 / (2r + 1)) + 32768) >> 16. */
-static void box_line(const uint8_t *in, uint8_t *out, int n, int r)
+/*
+ * The coverage, 0..255, at signed distance d from the rounded rect's edge
+ * (positive outside) for blur b > 0: 1 - the cumulative quadratic B-spline
+ * of support [-3b, 3b], evaluated at x = d / 2b in Q16 and rounded. It is
+ * 1/2 at the edge, symmetric about it (c(d) + c(-d) = 1 before rounding),
+ * and decreasing over (-3b, 3b), strictly before rounding.
+ */
+static uint8_t falloff(int64_t d_q8, int b)
 {
-    uint32_t recip = 65536u / (uint32_t)(2 * r + 1);
-    uint32_t sum = 0;
-    for (int i = 0; i <= r && i < n; ++i)
-        sum += in[i];
-    for (int i = 0; i < n; ++i) {
-        out[i] = (uint8_t)((sum * recip + 32768u) >> 16);
-        if (i + r + 1 < n)
-            sum += in[i + r + 1];
-        if (i - r >= 0)
-            sum -= in[i - r];
+    const int64_t one = Q16_ONE, half = Q16_ONE / 2, three_halves = 3 * Q16_ONE / 2;
+    int64_t x = floor_div(d_q8 * (Q16_ONE / 512), b);
+    int64_t ax = x < 0 ? -x : x, cover;
+    if (ax >= three_halves) {
+        cover = 0;
+    } else if (ax >= half) {
+        int64_t t = three_halves - ax;
+        cover = t * t * t / (6 * one * one);
+    } else {
+        cover = half - 3 * ax / 4 + ax * ax * ax / (3 * one * one);
+    }
+    if (x < 0)
+        cover = one - cover;
+    return (uint8_t)((cover * 255 + half) >> 16);
+}
+
+/*
+ * The signed distance, in 1/256 px, from the centre of region pixel (x, y)
+ * to the rounded rect [0, w) x [0, h) of radius r (0 <= r <= min(w, h) / 2);
+ * negative inside. Lengths are doubled so every pixel centre is whole.
+ */
+static int64_t rounded_distance_q8(int x, int y, int w, int h, int r)
+{
+    int64_t ax = 2 * (int64_t)x + 1 - w, ay = 2 * (int64_t)y + 1 - h;
+    int64_t qx = (ax < 0 ? -ax : ax) - (w - 2 * (int64_t)r);
+    int64_t qy = (ay < 0 ? -ay : ay) - (h - 2 * (int64_t)r);
+    int64_t outer;
+    if (qx > 0 && qy > 0)
+        outer = isqrt_bounded((qx * qx + qy * qy) * 16384, (int)((qx + qy) * 128));
+    else
+        outer = (qx > qy ? qx : qy) * 128;
+    return outer - (int64_t)r * 256;
+}
+
+/*
+ * Makes the mask region [0, mw) x [0, mh) hold, for the rect at (margin,
+ * margin) of w x h: with blur > 0, the falloff of every pixel's distance
+ * from the rounded rect; with blur 0, the rounded fill already there. A
+ * hollow mask is 0 on every pixel rmgui_draw_fill_rounded covers.
+ * Precondition: the region holds exactly that rounded fill, opaque.
+ */
+static void shape_mask(rmgui_fb_t *mask, int margin, int w, int h, int radius, int blur,
+                       int hollow)
+{
+    int mw = w + 2 * margin, mh = h + 2 * margin;
+    int r = radius < 0 ? 0 : radius;
+    r = r > (w < h ? w : h) / 2 ? (w < h ? w : h) / 2 : r;
+    for (int y = 0; y < mh; ++y) {
+        uint8_t *px = mask->pixels + (size_t)y * (size_t)mask->width * 4u;
+        for (int x = 0; x < mw; ++x, px += 4) {
+            uint8_t v = px[3];
+            if (hollow && v != 0)
+                v = 0;
+            else if (blur > 0)
+                v = falloff(rounded_distance_q8(x - margin, y - margin, w, h, r), blur);
+            memset(px, v, 4);
+        }
     }
 }
 
-/* Three horizontal, then three vertical box passes of radius r over the
- * alpha of mask's region [0, w) x [0, h). Precondition: w, h <= LINE_MAX_PX. */
-static void blur_alpha(rmgui_fb_t *mask, int w, int h, int r)
+/* The cache key's blur: blur_px for a shadow, ~blur_px for a hollow glow. */
+static int mask_key_blur(const rmgui_layer_shadow_t *s)
 {
-    uint8_t a[LINE_MAX_PX], b[LINE_MAX_PX];
-    size_t stride = (size_t)mask->width * 4u;
-    for (int y = 0; y < h; ++y) {
-        uint8_t *row = mask->pixels + (size_t)y * stride + 3;
-        for (int x = 0; x < w; ++x)
-            a[x] = row[(size_t)x * 4u];
-        box_line(a, b, w, r);
-        box_line(b, a, w, r);
-        box_line(a, b, w, r);
-        for (int x = 0; x < w; ++x)
-            row[(size_t)x * 4u] = b[x];
-    }
-    for (int x = 0; x < w; ++x) {
-        uint8_t *col = mask->pixels + (size_t)x * 4u + 3;
-        for (int y = 0; y < h; ++y)
-            a[y] = col[(size_t)y * stride];
-        box_line(a, b, h, r);
-        box_line(b, a, h, r);
-        box_line(a, b, h, r);
-        for (int y = 0; y < h; ++y)
-            col[(size_t)y * stride] = b[y];
-    }
+    return s->mode == RMGUI_DRAW_MODE_ADD ? ~s->blur_px : s->blur_px;
 }
 
-/* Makes the layer's mask hold the blurred rounded rect for (w, h, s),
+/* Makes the layer's mask hold the shaped rounded rect for (w, h, s),
  * rebuilding it only when the cached key differs. */
 static void refresh_mask(rmgui_layer_t *layer, int w, int h, const rmgui_layer_shadow_t *s)
 {
     int blur = s->blur_px, margin = MASK_MARGIN_PER_BLUR * blur;
     int mw = w + 2 * margin, mh = h + 2 * margin;
+    int key_blur = mask_key_blur(s), hollow = s->mode == RMGUI_DRAW_MODE_ADD;
     const rmgui_color_t opaque = {255, 255, 255, 255};
     if (layer->mask_w == w && layer->mask_h == h && layer->mask_radius == s->corner_radius &&
-        layer->mask_blur == blur)
+        layer->mask_blur == key_blur)
         return;
     for (int y = 0; y < mh; ++y)
         memset(layer->mask.pixels + (size_t)y * (size_t)layer->mask.width * 4u, 0,
                (size_t)mw * 4u);
     rmgui_draw_fill_rounded(&layer->mask, (rmgui_rect_t){margin, margin, w, h},
                             s->corner_radius, opaque);
-    if (blur > 0)
-        blur_alpha(&layer->mask, mw, mh, blur);
+    if (blur > 0 || hollow)
+        shape_mask(&layer->mask, margin, w, h, s->corner_radius, blur, hollow);
     layer->mask_w = w;
     layer->mask_h = h;
     layer->mask_radius = s->corner_radius;
-    layer->mask_blur = blur;
+    layer->mask_blur = key_blur;
 }
 
 static ink_t shadow_ink(const rmgui_layer_shadow_t *s, uint8_t opacity)
