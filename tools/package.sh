@@ -1,40 +1,70 @@
 #!/bin/sh
-# package.sh — one built target directory as one downloadable archive, named
-# for what it holds and the commit it was built from.
+# package.sh — one built target as one downloadable archive, named for what
+# it holds and the commit it was built from.
 #
 #   build/dist/<target>/rmgui-<version>-<target>-<commit12>.tar.gz
 #   build/dist/<target>/rmgui-<version>-<target>-<commit12>.tar.gz.sha256
 # build/dist/<target>/ belongs to this script and is replaced on each run.
 #
-# The archive holds a single directory of the same stem with exactly the
+# The archive holds a single directory of the same stem. A library target
+# (native, wasm, wasm-eh, windows-x86_64, native-san) holds exactly the
 # package: include/rmgui/*.h, librmgui.a, libckdl.a, licenses/, rmgui.target
-# (the consumer contract: compile_flags, libraries, consumer_link_flags),
-# rmgui.source and SHA256SUMS over every other file in it. rmgui.source names
-# the full commit and the make targets the caller ran to success on this tree
-# before packaging; package.sh itself runs none of them.
+# (the consumer contract: compile_flags, libraries, consumer_link_flags).
+# A showcase target holds exactly the showcase linked from one library
+# build, which embeds its faces and reads no file at run time:
+#   showcase-linux-x86_64    rmgui-showcase (make showcase-native, build/native)
+#   showcase-windows-x86_64  rmgui-showcase.exe (make showcase-windows,
+#                            build/windows-x86_64)
+#   showcase-web             index.html, rmgui.js, rmgui-showcase.js and
+#                            rmgui-showcase.wasm (make showcase-web,
+#                            build/wasm-eh): a static page
+# and licenses/: that library's notices plus the faces' (noto-OFL.txt), and
+# rmgui.target: a program's label, not a consumer contract — the library
+# label's name, version, abi, then target=<showcase target>, the library's
+# toolchain and licenses (theirs plus noto-OFL.txt), in the library order.
+# Every archive also holds rmgui.source and SHA256SUMS over every other file
+# in it. rmgui.source names the full commit and the make targets the caller
+# ran to success on this tree before packaging; package.sh itself runs none
+# of them. The version is the library build's rmgui.target label.
 #
 # Refuses a tree that differs from its HEAD commit, so the name and
 # rmgui.source name the source the tree holds. The archived products are
-# whatever build/<target> holds: make the checked targets on this tree
-# first. Output bytes depend only on those files and the commit: members
-# are sorted, owned by 0:0 and stamped with the commit time.
+# whatever build/ holds: make the checked targets on this tree first. Output
+# bytes depend only on those files and the commit: members are sorted, owned
+# by 0:0, readable by all (executable by all where the owner may execute,
+# whatever the umask) and stamped with the commit time.
 #
-# usage: package.sh native|wasm|wasm-eh|windows-x86_64|native-san
-#                   <checked-make-target>...
+# usage: package.sh <target> <checked-make-target>...
 set -eu
 
+targets='native, wasm, wasm-eh, windows-x86_64, native-san, showcase-linux-x86_64, showcase-windows-x86_64 or showcase-web'
 [ "$#" -ge 2 ] || {
-    echo "usage: package.sh native|wasm|wasm-eh|windows-x86_64|native-san <checked-make-target>..." >&2
+    echo "usage: package.sh <target> <checked-make-target>...; <target> is $targets" >&2
     exit 2
 }
 target=$1
-case $target in
-    native|wasm|wasm-eh|windows-x86_64|native-san) ;;
-    *) echo "package: unknown target '$target'; expected native, wasm, wasm-eh, windows-x86_64 or native-san" >&2; exit 2 ;;
-esac
 shift
 checked=$*
-src=build/$target
+# lib: the library build the target is or links; make: the target that
+# builds it; the positional parameters: the products it archives.
+case $target in
+    native|wasm|wasm-eh|windows-x86_64|native-san)
+        lib=$target make=$target
+        set -- "build/$lib/librmgui.a" "build/$lib/libckdl.a" ;;
+    showcase-linux-x86_64)
+        lib=native make=showcase-native
+        set -- build/native/rmgui-showcase ;;
+    showcase-windows-x86_64)
+        lib=windows-x86_64 make=showcase-windows
+        set -- build/windows-x86_64/rmgui-showcase.exe ;;
+    showcase-web)
+        lib=wasm-eh make=showcase-web
+        set -- build/showcase-web/index.html build/showcase-web/rmgui.js \
+               build/showcase-web/rmgui-showcase.js \
+               build/showcase-web/rmgui-showcase.wasm ;;
+    *) echo "package: unknown target '$target'; expected $targets" >&2; exit 2 ;;
+esac
+src=build/$lib
 dist=build/dist/$target
 
 git() { command git -c safe.directory="$PWD" "$@"; }
@@ -43,28 +73,43 @@ git() { command git -c safe.directory="$PWD" "$@"; }
 commit=$(git rev-parse --verify HEAD)
 commit_time=$(git log -1 --format=%ct HEAD)
 
-for f in librmgui.a libckdl.a rmgui.target include/rmgui/rmgui.h \
-         licenses/LICENSE licenses/ckdl-COPYING licenses/stb_truetype-LICENSE; do
-    [ -s "$src/$f" ] || { echo "package: $src/$f is missing; run make $target" >&2; exit 1; }
-done
-grep -qx "target=$target" "$src/rmgui.target" ||
-    { echo "package: $src/rmgui.target does not label target=$target" >&2; exit 1; }
+need() {
+    for f; do
+        [ -s "$f" ] || { echo "package: $f is missing; run make $make" >&2; exit 1; }
+    done
+}
+need "$@" "$src/rmgui.target" "$src/licenses/LICENSE" \
+     "$src/licenses/ckdl-COPYING" "$src/licenses/stb_truetype-LICENSE"
+[ "$target" != "$lib" ] || need "$src/include/rmgui/rmgui.h"
+grep -qx "target=$lib" "$src/rmgui.target" ||
+    { echo "package: $src/rmgui.target does not label target=$lib" >&2; exit 1; }
 version=$(sed -n 's/^version=//p' "$src/rmgui.target")
 [ -n "$version" ] || { echo "package: $src/rmgui.target names no version" >&2; exit 1; }
 
 stem=rmgui-$version-$target-$(printf '%.12s' "$commit")
 stage=$dist/$stem
 rm -rf "$dist"
-mkdir -p "$stage/include/rmgui" "$stage/licenses"
-cp "$src/librmgui.a" "$src/libckdl.a" "$src/rmgui.target" "$stage/"
-cp "$src"/include/rmgui/*.h "$stage/include/rmgui/"
+mkdir -p "$stage/licenses"
+cp "$@" "$stage/"
 cp "$src"/licenses/* "$stage/licenses/"
+if [ "$target" = "$lib" ]; then
+    mkdir -p "$stage/include/rmgui"
+    cp "$src/rmgui.target" "$stage/"
+    cp "$src"/include/rmgui/*.h "$stage/include/rmgui/"
+else
+    cp assets/fonts/OFL.txt "$stage/licenses/noto-OFL.txt"
+    { sed -n -e '/^name=/p' -e '/^version=/p' -e '/^abi=/p' "$src/rmgui.target"
+      printf 'target=%s\n' "$target"
+      sed -n '/^toolchain=/p' "$src/rmgui.target"
+      sed -n 's|^licenses=\(.*\)$|licenses=\1 licenses/noto-OFL.txt|p' "$src/rmgui.target"
+    } > "$stage/rmgui.target"
+fi
 printf 'commit=%s\nchecked=%s\n' "$commit" "$checked" > "$stage/rmgui.source"
 (cd "$stage" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort |
     xargs sha256sum > SHA256SUMS)
 
 tar -C "$dist" --sort=name --owner=0 --group=0 --numeric-owner \
-    --mtime="@$commit_time" --mode='u+rw,go+r,go-w' -cf "$dist/$stem.tar" "$stem"
+    --mtime="@$commit_time" --mode='u+rw,go+rX,go-w' -cf "$dist/$stem.tar" "$stem"
 gzip -n -9 "$dist/$stem.tar"
 rm -rf "$stage"
 (cd "$dist" && sha256sum "$stem.tar.gz" > "$stem.tar.gz.sha256")
