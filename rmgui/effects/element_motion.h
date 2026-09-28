@@ -19,8 +19,8 @@
  * colours are zero yields no visual for any input.
  *
  * A separate caller-owned sway (rmgui_element_sway_t) leans a dragged
- * element with the pointer's speed, on the same spring constants; the host
- * adds its rotation to the visual's transform. */
+ * element with the pointer's speed, and rocks it on an impulse, on the same
+ * spring constants; the host adds its rotation to the visual's transform. */
 #ifndef RMGUI_ELEMENT_MOTION_H
 #define RMGUI_ELEMENT_MOTION_H
 
@@ -174,14 +174,14 @@ unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
  * One element's drag sway: while the host drags it, the element leans in
  * the direction the pointer moves, as far as its horizontal speed (up to a
  * full lean at 1000 logical px/s), and springs back upright when the
- * pointer rests 50 ms or the drag ends. The lean is a damped spring on the
- * style's spring constants; the host scales it to its own largest angle
- * when it reads the rotation, so one state serves any angle. Speed is
- * sampled over the clock time the host steps between moves, so the sway is
- * a pure integer function of (style, moves, dt sequence), like the motion
- * above. Members are private: the host reads and writes the state only
- * through the functions below, may copy it by value, and needs no call to
- * drop it.
+ * pointer rests 50 ms or the drag ends; an impulse rings it, dragged or
+ * not. The lean is a damped spring on the style's spring constants; the
+ * host scales it to its own largest angle when it reads the rotation, so
+ * one state serves any angle. Speed is sampled over the clock time the
+ * host steps between moves, so the sway is a pure integer function of
+ * (style, moves, impulses, dt sequence), like the motion above. Members
+ * are private: the host reads and writes the state only through the
+ * functions below, may copy it by value, and needs no call to drop it.
  */
 typedef struct {
     rmgui_motion_spring_t lean; /* progress on a scaled target, signed */
@@ -230,6 +230,29 @@ int rmgui_element_sway_drag(rmgui_element_sway_t *s, int dx_px, int scale_percen
 int rmgui_element_sway_release(rmgui_element_sway_t *s);
 
 /*
+ * Kicks the lean, as a jolt does: adds to the lean's velocity the swing
+ * that would carry an undamped lean amplitude_q16 off its target, in Q16
+ * full leans (RMGUI_MOTION_ONE swings to the rotation
+ * rmgui_element_sway_turns_q16 reads as max_deg; positive swings clockwise
+ * first). That velocity is amplitude * sqrt(stiffness) full leans per
+ * second at the spring stiffness of the last init or step, rounded half
+ * away from zero to the spring's resolution. amplitude_q16 is clamped to
+ * +-16 * RMGUI_MOTION_ONE, and the lean's velocity to what an impulse of
+ * that size gives. Steps then ring the lean about its target and bring it
+ * to rest there: the style's damping lowers the first swing below
+ * amplitude_q16 and sets how often it crosses the target. Impulses add,
+ * velocity for velocity, so equal and opposite impulses at one clock time
+ * cancel unless the first reached the velocity limit. Only the velocity
+ * changes: during a drag the lean rings about the drag's lean, and a grab,
+ * drag or release keeps the ringing (they change only where the lean
+ * heads). An impulse starts no drag, samples no speed and arms no
+ * deadline. Returns 1 when the lean's velocity changed; 0 when it did not
+ * (an amplitude that rounds to no velocity, an impulse toward a velocity
+ * already at its limit, or NULL s).
+ */
+int rmgui_element_sway_impulse(rmgui_element_sway_t *s, int32_t amplitude_q16);
+
+/*
  * Advances *s by dt_ms: re-applies style's spring constants (clamped as at
  * init) keeping the lean's position and velocity, then steps the lean,
  * sending it upright at the exact clock time the rest deadline falls
@@ -243,7 +266,7 @@ int rmgui_element_sway_step(rmgui_element_sway_t *s,
 /*
  * 1 when a step of some dt > 0 would move the lean or send it upright, so
  * the host should keep waking; 0 guarantees no step changes the rotation
- * until a drag call. NULL: 0.
+ * until a drag or impulse call. NULL: 0.
  */
 int rmgui_element_sway_is_moving(const rmgui_element_sway_t *s);
 

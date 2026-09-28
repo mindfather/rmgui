@@ -350,6 +350,13 @@ unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
 #define SWAY_IDLE_MS 50u
 /* A full lean's spring target: PROGRESS_UNITS px, as a level's. */
 #define SWAY_FULL_Q16 (PROGRESS_UNITS * ONE)
+/* The largest impulse, and the largest lean velocity impulses build, in
+ * full leans of undamped swing. */
+#define SWAY_KICK_MAX_Q16 (16 * ONE)
+/* motion.h's spring state: 2^-26 px, so 2^10 units per Q16 px, and
+ * velocity per 1 ms substep. */
+#define SPRING_STATE_PER_Q16 1024
+#define SPRING_SUBSTEPS_PER_S 1000
 
 void rmgui_element_sway_init(rmgui_element_sway_t *s,
                              const rmgui_style_motion_resolved_t *style)
@@ -403,6 +410,53 @@ int rmgui_element_sway_drag(rmgui_element_sway_t *s, int dx_px, int scale_percen
     }
     s->idle_ms = SWAY_IDLE_MS;
     return s->lean.target_q16 != before;
+}
+
+/* floor(sqrt(n)). */
+static uint32_t isqrt64(uint64_t n)
+{
+    uint64_t root = 0, bit = (uint64_t)1 << 62;
+    while (bit > n)
+        bit >>= 2;
+    while (bit != 0) {
+        if (n >= root + bit) {
+            n -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint32_t)root;
+}
+
+/* The lean velocity, spring state per substep, that swings an undamped
+ * spring of `stiffness` amplitude_q16 full leans: amplitude * sqrt(k),
+ * rounded half away from zero. |amplitude_q16| <= SWAY_KICK_MAX_Q16. */
+static int64_t sway_kick(int32_t amplitude_q16, uint16_t stiffness)
+{
+    const int64_t den =
+        (int64_t)ONE * SPRING_SUBSTEPS_PER_S / (PROGRESS_UNITS * SPRING_STATE_PER_Q16);
+    int64_t root_q16 = isqrt64((uint64_t)stiffness << 32);
+    int64_t num = (int64_t)amplitude_q16 * root_q16;
+    int64_t magnitude = ((num < 0 ? -num : num) + den / 2) / den;
+    return num < 0 ? -magnitude : magnitude;
+}
+
+int rmgui_element_sway_impulse(rmgui_element_sway_t *s, int32_t amplitude_q16)
+{
+    int64_t limit, velocity;
+    if (s == NULL)
+        return 0;
+    limit = sway_kick(SWAY_KICK_MAX_Q16, s->lean.stiffness);
+    velocity = s->lean.velocity +
+               sway_kick(clamp(amplitude_q16, -SWAY_KICK_MAX_Q16, SWAY_KICK_MAX_Q16),
+                         s->lean.stiffness);
+    velocity = velocity < -limit ? -limit : velocity > limit ? limit : velocity;
+    if (velocity == s->lean.velocity)
+        return 0;
+    s->lean.velocity = velocity;
+    return 1;
 }
 
 int rmgui_element_sway_step(rmgui_element_sway_t *s,
