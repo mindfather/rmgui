@@ -192,9 +192,12 @@ static int width_of(const char *text, size_t n)
 /*
  * At rest the animated painter IS rmgui_field_paint, byte for byte: with a
  * zeroed record, once every edit has aged out, with a record made stale by
- * rmgui_field_adopt, with an unknown mode and with a NULL record. Catches a
+ * rmgui_field_adopt, with an unknown mode and with a NULL record. A
+ * deletion retires at RMGUI_FIELD_GLYPHS_ERASE_MS, an insertion at
+ * RMGUI_FIELD_GLYPHS_DURATION_MS, each not a millisecond earlier. Catches a
  * glyph path that repaints rows segmented (or leaves a gap) at rest, a step
- * that never retires, and a paint that trusts a stale record.
+ * that never retires or retires every edit at one age, and a paint that
+ * trusts a stale record.
  */
 static void check_rest_identity(void)
 {
@@ -207,12 +210,23 @@ static void check_rest_identity(void)
     type(&g_rig, "abc");
     press(&g_rig, RMGUI_INPUT_KEY_HOME, 0);
     press(&g_rig, RMGUI_INPUT_KEY_DELETE, 0);
-    (void)rmgui_field_glyphs_step(&g_rig.glyphs, DURATION - 1);
-    paint_static(&g_rig, &g_a, RMGUI_FIELD_CARET_SHOWN);
-    paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_SHOWN);
-    (void)snprintf(detail, sizeof detail, "count %u", (unsigned)g_rig.glyphs.count);
+    (void)rmgui_field_glyphs_step(&g_rig.glyphs, RMGUI_FIELD_GLYPHS_ERASE_MS - 1);
+    (void)snprintf(detail, sizeof detail, "count %u at %d ms", (unsigned)g_rig.glyphs.count,
+                   RMGUI_FIELD_GLYPHS_ERASE_MS - 1);
     expect(g_rig.glyphs.count == 2 && rmgui_field_glyphs_is_moving(&g_rig.glyphs),
-           "an edit younger than the duration stopped animating", detail);
+           "an edit younger than its duration stopped animating", detail);
+    (void)rmgui_field_glyphs_step(&g_rig.glyphs, 1);
+    (void)snprintf(detail, sizeof detail, "count %u, ghost %u at %d ms",
+                   (unsigned)g_rig.glyphs.count, (unsigned)g_rig.glyphs.glyph[0].ghost_length,
+                   RMGUI_FIELD_GLYPHS_ERASE_MS);
+    expect(g_rig.glyphs.count == 1 && g_rig.glyphs.glyph[0].ghost_length == 0,
+           "a deletion did not retire at RMGUI_FIELD_GLYPHS_ERASE_MS alone", detail);
+    (void)rmgui_field_glyphs_step(&g_rig.glyphs, DURATION - RMGUI_FIELD_GLYPHS_ERASE_MS - 1);
+    paint_static(&g_rig, &g_a, RMGUI_FIELD_CARET_SHOWN);
+    (void)snprintf(detail, sizeof detail, "count %u at %d ms", (unsigned)g_rig.glyphs.count,
+                   DURATION - 1);
+    expect(g_rig.glyphs.count == 1 && rmgui_field_glyphs_is_moving(&g_rig.glyphs),
+           "an insertion younger than the duration stopped animating", detail);
     (void)rmgui_field_glyphs_step(&g_rig.glyphs, 1);
     paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_SHOWN);
     expect(g_rig.glyphs.count == 0 && !rmgui_field_glyphs_is_moving(&g_rig.glyphs) &&
@@ -275,16 +289,83 @@ static void check_wipe_in(void)
            "a wiped-in glyph does not converge progressively on the static paint", detail);
 }
 
+/* Per column of [x, x + w) (w <= TEXT_CAP), the summed channel distance
+ * of `fb` from `base` over the field's content rows; returns the total. */
+static long column_ink(const rmgui_fb_t *fb, const rmgui_fb_t *base, int x, int w, long *ink)
+{
+    long total = 0;
+    for (int c = 0; c < w; ++c) {
+        ink[c] = 0;
+        for (int y = g_rig.content.y; y < g_rig.content.y + g_rig.content.h; ++y)
+            for (int k = 0; k < 3; ++k) {
+                size_t at = ((size_t)y * W + (size_t)(x + c)) * 4u + (size_t)k;
+                ink[c] += labs((long)fb->pixels[at] - (long)base->pixels[at]);
+            }
+        total += ink[c];
+    }
+    return total;
+}
+
 /*
- * LAND: a typed glyph starts taller than it rests and settles on the static
- * paint; mid-animation it paints unlike WIPE. Catches LAND drawn at size,
- * LAND aliased to WIPE, and a landing glyph that never settles.
+ * WIPE at 60 Hz: painted every 16 ms from the edit until
+ * RMGUI_FIELD_GLYPHS_WIPE_MS, a typed glyph's ink (its distance from the
+ * field before the edit) grows in at least eight distinct frames, the
+ * first frame after the edit shows at most an eighth of its resting ink,
+ * and some frame draws two or more of its columns partly (strictly between
+ * none and all of their resting ink). Catches a reveal too short for
+ * 60 Hz, an ease that shows much of the glyph at once, and a hard column
+ * clip (every column all or nothing).
+ */
+static void check_wipe_soft(void)
+{
+    char detail[160];
+    long rest[TEXT_CAP], ink[TEXT_CAP], rest_total, last = 0, first = 0;
+    int x, w, frames = 0, partial = 0;
+
+    rig_init(&g_rig, "ab", ONE_ROW, 1);
+    paint_static(&g_rig, &g_a, RMGUI_FIELD_CARET_HIDDEN);
+    type(&g_rig, "W");
+    x = g_rig.content.x + width_of("ab", 2);
+    w = width_of("W", 1);
+    if (w < 1 || w > TEXT_CAP) {
+        expect(0, "the WIPE rig's glyph width is out of range", "W");
+        return;
+    }
+    paint_static(&g_rig, &g_b, RMGUI_FIELD_CARET_HIDDEN);
+    rest_total = column_ink(&g_b, &g_a, x, w, rest);
+    for (int age = 0; age < RMGUI_FIELD_GLYPHS_WIPE_MS; age += 16) {
+        long total;
+        int now = 0;
+        paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_HIDDEN);
+        total = column_ink(&g_b, &g_a, x, w, ink);
+        frames += total != last;
+        if (age == 16) first = total;
+        last = total;
+        for (int c = 0; c < w; ++c) now += ink[c] > 0 && ink[c] < rest[c];
+        if (now > partial) partial = now;
+        (void)rmgui_field_glyphs_step(&g_rig.glyphs, 16);
+    }
+    (void)snprintf(detail, sizeof detail,
+                   "%d frames grew, %ld of %ld ink at 16 ms, at most %d partial columns of %d",
+                   frames, first, rest_total, partial, w);
+    expect(frames >= 8 && first * 8 <= rest_total && partial >= 2,
+           "WIPE does not fade a glyph in over 60 Hz frames behind a soft edge", detail);
+}
+
+/*
+ * LAND: a typed glyph starts taller than it rests, is still larger two
+ * thirds into RMGUI_FIELD_GLYPHS_LAND_MS, and rests on the static paint at
+ * RMGUI_FIELD_GLYPHS_LAND_MS while its edit is still recorded;
+ * mid-animation it paints unlike WIPE. Catches LAND drawn at size, LAND
+ * aliased to WIPE, a landing glyph that never settles or settles within a
+ * few 60 Hz frames, and one that settles on the record's duration instead
+ * of its own.
  */
 static void check_land(void)
 {
     char detail[128];
     rmgui_rect_t column;
-    int top0, bottom0, top1, bottom1;
+    int top0, bottom0, top1, bottom1, late;
 
     rig_init(&g_rig, "ab", ONE_ROW, 1);
     type(&g_rig, "H");
@@ -296,15 +377,22 @@ static void check_land(void)
     paint_glyphs(&g_rig, &g_a, RMGUI_FIELD_GLYPHS_LAND, RMGUI_FIELD_CARET_HIDDEN);
     paint_glyphs(&g_rig, &g_b, RMGUI_FIELD_GLYPHS_WIPE, RMGUI_FIELD_CARET_HIDDEN);
     expect(!same(&g_a, &g_b), "LAND paints like WIPE mid-animation", "age 40");
-    (void)rmgui_field_glyphs_step(&g_rig.glyphs, DURATION);
+    (void)rmgui_field_glyphs_step(&g_rig.glyphs, RMGUI_FIELD_GLYPHS_LAND_MS * 2 / 3 - 40);
+    paint_glyphs(&g_rig, &g_a, RMGUI_FIELD_GLYPHS_LAND, RMGUI_FIELD_CARET_HIDDEN);
+    paint_static(&g_rig, &g_b, RMGUI_FIELD_CARET_HIDDEN);
+    late = differing(&g_a, &g_b, ALL);
+    (void)rmgui_field_glyphs_step(&g_rig.glyphs,
+                                  RMGUI_FIELD_GLYPHS_LAND_MS - RMGUI_FIELD_GLYPHS_LAND_MS * 2 / 3);
     paint_glyphs(&g_rig, &g_a, RMGUI_FIELD_GLYPHS_LAND, RMGUI_FIELD_CARET_HIDDEN);
     ink_rows(&g_a, column, &top1, &bottom1);
-    paint_static(&g_rig, &g_b, RMGUI_FIELD_CARET_HIDDEN);
-    (void)snprintf(detail, sizeof detail, "ink rows %d..%d at age 0, %d..%d at rest", top0,
-                   bottom0, top1, bottom1);
+    (void)snprintf(detail, sizeof detail,
+                   "ink rows %d..%d at age 0, %d..%d at rest; %d pixels off rest at %d ms", top0,
+                   bottom0, top1, bottom1, late, RMGUI_FIELD_GLYPHS_LAND_MS * 2 / 3);
     expect(bottom1 > top1 && bottom0 - top0 > bottom1 - top1,
            "a landing glyph does not start taller than it rests", detail);
-    expect(same(&g_a, &g_b), "a landed glyph does not settle on the static paint", detail);
+    expect(late > 0, "a landing glyph settles before two thirds of its duration", detail);
+    expect(g_rig.glyphs.count == 1 && same(&g_a, &g_b),
+           "a landed glyph does not rest at RMGUI_FIELD_GLYPHS_LAND_MS", detail);
 }
 
 /*
@@ -523,14 +611,15 @@ static void check_line_break_ghost(void)
 
 /*
  * Steps compose: step(a) then step(b) leaves the record and the paint that
- * step(a + b) leaves, for splits inside and across the duration, and a
+ * step(a + b) leaves, for splits inside and across both durations, and a
  * huge step retires everything. step reports 0 with nothing animating or
  * dt 0. Catches ages that round per step, a retirement test off by one,
  * and an age that wraps.
  */
 static void check_split(void)
 {
-    static const uint32_t SPLITS[][2] = {{17, 53}, {1, 138}, {70, 70}, {139, 1}, {0, 90}};
+    static const uint32_t SPLITS[][2] = {{17, 53},  {1, 138}, {70, 70},
+                                         {139, 1},  {0, 90},  {174, 1}};
     char detail[96];
 
     for (size_t s = 0; s < sizeof SPLITS / sizeof SPLITS[0]; ++s) {
@@ -703,6 +792,7 @@ int main(int argc, char **argv)
     }
     check_rest_identity();
     check_wipe_in();
+    check_wipe_soft();
     check_land();
     check_wipe_out();
     check_record();

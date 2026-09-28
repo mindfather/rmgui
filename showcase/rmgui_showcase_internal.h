@@ -764,7 +764,7 @@ extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
 extern const named_t WINDOW_FRAME_PART_NAMES[10];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 53
+#define LIMIT_ROWS 56
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves

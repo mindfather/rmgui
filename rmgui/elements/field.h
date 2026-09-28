@@ -189,12 +189,22 @@ rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t
  * in either mode: the deleted glyphs stay drawn where they were, shrinking
  * from the right while the text after them closes the gap. */
 typedef enum {
-    RMGUI_FIELD_GLYPHS_WIPE, /* inserted glyphs are revealed left to right */
+    RMGUI_FIELD_GLYPHS_WIPE, /* inserted glyphs fade in behind a soft edge moving left to right */
     RMGUI_FIELD_GLYPHS_LAND  /* inserted glyphs start larger and settle to size */
 } rmgui_field_glyphs_mode_t;
 
-/* Milliseconds from an edit until its glyphs rest at their static paint. */
-#define RMGUI_FIELD_GLYPHS_DURATION_MS 140
+/* Milliseconds an insertion takes to reveal under RMGUI_FIELD_GLYPHS_WIPE. */
+#define RMGUI_FIELD_GLYPHS_WIPE_MS 200
+
+/* Milliseconds an insertion takes to settle under RMGUI_FIELD_GLYPHS_LAND. */
+#define RMGUI_FIELD_GLYPHS_LAND_MS 180
+
+/* Milliseconds a deletion's gap takes to close, in either mode. */
+#define RMGUI_FIELD_GLYPHS_ERASE_MS 140
+
+/* Milliseconds from an edit until its glyphs rest at their static paint in
+ * either mode: the longest of the three durations above. */
+#define RMGUI_FIELD_GLYPHS_DURATION_MS 200
 
 /* Edits animated at once; a further edit retires the oldest. */
 #define RMGUI_FIELD_GLYPHS_CAP 8
@@ -204,8 +214,9 @@ typedef enum {
 #define RMGUI_FIELD_GLYPHS_GHOST_CAP 32
 
 /* One recorded edit: inserted bytes [at, at + length) of the current text,
- * or (ghost_length > 0, length 0) deleted bytes ghost[0, ghost_length) drawn
- * at byte `at`; age_ms < RMGUI_FIELD_GLYPHS_DURATION_MS. */
+ * age_ms < RMGUI_FIELD_GLYPHS_DURATION_MS, or (ghost_length > 0, length 0)
+ * deleted bytes ghost[0, ghost_length) drawn at byte `at`,
+ * age_ms < RMGUI_FIELD_GLYPHS_ERASE_MS. */
 typedef struct {
     uint32_t at, length;
     uint16_t age_ms;
@@ -238,10 +249,11 @@ rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgu
                                               rmgui_field_layout_t *layout, rmgui_rect_t rect,
                                               const rmgui_input_t *in);
 
-/* Age every recorded edit by `dt_ms` and retire those reaching
- * RMGUI_FIELD_GLYPHS_DURATION_MS. Steps compose: step(a) then step(b)
- * leaves the record step(a + b) does. 1 when the record changed, 0 when
- * nothing was animating or glyphs is NULL. */
+/* Age every recorded edit by `dt_ms` and retire insertions reaching
+ * RMGUI_FIELD_GLYPHS_DURATION_MS and deletions reaching
+ * RMGUI_FIELD_GLYPHS_ERASE_MS. Steps compose: step(a) then step(b) leaves
+ * the record step(a + b) does. 1 when the record changed, 0 when nothing
+ * was animating or glyphs is NULL. */
 int rmgui_field_glyphs_step(rmgui_field_glyphs_t *glyphs, uint32_t dt_ms);
 
 /* 1 while an edit is recorded (count > 0: a step still changes the record),

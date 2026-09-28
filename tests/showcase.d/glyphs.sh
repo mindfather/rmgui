@@ -94,4 +94,50 @@ for mode in wipe land; do
     cmp -s "$out/gl-split-a.raw" "$out/gl-split-b.raw" ||
         fail "x-glyphs-split: under $mode 30+50 ms and 80 ms after an edit paint different sheets"
 done
-rm -f "$out"/gl-*.crop "$out"/gl-split-*.raw
+
+# x-glyphs-60hz: "c" typed after a settled "ab", with sheets every 16 ms
+# (one 60 Hz frame) from +0 to +208 and at rest (+1000, where the caret
+# shows again). Under WIPE the field passes through at least 10 distinct
+# pictures up to its rest, and some frame holds bytes equal to neither the
+# unrevealed field (+0) nor the rest: the edge fades rather than cuts.
+# Under LAND the field is still off its rest at +128. Catches a WIPE over
+# too few frames or front-loaded into the first few, a hard column clip
+# (every byte is +0's or the rest's), and a LAND that settles within a few
+# frames.
+for mode in wipe land; do
+    toggle=
+    [ "$mode" = land ] && toggle="--click field-glyphs"
+    p=$out/gl-hz-$mode
+    frames="--sheet $p-00.raw"
+    for i in 01 02 03 04 05 06 07 08 09 10 11 12 13; do
+        frames="$frames --advance 16 --sheet $p-$i.raw"
+    done
+    # shellcheck disable=SC2086
+    show "x-glyphs-60hz-$mode" --page 4 $toggle --click live --leave --key ctrl+end --text ab \
+        --advance 400 --text c $frames --advance 792 --sheet "$p-rest.raw" --receipt ||
+        fail "x-glyphs-60hz-$mode did not run"
+    rect=$(record ENTRY "$out/x-glyphs-60hz-$mode.txt" 1 rect)
+    [ -n "$rect" ] || fail "x-glyphs-60hz-$mode: no ENTRY rect"
+    for i in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 rest; do
+        gl_crop "$p-$i.raw" "$rect" "$p-$i.crop"
+        rm -f "$p-$i.raw"
+    done
+    pictures=$(cksum "$p"-[01]*.crop | awk '{ print $1 }' | sort -u | wc -l | tr -d ' ')
+    if [ "$mode" = wipe ]; then
+        neither=0
+        for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+            cmp -l "$p-$i.crop" "$p-00.crop" 2> /dev/null | awk '{ print $1 }' > "$p-a.off" || true
+            cmp -l "$p-$i.crop" "$p-rest.crop" 2> /dev/null | awk '{ print $1 }' > "$p-b.off" || true
+            neither=$((neither + $(awk 'NR == FNR { seen[$1]; next } $1 in seen' "$p-a.off" \
+                "$p-b.off" | wc -l)))
+        done
+        [ "$pictures" -ge 10 ] && [ "$neither" -gt 0 ] ||
+            fail "x-glyphs-60hz-wipe: $pictures distinct 16 ms frames up to rest, $neither bytes between the unrevealed field and its rest"
+    else
+        ! cmp -s "$p-08.crop" "$p-rest.crop" ||
+            fail "x-glyphs-60hz-land: the landing glyph is at rest by +128 ms ($pictures distinct 16 ms frames)"
+    fi
+    cmp -s "$p-13.crop" "$p-rest.crop" ||
+        fail "x-glyphs-60hz-$mode: the field is not at rest at +208 ms"
+done
+rm -f "$out"/gl-*.crop "$out"/gl-*.off "$out"/gl-split-*.raw
