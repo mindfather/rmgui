@@ -502,11 +502,11 @@ int init_group_tabs(void)
 
 /*
  * The font table: every font the showcase loads, by kebab name and readable
- * name, with the file of each variant it carries relative to the working
- * directory (the repository root natively, the same path in the module's
- * embedded filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds
- * each). A NULL bold or italic resolves to the regular file. `generic` is the
- * class the font takes at boot; a class no row claims takes row 0.
+ * name, with the repository path of each variant it carries. The Makefile's
+ * SHOWCASE_FACES links each such file into the program as read-only data
+ * (embedded_file_*), which is where the bytes come from on every target. A
+ * NULL bold or italic resolves to the regular file. `generic` is the class
+ * the font takes at boot; a class no row claims takes row 0.
  */
 static const struct {
     const char *name;
@@ -581,54 +581,31 @@ static void note_font_failure(const char *what, const char *subject)
     note_diagnostic(message);
 }
 
-/*
- * Read the whole of `path` into a fresh allocation. Returns the buffer and
- * sets *length, or returns NULL with the diagnostic naming the path and the
- * step that failed.
- */
-static unsigned char *read_font_file(const char *path, size_t *length)
-{
-    FILE *in = fopen(path, "rb");
-    unsigned char *data = NULL;
-    long end = -1;
+/* The files tools/bin2c.c linked in (Makefile SHOWCASE_FACES): index i is
+ * embedded_file_paths[i], whose embedded_file_lengths[i] bytes are
+ * embedded_file_bytes[i], static and never written. */
+extern const char *const embedded_file_paths[];
+extern const unsigned char *const embedded_file_bytes[];
+extern const size_t embedded_file_lengths[];
+extern const size_t embedded_file_count;
 
-    if (in == NULL) {
-        note_font_failure("cannot open", path);
-        return NULL;
-    }
-    if (fseek(in, 0, SEEK_END) == 0)
-        end = ftell(in);
-    if (end <= 0 || fseek(in, 0, SEEK_SET) != 0) {
-        (void)fclose(in);
-        note_font_failure("cannot size", path);
-        return NULL;
-    }
-    data = (unsigned char *)malloc((size_t)end);
-    if (data == NULL || fread(data, 1, (size_t)end, in) != (size_t)end) {
-        (void)fclose(in);
-        free(data);
-        note_font_failure("cannot read", path);
-        return NULL;
-    }
-    (void)fclose(in);
-    *length = (size_t)end;
-    return data;
-}
-
-/* class_font_bytes of font table row `font`, which is in range. */
+/* class_font_bytes of font table row `font`, which is in range: the
+ * embedded file its variant names, or NULL with the diagnostic naming the
+ * path when no file of that path was linked in. */
 static const unsigned char *font_bytes(size_t font, font_variant_t variant,
                                        size_t *length)
 {
-    static unsigned char *bytes[FONT_COUNT][FONT_VARIANT_COUNT];
-    static size_t size[FONT_COUNT][FONT_VARIANT_COUNT];
+    const char *path = FONTS[font].file[resolved_variant(font, variant)];
+    size_t i;
 
-    variant = resolved_variant(font, variant);
-    if (bytes[font][variant] == NULL &&
-        (bytes[font][variant] = read_font_file(FONTS[font].file[variant],
-                                               &size[font][variant])) == NULL)
-        return NULL;
-    *length = size[font][variant];
-    return bytes[font][variant];
+    for (i = 0; i < embedded_file_count; ++i) {
+        if (strcmp(embedded_file_paths[i], path) == 0) {
+            *length = embedded_file_lengths[i];
+            return embedded_file_bytes[i];
+        }
+    }
+    note_font_failure("not embedded:", path);
+    return NULL;
 }
 
 const unsigned char *class_font_bytes(font_class_t cls, font_variant_t variant,
@@ -838,9 +815,8 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     anim_reset();
     g.scale_percent = scale_percent;
     exhibit_reset();
-    /* The font takes caller-supplied bytes: this host reads its interface
-     * font (a real file natively, the embedded filesystem under wasm) before
-     * any layout or paint. */
+    /* The font takes caller-supplied bytes: this host installs its interface
+     * font (from the embedded files) before any layout or paint. */
     assign_generic_fonts();
     g.interface_class = FONT_CLASS_SANS_SERIF;
     if (load_font(g.class_font[g.interface_class]) != 0)

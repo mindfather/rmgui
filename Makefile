@@ -68,7 +68,8 @@ WINDOWS_AR = x86_64-w64-mingw32-ar
 NODE = node
 # The library is bytes-in and ships no font; the painter checks need one.
 # The default is the repository's own test face, never packaged: Noto Sans
-# Regular, the static instance from Debian fonts-noto-core 20201225-2,
+# Regular, the static instance from Debian fonts-noto-core 20201225-2 with
+# the outlines rmgui cannot reach emptied by tools/ttf-strip.py,
 # Copyright 2022 The Noto Project Authors, SIL Open Font License 1.1
 # (assets/fonts/OFL.txt).
 RMGUI_TEST_FONT = assets/fonts/NotoSans-Regular.ttf
@@ -144,9 +145,11 @@ E_CONFORMANCE_OBJS = $(CONFORMANCE_SRCS:%.c=$(E)/%.o)
 # The showcase (showcase/) is a consumer like the tests: it compiles against
 # <target>/include and links the built archives. Its faces are the variant
 # files the FONTS table in showcase/rmgui_showcase.c names, and this list must
-# name exactly those: the web tree embeds each at its own path in the module's
-# filesystem, and the native host opens each relative to the working
-# directory.
+# name exactly those: tools/bin2c.c turns them into one generated source,
+# $(SHOWCASE_FACES_SRC), whose object every showcase target links, so each
+# host hands rmgui_font_init read-only bytes from its own static data and
+# reads no font file at run time. The faces are stripped by
+# tools/ttf-strip.py (outlines kept only for rmgui's repertoire).
 SHOWCASE_FACES = \
     assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf \
     assets/fonts/NotoSans-Italic.ttf assets/fonts/NotoSerif-Regular.ttf \
@@ -167,11 +170,14 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
     showcase/rmgui_showcase_input.c showcase/rmgui_showcase_receipts.c
 # Every showcase frame stays small: page state lives in `g`, never on the
-# stack, which is what keeps the wasm host inside its default stack.
+# stack, which is what keeps the wasm host inside SHOWCASE_WEB_LDFLAGS's
+# STACK_SIZE.
 SHOWCASE_CFLAGS = -Wframe-larger-than=4096
 SHOWCASE_CLI_SRCS = $(SHOWCASE_SRCS) showcase/rmgui_host_cli.c
-N_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(N)/%.o)
-E_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(E)/%.o)
+GEN = build/gen
+SHOWCASE_FACES_SRC = $(GEN)/showcase_faces.c
+N_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o
+E_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(E)/%.o) $(E)/showcase/faces.o
 SHOWCASE_WEB = build/showcase-web
 # Exactly the entry points web/rmgui.js calls, plus the page selector a
 # browser test drives, plus _malloc/_free, which carry an imported or typed
@@ -184,15 +190,17 @@ SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
 # The sheet bound is 8192x4608 device px. The RGBA framebuffer, the backdrop
 # scene cache and the animation scratch (kept while the sheet's size and page
 # hold; released before a resize reallocates the framebuffer) can each
-# occupy 144 MiB, so the three together need 432 MiB plus fonts, page state,
+# occupy 144 MiB, so the three together need 432 MiB plus page state,
 # allocator overhead and wasm's growth headroom.
+# STACK_SIZE: the library's 64 KiB frame budget (test-kernel) plus as much
+# again for the showcase's own frames, each under SHOWCASE_CFLAGS' 4 KiB.
+# wasm has no stack guard at -O2: an overflow writes into static data.
 SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
     -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=512MB \
-    -sSTACK_SIZE=262144 \
+    -sSTACK_SIZE=131072 \
     -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS) \
-    -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS) \
-    $(foreach face,$(SHOWCASE_FACES),--embed-file $(face)@$(face))
+    -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS)
 
 all: native
 
@@ -557,19 +565,40 @@ $(E)/showcase/%.o: showcase/%.c $(E_HEADERS)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) $(SHOWCASE_CFLAGS) \
 	    -I$(E)/include -MMD -MP -c $< -o $@
 
+# tools/bin2c.c runs on the build machine, so NATIVE_CC builds it whatever
+# the target. Every target compiles the one generated source.
+$(GEN)/bin2c: tools/bin2c.c
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -o $@ tools/bin2c.c
+
+$(SHOWCASE_FACES_SRC): $(GEN)/bin2c $(SHOWCASE_FACES)
+	$(GEN)/bin2c $(SHOWCASE_FACES) > $@
+
+$(N)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -c $(SHOWCASE_FACES_SRC) -o $@
+
+$(E)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
+	@mkdir -p $(@D)
+	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) \
+	    -c $(SHOWCASE_FACES_SRC) -o $@
+
 $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_SHOWCASE_OBJS) $(N_LINK)
 
-# The showcase's CLI host on windows-x86_64: the same driver sources and
-# archives, statically linked (no MinGW runtime DLL beside the exe). The
-# host reads assets/fonts/ relative to its working directory, exactly as
-# the native and wasm hosts do.
-X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o)
+# The showcase's CLI host on windows-x86_64: the same driver sources, faces
+# and archives, statically linked (no MinGW runtime DLL beside the exe).
+X_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(X)/obj/%.o) \
+                  $(X)/obj/showcase/faces.o
 
 $(X)/obj/showcase/%.o: showcase/%.c $(X_HEADERS)
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
 	    -MMD -MP -c $< -o $@
+
+$(X)/obj/showcase/faces.o: $(SHOWCASE_FACES_SRC)
+	@mkdir -p $(@D)
+	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) -c $(SHOWCASE_FACES_SRC) -o $@
 
 $(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
                          Makefile
@@ -578,7 +607,7 @@ $(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
 $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
-                                   $(E)/libckdl.a $(SHOWCASE_FACES) Makefile
+                                   $(E)/libckdl.a Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
 	    $(E_SHOWCASE_OBJS) $(E_LINK)
