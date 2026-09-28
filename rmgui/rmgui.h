@@ -61,11 +61,12 @@
 #include "particle.h"
 #include "backdrop.h"
 
-/* Version of the headers being compiled against. */
+/* Version of the headers being compiled against. While MAJOR is 0, MINOR
+ * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 4
-#define RMGUI_VERSION_PATCH 0
-#define RMGUI_VERSION_STRING "0.4.0"
+#define RMGUI_VERSION_MINOR 3
+#define RMGUI_VERSION_PATCH 1
+#define RMGUI_VERSION_STRING "0.3.1"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly. Headers and archive

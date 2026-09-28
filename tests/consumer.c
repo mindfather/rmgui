@@ -496,6 +496,8 @@ int main(void)
     expect(rmgui_abi_version() == RMGUI_ABI_VERSION, "archive ABI matches headers");
     expect(strcmp(rmgui_version(), RMGUI_VERSION_STRING) == 0,
            "archive version matches headers");
+    expect(RMGUI_VERSION_MAJOR != 0 || RMGUI_VERSION_MINOR == RMGUI_ABI_VERSION,
+           "MINOR tracks the ABI while MAJOR is 0");
     check_schema();
     check_rejections();
     style.font_size_delta.control = -2;
