@@ -358,6 +358,25 @@ const char *rmgui_showcase_effects_line(void);
  */
 const char *rmgui_showcase_backdrops_line(void);
 /*
+ * The WINDOW page's desktop as the last frame arranged it: count lines, 0
+ * off the WINDOW page or while its declaration is refused ("" for an index
+ * outside [0, rmgui_showcase_desktop_count())). Line 0 is the desktop:
+ *   `desktop=x,y,w,h area=x,y,w,h taskbar=x,y,w,h start=x,y,w,h
+ *    z=<name>,...|- active=<name>|- drag=<name>:<PART>|-`,
+ * `area` the part above the taskbar every window is kept inside, `start`
+ * the start orb, `z` the open windows in paint order (back to front),
+ * `active` the frontmost open one and `drag` the window a held
+ * rmgui_window_frame_drag moves or resizes with its part. Line 1 + i is
+ * declared window i:
+ *   `window=<name> state=<open|minimized|closed> frame=x,y,w,h
+ *    title=x,y,w,h label=x,y,w,h close=x,y,w,h minimize=x,y,w,h
+ *    task=x,y,w,h`,
+ * its arranged frame, drag handle, title label, controls and taskbar cell;
+ * a closed window's rects and a removed control's are 0,0,0,0.
+ */
+int rmgui_showcase_desktop_count(void);
+const char *rmgui_showcase_desktop_line(int index);
+/*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.
  */

@@ -92,7 +92,8 @@ typedef struct {
 /*
  * One arranged window. STANDARD: every rect below; title_label is the
  * declared title width centred on the frame, narrowed and shifted to stay
- * inside the title bar left of the minimize control. CARD: frame,
+ * inside the title bar left of the minimize control; a control
+ * rmgui_window_frame_remove_control removed has empty rects. CARD: frame,
  * frame_inner and content are the frame, close_button and close_face the
  * card's close control, drag_handle the band left of it, the minimize and
  * title rects are empty and card_radius is nonzero.
@@ -204,16 +205,34 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
 /*
  * Paints STANDARD chrome of an arranged window: outer and inner outlines,
  * the title gradient, `title` (NULL: none) in `font` cut with "..." to
- * title_label's width, and the close and minimize faces with bevels and
- * glyphs, opaque in rs's colours. A CARD window paints nothing (card chrome
- * is the host's). No pixel outside the intersection of window->frame and
- * clip is written. fb, rs or window NULL paints nothing; a NULL font paints
- * no title.
+ * title_label's width and kept left of the leftmost control, and each
+ * control whose button rect is not empty (face, bevel and glyph), opaque in
+ * rs's colours. A CARD window paints nothing (card chrome is the host's). No
+ * pixel outside the intersection of window->frame and clip is written. fb,
+ * rs or window NULL paints nothing; a NULL font paints no title.
  */
 void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                               const rmgui_style_resolved_t *rs,
                               const rmgui_window_frame_window_t *window,
                               rmgui_rect_t clip, const char *title);
+
+/*
+ * Removes one control from a window rmgui_window_frame_arrange or
+ * rmgui_window_frame_catalog arranged with STANDARD chrome: the control's
+ * button and face become {0, 0, 0, 0}, so rmgui_window_frame_input and
+ * rmgui_window_frame_part_at never hit it and rmgui_window_frame_paint never
+ * draws it. A minimize control that stays when the close control goes moves
+ * into the close control's rects. The title label is then placed as the
+ * arrangement places a `title_label_w` wide title, its right limit the
+ * leftmost remaining control or, with none left, the title bar's right edge,
+ * so the title takes the freed width. Removing an absent control only places
+ * the title label again; arranging the window again restores both controls.
+ * Returns 0, or -1 (*window unchanged) when window is NULL, has CARD chrome,
+ * `control` is neither CLOSE nor MINIMIZE, or title_label_w < 0.
+ */
+int rmgui_window_frame_remove_control(rmgui_window_frame_window_t *window,
+                                      rmgui_window_frame_control_t control,
+                                      int title_label_w);
 
 /*
  * Applies one event to an arranged window. A press inside the frame holds
