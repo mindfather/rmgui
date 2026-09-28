@@ -1354,30 +1354,35 @@ for gate in tests/showcase.d/*.sh; do
 done
 
 # ---------------------------------------------- 3c. quiet pointer moves
-# A --pointer move the surface reports quiet must repaint nothing, and a
+# A pointer move the surface reports quiet must repaint nothing, and a
 # host that skips its frame must end where one that painted it does. Every
-# page at scale 100, and pages 0 and 17 at scale 200, take a pointer sweep
-# over the sheet (a grid; a Tab step in the middle of every other row, so
-# the moves after it rest on the element the key found them over, and the
-# clock between rows) twice: with --quiet-check, which paints each quiet
-# move's frame and fails unless the sheet's bytes are unchanged, and with
-# --quiet-skip, which paints none of them, as the browser does; the two
-# runs' receipts, their sheets after every Tab step and their final sheets
-# must be identical. Catches a quiet verdict on a move that changed a
-# hover, an element's state, the input line or a pointer-following painter
-# (a stale frame), and a skipped frame the next event can tell from a
-# painted one (the input line's trail). The runs follow the scripted
-# interactions' runner, so --quiet-check there holds every scripted
-# --pointer to the same check.
-# sweep_args <width> <height> <step> <sheet-prefix>: the sweep's arguments
+# page at scales 100 and 200 takes a pointer sweep over the sheet (a grid;
+# a Tab step in the middle of every other row, so the moves after it rest
+# on the element the key found them over, and the clock between rows)
+# twice: with --quiet-check, which paints each quiet move's frame and fails
+# unless the sheet's bytes are unchanged, and with --quiet-skip, which
+# paints none of them, as the browser does; the two runs' receipts, their
+# sheets after every Tab step and their final sheets must be identical. So
+# do four held states, swept without Tab steps (a Tab would end them) and
+# still held when the sweep ends: an open dropdown (page 1), an open
+# context menu (page 7), a focused text field with its caret (page 4) and
+# the open Settings window (page 0). Catches a quiet verdict on a move that
+# changed a hover, an element's state, the input line or a
+# pointer-following painter (a stale frame), and a skipped frame the next
+# event can tell from a painted one (the input line's trail). The runs
+# follow the scripted interactions' runner, so --quiet-check there holds
+# every scripted pointer move (--pointer, --click, --context, --drag) to
+# the same check.
+# sweep_args <width> <height> <step> <sheet-prefix> <tabs>: the sweep's
+# arguments; Tab steps when <tabs> is 1
 sweep_args() {
-    awk -v w="$1" -v h="$2" -v step="$3" -v sheet="$4" 'BEGIN {
+    awk -v w="$1" -v h="$2" -v step="$3" -v sheet="$4" -v with_tabs="$5" 'BEGIN {
         row = 0
         tabs = 0
         for (y = step / 2; y < h; y += step) {
             for (x = step / 4; x < w; x += step / 2) {
                 printf(" --pointer %d,%d", x, y)
-                if (row % 2 == 1 && x < w / 2 && x + step / 2 >= w / 2)
+                if (with_tabs && row % 2 == 1 && x < w / 2 && x + step / 2 >= w / 2)
                     printf(" --key tab --sheet %s-%d.raw", sheet, ++tabs)
             }
             printf(" --advance 40")
@@ -1388,32 +1393,45 @@ sweep_args() {
 }
 quiet_moves=0
 quiet_skipped=0
-for run in $(seq 0 $((pages - 1)) | sed 's/$/:100/') 0:200 17:200; do
-    page=${run%:*}
+for run in $(seq 0 $((pages - 1)) | sed 's/$/:100:page/') \
+    $(seq 0 $((pages - 1)) | sed 's/$/:200:page/') \
+    1:100:dropdown 7:100:menu 4:100:field 0:100:settings; do
+    page=${run%%:*}
     scale=${run#*:}
+    state=${scale#*:}
+    scale=${scale%:*}
+    case $state in
+    page) setup='' held='' tabs=1 ;;
+    dropdown) setup='--click live' held='^rmgui-showcase: LIVE .* open=1 ' tabs=0 ;;
+    menu) setup='--context 500,400' held='^rmgui-showcase: SPEC .* rect=500,400,' tabs=0 ;;
+    field) setup='--click live' held='^rmgui-showcase: LIVE .* names=[A-Z+]*FOCUSED' tabs=0 ;;
+    settings) setup='--click settings' held='^rmgui-showcase: SETTINGS open=1 ' tabs=0 ;;
+    esac
     w=$((1180 * scale / 100))
     h=$((760 * scale / 100))
-    name=q-$page-$scale
+    name=q-$page-$scale-$state
     for mode in check skip; do
         # shellcheck disable=SC2046,SC2086
-        $runner --size "${w}x$h" --scale "$scale" --page "$page" "--quiet-$mode" \
-            $(sweep_args "$w" "$h" $((80 * scale / 100)) "$out/$name-$mode") \
+        $runner --size "${w}x$h" --scale "$scale" --page "$page" "--quiet-$mode" $setup \
+            $(sweep_args "$w" "$h" $((80 * scale / 100)) "$out/$name-$mode" "$tabs") \
             > "$out/$name-$mode.txt" ||
-            fail "quiet: page $page at $scale: the --quiet-$mode run failed (a quiet move repainted the sheet?)"
+            fail "quiet: page $page at $scale ($state): the --quiet-$mode run failed (a quiet move repainted the sheet?)"
     done
+    [ -z "$held" ] || grep -Eq "$held" "$out/$name-check.txt" ||
+        fail "quiet: page $page at $scale: the sweep ended the $state state it was to hold"
     counts=$(sed -n 's/^rmgui-showcase: QUIET mode=check moves=\([0-9]*\) quiet=\([0-9]*\) checked=\([0-9]*\)$/\1 \2 \3/p' \
         "$out/$name-check.txt")
     # shellcheck disable=SC2086
     set -- $counts
     [ "$#" = 3 ] && [ "$2" = "$3" ] ||
-        fail "quiet: page $page at $scale: the check run verified '$counts' (moves quiet checked)"
+        fail "quiet: page $page at $scale ($state): the check run verified '$counts' (moves quiet checked)"
     grep -q "^rmgui-showcase: QUIET mode=skip moves=$1 quiet=$2 checked=0\$" "$out/$name-skip.txt" &&
         [ "$(grep -v '^rmgui-showcase: QUIET ' "$out/$name-check.txt")" = \
           "$(grep -v '^rmgui-showcase: QUIET ' "$out/$name-skip.txt")" ] ||
-        fail "quiet: page $page at $scale: skipping the quiet frames changed the receipt"
+        fail "quiet: page $page at $scale ($state): skipping the quiet frames changed the receipt"
     for sheet in "$out/$name-check-"*.raw; do
         cmp -s "$sheet" "$out/$name-skip-${sheet##*-check-}" ||
-            fail "quiet: page $page at $scale: skipping the quiet frames changed sheet ${sheet##*-check-}"
+            fail "quiet: page $page at $scale ($state): skipping the quiet frames changed sheet ${sheet##*-check-}"
     done
     quiet_moves=$((quiet_moves + $1))
     quiet_skipped=$((quiet_skipped + $2))

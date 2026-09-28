@@ -181,9 +181,11 @@ SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_s
 # HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
 # lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
 SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
-# The sheet bound is 8192x4608 device px. Each RGBA framebuffer or backdrop
-# cache can occupy 144 MiB, so both together need 288 MiB plus fonts, page
-# state, allocator overhead and wasm's growth headroom.
+# The sheet bound is 8192x4608 device px. The RGBA framebuffer, the backdrop
+# scene cache and the animation scratch (kept while the sheet's size and page
+# hold; released before a resize reallocates the framebuffer) can each
+# occupy 144 MiB, so the three together need 432 MiB plus fonts, page state,
+# allocator overhead and wasm's growth headroom.
 SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
     -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=512MB \

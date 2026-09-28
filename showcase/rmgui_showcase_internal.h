@@ -1140,6 +1140,8 @@ void paint_pattern(void);
  *   anim_frame_done   after paint: while no slot is in use and no page
  *                     painted through the scratch this frame, releases it
  *                     unless it still fits the sheet's size and live page;
+ *   anim_drop_scratch between frames: releases the scratch (the next paint
+ *                     through it allocates it again);
  *   anim_reset        releases every slot and the scratch.
  */
 void anim_sync(void);
@@ -1174,6 +1176,7 @@ int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t
                    rmgui_rect_t clip, int corner_radius);
 void anim_lift_close(void);
 void anim_frame_done(void);
+void anim_drop_scratch(void);
 void anim_reset(void);
 
 /* rmgui_showcase_input.c */

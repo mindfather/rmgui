@@ -978,21 +978,25 @@ static void paint_canvas(int cell, rmgui_rect_t vis, rmgui_rect_t r)
         rmgui_draw_rect(&g.fb, r, g.style.colors.border);
 }
 
-/* The panel's rounded fill over the rows [row0, row1) of g.fb only: the
- * fill drawn into a view of those rows, rect shifted with them, so every
- * row keeps its distance from rect's edges. */
-static void panel_rows(rmgui_rect_t rect, int radius, rmgui_color_t color, int row0, int row1)
+/* The rows [row0, row1) of rmgui_draw_fill_rounded(&g.fb, rect, corner,
+ * color), `corner` already clamped to half rect's shorter side and >= 0:
+ * each row one fill_rect run, inset by draw.h's corner formula. */
+static void panel_rows(rmgui_rect_t rect, int corner, rmgui_color_t color, int row0, int row1)
 {
-    rmgui_fb_t rows;
+    int y;
     row0 = row0 > 0 ? row0 : 0;
     row1 = row1 < g.fb.height ? row1 : g.fb.height;
-    if (row0 >= row1)
-        return;
-    rows.width = g.fb.width;
-    rows.height = row1 - row0;
-    rows.pixels = g.fb.pixels + (size_t)row0 * (size_t)g.fb.width * RMGUI_FB_BYTES_PER_PIXEL;
-    rect.y -= row0;
-    rmgui_draw_fill_rounded(&rows, rect, radius, color);
+    for (y = row0; y < row1; ++y) {
+        int from_top = y - rect.y;
+        int from_bottom = rect.y + rect.h - 1 - y;
+        int d = from_top < from_bottom ? from_top : from_bottom;
+        int inset = 0;
+        if (d < corner)
+            inset = corner - isqrt((int64_t)corner * corner -
+                                   (int64_t)(corner - d) * (corner - d));
+        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){rect.x + inset, y, rect.w - 2 * inset, 1},
+                             color);
+    }
 }
 
 /* The canvas of grid card `cell` when the canvas paint that follows the
@@ -1044,13 +1048,13 @@ static void paint_card(const rmgui_layout_snapshot_node_t *node, int cell)
         rmgui_draw_fill_rounded(&g.fb, r, radius, panel);
         return;
     }
-    panel_rows(r, radius, panel, r.y, top);
+    panel_rows(r, corner, panel, r.y, top);
     rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){r.x, top, hole.x - r.x, bottom - top}, panel);
     rmgui_draw_fill_rect(&g.fb,
                          (rmgui_rect_t){hole.x + hole.w, top, r.x + r.w - hole.x - hole.w,
                                         bottom - top},
                          panel);
-    panel_rows(r, radius, panel, bottom, r.y + r.h);
+    panel_rows(r, corner, panel, bottom, r.y + r.h);
 }
 
 static void paint_backdrops(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)

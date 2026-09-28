@@ -837,6 +837,11 @@ void anim_frame_done(void)
     an.host_used = 0;
 }
 
+void anim_drop_scratch(void)
+{
+    rmgui_fb_free(&an.scratch);
+}
+
 /* ------------------------------------------------------------- receipts */
 
 static const char *role_name(role_kind_t role)

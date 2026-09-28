@@ -913,6 +913,10 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
             note_diagnostic("");
         return 0;
     }
+    /* No sheet-sized scratch is held across the sheet's realloc (the wasm
+     * memory budget in the Makefile counts on it). */
+    if (w != g.fb.width || h != g.fb.height)
+        anim_drop_scratch();
     if (rmgui_fb_resize(&g.fb, w, h) != 0)
         return -1;
     if (strncmp(g.diagnostic, size_refusal, sizeof size_refusal - 1) == 0)

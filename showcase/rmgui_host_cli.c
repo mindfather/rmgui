@@ -293,11 +293,11 @@ static int write_sheet(const char *path)
 }
 
 /*
- * What a quiet --pointer (rmgui_showcase_pointer_move_repaints said 0) does
- * when the sheet holds the last frame: RENDER paints it anyway; CHECK paints
- * it and fails unless the sheet bytes are unchanged; SKIP paints nothing,
- * as the browser host does. A quiet move after a call that changed the page
- * without painting it renders in every mode.
+ * What a quiet pointer move (rmgui_showcase_pointer_move_repaints said 0)
+ * does when the sheet holds the last frame: RENDER paints it anyway; CHECK
+ * paints it and fails unless the sheet bytes are unchanged; SKIP paints
+ * nothing, as the browser host does. A quiet move after a call that changed
+ * the page without painting it renders in every mode.
  */
 typedef enum { QUIET_RENDER, QUIET_CHECK, QUIET_SKIP } quiet_mode_t;
 
@@ -316,7 +316,7 @@ static int frame(void)
     return 0;
 }
 
-/* A --pointer move to (x, y) and the frame its quiet mode owes. */
+/* A pointer move to (x, y) and the frame its quiet mode owes. */
 static int pointer_step(int x, int y)
 {
     const rmgui_fb_t *fb;
@@ -617,9 +617,12 @@ static void usage(void)
             "is. --press and --release are the primary button at the pointer,\n"
             "--press-middle and --release-middle the middle one, which drags\n"
             "the scrollable under it with the pointer while held. --wheel\n"
-            "turns Y (or X,Y) detents at the pointer; --drag\n"
-            "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
-            "FROM) and releases, one frame each. --advance moves the showcase\n"
+            "turns Y (or X,Y) detents at the pointer. --click moves to the\n"
+            "target, then presses and releases there, one frame for the move\n"
+            "and one for the click; --context moves to the target, then\n"
+            "right-clicks, one frame each; --drag moves to FROM, presses, moves\n"
+            "to TO (a target, or @DX,DY from FROM) and releases, one frame\n"
+            "each. --advance moves the showcase\n"
             "clock by MS milliseconds, then renders a frame: animation and the\n"
             "caret blink follow the clock, never the frame count. --seed\n"
             "reseeds every effect generator. Key names: tab shift_tab\n"
@@ -646,11 +649,12 @@ static void usage(void)
         fprintf(stderr, " %s", name);
     fprintf(stderr, ".\nA refused --font or --font-family changes nothing: the run goes on\n"
                     "and exits 1.\n"
-                    "A --pointer move the surface reports quiet (it repaints nothing)\n"
-                    "still paints its frame; with --quiet-check the run fails unless that\n"
-                    "frame leaves the sheet's bytes unchanged, and with --quiet-skip it\n"
-                    "paints nothing, as the browser does. --quiet-counts prints the QUIET\n"
-                    "line: --pointer moves so far, how many were quiet, how many checked.\n");
+                    "A pointer move (--pointer, and the moves of --click, --context and\n"
+                    "--drag) the surface reports quiet (it repaints nothing) still paints\n"
+                    "its frame; with --quiet-check the run fails unless that frame leaves\n"
+                    "the sheet's bytes unchanged, and with --quiet-skip it paints nothing,\n"
+                    "as the browser does. --quiet-counts prints the QUIET line: pointer\n"
+                    "moves so far, how many were quiet, how many checked.\n");
 }
 
 int main(int argc, char **argv)
@@ -732,7 +736,8 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--click") == 0 && i + 1 < argc) {
             if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
                 return fail("--click wants X,Y or a published hotspot name");
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (pointer_step(pointer_x, pointer_y) != 0)
+                return fail("frame after --click move");
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
             if (frame() != 0)
@@ -740,7 +745,8 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--context") == 0 && i + 1 < argc) {
             if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
                 return fail("--context wants X,Y or a published hotspot name");
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (pointer_step(pointer_x, pointer_y) != 0)
+                return fail("frame after --context move");
             (void)rmgui_showcase_context_click(pointer_x, pointer_y);
             if (frame() != 0)
                 return fail("frame after --context");
@@ -784,16 +790,14 @@ int main(int argc, char **argv)
                 return fail("--drag wants FROM and TO (X,Y, a hotspot name, "
                             "or @DX,DY for TO)");
             i += 2;
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
-            if (frame() != 0)
+            if (pointer_step(pointer_x, pointer_y) != 0)
                 return fail("frame after --drag move");
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
             if (frame() != 0)
                 return fail("frame after --drag press");
             pointer_x = to_x;
             pointer_y = to_y;
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
-            if (frame() != 0)
+            if (pointer_step(pointer_x, pointer_y) != 0)
                 return fail("frame after --drag move");
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
             if (frame() != 0)
