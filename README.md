@@ -40,7 +40,7 @@ elements, then effects.
   (its specimen's geometry, state set and painted samples, the live
   element's state, text flow and hotspots). `--exhibits` names every
   public identifier the run demonstrated. `make showcase-native` builds
-  it; run it from the repository root.
+  it; its faces are linked in, so it runs from any directory.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`) for browsing in a browser.
 
@@ -62,14 +62,17 @@ fails `check-native`.
 
 Tagged builds at
 <https://git.youssefamahmoud.com/mindfather/rmgui/releases>: five static
-archives (native, native-san, wasm, wasm-eh, windows-x86_64) plus
-`SHA256SUMS`, built by the tag run from one checkout. The browser
-showcase is attached to every packages run.
+library archives (native, native-san, wasm, wasm-eh, windows-x86_64),
+three showcase archives (showcase-web, the static page;
+showcase-linux-x86_64 and showcase-windows-x86_64, the CLI host, which
+needs no other file) plus `SHA256SUMS`, built by the tag run from one
+checkout. The browser showcase is also attached to every packages run.
 
 ## Building
 
 `make native wasm wasm-eh native-san windows-x86_64 showcase-native
-showcase-web` — one GNU make, one checkout, pinned toolchains in CI.
+showcase-web showcase-windows` — one GNU make, one checkout, pinned
+toolchains in CI.
 `make compile-commands` writes `compile_commands.json` for clangd, with
 the staged `build/native/include` the tests and showcase include;
 `make docs` renders this README and the public headers' contract comments

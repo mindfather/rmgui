@@ -25,7 +25,8 @@
 #   make check-lib      all five archives, then the installed header set and
 #                       the symbol namespace of native, wasm and wasm-eh
 #   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
-#                       host; run it from the repository root
+#                       host; its faces are linked in, so it runs from any
+#                       directory
 #   make showcase-windows  build/windows-x86_64/rmgui-showcase.exe: the
 #                       same CLI host, statically linked against the
 #                       windows-x86_64 archives
