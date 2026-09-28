@@ -904,14 +904,24 @@ static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_reso
 /* Glyph motion geometry, in Q16 fixed point (Q16 is 1). */
 #define Q16 65536
 /* Size a landing glyph starts at over its own, in percent. */
-#define LAND_GROW_PCT 35
+#define LAND_GROW_PCT 50
 /* Breakpoints of one row: its two ends and two per recorded edit. */
 #define ROW_POINTS (2 * RMGUI_FIELD_GLYPHS_CAP + 2)
 
-/* Ease-out quad of an edit's age: 0 at the edit, Q16 at the duration. */
-static int32_t glyph_progress(uint16_t age_ms)
+_Static_assert(RMGUI_FIELD_GLYPHS_WIPE_MS <= RMGUI_FIELD_GLYPHS_DURATION_MS &&
+                   RMGUI_FIELD_GLYPHS_LAND_MS <= RMGUI_FIELD_GLYPHS_DURATION_MS &&
+                   RMGUI_FIELD_GLYPHS_ERASE_MS <= RMGUI_FIELD_GLYPHS_DURATION_MS &&
+                   RMGUI_FIELD_GLYPHS_DURATION_MS <= UINT16_MAX,
+               "an insertion is recorded until every mode has settled it; ages fit uint16_t");
+
+/* Ease-out quad of an edit's age over `duration_ms`: 0 at the edit, Q16
+ * from the duration on. */
+static int32_t glyph_progress(uint16_t age_ms, int duration_ms)
 {
-    int64_t left = Q16 - (int64_t)age_ms * Q16 / RMGUI_FIELD_GLYPHS_DURATION_MS;
+    int64_t left;
+
+    if (age_ms >= duration_ms) return Q16;
+    left = Q16 - (int64_t)age_ms * Q16 / duration_ms;
     return (int32_t)(Q16 - ((left * left) >> 16));
 }
 
@@ -919,7 +929,8 @@ static int32_t glyph_progress(uint16_t age_ms)
 static int ghost_gap(const rmgui_font_t *font, int font_px, const rmgui_field_glyph_t *glyph)
 {
     int64_t width = rmgui_font_measure(font, glyph->ghost, glyph->ghost_length, font_px);
-    return (int)((width * (Q16 - glyph_progress(glyph->age_ms)) + Q16 / 2) >> 16);
+    return (int)((width * (Q16 - glyph_progress(glyph->age_ms, RMGUI_FIELD_GLYPHS_ERASE_MS)) +
+                  Q16 / 2) >> 16);
 }
 
 /* A ghost belongs to the retained row that holds its byte. */
@@ -964,22 +975,53 @@ static int ghost_shift(const rmgui_field_glyphs_t *g, const rmgui_field_layout_t
     return shift;
 }
 
+/*
+ * WIPE's reveal of text[0, length), `width` wide at (x, y): an edge
+ * `feather` px wide (half the font size) sweeps from x to x + width +
+ * feather. Each column is drawn at the ink's alpha scaled by how far the
+ * sweep has passed its centre, over `feather` px: nothing before the edge
+ * reaches it, the ink's own alpha once the edge has passed it.
+ */
+static void paint_wipe(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_color_t color, rmgui_rect_t clip,
+                       int x, int y, int width, const char *text, uint32_t length, int font_px,
+                       uint16_t age_ms)
+{
+    int64_t feather = font_px / 2 > 1 ? font_px / 2 : 1;
+    int64_t front = (width + feather) * (int64_t)glyph_progress(age_ms, RMGUI_FIELD_GLYPHS_WIPE_MS);
+    int64_t lead = front - feather * Q16 - Q16 / 2;
+    int solid = lead < 0 ? 0 : (int)(lead / Q16) + 1;
+    int column;
+
+    if (solid > width) solid = width;
+    if (solid > 0) {
+        rmgui_rect_t shown = {x, clip.y, solid, clip.h};
+        rmgui_font_draw(font, fb, rmgui_rect_intersect(shown, clip), x, y, text, length, font_px,
+                        color);
+    }
+    for (column = solid; column < width; ++column) {
+        int64_t passed = front - ((int64_t)column * Q16 + Q16 / 2);
+        rmgui_rect_t shown = {x + column, clip.y, 1, clip.h};
+        rmgui_color_t ink = color;
+        if (passed <= 0) break;
+        ink.a = (uint8_t)((color.a * passed + feather * Q16 / 2) / (feather * Q16));
+        if (ink.a > 0)
+            rmgui_font_draw(font, fb, rmgui_rect_intersect(shown, clip), x, y, text, length,
+                            font_px, ink);
+    }
+}
+
 /* Inserted bytes text[0, length), `width` wide at (x, y), at the stage of
- * an edit `age_ms` old: WIPE reveals them from the left, LAND draws them
- * larger about their own centre. */
+ * an edit `age_ms` old: WIPE fades them in behind an edge moving right,
+ * LAND draws them larger about their own centre. */
 static void paint_insertion(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_color_t color,
                             rmgui_rect_t clip, int x, int y, int width, const char *text,
                             uint32_t length, int font_px, uint16_t age_ms,
                             rmgui_field_glyphs_mode_t mode)
 {
-    int32_t progress = glyph_progress(age_ms);
-
     if (mode == RMGUI_FIELD_GLYPHS_WIPE) {
-        int reveal = (int)(((int64_t)width * progress + Q16 / 2) >> 16);
-        rmgui_rect_t shown = {x, clip.y, reveal, clip.h};
-        rmgui_font_draw(font, fb, rmgui_rect_intersect(shown, clip), x, y, text, length, font_px,
-                        color);
+        paint_wipe(fb, font, color, clip, x, y, width, text, length, font_px, age_ms);
     } else {
+        int32_t progress = glyph_progress(age_ms, RMGUI_FIELD_GLYPHS_LAND_MS);
         int big = font_px + (int)(((int64_t)font_px * LAND_GROW_PCT * (Q16 - progress) / 100 +
                                    Q16 / 2) >> 16);
         int big_w = rmgui_font_measure(font, text, length, big);
@@ -1442,7 +1484,9 @@ int rmgui_field_glyphs_step(rmgui_field_glyphs_t *glyphs, uint32_t dt_ms)
     if (glyphs == NULL || glyphs->count == 0 || dt_ms == 0) return 0;
     while (i < glyphs->count) {
         rmgui_field_glyph_t *r = &glyphs->glyph[i];
-        if (dt_ms >= (uint32_t)(RMGUI_FIELD_GLYPHS_DURATION_MS - r->age_ms)) {
+        uint32_t life = r->ghost_length > 0 ? RMGUI_FIELD_GLYPHS_ERASE_MS
+                                            : RMGUI_FIELD_GLYPHS_DURATION_MS;
+        if (dt_ms >= life - r->age_ms) {
             glyph_remove(glyphs, i);
             continue;
         }
