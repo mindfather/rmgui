@@ -853,11 +853,16 @@ rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
 void settings_choice_paint(const node_role_t *role,
                            const rmgui_layout_snapshot_node_t *node);
 
-/* The desktop preview (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME
- * class page: desktop_build appends it under `parent` (0, or -1 refused);
- * desktop_paint paints its ROLE_EXHIBIT nodes. */
-int  desktop_build(int parent);
+/* The desktop (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME class
+ * page: desktop_build appends its readout under `readout_parent` and the
+ * desktop under `desktop_parent` (0, or -1 refused); desktop_paint paints
+ * its ROLE_EXHIBIT nodes, desktop_event routes the pointer events aimed at
+ * them (1 when consumed) and desktop_hotspots publishes the desktop's
+ * named targets (0, or -1 when a push was refused). */
+int  desktop_build(int readout_parent, int desktop_parent);
 void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
+int  desktop_event(size_t index, const rmgui_input_t *in);
+int  desktop_hotspots(void);
 
 /* The tables, each defined once beside its owner. */
 extern const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT];

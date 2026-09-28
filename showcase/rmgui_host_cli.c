@@ -430,6 +430,11 @@ static void receipt(void)
         (void)snprintf(line, sizeof line, "BD %s", backdrops);
         emit(line);
     }
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        (void)snprintf(line, sizeof line, "DESK %s",
+                       rmgui_showcase_desktop_line(i));
+        emit(line);
+    }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
         (void)snprintf(line, sizeof line, "EMIT %s",
                        rmgui_showcase_emit_line(i));

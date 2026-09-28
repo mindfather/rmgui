@@ -333,15 +333,15 @@ static int add_emit_band(int parent)
     return 0;
 }
 
-/* A column of the WINDOW_FRAME page's readout-and-preview row, laid out
- * like the sheet. Columns share one flex basis, so two of them split the
- * width evenly whatever their content's intrinsic width. */
-static int add_column(int parent, unsigned serial, size_t *out_index)
+/* A column of the WINDOW_FRAME page's readout-and-desktop row, laid out
+ * like the sheet. Columns share one flex basis, so they split the width in
+ * the ratio of their `flex` whatever their content's intrinsic width. */
+static int add_column(int parent, unsigned serial, int flex, size_t *out_index)
 {
     rmgui_layout_node_t column = node_new(node_id(TAG_PANEL, 8u + serial),
                                           RMGUI_LAYOUT_NODE_KIND_VBOX);
     column.gap = dpx(ROW_GAP);
-    column.flex = 1;
+    column.flex = flex;
     column.preferred_w = dpx(FLEX_BASIS_W);
     column.min_w = 0;
     column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -770,14 +770,14 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
     case RMGUI_STYLE_CLASS_WINDOW:
         return add_paragraph(parent,
                              text_slot(NULL,
-                                       "One window arranged by "
+                                       "One window by "
                                        "rmgui_window_frame_arrange and "
-                                       "painted by "
-                                       "rmgui_window_frame_paint: "
-                                       "hover or focus it for the active "
-                                       "title; minimize collapses it to its "
-                                       "title bar and restores it, and "
-                                       "close emits its control."),
+                                       "rmgui_window_frame_paint: minimize "
+                                       "collapses it to its title bar. "
+                                       "Below, a desktop: drag a title, a "
+                                       "press raises, the taskbar restores "
+                                       "and minimizes, the orb reopens "
+                                       "closed windows."),
                              -1, 1, 0, 0);
     case RMGUI_STYLE_CLASS_LIST_ROW:
     case RMGUI_STYLE_CLASS_COUNT:
@@ -821,8 +821,8 @@ static int add_menu_popup(const specimen_decl_t *live)
 
 /*
  * The live row and its emitted values, the class's extras, then the readout
- * panel; the WINDOW_FRAME page sets the readout and the desktop preview side
- * by side, each in a column of fixed-height content.
+ * panel; the WINDOW_FRAME page sets the readouts beside the desktop, which
+ * takes two thirds of the width and the rest of the sheet's height.
  */
 static int add_class_body(int sheet)
 {
@@ -850,13 +850,14 @@ static int add_class_body(int sheet)
     if (class_id != RMGUI_STYLE_CLASS_WINDOW)
         return add_readout(sheet, class_id);
     lower.gap = dpx(MARGIN);
-    lower.align = RMGUI_LAYOUT_ALIGN_START;
+    lower.flex = 1;
+    lower.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&lower, sheet, &lower_index) != 0 ||
-        add_column((int)lower_index, 0, &left) != 0 ||
+        add_column((int)lower_index, 0, 1, &left) != 0 ||
         add_readout((int)left, class_id) != 0 ||
-        add_column((int)lower_index, 1, &right) != 0)
+        add_column((int)lower_index, 1, 2, &right) != 0)
         return -1;
-    return desktop_build((int)right);
+    return desktop_build((int)left, (int)right);
 }
 
 /* ----------------------------------------------------------- delivery */
@@ -1147,12 +1148,14 @@ void class_activate(int slot)
                PANEL_LABELS[g.specimen_meta[slot].index]);
 }
 
-/* Events aimed at the class pages' exhibit cells: only `Load sample` takes
- * any. */
+/* Events aimed at the class pages' exhibit cells: `Load sample` and the
+ * WINDOW page's desktop take them. */
 static int class_event(size_t index, int cell, const rmgui_input_t *in)
 {
     rmgui_input_result_t r;
 
+    if (cell >= DESKTOP_CELL_FIRST)
+        return desktop_event(index, in);
     if (cell != CELL_ADOPT)
         return 0;
     r = SHOW(rmgui_button_input)(&ex.adopt, node_rect(index), in);
@@ -1167,7 +1170,8 @@ static int class_event(size_t index, int cell, const rmgui_input_t *in)
 }
 
 /* The class pages' named targets: `Load sample`, each context-menu action,
- * and the live window's two controls (rects its chrome arrangement made). */
+ * the live window's two controls (rects its chrome arrangement made) and
+ * the WINDOW page's desktop. */
 static int class_hotspots(void)
 {
     static const char *const MENU_LABELS[RMGUI_CONTEXT_MENU_ACTION_COUNT] = {
@@ -1193,6 +1197,8 @@ static int class_hotspots(void)
                 return -1;
         return 0;
     case RMGUI_STYLE_CLASS_WINDOW:
+        if (desktop_hotspots() != 0)
+            return -1;
         if (!g.frame_chrome_valid)
             return 0;
         if (push_hotspot("window-close", "close", g.page,

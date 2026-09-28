@@ -76,6 +76,25 @@ static int desktop_metrics_valid(const rmgui_window_frame_metrics_t *m)
            m->tray_count <= RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS;
 }
 
+/* A `title_label_w` wide label centred on frame `f`, narrowed and shifted to
+ * stay inside [left, right), at row y with height h. */
+static int fit_title_label(const rmgui_rect_t *f, int64_t left, int64_t right,
+                           int64_t y, int64_t h, int title_label_w,
+                           rmgui_rect_t *out)
+{
+    int64_t w = title_label_w;
+    int64_t x;
+
+    if (w > right - left)
+        w = right - left > 0 ? right - left : 0;
+    x = (int64_t)f->x + ((int64_t)f->w - w) / 2;
+    if (x + w > right)
+        x = right - w;
+    if (x < left)
+        x = left;
+    return put_rect(out, x, y, w, h);
+}
+
 /* Title label: the declared width centred on the frame, narrowed and shifted
  * to stay inside the title bar left of the minimize control. */
 static int place_title_label(const rmgui_window_frame_metrics_t *m,
@@ -85,20 +104,29 @@ static int place_title_label(const rmgui_window_frame_metrics_t *m,
     int64_t left = (int64_t)f->x + m->border_width;
     int64_t right = (int64_t)f->x + f->w - m->border_width;
     int64_t controls_left = (int64_t)f->x + f->w - controls_w(m);
-    int64_t w = title_label_w;
-    int64_t x;
 
     if (controls_left < right)
         right = controls_left;
-    if (w > right - left)
-        w = right - left > 0 ? right - left : 0;
-    x = (int64_t)f->x + ((int64_t)f->w - w) / 2;
-    if (x + w > right)
-        x = right - w;
-    if (x < left)
-        x = left;
-    return put_rect(out, x, (int64_t)f->y + m->title_label_top, w,
-                    m->font_height);
+    return fit_title_label(f, left, right, (int64_t)f->y + m->title_label_top,
+                           m->font_height, title_label_w, out);
+}
+
+static int is_empty(rmgui_rect_t r)
+{
+    return r.w <= 0 || r.h <= 0;
+}
+
+/* The title label's right limit on an arranged STANDARD window: the leftmost
+ * present control's left edge, else the title bar's right edge. */
+static int64_t title_limit(const rmgui_window_frame_window_t *w)
+{
+    int64_t right = (int64_t)w->title.x + w->title.w;
+
+    if (!is_empty(w->close_button) && w->close_button.x < right)
+        right = w->close_button.x;
+    if (!is_empty(w->minimize_button) && w->minimize_button.x < right)
+        right = w->minimize_button.x;
+    return right;
 }
 
 static int arrange_standard(const rmgui_window_frame_metrics_t *m,
@@ -725,7 +753,7 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     rmgui_color_t ink;
     rmgui_rect_t bound;
     rmgui_rect_t title_ink;
-    int title_right;
+    int64_t title_right;
 
     if (fb == NULL || rs == NULL || window == NULL || window->card_radius != 0)
         return;
@@ -742,25 +770,59 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     paint_title_bar(fb, rs, window->title, bound);
 
     title_ink = window->title;
-    title_right = window->minimize_button.x;
-    if (title_right < title_ink.x + title_ink.w)
-        title_ink.w = title_right - title_ink.x;
+    title_right = title_limit(window);
+    if (title_right < (int64_t)title_ink.x + title_ink.w)
+        title_ink.w = (int)(title_right - title_ink.x);
     draw_fitted(fb, font, window->title_label.x, window->title_label.y,
                 title != NULL ? title : "", rs->font_px, window->title_label.w,
                 rmgui_rect_intersect(title_ink, bound), rs->text);
 
-    paint_control(fb, rs, *close, window->close_face, bound);
-    clipped_line(fb, close->x + close->w / 4, close->y + close->h / 4,
-                 close->x + (3 * close->w) / 4, close->y + (3 * close->h) / 4,
-                 bound, ink);
-    clipped_line(fb, close->x + (3 * close->w) / 4, close->y + close->h / 4,
-                 close->x + close->w / 4, close->y + (3 * close->h) / 4,
-                 bound, ink);
-    paint_control(fb, rs, window->minimize_button, *min_face, bound);
-    clipped_line(fb, min_face->x + min_face->w / 4,
-                 min_face->y + (3 * min_face->h) / 4,
-                 min_face->x + (3 * min_face->w) / 4,
-                 min_face->y + (3 * min_face->h) / 4, bound, ink);
+    if (!is_empty(*close)) {
+        paint_control(fb, rs, *close, window->close_face, bound);
+        clipped_line(fb, close->x + close->w / 4, close->y + close->h / 4,
+                     close->x + (3 * close->w) / 4,
+                     close->y + (3 * close->h) / 4, bound, ink);
+        clipped_line(fb, close->x + (3 * close->w) / 4, close->y + close->h / 4,
+                     close->x + close->w / 4, close->y + (3 * close->h) / 4,
+                     bound, ink);
+    }
+    if (!is_empty(window->minimize_button)) {
+        paint_control(fb, rs, window->minimize_button, *min_face, bound);
+        clipped_line(fb, min_face->x + min_face->w / 4,
+                     min_face->y + (3 * min_face->h) / 4,
+                     min_face->x + (3 * min_face->w) / 4,
+                     min_face->y + (3 * min_face->h) / 4, bound, ink);
+    }
+}
+
+int rmgui_window_frame_remove_control(rmgui_window_frame_window_t *window,
+                                      rmgui_window_frame_control_t control,
+                                      int title_label_w)
+{
+    static const rmgui_rect_t NO_RECT = {0, 0, 0, 0};
+    rmgui_window_frame_window_t w;
+
+    if (window == NULL || window->card_radius != 0 || title_label_w < 0 ||
+        (control != RMGUI_WINDOW_FRAME_CONTROL_CLOSE &&
+         control != RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE))
+        return -1;
+    w = *window;
+    if (control == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE) {
+        w.minimize_button = w.minimize_face = NO_RECT;
+    } else {
+        /* Both controls share one size, so the minimize control moves into
+         * the close control's rects whole. */
+        if (!is_empty(w.close_button) && !is_empty(w.minimize_button)) {
+            w.minimize_button = w.close_button;
+            w.minimize_face = w.close_face;
+        }
+        w.close_button = w.close_face = NO_RECT;
+    }
+    if (fit_title_label(&w.frame, w.title.x, title_limit(&w), w.title_label.y,
+                        w.title_label.h, title_label_w, &w.title_label) != 0)
+        return -1;
+    *window = w;
+    return 0;
 }
 
 /* ------------------------------------------------------------ input */
