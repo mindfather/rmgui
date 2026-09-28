@@ -458,6 +458,7 @@ FX_TESTS = motion element_motion layer particle backdrop field_glyphs
 FX_ARGS_layer = $(RMGUI_TEST_FONT)
 FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
 FX_TESTS += draw_aa
+FX_TESTS += fb_blit
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a

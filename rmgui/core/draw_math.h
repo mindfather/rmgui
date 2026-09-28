@@ -301,9 +301,10 @@ static inline uint32_t premul_add(uint32_t d, uint32_t s)
  * count of its samples inside the shape, 0 .. COVER_FULL, by the inside
  * test of the span generator. A shape rasterizes one pixel row at a time:
  * a span generator fills the sample columns it covers on each of the row's
- * COVER_SUB sample rows (cover_disc_spans, cover_polygon_spans, merged by
- * cover_spans_hull: a rounded rect is the hull of its four corner discs
- * and its middle band), cover_row_prepare derives the row's zones, and
+ * COVER_SUB sample rows (cover_disc_spans, cover_box_spans,
+ * cover_polygon_spans, merged by cover_spans_hull: a rounded rect is the
+ * hull of its four corner discs and its middle band), cover_row_prepare
+ * derives the row's zones, and
  * cover_run walks the row in runs of fully covered, uncovered and single
  * partial pixels, which a painter applies as it chooses (a colour, or a
  * mask over an image).
@@ -381,6 +382,26 @@ static inline void cover_disc_spans(cover_spans_t *s, int64_t cx, int64_t cy,
         cover_span_set(s, j, ceil_div(cx - h - COVER_STEP / 2, COVER_STEP),
                        floor_div(cx + h - COVER_STEP / 2, COVER_STEP) + 1, k0,
                        k1);
+    }
+}
+
+/*
+ * Fills `s` with the samples of pixel row y strictly inside the Q8 box
+ * x0 < sx < x1, y0 < sy < y1, clamped to sample columns [k0, k1); x0 >= x1
+ * or y0 >= y1 covers none. Preconditions: |x0|, |x1|, |y0|, |y1| < 2^60
+ * and |y| < 2^50.
+ */
+static inline void cover_box_spans(cover_spans_t *s, int64_t x0, int64_t x1,
+                                   int64_t y0, int64_t y1, int64_t y,
+                                   int64_t k0, int64_t k1)
+{
+    for (int j = 0; j < COVER_SUB; ++j) {
+        int64_t sy = cover_sample_y(y, j);
+        s->lo[j] = s->hi[j] = 0;
+        if (sy <= y0 || sy >= y1)
+            continue;
+        cover_span_set(s, j, floor_div(x0 - COVER_STEP / 2, COVER_STEP) + 1,
+                       ceil_div(x1 - COVER_STEP / 2, COVER_STEP), k0, k1);
     }
 }
 
