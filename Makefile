@@ -627,8 +627,8 @@ $(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
 # the showcase/*.c set check-showcase requires a native object for. X11 links libX11 as pkg-config
 # reports it (read only when these rules run); Win32 links the system DLLs
 # MinGW ships import libraries for, statically otherwise, as a GUI-subsystem
-# program with a wide-character main. Both are linked stripped (-s): the
-# showcase archives carry both hosts under the publisher's 2 MiB asset cap.
+# program with a wide-character main. Both are linked stripped (-s): each
+# showcase archive stays under the publisher's 2 MiB asset cap.
 PKG_CONFIG = pkg-config
 X11_CFLAGS = $(shell $(PKG_CONFIG) --cflags x11)
 X11_LIBS = $(shell $(PKG_CONFIG) --libs x11)

@@ -91,10 +91,12 @@ Tagged builds at
 <https://git.youssefamahmoud.com/mindfather/rmgui/releases>: five static
 library archives (native, native-san, wasm, wasm-eh, windows-x86_64),
 three showcase archives (showcase-web, the static page;
-showcase-linux-x86_64 and showcase-windows-x86_64, each holding the
-desktop window `rmgui-showcase-window` and the scripted host
-`rmgui-showcase`, which need no other file; the Linux window needs
-libX11) plus `SHA256SUMS`, built by the tag run from one checkout. The browser showcase is also attached to every packages run.
+showcase-linux-x86_64, holding the desktop window `rmgui-showcase-window`
+and the scripted CLI host `rmgui-showcase`; showcase-windows-x86_64,
+holding the window app `rmgui-showcase-window.exe` only — the scripted
+CLI host ships in the Linux archive and builds for Windows with
+`make showcase-windows`; each binary needs no other file, and the Linux
+window needs libX11) plus `SHA256SUMS`, built by the tag run from one checkout. The browser showcase is also attached to every packages run.
 
 ## Building
 

@@ -15,9 +15,8 @@
 #   showcase-linux-x86_64    rmgui-showcase, the scripted CLI host, and
 #                            rmgui-showcase-window, the X11 window (make
 #                            showcase-native showcase-x11, build/native)
-#   showcase-windows-x86_64  rmgui-showcase.exe, the scripted CLI host, and
-#                            rmgui-showcase-window.exe, the Win32 window (make
-#                            showcase-windows showcase-win32,
+#   showcase-windows-x86_64  rmgui-showcase-window.exe, the Win32 window,
+#                            alone (make showcase-win32,
 #                            build/windows-x86_64)
 #   showcase-web             index.html, rmgui.js, rmgui-showcase.js and
 #                            rmgui-showcase.wasm (make showcase-web,
@@ -59,9 +58,8 @@ case $target in
         lib=native make='showcase-native showcase-x11'
         set -- build/native/rmgui-showcase build/native/rmgui-showcase-window ;;
     showcase-windows-x86_64)
-        lib=windows-x86_64 make='showcase-windows showcase-win32'
-        set -- build/windows-x86_64/rmgui-showcase.exe \
-               build/windows-x86_64/rmgui-showcase-window.exe ;;
+        lib=windows-x86_64 make=showcase-win32
+        set -- build/windows-x86_64/rmgui-showcase-window.exe ;;
     showcase-web)
         lib=wasm-eh make=showcase-web
         set -- build/showcase-web/index.html build/showcase-web/rmgui.js \
