@@ -1,6 +1,7 @@
 /* field.h — the editable text field element: a caller-owned byte buffer, its
  * caret/selection/view state, a retained wrap layout, the painter and the one
- * input function. All geometry is in logical framebuffer pixels; all byte
+ * input function; and the animated label, which shares the field's glyph
+ * motion. All geometry is in logical framebuffer pixels; all byte
  * offsets are UTF-8 boundaries into the bound buffer. */
 #ifndef RMGUI_FIELD_H
 #define RMGUI_FIELD_H
@@ -273,5 +274,101 @@ void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_st
                               rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
                               const rmgui_field_layout_t *layout, rmgui_field_caret_t caret,
                               const rmgui_field_glyphs_t *glyphs, rmgui_field_glyphs_mode_t mode);
+
+/*
+ * Animated label: the glyph motion above for text a host paints without a
+ * field. The host reports each change of the label's text to
+ * rmgui_label_glyphs_note, steps the record with its clock, and paints the
+ * label through rmgui_label_glyphs_paint, which animates the recorded edits
+ * as rmgui_field_glyphs_paint does (same modes, durations and bounds) while
+ * every glyph, moving or deleted, keeps the colour of its styled run.
+ */
+
+/* One styled run of a label: the next `length` bytes of its text drawn in
+ * `color`. */
+typedef struct {
+    uint32_t length;
+    rmgui_color_t color;
+} rmgui_label_run_t;
+
+/*
+ * A label's text as painted: the well-formed UTF-8 text[0, length), length <
+ * RMGUI_TEXT_MEASURE_CAP, coloured by runs[0, run_count) in order from byte
+ * 0, and by `color` past the last run (every byte when run_count is 0). Run
+ * ends fall on codepoint boundaries. `text` may be NULL when length is 0,
+ * `runs` when run_count is 0.
+ */
+typedef struct {
+    const char *text;
+    uint32_t length;
+    const rmgui_label_run_t *runs;
+    uint32_t run_count;
+    rmgui_color_t color;
+} rmgui_label_text_t;
+
+/*
+ * The glyph motion of one label. Zero-initialise before first use (a zeroed
+ * record animates nothing). Hosts read `count`, the edits still animating,
+ * glyph[0, count), listed as rmgui_field_glyphs_t lists them, the colours
+ * ghost_color[i][0, glyph[i].ghost_length) the bytes of ghost i had, and
+ * `length`, the byte length of the text the record describes; every other
+ * byte is private bookkeeping.
+ */
+typedef struct {
+    rmgui_field_glyph_t glyph[RMGUI_FIELD_GLYPHS_CAP];
+    rmgui_color_t ghost_color[RMGUI_FIELD_GLYPHS_CAP][RMGUI_FIELD_GLYPHS_GHOST_CAP];
+    uint32_t length;
+    uint8_t count;
+} rmgui_label_glyphs_t;
+
+/*
+ * Record the change of a label's text from `before` to `after` at age 0, as
+ * the one replacement between their longest common prefix and, after it,
+ * their longest common suffix, both ending on codepoint boundaries. The
+ * edit is recorded as rmgui_field_glyphs_input records a field's: inserted
+ * bytes animate, deleted bytes keep their glyphs (at most
+ * RMGUI_FIELD_GLYPHS_GHOST_CAP bytes, none '\n') in the colours `before`
+ * gave them, recorded spans follow the edit or retire when it reaches into
+ * them, and a full record retires its oldest edit. A record whose `length`
+ * is not before->length is discarded first; texts with equal bytes record
+ * nothing. `before` and `after` may share storage while before's bytes are
+ * unchanged (an in-place append). 0; -1, record unchanged, when glyphs is
+ * NULL or either text breaks rmgui_label_text_t's contract on its pointers
+ * or length.
+ */
+int rmgui_label_glyphs_note(rmgui_label_glyphs_t *glyphs, const rmgui_label_text_t *before,
+                            const rmgui_label_text_t *after);
+
+/* rmgui_field_glyphs_step for a label's record: ages every edit by `dt_ms`,
+ * with the same retirement and the same composition (step(a) then step(b)
+ * leaves the record step(a + b) does). 1 when the record changed, 0 when
+ * nothing was animating, dt_ms is 0 or glyphs is NULL. */
+int rmgui_label_glyphs_step(rmgui_label_glyphs_t *glyphs, uint32_t dt_ms);
+
+/* 1 while an edit is recorded (count > 0), else 0 (also for NULL). */
+int rmgui_label_glyphs_is_moving(const rmgui_label_glyphs_t *glyphs);
+
+/*
+ * Paint `label` at `font_px` with its first line box's top-left at
+ * (rect.x, rect.y), writing only pixels inside rect ∩ clip. Rows are broken
+ * as rmgui_paint_paragraph breaks them at flow width `wrap_w` (0: rows end
+ * only at newlines), one rmgui_font_line_height(font_px) apart; rows below
+ * rect ∩ clip are not broken. Each row draws every longest span of one
+ * colour at rect.x plus the width of the row's bytes before it. That is the
+ * static paint, which every row holding no recorded edit shows, and every
+ * row shows with a NULL or zeroed `glyphs`, a record whose `length` is not
+ * label->length, or a mode outside rmgui_field_glyphs_mode_t: for a label of
+ * one colour it equals, byte for byte, rmgui_paint_paragraph of a TEXT node
+ * with this rect and clip, text_x rect.x, text_y rect.y and flow_w wrap_w.
+ * A row holding recorded edits animates them in `mode` by their age as
+ * rmgui_field_glyphs_paint does, each glyph in the colour of its run and
+ * each deleted glyph in the colour it was recorded with. NULL fb or font,
+ * font_px < 1 or a label breaking rmgui_label_text_t's contract on its
+ * pointers or length paints nothing.
+ */
+void rmgui_label_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t rect,
+                              rmgui_rect_t clip, int font_px, int wrap_w,
+                              const rmgui_label_text_t *label, const rmgui_label_glyphs_t *glyphs,
+                              rmgui_field_glyphs_mode_t mode);
 
 #endif /* RMGUI_FIELD_H */
