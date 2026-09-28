@@ -74,7 +74,7 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 19
+#define RMGUI_SHOWCASE_PAGE_COUNT 20
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -379,6 +379,34 @@ const char *rmgui_showcase_effects_line(void);
  * caches).
  */
 const char *rmgui_showcase_backdrops_line(void);
+/*
+ * The TARGET page's state as the last frame painted it, one line; "" off
+ * the TARGET page:
+ *   `clock=<ms> armed=<0|1> cursor=<0|1> hover=<row>|- bans=<row>,...|none
+ *    last=<none|ban|refused|reset|cancel>:<row> shake=<px> shaking=<0|1>
+ *    rock=<turns_q16> rocking=<0|1> refusing=<0|1>
+ *    shatter=row:<row>,ms:<ms>,pieces:<n>|none glitter=<n> moving=<0|1>
+ *    wake=<ms> seed=<n> digest=<fnv8>`.
+ * Rows count from 0 in the Users window. `armed` is 1 while targeting holds
+ * the modal overlay and `cursor` what rmgui_showcase_cursor_hidden says;
+ * `hover` the row under the crosshair or the pointer; `bans` every banned
+ * row; `last` the last targeting outcome and its row (-1 for none).
+ * `shake` is the Users window's shake offset in device px and `rock` its
+ * rotation; `shaking`, `rocking` and `refusing` whether the shake, the rock
+ * and a refused row's shake still move. `shatter` is the last ban's row, the
+ * ms the shatter has run (it stops at the shatter's length) and the pieces
+ * still falling; `glitter` the live glitter
+ * particles; `moving` 1 while anything above moves; `wake` what
+ * rmgui_showcase_advance(0) reports; `digest` the FNV-1a of every kept ban
+ * (flag, impact, crack seed) and the seed.
+ */
+const char *rmgui_showcase_target_line(void);
+/*
+ * 1 while the live page paints its own pointer (the TARGET page's
+ * crosshair while targeting is armed): the host hides the system cursor
+ * over the sheet until it reads 0 again. Hosts poll it after each frame.
+ */
+int rmgui_showcase_cursor_hidden(void);
 /*
  * The WINDOW page's desktop as the last frame arranged it: count lines, 0
  * off the WINDOW page or while its declaration is refused ("" for an index

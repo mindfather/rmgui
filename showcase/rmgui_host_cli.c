@@ -508,6 +508,7 @@ static void receipt(void)
     const char *motion;
     const char *effects;
     const char *backdrops;
+    const char *target;
 
     (void)snprintf(line, sizeof line, "target=%s %s", HOST_TARGET,
                    rmgui_showcase_summary_line());
@@ -562,6 +563,14 @@ static void receipt(void)
         (void)snprintf(line, sizeof line, "BD %s", backdrops);
         emit(line);
     }
+    target = rmgui_showcase_target_line();
+    if (target[0] != '\0') {
+        (void)snprintf(line, sizeof line, "TARGET %s", target);
+        emit(line);
+    }
+    /* What a window host would do with the system cursor over the sheet. */
+    (void)snprintf(line, sizeof line, "CURSOR hidden=%d", rmgui_showcase_cursor_hidden());
+    emit(line);
     for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
         (void)snprintf(line, sizeof line, "DESK %s",
                        rmgui_showcase_desktop_line(i));

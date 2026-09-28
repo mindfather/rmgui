@@ -24,6 +24,9 @@
  *             a paste of the CLIPBOARD selection.
  *   clipboard every copy the page makes becomes this window's CLIPBOARD
  *             selection (UTF8_STRING).
+ *   cursor    while rmgui_showcase_cursor_hidden() reads 1 (a page paints
+ *             its own cursor) the window's cursor is a blank 1x1 pixmap
+ *             cursor; XUndefineCursor gives the parent's back.
  *   files     export and import go through the desktop's file picker:
  *             `kdialog --attach XID`, else `zenity --attach=XID`, run as a
  *             child whose stdout (the chosen path) is read without blocking
@@ -99,6 +102,10 @@ static int export_serial;
 static unsigned import_serial;
 static int title_page = -1;
 static char notice[NOTICE_CAP];
+/* The blank cursor, made the first time a page hides the system one, and
+ * whether the window wears it. */
+static Cursor blank_cursor;
+static int cursor_hidden;
 
 typedef enum { DIALOG_NONE, DIALOG_IMPORT, DIALOG_EXPORT } dialog_kind_t;
 
@@ -910,6 +917,34 @@ static int apply_resize(void)
     return 0;
 }
 
+/* The window's cursor follows rmgui_showcase_cursor_hidden: blank while the
+ * page paints its own, the parent's otherwise. Changes only on a change. */
+static void sync_cursor(void)
+{
+    int hidden = rmgui_showcase_cursor_hidden();
+
+    if (hidden == cursor_hidden)
+        return;
+    if (hidden && blank_cursor == None) {
+        static const char bits[1] = {0};
+        XColor black;
+        Pixmap blank = XCreateBitmapFromData(dpy, win, bits, 1, 1);
+
+        if (blank == None)
+            return;
+        memset(&black, 0, sizeof black);
+        blank_cursor = XCreatePixmapCursor(dpy, blank, blank, &black, &black, 0, 0);
+        XFreePixmap(dpy, blank);
+        if (blank_cursor == None)
+            return;
+    }
+    cursor_hidden = hidden;
+    if (hidden)
+        XDefineCursor(dpy, win, blank_cursor);
+    else
+        XUndefineCursor(dpy, win);
+}
+
 /* One frame: the clock by `dt_ms`, a paint, the damage presented, then the
  * transports the frame may have asked for. Returns the wake, or -1. */
 static long present_frame(unsigned dt_ms)
@@ -937,6 +972,7 @@ static long present_frame(unsigned dt_ms)
     request_import();
     sync_clipboard();
     update_title();
+    sync_cursor();
     return (long)wake;
 }
 
@@ -1167,6 +1203,8 @@ int main(int argc, char **argv)
         XCloseIM(xim);
     if (win != 0) {
         XFreeGC(dpy, gc);
+        if (blank_cursor != None)
+            XFreeCursor(dpy, blank_cursor);
         XDestroyWindow(dpy, win);
     }
     free(clip_text);

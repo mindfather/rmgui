@@ -839,9 +839,10 @@ static void move_state(unsigned char *out)
 
 /*
  * 1 when a painter of the live page reads the pointer position at (x, y):
- * the KERNEL probe and the OVERLAY hit-test line print it wherever it is;
- * the WINDOW desktop's cursor and the BACKDROPS glow follow it inside their
- * exhibit cells, so any exhibit rect counts.
+ * the KERNEL probe and the OVERLAY hit-test line print it wherever it is,
+ * and so does a page that paints its own cursor (the TARGET crosshair while
+ * targeting is armed); the WINDOW desktop's cursor and the BACKDROPS glow
+ * follow it inside their exhibit cells, so any exhibit rect counts.
  */
 static int pointer_paints_at(int x, int y)
 {
@@ -849,7 +850,7 @@ static int pointer_paints_at(int x, int y)
     const rmgui_layout_snapshot_t *snapshot;
     size_t i;
 
-    if (hooks == &KERNEL_PAGE || hooks == &OVERLAY_PAGE)
+    if (hooks == &KERNEL_PAGE || hooks == &OVERLAY_PAGE || rmgui_showcase_cursor_hidden())
         return 1;
     if (hooks != &BACKDROPS_PAGE &&
         !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW))
