@@ -355,7 +355,8 @@ const char *rmgui_showcase_effects_line(void);
  * offsets, `glow` the scene's pointer glow centre, `stop0` the base
  * palette's entry 0 and `surface` the style's surface colour. `cache` is the
  * scene cache's size (0x0 before the scene first paints) and `heap` the
- * bytes of every pixel block the page holds (tiles and cache).
+ * bytes of every pixel block the page holds (tiles, scene cache and canvas
+ * caches).
  */
 const char *rmgui_showcase_backdrops_line(void);
 /*
