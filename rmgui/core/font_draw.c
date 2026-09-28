@@ -609,11 +609,82 @@ typedef struct {
     int left, top, right, bottom;
 } clip_t;
 
-/* Blends the glyph's coverage mask, scaled by color.a, in `color` with its
- * top-left at (x, y), over the part of the framebuffer inside `clip`. */
+/* A draw's colour for glyph_blit: source[a] is spread_source of
+ * (color.r, color.g, color.b, 255) at alpha a, for every alpha, once
+ * `ready`. ink_fill runs at a draw's first visible glyph, so a draw that
+ * blits nothing does not pay for the table. */
+typedef struct {
+    uint64_t source[256];
+    rmgui_color_t color;
+    int ready;
+} ink_t;
+
+static void ink_fill(ink_t *ink)
+{
+    const uint8_t rgba[RMGUI_FB_BYTES_PER_PIXEL] = {
+        ink->color.r, ink->color.g, ink->color.b, 255};
+    uint32_t pixel;
+    memcpy(&pixel, rgba, sizeof pixel);
+    uint64_t lanes = lanes_spread(pixel);
+    /* source[a + 64 * k] = source[a] + k * 64 * lanes. */
+    uint64_t quarter = lanes * 64u;
+    uint64_t sum = spread_source(lanes, 0);
+    for (unsigned a = 0; a < 64; ++a, sum += lanes) {
+        ink->source[a] = sum;
+        ink->source[a + 64] = sum + quarter;
+        ink->source[a + 128] = sum + 2u * quarter;
+        ink->source[a + 192] = sum + 3u * quarter;
+    }
+    ink->ready = 1;
+}
+
+/* Blends `span` pixels from `px` at alpha (coverage * color_alpha + 127) /
+ * 255, coverage read from `src`, by the straight-over rule. Zero coverage
+ * is skipped; alpha 0 and 255 need no case of their own, as blend_spread
+ * returns the pixel unchanged and the ink exactly. */
+static inline void glyph_row(uint8_t *px, const unsigned char *src,
+                             size_t span, const uint64_t *source,
+                             unsigned color_alpha)
+{
+    const unsigned char *end = src + span;
+    for (; src != end; ++src, px += RMGUI_FB_BYTES_PER_PIXEL) {
+        unsigned coverage = *src;
+        if (coverage == 0)
+            continue;
+        /* (coverage * 255 + 127) / 255 == coverage. */
+        unsigned alpha = color_alpha == 255
+                             ? coverage
+                             : (coverage * color_alpha + 127u) / 255u;
+        uint32_t d;
+        memcpy(&d, px, sizeof d);
+        d = blend_spread(d, source[alpha], alpha);
+        memcpy(px, &d, sizeof d);
+    }
+}
+
+/* glyph_row over `rows` >= 1 rows, the fb and coverage rows `fb_stride`
+ * and `stride` bytes apart. Pointers advance only between rows, so none
+ * passes the end of either buffer. */
+static inline void glyph_rows(uint8_t *px, size_t fb_stride,
+                              const unsigned char *src, size_t stride,
+                              int rows, size_t span, const uint64_t *source,
+                              unsigned color_alpha)
+{
+    for (;;) {
+        glyph_row(px, src, span, source, color_alpha);
+        if (--rows == 0)
+            return;
+        px += fb_stride;
+        src += stride;
+    }
+}
+
+/* Blends the glyph's coverage mask, scaled by the ink's alpha, in the ink
+ * with its top-left at (x, y), over the part of the framebuffer inside
+ * `clip`. */
 static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
                        const cached_glyph_t *glyph, long long x, long long y,
-                       clip_t clip, rmgui_color_t color)
+                       clip_t clip, ink_t *ink)
 {
     const unsigned char *pixels;
     size_t stride;
@@ -630,27 +701,20 @@ static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
         !clip_span((int64_t)clip.top - y, (int64_t)clip.bottom - y,
                    glyph->height, &r0, &r1))
         return;
-    const uint8_t opaque[RMGUI_FB_BYTES_PER_PIXEL] = {color.r, color.g,
-                                                      color.b, 255};
-    for (int row = r0; row < r1; ++row) {
-        const unsigned char *src = pixels + (size_t)row * stride;
-        uint8_t *px = fb->pixels +
-            ((size_t)(y + row) * (size_t)fb->width + (size_t)(x + c0)) *
-                RMGUI_FB_BYTES_PER_PIXEL;
-        for (int col = c0; col < c1; ++col, px += RMGUI_FB_BYTES_PER_PIXEL) {
-            unsigned coverage = src[col];
-            if (coverage == 0)
-                continue;
-            /* (coverage * 255 + 127) / 255 == coverage. */
-            unsigned alpha = color.a == 255
-                                 ? coverage
-                                 : (coverage * color.a + 127u) / 255u;
-            if (alpha == 255)
-                memcpy(px, opaque, sizeof opaque);
-            else if (alpha != 0)
-                blend_over(px, color.r, color.g, color.b, (uint8_t)alpha);
-        }
-    }
+    if (!ink->ready)
+        ink_fill(ink);
+    const uint64_t *source = ink->source;
+    size_t span = (size_t)(c1 - c0);
+    size_t fb_stride = (size_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
+    const unsigned char *src = pixels + (size_t)r0 * stride + (size_t)c0;
+    uint8_t *px = fb->pixels +
+        ((size_t)(y + r0) * (size_t)fb->width + (size_t)(x + c0)) *
+            RMGUI_FB_BYTES_PER_PIXEL;
+    if (ink->color.a == 255)
+        glyph_rows(px, fb_stride, src, stride, r1 - r0, span, source, 255);
+    else
+        glyph_rows(px, fb_stride, src, stride, r1 - r0, span, source,
+                   ink->color.a);
 }
 
 void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
@@ -678,6 +742,9 @@ void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
     long long baseline = (long long)y + top_pad +
                          rmgui__font_round_float((float)face->ascent * scale);
     long long pen = x;
+    ink_t ink;
+    ink.color = color;
+    ink.ready = 0;
     rmgui_font_shaper_t shaper;
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
@@ -686,7 +753,7 @@ void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
             glyph_get(state, face->slots[step.slot].glyph, font_px);
         if (glyph != NULL && glyph->width > 0 && glyph->height > 0)
             glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
-                       baseline + glyph->yoff, window, color);
+                       baseline + glyph->yoff, window, &ink);
         if (pen > LLONG_MAX - step.advance)
             break;
         pen += step.advance;

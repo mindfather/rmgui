@@ -104,6 +104,43 @@ static inline uint64_t blend_pixel_pair(uint64_t d, blend_source_t source)
 }
 
 /*
+ * One RGBA8 pixel spread over the four 16-bit lanes of a uint64_t, each
+ * channel in the low byte of its own lane (PREMUL_LANES64 position).
+ * lanes_gather inverts it for a word whose lanes are at most 255. Like the
+ * other kernels, the pair is byte-order neutral: channel k of every spread
+ * word shares one lane.
+ */
+static inline uint64_t lanes_spread(uint32_t p)
+{
+    return ((uint64_t)p | ((uint64_t)p << 24)) & PREMUL_LANES64;
+}
+
+static inline uint32_t lanes_gather(uint64_t lanes)
+{
+    return (uint32_t)(lanes | (lanes >> 24));
+}
+
+/* The source term of blend_spread for (r, g, b) at alpha a:
+ * lanes_spread of (r, g, b, 255) times a, plus 128 in every lane. */
+static inline uint64_t spread_source(uint64_t spread_rgb255, unsigned a)
+{
+    return spread_rgb255 * a + UINT64_C(0x0080008000800080);
+}
+
+/*
+ * blend_pixel(d, blend_source(r, g, b, a)) with the source term precomputed:
+ * `source` = spread_source(lanes_spread of (r, g, b, 255), a). Every lane
+ * holds (255 - a) * d + a * s + 128 <= 65153, so no carry crosses a lane.
+ * Precondition: a <= 255.
+ */
+static inline uint32_t blend_spread(uint32_t d, uint64_t source, unsigned a)
+{
+    uint64_t sum = lanes_spread(d) * (255u - a) + source;
+    sum = ((sum + ((sum >> 8) & PREMUL_LANES64)) >> 8) & PREMUL_LANES64;
+    return lanes_gather(sum);
+}
+
+/*
  * Straight-over blend of the color (r, g, b) at coverage a onto the RGBA8
  * pixel px: each color channel becomes round((a*src + (255-a)*dst) / 255)
  * and alpha becomes a + round(dst_alpha * (255-a) / 255), which never
