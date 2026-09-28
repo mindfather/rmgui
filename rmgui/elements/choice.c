@@ -127,6 +127,25 @@ static void paint_check(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                           rs->mark);
 }
 
+rmgui_rect_t rmgui_choice_indicator_rect(const rmgui_style_resolved_t *rs,
+                                         int scale_percent, rmgui_rect_t rect)
+{
+    rmgui_rect_t box = {0, 0, 0, 0};
+    int size;
+
+    if (rs == NULL || scale_percent < 1 || scale_percent > 400)
+        return box;
+    size = rs->indicator_size;
+    if (size > rect.h - scaled(4, scale_percent))
+        size = rect.h - scaled(4, scale_percent);
+    if (size < 0)
+        size = 0;
+    box.x = rect.x + scaled(2, scale_percent);
+    box.y = rect.y + (rect.h - size) / 2;
+    box.w = box.h = size;
+    return box;
+}
+
 void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                         const rmgui_style_resolved_t *rs, int scale_percent,
                         rmgui_rect_t rect, rmgui_rect_t clip,
@@ -134,28 +153,18 @@ void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     rmgui_rect_t visible;
     rmgui_rect_t box;
-    int size;
-    int inset;
 
     if (fb == NULL || rs == NULL || scale_percent < 1 || scale_percent > 400)
         return;
     visible = rmgui_rect_intersect(rect, clip);
-    inset = scaled(2, scale_percent);
-    size = rs->indicator_size;
-    if (size > rect.h - scaled(4, scale_percent))
-        size = rect.h - scaled(4, scale_percent);
-    if (size < 0)
-        size = 0;
-    box.x = rect.x + inset;
-    box.y = rect.y + (rect.h - size) / 2;
-    box.w = box.h = size;
+    box = rmgui_choice_indicator_rect(rs, scale_percent, rect);
     if (kind == RMGUI_CHOICE_KIND_RADIO)
         paint_radio(fb, rs, box, visible, scale_percent);
     else
         paint_check(fb, rs, box, visible, scale_percent);
     if (label != NULL)
         rmgui_paint_text(fb, font, rect, clip,
-                         box.x + size + scaled(6, scale_percent),
+                         box.x + box.w + scaled(6, scale_percent),
                          rect.y + (rect.h - rs->line_height) / 2, label,
                          strlen(label), rs->font_px, rs->text);
 }

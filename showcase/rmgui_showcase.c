@@ -99,8 +99,6 @@ const page_row_t PAGES[] = {
      PAGE_KIND_EXHIBIT, &SCROLL_PAGE},
     {"OVERLAY", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, &OVERLAY_PAGE},
-    {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
-     PAGE_KIND_EXHIBIT, &ABOUT_PAGE},
     {"DOCUMENT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, &DOCUMENT_PAGE},
     {"MOTION", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
@@ -108,7 +106,9 @@ const page_row_t PAGES[] = {
     {"EFFECTS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, &EFFECTS_PAGE},
     {"BACKDROPS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
-     PAGE_KIND_EXHIBIT, &BACKDROPS_PAGE}
+     PAGE_KIND_EXHIBIT, &BACKDROPS_PAGE},
+    {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &ABOUT_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[
@@ -502,11 +502,11 @@ int init_group_tabs(void)
 
 /*
  * The font table: every font the showcase loads, by kebab name and readable
- * name, with the file of each variant it carries relative to the working
- * directory (the repository root natively, the same path in the module's
- * embedded filesystem on wasm, where the Makefile's SHOWCASE_FACES embeds
- * each). A NULL bold or italic resolves to the regular file. `generic` is the
- * class the font takes at boot; a class no row claims takes row 0.
+ * name, with the repository path of each variant it carries. The Makefile's
+ * SHOWCASE_FACES links each such file into the program as read-only data
+ * (embedded_file_*), which is where the bytes come from on every target. A
+ * NULL bold or italic resolves to the regular file. `generic` is the class
+ * the font takes at boot; a class no row claims takes row 0.
  */
 static const struct {
     const char *name;
@@ -581,54 +581,31 @@ static void note_font_failure(const char *what, const char *subject)
     note_diagnostic(message);
 }
 
-/*
- * Read the whole of `path` into a fresh allocation. Returns the buffer and
- * sets *length, or returns NULL with the diagnostic naming the path and the
- * step that failed.
- */
-static unsigned char *read_font_file(const char *path, size_t *length)
-{
-    FILE *in = fopen(path, "rb");
-    unsigned char *data = NULL;
-    long end = -1;
+/* The files tools/bin2c.c linked in (Makefile SHOWCASE_FACES): index i is
+ * embedded_file_paths[i], whose embedded_file_lengths[i] bytes are
+ * embedded_file_bytes[i], static and never written. */
+extern const char *const embedded_file_paths[];
+extern const unsigned char *const embedded_file_bytes[];
+extern const size_t embedded_file_lengths[];
+extern const size_t embedded_file_count;
 
-    if (in == NULL) {
-        note_font_failure("cannot open", path);
-        return NULL;
-    }
-    if (fseek(in, 0, SEEK_END) == 0)
-        end = ftell(in);
-    if (end <= 0 || fseek(in, 0, SEEK_SET) != 0) {
-        (void)fclose(in);
-        note_font_failure("cannot size", path);
-        return NULL;
-    }
-    data = (unsigned char *)malloc((size_t)end);
-    if (data == NULL || fread(data, 1, (size_t)end, in) != (size_t)end) {
-        (void)fclose(in);
-        free(data);
-        note_font_failure("cannot read", path);
-        return NULL;
-    }
-    (void)fclose(in);
-    *length = (size_t)end;
-    return data;
-}
-
-/* class_font_bytes of font table row `font`, which is in range. */
+/* class_font_bytes of font table row `font`, which is in range: the
+ * embedded file its variant names, or NULL with the diagnostic naming the
+ * path when no file of that path was linked in. */
 static const unsigned char *font_bytes(size_t font, font_variant_t variant,
                                        size_t *length)
 {
-    static unsigned char *bytes[FONT_COUNT][FONT_VARIANT_COUNT];
-    static size_t size[FONT_COUNT][FONT_VARIANT_COUNT];
+    const char *path = FONTS[font].file[resolved_variant(font, variant)];
+    size_t i;
 
-    variant = resolved_variant(font, variant);
-    if (bytes[font][variant] == NULL &&
-        (bytes[font][variant] = read_font_file(FONTS[font].file[variant],
-                                               &size[font][variant])) == NULL)
-        return NULL;
-    *length = size[font][variant];
-    return bytes[font][variant];
+    for (i = 0; i < embedded_file_count; ++i) {
+        if (strcmp(embedded_file_paths[i], path) == 0) {
+            *length = embedded_file_lengths[i];
+            return embedded_file_bytes[i];
+        }
+    }
+    note_font_failure("not embedded:", path);
+    return NULL;
 }
 
 const unsigned char *class_font_bytes(font_class_t cls, font_variant_t variant,
@@ -686,6 +663,7 @@ int install_fonts(font_class_t interface,
     size_t length = 0;
     int choice;
 
+    damage_full();
     if (to != from) {
         if (font_bytes(to, FONT_VARIANT_REGULAR, &length) == NULL)
             return -1;
@@ -838,9 +816,8 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     anim_reset();
     g.scale_percent = scale_percent;
     exhibit_reset();
-    /* The font takes caller-supplied bytes: this host reads its interface
-     * font (a real file natively, the embedded filesystem under wasm) before
-     * any layout or paint. */
+    /* The font takes caller-supplied bytes: this host installs its interface
+     * font (from the embedded files) before any layout or paint. */
     assign_generic_fonts();
     g.interface_class = FONT_CLASS_SANS_SERIF;
     if (load_font(g.class_font[g.interface_class]) != 0)
@@ -913,6 +890,10 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
             note_diagnostic("");
         return 0;
     }
+    /* No sheet-sized scratch is held across the sheet's realloc (the wasm
+     * memory budget in the Makefile counts on it). */
+    if (w != g.fb.width || h != g.fb.height)
+        anim_drop_scratch();
     if (rmgui_fb_resize(&g.fb, w, h) != 0)
         return -1;
     if (strncmp(g.diagnostic, size_refusal, sizeof size_refusal - 1) == 0)
@@ -928,6 +909,7 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
     }
     settings_clamp(w, h);
     g.structure_dirty = 1;
+    damage_full();
     return rmgui_showcase_frame();
 }
 
@@ -965,6 +947,7 @@ int rmgui_showcase_context_click(int x, int y)
             rmgui_layout_contains(&s->nodes[index], x, y))
             return 0;
     }
+    damage_full();
     return PAGES[g.page].hooks->context(x, y) == 1;
 }
 
@@ -973,6 +956,7 @@ int rmgui_showcase_command(int command)
     if (!g.ready || command < 0 || command >= RMGUI_SHOWCASE_COMMAND_COUNT ||
         PAGES[g.page].hooks->command == NULL)
         return 0;
+    damage_full();
     return PAGES[g.page].hooks->command(command) == 1;
 }
 
@@ -1076,7 +1060,33 @@ int rmgui_showcase_frame(void)
     refresh_bands();
     if (collect_hotspots() != 0)
         return -1;
-    paint(&g.style);
+    paint_frame(&g.style);
+    return 0;
+}
+
+int rmgui_showcase_damage(int *x, int *y, int *w, int *h)
+{
+    rmgui_rect_t r = g.presented;
+
+    g.presented = (rmgui_rect_t){0, 0, 0, 0};
+    if (!g.ready || r.w <= 0 || r.h <= 0)
+        return 0;
+    if (x != NULL)
+        *x = r.x;
+    if (y != NULL)
+        *y = r.y;
+    if (w != NULL)
+        *w = r.w;
+    if (h != NULL)
+        *h = r.h;
+    return 1;
+}
+
+int rmgui_showcase_repaint(void)
+{
+    if (!g.ready)
+        return -1;
+    paint_whole(&g.style);
     return 0;
 }
 
@@ -1095,11 +1105,13 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
     unsigned (*step)(uint16_t) = NULL;
     unsigned page_wake = 0;
     unsigned anim_wake = 0;
+    unsigned moving;
     uint32_t left = dt_ms;
 
     if (!g.ready)
         return 0;
     step = PAGES[g.page].hooks->advance;
+    moving = step != NULL ? step(0) : 0u;
     /* The hooks take at most UINT16_MAX ms per call: dt_ms / UINT16_MAX + 1
      * turns at most. */
     do {
@@ -1107,15 +1119,24 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
         g.clock_ms += chunk;
         left -= chunk;
         page_wake = step != NULL ? step(chunk) : 0u;
+        moving |= page_wake;
         anim_wake = anim_advance(chunk);
     } while (left > 0);
+    /* A page that moved before or during the steps may paint anything; the
+     * TEXT_FIELD page's clock moves only the live field's glyphs, which the
+     * frame reads back (g.field_glyphs). */
+    if (step != NULL && moving != 0 &&
+        !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD))
+        damage_full();
     return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());
 }
 
 void rmgui_showcase_seed(uint32_t seed)
 {
-    if (g.ready)
+    if (g.ready) {
         g.seed = seed;
+        damage_full();
+    }
 }
 
 const char *rmgui_showcase_clock_line(void)

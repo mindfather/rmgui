@@ -449,7 +449,7 @@ static void paint_box(const rmgui_layout_snapshot_node_t *node,
 {
     rmgui_style_resolved_t rs;
     if (resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
-        rmgui_paint_box(&g.fb, rmgui_rect_intersect(node->rect, node->clip), &rs);
+        rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
 }
 
 /* The published layers, the front scope, and what the library's hit test
@@ -593,13 +593,17 @@ static void paint_popup(const rmgui_layout_snapshot_t *s,
 static void paint_canvas(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
-    rmgui_rect_t r = rmgui_rect_intersect(node->rect, node->clip);
 
     if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box(&g.fb, r, &rs);
-    if (ov.canvas_focused)
-        rmgui_draw_rect(&g.fb, inset(r, 1), g.style.colors.focus);
+    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    if (ov.canvas_focused) {
+        /* The focus ring: a one-pixel border, no fill, one pixel inside. */
+        rs.background = (rmgui_color_t){0, 0, 0, 0};
+        rs.border = g.style.colors.focus;
+        rs.border_width = 1;
+        rmgui_paint_box_clipped(&g.fb, inset(node->rect, 1), node->clip, &rs);
+    }
     paint_line(node, 0, "Click anywhere here (or Enter while focused): a", 0);
     paint_line(node, 1, "POPUP layer opens AT_POINTER, clamped into the", 0);
     paint_line(node, 2, "layer when it would leave it.", 0);

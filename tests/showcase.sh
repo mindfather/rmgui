@@ -12,7 +12,9 @@
 #      focus, selection and the DISABLED toggle, its pixels follow each set,
 #      and Tab alone reaches it;
 #   3. the scripted interactions (x-*) reach every behaviour a static page
-#      cannot show, each with the receipt it must produce;
+#      cannot show, each with the receipt it must produce, and a pointer move
+#      the surface reports quiet repaints nothing, whether its frame is
+#      painted or skipped;
 #   4. every public function, enum constant and value macro of the target —
 #      read from its archive and its preprocessed umbrella header, never
 #      listed here — is named by an EXHIBIT line of some run, every EXHIBIT
@@ -24,8 +26,8 @@
 # specimen is red by construction, as is a public identifier without an
 # exhibit.
 #
-# Run from the repository root: the host reads its faces from assets/fonts/
-# relative to the working directory.
+# Run from the repository root: fixture and assets/fonts/ paths below are
+# relative to it.
 #
 # usage: showcase.sh <out-dir> <nm> <cc> <target-dir> <runner>...
 set -eu
@@ -283,8 +285,9 @@ for page in $class_pages; do
         "$out/receipt-$page.txt")
     # Seven observations in one process: hover; hover+pressed;
     # hover+focused+selected; focused+selected (pointer left); focused
-    # (clicked again, selection cleared); disabled+selected;
-    # focused+disabled+selected.
+    # (clicked again, selection cleared); disabled+selected; and
+    # disabled+selected again after two clicks on the DISABLED element, which
+    # neither focus it nor toggle SELECTED.
     show "interact-$page" --page "$page" \
         --pointer live --receipt \
         --press --receipt \
@@ -295,12 +298,11 @@ for page in $class_pages; do
         --click live --click live --leave --receipt ||
         fail "interaction script failed on page $page"
     # An activated DROPDOWN opens its popup, whose input scope owns the focus,
-    # so FOCUSED is absent while it is open. A DISABLED dropdown never opens,
-    # so the last observation keeps the focus the click gave it.
+    # so FOCUSED is absent while it is open.
     if [ "$label" = "DROPDOWN" ]; then
-        sequence='1 3 17 16 0 24 28'
+        sequence='1 3 17 16 0 24 24'
     else
-        sequence='1 3 21 20 4 24 28'
+        sequence='1 3 21 20 4 24 24'
     fi
     n=1
     for expected in $sequence; do
@@ -344,6 +346,45 @@ show x-button --page 0 --click live --key space --receipt --key enter --receipt 
 receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=SPACE .*result=ACTIVATE' &&
     receipt_has "$f" 2 '^rmgui-showcase: INPUT event=KEY key=ENTER .*result=ACTIVATE' ||
     fail "x-button: SPACE and ENTER on the focused button did not both ACTIVATE"
+
+# x-disabled: a DISABLED live BUTTON is not clickable. A click on it leaves
+# its state set DISABLED alone (no FOCUSED, no SELECTED), activates nothing
+# and still shakes for the refused press; once Tab alone has focused it,
+# SPACE and then ENTER leave it FOCUSED+DISABLED and activate nothing.
+# Catches a host that focuses the element or toggles SELECTED after a
+# refused press (the click), or on a disabled element's SPACE (the key).
+f=$out/x-disabled.txt
+show x-disabled --page 0 --click disabled-toggle --leave --receipt \
+    --click live --leave --advance 30 --receipt || fail "x-disabled did not run"
+set -- --page 0 --click disabled-toggle --leave
+tab=0
+while [ "$tab" -lt 24 ]; do
+    set -- "$@" --key tab --receipt
+    tab=$((tab + 1))
+done
+show x-disabled-tabs "$@" || fail "x-disabled: the Tab walk did not run"
+tabs=$(awk '/^rmgui-showcase: target=/ { ++r }
+    /^rmgui-showcase: LIVE .* names=FOCUSED\+DISABLED / { print r; exit }' \
+    "$out/x-disabled-tabs.txt")
+[ -n "$tabs" ] || fail "x-disabled: Tab never focused the DISABLED live element"
+set -- --page 0 --click disabled-toggle --leave
+tab=0
+while [ "$tab" -lt "$tabs" ]; do
+    set -- "$@" --key tab
+    tab=$((tab + 1))
+done
+g=$out/x-disabled-keys.txt
+show x-disabled-keys "$@" --key space --receipt --key enter --receipt ||
+    fail "x-disabled: the keys did not run"
+disabled_live=' names=DISABLED .* activations=0$'
+focused_live=' names=FOCUSED\+DISABLED .* activations=0$'
+receipt_has "$f" 1 "^rmgui-showcase: LIVE .*$disabled_live" &&
+    receipt_has "$f" 2 "^rmgui-showcase: LIVE .*$disabled_live" &&
+    receipt_has "$f" 2 '^rmgui-showcase: ANIM .* role=specimen .* dx=-?[1-9]' &&
+    receipt_has "$g" 1 "^rmgui-showcase: LIVE .*$focused_live" &&
+    receipt_has "$g" 2 "^rmgui-showcase: LIVE .*$focused_live" &&
+    ! grep -q '^rmgui-showcase: EMIT .* event=activate ' "$f" "$g" ||
+    fail "x-disabled: a click or SPACE/ENTER on the DISABLED button changed its state set or activated it: $(grep -E ': (LIVE|INPUT|EMIT) ' "$f" "$g" | tr '\n' '|')"
 
 f=$out/x-slider.txt
 show x-slider --page 2 --click live --key right --key left --key up --key down \
@@ -633,7 +674,7 @@ after=$(scratch "$f")
     fail "x-draw: the resize button did not resize the scratch framebuffer ($before -> $after)"
 
 f=$out/x-lifecycle.txt
-show x-lifecycle --page 9 --page 10 --page 16 --page 0 --receipt || fail "x-lifecycle did not run"
+show x-lifecycle --page 9 --page 10 --page 15 --page 0 --receipt || fail "x-lifecycle did not run"
 grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)' "$f" &&
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*TEXT(,|$)' "$f" &&
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_layer_free pages=([A-Z_]+,)*MOTION(,|$)' "$f" ||
@@ -663,7 +704,7 @@ record() {
             }
         }' "$2"
 }
-# The MOTION page (page 16). motion <file> <n> <group> [<key>]: record of
+# The MOTION page (page 15). motion <file> <n> <group> [<key>]: record of
 # the n-th MOTION line.
 motion() {
     record MOTION "$@"
@@ -677,7 +718,7 @@ pixel() {
 # exactly the pixels it left. Catches a shake that never starts (R2's pixels
 # equal R1's) and one that does not come back exactly (R3's differ).
 f=$out/x-motion-shake.txt
-show x-motion-shake --page 16 --click shake --leave --advance 2000 --receipt \
+show x-motion-shake --page 15 --click shake --leave --advance 2000 --receipt \
     --key space --advance 80 --receipt --advance 2000 --receipt ||
     fail "x-motion-shake did not run"
 rest=$(motion "$f" 1 shake digest)
@@ -691,7 +732,7 @@ rest=$(motion "$f" 1 shake digest)
 # starts the noise refusal shake, which settles. Catches a refusal routed as
 # an activation, and a refusal with no feedback.
 f=$out/x-motion-refuse.txt
-show x-motion-refuse --page 16 --click locked --advance 60 --receipt --advance 2000 \
+show x-motion-refuse --page 15 --click locked --advance 60 --receipt --advance 2000 \
     --receipt || fail "x-motion-refuse did not run"
 receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=locked result=NONE ' &&
     [ "$(motion "$f" 1 refuse dx)" != 0 ] && [ "$(motion "$f" 1 moving)" = 1 ] &&
@@ -708,7 +749,7 @@ receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=locked
 # testing moved by the transform, a layout never committed, and a drop that
 # never settles.
 f=$out/x-motion-lift.txt
-lift_script="--page 16 --pointer card --press --advance 100 --pointer @40,0 --advance 16
+lift_script="--page 15 --pointer card --press --advance 100 --pointer @40,0 --advance 16
     --pointer @40,0 --advance 16"
 # shellcheck disable=SC2086
 show x-motion-lift $lift_script --receipt --sheet "$out/lift-1.raw" \
@@ -723,10 +764,10 @@ rot2=$(motion "$f" 2 card rotation)
     fail "x-motion-lift: the held card did not lift, sway with the pointer ($rot1 then $rot2) or keep its hit area"
 # shellcheck disable=SC2046
 set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=slot-b .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
-    "$out/receipt-16.txt") $(motion "$f" 1 card rect | tr ',' ' ')
+    "$out/receipt-15.txt") $(motion "$f" 1 card rect | tr ',' ' ')
 [ "$#" = 8 ] || fail "x-motion-lift: no slot-b hotspot or card rect"
 slot_x=$1 slot_y=$2 slot_w=$3 slot_h=$4 card_y=$6 card_h=$8
-show x-motion-rest --page 16 --sheet "$out/lift-0.raw" || fail "x-motion-lift: the resting sheet did not render"
+show x-motion-rest --page 15 --sheet "$out/lift-0.raw" || fail "x-motion-lift: the resting sheet did not render"
 [ "$(pixel "$out/lift-1.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" != \
     "$(pixel "$out/lift-0.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" ] ||
     fail "x-motion-lift: slot B's border shows through the lifted card (painted under its neighbour)"
@@ -770,7 +811,7 @@ rm -f "$out"/lift-*.raw "$out"/part-*.raw
 # x-motion-pop: the badge overshoots and settles at its authored visible
 # BUTTON press-pop scale, rather than a fixed host-selected endpoint.
 f=$out/x-motion-pop.txt
-show x-motion-pop --page 16 --click pop --advance 120 --receipt --advance 120 --receipt \
+show x-motion-pop --page 15 --click pop --advance 120 --receipt --advance 120 --receipt \
     --advance 400 --receipt || fail "x-motion-pop did not run"
 s1=$(motion "$f" 1 pop scale)
 s2=$(motion "$f" 2 pop scale)
@@ -784,7 +825,7 @@ settled=$(motion "$f" 3 pop scale)
 # (the round-half-up mix of 0..1250 at 16384) and 1250 from 1000 ms. Catches
 # a wrong mix rounding and a tween that does not saturate.
 f=$out/x-motion-score.txt
-show x-motion-score --page 16 --click score --advance 250 --receipt --advance 750 \
+show x-motion-score --page 15 --click score --advance 250 --receipt --advance 750 \
     --receipt || fail "x-motion-score did not run"
 [ "$(motion "$f" 1 score)" = 313/1250 ] && [ "$(motion "$f" 2 score)" = 1250/1250 ] ||
     fail "x-motion-score: the count-up read $(motion "$f" 1 score) and $(motion "$f" 2 score)"
@@ -792,9 +833,9 @@ show x-motion-score --page 16 --click score --advance 250 --receipt --advance 75
 # x-motion-flash: the flash covers the sheet's background, then is gone
 # from it. Catches a flash that sticks.
 f=$out/x-motion-flash.txt
-show x-motion-flash --page 16 --click flash --receipt --sheet "$out/flash-1.raw" \
+show x-motion-flash --page 15 --click flash --receipt --sheet "$out/flash-1.raw" \
     --advance 260 --receipt --sheet "$out/flash-2.raw" || fail "x-motion-flash did not run"
-show x-motion-flash-bg --page 16 --sheet "$out/flash-0.raw" || fail "x-motion-flash did not run"
+show x-motion-flash-bg --page 15 --sheet "$out/flash-0.raw" || fail "x-motion-flash did not run"
 bg=$(pixel "$out/flash-0.raw" 1180 1179 759)
 [ "$(motion "$f" 1 flash alpha)" = 200 ] && [ "$(pixel "$out/flash-1.raw" 1180 1179 759)" != "$bg" ] &&
     [ "$(motion "$f" 2 flash alpha)" = 0 ] && [ "$(pixel "$out/flash-2.raw" 1180 1179 759)" = "$bg" ] ||
@@ -804,7 +845,7 @@ rm -f "$out"/flash-*.raw
 # x-motion-identity: a button through rmgui_layer_begin with
 # RMGUI_LAYER_IDENTITY leaves the bytes plain painting leaves. Catches the
 # identity routed through the surface.
-[ "$(motion "$out/receipt-16.txt" 1 identity_equal)" = 1 ] ||
+[ "$(motion "$out/receipt-15.txt" 1 identity_equal)" = 1 ] ||
     fail "x-motion-identity: the identity layer did not paint what plain painting paints"
 
 # Every built-in colour scheme, picked from the Settings window's INTERFACE
@@ -899,7 +940,7 @@ receipt_has "$f" 1 'kind=color rgba=9,11,16,255 ' ||
 receipt_has "$f" 2 'kind=color rgba=10,20,30,255 .*reference=- ' ||
     fail "x-token-link: the typed literal did not unlink the row"
 
-# The DOCUMENT page (page 15): every syntax role the header declares, PLAIN
+# The DOCUMENT page (page 14): every syntax role the header declares, PLAIN
 # aside, has tokens in the listing; every face in assets/fonts loaded (the
 # showcase embeds each); the article breaks into more lines on the narrower
 # 720x520 pane; the wheel scrolls the listing by notches; the most inked
@@ -907,7 +948,7 @@ receipt_has "$f" 2 'kind=color rgba=10,20,30,255 .*reference=- ' ||
 # of the scheme in force under gruvbox-dark and under solarized-light, and
 # the two differ; leaving the page finalizes its faces.
 f=$out/x-document.txt
-show x-document --page 15 --receipt --pointer doc-code --wheel 3 --receipt \
+show x-document --page 14 --receipt --pointer doc-code --wheel 3 --receipt \
     --page 0 || fail "x-document did not run"
 # doc_field <file> <n> <ERE> <key>: <key>'s value on the DOC line of the
 # n-th receipt of <file> that matches <ERE>
@@ -937,7 +978,7 @@ loaded=$({ doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' faces
     [ "$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=code lines=' refused)" = 0 ] &&
     [ "$loaded" = $# ] ||
     fail "x-document: the panes draw with $loaded faces of $#, or rmgui_font_init refused one"
-show doc-narrow --size 720x520 --page 15 --receipt || fail "x-document: 720x520 did not run"
+show doc-narrow --size 720x520 --page 14 --receipt || fail "x-document: 720x520 did not run"
 wide=$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 narrow=$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 [ "$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' width)" -lt \
@@ -955,7 +996,7 @@ grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*DOCUMEN
 : > "$out/doc-keyword-pixels.txt"
 for scheme in gruvbox-dark solarized-light; do
     g=$out/doc-$scheme.txt
-    show "doc-$scheme" --scheme "$scheme" --page 15 --receipt \
+    show "doc-$scheme" --scheme "$scheme" --page 14 --receipt \
         --sheet "$out/doc-$scheme.raw" || fail "x-document: --scheme $scheme did not run"
     sample=$(doc_field "$g" 1 ' role=KEYWORD ' sample)
     rgb=$(doc_field "$g" 1 ' role=KEYWORD ' rgb)
@@ -983,7 +1024,7 @@ done
 #   open popup names them), the last picked from that dropdown and the others
 #   set with `--font` while the window is open, then carried across page
 #   switches: every receipt names the class in force, and every text node of
-#   pages 0, 4, 12 and 15 stays in its box untruncated. The layout follows the
+#   pages 0, 4, 12 and 14 stays in its box untruncated. The layout follows the
 #   class: the Colour scheme caption of the Settings window's INTERFACE tab,
 #   laid out at its intrinsic width, takes a different width under each class
 #   in the receipt taken right after the switch.
@@ -1003,7 +1044,7 @@ show x-font --page 0 --click settings --click interface-tab --click font --recei
 font_classes=$(sed -n 's/^rmgui-showcase: HOT hotspot=font-option .* label="\([a-z-]*\)" .*/\1/p' "$f")
 font_class_count=$(printf '%s\n' "$font_classes" | grep -c . || true)
 [ "$font_class_count" = 3 ] || fail "x-font: the Interface font dropdown offers $font_class_count classes, not mono, sans-serif and serif"
-pages_shown="0 4 12 15"
+pages_shown="0 4 12 14"
 : > "$out/font-caption-widths.txt"
 n=0
 for font_class in $font_classes; do
@@ -1037,10 +1078,10 @@ done
 widths=$(paste -sd' ' "$out/font-caption-widths.txt")
 [ "$(sort -u "$out/font-caption-widths.txt" | grep -c .)" = "$font_class_count" ] ||
     fail "x-font: the Colour scheme caption measures $widths px under $(printf '%s\n' "$font_classes" | paste -sd' ' -) (the layout did not follow the class)"
-show font-doc-default --size 720x520 --page 15 --receipt &&
+show font-doc-default --size 720x520 --page 14 --receipt &&
     show font-doc-serif-sans --size 720x520 --font-family serif=noto-sans \
-        --page 15 --receipt &&
-    show font-doc-interface-mono --size 720x520 --font mono --page 15 --receipt ||
+        --page 14 --receipt &&
+    show font-doc-interface-mono --size 720x520 --font mono --page 14 --receipt ||
     fail "x-font: the 720x520 DOCUMENT runs did not run"
 lines_default=$(doc_field "$out/font-doc-default.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 lines_serif=$(doc_field "$out/font-doc-serif-sans.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
@@ -1054,7 +1095,7 @@ sed -n '/^rmgui-showcase: TEXT /p' "$out/font-doc-serif-sans.txt" > "$out/font-d
     fail "x-font: assigning the serif font changed the interface's text nodes"
 [ "$lines_default" = "$lines_mono" ] ||
     fail "x-font: at 720x520 the DOCUMENT article breaks into $lines_default lines under the sans-serif interface and ${lines_mono:-?} under mono (the article followed the interface)"
-show font-fallback --font-family mono=noto-serif --page 15 --receipt ||
+show font-fallback --font-family mono=noto-serif --page 14 --receipt ||
     fail "x-font: mono=noto-serif did not run"
 g=$out/font-fallback.txt
 grep -q '^rmgui-showcase: FONT class=mono font=noto-sans-mono .* bold=NotoSansMono-Bold.ttf .* fallback=italic$' "$f" &&
@@ -1131,20 +1172,22 @@ awk -v max="$tab_max" '
 
 # The showcase clock. A focused field's caret blinks on 500 ms phases of the
 # clock, never the frame count: shown at clock 0, hidden at 600, shown again
-# at 1000, and an edit restarts the phase shown (wake 500 where the old phase
-# had 400 left); the wake counts down to the next phase. The sheet follows
-# the phase: clock 0 and clock 1000 paint the same bytes after a different
-# number of frames, clock 600 differs. Leaving the field idles the host. The
-# pointer leaves the sheet before the clock runs, so the field's hover
-# motion (which wakes every frame while it moves) never starts.
+# at 1000, and an edit restarts the phase shown: the typed glyph's motion
+# wakes every frame (wake 1) until it settles, and 200 ms after the edit the
+# phase has 300 left where the old phase had 200; the wake counts down to the
+# next phase. The sheet follows the phase: clock 0 and clock 1000 paint the
+# same bytes after a different number of frames, clock 600 differs. Leaving
+# the field idles the host. The pointer leaves the sheet before the clock
+# runs, so the field's hover motion (which wakes every frame while it moves)
+# never starts.
 f=$out/x-clock.txt
 show x-clock --page 4 --click live --leave --receipt --sheet "$out/clock-0.raw" \
     --advance 600 --receipt --sheet "$out/clock-600.raw" \
     --advance 400 --receipt --sheet "$out/clock-1000.raw" \
-    --advance 100 --text x --receipt --advance 499 --receipt --advance 1 --receipt \
-    --page 0 --receipt || fail "x-clock did not run"
+    --advance 100 --text x --receipt --advance 200 --receipt --advance 299 --receipt \
+    --advance 1 --receipt --page 0 --receipt || fail "x-clock did not run"
 n=1
-for expected in 0,500,SHOWN 600,400,HIDDEN 1000,500,SHOWN 1100,500,SHOWN \
+for expected in 0,500,SHOWN 600,400,HIDDEN 1000,500,SHOWN 1100,1,SHOWN 1300,300,SHOWN \
     1599,1,SHOWN 1600,500,HIDDEN; do
     clock=${expected%%,*}
     rest=${expected#*,}
@@ -1310,6 +1353,173 @@ for gate in tests/showcase.d/*.sh; do
     . "./$gate"
 done
 
+# ---------------------------------------------- 3c. quiet pointer moves
+# A pointer move the surface reports quiet must repaint nothing, and a
+# host that skips its frame must end where one that painted it does. Every
+# page at scales 100 and 200 takes a pointer sweep over the sheet (a grid;
+# a Tab step in the middle of every other row, so the moves after it rest
+# on the element the key found them over, and the clock between rows)
+# twice: with --quiet-check, which paints each quiet move's frame and fails
+# unless the sheet's bytes are unchanged, and with --quiet-skip, which
+# paints none of them, as the browser does; the two runs' receipts, their
+# sheets after every Tab step and their final sheets must be identical. So
+# do four held states, swept without Tab steps (a Tab would end them) and
+# still held when the sweep ends: an open dropdown (page 1), an open
+# context menu (page 7), a focused text field with its caret (page 4) and
+# the open Settings window (page 0). Catches a quiet verdict on a move that
+# changed a hover, an element's state, the input line or a
+# pointer-following painter (a stale frame), and a skipped frame the next
+# event can tell from a painted one (the input line's trail). The runs
+# follow the scripted interactions' runner, so --quiet-check there holds
+# every scripted pointer move (--pointer, --click, --context, --drag) to
+# the same check.
+# sweep_args <width> <height> <step> <sheet-prefix> <tabs>: the sweep's
+# arguments; Tab steps when <tabs> is 1
+sweep_args() {
+    awk -v w="$1" -v h="$2" -v step="$3" -v sheet="$4" -v with_tabs="$5" 'BEGIN {
+        row = 0
+        tabs = 0
+        for (y = step / 2; y < h; y += step) {
+            for (x = step / 4; x < w; x += step / 2) {
+                printf(" --pointer %d,%d", x, y)
+                if (with_tabs && row % 2 == 1 && x < w / 2 && x + step / 2 >= w / 2)
+                    printf(" --key tab --sheet %s-%d.raw", sheet, ++tabs)
+            }
+            printf(" --advance 40")
+            ++row
+        }
+        printf(" --receipt --sheet %s-end.raw --quiet-counts", sheet)
+    }'
+}
+quiet_moves=0
+quiet_skipped=0
+for run in $(seq 0 $((pages - 1)) | sed 's/$/:100:page/') \
+    $(seq 0 $((pages - 1)) | sed 's/$/:200:page/') \
+    1:100:dropdown 7:100:menu 4:100:field 0:100:settings; do
+    page=${run%%:*}
+    scale=${run#*:}
+    state=${scale#*:}
+    scale=${scale%:*}
+    case $state in
+    page) setup='' held='' tabs=1 ;;
+    dropdown) setup='--click live' held='^rmgui-showcase: LIVE .* open=1 ' tabs=0 ;;
+    menu) setup='--context 500,400' held='^rmgui-showcase: SPEC .* rect=500,400,' tabs=0 ;;
+    field) setup='--click live' held='^rmgui-showcase: LIVE .* names=[A-Z+]*FOCUSED' tabs=0 ;;
+    settings) setup='--click settings' held='^rmgui-showcase: SETTINGS open=1 ' tabs=0 ;;
+    esac
+    w=$((1180 * scale / 100))
+    h=$((760 * scale / 100))
+    name=q-$page-$scale-$state
+    for mode in check skip; do
+        # shellcheck disable=SC2046,SC2086
+        $runner --size "${w}x$h" --scale "$scale" --page "$page" "--quiet-$mode" $setup \
+            $(sweep_args "$w" "$h" $((80 * scale / 100)) "$out/$name-$mode" "$tabs") \
+            > "$out/$name-$mode.txt" ||
+            fail "quiet: page $page at $scale ($state): the --quiet-$mode run failed (a quiet move repainted the sheet?)"
+    done
+    [ -z "$held" ] || grep -Eq "$held" "$out/$name-check.txt" ||
+        fail "quiet: page $page at $scale: the sweep ended the $state state it was to hold"
+    counts=$(sed -n 's/^rmgui-showcase: QUIET mode=check moves=\([0-9]*\) quiet=\([0-9]*\) checked=\([0-9]*\)$/\1 \2 \3/p' \
+        "$out/$name-check.txt")
+    # shellcheck disable=SC2086
+    set -- $counts
+    [ "$#" = 3 ] && [ "$2" = "$3" ] ||
+        fail "quiet: page $page at $scale ($state): the check run verified '$counts' (moves quiet checked)"
+    grep -q "^rmgui-showcase: QUIET mode=skip moves=$1 quiet=$2 checked=0\$" "$out/$name-skip.txt" &&
+        [ "$(grep -v '^rmgui-showcase: QUIET ' "$out/$name-check.txt")" = \
+          "$(grep -v '^rmgui-showcase: QUIET ' "$out/$name-skip.txt")" ] ||
+        fail "quiet: page $page at $scale ($state): skipping the quiet frames changed the receipt"
+    for sheet in "$out/$name-check-"*.raw; do
+        cmp -s "$sheet" "$out/$name-skip-${sheet##*-check-}" ||
+            fail "quiet: page $page at $scale ($state): skipping the quiet frames changed sheet ${sheet##*-check-}"
+    done
+    quiet_moves=$((quiet_moves + $1))
+    quiet_skipped=$((quiet_skipped + $2))
+    rm -f "$out/$name-check-"*.raw "$out/$name-skip-"*.raw
+done
+[ "$quiet_skipped" -gt 0 ] || fail "quiet: no pointer move of the sweep was quiet"
+
+# ---------------------------------------------- 3d. damaged frames
+# A frame paints only what changed; --damage-check repaints every frame
+# whole from the same state and fails the run unless the sheet the frame
+# left is byte-identical. Every scripted interaction above runs under it
+# (the runner carries it); here every class page at scales 100 and 200
+# takes a pointer sweep, a hover and its glow in and out, a press and
+# release, keyboard focus and typing (the TEXT_FIELD page), and a glow
+# fading while the caret blinks elsewhere, so a narrow frame is checked
+# against another rect's damage. Catches a narrowed frame that misses a
+# changed pixel (a glow's extent, a readout, the input line, the caret) and
+# a damage source that stops narrowing (no narrow frame at all).
+damage_narrow=0
+damage_frames=0
+for scale in 100 200; do
+    w=$((1180 * scale / 100))
+    h=$((760 * scale / 100))
+    page=0
+    while [ "$page" -lt 8 ]; do
+        set -- --size "${w}x$h" --scale "$scale" --page "$page" --damage-check --advance 16
+        for y in 60 180 300 420 540 660; do
+            set -- "$@" --pointer "$((w / 5)),$((y * scale / 100))" \
+                --pointer "$((w * 3 / 5)),$((y * scale / 100))"
+        done
+        set -- "$@" --pointer live --advance 16 --advance 16 --advance 16 --advance 200 \
+            --press --advance 16 --release --advance 16 --advance 16 --leave \
+            --advance 16 --advance 16 --advance 300 \
+            --key tab --advance 16 --key shift_tab --advance 16 --advance 600
+        [ "$page" != 4 ] || set -- "$@" --click live --text a --advance 16 --text b \
+            --advance 16 --key backspace --advance 16 --key left --advance 16 --advance 600
+        set -- "$@" --pointer live --advance 16 --advance 16 --pointer @0,$((200 * scale / 100)) \
+            --advance 16 --advance 16 --advance 16 --advance 500 --advance 16 --damage-counts
+        # shellcheck disable=SC2086
+        $runner "$@" > "$out/damage-$page-$scale.txt" ||
+            fail "damage: page $page at $scale: a damaged frame differs from the whole repaint"
+        counts=$(sed -n 's/^rmgui-showcase: DAMAGE frames=\([0-9]*\) whole=[0-9]* narrow=\([0-9]*\) .*/\1 \2/p' \
+            "$out/damage-$page-$scale.txt")
+        # shellcheck disable=SC2086
+        set -- $counts
+        [ "$#" = 2 ] || fail "damage: page $page at $scale printed no DAMAGE line"
+        damage_frames=$((damage_frames + $1))
+        damage_narrow=$((damage_narrow + $2))
+        page=$((page + 1))
+    done
+done
+[ "$damage_narrow" -gt 0 ] || fail "damage: no frame of $damage_frames painted less than the sheet"
+
+# A clocked state an input starts and one advance carries to rest: the
+# SLIDER thumb's glide after a key, the TEXT_FIELD glyph motion and caret
+# phase after an edit, a DISABLED element's refusal shake, a WINDOW desktop
+# lift after a title drag. The input's frame paints the state in flight and
+# the advance's frame must paint it at rest. Catches a clock that damages
+# the sheet only while its wake after the step says it still moves (the
+# glide's advance painting nothing).
+n=0
+for script in \
+    "--page 2 --click live --leave --advance 600 --key right --advance 150" \
+    "--page 4 --click live --leave --advance 600 --text a --advance 400 --text b --advance 1000" \
+    "--page 0 --click disabled-toggle --leave --advance 600 --click live --leave --advance 2000" \
+    "--page 6 --leave --advance 600 --drag desk-title-notes @40,30 --leave --advance 3000"; do
+    n=$((n + 1))
+    # shellcheck disable=SC2086
+    $runner --damage-check $script > "$out/damage-settle-$n.txt" ||
+        fail "damage: a state settled inside one advance left a frame unlike the whole repaint ($script)"
+done
+
+# The TAB page's panel shelf under a translucent tab border (alpha 96, set
+# through the Settings window's TAB group): a panel tab's hover glow damages
+# part of the panel node, and the shelf's rule must not blend again over
+# pixels the frame did not clear. Catches a shelf painted to its whole strip
+# rather than to the frame's damage.
+show damage-tab-vars --page 5 --click settings --receipt ||
+    fail "damage: the TAB page's Settings rows could not be read"
+border=$(sed -n 's/^rmgui-showcase: VAR index=\([0-9]*\) field=tab\.border .*/\1/p' \
+    "$out/damage-tab-vars.txt")
+[ -n "$border" ] || fail "damage: the TAB group has no tab.border row"
+# shellcheck disable=SC2086
+$runner --damage-check --page 5 --click settings --var "$border,3,96" --click settings-close \
+    --leave --advance 600 --pointer panel-tab --advance 16 --advance 200 --leave --advance 16 \
+    --advance 600 > "$out/damage-tab-border.txt" ||
+    fail "damage: a frame under a translucent tab border differs from the whole repaint"
+
 # ------------------------------------------------- 4. the public surface
 # A full record drops identifiers, which would otherwise surface below as
 # unexhibited names without their cause.
@@ -1342,7 +1552,7 @@ enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')
 macros=$(wc -l < "$out/surface-macros.txt" | tr -d ' ')
 surface=$(wc -l < "$out/surface.txt" | tr -d ' ')
 
-printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 unexhibited\n' \
+printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 unexhibited; %s of %s swept pointer moves quiet\n' \
     "$pages" "$class_page_count" "$class_count" "$kind_count" "$state_count" \
     "$max_nodes" "$max_open" "$NODE_CAP" "$scripted" "$functions" "$enums" "$macros" \
-    "$surface"
+    "$surface" "$quiet_skipped" "$quiet_moves"

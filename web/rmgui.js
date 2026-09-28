@@ -9,9 +9,10 @@
  * platform shim:
  *
  *   1. boot          — instantiate rmgui-showcase.js and size the module;
- *   2. present       — step the host's clock and blit the exported RGBA8
- *                      framebuffer into the canvas, only while the host's
- *                      wake says a frame changes or an event asked for one;
+ *   2. present       — step the host's clock and hand the canvas the RGBA8
+ *                      framebuffer where it lies in the module's memory,
+ *                      only while the host's wake says a frame changes or
+ *                      an event that may change one asked for it;
  *   3. forward       — hand pointer, context-click, key and command events
  *                      to the C entry points;
  *   4. deliver       — when the in-canvas EXPORT control produces a verified
@@ -71,7 +72,13 @@
   function boot(module) {
     var width;
     var height;
-    var image;
+    /* An ImageData over the framebuffer's bytes in the module's memory: the
+     * canvas reads the pixels where the host painted them. It is made again
+     * whenever the sheet's size, its base or the memory's buffer (which a
+     * memory growth replaces) differs from the one it was made over. */
+    var image = null;
+    var imageBuffer = null;
+    var imageBase = 0;
     var context = canvas.getContext('2d', {alpha: false});
     /*
      * The frame loop's state. `due` is the wake the last presented frame
@@ -115,7 +122,8 @@
     }
 
     /* The blit target follows the host's sheet: a backing store of exactly
-     * its pixels, shown at that size in CSS pixels divided by the ratio. */
+     * its pixels, shown at that size in CSS pixels divided by the ratio.
+     * Sizing clears the canvas, so the next present puts the whole sheet. */
     function follow(dpr) {
       width = module._rmgui_showcase_width();
       height = module._rmgui_showcase_height();
@@ -123,7 +131,48 @@
       canvas.height = height;
       canvas.style.width = width / dpr + 'px';
       canvas.style.height = height / dpr + 'px';
-      image = context.createImageData(width, height);
+      presentWhole = true;
+    }
+
+    /* The canvas holds every frame presented so far; each present puts only
+     * the rect rmgui_showcase_damage reports the frames since the last one
+     * changed (x, y, w, h in the four ints at damageRect), none when it
+     * reports 0. */
+    var presentWhole = true;
+    var damageRect = module._malloc(16);
+    if (damageRect === 0) {
+      report('failed', 'the RMGui showcase module is out of memory');
+      return;
+    }
+    function presentSheet() {
+      var changed = module._rmgui_showcase_damage(damageRect, damageRect + 4, damageRect + 8,
+                                                  damageRect + 12);
+      var rect = new Int32Array(module.HEAPU8.buffer, damageRect, 4);
+      if (presentWhole) {
+        context.putImageData(sheetImage(), 0, 0);
+        presentWhole = false;
+      } else if (changed !== 0) {
+        context.putImageData(sheetImage(), 0, 0, rect[0], rect[1], rect[2], rect[3]);
+      }
+    }
+    /* A restored context starts cleared: the next present puts the whole
+     * sheet. */
+    canvas.addEventListener('contextrestored', function () {
+      presentWhole = true;
+      kick();
+    });
+
+    function sheetImage() {
+      var base = module._rmgui_showcase_pixels();
+      var buffer = module.HEAPU8.buffer;
+      if (image === null || imageBuffer !== buffer || imageBase !== base ||
+          image.width !== width || image.height !== height) {
+        image = new ImageData(new Uint8ClampedArray(buffer, base, width * height * 4),
+                              width, height);
+        imageBuffer = buffer;
+        imageBase = base;
+      }
+      return image;
     }
 
     function adopt() {
@@ -222,7 +271,6 @@
      * change N ms away (the caret's blink), or nothing until an event.
      */
     function present(now) {
-      var base;
       var wake;
       var dt = last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
       scheduled = false;
@@ -236,12 +284,10 @@
       if (module._rmgui_showcase_width() !== width ||
           module._rmgui_showcase_height() !== height) {
         /* The host re-arranged at a new size: the blit target follows it
-         * before a single pixel is copied. */
+         * before a single pixel is presented. */
         follow(ratio());
       }
-      base = module._rmgui_showcase_pixels();
-      image.data.set(module.HEAPU8.subarray(base, base + width * height * 4));
-      context.putImageData(image, 0, 0);
+      presentSheet();
       deliver();
       syncClipboard();
       ++presented;
@@ -319,19 +365,29 @@
       importer.click();
     }
 
-    /* Every event hands its input to the host, then asks for one frame. Only
-     * the primary button is a pointer button; the secondary one is the
-     * context click, and the browser's own menu never opens over the sheet.
-     * The modifiers ride with every pointer event. */
+    /* Every event hands its input to the host, then asks for one frame,
+     * except a pointer move the host reports quiet: its frame would repaint
+     * the bytes the canvas already shows, or one already asked for. The
+     * primary button is the pointer button; the middle one pans the
+     * scrollable under it (the browser's autoscroll never starts over the
+     * sheet); the secondary one is the context click, and the browser's own
+     * menu never opens over the sheet. The modifiers ride with every pointer
+     * event. */
     canvas.addEventListener('mousemove', function (event) {
       var point = at(event);
       module._rmgui_showcase_pointer_mods(modsOf(event));
-      module._rmgui_showcase_pointer_move(point.x, point.y);
-      settle();
+      if (module._rmgui_showcase_pointer_move_repaints(point.x, point.y) !== 0)
+        settle();
     });
     canvas.addEventListener('mousedown', function (event) {
       var point = at(event);
       canvas.focus();
+      if (event.button === 1) {
+        event.preventDefault();
+        module._rmgui_showcase_pointer_middle(point.x, point.y, 1);
+        settle();
+        return;
+      }
       if (event.button !== 0) return;
       module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 1);
@@ -339,6 +395,11 @@
     });
     canvas.addEventListener('mouseup', function (event) {
       var point = at(event);
+      if (event.button === 1) {
+        module._rmgui_showcase_pointer_middle(point.x, point.y, 0);
+        settle();
+        return;
+      }
       if (event.button !== 0) return;
       module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 0);

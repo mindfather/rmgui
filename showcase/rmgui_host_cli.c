@@ -9,9 +9,9 @@
  * real mouse events.
  *
  * Presentation is `--sheet` here and a canvas blit in the browser, so the
- * surface never needs a windowing dependency to be shown or proved. Run it
- * from the repository root: the faces are read from assets/fonts/, relative
- * to the working directory.
+ * surface never needs a windowing dependency to be shown or proved. The
+ * faces are linked in; the working directory matters only for --style and
+ * output paths.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -292,6 +292,137 @@ static int write_sheet(const char *path)
     return fclose(out) == 0 ? 0 : -1;
 }
 
+/*
+ * What a quiet pointer move (rmgui_showcase_pointer_move_repaints said 0)
+ * does when the sheet holds the last frame: RENDER paints it anyway; CHECK
+ * paints it and fails unless the sheet bytes are unchanged; SKIP paints
+ * nothing, as the browser host does. A quiet move after a call that changed
+ * the page without painting it renders in every mode.
+ */
+typedef enum { QUIET_RENDER, QUIET_CHECK, QUIET_SKIP } quiet_mode_t;
+
+static quiet_mode_t quiet_mode = QUIET_RENDER;
+/* 1 while the sheet holds the frame of the surface's current state. */
+static int sheet_current;
+static unsigned long moves, quiet_moves, checked_moves;
+static uint8_t *quiet_copy;
+static size_t quiet_copy_bytes;
+
+/*
+ * --damage-check: after every frame this host renders, the sheet the frame
+ * left (it painted only what it reports changed) must equal, byte for
+ * byte, the whole sheet rmgui_showcase_repaint paints from the same state;
+ * a mismatch names its first pixel and the damage and fails the run. The
+ * counts: frames checked, how many repainted the whole sheet, part of it
+ * (and the pixels of those parts) or nothing.
+ */
+static int damage_check;
+static const char *damage_log;
+static unsigned long damage_frames, damage_whole, damage_narrow, damage_empty;
+static unsigned long long damage_narrow_px;
+static uint8_t *damage_copy;
+static size_t damage_copy_bytes;
+
+static int damage_verify(void)
+{
+    const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
+    size_t bytes = (size_t)fb->width * (size_t)fb->height * (size_t)RMGUI_FB_BYTES_PER_PIXEL;
+    int x = 0, y = 0, w = 0, h = 0;
+    int changed = rmgui_showcase_damage(&x, &y, &w, &h);
+    size_t i;
+
+    if (bytes > damage_copy_bytes) {
+        uint8_t *grown = realloc(damage_copy, bytes);
+        if (grown == NULL)
+            return -1;
+        damage_copy = grown;
+        damage_copy_bytes = bytes;
+    }
+    memcpy(damage_copy, fb->pixels, bytes);
+    if (rmgui_showcase_repaint() != 0)
+        return -1;
+    fb = rmgui_showcase_framebuffer();
+    for (i = 0; i < bytes && damage_copy[i] == fb->pixels[i]; ++i)
+        ;
+    if (i < bytes) {
+        size_t px = i / RMGUI_FB_BYTES_PER_PIXEL;
+        const uint8_t *a = damage_copy + px * RMGUI_FB_BYTES_PER_PIXEL;
+        const uint8_t *b = fb->pixels + px * RMGUI_FB_BYTES_PER_PIXEL;
+        fprintf(stderr,
+                "rmgui-showcase: DAMAGE-MISMATCH page=%d first=%zu,%zu damaged=%02x%02x%02x%02x "
+                "whole=%02x%02x%02x%02x damage=%s%d,%d,%d,%d\n",
+                rmgui_showcase_page(), px % (size_t)fb->width, px / (size_t)fb->width, a[0],
+                a[1], a[2], a[3], b[0], b[1], b[2], b[3], changed ? "" : "none:", x, y, w, h);
+        return -1;
+    }
+    ++damage_frames;
+    if (!changed) {
+        ++damage_empty;
+    } else if (x == 0 && y == 0 && w == fb->width && h == fb->height) {
+        ++damage_whole;
+    } else {
+        ++damage_narrow;
+        damage_narrow_px += (unsigned long long)w * (unsigned long long)h;
+    }
+    return 0;
+}
+
+static void damage_counts(FILE *out)
+{
+    fprintf(out, "rmgui-showcase: DAMAGE frames=%lu whole=%lu narrow=%lu empty=%lu narrow_px=%llu\n",
+            damage_frames, damage_whole, damage_narrow, damage_empty, damage_narrow_px);
+}
+
+static int frame(void)
+{
+    if (rmgui_showcase_frame() != 0)
+        return -1;
+    sheet_current = 1;
+    return damage_check ? damage_verify() : 0;
+}
+
+/* A pointer move to (x, y) and the frame its quiet mode owes. */
+static int pointer_step(int x, int y)
+{
+    const rmgui_fb_t *fb;
+    size_t bytes;
+    size_t i;
+
+    ++moves;
+    if (rmgui_showcase_pointer_move_repaints(x, y) != 0 || !sheet_current)
+        return frame();
+    ++quiet_moves;
+    if (quiet_mode == QUIET_SKIP)
+        return 0;
+    if (quiet_mode == QUIET_RENDER)
+        return frame();
+    fb = rmgui_showcase_framebuffer();
+    bytes = (size_t)fb->width * (size_t)fb->height * (size_t)RMGUI_FB_BYTES_PER_PIXEL;
+    if (bytes > quiet_copy_bytes) {
+        uint8_t *grown = realloc(quiet_copy, bytes);
+        if (grown == NULL)
+            return -1;
+        quiet_copy = grown;
+        quiet_copy_bytes = bytes;
+    }
+    memcpy(quiet_copy, fb->pixels, bytes);
+    if (frame() != 0)
+        return -1;
+    fb = rmgui_showcase_framebuffer();
+    for (i = 0; i < bytes && quiet_copy[i] == fb->pixels[i]; ++i)
+        ;
+    if (i < bytes) {
+        size_t px = i / RMGUI_FB_BYTES_PER_PIXEL;
+        fprintf(stderr,
+                "rmgui-showcase: QUIET-REPAINT page=%d at=%d,%d first=%zu,%zu\n",
+                rmgui_showcase_page(), x, y, px % (size_t)fb->width,
+                px / (size_t)fb->width);
+        return -1;
+    }
+    ++checked_moves;
+    return 0;
+}
+
 /* Raw schema-2 KDL, exactly the bytes the page offers for download. */
 static int write_export(const char *path)
 {
@@ -430,6 +561,11 @@ static void receipt(void)
         (void)snprintf(line, sizeof line, "BD %s", backdrops);
         emit(line);
     }
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        (void)snprintf(line, sizeof line, "DESK %s",
+                       rmgui_showcase_desktop_line(i));
+        emit(line);
+    }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
         (void)snprintf(line, sizeof line, "EMIT %s",
                        rmgui_showcase_emit_line(i));
@@ -523,6 +659,7 @@ static void usage(void)
             "usage: rmgui-showcase [--size WxH] [--scale PCT] [--page N]\n"
             "                      [--resize WxH[@PCT]]\n"
             "                      [--pointer X,Y|NAME|@DX,DY] [--press] [--release]\n"
+            "                      [--press-middle] [--release-middle]\n"
             "                      [--click X,Y|NAME] [--context X,Y|NAME]\n"
             "                      [--leave] [--wheel Y|X,Y]\n"
             "                      [--advance MS] [--seed N]\n"
@@ -533,6 +670,8 @@ static void usage(void)
             "                      [--font-family CLASS=FONT] [--group N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
+            "                      [--quiet-check|--quiet-skip] [--quiet-counts]\n"
+            "                      [--damage-check] [--damage-log PATH] [--damage-counts]\n"
             "Arguments are applied in order: the surface is a state machine\n"
             "and this host is a script driver for it. --size and --scale are\n"
             "the sheet the run starts on: device pixels, and the UI scale in\n"
@@ -541,9 +680,15 @@ static void usage(void)
             "sheet pixels or the name of a published hotspot (live, toggle,\n"
             "option:2, page:3, settings), which the host reads out of the\n"
             "receipt. --pointer @DX,DY moves the pointer by DX,DY from where it\n"
-            "is. --wheel turns Y (or X,Y) detents at the pointer; --drag\n"
-            "moves to FROM, presses, moves to TO (a target, or @DX,DY from\n"
-            "FROM) and releases, one frame each. --advance moves the showcase\n"
+            "is. --press and --release are the primary button at the pointer,\n"
+            "--press-middle and --release-middle the middle one, which drags\n"
+            "the scrollable under it with the pointer while held. --wheel\n"
+            "turns Y (or X,Y) detents at the pointer. --click moves to the\n"
+            "target, then presses and releases there, one frame for the move\n"
+            "and one for the click; --context moves to the target, then\n"
+            "right-clicks, one frame each; --drag moves to FROM, presses, moves\n"
+            "to TO (a target, or @DX,DY from FROM) and releases, one frame\n"
+            "each. --advance moves the showcase\n"
             "clock by MS milliseconds, then renders a frame: animation and the\n"
             "caret blink follow the clock, never the frame count. --seed\n"
             "reseeds every effect generator. Key names: tab shift_tab\n"
@@ -569,7 +714,19 @@ static void usage(void)
     for (i = 0; (name = rmgui_showcase_font_name(i)) != NULL; ++i)
         fprintf(stderr, " %s", name);
     fprintf(stderr, ".\nA refused --font or --font-family changes nothing: the run goes on\n"
-                    "and exits 1.\n");
+                    "and exits 1.\n"
+                    "A pointer move (--pointer, and the moves of --click, --context and\n"
+                    "--drag) the surface reports quiet (it repaints nothing) still paints\n"
+                    "its frame; with --quiet-check the run fails unless that frame leaves\n"
+                    "the sheet's bytes unchanged, and with --quiet-skip it paints nothing,\n"
+                    "as the browser does. --quiet-counts prints the QUIET line: pointer\n"
+                    "moves so far, how many were quiet, how many checked.\n"
+                    "With --damage-check every frame the run renders is repainted whole\n"
+                    "from the same state and the run fails unless the sheet the frame\n"
+                    "left is byte-identical to it. --damage-counts prints the DAMAGE\n"
+                    "line: frames checked, how many repainted the whole sheet, part of\n"
+                    "it (and those parts' pixels) or nothing; --damage-log appends it\n"
+                    "to PATH when the run ends.\n");
 }
 
 int main(int argc, char **argv)
@@ -592,6 +749,14 @@ int main(int argc, char **argv)
             if (parse_u32(argv[++i], &pct) != 0 || pct < 100u || pct > 400u)
                 return fail("--scale wants PCT, a percent in 100..400");
             scale = (int)pct;
+        } else if (strcmp(argv[i], "--quiet-check") == 0) {
+            quiet_mode = QUIET_CHECK;
+        } else if (strcmp(argv[i], "--quiet-skip") == 0) {
+            quiet_mode = QUIET_SKIP;
+        } else if (strcmp(argv[i], "--damage-check") == 0) {
+            damage_check = 1;
+        } else if (strcmp(argv[i], "--damage-log") == 0 && i + 1 < argc) {
+            damage_log = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0) {
             usage();
             return 0;
@@ -599,14 +764,24 @@ int main(int argc, char **argv)
     }
     if (rmgui_showcase_init(width, height, scale) != 0)
         return fail("the showcase surface did not initialise");
+    sheet_current = 1;
 
     for (i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (strcmp(arg, "--size") == 0 || strcmp(arg, "--scale") == 0) {
             ++i; /* consumed above */
+        } else if (strcmp(arg, "--quiet-check") == 0 || strcmp(arg, "--quiet-skip") == 0 ||
+                   strcmp(arg, "--damage-check") == 0) {
+            /* consumed above */
+        } else if (strcmp(arg, "--damage-log") == 0 && i + 1 < argc) {
+            ++i; /* consumed above */
+        } else if (strcmp(arg, "--damage-counts") == 0) {
+            damage_counts(stdout);
+            emitted = 1;
         } else if (strcmp(arg, "--page") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_page(atoi(argv[++i])) != 0)
                 return fail("--page is out of range");
+            sheet_current = 0;
         } else if (strcmp(arg, "--resize") == 0 && i + 1 < argc) {
             /* Resize from a script: hand the page a new size (and scale)
              * and let it re-place, exactly as the browser's resize and
@@ -617,39 +792,49 @@ int main(int argc, char **argv)
                 return fail("--resize wants WxH or WxH@PCT");
             if (rmgui_showcase_resize(w, h, scale) != 0)
                 return fail("--resize could not re-arrange the page");
+            sheet_current = 1;
         } else if (strcmp(arg, "--pointer") == 0 && i + 1 < argc) {
             if (resolve_relative(argv[++i], pointer_x, pointer_y, &pointer_x,
                                  &pointer_y) != 0)
                 return fail("--pointer wants X,Y, @DX,DY or a published hotspot name");
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
-            if (rmgui_showcase_frame() != 0)
+            if (pointer_step(pointer_x, pointer_y) != 0)
                 return fail("frame after --pointer");
         } else if (strcmp(arg, "--press") == 0) {
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --press");
         } else if (strcmp(arg, "--release") == 0) {
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --release");
+        } else if (strcmp(arg, "--press-middle") == 0) {
+            rmgui_showcase_pointer_middle(pointer_x, pointer_y, 1);
+            if (frame() != 0)
+                return fail("frame after --press-middle");
+        } else if (strcmp(arg, "--release-middle") == 0) {
+            rmgui_showcase_pointer_middle(pointer_x, pointer_y, 0);
+            if (frame() != 0)
+                return fail("frame after --release-middle");
         } else if (strcmp(arg, "--click") == 0 && i + 1 < argc) {
             if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
                 return fail("--click wants X,Y or a published hotspot name");
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (pointer_step(pointer_x, pointer_y) != 0)
+                return fail("frame after --click move");
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --click");
         } else if (strcmp(arg, "--context") == 0 && i + 1 < argc) {
             if (resolve_target(argv[++i], &pointer_x, &pointer_y) != 0)
                 return fail("--context wants X,Y or a published hotspot name");
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
+            if (pointer_step(pointer_x, pointer_y) != 0)
+                return fail("frame after --context move");
             (void)rmgui_showcase_context_click(pointer_x, pointer_y);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --context");
         } else if (strcmp(arg, "--leave") == 0) {
             rmgui_showcase_pointer_leave();
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --leave");
         } else if (strcmp(arg, "--wheel") == 0 && i + 1 < argc) {
             const char *wheel = argv[++i];
@@ -661,7 +846,7 @@ int main(int argc, char **argv)
                 y_notches = atoi(wheel);
             }
             rmgui_showcase_wheel(pointer_x, pointer_y, x_notches, y_notches);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --wheel");
         } else if (strcmp(arg, "--advance") == 0 && i + 1 < argc) {
             uint32_t ms = 0;
@@ -669,14 +854,14 @@ int main(int argc, char **argv)
                 return fail("--advance wants MS, a count of milliseconds");
             /* The wake is the receipt's CLOCK line to report. */
             (void)rmgui_showcase_advance(ms);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --advance");
         } else if (strcmp(arg, "--seed") == 0 && i + 1 < argc) {
             uint32_t seed = 0;
             if (parse_u32(argv[++i], &seed) != 0)
                 return fail("--seed wants N, an unsigned 32-bit integer");
             rmgui_showcase_seed(seed);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --seed");
         } else if (strcmp(arg, "--drag") == 0 && i + 2 < argc) {
             int to_x = 0;
@@ -687,19 +872,17 @@ int main(int argc, char **argv)
                 return fail("--drag wants FROM and TO (X,Y, a hotspot name, "
                             "or @DX,DY for TO)");
             i += 2;
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
-            if (rmgui_showcase_frame() != 0)
+            if (pointer_step(pointer_x, pointer_y) != 0)
                 return fail("frame after --drag move");
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 1);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --drag press");
             pointer_x = to_x;
             pointer_y = to_y;
-            rmgui_showcase_pointer_move(pointer_x, pointer_y);
-            if (rmgui_showcase_frame() != 0)
+            if (pointer_step(pointer_x, pointer_y) != 0)
                 return fail("frame after --drag move");
             rmgui_showcase_pointer_button(pointer_x, pointer_y, 0);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --drag release");
         } else if (strcmp(arg, "--key") == 0 && i + 1 < argc) {
             unsigned mods = 0;
@@ -711,19 +894,20 @@ int main(int argc, char **argv)
                 (void)rmgui_showcase_command(command);
             else
                 rmgui_showcase_key(key, mods);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --key");
         } else if (strcmp(arg, "--mods") == 0 && i + 1 < argc) {
             unsigned mods = 0;
             if (mods_named(argv[++i], &mods) != 0)
                 return fail("--mods wants none, shift, ctrl or shift+ctrl");
             rmgui_showcase_pointer_mods(mods);
+            sheet_current = 0;
         } else if (strcmp(arg, "--text") == 0 && i + 1 < argc) {
             /* Printable input, the same entry point the browser's keydown
              * forwards one codepoint at a time. With no focused entry the
              * page drops it, which is what a page with no caret should do. */
             rmgui_showcase_text(argv[++i]);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --text");
         } else if (strcmp(arg, "--receipt") == 0) {
             receipt();
@@ -731,12 +915,20 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--exhibits") == 0) {
             exhibits();
             emitted = 1;
+        } else if (strcmp(arg, "--quiet-counts") == 0) {
+            printf("rmgui-showcase: QUIET mode=%s moves=%lu quiet=%lu checked=%lu\n",
+                   quiet_mode == QUIET_CHECK  ? "check"
+                   : quiet_mode == QUIET_SKIP ? "skip"
+                                              : "render",
+                   moves, quiet_moves, checked_moves);
+            emitted = 1;
         } else if (strcmp(arg, "--exposure") == 0) {
             exposure();
             emitted = 1;
         } else if (strcmp(arg, "--group") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_group(atoi(argv[++i])) != 0)
                 return fail("--group is out of range for this page");
+            sheet_current = 0;
         } else if (strcmp(arg, "--var") == 0 && i + 1 < argc) {
             int index = 0;
             int channel = 0;
@@ -747,18 +939,21 @@ int main(int argc, char **argv)
              * rejected the candidate), so the receipt reports it rather than
              * the process failing. */
             (void)rmgui_showcase_variable_set(index, channel, value);
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --var");
         } else if (strcmp(arg, "--style") == 0 && i + 1 < argc) {
             /* fail() carries the host's own refusal text. */
             if (load_style(argv[++i]) != 0)
                 return fail("--style could not install that declaration");
+            sheet_current = 0;
         } else if (strcmp(arg, "--scheme") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_scheme(argv[++i]) != 0)
                 return fail("--scheme names no built-in colour scheme");
+            sheet_current = 0;
         } else if (strcmp(arg, "--font") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_interface_font(argv[++i]) != 0)
                 refused |= refuse("--font");
+            sheet_current = 0;
         } else if (strcmp(arg, "--font-family") == 0 && i + 1 < argc) {
             char spec[64];
             char *font;
@@ -768,12 +963,14 @@ int main(int argc, char **argv)
             *font++ = '\0';
             if (rmgui_showcase_assign_font(spec, font) != 0)
                 refused |= refuse("--font-family");
+            sheet_current = 0;
         } else if (strcmp(arg, "--reset") == 0) {
             if (rmgui_showcase_reset() != 0)
                 return fail("--reset could not reinstall the loaded style");
+            sheet_current = 0;
         } else if (strcmp(arg, "--export") == 0) {
             (void)rmgui_showcase_export();
-            if (rmgui_showcase_frame() != 0)
+            if (frame() != 0)
                 return fail("frame after --export");
             emit(rmgui_showcase_export_line());
             emitted = 1;
@@ -795,6 +992,15 @@ int main(int argc, char **argv)
     }
     if (!emitted)
         receipt();
+    if (damage_log != NULL) {
+        FILE *log = fopen(damage_log, "a");
+        if (log != NULL) {
+            damage_counts(log);
+            fclose(log);
+        }
+    }
+    free(quiet_copy);
+    free(damage_copy);
     rmgui_showcase_shutdown();
     return refused;
 }

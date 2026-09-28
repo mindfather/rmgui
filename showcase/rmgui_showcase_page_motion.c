@@ -14,14 +14,16 @@
  *
  * The Shake, Locked and Pulse buttons and the card's lift take their
  * interaction motion (shake, refusal, hover glow, lift scale and shadow)
- * from rmgui_element_motion_* under the resolved BUTTON record; the page
- * composes only its exhibit-only pulse wave, rise, sway, grab pivot and slot
- * springs on top of the driver's visual.
+ * from rmgui_element_motion_* under the resolved BUTTON record, and the
+ * card's drag sway from rmgui_element_sway_* at the page's own largest
+ * angle; the page composes only its exhibit-only pulse wave, rise, grab
+ * pivot and slot springs on top of the driver's visual.
  *
  * Everything that moves is a function of the input sequence and the showcase
- * clock: the advance hook steps each tween, spring and element motion by the
- * clock's dt, and a pointer idle SWAY_IDLE_MS drops the sway target at that
- * exact clock time, so any split of an advance paints the same bytes.
+ * clock: the advance hook steps each tween, spring, element motion and the
+ * sway by the clock's dt, and the sway sends the card upright at its rest
+ * deadline's exact clock time, so any split of an advance paints the same
+ * bytes.
  * Transforms are paint-only: the card's arranged rect moves once, when it is
  * dropped, and a spring carries its painted offset from the old place to the
  * new one. The three allocated layers live while the page does: allocated
@@ -127,9 +129,8 @@ _Static_assert((CARD_W * SCALE_MAX_PERCENT + 50) / 100 <= RMGUI_LAYER_MAX_PX &&
  * the resolved BUTTON motion record. */
 #define LIFT_RISE_PX 6
 #define SHADOW_RADIUS 3
+/* The card's largest sway angle, degrees. */
 #define SWAY_MAX_DEG 8
-#define SWAY_FULL_PX_S 1000
-#define SWAY_IDLE_MS 50u
 /* The step-response plot: two springs, SPRING_PLOT_MS per sample, PLOT_W
  * samples stretched across the plot's device width. */
 #define SPRING_PLOT_MS 10
@@ -156,11 +157,10 @@ static struct {
     /* The interaction motion of the Shake, Locked and Pulse buttons and the
      * card, under mo.motion. */
     rmgui_element_motion_t shake_motion, locked_motion, pulse_motion, card_motion;
-    rmgui_motion_spring_t sway, dx, dy; /* sway in Q16 degrees */
+    rmgui_element_sway_t sway;
+    rmgui_motion_spring_t dx, dy;
     int held, slot;
-    int grab_x, grab_y, last_x;
-    uint32_t last_ms, idle_at;
-    int idle_pending;
+    int grab_x, grab_y, last_x; /* last_x: the pointer's x at the last grab or drag */
     int32_t spring_curve[2][PLOT_W];
     /* Written by the last paint. */
     uint32_t shake_digest;
@@ -277,7 +277,8 @@ static int card_transform(rmgui_rect_t r, rmgui_layer_transform_t *t,
     t->offset_x_q16 = mo.dx.value_q16;
     t->offset_y_q16 =
         mo.dy.value_q16 - rmgui_motion_mix(0, dpx(LIFT_RISE_PX) * RMGUI_MOTION_ONE, lift);
-    t->rotation_turns_q16 = mo.sway.value_q16 / 360;
+    t->rotation_turns_q16 =
+        SHOW(rmgui_element_sway_turns_q16)(&mo.sway, SWAY_MAX_DEG * RMGUI_MOTION_ONE);
     t->pivot_x_q16 = (mo.grab_x - r.w / 2) * RMGUI_MOTION_ONE;
     t->pivot_y_q16 = (mo.grab_y - r.h / 2) * RMGUI_MOTION_ONE;
     t->filter = mo.nearest ? RMGUI_LAYER_FILTER_NEAREST : RMGUI_LAYER_FILTER_BILINEAR;
@@ -355,14 +356,16 @@ static void finish(rmgui_motion_tween_t *t, uint32_t duration_ms, rmgui_motion_e
     *t = (rmgui_motion_tween_t){duration_ms, duration_ms, ease};
 }
 
-/* Steps every element motion by dt_ms under mo.motion: a step of 0 applies
- * the record's spring constants and shake durations without moving. */
+/* Steps every element motion and the sway by dt_ms under mo.motion: a step
+ * of 0 applies the record's spring constants and shake durations without
+ * moving. */
 static void step_elements(uint16_t dt_ms)
 {
     (void)SHOW(rmgui_element_motion_step)(&mo.shake_motion, &mo.motion, dt_ms);
     (void)rmgui_element_motion_step(&mo.locked_motion, &mo.motion, dt_ms);
     (void)rmgui_element_motion_step(&mo.pulse_motion, &mo.motion, dt_ms);
     (void)rmgui_element_motion_step(&mo.card_motion, &mo.motion, dt_ms);
+    (void)SHOW(rmgui_element_sway_step)(&mo.sway, &mo.motion, dt_ms);
 }
 
 /* Generation changes are explicit style edits; spring position and velocity
@@ -379,8 +382,8 @@ static int sync_style_motion(void)
     mo.motion = rs.motion;
     mo.motion_generation = g.style_generation;
     step_elements(0);
-    mo.sway.stiffness = mo.dx.stiffness = mo.dy.stiffness = mo.motion.spring_stiffness;
-    mo.sway.damping = mo.dx.damping = mo.dy.damping = mo.motion.spring_damping;
+    mo.dx.stiffness = mo.dy.stiffness = mo.motion.spring_stiffness;
+    mo.dx.damping = mo.dy.damping = mo.motion.spring_damping;
     return plot_springs();
 }
 
@@ -419,9 +422,8 @@ static int enter_motion(void)
     rmgui_element_motion_init(&mo.locked_motion, &mo.motion);
     rmgui_element_motion_init(&mo.pulse_motion, &mo.motion);
     rmgui_element_motion_init(&mo.card_motion, &mo.motion);
-    if (rmgui_motion_spring_init(&mo.sway, 0, mo.motion.spring_stiffness,
-                                 mo.motion.spring_damping) != 0 ||
-        rmgui_motion_spring_init(&mo.dx, 0, mo.motion.spring_stiffness,
+    SHOW(rmgui_element_sway_init)(&mo.sway, &mo.motion);
+    if (rmgui_motion_spring_init(&mo.dx, 0, mo.motion.spring_stiffness,
                                  mo.motion.spring_damping) != 0 ||
         rmgui_motion_spring_init(&mo.dy, 0, mo.motion.spring_stiffness,
                                  mo.motion.spring_damping) != 0 ||
@@ -1016,8 +1018,11 @@ static void readout_springs(const rmgui_layout_snapshot_node_t *node, int row)
                    mo.held, rmgui_element_motion_is_moving(&mo.card_motion),
                    SHOW(rmgui_element_motion_is_at_rest)(&mo.card_motion));
     readout_line(node, row, line);
-    (void)snprintf(line, sizeof line, "sway %s -> %s deg", q16_text(a, sizeof a, mo.sway.value_q16),
-                   q16_text(b, sizeof b, mo.sway.target_q16));
+    (void)snprintf(line, sizeof line, "sway turn %s (max %d deg)  moving %d",
+                   q16_text(a, sizeof a,
+                            rmgui_element_sway_turns_q16(&mo.sway,
+                                                         SWAY_MAX_DEG * RMGUI_MOTION_ONE)),
+                   SWAY_MAX_DEG, rmgui_element_sway_is_moving(&mo.sway));
     readout_line(node, row + 1, line);
     (void)snprintf(line, sizeof line, "dx %s  dy %s px -> %s",
                    q16_text(a, sizeof a, mo.dx.value_q16), q16_text(b, sizeof b, mo.dy.value_q16),
@@ -1149,23 +1154,13 @@ static int motion_moving(void)
            rmgui_element_motion_is_moving(&mo.pulse_motion) ||
            rmgui_element_motion_is_moving(&mo.card_motion) || tween_running(&mo.pop) ||
            (mo.score_started && tween_running(&mo.score)) || tween_running(&mo.flash) ||
-           mo.hovered || spring_moving(&mo.sway) || spring_moving(&mo.dx) ||
-           spring_moving(&mo.dy);
+           mo.hovered || SHOW(rmgui_element_sway_is_moving)(&mo.sway) ||
+           spring_moving(&mo.dx) || spring_moving(&mo.dy);
 }
 
-static void step_springs(uint16_t dt_ms)
-{
-    (void)rmgui_motion_spring_step(&mo.sway, dt_ms);
-    (void)rmgui_motion_spring_step(&mo.dx, dt_ms);
-    (void)rmgui_motion_spring_step(&mo.dy, dt_ms);
-}
-
-/* Steps every value by dt_ms of the clock (g.clock_ms already includes it).
- * The pointer's idle deadline splits the step at its own clock time. */
+/* Steps every value by dt_ms of the clock (g.clock_ms already includes it). */
 static unsigned advance_motion(uint16_t dt_ms)
 {
-    uint32_t start = g.clock_ms - dt_ms;
-
     if (!mo.entered)
         return 0;
     if (sync_style_motion() != 0)
@@ -1176,15 +1171,8 @@ static unsigned advance_motion(uint16_t dt_ms)
     (void)SHOW(rmgui_motion_tween_step)(&mo.pop, dt_ms);
     (void)rmgui_motion_tween_step(&mo.score, dt_ms);
     (void)rmgui_motion_tween_step(&mo.flash, dt_ms);
-    if (dt_ms > 0 && mo.held && mo.idle_pending && mo.idle_at - start <= dt_ms) {
-        uint16_t first = (uint16_t)(mo.idle_at - start);
-        step_springs(first);
-        mo.sway.target_q16 = 0;
-        mo.idle_pending = 0;
-        step_springs((uint16_t)(dt_ms - first));
-    } else {
-        step_springs(dt_ms);
-    }
+    (void)rmgui_motion_spring_step(&mo.dx, dt_ms);
+    (void)rmgui_motion_spring_step(&mo.dy, dt_ms);
     return motion_moving() ? 1u : 0u;
 }
 
@@ -1251,14 +1239,12 @@ static void grab(rmgui_rect_t r, int x, int y)
     mo.grab_x = x - r.x;
     mo.grab_y = y - r.y;
     mo.last_x = x;
-    mo.last_ms = g.clock_ms;
-    mo.idle_pending = 0;
     (void)rmgui_element_motion_set_levels(&mo.card_motion, SHOW(RMGUI_ELEMENT_MOTION_LIFTED));
-    mo.sway.target_q16 = 0;
+    (void)SHOW(rmgui_element_sway_grab)(&mo.sway);
 }
 
-/* The painted offset follows the pointer exactly; the pointer's velocity
- * since the last move with time between sets the sway target. */
+/* The painted offset follows the pointer exactly; the pointer's horizontal
+ * travel drives the sway. */
 static void drag(rmgui_rect_t r, int x, int y)
 {
     if (rmgui_motion_spring_init(&mo.dx, (x - mo.grab_x - r.x) * RMGUI_MOTION_ONE,
@@ -1266,16 +1252,8 @@ static void drag(rmgui_rect_t r, int x, int y)
         rmgui_motion_spring_init(&mo.dy, (y - mo.grab_y - r.y) * RMGUI_MOTION_ONE,
                                  mo.motion.spring_stiffness, mo.motion.spring_damping) != 0)
         return;
-    if (g.clock_ms != mo.last_ms) {
-        int64_t vx = (int64_t)(x - mo.last_x) * 1000 / (int64_t)(g.clock_ms - mo.last_ms);
-        int64_t deg = vx * (SWAY_MAX_DEG * RMGUI_MOTION_ONE) / dpx(SWAY_FULL_PX_S);
-        int64_t max = SWAY_MAX_DEG * RMGUI_MOTION_ONE;
-        mo.sway.target_q16 = (int32_t)(deg > max ? max : deg < -max ? -max : deg);
-        mo.last_x = x;
-        mo.last_ms = g.clock_ms;
-    }
-    mo.idle_at = g.clock_ms + SWAY_IDLE_MS;
-    mo.idle_pending = 1;
+    (void)SHOW(rmgui_element_sway_drag)(&mo.sway, x - mo.last_x, g.scale_percent);
+    mo.last_x = x;
 }
 
 /* The drop: the slot under the pointer (the current one elsewhere) takes the
@@ -1297,9 +1275,8 @@ static void drop(int x, int y, int at_pointer)
     move_x = to == mo.slot ? 0 : (to == SLOT_B ? b.x - a.x : a.x - b.x);
     move_y = to == mo.slot ? 0 : (to == SLOT_B ? b.y - a.y : a.y - b.y);
     mo.held = 0;
-    mo.idle_pending = 0;
     (void)rmgui_element_motion_set_levels(&mo.card_motion, 0u);
-    mo.sway.target_q16 = 0;
+    (void)SHOW(rmgui_element_sway_release)(&mo.sway);
     if (rmgui_motion_spring_init(&mo.dx, mo.dx.value_q16 - move_x * RMGUI_MOTION_ONE,
                                  mo.motion.spring_stiffness, mo.motion.spring_damping) != 0 ||
         rmgui_motion_spring_init(&mo.dy, mo.dy.value_q16 - move_y * RMGUI_MOTION_ONE,

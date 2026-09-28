@@ -175,4 +175,91 @@ void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_res
 rmgui_input_result_t rmgui_field_input(rmgui_field_t *self, rmgui_field_layout_t *layout,
                                        rmgui_rect_t rect, const rmgui_input_t *in);
 
+/*
+ * Glyph motion: a caller-owned record of a field's most recent edits that
+ * rmgui_field_glyphs_paint animates. Only edits made through
+ * rmgui_field_glyphs_input are recorded; the record describes the field
+ * exactly as that call left it, and any other change to the field's bytes
+ * (rmgui_field_adopt, rmgui_field_bind, rmgui_field_input) makes it stale:
+ * a stale record paints nothing extra and the next recording call discards
+ * it.
+ */
+
+/* How rmgui_field_glyphs_paint shows an insertion. A deletion is wiped out
+ * in either mode: the deleted glyphs stay drawn where they were, shrinking
+ * from the right while the text after them closes the gap. */
+typedef enum {
+    RMGUI_FIELD_GLYPHS_WIPE, /* inserted glyphs are revealed left to right */
+    RMGUI_FIELD_GLYPHS_LAND  /* inserted glyphs start larger and settle to size */
+} rmgui_field_glyphs_mode_t;
+
+/* Milliseconds from an edit until its glyphs rest at their static paint. */
+#define RMGUI_FIELD_GLYPHS_DURATION_MS 140
+
+/* Edits animated at once; a further edit retires the oldest. */
+#define RMGUI_FIELD_GLYPHS_CAP 8
+
+/* Longest deletion, in bytes, whose glyphs are kept for the wipe-out; a
+ * longer deletion, or one removing a '\n', vanishes at once. */
+#define RMGUI_FIELD_GLYPHS_GHOST_CAP 32
+
+/* One recorded edit: inserted bytes [at, at + length) of the current text,
+ * or (ghost_length > 0, length 0) deleted bytes ghost[0, ghost_length) drawn
+ * at byte `at`; age_ms < RMGUI_FIELD_GLYPHS_DURATION_MS. */
+typedef struct {
+    uint32_t at, length;
+    uint16_t age_ms;
+    uint8_t ghost_length;
+    char ghost[RMGUI_FIELD_GLYPHS_GHOST_CAP];
+} rmgui_field_glyph_t;
+
+/*
+ * The glyph motion of one field. Zero-initialise before first use (a zeroed
+ * record animates nothing). Hosts read `count` and the edits still
+ * animating, glyph[0, count), whose ghosts are listed in text order; every
+ * other member is private bookkeeping.
+ */
+typedef struct {
+    rmgui_field_glyph_t glyph[RMGUI_FIELD_GLYPHS_CAP];
+    const char *text;
+    uint32_t length;
+    uint8_t count, revision;
+} rmgui_field_glyphs_t;
+
+/*
+ * rmgui_field_input, and when the event changed the field's bytes, record
+ * that edit in `glyphs` at age 0: the inserted bytes, and the deleted bytes
+ * when there are at most RMGUI_FIELD_GLYPHS_GHOST_CAP of them and none is
+ * '\n' (a deletion joining rows vanishes at once). Recorded spans follow
+ * later recorded edits; an edit inside or across a span retires it. NULL
+ * glyphs, self, layout or in yields an all-zero result and changes nothing.
+ */
+rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgui_field_t *self,
+                                              rmgui_field_layout_t *layout, rmgui_rect_t rect,
+                                              const rmgui_input_t *in);
+
+/* Age every recorded edit by `dt_ms` and retire those reaching
+ * RMGUI_FIELD_GLYPHS_DURATION_MS. Steps compose: step(a) then step(b)
+ * leaves the record step(a + b) does. 1 when the record changed, 0 when
+ * nothing was animating or glyphs is NULL. */
+int rmgui_field_glyphs_step(rmgui_field_glyphs_t *glyphs, uint32_t dt_ms);
+
+/* 1 while an edit is recorded (count > 0: a step still changes the record),
+ * else 0 (also for NULL). */
+int rmgui_field_glyphs_is_moving(const rmgui_field_glyphs_t *glyphs);
+
+/*
+ * rmgui_field_paint with the recorded edits animated in `mode` by their age.
+ * Rows holding no animating glyph paint exactly as rmgui_field_paint; with
+ * nothing animating, or a stale or NULL `glyphs`, or a mode outside
+ * rmgui_field_glyphs_mode_t, every byte equals rmgui_field_paint's. On a
+ * row holding deleted glyphs, the text, selection and caret after them move
+ * right by the width those glyphs still occupy; the caret at their byte stays
+ * left of them. Nothing outside rect ∩ clip ∩ framebuffer is touched.
+ */
+void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                              rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
+                              const rmgui_field_layout_t *layout, rmgui_field_caret_t caret,
+                              const rmgui_field_glyphs_t *glyphs, rmgui_field_glyphs_mode_t mode);
+
 #endif /* RMGUI_FIELD_H */

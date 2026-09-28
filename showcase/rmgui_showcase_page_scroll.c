@@ -422,7 +422,7 @@ static void paint_well(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t box;
     if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) == 0)
-        rmgui_paint_box(&g.fb, rmgui_rect_intersect(node->rect, node->clip), &box);
+        rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &box);
 }
 
 /* The host pane's visible lines are clipped to the scroll model's viewport,
@@ -624,8 +624,9 @@ static int push_thumb(const rmgui_scroll_t *s, rmgui_scroll_axes_t axis)
                         "", g.page, bar->thumb);
 }
 
-/* After arrange, lay out the independent host pane against its full rect;
- * then publish each viewport and actual X/Y thumb independently. */
+/* After arrange, lay out the independent host pane against its full rect and
+ * offer it to middle-button panning; then publish each viewport and actual
+ * X/Y thumb independently. */
 static int scroll_hotspots(void)
 {
     rmgui_rect_t r = node_rect(cell_nodes[CELL_HOST]);
@@ -642,7 +643,8 @@ static int scroll_hotspots(void)
                          g.page, node_rect(cell_nodes[PANES[i].cell])) != 0)
             return -1;
     }
-    if (push_hotspot("scroll-pane",
+    if (pan_offer(cell_nodes[CELL_HOST], &host) != 0 ||
+        push_hotspot("scroll-pane",
                      state_label(pane_labels[PANE_COUNT],
                                  sizeof pane_labels[PANE_COUNT], &host),
                      g.page, r) != 0 ||
@@ -655,6 +657,12 @@ static int scroll_hotspots(void)
         push_hotspot("pane-bottom", "Bottom", g.page,
                      node_rect(cell_nodes[CELL_BOTTOM])) != 0)
         return -1;
+    /* Each viewport's caption, labelled with the viewport's hotspot kind. */
+    for (i = 0; i < PANE_COUNT; ++i) {
+        if (push_hotspot("scroll-caption", PANES[i].hotspot, g.page,
+                         node_rect(cell_nodes[PANES[i].caption])) != 0)
+            return -1;
+    }
     return 0;
 }
 

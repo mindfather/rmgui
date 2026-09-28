@@ -1,61 +1,148 @@
 /*
- * rmgui_showcase_desktop.c — the window-frame desktop preview shown on the
- * WINDOW_FRAME class page: one declared desktop (two STANDARD windows and a
- * CARD, a taskbar cell each, every tray cell, the clock, the start orb and
- * the cursor) arranged by rmgui_window_frame_catalog from the metrics the
- * installed WINDOW_FRAME record implies, and painted from the catalog's rects
- * alone. Declaration and catalog are re-derived at every paint, so a style
- * edit restyles the preview without a rebuild. Part of the showcase host; see
- * rmgui_showcase_internal.h.
+ * rmgui_showcase_desktop.c — the WINDOW class page's desktop: five declared
+ * windows (STANDARD with both controls, with minimize only, with close only
+ * and with none, and a CARD), a taskbar cell each, every tray cell, the
+ * clock, the start orb and the cursor, arranged by rmgui_window_frame_catalog
+ * from the metrics the installed WINDOW record implies and painted from the
+ * catalog's rects. The pointer drives it: a press raises the window under it,
+ * a drag on its title moves it and one on a grip resizes it
+ * (rmgui_window_frame_drag, kept inside the area above the taskbar), a
+ * control acts through rmgui_window_frame_input, a taskbar cell restores,
+ * raises or minimizes its window, and the start orb reopens every closed
+ * window. A window dragged by its title lifts and leans with the pointer as
+ * the Settings window does (anim_lift_t, the WINDOW record's motion), paint
+ * only: every hit test reads the arranged rects. The declaration is
+ * re-derived from that state at every arrangement, so a style edit or a
+ * resize re-places the desktop without a rebuild. Part of the showcase
+ * host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
 
 #include <stdio.h>
 #include <string.h>
 
-/* The WINDOW page forwards its ROLE_EXHIBIT desktop cell here. */
+/* The WINDOW page forwards its desktop and readout cells here. */
 #define DESKTOP_CELL 1000
+#define READOUT_CELL 1001
 #define DESKTOP_W 520
-#define DESKTOP_H 286
-#define READOUT_LINES 3
-#define READOUT_GAP 4
+#define DESKTOP_H 240
+#define READOUT_LINES 5
 #define TASKBAR_H 30
 #define CURSOR_W 12
 #define CURSOR_H 19
 #define CAPTION_PAD 6
 #define TRAY_INSET 8
-#define PREVIEW_WINDOWS 3
+#define DESK_WINDOWS 5
+/* The cursor's place when the pointer is off the desktop, in percent. */
+#define CURSOR_X_PCT 62
+#define CURSOR_Y_PCT 76
 
 #define KIND_PREFIX (sizeof "RMGUI_WINDOW_FRAME_" - 1u)
+#define PART_PREFIX (sizeof "RMGUI_WINDOW_FRAME_PART_" - 1u)
+
+enum { HAS_CLOSE = 1, HAS_MINIMIZE = 2 };
+
+/* A window's place on the desktop; OPEN is 0, the page's first look. */
+typedef enum { WIN_OPEN, WIN_MINIMIZED, WIN_CLOSED } win_state_t;
+static const char *const STATE_NAMES[] = {"open", "minimized", "closed"};
 
 static const char CLOCK[] = "12:00";
 
-/* Where each window sits, in percent of the area above the taskbar; later
- * windows are in front. */
+/* The declared windows, and where each first sits, in percent of the area
+ * above the taskbar. Id order is taskbar order and the first back-to-front
+ * order. The hotspot kinds are desk-<part>-<name>. */
 static const struct {
+    const char *name;
     const char *title;
+    const char *task; /* the taskbar cell's label */
+    const char *hot_title, *hot_close, *hot_minimize, *hot_task;
     rmgui_window_frame_kind_t kind;
+    unsigned controls;
     int x, y, w, h;
-} PREVIEW[PREVIEW_WINDOWS] = {
-    {"Notes", RMGUI_WINDOW_FRAME_KIND_STANDARD, 3, 5, 48, 56},
-    {"Mail", RMGUI_WINDOW_FRAME_KIND_STANDARD, 26, 36, 43, 58},
-    {"Card", RMGUI_WINDOW_FRAME_KIND_CARD, 72, 8, 25, 44}};
+} WINDOWS[DESK_WINDOWS] = {
+    {"notes", "Notes", "Notes", "desk-title-notes", "desk-close-notes",
+     "desk-minimize-notes", "desk-task-notes", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 1, 3, 38, 52},
+    {"mail", "Mail", "Mail", "desk-title-mail", "desk-close-mail",
+     "desk-minimize-mail", "desk-task-mail", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_MINIMIZE, 14, 40, 40, 56},
+    {"clock", "Clock", "Clock", "desk-title-clock", "desk-close-clock",
+     "desk-minimize-clock", "desk-task-clock", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE, 56, 3, 24, 40},
+    {"welcome", "Welcome to the RMGui desktop", "Welcome", "desk-title-welcome",
+     "desk-close-welcome", "desk-minimize-welcome", "desk-task-welcome",
+     RMGUI_WINDOW_FRAME_KIND_STANDARD, 0, 50, 56, 10, 42},
+    {"card", "Card", "Card", "desk-title-card", "desk-close-card",
+     "desk-minimize-card", "desk-task-card", RMGUI_WINDOW_FRAME_KIND_CARD,
+     HAS_CLOSE, 82, 6, 16, 42}};
 
-/* Static: the catalog alone is tens of KiB, far past the stack guard. */
+/* The start orb's pressed-cell marker; taskbar cells use window ids. */
+#define PRESSED_START DESK_WINDOWS
+#define PRESSED_NONE (-1)
+
+/* What the pointer did to the desktop. */
+static struct {
+    int ready;
+    win_state_t state[DESK_WINDOWS];
+    /* frame[i] is a dragged frame relative to the desktop's top-left, taken
+     * at UI scale placed_scale; unplaced windows sit at their defaults. */
+    int placed[DESK_WINDOWS];
+    rmgui_rect_t frame[DESK_WINDOWS];
+    int placed_scale;
+    int z[DESK_WINDOWS]; /* every window id, back to front */
+    rmgui_window_frame_drag_t drag;
+    int drag_window;             /* the dragged window, -1 idle */
+    rmgui_window_frame_t chrome; /* control state of chrome_window */
+    int chrome_window;           /* the window the pointer is on, -1 none */
+    int pressed_cell;            /* a window id, PRESSED_START or _NONE */
+    anim_lift_t lift[DESK_WINDOWS];
+} desk;
+
+/* Static: the catalog alone is tens of KiB, far past the stack guard. The
+ * arrangement of the last arrange() call; slot k of the catalog is window
+ * slot_window[k], and window_slot[i] is -1 while window i is closed. */
 static rmgui_window_frame_decl_t decl;
 static rmgui_window_frame_catalog_t catalog;
+static int slot_window[DESK_WINDOWS];
+static int window_slot[DESK_WINDOWS];
+static int title_width[DESK_WINDOWS];
+static rmgui_size_t floor_size[DESK_WINDOWS]; /* the smallest frame each takes */
+static rmgui_rect_t desk_rect, area;
+static int arranged;
 /* The first STANDARD window's measured floor, for the readout. */
 static rmgui_size_t measured;
 
-int desktop_build(int parent)
+static void desk_start(void)
 {
+    int i;
+    if (desk.ready)
+        return;
+    memset(&desk, 0, sizeof desk);
+    for (i = 0; i < DESK_WINDOWS; ++i)
+        desk.z[i] = i;
+    desk.drag_window = desk.chrome_window = -1;
+    desk.pressed_cell = PRESSED_NONE;
+    desk.ready = 1;
+}
+
+int desktop_build(int readout_parent, int desktop_parent)
+{
+    rmgui_layout_node_t readout =
+        node_new(node_id(TAG_EXHIBIT, READOUT_CELL), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, DESKTOP_CELL), RMGUI_LAYOUT_NODE_KIND_FIXED);
+
+    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px());
+    readout.min_w = 0;
     node.preferred_w = dpx(DESKTOP_W);
     node.preferred_h = dpx(DESKTOP_H);
     node.min_w = 0;
     node.min_h = dpx(DESKTOP_H);
-    return exhibit_node(&node, parent, DESKTOP_CELL, NULL);
+    node.flex = 1;
+    return exhibit_node(&readout, readout_parent, READOUT_CELL, NULL) != 0 ||
+                   exhibit_node(&node, desktop_parent, DESKTOP_CELL, NULL) != 0
+               ? -1
+               : 0;
 }
 
 static int percent(int extent, int pct)
@@ -68,7 +155,16 @@ static int larger(int a, int b)
     return a > b ? a : b;
 }
 
-/* The caption naming a window's declared kind, and its width. */
+/* `pos` for a `size` long span kept inside [lo, lo + room); lo wins when
+ * the span is longer than the room. */
+static int keep_inside(int pos, int size, int lo, int room)
+{
+    if (pos > lo + room - size)
+        pos = lo + room - size;
+    return pos < lo ? lo : pos;
+}
+
+/* The caption naming a window's declared kind. */
 static const char *caption_of(rmgui_window_frame_kind_t kind)
 {
     return name_tail(name_of(WINDOW_FRAME_KIND_NAMES,
@@ -76,58 +172,569 @@ static const char *caption_of(rmgui_window_frame_kind_t kind)
                      KIND_PREFIX);
 }
 
+/* The caption naming the controls a window keeps. */
+static const char *controls_of(int id)
+{
+    switch (WINDOWS[id].controls) {
+    case HAS_CLOSE | HAS_MINIMIZE:
+        return "close and minimize";
+    case HAS_CLOSE:
+        return "close only";
+    case HAS_MINIMIZE:
+        return "minimize only";
+    default:
+        return "no controls";
+    }
+}
+
 static int text_w(const char *text, int font_px)
 {
     return rmgui_font_measure(&g.font, text, strlen(text), font_px);
 }
 
-/* Arrange the desktop under distinct WINDOW and DESKTOP resolved records. */
-static int declare(const rmgui_style_resolved_t *window,
-                   const rmgui_desktop_style_resolved_t *desktop,
-                   rmgui_rect_t desk)
+static int is_window_page(void)
 {
-    int line_h = rmgui_font_line_height(window->font_px);
-    int area_h = desk.h - dpx(TASKBAR_H);
-    size_t i;
+    return page_is_class(g.page) &&
+           page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW;
+}
 
-    if (area_h <= 0 || desk.w <= 0)
+/* ------------------------------------------------------------ arranging */
+
+/* Window `id`'s frame before the catalog: its dragged frame or its default,
+ * no smaller than `floor`, kept inside the area. */
+static rmgui_rect_t frame_of(int id, rmgui_size_t floor)
+{
+    rmgui_rect_t f;
+
+    if (desk.placed[id]) {
+        f = desk.frame[id];
+        f.x += desk_rect.x;
+        f.y += desk_rect.y;
+    } else {
+        f.x = area.x + percent(area.w, WINDOWS[id].x);
+        f.y = area.y + percent(area.h, WINDOWS[id].y);
+        f.w = percent(area.w, WINDOWS[id].w);
+        f.h = percent(area.h, WINDOWS[id].h);
+    }
+    f.w = larger(f.w, floor.w);
+    f.h = larger(f.h, floor.h);
+    f.x = keep_inside(f.x, f.w, area.x, area.w);
+    f.y = keep_inside(f.y, f.h, area.y, area.h);
+    return f;
+}
+
+/* Declares every window not closed, in id order, under distinct WINDOW and
+ * DESKTOP resolved records. */
+static int declare(const rmgui_style_resolved_t *window,
+                   const rmgui_desktop_style_resolved_t *desktop)
+{
+    int line_h = rmgui_font_line_height(body_px());
+    int taskbar_h = dpx(TASKBAR_H);
+    size_t n = 0;
+    int id;
+
+    if (desk_rect.w <= 0 || desk_rect.h <= taskbar_h)
         return -1;
+    area = (rmgui_rect_t){desk_rect.x, desk_rect.y, desk_rect.w,
+                          desk_rect.h - taskbar_h};
     memset(&decl, 0, sizeof decl);
-    decl.desktop = desk;
-    SHOW(rmgui_window_frame_metrics)(window, desktop, dpx(TASKBAR_H),
+    decl.desktop = desk_rect;
+    SHOW(rmgui_window_frame_metrics)(window, desktop, taskbar_h,
                                      text_w(CLOCK, window->font_px),
                                      dpx(CURSOR_W), dpx(CURSOR_H), &decl.metrics);
-    decl.metrics.taskbar_top = area_h;
+    decl.metrics.taskbar_top = area.h;
     decl.metrics.tray_count = SHOW(RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS);
-    for (i = 0; i < PREVIEW_WINDOWS; ++i) {
-        rmgui_window_frame_window_decl_t *wd = &decl.windows[i];
-        int title_w = text_w(PREVIEW[i].title, window->font_px);
+    for (id = 0; id < DESK_WINDOWS; ++id) {
+        rmgui_window_frame_window_decl_t *wd = &decl.windows[n];
+        int title_w = text_w(WINDOWS[id].title, window->font_px);
+        int task_w = text_w(WINDOWS[id].task, window->font_px);
         rmgui_size_t content = {
-            text_w(caption_of(PREVIEW[i].kind), body_px()) + 2 * dpx(CAPTION_PAD),
-            line_h + 2 * dpx(CAPTION_PAD)};
+            larger(text_w(caption_of(WINDOWS[id].kind), body_px()),
+                   text_w(controls_of(id), body_px())) +
+                2 * dpx(CAPTION_PAD),
+            2 * line_h + 2 * dpx(CAPTION_PAD)};
         rmgui_size_t floor = content;
 
-        if (PREVIEW[i].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD) {
+        window_slot[id] = -1;
+        title_width[id] = title_w;
+        if (desk.state[id] == WIN_CLOSED)
+            continue;
+        if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
+            WINDOWS[id].controls != 0) {
             floor = SHOW(rmgui_window_frame_measure)(window, title_w, content);
-            if (i == 0)
+            if (id == 0)
                 measured = floor;
+        } else if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD) {
+            /* No controls: the title alone sets the width, so it shows
+             * whole only in the width the controls would have taken. */
+            floor = SHOW(rmgui_window_frame_measure)(window, 0, content);
+            floor.w = larger(floor.w, title_w + 2 * decl.metrics.border_width +
+                                          2 * dpx(CAPTION_PAD));
         }
-        wd->kind = PREVIEW[i].kind;
-        wd->frame.x = desk.x + percent(desk.w, PREVIEW[i].x);
-        wd->frame.y = desk.y + percent(area_h, PREVIEW[i].y);
-        wd->frame.w = larger(percent(desk.w, PREVIEW[i].w), floor.w);
-        wd->frame.h = larger(percent(area_h, PREVIEW[i].h), floor.h);
+        floor_size[id] = floor;
+        wd->kind = WINDOWS[id].kind;
+        wd->frame = frame_of(id, floor);
         wd->title_label_w = title_w;
         wd->taskbar_min_w = 2 * desktop->taskbar_button_padding_x;
-        wd->taskbar_desired_w = title_w + 4 * desktop->taskbar_button_padding_x;
+        wd->taskbar_desired_w = task_w + 4 * desktop->taskbar_button_padding_x;
         wd->min_content_w = content.w;
         wd->min_content_h = content.h;
+        slot_window[n] = id;
+        window_slot[id] = (int)n;
+        ++n;
     }
-    decl.window_count = PREVIEW_WINDOWS;
-    decl.taskbar_count = PREVIEW_WINDOWS;
-    decl.cursor_x = desk.x + percent(desk.w, 62);
-    decl.cursor_y = desk.y + percent(area_h, 76);
+    decl.window_count = n;
+    decl.taskbar_count = n;
+    if (g.pointer_inside && rect_contains(desk_rect, g.pointer_x, g.pointer_y)) {
+        decl.cursor_x = g.pointer_x;
+        decl.cursor_y = g.pointer_y;
+    } else {
+        decl.cursor_x = area.x + percent(area.w, CURSOR_X_PCT);
+        decl.cursor_y = area.y + percent(area.h, CURSOR_Y_PCT);
+    }
     return 0;
+}
+
+/* Takes each control a window does not keep off its arranged chrome. */
+static int remove_controls(void)
+{
+    int id;
+    for (id = 0; id < DESK_WINDOWS; ++id) {
+        rmgui_window_frame_window_t *w;
+        if (window_slot[id] < 0 ||
+            WINDOWS[id].kind != RMGUI_WINDOW_FRAME_KIND_STANDARD)
+            continue;
+        w = &catalog.windows[window_slot[id]];
+        if ((!(WINDOWS[id].controls & HAS_CLOSE) &&
+             SHOW(rmgui_window_frame_remove_control)(
+                 w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, title_width[id]) != 0) ||
+            (!(WINDOWS[id].controls & HAS_MINIMIZE) &&
+             SHOW(rmgui_window_frame_remove_control)(
+                 w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE, title_width[id]) != 0))
+            return -1;
+    }
+    return 0;
+}
+
+/* Arranges the desktop from its state and the published desktop cell: 1
+ * when the catalog now holds it, 0 off the WINDOW page, when the cell is not
+ * published, or when the declaration was refused. */
+static int arrange(void)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_desktop_style_resolved_t shell;
+    const rmgui_layout_snapshot_node_t *node;
+    size_t index = 0;
+
+    desk_start();
+    arranged = 0;
+    if (!is_window_page() ||
+        rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, DESKTOP_CELL), &index) != 0 ||
+        (node = rmgui_layout_snapshot_node(&g.kernel, index)) == NULL ||
+        resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
+        SHOW(rmgui_style_resolve_desktop)(&g.style, g.scale_percent, &shell) != 0)
+        return 0;
+    if (desk.placed_scale != g.scale_percent) {
+        memset(desk.placed, 0, sizeof desk.placed);
+        desk.placed_scale = g.scale_percent;
+    }
+    desk_rect = node->rect;
+    arranged = declare(&rs, &shell) == 0 &&
+               SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0 &&
+               remove_controls() == 0;
+    return arranged;
+}
+
+/* ------------------------------------------------------------ the state */
+
+static const rmgui_window_frame_window_t *window_of(int id)
+{
+    return window_slot[id] >= 0 ? &catalog.windows[window_slot[id]] : NULL;
+}
+
+/* The frontmost open window, -1 when none is. */
+static int active_window(void)
+{
+    int k;
+    for (k = DESK_WINDOWS - 1; k >= 0; --k)
+        if (desk.state[desk.z[k]] == WIN_OPEN)
+            return desk.z[k];
+    return -1;
+}
+
+static void raise_window(int id)
+{
+    int k, at = 0;
+    for (k = 0; k < DESK_WINDOWS; ++k)
+        if (desk.z[k] == id)
+            at = k;
+    for (k = at; k + 1 < DESK_WINDOWS; ++k)
+        desk.z[k] = desk.z[k + 1];
+    desk.z[DESK_WINDOWS - 1] = id;
+}
+
+/* Whether an open window in front of window `id` holds (x, y). */
+static int covered_at(int id, int x, int y)
+{
+    int k = 0;
+    while (k < DESK_WINDOWS && desk.z[k] != id)
+        ++k;
+    for (++k; k < DESK_WINDOWS; ++k) {
+        const rmgui_window_frame_window_t *w = window_of(desk.z[k]);
+        if (desk.state[desk.z[k]] == WIN_OPEN && w != NULL &&
+            rect_contains(w->frame, x, y))
+            return 1;
+    }
+    return 0;
+}
+
+/* Whether an open window in front of window `id` covers part of `r`. */
+static int covered(int id, rmgui_rect_t r)
+{
+    int k = 0;
+    while (k < DESK_WINDOWS && desk.z[k] != id)
+        ++k;
+    for (++k; k < DESK_WINDOWS; ++k) {
+        const rmgui_window_frame_window_t *w = window_of(desk.z[k]);
+        rmgui_rect_t both;
+        if (desk.state[desk.z[k]] != WIN_OPEN || w == NULL)
+            continue;
+        both = rmgui_rect_intersect(r, w->frame);
+        if (both.w > 0 && both.h > 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* The frontmost open window holding (x, y), -1 when none does. */
+static int window_at(int x, int y)
+{
+    int k;
+    for (k = DESK_WINDOWS - 1; k >= 0; --k) {
+        const rmgui_window_frame_window_t *w = window_of(desk.z[k]);
+        if (desk.state[desk.z[k]] == WIN_OPEN && w != NULL &&
+            rect_contains(w->frame, x, y))
+            return desk.z[k];
+    }
+    return -1;
+}
+
+/* The taskbar cell's window or the start orb under (x, y). */
+static int cell_at(int x, int y)
+{
+    size_t k;
+    if (rect_contains(catalog.start_orb, x, y))
+        return PRESSED_START;
+    for (k = 0; k < catalog.taskbar_count; ++k)
+        if (rect_contains(catalog.taskbar_cells[k], x, y))
+            return slot_window[k];
+    return PRESSED_NONE;
+}
+
+/* A taskbar cell: restores a minimized window, raises an open one behind
+ * another, and minimizes the active one when it keeps a minimize control. */
+static void taskbar_action(int id)
+{
+    if (desk.state[id] == WIN_MINIMIZED) {
+        desk.state[id] = WIN_OPEN;
+        raise_window(id);
+    } else if (id != active_window()) {
+        raise_window(id);
+    } else if (WINDOWS[id].controls & HAS_MINIMIZE) {
+        desk.state[id] = WIN_MINIMIZED;
+    }
+}
+
+/* The start orb reopens every closed window at its default place, in front. */
+static void reopen_closed(void)
+{
+    int id;
+    for (id = 0; id < DESK_WINDOWS; ++id) {
+        if (desk.state[id] != WIN_CLOSED)
+            continue;
+        desk.state[id] = WIN_OPEN;
+        desk.placed[id] = 0;
+        raise_window(id);
+    }
+}
+
+/* Ends every pointer interaction: the drag, the control press, the cell. */
+static void let_go(void)
+{
+    rmgui_input_t leave;
+    rmgui_rect_t out;
+
+    memset(&leave, 0, sizeof leave);
+    leave.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
+    if (desk.chrome_window >= 0 && window_of(desk.chrome_window) != NULL) {
+        (void)rmgui_window_frame_drag(&desk.drag, window_of(desk.chrome_window),
+                                      (rmgui_size_t){0, 0}, area, &leave, &out);
+        (void)rmgui_window_frame_input(&desk.chrome,
+                                       window_of(desk.chrome_window), &leave);
+    }
+    memset(&desk.drag, 0, sizeof desk.drag);
+    memset(&desk.chrome, 0, sizeof desk.chrome);
+    desk.drag_window = desk.chrome_window = -1;
+    desk.pressed_cell = PRESSED_NONE;
+}
+
+/* A control ACTION of window `id`. */
+static void control_action(int id, int control)
+{
+    if (control == RMGUI_WINDOW_FRAME_CONTROL_CLOSE)
+        desk.state[id] = WIN_CLOSED;
+    else if (control == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE)
+        desk.state[id] = WIN_MINIMIZED;
+}
+
+/* One pointer event on a window: the drag and the control state both see
+ * it, as rmgui_window_frame_drag asks. */
+static void window_event(int id, const rmgui_input_t *in)
+{
+    const rmgui_window_frame_window_t *w = window_of(id);
+    rmgui_size_t min;
+    rmgui_rect_t out;
+    rmgui_input_result_t d, r;
+
+    min = floor_size[id];
+    d = SHOW(rmgui_window_frame_drag)(&desk.drag, w, min, area, in, &out);
+    if (d.kind == RMGUI_INPUT_RESULT_CHANGE) {
+        desk.frame[id] = (rmgui_rect_t){out.x - desk_rect.x, out.y - desk_rect.y,
+                                         out.w, out.h};
+        desk.placed[id] = 1;
+    }
+    desk.drag_window = desk.drag.part != RMGUI_WINDOW_FRAME_PART_NONE ? id : -1;
+    r = SHOW(rmgui_window_frame_input)(&desk.chrome, w, in);
+    note_result("desktop", d.kind == RMGUI_INPUT_RESULT_CHANGE ? d : r);
+    if (r.kind == RMGUI_INPUT_RESULT_ACTION) {
+        control_action(id, r.value);
+        let_go();
+    }
+}
+
+/* Every window's lift follows the drag: a window is lifted while its title
+ * is dragged, and its lean pivots where the drag grabbed its frame. */
+static void lifts_follow(void)
+{
+    int id;
+    for (id = 0; id < DESK_WINDOWS; ++id) {
+        const rmgui_window_frame_window_t *w = window_of(id);
+        int lifted = w != NULL && desk.state[id] == WIN_OPEN && desk.drag_window == id &&
+                     desk.drag.part == RMGUI_WINDOW_FRAME_PART_MOVE;
+        anim_lift_hold(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW, lifted,
+                       w != NULL ? w->frame : (rmgui_rect_t){0, 0, 0, 0});
+    }
+}
+
+/* A pointer event on the desktop: 1 when consumed. */
+static int desktop_route(const rmgui_input_t *in)
+{
+    int x, y, target;
+
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_LEAVE) {
+        let_go();
+        return 1;
+    }
+    if (in->kind != RMGUI_INPUT_KIND_POINTER_MOVE &&
+        in->kind != RMGUI_INPUT_KIND_POINTER_PRESS &&
+        in->kind != RMGUI_INPUT_KIND_POINTER_RELEASE)
+        return 0;
+    x = in->u.pointer.x;
+    y = in->u.pointer.y;
+    /* A press held on a window keeps every event until its release. */
+    target = desk.chrome.capture ? desk.chrome_window : window_at(x, y);
+    if (target != desk.chrome_window) {
+        let_go();
+        desk.chrome_window = target;
+    }
+    if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
+        desk.pressed_cell = target < 0 ? cell_at(x, y) : PRESSED_NONE;
+        if (target >= 0)
+            raise_window(target);
+    }
+    if (target >= 0) {
+        window_event(target, in);
+    } else if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
+        int cell = cell_at(x, y);
+        if (cell == PRESSED_START && cell == desk.pressed_cell)
+            reopen_closed();
+        else if (cell != PRESSED_NONE && cell == desk.pressed_cell)
+            taskbar_action(cell);
+        desk.pressed_cell = PRESSED_NONE;
+    }
+    return rect_contains(desk_rect, x, y) || target >= 0;
+}
+
+int desktop_event(size_t index, const rmgui_input_t *in)
+{
+    int consumed;
+
+    if (g.roles[index].cell != DESKTOP_CELL || !arrange())
+        return 0;
+    consumed = desktop_route(in);
+    lifts_follow();
+    return consumed;
+}
+
+unsigned desktop_advance(uint16_t dt_ms)
+{
+    unsigned moving = 0;
+    int id;
+
+    lifts_follow();
+    for (id = 0; id < DESK_WINDOWS; ++id)
+        moving |= anim_lift_step(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW, dt_ms);
+    return moving;
+}
+
+/* ------------------------------------------------------------- hotspots */
+
+/* The longest run of `handle`'s middle row no window in front of `id`
+ * covers; empty when all of it is covered. */
+static rmgui_rect_t visible_run(int id, rmgui_rect_t handle)
+{
+    rmgui_rect_t best = {handle.x, handle.y, 0, handle.h};
+    int y = handle.y + handle.h / 2;
+    int run = 0;
+    int x;
+
+    for (x = handle.x; x < handle.x + handle.w; ++x) {
+        run = covered_at(id, x, y) ? 0 : run + 1;
+        if (run > best.w) {
+            best.x = x - run + 1;
+            best.w = run;
+        }
+    }
+    return best;
+}
+
+/* A control's hotspot, published only while its centre is uncovered. */
+static int push_control(int id, const char *kind, const char *label,
+                        rmgui_rect_t button)
+{
+    if (button.w <= 0 || button.h <= 0 ||
+        covered_at(id, button.x + button.w / 2, button.y + button.h / 2))
+        return 0;
+    return push_hotspot(kind, label, g.page, button);
+}
+
+int desktop_hotspots(void)
+{
+    int id;
+
+    if (!arrange())
+        return 0;
+    for (id = 0; id < DESK_WINDOWS; ++id) {
+        const rmgui_window_frame_window_t *w = window_of(id);
+        rmgui_rect_t run;
+        if (w == NULL)
+            continue;
+        if (desk.state[id] == WIN_OPEN) {
+            run = visible_run(id, w->drag_handle);
+            if ((run.w > 0 &&
+                 push_hotspot(WINDOWS[id].hot_title, WINDOWS[id].title, g.page,
+                              run) != 0) ||
+                push_control(id, WINDOWS[id].hot_close, "close",
+                             w->close_button) != 0 ||
+                push_control(id, WINDOWS[id].hot_minimize, "minimize",
+                             w->minimize_button) != 0)
+                return -1;
+        }
+        if (catalog.taskbar_cells[window_slot[id]].w > 0 &&
+            push_hotspot(WINDOWS[id].hot_task, WINDOWS[id].task, g.page,
+                         catalog.taskbar_cells[window_slot[id]]) != 0)
+            return -1;
+    }
+    return push_hotspot("desk-start", "reopen closed windows", g.page,
+                        catalog.start_orb);
+}
+
+/* ------------------------------------------------------------- receipts */
+
+int rmgui_showcase_desktop_count(void)
+{
+    return g.ready && is_window_page() && arranged ? 1 + DESK_WINDOWS : 0;
+}
+
+/* The receipt line being written; static, as it is larger than the stack
+ * guard allows beside a caller's frame. */
+static shown_line_t receipt;
+
+static void put_rect(const char *key, rmgui_rect_t r)
+{
+    shown_line_printf(&receipt, " %s=%d,%d,%d,%d", key, r.x, r.y, r.w, r.h);
+}
+
+/* The desktop line: the area, taskbar and start orb, the paint order of
+ * the open windows, the active one and the held drag. */
+static void desktop_summary(void)
+{
+    int active = active_window();
+    int k, first = 1;
+
+    shown_line_printf(&receipt, "desktop=%d,%d,%d,%d", desk_rect.x,
+                      desk_rect.y, desk_rect.w, desk_rect.h);
+    put_rect("area", area);
+    put_rect("taskbar", catalog.taskbar);
+    put_rect("start", catalog.start_orb);
+    shown_line_printf(&receipt, " z=");
+    for (k = 0; k < DESK_WINDOWS; ++k) {
+        if (desk.state[desk.z[k]] != WIN_OPEN)
+            continue;
+        shown_line_printf(&receipt, "%s%s", first ? "" : ",",
+                          WINDOWS[desk.z[k]].name);
+        first = 0;
+    }
+    shown_line_printf(&receipt, "%s active=%s drag=", first ? "-" : "",
+                      active >= 0 ? WINDOWS[active].name : "-");
+    if (desk.drag_window < 0)
+        shown_line_printf(&receipt, "-");
+    else
+        shown_line_printf(&receipt, "%s:%s", WINDOWS[desk.drag_window].name,
+                          name_tail(name_of(WINDOW_FRAME_PART_NAMES,
+                                            NAMES_COUNT(WINDOW_FRAME_PART_NAMES),
+                                            (int)desk.drag.part),
+                                    PART_PREFIX));
+}
+
+/* One window's line: its state, its arranged rects and its lift; a closed
+ * window's rects and a removed control's are 0,0,0,0. */
+static void window_line(int id)
+{
+    static const rmgui_window_frame_window_t none;
+    const rmgui_window_frame_window_t *w = window_of(id);
+    rmgui_rect_t task = {0, 0, 0, 0};
+    rmgui_layer_transform_t t;
+    rmgui_layer_shadow_t shadow;
+
+    if (w == NULL)
+        w = &none;
+    else
+        task = catalog.taskbar_cells[window_slot[id]];
+    shown_line_printf(&receipt, "window=%s state=%s", WINDOWS[id].name,
+                      STATE_NAMES[desk.state[id]]);
+    put_rect("frame", w->frame);
+    put_rect("title", w->drag_handle);
+    put_rect("label", w->title_label);
+    put_rect("close", w->close_button);
+    put_rect("minimize", w->minimize_button);
+    put_rect("task", task);
+    (void)anim_lift_visual(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW, w->card_radius, &t,
+                           &shadow);
+    shown_line_printf(&receipt, " scale=%ld turn=%ld shadow=%u", (long)t.scale_x_q16,
+                      (long)t.rotation_turns_q16, (unsigned)shadow.color.a);
+}
+
+const char *rmgui_showcase_desktop_line(int index)
+{
+    memset(&receipt, 0, sizeof receipt);
+    if (index < 0 || index >= rmgui_showcase_desktop_count())
+        return receipt.text;
+    if (index == 0)
+        desktop_summary();
+    else
+        window_line(index - 1);
+    return receipt.text;
 }
 
 /* ------------------------------------------------------------- painting */
@@ -146,9 +753,9 @@ static rmgui_color_t palette(const uint8_t rgba[4])
 
 static void fill(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
 {
-    rmgui_rect_t area = rmgui_rect_intersect(r, clip);
-    if (area.w > 0 && area.h > 0)
-        rmgui_draw_fill_rect(&g.fb, area, color);
+    rmgui_rect_t part = rmgui_rect_intersect(r, clip);
+    if (part.w > 0 && part.h > 0)
+        rmgui_draw_fill_rect(&g.fb, part, color);
 }
 
 /* A one-pixel bevel: `tl` on the top and left edges, `br` on the others. */
@@ -184,7 +791,8 @@ static void label(rmgui_rect_t r, rmgui_rect_t clip, const char *text,
                      font_px, color);
 }
 
-/* The taskbar's gradient, its stops anchored to the band's own top row. */
+/* The taskbar's gradient, its stops anchored to the band's own top row; the
+ * active window's cell is the selected one. */
 static void paint_taskbar(const rmgui_style_resolved_t *window,
                           const rmgui_desktop_style_resolved_t *desktop,
                           rmgui_rect_t clip)
@@ -192,6 +800,7 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
     rmgui_rect_t bar = catalog.taskbar;
     rmgui_rect_t band = rmgui_rect_intersect(bar, clip);
     int skip = band.y - bar.y;
+    int active = active_window();
     rmgui_draw_vgrad_stop_t stops[4];
     size_t i;
 
@@ -206,23 +815,24 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
     }
     for (i = 0; i < catalog.taskbar_count; ++i) {
         rmgui_rect_t cell = catalog.taskbar_cells[i];
+        const char *text = WINDOWS[slot_window[i]].task;
+        rmgui_rect_t shadow;
         if (cell.w <= 0)
             continue;
-        fill(cell, clip, opaque(i == 0 ? desktop->taskbar_button_selected
-                                      : desktop->taskbar_button));
+        fill(cell, clip, opaque(slot_window[i] == active
+                                    ? desktop->taskbar_button_selected
+                                    : desktop->taskbar_button));
         bevel(cell, clip, opaque(window->bevel_light),
               opaque(window->bevel_dark));
-        {
-            rmgui_rect_t shadow = rmgui_rect_intersect(
-                catalog.taskbar_labels[i], cell);
-            ++shadow.x;
-            ++shadow.y;
-            label(shadow, rmgui_rect_intersect(clip, cell),
-                  PREVIEW[i].title, window->font_px,
-                  desktop->taskbar_text_shadow);
-        }
-        label(rmgui_rect_intersect(catalog.taskbar_labels[i], cell), clip,
-              PREVIEW[i].title, window->font_px, window->text);
+        shadow = rmgui_rect_intersect(catalog.taskbar_labels[i], cell);
+        ++shadow.x;
+        ++shadow.y;
+        label(shadow, rmgui_rect_intersect(clip, cell), text, window->font_px,
+              desktop->taskbar_text_shadow);
+        label(rmgui_rect_intersect(catalog.taskbar_labels[i], cell), clip, text,
+              window->font_px,
+              desk.state[slot_window[i]] == WIN_MINIMIZED ? window->text_disabled
+                                                          : window->text);
     }
     for (i = 0; i < catalog.tray_count; ++i) {
         rmgui_rect_t cell = inset(catalog.tray_cells[i], dpx(TRAY_INSET));
@@ -245,45 +855,44 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
                 palette(desktop->start_orb_palette[i]));
 }
 
-/* Whether any window in front of window `i` covers part of `r`. */
-static int covered(size_t i, rmgui_rect_t r)
-{
-    size_t j;
-    for (j = i + 1; j < catalog.window_count; ++j) {
-        rmgui_rect_t both = rmgui_rect_intersect(r, catalog.windows[j].frame);
-        if (both.w > 0 && both.h > 0)
-            return 1;
-    }
-    return 0;
-}
-
 /*
- * Window `i` and the caption naming its declared kind. The caption records
- * the kind only when it is painted whole: inside the window's content, the
+ * Window `id`, the active one in its FOCUSED record, and the captions naming
+ * its declared kind and the controls it keeps. The kind caption records the
+ * kind only when it is painted whole: inside the window's content, the
  * desktop and the node's clip, and under no window in front of it.
  */
-static void paint_window(const rmgui_style_resolved_t *rs, size_t i,
-                         rmgui_rect_t clip)
+static void paint_window(int id, rmgui_rect_t clip)
 {
-    const rmgui_window_frame_window_t *w = &catalog.windows[i];
-    rmgui_window_frame_kind_t kind = decl.windows[i].kind;
+    const rmgui_window_frame_window_t *w = window_of(id);
+    rmgui_window_frame_kind_t kind = WINDOWS[id].kind;
     const char *caption = caption_of(kind);
     int line_h = rmgui_font_line_height(body_px());
     rmgui_rect_t text = {w->content.x + dpx(CAPTION_PAD), w->content.y + dpx(CAPTION_PAD),
                          text_w(caption, body_px()), line_h};
+    rmgui_rect_t second;
+    rmgui_style_resolved_t rs;
 
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW,
+                id == active_window() ? RMGUI_STYLE_STATE_FOCUSED
+                                      : RMGUI_STYLE_STATE_NORMAL,
+                &rs) != 0)
+        return;
     if (kind == RMGUI_WINDOW_FRAME_KIND_CARD) {
-        text.y = w->content.y + (w->content.h - line_h) / 2;
-        rounded(w->frame, w->card_radius, clip, opaque(rs->title_button));
-        fill(w->close_face, clip, opaque(rs->bevel_dark));
+        text.y = w->content.y + (w->content.h - 2 * line_h) / 2;
+        rounded(w->frame, w->card_radius, clip, opaque(rs.title_button));
+        fill(w->close_face, clip, opaque(rs.bevel_dark));
     } else {
         fill(w->frame, clip, backdrop(&g.style));
-        rmgui_window_frame_paint(&g.fb, &g.font, rs, w, clip, PREVIEW[i].title);
+        rmgui_window_frame_paint(&g.fb, &g.font, &rs, w, clip, WINDOWS[id].title);
     }
+    second = (rmgui_rect_t){text.x, text.y + line_h,
+                            text_w(controls_of(id), body_px()), line_h};
     label(rmgui_rect_intersect(text, w->content), clip, caption, body_px(),
           g.style.colors.text);
+    label(rmgui_rect_intersect(second, w->content), clip, controls_of(id),
+          body_px(), g.style.colors.text_muted);
     if (rect_inside(text, w->content) && rect_inside(text, catalog.desktop_fill) &&
-        rect_inside(text, clip) && !covered(i, text))
+        rect_inside(text, clip) && !covered(id, text))
         (void)named(WINDOW_FRAME_KIND_NAMES, NAMES_COUNT(WINDOW_FRAME_KIND_NAMES),
                     (int)kind);
 }
@@ -309,9 +918,33 @@ static void paint_cursor(const rmgui_desktop_style_resolved_t *desktop,
     }
 }
 
-static void paint_readout(const rmgui_layout_snapshot_node_t *node, int arranged)
+/* Window titles of one state, front to back, comma separated. */
+static void list_windows(char *out, size_t cap, win_state_t state)
+{
+    size_t used = 0;
+    int k;
+
+    out[0] = '\0';
+    for (k = DESK_WINDOWS - 1; k >= 0; --k) {
+        int n;
+        if (desk.state[desk.z[k]] != state)
+            continue;
+        n = snprintf(out + used, cap - used, "%s%s", used ? ", " : "",
+                     WINDOWS[desk.z[k]].task);
+        if (n < 0 || (size_t)n >= cap - used)
+            return;
+        used += (size_t)n;
+    }
+    if (used == 0)
+        (void)snprintf(out, cap, "none");
+}
+
+static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 {
     char lines[READOUT_LINES][RMGUI_SHOWCASE_LABEL_CAP];
+    char open[RMGUI_SHOWCASE_LABEL_CAP / 2];
+    char hidden[RMGUI_SHOWCASE_LABEL_CAP / 4];
+    char closed[RMGUI_SHOWCASE_LABEL_CAP / 4];
     int line_h = rmgui_font_line_height(body_px());
     size_t tray_shown = 0;
     size_t cells_shown = 0;
@@ -338,38 +971,51 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node, int arranged
                    "metrics: title %d, border %d; Notes measure %dx%d",
                    decl.metrics.title_height, decl.metrics.border_width,
                    measured.w, measured.h);
+    list_windows(open, sizeof open, WIN_OPEN);
+    list_windows(hidden, sizeof hidden, WIN_MINIMIZED);
+    list_windows(closed, sizeof closed, WIN_CLOSED);
+    (void)snprintf(lines[3], sizeof lines[3], "front to back: %s", open);
+    (void)snprintf(lines[4], sizeof lines[4],
+                   "minimized: %s; closed: %s (the orb reopens)", hidden,
+                   closed);
     for (n = 0; n < READOUT_LINES; ++n)
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y + n * line_h, lines[n], strlen(lines[n]),
                          body_px(), n == 0 ? g.style.colors.text
-                                               : g.style.colors.text_muted);
+                                           : g.style.colors.text_muted);
 }
 
 void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_desktop_style_resolved_t shell;
-    int top = READOUT_LINES * rmgui_font_line_height(body_px()) + dpx(READOUT_GAP);
-    rmgui_rect_t desk = node->rect;
-    rmgui_rect_t clip = node->clip;
-    int arranged;
-    size_t i;
+    rmgui_rect_t clip;
+    int k;
 
-    if (g.roles[index].cell != DESKTOP_CELL || !node->visible ||
+    if (!node->visible)
+        return;
+    if (g.roles[index].cell == READOUT_CELL) {
+        (void)arrange();
+        paint_readout(node);
+        return;
+    }
+    if (g.roles[index].cell != DESKTOP_CELL || !arrange() ||
         resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
-        SHOW(rmgui_style_resolve_desktop)(&g.style, g.scale_percent, &shell) != 0)
+        rmgui_style_resolve_desktop(&g.style, g.scale_percent, &shell) != 0)
         return;
-    desk.y += top;
-    desk.h -= top;
-    arranged = declare(&rs, &shell, desk) == 0 &&
-               SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0;
-    paint_readout(node, arranged);
-    if (!arranged)
-        return;
-    clip = rmgui_rect_intersect(clip, catalog.desktop_fill);
+    clip = rmgui_rect_intersect(node->clip, catalog.desktop_fill);
     fill(catalog.desktop_fill, clip, opaque(shell.background));
-    for (i = 0; i < catalog.window_count; ++i)
-        paint_window(&rs, i, clip);
+    for (k = 0; k < DESK_WINDOWS; ++k) {
+        int id = desk.z[k];
+        int lifted;
+        if (desk.state[id] != WIN_OPEN)
+            continue;
+        lifted = anim_lift_open(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW,
+                                window_of(id)->frame, clip, window_of(id)->card_radius) == 0;
+        paint_window(id, clip);
+        if (lifted)
+            anim_lift_close();
+    }
     paint_taskbar(&rs, &shell, clip);
     paint_cursor(&shell, clip);
 }

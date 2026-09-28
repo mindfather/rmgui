@@ -13,7 +13,9 @@
  * element staying silent, a tab or field disabled mid-press, tab HOME/END
  * skipping disabled tabs, a window drag stopping at its minimum and bounds,
  * a button acting on keys it was never given FOCUS_IN for, and an ellipsized
- * text leaf painting glyphs the font has.
+ * text leaf painting glyphs the font has. The blend checks hold translucent
+ * fills and glyph draws over noise to the per-channel straight-over rule,
+ * bit for bit, against a reference loop.
  *
  * usage: faces <font.ttf>
  */
@@ -166,6 +168,110 @@ static rmgui_input_t event(rmgui_input_kind_t kind)
     memset(&in, 0, sizeof in);
     in.kind = kind;
     return in;
+}
+
+/*
+ * A box cut by its clip keeps its geometry: inside the clip every pixel is
+ * the unclipped box's, outside nothing is written. Catches a painter that
+ * draws the box at the clipped rect (its top ring lands on the clip edge,
+ * where the unclipped box has fill) and one that ignores the clip.
+ */
+static void check_box_clipped(rmgui_fb_t *fb, uint8_t *before)
+{
+    const rmgui_rect_t clip = {WIDGET.x + 7, WIDGET.y + 9, WIDGET.w, WIDGET.h - 20};
+    rmgui_style_resolved_t style;
+    size_t outside = 0;
+    size_t differ = 0;
+    size_t inside = 0;
+
+    resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_FOCUSED, &style);
+    EXPECT(style.border_width > 0, "the TEXT_FIELD record strokes a border");
+    blank(fb);
+    rmgui_paint_box(fb, WIDGET, &style);
+    snapshot(fb, before);
+    blank(fb);
+    rmgui_paint_box_clipped(fb, WIDGET, (rmgui_rect_t){0, 0, FB_W, FB_H}, &style);
+    EXPECT(!differs(fb, before), "an uncut clipped box differs from rmgui_paint_box");
+    blank(fb);
+    rmgui_paint_box_clipped(fb, WIDGET, clip, &style);
+    for (int y = 0; y < FB_H; ++y)
+        for (int x = 0; x < FB_W; ++x) {
+            size_t at = ((size_t)y * FB_W + (size_t)x) * 4u;
+            int in = x >= clip.x && x < clip.x + clip.w && y >= clip.y &&
+                     y < clip.y + clip.h;
+            const uint8_t *p = &fb->pixels[at];
+            if (!in && (p[0] || p[1] || p[2] || p[3] != 255))
+                ++outside;
+            if (in && memcmp(p, &before[at], 4) != 0)
+                ++differ;
+            inside += in;
+        }
+    EXPECT(inside > 0 && outside == 0, "the cut box wrote %zu pixels outside its clip",
+           outside);
+    EXPECT(differ == 0, "%zu pixels of the cut box are not the whole box's", differ);
+    blank(fb);
+    rmgui_paint_box_clipped(NULL, WIDGET, clip, &style);
+    rmgui_paint_box_clipped(fb, WIDGET, clip, NULL);
+    rmgui_paint_box_clipped(fb, WIDGET, (rmgui_rect_t){0, 0, 0, 0}, &style);
+    EXPECT(painted_inside(fb, (rmgui_rect_t){0, 0, FB_W, FB_H}) == 0,
+           "a NULL argument or an empty clip painted");
+}
+
+/*
+ * The indicator rect is where rmgui_choice_paint draws the indicator: an
+ * option painted without a label paints from the rect's top-left corner
+ * and no further than its right and bottom edges (a radio's disc spans
+ * 2 * (w / 2) + 1 columns, so it may take one more), at 100% and 200%, in
+ * a full row and one short enough to shrink the indicator. Catches a rect
+ * missing the inset, the vertical centring or the fit to a short row.
+ */
+static void check_choice_indicator(rmgui_fb_t *fb)
+{
+    rmgui_style_resolved_t style;
+    rmgui_rect_t box;
+    int kind, row, scale;
+
+    resolve(RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_STATE_SELECTED, &style);
+    for (kind = 0; kind < 2; ++kind)
+        for (row = 0; row < 2; ++row)
+            for (scale = 100; scale <= 200; scale += 100) {
+                rmgui_rect_t r = row == 0 ? WIDGET
+                                          : (rmgui_rect_t){20, 8, 100,
+                                                           (style.indicator_size - 4) *
+                                                               scale / 100};
+                int left = FB_W, top = FB_H, right = -1, bottom = -1;
+                int slack = kind == RMGUI_CHOICE_KIND_RADIO ? 1 : 0;
+                box = rmgui_choice_indicator_rect(&style, scale, r);
+                blank(fb);
+                rmgui_choice_paint(fb, &g_font, &style, scale, r, r,
+                                   (rmgui_choice_kind_t)kind, NULL);
+                for (int y = 0; y < FB_H; ++y)
+                    for (int x = 0; x < FB_W; ++x) {
+                        const uint8_t *p = &fb->pixels[((size_t)y * FB_W + (size_t)x) * 4u];
+                        if (!(p[0] || p[1] || p[2] || p[3] != 255))
+                            continue;
+                        left = x < left ? x : left;
+                        top = y < top ? y : top;
+                        right = x > right ? x : right;
+                        bottom = y > bottom ? y : bottom;
+                    }
+                EXPECT(box.w == box.h && box.w > 0 && box.y >= r.y &&
+                           box.y + box.h <= r.y + r.h,
+                       "indicator %d,%d,%d,%d is not a square inside its row", box.x,
+                       box.y, box.w, box.h);
+                EXPECT(left == box.x && top == box.y &&
+                           right >= box.x + box.w - 1 && right <= box.x + box.w - 1 + slack &&
+                           bottom >= box.y + box.h - 1 &&
+                           bottom <= box.y + box.h - 1 + slack,
+                       "kind %d row %d scale %d: painted %d,%d..%d,%d for indicator "
+                       "%d,%d,%d,%d",
+                       kind, row, scale, left, top, right, bottom, box.x, box.y, box.w,
+                       box.h);
+            }
+    box = rmgui_choice_indicator_rect(NULL, 100, WIDGET);
+    EXPECT(box.w == 0 && box.h == 0, "NULL rs yields a non-zero indicator rect");
+    box = rmgui_choice_indicator_rect(&style, 401, WIDGET);
+    EXPECT(box.w == 0 && box.h == 0, "scale 401 yields a non-zero indicator rect");
 }
 
 static void check_paint(rmgui_fb_t *fb, uint8_t *before)
@@ -717,6 +823,133 @@ static void check_window_frame_drag(void)
            "negative bounds accepted");
 }
 
+static int rect_same(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return rect_eq(a, b.x, b.y, b.w, b.h);
+}
+
+/* 1 when every row of `r` holds one colour: the pixel at the row's left end. */
+static int rows_uniform(const rmgui_fb_t *fb, rmgui_rect_t r)
+{
+    for (int y = r.y; y < r.y + r.h; ++y) {
+        const uint8_t *first = &fb->pixels[((size_t)y * fb->width + r.x) * 4u];
+        for (int x = r.x; x < r.x + r.w; ++x)
+            if (memcmp(&fb->pixels[((size_t)y * fb->width + x) * 4u], first, 4) != 0)
+                return 0;
+    }
+    return 1;
+}
+
+/* Wider than the title bar of the remove-control fixture. */
+static const char LONG_TITLE[] = "A window title wider than its bar";
+
+/*
+ * rmgui_window_frame_remove_control: a removed control is empty, never hit
+ * and never painted; the minimize control moves into a removed close
+ * control's place; the title label reaches the leftmost remaining control,
+ * or the title bar's right edge with none, and carries title ink there;
+ * a short title stays centred; every refusal leaves the window unchanged.
+ */
+static void check_window_frame_remove_control(rmgui_fb_t *fb, uint8_t *before)
+{
+    /* At the origin: an empty control rect sits at (0, 0), the frame's own
+     * corner, so a glyph drawn for a removed control lands on the frame. */
+    const rmgui_rect_t frame = {0, 0, 152, 60};
+    rmgui_style_resolved_t rs;
+    rmgui_window_frame_window_t full, w, card;
+    rmgui_window_frame_t state;
+    rmgui_input_t in;
+    rmgui_input_result_t r;
+    rmgui_rect_t freed;
+    int title_w;
+
+    resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs);
+    title_w = rmgui_font_measure(&g_font, LONG_TITLE, sizeof LONG_TITLE - 1u, rs.font_px);
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, title_w, &full) == 0 &&
+               full.title_label.x + full.title_label.w == full.minimize_button.x &&
+               full.minimize_button.x < full.close_button.x,
+           "remove-control fixture: the long title is not cut at the minimize control");
+
+    w = full;
+    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE,
+                                             title_w) == 0 &&
+               rect_eq(w.minimize_button, 0, 0, 0, 0) &&
+               rect_eq(w.minimize_face, 0, 0, 0, 0) &&
+               rect_same(w.close_button, full.close_button) &&
+               w.title_label.x == full.title.x &&
+               w.title_label.x + w.title_label.w == full.close_button.x,
+           "minimize removed: label %d+%d, close at %d", w.title_label.x, w.title_label.w,
+           w.close_button.x);
+
+    w = full;
+    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
+                                             title_w) == 0 &&
+               rect_eq(w.close_button, 0, 0, 0, 0) && rect_eq(w.close_face, 0, 0, 0, 0) &&
+               rect_same(w.minimize_button, full.close_button) &&
+               rect_same(w.minimize_face, full.close_face) &&
+               w.title_label.x + w.title_label.w == full.close_button.x,
+           "close removed: minimize at %d, label %d+%d", w.minimize_button.x,
+           w.title_label.x, w.title_label.w);
+    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE,
+                                             title_w) == 0 &&
+               rect_eq(w.minimize_button, 0, 0, 0, 0) &&
+               rect_eq(w.title_label, full.title.x, full.title_label.y, full.title.w,
+                       full.title_label.h),
+           "both removed: label %d,%d %dx%d, title bar %d+%d", w.title_label.x,
+           w.title_label.y, w.title_label.w, w.title_label.h, full.title.x, full.title.w);
+
+    EXPECT(rmgui_window_frame_part_at(&w, mid_x(full.close_button),
+                                      mid_y(full.close_button)) == RMGUI_WINDOW_FRAME_PART_MOVE &&
+               rmgui_window_frame_part_at(&w, mid_x(full.minimize_button),
+                                          mid_y(full.minimize_button)) ==
+                   RMGUI_WINDOW_FRAME_PART_MOVE,
+           "a removed control's place is not the drag handle");
+    memset(&state, 0, sizeof state);
+    in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(full.close_button),
+                 mid_y(full.close_button));
+    (void)rmgui_window_frame_input(&state, &w, &in);
+    in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    r = rmgui_window_frame_input(&state, &w, &in);
+    EXPECT(r.kind != RMGUI_INPUT_RESULT_ACTION && state.hover == RMGUI_WINDOW_FRAME_CONTROL_NONE,
+           "a click on a removed close control acted (kind %d value %d)", (int)r.kind, r.value);
+
+    /* The freed span, title bar rows only: gradient rows without a title,
+     * title ink with one. */
+    freed = (rmgui_rect_t){full.minimize_button.x, full.title.y,
+                           full.close_button.x + full.close_button.w - full.minimize_button.x,
+                           full.title.h};
+    blank(fb);
+    rmgui_window_frame_paint(fb, &g_font, &rs, &w, frame, NULL);
+    EXPECT(rows_uniform(fb, freed) &&
+               memcmp(&fb->pixels[0], &fb->pixels[(size_t)(frame.w / 2) * 4u], 4) == 0,
+           "a removed control was painted");
+    snapshot(fb, before);
+    rmgui_window_frame_paint(fb, &g_font, &rs, &w, frame, LONG_TITLE);
+    EXPECT(!rows_uniform(fb, freed) && differs(fb, before),
+           "the title does not reach into the freed width");
+
+    w = full;
+    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, 10) == 0 &&
+               rect_eq(w.title_label, frame.x + (frame.w - 10) / 2, full.title_label.y, 10,
+                       full.title_label.h),
+           "a short title is not centred on the frame: %d,%d %dx%d", w.title_label.x,
+           w.title_label.y, w.title_label.w, w.title_label.h);
+
+    w = full;
+    card = full;
+    card.card_radius = 12;
+    EXPECT(rmgui_window_frame_remove_control(NULL, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, 0) == -1 &&
+               rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_NONE, 0) == -1 &&
+               rmgui_window_frame_remove_control(&w, (rmgui_window_frame_control_t)3, 0) == -1 &&
+               rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, -1) == -1 &&
+               memcmp(&w, &full, sizeof w) == 0,
+           "a refused remove_control returned 0 or changed the window");
+    w = card;
+    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, 0) == -1 &&
+               memcmp(&w, &card, sizeof w) == 0,
+           "remove_control accepted CARD chrome");
+}
+
 /* A button acts on SPACE and ENTER it is given without ever having had
  * FOCUS_IN: the host decides focus, the element acts on every key. */
 static void check_keys_without_focus_in(void)
@@ -840,6 +1073,213 @@ static void check_disabled_refusal(void)
            tab.selected);
 }
 
+/* xorshift32: the blend checks' deterministic noise. */
+static uint32_t noise_next(uint32_t *state)
+{
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void fill_noise(rmgui_fb_t *fb, uint32_t *state)
+{
+    size_t bytes = (size_t)fb->width * (size_t)fb->height *
+                   RMGUI_FB_BYTES_PER_PIXEL;
+    for (size_t i = 0; i < bytes; ++i)
+        fb->pixels[i] = (uint8_t)(noise_next(state) >> 24);
+}
+
+/* The straight-over rule of draw.h on one pixel, one channel at a time:
+ * round(n / 255) is (n + 127) / 255 because 255 is odd. */
+static void reference_over(uint8_t *px, rmgui_color_t c)
+{
+    unsigned inverse = 255u - c.a;
+    px[0] = (uint8_t)((c.a * c.r + inverse * px[0] + 127u) / 255u);
+    px[1] = (uint8_t)((c.a * c.g + inverse * px[1] + 127u) / 255u);
+    px[2] = (uint8_t)((c.a * c.b + inverse * px[2] + 127u) / 255u);
+    px[3] = (uint8_t)(c.a + (inverse * px[3] + 127u) / 255u);
+}
+
+/* The half-open range [lo, lo + extent) clipped to [0, limit). */
+static void clip_range(long long lo, long long extent, int limit,
+                       int *first, int *end)
+{
+    long long hi = lo + extent;
+    *first = (int)(lo < 0 ? 0 : lo > limit ? limit : lo);
+    *end = (int)(hi < *first ? *first : hi > limit ? limit : hi);
+}
+
+/* 1 when rmgui_draw_fill_rect over noise leaves exactly reference_over on
+ * every pixel of rect inside fb and every other pixel untouched. */
+static int fill_matches(rmgui_fb_t *fb, uint8_t *expected, rmgui_rect_t rect,
+                        rmgui_color_t color, uint32_t *state)
+{
+    int x0, x1, y0, y1;
+    fill_noise(fb, state);
+    snapshot(fb, expected);
+    rmgui_draw_fill_rect(fb, rect, color);
+    clip_range(rect.x, rect.w, fb->width, &x0, &x1);
+    clip_range(rect.y, rect.h, fb->height, &y0, &y1);
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+            reference_over(&expected[((size_t)y * fb->width + x) * 4u], color);
+    return !differs(fb, expected);
+}
+
+/*
+ * Translucent fills match the per-channel straight-over rule bit for bit:
+ * every boundary alpha over extreme sources, on rects of odd and even width
+ * and start, one pixel, and cut by every edge, then random rects and colors.
+ * A lane kernel whose rounding, carry or pixel pairing is off by one fails.
+ */
+static void check_fill_exact(rmgui_fb_t *fb, uint8_t *expected)
+{
+    static const rmgui_rect_t rects[] = {
+        {0, 0, FB_W, FB_H}, {1, 1, 1, 1},   {3, 2, 2, 5},
+        {5, 7, 7, 3},       {-3, -2, 10, 9}, {FB_W - 5, FB_H - 3, 12, 9},
+        {-10, 5, FB_W + 20, 1}
+    };
+    static const uint8_t alphas[] = {0, 1, 2, 127, 128, 129, 254, 255};
+    static const rmgui_color_t sources[] = {
+        {0, 0, 0, 0}, {255, 255, 255, 0}, {255, 0, 255, 0}, {0, 255, 1, 0}
+    };
+    uint32_t state = 0x2545F491u;
+    int mismatches = 0;
+    for (size_t r = 0; r < sizeof rects / sizeof rects[0]; ++r)
+        for (size_t a = 0; a < sizeof alphas; ++a)
+            for (size_t s = 0; s < sizeof sources / sizeof sources[0]; ++s) {
+                rmgui_color_t color = sources[s];
+                color.a = alphas[a];
+                if (!fill_matches(fb, expected, rects[r], color, &state) &&
+                    mismatches++ == 0)
+                    printf("FAIL fill rect %zu alpha %u source %zu differs "
+                           "from the straight-over rule\n",
+                           r, (unsigned)color.a, s);
+            }
+    for (int trial = 0; trial < 400; ++trial) {
+        rmgui_rect_t rect = {
+            (int)(noise_next(&state) % (FB_W + 16)) - 8,
+            (int)(noise_next(&state) % (FB_H + 8)) - 4,
+            (int)(noise_next(&state) % (FB_W + 8)),
+            (int)(noise_next(&state) % (FB_H + 4))
+        };
+        uint32_t bits = noise_next(&state);
+        rmgui_color_t color = {(uint8_t)bits, (uint8_t)(bits >> 8),
+                               (uint8_t)(bits >> 16), (uint8_t)(bits >> 24)};
+        if (!fill_matches(fb, expected, rect, color, &state) &&
+            mismatches++ == 0)
+            printf("FAIL fill trial %d {%d,%d,%d,%d} color %u,%u,%u,%u "
+                   "differs from the straight-over rule\n", trial, rect.x,
+                   rect.y, rect.w, rect.h, (unsigned)color.r,
+                   (unsigned)color.g, (unsigned)color.b, (unsigned)color.a);
+    }
+    EXPECT(mismatches == 0, "%d translucent fills differ from the reference",
+           mismatches);
+}
+
+#define TEXT_W 120
+#define TEXT_H 72
+#define TEXT_X 40
+#define TEXT_Y 6
+
+/*
+ * rmgui_font_draw blends each pixel at alpha (coverage * color.a + 127) /
+ * 255 by the straight-over rule. The coverage of one glyph is read back by
+ * drawing it opaque white over transparent black, where every channel
+ * becomes the coverage; the same glyph is then drawn in random colors over
+ * noise at shifted pens and clips and compared with the reference. One
+ * glyph per draw, so no two glyph boxes overlap.
+ */
+static void check_text_exact(void)
+{
+    static const char glyphs[] = "Wg@&Q%";
+    static const int sizes[] = {9, 14, 23, 32};
+    static const uint8_t alphas[] = {1, 2, 127, 128, 254, 255};
+    static uint8_t coverage[TEXT_W * TEXT_H];
+    static uint8_t expected[TEXT_W * TEXT_H * RMGUI_FB_BYTES_PER_PIXEL];
+    const rmgui_rect_t whole = {0, 0, TEXT_W, TEXT_H};
+    rmgui_fb_t fb;
+    uint32_t state = 0x6A09E667u;
+    int mismatches = 0, partial = 0, full = 0;
+    if (rmgui_fb_alloc(&fb, TEXT_W, TEXT_H) != 0) {
+        EXPECT(0, "rmgui_fb_alloc for the text blend check");
+        return;
+    }
+    for (size_t g = 0; g + 1 < sizeof glyphs; ++g)
+        for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; ++s) {
+            rmgui_fb_clear(&fb, (rmgui_color_t){0, 0, 0, 0});
+            rmgui_font_draw(&g_font, &fb, whole, TEXT_X, TEXT_Y, &glyphs[g],
+                            1, sizes[s], (rmgui_color_t){255, 255, 255, 255});
+            int border = 0, uneven = 0;
+            for (int y = 0; y < TEXT_H; ++y)
+                for (int x = 0; x < TEXT_W; ++x) {
+                    const uint8_t *p =
+                        &fb.pixels[((size_t)y * TEXT_W + x) * 4u];
+                    coverage[y * TEXT_W + x] = p[0];
+                    uneven += p[1] != p[0] || p[2] != p[0] || p[3] != p[0];
+                    border += p[0] != 0 && (x == 0 || y == 0 ||
+                                            x == TEXT_W - 1 ||
+                                            y == TEXT_H - 1);
+                    partial += p[0] != 0 && p[0] != 255;
+                    full += p[0] == 255;
+                }
+            EXPECT(uneven == 0 && border == 0,
+                   "glyph '%c' at %d px: %d uneven and %d border coverage "
+                   "pixels", glyphs[g], sizes[s], uneven, border);
+            for (int trial = 0; trial < 24; ++trial) {
+                uint32_t bits = noise_next(&state);
+                rmgui_color_t color = {
+                    (uint8_t)bits, (uint8_t)(bits >> 8), (uint8_t)(bits >> 16),
+                    trial < (int)sizeof alphas ? alphas[trial]
+                                               : (uint8_t)(bits >> 24)};
+                int dx = (int)(noise_next(&state) % (TEXT_W + 40)) - 60;
+                int dy = (int)(noise_next(&state) % (TEXT_H + 20)) - 40;
+                rmgui_rect_t clip = whole;
+                if (trial % 3 == 2) {
+                    clip.x = (int)(noise_next(&state) % TEXT_W) - 10;
+                    clip.y = (int)(noise_next(&state) % TEXT_H) - 10;
+                    clip.w = (int)(noise_next(&state) % TEXT_W);
+                    clip.h = (int)(noise_next(&state) % TEXT_H);
+                }
+                int x0, x1, y0, y1;
+                fill_noise(&fb, &state);
+                snapshot(&fb, expected);
+                rmgui_font_draw(&g_font, &fb, clip, TEXT_X + dx, TEXT_Y + dy,
+                                &glyphs[g], 1, sizes[s], color);
+                clip_range(clip.x, clip.w, TEXT_W, &x0, &x1);
+                clip_range(clip.y, clip.h, TEXT_H, &y0, &y1);
+                for (int y = y0; y < y1; ++y)
+                    for (int x = x0; x < x1; ++x) {
+                        int sx = x - dx, sy = y - dy;
+                        if (sx < 0 || sy < 0 || sx >= TEXT_W || sy >= TEXT_H)
+                            continue;
+                        unsigned alpha =
+                            (coverage[sy * TEXT_W + sx] * color.a + 127u) /
+                            255u;
+                        rmgui_color_t ink = {color.r, color.g, color.b,
+                                             (uint8_t)alpha};
+                        if (alpha != 0)
+                            reference_over(
+                                &expected[((size_t)y * TEXT_W + x) * 4u], ink);
+                    }
+                if (differs(&fb, expected) && mismatches++ == 0)
+                    printf("FAIL glyph '%c' at %d px, pen %+d,%+d, color "
+                           "%u,%u,%u,%u differs from the reference\n",
+                           glyphs[g], sizes[s], dx, dy, (unsigned)color.r,
+                           (unsigned)color.g, (unsigned)color.b,
+                           (unsigned)color.a);
+            }
+        }
+    EXPECT(partial > 0 && full > 0,
+           "glyph coverage lacks a %s pixel", partial ? "full" : "partial");
+    EXPECT(mismatches == 0, "%d glyph draws differ from the reference",
+           mismatches);
+    rmgui_fb_free(&fb);
+}
+
 int main(int argc, char **argv)
 {
     rmgui_fb_t fb;
@@ -866,6 +1306,8 @@ int main(int argc, char **argv)
     }
 
     check_paint(&fb, before);
+    check_box_clipped(&fb, before);
+    check_choice_indicator(&fb);
     check_slider_ends();
     check_dropdown_outside_press();
     check_tab_home_end();
@@ -873,8 +1315,11 @@ int main(int argc, char **argv)
     check_field_disabled_mid_drag();
     check_window_frame_refusals(&fb, before);
     check_window_frame_drag();
+    check_window_frame_remove_control(&fb, before);
     check_keys_without_focus_in();
     check_disabled_refusal();
+    check_fill_exact(&fb, before);
+    check_text_exact();
 
     rmgui_fb_free(&fb);
     rmgui_font_fini(&g_font);
@@ -883,6 +1328,7 @@ int main(int argc, char **argv)
         return 1;
     }
     printf("faces: element faces link standalone, every arm reachable, every "
-           "face contained, element input contracts hold PASS\n");
+           "face contained, element input contracts hold, fills and text "
+           "blend exactly PASS\n");
     return 0;
 }

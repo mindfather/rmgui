@@ -393,8 +393,8 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
             (void)rmgui_showcase_select_group(r.value);
         break;
     case TARGET_VALUE:
-        r = rmgui_field_input(&g.value_entry, &g.value_layout,
-                              node_rect(g.variable_values[g.value_row]), in);
+        r = SHOW(rmgui_field_input)(&g.value_entry, &g.value_layout,
+                                    node_rect(g.variable_values[g.value_row]), in);
         note_result("value-entry", r);
         if (r.kind == RMGUI_INPUT_RESULT_SUBMIT)
             commit_value_edit(1);
@@ -551,10 +551,11 @@ static int is_live_node(int index)
 }
 
 /* The SELECTED demonstration bit a completed activation of the live element
- * toggles, on every page whose element does not own a selection. */
+ * toggles, on every page whose element does not own a selection. A DISABLED
+ * live element is never activated, so nothing toggles. */
 static void toggle_live_selected(void)
 {
-    if (live_class() != RMGUI_STYLE_CLASS_CHOICE)
+    if (live_class() != RMGUI_STYLE_CLASS_CHOICE && !g.live_disabled)
         g.live_selected = !g.live_selected;
 }
 
@@ -587,7 +588,203 @@ static void route_move(int x, int y, int covered)
         (void)deliver(target, cell_id, &in);
 }
 
-void rmgui_showcase_pointer_move(int x, int y)
+/* ------------------------------------------------------------ panning */
+
+/* The panes the page offered this frame (valid while offer_serial is the
+ * current g.frame_serial), and the pan the middle button holds: the kernel
+ * SCROLL node by id, or an offered pane (node_id 0), with the pointer and
+ * both offsets at the press. */
+static struct {
+    size_t node;
+    rmgui_scroll_t *scroll;
+} offers[PAN_OFFER_CAP];
+static size_t offer_count;
+static unsigned offer_serial;
+static struct {
+    int held;
+    uint64_t node_id;
+    rmgui_scroll_t *pane;
+    int x, y, offset_x, offset_y;
+} pan;
+
+int pan_offer(size_t index, rmgui_scroll_t *scroll)
+{
+    if (offer_serial != g.frame_serial) {
+        offer_serial = g.frame_serial;
+        offer_count = 0;
+    }
+    if (offer_count >= PAN_OFFER_CAP)
+        return -1;
+    offers[offer_count].node = index;
+    offers[offer_count].scroll = scroll;
+    ++offer_count;
+    return 0;
+}
+
+/* The pane offered this frame for node `index`, or NULL. */
+static rmgui_scroll_t *offered_at(size_t index)
+{
+    size_t i;
+    if (offer_serial != g.frame_serial)
+        return NULL;
+    for (i = 0; i < offer_count; ++i) {
+        if (offers[i].node == index)
+            return offers[i].scroll;
+    }
+    return NULL;
+}
+
+/* 1 when `scroll` is still offered this frame. */
+static int is_offered(const rmgui_scroll_t *scroll)
+{
+    size_t i;
+    if (offer_serial != g.frame_serial)
+        return 0;
+    for (i = 0; i < offer_count; ++i) {
+        if (offers[i].scroll == scroll)
+            return 1;
+    }
+    return 0;
+}
+
+/* The kernel's scroll state of node `index`; NULL for a node without one. */
+static rmgui_scroll_t *kernel_scroll(size_t index)
+{
+    uint16_t handle = node_declared(index).scroll;
+    return handle != 0 ? rmgui_layout_scroll_state(&g.kernel, handle) : NULL;
+}
+
+static int can_scroll(const rmgui_scroll_t *s)
+{
+    return s != NULL && (rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_X) > 0 ||
+                         rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y) > 0);
+}
+
+/* Grabs the scrollable nearest the frontmost published node under (x, y):
+ * that node or its nearest ancestor with an offered pane or a kernel scroll
+ * state that has room to scroll. 1 when the pan now holds one. */
+static int pan_grab(int x, int y)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t i;
+    int index;
+
+    if (snapshot == NULL)
+        return 0;
+    for (i = snapshot->paint_count; i-- > 0;) {
+        if (rmgui_layout_contains(&snapshot->nodes[snapshot->paint_order[i]], x, y))
+            break;
+    }
+    if (i >= snapshot->paint_count)
+        return 0;
+    for (index = (int)snapshot->paint_order[i]; index >= 0;
+         index = rmgui_layout_links(&g.kernel, (size_t)index).parent) {
+        rmgui_scroll_t *pane = offered_at((size_t)index);
+        rmgui_scroll_t *s = pane != NULL ? pane : kernel_scroll((size_t)index);
+        if (!can_scroll(s))
+            continue;
+        pan.held = 1;
+        pan.node_id = pane != NULL ? 0u : snapshot->nodes[index].id;
+        pan.pane = pane;
+        pan.x = x;
+        pan.y = y;
+        pan.offset_x = s->offset_x;
+        pan.offset_y = s->offset_y;
+        return 1;
+    }
+    return 0;
+}
+
+/* The held pan's scroll state, re-found now (a rebuild renumbers nodes);
+ * NULL once its node left the tree or its pane is no longer offered. */
+static rmgui_scroll_t *pan_scroll(void)
+{
+    size_t index;
+    if (pan.node_id == 0)
+        return is_offered(pan.pane) ? pan.pane : NULL;
+    if (rmgui_layout_find(&g.kernel, pan.node_id, &index) != 0)
+        return NULL;
+    return kernel_scroll(index);
+}
+
+/* One axis follows the pointer: its offset at the press minus `travel`,
+ * clamped to [0, max]. */
+static void pan_axis(rmgui_scroll_t *s, rmgui_scroll_axes_t axis, int from,
+                     int64_t travel)
+{
+    int64_t target = (int64_t)from - travel;
+    int max = rmgui_scroll_max_offset(s, axis);
+    (void)rmgui_scroll_set_offset(s, axis,
+                                  (int)(target < 0 ? 0 : target > max ? max : target));
+}
+
+/* A move while the middle button holds a pan drags its content; 1 when it
+ * did (the move then reaches no element). A pan whose scrollable is gone
+ * is let go. */
+static int pan_move(int x, int y)
+{
+    rmgui_scroll_t *s;
+    if (!pan.held)
+        return 0;
+    s = pan_scroll();
+    if (s == NULL) {
+        pan.held = 0;
+        return 0;
+    }
+    pan_axis(s, RMGUI_SCROLL_AXES_X, pan.offset_x, (int64_t)x - pan.x);
+    pan_axis(s, RMGUI_SCROLL_AXES_Y, pan.offset_y, (int64_t)y - pan.y);
+    return 1;
+}
+
+/* ------------------------------------------------------------- damage */
+
+static int pointer_paints_at(int x, int y);
+
+static int live_or_none(target_t target)
+{
+    return target == TARGET_NONE || target == TARGET_LIVE;
+}
+
+/*
+ * 1 when an input event from the state now changes nothing paint_frame
+ * does not read back (the live element's records, the input line): the
+ * Settings window is hidden, no pan is held, the pointer, the press and
+ * the focus (node and route) are on the live element or on nothing, and no
+ * painter of the live page reads the pointer at (x, y).
+ */
+static int input_narrow(int x, int y)
+{
+    int focus = focused_node();
+
+    return !settings_is_shown() && !pan.held && live_or_none(g.hover_target) &&
+           live_or_none(g.press_target) && live_or_none(g.focus_target) &&
+           (focus < 0 || is_live_node(focus)) && g.hover_exhibit == 0 &&
+           g.press_exhibit == 0 && g.focus_exhibit == 0 && !pointer_paints_at(x, y);
+}
+
+/* After an input event whose state before it was `narrow` (input_narrow):
+ * the whole sheet unless the state after it is narrow too. */
+static void input_damage(int narrow)
+{
+    if (!narrow || !input_narrow(g.pointer_x, g.pointer_y))
+        damage_full();
+}
+
+void rmgui_showcase_pointer_middle(int x, int y, int down)
+{
+    if (!g.ready)
+        return;
+    damage_full();
+    rmgui_showcase_pointer_move(x, y);
+    if (!down) {
+        pan.held = 0;
+        return;
+    }
+    if (!pan.held && !g.pointer_down)
+        (void)pan_grab(x, y);
+}
+
+static void pointer_move(int x, int y)
 {
     rmgui_input_t in = pointer_event(RMGUI_INPUT_KIND_POINTER_MOVE, x, y);
 
@@ -596,11 +793,126 @@ void rmgui_showcase_pointer_move(int x, int y)
     g.pointer_x = x;
     g.pointer_y = y;
     g.pointer_inside = x >= 0 && y >= 0 && x < g.fb.width && y < g.fb.height;
+    if (pan_move(x, y))
+        return;
     if (g.press_node >= 0 && g.roles[g.press_node].role == ROLE_VAR_TRACK) {
         drag_track(g.press_node, x);
         return;
     }
     route_move(x, y, settings_pointer(&in));
+}
+
+/* ------------------------------------------------------- quiet moves */
+
+/*
+ * Every field of g a pointer move reaching no Settings window, no exhibit
+ * cell and no held press can write: the pointer's routing, the input line,
+ * each element a move is delivered to, and what a delivery's result would
+ * change (a rebuild, a page, an emission, a focus, an edit, a copy). The
+ * pointer position itself is judged by pointer_paints_at.
+ */
+#define MOVE_WRITES(X)                                                           \
+    X(input) X(pointer_inside) X(pointer_down) X(hover_node) X(press_node)       \
+    X(hover_target) X(press_target) X(focus_target) X(hover_exhibit)             \
+    X(press_exhibit) X(focus_exhibit) X(structure_dirty) X(page) X(tabs)         \
+    X(bank_tabs) X(group_tabs) X(panel_tabs) X(live_selected) X(live_disabled)   \
+    X(choice_dropdown) X(button) X(slider) X(check) X(density) X(dropdown)       \
+    X(list) X(live_tab) X(menu) X(frame) X(activations) X(field_text)            \
+    X(field_entry) X(field_layout) X(field_glyphs) X(field_glyph_mode)           \
+    X(value_text) X(value_entry) X(value_layout) X(value_row) X(focus_id)        \
+    X(caret_epoch_ms) X(emissions) X(emission_count) X(edits)                    \
+    X(style_generation) X(export_serial) X(import_serial) X(clipboard_serial)
+#define MOVE_BYTES(field) +sizeof g.field
+#define MOVE_COPY(field)                                                         \
+    memcpy(out + at, &g.field, sizeof g.field);                                  \
+    at += sizeof g.field;
+
+enum { MOVE_STATE_BYTES = 0 MOVE_WRITES(MOVE_BYTES) };
+static unsigned char move_before[MOVE_STATE_BYTES];
+static unsigned char move_after[MOVE_STATE_BYTES];
+
+static void move_state(unsigned char *out)
+{
+    size_t at = 0;
+    MOVE_WRITES(MOVE_COPY)
+}
+
+/*
+ * 1 when a painter of the live page reads the pointer position at (x, y):
+ * the KERNEL probe and the OVERLAY hit-test line print it wherever it is;
+ * the WINDOW desktop's cursor and the BACKDROPS glow follow it inside their
+ * exhibit cells, so any exhibit rect counts.
+ */
+static int pointer_paints_at(int x, int y)
+{
+    const page_hooks_t *hooks = PAGES[g.page].hooks;
+    const rmgui_layout_snapshot_t *snapshot;
+    size_t i;
+
+    if (hooks == &KERNEL_PAGE || hooks == &OVERLAY_PAGE)
+        return 1;
+    if (hooks != &BACKDROPS_PAGE &&
+        !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW))
+        return 0;
+    snapshot = rmgui_layout_snapshot(&g.kernel);
+    if (snapshot == NULL)
+        return 1;
+    for (i = 0; i < snapshot->node_count; ++i) {
+        if (g.roles[i].role == ROLE_EXHIBIT && rect_contains(snapshot->nodes[i].rect, x, y))
+            return 1;
+    }
+    return 0;
+}
+
+/* 1 when a move delivered to `target` writes only state MOVE_WRITES holds. */
+static int target_is_plain(target_t target)
+{
+    switch (target) {
+    case TARGET_NONE:
+    case TARGET_HOST:
+    case TARGET_PAGE_STRIP:
+    case TARGET_BANK_STRIP:
+    case TARGET_LIVE:
+    case TARGET_PANEL_STRIP:
+    case TARGET_DENSITY:
+    case TARGET_LIST:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * A move is quiet when nothing it can write changed and no painter reads
+ * the pointer at either end: no press, pan or Settings window is involved
+ * (their state lives outside g), the pointer stays on the target it was on,
+ * and every MOVE_WRITES field is byte-identical. The input line's trail may
+ * have been restarted for this frame with the same content; a quiet move
+ * puts its frame mark back, so the trail of the next event is the one it
+ * would get after a painted frame.
+ */
+int rmgui_showcase_pointer_move_repaints(int x, int y)
+{
+    int from_x = g.pointer_x;
+    int from_y = g.pointer_y;
+    unsigned trail_frame = g.input.trail_frame;
+    unsigned moved_frame;
+
+    if (!g.ready || g.pointer_down || g.press_target != TARGET_NONE || pan.held ||
+        settings_is_shown() || !target_is_plain(g.hover_target) ||
+        pointer_paints_at(from_x, from_y) || pointer_paints_at(x, y)) {
+        rmgui_showcase_pointer_move(x, y);
+        return 1;
+    }
+    move_state(move_before);
+    rmgui_showcase_pointer_move(x, y);
+    moved_frame = g.input.trail_frame;
+    g.input.trail_frame = trail_frame;
+    move_state(move_after);
+    if (memcmp(move_before, move_after, sizeof move_before) == 0)
+        return 0;
+    g.input.trail_frame = moved_frame;
+    return 1;
 }
 
 /* A press or release the Settings window's chrome took: no page element
@@ -613,7 +925,7 @@ static void end_page_press(int down)
     g.press_exhibit = 0;
 }
 
-void rmgui_showcase_pointer_button(int x, int y, int down)
+static void pointer_button(int x, int y, int down)
 {
     rmgui_input_t in;
     rmgui_input_result_t r;
@@ -662,6 +974,10 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
             drag_track(hit, x);
         else if (deliver(target, cell_id, &in).kind == RMGUI_INPUT_RESULT_REFUSED)
             anim_refuse(hit);
+        /* A DISABLED live element holds no press: the release that follows
+         * is a click on nothing, which neither focuses nor activates it. */
+        if (target == TARGET_LIVE && g.live_disabled)
+            end_page_press(1);
         return;
     }
     g.pointer_down = 0;
@@ -690,7 +1006,7 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
     g.press_exhibit = 0;
 }
 
-void rmgui_showcase_pointer_leave(void)
+static void pointer_leave(void)
 {
     rmgui_input_t in = plain_event(RMGUI_INPUT_KIND_POINTER_LEAVE);
     uint64_t hovered = g.hover_exhibit;
@@ -702,6 +1018,7 @@ void rmgui_showcase_pointer_leave(void)
     (void)settings_pointer(&in);
     g.pointer_inside = 0;
     g.pointer_down = 0;
+    pan.held = 0;
     g.hover_node = -1;
     g.press_node = -1;
     g.hover_target = g.press_target = TARGET_NONE;
@@ -745,6 +1062,7 @@ void rmgui_showcase_wheel(int x, int y, int notches_x, int notches_y)
 
     if (!g.ready)
         return;
+    damage_full();
     memset(&in, 0, sizeof in);
     in.kind = RMGUI_INPUT_KIND_WHEEL;
     in.u.wheel.x = x;
@@ -791,7 +1109,7 @@ static void traverse(unsigned mods)
     sync_focus();
 }
 
-void rmgui_showcase_key(int key, unsigned mods)
+static void key_press(int key, unsigned mods)
 {
     static const rmgui_input_key_t KEYS[RMGUI_SHOWCASE_KEY_COUNT] = {
         RMGUI_INPUT_KEY_TAB,       RMGUI_INPUT_KEY_TAB,
@@ -850,7 +1168,7 @@ void rmgui_showcase_key(int key, unsigned mods)
     }
 }
 
-void rmgui_showcase_text(const char *utf8)
+static void text_input(const char *utf8)
 {
     rmgui_input_t in;
 
@@ -882,5 +1200,62 @@ int rmgui_showcase_paste_text(const char *text, size_t length)
             return 0;
         }
     }
+    damage_full();
     return rmgui_showcase_install_text(text, length);
+}
+
+/* The public input entry points: each event, then the damage it asks for. */
+void rmgui_showcase_pointer_move(int x, int y)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    pointer_move(x, y);
+    input_damage(narrow);
+}
+
+void rmgui_showcase_pointer_button(int x, int y, int down)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    pointer_button(x, y, down);
+    input_damage(narrow);
+}
+
+void rmgui_showcase_pointer_leave(void)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    pointer_leave();
+    input_damage(narrow);
+}
+
+void rmgui_showcase_key(int key, unsigned mods)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    key_press(key, mods);
+    input_damage(narrow);
+}
+
+void rmgui_showcase_text(const char *utf8)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    text_input(utf8);
+    input_damage(narrow);
 }

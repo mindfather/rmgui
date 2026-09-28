@@ -711,7 +711,7 @@ static const char PRESET_KDL[] =
     "}\n"
     "slider {\n"
     "    press-pop-scale-pct 102\n"
-    "    hover-glow-blur 6\n"
+    "    hover-glow-blur 0\n"
     "    hover-glow accent\n"
     "}\n"
     "choice {\n"
@@ -739,9 +739,9 @@ static const char PRESET_KDL[] =
     "    hover-glow accent\n"
     "}\n"
     "window {\n"
-    "    lift-scale-pct 103\n"
-    "    lift-shadow-blur 10\n"
-    "    lift-shadow 0 0 0 140\n"
+    "    lift-scale-pct 102\n"
+    "    lift-shadow-blur 5\n"
+    "    lift-shadow 0 0 0 110\n"
     "}\n";
 
 static rmgui_style_snapshot_t preset;

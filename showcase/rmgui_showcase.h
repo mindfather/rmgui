@@ -42,9 +42,9 @@
  * with the real decoder before offering the bytes, so a broken round trip is
  * visible ON the page rather than discovered in a file later.
  *
- * The faces are read by the host from assets/fonts/, relative to the working
- * directory (the repository root natively; the same paths in the module's
- * embedded filesystem on wasm); the interface face is Noto Sans Regular.
+ * The faces are the stripped Noto files under assets/fonts/, linked into the
+ * program as static read-only arrays on every target (no file is read at run
+ * time); the interface face is Noto Sans Regular.
  * There is no search and no fallback: rmgui_showcase_init fails and
  * rmgui_showcase_diagnostic() names the file when the interface face cannot
  * be read or is refused.
@@ -159,9 +159,24 @@ const char *rmgui_showcase_scale_line(void);
 
 /*
  * One frame: poll the style seam, rebuild the page's retained tree when its
- * structure changed, arrange, paint. Returns 0 on success.
+ * structure changed, arrange, paint. Only the pixels that changed since the
+ * last frame are painted; every other pixel of the sheet already holds what
+ * a whole paint would give it. Returns 0 on success.
  */
 int rmgui_showcase_frame(void);
+/*
+ * The sheet region the frames painted since the last call (since init at
+ * the first): 1 with its bounding rect in *x, *y, *w, *h (any may be NULL),
+ * 0 when they changed no pixel, so a host presenting after every frame
+ * presents only that rect, and nothing on 0.
+ */
+int rmgui_showcase_damage(int *x, int *y, int *w, int *h);
+/*
+ * Paint the whole sheet again from the state the last frame painted, as a
+ * frame repainting every pixel would: the reference a damage check compares
+ * the last frame's sheet with. 0, or -1 before init.
+ */
+int rmgui_showcase_repaint(void);
 
 const rmgui_fb_t *rmgui_showcase_framebuffer(void);
 int rmgui_showcase_width(void);
@@ -220,7 +235,8 @@ const char *rmgui_showcase_live_line(void);
  * painter reads: the rows the text flowed to, the rows its box shows, the
  * wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the bar in
  * that gutter, how many of the bar's own pixels still show the field's
- * face, and the caret argument (SHOWN or HIDDEN) its blink phase on the
+ * face, the glyph-motion mode, how many edits still animate and whether they
+ * move, and the caret argument (SHOWN or HIDDEN) its blink phase on the
  * showcase clock gives the painter. A field that scrolls rows without
  * painting the affordance reports face_px > 0, which is a verdict rather
  * than a screenshot.
@@ -354,9 +370,32 @@ const char *rmgui_showcase_effects_line(void);
  * offsets, `glow` the scene's pointer glow centre, `stop0` the base
  * palette's entry 0 and `surface` the style's surface colour. `cache` is the
  * scene cache's size (0x0 before the scene first paints) and `heap` the
- * bytes of every pixel block the page holds (tiles and cache).
+ * bytes of every pixel block the page holds (tiles, scene cache and canvas
+ * caches).
  */
 const char *rmgui_showcase_backdrops_line(void);
+/*
+ * The WINDOW page's desktop as the last frame arranged it: count lines, 0
+ * off the WINDOW page or while its declaration is refused ("" for an index
+ * outside [0, rmgui_showcase_desktop_count())). Line 0 is the desktop:
+ *   `desktop=x,y,w,h area=x,y,w,h taskbar=x,y,w,h start=x,y,w,h
+ *    z=<name>,...|- active=<name>|- drag=<name>:<PART>|-`,
+ * `area` the part above the taskbar every window is kept inside, `start`
+ * the start orb, `z` the open windows in paint order (back to front),
+ * `active` the frontmost open one and `drag` the window a held
+ * rmgui_window_frame_drag moves or resizes with its part. Line 1 + i is
+ * declared window i:
+ *   `window=<name> state=<open|minimized|closed> frame=x,y,w,h
+ *    title=x,y,w,h label=x,y,w,h close=x,y,w,h minimize=x,y,w,h
+ *    task=x,y,w,h scale=<q16> turn=<q16> shadow=<0-255>`,
+ * its arranged frame, drag handle, title label, controls and taskbar cell;
+ * a closed window's rects and a removed control's are 0,0,0,0. `scale`,
+ * `turn` and `shadow` are its paint-only lift under a title drag: the
+ * layer scale, the lean in Q16 turns and the lift shadow's alpha (65536,
+ * 0 and 0 at rest).
+ */
+int rmgui_showcase_desktop_count(void);
+const char *rmgui_showcase_desktop_line(int index);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.
@@ -576,7 +615,31 @@ const char *rmgui_showcase_hotspot_line(int index);
 
 /* Input. Coordinates are sheet pixels; the host owns state selection. */
 void rmgui_showcase_pointer_move(int x, int y);
+/*
+ * rmgui_showcase_pointer_move, then whether the next rmgui_showcase_frame
+ * can paint anything other than a frame taken just before the move would:
+ * 0 when it would paint the same bytes (the move is quiet; a host whose
+ * sheet is current may skip that frame), 1 when it may differ. A move is
+ * quiet only when no button, pan or Settings window is involved, it stays
+ * on the element it was over and leaves that element's state unchanged,
+ * and no painter of the live page reads the pointer at either end.
+ */
+int rmgui_showcase_pointer_move_repaints(int x, int y);
+/* The primary button at sheet pixel (x, y): 1 pressed, 0 released. */
 void rmgui_showcase_pointer_button(int x, int y, int down);
+/*
+ * The middle button at sheet pixel (x, y): 1 pressed, 0 released. A press
+ * grabs the scrollable nearest the frontmost node under the point (a kernel
+ * SCROLL viewport, or a pane a page paints itself) that has room to scroll,
+ * unless the primary button is down; the release lets it go, as does
+ * rmgui_showcase_pointer_leave. While it is held, every
+ * rmgui_showcase_pointer_move drags the content with the pointer: each
+ * enabled axis' offset is its offset at the press minus the pointer's
+ * travel since, clamped to [0, max], and the bars follow. Middle presses and
+ * the moves they hold reach no element: nothing is pressed, focused,
+ * hovered anew or activated.
+ */
+void rmgui_showcase_pointer_middle(int x, int y, int down);
 /*
  * A secondary (context) click at device px (x, y): the live page's context
  * action there, if any. 1 when something consumed it, else 0 (and the host

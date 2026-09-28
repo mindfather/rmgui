@@ -16,7 +16,11 @@
  * Shakes are horizontal whole-pixel offsets, so a shake alone keeps the
  * layer on its direct (unallocated, byte-identical) path. A style whose
  * pop and lift scales are 100% and whose shake amplitudes and glow/shadow
- * colours are zero yields no visual for any input. */
+ * colours are zero yields no visual for any input.
+ *
+ * A separate caller-owned sway (rmgui_element_sway_t) leans a dragged
+ * element with the pointer's speed, on the same spring constants; the host
+ * adds its rotation to the visual's transform. */
 #ifndef RMGUI_ELEMENT_MOTION_H
 #define RMGUI_ELEMENT_MOTION_H
 
@@ -151,10 +155,11 @@ int32_t rmgui_element_motion_progress(const rmgui_element_motion_t *m, unsigned 
  *           mixed from 0 by lift progress, lift_shadow_blur_px, dropped
  *           offset_y from 2 to 14 logical px scaled by scale_percent);
  *           otherwise the hover glow when it casts (ADD, hover_glow with
- *           alpha mixed from 0 by hover progress, hover_glow_blur_px > 0
- *           required, no offset); otherwise color.a 0. Blur is clamped to
- *           layer.h's limit at scale_percent; corner_radius is
- *           corner_radius_px.
+ *           alpha 3/8 of hover_glow.a, mixed from 0 by hover progress and
+ *           rounded; hover_glow_blur_px > 0 required, no offset; layer.h
+ *           keeps a glow off the element's own face); otherwise color.a 0.
+ *           Blur is clamped to layer.h's limit at scale_percent;
+ *           corner_radius is corner_radius_px.
  * Returns the RMGUI_ELEMENT_MOTION_VISUAL_ flags; 0 means paint plainly. A
  * NULL m or style writes the identity and a non-casting shadow and returns
  * 0; a NULL t or shadow writes nothing and returns 0.
@@ -164,5 +169,91 @@ unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
                                      int corner_radius_px, int scale_percent,
                                      rmgui_layer_transform_t *t,
                                      rmgui_layer_shadow_t *shadow);
+
+/*
+ * One element's drag sway: while the host drags it, the element leans in
+ * the direction the pointer moves, as far as its horizontal speed (up to a
+ * full lean at 1000 logical px/s), and springs back upright when the
+ * pointer rests 50 ms or the drag ends. The lean is a damped spring on the
+ * style's spring constants; the host scales it to its own largest angle
+ * when it reads the rotation, so one state serves any angle. Speed is
+ * sampled over the clock time the host steps between moves, so the sway is
+ * a pure integer function of (style, moves, dt sequence), like the motion
+ * above. Members are private: the host reads and writes the state only
+ * through the functions below, may copy it by value, and needs no call to
+ * drop it.
+ */
+typedef struct {
+    rmgui_motion_spring_t lean; /* progress on a scaled target, signed */
+    int32_t travel_px;          /* pointer travel since the last speed sample */
+    uint32_t sample_ms;         /* clock stepped since the last speed sample */
+    uint32_t idle_ms;           /* until the lean heads upright; 0: not armed */
+    uint8_t dragging;           /* 1 between a grab and its release */
+} rmgui_element_sway_t;
+
+/*
+ * Puts *s upright at rest with style's spring constants (clamped as
+ * rmgui_element_motion_init clamps them), no drag sampled. NULL s or
+ * style: no-op.
+ */
+void rmgui_element_sway_init(rmgui_element_sway_t *s,
+                             const rmgui_style_motion_resolved_t *style);
+
+/*
+ * The drag starts: speed sampling starts now, the lean heads upright (a
+ * sway still settling keeps its position and velocity) and the rest
+ * deadline is disarmed. Grabbing while dragging restarts the drag. Returns
+ * 1 when *s changed, 0 otherwise (including NULL s).
+ */
+int rmgui_element_sway_grab(rmgui_element_sway_t *s);
+
+/*
+ * Between a grab and its release, the dragged pointer moved dx_px device
+ * px horizontally (positive right) at UI scale scale_percent (1..400;
+ * clamped into that range). When clock time has been stepped since the
+ * sample started, the sample ends: its speed (the travel of every move in
+ * it per second of that time, rounded toward zero) over the full-lean
+ * speed, 1000 logical px/s scaled by scale_percent, rounded toward zero and
+ * clamped to one full lean each way, is the lean's new target (moving
+ * right leans clockwise), and the next sample starts. Moves at one clock
+ * time accumulate into one sample. Every move re-arms the rest deadline
+ * 50 ms of stepped clock ahead. Returns 1 when the lean's target changed;
+ * 0 otherwise, or outside a drag or for NULL s, which change nothing.
+ */
+int rmgui_element_sway_drag(rmgui_element_sway_t *s, int dx_px, int scale_percent);
+
+/*
+ * The drag ends: the lean heads upright, the rest deadline is disarmed and
+ * sampling stops until the next grab. Returns 1 when *s changed, 0
+ * otherwise (including NULL s).
+ */
+int rmgui_element_sway_release(rmgui_element_sway_t *s);
+
+/*
+ * Advances *s by dt_ms: re-applies style's spring constants (clamped as at
+ * init) keeping the lean's position and velocity, then steps the lean,
+ * sending it upright at the exact clock time the rest deadline falls
+ * within the step. Returns 1 when the lean moved or its target changed, 0
+ * otherwise (including NULL s or style). Stepping by a then by b leaves
+ * exactly the state stepping by a + b leaves.
+ */
+int rmgui_element_sway_step(rmgui_element_sway_t *s,
+                            const rmgui_style_motion_resolved_t *style, uint16_t dt_ms);
+
+/*
+ * 1 when a step of some dt > 0 would move the lean or send it upright, so
+ * the host should keep waking; 0 guarantees no step changes the rotation
+ * until a drag call. NULL: 0.
+ */
+int rmgui_element_sway_is_moving(const rmgui_element_sway_t *s);
+
+/*
+ * The lean as a layer rotation (rmgui_layer_transform_t
+ * rotation_turns_q16): the lean's progress (ONE at a full lean clockwise,
+ * overshooting with the spring) times max_deg_q16 Q16 degrees, in Q16
+ * turns, rounded half away from zero and clamped to the int32 range. 0 for
+ * NULL s.
+ */
+int32_t rmgui_element_sway_turns_q16(const rmgui_element_sway_t *s, int32_t max_deg_q16);
 
 #endif /* RMGUI_ELEMENT_MOTION_H */

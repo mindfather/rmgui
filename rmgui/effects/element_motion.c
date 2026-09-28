@@ -1,7 +1,7 @@
 /*
  * element_motion.c — the level springs, trigger shakes and composed visual
- * of element_motion.h. Integer-only Q16: products that can exceed 31 bits
- * are int64_t.
+ * of element_motion.h, and its drag sway. Integer-only Q16: products that
+ * can exceed 31 bits are int64_t.
  */
 #include "element_motion.h"
 
@@ -20,6 +20,9 @@
 /* The lift shadow drops from SHADOW_NEAR to SHADOW_FAR logical px. */
 #define SHADOW_NEAR 2
 #define SHADOW_FAR 14
+
+/* The hover glow's alpha is this many eighths of the style's hover_glow.a. */
+#define GLOW_PEAK_EIGHTHS 3
 
 /* layer.h's transform scale range. */
 #define SCALE_MIN_Q16 (ONE / 256)
@@ -268,6 +271,14 @@ static uint8_t mixed_alpha(rmgui_color_t color, int32_t p)
     return (uint8_t)clamp(rmgui_motion_mix(0, color.a, p), 0, 255);
 }
 
+/* GLOW_PEAK_EIGHTHS / 8 of color.a, mixed from 0 by `p`, rounded, clamped
+ * to a byte. */
+static uint8_t glow_peak_alpha(rmgui_color_t color, int32_t p)
+{
+    int32_t eighths = rmgui_motion_mix(0, color.a * GLOW_PEAK_EIGHTHS, p);
+    return (uint8_t)clamp(eighths < 0 ? 0 : (eighths + 4) / 8, 0, 255);
+}
+
 /* Fills *shadow with the casting lift shadow, else the casting hover glow,
  * else a non-casting shadow. Returns 1 when it casts. */
 static int element_shadow(const rmgui_element_motion_t *m,
@@ -280,7 +291,7 @@ static int element_shadow(const rmgui_element_motion_t *m,
     int32_t hover = progress(&m->hover);
     uint8_t lift_alpha = lift > 0 ? mixed_alpha(style->lift_shadow, lift) : 0;
     uint8_t glow_alpha = hover > 0 && style->hover_glow_blur_px > 0
-                             ? mixed_alpha(style->hover_glow, hover) : 0;
+                             ? glow_peak_alpha(style->hover_glow, hover) : 0;
 
     *shadow = (rmgui_layer_shadow_t){0, 0, corner_radius_px, 0, {0, 0, 0, 0},
                                      RMGUI_DRAW_MODE_OVER};
@@ -329,4 +340,108 @@ unsigned rmgui_element_motion_visual(const rmgui_element_motion_t *m,
     if (element_shadow(m, style, corner_radius_px, scale_percent, shadow))
         flags |= RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
     return flags;
+}
+
+/* ------------------------------------------------------------------ sway */
+
+/* The pointer speed of a full lean, logical px/s. */
+#define SWAY_FULL_PX_S 1000
+/* A dragged pointer at rest this long sends the lean upright. */
+#define SWAY_IDLE_MS 50u
+/* A full lean's spring target: PROGRESS_UNITS px, as a level's. */
+#define SWAY_FULL_Q16 (PROGRESS_UNITS * ONE)
+
+void rmgui_element_sway_init(rmgui_element_sway_t *s,
+                             const rmgui_style_motion_resolved_t *style)
+{
+    if (s == NULL || style == NULL)
+        return;
+    spring_rest_at_zero(&s->lean, style);
+    s->travel_px = 0;
+    s->sample_ms = 0;
+    s->idle_ms = 0;
+    s->dragging = 0;
+}
+
+/* Heads the lean upright with no sample and no deadline, dragging or not.
+ * Returns 1 when *s changed. */
+static int sway_settle(rmgui_element_sway_t *s, uint8_t dragging)
+{
+    int changed = s->lean.target_q16 != 0 || s->travel_px != 0 || s->sample_ms != 0 ||
+                  s->idle_ms != 0 || s->dragging != dragging;
+    s->lean.target_q16 = 0;
+    s->travel_px = 0;
+    s->sample_ms = 0;
+    s->idle_ms = 0;
+    s->dragging = dragging;
+    return changed;
+}
+
+int rmgui_element_sway_grab(rmgui_element_sway_t *s)
+{
+    return s != NULL ? sway_settle(s, 1) : 0;
+}
+
+int rmgui_element_sway_release(rmgui_element_sway_t *s)
+{
+    return s != NULL ? sway_settle(s, 0) : 0;
+}
+
+int rmgui_element_sway_drag(rmgui_element_sway_t *s, int dx_px, int scale_percent)
+{
+    int32_t before;
+    if (s == NULL || !s->dragging)
+        return 0;
+    before = s->lean.target_q16;
+    s->travel_px = clamp((int64_t)s->travel_px + dx_px, INT32_MIN, INT32_MAX);
+    if (s->sample_ms > 0) {
+        int64_t speed = (int64_t)s->travel_px * 1000 / s->sample_ms;
+        int64_t full = scaled(SWAY_FULL_PX_S, clamp(scale_percent, 1, 400));
+        s->lean.target_q16 = clamp(speed * SWAY_FULL_Q16 / full, -SWAY_FULL_Q16, SWAY_FULL_Q16);
+        s->travel_px = 0;
+        s->sample_ms = 0;
+    }
+    s->idle_ms = SWAY_IDLE_MS;
+    return s->lean.target_q16 != before;
+}
+
+int rmgui_element_sway_step(rmgui_element_sway_t *s,
+                            const rmgui_style_motion_resolved_t *style, uint16_t dt_ms)
+{
+    int changed = 0;
+    if (s == NULL || style == NULL)
+        return 0;
+    apply_constants(&s->lean, style);
+    if (s->idle_ms != 0 && s->idle_ms <= dt_ms) {
+        uint16_t first = (uint16_t)s->idle_ms;
+        changed |= rmgui_motion_spring_step(&s->lean, first);
+        changed |= s->lean.target_q16 != 0;
+        s->lean.target_q16 = 0;
+        s->idle_ms = 0;
+        changed |= rmgui_motion_spring_step(&s->lean, (uint16_t)(dt_ms - first));
+    } else {
+        s->idle_ms -= s->idle_ms != 0 ? dt_ms : 0u;
+        changed |= rmgui_motion_spring_step(&s->lean, dt_ms);
+    }
+    if (s->dragging)
+        s->sample_ms = s->sample_ms > UINT32_MAX - dt_ms ? UINT32_MAX : s->sample_ms + dt_ms;
+    return changed;
+}
+
+int rmgui_element_sway_is_moving(const rmgui_element_sway_t *s)
+{
+    if (s == NULL)
+        return 0;
+    return spring_moving(&s->lean) || (s->idle_ms != 0 && s->lean.target_q16 != 0);
+}
+
+int32_t rmgui_element_sway_turns_q16(const rmgui_element_sway_t *s, int32_t max_deg_q16)
+{
+    const int64_t den = (int64_t)SWAY_FULL_Q16 * 360;
+    int64_t num, magnitude;
+    if (s == NULL)
+        return 0;
+    num = (int64_t)s->lean.value_q16 * max_deg_q16;
+    magnitude = ((num < 0 ? -num : num) + den / 2) / den;
+    return clamp(num < 0 ? -magnitude : magnitude, INT32_MIN, INT32_MAX);
 }

@@ -317,9 +317,12 @@ typedef struct {
  */
 typedef enum { BRUSH_STORE, BRUSH_OVER, BRUSH_ADD } brush_kind_t;
 
-/* A palette prepared for one call. */
+/* A palette prepared for one call. Entries [0, quiet) leave every
+ * destination pixel as it is: OVER at coverage 0 is divide_255(dst * 255)
+ * = dst on every channel, ADD of a zero pixel adds nothing. */
 typedef struct {
     brush_kind_t kind;
+    unsigned quiet;
     uint32_t pixel[256];    /* STORE: the opaque colour; ADD: premultiplied */
     over_entry_t over[256]; /* OVER */
 } brush_t;
@@ -344,6 +347,8 @@ static int brush_prepare(brush_t *brush, const rmgui_backdrop_palette_t *palette
     if (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD)
         return 0;
     int opaque_entries = 0;
+    int quiet = 1;
+    brush->quiet = 0;
     for (int i = 0; i < 256; ++i) {
         rmgui_color_t c = palette->colors[i];
         uint8_t bytes[4] = {c.r, c.g, c.b, 255};
@@ -351,6 +356,8 @@ static int brush_prepare(brush_t *brush, const rmgui_backdrop_palette_t *palette
         opaque_entries += c.a == 255;
         if (mode == RMGUI_DRAW_MODE_ADD) {
             brush->pixel[i] = premul_scale(opaque, c.a);
+            quiet = quiet && brush->pixel[i] == 0;
+            brush->quiet += (unsigned)quiet;
             continue;
         }
         brush->pixel[i] = opaque;
@@ -359,6 +366,8 @@ static int brush_prepare(brush_t *brush, const rmgui_backdrop_palette_t *palette
             ((opaque >> 8) & PREMUL_LANES) * c.a + 0x00800080u,
             255u - c.a,
         };
+        quiet = quiet && c.a == 0;
+        brush->quiet += (unsigned)quiet;
     }
     brush->kind = mode == RMGUI_DRAW_MODE_ADD ? BRUSH_ADD
                   : opaque_entries == 256     ? BRUSH_STORE
@@ -375,18 +384,25 @@ static inline uint32_t over_entry_blend(const over_entry_t *e, uint32_t dst)
     return low | (high << 8);
 }
 
-/* Paints entry index[i] on the i-th of the `count` pixels starting at px. */
+/* Paints entry index[i] on the i-th of the `count` pixels starting at px;
+ * a quiet entry's pixel is left as it is. */
 static void brush_span(const brush_t *brush, uint8_t *px, const uint8_t *index, int count)
 {
+    unsigned quiet = brush->quiet;
     if (brush->kind == BRUSH_STORE) {
         for (int i = 0; i < count; ++i, px += RMGUI_FB_BYTES_PER_PIXEL)
             pixel_store(px, brush->pixel[index[i]]);
     } else if (brush->kind == BRUSH_ADD) {
         for (int i = 0; i < count; ++i, px += RMGUI_FB_BYTES_PER_PIXEL)
-            pixel_store(px, premul_add(pixel_load(px), brush->pixel[index[i]]));
-    } else {
+            if (index[i] >= quiet)
+                pixel_store(px, premul_add(pixel_load(px), brush->pixel[index[i]]));
+    } else if (quiet == 0) {
         for (int i = 0; i < count; ++i, px += RMGUI_FB_BYTES_PER_PIXEL)
             pixel_store(px, over_entry_blend(&brush->over[index[i]], pixel_load(px)));
+    } else {
+        for (int i = 0; i < count; ++i, px += RMGUI_FB_BYTES_PER_PIXEL)
+            if (index[i] >= quiet)
+                pixel_store(px, over_entry_blend(&brush->over[index[i]], pixel_load(px)));
     }
 }
 
@@ -549,48 +565,119 @@ static inline unsigned lattice(int64_t x, int64_t y, uint32_t seed)
     return h >> 24;
 }
 
+/* Lattice columns a strip of the noise field hashes once per lattice row. */
+#define NOISE_STRIP 128
+
+/* One noise call's constants. */
+typedef struct {
+    brush_t brush;
+    uint8_t smooth[256];
+    int cell;
+    uint32_t seed;
+    int offset_x, offset_y;
+} noise_t;
+
+/*
+ * Paints the pixels [x0, x1) of the rows [y0, y1), which lie in the
+ * NOISE_STRIP lattice columns from ix0 on. The lattice rows iy and iy + 1
+ * are hashed when iy changes, not per pixel row.
+ *
+ * Within one cell of a row the index is
+ *   (top * (256 - sy) + bottom * sy) >> 16
+ *   = (left * (256 - sx) + right * sx) >> 16,
+ * top = a(256-sx) + b sx, bottom = c(256-sx) + d sx, left = a(256-sy) +
+ * c sy, right = b(256-sy) + d sy: the same integer, below 2^24. Its
+ * weights sum to 256, so it is at most max(left, right) >> 8: a run whose
+ * bound is a quiet entry paints nothing.
+ */
+static void noise_strip(const noise_t *n, rmgui_fb_t *fb, int64_t ix0, int x0, int x1, int y0,
+                        int y1)
+{
+    unsigned lattice_row[2][NOISE_STRIP + 1];
+    int cell = n->cell;
+    int64_t gx0 = (int64_t)x0 + n->offset_x;
+    int k0 = (int)(floor_div(gx0, cell) - ix0);
+    int fx0 = (int)(gx0 - floor_div(gx0, cell) * cell);
+    int columns = (int)(floor_div((int64_t)x1 - 1 + n->offset_x, cell) - ix0) + 2;
+    int64_t hashed_iy = 0;
+    int hashed = 0;
+
+    for (int y = y0; y < y1; ++y) {
+        uint8_t index[SPAN_PX];
+        uint8_t *row = row_at(fb, y);
+        int64_t gy = (int64_t)y + n->offset_y, iy = floor_div(gy, cell);
+        if (!hashed || iy != hashed_iy) {
+            int reuse = hashed && iy == hashed_iy + 1;
+            for (int k = 0; k < columns; ++k) {
+                lattice_row[0][k] = reuse ? lattice_row[1][k] : lattice(ix0 + k, iy, n->seed);
+                lattice_row[1][k] = lattice(ix0 + k, iy + 1, n->seed);
+            }
+            hashed_iy = iy;
+            hashed = 1;
+        }
+        unsigned sy = n->smooth[gy - iy * cell];
+        int k = k0, fx = fx0;
+        unsigned a = lattice_row[0][k], b = lattice_row[0][k + 1];
+        unsigned c = lattice_row[1][k], d = lattice_row[1][k + 1];
+        int pending = x0, count = 0;
+        for (int x = x0;;) {
+            int run = cell - fx < x1 - x ? cell - fx : x1 - x;
+            unsigned left = a * (256u - sy) + c * sy, right = b * (256u - sy) + d * sy;
+            if ((left > right ? left : right) >> 8 < n->brush.quiet) {
+                if (count > 0)
+                    brush_span(&n->brush, row + (size_t)pending * RMGUI_FB_BYTES_PER_PIXEL, index,
+                               count);
+                count = 0;
+                pending = x + run;
+            } else {
+                for (int i = 0; i < run; ++i) {
+                    unsigned sx = n->smooth[fx + i];
+                    if (count == SPAN_PX) {
+                        brush_span(&n->brush, row + (size_t)pending * RMGUI_FB_BYTES_PER_PIXEL,
+                                   index, count);
+                        pending += count;
+                        count = 0;
+                    }
+                    index[count++] = (uint8_t)((left * (256u - sx) + right * sx) >> 16);
+                }
+            }
+            x += run;
+            if (x >= x1)
+                break;
+            fx = 0;
+            ++k;
+            a = b;
+            c = d;
+            b = lattice_row[0][k + 1];
+            d = lattice_row[1][k + 1];
+        }
+        brush_span(&n->brush, row + (size_t)pending * RMGUI_FB_BYTES_PER_PIXEL, index, count);
+    }
+}
+
 void rmgui_backdrop_noise(rmgui_fb_t *fb, rmgui_rect_t rect, uint32_t seed, int cell_log2,
                           int offset_x, int offset_y, const rmgui_backdrop_palette_t *palette,
                           rmgui_draw_mode_t mode)
 {
-    brush_t brush;
-    uint8_t smooth[256];
+    noise_t n;
     int x0, x1, y0, y1;
     if (palette == NULL || cell_log2 < 1 || cell_log2 > 8 ||
-        !clip_to_fb(fb, rect, &x0, &x1, &y0, &y1) || !brush_prepare(&brush, palette, mode))
+        !clip_to_fb(fb, rect, &x0, &x1, &y0, &y1) || !brush_prepare(&n.brush, palette, mode))
         return;
-    int cell = 1 << cell_log2;
-    for (int f = 0; f < cell; ++f) {
+    n.cell = 1 << cell_log2;
+    n.seed = seed;
+    n.offset_x = offset_x;
+    n.offset_y = offset_y;
+    for (int f = 0; f < n.cell; ++f) {
         unsigned t = (unsigned)f << (8 - cell_log2);
-        smooth[f] = (uint8_t)((t * t * (768u - 2u * t)) >> 16);
+        n.smooth[f] = (uint8_t)((t * t * (768u - 2u * t)) >> 16);
     }
-    for (int y = y0; y < y1; ++y) {
-        uint8_t index[SPAN_PX];
-        uint8_t *row = row_at(fb, y);
-        int64_t gy = (int64_t)y + offset_y, gx = (int64_t)x0 + offset_x;
-        int64_t iy = floor_div(gy, cell), ix = floor_div(gx, cell);
-        unsigned sy = smooth[gy - iy * cell];
-        int fx = (int)(gx - ix * cell);
-        unsigned a = lattice(ix, iy, seed), b = lattice(ix + 1, iy, seed);
-        unsigned c = lattice(ix, iy + 1, seed), d = lattice(ix + 1, iy + 1, seed);
-        for (int x = x0; x < x1; x += SPAN_PX) {
-            int count = x1 - x < SPAN_PX ? x1 - x : SPAN_PX;
-            for (int i = 0; i < count; ++i) {
-                unsigned sx = smooth[fx];
-                unsigned top = a * (256u - sx) + b * sx;
-                unsigned bottom = c * (256u - sx) + d * sx;
-                index[i] = (uint8_t)((top * (256u - sy) + bottom * sy) >> 16);
-                if (++fx < cell)
-                    continue;
-                fx = 0;
-                ++ix;
-                a = b;
-                c = d;
-                b = lattice(ix + 1, iy, seed);
-                d = lattice(ix + 1, iy + 1, seed);
-            }
-            brush_span(&brush, row + (size_t)x * RMGUI_FB_BYTES_PER_PIXEL, index, count);
-        }
+    int64_t ix = floor_div((int64_t)x0 + offset_x, n.cell);
+    for (int x = x0; x < x1; ix += NOISE_STRIP) {
+        int64_t strip_end = (ix + NOISE_STRIP) * n.cell - offset_x;
+        int end = strip_end < x1 ? (int)strip_end : x1;
+        noise_strip(&n, fb, ix, x, end, y0, y1);
+        x = end;
     }
 }
 
@@ -602,25 +689,88 @@ static int64_t floor_mod(int64_t a, int64_t m)
     return a - floor_div(a, m) * m;
 }
 
-/* Composites the `count` premultiplied pixels at src onto dst in `mode`;
- * a zero source pixel changes nothing in either mode and is skipped. */
-static void tile_run(uint8_t *dst, const uint8_t *src, int count, rmgui_draw_mode_t mode)
+/* How a tile pixel paints: a zero pixel changes nothing in either mode, an
+ * opaque pixel under OVER replaces the destination (premul_over of an
+ * opaque source is the source), any other pixel blends. */
+typedef enum { TILE_CLEAR, TILE_OPAQUE, TILE_BLEND } tile_kind_t;
+
+static tile_kind_t tile_kind(uint32_t s, rmgui_draw_mode_t mode)
 {
-    if (mode == RMGUI_DRAW_MODE_ADD) {
-        for (int i = 0; i < count; ++i) {
-            size_t at = (size_t)i * RMGUI_FB_BYTES_PER_PIXEL;
-            uint32_t s = pixel_load(src + at);
-            if (s != 0)
-                pixel_store(dst + at, premul_add(pixel_load(dst + at), s));
-        }
+    if (s == 0)
+        return TILE_CLEAR;
+    return mode == RMGUI_DRAW_MODE_OVER && premul_alpha(s) == 255 ? TILE_OPAQUE : TILE_BLEND;
+}
+
+static uint64_t pair_load(const uint8_t *px)
+{
+    uint64_t value;
+    memcpy(&value, px, sizeof value);
+    return value;
+}
+
+/* The end of the run of `kind` pixels of row[begin, end); pixel begin is
+ * of `kind`. */
+static int tile_run_end(const uint8_t *row, int begin, int end, tile_kind_t kind,
+                        rmgui_draw_mode_t mode)
+{
+    static const uint8_t OPAQUE_PAIR[8] = {0, 0, 0, 255, 0, 0, 0, 255};
+    uint64_t alpha;
+    int x = begin + 1;
+    memcpy(&alpha, OPAQUE_PAIR, sizeof alpha);
+    if (kind == TILE_CLEAR) {
+        while (x + 2 <= end && pair_load(row + (size_t)x * RMGUI_FB_BYTES_PER_PIXEL) == 0)
+            x += 2;
+    } else if (kind == TILE_OPAQUE) {
+        while (x + 4 <= end &&
+               (pair_load(row + (size_t)x * RMGUI_FB_BYTES_PER_PIXEL) &
+                pair_load(row + (size_t)(x + 2) * RMGUI_FB_BYTES_PER_PIXEL) & alpha) == alpha)
+            x += 4;
+        while (x + 2 <= end &&
+               (pair_load(row + (size_t)x * RMGUI_FB_BYTES_PER_PIXEL) & alpha) == alpha)
+            x += 2;
+    }
+    while (x < end && tile_kind(pixel_load(row + (size_t)x * RMGUI_FB_BYTES_PER_PIXEL), mode) == kind)
+        ++x;
+    return x;
+}
+
+/* Composites the `count` premultiplied pixels at src, all of `kind` (not
+ * TILE_CLEAR), onto dst in `mode`. */
+static void tile_paint(uint8_t *dst, const uint8_t *src, int count, tile_kind_t kind,
+                       rmgui_draw_mode_t mode)
+{
+    if (kind == TILE_OPAQUE) {
+        memmove(dst, src, (size_t)count * RMGUI_FB_BYTES_PER_PIXEL);
         return;
     }
     for (int i = 0; i < count; ++i) {
         size_t at = (size_t)i * RMGUI_FB_BYTES_PER_PIXEL;
-        uint32_t s = pixel_load(src + at);
-        if (s == 0)
-            continue;
-        pixel_store(dst + at, premul_alpha(s) == 255 ? s : premul_over(pixel_load(dst + at), s));
+        uint32_t s = pixel_load(src + at), d = pixel_load(dst + at);
+        pixel_store(dst + at, mode == RMGUI_DRAW_MODE_ADD ? premul_add(d, s) : premul_over(d, s));
+    }
+}
+
+/* Paints the tile row's columns [begin, end) onto the destination row dst
+ * of `width` pixels, whose pixel i takes column (first + i) mod period:
+ * column c lands on every i = c - first + k * period inside [0, width).
+ * Each run of one kind is classified once for all of its repeats. */
+static void tile_columns(uint8_t *dst, const uint8_t *src, int period, int first, int width,
+                         int begin, int end, rmgui_draw_mode_t mode)
+{
+    for (int c0 = begin; c0 < end;) {
+        tile_kind_t kind =
+            tile_kind(pixel_load(src + (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL), mode);
+        int c1 = tile_run_end(src, c0, end, kind, mode);
+        for (int64_t base = -(int64_t)first; kind != TILE_CLEAR && base < width;
+             base += period) {
+            int64_t lo = base + c0 > 0 ? base + c0 : 0;
+            int64_t hi = base + c1 < width ? base + c1 : width;
+            if (lo < hi)
+                tile_paint(dst + (size_t)lo * RMGUI_FB_BYTES_PER_PIXEL,
+                           src + (size_t)(lo - base) * RMGUI_FB_BYTES_PER_PIXEL, (int)(hi - lo),
+                           kind, mode);
+        }
+        c0 = c1;
     }
 }
 
@@ -632,19 +782,21 @@ void rmgui_backdrop_tile(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *ti
         tile->height <= 0 || (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD) ||
         !clip_to_fb(fb, rect, &x0, &x1, &y0, &y1))
         return;
-    int64_t first_column = floor_mod((int64_t)x0 - rect.x + offset_x, tile->width);
+    int period = tile->width;
+    int width = x1 - x0;
+    int first = (int)floor_mod((int64_t)x0 - rect.x + offset_x, period);
     for (int y = y0; y < y1; ++y) {
         int64_t ty = floor_mod((int64_t)y - rect.y + offset_y, tile->height);
         const uint8_t *src = row_at(tile, (int)ty);
         uint8_t *dst = row_at(fb, y) + (size_t)x0 * RMGUI_FB_BYTES_PER_PIXEL;
-        int column = (int)first_column;
-        int left = x1 - x0;
-        while (left > 0) {
-            int run = tile->width - column < left ? tile->width - column : left;
-            tile_run(dst, src + (size_t)column * RMGUI_FB_BYTES_PER_PIXEL, run, mode);
-            dst += (size_t)run * RMGUI_FB_BYTES_PER_PIXEL;
-            left -= run;
-            column = 0;
+        if (width >= period) {
+            tile_columns(dst, src, period, first, width, 0, period, mode);
+        } else if ((int64_t)first + width <= period) {
+            tile_columns(dst, src, period, first, width, first, first + width, mode);
+        } else {
+            tile_columns(dst, src, period, first, width, first, period, mode);
+            tile_columns(dst, src, period, first, width, 0,
+                         (int)((int64_t)first + width - period), mode);
         }
     }
 }

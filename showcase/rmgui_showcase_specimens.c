@@ -180,6 +180,7 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
     }
     case RMGUI_STYLE_CLASS_SLIDER: {
         rmgui_rect_t top = top_half(r);
+        rmgui_slider_t shown = slider_shown();
         int track_x = top.x + rs->thumb_width / 2;
         int track_w = top.w - rs->thumb_width;
         int track_y = top.y + (top.h - rs->track_height) / 2;
@@ -187,11 +188,11 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->sample_y = track_y + rs->track_height / 2;
         spec->sample_rgb = composite(bg, rs->background);
         /* The integer slider's thumb, whose colour the set moves: the thumb
-         * travels, so its centre is derived from the value the same way the
-         * painter derives it. */
-        spec->edge_x = track_x +
-                       (track_w > 0 ? (g.slider.value * track_w) / SLIDER_MAX
-                                    : 0);
+         * travels, so its centre is derived from the painted value the same
+         * way the painter derives it. */
+        spec->edge_x = track_x + (track_w > 0 ? (int)((int64_t)shown.value * track_w /
+                                                     shown.maximum)
+                                              : 0);
         spec->edge_y = top.y + top.h / 2;
         spec->edge_rgb = composite(bg, rs->thumb);
         return;

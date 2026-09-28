@@ -128,6 +128,23 @@ void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
         rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, color);
 }
 
+void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                             const rmgui_style_resolved_t *style)
+{
+    int inset;
+
+    if (fb == NULL || style == NULL)
+        return;
+    rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, style->background);
+    for (inset = 0;
+         inset < style->border_width && r.w > 2 * inset && r.h > 2 * inset;
+         ++inset)
+        rmgui__paint_outline(fb,
+                             (rmgui_rect_t){r.x + inset, r.y + inset,
+                                            r.w - 2 * inset, r.h - 2 * inset},
+                             clip, style->border);
+}
+
 /* The kernel's measured prefix, then U+2026 where the prefix ends when it
  * ellipsized: the two runs rmgui__layout_measure_ellipsis measured. */
 static void paint_truncated(rmgui_fb_t *fb, rmgui_font_t *font,

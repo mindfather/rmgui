@@ -15,8 +15,8 @@
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
  *   rmgui_showcase_desktop.c    the window-frame desktop preview
  *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
- *                               OVERLAY ABOUT DOCUMENT MOTION EFFECTS
- *                               BACKDROPS)
+ *                               OVERLAY DOCUMENT MOTION EFFECTS BACKDROPS
+ *                               ABOUT)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
  *   rmgui_showcase_anim.c       interaction motion of every interactive element
@@ -88,13 +88,14 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
  * never a hand-tuned constant. */
 #define GROUP_TAB_H 26
 #define VAR_ROW_H 24
-#define VAR_CHANNEL_W 48
-#define VAR_METRIC_W 176
 /* Narrowest a track may shrink to and still be draggable. */
 #define VAR_TRACK_MIN_W 24
 #define VAR_STEP_W 22
 #define VAR_VALUE_W 104
-#define VAR_CYCLE_W 96
+/* Every row's controls, right-aligned in one column: four 36 px colour
+ * channels, their gaps and the value readout; a metric's track and a named
+ * value's cycle take what the other controls of their row leave. */
+#define VAR_CONTROLS_W (4 * 36 + 4 * VAR_GAP + VAR_VALUE_W)
 #define VAR_GAP 4
 #define ACTION_W 132
 #define ACTION_H 26
@@ -523,6 +524,8 @@ struct showcase_state {
     char field_text[FIELD_TEXT_CAP];
     rmgui_field_t field_entry;
     rmgui_field_layout_t field_layout;
+    rmgui_field_glyphs_t field_glyphs;          /* the live field's recent edits */
+    rmgui_field_glyphs_mode_t field_glyph_mode; /* how they animate (Glyphs button) */
     char value_text[VALUE_TEXT_CAP];
     rmgui_field_t value_entry;
     rmgui_field_layout_t value_layout;
@@ -600,6 +603,24 @@ struct showcase_state {
      * (rmgui_showcase_pointer_mods). */
     unsigned pointer_mods;
 
+    /* Damage (rmgui_showcase_paint.c). 1: the next frame repaints the whole
+     * sheet (damage_full). */
+    int damage_full;
+    /* The sheet region the paint under way repaints: its clear, the clips it
+     * hands the painters and every layer's composite lie inside it. */
+    rmgui_rect_t paint_damage;
+    /* The last frame's damage, and the bounding rect of the damage of every
+     * frame since rmgui_showcase_damage last read it; empty: none. */
+    rmgui_rect_t frame_damage;
+    rmgui_rect_t presented;
+    /* What the last paint read, for the next frame to compare: 0 before
+     * the first paint; the caret's blink phase; the arrangement's key; each
+     * ROLE_TEXT node's text key. */
+    int painted;
+    int painted_caret;
+    uint32_t arranged_key;
+    uint32_t text_keys[RMGUI_LAYOUT_MAX_NODES];
+
     char line[RMGUI_SHOWCASE_LINE_CAP];
 };
 
@@ -654,6 +675,8 @@ static inline int body_px(void)
 #define TAG_GROUP_TAB 15u
 #define TAG_VAR_ROW 16u
 #define TAG_VAR_CONTROL 17u
+/* One per row: the box right-aligning that row's controls. */
+#define TAG_VAR_CONTROLS 10u
 #define TAG_ACTION 18u
 #define TAG_STATUS 19u
 #define TAG_PAGE 20u
@@ -709,6 +732,7 @@ extern const named_t CHOICE_KIND_NAMES[2];
 extern const named_t CONTEXT_MENU_ACTION_NAMES[RMGUI_CONTEXT_MENU_ACTION_COUNT];
 extern const named_t DRAW_MODE_NAMES[2];
 extern const named_t FIELD_CARET_NAMES[2];
+extern const named_t FIELD_GLYPHS_MODE_NAMES[2];
 extern const named_t FOCUS_DIRECTION_NAMES[2];
 extern const named_t INPUT_KIND_NAMES[9];
 extern const named_t INPUT_KEY_NAMES[14];
@@ -740,7 +764,7 @@ extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
 extern const named_t WINDOW_FRAME_PART_NAMES[10];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 50
+#define LIMIT_ROWS 53
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
@@ -853,11 +877,19 @@ rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
 void settings_choice_paint(const node_role_t *role,
                            const rmgui_layout_snapshot_node_t *node);
 
-/* The desktop preview (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME
- * class page: desktop_build appends it under `parent` (0, or -1 refused);
- * desktop_paint paints its ROLE_EXHIBIT nodes. */
-int  desktop_build(int parent);
+/* The desktop (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME class
+ * page: desktop_build appends its readout under `readout_parent` and the
+ * desktop under `desktop_parent` (0, or -1 refused); desktop_paint paints
+ * its ROLE_EXHIBIT nodes, desktop_event routes the pointer events aimed at
+ * them (1 when consumed), desktop_hotspots publishes the desktop's named
+ * targets (0, or -1 when a push was refused) and desktop_advance steps the
+ * lift of every window a title drag holds or let go by dt_ms of the
+ * showcase clock (1 while one moves, else 0). */
+int  desktop_build(int readout_parent, int desktop_parent);
 void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
+int  desktop_event(size_t index, const rmgui_input_t *in);
+int  desktop_hotspots(void);
+unsigned desktop_advance(uint16_t dt_ms);
 
 /* The tables, each defined once beside its owner. */
 extern const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT];
@@ -984,6 +1016,10 @@ extern const char *const PANEL_LABELS[PANEL_TABS];
 extern const char *const DENSITY_LABELS[RADIO_OPTIONS];
 void reset_live_elements(void);
 void apply_live_disabled(void);
+/* The live slider as its thumb is painted: g.slider over a finer range
+ * whose value is where a key's or a track press's glide has the thumb;
+ * the same thumb rect as g.slider once the glide has finished. */
+rmgui_slider_t slider_shown(void);
 /* The class of the live specimen, RMGUI_STYLE_CLASS_COUNT when none. */
 rmgui_style_class_t live_class(void);
 /* The caret argument the live field is painted with: SHOWN while it holds
@@ -1078,7 +1114,42 @@ unsigned caret_wake(void);
 void paint_entry(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout, int focused);
-void paint(const rmgui_style_snapshot_t *style);
+/*
+ * Damage. A frame repaints only the pixels that changed since the last
+ * frame painted. Between frames a state change the frame cannot read back
+ * asks for the whole sheet; the frame reads back the rest itself:
+ *   damage_full   the next frame repaints the whole sheet: the answer for
+ *                 every change paint_frame does not read back;
+ *   node_clip     node `index`'s arranged clip. While a paint repaints part
+ *                 of the sheet the published snapshot's clips are narrowed
+ *                 to it; this is the clip before that;
+ *   paint_frame   after arrangement and refresh: paints the whole sheet off
+ *                 the eight class pages, and on them after damage_full, the
+ *                 first paint, a rebuild, or a changed arrangement, page,
+ *                 group, scale, declaration, font, edit count, export,
+ *                 import, diagnostic, DISABLED toggle, inspector entry,
+ *                 strip record or ROLE_TEXT text, or a live change under an
+ *                 open overlay or a caret blink off the live field;
+ *                 otherwise the bounding rect of the live set (the live
+ *                 specimen, the state label, the emissions, every exhibit
+ *                 cell and the status band) when a live element record, the
+ *                 input line, the emissions, the caret epoch, the live
+ *                 field's glyph motion or its caret's blink phase changed,
+ *                 and of every anim visual that changes (anim_damage_ahead),
+ *                 grown until it cuts no specimen, exhibit cell, Settings
+ *                 node or carried visual it meets; nothing when that is
+ *                 empty. Pixels outside what it paints are left as they are
+ *                 and equal a whole-sheet paint's; a paint whose anim damage
+ *                 (anim_damage_take, anim_damage_whole) is not inside what
+ *                 it painted is painted again whole. g.frame_damage is what
+ *                 it painted;
+ *   paint_whole   paints the whole sheet from the state the last
+ *                 paint_frame read, leaving what it read as it was.
+ */
+void damage_full(void);
+rmgui_rect_t node_clip(size_t index);
+void paint_frame(const rmgui_style_snapshot_t *style);
+void paint_whole(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
 
 /*
@@ -1086,29 +1157,116 @@ void paint_pattern(void);
  * is in flight, keyed by node id.
  *   anim_sync         holds every element's levels as the input state says
  *                     (hover, press, the Settings window's title drag),
- *                     taking and releasing slots; idempotent;
+ *                     and a lifted element's lean, taking and releasing
+ *                     slots; idempotent;
  *   anim_advance      anim_sync, then steps every slot by dt_ms of the
  *                     showcase clock; 1 while a slot still moves, else 0;
  *   anim_refuse       the refusal shake of node `index` (a disabled element
- *                     refused a press); anim_shake its attention shake;
- *                     index < 0 or a node without motion: no-op;
+ *                     refused a press); index < 0 or a node without motion:
+ *                     no-op;
  *   anim_paint_begin  before painting node `index`: sets the paint up
- *                     through the element's visual; anim_paint_end after it;
- *                     the Settings window's node opens a group that
+ *                     through the element's visual; anim_paint_end after
+ *                     it; the Settings window's node opens a group that
  *                     anim_group_end closes, called where its overlay tree
- *                     ends (the next overlay's root, the end of paint);
- *   anim_frame_done   after paint: releases the scratch while no slot is
- *                     in use;
+ *                     ends (the next overlay's root, the end of paint).
+ *                     Every visual is bounded by node_clip, and every
+ *                     composite and glow is kept inside g.paint_damage too;
+ *   anim_glows_under  after node `root` painted (anim_paint_end): casts the
+ *                     hover glow of every element whose visual root it is,
+ *                     beneath everything its subtree paints next;
+ *   anim_lift_*       an element page code paints itself that lifts while
+ *                     the pointer drags it (the WINDOW page's desktop
+ *                     windows): anim_lift_hold sets whether it is lifted
+ *                     (its arranged rect at the grab gives the lean's
+ *                     pivot) and feeds the pointer's travel to its lean,
+ *                     after every pointer event; anim_lift_step steps it
+ *                     by dt_ms of the showcase clock, 1 while it moves,
+ *                     and drops it (layer freed) once at rest and let go;
+ *                     anim_lift_visual is its lift of class `class_id`
+ *                     plus the lean as `*t` and `*shadow` (identity and a
+ *                     non-casting shadow when at rest), its
+ *                     RMGUI_ELEMENT_MOTION_VISUAL_ flags; anim_lift_open
+ *                     opens that visual over the element arranged at
+ *                     `rect`, kept inside `clip`: the painters that follow
+ *                     draw at `rect` into g.fb and anim_lift_close puts
+ *                     them on the sheet. 0, or -1 when the element is to be
+ *                     painted plainly (no close then needed); never inside
+ *                     another open lift;
+ *   anim_frame_done   after paint: records the frame's visuals for
+ *                     anim_damage_take, and releases the scratch (the
+ *                     pixels a shaken element's paint parks) unless a
+ *                     paint used it this frame;
+ *   anim_drop_scratch between frames, when the sheet's size changed:
+ *                     releases the scratch, and the next anim_damage_take
+ *                     reports unknown;
+ *   anim_damage_take  between frames: the damage of every visual (an
+ *                     element's scale, lean, lift, shake, shadow or glow;
+ *                     a page-painted lift) that began, changed, moved or
+ *                     ended in the frames painted since the last call, as
+ *                     one rect in *out holding every sheet pixel such a
+ *                     visual wrote in either frame it changed between. A
+ *                     visual is unchanged when it has the same mode,
+ *                     arranged rect, transform, shadow and bounds. 1 with
+ *                     the rect; 0 (*out empty) when no visual's pixels
+ *                     changed; -1 (*out the whole sheet) when unknown: the
+ *                     first call, after a size change or anim_reset, or
+ *                     when one frame painted more visuals than are
+ *                     recorded. Any other pixel that changes (the sheet
+ *                     beneath a visual, an element's own pixels) is the
+ *                     caller's damage;
+ *   anim_damage_ahead between frames, after arrangement and anim_sync, with
+ *                     *damage the caller's damage for the next paint: joins
+ *                     into it every visual of a slot the next paint records
+ *                     differently from the last paint (both bounds), then
+ *                     the whole bounds of every visual that carries its
+ *                     element (a surface or moved paint) it meets, until it
+ *                     cuts none. What it cannot foresee (a glow or element
+ *                     inside a staged paint, a store that falls back)
+ *                     anim_damage_take reports after the paint. 1 when
+ *                     *damage is not empty, 0 when it is, -1 (*damage the
+ *                     whole sheet) when anim_damage_take would report
+ *                     unknown or the last paint painted a lift;
+ *   anim_damage_whole after anim_frame_done: 1 when no visual of the frame
+ *                     just painted that carries its element is cut by
+ *                     `damage`, else 0;
  *   anim_reset        releases every slot and the scratch.
  */
 void anim_sync(void);
 unsigned anim_advance(uint16_t dt_ms);
 void anim_refuse(int index);
-void anim_shake(int index);
 void anim_paint_begin(size_t index, const rmgui_layout_snapshot_node_t *node);
 void anim_paint_end(void);
 void anim_group_end(void);
+void anim_glows_under(size_t root);
+/* A lifted element's lean (rmgui_element_sway_*), by at most the Settings
+ * window's angle about the point where the drag grabbed it. */
+typedef struct {
+    rmgui_element_sway_t sway;
+    int swaying;          /* 1 from the lift's grab to its drop */
+    int sway_x;           /* the pointer's x at the sway's last sample */
+    int pivot_x, pivot_y; /* the grab point from the element's centre, px */
+} anim_lean_t;
+/* One page-painted lift; zero-initialised is at rest. */
+typedef struct {
+    rmgui_element_motion_t motion;
+    anim_lean_t lean;
+    rmgui_layer_t layer;
+    int live; /* motion and lean hold state: lifted, or not yet at rest */
+} anim_lift_t;
+void anim_lift_hold(anim_lift_t *lift, rmgui_style_class_t class_id, int lifted,
+                    rmgui_rect_t rect);
+unsigned anim_lift_step(anim_lift_t *lift, rmgui_style_class_t class_id, uint16_t dt_ms);
+unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
+                          int corner_radius, rmgui_layer_transform_t *t,
+                          rmgui_layer_shadow_t *shadow);
+int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
+                   rmgui_rect_t clip, int corner_radius);
+void anim_lift_close(void);
 void anim_frame_done(void);
+void anim_drop_scratch(void);
+int anim_damage_take(rmgui_rect_t *out);
+int anim_damage_ahead(rmgui_rect_t *damage);
+int anim_damage_whole(rmgui_rect_t damage);
 void anim_reset(void);
 
 /* rmgui_showcase_input.c */
@@ -1125,5 +1283,15 @@ rmgui_rect_t node_rect(size_t index);
 void part_rects(role_kind_t role, spec_purpose_t purpose, rmgui_rect_t *parts,
                 size_t count);
 rmgui_input_t pointer_event(rmgui_input_kind_t kind, int x, int y);
+/*
+ * Offers the host-painted pane `scroll`, painted in node `index`, to
+ * middle-button panning for the current frame: a middle press whose
+ * frontmost node under the pointer is `index` (or inside it) drags `scroll`.
+ * Called from a page's hotspots hook, every frame the pane is shown; the
+ * offer lapses at the next frame. `scroll` must be static storage. 0, or -1
+ * when PAN_OFFER_CAP panes were already offered this frame.
+ */
+#define PAN_OFFER_CAP 4
+int pan_offer(size_t index, rmgui_scroll_t *scroll);
 
 #endif /* RMGUI_SHOWCASE_INTERNAL_H */

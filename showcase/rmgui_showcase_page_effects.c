@@ -21,12 +21,14 @@
  * at the instant its life ends, and the advance hook splits its step at those
  * instants, so any split of an advance paints the same bytes. The generator
  * is seeded from rmgui_showcase_seed plus the Seed button's presses.
- * Particles paint only inside the page body. The pools are static storage
- * (POOL_SLOTS slots); leaving the page frees every slot.
+ * Particles paint only inside the page body. The pools are fixed storage
+ * (POOL_SLOTS slots) in the page state, which is allocated when the page is
+ * entered and freed when it is left.
  */
 #include "rmgui_showcase_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The bursts, in button order. A burst's pool has its index. */
@@ -208,9 +210,9 @@ typedef struct {
     rmgui_color_t color;
 } shell_end_t;
 
-/* Page state: entered with the page, dropped when it is left. */
-static struct {
-    int entered;
+/* Page state: heap storage allocated when the page is entered and freed
+ * when it is left; fx is NULL exactly while the page is not entered. */
+typedef struct {
     rmgui_button_t buttons[CELL_BUTTON_COUNT];
     rmgui_particle_t slots[POOL_SLOTS];
     unsigned long refused[POOLS];
@@ -238,13 +240,15 @@ static struct {
     /* The tree: where each cell was built this frame. */
     size_t nodes[CELL_COUNT];
     int built[CELL_COUNT];
-} fx;
+} effects_state_t;
+
+static effects_state_t *fx;
 
 /* ------------------------------------------------------------ the values */
 
 static int page_is_live(void)
 {
-    return g.ready && fx.entered && PAGES[g.page].hooks == &EFFECTS_PAGE;
+    return g.ready && fx != NULL && PAGES[g.page].hooks == &EFFECTS_PAGE;
 }
 
 /* The page body's visible rect: where particles paint and clicks emit. */
@@ -252,15 +256,15 @@ static rmgui_rect_t body_clip(void)
 {
     const rmgui_layout_snapshot_node_t *root;
     rmgui_rect_t none = {0, 0, 0, 0};
-    if (!fx.built[CELL_BODY])
+    if (!fx->built[CELL_BODY])
         return none;
-    root = rmgui_layout_snapshot_node(&g.kernel, fx.nodes[CELL_BODY]);
+    root = rmgui_layout_snapshot_node(&g.kernel, fx->nodes[CELL_BODY]);
     return root != NULL ? rmgui_rect_intersect(root->rect, root->clip) : none;
 }
 
 static uint32_t page_seed(void)
 {
-    return g.seed + fx.seed_bumps;
+    return g.seed + fx->seed_bumps;
 }
 
 /* ⌊v / 65536⌋ for any int32. */
@@ -276,7 +280,7 @@ static rmgui_particle_t *pool_slots(int pool)
     int p;
     for (p = 0; p < pool; ++p)
         base += POOL_CAPS[p];
-    return fx.slots + base;
+    return fx->slots + base;
 }
 
 static int live_count(int pool)
@@ -303,20 +307,20 @@ static unsigned long refused_total(void)
     int pool;
     unsigned long n = 0;
     for (pool = 0; pool < POOLS; ++pool)
-        n += fx.refused[pool];
+        n += fx->refused[pool];
     return n;
 }
 
 static int knob_of(int burst, int knob)
 {
-    return fx.knob[burst][knob];
+    return fx->knob[burst][knob];
 }
 
 /* The trail and blend 0 add light on a dark surface and ink over a light
  * one. */
 static rmgui_draw_mode_t ink_mode(void)
 {
-    return fx.light ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD;
+    return fx->light ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD;
 }
 
 static rmgui_draw_mode_t blend_mode(int value)
@@ -354,13 +358,13 @@ static rmgui_particle_physics_t pool_physics(int pool)
 /* 1 while a held press sprays the active burst. */
 static int spraying(void)
 {
-    return fx.pressed && BURST[fx.active].spray > 0;
+    return fx->pressed && BURST[fx->active].spray > 0;
 }
 
 static int emitting_at(uint32_t clock_ms)
 {
-    return (fx.trail_on && fx.trail_armed && clock_ms <= fx.trail_until) ||
-           (spraying() && fx.spray_armed && clock_ms <= fx.spray_until);
+    return (fx->trail_on && fx->trail_armed && clock_ms <= fx->trail_until) ||
+           (spraying() && fx->spray_armed && clock_ms <= fx->spray_until);
 }
 
 static int effects_moving(void)
@@ -373,17 +377,17 @@ static int effects_moving(void)
 
 static void reseed(void)
 {
-    SHOW(rmgui_motion_rng_seed)(&fx.rng, page_seed());
+    SHOW(rmgui_motion_rng_seed)(&fx->rng, page_seed());
 }
 
 /* The generator follows rmgui_showcase_seed before its next use; a changed
  * seed drops the Seed presses counted on top of the old one. */
 static void sync_seed(void)
 {
-    if (fx.rng_from == g.seed)
+    if (fx->rng_from == g.seed)
         return;
-    fx.rng_from = g.seed;
-    fx.seed_bumps = 0;
+    fx->rng_from = g.seed;
+    fx->seed_bumps = 0;
     reseed();
 }
 
@@ -402,8 +406,8 @@ static int is_light(rmgui_color_t c)
 
 static void set_palette(palette_t palette, const rmgui_color_t *colors, uint8_t count)
 {
-    memcpy(fx.colors[palette], colors, count * sizeof colors[0]);
-    fx.color_count[palette] = count;
+    memcpy(fx->colors[palette], colors, count * sizeof colors[0]);
+    fx->color_count[palette] = count;
 }
 
 /* Every colour set from the scheme's colours; 0, or -1 when the scheme
@@ -440,22 +444,22 @@ static int build_colors(void)
     set_palette(PAL_COOL, (rmgui_color_t[]){focus, type, fn, text}, 4);
     set_palette(PAL_SNOW, (rmgui_color_t[]){text, with_alpha(c->text_muted, 255)}, 2);
     set_palette(PAL_TRAIL, (rmgui_color_t[]){focus, type}, 2);
-    fx.light = is_light(c->background);
+    fx->light = is_light(c->background);
     return 0;
 }
 
 /* The colours for the style in force; 0, or -1 with the diagnostic set. */
 static int sync_look(void)
 {
-    if (fx.look_valid && fx.look_generation == g.style_generation)
+    if (fx->look_valid && fx->look_generation == g.style_generation)
         return 0;
-    fx.look_valid = 0;
+    fx->look_valid = 0;
     if (build_colors() != 0) {
         note_diagnostic("the effects page could not build its colours");
         return -1;
     }
-    fx.look_generation = g.style_generation;
-    fx.look_valid = 1;
+    fx->look_generation = g.style_generation;
+    fx->look_valid = 1;
     return 0;
 }
 
@@ -470,30 +474,36 @@ static int ready_to_emit(void)
 
 static void leave_effects(void)
 {
-    memset(&fx, 0, sizeof fx);
+    free(fx);
+    fx = NULL;
 }
 
 /* Page entry: every pool free, every burst at its initial knobs, the first
- * active, the generator seeded. */
-static void enter_effects(void)
+ * active, the generator seeded. 0; or -1 with the diagnostic set and the
+ * page not entered when the state cannot be allocated. */
+static int enter_effects(void)
 {
     int burst;
-    memset(&fx, 0, sizeof fx);
+    fx = calloc(1, sizeof *fx);
+    if (fx == NULL) {
+        note_diagnostic("the effects page's state could not be allocated");
+        return -1;
+    }
     for (burst = 0; burst < BURSTS; ++burst)
-        memcpy(fx.knob[burst], BURST[burst].knob, sizeof fx.knob[burst]);
-    fx.last_burst = -1;
-    fx.rng_from = g.seed;
+        memcpy(fx->knob[burst], BURST[burst].knob, sizeof fx->knob[burst]);
+    fx->last_burst = -1;
+    fx->rng_from = g.seed;
     reseed();
-    fx.entered = 1;
+    return 0;
 }
 
 /* ----------------------------------------------------------------- build */
 
 static int add_cell(rmgui_layout_node_t *node, int parent, int cell)
 {
-    if (exhibit_node(node, parent, cell, &fx.nodes[cell]) != 0)
+    if (exhibit_node(node, parent, cell, &fx->nodes[cell]) != 0)
         return -1;
-    fx.built[cell] = 1;
+    fx->built[cell] = 1;
     return 0;
 }
 
@@ -631,9 +641,9 @@ static int build_effects(int parent)
         node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t top = node_new(node_id(TAG_EXHIBIT, CELL_TOP), RMGUI_LAYOUT_NODE_KIND_FIXED);
 
-    if (!fx.entered)
-        enter_effects();
-    memset(fx.built, 0, sizeof fx.built);
+    if (fx == NULL && enter_effects() != 0)
+        return -1;
+    memset(fx->built, 0, sizeof fx->built);
     root.flex = 1;
     root.min_w = 0;
     root.align = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -652,22 +662,22 @@ static int build_effects(int parent)
     top.preferred_w = 1;
     top.preferred_h = 1;
     if (add_cell(&root, parent, CELL_BODY) != 0 ||
-        node_append(&columns, (int)fx.nodes[CELL_BODY], &row) != 0 ||
+        node_append(&columns, (int)fx->nodes[CELL_BODY], &row) != 0 ||
         build_stage((int)row) != 0 ||
         add_box((int)row, 5, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(READOUT_W), 0, &side) != 0 ||
         add_cell(&readout, (int)side, CELL_READOUT) != 0 ||
         add_box((int)side, 4, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, 0, &knobs) != 0 ||
         add_buttons((int)knobs, CELL_KNOB, CELL_BUTTON_COUNT) != 0)
         return -1;
-    return add_cell(&top, (int)fx.nodes[CELL_BODY], CELL_TOP);
+    return add_cell(&top, (int)fx->nodes[CELL_BODY], CELL_TOP);
 }
 
 /* ---------------------------------------------------------------- paint */
 
 static rmgui_style_states_t button_states(int cell)
 {
-    unsigned states = fx.buttons[cell].states;
-    if (cell == fx.active || (cell == CELL_TRAIL && fx.trail_on))
+    unsigned states = fx->buttons[cell].states;
+    if (cell == fx->active || (cell == CELL_TRAIL && fx->trail_on))
         states |= RMGUI_STYLE_STATE_SELECTED;
     return (rmgui_style_states_t)states;
 }
@@ -676,13 +686,13 @@ static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
     char label[32];
-    int value = cell < CELL_KNOB ? 0 : knob_of(fx.active, cell - CELL_KNOB);
+    int value = cell < CELL_KNOB ? 0 : knob_of(fx->active, cell - CELL_KNOB);
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, button_states(cell), &rs) != 0)
         return;
     rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
                        button_label(cell, value, label, sizeof label));
-    if (cell == fx.active) {
+    if (cell == fx->active) {
         /* The active burst's mark: a focus-coloured bar inside the stroke. */
         int h = dpx(ACTIVE_BAR_H);
         rmgui_rect_t bar = {node->rect.x + dpx(ACTIVE_BAR_INSET),
@@ -698,10 +708,10 @@ static void paint_stage(const rmgui_layout_snapshot_node_t *node)
     char hint[64];
     int line_h = rmgui_font_line_height(body_px());
 
-    if (BURST[fx.active].spray > 0)
-        (void)snprintf(hint, sizeof hint, "click or drag anywhere: %s", BURST[fx.active].label);
+    if (BURST[fx->active].spray > 0)
+        (void)snprintf(hint, sizeof hint, "click or drag anywhere: %s", BURST[fx->active].label);
     else
-        (void)snprintf(hint, sizeof hint, "click anywhere: %s", BURST[fx.active].label);
+        (void)snprintf(hint, sizeof hint, "click anywhere: %s", BURST[fx->active].label);
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(HINT_X),
                      node->rect.y + node->rect.h - line_h - dpx(HINT_BOTTOM), hint,
                      strlen(hint), body_px(), g.style.colors.text_muted);
@@ -733,7 +743,7 @@ static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, cons
  * when painted. */
 static void readout_names(const rmgui_layout_snapshot_node_t *node, int row)
 {
-    int b = fx.active;
+    int b = fx->active;
     shown_line_t line;
 
     memset(&line, 0, sizeof line);
@@ -753,8 +763,8 @@ static void readout_names(const rmgui_layout_snapshot_node_t *node, int row)
 /* The active burst's caption: every parameter its emitter and pool use. */
 static void readout_burst(const rmgui_layout_snapshot_node_t *node)
 {
-    const burst_t *d = &BURST[fx.active];
-    int b = fx.active;
+    const burst_t *d = &BURST[fx->active];
+    int b = fx->active;
     char line[96];
 
     (void)snprintf(line, sizeof line, "%s: %zu %s  spin +-%d", d->label,
@@ -786,7 +796,7 @@ static void readout_burst(const rmgui_layout_snapshot_node_t *node)
 static void readout_counts(const rmgui_layout_snapshot_node_t *node)
 {
     char line[96];
-    rmgui_motion_rng_t peek = fx.rng;
+    rmgui_motion_rng_t peek = fx->rng;
 
     (void)snprintf(line, sizeof line, "clock %lu ms  moving %d", (unsigned long)g.clock_ms,
                    effects_moving());
@@ -794,16 +804,16 @@ static void readout_counts(const rmgui_layout_snapshot_node_t *node)
     (void)snprintf(line, sizeof line, "seed %lu  next draw %08lx", (unsigned long)page_seed(),
                    (unsigned long)SHOW(rmgui_motion_rng_next)(&peek));
     readout_line(node, 1, line);
-    if (fx.last_burst >= 0)
+    if (fx->last_burst >= 0)
         (void)snprintf(line, sizeof line, "last %s +%zu at %d,%d",
-                       BURST[fx.last_burst].label, fx.last_spawned, fx.last_x, fx.last_y);
+                       BURST[fx->last_burst].label, fx->last_spawned, fx->last_x, fx->last_y);
     else
         (void)snprintf(line, sizeof line, "last: none yet");
     readout_line(node, 10, line);
     (void)snprintf(line, sizeof line, "live %d  refused %lu", live_total(), refused_total());
     readout_line(node, 11, line);
     (void)snprintf(line, sizeof line, "stars %d/%d  trail %d/%d %s", live_count(POOL_STARS),
-                   STARS_CAP, live_count(POOL_TRAIL), TRAIL_CAP, fx.trail_on ? "on" : "off");
+                   STARS_CAP, live_count(POOL_TRAIL), TRAIL_CAP, fx->trail_on ? "on" : "off");
     readout_line(node, 12, line);
     (void)snprintf(line, sizeof line, "%d slots x %zu B static, %d colours", POOL_SLOTS,
                    sizeof(rmgui_particle_t), SHOW(RMGUI_PARTICLE_COLORS_MAX));
@@ -824,7 +834,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 static void paint_effects(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
-    if (!fx.entered || cell < 0 || cell >= CELL_COUNT)
+    if (fx == NULL || cell < 0 || cell >= CELL_COUNT)
         return;
     if (cell < CELL_BUTTON_COUNT) {
         paint_button(node, cell);
@@ -860,8 +870,8 @@ static rmgui_particle_emitter_t emitter_at(int32_t x_q16, int32_t y_q16)
 static size_t emit(int pool, const rmgui_particle_emitter_t *e, size_t count)
 {
     size_t spawned =
-        SHOW(rmgui_particle_emit)(pool_slots(pool), POOL_CAPS[pool], e, &fx.rng, count);
-    fx.refused[pool] += (unsigned long)(count - spawned);
+        SHOW(rmgui_particle_emit)(pool_slots(pool), POOL_CAPS[pool], e, &fx->rng, count);
+    fx->refused[pool] += (unsigned long)(count - spawned);
     return spawned;
 }
 
@@ -885,20 +895,20 @@ static rmgui_particle_emitter_t burst_emitter(int b, int x, int y)
     e.h_min = (uint8_t)dpx(d->h_min);
     e.h_max = (uint8_t)dpx(d->h_max);
     e.shape = SHAPES[knob_of(b, KNOB_SHAPE)];
-    e.color_count = fx.color_count[d->palette];
-    memcpy(e.colors, fx.colors[d->palette], sizeof e.colors);
+    e.color_count = fx->color_count[d->palette];
+    memcpy(e.colors, fx->colors[d->palette], sizeof e.colors);
     return e;
 }
 
 /* A click's burst: the active burst's count at (x, y). */
 static void emit_burst(int x, int y)
 {
-    rmgui_particle_emitter_t e = burst_emitter(fx.active, x, y);
+    rmgui_particle_emitter_t e = burst_emitter(fx->active, x, y);
 
-    fx.last_spawned = emit(fx.active, &e, COUNTS[knob_of(fx.active, KNOB_COUNT)]);
-    fx.last_burst = fx.active;
-    fx.last_x = x;
-    fx.last_y = y;
+    fx->last_spawned = emit(fx->active, &e, COUNTS[knob_of(fx->active, KNOB_COUNT)]);
+    fx->last_burst = fx->active;
+    fx->last_x = x;
+    fx->last_y = y;
 }
 
 /* The stars of one dying shell, in its colour and the text's. */
@@ -930,8 +940,8 @@ static void emit_trail(int x, int y)
     e.w_min = e.h_min = (uint8_t)dpx(3);
     e.w_max = e.h_max = (uint8_t)dpx(5);
     e.shape = RMGUI_PARTICLE_SHAPE_DOT;
-    e.color_count = fx.color_count[PAL_TRAIL];
-    memcpy(e.colors, fx.colors[PAL_TRAIL], sizeof e.colors);
+    e.color_count = fx->color_count[PAL_TRAIL];
+    memcpy(e.colors, fx->colors[PAL_TRAIL], sizeof e.colors);
     (void)emit(POOL_TRAIL, &e, 1);
 }
 
@@ -991,11 +1001,11 @@ static void emit_tick(uint32_t tick)
 {
     if (ready_to_emit() != 0)
         return;
-    if (fx.trail_on && fx.trail_armed && tick <= fx.trail_until)
-        emit_trail(fx.emit_x, fx.emit_y);
-    if (spraying() && fx.spray_armed && tick <= fx.spray_until) {
-        rmgui_particle_emitter_t e = burst_emitter(fx.active, fx.emit_x, fx.emit_y);
-        (void)emit(fx.active, &e, BURST[fx.active].spray);
+    if (fx->trail_on && fx->trail_armed && tick <= fx->trail_until)
+        emit_trail(fx->emit_x, fx->emit_y);
+    if (spraying() && fx->spray_armed && tick <= fx->spray_until) {
+        rmgui_particle_emitter_t e = burst_emitter(fx->active, fx->emit_x, fx->emit_y);
+        (void)emit(fx->active, &e, BURST[fx->active].spray);
     }
 }
 
@@ -1008,7 +1018,7 @@ static unsigned advance_effects(uint16_t dt_ms)
     uint32_t t = end - dt_ms;
     unsigned turns;
 
-    if (!fx.entered)
+    if (fx == NULL)
         return 0;
     for (turns = dt_ms + 1u; turns > 0 && t < end; --turns) {
         uint32_t tick = (t / TICK_MS + 1u) * TICK_MS;
@@ -1035,40 +1045,40 @@ static unsigned advance_effects(uint16_t dt_ms)
  * nothing. */
 static void note_pointer(int x, int y)
 {
-    if (fx.pointer_known && x == fx.emit_x && y == fx.emit_y)
+    if (fx->pointer_known && x == fx->emit_x && y == fx->emit_y)
         return;
-    fx.pointer_known = 1;
-    fx.emit_x = x;
-    fx.emit_y = y;
-    if (fx.trail_on) {
-        fx.trail_armed = 1;
-        fx.trail_until = g.clock_ms + POINTER_WINDOW_MS;
+    fx->pointer_known = 1;
+    fx->emit_x = x;
+    fx->emit_y = y;
+    if (fx->trail_on) {
+        fx->trail_armed = 1;
+        fx->trail_until = g.clock_ms + POINTER_WINDOW_MS;
     }
     if (spraying()) {
-        fx.spray_armed = 1;
-        fx.spray_until = g.clock_ms + POINTER_WINDOW_MS;
+        fx->spray_armed = 1;
+        fx->spray_until = g.clock_ms + POINTER_WINDOW_MS;
     }
 }
 
 static void activate(int cell)
 {
     if (cell < BURSTS) {
-        fx.active = cell;
+        fx->active = cell;
         return;
     }
     switch (cell) {
     case CELL_TRAIL:
-        fx.trail_on = !fx.trail_on;
-        fx.trail_armed = 0;
+        fx->trail_on = !fx->trail_on;
+        fx->trail_armed = 0;
         break;
     case CELL_SEED:
         sync_seed();
-        ++fx.seed_bumps;
+        ++fx->seed_bumps;
         reseed();
         break;
     default: {
         int knob = cell - CELL_KNOB;
-        fx.knob[fx.active][knob] = (uint8_t)((knob_of(fx.active, knob) + 1) % KNOB_SIZES[knob]);
+        fx->knob[fx->active][knob] = (uint8_t)((knob_of(fx->active, knob) + 1) % KNOB_SIZES[knob]);
         break;
     }
     }
@@ -1076,8 +1086,8 @@ static void activate(int cell)
 
 static void end_press(void)
 {
-    fx.pressed = 0;
-    fx.spray_armed = 0;
+    fx->pressed = 0;
+    fx->spray_armed = 0;
 }
 
 /* The click gesture every cell shares: a press on the body starts it, its
@@ -1089,11 +1099,11 @@ static int click_event(const rmgui_input_t *in)
     case RMGUI_INPUT_KIND_POINTER_PRESS:
         if (!rect_contains(body_clip(), in->u.pointer.x, in->u.pointer.y))
             return 0;
-        fx.pressed = 1;
-        fx.spray_armed = 0;
+        fx->pressed = 1;
+        fx->spray_armed = 0;
         return 1;
     case RMGUI_INPUT_KIND_POINTER_RELEASE:
-        if (!fx.pressed)
+        if (!fx->pressed)
             return 0;
         end_press();
         if (rect_contains(body_clip(), in->u.pointer.x, in->u.pointer.y) &&
@@ -1101,7 +1111,7 @@ static int click_event(const rmgui_input_t *in)
             emit_burst(in->u.pointer.x, in->u.pointer.y);
         return 1;
     case RMGUI_INPUT_KIND_POINTER_LEAVE:
-        if (!fx.pressed || g.pointer_inside)
+        if (!fx->pressed || g.pointer_inside)
             return 0;
         end_press();
         return 1;
@@ -1114,13 +1124,13 @@ static int event_effects(size_t index, int cell, const rmgui_input_t *in)
 {
     int consumed = 0;
 
-    if (!fx.entered)
+    if (fx == NULL)
         return 0;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_MOVE)
         note_pointer(in->u.pointer.x, in->u.pointer.y);
     if (cell >= 0 && cell < CELL_BUTTON_COUNT) {
         rmgui_input_result_t res =
-            SHOW(rmgui_button_input)(&fx.buttons[cell], node_rect(index), in);
+            SHOW(rmgui_button_input)(&fx->buttons[cell], node_rect(index), in);
         note_result(CELL_NAMES[cell], res);
         if (res.kind == RMGUI_INPUT_RESULT_ACTIVATE)
             activate(cell);
@@ -1132,9 +1142,9 @@ static int event_effects(size_t index, int cell, const rmgui_input_t *in)
 static int push_cell(int cell)
 {
     const rmgui_layout_snapshot_node_t *node;
-    if (!fx.built[cell])
+    if (!fx->built[cell])
         return 0;
-    node = rmgui_layout_snapshot_node(&g.kernel, fx.nodes[cell]);
+    node = rmgui_layout_snapshot_node(&g.kernel, fx->nodes[cell]);
     if (node == NULL || !node->visible)
         return 0;
     return push_hotspot(CELL_NAMES[cell], CELL_NAMES[cell], g.page,
@@ -1144,6 +1154,8 @@ static int push_cell(int cell)
 static int hotspots_effects(void)
 {
     int cell;
+    if (fx == NULL)
+        return 0;
     for (cell = 0; cell <= CELL_BODY; ++cell)
         if (cell != CELL_READOUT && push_cell(cell) != 0)
             return -1;
@@ -1159,7 +1171,7 @@ static uint32_t pools_digest(void)
     size_t i;
 
     for (i = 0; i < POOL_SLOTS; ++i) {
-        const rmgui_particle_t *p = &fx.slots[i];
+        const rmgui_particle_t *p = &fx->slots[i];
         uint32_t v[9] = {(uint32_t)p->x_q16,  (uint32_t)p->y_q16,  (uint32_t)p->vx_q16,
                          (uint32_t)p->vy_q16, (uint32_t)p->spin_turns_q16,
                          (uint32_t)(uint16_t)p->spin_rate | (uint32_t)p->age_ms << 16,
@@ -1185,9 +1197,9 @@ static int positions(char *box, size_t cap)
     size_t i;
 
     for (i = 0; i < POOL_SLOTS; ++i) {
-        int x = floor_px(fx.slots[i].x_q16);
-        int y = floor_px(fx.slots[i].y_q16);
-        if (fx.slots[i].life_ms == 0)
+        int x = floor_px(fx->slots[i].x_q16);
+        int y = floor_px(fx->slots[i].y_q16);
+        if (fx->slots[i].life_ms == 0)
             continue;
         outside += !rect_contains(body, x, y);
         x0 = !seen || x < x0 ? x : x0;
@@ -1222,7 +1234,7 @@ static void live_list(char *out, size_t cap)
 const char *rmgui_showcase_effects_line(void)
 {
     char box[48], live[160], last[64];
-    int b = fx.active;
+    int b;
     int outside;
     unsigned wake;
 
@@ -1230,12 +1242,13 @@ const char *rmgui_showcase_effects_line(void)
         g.line[0] = '\0';
         return g.line;
     }
+    b = fx->active;
     wake = rmgui_showcase_advance(0);
     outside = positions(box, sizeof box);
     live_list(live, sizeof live);
-    if (fx.last_burst >= 0)
+    if (fx->last_burst >= 0)
         (void)snprintf(last, sizeof last, "burst:%s,spawned:%zu,x:%d,y:%d",
-                       POOL_NAMES[fx.last_burst], fx.last_spawned, fx.last_x, fx.last_y);
+                       POOL_NAMES[fx->last_burst], fx->last_spawned, fx->last_x, fx->last_y);
     else
         (void)snprintf(last, sizeof last, "none");
     (void)snprintf(g.line, sizeof g.line,
