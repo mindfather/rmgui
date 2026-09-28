@@ -1,7 +1,7 @@
 /*
  * rmgui_showcase_page_text.c — the TEXT exhibit page: a second font
  * instance, measurement, fitting, prefix widths, the two line breakers, the
- * kernel's paragraph painter and the typography roles.
+ * kernel's paragraph painter, the typography roles and the animated label.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  *
  * Every number on the page is the return value of the library call its
@@ -28,6 +28,8 @@ enum {
     CELL_FLOW,
     CELL_PARAGRAPH,
     CELL_TYPOGRAPHY,
+    CELL_LABEL,
+    CELL_LABEL_POST, /* the Post button: no canvas */
     /* Container ids start here: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
     CONTAINER_BASE = 64
 };
@@ -81,6 +83,48 @@ static int role_px[RMGUI_STYLE_TEXT_COUNT];
  * button's text role set to each role in turn. */
 static rmgui_style_snapshot_t role_probe;
 
+/*
+ * The animated label: a chat line the Post button appends one styled
+ * message to, painted twice (LAND above WIPE) from one text through two
+ * records. A message that would overflow LABEL_CAP bytes or LABEL_RUNS_CAP
+ * runs replaces the whole line. Everything resets when the page is left.
+ */
+#define LABEL_CAP 96
+#define LABEL_RUNS_CAP 24
+#define LABEL_ROWS 4
+#define MESSAGE_PIECES 3
+
+/* Palette roles a label run takes its colour from. */
+typedef enum { INK_TEXT, INK_ACCENT, INK_FOCUS, INK_MUTED } ink_role_t;
+
+typedef struct {
+    const char *text;
+    ink_role_t ink;
+} piece_t;
+
+typedef struct {
+    char text[LABEL_CAP + 1];
+    uint32_t length;
+    uint32_t run_length[LABEL_RUNS_CAP];
+    ink_role_t run_ink[LABEL_RUNS_CAP];
+    unsigned runs;
+} chat_t;
+
+static const char POST_LABEL[] = "Post styled text";
+static const piece_t SEED = {"Post adds a styled message: ", INK_MUTED};
+static const piece_t MESSAGES[][MESSAGE_PIECES] = {
+    {{"Ann: ", INK_ACCENT}, {"runs keep ", INK_TEXT}, {"colour. ", INK_FOCUS}},
+    {{"Bob: ", INK_FOCUS}, {"while they ", INK_TEXT}, {"land. ", INK_ACCENT}},
+    {{"Ann: ", INK_ACCENT}, {"and ", INK_TEXT}, {"wipe. ", INK_FOCUS}},
+};
+#define MESSAGE_COUNT (sizeof MESSAGES / sizeof MESSAGES[0])
+
+static chat_t chat;
+static rmgui_label_glyphs_t label_land, label_wipe;
+static rmgui_button_t post_button;
+static unsigned label_posts;
+static int label_noted;
+
 /* Finalizes font B if it holds a face; its storage stays. */
 static void font_b_fini(void)
 {
@@ -96,6 +140,12 @@ static void leave_text(void)
     font_b_fini();
     free(font_b);
     font_b = NULL;
+    memset(&chat, 0, sizeof chat);
+    memset(&label_land, 0, sizeof label_land);
+    memset(&label_wipe, 0, sizeof label_wipe);
+    memset(&post_button, 0, sizeof post_button);
+    label_posts = 0;
+    label_noted = 0;
 }
 
 /* Load font B from the serif class's font, unless it is loaded already. 0;
@@ -376,6 +426,115 @@ static int build_paragraph(int column)
     return exhibit_node(&text, (int)p, CELL_PARAGRAPH, NULL);
 }
 
+/* ------------------------------------------------------ animated label */
+
+static rmgui_color_t ink_color(ink_role_t ink)
+{
+    switch (ink) {
+    case INK_ACCENT:
+        return g.style.colors.accent;
+    case INK_FOCUS:
+        return g.style.colors.focus;
+    case INK_MUTED:
+        return g.style.colors.text_muted;
+    case INK_TEXT:
+    default:
+        return g.style.colors.text;
+    }
+}
+
+/* `c` as the label the library paints, its runs written to runs[]. */
+static rmgui_label_text_t chat_label(const chat_t *c, rmgui_label_run_t runs[LABEL_RUNS_CAP])
+{
+    rmgui_label_text_t label;
+    unsigned i;
+
+    for (i = 0; i < c->runs; ++i) {
+        runs[i].length = c->run_length[i];
+        runs[i].color = ink_color(c->run_ink[i]);
+    }
+    label.text = c->text;
+    label.length = c->length;
+    label.runs = runs;
+    label.run_count = c->runs;
+    label.color = g.style.colors.text;
+    return label;
+}
+
+/* Append `piece` as one run; 0, or -1 (c unchanged) when it does not fit. */
+static int chat_append(chat_t *c, const piece_t *piece)
+{
+    size_t length = strlen(piece->text);
+
+    if (c->length + length > LABEL_CAP || c->runs == LABEL_RUNS_CAP)
+        return -1;
+    memcpy(c->text + c->length, piece->text, length + 1u);
+    c->length += (uint32_t)length;
+    c->run_length[c->runs] = (uint32_t)length;
+    c->run_ink[c->runs++] = piece->ink;
+    return 0;
+}
+
+/* The next message appended to the line (or replacing it when it would
+ * not fit), recorded in both labels' glyph motion. */
+static void post_message(void)
+{
+    static chat_t next;
+    const piece_t *message = MESSAGES[label_posts % MESSAGE_COUNT];
+    rmgui_label_run_t before_runs[LABEL_RUNS_CAP], after_runs[LABEL_RUNS_CAP];
+    rmgui_label_text_t before, after;
+    unsigned i;
+
+    next = chat;
+    for (i = 0; i < MESSAGE_PIECES; ++i)
+        if (chat_append(&next, &message[i]) != 0)
+            break;
+    if (i < MESSAGE_PIECES) {
+        memset(&next, 0, sizeof next);
+        for (i = 0; i < MESSAGE_PIECES; ++i)
+            (void)chat_append(&next, &message[i]);
+    }
+    before = chat_label(&chat, before_runs);
+    after = chat_label(&next, after_runs);
+    label_noted = SHOW(rmgui_label_glyphs_note)(&label_land, &before, &after);
+    if (label_noted == 0)
+        label_noted = rmgui_label_glyphs_note(&label_wipe, &before, &after);
+    chat = next;
+    ++label_posts;
+    g.structure_dirty = 1;
+    emit_value("change", "label=%u bytes runs=%u", (unsigned)chat.length, chat.runs);
+}
+
+static int build_label(int column)
+{
+    rmgui_layout_node_t button =
+        node_new(node_id(TAG_EXHIBIT, CELL_LABEL_POST), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    rmgui_style_resolved_t rs;
+    size_t p = 0;
+    int moving;
+
+    if (chat.length == 0)
+        (void)chat_append(&chat, &SEED);
+    if (panel(column, 13, "rmgui_label_glyphs_* (animated label)", &p) != 0 ||
+        resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return -1;
+    button.preferred_w = SHOW(rmgui_button_measure)(&g.font, &rs, POST_LABEL, 0).w;
+    button.preferred_h = dpx(TOGGLE_H);
+    button.focusable = 1;
+    if (exhibit_node(&button, (int)p, CELL_LABEL_POST, NULL) != 0 ||
+        add_canvas((int)p, CELL_LABEL,
+                   2 * LABEL_ROWS * rmgui_font_line_height(body_px()) + 3 * dpx(CANVAS_PAD)) != 0)
+        return -1;
+    moving = SHOW(rmgui_label_glyphs_is_moving)(&label_land);
+    if (readout((int)p, 1, "posts %u: %u bytes in %u runs, note = %d", label_posts,
+                (unsigned)chat.length, chat.runs, label_noted) != 0)
+        return -1;
+    return readout((int)p, 1, "LAND (top) %u/%d moving=%d, WIPE %u/%d moving=%d",
+                   (unsigned)label_land.count, RMGUI_FIELD_GLYPHS_CAP, moving,
+                   (unsigned)label_wipe.count, RMGUI_FIELD_GLYPHS_CAP,
+                   rmgui_label_glyphs_is_moving(&label_wipe));
+}
+
 static int build_text(int parent)
 {
     size_t row = 0, a = 0, b = 0, c = 0;
@@ -386,7 +545,7 @@ static int build_text(int parent)
         return -1;
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 1, dpx(ROW_GAP), 1, &a) != 0 ||
         build_font_b((int)a) != 0 || build_sizes((int)a) != 0 ||
-        build_fit((int)a) != 0)
+        build_fit((int)a) != 0 || build_label((int)a) != 0)
         return -1;
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, dpx(ROW_GAP), 1, &b) != 0 ||
         build_prefix((int)b) != 0 || build_dropped((int)b) != 0 ||
@@ -487,6 +646,34 @@ static void paint_typography(rmgui_rect_t clip, int x, int y)
     }
 }
 
+/* The label canvas `rect` split into the LAND half (top) and the WIPE half,
+ * each LABEL_ROWS lines tall and as wide as the canvas's inner width. */
+static void label_halves(rmgui_rect_t rect, rmgui_rect_t *land, rmgui_rect_t *wipe)
+{
+    int pad = dpx(CANVAS_PAD);
+    int h = LABEL_ROWS * rmgui_font_line_height(body_px());
+
+    *land = (rmgui_rect_t){rect.x + pad, rect.y + pad, rect.w - 2 * pad, h};
+    *wipe = (rmgui_rect_t){rect.x + pad, rect.y + 2 * pad + h, rect.w - 2 * pad, h};
+}
+
+/* The line twice, wrapped at the halves' width: through the LAND record in
+ * the top half and the WIPE record in the bottom half. */
+static void paint_label(rmgui_rect_t rect, rmgui_rect_t clip)
+{
+    rmgui_label_run_t runs[LABEL_RUNS_CAP];
+    rmgui_label_text_t label = chat_label(&chat, runs);
+    rmgui_rect_t land, wipe;
+
+    label_halves(rect, &land, &wipe);
+    fill((rmgui_rect_t){rect.x + 1, wipe.y - dpx(CANVAS_PAD) / 2 - 1, rect.w - 2, 1}, clip,
+         g.style.colors.border);
+    SHOW(rmgui_label_glyphs_paint)(&g.fb, &g.font, land, clip, body_px(), land.w, &label,
+                                   &label_land, RMGUI_FIELD_GLYPHS_LAND);
+    rmgui_label_glyphs_paint(&g.fb, &g.font, wipe, clip, body_px(), wipe.w, &label, &label_wipe,
+                             RMGUI_FIELD_GLYPHS_WIPE);
+}
+
 static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
                        int cell)
 {
@@ -501,7 +688,17 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
                                     body_px(), g.style.colors.text);
         return;
     }
+    if (cell == CELL_LABEL_POST) {
+        rmgui_style_resolved_t rs;
+        if (resolve(RMGUI_STYLE_CLASS_BUTTON, post_button.states, &rs) == 0)
+            SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip, POST_LABEL);
+        return;
+    }
     rmgui_draw_rect(&g.fb, clip, g.style.colors.border);
+    if (cell == CELL_LABEL) {
+        paint_label(node->rect, clip);
+        return;
+    }
     if (!font_b_live)
         return;
     switch (cell) {
@@ -528,5 +725,54 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
     }
 }
 
-const page_hooks_t TEXT_PAGE = {build_text, paint_text, NULL, NULL, leave_text, NULL, NULL,
-                                NULL};
+/* ------------------------------------------------------ input, clock */
+
+static int event_text(size_t index, int cell, const rmgui_input_t *in)
+{
+    rmgui_input_result_t r;
+
+    if (cell != CELL_LABEL_POST)
+        return 0;
+    r = SHOW(rmgui_button_input)(&post_button, node_rect(index), in);
+    note_result("text-label", r);
+    if (r.kind == RMGUI_INPUT_RESULT_ACTIVATE)
+        post_message();
+    return r.consumed;
+}
+
+/* The Post button, and the two label halves (not clickable: their rects
+ * are what the receipt names). */
+static int hotspots_text(void)
+{
+    size_t index = 0;
+    rmgui_rect_t land, wipe;
+
+    if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, CELL_LABEL_POST), &index) != 0)
+        return 0;
+    if (push_hotspot("text-label", POST_LABEL, g.page, node_rect(index)) != 0)
+        return -1;
+    if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, CELL_LABEL), &index) != 0)
+        return 0;
+    label_halves(node_rect(index), &land, &wipe);
+    if (push_hotspot("text-label-land", "LAND", g.page, land) != 0)
+        return -1;
+    return push_hotspot("text-label-wipe", "WIPE", g.page, wipe);
+}
+
+/* The labels' glyph motion follows the clock; the readout names the edits
+ * still animating, so the tree is rebuilt when an edit retires. */
+static unsigned advance_text(uint16_t dt_ms)
+{
+    unsigned before = (unsigned)label_land.count + label_wipe.count;
+
+    (void)SHOW(rmgui_label_glyphs_step)(&label_land, dt_ms);
+    (void)rmgui_label_glyphs_step(&label_wipe, dt_ms);
+    if ((unsigned)label_land.count + label_wipe.count != before)
+        g.structure_dirty = 1;
+    return rmgui_label_glyphs_is_moving(&label_land) || rmgui_label_glyphs_is_moving(&label_wipe)
+               ? 1u
+               : 0u;
+}
+
+const page_hooks_t TEXT_PAGE = {build_text, paint_text, event_text, hotspots_text, leave_text,
+                                advance_text, NULL, NULL};
