@@ -13,8 +13,8 @@ the library arranges and paints. Headers and archive agree when
 
     rmgui/core       geom, fb, draw, font, text, style(+schema,KDL),
                      layout kernel, scroll, focus, input, paint
-    rmgui/effects    motion, element motion, layers, particles,
-                     backdrops — built on core's fb/draw/geom
+    rmgui/effects    motion, element motion (+keyed store), layers,
+                     particles, backdrops — built on core's fb/draw/geom
     rmgui/elements   the widget painters (button, choice, slider,
                      dropdown, list row, field, tab, context menu,
                      window frame) — built on core
