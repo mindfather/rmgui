@@ -105,9 +105,20 @@ typedef struct {
     int valid;
 } look_key_t;
 
+/* What a grid canvas's pixels are a function of: the look, its size, the
+ * scale, and the offsets its painter reads from the drift or the springs. */
+typedef struct {
+    uint64_t generation;
+    uint32_t seed;
+    int w, h, scale, motion[4];
+    int valid;
+} canvas_key_t;
+
 /* Page state: entered with the page, dropped when it is left. The palettes
- * are static storage; the tiles and the cache are rmgui_fb_t blocks the page
- * owns. */
+ * are static storage; the tiles and the caches are rmgui_fb_t blocks the
+ * page owns. Each grid canvas's cache is its canvas's size (dpx(CANVAS_H)
+ * tall, one of GRID_COLUMNS columns wide), so together they hold at most
+ * 4 * CELL_GRID_COUNT * dpx(CANVAS_H) * sheet width / GRID_COLUMNS bytes. */
 static struct {
     int entered;
     rmgui_button_t drift_button;
@@ -121,6 +132,8 @@ static struct {
     rmgui_color_t keyword;
     int light; /* the surface is light: glows paint OVER, else ADD */
     rmgui_fb_t far, near, patterns[PATTERNS], cache;
+    rmgui_fb_t canvas[CELL_GRID_COUNT];
+    canvas_key_t canvas_key[CELL_GRID_COUNT];
     size_t nodes[CELL_COUNT];
     int built[CELL_COUNT];
 } bd;
@@ -222,6 +235,8 @@ static size_t heap_bytes(void)
     int i;
     for (i = 0; i < PATTERNS; ++i)
         total += fb_bytes(&bd.patterns[i]);
+    for (i = 0; i < CELL_GRID_COUNT; ++i)
+        total += fb_bytes(&bd.canvas[i]);
     return total;
 }
 
@@ -504,6 +519,8 @@ static void leave_backdrops(void)
     rmgui_fb_free(&bd.near);
     for (i = 0; i < PATTERNS; ++i)
         rmgui_fb_free(&bd.patterns[i]);
+    for (i = 0; i < CELL_GRID_COUNT; ++i)
+        rmgui_fb_free(&bd.canvas[i]);
     memset(&bd, 0, sizeof bd);
 }
 
@@ -681,65 +698,65 @@ static int build_backdrops(int parent)
 
 /* ---------------------------------------------------------------- paint */
 
-/* `tile` over `vis` (a part of `anchor`), its pixel (offset_x, offset_y)
- * at anchor's top-left. */
-static void tile_at(rmgui_rect_t vis, rmgui_rect_t anchor, const rmgui_fb_t *tile, int offset_x,
-                    int offset_y, rmgui_draw_mode_t mode)
+/* `tile` over `vis` (a part of `anchor`) of fb, its pixel (offset_x,
+ * offset_y) at anchor's top-left. */
+static void tile_at(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t anchor, const rmgui_fb_t *tile,
+                    int offset_x, int offset_y, rmgui_draw_mode_t mode)
 {
-    SHOW(rmgui_backdrop_tile)(&g.fb, vis, tile, offset_x + (vis.x - anchor.x),
+    SHOW(rmgui_backdrop_tile)(fb, vis, tile, offset_x + (vis.x - anchor.x),
                               offset_y + (vis.y - anchor.y), mode);
 }
 
 /* The base vignette over `r`: surface at the centre, the rim at the
  * corners. */
-static void paint_vignette(rmgui_rect_t vis, rmgui_rect_t r)
+static void paint_vignette(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
 {
     int hw = r.w / 2;
     int hh = r.h / 2;
-    SHOW(rmgui_backdrop_radial)(&g.fb, vis, r.x + hw, r.y + hh,
+    SHOW(rmgui_backdrop_radial)(fb, vis, r.x + hw, r.y + hh,
                                 isqrt((int64_t)hw * hw + (int64_t)hh * hh) + 1, &bd.base,
                                 RMGUI_DRAW_MODE_OVER);
 }
 
-static void paint_radial(rmgui_rect_t vis, rmgui_rect_t r)
+static void paint_radial(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
 {
-    paint_vignette(vis, r);
-    rmgui_backdrop_radial(&g.fb, vis, r.x + r.w / 3, r.y + r.h / 2, dpx(CELL_GLOW_RADIUS),
-                          &bd.glow, ink_mode());
+    paint_vignette(fb, vis, r);
+    rmgui_backdrop_radial(fb, vis, r.x + r.w / 3, r.y + r.h / 2, dpx(CELL_GLOW_RADIUS), &bd.glow,
+                          ink_mode());
 }
 
 /* The nebula and the grain over the surface, their lattice anchored at r's
  * top-left and shifted by (dx, dy). */
-static void paint_nebula(rmgui_rect_t vis, rmgui_rect_t r, int dx, int dy)
+static void paint_nebula(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r, int dx, int dy)
 {
-    rmgui_fb_fill_rect(&g.fb, vis, with_alpha(g.style.colors.background, 255));
-    SHOW(rmgui_backdrop_noise)(&g.fb, vis, g.seed, cell_log2(NEBULA_CELL), dx - r.x, dy - r.y,
+    rmgui_fb_fill_rect(fb, vis, with_alpha(g.style.colors.background, 255));
+    SHOW(rmgui_backdrop_noise)(fb, vis, g.seed, cell_log2(NEBULA_CELL), dx - r.x, dy - r.y,
                                &bd.nebula, RMGUI_DRAW_MODE_OVER);
-    rmgui_backdrop_noise(&g.fb, vis, g.seed ^ 0x9e3779b9u, cell_log2(GRAIN_CELL), -r.x, -r.y,
+    rmgui_backdrop_noise(fb, vis, g.seed ^ 0x9e3779b9u, cell_log2(GRAIN_CELL), -r.x, -r.y,
                          &bd.grain, RMGUI_DRAW_MODE_OVER);
 }
 
 /* Two nebula layers drifting at different speeds and directions. */
-static void paint_drifting(rmgui_rect_t vis, rmgui_rect_t r)
+static void paint_drifting(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
 {
-    paint_nebula(vis, r, drift_px(NOISE_X_MS), drift_px(NOISE_Y_MS));
-    rmgui_backdrop_noise(&g.fb, vis, g.seed ^ 0x51ed270bu, cell_log2(NEBULA_CELL / 2),
-                         -2 * drift_px(NOISE_X_MS) - r.x, drift_px(NOISE_X_MS) - r.y,
-                         &bd.nebula, RMGUI_DRAW_MODE_OVER);
+    paint_nebula(fb, vis, r, drift_px(NOISE_X_MS), drift_px(NOISE_Y_MS));
+    rmgui_backdrop_noise(fb, vis, g.seed ^ 0x51ed270bu, cell_log2(NEBULA_CELL / 2),
+                         -2 * drift_px(NOISE_X_MS) - r.x, drift_px(NOISE_X_MS) - r.y, &bd.nebula,
+                         RMGUI_DRAW_MODE_OVER);
 }
 
-static void paint_parallax(rmgui_rect_t vis, rmgui_rect_t r)
+static void paint_parallax(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
 {
     int far_x, far_y, near_x, near_y;
     parallax(&far_x, &far_y, &near_x, &near_y);
-    paint_vignette(vis, r);
-    tile_at(vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
-    tile_at(vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
+    paint_vignette(fb, vis, r);
+    tile_at(fb, vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
+    tile_at(fb, vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
 }
 
 /* Three bands: stripes scrolling left, a checker scrolling diagonally,
  * dots over a tinted ground scrolling up. */
-static void paint_tiles(rmgui_rect_t vis, rmgui_rect_t r)
+static void paint_tiles(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
 {
     int d = drift_px(PATTERN_MS);
     int band_h = r.h / 3;
@@ -752,17 +769,17 @@ static void paint_tiles(rmgui_rect_t vis, rmgui_rect_t r)
         if (in.w <= 0 || in.h <= 0)
             continue;
         if (i == PATTERN_DOTS)
-            rmgui_fb_fill_rect(&g.fb, in,
+            rmgui_fb_fill_rect(fb, in,
                                mix(with_alpha(g.style.colors.background, 255),
                                    with_alpha(g.style.colors.text, 255), 6));
-        tile_at(in, band, &bd.patterns[i], i == PATTERN_DOTS ? 0 : d,
+        tile_at(fb, in, band, &bd.patterns[i], i == PATTERN_DOTS ? 0 : d,
                 i == PATTERN_STRIPES ? 0 : d, RMGUI_DRAW_MODE_OVER);
     }
 }
 
 /* One ramp: `pal` across `band`, a tick at each of the `count` stops `at`. */
-static void paint_ramp(rmgui_rect_t vis, rmgui_rect_t band, const rmgui_backdrop_palette_t *pal,
-                       const uint8_t *at, size_t count)
+static void paint_ramp(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t band,
+                       const rmgui_backdrop_palette_t *pal, const uint8_t *at, size_t count)
 {
     int span = band.w > 1 ? band.w - 1 : 1;
     int x;
@@ -771,7 +788,7 @@ static void paint_ramp(rmgui_rect_t vis, rmgui_rect_t band, const rmgui_backdrop
     for (x = 0; x < band.w; ++x) {
         rmgui_rect_t column = rmgui_rect_intersect((rmgui_rect_t){band.x + x, band.y, 1, band.h}, vis);
         if (column.w > 0 && column.h > 0)
-            rmgui_fb_fill_rect(&g.fb, column, pal->colors[x * 255 / span]);
+            rmgui_fb_fill_rect(fb, column, pal->colors[x * 255 / span]);
     }
     for (i = 0; i < count; ++i) {
         rmgui_rect_t tick = rmgui_rect_intersect(
@@ -779,27 +796,31 @@ static void paint_ramp(rmgui_rect_t vis, rmgui_rect_t band, const rmgui_backdrop
                            dpx(TICK_H)},
             vis);
         if (tick.w > 0 && tick.h > 0)
-            rmgui_draw_fill_rect(&g.fb, tick, g.style.colors.text);
+            rmgui_draw_fill_rect(fb, tick, g.style.colors.text);
     }
 }
 
-static void paint_ramps(rmgui_rect_t vis, rmgui_rect_t r)
+/* Band `i` of the ramps canvas `r`, top to bottom: base, focus, syntax. */
+static rmgui_rect_t ramp_band(rmgui_rect_t r, int i)
 {
     int gap = dpx(RAMP_GAP);
     int band_h = (r.h - 2 * gap) / 3;
-    rmgui_rect_t band = {r.x, r.y, r.w, band_h};
+    rmgui_rect_t band = {r.x, r.y + i * (band_h + gap), r.w, band_h};
+    if (i == 2)
+        band.h = r.y + r.h - band.y;
+    return band;
+}
 
-    paint_ramp(vis, band, &bd.base, BASE_AT, 3);
-    band.y += band_h + gap;
-    paint_ramp(vis, band, &bd.focus_ramp, FOCUS_AT, 3);
-    band.y += band_h + gap;
-    band.h = r.y + r.h - band.y;
-    paint_ramp(vis, band, &bd.syntax_ramp, SYNTAX_AT, 6);
+static void paint_ramps(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
+{
+    paint_ramp(fb, vis, ramp_band(r, 0), &bd.base, BASE_AT, 3);
+    paint_ramp(fb, vis, ramp_band(r, 1), &bd.focus_ramp, FOCUS_AT, 3);
+    paint_ramp(fb, vis, ramp_band(r, 2), &bd.syntax_ramp, SYNTAX_AT, 6);
 }
 
 /* The same glow and near stars over the surface-to-text ramp, OVER left
  * and ADD right. */
-static void paint_blend(rmgui_rect_t vis, rmgui_rect_t r)
+static void paint_blend(rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
 {
     static const rmgui_draw_mode_t MODES[2] = {RMGUI_DRAW_MODE_OVER, RMGUI_DRAW_MODE_ADD};
     int half = r.w / 2;
@@ -812,10 +833,10 @@ static void paint_blend(rmgui_rect_t vis, rmgui_rect_t r)
         rmgui_rect_t in = rmgui_rect_intersect(side, vis);
         if (in.w <= 0 || in.h <= 0)
             continue;
-        paint_ramp(in, side, &bd.focus_ramp, FOCUS_AT, 0);
-        rmgui_backdrop_radial(&g.fb, in, side.x + side.w / 2, side.y + side.h / 2,
+        paint_ramp(fb, in, side, &bd.focus_ramp, FOCUS_AT, 0);
+        rmgui_backdrop_radial(fb, in, side.x + side.w / 2, side.y + side.h / 2,
                               dpx(CELL_GLOW_RADIUS), &bd.glow, MODES[i]);
-        tile_at(in, side, &bd.near, 0, 0, MODES[i]);
+        tile_at(fb, in, side, &bd.near, 0, 0, MODES[i]);
     }
 }
 
@@ -827,9 +848,9 @@ static void paint_scene(rmgui_rect_t vis, rmgui_rect_t r)
     if (sync_cache(r.w, r.h) != 0)
         return;
     parallax(&far_x, &far_y, &near_x, &near_y);
-    tile_at(vis, r, &bd.cache, 0, 0, RMGUI_DRAW_MODE_OVER);
-    tile_at(vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
-    tile_at(vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
+    tile_at(&g.fb, vis, r, &bd.cache, 0, 0, RMGUI_DRAW_MODE_OVER);
+    tile_at(&g.fb, vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
+    tile_at(&g.fb, vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
     if (glow_at(&gx, &gy))
         rmgui_backdrop_radial(&g.fb, vis, gx, gy, dpx(GLOW_RADIUS), &bd.glow, ink_mode());
 }
@@ -844,42 +865,192 @@ static void paint_drift_button(const rmgui_layout_snapshot_node_t *node)
         rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, DRIFT_LABEL);
 }
 
-static void paint_canvas(int cell, rmgui_rect_t vis, rmgui_rect_t r)
+/* Grid canvas `cell` over `vis` (a part of r) of fb. */
+static void paint_cell(int cell, rmgui_fb_t *fb, rmgui_rect_t vis, rmgui_rect_t r)
 {
     switch (cell) {
     case CELL_RADIAL:
-        paint_radial(vis, r);
+        paint_radial(fb, vis, r);
         break;
     case CELL_NOISE:
-        paint_nebula(vis, r, 0, 0);
+        paint_nebula(fb, vis, r, 0, 0);
         break;
     case CELL_DRIFTING:
-        paint_drifting(vis, r);
+        paint_drifting(fb, vis, r);
         break;
     case CELL_PARALLAX:
-        paint_parallax(vis, r);
+        paint_parallax(fb, vis, r);
         break;
     case CELL_TILES:
-        paint_tiles(vis, r);
+        paint_tiles(fb, vis, r);
         break;
     case CELL_RAMPS:
-        paint_ramps(vis, r);
+        paint_ramps(fb, vis, r);
         break;
     default:
-        paint_blend(vis, r);
+        paint_blend(fb, vis, r);
         break;
+    }
+}
+
+static canvas_key_t canvas_key(int cell, rmgui_rect_t r)
+{
+    canvas_key_t key;
+    memset(&key, 0, sizeof key);
+    key.generation = bd.look.generation;
+    key.seed = bd.look.seed;
+    key.w = r.w;
+    key.h = r.h;
+    key.scale = g.scale_percent;
+    key.valid = 1;
+    if (cell == CELL_DRIFTING) {
+        key.motion[0] = drift_px(NOISE_X_MS);
+        key.motion[1] = drift_px(NOISE_Y_MS);
+    } else if (cell == CELL_PARALLAX) {
+        parallax(&key.motion[0], &key.motion[1], &key.motion[2], &key.motion[3]);
+    } else if (cell == CELL_TILES) {
+        key.motion[0] = drift_px(PATTERN_MS);
+    }
+    return key;
+}
+
+static int same_key(const canvas_key_t *a, const canvas_key_t *b)
+{
+    int i;
+    for (i = 0; i < 4; ++i)
+        if (a->motion[i] != b->motion[i])
+            return 0;
+    return a->valid && b->valid && a->generation == b->generation && a->seed == b->seed &&
+           a->w == b->w && a->h == b->h && a->scale == b->scale;
+}
+
+/* Copies `area` of g.fb from the cache of the canvas at r, whose pixel
+ * (0, 0) is r's top-left. */
+static void copy_canvas(rmgui_rect_t area, rmgui_rect_t r, const rmgui_fb_t *cache)
+{
+    rmgui_rect_t in = rmgui_rect_intersect(rmgui_rect_intersect(area, r),
+                                           (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    int y;
+    if (in.w <= 0 || in.h <= 0)
+        return;
+    for (y = in.y; y < in.y + in.h; ++y)
+        memcpy(g.fb.pixels +
+                   ((size_t)y * (size_t)g.fb.width + (size_t)in.x) * RMGUI_FB_BYTES_PER_PIXEL,
+               cache->pixels + ((size_t)(y - r.y) * (size_t)cache->width + (size_t)(in.x - r.x)) *
+                                   RMGUI_FB_BYTES_PER_PIXEL,
+               (size_t)in.w * RMGUI_FB_BYTES_PER_PIXEL);
+}
+
+/*
+ * A grid canvas, from its cache. Every canvas painter's first write to each
+ * pixel it writes is a store (an opaque vignette, fill, ramp column or
+ * pattern), and every later write is a function of that pixel alone, so the
+ * canvas painted into its own fb and copied is the canvas painted in place.
+ * The painters write every pixel of r but the ramps, which write their three
+ * bands; a ramp's ticks stay inside its band only when the band is at least
+ * dpx(TICK_H) tall, else the ramps paint in place, as does any canvas whose
+ * cache cannot be had.
+ */
+static void paint_canvas(int cell, rmgui_rect_t vis, rmgui_rect_t r)
+{
+    rmgui_fb_t *cache = &bd.canvas[cell];
+    canvas_key_t key = canvas_key(cell, r);
+    int i;
+
+    if (cell == CELL_RAMPS && (ramp_band(r, 0).h < dpx(TICK_H) || ramp_band(r, 2).h < dpx(TICK_H))) {
+        paint_cell(cell, &g.fb, vis, r);
+    } else if (!same_key(&key, &bd.canvas_key[cell]) &&
+               (cache->width != r.w || cache->height != r.h) &&
+               rmgui_fb_resize(cache, r.w, r.h) != 0) {
+        bd.canvas_key[cell].valid = 0;
+        paint_cell(cell, &g.fb, vis, r);
+    } else {
+        if (!same_key(&key, &bd.canvas_key[cell])) {
+            paint_cell(cell, cache, (rmgui_rect_t){0, 0, r.w, r.h}, (rmgui_rect_t){0, 0, r.w, r.h});
+            bd.canvas_key[cell] = key;
+        }
+        if (cell != CELL_RAMPS)
+            copy_canvas(vis, r, cache);
+        for (i = 0; cell == CELL_RAMPS && i < 3; ++i)
+            copy_canvas(rmgui_rect_intersect(ramp_band(r, i), vis), r, cache);
     }
     if (rect_inside(r, vis))
         rmgui_draw_rect(&g.fb, r, g.style.colors.border);
 }
 
-/* A card's panel: the surface, mostly opaque, so the scene shows through. */
-static void paint_card(const rmgui_layout_snapshot_node_t *node)
+/* The panel's rounded fill over the rows [row0, row1) of g.fb only: the
+ * fill drawn into a view of those rows, rect shifted with them, so every
+ * row keeps its distance from rect's edges. */
+static void panel_rows(rmgui_rect_t rect, int radius, rmgui_color_t color, int row0, int row1)
 {
+    rmgui_fb_t rows;
+    row0 = row0 > 0 ? row0 : 0;
+    row1 = row1 < g.fb.height ? row1 : g.fb.height;
+    if (row0 >= row1)
+        return;
+    rows.width = g.fb.width;
+    rows.height = row1 - row0;
+    rows.pixels = g.fb.pixels + (size_t)row0 * (size_t)g.fb.width * RMGUI_FB_BYTES_PER_PIXEL;
+    rect.y -= row0;
+    rmgui_draw_fill_rounded(&rows, rect, radius, color);
+}
+
+/* The canvas of grid card `cell` when the canvas paint that follows the
+ * card stores every pixel of its rect (every canvas but the ramps, whose
+ * gaps show the card; see paint_canvas): whole, visible and inside the
+ * card `card`. 0 otherwise. */
+static int covering_canvas(int cell, rmgui_rect_t card, rmgui_rect_t *out)
+{
+    const rmgui_layout_snapshot_node_t *canvas;
+    int i = cell - CELL_CARD;
+    if (i < 0 || i >= CELL_GRID_COUNT || i == CELL_RAMPS || !bd.built[i])
+        return 0;
+    canvas = rmgui_layout_snapshot_node(&g.kernel, bd.nodes[i]);
+    if (canvas == NULL || !canvas->visible || canvas->rect.w <= 0 || canvas->rect.h <= 0 ||
+        !rect_inside(canvas->rect, canvas->clip) || !rect_inside(canvas->rect, card))
+        return 0;
+    *out = canvas->rect;
+    return 1;
+}
+
+/*
+ * A card's panel: the surface, mostly opaque, so the scene shows through.
+ * Beside a covering canvas the panel is the same blend, per pixel, as the
+ * whole rounded fill: the rows off the canvas and the corner rows are that
+ * fill, the rest of the canvas's rows (inset 0) are plain fills left and
+ * right of it, and the canvas's own pixels are left to the canvas.
+ */
+static void paint_card(const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    rmgui_rect_t r = node->rect, hole;
     rmgui_color_t panel = g.style.colors.background;
+    int radius = dpx(CARD_RADIUS);
+    int shorter = r.w < r.h ? r.w : r.h;
+    /* The rows fill_rounded insets: radius clamped to half the shorter side. */
+    int corner = radius < shorter / 2 ? radius : shorter / 2;
+    int top, bottom;
+
     panel.a = 214;
-    if (rect_inside(node->rect, node->clip))
-        rmgui_draw_fill_rounded(&g.fb, node->rect, dpx(CARD_RADIUS), panel);
+    if (!rect_inside(r, node->clip))
+        return;
+    corner = corner > 0 ? corner : 0;
+    if (!covering_canvas(cell, r, &hole)) {
+        rmgui_draw_fill_rounded(&g.fb, r, radius, panel);
+        return;
+    }
+    top = hole.y > r.y + corner ? hole.y : r.y + corner;
+    bottom = hole.y + hole.h < r.y + r.h - corner ? hole.y + hole.h : r.y + r.h - corner;
+    if (top >= bottom) {
+        rmgui_draw_fill_rounded(&g.fb, r, radius, panel);
+        return;
+    }
+    panel_rows(r, radius, panel, r.y, top);
+    rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){r.x, top, hole.x - r.x, bottom - top}, panel);
+    rmgui_draw_fill_rect(&g.fb,
+                         (rmgui_rect_t){hole.x + hole.w, top, r.x + r.w - hole.x - hole.w,
+                                        bottom - top},
+                         panel);
+    panel_rows(r, radius, panel, bottom, r.y + r.h);
 }
 
 static void paint_backdrops(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
@@ -898,7 +1069,7 @@ static void paint_backdrops(size_t index, const rmgui_layout_snapshot_node_t *no
     if (cell == CELL_SCENE)
         paint_scene(vis, node->rect);
     else if (cell >= CELL_INTRO_CARD)
-        paint_card(node);
+        paint_card(node, cell);
     else
         paint_canvas(cell, vis, node->rect);
 }

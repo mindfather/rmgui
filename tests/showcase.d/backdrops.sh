@@ -52,6 +52,31 @@ cmp -s "$out/bd-scheme-entered.raw" "$out/bd-scheme-switched.raw" ||
     fail "x-bd-scheme: a scheme picked on the page paints another backdrop than entering under it"
 rm -f "$out"/bd-scheme-*.raw
 
+# x-bd-canvas-cache: with Drift on and the pointer moving the springs, the
+# scene paints what a run painting its canvases afresh paints: the second
+# run's scheme round trip rebuilds every cached canvas at the last frame,
+# and the scene's rows (the status band below it differs) must match.
+# Catches a canvas cache that misses an input its pixels depend on (the
+# drift offsets, the parallax springs) and keeps a stale canvas.
+for run in warm fresh; do
+    again=
+    [ "$run" = fresh ] && again="--scheme solarized-light --scheme gruvbox-dark"
+    # shellcheck disable=SC2086
+    show "x-bd-canvas-cache-$run" --scheme gruvbox-dark --page 17 --pointer drift --press \
+        --release --pointer scene --pointer @-150,20 --advance 900 $again --receipt \
+        --sheet "$out/bd-canvas-$run.raw" || fail "x-bd-canvas-cache did not run"
+done
+# shellcheck disable=SC2046
+set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=scene .*rect=[0-9]*,\([0-9]*\),[0-9]*,\([0-9]*\) .*/\1 \2/p' \
+    "$out/x-bd-canvas-cache-warm.txt" | head -n 1)
+sheet_w=$(sed -n 's/^rmgui-showcase: target=[a-z-]* size=\([0-9]*\)x.*/\1/p' \
+    "$out/x-bd-canvas-cache-warm.txt" | head -n 1)
+[ "$#" = 2 ] && [ -n "$sheet_w" ] &&
+    cmp -s -i $(($1 * sheet_w * 4)) -n $(($2 * sheet_w * 4)) "$out/bd-canvas-warm.raw" \
+        "$out/bd-canvas-fresh.raw" ||
+    fail "x-bd-canvas-cache: rows $1..+$2 of a ${sheet_w}-px sheet differ between cached and fresh canvases"
+rm -f "$out"/bd-canvas-*.raw
+
 # x-bd-drift: Drift scrolls the stars on the clock, the near tile exactly
 # twice as fast, and wakes the host while on; off, with the pointer at
 # rest, the page idles and the stars stay where drift left them. At scale
