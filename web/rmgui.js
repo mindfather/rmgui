@@ -319,10 +319,12 @@
       importer.click();
     }
 
-    /* Every event hands its input to the host, then asks for one frame. Only
-     * the primary button is a pointer button; the secondary one is the
-     * context click, and the browser's own menu never opens over the sheet.
-     * The modifiers ride with every pointer event. */
+    /* Every event hands its input to the host, then asks for one frame. The
+     * primary button is the pointer button; the middle one pans the
+     * scrollable under it (the browser's autoscroll never starts over the
+     * sheet); the secondary one is the context click, and the browser's own
+     * menu never opens over the sheet. The modifiers ride with every pointer
+     * event. */
     canvas.addEventListener('mousemove', function (event) {
       var point = at(event);
       module._rmgui_showcase_pointer_mods(modsOf(event));
@@ -332,6 +334,12 @@
     canvas.addEventListener('mousedown', function (event) {
       var point = at(event);
       canvas.focus();
+      if (event.button === 1) {
+        event.preventDefault();
+        module._rmgui_showcase_pointer_middle(point.x, point.y, 1);
+        settle();
+        return;
+      }
       if (event.button !== 0) return;
       module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 1);
@@ -339,6 +347,11 @@
     });
     canvas.addEventListener('mouseup', function (event) {
       var point = at(event);
+      if (event.button === 1) {
+        module._rmgui_showcase_pointer_middle(point.x, point.y, 0);
+        settle();
+        return;
+      }
       if (event.button !== 0) return;
       module._rmgui_showcase_pointer_mods(modsOf(event));
       module._rmgui_showcase_pointer_button(point.x, point.y, 0);

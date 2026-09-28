@@ -551,10 +551,11 @@ static int is_live_node(int index)
 }
 
 /* The SELECTED demonstration bit a completed activation of the live element
- * toggles, on every page whose element does not own a selection. */
+ * toggles, on every page whose element does not own a selection. A DISABLED
+ * live element is never activated, so nothing toggles. */
 static void toggle_live_selected(void)
 {
-    if (live_class() != RMGUI_STYLE_CLASS_CHOICE)
+    if (live_class() != RMGUI_STYLE_CLASS_CHOICE && !g.live_disabled)
         g.live_selected = !g.live_selected;
 }
 
@@ -587,6 +588,167 @@ static void route_move(int x, int y, int covered)
         (void)deliver(target, cell_id, &in);
 }
 
+/* ------------------------------------------------------------ panning */
+
+/* The panes the page offered this frame (valid while offer_serial is the
+ * current g.frame_serial), and the pan the middle button holds: the kernel
+ * SCROLL node by id, or an offered pane (node_id 0), with the pointer and
+ * both offsets at the press. */
+static struct {
+    size_t node;
+    rmgui_scroll_t *scroll;
+} offers[PAN_OFFER_CAP];
+static size_t offer_count;
+static unsigned offer_serial;
+static struct {
+    int held;
+    uint64_t node_id;
+    rmgui_scroll_t *pane;
+    int x, y, offset_x, offset_y;
+} pan;
+
+int pan_offer(size_t index, rmgui_scroll_t *scroll)
+{
+    if (offer_serial != g.frame_serial) {
+        offer_serial = g.frame_serial;
+        offer_count = 0;
+    }
+    if (offer_count >= PAN_OFFER_CAP)
+        return -1;
+    offers[offer_count].node = index;
+    offers[offer_count].scroll = scroll;
+    ++offer_count;
+    return 0;
+}
+
+/* The pane offered this frame for node `index`, or NULL. */
+static rmgui_scroll_t *offered_at(size_t index)
+{
+    size_t i;
+    if (offer_serial != g.frame_serial)
+        return NULL;
+    for (i = 0; i < offer_count; ++i) {
+        if (offers[i].node == index)
+            return offers[i].scroll;
+    }
+    return NULL;
+}
+
+/* 1 when `scroll` is still offered this frame. */
+static int is_offered(const rmgui_scroll_t *scroll)
+{
+    size_t i;
+    if (offer_serial != g.frame_serial)
+        return 0;
+    for (i = 0; i < offer_count; ++i) {
+        if (offers[i].scroll == scroll)
+            return 1;
+    }
+    return 0;
+}
+
+/* The kernel's scroll state of node `index`; NULL for a node without one. */
+static rmgui_scroll_t *kernel_scroll(size_t index)
+{
+    uint16_t handle = node_declared(index).scroll;
+    return handle != 0 ? rmgui_layout_scroll_state(&g.kernel, handle) : NULL;
+}
+
+static int can_scroll(const rmgui_scroll_t *s)
+{
+    return s != NULL && (rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_X) > 0 ||
+                         rmgui_scroll_max_offset(s, RMGUI_SCROLL_AXES_Y) > 0);
+}
+
+/* Grabs the scrollable nearest the frontmost published node under (x, y):
+ * that node or its nearest ancestor with an offered pane or a kernel scroll
+ * state that has room to scroll. 1 when the pan now holds one. */
+static int pan_grab(int x, int y)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t i;
+    int index;
+
+    if (snapshot == NULL)
+        return 0;
+    for (i = snapshot->paint_count; i-- > 0;) {
+        if (rmgui_layout_contains(&snapshot->nodes[snapshot->paint_order[i]], x, y))
+            break;
+    }
+    if (i >= snapshot->paint_count)
+        return 0;
+    for (index = (int)snapshot->paint_order[i]; index >= 0;
+         index = rmgui_layout_links(&g.kernel, (size_t)index).parent) {
+        rmgui_scroll_t *pane = offered_at((size_t)index);
+        rmgui_scroll_t *s = pane != NULL ? pane : kernel_scroll((size_t)index);
+        if (!can_scroll(s))
+            continue;
+        pan.held = 1;
+        pan.node_id = pane != NULL ? 0u : snapshot->nodes[index].id;
+        pan.pane = pane;
+        pan.x = x;
+        pan.y = y;
+        pan.offset_x = s->offset_x;
+        pan.offset_y = s->offset_y;
+        return 1;
+    }
+    return 0;
+}
+
+/* The held pan's scroll state, re-found now (a rebuild renumbers nodes);
+ * NULL once its node left the tree or its pane is no longer offered. */
+static rmgui_scroll_t *pan_scroll(void)
+{
+    size_t index;
+    if (pan.node_id == 0)
+        return is_offered(pan.pane) ? pan.pane : NULL;
+    if (rmgui_layout_find(&g.kernel, pan.node_id, &index) != 0)
+        return NULL;
+    return kernel_scroll(index);
+}
+
+/* One axis follows the pointer: its offset at the press minus `travel`,
+ * clamped to [0, max]. */
+static void pan_axis(rmgui_scroll_t *s, rmgui_scroll_axes_t axis, int from,
+                     int64_t travel)
+{
+    int64_t target = (int64_t)from - travel;
+    int max = rmgui_scroll_max_offset(s, axis);
+    (void)rmgui_scroll_set_offset(s, axis,
+                                  (int)(target < 0 ? 0 : target > max ? max : target));
+}
+
+/* A move while the middle button holds a pan drags its content; 1 when it
+ * did (the move then reaches no element). A pan whose scrollable is gone
+ * is let go. */
+static int pan_move(int x, int y)
+{
+    rmgui_scroll_t *s;
+    if (!pan.held)
+        return 0;
+    s = pan_scroll();
+    if (s == NULL) {
+        pan.held = 0;
+        return 0;
+    }
+    pan_axis(s, RMGUI_SCROLL_AXES_X, pan.offset_x, (int64_t)x - pan.x);
+    pan_axis(s, RMGUI_SCROLL_AXES_Y, pan.offset_y, (int64_t)y - pan.y);
+    return 1;
+}
+
+void rmgui_showcase_pointer_middle(int x, int y, int down)
+{
+    if (!g.ready)
+        return;
+    rmgui_showcase_pointer_move(x, y);
+    if (!down) {
+        pan.held = 0;
+        return;
+    }
+    if (!pan.held && !g.pointer_down)
+        (void)pan_grab(x, y);
+}
+
 void rmgui_showcase_pointer_move(int x, int y)
 {
     rmgui_input_t in = pointer_event(RMGUI_INPUT_KIND_POINTER_MOVE, x, y);
@@ -596,6 +758,8 @@ void rmgui_showcase_pointer_move(int x, int y)
     g.pointer_x = x;
     g.pointer_y = y;
     g.pointer_inside = x >= 0 && y >= 0 && x < g.fb.width && y < g.fb.height;
+    if (pan_move(x, y))
+        return;
     if (g.press_node >= 0 && g.roles[g.press_node].role == ROLE_VAR_TRACK) {
         drag_track(g.press_node, x);
         return;
@@ -662,6 +826,10 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
             drag_track(hit, x);
         else if (deliver(target, cell_id, &in).kind == RMGUI_INPUT_RESULT_REFUSED)
             anim_refuse(hit);
+        /* A DISABLED live element holds no press: the release that follows
+         * is a click on nothing, which neither focuses nor activates it. */
+        if (target == TARGET_LIVE && g.live_disabled)
+            end_page_press(1);
         return;
     }
     g.pointer_down = 0;
@@ -702,6 +870,7 @@ void rmgui_showcase_pointer_leave(void)
     (void)settings_pointer(&in);
     g.pointer_inside = 0;
     g.pointer_down = 0;
+    pan.held = 0;
     g.hover_node = -1;
     g.press_node = -1;
     g.hover_target = g.press_target = TARGET_NONE;

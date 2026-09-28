@@ -15,8 +15,8 @@
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
  *   rmgui_showcase_desktop.c    the window-frame desktop preview
  *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
- *                               OVERLAY ABOUT DOCUMENT MOTION EFFECTS
- *                               BACKDROPS)
+ *                               OVERLAY DOCUMENT MOTION EFFECTS BACKDROPS
+ *                               ABOUT)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
  *   rmgui_showcase_anim.c       interaction motion of every interactive element
@@ -1150,5 +1150,15 @@ rmgui_rect_t node_rect(size_t index);
 void part_rects(role_kind_t role, spec_purpose_t purpose, rmgui_rect_t *parts,
                 size_t count);
 rmgui_input_t pointer_event(rmgui_input_kind_t kind, int x, int y);
+/*
+ * Offers the host-painted pane `scroll`, painted in node `index`, to
+ * middle-button panning for the current frame: a middle press whose
+ * frontmost node under the pointer is `index` (or inside it) drags `scroll`.
+ * Called from a page's hotspots hook, every frame the pane is shown; the
+ * offer lapses at the next frame. `scroll` must be static storage. 0, or -1
+ * when PAN_OFFER_CAP panes were already offered this frame.
+ */
+#define PAN_OFFER_CAP 4
+int pan_offer(size_t index, rmgui_scroll_t *scroll);
 
 #endif /* RMGUI_SHOWCASE_INTERNAL_H */

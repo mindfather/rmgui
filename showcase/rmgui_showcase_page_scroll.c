@@ -624,8 +624,9 @@ static int push_thumb(const rmgui_scroll_t *s, rmgui_scroll_axes_t axis)
                         "", g.page, bar->thumb);
 }
 
-/* After arrange, lay out the independent host pane against its full rect;
- * then publish each viewport and actual X/Y thumb independently. */
+/* After arrange, lay out the independent host pane against its full rect and
+ * offer it to middle-button panning; then publish each viewport and actual
+ * X/Y thumb independently. */
 static int scroll_hotspots(void)
 {
     rmgui_rect_t r = node_rect(cell_nodes[CELL_HOST]);
@@ -642,7 +643,8 @@ static int scroll_hotspots(void)
                          g.page, node_rect(cell_nodes[PANES[i].cell])) != 0)
             return -1;
     }
-    if (push_hotspot("scroll-pane",
+    if (pan_offer(cell_nodes[CELL_HOST], &host) != 0 ||
+        push_hotspot("scroll-pane",
                      state_label(pane_labels[PANE_COUNT],
                                  sizeof pane_labels[PANE_COUNT], &host),
                      g.page, r) != 0 ||
