@@ -630,6 +630,8 @@ static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
         !clip_span((int64_t)clip.top - y, (int64_t)clip.bottom - y,
                    glyph->height, &r0, &r1))
         return;
+    const uint8_t opaque[RMGUI_FB_BYTES_PER_PIXEL] = {color.r, color.g,
+                                                      color.b, 255};
     for (int row = r0; row < r1; ++row) {
         const unsigned char *src = pixels + (size_t)row * stride;
         uint8_t *px = fb->pixels +
@@ -639,9 +641,14 @@ static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
             unsigned coverage = src[col];
             if (coverage == 0)
                 continue;
-            uint8_t alpha = (uint8_t)((coverage * color.a + 127u) / 255u);
-            if (alpha != 0)
-                blend_over(px, color.r, color.g, color.b, alpha);
+            /* (coverage * 255 + 127) / 255 == coverage. */
+            unsigned alpha = color.a == 255
+                                 ? coverage
+                                 : (coverage * color.a + 127u) / 255u;
+            if (alpha == 255)
+                memcpy(px, opaque, sizeof opaque);
+            else if (alpha != 0)
+                blend_over(px, color.r, color.g, color.b, (uint8_t)alpha);
         }
     }
 }

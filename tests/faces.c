@@ -13,7 +13,9 @@
  * element staying silent, a tab or field disabled mid-press, tab HOME/END
  * skipping disabled tabs, a window drag stopping at its minimum and bounds,
  * a button acting on keys it was never given FOCUS_IN for, and an ellipsized
- * text leaf painting glyphs the font has.
+ * text leaf painting glyphs the font has. The blend checks hold translucent
+ * fills and glyph draws over noise to the per-channel straight-over rule,
+ * bit for bit, against a reference loop.
  *
  * usage: faces <font.ttf>
  */
@@ -1071,6 +1073,213 @@ static void check_disabled_refusal(void)
            tab.selected);
 }
 
+/* xorshift32: the blend checks' deterministic noise. */
+static uint32_t noise_next(uint32_t *state)
+{
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void fill_noise(rmgui_fb_t *fb, uint32_t *state)
+{
+    size_t bytes = (size_t)fb->width * (size_t)fb->height *
+                   RMGUI_FB_BYTES_PER_PIXEL;
+    for (size_t i = 0; i < bytes; ++i)
+        fb->pixels[i] = (uint8_t)(noise_next(state) >> 24);
+}
+
+/* The straight-over rule of draw.h on one pixel, one channel at a time:
+ * round(n / 255) is (n + 127) / 255 because 255 is odd. */
+static void reference_over(uint8_t *px, rmgui_color_t c)
+{
+    unsigned inverse = 255u - c.a;
+    px[0] = (uint8_t)((c.a * c.r + inverse * px[0] + 127u) / 255u);
+    px[1] = (uint8_t)((c.a * c.g + inverse * px[1] + 127u) / 255u);
+    px[2] = (uint8_t)((c.a * c.b + inverse * px[2] + 127u) / 255u);
+    px[3] = (uint8_t)(c.a + (inverse * px[3] + 127u) / 255u);
+}
+
+/* The half-open range [lo, lo + extent) clipped to [0, limit). */
+static void clip_range(long long lo, long long extent, int limit,
+                       int *first, int *end)
+{
+    long long hi = lo + extent;
+    *first = (int)(lo < 0 ? 0 : lo > limit ? limit : lo);
+    *end = (int)(hi < *first ? *first : hi > limit ? limit : hi);
+}
+
+/* 1 when rmgui_draw_fill_rect over noise leaves exactly reference_over on
+ * every pixel of rect inside fb and every other pixel untouched. */
+static int fill_matches(rmgui_fb_t *fb, uint8_t *expected, rmgui_rect_t rect,
+                        rmgui_color_t color, uint32_t *state)
+{
+    int x0, x1, y0, y1;
+    fill_noise(fb, state);
+    snapshot(fb, expected);
+    rmgui_draw_fill_rect(fb, rect, color);
+    clip_range(rect.x, rect.w, fb->width, &x0, &x1);
+    clip_range(rect.y, rect.h, fb->height, &y0, &y1);
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+            reference_over(&expected[((size_t)y * fb->width + x) * 4u], color);
+    return !differs(fb, expected);
+}
+
+/*
+ * Translucent fills match the per-channel straight-over rule bit for bit:
+ * every boundary alpha over extreme sources, on rects of odd and even width
+ * and start, one pixel, and cut by every edge, then random rects and colors.
+ * A lane kernel whose rounding, carry or pixel pairing is off by one fails.
+ */
+static void check_fill_exact(rmgui_fb_t *fb, uint8_t *expected)
+{
+    static const rmgui_rect_t rects[] = {
+        {0, 0, FB_W, FB_H}, {1, 1, 1, 1},   {3, 2, 2, 5},
+        {5, 7, 7, 3},       {-3, -2, 10, 9}, {FB_W - 5, FB_H - 3, 12, 9},
+        {-10, 5, FB_W + 20, 1}
+    };
+    static const uint8_t alphas[] = {0, 1, 2, 127, 128, 129, 254, 255};
+    static const rmgui_color_t sources[] = {
+        {0, 0, 0, 0}, {255, 255, 255, 0}, {255, 0, 255, 0}, {0, 255, 1, 0}
+    };
+    uint32_t state = 0x2545F491u;
+    int mismatches = 0;
+    for (size_t r = 0; r < sizeof rects / sizeof rects[0]; ++r)
+        for (size_t a = 0; a < sizeof alphas; ++a)
+            for (size_t s = 0; s < sizeof sources / sizeof sources[0]; ++s) {
+                rmgui_color_t color = sources[s];
+                color.a = alphas[a];
+                if (!fill_matches(fb, expected, rects[r], color, &state) &&
+                    mismatches++ == 0)
+                    printf("FAIL fill rect %zu alpha %u source %zu differs "
+                           "from the straight-over rule\n",
+                           r, (unsigned)color.a, s);
+            }
+    for (int trial = 0; trial < 400; ++trial) {
+        rmgui_rect_t rect = {
+            (int)(noise_next(&state) % (FB_W + 16)) - 8,
+            (int)(noise_next(&state) % (FB_H + 8)) - 4,
+            (int)(noise_next(&state) % (FB_W + 8)),
+            (int)(noise_next(&state) % (FB_H + 4))
+        };
+        uint32_t bits = noise_next(&state);
+        rmgui_color_t color = {(uint8_t)bits, (uint8_t)(bits >> 8),
+                               (uint8_t)(bits >> 16), (uint8_t)(bits >> 24)};
+        if (!fill_matches(fb, expected, rect, color, &state) &&
+            mismatches++ == 0)
+            printf("FAIL fill trial %d {%d,%d,%d,%d} color %u,%u,%u,%u "
+                   "differs from the straight-over rule\n", trial, rect.x,
+                   rect.y, rect.w, rect.h, (unsigned)color.r,
+                   (unsigned)color.g, (unsigned)color.b, (unsigned)color.a);
+    }
+    EXPECT(mismatches == 0, "%d translucent fills differ from the reference",
+           mismatches);
+}
+
+#define TEXT_W 120
+#define TEXT_H 72
+#define TEXT_X 40
+#define TEXT_Y 6
+
+/*
+ * rmgui_font_draw blends each pixel at alpha (coverage * color.a + 127) /
+ * 255 by the straight-over rule. The coverage of one glyph is read back by
+ * drawing it opaque white over transparent black, where every channel
+ * becomes the coverage; the same glyph is then drawn in random colors over
+ * noise at shifted pens and clips and compared with the reference. One
+ * glyph per draw, so no two glyph boxes overlap.
+ */
+static void check_text_exact(void)
+{
+    static const char glyphs[] = "Wg@&Q%";
+    static const int sizes[] = {9, 14, 23, 32};
+    static const uint8_t alphas[] = {1, 2, 127, 128, 254, 255};
+    static uint8_t coverage[TEXT_W * TEXT_H];
+    static uint8_t expected[TEXT_W * TEXT_H * RMGUI_FB_BYTES_PER_PIXEL];
+    const rmgui_rect_t whole = {0, 0, TEXT_W, TEXT_H};
+    rmgui_fb_t fb;
+    uint32_t state = 0x6A09E667u;
+    int mismatches = 0, partial = 0, full = 0;
+    if (rmgui_fb_alloc(&fb, TEXT_W, TEXT_H) != 0) {
+        EXPECT(0, "rmgui_fb_alloc for the text blend check");
+        return;
+    }
+    for (size_t g = 0; g + 1 < sizeof glyphs; ++g)
+        for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; ++s) {
+            rmgui_fb_clear(&fb, (rmgui_color_t){0, 0, 0, 0});
+            rmgui_font_draw(&g_font, &fb, whole, TEXT_X, TEXT_Y, &glyphs[g],
+                            1, sizes[s], (rmgui_color_t){255, 255, 255, 255});
+            int border = 0, uneven = 0;
+            for (int y = 0; y < TEXT_H; ++y)
+                for (int x = 0; x < TEXT_W; ++x) {
+                    const uint8_t *p =
+                        &fb.pixels[((size_t)y * TEXT_W + x) * 4u];
+                    coverage[y * TEXT_W + x] = p[0];
+                    uneven += p[1] != p[0] || p[2] != p[0] || p[3] != p[0];
+                    border += p[0] != 0 && (x == 0 || y == 0 ||
+                                            x == TEXT_W - 1 ||
+                                            y == TEXT_H - 1);
+                    partial += p[0] != 0 && p[0] != 255;
+                    full += p[0] == 255;
+                }
+            EXPECT(uneven == 0 && border == 0,
+                   "glyph '%c' at %d px: %d uneven and %d border coverage "
+                   "pixels", glyphs[g], sizes[s], uneven, border);
+            for (int trial = 0; trial < 24; ++trial) {
+                uint32_t bits = noise_next(&state);
+                rmgui_color_t color = {
+                    (uint8_t)bits, (uint8_t)(bits >> 8), (uint8_t)(bits >> 16),
+                    trial < (int)sizeof alphas ? alphas[trial]
+                                               : (uint8_t)(bits >> 24)};
+                int dx = (int)(noise_next(&state) % (TEXT_W + 40)) - 60;
+                int dy = (int)(noise_next(&state) % (TEXT_H + 20)) - 40;
+                rmgui_rect_t clip = whole;
+                if (trial % 3 == 2) {
+                    clip.x = (int)(noise_next(&state) % TEXT_W) - 10;
+                    clip.y = (int)(noise_next(&state) % TEXT_H) - 10;
+                    clip.w = (int)(noise_next(&state) % TEXT_W);
+                    clip.h = (int)(noise_next(&state) % TEXT_H);
+                }
+                int x0, x1, y0, y1;
+                fill_noise(&fb, &state);
+                snapshot(&fb, expected);
+                rmgui_font_draw(&g_font, &fb, clip, TEXT_X + dx, TEXT_Y + dy,
+                                &glyphs[g], 1, sizes[s], color);
+                clip_range(clip.x, clip.w, TEXT_W, &x0, &x1);
+                clip_range(clip.y, clip.h, TEXT_H, &y0, &y1);
+                for (int y = y0; y < y1; ++y)
+                    for (int x = x0; x < x1; ++x) {
+                        int sx = x - dx, sy = y - dy;
+                        if (sx < 0 || sy < 0 || sx >= TEXT_W || sy >= TEXT_H)
+                            continue;
+                        unsigned alpha =
+                            (coverage[sy * TEXT_W + sx] * color.a + 127u) /
+                            255u;
+                        rmgui_color_t ink = {color.r, color.g, color.b,
+                                             (uint8_t)alpha};
+                        if (alpha != 0)
+                            reference_over(
+                                &expected[((size_t)y * TEXT_W + x) * 4u], ink);
+                    }
+                if (differs(&fb, expected) && mismatches++ == 0)
+                    printf("FAIL glyph '%c' at %d px, pen %+d,%+d, color "
+                           "%u,%u,%u,%u differs from the reference\n",
+                           glyphs[g], sizes[s], dx, dy, (unsigned)color.r,
+                           (unsigned)color.g, (unsigned)color.b,
+                           (unsigned)color.a);
+            }
+        }
+    EXPECT(partial > 0 && full > 0,
+           "glyph coverage lacks a %s pixel", partial ? "full" : "partial");
+    EXPECT(mismatches == 0, "%d glyph draws differ from the reference",
+           mismatches);
+    rmgui_fb_free(&fb);
+}
+
 int main(int argc, char **argv)
 {
     rmgui_fb_t fb;
@@ -1109,6 +1318,8 @@ int main(int argc, char **argv)
     check_window_frame_remove_control(&fb, before);
     check_keys_without_focus_in();
     check_disabled_refusal();
+    check_fill_exact(&fb, before);
+    check_text_exact();
 
     rmgui_fb_free(&fb);
     rmgui_font_fini(&g_font);
@@ -1117,6 +1328,7 @@ int main(int argc, char **argv)
         return 1;
     }
     printf("faces: element faces link standalone, every arm reachable, every "
-           "face contained, element input contracts hold PASS\n");
+           "face contained, element input contracts hold, fills and text "
+           "blend exactly PASS\n");
     return 0;
 }
