@@ -1,12 +1,13 @@
 /*
  * rmgui_host_cli.c — the command-line host of the RMGui showcase.
  *
- * This is one of the two platform hosts named in rmgui_showcase.h and it is
+ * This is one of the platform hosts named in rmgui_showcase.h and it is
  * deliberately a script driver rather than a window: argv is applied in order,
  * so `--pointer 120,300 --press --receipt` is a reproducible interaction, and
  * the same argv produces the same receipt and the same sheet bytes on every
- * run. The browser host (web/rmgui.js) drives the identical entry points from
- * real mouse events.
+ * run. The browser host (web/rmgui.js) and the window hosts
+ * (showcase/window/) drive the identical entry points from real mouse and
+ * keyboard events.
  *
  * Presentation is `--sheet` here and a canvas blit in the browser, so the
  * surface never needs a windowing dependency to be shown or proved. The
