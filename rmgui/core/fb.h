@@ -1,6 +1,7 @@
 /*
- * fb.h — software RGBA8 framebuffer: allocation, opaque fills and opaque
- * surface-to-surface copies.
+ * fb.h — software RGBA8 framebuffer: allocation, opaque fills, opaque
+ * surface-to-surface copies, a filtered resampling copy and a masked,
+ * filtered composite.
  *
  * Every function here is integer-only and writes bytes in R, G, B, A order,
  * so the same inputs produce the same bytes on every platform. Coordinates
@@ -107,5 +108,69 @@ void rmgui_fb_blit_scaled(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
  */
 void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
                            rmgui_rect_t rect);
+
+/*
+ * Resample the `src_rect` part of src into `rect` of dst, clipped to dst
+ * and to `clip`, with a filter chosen per axis; all four channels are
+ * written (a copy, not a blend). Pixels are straight (not premultiplied)
+ * alpha.
+ *
+ * Along an axis, S is the src_rect extent and D the rect extent, and
+ * destination position i (0 <= i < D) takes integer weights w over source
+ * positions k (relative to src_rect) that sum to the axis total T:
+ *   - bilinear when S <= 2*D (magnification and reduction up to 2x):
+ *     t = (2i+1)*S - D, clamped to [0, 2*D*(S-1)], is the sample centre
+ *     in 1/(2D) source px; k = floor(t / 2D), f = t mod 2D, the weight of
+ *     k+1 is w1 = floor((65536*f + D) / 2D), that of k is 65536 - w1, and
+ *     T = 65536 (a weight of 0 is no tap);
+ *   - box (area average) when S > 2*D: the destination position covers
+ *     the source interval [i*S, (i+1)*S) in 1/D source px, the weight of k
+ *     is the length of that interval within [k*D, (k+1)*D), and T = S.
+ * A pixel's weight is wx * wy and W = Tx * Ty. With sums over its taps of
+ * A = sum(w * alpha) and, per colour channel, C = sum(w * alpha * c), the
+ * pixel is alpha = floor((2A + W) / 2W) and c = floor((2C + A) / 2A)
+ * (alpha-weighted, so a transparent pixel's colour never bleeds), or
+ * (0, 0, 0, 0) when A == 0. A pixel with a single tap on both axes is
+ * that source pixel verbatim, so equal extents copy src_rect exactly.
+ * Each pixel depends only on its own rect position: clipping never shifts
+ * the sampling. The work is bounded by the visible pixels times their
+ * taps.
+ *
+ * Paints nothing when src_rect is empty or not inside src, when src_rect
+ * holds more than 2^47 pixels, when rect or clip is empty, or on the
+ * refusals above.
+ */
+void rmgui_fb_blit_filtered(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                            rmgui_rect_t src_rect, rmgui_rect_t rect,
+                            rmgui_rect_t clip);
+
+/*
+ * Composite the `src_rect` part of src, resampled into `rect` exactly as
+ * rmgui_fb_blit_filtered samples it, over dst inside the rounded rect
+ * `mask`, clipped to dst, to `clip` and to rect.
+ *
+ * The mask's corner radius is `radius` px (negative counts as 0), clamped
+ * to half the smaller side of mask, so a square mask with a large radius
+ * is its inscribed circle, and to 65536 px. Its coverage c (0..256) is
+ * that of draw.h's anti-aliased shapes: the count of each pixel's 16 x 16
+ * samples strictly inside the rect with its corners rounded, at the
+ * 1/256 px geometry of those shapes, so a circular mask covers exactly
+ * the samples rmgui_draw_aa_disc of the same centre and radius covers.
+ *
+ * `tint` modulates each sample (r, g, b, a): the colour becomes
+ * (round(r*tint.r/255), round(g*tint.g/255), round(b*tint.b/255)) and the
+ * alpha round(a*tint.a/255), halves up, so tint.a is the opacity and a
+ * transparent pixel stays transparent; {255, 255, 255, 255} is no tint.
+ * The pixel is then blended once with that colour at alpha
+ * (alpha * c + 128) / 256 by draw.h's straight-over rule; alpha 0 leaves
+ * it untouched.
+ *
+ * Paints nothing on rmgui_fb_blit_filtered's refusals, when mask is empty
+ * or tint.a is 0.
+ */
+void rmgui_fb_blit_masked(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                          rmgui_rect_t src_rect, rmgui_rect_t rect,
+                          rmgui_rect_t clip, rmgui_rect_t mask, int radius,
+                          rmgui_color_t tint);
 
 #endif /* RMGUI_FB_H */
