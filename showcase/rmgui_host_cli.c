@@ -308,12 +308,77 @@ static unsigned long moves, quiet_moves, checked_moves;
 static uint8_t *quiet_copy;
 static size_t quiet_copy_bytes;
 
+/*
+ * --damage-check: after every frame this host renders, the sheet the frame
+ * left (it painted only what it reports changed) must equal, byte for
+ * byte, the whole sheet rmgui_showcase_repaint paints from the same state;
+ * a mismatch names its first pixel and the damage and fails the run. The
+ * counts: frames checked, how many repainted the whole sheet, part of it
+ * (and the pixels of those parts) or nothing.
+ */
+static int damage_check;
+static const char *damage_log;
+static unsigned long damage_frames, damage_whole, damage_narrow, damage_empty;
+static unsigned long long damage_narrow_px;
+static uint8_t *damage_copy;
+static size_t damage_copy_bytes;
+
+static int damage_verify(void)
+{
+    const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
+    size_t bytes = (size_t)fb->width * (size_t)fb->height * (size_t)RMGUI_FB_BYTES_PER_PIXEL;
+    int x = 0, y = 0, w = 0, h = 0;
+    int changed = rmgui_showcase_damage(&x, &y, &w, &h);
+    size_t i;
+
+    if (bytes > damage_copy_bytes) {
+        uint8_t *grown = realloc(damage_copy, bytes);
+        if (grown == NULL)
+            return -1;
+        damage_copy = grown;
+        damage_copy_bytes = bytes;
+    }
+    memcpy(damage_copy, fb->pixels, bytes);
+    if (rmgui_showcase_repaint() != 0)
+        return -1;
+    fb = rmgui_showcase_framebuffer();
+    for (i = 0; i < bytes && damage_copy[i] == fb->pixels[i]; ++i)
+        ;
+    if (i < bytes) {
+        size_t px = i / RMGUI_FB_BYTES_PER_PIXEL;
+        const uint8_t *a = damage_copy + px * RMGUI_FB_BYTES_PER_PIXEL;
+        const uint8_t *b = fb->pixels + px * RMGUI_FB_BYTES_PER_PIXEL;
+        fprintf(stderr,
+                "rmgui-showcase: DAMAGE-MISMATCH page=%d first=%zu,%zu damaged=%02x%02x%02x%02x "
+                "whole=%02x%02x%02x%02x damage=%s%d,%d,%d,%d\n",
+                rmgui_showcase_page(), px % (size_t)fb->width, px / (size_t)fb->width, a[0],
+                a[1], a[2], a[3], b[0], b[1], b[2], b[3], changed ? "" : "none:", x, y, w, h);
+        return -1;
+    }
+    ++damage_frames;
+    if (!changed) {
+        ++damage_empty;
+    } else if (x == 0 && y == 0 && w == fb->width && h == fb->height) {
+        ++damage_whole;
+    } else {
+        ++damage_narrow;
+        damage_narrow_px += (unsigned long long)w * (unsigned long long)h;
+    }
+    return 0;
+}
+
+static void damage_counts(FILE *out)
+{
+    fprintf(out, "rmgui-showcase: DAMAGE frames=%lu whole=%lu narrow=%lu empty=%lu narrow_px=%llu\n",
+            damage_frames, damage_whole, damage_narrow, damage_empty, damage_narrow_px);
+}
+
 static int frame(void)
 {
     if (rmgui_showcase_frame() != 0)
         return -1;
     sheet_current = 1;
-    return 0;
+    return damage_check ? damage_verify() : 0;
 }
 
 /* A pointer move to (x, y) and the frame its quiet mode owes. */
@@ -606,6 +671,7 @@ static void usage(void)
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
             "                      [--quiet-check|--quiet-skip] [--quiet-counts]\n"
+            "                      [--damage-check] [--damage-log PATH] [--damage-counts]\n"
             "Arguments are applied in order: the surface is a state machine\n"
             "and this host is a script driver for it. --size and --scale are\n"
             "the sheet the run starts on: device pixels, and the UI scale in\n"
@@ -654,7 +720,13 @@ static void usage(void)
                     "its frame; with --quiet-check the run fails unless that frame leaves\n"
                     "the sheet's bytes unchanged, and with --quiet-skip it paints nothing,\n"
                     "as the browser does. --quiet-counts prints the QUIET line: pointer\n"
-                    "moves so far, how many were quiet, how many checked.\n");
+                    "moves so far, how many were quiet, how many checked.\n"
+                    "With --damage-check every frame the run renders is repainted whole\n"
+                    "from the same state and the run fails unless the sheet the frame\n"
+                    "left is byte-identical to it. --damage-counts prints the DAMAGE\n"
+                    "line: frames checked, how many repainted the whole sheet, part of\n"
+                    "it (and those parts' pixels) or nothing; --damage-log appends it\n"
+                    "to PATH when the run ends.\n");
 }
 
 int main(int argc, char **argv)
@@ -681,6 +753,10 @@ int main(int argc, char **argv)
             quiet_mode = QUIET_CHECK;
         } else if (strcmp(argv[i], "--quiet-skip") == 0) {
             quiet_mode = QUIET_SKIP;
+        } else if (strcmp(argv[i], "--damage-check") == 0) {
+            damage_check = 1;
+        } else if (strcmp(argv[i], "--damage-log") == 0 && i + 1 < argc) {
+            damage_log = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0) {
             usage();
             return 0;
@@ -694,8 +770,14 @@ int main(int argc, char **argv)
         const char *arg = argv[i];
         if (strcmp(arg, "--size") == 0 || strcmp(arg, "--scale") == 0) {
             ++i; /* consumed above */
-        } else if (strcmp(arg, "--quiet-check") == 0 || strcmp(arg, "--quiet-skip") == 0) {
+        } else if (strcmp(arg, "--quiet-check") == 0 || strcmp(arg, "--quiet-skip") == 0 ||
+                   strcmp(arg, "--damage-check") == 0) {
             /* consumed above */
+        } else if (strcmp(arg, "--damage-log") == 0 && i + 1 < argc) {
+            ++i; /* consumed above */
+        } else if (strcmp(arg, "--damage-counts") == 0) {
+            damage_counts(stdout);
+            emitted = 1;
         } else if (strcmp(arg, "--page") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_page(atoi(argv[++i])) != 0)
                 return fail("--page is out of range");
@@ -910,7 +992,15 @@ int main(int argc, char **argv)
     }
     if (!emitted)
         receipt();
+    if (damage_log != NULL) {
+        FILE *log = fopen(damage_log, "a");
+        if (log != NULL) {
+            damage_counts(log);
+            fclose(log);
+        }
+    }
     free(quiet_copy);
+    free(damage_copy);
     rmgui_showcase_shutdown();
     return refused;
 }

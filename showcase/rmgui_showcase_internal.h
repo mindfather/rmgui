@@ -603,6 +603,27 @@ struct showcase_state {
      * (rmgui_showcase_pointer_mods). */
     unsigned pointer_mods;
 
+    /* Damage (rmgui_showcase_paint.c). 1: the next frame repaints the whole
+     * sheet (damage_full). */
+    int damage_full;
+    /* The sheet region the paint under way repaints: its clear, the clips it
+     * hands the painters and every layer's composite lie inside it. */
+    rmgui_rect_t paint_damage;
+    /* The last frame's damage, and the bounding rect of the damage of every
+     * frame since rmgui_showcase_damage last read it; empty: none. */
+    rmgui_rect_t frame_damage;
+    rmgui_rect_t presented;
+    /* The live page's advance hook's wake at the last
+     * rmgui_showcase_advance. */
+    unsigned page_wake;
+    /* What the last paint read, for the next frame to compare: 0 before
+     * the first paint; the caret's blink phase; the arrangement's key; each
+     * ROLE_TEXT node's text key. */
+    int painted;
+    int painted_caret;
+    uint32_t arranged_key;
+    uint32_t text_keys[RMGUI_LAYOUT_MAX_NODES];
+
     char line[RMGUI_SHOWCASE_LINE_CAP];
 };
 
@@ -1096,7 +1117,42 @@ unsigned caret_wake(void);
 void paint_entry(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout, int focused);
-void paint(const rmgui_style_snapshot_t *style);
+/*
+ * Damage. A frame repaints only the pixels that changed since the last
+ * frame painted. Between frames a state change the frame cannot read back
+ * asks for the whole sheet; the frame reads back the rest itself:
+ *   damage_full   the next frame repaints the whole sheet: the answer for
+ *                 every change paint_frame does not read back;
+ *   node_clip     node `index`'s arranged clip. While a paint repaints part
+ *                 of the sheet the published snapshot's clips are narrowed
+ *                 to it; this is the clip before that;
+ *   paint_frame   after arrangement and refresh: paints the whole sheet off
+ *                 the eight class pages, and on them after damage_full, the
+ *                 first paint, a rebuild, or a changed arrangement, page,
+ *                 group, scale, declaration, font, edit count, export,
+ *                 import, diagnostic, DISABLED toggle, inspector entry,
+ *                 strip record or ROLE_TEXT text, or a live change under an
+ *                 open overlay or a caret blink off the live field;
+ *                 otherwise the bounding rect of the live set (the live
+ *                 specimen, the state label, the emissions, every exhibit
+ *                 cell and the status band) when a live element record, the
+ *                 input line, the emissions, the caret epoch, the live
+ *                 field's glyph motion or its caret's blink phase changed,
+ *                 and of every anim visual that changes (anim_damage_ahead),
+ *                 grown until it cuts no specimen, exhibit cell, Settings
+ *                 node or carried visual it meets; nothing when that is
+ *                 empty. Pixels outside what it paints are left as they are
+ *                 and equal a whole-sheet paint's; a paint whose anim damage
+ *                 (anim_damage_take, anim_damage_whole) is not inside what
+ *                 it painted is painted again whole. g.frame_damage is what
+ *                 it painted;
+ *   paint_whole   paints the whole sheet from the state the last
+ *                 paint_frame read, leaving what it read as it was.
+ */
+void damage_full(void);
+rmgui_rect_t node_clip(size_t index);
+void paint_frame(const rmgui_style_snapshot_t *style);
+void paint_whole(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
 
 /*
@@ -1115,7 +1171,9 @@ void paint_pattern(void);
  *                     through the element's visual; anim_paint_end after
  *                     it; the Settings window's node opens a group that
  *                     anim_group_end closes, called where its overlay tree
- *                     ends (the next overlay's root, the end of paint);
+ *                     ends (the next overlay's root, the end of paint).
+ *                     Every visual is bounded by node_clip, and every
+ *                     composite and glow is kept inside g.paint_damage too;
  *   anim_glows_under  after node `root` painted (anim_paint_end): casts the
  *                     hover glow of every element whose visual root it is,
  *                     beneath everything its subtree paints next;
@@ -1150,16 +1208,30 @@ void paint_pattern(void);
  *                     ended in the frames painted since the last call, as
  *                     one rect in *out holding every sheet pixel such a
  *                     visual wrote in either frame it changed between. A
- *                     visual that carries its element elsewhere (scaled,
- *                     leaned or shaken) counts as changed in every frame
- *                     it paints, so a change of that element's own pixels
- *                     is covered too. 1 with the rect; 0 (*out empty) when
- *                     no visual's pixels changed; -1 (*out the whole sheet)
- *                     when unknown: the first call, after a size change or
- *                     anim_reset, or when one frame painted more visuals
- *                     than are recorded. Any other pixel that changes (the
- *                     sheet beneath a visual, an element painted in place)
- *                     is the caller's damage;
+ *                     visual is unchanged when it has the same mode,
+ *                     arranged rect, transform, shadow and bounds. 1 with
+ *                     the rect; 0 (*out empty) when no visual's pixels
+ *                     changed; -1 (*out the whole sheet) when unknown: the
+ *                     first call, after a size change or anim_reset, or
+ *                     when one frame painted more visuals than are
+ *                     recorded. Any other pixel that changes (the sheet
+ *                     beneath a visual, an element's own pixels) is the
+ *                     caller's damage;
+ *   anim_damage_ahead between frames, after arrangement and anim_sync, with
+ *                     *damage the caller's damage for the next paint: joins
+ *                     into it every visual of a slot the next paint records
+ *                     differently from the last paint (both bounds), then
+ *                     the whole bounds of every visual that carries its
+ *                     element (a surface or moved paint) it meets, until it
+ *                     cuts none. What it cannot foresee (a glow or element
+ *                     inside a staged paint, a store that falls back)
+ *                     anim_damage_take reports after the paint. 1 when
+ *                     *damage is not empty, 0 when it is, -1 (*damage the
+ *                     whole sheet) when anim_damage_take would report
+ *                     unknown or the last paint painted a lift;
+ *   anim_damage_whole after anim_frame_done: 1 when no visual of the frame
+ *                     just painted that carries its element is cut by
+ *                     `damage`, else 0;
  *   anim_reset        releases every slot and the scratch.
  */
 void anim_sync(void);
@@ -1196,6 +1268,8 @@ void anim_lift_close(void);
 void anim_frame_done(void);
 void anim_drop_scratch(void);
 int anim_damage_take(rmgui_rect_t *out);
+int anim_damage_ahead(rmgui_rect_t *damage);
+int anim_damage_whole(rmgui_rect_t damage);
 void anim_reset(void);
 
 /* rmgui_showcase_input.c */

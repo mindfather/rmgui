@@ -736,10 +736,45 @@ static int pan_move(int x, int y)
     return 1;
 }
 
+/* ------------------------------------------------------------- damage */
+
+static int pointer_paints_at(int x, int y);
+
+static int live_or_none(target_t target)
+{
+    return target == TARGET_NONE || target == TARGET_LIVE;
+}
+
+/*
+ * 1 when an input event from the state now changes nothing paint_frame
+ * does not read back (the live element's records, the input line): the
+ * Settings window is hidden, no pan is held, the pointer, the press and
+ * the focus (node and route) are on the live element or on nothing, and no
+ * painter of the live page reads the pointer at (x, y).
+ */
+static int input_narrow(int x, int y)
+{
+    int focus = focused_node();
+
+    return !settings_is_shown() && !pan.held && live_or_none(g.hover_target) &&
+           live_or_none(g.press_target) && live_or_none(g.focus_target) &&
+           (focus < 0 || is_live_node(focus)) && g.hover_exhibit == 0 &&
+           g.press_exhibit == 0 && g.focus_exhibit == 0 && !pointer_paints_at(x, y);
+}
+
+/* After an input event whose state before it was `narrow` (input_narrow):
+ * the whole sheet unless the state after it is narrow too. */
+static void input_damage(int narrow)
+{
+    if (!narrow || !input_narrow(g.pointer_x, g.pointer_y))
+        damage_full();
+}
+
 void rmgui_showcase_pointer_middle(int x, int y, int down)
 {
     if (!g.ready)
         return;
+    damage_full();
     rmgui_showcase_pointer_move(x, y);
     if (!down) {
         pan.held = 0;
@@ -749,7 +784,7 @@ void rmgui_showcase_pointer_middle(int x, int y, int down)
         (void)pan_grab(x, y);
 }
 
-void rmgui_showcase_pointer_move(int x, int y)
+static void pointer_move(int x, int y)
 {
     rmgui_input_t in = pointer_event(RMGUI_INPUT_KIND_POINTER_MOVE, x, y);
 
@@ -890,7 +925,7 @@ static void end_page_press(int down)
     g.press_exhibit = 0;
 }
 
-void rmgui_showcase_pointer_button(int x, int y, int down)
+static void pointer_button(int x, int y, int down)
 {
     rmgui_input_t in;
     rmgui_input_result_t r;
@@ -971,7 +1006,7 @@ void rmgui_showcase_pointer_button(int x, int y, int down)
     g.press_exhibit = 0;
 }
 
-void rmgui_showcase_pointer_leave(void)
+static void pointer_leave(void)
 {
     rmgui_input_t in = plain_event(RMGUI_INPUT_KIND_POINTER_LEAVE);
     uint64_t hovered = g.hover_exhibit;
@@ -1027,6 +1062,7 @@ void rmgui_showcase_wheel(int x, int y, int notches_x, int notches_y)
 
     if (!g.ready)
         return;
+    damage_full();
     memset(&in, 0, sizeof in);
     in.kind = RMGUI_INPUT_KIND_WHEEL;
     in.u.wheel.x = x;
@@ -1073,7 +1109,7 @@ static void traverse(unsigned mods)
     sync_focus();
 }
 
-void rmgui_showcase_key(int key, unsigned mods)
+static void key_press(int key, unsigned mods)
 {
     static const rmgui_input_key_t KEYS[RMGUI_SHOWCASE_KEY_COUNT] = {
         RMGUI_INPUT_KEY_TAB,       RMGUI_INPUT_KEY_TAB,
@@ -1132,7 +1168,7 @@ void rmgui_showcase_key(int key, unsigned mods)
     }
 }
 
-void rmgui_showcase_text(const char *utf8)
+static void text_input(const char *utf8)
 {
     rmgui_input_t in;
 
@@ -1164,5 +1200,62 @@ int rmgui_showcase_paste_text(const char *text, size_t length)
             return 0;
         }
     }
+    damage_full();
     return rmgui_showcase_install_text(text, length);
+}
+
+/* The public input entry points: each event, then the damage it asks for. */
+void rmgui_showcase_pointer_move(int x, int y)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    pointer_move(x, y);
+    input_damage(narrow);
+}
+
+void rmgui_showcase_pointer_button(int x, int y, int down)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    pointer_button(x, y, down);
+    input_damage(narrow);
+}
+
+void rmgui_showcase_pointer_leave(void)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    pointer_leave();
+    input_damage(narrow);
+}
+
+void rmgui_showcase_key(int key, unsigned mods)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    key_press(key, mods);
+    input_damage(narrow);
+}
+
+void rmgui_showcase_text(const char *utf8)
+{
+    int narrow;
+
+    if (!g.ready)
+        return;
+    narrow = input_narrow(g.pointer_x, g.pointer_y);
+    text_input(utf8);
+    input_damage(narrow);
 }

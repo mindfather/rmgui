@@ -122,7 +122,8 @@
     }
 
     /* The blit target follows the host's sheet: a backing store of exactly
-     * its pixels, shown at that size in CSS pixels divided by the ratio. */
+     * its pixels, shown at that size in CSS pixels divided by the ratio.
+     * Sizing clears the canvas, so the next present puts the whole sheet. */
     function follow(dpr) {
       width = module._rmgui_showcase_width();
       height = module._rmgui_showcase_height();
@@ -130,6 +131,25 @@
       canvas.height = height;
       canvas.style.width = width / dpr + 'px';
       canvas.style.height = height / dpr + 'px';
+      presentWhole = true;
+    }
+
+    /* The canvas holds every frame presented so far; each present puts only
+     * the rect rmgui_showcase_damage reports the frames since the last one
+     * changed (x, y, w, h in the four ints at damageRect), none when it
+     * reports 0. */
+    var presentWhole = true;
+    var damageRect = module._malloc(16);
+    function presentSheet() {
+      var changed = module._rmgui_showcase_damage(damageRect, damageRect + 4, damageRect + 8,
+                                                  damageRect + 12);
+      var rect = new Int32Array(module.HEAPU8.buffer, damageRect, 4);
+      if (presentWhole) {
+        context.putImageData(sheetImage(), 0, 0);
+        presentWhole = false;
+      } else if (changed !== 0) {
+        context.putImageData(sheetImage(), 0, 0, rect[0], rect[1], rect[2], rect[3]);
+      }
     }
 
     function sheetImage() {
@@ -257,7 +277,7 @@
          * before a single pixel is presented. */
         follow(ratio());
       }
-      context.putImageData(sheetImage(), 0, 0);
+      presentSheet();
       deliver();
       syncClipboard();
       ++presented;

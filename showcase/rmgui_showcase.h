@@ -159,9 +159,24 @@ const char *rmgui_showcase_scale_line(void);
 
 /*
  * One frame: poll the style seam, rebuild the page's retained tree when its
- * structure changed, arrange, paint. Returns 0 on success.
+ * structure changed, arrange, paint. Only the pixels that changed since the
+ * last frame are painted; every other pixel of the sheet already holds what
+ * a whole paint would give it. Returns 0 on success.
  */
 int rmgui_showcase_frame(void);
+/*
+ * The sheet region the frames painted since the last call (since init at
+ * the first): 1 with its bounding rect in *x, *y, *w, *h (any may be NULL),
+ * 0 when they changed no pixel, so a host presenting after every frame
+ * presents only that rect, and nothing on 0.
+ */
+int rmgui_showcase_damage(int *x, int *y, int *w, int *h);
+/*
+ * Paint the whole sheet again from the state the last frame painted, as a
+ * frame repainting every pixel would: the reference a damage check compares
+ * the last frame's sheet with. 0, or -1 before init.
+ */
+int rmgui_showcase_repaint(void);
 
 const rmgui_fb_t *rmgui_showcase_framebuffer(void);
 int rmgui_showcase_width(void);

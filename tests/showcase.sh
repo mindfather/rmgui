@@ -1439,6 +1439,52 @@ for run in $(seq 0 $((pages - 1)) | sed 's/$/:100:page/') \
 done
 [ "$quiet_skipped" -gt 0 ] || fail "quiet: no pointer move of the sweep was quiet"
 
+# ---------------------------------------------- 3d. damaged frames
+# A frame paints only what changed; --damage-check repaints every frame
+# whole from the same state and fails the run unless the sheet the frame
+# left is byte-identical. Every scripted interaction above runs under it
+# (the runner carries it); here every class page at scales 100 and 200
+# takes a pointer sweep, a hover and its glow in and out, a press and
+# release, keyboard focus and typing (the TEXT_FIELD page), and a glow
+# fading while the caret blinks elsewhere, so a narrow frame is checked
+# against another rect's damage. Catches a narrowed frame that misses a
+# changed pixel (a glow's extent, a readout, the input line, the caret) and
+# a damage source that stops narrowing (no narrow frame at all).
+damage_narrow=0
+damage_frames=0
+for scale in 100 200; do
+    w=$((1180 * scale / 100))
+    h=$((760 * scale / 100))
+    page=0
+    while [ "$page" -lt 8 ]; do
+        set -- --size "${w}x$h" --scale "$scale" --page "$page" --damage-check --advance 16
+        for y in 60 180 300 420 540 660; do
+            set -- "$@" --pointer "$((w / 5)),$((y * scale / 100))" \
+                --pointer "$((w * 3 / 5)),$((y * scale / 100))"
+        done
+        set -- "$@" --pointer live --advance 16 --advance 16 --advance 16 --advance 200 \
+            --press --advance 16 --release --advance 16 --advance 16 --leave \
+            --advance 16 --advance 16 --advance 300 \
+            --key tab --advance 16 --key shift_tab --advance 16 --advance 600
+        [ "$page" != 4 ] || set -- "$@" --click live --text a --advance 16 --text b \
+            --advance 16 --key backspace --advance 16 --key left --advance 16 --advance 600
+        set -- "$@" --pointer live --advance 16 --advance 16 --pointer @0,$((200 * scale / 100)) \
+            --advance 16 --advance 16 --advance 16 --advance 500 --advance 16 --damage-counts
+        # shellcheck disable=SC2086
+        $runner "$@" > "$out/damage-$page-$scale.txt" ||
+            fail "damage: page $page at $scale: a damaged frame differs from the whole repaint"
+        counts=$(sed -n 's/^rmgui-showcase: DAMAGE frames=\([0-9]*\) whole=[0-9]* narrow=\([0-9]*\) .*/\1 \2/p' \
+            "$out/damage-$page-$scale.txt")
+        # shellcheck disable=SC2086
+        set -- $counts
+        [ "$#" = 2 ] || fail "damage: page $page at $scale printed no DAMAGE line"
+        damage_frames=$((damage_frames + $1))
+        damage_narrow=$((damage_narrow + $2))
+        page=$((page + 1))
+    done
+done
+[ "$damage_narrow" -gt 0 ] || fail "damage: no frame of $damage_frames painted less than the sheet"
+
 # ------------------------------------------------- 4. the public surface
 # A full record drops identifiers, which would otherwise surface below as
 # unexhibited names without their cause.

@@ -663,6 +663,7 @@ int install_fonts(font_class_t interface,
     size_t length = 0;
     int choice;
 
+    damage_full();
     if (to != from) {
         if (font_bytes(to, FONT_VARIANT_REGULAR, &length) == NULL)
             return -1;
@@ -908,6 +909,7 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
     }
     settings_clamp(w, h);
     g.structure_dirty = 1;
+    damage_full();
     return rmgui_showcase_frame();
 }
 
@@ -945,6 +947,7 @@ int rmgui_showcase_context_click(int x, int y)
             rmgui_layout_contains(&s->nodes[index], x, y))
             return 0;
     }
+    damage_full();
     return PAGES[g.page].hooks->context(x, y) == 1;
 }
 
@@ -953,6 +956,7 @@ int rmgui_showcase_command(int command)
     if (!g.ready || command < 0 || command >= RMGUI_SHOWCASE_COMMAND_COUNT ||
         PAGES[g.page].hooks->command == NULL)
         return 0;
+    damage_full();
     return PAGES[g.page].hooks->command(command) == 1;
 }
 
@@ -1056,7 +1060,33 @@ int rmgui_showcase_frame(void)
     refresh_bands();
     if (collect_hotspots() != 0)
         return -1;
-    paint(&g.style);
+    paint_frame(&g.style);
+    return 0;
+}
+
+int rmgui_showcase_damage(int *x, int *y, int *w, int *h)
+{
+    rmgui_rect_t r = g.presented;
+
+    g.presented = (rmgui_rect_t){0, 0, 0, 0};
+    if (!g.ready || r.w <= 0 || r.h <= 0)
+        return 0;
+    if (x != NULL)
+        *x = r.x;
+    if (y != NULL)
+        *y = r.y;
+    if (w != NULL)
+        *w = r.w;
+    if (h != NULL)
+        *h = r.h;
+    return 1;
+}
+
+int rmgui_showcase_repaint(void)
+{
+    if (!g.ready)
+        return -1;
+    paint_whole(&g.style);
     return 0;
 }
 
@@ -1075,6 +1105,7 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
     unsigned (*step)(uint16_t) = NULL;
     unsigned page_wake = 0;
     unsigned anim_wake = 0;
+    unsigned moving = g.page_wake;
     uint32_t left = dt_ms;
 
     if (!g.ready)
@@ -1087,15 +1118,25 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
         g.clock_ms += chunk;
         left -= chunk;
         page_wake = step != NULL ? step(chunk) : 0u;
+        moving |= page_wake;
         anim_wake = anim_advance(chunk);
     } while (left > 0);
+    /* A page that moved before or during the steps may paint anything; the
+     * TEXT_FIELD page's clock moves only the live field's glyphs, which the
+     * frame reads back (g.field_glyphs). */
+    if (step != NULL && moving != 0 &&
+        !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD))
+        damage_full();
+    g.page_wake = page_wake;
     return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());
 }
 
 void rmgui_showcase_seed(uint32_t seed)
 {
-    if (g.ready)
+    if (g.ready) {
         g.seed = seed;
+        damage_full();
+    }
 }
 
 const char *rmgui_showcase_clock_line(void)

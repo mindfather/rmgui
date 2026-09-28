@@ -96,8 +96,9 @@ typedef struct {
      * from the arranged rect to the moved one. */
     rmgui_rect_t moved;
     int dx, dy;
-    /* The shadow begun (shadowed 0: none), and every sheet pixel the
-     * visual may write from begin to close. */
+    /* The transform and shadow begun (shadowed 0: none), and every sheet
+     * pixel the visual may write from begin to close. */
+    rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
     int shadowed;
     rmgui_rect_t bounds;
@@ -112,6 +113,7 @@ typedef struct {
     seen_kind_t kind;
     paint_mode_t mode;        /* PAINT_DIRECT for a glow */
     rmgui_rect_t rect;        /* the arranged rect; a glow's source */
+    rmgui_layer_transform_t t; /* the identity for a glow */
     rmgui_layer_shadow_t shadow;
     int shadowed;
     rmgui_rect_t bounds;      /* see anim_paint_t */
@@ -140,6 +142,7 @@ static struct {
     size_t seen_count[2];
     int now;
     int seen_lost; /* the frame being painted recorded more than SEEN_MAX */
+    seen_t ahead[SEEN_MAX]; /* anim_damage_ahead's forecast */
     /* The damage since the last anim_damage_take; damage_known 0: unknown. */
     rmgui_rect_t damage;
     int damage_known;
@@ -596,27 +599,36 @@ static rmgui_rect_t visual_bounds(rmgui_rect_t rect, rmgui_rect_t clip,
     return rmgui_rect_intersect(rmgui_rect_intersect(bounds, clip), sheet_rect());
 }
 
-/* Records visual `kind` of `id` or `lift` painted this frame. */
-static void seen_put(uint64_t id, const anim_lift_t *lift, seen_kind_t kind, paint_mode_t mode,
-                     rmgui_rect_t rect, const rmgui_layer_shadow_t *shadow, rmgui_rect_t bounds)
+/* Visual `kind` of `id` or `lift` through `t` and `shadow` (NULL: none),
+ * writing inside `bounds`. */
+static seen_t seen_of(uint64_t id, const anim_lift_t *lift, seen_kind_t kind, paint_mode_t mode,
+                      rmgui_rect_t rect, const rmgui_layer_transform_t *t,
+                      const rmgui_layer_shadow_t *shadow, rmgui_rect_t bounds)
 {
-    seen_t *s;
+    seen_t s;
 
+    memset(&s, 0, sizeof s);
+    s.id = id;
+    s.lift = lift;
+    s.kind = kind;
+    s.mode = mode;
+    s.rect = rect;
+    s.t = *t;
+    s.shadowed = shadow != NULL;
+    if (shadow != NULL)
+        s.shadow = *shadow;
+    s.bounds = bounds;
+    return s;
+}
+
+/* Records `s` as painted this frame. */
+static void seen_put(seen_t s)
+{
     if (an.seen_count[an.now] >= SEEN_MAX) {
         an.seen_lost = 1;
         return;
     }
-    s = &an.seen[an.now][an.seen_count[an.now]++];
-    memset(s, 0, sizeof *s);
-    s->id = id;
-    s->lift = lift;
-    s->kind = kind;
-    s->mode = mode;
-    s->rect = rect;
-    s->shadowed = shadow != NULL;
-    if (shadow != NULL)
-        s->shadow = *shadow;
-    s->bounds = bounds;
+    an.seen[an.now][an.seen_count[an.now]++] = s;
 }
 
 static int shadow_same(const rmgui_layer_shadow_t *a, const rmgui_layer_shadow_t *b)
@@ -627,30 +639,37 @@ static int shadow_same(const rmgui_layer_shadow_t *a, const rmgui_layer_shadow_t
            a->color.a == b->color.a && a->mode == b->mode;
 }
 
-/* 1 when `now` writes exactly the pixels `was` wrote, given the same
- * element content: a direct visual (a glow, or a shadow under an element
- * painted in place) with the same arguments. A surface or moved visual
- * carries the element's pixels elsewhere, so any change of its content
- * lands outside its arranged rect: it is never the same. */
+static int transform_same(const rmgui_layer_transform_t *a, const rmgui_layer_transform_t *b)
+{
+    return a->offset_x_q16 == b->offset_x_q16 && a->offset_y_q16 == b->offset_y_q16 &&
+           a->scale_x_q16 == b->scale_x_q16 && a->scale_y_q16 == b->scale_y_q16 &&
+           a->rotation_turns_q16 == b->rotation_turns_q16 && a->pivot_x_q16 == b->pivot_x_q16 &&
+           a->pivot_y_q16 == b->pivot_y_q16 && a->opacity == b->opacity &&
+           a->filter == b->filter;
+}
+
+static int rect_same(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+/* 1 when `now` writes exactly the pixels `was` wrote over the same sheet,
+ * given the same element content: the same mode, arranged rect, transform,
+ * shadow and bounds. */
 static int seen_same(const seen_t *was, const seen_t *now)
 {
-    const rmgui_rect_t a = was->rect, b = now->rect;
-    const rmgui_rect_t c = was->bounds, d = now->bounds;
-
-    return now->mode == PAINT_DIRECT && was->mode == PAINT_DIRECT && a.x == b.x && a.y == b.y &&
-           a.w == b.w && a.h == b.h && c.x == d.x && c.y == d.y && c.w == d.w && c.h == d.h &&
+    return now->mode == was->mode && rect_same(was->rect, now->rect) &&
+           rect_same(was->bounds, now->bounds) && transform_same(&was->t, &now->t) &&
            was->shadowed == now->shadowed &&
            (!now->shadowed || shadow_same(&was->shadow, &now->shadow));
 }
 
-/* Joins into the damage every visual of the frame just painted that is
- * not the same as the last frame's of its owner and kind, and every one of
- * the last frame's that the frame just painted no longer painted; then the
- * frame just painted becomes the last. */
-static void seen_rotate(void)
+/* Joins into *damage every visual of `now` that is not the same as the
+ * visual of `was` of its owner and kind, and every one of `was` that `now`
+ * no longer holds. */
+static void seen_diff(const seen_t *was, size_t was_count, const seen_t *now, size_t now_count,
+                      rmgui_rect_t *damage)
 {
-    seen_t *was = an.seen[!an.now], *now = an.seen[an.now];
-    size_t was_count = an.seen_count[!an.now], now_count = an.seen_count[an.now];
     unsigned char matched[SEEN_MAX];
     size_t i, j;
 
@@ -664,13 +683,21 @@ static void seen_rotate(void)
             matched[j] = 1;
             if (seen_same(&was[j], &now[i]))
                 continue;
-            an.damage = rect_join(an.damage, was[j].bounds);
+            *damage = rect_join(*damage, was[j].bounds);
         }
-        an.damage = rect_join(an.damage, now[i].bounds);
+        *damage = rect_join(*damage, now[i].bounds);
     }
     for (j = 0; j < was_count; ++j)
         if (!matched[j])
-            an.damage = rect_join(an.damage, was[j].bounds);
+            *damage = rect_join(*damage, was[j].bounds);
+}
+
+/* Joins into the damage what the frame just painted changed against the
+ * last one (seen_diff); then the frame just painted becomes the last. */
+static void seen_rotate(void)
+{
+    seen_diff(an.seen[!an.now], an.seen_count[!an.now], an.seen[an.now],
+              an.seen_count[an.now], &an.damage);
     if (an.seen_lost)
         an.damage_known = 0;
     an.seen_lost = 0;
@@ -745,8 +772,9 @@ static rmgui_rect_t glow_source(size_t index, const rmgui_layout_snapshot_node_t
     return source;
 }
 
-/* Composites node `index`'s glow `shadow` onto g.fb inside `clip`, cast
- * from its selector part. 0, or -1 when the layer cannot be had. */
+/* Composites node `index`'s glow `shadow` onto g.fb inside `clip` and the
+ * paint's damage, cast from its selector part, and records it as bounded by
+ * `clip`. 0, or -1 when the layer cannot be had. */
 static int cast_glow(anim_slot_t *slot, size_t index, const rmgui_layout_snapshot_node_t *node,
                      rmgui_layer_shadow_t shadow, rmgui_rect_t clip)
 {
@@ -760,25 +788,26 @@ static int cast_glow(anim_slot_t *slot, size_t index, const rmgui_layout_snapsho
     if (an.staged)
         clip = rmgui_rect_intersect(clip, an.held);
     if (layer_fit(&slot->layer, node->rect) != 0 ||
-        SHOW(rmgui_layer_begin)(&slot->layer, &g.fb, source, clip, &identity, &shadow,
+        SHOW(rmgui_layer_begin)(&slot->layer, &g.fb, source,
+                                rmgui_rect_intersect(clip, g.paint_damage), &identity, &shadow,
                                 &out) != 0)
         return -1;
     SHOW(rmgui_layer_end)(&slot->layer);
-    seen_put(slot->id, NULL, SEEN_GLOW, PAINT_DIRECT, source, &shadow,
-             visual_bounds(source, clip, &identity, &shadow));
+    seen_put(seen_of(slot->id, NULL, SEEN_GLOW, PAINT_DIRECT, source, &identity, &shadow,
+                     visual_bounds(source, clip, &identity, &shadow)));
     return 0;
 }
 
 /*
  * Opens paint `p` of an element arranged at `rect` through `layer` with
- * transform `t` and `shadow` (NULL for none), kept inside `clip`: the
- * painters then draw at `rect` into g.fb and paint_close puts the result
- * on the sheet. The layer paints directly for a whole-pixel translation at
- * scale 1, rotation 0 and opacity 255, through its surface otherwise. A
- * surface or moved paint stages: it holds the sheet's pixels under the
- * rect until its close. 0, or -1 (p->mode PAINT_NONE: paint plainly) when
- * it would stage inside a staged paint, the scratch cannot be had, or the
- * layer cannot hold the element.
+ * transform `t` and `shadow` (NULL for none), kept inside `clip` and the
+ * paint's damage: the painters then draw at `rect` into g.fb and paint_close
+ * puts the result on the sheet. The layer paints directly for a whole-pixel
+ * translation at scale 1, rotation 0 and opacity 255, through its surface
+ * otherwise. A surface or moved paint stages: it holds the sheet's pixels
+ * under the rect until its close. p->bounds is bounded by `clip` alone. 0, or
+ * -1 (p->mode PAINT_NONE: paint plainly) when it would stage inside a staged
+ * paint, the scratch cannot be had, or the layer cannot hold the element.
  */
 static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *t,
@@ -806,8 +835,10 @@ static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
     /* Direct inside a staged paint, it writes only the pixels that holds. */
     if (an.staged)
         clip = rmgui_rect_intersect(clip, an.held);
-    if (SHOW(rmgui_layer_begin)(layer, &g.fb, rect, clip, t, shadow, &out) != 0)
+    if (SHOW(rmgui_layer_begin)(layer, &g.fb, rect, rmgui_rect_intersect(clip, g.paint_damage),
+                                t, shadow, &out) != 0)
         return -1;
+    p->t = *t;
     p->shadowed = shadow != NULL;
     if (shadow != NULL)
         p->shadow = *shadow;
@@ -886,7 +917,7 @@ static void paint_open(anim_paint_t *p, anim_slot_t *slot, size_t index,
 
     memset(p, 0, sizeof *p);
     if (glows(flags, &shadow) && root == index)
-        slot->glow_path = cast_glow(slot, index, node, shadow, node->clip) == 0
+        slot->glow_path = cast_glow(slot, index, node, shadow, node_clip(index)) == 0
                               ? PATH_DIRECT
                               : PATH_FALLBACK;
     slot->path = glows(flags, &shadow) ? slot->glow_path : PATH_PLAIN;
@@ -895,14 +926,14 @@ static void paint_open(anim_paint_t *p, anim_slot_t *slot, size_t index,
         flags &= ~RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
     if (flags == 0)
         return;
-    if (open_layer(p, &slot->layer, node->rect, snapshot->nodes[root].clip, &t,
+    if (open_layer(p, &slot->layer, node->rect, node_clip(root), &t,
                    (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL) != 0) {
         slot->path = PATH_FALLBACK;
         ++an.fallbacks;
         return;
     }
-    seen_put(slot->id, NULL, SEEN_ELEMENT, p->mode, p->rect, p->shadowed ? &p->shadow : NULL,
-             p->bounds);
+    seen_put(seen_of(slot->id, NULL, SEEN_ELEMENT, p->mode, p->rect, &p->t,
+                     p->shadowed ? &p->shadow : NULL, p->bounds));
     slot->path = p->mode == PAINT_SURFACE ? PATH_SURFACE : PATH_DIRECT;
 }
 
@@ -923,7 +954,7 @@ void anim_glows_under(size_t root)
             !glows(visual_of(slot, &snapshot->nodes[index], &t, &shadow), &shadow))
             continue;
         slot->glow_path = cast_glow(slot, index, &snapshot->nodes[index], shadow,
-                                    snapshot->nodes[root].clip) == 0
+                                    node_clip(root)) == 0
                               ? PATH_DIRECT
                               : PATH_FALLBACK;
         an.fallbacks += slot->glow_path == PATH_FALLBACK;
@@ -1071,8 +1102,8 @@ int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t
         ++an.fallbacks;
         return -1;
     }
-    seen_put(0, lift, SEEN_LIFT, an.host.mode, rect, an.host.shadowed ? &an.host.shadow : NULL,
-             an.host.bounds);
+    seen_put(seen_of(0, lift, SEEN_LIFT, an.host.mode, rect, &an.host.t,
+                     an.host.shadowed ? &an.host.shadow : NULL, an.host.bounds));
     return 0;
 }
 
@@ -1112,6 +1143,113 @@ int anim_damage_take(rmgui_rect_t *out)
     if (!known)
         return -1;
     return rect_empty(*out) ? 0 : 1;
+}
+
+/* A visual that carries its element: its pixels come from the element's
+ * paint as a whole (a surface or a moved paint), so a paint repainting
+ * part of it repaints all of it. */
+static int carried(const seen_t *s)
+{
+    return s->mode == PAINT_SURFACE || s->mode == PAINT_MOVED;
+}
+
+/* Joins into *damage the bounds of every carried visual of `seen` that it
+ * meets but does not hold; 1 when *damage grew. */
+static int seen_uncut(const seen_t *seen, size_t count, rmgui_rect_t *damage)
+{
+    int grew = 0;
+    size_t i;
+
+    for (i = 0; i < count; ++i)
+        if (carried(&seen[i]) && !rect_empty(rmgui_rect_intersect(seen[i].bounds, *damage)) &&
+            !rect_inside(seen[i].bounds, *damage)) {
+            *damage = rect_join(*damage, seen[i].bounds);
+            grew = 1;
+        }
+    return grew;
+}
+
+/* The visuals of the slots the next paint records, as the slots say: the
+ * glow and the element visual of every visible element with one, as
+ * paint_open, cast_glow and open_layer record them outside a staged paint.
+ * Their count; at most SEEN_MAX in out[]. */
+static size_t seen_ahead(seen_t *out)
+{
+    static const rmgui_layer_transform_t identity = RMGUI_LAYER_IDENTITY;
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t count = 0;
+    size_t i;
+
+    for (i = 0; snapshot != NULL && i < ANIM_SLOTS && count < SEEN_MAX; ++i) {
+        anim_slot_t *slot = &an.slots[i];
+        const rmgui_layout_snapshot_node_t *node;
+        rmgui_layer_transform_t t;
+        rmgui_layer_shadow_t shadow;
+        size_t index = 0;
+        size_t root;
+        unsigned flags;
+
+        if (slot->id == 0 || rmgui_layout_find(&g.kernel, slot->id, &index) != 0 ||
+            index >= snapshot->node_count || animated_class(index) != slot->class_id ||
+            !snapshot->nodes[index].visible)
+            continue;
+        node = &snapshot->nodes[index];
+        root = visual_root(snapshot, index);
+        flags = visual_of(slot, node, &t, &shadow);
+        if (glows(flags, &shadow)) {
+            rmgui_layer_shadow_t glow = shadow;
+            rmgui_rect_t clip = node_clip(root);
+            rmgui_rect_t source = glow_source(index, node, &glow, &clip);
+
+            if (source.w > 0 && source.h > 0 && clip.w > 0 && clip.h > 0)
+                out[count++] = seen_of(slot->id, NULL, SEEN_GLOW, PAINT_DIRECT, source,
+                                       &identity, &glow,
+                                       visual_bounds(source, clip, &identity, &glow));
+            flags &= ~RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
+        }
+        if (flags != 0 && count < SEEN_MAX) {
+            const rmgui_layer_shadow_t *cast =
+                (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL;
+            int surface = t.scale_x_q16 != RMGUI_MOTION_ONE ||
+                          t.scale_y_q16 != RMGUI_MOTION_ONE || t.rotation_turns_q16 != 0 ||
+                          t.opacity != 255;
+            int moved = !surface && (t.offset_x_q16 / RMGUI_MOTION_ONE != 0 ||
+                                     t.offset_y_q16 / RMGUI_MOTION_ONE != 0);
+
+            out[count++] = seen_of(slot->id, NULL, SEEN_ELEMENT,
+                                   surface ? PAINT_SURFACE : moved ? PAINT_MOVED : PAINT_DIRECT,
+                                   node->rect, &t, cast,
+                                   visual_bounds(node->rect, node_clip(root), &t, cast));
+        }
+    }
+    return count;
+}
+
+int anim_damage_ahead(rmgui_rect_t *damage)
+{
+    const seen_t *was = an.seen[!an.now];
+    size_t was_count = an.seen_count[!an.now];
+    size_t count;
+    size_t i;
+
+    for (i = 0; i < was_count; ++i)
+        if (was[i].kind == SEEN_LIFT)
+            break;
+    if (!an.damage_known || i < was_count) {
+        *damage = sheet_rect();
+        return -1;
+    }
+    count = seen_ahead(an.ahead);
+    seen_diff(was, was_count, an.ahead, count, damage);
+    while (seen_uncut(was, was_count, damage) | seen_uncut(an.ahead, count, damage))
+        ;
+    *damage = rmgui_rect_intersect(*damage, sheet_rect());
+    return rect_empty(*damage) ? 0 : 1;
+}
+
+int anim_damage_whole(rmgui_rect_t damage)
+{
+    return !seen_uncut(an.seen[!an.now], an.seen_count[!an.now], &damage);
 }
 
 /* ------------------------------------------------------------- receipts */

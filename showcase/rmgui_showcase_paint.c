@@ -438,6 +438,8 @@ typedef struct {
     rmgui_rect_t selected;
 } shelf_t;
 
+enum { SHELF_BANK, SHELF_PAGE, SHELF_GROUP, SHELF_COUNT };
+
 /*
  * The pending shelves, on top of the tab faces of their strips: a row of tabs
  * reads as tabs because one rule runs along the strip's bottom edge and stops
@@ -452,7 +454,8 @@ static void paint_shelves(shelf_t *shelves, size_t count)
 
     for (i = 0; i < count; ++i) {
         if (resolved && shelves[i].strip.w > 0)
-            rmgui_tab_paint_shelf(&g.fb, &rs, shelves[i].strip, shelves[i].strip,
+            rmgui_tab_paint_shelf(&g.fb, &rs, shelves[i].strip,
+                                  rmgui_rect_intersect(shelves[i].strip, g.paint_damage),
                                   shelves[i].selected);
         shelves[i].strip = none;
         shelves[i].selected = none;
@@ -469,23 +472,105 @@ static int starts_overlay(const rmgui_layout_snapshot_t *snapshot, size_t index)
     return 0;
 }
 
-void paint(const rmgui_style_snapshot_t *style)
+/* Notes node `index`'s part in the pending shelves: a strip's rect, the
+ * selected tab of its strip. */
+static void record_shelf(const node_role_t *role, const rmgui_layout_snapshot_node_t *node,
+                         shelf_t *shelves)
 {
-    enum { SHELF_BANK, SHELF_PAGE, SHELF_GROUP, SHELF_COUNT };
+    switch (role->role) {
+    case ROLE_BANK_STRIP:
+        shelves[SHELF_BANK].strip = node->rect;
+        break;
+    case ROLE_PAGE_STRIP:
+        shelves[SHELF_PAGE].strip = node->rect;
+        break;
+    case ROLE_GROUP_STRIP:
+        shelves[SHELF_GROUP].strip = node->rect;
+        break;
+    case ROLE_BANK_TAB:
+        if (role->page == (int)bank_of(g.page))
+            shelves[SHELF_BANK].selected = node->rect;
+        break;
+    case ROLE_PAGE_TAB:
+        if (role->page == g.page)
+            shelves[SHELF_PAGE].selected = node->rect;
+        break;
+    case ROLE_GROUP_TAB:
+        if (role->page == g.group)
+            shelves[SHELF_GROUP].selected = node->rect;
+        break;
+    default:
+        break;
+    }
+}
+
+/* While a paint repaints part of the sheet: every published clip before it
+ * was narrowed to the damage. */
+static rmgui_rect_t arranged_clips[RMGUI_LAYOUT_MAX_NODES];
+static int clips_narrowed;
+
+rmgui_rect_t node_clip(size_t index)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    rmgui_rect_t none = {0, 0, 0, 0};
+
+    if (snapshot == NULL || index >= snapshot->node_count)
+        return none;
+    return clips_narrowed ? arranged_clips[index] : snapshot->nodes[index].clip;
+}
+
+/* Narrows (`narrow` 1) every published clip to `damage`, or puts the
+ * arranged clips back (0). The snapshot is the kernel's own storage, which
+ * only rmgui_layout_arrange rewrites. */
+static void narrow_clips(const rmgui_layout_snapshot_t *published, rmgui_rect_t damage,
+                         int narrow)
+{
+    rmgui_layout_snapshot_t *snapshot = (rmgui_layout_snapshot_t *)published;
+    size_t i;
+
+    for (i = 0; i < snapshot->node_count && i < RMGUI_LAYOUT_MAX_NODES; ++i) {
+        if (narrow) {
+            arranged_clips[i] = snapshot->nodes[i].clip;
+            snapshot->nodes[i].clip = rmgui_rect_intersect(arranged_clips[i], damage);
+        } else {
+            snapshot->nodes[i].clip = arranged_clips[i];
+        }
+    }
+    clips_narrowed = narrow;
+}
+
+/*
+ * Paints the arranged tree over `damage` (the whole sheet, or a part of
+ * it): clears it, then paints every node in paint order with its clip
+ * narrowed to it. A node whose narrowed clip is empty is not painted; its
+ * shelf and its visual are still recorded.
+ */
+static void paint_nodes(const rmgui_style_snapshot_t *style, rmgui_rect_t damage)
+{
+    static const node_role_t unpainted; /* ROLE_NONE */
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     rmgui_color_t bg = backdrop(style);
+    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
+    int narrow = !rect_inside(sheet, damage);
     shelf_t shelves[SHELF_COUNT];
     size_t i;
 
     memset(shelves, 0, sizeof shelves);
-    rmgui_fb_clear(&g.fb, bg);
+    if (narrow)
+        rmgui_fb_fill_rect(&g.fb, damage, bg);
+    else
+        rmgui_fb_clear(&g.fb, bg);
     if (snapshot == NULL)
         return;
+    g.paint_damage = narrow ? damage : sheet;
     anim_sync();
+    if (narrow)
+        narrow_clips(snapshot, damage, 1);
     for (i = 0; i < snapshot->paint_count; ++i) {
         size_t index = snapshot->paint_order[i];
-        const node_role_t *role = &g.roles[index];
         const rmgui_layout_snapshot_node_t *node = &snapshot->nodes[index];
+        const node_role_t *role =
+            node->clip.w > 0 && node->clip.h > 0 ? &g.roles[index] : &unpainted;
         rmgui_style_resolved_t rs;
 
         /* A strip's shelf belongs to its own layer: it is painted before
@@ -496,19 +581,13 @@ void paint(const rmgui_style_snapshot_t *style)
             anim_group_end();
         }
         anim_paint_begin(index, node);
+        record_shelf(&g.roles[index], node, shelves);
         switch (role->role) {
         case ROLE_BANK_STRIP:
-            shelves[SHELF_BANK].strip = node->rect;
-            break;
         case ROLE_PAGE_STRIP:
-            shelves[SHELF_PAGE].strip = node->rect;
-            break;
         case ROLE_GROUP_STRIP:
-            shelves[SHELF_GROUP].strip = node->rect;
             break;
         case ROLE_BANK_TAB:
-            if (role->page == (int)bank_of(g.page))
-                shelves[SHELF_BANK].selected = node->rect;
             if (resolve(RMGUI_STYLE_CLASS_TAB,
                         rmgui_tab_states(&g.bank_tabs, (size_t)role->page), &rs) != 0)
                 break;
@@ -516,8 +595,6 @@ void paint(const rmgui_style_snapshot_t *style)
                             bank_label((bank_t)role->page));
             break;
         case ROLE_PAGE_TAB:
-            if (role->page == g.page)
-                shelves[SHELF_PAGE].selected = node->rect;
             if (resolve(RMGUI_STYLE_CLASS_TAB,
                         rmgui_tab_states(&g.tabs,
                                          (size_t)(role->page -
@@ -636,8 +713,6 @@ void paint(const rmgui_style_snapshot_t *style)
             break;
         }
         case ROLE_GROUP_TAB:
-            if (role->page == g.group)
-                shelves[SHELF_GROUP].selected = node->rect;
             if (resolve(RMGUI_STYLE_CLASS_TAB,
                         rmgui_tab_states(&g.group_tabs, (size_t)role->page),
                         &rs) != 0)
@@ -730,7 +805,302 @@ void paint(const rmgui_style_snapshot_t *style)
     }
     paint_shelves(shelves, SHELF_COUNT);
     anim_group_end();
+    if (narrow)
+        narrow_clips(snapshot, damage, 0);
+    g.paint_damage = sheet;
+}
+
+/* ----------------------------------------------------------------- damage */
+
+void damage_full(void)
+{
+    g.damage_full = 1;
+}
+
+/* The records a live element's input writes, read by the live set's
+ * painters: the element's state, the pointer's and the focus's routing,
+ * the input line, the emissions and the caret's epoch. */
+#define LIVE_KEYS(X)                                                             \
+    X(input) X(hover_node) X(press_node) X(hover_target) X(press_target)         \
+    X(focus_target) X(hover_exhibit) X(press_exhibit) X(focus_exhibit)           \
+    X(live_selected) X(button) X(slider) X(check) X(density) X(dropdown) X(list) \
+    X(live_tab) X(menu) X(frame) X(field_text) X(field_entry) X(field_layout)    \
+    X(field_glyph_mode) X(activations) X(emissions) X(emission_count)            \
+    X(caret_epoch_ms) X(focus_id)
+/* The other records painters read that change outside an input event the
+ * frame hears of (rmgui_showcase_vars.c, _settings.c, _receipts.c write
+ * them): a change of any repaints the whole sheet. */
+#define FULL_KEYS(X)                                                             \
+    X(page) X(group) X(scale_percent) X(style_generation) X(edits)               \
+    X(export_serial) X(import_serial) X(interface_class) X(class_font)           \
+    X(diagnostic) X(export_status) X(live_disabled) X(live_specimen)             \
+    X(value_row) X(value_text) X(value_entry) X(value_layout) X(tabs)            \
+    X(bank_tabs) X(group_tabs) X(panel_tabs)
+#define KEY_BYTES(field) +sizeof g.field
+#define KEY_COPY(field)                                                          \
+    memcpy(out + at, &g.field, sizeof g.field);                                  \
+    at += sizeof g.field;
+
+enum { LIVE_KEY_BYTES = 0 LIVE_KEYS(KEY_BYTES), FULL_KEY_BYTES = 0 FULL_KEYS(KEY_BYTES) };
+
+/* The keys the last paint read (`was`) and the keys of the frame under way. */
+static unsigned char live_was[LIVE_KEY_BYTES], live_now[LIVE_KEY_BYTES];
+static unsigned char full_was[FULL_KEY_BYTES], full_now[FULL_KEY_BYTES];
+static uint32_t text_now[RMGUI_LAYOUT_MAX_NODES];
+static uint32_t arranged_now;
+/* The live field's glyph motion the last paint read: the TEXT_FIELD page's
+ * clock moves it, and only the live field paints it. */
+static rmgui_field_glyphs_t glyphs_was;
+
+static void live_keys(unsigned char *out)
+{
+    size_t at = 0;
+    LIVE_KEYS(KEY_COPY)
+}
+
+static void full_keys(unsigned char *out)
+{
+    size_t at = 0;
+    FULL_KEYS(KEY_COPY)
+}
+
+/* 32-bit FNV-1a steps over whole values. */
+static uint32_t mix(uint32_t h, uint32_t v)
+{
+    return (h ^ v) * 16777619u;
+}
+
+static uint32_t mix_rect(uint32_t h, rmgui_rect_t r)
+{
+    return mix(mix(mix(mix(h, (uint32_t)r.x), (uint32_t)r.y), (uint32_t)r.w), (uint32_t)r.h);
+}
+
+/* The arrangement's key: every published node's id, rects, text fit and
+ * visibility, the paint order and the overlays. */
+static uint32_t arranged_key(const rmgui_layout_snapshot_t *s)
+{
+    uint32_t h = 2166136261u;
+    size_t i;
+
+    h = mix(mix(mix(h, (uint32_t)s->node_count), (uint32_t)s->paint_count),
+            (uint32_t)s->overlay_count);
+    for (i = 0; i < s->paint_count; ++i)
+        h = mix(h, s->paint_order[i]);
+    for (i = 0; i < s->overlay_count; ++i)
+        h = mix(mix(h, s->overlay_layers[i].node), (uint32_t)s->overlay_layers[i].mode);
+    for (i = 0; i < s->node_count; ++i) {
+        const rmgui_layout_snapshot_node_t *n = &s->nodes[i];
+        h = mix(mix(h, (uint32_t)n->id), (uint32_t)(n->id >> 32));
+        h = mix_rect(mix_rect(mix_rect(h, n->rect), n->clip), n->image_rect);
+        h = mix(mix(mix(h, (uint32_t)n->text_x), (uint32_t)n->text_y), n->text_bytes);
+        h = mix(mix(h, (uint32_t)n->flow_w),
+                (uint32_t)n->visible | (uint32_t)n->text_ellipsis << 8 |
+                    (uint32_t)n->clipped << 16);
+    }
+    return h;
+}
+
+/* ROLE_TEXT node `index`'s key: the text and palette it paints. */
+static uint32_t text_key(size_t index)
+{
+    const node_role_t *role = &g.roles[index];
+    const char *text = role->slot >= 0 && role->slot < g.text_count ? g.text[role->slot]
+                                                                      : node_text(index);
+    uint32_t h = mix(2166136261u, (uint32_t)role->dim);
+
+    while (*text != '\0')
+        h = mix(h, (unsigned char)*text++);
+    return h;
+}
+
+static int rect_empty_of(rmgui_rect_t r)
+{
+    return r.w <= 0 || r.h <= 0;
+}
+
+static rmgui_rect_t join(rmgui_rect_t a, rmgui_rect_t b)
+{
+    int right, bottom;
+
+    if (a.w <= 0 || a.h <= 0)
+        return b;
+    if (b.w <= 0 || b.h <= 0)
+        return a;
+    right = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+    bottom = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+    a.x = a.x < b.x ? a.x : b.x;
+    a.y = a.y < b.y ? a.y : b.y;
+    a.w = right - a.x;
+    a.h = bottom - a.y;
+    return a;
+}
+
+/* The sheet pixels node `index` paints: its rect inside its clip. */
+static rmgui_rect_t painted_rect(const rmgui_layout_snapshot_t *s, size_t index)
+{
+    return rmgui_rect_intersect(s->nodes[index].rect, s->nodes[index].clip);
+}
+
+/* The class page's live set joined into *damage: the live specimen, the
+ * state label, the emissions, every exhibit cell and the status band. */
+static void join_live_set(const rmgui_layout_snapshot_t *s, rmgui_rect_t *damage)
+{
+    size_t i;
+
+    if (g.live_specimen >= 0 && g.specimen_nodes[g.live_specimen] < s->node_count)
+        *damage = join(*damage, painted_rect(s, g.specimen_nodes[g.live_specimen]));
+    for (i = 0; i < s->node_count; ++i) {
+        role_kind_t role = g.roles[i].role;
+        if (role == ROLE_STATE_LABEL || role == ROLE_EMIT || role == ROLE_EXHIBIT ||
+            role == ROLE_STATUS)
+            *damage = join(*damage, painted_rect(s, i));
+    }
+}
+
+/* 1 when node `index`'s painters decide what to draw from its clip (an
+ * outline, an image or a shape drawn only whole, a name exhibited only
+ * when shown whole), so a paint that cuts it must repaint all of it. */
+static int paints_whole(size_t index)
+{
+    switch (g.roles[index].role) {
+    case ROLE_SPECIMEN:
+    case ROLE_EXHIBIT:
+    case ROLE_SETTINGS:
+    case ROLE_CHOICE:
+    case ROLE_CHOICE_OPTION:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* Joins into *damage every node that paints whole it meets but does not
+ * hold; 1 when it grew. */
+static int grow_uncut(const rmgui_layout_snapshot_t *s, rmgui_rect_t *damage)
+{
+    int grew = 0;
+    size_t i;
+
+    for (i = 0; i < s->paint_count; ++i) {
+        size_t index = s->paint_order[i];
+        rmgui_rect_t r = painted_rect(s, index);
+        if (paints_whole(index) && r.w > 0 && r.h > 0 &&
+            !rect_empty_of(rmgui_rect_intersect(r, *damage)) && !rect_inside(r, *damage)) {
+            *damage = join(*damage, r);
+            grew = 1;
+        }
+    }
+    return grew;
+}
+
+/*
+ * What the next paint repaints, read back against what the last paint read:
+ * 1 for the whole sheet, else 0 with the part in *out (empty: nothing).
+ * Takes the keys of the frame under way.
+ */
+static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
+{
+    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
+    rmgui_rect_t damage = {0, 0, 0, 0};
+    rmgui_rect_t before;
+    size_t i;
+    int glyphs, caret;
+
+    live_keys(live_now);
+    full_keys(full_now);
+    arranged_now = arranged_key(s);
+    for (i = 0; i < s->node_count; ++i)
+        text_now[i] = g.roles[i].role == ROLE_TEXT ? text_key(i) : 0u;
+    if (!page_is_class(g.page) || g.damage_full || !g.painted || g.rebuilt ||
+        arranged_now != g.arranged_key || memcmp(full_now, full_was, sizeof full_now) != 0)
+        return 1;
+    if (memcmp(live_now, live_was, sizeof live_now) != 0) {
+        if (s->overlay_count > 0)
+            return 1;
+        join_live_set(s, &damage);
+    }
+    /* The live field's glyph motion and caret paint in the field and in the
+     * page's readout of it. */
+    glyphs = memcmp(&g.field_glyphs, &glyphs_was, sizeof glyphs_was) != 0;
+    caret = caret_is_visible() != g.painted_caret && focused_node() >= 0;
+    if (glyphs || caret) {
+        if (s->overlay_count > 0 ||
+            (caret && (g.live_specimen < 0 ||
+                       (size_t)focused_node() != g.specimen_nodes[g.live_specimen])))
+            return 1;
+        join_live_set(s, &damage);
+    }
+    for (i = 0; i < s->node_count; ++i)
+        if (text_now[i] != g.text_keys[i])
+            return 1;
+    do {
+        before = damage;
+        (void)grow_uncut(s, &damage);
+        if (anim_damage_ahead(&damage) < 0)
+            return 1;
+    } while (!rect_inside(damage, before) && !rect_empty_of(damage));
+    *out = rmgui_rect_intersect(damage, sheet);
+    return 0;
+}
+
+/* The keys of the frame under way become the ones the last paint read. */
+static void damage_settle(const rmgui_layout_snapshot_t *s)
+{
+    memcpy(live_was, live_now, sizeof live_was);
+    memcpy(full_was, full_now, sizeof full_was);
+    memcpy(&glyphs_was, &g.field_glyphs, sizeof glyphs_was);
+    memcpy(g.text_keys, text_now, s->node_count * sizeof text_now[0]);
+    g.arranged_key = arranged_now;
+    g.painted_caret = caret_is_visible();
+    g.painted = 1;
+    g.damage_full = 0;
+}
+
+void paint_whole(const rmgui_style_snapshot_t *style)
+{
+    rmgui_rect_t anim;
+
+    paint_nodes(style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     anim_frame_done();
+    (void)anim_damage_take(&anim);
+}
+
+void paint_frame(const rmgui_style_snapshot_t *style)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
+    rmgui_rect_t damage = sheet;
+    rmgui_rect_t anim;
+    int whole = 1;
+
+    if (snapshot == NULL) {
+        paint_whole(style);
+        g.frame_damage = sheet;
+        g.presented = sheet;
+        return;
+    }
+    anim_sync();
+    whole = damage_read(snapshot, &damage);
+    if (!whole && rect_empty_of(damage)) {
+        damage_settle(snapshot);
+        g.frame_damage = (rmgui_rect_t){0, 0, 0, 0};
+        return;
+    }
+    if (!whole) {
+        int taken;
+        paint_nodes(style, damage);
+        anim_frame_done();
+        taken = anim_damage_take(&anim);
+        whole = taken < 0 || (taken > 0 && !rect_inside(anim, damage)) ||
+                !anim_damage_whole(damage);
+    }
+    if (whole) {
+        paint_whole(style);
+        damage = sheet;
+    }
+    damage_settle(snapshot);
+    g.frame_damage = damage;
+    g.presented = join(g.presented, damage);
 }
 
 /*
