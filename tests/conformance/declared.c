@@ -49,20 +49,23 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
         d->overlay_disabled = disabled ? COLOR(button.overlay_disabled)
                                         : (rmgui_color_t){0};
         d->border = focused ? COLOR(button.border_focused) : COLOR(button.border);
-        d->text = COLOR(button.text);
+        d->text_disabled = COLOR(colors.border_strong);
+        d->text = disabled ? d->text_disabled : COLOR(button.text);
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
         d->background = disabled ? COLOR(dropdown.background_disabled)
             : (pressed || selected || hover) ? COLOR(dropdown.background_hover)
             : COLOR(dropdown.background);
         d->border = focused ? COLOR(dropdown.border_focused) : COLOR(dropdown.border);
-        d->chevron = COLOR(dropdown.chevron);
-        d->text = COLOR(dropdown.text);
+        d->text_disabled = COLOR(colors.border_strong);
+        d->chevron = disabled ? d->text_disabled : COLOR(dropdown.chevron);
+        d->text = disabled ? d->text_disabled : COLOR(dropdown.text);
         break;
     case RMGUI_STYLE_CLASS_SLIDER:
         d->background = COLOR(slider.track);
-        d->track_filled = COLOR(slider.track_filled);
-        d->thumb = pressed ? COLOR(slider.thumb_pressed) : COLOR(slider.thumb);
+        d->track_filled = disabled ? COLOR(slider.thumb_border) : COLOR(slider.track_filled);
+        d->thumb = disabled ? COLOR(slider.thumb_border)
+            : pressed ? COLOR(slider.thumb_pressed) : COLOR(slider.thumb);
         d->border = focused ? COLOR(slider.thumb_border_focused)
                             : COLOR(slider.thumb_border);
         d->tick = COLOR(slider.tick);
@@ -70,14 +73,15 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
     case RMGUI_STYLE_CLASS_CHOICE:
         d->background = pressed ? COLOR(choice.indicator_pressed)
             : hover ? COLOR(choice.indicator_hover) : COLOR(choice.indicator);
-        d->mark = COLOR(choice.mark);
+        d->mark = disabled ? COLOR(choice.text_disabled) : COLOR(choice.mark);
         d->border = focused ? COLOR(choice.indicator_border_focused)
-                            : COLOR(choice.indicator_border);
+            : disabled ? COLOR(colors.border) : COLOR(choice.indicator_border);
         d->text_disabled = COLOR(choice.text_disabled);
         d->text = disabled ? COLOR(choice.text_disabled) : COLOR(choice.text);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
-        d->background = pressed ? COLOR(list_row.background_hover)
+        d->background = disabled ? COLOR(colors.background)
+            : pressed ? COLOR(list_row.background_hover)
             : selected ? COLOR(list_row.background_selected)
             : hover ? COLOR(list_row.background_hover) : COLOR(list_row.background);
         d->text_disabled = COLOR(list_row.text_disabled);
@@ -97,19 +101,22 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
             : pressed ? COLOR(tab.background_pressed)
             : selected ? COLOR(tab.background_selected)
             : hover ? COLOR(tab.background_hover) : COLOR(tab.background);
-        d->text = COLOR(tab.text);
+        d->text_disabled = COLOR(colors.border_strong);
+        d->text = disabled ? d->text_disabled : COLOR(tab.text);
         d->border = focused ? COLOR(tab.border_focused) : COLOR(tab.border);
         break;
     case RMGUI_STYLE_CLASS_WINDOW:
-        d->title_highlight = focused ? COLOR(window.title_highlight_focused)
-                                     : COLOR(window.title_highlight);
-        d->title_top = focused ? COLOR(window.title_top_focused) : COLOR(window.title_top);
-        d->title_bottom = focused ? COLOR(window.title_bottom_focused)
-                                  : COLOR(window.title_bottom);
+        d->title_highlight = disabled ? COLOR(colors.background)
+            : focused ? COLOR(window.title_highlight_focused)
+            : COLOR(window.title_highlight);
+        d->title_top = disabled ? COLOR(colors.background)
+            : focused ? COLOR(window.title_top_focused) : COLOR(window.title_top);
+        d->title_bottom = disabled ? COLOR(colors.background)
+            : focused ? COLOR(window.title_bottom_focused) : COLOR(window.title_bottom);
         d->background = d->title_top;
         d->inner_border = COLOR(window.inner_border);
         d->border = COLOR(window.border);
-        d->bevel_light = COLOR(window.bevel_light);
+        d->bevel_light = disabled ? COLOR(window.text_disabled) : COLOR(window.bevel_light);
         d->bevel_dark = COLOR(window.bevel_dark);
         d->title_button = COLOR(window.title_button);
         d->text_disabled = COLOR(window.text_disabled);
@@ -117,7 +124,7 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
         break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
         d->background = COLOR(context_menu.background);
-        d->item_background = disabled ? COLOR(context_menu.item_background)
+        d->item_background = disabled ? COLOR(colors.background)
             : pressed ? COLOR(context_menu.item_background_pressed)
             : selected ? COLOR(context_menu.item_background_selected)
             : hover ? COLOR(context_menu.item_background_hover)

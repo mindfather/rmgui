@@ -65,8 +65,9 @@ static int check_resolution(const rmgui_style_resolved_t *rs, const rmgui_conf_t
 }
 
 /*
- * BUTTON's DISABLED tint is handled by the tinted() helper in fixture.c; the
- * check here reads every expectation through it.
+ * BUTTON's DISABLED overlay is composited over the face before the stroke
+ * and label (the tinted() helper in fixture.c), so the stroke and label ink
+ * are expected over the tinted face.
  */
 static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
                         const rmgui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
@@ -76,11 +77,10 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
     rmgui_rect_t content;
     rmgui_rect_t block;
     rmgui_rect_t margin;
-    rmgui_color_t raw_face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
-    rmgui_color_t face = rmgui_conf_test_tinted(raw_face, d, st);
-    rmgui_color_t border = rmgui_conf_test_tinted(rmgui_draw_blend(raw_face, d->border), d, st);
-    rmgui_color_t ink = rmgui_conf_test_tinted(
-        rmgui_conf_test_label_ink(raw_face, d->text, rs->font_px), d, st);
+    rmgui_color_t face = rmgui_conf_test_tinted(
+        rmgui_draw_blend(rmgui_conf_test_background(), d->background), d, st);
+    rmgui_color_t border = rmgui_draw_blend(face, d->border);
+    rmgui_color_t ink = rmgui_conf_test_label_ink(face, d->text, rs->font_px);
     int line_height = rmgui_font_line_height(rs->font_px);
     int text_w = rmgui_font_measure(&rmgui_conf_font, SPECIMEN_TEXT,
                                     sizeof SPECIMEN_TEXT - 1u, rs->font_px);
@@ -107,7 +107,7 @@ static int check_button(const rmgui_fb_t *fb, rmgui_rect_t r,
                       state_name, "border (left edge)");
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w - 1, r.y + r.h / 2, border, "T1", "BUTTON",
                       state_name, "border (right edge)");
-    /* Opaque disabled overlays can hide the label entirely. */
+    /* A label in the face's own colour leaves no ink to find. */
     if (!rmgui_conf_test_same_color_rgb(ink, face)) {
         fail += rmgui_conf_test_expect_present(fb, block, ink, "T1", "BUTTON", state_name,
                                "label ink centred in the content box");

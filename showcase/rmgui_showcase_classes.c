@@ -131,13 +131,18 @@ static uint8_t *live_element_states(void)
     }
 }
 
+/* The toggle also disables the DROPDOWN page's list, so LIST_ROW, which
+ * has no page of its own, shows DISABLED too. */
 void apply_live_disabled(void)
 {
     uint8_t *states = live_element_states();
+    unsigned bit = g.live_disabled ? RMGUI_STYLE_STATE_DISABLED : 0u;
     if (states == NULL)
         return;
-    *states = (uint8_t)((*states & ~(unsigned)RMGUI_STYLE_STATE_DISABLED) |
-                        (g.live_disabled ? RMGUI_STYLE_STATE_DISABLED : 0u));
+    *states = (uint8_t)((*states & ~(unsigned)RMGUI_STYLE_STATE_DISABLED) | bit);
+    if (states == &g.dropdown.states)
+        g.list.states = (uint8_t)((g.list.states &
+                                   ~(unsigned)RMGUI_STYLE_STATE_DISABLED) | bit);
 }
 
 /* The panel strip, keeping its selection: each tab names its own panel,

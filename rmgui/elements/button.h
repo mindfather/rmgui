@@ -38,12 +38,12 @@ rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
                                   const char *label, int max_w);
 
 /*
- * Paints the button face (`rs->background`, one-pixel `rs->border` stroke), then
- * `label` in `font` flowed at the content-box width exactly as
+ * Paints the button face (`rs->background`, with `rs->overlay_disabled`
+ * composited over it under DISABLED, then a one-pixel `rs->border` stroke),
+ * then `label` in `font` flowed at the content-box width exactly as
  * rmgui_button_measure flows it, each line centred horizontally and the
- * block centred vertically (one pixel lower under PRESSED), in `rs->text`;
- * under DISABLED `rs->overlay_disabled` is composited over the whole face
- * last. Writes only pixels inside the intersection of `rect` and `clip`.
+ * block centred vertically (one pixel lower under PRESSED), in `rs->text`.
+ * Writes only pixels inside the intersection of `rect` and `clip`.
  * NULL `fb` or `rs` paints nothing; NULL `label` or `font` paints no label.
  */
 void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,

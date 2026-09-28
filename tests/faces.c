@@ -300,7 +300,7 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
     EXPECT(differs(fb, before), "button pressed arm missing");
     /*
      * DISABLED overlay is painted by the button, not by a host: it
-     * composites over its background without changing the text.
+     * composites over its background, under the stroke and label.
      */
     {
         rmgui_style_resolved_t disabled_style;
@@ -313,8 +313,7 @@ static void check_paint(rmgui_fb_t *fb, uint8_t *before)
                 &disabled_style);
         face = disabled_style.background;
         tint = disabled_style.overlay_disabled;
-        EXPECT(tint.a != 0 && tint.a != 255,
-               "the builtin disabled tint is translucent");
+        EXPECT(tint.a != 0, "the builtin disabled overlay is painted");
         blank(fb);
         rmgui_button_paint(fb, &g_font, &style, WIDGET, WIDGET, "Submit");
         face_pixel = ((size_t)(WIDGET.y + 2) * (size_t)fb->width +

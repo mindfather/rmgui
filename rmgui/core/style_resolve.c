@@ -70,6 +70,13 @@ static void resolve_motion(const rmgui_style_snapshot_t *style,
     out->lift_shadow = rmgui_style_field_color(style, &rows[10]);
 }
 
+/* DISABLED ink of a class that declares no text_disabled of its own: the
+ * border_strong colour token, which every builtin text_disabled references. */
+static rmgui_color_t token_disabled_ink(const rmgui_style_snapshot_t *style)
+{
+    return C(COLORS, border_strong);
+}
+
 static void resolve_button(const rmgui_style_snapshot_t *style,
                            rmgui_style_states_t states, int percent,
                            rmgui_style_resolved_t *out)
@@ -82,7 +89,8 @@ static void resolve_button(const rmgui_style_snapshot_t *style,
         : C(BUTTON, background);
     out->overlay_disabled = HAS(states, DISABLED) ? C(BUTTON, overlay_disabled)
                                                    : (rmgui_color_t){0};
-    out->text = C(BUTTON, text);
+    out->text_disabled = token_disabled_ink(style);
+    out->text = HAS(states, DISABLED) ? out->text_disabled : C(BUTTON, text);
     out->border = HAS(states, FOCUSED) ? C(BUTTON, border_focused) : C(BUTTON, border);
     out->min_height = text_row_height(out);
 }
@@ -98,8 +106,9 @@ static void resolve_dropdown(const rmgui_style_snapshot_t *style,
         : HAS(states, PRESSED) || HAS(states, SELECTED) || HAS(states, HOVER)
             ? C(DROPDOWN, background_hover) : C(DROPDOWN, background);
     out->border = HAS(states, FOCUSED) ? C(DROPDOWN, border_focused) : C(DROPDOWN, border);
-    out->text = C(DROPDOWN, text);
-    out->chevron = C(DROPDOWN, chevron);
+    out->text_disabled = token_disabled_ink(style);
+    out->text = HAS(states, DISABLED) ? out->text_disabled : C(DROPDOWN, text);
+    out->chevron = HAS(states, DISABLED) ? out->text_disabled : C(DROPDOWN, chevron);
     out->min_height = text_row_height(out);
     if (out->min_height < scale(I(DROPDOWN, min_height), percent))
         out->min_height = scale(I(DROPDOWN, min_height), percent);
@@ -112,8 +121,10 @@ static void resolve_slider(const rmgui_style_snapshot_t *style,
     out->track_height = scale(I(SLIDER, track_height), percent);
     out->thumb_width = scale(I(SLIDER, thumb_width), percent);
     out->background = C(SLIDER, track);
-    out->track_filled = C(SLIDER, track_filled);
-    out->thumb = HAS(states, PRESSED) ? C(SLIDER, thumb_pressed) : C(SLIDER, thumb);
+    out->track_filled = HAS(states, DISABLED) ? C(SLIDER, thumb_border)
+                                              : C(SLIDER, track_filled);
+    out->thumb = HAS(states, DISABLED) ? C(SLIDER, thumb_border)
+        : HAS(states, PRESSED) ? C(SLIDER, thumb_pressed) : C(SLIDER, thumb);
     out->border = HAS(states, FOCUSED) ? C(SLIDER, thumb_border_focused)
                                        : C(SLIDER, thumb_border);
     out->tick = C(SLIDER, tick);
@@ -126,9 +137,9 @@ static void resolve_choice(const rmgui_style_snapshot_t *style,
     out->indicator_size = scale(I(CHOICE, indicator_size), percent);
     out->background = HAS(states, PRESSED) ? C(CHOICE, indicator_pressed)
         : HAS(states, HOVER) ? C(CHOICE, indicator_hover) : C(CHOICE, indicator);
-    out->mark = C(CHOICE, mark);
+    out->mark = HAS(states, DISABLED) ? C(CHOICE, text_disabled) : C(CHOICE, mark);
     out->border = HAS(states, FOCUSED) ? C(CHOICE, indicator_border_focused)
-                                       : C(CHOICE, indicator_border);
+        : HAS(states, DISABLED) ? C(COLORS, border) : C(CHOICE, indicator_border);
     out->text = HAS(states, DISABLED) ? C(CHOICE, text_disabled) : C(CHOICE, text);
     out->text_disabled = C(CHOICE, text_disabled);
     out->min_height = clamp_int((int64_t)out->indicator_size + 4);
@@ -142,7 +153,8 @@ static void resolve_list_row(const rmgui_style_snapshot_t *style,
 {
     out->padding_x = scale(I(LIST_ROW, padding_x), percent);
     out->padding_y = scale(I(LIST_ROW, padding_y), percent);
-    out->background = HAS(states, PRESSED) ? C(LIST_ROW, background_hover)
+    out->background = HAS(states, DISABLED) ? C(COLORS, background)
+        : HAS(states, PRESSED) ? C(LIST_ROW, background_hover)
         : HAS(states, SELECTED) ? C(LIST_ROW, background_selected)
         : HAS(states, HOVER) ? C(LIST_ROW, background_hover) : C(LIST_ROW, background);
     out->text = HAS(states, DISABLED) ? C(LIST_ROW, text_disabled)
@@ -179,7 +191,8 @@ static void resolve_tab(const rmgui_style_snapshot_t *style,
         : HAS(states, PRESSED) ? C(TAB, background_pressed)
         : HAS(states, SELECTED) ? C(TAB, background_selected)
         : HAS(states, HOVER) ? C(TAB, background_hover) : C(TAB, background);
-    out->text = C(TAB, text);
+    out->text_disabled = token_disabled_ink(style);
+    out->text = HAS(states, DISABLED) ? out->text_disabled : C(TAB, text);
     out->border = HAS(states, FOCUSED) ? C(TAB, border_focused) : C(TAB, border);
     out->min_height = text_row_height(out);
 }
@@ -199,16 +212,21 @@ static void resolve_window(const rmgui_style_snapshot_t *style,
     out->card_close_size_pct = I(WINDOW, card_close_size_pct);
     out->resize_corner_size = scale(I(WINDOW, resize_corner_size), percent);
     out->resize_edge_width = scale(I(WINDOW, resize_edge_width), percent);
-    out->title_highlight = HAS(states, FOCUSED) ? C(WINDOW, title_highlight_focused)
-                                                 : C(WINDOW, title_highlight);
-    out->title_top = HAS(states, FOCUSED) ? C(WINDOW, title_top_focused)
-                                          : C(WINDOW, title_top);
-    out->title_bottom = HAS(states, FOCUSED) ? C(WINDOW, title_bottom_focused)
-                                             : C(WINDOW, title_bottom);
+    if (HAS(states, DISABLED)) {
+        out->title_highlight = out->title_top = out->title_bottom = C(COLORS, background);
+    } else {
+        out->title_highlight = HAS(states, FOCUSED) ? C(WINDOW, title_highlight_focused)
+                                                     : C(WINDOW, title_highlight);
+        out->title_top = HAS(states, FOCUSED) ? C(WINDOW, title_top_focused)
+                                              : C(WINDOW, title_top);
+        out->title_bottom = HAS(states, FOCUSED) ? C(WINDOW, title_bottom_focused)
+                                                 : C(WINDOW, title_bottom);
+    }
     out->background = out->title_top;
     out->inner_border = C(WINDOW, inner_border);
     out->border = C(WINDOW, border);
-    out->bevel_light = C(WINDOW, bevel_light);
+    out->bevel_light = HAS(states, DISABLED) ? C(WINDOW, text_disabled)
+                                             : C(WINDOW, bevel_light);
     out->bevel_dark = C(WINDOW, bevel_dark);
     out->title_button = C(WINDOW, title_button);
     out->text = HAS(states, DISABLED) ? C(WINDOW, text_disabled) : C(WINDOW, text);
@@ -227,7 +245,7 @@ static void resolve_context_menu(const rmgui_style_snapshot_t *style,
     out->separator_gap = scale(I(CONTEXT_MENU, separator_gap), percent);
     out->border_width = scale(I(CONTEXT_MENU, border_width), percent);
     out->background = C(CONTEXT_MENU, background);
-    out->item_background = HAS(states, DISABLED) ? C(CONTEXT_MENU, item_background)
+    out->item_background = HAS(states, DISABLED) ? C(COLORS, background)
         : HAS(states, PRESSED) ? C(CONTEXT_MENU, item_background_pressed)
         : HAS(states, SELECTED) ? C(CONTEXT_MENU, item_background_selected)
         : HAS(states, HOVER) ? C(CONTEXT_MENU, item_background_hover)
