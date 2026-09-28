@@ -468,24 +468,23 @@ static inline uint32_t interior_coord(int64_t c, rmgui_layer_filter_t filter)
     return (uint32_t)(filter == RMGUI_LAYER_FILTER_BILINEAR ? c + Q16_HALF : c);
 }
 
-/* sample() at interior coordinates (u, v). */
-static inline uint32_t interior_px(const rmgui_fb_t *src, size_t stride,
+/* sample() at interior coordinates (u, v) of the source pixels. */
+static inline uint32_t interior_px(const uint8_t *pixels, size_t stride,
                                    rmgui_layer_filter_t filter, uint32_t u, uint32_t v)
 {
     if (filter == RMGUI_LAYER_FILTER_NEAREST)
-        return load_px(src->pixels + (size_t)(v >> 16) * stride + (size_t)(u >> 16) * 4u);
-    return bilinear_px(src->pixels + (size_t)((v >> 16) - 1u) * stride +
-                           (size_t)((u >> 16) - 1u) * 4u,
+        return load_px(pixels + (size_t)(v >> 16) * stride + (size_t)(u >> 16) * 4u);
+    return bilinear_px(pixels + (size_t)((v >> 16) - 1u) * stride + (size_t)((u >> 16) - 1u) * 4u,
                        stride, (u >> 8) & 255u, (v >> 8) & 255u);
 }
 
-/* The alpha of sample() at interior coordinates (u, v). */
-static inline unsigned interior_alpha(const rmgui_fb_t *src, size_t stride,
+/* The alpha of sample() at interior coordinates (u, v) of the source pixels. */
+static inline unsigned interior_alpha(const uint8_t *pixels, size_t stride,
                                       rmgui_layer_filter_t filter, uint32_t u, uint32_t v)
 {
     if (filter == RMGUI_LAYER_FILTER_NEAREST)
-        return src->pixels[(size_t)(v >> 16) * stride + (size_t)(u >> 16) * 4u + 3u];
-    return bilinear_alpha(src->pixels + (size_t)((v >> 16) - 1u) * stride +
+        return pixels[(size_t)(v >> 16) * stride + (size_t)(u >> 16) * 4u + 3u];
+    return bilinear_alpha(pixels + (size_t)((v >> 16) - 1u) * stride +
                               (size_t)((u >> 16) - 1u) * 4u,
                           stride, (u >> 8) & 255u, (v >> 8) & 255u);
 }
@@ -499,11 +498,12 @@ static void span_interior(const pass_t *p, const row_t *r, uint8_t *px, int64_t 
     uint32_t v = interior_coord(r->v + p->m->dv_dx * (x0 - p->box.x0), p->filter);
     if (p->cover != NULL) {
         for (int64_t x = x0; x < x1; ++x, px += 4, u += du, v += dv)
-            put(px, p->cover[interior_alpha(p->src, stride, p->filter, u, v)], p->ink->mode);
+            put(px, p->cover[interior_alpha(p->src->pixels, stride, p->filter, u, v)],
+                p->ink->mode);
         return;
     }
     for (int64_t x = x0; x < x1; ++x, px += 4, u += du, v += dv)
-        put(px, shade(interior_px(p->src, stride, p->filter, u, v), p->ink), p->ink->mode);
+        put(px, shade(interior_px(p->src->pixels, stride, p->filter, u, v), p->ink), p->ink->mode);
 }
 
 /* Puts columns [x0, x1) of row r through sample(), at px (column x0). */
@@ -534,6 +534,101 @@ static void pass_span(const pass_t *p, const row_t *r, uint8_t *line, int64_t x0
         span_edge(p, r, line + lo * 4, lo, hi);
 }
 
+/* The columns, from the one sampling interior row coordinate v, whose
+ * samples v + k dv keep v >> 16 and so read the same two BILINEAR rows. */
+static int64_t same_rows(uint32_t v, int64_t dv)
+{
+    if (dv > 0)
+        return (int64_t)(((((uint64_t)(v >> 16) + 1u) << 16) - v + (uint64_t)dv - 1u) /
+                         (uint64_t)dv);
+    if (dv < 0)
+        return (int64_t)((v & 0xFFFFu) / (uint64_t)-dv + 1u);
+    return INT64_MAX;
+}
+
+/*
+ * A flat run: the BILINEAR sample at interior column coordinate u, stepping
+ * du > 0, has its four taps equal to c on source rows top and bottom (at
+ * columns i = (u >> 16) - 1 and i + 1), and c shades to the opaque `fill`.
+ * Of the next `most` (>= 1) columns, all on the same rows, those whose taps
+ * stay inside the run of c on both rows each sample c exactly (four equal
+ * taps) and put `fill`, which replaces the destination and whatever a
+ * shadow would have put under it. Writes that fill from px and returns
+ * their count, >= 1: column k reads source columns ((u + k du) >> 16) - 1
+ * and + 1, exact (no interior coordinate wraps).
+ */
+static int64_t flat_fill(const uint8_t *top, const uint8_t *bottom, uint32_t c, uint32_t fill,
+                         uint32_t u, uint32_t du, int64_t most, uint8_t *px)
+{
+    int64_t end = (int64_t)(u >> 16) + 1;
+    int64_t need = (int64_t)(((uint64_t)u + (uint64_t)(most - 1) * du) >> 16) + 1;
+    uint64_t n = (uint64_t)most, pair = (uint64_t)c * 0x100000001u;
+    /* Scan the run of c on both rows as far as the columns read, two at a time. */
+    for (; end + 1 < need; end += 2) {
+        uint64_t a, b;
+        memcpy(&a, top + end * 4, sizeof a);
+        memcpy(&b, bottom + end * 4, sizeof b);
+        if (a != pair || b != pair)
+            break;
+    }
+    for (; end < need; ++end) {
+        if (load_px(top + end * 4) != c || load_px(bottom + end * 4) != c)
+            break;
+    }
+    /* A run ending early keeps the columns with u + k du < end << 16, which
+     * holds at k = 0: end > u >> 16. */
+    if (end < need)
+        n = (((uint64_t)end << 16) - u + du - 1u) / du;
+    for (uint64_t k = 0; k < n; ++k)
+        memcpy(px + k * 4u, &fill, sizeof fill);
+    return (int64_t)n;
+}
+
+/*
+ * span_fused() for a BILINEAR element stepping du > 0: sample() at the
+ * interior taps as bilinear_px, and a sample of four equal taps whose shade
+ * is opaque starts a flat_fill().
+ */
+static void span_fused_runs(const pass_t *s, uint32_t su, uint32_t sv, const pass_t *e,
+                            uint32_t eu, uint32_t ev, uint8_t *px, int64_t x0, int64_t x1)
+{
+    const uint8_t *s_pixels = s->src->pixels, *e_pixels = e->src->pixels;
+    size_t s_stride = (size_t)s->src->width * 4u, e_stride = (size_t)e->src->width * 4u;
+    rmgui_layer_filter_t s_filter = s->filter;
+    const ink_t e_ink = *e->ink;
+    rmgui_draw_mode_t s_mode = s->ink->mode;
+    const uint32_t *cover = s->cover;
+    int64_t e_dv = e->m->dv_dx, rows_left = 0;
+    uint32_t sdu = (uint32_t)s->m->du_dx, sdv = (uint32_t)s->m->dv_dx;
+    uint32_t edu = (uint32_t)e->m->du_dx, edv = (uint32_t)e->m->dv_dx;
+    for (int64_t x = x0, n; x < x1; x += n, px += n * 4, rows_left -= n) {
+        const uint8_t *top = e_pixels + (size_t)((ev >> 16) - 1u) * e_stride;
+        const uint8_t *p = top + (size_t)((eu >> 16) - 1u) * 4u;
+        uint32_t p00 = load_px(p), p10 = load_px(p + 4);
+        uint32_t p01 = load_px(p + e_stride), p11 = load_px(p + e_stride + 4);
+        int flat = p00 == p10 && p00 == p01 && p00 == p11;
+        uint32_t ep = flat ? p00
+                           : premul_lerp(premul_lerp(p00, p10, (eu >> 8) & 255u),
+                                         premul_lerp(p01, p11, (eu >> 8) & 255u), (ev >> 8) & 255u);
+        ep = shade(ep, &e_ink);
+        if (flat && premul_alpha(ep) == 255) {
+            if (rows_left <= 0)
+                rows_left = same_rows(ev, e_dv);
+            n = flat_fill(top, top + e_stride, p00, ep, eu, edu,
+                          rows_left < x1 - x ? rows_left : x1 - x, px);
+        } else {
+            if (premul_alpha(ep) != 255)
+                put(px, cover[interior_alpha(s_pixels, s_stride, s_filter, su, sv)], s_mode);
+            put(px, ep, RMGUI_DRAW_MODE_OVER);
+            n = 1;
+        }
+        su += (uint32_t)n * sdu;
+        sv += (uint32_t)n * sdv;
+        eu += (uint32_t)n * edu;
+        ev += (uint32_t)n * edv;
+    }
+}
+
 /*
  * Puts columns [x0, x1), interior to both rows, of the shadow pass s and
  * then of the element pass e, at px (column x0). Precondition: e is
@@ -543,17 +638,26 @@ static void pass_span(const pass_t *p, const row_t *r, uint8_t *line, int64_t x0
 static void span_fused(const pass_t *s, const row_t *sr, const pass_t *e, const row_t *er,
                        uint8_t *px, int64_t x0, int64_t x1)
 {
+    const uint8_t *s_pixels = s->src->pixels, *e_pixels = e->src->pixels;
     size_t s_stride = (size_t)s->src->width * 4u, e_stride = (size_t)e->src->width * 4u;
+    rmgui_layer_filter_t s_filter = s->filter, e_filter = e->filter;
+    const ink_t e_ink = *e->ink;
+    rmgui_draw_mode_t s_mode = s->ink->mode;
+    const uint32_t *cover = s->cover;
     uint32_t sdu = (uint32_t)s->m->du_dx, sdv = (uint32_t)s->m->dv_dx;
     uint32_t edu = (uint32_t)e->m->du_dx, edv = (uint32_t)e->m->dv_dx;
-    uint32_t su = interior_coord(sr->u + s->m->du_dx * (x0 - s->box.x0), s->filter);
-    uint32_t sv = interior_coord(sr->v + s->m->dv_dx * (x0 - s->box.x0), s->filter);
-    uint32_t eu = interior_coord(er->u + e->m->du_dx * (x0 - e->box.x0), e->filter);
-    uint32_t ev = interior_coord(er->v + e->m->dv_dx * (x0 - e->box.x0), e->filter);
+    uint32_t su = interior_coord(sr->u + s->m->du_dx * (x0 - s->box.x0), s_filter);
+    uint32_t sv = interior_coord(sr->v + s->m->dv_dx * (x0 - s->box.x0), s_filter);
+    uint32_t eu = interior_coord(er->u + e->m->du_dx * (x0 - e->box.x0), e_filter);
+    uint32_t ev = interior_coord(er->v + e->m->dv_dx * (x0 - e->box.x0), e_filter);
+    if (e_filter == RMGUI_LAYER_FILTER_BILINEAR && e->m->du_dx > 0) {
+        span_fused_runs(s, su, sv, e, eu, ev, px, x0, x1);
+        return;
+    }
     for (int64_t x = x0; x < x1; ++x, px += 4, su += sdu, sv += sdv, eu += edu, ev += edv) {
-        uint32_t ep = shade(interior_px(e->src, e_stride, e->filter, eu, ev), e->ink);
+        uint32_t ep = shade(interior_px(e_pixels, e_stride, e_filter, eu, ev), &e_ink);
         if (premul_alpha(ep) != 255)
-            put(px, s->cover[interior_alpha(s->src, s_stride, s->filter, su, sv)], s->ink->mode);
+            put(px, cover[interior_alpha(s_pixels, s_stride, s_filter, su, sv)], s_mode);
         put(px, ep, RMGUI_DRAW_MODE_OVER);
     }
 }

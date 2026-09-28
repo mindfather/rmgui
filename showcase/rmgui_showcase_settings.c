@@ -3,13 +3,14 @@
  * style inspector. Part of the showcase host; see rmgui_showcase_internal.h.
  *
  * The window is a STANDARD window_frame drawn around a VBOX that is a
- * MODELESS overlay child of the root LAYER, placed AT_POINTER at the frame's
- * top-left: it paints above the page and shares hit testing and focus
- * traversal with it. The host owns the frame (position and size); the
- * element owns the chrome's control states and the drag. The frame is the
- * one geometry both sides use: this file clamps it before it declares it,
- * and the kernel's clamp into the layer is the same rule, so the arranged
- * node and the frame agree.
+ * MODELESS overlay child of the root LAYER, placed at the frame's top-left
+ * by its margins (place_at): it paints above the page and shares hit
+ * testing and focus traversal with it. The host owns the frame (position
+ * and size); the element owns the chrome's control states and the drag.
+ * The frame is the one geometry both sides use: this file keeps it inside
+ * the sheet before it declares it, so the arranged node and the frame
+ * agree, and a drag that only moves the frame moves the node without a
+ * rebuild.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -243,6 +244,47 @@ static int published_mode(void)
 
 /* ------------------------------------------------------------ the tree */
 
+/*
+ * Places the window node, a START-aligned child of the root LAYER (which
+ * spans the sheet from 0,0), at frame's top-left: the leading margins put it
+ * there and the trailing ones cancel them, so the child measures against the
+ * whole layer as without margins. Precondition: frame lies inside the sheet
+ * (keep_inside), which is where the layer's clamp would leave it.
+ */
+static void place_at(rmgui_layout_node_t *node, rmgui_rect_t frame)
+{
+    node->mar_l = frame.x;
+    node->mar_r = -frame.x;
+    node->mar_t = frame.y;
+    node->mar_b = -frame.y;
+}
+
+/*
+ * A drag moved the frame of the built window without resizing it: the
+ * window node moves to the shown frame through its declaration (place_at),
+ * and the next arrangement moves the arranged subtree; nothing is rebuilt.
+ * -1 when the window must be rebuilt instead: it is not built, keep_inside
+ * would change the frame (as the rebuild's would), or the shown size differs
+ * from the declared one.
+ */
+static int move_built(void)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_layout_node_t node;
+    rmgui_rect_t frame, kept;
+    if (!s.built || chrome_rs(&rs) != 0)
+        return -1;
+    frame = shown_frame(&rs);
+    keep_inside(&rs, g.fb.width, g.fb.height);
+    kept = shown_frame(&rs);
+    node = node_declared(s.node);
+    if (kept.x != frame.x || kept.y != frame.y || kept.w != frame.w || kept.h != frame.h ||
+        node.preferred_w != frame.w || node.preferred_h != frame.h)
+        return -1;
+    place_at(&node, frame);
+    return rmgui_layout_update(&g.kernel, s.node, &node);
+}
+
 static int add_choice_popup(settings_choice_t choice, int layer);
 
 /*
@@ -284,9 +326,6 @@ int settings_build(int root_layer)
     memset(&overlay, 0, sizeof overlay);
     overlay.id = node_id(TAG_SETTINGS, 0);
     overlay.mode = RMGUI_LAYOUT_OVERLAY_MODE_MODELESS;
-    overlay.placement = RMGUI_LAYOUT_PLACE_AT_POINTER;
-    overlay.pointer_x = frame.x;
-    overlay.pointer_y = frame.y;
     if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
         return -1;
 
@@ -301,6 +340,7 @@ int settings_build(int root_layer)
     node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     node.align_h = RMGUI_LAYOUT_ALIGN_START;
     node.align_v = RMGUI_LAYOUT_ALIGN_START;
+    place_at(&node, frame);
     if (node_append(&node, root_layer, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_SETTINGS;
@@ -318,13 +358,13 @@ int settings_build(int root_layer)
                           (frame.h - win.content.h);
     }
     keep_inside(&rs, g.fb.width, g.fb.height);
-    if (s.frame.w != frame.w || s.frame.h != frame.h) {
-        /* The overlay's pointer stays where it was declared: the kernel
-         * moves a frame that grew past the sheet back inside, exactly as
-         * keep_inside just did. */
+    if (s.frame.x != frame.x || s.frame.y != frame.y || s.frame.w != frame.w ||
+        s.frame.h != frame.h) {
+        /* A frame that grew past the sheet moved back inside. */
         node = node_declared(index);
         node.preferred_w = s.frame.w;
         node.preferred_h = s.frame.h;
+        place_at(&node, s.frame);
         if (rmgui_layout_update(&g.kernel, index, &node) != 0)
             return -1;
     }
@@ -971,6 +1011,7 @@ int settings_pointer(const rmgui_input_t *in)
     int y;
     int held;
     int on_chrome;
+    int resized = 0;
 
     if (in == NULL || !s.open || chrome_rs(&rs) != 0)
         return 0;
@@ -1035,16 +1076,18 @@ int settings_pointer(const rmgui_input_t *in)
         /* The drag moved the painted frame: the call is exhibited by the
          * change it made, never by a hover or a held press alone. */
         (void)SHOW(rmgui_window_frame_drag);
+        resized = !s.minimized && (s.frame.w != out.w || s.frame.h != out.h);
         s.frame.x = out.x;
         s.frame.y = out.y;
         if (!s.minimized) {
             s.frame.w = out.w;
             s.frame.h = out.h;
         }
-        g.structure_dirty = 1;
         s.revealed = 0;
     }
     c = SHOW(rmgui_window_frame_input)(&s.chrome, &win, in);
+    if (r.kind == RMGUI_INPUT_RESULT_CHANGE && (resized || move_built() != 0))
+        g.structure_dirty = 1;
     note_result("settings-window",
                 r.kind == RMGUI_INPUT_RESULT_CHANGE ? r : c);
     if (c.kind == RMGUI_INPUT_RESULT_ACTION) {

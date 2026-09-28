@@ -1267,6 +1267,98 @@ static void check_composite_differential(void)
     rmgui_layer_free(&layer);
 }
 
+/* The premultiplied pixel of the flat-run surface at (x, y) of a w x h
+ * element. */
+static void flat_surface_px(int x, int y, int w, int h, uint8_t px[4])
+{
+    static const uint8_t a[4] = {90, 140, 200, 255}, b[4] = {20, 30, 40, 255};
+    static const uint8_t hole[4] = {0, 0, 0, 0}, veil[4] = {50, 50, 50, 128};
+    static const uint8_t near_a[4] = {91, 140, 200, 255};
+    const uint8_t *c = x >= 2 * w / 3 + y % 3 ? b : a;
+    if (x >= w / 4 && x < w / 4 + 9 && y >= h / 3 && y < h / 3 + 7)
+        c = hole;
+    else if (x >= w / 2 && x < w / 2 + 5 && y >= h / 2 && y < h / 2 + 11)
+        c = veil;
+    else if (y % 5 == 0 && x == w / 3 + (y * 7) % 23)
+        c = near_a;
+    memcpy(px, c, 4);
+}
+
+/*
+ * The composite equals the per-pixel reference where a leaned or lifted
+ * element is mostly one opaque colour over its shadow: an opaque surface
+ * with a second opaque colour whose edge shifts row by row, a transparent
+ * hole, a translucent patch, and lone pixels one channel away from the
+ * surrounding colour; scales around 1 (the lift's), rotations from none
+ * through the lean's few thousandths of a turn, both signs, an off-centre
+ * pivot far above the element, opacity 255 and 254, shadows and glows, and
+ * clips through the spans. Catches a shadow skipped or a run filled under
+ * a pixel that is not exactly opaque (opacity 254, the hole, the veil), a
+ * run that reads past a colour change on either of its two rows or past a
+ * change of those rows, a run compared on alpha alone, and a run that
+ * outruns its span or clip.
+ */
+static void check_flat_run_differential(void)
+{
+    enum { EW = 180, EH = 120, SCALES = 6, TURNS = 7, OPACITIES = 2, CLIPS = 4 };
+    enum { CASES = SCALES * TURNS * OPACITIES * CLIPS };
+    static const int32_t scales[SCALES] = {ONE, ONE + 1, ONE + 1311, ONE - 1311, 3 * ONE / 2,
+                                           2 * ONE / 3};
+    static const int32_t turns[TURNS] = {0, 1, -1, 61, -61, 700, -700};
+    static const uint8_t opacities[OPACITIES] = {255, 254};
+    const rmgui_rect_t rect = {70, 60, EW, EH};
+    const rmgui_rect_t clips[CLIPS] = {FULL, {rect.x + 17, 0, 50, H}, {0, rect.y + 20, W, 1},
+                                       {rect.x + EW / 2, 0, 1, H}};
+    rmgui_layer_t layer;
+    int bad = 0, cases = 0;
+    char detail[96] = "";
+    memset(&layer, 0, sizeof layer);
+    if (rmgui_layer_alloc(&layer, EW, EH, 100) != 0) {
+        expect(0, "flat run differential: alloc", "refused");
+        return;
+    }
+    for (int i = 0; i < CASES; ++i) {
+        int ci = i % CLIPS, oi = i / CLIPS % OPACITIES, ti = i / (CLIPS * OPACITIES) % TURNS;
+        int si = i / (CLIPS * OPACITIES * TURNS);
+        rmgui_layer_transform_t t = identity();
+        rmgui_layer_shadow_t shadow = {3, 5, 6, 4, {10, 20, 30, 110}, RMGUI_DRAW_MODE_OVER};
+        rmgui_layer_target_t out;
+        t.scale_x_q16 = t.scale_y_q16 = scales[si];
+        t.rotation_turns_q16 = turns[ti];
+        t.opacity = opacities[oi];
+        t.offset_x_q16 = ONE / 3;
+        t.offset_y_q16 = -ONE / 5;
+        t.pivot_y_q16 = -40 * ONE;
+        if ((ci + ti) % 2 != 0) {
+            shadow.mode = RMGUI_DRAW_MODE_ADD;
+            shadow.color = (rmgui_color_t){255, 200, 120, 140};
+        }
+        background(&g_dst);
+        memcpy(g_expect.pixels, g_dst.pixels, fb_bytes(&g_dst));
+        if (rmgui_layer_begin(&layer, &g_dst, rect, clips[ci], &t, &shadow, &out) != 0) {
+            expect(0, "flat run differential: begin", "refused");
+            break;
+        }
+        for (int y = 0; y < EH; ++y)
+            for (int x = 0; x < EW; ++x)
+                flat_surface_px(x, y, EW, EH,
+                                out.fb->pixels + ((size_t)y * (size_t)out.fb->width + (size_t)x) * 4u);
+        rmgui_layer_end(&layer);
+        rmgui_rect_t area = rmgui_rect_intersect(
+            rmgui_rect_intersect(rmgui_layer_bounds(rect, &t, &shadow, 100), clips[ci]), FULL);
+        ref_map_t sm = ref_map(rect, &t, &shadow), em = ref_map(rect, &t, NULL);
+        ref_composite(&g_expect, area, &layer.mask, &sm, &t, &shadow);
+        ref_composite(&g_expect, area, &layer.surface, &em, &t, NULL);
+        if (!fb_equal(&g_dst, &g_expect) && bad++ == 0)
+            snprintf(detail, sizeof detail, "first: scale %ld turns %ld opacity %u clip %d",
+                     (long)t.scale_x_q16, (long)t.rotation_turns_q16, (unsigned)t.opacity, (int)ci);
+        ++cases;
+    }
+    expect(bad == 0 && cases == CASES, "the composite equals the per-pixel reference over flat runs",
+           detail);
+    rmgui_layer_free(&layer);
+}
+
 /* ------------------------------------------------------------ domain */
 
 /* The extremes of the transform domain on a small dst: smallest and largest
@@ -1451,6 +1543,7 @@ int main(int argc, char **argv)
     check_reference();
     check_mask_differential();
     check_composite_differential();
+    check_flat_run_differential();
     check_domain();
     teardown();
     if (failures != 0)
