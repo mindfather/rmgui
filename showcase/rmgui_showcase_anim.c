@@ -24,22 +24,36 @@
  * element leans with the pointer's horizontal speed (rmgui_element_sway_*)
  * by at most LIFT_SWAY_MAX_DEG, about its grab point.
  *
- * Painters draw into g.fb at the node's arranged rect. The surface path
- * (a scale or a lean) and a moved direct path (a shake) therefore paint the
- * element into a sheet-sized scratch at its arranged rect, with g.fb
- * holding the scratch meanwhile: the surface path copies the element's rect
- * into the layer's surface, the moved direct path stages the sheet's pixels
- * under the moved rect beneath it first and copies the result back to the
- * moved rect. The Settings window paints as one group: every node of its
- * overlay tree goes through the window's one layer. Inside a group holding
- * the scratch, an element that needs the scratch too paints plainly and
- * counts a fallback; one needing only a direct shadow or glow still gets
- * it. A page-painted element that lifts under a drag (anim_lift_t) leans
- * the same way and paints through the same machinery.
+ * Painters draw into g.fb at the node's arranged rect, so the surface path
+ * (a scale or a lean) and a moved direct path (a shake) paint the element
+ * in place on the sheet, over pixels held for it: the surface path parks
+ * the sheet's pixels under the arranged rect in the layer's surface and
+ * clears the rect to transparent, and its close swaps the two back, so the
+ * surface holds the element and the sheet its own pixels again before the
+ * composite; the moved direct path parks them in an element-sized scratch,
+ * stages the sheet's pixels under the moved rect beneath the element, and
+ * its close swaps the parked pixels back and moves the painted ones to the
+ * moved rect. This equals painting into a separate sheet-sized copy
+ * because every painter called while such a paint is open writes only
+ * inside the element's arranged rect (library painters write inside
+ * rect ∩ clip, and every node of the Settings window's tree is clipped to
+ * its rect), and a glow or direct shadow cast meanwhile is kept inside it.
+ * The Settings window paints as one group: every node of its overlay tree
+ * goes through the window's one layer. Inside a group holding the sheet's
+ * pixels, an element that needs them too paints plainly and counts a
+ * fallback; one needing only a direct shadow or glow still gets it. A
+ * page-painted element that lifts under a drag (anim_lift_t) leans the
+ * same way and paints through the same machinery.
+ *
+ * Every visual painted is recorded with the pixels it may have written;
+ * anim_frame_done compares a frame's records with the previous frame's and
+ * joins the bounds of every visual that began, changed, moved or ended
+ * into the damage anim_damage_take hands out.
  */
 #include "rmgui_showcase_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ANIM_SLOTS 32
@@ -66,36 +80,69 @@ typedef struct {
 typedef enum {
     PAINT_NONE,    /* nothing open: the element paints plainly */
     PAINT_DIRECT,  /* layer begun on the direct path at the arranged rect */
-    PAINT_MOVED,   /* direct path at a moved rect, painted through the scratch */
-    PAINT_SURFACE  /* surface path, painted through the scratch */
+    PAINT_MOVED,   /* direct path at a moved rect, painted in place */
+    PAINT_SURFACE  /* surface path, painted in place */
 } paint_mode_t;
 
 typedef struct {
     paint_mode_t mode;
     rmgui_layer_t *layer;
-    rmgui_rect_t rect, clip;
+    rmgui_rect_t rect;
     rmgui_fb_t *target; /* PAINT_SURFACE: where the layer wants the element */
-    /* PAINT_MOVED: the destination pixels the element may cover, and the
-     * offset from the arranged rect to the moved one. */
+    /* PAINT_SURFACE and PAINT_MOVED: the sheet pixels under the arranged
+     * rect, parked until the close. */
+    rmgui_rect_t held;
+    /* PAINT_MOVED: the sheet pixels the element lands on, and the offset
+     * from the arranged rect to the moved one. */
     rmgui_rect_t moved;
     int dx, dy;
+    /* The shadow begun (shadowed 0: none), and every sheet pixel the
+     * visual may write from begin to close. */
+    rmgui_layer_shadow_t shadow;
+    int shadowed;
+    rmgui_rect_t bounds;
 } anim_paint_t;
+
+/* One visual painted in a frame, keyed by its owner and kind. */
+typedef enum { SEEN_ELEMENT, SEEN_GLOW, SEEN_LIFT } seen_kind_t;
+
+typedef struct {
+    uint64_t id;              /* the slot's node id; 0 for a lift */
+    const anim_lift_t *lift;  /* the lift; NULL for a slot */
+    seen_kind_t kind;
+    paint_mode_t mode;        /* PAINT_DIRECT for a glow */
+    rmgui_rect_t rect;        /* the arranged rect; a glow's source */
+    rmgui_layer_shadow_t shadow;
+    int shadowed;
+    rmgui_rect_t bounds;      /* see anim_paint_t */
+} seen_t;
+
+/* Visuals recorded per frame; a frame painting more reports unknown damage. */
+#define SEEN_MAX ANIM_SLOTS
 
 static struct {
     anim_slot_t slots[ANIM_SLOTS];
     unsigned fallbacks; /* plain paints of an element with a visual, since init */
-    /* Sheet-sized; allocated by the first element or page painting through
-     * it, and kept while the sheet's size and the live page (scratch_page)
-     * stay those it was fitted for. Every pixel read from it is written
-     * earlier in the same frame. While `staged`, g.fb holds it and this
-     * holds the sheet. */
-    rmgui_fb_t scratch;
-    int scratch_page;
+    /* PAINT_MOVED's parked pixels: at least the largest arranged rect a
+     * frame moved, released after a frame that moved none. */
+    uint8_t *scratch;
+    size_t scratch_bytes;
+    int scratch_used;
+    /* While `staged`, an open surface or moved paint holds the sheet's
+     * pixels inside `held`. */
     int staged;
-    int host_used;
+    rmgui_rect_t held;
     anim_paint_t element; /* the element being painted */
     anim_paint_t group;   /* the Settings window's open group */
     anim_paint_t host;    /* the open anim_lift_open */
+    /* seen[now] records the frame being painted, seen[!now] the last one. */
+    seen_t seen[2][SEEN_MAX];
+    size_t seen_count[2];
+    int now;
+    int seen_lost; /* the frame being painted recorded more than SEEN_MAX */
+    /* The damage since the last anim_damage_take; damage_known 0: unknown. */
+    rmgui_rect_t damage;
+    int damage_known;
 } an;
 
 /* ------------------------------------------------------------ the store */
@@ -412,39 +459,100 @@ void anim_reset(void)
     size_t i;
     for (i = 0; i < ANIM_SLOTS; ++i)
         slot_release(&an.slots[i]);
-    rmgui_fb_free(&an.scratch);
+    free(an.scratch);
     memset(&an, 0, sizeof an);
 }
 
 /* ------------------------------------------------------------- painting */
 
-/* Swap g.fb and the scratch: painters then draw into the other one. */
-static void swap_scratch(void)
+static rmgui_rect_t sheet_rect(void)
 {
-    rmgui_fb_t sheet = g.fb;
-    g.fb = an.scratch;
-    an.scratch = sheet;
-    an.staged = !an.staged;
+    return (rmgui_rect_t){0, 0, g.fb.width, g.fb.height};
 }
 
-/* Copy the pixels of `src` inside `r` to `dst` moved by (dx, dy), clipped
- * to both. */
-static void copy_moved(rmgui_fb_t *dst, const rmgui_fb_t *src, rmgui_rect_t r, int dx,
-                       int dy)
+static int rect_empty(rmgui_rect_t r)
 {
-    rmgui_rect_t from = rmgui_rect_intersect(r, (rmgui_rect_t){0, 0, src->width, src->height});
-    rmgui_rect_t to = rmgui_rect_intersect(
-        (rmgui_rect_t){from.x + dx, from.y + dy, from.w, from.h},
-        (rmgui_rect_t){0, 0, dst->width, dst->height});
-    int y;
+    return r.w <= 0 || r.h <= 0;
+}
 
-    for (y = 0; y < to.h; ++y) {
-        size_t d = ((size_t)(to.y + y) * (size_t)dst->width + (size_t)to.x) *
-                   RMGUI_FB_BYTES_PER_PIXEL;
-        size_t s = ((size_t)(to.y + y - dy) * (size_t)src->width + (size_t)(to.x - dx)) *
-                   RMGUI_FB_BYTES_PER_PIXEL;
-        memcpy(dst->pixels + d, src->pixels + s,
-               (size_t)to.w * RMGUI_FB_BYTES_PER_PIXEL);
+/* The smallest rect holding both; an empty one holds nothing. */
+static rmgui_rect_t rect_join(rmgui_rect_t a, rmgui_rect_t b)
+{
+    int right, bottom;
+
+    if (rect_empty(a))
+        return rect_empty(b) ? (rmgui_rect_t){0, 0, 0, 0} : b;
+    if (rect_empty(b))
+        return a;
+    right = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w;
+    bottom = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
+    a.x = a.x < b.x ? a.x : b.x;
+    a.y = a.y < b.y ? a.y : b.y;
+    a.w = right - a.x;
+    a.h = bottom - a.y;
+    return a;
+}
+
+/* Rows of RGBA8 pixels: pixel (x, y) starts at byte (y * stride + x) * 4. */
+typedef struct {
+    uint8_t *pixels;
+    int stride; /* pixels per row */
+} plane_t;
+
+static plane_t plane_of(const rmgui_fb_t *fb)
+{
+    return (plane_t){fb->pixels, fb->width};
+}
+
+/* The first byte of pixel (x, y) of `p`, which holds it. */
+static uint8_t *pixel_at(plane_t p, int x, int y)
+{
+    return p.pixels + ((size_t)y * (size_t)p.stride + (size_t)x) * RMGUI_FB_BYTES_PER_PIXEL;
+}
+
+/* Copies the pixels of `src` inside `from` to `dst` with from's top-left at
+ * (x, y). Both blocks lie inside their planes, which are distinct. */
+static void block_copy(plane_t dst, int x, int y, plane_t src, rmgui_rect_t from)
+{
+    int row;
+    for (row = 0; row < from.h; ++row)
+        memcpy(pixel_at(dst, x, y + row), pixel_at(src, from.x, from.y + row),
+               (size_t)from.w * RMGUI_FB_BYTES_PER_PIXEL);
+}
+
+/* Exchanges the pixels of `a` inside `r` with those of the block of r's size
+ * whose top-left is (x, y) in `b`. Both blocks lie inside their planes,
+ * which are distinct. */
+static void block_swap(plane_t a, rmgui_rect_t r, plane_t b, int x, int y)
+{
+    uint8_t chunk[512];
+    int row;
+
+    for (row = 0; row < r.h; ++row) {
+        uint8_t *pa = pixel_at(a, r.x, r.y + row);
+        uint8_t *pb = pixel_at(b, x, y + row);
+        size_t left = (size_t)r.w * RMGUI_FB_BYTES_PER_PIXEL;
+        while (left > 0) {
+            size_t n = left < sizeof chunk ? left : sizeof chunk;
+            memcpy(chunk, pa, n);
+            memcpy(pa, pb, n);
+            memcpy(pb, chunk, n);
+            pa += n;
+            pb += n;
+            left -= n;
+        }
+    }
+}
+
+/* Moves the pixels of `p` inside `from` by (dx, dy); both blocks lie inside
+ * p and may overlap. */
+static void block_move(plane_t p, rmgui_rect_t from, int dx, int dy)
+{
+    int i;
+    for (i = 0; i < from.h; ++i) {
+        int row = dy > 0 ? from.h - 1 - i : i;
+        memmove(pixel_at(p, from.x + dx, from.y + row + dy), pixel_at(p, from.x, from.y + row),
+                (size_t)from.w * RMGUI_FB_BYTES_PER_PIXEL);
     }
 }
 
@@ -459,15 +567,115 @@ static int layer_fit(rmgui_layer_t *layer, rmgui_rect_t rect)
     return SHOW(rmgui_layer_alloc)(layer, rect.w, rect.h, g.scale_percent);
 }
 
-/* The scratch at the sheet's size; 0, or -1 when it cannot be had. */
-static int scratch_fit(void)
+/* The scratch as `w` x `h` pixels (both > 0) in *out; 0, or -1 when it
+ * cannot be had. */
+static int scratch_fit(int w, int h, plane_t *out)
 {
-    an.scratch_page = g.page;
-    if (an.scratch.width == g.fb.width && an.scratch.height == g.fb.height)
-        return 0;
-    if (an.scratch.pixels == NULL)
-        return rmgui_fb_alloc(&an.scratch, g.fb.width, g.fb.height);
-    return rmgui_fb_resize(&an.scratch, g.fb.width, g.fb.height);
+    size_t bytes = (size_t)w * (size_t)h * RMGUI_FB_BYTES_PER_PIXEL;
+
+    if (bytes > an.scratch_bytes) {
+        uint8_t *grown = realloc(an.scratch, bytes);
+        if (grown == NULL)
+            return -1;
+        an.scratch = grown;
+        an.scratch_bytes = bytes;
+    }
+    an.scratch_used = 1;
+    *out = (plane_t){an.scratch, w};
+    return 0;
+}
+
+/* The sheet pixels a visual of the element arranged at `rect` through `t`
+ * and `shadow` may write: rmgui_layer_bounds joined with the rect (where
+ * the element paints once the visual ends), inside `clip` and the sheet. */
+static rmgui_rect_t visual_bounds(rmgui_rect_t rect, rmgui_rect_t clip,
+                                  const rmgui_layer_transform_t *t,
+                                  const rmgui_layer_shadow_t *shadow)
+{
+    rmgui_rect_t bounds = rect_join(rmgui_layer_bounds(rect, t, shadow, g.scale_percent), rect);
+    return rmgui_rect_intersect(rmgui_rect_intersect(bounds, clip), sheet_rect());
+}
+
+/* Records visual `kind` of `id` or `lift` painted this frame. */
+static void seen_put(uint64_t id, const anim_lift_t *lift, seen_kind_t kind, paint_mode_t mode,
+                     rmgui_rect_t rect, const rmgui_layer_shadow_t *shadow, rmgui_rect_t bounds)
+{
+    seen_t *s;
+
+    if (an.seen_count[an.now] >= SEEN_MAX) {
+        an.seen_lost = 1;
+        return;
+    }
+    s = &an.seen[an.now][an.seen_count[an.now]++];
+    memset(s, 0, sizeof *s);
+    s->id = id;
+    s->lift = lift;
+    s->kind = kind;
+    s->mode = mode;
+    s->rect = rect;
+    s->shadowed = shadow != NULL;
+    if (shadow != NULL)
+        s->shadow = *shadow;
+    s->bounds = bounds;
+}
+
+static int shadow_same(const rmgui_layer_shadow_t *a, const rmgui_layer_shadow_t *b)
+{
+    return a->offset_x == b->offset_x && a->offset_y == b->offset_y &&
+           a->corner_radius == b->corner_radius && a->blur_px == b->blur_px &&
+           a->color.r == b->color.r && a->color.g == b->color.g && a->color.b == b->color.b &&
+           a->color.a == b->color.a && a->mode == b->mode;
+}
+
+/* 1 when `now` writes exactly the pixels `was` wrote, given the same
+ * element content: a direct visual (a glow, or a shadow under an element
+ * painted in place) with the same arguments. A surface or moved visual
+ * carries the element's pixels elsewhere, so any change of its content
+ * lands outside its arranged rect: it is never the same. */
+static int seen_same(const seen_t *was, const seen_t *now)
+{
+    const rmgui_rect_t a = was->rect, b = now->rect;
+    const rmgui_rect_t c = was->bounds, d = now->bounds;
+
+    return now->mode == PAINT_DIRECT && was->mode == PAINT_DIRECT && a.x == b.x && a.y == b.y &&
+           a.w == b.w && a.h == b.h && c.x == d.x && c.y == d.y && c.w == d.w && c.h == d.h &&
+           was->shadowed == now->shadowed &&
+           (!now->shadowed || shadow_same(&was->shadow, &now->shadow));
+}
+
+/* Joins into the damage every visual of the frame just painted that is
+ * not the same as the last frame's of its owner and kind, and every one of
+ * the last frame's that the frame just painted no longer painted; then the
+ * frame just painted becomes the last. */
+static void seen_rotate(void)
+{
+    seen_t *was = an.seen[!an.now], *now = an.seen[an.now];
+    size_t was_count = an.seen_count[!an.now], now_count = an.seen_count[an.now];
+    unsigned char matched[SEEN_MAX];
+    size_t i, j;
+
+    memset(matched, 0, sizeof matched);
+    for (i = 0; i < now_count; ++i) {
+        for (j = 0; j < was_count; ++j)
+            if (!matched[j] && was[j].id == now[i].id && was[j].lift == now[i].lift &&
+                was[j].kind == now[i].kind)
+                break;
+        if (j < was_count) {
+            matched[j] = 1;
+            if (seen_same(&was[j], &now[i]))
+                continue;
+            an.damage = rect_join(an.damage, was[j].bounds);
+        }
+        an.damage = rect_join(an.damage, now[i].bounds);
+    }
+    for (j = 0; j < was_count; ++j)
+        if (!matched[j])
+            an.damage = rect_join(an.damage, was[j].bounds);
+    if (an.seen_lost)
+        an.damage_known = 0;
+    an.seen_lost = 0;
+    an.now = !an.now;
+    an.seen_count[an.now] = 0;
 }
 
 /*
@@ -548,11 +756,16 @@ static int cast_glow(anim_slot_t *slot, size_t index, const rmgui_layout_snapsho
 
     if (source.w <= 0 || source.h <= 0 || clip.w <= 0 || clip.h <= 0)
         return 0;
+    /* Cast inside a staged paint, it writes only the pixels that holds. */
+    if (an.staged)
+        clip = rmgui_rect_intersect(clip, an.held);
     if (layer_fit(&slot->layer, node->rect) != 0 ||
         SHOW(rmgui_layer_begin)(&slot->layer, &g.fb, source, clip, &identity, &shadow,
                                 &out) != 0)
         return -1;
     SHOW(rmgui_layer_end)(&slot->layer);
+    seen_put(slot->id, NULL, SEEN_GLOW, PAINT_DIRECT, source, &shadow,
+             visual_bounds(source, clip, &identity, &shadow));
     return 0;
 }
 
@@ -561,47 +774,75 @@ static int cast_glow(anim_slot_t *slot, size_t index, const rmgui_layout_snapsho
  * transform `t` and `shadow` (NULL for none), kept inside `clip`: the
  * painters then draw at `rect` into g.fb and paint_close puts the result
  * on the sheet. The layer paints directly for a whole-pixel translation at
- * scale 1, rotation 0 and opacity 255, through its surface otherwise. 0, or
- * -1 (p->mode PAINT_NONE: paint plainly) when the scratch is held by an
- * open group or cannot be had, or the layer cannot hold the element.
+ * scale 1, rotation 0 and opacity 255, through its surface otherwise. A
+ * surface or moved paint stages: it holds the sheet's pixels under the
+ * rect until its close. 0, or -1 (p->mode PAINT_NONE: paint plainly) when
+ * it would stage inside a staged paint, the scratch cannot be had, or the
+ * layer cannot hold the element.
  */
 static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *t,
                       const rmgui_layer_shadow_t *shadow)
 {
     rmgui_layer_target_t out;
+    rmgui_rect_t held = rmgui_rect_intersect(rect, sheet_rect());
+    plane_t scratch = {NULL, 0};
     int surface = t->scale_x_q16 != RMGUI_MOTION_ONE || t->scale_y_q16 != RMGUI_MOTION_ONE ||
                   t->rotation_turns_q16 != 0 || t->opacity != 255;
+    int stages;
 
     memset(p, 0, sizeof *p);
     p->layer = layer;
     p->rect = rect;
-    p->clip = clip;
     p->dx = surface ? 0 : t->offset_x_q16 / RMGUI_MOTION_ONE;
     p->dy = surface ? 0 : t->offset_y_q16 / RMGUI_MOTION_ONE;
-    if ((surface || p->dx != 0 || p->dy != 0) && (an.staged || scratch_fit() != 0))
+    stages = surface || p->dx != 0 || p->dy != 0;
+    if (stages && an.staged)
+        return -1;
+    if (stages && !surface && !rect_empty(held) && scratch_fit(held.w, held.h, &scratch) != 0)
         return -1;
     if ((surface || shadow != NULL) && layer_fit(layer, rect) != 0)
         return -1;
+    /* Direct inside a staged paint, it writes only the pixels that holds. */
+    if (an.staged)
+        clip = rmgui_rect_intersect(clip, an.held);
     if (SHOW(rmgui_layer_begin)(layer, &g.fb, rect, clip, t, shadow, &out) != 0)
         return -1;
-    if (surface) {
-        rmgui_fb_fill_rect(&an.scratch, rect, (rmgui_color_t){0, 0, 0, 0});
-        swap_scratch();
-        p->mode = PAINT_SURFACE;
-        p->target = out.fb;
-        return 0;
-    }
-    if (p->dx == 0 && p->dy == 0) {
+    p->shadowed = shadow != NULL;
+    if (shadow != NULL)
+        p->shadow = *shadow;
+    p->bounds = visual_bounds(rect, clip, t, shadow);
+    if (!stages) {
         p->mode = PAINT_DIRECT;
         return 0;
     }
-    /* The element paints at its arranged rect over what the sheet holds
-     * under its moved rect. */
-    p->moved = rmgui_rect_intersect(out.rect, out.clip);
-    copy_moved(&an.scratch, &g.fb, p->moved, -p->dx, -p->dy);
-    swap_scratch();
-    p->mode = PAINT_MOVED;
+    p->held = held;
+    if (surface) {
+        /* The surface parks the sheet's pixels; the element paints over
+         * transparent, as it would into the surface. */
+        p->mode = PAINT_SURFACE;
+        p->target = out.fb;
+        if (!rect_empty(held)) {
+            block_copy(plane_of(out.fb), held.x - rect.x, held.y - rect.y, plane_of(&g.fb), held);
+            rmgui_fb_fill_rect(&g.fb, held, (rmgui_color_t){0, 0, 0, 0});
+        }
+    } else {
+        /* The scratch parks the sheet's pixels; the element paints over
+         * what the sheet holds under its moved rect, staged beneath it. The
+         * moved pixels lie on the sheet and come from inside `held`. */
+        rmgui_rect_t from =
+            rmgui_rect_intersect(rmgui_rect_intersect(out.rect, out.clip), sheet_rect());
+        rmgui_rect_t to = rmgui_rect_intersect(
+            (rmgui_rect_t){from.x - p->dx, from.y - p->dy, from.w, from.h}, sheet_rect());
+        p->mode = PAINT_MOVED;
+        p->moved = (rmgui_rect_t){to.x + p->dx, to.y + p->dy, to.w, to.h};
+        if (!rect_empty(held))
+            block_copy(scratch, 0, 0, plane_of(&g.fb), held);
+        if (!rect_empty(to))
+            block_move(plane_of(&g.fb), p->moved, -p->dx, -p->dy);
+    }
+    an.staged = 1;
+    an.held = held;
     return 0;
 }
 
@@ -660,6 +901,8 @@ static void paint_open(anim_paint_t *p, anim_slot_t *slot, size_t index,
         ++an.fallbacks;
         return;
     }
+    seen_put(slot->id, NULL, SEEN_ELEMENT, p->mode, p->rect, p->shadowed ? &p->shadow : NULL,
+             p->bounds);
     slot->path = p->mode == PAINT_SURFACE ? PATH_SURFACE : PATH_DIRECT;
 }
 
@@ -689,18 +932,27 @@ void anim_glows_under(size_t root)
 
 static void paint_close(anim_paint_t *p)
 {
+    plane_t scratch = {an.scratch, p->held.w};
+
     switch (p->mode) {
     case PAINT_SURFACE:
-        swap_scratch();
-        rmgui_fb_blit(p->target, &an.scratch, -p->rect.x, -p->rect.y);
+        /* The surface takes the element, the sheet its pixels back. */
+        an.staged = 0;
+        if (!rect_empty(p->held))
+            block_swap(plane_of(&g.fb), p->held, plane_of(p->target), p->held.x - p->rect.x,
+                       p->held.y - p->rect.y);
         SHOW(rmgui_layer_end)(p->layer);
         break;
     case PAINT_MOVED:
-        swap_scratch();
-        copy_moved(&g.fb, &an.scratch,
-                   (rmgui_rect_t){p->moved.x - p->dx, p->moved.y - p->dy, p->moved.w,
-                                  p->moved.h},
-                   p->dx, p->dy);
+        /* The scratch takes the element, the sheet its pixels back; then
+         * the element's staged pixels land on the moved rect. */
+        an.staged = 0;
+        if (!rect_empty(p->held))
+            block_swap(plane_of(&g.fb), p->held, scratch, 0, 0);
+        if (!rect_empty(p->moved))
+            block_copy(plane_of(&g.fb), p->moved.x, p->moved.y, scratch,
+                       (rmgui_rect_t){p->moved.x - p->dx - p->held.x,
+                                      p->moved.y - p->dy - p->held.y, p->moved.w, p->moved.h});
         rmgui_layer_end(p->layer);
         break;
     case PAINT_DIRECT:
@@ -814,12 +1066,13 @@ int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t
 
     if (flags == 0 || an.host.mode != PAINT_NONE)
         return -1;
-    an.host_used = 1;
     if (open_layer(&an.host, &lift->layer, rect, clip, &t,
                    (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL) != 0) {
         ++an.fallbacks;
         return -1;
     }
+    seen_put(0, lift, SEEN_LIFT, an.host.mode, rect, an.host.shadowed ? &an.host.shadow : NULL,
+             an.host.bounds);
     return 0;
 }
 
@@ -828,18 +1081,37 @@ void anim_lift_close(void)
     paint_close(&an.host);
 }
 
+static void scratch_free(void)
+{
+    free(an.scratch);
+    an.scratch = NULL;
+    an.scratch_bytes = 0;
+}
+
 void anim_frame_done(void)
 {
-    if (active_count() == 0 && !an.host_used &&
-        (an.scratch.width != g.fb.width || an.scratch.height != g.fb.height ||
-         an.scratch_page != g.page))
-        rmgui_fb_free(&an.scratch);
-    an.host_used = 0;
+    seen_rotate();
+    if (!an.scratch_used)
+        scratch_free();
+    an.scratch_used = 0;
 }
 
 void anim_drop_scratch(void)
 {
-    rmgui_fb_free(&an.scratch);
+    scratch_free();
+    an.damage_known = 0;
+}
+
+int anim_damage_take(rmgui_rect_t *out)
+{
+    int known = an.damage_known;
+
+    *out = known ? an.damage : sheet_rect();
+    an.damage = (rmgui_rect_t){0, 0, 0, 0};
+    an.damage_known = 1;
+    if (!known)
+        return -1;
+    return rect_empty(*out) ? 0 : 1;
 }
 
 /* ------------------------------------------------------------- receipts */

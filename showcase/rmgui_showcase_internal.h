@@ -1137,11 +1137,29 @@ void paint_pattern(void);
  *                     them on the sheet. 0, or -1 when the element is to be
  *                     painted plainly (no close then needed); never inside
  *                     another open lift;
- *   anim_frame_done   after paint: while no slot is in use and no page
- *                     painted through the scratch this frame, releases it
- *                     unless it still fits the sheet's size and live page;
- *   anim_drop_scratch between frames: releases the scratch (the next paint
- *                     through it allocates it again);
+ *   anim_frame_done   after paint: records the frame's visuals for
+ *                     anim_damage_take, and releases the scratch (the
+ *                     pixels a shaken element's paint parks) unless a
+ *                     paint used it this frame;
+ *   anim_drop_scratch between frames, when the sheet's size changed:
+ *                     releases the scratch, and the next anim_damage_take
+ *                     reports unknown;
+ *   anim_damage_take  between frames: the damage of every visual (an
+ *                     element's scale, lean, lift, shake, shadow or glow;
+ *                     a page-painted lift) that began, changed, moved or
+ *                     ended in the frames painted since the last call, as
+ *                     one rect in *out holding every sheet pixel such a
+ *                     visual wrote in either frame it changed between. A
+ *                     visual that carries its element elsewhere (scaled,
+ *                     leaned or shaken) counts as changed in every frame
+ *                     it paints, so a change of that element's own pixels
+ *                     is covered too. 1 with the rect; 0 (*out empty) when
+ *                     no visual's pixels changed; -1 (*out the whole sheet)
+ *                     when unknown: the first call, after a size change or
+ *                     anim_reset, or when one frame painted more visuals
+ *                     than are recorded. Any other pixel that changes (the
+ *                     sheet beneath a visual, an element painted in place)
+ *                     is the caller's damage;
  *   anim_reset        releases every slot and the scratch.
  */
 void anim_sync(void);
@@ -1177,6 +1195,7 @@ int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t
 void anim_lift_close(void);
 void anim_frame_done(void);
 void anim_drop_scratch(void);
+int anim_damage_take(rmgui_rect_t *out);
 void anim_reset(void);
 
 /* rmgui_showcase_input.c */
