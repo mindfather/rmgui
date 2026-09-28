@@ -427,11 +427,12 @@ $(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
-# The effects tests. Each prints its contract result, and with --digest one
-# line hashing a fixed scene; every target's line must equal the native one.
-# FX_ARGS_<test> is the test's trailing argument list.
-FX_TESTS = motion element_motion layer particle backdrop
+# The pixel-contract tests. Each prints its contract result, and with
+# --digest one line hashing a fixed scene; every target's line must equal the
+# native one. FX_ARGS_<test> is the test's trailing argument list.
+FX_TESTS = motion element_motion layer particle backdrop field_glyphs
 FX_ARGS_layer = $(RMGUI_TEST_FONT)
+FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a

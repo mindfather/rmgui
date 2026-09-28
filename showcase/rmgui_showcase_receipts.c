@@ -330,7 +330,9 @@ const char *rmgui_showcase_specimen_line(int index)
  * carries -- and what is actually PAINTED in it. `face_px` counts the pixels
  * inside the bar's own rect still showing the field's face, so "the rows
  * scroll and nothing on screen says so" is a receipt a consumer can refuse
- * rather than a defect only a screenshot would catch.
+ * rather than a defect only a screenshot would catch. `glyphs` is the glyph
+ * motion mode the painter is handed, `animating` the edits still animating
+ * and `moving` rmgui_field_glyphs_is_moving of the same record.
  */
 const char *rmgui_showcase_entry_line(void)
 {
@@ -384,7 +386,8 @@ const char *rmgui_showcase_entry_line(void)
                    "page=%d label=%s present=1 rect=%d,%d,%d,%d "
                    "content=%d,%d,%d,%d inner_w=%d wrap_w=%d rows=%u "
                    "visible=%u first=%u overflow=%d bar=%d,%d,%d,%d "
-                   "face_rgb=%u,%u,%u face_px=%d ink_px=%d caret=%s text=\"%s\"",
+                   "face_rgb=%u,%u,%u face_px=%d ink_px=%d glyphs=%s animating=%u "
+                   "moving=%d caret=%s text=\"%s\"",
                    g.page, page_label_of(g.page), spec->rect.x, spec->rect.y,
                    spec->rect.w, spec->rect.h, layout->content.x,
                    layout->content.y, layout->content.w, layout->content.h,
@@ -394,6 +397,12 @@ const char *rmgui_showcase_entry_line(void)
                    (unsigned)rs.background.r,
                    (unsigned)rs.background.g, (unsigned)rs.background.b,
                    face_px, ink_px,
+                   name_tail(name_of(FIELD_GLYPHS_MODE_NAMES,
+                                     NAMES_COUNT(FIELD_GLYPHS_MODE_NAMES),
+                                     (int)g.field_glyph_mode),
+                             sizeof "RMGUI_FIELD_GLYPHS_" - 1u),
+                   (unsigned)g.field_glyphs.count,
+                   rmgui_field_glyphs_is_moving(&g.field_glyphs),
                    name_tail(name_of(FIELD_CARET_NAMES,
                                      NAMES_COUNT(FIELD_CARET_NAMES),
                                      (int)live_field_caret()),

@@ -393,8 +393,8 @@ static rmgui_input_result_t deliver(target_t target, uint64_t cell_id,
             (void)rmgui_showcase_select_group(r.value);
         break;
     case TARGET_VALUE:
-        r = rmgui_field_input(&g.value_entry, &g.value_layout,
-                              node_rect(g.variable_values[g.value_row]), in);
+        r = SHOW(rmgui_field_input)(&g.value_entry, &g.value_layout,
+                                    node_rect(g.variable_values[g.value_row]), in);
         note_result("value-entry", r);
         if (r.kind == RMGUI_INPUT_RESULT_SUBMIT)
             commit_value_edit(1);

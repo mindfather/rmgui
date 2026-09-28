@@ -25,7 +25,7 @@ const char *const DENSITY_LABELS[RADIO_OPTIONS] = {"Compact",
 
 /* Exhibit cells of the class pages. The desktop preview's own cells start at
  * DESKTOP_CELL_FIRST (rmgui_showcase_desktop.c paints them). */
-enum { CELL_READOUT = 0, CELL_ADOPT = 1, DESKTOP_CELL_FIRST = 1000 };
+enum { CELL_READOUT = 0, CELL_ADOPT = 1, CELL_GLYPHS = 2, DESKTOP_CELL_FIRST = 1000 };
 
 /* The panel strip's tabs and panels: tab i is node node_id(TAG_CELL,
  * PANEL_TAB_BASE + i), the panel it selects node_id(TAG_PANEL,
@@ -50,7 +50,8 @@ typedef char rmgui_field_sample_fits[
  */
 static struct {
     rmgui_button_t adopt;         /* the FIELD page's `Load sample` button */
-    size_t adopt_node, wrap_node, panel_strip_node;
+    rmgui_button_t glyphs;        /* the FIELD page's glyph-motion mode button */
+    size_t adopt_node, glyphs_node, wrap_node, panel_strip_node;
     int window_minimized;         /* the live window shows its title bar only */
     int window_action;            /* last ACTION control, -1 none */
     int menu_action;              /* last picked action, -1 none */
@@ -131,10 +132,10 @@ static int init_panel_tabs(void)
 
 /* The elements a page shows start with no pointer, focus or press on them.
  * The values that outlive a page (slider value, radio choice, dropdown
- * option, list row, panel tab, field text, activation count) are kept; the
- * checkbox and the dropdown's popup start unchecked and closed, the window
- * restored, and the field is bound afresh to its buffer (caret at the end,
- * no selection, no state). */
+ * option, list row, panel tab, field text, glyph-motion mode, activation
+ * count) are kept; the checkbox and the dropdown's popup start unchecked and
+ * closed, the window restored, and the field is bound afresh to its buffer
+ * (caret at the end, no selection, no state, no glyph motion). */
 void reset_live_elements(void)
 {
     size_t density = (g.density.selected & 2u) != 0 ? 1u : 0u;
@@ -142,6 +143,7 @@ void reset_live_elements(void)
     memset(&g.button, 0, sizeof g.button);
     memset(&g.frame, 0, sizeof g.frame);
     memset(&ex.adopt, 0, sizeof ex.adopt);
+    memset(&ex.glyphs, 0, sizeof ex.glyphs);
     ex.window_minimized = 0;
     ex.window_action = -1;
     ex.menu_action = -1;
@@ -170,6 +172,7 @@ void reset_live_elements(void)
     (void)SHOW(rmgui_field_bind)(&g.field_entry, g.field_text,
                                  sizeof g.field_text - 1u);
     memset(&g.field_layout, 0, sizeof g.field_layout);
+    memset(&g.field_glyphs, 0, sizeof g.field_glyphs);
     g.hover_target = g.press_target = g.focus_target = TARGET_NONE;
     g.hover_exhibit = g.press_exhibit = g.focus_exhibit = 0;
     g.frame_chrome_valid = 0;
@@ -573,8 +576,15 @@ static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
     return 0;
 }
 
-/* The FIELD page's `Load sample` button: adopts a text longer than a row. */
-static int add_adopt_button(int parent)
+/* The label of the FIELD page's glyph-motion button: the mode it shows. */
+static const char *glyphs_label(void)
+{
+    return g.field_glyph_mode == RMGUI_FIELD_GLYPHS_LAND ? "Glyphs: land" : "Glyphs: wipe";
+}
+
+/* The FIELD page's buttons: `Load sample` adopts a text longer than a row;
+ * `Glyphs` switches the live field's glyph motion between WIPE and LAND. */
+static int add_field_buttons(int parent)
 {
     rmgui_layout_node_t button = node_new(node_id(TAG_EXHIBIT, CELL_ADOPT),
                                           RMGUI_LAYOUT_NODE_KIND_BUTTON);
@@ -586,6 +596,7 @@ static int add_adopt_button(int parent)
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_BUTTON, &rs);
+    row.gap = dpx(MARGIN);
     row.align = RMGUI_LAYOUT_ALIGN_CENTER;
     if (node_append(&row, parent, &row_index) != 0)
         return -1;
@@ -594,7 +605,11 @@ static int add_adopt_button(int parent)
     button.focusable = 1;
     button.font_px = body_px();
     button.text = "Load sample";
-    return exhibit_node(&button, (int)row_index, CELL_ADOPT, &ex.adopt_node);
+    if (exhibit_node(&button, (int)row_index, CELL_ADOPT, &ex.adopt_node) != 0)
+        return -1;
+    button.id = node_id(TAG_EXHIBIT, CELL_GLYPHS);
+    button.text = glyphs_label();
+    return exhibit_node(&button, (int)row_index, CELL_GLYPHS, &ex.glyphs_node);
 }
 
 /* The live element's declaration for the page's class. */
@@ -745,11 +760,14 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
                                     "the caret, Shift+arrows select, and "
                                     "Enter submits. Load sample adopts a "
                                     "longer text and selects all of it; its "
-                                    "rows wrap and the wheel scrolls them.",
+                                    "rows wrap and the wheel scrolls them. "
+                                    "Typed glyphs wipe in or land from "
+                                    "slightly large (the Glyphs button); "
+                                    "deleted ones wipe out.",
                                     (int)FIELD_TEXT_CAP - 1),
                           -1, 1, 0, 0) != 0)
             return -1;
-        return add_adopt_button(parent);
+        return add_field_buttons(parent);
     case RMGUI_STYLE_CLASS_TAB:
         return add_tab_extras(parent, rs);
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
@@ -1026,7 +1044,8 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
             emit_value("change", "checked=%d", g.check.selected & 1u);
         break;
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
-        r = SHOW(rmgui_field_input)(&g.field_entry, &g.field_layout, rect, in);
+        r = SHOW(rmgui_field_glyphs_input)(&g.field_glyphs, &g.field_entry, &g.field_layout,
+                                           rect, in);
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
             field_changed();
         else if (r.kind == RMGUI_INPUT_RESULT_SUBMIT)
@@ -1147,12 +1166,34 @@ void class_activate(int slot)
                PANEL_LABELS[g.specimen_meta[slot].index]);
 }
 
-/* Events aimed at the class pages' exhibit cells: only `Load sample` takes
- * any. */
+/* The glyph-motion button: each activation switches the live field between
+ * WIPE and LAND; the label names the mode, so the page is rebuilt. */
+static int glyphs_event(size_t index, const rmgui_input_t *in)
+{
+    rmgui_input_result_t r = SHOW(rmgui_button_input)(&ex.glyphs, node_rect(index), in);
+
+    if (r.kind == RMGUI_INPUT_RESULT_ACTIVATE) {
+        g.field_glyph_mode = g.field_glyph_mode == RMGUI_FIELD_GLYPHS_WIPE
+                                 ? RMGUI_FIELD_GLYPHS_LAND
+                                 : RMGUI_FIELD_GLYPHS_WIPE;
+        g.structure_dirty = 1;
+        emit_value("change", "glyphs=%s",
+                   name_tail(named(FIELD_GLYPHS_MODE_NAMES, NAMES_COUNT(FIELD_GLYPHS_MODE_NAMES),
+                                   (int)g.field_glyph_mode),
+                             sizeof "RMGUI_FIELD_GLYPHS_" - 1u));
+    }
+    note_result("field-glyphs", r);
+    return r.consumed;
+}
+
+/* Events aimed at the class pages' exhibit cells: only the FIELD page's
+ * `Load sample` and `Glyphs` take any. */
 static int class_event(size_t index, int cell, const rmgui_input_t *in)
 {
     rmgui_input_result_t r;
 
+    if (cell == CELL_GLYPHS)
+        return glyphs_event(index, in);
     if (cell != CELL_ADOPT)
         return 0;
     r = SHOW(rmgui_button_input)(&ex.adopt, node_rect(index), in);
@@ -1179,8 +1220,9 @@ static int class_hotspots(void)
         return 0;
     switch (page_class(g.page)) {
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
-        return push_hotspot("field-adopt", "Load sample", g.page,
-                            node_rect(ex.adopt_node));
+        if (push_hotspot("field-adopt", "Load sample", g.page, node_rect(ex.adopt_node)) != 0)
+            return -1;
+        return push_hotspot("field-glyphs", glyphs_label(), g.page, node_rect(ex.glyphs_node));
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
         if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL,
                     &rs) != 0)
@@ -1250,8 +1292,9 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
     }
     ex.field_caret = live_field_caret();
     ex.field_painted = 1;
-    SHOW(rmgui_field_paint)(&g.fb, &g.font, rs, node->rect, node->clip,
-                            &g.field_entry, &g.field_layout, ex.field_caret);
+    SHOW(rmgui_field_glyphs_paint)(&g.fb, &g.font, rs, node->rect, node->clip, &g.field_entry,
+                                   &g.field_layout, ex.field_caret, &g.field_glyphs,
+                                   g.field_glyph_mode);
 }
 
 /* The live menu, each action in its own state set: Copy carries the live
@@ -1543,11 +1586,15 @@ static void readout_field(readout_t *out, const rmgui_style_resolved_t *rs)
 
     readout(out, 0, "measure(min_rows %d) = %dx%d, arranged %dx%d",
             metrics.min_rows, size.w, size.h, a.w, a.h);
-    readout(out, 0, "caret=%s",
+    readout(out, 0, "caret=%s, glyphs %s: %u of %d edits animating",
             ex.field_painted
                 ? named(FIELD_CARET_NAMES, NAMES_COUNT(FIELD_CARET_NAMES),
                         (int)ex.field_caret)
-                : "-");
+                : "-",
+            name_tail(named(FIELD_GLYPHS_MODE_NAMES, NAMES_COUNT(FIELD_GLYPHS_MODE_NAMES),
+                            (int)g.field_glyph_mode),
+                      sizeof "RMGUI_FIELD_GLYPHS_" - 1u),
+            (unsigned)g.field_glyphs.count, RMGUI_FIELD_GLYPHS_CAP);
     if (SHOW(rmgui_field_selection)(&g.field_entry, &start, &end) == 0)
         readout(out, 0, "selection [%zu,%zu) caret=%u", start, end,
                 (unsigned)g.field_entry.caret);
@@ -1689,6 +1736,14 @@ static void paint_adopt(const rmgui_layout_snapshot_node_t *node)
                                  "Load sample");
 }
 
+static void paint_glyphs_button(const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_style_resolved_t rs;
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, ex.glyphs.states, &rs) == 0)
+        SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip,
+                                 glyphs_label());
+}
+
 static void class_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
                         int cell)
 {
@@ -1700,9 +1755,21 @@ static void class_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
         paint_readout(node);
     else if (cell == CELL_ADOPT)
         paint_adopt(node);
+    else if (cell == CELL_GLYPHS)
+        paint_glyphs_button(node);
+}
+
+/* The FIELD page's clock: the live field's glyph motion ages by `dt_ms` and
+ * wakes the host every frame while it moves. Other class pages idle. */
+static unsigned class_advance(uint16_t dt_ms)
+{
+    if (!page_is_class(g.page) || page_class(g.page) != RMGUI_STYLE_CLASS_TEXT_FIELD)
+        return 0;
+    (void)SHOW(rmgui_field_glyphs_step)(&g.field_glyphs, dt_ms);
+    return SHOW(rmgui_field_glyphs_is_moving)(&g.field_glyphs) ? 1u : 0u;
 }
 
 /* The eight class pages share one body builder; their specimens are painted
  * and routed by the page frame, their exhibit cells by these hooks. */
 const page_hooks_t CLASS_PAGE = {add_class_body, class_paint, class_event,
-                                 class_hotspots, NULL, NULL, class_context, NULL};
+                                 class_hotspots, NULL, class_advance, class_context, NULL};

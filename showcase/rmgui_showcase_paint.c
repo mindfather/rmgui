@@ -67,9 +67,9 @@ void paint_entry(const rmgui_layout_snapshot_node_t *node,
         rmgui_paint_box(&g.fb, node->rect, rs);
         return;
     }
-    rmgui_field_paint(&g.fb, &g.font, rs, node->rect, node->clip, entry, layout,
-                      focused && caret_is_visible() ? RMGUI_FIELD_CARET_SHOWN
-                                                    : RMGUI_FIELD_CARET_HIDDEN);
+    SHOW(rmgui_field_paint)(&g.fb, &g.font, rs, node->rect, node->clip, entry, layout,
+                            focused && caret_is_visible() ? RMGUI_FIELD_CARET_SHOWN
+                                                          : RMGUI_FIELD_CARET_HIDDEN);
 }
 
 /* The text node `index` borrows, or "". */

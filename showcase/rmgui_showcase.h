@@ -220,7 +220,8 @@ const char *rmgui_showcase_live_line(void);
  * painter reads: the rows the text flowed to, the rows its box shows, the
  * wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the bar in
  * that gutter, how many of the bar's own pixels still show the field's
- * face, and the caret argument (SHOWN or HIDDEN) its blink phase on the
+ * face, the glyph-motion mode, how many edits still animate and whether they
+ * move, and the caret argument (SHOWN or HIDDEN) its blink phase on the
  * showcase clock gives the painter. A field that scrolls rows without
  * painting the affordance reports face_px > 0, which is a verdict rather
  * than a screenshot.
