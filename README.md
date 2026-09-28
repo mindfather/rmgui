@@ -26,7 +26,8 @@ Two cross-module edges to know. `core/layout.h` includes
 those two types are shared value types, part of the layout ABI wherever
 they are declared. `effects/element_motion.h` includes `core/style.h`:
 it turns a class's resolved motion (`rmgui_style_motion_resolved_t`)
-into a layer transform and shadow. `rmgui.h` includes core, then
+into a layer transform and shadow, and a dragged element's sway into a
+layer rotation. `rmgui.h` includes core, then
 elements, then effects.
 
 ## The fastest way in

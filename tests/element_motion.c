@@ -461,10 +461,12 @@ static void check_shake_retime(void)
 /* ------------------------------------------------------------- shadow */
 
 /*
- * Hover alone casts the ADD glow in the hover colour with no offset; lift
- * held with hover casts the OVER lift shadow in the shadow colour, dropped
- * below the element; a zero glow blur casts nothing. Catches the glow
- * winning over the lift, the modes swapped, or a glow cast without blur.
+ * Hover alone casts the ADD glow in the hover colour with no offset, and at
+ * rest-on its alpha is 3/8 of hover_glow.a; lift held with hover casts the
+ * OVER lift shadow in the shadow colour, dropped below the element; a zero
+ * glow blur casts nothing. Catches the glow winning over the lift, the
+ * modes swapped, a glow cast without blur, or a glow at the full authored
+ * alpha.
  */
 static void check_shadow_precedence(void)
 {
@@ -479,13 +481,16 @@ static void check_shadow_precedence(void)
            "builtin BUTTON authors both a glow and a lift shadow", "");
     rmgui_element_motion_init(&m, &style);
     rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER);
-    run(&m, &style, 400);
+    run(&m, &style, 3000);
     v = visual_of(&m, &style, 100);
     expect((v.flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) && v.shadow.mode == RMGUI_DRAW_MODE_ADD &&
-               v.shadow.color.r == style.hover_glow.r && v.shadow.color.a > 0 &&
-               v.shadow.offset_y == 0 && v.shadow.blur_px == style.hover_glow_blur_px &&
+               v.shadow.color.r == style.hover_glow.r && v.shadow.offset_y == 0 &&
+               v.shadow.blur_px == style.hover_glow_blur_px &&
                v.shadow.corner_radius == CORNER_PX,
            "hover alone casts the ADD glow", "");
+    expect(rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_HOVER) == ONE &&
+               v.shadow.color.a == (3 * style.hover_glow.a + 4) / 8,
+           "the glow at rest-on is 3/8 of hover_glow.a", "");
     rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_HOVER | RMGUI_ELEMENT_MOTION_LIFTED);
     run(&m, &style, 400);
     v = visual_of(&m, &style, 100);
@@ -642,8 +647,9 @@ static void check_progress(void)
     run(&m, &style, 48);
     v = visual_of(&m, &style, 100);
     p = rmgui_element_motion_progress(&m, RMGUI_ELEMENT_MOTION_HOVER);
-    expect(p > 0 && p < ONE && v.shadow.color.a == rmgui_motion_mix(0, style.hover_glow.a, p),
-           "HOVER reads the progress the glow alpha is mixed by", "");
+    expect(p > 0 && p < ONE &&
+               v.shadow.color.a == (rmgui_motion_mix(0, 3 * style.hover_glow.a, p) + 4) / 8,
+           "HOVER reads the progress the glow alpha (3/8 of hover_glow.a) is mixed by", "");
     rmgui_element_motion_set_levels(&m, RMGUI_ELEMENT_MOTION_PRESSED);
     style.lift_scale_q16 = ONE;
     run(&m, &style, 48);
@@ -680,6 +686,187 @@ static void check_progress(void)
            "levels progress smoothly under a style that shows nothing", "");
 }
 
+/* ------------------------------------------------------------------ sway */
+
+/* Degrees of the tests' largest sway angle. */
+#define SWAY_DEG 8
+
+static int sways_equal(const rmgui_element_sway_t *a, const rmgui_element_sway_t *b)
+{
+    return springs_equal(&a->lean, &b->lean) && a->travel_px == b->travel_px &&
+           a->sample_ms == b->sample_ms && a->idle_ms == b->idle_ms &&
+           a->dragging == b->dragging;
+}
+
+/* The rotation of a full lean at SWAY_DEG, rounded. */
+static int32_t full_lean_turns(void)
+{
+    return (SWAY_DEG * ONE + 180) / 360;
+}
+
+/* Drags `s` at speed_px_s (device px/s) for total_ms, one FRAME_MS step
+ * and one move per frame, the moves summing to the travel exactly. */
+static void sway_drag_for(rmgui_element_sway_t *s, const rmgui_style_motion_resolved_t *style,
+                          int speed_px_s, int scale_percent, unsigned total_ms)
+{
+    int64_t travelled = 0;
+    for (unsigned t = FRAME_MS; t <= total_ms; t += FRAME_MS) {
+        int64_t due = (int64_t)speed_px_s * t / 1000;
+        (void)rmgui_element_sway_step(s, style, FRAME_MS);
+        (void)rmgui_element_sway_drag(s, (int)(due - travelled), scale_percent);
+        travelled = due;
+    }
+}
+
+/*
+ * A steady drag leans toward its direction by its speed over the full-lean
+ * speed (1000 logical px/s scaled): 2000 px/s settles at exactly the full
+ * lean, 500 px/s at half of it, -2000 px/s at the full lean the other way,
+ * and at scale 200 twice the device speed leans exactly as far. Catches a
+ * lean not clamped to max_deg, a speed left in 1x px/s, the wrong full-lean
+ * speed, and a sign flipped (moving right must lean clockwise).
+ */
+static void check_sway_lean(void)
+{
+    rmgui_style_motion_resolved_t style, style2;
+    rmgui_element_sway_t s;
+    int32_t full = full_lean_turns(), half, left, at200;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0 ||
+        builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 200, &style2) != 0) {
+        expect(0, "sway: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_sway_init(&s, &style);
+    expect(rmgui_element_sway_grab(&s) == 1, "a first grab changes the sway", "");
+    sway_drag_for(&s, &style, 2000, 100, 2000);
+    expect(rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) == full,
+           "a steady drag past the full-lean speed settles at exactly max_deg", "2000 px/s");
+    rmgui_element_sway_init(&s, &style);
+    rmgui_element_sway_grab(&s);
+    sway_drag_for(&s, &style, 500, 100, 2000);
+    half = rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE);
+    expect(half == (full + 1) / 2 || half == full / 2,
+           "half the full-lean speed settles at half of max_deg", "500 px/s");
+    rmgui_element_sway_init(&s, &style);
+    rmgui_element_sway_grab(&s);
+    sway_drag_for(&s, &style, -2000, 100, 2000);
+    left = rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE);
+    expect(left == -full, "a leftward drag leans counter-clockwise", "-2000 px/s");
+    rmgui_element_sway_init(&s, &style2);
+    rmgui_element_sway_grab(&s);
+    sway_drag_for(&s, &style2, 1000, 200, 2000);
+    at200 = rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE);
+    expect(at200 == half, "at scale 200 twice the device speed leans the same", "1000 px/s at 200");
+    expect(rmgui_element_sway_turns_q16(&s, 0) == 0 &&
+               rmgui_element_sway_turns_q16(&s, 2 * SWAY_DEG * ONE) == 2 * half,
+           "the rotation scales with max_deg", "0 and 2x");
+}
+
+/*
+ * A pointer at rest sends the lean upright exactly 50 ms of stepped clock
+ * after the last move, whatever the partition: 49 ms keeps the target, the
+ * 50th sends it upright, and a step straddling the deadline equals the same
+ * time in two steps. Moves at one clock time accumulate into one sample,
+ * and a drag outside a grab changes nothing. Catches a deadline counted in
+ * calls, a deadline applied at the end of the straddling step, and
+ * same-time moves dropped (the second sample reads no travel).
+ */
+static void check_sway_timing(void)
+{
+    rmgui_style_motion_resolved_t style;
+    rmgui_element_sway_t s, split, before, ref;
+    int32_t leaning, upright;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "sway timing: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_sway_init(&s, &style);
+    before = s;
+    expect(rmgui_element_sway_drag(&s, 50, 100) == 0 && sways_equal(&s, &before) &&
+               rmgui_element_sway_release(&s) == 0,
+           "outside a grab a drag and a release change nothing", "");
+    rmgui_element_sway_grab(&s);
+    (void)rmgui_element_sway_step(&s, &style, 20);
+    expect(rmgui_element_sway_drag(&s, 10, 100) == 1, "a sampled move sets the lean", "500 px/s");
+    split = s;
+    (void)rmgui_element_sway_step(&split, &style, 49);
+    leaning = split.lean.target_q16;
+    (void)rmgui_element_sway_step(&split, &style, 1);
+    upright = split.lean.target_q16;
+    (void)rmgui_element_sway_step(&s, &style, 2000);
+    expect(leaning != 0 && upright == 0 && rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) == 0,
+           "the lean holds 49 ms after the last move, heads upright at 50 and settles", "");
+    rmgui_element_sway_init(&ref, &style);
+    rmgui_element_sway_grab(&ref);
+    (void)rmgui_element_sway_step(&ref, &style, 10);
+    (void)rmgui_element_sway_drag(&ref, 10, 100);
+    rmgui_element_sway_init(&s, &style);
+    rmgui_element_sway_grab(&s);
+    (void)rmgui_element_sway_step(&s, &style, 20);
+    (void)rmgui_element_sway_drag(&s, 10, 100);
+    (void)rmgui_element_sway_drag(&s, 10, 100);
+    (void)rmgui_element_sway_step(&s, &style, 10);
+    (void)rmgui_element_sway_drag(&s, 0, 100);
+    expect(ref.lean.target_q16 != 0 && s.lean.target_q16 == ref.lean.target_q16,
+           "moves at one clock time accumulate into one sample",
+           "10 px + 10 px at 20 ms, then 0 px at 30 ms leans as 10 px in 10 ms");
+    for (uint16_t first = 1; first < 90; first += 7) {
+        s = split = before;
+        rmgui_element_sway_grab(&s);
+        sway_drag_for(&s, &style, 1500, 100, 160);
+        split = s;
+        (void)rmgui_element_sway_step(&s, &style, 90);
+        (void)rmgui_element_sway_step(&split, &style, first);
+        (void)rmgui_element_sway_step(&split, &style, (uint16_t)(90 - first));
+        if (!sways_equal(&s, &split)) {
+            expect(0, "a step straddling the rest deadline equals the same time split", "");
+            break;
+        }
+    }
+}
+
+/*
+ * After a release the lean springs upright and the sway comes to rest:
+ * is_moving reads 1 until then and 0 after, with the rotation 0. While a
+ * lean is held at its target, the armed deadline alone keeps is_moving 1.
+ * NULL arguments read 0 and change nothing. Catches a host told to sleep
+ * with a deadline pending (the lean would stay tilted), and a release that
+ * leaves the lean where it was.
+ */
+static void check_sway_rest(void)
+{
+    rmgui_style_motion_resolved_t style;
+    rmgui_element_sway_t s;
+    int moving_while_held;
+    if (builtin_motion(RMGUI_STYLE_CLASS_BUTTON, 100, &style) != 0) {
+        expect(0, "sway rest: builtin BUTTON resolves", "");
+        return;
+    }
+    rmgui_element_sway_init(&s, &style);
+    expect(!rmgui_element_sway_is_moving(&s) && rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) == 0,
+           "an initialised sway is upright at rest", "");
+    rmgui_element_sway_grab(&s);
+    sway_drag_for(&s, &style, 2000, 100, 2000);
+    (void)rmgui_element_sway_drag(&s, 0, 100);
+    (void)rmgui_element_sway_drag(&s, 0, 100);
+    moving_while_held = rmgui_element_sway_is_moving(&s);
+    expect(rmgui_element_sway_release(&s) == 1 && rmgui_element_sway_is_moving(&s),
+           "a release moves a leaning sway", "");
+    for (int i = 0; i < 200 && rmgui_element_sway_is_moving(&s); ++i)
+        (void)rmgui_element_sway_step(&s, &style, FRAME_MS);
+    expect(!rmgui_element_sway_is_moving(&s) && rmgui_element_sway_turns_q16(&s, SWAY_DEG * ONE) == 0 &&
+               rmgui_element_sway_step(&s, &style, FRAME_MS) == 0,
+           "a released sway comes to rest upright", "");
+    expect(moving_while_held, "an armed deadline under a held lean keeps the host waking", "");
+    rmgui_element_sway_init(NULL, &style);
+    expect(rmgui_element_sway_grab(NULL) == 0 && rmgui_element_sway_drag(NULL, 5, 100) == 0 &&
+               rmgui_element_sway_release(NULL) == 0 &&
+               rmgui_element_sway_step(NULL, &style, 5) == 0 &&
+               rmgui_element_sway_step(&s, NULL, 5) == 0 && !rmgui_element_sway_is_moving(NULL) &&
+               rmgui_element_sway_turns_q16(NULL, ONE) == 0,
+           "NULL arguments read 0", "");
+}
+
 /* ------------------------------------------------------------- digest */
 
 static uint32_t fnv;
@@ -709,8 +896,31 @@ static void hash_visual(const visual_t *v)
     hash_bytes((uint64_t)v->shadow.mode, 1);
 }
 
-/* A fixed script of levels and triggers over BUTTON at two scales,
- * serialised field by field, so the digest is independent of layout. */
+/* A fixed drag of a sway: grab, a zig-zag of moves of uneven size and
+ * spacing, a pause past the rest deadline, a release, each step's result,
+ * is_moving and rotation hashed. */
+static void hash_sway(const rmgui_style_motion_resolved_t *style, int scale_percent)
+{
+    static const int MOVES[] = {3, 17, 40, 40, -5, -60, -61, 0, 22, 9};
+    rmgui_element_sway_t sw;
+    rmgui_element_sway_init(&sw, style);
+    hash_bytes((uint64_t)rmgui_element_sway_grab(&sw), 1);
+    for (int frame = 0; frame < 60; ++frame) {
+        uint16_t dt = (uint16_t)(7 + frame % 13);
+        hash_bytes((uint64_t)rmgui_element_sway_step(&sw, style, dt), 1);
+        if (frame < 30 || frame >= 40)
+            hash_bytes((uint64_t)rmgui_element_sway_drag(&sw, MOVES[frame % 10],
+                                                         scale_percent), 1);
+        if (frame == 50)
+            hash_bytes((uint64_t)rmgui_element_sway_release(&sw), 1);
+        hash_bytes((uint64_t)rmgui_element_sway_is_moving(&sw), 1);
+        hash32(rmgui_element_sway_turns_q16(&sw, 8 * ONE));
+    }
+}
+
+/* A fixed script of levels and triggers over BUTTON at two scales, then a
+ * fixed sway drag at each, serialised field by field, so the digest is
+ * independent of layout. */
 static int print_digest(void)
 {
     static const int SCALES[] = {100, 250};
@@ -744,6 +954,7 @@ static int print_digest(void)
                     hash32(rmgui_element_motion_progress(&m, bit));
             }
         }
+        hash_sway(&style, SCALES[s]);
     }
     printf("digest=%08lx\n", (unsigned long)fnv);
     return 0;
@@ -767,10 +978,13 @@ int main(int argc, char **argv)
     check_live_constants();
     check_levels_never_shake();
     check_progress();
+    check_sway_lean();
+    check_sway_timing();
+    check_sway_rest();
     if (failures != 0)
         return 1;
     printf("element_motion: split invariance, rest, zero motion, direct shake, "
            "shake envelope, shake retime, shadow precedence, live constants, level "
-           "contract and progress PASS\n");
+           "contract, progress, sway lean, sway timing and sway rest PASS\n");
     return 0;
 }
