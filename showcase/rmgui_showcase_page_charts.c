@@ -4,25 +4,59 @@
  * showcase host; see rmgui_showcase_internal.h.
  *
  * The body is a dashboard, every cell one painter: a plot of two live
- * series (a sine and a noisy ramp, pushed one sample per tick into
- * caller-owned rings) over the axis grid, with an 8x-downsampled ghost of
- * the ramp under its line, a legend row, the host's value labels and a
- * crosshair with a t/v readout under the pointer; a sparkline of a third
- * series down the right edge; stacked bars of static values with a
- * horizontal fill row per series' newest sample; a fixed three-depth flame
- * tree whose frame under the pointer takes the class's SELECTED face; a
- * ring of candles drifting one per tick in the up/down colours; a heat
- * strip over a slowly phase-shifting field with its two ramp stops beside
- * it; and a readout cell. The chart class's SPEC specimen — a mini plot
- * and one grouped bar, painted by the same painters — sits beside the
+ * series (a sine and a sawtooth heap that grows steadily and drops
+ * sharply, pushed one sample per tick into caller-owned rings) over the
+ * axis grid, with a legend row, the host's value labels and a crosshair
+ * with a t/v readout under the pointer; under the plot its own strip
+ * paints the SAME heap reduced eightfold through
+ * rmgui_chart_series_columns + rmgui_chart_plot_columns, captioned, so
+ * the reduction reads as intent instead of in-plot clutter; a sparkline
+ * of a third series down the right edge; stacked bars of static values
+ * with a horizontal fill row per series' newest sample; a fixed
+ * three-depth flame tree whose frame under the pointer takes the class's
+ * SELECTED face; a ring of candles in the up/down colours; a heat strip
+ * over a slowly phase-shifting field with its two ramp stops beside it;
+ * and a readout cell. The chart class's SPEC specimen — a mini plot and
+ * one grouped bar, painted by the same painters — sits beside the
  * readout.
+ *
+ * Page-side paint choices, documented per the page contract:
+ * - Z-order inside the plot cell: the sine's area fill first, then the
+ *   series lines, the value labels, and the crosshair last. The ghost
+ *   strip is its own cell under the plot, so no band ever paints under
+ *   another series' line in the main plot.
+ * - The flame's depth ramp: rmgui_chart_flame_paint darkens
+ *   rs->series[d % 6] one 1/8-toward-black step per depth, which is
+ *   invisible on this one-root fixture (every depth shares series[0]).
+ *   The page instead paints one clipped pass per depth with an explicit
+ *   per-depth colour — rs->series[0] darkened FLAME_DEPTH_STEP painter
+ *   steps per depth — so row d and row d+1 differ visibly while the
+ *   layout, labels and hit test stay the painter's own.
+ * - The flame's labels carry each frame's share of the total ("render
+ *   30%"), computed at entry as value*100/total into a static text
+ *   table; chart_flame_paint is untouched.
+ * - The candles model OHLC over time: one candle FORMS per CANDLE_SPAN
+ *   ticks — its open fixed where the walk started the slice, its close
+ *   the latest random-walk price, its high/low the slice's running
+ *   extremes (the wick grows while the candle is active) — then freezes
+ *   and the next one opens at the last close. The ring holds CANDLES
+ *   frozen candles plus the active one. The price walk is
+ *   rmgui_motion_rng seeded from rmgui_showcase_seed, so every run is
+ *   byte-exact per seed. The active candle takes whatever colour the
+ *   painter's frozen close>=open rule gives its current close — its
+ *   direction tints it while it forms.
+ * - Warm boot: entry pre-pushes WARM_TICKS samples of sine, heap and
+ *   spark and CANDLE_SPAN*CANDLES price ticks, so the plot, ghost strip,
+ *   sparkline and a full candle ring are populated at boot; Run still
+ *   controls whether they CONTINUE moving, and the page rests (wake 0)
+ *   until it is on.
  *
  * Everything is a function of the input sequence, the showcase clock, the
  * seed and the UI scale: every length is a dpx() of a logical one, the
- * series and the candles are pure functions of the tick count, and the
- * heat field of the tick and the seed. The page holds no allocation: the
- * rings and the candle ring live in the page state, dropped when the page
- * is left.
+ * series are pure functions of the tick count, the candle walk of the
+ * seed and the tick, and the heat field of the tick and the seed. The
+ * page holds no allocation: the rings and the candle ring live in the
+ * page state, dropped when the page is left.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -33,6 +67,7 @@
  * it miss. */
 enum {
     CELL_PLOT,
+    CELL_GHOST,
     CELL_SPARK,
     CELL_BARS,
     CELL_FLAME,
@@ -49,10 +84,11 @@ enum {
 #define SPARK_W 72
 #define MID_H 150
 #define HEAT_H 44
+#define GHOST_H 56
 #define READOUT_PAD 6
 #define READOUT_LINES 6
 
-/* The tick: one push per series and one candle per TICK_MS. */
+/* The tick: one push per series and one candle step per TICK_MS. */
 #define TICK_MS 32u
 /* Ring capacity of every live series. */
 #define RING 512u
@@ -60,43 +96,65 @@ enum {
 #define SINE_TURN 16u
 #define SINE_TURN_Q16 (RMGUI_MOTION_ONE / (int32_t)SINE_TURN)
 #define SINE_A 900
-/* The ramp: base value, slope per tick, noise band. */
-#define RAMP_BASE 120
-#define RAMP_SLOPE 7
-#define RAMP_NOISE 45
+/* The heap: a memory-pressure sawtooth — base value, slope per tick over
+ * its period, then the sharp drop back to the base; noise band for
+ * texture. */
+#define HEAP_BASE 120
+#define HEAP_SLOPE 9
+#define HEAP_PERIOD 48u
+#define HEAP_NOISE 40
 /* The spark's random walk: step band and the clamp it lives in. */
 #define SPARK_BAND 15
 #define SPARK_LO 200
 #define SPARK_HI 1800
-/* The candle ring: period of the open/close walk, its amplitude, the wick
- * beyond the body, and the fixed count. */
+/* The candles: one candle forms per CANDLE_SPAN ticks; the walk's step
+ * band, the clamp the price lives in, and the fixed count of frozen
+ * candles beside the active one. The value window is fixed to the walk's
+ * clamp, so a frozen candle maps to the same pixels for the page's whole
+ * life no matter where the walk goes. */
+#define CANDLE_SPAN 16u
+#define CANDLE_MS (CANDLE_SPAN * TICK_MS)
+#define CANDLE_STEP 24
+#define CANDLE_LO 640
+#define CANDLE_HI 1360
+#define CANDLE_HOME 1000
 #define CANDLES 24u
-#define CANDLE_PERIOD 16u
-#define CANDLE_PERIOD_Q16 (RMGUI_MOTION_ONE / (int32_t)CANDLE_PERIOD)
-#define CANDLE_AMP 24
-#define CANDLE_WICK 6
+#define CANDLE_VISIBLE (CANDLES + 1u)
+/* Samples pre-pushed at entry, so the plot, the ghost strip and the
+ * sparkline are populated at boot. */
+#define WARM_TICKS 96u
 /* The heat strip: rows, columns and the fixed ramp bounds. */
 #define HEAT_ROWS 2u
 #define HEAT_COLS 48u
 #define HEAT_V0 0
 #define HEAT_V1 1023
-/* The ghost columns of series 1: one column per GHOST_REDUCTION samples,
- * at most GHOST_MAX of them. */
+/* The ghost strip: the heap reduced one column per GHOST_REDUCTION
+ * samples, at most GHOST_MAX of them. */
 #define GHOST_MAX 128u
 #define GHOST_REDUCTION 8u
+/* The flame's per-depth colours: rs->series[0] darkened this many
+ * 1/8-toward-black painter steps per depth, so three depths read as
+ * three clearly different shades of one hue. */
+#define FLAME_DEPTH_STEP 3
 
-/* The flame fixture: one root, four children, eleven grandchildren —
- * sixteen frames, three depths, values summing to their parents. */
-static const rmgui_chart_frame_t FRAMES[] = {
-    {-1, "run", 3, 100},
-    {0, "parse", 5, 40}, {0, "render", 6, 30}, {0, "gc", 2, 20}, {0, "io", 2, 10},
-    {1, "lex", 3, 8}, {1, "tree", 4, 8}, {1, "fold", 4, 8}, {1, "type", 4, 8},
-    {1, "emit", 4, 8},
-    {2, "raster", 6, 10}, {2, "blend", 5, 10}, {2, "flush", 5, 10},
-    {3, "mark", 4, 10}, {3, "sweep", 5, 10},
-    {4, "read", 4, 10}};
-#define FRAMES_N (sizeof FRAMES / sizeof FRAMES[0])
+/* The flame fixture: one root, four children, three grandchildren — ten
+ * frames, three depths, values summing to their parents. Kept small
+ * enough that every cell fits its label, so the shares read. The labels
+ * gain each frame's share of the total at entry ("render 30%"),
+ * computed into FLAME_TEXT and pointed at from FRAMES, so the fixture
+ * the page publishes and the labels the painter paints never drift. */
+static const struct {
+    int32_t parent;
+    const char *name;
+    int32_t value;
+} FLAME_FIXTURE[] = {
+    {-1, "run", 100},
+    {0, "parse", 40}, {0, "render", 30}, {0, "gc", 20}, {0, "io", 10},
+    {1, "lex", 20}, {2, "raster", 30}, {3, "mark", 20}};
+#define FRAMES_N (sizeof FLAME_FIXTURE / sizeof FLAME_FIXTURE[0])
 #define FRAME_TOTAL 100
+static char FLAME_TEXT[FRAMES_N][24];
+static rmgui_chart_frame_t FRAMES[FRAMES_N];
 
 /* The bars: six stacked groups of two series, and the cap. */
 static const int32_t BAR_VALUES[12] = {5, 3, 8, 2, 4, 6, 9, 1, 6, 4, 3, 7};
@@ -107,27 +165,31 @@ static const int32_t BAR_VALUES[12] = {5, 3, 8, 2, 4, 6, 9, 1, 6, 4, 3, 7};
 static const char RUN_LABEL[] = "Run";
 
 /* Page state: entered with the page, dropped when it is left. The three
- * series bind their slots here; the candle ring is kept warm from entry,
- * so the candles cell paints before the first tick. */
+ * series bind their slots here; the candle ring is warm from entry (the
+ * walk pre-forms CANDLES candles and starts the active one fresh), so
+ * every cell paints before the first tick. */
 static struct {
     int entered;
     int built[CELL_COUNT];
     size_t nodes[CELL_COUNT];
-    rmgui_chart_series_t s[3]; /* 0 sine, 1 ramp, 2 spark */
+    rmgui_chart_series_t s[3]; /* 0 sine, 1 heap, 2 spark */
     rmgui_chart_sample_t slots[3][RING];
     uint32_t t;       /* the newest sample's time, ms */
     uint32_t pending; /* ms accrued toward the next tick */
     unsigned tick;    /* ticks since entry */
-    rmgui_chart_candle_t ring[CANDLES];
-    uint32_t c_next; /* the next candle's absolute tick */
-    int32_t c_close; /* the walk's running close */
+    rmgui_chart_candle_t ring[CANDLE_VISIBLE]; /* frozen 0..CANDLES-1, [CANDLES] active */
+    uint32_t c_count; /* candles frozen since entry */
+    uint32_t c_span;  /* ticks the active candle has formed */
+    int32_t c_price;  /* the walk's latest price */
+    rmgui_motion_rng_t rng;
+    uint32_t rng_from; /* the g.seed the walk derives from */
     int hit;         /* the plot sample under the pointer, or -1 */
     int hit_x, hit_y;
     uint32_t hit_t;
     int32_t hit_v;
     int flame; /* the flame frame under the pointer, or -1 */
-    /* The live series and the candle ring run only while the Run toggle is
-     * on, so the page rests (wake 0) like every other page at boot. */
+    /* The live series and the candle walk run only while the Run toggle
+     * is on, so the page rests (wake 0) like every other page at boot. */
     rmgui_button_t run_button;
     int running;
 } ct;
@@ -162,43 +224,64 @@ static int add_cell(rmgui_layout_node_t *node, int parent, int cell)
 
 /* ------------------------------------------------------------- fixtures */
 
-/* The k-th step of the candle walk: one sine turn every CANDLE_PERIOD
- * ticks, so every CANDLES-wide window holds opens and closes of both
- * signs. */
-static int32_t candle_step_of(uint32_t k)
+/* Builds the painted fixture from the static table: every label carries
+ * its frame's share of the total, integer, "render 30%". */
+static void fixture_build(void)
 {
-    int32_t s = SHOW(rmgui_motion_sine)((int32_t)(k % CANDLE_PERIOD) * CANDLE_PERIOD_Q16);
-    return (int32_t)((int64_t)s * CANDLE_AMP / RMGUI_MOTION_ONE);
+    size_t i;
+    for (i = 0; i < FRAMES_N; ++i) {
+        int wrote = snprintf(FLAME_TEXT[i], sizeof FLAME_TEXT[i], "%s %d%%",
+                             FLAME_FIXTURE[i].name,
+                             (int)((int64_t)FLAME_FIXTURE[i].value * 100 /
+                                   FRAME_TOTAL));
+        FRAMES[i].parent = FLAME_FIXTURE[i].parent;
+        FRAMES[i].value = FLAME_FIXTURE[i].value;
+        FRAMES[i].text = FLAME_TEXT[i];
+        FRAMES[i].text_len =
+            wrote < 0 ? 0
+                      : (size_t)wrote >= sizeof FLAME_TEXT[i] ? sizeof FLAME_TEXT[i] - 1
+                                                              : (size_t)wrote;
+    }
 }
 
-static void candle_add(void)
+/* One step of the candle walk: the price moves a random band, stays in
+ * its clamp, and the ACTIVE candle's close follows it while its high/low
+ * take the slice's running extremes — the wick only ever grows while the
+ * candle forms. After CANDLE_SPAN steps the candle freezes into the ring
+ * (the oldest falls off) and the next one opens at the last close. */
+static void tick_candle(void)
 {
-    int32_t open = ct.c_close;
-    int32_t close = open + candle_step_of(ct.c_next);
-    int32_t hi = open > close ? open : close;
-    int32_t lo = open < close ? open : close;
-    rmgui_chart_candle_t c = {open, hi + CANDLE_WICK, lo - CANDLE_WICK, close};
-    ct.ring[ct.c_next % CANDLES] = c;
-    ct.c_next++;
+    int32_t step = (int32_t)(rmgui_motion_rng_next(&ct.rng) %
+                             (2u * CANDLE_STEP + 1u)) - CANDLE_STEP;
+    ct.c_price += step;
+    if (ct.c_price < CANDLE_LO)
+        ct.c_price = CANDLE_LO;
+    if (ct.c_price > CANDLE_HI)
+        ct.c_price = CANDLE_HI;
+    if (ct.c_price > ct.ring[CANDLES].high)
+        ct.ring[CANDLES].high = ct.c_price;
+    if (ct.c_price < ct.ring[CANDLES].low)
+        ct.ring[CANDLES].low = ct.c_price;
+    ct.ring[CANDLES].close = ct.c_price;
+    if (++ct.c_span >= CANDLE_SPAN) {
+        memmove(ct.ring, ct.ring + 1, CANDLES * sizeof ct.ring[0]);
+        ct.c_count++;
+        ct.c_span = 0;
+        ct.ring[CANDLES] = (rmgui_chart_candle_t){ct.c_price, ct.c_price,
+                                                  ct.c_price, ct.c_price};
+    }
 }
 
-/* The window the candles paint: the ring's value extremes padded by the
- * wick, the ring's time span. The painter maps slots by index, so the
- * times only carry the validity check. */
+/* The window the candles paint: the walk's whole clamp padded one step,
+ * the ring's time span. The painter maps slots by index, so the times
+ * only carry the validity check, and the fixed value bounds mean a
+ * frozen candle maps to the same pixels for the page's whole life. */
 static void candle_view(rmgui_chart_view_t *view)
 {
-    int32_t lo = ct.ring[0].low, hi = ct.ring[0].high;
-    size_t i;
-    for (i = 1; i < CANDLES; ++i) {
-        if (ct.ring[i].low < lo)
-            lo = ct.ring[i].low;
-        if (ct.ring[i].high > hi)
-            hi = ct.ring[i].high;
-    }
-    view->v0 = lo - CANDLE_WICK;
-    view->v1 = hi + CANDLE_WICK + 1;
-    view->t0 = (ct.c_next - CANDLES) * TICK_MS;
-    view->t1 = view->t0 + CANDLES * TICK_MS;
+    view->v0 = CANDLE_LO - CANDLE_STEP;
+    view->v1 = CANDLE_HI + CANDLE_STEP + 1;
+    view->t0 = (ct.c_count - CANDLES) * CANDLE_MS;
+    view->t1 = view->t0 + CANDLE_VISIBLE * CANDLE_MS;
 }
 
 /* The deepest valid fixture depth, for the row split. */
@@ -266,15 +349,29 @@ static int fixture_cell(size_t i, rmgui_rect_t rect, rmgui_rect_t *out)
 
 /* ---------------------------------------------------------- the series */
 
+static void tick_series(void);
+
 static void enter_charts(void)
 {
+    unsigned warm;
     memset(&ct, 0, sizeof ct);
     SHOW(rmgui_chart_series_init)(&ct.s[0], ct.slots[0], RING);
     rmgui_chart_series_init(&ct.s[1], ct.slots[1], RING);
     rmgui_chart_series_init(&ct.s[2], ct.slots[2], RING);
-    ct.c_close = 1000;
-    while (ct.c_next < CANDLES)
-        candle_add();
+    fixture_build();
+    /* Warm boot: the walk pre-forms a full ring of candles (the last
+     * freeze leaves the active one fresh) and the series pre-push their
+     * samples, so the plot, the ghost strip, the sparkline and the
+     * candles are populated before any Run click. */
+    SHOW(rmgui_motion_rng_seed)(&ct.rng, g.seed);
+    ct.rng_from = g.seed;
+    ct.c_price = CANDLE_HOME;
+    ct.ring[CANDLES] = (rmgui_chart_candle_t){CANDLE_HOME, CANDLE_HOME,
+                                              CANDLE_HOME, CANDLE_HOME};
+    while (ct.c_count < CANDLES)
+        tick_candle();
+    for (warm = 0; warm < WARM_TICKS; ++warm)
+        tick_series();
     ct.hit = -1;
     ct.flame = -1;
     ct.entered = 1;
@@ -285,9 +382,11 @@ static void leave_charts(void)
     memset(&ct, 0, sizeof ct);
 }
 
-/* One tick: the next sample of every series and the next candle. The
- * series are pure functions of the tick count and the seed. */
-static void push_tick(void)
+/* One sample of every series: pure functions of the tick count and the
+ * seed. The sine turns one turn per SINE_TURN ticks; the heap climbs
+ * HEAP_SLOPE per tick over its period and drops back to the base; the
+ * spark random-walks in its clamp. */
+static void tick_series(void)
 {
     int32_t sine = SHOW(rmgui_motion_sine)((int32_t)(ct.tick % SINE_TURN) * SINE_TURN_Q16);
     int32_t noise = SHOW(rmgui_motion_noise)(g.seed ^ 0x6a09e667u,
@@ -302,8 +401,9 @@ static void push_tick(void)
     (void)SHOW(rmgui_chart_series_push)(&ct.s[0], ct.t,
                                         (int32_t)((int64_t)sine * SINE_A / RMGUI_MOTION_ONE));
     (void)rmgui_chart_series_push(&ct.s[1], ct.t,
-                                  RAMP_BASE + RAMP_SLOPE * (int)ct.tick +
-                                      (int)((int64_t)noise * RAMP_NOISE / RMGUI_MOTION_ONE));
+                                  HEAP_BASE +
+                                      HEAP_SLOPE * (int)(ct.tick % HEAP_PERIOD) +
+                                      (int)((int64_t)noise * HEAP_NOISE / RMGUI_MOTION_ONE));
     if (n > 0)
         (void)rmgui_chart_series_at(&ct.s[2], n - 1, NULL, &last);
     last += (int32_t)((int64_t)walk * SPARK_BAND / RMGUI_MOTION_ONE);
@@ -312,17 +412,35 @@ static void push_tick(void)
     if (last > SPARK_HI)
         last = SPARK_HI;
     (void)rmgui_chart_series_push(&ct.s[2], ct.t, last);
-    candle_add();
+}
+
+/* One tick: the next sample of every series and one step of the candle
+ * walk (the active candle forms while Run holds). */
+static void push_tick(void)
+{
+    tick_series();
+    tick_candle();
+}
+
+/* The value fit every plot window shares: the span padded an eighth on
+ * both ends, never empty, so the view stays valid while the fit moves. */
+static void fit_view(rmgui_chart_view_t *view, int32_t v0, int32_t v1)
+{
+    int32_t span = v1 - v0;
+    if (span < 64) {
+        span = 64;
+        v1 = v0 + span;
+    }
+    view->v0 = v0 - span / 8;
+    view->v1 = v1 + span / 8;
 }
 
 /* The window the plot paints: every held sample of the two live series,
- * their combined value fit padded by an eighth of its span (never empty,
- * so the view stays valid while the fit moves). 0 when it is usable. */
+ * their combined value fit. 0 when it is usable. */
 static int chart_view(rmgui_chart_view_t *view)
 {
     uint32_t t0;
     int32_t a0 = 0, a1 = 0, b0 = 0, b1 = 0;
-    int32_t span;
 
     if (SHOW(rmgui_chart_series_count)(&ct.s[0]) < 2 ||
         SHOW(rmgui_chart_series_count)(&ct.s[1]) < 2)
@@ -332,15 +450,24 @@ static int chart_view(rmgui_chart_view_t *view)
     SHOW(rmgui_chart_series_fit)(&ct.s[1], t0, ct.t, &b0, &b1);
     view->t0 = t0;
     view->t1 = ct.t;
-    view->v0 = a0 < b0 ? a0 : b0;
-    view->v1 = a1 > b1 ? a1 : b1;
-    span = view->v1 - view->v0;
-    if (span < 64) {
-        span = 64;
-        view->v1 = view->v0 + span;
-    }
-    view->v0 -= span / 8;
-    view->v1 += span / 8;
+    fit_view(view, a0 < b0 ? a0 : b0, a1 > b1 ? a1 : b1);
+    return 0;
+}
+
+/* The window the ghost strip paints: the SAME time span as the plot, the
+ * heap's own fit. 0 when it is usable. */
+static int ghost_view(rmgui_chart_view_t *view)
+{
+    uint32_t t0;
+    int32_t h0 = 0, h1 = 0;
+
+    if (SHOW(rmgui_chart_series_count)(&ct.s[1]) < 2)
+        return -1;
+    (void)rmgui_chart_series_at(&ct.s[1], 0, &t0, NULL);
+    SHOW(rmgui_chart_series_fit)(&ct.s[1], t0, ct.t, &h0, &h1);
+    view->t0 = t0;
+    view->t1 = ct.t;
+    fit_view(view, h0, h1);
     return 0;
 }
 
@@ -406,11 +533,10 @@ static void paint_plot(const rmgui_layout_snapshot_node_t *node)
     rmgui_style_resolved_t rs;
     rmgui_rect_t legend, plot;
     rmgui_chart_view_t view;
-    static const char *const names[] = {"sine", "ramp"};
+    static const char *const names[] = {"sine", "heap"};
     static const uint32_t lens[] = {4, 4};
-    rmgui_chart_column_t ghost[GHOST_MAX];
     int32_t vticks[4];
-    size_t n, columns, count, i;
+    size_t n, i;
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
@@ -424,19 +550,9 @@ static void paint_plot(const rmgui_layout_snapshot_node_t *node)
         return;
     SHOW(rmgui_chart_axis_paint)(&g.fb, plot, node->clip, &view, &rs, &g.font,
                                  rs.font_px);
-    /* The ghost: series 1 reduced eightfold, its column envelope painted
-     * under the exact line painted after it. */
-    count = SHOW(rmgui_chart_series_count)(&ct.s[1]);
-    n = count / GHOST_REDUCTION;
-    if (n > GHOST_MAX)
-        n = GHOST_MAX;
-    columns = n > 0 ? SHOW(rmgui_chart_series_columns)(&ct.s[1], view.t0, view.t1,
-                                                       ghost, n)
-                    : 0;
-    if (columns > 0)
-        SHOW(rmgui_chart_plot_columns)(&g.fb, plot, node->clip, &view, &rs, ghost,
-                                       columns, 1, (unsigned)SHOW(RMGUI_CHART_PLOT_BAND));
-    (void)SHOW(RMGUI_CHART_FLAME_MAX_DEPTH);
+    /* Z-order: the sine's area fill first, then the series lines — no
+     * line paints over another series' fill. The heap's reduced columns
+     * live in their own strip cell under this one. */
     SHOW(rmgui_chart_plot_samples)(&g.fb, plot, node->clip, &view, &rs, &ct.s[0], 0,
                                    (unsigned)SHOW(RMGUI_CHART_PLOT_AREA) |
                                        (unsigned)SHOW(RMGUI_CHART_PLOT_LINE));
@@ -458,6 +574,42 @@ static void paint_plot(const rmgui_layout_snapshot_node_t *node)
         SHOW(rmgui_chart_crosshair_paint)(&g.fb, plot, node->clip, &view, &rs,
                                           &ct.s[0], (size_t)ct.hit, &g.font,
                                           rs.font_px);
+}
+
+/* The ghost strip, the cell directly under the plot: the SAME heap the
+ * plot draws, reduced one column per GHOST_REDUCTION samples through
+ * rmgui_chart_series_columns and painted as a min/max band through
+ * rmgui_chart_plot_columns, so the reduction reads as intent. */
+static void paint_ghost(const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_chart_view_t view;
+    rmgui_chart_column_t ghost[GHOST_MAX];
+    rmgui_rect_t strip = node->rect;
+    static const char CAPTION[] = "heap @ 1/8 columns";
+    size_t count, n, columns;
+
+    if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return;
+    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, strip.x + dpx(2),
+                     strip.y + dpx(2), CAPTION, sizeof CAPTION - 1, body_px(),
+                     g.style.colors.text_muted);
+    strip.y += rmgui_font_line_height(body_px()) + dpx(2);
+    strip.h -= rmgui_font_line_height(body_px()) + dpx(2);
+    if (strip.h <= 0 || ghost_view(&view) != 0)
+        return;
+    count = SHOW(rmgui_chart_series_count)(&ct.s[1]);
+    n = count / GHOST_REDUCTION;
+    if (n > GHOST_MAX)
+        n = GHOST_MAX;
+    columns = n > 0 ? SHOW(rmgui_chart_series_columns)(&ct.s[1], view.t0, view.t1,
+                                                       ghost, n)
+                    : 0;
+    if (columns > 0)
+        SHOW(rmgui_chart_plot_columns)(&g.fb, strip, node->clip, &view, &rs, ghost,
+                                       columns, 1,
+                                       (unsigned)SHOW(RMGUI_CHART_PLOT_BAND));
 }
 
 static void paint_spark(const rmgui_layout_snapshot_node_t *node)
@@ -517,12 +669,40 @@ static void paint_flame(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_style_resolved_t sel;
+    int rows, depth;
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
-    SHOW(rmgui_chart_flame_paint)(&g.fb, node->rect, node->clip, &rs, &g.font,
-                                  rs.font_px, FRAMES, FRAMES_N, FRAME_TOTAL);
+    /* The per-depth colours: one clipped pass per depth, the style's
+     * depth colour replaced by an explicit one (rs->series[0] darkened
+     * FLAME_DEPTH_STEP painter steps per depth) — the painter's own
+     * one-step-per-depth ramp is invisible on this one-root fixture. The
+     * pass paints the whole layout, so geometry, labels and hit test stay
+     * the painter's; the clip keeps only depth d's row on the sheet. */
+    rows = fixture_rows();
+    if (rows >= (int)SHOW(RMGUI_CHART_FLAME_MAX_DEPTH))
+        return;
+    for (depth = 0; depth <= rows; ++depth) {
+        rmgui_style_resolved_t rs_d = rs;
+        rmgui_color_t c = rs.series[0];
+        rmgui_rect_t band = node->rect;
+        int step;
+        for (step = 0; step < depth * FLAME_DEPTH_STEP; ++step) {
+            c.r = (uint8_t)(c.r * 224 / 256);
+            c.g = (uint8_t)(c.g * 224 / 256);
+            c.b = (uint8_t)(c.b * 224 / 256);
+        }
+        c.a = 255;
+        rs_d.series[depth % 6] = c;
+        band.y = node->rect.y + (int)((int64_t)depth * node->rect.h / (rows + 1));
+        band.h = node->rect.y +
+                 (int)((int64_t)(depth + 1) * node->rect.h / (rows + 1)) - band.y;
+        SHOW(rmgui_chart_flame_paint)(&g.fb, node->rect,
+                                      rmgui_rect_intersect(band, node->clip), &rs_d,
+                                      &g.font, rs.font_px, FRAMES, FRAMES_N,
+                                      FRAME_TOTAL);
+    }
     /* The frame under the pointer takes the class's SELECTED face, its
      * label repainted so it stays readable. */
     if (ct.flame < 0 || ct.flame >= (int)FRAMES_N ||
@@ -550,7 +730,7 @@ static void paint_candles(const rmgui_layout_snapshot_node_t *node)
     rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
     candle_view(&view);
     SHOW(rmgui_chart_candles_paint)(&g.fb, node->rect, node->clip, &view, &rs,
-                                    ct.ring, CANDLES);
+                                    ct.ring, CANDLE_VISIBLE);
 }
 
 static void paint_heat(const rmgui_layout_snapshot_node_t *node)
@@ -606,8 +786,9 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
                    (unsigned)SHOW(rmgui_chart_series_count)(&ct.s[0]),
                    ct.running ? 1u : 0u, ct.hit);
     readout_line(node, 0, line, text);
-    (void)snprintf(line, sizeof line, "frame=%d candle=%lu", ct.flame,
-                   (unsigned long)(ct.c_next - CANDLES) * TICK_MS);
+    (void)snprintf(line, sizeof line, "frame=%d candle=%lu wick=%d", ct.flame,
+                   (unsigned long)(ct.c_count - CANDLES) * CANDLE_MS,
+                   ct.ring[CANDLES].high - ct.ring[CANDLES].low);
     readout_line(node, 1, line, text);
     (void)snprintf(line, sizeof line, "heat=%d..%d", HEAT_V0, HEAT_V1);
     readout_line(node, 2, line, text);
@@ -673,6 +854,9 @@ static void paint_charts(size_t index, const rmgui_layout_snapshot_node_t *node,
     case CELL_PLOT:
         paint_plot(node);
         break;
+    case CELL_GHOST:
+        paint_ghost(node);
+        break;
     case CELL_SPARK:
         paint_spark(node);
         break;
@@ -714,6 +898,11 @@ static unsigned advance_charts(uint16_t dt_ms)
         return 0;
     if (dt_ms == 0)
         return next_wake();
+    /* The walk follows rmgui_showcase_seed before its next use. */
+    if (ct.rng_from != g.seed) {
+        SHOW(rmgui_motion_rng_seed)(&ct.rng, g.seed);
+        ct.rng_from = g.seed;
+    }
     ct.pending += dt_ms;
     for (guard = 0; guard <= UINT16_MAX / TICK_MS + 1u && ct.pending >= TICK_MS;
          ++guard) {
@@ -826,7 +1015,8 @@ static int hotspots_charts(void)
 {
     if (!ct.entered)
         return 0;
-    if (push_cell("plot", CELL_PLOT) != 0 || push_cell("spark", CELL_SPARK) != 0 ||
+    if (push_cell("plot", CELL_PLOT) != 0 || push_cell("ghost", CELL_GHOST) != 0 ||
+        push_cell("spark", CELL_SPARK) != 0 ||
         push_cell("bars", CELL_BARS) != 0 || push_cell("flame", CELL_FLAME) != 0 ||
         push_cell("candles", CELL_CANDLES) != 0 || push_cell("heat", CELL_HEAT) != 0 ||
         push_cell("run", CELL_RUN) != 0 ||
@@ -850,22 +1040,34 @@ const char *rmgui_showcase_charts_line(void)
         g.line[0] = '\0';
         return g.line;
     }
-    /* The candle bodies the colour rule paints: the newest close above its
-     * open and the newest one below, at their body centres. */
+    /* The candle bodies the colour rule paints: of the CANDLE_VISIBLE
+     * slots (the frozen ring plus the forming one), the newest close
+     * above its open and the newest one below, at their body centres. */
     candle_view(&view);
     if (cell.w > 0 && cell.h > 0) {
         int64_t span = (int64_t)view.v1 - view.v0;
-        for (i = 0; i < CANDLES; ++i) {
-            size_t k = ct.c_next - 1 - i;
-            const rmgui_chart_candle_t *c = &ct.ring[k % CANDLES];
-            int64_t slot_w = cell.w / (int64_t)CANDLES;
-            int64_t body_w = slot_w > 1 ? slot_w - 1 : 1;
-            int64_t x = cell.x + (int64_t)(k % CANDLES) * cell.w / (int64_t)CANDLES +
+        int64_t slot_w = cell.w / (int64_t)CANDLE_VISIBLE;
+        int64_t body_w = slot_w > 1 ? slot_w - 1 : 1;
+        for (i = 0; i < CANDLE_VISIBLE; ++i) {
+            size_t slot = CANDLE_VISIBLE - 1u - i;
+            const rmgui_chart_candle_t *c = &ct.ring[slot];
+            int64_t top_v, bot_v, top, bot;
+            int64_t x = cell.x + (int64_t)slot * cell.w / (int64_t)CANDLE_VISIBLE +
                         body_w / 2;
-            int32_t top_v = c->open > c->close ? c->open : c->close;
-            int32_t bot_v = c->open < c->close ? c->open : c->close;
-            int64_t top = cell.y + (int64_t)(view.v1 - top_v) * cell.h / span;
-            int64_t bot = cell.y + (int64_t)(view.v1 - bot_v) * cell.h / span;
+            if (c->close == c->open)
+                continue;
+            top_v = c->open > c->close ? c->open : c->close;
+            bot_v = c->open < c->close ? c->open : c->close;
+            if (top_v > view.v1)
+                top_v = view.v1;
+            if (bot_v > view.v1)
+                bot_v = view.v1;
+            if (top_v < view.v0)
+                top_v = view.v0;
+            if (bot_v < view.v0)
+                bot_v = view.v0;
+            top = cell.y + (view.v1 - top_v) * cell.h / span;
+            bot = cell.y + (view.v1 - bot_v) * cell.h / span;
             if (bot > cell.y + cell.h - 1)
                 bot = cell.y + cell.h - 1;
             if (c->close > c->open && up_at_x == 0 && up_at_y == 0) {
@@ -883,16 +1085,18 @@ const char *rmgui_showcase_charts_line(void)
                    "clock=%lu tick=%u samples=%u spark=%u moving=%u hit=%d "
                    "hit_at=%d,%d tv=%u,%d frame=%d candle=%lu heat=%d..%d "
                    "up_rgb=%d/%d/%d down_rgb=%d/%d/%d up_at=%d,%d down_at=%d,%d "
-                   "wake=%u",
+                   "active=%d wake=%u",
                    (unsigned long)g.clock_ms, ct.tick,
                    (unsigned)rmgui_chart_series_count(&ct.s[0]),
                    (unsigned)rmgui_chart_series_count(&ct.s[2]),
                    ct.running ? 1u : 0u, ct.hit, ct.hit_x, ct.hit_y,
                    ct.hit >= 0 ? (unsigned)ct.hit_t : 0u,
                    ct.hit >= 0 ? ct.hit_v : 0, ct.flame,
-                   (unsigned long)(ct.c_next - CANDLES) * TICK_MS, HEAT_V0, HEAT_V1,
+                   (unsigned long)(ct.c_count - CANDLES) * CANDLE_MS, HEAT_V0, HEAT_V1,
                    rs.up.r, rs.up.g, rs.up.b, rs.down.r, rs.down.g, rs.down.b,
-                   up_at_x, up_at_y, down_at_x, down_at_y, next_wake());
+                   up_at_x, up_at_y, down_at_x, down_at_y,
+                   ct.ring[CANDLES].high - ct.ring[CANDLES].low,
+                   ct.running ? next_wake() : 0u);
     return g.line;
 }
 
@@ -904,6 +1108,8 @@ static int build_charts(int parent)
         node_new(node_id(TAG_EXHIBIT, CELL_BODY), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_layout_node_t top =
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 1), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t ghost_row =
+        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 5), RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_layout_node_t mid =
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 2), RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_layout_node_t heat_row =
@@ -912,6 +1118,8 @@ static int build_charts(int parent)
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 4), RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_layout_node_t plot =
         node_new(node_id(TAG_EXHIBIT, CELL_PLOT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t ghost =
+        node_new(node_id(TAG_EXHIBIT, CELL_GHOST), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t spark =
         node_new(node_id(TAG_EXHIBIT, CELL_SPARK), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t bars =
@@ -926,7 +1134,7 @@ static int build_charts(int parent)
         node_new(node_id(TAG_EXHIBIT, CELL_RUN), RMGUI_LAYOUT_NODE_KIND_BUTTON);
     rmgui_layout_node_t readout =
         node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    size_t top_index, mid_index, heat_index, foot_index;
+    size_t top_index, ghost_index, mid_index, heat_index, foot_index;
     rmgui_style_resolved_t button_rs;
 
     if (!ct.entered)
@@ -943,6 +1151,10 @@ static int build_charts(int parent)
     top.gap = dpx(MARGIN);
     top.min_w = 0;
     top.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    ghost_row.gap = dpx(MARGIN);
+    ghost_row.min_w = 0;
+    ghost_row.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    ghost_row.preferred_h = dpx(GHOST_H);
     mid.gap = dpx(MARGIN);
     mid.min_w = 0;
     mid.align = RMGUI_LAYOUT_ALIGN_STRETCH;
@@ -956,6 +1168,8 @@ static int build_charts(int parent)
     foot.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     plot.flex = 3;
     plot.min_w = 0;
+    ghost.flex = 1;
+    ghost.min_w = 0;
     spark.preferred_w = dpx(SPARK_W);
     bars.flex = 1;
     bars.min_w = 0;
@@ -974,11 +1188,13 @@ static int build_charts(int parent)
                           2 * dpx(READOUT_PAD);
     if (add_cell(&body, parent, CELL_BODY) != 0 ||
         node_append(&top, (int)ct.nodes[CELL_BODY], &top_index) != 0 ||
+        node_append(&ghost_row, (int)ct.nodes[CELL_BODY], &ghost_index) != 0 ||
         node_append(&mid, (int)ct.nodes[CELL_BODY], &mid_index) != 0 ||
         node_append(&heat_row, (int)ct.nodes[CELL_BODY], &heat_index) != 0 ||
         node_append(&foot, (int)ct.nodes[CELL_BODY], &foot_index) != 0 ||
         add_cell(&plot, (int)top_index, CELL_PLOT) != 0 ||
         add_cell(&spark, (int)top_index, CELL_SPARK) != 0 ||
+        add_cell(&ghost, (int)ghost_index, CELL_GHOST) != 0 ||
         add_cell(&bars, (int)mid_index, CELL_BARS) != 0 ||
         add_cell(&flame, (int)mid_index, CELL_FLAME) != 0 ||
         add_cell(&candles, (int)mid_index, CELL_CANDLES) != 0 ||
