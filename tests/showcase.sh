@@ -1568,6 +1568,13 @@ $nm -u $objects > "$out/showcase-undefined-symbols.txt" ||
 awk 'NF == 2 && $1 == "U" { print $2 }' "$out/showcase-undefined-symbols.txt" |
     sort -u > "$out/showcase-undefined.txt"
 uncalled=$(comm -23 "$out/surface-functions.txt" "$out/showcase-undefined.txt")
+# ABI-frozen compatibility exports: kept for 0.3.x linkers, intentionally never
+# called in-tree (their default-colour behaviour is their documented contract;
+# tests/kernel.c pins it). rmgui_scroll_paint: superseded by
+# rmgui_scroll_paint_colors (#7).
+for compat in rmgui_scroll_paint; do
+    uncalled=$(printf '%s\n' "$uncalled" | grep -vxF -- "$compat") || true
+done
 [ -z "$uncalled" ] || fail "public functions the showcase objects never reference: $(echo $uncalled)"
 functions=$(wc -l < "$out/surface-functions.txt" | tr -d ' ')
 enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')

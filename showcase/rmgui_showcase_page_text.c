@@ -717,8 +717,9 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
 
     (void)index;
     if (cell == CELL_VIEWPORT) {
-        SHOW(rmgui_scroll_paint)(&g.fb, rmgui_layout_scroll_state(&g.kernel, text_viewport),
-                                 node->clip);
+        SHOW(rmgui_scroll_paint_colors)(&g.fb, rmgui_layout_scroll_state(&g.kernel, text_viewport),
+                                        node->clip, g.style.colors.panel,
+                                        g.style.colors.border, g.style.colors.border_strong);
         return;
     }
     if (cell == CELL_PARAGRAPH) {
