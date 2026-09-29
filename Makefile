@@ -181,6 +181,7 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_about.c showcase/rmgui_showcase_page_document.c \
     showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_page_target.c \
+    showcase/rmgui_showcase_page_charts.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
     showcase/rmgui_showcase_input.c showcase/rmgui_showcase_receipts.c
@@ -460,6 +461,14 @@ FX_ARGS_layer = $(RMGUI_TEST_FONT)
 FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
 FX_TESTS += draw_aa
 FX_TESTS += fb_blit
+FX_TESTS += chart_series
+FX_TESTS += chart_axis
+FX_ARGS_chart_axis = $(RMGUI_TEST_FONT)
+FX_TESTS += chart_perf
+FX_ARGS_chart_perf = $(RMGUI_TEST_FONT)
+FX_TESTS += chart_candles
+FX_TESTS += chart_plot
+FX_ARGS_chart_plot = $(RMGUI_TEST_FONT)
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a

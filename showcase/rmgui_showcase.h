@@ -68,13 +68,14 @@
  * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
  * class whose behaviour is coupled to its own — DROPDOWN hosts LIST_ROW,
  * because a dropdown row IS a list row — then the kernel-vocabulary page,
- * then the exhibit pages. The count is the table's length, asserted against
+ * then the exhibit pages. CHARTS (page 19) exhibits the chart painters and
+ * hosts the CHART class. The count is the table's length, asserted against
  * this macro where the table is declared, and the gate requires every class
  * to appear on exactly one page. The top bar shows the pages in two banks,
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 20
+#define RMGUI_SHOWCASE_PAGE_COUNT 21
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -403,6 +404,25 @@ const char *rmgui_showcase_backdrops_line(void);
  * (flag, impact, crack seed) and the seed.
  */
 const char *rmgui_showcase_target_line(void);
+/*
+ * The CHARTS page's dashboard as the last events and ticks left it, ""
+ * off the page:
+ *   `clock=<ms> tick=<n> samples=<n> spark=<n> moving=<0|1> hit=<idx|-1>
+ *    hit_at=<x>,<y> tv=<ms>,<value> frame=<idx|-1> candle=<first_t>
+ *    heat=<v0>..<v1> up_rgb=<r>/<g>/<b> down_rgb=<r>/<g>/<b>
+ *    up_at=<x>,<y> down_at=<x>,<y> wake=<ms>`.
+ * `tick` the ticks since entry and `samples`/`spark` the held samples of
+ * the plot's sine and of the sparkline's walk; `moving` 1 while the Run
+ * toggle runs the dashboard (the tick and the wake are 0 while it rests).
+ * `hit` is the plot sample under the pointer with its mapped
+ * pixel `hit_at` and its time and value `tv` (-1/- when the pointer is
+ * elsewhere); `frame` the flame frame under the pointer. `candle` the
+ * oldest visible candle's time, one candle per tick. `heat` the strip's
+ * ramp bounds; `up_rgb`/`down_rgb` the resolved candle colours and
+ * `up_at`/`down_at` the body-centre pixels of the newest candle painted in
+ * each. `wake` what rmgui_showcase_advance(0) reports.
+ */
+const char *rmgui_showcase_charts_line(void);
 /*
  * 1 while the live page paints its own pointer (the TARGET page's
  * crosshair while targeting is armed): the host hides the system cursor

@@ -85,6 +85,7 @@ typedef struct {
     rmgui_color_t item_background, item_border_focused, separator;
     rmgui_color_t title_highlight, title_top, title_bottom, inner_border;
     rmgui_color_t bevel_light, bevel_dark, title_button;
+    rmgui_color_t grid, grid_strong, crosshair, series[6], up, down;
 } rmgui_conf_test_declared_t;
 
 /* ---- the declaration oracle and the vocabulary/sheet fixture surface ---- */

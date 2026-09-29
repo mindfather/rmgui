@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "style.h"
-/* Three top-level token groups, nine class templates, one shell section. */
+/* Three top-level token groups, ten class templates, one shell section. */
 typedef enum {
     RMGUI_STYLE_SECTION_SPACING, RMGUI_STYLE_SECTION_FONT_SIZE_DELTA,
     RMGUI_STYLE_SECTION_COLORS, RMGUI_STYLE_SECTION_BUTTON,
@@ -12,7 +12,8 @@ typedef enum {
     RMGUI_STYLE_SECTION_CHOICE, RMGUI_STYLE_SECTION_LIST_ROW,
     RMGUI_STYLE_SECTION_TEXT_FIELD, RMGUI_STYLE_SECTION_TAB,
     RMGUI_STYLE_SECTION_WINDOW, RMGUI_STYLE_SECTION_CONTEXT_MENU,
-    RMGUI_STYLE_SECTION_DESKTOP, RMGUI_STYLE_SECTION_COUNT
+    RMGUI_STYLE_SECTION_CHART, RMGUI_STYLE_SECTION_DESKTOP,
+    RMGUI_STYLE_SECTION_COUNT
 } rmgui_style_section_t;
 /* Storage kind; text and spring are named int16 enum values. */
 typedef enum {
@@ -29,7 +30,7 @@ typedef struct {
     int16_t min, max;
     uint8_t section, kind, flags;
 } rmgui_style_field_t;
-/* Number of schema rows (263), including eleven motion rows per class. */
+/* Number of schema rows (290), including eleven motion rows per class. */
 size_t rmgui_style_schema_field_count(void);
 /* Row at index, NULL if out of range. */
 const rmgui_style_field_t *rmgui_style_schema_field(size_t index);

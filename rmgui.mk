@@ -22,7 +22,7 @@
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
 # Library translation units: 27 core units (the version record among them),
-# 9 element units and 6 effect units.
+# 11 element units and 6 effect units.
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
@@ -42,12 +42,17 @@ RMGUI_SRCS = \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
     rmgui/elements/window_frame.c \
+    rmgui/elements/chart_series.c rmgui/elements/chart_axis.c \
+    rmgui/elements/chart_candles.c \
+    rmgui/elements/chart_plot.c rmgui/elements/chart_spark.c \
     rmgui/effects/motion.c \
     rmgui/effects/element_motion.c \
     rmgui/effects/motion_store.c \
     rmgui/effects/layer.c \
     rmgui/effects/particle.c \
-    rmgui/effects/backdrop.c
+    rmgui/effects/backdrop.c \
+    rmgui/elements/chart_bars.c rmgui/elements/chart_flame.c \
+    rmgui/elements/chart_heat.c
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
 # (basenames are unique); consumers include <rmgui/rmgui.h> or any single
@@ -63,12 +68,17 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
     rmgui/elements/field.h rmgui/elements/context_menu.h \
     rmgui/elements/window_frame.h \
+    rmgui/elements/chart_series.h rmgui/elements/chart_axis.h \
+    rmgui/elements/chart_candles.h \
     rmgui/effects/motion.h \
     rmgui/effects/element_motion.h \
     rmgui/effects/motion_store.h \
     rmgui/effects/layer.h \
     rmgui/effects/particle.h \
-    rmgui/effects/backdrop.h
+    rmgui/effects/backdrop.h \
+    rmgui/elements/chart_bars.h rmgui/elements/chart_flame.h \
+    rmgui/elements/chart_heat.h \
+    rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h
 
 # Implementation seams; never installed, never included by a consumer.
 RMGUI_PRIVATE_HEADERS = \

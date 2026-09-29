@@ -42,6 +42,7 @@ const rmgui_conf_test_class_entry_t rmgui_conf_test_classes[] = {
     {RMGUI_STYLE_CLASS_TAB, "TAB", 1, NULL},
     {RMGUI_STYLE_CLASS_WINDOW, "WINDOW", 1, NULL},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", 1, NULL},
+    {RMGUI_STYLE_CLASS_CHART, "CHART", 1, NULL},
 };
 
 size_t rmgui_conf_test_class_count(void)
@@ -222,6 +223,23 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
         for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
             actions[action] = *rs;
         rmgui_context_menu_paint(fb, &rmgui_conf_font, rs, actions, r, r);
+        break;
+    }
+    case RMGUI_STYLE_CLASS_CHART: {
+        const rmgui_color_t stripes[11] = {
+            rs->grid, rs->grid_strong, rs->crosshair,
+            rs->series[0], rs->series[1], rs->series[2],
+            rs->series[3], rs->series[4], rs->series[5],
+            rs->up, rs->down
+        };
+        size_t i;
+        rmgui_fb_fill_rect(fb, r, rs->background);
+        for (i = 0; i < 11; ++i)
+            rmgui_fb_fill_rect(fb,
+                               (rmgui_rect_t){r.x + 8, r.y + 8 + (int)i * 11,
+                                              r.w - 16, 7},
+                               stripes[i]);
+        rmgui_draw_rect(fb, r, rs->border);
         break;
     }
     default:

@@ -152,7 +152,7 @@ title_is() {
 # --------------------------------------------------------------- 1. pages
 
 page=0
-while [ "$page" -lt 20 ]; do
+while [ "$page" -lt 21 ]; do
     sheet "page-$page" --page "$page"
     label=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]*\) .*/\1/p' "$out/page-$page.txt")
     start "page-$page" --page "$page"
@@ -443,6 +443,6 @@ stop import-arg
 cmp -s "$out/no-dialog/style.kdl" "$out/expected-plain.kdl" ||
     fail "no-dialog: style.kdl is not the CLI's export"
 
-echo "window: PASS pages=20 expose=1 input=tab,type,copy,paste,wheel-y,wheel-x cursor=target idle_ticks=$idle_ticks" \
+echo "window: PASS pages=21 expose=1 input=tab,type,copy,paste,wheel-y,wheel-x cursor=target idle_ticks=$idle_ticks" \
     "motion_rest_ms=$settled motion_clock=$matched resize=1000x700,1600x1100,1600x1100@200" \
     "dialogs=kdialog-import,kdialog-cancel,kdialog-export,zenity-import,none-export,import-arg"

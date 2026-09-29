@@ -1,4 +1,4 @@
-# scalea.sh — DRAW (9), TEXT (10) and ABOUT (19) at the UI scale, sourced by
+# scalea.sh — DRAW (9), TEXT (10) and ABOUT (20) at the UI scale, sourced by
 # tests/showcase.sh after the x-scale gate (scalea.pages lists the pages, so
 # $out/receipt-N.txt and $out/x-scale-N.txt exist for each).
 #

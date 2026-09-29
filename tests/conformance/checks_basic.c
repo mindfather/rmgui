@@ -60,6 +60,17 @@ static int check_resolution(const rmgui_style_resolved_t *rs, const rmgui_conf_t
     ROLE(bevel_light);
     ROLE(bevel_dark);
     ROLE(title_button);
+    ROLE(grid);
+    ROLE(grid_strong);
+    ROLE(crosshair);
+    ROLE(up);
+    ROLE(down);
+    {
+        size_t i;
+        for (i = 0; i < 6; ++i)
+            fail += rmgui_conf_test_expect_color_eq(
+                rs->series[i], d->series[i], class_name, state_name, "series");
+    }
 #undef ROLE
     return fail;
 }
@@ -264,6 +275,29 @@ static int check_tab(const rmgui_fb_t *fb, rmgui_rect_t r,
     return fail;
 }
 
+static int check_chart(const rmgui_fb_t *fb, rmgui_rect_t r,
+                       const rmgui_conf_test_declared_t *d,
+                       const char *state_name)
+{
+    const rmgui_color_t stripes[11] = {
+        d->grid, d->grid_strong, d->crosshair,
+        d->series[0], d->series[1], d->series[2],
+        d->series[3], d->series[4], d->series[5],
+        d->up, d->down
+    };
+    int fail = 0;
+    size_t i;
+    fail += rmgui_conf_test_expect_px(fb, r.x, r.y, d->border,
+                                      "T1", "CHART", state_name, "border");
+    fail += rmgui_conf_test_expect_px(fb, r.x + 4, r.y + 4, d->background,
+                                      "T1", "CHART", state_name, "background");
+    for (i = 0; i < 11; ++i)
+        fail += rmgui_conf_test_expect_px(
+            fb, r.x + 10, r.y + 9 + (int)i * 11, stripes[i],
+            "T1", "CHART", state_name, "chart colour");
+    return fail;
+}
+
 int rmgui_conf_test_check_cells(const rmgui_fb_t *fb, const rmgui_style_snapshot_t *s)
 {
     size_t i;
@@ -331,6 +365,9 @@ int rmgui_conf_test_check_cells(const rmgui_fb_t *fb, const rmgui_style_snapshot
                 break;
             case RMGUI_STYLE_CLASS_CONTEXT_MENU:
                 fail += rmgui_conf_test_check_context_menu(fb, r, &rs, &d, name.text);
+                break;
+            case RMGUI_STYLE_CLASS_CHART:
+                fail += check_chart(fb, r, &d, name.text);
                 break;
             default:
                 break;
