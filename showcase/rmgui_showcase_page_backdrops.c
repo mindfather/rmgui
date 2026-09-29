@@ -17,6 +17,21 @@
  * moves as far per second at every scale. The tiles live while the page
  * does (allocated on entry at the scale in force), the scene cache from the
  * scene's first paint; all are freed when the page is left.
+ *
+ * The scene's noise does not re-run rmgui_backdrop_noise over the whole
+ * cache on every drift step: the nebula and the grain are each rendered
+ * once, per style, seed and scale, into a seamless wrap tile (the value
+ * noise cross-faded against itself one period along each axis, so the
+ * edges match), and a drift step composes the cache from a cached ground
+ * (the radial and the halo, which do not move) plus two tile blits at the
+ * drift's offsets. The tiled field is periodic where the painter's is not;
+ * that is the accepted cost of the composition. Measured as (Drift-on run
+ * minus Drift-off run) over 300 --advance 40 frames at 1180x760, best of
+ * 3, native and as the same host under node/wasm: the whole-cache redraw
+ * this replaced cost 3.54 ms/frame native, 4.13 wasm; the tile composition
+ * costs 1.76 native, 2.24 wasm. The budget this file is held to: a
+ * Drift-on frame adds at most 2.5 ms native and 3 ms wasm over a Drift-off
+ * frame.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -97,11 +112,13 @@ static const char INTRO[] =
 /* The pattern tiles, indexed as the tiles cell paints them top to bottom. */
 enum { PATTERN_STRIPES, PATTERN_CHECKER, PATTERN_DOTS, PATTERNS };
 
-/* What the look or the scene cache was built from. */
+/* What the look or the scene cache was built from. `scale` is the cache's
+ * alone: the noise tiles bake the scale's lattice size. */
 typedef struct {
     uint64_t generation; /* g.style_generation */
     uint32_t seed;
     int w, h, noise_x, noise_y;
+    int scale;
     int valid;
 } look_key_t;
 
@@ -128,10 +145,14 @@ static struct {
     int pointer_known, pointer_x, pointer_y;
     rmgui_motion_spring_t px, py; /* the pointer in the body, px Q16 */
     look_key_t look, cached;
+    look_key_t tiles, ground;
     rmgui_backdrop_palette_t base, nebula, grain, halo, glow, focus_ramp, syntax_ramp;
     rmgui_color_t keyword;
     int light; /* the surface is light: glows paint OVER, else ADD */
     rmgui_fb_t far, near, patterns[PATTERNS], cache;
+    /* The scene's noise as two seamless wrap tiles (nebula, grain) and the
+     * motionless ground (radial, halo) the cache composes them over. */
+    rmgui_fb_t noise[2], ground_fb;
     rmgui_fb_t canvas[CELL_GRID_COUNT];
     canvas_key_t canvas_key[CELL_GRID_COUNT];
     size_t nodes[CELL_COUNT];
@@ -231,7 +252,8 @@ static size_t fb_bytes(const rmgui_fb_t *fb)
 
 static size_t heap_bytes(void)
 {
-    size_t total = fb_bytes(&bd.far) + fb_bytes(&bd.near) + fb_bytes(&bd.cache);
+    size_t total = fb_bytes(&bd.far) + fb_bytes(&bd.near) + fb_bytes(&bd.cache) +
+                   fb_bytes(&bd.ground_fb) + fb_bytes(&bd.noise[0]) + fb_bytes(&bd.noise[1]);
     int i;
     for (i = 0; i < PATTERNS; ++i)
         total += fb_bytes(&bd.patterns[i]);
@@ -471,38 +493,162 @@ static int sync_look(void)
     return 0;
 }
 
-/* The scene cache, w x h: the base radial (opaque), the nebula and grain
- * noise at the drift's offset, and the halo. 0, or -1 with the diagnostic
+/* The scene's noise tiles' sides, device px: multiples of every lattice
+ * cell the noise painter clamps to (2^8 px), several cells across so the
+ * texture does not visibly repeat. */
+#define NEBULA_TILE 512
+#define GRAIN_TILE 256
+
+/* One seamless wrap tile of the noise `seed`, `cell_log2` and `pal` give:
+ * the field over the tile's area cross-faded against the same field one
+ * period along each axis (weights (S-x)(S-y), x(S-y), (S-x)y, xy over S^2,
+ * which sum to S^2), so opposite edges agree and the tile scrolls without
+ * a seam. 0, or -1 with the diagnostic set. */
+static int noise_tile(rmgui_fb_t *tile, int side, uint32_t seed, int cell_log2,
+                      const rmgui_backdrop_palette_t *pal)
+{
+    rmgui_fb_t scratch = {0};
+    rmgui_rect_t all;
+    const int offset[3][2] = {{-side, 0}, {0, -side}, {-side, -side}};
+    uint32_t square = (uint32_t)side * (uint32_t)side;
+    int pass, x, y;
+
+    if (rmgui_fb_resize(tile, side, side) != 0 ||
+        rmgui_fb_alloc(&scratch, side, side) != 0) {
+        rmgui_fb_free(&scratch);
+        note_diagnostic("the backdrops page could not allocate a noise tile");
+        return -1;
+    }
+    all = (rmgui_rect_t){0, 0, side, side};
+    rmgui_fb_clear(tile, (rmgui_color_t){0, 0, 0, 0});
+    SHOW(rmgui_backdrop_noise)(tile, all, seed, cell_log2, 0, 0, pal,
+                               RMGUI_DRAW_MODE_OVER);
+    for (pass = 0; pass < 4; ++pass) {
+        if (pass > 0) {
+            rmgui_fb_clear(&scratch, (rmgui_color_t){0, 0, 0, 0});
+            rmgui_backdrop_noise(&scratch, all, seed, cell_log2, offset[pass - 1][0],
+                                 offset[pass - 1][1], pal, RMGUI_DRAW_MODE_OVER);
+        }
+        for (y = 0; y < side; ++y) {
+            uint32_t *dst =
+                (uint32_t *)(tile->pixels +
+                             (size_t)y * (size_t)tile->width * RMGUI_FB_BYTES_PER_PIXEL);
+            const uint32_t *src =
+                (const uint32_t *)(scratch.pixels +
+                                   (size_t)y * (size_t)scratch.width * RMGUI_FB_BYTES_PER_PIXEL);
+            for (x = 0; x < side; ++x) {
+                /* Pass 0 scales the field by (S-x)(S-y)/S^2; pass n blends
+                 * the field shifted by offset[n-1] in with x(S-y)/S^2,
+                 * (S-x)y/S^2, xy/S^2. The four weights sum to S^2, each
+                 * product stays under 255 * 2^26, and the channels ride
+                 * one uint32 per premultiplied pixel. */
+                uint32_t wn =
+                    pass == 0
+                        ? (uint32_t)(side - x) * (uint32_t)(side - y)
+                        : pass == 1 ? (uint32_t)x * (uint32_t)(side - y)
+                                    : pass == 2 ? (uint32_t)(side - x) * (uint32_t)y
+                                                : (uint32_t)x * (uint32_t)y;
+                uint32_t t = dst[x], s = pass == 0 ? 0 : src[x], out = 0;
+                int c;
+                for (c = 0; c < 4; ++c, t >>= 8, s >>= 8)
+                    out |= (pass == 0
+                                ? ((t & 255u) * wn + square / 2u) / square
+                                : ((t & 255u) + ((s & 255u) * wn + square / 2u) / square))
+                           << (8 * c);
+                dst[x] = out;
+            }
+        }
+    }
+    rmgui_fb_free(&scratch);
+    return 0;
+}
+
+/* The noise tiles for the look and scale in force: the scene's nebula and
+ * grain, each cross-faded into a wrap tile. 0, or -1 with the diagnostic
  * set. */
+static int sync_tiles(void)
+{
+    if (bd.tiles.valid && bd.tiles.generation == bd.look.generation &&
+        bd.tiles.seed == bd.look.seed && bd.tiles.scale == g.scale_percent)
+        return 0;
+    bd.tiles.valid = 0;
+    if (noise_tile(&bd.noise[0], NEBULA_TILE, bd.look.seed,
+                   cell_log2(4 * NEBULA_CELL), &bd.nebula) != 0 ||
+        noise_tile(&bd.noise[1], GRAIN_TILE, bd.look.seed ^ 0x9e3779b9u,
+                   cell_log2(GRAIN_CELL), &bd.grain) != 0)
+        return -1;
+    bd.tiles.generation = bd.look.generation;
+    bd.tiles.seed = bd.look.seed;
+    bd.tiles.scale = g.scale_percent;
+    bd.tiles.valid = 1;
+    return 0;
+}
+
+/* The motionless ground of the scene cache, w x h: the base radial
+ * (opaque) and the halo, which the drift never moves. 0, or -1 with the
+ * diagnostic set. */
+static int sync_ground(int w, int h)
+{
+    rmgui_rect_t all;
+    int cx = w / 2;
+    int cy = h / 3;
+
+    if (bd.ground.valid && bd.ground.generation == bd.look.generation &&
+        bd.ground.seed == bd.look.seed && bd.ground.w == w && bd.ground.h == h)
+        return 0;
+    bd.ground.valid = 0;
+    if ((bd.ground_fb.width != w || bd.ground_fb.height != h) &&
+        SHOW(rmgui_fb_resize)(&bd.ground_fb, w, h) != 0) {
+        note_diagnostic("the backdrops page could not allocate its scene ground");
+        return -1;
+    }
+    all = (rmgui_rect_t){0, 0, w, h};
+    rmgui_backdrop_radial(&bd.ground_fb, all, cx, cy,
+                          isqrt((int64_t)cx * cx + (int64_t)(h - cy) * (h - cy)) + 1, &bd.base,
+                          RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_radial(&bd.ground_fb, all, cx, h / 5, h, &bd.halo, RMGUI_DRAW_MODE_OVER);
+    bd.ground.generation = bd.look.generation;
+    bd.ground.seed = bd.look.seed;
+    bd.ground.w = w;
+    bd.ground.h = h;
+    bd.ground.valid = 1;
+    return 0;
+}
+
+/* The scene cache, w x h: the ground copied over, then the nebula and
+ * grain tiles blitted at the drift's offsets — a drift step costs a copy
+ * and two tile blits, not a whole-cache noise repaint (#9). 0, or -1 with
+ * the diagnostic set. */
 static int sync_cache(int w, int h)
 {
     int nx = drift_px(NOISE_X_MS);
     int ny = drift_px(NOISE_Y_MS);
     rmgui_rect_t all = {0, 0, w, h};
-    int cx = w / 2;
-    int cy = h / 3;
+    int y;
 
     if (bd.cached.valid && bd.cached.generation == bd.look.generation &&
         bd.cached.seed == bd.look.seed && bd.cached.w == w && bd.cached.h == h &&
-        bd.cached.noise_x == nx && bd.cached.noise_y == ny)
+        bd.cached.scale == g.scale_percent && bd.cached.noise_x == nx &&
+        bd.cached.noise_y == ny)
         return 0;
     bd.cached.valid = 0;
+    if (sync_tiles() != 0 || sync_ground(w, h) != 0)
+        return -1;
     if ((bd.cache.width != w || bd.cache.height != h) &&
         SHOW(rmgui_fb_resize)(&bd.cache, w, h) != 0) {
         note_diagnostic("the backdrops page could not allocate its scene cache");
         return -1;
     }
-    rmgui_backdrop_radial(&bd.cache, all, cx, cy,
-                          isqrt((int64_t)cx * cx + (int64_t)(h - cy) * (h - cy)) + 1, &bd.base,
-                          RMGUI_DRAW_MODE_OVER);
-    rmgui_backdrop_noise(&bd.cache, all, bd.look.seed, cell_log2(4 * NEBULA_CELL), nx, ny,
-                         &bd.nebula, RMGUI_DRAW_MODE_OVER);
-    rmgui_backdrop_noise(&bd.cache, all, bd.look.seed ^ 0x9e3779b9u, cell_log2(GRAIN_CELL),
-                         2 * nx, 2 * ny, &bd.grain, RMGUI_DRAW_MODE_OVER);
-    rmgui_backdrop_radial(&bd.cache, all, cx, h / 5, h, &bd.halo, RMGUI_DRAW_MODE_OVER);
+    for (y = 0; y < h; ++y)
+        memcpy(bd.cache.pixels + (size_t)y * (size_t)bd.cache.width * RMGUI_FB_BYTES_PER_PIXEL,
+               bd.ground_fb.pixels + (size_t)y * (size_t)bd.ground_fb.width * RMGUI_FB_BYTES_PER_PIXEL,
+               (size_t)w * RMGUI_FB_BYTES_PER_PIXEL);
+    rmgui_backdrop_tile(&bd.cache, all, &bd.noise[0], nx, ny, RMGUI_DRAW_MODE_OVER);
+    rmgui_backdrop_tile(&bd.cache, all, &bd.noise[1], 2 * nx, 2 * ny, RMGUI_DRAW_MODE_OVER);
     bd.cached = bd.look;
     bd.cached.w = w;
     bd.cached.h = h;
+    bd.cached.scale = g.scale_percent;
     bd.cached.noise_x = nx;
     bd.cached.noise_y = ny;
     bd.cached.valid = 1;
@@ -515,6 +661,9 @@ static void leave_backdrops(void)
 {
     int i;
     SHOW(rmgui_fb_free)(&bd.cache);
+    rmgui_fb_free(&bd.ground_fb);
+    rmgui_fb_free(&bd.noise[0]);
+    rmgui_fb_free(&bd.noise[1]);
     rmgui_fb_free(&bd.far);
     rmgui_fb_free(&bd.near);
     for (i = 0; i < PATTERNS; ++i)

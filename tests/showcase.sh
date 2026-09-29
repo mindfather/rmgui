@@ -680,6 +680,28 @@ grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_layer_free pages=([A-Z_]+,)*MOTION(,|$)' "$f" ||
     fail "x-lifecycle: leaving DRAW did not free its framebuffer, leaving TEXT did not finalize its font, or leaving MOTION did not free its layers"
 
+# x-text-narrow: the TEXT page reflows instead of ellipsizing at a narrow
+# sheet (#8): at 720x520 its panels stack inside the page's scrolling
+# viewport, every text line of the page stays in its box untruncated, a
+# readout spans most of the sheet's width (three columns side by side
+# would be a third of it), and a wheel over the page scrolls the viewport.
+# Catches a page that keeps three narrow columns and cuts their readouts.
+f=$out/x-text-narrow.txt
+show x-text-narrow --size 720x520 --page 10 --receipt || fail "x-text-narrow did not run"
+text_boxed "$f" ||
+    fail "x-text-narrow: the TEXT page truncates or clips text at 720x520"
+widest=$(awk '/^rmgui-showcase: TEXT / {
+        split(substr($4, 6), r, ",")
+        if (r[3] > w) w = r[3]
+    } END { print w + 0 }' "$f")
+[ "$widest" -ge 500 ] ||
+    fail "x-text-narrow: the widest TEXT line is ${widest:-0} px at 720x520, so the panels did not stack"
+show x-text-scroll --size 720x520 --page 10 --pointer 12,150 --wheel 0,3 --receipt ||
+    fail "x-text-narrow: the wheeled page did not run"
+receipt_has "$out/x-text-scroll.txt" 1 \
+    '^rmgui-showcase: INPUT event=WHEEL .*target=text-viewport result=CHANGE ' ||
+    fail "x-text-narrow: a wheel over the page did not scroll its viewport"
+
 # record <kind> <file> <n> <group> [<key>]: on the n-th <kind> line of
 # <file>, the value of `<group>=` (or `<group>:`), or of `<key>:` inside it
 # (`card=rect:X,Y,W,H,slot:B,...` -> rect gives X,Y,W,H).
