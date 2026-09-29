@@ -19,6 +19,7 @@
     SECTION(TAB) \
     SECTION(WINDOW) \
     SECTION(CONTEXT_MENU) \
+    SECTION(CHART) \
     SECTION(DESKTOP)
 
 #define STYLE_ROWS_SPACING(S, INT, COLOR, TEXT, SPRING) \
@@ -277,6 +278,34 @@
     SPRING(S, spring_preset, "spring-preset", context_menu.motion.spring_preset, 0, RMGUI_STYLE_SPRING_COUNT - 1, 0u) \
     COLOR(S, hover_glow, "hover-glow", context_menu.motion.hover_glow, 0u) \
     COLOR(S, lift_shadow, "lift-shadow", context_menu.motion.lift_shadow, 0u)
+#define STYLE_ROWS_CHART(S, INT, COLOR, TEXT, SPRING) \
+    INT(S, padding_x, "padding-x", chart.padding_x, 0, 64, 0u) \
+    INT(S, padding_y, "padding-y", chart.padding_y, 0, 64, 0u) \
+    TEXT(S, axis_text_style, "axis-text-style", chart.axis_text_style) \
+    COLOR(S, background, "background", chart.background, 0u) \
+    COLOR(S, grid, "grid", chart.grid, 0u) \
+    COLOR(S, grid_strong, "grid-strong", chart.grid_strong, 0u) \
+    COLOR(S, border, "border", chart.border, 0u) \
+    COLOR(S, crosshair, "crosshair", chart.crosshair, 0u) \
+    COLOR(S, series_0, "series-0", chart.series[0], 0u) \
+    COLOR(S, series_1, "series-1", chart.series[1], 0u) \
+    COLOR(S, series_2, "series-2", chart.series[2], 0u) \
+    COLOR(S, series_3, "series-3", chart.series[3], 0u) \
+    COLOR(S, series_4, "series-4", chart.series[4], 0u) \
+    COLOR(S, series_5, "series-5", chart.series[5], 0u) \
+    COLOR(S, up, "up", chart.up, 0u) \
+    COLOR(S, down, "down", chart.down, 0u) \
+    INT(S, press_shake_amplitude, "press-shake-amplitude", chart.motion.press_shake_amplitude, 0, 32, 0u) \
+    INT(S, press_shake_duration_ms, "press-shake-duration-ms", chart.motion.press_shake_duration_ms, 0, 2000, 0u) \
+    INT(S, refusal_shake_amplitude, "refusal-shake-amplitude", chart.motion.refusal_shake_amplitude, 0, 32, 0u) \
+    INT(S, refusal_shake_duration_ms, "refusal-shake-duration-ms", chart.motion.refusal_shake_duration_ms, 0, 2000, 0u) \
+    INT(S, press_pop_scale_pct, "press-pop-scale-pct", chart.motion.press_pop_scale_pct, 100, 150, 0u) \
+    INT(S, hover_glow_blur, "hover-glow-blur", chart.motion.hover_glow_blur, 0, 16, 0u) \
+    INT(S, lift_scale_pct, "lift-scale-pct", chart.motion.lift_scale_pct, 100, 150, 0u) \
+    INT(S, lift_shadow_blur, "lift-shadow-blur", chart.motion.lift_shadow_blur, 0, 16, 0u) \
+    SPRING(S, spring_preset, "spring-preset", chart.motion.spring_preset, 0, RMGUI_STYLE_SPRING_COUNT - 1, 0u) \
+    COLOR(S, hover_glow, "hover-glow", chart.motion.hover_glow, 0u) \
+    COLOR(S, lift_shadow, "lift-shadow", chart.motion.lift_shadow, 0u)
 
 #define STYLE_ROWS_DESKTOP(S, INT, COLOR, TEXT, SPRING) \
     INT(S, taskbar_button_gap, "taskbar-button-gap", desktop.taskbar_button_gap, 0, 16, 0u) \
@@ -316,7 +345,7 @@
 #define STYLE_ROW_INDEX_SPRING(S, name, spelling, member, lo, hi, flags) STYLE_ROW_##S##_##name,
 #define STYLE_ROW_INDEX(S) STYLE_ROWS_##S(S, STYLE_ROW_INDEX_INT, STYLE_ROW_INDEX_COLOR, STYLE_ROW_INDEX_TEXT, STYLE_ROW_INDEX_SPRING)
 enum { STYLE_SECTIONS(STYLE_ROW_INDEX) STYLE_ROW_COUNT };
-_Static_assert(STYLE_ROW_COUNT == 263, "schema-2 has exactly 263 rows");
+_Static_assert(STYLE_ROW_COUNT == 290, "schema-2 has exactly 290 rows");
 _Static_assert(STYLE_ROW_COUNT <= 320, "snapshot reference capacity");
 #define STYLE_NAME_CAP 40u
 #define STYLE_MAX_DEPTH 4u

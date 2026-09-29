@@ -1,0 +1,192 @@
+/* chart_flame.c — the icicle (flame) graph layout, paint and hit test
+ * (chart_flame.h). No allocation: a frame's cell is derived from the array
+ * on demand, walking its ancestor chain (at most RMGUI_CHART_FLAME_MAX_DEPTH
+ * links) and summing earlier siblings per link. */
+#include "chart_flame.h"
+
+#include "draw.h"
+#include "paint.h"
+
+/* The cell of one frame: its x span and depth. x0 == x1 is an empty cell. */
+typedef struct {
+    int x0, x1, depth;
+} flame_cell_t;
+
+/* Depth of frame `i`, or -1 when its parent chain is invalid (out of
+ * range, itself, or a cycle) or reaches RMGUI_CHART_FLAME_MAX_DEPTH. The
+ * walk is bounded: a cycle cannot pass the depth cap. */
+static int frame_depth(const rmgui_chart_frame_t *frames, size_t count,
+                       size_t i)
+{
+    int d = 0;
+    int32_t p = frames[i].parent;
+    while (p >= 0) {
+        if ((size_t)p >= count || (size_t)p == i)
+            return -1;
+        ++d;
+        if (d >= RMGUI_CHART_FLAME_MAX_DEPTH)
+            return -1;
+        p = frames[p].parent;
+    }
+    return d;
+}
+
+/* Sum of the clamped values of the frames before `i` sharing its parent. */
+static int64_t sibling_offset(const rmgui_chart_frame_t *frames, size_t i,
+                              int32_t parent)
+{
+    int64_t off = 0;
+    for (size_t j = 0; j < i; ++j) {
+        if (frames[j].parent == parent && frames[j].value > 0)
+            off += frames[j].value;
+    }
+    return off;
+}
+
+/* The ancestor chain of `i`, root first: path[0] is the root, path[*n - 1]
+ * is `i`. Returns 0 when the chain is invalid or capped. */
+static int frame_path(const rmgui_chart_frame_t *frames, size_t count,
+                      size_t i, size_t *path, int *n)
+{
+    int d = frame_depth(frames, count, i);
+    if (d < 0)
+        return 0;
+    *n = d + 1;
+    size_t at = i;
+    for (int k = d; k >= 0; --k) {
+        path[k] = at;
+        at = (size_t)frames[at].parent; /* parent -1 ends at k == 0 */
+    }
+    return 1;
+}
+
+/* The cell of frame `i` over `rect` against `total`; empty when the frame
+ * or any link in its chain has a non-positive value or is clamped away. */
+static flame_cell_t frame_cell(const rmgui_chart_frame_t *frames,
+                               size_t count, size_t i, rmgui_rect_t rect,
+                               int32_t total)
+{
+    flame_cell_t cell = {0, 0, -1};
+    size_t path[RMGUI_CHART_FLAME_MAX_DEPTH];
+    int n = 0;
+    if (!frame_path(frames, count, i, path, &n))
+        return cell;
+    cell.depth = n - 1;
+    int64_t x0 = rect.x, x1 = rect.x + rect.w;
+    int64_t pval = total;
+    for (int k = 0; k < n; ++k) {
+        size_t f = path[k];
+        int64_t v = frames[f].value;
+        if (v <= 0 || pval <= 0) {
+            cell.x0 = cell.x1 = (int)x0;
+            return cell;
+        }
+        int64_t off = sibling_offset(frames, f, frames[f].parent);
+        if (off > pval)
+            off = pval;
+        int64_t hi = off + v > pval ? pval : off + v; /* clamp overshoot */
+        int64_t nx0 = x0 + off * (x1 - x0) / pval;
+        int64_t nx1 = x0 + hi * (x1 - x0) / pval;
+        x0 = nx0;
+        x1 = nx1;
+        pval = v;
+    }
+    cell.x0 = (int)x0;
+    cell.x1 = (int)x1;
+    return cell;
+}
+
+/* The deepest valid frame's depth, or -1 when no frame is paintable. */
+static int max_depth(const rmgui_chart_frame_t *frames, size_t count)
+{
+    int max = -1;
+    for (size_t i = 0; i < count; ++i) {
+        int d = frame_depth(frames, count, i);
+        if (d > max)
+            max = d;
+    }
+    return max;
+}
+
+/* The top (inclusive) edge of row `d` splitting rect.h into rows+1 rows. */
+static int row_edge(rmgui_rect_t rect, int d, int rows)
+{
+    return (int)(rect.y + ((int64_t)d * rect.h) / (rows + 1));
+}
+
+/* rs->series[depth % 6] darkened `depth` steps: c -> c*224/256 per step. */
+static rmgui_color_t depth_color(const rmgui_style_resolved_t *rs, int depth)
+{
+    rmgui_color_t c = rs->series[depth % 6];
+    for (int k = 0; k < depth; ++k) {
+        c.r = (uint8_t)((c.r * 224) / 256);
+        c.g = (uint8_t)((c.g * 224) / 256);
+        c.b = (uint8_t)((c.b * 224) / 256);
+    }
+    c.a = 255;
+    return c;
+}
+
+void rmgui_chart_flame_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+                             rmgui_rect_t clip,
+                             const rmgui_style_resolved_t *rs,
+                             rmgui_font_t *font, int font_px,
+                             const rmgui_chart_frame_t *frames, size_t count,
+                             int32_t total)
+{
+    if (fb == NULL || rs == NULL || frames == NULL ||
+        count == 0 || total <= 0 || rect.w <= 0 || rect.h <= 0)
+        return;
+    int rows = max_depth(frames, count);
+    if (rows < 0)
+        return;
+    rmgui_rect_t bounds = rmgui_rect_intersect(clip, rect);
+    for (size_t i = 0; i < count; ++i) {
+        flame_cell_t cell = frame_cell(frames, count, i, rect, total);
+        if (cell.depth < 0 || cell.x1 <= cell.x0)
+            continue;
+        int y0 = row_edge(rect, cell.depth, rows);
+        int y1 = row_edge(rect, cell.depth + 1, rows);
+        rmgui_rect_t box = {cell.x0, y0, cell.x1 - cell.x0, y1 - y0};
+        rmgui_rect_t inner = rmgui_rect_intersect(box, bounds);
+        if (inner.w <= 0 || inner.h <= 0)
+            continue;
+        rmgui_draw_fill_rect(fb, inner, depth_color(rs, cell.depth));
+        if (font != NULL && frames[i].text != NULL && frames[i].text_len > 0 &&
+            font_px >= 1) {
+            int lh = rmgui_font_line_height(font_px);
+            int ty = y0 + (y1 - y0 - lh) / 2;
+            rmgui_paint_text(fb, font, box, bounds, box.x + 2, ty,
+                             frames[i].text, frames[i].text_len, font_px,
+                             rs->text);
+        }
+    }
+}
+
+
+int rmgui_chart_flame_hit(const rmgui_rect_t *rect,
+                          const rmgui_chart_frame_t *frames, size_t count,
+                          int32_t total, int x, int y, size_t *idx)
+{
+    if (rect == NULL || frames == NULL || idx == NULL || count == 0 ||
+        total <= 0 || rect->w <= 0 || rect->h <= 0)
+        return -1;
+    if (x < rect->x || x >= rect->x + rect->w || y < rect->y ||
+        y >= rect->y + rect->h)
+        return -1;
+    int rows = max_depth(frames, count);
+    if (rows < 0)
+        return -1;
+    int d = -1;
+    for (int k = 0; k <= rows; ++k)
+        if (y >= row_edge(*rect, k, rows) && y < row_edge(*rect, k + 1, rows))
+            d = k;
+    for (size_t i = 0; i < count; ++i) {
+        flame_cell_t cell = frame_cell(frames, count, i, *rect, total);
+        if (cell.depth == d && x >= cell.x0 && x < cell.x1) {
+            *idx = i;
+            return 0;
+        }
+    }
+    return -1;
+}

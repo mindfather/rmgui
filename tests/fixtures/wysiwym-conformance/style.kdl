@@ -138,6 +138,24 @@ context-menu {
     item-border-focused focus
     separator border-strong
 }
+chart {
+    padding-x md
+    padding-y sm
+    axis-text-style body
+    background panel
+    grid 48 58 72 255
+    grid-strong border
+    border border
+    crosshair focus
+    series-0 accent
+    series-1 focus
+    series-2 text
+    series-3 hover
+    series-4 pressed
+    series-5 raised
+    up 46 184 92 255
+    down 226 36 36 255
+}
 desktop {
     taskbar-button-gap 3
     taskbar-highlight focus

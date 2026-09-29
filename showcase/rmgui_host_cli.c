@@ -568,6 +568,11 @@ static void receipt(void)
         (void)snprintf(line, sizeof line, "TARGET %s", target);
         emit(line);
     }
+    target = rmgui_showcase_charts_line();
+    if (target[0] != '\0') {
+        (void)snprintf(line, sizeof line, "CHARTS %s", target);
+        emit(line);
+    }
     /* What a window host would do with the system cursor over the sheet. */
     (void)snprintf(line, sizeof line, "CURSOR hidden=%d", rmgui_showcase_cursor_hidden());
     emit(line);

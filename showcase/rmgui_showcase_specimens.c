@@ -88,6 +88,110 @@ rmgui_rect_t menu_live_rect(void)
                                           RMGUI_CONTEXT_MENU_ACTION_COPY);
 }
 
+/* ----------------------------------------------------- the CHART specimen */
+
+/*
+ * The CHART class's specimen: a mini plot of five fixed samples over a
+ * mini pair of ungrouped bars, both painted by the chart painters. The
+ * published sample points come from the same geometry: a pixel of the
+ * plot line's flat first segment (the 1 px stroke, rs->series[0]) and the
+ * centre of the second bar's body (the face, rs->series[1]).
+ */
+#define SPEC_CHART_N 5
+#define SPEC_CHART_BARS_MAX 12
+static const int32_t SPEC_CHART_VALUES[SPEC_CHART_N] = {25, 25, 40, 20, 10};
+static const int32_t SPEC_CHART_BARS[2] = {10, 4};
+/* The fit of the five samples over their 1000 ms steps. */
+static const rmgui_chart_view_t SPEC_CHART_VIEW = {10, 40, 0, 4000};
+
+/* The mini plot's and the bars' rects inside the specimen's rect, from
+ * the resolved chart padding: the plot takes the top three fifths of the
+ * content, the bars the rest, one dpx(4) gap between. */
+static void chart_specimen_rects(rmgui_rect_t r, const rmgui_style_resolved_t *rs,
+                                 rmgui_rect_t *plot, rmgui_rect_t *bars)
+{
+    int px = rs->padding_x > 0 ? rs->padding_x : 0;
+    int py = rs->padding_y > 0 ? rs->padding_y : 0;
+    rmgui_rect_t cx = {r.x + px, r.y + py, r.w - 2 * px, r.h - 2 * py};
+    int plot_h;
+
+    if (cx.w < 0)
+        cx.w = 0;
+    if (cx.h < 0)
+        cx.h = 0;
+    plot_h = (cx.h - dpx(4)) * 3 / 5;
+    if (plot_h < 0)
+        plot_h = 0;
+    plot->x = cx.x;
+    plot->y = cx.y;
+    plot->w = cx.w;
+    plot->h = plot_h;
+    bars->x = cx.x;
+    bars->y = cx.y + plot_h + dpx(4);
+    bars->w = cx.w;
+    bars->h = cx.h - plot_h - dpx(4);
+    if (bars->h < 0)
+        bars->h = 0;
+}
+
+/* The sample points the specimen publishes (see the fixture comment). */
+static void chart_specimen_points(rmgui_rect_t r, const rmgui_style_resolved_t *rs,
+                                  int *stroke_x, int *stroke_y, int *face_x,
+                                  int *face_y)
+{
+    rmgui_rect_t plot, bars, bp;
+    int px = rs->padding_x > 0 ? rs->padding_x : 0;
+    int py = rs->padding_y > 0 ? rs->padding_y : 0;
+    int col_w, inset, max, bx0, bx1, h;
+
+    chart_specimen_rects(r, rs, &plot, &bars);
+    /* The line's first segment is flat (samples 0 and 1 share the value
+     * 25): its row, a pixel inside the run. */
+    *stroke_x = plot.x + plot.w / 8;
+    *stroke_y = plot.y + (SPEC_CHART_VIEW.v1 - SPEC_CHART_VALUES[0]) * plot.h /
+                          (SPEC_CHART_VIEW.v1 - SPEC_CHART_VIEW.v0);
+    bp.x = bars.x + px;
+    bp.y = bars.y + py;
+    bp.w = bars.w - 2 * px;
+    bp.h = bars.h - 2 * py;
+    if (bp.w < 0)
+        bp.w = 0;
+    if (bp.h < 0)
+        bp.h = 0;
+    col_w = bp.w - bp.w / 2;
+    inset = px / 2;
+    max = (col_w - 1) / 2;
+    if (inset > max)
+        inset = max;
+    if (inset < 0)
+        inset = 0;
+    bx0 = bp.x + bp.w / 2 + inset;
+    bx1 = bp.x + bp.w - inset;
+    h = (int)(4 * (int64_t)bp.h / SPEC_CHART_BARS_MAX);
+    *face_x = bx0 + (bx1 > bx0 ? bx1 - bx0 : 0) / 2;
+    *face_y = bp.y + bp.h - h + h / 2;
+}
+
+void chart_specimen_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                          rmgui_rect_t r, rmgui_rect_t clip)
+{
+    rmgui_chart_series_t s;
+    rmgui_chart_sample_t slots[SPEC_CHART_N];
+    rmgui_rect_t plot, bars;
+    size_t i;
+
+    rmgui_paint_box_clipped(fb, r, clip, rs);
+    chart_specimen_rects(r, rs, &plot, &bars);
+    SHOW(rmgui_chart_series_init)(&s, slots, SPEC_CHART_N);
+    for (i = 0; i < SPEC_CHART_N; ++i)
+        (void)rmgui_chart_series_push(&s, (uint32_t)(i * 1000),
+                                      SPEC_CHART_VALUES[i]);
+    SHOW(rmgui_chart_plot_samples)(fb, plot, clip, &SPEC_CHART_VIEW, rs, &s, 0,
+                                   RMGUI_CHART_PLOT_LINE);
+    SHOW(rmgui_chart_bars_paint)(fb, bars, clip, rs, SPEC_CHART_BARS, 1, 2,
+                                 SPEC_CHART_BARS_MAX, 0);
+}
+
 /*
  * Where to sample the painted face and the painted STROKE of one specimen,
  * and what the installed declaration says must be at each point. Both are
@@ -230,6 +334,18 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
         spec->edge_x = r.x;
         spec->edge_y = r.y + r.h / 2;
         spec->edge_rgb = composite(surface, rs->border);
+        return;
+    }
+    case RMGUI_STYLE_CLASS_CHART: {
+        int stroke_x, stroke_y, face_x, face_y;
+        chart_specimen_points(r, rs, &stroke_x, &stroke_y, &face_x, &face_y);
+        spec->sample_x = face_x;
+        spec->sample_y = face_y;
+        spec->sample_rgb = composite(bg, rs->series[1]);
+        spec->edge_x = stroke_x;
+        spec->edge_y = stroke_y;
+        spec->edge_rgb = composite(rmgui_draw_blend(bg, rs->background),
+                                   rs->series[0]);
         return;
     }
     case RMGUI_STYLE_CLASS_WINDOW:

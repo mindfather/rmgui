@@ -16,7 +16,7 @@
  *   rmgui_showcase_desktop.c    the window-frame desktop preview
  *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
  *                               OVERLAY DOCUMENT MOTION EFFECTS BACKDROPS
- *                               TARGET ABOUT)
+ *                               TARGET CHARTS ABOUT)
  *   rmgui_showcase_specimens.c  specimen states, samples and published geometry
  *   rmgui_showcase_paint.c      painting the arranged tree
  *   rmgui_showcase_anim.c       interaction motion of every interactive element
@@ -764,14 +764,14 @@ extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
 extern const named_t WINDOW_FRAME_PART_NAMES[10];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 56
+#define LIMIT_ROWS 57
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
  * the eight class pages, KERNEL_PAGE the kernel page. */
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE,
-    DOCUMENT_PAGE, MOTION_PAGE, EFFECTS_PAGE, BACKDROPS_PAGE, TARGET_PAGE;
+    DOCUMENT_PAGE, MOTION_PAGE, EFFECTS_PAGE, BACKDROPS_PAGE, TARGET_PAGE, CHARTS_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role
@@ -1034,6 +1034,13 @@ void class_activate(int slot);
 void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
                           const rmgui_style_resolved_t *rs,
                           const rmgui_layout_snapshot_node_t *node);
+/*
+ * The CHART class's static SPEC specimen under `parent`: a FIXED cell of
+ * `w` x `h` device px painted by the chart painters (rmgui_showcase_
+ * specimens.c's mini plot and grouped bar), so the class hosts a real
+ * specimen on the CHARTS page. 0, or -1 when the tree refused the node.
+ */
+int add_chart_specimen(int parent, int w, int h);
 /* The panel under the three-tab strip, then that strip's shelf (the panel
  * paints after the strip's tabs). */
 void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
@@ -1060,6 +1067,10 @@ void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
 /* rmgui_showcase_specimens.c */
 rmgui_style_states_t live_states(void);
 rmgui_rect_t menu_live_rect(void);
+/* The CHART class's specimen face: the fixture painted with the chart
+ * painters over the specimen's rect. */
+void chart_specimen_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                          rmgui_rect_t r, rmgui_rect_t clip);
 void refresh_specimens(const rmgui_style_snapshot_t *style);
 void refresh_variable_geometry(void);
 void refresh_bands(void);

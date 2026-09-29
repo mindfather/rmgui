@@ -77,9 +77,9 @@ static void check_rejections(void)
 static void check_schema(void)
 {
     static const size_t spans[RMGUI_STYLE_SECTION_COUNT] =
-        {5, 3, 11, 21, 23, 20, 20, 23, 18, 24, 36, 29, 30};
+        {5, 3, 11, 21, 23, 20, 20, 23, 18, 24, 36, 29, 27, 30};
     size_t i, j, sum = 0;
-    expect(rmgui_style_schema_field_count() == 263, "263 schema rows");
+    expect(rmgui_style_schema_field_count() == 290, "290 schema rows");
     for (i = 0; i < RMGUI_STYLE_SECTION_COUNT; ++i) {
         size_t n;
         const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
@@ -91,7 +91,7 @@ static void check_schema(void)
                    rows + j == rmgui_style_schema_field(sum - n + j),
                    "section rows are contiguous across row 255");
     }
-    expect(sum == 263, "section spans cover entire table");
+    expect(sum == 290, "section spans cover entire table");
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i)
         expect(rmgui_style_schema_class_section((rmgui_style_class_t)i) ==
                (rmgui_style_section_t)(RMGUI_STYLE_SECTION_BUTTON + i),
@@ -105,6 +105,44 @@ static void check_schema(void)
     expect(field(RMGUI_STYLE_SECTION_BUTTON, "pad-x") == NULL &&
            field(RMGUI_STYLE_SECTION_WINDOW, "card-close-face") == NULL,
            "removed aliases have no schema row");
+}
+
+static void check_chart(void)
+{
+    static const char *const tokens[] = {
+        "accent", "focus", "text", "hover", "pressed", "raised"
+    };
+    rmgui_style_snapshot_t style = *rmgui_style_builtin();
+    const rmgui_style_field_t *series =
+        field(RMGUI_STYLE_SECTION_CHART, "series-0");
+    rmgui_style_resolved_t rs;
+    char error[RMGUI_STYLE_ERROR_CAP];
+    size_t i;
+    expect(series != NULL, "chart series schema rows exist");
+    if (series == NULL)
+        return;
+    for (i = 0; i < 6; ++i)
+        expect(rmgui_style_field_reference(&style, series + i) ==
+               field(RMGUI_STYLE_SECTION_COLORS, tokens[i]),
+               "builtin chart series follows its palette token");
+    expect(rmgui_style_validate(&style, error, sizeof error) == 0 &&
+           rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CHART, 0, 14, 150, &rs) == 0,
+           "chart builtin validates and resolves");
+    if (rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CHART, 0, 14, 150, &rs) != 0)
+        return;
+    expect(rs.padding_x == 12 && rs.padding_y == 6 &&
+           same_color(rs.background, style.colors.panel) &&
+           same_color(rs.grid_strong, style.colors.border) &&
+           same_color(rs.crosshair, style.colors.focus),
+           "chart metrics and roles resolve at UI scale");
+    for (i = 0; i < 6; ++i)
+        expect(same_color(rs.series[i],
+                          rmgui_style_field_color(&style, field(RMGUI_STYLE_SECTION_COLORS, tokens[i]))),
+               "chart series colours resolve in palette order");
+    style.font_size_delta.heading = 3;
+    style.chart.axis_text_style = RMGUI_STYLE_TEXT_HEADING;
+    expect(rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CHART, 0, 14, 100, &rs) == 0 &&
+           rs.font_px == 17, "chart axis typography uses named heading delta");
 }
 
 static char *encoded(const rmgui_style_snapshot_t *s, size_t *length)
@@ -338,7 +376,7 @@ static void check_scheme_precedence(void)
 static void check_motion(void)
 {
     static const char *names[] = {"button", "dropdown", "slider", "choice",
-        "list-row", "text-field", "tab", "window", "context-menu"};
+        "list-row", "text-field", "tab", "window", "context-menu", "chart"};
     static const char *presets[] = {"balanced", "springy", "soft"};
     char text[8192], error[RMGUI_STYLE_ERROR_CAP];
     size_t used = (size_t)snprintf(text, sizeof text, "schema 2\n");
@@ -359,7 +397,7 @@ static void check_motion(void)
     }
     if (rmgui_style_decode_kdl(text, used, &style, error, sizeof error) != 0) {
         fprintf(stderr, "motion decode: %s\n", error);
-        expect(0, "distinct nine-class motion declaration decodes");
+        expect(0, "distinct ten-class motion declaration decodes");
         return;
     }
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i)
@@ -499,6 +537,7 @@ int main(void)
     expect(RMGUI_VERSION_MAJOR != 0 || RMGUI_VERSION_MINOR == RMGUI_ABI_VERSION,
            "MINOR tracks the ABI while MAJOR is 0");
     check_schema();
+    check_chart();
     check_rejections();
     style.font_size_delta.control = -2;
     expect(rmgui_style_validate(&style, error, sizeof error) == 0 &&

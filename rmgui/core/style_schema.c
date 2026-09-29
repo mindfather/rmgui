@@ -68,10 +68,11 @@ static const section_row_t SECTIONS[RMGUI_STYLE_SECTION_COUNT] = {
     {"tab", SECTION_SPAN(TAB)},
     {"window", SECTION_SPAN(WINDOW)},
     {"context-menu", SECTION_SPAN(CONTEXT_MENU)},
+    {"chart", SECTION_SPAN(CHART)},
     {"desktop", SECTION_SPAN(DESKTOP)}
 };
-_Static_assert((int)RMGUI_STYLE_SECTION_CONTEXT_MENU-(int)RMGUI_STYLE_SECTION_BUTTON ==
-               (int)RMGUI_STYLE_CLASS_CONTEXT_MENU-(int)RMGUI_STYLE_CLASS_BUTTON,
+_Static_assert((int)RMGUI_STYLE_SECTION_CHART-(int)RMGUI_STYLE_SECTION_BUTTON ==
+               (int)RMGUI_STYLE_CLASS_CHART-(int)RMGUI_STYLE_CLASS_BUTTON,
                "classes map to contiguous template sections");
 const char rmgui__style_text_names[RMGUI_STYLE_TEXT_COUNT][8] = {
     "body", "heading", "control"

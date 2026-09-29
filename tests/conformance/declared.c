@@ -136,6 +136,23 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
         d->item_border_focused = COLOR(context_menu.item_border_focused);
         d->separator = COLOR(context_menu.separator);
         break;
+    case RMGUI_STYLE_CLASS_CHART:
+        d->background = COLOR(chart.background);
+        d->border = COLOR(chart.border);
+        d->text_disabled = COLOR(colors.border_strong);
+        d->text = disabled ? d->text_disabled : COLOR(colors.text);
+        d->grid = COLOR(chart.grid);
+        d->grid_strong = COLOR(chart.grid_strong);
+        d->crosshair = COLOR(chart.crosshair);
+        d->series[0] = COLOR(chart.series[0]);
+        d->series[1] = COLOR(chart.series[1]);
+        d->series[2] = COLOR(chart.series[2]);
+        d->series[3] = COLOR(chart.series[3]);
+        d->series[4] = COLOR(chart.series[4]);
+        d->series[5] = COLOR(chart.series[5]);
+        d->up = COLOR(chart.up);
+        d->down = COLOR(chart.down);
+        break;
     default:
         break;
     }

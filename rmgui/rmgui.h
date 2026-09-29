@@ -5,8 +5,8 @@
  * font service, text flow, the style schema and KDL codec, scrolling, the
  * layout kernel, focus and the shared painters), the elements (button,
  * choice, slider, list row, dropdown, tab, field, context menu, window
- * frame) and the effects (motion, element motion, layer, particle,
- * backdrop). Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
+ * frame, the chart painters: series ring, axis view, plot, sparkline) and
+ * the effects (motion, element motion, layer, particle, backdrop). Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
  * enum constants), and each header is also self-contained on its own.
  * Consumers include it as <rmgui/rmgui.h> and link
  * `librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
@@ -61,6 +61,14 @@
 #include "motion_store.h"
 #include "particle.h"
 #include "backdrop.h"
+#include "chart_series.h"
+#include "chart_axis.h"
+#include "chart_bars.h"
+#include "chart_flame.h"
+#include "chart_heat.h"
+#include "chart_candles.h"
+#include "chart_plot.h"
+#include "chart_spark.h"
 
 /* Version of the headers being compiled against. While MAJOR is 0, MINOR
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */

@@ -304,6 +304,22 @@ static int add_specimen(int parent, const specimen_decl_t *decl,
     return 0;
 }
 
+/* The CHART class's static specimen on the CHARTS page (see
+ * rmgui_showcase_internal.h): the class has no class page of its own, so
+ * its page's build declares the specimen beside the readout. */
+int add_chart_specimen(int parent, int w, int h)
+{
+    specimen_decl_t decl;
+
+    memset(&decl, 0, sizeof decl);
+    decl.class_id = RMGUI_STYLE_CLASS_CHART;
+    decl.purpose = SPEC_STATIC;
+    decl.kind = RMGUI_LAYOUT_NODE_KIND_FIXED;
+    decl.preferred_w = w;
+    decl.preferred_h = h;
+    return add_specimen(parent, &decl, NULL) != 0 ? -1 : 0;
+}
+
 /* The width of the widest state-set name, so the label beside the live
  * element never truncates whatever combination it has to report. */
 static int state_label_width(void)
@@ -1431,6 +1447,9 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
         break;
     case RMGUI_STYLE_CLASS_TAB:
         SHOW(rmgui_tab_paint)(fb, &g.font, rs, r, node->clip, text);
+        break;
+    case RMGUI_STYLE_CLASS_CHART:
+        chart_specimen_paint(fb, rs, r, node->clip);
         break;
     case RMGUI_STYLE_CLASS_WINDOW:
     default:

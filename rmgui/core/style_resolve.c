@@ -258,6 +258,31 @@ static void resolve_context_menu(const rmgui_style_snapshot_t *style,
     out->separator = C(CONTEXT_MENU, separator);
 }
 
+static void resolve_chart(const rmgui_style_snapshot_t *style,
+                          rmgui_style_states_t states, int percent,
+                          rmgui_style_resolved_t *out)
+{
+    static const size_t series_rows[6] = {
+        STYLE_ROW_CHART_series_0, STYLE_ROW_CHART_series_1,
+        STYLE_ROW_CHART_series_2, STYLE_ROW_CHART_series_3,
+        STYLE_ROW_CHART_series_4, STYLE_ROW_CHART_series_5
+    };
+    size_t i;
+    out->padding_x = scale(I(CHART, padding_x), percent);
+    out->padding_y = scale(I(CHART, padding_y), percent);
+    out->background = C(CHART, background);
+    out->grid = C(CHART, grid);
+    out->grid_strong = C(CHART, grid_strong);
+    out->border = C(CHART, border);
+    out->crosshair = C(CHART, crosshair);
+    for (i = 0; i < 6; ++i)
+        out->series[i] = rmgui_style_field_color(style, rmgui_style_schema_field(series_rows[i]));
+    out->up = C(CHART, up);
+    out->down = C(CHART, down);
+    out->text = HAS(states, DISABLED) ? token_disabled_ink(style) : C(COLORS, text);
+    out->text_disabled = token_disabled_ink(style);
+}
+
 int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
                         rmgui_style_class_t class_id, rmgui_style_states_t states,
                         int font_px, int scale_percent,
@@ -278,6 +303,7 @@ int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
     case RMGUI_STYLE_CLASS_TAB: text_style = I(TAB, text_style); break;
     case RMGUI_STYLE_CLASS_WINDOW: text_style = I(WINDOW, text_style); break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: text_style = I(CONTEXT_MENU, text_style); break;
+    case RMGUI_STYLE_CLASS_CHART: text_style = I(CHART, axis_text_style); break;
     default: break;
     }
     text_px = (int64_t)font_px + text_delta(style, text_style);
@@ -298,6 +324,7 @@ int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
     case RMGUI_STYLE_CLASS_TAB: resolve_tab(style, states, scale_percent, &result); break;
     case RMGUI_STYLE_CLASS_WINDOW: resolve_window(style, states, scale_percent, &result); break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: resolve_context_menu(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_CHART: resolve_chart(style, states, scale_percent, &result); break;
     case RMGUI_STYLE_CLASS_COUNT: return -1;
     }
     resolve_motion(style, class_id, scale_percent, &result.motion);

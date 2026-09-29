@@ -10,13 +10,14 @@
 #define RMGUI_STYLE_ERROR_CAP 160u
 #define RMGUI_STYLE_MAX_BYTES 65536u
 
-/* Nine paintable template classes, in schema section order. */
+/* Ten paintable template classes, in schema section order. */
 typedef enum {
     RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_DROPDOWN,
     RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_CLASS_CHOICE,
     RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_CLASS_TEXT_FIELD,
     RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_CLASS_WINDOW,
-    RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_CLASS_COUNT
+    RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_CLASS_CHART,
+    RMGUI_STYLE_CLASS_COUNT
 } rmgui_style_class_t;
 
 /* Paint states are a bit set; NORMAL is empty, DISABLED overrides interaction. */
@@ -133,6 +134,14 @@ typedef struct {
                   separator;
     rmgui_style_motion_t motion;
 } rmgui_context_menu_style_t;
+/* Palette indices are 0..5; all chart colours are authored independently. */
+typedef struct {
+    int16_t padding_x, padding_y, axis_text_style;
+    rmgui_color_t background, grid, grid_strong, border, crosshair;
+    rmgui_color_t series[6];
+    rmgui_color_t up, down;
+    rmgui_style_motion_t motion;
+} rmgui_chart_style_t;
 typedef struct {
     int16_t taskbar_button_gap, taskbar_button_padding_x, taskbar_buttons_left,
             start_orb_left, start_orb_top, start_orb_width, start_orb_height,
@@ -159,6 +168,7 @@ typedef struct rmgui_style_snapshot {
     rmgui_tab_style_t tab;
     rmgui_window_style_t window;
     rmgui_context_menu_style_t context_menu;
+    rmgui_chart_style_t chart;
     rmgui_desktop_style_t desktop;
     uint8_t token_ref[320];
     uint8_t scheme; /* rmgui_style_scheme_t */
@@ -189,6 +199,7 @@ typedef struct {
     rmgui_color_t item_background, item_border_focused, separator;
     rmgui_color_t title_highlight, title_top, title_bottom, inner_border;
     rmgui_color_t bevel_light, bevel_dark, title_button;
+    rmgui_color_t grid, grid_strong, crosshair, series[6], up, down;
     rmgui_style_motion_resolved_t motion;
 } rmgui_style_resolved_t;
 /* Shell-owned roles; no painted-state parameter. */
@@ -223,7 +234,7 @@ typedef enum {
  * without changing out. */
 int rmgui_style_scheme_syntax(rmgui_style_scheme_t scheme,
                               rmgui_style_syntax_t role, rmgui_color_t *out);
-/* Validates all 263 fields, references, metadata, and cross-field invariants;
+/* Validates all 290 fields, references, metadata, and cross-field invariants;
  * null/invalid returns -1 with bounded error; success writes empty error. */
 int rmgui_style_validate(const rmgui_style_snapshot_t *snapshot,
                          char *error, size_t error_cap);

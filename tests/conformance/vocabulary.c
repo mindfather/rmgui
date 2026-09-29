@@ -90,6 +90,19 @@ static const field_row_t FIELDS[] = {
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "context_menu.border", offsetof(rmgui_style_snapshot_t, context_menu.border), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "context_menu.item_border_focused", offsetof(rmgui_style_snapshot_t, context_menu.item_border_focused), RMGUI_STYLE_STATE_FOCUSED},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "context_menu.separator", offsetof(rmgui_style_snapshot_t, context_menu.separator), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.background", offsetof(rmgui_style_snapshot_t, chart.background), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.grid", offsetof(rmgui_style_snapshot_t, chart.grid), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.grid_strong", offsetof(rmgui_style_snapshot_t, chart.grid_strong), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.border", offsetof(rmgui_style_snapshot_t, chart.border), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.crosshair", offsetof(rmgui_style_snapshot_t, chart.crosshair), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.series[0]", offsetof(rmgui_style_snapshot_t, chart.series[0]), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.series[1]", offsetof(rmgui_style_snapshot_t, chart.series[1]), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.series[2]", offsetof(rmgui_style_snapshot_t, chart.series[2]), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.series[3]", offsetof(rmgui_style_snapshot_t, chart.series[3]), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.series[4]", offsetof(rmgui_style_snapshot_t, chart.series[4]), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.series[5]", offsetof(rmgui_style_snapshot_t, chart.series[5]), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.up", offsetof(rmgui_style_snapshot_t, chart.up), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_CHART, "chart.down", offsetof(rmgui_style_snapshot_t, chart.down), RMGUI_STYLE_STATE_NORMAL},
  };
 
 size_t rmgui_conf_test_field_row_count(void)
@@ -110,7 +123,7 @@ static const rmgui_style_field_t *color_row(size_t offset)
 
 int rmgui_conf_test_check_fields(const rmgui_style_snapshot_t *s)
 {
-    static const size_t counts[RMGUI_STYLE_CLASS_COUNT] = {7, 7, 7, 8, 8, 5, 8, 13, 11};
+    static const size_t counts[RMGUI_STYLE_CLASS_COUNT] = {7, 7, 7, 8, 8, 5, 8, 13, 11, 13};
     rmgui_fb_t base = {0}, changed = {0};
     size_t i, j;
     int fail = 0;

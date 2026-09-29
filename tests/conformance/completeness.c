@@ -40,7 +40,8 @@ static void mutate_class_color(rmgui_style_snapshot_t *s, rmgui_style_class_t c)
         offsetof(rmgui_style_snapshot_t, text_field.background),
         offsetof(rmgui_style_snapshot_t, tab.background),
         offsetof(rmgui_style_snapshot_t, window.border),
-        offsetof(rmgui_style_snapshot_t, context_menu.background)
+        offsetof(rmgui_style_snapshot_t, context_menu.background),
+        offsetof(rmgui_style_snapshot_t, chart.background)
     };
     size_t i;
     for (i = 0; i < rmgui_style_schema_field_count(); ++i) {
