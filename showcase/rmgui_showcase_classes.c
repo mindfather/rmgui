@@ -217,7 +217,7 @@ void reset_live_elements(void)
  * One specimen declaration: the node the kernel arranges plus what the
  * specimen IS, which decides its state set and its painter.
  *
- * There is no `pad_x`/`pad_y` here on purpose. A specimen's padding is not a
+ * There is no `padding_x`/`padding_y` here on purpose. A specimen's padding is not a
  * per-call-site choice: it is the content inset of the FACE that paints it,
  * which rmgui_paint_face_inset states once, and add_specimen declares it on
  * the node. That is what makes the kernel's content box the box the painter
@@ -252,7 +252,7 @@ static int add_specimen(int parent, const specimen_decl_t *decl,
         return -1;
     /* The padding of the face that paints this specimen, resolved from the
      * INSTALLED declaration: a re-install re-declares the tree, so an edited
-     * pad_x reaches the kernel's measure here and grows the element. */
+     * padding_x reaches the kernel's measure here and grows the element. */
     if (resolve(decl->class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     inset = rmgui_paint_face_inset(decl->class_id, &rs);
@@ -602,7 +602,7 @@ static int add_tab_extras(int parent, const rmgui_style_resolved_t *rs)
         decl.kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         /* No width is declared: the label is the content, and the kernel
          * adds the tab face's padding around it. Hand-adding
-         * `2 * pad_x + 2` here is what used to make the element's size and
+         * `2 * padding_x + 2` here is what used to make the element's size and
          * the painter's content box two different statements of one box. */
         decl.preferred_h = rs->min_height;
         decl.focusable = 1;

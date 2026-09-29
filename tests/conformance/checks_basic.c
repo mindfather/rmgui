@@ -7,7 +7,7 @@
  * against the independent declared() oracle role by role
  * (check_resolution), and dispatches the per-class pixel checks; it owns the
  * checks for the simple controls (BUTTON with its box model and centred
- * label, DROPDOWN, LIST_ROW, FIELD, TAB) and the pressed-label shift rule
+ * label, DROPDOWN, LIST_ROW, TEXT_FIELD, TAB) and the pressed-label shift rule
  * (rmgui_conf_test_check_press_shift). The composite-widget checks it
  * dispatches to live in checks_frame.c.
  *
@@ -30,7 +30,7 @@
 
 /*
  * The record itself, role by role. Every class is checked against every role,
- * including the WINDOW_FRAME ones: a class that leaks a frame color into a
+ * including the WINDOW ones: a class that leaks a frame color into a
  * record it has no business publishing is red here.
  */
 static int check_resolution(const rmgui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
@@ -204,7 +204,7 @@ static int check_list_row(const rmgui_fb_t *fb, rmgui_rect_t r,
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
                            "T1", "LIST_ROW",
-                           state_name, "label ink at (pad_x, pad_y)");
+                           state_name, "label ink at (padding_x, padding_y)");
     return fail;
 }
 
@@ -218,16 +218,16 @@ static int check_field(const rmgui_fb_t *fb, rmgui_rect_t r,
     rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
 
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w / 2, r.y + r.h / 2, face, "T1",
-                      "TEXT_FIELD", state_name, "surface");
-    /* The field face strokes exactly border_w nested rings: the innermost
-     * ring pixel is border, the next pixel inward is the surface. A painter
+                      "TEXT_FIELD", state_name, "background");
+    /* The field face strokes exactly border_width nested rings: the innermost
+     * ring pixel is border, the next pixel inward is the background. A painter
      * that drew one ring regardless of the declaration fails here. */
     fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_width - 1, r.y + r.h / 2,
                       rmgui_draw_blend(face, d->border), "T1", "TEXT_FIELD", state_name,
-                      "innermost border ring at border_w");
+                      "innermost border ring at border_width");
     fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_width, r.y + r.h / 2, face, "T1",
                       "TEXT_FIELD", state_name,
-                      "surface immediately inside border_w");
+                      "background immediately inside border_width");
     /* The specimen text is the field's first row, at its content origin. */
     band.h = rs->line_height;
     fail += rmgui_conf_test_expect_present(fb, band,
@@ -246,20 +246,20 @@ static int check_tab(const rmgui_fb_t *fb, rmgui_rect_t r,
     int probe_x = r.x + r.w - rs->border_width - 2;
     rmgui_rect_t band;
     rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
-    /* The tab's edge IS the record's border role: FOCUSED strokes `focus`
+    /* The tab's edge IS the record's border role: FOCUSED strokes `border_focused`
      * whatever the face is, which is how SELECTED|FOCUSED reads as both. */
     rmgui_color_t edge = rmgui_draw_blend(face, d->border);
 
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w / 2, r.y, edge, "T1", "TAB", state_name,
-                      "top edge (focus color when focused)");
+                      "top edge (border_focused when focused)");
     fail += rmgui_conf_test_expect_px(fb, r.x, r.y + r.h / 2, edge, "T1", "TAB", state_name,
                       "left edge");
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w - 1, r.y + r.h / 2, edge, "T1", "TAB",
                       state_name, "right edge");
     fail += rmgui_conf_test_expect_px(fb, probe_x, r.y + rs->border_width - 1, edge, "T1", "TAB",
-                      state_name, "top edge is border_w thick");
+                      state_name, "top edge is border_width thick");
     fail += rmgui_conf_test_expect_px(fb, probe_x, r.y + rs->border_width, face, "T1", "TAB",
-                      state_name, "face immediately inside border_w");
+                      state_name, "face immediately inside border_width");
     fail += rmgui_conf_test_expect_px(fb, r.x + r.w / 2, r.y + r.h - 1,
                       selected ? face : edge, "T1", "TAB", state_name,
                       selected ? "selected tab notches into the panel"
@@ -271,7 +271,7 @@ static int check_tab(const rmgui_fb_t *fb, rmgui_rect_t r,
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
                            "T1", "TAB",
-                           state_name, "label ink at (pad_x, pad_y)");
+                           state_name, "label ink at (padding_x, padding_y)");
     return fail;
 }
 

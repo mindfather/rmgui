@@ -13,7 +13,7 @@
  *   rmgui_showcase_inspector.c  the inspector column and its scrolled tabs
  *   rmgui_showcase_settings.c   the floating Settings window
  *   rmgui_showcase_kernel.c     the kernel-vocabulary page
- *   rmgui_showcase_desktop.c    the window-frame desktop preview
+ *   rmgui_showcase_desktop.c    the window_frame desktop preview
  *   rmgui_showcase_page_*.c     the exhibit pages (DRAW TEXT LAYOUT SCROLL
  *                               OVERLAY DOCUMENT MOTION EFFECTS BACKDROPS
  *                               TARGET CHARTS ABOUT)

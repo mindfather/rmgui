@@ -4,8 +4,8 @@
  *
  * Responsibility: the pixel forensics for the specimens a single expectation
  * cannot pin — SLIDER (two sliders in one cell: the declared thumb border,
- * the track_h thickness, the detent notches), RADIO (box and disc, the
- * SELECTED indicator), WINDOW_FRAME (the arranged chrome, the title
+ * the track_height thickness, the detent ticks), CHOICE (box and disc, the
+ * SELECTED indicator), WINDOW (the arranged chrome, the title
  * gradient stops and the title ink over that gradient), and CONTEXT_MENU
  * (the measured box model, separator, per-action faces). Called only from
  * check_cells in checks_basic.c.
@@ -41,14 +41,14 @@ int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
     int track_y = r.y + (r.h - rs->track_height) / 2;
     int thumb_x = track_x + track_w / 2;
     /* The thumb is taller than the track: its top row lies over the track
-     * only when the declared track_h reaches it. */
+     * only when the declared track_height reaches it. */
     rmgui_color_t under_thumb =
         track_y <= r.y + 2 && r.y + 2 < track_y + rs->track_height ? track : bg;
     size_t i;
 
     /* Plain slider at 1 of 2: track, fill up to the value, thumb with the
-     * declared border, and nothing above a track that is exactly track_h
-     * tall. */
+     * declared border, and nothing above a track that is exactly
+     * track_height tall. */
     fail += rmgui_conf_test_expect_px(fb, track_x + track_w - 2, track_y + rs->track_height / 2,
                       track, "T1", "SLIDER", state_name, "track");
     fail += rmgui_conf_test_expect_px(fb, track_x + 1, track_y + rs->track_height / 2,
@@ -56,7 +56,7 @@ int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
                       "filled track");
     fail += rmgui_conf_test_expect_px(fb, track_x + track_w - 2, track_y - 1, bg, "T1",
                       "SLIDER", state_name,
-                      "track height (row above the declared track_h)");
+                      "track height (row above the declared track_height)");
     fail += rmgui_conf_test_expect_px(fb, thumb_x, r.y + 2 + (r.h - 4) / 2,
                       rmgui_draw_blend(track, d->thumb), "T1", "SLIDER", state_name,
                       "thumb");
@@ -64,18 +64,18 @@ int rmgui_conf_test_check_slider(const rmgui_fb_t *fb, rmgui_rect_t cell,
                       rmgui_draw_blend(rmgui_draw_blend(under_thumb, d->thumb), d->border), "T1",
                       "SLIDER", state_name, "thumb border");
 
-    /* Detent slider: one notch per detent at the value's track column. */
+    /* Detent slider: one tick per detent at the value's track column. */
     track_x = detent.x + rs->thumb_width / 2;
     track_w = detent.w - rs->thumb_width;
     track_y = detent.y + (detent.h - rs->track_height) / 2;
     for (i = 0; i < sizeof rmgui_conf_test_detents /
                         sizeof rmgui_conf_test_detents[0]; ++i) {
-        int notch_x = track_x + rmgui_conf_test_detents[i] * track_w /
+        int tick_x = track_x + rmgui_conf_test_detents[i] * track_w /
                                     DETENT_SLIDER_MAX;
-        fail += rmgui_conf_test_expect_px(fb, notch_x, track_y - 2,
+        fail += rmgui_conf_test_expect_px(fb, tick_x, track_y - 2,
                           rmgui_draw_blend(bg, d->tick), "T1", "SLIDER",
-                          state_name, i == 0 ? "detent notch (first detent)"
-                                             : "detent notch (last detent)");
+                          state_name, i == 0 ? "detent tick (first detent)"
+                                             : "detent tick (last detent)");
     }
     return fail;
 }
@@ -151,7 +151,7 @@ static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
 
     ++rmgui_conf_test_checks;
     if (title.h <= 0) {
-        fprintf(stderr, "rmgui-conformance: FAIL -- T1 WINDOW_FRAME/%s title "
+        fprintf(stderr, "rmgui-conformance: FAIL -- T1 WINDOW/%s title "
                         "bar has no height\n", state_name);
         return 1;
     }
@@ -183,7 +183,7 @@ static int check_frame_label(const rmgui_fb_t *fb, rmgui_rect_t label,
     if (found)
         return 0;
     fprintf(stderr,
-            "rmgui-conformance: FAIL -- T1 WINDOW_FRAME/%s title ink: no "
+            "rmgui-conformance: FAIL -- T1 WINDOW/%s title ink: no "
             "pixel of the declared rgb(%d,%d,%d) over the declared title "
             "gradient inside the label band (%d,%d %dx%d)\n",
             state_name, d->text.r, d->text.g, d->text.b, label.x, label.y,
@@ -202,7 +202,7 @@ int rmgui_conf_test_check_window_frame(const rmgui_fb_t *fb, rmgui_rect_t r,
     ++rmgui_conf_test_checks;
     if (rmgui_conf_test_frame_chrome(r, rs, &chrome) != 0) {
         fprintf(stderr,
-                "rmgui-conformance: FAIL -- T1 WINDOW_FRAME/%s: the resolved "
+                "rmgui-conformance: FAIL -- T1 WINDOW/%s: the resolved "
                 "record does not declare an arrangeable window (the chrome "
                 "metrics it implies were refused by rmgui_window_frame_arrange)\n",
                 state_name);
