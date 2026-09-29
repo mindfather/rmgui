@@ -13,7 +13,8 @@
  * Checks:
  *   T1  per class × state SET pixel conformance: every subset of the five
  *       flags (32 rows) against every class (9 columns), face/border/text/
- *       focus/fill/thumb/notch plus the border_w and track_h thicknesses, the
+ *       focused-border/track-fill/thumb/tick plus the border-width and
+ *       track-height thicknesses, the
  *       centred button label and its box model, and the arranged window
  *       frame. The rows come from RMGUI_STYLE_STATE_FLAG_COUNT, so a
  *       sixth flag widens the sheet without a code change here.

@@ -1,6 +1,6 @@
 /* kernel.c - the layout kernel's contracts: building, arrangement,
  * incremental re-arrangement, scroll viewports, overlays, focus, stack depth,
- * and the window-frame chrome catalog. */
+ * and the window_frame chrome catalog. */
 #include "rmgui/rmgui.h"
 #include <assert.h>
 #include <limits.h>

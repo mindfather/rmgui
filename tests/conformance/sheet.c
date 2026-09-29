@@ -5,7 +5,7 @@
  * Responsibility: the specimen table (one row per rmgui_style_class_t, in class
  * order; completeness.c ties its length to RMGUI_STYLE_CLASS_COUNT), the sheet
  * geometry (columns are classes, rows are state SETS), the arranged
- * window-frame chrome, the per-cell paint dispatch over the library's
+ * window chrome, the per-cell paint dispatch over the library's
  * element painters, the whole-sheet and single-cell renderers, and the T5
  * determinism check (two fresh renders byte-identical; --sheet writes the
  * raster the gate script hashes across processes and targets).
@@ -135,7 +135,7 @@ rmgui_rect_t rmgui_conf_test_right_half(rmgui_rect_t r)
 /* Detents of the detent slider specimen, in its value domain. */
 const int rmgui_conf_test_detents[2] = {1, 3};
 
-/* The WINDOW_FRAME specimen: one window filling its cell, arranged by the
+/* The WINDOW specimen: one window filling its cell, arranged by the
  * element with the specimen text as its measured title. */
 int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *rs,
                                  rmgui_window_frame_window_t *out)
@@ -147,7 +147,7 @@ int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *r
         out);
 }
 
-/* The FIELD specimen: a field holding SPECIMEN_TEXT laid out in the class's
+/* The TEXT_FIELD specimen: a field holding SPECIMEN_TEXT laid out in the class's
  * content box, caret hidden. A field that cannot be bound or laid out paints
  * its face alone, which the label check reports. */
 static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,

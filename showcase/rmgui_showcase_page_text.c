@@ -1,7 +1,7 @@
 /*
  * rmgui_showcase_page_text.c — the TEXT exhibit page: a second font
  * instance, measurement, fitting, prefix widths, the two line breakers, the
- * kernel's paragraph painter, the typography roles and the animated label.
+ * kernel's paragraph painter, the text roles and the animated label.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  *
  * Every number on the page is the return value of the library call its
@@ -27,7 +27,7 @@ enum {
     CELL_DROPPED,
     CELL_FLOW,
     CELL_PARAGRAPH,
-    CELL_TYPOGRAPHY,
+    CELL_TEXT_ROLES,
     CELL_LABEL,
     CELL_LABEL_POST, /* the Post button: no canvas */
     /* The page's scrolling viewport: at a narrow sheet the three panels
@@ -83,7 +83,7 @@ static rmgui_text_line_t flow_lines[MAX_FLOW_LINES];
 static size_t flow_offsets[MAX_FLOW_LINES];
 static int flow_count;
 static int role_px[RMGUI_STYLE_TEXT_COUNT];
-/* The declaration the typography probe resolves: the installed one with the
+/* The declaration the text-role probe resolves: the installed one with the
  * button's text role set to each role in turn. */
 static rmgui_style_snapshot_t role_probe;
 
@@ -327,11 +327,11 @@ static int build_dropped(int column)
     return readout((int)p, 1, "tofu is drawn; only cache refusals count");
 }
 
-static int build_typography(int column)
+static int build_text_roles(int column)
 {
     size_t p = 0;
     int t, height = 2 * dpx(CANVAS_PAD);
-    if (panel(column, 22, "typography roles (rmgui_style_text_t)", &p) != 0)
+    if (panel(column, 22, "text roles (rmgui_style_text_t)", &p) != 0)
         return -1;
     for (t = 0; t < (int)RMGUI_STYLE_TEXT_COUNT; ++t) {
         rmgui_style_resolved_t rs;
@@ -353,7 +353,7 @@ static int build_typography(int column)
                     body_px(), rs.font_px - body_px(), rs.font_px) != 0)
             return -1;
     }
-    return add_canvas((int)p, CELL_TYPOGRAPHY, height);
+    return add_canvas((int)p, CELL_TEXT_ROLES, height);
 }
 
 /* Both breakers over PARAGRAPH at FLOW_W; 1 when they broke it identically.
@@ -583,7 +583,7 @@ static int build_text(int parent)
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, dpx(ROW_GAP),
                 side_by_side, &b) != 0 ||
         build_prefix((int)b) != 0 || build_dropped((int)b) != 0 ||
-        build_typography((int)b) != 0)
+        build_text_roles((int)b) != 0)
         return -1;
     if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, dpx(ROW_GAP),
                 side_by_side, &c) != 0 ||
@@ -667,10 +667,10 @@ static void paint_flow(rmgui_rect_t clip, int x, int y)
                g.style.colors.text);
 }
 
-static void paint_typography(rmgui_rect_t clip, int x, int y)
+static void paint_text_roles(rmgui_rect_t clip, int x, int y)
 {
     static const char *const SAMPLES[RMGUI_STYLE_TEXT_COUNT] = {
-        "Body text", "Heading text", "Button text"};
+        "Body text", "Heading text", "Control text"};
     int t;
     for (t = 0; t < (int)RMGUI_STYLE_TEXT_COUNT; ++t) {
         if (role_px[t] <= 0)
@@ -758,8 +758,8 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
     case CELL_FLOW:
         paint_flow(clip, x, y);
         break;
-    case CELL_TYPOGRAPHY:
-        paint_typography(clip, x, y);
+    case CELL_TEXT_ROLES:
+        paint_text_roles(clip, x, y);
         break;
     default:
         break;
