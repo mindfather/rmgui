@@ -238,11 +238,9 @@ rmgui_input_result_t rmgui_scroll_input(rmgui_scroll_t *self, const rmgui_input_
 }
 
 static void paint_bar(rmgui_fb_t *fb, const rmgui_scroll_bar_t *bar,
-                      rmgui_rect_t clip, int horizontal)
+                      rmgui_rect_t clip, int horizontal, rmgui_color_t track,
+                      rmgui_color_t edge, rmgui_color_t thumb)
 {
-    static const rmgui_color_t track = {25, 31, 40, 255};
-    static const rmgui_color_t edge = {76, 86, 105, 255};
-    static const rmgui_color_t thumb = {116, 132, 151, 255};
     int x = bar->track.x, y = bar->track.y, w = bar->track.w, h = bar->track.h;
     if (w <= 0 || h <= 0) return;
     rmgui__paint_rule(fb, x, y, w, h, clip, track);
@@ -261,9 +259,19 @@ static void paint_bar(rmgui_fb_t *fb, const rmgui_scroll_bar_t *bar,
                           bar->thumb.w - 4, bar->thumb.h - 2, clip, thumb);
 }
 
-void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip)
+void rmgui_scroll_paint_colors(rmgui_fb_t *fb, const rmgui_scroll_t *self,
+                               rmgui_rect_t clip, rmgui_color_t track,
+                               rmgui_color_t outline, rmgui_color_t thumb)
 {
     if (fb == NULL || self == NULL) return;
-    paint_bar(fb, &self->horizontal, clip, 1);
-    paint_bar(fb, &self->vertical, clip, 0);
+    paint_bar(fb, &self->horizontal, clip, 1, track, outline, thumb);
+    paint_bar(fb, &self->vertical, clip, 0, track, outline, thumb);
+}
+
+void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip)
+{
+    static const rmgui_color_t track = {25, 31, 40, 255};
+    static const rmgui_color_t edge = {76, 86, 105, 255};
+    static const rmgui_color_t thumb = {116, 132, 151, 255};
+    rmgui_scroll_paint_colors(fb, self, clip, track, edge, thumb);
 }

@@ -322,6 +322,8 @@ static int scroll_viewport(rmgui_layout_t *k, int child, const rmgui_scroll_t *s
         if (measure_scroll_content(k, child, scroll_x, scroll_y, view_w, view_h,
                                    content_w, content_h) != 0)
             return -1;
+        if (!scroll_y && *content_h > view_h)
+            *content_h = view_h;
         want_v = shown && scroll_y && *content_h > 0 &&
                  (always || *content_h > view_h);
         want_h = shown && scroll_x && *content_w > 0 &&

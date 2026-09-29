@@ -383,6 +383,108 @@ static size_t scroll_x_fixture(rmgui_scroll_axes_t axes, int flex_row, uint16_t 
     return content;
 }
 
+/* A horizontal gutter is real geometry and a pointer capture changes the
+ * content displacement, not just the painted thumb. */
+static void test_scroll_x_bar_drag(void)
+{
+    uint16_t handle;
+    size_t content = scroll_x_fixture(RMGUI_SCROLL_AXES_X, 0, &handle);
+    rmgui_scroll_t *s;
+    rmgui_input_t input = {0};
+    rmgui_input_result_t result;
+    int start;
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){5, 0, 200, 100}) == 0);
+    s = rmgui_layout_scroll_state(&g_k, handle);
+    assert(rect_is(s->horizontal.track, 5, 86, 200, 14));
+    assert(s->horizontal.thumb.x == 5 && s->horizontal.thumb.w > 0 &&
+           s->horizontal.thumb.w < 200);
+    assert(s->vertical.track.w == 0 && s->viewport_h == 86);
+    start = s->horizontal.thumb.x + s->horizontal.thumb.w / 2;
+    input.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+    input.u.pointer.x = start;
+    input.u.pointer.y = 92;
+    result = rmgui_scroll_input(s, &input);
+    assert(result.consumed && result.captured && s->horizontal.dragging);
+    input.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+    input.u.pointer.x = start + 50;
+    result = rmgui_scroll_input(s, &input);
+    assert(result.kind == RMGUI_INPUT_RESULT_CHANGE && result.repaint &&
+           s->offset_x > 0 && s->offset_y == 0 &&
+           s->horizontal.thumb.x > 5);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){5, 0, 200, 100}) == 0);
+    assert(rect_of(content).x == 5 - s->offset_x);
+    input.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    assert(rmgui_scroll_input(s, &input).consumed && !s->horizontal.dragging);
+}
+
+/* Height-sensitive content must be measured again with the horizontal
+ * gutter reserved; the published non-scrolling y extent then fits. */
+static void test_scroll_x_gutter_remeasures_y(void)
+{
+    rmgui_layout_node_t n;
+    rmgui_scroll_t sd = {0}, *s;
+    uint16_t handle;
+    size_t view, image;
+    fresh();
+    sd.axes = RMGUI_SCROLL_AXES_X;
+    sd.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    assert(rmgui_layout_scroll_declare(&g_k, 12, &sd, &handle) == 0);
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    n.scroll = handle;
+    n.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_X;
+    view = add(-1, &n);
+    n = decl(2, RMGUI_LAYOUT_NODE_KIND_GRAPHIC);
+    n.image_w = 300; n.image_h = 100;
+    image = add((int)view, &n);
+    assert(rmgui_layout_arrange(&g_k, view, (rmgui_rect_t){0, 0, 100, 100}) == 0);
+    s = rmgui_layout_scroll_state(&g_k, handle);
+    assert(s->horizontal.track.h == 14 && s->viewport_h == 86);
+    assert(s->content_h == 86 && s->content_h <= s->viewport_h);
+    assert(s->content_w == 258 && rect_of(image).w == 258);
+    assert(rect_of(image).h == 86);
+    assert(rmgui_layout_snapshot_node(&g_k, view)->content_h == 86);
+    scroll_x_fixture(RMGUI_SCROLL_AXES_X, 0, &handle);
+    assert(rmgui_layout_arrange(&g_k, 0, (rmgui_rect_t){0, 0, 100, 10}) == 0);
+    s = rmgui_layout_scroll_state(&g_k, handle);
+    assert(s->horizontal.track.h == 10 && s->viewport_h == 0);
+    assert(s->content_h == 0 && s->content_h <= s->viewport_h);
+}
+
+/* Digest from the pre-change default painter on an offset vertical track,
+ * including all untouched transparent pixels. Also check scheme colours
+ * at distinct track, border and thumb pixels. */
+static void test_scroll_painter_compatibility(void)
+{
+    rmgui_fb_t fb = {0};
+    rmgui_scroll_t s = {0};
+    rmgui_style_snapshot_t style = *rmgui_style_builtin();
+    uint64_t digest = UINT64_C(14695981039346656037);
+    size_t i;
+    const size_t edge = (size_t)(9 * 64 + 29) * 4;
+    const size_t track = (size_t)(9 * 64 + 30) * 4;
+    const size_t thumb = (size_t)(9 * 64 + 31) * 4;
+    s.axes = RMGUI_SCROLL_AXES_Y;
+    s.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+    s.scale_percent = 100;
+    assert(rmgui_fb_alloc(&fb, 64, 72) == 0);
+    rmgui_scroll_layout(&s, 40, 128, (rmgui_rect_t){3, 4, 40, 64});
+    rmgui_scroll_paint(&fb, &s, (rmgui_rect_t){0, 0, 64, 72});
+    for (i = 0; i < 64u * 72u * 4u; ++i) {
+        digest ^= fb.pixels[i];
+        digest *= UINT64_C(1099511628211);
+    }
+    assert(digest == UINT64_C(0xc6f7640b730e06dd));
+    assert(rmgui_style_scheme_apply(&style, RMGUI_STYLE_SCHEME_SOLARIZED_LIGHT) == 0);
+    rmgui_fb_clear(&fb, (rmgui_color_t){0});
+    rmgui_scroll_paint_colors(&fb, &s, (rmgui_rect_t){0, 0, 64, 72},
+                              style.colors.panel, style.colors.border,
+                              style.colors.border_strong);
+    assert(memcmp(fb.pixels + edge, &style.colors.border, 4) == 0);
+    assert(memcmp(fb.pixels + track, &style.colors.panel, 4) == 0);
+    assert(memcmp(fb.pixels + thumb, &style.colors.border_strong, 4) == 0);
+    rmgui_fb_free(&fb);
+}
+
 /* On a scrolling x axis the content keeps its natural width: it overflows a
  * narrow viewport and pans to its right edge, and a wider viewport stretches
  * it without shrinking it below that width. */
@@ -1067,6 +1169,9 @@ int main(void)
     test_scroll_content_measured_after_bar();
     test_scroll_hidden_content_empties_viewport();
     test_scroll_x_content_keeps_natural_width();
+    test_scroll_x_bar_drag();
+    test_scroll_x_gutter_remeasures_y();
+    test_scroll_painter_compatibility();
     test_resize_and_hide_reflow();
     test_flex_extremes();
     test_measure_cache();

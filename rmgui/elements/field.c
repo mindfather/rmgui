@@ -1356,7 +1356,9 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
     if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
         rmgui__paint_rule(fb, layout->content.x + caret_x, layout->content.y + layout->caret_y, 1,
                           layout->metrics.line_height, text_clip, rs->text);
-    if (layout->has_bar) rmgui_scroll_paint(fb, &layout->bar, visible);
+    if (layout->has_bar)
+        rmgui_scroll_paint_colors(fb, &layout->bar, visible,
+                                  rs->background, rs->border, rs->text_disabled);
 }
 
 void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,

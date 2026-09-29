@@ -64,7 +64,7 @@ static const pane_row_t PANES[] = {
     {CELL_BOTH, CELL_BOTH_CAPTION, "scroll-both", RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH,
      RMGUI_SCROLL_AXES_BOTH, RMGUI_SCROLL_VISIBILITY_ALWAYS},
     {CELL_X, CELL_X_CAPTION, "scroll-x", RMGUI_LAYOUT_OVERFLOW_SCROLL_X,
-     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_HIDDEN}};
+     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_AUTOMATIC}};
 #define PANE_COUNT (sizeof PANES / sizeof PANES[0])
 
 /* Node index of every cell in the current tree, and the content id counter. */
@@ -448,7 +448,9 @@ static void paint_host(const rmgui_layout_snapshot_node_t *node)
         rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + dpx(HOST_PAD), y,
                          text, strlen(text), body_px(), g.style.colors.text);
     }
-    SHOW(rmgui_scroll_paint)(&g.fb, &host, node->clip);
+    SHOW(rmgui_scroll_paint_colors)(&g.fb, &host, node->clip,
+                                     g.style.colors.panel, g.style.colors.border,
+                                     g.style.colors.border_strong);
 }
 
 static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
@@ -493,7 +495,9 @@ static void paint_scroll(size_t index, const rmgui_layout_snapshot_node_t *node,
         const rmgui_scroll_t *s = state_of(cell);
         paint_well(node);
         if (s != NULL)
-            SHOW(rmgui_scroll_paint)(&g.fb, s, node->clip);
+            SHOW(rmgui_scroll_paint_colors)(&g.fb, s, node->clip,
+                                             g.style.colors.panel, g.style.colors.border,
+                                             g.style.colors.border_strong);
     }
 }
 

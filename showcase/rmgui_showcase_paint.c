@@ -709,7 +709,9 @@ static void paint_nodes(const rmgui_style_snapshot_t *style, rmgui_rect_t damage
             if (spec != NULL)
                 paint_kernel_specimen(role->specimen, spec, style, node);
             if (scroll != NULL)
-                rmgui_scroll_paint(&g.fb, scroll, node->clip);
+                rmgui_scroll_paint_colors(&g.fb, scroll, node->clip,
+                                          style->colors.panel, style->colors.border,
+                                          style->colors.border_strong);
             break;
         }
         case ROLE_GROUP_TAB:
