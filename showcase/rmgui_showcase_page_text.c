@@ -30,6 +30,10 @@ enum {
     CELL_TYPOGRAPHY,
     CELL_LABEL,
     CELL_LABEL_POST, /* the Post button: no canvas */
+    /* The page's scrolling viewport: at a narrow sheet the three panels
+     * stack inside it instead of squeezing into ellipsizing columns
+     * (#8). */
+    CELL_VIEWPORT,
     /* Container ids start here: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
     CONTAINER_BASE = 64
 };
@@ -535,23 +539,54 @@ static int build_label(int column)
                    rmgui_label_glyphs_is_moving(&label_wipe));
 }
 
+/* Below this logical width three columns would ellipsize their readouts:
+ * the panels stack into one column inside a scrolling viewport instead
+ * (#8). Above it the page lays out as it always did. */
+#define STACK_BELOW 1140
+
+/* The viewport's scroll handle, re-declared by every build. */
+static uint16_t text_viewport;
+
 static int build_text(int parent)
 {
-    size_t row = 0, a = 0, b = 0, c = 0;
+    rmgui_layout_node_t viewport =
+        node_new(node_id(TAG_EXHIBIT, CELL_VIEWPORT), RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    rmgui_scroll_t scroll;
+    rmgui_layout_node_kind_t columns =
+        g.fb.width * 100 < STACK_BELOW * g.scale_percent
+            ? RMGUI_LAYOUT_NODE_KIND_VBOX
+            : RMGUI_LAYOUT_NODE_KIND_HBOX;
+    int side_by_side = columns == RMGUI_LAYOUT_NODE_KIND_HBOX;
+    size_t viewport_index = 0, row = 0, a = 0, b = 0, c = 0;
 
     if (font_b_enter() != 0)
         return -1;
-    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, 0, dpx(MARGIN), 1, &row) != 0)
+    /* The page scrolls rather than clip its exhibits at a small size. */
+    memset(&scroll, 0, sizeof scroll);
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    if (rmgui_layout_scroll_declare(&g.kernel, viewport.id, &scroll,
+                                    &text_viewport) != 0)
         return -1;
-    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 1, dpx(ROW_GAP), 1, &a) != 0 ||
+    viewport.scroll = text_viewport;
+    viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    viewport.flex = 1;
+    viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (exhibit_node(&viewport, parent, CELL_VIEWPORT, &viewport_index) != 0 ||
+        add_box((int)viewport_index, columns, 0, dpx(MARGIN), 0, &row) != 0)
+        return -1;
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 1, dpx(ROW_GAP),
+                side_by_side, &a) != 0 ||
         build_font_b((int)a) != 0 || build_sizes((int)a) != 0 ||
         build_fit((int)a) != 0 || build_label((int)a) != 0)
         return -1;
-    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, dpx(ROW_GAP), 1, &b) != 0 ||
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 2, dpx(ROW_GAP),
+                side_by_side, &b) != 0 ||
         build_prefix((int)b) != 0 || build_dropped((int)b) != 0 ||
         build_typography((int)b) != 0)
         return -1;
-    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, dpx(ROW_GAP), 1, &c) != 0 ||
+    if (add_box((int)row, RMGUI_LAYOUT_NODE_KIND_VBOX, 3, dpx(ROW_GAP),
+                side_by_side, &c) != 0 ||
         build_flow((int)c) != 0 || build_paragraph((int)c) != 0)
         return -1;
     return 0;
@@ -681,6 +716,12 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
     int x = node->rect.x + dpx(CANVAS_PAD), y = node->rect.y + dpx(CANVAS_PAD);
 
     (void)index;
+    if (cell == CELL_VIEWPORT) {
+        SHOW(rmgui_scroll_paint_colors)(&g.fb, rmgui_layout_scroll_state(&g.kernel, text_viewport),
+                                        node->clip, g.style.colors.panel,
+                                        g.style.colors.border, g.style.colors.border_strong);
+        return;
+    }
     if (cell == CELL_PARAGRAPH) {
         /* The kernel measured and flowed this node with the sheet's font;
          * its painter replays that flow. */
@@ -731,6 +772,11 @@ static int event_text(size_t index, int cell, const rmgui_input_t *in)
 {
     rmgui_input_result_t r;
 
+    if (in->kind == RMGUI_INPUT_KIND_WHEEL) {
+        r = rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel, text_viewport), in);
+        note_result("text-viewport", r);
+        return r.consumed;
+    }
     if (cell != CELL_LABEL_POST)
         return 0;
     r = SHOW(rmgui_button_input)(&post_button, node_rect(index), in);

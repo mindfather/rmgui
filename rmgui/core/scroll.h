@@ -70,4 +70,12 @@ rmgui_input_result_t rmgui_scroll_input(rmgui_scroll_t *self, const rmgui_input_
  * their shared corner remains untouched. NULL pointers paint nothing. */
 void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip);
 
+/* Paint both bars with caller-supplied track, outline and thumb colours.
+ * A scheme uses panel/border/border_strong for these roles; a resolved text
+ * field uses background/border/text_disabled. Geometry and clipping match
+ * rmgui_scroll_paint; NULL paints nothing. */
+void rmgui_scroll_paint_colors(rmgui_fb_t *fb, const rmgui_scroll_t *self,
+                               rmgui_rect_t clip, rmgui_color_t track,
+                               rmgui_color_t outline, rmgui_color_t thumb);
+
 #endif /* RMGUI_SCROLL_H */

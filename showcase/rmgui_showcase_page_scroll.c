@@ -1,7 +1,7 @@
 /*
- * rmgui_showcase_page_scroll.c — the SCROLL exhibit page: three kernel SCROLL
- * viewports (one per rmgui_scroll_axes_t, one per scrollbar visibility) and a
- * host-painted pane that owns its rmgui_scroll_t outright. Wheels, thumb and
+ * rmgui_showcase_page_scroll.c — the SCROLL exhibit page: four kernel SCROLL
+ * viewports (X, Y, BOTH, and Y with its bar hidden) and a host-painted pane
+ * that owns its rmgui_scroll_t outright. Wheels, thumb and
  * track presses go to rmgui_scroll_input; a press on the content pans it by
  * writing the offsets, which is the host driving the kernel-held state.
  * Every caption is read back from the declaration and the live state, at
@@ -25,6 +25,8 @@ enum {
     CELL_BOTTOM,
     CELL_X_CAPTION,
     CELL_X,
+    CELL_HIDDEN_CAPTION,
+    CELL_HIDDEN,
     CELL_COUNT
 };
 
@@ -64,7 +66,9 @@ static const pane_row_t PANES[] = {
     {CELL_BOTH, CELL_BOTH_CAPTION, "scroll-both", RMGUI_LAYOUT_OVERFLOW_SCROLL_BOTH,
      RMGUI_SCROLL_AXES_BOTH, RMGUI_SCROLL_VISIBILITY_ALWAYS},
     {CELL_X, CELL_X_CAPTION, "scroll-x", RMGUI_LAYOUT_OVERFLOW_SCROLL_X,
-     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_HIDDEN}};
+     RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_VISIBILITY_AUTOMATIC},
+    {CELL_HIDDEN, CELL_HIDDEN_CAPTION, "scroll-hidden", RMGUI_LAYOUT_OVERFLOW_SCROLL_Y,
+     RMGUI_SCROLL_AXES_Y, RMGUI_SCROLL_VISIBILITY_HIDDEN}};
 #define PANE_COUNT (sizeof PANES / sizeof PANES[0])
 
 /* Node index of every cell in the current tree, and the content id counter. */
@@ -193,6 +197,7 @@ static int add_content(int pane, int cell)
 
     switch (cell) {
     case CELL_Y:
+    case CELL_HIDDEN:
         if (add_box(pane, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(2), 0, 0, &box) != 0)
             return -1;
         for (i = 0; i < ROW_COUNT; ++i) {
@@ -301,8 +306,8 @@ static int add_column(int parent, int caption, int grow, size_t *out_index)
                     CAPTION_LINES * line_height(), 0);
 }
 
-/* The readout, a row of three columns (Y, BOTH, host pane) taking what the
- * sheet leaves, and the full-width X column under it. */
+/* The readout, a row of four columns (Y, BOTH, HIDDEN, host pane) taking
+ * what the sheet leaves, and the full-width X column under it. */
 static int build_scroll(int parent)
 {
     size_t row = 0, column = 0, bar = 0;
@@ -316,6 +321,8 @@ static int build_scroll(int parent)
         add_viewport((int)column, &PANES[0]) != 0 ||
         add_column((int)row, CELL_BOTH_CAPTION, 1, &column) != 0 ||
         add_viewport((int)column, &PANES[1]) != 0 ||
+        add_column((int)row, CELL_HIDDEN_CAPTION, 1, &column) != 0 ||
+        add_viewport((int)column, &PANES[3]) != 0 ||
         add_column((int)row, CELL_HOST_CAPTION, 1, &column) != 0 ||
         add_cell((int)column, CELL_HOST, RMGUI_LAYOUT_NODE_KIND_FIXED, 0, 1) != 0 ||
         add_box((int)column, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), 0, 0, &bar) != 0 ||
@@ -376,22 +383,23 @@ static void paint_viewport_caption(const rmgui_layout_snapshot_node_t *node,
     if (s == NULL)
         return;
     (void)snprintf(lines[0], sizeof lines[0], "overflow %s",
-                   named(OVERFLOW_NAMES, NAMES_COUNT(OVERFLOW_NAMES),
-                         (int)declared.overflow));
-    (void)snprintf(lines[1], sizeof lines[1], "axes %s",
-                   named(SCROLL_AXES_NAMES, NAMES_COUNT(SCROLL_AXES_NAMES),
-                         (int)s->axes));
-    (void)snprintf(lines[2], sizeof lines[2], "bar %s (x:%s y:%s)",
-                   named(SCROLL_VISIBILITY_NAMES,
-                         NAMES_COUNT(SCROLL_VISIBILITY_NAMES), (int)s->scrollbar),
-                   s->horizontal.track.w > 0 ? "shown" : "hidden",
-                   s->vertical.track.h > 0 ? "shown" : "hidden");
-    (void)snprintf(lines[3], sizeof lines[3], "offset x=%d/%d y=%d/%d",
+                   name_tail(named(OVERFLOW_NAMES, NAMES_COUNT(OVERFLOW_NAMES),
+                                   (int)declared.overflow),
+                             strlen("RMGUI_LAYOUT_OVERFLOW_")));
+    (void)snprintf(lines[1], sizeof lines[1], "axes %s; x:%s y:%s",
+                   name_tail(named(SCROLL_AXES_NAMES, NAMES_COUNT(SCROLL_AXES_NAMES),
+                                   (int)s->axes), strlen("RMGUI_SCROLL_AXES_")),
+                   s->horizontal.track.w > 0 ? "yes" : "no",
+                   s->vertical.track.h > 0 ? "yes" : "no");
+    (void)snprintf(lines[2], sizeof lines[2], "bar %s",
+                   name_tail(named(SCROLL_VISIBILITY_NAMES,
+                                   NAMES_COUNT(SCROLL_VISIBILITY_NAMES), (int)s->scrollbar),
+                             strlen("RMGUI_SCROLL_VISIBILITY_")));
+    (void)snprintf(lines[3], sizeof lines[3], "offset %d/%d, %d/%d",
                    s->offset_x, SHOW(rmgui_scroll_max_offset)(s, RMGUI_SCROLL_AXES_X),
                    s->offset_y, SHOW(rmgui_scroll_max_offset)(s, RMGUI_SCROLL_AXES_Y));
-    (void)snprintf(lines[4], sizeof lines[4], "viewport (%d,%d) %dx%d",
-                   node_rect(cell_nodes[row->cell]).x,
-                   node_rect(cell_nodes[row->cell]).y, s->viewport_w, s->viewport_h);
+    (void)snprintf(lines[4], sizeof lines[4], "view %dx%d",
+                   s->viewport_w, s->viewport_h);
     paint_lines(node, lines, CAPTION_LINES);
 }
 
@@ -402,19 +410,15 @@ static void paint_host_caption(const rmgui_layout_snapshot_node_t *node)
         host.content_h > 0 ? (int)((long long)host.vertical.track.h * host.viewport_h /
                                    host.content_h) : 0;
 
-    (void)snprintf(lines[0], sizeof lines[0], "host pane: key %llu, no kernel node",
+    (void)snprintf(lines[0], sizeof lines[0], "host key %llu (standalone)",
                    (unsigned long long)host.key);
-    (void)snprintf(lines[1], sizeof lines[1],
-                   "%d lines, rmgui_scroll_layout every frame", HOST_LINES);
-    (void)snprintf(lines[2], sizeof lines[2], "offset x=%d/%d y=%d/%d",
-                   host.offset_x, SHOW(rmgui_scroll_max_offset)(&host, RMGUI_SCROLL_AXES_X),
+    (void)snprintf(lines[1], sizeof lines[1], "%d lines; layout/frame", HOST_LINES);
+    (void)snprintf(lines[2], sizeof lines[2], "y=%d/%d",
                    host.offset_y, SHOW(rmgui_scroll_max_offset)(&host, RMGUI_SCROLL_AXES_Y));
-    (void)snprintf(lines[3], sizeof lines[3],
-                   "thumb %d px (proportional %d, floor %d)",
+    (void)snprintf(lines[3], sizeof lines[3], "thumb %d raw%d min%d",
                    host.vertical.thumb.h, proportional, dpx(RMGUI_SCROLL_MIN_THUMB));
-    (void)snprintf(lines[4], sizeof lines[4], "viewport (%d,%d) %dx%d",
-                   node_rect(cell_nodes[CELL_HOST]).x,
-                   node_rect(cell_nodes[CELL_HOST]).y, host.viewport_w, host.viewport_h);
+    (void)snprintf(lines[4], sizeof lines[4], "view %dx%d",
+                   host.viewport_w, host.viewport_h);
     paint_lines(node, lines, CAPTION_LINES);
 }
 
@@ -448,7 +452,9 @@ static void paint_host(const rmgui_layout_snapshot_node_t *node)
         rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + dpx(HOST_PAD), y,
                          text, strlen(text), body_px(), g.style.colors.text);
     }
-    SHOW(rmgui_scroll_paint)(&g.fb, &host, node->clip);
+    SHOW(rmgui_scroll_paint_colors)(&g.fb, &host, node->clip,
+                                     g.style.colors.panel, g.style.colors.border,
+                                     g.style.colors.border_strong);
 }
 
 static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
@@ -493,7 +499,9 @@ static void paint_scroll(size_t index, const rmgui_layout_snapshot_node_t *node,
         const rmgui_scroll_t *s = state_of(cell);
         paint_well(node);
         if (s != NULL)
-            SHOW(rmgui_scroll_paint)(&g.fb, s, node->clip);
+            SHOW(rmgui_scroll_paint_colors)(&g.fb, s, node->clip,
+                                             g.style.colors.panel, g.style.colors.border,
+                                             g.style.colors.border_strong);
     }
 }
 
@@ -586,6 +594,7 @@ static int scroll_event(size_t index, int cell, const rmgui_input_t *in)
         return button_event(index, cell, in);
     case CELL_Y:
     case CELL_BOTH:
+    case CELL_HIDDEN:
     case CELL_X:
     case CELL_HOST:
         return pane_event(cell, in);
