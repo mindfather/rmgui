@@ -7,9 +7,10 @@
 # build/dist/<target>/ belongs to this script and is replaced on each run.
 #
 # The archive holds a single directory of the same stem. A library target
-# (native, wasm, wasm-eh, windows-x86_64, native-san) holds exactly the
-# package: include/rmgui/*.h, librmgui.a, libckdl.a, licenses/, rmgui.target
-# (the consumer contract: compile_flags, libraries, consumer_link_flags).
+# (native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san) holds
+# exactly the package: include/rmgui/*.h, librmgui.a, libckdl.a, licenses/,
+# rmgui.target (the consumer contract: compile_flags, libraries,
+# consumer_link_flags).
 # A showcase target holds exactly the showcase linked from one library
 # build, which embeds its faces and reads no file at run time:
 #   showcase-linux-x86_64    rmgui-showcase, the scripted CLI host, and
@@ -40,7 +41,7 @@
 # usage: package.sh <target> <checked-make-target>...
 set -eu
 
-targets='native, wasm, wasm-eh, windows-x86_64, native-san, showcase-linux-x86_64, showcase-windows-x86_64 or showcase-web'
+targets='native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san, showcase-linux-x86_64, showcase-windows-x86_64 or showcase-web'
 [ "$#" -ge 2 ] || {
     echo "usage: package.sh <target> <checked-make-target>...; <target> is $targets" >&2
     exit 2
@@ -51,7 +52,7 @@ checked=$*
 # lib: the library build the target is or links; make: the target that
 # builds it; the positional parameters: the products it archives.
 case $target in
-    native|wasm|wasm-eh|windows-x86_64|native-san)
+    native|wasm|wasm-eh|windows-x86_64|macos-arm64|native-san)
         lib=$target make=$target
         set -- "build/$lib/librmgui.a" "build/$lib/libckdl.a" ;;
     showcase-linux-x86_64)
