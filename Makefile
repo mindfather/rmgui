@@ -678,6 +678,25 @@ $(X)/rmgui-showcase.exe: $(X_SHOWCASE_OBJS) $(X)/librmgui.a $(X)/libckdl.a \
                          Makefile
 	$(WINDOWS_CC) -static -o $@ $(X_SHOWCASE_OBJS) $(X_LINK)
 
+# The showcase's CLI host on macos-arm64: the same driver sources, faces
+# and archives. Nothing per-platform: no -static (Mach-O images are
+# self-contained; the linker's default ad-hoc arm64 signature stays).
+MS_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o) \
+                   $(M)/obj/showcase/faces.o
+MS_SHOWCASE_SRC_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(M)/obj/%.o)
+$(MS_SHOWCASE_SRC_OBJS): $(M)/obj/showcase/%.o: showcase/%.c $(M_HEADERS)
+	@mkdir -p $(@D)
+	$(MACOS_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(M)/include \
+	    -MMD -MP -c $< -o $@
+
+$(M)/obj/showcase/faces.o: $(SHOWCASE_FACES_SRC)
+	@mkdir -p $(@D)
+	$(MACOS_CC) $(RMGUI_CFLAGS) -c $(SHOWCASE_FACES_SRC) -o $@
+
+$(M)/rmgui-showcase: $(MS_SHOWCASE_OBJS) $(M)/librmgui.a $(M)/libckdl.a \
+                     Makefile
+	$(MACOS_CC) -o $@ $(MS_SHOWCASE_OBJS) $(M_LINK)
+
 # The window hosts: the showcase sources and faces with a desktop platform
 # host in place of the CLI driver. They live in showcase/window/, outside
 # the showcase/*.c set check-showcase requires a native object for. X11 links libX11 as pkg-config
@@ -756,6 +775,8 @@ clean:
 
 showcase-windows: $(X)/rmgui-showcase.exe
 
+showcase-macos-arm64: $(M)/rmgui-showcase
+
 showcase-x11: $(N)/rmgui-showcase-window
 
 showcase-win32: $(X)/rmgui-showcase-window.exe
@@ -790,7 +811,7 @@ docs:
 
 .PHONY: all native wasm wasm-eh windows-x86_64 macos-arm64 native-san check-native \
         check-wasm check-wasm-eh check-native-san check-lib \
-        showcase-native showcase-web showcase-windows check-showcase \
+        showcase-native showcase-web showcase-windows showcase-macos-arm64 check-showcase \
         showcase-x11 showcase-win32 check-window \
         compile-commands docs clean
 .DELETE_ON_ERROR:

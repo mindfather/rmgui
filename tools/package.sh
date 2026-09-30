@@ -19,6 +19,9 @@
 #   showcase-windows-x86_64  rmgui-showcase-window.exe, the Win32 window,
 #                            alone (make showcase-win32,
 #                            build/windows-x86_64)
+#   showcase-macos-arm64     rmgui-showcase, the scripted CLI host, alone
+#                            (make showcase-macos-arm64,
+#                            build/macos-arm64)
 #   showcase-web             index.html, rmgui.js, rmgui-showcase.js and
 #                            rmgui-showcase.wasm (make showcase-web,
 #                            build/wasm-eh): a static page
@@ -41,7 +44,7 @@
 # usage: package.sh <target> <checked-make-target>...
 set -eu
 
-targets='native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san, showcase-linux-x86_64, showcase-windows-x86_64 or showcase-web'
+targets='native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san, showcase-linux-x86_64, showcase-windows-x86_64, showcase-macos-arm64 or showcase-web'
 [ "$#" -ge 2 ] || {
     echo "usage: package.sh <target> <checked-make-target>...; <target> is $targets" >&2
     exit 2
@@ -61,6 +64,9 @@ case $target in
     showcase-windows-x86_64)
         lib=windows-x86_64 make=showcase-win32
         set -- build/windows-x86_64/rmgui-showcase-window.exe ;;
+    showcase-macos-arm64)
+        lib=macos-arm64 make=showcase-macos-arm64
+        set -- build/macos-arm64/rmgui-showcase ;;
     showcase-web)
         lib=wasm-eh make=showcase-web
         set -- build/showcase-web/index.html build/showcase-web/rmgui.js \
