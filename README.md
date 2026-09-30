@@ -79,6 +79,7 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | `make check-wasm` / `check-wasm-eh` | the same archive through emcc on both longjmp lowerings |
 | `make check-showcase` | receipts, live states, scripted interactions, exhibit completeness: every public symbol demonstrated or red; its PASS line reports the page, interaction and surface counts |
 | `make windows-x86_64` | MinGW archive; headers + consumer links (PE images linked, not executed) |
+| `make macos-arm64` | osxcross archive (aarch64-apple-darwin27, MacOSX27.0 SDK); headers + consumer links (ad-hoc signed Mach-O arm64 images linked, not executed) |
 | `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
@@ -88,9 +89,9 @@ fails `check-native`.
 ## Releases
 
 Tagged builds at
-<https://git.youssefamahmoud.com/mindfather/rmgui/releases>: five static
-library archives (native, native-san, wasm, wasm-eh, windows-x86_64),
-three showcase archives (showcase-web, the static page;
+<https://git.youssefamahmoud.com/mindfather/rmgui/releases>: six static
+library archives (native, native-san, wasm, wasm-eh, windows-x86_64,
+macos-arm64), three showcase archives (showcase-web, the static page;
 showcase-linux-x86_64, holding the desktop window `rmgui-showcase-window`
 and the scripted CLI host `rmgui-showcase`; showcase-windows-x86_64,
 holding the window app `rmgui-showcase-window.exe` only — the scripted
@@ -100,10 +101,11 @@ window needs libX11) plus `SHA256SUMS`, built by the tag run from one checkout. 
 
 ## Building
 
-`make native wasm wasm-eh native-san windows-x86_64 showcase-native
-showcase-web showcase-windows showcase-x11 showcase-win32` — one GNU
-make, one checkout, pinned toolchains in CI (`showcase-x11` also needs
-libX11's headers and pkg-config).
+`make native wasm wasm-eh native-san windows-x86_64 macos-arm64
+showcase-native showcase-web showcase-windows showcase-x11 showcase-win32`
+— one GNU make, one checkout, pinned toolchains in CI (`showcase-x11` also
+needs libX11's headers and pkg-config; `macos-arm64` needs osxcross's
+`aarch64-apple-darwin27-*` wrappers on PATH).
 `make compile-commands` writes `compile_commands.json` for clangd, with
 the staged `build/native/include` the tests and showcase include;
 `make docs` renders this README and the public headers' contract comments

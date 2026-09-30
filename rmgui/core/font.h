@@ -52,8 +52,12 @@
 
 /* Bytes of caller storage one font occupies: the exact size of the
  * library's font state rounded up to max_align_t (the archive refuses to
- * build when they disagree). */
-#define RMGUI_FONT_BYTES (sizeof(void *) == 8 ? 25120u : 20960u)
+ * build when they disagree). The 64-bit state is 25112 bytes, which
+ * max_align_t's 16-byte alignment (x86_64) rounds to 25120 and its 8-byte
+ * alignment (Apple arm64) leaves unchanged. */
+#define RMGUI_FONT_BYTES                                                   \
+    (sizeof(void *) == 8 ? (_Alignof(max_align_t) > 8 ? 25120u : 25112u)  \
+                         : 20960u)
 
 /* One font: an installed face and its glyph cache. Opaque; callers only
  * allocate it (any storage duration), pass its address and zero it. */

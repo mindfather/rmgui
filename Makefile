@@ -1,4 +1,4 @@
-# Makefile — the RMGui static library for five targets, and its checks.
+# Makefile — the RMGui static library for six targets, and its checks.
 #
 #   make native         build/native/   with cc and ar
 #   make wasm           build/wasm/     with emcc and emar; setjmp/longjmp
@@ -10,6 +10,9 @@
 #   make windows-x86_64 build/windows-x86_64/  with x86_64-w64-mingw32-gcc
 #                                       and x86_64-w64-mingw32-ar and
 #                                       RMGUI_WINDOWS_CFLAGS (KDL_STATIC_LIB)
+#   make macos-arm64    build/macos-arm64/  with aarch64-apple-darwin27-clang
+#                                       and aarch64-apple-darwin27-ar
+#                                       (osxcross), RMGUI_CFLAGS
 #   make native-san     build/native-san/  with cc and ar and
 #                                       RMGUI_SAN_CFLAGS (AddressSanitizer
 #                                       and UBSan); consumers link with
@@ -22,7 +25,7 @@
 #   make check-native-san  the consumer built from build/native-san with
 #                       RMGUI_SAN_CFLAGS and RMGUI_SAN_LDFLAGS, run with
 #                       every AddressSanitizer and UBSan report fatal
-#   make check-lib      all five archives, then the installed header set and
+#   make check-lib      all six archives, then the installed header set and
 #                       the symbol namespace of native, wasm and wasm-eh
 #   make showcase-native  build/native/rmgui-showcase: the showcase's CLI
 #                       host, a script driver that prints receipts and
@@ -79,6 +82,8 @@ WASM_AR = emar
 WASM_NM = emnm
 WINDOWS_CC = x86_64-w64-mingw32-gcc
 WINDOWS_AR = x86_64-w64-mingw32-ar
+MACOS_CC = aarch64-apple-darwin27-clang
+MACOS_AR = aarch64-apple-darwin27-ar
 NODE = node
 # The library is bytes-in and ships no font; the painter checks need one.
 # The default is the repository's own test face, never packaged: Noto Sans
@@ -92,6 +97,7 @@ N = build/native
 W = build/wasm
 E = build/wasm-eh
 X = build/windows-x86_64
+M = build/macos-arm64
 S = build/native-san
 
 # The native-san profile: the same sources for cc with AddressSanitizer and
@@ -132,6 +138,11 @@ X_LIB_OBJS = $(RMGUI_SRCS:%.c=$(X)/obj/%.o)
 X_CKDL_OBJS = $(CKDL_SRCS:%.c=$(X)/obj/%.o)
 X_HEADERS = $(addprefix $(X)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
 X_LINK = $(X)/librmgui.a $(X)/libckdl.a $(RMGUI_LDLIBS)
+
+M_LIB_OBJS = $(RMGUI_SRCS:%.c=$(M)/obj/%.o)
+M_CKDL_OBJS = $(CKDL_SRCS:%.c=$(M)/obj/%.o)
+M_HEADERS = $(addprefix $(M)/include/rmgui/,$(notdir $(RMGUI_PUBLIC_HEADERS)))
+M_LINK = $(M)/librmgui.a $(M)/libckdl.a $(RMGUI_LDLIBS)
 
 S_LIB_OBJS = $(RMGUI_SRCS:%.c=$(S)/obj/%.o)
 S_CKDL_OBJS = $(CKDL_SRCS:%.c=$(S)/obj/%.o)
@@ -228,6 +239,8 @@ wasm-eh: $(E)/librmgui.a $(E)/libckdl.a $(E_HEADERS) $(E)/rmgui.target
 
 windows-x86_64: $(X)/librmgui.a $(X)/libckdl.a $(X_HEADERS) $(X)/rmgui.target
 
+macos-arm64: $(M)/librmgui.a $(M)/libckdl.a $(M_HEADERS) $(M)/rmgui.target
+
 native-san: $(S)/librmgui.a $(S)/libckdl.a $(S_HEADERS) $(S)/rmgui.target
 
 # ------------------------------------------------------------- library
@@ -248,6 +261,10 @@ $(E)/obj/%.o: %.c rmgui.mk
 $(X)/obj/%.o: %.c rmgui.mk
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(RMGUI_CPPFLAGS) -MMD -MP -c $< -o $@
+
+$(M)/obj/%.o: %.c rmgui.mk
+	@mkdir -p $(@D)
+	$(MACOS_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -MMD -MP -c $< -o $@
 
 $(S)/obj/%.o: %.c rmgui.mk
 	@mkdir -p $(@D)
@@ -285,6 +302,14 @@ $(X)/librmgui.a: $(X_LIB_OBJS)
 $(X)/libckdl.a: $(X_CKDL_OBJS)
 	rm -f $@
 	$(WINDOWS_AR) rcs $@ $(X_CKDL_OBJS)
+
+$(M)/librmgui.a: $(M_LIB_OBJS)
+	rm -f $@
+	$(MACOS_AR) rcs $@ $(M_LIB_OBJS)
+
+$(M)/libckdl.a: $(M_CKDL_OBJS)
+	rm -f $@
+	$(MACOS_AR) rcs $@ $(M_CKDL_OBJS)
 
 $(S)/librmgui.a: $(S_LIB_OBJS)
 	rm -f $@
@@ -358,6 +383,22 @@ $(X)/include/rmgui/%.h: rmgui/effects/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(M)/include/rmgui/%.h: rmgui/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(M)/include/rmgui/%.h: rmgui/core/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(M)/include/rmgui/%.h: rmgui/elements/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(M)/include/rmgui/%.h: rmgui/effects/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(S)/include/rmgui/%.h: rmgui/%.h
 	@mkdir -p $(@D)
 	cp $< $@
@@ -387,6 +428,9 @@ $(E)/rmgui.target: $(PACKAGE_INPUTS)
 $(X)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(X) windows-x86_64 '$(WINDOWS_CC)' \
 	    '$(RMGUI_WINDOWS_CFLAGS)'
+
+$(M)/rmgui.target: $(PACKAGE_INPUTS)
+	sh tools/stage-meta.sh $(M) macos-arm64 '$(MACOS_CC)' '$(RMGUI_CFLAGS)'
 
 $(S)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(S) native-san '$(NATIVE_CC)' \
@@ -562,7 +606,7 @@ check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
 # Every archive under the strict flags, then each package's installed
 # headers (exactly the public set, each self-contained) and its symbol
 # namespace (every defined global rmgui_-prefixed).
-check-lib: native wasm wasm-eh windows-x86_64 native-san
+check-lib: native wasm wasm-eh windows-x86_64 macos-arm64 native-san
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(NATIVE_NM)' $(N)/librmgui.a
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include $(RMGUI_PUBLIC_HEADERS)
@@ -744,7 +788,7 @@ docs:
 	    doxygen Doxyfile
 	@echo "docs: build/docs/html/index.html"
 
-.PHONY: all native wasm wasm-eh windows-x86_64 native-san check-native \
+.PHONY: all native wasm wasm-eh windows-x86_64 macos-arm64 native-san check-native \
         check-wasm check-wasm-eh check-native-san check-lib \
         showcase-native showcase-web showcase-windows check-showcase \
         showcase-x11 showcase-win32 check-window \
@@ -755,6 +799,7 @@ docs:
          $(W_LIB_OBJS:.o=.d) $(W_CKDL_OBJS:.o=.d) \
          $(E_LIB_OBJS:.o=.d) $(E_CKDL_OBJS:.o=.d) \
          $(X_LIB_OBJS:.o=.d) $(X_CKDL_OBJS:.o=.d) \
+         $(M_LIB_OBJS:.o=.d) $(M_CKDL_OBJS:.o=.d) \
          $(S_LIB_OBJS:.o=.d) $(S_CKDL_OBJS:.o=.d) \
          $(N_CONFORMANCE_OBJS:.o=.d) $(W_CONFORMANCE_OBJS:.o=.d) \
          $(E_CONFORMANCE_OBJS:.o=.d) \
