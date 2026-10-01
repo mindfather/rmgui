@@ -1558,8 +1558,15 @@ static void paint_prose_selection(const line_t *line, rmgui_rect_t view,
     for (i = 0; i < line->count; ++i) {
         const fragment_t *f = &prose.fragments[line->first + i];
         const rmgui_font_t *font = font_of(f->face);
-        size_t a = start > f->at ? start - f->at : 0;
-        size_t b = end < (size_t)f->at + f->length ? end - f->at : f->length;
+        /* The selection may end before this fragment or begin past it (a
+         * drag far outside the text); clamp both offsets into the fragment
+         * so the measures stay inside f->text. */
+        size_t a = start <= (size_t)f->at ? 0
+                 : start >= (size_t)f->at + f->length ? f->length
+                 : start - f->at;
+        size_t b = end <= (size_t)f->at ? 0
+                 : end >= (size_t)f->at + f->length ? f->length
+                 : end - f->at;
         int x0, x1;
         if (a >= b)
             continue;

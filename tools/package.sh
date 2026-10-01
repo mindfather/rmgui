@@ -20,7 +20,8 @@
 #                            alone (make showcase-win32,
 #                            build/windows-x86_64)
 #   showcase-macos-arm64     rmgui-showcase, the scripted CLI host, and
-#                            rmgui-showcase-window, the Cocoa window (make
+#                            rmgui-showcase-window, the Cocoa window, bare
+#                            and as a double-clickable .app bundle (make
 #                            showcase-macos-arm64 showcase-macos-arm64-window,
 #                            build/macos-arm64)
 #   showcase-web             index.html, rmgui.js, rmgui-showcase.js and
@@ -103,6 +104,35 @@ rm -rf "$dist"
 mkdir -p "$stage/licenses"
 cp "$@" "$stage/"
 cp "$src"/licenses/* "$stage/licenses/"
+if [ "$target" = showcase-macos-arm64 ]; then
+    # The window host also ships as a double-clickable bundle: Finder
+    # launches it without a terminal, and NSHighResolutionCapable keeps the
+    # sheet 1:1 on a Retina screen. Same bytes as the bare binary beside it.
+    app="$stage/rmgui-showcase-window.app/Contents"
+    mkdir -p "$app/MacOS"
+    cp build/macos-arm64/rmgui-showcase-window \
+        "$app/MacOS/rmgui-showcase-window"
+    {
+        printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+        printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"'
+        printf ' "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        printf '<plist version="1.0">\n<dict>\n'
+        printf '\t<key>CFBundleExecutable</key>\n'
+        printf '\t<string>rmgui-showcase-window</string>\n'
+        printf '\t<key>CFBundleIdentifier</key>\n'
+        printf '\t<string>com.mindfather.rmgui-showcase-window</string>\n'
+        printf '\t<key>CFBundleName</key>\n'
+        printf '\t<string>rmgui-showcase-window</string>\n'
+        printf '\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n'
+        printf '\t<key>CFBundleShortVersionString</key>\n'
+        printf '\t<string>%s</string>\n' "$version"
+        printf '\t<key>CFBundleVersion</key>\n'
+        printf '\t<string>%s</string>\n' "$(printf '%.12s' "$commit")"
+        printf '\t<key>LSMinimumSystemVersion</key>\n\t<string>27.0</string>\n'
+        printf '\t<key>NSHighResolutionCapable</key>\n\t<true/>\n'
+        printf '</dict>\n</plist>\n'
+    } > "$app/Info.plist"
+fi
 if [ "$target" = "$lib" ]; then
     mkdir -p "$stage/include/rmgui"
     cp "$src/rmgui.target" "$stage/"
