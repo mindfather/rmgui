@@ -107,10 +107,13 @@ cp "$src"/licenses/* "$stage/licenses/"
 if [ "$target" = showcase-macos-arm64 ]; then
     # The window host also ships as a double-clickable bundle: Finder
     # launches it without a terminal, and NSHighResolutionCapable keeps the
-    # sheet 1:1 on a Retina screen. Same bytes as the bare binary beside it.
+    # sheet 1:1 on a Retina screen. The bundle's copy is a hardlink of the
+    # bare binary beside it: tar records the second name as a link to the
+    # first, so the archive carries the ~1 MiB binary once and extraction
+    # materializes both paths.
     app="$stage/rmgui-showcase-window.app/Contents"
     mkdir -p "$app/MacOS"
-    cp build/macos-arm64/rmgui-showcase-window \
+    ln "$stage/rmgui-showcase-window" \
         "$app/MacOS/rmgui-showcase-window"
     {
         printf '<?xml version="1.0" encoding="UTF-8"?>\n'
