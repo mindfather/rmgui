@@ -41,6 +41,10 @@
 #   make showcase-win32 build/windows-x86_64/rmgui-showcase-window.exe: the
 #                       showcase in a Win32 desktop window, statically
 #                       linked; it imports only system DLLs
+#   make showcase-macos-arm64-window  build/macos-arm64/rmgui-showcase-window:
+#                       the showcase in a Cocoa desktop window, linked
+#                       against the macos-arm64 archives and the Cocoa
+#                       framework
 #   make showcase-web   build/showcase-web/: the showcase as a static page
 #                       (index.html, rmgui.js, rmgui-showcase.js/.wasm,
 #                       licenses/) linked from build/wasm-eh
@@ -703,7 +707,9 @@ $(M)/rmgui-showcase: $(MS_SHOWCASE_OBJS) $(M)/librmgui.a $(M)/libckdl.a \
 # reports it (read only when these rules run); Win32 links the system DLLs
 # MinGW ships import libraries for, statically otherwise, as a GUI-subsystem
 # program with a wide-character main. Both are linked stripped (-s): each
-# showcase archive stays under the publisher's 2 MiB asset cap.
+# showcase archive stays under the publisher's 2 MiB asset cap. Cocoa is
+# Objective-C (clang infers it from .m), linked as the macOS CLI host is,
+# plus the Cocoa framework and the Objective-C runtime.
 PKG_CONFIG = pkg-config
 X11_CFLAGS = $(shell $(PKG_CONFIG) --cflags x11)
 X11_LIBS = $(shell $(PKG_CONFIG) --libs x11)
@@ -711,6 +717,8 @@ N_WINDOW_OBJS = $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/window/rmgui_host_x1
                 $(N)/showcase/faces.o
 X_WINDOW_OBJS = $(SHOWCASE_SRCS:%.c=$(X)/obj/%.o) \
                 $(X)/obj/showcase/window/rmgui_host_win32.o $(X)/obj/showcase/faces.o
+M_WINDOW_OBJS = $(SHOWCASE_SRCS:%.c=$(M)/obj/%.o) \
+                $(M)/obj/showcase/window/rmgui_host_cocoa.o $(M)/obj/showcase/faces.o
 
 $(N)/showcase/window/rmgui_host_x11.o: showcase/window/rmgui_host_x11.c $(N_HEADERS)
 	@mkdir -p $(@D)
@@ -723,6 +731,12 @@ $(X)/obj/showcase/window/rmgui_host_win32.o: showcase/window/rmgui_host_win32.c 
 	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) $(SHOWCASE_CFLAGS) -I$(X)/include \
 	    -MMD -MP -c $< -o $@
 
+$(M)/obj/showcase/window/rmgui_host_cocoa.o: showcase/window/rmgui_host_cocoa.m \
+                                             $(M_HEADERS)
+	@mkdir -p $(@D)
+	$(MACOS_CC) $(RMGUI_CFLAGS) $(SHOWCASE_CFLAGS) -I$(M)/include \
+	    -MMD -MP -c $< -o $@
+
 $(N)/rmgui-showcase-window: $(N_WINDOW_OBJS) $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) -s -o $@ $(N_WINDOW_OBJS) $(N_LINK) $(X11_LIBS)
 
@@ -730,6 +744,9 @@ $(X)/rmgui-showcase-window.exe: $(X_WINDOW_OBJS) $(X)/librmgui.a $(X)/libckdl.a 
                                 Makefile
 	$(WINDOWS_CC) -static -s -mwindows -municode -o $@ $(X_WINDOW_OBJS) $(X_LINK) \
 	    -luser32 -lgdi32 -lcomdlg32
+
+$(M)/rmgui-showcase-window: $(M_WINDOW_OBJS) $(M)/librmgui.a $(M)/libckdl.a Makefile
+	$(MACOS_CC) -o $@ $(M_WINDOW_OBJS) $(M_LINK) -framework Cocoa -lobjc
 
 # The window gate's probe: plain Xlib (no XTest) and Xfixes, which reads the
 # cursor the server shows; no library.
@@ -777,6 +794,8 @@ showcase-windows: $(X)/rmgui-showcase.exe
 
 showcase-macos-arm64: $(M)/rmgui-showcase
 
+showcase-macos-arm64-window: $(M)/rmgui-showcase-window
+
 showcase-x11: $(N)/rmgui-showcase-window
 
 showcase-win32: $(X)/rmgui-showcase-window.exe
@@ -812,7 +831,7 @@ docs:
 .PHONY: all native wasm wasm-eh windows-x86_64 macos-arm64 native-san check-native \
         check-wasm check-wasm-eh check-native-san check-lib \
         showcase-native showcase-web showcase-windows showcase-macos-arm64 check-showcase \
-        showcase-x11 showcase-win32 check-window \
+        showcase-x11 showcase-win32 showcase-macos-arm64-window check-window \
         compile-commands docs clean
 .DELETE_ON_ERROR:
 
@@ -827,6 +846,7 @@ docs:
          $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
          $(N)/showcase/window/rmgui_host_x11.d \
          $(X)/obj/showcase/window/rmgui_host_win32.d \
+         $(M)/obj/showcase/window/rmgui_host_cocoa.d \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
          $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
          $(W)/tests/stb_provider.d $(E)/tests/consumer.d \
