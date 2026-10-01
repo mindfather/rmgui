@@ -19,8 +19,9 @@
 #   showcase-windows-x86_64  rmgui-showcase-window.exe, the Win32 window,
 #                            alone (make showcase-win32,
 #                            build/windows-x86_64)
-#   showcase-macos-arm64     rmgui-showcase, the scripted CLI host, alone
-#                            (make showcase-macos-arm64,
+#   showcase-macos-arm64     rmgui-showcase, the scripted CLI host, and
+#                            rmgui-showcase-window, the Cocoa window (make
+#                            showcase-macos-arm64 showcase-macos-arm64-window,
 #                            build/macos-arm64)
 #   showcase-web             index.html, rmgui.js, rmgui-showcase.js and
 #                            rmgui-showcase.wasm (make showcase-web,
@@ -65,8 +66,8 @@ case $target in
         lib=windows-x86_64 make=showcase-win32
         set -- build/windows-x86_64/rmgui-showcase-window.exe ;;
     showcase-macos-arm64)
-        lib=macos-arm64 make=showcase-macos-arm64
-        set -- build/macos-arm64/rmgui-showcase ;;
+        lib=macos-arm64 make='showcase-macos-arm64 showcase-macos-arm64-window'
+        set -- build/macos-arm64/rmgui-showcase build/macos-arm64/rmgui-showcase-window ;;
     showcase-web)
         lib=wasm-eh make=showcase-web
         set -- build/showcase-web/index.html build/showcase-web/rmgui.js \
