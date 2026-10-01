@@ -1040,6 +1040,27 @@ done
 [ "$(sort -u "$out/doc-keyword-pixels.txt" | grep -c .)" = 2 ] ||
     fail "x-document: a keyword paints the same pixel under gruvbox-dark and solarized-light"
 
+# x-document-select: selections on the prose pane must never make the
+# painter measure past a fragment's text. The crash the macOS window host
+# reported (bus error) fired when a selection ended inside an early fragment
+# of a multi-fragment line — a mixed-face line — and `end - f->at`
+# underflowed for every later fragment. Walk the article's rows with small
+# selections (they cross fragment boundaries somewhere), then one selection
+# dragged far outside every edge (the reported drag).
+f=$out/x-document-select.txt
+set -- --page 14
+dy=-240
+while [ "$dy" -le 240 ]; do
+    set -- "$@" --pointer doc-prose --pointer "@0,$dy" --press --pointer @40,0 \
+        --release
+    dy=$((dy + 40))
+done
+set -- "$@" --pointer doc-prose --press --pointer @40,0 --pointer @-3000,2500 \
+    --pointer @2500,-3000 --pointer @0,6000 --release --receipt
+show x-document-select "$@" || fail "x-document-select did not run"
+receipt_has "$f" 1 '^rmgui-showcase: DOC pane=prose lines=[1-9][0-9]* ' ||
+    fail "x-document-select: the selections did not leave a whole prose pane"
+
 # The fonts: the interface is set in one generic class, and each class is
 # assigned a font of the showcase's table.
 # - Every class the Settings window's Interface font dropdown offers (its
