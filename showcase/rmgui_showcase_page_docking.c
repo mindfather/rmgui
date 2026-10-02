@@ -637,6 +637,8 @@ static int dock_move(int x, int y)
                 if (!rect_contains(group->rect, x, y)) {
                     x = group->strip.x + group->strip.w / 2;
                     y = group->strip.y + group->strip.h / 2;
+                    insertion_slot = over;
+                    insertion_index = (group->count + 1) / 2;
                 } else if (rect_contains(group->strip, x, y)) {
                     for (j = 0; j < group->count; ++j) {
                         rmgui_rect_t tab = tab_rect(group, j);
@@ -656,6 +658,8 @@ static int dock_move(int x, int y)
                         rect_contains(w.title, x, y)) {
                         x = group->strip.x + group->strip.w / 2;
                         y = group->strip.y + group->strip.h / 2;
+                        insertion_slot = over;
+                        insertion_index = (group->count + 1) / 2;
                     }
                 }
             }

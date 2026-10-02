@@ -1655,6 +1655,45 @@ awk '
     END { exit (!bad && receipt==2 && marker_x==console_right) ? 0 : 1 }
 ' "$out/x-dock-reorder-preview.txt" ||
     fail "x-dock: rightward insertion marker disagrees with committed order"
+show x-dock-title-preview --page "$dock_page" --mods ctrl \
+    --drag dock-title-project dock-tab-editor --mods none \
+    --click dock-tab-editor --mods ctrl --pointer dock-title-editor --press \
+    --pointer @12,0 --receipt --release --receipt ||
+    fail "x-dock: own-title hover reorder gesture failed"
+awk '
+    /^rmgui-showcase: DOCK canvas=/ {
+        ++receipt
+        if (receipt==1) {
+            if ($0 !~ / drag=editor preview=TAB / || $0 !~ / index=1 /) bad=1
+            for (i=1;i<=NF;i++) if ($i~/^prect=/) {
+                split(substr($i,7), marker, ","); marker_x=marker[1]
+            }
+        }
+        if (receipt==2 && $0 !~ / last=commit:editor:dock$/) bad=1
+    }
+    /^rmgui-showcase: DOCK window=console / {
+        if (receipt==1)
+            for (i=1;i<=NF;i++) if ($i~/^tab=/) {
+                split(substr($i,5), tab, ","); console_x=tab[1]
+            }
+    }
+    /^rmgui-showcase: DOCK window=project / {
+        if (receipt==1)
+            for (i=1;i<=NF;i++) if ($i~/^tab=/) {
+                split(substr($i,5), tab, ","); project_right=tab[1]+tab[3]
+            }
+        if (receipt==2 && $6!="index=0") bad=1
+    }
+    /^rmgui-showcase: DOCK window=editor / {
+        if (receipt==2 && $6!="index=1") bad=1
+    }
+    END {
+        exit (!bad && receipt==2 && project_right<console_x &&
+              marker_x==console_x) ? 0 : 1
+    }
+' "$out/x-dock-title-preview.txt" ||
+    fail "x-dock: own-title insertion marker disagrees with committed order"
+
 
 show x-dock-preview --page "$dock_page" --mods ctrl --pointer dock-title-project --press \
     --pointer dock-tab-editor --receipt ||
