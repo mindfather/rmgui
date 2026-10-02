@@ -73,7 +73,7 @@ static struct {
     int arranged;         /* the last arrange() published geometry */
     int tab_height, tab_gap, tab_width[PANELS];
     uint64_t tab_style_generation;
-    unsigned tab_font_generation;
+    uint8_t tab_font_id;  /* class_font[interface_class] at measurement */
     int tab_scale, tab_metrics_ready;
     grab_kind_t grab;
     uint64_t grab_id;     /* pressed tab, dock token, or frame panel id */
@@ -195,7 +195,7 @@ static int tab_metrics(void)
     int i, j;
     if (dk.tab_metrics_ready &&
         dk.tab_style_generation == g.style_generation &&
-        dk.tab_font_generation == g.font_generation &&
+        dk.tab_font_id == g.class_font[g.interface_class] &&
         dk.tab_scale == g.scale_percent)
         return 0;
     dk.tab_metrics_ready = 0;
@@ -218,7 +218,7 @@ static int tab_metrics(void)
     if (dk.tab_height <= 0)
         return -1;
     dk.tab_style_generation = g.style_generation;
-    dk.tab_font_generation = g.font_generation;
+    dk.tab_font_id = g.class_font[g.interface_class];
     dk.tab_scale = g.scale_percent;
     dk.tab_metrics_ready = 1;
     return 0;
@@ -611,6 +611,8 @@ static int dock_press(int x, int y, const rmgui_input_t *in)
 static int dock_move(int x, int y)
 {
     if (dk.grab == GRAB_DOCK) {
+        int insertion_slot = -1;
+        int insertion_index = -1;
         if ((g.pointer_mods & RMGUI_INPUT_MOD_CTRL) == 0) {
             let_go();
             set_last("cancel:ctrl-release", NULL);
@@ -641,6 +643,8 @@ static int dock_move(int x, int y)
                         if (x < tab.x + tab.w / 2)
                             break;
                     }
+                    insertion_slot = over;
+                    insertion_index = j;
                     x = group->strip.x +
                         (int)((int64_t)group->strip.w * j / group->count);
                     if (x >= group->strip.x + group->strip.w)
@@ -664,7 +668,8 @@ static int dock_move(int x, int y)
             if (SHOW(rmgui_dock_window)(&dk.dock, dk.preview.target,
                                          &target) == 0) {
                 const rmgui_dock_node_t *group = &dk.dock.nodes[target.group];
-                int at = dk.preview.index;
+                int at = target.group == insertion_slot
+                             ? insertion_index : dk.preview.index;
                 rmgui_rect_t face = tab_rect(group,
                     at < group->count ? at : group->count - 1);
                 int mark_x = at < group->count ? face.x : face.x + face.w;

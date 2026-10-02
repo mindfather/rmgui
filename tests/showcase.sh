@@ -1609,6 +1609,53 @@ grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=2 ac
     "$out/x-dock-style-drop.txt" ||
     fail "x-dock: styled tab hit and model insertion index disagree"
 
+show x-dock-font-first --font serif --page "$dock_page" --receipt ||
+    fail "x-dock: serif font before page failed"
+show x-dock-font-after --page "$dock_page" --font serif --receipt ||
+    fail "x-dock: serif font after page failed"
+awk -v boot="$out/x-dock-boot.txt" -v first="$out/x-dock-font-first.txt" '
+    /^rmgui-showcase: DOCK window=project / {
+        for (i=1;i<=NF;i++) if ($i~/^tab=/) {
+            split(substr($i,5), tab, ",")
+            if (FILENAME==boot) default_w=tab[3]
+            else if (FILENAME==first) first_w=tab[3]
+            else after_w=tab[3]
+        }
+    }
+    END { exit (default_w>0 && first_w>0 && first_w!=default_w &&
+                first_w==after_w) ? 0 : 1 }
+' "$out/x-dock-boot.txt" "$out/x-dock-font-first.txt" \
+    "$out/x-dock-font-after.txt" ||
+    fail "x-dock: switching interface font after entering left TAB metrics stale"
+show x-dock-reorder-preview --page "$dock_page" --mods ctrl \
+    --pointer dock-title-editor --press --pointer dock-tab-console \
+    --receipt --release --receipt ||
+    fail "x-dock: same-group rightward reorder gesture failed"
+awk '
+    /^rmgui-showcase: DOCK canvas=/ {
+        ++receipt
+        if (receipt==1) {
+            if ($0 !~ / drag=editor preview=TAB / || $0 !~ / index=1 /) bad=1
+            for (i=1;i<=NF;i++) if ($i~/^prect=/) {
+                split(substr($i,7), marker, ","); marker_x=marker[1]
+            }
+        }
+        if (receipt==2 && $0 !~ / last=commit:editor:dock$/) bad=1
+    }
+    /^rmgui-showcase: DOCK window=console / {
+        if (receipt==1)
+            for (i=1;i<=NF;i++) if ($i~/^tab=/) {
+                split(substr($i,5), tab, ","); console_right=tab[1]+tab[3]
+            }
+        if (receipt==2 && $6!="index=0") bad=1
+    }
+    /^rmgui-showcase: DOCK window=editor / {
+        if (receipt==2 && $6!="index=1") bad=1
+    }
+    END { exit (!bad && receipt==2 && marker_x==console_right) ? 0 : 1 }
+' "$out/x-dock-reorder-preview.txt" ||
+    fail "x-dock: rightward insertion marker disagrees with committed order"
+
 show x-dock-preview --page "$dock_page" --mods ctrl --pointer dock-title-project --press \
     --pointer dock-tab-editor --receipt ||
     fail "x-dock: preview failed"

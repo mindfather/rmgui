@@ -99,7 +99,7 @@ static int client_w, client_h;
 static int want_frame = 1;
 static int want_resize;
 static int tracking_leave;
-static int primary_capture;
+static int primary_capture, middle_capture;
 static int wheel_x_remainder, wheel_y_remainder;
 static WCHAR high_surrogate;
 
@@ -769,24 +769,32 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
         if (message == WM_LBUTTONDOWN) {
+            if (!middle_capture)
+                SetCapture(window);
             primary_capture = 1;
-            SetCapture(window);
         }
         rmgui_showcase_pointer_mods(pointer_mods(wparam));
         rmgui_showcase_pointer_button(x, y, message == WM_LBUTTONDOWN);
         if (message == WM_LBUTTONUP) {
             primary_capture = 0;
-            ReleaseCapture();
+            if (!middle_capture)
+                ReleaseCapture();
         }
         want_frame = 1;
         return 0;
     case WM_MBUTTONDOWN:
     case WM_MBUTTONUP:
-        if (message == WM_MBUTTONDOWN)
-            SetCapture(window);
-        else
-            ReleaseCapture();
+        if (message == WM_MBUTTONDOWN) {
+            if (!primary_capture)
+                SetCapture(window);
+            middle_capture = 1;
+        }
         rmgui_showcase_pointer_middle(x, y, message == WM_MBUTTONDOWN);
+        if (message == WM_MBUTTONUP) {
+            middle_capture = 0;
+            if (!primary_capture)
+                ReleaseCapture();
+        }
         want_frame = 1;
         return 0;
     case WM_RBUTTONUP:
@@ -804,9 +812,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         want_frame = 1;
         return 0;
     case WM_CAPTURECHANGED:
-        if (primary_capture && (HWND)lparam != window) {
-            primary_capture = 0;
-            (void)rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
+        if ((primary_capture || middle_capture) && (HWND)lparam != window) {
+            if (primary_capture)
+                rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
+            primary_capture = middle_capture = 0;
             rmgui_showcase_pointer_leave();
             want_frame = 1;
         }
