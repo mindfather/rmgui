@@ -150,10 +150,13 @@ typedef struct {
  * Lifecycle. The sheet is `width` x `height` device px, laid out and painted
  * at UI scale `scale_percent` (device px per 100 logical px, 100..400): the
  * UI keeps its physical size on a denser screen. width/height <= 0 select
- * the default sheet, 1180x760 logical; a size is clamped up to the minimum,
- * 720x520 logical rounded up to device px, and down to 5120x2880 device px.
- * init returns -1 on a scale out of range; resize refuses one with -1 and
- * keeps the current sheet, as it does on a failed re-arrangement. Scale and
+ * the default sheet, 1180x760 logical; a smaller size is clamped up to the
+ * minimum, 720x520 logical rounded up to device px. A width over 8192 or a
+ * height over 4608 device px is refused, never clamped: init returns -1,
+ * and resize returns -1 and keeps the current sheet and scale untouched,
+ * with the diagnostic naming the requested and maximum sizes. init returns
+ * -1 on a scale out of range; resize refuses one with -1 and keeps the
+ * current sheet, as it does on a failed re-arrangement. Scale and
  * size change together so a host moved to another screen re-lays out once.
  */
 int rmgui_showcase_init(int width, int height, int scale_percent);
@@ -456,7 +459,16 @@ const char *rmgui_showcase_desktop_line(int index);
 /*
  * The DOCKING page's dock model as the last frame arranged it: count lines,
  * 0 off the page. Line 0 is the canvas, the model counters and the drag in
- * flight; one line per panel follows (a closed panel's is present=0).
+ * flight (drag=tab:<panel> for one panel, block:<panel> for its whole
+ * group; prect is the painted drop marker). One line per panel follows (a
+ * closed panel's is present=0, its rects zero, aspect=-): its membership;
+ * frame, the exact floating frame; header, its group's sole header (the
+ * model strip); title, a lone panel's WINDOW title, else zero; tab, its TAB
+ * face in a group of several, else zero; content, the model's allocation
+ * below the header before chrome; client, the chrome's content box clipped
+ * to the canvas; fit, the viewport its content paints and takes input in,
+ * the client fitted to aspect=<w>:<h> (- when unlocked, fit == client); and
+ * for the visible panel the content's own fixture record.
  */
 int rmgui_showcase_dock_count(void);
 const char *rmgui_showcase_dock_line(int index);

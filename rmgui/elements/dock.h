@@ -35,11 +35,13 @@ typedef struct {
     rmgui_rect_t rect, strip, content, splitter; /* Arranged, viewport-clipped. */
 } rmgui_dock_node_t;
 
-/* One window's membership and latest arranged position. */
+/* One window's membership, allocated content before chrome, per-ID aspect
+ * lock, and latest arranged tab (zero rectangle for a singleton). */
 typedef struct {
     uint8_t group, index, active, floating;
     uint32_t z;
     rmgui_rect_t frame, tab, content;
+    uint32_t aspect_width, aspect_height; /* Zero/zero means unlocked. */
 } rmgui_dock_window_t;
 
 /* A potential drag destination; valid only while model generation is unchanged. */
@@ -58,12 +60,16 @@ typedef struct {
     uint8_t window_count;
     uint32_t generation, z_top;
     rmgui_rect_t viewport;
-    int tab_height, splitter_width;
+    int title_height, tab_height, splitter_width;
     rmgui_size_t minimum;
     struct {
         uint64_t id;
+        uint32_t width, height;
+    } aspects[RMGUI_DOCK_MAX_WINDOWS];
+    struct {
+        uint64_t id;
         uint32_t generation;
-        uint8_t held, preview_valid;
+        uint8_t held, preview_valid, group;
         rmgui_dock_preview_t preview;
     } drag;
 } rmgui_dock_t;
@@ -82,6 +88,14 @@ int rmgui_dock_add(rmgui_dock_t *self, uint64_t id, uint64_t target,
 int rmgui_dock_move(rmgui_dock_t *self, uint64_t id, uint64_t target,
                     rmgui_dock_placement_t placement, uint8_t index,
                     rmgui_rect_t frame);
+/* Move the entire group containing source_id, preserving member order and
+ * active selection. TAB merges at index (or appends at NONE); self TAB
+ * succeeds unchanged, other self destinations refuse unchanged. FLOAT uses
+ * a positive frame. TAB target 0 docks into an empty root. Refused moves
+ * leave the entire model unchanged. */
+int rmgui_dock_move_group(rmgui_dock_t *self, uint64_t source_id,
+                          uint64_t target, rmgui_dock_placement_t placement,
+                          uint8_t index, rmgui_rect_t frame);
 /* Remove ID, collapsing empty groups and their parent splits. 0, or -1 unchanged. */
 int rmgui_dock_remove(rmgui_dock_t *self, uint64_t id);
 /* Make ID its group's active tab. 0, or -1 unchanged for missing ID. */
@@ -92,19 +106,37 @@ int rmgui_dock_raise(rmgui_dock_t *self, uint64_t id);
  * edges), suitable for frames returned by rmgui_window_frame_drag. 0 or -1
  * unchanged on invalid frame or docked/missing ID. */
 int rmgui_dock_float_frame(rmgui_dock_t *self, uint64_t id, rmgui_rect_t frame);
+/* Lock one ID's content viewport to width:height; 0:0 unlocks. Mixed zero,
+ * missing ID, or invalid ratio returns -1 without changing the model. */
+int rmgui_dock_aspect(rmgui_dock_t *self, uint64_t id,
+                       uint32_t width, uint32_t height);
+/* Fit the window's locked viewport centrally inside its actual visible client
+ * box, after the caller applies style/chrome insets. Client must be a
+ * nonnegative representable rectangle. Unlocked IDs return client unchanged;
+ * -1 leaves out unchanged. Locked dimensions use the largest whole multiple
+ * of the reduced width:height pair that fits; if too small, both are zero.
+ * Centering offsets round down. */
+int rmgui_dock_content_fit(const rmgui_dock_t *self, uint64_t id,
+                            rmgui_rect_t client, rmgui_rect_t *out);
 /* Arrange docked tree inside viewport and each float intersected with it;
- * nonpositive extents become zero. tab_height/splitter_width/minimum negative
- * components count as zero. Return -1 unchanged for an unrepresentable
- * viewport; otherwise 0. A changed viewport or metric invalidates an old
- * drag preview but preserves its source and membership. */
+ * nonpositive extents become zero. A single-member group reserves only
+ * title_height, a multi-member group reserves only tab_height. Negative
+ * metrics/minimum components count as zero. Return -1 unchanged for an
+ * unrepresentable viewport; otherwise 0. A changed viewport or metric
+ * invalidates an old drag preview but preserves its source and membership. */
 int rmgui_dock_arrange(rmgui_dock_t *self, rmgui_rect_t viewport,
-                       int tab_height, int splitter_width, rmgui_size_t minimum);
+                       int title_height, int tab_height, int splitter_width,
+                       rmgui_size_t minimum);
 /* Copy occupied node at slot; 0 on success, -1 for unused/out-of-range. */
 int rmgui_dock_node(const rmgui_dock_t *self, uint8_t slot, rmgui_dock_node_t *out);
 /* Resolve ID's membership/geometry; 0 on success, -1 for missing ID. */
 int rmgui_dock_window(const rmgui_dock_t *self, uint64_t id, rmgui_dock_window_t *out);
-/* Start a tab drag without changing membership; 0 or -1 for missing ID. */
+/* Start a drag of this ID alone without changing membership; -1 for missing ID. */
 int rmgui_dock_drag_begin(rmgui_dock_t *self, uint64_t id);
+/* Start a whole-group drag using any member ID and the same hover/commit/
+ * cancel token. Return 0 on success, -1 for a NULL model or missing ID;
+ * membership is unchanged. */
+int rmgui_dock_drag_begin_group(rmgui_dock_t *self, uint64_t id);
 /* Classify pointer against arranged groups, frontmost float first. A blank
  * empty root offers TAB with target 0; elsewhere outside groups gives FLOAT,
  * clamped wholly into the viewport with source/minimum-derived dimensions.

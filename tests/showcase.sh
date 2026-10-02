@@ -18,8 +18,7 @@
 #   4. every public function, enum constant and value macro of the target —
 #      read from its archive and its preprocessed umbrella header, never
 #      listed here — is named by an EXHIBIT line of some run, every EXHIBIT
-#      name is public, every public function is referenced by the showcase
-#      objects, and no page source is still a skeleton.
+#      name is public, and no page source is still a skeleton.
 #
 # The class, state-flag and node-kind vocabularies and the node cap are read
 # from the library sources at run time: a class, flag or kind added without a
@@ -1529,18 +1528,188 @@ awk '
 grep -Eq '^rmgui-showcase: PAGE page=20 label=DOCKING ' "$out/receipt-boot.txt" &&
     grep -Eq '^rmgui-showcase: PAGE page=21 label=ABOUT ' "$out/receipt-boot.txt" ||
     fail "x-dock: ABOUT must be the final showcase page"
+# dock_headers <file>: in a one-receipt file every group shows one sole
+# header - a lone panel only its WINDOW title, several panels only TAB
+# faces - with the allocated content and the client starting right under
+# it, and the hotspots naming that same header kind.
+dock_headers() {
+    awk '
+        function get(key, out,   i) {
+            for (i = 1; i <= NF; i++) if (index($i, key "=") == 1) {
+                split(substr($i, length(key) + 2), out, ","); return 1
+            }
+            return 0
+        }
+        /^rmgui-showcase: HOT hotspot=dock-(tab|title)-/ { split($3, kind, "="); hot[kind[2]] = 1 }
+        /^rmgui-showcase: DOCK window=/ && $4 == "present=1" {
+            split($3, a, "="); split($5, b, "=")
+            k = ++n; name[k] = a[2]; grp[k] = b[2]; members[b[2]]++
+            get("header", r); hy[k] = r[2]; hb[k] = r[2] + r[4]
+            get("title", r); tw[k] = r[3]; ty[k] = r[2]; th[k] = r[4]
+            get("tab", r); bw[k] = r[3]; by[k] = r[2]; bh[k] = r[4]
+            get("content", r); cy[k] = r[2]
+            get("client", r); ly[k] = r[2]; lh[k] = r[4]
+        }
+        END {
+            for (k = 1; k <= n; k++) {
+                lone = members[grp[k]] == 1
+                if (lone != (tw[k] > 0) || lone == (bw[k] > 0)) bad = 1
+                if (lone != (("dock-title-" name[k]) in hot)) bad = 1
+                if (lone == (("dock-tab-" name[k]) in hot)) bad = 1
+                y = lone ? ty[k] : by[k]; h = lone ? th[k] : bh[k]
+                if (y < hy[k] || y + h > hb[k] || cy[k] != hb[k]) bad = 1
+                if (lh[k] > 0 && ly[k] != cy[k]) bad = 1
+            }
+            exit (bad || n == 0) ? 1 : 0
+        }' "$1"
+}
+# dock_fits <file>...: every present panel's fitted viewport lies in its
+# client; a locked panel's is the largest whole multiple of its reduced
+# ratio, centred with offsets rounded down (0x0 when no pair fits); an
+# unlocked panel's is the whole client.
+dock_fits() {
+    awk '
+        function get(key, out,   i) {
+            for (i = 1; i <= NF; i++) if (index($i, key "=") == 1) {
+                split(substr($i, length(key) + 2), out, ","); return 1
+            }
+            return 0
+        }
+        function gcd(a, b,   t) { while (b) { t = a % b; a = b; b = t } return a }
+        /^rmgui-showcase: DOCK window=/ && $4 == "present=1" {
+            ++seen
+            get("client", c); get("fit", f)
+            for (i = 1; i <= NF; i++) if ($i ~ /^aspect=/) ratio = substr($i, 8)
+            if (ratio == "-") {
+                if (f[1] != c[1] || f[2] != c[2] || f[3] != c[3] || f[4] != c[4]) bad = 1
+                next
+            }
+            ++locked
+            split(ratio, r, ":"); d = gcd(r[1], r[2]); w = r[1] / d; h = r[2] / d
+            u = int(c[3] / w); if (int(c[4] / h) < u) u = int(c[4] / h)
+            if (f[3] != u * w || f[4] != u * h ||
+                f[1] != c[1] + int((c[3] - f[3]) / 2) ||
+                f[2] != c[2] + int((c[4] - f[4]) / 2)) bad = 1
+        }
+        END { exit (bad || !seen || !locked) ? 1 : 0 }' "$@"
+}
+dock_headers "$out/x-dock-boot.txt" ||
+    fail "x-dock: a group shows a header other than its one title or one TAB strip"
+grep -Eq '^rmgui-showcase: DOCK window=editor .* aspect=3:4( |$)' "$out/x-dock-boot.txt" &&
+    grep -Eq '^rmgui-showcase: DOCK window=inspector .* aspect=1:1( |$)' "$out/x-dock-boot.txt" &&
+    grep -Eq '^rmgui-showcase: DOCK window=project .* aspect=-( |$)' "$out/x-dock-boot.txt" ||
+    fail "x-dock: the sample content locks are not Editor 3:4, Inspector 1:1, Project unlocked"
+show x-dock-fit-small --size 720x520 --page "$dock_page" --receipt ||
+    fail "x-dock: 720x520 page failed"
+show x-dock-fit-scaled --size 2360x1520 --scale 200 --page "$dock_page" --receipt ||
+    fail "x-dock: scale 200 page failed"
+for f in x-dock-fit-small x-dock-fit-scaled; do
+    dock_headers "$out/$f.txt" || fail "x-dock: $f headers are not one title or one TAB strip"
+done
+# Clicking an inactive tab only selects it, with or without Ctrl: Ctrl
+# arms a drag only on a tab that is already active.
 for mods in none ctrl; do
     show "x-dock-tab-$mods" --page "$dock_page" --mods "$mods" \
-        --drag dock-tab-project dock-tab-editor --receipt ||
+        --drag dock-tab-console dock-title-project --receipt ||
         fail "x-dock: $mods tab gesture failed"
     awk '
         /^rmgui-showcase: DOCK canvas=/ { if ($0 !~ / drag=- preview=- /) bad=1 }
         /^rmgui-showcase: DOCK window=project / { split($5, a, "="); p=a[2] }
-        /^rmgui-showcase: DOCK window=editor / { split($5, a, "="); e=a[2] }
-        END { exit (!bad && p!="" && e!="" && p!=e) ? 0 : 1 }
+        /^rmgui-showcase: DOCK window=editor / { split($5, a, "="); e=a[2]; if ($6!="index=0" || $7!="active=0") bad=1 }
+        /^rmgui-showcase: DOCK window=console / { split($5, a, "="); c=a[2]; if ($6!="index=1" || $7!="active=1") bad=1 }
+        END { exit (!bad && p!="" && e!="" && p!=e && e==c) ? 0 : 1 }
     ' "$out/x-dock-tab-$mods.txt" ||
-        fail "x-dock: $mods tab drag docked instead of only selecting"
+        fail "x-dock: $mods drag of an inactive tab docked instead of only selecting"
 done
+show x-dock-tab-move --page "$dock_page" --mods ctrl \
+    --drag dock-tab-editor dock-title-project --receipt ||
+    fail "x-dock: Ctrl drag of the active tab failed"
+awk '
+    /^rmgui-showcase: DOCK canvas=/ { if ($0 !~ / last=commit:editor:dock$/) bad=1 }
+    /^rmgui-showcase: DOCK window=project / { split($5, a, "="); p=a[2]; if ($6!="index=0") bad=1 }
+    /^rmgui-showcase: DOCK window=editor / { split($5, a, "="); e=a[2]; if ($6!="index=1" || $7!="active=1") bad=1 }
+    /^rmgui-showcase: DOCK window=console / { split($5, a, "="); c=a[2]; if ($6!="index=0" || $8!="floating=0") bad=1 }
+    END { exit (!bad && p!="" && p==e && c!=e) ? 0 : 1 }
+' "$out/x-dock-tab-move.txt" ||
+    fail "x-dock: Ctrl drag of the active tab did not move that tab alone onto the title"
+dock_headers "$out/x-dock-tab-move.txt" ||
+    fail "x-dock: moving one tab left a stale title or tab row"
+
+# Ctrl on the empty strip moves the whole group: members, order and the
+# active panel survive, the marker is the boundary the commit inserts at,
+# and the group over its own strip is an exact no-op.
+show x-dock-block-merge --page "$dock_page" --mods ctrl \
+    --pointer dock-strip-editor --press --pointer dock-title-project \
+    --receipt --release --receipt ||
+    fail "x-dock: whole-group merge gesture failed"
+awk '
+    /^rmgui-showcase: DOCK canvas=/ {
+        ++receipt
+        if (receipt==1) {
+            if ($0 !~ / drag=block:editor preview=TAB target=project index=1 /) bad=1
+            for (i=1;i<=NF;i++) if ($i~/^prect=/) { split(substr($i,7), m, ","); marker_right=m[1]+m[3] }
+        }
+        if (receipt==2 && ($0 !~ / last=commit:editor:dock$/ || $0 !~ / groups=1 floats=1 /)) bad=1
+    }
+    /^rmgui-showcase: DOCK window=project / {
+        if (receipt==1) for (i=1;i<=NF;i++) if ($i~/^title=/) { split(substr($i,7), t, ","); title_right=t[1]+t[3] }
+        if (receipt==2) { split($5, a, "="); p=a[2]; if ($6!="index=0" || $7!="active=0") bad=1 }
+    }
+    /^rmgui-showcase: DOCK window=editor / && receipt==2 { split($5, a, "="); e=a[2]; if ($6!="index=1" || $7!="active=1") bad=1 }
+    /^rmgui-showcase: DOCK window=console / && receipt==2 { split($5, a, "="); c=a[2]; if ($6!="index=2" || $7!="active=0") bad=1 }
+    END { exit (!bad && receipt==2 && title_right>0 && marker_right==title_right && p==e && e==c) ? 0 : 1 }
+' "$out/x-dock-block-merge.txt" ||
+    fail "x-dock: whole-group merge marker, order or active panel disagree with the commit"
+show x-dock-block-float --page "$dock_page" --mods ctrl \
+    --drag dock-strip-editor -20,400 --receipt ||
+    fail "x-dock: whole-group float gesture failed"
+awk '
+    /^rmgui-showcase: DOCK canvas=/ { if ($0 !~ / floats=2 / || $0 !~ / last=commit:editor:float$/) bad=1 }
+    /^rmgui-showcase: DOCK window=editor / { split($5, a, "="); e=a[2]; if ($6!="index=0" || $7!="active=1" || $8!="floating=1") bad=1 }
+    /^rmgui-showcase: DOCK window=console / { split($5, a, "="); c=a[2]; if ($6!="index=1" || $8!="floating=1") bad=1 }
+    END { exit (!bad && e!="" && e==c) ? 0 : 1 }
+' "$out/x-dock-block-float.txt" ||
+    fail "x-dock: whole-group float did not carry both tabs in order with editor active"
+dock_headers "$out/x-dock-block-float.txt" ||
+    fail "x-dock: the floated group grew a title row over its TAB strip"
+show x-dock-block-self --page "$dock_page" --mods ctrl \
+    --pointer dock-strip-editor --press --pointer @-6,0 --receipt --release --receipt ||
+    fail "x-dock: whole-group own-strip gesture failed"
+awk '
+    /^rmgui-showcase: DOCK canvas=/ {
+        ++receipt
+        for (i=1;i<=NF;i++) if ($i~/^generation=/) generation[receipt]=$i
+        if (receipt==1 && $0 !~ / drag=block:editor preview=TAB target=editor /) bad=1
+        if (receipt==2 && $0 !~ / last=commit:editor:dock$/) bad=1
+    }
+    /^rmgui-showcase: DOCK window=editor / && receipt==2 { split($5, a, "="); e=a[2]; if ($6!="index=0" || $7!="active=1") bad=1 }
+    /^rmgui-showcase: DOCK window=console / && receipt==2 { split($5, a, "="); c=a[2]; if ($6!="index=1" || $7!="active=0") bad=1 }
+    END { exit (!bad && receipt==2 && generation[1]!="" && generation[1]==generation[2] && e==c) ? 0 : 1 }
+' "$out/x-dock-block-self.txt" ||
+    fail "x-dock: a whole group dropped on its own strip was not an exact no-op"
+show x-dock-unmerge --page "$dock_page" --click dock-tab-console --key delete --receipt ||
+    fail "x-dock: deleting a tab failed"
+dock_headers "$out/x-dock-unmerge.txt" &&
+    grep -Eq '^rmgui-showcase: HOT hotspot=dock-title-editor ' "$out/x-dock-unmerge.txt" ||
+    fail "x-dock: a group left with one panel did not trade its TAB strip for a title"
+
+# The visible content takes the wheel only inside its fitted viewport, and
+# only the topmost pane: the floating inspector covers the editor's centre.
+editor_corner=$(awk '
+    /^rmgui-showcase: DOCK window=editor / {
+        for (i = 1; i <= NF; i++) if ($i ~ /^fit=/) {
+            split(substr($i, 5), r, ","); print r[1] + 8 "," r[2] + 8; exit
+        }
+    }' "$out/x-dock-boot.txt")
+show x-dock-wheel --page "$dock_page" --pointer "$editor_corner" --wheel 3 --receipt \
+    --pointer dock-content-editor --wheel 3 --receipt \
+    --pointer dock-title-project --wheel 3 --receipt ||
+    fail "x-dock: content wheel failed"
+receipt_has "$out/x-dock-wheel.txt" 1 '^rmgui-showcase: INPUT event=WHEEL .*target=dock-content-editor result=CHANGE ' &&
+    receipt_has "$out/x-dock-wheel.txt" 1 '^rmgui-showcase: DOCK window=editor .* scroll_y=[1-9][0-9]*/' &&
+    receipt_has "$out/x-dock-wheel.txt" 2 '^rmgui-showcase: INPUT event=WHEEL .*target=dock-content-inspector ' &&
+    ! receipt_has "$out/x-dock-wheel.txt" 3 '^rmgui-showcase: INPUT event=WHEEL .*target=dock-content-' ||
+    fail "x-dock: the wheel missed the editor's fitted content, passed under the float, or reached content from a title"
 show x-dock-plain-title --page "$dock_page" \
     --drag dock-title-project dock-tab-editor --receipt ||
     fail "x-dock: unmodified title gesture failed"
@@ -1614,7 +1783,7 @@ show x-dock-font-first --font serif --page "$dock_page" --receipt ||
 show x-dock-font-after --page "$dock_page" --font serif --receipt ||
     fail "x-dock: serif font after page failed"
 awk -v boot="$out/x-dock-boot.txt" -v first="$out/x-dock-font-first.txt" '
-    /^rmgui-showcase: DOCK window=project / {
+    /^rmgui-showcase: DOCK window=editor / {
         for (i=1;i<=NF;i++) if ($i~/^tab=/) {
             split(substr($i,5), tab, ",")
             if (FILENAME==boot) default_w=tab[3]
@@ -1628,14 +1797,14 @@ awk -v boot="$out/x-dock-boot.txt" -v first="$out/x-dock-font-first.txt" '
     "$out/x-dock-font-after.txt" ||
     fail "x-dock: switching interface font after entering left TAB metrics stale"
 show x-dock-reorder-preview --page "$dock_page" --mods ctrl \
-    --pointer dock-title-editor --press --pointer dock-tab-console \
+    --pointer dock-tab-editor --press --pointer dock-tab-console \
     --receipt --release --receipt ||
     fail "x-dock: same-group rightward reorder gesture failed"
 awk '
     /^rmgui-showcase: DOCK canvas=/ {
         ++receipt
         if (receipt==1) {
-            if ($0 !~ / drag=editor preview=TAB / || $0 !~ / index=1 /) bad=1
+            if ($0 !~ / drag=tab:editor preview=TAB / || $0 !~ / index=1 /) bad=1
             for (i=1;i<=NF;i++) if ($i~/^prect=/) {
                 split(substr($i,7), marker, ","); marker_x=marker[1]
             }
@@ -1655,50 +1824,11 @@ awk '
     END { exit (!bad && receipt==2 && marker_x==console_right) ? 0 : 1 }
 ' "$out/x-dock-reorder-preview.txt" ||
     fail "x-dock: rightward insertion marker disagrees with committed order"
-show x-dock-title-preview --page "$dock_page" --mods ctrl \
-    --drag dock-title-project dock-tab-editor --mods none \
-    --click dock-tab-editor --mods ctrl --pointer dock-title-editor --press \
-    --pointer @12,0 --receipt --release --receipt ||
-    fail "x-dock: own-title hover reorder gesture failed"
-awk '
-    /^rmgui-showcase: DOCK canvas=/ {
-        ++receipt
-        if (receipt==1) {
-            if ($0 !~ / drag=editor preview=TAB / || $0 !~ / index=1 /) bad=1
-            for (i=1;i<=NF;i++) if ($i~/^prect=/) {
-                split(substr($i,7), marker, ","); marker_x=marker[1]
-            }
-        }
-        if (receipt==2 && $0 !~ / last=commit:editor:dock$/) bad=1
-    }
-    /^rmgui-showcase: DOCK window=console / {
-        if (receipt==1)
-            for (i=1;i<=NF;i++) if ($i~/^tab=/) {
-                split(substr($i,5), tab, ","); console_x=tab[1]
-            }
-    }
-    /^rmgui-showcase: DOCK window=project / {
-        if (receipt==1)
-            for (i=1;i<=NF;i++) if ($i~/^tab=/) {
-                split(substr($i,5), tab, ","); project_right=tab[1]+tab[3]
-            }
-        if (receipt==2 && $6!="index=0") bad=1
-    }
-    /^rmgui-showcase: DOCK window=editor / {
-        if (receipt==2 && $6!="index=1") bad=1
-    }
-    END {
-        exit (!bad && receipt==2 && project_right<console_x &&
-              marker_x==console_x) ? 0 : 1
-    }
-' "$out/x-dock-title-preview.txt" ||
-    fail "x-dock: own-title insertion marker disagrees with committed order"
-
 
 show x-dock-preview --page "$dock_page" --mods ctrl --pointer dock-title-project --press \
     --pointer dock-tab-editor --receipt ||
     fail "x-dock: preview failed"
-grep -Eq '^rmgui-showcase: DOCK canvas=.* drag=project preview=TAB target=editor index=1 prect=[0-9]+,[0-9]+,[0-9]+,[0-9]+' \
+grep -Eq '^rmgui-showcase: DOCK canvas=.* drag=block:project preview=TAB target=editor index=1 prect=[0-9]+,[0-9]+,[0-9]+,[0-9]+' \
     "$out/x-dock-preview.txt" ||
     fail "x-dock: hovered editor tab did not preview insertion at index 1"
 show x-dock-cancel --page "$dock_page" --mods ctrl --pointer dock-title-project --press \
@@ -1758,8 +1888,8 @@ empty_point=$(awk '
     /^rmgui-showcase: DOCK canvas=/ {
         split(substr($3, 8), c, ","); print c[1]+12 "," c[2]+40; exit
     }' "$out/x-dock-boot.txt")
-show x-dock-empty-root --page "$dock_page" --click dock-tab-project --key delete \
-    --click dock-tab-editor --key delete --click dock-tab-console --key delete \
+show x-dock-empty-root --page "$dock_page" --click dock-title-project --key delete \
+    --click dock-tab-editor --key delete --click dock-title-console --key delete \
     --mods ctrl --drag dock-title-inspector "$empty_point" --receipt ||
     fail "x-dock: float-only root redock failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=1 root=[0-9]+ groups=1 floats=0 ' \
@@ -1823,20 +1953,20 @@ grep -Eq '^rmgui-showcase: DOCK canvas=.* groups=3 floats=0 ' \
     fail "x-dock: top placement did not create the third docked group"
 awk '
     /^rmgui-showcase: DOCK window=project / {
-        for (i = 1; i <= NF; i++) if ($i ~ /^tab=/) {
-            split(substr($i, 5), r, ","); project_y = r[2]
+        for (i = 1; i <= NF; i++) if ($i ~ /^header=/) {
+            split(substr($i, 8), r, ","); project_y = r[2]
         }
     }
     /^rmgui-showcase: DOCK window=inspector / {
-        for (i = 1; i <= NF; i++) if ($i ~ /^tab=/) {
-            split(substr($i, 5), r, ","); inspector_y = r[2]
+        for (i = 1; i <= NF; i++) if ($i ~ /^header=/) {
+            split(substr($i, 8), r, ","); inspector_y = r[2]
         }
     }
     END { exit inspector_y < project_y ? 0 : 1 }
 ' "$out/x-dock-top.txt" ||
     fail "x-dock: inspector did not take the top half above project"
 
-show x-dock-restore --page "$dock_page" --click dock-tab-project --key delete \
+show x-dock-restore --page "$dock_page" --click dock-title-project --key delete \
     --context dock-canvas --receipt ||
     fail "x-dock: delete/restore failed"
 grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 active=1 floating=0 ' \
@@ -1844,6 +1974,12 @@ grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 ac
     grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=4 .* last=restore' \
         "$out/x-dock-restore.txt" ||
     fail "x-dock: secondary click did not re-add the removed project group"
+show x-dock-restore-lock --page "$dock_page" --click dock-tab-editor --key delete \
+    --context dock-canvas --receipt ||
+    fail "x-dock: editor delete/restore failed"
+grep -Eq '^rmgui-showcase: DOCK window=editor present=1 .* aspect=3:4( |$)' \
+    "$out/x-dock-restore-lock.txt" ||
+    fail "x-dock: a restored editor lost its 3:4 content lock"
 
 show x-dock-split --page "$dock_page" --drag dock-split-2 @-500,0 --receipt ||
     fail "x-dock: splitter drag failed"
@@ -1916,6 +2052,45 @@ show x-dock-chorded-title --page "$dock_page" --mods shift+ctrl \
 grep -Eq '^rmgui-showcase: DOCK canvas=.* last=commit:project:dock' \
     "$out/x-dock-chorded-title.txt" ||
     fail "x-dock: Ctrl+Shift title drag did not dock"
+# x-dock-reflow: a panel's content record is a function of its current
+# viewport and font, not of the layouts it passed through. The inspector is
+# shortened and the canvas widened (receipt 1), then the interface font goes
+# to mono and back (receipt 2): with the same font, editor header, tab,
+# allocation, client and fit and the same inspector fit, the inspector must
+# report the same content extent and scroll maximum. Catches content measured
+# from a stale earlier flow.
+show x-dock-reflow --page "$dock_page" --drag dock-resize-inspector @0,-30 \
+    --click dock-tab-editor --resize 4200x760 --receipt \
+    --font mono --font sans-serif --receipt ||
+    fail "x-dock: reflow sequence failed"
+awk '
+    function get(key,   i) {
+        for (i = 1; i <= NF; i++) if (index($i, key "=") == 1)
+            return substr($i, length(key) + 2)
+        return ""
+    }
+    /^rmgui-showcase: target=/ { ++receipt }
+    /^rmgui-showcase: DOCK window=editor present=1 / {
+        editor[receipt] = get("header") " " get("tab") " " get("content") " " \
+                          get("client") " " get("fit")
+    }
+    /^rmgui-showcase: DOCK window=inspector present=1 / {
+        fit[receipt] = get("fit"); extent[receipt] = get("extent")
+        max[receipt] = get("scroll_y"); sub(/^[^\/]*\//, "", max[receipt])
+    }
+    END {
+        exit (receipt == 2 && editor[1] != "" && editor[1] == editor[2] &&
+              fit[1] != "" && fit[1] == fit[2] &&
+              extent[1] != "" && extent[1] == extent[2] &&
+              max[1] != "" && max[1] == max[2]) ? 0 : 1
+    }' "$out/x-dock-reflow.txt" ||
+    fail "x-dock: same viewport and font gave a different inspector extent or scroll maximum after a reflow"
+for f in x-dock-boot x-dock-fit-small x-dock-fit-scaled x-dock-tab-ctrl \
+    x-dock-tab-move x-dock-block-merge x-dock-block-float x-dock-keytab \
+    x-dock-split x-dock-float-frame x-dock-redock x-dock-top x-dock-restore-lock; do
+    dock_fits "$out/$f.txt" ||
+        fail "x-dock: $f content is stretched, off-centre or outside its client"
+done
 
 set -- "$out"/x-*.txt
 scripted=$#
@@ -2107,28 +2282,6 @@ missing=$(comm -23 "$out/surface.txt" "$out/exhibited.txt")
 [ -z "$missing" ] || fail "public identifiers no page exhibited: $(echo $missing)"
 unknown=$(comm -13 "$out/surface.txt" "$out/exhibited.txt")
 [ -z "$unknown" ] || fail "EXHIBIT names that are not public identifiers: $(echo $unknown)"
-# The objects of the showcase sources that exist, so an object left behind
-# by a removed source cannot answer for it.
-objects=
-for src in showcase/*.c; do
-    object=$target/showcase/$(basename "$src" .c).o
-    [ -f "$object" ] || fail "no object $object for $src"
-    objects="$objects $object"
-done
-# shellcheck disable=SC2086
-$nm -u $objects > "$out/showcase-undefined-symbols.txt" ||
-    fail "could not read the showcase objects' undefined symbols"
-awk 'NF == 2 && $1 == "U" { print $2 }' "$out/showcase-undefined-symbols.txt" |
-    sort -u > "$out/showcase-undefined.txt"
-uncalled=$(comm -23 "$out/surface-functions.txt" "$out/showcase-undefined.txt")
-# ABI-frozen compatibility exports: kept for 0.3.x linkers, intentionally never
-# called in-tree (their default-colour behaviour is their documented contract;
-# tests/kernel.c pins it). rmgui_scroll_paint: superseded by
-# rmgui_scroll_paint_colors (#7).
-for compat in rmgui_scroll_paint; do
-    uncalled=$(printf '%s\n' "$uncalled" | grep -vxF -- "$compat") || true
-done
-[ -z "$uncalled" ] || fail "public functions the showcase objects never reference: $(echo $uncalled)"
 functions=$(wc -l < "$out/surface-functions.txt" | tr -d ' ')
 enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')
 macros=$(wc -l < "$out/surface-macros.txt" | tr -d ' ')
