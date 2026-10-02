@@ -18,6 +18,8 @@
  *                              of the last change seen
  *   move XID X Y               a pointer move to window pixel (X, Y)
  *   click XID X Y              a move, then a press and release of button 1
+ *   drag XID SX SY EX EY [shift|ctrl|shift+ctrl]  move, hold and release
+ *                              button 1 with the specified modifiers
  *   wheel XID X Y BUTTON COUNT  a move, then COUNT clicks of BUTTON (4-7)
  *   key XID KEYSYM [shift|ctrl|shift+ctrl]  one key press and release
  *   type XID TEXT              printable ASCII, one key press per byte
@@ -602,13 +604,14 @@ int main(int argc, char **argv)
         pointer_event(window, MotionNotify, x, y, 0, 0);
         pointer_event(window, ButtonPress, x, y, Button1, 0);
         pointer_event(window, ButtonRelease, x, y, Button1, Button1Mask);
-    } else if (strcmp(verb, "drag") == 0 && argc == 7) {
+    } else if (strcmp(verb, "drag") == 0 && (argc == 7 || argc == 8)) {
         int sx = atoi(argv[3]), sy = atoi(argv[4]);
         int ex = atoi(argv[5]), ey = atoi(argv[6]);
-        pointer_event(window, MotionNotify, sx, sy, 0, 0);
-        pointer_event(window, ButtonPress, sx, sy, Button1, 0);
-        pointer_event(window, MotionNotify, ex, ey, 0, Button1Mask);
-        pointer_event(window, ButtonRelease, ex, ey, Button1, Button1Mask);
+        unsigned mods = argc == 8 ? parse_mods(argv[7]) : 0;
+        pointer_event(window, MotionNotify, sx, sy, 0, mods);
+        pointer_event(window, ButtonPress, sx, sy, Button1, mods);
+        pointer_event(window, MotionNotify, ex, ey, 0, mods | Button1Mask);
+        pointer_event(window, ButtonRelease, ex, ey, Button1, mods | Button1Mask);
     } else if (strcmp(verb, "wheel") == 0 && argc == 7) {
         int x = atoi(argv[3]), y = atoi(argv[4]);
         unsigned wheel = (unsigned)atoi(argv[5]);

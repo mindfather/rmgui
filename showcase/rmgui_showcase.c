@@ -112,10 +112,10 @@ const page_row_t PAGES[] = {
      PAGE_KIND_EXHIBIT, &TARGET_PAGE},
     {"CHARTS", 1, {RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_CLASS_CHART}, 0,
      PAGE_KIND_EXHIBIT, &CHARTS_PAGE},
-    {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
-     PAGE_KIND_EXHIBIT, &ABOUT_PAGE},
     {"DOCKING", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
-     PAGE_KIND_EXHIBIT, &DOCKING_PAGE}
+     PAGE_KIND_EXHIBIT, &DOCKING_PAGE},
+    {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &ABOUT_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[
@@ -969,7 +969,12 @@ int rmgui_showcase_command(int command)
 
 void rmgui_showcase_pointer_mods(unsigned mods)
 {
+    unsigned previous = g.pointer_mods;
     g.pointer_mods = mods & (RMGUI_INPUT_MOD_SHIFT | RMGUI_INPUT_MOD_CTRL);
+    if ((previous & RMGUI_INPUT_MOD_CTRL) != 0 &&
+        (g.pointer_mods & RMGUI_INPUT_MOD_CTRL) == 0 &&
+        docking_pointer_capture())
+        rmgui_showcase_pointer_move(g.pointer_x, g.pointer_y);
 }
 
 int showcase_copy(const char *text, size_t length)

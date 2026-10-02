@@ -96,6 +96,7 @@ static double wheel_x_remainder, wheel_y_remainder;
  * view, and whether this process holds the system cursor hidden. */
 static int page_hides_cursor;
 static int pointer_inside;
+static int primary_down;
 static int system_cursor_hidden;
 
 static int fail(const char *what)
@@ -587,6 +588,7 @@ static void primary_button(NSEvent *event, int down)
     int x, y;
 
     sheet_point(event, &x, &y);
+    primary_down = down;
     rmgui_showcase_pointer_mods(mods_of([event modifierFlags]));
     rmgui_showcase_pointer_button(x, y, down);
     want_frame = 1;
@@ -765,6 +767,7 @@ static void wheel(NSEvent *event)
 - (void)flagsChanged:(NSEvent *)event
 {
     rmgui_showcase_pointer_mods(mods_of([event modifierFlags]));
+    want_frame = 1;
 }
 
 @end
@@ -794,6 +797,17 @@ static void wheel(NSEvent *event)
     (void)notification;
     want_resize = 1;
     pump();
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification
+{
+    (void)notification;
+    if (!primary_down)
+        return;
+    primary_down = 0;
+    rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
+    rmgui_showcase_pointer_leave();
+    want_frame = 1;
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)sender

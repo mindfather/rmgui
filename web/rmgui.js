@@ -64,6 +64,7 @@
    * asks for it with Ctrl (Cmd on a Mac). */
   var COMMANDS = {a: 0, c: 1};
   var COMMAND_COPY = 1;
+  var DOCKING_PAGE = 20;
 
   function modsOf(event) {
     return (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0);
@@ -393,7 +394,7 @@
       heldPointer = null;
       heldButton = -1;
       if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
-      if (module._rmgui_showcase_page() === 21)
+      if (module._rmgui_showcase_page() === DOCKING_PAGE)
         module._rmgui_showcase_key(KEYS.Escape, 0);
       module._rmgui_showcase_pointer_leave();
       settle();
@@ -506,6 +507,11 @@
       if (Array.from(event.key).length !== 1) return;
       event.preventDefault();
       type(event.key);
+      settle();
+    });
+    window.addEventListener('keyup', function (event) {
+      if (heldPointer === null) return;
+      module._rmgui_showcase_pointer_mods(modsOf(event));
       settle();
     });
     /* The browser's own Copy (its menu bar, or a key it handled) while the
