@@ -71,18 +71,18 @@
 #include "chart_plot.h"
 #include "chart_spark.h"
 
-/* Header version. At MAJOR 0, MINOR equals the released ABI generation;
+/* Header version. At MAJOR 0, MINOR equals the ABI generation;
  * unreleased headers and archives must come from the same source revision. */
 #define RMGUI_VERSION_MAJOR 0
 #define RMGUI_VERSION_MINOR 4
 #define RMGUI_VERSION_PATCH 0
 #define RMGUI_VERSION_STRING "0.4.0"
 
-/* Binary interface generation of released artifacts. A matching archive
- * generation alone does not establish compatibility across different
- * unreleased revisions; pair development headers and archive from the same
- * source revision. Increment this generation before publishing an
- * incompatible public layout or signature. */
+/* Binary interface generation. Equality with an archive's generation alone
+ * does not establish compatibility across different unreleased revisions;
+ * pair development headers and archive from the same source revision.
+ * Increment this generation before publishing an incompatible public layout
+ * or signature. */
 #define RMGUI_ABI_VERSION 4
 
 /* The version the linked archive was built as: a static NUL-terminated

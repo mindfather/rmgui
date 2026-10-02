@@ -346,6 +346,71 @@ static void group_move(void)
           "blank root redocks entire group");
 }
 
+static void group_reparenting(void)
+{
+    rmgui_dock_node_t group, root;
+    uint8_t collapsed, grand;
+    rmgui_dock_init(&d);
+    check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0 &&
+          rmgui_dock_aspect(&d, 1, 3, 4) == 0 &&
+          rmgui_dock_activate(&d, 1) == 0, "floating split fixture");
+    check(rmgui_dock_move_group(&d, 2, 0, RMGUI_DOCK_FLOAT,
+                                RMGUI_DOCK_NONE, FRAME) == 0 &&
+          window(1).floating && window(2).floating &&
+          d.root == window(3).group, "whole source group floats");
+    check(rmgui_dock_move_group(&d, 2, 3, RMGUI_DOCK_TOP,
+                                RMGUI_DOCK_NONE, FRAME) == 0 &&
+          rmgui_dock_node(&d, d.root, &root) == 0 &&
+          root.kind == RMGUI_DOCK_SPLIT_V &&
+          root.first == window(1).group &&
+          window(1).group == window(2).group &&
+          window(1).active && !window(1).floating &&
+          window(2).frame.w == 0 && window(1).aspect_width == 3 &&
+          window(3).group == root.second,
+          "floating whole group splits against docked target");
+
+    rmgui_dock_init(&d);
+    check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          rmgui_dock_add(&d, 3, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 4, 3, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          rmgui_dock_aspect(&d, 2, 1, 1) == 0,
+          "floating destination fixture");
+    check(rmgui_dock_move_group(&d, 1, 3, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          d.root == RMGUI_DOCK_NONE &&
+          rmgui_dock_node(&d, window(3).group, &group) == 0 &&
+          group.count == 4 && group.ids[0] == 3 &&
+          group.ids[1] == 1 && group.ids[2] == 2 && group.ids[3] == 4 &&
+          group.active == 2 && group.floating && group.frame.w == FRAME.w &&
+          window(2).aspect_width == 1,
+          "TAB merge into floating target preserves frame and source active");
+
+    rmgui_dock_init(&d);
+    check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 4, 3, RMGUI_DOCK_BOTTOM, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 5, 4, RMGUI_DOCK_RIGHT, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 6, 4, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          rmgui_dock_aspect(&d, 6, 1, 1) == 0,
+          "nested group fixture");
+    collapsed = d.nodes[window(4).group].parent;
+    grand = d.nodes[collapsed].parent;
+    check(collapsed != RMGUI_DOCK_NONE && grand != RMGUI_DOCK_NONE,
+          "nested source has parent and grandparent");
+    check(rmgui_dock_move_group(&d, 4, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          rmgui_dock_node(&d, window(1).group, &group) == 0 &&
+          group.count == 3 && group.ids[0] == 1 &&
+          group.ids[1] == 4 && group.ids[2] == 6 && group.active == 2 &&
+          !d.nodes[collapsed].used &&
+          d.nodes[window(5).group].parent == grand &&
+          d.nodes[grand].used &&
+          window(3).group != window(5).group &&
+          window(6).aspect_width == 1 && window(6).active,
+          "nested source collapse keeps sibling attached and merged IDs active");
+}
+
 static void aspect_fit(void)
 {
     rmgui_rect_t result = {9, 9, 9, 9};
@@ -393,9 +458,11 @@ static void aspect_fit(void)
     check(rmgui_dock_aspect(&d, 1, 1, 0) == -1 && same_model() &&
           rmgui_dock_aspect(&d, 99, 1, 1) == -1 && same_model(),
           "invalid ratio and ID leave model unchanged");
+    result = (rmgui_rect_t){-7, 9, 11, 13};
     check(rmgui_dock_content_fit(&d, 1,
           (rmgui_rect_t){INT_MAX, 0, 3, 4}, &result) == -1 &&
-          result.w == 0 && result.h == 0, "invalid client leaves output unchanged");
+          result.x == -7 && result.y == 9 && result.w == 11 &&
+          result.h == 13, "invalid client leaves output unchanged");
     check(rmgui_dock_move(&d, 1, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
           window(1).floating && window(1).aspect_width == 3 &&
           window(2).aspect_width == 1, "individual float preserves both locks");
@@ -486,6 +553,7 @@ int main(int argc, char **argv)
     drag_and_float();
     geometry();
     group_move();
+    group_reparenting();
     aspect_fit();
     group_drag();
     if (failures) return 1;

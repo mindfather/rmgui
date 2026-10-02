@@ -21,8 +21,18 @@ typedef struct {
 } content_stats_t;
 
 typedef struct {
+    rmgui_rect_t viewport;
+    const rmgui_dock_t *dock;
+    uint64_t selected_id, style_generation;
+    uint32_t dock_generation;
+    int scale_percent;
+    uint8_t loaded_font, valid;
+} content_key_t;
+
+typedef struct {
     rmgui_scroll_t scroll;
     content_stats_t stats;
+    content_key_t key;
     char receipt[RECEIPT_CAP];
 } content_state_t;
 
@@ -48,11 +58,11 @@ static const char *const FIXTURE_KIND[PANEL_COUNT] = {
 
 static const tree_row_t PROJECT_TREE[] = {
     {0, "[-]", "rmgui/", "library"},
-    {1, "[-]", "core/", "12 sources"},
+    {1, "[-]", "core/", "12 sample files"},
     {2, " C ", "draw_shapes.c", "raster paths"},
     {2, " H ", "font.h", "measurement contract"},
     {2, " C ", "layout_arrange.c", "retained geometry"},
-    {1, "[-]", "elements/", "18 controls"},
+    {1, "[-]", "elements/", "18 sample controls"},
     {2, " C ", "dock.c", "fixed-slot model"},
     {2, " C ", "scroll.c", "viewport state"},
     {2, " C ", "window_frame.c", "chrome geometry"},
@@ -85,6 +95,37 @@ static const log_row_t CONSOLE_ROWS[] = {
 static int panel_index(uint64_t id)
 {
     return id >= 1 && id <= PANEL_COUNT ? (int)id - 1 : -1;
+}
+
+static content_key_t make_content_key(rmgui_rect_t viewport,
+                                      const rmgui_dock_t *dock,
+                                      uint64_t selected_id)
+{
+    content_key_t key;
+    key.viewport = viewport;
+    key.dock = dock;
+    key.selected_id = selected_id;
+    key.style_generation = g.style_generation;
+    key.dock_generation = dock != NULL ? dock->generation : 0;
+    key.scale_percent = g.scale_percent;
+    key.loaded_font = g.class_font[g.interface_class];
+    key.valid = 1;
+    return key;
+}
+
+static int same_content_key(const content_key_t *a, const content_key_t *b)
+{
+    return a->valid && b->valid &&
+           a->viewport.x == b->viewport.x &&
+           a->viewport.y == b->viewport.y &&
+           a->viewport.w == b->viewport.w &&
+           a->viewport.h == b->viewport.h &&
+           a->dock == b->dock &&
+           a->selected_id == b->selected_id &&
+           a->style_generation == b->style_generation &&
+           a->dock_generation == b->dock_generation &&
+           a->scale_percent == b->scale_percent &&
+           a->loaded_font == b->loaded_font;
 }
 
 static int clamp_nonnegative(int value)
@@ -245,13 +286,16 @@ static void flow_rule(flow_t *flow)
     flow_space(flow, dpx(7));
 }
 
-static void flow_section(flow_t *flow, const char *heading)
+static int flow_section(flow_t *flow, const char *heading)
 {
     if (flow->stats != NULL)
         ++flow->stats->blocks;
     flow_space(flow, dpx(SECTION_GAP));
-    flow_line(flow, heading, dpx(SUBHEAD_PX), g.style.colors.text);
+    if (flow_wrap(flow, heading, dpx(SUBHEAD_PX),
+                  g.style.colors.text) != 0)
+        return -1;
     flow_rule(flow);
+    return 0;
 }
 
 static int boxed_paragraph(flow_t *flow, const char *text)
@@ -282,19 +326,16 @@ static int paint_project(flow_t *flow)
 {
     size_t i;
     int row_h = rmgui_font_line_height(body_px()) + dpx(3);
-    flow_line(flow, "workspace / rmgui", dpx(HEADING_PX), g.style.colors.text);
-    flow_line(flow, "SAMPLE WORKSPACE  |  C11  |  caller-owned state",
-              dpx(SMALL_PX), g.style.colors.text_muted);
+    if (flow_wrap(flow, "workspace / rmgui", dpx(HEADING_PX),
+                  g.style.colors.text) != 0 ||
+        flow_wrap(flow, "EXAMPLE WORKSPACE  |  C11  |  caller-owned state",
+                  dpx(SMALL_PX), g.style.colors.text_muted) != 0)
+        return -1;
     flow_space(flow, dpx(8));
-    if (flow->draw)
-        fill(flow_rect(flow, 0, flow->y, flow->width, dpx(30)), flow->clip,
-             g.style.colors.raised);
-    text_at(flow, dpx(8), flow->y + dpx(5), flow->width - dpx(16),
-            "INDEXED   46 source files   18 controls   4 test fixtures",
-            dpx(SMALL_PX), g.style.colors.accent);
-    record_line(flow, flow->y + dpx(5), rmgui_font_line_height(dpx(SMALL_PX)));
-    flow_space(flow, dpx(36));
-    flow_section(flow, "SOURCE HIERARCHY");
+    if (boxed_paragraph(flow,
+                        "EXAMPLE INVENTORY   46 files   18 controls   4 fixtures") != 0 ||
+        flow_section(flow, "SOURCE HIERARCHY") != 0)
+        return -1;
     for (i = 0; i < sizeof PROJECT_TREE / sizeof PROJECT_TREE[0]; ++i) {
         const tree_row_t *row = &PROJECT_TREE[i];
         int indent = dpx((int)row->depth * 15);
@@ -314,7 +355,8 @@ static int paint_project(flow_t *flow)
             ++flow->stats->items;
         flow_space(flow, row_h);
     }
-    flow_section(flow, "WORKTREE SNAPSHOT");
+    if (flow_section(flow, "EXAMPLE FILE STATUS") != 0)
+        return -1;
     flow_line(flow, "PATH                              KIND       SAMPLE STATUS",
               dpx(SMALL_PX), g.style.colors.text_muted);
     flow_rule(flow);
@@ -324,7 +366,8 @@ static int paint_project(flow_t *flow)
               dpx(SMALL_PX), g.style.colors.text);
     flow_line(flow, "tests/dock.c                       test       unchanged",
               dpx(SMALL_PX), g.style.colors.text);
-    flow_section(flow, "METADATA");
+    if (flow_section(flow, "METADATA") != 0)
+        return -1;
     flow_line(flow, "Language        ISO C11", body_px(), g.style.colors.text);
     flow_line(flow, "Targets         native / web / window hosts", body_px(),
               g.style.colors.text);
@@ -375,17 +418,17 @@ static int paint_editor(flow_t *flow)
         "The useful invariant is local: painting intersects the supplied viewport with "
         "the damage clip, while input reaches only this panel's scroll model. Moving a "
         "tab therefore changes membership without changing document state.";
-    flow_line(flow, "Retained UI Layout Notes", dpx(HEADING_PX),
-              g.style.colors.text);
-    flow_line(flow, "Design memo 07  /  content viewport semantics",
-              dpx(SMALL_PX), g.style.colors.text_muted);
+    if (flow_wrap(flow, "Retained UI Layout Notes", dpx(HEADING_PX),
+                  g.style.colors.text) != 0 ||
+        flow_wrap(flow, "Design memo 07  /  content viewport semantics",
+                  dpx(SMALL_PX), g.style.colors.text_muted) != 0)
+        return -1;
     flow_space(flow, dpx(10));
-    if (flow_wrap(flow, intro, body_px(), g.style.colors.text) != 0)
+    if (flow_wrap(flow, intro, body_px(), g.style.colors.text) != 0 ||
+        flow_section(flow, "1. A stable contract") != 0 ||
+        boxed_paragraph(flow, semantics) != 0 ||
+        flow_section(flow, "2. Layout sequence") != 0)
         return -1;
-    flow_section(flow, "1. A stable contract");
-    if (boxed_paragraph(flow, semantics) != 0)
-        return -1;
-    flow_section(flow, "2. Layout sequence");
     if (flow->stats != NULL)
         flow->stats->items += 4;
     if (flow_wrap_at(flow, dpx(18), flow->width - dpx(18),
@@ -401,7 +444,8 @@ static int paint_editor(flow_t *flow)
                      "4. Route wheel and scrollbar input back to that panel.",
                      body_px(), g.style.colors.text) != 0)
         return -1;
-    flow_section(flow, "3. Reference sketch");
+    if (flow_section(flow, "3. Reference sketch") != 0)
+        return -1;
     if (code_block(flow) != 0)
         return -1;
     flow_space(flow, dpx(4));
@@ -418,7 +462,8 @@ static int paint_editor(flow_t *flow)
               dpx(SMALL_PX), g.style.colors.accent);
     flow_line(flow, "+------------------------------------------+",
               dpx(SMALL_PX), g.style.colors.accent);
-    flow_section(flow, "4. Behavior matrix");
+    if (flow_section(flow, "4. Behavior matrix") != 0)
+        return -1;
     flow_line(flow, "ACTION              MEMBERSHIP   SCROLL   RATIO",
               dpx(SMALL_PX), g.style.colors.text_muted);
     flow_rule(flow);
@@ -430,7 +475,8 @@ static int paint_editor(flow_t *flow)
               dpx(SMALL_PX), g.style.colors.text);
     flow_line(flow, "float and redock     changes      kept     kept",
               dpx(SMALL_PX), g.style.colors.text);
-    flow_section(flow, "5. Closing note");
+    if (flow_section(flow, "5. Closing note") != 0)
+        return -1;
     if (flow_wrap(flow, closing, body_px(), g.style.colors.text) != 0)
         return -1;
     return 0;
@@ -498,10 +544,12 @@ static int console_row(flow_t *flow, const log_row_t *row, size_t index)
 static int paint_console(flow_t *flow)
 {
     size_t i;
-    flow_line(flow, "SAMPLE TRANSCRIPT  /  STATIC FIXTURE",
-              dpx(HEADING_PX), g.style.colors.text);
-    flow_line(flow, "Illustrative compiler/test output; not live verification",
-              dpx(SMALL_PX), g.style.colors.accent);
+    if (flow_wrap(flow, "SAMPLE TRANSCRIPT  /  STATIC FIXTURE",
+                  dpx(HEADING_PX), g.style.colors.text) != 0 ||
+        flow_wrap(flow,
+                  "Illustrative compiler/test output; not live verification",
+                  dpx(SMALL_PX), g.style.colors.accent) != 0)
+        return -1;
     flow_space(flow, dpx(10));
     flow_line(flow, "TIME          LEVEL  TARGET        MESSAGE",
               dpx(SMALL_PX), g.style.colors.text_muted);
@@ -509,7 +557,8 @@ static int paint_console(flow_t *flow)
     for (i = 0; i < sizeof CONSOLE_ROWS / sizeof CONSOLE_ROWS[0]; ++i)
         if (console_row(flow, &CONSOLE_ROWS[i], i) != 0)
             return -1;
-    flow_section(flow, "FIXTURE SUMMARY");
+    if (flow_section(flow, "FIXTURE SUMMARY") != 0)
+        return -1;
     flow_line(flow, "sample steps     14", body_px(), g.style.colors.text);
     flow_line(flow, "sample warnings   1 (expected narrow viewport)", body_px(),
               g.style.colors.text);
@@ -518,22 +567,60 @@ static int paint_console(flow_t *flow)
     return 0;
 }
 
-static void property_row(flow_t *flow, const char *name, const char *value,
-                         size_t row)
+static int property_row(flow_t *flow, const char *name, const char *value,
+                        size_t row)
 {
-    int row_h = rmgui_font_line_height(body_px()) + dpx(4);
-    int name_w = flow->width / 2;
-    if (flow->draw && (row & 1u) != 0)
-        fill(flow_rect(flow, 0, flow->y, flow->width, row_h), flow->clip,
-             g.style.colors.background);
-    text_at(flow, dpx(5), flow->y + dpx(2), name_w - dpx(5), name,
-            body_px(), g.style.colors.text_muted);
-    text_at(flow, name_w, flow->y + dpx(2), flow->width - name_w, value,
-            body_px(), g.style.colors.text);
-    record_line(flow, flow->y, row_h);
+    int line_h = rmgui_font_line_height(body_px());
+    int pad = dpx(5);
+    int narrow = flow->width < dpx(300);
+    int start = flow->y;
+    if (name == NULL || value == NULL || line_h <= 0)
+        return -1;
+    if (narrow) {
+        flow_t measure = *flow;
+        int value_w = clamp_nonnegative(flow->width - 2 * pad);
+        measure.draw = 0;
+        measure.stats = NULL;
+        measure.y = add_saturated(measure.y, line_h);
+        if (flow_wrap_at(&measure, pad, value_w, value, body_px(),
+                         g.style.colors.text) != 0)
+            return -1;
+        flow_space(&measure, dpx(4));
+        if (flow->draw && (row & 1u) != 0)
+            fill(flow_rect(flow, 0, start, flow->width, measure.y - start),
+                 flow->clip, g.style.colors.background);
+        text_at(flow, pad, flow->y, flow->width - 2 * pad, name, body_px(),
+                g.style.colors.text_muted);
+        record_line(flow, flow->y, line_h);
+        flow_space(flow, line_h);
+        if (flow_wrap_at(flow, pad, value_w, value, body_px(),
+                         g.style.colors.text) != 0)
+            return -1;
+        flow_space(flow, dpx(4));
+    } else {
+        flow_t measure = *flow;
+        int name_w = flow->width / 2;
+        int value_w = flow->width - name_w;
+        measure.draw = 0;
+        measure.stats = NULL;
+        if (flow_wrap_at(&measure, name_w, value_w, value, body_px(),
+                         g.style.colors.text) != 0)
+            return -1;
+        flow_space(&measure, dpx(4));
+        if (flow->draw && (row & 1u) != 0)
+            fill(flow_rect(flow, 0, flow->y, flow->width,
+                           measure.y - flow->y),
+                 flow->clip, g.style.colors.background);
+        text_at(flow, pad, flow->y, name_w - pad, name, body_px(),
+                g.style.colors.text_muted);
+        if (flow_wrap_at(flow, name_w, value_w, value, body_px(),
+                         g.style.colors.text) != 0)
+            return -1;
+        flow_space(flow, dpx(4));
+    }
     if (flow->stats != NULL)
         ++flow->stats->items;
-    flow_space(flow, row_h);
+    return 0;
 }
 
 static void square_specimen(flow_t *flow)
@@ -588,81 +675,94 @@ static int paint_inspector(flow_t *flow, const rmgui_dock_t *dock,
     size_t row = 0;
     if (!present)
         memset(&window, 0, sizeof window);
-    flow_line(flow, "Selection & Geometry", dpx(HEADING_PX),
-              g.style.colors.text);
-    flow_line(flow, "Live model values for the current docking selection",
-              dpx(SMALL_PX), g.style.colors.text_muted);
-    flow_section(flow, "CONTENT VIEWPORT");
-    property_row(flow, "selected id",
-                 format_text(value, sizeof value, "#%" PRIu64, selected_id), row++);
-    property_row(flow, "visible",
-                 present ? "present in dock" : "not present", row++);
-    property_row(flow, "viewport origin",
-                 format_text(value, sizeof value, "%d, %d", flow->outer.x,
-                             flow->outer.y), row++);
-    property_row(flow, "viewport size",
-                 format_text(value, sizeof value, "%d x %d", flow->outer.w,
-                             flow->outer.h), row++);
-    property_row(flow, "scroll offset",
-                 format_text(value, sizeof value, "y=%d", content[3].scroll.offset_y),
-                 row++);
-    flow_section(flow, "MEMBERSHIP");
-    property_row(flow, "group / index",
-                 present ? format_text(value, sizeof value, "%u / %u",
-                                       (unsigned)window.group,
-                                       (unsigned)window.index) : "-- / --", row++);
-    property_row(flow, "active / floating",
-                 present ? format_text(value, sizeof value, "%s / %s",
-                                       window.active ? "yes" : "no",
-                                       window.floating ? "yes" : "no") : "-- / --",
-                 row++);
-    property_row(flow, "stack z",
-                 present ? format_text(value, sizeof value, "%" PRIu32, window.z) : "--",
-                 row++);
-    property_row(flow, "tab rect",
-                 present ? format_text(value, sizeof value, "%d,%d  %dx%d",
-                                       window.tab.x, window.tab.y,
-                                       window.tab.w, window.tab.h) : "--", row++);
-    property_row(flow, "model content",
-                 present ? format_text(value, sizeof value, "%d,%d  %dx%d",
-                                       window.content.x, window.content.y,
-                                       window.content.w, window.content.h) : "--", row++);
-    property_row(flow, "floating frame",
-                 present && window.floating
-                     ? format_text(value, sizeof value, "%d,%d  %dx%d",
-                                   window.frame.x, window.frame.y,
-                                   window.frame.w, window.frame.h)
-                     : "--", row++);
-    flow_section(flow, "ASPECT POLICY");
-    property_row(flow, "content lock",
-                 !present ? "--"
-                          : window.aspect_width != 0
-                                ? format_text(value, sizeof value,
-                                              "%" PRIu32 ":%" PRIu32,
-                                              window.aspect_width,
-                                              window.aspect_height)
-                                : "unlocked",
-                 row++);
-    property_row(flow, "fit behavior",
-                 !present ? "--"
-                          : window.aspect_width != 0
-                                ? "contained, never stretched"
-                                : "fills allocation",
-                 row++);
-    flow_section(flow, "SQUARE SPECIMEN");
-    if (flow_wrap(flow,
+    if (flow_wrap(flow, "Selection & Geometry", dpx(HEADING_PX),
+                  g.style.colors.text) != 0 ||
+        flow_wrap(flow, "Live model values for the current docking selection",
+                  dpx(SMALL_PX), g.style.colors.text_muted) != 0 ||
+        flow_section(flow, "CONTENT VIEWPORT") != 0 ||
+        property_row(flow, "selected id",
+                     format_text(value, sizeof value, "#%" PRIu64, selected_id),
+                     row++) != 0 ||
+        property_row(flow, "visible",
+                     present ? "present in dock" : "not present", row++) != 0 ||
+        property_row(flow, "viewport origin",
+                     format_text(value, sizeof value, "%d, %d", flow->outer.x,
+                                 flow->outer.y), row++) != 0 ||
+        property_row(flow, "viewport size",
+                     format_text(value, sizeof value, "%d x %d", flow->outer.w,
+                                 flow->outer.h), row++) != 0 ||
+        flow_section(flow, "MEMBERSHIP") != 0 ||
+        property_row(flow, "group / index",
+                     present ? format_text(value, sizeof value, "%u / %u",
+                                           (unsigned)window.group,
+                                           (unsigned)window.index)
+                             : "-- / --",
+                     row++) != 0 ||
+        property_row(flow, "active / floating",
+                     present ? format_text(value, sizeof value, "%s / %s",
+                                           window.active ? "yes" : "no",
+                                           window.floating ? "yes" : "no")
+                             : "-- / --",
+                     row++) != 0 ||
+        property_row(flow, "stack z",
+                     present ? format_text(value, sizeof value, "%" PRIu32,
+                                           window.z)
+                             : "--",
+                     row++) != 0 ||
+        property_row(flow, "tab rect",
+                     present ? format_text(value, sizeof value,
+                                           "%d,%d  %dx%d", window.tab.x,
+                                           window.tab.y, window.tab.w,
+                                           window.tab.h)
+                             : "--",
+                     row++) != 0 ||
+        property_row(flow, "model content",
+                     present ? format_text(value, sizeof value,
+                                           "%d,%d  %dx%d", window.content.x,
+                                           window.content.y, window.content.w,
+                                           window.content.h)
+                             : "--",
+                     row++) != 0 ||
+        property_row(flow, "floating frame",
+                     present && window.floating
+                         ? format_text(value, sizeof value, "%d,%d  %dx%d",
+                                       window.frame.x, window.frame.y,
+                                       window.frame.w, window.frame.h)
+                         : "--",
+                     row++) != 0 ||
+        flow_section(flow, "ASPECT POLICY") != 0 ||
+        property_row(flow, "content lock",
+                     !present
+                         ? "--"
+                         : window.aspect_width != 0
+                               ? format_text(value, sizeof value,
+                                             "%" PRIu32 ":%" PRIu32,
+                                             window.aspect_width,
+                                             window.aspect_height)
+                               : "unlocked",
+                     row++) != 0 ||
+        property_row(flow, "fit behavior",
+                     !present ? "--"
+                              : window.aspect_width != 0
+                                    ? "contained, never stretched"
+                                    : "fills allocation",
+                     row++) != 0 ||
+        flow_section(flow, "SQUARE SPECIMEN") != 0 ||
+        flow_wrap(flow,
                   "A square property specimen painted inside the viewport supplied by "
                   "the host. The painter does not fit or reshape its own client area.",
                   body_px(), g.style.colors.text) != 0)
         return -1;
     flow_space(flow, dpx(8));
     square_specimen(flow);
-    property_row(flow, "sample bounds",
-                 format_text(value, sizeof value, "%d x %d",
-                             flow->width < dpx(190) ? flow->width : dpx(190),
-                             flow->width < dpx(190) ? flow->width : dpx(190)), row++);
-    property_row(flow, "grid", "4 x 4", row++);
-    property_row(flow, "crosshair", "centered", row++);
+    if (property_row(flow, "sample bounds",
+                     format_text(value, sizeof value, "%d x %d",
+                                 flow->width < dpx(190) ? flow->width : dpx(190),
+                                 flow->width < dpx(190) ? flow->width : dpx(190)),
+                     row++) != 0 ||
+        property_row(flow, "grid", "4 x 4", row++) != 0 ||
+        property_row(flow, "crosshair", "centered", row++) != 0)
+        return -1;
     return 0;
 }
 
@@ -702,24 +802,41 @@ static int measure_panel(int index, int width, rmgui_rect_t viewport,
 }
 
 static int layout_panel(int index, rmgui_rect_t viewport,
-                        const rmgui_dock_t *dock, uint64_t selected_id)
+                        const rmgui_dock_t *dock, uint64_t selected_id,
+                        int *changed)
 {
     content_state_t *state = &content[index];
+    content_key_t key = make_content_key(viewport, dock, selected_id);
+    rmgui_scroll_t next;
     int height, width;
-    state->scroll.axes = RMGUI_SCROLL_AXES_Y;
-    state->scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    state->scroll.scale_percent = g.scale_percent;
-    if (viewport.w <= 0 || viewport.h <= 0) {
-        rmgui_scroll_layout(&state->scroll, 0, 0, viewport);
+    if (changed != NULL)
+        *changed = 0;
+    if (same_content_key(&state->key, &key))
         return 0;
+    next = state->scroll;
+    next.axes = RMGUI_SCROLL_AXES_Y;
+    next.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    next.scale_percent = g.scale_percent;
+    if (viewport.w <= 0 || viewport.h <= 0) {
+        rmgui_rect_t empty = {viewport.x, viewport.y, 0, 0};
+        rmgui_scroll_layout(&next, 0, 0, empty);
+    } else {
+        if (measure_panel(index, viewport.w, viewport, dock, selected_id,
+                          &height) != 0)
+            return -1;
+        rmgui_scroll_layout(&next, viewport.w, height, viewport);
+        width = next.viewport_w;
+        if (width != viewport.w) {
+            if (measure_panel(index, width, viewport, dock, selected_id,
+                              &height) != 0)
+                return -1;
+            rmgui_scroll_layout(&next, viewport.w, height, viewport);
+        }
     }
-    if (measure_panel(index, viewport.w, viewport, dock, selected_id, &height) != 0)
-        return -1;
-    rmgui_scroll_layout(&state->scroll, viewport.w, height, viewport);
-    width = state->scroll.viewport_w;
-    if (measure_panel(index, width, viewport, dock, selected_id, &height) != 0)
-        return -1;
-    rmgui_scroll_layout(&state->scroll, viewport.w, height, viewport);
+    state->scroll = next;
+    state->key = key;
+    if (changed != NULL)
+        *changed = 1;
     return 0;
 }
 
@@ -799,46 +916,63 @@ void docking_content_paint(uint64_t panel_id, rmgui_rect_t viewport,
     int index = panel_index(panel_id);
     content_state_t *state;
     flow_t flow;
-    int draws;
+    int changed, draws;
     if (index < 0)
         return;
     state = &content[index];
-    if (layout_panel(index, viewport, dock, selected_id) != 0) {
+    if (layout_panel(index, viewport, dock, selected_id, &changed) != 0) {
         update_receipt(index, 0);
+        return;
+    }
+    if (viewport.w <= 0 || viewport.h <= 0) {
+        memset(&state->stats, 0, sizeof state->stats);
+        update_receipt(index, 1);
         return;
     }
     clip = rmgui_rect_intersect(viewport, clip);
     draws = clip.w > 0 && clip.h > 0;
-    if (draws)
-        fill(viewport, clip, solid(g.style.colors.panel));
+    if (!draws) {
+        if (changed)
+            summarize_panel(index, viewport, dock, selected_id);
+        return;
+    }
+    fill(viewport, clip, solid(g.style.colors.panel));
     memset(&state->stats, 0, sizeof state->stats);
-    begin_flow(&flow, viewport, clip, state, draws);
+    begin_flow(&flow, viewport, clip, state, 1);
     if (render_panel(index, &flow, dock, selected_id) != 0) {
         update_receipt(index, 0);
         return;
     }
     update_receipt(index, 1);
-    if (draws)
-        rmgui_scroll_paint_colors(&g.fb, &state->scroll, clip,
-                                  g.style.colors.panel, g.style.colors.border,
-                                  g.style.colors.border_strong);
+    rmgui_scroll_paint_colors(&g.fb, &state->scroll, clip,
+                              g.style.colors.panel, g.style.colors.border,
+                              g.style.colors.border_strong);
 }
 
 rmgui_input_result_t docking_content_input(uint64_t panel_id,
                                            rmgui_rect_t viewport,
+                                           const rmgui_dock_t *dock,
+                                           uint64_t selected_id,
                                            const rmgui_input_t *input)
 {
     rmgui_input_result_t none = {0};
     rmgui_input_result_t result;
     int index = panel_index(panel_id);
+    int changed;
     if (index < 0 || input == NULL)
         return none;
-    if (layout_panel(index, viewport, NULL, 0) != 0) {
+    if (layout_panel(index, viewport, dock, selected_id, &changed) != 0) {
         update_receipt(index, 0);
         return none;
     }
+    if (viewport.w <= 0 || viewport.h <= 0) {
+        memset(&content[index].stats, 0, sizeof content[index].stats);
+        update_receipt(index, 1);
+        return none;
+    }
     result = rmgui_scroll_input(&content[index].scroll, input);
-    summarize_panel(index, viewport, NULL, 0);
+    if (changed || result.kind == RMGUI_INPUT_RESULT_CHANGE)
+        summarize_panel(index, viewport, dock, selected_id);
     return result;
 }
 

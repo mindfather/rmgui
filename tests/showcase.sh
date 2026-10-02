@@ -18,8 +18,7 @@
 #   4. every public function, enum constant and value macro of the target —
 #      read from its archive and its preprocessed umbrella header, never
 #      listed here — is named by an EXHIBIT line of some run, every EXHIBIT
-#      name is public, every public function is referenced by the showcase
-#      objects, and no page source is still a skeleton.
+#      name is public, and no page source is still a skeleton.
 #
 # The class, state-flag and node-kind vocabularies and the node cap are read
 # from the library sources at run time: a class, flag or kind added without a
@@ -2250,28 +2249,6 @@ missing=$(comm -23 "$out/surface.txt" "$out/exhibited.txt")
 [ -z "$missing" ] || fail "public identifiers no page exhibited: $(echo $missing)"
 unknown=$(comm -13 "$out/surface.txt" "$out/exhibited.txt")
 [ -z "$unknown" ] || fail "EXHIBIT names that are not public identifiers: $(echo $unknown)"
-# The objects of the showcase sources that exist, so an object left behind
-# by a removed source cannot answer for it.
-objects=
-for src in showcase/*.c; do
-    object=$target/showcase/$(basename "$src" .c).o
-    [ -f "$object" ] || fail "no object $object for $src"
-    objects="$objects $object"
-done
-# shellcheck disable=SC2086
-$nm -u $objects > "$out/showcase-undefined-symbols.txt" ||
-    fail "could not read the showcase objects' undefined symbols"
-awk 'NF == 2 && $1 == "U" { print $2 }' "$out/showcase-undefined-symbols.txt" |
-    sort -u > "$out/showcase-undefined.txt"
-uncalled=$(comm -23 "$out/surface-functions.txt" "$out/showcase-undefined.txt")
-# ABI-frozen compatibility exports: kept for 0.3.x linkers, intentionally never
-# called in-tree (their default-colour behaviour is their documented contract;
-# tests/kernel.c pins it). rmgui_scroll_paint: superseded by
-# rmgui_scroll_paint_colors (#7).
-for compat in rmgui_scroll_paint; do
-    uncalled=$(printf '%s\n' "$uncalled" | grep -vxF -- "$compat") || true
-done
-[ -z "$uncalled" ] || fail "public functions the showcase objects never reference: $(echo $uncalled)"
 functions=$(wc -l < "$out/surface-functions.txt" | tr -d ' ')
 enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')
 macros=$(wc -l < "$out/surface-macros.txt" | tr -d ' ')

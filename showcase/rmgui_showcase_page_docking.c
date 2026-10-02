@@ -586,7 +586,8 @@ static void report(const char *element, rmgui_input_result_kind_t kind, int valu
 static rmgui_input_result_t content_event(uint64_t id, rmgui_rect_t fit,
                                           const rmgui_input_t *in)
 {
-    rmgui_input_result_t r = docking_content_input(id, fit, in);
+    rmgui_input_result_t r =
+        docking_content_input(id, fit, &dk.dock, dk.current, in);
     int p = panel_index(id);
     if (p >= 0)
         note_result(PANEL[p].hot_content, r);
@@ -605,7 +606,8 @@ static void let_go(void)
         memset(&leave, 0, sizeof leave);
         leave.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
         (void)pane_of_id(dk.grab_id, &pane);
-        (void)docking_content_input(dk.grab_id, pane.fit, &leave);
+        (void)docking_content_input(dk.grab_id, pane.fit, &dk.dock,
+                                    dk.current, &leave);
     }
     if (dk.dock.drag.held)
         SHOW(rmgui_dock_drag_cancel)(&dk.dock);
@@ -863,7 +865,8 @@ static int dock_move(int x, int y, const rmgui_input_t *in)
             uint64_t id = group_active_id(&dk.dock.nodes[slot]);
             if (pane_of(&dk.dock.nodes[slot], id, &pane) == 0 &&
                 rect_contains(pane.fit, x, y))
-                (void)docking_content_input(id, pane.fit, in);
+                (void)docking_content_input(id, pane.fit, &dk.dock,
+                                            dk.current, in);
         }
     }
     return 0;
@@ -1192,18 +1195,11 @@ static int build_dock(int parent)
     if (add_cell(&body, parent, CELL_BODY) != 0 ||
         add_paragraph((int)dk.nodes[CELL_BODY],
                       text_slot(NULL, "%s",
-                                "Four panels live in one rmgui_dock_t. A single panel shows "
-                                "its WINDOW title; several share one TAB strip. Ctrl+drag a "
-                                "title or the empty strip to move the whole group, or the "
-                                "active tab to move that panel alone: onto a strip or title "
-                                "to merge, a content edge quarter to split, or outside to "
-                                "float. Hold Ctrl through drop; releasing it cancels. Tabs "
-                                "only select. Editor keeps 3:4 and Inspector 1:1 inside "
-                                "their clients. Separators resize splits; a floating header "
-                                "moves without Ctrl and its corner resizes even with Ctrl. "
-                                "Escape cancels, DELETE removes the current panel, "
-                                "right-click restores closed panels, and ctrl+left/right "
-                                "reorders the current tab."),
+                                "Ctrl+drag a title or empty tab strip to move the whole "
+                                "group, or the active tab to move it alone: onto a header to "
+                                "merge, a content edge to split, outside to float. Releasing "
+                                "Ctrl cancels. A floating header moves and its corner "
+                                "resizes without Ctrl. Editor keeps 3:4, Inspector 1:1."),
                       -1, 1, 0, 0) != 0 ||
         node_append(&row, (int)dk.nodes[CELL_BODY], &row_index) != 0 ||
         add_cell(&canvas, (int)row_index, CELL_CANVAS) != 0 ||

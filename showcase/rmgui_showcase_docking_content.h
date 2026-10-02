@@ -13,9 +13,12 @@ void docking_content_paint(uint64_t panel_id, rmgui_rect_t viewport,
                             uint64_t selected_id);
 
 /* Route content-local input for panel IDs 1..4. The viewport is the exact
- * aspect-fitted client area; returns the consumed/change/repaint result. */
+ * aspect-fitted client area; dock/selected_id are the same live inspection
+ * context passed to paint. Returns the consumed/change/repaint result. */
 rmgui_input_result_t docking_content_input(uint64_t panel_id,
                                             rmgui_rect_t viewport,
+                                            const rmgui_dock_t *dock,
+                                            uint64_t selected_id,
                                             const rmgui_input_t *input);
 
 /* Last measured fixture receipt for panel IDs 1..4, or "" before layout or
