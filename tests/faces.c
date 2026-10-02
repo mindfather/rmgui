@@ -603,7 +603,7 @@ static void check_field_disabled_mid_drag(void)
     static char text[64] = "hello world this is text";
     const rmgui_rect_t rect = {0, 0, 300, 24};
     const rmgui_rect_t content = {2, 2, 296, 20};
-    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100};
+    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100, 0};
     rmgui_field_t field;
     rmgui_field_layout_t layout;
     rmgui_input_t in;

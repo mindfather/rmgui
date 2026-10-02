@@ -115,6 +115,9 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 #define SPECIMEN_TEXT_CAP 64
 /* The live text field's buffer, and one inspector value being typed. */
 #define FIELD_TEXT_CAP 64
+/* Rows the live text field shows: it grows with its text between these. */
+#define FIELD_MIN_ROWS 2
+#define FIELD_MAX_ROWS 6
 #define VALUE_TEXT_CAP 48
 /* Milliseconds of the showcase clock per caret blink phase; the phase
  * restarts, caret shown, at every edit or focus change. */
@@ -733,6 +736,7 @@ extern const named_t CONTEXT_MENU_ACTION_NAMES[RMGUI_CONTEXT_MENU_ACTION_COUNT];
 extern const named_t DRAW_MODE_NAMES[2];
 extern const named_t FIELD_CARET_NAMES[2];
 extern const named_t FIELD_GLYPHS_MODE_NAMES[2];
+extern const named_t FIELD_SLOT_NAMES[2];
 extern const named_t FOCUS_DIRECTION_NAMES[2];
 extern const named_t INPUT_KIND_NAMES[9];
 extern const named_t INPUT_KEY_NAMES[14];
@@ -764,7 +768,7 @@ extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
 extern const named_t WINDOW_FRAME_PART_NAMES[10];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 57
+#define LIMIT_ROWS 58
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
@@ -1025,6 +1029,10 @@ rmgui_style_class_t live_class(void);
 /* The caret argument the live field is painted with: SHOWN while it holds
  * the focus and the caret is on its visible blink phase. */
 rmgui_field_caret_t live_field_caret(void);
+/* The live field's text on one line, as receipts and emitted values print
+ * it: a backslash and a line break escaped as \\ and \n. A static buffer
+ * each call rewrites. */
+const char *live_field_text(void);
 /* One event to a class-page element target (LIVE, PANEL_STRIP, DENSITY,
  * LIST) and the page's response; other targets return a zero result. */
 rmgui_input_result_t class_deliver(target_t target, const rmgui_input_t *in);
@@ -1110,7 +1118,7 @@ void shown_line_name(shown_line_t *line, const named_t *table, size_t count,
  * whole. */
 void shown_line_paint(const shown_line_t *line, rmgui_rect_t r,
                       rmgui_rect_t clip, int x, int y, rmgui_color_t color);
-rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs);
+rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs, const rmgui_field_t *entry);
 int entry_layout(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout);

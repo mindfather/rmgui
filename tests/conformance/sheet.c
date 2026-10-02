@@ -147,26 +147,40 @@ int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *r
         out);
 }
 
-/* The TEXT_FIELD specimen: a field holding SPECIMEN_TEXT laid out in the class's
- * content box, caret hidden. A field that cannot be bound or laid out paints
- * its face alone, which the label check reports. */
-static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,
-                        const rmgui_style_resolved_t *rs)
+/* One TEXT_FIELD in `r`: holding `initial` (at most SPECIMEN_TEXT long) and
+ * hinting `hint`, laid out in the class's content box, caret hidden. A field
+ * that cannot be bound or laid out paints its face alone, which the ink
+ * checks report. */
+static void paint_one_field(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                            const rmgui_style_resolved_t *rs, const char *initial,
+                            const char *hint)
 {
-    char text[] = SPECIMEN_TEXT;
+    char text[sizeof SPECIMEN_TEXT];
     rmgui_field_t field = {0};
     rmgui_field_layout_t layout = {0};
     const rmgui_field_metrics_t metrics = {
-        &rmgui_conf_font, rs->font_px, rs->line_height, 1, 100
+        &rmgui_conf_font, rs->font_px, rs->line_height, 1, 100, 0
     };
     rmgui_rect_t content = rmgui_paint_content_box(
         r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
-    int laid_out = rmgui_field_bind(&field, text, sizeof text - 1u) == 0 &&
-                   rmgui_field_layout(&field, &metrics, content, &layout) == 0;
+    int laid_out;
 
-    rmgui_field_paint(fb, &rmgui_conf_font, rs, r, r,
+    (void)snprintf(text, sizeof text, "%s", initial);
+    field.hint = hint;
+    laid_out = rmgui_field_bind(&field, text, sizeof text - 1u) == 0 &&
+               rmgui_field_layout(&field, &metrics, content, &layout) == 0;
+    rmgui_field_paint(fb, &rmgui_conf_font, rs, r, clip,
                       laid_out ? &field : NULL, &layout,
                       RMGUI_FIELD_CARET_HIDDEN);
+}
+
+/* The TEXT_FIELD specimen: the top half a field holding SPECIMEN_TEXT, the
+ * bottom half an empty field hinting SPECIMEN_TEXT. */
+static void paint_field(rmgui_fb_t *fb, rmgui_rect_t r,
+                        const rmgui_style_resolved_t *rs)
+{
+    paint_one_field(fb, rmgui_conf_test_top_half(r), r, rs, SPECIMEN_TEXT, NULL);
+    paint_one_field(fb, rmgui_conf_test_bottom_half(r), r, rs, "", SPECIMEN_TEXT);
 }
 
 static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class_id,

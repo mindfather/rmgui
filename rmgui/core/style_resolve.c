@@ -177,6 +177,7 @@ static void resolve_text_field(const rmgui_style_snapshot_t *style,
                                        : C(TEXT_FIELD, border);
     out->text = HAS(states, DISABLED) ? C(TEXT_FIELD, text_disabled) : C(TEXT_FIELD, text);
     out->text_disabled = C(TEXT_FIELD, text_disabled);
+    out->text_placeholder = C(TEXT_FIELD, text_placeholder);
 }
 
 static void resolve_tab(const rmgui_style_snapshot_t *style,

@@ -238,14 +238,16 @@ const char *rmgui_showcase_specimen_line(int index);
 const char *rmgui_showcase_live_line(void);
 /*
  * The live field's retained layout (rmgui_field_layout), the same record the
- * painter reads: the rows the text flowed to, the rows its box shows, the
+ * painter reads: the text column the rows flow in (the content box less the
+ * action strips), the rows the text flowed to, the rows its box shows, the
  * wrap width once the RMGUI_SCROLL_BAR_WIDTH gutter was reserved, the bar in
  * that gutter, how many of the bar's own pixels still show the field's
- * face, the glyph-motion mode, how many edits still animate and whether they
- * move, and the caret argument (SHOWN or HIDDEN) its blink phase on the
- * showcase clock gives the painter. A field that scrolls rows without
- * painting the affordance reports face_px > 0, which is a verdict rather
- * than a screenshot.
+ * face, the face, text and placeholder colours it paints in, the
+ * glyph-motion mode, how many edits still animate and whether they move,
+ * the caret argument (SHOWN or HIDDEN) its blink phase on the showcase clock
+ * gives the painter, and its text on one line (a line break printed as \n).
+ * A field that scrolls rows without painting the affordance reports
+ * face_px > 0, which is a verdict rather than a screenshot.
  */
 const char *rmgui_showcase_entry_line(void);
 int rmgui_showcase_exposure_count(void);

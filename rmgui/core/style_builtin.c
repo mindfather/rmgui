@@ -70,7 +70,8 @@ static const rmgui_style_snapshot_t BUILTIN = {
     .text_field = {
         .padding = 0, .border_width = 1, .background = BACKGROUND,
         .border = BORDER, .border_focused = FOCUS,
-        .text = TEXT, .text_disabled = STRONG, .motion = MOTION_DEFAULT,
+        .text = TEXT, .text_disabled = STRONG, .text_placeholder = STRONG,
+        .motion = MOTION_DEFAULT,
     },
     .tab = {
         .padding_x = 8, .padding_y = 4, .gap = 2, .border_width = 1,
@@ -192,6 +193,7 @@ static const rmgui_style_snapshot_t BUILTIN = {
         REF(TEXT_FIELD, border_focused, COLORS, focus),
         REF(TEXT_FIELD, text, COLORS, text),
         REF(TEXT_FIELD, text_disabled, COLORS, border_strong),
+        REF(TEXT_FIELD, text_placeholder, COLORS, border_strong),
         REF(TAB, background, COLORS, panel),
         REF(TAB, background_hover, COLORS, hover),
         REF(TAB, background_pressed, COLORS, pressed),

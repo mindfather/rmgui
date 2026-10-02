@@ -20,7 +20,7 @@
 #define ROW_NONE UINT16_MAX
 #define LOOKAHEAD_ROWS 2u
 
-enum { CAPTURE_NONE, CAPTURE_TEXT, CAPTURE_BAR };
+enum { CAPTURE_NONE, CAPTURE_TEXT, CAPTURE_BAR, CAPTURE_ACTION };
 
 /* ------------------------------------------------------------------ UTF-8 */
 
@@ -86,7 +86,9 @@ static uint32_t next_boundary(const char *text, uint32_t length, uint32_t at)
 int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity)
 {
     size_t length = 0;
-    uint8_t revision;
+    uint8_t revision, multiline;
+    const char *hint;
+    const rmgui_field_actions_t *actions;
 
     if (self == NULL || storage == NULL || capacity == 0 ||
         capacity > RMGUI_FIELD_CAPACITY_MAX)
@@ -94,9 +96,15 @@ int rmgui_field_bind(rmgui_field_t *self, char *storage, size_t capacity)
     while (length < capacity && storage[length] != '\0') ++length;
     if (utf8_prefix(storage, length, length) != length) return -1;
     revision = (uint8_t)(self->revision + 1u);
+    hint = self->hint;
+    actions = self->actions;
+    multiline = self->multiline;
     memset(self, 0, sizeof *self);
     storage[length] = '\0';
     self->text = storage;
+    self->hint = hint;
+    self->actions = actions;
+    self->multiline = multiline;
     self->capacity = (uint32_t)capacity;
     self->length = self->caret = self->anchor = (uint32_t)length;
     self->revision = revision;
@@ -121,6 +129,7 @@ int rmgui_field_adopt(rmgui_field_t *self, const char *text, size_t length)
     while (self->anchor > 0 && is_continuation((unsigned char)self->text[self->anchor]))
         --self->anchor;
     self->view_explicit = 0;
+    self->nav_set = 0;
     ++self->revision;
     return 0;
 }
@@ -138,6 +147,7 @@ void rmgui_field_select_all(rmgui_field_t *self)
     if (self == NULL || self->text == NULL) return;
     self->anchor = 0;
     self->caret = self->length;
+    self->nav_set = 0;
 }
 
 /* ------------------------------------------------------ glyph motion */
@@ -300,6 +310,7 @@ static field_edit_t field_replace(rmgui_field_t *self, uint32_t at, uint32_t rem
     text[self->length] = '\0';
     self->caret = self->anchor = at + inserted;
     self->view_explicit = 0;
+    self->nav_set = 0;
     ++self->revision;
     return edit;
 }
@@ -317,6 +328,15 @@ static int field_insert(rmgui_field_t *self, const char *bytes, size_t length,
     if (fit == 0) return 0;
     *edit = field_replace(self, start, end - start, bytes, (uint32_t)fit, glyphs);
     return 1;
+}
+
+size_t rmgui_field_insert(rmgui_field_t *self, const char *text, size_t bytes)
+{
+    field_edit_t edit;
+
+    if (self == NULL || self->text == NULL || !field_insert(self, text, bytes, &edit, NULL))
+        return 0;
+    return edit.inserted;
 }
 
 /* Remove the selection, else the codepoint before (backward) or after the
@@ -348,7 +368,7 @@ typedef struct {
 static int metrics_valid(const rmgui_field_metrics_t *m)
 {
     return m->font != NULL && m->font_px > 0 && m->line_height > 0 &&
-           m->line_height <= UINT16_MAX && m->min_rows > 0 &&
+           m->line_height <= UINT16_MAX && m->min_rows > 0 && m->max_rows >= 0 &&
            m->scale_percent >= 1 && m->scale_percent <= 400;
 }
 
@@ -362,6 +382,65 @@ static int bar_width(const rmgui_field_metrics_t *metrics)
 {
     int width = (RMGUI_SCROLL_BAR_WIDTH * metrics->scale_percent + 50) / 100;
     return width > 0 ? width : 1;
+}
+
+/* ---------------------------------------------------------------- actions */
+
+static int actions_valid(const rmgui_field_actions_t *actions)
+{
+    unsigned i;
+
+    if (actions == NULL) return 1;
+    if (actions->count > RMGUI_FIELD_ACTION_MAX || (actions->count > 0 && actions->action == NULL))
+        return 0;
+    for (i = 0; i < actions->count; ++i)
+        if (actions->action[i].label == NULL || actions->action[i].slot > RMGUI_FIELD_SLOT_TRAIL)
+            return 0;
+    return 1;
+}
+
+/* A quarter line height: a label's inset in its button, and the space
+ * between neighbouring buttons and between a strip and the text column. */
+static int action_gap(const rmgui_field_metrics_t *m)
+{
+    return m->line_height >= 4 ? m->line_height / 4 : 1;
+}
+
+static int action_width(const rmgui_field_metrics_t *m, const rmgui_field_action_t *a)
+{
+    return rmgui_font_measure(m->font, a->label, strlen(a->label), m->font_px) +
+           2 * action_gap(m);
+}
+
+/* Lay a valid table's actions out in `box` for a text that is `filled`
+ * (non-empty): rect[i] for action i ({0} when it does not exist), *column
+ * the text column between the strips (zero width when they fill the box). */
+static void place_actions(const rmgui_field_actions_t *actions, int filled,
+                          const rmgui_field_metrics_t *m, rmgui_rect_t box,
+                          rmgui_rect_t rect[RMGUI_FIELD_ACTION_MAX], rmgui_rect_t *column)
+{
+    int64_t left = box.x, right = (int64_t)box.x + box.w;
+    int gap = action_gap(m);
+    unsigned i, count = actions != NULL ? actions->count : 0;
+
+    memset(rect, 0, RMGUI_FIELD_ACTION_MAX * sizeof rect[0]);
+    for (i = 0; i < count; ++i) {
+        const rmgui_field_action_t *a = &actions->action[i];
+        if (a->slot != RMGUI_FIELD_SLOT_LEAD || (a->needs_content && !filled)) continue;
+        rect[i] = (rmgui_rect_t){(int)left, box.y, action_width(m, a), m->line_height};
+        left += (int64_t)rect[i].w + gap;
+    }
+    for (i = count; i-- > 0;) {
+        const rmgui_field_action_t *a = &actions->action[i];
+        if (a->slot != RMGUI_FIELD_SLOT_TRAIL || (a->needs_content && !filled)) continue;
+        rect[i].w = action_width(m, a);
+        right -= rect[i].w;
+        rect[i] = (rmgui_rect_t){(int)right, box.y, rect[i].w, m->line_height};
+        right -= gap;
+    }
+    *column = box;
+    column->x = (int)left;
+    column->w = right > left ? (int)(right - left) : 0;
 }
 
 static field_flow_t flow_of(const rmgui_field_layout_t *layout, const rmgui_field_t *self)
@@ -449,20 +528,16 @@ static int flow_scan(rmgui_field_layout_t *layout, const field_flow_t *f)
     return 0;
 }
 
-/* 1 when the text wraps to more than `limit` rows at `wrap_w`; stops early. */
-static int flow_exceeds(const field_flow_t *f, unsigned limit, int *exceeds)
+/* *rows: the rows the text wraps to at `wrap_w`, counting stopped at `limit`. */
+static int flow_count(const field_flow_t *f, unsigned limit, unsigned *rows)
 {
     uint32_t start = 0, next;
-    unsigned n = 0;
     rmgui_field_row_t row;
 
-    *exceeds = 0;
-    while (start != NO_ROW) {
+    *rows = 0;
+    while (start != NO_ROW && *rows < limit) {
         if (flow_row(f, start, &row, &next) != 0) return -1;
-        if (++n > limit) {
-            *exceeds = 1;
-            return 0;
-        }
+        ++*rows;
         start = next;
     }
     return 0;
@@ -722,24 +797,31 @@ static void stamp(rmgui_field_layout_t *layout, const rmgui_field_t *self)
 }
 
 int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
-                       rmgui_rect_t content, rmgui_field_layout_t *layout)
+                       rmgui_rect_t box, rmgui_field_layout_t *layout)
 {
     rmgui_field_layout_t next;
+    rmgui_rect_t rect[RMGUI_FIELD_ACTION_MAX], content;
     int rewrap;
 
     if (self == NULL || metrics == NULL || layout == NULL || self->text == NULL ||
-        !metrics_valid(metrics))
+        !metrics_valid(metrics) || !actions_valid(self->actions))
         return -1;
+    place_actions(self->actions, self->length > 0, metrics, box, rect, &content);
     rewrap = !layout_current(layout, self) || !metrics_equal(&layout->metrics, metrics) ||
              content.w != layout->content.w || content.h != layout->content.h;
     if (!rewrap && content.x == layout->content.x && content.y == layout->content.y &&
         self->caret == layout->caret && self->anchor == layout->anchor &&
         self->view_explicit == layout->view_explicit &&
-        (!self->view_explicit || self->view_row == layout->view_row))
+        (!self->view_explicit || self->view_row == layout->view_row)) {
+        layout->box = box;
+        memcpy(layout->action, rect, sizeof rect);
         return 0;
+    }
     next = *layout;
     next.metrics = *metrics;
+    next.box = box;
     next.content = content;
+    memcpy(next.action, rect, sizeof rect);
     if (!layout_current(layout, self)) next.first = 0;
     if (rewrap && flow_full(&next, self) != 0) return -1;
     stamp(&next, self);
@@ -846,9 +928,8 @@ static int rewrap_edit(rmgui_field_layout_t *layout, const rmgui_field_t *self,
 static int bar_flipped(const rmgui_field_layout_t *layout, const rmgui_field_t *self,
                        int *flipped)
 {
-    unsigned rows_cap = rows_cap_of(layout);
+    unsigned rows_cap = rows_cap_of(layout), rows = 0;
     field_flow_t f = flow_of(layout, self);
-    int exceeds = 0;
 
     *flipped = 0;
     if (layout->content.w <= bar_width(&layout->metrics)) return 0;
@@ -857,21 +938,35 @@ static int bar_flipped(const rmgui_field_layout_t *layout, const rmgui_field_t *
         return 0;
     }
     f.wrap_w = layout->content.w;
-    if (flow_exceeds(&f, rows_cap, &exceeds) != 0) return -1;
-    *flipped = !exceeds;
+    if (flow_count(&f, rows_cap + 1u, &rows) != 0) return -1;
+    *flipped = rows <= rows_cap;
     return 0;
 }
 
 /* Keep a layout that was current before `edit` current after it; a layout
- * that cannot be updated is invalidated for the next rmgui_field_layout. */
+ * that cannot be updated is invalidated for the next rmgui_field_layout. An
+ * edit that adds or removes a needs_content action moves the text column,
+ * which re-wraps the whole text. */
 static void layout_after_edit(rmgui_field_layout_t *layout, const rmgui_field_t *self,
                               field_edit_t edit, int was_current)
 {
-    int status, flipped = 0;
+    rmgui_rect_t content = layout->content;
+    int status = 1, flipped = 0;
 
     if (!was_current) return;
-    status = rewrap_edit(layout, self, edit);
-    if (status == 0 && bar_flipped(layout, self, &flipped) != 0) status = -1;
+    if (self->actions != NULL) {
+        if (!actions_valid(self->actions)) {
+            layout->valid = 0;
+            return;
+        }
+        place_actions(self->actions, self->length > 0, &layout->metrics, layout->box,
+                      layout->action, &content);
+    }
+    if (content.x == layout->content.x && content.w == layout->content.w) {
+        status = rewrap_edit(layout, self, edit);
+        if (status == 0 && bar_flipped(layout, self, &flipped) != 0) status = -1;
+    }
+    layout->content = content;
     if (status == 1 || (status == 0 && flipped)) status = flow_full(layout, self);
     stamp(layout, self);
     if (status != 0 || sync(layout, self) != 0) layout->valid = 0;
@@ -886,20 +981,38 @@ static void layout_after_move(rmgui_field_layout_t *layout, const rmgui_field_t 
 /* ---------------------------------------------------------------- measure */
 
 rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
-                                 const rmgui_field_metrics_t *metrics)
+                                 const rmgui_field_metrics_t *metrics,
+                                 const rmgui_field_t *self, const rmgui_field_layout_t *layout)
 {
     rmgui_size_t size = {0, 0};
+    const rmgui_field_actions_t *actions = self != NULL ? self->actions : NULL;
     rmgui_paint_inset_t inset;
-    int rows;
+    int64_t strips = 0;
+    unsigned rows, most, i;
 
     if (rs == NULL || metrics == NULL || metrics->line_height <= 0 ||
-        metrics->line_height > UINT16_MAX || metrics->min_rows <= 0)
+        metrics->line_height > UINT16_MAX || metrics->min_rows <= 0 || metrics->max_rows < 0 ||
+        !actions_valid(actions) || (actions != NULL && actions->count > 0 && metrics->font == NULL))
         return size;
     inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs);
-    rows = metrics->min_rows < RMGUI_FIELD_VISIBLE_MAX ? metrics->min_rows
+    rows = metrics->min_rows < RMGUI_FIELD_VISIBLE_MAX ? (unsigned)metrics->min_rows
                                                        : RMGUI_FIELD_VISIBLE_MAX;
-    size.w = 1 + 2 * inset.x;
-    size.h = rows * metrics->line_height + 2 * inset.y;
+    most = metrics->max_rows < RMGUI_FIELD_VISIBLE_MAX ? (unsigned)metrics->max_rows
+                                                       : RMGUI_FIELD_VISIBLE_MAX;
+    if (most > rows && self != NULL && self->text != NULL && layout != NULL &&
+        layout_current(layout, self)) {
+        unsigned wrapped = layout->rows;
+        if (layout->has_bar) {
+            field_flow_t f = flow_of(layout, self);
+            f.wrap_w = layout->content.w;
+            if (flow_count(&f, most, &wrapped) != 0) return size;
+        }
+        if (wrapped > rows) rows = wrapped < most ? wrapped : most;
+    }
+    for (i = 0; actions != NULL && i < actions->count; ++i)
+        strips += (int64_t)action_width(metrics, &actions->action[i]) + action_gap(metrics);
+    size.w = (int)(1 + strips + 2 * inset.x);
+    size.h = (int)rows * metrics->line_height + 2 * inset.y;
     return size;
 }
 
@@ -1319,6 +1432,33 @@ static void paint_row_glyphs(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_sty
     }
 }
 
+/* The existing actions: each outlined in the border colour, filled with it
+ * while pressed with the pointer over it, its label centred in the text
+ * colour. */
+static void paint_actions(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                          const rmgui_field_t *self, const rmgui_field_layout_t *layout,
+                          rmgui_rect_t visible)
+{
+    unsigned i, count = self->actions != NULL ? self->actions->count : 0;
+
+    for (i = 0; i < count && i < RMGUI_FIELD_ACTION_MAX; ++i) {
+        rmgui_rect_t r = layout->action[i];
+        rmgui_rect_t clip = rmgui_rect_intersect(r, visible);
+        const char *label = self->actions->action[i].label;
+        size_t length;
+        int width;
+        if (clip.w <= 0 || clip.h <= 0) continue;
+        if (self->capture == CAPTURE_ACTION && self->action == i &&
+            (self->states & RMGUI_STYLE_STATE_PRESSED))
+            rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->border);
+        paint_outline(fb, r, clip, rs->border);
+        length = strlen(label);
+        width = rmgui_font_measure(font, label, length, layout->metrics.font_px);
+        rmgui_font_draw(font, fb, clip, r.x + (r.w - width) / 2, r.y, label, length,
+                        layout->metrics.font_px, rs->text);
+    }
+}
+
 /* rmgui_field_paint, animating the rows `glyphs` (when not NULL) touches. */
 static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
@@ -1339,8 +1479,13 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
     if (self == NULL || layout == NULL || self->text == NULL || !layout_current(layout, self) ||
         font != layout->metrics.font)
         return;
+    if (self->actions != NULL && actions_valid(self->actions))
+        paint_actions(fb, font, rs, self, layout, visible);
     text_clip = rmgui_rect_intersect(layout->content, visible);
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
+    if (self->length == 0 && self->hint != NULL)
+        rmgui_font_draw(font, fb, text_clip, layout->content.x, layout->content.y, self->hint,
+                        strlen(self->hint), layout->metrics.font_px, rs->text_placeholder);
     end = (unsigned)layout->first + layout->visible;
     if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
     for (index = layout->first; index < end; ++index) {
@@ -1392,35 +1537,73 @@ static int64_t floor_div(int value, int divisor)
     return value >= 0 ? value / divisor : -((-(int64_t)value + divisor - 1) / divisor);
 }
 
-/* Byte boundary nearest to the point, on a retained row of the window (one row
- * above or below it lets a drag pull the window along). */
-static uint32_t byte_at(const rmgui_field_layout_t *layout, const rmgui_field_t *self,
-                        int x, int y)
+/* Byte boundary of `row` nearest to `dx` pixels from the text column's left
+ * edge. */
+static uint32_t row_byte_at(const field_flow_t *f, const rmgui_field_row_t *row, int dx)
 {
-    field_flow_t f = flow_of(layout, self);
     rmgui_text_prefix_cursor_t cursor;
-    int64_t index = (int64_t)layout->first +
-                    floor_div(y - layout->content.y, layout->metrics.line_height);
-    int64_t last = (int64_t)layout->base + layout->count - 1;
-    const rmgui_field_row_t *row;
-    int dx = x - layout->content.x, previous = 0;
+    int previous = 0;
     uint32_t at;
 
-    if (index < layout->base) index = layout->base;
-    if (index > last) index = last;
-    row = &layout->row[index - layout->base];
     if (dx <= 0) return row->start;
     memset(&cursor, 0, sizeof cursor);
     for (at = row->start; at < row->end;) {
-        uint32_t next = next_boundary(self->text, row->end, at);
+        uint32_t next = next_boundary(f->text, row->end, at);
         int width = 0;
-        if (span_width(&f, row->start, next, cursor.bytes, &width) != 0 ||
+        if (span_width(f, row->start, next, cursor.bytes, &width) != 0 ||
             dx < previous + (width - previous) / 2)
             return at;
         previous = width;
         at = next;
     }
     return row->end;
+}
+
+/* Byte boundary nearest to the point, on a retained row of the window (one row
+ * above or below it lets a drag pull the window along). */
+static uint32_t byte_at(const rmgui_field_layout_t *layout, const rmgui_field_t *self,
+                        int x, int y)
+{
+    field_flow_t f = flow_of(layout, self);
+    int64_t index = (int64_t)layout->first +
+                    floor_div(y - layout->content.y, layout->metrics.line_height);
+    int64_t last = (int64_t)layout->base + layout->count - 1;
+
+    if (index < layout->base) index = layout->base;
+    if (index > last) index = last;
+    return row_byte_at(&f, &layout->row[index - layout->base], x - layout->content.x);
+}
+
+/* Row `index` (< rows) of the wrapped text: the retained copy, else flowed
+ * forward from the nearest known row start. */
+static int row_of(const rmgui_field_layout_t *layout, const field_flow_t *f, unsigned index,
+                  rmgui_field_row_t *out)
+{
+    uint32_t start, next;
+    unsigned at;
+
+    if (index >= layout->base && index < (unsigned)layout->base + layout->count) {
+        *out = layout->row[index - layout->base];
+        return 0;
+    }
+    known_start(layout, index, &start, &at);
+    for (; at < layout->rows; ++at) {
+        if (start == NO_ROW || flow_row(f, start, out, &next) != 0) return -1;
+        if (at == index) return 0;
+        start = next;
+    }
+    return -1;
+}
+
+/* Index of the existing action under (x, y) in a current layout, or -1. */
+static int action_at(const rmgui_field_t *self, const rmgui_field_layout_t *layout, int x, int y)
+{
+    unsigned i;
+
+    if (self->actions == NULL || !actions_valid(self->actions)) return -1;
+    for (i = 0; i < self->actions->count; ++i)
+        if (layout->action[i].w > 0 && contains(layout->action[i], x, y)) return (int)i;
+    return -1;
 }
 
 static void set_state(rmgui_field_t *self, unsigned bit, int on, rmgui_input_result_t *result)
@@ -1470,7 +1653,7 @@ static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmg
 {
     int x = in->u.pointer.x, y = in->u.pointer.y;
     rmgui_rect_t bar = layout->bar.vertical.track;
-    int current = layout_current(layout, self);
+    int current = layout_current(layout, self), action;
 
     if (!contains(rect, x, y)) return;
     result->consumed = 1;
@@ -1481,6 +1664,13 @@ static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmg
     }
     set_state(self, RMGUI_STYLE_STATE_PRESSED, 1, result);
     result->captured = 1;
+    action = current ? action_at(self, layout, x, y) : -1;
+    if (action >= 0) {
+        self->capture = CAPTURE_ACTION;
+        self->action = (uint8_t)action;
+        result->repaint = 1;
+        return;
+    }
     if (current && layout->has_bar && contains(bar, x, y)) {
         self->capture = CAPTURE_BAR;
         bar_event(self, layout, in, result);
@@ -1490,6 +1680,7 @@ static void pointer_press(rmgui_field_t *self, rmgui_field_layout_t *layout, rmg
     if (!current) return;
     self->caret = self->anchor = byte_at(layout, self, x, y);
     self->view_explicit = 0;
+    self->nav_set = 0;
     layout_after_move(layout, self);
     result->repaint = 1;
 }
@@ -1503,6 +1694,12 @@ static void pointer_move(rmgui_field_t *self, rmgui_field_layout_t *layout, rmgu
     set_state(self, RMGUI_STYLE_STATE_HOVER, inside, result);
     if (self->capture == CAPTURE_NONE) return;
     result->consumed = result->captured = 1;
+    if (self->capture == CAPTURE_ACTION) {
+        set_state(self, RMGUI_STYLE_STATE_PRESSED,
+                  layout_current(layout, self) && action_at(self, layout, x, y) == self->action,
+                  result);
+        return;
+    }
     set_state(self, RMGUI_STYLE_STATE_PRESSED, inside, result);
     if (self->capture == CAPTURE_BAR) {
         bar_event(self, layout, in, result);
@@ -1513,6 +1710,7 @@ static void pointer_move(rmgui_field_t *self, rmgui_field_layout_t *layout, rmgu
     if (caret == self->caret) return;
     self->caret = caret;
     self->view_explicit = 0;
+    self->nav_set = 0;
     layout_after_move(layout, self);
     result->repaint = 1;
 }
@@ -1542,6 +1740,46 @@ static void move_caret(rmgui_field_t *self, rmgui_input_key_t key, unsigned mods
     self->caret = caret;
     if (!extend) self->anchor = caret;
     self->view_explicit = 0;
+    self->nav_set = 0;
+}
+
+/* UP/DOWN of a multiline field over a current layout: the caret moves to the
+ * boundary nearest the kept column on the row above or below, to the text
+ * start from the first row and its end from the last; SHIFT keeps the
+ * anchor. The column is taken from the caret when no vertical move kept one.
+ * -1, field unchanged, when a row cannot be measured. */
+static int move_row(rmgui_field_t *self, const rmgui_field_layout_t *layout, int down,
+                    unsigned mods)
+{
+    field_flow_t f = flow_of(layout, self);
+    rmgui_field_row_t row;
+    unsigned index;
+    uint32_t caret;
+
+    if (locate(layout, &f, self->caret, &index) != 0 || row_of(layout, &f, index, &row) != 0)
+        return -1;
+    if (!self->nav_set) {
+        rmgui_text_prefix_cursor_t cursor;
+        int x = 0;
+        memset(&cursor, 0, sizeof cursor);
+        if (span_width(&f, row.start, self->caret < row.end ? self->caret : row.end,
+                       cursor.bytes, &x) != 0)
+            return -1;
+        self->nav_x = x;
+        self->nav_set = 1;
+    }
+    if (!down && index == 0) {
+        caret = 0;
+    } else if (down && index + 1u >= layout->rows) {
+        caret = self->length;
+    } else {
+        if (row_of(layout, &f, down ? index + 1u : index - 1u, &row) != 0) return -1;
+        caret = row_byte_at(&f, &row, self->nav_x);
+    }
+    self->caret = caret;
+    if (!(mods & RMGUI_INPUT_MOD_SHIFT)) self->anchor = caret;
+    self->view_explicit = 0;
+    return 0;
 }
 
 static void edited(rmgui_field_layout_t *layout, const rmgui_field_t *self, field_edit_t edit,
@@ -1579,8 +1817,24 @@ static void key(rmgui_field_t *self, rmgui_field_layout_t *layout, const rmgui_i
         if (field_erase(self, k == RMGUI_INPUT_KEY_BACKSPACE, &edit, glyphs))
             edited(layout, self, edit, current, result);
         return;
+    case RMGUI_INPUT_KEY_UP:
+    case RMGUI_INPUT_KEY_DOWN:
+        if (!self->multiline) {
+            result->consumed = 0;
+            return;
+        }
+        if (current && move_row(self, layout, k == RMGUI_INPUT_KEY_DOWN, in->u.key.mods) == 0) {
+            layout_after_move(layout, self);
+            result->repaint = 1;
+        }
+        return;
     case RMGUI_INPUT_KEY_ENTER:
-        result->kind = RMGUI_INPUT_RESULT_SUBMIT;
+        if (!self->multiline) {
+            result->kind = RMGUI_INPUT_RESULT_SUBMIT;
+            return;
+        }
+        if (field_insert(self, "\n", 1, &edit, glyphs))
+            edited(layout, self, edit, current, result);
         return;
     case RMGUI_INPUT_KEY_ESCAPE:
         if (self->anchor != self->caret) {
@@ -1630,6 +1884,11 @@ static rmgui_input_result_t field_input(rmgui_field_t *self, rmgui_field_layout_
         if (self->capture == CAPTURE_NONE) break;
         result.consumed = 1;
         if (self->capture == CAPTURE_BAR) bar_event(self, layout, in, &result);
+        if (self->capture == CAPTURE_ACTION && layout_current(layout, self) &&
+            action_at(self, layout, in->u.pointer.x, in->u.pointer.y) == self->action) {
+            result.kind = RMGUI_INPUT_RESULT_ACTION;
+            result.value = self->action;
+        }
         end_capture(self, layout, &result);
         break;
     case RMGUI_INPUT_KIND_WHEEL:

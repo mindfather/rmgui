@@ -37,12 +37,24 @@ typedef char rmgui_panel_ids_clear_specimen_slots[
 
 static const char WRAP_LABEL[] = "Wrap when the maximum width is breached";
 static const char WINDOW_TITLE[] = "Example window";
-/* What `Load sample` adopts: longer than the one-row field is wide, so it
- * wraps to rows the wheel scrolls. */
+/* What `Load sample` adopts: longer than one row of the field, so it wraps
+ * and the field grows to the rows it takes. */
 static const char FIELD_SAMPLE[] =
-    "A sample longer than one row: it wraps, and the wheel scrolls.";
+    "A sample longer than one row: it wraps, and the field grows.";
 typedef char rmgui_field_sample_fits[
     sizeof FIELD_SAMPLE <= FIELD_TEXT_CAP ? 1 : -1];
+
+/* The live field is a message composer: a hint while it is empty, an
+ * emoji inserter and an attach button leading the text, and SEND trailing
+ * it once there is text to send. */
+static const char FIELD_HINT[] = "Type a message...";
+static const char FIELD_SMILEY[] = ":) ";
+enum { FIELD_ACTION_SMILEY, FIELD_ACTION_ATTACH, FIELD_ACTION_SEND, FIELD_ACTIONS };
+static const rmgui_field_action_t FIELD_ACTION_ROWS[FIELD_ACTIONS] = {
+    {":)", RMGUI_FIELD_SLOT_LEAD, 0},
+    {"+", RMGUI_FIELD_SLOT_LEAD, 0},
+    {"SEND", RMGUI_FIELD_SLOT_TRAIL, 1}};
+static const rmgui_field_actions_t FIELD_ACTION_TABLE = {FIELD_ACTION_ROWS, FIELD_ACTIONS};
 
 /*
  * Page-local state of the class exhibits. Nodes are indices of the current
@@ -203,6 +215,9 @@ void reset_live_elements(void)
     (void)init_group_tabs();
     (void)SHOW(rmgui_field_bind)(&g.field_entry, g.field_text,
                                  sizeof g.field_text - 1u);
+    g.field_entry.hint = FIELD_HINT;
+    g.field_entry.multiline = 1;
+    g.field_entry.actions = &FIELD_ACTION_TABLE;
     memset(&g.field_layout, 0, sizeof g.field_layout);
     memset(&g.field_glyphs, 0, sizeof g.field_glyphs);
     g.hover_target = g.press_target = g.focus_target = TARGET_NONE;
@@ -703,8 +718,11 @@ static int declare_live(rmgui_style_class_t class_id,
         live->min_h = rs->min_height;
         return 0;
     case RMGUI_STYLE_CLASS_TEXT_FIELD: {
-        rmgui_field_metrics_t metrics = entry_metrics(rs);
-        rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics);
+        /* Its height follows the rows its text wrapped to in the layout
+         * the last frame left: field_regrow rebuilds when that changes. */
+        rmgui_field_metrics_t metrics = entry_metrics(rs, &g.field_entry);
+        rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics, &g.field_entry,
+                                                      &g.field_layout);
         live->kind = RMGUI_LAYOUT_NODE_KIND_SELECTABLE;
         live->preferred_w = dpx(260);
         live->min_w = size.w;
@@ -802,17 +820,17 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
         if (add_paragraph(parent,
                           text_slot(NULL,
-                                    "A live text field bound to a %d-byte "
-                                    "buffer through rmgui_field_bind: "
-                                    "click or Tab to focus it, type, move "
-                                    "the caret, Shift+arrows select, and "
-                                    "Enter submits. Load sample adopts a "
-                                    "longer text and selects all of it; its "
-                                    "rows wrap and the wheel scrolls them. "
-                                    "Typed glyphs wipe in or land from "
-                                    "slightly large (the Glyphs button); "
-                                    "deleted ones wipe out.",
-                                    (int)FIELD_TEXT_CAP - 1),
+                                    "A live message composer bound to a %d-byte "
+                                    "buffer through rmgui_field_bind: the hint "
+                                    "shows while it is empty, Enter breaks the "
+                                    "line, Up/Down move between rows and the "
+                                    "field grows to %d rows. :) inserts at the "
+                                    "caret, + is an action, SEND appears with "
+                                    "text and submits it. Load sample adopts "
+                                    "a longer text. Typed glyphs wipe in or "
+                                    "land (the Glyphs button); deleted ones "
+                                    "wipe out.",
+                                    (int)FIELD_TEXT_CAP - 1, FIELD_MAX_ROWS),
                           -1, 1, 0, 0) != 0)
             return -1;
         return add_field_buttons(parent);
@@ -936,9 +954,78 @@ rmgui_style_class_t live_class(void)
                                 : RMGUI_STYLE_CLASS_COUNT;
 }
 
+const char *live_field_text(void)
+{
+    static char line[2 * FIELD_TEXT_CAP];
+    size_t in = 0, out = 0;
+
+    for (; in < g.field_entry.length && g.field_text[in] != '\0'; ++in) {
+        char c = g.field_text[in];
+        if (c == '\n' || c == '\\') {
+            line[out++] = '\\';
+            c = c == '\n' ? 'n' : '\\';
+        }
+        line[out++] = c;
+    }
+    line[out] = '\0';
+    return line;
+}
+
+/* Bring the live field's layout up to its arranged rect: 0 with the
+ * resolved record, metrics and rect it used; -1 when no live field is laid
+ * out. */
+static int field_sync(rmgui_style_resolved_t *rs, rmgui_field_metrics_t *metrics,
+                      rmgui_rect_t *rect)
+{
+    if (g.live_specimen < 0 || live_class() != RMGUI_STYLE_CLASS_TEXT_FIELD ||
+        resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, live_states(), rs) != 0)
+        return -1;
+    *rect = node_rect(g.specimen_nodes[g.live_specimen]);
+    *metrics = entry_metrics(rs, &g.field_entry);
+    return SHOW(rmgui_field_layout)(&g.field_entry, metrics,
+                                    rmgui_paint_content_box(
+                                        *rect,
+                                        rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs)),
+                                    &g.field_layout);
+}
+
+/* After an edit of the live field: rebuild the tree when the height
+ * rmgui_field_measure asks for is not the arranged one, so the node follows
+ * the rows its text wraps to. */
+static void field_regrow(void)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_field_metrics_t metrics;
+    rmgui_rect_t rect;
+
+    if (field_sync(&rs, &metrics, &rect) == 0 &&
+        SHOW(rmgui_field_measure)(&rs, &metrics, &g.field_entry, &g.field_layout).h != rect.h)
+        g.structure_dirty = 1;
+}
+
 static void field_changed(void)
 {
-    emit_value("change", "text=\"%s\"", g.field_text);
+    emit_value("change", "text=\"%s\"", live_field_text());
+    field_regrow();
+}
+
+/* The composer's action `index`: SEND submits the text, :) inserts a smiley
+ * at the caret (a change), + is emitted as the action it is. */
+static void field_action(int index)
+{
+    switch (index) {
+    case FIELD_ACTION_SEND:
+        emit_value("submit", "text=\"%s\"", live_field_text());
+        return;
+    case FIELD_ACTION_SMILEY:
+        if (SHOW(rmgui_field_insert)(&g.field_entry, FIELD_SMILEY, sizeof FIELD_SMILEY - 1u) > 0)
+            field_changed();
+        return;
+    default:
+        if (index >= 0 && index < FIELD_ACTIONS)
+            emit_value("action", "value=%d label=\"%s\"", index, FIELD_ACTION_ROWS[index].label);
+        return;
+    }
 }
 
 /* The live window's control ACTION: minimize collapses the window to its
@@ -1109,7 +1196,9 @@ static rmgui_input_result_t deliver_live(const rmgui_input_t *in)
         if (r.kind == RMGUI_INPUT_RESULT_CHANGE)
             field_changed();
         else if (r.kind == RMGUI_INPUT_RESULT_SUBMIT)
-            emit_value("submit", "text=\"%s\"", g.field_text);
+            emit_value("submit", "text=\"%s\"", live_field_text());
+        else if (r.kind == RMGUI_INPUT_RESULT_ACTION)
+            field_action(r.value);
         if (r.consumed && in->kind != RMGUI_INPUT_KIND_POINTER_MOVE)
             g.caret_epoch_ms = g.clock_ms;
         break;
@@ -1269,14 +1358,17 @@ static int class_event(size_t index, int cell, const rmgui_input_t *in)
     return r.consumed;
 }
 
-/* The class pages' named targets: `Load sample`, each context-menu action,
- * the live window's two controls (rects its chrome arrangement made) and
- * the WINDOW page's desktop. */
+/* The class pages' named targets: `Load sample`, `Glyphs` and each existing
+ * action of the live field, each context-menu action, the live window's two
+ * controls (rects its chrome arrangement made) and the WINDOW page's
+ * desktop. */
 static int class_hotspots(void)
 {
     static const char *const MENU_LABELS[RMGUI_CONTEXT_MENU_ACTION_COUNT] = {
         "cut", "copy", "paste", "select-all"};
     rmgui_style_resolved_t rs;
+    rmgui_field_metrics_t metrics;
+    rmgui_rect_t rect;
     int action;
 
     if (!page_is_class(g.page) || g.live_specimen < 0)
@@ -1285,7 +1377,16 @@ static int class_hotspots(void)
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
         if (push_hotspot("field-adopt", "Load sample", g.page, node_rect(ex.adopt_node)) != 0)
             return -1;
-        return push_hotspot("field-glyphs", glyphs_label(), g.page, node_rect(ex.glyphs_node));
+        if (push_hotspot("field-glyphs", glyphs_label(), g.page, node_rect(ex.glyphs_node)) != 0)
+            return -1;
+        if (field_sync(&rs, &metrics, &rect) != 0)
+            return 0;
+        for (action = 0; action < FIELD_ACTIONS; ++action)
+            if (g.field_layout.action[action].w > 0 &&
+                push_hotspot("field-action", FIELD_ACTION_ROWS[action].label, g.page,
+                             g.field_layout.action[action]) != 0)
+                return -1;
+        return 0;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
         if (resolve(RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_STYLE_STATE_NORMAL,
                     &rs) != 0)
@@ -1345,7 +1446,7 @@ rmgui_field_caret_t live_field_caret(void)
 static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
                              const rmgui_style_resolved_t *rs)
 {
-    rmgui_field_metrics_t metrics = entry_metrics(rs);
+    rmgui_field_metrics_t metrics = entry_metrics(rs, &g.field_entry);
     rmgui_rect_t content = rmgui_paint_content_box(
         node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
 
@@ -1648,14 +1749,28 @@ static void readout_radio(readout_t *out, const rmgui_style_resolved_t *rs)
 
 static void readout_field(readout_t *out, const rmgui_style_resolved_t *rs)
 {
-    rmgui_field_metrics_t metrics = entry_metrics(rs);
-    rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics);
+    rmgui_field_metrics_t metrics = entry_metrics(rs, &g.field_entry);
+    rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics, &g.field_entry, &g.field_layout);
     rmgui_rect_t a = live_rect();
     size_t start = 0;
     size_t end = 0;
 
-    readout(out, 0, "measure(min_rows %d) = %dx%d, arranged %dx%d",
-            metrics.min_rows, size.w, size.h, a.w, a.h);
+    readout(out, 0, "measure(rows %d..%d) = %dx%d, arranged %dx%d",
+            metrics.min_rows, metrics.max_rows, size.w, size.h, a.w, a.h);
+    readout(out, 0, "actions %s %s, %s %s, %s %s%s",
+            FIELD_ACTION_ROWS[0].label,
+            name_tail(named(FIELD_SLOT_NAMES, NAMES_COUNT(FIELD_SLOT_NAMES),
+                            FIELD_ACTION_ROWS[0].slot),
+                      sizeof "RMGUI_FIELD_SLOT_" - 1u),
+            FIELD_ACTION_ROWS[1].label,
+            name_tail(named(FIELD_SLOT_NAMES, NAMES_COUNT(FIELD_SLOT_NAMES),
+                            FIELD_ACTION_ROWS[1].slot),
+                      sizeof "RMGUI_FIELD_SLOT_" - 1u),
+            FIELD_ACTION_ROWS[2].label,
+            name_tail(named(FIELD_SLOT_NAMES, NAMES_COUNT(FIELD_SLOT_NAMES),
+                            FIELD_ACTION_ROWS[2].slot),
+                      sizeof "RMGUI_FIELD_SLOT_" - 1u),
+            g.field_layout.action[FIELD_ACTION_SEND].w > 0 ? "" : " (with text)");
     readout(out, 0, "caret=%s, glyphs %s: %u of %d edits animating",
             ex.field_painted
                 ? named(FIELD_CARET_NAMES, NAMES_COUNT(FIELD_CARET_NAMES),

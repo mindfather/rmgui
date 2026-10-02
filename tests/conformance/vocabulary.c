@@ -58,6 +58,7 @@ static const field_row_t FIELDS[] = {
     {RMGUI_STYLE_CLASS_TEXT_FIELD, "text_field.border_focused", offsetof(rmgui_style_snapshot_t, text_field.border_focused), RMGUI_STYLE_STATE_FOCUSED},
     {RMGUI_STYLE_CLASS_TEXT_FIELD, "text_field.text", offsetof(rmgui_style_snapshot_t, text_field.text), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_TEXT_FIELD, "text_field.text_disabled", offsetof(rmgui_style_snapshot_t, text_field.text_disabled), RMGUI_STYLE_STATE_DISABLED},
+    {RMGUI_STYLE_CLASS_TEXT_FIELD, "text_field.text_placeholder", offsetof(rmgui_style_snapshot_t, text_field.text_placeholder), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_TAB, "tab.background", offsetof(rmgui_style_snapshot_t, tab.background), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_TAB, "tab.background_hover", offsetof(rmgui_style_snapshot_t, tab.background_hover), RMGUI_STYLE_STATE_HOVER},
     {RMGUI_STYLE_CLASS_TAB, "tab.background_pressed", offsetof(rmgui_style_snapshot_t, tab.background_pressed), RMGUI_STYLE_STATE_PRESSED},
@@ -123,7 +124,7 @@ static const rmgui_style_field_t *color_row(size_t offset)
 
 int rmgui_conf_test_check_fields(const rmgui_style_snapshot_t *s)
 {
-    static const size_t counts[RMGUI_STYLE_CLASS_COUNT] = {7, 7, 7, 8, 8, 5, 8, 13, 11, 13};
+    static const size_t counts[RMGUI_STYLE_CLASS_COUNT] = {7, 7, 7, 8, 8, 6, 8, 13, 11, 13};
     rmgui_fb_t base = {0}, changed = {0};
     size_t i, j;
     int fail = 0;

@@ -94,6 +94,7 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
         d->border = focused ? COLOR(text_field.border_focused)
                             : COLOR(text_field.border);
         d->text_disabled = COLOR(text_field.text_disabled);
+        d->text_placeholder = COLOR(text_field.text_placeholder);
         d->text = disabled ? COLOR(text_field.text_disabled) : COLOR(text_field.text);
         break;
     case RMGUI_STYLE_CLASS_TAB:
