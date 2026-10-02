@@ -304,7 +304,9 @@ typedef enum {
  * either mode: the longest of the three durations above. */
 #define RMGUI_FIELD_GLYPHS_DURATION_MS 200
 
-/* Edits animated at once; a further edit retires the oldest. */
+/* Edits animated at once; a further edit retires the oldest. A deletion's
+ * ghost also retires the previous deletion's ghost, so at most one ghost
+ * animates at a time; insertions are retired by age and capacity only. */
 #define RMGUI_FIELD_GLYPHS_CAP 8
 
 /* Longest deletion, in bytes, whose glyphs are kept for the wipe-out; a
@@ -325,23 +327,24 @@ typedef struct {
 /*
  * The glyph motion of one field. Zero-initialise before first use (a zeroed
  * record animates nothing). Hosts read `count` and the edits still
- * animating, glyph[0, count), whose ghosts are listed in text order; every
- * other member is private bookkeeping.
+ * animating, glyph[0, count), of which at most one is a ghost; every other
+ * member is private bookkeeping.
  */
 typedef struct {
     rmgui_field_glyph_t glyph[RMGUI_FIELD_GLYPHS_CAP];
     const char *text;
     uint32_t length;
-    uint8_t count, revision;
+    uint8_t count, revision, caret_after_ghost;
 } rmgui_field_glyphs_t;
 
 /*
  * rmgui_field_input, and when the event changed the field's bytes, record
  * that edit in `glyphs` at age 0: the inserted bytes, and the deleted bytes
  * when there are at most RMGUI_FIELD_GLYPHS_GHOST_CAP of them and none is
- * '\n' (a deletion joining rows vanishes at once). Recorded spans follow
- * later recorded edits; an edit inside or across a span retires it. NULL
- * glyphs, self, layout or in yields an all-zero result and changes nothing.
+ * '\n' (a deletion joining rows vanishes at once). A recorded ghost retires
+ * the record's earlier ghost. Recorded spans follow later recorded edits;
+ * an edit inside or across a span retires it. NULL glyphs, self, layout or
+ * in yields an all-zero result and changes nothing.
  */
 rmgui_input_result_t rmgui_field_glyphs_input(rmgui_field_glyphs_t *glyphs, rmgui_field_t *self,
                                               rmgui_field_layout_t *layout, rmgui_rect_t rect,
@@ -364,8 +367,11 @@ int rmgui_field_glyphs_is_moving(const rmgui_field_glyphs_t *glyphs);
  * nothing animating, or a stale or NULL `glyphs`, or a mode outside
  * rmgui_field_glyphs_mode_t, every byte equals rmgui_field_paint's. On a
  * row holding deleted glyphs, the text, selection and caret after them move
- * right by the width those glyphs still occupy; the caret at their byte stays
- * left of them. Nothing outside rect ∩ clip ∩ framebuffer is touched.
+ * right by the width those glyphs still occupy. The caret at their byte
+ * paints at their right edge when it stood after them before the deletion
+ * (BACKSPACE, or a selection deleted or replaced with the caret at its
+ * end), else left of them. Nothing outside rect ∩ clip ∩ framebuffer is
+ * touched.
  */
 void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                               rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
@@ -425,13 +431,13 @@ typedef struct {
  * edit is recorded as rmgui_field_glyphs_input records a field's: inserted
  * bytes animate, deleted bytes keep their glyphs (at most
  * RMGUI_FIELD_GLYPHS_GHOST_CAP bytes, none '\n') in the colours `before`
- * gave them, recorded spans follow the edit or retire when it reaches into
- * them, and a full record retires its oldest edit. A record whose `length`
- * is not before->length is discarded first; texts with equal bytes record
- * nothing. `before` and `after` may share storage while before's bytes are
- * unchanged (an in-place append). 0; -1, record unchanged, when glyphs is
- * NULL or either text breaks rmgui_label_text_t's contract on its pointers
- * or length.
+ * gave them and retire the record's earlier ghost, recorded spans follow
+ * the edit or retire when it reaches into them, and a full record retires
+ * its oldest edit. A record whose `length` is not before->length is
+ * discarded first; texts with equal bytes record nothing. `before` and
+ * `after` may share storage while before's bytes are unchanged (an
+ * in-place append). 0; -1, record unchanged, when glyphs is NULL or either
+ * text breaks rmgui_label_text_t's contract on its pointers or length.
  */
 int rmgui_label_glyphs_note(rmgui_label_glyphs_t *glyphs, const rmgui_label_text_t *before,
                             const rmgui_label_text_t *after);

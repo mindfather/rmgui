@@ -458,6 +458,29 @@ show x-field-rows --page 4 --click live --key end --key enter --text "type here"
     [ "$(entry_text "$f" 4)" = 'abQ\n\nab' ] ||
     fail "x-field-rows: UP/DOWN did not keep the column across rows: $(entry_text "$f" 1) | $(entry_text "$f" 2) | $(entry_text "$f" 3) | $(entry_text "$f" 4)"
 
+# x-field-hold: BACKSPACE held at a 40 ms repeat under either glyph mode.
+# Each repeat's ghost retires the previous one's, so the receipt after every
+# repeat counts exactly one animating edit while the glyphs still move (a
+# ghost per repeat would count 1, 2, 3, 3); the text loses one byte a repeat.
+for toggle in "" "--click field-glyphs"; do
+    f=$out/x-field-hold.txt
+    set --
+    n=0
+    while [ "$n" -lt 4 ]; do
+        set -- "$@" --key backspace --advance 40 --receipt
+        n=$((n + 1))
+    done
+    # shellcheck disable=SC2086
+    show x-field-hold --page 4 $toggle --click live --key end --advance 600 "$@" ||
+        fail "x-field-hold did not run"
+    hold_mode=$(entry "$f" 1 glyphs)
+    counts="$(entry "$f" 1 animating),$(entry "$f" 2 animating),$(entry "$f" 3 animating),$(entry "$f" 4 animating)"
+    moving="$(entry "$f" 1 moving)$(entry "$f" 2 moving)$(entry "$f" 3 moving)$(entry "$f" 4 moving)"
+    [ "$counts" = 1,1,1,1 ] && [ "$moving" = 1111 ] && [ "$(entry_text "$f" 4)" = 'type ' ] &&
+        case "$toggle" in '') [ "$hold_mode" = WIPE ] ;; *) [ "$hold_mode" = LAND ] ;; esac ||
+        fail "x-field-hold ($hold_mode): held BACKSPACE animated $counts edits (moving $moving) and left \"$(entry_text "$f" 4)\""
+done
+
 # x-field-actions: :) inserts at the caret (the text start after HOME), +
 # reports its action, SEND submits the text.
 f=$out/x-field-actions.txt

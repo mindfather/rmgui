@@ -189,27 +189,23 @@ static void glyph_remove(const glyph_store_t *s, unsigned i)
     --*s->count;
 }
 
-/* Insert `glyph` at index `at` (0..count), retiring the oldest edit first
- * when the record is full. Ghosts keep their visual order: the array lists
- * them left to right. A label's slot takes the ghost's colours `color`
- * (none for an insertion). */
-static void glyph_insert(const glyph_store_t *s, unsigned at, const rmgui_field_glyph_t *glyph,
+/* Append `glyph`, retiring the oldest edit first when the record is full.
+ * A label's slot takes the ghost's colours `color` (none for an
+ * insertion). */
+static void glyph_append(const glyph_store_t *s, const rmgui_field_glyph_t *glyph,
                          const rmgui_color_t *color)
 {
-    size_t after;
+    unsigned at;
 
     if (*s->count == RMGUI_FIELD_GLYPHS_CAP) {
         unsigned i, oldest = 0;
         for (i = 1; i < *s->count; ++i)
             if (s->glyph[i].age_ms > s->glyph[oldest].age_ms) oldest = i;
         glyph_remove(s, oldest);
-        if (oldest < at) --at;
     }
-    after = *s->count - at;
-    memmove(&s->glyph[at + 1], &s->glyph[at], after * sizeof s->glyph[0]);
+    at = *s->count;
     s->glyph[at] = *glyph;
     if (s->ghost_color != NULL) {
-        memmove(&s->ghost_color[at + 1], &s->ghost_color[at], after * sizeof s->ghost_color[0]);
         memset(s->ghost_color[at], 0, sizeof s->ghost_color[at]);
         if (color != NULL) memcpy(s->ghost_color[at], color, glyph->ghost_length * sizeof *color);
     }
@@ -219,28 +215,29 @@ static void glyph_insert(const glyph_store_t *s, unsigned at, const rmgui_field_
 /* Record the replacement of `removed` bytes at `at` (still readable at
  * `gone`, coloured `gone_color` in a label) by `inserted` bytes. Recorded
  * spans after the edit move with it; a span the edit reaches into is
- * retired. A ghost at `at` moves past the inserted bytes and stays left of
- * this edit's ghost, a ghost at `at + removed` right of it. Removed bytes
- * holding a '\n' leave no ghost: the font would draw the line break as a
- * glyph. */
-static void glyphs_note(const glyph_store_t *s, uint32_t at, uint32_t removed, const char *gone,
-                        const rmgui_color_t *gone_color, uint32_t inserted)
+ * retired. The removed bytes become the record's only ghost, retiring any
+ * earlier one; when they leave none, an earlier ghost at `at` moves past
+ * the inserted bytes. Removed bytes holding a '\n' leave no ghost: the font
+ * would draw the line break as a glyph. 1 when the edit left a ghost. */
+static int glyphs_note(const glyph_store_t *s, uint32_t at, uint32_t removed, const char *gone,
+                       const rmgui_color_t *gone_color, uint32_t inserted)
 {
+    int ghost = removed > 0 && removed <= RMGUI_FIELD_GLYPHS_GHOST_CAP &&
+                memchr(gone, '\n', removed) == NULL;
     rmgui_field_glyph_t glyph;
-    unsigned i = 0, left = 0;
+    unsigned i = 0;
 
     while (i < *s->count) {
         rmgui_field_glyph_t *r = &s->glyph[i];
         if (r->ghost_length > 0) {
-            if (r->at <= at) {
-                if (r->at == at) r->at = at + inserted;
-                left = i + 1;
-            } else if (r->at < at + removed) {
+            if (ghost || (r->at > at && r->at < at + removed)) {
                 glyph_remove(s, i);
                 continue;
-            } else {
-                r->at = r->at - removed + inserted;
             }
+            if (r->at == at)
+                r->at = at + inserted;
+            else if (r->at > at)
+                r->at = r->at - removed + inserted;
         } else if (r->at + r->length > at) {
             if (r->at < at + removed) {
                 glyph_remove(s, i);
@@ -250,20 +247,20 @@ static void glyphs_note(const glyph_store_t *s, uint32_t at, uint32_t removed, c
         }
         ++i;
     }
-    memset(&glyph, 0, sizeof glyph);
-    if (removed > 0 && removed <= RMGUI_FIELD_GLYPHS_GHOST_CAP &&
-        memchr(gone, '\n', removed) == NULL) {
+    if (ghost) {
+        memset(&glyph, 0, sizeof glyph);
         glyph.at = at + inserted;
         glyph.ghost_length = (uint8_t)removed;
         memcpy(glyph.ghost, gone, removed);
-        glyph_insert(s, left, &glyph, gone_color);
+        glyph_append(s, &glyph, gone_color);
     }
     if (inserted > 0) {
         memset(&glyph, 0, sizeof glyph);
         glyph.at = at;
         glyph.length = inserted;
-        glyph_insert(s, *s->count, &glyph, NULL);
+        glyph_append(s, &glyph, NULL);
     }
+    return ghost;
 }
 
 /* Age every slot by `dt_ms`, retiring insertions at
@@ -302,7 +299,8 @@ static field_edit_t field_replace(rmgui_field_t *self, uint32_t at, uint32_t rem
 
     if (glyphs != NULL) {
         glyph_store_t s = field_store(glyphs);
-        glyphs_note(&s, at, removed, text + at, NULL, inserted);
+        if (glyphs_note(&s, at, removed, text + at, NULL, inserted))
+            glyphs->caret_after_ghost = self->caret == at + removed;
     }
     memmove(text + at + inserted, text + at + removed, self->length - at - removed);
     if (inserted > 0) memcpy(text + at, bytes, inserted);
@@ -1497,7 +1495,7 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
     caret_x = layout->caret_x;
     if (glyphs != NULL && layout->caret_in_view)
         caret_x += ghost_shift(glyphs, layout, font, (int)(layout->caret_row - layout->base),
-                               layout->caret, 0);
+                               layout->caret, glyphs->caret_after_ghost);
     if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
         rmgui__paint_rule(fb, layout->content.x + caret_x, layout->content.y + layout->caret_y, 1,
                           layout->metrics.line_height, text_clip, rs->text);
@@ -2002,7 +2000,7 @@ int rmgui_label_glyphs_note(rmgui_label_glyphs_t *glyphs, const rmgui_label_text
         gone_color[i] = walk_color(&w);
     }
     s = label_store(glyphs);
-    glyphs_note(&s, prefix, removed, before->text + prefix, gone_color, inserted);
+    (void)glyphs_note(&s, prefix, removed, before->text + prefix, gone_color, inserted);
     return 0;
 }
 

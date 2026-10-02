@@ -512,13 +512,15 @@ static void check_record(void)
 }
 
 /*
- * Successive deletions keep their ghosts in text order at one byte:
- * backspacing "cd" and forward-deleting "cd" both leave "c" left of "d".
- * Catches ghosts appended in edit order.
+ * At most one ghost animates: a second deletion 30 ms after the first
+ * retires the first one's ghost and leaves its own, at age 0, under both
+ * BACKSPACE and DELETE; an insertion animating beside them is untouched.
+ * Catches a held BACKSPACE trailing a ghost per key repeat right of the
+ * caret (before: two ghosts, 'c' and 'd').
  */
-static void check_ghost_order(void)
+static void check_one_ghost(void)
 {
-    char detail[96];
+    char detail[128];
     const rmgui_field_glyph_t *g = g_rig.glyphs.glyph;
 
     for (int forward = 0; forward < 2; ++forward) {
@@ -527,14 +529,107 @@ static void check_ghost_order(void)
             press(&g_rig, RMGUI_INPUT_KEY_LEFT, 0);
             press(&g_rig, RMGUI_INPUT_KEY_LEFT, 0);
         }
-        for (int i = 0; i < 2; ++i)
-            press(&g_rig, forward ? RMGUI_INPUT_KEY_DELETE : RMGUI_INPUT_KEY_BACKSPACE, 0);
-        (void)snprintf(detail, sizeof detail, "%s: count %u, '%.1s'@%u '%.1s'@%u",
-                       forward ? "DELETE" : "BACKSPACE", (unsigned)g_rig.glyphs.count, g[0].ghost,
-                       (unsigned)g[0].at, g[1].ghost, (unsigned)g[1].at);
-        expect(g_rig.glyphs.count == 2 && g[0].ghost[0] == 'c' && g[1].ghost[0] == 'd' &&
-                   g[0].at == 2 && g[1].at == 2,
-               "two deletions at one byte do not keep their ghosts in text order", detail);
+        press(&g_rig, forward ? RMGUI_INPUT_KEY_DELETE : RMGUI_INPUT_KEY_BACKSPACE, 0);
+        (void)rmgui_field_glyphs_step(&g_rig.glyphs, 30);
+        press(&g_rig, forward ? RMGUI_INPUT_KEY_DELETE : RMGUI_INPUT_KEY_BACKSPACE, 0);
+        (void)snprintf(detail, sizeof detail, "%s: count %u, '%.*s'@%u age %u",
+                       forward ? "DELETE" : "BACKSPACE", (unsigned)g_rig.glyphs.count,
+                       (int)g[0].ghost_length, g[0].ghost, (unsigned)g[0].at,
+                       (unsigned)g[0].age_ms);
+        expect(g_rig.glyphs.count == 1 && g[0].ghost_length == 1 &&
+                   g[0].ghost[0] == (forward ? 'd' : 'c') && g[0].at == 2 && g[0].age_ms == 0,
+               "a second deletion did not retire the first one's ghost", detail);
+    }
+
+    rig_init(&g_rig, "abcd", ONE_ROW, 1);
+    press(&g_rig, RMGUI_INPUT_KEY_HOME, 0);
+    type(&g_rig, "x");
+    press(&g_rig, RMGUI_INPUT_KEY_END, 0);
+    press(&g_rig, RMGUI_INPUT_KEY_BACKSPACE, 0);
+    press(&g_rig, RMGUI_INPUT_KEY_BACKSPACE, 0);
+    (void)snprintf(detail, sizeof detail, "count %u, [%u+%u] '%.*s'@%u",
+                   (unsigned)g_rig.glyphs.count, (unsigned)g[0].at, (unsigned)g[0].length,
+                   (int)g[1].ghost_length, g[1].ghost, (unsigned)g[1].at);
+    expect(g_rig.glyphs.count == 2 && g[0].at == 0 && g[0].length == 1 &&
+               g[1].ghost_length == 1 && g[1].ghost[0] == 'c' && g[1].at == 3,
+           "two deletions beside an insertion kept two ghosts or retired the insertion", detail);
+}
+
+/* The column the caret paints at in `mode`: the one column where painting
+ * it shown differs from painting it hidden, else -1. */
+static int caret_column(rig_t *r, rmgui_field_glyphs_mode_t mode)
+{
+    int column = -1;
+
+    paint_glyphs(r, &g_a, mode, RMGUI_FIELD_CARET_HIDDEN);
+    paint_glyphs(r, &g_b, mode, RMGUI_FIELD_CARET_SHOWN);
+    for (int x = 0; x < W; ++x) {
+        if (differing(&g_a, &g_b, (rmgui_rect_t){x, 0, 1, H}) == 0) continue;
+        if (column >= 0) return -1;
+        column = x;
+    }
+    return column;
+}
+
+/*
+ * The caret rides the right edge of a ghost it backspaced (here the second
+ * of two backspaces 30 ms apart): at age 0 it paints at its column in the
+ * text before the deletion, mid-collapse at the left edge of the text the
+ * ghost still holds apart (where a selection starting at the ghost's byte
+ * begins), and from RMGUI_FIELD_GLYPHS_ERASE_MS at its own column. A
+ * forward DELETE's ghost lies right of the caret, which stays put. Both
+ * modes. Catches a caret painted at its post-edit column while the deleted
+ * glyph still shows right of it (before: the column at age 0 and
+ * mid-collapse is the post-edit one), and a DELETE caret jumping right.
+ */
+static void check_caret_ride(void)
+{
+    char detail[160];
+
+    for (int mode = RMGUI_FIELD_GLYPHS_WIPE; mode <= RMGUI_FIELD_GLYPHS_LAND; ++mode) {
+        rmgui_field_glyphs_mode_t m = (rmgui_field_glyphs_mode_t)mode;
+        const char *name = m == RMGUI_FIELD_GLYPHS_WIPE ? "WIPE" : "LAND";
+        int before, at0, mid, edge, rest, own;
+
+        rig_init(&g_rig, "abcdef", ONE_ROW, 1);
+        press(&g_rig, RMGUI_INPUT_KEY_LEFT, 0);
+        press(&g_rig, RMGUI_INPUT_KEY_LEFT, 0);
+        press(&g_rig, RMGUI_INPUT_KEY_BACKSPACE, 0);
+        (void)rmgui_field_glyphs_step(&g_rig.glyphs, 30);
+        (void)caret_column(&g_rig, m);
+        before = g_rig.layout.content.x + g_rig.layout.caret_x;
+        press(&g_rig, RMGUI_INPUT_KEY_BACKSPACE, 0);
+        at0 = caret_column(&g_rig, m);
+        own = g_rig.layout.content.x + g_rig.layout.caret_x;
+        (void)rmgui_field_glyphs_step(&g_rig.glyphs, RMGUI_FIELD_GLYPHS_ERASE_MS / 3);
+        mid = caret_column(&g_rig, m);
+        g_twin = g_rig;
+        g_twin.field.text = g_twin.text;
+        g_twin.glyphs.text = g_twin.text;
+        press(&g_twin, RMGUI_INPUT_KEY_RIGHT, RMGUI_INPUT_MOD_SHIFT);
+        paint_glyphs(&g_rig, &g_a, m, RMGUI_FIELD_CARET_HIDDEN);
+        paint_glyphs(&g_twin, &g_b, m, RMGUI_FIELD_CARET_HIDDEN);
+        edge = -1;
+        for (int x = 0; x < W && edge < 0; ++x)
+            if (differing(&g_a, &g_b, (rmgui_rect_t){x, 0, 1, H}) > 0) edge = x;
+        (void)rmgui_field_glyphs_step(&g_rig.glyphs, RMGUI_FIELD_GLYPHS_ERASE_MS);
+        rest = caret_column(&g_rig, m);
+        (void)snprintf(detail, sizeof detail,
+                       "%s: before %d, age 0 %d, age %d %d (selection edge %d), rest %d, own %d",
+                       name, before, at0, RMGUI_FIELD_GLYPHS_ERASE_MS / 3, mid, edge, rest, own);
+        expect(at0 == before && mid > own && mid < before && mid == edge && rest == own,
+               "the caret does not ride a backspaced ghost's right edge", detail);
+
+        rig_init(&g_rig, "abcdef", ONE_ROW, 1);
+        press(&g_rig, RMGUI_INPUT_KEY_HOME, 0);
+        press(&g_rig, RMGUI_INPUT_KEY_RIGHT, 0);
+        press(&g_rig, RMGUI_INPUT_KEY_RIGHT, 0);
+        before = caret_column(&g_rig, m);
+        press(&g_rig, RMGUI_INPUT_KEY_DELETE, 0);
+        (void)rmgui_field_glyphs_step(&g_rig.glyphs, RMGUI_FIELD_GLYPHS_ERASE_MS / 3);
+        mid = caret_column(&g_rig, m);
+        (void)snprintf(detail, sizeof detail, "%s: before %d, mid-collapse %d", name, before, mid);
+        expect(mid == before, "a forward DELETE moves the caret off its column", detail);
     }
 }
 
@@ -1235,7 +1330,8 @@ int main(int argc, char **argv)
     check_land();
     check_wipe_out();
     check_record();
-    check_ghost_order();
+    check_one_ghost();
+    check_caret_ride();
     check_bounds();
     check_line_break_ghost();
     check_split();
@@ -1248,8 +1344,8 @@ int main(int argc, char **argv)
     teardown();
     if (failures != 0)
         return 1;
-    printf("field_glyphs: rest identity, wipe, land, ghosts, record, bounds, line break and "
-           "split contract PASS\n");
+    printf("field_glyphs: rest identity, wipe, land, ghosts, caret ride, record, bounds, line "
+           "break and split contract PASS\n");
     printf("label_glyphs: rest identity, run colours, split and record contract PASS\n");
     return 0;
 }
