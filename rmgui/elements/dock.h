@@ -133,7 +133,9 @@ int rmgui_dock_node(const rmgui_dock_t *self, uint8_t slot, rmgui_dock_node_t *o
 int rmgui_dock_window(const rmgui_dock_t *self, uint64_t id, rmgui_dock_window_t *out);
 /* Start a drag of this ID alone without changing membership; -1 for missing ID. */
 int rmgui_dock_drag_begin(rmgui_dock_t *self, uint64_t id);
-/* Start a whole-group drag, using the same hover/commit/cancel token. */
+/* Start a whole-group drag using any member ID and the same hover/commit/
+ * cancel token. Return 0 on success, -1 for a NULL model or missing ID;
+ * membership is unchanged. */
 int rmgui_dock_drag_begin_group(rmgui_dock_t *self, uint64_t id);
 /* Classify pointer against arranged groups, frontmost float first. A blank
  * empty root offers TAB with target 0; elsewhere outside groups gives FLOAT,

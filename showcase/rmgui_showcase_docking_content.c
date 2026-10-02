@@ -22,11 +22,11 @@ typedef struct {
 
 typedef struct {
     rmgui_rect_t viewport;
-    const rmgui_dock_t *dock;
     uint64_t selected_id, style_generation;
-    uint32_t dock_generation;
     int scale_percent;
-    uint8_t loaded_font, valid;
+    /* Exact Inspector query: arrange geometry does not advance generation. */
+    rmgui_dock_window_t inspected;
+    uint8_t loaded_font, inspected_present, valid;
 } content_key_t;
 
 typedef struct {
@@ -97,35 +97,57 @@ static int panel_index(uint64_t id)
     return id >= 1 && id <= PANEL_COUNT ? (int)id - 1 : -1;
 }
 
-static content_key_t make_content_key(rmgui_rect_t viewport,
+static int same_rect(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+static content_key_t make_content_key(int index, rmgui_rect_t viewport,
                                       const rmgui_dock_t *dock,
                                       uint64_t selected_id)
 {
     content_key_t key;
+    memset(&key, 0, sizeof key);
     key.viewport = viewport;
-    key.dock = dock;
-    key.selected_id = selected_id;
     key.style_generation = g.style_generation;
-    key.dock_generation = dock != NULL ? dock->generation : 0;
     key.scale_percent = g.scale_percent;
     key.loaded_font = g.class_font[g.interface_class];
+    if (index == 3) {
+        key.selected_id = selected_id;
+        if (dock != NULL && selected_id != 0 &&
+            rmgui_dock_window(dock, selected_id, &key.inspected) == 0)
+            key.inspected_present = 1;
+    }
     key.valid = 1;
     return key;
+}
+
+static int same_inspected_window(const content_key_t *a,
+                                 const content_key_t *b)
+{
+    const rmgui_dock_window_t *wa = &a->inspected;
+    const rmgui_dock_window_t *wb = &b->inspected;
+    return a->inspected_present == b->inspected_present &&
+           (!a->inspected_present ||
+            (wa->group == wb->group && wa->index == wb->index &&
+             wa->active == wb->active && wa->floating == wb->floating &&
+             wa->z == wb->z &&
+             wa->aspect_width == wb->aspect_width &&
+             wa->aspect_height == wb->aspect_height &&
+             same_rect(wa->frame, wb->frame) &&
+             same_rect(wa->tab, wb->tab) &&
+             same_rect(wa->content, wb->content)));
 }
 
 static int same_content_key(const content_key_t *a, const content_key_t *b)
 {
     return a->valid && b->valid &&
-           a->viewport.x == b->viewport.x &&
-           a->viewport.y == b->viewport.y &&
-           a->viewport.w == b->viewport.w &&
-           a->viewport.h == b->viewport.h &&
-           a->dock == b->dock &&
+           same_rect(a->viewport, b->viewport) &&
            a->selected_id == b->selected_id &&
            a->style_generation == b->style_generation &&
-           a->dock_generation == b->dock_generation &&
            a->scale_percent == b->scale_percent &&
-           a->loaded_font == b->loaded_font;
+           a->loaded_font == b->loaded_font &&
+           same_inspected_window(a, b);
 }
 
 static int clamp_nonnegative(int value)
@@ -806,7 +828,7 @@ static int layout_panel(int index, rmgui_rect_t viewport,
                         int *changed)
 {
     content_state_t *state = &content[index];
-    content_key_t key = make_content_key(viewport, dock, selected_id);
+    content_key_t key = make_content_key(index, viewport, dock, selected_id);
     rmgui_scroll_t next;
     int height, width;
     if (changed != NULL)

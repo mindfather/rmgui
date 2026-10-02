@@ -2052,6 +2052,39 @@ show x-dock-chorded-title --page "$dock_page" --mods shift+ctrl \
 grep -Eq '^rmgui-showcase: DOCK canvas=.* last=commit:project:dock' \
     "$out/x-dock-chorded-title.txt" ||
     fail "x-dock: Ctrl+Shift title drag did not dock"
+# x-dock-reflow: a panel's content record is a function of its current
+# viewport and font, not of the layouts it passed through. The inspector is
+# shortened and the canvas widened (receipt 1), then the interface font goes
+# to mono and back (receipt 2): with the same font, editor header, tab,
+# allocation, client and fit and the same inspector fit, the inspector must
+# report the same content extent and scroll maximum. Catches content measured
+# from a stale earlier flow.
+show x-dock-reflow --page "$dock_page" --drag dock-resize-inspector @0,-30 \
+    --click dock-tab-editor --resize 4200x760 --receipt \
+    --font mono --font sans-serif --receipt ||
+    fail "x-dock: reflow sequence failed"
+awk '
+    function get(key,   i) {
+        for (i = 1; i <= NF; i++) if (index($i, key "=") == 1)
+            return substr($i, length(key) + 2)
+        return ""
+    }
+    /^rmgui-showcase: target=/ { ++receipt }
+    /^rmgui-showcase: DOCK window=editor present=1 / {
+        editor[receipt] = get("header") " " get("tab") " " get("content") " " \
+                          get("client") " " get("fit")
+    }
+    /^rmgui-showcase: DOCK window=inspector present=1 / {
+        fit[receipt] = get("fit"); extent[receipt] = get("extent")
+        max[receipt] = get("scroll_y"); sub(/^[^\/]*\//, "", max[receipt])
+    }
+    END {
+        exit (receipt == 2 && editor[1] != "" && editor[1] == editor[2] &&
+              fit[1] != "" && fit[1] == fit[2] &&
+              extent[1] != "" && extent[1] == extent[2] &&
+              max[1] != "" && max[1] == max[2]) ? 0 : 1
+    }' "$out/x-dock-reflow.txt" ||
+    fail "x-dock: same viewport and font gave a different inspector extent or scroll maximum after a reflow"
 for f in x-dock-boot x-dock-fit-small x-dock-fit-scaled x-dock-tab-ctrl \
     x-dock-tab-move x-dock-block-merge x-dock-block-float x-dock-keytab \
     x-dock-split x-dock-float-frame x-dock-redock x-dock-top x-dock-restore-lock; do
