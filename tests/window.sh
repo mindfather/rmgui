@@ -169,16 +169,16 @@ while [ "$page" -lt "$page_count" ]; do
     page=$((page + 1))
 done
 
-# A real Button1 drag crosses two dock groups; the CLI uses the same shared
-# input hooks and must paint the identical merged layout.
-set -- $(center "$out/page-21.txt" dock-tab-project)
+# A real Ctrl+Button1 title drag crosses two dock groups; the CLI uses
+# the same shared input hooks and must paint the identical merged layout.
+set -- $(center "$out/page-20.txt" dock-title-project)
 dock_from_x=$1 dock_from_y=$2
-set -- $(center "$out/page-21.txt" dock-tab-editor)
+set -- $(center "$out/page-20.txt" dock-tab-editor)
 dock_to_x=$1 dock_to_y=$2
-start docking --page 21
-"$probe" drag "$wid" "$dock_from_x" "$dock_from_y" "$dock_to_x" "$dock_to_y"
-sheet docking-merged --page 21 \
-    --drag "$dock_from_x,$dock_from_y" "$dock_to_x,$dock_to_y"
+start docking --page 20
+"$probe" drag "$wid" "$dock_from_x" "$dock_from_y" "$dock_to_x" "$dock_to_y" ctrl
+sheet docking-merged --page 20 \
+    --mods ctrl --drag "$dock_from_x,$dock_from_y" "$dock_to_x,$dock_to_y"
 project_group=$(sed -n 's/^rmgui-showcase: DOCK window=project present=1 group=\([0-9]*\) .*/\1/p' "$out/docking-merged.txt")
 editor_group=$(sed -n 's/^rmgui-showcase: DOCK window=editor present=1 group=\([0-9]*\) .*/\1/p' "$out/docking-merged.txt")
 [ -n "$project_group" ] && [ "$project_group" = "$editor_group" ] ||
@@ -462,6 +462,6 @@ stop import-arg
 cmp -s "$out/no-dialog/style.kdl" "$out/expected-plain.kdl" ||
     fail "no-dialog: style.kdl is not the CLI's export"
 
-echo "window: PASS pages=$page_count expose=1 input=tab,type,copy,paste,wheel-y,wheel-x,docking-drag cursor=target idle_ticks=$idle_ticks" \
+echo "window: PASS pages=$page_count expose=1 input=tab,type,copy,paste,wheel-y,wheel-x,docking-ctrl-title cursor=target idle_ticks=$idle_ticks" \
     "motion_rest_ms=$settled motion_clock=$matched resize=1000x700,1600x1100,1600x1100@200" \
     "dialogs=kdialog-import,kdialog-cancel,kdialog-export,zenity-import,none-export,import-arg"

@@ -55,6 +55,14 @@ Arrangement and query return rectangles to paint using the existing tab
 and window-frame painters; frame move/resize gestures can use
 `rmgui_window_frame_drag` and pass its result to `rmgui_dock_float_frame`.
 
+On the showcase's DOCKING page, click a tab to select it; dragging a tab,
+with or without Ctrl, never docks. Hold Ctrl and drag a docked or floating
+window's title bar to merge into a tab strip, split at a content edge, or
+float outside the groups. Keep Ctrl held until release; releasing it early
+cancels the dock gesture. A floating title moves its frame without Ctrl;
+its resize corner resizes even with Ctrl. Escape cancels a held gesture,
+Delete removes the current panel, and right-click restores closed panels.
+
 ```c
 #include <rmgui/dock.h>
 

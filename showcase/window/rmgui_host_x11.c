@@ -90,6 +90,7 @@ static int window_w, window_h;
 static int want_frame = 1;
 static int want_resize;
 static int running = 1;
+static int primary_down;
 /* The server time of the last input event: selection ownership's stamp. */
 static Time input_time = CurrentTime;
 
@@ -783,6 +784,7 @@ static void button(const XButtonEvent *event, int down)
 
     switch (event->button) {
     case Button1:
+        primary_down = down;
         rmgui_showcase_pointer_mods(mods_of(event->state));
         rmgui_showcase_pointer_button(x, y, down);
         break;
@@ -860,6 +862,17 @@ static void handle(XEvent *event)
         input_time = event->xkey.time;
         key_press(&event->xkey);
         break;
+    case KeyRelease: {
+        unsigned state = event->xkey.state;
+        KeySym key = XLookupKeysym(&event->xkey, 0);
+        if (key == XK_Control_L || key == XK_Control_R)
+            state &= ~ControlMask;
+        if (key == XK_Shift_L || key == XK_Shift_R)
+            state &= ~ShiftMask;
+        rmgui_showcase_pointer_mods(mods_of(state));
+        want_frame = 1;
+        break;
+    }
     case FocusIn:
         if (xic != NULL)
             XSetICFocus(xic);
@@ -867,6 +880,12 @@ static void handle(XEvent *event)
     case FocusOut:
         if (xic != NULL)
             XUnsetICFocus(xic);
+        if (primary_down) {
+            primary_down = 0;
+            rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
+        }
+        rmgui_showcase_pointer_leave();
+        want_frame = 1;
         break;
     case MappingNotify:
         if (event->xmapping.request != MappingPointer)
@@ -992,7 +1011,7 @@ static int open_window(void)
     long pid_value = (long)pid;
     unsigned long event_mask = ExposureMask | StructureNotifyMask | PointerMotionMask |
                                ButtonPressMask | ButtonReleaseMask | LeaveWindowMask |
-                               KeyPressMask | FocusChangeMask;
+                               KeyPressMask | KeyReleaseMask | FocusChangeMask;
 
     root = DefaultRootWindow(dpy);
     visual = DefaultVisual(dpy, DefaultScreen(dpy));

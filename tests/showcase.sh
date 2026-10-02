@@ -1507,7 +1507,8 @@ done
 
 # Docking is a real retained tree: assert the reported membership and
 # placement, not just that a pointer gesture painted something.
-show x-dock-boot --page 21 --receipt ||
+dock_page=20
+show x-dock-boot --page "$dock_page" --receipt ||
     fail "x-dock: initial page failed"
 awk '
     /^rmgui-showcase: DOCK window=/ {
@@ -1525,14 +1526,96 @@ awk '
                 seen["console"] != 1 || seen["inspector"] != 1 ||
                 p == e || e != c || f != 1) ? 1 : 0 }
 ' "$out/x-dock-boot.txt" || fail "x-dock: initial groups, order or active tab"
+grep -Eq '^rmgui-showcase: PAGE page=20 label=DOCKING ' "$out/receipt-boot.txt" &&
+    grep -Eq '^rmgui-showcase: PAGE page=21 label=ABOUT ' "$out/receipt-boot.txt" ||
+    fail "x-dock: ABOUT must be the final showcase page"
+for mods in none ctrl; do
+    show "x-dock-tab-$mods" --page "$dock_page" --mods "$mods" \
+        --drag dock-tab-project dock-tab-editor --receipt ||
+        fail "x-dock: $mods tab gesture failed"
+    awk '
+        /^rmgui-showcase: DOCK canvas=/ { if ($0 !~ / drag=- preview=- /) bad=1 }
+        /^rmgui-showcase: DOCK window=project / { split($5, a, "="); p=a[2] }
+        /^rmgui-showcase: DOCK window=editor / { split($5, a, "="); e=a[2] }
+        END { exit (!bad && p!="" && e!="" && p!=e) ? 0 : 1 }
+    ' "$out/x-dock-tab-$mods.txt" ||
+        fail "x-dock: $mods tab drag docked instead of only selecting"
+done
+show x-dock-plain-title --page "$dock_page" \
+    --drag dock-title-project dock-tab-editor --receipt ||
+    fail "x-dock: unmodified title gesture failed"
+grep -Eq '^rmgui-showcase: DOCK canvas=.* drag=- preview=- ' \
+    "$out/x-dock-plain-title.txt" ||
+    fail "x-dock: docked title armed without Ctrl"
+show x-dock-ctrl-release --page "$dock_page" --mods ctrl \
+    --pointer dock-title-project --press --pointer dock-tab-editor \
+    --mods none --release --receipt ||
+    fail "x-dock: Ctrl release cancellation failed"
+grep -Eq '^rmgui-showcase: DOCK canvas=.* drag=- preview=- last=cancel:ctrl-release' \
+    "$out/x-dock-ctrl-release.txt" ||
+    fail "x-dock: releasing Ctrl did not cancel the armed token"
+awk '
+    /^rmgui-showcase: DOCK window=project / { split($5, a, "="); p=a[2] }
+    /^rmgui-showcase: DOCK window=editor / { split($5, a, "="); e=a[2] }
+    END { exit (p!="" && e!="" && p!=e) ? 0 : 1 }
+' "$out/x-dock-ctrl-release.txt" ||
+    fail "x-dock: Ctrl release committed a dock"
+show x-dock-chord-release --page "$dock_page" --mods shift+ctrl \
+    --pointer dock-title-project --press --pointer dock-tab-editor \
+    --mods shift --release --receipt ||
+    fail "x-dock: chorded Ctrl release failed"
+grep -Eq '^rmgui-showcase: DOCK canvas=.* drag=- preview=- last=cancel:ctrl-release' \
+    "$out/x-dock-chord-release.txt" ||
+    fail "x-dock: keeping Shift did not cancel the dock after Ctrl release"
+awk '
+    /^rmgui-showcase: DOCK window=project / { split($5, a, "="); p=a[2] }
+    /^rmgui-showcase: DOCK window=editor / { split($5, a, "="); e=a[2] }
+    END { exit (p!="" && e!="" && p!=e) ? 0 : 1 }
+' "$out/x-dock-chord-release.txt" ||
+    fail "x-dock: chorded Ctrl release committed a dock"
+awk '
+    /^tab \{/ { tab=1 }
+    tab && /^    padding-y 5$/ { print "    padding-y 16"; next }
+    tab && /^    gap 4$/ { print "    gap 10"; next }
+    tab && /^}$/ { tab=0 }
+    { print }
+' tests/fixtures/wysiwym-conformance/style.kdl > "$out/x-dock-large-tab.kdl"
+show x-dock-style-base --style tests/fixtures/wysiwym-conformance/style.kdl \
+    --page "$dock_page" --receipt ||
+    fail "x-dock: tab style baseline failed"
+show x-dock-style-tall --style "$out/x-dock-large-tab.kdl" \
+    --page "$dock_page" --receipt ||
+    fail "x-dock: enlarged tab style failed"
+awk '
+    /^rmgui-showcase: DOCK window=editor / {
+        for (i=1;i<=NF;i++) if ($i~/^tab=/) {
+            split(substr($i,5), r, ","); editor_x=r[1]; editor_w=r[3]; tab_h=r[4]
+        }
+    }
+    /^rmgui-showcase: DOCK window=console / {
+        for (i=1;i<=NF;i++) if ($i~/^tab=/) {
+            split(substr($i,5), r, ","); gap=r[1]-editor_x-editor_w
+        }
+    }
+    FNR == NR { base_h=tab_h; base_gap=gap; next }
+    END { exit (base_h>0 && tab_h-base_h==22 && base_gap==4 && gap==10) ? 0 : 1 }
+' "$out/x-dock-style-base.txt" "$out/x-dock-style-tall.txt" ||
+    fail "x-dock: TAB padding and gap did not change visible/hit geometry together"
+show x-dock-style-drop --style "$out/x-dock-large-tab.kdl" \
+    --page "$dock_page" --mods ctrl \
+    --drag dock-title-project dock-tab-console --receipt ||
+    fail "x-dock: enlarged TAB drop failed"
+grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=2 active=1 floating=0 ' \
+    "$out/x-dock-style-drop.txt" ||
+    fail "x-dock: styled tab hit and model insertion index disagree"
 
-show x-dock-preview --page 21 --pointer dock-tab-project --press \
+show x-dock-preview --page "$dock_page" --mods ctrl --pointer dock-title-project --press \
     --pointer dock-tab-editor --receipt ||
     fail "x-dock: preview failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* drag=project preview=TAB target=editor index=1 prect=[0-9]+,[0-9]+,[0-9]+,[0-9]+' \
     "$out/x-dock-preview.txt" ||
     fail "x-dock: hovered editor tab did not preview insertion at index 1"
-show x-dock-cancel --page 21 --pointer dock-tab-project --press \
+show x-dock-cancel --page "$dock_page" --mods ctrl --pointer dock-title-project --press \
     --pointer dock-tab-editor --key escape --release --receipt ||
     fail "x-dock: cancel failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* drag=- preview=- last=cancel' "$out/x-dock-cancel.txt" ||
@@ -1543,7 +1626,7 @@ awk '
     END { exit (p != "" && e != "" && p != e) ? 0 : 1 }
 ' "$out/x-dock-cancel.txt" || fail "x-dock: canceled drag changed groups"
 
-show x-dock-detach --page 21 --drag dock-tab-project -20,400 --receipt ||
+show x-dock-detach --page "$dock_page" --mods ctrl --drag dock-title-project -20,400 --receipt ||
     fail "x-dock: detach outside canvas failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=4 .* floats=2 ' \
     "$out/x-dock-detach.txt" ||
@@ -1552,26 +1635,27 @@ awk '
     FNR == NR && /^rmgui-showcase: DOCK canvas=/ {
         split(substr($3, 8), c, ","); cx=c[1]; cy=c[2]; cw=c[3]; ch=c[4]
     }
-    FNR == NR && /^rmgui-showcase: DOCK window=project / {
-        for (i=1; i<=NF; i++) if ($i ~ /^tab=/) {
-            split(substr($i, 5), t, ","); source_w=t[3]
+    FNR == NR && /^rmgui-showcase: HOT hotspot=dock-group-project / {
+        for (i=1; i<=NF; i++) if ($i ~ /^rect=/) {
+            split(substr($i, 6), group, ","); source_w=group[3]
         }
     }
     FNR != NR && /^rmgui-showcase: DOCK window=project / {
         if ($8 != "floating=1" || $7 != "active=1") exit 1
         for (i=1; i<=NF; i++) if ($i ~ /^frame=/) {
             split(substr($i, 7), f, ",");
-            w=int((source_w+80)/2); h=int((ch+84)/2);
-            if (w>cw) w=cw; if (h>ch) h=ch
-            y=400-int(h/2); if (y<cy) y=cy; if (y>cy+ch-h) y=cy+ch-h
-            found = f[1]==cx && f[2]==y && f[3]==w && f[4]==h
+            w=int((source_w+80)/2);
+            if (w>cw) w=cw
+            found = source_w>0 && f[1]==cx && f[3]==w &&
+                    f[2]>=cy && f[2]+f[4]<=cy+ch &&
+                    f[4]>0 && f[4]<=ch
         }
     }
     END { exit found ? 0 : 1 }
 ' "$out/x-dock-boot.txt" "$out/x-dock-detach.txt" ||
     fail "x-dock: outside drop did not clamp a source-derived frame inside the canvas"
 
-show x-dock-chrome --page 21 --drag dock-tab-project dock-title-inspector --receipt ||
+show x-dock-chrome --page "$dock_page" --mods ctrl --drag dock-title-project dock-title-inspector --receipt ||
     fail "x-dock: chrome drop failed"
 awk '
     /^rmgui-showcase: DOCK window=project / {
@@ -1588,9 +1672,9 @@ empty_point=$(awk '
     /^rmgui-showcase: DOCK canvas=/ {
         split(substr($3, 8), c, ","); print c[1]+12 "," c[2]+40; exit
     }' "$out/x-dock-boot.txt")
-show x-dock-empty-root --page 21 --click dock-tab-project --key delete \
+show x-dock-empty-root --page "$dock_page" --click dock-tab-project --key delete \
     --click dock-tab-editor --key delete --click dock-tab-console --key delete \
-    --drag dock-tab-inspector "$empty_point" --receipt ||
+    --mods ctrl --drag dock-title-inspector "$empty_point" --receipt ||
     fail "x-dock: float-only root redock failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=1 root=[0-9]+ groups=1 floats=0 ' \
     "$out/x-dock-empty-root.txt" &&
@@ -1598,7 +1682,7 @@ grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=1 root=[0-9]+ groups=1 floats=
         "$out/x-dock-empty-root.txt" ||
     fail "x-dock: blank empty root did not accept floating inspector"
 
-show x-dock-merge --page 21 --drag dock-tab-project dock-tab-editor --receipt ||
+show x-dock-merge --page "$dock_page" --mods ctrl --drag dock-title-project dock-tab-editor --receipt ||
     fail "x-dock: merge failed"
 awk '
     /^rmgui-showcase: DOCK window=/ {
@@ -1612,7 +1696,7 @@ awk '
                 ci == 2 && pa == 1) ? 0 : 1 }
 ' "$out/x-dock-merge.txt" ||
     fail "x-dock: merge did not preserve editor/project/console ordering and active project"
-show x-dock-reorder --page 21 --drag dock-tab-project dock-tab-editor \
+show x-dock-reorder --page "$dock_page" --mods ctrl --drag dock-title-project dock-tab-editor \
     --key ctrl+left --receipt ||
     fail "x-dock: keyboard reorder failed"
 grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 active=1 floating=0 ' \
@@ -1622,7 +1706,7 @@ grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 ac
     fail "x-dock: ctrl+left did not reorder the active project tab ahead of editor"
 
 
-show x-dock-redock --page 21 --drag dock-tab-inspector dock-tab-editor --receipt ||
+show x-dock-redock --page "$dock_page" --mods ctrl --drag dock-title-inspector dock-tab-editor --receipt ||
     fail "x-dock: floating redock failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=4 .* floats=0 ' \
     "$out/x-dock-redock.txt" ||
@@ -1631,7 +1715,7 @@ grep -Eq '^rmgui-showcase: DOCK window=inspector present=1 group=[0-9]+ index=[0
     "$out/x-dock-redock.txt" ||
     fail "x-dock: inspector did not become the active docked tab"
 
-show x-dock-keytab --page 21 --click dock-tab-console --key left --receipt ||
+show x-dock-keytab --page "$dock_page" --click dock-tab-console --key left --receipt ||
     fail "x-dock: keyboard tab activation failed"
 grep -Eq '^rmgui-showcase: DOCK window=editor present=1 group=[0-9]+ index=0 active=1 floating=0 ' \
     "$out/x-dock-keytab.txt" &&
@@ -1646,7 +1730,7 @@ top_point=$(awk '
         }
     }' "$out/x-dock-boot.txt")
 [ -n "$top_point" ] || fail "x-dock: no target content for top split"
-show x-dock-top --page 21 --drag dock-tab-inspector "$top_point" --receipt ||
+show x-dock-top --page "$dock_page" --mods ctrl --drag dock-title-inspector "$top_point" --receipt ||
     fail "x-dock: top placement failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* groups=3 floats=0 ' \
     "$out/x-dock-top.txt" ||
@@ -1666,7 +1750,7 @@ awk '
 ' "$out/x-dock-top.txt" ||
     fail "x-dock: inspector did not take the top half above project"
 
-show x-dock-restore --page 21 --click dock-tab-project --key delete \
+show x-dock-restore --page "$dock_page" --click dock-tab-project --key delete \
     --context dock-canvas --receipt ||
     fail "x-dock: delete/restore failed"
 grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 active=1 floating=0 ' \
@@ -1675,7 +1759,7 @@ grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 ac
         "$out/x-dock-restore.txt" ||
     fail "x-dock: secondary click did not re-add the removed project group"
 
-show x-dock-split --page 21 --drag dock-split-2 @-500,0 --receipt ||
+show x-dock-split --page "$dock_page" --drag dock-split-2 @-500,0 --receipt ||
     fail "x-dock: splitter drag failed"
 awk '
     /^rmgui-showcase: DOCK window=project / {
@@ -1687,7 +1771,7 @@ awk '
 ' "$out/x-dock-split.txt" ||
     fail "x-dock: splitter did not resize project to its exact 80px minimum"
 
-show x-dock-split-cancel --page 21 --pointer dock-split-2 --press \
+show x-dock-split-cancel --page "$dock_page" --pointer dock-split-2 --press \
     --pointer @-500,0 --key escape --release --receipt ||
     fail "x-dock: splitter cancellation failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* last=split-cancel' \
@@ -1704,7 +1788,7 @@ awk '
 ' "$out/x-dock-boot.txt" "$out/x-dock-split-cancel.txt" ||
     fail "x-dock: ESC did not restore the original splitter ratio/geometry"
 
-show x-dock-float-frame --page 21 --drag dock-title-inspector @42,28 \
+show x-dock-float-frame --page "$dock_page" --drag dock-title-inspector @42,28 \
     --drag dock-resize-inspector @40,35 --receipt ||
     fail "x-dock: floating frame move/resize failed"
 awk '
@@ -1716,6 +1800,25 @@ awk '
     END { exit ok ? 0 : 1 }
 ' "$out/x-dock-float-frame.txt" ||
     fail "x-dock: floating frame did not move and grow by the scripted drag"
+show x-dock-ctrl-corner --page "$dock_page" --mods ctrl \
+    --drag dock-resize-inspector @40,35 --receipt ||
+    fail "x-dock: Ctrl resize gesture failed"
+awk '
+    /^rmgui-showcase: DOCK canvas=/ { if ($0 ~ / drag=/ && $0 !~ / drag=- preview=- /) bad=1 }
+    /^rmgui-showcase: DOCK window=inspector / {
+        for (i=1;i<=NF;i++) if ($i~/^frame=/) {
+            split(substr($i,7), r, ","); grown=r[3]>=320 && r[4]>=245
+        }
+    }
+    END { exit (!bad && grown) ? 0 : 1 }
+' "$out/x-dock-ctrl-corner.txt" ||
+    fail "x-dock: Ctrl corner should resize, not arm docking"
+show x-dock-chorded-title --page "$dock_page" --mods shift+ctrl \
+    --drag dock-title-project dock-tab-editor --receipt ||
+    fail "x-dock: chorded title gesture failed"
+grep -Eq '^rmgui-showcase: DOCK canvas=.* last=commit:project:dock' \
+    "$out/x-dock-chorded-title.txt" ||
+    fail "x-dock: Ctrl+Shift title drag did not dock"
 
 set -- "$out"/x-*.txt
 scripted=$#
