@@ -80,7 +80,7 @@ typedef struct {
 
 /* Independent expected colour roles; desktop fields never inhabit a WINDOW record. */
 typedef struct {
-    rmgui_color_t background, border, text, text_disabled, overlay_disabled;
+    rmgui_color_t background, border, text, text_disabled, text_placeholder, overlay_disabled;
     rmgui_color_t track_filled, thumb, tick, mark, chevron;
     rmgui_color_t item_background, item_border_focused, separator;
     rmgui_color_t title_highlight, title_top, title_bottom, inner_border;

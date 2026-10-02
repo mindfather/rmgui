@@ -103,7 +103,7 @@ typedef struct {
 } rmgui_list_row_style_t;
 typedef struct {
     int16_t padding, border_width;
-    rmgui_color_t background, border, border_focused, text, text_disabled;
+    rmgui_color_t background, border, border_focused, text, text_disabled, text_placeholder;
     rmgui_style_motion_t motion;
 } rmgui_text_field_style_t;
 typedef struct {
@@ -194,7 +194,7 @@ typedef struct {
     int resize_corner_size, resize_edge_width;
     rmgui_style_states_t states;
     rmgui_style_text_t text_style;
-    rmgui_color_t background, border, text, text_disabled, overlay_disabled;
+    rmgui_color_t background, border, text, text_disabled, text_placeholder, overlay_disabled;
     rmgui_color_t track_filled, thumb, tick, mark, chevron;
     rmgui_color_t item_background, item_border_focused, separator;
     rmgui_color_t title_highlight, title_top, title_bottom, inner_border;
@@ -234,7 +234,7 @@ typedef enum {
  * without changing out. */
 int rmgui_style_scheme_syntax(rmgui_style_scheme_t scheme,
                               rmgui_style_syntax_t role, rmgui_color_t *out);
-/* Validates all 290 fields, references, metadata, and cross-field invariants;
+/* Validates all 291 fields, references, metadata, and cross-field invariants;
  * null/invalid returns -1 with bounded error; success writes empty error. */
 int rmgui_style_validate(const rmgui_style_snapshot_t *snapshot,
                          char *error, size_t error_cap);

@@ -330,9 +330,11 @@ const char *rmgui_showcase_specimen_line(int index)
  * carries -- and what is actually PAINTED in it. `face_px` counts the pixels
  * inside the bar's own rect still showing the field's face, so "the rows
  * scroll and nothing on screen says so" is a receipt a consumer can refuse
- * rather than a defect only a screenshot would catch. `glyphs` is the glyph
- * motion mode the painter is handed, `animating` the edits still animating
- * and `moving` rmgui_field_glyphs_is_moving of the same record.
+ * rather than a defect only a screenshot would catch. `text_rgb` and
+ * `placeholder_rgb` are the inks the text and the empty field's hint paint
+ * in, `glyphs` the glyph motion mode the painter is handed, `animating` the
+ * edits still animating and `moving` rmgui_field_glyphs_is_moving of the
+ * same record.
  */
 const char *rmgui_showcase_entry_line(void)
 {
@@ -386,7 +388,8 @@ const char *rmgui_showcase_entry_line(void)
                    "page=%d label=%s present=1 rect=%d,%d,%d,%d "
                    "content=%d,%d,%d,%d inner_w=%d wrap_w=%d rows=%u "
                    "visible=%u first=%u overflow=%d bar=%d,%d,%d,%d "
-                   "face_rgb=%u,%u,%u face_px=%d ink_px=%d glyphs=%s animating=%u "
+                   "face_rgb=%u,%u,%u text_rgb=%u,%u,%u placeholder_rgb=%u,%u,%u "
+                   "face_px=%d ink_px=%d glyphs=%s animating=%u "
                    "moving=%d caret=%s text=\"%s\"",
                    g.page, page_label_of(g.page), spec->rect.x, spec->rect.y,
                    spec->rect.w, spec->rect.h, layout->content.x,
@@ -396,6 +399,9 @@ const char *rmgui_showcase_entry_line(void)
                    overflow, track.x, track.y, track.w, track.h,
                    (unsigned)rs.background.r,
                    (unsigned)rs.background.g, (unsigned)rs.background.b,
+                   (unsigned)rs.text.r, (unsigned)rs.text.g, (unsigned)rs.text.b,
+                   (unsigned)rs.text_placeholder.r, (unsigned)rs.text_placeholder.g,
+                   (unsigned)rs.text_placeholder.b,
                    face_px, ink_px,
                    name_tail(name_of(FIELD_GLYPHS_MODE_NAMES,
                                      NAMES_COUNT(FIELD_GLYPHS_MODE_NAMES),
@@ -407,7 +413,7 @@ const char *rmgui_showcase_entry_line(void)
                                      NAMES_COUNT(FIELD_CARET_NAMES),
                                      (int)live_field_caret()),
                              sizeof "RMGUI_FIELD_CARET_" - 1u),
-                   g.field_text);
+                   live_field_text());
     return g.line;
 }
 
@@ -428,7 +434,7 @@ const char *rmgui_showcase_live_line(void)
                    (int)(g.check.selected & 1u),
                    (g.density.selected & 2u) != 0 ? 1 : 0,
                    (int)g.dropdown.selected, (int)g.dropdown.open,
-                   (int)g.list.selected, g.field_text, g.activations);
+                   (int)g.list.selected, live_field_text(), g.activations);
     return g.line;
 }
 

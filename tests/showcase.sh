@@ -406,6 +406,31 @@ receipt_has "$f" 1 '^rmgui-showcase: INPUT .*target=DROPDOWN result=OPEN' &&
     receipt_has "$f" 4 '^rmgui-showcase: EMIT n=[0-9] event=change value=selected=1 ' ||
     fail "x-dropdown: the popup did not OPEN, take the wheel, CANCEL on ESC and pick option 1"
 
+# entry <file> <n> <key>: <key>= of the n-th ENTRY line (the live field)
+entry() {
+    field_of "$1" ENTRY "$2" "$3"
+}
+# entry_text <file> <n>: the live field's text in the n-th ENTRY line, a line
+# break printed as \n
+entry_text() {
+    sed -n 's/^rmgui-showcase: ENTRY .* text="\(.*\)"$/\1/p' "$1" | sed -n "$2p"
+}
+# field_ink <raw> <width> <x> <y> <w> <h> <r,g,b>: the pixels of the box
+# x,y,w,h of a <width>-wide sheet that are exactly r,g,b
+field_ink() {
+    od -An -tu1 -v -j $(($4 * $2 * 4)) -N $(($6 * $2 * 4)) "$1" |
+        awk -v w="$2" -v x0="$3" -v x1="$(($3 + $5))" -v want="$7" '
+            { for (i = 1; i <= NF; ++i) b[n++] = $i }
+            END {
+                for (p = 0; 4 * p < n; ++p)
+                    if (p % w >= x0 && p % w < x1 &&
+                        b[4 * p] "," b[4 * p + 1] "," b[4 * p + 2] == want) ++hits
+                print hits + 0
+            }'
+}
+
+# x-field: the live field is a multiline composer. Typing, deletion and the
+# modified keys edit it; ENTER breaks the line -- a CHANGE, never a SUBMIT.
 f=$out/x-field.txt
 show x-field --page 4 --click live --key end --text xy --key backspace --key home \
     --key delete --key shift+right --key shift+right --key ctrl+end --receipt \
@@ -413,9 +438,81 @@ show x-field --page 4 --click live --key end --text xy --key backspace --key hom
     fail "x-field did not run"
 receipt_has "$f" 1 '^rmgui-showcase: INPUT event=KEY key=END mods=CTRL target=TEXT_FIELD' &&
     receipt_has "$f" 1 '^rmgui-showcase: EMIT n=0 event=change value=text="ype herex"$' &&
-    receipt_has "$f" 2 '^rmgui-showcase: INPUT event=KEY key=ENTER .*target=TEXT_FIELD result=SUBMIT' &&
-    receipt_has "$f" 2 '^rmgui-showcase: EMIT n=0 event=submit ' ||
-    fail "x-field: typing, deletion, the modified keys and the SUBMIT of the adopted text did not all land"
+    receipt_has "$f" 2 '^rmgui-showcase: INPUT event=KEY key=ENTER .*target=TEXT_FIELD result=CHANGE' &&
+    case "$(entry_text "$f" 2)" in A*'\n'*grows.) true ;; *) false ;; esac &&
+    ! grep -q '^rmgui-showcase: EMIT .* event=submit ' "$f" ||
+    fail "x-field: typing, deletion, the modified keys or ENTER's line break in the adopted text did not land: $(entry_text "$f" 2)"
+
+# x-field-rows: UP/DOWN move the caret between rows at the column the first
+# vertical move took (the end of row 2 is the end of row 1 above it, and an
+# empty row between keeps the column), UP from the first row goes to the text
+# start; each insertion shows where the caret landed.
+f=$out/x-field-rows.txt
+show x-field-rows --page 4 --click live --key end --key enter --text "type here" --key up \
+    --text X --receipt --key down --text Y --receipt --key up --key up --key up --text Z \
+    --receipt --key end --key shift+home --key backspace --text ab --key enter --key enter \
+    --text ab --key up --key up --text Q --receipt || fail "x-field-rows did not run"
+[ "$(entry_text "$f" 1)" = 'type hereX\ntype here' ] &&
+    [ "$(entry_text "$f" 2)" = 'type hereX\ntype hereY' ] &&
+    [ "$(entry_text "$f" 3)" = 'Ztype hereX\ntype hereY' ] &&
+    [ "$(entry_text "$f" 4)" = 'abQ\n\nab' ] ||
+    fail "x-field-rows: UP/DOWN did not keep the column across rows: $(entry_text "$f" 1) | $(entry_text "$f" 2) | $(entry_text "$f" 3) | $(entry_text "$f" 4)"
+
+# x-field-actions: :) inserts at the caret (the text start after HOME), +
+# reports its action, SEND submits the text.
+f=$out/x-field-actions.txt
+show x-field-actions --page 4 --click live --key home --click field-action:0 --receipt \
+    --click field-action:1 --receipt --click field-action:2 --receipt ||
+    fail "x-field-actions did not run"
+receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=TEXT_FIELD result=ACTION value=0$' &&
+    receipt_has "$f" 1 '^rmgui-showcase: EMIT n=0 event=change value=text=":[)] type here"$' &&
+    receipt_has "$f" 2 '^rmgui-showcase: EMIT n=0 event=action value=value=1 label="[+]"$' &&
+    receipt_has "$f" 3 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=TEXT_FIELD result=ACTION value=2$' &&
+    receipt_has "$f" 3 '^rmgui-showcase: EMIT n=0 event=submit value=text=":[)] type here"$' ||
+    fail "x-field-actions: :) did not insert at the caret, + did not report, or SEND did not submit"
+
+# x-field-empty: an empty field has no SEND -- a click where it stood is a
+# press on the text (no ACTION, no submit) -- and paints its hint on the
+# first row in the placeholder colour, which is not the text colour; the
+# same row of the field holding text has no pixel of it.
+send=$(sed -n 's/^rmgui-showcase: HOT hotspot=field-action .* label="SEND" .* center=\([0-9]*,[0-9]*\)$/\1/p' "$f" | sed -n 1p)
+[ -n "$send" ] || fail "x-field-empty: the field holding text publishes no SEND"
+f=$out/x-field-empty.txt
+show x-field-empty --page 4 --receipt --sheet "$out/field-text.raw" --click live --key end \
+    --key shift+home --key backspace --leave --advance 400 --receipt \
+    --sheet "$out/field-empty.raw" --click "$send" --receipt || fail "x-field-empty did not run"
+! receipt_has "$f" 2 '^rmgui-showcase: HOT hotspot=field-action .* label="SEND" ' &&
+    receipt_has "$f" 3 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=TEXT_FIELD result=NONE ' &&
+    ! grep -q '^rmgui-showcase: EMIT .* event=submit ' "$f" ||
+    fail "x-field-empty: SEND exists or acts while the field is empty"
+width=$(sed -n 's/^rmgui-showcase: target=[a-z]* size=\([0-9]*\)x.*/\1/p' "$f" | sed -n 1p)
+hint=$(entry "$f" 2 placeholder_rgb)
+ink=$(entry "$f" 2 text_rgb)
+# shellcheck disable=SC2046
+set -- $(entry "$f" 2 content | tr ',' ' ')
+row_h=$(($4 / $(entry "$f" 2 visible)))
+[ -n "$hint" ] && [ "$hint" != "$ink" ] &&
+    [ "$(field_ink "$out/field-empty.raw" "$width" "$1" "$2" "$3" "$row_h" "$hint")" -gt 0 ] &&
+    [ "$(field_ink "$out/field-text.raw" "$width" "$1" "$2" "$3" "$row_h" "$hint")" = 0 ] ||
+    fail "x-field-empty: no hint in the placeholder colour $hint (text $ink) on the empty field's first row, or one beside its text"
+rm -f "$out"/field-*.raw
+
+# x-field-grow: the field is FIELD_MIN_ROWS rows high until its text takes
+# more, grows a row per row up to FIELD_MAX_ROWS, then scrolls; emptied, it is
+# back to its first height.
+f=$out/x-field-grow.txt
+show x-field-grow --page 4 --click live --key end --receipt --key enter --key enter --receipt \
+    --key enter --key enter --key enter --key enter --key enter --receipt \
+    --key shift+home --key backspace --receipt || fail "x-field-grow did not run"
+h1=$(entry "$f" 1 rect) h2=$(entry "$f" 2 rect) h3=$(entry "$f" 3 rect) h4=$(entry "$f" 4 rect)
+h1=${h1##*,} h2=${h2##*,} h3=${h3##*,} h4=${h4##*,}
+row_h=$((${h2:-0} - ${h1:-0}))
+[ "$(entry "$f" 1 visible)" = 2 ] && [ "$(entry "$f" 2 rows)" = 3 ] &&
+    [ "$(entry "$f" 2 visible)" = 3 ] && [ "$row_h" -gt 0 ] &&
+    [ "$(entry "$f" 3 rows)" = 8 ] && [ "$(entry "$f" 3 visible)" = 6 ] &&
+    [ "$(entry "$f" 3 overflow)" = 1 ] && [ "$h3" = $((h1 + 4 * row_h)) ] &&
+    [ "$h4" = "$h1" ] ||
+    fail "x-field-grow: heights $h1 $h2 $h3 $h4 do not follow 2, 3, then at most 6 rows, then 2 again"
 
 # The actions are picked from the popup after a context click, not from the
 # docked demonstration: the popup is the menu a user actually opens. Paste

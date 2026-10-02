@@ -32,24 +32,71 @@
 /* Caret visibility for one paint: the host owns the blink decision. */
 typedef enum { RMGUI_FIELD_CARET_HIDDEN, RMGUI_FIELD_CARET_SHOWN } rmgui_field_caret_t;
 
+/* Which strip of the field an action button sits in: LEAD left of the text,
+ * TRAIL right of it. */
+typedef enum { RMGUI_FIELD_SLOT_LEAD = 0, RMGUI_FIELD_SLOT_TRAIL = 1 } rmgui_field_slot_t;
+
+/* Most actions one field carries. */
+#define RMGUI_FIELD_ACTION_MAX 8
+
+/*
+ * One action button inside the field's rect. `label` is host-owned,
+ * NUL-terminated UTF-8, drawn on one row in the field's font; `slot` is a
+ * rmgui_field_slot_t. needs_content 1: the action exists (laid out, painted,
+ * hit) only while the text is not empty; 0: always.
+ */
+typedef struct {
+    const char *label;
+    uint8_t slot;
+    uint8_t needs_content;
+} rmgui_field_action_t;
+
+/*
+ * A field's action table: action[0, count), count <= RMGUI_FIELD_ACTION_MAX,
+ * host-owned and read whenever the field is laid out or measured. Within a
+ * strip actions sit in table order, left to right. A table with count above
+ * the maximum, a NULL `action` with count > 0, a NULL label or a slot that is
+ * not LEAD/TRAIL makes rmgui_field_layout fail and rmgui_field_measure
+ * report {0,0}.
+ */
+typedef struct {
+    const rmgui_field_action_t *action;
+    uint8_t count;
+} rmgui_field_actions_t;
+
 /*
  * Retained state of one field. Zero-initialise before the first
  * rmgui_field_bind. `text` is host storage (NUL-terminated at `length`);
- * capacity/length/caret/anchor are bytes excluding the terminator. Hosts read
- * every field; they write only the DISABLED bit of `states` and never the
- * bytes of `text`.
+ * capacity/length/caret/anchor are bytes excluding the terminator.
+ * Host configuration, written by the host at any time and kept by bind:
+ *   hint: NUL-terminated UTF-8 painted in the placeholder colour while the
+ *       text is empty (NULL: none); host-owned.
+ *   multiline: 0 a one-line entry (ENTER submits); 1 a text area (ENTER
+ *       inserts a line break, UP/DOWN move between rows, nothing submits
+ *       from a key).
+ *   actions: the action buttons inside the field (NULL: none); host-owned.
+ * Every other member is read-only for hosts except the DISABLED bit of
+ * `states`; hosts never write the bytes of `text`.
  *   view_row, view_explicit: when view_explicit is 1 the window is pinned with
  *       view_row as its first row (a wheel or scrollbar gesture); any edit or
  *       caret key clears it and the window follows the caret again.
- *   capture: 0 none, 1 text drag, 2 scrollbar drag.
+ *   capture: 0 none, 1 text drag, 2 scrollbar drag, 3 action press
+ *       (`action` is its index).
  *   states: rmgui_style_states_t subset; HOVER/PRESSED/FOCUSED written by
  *       rmgui_field_input, DISABLED by the host.
  *   revision: bumped by every byte change so retained layouts detect edits.
+ *   nav_x, nav_set: the column UP/DOWN keep (nav_set 1), from the caret
+ *       offset where the first vertical move started; any other caret move or
+ *       edit clears it.
  */
 typedef struct {
     char *text;
+    const char *hint;
+    const rmgui_field_actions_t *actions;
     uint32_t capacity, length, caret, anchor, view_row;
+    int nav_x;
     uint8_t view_explicit, capture, states, revision;
+    uint8_t multiline, action, nav_set;
 } rmgui_field_t;
 
 /*
@@ -59,10 +106,14 @@ typedef struct {
  * with it); rmgui_field_paint draws with the same font. font_px and
  * line_height are > 0; min_rows >= 1 is the minimum visible row count;
  * scale_percent is 1..400 and sizes the scrollbar gutter in device pixels.
+ * max_rows >= 0 is read by rmgui_field_measure only: 0 sizes the field at
+ * min_rows; > 0 lets the measured height follow the rows the text wraps to,
+ * between min_rows and min(max_rows, RMGUI_FIELD_VISIBLE_MAX) (never below
+ * min_rows).
  */
 typedef struct {
     const rmgui_font_t *font;
-    int font_px, line_height, min_rows, scale_percent;
+    int font_px, line_height, min_rows, scale_percent, max_rows;
 } rmgui_field_metrics_t;
 
 /* One wrapped row: bytes [start, end) are drawn; `width` is their pixel width. */
@@ -78,13 +129,17 @@ typedef struct { uint16_t start, end; int width; } rmgui_field_row_t;
  *   has_bar: 1 when rows > visible and the gutter carries `bar`;
  *   caret_in_view: 1 when the caret row is painted; caret_x/caret_y: caret
  *   offset from content.x/content.y (meaningful only when caret_in_view);
- *   content: the content box the layout was computed for.
+ *   content: the text column the rows flow in: the content box the layout
+ *   was computed for, less the action strips;
+ *   action[i]: the rect of the field's action i, {0,0,0,0} while that action
+ *   does not exist (needs_content with an empty text) and for i >= count.
  * Every other member is private bookkeeping.
  */
 typedef struct {
     rmgui_field_metrics_t metrics;
     const char *text;
-    rmgui_rect_t content;
+    rmgui_rect_t box, content;
+    rmgui_rect_t action[RMGUI_FIELD_ACTION_MAX];
     rmgui_scroll_t bar;
     rmgui_field_row_t row[RMGUI_FIELD_ROWS_CAP];
     uint32_t length, caret, anchor, view_row;
@@ -97,7 +152,8 @@ typedef struct {
 /*
  * Bind host storage of `capacity` bytes plus one terminator byte and adopt
  * its current NUL-terminated contents (scanned up to `capacity`); the caret
- * lands at the end, no selection, view follows the caret, states cleared.
+ * lands at the end, no selection, view follows the caret, states cleared;
+ * hint, multiline and actions are kept.
  * Returns 0, or -1 (self unchanged) when self or storage is NULL, capacity is
  * 0 or above RMGUI_FIELD_CAPACITY_MAX, or the contents are not well-formed
  * UTF-8.
@@ -122,32 +178,65 @@ int rmgui_field_selection(const rmgui_field_t *self, size_t *start, size_t *end)
 void rmgui_field_select_all(rmgui_field_t *self);
 
 /*
+ * Insert the longest well-formed, NUL-free UTF-8 prefix of text[0, bytes)
+ * that fits the capacity at the caret, replacing the selection: the host's
+ * edit (an action inserting a glyph, a paste), the same edit a TEXT event
+ * makes. The caret lands after the inserted bytes and the view follows it;
+ * the layout re-wraps at its next rmgui_field_layout. Returns the bytes
+ * inserted: 0, field unchanged, when self is unbound, text is NULL or no
+ * byte of it fits.
+ */
+size_t rmgui_field_insert(rmgui_field_t *self, const char *text, size_t bytes);
+
+/*
  * Bring `layout` up to date with `self`, `metrics` and the field's content box
  * (its rect inset by rmgui_paint_face_inset for RMGUI_STYLE_CLASS_TEXT_FIELD). When
  * nothing changed it returns without measuring; a caret or view change
  * re-measures one caret span; content-width, metrics or external text changes
- * re-wrap the text. Rows wrap at content.w, or at content.w minus the
+ * re-wrap the text.
+ * Actions: each existing action is a button one line_height high at the top
+ * of the content box, its label's width plus half a line height wide; LEAD
+ * buttons line up from the box's left edge, TRAIL buttons end at its right
+ * edge, and a quarter line height separates neighbouring buttons and each
+ * strip from the text column between them. An edit that adds or removes a
+ * needs_content action re-lays the strips and re-wraps.
+ * Rows wrap at the text column's width, or at that width minus the
  * scale_percent-rounded scrollbar gutter when the text overflows the visible
  * rows at full width; the text is never truncated. Returns 0, or -1 (layout
- * unchanged) for NULL arguments, an unbound self, invalid metrics, or a
- * measurement the metrics' font refuses (a font holding no face).
+ * unchanged) for NULL arguments, an unbound self, invalid metrics, an invalid
+ * action table, or a measurement the metrics' font refuses (a font holding
+ * no face).
  */
 int rmgui_field_layout(const rmgui_field_t *self, const rmgui_field_metrics_t *metrics,
                        rmgui_rect_t content, rmgui_field_layout_t *layout);
 
-/* Minimum outer size: min(metrics->min_rows, RMGUI_FIELD_VISIBLE_MAX) rows plus
- * the TEXT_FIELD face inset vertically, one caret column plus the inset
- * horizontally. {0,0} for NULL arguments or an invalid line_height/min_rows. */
+/*
+ * Outer size: the TEXT_FIELD face inset on every side around one caret
+ * column plus every action of `self` (as laid out with a non-empty text)
+ * horizontally, and rows of line_height vertically: min(min_rows,
+ * RMGUI_FIELD_VISIBLE_MAX) rows, or with max_rows > 0 and `layout` current
+ * for `self` (rmgui_field_layout or rmgui_field_input since the last byte
+ * change) the rows the text wraps to at the layout's text column without a
+ * scrollbar gutter, clamped to [min_rows, min(max_rows,
+ * RMGUI_FIELD_VISIBLE_MAX)]. `self` and `layout` may be NULL (no actions,
+ * min_rows). {0,0} for a NULL rs or metrics, an invalid line_height, min_rows
+ * or max_rows, an invalid action table, or a measurement the font refuses.
+ */
 rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
-                                 const rmgui_field_metrics_t *metrics);
+                                 const rmgui_field_metrics_t *metrics,
+                                 const rmgui_field_t *self, const rmgui_field_layout_t *layout);
 
 /*
  * Paint the face and border of `rect`, then the visible rows in `font`,
  * selection (inverted pixels), caret (when `caret` is SHOWN and the caret
- * row is in view) and scrollbar from `layout`. Background, border and
- * text/caret colours come from `rs` (resolved for TEXT_FIELD and its state);
- * text size comes from the layout's metrics. Nothing outside rect ∩ clip ∩
- * framebuffer is touched.
+ * row is in view), scrollbar and action buttons from `layout`. An empty text
+ * with a hint paints the hint on the first row in rs->text_placeholder. An
+ * action is outlined in the border colour with its label centred in the
+ * text colour, filled with the border colour while it is pressed with the
+ * pointer over it. Background, border, text/caret and placeholder colours
+ * come from `rs` (resolved for TEXT_FIELD and its state); text size comes
+ * from the layout's metrics. Nothing outside rect ∩ clip ∩ framebuffer is
+ * touched.
  * When `layout` is not current for `self`, or `font` is not the font of the
  * layout's metrics, only the face is painted.
  */
@@ -162,10 +251,18 @@ void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_res
  *     replacing the selection -> CHANGE (value 0) when bytes changed.
  *   KEY SPACE inserts " "; BACKSPACE/DELETE remove the selection or one
  *     codepoint -> CHANGE when bytes changed; LEFT/RIGHT move one codepoint and
- *     HOME/END to the text edges, SHIFT extends the selection; ENTER -> SUBMIT;
- *     ESCAPE drops the selection -> CANCEL. Other keys: consumed = 0.
- *   POINTER_PRESS inside: places the caret (or drags the scrollbar) and
- *     captures; MOVE while captured extends the selection; RELEASE ends it.
+ *     HOME/END to the text edges, SHIFT extends the selection; ESCAPE drops
+ *     the selection -> CANCEL. ENTER: SUBMIT in a one-line field; in a
+ *     multiline field it inserts "\n" -> CHANGE. UP/DOWN in a multiline field
+ *     move the caret to the codepoint boundary nearest the kept column on the
+ *     row above/below (the text start from the first row, its end from the
+ *     last), SHIFT extending; a one-line field leaves them unconsumed. Other
+ *     keys: consumed = 0.
+ *   POINTER_PRESS inside: on an action, presses it and captures (RELEASE
+ *     inside the same action -> ACTION, value its index in the table;
+ *     elsewhere it is dropped); otherwise places the caret (or drags the
+ *     scrollbar) and captures; MOVE while captured extends the selection;
+ *     RELEASE ends it.
  *   WHEEL inside: scrolls one row per `notches_y`, consumed only when it
  *     moved; `notches_x` is ignored.
  *   FOCUS_IN/FOCUS_OUT: set/clear FOCUSED.

@@ -30,7 +30,7 @@ typedef struct {
     int16_t min, max;
     uint8_t section, kind, flags;
 } rmgui_style_field_t;
-/* Number of schema rows (290), including eleven motion rows per class. */
+/* Number of schema rows (291), including eleven motion rows per class. */
 size_t rmgui_style_schema_field_count(void);
 /* Row at index, NULL if out of range. */
 const rmgui_style_field_t *rmgui_style_schema_field(size_t index);

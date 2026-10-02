@@ -44,6 +44,7 @@ static int check_resolution(const rmgui_style_resolved_t *rs, const rmgui_conf_t
     ROLE(border);
     ROLE(text);
     ROLE(text_disabled);
+    ROLE(text_placeholder);
     ROLE(overlay_disabled);
     ROLE(track_filled);
     ROLE(thumb);
@@ -208,32 +209,43 @@ static int check_list_row(const rmgui_fb_t *fb, rmgui_rect_t r,
     return fail;
 }
 
+/* The top half holds SPECIMEN_TEXT, the bottom half is empty and shows its
+ * hint (sheet.c paint_field). */
 static int check_field(const rmgui_fb_t *fb, rmgui_rect_t r,
                        const rmgui_style_resolved_t *rs, const rmgui_conf_test_declared_t *d,
                        const char *state_name)
 {
+    rmgui_rect_t top = rmgui_conf_test_top_half(r);
     rmgui_rect_t band = rmgui_paint_content_box(
-        r, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
+        top, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
+    rmgui_rect_t hint = rmgui_paint_content_box(
+        rmgui_conf_test_bottom_half(r), rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
     int fail = 0;
     rmgui_color_t face = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
 
-    fail += rmgui_conf_test_expect_px(fb, r.x + r.w / 2, r.y + r.h / 2, face, "T1",
+    fail += rmgui_conf_test_expect_px(fb, top.x + top.w / 2, top.y + top.h / 2, face, "T1",
                       "TEXT_FIELD", state_name, "background");
     /* The field face strokes exactly border_width nested rings: the innermost
      * ring pixel is border, the next pixel inward is the background. A painter
      * that drew one ring regardless of the declaration fails here. */
-    fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_width - 1, r.y + r.h / 2,
+    fail += rmgui_conf_test_expect_px(fb, top.x + rs->border_width - 1, top.y + top.h / 2,
                       rmgui_draw_blend(face, d->border), "T1", "TEXT_FIELD", state_name,
                       "innermost border ring at border_width");
-    fail += rmgui_conf_test_expect_px(fb, r.x + rs->border_width, r.y + r.h / 2, face, "T1",
-                      "TEXT_FIELD", state_name,
+    fail += rmgui_conf_test_expect_px(fb, top.x + rs->border_width, top.y + top.h / 2, face,
+                      "T1", "TEXT_FIELD", state_name,
                       "background immediately inside border_width");
-    /* The specimen text is the field's first row, at its content origin. */
+    /* The specimen text is the field's first row, at its content origin; the
+     * empty field's hint takes the same place in the placeholder colour. */
     band.h = rs->line_height;
     fail += rmgui_conf_test_expect_present(fb, band,
                            rmgui_conf_test_label_ink(face, d->text, rs->font_px),
                            "T1", "TEXT_FIELD", state_name,
                            "text ink in the first content row");
+    hint.h = rs->line_height;
+    fail += rmgui_conf_test_expect_present(fb, hint,
+                           rmgui_conf_test_label_ink(face, d->text_placeholder, rs->font_px),
+                           "T1", "TEXT_FIELD", state_name,
+                           "placeholder ink in the empty field's first content row");
     return fail;
 }
 

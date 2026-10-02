@@ -10,9 +10,10 @@
 
 /* --------------------------------------------------------------- painting */
 
-/* A field's text metrics: the record's size in the page's font, at least
- * one row. */
-rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs)
+/* A field's text metrics in the page's font: the class page's live field
+ * grows from FIELD_MIN_ROWS to FIELD_MAX_ROWS rows with its text, every other
+ * entry is one fixed row. */
+rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs, const rmgui_field_t *entry)
 {
     rmgui_field_metrics_t metrics;
     int line_height = rmgui_font_line_height(rs->font_px);
@@ -20,7 +21,8 @@ rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs)
     metrics.font = &g.font;
     metrics.font_px = rs->font_px;
     metrics.line_height = line_height > 0 ? line_height : 1;
-    metrics.min_rows = 1;
+    metrics.min_rows = entry == &g.field_entry ? FIELD_MIN_ROWS : 1;
+    metrics.max_rows = entry == &g.field_entry ? FIELD_MAX_ROWS : 0;
     metrics.scale_percent = g.scale_percent;
     return metrics;
 }
@@ -36,7 +38,7 @@ int entry_layout(const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout)
 {
-    rmgui_field_metrics_t metrics = entry_metrics(rs);
+    rmgui_field_metrics_t metrics = entry_metrics(rs, entry);
     rmgui_rect_t content = rmgui_paint_content_box(
         node->rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, rs));
     if (entry->text == NULL)

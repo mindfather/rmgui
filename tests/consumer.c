@@ -77,9 +77,9 @@ static void check_rejections(void)
 static void check_schema(void)
 {
     static const size_t spans[RMGUI_STYLE_SECTION_COUNT] =
-        {5, 3, 11, 21, 23, 20, 20, 23, 18, 24, 36, 29, 27, 30};
+        {5, 3, 11, 21, 23, 20, 20, 23, 19, 24, 36, 29, 27, 30};
     size_t i, j, sum = 0;
-    expect(rmgui_style_schema_field_count() == 290, "290 schema rows");
+    expect(rmgui_style_schema_field_count() == 291, "291 schema rows");
     for (i = 0; i < RMGUI_STYLE_SECTION_COUNT; ++i) {
         size_t n;
         const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
@@ -91,7 +91,7 @@ static void check_schema(void)
                    rows + j == rmgui_style_schema_field(sum - n + j),
                    "section rows are contiguous across row 255");
     }
-    expect(sum == 290, "section spans cover entire table");
+    expect(sum == 291, "section spans cover entire table");
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i)
         expect(rmgui_style_schema_class_section((rmgui_style_class_t)i) ==
                (rmgui_style_section_t)(RMGUI_STYLE_SECTION_BUTTON + i),

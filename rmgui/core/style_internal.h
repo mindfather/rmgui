@@ -172,6 +172,7 @@
     COLOR(S, border_focused, "border-focused", text_field.border_focused, 0u) \
     COLOR(S, text, "text", text_field.text, 0u) \
     COLOR(S, text_disabled, "text-disabled", text_field.text_disabled, 0u) \
+    COLOR(S, text_placeholder, "text-placeholder", text_field.text_placeholder, 0u) \
     INT(S, press_shake_amplitude, "press-shake-amplitude", text_field.motion.press_shake_amplitude, 0, 32, 0u) \
     INT(S, press_shake_duration_ms, "press-shake-duration-ms", text_field.motion.press_shake_duration_ms, 0, 2000, 0u) \
     INT(S, refusal_shake_amplitude, "refusal-shake-amplitude", text_field.motion.refusal_shake_amplitude, 0, 32, 0u) \
@@ -345,7 +346,7 @@
 #define STYLE_ROW_INDEX_SPRING(S, name, spelling, member, lo, hi, flags) STYLE_ROW_##S##_##name,
 #define STYLE_ROW_INDEX(S) STYLE_ROWS_##S(S, STYLE_ROW_INDEX_INT, STYLE_ROW_INDEX_COLOR, STYLE_ROW_INDEX_TEXT, STYLE_ROW_INDEX_SPRING)
 enum { STYLE_SECTIONS(STYLE_ROW_INDEX) STYLE_ROW_COUNT };
-_Static_assert(STYLE_ROW_COUNT == 290, "schema-2 has exactly 290 rows");
+_Static_assert(STYLE_ROW_COUNT == 291, "schema-2 has exactly 291 rows");
 _Static_assert(STYLE_ROW_COUNT <= 320, "snapshot reference capacity");
 #define STYLE_NAME_CAP 40u
 #define STYLE_MAX_DEPTH 4u
