@@ -1762,14 +1762,25 @@ grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 ac
 show x-dock-split --page "$dock_page" --drag dock-split-2 @-500,0 --receipt ||
     fail "x-dock: splitter drag failed"
 awk '
-    /^rmgui-showcase: DOCK window=project / {
-        for (i = 1; i <= NF; i++) if ($i ~ /^content=/) {
-            split(substr($i, 9), r, ","); if (r[3] == 80) ok = 1
+    /^rmgui-showcase: HOT hotspot=dock-group-project / {
+        for (i = 1; i <= NF; i++) if ($i ~ /^rect=/) {
+            split(substr($i, 6), group, ","); group_seen = 1
         }
     }
-    END { exit ok ? 0 : 1 }
+    /^rmgui-showcase: DOCK window=project / {
+        for (i = 1; i <= NF; i++) if ($i ~ /^content=/) {
+            split(substr($i, 9), content, ","); content_seen = 1
+        }
+    }
+    END {
+        ok = group_seen && content_seen && group[3] == 80 &&
+             content[3] > 0 && content[4] > 0 &&
+             content[1] >= group[1] && content[1] + content[3] <= group[1] + group[3] &&
+             content[2] > group[2] && content[2] + content[4] <= group[2] + group[4]
+        exit ok ? 0 : 1
+    }
 ' "$out/x-dock-split.txt" ||
-    fail "x-dock: splitter did not resize project to its exact 80px minimum"
+    fail "x-dock: splitter did not clamp group to its minimum with content inside"
 
 show x-dock-split-cancel --page "$dock_page" --pointer dock-split-2 --press \
     --pointer @-500,0 --key escape --release --receipt ||
