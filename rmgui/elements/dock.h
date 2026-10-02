@@ -105,9 +105,11 @@ int rmgui_dock_node(const rmgui_dock_t *self, uint8_t slot, rmgui_dock_node_t *o
 int rmgui_dock_window(const rmgui_dock_t *self, uint64_t id, rmgui_dock_window_t *out);
 /* Start a tab drag without changing membership; 0 or -1 for missing ID. */
 int rmgui_dock_drag_begin(rmgui_dock_t *self, uint64_t id);
-/* Classify pointer against arranged groups, frontmost float first. Outside
- * groups gives FLOAT. Return preview in out on success, -1 for idle/stale
- * drag. Hover never mutates membership, order, ratios or frames. */
+/* Classify pointer against arranged groups, frontmost float first. A blank
+ * empty root offers TAB with target 0; elsewhere outside groups gives FLOAT,
+ * clamped wholly into the viewport with source/minimum-derived dimensions.
+ * Return preview in out on success, -1 for idle/stale drag or an impossible
+ * self-split. Hover never mutates membership, order, ratios or frames. */
 int rmgui_dock_drag_hover(rmgui_dock_t *self, int x, int y,
                           rmgui_dock_preview_t *out);
 /* Apply latest preview, preserving model on invalid/stale/impossible target;
@@ -119,5 +121,9 @@ void rmgui_dock_drag_cancel(rmgui_dock_t *self);
  * content minima; in undersized viewports both children remain nonnegative.
  * 0 on success, -1 unchanged on a non-split/unused slot. */
 int rmgui_dock_resize_split(rmgui_dock_t *self, uint8_t slot, int coordinate);
+/* Restore an exact saved split ratio (0..1000), for canceling a live splitter
+ * gesture or applying caller-owned workspace state. Arrangement still enforces
+ * content minima. 0 on success, -1 unchanged for invalid slot or ratio. */
+int rmgui_dock_split_ratio(rmgui_dock_t *self, uint8_t slot, uint16_t ratio);
 
 #endif /* RMGUI_DOCK_H */

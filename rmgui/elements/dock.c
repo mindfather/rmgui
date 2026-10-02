@@ -415,6 +415,14 @@ int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *o
         else if (!contains(g->strip, x, y) && !g->floating && dy >= g->rect.h - edge_y)
             p.placement = RMGUI_DOCK_BOTTOM;
         if (p.placement != RMGUI_DOCK_TAB) {
+            uint8_t src;
+            if (locate(d, d->drag.id, &src, NULL) != 0 ||
+                (src == chosen && g->count == 1)) {
+                d->drag.preview_valid = 0;
+                return -1;
+            }
+        }
+        if (p.placement != RMGUI_DOCK_TAB) {
             p.rect = g->rect;
             if (p.placement == RMGUI_DOCK_LEFT || p.placement == RMGUI_DOCK_RIGHT) {
                 p.rect.w /= 2;
@@ -435,18 +443,37 @@ int rmgui_dock_drag_hover(rmgui_dock_t *d, int x, int y, rmgui_dock_preview_t *o
             if (locate(d, d->drag.id, &src, &at) == 0 && src == chosen && p.index > at)
                 --p.index;
         }
+    } else if (d->root == RMGUI_DOCK_NONE && contains(d->viewport, x, y)) {
+        p.target = 0;
+        p.placement = RMGUI_DOCK_TAB;
+        p.index = 0;
+        p.rect = d->viewport;
     } else {
         uint8_t src;
         int w, h;
-        int64_t px, py;
-        if (locate(d, d->drag.id, &src, NULL) != 0) return -1;
+        int64_t size_w, size_h, px, py, max_x, max_y;
+        if (locate(d, d->drag.id, &src, NULL) != 0 ||
+            d->viewport.w <= 0 || d->viewport.h <= 0) {
+            d->drag.preview_valid = 0;
+            return -1;
+        }
         g = &d->nodes[src];
-        w = g->floating ? g->frame.w : 240;
-        h = g->floating ? g->frame.h : 180;
+        size_w = g->floating ? g->frame.w :
+            ((int64_t)g->rect.w + d->minimum.w) / 2;
+        size_h = g->floating ? g->frame.h :
+            ((int64_t)g->rect.h + d->minimum.h + d->tab_height) / 2;
+        if (size_w < 1) size_w = 1;
+        if (size_h < 1) size_h = 1;
+        w = (int)(size_w > d->viewport.w ? d->viewport.w : size_w);
+        h = (int)(size_h > d->viewport.h ? d->viewport.h : size_h);
         px = (int64_t)x - w/2;
         py = (int64_t)y - h/2;
-        if (px < INT_MIN || py < INT_MIN || px + w > INT_MAX || py + h > INT_MAX)
-            return -1;
+        max_x = (int64_t)d->viewport.x + d->viewport.w - w;
+        max_y = (int64_t)d->viewport.y + d->viewport.h - h;
+        if (px < d->viewport.x) px = d->viewport.x;
+        if (py < d->viewport.y) py = d->viewport.y;
+        if (px > max_x) px = max_x;
+        if (py > max_y) py = max_y;
         p.rect = (rmgui_rect_t){(int)px, (int)py, w, h};
     }
     d->drag.preview = p;
@@ -501,6 +528,20 @@ int rmgui_dock_resize_split(rmgui_dock_t *d, uint8_t slot, int coordinate)
     }
     if (n->ratio != (uint16_t)((int64_t)desired * 1000 / available)) {
         n->ratio = (uint16_t)((int64_t)desired * 1000 / available);
+        ++d->generation;
+    }
+    return 0;
+}
+
+int rmgui_dock_split_ratio(rmgui_dock_t *d, uint8_t slot, uint16_t ratio)
+{
+    rmgui_dock_node_t *n;
+    if (!d || slot >= RMGUI_DOCK_MAX_NODES || ratio > 1000 ||
+        !d->nodes[slot].used || d->nodes[slot].kind == RMGUI_DOCK_GROUP)
+        return -1;
+    n = &d->nodes[slot];
+    if (n->ratio != ratio) {
+        n->ratio = ratio;
         ++d->generation;
     }
     return 0;

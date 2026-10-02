@@ -398,8 +398,28 @@
       module._rmgui_showcase_pointer_leave();
       settle();
     }
+    function releasePointer(event) {
+      var point = at(event);
+      var button = heldButton;
+      heldPointer = null;
+      heldButton = -1;
+      module._rmgui_showcase_pointer_mods(modsOf(event));
+      if (button === 1)
+        module._rmgui_showcase_pointer_middle(point.x, point.y, 0);
+      else
+        module._rmgui_showcase_pointer_button(point.x, point.y, 0);
+      if (canvas.hasPointerCapture(event.pointerId))
+        canvas.releasePointerCapture(event.pointerId);
+      requestImport();
+      settle();
+    }
     canvas.addEventListener('pointermove', function (event) {
       if (heldPointer !== null && event.pointerId !== heldPointer) return;
+      if (heldPointer !== null &&
+          (event.buttons & (heldButton === 0 ? 1 : 4)) === 0) {
+        releasePointer(event);
+        return;
+      }
       var point = at(event);
       module._rmgui_showcase_pointer_mods(modsOf(event));
       if (module._rmgui_showcase_pointer_move_repaints(point.x, point.y) !== 0)
@@ -423,19 +443,7 @@
     });
     canvas.addEventListener('pointerup', function (event) {
       if (event.pointerId !== heldPointer || event.button !== heldButton) return;
-      var point = at(event);
-      var button = heldButton;
-      heldPointer = null;
-      heldButton = -1;
-      module._rmgui_showcase_pointer_mods(modsOf(event));
-      if (button === 1)
-        module._rmgui_showcase_pointer_middle(point.x, point.y, 0);
-      else
-        module._rmgui_showcase_pointer_button(point.x, point.y, 0);
-      if (canvas.hasPointerCapture(event.pointerId))
-        canvas.releasePointerCapture(event.pointerId);
-      requestImport();
-      settle();
+      releasePointer(event);
     });
     canvas.addEventListener('pointercancel', cancelPointer);
     canvas.addEventListener('lostpointercapture', cancelPointer);

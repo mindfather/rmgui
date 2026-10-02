@@ -462,6 +462,6 @@ stop import-arg
 cmp -s "$out/no-dialog/style.kdl" "$out/expected-plain.kdl" ||
     fail "no-dialog: style.kdl is not the CLI's export"
 
-echo "window: PASS pages=21 expose=1 input=tab,type,copy,paste,wheel-y,wheel-x cursor=target idle_ticks=$idle_ticks" \
+echo "window: PASS pages=$page_count expose=1 input=tab,type,copy,paste,wheel-y,wheel-x,docking-drag cursor=target idle_ticks=$idle_ticks" \
     "motion_rest_ms=$settled motion_clock=$matched resize=1000x700,1600x1100,1600x1100@200" \
     "dialogs=kdialog-import,kdialog-cancel,kdialog-export,zenity-import,none-export,import-arg"

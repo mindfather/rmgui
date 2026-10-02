@@ -81,6 +81,7 @@ static struct {
     rmgui_size_t frame_min;     /* floor the resize drag clamps to */
     rmgui_rect_t frame_saved;   /* interior frame at the press (Escape) */
     uint8_t split_slot;         /* GRAB_SPLIT's node slot */
+    uint16_t split_saved;       /* ratio at press, restored on cancellation */
     uint64_t current;           /* panel DELETE/ctrl+arrows act on; 0 none */
     char last[48];              /* the receipt's last action */
 } dk;
@@ -145,7 +146,7 @@ static int panel_present(int i)
  * downward/rightward frame move and resize inside the canvas. */
 static rmgui_rect_t default_float_frame(rmgui_rect_t canvas)
 {
-    rmgui_rect_t f = {canvas.x + (int)((int64_t)canvas.w / 2),
+    rmgui_rect_t f = {canvas.x + (int)((int64_t)canvas.w * 53 / 100),
                       canvas.y + (int)((int64_t)canvas.h / 4),
                       dpx(280), dpx(210)};
     return f;
@@ -427,8 +428,12 @@ static int frame_press(int slot, int x, int y, const rmgui_input_t *in)
 /* A press on a split separator: the pointer now owns its ratio. */
 static int split_press(int slot)
 {
+    rmgui_dock_node_t n;
+    if (SHOW(rmgui_dock_node)(&dk.dock, (uint8_t)slot, &n) != 0)
+        return 0;
     dk.grab = GRAB_SPLIT;
     dk.split_slot = (uint8_t)slot;
+    dk.split_saved = n.ratio;
     (void)snprintf(dk.last, sizeof dk.last, "split:%d", slot);
     report("docking", RMGUI_INPUT_RESULT_CHANGE, slot);
     return 1;
@@ -474,6 +479,18 @@ static int dock_move(int x, int y)
                 return 1;
             dk.dragging = 1;
         }
+        {
+            int over = float_at(x, y);
+            if (over >= 0 && !rect_contains(dk.dock.nodes[over].rect, x, y)) {
+                const rmgui_dock_node_t *float_group = &dk.dock.nodes[over];
+                if (float_group->strip.w <= 0 || float_group->strip.h <= 0) {
+                    dk.preview_ok = 0;
+                    return 1;
+                }
+                x = float_group->strip.x + float_group->strip.w/2;
+                y = float_group->strip.y + float_group->strip.h/2;
+            }
+        }
         dk.preview_ok =
             SHOW(rmgui_dock_drag_hover)(&dk.dock, x, y, &dk.preview) == 0;
         return 1;
@@ -516,7 +533,9 @@ static int dock_release(int x, int y)
     (void)y;
     if (dk.grab == GRAB_TAB) {
         if (dk.dragging) {
-            int ok = SHOW(rmgui_dock_drag_commit)(&dk.dock) == 0;
+            int ok = dk.preview_ok && SHOW(rmgui_dock_drag_commit)(&dk.dock) == 0;
+            if (!dk.preview_ok)
+                SHOW(rmgui_dock_drag_cancel)(&dk.dock);
             if (ok) {
                 rmgui_dock_window_t w;
                 int floated = SHOW(rmgui_dock_window)(&dk.dock, dk.grab_id,
@@ -642,6 +661,14 @@ static int dock_key(const rmgui_input_t *in)
             memset(&dk.frame_drag, 0, sizeof dk.frame_drag);
             dk.grab = GRAB_NONE;
             set_last("frame-cancel:%s", panel_name(dk.grab_id));
+            report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
+            return 1;
+        }
+        if (dk.grab == GRAB_SPLIT) {
+            (void)SHOW(rmgui_dock_split_ratio)(&dk.dock, dk.split_slot,
+                                               dk.split_saved);
+            let_go();
+            set_last("split-cancel", NULL);
             report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
             return 1;
         }
@@ -811,6 +838,9 @@ static int build_dock(int parent)
 
 static void leave_dock(void)
 {
+    if (dk.grab == GRAB_SPLIT)
+        (void)SHOW(rmgui_dock_split_ratio)(&dk.dock, dk.split_slot,
+                                           dk.split_saved);
     if (dk.grab != GRAB_NONE && g.press_target == TARGET_EXHIBIT) {
         g.press_target = TARGET_NONE;
         g.press_exhibit = 0;
@@ -1028,7 +1058,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     if (used == 0)
         (void)snprintf(text, sizeof text, "-");
     {
-        char line[RMGUI_SHOWCASE_LABEL_CAP];
+        char line[sizeof text + RMGUI_SHOWCASE_LABEL_CAP];
         (void)snprintf(line, sizeof line, "current: %s; closed: %s",
                        dk.current != 0 ? panel_name(dk.current) : "-", text);
         label((rmgui_rect_t){x, y + 2 * line_h, node->rect.w, line_h}, node->clip,

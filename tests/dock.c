@@ -167,9 +167,13 @@ static void drag_and_float(void)
     rmgui_dock_init(&d);
     check(rmgui_dock_add(&d, 7, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
           d.root == RMGUI_DOCK_NONE, "floating-only root stays empty");
-    check(rmgui_dock_move(&d, 7, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+    layout(400, 260);
+    check(rmgui_dock_drag_begin(&d, 7) == 0 &&
+          rmgui_dock_drag_hover(&d, 395, 250, &p) == 0 &&
+          p.placement == RMGUI_DOCK_TAB && p.target == 0 && p.index == 0 &&
+          rmgui_dock_drag_commit(&d) == 0 &&
           !window(7).floating && d.root == window(7).group,
-          "last floating window may populate empty dock root");
+          "floating-only workspace redocks through blank viewport");
     rmgui_dock_init(&d);
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
           rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0,
@@ -190,8 +194,20 @@ static void drag_and_float(void)
                                 n.rect.y + n.rect.h - 1, &p) == 0 &&
           p.placement == RMGUI_DOCK_BOTTOM, "bottom preview");
     check(rmgui_dock_drag_hover(&d, -200, -200, &p) == 0 &&
-          p.placement == RMGUI_DOCK_FLOAT && p.rect.w > 0, "floating preview");
+          p.placement == RMGUI_DOCK_FLOAT && p.rect.x == 0 && p.rect.y == 0 &&
+          p.rect.w > 0 && p.rect.h > 0 &&
+          p.rect.w <= d.viewport.w && p.rect.h <= d.viewport.h,
+          "outside float preview is visible and source-sized");
     rmgui_dock_drag_cancel(&d);
+    check(rmgui_dock_node(&d, window(2).group, &n) == 0,
+          "source singleton group");
+    check(rmgui_dock_drag_begin(&d, 2) == 0 &&
+          rmgui_dock_drag_hover(&d, n.content.x + 1, n.content.y + 1, &p) == -1 &&
+          rmgui_dock_drag_commit(&d) == -1 &&
+          window(1).group != window(2).group,
+          "self-singleton edge drop refuses before preview or mutation");
+    check(rmgui_dock_node(&d, window(1).group, &n) == 0,
+          "target group preserved");
     check(rmgui_dock_drag_begin(&d, 2) == 0 &&
           rmgui_dock_drag_hover(&d, n.strip.x + n.strip.w/2, n.strip.y+2, &p) == 0,
           "pre-resize preview");
@@ -216,6 +232,13 @@ static void geometry(void)
     check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0, "root");
     check(rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0, "split");
     layout(400, 240);
+    check(rmgui_dock_split_ratio(&d, d.root, 630) == 0,
+          "set exact splitter ratio");
+    before = d;
+    check(rmgui_dock_split_ratio(&d, d.root, 1001) == -1 && same_model(),
+          "invalid ratio leaves model untouched");
+    check(rmgui_dock_split_ratio(&d, d.root, 500) == 0,
+          "cancel restores exact saved ratio");
     check(rmgui_dock_resize_split(&d, d.root, 2) == 0, "resize left minimum");
     layout(400, 240);
     check(rmgui_dock_node(&d, d.root, &split) == 0 &&

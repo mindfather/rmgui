@@ -56,27 +56,42 @@ and window-frame painters; frame move/resize gestures can use
 `rmgui_window_frame_drag` and pass its result to `rmgui_dock_float_frame`.
 
 ```c
-rmgui_dock_t dock;
-rmgui_dock_window_t panel;
-rmgui_dock_preview_t preview;
-rmgui_dock_init(&dock);
-rmgui_dock_add(&dock, 101, 0, RMGUI_DOCK_TAB, 0, (rmgui_rect_t){0});
-rmgui_dock_add(&dock, 102, 101, RMGUI_DOCK_RIGHT, 0, (rmgui_rect_t){0});
-rmgui_dock_arrange(&dock, (rmgui_rect_t){0, 0, 800, 500},
-                   24, 6, (rmgui_size_t){80, 60});
-rmgui_dock_window(&dock, 102, &panel); /* panel.tab and panel.content */
-rmgui_dock_drag_begin(&dock, 102);
-rmgui_dock_drag_hover(&dock, panel.tab.x, panel.tab.y, &preview);
-rmgui_dock_drag_cancel(&dock);         /* or rmgui_dock_drag_commit(&dock) */
+#include <rmgui/dock.h>
+
+int example(void)
+{
+    rmgui_dock_t dock;
+    rmgui_dock_window_t panel;
+    rmgui_dock_preview_t preview;
+    rmgui_dock_init(&dock);
+    if (rmgui_dock_add(&dock, 101, 0, RMGUI_DOCK_TAB, 0,
+                       (rmgui_rect_t){0}) != 0 ||
+        rmgui_dock_add(&dock, 102, 101, RMGUI_DOCK_RIGHT, 0,
+                       (rmgui_rect_t){0}) != 0 ||
+        rmgui_dock_arrange(&dock, (rmgui_rect_t){0, 0, 800, 500},
+                           24, 6, (rmgui_size_t){80, 60}) != 0 ||
+        rmgui_dock_window(&dock, 101, &panel) != 0 ||
+        rmgui_dock_drag_begin(&dock, 102) != 0)
+        return -1;
+    if (rmgui_dock_drag_hover(&dock, panel.tab.x + panel.tab.w/2,
+                              panel.tab.y + panel.tab.h/2, &preview) != 0) {
+        rmgui_dock_drag_cancel(&dock);
+        return -1;
+    }
+    rmgui_dock_drag_cancel(&dock); /* or check rmgui_dock_drag_commit */
+    return 0;
+}
 ```
 
 Pass nonzero stable IDs. Splits accept a target ID in a docked group;
 TAB merges into the target's group, FLOAT detaches to a positive frame.
 Drag hover only describes a destination; commit refuses a target made
-stale by intervening model mutation. Cancel does not change membership,
-order, ratio or frame. Invalid IDs, capacity, placement or geometry return
-`-1` without changing the model. Removing a final tab collapses its group
-and parent split; the root may be empty.
+stale by intervening model mutation. An empty dock root offers TAB on
+its unoccupied viewport so floating windows can redock. Outside drops
+produce visible viewport-clamped frames with source-derived sizes. Cancel
+does not change membership, order, ratio or frame. Invalid IDs, capacity,
+placement or geometry return `-1` without changing the model. Removing a
+final tab collapses its group and parent split; the root may be empty.
 
 ## Running the showcase
 

@@ -1546,10 +1546,57 @@ awk '
 show x-dock-detach --page 21 --drag dock-tab-project -20,400 --receipt ||
     fail "x-dock: detach outside canvas failed"
 grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=4 .* floats=2 ' \
-    "$out/x-dock-detach.txt" &&
-    grep -Eq '^rmgui-showcase: DOCK window=project present=1 group=[0-9]+ index=0 active=1 floating=1 z=[0-9]+ frame=-140,310,240,180 ' \
-        "$out/x-dock-detach.txt" ||
-    fail "x-dock: project did not become its own floating frame at the drop point"
+    "$out/x-dock-detach.txt" ||
+    fail "x-dock: detaching project did not create a second floating group"
+awk '
+    FNR == NR && /^rmgui-showcase: DOCK canvas=/ {
+        split(substr($3, 8), c, ","); cx=c[1]; cy=c[2]; cw=c[3]; ch=c[4]
+    }
+    FNR == NR && /^rmgui-showcase: DOCK window=project / {
+        for (i=1; i<=NF; i++) if ($i ~ /^tab=/) {
+            split(substr($i, 5), t, ","); source_w=t[3]
+        }
+    }
+    FNR != NR && /^rmgui-showcase: DOCK window=project / {
+        if ($8 != "floating=1" || $7 != "active=1") exit 1
+        for (i=1; i<=NF; i++) if ($i ~ /^frame=/) {
+            split(substr($i, 7), f, ",");
+            w=int((source_w+80)/2); h=int((ch+84)/2);
+            if (w>cw) w=cw; if (h>ch) h=ch
+            y=400-int(h/2); if (y<cy) y=cy; if (y>cy+ch-h) y=cy+ch-h
+            found = f[1]==cx && f[2]==y && f[3]==w && f[4]==h
+        }
+    }
+    END { exit found ? 0 : 1 }
+' "$out/x-dock-boot.txt" "$out/x-dock-detach.txt" ||
+    fail "x-dock: outside drop did not clamp a source-derived frame inside the canvas"
+
+show x-dock-chrome --page 21 --drag dock-tab-project dock-title-inspector --receipt ||
+    fail "x-dock: chrome drop failed"
+awk '
+    /^rmgui-showcase: DOCK window=project / {
+        split($5, p, "="); if ($8!="floating=1") bad=1
+    }
+    /^rmgui-showcase: DOCK window=inspector / {
+        split($5, f, "="); if ($8!="floating=1") bad=1
+    }
+    END { exit (!bad && p[2]!="" && p[2]==f[2]) ? 0 : 1 }
+' "$out/x-dock-chrome.txt" ||
+    fail "x-dock: floating chrome exposed a hidden docked target"
+
+empty_point=$(awk '
+    /^rmgui-showcase: DOCK canvas=/ {
+        split(substr($3, 8), c, ","); print c[1]+12 "," c[2]+40; exit
+    }' "$out/x-dock-boot.txt")
+show x-dock-empty-root --page 21 --click dock-tab-project --key delete \
+    --click dock-tab-editor --key delete --click dock-tab-console --key delete \
+    --drag dock-tab-inspector "$empty_point" --receipt ||
+    fail "x-dock: float-only root redock failed"
+grep -Eq '^rmgui-showcase: DOCK canvas=.* windows=1 root=[0-9]+ groups=1 floats=0 ' \
+    "$out/x-dock-empty-root.txt" &&
+    grep -Eq '^rmgui-showcase: DOCK window=inspector present=1 group=[0-9]+ index=0 active=1 floating=0 ' \
+        "$out/x-dock-empty-root.txt" ||
+    fail "x-dock: blank empty root did not accept floating inspector"
 
 show x-dock-merge --page 21 --drag dock-tab-project dock-tab-editor --receipt ||
     fail "x-dock: merge failed"
@@ -1633,12 +1680,29 @@ show x-dock-split --page 21 --drag dock-split-2 @-500,0 --receipt ||
 awk '
     /^rmgui-showcase: DOCK window=project / {
         for (i = 1; i <= NF; i++) if ($i ~ /^content=/) {
-            split(substr($i, 9), r, ","); if (r[3] >= 80) ok = 1
+            split(substr($i, 9), r, ","); if (r[3] == 80) ok = 1
         }
     }
     END { exit ok ? 0 : 1 }
 ' "$out/x-dock-split.txt" ||
-    fail "x-dock: splitter crossed the project content minimum"
+    fail "x-dock: splitter did not resize project to its exact 80px minimum"
+
+show x-dock-split-cancel --page 21 --pointer dock-split-2 --press \
+    --pointer @-500,0 --key escape --release --receipt ||
+    fail "x-dock: splitter cancellation failed"
+grep -Eq '^rmgui-showcase: DOCK canvas=.* last=split-cancel' \
+    "$out/x-dock-split-cancel.txt" ||
+    fail "x-dock: ESC did not cancel the held splitter"
+awk '
+    FNR == NR && /^rmgui-showcase: DOCK window=project / {
+        for (i=1;i<=NF;i++) if ($i~/^content=/) baseline=$i
+    }
+    FNR != NR && /^rmgui-showcase: DOCK window=project / {
+        for (i=1;i<=NF;i++) if ($i~/^content=/) restored=$i
+    }
+    END { exit baseline!="" && baseline==restored ? 0 : 1 }
+' "$out/x-dock-boot.txt" "$out/x-dock-split-cancel.txt" ||
+    fail "x-dock: ESC did not restore the original splitter ratio/geometry"
 
 show x-dock-float-frame --page 21 --drag dock-title-inspector @42,28 \
     --drag dock-resize-inspector @40,35 --receipt ||
