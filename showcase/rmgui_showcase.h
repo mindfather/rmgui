@@ -150,10 +150,13 @@ typedef struct {
  * Lifecycle. The sheet is `width` x `height` device px, laid out and painted
  * at UI scale `scale_percent` (device px per 100 logical px, 100..400): the
  * UI keeps its physical size on a denser screen. width/height <= 0 select
- * the default sheet, 1180x760 logical; a size is clamped up to the minimum,
- * 720x520 logical rounded up to device px, and down to 5120x2880 device px.
- * init returns -1 on a scale out of range; resize refuses one with -1 and
- * keeps the current sheet, as it does on a failed re-arrangement. Scale and
+ * the default sheet, 1180x760 logical; a smaller size is clamped up to the
+ * minimum, 720x520 logical rounded up to device px. A width over 8192 or a
+ * height over 4608 device px is refused, never clamped: init returns -1,
+ * and resize returns -1 and keeps the current sheet and scale untouched,
+ * with the diagnostic naming the requested and maximum sizes. init returns
+ * -1 on a scale out of range; resize refuses one with -1 and keeps the
+ * current sheet, as it does on a failed re-arrangement. Scale and
  * size change together so a host moved to another screen re-lays out once.
  */
 int rmgui_showcase_init(int width, int height, int scale_percent);
