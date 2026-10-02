@@ -113,7 +113,9 @@ const page_row_t PAGES[] = {
     {"CHARTS", 1, {RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_CLASS_CHART}, 0,
      PAGE_KIND_EXHIBIT, &CHARTS_PAGE},
     {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
-     PAGE_KIND_EXHIBIT, &ABOUT_PAGE}
+     PAGE_KIND_EXHIBIT, &ABOUT_PAGE},
+    {"DOCKING", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &DOCKING_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[

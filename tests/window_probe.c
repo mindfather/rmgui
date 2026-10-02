@@ -568,7 +568,7 @@ static int cursor(Window window, int x, int y, int want_hidden, long timeout_ms)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: window_probe find|title|expect|settle|move|click|wheel|key|type|"
+    fprintf(stderr, "usage: window_probe find|title|expect|settle|move|click|drag|wheel|key|type|"
                     "resize|warp|dpi|occlude|clipboard|serve-clipboard|cursor|close ...\n");
     return 2;
 }
@@ -602,6 +602,13 @@ int main(int argc, char **argv)
         pointer_event(window, MotionNotify, x, y, 0, 0);
         pointer_event(window, ButtonPress, x, y, Button1, 0);
         pointer_event(window, ButtonRelease, x, y, Button1, Button1Mask);
+    } else if (strcmp(verb, "drag") == 0 && argc == 7) {
+        int sx = atoi(argv[3]), sy = atoi(argv[4]);
+        int ex = atoi(argv[5]), ey = atoi(argv[6]);
+        pointer_event(window, MotionNotify, sx, sy, 0, 0);
+        pointer_event(window, ButtonPress, sx, sy, Button1, 0);
+        pointer_event(window, MotionNotify, ex, ey, 0, Button1Mask);
+        pointer_event(window, ButtonRelease, ex, ey, Button1, Button1Mask);
     } else if (strcmp(verb, "wheel") == 0 && argc == 7) {
         int x = atoi(argv[3]), y = atoi(argv[4]);
         unsigned wheel = (unsigned)atoi(argv[5]);

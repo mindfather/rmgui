@@ -380,47 +380,66 @@
       importer.click();
     }
 
-    /* Every event hands its input to the host, then asks for one frame,
-     * except a pointer move the host reports quiet: its frame would repaint
-     * the bytes the canvas already shows, or one already asked for. The
-     * primary button is the pointer button; the middle one pans the
-     * scrollable under it (the browser's autoscroll never starts over the
-     * sheet); the secondary one is the context click, and the browser's own
-     * menu never opens over the sheet. The modifiers ride with every pointer
-     * event. */
-    canvas.addEventListener('mousemove', function (event) {
+    canvas.style.touchAction = 'none';
+    /* A single Pointer Events pipeline keeps the pressed pointer captured
+     * across the canvas edge, delivering raw out-of-bounds coordinates for
+     * docking float previews and the eventual release. A lost capture ends
+     * the gesture without committing a half-finished dock drag. */
+    var heldPointer = null;
+    var heldButton = -1;
+    function cancelPointer() {
+      if (heldPointer === null) return;
+      var id = heldPointer;
+      heldPointer = null;
+      heldButton = -1;
+      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+      if (module._rmgui_showcase_page() === 21)
+        module._rmgui_showcase_key(KEYS.Escape, 0);
+      module._rmgui_showcase_pointer_leave();
+      settle();
+    }
+    canvas.addEventListener('pointermove', function (event) {
+      if (heldPointer !== null && event.pointerId !== heldPointer) return;
       var point = at(event);
       module._rmgui_showcase_pointer_mods(modsOf(event));
       if (module._rmgui_showcase_pointer_move_repaints(point.x, point.y) !== 0)
         settle();
     });
-    canvas.addEventListener('mousedown', function (event) {
+    canvas.addEventListener('pointerdown', function (event) {
+      if (heldPointer !== null || (event.button !== 0 && event.button !== 1))
+        return;
       var point = at(event);
       canvas.focus();
-      if (event.button === 1) {
-        event.preventDefault();
-        module._rmgui_showcase_pointer_middle(point.x, point.y, 1);
-        settle();
-        return;
-      }
-      if (event.button !== 0) return;
+      if (event.button === 1) event.preventDefault();
+      heldPointer = event.pointerId;
+      heldButton = event.button;
+      canvas.setPointerCapture(event.pointerId);
       module._rmgui_showcase_pointer_mods(modsOf(event));
-      module._rmgui_showcase_pointer_button(point.x, point.y, 1);
+      if (event.button === 1)
+        module._rmgui_showcase_pointer_middle(point.x, point.y, 1);
+      else
+        module._rmgui_showcase_pointer_button(point.x, point.y, 1);
       settle();
     });
-    canvas.addEventListener('mouseup', function (event) {
+    canvas.addEventListener('pointerup', function (event) {
+      if (event.pointerId !== heldPointer || event.button !== heldButton) return;
       var point = at(event);
-      if (event.button === 1) {
-        module._rmgui_showcase_pointer_middle(point.x, point.y, 0);
-        settle();
-        return;
-      }
-      if (event.button !== 0) return;
+      var button = heldButton;
+      heldPointer = null;
+      heldButton = -1;
       module._rmgui_showcase_pointer_mods(modsOf(event));
-      module._rmgui_showcase_pointer_button(point.x, point.y, 0);
+      if (button === 1)
+        module._rmgui_showcase_pointer_middle(point.x, point.y, 0);
+      else
+        module._rmgui_showcase_pointer_button(point.x, point.y, 0);
+      if (canvas.hasPointerCapture(event.pointerId))
+        canvas.releasePointerCapture(event.pointerId);
       requestImport();
       settle();
     });
+    canvas.addEventListener('pointercancel', cancelPointer);
+    canvas.addEventListener('lostpointercapture', cancelPointer);
+    window.addEventListener('blur', cancelPointer);
     canvas.addEventListener('contextmenu', function (event) {
       var point = at(event);
       event.preventDefault();
@@ -429,7 +448,8 @@
       module._rmgui_showcase_context_click(point.x, point.y);
       settle();
     });
-    canvas.addEventListener('mouseleave', function () {
+    canvas.addEventListener('pointerleave', function () {
+      if (heldPointer !== null) return;
       module._rmgui_showcase_pointer_leave();
       settle();
     });

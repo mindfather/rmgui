@@ -1019,8 +1019,23 @@ static void pointer_leave(void)
         return;
     (void)settings_pointer(&in);
     g.pointer_inside = 0;
-    g.pointer_down = 0;
     pan.held = 0;
+    if (docking_pointer_capture() && g.press_exhibit != 0) {
+        /* A page element holding a press keeps it: the platform host's own
+         * pointer capture keeps the moves and the release coming, and the
+         * DOCKING canvas's drag ends there (or by Escape, or on page
+         * leave), never by the pointer leaving the window. Only the hover
+         * is forgotten. */
+        g.hover_node = -1;
+        g.hover_target = TARGET_NONE;
+        g.hover_exhibit = 0;
+        for (target = TARGET_LIVE; target < TARGET_EXHIBIT; ++target)
+            (void)deliver(target, 0, &in);
+        if (hovered != 0 && hovered != pressed)
+            (void)deliver(TARGET_EXHIBIT, hovered, &in);
+        return;
+    }
+    g.pointer_down = 0;
     g.hover_node = -1;
     g.press_node = -1;
     g.hover_target = g.press_target = TARGET_NONE;
@@ -1132,6 +1147,13 @@ static void key_press(int key, unsigned mods)
     if (key == RMGUI_SHOWCASE_KEY_SHIFT_TAB)
         mods |= RMGUI_INPUT_MOD_SHIFT;
     in = key_event(KEYS[key], mods);
+    /* A dock grab owns Escape even before the press becomes a completed
+     * click (the canvas only takes focus on release). */
+    if (in.u.key.key == RMGUI_INPUT_KEY_ESCAPE &&
+        docking_pointer_capture() && g.press_target == TARGET_EXHIBIT) {
+        (void)deliver(g.press_target, g.press_exhibit, &in);
+        return;
+    }
     /* An open popup sees every key first. */
     if (popup_target() != TARGET_NONE && g.focus_target != popup_target() &&
         deliver(popup_target(), 0, &in).consumed)

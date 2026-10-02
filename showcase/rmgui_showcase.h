@@ -75,7 +75,7 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 21
+#define RMGUI_SHOWCASE_PAGE_COUNT 22
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -453,6 +453,13 @@ int rmgui_showcase_cursor_hidden(void);
  */
 int rmgui_showcase_desktop_count(void);
 const char *rmgui_showcase_desktop_line(int index);
+/*
+ * The DOCKING page's dock model as the last frame arranged it: count lines,
+ * 0 off the page. Line 0 is the canvas, the model counters and the drag in
+ * flight; one line per panel follows (a closed panel's is present=0).
+ */
+int rmgui_showcase_dock_count(void);
+const char *rmgui_showcase_dock_line(int index);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.

@@ -151,8 +151,10 @@ title_is() {
 
 # --------------------------------------------------------------- 1. pages
 
+page_count=$("$cli" --receipt | awk '$2 == "PAGE" { n++ } END { print n+0 }')
+[ "$page_count" -gt 0 ] || fail "CLI supplied no page list"
 page=0
-while [ "$page" -lt 21 ]; do
+while [ "$page" -lt "$page_count" ]; do
     sheet "page-$page" --page "$page"
     label=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]*\) .*/\1/p' "$out/page-$page.txt")
     start "page-$page" --page "$page"
@@ -166,6 +168,23 @@ while [ "$page" -lt 21 ]; do
     stop "page-$page"
     page=$((page + 1))
 done
+
+# A real Button1 drag crosses two dock groups; the CLI uses the same shared
+# input hooks and must paint the identical merged layout.
+set -- $(center "$out/page-21.txt" dock-tab-project)
+dock_from_x=$1 dock_from_y=$2
+set -- $(center "$out/page-21.txt" dock-tab-editor)
+dock_to_x=$1 dock_to_y=$2
+start docking --page 21
+"$probe" drag "$wid" "$dock_from_x" "$dock_from_y" "$dock_to_x" "$dock_to_y"
+sheet docking-merged --page 21 \
+    --drag "$dock_from_x,$dock_from_y" "$dock_to_x,$dock_to_y"
+project_group=$(sed -n 's/^rmgui-showcase: DOCK window=project present=1 group=\([0-9]*\) .*/\1/p' "$out/docking-merged.txt")
+editor_group=$(sed -n 's/^rmgui-showcase: DOCK window=editor present=1 group=\([0-9]*\) .*/\1/p' "$out/docking-merged.txt")
+[ -n "$project_group" ] && [ "$project_group" = "$editor_group" ] ||
+    fail "docking: dragging project onto editor did not merge tab groups"
+expect docking-merged
+stop docking
 
 # A declaration other than the built-in one, for paste and import.
 "$cli" --scheme nord --export --export-text "$out/fixture.kdl" > /dev/null ||

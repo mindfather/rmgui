@@ -55,6 +55,7 @@
 #include "field.h"
 #include "context_menu.h"
 #include "window_frame.h"
+#include "dock.h"
 #include "motion.h"
 #include "layer.h"
 #include "element_motion.h"

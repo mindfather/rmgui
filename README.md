@@ -15,9 +15,9 @@ the library arranges and paints. Headers and archive agree when
                      layout kernel, scroll, focus, input, paint
     rmgui/effects    motion, element motion (+keyed store), layers,
                      particles, backdrops — built on core's fb/draw/geom
-    rmgui/elements   the widget painters (button, choice, slider,
-                     dropdown, list row, field, tab, context menu,
-                     window frame) — built on core
+    rmgui/elements   widget painters (button, choice, slider, dropdown,
+                     list row, field, tab, context menu, window frame)
+                     and the dock tree — built on core
     rmgui/rmgui.h    the umbrella: the whole public surface
 
 Two cross-module edges to know. `core/layout.h` includes
@@ -43,6 +43,40 @@ elements, then effects.
   it; its faces are linked in, so it runs from any directory.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`) for browsing in a browser.
+
+## Docking
+
+`<rmgui/dock.h>` provides a caller-owned retained tree (up to
+`RMGUI_DOCK_MAX_WINDOWS` = 32 IDs, `RMGUI_DOCK_MAX_NODES` = 63 groups/splits).
+The library owns each ID's unique docked-tab or floating-group membership,
+active tab, split ratio, floating frame and stacking order. The host owns
+content, labels, eligibility, persistence, and any native OS windows.
+Arrangement and query return rectangles to paint using the existing tab
+and window-frame painters; frame move/resize gestures can use
+`rmgui_window_frame_drag` and pass its result to `rmgui_dock_float_frame`.
+
+```c
+rmgui_dock_t dock;
+rmgui_dock_window_t panel;
+rmgui_dock_preview_t preview;
+rmgui_dock_init(&dock);
+rmgui_dock_add(&dock, 101, 0, RMGUI_DOCK_TAB, 0, (rmgui_rect_t){0});
+rmgui_dock_add(&dock, 102, 101, RMGUI_DOCK_RIGHT, 0, (rmgui_rect_t){0});
+rmgui_dock_arrange(&dock, (rmgui_rect_t){0, 0, 800, 500},
+                   24, 6, (rmgui_size_t){80, 60});
+rmgui_dock_window(&dock, 102, &panel); /* panel.tab and panel.content */
+rmgui_dock_drag_begin(&dock, 102);
+rmgui_dock_drag_hover(&dock, panel.tab.x, panel.tab.y, &preview);
+rmgui_dock_drag_cancel(&dock);         /* or rmgui_dock_drag_commit(&dock) */
+```
+
+Pass nonzero stable IDs. Splits accept a target ID in a docked group;
+TAB merges into the target's group, FLOAT detaches to a positive frame.
+Drag hover only describes a destination; commit refuses a target made
+stale by intervening model mutation. Cancel does not change membership,
+order, ratio or frame. Invalid IDs, capacity, placement or geometry return
+`-1` without changing the model. Removing a final tab collapses its group
+and parent split; the root may be empty.
 
 ## Running the showcase
 
