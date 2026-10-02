@@ -1,0 +1,129 @@
+/* Caller-owned, fixed-capacity docking tree. Rectangles are logical pixels. */
+#ifndef RMGUI_DOCK_H
+#define RMGUI_DOCK_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "geom.h"
+
+/* Maximum distinct window IDs in one dock. */
+#define RMGUI_DOCK_MAX_WINDOWS 32
+/* Maximum simultaneous split and group nodes. */
+#define RMGUI_DOCK_MAX_NODES 63
+/* No node, or append when passed as a tab insertion index. */
+#define RMGUI_DOCK_NONE 255u
+
+/* A window's destination; split directions are relative to target's group. */
+typedef enum {
+    RMGUI_DOCK_LEFT, RMGUI_DOCK_RIGHT, RMGUI_DOCK_TOP, RMGUI_DOCK_BOTTOM,
+    RMGUI_DOCK_TAB, RMGUI_DOCK_FLOAT
+} rmgui_dock_placement_t;
+
+/* Node interpretation: horizontal splits place first left of second. */
+typedef enum {
+    RMGUI_DOCK_GROUP, RMGUI_DOCK_SPLIT_H, RMGUI_DOCK_SPLIT_V
+} rmgui_dock_kind_t;
+
+/* A node's retained identity and latest arranged geometry. Read with node(). */
+typedef struct {
+    rmgui_dock_kind_t kind;
+    uint8_t used, parent, first, second, floating, count, active;
+    uint16_t ratio; /* First child's share, in thousandths (0..1000). */
+    uint64_t ids[RMGUI_DOCK_MAX_WINDOWS];
+    uint32_t z; /* Floating stacking order; greatest is frontmost. */
+    rmgui_rect_t frame; /* Exact floating frame, unaffected by clipping. */
+    rmgui_rect_t rect, strip, content, splitter; /* Arranged, viewport-clipped. */
+} rmgui_dock_node_t;
+
+/* One window's membership and latest arranged position. */
+typedef struct {
+    uint8_t group, index, active, floating;
+    uint32_t z;
+    rmgui_rect_t frame, tab, content;
+} rmgui_dock_window_t;
+
+/* A potential drag destination; valid only while model generation is unchanged. */
+typedef struct {
+    uint64_t target;
+    rmgui_dock_placement_t placement;
+    uint8_t index;
+    rmgui_rect_t rect;
+} rmgui_dock_preview_t;
+
+/* Retained model and geometry, caller-owned; fields are read-only to callers.
+ * Initialize before any other operation and mutate only through this API. */
+typedef struct {
+    rmgui_dock_node_t nodes[RMGUI_DOCK_MAX_NODES];
+    uint8_t root;
+    uint8_t window_count;
+    uint32_t generation, z_top;
+    rmgui_rect_t viewport;
+    int tab_height, splitter_width;
+    rmgui_size_t minimum;
+    struct {
+        uint64_t id;
+        uint32_t generation;
+        uint8_t held, preview_valid;
+        rmgui_dock_preview_t preview;
+    } drag;
+} rmgui_dock_t;
+
+/* Reset to an empty root. self must be non-NULL. */
+void rmgui_dock_init(rmgui_dock_t *self);
+/* Add a nonzero unique ID. For an empty root use TAB with target 0; FLOAT
+ * ignores target/index and requires positive frame. For other placements target
+ * must identify a docked or floating group. Index is 0..count for TAB, or
+ * RMGUI_DOCK_NONE to append. Return 0, or -1 with model unchanged. */
+int rmgui_dock_add(rmgui_dock_t *self, uint64_t id, uint64_t target,
+                   rmgui_dock_placement_t placement, uint8_t index,
+                   rmgui_rect_t frame);
+/* Reposition an existing ID using add's destination rules; same-group TAB
+ * index is interpreted after removing that ID. 0, or -1 unchanged. */
+int rmgui_dock_move(rmgui_dock_t *self, uint64_t id, uint64_t target,
+                    rmgui_dock_placement_t placement, uint8_t index,
+                    rmgui_rect_t frame);
+/* Remove ID, collapsing empty groups and their parent splits. 0, or -1 unchanged. */
+int rmgui_dock_remove(rmgui_dock_t *self, uint64_t id);
+/* Make ID its group's active tab. 0, or -1 unchanged for missing ID. */
+int rmgui_dock_activate(rmgui_dock_t *self, uint64_t id);
+/* Bring ID's floating group to front. 0, or -1 unchanged for docked/missing. */
+int rmgui_dock_raise(rmgui_dock_t *self, uint64_t id);
+/* Set the exact floating group frame (positive extent, representable far
+ * edges), suitable for frames returned by rmgui_window_frame_drag. 0 or -1
+ * unchanged on invalid frame or docked/missing ID. */
+int rmgui_dock_float_frame(rmgui_dock_t *self, uint64_t id, rmgui_rect_t frame);
+/* Arrange docked tree inside viewport and each float intersected with it;
+ * nonpositive extents become zero. tab_height/splitter_width/minimum negative
+ * components count as zero. Return -1 unchanged for an unrepresentable
+ * viewport; otherwise 0. A changed viewport or metric invalidates an old
+ * drag preview but preserves its source and membership. */
+int rmgui_dock_arrange(rmgui_dock_t *self, rmgui_rect_t viewport,
+                       int tab_height, int splitter_width, rmgui_size_t minimum);
+/* Copy occupied node at slot; 0 on success, -1 for unused/out-of-range. */
+int rmgui_dock_node(const rmgui_dock_t *self, uint8_t slot, rmgui_dock_node_t *out);
+/* Resolve ID's membership/geometry; 0 on success, -1 for missing ID. */
+int rmgui_dock_window(const rmgui_dock_t *self, uint64_t id, rmgui_dock_window_t *out);
+/* Start a tab drag without changing membership; 0 or -1 for missing ID. */
+int rmgui_dock_drag_begin(rmgui_dock_t *self, uint64_t id);
+/* Classify pointer against arranged groups, frontmost float first. A blank
+ * empty root offers TAB with target 0; elsewhere outside groups gives FLOAT,
+ * clamped wholly into the viewport with source/minimum-derived dimensions.
+ * Return preview in out on success, -1 for idle/stale drag or an impossible
+ * self-split. Hover never mutates membership, order, ratios or frames. */
+int rmgui_dock_drag_hover(rmgui_dock_t *self, int x, int y,
+                          rmgui_dock_preview_t *out);
+/* Apply latest preview, preserving model on invalid/stale/impossible target;
+ * always end the drag. 0 success, -1 refusal. */
+int rmgui_dock_drag_commit(rmgui_dock_t *self);
+/* End drag without altering membership, order, ratio or frame. */
+void rmgui_dock_drag_cancel(rmgui_dock_t *self);
+/* Resize a split to pointer coordinate along its axis, respecting recursive
+ * content minima; in undersized viewports both children remain nonnegative.
+ * 0 on success, -1 unchanged on a non-split/unused slot. */
+int rmgui_dock_resize_split(rmgui_dock_t *self, uint8_t slot, int coordinate);
+/* Restore an exact saved split ratio (0..1000), for canceling a live splitter
+ * gesture or applying caller-owned workspace state. Arrangement still enforces
+ * content minima. 0 on success, -1 unchanged for invalid slot or ratio. */
+int rmgui_dock_split_ratio(rmgui_dock_t *self, uint8_t slot, uint16_t ratio);
+
+#endif /* RMGUI_DOCK_H */
