@@ -198,6 +198,7 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_page_target.c \
     showcase/rmgui_showcase_page_charts.c \
     showcase/rmgui_showcase_page_docking.c \
+    showcase/rmgui_showcase_docking_content.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
     showcase/rmgui_showcase_input.c showcase/rmgui_showcase_receipts.c

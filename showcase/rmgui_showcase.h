@@ -456,7 +456,16 @@ const char *rmgui_showcase_desktop_line(int index);
 /*
  * The DOCKING page's dock model as the last frame arranged it: count lines,
  * 0 off the page. Line 0 is the canvas, the model counters and the drag in
- * flight; one line per panel follows (a closed panel's is present=0).
+ * flight (drag=tab:<panel> for one panel, block:<panel> for its whole
+ * group; prect is the painted drop marker). One line per panel follows (a
+ * closed panel's is present=0, its rects zero, aspect=-): its membership;
+ * frame, the exact floating frame; header, its group's sole header (the
+ * model strip); title, a lone panel's WINDOW title, else zero; tab, its TAB
+ * face in a group of several, else zero; content, the model's allocation
+ * below the header before chrome; client, the chrome's content box clipped
+ * to the canvas; fit, the viewport its content paints and takes input in,
+ * the client fitted to aspect=<w>:<h> (- when unlocked, fit == client); and
+ * for the visible panel the content's own fixture record.
  */
 int rmgui_showcase_dock_count(void);
 const char *rmgui_showcase_dock_line(int index);

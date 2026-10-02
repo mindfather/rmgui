@@ -49,19 +49,32 @@ elements, then effects.
 `<rmgui/dock.h>` provides a caller-owned retained tree (up to
 `RMGUI_DOCK_MAX_WINDOWS` = 32 IDs, `RMGUI_DOCK_MAX_NODES` = 63 groups/splits).
 The library owns each ID's unique docked-tab or floating-group membership,
-active tab, split ratio, floating frame and stacking order. The host owns
-content, labels, eligibility, persistence, and any native OS windows.
-Arrangement and query return rectangles to paint using the existing tab
-and window-frame painters; frame move/resize gestures can use
+active tab, split ratio, floating frame, stacking order and optional
+content aspect lock. The host owns content, labels, eligibility,
+persistence, and any native OS windows. Arrangement gives every group one
+header, its strip: `title_height` tall for a single window (paint it as
+that window's title bar), `tab_height` tall for several (paint only the
+tab strip; a single window's `tab` is a zero rectangle). The rest is
+`content`, allocated before chrome. Frame move/resize gestures can use
 `rmgui_window_frame_drag` and pass its result to `rmgui_dock_float_frame`.
+`rmgui_dock_aspect` locks an ID's content to a width:height ratio (0:0
+unlocks); `rmgui_dock_content_fit` fits that lock inside the client the
+host is left with after its own chrome and clipping, as the largest whole
+multiple of the reduced ratio, centred — never stretched, and 0x0 when not
+even one ratio step fits; an unlocked ID gets the client unchanged.
 
-On the showcase's DOCKING page, click a tab to select it; dragging a tab,
-with or without Ctrl, never docks. Hold Ctrl and drag a docked or floating
-window's title bar to merge into a tab strip, split at a content edge, or
-float outside the groups. Keep Ctrl held until release; releasing it early
-cancels the dock gesture. A floating title moves its frame without Ctrl;
-its resize corner resizes even with Ctrl. Escape cancels a held gesture,
-Delete removes the current panel, and right-click restores closed panels.
+On the showcase's DOCKING page a single panel shows only its WINDOW title
+and several panels share one TAB strip. Click a tab to select it; dragging
+a tab never docks, and Ctrl only arms a tab that is already active. Hold
+Ctrl and drag the active tab to move that panel alone, or a title or the
+empty part of a tab strip to move the whole group with its order and
+active tab: onto a title or strip to merge, onto a content edge to split,
+or outside the groups to float. Keep Ctrl held until release; releasing
+it early cancels the dock gesture. A floating group's header moves its
+frame without Ctrl; its resize corner resizes even with Ctrl. Editor's
+content keeps 3:4 and Inspector's 1:1 through every move and resize.
+Escape cancels a held gesture, Delete removes the current panel, and
+right-click restores closed panels.
 
 ```c
 #include <rmgui/dock.h>
@@ -70,29 +83,40 @@ int example(void)
 {
     rmgui_dock_t dock;
     rmgui_dock_window_t panel;
+    rmgui_dock_node_t group;
     rmgui_dock_preview_t preview;
+    rmgui_rect_t client;
     rmgui_dock_init(&dock);
     if (rmgui_dock_add(&dock, 101, 0, RMGUI_DOCK_TAB, 0,
                        (rmgui_rect_t){0}) != 0 ||
         rmgui_dock_add(&dock, 102, 101, RMGUI_DOCK_RIGHT, 0,
                        (rmgui_rect_t){0}) != 0 ||
+        rmgui_dock_aspect(&dock, 101, 4, 3) != 0 ||
         rmgui_dock_arrange(&dock, (rmgui_rect_t){0, 0, 800, 500},
-                           24, 6, (rmgui_size_t){80, 60}) != 0 ||
+                           24, 28, 6, (rmgui_size_t){80, 60}) != 0 ||
         rmgui_dock_window(&dock, 101, &panel) != 0 ||
-        rmgui_dock_drag_begin(&dock, 102) != 0)
+        rmgui_dock_node(&dock, panel.group, &group) != 0 ||
+        rmgui_dock_drag_begin_group(&dock, 102) != 0)
         return -1;
-    if (rmgui_dock_drag_hover(&dock, panel.tab.x + panel.tab.w/2,
-                              panel.tab.y + panel.tab.h/2, &preview) != 0) {
+    /* 101 is alone, so its strip is its title: merge 102's group there. */
+    if (rmgui_dock_drag_hover(&dock, group.strip.x + group.strip.w/2,
+                              group.strip.y + group.strip.h/2, &preview) != 0) {
         rmgui_dock_drag_cancel(&dock);
         return -1;
     }
     rmgui_dock_drag_cancel(&dock); /* or check rmgui_dock_drag_commit */
-    return 0;
+    /* 101's content at 4:3 inside a 2 px inset of its allocation. */
+    client = (rmgui_rect_t){panel.content.x + 2, panel.content.y,
+                            panel.content.w - 4, panel.content.h - 2};
+    return rmgui_dock_content_fit(&dock, 101, client, &client);
 }
 ```
 
 Pass nonzero stable IDs. Splits accept a target ID in a docked group;
 TAB merges into the target's group, FLOAT detaches to a positive frame.
+`rmgui_dock_move_group` and `rmgui_dock_drag_begin_group` move the entire
+group holding an ID with its member order and active tab; a group dropped
+on its own strip is unchanged and cannot split against itself.
 Drag hover only describes a destination; commit refuses a target made
 stale by intervening model mutation. An empty dock root offers TAB on
 its unoccupied viewport so floating windows can redock. Outside drops

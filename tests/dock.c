@@ -30,7 +30,7 @@ static int same_model(void)
 
 static void layout(int w, int h)
 {
-    check(rmgui_dock_arrange(&d, (rmgui_rect_t){0, 0, w, h}, 24, 6,
+    check(rmgui_dock_arrange(&d, (rmgui_rect_t){0, 0, w, h}, 18, 24, 6,
                              (rmgui_size_t){80, 60}) == 0, "arrange");
 }
 
@@ -125,8 +125,8 @@ static void drag_and_float(void)
     layout(400, 260);
     check(rmgui_dock_drag_begin(&d, 2) == 0, "drag begins");
     before = d;
-    check(rmgui_dock_drag_hover(&d, window(1).tab.x + 20,
-          window(1).tab.y + 5, &p) == 0 && p.placement == RMGUI_DOCK_TAB &&
+    check(rmgui_dock_drag_hover(&d, d.nodes[window(1).group].strip.x + 20,
+          d.nodes[window(1).group].strip.y + 5, &p) == 0 && p.placement == RMGUI_DOCK_TAB &&
           p.target == 1, "tab hover classifies");
     check(memcmp(d.nodes, before.nodes, sizeof d.nodes) == 0,
           "hover does not mutate tree");
@@ -135,8 +135,8 @@ static void drag_and_float(void)
           rmgui_dock_node(&d, d.root, &n) == 0 && n.ratio == 500,
           "cancel retains membership and ratio");
     check(rmgui_dock_drag_begin(&d, 2) == 0 &&
-          rmgui_dock_drag_hover(&d, window(1).tab.x + 20,
-                                window(1).tab.y + 5, &p) == 0,
+          rmgui_dock_drag_hover(&d, d.nodes[window(1).group].strip.x + 20,
+                                d.nodes[window(1).group].strip.y + 5, &p) == 0,
           "drag preview");
     check(rmgui_dock_activate(&d, 1) == 0, "activate current");
     check(rmgui_dock_remove(&d, 1) == 0, "mutation invalidates drag");
@@ -262,7 +262,7 @@ static void geometry(void)
     w = window(1);
     check(w.tab.w == 0 && w.content.h == 0, "zero viewport");
     check(rmgui_dock_arrange(&d, (rmgui_rect_t){INT_MAX - 1000, INT_MAX - 800,
-          1000, 800}, 24, 6, (rmgui_size_t){80,60}) == 0,
+          1000, 800}, 18, 24, 6, (rmgui_size_t){80,60}) == 0,
           "large origin without overflow");
     w = window(2);
     check(w.content.x >= INT_MAX - 1000 && w.content.w >= 0 &&
@@ -270,7 +270,7 @@ static void geometry(void)
           "representable far edge");
     before = d;
     check(rmgui_dock_arrange(&d, (rmgui_rect_t){INT_MAX, 0, 3, 4},
-          24, 6, (rmgui_size_t){80, 60}) == -1 && same_model(),
+          18, 24, 6, (rmgui_size_t){80, 60}) == -1 && same_model(),
           "unrepresentable viewport unchanged");
     rmgui_dock_init(&d);
     check(rmgui_dock_add(&d, 5, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
@@ -286,6 +286,197 @@ static void geometry(void)
           "narrow vertical split remains nonnegative");
 }
 
+static void group_move(void)
+{
+    static const rmgui_dock_placement_t directions[] = {
+        RMGUI_DOCK_LEFT, RMGUI_DOCK_RIGHT, RMGUI_DOCK_TOP, RMGUI_DOCK_BOTTOM};
+    rmgui_dock_node_t g;
+    int i;
+    for (i = 0; i < 4; ++i) {
+        rmgui_dock_init(&d);
+        check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+              rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+              rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0 &&
+              rmgui_dock_add(&d, 4, 3, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+              rmgui_dock_activate(&d, 1) == 0, "group split fixture");
+        check(rmgui_dock_aspect(&d, 1, 3, 4) == 0 &&
+              rmgui_dock_aspect(&d, 2, 1, 1) == 0, "mixed locks set");
+        check(rmgui_dock_move_group(&d, 2, 3, directions[i],
+                                    RMGUI_DOCK_NONE, FRAME) == 0,
+              "split whole group in requested direction");
+        check(window(1).group == window(2).group &&
+              window(3).group == window(4).group &&
+              window(1).group != window(3).group &&
+              window(1).active && !window(2).active &&
+              window(1).aspect_width == 3 && window(1).aspect_height == 4 &&
+              window(2).aspect_width == 1 && window(2).aspect_height == 1 &&
+              rmgui_dock_node(&d, window(1).group, &g) == 0 &&
+              g.ids[0] == 1 && g.ids[1] == 2,
+              "split retains order selection and inactive lock");
+        check(rmgui_dock_move_group(&d, 2, 0, RMGUI_DOCK_FLOAT,
+                                    RMGUI_DOCK_NONE, FRAME) == 0 &&
+              window(1).floating && window(2).floating &&
+              window(1).frame.w == FRAME.w, "float complete group");
+        check(rmgui_dock_move_group(&d, 2, 3, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+              rmgui_dock_node(&d, window(3).group, &g) == 0 &&
+              g.count == 4 && g.ids[0] == 3 && g.ids[1] == 1 &&
+              g.ids[2] == 2 && g.ids[3] == 4 && g.active == 1 &&
+              window(2).aspect_width == 1,
+              "merge inserts ordered group and preserves source active");
+        before = d;
+        check(rmgui_dock_move_group(&d, 2, 4, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+              same_model(), "self TAB leaves generation and model untouched");
+        check(rmgui_dock_move_group(&d, 2, 4, RMGUI_DOCK_LEFT, 0, FRAME) == -1 &&
+              same_model(), "self split refuses atomically");
+        check(rmgui_dock_move_group(&d, 2, 4, RMGUI_DOCK_TAB, 5, FRAME) == -1 &&
+              same_model(), "bad insertion refuses atomically");
+        check(rmgui_dock_move_group(&d, 2, 99, RMGUI_DOCK_TAB, 0, FRAME) == -1 &&
+              same_model(), "missing destination refuses atomically");
+        check(rmgui_dock_move_group(&d, 2, 0, RMGUI_DOCK_FLOAT, 0,
+                                    (rmgui_rect_t){INT_MAX, 0, 2, 5}) == -1 &&
+              same_model(), "invalid float frame refuses atomically");
+    }
+    rmgui_dock_init(&d);
+    check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0,
+          "floating-only group fixture");
+    check(rmgui_dock_move_group(&d, 2, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+          d.root == window(1).group && window(1).group == window(2).group &&
+          !window(1).floating && window(1).frame.w == 0 && window(2).active,
+          "blank root redocks entire group");
+}
+
+static void aspect_fit(void)
+{
+    rmgui_rect_t result = {9, 9, 9, 9};
+    const rmgui_rect_t client = {10, 20, 300, 160};
+    rmgui_dock_node_t group;
+    rmgui_dock_init(&d);
+    check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0,
+          "aspect fixture");
+    layout(300, 200);
+    check(rmgui_dock_node(&d, window(1).group, &group) == 0 &&
+          group.strip.h == 18 && group.content.y == 18 &&
+          window(1).tab.w == 0, "singleton title only, no tab");
+    check(rmgui_dock_aspect(&d, 1, 3, 4) == 0 &&
+          rmgui_dock_content_fit(&d, 1, client, &result) == 0 &&
+          result.x == 100 && result.y == 20 &&
+          result.w == 120 && result.h == 160, "portrait uses client viewport");
+    check(rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          rmgui_dock_aspect(&d, 2, 1, 1) == 0, "mixed aspect group");
+    layout(300, 200);
+    check(rmgui_dock_node(&d, window(1).group, &group) == 0 &&
+          group.strip.h == 24 && group.content.y == 24 &&
+          window(1).tab.w == 150 && window(2).tab.w == 150,
+          "multi group tab only, no title row");
+    check(rmgui_dock_content_fit(&d, 2, client, &result) == 0 &&
+          result.x == 80 && result.y == 20 &&
+          result.w == 160 && result.h == 160, "square uses own lock");
+    check(rmgui_dock_activate(&d, 1) == 0 &&
+          window(2).aspect_width == 1 && window(2).aspect_height == 1 &&
+          rmgui_dock_activate(&d, 2) == 0 &&
+          window(1).aspect_width == 3 && window(1).aspect_height == 4,
+          "inactive locks survive activation");
+    check(rmgui_dock_content_fit(&d, 1, (rmgui_rect_t){5, 7, 1, 1}, &result) == 0 &&
+          result.w == 0 && result.h == 0 && result.x == 5 && result.y == 7,
+          "tiny viewport cannot distort portrait");
+    check(rmgui_dock_content_fit(&d, 1, (rmgui_rect_t){5, 7, 0, 10}, &result) == 0 &&
+          result.w == 0 && result.h == 0 && result.y == 12,
+          "zero-width viewport centered empty");
+    check(rmgui_dock_aspect(&d, 1, UINT32_C(4000000000), UINT32_C(3000000000)) == 0 &&
+          rmgui_dock_content_fit(&d, 1, client, &result) == 0 &&
+          result.w == 212 && result.h == 159 &&
+          result.x == 54 && result.y == 20,
+          "large rational reduces before fitting without overflow");
+    check(rmgui_dock_aspect(&d, 1, 3, 4) == 0, "restore portrait");
+    before = d;
+    check(rmgui_dock_aspect(&d, 1, 1, 0) == -1 && same_model() &&
+          rmgui_dock_aspect(&d, 99, 1, 1) == -1 && same_model(),
+          "invalid ratio and ID leave model unchanged");
+    check(rmgui_dock_content_fit(&d, 1,
+          (rmgui_rect_t){INT_MAX, 0, 3, 4}, &result) == -1 &&
+          result.w == 0 && result.h == 0, "invalid client leaves output unchanged");
+    check(rmgui_dock_move(&d, 1, 0, RMGUI_DOCK_FLOAT, 0, FRAME) == 0 &&
+          window(1).floating && window(1).aspect_width == 3 &&
+          window(2).aspect_width == 1, "individual float preserves both locks");
+    check(rmgui_dock_move(&d, 1, 2, RMGUI_DOCK_TAB,
+                          RMGUI_DOCK_NONE, FRAME) == 0 &&
+          !window(1).floating && window(1).group == window(2).group &&
+          window(1).aspect_height == 4 && window(2).aspect_height == 1,
+          "individual redock preserves mixed locks");
+    check(rmgui_dock_aspect(&d, 1, 0, 0) == 0 &&
+          rmgui_dock_content_fit(&d, 1, client, &result) == 0 &&
+          result.x == client.x && result.y == client.y &&
+          result.w == client.w && result.h == client.h,
+          "unlock restores full client viewport");
+    check(rmgui_dock_remove(&d, 2) == 0, "remove square tab");
+    layout(300, 200);
+    check(window(1).tab.w == 0 &&
+          rmgui_dock_node(&d, window(1).group, &group) == 0 &&
+          group.strip.h == 18, "multi to single restores title");
+    check(rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          window(2).aspect_width == 0 && window(2).aspect_height == 0,
+          "removed lock does not leak on reused ID");
+}
+
+static void group_drag(void)
+{
+    rmgui_dock_preview_t p;
+    rmgui_dock_node_t source, dest;
+    rmgui_dock_init(&d);
+    check(rmgui_dock_add(&d, 1, 0, RMGUI_DOCK_TAB, 0, FRAME) == 0 &&
+          rmgui_dock_add(&d, 2, 1, RMGUI_DOCK_TAB, 1, FRAME) == 0 &&
+          rmgui_dock_add(&d, 3, 1, RMGUI_DOCK_RIGHT, 0, FRAME) == 0,
+          "group drag fixture");
+    layout(400, 260);
+    check(rmgui_dock_node(&d, window(1).group, &source) == 0 &&
+          rmgui_dock_node(&d, window(3).group, &dest) == 0, "group drag geometry");
+    check(rmgui_dock_drag_begin_group(&d, 1) == 0 &&
+          rmgui_dock_drag_hover(&d, source.content.x + 1,
+                                source.content.y + 1, &p) == -1 &&
+          rmgui_dock_drag_commit(&d) == -1 &&
+          window(1).group == window(2).group, "group self split preview refuses");
+    check(rmgui_dock_drag_begin_group(&d, 1) == 0 &&
+          rmgui_dock_drag_hover(&d, dest.strip.x + 4,
+                                dest.strip.y + 2, &p) == 0 &&
+          p.placement == RMGUI_DOCK_TAB && p.target == 3,
+          "group drag previews destination");
+    check(rmgui_dock_aspect(&d, 2, 1, 1) == 0, "intervening aspect mutation");
+    before = d;
+    check(rmgui_dock_drag_commit(&d) == -1 &&
+          memcmp(d.nodes, before.nodes, sizeof d.nodes) == 0 &&
+          d.generation == before.generation &&
+          window(1).group != window(3).group,
+          "stale group preview leaves membership unchanged");
+    check(rmgui_dock_drag_begin_group(&d, 1) == 0 &&
+          rmgui_dock_drag_hover(&d, dest.strip.x + 4,
+                                dest.strip.y + 2, &p) == 0 &&
+          rmgui_dock_drag_commit(&d) == 0 &&
+          window(1).group == window(3).group &&
+          window(2).group == window(3).group &&
+          window(2).active && window(2).aspect_width == 1,
+          "group drag commit merges both members and retains aspect");
+    layout(400, 260);
+    check(rmgui_dock_drag_begin_group(&d, 3) == 0 &&
+          rmgui_dock_drag_hover(&d, -100, -100, &p) == 0 &&
+          p.placement == RMGUI_DOCK_FLOAT &&
+          rmgui_dock_drag_commit(&d) == 0 &&
+          d.root == RMGUI_DOCK_NONE &&
+          window(1).floating && window(2).floating &&
+          window(3).floating && window(2).active,
+          "whole-group drag floats all ordered tabs");
+    layout(400, 260);
+    check(rmgui_dock_drag_begin_group(&d, 3) == 0 &&
+          rmgui_dock_drag_hover(&d, 395, 255, &p) == 0 &&
+          p.target == 0 && p.placement == RMGUI_DOCK_TAB &&
+          rmgui_dock_drag_commit(&d) == 0 &&
+          d.root == window(1).group &&
+          window(2).group == window(3).group &&
+          !window(1).floating && window(2).active &&
+          window(2).aspect_width == 1,
+          "whole-group drag redocks into blank root");
+}
+
 int main(int argc, char **argv)
 {
     uint32_t h = 2166136261u;
@@ -294,6 +485,9 @@ int main(int argc, char **argv)
     order_and_failure();
     drag_and_float();
     geometry();
+    group_move();
+    aspect_fit();
+    group_drag();
     if (failures) return 1;
     for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
         const rmgui_dock_node_t *n = &d.nodes[i];
