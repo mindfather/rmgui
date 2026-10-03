@@ -59,8 +59,12 @@ static void premultiply(rmgui_color_t c, uint8_t out[4])
 static rmgui_color_t class_colour(int cls)
 {
     rmgui_color_t c = {0, 0, 0, 255};
-    uint8_t *channel = &c.r;
-    channel[cls] = 255;
+    if (cls == CLASS_STAR)
+        c.r = 255;
+    else if (cls == CLASS_CROSS)
+        c.g = 255;
+    else if (cls == CLASS_FIELD)
+        c.b = 255;
     return c;
 }
 
