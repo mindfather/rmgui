@@ -27,8 +27,6 @@
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
-# Library translation units: 30 core units (the version record among them),
-# 18 element units and 8 effect units.
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
