@@ -75,8 +75,8 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 25
-#define RMGUI_SHOWCASE_KERNEL_PAGE 8
+#define RMGUI_SHOWCASE_PAGE_COUNT 21
+#define RMGUI_SHOWCASE_KERNEL_PAGE 13
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
 /* Diagnostics and export verdicts, which compose into a receipt line. */

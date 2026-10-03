@@ -250,10 +250,11 @@ typedef struct {
  * page. Page numbers are global; each bank fits one rmgui_tab_t.
  */
 typedef enum { BANK_ELEMENTS, BANK_LIBRARY, BANK_COUNT } bank_t;
-#define BANK_LIBRARY_FIRST RMGUI_SHOWCASE_KERNEL_PAGE
-_Static_assert(BANK_LIBRARY_FIRST > 0 && BANK_LIBRARY_FIRST <= RMGUI_TAB_MAX &&
-                   RMGUI_SHOWCASE_PAGE_COUNT > BANK_LIBRARY_FIRST &&
-                   RMGUI_SHOWCASE_PAGE_COUNT - BANK_LIBRARY_FIRST <= RMGUI_TAB_MAX &&
+#define BANK_ELEMENTS_PAGE_COUNT 13
+_Static_assert(BANK_ELEMENTS_PAGE_COUNT > 0 &&
+                   BANK_ELEMENTS_PAGE_COUNT <= RMGUI_TAB_MAX &&
+                   RMGUI_SHOWCASE_PAGE_COUNT > BANK_ELEMENTS_PAGE_COUNT &&
+                   RMGUI_SHOWCASE_PAGE_COUNT - BANK_ELEMENTS_PAGE_COUNT <= RMGUI_TAB_MAX &&
                    BANK_COUNT <= RMGUI_TAB_MAX,
                "every bank fits one tab strip");
 /* The bank page `page` (0 <= page < RMGUI_SHOWCASE_PAGE_COUNT) is in, its
@@ -279,6 +280,7 @@ typedef struct {
     rmgui_style_class_t classes[2];
     unsigned char kernel;
     page_kind_t kind;
+    bank_t bank;
     const page_hooks_t *hooks; /* never NULL */
 } page_row_t;
 
@@ -776,9 +778,9 @@ extern const limit_t LIMITS[LIMIT_ROWS];
 /* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
  * the eight class pages, KERNEL_PAGE the kernel page. */
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
-extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE,
-    DOCUMENT_PAGE, MOTION_PAGE, EFFECTS_PAGE, BACKDROPS_PAGE, TARGET_PAGE, CHARTS_PAGE,
-    DOCKING_PAGE, SHAPES_PAGE, PATTERNS_PAGE, IMAGES_PAGE;
+extern const page_hooks_t BUTTON_PAGE, DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE,
+    SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE, MOTION_PAGE, EFFECTS_PAGE,
+    BACKDROPS_PAGE, CHARTS_PAGE, DOCKING_PAGE, IMAGES_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role
