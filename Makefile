@@ -522,6 +522,17 @@ $(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
 $(N)/test-stb-image-provider: $(N)/tests/stb_image_provider.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N)/tests/stb_image_provider.o $(N_LINK)
 
+# Fault injection compiles the private decoder with local substitutions;
+# every other PNG test remains an installed-header consumer.
+$(N)/tests/image_png_alloc.o: tests/image_png_alloc.c tests/image_png.c \
+                            rmgui/core/image.c vendor/stb/stb_image.h $(N_HEADERS)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/stb \
+	    -MMD -MP -c $< -o $@
+
+$(N)/test-image_png_alloc: $(N)/tests/image_png_alloc.o $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) -o $@ $< $(N_LINK)
+
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
@@ -600,7 +611,7 @@ $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
               $(N)/test-stb-provider $(N)/test-stb-image-provider \
-              $(N)/test-conformance \
+              $(N)/test-conformance $(N)/test-image_png_alloc \
               $(FX_TESTS:%=$(N)/test-%)
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
@@ -611,6 +622,7 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-faces $(RMGUI_TEST_FONT)
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
 	$(N)/test-stb-image-provider
+	$(N)/test-image_png_alloc
 	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
 	$(foreach t,$(FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) && \

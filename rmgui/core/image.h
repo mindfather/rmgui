@@ -22,9 +22,11 @@
 
 /*
  * Decode the PNG in bytes[0, length) into *out: an allocated framebuffer
- * (rmgui_fb_alloc) of the image's width x height, released only by
- * rmgui_fb_free. *out must not hold an allocated framebuffer: it is
- * overwritten, not released.
+ * of the image's width x height, released only by rmgui_fb_free. *out must
+ * not hold an allocated framebuffer: it is overwritten, not released.
+ * The decoder transfers its final allocation without copying. For 16-bit
+ * input the RGBA8 pixels are compacted in place; the allocation retains
+ * its RGBA16 byte size (up to 128 MiB at the pixel cap).
  *
  * Every PNG colour type and bit depth is accepted: grey, grey + alpha,
  * palette, RGB and RGBA at 1, 2, 4, 8 or 16 bits per channel, interlaced or
@@ -38,7 +40,9 @@
  *     palette entry covered by tRNS, or a tRNS colour key (alpha 0 for the
  *     pixels that equal the key).
  * Gamma, colour-profile and other ancillary chunks are ignored, and only the
- * default image of an animated PNG is decoded. The PNG CRCs and the zlib
+ * default image of an animated PNG is decoded. Every chunk through a
+ * zero-length IEND must include its complete header, payload and CRC bytes;
+ * trailing bytes after IEND are ignored. The PNG CRC values and the zlib
  * checksum are not verified, so damage is detected only where it breaks the
  * chunk structure or the compressed stream.
  *

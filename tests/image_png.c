@@ -67,6 +67,50 @@ static const uint8_t rgba_rgba_1x1[] = {
     0x0a, 0x14, 0x1e, 0x28,
 };
 
+static const uint8_t png_rgba16_2x2[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x10, 0x06, 0x00, 0x00, 0x00, 0x22, 0x26, 0xd1, 0x67, 0x00, 0x00, 0x00,
+    0x2a, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x10, 0x32, 0x09, 0xfb,
+    0xcf, 0x30, 0xb3, 0xe1, 0xff, 0x7f, 0x06, 0xc6, 0x86, 0x06, 0x46, 0x86,
+    0xff, 0x0c, 0xf5, 0xff, 0x1b, 0x1a, 0xfe, 0x09, 0x01, 0xf9, 0x0c, 0xff,
+    0xff, 0xaf, 0x3e, 0xcb, 0xc8, 0x00, 0x00, 0xfd, 0xe8, 0x0f, 0xb7, 0xe7,
+    0x36, 0xf7, 0x39, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+};
+
+static const uint8_t png_rgba16_interlaced_2x2[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x10, 0x06, 0x00, 0x00, 0x01, 0x55, 0x21, 0xe1, 0xf1, 0x00, 0x00, 0x00,
+    0x2b, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x10, 0x32, 0x09, 0xfb,
+    0xcf, 0x30, 0xb3, 0xe1, 0x3f, 0xc3, 0x7f, 0x06, 0xc6, 0x86, 0x06, 0x46,
+    0x20, 0x55, 0xff, 0xbf, 0xa1, 0xe1, 0x9f, 0xd0, 0xff, 0xff, 0x0c, 0x0c,
+    0xff, 0xff, 0xaf, 0x3e, 0xcb, 0xc8, 0x00, 0x00, 0x01, 0xab, 0x0f, 0xb7,
+    0xe3, 0x96, 0xdf, 0xc8, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+    0xae, 0x42, 0x60, 0x82,
+};
+
+static const uint8_t rgba_rgba16_2x2[] = {
+    0x12, 0x56, 0x00, 0x80, 0xff, 0x01, 0x80, 0x00, 0x7f, 0x80, 0xfe, 0xff,
+    0x00, 0xff, 0xab, 0x01,
+};
+
+static const uint8_t png_greya16_2x2[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x10, 0x04, 0x00, 0x00, 0x00, 0x88, 0x2f, 0x19, 0xec, 0x00, 0x00, 0x00,
+    0x1a, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x10, 0x32, 0x69, 0xf8,
+    0xff, 0xff, 0x3f, 0xc3, 0x7f, 0x06, 0x86, 0x86, 0xff, 0x0c, 0x0d, 0x8c,
+    0x8c, 0x0d, 0x00, 0x48, 0xd2, 0x07, 0x44, 0xbd, 0x23, 0x4d, 0x6b, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+};
+
+static const uint8_t rgba_greya16_2x2[] = {
+    0x12, 0x12, 0x12, 0x80, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff,
+    0x80, 0x80, 0x80, 0x01,
+};
+
 static const uint8_t png_rgba_2x2_alpha[] = {
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
     0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
@@ -904,6 +948,9 @@ static const accepted_t accepted[] = {
     {"rgb16_2x2", png_rgb16_2x2, sizeof png_rgb16_2x2, 2, 2, rgba_rgb16_2x2},
     {"rgb8_interlaced_5x5", png_rgb8_interlaced_5x5, sizeof png_rgb8_interlaced_5x5, 5, 5, rgba_rgb8_interlaced_5x5},
     {"grey4_interlaced_7x6", png_grey4_interlaced_7x6, sizeof png_grey4_interlaced_7x6, 7, 6, rgba_grey4_interlaced_7x6},
+    {"rgba16_2x2", png_rgba16_2x2, sizeof png_rgba16_2x2, 2, 2, rgba_rgba16_2x2},
+    {"rgba16_interlaced_2x2", png_rgba16_interlaced_2x2, sizeof png_rgba16_interlaced_2x2, 2, 2, rgba_rgba16_2x2},
+    {"greya16_2x2", png_greya16_2x2, sizeof png_greya16_2x2, 2, 2, rgba_greya16_2x2},
 };
 
 static const refused_t refused[] = {
@@ -1000,14 +1047,12 @@ static void check_refused(void)
     }
 }
 
-/* Truncation anywhere before the final chunk's CRC is refused: every proper
- * prefix of a PNG that stops short of the IEND chunk's type. A decoder that
- * accepts whatever pixels it managed to read of a cut-off file returns 0 for
- * some prefix. */
+/* Every proper prefix is refused, including missing final CRC bytes and
+ * incomplete metadata, IDAT, or IEND headers and payloads. */
 static void check_prefixes(const char *name, const uint8_t *png, size_t length)
 {
     size_t accepted_prefixes = 0, first_accepted = 0;
-    for (size_t n = 1; n + 4 < length; ++n) {
+    for (size_t n = 0; n < length; ++n) {
         rmgui_fb_t fb = sentinel();
         int rc = rmgui_image_decode_png(&fb, png, n);
         if (rc != -1 || !is_sentinel(&fb)) {
@@ -1016,11 +1061,55 @@ static void check_prefixes(const char *name, const uint8_t *png, size_t length)
         }
     }
     if (accepted_prefixes != 0) {
-        char detail[96];
+        char detail[128];
         snprintf(detail, sizeof detail, "%lu prefixes accepted or touched *out, first at %lu of %lu bytes",
                  (unsigned long)accepted_prefixes, (unsigned long)first_accepted,
                  (unsigned long)length);
         expect(0, name, detail);
+    }
+}
+
+static void check_chunk_framing(void)
+{
+    uint8_t png[sizeof png_rgba_1x1 + 13];
+    memcpy(png, png_rgba_1x1, sizeof png_rgba_1x1);
+    size_t iend = sizeof png_rgba_1x1 - 12;
+    /* A complete one-byte IEND payload is invalid, not just truncated. */
+    png[iend + 3] = 1;
+    memmove(png + iend + 9, png + iend + 8, 4);
+    png[iend + 8] = 0;
+    rmgui_fb_t fb = sentinel();
+    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1) == -1 &&
+               is_sentinel(&fb),
+           "nonzero IEND payload", "accepted or touched *out");
+    /* A chunk length that cannot fit must not wrap an offset. */
+    memset(png + 33, 255, 4);
+    expect(rmgui_image_decode_png(&fb, png, sizeof png_rgba_1x1 + 1) == -1 &&
+               is_sentinel(&fb),
+           "UINT32_MAX chunk length", "accepted or touched *out");
+    /* Insert a complete ancillary chunk and truncate every possible byte. */
+    memcpy(png, png_rgba_1x1, 33);
+    memcpy(png + 33, (const uint8_t[]){0, 0, 0, 1, 't', 'E', 'X', 't',
+                                     'x', 0, 0, 0, 0}, 13);
+    memcpy(png + 46, png_rgba_1x1 + 33, sizeof png_rgba_1x1 - 33);
+    check_prefixes("prefixes including ancillary metadata", png, sizeof png);
+    fb = (rmgui_fb_t){0, 0, NULL};
+    expect(rmgui_image_decode_png(&fb, png, sizeof png) == 0,
+           "ancillary framing", "complete metadata refused");
+    if (fb.pixels != NULL) {
+        expect(memcmp(fb.pixels, rgba_rgba_1x1, BPP) == 0,
+               "ancillary framing", "metadata changed pixel bytes");
+        rmgui_fb_free(&fb);
+    }
+    /* CRC values and bytes after a complete IEND are intentionally ignored. */
+    memcpy(png, png_rgba_1x1, sizeof png_rgba_1x1);
+    memset(png + iend + 8, 0, sizeof png - iend - 8);
+    expect(rmgui_image_decode_png(&fb, png, sizeof png) == 0,
+           "CRC values and trailing bytes", "complete PNG refused");
+    if (fb.pixels != NULL) {
+        expect(memcmp(fb.pixels, rgba_rgba_1x1, BPP) == 0,
+               "CRC values and trailing bytes", "wrong pixel bytes");
+        rmgui_fb_free(&fb);
     }
 }
 
@@ -1107,10 +1196,9 @@ int main(int argc, char **argv)
     }
     check_accepted();
     check_refused();
-    check_prefixes("prefixes of the all-filters RGBA file", png_rgba_5x5_all_filters,
-                   sizeof png_rgba_5x5_all_filters);
-    check_prefixes("prefixes of the interlaced RGB file", png_rgb8_interlaced_5x5,
-                   sizeof png_rgb8_interlaced_5x5);
+    for (size_t i = 0; i < COUNT(accepted); ++i)
+        check_prefixes(accepted[i].name, accepted[i].png, accepted[i].length);
+    check_chunk_framing();
     check_bad_arguments();
     check_caps();
     if (failures != 0)
