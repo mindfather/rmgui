@@ -82,9 +82,16 @@ int topic_views_hotspots(const topic_views_t *views)
 
 void topic_views_reset(topic_views_t *views, int reset)
 {
+    unsigned i;
+
     if (views == NULL)
         return;
-    memset(views->buttons, 0, sizeof views->buttons);
+    for (i = 0; i < TOPIC_VIEW_MAX; ++i) {
+        uint8_t focused = reset ? 0 : (uint8_t)(views->buttons[i].states &
+                                               RMGUI_STYLE_STATE_FOCUSED);
+        memset(&views->buttons[i], 0, sizeof views->buttons[i]);
+        views->buttons[i].states = focused;
+    }
     memset(views->nodes, 0, sizeof views->nodes);
     views->built = 0;
     if (reset)

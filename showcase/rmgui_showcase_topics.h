@@ -18,7 +18,8 @@
 #define TAG_TOPIC_TARGET 41u
 
 /* Each composing page owns one selector. labels/count/tag are fixed;
- * selected survives device-scale rebuilds. Only the active child is mounted. */
+ * selected and button focus survive device-scale rebuilds. Only the active
+ * child is mounted. */
 typedef struct {
     const char *const *labels;
     unsigned count, tag;
@@ -41,7 +42,9 @@ int topic_views_event(topic_views_t *views, int cell, const rmgui_input_t *in,
                       const page_hooks_t *active);
 /* Publish page-view hotspots in label order; 0 or -1. */
 int topic_views_hotspots(const topic_views_t *views);
-/* Drop transient selector state; reset selected only when reset is nonzero. */
+/* Clear built nodes and button models; with reset == 0 retain only each
+ * button's FOCUSED state and selected. Nonzero reset clears all button state
+ * and selects view 0. NULL views does nothing. */
 void topic_views_reset(topic_views_t *views, int reset);
 
 /* Active views of the four composed pages. Empty on all other pages. */
