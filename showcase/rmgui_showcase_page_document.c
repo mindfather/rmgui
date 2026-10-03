@@ -1,5 +1,5 @@
 /*
- * rmgui_showcase_page_document.c — the DOCUMENT exhibit page: an article set
+ * rmgui_showcase_page_document.c — TEXT's DOCUMENT view: an article set
  * in the serif and sans-serif font classes by one greedy line breaker over
  * (face, text) spans, and a C listing in the mono class whose tokens take the
  * colour rmgui_style_scheme_syntax gives their role under the active scheme,
@@ -26,7 +26,7 @@
  * and Paste disabled) in a POPUP layer, over a transparent POPUP layer that
  * takes every press outside the menu and closes it.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +45,7 @@ enum {
     CELL_MENU,
     /* Legend entry of role r: CELL_ROLE_BASE + r. */
     CELL_ROLE_BASE = 16,
-    /* Container ids start here: node_id(TAG_EXHIBIT, BOX_BASE + n). */
+    /* Container ids start here: node_id(TAG_TOPIC_DOCUMENT, BOX_BASE + n). */
     BOX_BASE = 64
 };
 
@@ -1081,7 +1081,7 @@ static const char *const PANE_HOTSPOTS[PANE_COUNT] = {"doc-prose", "doc-code"};
 /* Node index of every cell in the current tree. */
 static size_t cell_nodes[CELL_ROLE_BASE + RMGUI_STYLE_SYNTAX_COUNT];
 static unsigned box_serial;
-static int built;
+static int entered;
 
 static const limit_t SYNTAX_COUNT = LIMIT(RMGUI_STYLE_SYNTAX_COUNT);
 static char count_text[32];
@@ -1151,7 +1151,7 @@ static int focused_pane(void)
 {
     int focus = focused_node();
     int pane;
-    for (pane = 0; built && focus >= 0 && pane < PANE_COUNT; ++pane) {
+    for (pane = 0; entered && focus >= 0 && pane < PANE_COUNT; ++pane) {
         if ((size_t)focus == cell_nodes[pane])
             return pane;
     }
@@ -1308,7 +1308,7 @@ static int add_box(int parent, rmgui_layout_node_kind_t kind, int gap,
                    unsigned flex, int along_x, size_t *out_index)
 {
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, BOX_BASE + box_serial++), kind);
+        node_new(node_id(TAG_TOPIC_DOCUMENT, BOX_BASE + box_serial++), kind);
     node.gap = gap;
     node.min_w = 0;
     node.min_h = 0;
@@ -1328,7 +1328,7 @@ static int add_box(int parent, rmgui_layout_node_kind_t kind, int gap,
 static int add_cell(int parent, int cell, int w, int h, unsigned flex)
 {
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
+        node_new(node_id(TAG_TOPIC_DOCUMENT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
     node.preferred_w = w;
     node.preferred_h = h;
     node.flex = flex;
@@ -1364,7 +1364,7 @@ static int add_pane_column(int row, int pane, const char *caption,
 static int add_legend(int parent)
 {
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, BOX_BASE + box_serial++),
+        node_new(node_id(TAG_TOPIC_DOCUMENT, BOX_BASE + box_serial++),
                  RMGUI_LAYOUT_NODE_KIND_HBOX);
     int line_h = rmgui_font_line_height(body_px());
     size_t legend = 0;
@@ -1433,9 +1433,9 @@ static int add_layer(rmgui_layout_node_t *node, int cell,
 static int add_menu(void)
 {
     rmgui_layout_node_t catcher =
-        node_new(node_id(TAG_EXHIBIT, CELL_CATCHER), RMGUI_LAYOUT_NODE_KIND_VBOX);
+        node_new(node_id(TAG_TOPIC_DOCUMENT, CELL_CATCHER), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, CELL_MENU), RMGUI_LAYOUT_NODE_KIND_FIXED);
+        node_new(node_id(TAG_TOPIC_DOCUMENT, CELL_MENU), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_style_resolved_t rs;
     rmgui_size_t size;
 
@@ -1449,7 +1449,7 @@ static int add_menu(void)
     if (add_layer(&catcher, CELL_CATCHER, RMGUI_LAYOUT_PLACE_BELOW, 0u) != 0)
         return -1;
     return add_layer(&node, CELL_MENU, RMGUI_LAYOUT_PLACE_CORNER_AT_POINTER,
-                     node_id(TAG_EXHIBIT, (unsigned)menu.pane));
+                     node_id(TAG_TOPIC_DOCUMENT, (unsigned)menu.pane));
 }
 
 /* Side by side, the prose taking two parts of the width to the listing's
@@ -1493,7 +1493,7 @@ static int build_document(int parent)
             return -1;
         menu_built = 1;
     }
-    built = 1;
+    entered = 1;
     return 0;
 }
 
@@ -2056,7 +2056,7 @@ static int pane_event(int pane, const rmgui_input_t *in)
  * allocate them). */
 static int document_event(size_t index, int cell, const rmgui_input_t *in)
 {
-    if (!faces_live)
+    if (!entered || !faces_live)
         return 0;
     switch (cell) {
     case CELL_PROSE:
@@ -2078,7 +2078,7 @@ static int document_context(int x, int y)
     int hit = interactive_at(x, y);
     int pane;
 
-    if (!built)
+    if (!entered)
         return 0;
     for (pane = 0; pane < PANE_COUNT; ++pane) {
         if (hit == (int)cell_nodes[pane])
@@ -2092,7 +2092,7 @@ static int document_command(int command)
 {
     int pane = focused_pane();
 
-    if (!built)
+    if (!entered)
         return 0;
     switch (command) {
     case RMGUI_SHOWCASE_COMMAND_SELECT_ALL:
@@ -2178,13 +2178,13 @@ static void leave_document(void)
     sel.dragging = 0;
     menu.pane = NO_PANE;
     menu_built = 0;
-    built = 0;
+    entered = 0;
 }
 
-const page_hooks_t DOCUMENT_PAGE = {build_document, paint_document,
-                                    document_event, document_hotspots,
-                                    leave_document, NULL, document_context,
-                                    document_command};
+const page_hooks_t DOCUMENT_TOPIC = {build_document, paint_document,
+                                     document_event, document_hotspots,
+                                     leave_document, NULL, document_context,
+                                     document_command};
 
 /* -------------------------------------------------------------- receipt */
 
@@ -2230,7 +2230,7 @@ static const char *role_line(int role)
 
 int rmgui_showcase_doc_count(void)
 {
-    return g.ready && built ? 3 + (int)RMGUI_STYLE_SYNTAX_COUNT : 0;
+    return g.ready && entered ? 3 + (int)RMGUI_STYLE_SYNTAX_COUNT : 0;
 }
 
 static const char *pane_name(int pane)

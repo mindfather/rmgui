@@ -1,7 +1,10 @@
 # shellcheck shell=sh
-# The TEXT page's animated label (page 10), sourced by tests/showcase.sh with
+# TEXT's METRICS view animated label, sourced by tests/showcase.sh with
 # its helpers. Sheets are the default 1180x760; every comparison reads the
 # label panel's rect from the TEXT line of its "posts" readout.
+
+lb_text_page=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) label=TEXT .*/\1/p' "$out/receipt-boot.txt")
+[ -n "$lb_text_page" ] || fail "label: no TEXT page"
 
 # lb_crop <raw> <x,y,w,h> <out>: the rect's pixel rows of a 1180-wide sheet
 lb_crop() {
@@ -32,7 +35,7 @@ lb_diff() {
 # settles or keeps waking the host, a rest that still changes or depends on
 # the mode, and modes aliased to one another.
 p=$out/lb
-show x-label --page 10 --receipt --click text-label --receipt --sheet "$p-t0.raw" \
+show x-label --page "$lb_text_page" --receipt --click text-label --receipt --sheet "$p-t0.raw" \
     --advance 40 --sheet "$p-t40.raw" --advance 40 --sheet "$p-t80.raw" \
     --advance 40 --sheet "$p-t120.raw" --advance 80 --sheet "$p-t200.raw" --receipt \
     --advance 800 --sheet "$p-t1000.raw" --receipt || fail "x-label did not run"
@@ -76,10 +79,29 @@ done
 # x-label-split: the clock is split-invariant through the label's motion:
 # 80 ms advanced as 30 + 50 and as 80 after a Post paint the same sheet.
 # Catches ages that round per step.
-show x-label-split --page 10 --click text-label --advance 30 --advance 50 \
+show x-label-split --page "$lb_text_page" --click text-label --advance 30 --advance 50 \
     --sheet "$out/lb-split-a.raw" &&
-    show x-label-whole --page 10 --click text-label --advance 80 \
+    show x-label-whole --page "$lb_text_page" --click text-label --advance 80 \
         --sheet "$out/lb-split-b.raw" || fail "x-label-split did not run"
 cmp -s "$out/lb-split-a.raw" "$out/lb-split-b.raw" ||
     fail "x-label-split: 30+50 ms and 80 ms after a Post paint different sheets"
 rm -f "$out"/lb-*.crop "$out"/lb-split-*.raw
+
+# A view switch retires the moving label rather than advancing a hidden
+# METRICS topic. Reentry starts the original label, not the abandoned edit.
+show x-label-view-leave --page "$lb_text_page" --click text-label --receipt \
+    --click page-view:1 --receipt --advance 40 --receipt \
+    --click page-view:0 --receipt || fail "x-label-view-leave did not run"
+f=$out/x-label-view-leave.txt
+[ "$(record CLOCK "$f" 1 wake)" = 1 ] &&
+    receipt_has "$f" 2 '^rmgui-showcase: DOC pane=code ' ||
+    fail "x-label-view-leave: the moving label or DOCUMENT view was not entered"
+for n in 2 3; do
+    [ "$(record CLOCK "$f" "$n" wake)" = 0 ] &&
+        ! receipt_has "$f" "$n" '^rmgui-showcase: HOT hotspot=text-label' ||
+        fail "x-label-view-leave: the hidden label retained its input surface or wake"
+done
+receipt_has "$f" 4 '^rmgui-showcase: TEXT .* text="posts 0: [0-9]+ bytes in 1 runs, note = 0"$' &&
+    [ "$(record CLOCK "$f" 4 wake)" = 0 ] &&
+    ! receipt_has "$f" 4 '^rmgui-showcase: DOC ' ||
+    fail "x-label-view-leave: reentry retained the abandoned edit or hidden document"
