@@ -521,6 +521,8 @@ FX_TESTS += chart_candles
 FX_TESTS += chart_plot
 FX_ARGS_chart_plot = $(RMGUI_TEST_FONT)
 FX_TESTS += dock
+FX_TESTS += pattern
+FX_TESTS += emboss
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a

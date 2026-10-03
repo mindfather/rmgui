@@ -63,6 +63,8 @@
 #include "motion_store.h"
 #include "particle.h"
 #include "backdrop.h"
+#include "pattern.h"
+#include "emboss.h"
 #include "chart_series.h"
 #include "chart_axis.h"
 #include "chart_bars.h"

@@ -22,7 +22,7 @@
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
 # Library translation units: 27 core units (the version record among them),
-# 11 element units and 6 effect units.
+# 11 element units and 8 effect units.
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
@@ -52,6 +52,7 @@ RMGUI_SRCS = \
     rmgui/effects/layer.c \
     rmgui/effects/particle.c \
     rmgui/effects/backdrop.c \
+    rmgui/effects/pattern.c rmgui/effects/emboss.c \
     rmgui/elements/chart_bars.c rmgui/elements/chart_flame.c \
     rmgui/elements/chart_heat.c
 
@@ -78,6 +79,8 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/effects/layer.h \
     rmgui/effects/particle.h \
     rmgui/effects/backdrop.h \
+    rmgui/effects/pattern.h rmgui/effects/emboss.h \
+    rmgui/core/mask.h \
     rmgui/elements/chart_bars.h rmgui/elements/chart_flame.h \
     rmgui/elements/chart_heat.h \
     rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h
