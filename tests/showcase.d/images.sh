@@ -1,7 +1,9 @@
 # shellcheck shell=sh
-# IMAGES: real decode, IMAGE placements, sheet-state selection and shape input.
+# IMAGES: decode and IMAGE placements; BUTTON/IMAGE: sprite states and shape input.
 im_page=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) label=IMAGES .*/\1/p' "$out/receipt-boot.txt")
 [ -n "$im_page" ] || fail "images: no IMAGES page"
+im_button_page=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) label=BUTTON .*/\1/p' "$out/receipt-boot.txt")
+[ -n "$im_button_page" ] || fail "images: no BUTTON page"
 show x-images-boot --page "$im_page" --receipt || fail "images: boot"
 im_file=$out/x-images-boot.txt
 for asset in 'photo.png 96x72' 'icon.png 64x64' 'sheet.png 72x288'; do
@@ -58,13 +60,15 @@ while [ "$i" -le 12 ]; do
 done
 
 # Transparent corners dead before capture, and on captured release too.
-im_rect=$(sed -n 's/^rmgui-showcase: HOT hotspot=images-button .* rect=\([0-9,]*\) .*/\1/p' "$im_file")
+show x-images-button-boot --page "$im_button_page" --click page-view:2 --receipt ||
+    fail "images: BUTTON/IMAGE boot"
+im_rect=$(sed -n 's/^rmgui-showcase: HOT hotspot=images-button .* rect=\([0-9,]*\) .*/\1/p' "$out/x-images-button-boot.txt")
 IFS=, read -r im_x im_y im_w im_h <<EOF
 $im_rect
 EOF
 [ -n "$im_h" ] || fail "images: button geometry"
 im_corner="$((im_x+2)),$((im_y+2))"
-show x-images-button --page "$im_page" --click "$im_corner" --receipt \
+show x-images-button --page "$im_button_page" --click page-view:2 --click "$im_corner" --receipt \
     --pointer images-button --receipt --press --receipt --release --receipt \
     --drag images-button "$im_corner" --receipt \
     --click images-disable --receipt --click images-button --receipt \

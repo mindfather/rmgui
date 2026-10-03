@@ -1,5 +1,5 @@
 /* Shaped BUTTON nodes, element input, and the kernel's published hit map. */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +11,8 @@
 #define GRID_W 8
 #define GRID_H 6
 #define GRID_CELLS (GRID_W * GRID_H)
-enum { CELL_MODE = SHAPES, CELL_DISABLED, CELL_MAP = 16, CONTAINERS = 64 };
+enum { CELL_MODE = SHAPES, CELL_DISABLED, CELL_MAP = 16, CELL_VIEWPORT = 32,
+       CONTAINERS = 64 };
 
 static const char *const NAMES[SHAPES] = {"rounded", "ellipse", "hexagon", "star"};
 static const char *const CAPTIONS[SHAPES] = {
@@ -25,6 +26,8 @@ static struct {
     rmgui_fb_t scratch;
     rmgui_button_t buttons[SHAPES + 2];
     size_t nodes[SHAPES + 2];
+    size_t viewport_node;
+    uint16_t viewport_scroll;
     unsigned counters[SHAPES];
     int allocated, entered, rect_hits, disabled;
     char receipts[SHAPES][RMGUI_SHOWCASE_LINE_CAP];
@@ -106,7 +109,7 @@ fail:
 
 static int button(int parent, int cell, const char *label)
 {
-    rmgui_layout_node_t n = node_new(node_id(TAG_EXHIBIT, (unsigned)cell),
+    rmgui_layout_node_t n = node_new(node_id(TAG_TOPIC_SHAPES, (unsigned)cell),
                                     RMGUI_LAYOUT_NODE_KIND_BUTTON);
     rmgui_style_resolved_t rs;
     rmgui_size_t size;
@@ -124,7 +127,7 @@ static int button(int parent, int cell, const char *label)
 
 static int build_shapes(int parent)
 {
-    rmgui_layout_node_t row = node_new(node_id(TAG_EXHIBIT, CONTAINERS), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    rmgui_layout_node_t row = node_new(node_id(TAG_TOPIC_SHAPES, CONTAINERS), RMGUI_LAYOUT_NODE_KIND_HBOX);
     size_t controls, faces;
     int i;
     if (allocate_masks() != 0 ||
@@ -136,20 +139,21 @@ static int build_shapes(int parent)
                       -1, 1, 0, 0) != 0)
         return -1;
     row.gap = dpx(MARGIN);
+    row.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     if (node_append(&row, parent, &controls) != 0 ||
         button((int)controls, CELL_MODE, "shape hits / rect hits") != 0 ||
         button((int)controls, CELL_DISABLED, "Disable shapes") != 0)
         return -1;
-    row.id = node_id(TAG_EXHIBIT, CONTAINERS + 1);
+    row.id = node_id(TAG_TOPIC_SHAPES, CONTAINERS + 1);
     if (node_append(&row, parent, &faces) != 0)
         return -1;
     for (i = 0; i < SHAPES; ++i) {
-        rmgui_layout_node_t col = node_new(node_id(TAG_EXHIBIT, CONTAINERS + 2u + (unsigned)i),
+        rmgui_layout_node_t col = node_new(node_id(TAG_TOPIC_SHAPES, CONTAINERS + 2u + (unsigned)i),
                                           RMGUI_LAYOUT_NODE_KIND_VBOX);
-        rmgui_layout_node_t map = node_new(node_id(TAG_EXHIBIT, CELL_MAP + (unsigned)i),
+        rmgui_layout_node_t map = node_new(node_id(TAG_TOPIC_SHAPES, CELL_MAP + (unsigned)i),
                                           RMGUI_LAYOUT_NODE_KIND_FIXED);
         size_t column;
-        col.flex = 1;
+        col.preferred_w = dpx(260);
         col.gap = dpx(ROW_GAP);
         col.align = RMGUI_LAYOUT_ALIGN_CENTER;
         map.preferred_h = dpx(152);
@@ -168,6 +172,31 @@ static int build_shapes(int parent)
         "rmgui_layout_contains checks the published node. rmgui_mask_alloc / rmgui_mask_free own the masks. "
         "Tab shows focus; Disable shapes shows refusal.",
         -1, 1, 0, 0);
+}
+
+static int build_shapes_topic(int parent)
+{
+    rmgui_layout_node_t viewport = node_new(node_id(TAG_TOPIC_SHAPES, CELL_VIEWPORT),
+                                            RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    rmgui_layout_node_t body = node_new(node_id(TAG_TOPIC_SHAPES, CONTAINERS - 1u),
+                                        RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_scroll_t scroll = {0};
+    size_t body_index;
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    if (rmgui_layout_scroll_declare(&g.kernel, viewport.id, &scroll,
+                                    &sh.viewport_scroll) != 0)
+        return -1;
+    viewport.scroll = sh.viewport_scroll;
+    viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    viewport.flex = 1;
+    viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    body.gap = dpx(ROW_GAP);
+    body.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (exhibit_node(&viewport, parent, CELL_VIEWPORT, &sh.viewport_node) != 0 ||
+        node_append(&body, (int)sh.viewport_node, &body_index) != 0)
+        return -1;
+    return build_shapes((int)body_index);
 }
 
 static void text(rmgui_rect_t r, rmgui_rect_t clip, int y, const char *label, rmgui_color_t color)
@@ -225,6 +254,12 @@ static void paint_shapes(size_t index, const rmgui_layout_snapshot_node_t *node,
     (void)index;
     if (!node->visible)
         return;
+    if (cell == CELL_VIEWPORT) {
+        rmgui_scroll_paint_colors(&g.fb, rmgui_layout_scroll_state(&g.kernel, sh.viewport_scroll),
+                                  node->clip, g.style.colors.panel, g.style.colors.border,
+                                  g.style.colors.border_strong);
+        return;
+    }
     if (cell >= CELL_MAP && cell < CELL_MAP + SHAPES) {
         hit_map(cell - CELL_MAP, node, 1);
         return;
@@ -276,6 +311,11 @@ static int event_shapes(size_t index, int cell, const rmgui_input_t *in)
     rmgui_input_t filtered;
     rmgui_input_result_t result;
     int i;
+    if (in->kind == RMGUI_INPUT_KIND_WHEEL || cell == CELL_VIEWPORT) {
+        result = rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel, sh.viewport_scroll), in);
+        note_result("shapes-scroll", result);
+        return result.consumed;
+    }
     if (cell < 0 || cell > CELL_DISABLED)
         return 0;
     SHOW(rmgui_input_shape)(cell < SHAPES && !sh.rect_hits ? &sh.masks[cell] : NULL,
@@ -312,7 +352,8 @@ static int hotspots_shapes(void)
         hit_map(i, NULL, 0);
     }
     if (push_hotspot("hit-mode", "hit-mode", g.page, node_rect(sh.nodes[CELL_MODE])) != 0 ||
-        push_hotspot("shape-disabled", "shape-disabled", g.page, node_rect(sh.nodes[CELL_DISABLED])) != 0)
+        push_hotspot("shape-disabled", "shape-disabled", g.page, node_rect(sh.nodes[CELL_DISABLED])) != 0 ||
+        push_hotspot("shapes-scroll", "shapes-scroll", g.page, node_rect(sh.viewport_node)) != 0)
         return -1;
     return 0;
 }
@@ -327,7 +368,7 @@ static void leave_shapes(void)
 
 int rmgui_showcase_shapes_count(void)
 {
-    return g.ready && sh.entered && PAGES[g.page].hooks == &SHAPES_PAGE ? SHAPES : 0;
+    return g.ready && sh.entered ? SHAPES : 0;
 }
 
 const char *rmgui_showcase_shapes_line(int index)
@@ -335,5 +376,5 @@ const char *rmgui_showcase_shapes_line(int index)
     return index >= 0 && index < rmgui_showcase_shapes_count() ? sh.receipts[index] : "";
 }
 
-const page_hooks_t SHAPES_PAGE = {build_shapes, paint_shapes, event_shapes,
-                                 hotspots_shapes, leave_shapes, NULL, NULL, NULL};
+const page_hooks_t SHAPES_TOPIC = {build_shapes_topic, paint_shapes, event_shapes,
+                                  hotspots_shapes, leave_shapes, NULL, NULL, NULL};

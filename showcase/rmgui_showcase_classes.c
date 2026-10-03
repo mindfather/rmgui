@@ -9,6 +9,7 @@
  * rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1969,3 +1970,102 @@ static unsigned class_advance(uint16_t dt_ms)
  * and routed by the page frame, their exhibit cells by these hooks. */
 const page_hooks_t CLASS_PAGE = {add_class_body, class_paint, class_event,
                                  class_hotspots, NULL, class_advance, class_context, NULL};
+
+enum { BUTTON_STYLE, BUTTON_SHAPES, BUTTON_IMAGE, BUTTON_RELIEF };
+static const char *const BUTTON_VIEWS[] = {"STYLE", "SHAPES", "IMAGE", "RELIEF"};
+static topic_views_t button_views = {
+    .labels = BUTTON_VIEWS, .count = NAMES_COUNT(BUTTON_VIEWS), .tag = TAG_BUTTON_VIEWS};
+
+static const page_hooks_t *button_topic(void)
+{
+    switch (button_views.selected) {
+    case BUTTON_SHAPES: return &SHAPES_TOPIC;
+    case BUTTON_IMAGE: return &IMAGE_BUTTON_TOPIC;
+    case BUTTON_RELIEF: return &RELIEF_BUTTON_TOPIC;
+    default: return &CLASS_PAGE;
+    }
+}
+
+static int build_button(int sheet)
+{
+    rmgui_style_resolved_t rs;
+    specimen_decl_t live;
+    const page_hooks_t *topic = button_topic();
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
+        declare_live(RMGUI_STYLE_CLASS_BUTTON, &rs, &live) != 0 ||
+        add_live_row(sheet, &live) != 0 || add_emit_band(sheet) != 0 ||
+        topic_views_build(&button_views, sheet) != 0)
+        return -1;
+    if (button_views.selected != BUTTON_STYLE)
+        return topic->build(sheet);
+    if (add_class_extras(sheet, RMGUI_STYLE_CLASS_BUTTON, &rs,
+                         g.specimen_nodes[g.live_specimen]) != 0)
+        return -1;
+    return add_readout(sheet, RMGUI_STYLE_CLASS_BUTTON);
+}
+
+static void paint_button(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    if (cell >= TOPIC_VIEW_CELL_BASE) {
+        topic_views_paint(&button_views, node, cell);
+        return;
+    }
+    if (button_topic()->paint != NULL)
+        button_topic()->paint(index, node, cell);
+}
+
+static int event_button(size_t index, int cell, const rmgui_input_t *in)
+{
+    const page_hooks_t *topic = button_topic();
+    if (topic_views_event(&button_views, cell, in, topic))
+        return 1;
+    return topic->event != NULL ? topic->event(index, cell, in) : 0;
+}
+
+static int hotspots_button(void)
+{
+    const page_hooks_t *topic = button_topic();
+    if (topic_views_hotspots(&button_views) != 0)
+        return -1;
+    return topic->hotspots != NULL ? topic->hotspots() : 0;
+}
+
+static void leave_button(void)
+{
+    const page_hooks_t *topic = button_topic();
+    if (topic->leave != NULL)
+        topic->leave();
+    topic_views_reset(&button_views, 0);
+}
+
+static unsigned advance_button(uint16_t dt_ms)
+{
+    const page_hooks_t *topic = button_topic();
+    return topic->advance != NULL ? topic->advance(dt_ms) : 0;
+}
+
+static int context_button(int x, int y)
+{
+    const page_hooks_t *topic = button_topic();
+    return topic->context != NULL ? topic->context(x, y) : 0;
+}
+
+static int command_button(int command)
+{
+    const page_hooks_t *topic = button_topic();
+    return topic->command != NULL ? topic->command(command) : 0;
+}
+
+const char *button_view_label(void)
+{
+    return BUTTON_VIEWS[button_views.selected];
+}
+
+void button_view_reset(void)
+{
+    topic_views_reset(&button_views, 1);
+}
+
+const page_hooks_t BUTTON_PAGE = {build_button, paint_button, event_button,
+                                 hotspots_button, leave_button, advance_button,
+                                 context_button, command_button};

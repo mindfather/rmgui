@@ -1,8 +1,9 @@
 # shellcheck shell=sh
 # A rect-only implementation activates at corners and publishes all-one maps.
-shapes_page=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) label=SHAPES .*/\1/p' "$out/receipt-boot.txt")
-[ -n "$shapes_page" ] || fail "shapes: missing page"
-show x-shapes-map --page "$shapes_page" --receipt --click hit-mode --receipt --click hit-mode --receipt ||
+shapes_page=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) label=BUTTON .*/\1/p' "$out/receipt-boot.txt")
+images_page=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) label=IMAGES .*/\1/p' "$out/receipt-boot.txt")
+[ -n "$shapes_page" ] && [ -n "$images_page" ] || fail "shapes: missing BUTTON/IMAGES page"
+show x-shapes-map --page "$shapes_page" --click page-view:1 --receipt --click hit-mode --receipt --click hit-mode --receipt ||
     fail "x-shapes-map did not run"
 awk '
     /^rmgui-showcase: target=/ { receipt++ }
@@ -36,7 +37,7 @@ for shape in rounded ellipse hexagon star; do
 $rect
 EOF
     corner="$((sx + 1)),$((sy + 1))"
-    show "x-shapes-$shape" --page "$shapes_page" \
+    show "x-shapes-$shape" --page "$shapes_page" --click page-view:1 \
         --pointer "shape:$index" --press --release --receipt \
         --click "$corner" --receipt \
         --pointer "shape:$index" --press --pointer "$corner" --release --receipt \
@@ -56,11 +57,12 @@ EOF
 done
 
 # Captured release outside the sheet must not leave a press latched.
-show x-shapes-leave --page "$shapes_page" --pointer shape:3 --press --leave --release \
+show x-shapes-leave --page "$shapes_page" --click page-view:1 --pointer shape:3 --press --leave --release \
     --click shape:3 --receipt || fail "x-shapes-leave did not run"
 shapes_counter "$out/x-shapes-leave.txt" 1 star shape 1
 # Resources survive old snapshot generations on page leave and scale changes.
-show x-shapes-lifetime --page "$shapes_page" --click shape:0 --page 0 --page "$shapes_page" \
+show x-shapes-lifetime --page "$shapes_page" --click page-view:1 --click shape:0 \
+    --page "$images_page" --page "$shapes_page" --click page-view:1 \
     --click shape:0 --resize 2360x1520@200 --click shape:0 --receipt || fail "x-shapes-lifetime did not run"
 shapes_counter "$out/x-shapes-lifetime.txt" 1 rounded shape 1
 printf '%s\n' 'shapes: four BUTTON counters, transparent press/release and drag refusal, disabled refusal, rect-mode corner activation, kernel hit maps and snapshot lifetime PASS'
