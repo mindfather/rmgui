@@ -586,6 +586,11 @@ static void receipt(void)
                        rmgui_showcase_dock_line(i));
         emit(line);
     }
+    for (i = 0; i < rmgui_showcase_shapes_count(); ++i) {
+        (void)snprintf(line, sizeof line, "SHAPE %s",
+                       rmgui_showcase_shapes_line(i));
+        emit(line);
+    }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
         (void)snprintf(line, sizeof line, "EMIT %s",
                        rmgui_showcase_emit_line(i));

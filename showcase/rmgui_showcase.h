@@ -75,7 +75,7 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 22
+#define RMGUI_SHOWCASE_PAGE_COUNT 23
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -472,6 +472,11 @@ const char *rmgui_showcase_desktop_line(int index);
  */
 int rmgui_showcase_dock_count(void);
 const char *rmgui_showcase_dock_line(int index);
+/* The SHAPES page's four BUTTON counters and row-major 8 x 6 kernel hit
+ * verdicts, with mask and published-node predicates for comparison; 0 lines
+ * off the page. An invalid line index returns an empty string. */
+int rmgui_showcase_shapes_count(void);
+const char *rmgui_showcase_shapes_line(int index);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.

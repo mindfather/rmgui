@@ -73,6 +73,13 @@ host is left with after its own chrome and clipping, as the largest whole
 multiple of the reduced ratio, centred — never stretched, and 0x0 when not
 even one ratio step fits; an unlocked ID gets the client unchanged.
 
+The showcase's SHAPES page has rounded, elliptical, hexagonal and concave
+star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /
+`rect hits` switches their borrowed masks on and off without changing the
+painted silhouettes. Counters record completed clicks, while transparent
+corner presses and captured releases outside a shape do not activate.
+`Disable shapes` demonstrates disabled faces and input refusal.
+
 On the showcase's DOCKING page a single panel shows only its WINDOW title
 and several panels share one TAB strip. Click a tab to select it; dragging
 a tab never docks, and Ctrl only arms a tab that is already active. Hold
