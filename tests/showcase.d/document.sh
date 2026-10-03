@@ -200,10 +200,12 @@ for doc_scale in 100 200; do
     # shellcheck disable=SC2046
     set -- $(doc_hot "$out/doc-probe-$doc_scale.txt" 1 doc-prose 1)
     [ "$#" = 4 ] || fail "x-doc-drag: no doc-prose hotspot at scale $doc_scale"
+    # The three-face fixture paragraph has fixed logical flow offsets,
+    # independent of the viewport height.
     f=$out/doc-drag-$doc_scale.txt
     show "doc-drag-$doc_scale" --size "$doc_size" --scale "$doc_scale" --page "$doc_text_page" --click page-view:1 \
-        --drag "$(($1 + $3 * 40 / 100)),$(($2 + $4 * 64 / 100))" \
-        "$(($1 + $3 * 30 / 100)),$(($2 + $4 * 73 / 100))" --key ctrl+c --receipt ||
+        --drag "$(($1 + $3 * 40 / 100)),$(($2 + 328 * doc_scale / 100))" \
+        "$(($1 + $3 * 30 / 100)),$(($2 + 408 * doc_scale / 100))" --key ctrl+c --receipt ||
         fail "x-doc-drag: the drag did not run at scale $doc_scale"
     start=$(doc_sel "$f" 1 start)
     end=$(doc_sel "$f" 1 end)
