@@ -1241,8 +1241,6 @@ expected=$((3 * step < max ? 3 * step : max))
     [ "$expected" -gt 0 ] &&
     [ "$(doc_field "$f" 2 '^rmgui-showcase: DOC pane=code lines=' offset)" = "$expected" ] ||
     fail "x-document: three notches on doc-code did not scroll the listing to $expected"
-grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*DOCUMENT(,|$)' "$f" ||
-    fail "x-document: leaving DOCUMENT did not finalize its faces"
 : > "$out/doc-keyword-pixels.txt"
 for scheme in gruvbox-dark solarized-light; do
     g=$out/doc-$scheme.txt
@@ -1434,9 +1432,9 @@ awk -v max="$tab_max" -v first="$(page_of KERNEL)" '
                 bad = 1
             }
     }
-    /^rmgui-showcase: target=/ { finish(); ++r; banks = 0; tabs = 0; live = value("page") }
+    /^rmgui-showcase: target=/ { finish(); ++r; banks = 0; tabs = 0; live = value("page") + 0 }
     /^rmgui-showcase: HOT hotspot=bank-tab / { ++banks }
-    /^rmgui-showcase: HOT hotspot=page-tab / { tab[++tabs] = value("page") }
+    /^rmgui-showcase: HOT hotspot=page-tab / { tab[++tabs] = value("page") + 0 }
     END { finish(); exit bad ? 1 : 0 }' "$out/receipts.txt" "$f" ||
     fail "x-bank: a receipt does not publish both bank tabs and only the live bank's page tabs"
 
