@@ -1,12 +1,13 @@
 /* rmgui.h — umbrella header of the RMGui retained-mode UI library.
  *
  * Including this header declares the whole public surface: the core modules
- * (geometry, input events, framebuffer and draw primitives, the bytes-in
- * font service, text flow, the style schema and KDL codec, scrolling, the
- * layout kernel, focus and the shared painters), the elements (button,
- * choice, slider, list row, dropdown, tab, field, context menu, window
- * frame, the chart painters: series ring, axis view, plot, sparkline) and
- * the effects (motion, element motion, layer, particle, backdrop). Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
+ * (geometry, input events, framebuffer, drawing and coverage masks, bytes-in
+ * fonts and PNG images, text flow, the style schema and KDL codec, scrolling,
+ * the layout kernel, focus and the shared painters), the elements (button,
+ * image button, choice, slider, list row, dropdown, tab, field, context menu,
+ * window frame, docking and chart painters) and the effects (motion, element
+ * motion, layer, particle, backdrop, patterns and emboss).
+ * Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
  * enum constants), and each header is also self-contained on its own.
  * Consumers include it as <rmgui/rmgui.h> and link
  * `librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
