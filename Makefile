@@ -200,6 +200,7 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_charts.c \
     showcase/rmgui_showcase_page_docking.c \
     showcase/rmgui_showcase_page_shapes.c showcase/rmgui_showcase_page_patterns.c \
+    showcase/rmgui_showcase_page_images.c showcase/rmgui_showcase_assets.c \
     showcase/rmgui_showcase_docking_content.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
@@ -546,7 +547,7 @@ FX_TESTS += dock
 FX_TESTS += pattern
 FX_TESTS += emboss
 FX_TESTS += image_png
-FX_TESTS += input_shape image_button
+FX_TESTS += input_shape image_button image_paint
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a

@@ -1,7 +1,8 @@
 /*
  * image.h — decoding of encoded images into framebuffers: PNG bytes in, a
- * straight-alpha RGBA8 rmgui_fb_t out. The library has no filesystem loader;
- * the caller supplies the bytes.
+ * straight-alpha RGBA8 rmgui_fb_t out, and painting a decoded image the way
+ * the layout kernel placed its IMAGE (or GRAPHIC) node. The library has no
+ * filesystem loader; the caller supplies the bytes.
  */
 #ifndef RMGUI_IMAGE_H
 #define RMGUI_IMAGE_H
@@ -10,6 +11,7 @@
 #include <stdint.h>
 
 #include "fb.h"
+#include "layout.h"
 
 /* The largest accepted width or height of a decoded image, in pixels. */
 #define RMGUI_IMAGE_MAX_DIMENSION 16384
@@ -54,5 +56,36 @@
  */
 int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes,
                            size_t length);
+
+/*
+ * Paint `image`, a straight-alpha RGBA8 framebuffer, into fb as the layout
+ * kernel placed it on `node`, a published IMAGE or GRAPHIC snapshot node: the
+ * whole image is scaled into node->image_rect and shown only inside
+ * node->image_clip, node->clip, `clip` and fb. The pixels are composited by
+ * draw.h's straight-over rule.
+ *
+ * Scaling follows node->image_scale. Zero (every fit but INTEGER_SCALE, and
+ * GRAPHIC): the sampling of rmgui_fb_blit_filtered. Nonzero (INTEGER_SCALE):
+ * nearest-neighbour, where pixel i of image_rect shows image column
+ * floor(i * image->width / image_rect.w), rows likewise, so a rect that is
+ * an exact multiple of the image replicates each pixel into a block.
+ *
+ * The node's cut-out is its rounded node->rect (corner_radius follows
+ * rmgui_fb_blit_masked's radius rule), intersected with node->shape when
+ * present. The shape is stretched over node->rect by mask.h's nearest-pixel
+ * rule, matching the layout hit shape, and multiplies each rounded pixel's
+ * alpha. Clipping never shifts either cut-out.
+ *
+ * `tint` modulates the image as in rmgui_fb_blit_masked; {255, 255, 255,
+ * 255} is no tint.
+ *
+ * Paints nothing when fb or image is NULL or empty, fb == image or they
+ * share pixel storage, node is NULL, node->image_rect or the visible area is
+ * empty (an unarranged or hidden node), or tint.a is 0. No heap allocation;
+ * image and node are borrowed for the call.
+ */
+void rmgui_image_paint(rmgui_fb_t *fb, const rmgui_fb_t *image,
+                       const rmgui_layout_snapshot_node_t *node,
+                       rmgui_rect_t clip, rmgui_color_t tint);
 
 #endif /* RMGUI_IMAGE_H */

@@ -96,7 +96,7 @@ RMGUI_PUBLIC_HEADERS = \
 RMGUI_PRIVATE_HEADERS = \
     rmgui/core/layout_internal.h rmgui/core/style_internal.h \
     rmgui/core/font_internal.h rmgui/core/draw_math.h \
-    rmgui/core/paint_internal.h
+    rmgui/core/paint_internal.h rmgui/core/fb_internal.h
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers
 # are a build input only: no public rmgui header exposes a ckdl type.

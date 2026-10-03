@@ -20,7 +20,8 @@ the library arranges and paints. Headers and archive agree when
                      and the dock tree — built on core
     rmgui/rmgui.h    the umbrella: the whole public surface
 
-Two cross-module edges to know. `core/layout.h` includes
+Three cross-module edges to know. `core/image.h` includes `core/layout.h`
+to paint published IMAGE artwork. `core/layout.h` includes
 `effects/layer.h` and embeds its `rmgui_layer_transform_t` /
 `rmgui_layer_shadow_t` by value in every layout node's visual record —
 those two types are shared value types, part of the layout ABI wherever
@@ -39,6 +40,14 @@ above. The kernel borrows the mask without copying: keep it allocated and
 unmodified until every snapshot generation using it is no longer queried.
 
 `rmgui_input_shape` filters pointer and wheel events before any element input call; use a rect enclosing all input regions for grouped elements. Sprite-sheet image buttons (`elements/image_button.h`) reuse button state and input, select REST/HOVER/PRESSED/DISABLED frames, composite filtered straight-alpha images, and derive a node's hit mask from the REST frame. They paint no label.
+
+`core/image.h` decodes trusted PNG bytes into straight-alpha RGBA8.
+`rmgui_image_paint` composites that framebuffer using an IMAGE snapshot's
+artwork placement and clips, with nearest-neighbour INTEGER_SCALE and
+filtered other fits, tint, rounded corners or a coverage shape. The
+showcase's IMAGES page displays embedded procedural PNGs, all four fits,
+soft alpha and cut-outs, transactional decode refusals and an interactive
+four-frame image button whose transparent corners are not clickable.
 
 ## The fastest way in
 
