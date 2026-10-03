@@ -96,6 +96,22 @@ text_boxed() {
         /^rmgui-showcase: SPEC / && !/boxed=1/ { print; bad = 1 }
         END { exit bad ? 1 : 0 }' "$1"
 }
+# settings_inside <file>: one open MODELESS Settings frame inside the surface.
+settings_inside() {
+    awk '
+        /^rmgui-showcase: SETTINGS / {
+            for (i = 3; i <= NF; ++i) {
+                split($i, kv, "="); v[kv[1]] = kv[2]
+            }
+            split(v["frame"], f, ","); split(v["surface"], s, "x")
+            if (v["open"] != "1" || v["minimized"] != "0" || v["layer"] != "MODELESS" ||
+                f[3] <= 0 || f[4] <= 0 || f[1] < 0 || f[2] < 0 ||
+                f[1] + f[3] > s[1] + 0 || f[2] + f[4] > s[2] + 0) { print; bad = 1 }
+            ++seen
+        }
+        END { exit bad || seen != 1 ? 1 : 0 }' "$1"
+}
+
 
 # specs_agree <file> <page>: every sampled specimen pixel of <file> is the
 # colour the installed declaration assigns. `rgb`/`edge_rgb` are
@@ -204,6 +220,43 @@ pages=$(sed -n 's/^rmgui-showcase: target=[a-z]* .*pages=\([0-9]*\) .*/\1/p' \
 listed=$(grep -c '^rmgui-showcase: PAGE ' "$out/receipt-boot.txt" || true)
 [ "$listed" = "$pages" ] ||
     fail "the page table lists $listed pages, the surface reports $pages"
+# page_of <LABEL>: the unique page number published by the host.
+page_of() {
+    awk -v label="$1" '
+        $2 == "PAGE" && $4 == "label=" label {
+            split($3, page, "="); value = page[2]; ++seen
+        }
+        END { if (seen == 1) print value; else exit 1 }' "$out/receipt-boot.txt" ||
+        fail "no unique PAGE receipt for $1"
+}
+[ "$pages" = 21 ] || fail "expected 21 showcase pages, got $pages"
+expected_labels='BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT'
+page=0
+for label in $expected_labels; do
+    [ "$(page_of "$label")" = "$page" ] ||
+        fail "$label is not at the published position $page"
+    page=$((page + 1))
+done
+elements=$(( $(page_of OVERLAY) + 1 ))
+library=$((pages - elements))
+[ "$elements" = 13 ] && [ "$library" = 8 ] ||
+    fail "expected 13 ELEMENTS and 8 LIBRARY pages"
+selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
+awk '
+    $2 == "PAGE" {
+        for (i = 3; i <= NF; ++i) { split($i, kv, "="); v[kv[1]] = kv[2] }
+        if (v["kind"] == "class") ++classes
+        else if (v["kind"] == "kernel") {
+            ++kernels
+            if (v["label"] != "KERNEL" || v["kernel"] != 1) bad = 1
+        } else if (v["kind"] == "exhibit") ++exhibits
+        else bad = 1
+        if ((v["kernel"] == 1) != (v["kind"] == "kernel")) bad = 1
+        if (v["label"] == "CHARTS" &&
+            (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "CHART")) bad = 1
+    }
+    END { exit bad || classes != 8 || kernels != 1 || exhibits != 12 ? 1 : 0 }
+' "$out/receipt-boot.txt" || fail "page kinds or CHART exhibit ownership changed"
 kind_of() {
     sed -n "s/^rmgui-showcase: PAGE page=$1 .* kind=\([a-z]*\)\$/\1/p" \
         "$out/receipt-boot.txt"
@@ -213,53 +266,60 @@ class_pages=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) .* kind=class$/\1/
 class_page_count=$(printf '%s\n' "$class_pages" | grep -c . || true)
 max_nodes=0
 max_open=0
-for page in $(seq 0 $((pages - 1))); do
+for run in $(seq 0 $((pages - 1))) $selected_views; do
+    page=${run%%:*}
+    view=${run#*:}
+    set -- --page "$page"
+    [ "$view" = "$run" ] || set -- "$@" --click "page-view:$view"
     kind=$(kind_of "$page")
     case $kind in
     class | kernel | exhibit) ;;
     *) fail "page $page publishes no kind (class, kernel or exhibit)" ;;
     esac
-    show "receipt-$page" --page "$page" --receipt || fail "page $page did not render"
-    nodes=$(nodes_of "$out/receipt-$page.txt")
+    show "receipt-$run" "$@" --receipt || fail "page/view $run did not render"
+    nodes=$(nodes_of "$out/receipt-$run.txt")
+    if [ "$view" != "$run" ]; then
+        case "$run" in
+        "$(page_of BUTTON):1") expected_view=SHAPES ;;
+        "$(page_of BUTTON):2") expected_view=IMAGE ;;
+        "$(page_of BUTTON):3") expected_view=RELIEF ;;
+        "$(page_of TEXT):1") expected_view=DOCUMENT ;;
+        "$(page_of EFFECTS):1") expected_view=RELIEF ;;
+        "$(page_of EFFECTS):2") expected_view=TARGET ;;
+        "$(page_of BACKDROPS):1") expected_view=TEXTURES ;;
+        esac
+        receipt_has "$out/receipt-$run.txt" 1 " label=[A-Z_]* view=$expected_view " ||
+            fail "page/view $run did not select $expected_view through its hotspot"
+    fi
     [ -n "$nodes" ] || fail "page $page emitted no node count"
     [ "$nodes" -lt "$NODE_CAP" ] ||
         fail "page $page arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
     [ "$nodes" -le "$max_nodes" ] || max_nodes=$nodes
     if [ "$kind" != exhibit ]; then
-        specs_agree "$out/receipt-$page.txt" "$page" ||
+        specs_agree "$out/receipt-$run.txt" "$page" ||
             fail "a specimen's painted pixel disagrees with the installed declaration (page $page)"
     fi
-    text_boxed "$out/receipt-$page.txt" ||
+    text_boxed "$out/receipt-$run.txt" ||
         fail "page $page paints text or specimen content outside its box, or truncates a name"
 
     # The same page with the Settings window open over it.
-    show "settings-$page" --page "$page" --click settings --receipt ||
-        fail "page $page did not open the Settings window"
-    nodes=$(nodes_of "$out/settings-$page.txt")
-    [ -n "$nodes" ] || fail "page $page with the Settings window emitted no node count"
+    show "settings-$run" "$@" --click settings --receipt ||
+        fail "page/view $run did not open the Settings window"
+    nodes=$(nodes_of "$out/settings-$run.txt")
+    [ -n "$nodes" ] || fail "page/view $run with the Settings window emitted no node count"
     [ "$nodes" -lt "$NODE_CAP" ] ||
         fail "page $page with the Settings window arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
     [ "$nodes" -le "$max_open" ] || max_open=$nodes
-    awk '
-        /^rmgui-showcase: SETTINGS / {
-            for (i = 3; i <= NF; ++i) {
-                split($i, kv, "=");
-                v[kv[1]] = kv[2];
-            }
-            split(v["frame"], f, ",");
-            split(v["surface"], s, "x");
-            if (v["open"] != "1" || v["minimized"] != "0" || v["layer"] != "MODELESS" ||
-                f[3] <= 0 || f[4] <= 0 || f[1] < 0 || f[2] < 0 ||
-                f[1] + f[3] > s[1] + 0 || f[2] + f[4] > s[2] + 0) { print; bad = 1 }
-            seen++
-        }
-        END { exit bad || seen != 1 ? 1 : 0 }' "$out/settings-$page.txt" ||
+    settings_inside "$out/settings-$run.txt" ||
         fail "page $page: the Settings window is not an open MODELESS layer inside the surface"
-    text_boxed "$out/settings-$page.txt" ||
+    text_boxed "$out/settings-$run.txt" ||
         fail "page $page with the Settings window paints text outside its box, or truncates a name"
 done
 
-cat "$out"/receipt-[0-9]*.txt > "$out/receipts.txt"
+# Class ownership and live counts use only the default topic of each page.
+for page in $(seq 0 $((pages - 1))); do
+    cat "$out/receipt-$page.txt"
+done > "$out/receipts.txt"
 for class in $CLASSES; do
     hosts=$(grep -c "^rmgui-showcase: PAGE .*class[0-9]*=$class\( \|$\)" \
         "$out/receipt-0.txt" || true)
@@ -283,7 +343,7 @@ live_states_at() {
 }
 
 for page in $class_pages; do
-    label=$(sed -n "s/^rmgui-showcase: target=[a-z]* .*page=$page label=\([A-Z_]*\) nodes.*/\1/p" \
+    label=$(sed -n "s/^rmgui-showcase: target=[a-z]* .*page=$page label=\([A-Z_]*\) .*nodes.*/\1/p" \
         "$out/receipt-$page.txt")
     # Seven observations in one process: hover; hover+pressed;
     # hover+focused+selected; focused+selected (pointer left); focused
@@ -721,7 +781,7 @@ bytes=$(sed -n 's/^rmgui-showcase: export serial=[0-9]* ok=1 bytes=\([0-9]*\) .*
 f=$out/x-scroll.txt
 step=$(grep -o 'RMGUI_SCROLL_WHEEL_STEP *= *[0-9]*' "$out/umbrella.txt" | sed 's/.*= *//')
 [ -n "$step" ] || fail "could not read RMGUI_SCROLL_WHEEL_STEP from <rmgui/rmgui.h>"
-show x-scroll --page 12 --pointer scroll-y --wheel 2 --pointer scroll-x --wheel 3,0 \
+show x-scroll --page "$(page_of SCROLL)" --pointer scroll-y --wheel 2 --pointer scroll-x --wheel 3,0 \
     --pointer scroll-both --wheel 1,1 --receipt --drag scroll-thumb-y:0 @0,40 \
     --click pane-bottom --click pane-top --receipt \
     --drag scroll-both @-200,0 --receipt || fail "x-scroll did not run"
@@ -735,7 +795,7 @@ receipt_has "$f" 2 "^rmgui-showcase: HOT hotspot=scroll-both .* offset=$step,$st
 
 f=$out/x-overlay.txt
 places=$(enum_members RMGUI_LAYOUT_PLACE_BELOW | sed 's/^RMGUI_LAYOUT_PLACE_//')
-set -- --page 13
+set -- --page "$(page_of OVERLAY)"
 p=0
 for place in $places; do
     set -- "$@" --click "place:$p" --receipt --key escape
@@ -764,18 +824,18 @@ receipt_has "$f" $((n + 1)) '^rmgui-showcase: EMIT n=0 event=focus value=cell=[a
     fail "x-overlay: Tab left the modal, or ESC and OK did not close it"
 
 f=$out/x-kernel.txt
-show x-kernel --page 8 --pointer 400,300 --receipt --click settings \
+show x-kernel --page "$(page_of KERNEL)" --pointer 400,300 --receipt --click settings \
     --pointer settings-content --receipt || fail "x-kernel did not run"
 receipt_has "$f" 1 '^rmgui-showcase: KERNEL .*demo=pointer .* hit=1 .* contains=1 settings=0$' &&
     receipt_has "$f" 2 '^rmgui-showcase: KERNEL .*demo=pointer .* hit=1 .* contains=1 settings=1$' ||
     fail "x-kernel: the pointer probe did not hit the page, then the Settings window"
 
 f=$out/x-layout.txt
-show x-layout --page 11 --click layout-grow --receipt || fail "x-layout did not run"
+show x-layout --page "$(page_of LAYOUT)" --click layout-grow --receipt || fail "x-layout did not run"
 clip_w() {
     sed -n 's/^rmgui-showcase: TEXT .* text="CLIP, \([0-9]*\) px"$/\1/p' "$1"
 }
-before=$(clip_w "$out/receipt-11.txt")
+before=$(clip_w "$out/receipt-$(page_of LAYOUT).txt")
 after=$(clip_w "$f")
 [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ] &&
     receipt_has "$f" 1 '^rmgui-showcase: INPUT .*target=layout-grow result=ACTIVATE' ||
@@ -785,18 +845,18 @@ receipt_has "$f" 1 '^rmgui-showcase: HOT hotspot=layout-scroll .* label="axes=X 
     fail "x-layout: the SCROLL_X box does not overflow x, or the SCROLL_BOTH box does not overflow both axes"
 
 f=$out/x-draw.txt
-show x-draw --page 9 --click draw-resize --receipt || fail "x-draw did not run"
+show x-draw --page "$(page_of DRAW)" --click draw-resize --receipt || fail "x-draw did not run"
 scratch() {
     sed -n 's/^rmgui-showcase: TEXT .* text="scratch \([0-9]*x[0-9]*\),.*/\1/p' "$1"
 }
-before=$(scratch "$out/receipt-9.txt")
+before=$(scratch "$out/receipt-$(page_of DRAW).txt")
 after=$(scratch "$f")
 [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ] &&
     receipt_has "$f" 1 '^rmgui-showcase: INPUT .*target=draw-resize result=ACTIVATE' ||
     fail "x-draw: the resize button did not resize the scratch framebuffer ($before -> $after)"
 
 f=$out/x-lifecycle.txt
-show x-lifecycle --page 9 --page 10 --page 15 --page 0 --receipt || fail "x-lifecycle did not run"
+show x-lifecycle --page "$(page_of DRAW)" --page "$(page_of TEXT)" --page "$(page_of MOTION)" --page 0 --receipt || fail "x-lifecycle did not run"
 grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)' "$f" &&
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*TEXT(,|$)' "$f" &&
     grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_layer_free pages=([A-Z_]+,)*MOTION(,|$)' "$f" ||
@@ -809,7 +869,7 @@ grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_fb_free pages=([A-Z_]+,)*DRAW(,|$)
 # would be a third of it), and a wheel over the page scrolls the viewport.
 # Catches a page that keeps three narrow columns and cuts their readouts.
 f=$out/x-text-narrow.txt
-show x-text-narrow --size 720x520 --page 10 --receipt || fail "x-text-narrow did not run"
+show x-text-narrow --size 720x520 --page "$(page_of TEXT)" --receipt || fail "x-text-narrow did not run"
 text_boxed "$f" ||
     fail "x-text-narrow: the TEXT page truncates or clips text at 720x520"
 widest=$(awk '/^rmgui-showcase: TEXT / {
@@ -818,7 +878,7 @@ widest=$(awk '/^rmgui-showcase: TEXT / {
     } END { print w + 0 }' "$f")
 [ "$widest" -ge 500 ] ||
     fail "x-text-narrow: the widest TEXT line is ${widest:-0} px at 720x520, so the panels did not stack"
-show x-text-scroll --size 720x520 --page 10 --pointer 12,150 --wheel 0,3 --receipt ||
+show x-text-scroll --size 720x520 --page "$(page_of TEXT)" --pointer 12,150 --wheel 0,3 --receipt ||
     fail "x-text-narrow: the wheeled page did not run"
 receipt_has "$out/x-text-scroll.txt" 1 \
     '^rmgui-showcase: INPUT event=WHEEL .*target=text-viewport result=CHANGE ' ||
@@ -848,7 +908,7 @@ record() {
             }
         }' "$2"
 }
-# The MOTION page (page 15). motion <file> <n> <group> [<key>]: record of
+# The MOTION page. motion <file> <n> <group> [<key>]: record of
 # the n-th MOTION line.
 motion() {
     record MOTION "$@"
@@ -862,7 +922,7 @@ pixel() {
 # exactly the pixels it left. Catches a shake that never starts (R2's pixels
 # equal R1's) and one that does not come back exactly (R3's differ).
 f=$out/x-motion-shake.txt
-show x-motion-shake --page 15 --click shake --leave --advance 2000 --receipt \
+show x-motion-shake --page "$(page_of MOTION)" --click shake --leave --advance 2000 --receipt \
     --key space --advance 80 --receipt --advance 2000 --receipt ||
     fail "x-motion-shake did not run"
 rest=$(motion "$f" 1 shake digest)
@@ -876,7 +936,7 @@ rest=$(motion "$f" 1 shake digest)
 # starts the noise refusal shake, which settles. Catches a refusal routed as
 # an activation, and a refusal with no feedback.
 f=$out/x-motion-refuse.txt
-show x-motion-refuse --page 15 --click locked --advance 60 --receipt --advance 2000 \
+show x-motion-refuse --page "$(page_of MOTION)" --click locked --advance 60 --receipt --advance 2000 \
     --receipt || fail "x-motion-refuse did not run"
 receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=locked result=NONE ' &&
     [ "$(motion "$f" 1 refuse dx)" != 0 ] && [ "$(motion "$f" 1 moving)" = 1 ] &&
@@ -893,7 +953,7 @@ receipt_has "$f" 1 '^rmgui-showcase: INPUT event=POINTER_RELEASE .*target=locked
 # testing moved by the transform, a layout never committed, and a drop that
 # never settles.
 f=$out/x-motion-lift.txt
-lift_script="--page 15 --pointer card --press --advance 100 --pointer @40,0 --advance 16
+lift_script="--page $(page_of MOTION) --pointer card --press --advance 100 --pointer @40,0 --advance 16
     --pointer @40,0 --advance 16"
 # shellcheck disable=SC2086
 show x-motion-lift $lift_script --receipt --sheet "$out/lift-1.raw" \
@@ -908,10 +968,10 @@ rot2=$(motion "$f" 2 card rotation)
     fail "x-motion-lift: the held card did not lift, sway with the pointer ($rot1 then $rot2) or keep its hit area"
 # shellcheck disable=SC2046
 set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=slot-b .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
-    "$out/receipt-15.txt") $(motion "$f" 1 card rect | tr ',' ' ')
+    "$out/receipt-$(page_of MOTION).txt") $(motion "$f" 1 card rect | tr ',' ' ')
 [ "$#" = 8 ] || fail "x-motion-lift: no slot-b hotspot or card rect"
 slot_x=$1 slot_y=$2 slot_w=$3 slot_h=$4 card_y=$6 card_h=$8
-show x-motion-rest --page 15 --sheet "$out/lift-0.raw" || fail "x-motion-lift: the resting sheet did not render"
+show x-motion-rest --page "$(page_of MOTION)" --sheet "$out/lift-0.raw" || fail "x-motion-lift: the resting sheet did not render"
 [ "$(pixel "$out/lift-1.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" != \
     "$(pixel "$out/lift-0.raw" 1180 "$slot_x" $((card_y + card_h / 2)))" ] ||
     fail "x-motion-lift: slot B's border shows through the lifted card (painted under its neighbour)"
@@ -955,7 +1015,7 @@ rm -f "$out"/lift-*.raw "$out"/part-*.raw
 # x-motion-pop: the badge overshoots and settles at its authored visible
 # BUTTON press-pop scale, rather than a fixed host-selected endpoint.
 f=$out/x-motion-pop.txt
-show x-motion-pop --page 15 --click pop --advance 120 --receipt --advance 120 --receipt \
+show x-motion-pop --page "$(page_of MOTION)" --click pop --advance 120 --receipt --advance 120 --receipt \
     --advance 400 --receipt || fail "x-motion-pop did not run"
 s1=$(motion "$f" 1 pop scale)
 s2=$(motion "$f" 2 pop scale)
@@ -969,7 +1029,7 @@ settled=$(motion "$f" 3 pop scale)
 # (the round-half-up mix of 0..1250 at 16384) and 1250 from 1000 ms. Catches
 # a wrong mix rounding and a tween that does not saturate.
 f=$out/x-motion-score.txt
-show x-motion-score --page 15 --click score --advance 250 --receipt --advance 750 \
+show x-motion-score --page "$(page_of MOTION)" --click score --advance 250 --receipt --advance 750 \
     --receipt || fail "x-motion-score did not run"
 [ "$(motion "$f" 1 score)" = 313/1250 ] && [ "$(motion "$f" 2 score)" = 1250/1250 ] ||
     fail "x-motion-score: the count-up read $(motion "$f" 1 score) and $(motion "$f" 2 score)"
@@ -977,9 +1037,9 @@ show x-motion-score --page 15 --click score --advance 250 --receipt --advance 75
 # x-motion-flash: the flash covers the sheet's background, then is gone
 # from it. Catches a flash that sticks.
 f=$out/x-motion-flash.txt
-show x-motion-flash --page 15 --click flash --receipt --sheet "$out/flash-1.raw" \
+show x-motion-flash --page "$(page_of MOTION)" --click flash --receipt --sheet "$out/flash-1.raw" \
     --advance 260 --receipt --sheet "$out/flash-2.raw" || fail "x-motion-flash did not run"
-show x-motion-flash-bg --page 15 --sheet "$out/flash-0.raw" || fail "x-motion-flash did not run"
+show x-motion-flash-bg --page "$(page_of MOTION)" --sheet "$out/flash-0.raw" || fail "x-motion-flash did not run"
 bg=$(pixel "$out/flash-0.raw" 1180 1179 759)
 [ "$(motion "$f" 1 flash alpha)" = 200 ] && [ "$(pixel "$out/flash-1.raw" 1180 1179 759)" != "$bg" ] &&
     [ "$(motion "$f" 2 flash alpha)" = 0 ] && [ "$(pixel "$out/flash-2.raw" 1180 1179 759)" = "$bg" ] ||
@@ -989,7 +1049,7 @@ rm -f "$out"/flash-*.raw
 # x-motion-identity: a button through rmgui_layer_begin with
 # RMGUI_LAYER_IDENTITY leaves the bytes plain painting leaves. Catches the
 # identity routed through the surface.
-[ "$(motion "$out/receipt-15.txt" 1 identity_equal)" = 1 ] ||
+[ "$(motion "$out/receipt-$(page_of MOTION).txt" 1 identity_equal)" = 1 ] ||
     fail "x-motion-identity: the identity layer did not paint what plain painting paints"
 
 # Every built-in colour scheme, picked from the Settings window's INTERFACE
@@ -1084,7 +1144,7 @@ receipt_has "$f" 1 'kind=color rgba=9,11,16,255 ' ||
 receipt_has "$f" 2 'kind=color rgba=10,20,30,255 .*reference=- ' ||
     fail "x-token-link: the typed literal did not unlink the row"
 
-# The DOCUMENT page (page 14): every syntax role the header declares, PLAIN
+# The DOCUMENT view: every syntax role the header declares, PLAIN
 # aside, has tokens in the listing; every face in assets/fonts loaded (the
 # showcase embeds each); the article breaks into more lines on the narrower
 # 720x520 pane; the wheel scrolls the listing by notches; the most inked
@@ -1092,7 +1152,7 @@ receipt_has "$f" 2 'kind=color rgba=10,20,30,255 .*reference=- ' ||
 # of the scheme in force under gruvbox-dark and under solarized-light, and
 # the two differ; leaving the page finalizes its faces.
 f=$out/x-document.txt
-show x-document --page 14 --receipt --pointer doc-code --wheel 3 --receipt \
+show x-document --page "$(page_of TEXT)" --click page-view:1 --receipt --pointer doc-code --wheel 3 --receipt \
     --page 0 || fail "x-document did not run"
 # doc_field <file> <n> <ERE> <key>: <key>'s value on the DOC line of the
 # n-th receipt of <file> that matches <ERE>
@@ -1122,7 +1182,7 @@ loaded=$({ doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' faces
     [ "$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=code lines=' refused)" = 0 ] &&
     [ "$loaded" = $# ] ||
     fail "x-document: the panes draw with $loaded faces of $#, or rmgui_font_init refused one"
-show doc-narrow --size 720x520 --page 14 --receipt || fail "x-document: 720x520 did not run"
+show doc-narrow --size 720x520 --page "$(page_of TEXT)" --click page-view:1 --receipt || fail "x-document: 720x520 did not run"
 wide=$(doc_field "$f" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 narrow=$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 [ "$(doc_field "$out/doc-narrow.txt" 1 '^rmgui-showcase: DOC pane=prose ' width)" -lt \
@@ -1140,7 +1200,7 @@ grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_font_fini pages=([A-Z_]+,)*DOCUMEN
 : > "$out/doc-keyword-pixels.txt"
 for scheme in gruvbox-dark solarized-light; do
     g=$out/doc-$scheme.txt
-    show "doc-$scheme" --scheme "$scheme" --page 14 --receipt \
+    show "doc-$scheme" --scheme "$scheme" --page "$(page_of TEXT)" --click page-view:1 --receipt \
         --sheet "$out/doc-$scheme.raw" || fail "x-document: --scheme $scheme did not run"
     sample=$(doc_field "$g" 1 ' role=KEYWORD ' sample)
     rgb=$(doc_field "$g" 1 ' role=KEYWORD ' rgb)
@@ -1170,7 +1230,7 @@ done
 # selections (they cross fragment boundaries somewhere), then one selection
 # dragged far outside every edge (the reported drag).
 f=$out/x-document-select.txt
-set -- --page 14
+set -- --page "$(page_of TEXT)" --click page-view:1
 dy=-240
 while [ "$dy" -le 240 ]; do
     set -- "$@" --pointer doc-prose --pointer "@0,$dy" --press --pointer @40,0 \
@@ -1243,10 +1303,10 @@ done
 widths=$(paste -sd' ' "$out/font-caption-widths.txt")
 [ "$(sort -u "$out/font-caption-widths.txt" | grep -c .)" = "$font_class_count" ] ||
     fail "x-font: the Colour scheme caption measures $widths px under $(printf '%s\n' "$font_classes" | paste -sd' ' -) (the layout did not follow the class)"
-show font-doc-default --size 720x520 --page 14 --receipt &&
+show font-doc-default --size 720x520 --page "$(page_of TEXT)" --click page-view:1 --receipt &&
     show font-doc-serif-sans --size 720x520 --font-family serif=noto-sans \
-        --page 14 --receipt &&
-    show font-doc-interface-mono --size 720x520 --font mono --page 14 --receipt ||
+        --page "$(page_of TEXT)" --click page-view:1 --receipt &&
+    show font-doc-interface-mono --size 720x520 --font mono --page "$(page_of TEXT)" --click page-view:1 --receipt ||
     fail "x-font: the 720x520 DOCUMENT runs did not run"
 lines_default=$(doc_field "$out/font-doc-default.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
 lines_serif=$(doc_field "$out/font-doc-serif-sans.txt" 1 '^rmgui-showcase: DOC pane=prose ' lines)
@@ -1260,7 +1320,7 @@ sed -n '/^rmgui-showcase: TEXT /p' "$out/font-doc-serif-sans.txt" > "$out/font-d
     fail "x-font: assigning the serif font changed the interface's text nodes"
 [ "$lines_default" = "$lines_mono" ] ||
     fail "x-font: at 720x520 the DOCUMENT article breaks into $lines_default lines under the sans-serif interface and ${lines_mono:-?} under mono (the article followed the interface)"
-show font-fallback --font-family mono=noto-serif --page 14 --receipt ||
+show font-fallback --font-family mono=noto-serif --page "$(page_of TEXT)" --click page-view:1 --receipt ||
     fail "x-font: mono=noto-serif did not run"
 g=$out/font-fallback.txt
 grep -q '^rmgui-showcase: FONT class=mono font=noto-sans-mono .* bold=NotoSansMono-Bold.ttf .* fallback=italic$' "$f" &&
@@ -1279,7 +1339,7 @@ after=$(awk '/^rmgui-showcase: target=/ { ++r } r == 2 && /^rmgui-showcase: FONT
     fail "x-font: unknown font names exited $rc with $refusals of 4 refusals, or changed the fonts"
 
 # The navigation banks: a two-tab bank strip beside a page strip holding the
-# live bank's pages, ELEMENTS being the class pages. RIGHT on ELEMENTS' last
+# live bank's pages, ELEMENTS ending at OVERLAY. RIGHT on ELEMENTS' last
 # page tab steps into LIBRARY and LEFT steps back; a click on a bank tab
 # selects that bank's first page, and RIGHT on the bank tab a second click
 # focused (the selected tab is the strip's focus stop) the other bank; RIGHT
@@ -1300,18 +1360,18 @@ center_of() {
 set -- $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=0') \
     $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=1')
 [ "$#" = 4 ] || fail "x-bank: page 0 publishes no two bank-tab hotspots"
-show x-bank --page 7 --click page:7 --key right --receipt --key left --receipt \
+show x-bank --page "$(page_of OVERLAY)" --click page --key end --key right --receipt --key left --receipt \
     --click bank:1 --receipt --click bank:0 --click bank:0 --key right --receipt \
     --page $((pages - 1)) --click page:0 --key end --key right --receipt \
     --pointer bank:0 --pointer "@$(($3 - $1)),$(($4 - $2))" --press --release --receipt \
-    --resize 720x520 --page 7 --click strip-next --receipt || fail "x-bank did not run"
+    --resize 720x520 --page "$(page_of OVERLAY)" --click strip-next --receipt || fail "x-bank did not run"
 n=1
-for expected in 8 7 8 8 0 8 8; do
+for expected in 13 12 13 13 0 13 13; do
     receipt_has "$f" "$n" "^rmgui-showcase: target=[a-z]* .* page=$expected label=" ||
         fail "x-bank: receipt $n is not on page $expected"
     n=$((n + 1))
 done
-awk -v max="$tab_max" '
+awk -v max="$tab_max" -v first="$(page_of KERNEL)" '
     function value(key,    i) {
         for (i = 3; i <= NF; ++i)
             if (index($i, key "=") == 1) return substr($i, length(key) + 2)
@@ -1323,16 +1383,15 @@ awk -v max="$tab_max" '
             printf("receipt %d: %d bank tabs, %d page tabs\n", r, banks, tabs); bad = 1
         }
         for (i = 1; i <= tabs; ++i)
-            if ((kind[tab[i]] == "class") != (kind[live] == "class")) {
+            if ((tab[i] < first) != (live < first)) {
                 printf("receipt %d: page tab %s is not in the bank of page %s\n", r, tab[i], live)
                 bad = 1
             }
     }
     /^rmgui-showcase: target=/ { finish(); ++r; banks = 0; tabs = 0; live = value("page") }
-    /^rmgui-showcase: PAGE / { kind[value("page")] = value("kind") }
     /^rmgui-showcase: HOT hotspot=bank-tab / { ++banks }
     /^rmgui-showcase: HOT hotspot=page-tab / { tab[++tabs] = value("page") }
-    END { finish(); exit bad ? 1 : 0 }' "$f" ||
+    END { finish(); exit bad ? 1 : 0 }' "$out/receipts.txt" "$f" ||
     fail "x-bank: a receipt does not publish both bank tabs and only the live bank's page tabs"
 
 # The showcase clock. A focused field's caret blinks on 500 ms phases of the
@@ -1387,10 +1446,9 @@ done
 # strip or band still 1x — and a font scaled without its box. The same sheet
 # reached by --resize 2360x1520@200 from scale 100 matches the fresh one:
 # catches a rescale that keeps device-pixel state (the Settings frame, the
-# pointer, a page's own) from the old scale. A page joins the list once its
-# own lengths go through dpx().
-# Pages converted later list themselves in tests/showcase.d/*.pages.
-scale_pages="0 1 2 3 4 5 6 7 8 $(cat tests/showcase.d/*.pages 2>/dev/null | tr '\n' ' ')"
+# pointer, a page's own) from the old scale. Manifests remain numeric lists
+# consumed by this gate; selected topics are exercised explicitly.
+scale_pages=$({ seq 0 $((pages - 1)); cat tests/showcase.d/*.pages; } | tr ' ' '\n' | sort -nu)
 # boxed_at <file-100> <file-200>: every TEXT index boxed in the first is
 # boxed in the second, and both list the same TEXT indices
 boxed_at() {
@@ -1459,16 +1517,27 @@ rects_2x() {
         }
         END { exit bad ? 1 : 0 }' "$1" "$2"
 }
-for page in $scale_pages; do
-    show "x-scale-$page" --size 2360x1520 --scale 200 --page "$page" --receipt ||
-        fail "x-scale: page $page did not render at --scale 200"
-    show "x-scale-settings-$page" --size 2360x1520 --scale 200 --page "$page" \
+for run in $scale_pages $selected_views; do
+    page=${run%%:*}
+    view=${run#*:}
+    set -- --page "$page"
+    [ "$view" = "$run" ] || set -- "$@" --click "page-view:$view"
+    show "x-scale-$run" --size 2360x1520 --scale 200 "$@" --receipt ||
+        fail "x-scale: page/view $run did not render at --scale 200"
+    show "x-scale-settings-$run" --size 2360x1520 --scale 200 "$@" \
         --click settings --receipt ||
-        fail "x-scale: page $page did not open the Settings window at --scale 200"
-    receipt_has "$out/x-scale-$page.txt" 1 '^rmgui-showcase: SCALE percent=200 logical=1180x760 ' ||
-        fail "x-scale: page $page does not report scale 200 at 1180x760 logical"
-    one=$out/receipt-$page.txt
-    two=$out/x-scale-$page.txt
+        fail "x-scale: page/view $run did not open the Settings window at --scale 200"
+    receipt_has "$out/x-scale-$run.txt" 1 '^rmgui-showcase: SCALE percent=200 logical=1180x760 ' ||
+        fail "x-scale: page/view $run does not report scale 200 at 1180x760 logical"
+    one=$out/receipt-$run.txt
+    two=$out/x-scale-$run.txt
+    for f in "$two" "$out/x-scale-settings-$run.txt"; do
+        nodes=$(nodes_of "$f")
+        [ -n "$nodes" ] && [ "$nodes" -lt "$NODE_CAP" ] && text_boxed "$f" ||
+            fail "x-scale: page/view $run exceeds node/text/content bounds at scale 200"
+    done
+    settings_inside "$out/x-scale-settings-$run.txt" ||
+        fail "x-scale: page/view $run Settings frame leaves the surface at scale 200"
     [ "$(nodes_of "$one")" = "$(nodes_of "$two")" ] ||
         fail "x-scale: page $page arranges $(nodes_of "$one") nodes at scale 100, $(nodes_of "$two") at 200"
     if [ "$(kind_of "$page")" != exhibit ]; then
@@ -1476,17 +1545,17 @@ for page in $scale_pages; do
             fail "x-scale: a specimen's painted pixel disagrees with the declaration at scale 200 (page $page)"
     fi
     rects_2x "$one" "$two" &&
-        rects_2x "$out/settings-$page.txt" "$out/x-scale-settings-$page.txt" ||
+        rects_2x "$out/settings-$run.txt" "$out/x-scale-settings-$run.txt" ||
         fail "x-scale: page $page has a target, specimen or label that is not 2x at scale 200"
     boxed_at "$one" "$two" ||
         fail "x-scale: page $page leaves a text box at scale 200 that is boxed at 100"
-    rows_one=$(field_of "$out/settings-$page.txt" SETTINGS 1 rows)
-    rows_two=$(field_of "$out/x-scale-settings-$page.txt" SETTINGS 1 rows)
+    rows_one=$(field_of "$out/settings-$run.txt" SETTINGS 1 rows)
+    rows_two=$(field_of "$out/x-scale-settings-$run.txt" SETTINGS 1 rows)
     [ -n "$rows_one" ] && [ "$rows_one" = "$rows_two" ] ||
         fail "x-scale: page $page Settings tab holds $rows_two rows at scale 200, $rows_one at 100 (the tab changed its rows)"
-    text_boxed "$out/x-scale-settings-$page.txt" ||
+    text_boxed "$out/x-scale-settings-$run.txt" ||
         fail "x-scale: page $page with the Settings window paints text outside its box at scale 200"
-    for pair in "receipt-$page x-scale-$page" "settings-$page x-scale-settings-$page"; do
+    for pair in "receipt-$run x-scale-$run" "settings-$run x-scale-settings-$run"; do
         # shellcheck disable=SC2046
         set -- $(chrome_of "$out/${pair% *}.txt") $(chrome_of "$out/${pair#* }.txt")
         [ "$#" = 10 ] || fail "x-scale: page $page publishes no page-tab or LAYOUT geometry"
@@ -1506,10 +1575,59 @@ for key in LAYOUT SETTINGS SCALE LIVE; do
     [ -n "$a" ] && [ "$a" = "$b" ] ||
         fail "x-scale: rescaled from 100, $key reads '$b'; fresh at 200 it reads '$a'"
 done
+# Minimum surface, default and selected topics, with Settings closed/open.
+for run in $scale_pages $selected_views; do
+    page=${run%%:*}
+    view=${run#*:}
+    for state in closed open; do
+        set -- --size 720x520 --page "$page"
+        [ "$view" = "$run" ] || set -- "$@" --click "page-view:$view"
+        [ "$state" = closed ] || set -- "$@" --click settings
+        show "minimum-$run-$state" "$@" --receipt ||
+            fail "minimum: page/view $run ($state) did not render"
+        f=$out/minimum-$run-$state.txt
+        nodes=$(nodes_of "$f")
+        [ -n "$nodes" ] && [ "$nodes" -lt "$NODE_CAP" ] && text_boxed "$f" ||
+            fail "minimum: page/view $run ($state) exceeds node/text/content bounds"
+        [ "$state" = closed ] || settings_inside "$f" ||
+            fail "minimum: page/view $run Settings frame leaves the surface"
+    done
+done
+
+# A selected topic survives a scale transition with the fresh topic's
+# geometry and pixels; both paths select through real page-view input.
+for run in $selected_views; do
+    page=${run%%:*}
+    view=${run#*:}
+    for state in closed open; do
+        set -- --page "$page" --click "page-view:$view"
+        [ "$state" = closed ] || set -- "$@" --click settings
+        show "view-fresh-$run-$state" --size 2360x1520 --scale 200 "$@" \
+            --leave --advance 2000 --receipt --sheet "$out/view-fresh-$run-$state.raw" ||
+            fail "selected rescale: fresh $run ($state) failed"
+        show "view-rescaled-$run-$state" "$@" --resize 2360x1520@200 \
+            --leave --advance 2000 --receipt --sheet "$out/view-rescaled-$run-$state.raw" ||
+            fail "selected rescale: resized $run ($state) failed"
+        for key in LAYOUT SETTINGS SCALE HOT TEXT SPEC; do
+            grep "^rmgui-showcase: $key " "$out/view-fresh-$run-$state.txt" > "$out/view-fresh.lines" || true
+            grep "^rmgui-showcase: $key " "$out/view-rescaled-$run-$state.txt" > "$out/view-rescaled.lines" || true
+            cmp -s "$out/view-fresh.lines" "$out/view-rescaled.lines" ||
+                fail "selected rescale: $run ($state) retains old-scale $key state"
+        done
+        a=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]* view=[^ ]*\) .*/\1/p' "$out/view-fresh-$run-$state.txt")
+        b=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]* view=[^ ]*\) .*/\1/p' "$out/view-rescaled-$run-$state.txt")
+        [ -n "$a" ] && [ "$a" = "$b" ] ||
+            fail "selected rescale: $run ($state) lost its selected topic"
+        cmp -s "$out/view-fresh-$run-$state.raw" "$out/view-rescaled-$run-$state.raw" ||
+            fail "selected rescale: $run ($state) paints unlike its fresh selected-scale sheet"
+        rm -f "$out/view-fresh-$run-$state.raw" "$out/view-rescaled-$run-$state.raw"
+    done
+done
+
 
 # Docking is a real retained tree: assert the reported membership and
 # placement, not just that a pointer gesture painted something.
-dock_page=20
+dock_page=$(page_of DOCKING)
 show x-dock-boot --page "$dock_page" --receipt ||
     fail "x-dock: initial page failed"
 awk '
@@ -1528,10 +1646,6 @@ awk '
                 seen["console"] != 1 || seen["inspector"] != 1 ||
                 p == e || e != c || f != 1) ? 1 : 0 }
 ' "$out/x-dock-boot.txt" || fail "x-dock: initial groups, order or active tab"
-grep -Eq '^rmgui-showcase: PAGE page=20 label=DOCKING ' "$out/receipt-boot.txt" &&
-    grep -Eq '^rmgui-showcase: PAGE page=23 label=IMAGES ' "$out/receipt-boot.txt" &&
-    grep -Eq '^rmgui-showcase: PAGE page=24 label=ABOUT ' "$out/receipt-boot.txt" ||
-    fail "x-dock: ABOUT must be the final showcase page"
 # dock_headers <file>: in a one-receipt file every group shows one sole
 # header - a lone panel only its WINDOW title, several panels only TAB
 # faces - with the allocated content and the client starting right under
@@ -2147,9 +2261,19 @@ sweep_args() {
 }
 quiet_moves=0
 quiet_skipped=0
+selected_sweeps=$(
+    for topic in $selected_views; do
+        for scale in 100 200; do
+            printf '%s:%s:view%s %s:%s:view%s-settings\n' \
+                "${topic%:*}" "$scale" "${topic#*:}" "${topic%:*}" "$scale" "${topic#*:}"
+        done
+        printf '%s:100:view%s-minimum %s:100:view%s-minimum-settings\n' \
+            "${topic%:*}" "${topic#*:}" "${topic%:*}" "${topic#*:}"
+    done
+)
 for run in $(seq 0 $((pages - 1)) | sed 's/$/:100:page/') \
     $(seq 0 $((pages - 1)) | sed 's/$/:200:page/') \
-    1:100:dropdown 7:100:menu 4:100:field 0:100:settings; do
+    1:100:dropdown 7:100:menu 4:100:field 0:100:settings $selected_sweeps; do
     page=${run%%:*}
     scale=${run#*:}
     state=${scale#*:}
@@ -2160,13 +2284,25 @@ for run in $(seq 0 $((pages - 1)) | sed 's/$/:100:page/') \
     menu) setup='--context 500,400' held='^rmgui-showcase: SPEC .* rect=500,400,' tabs=0 ;;
     field) setup='--click live' held='^rmgui-showcase: LIVE .* names=[A-Z+]*FOCUSED' tabs=0 ;;
     settings) setup='--click settings' held='^rmgui-showcase: SETTINGS open=1 ' tabs=0 ;;
+    view*)
+        view=${state#view}
+        view=${view%%-*}
+        setup="--click page-view:$view"
+        held='' tabs=1
+        case $state in
+        *-settings)
+            setup="$setup --click settings"
+            held='^rmgui-showcase: SETTINGS open=1 ' tabs=0 ;;
+        esac
+        ;;
     esac
     w=$((1180 * scale / 100))
     h=$((760 * scale / 100))
+    case $state in *-minimum*) w=720 h=520 ;; esac
     name=q-$page-$scale-$state
     for mode in check skip; do
         # shellcheck disable=SC2046,SC2086
-        $runner --size "${w}x$h" --scale "$scale" --page "$page" "--quiet-$mode" $setup \
+        $runner --size "${w}x$h" --scale "$scale" --page "$page" "--quiet-$mode" --damage-check $setup \
             $(sweep_args "$w" "$h" $((80 * scale / 100)) "$out/$name-$mode" "$tabs") \
             > "$out/$name-$mode.txt" ||
             fail "quiet: page $page at $scale ($state): the --quiet-$mode run failed (a quiet move repainted the sheet?)"

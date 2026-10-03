@@ -123,10 +123,11 @@ expect() {
     }
 }
 
-# center <receipt> <hotspot> [<page>]: "X Y" of that HOT line's centre.
+# center <receipt> <hotspot> [<page>] [<label>]: "X Y" of its HOT centre.
 center() {
-    awk -v name="$2" -v page="${3:-}" '
-        $2 == "HOT" && $3 == "hotspot=" name && (page == "" || $4 == "page=" page) {
+    awk -v name="$2" -v page="${3:-}" -v label="${4:-}" '
+        $2 == "HOT" && $3 == "hotspot=" name && (page == "" || $4 == "page=" page) &&
+            (label == "" || $5 == "label=\"" label "\"") {
             sub(/.* center=/, ""); sub(/,/, " "); print; found = 1; exit
         }
         END { exit found ? 0 : 1 }' "$1" || fail "no hotspot $2 in $1"
@@ -151,8 +152,22 @@ title_is() {
 
 # --------------------------------------------------------------- 1. pages
 
-page_count=$("$cli" --receipt | awk '$2 == "PAGE" { n++ } END { print n+0 }')
+"$cli" --receipt > "$out/pages.txt" || fail "CLI supplied no page receipt"
+page_count=$(awk '$2 == "PAGE" { n++ } END { print n+0 }' "$out/pages.txt")
 [ "$page_count" -gt 0 ] || fail "CLI supplied no page list"
+page_of() {
+    awk -v label="$1" '
+        $2 == "PAGE" && $4 == "label=" label {
+            split($3, page, "="); value = page[2]; ++seen
+        }
+        END { if (seen == 1) print value; else exit 1 }' "$out/pages.txt" ||
+        fail "no unique PAGE receipt for $1"
+}
+docking_page=$(page_of DOCKING)
+scroll_page=$(page_of SCROLL)
+motion_page=$(page_of MOTION)
+text_page=$(page_of TEXT)
+effects_page=$(page_of EFFECTS)
 page=0
 while [ "$page" -lt "$page_count" ]; do
     sheet "page-$page" --page "$page"
@@ -171,13 +186,13 @@ done
 
 # A real Ctrl+Button1 title drag crosses two dock groups; the CLI uses
 # the same shared input hooks and must paint the identical merged layout.
-set -- $(center "$out/page-20.txt" dock-title-project)
+set -- $(center "$out/page-$docking_page.txt" dock-title-project)
 dock_from_x=$1 dock_from_y=$2
-set -- $(center "$out/page-20.txt" dock-tab-editor)
+set -- $(center "$out/page-$docking_page.txt" dock-tab-editor)
 dock_to_x=$1 dock_to_y=$2
-start docking --page 20
+start docking --page "$docking_page"
 "$probe" drag "$wid" "$dock_from_x" "$dock_from_y" "$dock_to_x" "$dock_to_y" ctrl
-sheet docking-merged --page 20 \
+sheet docking-merged --page "$docking_page" \
     --mods ctrl --drag "$dock_from_x,$dock_from_y" "$dock_to_x,$dock_to_y"
 project_group=$(sed -n 's/^rmgui-showcase: DOCK window=project present=1 group=\([0-9]*\) .*/\1/p' "$out/docking-merged.txt")
 editor_group=$(sed -n 's/^rmgui-showcase: DOCK window=editor present=1 group=\([0-9]*\) .*/\1/p' "$out/docking-merged.txt")
@@ -216,13 +231,18 @@ stop input
 # (Ctrl+A, Ctrl+C) is the CLI's copy; another client's CLIPBOARD holding a
 # declaration, pasted (Ctrl+V) where no text control has the focus, is
 # installed as --style installs it.
-set -- $(center "$out/page-14.txt" doc-code)
+set -- $(center "$out/page-$text_page.txt" page-view "$text_page" DOCUMENT)
+document_x=$1 document_y=$2
+# shellcheck disable=SC2046
+sheet document-rest --page "$text_page" $(click "$document_x" "$document_y")
+set -- $(center "$out/document-rest.txt" doc-code)
 code_x=$1 code_y=$2
-start copy --page 14
+start copy --page "$text_page"
+"$probe" click "$wid" "$document_x" "$document_y"
 "$probe" click "$wid" "$code_x" "$code_y"
 "$probe" key "$wid" a ctrl
 "$probe" key "$wid" c ctrl
-"$cli" --page 14 $(click "$code_x" "$code_y") --key ctrl+a --key ctrl+c --receipt \
+"$cli" --page "$text_page" $(click "$document_x" "$document_y") $(click "$code_x" "$code_y") --key ctrl+a --key ctrl+c --receipt \
     > "$out/copy.txt" || fail "copy: the CLI script did not run"
 want=$(awk '/^rmgui-showcase: CLIPBOARD / { print $4, $5 }' "$out/copy.txt")
 [ "$want" != "bytes=0 fnv=811c9dc5" ] || fail "copy: the CLI script copied nothing"
@@ -246,17 +266,17 @@ kill "$serve_pid" 2>/dev/null || true
 wait "$serve_pid" 2>/dev/null || true
 stop paste
 
-set -- $(center "$out/page-12.txt" scroll-y)
+set -- $(center "$out/page-$scroll_page.txt" scroll-y)
 y_x=$1 y_y=$2
-set -- $(center "$out/page-12.txt" scroll-both)
+set -- $(center "$out/page-$scroll_page.txt" scroll-both)
 both_x=$1 both_y=$2
-start wheel --page 12
+start wheel --page "$scroll_page"
 "$probe" wheel "$wid" "$y_x" "$y_y" 5 3
-sheet wheel-y --page 12 --pointer "$y_x,$y_y" --wheel 1 --wheel 1 --wheel 1 --advance 2000
-! cmp -s "$out/wheel-y.rgba" "$out/page-12.rgba" || fail "wheel-y: the CLI script scrolled nothing"
+sheet wheel-y --page "$scroll_page" --pointer "$y_x,$y_y" --wheel 1 --wheel 1 --wheel 1 --advance 2000
+! cmp -s "$out/wheel-y.rgba" "$out/page-$scroll_page.rgba" || fail "wheel-y: the CLI script scrolled nothing"
 expect wheel-y
 "$probe" wheel "$wid" "$both_x" "$both_y" 7 2
-sheet wheel-x --page 12 --pointer "$y_x,$y_y" --wheel 1 --wheel 1 --wheel 1 --advance 2000 \
+sheet wheel-x --page "$scroll_page" --pointer "$y_x,$y_y" --wheel 1 --wheel 1 --wheel 1 --advance 2000 \
     --pointer "$both_x,$both_y" --wheel 1,0 --wheel 1,0 --advance 2000
 ! cmp -s "$out/wheel-x.rgba" "$out/wheel-y.rgba" || fail "wheel-x: the CLI script scrolled nothing"
 expect wheel-x
@@ -268,14 +288,19 @@ stop wheel
 # Escape. The probe moves the real pointer onto the crosshair icon, where
 # the synthetic click also lands, so the real moves paint what the CLI's
 # --pointer does.
-set -- $(center "$out/page-18.txt" crosshair)
+set -- $(center "$out/page-$effects_page.txt" page-view "$effects_page" TARGET)
+target_x=$1 target_y=$2
+# shellcheck disable=SC2046
+sheet target-rest --page "$effects_page" $(click "$target_x" "$target_y")
+set -- $(center "$out/target-rest.txt" crosshair)
 cross_x=$1 cross_y=$2
-start target --page 18
+start target --page "$effects_page"
+"$probe" click "$wid" "$target_x" "$target_y"
 "$probe" cursor "$wid" "$cross_x" "$cross_y" shown 3000 > "$out/cursor-rest.txt" ||
     fail "target: the cursor over the resting page is $(cat "$out/cursor-rest.txt"), not shown"
 "$probe" click "$wid" "$cross_x" "$cross_y"
 # shellcheck disable=SC2046
-sheet target-armed --page 18 $(click "$cross_x" "$cross_y")
+sheet target-armed --page "$effects_page" $(click "$target_x" "$target_y") $(click "$cross_x" "$cross_y")
 grep -q '^rmgui-showcase: CURSOR hidden=1$' "$out/target-armed.txt" ||
     fail "target-armed: the CLI script did not arm targeting"
 expect target-armed
@@ -299,10 +324,10 @@ idle_ticks=$((after - before))
 [ "$idle_ticks" -le 2 ] || fail "idle: the host used $idle_ticks ticks of CPU in 10 s"
 stop idle
 
-sheet motion-rest --page 15
+sheet motion-rest --page "$motion_page"
 set -- $(center "$out/motion-rest.txt" score)
 score_x=$1 score_y=$2
-start motion --page 15
+start motion --page "$motion_page"
 expect motion-rest
 "$probe" click "$wid" "$score_x" "$score_y"
 settled=$("$probe" settle "$wid" 500 5000) || fail "motion: the page never came to rest"
@@ -316,7 +341,7 @@ clock=1000
 matched=
 while [ "$clock" -le 1400 ]; do
     # shellcheck disable=SC2046
-    "$cli" --page 15 --pointer "$score_x,$score_y" --press --release --advance "$clock" \
+    "$cli" --page "$motion_page" --pointer "$score_x,$score_y" --press --release --advance "$clock" \
         --sheet "$out/motion-end.rgba" > /dev/null || fail "motion: the CLI script did not run"
     if "$probe" expect "$wid" "$out/motion-end.rgba" 0 > /dev/null 2>&1; then
         matched=$clock

@@ -1,4 +1,4 @@
-# scalea.sh — DRAW (9), TEXT (10) and ABOUT (24) at the UI scale, sourced by
+# scalea.sh — DRAW, TEXT and ABOUT at the UI scale, sourced by
 # tests/showcase.sh after the x-scale gate (scalea.pages lists the pages, so
 # $out/receipt-N.txt and $out/x-scale-N.txt exist for each).
 #
@@ -29,10 +29,10 @@ scalea_fields() {
         }' "$1"
 }
 
-for check in "9 1,2,3 ^rmgui_draw_fill_rounded radius" "9 1 ^row [0-9]+ =" \
-    "10 1 ^[ 0-9]+ px: width" "10 1 ^max_w" "10 1 ^at [0-9]+ px wide" \
-    "10 2 ^measure_layout"; do
-    page=${check%% *}
+for check in "DRAW 1,2,3 ^rmgui_draw_fill_rounded radius" "DRAW 1 ^row [0-9]+ =" \
+    "TEXT 1 ^[ 0-9]+ px: width" "TEXT 1 ^max_w" "TEXT 1 ^at [0-9]+ px wide" \
+    "TEXT 2 ^measure_layout"; do
+    page=$(page_of "${check%% *}")
     rest=${check#* }
     fields=${rest%% *}
     re=${rest#* }
@@ -45,11 +45,12 @@ for check in "9 1,2,3 ^rmgui_draw_fill_rounded radius" "9 1 ^row [0-9]+ =" \
         fail "x-scalea-printed: page $page '$re' prints '$two' at scale 200, '$one' at 100 (want '$want')"
 done
 
-show x-scalea-fresh --size 2360x1520 --scale 200 --page 9 --receipt ||
-    fail "x-scalea-rescaled: page 9 did not render at --scale 200"
-show x-scalea-rescaled --page 9 --click draw-resize --receipt \
+draw_page=$(page_of DRAW)
+show x-scalea-fresh --size 2360x1520 --scale 200 --page "$draw_page" --receipt ||
+    fail "x-scalea-rescaled: DRAW did not render at --scale 200"
+show x-scalea-rescaled --page "$draw_page" --click draw-resize --receipt \
     --resize 2360x1520@200 --receipt ||
-    fail "x-scalea-rescaled: page 9 did not re-arrange after --resize 2360x1520@200"
+    fail "x-scalea-rescaled: DRAW did not re-arrange after --resize 2360x1520@200"
 receipt_has "$out/x-scalea-rescaled.txt" 1 '^rmgui-showcase: TEXT .* text="scratch 64x48,' ||
     fail "x-scalea-rescaled: draw-resize did not toggle the scratch large at scale 100"
 awk '/^rmgui-showcase: (TEXT|HOT) /' "$out/x-scalea-fresh.txt" > "$out/x-scalea-fresh.lines"
@@ -57,4 +58,4 @@ awk '/^rmgui-showcase: target=/ { ++r } r == 2 && /^rmgui-showcase: (TEXT|HOT) /
     "$out/x-scalea-rescaled.txt" > "$out/x-scalea-rescaled.lines"
 [ -s "$out/x-scalea-fresh.lines" ] &&
     cmp -s "$out/x-scalea-fresh.lines" "$out/x-scalea-rescaled.lines" ||
-    fail "x-scalea-rescaled: page 9 rescaled from 100 differs from a fresh scale 200 run: $(diff "$out/x-scalea-fresh.lines" "$out/x-scalea-rescaled.lines" | sed -n 2p)"
+    fail "x-scalea-rescaled: DRAW rescaled from 100 differs from a fresh scale 200 run: $(diff "$out/x-scalea-fresh.lines" "$out/x-scalea-rescaled.lines" | sed -n 2p)"
