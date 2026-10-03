@@ -448,6 +448,52 @@ receipt_has "$f" 1 "^rmgui-showcase: LIVE .*$disabled_live" &&
     ! grep -q '^rmgui-showcase: EMIT .* event=activate ' "$f" "$g" ||
     fail "x-disabled: a click or SPACE/ENTER on the DISABLED button changed its state set or activated it: $(grep -E ': (LIVE|INPUT|EMIT) ' "$f" "$g" | tr '\n' '|')"
 
+# Each composed selector is a normal focus stop. Walk its exact bounded row
+# in both directions, activating the landed button to identify the focus;
+# one more Tab and ENTER must act outside the row, not reactivate its end.
+for label in BUTTON TEXT EFFECTS BACKDROPS; do
+    page=$(page_of "$label")
+    case $label in
+    BUTTON) views='STYLE SHAPES IMAGE RELIEF' ;;
+    TEXT) views='METRICS DOCUMENT' ;;
+    EFFECTS) views='PARTICLES RELIEF TARGET' ;;
+    BACKDROPS) views='SCENES TEXTURES' ;;
+    esac
+    reverse_views=''
+    count=0
+    for view in $views; do
+        reverse_views="$view $reverse_views"
+        count=$((count + 1))
+    done
+    for direction in next previous; do
+        if [ "$direction" = next ]; then
+            expected=$views start=0 key=tab
+        else
+            expected=$reverse_views start=$((count - 1)) key=shift_tab
+        fi
+        set -- --page "$page" --click "page-view:$start" --leave
+        n=0
+        for view in $expected; do
+            [ "$n" -eq 0 ] || set -- "$@" --key "$key"
+            set -- "$@" --key enter --receipt
+            n=$((n + 1))
+        done
+        set -- "$@" --key "$key" --key enter --receipt
+        name=x-view-focus-$label-$direction
+        show "$name" "$@" || fail "$name did not run"
+        f=$out/$name.txt
+        n=0
+        for view in $expected; do
+            n=$((n + 1))
+            receipt_has "$f" "$n" " label=$label view=$view " &&
+                receipt_has "$f" "$n" '^rmgui-showcase: INPUT event=KEY key=ENTER .*target=page-view result=ACTIVATE ' ||
+                fail "$name: $key did not land on $view"
+        done
+        ! receipt_has "$f" "$((count + 1))" '^rmgui-showcase: INPUT .*target=page-view result=ACTIVATE ' ||
+            fail "$name: $key could not leave the selector row"
+    done
+done
+
 f=$out/x-slider.txt
 show x-slider --page 2 --click live --key right --key left --key up --key down \
     --key page_up --key page_down --key home --key end --receipt ||

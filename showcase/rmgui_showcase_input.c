@@ -635,11 +635,11 @@ int topic_views_event(topic_views_t *views, int cell, const rmgui_input_t *in,
     if (views == NULL || i >= views->count || i >= TOPIC_VIEW_MAX)
         return 0;
     if (in == NULL || (views->built & (1u << i)) == 0)
-        return 1;
+        return 0;
     r = SHOW(rmgui_button_input)(&views->buttons[i], node_rect(views->nodes[i]), in);
     note_result("page-view", r);
     if (r.kind != RMGUI_INPUT_RESULT_ACTIVATE || i == views->selected)
-        return 1;
+        return r.consumed;
 
     cancel_topic_cell(views, active, g.focus_exhibit, RMGUI_INPUT_KIND_FOCUS_OUT);
     cancel_topic_cell(views, active, g.press_exhibit, RMGUI_INPUT_KIND_POINTER_LEAVE);

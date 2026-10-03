@@ -1380,8 +1380,8 @@ static void paint_backdrops_page(size_t index, const rmgui_layout_snapshot_node_
 static int event_backdrops_page(size_t index, int cell, const rmgui_input_t *in)
 {
     const page_hooks_t *active = backdrops_topic();
-    if (topic_views_event(&backdrops_views, cell, in, active))
-        return 1;
+    if (cell >= TOPIC_VIEW_CELL_BASE)
+        return topic_views_event(&backdrops_views, cell, in, active);
     return active->event(index, cell, in);
 }
 

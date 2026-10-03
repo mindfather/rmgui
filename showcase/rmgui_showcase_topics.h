@@ -32,7 +32,9 @@ typedef struct {
 int topic_views_build(topic_views_t *views, int parent);
 /* Paint a selector cell, clipped to node. Non-selector cells do nothing. */
 void topic_views_paint(topic_views_t *views, const rmgui_layout_snapshot_node_t *node, int cell);
-/* Process a selector event. Returns 0 for a non-selector cell, otherwise 1.
+/* Process a selector event. Returns the button's consumption result, or 0
+ * for a non-selector, unbuilt cell or NULL event. Unhandled events remain
+ * available to the host; callers must not forward selector cells to children.
  * On a changed selection, terminate the active child's input and call leave
  * before marking the tree dirty; preserve the page's live Submit state. */
 int topic_views_event(topic_views_t *views, int cell, const rmgui_input_t *in,

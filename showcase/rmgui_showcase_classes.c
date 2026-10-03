@@ -2017,8 +2017,8 @@ static void paint_button(size_t index, const rmgui_layout_snapshot_node_t *node,
 static int event_button(size_t index, int cell, const rmgui_input_t *in)
 {
     const page_hooks_t *topic = button_topic();
-    if (topic_views_event(&button_views, cell, in, topic))
-        return 1;
+    if (cell >= TOPIC_VIEW_CELL_BASE)
+        return topic_views_event(&button_views, cell, in, topic);
     return topic->event != NULL ? topic->event(index, cell, in) : 0;
 }
 
