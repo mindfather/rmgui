@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "draw_math.h"
+#include "mask.h"
 
 /* Index scale of the radial field: 4096 = squared distance radius^2. */
 #define RADIAL_STEPS 4096
@@ -797,6 +798,36 @@ void rmgui_backdrop_tile(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *ti
             tile_columns(dst, src, period, first, width, first, period, mode);
             tile_columns(dst, src, period, first, width, 0,
                          (int)((int64_t)first + width - period), mode);
+        }
+    }
+}
+
+void rmgui_backdrop_tile_shaped(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *tile,
+                                int offset_x, int offset_y, const rmgui_mask_t *shape,
+                                rmgui_draw_mode_t mode)
+{
+    int x0, x1, y0, y1;
+    if (tile == NULL || tile == fb || tile->pixels == NULL || tile->width <= 0 ||
+        tile->height <= 0 || shape == NULL || shape->coverage == NULL || shape->width <= 0 ||
+        shape->height <= 0 || (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD) ||
+        !clip_to_fb(fb, rect, &x0, &x1, &y0, &y1))
+        return;
+    int first = (int)floor_mod((int64_t)x0 - rect.x + offset_x, tile->width);
+    for (int y = y0; y < y1; ++y) {
+        int64_t ty = floor_mod((int64_t)y - rect.y + offset_y, tile->height);
+        const uint8_t *src = row_at(tile, (int)ty);
+        uint8_t *dst = row_at(fb, y) + (size_t)x0 * RMGUI_FB_BYTES_PER_PIXEL;
+        int tx = first;
+        for (int x = x0; x < x1; ++x, dst += RMGUI_FB_BYTES_PER_PIXEL) {
+            unsigned coverage = rmgui_mask_sample(shape, rect, x, y);
+            uint32_t s = pixel_load(src + (size_t)tx * RMGUI_FB_BYTES_PER_PIXEL);
+            if (++tx == tile->width)
+                tx = 0;
+            if (coverage == 0 || s == 0)
+                continue;
+            s = premul_scale(s, coverage);
+            pixel_store(dst, mode == RMGUI_DRAW_MODE_ADD ? premul_add(pixel_load(dst), s)
+                                                         : premul_over(pixel_load(dst), s));
         }
     }
 }

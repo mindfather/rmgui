@@ -532,6 +532,7 @@ FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
 FX_TESTS += draw_aa
 FX_TESTS += fb_blit
 FX_TESTS += mask
+FX_TESTS += shape_paint
 FX_TESTS += chart_series
 FX_TESTS += chart_axis
 FX_ARGS_chart_axis = $(RMGUI_TEST_FONT)

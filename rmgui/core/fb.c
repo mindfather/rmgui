@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "draw_math.h"
+#include "mask.h"
 
 /* Byte size of a width x height framebuffer; 0 when a dimension is not
  * positive or the size does not fit in size_t. */
@@ -439,19 +440,35 @@ static void mask_spans(const mask_shape_t *m, int64_t y, int64_t k0,
     cover_spans_clear(&row->out);
 }
 
-/* Blends the filtered, tinted sample under (x, y) onto px at coverage c. */
-static void mask_blend(uint8_t *px, uint32_t sample, rmgui_color_t tint,
-                       int coverage)
+/* The alpha of the filtered sample under `tint`, before any coverage. */
+static unsigned tinted_alpha(uint32_t sample, rmgui_color_t tint)
 {
     uint8_t s[4];
     memcpy(s, &sample, sizeof s);
-    unsigned alpha = divide_255((unsigned)s[3] * tint.a);
-    alpha = (alpha * (unsigned)coverage + COVER_FULL / 2) / COVER_FULL;
+    return divide_255((unsigned)s[3] * tint.a);
+}
+
+/* Blends the filtered sample under `tint` onto px at `alpha`; alpha 0 leaves
+ * px untouched. */
+static void tinted_blend(uint8_t *px, uint32_t sample, rmgui_color_t tint,
+                         unsigned alpha)
+{
+    uint8_t s[4];
+    memcpy(s, &sample, sizeof s);
     if (alpha == 0)
         return;
     blend_over(px, divide_255((unsigned)s[0] * tint.r),
                divide_255((unsigned)s[1] * tint.g),
                divide_255((unsigned)s[2] * tint.b), (uint8_t)alpha);
+}
+
+/* Blends the filtered, tinted sample onto px at coverage c (0..256). */
+static void mask_blend(uint8_t *px, uint32_t sample, rmgui_color_t tint,
+                       int coverage)
+{
+    unsigned alpha = tinted_alpha(sample, tint);
+    alpha = (alpha * (unsigned)coverage + COVER_FULL / 2) / COVER_FULL;
+    tinted_blend(px, sample, tint, alpha);
 }
 
 void rmgui_fb_blit_masked(rmgui_fb_t *dst, const rmgui_fb_t *src,
@@ -495,6 +512,37 @@ void rmgui_fb_blit_masked(rmgui_fb_t *dst, const rmgui_fb_t *src,
                            filter_sample(src, &x, &y), tint, coverage);
             }
             col = end;
+        }
+    }
+}
+
+void rmgui_fb_blit_shaped(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                          rmgui_rect_t src_rect, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const rmgui_mask_t *shape,
+                          rmgui_color_t tint)
+{
+    int c0, c1, r0, r1;
+    if (tint.a == 0 || shape == NULL || shape->coverage == NULL ||
+        shape->width <= 0 || shape->height <= 0 ||
+        !filter_source_valid(dst, src, src_rect) ||
+        !clip_overlap(rect.x, rect.w, clip.x, clip.w, dst->width, &c0, &c1) ||
+        !clip_overlap(rect.y, rect.h, clip.y, clip.h, dst->height, &r0, &r1))
+        return;
+    size_t stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
+    for (int row = r0; row < r1; ++row) {
+        filter_axis_t y = filter_axis(src_rect.y, src_rect.h, rect.h,
+                                      (int64_t)row - rect.y);
+        uint8_t *px = dst->pixels + (size_t)row * stride +
+                      (size_t)c0 * RMGUI_FB_BYTES_PER_PIXEL;
+        for (int col = c0; col < c1; ++col, px += RMGUI_FB_BYTES_PER_PIXEL) {
+            unsigned coverage = rmgui_mask_sample(shape, rect, col, row);
+            if (coverage == 0)
+                continue;
+            filter_axis_t x = filter_axis(src_rect.x, src_rect.w, rect.w,
+                                          (int64_t)col - rect.x);
+            uint32_t sample = filter_sample(src, &x, &y);
+            tinted_blend(px, sample, tint,
+                         divide_255(tinted_alpha(sample, tint) * coverage));
         }
     }
 }

@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "draw_math.h"
+
 static int allocated(const rmgui_mask_t *mask)
 {
     return mask && mask->coverage && mask->width > 0 && mask->height > 0;
@@ -147,4 +149,29 @@ int rmgui_mask_from_alpha(rmgui_mask_t *mask, const rmgui_fb_t *src)
         }
     }
     return 0;
+}
+
+void rmgui_mask_fill(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                     const rmgui_mask_t *shape, rmgui_color_t color)
+{
+    int64_t left = rect.x > clip.x ? rect.x : clip.x;
+    int64_t top = rect.y > clip.y ? rect.y : clip.y;
+    int64_t right_rect = (int64_t)rect.x + rect.w, right_clip = (int64_t)clip.x + clip.w;
+    int64_t bottom_rect = (int64_t)rect.y + rect.h, bottom_clip = (int64_t)clip.y + clip.h;
+    int c0, c1, r0, r1;
+    if (!fb || !fb->pixels || !allocated(shape) || color.a == 0 || rect.w <= 0 || rect.h <= 0 ||
+        clip.w <= 0 || clip.h <= 0 ||
+        !clip_span(left, right_rect < right_clip ? right_rect : right_clip, fb->width, &c0, &c1) ||
+        !clip_span(top, bottom_rect < bottom_clip ? bottom_rect : bottom_clip, fb->height, &r0,
+                   &r1))
+        return;
+    for (int y = r0; y < r1; ++y) {
+        uint8_t *px = fb->pixels +
+                      ((size_t)y * (size_t)fb->width + (size_t)c0) * RMGUI_FB_BYTES_PER_PIXEL;
+        for (int x = c0; x < c1; ++x, px += RMGUI_FB_BYTES_PER_PIXEL) {
+            unsigned alpha = divide_255((unsigned)color.a * rmgui_mask_sample(shape, rect, x, y));
+            if (alpha != 0)
+                blend_over(px, color.r, color.g, color.b, (uint8_t)alpha);
+        }
+    }
 }

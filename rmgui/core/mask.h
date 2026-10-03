@@ -35,7 +35,7 @@
  * and unmodified for as long as any snapshot published from that node is
  * queried.
  */
-typedef struct {
+typedef struct rmgui_mask {
     int width;
     int height;
     uint8_t *coverage;
@@ -98,5 +98,20 @@ int rmgui_mask_polygon(rmgui_mask_t *mask, const rmgui_draw_point_t *points, int
  * reallocates the mask.
  */
 int rmgui_mask_from_alpha(rmgui_mask_t *mask, const rmgui_fb_t *src);
+
+/*
+ * Blend `color` into every pixel of `rect` clipped to fb and to `clip`, at
+ * the alpha round(color.a * c / 255) (halves up), c being the coverage of
+ * `shape` stretched over `rect` at that pixel. The pixel is blended once by
+ * draw.h's straight-over rule; alpha 0 leaves it untouched, so a mask of
+ * all 255 paints exactly what rmgui_draw_fill_rect paints, and a soft-edged
+ * mask gives soft edges. The stretch maps rect (not the clipped part) to the
+ * whole mask, so clipping never shifts the shape.
+ *
+ * Paints nothing when fb is NULL or empty, shape is NULL or empty, rect or
+ * clip is empty, or color.a is 0.
+ */
+void rmgui_mask_fill(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                     const rmgui_mask_t *shape, rmgui_color_t color);
 
 #endif /* RMGUI_MASK_H */
