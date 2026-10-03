@@ -52,6 +52,8 @@ void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 
 /*
  * Applies one event to the button whose arranged rect is `rect`.
+ * For shaped buttons, the host first filters the event with
+ * rmgui_input_shape using the node's shape and this rect.
  * Pointer: HOVER follows the pointer; PRESS inside captures, and PRESSED
  * holds while the captured pointer is inside; RELEASE ends the capture and
  * reports ACTIVATE (value 0) when it lands inside. LEAVE clears HOVER,

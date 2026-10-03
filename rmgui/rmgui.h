@@ -56,6 +56,7 @@
 #include "focus.h"
 #include "paint.h"
 #include "button.h"
+#include "image_button.h"
 #include "choice.h"
 #include "slider.h"
 #include "list_row.h"

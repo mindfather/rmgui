@@ -46,6 +46,7 @@ RMGUI_SRCS = \
     rmgui/core/layout_snapshot.c rmgui/core/layout_query.c \
     rmgui/core/focus.c rmgui/core/scroll.c \
     rmgui/elements/button.c rmgui/elements/choice.c rmgui/elements/slider.c \
+    rmgui/elements/image_button.c \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
     rmgui/elements/window_frame.c rmgui/elements/dock.c \
@@ -74,6 +75,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/core/scroll.h rmgui/core/layout.h \
     rmgui/core/focus.h rmgui/core/paint.h \
     rmgui/elements/button.h rmgui/elements/choice.h rmgui/elements/slider.h \
+    rmgui/elements/image_button.h \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
     rmgui/elements/field.h rmgui/elements/context_menu.h \
     rmgui/elements/window_frame.h rmgui/elements/dock.h \

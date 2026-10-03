@@ -38,6 +38,8 @@ Masks are stretched by nearest-pixel mapping and hit at coverage 128 or
 above. The kernel borrows the mask without copying: keep it allocated and
 unmodified until every snapshot generation using it is no longer queried.
 
+`rmgui_input_shape` filters pointer and wheel events before any element input call; use a rect enclosing all input regions for grouped elements. Sprite-sheet image buttons (`elements/image_button.h`) reuse button state and input, select REST/HOVER/PRESSED/DISABLED frames, composite filtered straight-alpha images, and derive a node's hit mask from the REST frame. They paint no label.
+
 ## The fastest way in
 
 * `rmgui/rmgui.h` — one header declaring the whole surface; the comments

@@ -545,6 +545,7 @@ FX_TESTS += dock
 FX_TESTS += pattern
 FX_TESTS += emboss
 FX_TESTS += image_png
+FX_TESTS += input_shape image_button
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a
