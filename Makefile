@@ -121,7 +121,8 @@ RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined
 RMGUI_WINDOWS_CFLAGS = $(RMGUI_CFLAGS) -DKDL_STATIC_LIB
 
 PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
-                 vendor/stb/stb_truetype.h tools/stage-meta.sh rmgui.mk
+                 vendor/stb/stb_truetype.h vendor/stb/stb_image.h \
+                 tools/stage-meta.sh rmgui.mk
 
 N_LIB_OBJS = $(RMGUI_SRCS:%.c=$(N)/obj/%.o)
 N_CKDL_OBJS = $(CKDL_SRCS:%.c=$(N)/obj/%.o)
@@ -198,6 +199,8 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_page_target.c \
     showcase/rmgui_showcase_page_charts.c \
     showcase/rmgui_showcase_page_docking.c \
+    showcase/rmgui_showcase_page_shapes.c showcase/rmgui_showcase_page_patterns.c \
+    showcase/rmgui_showcase_page_images.c showcase/rmgui_showcase_assets.c \
     showcase/rmgui_showcase_docking_content.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
@@ -216,7 +219,7 @@ SHOWCASE_WEB = build/showcase-web
 # browser test drives, plus _malloc/_free, which carry an imported or typed
 # string into the module. One line: emcc rejects the empty entry a
 # continuation's space would make.
-SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_scale_line,_rmgui_showcase_frame,_rmgui_showcase_damage,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_move_repaints,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_middle,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_wheel,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_paste_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_import_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_rmgui_showcase_advance,_rmgui_showcase_context_click,_rmgui_showcase_command,_rmgui_showcase_pointer_mods,_rmgui_showcase_clipboard,_rmgui_showcase_clipboard_serial,_rmgui_showcase_seed,_rmgui_showcase_cursor_hidden,_rmgui_showcase_dock_count,_rmgui_showcase_dock_line,_malloc,_free
+SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_scale_line,_rmgui_showcase_frame,_rmgui_showcase_damage,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_move_repaints,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_middle,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_wheel,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_paste_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_import_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_rmgui_showcase_advance,_rmgui_showcase_context_click,_rmgui_showcase_command,_rmgui_showcase_pointer_mods,_rmgui_showcase_clipboard,_rmgui_showcase_clipboard_serial,_rmgui_showcase_seed,_rmgui_showcase_cursor_hidden,_rmgui_showcase_dock_count,_rmgui_showcase_dock_line,_rmgui_showcase_shapes_count,_rmgui_showcase_shapes_line,_malloc,_free
 # HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
 # lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
 SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
@@ -481,6 +484,22 @@ $(E)/tests/stb_provider.o: tests/stb_provider.c $(E_HEADERS)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
 	    -isystem vendor/stb -MMD -MP -c $< -o $@
 
+# The second stb_image provider, the same arrangement for the PNG decoder.
+$(N)/tests/stb_image_provider.o: tests/stb_image_provider.c $(N_HEADERS)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/stb \
+	    -MMD -MP -c $< -o $@
+
+$(W)/tests/stb_image_provider.o: tests/stb_image_provider.c $(W_HEADERS)
+	@mkdir -p $(@D)
+	$(WASM_CC) $(RMGUI_CFLAGS) -I$(W)/include -isystem vendor/stb \
+	    -MMD -MP -c $< -o $@
+
+$(E)/tests/stb_image_provider.o: tests/stb_image_provider.c $(E_HEADERS)
+	@mkdir -p $(@D)
+	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
+	    -isystem vendor/stb -MMD -MP -c $< -o $@
+
 $(N)/test-consumer: $(N)/tests/consumer.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N)/tests/consumer.o $(N_LINK)
 
@@ -500,6 +519,20 @@ $(N)/test-faces: $(N)/tests/faces.o $(N)/librmgui.a $(N)/libckdl.a
 $(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N)/tests/stb_provider.o $(N_LINK)
 
+$(N)/test-stb-image-provider: $(N)/tests/stb_image_provider.o $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) -o $@ $(N)/tests/stb_image_provider.o $(N_LINK)
+
+# Fault injection compiles the private decoder with local substitutions;
+# every other PNG test remains an installed-header consumer.
+$(N)/tests/image_png_alloc.o: tests/image_png_alloc.c tests/image_png.c \
+                            rmgui/core/image.c vendor/stb/stb_image.h $(N_HEADERS)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/stb \
+	    -MMD -MP -c $< -o $@
+
+$(N)/test-image_png_alloc: $(N)/tests/image_png_alloc.o $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) -o $@ $< $(N_LINK)
+
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
 
@@ -511,6 +544,8 @@ FX_ARGS_layer = $(RMGUI_TEST_FONT)
 FX_ARGS_field_glyphs = $(RMGUI_TEST_FONT)
 FX_TESTS += draw_aa
 FX_TESTS += fb_blit
+FX_TESTS += mask
+FX_TESTS += shape_paint
 FX_TESTS += chart_series
 FX_TESTS += chart_axis
 FX_ARGS_chart_axis = $(RMGUI_TEST_FONT)
@@ -520,6 +555,10 @@ FX_TESTS += chart_candles
 FX_TESTS += chart_plot
 FX_ARGS_chart_plot = $(RMGUI_TEST_FONT)
 FX_TESTS += dock
+FX_TESTS += pattern
+FX_TESTS += emboss
+FX_TESTS += image_png
+FX_TESTS += input_shape image_button image_paint
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a
@@ -530,6 +569,9 @@ $(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a Make
 
 $(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_provider.o $(W_LINK)
+
+$(W)/test-stb-image-provider.js: $(W)/tests/stb_image_provider.o $(W)/librmgui.a $(W)/libckdl.a Makefile
+	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_image_provider.o $(W_LINK)
 
 $(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W_CONFORMANCE_OBJS) $(W_LINK)
@@ -545,6 +587,10 @@ $(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a $(E)/libckdl.a Make
 $(E)/test-stb-provider.js: $(E)/tests/stb_provider.o $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/stb_provider.o $(E_LINK)
+
+$(E)/test-stb-image-provider.js: $(E)/tests/stb_image_provider.o $(E)/librmgui.a $(E)/libckdl.a Makefile
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
+	    $(E)/tests/stb_image_provider.o $(E_LINK)
 
 $(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
@@ -564,7 +610,8 @@ $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
 
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
-              $(N)/test-stb-provider $(N)/test-conformance \
+              $(N)/test-stb-provider $(N)/test-stb-image-provider \
+              $(N)/test-conformance $(N)/test-image_png_alloc \
               $(FX_TESTS:%=$(N)/test-%)
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
@@ -574,18 +621,22 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-kernel
 	$(N)/test-faces $(RMGUI_TEST_FONT)
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
+	$(N)/test-stb-image-provider
+	$(N)/test-image_png_alloc
 	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
 	$(foreach t,$(FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) && \
 	    $(N)/test-$(t) --digest $(FX_ARGS_$(t)) > $(N)/$(t).digest &&) true
 
 check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
+            $(W)/test-stb-image-provider.js \
             $(W)/test-conformance.js $(FX_TESTS:%=$(W)/test-%.js)
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
 	$(NODE) $(W)/test-consumer.js
 	$(NODE) $(W)/test-stb-provider.js $(RMGUI_TEST_FONT)
+	$(NODE) $(W)/test-stb-image-provider.js
 	sh tests/conformance.sh $(W)/conformance $(W)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(W)/test-conformance.js
@@ -595,13 +646,15 @@ check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
 	    cmp $(N)/$(t).digest $(W)/$(t).digest &&) true
 
 check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
-               $(E)/test-stb-provider.js $(E)/test-conformance.js \
+               $(E)/test-stb-provider.js $(E)/test-stb-image-provider.js \
+               $(E)/test-conformance.js \
                $(FX_TESTS:%=$(E)/test-%.js)
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' \
 	    $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
 	$(NODE) $(E)/test-consumer.js
 	$(NODE) $(E)/test-stb-provider.js $(RMGUI_TEST_FONT)
+	$(NODE) $(E)/test-stb-image-provider.js
 	sh tests/conformance.sh $(E)/conformance $(E)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(E)/test-conformance.js
@@ -812,7 +865,8 @@ showcase-win32: $(X)/rmgui-showcase-window.exe
 COMPILE_COMMAND_SRCS = $(CKDL_SRCS) $(RMGUI_SRCS) $(SHOWCASE_CLI_SRCS) \
                        showcase/window/rmgui_host_x11.c tests/window_probe.c \
                        tests/consumer.c tests/kernel.c tests/faces.c \
-                       tests/stb_provider.c $(CONFORMANCE_SRCS) \
+                       tests/stb_provider.c tests/stb_image_provider.c \
+                       $(CONFORMANCE_SRCS) \
                        $(FX_TESTS:%=tests/%.c)
 compile-commands: $(N_HEADERS)
 	sh tools/compile_commands.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' \
@@ -851,7 +905,9 @@ docs:
          $(X)/obj/showcase/window/rmgui_host_win32.d \
          $(M)/obj/showcase/window/rmgui_host_cocoa.d \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
-         $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
-         $(W)/tests/stb_provider.d $(E)/tests/consumer.d \
-         $(E)/tests/stb_provider.d $(S)/tests/consumer.d \
+         $(N)/tests/stb_provider.d $(N)/tests/stb_image_provider.d \
+         $(W)/tests/consumer.d $(W)/tests/stb_provider.d \
+         $(W)/tests/stb_image_provider.d $(E)/tests/consumer.d \
+         $(E)/tests/stb_provider.d $(E)/tests/stb_image_provider.d \
+         $(S)/tests/consumer.d \
          $(foreach t,$(N) $(W) $(E) $(S),$(FX_TESTS:%=$(t)/tests/%.d))

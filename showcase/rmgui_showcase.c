@@ -114,6 +114,12 @@ const page_row_t PAGES[] = {
      PAGE_KIND_EXHIBIT, &CHARTS_PAGE},
     {"DOCKING", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, &DOCKING_PAGE},
+    {"SHAPES", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &SHAPES_PAGE},
+    {"PATTERNS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &PATTERNS_PAGE},
+    {"IMAGES", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, &IMAGES_PAGE},
     {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, &ABOUT_PAGE}
 };
@@ -864,6 +870,8 @@ void rmgui_showcase_shutdown(void)
 {
     if (g.ready && PAGES[g.page].hooks->leave != NULL)
         PAGES[g.page].hooks->leave();
+    shapes_shutdown();
+    images_release();
     rmgui_font_fini(&g.font);
     rmgui_fb_free(&g.fb);
     rmgui_fb_free(&g.pattern);

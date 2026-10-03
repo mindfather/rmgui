@@ -655,6 +655,7 @@ static int arrange_node(rmgui_layout_t *k, size_t idx, rmgui_rect_t box, rmgui_r
                      (int64_t)box.y + box.h <= (int64_t)clip.y + clip.h);
     out->overflow = n->overflow;
     out->corner_radius = n->corner_radius;
+    out->shape = n->shape;
     if (out->corner_radius > box.w / 2) out->corner_radius = (uint8_t)(box.w / 2);
     if (out->corner_radius > box.h / 2) out->corner_radius = (uint8_t)(box.h / 2);
     seen = rmgui__layout_rect_intersect(box, clip);

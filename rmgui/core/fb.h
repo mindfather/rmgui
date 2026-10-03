@@ -1,7 +1,7 @@
 /*
  * fb.h — software RGBA8 framebuffer: allocation, opaque fills, opaque
- * surface-to-surface copies, a filtered resampling copy and a masked,
- * filtered composite.
+ * surface-to-surface copies, a filtered resampling copy and masked,
+ * filtered composites (clipped to a rounded rect or to a coverage mask).
  *
  * Every function here is integer-only and writes bytes in R, G, B, A order,
  * so the same inputs produce the same bytes on every platform. Coordinates
@@ -18,6 +18,9 @@
 #include <stdint.h>
 
 #include "geom.h"
+
+/* A coverage mask (mask.h). */
+typedef struct rmgui_mask rmgui_mask_t;
 
 /* Bytes per pixel: R, G, B, A. */
 #define RMGUI_FB_BYTES_PER_PIXEL 4
@@ -171,6 +174,33 @@ void rmgui_fb_blit_filtered(rmgui_fb_t *dst, const rmgui_fb_t *src,
 void rmgui_fb_blit_masked(rmgui_fb_t *dst, const rmgui_fb_t *src,
                           rmgui_rect_t src_rect, rmgui_rect_t rect,
                           rmgui_rect_t clip, rmgui_rect_t mask, int radius,
+                          rmgui_color_t tint);
+
+/*
+ * Composite the `src_rect` part of src, resampled into `rect` exactly as
+ * rmgui_fb_blit_filtered samples it, over dst through the coverage mask
+ * `shape`, clipped to dst, to `clip` and to rect.
+ *
+ * `shape` (mask.h) is stretched over `rect` by mask.h's nearest-pixel rule,
+ * so the clipped part never shifts it. Its coverage c (0..255) at a pixel
+ * scales that pixel's alpha, which makes an anti-aliased mask give an
+ * anti-aliased edge.
+ *
+ * `tint` modulates each sample (r, g, b, a): the colour becomes
+ * (round(r*tint.r/255), round(g*tint.g/255), round(b*tint.b/255)) and the
+ * alpha round(a*tint.a/255), halves up, so tint.a is the opacity and a
+ * transparent pixel stays transparent; {255, 255, 255, 255} is no tint.
+ * The pixel is then blended once with that colour at alpha
+ * round(alpha * c / 255), halves up, by draw.h's straight-over rule; alpha 0
+ * leaves it untouched. With c == 255 everywhere the result is that of
+ * rmgui_fb_blit_masked with a radius of 0 and a mask covering rect.
+ *
+ * Paints nothing on rmgui_fb_blit_filtered's refusals, when shape is NULL
+ * or empty, or when tint.a is 0.
+ */
+void rmgui_fb_blit_shaped(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                          rmgui_rect_t src_rect, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const rmgui_mask_t *shape,
                           rmgui_color_t tint);
 
 #endif /* RMGUI_FB_H */

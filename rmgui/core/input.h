@@ -13,6 +13,9 @@
 #define RMGUI_INPUT_H
 
 #include <stddef.h>
+#include <limits.h>
+
+#include "mask.h"
 
 /* What an input event reports. */
 typedef enum {
@@ -60,6 +63,49 @@ typedef struct {
         struct { const char *utf8; size_t length; } text;     /* TEXT: borrowed for the call, length in bytes */
     } u;
 } rmgui_input_t;
+
+/*
+ * Copy *in to *out, filtering MOVE, PRESS, RELEASE and WHEEL positions
+ * through `shape` stretched over `rect`. A position inside rect but below
+ * the mask hit threshold is moved outside by changing x to rect.x - 1,
+ * or rect.x + rect.w when rect.x == INT_MIN. Both are representable:
+ * the latter is used only for a positive width. y and every other field
+ * remain unchanged; LEAVE, KEY, TEXT and FOCUS events are copied unchanged.
+ * NULL shape copies unchanged. NULL in/out is a no-op; in == out is allowed.
+ * For grouped element input, rect must enclose all of its input regions.
+ * Filtering does not cancel capture: the element handles the outside event
+ * according to its normal drag/release contract.
+ */
+static inline void rmgui_input_shape(const rmgui_mask_t *shape,
+                                     rmgui_rect_t rect,
+                                     const rmgui_input_t *in,
+                                     rmgui_input_t *out)
+{
+    int x, y, outside;
+    int wheel;
+
+    if (in == NULL || out == NULL)
+        return;
+    *out = *in;
+    if (shape == NULL)
+        return;
+    wheel = in->kind == RMGUI_INPUT_KIND_WHEEL;
+    if (!wheel && in->kind != RMGUI_INPUT_KIND_POINTER_MOVE &&
+        in->kind != RMGUI_INPUT_KIND_POINTER_PRESS &&
+        in->kind != RMGUI_INPUT_KIND_POINTER_RELEASE)
+        return;
+    x = wheel ? in->u.wheel.x : in->u.pointer.x;
+    y = wheel ? in->u.wheel.y : in->u.pointer.y;
+    if (rect.w <= 0 || rect.h <= 0 || x < rect.x || y < rect.y ||
+        (int64_t)x - rect.x >= rect.w || (int64_t)y - rect.y >= rect.h ||
+        rmgui_mask_hit(shape, rect, x, y))
+        return;
+    outside = rect.x > INT_MIN ? rect.x - 1 : rect.x + rect.w;
+    if (wheel)
+        out->u.wheel.x = outside;
+    else
+        out->u.pointer.x = outside;
+}
 
 /* What an element reports for one event. */
 typedef enum {

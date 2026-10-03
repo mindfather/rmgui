@@ -12,6 +12,7 @@
 #include "draw.h"
 #include "fb.h"
 #include "geom.h"
+#include "mask.h"
 
 /* Stops a palette is built from. */
 #define RMGUI_BACKDROP_STOPS_MAX 8
@@ -72,5 +73,23 @@ void rmgui_backdrop_noise(rmgui_fb_t *fb, rmgui_rect_t rect, uint32_t seed, int 
  */
 void rmgui_backdrop_tile(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *tile,
                          int offset_x, int offset_y, rmgui_draw_mode_t mode);
+
+/*
+ * rmgui_backdrop_tile through the coverage mask `shape` (mask.h), stretched
+ * over `rect` by mask.h's nearest-pixel rule: the tile pixel landing on
+ * (x, y), with the same offsets, is first scaled by the coverage c (0..255)
+ * of `shape` there, every one of its four premultiplied channels becoming
+ * round(channel * c / 255) (halves up), and is then composited as
+ * rmgui_backdrop_tile composites it. A tile pixel scaled to zero changes
+ * nothing, so c == 255 everywhere paints exactly what rmgui_backdrop_tile
+ * paints and c == 0 paints nothing; an anti-aliased mask gives soft edges.
+ * The stretch maps rect (not the part inside fb) to the whole mask.
+ *
+ * Paints nothing on rmgui_backdrop_tile's refusals, and when shape is NULL
+ * or empty.
+ */
+void rmgui_backdrop_tile_shaped(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *tile,
+                                int offset_x, int offset_y, const rmgui_mask_t *shape,
+                                rmgui_draw_mode_t mode);
 
 #endif /* RMGUI_BACKDROP_H */

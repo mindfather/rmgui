@@ -17,15 +17,20 @@
 # nothing defines STBTT_WORK, so every call expands to the header's own
 # ((void)0) default and no build depends on them. Its implementation is
 # compiled once, with STBTT_STATIC, in rmgui/core/font.c, so no stbtt_
-# symbol leaves librmgui.a.
+# symbol leaves librmgui.a. vendor/stb/stb_image.h is stb_image v2.30 (MIT or
+# public domain, license at the end of the file), upstream commit
+# 013ac3beddff3dbffafd5177e7972067cd2b5083, file SHA-256
+# 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3,
+# unmodified. Its implementation is compiled once, with STB_IMAGE_STATIC and
+# only the PNG decoder, in rmgui/core/image.c, so no stbi_ symbol leaves
+# librmgui.a.
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
-# Library translation units: 27 core units (the version record among them),
-# 11 element units and 6 effect units.
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
+    rmgui/core/mask.c rmgui/core/image.c \
     rmgui/core/draw.c rmgui/core/draw_shapes.c \
     rmgui/core/font.c rmgui/core/font_text.c rmgui/core/font_measure.c \
     rmgui/core/font_draw.c \
@@ -39,6 +44,7 @@ RMGUI_SRCS = \
     rmgui/core/layout_snapshot.c rmgui/core/layout_query.c \
     rmgui/core/focus.c rmgui/core/scroll.c \
     rmgui/elements/button.c rmgui/elements/choice.c rmgui/elements/slider.c \
+    rmgui/elements/image_button.c \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
     rmgui/elements/window_frame.c rmgui/elements/dock.c \
@@ -51,6 +57,7 @@ RMGUI_SRCS = \
     rmgui/effects/layer.c \
     rmgui/effects/particle.c \
     rmgui/effects/backdrop.c \
+    rmgui/effects/pattern.c rmgui/effects/emboss.c \
     rmgui/elements/chart_bars.c rmgui/elements/chart_flame.c \
     rmgui/elements/chart_heat.c
 
@@ -60,11 +67,13 @@ RMGUI_SRCS = \
 RMGUI_PUBLIC_HEADERS = \
     rmgui/rmgui.h \
     rmgui/core/geom.h rmgui/core/input.h rmgui/core/fb.h rmgui/core/draw.h \
+    rmgui/core/mask.h rmgui/core/image.h \
     rmgui/core/font.h rmgui/core/text.h \
     rmgui/core/style.h rmgui/core/style_schema.h \
     rmgui/core/scroll.h rmgui/core/layout.h \
     rmgui/core/focus.h rmgui/core/paint.h \
     rmgui/elements/button.h rmgui/elements/choice.h rmgui/elements/slider.h \
+    rmgui/elements/image_button.h \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
     rmgui/elements/field.h rmgui/elements/context_menu.h \
     rmgui/elements/window_frame.h rmgui/elements/dock.h \
@@ -76,6 +85,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/effects/layer.h \
     rmgui/effects/particle.h \
     rmgui/effects/backdrop.h \
+    rmgui/effects/pattern.h rmgui/effects/emboss.h \
     rmgui/elements/chart_bars.h rmgui/elements/chart_flame.h \
     rmgui/elements/chart_heat.h \
     rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h
@@ -84,7 +94,7 @@ RMGUI_PUBLIC_HEADERS = \
 RMGUI_PRIVATE_HEADERS = \
     rmgui/core/layout_internal.h rmgui/core/style_internal.h \
     rmgui/core/font_internal.h rmgui/core/draw_math.h \
-    rmgui/core/paint_internal.h
+    rmgui/core/paint_internal.h rmgui/core/fb_internal.h
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers
 # are a build input only: no public rmgui header exposes a ckdl type.

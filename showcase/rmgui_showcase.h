@@ -75,7 +75,7 @@
  * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
  * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 22
+#define RMGUI_SHOWCASE_PAGE_COUNT 25
 #define RMGUI_SHOWCASE_KERNEL_PAGE 8
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
@@ -388,6 +388,27 @@ const char *rmgui_showcase_effects_line(void);
  */
 const char *rmgui_showcase_backdrops_line(void);
 /*
+ * The PATTERNS page's state as the last frame painted it, one line; "" off
+ * the PATTERNS page:
+ *   `cell=<px> grout=<px> colors=<name> tile=<w>x<h> period=<px>
+ *    tile00=#rrggbbaa light=<N..NW> relief=<RAISED|RECESSED> depth=<px>
+ *    panel=<w>x<h> stage=#rrggbb probe=#rrggbb digest=<fnv8>
+ *    renders=tile:<n>,panel:<n>,shapes:<n>,hatch:<n>,masks:<n>
+ *    plate=n:#rrggbb,e:#,s:#,w:#,in:#,face:# moving=0 wake=<ms> heap=<bytes>`.
+ * `cell` and `grout` are the device px the zellige tile was rendered with,
+ * `tile` its size and `tile00` its premultiplied top-left pixel (a star
+ * centre). `stage` is the panel pixel at two tiles in from the panel's inset
+ * corner (a star centre, over the gradient for a translucent set); `probe`
+ * is at logical (13,7) from that inset corner, independent of the cell size.
+ * `digest` is the FNV-1a of the whole panel stage. `renders` counts how many
+ * times each cache was rendered since the page was entered. `plate` gives
+ * the sheet pixels at the middle of the chosen-relief button plate's four
+ * edges, two device rows in from its top edge, and on its face left of the
+ * label; `depth` is the emboss depth in device px. `wake` is what
+ * rmgui_showcase_advance(0) reports.
+ */
+const char *rmgui_showcase_patterns_line(void);
+/*
  * The TARGET page's state as the last frame painted it, one line; "" off
  * the TARGET page:
  *   `clock=<ms> armed=<0|1> cursor=<0|1> hover=<row>|- bans=<row>,...|none
@@ -472,6 +493,11 @@ const char *rmgui_showcase_desktop_line(int index);
  */
 int rmgui_showcase_dock_count(void);
 const char *rmgui_showcase_dock_line(int index);
+/* The SHAPES page's four BUTTON counters and row-major 8 x 6 kernel hit
+ * verdicts, with mask and published-node predicates for comparison; 0 lines
+ * off the page. An invalid line index returns an empty string. */
+int rmgui_showcase_shapes_count(void);
+const char *rmgui_showcase_shapes_line(int index);
 /*
  * The values the live elements emitted, newest first. The vocabulary
  * is the authored surface's: activate, change, submit, context.

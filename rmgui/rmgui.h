@@ -1,12 +1,13 @@
 /* rmgui.h — umbrella header of the RMGui retained-mode UI library.
  *
  * Including this header declares the whole public surface: the core modules
- * (geometry, input events, framebuffer and draw primitives, the bytes-in
- * font service, text flow, the style schema and KDL codec, scrolling, the
- * layout kernel, focus and the shared painters), the elements (button,
- * choice, slider, list row, dropdown, tab, field, context menu, window
- * frame, the chart painters: series ring, axis view, plot, sparkline) and
- * the effects (motion, element motion, layer, particle, backdrop). Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
+ * (geometry, input events, framebuffer, drawing and coverage masks, bytes-in
+ * fonts and PNG images, text flow, the style schema and KDL codec, scrolling,
+ * the layout kernel, focus and the shared painters), the elements (button,
+ * image button, choice, slider, list row, dropdown, tab, field, context menu,
+ * window frame, docking and chart painters) and the effects (motion, element
+ * motion, layer, particle, backdrop, patterns and emboss).
+ * Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
  * enum constants), and each header is also self-contained on its own.
  * Consumers include it as <rmgui/rmgui.h> and link
  * `librmgui.a libckdl.a -lm`, in that order. The headers are C11 (not C++);
@@ -30,6 +31,13 @@
  * complete, already-validated TrueType bytes; the rasterizer (stb_truetype,
  * compiled private to the archive) is not hardened against hostile font data
  * and the byte length does not bound its reads (see font.h).
+ *
+ * Images are bytes-in too: rmgui_image_decode_png takes trusted PNG bytes
+ * and returns a straight-alpha RGBA8 framebuffer. The decoder (stb_image,
+ * compiled private to the archive) is not hardened against hostile data;
+ * the width, height and pixel-count caps of image.h bound only the declared
+ * image, not what a crafted compressed stream can make it allocate (see
+ * image.h).
  */
 #ifndef RMGUI_H
 #define RMGUI_H
@@ -37,7 +45,9 @@
 #include "geom.h"
 #include "input.h"
 #include "fb.h"
+#include "image.h"
 #include "draw.h"
+#include "mask.h"
 #include "font.h"
 #include "text.h"
 #include "style.h"
@@ -47,6 +57,7 @@
 #include "focus.h"
 #include "paint.h"
 #include "button.h"
+#include "image_button.h"
 #include "choice.h"
 #include "slider.h"
 #include "list_row.h"
@@ -62,6 +73,8 @@
 #include "motion_store.h"
 #include "particle.h"
 #include "backdrop.h"
+#include "pattern.h"
+#include "emboss.h"
 #include "chart_series.h"
 #include "chart_axis.h"
 #include "chart_bars.h"

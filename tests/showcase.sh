@@ -158,19 +158,22 @@ kind_count=$(printf '%s\n' "$KINDS" | wc -l | tr -d ' ')
     [ -n "$NODE_CAP" ] ||
     fail "could not extract the style/kernel vocabularies from rmgui/"
 
-# The target's public surface: the archive's text symbols, and every
-# enumerator and value macro of the installed umbrella header.
+# The target's public surface: archive text symbols, header functions
+# (including static inline APIs), and every umbrella enumerator/value macro.
 lib=$target/librmgui.a
 inc=$target/include
 # shellcheck disable=SC2086
 $nm -g --defined-only "$lib" > "$out/archive-symbols.txt" ||
     fail "could not read the symbols of $lib"
 awk '$2 == "T" && $3 ~ /^rmgui_[^_]/ { print $3 }' "$out/archive-symbols.txt" |
-    sort -u > "$out/surface-functions.txt"
+    sort -u > "$out/archive-functions.txt"
 # shellcheck disable=SC2086
 printf '#include <rmgui/rmgui.h>\n' | $cc -std=c11 -E -P -I"$inc" -x c - \
     > "$out/umbrella.i" || fail "could not preprocess <rmgui/rmgui.h>"
 tr '\n' ' ' < "$out/umbrella.i" > "$out/umbrella.txt"
+grep -o 'rmgui_[A-Za-z0-9_]*[[:space:]]*(' "$out/umbrella.txt" |
+    sed 's/[[:space:]]*(//' > "$out/header-functions.txt"
+sort -u "$out/archive-functions.txt" "$out/header-functions.txt" > "$out/surface-functions.txt"
 grep -o 'enum[ A-Za-z0-9_]*{[^}]*}' "$out/umbrella.txt" | sed 's/^[^{]*{//; s/}$//' |
     tr ',' '\n' | sed 's/=.*//; s/^[ \t]*//; s/[ \t]*$//' |
     grep -E '^RMGUI_[A-Z0-9_]+$' | sort -u > "$out/surface-enums.txt"
@@ -1299,7 +1302,7 @@ set -- $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=0') \
 [ "$#" = 4 ] || fail "x-bank: page 0 publishes no two bank-tab hotspots"
 show x-bank --page 7 --click page:7 --key right --receipt --key left --receipt \
     --click bank:1 --receipt --click bank:0 --click bank:0 --key right --receipt \
-    --page $((pages - 1)) --click "page:$((pages - 1 - 8))" --key right --receipt \
+    --page $((pages - 1)) --click page:0 --key end --key right --receipt \
     --pointer bank:0 --pointer "@$(($3 - $1)),$(($4 - $2))" --press --release --receipt \
     --resize 720x520 --page 7 --click strip-next --receipt || fail "x-bank did not run"
 n=1
@@ -1526,7 +1529,8 @@ awk '
                 p == e || e != c || f != 1) ? 1 : 0 }
 ' "$out/x-dock-boot.txt" || fail "x-dock: initial groups, order or active tab"
 grep -Eq '^rmgui-showcase: PAGE page=20 label=DOCKING ' "$out/receipt-boot.txt" &&
-    grep -Eq '^rmgui-showcase: PAGE page=21 label=ABOUT ' "$out/receipt-boot.txt" ||
+    grep -Eq '^rmgui-showcase: PAGE page=23 label=IMAGES ' "$out/receipt-boot.txt" &&
+    grep -Eq '^rmgui-showcase: PAGE page=24 label=ABOUT ' "$out/receipt-boot.txt" ||
     fail "x-dock: ABOUT must be the final showcase page"
 # dock_headers <file>: in a one-receipt file every group shows one sole
 # header - a lone panel only its WINDOW title, several panels only TAB

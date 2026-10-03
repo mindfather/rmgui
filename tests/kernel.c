@@ -1160,6 +1160,131 @@ static void test_chrome_catalog(void) {
     assert(rmgui_window_frame_catalog(NULL, &c) == -1);
 }
 
+/* Rect-only hit testing returns the hex button at (0,0), hiding the root
+ * or earlier sibling. Reading the live declaration instead of the snapshot
+ * also changes the hit before the replacement shape is published. */
+static void test_shape_hits_and_update(void)
+{
+    const rmgui_draw_point_t hex[] = {
+        {10 * 65536, 0}, {30 * 65536, 0}, {40 * 65536, 20 * 65536},
+        {30 * 65536, 40 * 65536}, {10 * 65536, 40 * 65536}, {0, 20 * 65536}
+    };
+    rmgui_mask_t mask = {0, 0, NULL}, solid = {0, 0, NULL};
+    rmgui_layout_node_t n, got;
+    rmgui_layout_snapshot_node_t previous;
+    size_t root, button, beneath, hit;
+    uint64_t generation;
+    assert(rmgui_mask_alloc(&mask, 40, 40) == 0);
+    assert(rmgui_mask_polygon(&mask, hex, 6) == 0);
+    assert(rmgui_mask_alloc(&solid, 1, 1) == 0);
+    solid.coverage[0] = 255;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
+    n = fixed(2, 40, 40); n.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON; n.shape = &mask;
+    button = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 80, 80}) == 0);
+    assert(rmgui_layout_hit_test(&g_k, 20, 20, &hit) == 0 && hit == button);
+    assert(rmgui_layout_hit_test(&g_k, 0, 0, &hit) == 0 && hit == root);
+    assert(rmgui_layout_contains(rmgui_layout_snapshot_node(&g_k, button), 20, 1));
+    assert(!rmgui_layout_contains(rmgui_layout_snapshot_node(&g_k, button), 0, 39));
+    assert(rmgui_layout_node_get(&g_k, button, &got) == 0 && got.shape == &mask);
+    previous = *rmgui_layout_snapshot_node(&g_k, button);
+    generation = rmgui_layout_snapshot(&g_k)->generation;
+    n.shape = &solid;
+    assert(rmgui_layout_update(&g_k, button, &n) == 0);
+    assert(rmgui_layout_node_get(&g_k, button, &got) == 0 && got.shape == &solid);
+    assert(rmgui_layout_hit_test(&g_k, 0, 0, &hit) == 0 && hit == root);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 80, 80}) == 0);
+    assert(rmgui_layout_snapshot(&g_k)->generation == generation + 1);
+    assert(rmgui_layout_hit_test(&g_k, 0, 0, &hit) == 0 && hit == button);
+    assert(!rmgui_layout_contains(&previous, 0, 0));
+    /* Removing a shape restores every ordinary rectangular hit. */
+    n.shape = NULL;
+    assert(rmgui_layout_update(&g_k, button, &n) == 0);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 80, 80}) == 0);
+    for (int y = 0; y < 40; ++y)
+        for (int x = 0; x < 40; ++x)
+            assert(rmgui_layout_hit_test(&g_k, x, y, &hit) == 0 && hit == button);
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
+    n = fixed(2, 40, 40); beneath = add((int)root, &n);
+    n = fixed(3, 40, 40); n.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON; n.shape = &mask;
+    button = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 80, 80}) == 0);
+    assert(rmgui_layout_hit_test(&g_k, 20, 20, &hit) == 0 && hit == button);
+    assert(rmgui_layout_hit_test(&g_k, 0, 0, &hit) == 0 && hit == beneath);
+    fresh();
+    rmgui_mask_free(&solid);
+    rmgui_mask_free(&mask);
+}
+
+/* Treating shape as a replacement rather than an intersection accepts
+ * rounded corners or pixels outside the inherited clip. */
+static void test_shape_radius_and_clip(void)
+{
+    rmgui_mask_t mask = {0, 0, NULL};
+    rmgui_layout_node_t n;
+    size_t root, button, hit;
+    const rmgui_layout_snapshot_node_t *out;
+    assert(rmgui_mask_alloc(&mask, 3, 1) == 0);
+    mask.coverage[0] = 255; mask.coverage[1] = 0; mask.coverage[2] = 255;
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
+    n = fixed(2, 60, 40); n.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON;
+    n.min_w = 60; n.corner_radius = 12; n.shape = &mask;
+    button = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 40, 40}) == 0);
+    out = rmgui_layout_snapshot_node(&g_k, button);
+    assert(out->rect.w == 60 && out->clip.w == 40);
+    assert(!rmgui_layout_contains(out, 0, 0));   /* shape accepts, radius rejects */
+    assert(rmgui_layout_contains(out, 10, 20));
+    assert(!rmgui_layout_contains(out, 35, 20)); /* radius accepts, shape rejects */
+    assert(rmgui_layout_hit_test(&g_k, 0, 0, &hit) == 0 && hit == root);
+    assert(rmgui_layout_hit_test(&g_k, 10, 20, &hit) == 0 && hit == button);
+    assert(rmgui_layout_hit_test(&g_k, 35, 20, &hit) == 0 && hit == root);
+    /* The last mask pixel accepts, but a hit still cannot escape clip. */
+    assert(!rmgui_layout_contains(out, 50, 20));
+    assert(rmgui_layout_hit_test(&g_k, 50, 20, &hit) == -1);
+    fresh();
+    rmgui_mask_free(&mask);
+}
+
+/* A shaped front MODELESS child rejects its corner so a back overlay wins;
+ * a rect-only implementation wrongly returns the front child there. POPUP
+ * retains its input scope instead of leaking hits into the root tree. */
+static void test_shape_overlay_precedence(void)
+{
+    rmgui_mask_t shape = {0, 0, NULL};
+    rmgui_layout_node_t n;
+    size_t root, body, back, front, hit;
+    assert(rmgui_mask_alloc(&shape, 20, 20) == 0);
+    assert(rmgui_mask_ellipse(&shape) == 0);
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
+    n = fixed(2, 60, 60); body = add((int)root, &n);
+    n = fixed(3, 20, 20);
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS, 0, 0);
+    back = add((int)root, &n);
+    n = fixed(4, 20, 20); n.kind = RMGUI_LAYOUT_NODE_KIND_BUTTON; n.shape = &shape;
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_MODELESS, 0, 0);
+    front = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 80, 80}) == 0);
+    assert(rmgui_layout_hit_test(&g_k, 10, 10, &hit) == 0 && hit == front);
+    assert(rmgui_layout_hit_test(&g_k, 0, 0, &hit) == 0 && hit == back);
+    assert(rmgui_layout_hit_test(&g_k, 30, 30, &hit) == 0 && hit == body);
+    fresh();
+    n = decl(1, RMGUI_LAYOUT_NODE_KIND_LAYER); root = add(-1, &n);
+    n = fixed(2, 60, 60); add((int)root, &n);
+    n = fixed(3, 20, 20); n.shape = &shape;
+    n.overlay = overlay_at(RMGUI_LAYOUT_OVERLAY_MODE_POPUP, 0, 0);
+    front = add((int)root, &n);
+    assert(rmgui_layout_arrange(&g_k, root, (rmgui_rect_t){0, 0, 80, 80}) == 0);
+    assert(rmgui_layout_hit_test(&g_k, 10, 10, &hit) == 0 && hit == front);
+    assert(rmgui_layout_hit_test(&g_k, 0, 0, &hit) == -1);
+    fresh();
+    rmgui_mask_free(&shape);
+}
+
 int main(void)
 {
     test_layout_determinism_and_hit();
@@ -1187,6 +1312,9 @@ int main(void)
     test_root_switch();
     test_scroll_keys();
     test_chrome_catalog();
+    test_shape_hits_and_update();
+    test_shape_radius_and_clip();
+    test_shape_overlay_precedence();
     puts("layout kernel: all tests passed");
     return 0;
 }

@@ -1,26 +1,27 @@
 # RMGui
 
 A C11 retained-mode UI library: a trusted layout kernel, a style schema
-with a KDL codec, widget painters, a bytes-in font service, and a
-software framebuffer. It has no windowing, filesystem or font-loading
-dependencies — the host supplies TrueType bytes, pixels and input, and
-the library arranges and paints. Headers and archive agree when
-`rmgui_abi_version() == RMGUI_ABI_VERSION`; link
-`librmgui.a libckdl.a -lm` plus the per-target flags each package's
-`rmgui.target` names.
+with a KDL codec, widget painters, bytes-in fonts and PNG images, and a
+software framebuffer. It has no windowing, filesystem or asset-loading
+dependencies — the host supplies trusted bytes, pixels and input, and
+the library arranges and paints. Released headers and archives must agree
+on `RMGUI_ABI_VERSION`; during unreleased development, use headers and
+archives from the same source revision as well. Link
+`librmgui.a libckdl.a -lm` plus the per-target flags in `rmgui.target`.
 
 ## Module map
 
-    rmgui/core       geom, fb, draw, font, text, style(+schema,KDL),
+    rmgui/core       geom, fb, draw, mask, image, font, text, style(+schema,KDL),
                      layout kernel, scroll, focus, input, paint
     rmgui/effects    motion, element motion (+keyed store), layers,
-                     particles, backdrops — built on core's fb/draw/geom
-    rmgui/elements   widget painters (button, choice, slider, dropdown,
-                     list row, field, tab, context menu, window frame)
+                     particles, backdrops, patterns, emboss — built on core
+    rmgui/elements   widget painters (button, image button, choice, slider,
+                     dropdown, list row, field, tab, context menu, window frame)
                      and the dock tree — built on core
     rmgui/rmgui.h    the umbrella: the whole public surface
 
-Two cross-module edges to know. `core/layout.h` includes
+Three cross-module edges to know. `core/image.h` includes `core/layout.h`
+to paint published IMAGE artwork. `core/layout.h` includes
 `effects/layer.h` and embeds its `rmgui_layer_transform_t` /
 `rmgui_layer_shadow_t` by value in every layout node's visual record —
 those two types are shared value types, part of the layout ABI wherever
@@ -29,6 +30,24 @@ it turns a class's resolved motion (`rmgui_style_motion_resolved_t`)
 into a layer transform and shadow, and a dragged element's sway into a
 layer rotation. `rmgui.h` includes core, then
 elements, then effects.
+
+`core/mask.h` owns 8-bit coverage masks and provides rounded-rectangle,
+ellipse, convex-polygon and framebuffer-alpha generators. A layout node's
+optional `shape` intersects its rounded-rect and clip hit region; rejected
+pixels fall through to earlier siblings or the enclosing input scope.
+Masks are stretched by nearest-pixel mapping and hit at coverage 128 or
+above. The kernel borrows the mask without copying: keep it allocated and
+unmodified until every snapshot generation using it is no longer queried.
+
+`rmgui_input_shape` filters pointer and wheel events before any element input call; use a rect enclosing all input regions for grouped elements. Sprite-sheet image buttons (`elements/image_button.h`) reuse button state and input, select REST/HOVER/PRESSED/DISABLED frames, composite filtered straight-alpha images, and derive a node's hit mask from the REST frame. They paint no label.
+
+`core/image.h` decodes trusted PNG bytes into straight-alpha RGBA8.
+`rmgui_image_paint` composites that framebuffer using an IMAGE snapshot's
+artwork placement and clips, with nearest-neighbour INTEGER_SCALE and
+filtered other fits, tint, and the intersection of rounded corners with an
+optional coverage shape. The showcase's IMAGES page displays embedded procedural PNGs, all four fits,
+soft alpha and cut-outs, transactional decode refusals and an interactive
+four-frame image button whose transparent corners are not clickable.
 
 ## The fastest way in
 
@@ -43,6 +62,22 @@ elements, then effects.
   it; its faces are linked in, so it runs from any directory.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`) for browsing in a browser.
+
+The showcase's SHAPES page has rounded, elliptical, hexagonal and concave
+star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /
+`rect hits` switches their borrowed masks on and off without changing the
+painted silhouettes. Counters record completed clicks, while transparent
+corner presses and captured releases outside a shape do not activate.
+`Disable shapes` demonstrates disabled faces and input refusal.
+
+The showcase's PATTERNS page pairs live zellige cell, grout and palette
+choices with shaped zellige and hatch swatches. Glass's premultiplied
+translucency shows the gradient beneath it. The compass, relief and depth
+controls light embossed/debossed hexagons, concave stars and labelled button
+plates; Turn cycles all eight light directions. Tiles and panel stages are
+cached until their parameters or scale change; the page is idle at rest.
+The CLI's `PATTERNS` receipt exposes the tile period, render counts and
+panel/plate pixel samples. Smaller sheets wrap the swatches and scroll.
 
 ## Docking
 

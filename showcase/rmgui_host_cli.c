@@ -563,6 +563,11 @@ static void receipt(void)
         (void)snprintf(line, sizeof line, "BD %s", backdrops);
         emit(line);
     }
+    target = rmgui_showcase_patterns_line();
+    if (target[0] != '\0') {
+        (void)snprintf(line, sizeof line, "PATTERNS %s", target);
+        emit(line);
+    }
     target = rmgui_showcase_target_line();
     if (target[0] != '\0') {
         (void)snprintf(line, sizeof line, "TARGET %s", target);
@@ -584,6 +589,11 @@ static void receipt(void)
     for (i = 0; i < rmgui_showcase_dock_count(); ++i) {
         (void)snprintf(line, sizeof line, "DOCK %s",
                        rmgui_showcase_dock_line(i));
+        emit(line);
+    }
+    for (i = 0; i < rmgui_showcase_shapes_count(); ++i) {
+        (void)snprintf(line, sizeof line, "SHAPE %s",
+                       rmgui_showcase_shapes_line(i));
         emit(line);
     }
     for (i = 0; i < rmgui_showcase_emit_count(); ++i) {
