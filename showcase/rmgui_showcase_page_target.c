@@ -1,5 +1,5 @@
 /*
- * rmgui_showcase_page_target.c — the TARGET experiment page: an admin
+ * rmgui_showcase_page_target.c — the TARGET topic: an admin
  * panel's "target and ban", built from icons and effects instead of
  * standard widgets. Every part is consumer code over the public surface;
  * the library supplies the shapes, blits, layers, motion and particles.
@@ -32,6 +32,7 @@
  * showcase clock and rmgui_showcase_seed.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -184,7 +185,7 @@ static struct {
 
 static int page_is_live(void)
 {
-    return g.ready && tg.entered && PAGES[g.page].hooks == &TARGET_PAGE;
+    return g.ready && tg.entered;
 }
 
 int rmgui_showcase_cursor_hidden(void)
@@ -516,9 +517,9 @@ static int chrome(const char *title, int pads[4])
 static int add_toolbar(int parent)
 {
     rmgui_layout_node_t window =
-        node_new(node_id(TAG_EXHIBIT, CELL_TOOLBAR), RMGUI_LAYOUT_NODE_KIND_VBOX);
+        node_new(node_id(TAG_TOPIC_TARGET, CELL_TOOLBAR), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_layout_node_t row =
-        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 2), RMGUI_LAYOUT_NODE_KIND_HBOX);
+        node_new(node_id(TAG_TOPIC_TARGET, CONTAINER_BASE + 2), RMGUI_LAYOUT_NODE_KIND_HBOX);
     size_t row_index = 0;
     int pads[4];
     int t;
@@ -536,7 +537,7 @@ static int add_toolbar(int parent)
         return -1;
     for (t = 0; t < TOOLS; ++t) {
         rmgui_layout_node_t icon =
-            node_new(node_id(TAG_EXHIBIT, (unsigned)t), RMGUI_LAYOUT_NODE_KIND_GRAPHIC);
+            node_new(node_id(TAG_TOPIC_TARGET, (unsigned)t), RMGUI_LAYOUT_NODE_KIND_GRAPHIC);
         icon.preferred_w = icon.preferred_h = dpx(ICON_CELL);
         icon.image_w = icon.image_h = dpx(ICON_ART);
         icon.image_fit = RMGUI_LAYOUT_IMAGE_FIT_CONTAIN;
@@ -550,7 +551,7 @@ static int add_toolbar(int parent)
 /* The Users window: one cell as large as its chrome around the rows. */
 static int add_users(int parent)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_EXHIBIT, CELL_USERS), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t node = node_new(node_id(TAG_TOPIC_TARGET, CELL_USERS), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_style_resolved_t rs;
     rmgui_size_t size;
     int names = 0;
@@ -576,7 +577,7 @@ static int add_users(int parent)
 
 static int add_scrim(void)
 {
-    rmgui_layout_node_t scrim = node_new(node_id(TAG_EXHIBIT, CELL_SCRIM), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t scrim = node_new(node_id(TAG_TOPIC_TARGET, CELL_SCRIM), RMGUI_LAYOUT_NODE_KIND_VBOX);
     scrim.align_h = scrim.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
     scrim.focusable = 1;
     return add_layer(&scrim, CELL_SCRIM, RMGUI_LAYOUT_OVERLAY_MODE_MODAL, 0u);
@@ -584,10 +585,10 @@ static int add_scrim(void)
 
 static int add_tooltip(int tool)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_EXHIBIT, CELL_TOOLTIP), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t node = node_new(node_id(TAG_TOPIC_TARGET, CELL_TOOLTIP), RMGUI_LAYOUT_NODE_KIND_VBOX);
     node.pad_l = node.pad_r = node.pad_t = node.pad_b = dpx(TOOLTIP_PAD);
     if (add_layer(&node, CELL_TOOLTIP, RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP,
-                  node_id(TAG_EXHIBIT, (unsigned)tool)) != 0)
+                  node_id(TAG_TOPIC_TARGET, (unsigned)tool)) != 0)
         return -1;
     return add_label((int)tg.nodes[CELL_TOOLTIP], text_slot(NULL, "%s", TOOL_TIPS[tool]), -1, 0,
                      0, NULL);
@@ -595,12 +596,12 @@ static int add_tooltip(int tool)
 
 static int build_target(int parent)
 {
-    rmgui_layout_node_t body = node_new(node_id(TAG_EXHIBIT, CELL_BODY), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t body = node_new(node_id(TAG_TOPIC_TARGET, CELL_BODY), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_layout_node_t row =
-        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 1), RMGUI_LAYOUT_NODE_KIND_HBOX);
+        node_new(node_id(TAG_TOPIC_TARGET, CONTAINER_BASE + 1), RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_layout_node_t readout =
-        node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t top = node_new(node_id(TAG_EXHIBIT, CELL_TOP), RMGUI_LAYOUT_NODE_KIND_FIXED);
+        node_new(node_id(TAG_TOPIC_TARGET, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t top = node_new(node_id(TAG_TOPIC_TARGET, CELL_TOP), RMGUI_LAYOUT_NODE_KIND_FIXED);
     size_t row_index = 0;
 
     if (!tg.entered && enter_target() != 0)
@@ -1484,5 +1485,6 @@ const char *rmgui_showcase_target_line(void)
     return g.line;
 }
 
-const page_hooks_t TARGET_PAGE = {build_target, paint_target, event_target, hotspots_target,
-                                  leave_target, advance_target, context_target, NULL};
+/* Targeting, bans and effects while entered; leave drops transient resources. */
+const page_hooks_t TARGET_TOPIC = {build_target, paint_target, event_target, hotspots_target,
+                                   leave_target, advance_target, context_target, NULL};

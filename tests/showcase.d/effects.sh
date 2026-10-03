@@ -1,6 +1,9 @@
-# effects.sh — the EFFECTS page (page 16), sourced by tests/showcase.sh with
+# effects.sh — the EFFECTS/PARTICLES view, sourced by tests/showcase.sh with
 # its helpers in scope. Every click on the page body emits the active burst
 # where it lands; the receipt's FX line reads the pools back.
+
+fx_page=$(page_of EFFECTS)
+[ -n "$fx_page" ] || fail "effects: no EFFECTS page"
 
 # effects <file> <n> <group> [<key>]: record of the n-th FX line;
 # live <file> <n> <pool>: that pool's live count.
@@ -12,8 +15,8 @@ live() {
 }
 # shellcheck disable=SC2046
 set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=body .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
-    "$out/receipt-16.txt")
-[ "$#" = 4 ] || fail "x-fx: page 16 publishes no body hotspot"
+    "$out/receipt-$fx_page.txt")
+[ "$#" = 4 ] || fail "x-fx: EFFECTS publishes no body hotspot"
 body_x=$1 body_y=$2 body_w=$3 body_h=$4
 # at <x%> <y%>: the sheet point that far into the page body
 at() {
@@ -42,7 +45,7 @@ for pick in "$@"; do
     point=$(at "${xy%,*}" "${xy#*,}")
     px=${point%,*} py=${point#*,}
     f=$out/x-fx-select-$burst.txt
-    show "x-fx-select-$burst" --page 16 --click "$burst" --advance 8000 --pointer "$point" \
+    show "x-fx-select-$burst" --page "$fx_page" --click "$burst" --advance 8000 --pointer "$point" \
         --sheet "$out/fx-empty.raw" --click "$point" --advance 16 --receipt \
         --sheet "$out/fx-busy.raw" --advance 8000 --receipt || fail "x-fx-select did not run"
     spawned=$(effects "$f" 1 last spawned)
@@ -67,7 +70,7 @@ done
 readout_point=$(at 80 30)
 margin_point=$(at 1 1)
 f=$out/x-fx-body.txt
-show x-fx-body --page 16 --click sparks --advance 8000 --click "$readout_point" \
+show x-fx-body --page "$fx_page" --click sparks --advance 8000 --click "$readout_point" \
     --receipt --advance 8000 --click "$margin_point" --receipt ||
     fail "x-fx-body did not run"
 [ "$(effects "$f" 1 last x),$(effects "$f" 1 last y)" = "$readout_point" ] &&
@@ -81,7 +84,7 @@ show x-fx-body --page 16 --click sparks --advance 8000 --click "$readout_point" 
 # own knobs. Catches a knob that swallows the click, one that emits with
 # the old value, and knobs shared by every burst.
 f=$out/x-fx-knob.txt
-set -- --page 16 --click sparks --advance 8000
+set -- --page "$fx_page" --click sparks --advance 8000
 for knob in count gravity drag spread shape blend; do
     set -- "$@" --click "$knob" --receipt --advance 8000
 done
@@ -90,7 +93,7 @@ i=0
 for choice in count:96 gravity:-300 drag:1200 spread:10 shape:DOT blend:OVER; do
     i=$((i + 1))
     knob=${choice%%:*} want=${choice#*:}
-    point=$(center_of "$out/receipt-16.txt" "hotspot=$knob page=16" | tr ' ' ',')
+    point=$(center_of "$out/receipt-$fx_page.txt" "hotspot=$knob page=$fx_page" | tr ' ' ',')
     [ -n "$point" ] && [ "$(effects "$f" "$i" burst)" = sparks ] &&
         [ "$(effects "$f" "$i" knobs "$knob")" = "$want" ] &&
         [ "$(effects "$f" "$i" last spawned)" = "$(effects "$f" "$i" knobs count)" ] &&
@@ -110,10 +113,10 @@ done
 point=$(at 35 38)
 px=${point%,*} py=${point#*,}
 for knob in count gravity drag spread shape blend; do
-    show "x-fx-param-$knob-a" --page 16 --seed 7 --click sparks --advance 8000 \
+    show "x-fx-param-$knob-a" --page "$fx_page" --seed 7 --click sparks --advance 8000 \
         --click "$knob" --advance 8000 --click "$point" --advance 40 --receipt \
         --sheet "$out/param-a.raw" &&
-        show "x-fx-param-$knob-b" --page 16 --seed 7 --click sparks --advance 8000 \
+        show "x-fx-param-$knob-b" --page "$fx_page" --seed 7 --click sparks --advance 8000 \
             --click "$knob" --advance 8000 --key enter --click "$point" --advance 40 \
             --receipt --sheet "$out/param-b.raw" ||
         fail "x-fx-param: $knob did not run"
@@ -138,7 +141,7 @@ rm -f "$out"/param-*.raw
 # it died, and the stars die too. Catches a second emission that never
 # fires, fires per frame, or fires more than once per shell.
 f=$out/x-fx-fireworks.txt
-show x-fx-fireworks --page 16 --click fireworks --advance 8000 --click "$(at 50 70)" \
+show x-fx-fireworks --page "$fx_page" --click fireworks --advance 8000 --click "$(at 50 70)" \
     --advance 600 --receipt --advance 300 --receipt --advance 3000 --receipt ||
     fail "x-fx-fireworks did not run"
 [ "$(live "$f" 1 fireworks)" = 3 ] && [ "$(live "$f" 1 stars)" = 0 ] &&
@@ -151,7 +154,7 @@ show x-fx-fireworks --page 16 --click fireworks --advance 8000 --click "$(at 50 
 # written past its capacity and a refusal not counted.
 point=$(at 40 40)
 f=$out/x-fx-pool.txt
-show x-fx-pool --page 16 --seed 7 --click "$point" --advance 16 --receipt \
+show x-fx-pool --page "$fx_page" --seed 7 --click "$point" --advance 16 --receipt \
     --click "$point" --click "$point" --advance 16 --receipt --advance 8000 --receipt ||
     fail "x-fx-pool did not run"
 [ "$(live "$f" 1 confetti)" = 160 ] && [ "$(effects "$f" 1 refused)" = 0 ] &&
@@ -167,16 +170,16 @@ show x-fx-pool --page 16 --seed 7 --click "$point" --advance 16 --receipt \
 # reseed, and a seed the particles ignore.
 point=$(at 50 50)
 for run in a b; do
-    show "x-fx-seed-$run" --page 16 --seed 7 --click glitter --click "$point" --advance 300 \
+    show "x-fx-seed-$run" --page "$fx_page" --seed 7 --click glitter --click "$point" --advance 300 \
         --sheet "$out/seed-$run.raw" || fail "x-fx-seed did not run"
 done
-show x-fx-seed-c --page 16 --seed 8 --click glitter --click "$point" --advance 300 \
+show x-fx-seed-c --page "$fx_page" --seed 8 --click glitter --click "$point" --advance 300 \
     --sheet "$out/seed-c.raw" || fail "x-fx-seed did not run"
 cmp -s "$out/seed-a.raw" "$out/seed-b.raw" && ! cmp -s "$out/seed-a.raw" "$out/seed-c.raw" ||
     fail "x-fx-seed: seed 7 painted two different sheets, or seed 8 painted seed 7's"
 rm -f "$out"/seed-*.raw
 f=$out/x-fx-seed.txt
-show x-fx-seed --page 16 --seed 7 --click "$point" --advance 300 --receipt --advance 8000 \
+show x-fx-seed --page "$fx_page" --seed 7 --click "$point" --advance 300 --receipt --advance 8000 \
     --seed 8 --click "$point" --advance 300 --receipt --advance 8000 \
     --seed 7 --click "$point" --advance 300 --receipt || fail "x-fx-seed did not run"
 d1=$(effects "$f" 1 digest)
@@ -190,10 +193,10 @@ d1=$(effects "$f" 1 digest)
 # entering under that scheme. Catches a colour cache keyed only on the
 # page's first emission, leaving old colours on a new surface.
 point=$(at 50 45)
-show x-fx-scheme-entered --scheme solarized-light --page 16 --seed 7 --click sparks \
+show x-fx-scheme-entered --scheme solarized-light --page "$fx_page" --seed 7 --click sparks \
     --advance 8000 --click "$point" --advance 8000 --click "$point" --advance 40 \
     --sheet "$out/fx-scheme-entered.raw" &&
-    show x-fx-scheme-switched --page 16 --seed 7 --click sparks --advance 8000 \
+    show x-fx-scheme-switched --page "$fx_page" --seed 7 --click sparks --advance 8000 \
         --click "$point" --advance 8000 --scheme solarized-light --click "$point" --advance 40 \
         --sheet "$out/fx-scheme-switched.raw" ||
     fail "x-fx-scheme did not run"
@@ -207,7 +210,7 @@ rm -f "$out"/fx-scheme-*.raw
 # (confetti) emits nothing while dragged. Catches a drag that emits nothing,
 # a spray outliving the press, and every burst spraying.
 f=$out/x-fx-drag.txt
-show x-fx-drag --page 16 --click sparks --advance 8000 --pointer "$(at 30 40)" --press \
+show x-fx-drag --page "$fx_page" --click sparks --advance 8000 --pointer "$(at 30 40)" --press \
     --advance 16 --receipt --pointer @60,0 --advance 50 --receipt --release --receipt \
     --pointer @20,0 --advance 25 --pointer @20,0 --advance 25 --receipt --advance 3000 \
     --receipt --click confetti --advance 8000 --pointer "$(at 30 40)" --press \
@@ -222,7 +225,7 @@ show x-fx-drag --page 16 --click sparks --advance 8000 --pointer "$(at 30 40)" -
 # x-fx-trail: with Trail on, pointer moves drop dots that fade; with it off
 # they drop none. Catches a trail that ignores its toggle or never fades.
 f=$out/x-fx-trail.txt
-show x-fx-trail --page 16 --click trail --pointer stage --advance 16 --pointer @40,0 \
+show x-fx-trail --page "$fx_page" --click trail --pointer stage --advance 16 --pointer @40,0 \
     --advance 16 --pointer @40,0 --advance 16 --receipt --advance 8000 --receipt \
     --click trail --pointer stage --advance 16 --pointer @40,0 --advance 16 --receipt ||
     fail "x-fx-trail did not run"
@@ -236,7 +239,7 @@ show x-fx-trail --page 16 --click trail --pointer stage --advance 16 --pointer @
 # across the shells' deaths. Catches emission per frame or per call, a
 # second emission at a frame boundary instead of the shell's death, and
 # integrators without fixed substeps.
-fx_script="--page 16 --click trail --click fireworks --click $(at 60 60) --click sparks
+fx_script="--page $fx_page --click trail --click fireworks --click $(at 60 60) --click sparks
     --pointer $(at 30 40) --press --advance 10 --pointer @40,0 --advance 7 --pointer @40,10"
 for split in "150:30 120" "900:733 1 166" "3000:1234 1766"; do
     whole=${split%%:*}
@@ -256,7 +259,7 @@ rm -f "$out"/fx-part-*.raw
 # pixel outside the body differs from the same run once every particle is
 # gone. Catches particles painted outside the page body.
 f=$out/x-fx-clip.txt
-show x-fx-clip --page 16 --click "$(at 3 5)" --click "$(at 97 5)" --advance 250 --receipt \
+show x-fx-clip --page "$fx_page" --click "$(at 3 5)" --click "$(at 97 5)" --advance 250 --receipt \
     --sheet "$out/clip-1.raw" --advance 8000 --sheet "$out/clip-0.raw" ||
     fail "x-fx-clip did not run"
 [ "$(effects "$f" 1 out)" -gt 0 ] ||
@@ -277,7 +280,7 @@ point=$(at 35 45)
 px=${point%,*} py=${point#*,}
 for scheme in gruvbox-dark:up solarized-light:down; do
     name=${scheme%:*}
-    show "x-fx-ink-$name" --scheme "$name" --page 16 --click sparks --advance 8000 \
+    show "x-fx-ink-$name" --scheme "$name" --page "$fx_page" --click sparks --advance 8000 \
         --pointer "$point" --advance 40 --sheet "$out/ink-0.raw" --click "$point" --advance 40 \
         --sheet "$out/ink-1.raw" || fail "x-fx-ink did not run"
     { cmp -l "$out/ink-0.raw" "$out/ink-1.raw" || true; } |
@@ -295,10 +298,27 @@ rm -f "$out"/ink-*.raw
 # x-fx-leave: leaving the page frees every slot and forgets the last burst.
 # Catches pools that outlive the page (and survive a rescale's leave).
 f=$out/x-fx-leave.txt
-show x-fx-leave --page 16 --click "$(at 50 50)" --advance 16 --page 0 --page 16 --receipt ||
+show x-fx-leave --page "$fx_page" --click "$(at 50 50)" --advance 16 --page 0 --page "$fx_page" --receipt ||
     fail "x-fx-leave did not run"
 [ "$(effects "$f" 1 box)" = none ] && [ "$(effects "$f" 1 last)" = none ] ||
     fail "x-fx-leave: re-entered, the page still holds $(effects "$f" 1 box) / $(effects "$f" 1 last)"
+
+# A hidden particle topic must neither publish pools nor keep an emitter awake.
+f=$out/x-fx-hidden.txt
+show x-fx-hidden --page "$fx_page" --click sparks --click trail --pointer stage \
+    --advance 16 --click page-view:1 --advance 100 --receipt ||
+    fail "x-fx-hidden did not run"
+! grep -q '^rmgui-showcase: FX ' "$f" &&
+    [ "$(field_of "$f" CLOCK 1 wake)" = 0 ] ||
+    fail "x-fx-hidden: hidden particles still publish a receipt or wake the host"
+f=$out/x-fx-reenter.txt
+show x-fx-reenter --page "$fx_page" --click sparks --click page-view:0 --key tab \
+    --pointer stage --press --pointer @40,0 --advance 16 --key enter \
+    --click page-view:0 --receipt ||
+    fail "x-fx-reenter did not run"
+[ "$(effects "$f" 1 box)" = none ] && [ "$(effects "$f" 1 last)" = none ] &&
+    [ "$(effects "$f" 1 wake)" = 0 ] ||
+    fail "x-fx-reenter: switching away left particle pools or a captured spray"
 
 # x-fx-scale: a burst is one physical size at every scale: the shockwave
 # ring (one speed on every angle, no gravity, no drag) at 200 spans twice
@@ -308,11 +328,11 @@ show x-fx-leave --page 16 --click "$(at 50 50)" --advance 16 --page 0 --page 16 
 at200() {
     echo "$((2 * body_x + 2 * body_w * $1 / 100)),$((2 * body_y + 2 * body_h * $2 / 100))"
 }
-show x-fx-scale-100 --page 16 --click shockwave --advance 8000 --click "$(at 45 50)" \
+show x-fx-scale-100 --page "$fx_page" --click shockwave --advance 8000 --click "$(at 45 50)" \
     --advance 200 --receipt || fail "x-fx-scale did not run"
-show x-fx-scale-200 --size 2360x1520 --scale 200 --page 16 --click shockwave --advance 8000 \
+show x-fx-scale-200 --size 2360x1520 --scale 200 --page "$fx_page" --click shockwave --advance 8000 \
     --click "$(at200 45 50)" --advance 200 --receipt || fail "x-fx-scale did not run"
-show x-fx-scale-rescaled --page 16 --click coins --click count --resize 2360x1520@200 \
+show x-fx-scale-rescaled --page "$fx_page" --click coins --click count --resize 2360x1520@200 \
     --click shockwave --advance 8000 --click "$(at200 45 50)" --advance 200 --receipt ||
     fail "x-fx-scale did not run"
 # shellcheck disable=SC2046
