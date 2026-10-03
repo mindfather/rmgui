@@ -114,7 +114,7 @@ void rmgui_image_paint(rmgui_fb_t *fb, const rmgui_fb_t *image,
     rmgui_rect_t art, cut, visible;
 
     if (!valid_fb(fb) || !valid_fb(image) || fb == image ||
-        fb->pixels == image->pixels || node == NULL || tint.a == 0)
+        fb->pixels == image->pixels || node == NULL || !node->visible || tint.a == 0)
         return;
     art = node->image_rect;
     if (art.w <= 0 || art.h <= 0)

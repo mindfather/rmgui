@@ -494,7 +494,7 @@ static void test_refusals(void)
         rmgui_image_paint(&image, &alias, &n, EVERYWHERE, WHITE);
         rmgui_image_paint(&fb, &image, &n, EVERYWHERE, (rmgui_color_t){255, 255, 255, 0});
         rmgui_image_paint(&fb, &image, &n, (rmgui_rect_t){0, 0, 0, 5}, WHITE);
-        memset(&hidden, 0, sizeof hidden);
+        hidden.visible = 0;
         rmgui_image_paint(&fb, &image, &hidden, EVERYWHERE, WHITE);
         no_art.image_rect.w = 0;
         rmgui_image_paint(&fb, &image, &no_art, EVERYWHERE, WHITE);
@@ -557,6 +557,59 @@ static void test_kernel_fits(void)
     rmgui_fb_free(&fb);
 }
 
+static void test_kernel_hidden_roots(void)
+{
+    static const rmgui_layout_node_kind_t kinds[] = {
+        RMGUI_LAYOUT_NODE_KIND_IMAGE, RMGUI_LAYOUT_NODE_KIND_GRAPHIC};
+    const rmgui_rect_t box = {2, 1, 4, 3};
+    rmgui_fb_t image, fb;
+    uint8_t saved[FB_W * FB_H * 4];
+    make_image(&image, box.w, box.h, 1);
+    assert(rmgui_fb_alloc(&fb, FB_W, FB_H) == 0);
+    for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; ++i) {
+        static rmgui_layout_t kernel;
+        rmgui_layout_node_t decl = {0};
+        const rmgui_layout_snapshot_node_t *node;
+        size_t root;
+        rmgui_layout_init(&kernel);
+        decl.id = 1;
+        decl.kind = kinds[i];
+        decl.image_w = image.width;
+        decl.image_h = image.height;
+        decl.image_fit = RMGUI_LAYOUT_IMAGE_FIT_STRETCH;
+        decl.hidden = 1;
+        assert(rmgui_layout_add_root(&kernel, &decl, &root) == 0);
+        assert(rmgui_layout_arrange(&kernel, root, box) == 0);
+        node = rmgui_layout_snapshot_node(&kernel, root);
+        assert(node != NULL && node->visible == 0);
+        assert(node->rect.w > 0 && node->rect.h > 0);
+        assert(node->clip.w > 0 && node->clip.h > 0);
+        assert(node->image_rect.w > 0 && node->image_rect.h > 0);
+        assert(node->image_clip.w > 0 && node->image_clip.h > 0);
+        reset(&fb);
+        memcpy(saved, fb.pixels, sizeof saved);
+        rmgui_image_paint(&fb, &image, node, EVERYWHERE, WHITE);
+        assert(memcmp(fb.pixels, saved, sizeof saved) == 0);
+
+        decl.hidden = 0;
+        assert(rmgui_layout_update(&kernel, root, &decl) == 0);
+        assert(rmgui_layout_arrange(&kernel, root, box) == 0);
+        node = rmgui_layout_snapshot_node(&kernel, root);
+        assert(node != NULL && node->visible == 1);
+        rmgui_image_paint(&fb, &image, node, EVERYWHERE, WHITE);
+        for (int y = 0; y < FB_H; ++y)
+            for (int x = 0; x < FB_W; ++x) {
+                const void *expected = inside(box, x, y)
+                    ? (const void *)pixel(&image, x - box.x, y - box.y)
+                    : (const void *)&BACKGROUND;
+                assert(memcmp(pixel(&fb, x, y), expected, 4) == 0);
+            }
+        rmgui_layout_reset(&kernel);
+    }
+    rmgui_fb_free(&image);
+    rmgui_fb_free(&fb);
+}
+
 static void digest(void)
 {
     rmgui_fb_t image, fb;
@@ -599,6 +652,7 @@ int main(int argc, char **argv)
     test_padded_cutouts();
     test_refusals();
     test_kernel_fits();
+    test_kernel_hidden_roots();
     puts("image_paint: all tests passed");
     return 0;
 }
