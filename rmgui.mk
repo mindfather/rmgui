@@ -17,16 +17,22 @@
 # nothing defines STBTT_WORK, so every call expands to the header's own
 # ((void)0) default and no build depends on them. Its implementation is
 # compiled once, with STBTT_STATIC, in rmgui/core/font.c, so no stbtt_
-# symbol leaves librmgui.a.
+# symbol leaves librmgui.a. vendor/stb/stb_image.h is stb_image v2.30 (MIT or
+# public domain, license at the end of the file), upstream commit
+# 013ac3beddff3dbffafd5177e7972067cd2b5083, file SHA-256
+# 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3,
+# unmodified. Its implementation is compiled once, with STB_IMAGE_STATIC and
+# only the PNG decoder, in rmgui/core/image.c, so no stbi_ symbol leaves
+# librmgui.a.
 
 # The version and ABI generation are spelled once, in rmgui/rmgui.h.
 
-# Library translation units: 27 core units (the version record among them),
-# 11 element units and 8 effect units.
+# Library translation units: 30 core units (the version record among them),
+# 18 element units and 8 effect units.
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
-    rmgui/core/mask.c \
+    rmgui/core/mask.c rmgui/core/image.c \
     rmgui/core/draw.c rmgui/core/draw_shapes.c \
     rmgui/core/font.c rmgui/core/font_text.c rmgui/core/font_measure.c \
     rmgui/core/font_draw.c \
@@ -62,7 +68,7 @@ RMGUI_SRCS = \
 RMGUI_PUBLIC_HEADERS = \
     rmgui/rmgui.h \
     rmgui/core/geom.h rmgui/core/input.h rmgui/core/fb.h rmgui/core/draw.h \
-    rmgui/core/mask.h \
+    rmgui/core/mask.h rmgui/core/image.h \
     rmgui/core/font.h rmgui/core/text.h \
     rmgui/core/style.h rmgui/core/style_schema.h \
     rmgui/core/scroll.h rmgui/core/layout.h \
@@ -80,7 +86,6 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/effects/particle.h \
     rmgui/effects/backdrop.h \
     rmgui/effects/pattern.h rmgui/effects/emboss.h \
-    rmgui/core/mask.h \
     rmgui/elements/chart_bars.h rmgui/elements/chart_flame.h \
     rmgui/elements/chart_heat.h \
     rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h

@@ -121,7 +121,8 @@ RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined
 RMGUI_WINDOWS_CFLAGS = $(RMGUI_CFLAGS) -DKDL_STATIC_LIB
 
 PACKAGE_INPUTS = rmgui/rmgui.h LICENSE vendor/ckdl/COPYING \
-                 vendor/stb/stb_truetype.h tools/stage-meta.sh rmgui.mk
+                 vendor/stb/stb_truetype.h vendor/stb/stb_image.h \
+                 tools/stage-meta.sh rmgui.mk
 
 N_LIB_OBJS = $(RMGUI_SRCS:%.c=$(N)/obj/%.o)
 N_CKDL_OBJS = $(CKDL_SRCS:%.c=$(N)/obj/%.o)
@@ -481,6 +482,22 @@ $(E)/tests/stb_provider.o: tests/stb_provider.c $(E_HEADERS)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
 	    -isystem vendor/stb -MMD -MP -c $< -o $@
 
+# The second stb_image provider, the same arrangement for the PNG decoder.
+$(N)/tests/stb_image_provider.o: tests/stb_image_provider.c $(N_HEADERS)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/stb \
+	    -MMD -MP -c $< -o $@
+
+$(W)/tests/stb_image_provider.o: tests/stb_image_provider.c $(W_HEADERS)
+	@mkdir -p $(@D)
+	$(WASM_CC) $(RMGUI_CFLAGS) -I$(W)/include -isystem vendor/stb \
+	    -MMD -MP -c $< -o $@
+
+$(E)/tests/stb_image_provider.o: tests/stb_image_provider.c $(E_HEADERS)
+	@mkdir -p $(@D)
+	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -I$(E)/include \
+	    -isystem vendor/stb -MMD -MP -c $< -o $@
+
 $(N)/test-consumer: $(N)/tests/consumer.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N)/tests/consumer.o $(N_LINK)
 
@@ -499,6 +516,9 @@ $(N)/test-faces: $(N)/tests/faces.o $(N)/librmgui.a $(N)/libckdl.a
 
 $(N)/test-stb-provider: $(N)/tests/stb_provider.o $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N)/tests/stb_provider.o $(N_LINK)
+
+$(N)/test-stb-image-provider: $(N)/tests/stb_image_provider.o $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) -o $@ $(N)/tests/stb_image_provider.o $(N_LINK)
 
 $(N)/test-conformance: $(N_CONFORMANCE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_CONFORMANCE_OBJS) $(N_LINK)
@@ -523,6 +543,7 @@ FX_ARGS_chart_plot = $(RMGUI_TEST_FONT)
 FX_TESTS += dock
 FX_TESTS += pattern
 FX_TESTS += emboss
+FX_TESTS += image_png
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a
@@ -533,6 +554,9 @@ $(W)/test-consumer.js: $(W)/tests/consumer.o $(W)/librmgui.a $(W)/libckdl.a Make
 
 $(W)/test-stb-provider.js: $(W)/tests/stb_provider.o $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_provider.o $(W_LINK)
+
+$(W)/test-stb-image-provider.js: $(W)/tests/stb_image_provider.o $(W)/librmgui.a $(W)/libckdl.a Makefile
+	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/stb_image_provider.o $(W_LINK)
 
 $(W)/test-conformance.js: $(W_CONFORMANCE_OBJS) $(W)/librmgui.a $(W)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W_CONFORMANCE_OBJS) $(W_LINK)
@@ -548,6 +572,10 @@ $(E)/test-consumer.js: $(E)/tests/consumer.o $(E)/librmgui.a $(E)/libckdl.a Make
 $(E)/test-stb-provider.js: $(E)/tests/stb_provider.o $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
 	    $(E)/tests/stb_provider.o $(E_LINK)
+
+$(E)/test-stb-image-provider.js: $(E)/tests/stb_image_provider.o $(E)/librmgui.a $(E)/libckdl.a Makefile
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
+	    $(E)/tests/stb_image_provider.o $(E_LINK)
 
 $(E)/test-conformance.js: $(E_CONFORMANCE_OBJS) $(E)/librmgui.a $(E)/libckdl.a Makefile
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
@@ -567,7 +595,8 @@ $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
 
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
-              $(N)/test-stb-provider $(N)/test-conformance \
+              $(N)/test-stb-provider $(N)/test-stb-image-provider \
+              $(N)/test-conformance \
               $(FX_TESTS:%=$(N)/test-%)
 	sh tests/headers.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' $(N)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
@@ -577,18 +606,21 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	$(N)/test-kernel
 	$(N)/test-faces $(RMGUI_TEST_FONT)
 	$(N)/test-stb-provider $(RMGUI_TEST_FONT)
+	$(N)/test-stb-image-provider
 	sh tests/conformance.sh $(N)/conformance $(N)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
 	$(foreach t,$(FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) && \
 	    $(N)/test-$(t) --digest $(FX_ARGS_$(t)) > $(N)/$(t).digest &&) true
 
 check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
+            $(W)/test-stb-image-provider.js \
             $(W)/test-conformance.js $(FX_TESTS:%=$(W)/test-%.js)
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS)' $(W)/include \
 	    $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(W)/librmgui.a
 	$(NODE) $(W)/test-consumer.js
 	$(NODE) $(W)/test-stb-provider.js $(RMGUI_TEST_FONT)
+	$(NODE) $(W)/test-stb-image-provider.js
 	sh tests/conformance.sh $(W)/conformance $(W)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(W)/test-conformance.js
@@ -598,13 +630,15 @@ check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
 	    cmp $(N)/$(t).digest $(W)/$(t).digest &&) true
 
 check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
-               $(E)/test-stb-provider.js $(E)/test-conformance.js \
+               $(E)/test-stb-provider.js $(E)/test-stb-image-provider.js \
+               $(E)/test-conformance.js \
                $(FX_TESTS:%=$(E)/test-%.js)
 	sh tests/headers.sh '$(WASM_CC)' '$(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS)' \
 	    $(E)/include $(RMGUI_PUBLIC_HEADERS)
 	sh tests/symbols.sh '$(WASM_NM)' $(E)/librmgui.a
 	$(NODE) $(E)/test-consumer.js
 	$(NODE) $(E)/test-stb-provider.js $(RMGUI_TEST_FONT)
+	$(NODE) $(E)/test-stb-image-provider.js
 	sh tests/conformance.sh $(E)/conformance $(E)/include/rmgui/style.h \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) \
 	    $(NODE) $(E)/test-conformance.js
@@ -815,7 +849,8 @@ showcase-win32: $(X)/rmgui-showcase-window.exe
 COMPILE_COMMAND_SRCS = $(CKDL_SRCS) $(RMGUI_SRCS) $(SHOWCASE_CLI_SRCS) \
                        showcase/window/rmgui_host_x11.c tests/window_probe.c \
                        tests/consumer.c tests/kernel.c tests/faces.c \
-                       tests/stb_provider.c $(CONFORMANCE_SRCS) \
+                       tests/stb_provider.c tests/stb_image_provider.c \
+                       $(CONFORMANCE_SRCS) \
                        $(FX_TESTS:%=tests/%.c)
 compile-commands: $(N_HEADERS)
 	sh tools/compile_commands.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' \
@@ -854,7 +889,9 @@ docs:
          $(X)/obj/showcase/window/rmgui_host_win32.d \
          $(M)/obj/showcase/window/rmgui_host_cocoa.d \
          $(N)/tests/consumer.d $(N)/tests/kernel.d $(N)/tests/faces.d \
-         $(N)/tests/stb_provider.d $(W)/tests/consumer.d \
-         $(W)/tests/stb_provider.d $(E)/tests/consumer.d \
-         $(E)/tests/stb_provider.d $(S)/tests/consumer.d \
+         $(N)/tests/stb_provider.d $(N)/tests/stb_image_provider.d \
+         $(W)/tests/consumer.d $(W)/tests/stb_provider.d \
+         $(W)/tests/stb_image_provider.d $(E)/tests/consumer.d \
+         $(E)/tests/stb_provider.d $(E)/tests/stb_image_provider.d \
+         $(S)/tests/consumer.d \
          $(foreach t,$(N) $(W) $(E) $(S),$(FX_TESTS:%=$(t)/tests/%.d))

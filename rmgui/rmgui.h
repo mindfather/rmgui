@@ -30,6 +30,13 @@
  * complete, already-validated TrueType bytes; the rasterizer (stb_truetype,
  * compiled private to the archive) is not hardened against hostile font data
  * and the byte length does not bound its reads (see font.h).
+ *
+ * Images are bytes-in too: rmgui_image_decode_png takes trusted PNG bytes
+ * and returns a straight-alpha RGBA8 framebuffer. The decoder (stb_image,
+ * compiled private to the archive) is not hardened against hostile data;
+ * the width, height and pixel-count caps of image.h bound only the declared
+ * image, not what a crafted compressed stream can make it allocate (see
+ * image.h).
  */
 #ifndef RMGUI_H
 #define RMGUI_H
@@ -37,6 +44,7 @@
 #include "geom.h"
 #include "input.h"
 #include "fb.h"
+#include "image.h"
 #include "draw.h"
 #include "mask.h"
 #include "font.h"
