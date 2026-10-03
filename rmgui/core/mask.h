@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "geom.h"
+#include "draw.h"
 
 /* Coverage at or above this value is "inside" for hit-testing. */
 #define RMGUI_MASK_HIT_MIN 128
@@ -60,5 +61,42 @@ uint8_t rmgui_mask_sample(const rmgui_mask_t *mask, rmgui_rect_t rect, int x, in
 
 /* 1 when rmgui_mask_sample is at least RMGUI_MASK_HIT_MIN, else 0. */
 int rmgui_mask_hit(const rmgui_mask_t *mask, rmgui_rect_t rect, int x, int y);
+
+/*
+ * Replace every coverage byte with a rounded rectangle filling the mask.
+ * radius is clamped to [0, 64] and half the shorter extent. Coverage uses
+ * draw.h's 16 x 16 sample grid, samples strictly inside the rounded edge,
+ * rounded to 0..255. Returns 0, or -1 unchanged for NULL or empty mask.
+ * The mask's storage is never reallocated.
+ */
+int rmgui_mask_rounded_rect(rmgui_mask_t *mask, int radius);
+
+/*
+ * Replace coverage with the inscribed ellipse. On draw.h's 16 x 16 sample
+ * grid, absolute distances from the centre divided by each semi-axis are
+ * rounded to Q16, halves up; samples whose squared distance is below one
+ * are inside. Coverage is rounded to 0..255. Returns 0, or -1 unchanged
+ * for NULL or empty mask. The mask's storage is never reallocated.
+ */
+int rmgui_mask_ellipse(rmgui_mask_t *mask);
+
+/*
+ * Replace coverage with rmgui_draw_aa_polygon's coverage in mask-local Q16
+ * coordinates: convex polygons of either winding, strict edge interiors;
+ * non-convex inputs produce the intersection of edge half-planes. Fewer
+ * than three points or collinear points produce an empty shape.
+ * Uses a temporary RGBA framebuffer, released before returning; never
+ * reallocates the mask. Returns 0, or -1 unchanged for NULL/empty mask,
+ * NULL points, count < 0, or temporary allocation failure.
+ */
+int rmgui_mask_polygon(rmgui_mask_t *mask, const rmgui_draw_point_t *points, int count);
+
+/*
+ * Replace coverage with src's alpha channel, stretched by nearest-pixel
+ * mapping (destination x, y reads x*src.width/mask.width, likewise y).
+ * Returns 0, or -1 unchanged for NULL or empty mask or src. Never
+ * reallocates the mask.
+ */
+int rmgui_mask_from_alpha(rmgui_mask_t *mask, const rmgui_fb_t *src);
 
 #endif /* RMGUI_MASK_H */

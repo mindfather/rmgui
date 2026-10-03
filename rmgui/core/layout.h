@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "geom.h"
+#include "mask.h"
 #include "layer.h"
 #include "scroll.h"
 #include "text.h"
@@ -162,6 +163,11 @@ typedef struct {
      * bytes, read at every arrangement until the node is updated or the
      * kernel reset. `font_px` is passed unchanged to the text callback. */
     const char *text;
+    /* Optional additional hit shape, stretched over the arranged rect.
+     * NULL preserves rounded-rect hits. Borrowed, never copied: the mask
+     * must remain allocated and unmodified and outlive every snapshot
+     * generation queried, including generations preceding an update. */
+    const rmgui_mask_t *shape;
     int font_px;
     /* Upper bounds, enabled per axis by RMGUI_LAYOUT_BOUND_W/_H in
      * `max_bound`. For BUTTON they bound the content box (padding and any
@@ -202,6 +208,8 @@ typedef struct { int parent, first_child, next_sibling; } rmgui_layout_links_t;
  * visible 0 and every other field zero. */
 typedef struct {
     uint64_t id;
+    /* Borrowed additional hit shape, stretched over rect; NULL means none. */
+    const rmgui_mask_t *shape;
     rmgui_rect_t rect;
     rmgui_rect_t clip;
     /* Bounds that painting through visual may cover; no extra clipping to
@@ -260,6 +268,7 @@ typedef struct {
 typedef struct {
     uint64_t id;
     const char *text;
+    const rmgui_mask_t *shape;
     int32_t preferred_w, preferred_h, min_w, min_h, max_w, max_h;
     int32_t image_w, image_h;
     int32_t measure_avail_w, measure_avail_h, measured_w, measured_h;
@@ -400,7 +409,9 @@ const rmgui_layout_snapshot_t *rmgui_layout_snapshot(const rmgui_layout_t *k);
 const rmgui_layout_snapshot_node_t *rmgui_layout_snapshot_node(const rmgui_layout_t *k,
                                                                size_t index);
 /* 1 when (x, y) is inside a visible node's arranged rounded rect and clip,
- * independent of its visual transform and raised paint ordering. */
+ * and its optional stretched shape hits (coverage >= RMGUI_MASK_HIT_MIN);
+ * 0 otherwise, including NULL node. Independent of visual transform and
+ * raised paint ordering. */
 int rmgui_layout_contains(const rmgui_layout_snapshot_node_t *node, int x, int y);
 /* The frontmost arranged node under (x, y) in the published generation:
  * inside the frontmost non-tooltip overlay when one is open, else under the

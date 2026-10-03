@@ -11,7 +11,7 @@ the library arranges and paints. Headers and archive agree when
 
 ## Module map
 
-    rmgui/core       geom, fb, draw, font, text, style(+schema,KDL),
+    rmgui/core       geom, fb, draw, mask, font, text, style(+schema,KDL),
                      layout kernel, scroll, focus, input, paint
     rmgui/effects    motion, element motion (+keyed store), layers,
                      particles, backdrops — built on core's fb/draw/geom
@@ -29,6 +29,14 @@ it turns a class's resolved motion (`rmgui_style_motion_resolved_t`)
 into a layer transform and shadow, and a dragged element's sway into a
 layer rotation. `rmgui.h` includes core, then
 elements, then effects.
+
+`core/mask.h` owns 8-bit coverage masks and provides rounded-rectangle,
+ellipse, convex-polygon and framebuffer-alpha generators. A layout node's
+optional `shape` intersects its rounded-rect and clip hit region; rejected
+pixels fall through to earlier siblings or the enclosing input scope.
+Masks are stretched by nearest-pixel mapping and hit at coverage 128 or
+above. The kernel borrows the mask without copying: keep it allocated and
+unmodified until every snapshot generation using it is no longer queried.
 
 ## The fastest way in
 

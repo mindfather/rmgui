@@ -26,6 +26,7 @@
 RMGUI_SRCS = \
     rmgui/core/version.c \
     rmgui/core/geom.c rmgui/core/fb.c \
+    rmgui/core/mask.c \
     rmgui/core/draw.c rmgui/core/draw_shapes.c \
     rmgui/core/font.c rmgui/core/font_text.c rmgui/core/font_measure.c \
     rmgui/core/font_draw.c \
@@ -60,6 +61,7 @@ RMGUI_SRCS = \
 RMGUI_PUBLIC_HEADERS = \
     rmgui/rmgui.h \
     rmgui/core/geom.h rmgui/core/input.h rmgui/core/fb.h rmgui/core/draw.h \
+    rmgui/core/mask.h \
     rmgui/core/font.h rmgui/core/text.h \
     rmgui/core/style.h rmgui/core/style_schema.h \
     rmgui/core/scroll.h rmgui/core/layout.h \

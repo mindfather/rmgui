@@ -150,6 +150,7 @@ static int entry_from(const rmgui_layout_t *k, const rmgui_layout_node_t *d,
     memset(e, 0, sizeof *e);
     e->id = d->id;
     e->text = d->text;
+    e->shape = d->shape;
     e->preferred_w = d->preferred_w; e->preferred_h = d->preferred_h;
     e->min_w = d->min_w; e->min_h = d->min_h;
     e->max_w = d->max_w; e->max_h = d->max_h;
@@ -314,7 +315,8 @@ int rmgui_layout_update(rmgui_layout_t *k, size_t index, const rmgui_layout_node
         node->fitted_anchor != fitted_id)
         return -1;
     if (intrinsic_equal(cur, &e) && !e.text && e.flags == cur->flags &&
-        e.corner_radius == cur->corner_radius && e.text_align == cur->text_align &&
+        e.corner_radius == cur->corner_radius && e.shape == cur->shape &&
+        e.text_align == cur->text_align &&
         visual_equal(&e.visual, &cur->visual))
         return 0;
     {
@@ -365,6 +367,7 @@ int rmgui_layout_node_get(const rmgui_layout_t *k, size_t index, rmgui_layout_no
     out->image_max_scale = e->image_max_scale;
     out->image_fit = (rmgui_layout_image_fit_t)e->image_fit;
     out->corner_radius = e->corner_radius;
+    out->shape = e->shape;
     out->text_align = (rmgui_layout_align_t)e->text_align;
     out->visual = e->visual;
     return 0;

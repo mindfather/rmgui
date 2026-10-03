@@ -38,6 +38,7 @@
 #include "input.h"
 #include "fb.h"
 #include "draw.h"
+#include "mask.h"
 #include "font.h"
 #include "text.h"
 #include "style.h"
