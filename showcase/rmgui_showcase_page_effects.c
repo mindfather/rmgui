@@ -1298,7 +1298,7 @@ void effects_view_reset(void)
     topic_views_reset(&views, 1);
 }
 
-static int build_page(int parent)
+static int effects_build_page(int parent)
 {
     if (topic_views_build(&views, parent) != 0)
         return -1;
@@ -1360,5 +1360,5 @@ static int command_page(int command)
 
 /* EFFECTS mounts and forwards only its selected topic. */
 const page_hooks_t EFFECTS_PAGE = {
-    build_page, paint_page, event_page, hotspots_page,
+    effects_build_page, paint_page, event_page, hotspots_page,
     leave_page, advance_page, context_page, command_page};

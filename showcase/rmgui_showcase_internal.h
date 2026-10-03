@@ -270,9 +270,9 @@ const char *bank_label(bank_t bank);
  * option and a list row are the same class, so LIST_ROW is on the DROPDOWN
  * page rather than on a page of its own. The gate extracts this mapping from
  * the receipt and requires every rmgui_style_class_t on exactly one page, so a
- * class added without a page is red by construction. Kernel and exhibit pages
- * host no class (class_count 0; `classes` unused). `kernel` is 1 exactly on
- * the PAGE_KIND_KERNEL row.
+ * class added without a page is red by construction. CHARTS is an exhibit
+ * hosting CHART; other exhibit and kernel rows have class_count 0.
+ * `kernel` is 1 exactly on PAGE_KIND_KERNEL. Bank is independent of kind.
  */
 typedef struct {
     const char *name;
@@ -775,8 +775,8 @@ extern const named_t WINDOW_FRAME_PART_NAMES[10];
 #define LIMIT_ROWS 61
 extern const limit_t LIMITS[LIMIT_ROWS];
 
-/* The page hooks (page_hooks_t), one row per page body. CLASS_PAGE serves
- * the eight class pages, KERNEL_PAGE the kernel page. */
+/* One root hook table per page. BUTTON composes CLASS_PAGE's live contract;
+ * CLASS_PAGE serves the other seven class pages. */
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t BUTTON_PAGE, DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE,
     SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE, MOTION_PAGE, EFFECTS_PAGE,
