@@ -1102,7 +1102,13 @@ const char *rmgui_showcase_charts_line(void)
 
 /* --------------------------------------------------------------- build */
 
-static int build_charts(int parent)
+/* The page's six containers, in the tree's order, and their node indices. */
+typedef struct {
+    size_t top, ghost, mid, heat, foot;
+} chart_rows_t;
+
+/* The body and its five rows under `parent`. */
+static int add_chart_rows(int parent, chart_rows_t *rows)
 {
     rmgui_layout_node_t body =
         node_new(node_id(TAG_EXHIBIT, CELL_BODY), RMGUI_LAYOUT_NODE_KIND_VBOX);
@@ -1116,32 +1122,7 @@ static int build_charts(int parent)
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 3), RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_layout_node_t foot =
         node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 4), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t plot =
-        node_new(node_id(TAG_EXHIBIT, CELL_PLOT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t ghost =
-        node_new(node_id(TAG_EXHIBIT, CELL_GHOST), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t spark =
-        node_new(node_id(TAG_EXHIBIT, CELL_SPARK), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t bars =
-        node_new(node_id(TAG_EXHIBIT, CELL_BARS), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t flame =
-        node_new(node_id(TAG_EXHIBIT, CELL_FLAME), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t candles =
-        node_new(node_id(TAG_EXHIBIT, CELL_CANDLES), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t heat =
-        node_new(node_id(TAG_EXHIBIT, CELL_HEAT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t run =
-        node_new(node_id(TAG_EXHIBIT, CELL_RUN), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-    rmgui_layout_node_t readout =
-        node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    size_t top_index, ghost_index, mid_index, heat_index, foot_index;
-    rmgui_style_resolved_t button_rs;
 
-    if (!ct.entered)
-        enter_charts();
-    memset(ct.built, 0, sizeof ct.built);
-    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &button_rs) != 0)
-        return -1;
     body.flex = 1;
     body.min_w = 0;
     body.gap = dpx(MARGIN);
@@ -1166,6 +1147,41 @@ static int build_charts(int parent)
     foot.gap = dpx(MARGIN);
     foot.min_w = 0;
     foot.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (add_cell(&body, parent, CELL_BODY) != 0 ||
+        node_append(&top, (int)ct.nodes[CELL_BODY], &rows->top) != 0 ||
+        node_append(&ghost_row, (int)ct.nodes[CELL_BODY], &rows->ghost) != 0 ||
+        node_append(&mid, (int)ct.nodes[CELL_BODY], &rows->mid) != 0 ||
+        node_append(&heat_row, (int)ct.nodes[CELL_BODY], &rows->heat) != 0 ||
+        node_append(&foot, (int)ct.nodes[CELL_BODY], &rows->foot) != 0)
+        return -1;
+    return 0;
+}
+
+/* The chart cells and the readout in the rows `rows`. */
+static int add_chart_cells(const chart_rows_t *rows)
+{
+    rmgui_layout_node_t plot =
+        node_new(node_id(TAG_EXHIBIT, CELL_PLOT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t ghost =
+        node_new(node_id(TAG_EXHIBIT, CELL_GHOST), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t spark =
+        node_new(node_id(TAG_EXHIBIT, CELL_SPARK), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t bars =
+        node_new(node_id(TAG_EXHIBIT, CELL_BARS), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t flame =
+        node_new(node_id(TAG_EXHIBIT, CELL_FLAME), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t candles =
+        node_new(node_id(TAG_EXHIBIT, CELL_CANDLES), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t heat =
+        node_new(node_id(TAG_EXHIBIT, CELL_HEAT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t run =
+        node_new(node_id(TAG_EXHIBIT, CELL_RUN), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    rmgui_layout_node_t readout =
+        node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_style_resolved_t button_rs;
+
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &button_rs) != 0)
+        return -1;
     plot.flex = 3;
     plot.min_w = 0;
     ghost.flex = 1;
@@ -1186,24 +1202,28 @@ static int build_charts(int parent)
     readout.min_w = 0;
     readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) +
                           2 * dpx(READOUT_PAD);
-    if (add_cell(&body, parent, CELL_BODY) != 0 ||
-        node_append(&top, (int)ct.nodes[CELL_BODY], &top_index) != 0 ||
-        node_append(&ghost_row, (int)ct.nodes[CELL_BODY], &ghost_index) != 0 ||
-        node_append(&mid, (int)ct.nodes[CELL_BODY], &mid_index) != 0 ||
-        node_append(&heat_row, (int)ct.nodes[CELL_BODY], &heat_index) != 0 ||
-        node_append(&foot, (int)ct.nodes[CELL_BODY], &foot_index) != 0 ||
-        add_cell(&plot, (int)top_index, CELL_PLOT) != 0 ||
-        add_cell(&spark, (int)top_index, CELL_SPARK) != 0 ||
-        add_cell(&ghost, (int)ghost_index, CELL_GHOST) != 0 ||
-        add_cell(&bars, (int)mid_index, CELL_BARS) != 0 ||
-        add_cell(&flame, (int)mid_index, CELL_FLAME) != 0 ||
-        add_cell(&candles, (int)mid_index, CELL_CANDLES) != 0 ||
-        add_cell(&heat, heat_index, CELL_HEAT) != 0 ||
-        add_cell(&run, heat_index, CELL_RUN) != 0 ||
-        add_chart_specimen((int)foot_index, dpx(150), dpx(64)) != 0 ||
-        add_cell(&readout, (int)foot_index, CELL_READOUT) != 0)
+    if (add_cell(&plot, (int)rows->top, CELL_PLOT) != 0 ||
+        add_cell(&spark, (int)rows->top, CELL_SPARK) != 0 ||
+        add_cell(&ghost, (int)rows->ghost, CELL_GHOST) != 0 ||
+        add_cell(&bars, (int)rows->mid, CELL_BARS) != 0 ||
+        add_cell(&flame, (int)rows->mid, CELL_FLAME) != 0 ||
+        add_cell(&candles, (int)rows->mid, CELL_CANDLES) != 0 ||
+        add_cell(&heat, (int)rows->heat, CELL_HEAT) != 0 ||
+        add_cell(&run, (int)rows->heat, CELL_RUN) != 0 ||
+        add_chart_specimen((int)rows->foot, dpx(150), dpx(64)) != 0 ||
+        add_cell(&readout, (int)rows->foot, CELL_READOUT) != 0)
         return -1;
     return 0;
+}
+
+static int build_charts(int parent)
+{
+    chart_rows_t rows;
+
+    if (!ct.entered)
+        enter_charts();
+    memset(ct.built, 0, sizeof ct.built);
+    return add_chart_rows(parent, &rows) != 0 || add_chart_cells(&rows) != 0 ? -1 : 0;
 }
 
 const page_hooks_t CHARTS_PAGE = {build_charts, paint_charts, event_charts,
