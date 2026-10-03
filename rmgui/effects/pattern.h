@@ -35,14 +35,18 @@ typedef struct {
  * Renders the star-and-cross zellige into `tile`, every pixel written.
  *
  * The pattern repeats on a square grid of cells, cell_px px on a side. A cell
- * holds an eight-pointed star centred on its top-left corner (two squares of
- * side cell_px / sqrt(2), one turned 45 degrees: its tips lie cell_px / 2
- * from its centre, so neighbouring stars touch tip to tip along the axes) and
+ * holds an eight-pointed star centred on its top-left corner (the area union
+ * of two squares of side cell_px / sqrt(2), one turned 45 degrees: its tips
+ * lie cell_px / 2 from its centre, so neighbouring stars touch tip to tip
+ * along the axes) and
  * a cross centred on its centre. The cross fills what four stars leave
  * around that centre: a square of side cell_px * (1 - sqrt(2)/2) (painted
  * `field`) with a pointed arm (painted `cross`) on each side. Every piece is
  * then drawn smaller by half of grout_px on all sides, so exactly grout_px
  * px of `grout` separates any two pieces, and nothing else is painted.
+ * Coverage counts the union of the star's inset squares on the integer
+ * 16 x 16 sample grid before rounding to 0..255; their overlap counts once.
+ * Rendering uses bounded row scratch, independent of tile size.
  *
  * tile.width and tile.height must each be a positive multiple of cell_px, at
  * most RMGUI_PATTERN_SIZE_MAX, so the tile is a whole number of cells and

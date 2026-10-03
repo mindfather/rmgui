@@ -1,14 +1,15 @@
 /*
  * pattern.c — the tileable pattern renderers of pattern.h.
  *
- * Each piece class is rasterized with the anti-aliased primitives of draw.h
- * in ADD mode into its own channel of the tile, so a pixel's byte for class
- * k is the coverage (0..255) the pieces of that class have of it. A resolve
- * pass then replaces every pixel by the premultiplied mix of the class
- * colours weighted by those coverages, the background taking what no class
- * covers. A piece is therefore never composited over another: a whole piece
- * is exactly its own colour at its own alpha and an edge pixel is an area
- * weighted mix, with no transparent seam where two pieces meet.
+ * Each piece class is rasterized into its own channel of the tile, so a
+ * pixel's byte for class k is the coverage (0..255) the pieces of that class
+ * have of it. Overlapping outlines of a piece are united on the sample grid
+ * before coverage is resolved. A resolve pass then replaces every pixel by
+ * the premultiplied mix of the class colours weighted by those coverages,
+ * the background taking what no class covers. A piece is therefore never
+ * composited over another: a whole piece is exactly its own colour at its
+ * own alpha and an edge pixel is an area weighted mix, with no transparent
+ * seam where two pieces meet.
  */
 #include "pattern.h"
 
@@ -16,6 +17,7 @@
 #include <string.h>
 
 #include "draw.h"
+#include "draw_math.h"
 
 /* Piece geometry is held in 1/256 px (the resolution of the AA primitives);
  * a Q16 position is that value shifted left by 8. */
@@ -142,13 +144,39 @@ static zellige_geometry_t zellige_geometry(int cell_px, int grout_px)
 
 static void draw_star(rmgui_fb_t *tile, int64_t cx, int64_t cy, const zellige_geometry_t *g)
 {
-    int64_t square[4][2] = {
-        {cx - g->h, cy - g->h}, {cx + g->h, cy - g->h},
-        {cx + g->h, cy + g->h}, {cx - g->h, cy + g->h}};
     int64_t diamond[4][2] = {
         {cx + g->rp, cy}, {cx, cy + g->rp}, {cx - g->rp, cy}, {cx, cy - g->rp}};
-    cover_polygon(tile, square, 4, CLASS_STAR);
-    cover_polygon(tile, diamond, 4, CLASS_STAR);
+    cover_polygon_t polygon = {NULL, (const int64_t (*)[2])diamond, 4, 1};
+    int first, end;
+    if (!clip_span(floor_div(cy - g->rp, FX_PER_PX),
+                   ceil_div(cy + g->rp, FX_PER_PX), tile->height, &first, &end))
+        return;
+
+    cover_row_t row;
+    cover_spans_t square;
+    cover_spans_clear(&row.out);
+    int64_t columns = (int64_t)tile->width * COVER_SUB;
+    for (int y = first; y < end; ++y) {
+        cover_polygon_spans(&row.in, &polygon, y, 0, columns);
+        cover_box_spans(&square, cx - g->h, cx + g->h, cy - g->h, cy + g->h,
+                        y, 0, columns);
+        /* Both spans are centred on cx: their hull is their sample union,
+         * including after clipping. No sample is counted twice. */
+        cover_spans_hull(&row.in, &square);
+        if (!cover_row_prepare(&row))
+            continue;
+        for (int64_t x = row.first; x < row.end;) {
+            int samples;
+            int64_t next = cover_run(&row, x, &samples);
+            uint8_t coverage = (uint8_t)((255 * samples + COVER_FULL / 2) / COVER_FULL);
+            uint8_t *px = tile->pixels + ((size_t)y * (size_t)tile->width + (size_t)x) *
+                                        RMGUI_FB_BYTES_PER_PIXEL;
+            /* grout_px >= 1 leaves more than one pixel between stars, so
+             * distinct stars cannot contribute to the same pixel. */
+            for (; x < next; ++x, px += RMGUI_FB_BYTES_PER_PIXEL)
+                px[CLASS_STAR] = coverage;
+        }
+    }
 }
 
 static void draw_cross(rmgui_fb_t *tile, int64_t cx, int64_t cy, const zellige_geometry_t *g)

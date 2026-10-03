@@ -171,6 +171,76 @@ static void check_zellige_symmetric(void)
     }
 }
 
+/* Direct point-in-square OR point-in-diamond, independent of the renderer's
+ * span rasterization. Coordinates are Q8; strict tests match the documented
+ * 16 x 16 grid. Nearest periodic centre handles all four tile corners. */
+static unsigned star_union_samples(int x, int y, int cell, int h, int rp)
+{
+    int period = cell * 256;
+    unsigned samples = 0;
+    for (int j = 0; j < 16; ++j) {
+        int dy = y * 256 + j * 16 + 8;
+        if (dy > period - dy)
+            dy = period - dy;
+        for (int i = 0; i < 16; ++i) {
+            int dx = x * 256 + i * 16 + 8;
+            if (dx > period - dx)
+                dx = period - dx;
+            samples += (dx < h && dy < h) || dx + dy < rp;
+        }
+    }
+    return samples;
+}
+
+/* ADD saturates the overlapping outlines (pixel 4,1 in cell16/grout2
+ * becomes 255 instead of 234); max of separately resolved coverages also
+ * fails where each outline contributes samples outside the other.
+ * Check every pixel, including concave joins, tips and wrapped corners,
+ * against a sample-union oracle with opaque and two translucent palettes.
+ * Non-star pieces match grout to isolate the star's weight and alpha. */
+static void check_zellige_star_union(void)
+{
+    /* Inset half-side and tip distance in Q8, rounded from the public
+     * geometry using sqrt(2)'s Q16 constants, not renderer span helpers. */
+    static const struct { int cell, grout, h, rp; } cases[] = {
+        {4, 1, 234, 331}, {7, 1, 506, 715}, {12, 1, 958, 1355},
+        {16, 2, 1192, 1686}, {21, 2, 1645, 2326}, {20, 5, 1170, 1655},
+        {40, 4, 3108, 4396}};
+    static const struct { rmgui_color_t star, other; } palettes[] = {
+        {{255, 255, 255, 255}, {0, 0, 0, 255}},
+        {{223, 71, 19, 117}, {31, 149, 239, 53}},
+        {{13, 211, 67, 37}, {229, 41, 157, 203}}};
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; ++c) {
+        for (size_t p = 0; p < sizeof palettes / sizeof palettes[0]; ++p) {
+            rmgui_color_t other = palettes[p].other;
+            rmgui_pattern_zellige_colors_t colors = {other, palettes[p].star, other, other};
+            int cell = cases[c].cell;
+            rmgui_fb_t tile = zellige_tile(cell, cell, cell, cases[c].grout, colors);
+            uint8_t star[4], grout[4];
+            expected_premultiplied(colors.star, star);
+            expected_premultiplied(other, grout);
+            int bad = 0;
+            for (int y = 0; y < cell; ++y) {
+                for (int x = 0; x < cell; ++x) {
+                    unsigned samples =
+                        star_union_samples(x, y, cell, cases[c].h, cases[c].rp);
+                    unsigned coverage = (samples * 255 + 128) / 256;
+                    uint8_t want[4];
+                    for (int ch = 0; ch < 4; ++ch)
+                        want[ch] = (uint8_t)((coverage * star[ch] +
+                                             (255 - coverage) * grout[ch] + 127) / 255);
+                    bad += memcmp(fb_px(&tile, x, y), want, 4) != 0;
+                }
+            }
+            char detail[80];
+            snprintf(detail, sizeof detail, "cell %d, grout %d, palette %lu, %d mismatches",
+                     cell, cases[c].grout, (unsigned long)p, bad);
+            expect(bad == 0, "star coverage is the sample-area union", detail);
+            rmgui_fb_free(&tile);
+        }
+    }
+}
+
 /* Cell 40, grout 4: the pieces sit where the doc comment puts them. Probes
  * (all in a 40 x 40 tile) are the star's centre and corner, the middle of
  * its axis arm and the inside of its diagonal tip, the cross's centre and
@@ -475,6 +545,7 @@ int main(int argc, char **argv)
     }
     check_zellige_periodic();
     check_zellige_symmetric();
+    check_zellige_star_union();
     check_zellige_geometry();
     check_zellige_grout_separates();
     check_zellige_grout_width();
@@ -485,7 +556,7 @@ int main(int argc, char **argv)
     check_hatch_refusals();
     if (failures != 0)
         return 1;
-    printf("pattern: zellige and hatch periodicity, symmetry, grout, translucency and refusal "
-           "contract PASS\n");
+    printf("pattern: zellige and hatch periodicity, symmetry, star union, grout, translucency "
+           "and refusal contract PASS\n");
     return 0;
 }
