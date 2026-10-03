@@ -1529,7 +1529,7 @@ awk '
                 p == e || e != c || f != 1) ? 1 : 0 }
 ' "$out/x-dock-boot.txt" || fail "x-dock: initial groups, order or active tab"
 grep -Eq '^rmgui-showcase: PAGE page=20 label=DOCKING ' "$out/receipt-boot.txt" &&
-    grep -Eq '^rmgui-showcase: PAGE page=22 label=ABOUT ' "$out/receipt-boot.txt" ||
+    grep -Eq '^rmgui-showcase: PAGE page=23 label=ABOUT ' "$out/receipt-boot.txt" ||
     fail "x-dock: ABOUT must be the final showcase page"
 # dock_headers <file>: in a one-receipt file every group shows one sole
 # header - a lone panel only its WINDOW title, several panels only TAB

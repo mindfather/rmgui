@@ -54,6 +54,15 @@ unmodified until every snapshot generation using it is no longer queried.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`) for browsing in a browser.
 
+The showcase's PATTERNS page pairs live zellige cell, grout and palette
+choices with shaped zellige and hatch swatches. Glass's premultiplied
+translucency shows the gradient beneath it. The compass, relief and depth
+controls light embossed/debossed hexagons, concave stars and labelled button
+plates; Turn cycles all eight light directions. Tiles and panel stages are
+cached until their parameters or scale change; the page is idle at rest.
+The CLI's `PATTERNS` receipt exposes the tile period, render counts and
+panel/plate pixel samples. Smaller sheets wrap the swatches and scroll.
+
 ## Docking
 
 `<rmgui/dock.h>` provides a caller-owned retained tree (up to

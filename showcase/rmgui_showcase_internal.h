@@ -778,7 +778,7 @@ extern const limit_t LIMITS[LIMIT_ROWS];
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE, SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE,
     DOCUMENT_PAGE, MOTION_PAGE, EFFECTS_PAGE, BACKDROPS_PAGE, TARGET_PAGE, CHARTS_PAGE,
-    DOCKING_PAGE, SHAPES_PAGE;
+    DOCKING_PAGE, SHAPES_PAGE, PATTERNS_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role

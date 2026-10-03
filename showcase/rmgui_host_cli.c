@@ -563,6 +563,11 @@ static void receipt(void)
         (void)snprintf(line, sizeof line, "BD %s", backdrops);
         emit(line);
     }
+    target = rmgui_showcase_patterns_line();
+    if (target[0] != '\0') {
+        (void)snprintf(line, sizeof line, "PATTERNS %s", target);
+        emit(line);
+    }
     target = rmgui_showcase_target_line();
     if (target[0] != '\0') {
         (void)snprintf(line, sizeof line, "TARGET %s", target);
