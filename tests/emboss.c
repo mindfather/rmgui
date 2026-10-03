@@ -413,7 +413,8 @@ static void check_stretched_outline(void)
         int hit = 0;
         for (double r = 20; r <= 33; r += 0.25) {
             int x = (int)floor(32 + r * cos(angle)), y = (int)floor(32 + r * sin(angle));
-            hit |= changed[y * 64 + x];
+            if (x >= 0 && x < 64 && y >= 0 && y < 64)
+                hit |= changed[y * 64 + x];
         }
         gaps += !hit;
     }
