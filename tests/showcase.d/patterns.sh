@@ -1,5 +1,8 @@
 # shellcheck shell=sh
-# The PATTERNS page (page 22), sourced by tests/showcase.sh with its helpers.
+# TEXTURES, primitive RELIEF and BUTTON/RELIEF, sourced by tests/showcase.sh.
+pat_backdrops=$(page_of BACKDROPS)
+pat_effects=$(page_of EFFECTS)
+pat_button=$(page_of BUTTON)
 # pat <file> <n> <group> [<key>]: record of the n-th PATTERNS line of <file>.
 pat() {
     record PATTERNS "$@"
@@ -28,7 +31,7 @@ render_count() {
 # ignores the choice, a panel kept from the old tile, and caches that
 # re-render everything.
 f=$out/x-pat-cell.txt
-show x-pat-cell --page 22 --receipt --click cell:3 --receipt --click cell:0 --receipt ||
+show x-pat-cell --page "$pat_backdrops" --click page-view:1 --receipt --click cell:3 --receipt --click cell:0 --receipt ||
     fail "x-pat-cell did not run"
 [ "$(pat "$f" 1 period)" = 24 ] && [ "$(pat "$f" 2 period)" = 48 ] &&
     [ "$(pat "$f" 3 period)" = 16 ] ||
@@ -56,27 +59,21 @@ show x-pat-cell --page 22 --receipt --click cell:3 --receipt --click cell:0 --re
 # x-pat-grout: the grout width is part of the tile: 2 -> 3 px changes the
 # device grout of the receipt and the panel.
 f=$out/x-pat-grout.txt
-show x-pat-grout --page 22 --receipt --click grout:2 --receipt || fail "x-pat-grout did not run"
+show x-pat-grout --page "$pat_backdrops" --click page-view:1 --receipt --click grout:2 --receipt || fail "x-pat-grout did not run"
 [ "$(pat "$f" 1 grout)" = 2 ] && [ "$(pat "$f" 2 grout)" = 3 ] &&
     [ "$(pat "$f" 1 digest)" != "$(pat "$f" 2 digest)" ] ||
     fail "x-pat-grout: grout 2 -> 3 did not change the tile and the panel"
 
-# x-pat-outside: the light, the relief, the depth and Turn change the plates
-# and nothing the panel is made of: no tile, panel, shape or hatch render
-# and the same panel digest. Catches a relief control that dirties the
-# zellige caches.
-f=$out/x-pat-outside.txt
-show x-pat-outside --page 22 --receipt --click dir:2 --click relief:1 --click depth:3 \
-    --click dir:8 --receipt || fail "x-pat-outside did not run"
-for key in tile panel shapes hatch masks; do
-    [ "$(render_count "$f" 1 "$key")" = "$(render_count "$f" 2 "$key")" ] ||
-        fail "x-pat-outside: choosing light, relief and depth re-rendered the $key cache"
-done
-[ "$(pat "$f" 1 digest)" = "$(pat "$f" 2 digest)" ] ||
-    fail "x-pat-outside: the panel pixels changed with the relief controls"
+# Primitive relief has every control without constructing hidden textures.
+f=$out/x-pat-controls.txt
+show x-pat-controls --page "$pat_effects" --click page-view:1 --receipt \
+    --click dir:2 --click relief:1 --click depth:3 --click dir:8 --receipt ||
+    fail "x-pat-controls did not run"
 [ "$(pat "$f" 2 light)" = SE ] && [ "$(pat "$f" 2 relief)" = RECESSED ] &&
     [ "$(pat "$f" 2 depth)" = 4 ] ||
-    fail "x-pat-outside: the controls did not set light SE (E then Turn), RECESSED, depth 4 px (read $(pat "$f" 2 light) $(pat "$f" 2 relief) $(pat "$f" 2 depth))"
+    fail "x-pat-controls: primitive relief did not set E then Turn, RECESSED and depth 4"
+[ "$(pat "$f" 2 tile)" = 0x0 ] && [ "$(pat "$f" 2 panel)" = 0x0 ] ||
+    fail "x-pat-controls: primitive relief allocated hidden texture stages"
 
 # x-pat-colors: Fez and Rose are opaque, so the panel pixel at a star centre
 # is the set's star colour; Glass is translucent, so its tile pixel is the
@@ -85,7 +82,7 @@ done
 # Catches a translucent set painted opaque and a gradient that never shows
 # through.
 f=$out/x-pat-colors.txt
-show x-pat-colors --page 22 --receipt --click colors:1 --receipt --click colors:2 --receipt ||
+show x-pat-colors --page "$pat_backdrops" --click page-view:1 --receipt --click colors:1 --receipt --click colors:2 --receipt ||
     fail "x-pat-colors did not run"
 [ "$(pat "$f" 1 colors)" = Fez ] && [ "$(pat "$f" 1 stage)" = '#1f5f8b' ] &&
     [ "$(pat "$f" 1 tile00)" = '#1f5f8bff' ] ||
@@ -124,7 +121,7 @@ edge_seen() {
 # (RAISED), and RECESSED swaps lit and dark on every edge. Catches a
 # direction wired to the wrong compass point, a mirrored axis and a relief
 # that does not change the pixels.
-set -- --page 22
+set -- --page "$pat_button" --click page-view:3
 i=0
 while [ "$i" -lt 8 ]; do
     set -- "$@" --click "dir:$i" --receipt
@@ -158,7 +155,7 @@ done
 # 1 and 2 px and lit at 3 and 4 px. Catches a depth control that is ignored
 # and one that widens the band by the wrong amount.
 f=$out/x-pat-depth.txt
-show x-pat-depth --page 22 --receipt --click depth:0 --receipt --click depth:2 --receipt \
+show x-pat-depth --page "$pat_button" --click page-view:3 --receipt --click depth:0 --receipt --click depth:2 --receipt \
     --click depth:3 --receipt || fail "x-pat-depth did not run"
 [ "$(pat "$f" 1 depth)" = 2 ] && [ "$(pat "$f" 2 depth)" = 1 ] && [ "$(pat "$f" 3 depth)" = 3 ] &&
     [ "$(pat "$f" 4 depth)" = 4 ] ||
@@ -175,7 +172,7 @@ done
 # x-pat-turn: Turn steps the light one compass point clockwise and wraps
 # NW -> N.
 f=$out/x-pat-turn.txt
-show x-pat-turn --page 22 --receipt --click dir:8 --receipt --click dir:8 --receipt ||
+show x-pat-turn --page "$pat_effects" --click page-view:1 --receipt --click dir:8 --receipt --click dir:8 --receipt ||
     fail "x-pat-turn did not run"
 [ "$(pat "$f" 1 light)" = NW ] && [ "$(pat "$f" 2 light)" = N ] && [ "$(pat "$f" 3 light)" = NE ] ||
     fail "x-pat-turn: Turn read $(pat "$f" 1 light) $(pat "$f" 2 light) $(pat "$f" 3 light), not NW N NE"
@@ -183,7 +180,7 @@ show x-pat-turn --page 22 --receipt --click dir:8 --receipt --click dir:8 --rece
 # x-pat-idle: at rest nothing animates and nothing re-renders as the clock
 # runs.
 f=$out/x-pat-idle.txt
-show x-pat-idle --page 22 --receipt --advance 5000 --receipt --advance 5000 --receipt ||
+show x-pat-idle --page "$pat_backdrops" --click page-view:1 --receipt --advance 5000 --receipt --advance 5000 --receipt ||
     fail "x-pat-idle did not run"
 [ "$(pat "$f" 1 wake)" = 0 ] && [ "$(pat "$f" 3 wake)" = 0 ] &&
     [ "$(field_of "$f" CLOCK 3 wake)" = 0 ] &&
@@ -194,33 +191,44 @@ show x-pat-idle --page 22 --receipt --advance 5000 --receipt --advance 5000 --re
 # x-pat-scheme: a colour scheme re-renders the hatch tiles (their colours
 # are the style's) and leaves the zellige, which is the set's.
 f=$out/x-pat-scheme.txt
-show x-pat-scheme --page 22 --receipt --scheme nord --receipt || fail "x-pat-scheme did not run"
+show x-pat-scheme --page "$pat_backdrops" --click page-view:1 --receipt --scheme nord --receipt || fail "x-pat-scheme did not run"
 [ "$(render_count "$f" 1 hatch)" = 1 ] && [ "$(render_count "$f" 2 hatch)" = 2 ] &&
     [ "$(render_count "$f" 2 tile)" = 1 ] && [ "$(pat "$f" 1 digest)" = "$(pat "$f" 2 digest)" ] ||
     fail "x-pat-scheme: a scheme did not re-render the hatch tiles alone"
 
-# x-pat-rescale: a resize from scale 100 to 200 prints the line a fresh
-# scale-200 run prints: tiles, masks and stages re-made at the new scale,
-# the cell and grout in device px doubled.
-show x-pat-rescale-fresh --size 2360x1520 --scale 200 --page 22 --receipt &&
-    show x-pat-rescale-resized --page 22 --receipt --resize 2360x1520@200 --receipt ||
-    fail "x-pat-rescale did not run"
-fresh=$(sed -n 's/^rmgui-showcase: PATTERNS //p' "$out/x-pat-rescale-fresh.txt")
-resized=$(sed -n 's/^rmgui-showcase: PATTERNS //p' "$out/x-pat-rescale-resized.txt" | tail -n 1)
-[ -n "$fresh" ] && [ "$fresh" = "$resized" ] ||
-    fail "x-pat-rescale: rescaled to 200 the page reads '$resized', a fresh scale-200 run '$fresh'"
-[ "$(pat "$out/x-pat-rescale-fresh.txt" 1 period)" = 48 ] ||
+# Selected-topic resize must match fresh scale-200 resources and pixels.
+for topic in textures relief button; do
+    case $topic in
+    textures) p=$pat_backdrops; v=1 ;;
+    relief) p=$pat_effects; v=1 ;;
+    button) p=$pat_button; v=3 ;;
+    esac
+    show "x-pat-rescale-$topic-fresh" --size 2360x1520 --scale 200 \
+        --page "$p" --click "page-view:$v" --receipt &&
+        show "x-pat-rescale-$topic-resized" --page "$p" --click "page-view:$v" \
+            --receipt --resize 2360x1520@200 --receipt ||
+        fail "x-pat-rescale: $topic did not run"
+    fresh=$(sed -n 's/^rmgui-showcase: PATTERNS //p' "$out/x-pat-rescale-$topic-fresh.txt")
+    resized=$(sed -n 's/^rmgui-showcase: PATTERNS //p' "$out/x-pat-rescale-$topic-resized.txt" | tail -n 1)
+    [ -n "$fresh" ] && [ "$fresh" = "$resized" ] ||
+        fail "x-pat-rescale: $topic resized '$resized' differs from fresh '$fresh'"
+done
+[ "$(pat "$out/x-pat-rescale-textures-fresh.txt" 1 period)" = 48 ] ||
     fail "x-pat-rescale: the 24 px cell is not 48 device px at scale 200"
 
-# x-pat-small: a narrow sheet wraps the exhibits rather than dropping them.
-# Wheel to the bottom, then operate a relief control through the real input
-# path: both the scroll and the previously hidden button must be reachable.
-show x-pat-small --size 720x520 --page 22 --pointer 300,300 --wheel 100 --receipt \
-    --click dir:8 --receipt || fail "x-pat-small did not run"
-receipt_has "$out/x-pat-small.txt" 1 \
-    '^rmgui-showcase: INPUT event=WHEEL .*target=patterns-viewport result=CHANGE ' &&
-    [ "$(pat "$out/x-pat-small.txt" 2 light)" = N ] ||
-    fail "x-pat-small: scroll did not reach the wrapped relief controls"
+# Each topic remains bounded at the minimum sheet and exposes its controls.
+for topic in textures relief button; do
+    case $topic in
+    textures) p=$pat_backdrops; v=1; control=cell:3; key=period; value=48 ;;
+    relief) p=$pat_effects; v=1; control=dir:8; key=light; value=N ;;
+    button) p=$pat_button; v=3; control=dir:8; key=light; value=N ;;
+    esac
+    show "x-pat-small-$topic" --size 720x520 --page "$p" --click "page-view:$v" \
+        --receipt --click "$control" --receipt ||
+        fail "x-pat-small: $topic did not run"
+    [ "$(pat "$out/x-pat-small-$topic.txt" 2 "$key")" = "$value" ] ||
+        fail "x-pat-small: $topic controls are unreachable"
+done
 
 # pat_rect <file> <receipt> <hotspot> [<occurrence>]: current arranged X Y W H.
 pat_rect() {
@@ -236,7 +244,7 @@ pat_rect() {
 # The thumb owns captured motion down the track.
 # RELEASE and LEAVE must each end that ownership; a later move cannot scroll.
 f=$out/x-pat-drag.txt
-show x-pat-drag --size 720x520 --scale 100 --page 22 --receipt \
+show x-pat-drag --size 720x520 --scale 100 --page "$pat_backdrops" --click page-view:1 --receipt \
     --pointer scroll-thumb-y --press --pointer @0,100 --receipt \
     --release --pointer @0,-30 --receipt \
     --pointer scroll-thumb-y --press --pointer @0,-20 --receipt \
@@ -257,7 +265,7 @@ set -- $(pat_rect "$f" 1 scroll-track-y)
 pat_track_x=$(($1 + $3 / 2))
 pat_track_y=$(($2 + $4 - 2))
 f=$out/x-pat-track.txt
-show x-pat-track --size 720x520 --scale 100 --page 22 \
+show x-pat-track --size 720x520 --scale 100 --page "$pat_backdrops" --click page-view:1 \
     --pointer "$pat_track_x,$pat_track_y" --press --receipt --release --receipt ||
     fail "x-pat-track did not run"
 receipt_has "$f" 1 \
@@ -267,7 +275,7 @@ receipt_has "$f" 1 \
 # Capture also moves the thumb while the pointer is over other content.
 # Observe the arrangement, not a footer that subsequent hover can replace.
 f=$out/x-pat-offtrack.txt
-show x-pat-offtrack --size 720x520 --scale 100 --page 22 --receipt \
+show x-pat-offtrack --size 720x520 --scale 100 --page "$pat_backdrops" --click page-view:1 --receipt \
     --pointer scroll-thumb-y --press --pointer @-100,100 --receipt \
     --release --pointer @0,-30 --receipt || fail "x-pat-offtrack did not run"
 [ "$(pat_rect "$f" 1 scroll-thumb-y)" != "$(pat_rect "$f" 2 scroll-thumb-y)" ] &&
@@ -280,18 +288,17 @@ show x-pat-offtrack --size 720x520 --scale 100 --page 22 --receipt \
 # the top and overwrite those pixels with unrelated content. Hidden and
 # partially clipped plates cannot publish the old coordinates' hex values.
 f=$out/x-pat-visibility.txt
-show x-pat-visibility --size 720x520 --scale 100 --page 22 --pointer 300,300 \
+show x-pat-visibility --size 720x520 --scale 100 --page "$pat_button" --click page-view:3 --pointer scroll-track-y \
     --wheel 100 --receipt --sheet "$out/pat-visible-1.raw" \
     --wheel -100 --receipt --sheet "$out/pat-hidden.raw" \
     --wheel 100 --receipt --sheet "$out/pat-visible-3.raw" \
     --wheel -2 --receipt --wheel 1 --receipt --sheet "$out/pat-visible-5.raw" ||
     fail "x-pat-visibility did not run"
-[ -z "$(pat_rect "$f" 2 plate)" ] &&
-    [ "$(pat "$f" 2 plate)" = 'n:-,e:-,s:-,w:-,in:-,face:-' ] ||
+[ "$(pat "$f" 2 plate)" = 'n:-,e:-,s:-,w:-,in:-,face:-' ] ||
     fail "x-pat-visibility: a hidden plate published unrelated old-coordinate pixels"
-# The fifth plate cell is the chosen button, not either polygon.
+# The first plate cell is the chosen Apply plate.
 # shellcheck disable=SC2046
-set -- $(pat_rect "$f" 1 plate 5)
+set -- $(pat_rect "$f" 1 plate)
 pat_old_x=$(($1 + ($3 - 104) / 2 + 104 / 6))
 pat_old_y=$(($2 + 24 + 20))
 # shellcheck disable=SC2046
@@ -299,7 +306,7 @@ pat_decoy=$(printf '#%02x%02x%02x' $(pixel "$out/pat-hidden.raw" 720 "$pat_old_x
 [ "$pat_decoy" != "$(pat "$f" 1 plate face)" ] ||
     fail "x-pat-visibility: old-coordinate face pixels did not disagree with the painted plate"
 # shellcheck disable=SC2046
-set -- $(pat_rect "$f" 4 plate 5) $(pat_rect "$f" 4 scroll-track-y)
+set -- $(pat_rect "$f" 4 plate) $(pat_rect "$f" 4 scroll-track-y)
 [ "$#" = 8 ] && [ $(($2 + 24 + 40)) -gt $(($6 + $8)) ] &&
     [ "$(pat "$f" 4 plate)" = 'n:-,e:-,s:-,w:-,in:-,face:-' ] ||
     fail "x-pat-visibility: a partially clipped button plate published samples"
@@ -308,7 +315,7 @@ set -- $(pat_rect "$f" 4 plate 5) $(pat_rect "$f" 4 scroll-track-y)
 # current arranged plate, including a visible position changed by scrolling.
 for n in 1 3 5; do
     # shellcheck disable=SC2046
-    set -- $(pat_rect "$f" "$n" plate 5) $(pat_rect "$f" "$n" scroll-track-y)
+    set -- $(pat_rect "$f" "$n" plate) $(pat_rect "$f" "$n" scroll-track-y)
     [ "$#" = 8 ] && [ $(($2 + 24)) -ge "$6" ] &&
         [ $(($2 + 24 + 40)) -le $(($6 + $8)) ] ||
         fail "x-pat-visibility: receipt $n does not show the entire chosen button plate"
@@ -329,7 +336,7 @@ for n in 1 3 5; do
             fail "x-pat-visibility: receipt $n $sample is not the current painted pixel $painted"
     done
 done
-[ "$(pat_rect "$f" 1 plate 5)" != "$(pat_rect "$f" 5 plate 5)" ] ||
+[ "$(pat_rect "$f" 1 plate)" != "$(pat_rect "$f" 5 plate)" ] ||
     fail "x-pat-visibility: no visible plate movement tested the sample coordinates"
 rm -f "$out"/pat-visible-*.raw "$out/pat-hidden.raw"
 

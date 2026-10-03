@@ -1,27 +1,10 @@
 /*
- * rmgui_showcase_page_patterns.c — the PATTERNS exhibit page: drawn textures
- * and relief. pattern.h renders tileable zellige and hatch, backdrop.h lays
- * a tile through a rounded panel or a coverage mask, and emboss.h lights the
- * edge of a mask. Part of the showcase host; see rmgui_showcase_internal.h.
- *
- * Three cards. ZELLIGE: one panel, a gradient ground with the rounded zellige
- * laid over it, and real BUTTON cells that choose the cell size, the grout
- * width and the colour set (one set is translucent, so the gradient shows
- * through the pieces). SHAPES: the same tile, and a hatch tile, laid through
- * a hexagon and a concave star, then two plain hatch swatches. RELIEF: a
- * hexagon, a star and a button plate embossed in the chosen light direction,
- * relief and depth, each beside the opposite relief.
- *
- * Every tile and every stage is rendered only when what it is made from
- * changes: the chosen parameters, the UI scale, the style (hatch colours) or
- * the size of the cell it fills. A stage is a premultiplied copy of one
- * exhibit made with the shaped tile painter into transparent pixels; it is
- * then put on the sheet with rmgui_backdrop_tile inside the node's clip, so
- * no painter writes outside the clip. The page holds no clock and no motion.
- * Its chosen parameters outlive the page; its pixel blocks and masks are
- * freed when the page is left.
+ * Texture and relief topics share bounded storage and persistent choices.
+ * Only the entered topic owns pixel blocks and masks; leave frees them.
+ * Tiles and stages are premultiplied and keyed by parameters, scale,
+ * style and geometry. Every painter respects the arranged node's clip.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -49,7 +32,7 @@ enum {
     CELL_CARD_RELIEF,
     CELL_VIEWPORT,
     CELL_COUNT,
-    /* Container ids: node_id(TAG_EXHIBIT, CONTAINER_BASE + n). */
+    /* Container ids follow the topic's painted cells. */
     CONTAINER_BASE = 64
 };
 #define SWATCHES 6
@@ -58,6 +41,8 @@ enum {
 
 /* Shapes: the masks the swatches and plates share. */
 enum { SHAPE_HEX, SHAPE_STAR, SHAPE_BUTTON, SHAPE_COUNT };
+
+enum { TOPIC_TEXTURES, TOPIC_RELIEF, TOPIC_RELIEF_BUTTON };
 
 /* Chosen values, by button index within the group. */
 static const int CELL_SIZES[4] = {16, 24, 32, 48};
@@ -150,6 +135,7 @@ typedef struct {
 /* The pixel blocks, masks and counters the page holds while it is shown. */
 static struct {
     int entered;
+    int topic;
     int built[CELL_COUNT];
     size_t nodes[CELL_COUNT];
     rmgui_button_t buttons[CONTROLS];
@@ -192,7 +178,13 @@ static int selection[PG_COUNT] = {1, 1, 0, 7, 0, 1};
 
 static int page_is_live(void)
 {
-    return g.ready && pt.entered && PAGES[g.page].hooks == &PATTERNS_PAGE;
+    return g.ready && pt.entered;
+}
+
+static uint64_t topic_id(unsigned cell)
+{
+    unsigned tag = pt.topic == TOPIC_TEXTURES ? TAG_TOPIC_TEXTURES : TAG_TOPIC_RELIEF;
+    return node_id(tag, cell + (pt.topic == TOPIC_RELIEF_BUTTON ? 512u : 0u));
 }
 
 static int group_of(int control)
@@ -419,26 +411,33 @@ static int make_star(rmgui_mask_t *mask, int side)
     return result;
 }
 
-/* The three shape masks at the scale in force. */
+/* Allocate only the masks demonstrated by the entered topic. */
 static int sync_masks(void)
 {
     int side = square_px();
+    int button = pt.topic == TOPIC_RELIEF_BUTTON;
 
-    if (pt.masks_scale == g.scale_percent && pt.shape_mask[SHAPE_HEX].coverage != NULL)
+    if (pt.masks_scale == g.scale_percent &&
+        pt.shape_mask[button ? SHAPE_BUTTON : SHAPE_HEX].coverage != NULL)
         return 0;
-    if (resize_mask(&pt.shape_mask[SHAPE_HEX], side, side) != 0 ||
-        resize_mask(&pt.shape_mask[SHAPE_STAR], side, side) != 0 ||
-        resize_mask(&pt.shape_mask[SHAPE_BUTTON], dpx(PLATE_BUTTON_W), dpx(PLATE_BUTTON_H)) != 0 ||
-        make_hexagon(&pt.shape_mask[SHAPE_HEX], side) != 0 ||
-        make_star(&pt.shape_mask[SHAPE_STAR], side) != 0 ||
-        SHOW(rmgui_mask_rounded_rect)(&pt.shape_mask[SHAPE_BUTTON], dpx(PLATE_RADIUS)) != 0) {
-        note_diagnostic("the patterns page could not build its shape masks");
-        return -1;
+    if (button) {
+        if (resize_mask(&pt.shape_mask[SHAPE_BUTTON], dpx(PLATE_BUTTON_W),
+                        dpx(PLATE_BUTTON_H)) != 0 ||
+            SHOW(rmgui_mask_rounded_rect)(&pt.shape_mask[SHAPE_BUTTON], dpx(PLATE_RADIUS)) != 0)
+            goto refused;
+    } else if (resize_mask(&pt.shape_mask[SHAPE_HEX], side, side) != 0 ||
+               resize_mask(&pt.shape_mask[SHAPE_STAR], side, side) != 0 ||
+               make_hexagon(&pt.shape_mask[SHAPE_HEX], side) != 0 ||
+               make_star(&pt.shape_mask[SHAPE_STAR], side) != 0) {
+        goto refused;
     }
     pt.masks_scale = g.scale_percent;
     ++pt.mask_version;
     ++pt.renders_masks;
     return 0;
+refused:
+    note_diagnostic("the entered topic could not build its shape masks");
+    return -1;
 }
 
 static uint32_t digest_of(const rmgui_fb_t *fb)
@@ -549,7 +548,7 @@ static int add_box(int parent, int cell, rmgui_layout_node_kind_t kind, int gap,
                    rmgui_layout_align_t align, unsigned flex, int pad)
 {
     rmgui_layout_node_t n = node_new(
-        node_id(TAG_EXHIBIT, cell >= 0 ? (unsigned)cell : CONTAINER_BASE + pt.serial++), kind);
+        topic_id(cell >= 0 ? (unsigned)cell : CONTAINER_BASE + pt.serial++), kind);
     size_t index = 0;
 
     n.gap = gap;
@@ -570,7 +569,7 @@ static int add_box(int parent, int cell, rmgui_layout_node_kind_t kind, int gap,
 /* A FIXED cell of w x h device px. */
 static int add_fixed(int parent, int cell, int w, int h)
 {
-    rmgui_layout_node_t n = node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t n = node_new(topic_id((unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
     n.preferred_w = w;
     n.preferred_h = h;
     return add_cell(&n, parent, cell);
@@ -579,7 +578,7 @@ static int add_fixed(int parent, int cell, int w, int h)
 static int add_button(int parent, int control, int min_w)
 {
     rmgui_layout_node_t n =
-        node_new(node_id(TAG_EXHIBIT, (unsigned)control), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+        node_new(topic_id((unsigned)control), RMGUI_LAYOUT_NODE_KIND_BUTTON);
     rmgui_style_resolved_t rs;
     int w;
 
@@ -652,7 +651,7 @@ static int add_zellige_card(int parent)
     int card = add_box(parent, CELL_CARD_ZELLIGE, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(CARD_GAP),
                        RMGUI_LAYOUT_ALIGN_STRETCH, 1, dpx(CARD_PAD));
     int col;
-    rmgui_layout_node_t panel = node_new(node_id(TAG_EXHIBIT, CELL_PANEL), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t panel = node_new(topic_id(CELL_PANEL), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t col_node;
 
     if (card < 0)
@@ -704,11 +703,13 @@ static int add_shapes_card(int parent)
 
 static int add_relief_card(int parent)
 {
-    int card = add_box(parent, CELL_CARD_RELIEF, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(CARD_GAP),
-                       RMGUI_LAYOUT_ALIGN_START, 0, dpx(CARD_PAD));
+    int card = add_box(parent, CELL_CARD_RELIEF, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(CARD_GAP),
+                       RMGUI_LAYOUT_ALIGN_STRETCH, 0, dpx(CARD_PAD));
     int col, plates, i;
+    int first = pt.topic == TOPIC_RELIEF_BUTTON ? 4 : 0;
+    int count = pt.topic == TOPIC_RELIEF_BUTTON ? 2 : 4;
 
-    if (card < 0 || set_wrap(card, RMGUI_LAYOUT_MAIN_ALIGN_START) != 0 || add_compass(card) != 0)
+    if (card < 0 || add_compass(card) != 0)
         return -1;
     col = add_box(card, -1, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP_PX),
                   RMGUI_LAYOUT_ALIGN_START, 0, 0);
@@ -716,35 +717,30 @@ static int add_relief_card(int parent)
         add_control_row(col, PG_RELIEF) != 0 || add_control_row(col, PG_DEPTH) != 0)
         return -1;
     plates = add_box(card, -1, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(ROW_GAP_PX),
-                     RMGUI_LAYOUT_ALIGN_START, 1, 0);
+                     RMGUI_LAYOUT_ALIGN_START, 0, 0);
     if (plates < 0 || set_wrap(plates, RMGUI_LAYOUT_MAIN_ALIGN_START) != 0)
         return -1;
-    for (i = 0; i < PLATES; ++i)
+    for (i = first; i < first + count; ++i)
         if (add_fixed(plates, CELL_PLATE + i, dpx(PLATE_CELL_W), dpx(SWATCH + SWATCH_LABEL_H)) != 0)
             return -1;
     return 0;
 }
 
-static int enter_patterns(void)
-{
-    memset(&pt, 0, sizeof pt);
-    pt.entered = 1;
-    return 0;
-}
-
 static uint16_t viewport_handle;
 
-/* The page scrolls rather than clip its exhibits at a small sheet. */
-static int build_patterns(int parent)
+/* Each topic scrolls independently at a small sheet. */
+static int build_topic(int parent, int topic)
 {
-    rmgui_layout_node_t viewport =
-        node_new(node_id(TAG_EXHIBIT, CELL_VIEWPORT), RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    rmgui_layout_node_t viewport;
     rmgui_scroll_t scroll;
-    size_t viewport_index = 0;
     int root;
 
-    if (!pt.entered && enter_patterns() != 0)
-        return -1;
+    if (!pt.entered) {
+        memset(&pt, 0, sizeof pt);
+        pt.entered = 1;
+        pt.topic = topic;
+    }
+    viewport = node_new(topic_id(CELL_VIEWPORT), RMGUI_LAYOUT_NODE_KIND_SCROLL);
     memset(pt.built, 0, sizeof pt.built);
     pt.serial = 0;
     memset(&scroll, 0, sizeof scroll);
@@ -758,13 +754,28 @@ static int build_patterns(int parent)
     viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (add_cell(&viewport, parent, CELL_VIEWPORT) != 0)
         return -1;
-    viewport_index = pt.nodes[CELL_VIEWPORT];
-    root = add_box((int)viewport_index, -1, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP),
+    root = add_box((int)pt.nodes[CELL_VIEWPORT], -1, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP),
                    RMGUI_LAYOUT_ALIGN_STRETCH, 1, 0);
-    if (root < 0 || add_zellige_card(root) != 0 || add_shapes_card(root) != 0 ||
-        add_relief_card(root) != 0)
+    if (root < 0)
         return -1;
-    return 0;
+    if (topic == TOPIC_TEXTURES)
+        return add_zellige_card(root) != 0 || add_shapes_card(root) != 0 ? -1 : 0;
+    return add_relief_card(root);
+}
+
+static int build_textures(int parent)
+{
+    return build_topic(parent, TOPIC_TEXTURES);
+}
+
+static int build_relief(int parent)
+{
+    return build_topic(parent, TOPIC_RELIEF);
+}
+
+static int build_relief_button(int parent)
+{
+    return build_topic(parent, TOPIC_RELIEF_BUTTON);
 }
 
 /* ------------------------------------------------------------- paint */
@@ -924,7 +935,7 @@ static void paint_plate(const rmgui_layout_snapshot_node_t *node, int cell)
 static void paint_patterns(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
-    if (!pt.entered || cell < 0 || cell >= CELL_COUNT)
+    if (!pt.entered || cell < 0 || cell >= CELL_COUNT || !pt.built[cell])
         return;
     if (cell < CONTROLS)
         paint_control(node, cell);
@@ -971,7 +982,7 @@ static int event_patterns(size_t index, int cell, const rmgui_input_t *in)
         note_result("patterns-viewport", r);
         return r.consumed;
     }
-    if (cell < 0 || cell >= CONTROLS)
+    if (cell < 0 || cell >= CONTROLS || !pt.built[cell])
         return 0;
     r = SHOW(rmgui_button_input)(&pt.buttons[cell], node_rect(index), in);
     note_result(PG_KIND[group_of(cell)], r);
@@ -1019,6 +1030,13 @@ static int hotspots_patterns(void)
 static void leave_patterns(void)
 {
     int i;
+    rmgui_scroll_t *scroll = pt.built[CELL_VIEWPORT]
+                                ? rmgui_layout_scroll_state(&g.kernel, viewport_handle) : NULL;
+
+    if (scroll != NULL) {
+        scroll->vertical.dragging = 0;
+        scroll->offset_y = 0;
+    }
 
     rmgui_fb_free(&pt.tile);
     rmgui_fb_free(&pt.hatch[0]);
@@ -1074,9 +1092,11 @@ const char *rmgui_showcase_patterns_line(void)
     plate_samples(plate, sizeof plate);
     (void)snprintf(
         g.line, sizeof g.line,
-        "cell=%d grout=%d colors=%s tile=%dx%d period=%d tile00=#%08lx light=%s relief=%s depth=%d "
+        "topic=%s cell=%d grout=%d colors=%s tile=%dx%d period=%d tile00=#%08lx light=%s relief=%s depth=%d "
         "panel=%dx%d stage=#%06lx probe=#%06lx digest=%08lx "
         "renders=tile:%u,panel:%u,shapes:%u,hatch:%u,masks:%u plate=%s moving=0 wake=%u heap=%zu",
+        pt.topic == TOPIC_TEXTURES ? "TEXTURES" :
+            pt.topic == TOPIC_RELIEF ? "RELIEF" : "RELIEF_BUTTON",
         pt.tile_key.cell_px, pt.tile_key.grout_px, SETS[selection[PG_COLORS]].name, pt.tile.width,
         pt.tile.height, pt.tile.width, (unsigned long)pixel_at(&pt.tile, 0, 0),
         name_tail(name_of(EMBOSS_DIRECTION_NAMES, DIRECTIONS,
@@ -1092,5 +1112,9 @@ const char *rmgui_showcase_patterns_line(void)
     return g.line;
 }
 
-const page_hooks_t PATTERNS_PAGE = {build_patterns, paint_patterns, event_patterns,
-                                    hotspots_patterns, leave_patterns, NULL, NULL, NULL};
+const page_hooks_t TEXTURES_TOPIC = {build_textures, paint_patterns, event_patterns,
+                                     hotspots_patterns, leave_patterns, NULL, NULL, NULL};
+const page_hooks_t RELIEF_TOPIC = {build_relief, paint_patterns, event_patterns,
+                                   hotspots_patterns, leave_patterns, NULL, NULL, NULL};
+const page_hooks_t RELIEF_BUTTON_TOPIC = {build_relief_button, paint_patterns, event_patterns,
+                                          hotspots_patterns, leave_patterns, NULL, NULL, NULL};
