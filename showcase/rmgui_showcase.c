@@ -42,6 +42,7 @@
  * the lifecycle; rmgui_showcase_internal.h names the units beside it.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -844,6 +845,7 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     if (install_preset() != 0)
         return -1;
     g.page = 0;
+    showcase_view_reset(g.page);
     g.group = 1; /* the live page's own template, not the shared tokens */
     g.hover_node = -1;
     g.press_node = -1;
