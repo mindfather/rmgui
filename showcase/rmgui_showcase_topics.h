@@ -54,6 +54,8 @@ void button_view_reset(void);
 void text_view_reset(void);
 void effects_view_reset(void);
 void backdrops_view_reset(void);
+/* Whether the SCENES topic is actually entered on BACKDROPS. */
+int backdrops_scenes_live(void);
 
 /* Child topics use entered-state liveness, never root-hook pointer equality. */
 extern const page_hooks_t BUTTON_PAGE, SHAPES_TOPIC, IMAGE_BUTTON_TOPIC;
