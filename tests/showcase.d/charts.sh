@@ -1,11 +1,13 @@
 # shellcheck shell=sh
-# The CHARTS page (page 19), sourced by tests/showcase.sh with its helpers
+# The CHARTS page, sourced by tests/showcase.sh with its helpers
 # (show, fail, field_of, center_of, pixel in scope; the runner carries
 # --quiet-check and --damage-check, so every run below also holds each
 # quiet pointer move to an unchanged sheet and every frame to the whole
 # repaint). The page boots warm — the plot, ghost strip, sparkline and a
 # full candle ring are populated before any Run click — and rests until
 # Run is on.
+charts_page=$(page_of CHARTS)
+
 # cg <file> <n> <key>: <key>= of the n-th CHARTS line of <file>
 cg() {
     field_of "$1" CHARTS "$2" "$3"
@@ -18,14 +20,14 @@ cg() {
 # columns paint inside the strip cell. Catches a page that boots empty and
 # only fills once Run is on.
 f=$out/x-charts-warm.txt
-show x-charts-warm --page 19 --sheet "$out/charts-boot.raw" --receipt ||
+show x-charts-warm --page "$charts_page" --sheet "$out/charts-boot.raw" --receipt ||
     fail "x-charts-warm did not run"
 n0=$(cg "$f" 1 samples)
 [ "$n0" -ge 96 ] || fail "x-charts-warm: the boot plot holds $n0 samples"
 [ "$(cg "$f" 1 moving)" = 0 ] || fail "x-charts-warm: the page runs at boot"
 [ "$(cg "$f" 1 wake)" = 0 ] || fail "x-charts-warm: the boot wake is $(cg "$f" 1 wake)"
 # shellcheck disable=SC2046
-set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=plot page=19 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' "$f" | sed -n 1p)
+set -- $(sed -n "s/^rmgui-showcase: HOT hotspot=plot page=$charts_page .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p" "$f" | sed -n 1p)
 [ "$#" = 4 ] || fail "x-charts-warm: no plot hotspot"
 [ "$(pixel "$out/charts-boot.raw" 1180 $(($1 + 6)) $(($2 + $4 - 24)))" != \
     "$(pixel "$out/charts-boot.raw" 1180 $(($1 + $3 - 2)) $(($2 + 2)))" ] ||
@@ -34,7 +36,7 @@ set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=plot page=19 .* rect=\([0-9]*\),
 # WARM_TICKS/GHOST_REDUCTION = 12 warm columns) holds a solid band; a
 # strip of nothing is the class box at every probe.
 # shellcheck disable=SC2046
-set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=ghost page=19 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' "$f" | sed -n 1p)
+set -- $(sed -n "s/^rmgui-showcase: HOT hotspot=ghost page=$charts_page .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p" "$f" | sed -n 1p)
 [ "$#" = 4 ] || fail "x-charts-warm: no ghost hotspot"
 band=0
 for gdx in 0 8; do
@@ -56,7 +58,7 @@ done
 # moved. Catches a page that never advances, one that advances more than
 # one sample per tick, and a painter that leaks past its cell.
 f=$out/x-charts-live.txt
-show x-charts-live --page 19 --sheet "$out/charts-t0.raw" --click run \
+show x-charts-live --page "$charts_page" --sheet "$out/charts-t0.raw" --click run \
     --advance 512 --receipt \
     --sheet "$out/charts-t16.raw" --advance 32 --receipt --advance 32 --receipt ||
     fail "x-charts-live did not run"
@@ -68,7 +70,7 @@ n3=$(cg "$f" 3 samples)
 ! cmp -s "$out/charts-t0.raw" "$out/charts-t16.raw" ||
     fail "x-charts-live: 16 ticks painted the same sheet as boot"
 # shellcheck disable=SC2046
-set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=plot page=19 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' "$f" | sed -n 1p)
+set -- $(sed -n "s/^rmgui-showcase: HOT hotspot=plot page=$charts_page .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p" "$f" | sed -n 1p)
 [ "$#" = 4 ] || fail "x-charts-live: no plot hotspot"
 gx=$(($1 + $3 + 2))
 gy=$(($2 + $4 / 2))
@@ -85,7 +87,7 @@ gy=$(($2 + $4 / 2))
 # paints somewhere else than the reported sample, and a hit that survives
 # the pointer leaving.
 f=$out/x-charts-hit.txt
-show x-charts-hit --page 19 --click run --advance 128 --sheet "$out/charts-rest.raw" \
+show x-charts-hit --page "$charts_page" --click run --advance 128 --sheet "$out/charts-rest.raw" \
     --pointer plot --receipt --sheet "$out/charts-hover.raw" \
     --pointer readout --receipt || fail "x-charts-hit did not run"
 hit=$(cg "$f" 1 hit)
@@ -108,7 +110,7 @@ hy=${1#*,}
 # frame's share ("render 30%"). Catches a flame hit test that disagrees
 # with the painted layout and a hover that highlights nothing.
 f=$out/x-charts-flame.txt
-show x-charts-flame --page 19 --click run --advance 128 --sheet "$out/flame-rest.raw" \
+show x-charts-flame --page "$charts_page" --click run --advance 128 --sheet "$out/flame-rest.raw" \
     --pointer flame-root --receipt --sheet "$out/flame-root.raw" \
     --pointer flame-child --receipt --sheet "$out/flame-child.raw" ||
     fail "x-charts-flame did not run"
@@ -117,7 +119,7 @@ show x-charts-flame --page 19 --click run --advance 128 --sheet "$out/flame-rest
 [ "$(cg "$f" 2 frame)" = 1 ] ||
     fail "x-charts-flame: the first child's cell hit frame $(cg "$f" 2 frame)"
 # shellcheck disable=SC2046
-set -- $(center_of "$f" "hotspot=flame-root page=19")
+set -- $(center_of "$f" "hotspot=flame-root page=$charts_page")
 [ "$#" = 2 ] || fail "x-charts-flame: no flame-root hotspot"
 [ "$(pixel "$out/flame-rest.raw" 1180 "$1" "$2")" != \
     "$(pixel "$out/flame-root.raw" 1180 "$1" "$2")" ] ||
@@ -125,7 +127,7 @@ set -- $(center_of "$f" "hotspot=flame-root page=19")
 # The three depths paint three different colours down one column through
 # the root's span (root, a child, a grandchild of it).
 # shellcheck disable=SC2046
-set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=flame page=19 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' "$f" | sed -n 1p)
+set -- $(sed -n "s/^rmgui-showcase: HOT hotspot=flame page=$charts_page .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p" "$f" | sed -n 1p)
 [ "$#" = 4 ] || fail "x-charts-flame: no flame hotspot"
 d0=$(pixel "$out/flame-rest.raw" 1180 $(($1 + $3 / 8)) $(($2 + $4 / 6)))
 d1=$(pixel "$out/flame-rest.raw" 1180 $(($1 + $3 / 8)) $(($2 + $4 / 2)))
@@ -140,7 +142,7 @@ d2=$(pixel "$out/flame-rest.raw" 1180 $(($1 + $3 / 16)) $(($2 + 5 * $4 / 6)))
 # declaration. Catches a ring that never drifts and a colour rule that
 # flipped.
 f=$out/x-charts-candles.txt
-show x-charts-candles --page 19 --click run --advance 512 --receipt \
+show x-charts-candles --page "$charts_page" --click run --advance 512 --receipt \
     --sheet "$out/candles-a.raw" \
     --advance 512 --receipt --advance 512 --receipt --sheet "$out/candles-b.raw" ||
     fail "x-charts-candles did not run"
@@ -176,7 +178,7 @@ set -- $(pixel "$out/candles-b.raw" 1180 "$dx" "$dy")
 # life, so nothing but the active candle moves inside the cell. Catches a
 # wick that never grows and a view that remaps the frozen ring.
 f=$out/x-charts-wick.txt
-show x-charts-wick --page 19 --click run --advance 512 --receipt \
+show x-charts-wick --page "$charts_page" --click run --advance 512 --receipt \
     --sheet "$out/wick-a.raw" --advance 160 --receipt \
     --sheet "$out/wick-b.raw" --advance 160 --receipt ||
     fail "x-charts-wick did not run"
@@ -186,7 +188,7 @@ a3=$(cg "$f" 3 active)
 [ "$a1" = 0 ] && [ "$a2" -gt "$a1" ] && [ "$a3" -ge "$a2" ] ||
     fail "x-charts-wick: the active wick range went $a1 $a2 $a3, not growing from 0"
 # shellcheck disable=SC2046
-set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=candles page=19 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' "$f" | sed -n 1p)
+set -- $(sed -n "s/^rmgui-showcase: HOT hotspot=candles page=$charts_page .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p" "$f" | sed -n 1p)
 [ "$#" = 4 ] || fail "x-charts-wick: no candles hotspot"
 cx=$1
 cy=$2
@@ -230,7 +232,7 @@ done
 # dirties cells nothing told it to change, and a page that repaints on
 # moves that changed nothing.
 f=$out/x-charts-quiet.txt
-show x-charts-quiet --page 19 --click run --advance 128 --pointer 10,300 --receipt \
+show x-charts-quiet --page "$charts_page" --click run --advance 128 --pointer 10,300 --receipt \
     --sheet "$out/charts-q0.raw" --pointer plot --receipt \
     --sheet "$out/charts-q1.raw" --pointer readout --receipt \
     --sheet "$out/charts-q2.raw" --pointer 4,4 --quiet-counts --damage-counts ||
@@ -239,19 +241,19 @@ show x-charts-quiet --page 19 --click run --advance 128 --pointer 10,300 --recei
     [ "$(field_of "$f" DAMAGE 1 frames)" -ge 6 ] ||
     fail "x-charts-quiet: the sweep made no verified frames ($(grep -E 'QUIET|DAMAGE' "$f" | tr '\n' ' '))"
 # shellcheck disable=SC2046
-set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=plot page=19 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' "$f" | sed -n 1p)
+set -- $(sed -n "s/^rmgui-showcase: HOT hotspot=plot page=$charts_page .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p" "$f" | sed -n 1p)
 [ "$#" = 4 ] || fail "x-charts-quiet: no plot hotspot"
 gx=$(($1 + $3 + 2))
 gy=$(($2 + $4 / 2))
 # shellcheck disable=SC2046
-set -- $(sed -n 's/^rmgui-showcase: HOT hotspot=readout page=19 .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' "$f" | sed -n 1p)
+set -- $(sed -n "s/^rmgui-showcase: HOT hotspot=readout page=$charts_page .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p" "$f" | sed -n 1p)
 [ "$#" = 4 ] || fail "x-charts-quiet: no readout hotspot"
 ry=$(($2 + 12))
-for at in "ghost $(center_of "$f" 'hotspot=ghost page=19')" \
-    "spark $(center_of "$f" 'hotspot=spark page=19')" \
-    "bars $(center_of "$f" 'hotspot=bars page=19')" \
-    "candles $(center_of "$f" 'hotspot=candles page=19')" \
-    "heat $(center_of "$f" 'hotspot=heat page=19')"; do
+for at in "ghost $(center_of "$f" "hotspot=ghost page=$charts_page")" \
+    "spark $(center_of "$f" "hotspot=spark page=$charts_page")" \
+    "bars $(center_of "$f" "hotspot=bars page=$charts_page")" \
+    "candles $(center_of "$f" "hotspot=candles page=$charts_page")" \
+    "heat $(center_of "$f" "hotspot=heat page=$charts_page")"; do
     name=${at%% *}
     # shellcheck disable=SC2086
     set -- $at
