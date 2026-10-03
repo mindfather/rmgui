@@ -182,8 +182,6 @@ static struct {
     unsigned shape_mask_version[SHAPED_SWATCHES];
 
     unsigned renders_tile, renders_panel, renders_shapes, renders_hatch, renders_masks;
-    rmgui_rect_t plate; /* the chosen-relief button plate as last painted */
-    int plate_valid;
 } pt;
 
 /* The chosen button of each group. It outlives the page: Cell 24, Grout 2,
@@ -854,6 +852,15 @@ static rmgui_rect_t square_in(const rmgui_layout_snapshot_node_t *node)
     return (rmgui_rect_t){node->rect.x + (node->rect.w - side) / 2, node->rect.y, side, side};
 }
 
+static rmgui_rect_t button_plate_rect(const rmgui_layout_snapshot_node_t *node)
+{
+    int w = dpx(PLATE_BUTTON_W);
+    int h = dpx(PLATE_BUTTON_H);
+
+    return (rmgui_rect_t){node->rect.x + (node->rect.w - w) / 2,
+                          node->rect.y + (square_px() - h) / 2, w, h};
+}
+
 static void paint_plain_swatch(const rmgui_layout_snapshot_node_t *node, int which)
 {
     rmgui_rect_t r = square_in(node);
@@ -896,12 +903,8 @@ static void paint_plate(const rmgui_layout_snapshot_node_t *node, int cell)
 
     if (sync_masks() != 0)
         return;
-    if (shape == SHAPE_BUTTON) {
-        int w = dpx(PLATE_BUTTON_W);
-        int h = dpx(PLATE_BUTTON_H);
-        r = (rmgui_rect_t){node->rect.x + (node->rect.w - w) / 2, node->rect.y + (square_px() - h) / 2,
-                           w, h};
-    }
+    if (shape == SHAPE_BUTTON)
+        r = button_plate_rect(node);
     SHOW(rmgui_mask_fill)(&g.fb, r, node->clip, &pt.shape_mask[shape],
                           opaque(g.style.colors.raised));
     SHOW(rmgui_draw_emboss)(&g.fb, r, &pt.shape_mask[shape], emboss_depth_px(), light_direction(),
@@ -912,10 +915,6 @@ static void paint_plate(const rmgui_layout_snapshot_node_t *node, int cell)
         rmgui_paint_text(&g.fb, &g.font, r, node->clip, r.x + (r.w - w) / 2,
                          r.y + (r.h - rmgui_font_line_height(rs.font_px)) / 2, label, strlen(label),
                          rs.font_px, rs.text);
-        if (which == 0) {
-            pt.plate = r;
-            pt.plate_valid = 1;
-        }
     }
     put_text_centred(node, node->rect.y + square_px() + dpx(2),
                      name_tail(named(EMBOSS_RELIEF_NAMES, 2, (int)relief), RELIEF_PREFIX),
@@ -967,7 +966,7 @@ static int event_patterns(size_t index, int cell, const rmgui_input_t *in)
 
     if (!pt.entered)
         return 0;
-    if (in->kind == RMGUI_INPUT_KIND_WHEEL) {
+    if (in->kind == RMGUI_INPUT_KIND_WHEEL || cell == CELL_VIEWPORT) {
         r = SHOW(rmgui_scroll_input)(rmgui_layout_scroll_state(&g.kernel, viewport_handle), in);
         note_result("patterns-viewport", r);
         return r.consumed;
@@ -996,6 +995,7 @@ static int push_node(const char *kind, const char *label, int cell)
 static int hotspots_patterns(void)
 {
     int c, i;
+    const rmgui_scroll_t *scroll = rmgui_layout_scroll_state(&g.kernel, viewport_handle);
 
     for (c = 0; c < CONTROLS; ++c)
         if (push_node(PG_KIND[group_of(c)], control_label(c, 0), c) != 0)
@@ -1008,6 +1008,11 @@ static int hotspots_patterns(void)
     for (i = 0; i < PLATES; ++i)
         if (push_node("plate", i & 1 ? "opposite-relief" : "chosen-relief", CELL_PLATE + i) != 0)
             return -1;
+    if (scroll != NULL && scroll->vertical.track.w > 0 && scroll->vertical.track.h > 0) {
+        if (push_hotspot("scroll-track-y", "patterns-viewport", g.page, scroll->vertical.track) != 0 ||
+            push_hotspot("scroll-thumb-y", "patterns-viewport", g.page, scroll->vertical.thumb) != 0)
+            return -1;
+    }
     return 0;
 }
 
@@ -1029,20 +1034,26 @@ static void leave_patterns(void)
 
 /* ------------------------------------------------------------- receipt */
 
-/* The plate's four edge-middle pixels, the pixel two rows in from the top
- * edge (inside the lit band only at a depth of 3 px or more) and a face
- * pixel clear of the label, as the last paint left them in the sheet:
- * "n:#,e:#,s:#,w:#,in:#,face:#". */
+/* The fully visible chosen-relief button plate's edge, inner-band and
+ * label-free face pixels in the current arrangement; unavailable otherwise. */
 static void plate_samples(char *out, size_t cap)
 {
-    rmgui_rect_t p = pt.plate;
-    int cx = p.x + p.w / 2;
-    int cy = p.y + p.h / 2;
+    const rmgui_layout_snapshot_node_t *node;
+    rmgui_rect_t p;
+    int cx, cy;
 
-    if (!pt.plate_valid || p.w <= 0) {
-        (void)snprintf(out, cap, "n:-,e:-,s:-,w:-,in:-,face:-");
+    (void)snprintf(out, cap, "n:-,e:-,s:-,w:-,in:-,face:-");
+    if (!pt.built[CELL_PLATE + 4])
         return;
-    }
+    node = rmgui_layout_snapshot_node(&g.kernel, pt.nodes[CELL_PLATE + 4]);
+    if (node == NULL || !node->visible)
+        return;
+    p = button_plate_rect(node);
+    if (!rect_inside(p, node->clip) ||
+        !rect_inside(p, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}))
+        return;
+    cx = p.x + p.w / 2;
+    cy = p.y + p.h / 2;
     (void)snprintf(out, cap, "n:#%06lx,e:#%06lx,s:#%06lx,w:#%06lx,in:#%06lx,face:#%06lx",
                    (unsigned long)(pixel_at(&g.fb, cx, p.y) >> 8),
                    (unsigned long)(pixel_at(&g.fb, p.x + p.w - 1, cy) >> 8),

@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# The PATTERNS page (page 21), sourced by tests/showcase.sh with its helpers.
+# The PATTERNS page (page 22), sourced by tests/showcase.sh with its helpers.
 # pat <file> <n> <group> [<key>]: record of the n-th PATTERNS line of <file>.
 pat() {
     record PATTERNS "$@"
@@ -222,4 +222,115 @@ receipt_has "$out/x-pat-small.txt" 1 \
     [ "$(pat "$out/x-pat-small.txt" 2 light)" = N ] ||
     fail "x-pat-small: scroll did not reach the wrapped relief controls"
 
-echo "patterns: live tile period, grout and translucent palettes; selective caches; all eight lit-edge directions and both reliefs; depth bands; idle, rescale and narrow-sheet scrolling PASS"
+# pat_rect <file> <receipt> <hotspot> [<occurrence>]: current arranged X Y W H.
+pat_rect() {
+    awk -v n="$2" -v kind="$3" -v occurrence="${4:-1}" '
+        /^rmgui-showcase: target=/ { ++r }
+        r == n && $2 == "HOT" && $3 == "hotspot=" kind && ++seen == occurrence {
+            for (i = 4; i <= NF; ++i) if ($i ~ /^rect=/) {
+                v = substr($i, 6); gsub(/,/, " ", v); print v; exit
+            }
+        }' "$1"
+}
+
+# The thumb owns captured motion down the track.
+# RELEASE and LEAVE must each end that ownership; a later move cannot scroll.
+f=$out/x-pat-drag.txt
+show x-pat-drag --size 720x520 --scale 100 --page 22 --receipt \
+    --pointer scroll-thumb-y --press --pointer @0,100 --receipt \
+    --release --pointer @0,-30 --receipt \
+    --pointer scroll-thumb-y --press --pointer @0,-20 --receipt \
+    --leave --pointer @0,20 --receipt || fail "x-pat-drag did not run"
+receipt_has "$f" 2 \
+    '^rmgui-showcase: INPUT event=POINTER_MOVE .*target=patterns-viewport result=CHANGE value=[1-9][0-9]*$' &&
+    receipt_has "$f" 4 \
+        '^rmgui-showcase: INPUT event=POINTER_MOVE .*target=patterns-viewport result=CHANGE ' ||
+    fail "x-pat-drag: the viewport did not own captured thumb motion"
+[ "$(pat_rect "$f" 1 scroll-thumb-y)" != "$(pat_rect "$f" 2 scroll-thumb-y)" ] &&
+    [ "$(pat_rect "$f" 2 scroll-thumb-y)" = "$(pat_rect "$f" 3 scroll-thumb-y)" ] &&
+    [ "$(pat_rect "$f" 4 scroll-thumb-y)" = "$(pat_rect "$f" 5 scroll-thumb-y)" ] ||
+    fail "x-pat-drag: the thumb did not move, or RELEASE/LEAVE kept the drag alive"
+
+# Press a real track point below the thumb, not a synthetic scroll event.
+# shellcheck disable=SC2046
+set -- $(pat_rect "$f" 1 scroll-track-y)
+pat_track_x=$(($1 + $3 / 2))
+pat_track_y=$(($2 + $4 - 2))
+f=$out/x-pat-track.txt
+show x-pat-track --size 720x520 --scale 100 --page 22 \
+    --pointer "$pat_track_x,$pat_track_y" --press --receipt --release --receipt ||
+    fail "x-pat-track did not run"
+receipt_has "$f" 1 \
+    '^rmgui-showcase: INPUT event=POINTER_PRESS .*target=patterns-viewport result=CHANGE value=[1-9][0-9]*$' ||
+    fail "x-pat-track: pressing below the thumb did not scroll"
+
+# Capture also moves the thumb while the pointer is over other content.
+# Observe the arrangement, not a footer that subsequent hover can replace.
+f=$out/x-pat-offtrack.txt
+show x-pat-offtrack --size 720x520 --scale 100 --page 22 --receipt \
+    --pointer scroll-thumb-y --press --pointer @-100,100 --receipt \
+    --release --pointer @0,-30 --receipt || fail "x-pat-offtrack did not run"
+[ "$(pat_rect "$f" 1 scroll-thumb-y)" != "$(pat_rect "$f" 2 scroll-thumb-y)" ] &&
+    [ "$(pat_rect "$f" 2 scroll-thumb-y)" = "$(pat_rect "$f" 3 scroll-thumb-y)" ] &&
+    [ "$(pat_rect "$f" 1 panel)" != "$(pat_rect "$f" 2 panel)" ] &&
+    [ "$(pat_rect "$f" 2 panel)" = "$(pat_rect "$f" 3 panel)" ] ||
+    fail "x-pat-offtrack: capture did not move the thumb and content, or survived RELEASE"
+
+# Source disagreement: after painting the plate at the bottom, scroll to
+# the top and overwrite those pixels with unrelated content. Hidden and
+# partially clipped plates cannot publish the old coordinates' hex values.
+f=$out/x-pat-visibility.txt
+show x-pat-visibility --size 720x520 --scale 100 --page 22 --pointer 300,300 \
+    --wheel 100 --receipt --sheet "$out/pat-visible-1.raw" \
+    --wheel -100 --receipt --sheet "$out/pat-hidden.raw" \
+    --wheel 100 --receipt --sheet "$out/pat-visible-3.raw" \
+    --wheel -2 --receipt --wheel 1 --receipt --sheet "$out/pat-visible-5.raw" ||
+    fail "x-pat-visibility did not run"
+[ -z "$(pat_rect "$f" 2 plate)" ] &&
+    [ "$(pat "$f" 2 plate)" = 'n:-,e:-,s:-,w:-,in:-,face:-' ] ||
+    fail "x-pat-visibility: a hidden plate published unrelated old-coordinate pixels"
+# The fifth plate cell is the chosen button, not either polygon.
+# shellcheck disable=SC2046
+set -- $(pat_rect "$f" 1 plate 5)
+pat_old_x=$(($1 + ($3 - 104) / 2 + 104 / 6))
+pat_old_y=$(($2 + 24 + 20))
+# shellcheck disable=SC2046
+pat_decoy=$(printf '#%02x%02x%02x' $(pixel "$out/pat-hidden.raw" 720 "$pat_old_x" "$pat_old_y"))
+[ "$pat_decoy" != "$(pat "$f" 1 plate face)" ] ||
+    fail "x-pat-visibility: old-coordinate face pixels did not disagree with the painted plate"
+# shellcheck disable=SC2046
+set -- $(pat_rect "$f" 4 plate 5) $(pat_rect "$f" 4 scroll-track-y)
+[ "$#" = 8 ] && [ $(($2 + 24 + 40)) -gt $(($6 + $8)) ] &&
+    [ "$(pat "$f" 4 plate)" = 'n:-,e:-,s:-,w:-,in:-,face:-' ] ||
+    fail "x-pat-visibility: a partially clipped button plate published samples"
+
+# Every available receipt sample equals the current sheet pixel at the
+# current arranged plate, including a visible position changed by scrolling.
+for n in 1 3 5; do
+    # shellcheck disable=SC2046
+    set -- $(pat_rect "$f" "$n" plate 5) $(pat_rect "$f" "$n" scroll-track-y)
+    [ "$#" = 8 ] && [ $(($2 + 24)) -ge "$6" ] &&
+        [ $(($2 + 24 + 40)) -le $(($6 + $8)) ] ||
+        fail "x-pat-visibility: receipt $n does not show the entire chosen button plate"
+    pat_x=$(($1 + ($3 - 104) / 2))
+    pat_y=$(($2 + 24))
+    for sample in n e s w in face; do
+        case $sample in
+        n) px=$((pat_x + 52)); py=$pat_y ;;
+        e) px=$((pat_x + 103)); py=$((pat_y + 20)) ;;
+        s) px=$((pat_x + 52)); py=$((pat_y + 39)) ;;
+        w) px=$pat_x; py=$((pat_y + 20)) ;;
+        in) px=$((pat_x + 52)); py=$((pat_y + 2)) ;;
+        face) px=$((pat_x + 104 / 6)); py=$((pat_y + 20)) ;;
+        esac
+        # shellcheck disable=SC2046
+        painted=$(printf '#%02x%02x%02x' $(pixel "$out/pat-visible-$n.raw" 720 "$px" "$py"))
+        [ "$(pat "$f" "$n" plate "$sample")" = "$painted" ] ||
+            fail "x-pat-visibility: receipt $n $sample is not the current painted pixel $painted"
+    done
+done
+[ "$(pat_rect "$f" 1 plate 5)" != "$(pat_rect "$f" 5 plate 5)" ] ||
+    fail "x-pat-visibility: no visible plate movement tested the sample coordinates"
+rm -f "$out"/pat-visible-*.raw "$out/pat-hidden.raw"
+
+echo "patterns: live tile period, grout and translucent palettes; selective caches; all eight lit-edge directions and both reliefs; depth bands; idle and rescale; track/thumb capture and cancellation; current visible plate pixels and clipped sample refusal PASS"
