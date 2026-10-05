@@ -188,6 +188,7 @@ SHOWCASE_FACES = \
 SHOWCASE_SRCS = \
     showcase/rmgui_showcase.c showcase/rmgui_showcase_exhibit.c \
     showcase/rmgui_showcase_vars.c showcase/rmgui_showcase_pages.c \
+    showcase/rmgui_showcase_topics.c \
     showcase/rmgui_showcase_classes.c showcase/rmgui_showcase_inspector.c \
     showcase/rmgui_showcase_settings.c showcase/rmgui_showcase_kernel.c \
     showcase/rmgui_showcase_desktop.c showcase/rmgui_showcase_page_draw.c \

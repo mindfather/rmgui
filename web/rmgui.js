@@ -64,7 +64,6 @@
    * asks for it with Ctrl (Cmd on a Mac). */
   var COMMANDS = {a: 0, c: 1};
   var COMMAND_COPY = 1;
-  var DOCKING_PAGE = 20;
 
   function modsOf(event) {
     return (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0);
@@ -394,7 +393,8 @@
       heldPointer = null;
       heldButton = -1;
       if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
-      if (module._rmgui_showcase_page() === DOCKING_PAGE)
+      if (module.UTF8ToString(module._rmgui_showcase_page_label(
+        module._rmgui_showcase_page())) === 'DOCKING')
         module._rmgui_showcase_key(KEYS.Escape, 0);
       module._rmgui_showcase_pointer_leave();
       settle();

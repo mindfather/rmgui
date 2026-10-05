@@ -3,7 +3,7 @@
  * back, the exposure table, and the export. Part of the showcase host; see
  * rmgui_showcase_internal.h.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
 
@@ -101,6 +101,7 @@ int rmgui_showcase_select_page(int page)
         return 0;
     if (PAGES[g.page].hooks->leave != NULL)
         PAGES[g.page].hooks->leave();
+    showcase_view_reset(page);
     {
         /* The class group follows the page, so the inspector never shows
          * another page's template; INTERFACE stays open across pages. The
@@ -157,11 +158,13 @@ uint64_t rmgui_showcase_style_generation(void)
 
 const char *rmgui_showcase_summary_line(void)
 {
+    const char *view = showcase_view_label(g.page);
     (void)snprintf(g.line, sizeof g.line,
-                   "size=%dx%d pages=%d page=%d label=%s nodes=%d "
+                   "size=%dx%d pages=%d page=%d label=%s%s%s nodes=%d "
                    "specimens=%d node-cap=%d style-generation=%llu",
                    rmgui_showcase_width(), rmgui_showcase_height(),
                    RMGUI_SHOWCASE_PAGE_COUNT, g.page, page_label_of(g.page),
+                   view[0] != '\0' ? " view=" : "", view,
                    g.node_count, g.specimen_count, (int)RMGUI_LAYOUT_MAX_NODES,
                    (unsigned long long)rmgui_showcase_style_generation());
     return g.line;

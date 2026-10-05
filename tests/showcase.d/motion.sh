@@ -1,6 +1,8 @@
 # shellcheck shell=sh
-# The MOTION page (page 15) at the UI scale; sourced by tests/showcase.sh
+# The MOTION page at the UI scale; sourced by tests/showcase.sh
 # with its helpers (show, fail, motion) in scope.
+
+motion_page=$(page_of MOTION)
 
 # motion_2x <v100> <v200> <tolerance>: v200 is 2 * v100 within tolerance
 motion_2x() {
@@ -34,7 +36,7 @@ for motion_pct in 100 200 300; do
     motion_w=$((1180 * motion_pct / 100))
     f=$out/x-motion-scale-$motion_pct.txt
     show "x-motion-scale-$motion_pct" --size "${motion_w}x$((760 * motion_pct / 100))" \
-        --scale "$motion_pct" --page 15 --click shake --click locked --advance 20 --receipt \
+        --scale "$motion_pct" --page "$motion_page" --click shake --click locked --advance 20 --receipt \
         --sheet "$out/motion-rest.raw" --pointer card --press --advance 100 \
         --pointer "@$motion_step,0" --advance 16 --pointer "@$motion_step,0" --advance 16 \
         --receipt --sheet "$out/motion-lift.raw" ||
@@ -73,10 +75,10 @@ set -- $(motion_lifted "$f") $(motion_lifted "$f2")
 # lifted card is refused its surface and not painted).
 motion_lift="--pointer card --press --advance 100 --pointer @80,0 --advance 16 --pointer @80,0 --advance 16"
 # shellcheck disable=SC2086
-show x-motion-fresh --size 2360x1520 --scale 200 --page 15 --advance 482 $motion_lift \
+show x-motion-fresh --size 2360x1520 --scale 200 --page "$motion_page" --advance 482 $motion_lift \
     --receipt --sheet "$out/motion-fresh.raw" || fail "x-motion-rescaled: the fresh run did not run"
 # shellcheck disable=SC2086
-show x-motion-rescaled --page 15 --click pop --advance 400 --pointer card --press --advance 50 \
+show x-motion-rescaled --page "$motion_page" --click pop --advance 400 --pointer card --press --advance 50 \
     --pointer @20,0 --advance 16 --release --advance 16 --resize 2360x1520@200 $motion_lift \
     --receipt --sheet "$out/motion-rescaled.raw" || fail "x-motion-rescaled did not run"
 a=$(grep '^rmgui-showcase: MOTION ' "$out/x-motion-fresh.txt")
@@ -97,7 +99,7 @@ rm -f "$out"/motion-*.raw
 # shake without restarting its phase; a separately loaded declaration changes
 # the refusal, hover, pop, and lifted card in the real painted page. A fixed
 # exhibit magnitude would give identical receipts/sheets on both styles.
-show x-motion-style-export --page 15 --export --export-text "$out/motion-style-base.kdl" ||
+show x-motion-style-export --page "$motion_page" --export --export-text "$out/motion-style-base.kdl" ||
     fail "x-motion-style: could not export the starting declaration"
 awk '
     /^button \{$/ { button = 1 }
@@ -117,7 +119,7 @@ awk '
     END { if (changed != 11) exit 1 }
 ' "$out/motion-style-base.kdl" > "$out/motion-style-custom.kdl" ||
     fail "x-motion-style: could not change all eleven BUTTON motion declarations"
-show x-motion-style-before --page 15 --click shake --advance 60 --receipt \
+show x-motion-style-before --page "$motion_page" --click shake --advance 60 --receipt \
     --style "$out/motion-style-custom.kdl" --receipt ||
     fail "x-motion-style: in-flight edit did not run"
 before=$out/x-motion-style-before.txt
@@ -127,12 +129,12 @@ before=$out/x-motion-style-before.txt
     [ "$(( $(motion "$before" 1 shake dx) * $(motion "$before" 2 shake dx) ))" -gt 0 ] &&
     [ "$(motion "$before" 2 moving)" = 1 ] ||
     fail "x-motion-style: active shake did not change at the same explicit clock"
-show x-motion-style-base --page 15 --click shake --pointer locked --press --receipt \
+show x-motion-style-base --page "$motion_page" --click shake --pointer locked --press --receipt \
     --release --advance 60 --receipt --pointer pulse --advance 280 --receipt \
     --click pop --advance 500 --receipt --pointer card --press --advance 120 \
     --receipt --sheet "$out/motion-style-base.raw" ||
     fail "x-motion-style: builtin animation did not run"
-show x-motion-style-custom --style "$out/motion-style-custom.kdl" --page 15 \
+show x-motion-style-custom --style "$out/motion-style-custom.kdl" --page "$motion_page" \
     --click shake --pointer locked --press --receipt --release --advance 60 --receipt \
     --pointer pulse --advance 280 --receipt --click pop --advance 500 --receipt \
     --pointer card --press --advance 120 --receipt \
@@ -152,10 +154,10 @@ receipt_has "$custom" 1 '^rmgui-showcase: INPUT event=POINTER_PRESS .*target=loc
     ! cmp -s "$out/motion-style-base.raw" "$out/motion-style-custom.raw" ||
     fail "x-motion-style: the BUTTON motion declarations did not change animation pixels and receipts"
 rm -f "$out"/motion-style-*.raw
-show x-motion-style-duration --style "$out/motion-style-custom.kdl" --page 15 \
+show x-motion-style-duration --style "$out/motion-style-custom.kdl" --page "$motion_page" \
     --click shake --advance 600 --receipt --click locked --advance 600 --receipt ||
     fail "x-motion-style: long authored shakes did not run"
-show x-motion-style-duration-base --page 15 --click shake --advance 600 \
+show x-motion-style-duration-base --page "$motion_page" --click shake --advance 600 \
     --receipt --click locked --advance 600 --receipt ||
     fail "x-motion-style: short builtin shakes did not run"
 [ "$(motion "$out/x-motion-style-duration.txt" 1 shake dx)" != 0 ] &&
@@ -165,10 +167,10 @@ show x-motion-style-duration-base --page 15 --click shake --advance 600 \
     fail "x-motion-style: authored shake/refusal durations did not govern the active effect"
 sed 's/^    spring-preset springy$/    spring-preset balanced/' \
     "$out/motion-style-custom.kdl" > "$out/motion-style-balanced.kdl"
-show x-motion-style-spring --style "$out/motion-style-balanced.kdl" --page 15 \
+show x-motion-style-spring --style "$out/motion-style-balanced.kdl" --page "$motion_page" \
     --pointer card --press --advance 120 --receipt ||
     fail "x-motion-style: balanced spring did not run"
-show x-motion-style-springy --style "$out/motion-style-custom.kdl" --page 15 \
+show x-motion-style-springy --style "$out/motion-style-custom.kdl" --page "$motion_page" \
     --pointer card --press --advance 120 --receipt ||
     fail "x-motion-style: springy spring did not run"
 [ "$(motion "$out/x-motion-style-spring.txt" 1 card scale)" != \
@@ -180,10 +182,10 @@ show x-motion-style-springy --style "$out/motion-style-custom.kdl" --page 15 \
 # leave the card bounds unchanged.
 sed 's/^    hover-glow-blur 1$/    hover-glow-blur 0/' \
     "$out/motion-style-custom.kdl" > "$out/motion-style-no-glow-blur.kdl"
-show x-motion-style-glow --style "$out/motion-style-custom.kdl" --page 15 \
+show x-motion-style-glow --style "$out/motion-style-custom.kdl" --page "$motion_page" \
     --pointer pulse --advance 300 --sheet "$out/motion-style-glow.raw" ||
     fail "x-motion-style: authored hover glow did not render"
-show x-motion-style-no-glow --style "$out/motion-style-no-glow-blur.kdl" --page 15 \
+show x-motion-style-no-glow --style "$out/motion-style-no-glow-blur.kdl" --page "$motion_page" \
     --pointer pulse --advance 300 --sheet "$out/motion-style-no-glow.raw" ||
     fail "x-motion-style: unblurred hover glow did not render"
 ! cmp -s "$out/motion-style-glow.raw" "$out/motion-style-no-glow.raw" ||
@@ -191,7 +193,7 @@ show x-motion-style-no-glow --style "$out/motion-style-no-glow-blur.kdl" --page 
 sed 's/^    lift-shadow-blur 12$/    lift-shadow-blur 0/' \
     "$out/motion-style-custom.kdl" > "$out/motion-style-no-shadow-blur.kdl"
 show x-motion-style-no-shadow --style "$out/motion-style-no-shadow-blur.kdl" \
-    --page 15 --pointer card --press --advance 120 --receipt ||
+    --page "$motion_page" --pointer card --press --advance 120 --receipt ||
     fail "x-motion-style: unblurred lift shadow did not render"
 solid=$out/x-motion-style-no-shadow.txt springy=$out/x-motion-style-springy.txt
 [ "$(motion "$solid" 1 card scale)" = "$(motion "$springy" 1 card scale)" ] &&

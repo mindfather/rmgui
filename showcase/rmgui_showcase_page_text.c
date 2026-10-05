@@ -1,7 +1,7 @@
 /*
- * rmgui_showcase_page_text.c — the TEXT exhibit page: a second font
- * instance, measurement, fitting, prefix widths, the two line breakers, the
- * kernel's paragraph painter, the text roles and the animated label.
+ * rmgui_showcase_page_text.c — TEXT's METRICS and DOCUMENT views. METRICS
+ * shows a second font instance, measurement, fitting, prefix widths, the
+ * two line breakers, paragraph painter, text roles and animated label.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  *
  * Every number on the page is the return value of the library call its
@@ -12,7 +12,7 @@
  * initialized when the page is built (again when the serif class is assigned
  * another font) and finalized when it is left.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -820,5 +820,97 @@ static unsigned advance_text(uint16_t dt_ms)
                : 0u;
 }
 
-const page_hooks_t TEXT_PAGE = {build_text, paint_text, event_text, hotspots_text, leave_text,
-                                advance_text, NULL, NULL};
+static const page_hooks_t METRICS_TOPIC = {
+    build_text, paint_text, event_text, hotspots_text, leave_text,
+    advance_text, NULL, NULL};
+
+enum { TEXT_METRICS, TEXT_DOCUMENT, TEXT_VIEW_COUNT };
+static const char *const TEXT_VIEW_LABELS[TEXT_VIEW_COUNT] = {
+    "METRICS", "DOCUMENT"};
+static topic_views_t text_views = {
+    .labels = TEXT_VIEW_LABELS, .count = TEXT_VIEW_COUNT, .tag = TAG_TEXT_VIEWS};
+
+static const page_hooks_t *text_topic(void)
+{
+    switch (text_views.selected) {
+    case TEXT_DOCUMENT:
+        return &DOCUMENT_TOPIC;
+    default:
+        return &METRICS_TOPIC;
+    }
+}
+
+static int build_text_page(int parent)
+{
+    if (topic_views_build(&text_views, parent) != 0)
+        return -1;
+    return text_topic()->build(parent);
+}
+
+static void paint_text_page(size_t index, const rmgui_layout_snapshot_node_t *node,
+                            int cell)
+{
+    if (cell >= TOPIC_VIEW_CELL_BASE) {
+        topic_views_paint(&text_views, node, cell);
+        return;
+    }
+    text_topic()->paint(index, node, cell);
+}
+
+static int event_text_page(size_t index, int cell, const rmgui_input_t *in)
+{
+    const page_hooks_t *topic = text_topic();
+    if (cell >= TOPIC_VIEW_CELL_BASE)
+        return topic_views_event(&text_views, cell, in, topic);
+    return topic->event != NULL ? topic->event(index, cell, in) : 0;
+}
+
+static int hotspots_text_page(void)
+{
+    const page_hooks_t *topic = text_topic();
+    if (topic_views_hotspots(&text_views) != 0)
+        return -1;
+    return topic->hotspots != NULL ? topic->hotspots() : 0;
+}
+
+static void leave_text_page(void)
+{
+    const page_hooks_t *topic = text_topic();
+    if (topic->leave != NULL)
+        topic->leave();
+    topic_views_reset(&text_views, 0);
+}
+
+static unsigned advance_text_page(uint16_t dt_ms)
+{
+    const page_hooks_t *topic = text_topic();
+    return topic->advance != NULL ? topic->advance(dt_ms) : 0u;
+}
+
+static int context_text_page(int x, int y)
+{
+    const page_hooks_t *topic = text_topic();
+    return topic->context != NULL ? topic->context(x, y) : 0;
+}
+
+static int command_text_page(int command)
+{
+    const page_hooks_t *topic = text_topic();
+    return topic->command != NULL ? topic->command(command) : 0;
+}
+
+/* The selected TEXT view; selection survives device-scale rebuilds. */
+const char *text_view_label(void)
+{
+    return TEXT_VIEW_LABELS[text_views.selected];
+}
+
+/* Reset TEXT's view for a new top-level navigation. */
+void text_view_reset(void)
+{
+    topic_views_reset(&text_views, 1);
+}
+
+const page_hooks_t TEXT_PAGE = {
+    build_text_page, paint_text_page, event_text_page, hotspots_text_page,
+    leave_text_page, advance_text_page, context_text_page, command_text_page};

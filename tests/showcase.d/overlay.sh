@@ -65,9 +65,7 @@ ov_placed() {
         "$1" | sed -n "$2p"
 }
 
-ov_page=$(sed -n 's/^rmgui-showcase: PAGE page=\([0-9]*\) label=CONTEXT_MENU .*/\1/p' \
-    "$out/receipt-boot.txt")
-[ -n "$ov_page" ] || fail "overlay: no CONTEXT_MENU page"
+ov_page=$(page_of CONTEXT_MENU)
 f=$out/overlay-probe.txt
 show overlay-probe --page "$ov_page" --receipt || fail "overlay-probe did not run"
 IFS=, read -r bx by bw bh <<EOF
@@ -105,13 +103,13 @@ done
 # its opposite one. Catches a second pointer-opened menu left on the old
 # top-left placement.
 f=$out/overlay-doc-probe.txt
-show overlay-doc-probe --page 14 --receipt || fail "overlay-doc-probe did not run"
+show overlay-doc-probe --page "$(page_of TEXT)" --click page-view:1 --receipt || fail "overlay-doc-probe did not run"
 IFS=, read -r cx cy cw ch <<EOF
 $(ov_hot "$f" 1 doc-code)
 EOF
 [ -n "$ch" ] || fail "overlay-doc-probe: no doc-code hotspot"
 f=$out/overlay-doc.txt
-show overlay-doc --page 14 --context "$((cx + cw - 2)),$((cy + ch - 2))" --receipt \
+show overlay-doc --page "$(page_of TEXT)" --click page-view:1 --context "$((cx + cw - 2)),$((cy + ch - 2))" --receipt \
     --key escape --context "$((cx + 2)),$((cy + 2))" --receipt ||
     fail "overlay-doc did not run"
 ov_check "overlay-doc" "$((cx + cw - 2))" "$((cy + ch - 2))" "$(ov_hot "$f" 1 doc-menu)"
@@ -124,7 +122,7 @@ ov_check "overlay-doc" "$((cx + 2))" "$((cy + 2))" "$(ov_hot "$f" 2 doc-menu)"
 # pointer popup not routed through CORNER_AT_POINTER, and an AT_POINTER
 # that changed with it.
 f=$out/overlay-popup-probe.txt
-show overlay-popup-probe --page 13 --receipt || fail "overlay-popup-probe did not run"
+show overlay-popup-probe --page "$(page_of OVERLAY)" --receipt || fail "overlay-popup-probe did not run"
 IFS=, read -r kx ky kw kh <<EOF
 $(ov_hot "$f" 1 place corner-canvas)
 EOF
@@ -133,7 +131,7 @@ $(ov_hot "$f" 1 place canvas)
 EOF
 [ -n "$kh" ] && [ -n "$ah" ] || fail "overlay-popup-probe: no canvas or corner-canvas hotspot"
 f=$out/overlay-popup.txt
-show overlay-popup --page 13 --click "$((kx + kw - 2)),$((ky + kh - 2))" --receipt --key escape \
+show overlay-popup --page "$(page_of OVERLAY)" --click "$((kx + kw - 2)),$((ky + kh - 2))" --receipt --key escape \
     --click "$((kx + 2)),$((ky + 2))" --receipt --key escape \
     --click "$((ax + aw - 2)),$((ay + ah - 2))" --receipt ||
     fail "overlay-popup did not run"

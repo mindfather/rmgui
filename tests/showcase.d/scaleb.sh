@@ -1,6 +1,8 @@
-# scaleb.sh — the UI scale on LAYOUT (11), SCROLL (12) and OVERLAY (13),
+# scaleb.sh — the UI scale on LAYOUT, SCROLL and OVERLAY,
 # sourced by tests/showcase.sh (its helpers, $out and $runner in scope).
 # scaleb.pages adds the three pages to the x-scale gate.
+scaleb_scroll=$(page_of SCROLL)
+scaleb_overlay=$(page_of OVERLAY)
 
 # scaleb_lines <file> <n>: the HOT and TEXT lines of the n-th receipt of <file>
 scaleb_lines() {
@@ -16,11 +18,12 @@ scaleb_nodes() {
 
 # scaleb-hot: x-scale matches HOT rects by label, and these pages' viewport
 # labels carry device px (offset=, max=, content=), so it never pairs them.
-# Here every HOT rect of pages 11-13 is paired by hotspot and order instead:
+# Here every HOT rect of these pages is paired by hotspot and order instead:
 # 1.75x..2.25x at 200 against 100 on each axis, 2 px slack. Thumb
 # lengths depend on scroll range, so they are checked for thickness below.
 # Catches a viewport left at 1x: a SCROLL pane or a LAYOUT scroll box at a fixed height.
-for page in 11 12 13; do
+for label in LAYOUT SCROLL OVERLAY; do
+    page=$(page_of "$label")
     awk '
         function rect(    i) {
             for (i = 3; i <= NF; ++i) if ($i ~ /^rect=/) return substr($i, 6)
@@ -69,8 +72,8 @@ awk '
             bad = 1
         }
         exit bad
-    }' "$out/receipt-12.txt" "$out/x-scale-12.txt" ||
-    fail "scaleb: page 12 scrollbar thumb thickness or counts did not scale"
+    }' "$out/receipt-$scaleb_scroll.txt" "$out/x-scale-$scaleb_scroll.txt" ||
+    fail "scaleb: SCROLL scrollbar thumb thickness or counts did not scale"
 
 # scaleb-rescale-*: a page's own state after --resize 2360x1520@200 from
 # scale 100 against a fresh --scale 200 run. Each rescaled run first changes
@@ -83,9 +86,10 @@ awk '
 # Catches a leave hook that keeps page state from the old scale: a
 # grow_steps that survives, a host.offset_y or last_wheel still holding
 # scale-100 device px, an open popup still anchored at a scale-100 pointer.
-for spec in "11 --click layout-grow" "12 --pointer scroll-pane --wheel 4" \
-    "13 --click place:4"; do
-    page=${spec%% *}
+for spec in "LAYOUT --click layout-grow" "SCROLL --pointer scroll-pane --wheel 4" \
+    "OVERLAY --click place:4"; do
+    label=${spec%% *}
+    page=$(page_of "$label")
     # shellcheck disable=SC2086
     show "scaleb-fresh-$page" --size 2360x1520 --scale 200 --page "$page" --receipt \
         --sheet "$out/scaleb-fresh-$page.raw" ||
@@ -95,10 +99,10 @@ for spec in "11 --click layout-grow" "12 --pointer scroll-pane --wheel 4" \
         --resize 2360x1520@200 --receipt --sheet "$out/scaleb-rescaled-$page.raw" ||
         fail "scaleb: page $page did not rescale to 200"
     f=$out/scaleb-rescaled-$page.txt
-    case $page in
-    11) receipt_has "$f" 1 '^rmgui-showcase: TEXT .* text="CLIP, 170 px"$' ;;
-    12) receipt_has "$f" 1 '^rmgui-showcase: HOT hotspot=scroll-pane .* offset=0,120 ' ;;
-    13) receipt_has "$f" 1 '^rmgui-showcase: HOT hotspot=popup-close ' ;;
+    case $label in
+    LAYOUT) receipt_has "$f" 1 '^rmgui-showcase: TEXT .* text="CLIP, 170 px"$' ;;
+    SCROLL) receipt_has "$f" 1 '^rmgui-showcase: HOT hotspot=scroll-pane .* offset=0,120 ' ;;
+    OVERLAY) receipt_has "$f" 1 '^rmgui-showcase: HOT hotspot=popup-close ' ;;
     esac || fail "scaleb: page $page: '${spec#* }' did not change the page at scale 100"
     [ "$(scaleb_nodes "$f" 2)" = "$(scaleb_nodes "$out/scaleb-fresh-$page.txt" 1)" ] ||
         fail "scaleb: page $page arranges $(scaleb_nodes "$f" 2) nodes rescaled to 200, $(scaleb_nodes "$out/scaleb-fresh-$page.txt" 1) fresh"
@@ -111,11 +115,11 @@ for spec in "11 --click layout-grow" "12 --pointer scroll-pane --wheel 4" \
 done
 # The SCROLL page body, byte for byte: the notch readout and the host
 # pane's lines are painted, not published.
-set -- $(field_of "$out/scaleb-fresh-12.txt" LAYOUT 1 sheet | tr ',' ' ')
-[ "$#" = 4 ] || fail "scaleb: no LAYOUT sheet rect for page 12"
+set -- $(field_of "$out/scaleb-fresh-$scaleb_scroll.txt" LAYOUT 1 sheet | tr ',' ' ')
+[ "$#" = 4 ] || fail "scaleb: no LAYOUT sheet rect for SCROLL"
 cmp -s -i $(($2 * 2360 * 4)) -n $(($4 * 2360 * 4)) \
-    "$out/scaleb-fresh-12.raw" "$out/scaleb-rescaled-12.raw" ||
-    fail "scaleb: page 12 rescaled from 100 paints its body unlike the fresh page at 200"
+    "$out/scaleb-fresh-$scaleb_scroll.raw" "$out/scaleb-rescaled-$scaleb_scroll.raw" ||
+    fail "scaleb: SCROLL rescaled from 100 paints its body unlike the fresh page at 200"
 
 # scaleb-layers-*: OVERLAY's layers open, at 200 against 100 (x-scale sees
 # them closed). Every popup is arranged on the same asked/placed side with a
@@ -129,8 +133,8 @@ for spec in "p0 --click place:0" "p1 --click place:1" "p2 --click place:2" \
     "tooltip --pointer tooltip-anchor"; do
     layer=${spec%% *}
     # shellcheck disable=SC2086
-    show "scaleb-layers-$layer-100" --page 13 ${spec#* } --receipt &&
-        show "scaleb-layers-$layer-200" --size 2360x1520 --scale 200 --page 13 \
+    show "scaleb-layers-$layer-100" --page "$scaleb_overlay" ${spec#* } --receipt &&
+        show "scaleb-layers-$layer-200" --size 2360x1520 --scale 200 --page "$scaleb_overlay" \
             ${spec#* } --receipt ||
         fail "scaleb: OVERLAY did not open its $layer layer"
     one=$out/scaleb-layers-$layer-100.txt

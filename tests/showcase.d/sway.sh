@@ -1,9 +1,11 @@
 # shellcheck shell=sh
-# The sway impulse on the MOTION page (page 15): Kick calls
+# The sway impulse on the MOTION page: Kick calls
 # rmgui_element_sway_impulse on the card's sway (sourced by tests/showcase.sh
 # with its helpers show, fail and motion in scope; the sheet is the default
 # 1180x760).
 #
+sway_page=$(page_of MOTION)
+
 # x-sway-kick: a kick at clock 0 rocks the resting card clockwise (rotation
 # > 0 at 64 ms, the page moving and waking), swings it back past upright
 # (rotation < 0 at 256 ms under BUTTON's builtin spring), and by 1756 ms has
@@ -15,7 +17,7 @@
 # instead of adding to it, and a kick whose motion depends on the frame
 # split.
 f=$out/x-sway-kick.txt
-show x-sway-kick --page 15 --click kick --leave --advance 64 --receipt \
+show x-sway-kick --page "$sway_page" --click kick --leave --advance 64 --receipt \
     --sheet "$out/sway-kick-whole.raw" --advance 192 --receipt --advance 1500 --receipt ||
     fail "x-sway-kick did not run"
 [ "$(motion "$f" 1 kicks)" = 1 ] && [ "$(motion "$f" 1 card rotation)" -gt 0 ] &&
@@ -26,14 +28,14 @@ show x-sway-kick --page 15 --click kick --leave --advance 64 --receipt \
     fail "x-sway-kick: a kick did not rock the card clockwise, swing it back and settle it upright asleep: $(grep '^rmgui-showcase: MOTION ' "$f" | sed 's/.*\(card=[^ ]*\).*\(kicks=[0-9]*\)/\1 \2/' | tr '\n' '|')"
 grep -Eq '^rmgui-showcase: EXHIBIT name=rmgui_element_sway_impulse pages=([A-Z_]+,)*MOTION(,|$)' "$f" ||
     fail "x-sway-kick: Kick did not exhibit rmgui_element_sway_impulse on MOTION"
-show x-sway-kick-twice --page 15 --click kick --click kick --leave --advance 64 --receipt ||
+show x-sway-kick-twice --page "$sway_page" --click kick --click kick --leave --advance 64 --receipt ||
     fail "x-sway-kick-twice did not run"
 awk -v a="$(motion "$f" 1 card rotation)" \
     -v b="$(motion "$out/x-sway-kick-twice.txt" 1 card rotation)" \
     -v k="$(motion "$out/x-sway-kick-twice.txt" 1 kicks)" 'BEGIN {
         d = b - 2 * a; if (d < 0) d = -d; exit (k == 2 && a > 0 && d <= 2) ? 0 : 1 }' ||
     fail "x-sway-kick: two kicks at one clock time rock the card $(motion "$out/x-sway-kick-twice.txt" 1 card rotation), not twice one kick's $(motion "$f" 1 card rotation)"
-show x-sway-kick-split --page 15 --click kick --leave --advance 16 --advance 16 --advance 16 \
+show x-sway-kick-split --page "$sway_page" --click kick --leave --advance 16 --advance 16 --advance 16 \
     --advance 16 --receipt --sheet "$out/sway-kick-split.raw" ||
     fail "x-sway-kick-split did not run"
 [ "$(grep '^rmgui-showcase: MOTION ' "$out/x-sway-kick-split.txt")" = \

@@ -33,7 +33,7 @@
  * Drift-on frame adds at most 2.5 ms native and 3 ms wasm over a Drift-off
  * frame.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -159,6 +159,14 @@ static struct {
     int built[CELL_COUNT];
 } bd;
 
+enum { BACKDROPS_SCENES, BACKDROPS_TEXTURES, BACKDROPS_VIEW_COUNT };
+static const char *const BACKDROPS_VIEW_LABELS[BACKDROPS_VIEW_COUNT] = {"SCENES", "TEXTURES"};
+static topic_views_t backdrops_views = {
+    .labels = BACKDROPS_VIEW_LABELS,
+    .count = BACKDROPS_VIEW_COUNT,
+    .tag = TAG_BACKDROP_VIEWS
+};
+
 /* The ramps cell's stops: base 3, focus 3, syntax 6. */
 static const uint8_t BASE_AT[3] = {0, 120, 255};
 static const uint8_t FOCUS_AT[3] = {0, 128, 255};
@@ -166,9 +174,10 @@ static const uint8_t SYNTAX_AT[6] = {0, 51, 102, 153, 204, 255};
 
 /* ------------------------------------------------------------ the values */
 
-static int page_is_live(void)
+/* Whether the entered SCENES topic reads the pointer and publishes its receipt. */
+int backdrops_scenes_live(void)
 {
-    return g.ready && bd.entered && PAGES[g.page].hooks == &BACKDROPS_PAGE;
+    return g.ready && bd.entered && backdrops_views.selected == BACKDROPS_SCENES;
 }
 
 static rmgui_rect_t cell_rect(int cell, int visible_only)
@@ -1304,7 +1313,7 @@ const char *rmgui_showcase_backdrops_line(void)
     int far_x, far_y, near_x, near_y, gx, gy;
     unsigned wake;
 
-    if (!page_is_live()) {
+    if (!backdrops_scenes_live()) {
         g.line[0] = '\0';
         return g.line;
     }
@@ -1326,6 +1335,91 @@ const char *rmgui_showcase_backdrops_line(void)
     return g.line;
 }
 
-const page_hooks_t BACKDROPS_PAGE = {build_backdrops, paint_backdrops, event_backdrops,
-                                     hotspots_backdrops, leave_backdrops, advance_backdrops,
-                                     NULL, NULL};
+static const page_hooks_t SCENES_TOPIC = {
+    build_backdrops, paint_backdrops, event_backdrops, hotspots_backdrops,
+    leave_backdrops, advance_backdrops, NULL, NULL
+};
+
+static const page_hooks_t *backdrops_topic(void)
+{
+    switch (backdrops_views.selected) {
+    case BACKDROPS_TEXTURES:
+        return &TEXTURES_TOPIC;
+    default:
+        return &SCENES_TOPIC;
+    }
+}
+
+/* Label of the selected BACKDROPS topic, including across resize rebuilds. */
+const char *backdrops_view_label(void)
+{
+    return BACKDROPS_VIEW_LABELS[backdrops_views.selected];
+}
+
+/* Start new top-level BACKDROPS navigation in SCENES. */
+void backdrops_view_reset(void)
+{
+    topic_views_reset(&backdrops_views, 1);
+}
+
+static int build_backdrops_page(int parent)
+{
+    if (topic_views_build(&backdrops_views, parent) != 0)
+        return -1;
+    return backdrops_topic()->build(parent);
+}
+
+static void paint_backdrops_page(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    if (cell >= TOPIC_VIEW_CELL_BASE)
+        topic_views_paint(&backdrops_views, node, cell);
+    else
+        backdrops_topic()->paint(index, node, cell);
+}
+
+static int event_backdrops_page(size_t index, int cell, const rmgui_input_t *in)
+{
+    const page_hooks_t *active = backdrops_topic();
+    if (cell >= TOPIC_VIEW_CELL_BASE)
+        return topic_views_event(&backdrops_views, cell, in, active);
+    return active->event(index, cell, in);
+}
+
+static int hotspots_backdrops_page(void)
+{
+    if (topic_views_hotspots(&backdrops_views) != 0)
+        return -1;
+    return backdrops_topic()->hotspots();
+}
+
+static void leave_backdrops_page(void)
+{
+    const page_hooks_t *active = backdrops_topic();
+    if (active->leave != NULL)
+        active->leave();
+    topic_views_reset(&backdrops_views, 0);
+}
+
+static unsigned advance_backdrops_page(uint16_t dt_ms)
+{
+    const page_hooks_t *active = backdrops_topic();
+    return active->advance != NULL ? active->advance(dt_ms) : 0;
+}
+
+static int context_backdrops_page(int x, int y)
+{
+    const page_hooks_t *active = backdrops_topic();
+    return active->context != NULL ? active->context(x, y) : 0;
+}
+
+static int command_backdrops_page(int command)
+{
+    const page_hooks_t *active = backdrops_topic();
+    return active->command != NULL ? active->command(command) : 0;
+}
+
+const page_hooks_t BACKDROPS_PAGE = {
+    build_backdrops_page, paint_backdrops_page, event_backdrops_page,
+    hotspots_backdrops_page, leave_backdrops_page, advance_backdrops_page,
+    context_backdrops_page, command_backdrops_page
+};

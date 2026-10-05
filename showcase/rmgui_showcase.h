@@ -67,16 +67,16 @@
 /*
  * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
  * class whose behaviour is coupled to its own — DROPDOWN hosts LIST_ROW,
- * because a dropdown row IS a list row — then the kernel-vocabulary page,
- * then the exhibit pages. CHARTS (page 19) exhibits the chart painters and
- * hosts the CHART class. The count is the table's length, asserted against
- * this macro where the table is declared, and the gate requires every class
- * to appear on exactly one page. The top bar shows the pages in two banks,
- * ELEMENTS (the class pages) and LIBRARY (the kernel page onward), one page
- * strip of at most RMGUI_TAB_MAX tabs per bank; page numbers are global.
+ * because a dropdown row IS a list row. CHARTS exhibits the chart painters
+ * and hosts the CHART class without becoming a class-contract page. The
+ * count is the table's length, asserted against this macro where the table
+ * is declared; the gate requires each class on exactly one default page.
+ * ELEMENTS groups controls and interactive surfaces; LIBRARY groups their
+ * supporting machinery. Each bank fits RMGUI_TAB_MAX tabs. Page numbers
+ * are global; composed pages expose page-view hotspots for their topics.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 25
-#define RMGUI_SHOWCASE_KERNEL_PAGE 8
+#define RMGUI_SHOWCASE_PAGE_COUNT 21
+#define RMGUI_SHOWCASE_KERNEL_PAGE 13
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
 /* Diagnostics and export verdicts, which compose into a receipt line. */
@@ -283,7 +283,7 @@ const char *rmgui_showcase_text_line(int index);
 int rmgui_showcase_kernel_count(void);
 const char *rmgui_showcase_kernel_line(int index);
 /*
- * The DOCUMENT page's two host-painted panes as the last frame laid them out
+ * TEXT / DOCUMENT's two host-painted panes as the last frame laid them out
  * and painted them, 3 + RMGUI_STYLE_SYNTAX_COUNT lines:
  *   `pane=prose lines=N paragraphs=P width=W faces=<list> refused=R
  *    capped=<0|1> offset=O max=M` — the article broken at W pixels;
@@ -302,7 +302,7 @@ const char *rmgui_showcase_kernel_line(int index);
  *    the pane the context menu is open on.
  * `faces` names the faces the pane draws with, each a font class and variant
  * (sans-serif-bold, mono), `refused` how many of them rmgui_font_init
- * refused. Zero lines off the DOCUMENT page.
+ * refused. Zero lines while the DOCUMENT topic is not entered.
  */
 int rmgui_showcase_doc_count(void);
 const char *rmgui_showcase_doc_line(int index);
@@ -349,8 +349,8 @@ int rmgui_showcase_anim_count(void);
 const char *rmgui_showcase_anim_line(int index);
 const char *rmgui_showcase_anims_line(void);
 /*
- * The EFFECTS page's state as the last frame painted it, one line; "" off
- * the EFFECTS page:
+ * EFFECTS / PARTICLES's state as the last frame painted it, one line; ""
+ * while the PARTICLES topic is not entered:
  *   `clock=<ms> moving=<0|1> wake=<0|1> seed=<n> burst=<name>
  *    knobs=count:<n>,gravity:<px/s2>,drag:<n>,spread:<deg>,shape:<SHAPE>,
  *          blend:<auto|OVER|ADD>
@@ -372,8 +372,8 @@ const char *rmgui_showcase_anims_line(void);
  */
 const char *rmgui_showcase_effects_line(void);
 /*
- * The BACKDROPS page's state as the last frame painted it, one line; "" off
- * the BACKDROPS page:
+ * BACKDROPS / SCENES's state as the last frame painted it, one line; ""
+ * while the SCENES topic is not entered:
  *   `clock=<ms> moving=<0|1> wake=<ms> drift=<on|off> drift_ms=<ms>
  *    parallax=far:<x>,<y>,near:<x>,<y> glow=<x>,<y>|off
  *    stop0=#rrggbb surface=#rrggbb cache=<w>x<h> heap=<bytes>`.
@@ -388,9 +388,10 @@ const char *rmgui_showcase_effects_line(void);
  */
 const char *rmgui_showcase_backdrops_line(void);
 /*
- * The PATTERNS page's state as the last frame painted it, one line; "" off
- * the PATTERNS page:
- *   `cell=<px> grout=<px> colors=<name> tile=<w>x<h> period=<px>
+ * The entered pattern topic's state as the last frame painted it, one line;
+ * "" outside BACKDROPS / TEXTURES, EFFECTS / RELIEF and BUTTON / RELIEF:
+ *   `topic=<TEXTURES|RELIEF|RELIEF_BUTTON> cell=<px> grout=<px> colors=<name>
+ *    tile=<w>x<h> period=<px>
  *    tile00=#rrggbbaa light=<N..NW> relief=<RAISED|RECESSED> depth=<px>
  *    panel=<w>x<h> stage=#rrggbb probe=#rrggbb digest=<fnv8>
  *    renders=tile:<n>,panel:<n>,shapes:<n>,hatch:<n>,masks:<n>
@@ -409,8 +410,8 @@ const char *rmgui_showcase_backdrops_line(void);
  */
 const char *rmgui_showcase_patterns_line(void);
 /*
- * The TARGET page's state as the last frame painted it, one line; "" off
- * the TARGET page:
+ * EFFECTS / TARGET's state as the last frame painted it, one line; ""
+ * while the TARGET topic is not entered:
  *   `clock=<ms> armed=<0|1> cursor=<0|1> hover=<row>|- bans=<row>,...|none
  *    last=<none|ban|refused|reset|cancel>:<row> shake=<px> shaking=<0|1>
  *    rock=<turns_q16> rocking=<0|1> refusing=<0|1>
@@ -450,7 +451,7 @@ const char *rmgui_showcase_target_line(void);
  */
 const char *rmgui_showcase_charts_line(void);
 /*
- * 1 while the live page paints its own pointer (the TARGET page's
+ * 1 while the live topic paints its own pointer (EFFECTS / TARGET's
  * crosshair while targeting is armed): the host hides the system cursor
  * over the sheet until it reads 0 again. Hosts poll it after each frame.
  */
@@ -493,9 +494,9 @@ const char *rmgui_showcase_desktop_line(int index);
  */
 int rmgui_showcase_dock_count(void);
 const char *rmgui_showcase_dock_line(int index);
-/* The SHAPES page's four BUTTON counters and row-major 8 x 6 kernel hit
+/* BUTTON / SHAPES's four BUTTON counters and row-major 8 x 6 kernel hit
  * verdicts, with mask and published-node predicates for comparison; 0 lines
- * off the page. An invalid line index returns an empty string. */
+ * while the topic is not entered. An invalid index returns an empty string. */
 int rmgui_showcase_shapes_count(void);
 const char *rmgui_showcase_shapes_line(int index);
 /*

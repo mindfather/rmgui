@@ -45,9 +45,10 @@ unmodified until every snapshot generation using it is no longer queried.
 `rmgui_image_paint` composites that framebuffer using an IMAGE snapshot's
 artwork placement and clips, with nearest-neighbour INTEGER_SCALE and
 filtered other fits, tint, and the intersection of rounded corners with an
-optional coverage shape. The showcase's IMAGES page displays embedded procedural PNGs, all four fits,
-soft alpha and cut-outs, transactional decode refusals and an interactive
-four-frame image button whose transparent corners are not clickable.
+optional coverage shape. The showcase's IMAGES page displays embedded
+procedural PNGs, all four fits, soft alpha and cut-outs, and transactional
+decode refusals. BUTTON's IMAGE view demonstrates the interactive four-frame
+image button whose transparent corners are not clickable.
 
 ## The fastest way in
 
@@ -63,19 +64,20 @@ four-frame image button whose transparent corners are not clickable.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`) for browsing in a browser.
 
-The showcase's SHAPES page has rounded, elliptical, hexagonal and concave
+The showcase's BUTTON / SHAPES view has rounded, elliptical, hexagonal and concave
 star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /
 `rect hits` switches their borrowed masks on and off without changing the
 painted silhouettes. Counters record completed clicks, while transparent
 corner presses and captured releases outside a shape do not activate.
 `Disable shapes` demonstrates disabled faces and input refusal.
 
-The showcase's PATTERNS page pairs live zellige cell, grout and palette
-choices with shaped zellige and hatch swatches. Glass's premultiplied
-translucency shows the gradient beneath it. The compass, relief and depth
-controls light embossed/debossed hexagons, concave stars and labelled button
-plates; Turn cycles all eight light directions. Tiles and panel stages are
-cached until their parameters or scale change; the page is idle at rest.
+BACKDROPS / TEXTURES pairs live zellige cell, grout and palette choices
+with shaped zellige and hatch swatches. Glass's premultiplied translucency
+shows the gradient beneath it. EFFECTS / RELIEF lights embossed/debossed
+hexagons and concave stars; BUTTON / RELIEF presents labelled Apply plates.
+Both relief views expose compass, relief and depth controls; Turn cycles all
+eight light directions. Tiles and panel stages are cached until their
+parameters or scale change; these topics are idle at rest.
 The CLI's `PATTERNS` receipt exposes the tile period, render counts and
 panel/plate pixel samples. Smaller sheets wrap the swatches and scroll.
 
@@ -161,6 +163,31 @@ placement or geometry return `-1` without changing the model. Removing a
 final tab collapses its group and parent split; the root may be empty.
 
 ## Running the showcase
+
+The top bar groups 21 pages by purpose, independently of their implementation:
+
+* **ELEMENTS:** BUTTON, DROPDOWN, SLIDER, CHOICE, TEXT_FIELD, TAB, WINDOW,
+  CONTEXT_MENU, CHARTS, DOCKING, IMAGES, SCROLL, OVERLAY.
+* **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT.
+
+Related demonstrations share page-local view controls:
+
+| Page | Views, in selector order |
+|---|---|
+| BUTTON | STYLE, SHAPES, IMAGE, RELIEF |
+| TEXT | METRICS, DOCUMENT |
+| EFFECTS | PARTICLES, RELIEF, TARGET |
+| BACKDROPS | SCENES, TEXTURES |
+
+Only the selected topic is mounted. Switching views releases its transient
+input and resources; resizing preserves the view, while entering another
+top-level page starts that page's default view. BUTTON retains its live
+Submit control in every view. Narrow sheets scroll topic content and reveal
+top-level pages through the strip arrows.
+
+CLI `--receipt` lists global page indices. `--click page-view:N` selects the
+zero-based local view through the same input path as the browser and window:
+`build/native/rmgui-showcase --page 0 --click page-view:1 --receipt`.
 
 Three kinds of host drive the same showcase core (`showcase/`):
 

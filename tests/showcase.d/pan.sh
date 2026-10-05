@@ -1,8 +1,8 @@
 # shellcheck shell=sh
 # Middle-button panning (rmgui_showcase_pointer_middle), sourced by
 # tests/showcase.sh with its helpers (show, fail, receipt_has) in scope.
-# Offsets are read from the HOT labels of the SCROLL page (12), the
-# DOCUMENT page (14) and the Settings list: `offset=Y` or `offset=X,Y`.
+# Offsets are read from the HOT labels of SCROLL, TEXT's DOCUMENT view
+# and the Settings list: `offset=Y` or `offset=X,Y`.
 
 # pan_y <file> <n> <hotspot>: the Y offset in the n-th receipt's label of
 # the first HOT line named <hotspot>
@@ -36,7 +36,7 @@ pan_thumb_y() {
 # that escape [0, max], a pan the release does not end, and bars that do not
 # follow.
 f=$out/pan-kernel.txt
-show pan-kernel --page 12 --pointer scroll-y --wheel 3 --receipt --press-middle \
+show pan-kernel --page "$(page_of SCROLL)" --pointer scroll-y --wheel 3 --receipt --press-middle \
     --pointer @0,40 --receipt --pointer @0,-1000 --receipt --pointer @0,5000 --receipt \
     --release-middle --pointer @0,-4000 --receipt || fail "pan-kernel did not run"
 pan_max=$(sed -n 's/^rmgui-showcase: HOT hotspot=scroll-y .* max=0,\([0-9]*\) .*/\1/p' "$f" | head -n 1)
@@ -53,8 +53,8 @@ pan_max=$(sed -n 's/^rmgui-showcase: HOT hotspot=scroll-y .* max=0,\([0-9]*\) .*
 # when that is less). Catches a pan that only knows kernel SCROLL nodes (the
 # panes a page paints itself are not offered) and one the Settings window's
 # chrome swallows.
-show pan-panes --page 12 --pointer scroll-pane --press-middle --pointer @0,-100 \
-    --receipt --release-middle --page 14 --pointer doc-code --press-middle \
+show pan-panes --page "$(page_of SCROLL)" --pointer scroll-pane --press-middle --pointer @0,-100 \
+    --receipt --release-middle --page "$(page_of TEXT)" --click page-view:1 --pointer doc-code --press-middle \
     --pointer @0,-100 --receipt --release-middle --click settings \
     --pointer settings-list --press-middle --pointer @0,-100 --receipt ||
     fail "pan-panes did not run"
@@ -71,7 +71,7 @@ pan_list_max=$(sed -n 's/^rmgui-showcase: HOT hotspot=settings-list .* max=\([0-
 # of +40 px pans it by 40. Catches a middle button routed as the primary
 # (a selection, no pan) and a primary drag that pans.
 f=$out/pan-buttons.txt
-show pan-buttons --page 14 --pointer doc-code --wheel 3 --receipt --drag doc-code @0,40 \
+show pan-buttons --page "$(page_of TEXT)" --click page-view:1 --pointer doc-code --wheel 3 --receipt --drag doc-code @0,40 \
     --receipt --pointer doc-code --press-middle --pointer @0,40 --receipt ||
     fail "pan-buttons did not run"
 [ "$(pan_y "$f" 1 doc-code)" = 90 ] && [ "$(pan_y "$f" 2 doc-code)" = 90 ] &&

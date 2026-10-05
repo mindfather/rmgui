@@ -1,9 +1,8 @@
 /*
- * rmgui_showcase_page_images.c — the IMAGES exhibit page: images as
- * first-class elements. Three procedural PNG files (rmgui_showcase_assets.c)
- * are decoded with rmgui_image_decode_png the first time the page is built,
- * and every picture below is IMAGE or BUTTON nodes of the page's kernel,
- * painted by the library from what the kernel published:
+ * IMAGES owns FIT, CUT-OUTS and DECODE; BUTTON/IMAGE owns the sprite button.
+ * Three procedural PNG files (rmgui_showcase_assets.c) are decoded lazily
+ * into one lifetime artwork store. Both surfaces paint library IMAGE and
+ * BUTTON nodes from the kernel's published geometry:
  *
  *   - FIT: a thumbnail of the photo in four IMAGE nodes of one resizable
  *     cell, one per fit, painted by rmgui_image_paint (image_rect,
@@ -23,7 +22,7 @@
  * for as long as it can be. Part of the showcase host; see
  * rmgui_showcase_internal.h.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include "rmgui_showcase_assets.h"
 
@@ -57,6 +56,7 @@ enum {
 #define ICONS 4
 #define ASSETS 3
 #define FRAMES 4
+enum { IMAGE_MODE_NONE, IMAGE_MODE_IMAGES, IMAGE_MODE_BUTTON };
 
 /* The fit cells, one per fit, in the order the page shows them. CONTAIN and
  * COVER also ask for a rounded corner, which the kernel publishes as
@@ -106,6 +106,7 @@ static const char *const DAMAGE_NAMES[4] = {"truncated to half", "signature byte
  */
 static struct {
     int loaded;
+    int mode;
     rmgui_fb_t photo, icon, sheet, thumb;
     rmgui_mask_t round_mask, button_mask;
     uint32_t photo_fnv;
@@ -123,6 +124,11 @@ static struct {
     uint16_t viewport_scroll;
     unsigned serial;
 } im = {.cell_size = DEFAULT_CELL_SIZE};
+
+static unsigned image_tag(void)
+{
+    return im.mode == IMAGE_MODE_BUTTON ? TAG_TOPIC_IMAGE_BUTTON : TAG_EXHIBIT;
+}
 
 static int is_button(int cell)
 {
@@ -222,7 +228,7 @@ static int add_container_flex(int parent, rmgui_layout_node_kind_t kind, int gap
                               rmgui_layout_align_t align, unsigned flex, size_t *index)
 {
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + im.serial++), kind);
+        node_new(node_id(image_tag(), CONTAINER_BASE + im.serial++), kind);
     node.gap = gap;
     node.align = align;
     node.flex = flex;
@@ -272,7 +278,7 @@ static const char *button_label(int cell)
 static int add_button(int parent, int cell)
 {
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+        node_new(node_id(image_tag(), (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_BUTTON);
     rmgui_style_resolved_t rs;
     rmgui_size_t size, other;
 
@@ -294,7 +300,7 @@ static rmgui_layout_node_t image_node(int cell, int w, int h, const rmgui_fb_t *
                                       rmgui_layout_image_fit_t fit)
 {
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_IMAGE);
+        node_new(node_id(image_tag(), (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_IMAGE);
     node.preferred_w = dpx(w);
     node.preferred_h = dpx(h);
     node.pad_l = node.pad_t = node.pad_r = node.pad_b = dpx(IMAGE_PAD);
@@ -308,7 +314,7 @@ static rmgui_layout_node_t image_node(int cell, int w, int h, const rmgui_fb_t *
 static rmgui_layout_node_t info_node(int cell, int lines)
 {
     rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
+        node_new(node_id(image_tag(), (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
     node.preferred_h = lines * rmgui_font_line_height(body_px()) + 2 * dpx(INFO_PAD);
     node.min_w = 0;
     return node;
@@ -450,12 +456,12 @@ static int add_decode_section(int column)
 static int add_button_section(int column)
 {
     rmgui_size_t natural = SHOW(rmgui_image_button_measure)(&im.sheet, FRAMES);
-    rmgui_layout_node_t button = node_new(node_id(TAG_EXHIBIT, CELL_IBUTTON),
+    rmgui_layout_node_t button = node_new(node_id(image_tag(), CELL_IBUTTON),
                                           RMGUI_LAYOUT_NODE_KIND_BUTTON);
     rmgui_layout_node_t mask =
-        node_new(node_id(TAG_EXHIBIT, CELL_IMASK), RMGUI_LAYOUT_NODE_KIND_FIXED);
+        node_new(node_id(image_tag(), CELL_IMASK), RMGUI_LAYOUT_NODE_KIND_FIXED);
     rmgui_layout_node_t frames =
-        node_new(node_id(TAG_EXHIBIT, CELL_FRAMES), RMGUI_LAYOUT_NODE_KIND_FIXED);
+        node_new(node_id(image_tag(), CELL_FRAMES), RMGUI_LAYOUT_NODE_KIND_FIXED);
     size_t row = 0, col = 0;
 
     /* The node is the natural size of one frame; its hit shape is the REST
@@ -507,9 +513,7 @@ static int build_sections(int parent)
 
     if (!wide)
         return add_fit_section(parent) != 0 || add_icon_section(parent) != 0 ||
-                       add_decode_section(parent) != 0 || add_button_section(parent) != 0
-                   ? -1
-                   : 0;
+                       add_decode_section(parent) != 0 ? -1 : 0;
     if (add_container(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(2 * MARGIN),
                       RMGUI_LAYOUT_ALIGN_STRETCH, &columns) != 0 ||
         add_container_flex((int)columns, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP),
@@ -518,7 +522,7 @@ static int build_sections(int parent)
                            RMGUI_LAYOUT_ALIGN_STRETCH, 1, &right) != 0)
         return -1;
     return add_fit_section((int)left) != 0 || add_decode_section((int)left) != 0 ||
-                   add_icon_section((int)right) != 0 || add_button_section((int)right) != 0
+                   add_icon_section((int)right) != 0
                ? -1
                : 0;
 }
@@ -535,11 +539,11 @@ static void sync_size_buttons(void)
         im.buttons[CELL_WIDER].states &= (uint8_t)~RMGUI_STYLE_STATE_DISABLED;
 }
 
-static int build_images(int parent)
+static int build_image_view(int parent)
 {
-    rmgui_layout_node_t viewport = node_new(node_id(TAG_EXHIBIT, CELL_VIEWPORT),
+    rmgui_layout_node_t viewport = node_new(node_id(image_tag(), CELL_VIEWPORT),
                                             RMGUI_LAYOUT_NODE_KIND_SCROLL);
-    rmgui_layout_node_t body = node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE - 1u),
+    rmgui_layout_node_t body = node_new(node_id(image_tag(), CONTAINER_BASE - 1u),
                                         RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_scroll_t scroll;
     size_t viewport_index = 0, body_index = 0;
@@ -564,7 +568,20 @@ static int build_images(int parent)
     if (exhibit_node(&viewport, parent, CELL_VIEWPORT, &viewport_index) != 0 ||
         node_append(&body, (int)viewport_index, &body_index) != 0)
         return -1;
-    return build_sections((int)body_index);
+    return im.mode == IMAGE_MODE_BUTTON ? add_button_section((int)body_index) :
+                                         build_sections((int)body_index);
+}
+
+static int build_images(int parent)
+{
+    im.mode = IMAGE_MODE_IMAGES;
+    return build_image_view(parent);
+}
+
+static int build_image_button(int parent)
+{
+    im.mode = IMAGE_MODE_BUTTON;
+    return build_image_view(parent);
 }
 
 /* ---------------------------------------------------------------- paint */
@@ -1032,12 +1049,11 @@ static int push_cell(const char *kind, const char *label, int cell)
  */
 static int images_hotspots(void)
 {
-    static char asset[ASSETS][48], fit[FITS][96], icon[ICONS][48], button[160], decode[160];
+    static char asset[ASSETS][48], fit[FITS][96], icon[ICONS][48], decode[160];
     const rmgui_fb_t *decoded[ASSETS] = {&im.photo, &im.icon, &im.sheet};
-    char states[48];
     int i, corner, centre;
 
-    if (!im.loaded)
+    if (!im.loaded || im.mode != IMAGE_MODE_IMAGES)
         return 0;
     for (i = 0; i < ASSETS; ++i) {
         (void)snprintf(asset[i], sizeof asset[i], "%s %dx%d", ASSET_NAMES[i], decoded[i]->width,
@@ -1067,15 +1083,23 @@ static int images_hotspots(void)
     }
     if (push_cell("images-narrower", "Narrower", CELL_NARROWER) != 0 ||
         push_cell("images-wider", "Wider", CELL_WIDER) != 0 ||
-        push_cell("images-corrupt", "Decode a corrupted copy", CELL_CORRUPT) != 0 ||
-        push_cell("images-disable", "Disable", CELL_DISABLE) != 0)
+        push_cell("images-corrupt", "Decode a corrupted copy", CELL_CORRUPT) != 0)
         return -1;
     (void)snprintf(decode, sizeof decode,
                    "attempts=%d result=%d untouched=%d intact=%d photo=%dx%d fnv=%08x caps=%d,%d",
                    im.attempts, im.last.status, im.last.untouched, im.last.intact,
                    im.photo.width, im.photo.height, (unsigned)im.photo_fnv,
                    RMGUI_IMAGE_MAX_DIMENSION, RMGUI_IMAGE_MAX_PIXELS);
-    if (push_cell("images-decode", decode, CELL_CORRUPT_INFO) != 0)
+    return push_cell("images-decode", decode, CELL_CORRUPT_INFO);
+}
+
+static int image_button_hotspots(void)
+{
+    static char button[160];
+    char states[48];
+    if (!im.loaded || im.mode != IMAGE_MODE_BUTTON)
+        return 0;
+    if (push_cell("images-disable", "Disable", CELL_DISABLE) != 0)
         return -1;
     (void)snprintf(button, sizeof button,
                    "frame=%u state=%s count=%d disabled=%d mask=%dx%d measure=%dx%d decoded=%s",
@@ -1096,7 +1120,12 @@ static void leave_images(void)
     if (im.disabled)
         im.buttons[CELL_IBUTTON].states |= RMGUI_STYLE_STATE_DISABLED;
     sync_size_buttons();
+    memset(im.built, 0, sizeof im.built);
+    im.mode = IMAGE_MODE_NONE;
 }
 
 const page_hooks_t IMAGES_PAGE = {build_images, paint_cell, images_event, images_hotspots,
                                   leave_images, NULL, NULL, NULL};
+
+const page_hooks_t IMAGE_BUTTON_TOPIC = {build_image_button, paint_cell, images_event,
+                                        image_button_hotspots, leave_images, NULL, NULL, NULL};

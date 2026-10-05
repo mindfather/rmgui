@@ -103,9 +103,9 @@ vis_moves() {
 # element's rect pre-clipped to the viewport (a row squashed at the edge
 # instead of sliding under it) and content painted past the viewport's clip.
 f=$out/vis-scroll.txt
-show vis-scroll --page 12 --drag scroll-thumb-y @0,7 --receipt --sheet "$out/vis-scroll-k.raw" ||
+show vis-scroll --page "$(page_of SCROLL)" --drag scroll-thumb-y @0,7 --receipt --sheet "$out/vis-scroll-k.raw" ||
     fail "vis-scroll did not run"
-show vis-scroll-0 --page 12 --drag scroll-thumb-y @0,0 --receipt \
+show vis-scroll-0 --page "$(page_of SCROLL)" --drag scroll-thumb-y @0,0 --receipt \
     --sheet "$out/vis-scroll-0.raw" || fail "vis-scroll-0 did not run"
 vis_k=$(sed -n 's/^rmgui-showcase: HOT hotspot=scroll-y .*offset=0,\([0-9]*\) .*/\1/p' "$f")
 vis_view=$(sed -n 's/^rmgui-showcase: HOT hotspot=scroll-y .* view=\([0-9]*\)x[0-9]*".*/\1/p' "$f")

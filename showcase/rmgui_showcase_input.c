@@ -8,7 +8,7 @@
  * every pointer event first. Part of the showcase host; see
  * rmgui_showcase_internal.h.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <string.h>
 
@@ -607,6 +607,69 @@ static struct {
     int x, y, offset_x, offset_y;
 } pan;
 
+static uint64_t selector_focus_id;
+
+/* Cancellation reaches the mounted child while its node ids still resolve. */
+static void cancel_topic_cell(const topic_views_t *views, const page_hooks_t *active,
+                              uint64_t id, rmgui_input_kind_t kind)
+{
+    size_t index;
+    rmgui_input_t in = plain_event(kind);
+
+    if (active == NULL || active->event == NULL || id == 0 ||
+        rmgui_layout_find(&g.kernel, id, &index) != 0 ||
+        g.roles[index].role != ROLE_EXHIBIT ||
+        node_declared(index).id == node_id(views->tag,
+                                         (unsigned)g.roles[index].cell))
+        return;
+    (void)active->event(index, g.roles[index].cell, &in);
+}
+
+int topic_views_event(topic_views_t *views, int cell, const rmgui_input_t *in,
+                      const page_hooks_t *active)
+{
+    unsigned i = (unsigned)cell - TOPIC_VIEW_CELL_BASE;
+    rmgui_input_result_t r;
+    rmgui_input_t leave = plain_event(RMGUI_INPUT_KIND_POINTER_LEAVE);
+
+    if (views == NULL || i >= views->count || i >= TOPIC_VIEW_MAX)
+        return 0;
+    if (in == NULL || (views->built & (1u << i)) == 0)
+        return 0;
+    r = SHOW(rmgui_button_input)(&views->buttons[i], node_rect(views->nodes[i]), in);
+    note_result("page-view", r);
+    if (r.kind != RMGUI_INPUT_RESULT_ACTIVATE || i == views->selected)
+        return r.consumed;
+
+    cancel_topic_cell(views, active, g.focus_exhibit, RMGUI_INPUT_KIND_FOCUS_OUT);
+    cancel_topic_cell(views, active, g.press_exhibit, RMGUI_INPUT_KIND_POINTER_LEAVE);
+    if (g.hover_exhibit != g.press_exhibit)
+        cancel_topic_cell(views, active, g.hover_exhibit, RMGUI_INPUT_KIND_POINTER_LEAVE);
+    /* Submit remains mounted, but a held pointer cannot cross a tree rebuild. */
+    if (g.press_target != TARGET_EXHIBIT)
+        (void)deliver(g.press_target, 0, &leave);
+    if (active != NULL && active->leave != NULL)
+        active->leave();
+    views->selected = i;
+    memset(views->buttons, 0, sizeof views->buttons);
+    g.pointer_down = 0;
+    g.hover_node = g.press_node = -1;
+    g.hover_target = g.press_target = g.focus_target = TARGET_NONE;
+    g.hover_exhibit = g.press_exhibit = g.focus_exhibit = 0;
+    g.focus_invoker = 0;
+    g.focus_in_settings = 0;
+    memset(&pan, 0, sizeof pan);
+    offer_count = 0;
+    selector_focus_id = node_id(views->tag, TOPIC_VIEW_CELL_BASE + i);
+    g.focus_id = selector_focus_id;
+    /* A departing modal can refuse focus until the new tree is published. */
+    (void)SHOW(rmgui_focus_set)(&g.kernel, views->nodes[i]);
+    g.structure_dirty = 1;
+    damage_full();
+    note_result("page-view", r);
+    return 1;
+}
+
 int pan_offer(size_t index, rmgui_scroll_t *scroll)
 {
     if (offer_serial != g.frame_serial) {
@@ -847,13 +910,14 @@ static void move_state(unsigned char *out)
  */
 static int pointer_paints_at(int x, int y)
 {
-    const page_hooks_t *hooks = PAGES[g.page].hooks;
+    const char *label = page_label_of(g.page);
     const rmgui_layout_snapshot_t *snapshot;
     size_t i;
 
-    if (hooks == &KERNEL_PAGE || hooks == &OVERLAY_PAGE || rmgui_showcase_cursor_hidden())
+    if (strcmp(label, "KERNEL") == 0 || strcmp(label, "OVERLAY") == 0 ||
+        rmgui_showcase_cursor_hidden())
         return 1;
-    if (hooks != &BACKDROPS_PAGE && hooks != &CHARTS_PAGE &&
+    if (!backdrops_scenes_live() && strcmp(label, "CHARTS") != 0 &&
         !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW))
         return 0;
     snapshot = rmgui_layout_snapshot(&g.kernel);
@@ -1061,6 +1125,12 @@ static void pointer_leave(void)
 void input_rebuilt(void)
 {
     replaying = 1;
+    if (selector_focus_id != 0) {
+        size_t index;
+        if (rmgui_layout_find(&g.kernel, selector_focus_id, &index) == 0)
+            (void)SHOW(rmgui_focus_set)(&g.kernel, index);
+        selector_focus_id = 0;
+    }
     sync_focus();
     g.hover_node = g.pointer_inside
                        ? interactive_at(g.pointer_x, g.pointer_y) : -1;

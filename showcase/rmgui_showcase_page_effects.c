@@ -1,5 +1,5 @@
 /*
- * rmgui_showcase_page_effects.c — the EFFECTS exhibit page: particle.h pools.
+ * rmgui_showcase_page_effects.c — EFFECTS topics: particles, relief and targeting.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  *
  * The page body is the scheme's plain surface. One burst is active; its
@@ -26,6 +26,7 @@
  * entered and freed when it is left.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -248,7 +249,7 @@ static effects_state_t *fx;
 
 static int page_is_live(void)
 {
-    return g.ready && fx != NULL && PAGES[g.page].hooks == &EFFECTS_PAGE;
+    return g.ready && fx != NULL;
 }
 
 /* The page body's visible rect: where particles paint and clicks emit. */
@@ -1264,6 +1265,100 @@ const char *rmgui_showcase_effects_line(void)
     return g.line;
 }
 
-const page_hooks_t EFFECTS_PAGE = {build_effects, paint_effects, event_effects,
-                                   hotspots_effects, leave_effects, advance_effects, NULL,
-                                   NULL};
+static const page_hooks_t PARTICLES_TOPIC = {
+    build_effects, paint_effects, event_effects, hotspots_effects,
+    leave_effects, advance_effects, NULL, NULL};
+
+enum { VIEW_PARTICLES, VIEW_RELIEF, VIEW_TARGET, VIEWS };
+static const char *const VIEW_LABELS[VIEWS] = {"PARTICLES", "RELIEF", "TARGET"};
+static topic_views_t views = {
+    .labels = VIEW_LABELS, .count = VIEWS, .tag = TAG_EFFECTS_VIEWS};
+
+static const page_hooks_t *active_topic(void)
+{
+    switch (views.selected) {
+    case VIEW_RELIEF:
+        return &RELIEF_TOPIC;
+    case VIEW_TARGET:
+        return &TARGET_TOPIC;
+    default:
+        return &PARTICLES_TOPIC;
+    }
+}
+
+/* The selected EFFECTS topic, including during device-scale rebuilds. */
+const char *effects_view_label(void)
+{
+    return VIEW_LABELS[views.selected];
+}
+
+/* Top-level entry selects PARTICLES; device-scale leave preserves the view. */
+void effects_view_reset(void)
+{
+    topic_views_reset(&views, 1);
+}
+
+static int effects_build_page(int parent)
+{
+    if (topic_views_build(&views, parent) != 0)
+        return -1;
+    return active_topic()->build(parent);
+}
+
+static void paint_page(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    const page_hooks_t *topic = active_topic();
+    if (cell >= TOPIC_VIEW_CELL_BASE) {
+        topic_views_paint(&views, node, cell);
+        return;
+    }
+    if (topic->paint != NULL)
+        topic->paint(index, node, cell);
+}
+
+static int event_page(size_t index, int cell, const rmgui_input_t *in)
+{
+    const page_hooks_t *topic = active_topic();
+    if (cell >= TOPIC_VIEW_CELL_BASE)
+        return topic_views_event(&views, cell, in, topic);
+    return topic->event != NULL ? topic->event(index, cell, in) : 0;
+}
+
+static int hotspots_page(void)
+{
+    const page_hooks_t *topic = active_topic();
+    if (topic_views_hotspots(&views) != 0)
+        return -1;
+    return topic->hotspots != NULL ? topic->hotspots() : 0;
+}
+
+static void leave_page(void)
+{
+    const page_hooks_t *topic = active_topic();
+    if (topic->leave != NULL)
+        topic->leave();
+    topic_views_reset(&views, 0);
+}
+
+static unsigned advance_page(uint16_t dt_ms)
+{
+    const page_hooks_t *topic = active_topic();
+    return topic->advance != NULL ? topic->advance(dt_ms) : 0;
+}
+
+static int context_page(int x, int y)
+{
+    const page_hooks_t *topic = active_topic();
+    return topic->context != NULL ? topic->context(x, y) : 0;
+}
+
+static int command_page(int command)
+{
+    const page_hooks_t *topic = active_topic();
+    return topic->command != NULL ? topic->command(command) : 0;
+}
+
+/* EFFECTS mounts and forwards only its selected topic. */
+const page_hooks_t EFFECTS_PAGE = {
+    effects_build_page, paint_page, event_page, hotspots_page,
+    leave_page, advance_page, context_page, command_page};
