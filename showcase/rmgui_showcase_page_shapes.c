@@ -360,6 +360,14 @@ static int hotspots_shapes(void)
 
 static void leave_shapes(void)
 {
+    rmgui_scroll_t *scroll = sh.entered
+                                ? rmgui_layout_scroll_state(&g.kernel, sh.viewport_scroll) : NULL;
+
+    if (scroll != NULL) {
+        scroll->vertical.dragging = 0;
+        scroll->offset_y = 0;
+    }
+
     rmgui_fb_free(&sh.scratch);
     memset(sh.buttons, 0, sizeof sh.buttons);
     memset(sh.counters, 0, sizeof sh.counters);
