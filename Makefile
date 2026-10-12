@@ -109,8 +109,8 @@ S = build/native-san
 # so it is a separate archive; its consumers compile with RMGUI_SAN_CFLAGS
 # and must link with RMGUI_SAN_LDFLAGS, which pulls in both runtimes.
 # -g1 (line tables, no full DWARF): the instrumented archive stays under
-# the 2 MiB release asset cap (1.27 MB packaged at 0.3.0, against 2.18 MB
-# with -g) while keeping line-level symbolization of library frames.
+# the release asset cap while keeping line-level symbolization of
+# library frames.
 RMGUI_SAN_CFLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g1
 RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined
 
@@ -764,7 +764,7 @@ $(M)/rmgui-showcase: $(MS_SHOWCASE_OBJS) $(M)/librmgui.a $(M)/libckdl.a \
 # reports it (read only when these rules run); Win32 links the system DLLs
 # MinGW ships import libraries for, statically otherwise, as a GUI-subsystem
 # program with a wide-character main. Both are linked stripped (-s): each
-# showcase archive stays under the publisher's 2 MiB asset cap. Cocoa is
+# showcase archive stays under the publisher's asset cap. Cocoa is
 # Objective-C (clang infers it from .m), linked as the macOS CLI host is,
 # plus the Cocoa framework and the Objective-C runtime.
 PKG_CONFIG = pkg-config

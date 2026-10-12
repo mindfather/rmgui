@@ -4,10 +4,11 @@ A C11 retained-mode UI library: a trusted layout kernel, a style schema
 with a KDL codec, widget painters, bytes-in fonts and PNG images, and a
 software framebuffer. It has no windowing, filesystem or asset-loading
 dependencies — the host supplies trusted bytes, pixels and input, and
-the library arranges and paints. Released headers and archives must agree
-on `RMGUI_ABI_VERSION`; during unreleased development, use headers and
-archives from the same source revision as well. Link
-`librmgui.a libckdl.a -lm` plus the per-target flags in `rmgui.target`.
+the library arranges and paints. Headers and archive must agree on the ABI
+generation, i.e. `rmgui_abi_version() == RMGUI_ABI_VERSION` (the archive's
+`rmgui_version()` string likewise equals `RMGUI_VERSION_STRING`); while
+MAJOR is 0, MINOR is the ABI generation. Link `librmgui.a libckdl.a -lm`
+plus the per-target flags in `rmgui.target`.
 
 ## Module map
 
@@ -16,9 +17,16 @@ archives from the same source revision as well. Link
     rmgui/effects    motion, element motion (+keyed store), layers,
                      particles, backdrops, patterns, emboss — built on core
     rmgui/elements   widget painters (button, image button, choice, slider,
-                     dropdown, list row, field, tab, context menu, window frame)
-                     and the dock tree — built on core
+                     dropdown, list row, field, tab, context menu, window frame,
+                     charts) and the dock tree — built on core
     rmgui/rmgui.h    the umbrella: the whole public surface
+
+Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
+`chart_flame.h`, `chart_heat.h`, `chart_candles.h`, `chart_plot.h`,
+`chart_spark.h`: series, axis, bars, flame, heat, candles, plot, spark)
+include a caller-owned series ring with per-column downsampling and plot
+painters that write only within the intersection of `clip` and `rect` and
+allocate nothing.
 
 Three cross-module edges to know. `core/image.h` includes `core/layout.h`
 to paint published IMAGE artwork. `core/layout.h` includes
@@ -220,6 +228,7 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | `make check-native` | consumer contract, headers self-contained, symbol namespace, kernel, faces, conformance pixels, effects digests |
 | `make check-native-san` | the consumer and effects under ASan+UBSan, fatal |
 | `make check-wasm` / `check-wasm-eh` | the same archive through emcc on both longjmp lowerings |
+| `make check-lib` | all six archives, then the installed header set and the symbol namespace of native, wasm and wasm-eh |
 | `make check-showcase` | receipts, live states, scripted interactions, exhibit completeness: every public symbol demonstrated or red; its PASS line reports the page, interaction and surface counts |
 | `make windows-x86_64` | MinGW archive; headers + consumer links (PE images linked, not executed) |
 | `make macos-arm64` | osxcross archive (aarch64-apple-darwin27, MacOSX27.0 SDK); headers + consumer links (ad-hoc signed Mach-O arm64 images linked, not executed) |
@@ -232,23 +241,30 @@ fails `check-native`.
 ## Releases
 
 Tagged builds at
-<https://git.youssefamahmoud.com/mindfather/rmgui/releases>: six static
-library archives (native, native-san, wasm, wasm-eh, windows-x86_64,
-macos-arm64), three showcase archives (showcase-web, the static page;
-showcase-linux-x86_64, holding the desktop window `rmgui-showcase-window`
-and the scripted CLI host `rmgui-showcase`; showcase-windows-x86_64,
-holding the window app `rmgui-showcase-window.exe` only — the scripted
-CLI host ships in the Linux archive and builds for Windows with
-`make showcase-windows`; each binary needs no other file, and the Linux
-window needs libX11) plus `SHA256SUMS`, built by the tag run from one checkout. The browser showcase is also attached to every packages run.
+<https://git.youssefamahmoud.com/mindfather/rmgui/releases> provide ten
+archives plus `SHA256SUMS`: six static library archives (native,
+native-san, wasm, wasm-eh, windows-x86_64, macos-arm64) and four showcase
+archives (showcase-web, the static page; showcase-linux-x86_64, holding the
+desktop window `rmgui-showcase-window` and scripted CLI host
+`rmgui-showcase`; showcase-windows-x86_64, holding only the window
+`rmgui-showcase-window.exe`; showcase-macos-arm64, holding the CLI host
+`rmgui-showcase`, the Cocoa window `rmgui-showcase-window` and the
+double-clickable `rmgui-showcase-window.app` bundle). Each binary needs no
+other file; the Linux window needs libX11. The browser showcase is also
+attached to every packages run.
+
+Each library archive holds `include/rmgui/*.h`, `librmgui.a`, `libckdl.a`, `licenses/` and `rmgui.target`.
+`rmgui.target` records `name`, `version`, `abi`, `compile_flags`, `libraries` and `consumer_link_flags`.
+Include `<rmgui/rmgui.h>` and verify the pairing at start-up with `rmgui_abi_version() == RMGUI_ABI_VERSION`.
 
 ## Building
 
 `make native wasm wasm-eh native-san windows-x86_64 macos-arm64
-showcase-native showcase-web showcase-windows showcase-x11 showcase-win32`
+showcase-native showcase-web showcase-windows showcase-x11 showcase-win32
+showcase-macos-arm64 showcase-macos-arm64-window`
 — one GNU make, one checkout, pinned toolchains in CI (`showcase-x11` also
-needs libX11's headers and pkg-config; `macos-arm64` needs osxcross's
-`aarch64-apple-darwin27-*` wrappers on PATH).
+needs libX11's headers and pkg-config; `macos-arm64` and both macOS showcase
+targets need osxcross's `aarch64-apple-darwin27-*` wrappers on PATH).
 `make compile-commands` writes `compile_commands.json` for clangd, with
 the staged `build/native/include` the tests and showcase include;
 `make docs` renders this README and the public headers' contract comments
