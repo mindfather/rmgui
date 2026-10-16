@@ -417,6 +417,88 @@ static void test_scroll_x_bar_drag(void)
     assert(rmgui_scroll_input(s, &input).consumed && !s->horizontal.dragging);
 }
 
+static void test_scroll_thumb_preserves_offset(void)
+{
+    static const int cases[][2] = {
+        {7704, 7303}, {7704, 5000}, {1000, 1}, {1000, 599},
+        {7704, 0}, {7704, 7304}
+    };
+    rmgui_scroll_t s;
+    rmgui_input_t input = {0};
+    rmgui_input_result_t result;
+    size_t i;
+    int start;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        s = (rmgui_scroll_t){.axes = RMGUI_SCROLL_AXES_Y,
+                            .scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS,
+                            .scale_percent = 100};
+        rmgui_scroll_layout(&s, 100, cases[i][0], (rmgui_rect_t){0, 0, 100, 400});
+        assert(rmgui_scroll_set_offset(&s, RMGUI_SCROLL_AXES_Y, cases[i][1]) ==
+               (cases[i][1] != 0));
+        input.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+        input.u.pointer.x = s.vertical.thumb.x + 3;
+        input.u.pointer.y = s.vertical.thumb.y + s.vertical.thumb.h / 2;
+        result = rmgui_scroll_input(&s, &input);
+        assert(s.offset_y == cases[i][1] && result.consumed && result.captured);
+        input.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+        result = rmgui_scroll_input(&s, &input);
+        assert(s.offset_y == cases[i][1] && result.kind != RMGUI_INPUT_RESULT_CHANGE);
+        input.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+        assert(rmgui_scroll_input(&s, &input).consumed && !s.vertical.dragging);
+    }
+
+    rmgui_scroll_layout(&s, 100, 7704, (rmgui_rect_t){0, 0, 100, 400});
+    assert(rmgui_scroll_set_offset(&s, RMGUI_SCROLL_AXES_Y, 3000));
+    start = s.vertical.thumb.y;
+    input.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+    input.u.pointer.x = s.vertical.thumb.x + 3;
+    input.u.pointer.y = start + s.vertical.thumb.h / 2;
+    result = rmgui_scroll_input(&s, &input);
+    assert(s.offset_y == 3000 && result.consumed && result.captured);
+    input.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+    input.u.pointer.y += 50;
+    result = rmgui_scroll_input(&s, &input);
+    assert(result.kind == RMGUI_INPUT_RESULT_CHANGE &&
+           s.offset_y > 3000 && s.vertical.thumb.y > start);
+    input.u.pointer.y = s.vertical.track.y + s.vertical.track.h + 10000;
+    result = rmgui_scroll_input(&s, &input);
+    assert(result.kind == RMGUI_INPUT_RESULT_CHANGE &&
+           s.offset_y == rmgui_scroll_max_offset(&s, RMGUI_SCROLL_AXES_Y));
+    input.u.pointer.y = s.vertical.track.y - 10000;
+    result = rmgui_scroll_input(&s, &input);
+    assert(result.kind == RMGUI_INPUT_RESULT_CHANGE && s.offset_y == 0);
+    input.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    assert(rmgui_scroll_input(&s, &input).consumed && !s.vertical.dragging);
+
+    input.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+    input.u.pointer.y = s.vertical.thumb.y + s.vertical.thumb.h + 20;
+    result = rmgui_scroll_input(&s, &input);
+    assert(result.kind == RMGUI_INPUT_RESULT_CHANGE && s.offset_y > 0 &&
+           result.consumed && result.captured && s.vertical.dragging);
+    input.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    assert(rmgui_scroll_input(&s, &input).consumed && !s.vertical.dragging);
+
+    s = (rmgui_scroll_t){.axes = RMGUI_SCROLL_AXES_Y,
+                        .scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS,
+                        .scale_percent = 400};
+    rmgui_scroll_layout(&s, 100, 70, (rmgui_rect_t){0, 0, 100, 60});
+    assert(s.vertical.track.h == 60 && s.vertical.thumb.h == s.vertical.track.h &&
+           rmgui_scroll_max_offset(&s, RMGUI_SCROLL_AXES_Y) == 10);
+    assert(rmgui_scroll_set_offset(&s, RMGUI_SCROLL_AXES_Y, 5));
+    input.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+    input.u.pointer.x = s.vertical.thumb.x + 3;
+    input.u.pointer.y = s.vertical.thumb.y + s.vertical.thumb.h / 2;
+    result = rmgui_scroll_input(&s, &input);
+    assert(s.offset_y == 5 && result.consumed && result.captured);
+    input.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+    input.u.pointer.y += 50;
+    result = rmgui_scroll_input(&s, &input);
+    assert(s.offset_y == 5 && result.kind != RMGUI_INPUT_RESULT_CHANGE);
+    input.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    assert(rmgui_scroll_input(&s, &input).consumed && !s.vertical.dragging);
+}
+
 /* Height-sensitive content must be measured again with the horizontal
  * gutter reserved; the published non-scrolling y extent then fits. */
 static void test_scroll_x_gutter_remeasures_y(void)
@@ -1295,6 +1377,7 @@ int main(void)
     test_scroll_hidden_content_empties_viewport();
     test_scroll_x_content_keeps_natural_width();
     test_scroll_x_bar_drag();
+    test_scroll_thumb_preserves_offset();
     test_scroll_x_gutter_remeasures_y();
     test_scroll_painter_compatibility();
     test_resize_and_hide_reflow();
