@@ -155,11 +155,16 @@ static int drag_offset(const rmgui_scroll_t *self, rmgui_scroll_axes_t axis, int
 {
     const rmgui_scroll_bar_t *bar = axis == RMGUI_SCROLL_AXES_X ? &self->horizontal : &self->vertical;
     int origin = axis == RMGUI_SCROLL_AXES_X ? bar->track.x : bar->track.y;
+    int current = axis == RMGUI_SCROLL_AXES_X ? self->offset_x : self->offset_y;
+    int64_t start = axis == RMGUI_SCROLL_AXES_X
+                        ? (int64_t)bar->thumb.x - bar->track.x
+                        : (int64_t)bar->thumb.y - bar->track.y;
     int travel = axis == RMGUI_SCROLL_AXES_X ? bar->track.w - bar->thumb.w
                                               : bar->track.h - bar->thumb.h;
     int target;
-    if (travel <= 0) return 0;
+    if (travel <= 0) return current;
     target = clamp_int((int64_t)pointer - origin - bar->drag_anchor, 0, travel);
+    if (target == start) return current;
     return (int)((int64_t)target * rmgui_scroll_max_offset(self, axis) / travel);
 }
 

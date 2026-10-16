@@ -63,6 +63,8 @@ int rmgui_scroll_set_offset(rmgui_scroll_t *self, rmgui_scroll_axes_t axis, int 
  * independently, with positive detents increasing offsets. A changed result
  * reports Y's offset if Y moved, otherwise X's; clients needing both read
  * the state. Bar pointer presses capture, moves drag, release/leave end capture.
+ * A press or move that leaves a captured thumb on the same pixel leaves the
+ * offset unchanged.
  * NULL inputs and unrelated events return an all-zero result. */
 rmgui_input_result_t rmgui_scroll_input(rmgui_scroll_t *self, const rmgui_input_t *in);
 
