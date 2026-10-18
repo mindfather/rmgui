@@ -16,6 +16,10 @@
 #define TAG_TOPIC_RELIEF 39u
 #define TAG_TOPIC_DOCUMENT 40u
 #define TAG_TOPIC_TARGET 41u
+#define TAG_DRAW_VIEWS 42u
+#define TAG_TOPIC_GRADIENTS 43u
+#define TAG_TOPIC_STROKES 44u
+#define TAG_TOPIC_SKINFILL 45u
 
 /* Each composing page owns one selector. labels/count/tag are fixed;
  * selected and button focus survive device-scale rebuilds. Only the active
@@ -47,16 +51,18 @@ int topic_views_hotspots(const topic_views_t *views);
  * and selects view 0. NULL views does nothing. */
 void topic_views_reset(topic_views_t *views, int reset);
 
-/* Active views of the four composed pages. Empty on all other pages. */
+/* Active views of the five composed pages. Empty on all other pages. */
 const char *showcase_view_label(int page);
 /* Reset the destination page's view on top-level navigation, not resize. */
 void showcase_view_reset(int page);
 const char *button_view_label(void);
 const char *text_view_label(void);
+const char *draw_view_label(void);
 const char *effects_view_label(void);
 const char *backdrops_view_label(void);
 void button_view_reset(void);
 void text_view_reset(void);
+void draw_view_reset(void);
 void effects_view_reset(void);
 void backdrops_view_reset(void);
 /* Whether the SCENES topic is actually entered on BACKDROPS. */
@@ -66,5 +72,6 @@ int backdrops_scenes_live(void);
 extern const page_hooks_t BUTTON_PAGE, SHAPES_TOPIC, IMAGE_BUTTON_TOPIC;
 extern const page_hooks_t TEXTURES_TOPIC, RELIEF_TOPIC, RELIEF_BUTTON_TOPIC;
 extern const page_hooks_t DOCUMENT_TOPIC, TARGET_TOPIC;
+extern const page_hooks_t GRADIENTS_TOPIC, STROKES_TOPIC, SKINFILL_TOPIC;
 
 #endif

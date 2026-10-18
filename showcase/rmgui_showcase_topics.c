@@ -104,6 +104,8 @@ const char *showcase_view_label(int page)
 
     if (strcmp(label, "BUTTON") == 0)
         return button_view_label();
+    if (strcmp(label, "DRAW") == 0)
+        return draw_view_label();
     if (strcmp(label, "TEXT") == 0)
         return text_view_label();
     if (strcmp(label, "EFFECTS") == 0)
@@ -119,6 +121,8 @@ void showcase_view_reset(int page)
 
     if (strcmp(label, "BUTTON") == 0)
         button_view_reset();
+    else if (strcmp(label, "DRAW") == 0)
+        draw_view_reset();
     else if (strcmp(label, "TEXT") == 0)
         text_view_reset();
     else if (strcmp(label, "EFFECTS") == 0)
