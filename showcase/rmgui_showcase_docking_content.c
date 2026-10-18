@@ -966,9 +966,7 @@ void docking_content_paint(uint64_t panel_id, rmgui_rect_t viewport,
         return;
     }
     update_receipt(index, 1);
-    rmgui_scroll_paint_colors(&g.fb, &state->scroll, clip,
-                              g.style.colors.panel, g.style.colors.border,
-                              g.style.colors.border_strong);
+    paint_scroll_default(&state->scroll, clip, &g.style);
 }
 
 rmgui_input_result_t docking_content_input(uint64_t panel_id,

@@ -117,7 +117,7 @@ settings_inside() {
 # colour the installed declaration assigns. `rgb`/`edge_rgb` are
 # declaration-derived, `painted`/`edge_painted` are what the painters left
 # there. `sampled=0` means the kernel clipped the specimen out of its
-# viewport: reported, never compared. Exhibit pages register no specimens.
+# viewport: reported, never compared. Exhibits may publish class specimens.
 specs_agree() {
     awk -v page="$2" '
         /^rmgui-showcase: SPEC / {
@@ -229,18 +229,18 @@ page_of() {
         END { if (seen == 1) print value; else exit 1 }' "$out/receipt-boot.txt" ||
         fail "no unique PAGE receipt for $1"
 }
-[ "$pages" = 21 ] || fail "expected 21 showcase pages, got $pages"
-expected_labels='BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT'
+[ "$pages" = 23 ] || fail "expected 23 showcase pages, got $pages"
+expected_labels='BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY PROGRESS SKINS KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT'
 page=0
 for label in $expected_labels; do
     [ "$(page_of "$label")" = "$page" ] ||
         fail "$label is not at the published position $page"
     page=$((page + 1))
 done
-elements=$(( $(page_of OVERLAY) + 1 ))
+elements=$(( $(page_of SKINS) + 1 ))
 library=$((pages - elements))
-[ "$elements" = 13 ] && [ "$library" = 8 ] ||
-    fail "expected 13 ELEMENTS and 8 LIBRARY pages"
+[ "$elements" = 15 ] && [ "$library" = 8 ] ||
+    fail "expected 15 ELEMENTS and 8 LIBRARY pages"
 selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
 awk '
     $2 == "PAGE" {
@@ -254,9 +254,15 @@ awk '
         if ((v["kernel"] == 1) != (v["kind"] == "kernel")) bad = 1
         if (v["label"] == "CHARTS" &&
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "CHART")) bad = 1
+        if (v["label"] == "PROGRESS" &&
+            (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "PROGRESS")) bad = 1
+        if (v["label"] == "SCROLL" &&
+            (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "SCROLLBAR")) bad = 1
+        if (v["label"] == "SKINS" && (v["kind"] != "exhibit" || v["classes"] != 0)) bad = 1
     }
-    END { exit bad || classes != 8 || kernels != 1 || exhibits != 12 ? 1 : 0 }
-' "$out/receipt-boot.txt" || fail "page kinds or CHART exhibit ownership changed"
+    END { exit bad || classes != 8 || kernels != 1 || exhibits != 14 ? 1 : 0 }
+' "$out/receipt-boot.txt" ||
+    fail "page kinds or the CHART, PROGRESS, SCROLLBAR and SKINS exhibit ownership changed"
 kind_of() {
     sed -n "s/^rmgui-showcase: PAGE page=$1 .* kind=\([a-z]*\)\$/\1/p" \
         "$out/receipt-boot.txt"
@@ -298,7 +304,7 @@ for run in $(seq 0 $((pages - 1))) $selected_views; do
     [ "$nodes" -lt "$NODE_CAP" ] ||
         fail "page $page arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
     [ "$nodes" -le "$max_nodes" ] || max_nodes=$nodes
-    if [ "$kind" != exhibit ]; then
+    if [ "$kind" != exhibit ] || grep -q '^rmgui-showcase: SPEC ' "$out/receipt-$run.txt"; then
         specs_agree "$out/receipt-$run.txt" "$page" ||
             fail "a specimen's painted pixel disagrees with the installed declaration (page $page)"
     fi
@@ -1299,7 +1305,7 @@ receipt_has "$f" 1 '^rmgui-showcase: DOC pane=prose lines=[1-9][0-9]* ' ||
 #   open popup names them), the last picked from that dropdown and the others
 #   set with `--font` while the window is open, then carried across page
 #   switches: every receipt names the class in force, and every text node of
-#   pages 0, 4, 12 and 14 stays in its box untruncated. The layout follows the
+#   pages 0, 4, 12 and DRAW stays in its box untruncated. The layout follows the
 #   class: the Colour scheme caption of the Settings window's INTERFACE tab,
 #   laid out at its intrinsic width, takes a different width under each class
 #   in the receipt taken right after the switch.
@@ -1319,7 +1325,7 @@ show x-font --page 0 --click settings --click interface-tab --click font --recei
 font_classes=$(sed -n 's/^rmgui-showcase: HOT hotspot=font-option .* label="\([a-z-]*\)" .*/\1/p' "$f")
 font_class_count=$(printf '%s\n' "$font_classes" | grep -c . || true)
 [ "$font_class_count" = 3 ] || fail "x-font: the Interface font dropdown offers $font_class_count classes, not mono, sans-serif and serif"
-pages_shown="0 4 12 14"
+pages_shown="0 4 12 $(page_of DRAW)"
 : > "$out/font-caption-widths.txt"
 n=0
 for font_class in $font_classes; do
@@ -1389,7 +1395,7 @@ after=$(awk '/^rmgui-showcase: target=/ { ++r } r == 2 && /^rmgui-showcase: FONT
     fail "x-font: unknown font names exited $rc with $refusals of 4 refusals, or changed the fonts"
 
 # The navigation banks: a two-tab bank strip beside a page strip holding the
-# live bank's pages, ELEMENTS ending at OVERLAY. RIGHT on ELEMENTS' last
+# live bank's pages, ELEMENTS ending at SKINS. RIGHT on ELEMENTS' last
 # page tab steps into LIBRARY and LEFT steps back; a click on a bank tab
 # selects that bank's first page, and RIGHT on the bank tab a second click
 # focused (the selected tab is the strip's focus stop) the other bank; RIGHT
@@ -1410,13 +1416,13 @@ center_of() {
 set -- $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=0') \
     $(center_of "$out/receipt-0.txt" 'hotspot=bank-tab page=1')
 [ "$#" = 4 ] || fail "x-bank: page 0 publishes no two bank-tab hotspots"
-show x-bank --page "$(page_of OVERLAY)" --click page --key end --key right --receipt --key left --receipt \
+show x-bank --page "$(page_of SKINS)" --click page --key end --key right --receipt --key left --receipt \
     --click bank:1 --receipt --click bank:0 --click bank:0 --key right --receipt \
     --page $((pages - 1)) --click page:0 --key end --key right --receipt \
     --pointer bank:0 --pointer "@$(($3 - $1)),$(($4 - $2))" --press --release --receipt \
-    --resize 720x520 --page "$(page_of OVERLAY)" --click strip-next --receipt || fail "x-bank did not run"
+    --resize 720x520 --page "$(page_of SKINS)" --click strip-next --receipt || fail "x-bank did not run"
 n=1
-for expected in 13 12 13 13 0 13 13; do
+for expected in 15 14 15 15 0 15 15; do
     receipt_has "$f" "$n" "^rmgui-showcase: target=[a-z]* .* page=$expected label=" ||
         fail "x-bank: receipt $n is not on page $expected"
     n=$((n + 1))
@@ -1590,7 +1596,7 @@ for run in $scale_pages $selected_views; do
         fail "x-scale: page/view $run Settings frame leaves the surface at scale 200"
     [ "$(nodes_of "$one")" = "$(nodes_of "$two")" ] ||
         fail "x-scale: page $page arranges $(nodes_of "$one") nodes at scale 100, $(nodes_of "$two") at 200"
-    if [ "$(kind_of "$page")" != exhibit ]; then
+    if [ "$(kind_of "$page")" != exhibit ] || grep -q '^rmgui-showcase: SPEC ' "$two"; then
         specs_agree "$two" "$page" ||
             fail "x-scale: a specimen's painted pixel disagrees with the declaration at scale 200 (page $page)"
     fi
@@ -2264,9 +2270,20 @@ set -- "$out"/x-*.txt
 scripted=$#
 
 # ---------------------------------------------- 3b. the per-area gates
-# Every tests/showcase.d/*.sh, in name order, with the helpers above.
+# Every tests/showcase.d/*.sh, in name order, with the helpers above; then
+# the five Wave 2 gates, each sourced by name in this order: a missing one
+# is a failure, not a skipped gate.
+wave2_gates='palette progress windowparts scrollparts skins'
 for gate in tests/showcase.d/*.sh; do
     [ -e "$gate" ] || continue
+    name=${gate##*/}
+    case " $wave2_gates " in *" ${name%.sh} "*) continue ;; esac
+    # shellcheck disable=SC1090
+    . "./$gate"
+done
+for name in $wave2_gates; do
+    gate=tests/showcase.d/$name.sh
+    [ -e "$gate" ] || fail "the per-area gate $gate does not exist"
     # shellcheck disable=SC1090
     . "./$gate"
 done

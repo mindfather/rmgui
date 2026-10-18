@@ -372,11 +372,12 @@ int rmgui_layout_find(const rmgui_layout_t *k, uint64_t id, size_t *index);
  * table full, no or too many columns, a negative gap or FIXED value, or a
  * weight above RMGUI_LAYOUT_MAX_FLEX. */
 int rmgui_layout_grid_declare(rmgui_layout_t *k, const rmgui_layout_grid_t *grid, uint16_t *handle);
-/* Declares the scroll state keyed by nonzero `state_key` with the axes and
- * scrollbar visibility of `declaration`; the kernel supplies its own scale
- * percent and an existing key keeps its offsets. *handle is 1-based and
- * valid until reset. -1: invalid fields, or the table is full of keys
- * declared since the last reset. */
+/* Declares keyed scroll axes, visibility, borrowed style and host DISABLED
+ * state. The kernel supplies scale; existing keys retain offsets/capture.
+ * Style must outlive state use and validate; other state bits are invalid.
+ * Styled re-declaration invalidates bound arrangement even at the same style
+ * address. *handle is 1-based until reset. Returns -1 unchanged on invalid
+ * fields or a table full of keys declared since the last reset. */
 int rmgui_layout_scroll_declare(rmgui_layout_t *k, uint64_t state_key,
                                 const rmgui_scroll_t *declaration, uint16_t *handle);
 /* The live scroll state of `handle`, or NULL. The host may drive it

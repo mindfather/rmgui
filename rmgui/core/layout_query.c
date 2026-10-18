@@ -53,11 +53,19 @@ int rmgui_layout_scroll_declare(rmgui_layout_t *k, uint64_t state_key,
     if (!k || !declaration || state_key == 0 ||
         (unsigned)declaration->axes > RMGUI_SCROLL_AXES_BOTH ||
         (unsigned)declaration->scrollbar > RMGUI_SCROLL_VISIBILITY_HIDDEN ||
+        (declaration->states & ~(unsigned)RMGUI_STYLE_STATE_DISABLED) != 0u ||
+        (declaration->style &&
+         rmgui_style_validate(declaration->style, NULL, 0) != 0) ||
         (slot = scroll_slot(k, state_key)) < 0)
         return -1;
     k->scrolls[slot].axes = declaration->axes;
     k->scrolls[slot].scrollbar = declaration->scrollbar;
     k->scrolls[slot].scale_percent = k->scale_percent;
+    if ((declaration->style || k->scrolls[slot].style) &&
+        k->scroll_binds[slot].node >= 0)
+        rmgui__layout_mark(k, (size_t)k->scroll_binds[slot].node, 0);
+    k->scrolls[slot].style = declaration->style;
+    k->scrolls[slot].states = declaration->states;
     k->scroll_binds[slot].live = 1;
     if (handle)
         *handle = (uint16_t)(slot + 1);

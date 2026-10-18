@@ -38,6 +38,9 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
     const int focused = (st & RMGUI_STYLE_STATE_FOCUSED) != 0;
     const int disabled = (st & RMGUI_STYLE_STATE_DISABLED) != 0;
     const int selected = (st & RMGUI_STYLE_STATE_SELECTED) != 0;
+    const int inactive = (st & RMGUI_STYLE_STATE_INACTIVE) != 0;
+    /* An inactive window shows its unfocused title whatever its focus bit says. */
+    const int title_focused = focused && !inactive;
 
     memset(d, 0, sizeof *d);
     switch (class_id) {
@@ -108,18 +111,25 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
         break;
     case RMGUI_STYLE_CLASS_WINDOW:
         d->title_highlight = disabled ? COLOR(colors.background)
-            : focused ? COLOR(window.title_highlight_focused)
+            : title_focused ? COLOR(window.title_highlight_focused)
             : COLOR(window.title_highlight);
         d->title_top = disabled ? COLOR(colors.background)
-            : focused ? COLOR(window.title_top_focused) : COLOR(window.title_top);
+            : title_focused ? COLOR(window.title_top_focused) : COLOR(window.title_top);
         d->title_bottom = disabled ? COLOR(colors.background)
-            : focused ? COLOR(window.title_bottom_focused) : COLOR(window.title_bottom);
+            : title_focused ? COLOR(window.title_bottom_focused) : COLOR(window.title_bottom);
         d->background = d->title_top;
         d->inner_border = COLOR(window.inner_border);
         d->border = COLOR(window.border);
         d->bevel_light = disabled ? COLOR(window.text_disabled) : COLOR(window.bevel_light);
         d->bevel_dark = COLOR(window.bevel_dark);
         d->title_button = COLOR(window.title_button);
+        d->title_button_hover = COLOR(window.title_button_hover);
+        d->title_button_pressed = COLOR(window.title_button_pressed);
+        d->title_button_disabled = COLOR(window.title_button_disabled);
+        d->title_button_inactive = COLOR(window.title_button_inactive);
+        d->title_button_painted = disabled ? d->title_button_disabled
+            : inactive ? d->title_button_inactive : d->title_button;
+        d->shadow = COLOR(window.shadow);
         d->text_disabled = COLOR(window.text_disabled);
         d->text = disabled ? d->text_disabled : COLOR(window.text);
         break;
@@ -153,6 +163,30 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
         d->series[5] = COLOR(chart.series[5]);
         d->up = COLOR(chart.up);
         d->down = COLOR(chart.down);
+        break;
+    case RMGUI_STYLE_CLASS_PROGRESS:
+        d->background = COLOR(progress.track);
+        d->fill = disabled ? COLOR(progress.fill_disabled) : COLOR(progress.fill);
+        d->border = COLOR(progress.border);
+        d->text_disabled = COLOR(colors.border_strong);
+        d->text = disabled ? d->text_disabled : COLOR(progress.text);
+        break;
+    case RMGUI_STYLE_CLASS_SCROLLBAR:
+        d->background = COLOR(scrollbar.track);
+        d->border = COLOR(scrollbar.border);
+        d->thumb_hover = COLOR(scrollbar.thumb_hover);
+        d->thumb_pressed = COLOR(scrollbar.thumb_pressed);
+        d->thumb_disabled = COLOR(scrollbar.thumb_disabled);
+        d->thumb = disabled ? d->thumb_disabled
+            : pressed ? d->thumb_pressed
+            : hover ? d->thumb_hover : COLOR(scrollbar.thumb);
+        d->arrow = COLOR(scrollbar.arrow);
+        d->arrow_hover = COLOR(scrollbar.arrow_hover);
+        d->arrow_pressed = COLOR(scrollbar.arrow_pressed);
+        d->arrow_disabled = COLOR(scrollbar.arrow_disabled);
+        d->glyph = COLOR(scrollbar.glyph);
+        d->glyph_disabled = COLOR(scrollbar.glyph_disabled);
+        d->grip = COLOR(scrollbar.grip);
         break;
     default:
         break;

@@ -135,11 +135,11 @@ dis_classes=$(awk '$2 == "PAGE" && $NF == "kind=class" {
 dis_count=$(echo $dis_classes | wc -w | tr -d ' ')
 [ "$dis_count" -gt 0 ] ||
     fail "x-disabled: no classes on class pages to walk"
-# dis_exemptions: one line per class the walk does not visit, named first,
-# reason after. Today exactly one: CHART hosts on the CHARTS exhibit page,
-# which has no live element to disable; its DISABLED face is the
-# conformance harness's T1 check.
-dis_exemptions='CHART	hosted on the CHARTS exhibit page (no live element to disable); DISABLED covered by the style conformance harness'
+# Host-only painter classes have no class-page input toggle. Their DISABLED
+# colours are checked through their real painters by conformance T1.
+dis_exemptions='CHART	hosted on the CHARTS exhibit page; DISABLED covered by style conformance T1
+PROGRESS	hosted on the PROGRESS exhibit page; DISABLED covered by style conformance T1
+SCROLLBAR	hosted on the SCROLL exhibit page; DISABLED covered by style conformance T1'
 for dis_class in $CLASSES; do
     case $dis_classes in
     *" $dis_class:"*) ;;

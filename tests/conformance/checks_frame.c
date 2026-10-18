@@ -229,8 +229,9 @@ int rmgui_conf_test_check_window_frame(const rmgui_fb_t *fb, rmgui_rect_t r,
                       w->title.y + w->title.h - 1, d->title_bottom, "T1",
                       "WINDOW", state_name,
                       "title gradient last stop (title_bot)");
-    fail += rmgui_conf_test_expect_px(fb, w->close_face.x, w->close_face.y, d->title_button,
-                      "T1", "WINDOW", state_name, "close control face");
+    fail += rmgui_conf_test_expect_px(fb, w->close_face.x, w->close_face.y,
+                      d->title_button_painted, "T1", "WINDOW", state_name,
+                      "close control face (title_button, or its DISABLED/INACTIVE role)");
     fail += rmgui_conf_test_expect_px(fb, w->close_button.x + w->close_button.w / 2,
                       w->close_button.y, d->bevel_light, "T1", "WINDOW",
                       state_name, "close control bevel (light edge)");

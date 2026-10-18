@@ -3,6 +3,11 @@
 #include "style_internal.h"
 #include <string.h>
 
+_Static_assert(RMGUI_STYLE_CLASS_COUNT == 12, "schema-3 has twelve classes");
+_Static_assert(RMGUI_STYLE_SECTION_COUNT == 16, "schema-3 has sixteen sections");
+_Static_assert(STYLE_ROW_COLORS_focus < UINT8_MAX,
+               "token targets fit one-based uint8_t references");
+
 #define NAME_MEMBER_INT(S,n,k,m,lo,hi,f) char S##_##n[sizeof k];
 #define NAME_MEMBER_COLOR(S,n,k,m,f) char S##_##n[sizeof k];
 #define NAME_MEMBER_TEXT(S,n,k,m) char S##_##n[sizeof k];
@@ -33,8 +38,8 @@ _Static_assert(sizeof(rmgui_color_t) == 4u, "palette entries are RGBA bytes");
 _Static_assert(0 STYLE_SECTIONS(BYTES) == offsetof(rmgui_style_snapshot_t,token_ref),
                "all declaration bytes must have exactly one row");
 _Static_assert(offsetof(rmgui_style_snapshot_t,scheme) ==
-               offsetof(rmgui_style_snapshot_t,token_ref) + 320,
-               "all 320 reference slots precede scheme metadata");
+               offsetof(rmgui_style_snapshot_t,token_ref) + 384,
+               "all 384 reference slots precede scheme metadata");
 #define WIDTH_INT(S,n,k,m,lo,hi,f) _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->m)==sizeof(int16_t), #m " must be int16_t");
 #define WIDTH_COLOR(S,n,k,m,f) _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->m)==sizeof(rmgui_color_t), #m " must be RGBA");
 #define WIDTH_TEXT(S,n,k,m) _Static_assert(sizeof(((rmgui_style_snapshot_t *)0)->m)==sizeof(int16_t), #m " must be int16_t");
@@ -69,10 +74,12 @@ static const section_row_t SECTIONS[RMGUI_STYLE_SECTION_COUNT] = {
     {"window", SECTION_SPAN(WINDOW)},
     {"context-menu", SECTION_SPAN(CONTEXT_MENU)},
     {"chart", SECTION_SPAN(CHART)},
+    {"progress", SECTION_SPAN(PROGRESS)},
+    {"scrollbar", SECTION_SPAN(SCROLLBAR)},
     {"desktop", SECTION_SPAN(DESKTOP)}
 };
-_Static_assert((int)RMGUI_STYLE_SECTION_CHART-(int)RMGUI_STYLE_SECTION_BUTTON ==
-               (int)RMGUI_STYLE_CLASS_CHART-(int)RMGUI_STYLE_CLASS_BUTTON,
+_Static_assert((int)RMGUI_STYLE_SECTION_SCROLLBAR-(int)RMGUI_STYLE_SECTION_BUTTON ==
+               (int)RMGUI_STYLE_CLASS_SCROLLBAR-(int)RMGUI_STYLE_CLASS_BUTTON,
                "classes map to contiguous template sections");
 const char rmgui__style_text_names[RMGUI_STYLE_TEXT_COUNT][8] = {
     "body", "heading", "control"
@@ -119,6 +126,16 @@ const char *rmgui_style_field_name(const rmgui_style_field_t *field)
 { return (const char *)(const void *)&NAMES + field->name_offset; }
 static size_t row_index(const rmgui_style_field_t *field)
 { return (size_t)(field-SCHEMA); } /* field is a schema row (public precondition) */
+int rmgui__style_schema2_row(const rmgui_style_field_t *field)
+{
+    size_t index;
+    if (!field) return 0;
+    index = row_index(field);
+    return field->section != RMGUI_STYLE_SECTION_PROGRESS &&
+           field->section != RMGUI_STYLE_SECTION_SCROLLBAR &&
+           !(index >= STYLE_ROW_WINDOW_title_height &&
+             index <= STYLE_ROW_WINDOW_title_button_inactive);
+}
 const rmgui_style_field_t *rmgui_style_field_reference(const rmgui_style_snapshot_t *style,
                                                        const rmgui_style_field_t *field)
 {

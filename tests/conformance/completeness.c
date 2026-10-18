@@ -3,7 +3,7 @@
  * RMGui conformance harness (contract in internal.h).
  *
  * T2 mutates one painted colour per class; T9 round-trips the installed
- * declaration and independently changed class/desktop rows through schema 2.
+ * declaration and independently changed class/desktop rows through schema 3.
  *
  * T9 decodes through the library's KDL codec (rmgui_style_roundtrip_check,
  * with the encoder), which is part of every link of this harness: the
@@ -41,7 +41,9 @@ static void mutate_class_color(rmgui_style_snapshot_t *s, rmgui_style_class_t c)
         offsetof(rmgui_style_snapshot_t, tab.background),
         offsetof(rmgui_style_snapshot_t, window.border),
         offsetof(rmgui_style_snapshot_t, context_menu.background),
-        offsetof(rmgui_style_snapshot_t, chart.background)
+        offsetof(rmgui_style_snapshot_t, chart.background),
+        offsetof(rmgui_style_snapshot_t, progress.track),
+        offsetof(rmgui_style_snapshot_t, scrollbar.track)
     };
     size_t i;
     for (i = 0; i < rmgui_style_schema_field_count(); ++i) {
@@ -139,7 +141,7 @@ static int roundtrip_once(const rmgui_style_snapshot_t *style, const char *what)
         fail = 1;
     } else {
         printf("rmgui-conformance: T9 %s round trips through %zu bytes of "
-               "schema-2 KDL over %zu schema fields\n", what, needed,
+               "schema-3 KDL over %zu schema fields\n", what, needed,
                rmgui_style_schema_field_count());
     }
     free(text);
@@ -157,10 +159,24 @@ int rmgui_conf_test_check_roundtrip(const rmgui_style_snapshot_t *installed)
         row = rmgui_style_schema_field(i);
         if (row->offset == offsetof(rmgui_style_snapshot_t, button.background) ||
             row->offset == offsetof(rmgui_style_snapshot_t, desktop.taskbar_top) ||
-            row->offset == offsetof(rmgui_style_snapshot_t, choice.text_disabled)) {
+            row->offset == offsetof(rmgui_style_snapshot_t, choice.text_disabled) ||
+            row->offset == offsetof(rmgui_style_snapshot_t, progress.fill) ||
+            row->offset == offsetof(rmgui_style_snapshot_t, scrollbar.grip) ||
+            row->offset == offsetof(rmgui_style_snapshot_t, window.shadow) ||
+            row->offset == offsetof(rmgui_style_snapshot_t, window.title_button_inactive)) {
             rmgui_color_t color = rmgui_style_field_color(&moved, row);
             color.r ^= 0x5au;
             (void)rmgui_style_field_set_color(&moved, row, color);
+        } else if (row->offset == offsetof(rmgui_style_snapshot_t, progress.fill_mode)) {
+            (void)rmgui_style_field_set_int(&moved, row, 2);
+        } else if (row->offset == offsetof(rmgui_style_snapshot_t, progress.stripe_period_ms)) {
+            (void)rmgui_style_field_set_int(&moved, row, 777);
+        } else if (row->offset == offsetof(rmgui_style_snapshot_t, scrollbar.track_action)) {
+            (void)rmgui_style_field_set_int(&moved, row, 1);
+        } else if (row->offset == offsetof(rmgui_style_snapshot_t, scrollbar.step_size)) {
+            (void)rmgui_style_field_set_int(&moved, row, 41);
+        } else if (row->offset == offsetof(rmgui_style_snapshot_t, window.controls_order)) {
+            (void)rmgui_style_field_set_int(&moved, row, 3);
         }
     }
     return fail + roundtrip_once(&moved, "independently changed class and desktop rows");

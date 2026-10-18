@@ -6,6 +6,7 @@
 #include "rmgui_showcase_topics.h"
 
 #include <stdio.h>
+#include <string.h>
 
 const kind_row_t KIND_ROWS[RMGUI_LAYOUT_NODE_KIND_COUNT] = {
     {RMGUI_LAYOUT_NODE_KIND_FIXED, "FIXED", "", RMGUI_EXPOSURE_KERNEL_ONLY},
@@ -627,21 +628,129 @@ const char *rmgui_showcase_exposure_line(int index)
     return g.line;
 }
 
-/* Export only a schema-2 declaration whose references, scheme and literals
- * survive decode(encode(style)) unchanged. */
+/* Whether two declarations agree on scheme and on every schema row's
+ * reference identity and effective value (the comparison
+ * rmgui_style_roundtrip_check makes); 0 when they do, else -1 with the first
+ * difference in `error`. */
+static int declarations_differ(const rmgui_style_snapshot_t *a,
+                               const rmgui_style_snapshot_t *b, char *error,
+                               size_t error_cap)
+{
+    size_t i;
+
+    if (a->scheme != b->scheme) {
+        (void)snprintf(error, error_cap, "scheme differs");
+        return -1;
+    }
+    for (i = 0; i < rmgui_style_schema_field_count(); ++i) {
+        const rmgui_style_field_t *row = rmgui_style_schema_field(i);
+        int differs = rmgui_style_field_reference(a, row) !=
+                      rmgui_style_field_reference(b, row);
+        if (!differs && row->kind == RMGUI_STYLE_FIELD_KIND_COLOR) {
+            rmgui_color_t left = rmgui_style_field_color(a, row);
+            rmgui_color_t right = rmgui_style_field_color(b, row);
+            differs = memcmp(&left, &right, sizeof left) != 0;
+        } else if (!differs) {
+            differs = rmgui_style_field_int(a, row) !=
+                      rmgui_style_field_int(b, row);
+        }
+        if (differs) {
+            (void)snprintf(error, error_cap, "%s.%s differs",
+                           rmgui_style_schema_section_name(
+                               (rmgui_style_section_t)row->section),
+                           rmgui_style_field_name(row));
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* 1 when two skin declarations agree in every member. */
+static int skin_equal(const rmgui_skin_t *a, const rmgui_skin_t *b)
+{
+    return strcmp(a->sheet, b->sheet) == 0 && a->source.x == b->source.x &&
+           a->source.y == b->source.y && a->source.w == b->source.w &&
+           a->source.h == b->source.h && a->left == b->left &&
+           a->top == b->top && a->right == b->right &&
+           a->bottom == b->bottom && a->tier_percent == b->tier_percent &&
+           a->target == b->target && a->part == b->part &&
+           a->states == b->states && a->mode == b->mode &&
+           a->tile_edges == b->tile_edges && a->tile_center == b->tile_center &&
+           a->skip_center == b->skip_center && a->tint_kind == b->tint_kind &&
+           a->tint_role == b->tint_role && a->tint.r == b->tint.r &&
+           a->tint.g == b->tint.g && a->tint.b == b->tint.b &&
+           a->tint.a == b->tint.a;
+}
+
+/* The asset-aware round trip: decode `text` against the active palette and
+ * require the declaration, every role's identity (literal, slot or role) and
+ * every skin declaration to come back as installed. The skins decode into the
+ * half of the storage no published set borrows. 0, or -1 with `error`. */
+static int assets_roundtrip_check(const char *text, size_t length, char *error,
+                                  size_t error_cap)
+{
+    rmgui_style_snapshot_t decoded;
+    rmgui_style_palette_refs_t refs;
+    rmgui_skin_set_t set;
+    char detail[RMGUI_STYLE_ERROR_CAP];
+    size_t i;
+
+    if (SHOW(rmgui_style_decode_with_assets_kdl)(
+            text, length, &g.assets.palette, &decoded, &refs,
+            g.assets.declarations[g.assets.declaration_half ^ 1u],
+            RMGUI_SKIN_MAX_ENTRIES, &set, error, error_cap) != 0)
+        return -1;
+    if (declarations_differ(&g.style, &decoded, detail, sizeof detail) != 0) {
+        (void)snprintf(error, error_cap, "round trip changed %.120s", detail);
+        return -1;
+    }
+    for (i = 0; i < (size_t)RMGUI_STYLE_ROLE_COUNT; ++i) {
+        if (refs.roles[i].kind != g.assets.refs.roles[i].kind ||
+            refs.roles[i].slot != g.assets.refs.roles[i].slot) {
+            (void)snprintf(error, error_cap,
+                           "round trip changed the palette binding of role %zu",
+                           i);
+            return -1;
+        }
+    }
+    if (set.count != g.assets.set.count) {
+        (void)snprintf(error, error_cap,
+                       "round trip changed the skin count from %zu to %zu",
+                       g.assets.set.count, set.count);
+        return -1;
+    }
+    for (i = 0; i < set.count; ++i) {
+        if (!skin_equal(&set.entries[i], &g.assets.set.entries[i])) {
+            (void)snprintf(error, error_cap,
+                           "round trip changed skin declaration %zu", i);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Export only a schema-3 declaration whose references, scheme and literals
+ * survive decode(encode(style)) unchanged. A declaration with palette-bound
+ * root colours or skins goes through the asset codec, which keeps them, and
+ * its round trip must also return every role identity and skin declaration. */
 int rmgui_showcase_export(void)
 {
     const rmgui_style_snapshot_t *style = &g.style;
+    int assets = assets_active();
     char error[RMGUI_STYLE_ERROR_CAP];
     size_t needed;
+    int used;
 
     if (!g.ready)
         return -1;
     ++g.export_serial;
     g.export_ok = 0;
     g.export_bytes = 0;
-    needed = SHOW(rmgui_style_encode_kdl)(style, g.export_text,
-                                          sizeof g.export_text);
+    needed = assets ? SHOW(rmgui_style_encode_with_assets_kdl)(
+                          style, &g.assets.refs, &g.assets.set, g.export_text,
+                          sizeof g.export_text)
+                    : SHOW(rmgui_style_encode_kdl)(style, g.export_text,
+                                                   sizeof g.export_text);
     if (needed == 0 || needed >= sizeof g.export_text) {
         g.export_text[0] = '\0';
         (void)snprintf(g.export_status, sizeof g.export_status,
@@ -650,18 +759,27 @@ int rmgui_showcase_export(void)
                        needed, (size_t)RMGUI_SHOWCASE_EXPORT_CAP);
         return -1;
     }
-    if (SHOW(rmgui_style_roundtrip_check)(g.export_text, needed, style, error,
-                                          sizeof error) != 0) {
+    error[0] = '\0';
+    if ((assets ? assets_roundtrip_check(g.export_text, needed, error,
+                                         sizeof error)
+                : SHOW(rmgui_style_roundtrip_check)(g.export_text, needed, style,
+                                                    error, sizeof error)) != 0) {
         (void)snprintf(g.export_status, sizeof g.export_status,
                        "EXPORT FAILED: %s", error);
         return -1;
     }
     g.export_bytes = needed;
     g.export_ok = 1;
-    (void)snprintf(g.export_status, sizeof g.export_status,
-                   "export OK: %zu bytes of schema-2 KDL, %zu fields, "
-                   "decode(encode(style)) == style (references and scheme)",
-                   needed, rmgui_style_schema_field_count());
+    used = snprintf(g.export_status, sizeof g.export_status,
+                    "export OK: %zu bytes of schema-%u KDL, %zu fields, "
+                    "decode(encode(style)) == style (references and scheme)",
+                    needed, (unsigned)RMGUI_STYLE_SCHEMA_VERSION,
+                    rmgui_style_schema_field_count());
+    if (assets && used > 0 && (size_t)used < sizeof g.export_status)
+        (void)snprintf(g.export_status + used,
+                       sizeof g.export_status - (size_t)used,
+                       "; role refs %d, skins %zu",
+                       assets_ref_count(&g.assets.refs), g.assets.set.count);
     return 0;
 }
 
@@ -694,6 +812,47 @@ const char *rmgui_showcase_export_line(void)
                    rmgui_showcase_export_filename(),
                    g.export_status[0] != '\0' ? g.export_status
                                               : "no export requested yet");
+    return g.line;
+}
+
+const char *rmgui_showcase_palette_line(void)
+{
+    g.line[0] = '\0';
+    if (!g.ready)
+        return g.line;
+    (void)snprintf(g.line, sizeof g.line,
+                   "active=%d refs=%d skins=%zu bound=%d",
+                   g.assets.palette_installed,
+                   assets_ref_count(&g.assets.refs), g.assets.set.count,
+                   g.assets.bound);
+    return g.line;
+}
+
+const char *rmgui_showcase_role_line(int role)
+{
+    static const char *const KIND[] = {"literal", "slot", "role"};
+    const rmgui_style_field_t *rows;
+    rmgui_style_palette_ref_t ref;
+    rmgui_color_t color;
+    size_t count = 0;
+
+    if (!g.ready || role < 0 || role >= (int)RMGUI_STYLE_ROLE_COUNT)
+        return NULL;
+    rows = rmgui_style_schema_section_fields(RMGUI_STYLE_SECTION_COLORS,
+                                             &count);
+    ref = g.assets.refs.roles[role];
+    if (count != (size_t)RMGUI_STYLE_ROLE_COUNT ||
+        ref.kind > (unsigned)RMGUI_STYLE_PALETTE_ROLE)
+        return NULL;
+    color = rmgui_style_field_color(&g.style, &rows[role]);
+    (void)snprintf(g.line, sizeof g.line,
+                   "%s kind=%s slot=%u rgba=%u,%u,%u,%u role-enum=%s kind-enum=%s",
+                   rmgui_style_field_name(&rows[role]), KIND[ref.kind],
+                   (unsigned)ref.slot, (unsigned)color.r, (unsigned)color.g,
+                   (unsigned)color.b, (unsigned)color.a,
+                   named(STYLE_COLOR_ROLE_NAMES, NAMES_COUNT(STYLE_COLOR_ROLE_NAMES), role),
+                   named(STYLE_PALETTE_REF_KIND_NAMES,
+                          NAMES_COUNT(STYLE_PALETTE_REF_KIND_NAMES), ref.kind));
     return g.line;
 }
 

@@ -6,6 +6,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
+#include "skin.h"
 
 enum { CAPTURE_NONE, CAPTURE_ROW, CAPTURE_OPTION };
 
@@ -470,8 +471,12 @@ void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         return;
     content = rmgui_paint_content_box(
         rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs));
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
-    stroke_rect(fb, rect, bound, rs->border);
+    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_DROPDOWN,
+                          RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
+                          rs->skin_origin_x, rs->skin_origin_y)) {
+        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
+        stroke_rect(fb, rect, bound, rs->border);
+    }
     draw_fitted(fb, font, content.x, rect.y + (rect.h - rs->line_height) / 2,
                 label != NULL ? label : "", rs->font_px,
                 content.w - rs->chevron_width,

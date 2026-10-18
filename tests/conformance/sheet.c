@@ -43,6 +43,8 @@ const rmgui_conf_test_class_entry_t rmgui_conf_test_classes[] = {
     {RMGUI_STYLE_CLASS_WINDOW, "WINDOW", 1, NULL},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", 1, NULL},
     {RMGUI_STYLE_CLASS_CHART, "CHART", 1, NULL},
+    {RMGUI_STYLE_CLASS_PROGRESS, "PROGRESS", 1, NULL},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "SCROLLBAR", 1, NULL},
 };
 
 size_t rmgui_conf_test_class_count(void)
@@ -144,7 +146,42 @@ int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *r
         rs, r,
         rmgui_font_measure(&rmgui_conf_font, SPECIMEN_TEXT,
                            sizeof SPECIMEN_TEXT - 1u, rs->font_px),
-        out);
+        RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |
+            RMGUI_WINDOW_FRAME_RESIZABLE,
+        0, out);
+}
+
+/* The PROGRESS specimen's bars: 9 px in from the cell's left edge, an odd 161
+ * px wide, one preferred thickness tall, 20 px apart. */
+rmgui_rect_t rmgui_conf_test_progress_bar(rmgui_rect_t cell,
+                                          const rmgui_style_resolved_t *rs, int lower)
+{
+    rmgui_rect_t bar;
+    bar.x = cell.x + 9;
+    bar.w = CELL_W - 19;
+    bar.h = rs->preferred_thickness;
+    bar.y = cell.y + 20 + (lower ? bar.h + 20 : 0);
+    return bar;
+}
+
+/* The SCROLLBAR specimen's pane: 10 px in from the cell's top-left corner. */
+void rmgui_conf_test_scroll_pane(rmgui_rect_t cell, rmgui_style_states_t st,
+                                 rmgui_scroll_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->axes = RMGUI_SCROLL_AXES_Y;
+    out->scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+    out->scale_percent = SHEET_SCALE;
+    out->states = st & RMGUI_STYLE_STATE_DISABLED;
+    rmgui_scroll_layout(out, SCROLL_PANE_W, SCROLL_CONTENT_H,
+                        (rmgui_rect_t){cell.x + 10, cell.y + 10, SCROLL_PANE_W,
+                                       SCROLL_PANE_H});
+    if ((st & RMGUI_STYLE_STATE_PRESSED) != 0) {
+        out->vertical.hover = RMGUI_SCROLL_PART_THUMB;
+        out->vertical.pressed = RMGUI_SCROLL_PART_THUMB;
+    } else if ((st & RMGUI_STYLE_STATE_HOVER) != 0) {
+        out->vertical.hover = RMGUI_SCROLL_PART_THUMB;
+    }
 }
 
 /* One TEXT_FIELD in `r`: holding `initial` (at most SPECIMEN_TEXT long) and
@@ -228,7 +265,7 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
         rmgui_window_frame_window_t chrome;
         if (rmgui_conf_test_frame_chrome(r, rs, &chrome) == 0)
             rmgui_window_frame_paint(fb, &rmgui_conf_font, rs, &chrome, r,
-                                     SPECIMEN_TEXT);
+                                     SPECIMEN_TEXT, NULL);
         break;
     }
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: {
@@ -254,6 +291,27 @@ static void paint_cell(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_style_class_t class
                                               r.w - 16, 7},
                                stripes[i]);
         rmgui_draw_rect(fb, r, rs->border);
+        break;
+    }
+    case RMGUI_STYLE_CLASS_PROGRESS: {
+        rmgui_progress_t half, empty;
+        if (rmgui_progress_init(&half, PROGRESS_MAXIMUM, PROGRESS_HALF,
+                                RMGUI_PROGRESS_DETERMINATE,
+                                RMGUI_PROGRESS_HORIZONTAL, "half") == 0)
+            rmgui_progress_paint(fb, &rmgui_conf_font, rs,
+                                 rmgui_conf_test_progress_bar(r, rs, 0), r, &half, NULL);
+        if (rmgui_progress_init(&empty, PROGRESS_MAXIMUM, 0,
+                                RMGUI_PROGRESS_DETERMINATE,
+                                RMGUI_PROGRESS_HORIZONTAL, "empty") == 0)
+            rmgui_progress_paint(fb, &rmgui_conf_font, rs,
+                                 rmgui_conf_test_progress_bar(r, rs, 1), r, &empty,
+                                 SPECIMEN_TEXT);
+        break;
+    }
+    case RMGUI_STYLE_CLASS_SCROLLBAR: {
+        rmgui_scroll_t pane;
+        rmgui_conf_test_scroll_pane(r, rs->states, &pane);
+        rmgui_scroll_paint_styled(fb, &pane, r, rs);
         break;
     }
     default:
@@ -292,9 +350,9 @@ int rmgui_conf_test_render_sheet(rmgui_fb_t *fb, const rmgui_style_snapshot_t *s
 /*
  * One cell of the same sheet, painted into its own CELL_W x CELL_H surface at
  * the origin. T3 compares a single cell before and after a mutation, and a
- * 32 x 9 sheet is 288 cells: rendering only the cell under test is the same
- * comparison for a 250th of the work, which is what keeps the wasm parity arm
- * (T6, the same C under node) inside a sane runtime.
+ * 128 x 12 sheet is 1536 cells: rendering only the cell under test is the
+ * same comparison for a 1500th of the work, which is what keeps the wasm
+ * parity arm (T6, the same C under node) inside a sane runtime.
  */
 int rmgui_conf_test_render_cell(rmgui_fb_t *fb, rmgui_style_class_t class_id,
                        rmgui_style_states_t st, const rmgui_style_snapshot_t *s)

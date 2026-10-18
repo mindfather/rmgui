@@ -195,6 +195,56 @@ int rmgui__style_decode_set(style_decode_t *decode, rmgui_style_section_t sectio
                             const char *field, const style_value_t *value)
 {
     const rmgui_style_field_t *row;
+    if (decode->palette == NULL && value->kind == STYLE_VALUE_NAME &&
+        (strncmp(value->name, "base", 4) == 0 || strncmp(value->name, "role_", 5) == 0))
+        return rmgui__style_fail(decode, "palette references require rmgui_style_decode_with_assets_kdl");
+    if (decode->schema_version == 2) {
+        const rmgui_style_field_t *legacy = rmgui__style_schema_find(section, field);
+        if ((legacy != NULL && !rmgui__style_schema2_row(legacy)) ||
+            section == RMGUI_STYLE_SECTION_PROGRESS ||
+            section == RMGUI_STYLE_SECTION_SCROLLBAR)
+            return rmgui__style_fail(decode, "schema 2 forbids %s.%s",
+                rmgui_style_schema_section_name(section), field);
+    }
+    if (section == RMGUI_STYLE_SECTION_COLORS && value->kind == STYLE_VALUE_NAME &&
+        (strncmp(value->name, "base", 4) == 0 || strncmp(value->name, "role_", 5) == 0)) {
+        size_t role;
+        rmgui_style_palette_ref_t ref = {RMGUI_STYLE_PALETTE_LITERAL, 0};
+        row = rmgui__style_schema_find(section, field);
+        if (decode->schema_version != 3)
+            return rmgui__style_fail(decode, "schema 2 forbids palette references");
+        if (decode->palette == NULL)
+            return rmgui__style_fail(decode, "palette references require rmgui_style_decode_with_assets_kdl");
+        if (row == NULL) return fail_value(decode, section, field);
+        role = row_index(row) - row_index(rmgui_style_schema_section_fields(section, NULL));
+        if (role >= RMGUI_STYLE_ROLE_COUNT) return fail_value(decode, section, field);
+        if (strncmp(value->name, "base0", 5) == 0 && value->name[6] == '\0' &&
+            ((value->name[5] >= '0' && value->name[5] <= '9') ||
+             (value->name[5] >= 'a' && value->name[5] <= 'f'))) {
+            ref.kind = RMGUI_STYLE_PALETTE_SLOT;
+            ref.slot = (uint8_t)(value->name[5] <= '9' ? value->name[5] - '0' : value->name[5] - 'a' + 10);
+        } else if (strncmp(value->name, "role_", 5) == 0) {
+            char normalized[STYLE_NAME_CAP];
+            const char *role_name = rmgui__style_role_names[role];
+            if (rmgui__style_normalized_name(role_name, strlen(role_name), normalized) != 0 ||
+                strcmp(value->name + 5, normalized) != 0)
+                return fail_value(decode, section, field);
+            ref.kind = RMGUI_STYLE_PALETTE_ROLE;
+        } else return fail_value(decode, section, field);
+        decode->palette_refs.roles[role] = ref;
+        (void)rmgui_style_field_set_color(&decode->candidate, row,
+            ref.kind == RMGUI_STYLE_PALETTE_SLOT ? decode->palette->base[ref.slot]
+            : rmgui__style_palette_role(decode->palette, role));
+        return 0;
+    }
+    if (section == RMGUI_STYLE_SECTION_COLORS) {
+        row = rmgui__style_schema_find(section, field);
+        if (row != NULL) {
+            size_t role = row_index(row) - row_index(rmgui_style_schema_section_fields(section, NULL));
+            if (role < RMGUI_STYLE_ROLE_COUNT)
+                decode->palette_refs.roles[role] = (rmgui_style_palette_ref_t){RMGUI_STYLE_PALETTE_LITERAL, 0};
+        }
+    }
     switch (rmgui__style_field_shape(section, field)) {
     case STYLE_FIELD_INT:
     case STYLE_FIELD_COLOR:
@@ -220,7 +270,13 @@ int rmgui__style_decode_finish(style_decode_t *decode)
     if (decode->failed)
         return -1;
     if (!decode->schema_seen)
-        return rmgui__style_fail(decode, "mandatory top-level schema 2 is missing");
+        return rmgui__style_fail(decode, "mandatory top-level schema is missing");
+    if (decode->palette != NULL)
+        for (i = 0; i < RMGUI_STYLE_ROLE_COUNT; ++i)
+            if (decode->palette_refs.roles[i].kind != RMGUI_STYLE_PALETTE_LITERAL) {
+                decode->candidate.scheme = RMGUI_STYLE_SCHEME_DEFAULT;
+                break;
+            }
     for (i = 0; i < (size_t)STYLE_ROW_COUNT; ++i) {
         const rmgui_style_field_t *row, *token;
         if (decode->token_ref[i] == 0u)

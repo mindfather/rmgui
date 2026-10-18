@@ -61,7 +61,11 @@ const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT] = {
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "CONTEXT_MENU", "",
      RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
-    {RMGUI_STYLE_CLASS_CHART, "CHART", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""}
+    {RMGUI_STYLE_CLASS_CHART, "CHART", "", RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_PROGRESS, "PROGRESS", "",
+     RMGUI_EXPOSURE_HOST_ONLY, 1, ""},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "SCROLLBAR", "",
+     RMGUI_EXPOSURE_HOST_ONLY, 1, ""}
 };
 
 /* The kernel page's body and its pointer-probe painter are
@@ -95,10 +99,14 @@ const page_row_t PAGES[] = {
      PAGE_KIND_EXHIBIT, BANK_ELEMENTS, &DOCKING_PAGE},
     {"IMAGES", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, BANK_ELEMENTS, &IMAGES_PAGE},
-    {"SCROLL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+    {"SCROLL", 1, {RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_CLASS_SCROLLBAR}, 0,
      PAGE_KIND_EXHIBIT, BANK_ELEMENTS, &SCROLL_PAGE},
     {"OVERLAY", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, BANK_ELEMENTS, &OVERLAY_PAGE},
+    {"PROGRESS", 1, {RMGUI_STYLE_CLASS_PROGRESS, RMGUI_STYLE_CLASS_PROGRESS}, 0,
+     PAGE_KIND_EXHIBIT, BANK_ELEMENTS, &PROGRESS_PAGE},
+    {"SKINS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_ELEMENTS, &SKINS_PAGE},
     {"KERNEL", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 1,
      PAGE_KIND_KERNEL, BANK_LIBRARY, &KERNEL_PAGE},
     {"DRAW", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
@@ -410,10 +418,16 @@ int group_count_of(int page)
 }
 
 /* The record of `class_id` in `states`, from the host's declaration at the
- * sheet's one font size and scale. */
+ * sheet's one font size and scale. While a skin binding is published
+ * (assets_bind) the record carries it, and the element painters consult it;
+ * otherwise it is plain resolution. */
 int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out)
 {
+    if (g.assets.bound)
+        return SHOW(rmgui_style_resolve_with_skins)(
+            &g.style, &g.assets.binding, class_id, states, SHEET_FONT_PX,
+            g.scale_percent, out);
     return SHOW(rmgui_style_resolve)(&g.style, class_id, states, SHEET_FONT_PX,
                                      g.scale_percent, out);
 }
@@ -828,6 +842,8 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     anim_reset();
     g.scale_percent = scale_percent;
     exhibit_reset();
+    if (assets_reset() != 0)
+        return -1;
     /* The font takes caller-supplied bytes: this host installs its interface
      * font (from the embedded files) before any layout or paint. */
     assign_generic_fonts();

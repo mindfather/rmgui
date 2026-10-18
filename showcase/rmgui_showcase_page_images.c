@@ -871,9 +871,8 @@ static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node, i
     }
     switch (cell) {
     case CELL_VIEWPORT:
-        rmgui_scroll_paint_colors(&g.fb, rmgui_layout_scroll_state(&g.kernel, im.viewport_scroll),
-                                  node->clip, g.style.colors.panel, g.style.colors.border,
-                                  g.style.colors.border_strong);
+        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, im.viewport_scroll),
+                             node->clip, &g.style);
         break;
     case CELL_FIT_INFO:
         paint_fit_info(node);

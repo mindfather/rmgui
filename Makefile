@@ -202,6 +202,7 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_motion.c showcase/rmgui_showcase_page_effects.c \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_page_target.c \
     showcase/rmgui_showcase_page_charts.c \
+    showcase/rmgui_showcase_page_progress.c showcase/rmgui_showcase_page_skins.c \
     showcase/rmgui_showcase_page_docking.c \
     showcase/rmgui_showcase_page_shapes.c showcase/rmgui_showcase_page_patterns.c \
     showcase/rmgui_showcase_page_images.c showcase/rmgui_showcase_assets.c \
@@ -564,6 +565,10 @@ FX_TESTS += pattern
 FX_TESTS += emboss
 FX_TESTS += image_png
 FX_TESTS += input_shape image_button image_paint
+FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts skin
+FX_ARGS_progress = $(RMGUI_TEST_FONT)
+FX_ARGS_window_frame_parts = $(RMGUI_TEST_FONT)
+FX_ARGS_skin = $(RMGUI_TEST_FONT)
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a

@@ -950,9 +950,8 @@ static void paint_patterns(size_t index, const rmgui_layout_snapshot_node_t *nod
     else if (cell >= CELL_CARD_ZELLIGE && cell <= CELL_CARD_RELIEF)
         paint_card(node);
     else if (cell == CELL_VIEWPORT)
-        SHOW(rmgui_scroll_paint_colors)(&g.fb, rmgui_layout_scroll_state(&g.kernel, viewport_handle),
-                                        node->clip, g.style.colors.panel, g.style.colors.border,
-                                        g.style.colors.border_strong);
+        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, viewport_handle),
+                             node->clip, &g.style);
 }
 
 /* ------------------------------------------------------------- input */

@@ -40,7 +40,10 @@
 #define KIND_PREFIX (sizeof "RMGUI_WINDOW_FRAME_" - 1u)
 #define PART_PREFIX (sizeof "RMGUI_WINDOW_FRAME_PART_" - 1u)
 
-enum { HAS_CLOSE = 1, HAS_MINIMIZE = 2 };
+enum { HAS_CLOSE = RMGUI_WINDOW_FRAME_CLOSE, HAS_MINIMIZE = RMGUI_WINDOW_FRAME_MINIMIZE };
+static const char *const DEMOS[] = {"LEGACY", "EXPERIENCE", "LION"};
+static rmgui_rect_t demo_cells[3];
+static char maximize_hotspots[DESK_WINDOWS][64];
 
 /* A window's place on the desktop; OPEN is 0, the page's first look. */
 typedef enum { WIN_OPEN, WIN_MINIMIZED, WIN_CLOSED } win_state_t;
@@ -83,6 +86,10 @@ static const struct {
 /* What the pointer did to the desktop. */
 static struct {
     int ready;
+    int demo;
+    uint8_t maximized[DESK_WINDOWS];
+    rmgui_rect_t restore_frame[DESK_WINDOWS]; /* logical px, relative to desktop */
+    int focus_window, focus_control;
     win_state_t state[DESK_WINDOWS];
     /* frame[i] is a dragged frame relative to the desktop's top-left, taken
      * at UI scale placed_scale; unplaced windows sit at their defaults. */
@@ -122,6 +129,8 @@ static void desk_start(void)
         desk.z[i] = i;
     desk.drag_window = desk.chrome_window = -1;
     desk.pressed_cell = PRESSED_NONE;
+    desk.focus_window = 0;
+    desk.focus_control = RMGUI_WINDOW_FRAME_CONTROL_CLOSE;
     desk.ready = 1;
 }
 
@@ -132,6 +141,8 @@ int desktop_build(int readout_parent, int desktop_parent)
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, DESKTOP_CELL), RMGUI_LAYOUT_NODE_KIND_FIXED);
 
+    node.focusable = 1;
+    readout.focusable = 1;
     readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px());
     readout.min_w = 0;
     node.preferred_w = dpx(DESKTOP_W);
@@ -198,6 +209,33 @@ static int is_window_page(void)
            page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW;
 }
 
+static unsigned flags_of(int id)
+{
+    unsigned flags = (WINDOWS[id].controls & (SHOW(RMGUI_WINDOW_FRAME_CLOSE) |
+                      SHOW(RMGUI_WINDOW_FRAME_MINIMIZE))) | SHOW(RMGUI_WINDOW_FRAME_RESIZABLE);
+    if (desk.demo && WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
+        WINDOWS[id].controls)
+        flags |= SHOW(RMGUI_WINDOW_FRAME_MAXIMIZABLE);
+    if (desk.demo && id == 2)
+        flags &= ~RMGUI_WINDOW_FRAME_RESIZABLE;
+    return flags & SHOW(RMGUI_WINDOW_FRAME_FLAGS_ALL);
+}
+
+static void demo_style(rmgui_style_resolved_t *rs)
+{
+    if (!desk.demo)
+        return;
+    rs->controls_side = desk.demo == 2;
+    rs->controls_order = desk.demo == 1 ? 1 : 0;
+    rs->glyph_hover_only = desk.demo == 2;
+    if (desk.demo == 2) {
+        rs->shadow = (rmgui_color_t){0, 0, 0, 100};
+        rs->shadow_offset_y = dpx(4);
+        rs->shadow_blur = dpx(6);
+        rs->shadow_radius = dpx(5);
+    }
+}
+
 /* ------------------------------------------------------------ arranging */
 
 /* Window `id`'s frame before the catalog: its dragged frame or its default,
@@ -205,6 +243,8 @@ static int is_window_page(void)
 static rmgui_rect_t frame_of(int id, rmgui_size_t floor)
 {
     rmgui_rect_t f;
+    if (desk.maximized[id])
+        return area;
 
     if (desk.placed[id]) {
         f = desk.frame[id];
@@ -218,6 +258,10 @@ static rmgui_rect_t frame_of(int id, rmgui_size_t floor)
     }
     f.w = larger(f.w, floor.w);
     f.h = larger(f.h, floor.h);
+    if (f.w > area.w && area.w >= floor.w)
+        f.w = area.w;
+    if (f.h > area.h && area.h >= floor.h)
+        f.h = area.h;
     f.x = keep_inside(f.x, f.w, area.x, area.w);
     f.y = keep_inside(f.y, f.h, area.y, area.h);
     return f;
@@ -261,18 +305,22 @@ static int declare(const rmgui_style_resolved_t *window,
             continue;
         if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
             WINDOWS[id].controls != 0) {
-            floor = SHOW(rmgui_window_frame_measure)(window, title_w, content);
+            floor = SHOW(rmgui_window_frame_measure)(window, title_w, content,
+                desk.demo ? flags_of(id) : HAS_CLOSE | HAS_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE);
             if (id == 0)
                 measured = floor;
         } else if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD) {
             /* No controls: the title alone sets the width, so it shows
              * whole only in the width the controls would have taken. */
-            floor = SHOW(rmgui_window_frame_measure)(window, 0, content);
+            floor = SHOW(rmgui_window_frame_measure)(window, 0, content,
+                desk.demo ? flags_of(id) : HAS_CLOSE | HAS_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE);
             floor.w = larger(floor.w, title_w + 2 * decl.metrics.border_width +
                                           2 * dpx(CAPTION_PAD));
         }
         floor_size[id] = floor;
         wd->kind = WINDOWS[id].kind;
+        wd->flags = (uint8_t)flags_of(id);
+        wd->maximized = desk.maximized[id];
         wd->frame = frame_of(id, floor);
         wd->title_label_w = title_w;
         wd->taskbar_min_w = 2 * desktop->taskbar_button_padding_x;
@@ -295,26 +343,6 @@ static int declare(const rmgui_style_resolved_t *window,
     return 0;
 }
 
-/* Takes each control a window does not keep off its arranged chrome. */
-static int remove_controls(void)
-{
-    int id;
-    for (id = 0; id < DESK_WINDOWS; ++id) {
-        rmgui_window_frame_window_t *w;
-        if (window_slot[id] < 0 ||
-            WINDOWS[id].kind != RMGUI_WINDOW_FRAME_KIND_STANDARD)
-            continue;
-        w = &catalog.windows[window_slot[id]];
-        if ((!(WINDOWS[id].controls & HAS_CLOSE) &&
-             SHOW(rmgui_window_frame_remove_control)(
-                 w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, title_width[id]) != 0) ||
-            (!(WINDOWS[id].controls & HAS_MINIMIZE) &&
-             SHOW(rmgui_window_frame_remove_control)(
-                 w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE, title_width[id]) != 0))
-            return -1;
-    }
-    return 0;
-}
 
 /* Arranges the desktop from its state and the published desktop cell: 1
  * when the catalog now holds it, 0 off the WINDOW page, when the cell is not
@@ -334,14 +362,23 @@ static int arrange(void)
         resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         SHOW(rmgui_style_resolve_desktop)(&g.style, g.scale_percent, &shell) != 0)
         return 0;
+    demo_style(&rs);
     if (desk.placed_scale != g.scale_percent) {
         memset(desk.placed, 0, sizeof desk.placed);
         desk.placed_scale = g.scale_percent;
     }
     desk_rect = node->rect;
     arranged = declare(&rs, &shell) == 0 &&
-               SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0 &&
-               remove_controls() == 0;
+               SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0;
+    memset(demo_cells, 0, sizeof demo_cells);
+    if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, READOUT_CELL), &index) == 0 &&
+        (node = rmgui_layout_snapshot_node(&g.kernel, index)) != NULL) {
+        int line_h = rmgui_font_line_height(body_px());
+        int j;
+        for (j = 0; j < 3; ++j)
+            demo_cells[j] = (rmgui_rect_t){node->rect.x + j * node->rect.w / 3,
+                node->rect.y + line_h, node->rect.w / 3, line_h};
+    }
     return arranged;
 }
 
@@ -454,6 +491,7 @@ static void reopen_closed(void)
             continue;
         desk.state[id] = WIN_OPEN;
         desk.placed[id] = 0;
+        desk.maximized[id] = 0;
         raise_window(id);
     }
 }
@@ -481,10 +519,26 @@ static void let_go(void)
 /* A control ACTION of window `id`. */
 static void control_action(int id, int control)
 {
-    if (control == RMGUI_WINDOW_FRAME_CONTROL_CLOSE)
+    if (control == RMGUI_WINDOW_FRAME_CONTROL_CLOSE) {
         desk.state[id] = WIN_CLOSED;
-    else if (control == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE)
+    } else if (control == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE) {
         desk.state[id] = WIN_MINIMIZED;
+    } else if (control == SHOW(RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE)) {
+        const rmgui_window_frame_window_t *w = window_of(id);
+        if (!desk.maximized[id] && w) {
+            desk.restore_frame[id] = (rmgui_rect_t){
+                (w->frame.x - desk_rect.x) * 100 / g.scale_percent,
+                (w->frame.y - desk_rect.y) * 100 / g.scale_percent,
+                w->frame.w * 100 / g.scale_percent,
+                w->frame.h * 100 / g.scale_percent};
+            desk.maximized[id] = 1;
+        }
+    } else if (control == SHOW(RMGUI_WINDOW_FRAME_CONTROL_RESTORE)) {
+        rmgui_rect_t r = desk.restore_frame[id];
+        desk.maximized[id] = 0;
+        desk.frame[id] = (rmgui_rect_t){dpx(r.x), dpx(r.y), dpx(r.w), dpx(r.h)};
+        desk.placed[id] = 1;
+    }
 }
 
 /* One pointer event on a window: the drag and the control state both see
@@ -551,6 +605,13 @@ static int desktop_route(const rmgui_input_t *in)
         desk.pressed_cell = target < 0 ? cell_at(x, y) : PRESSED_NONE;
         if (target >= 0)
             raise_window(target);
+        if (target >= 0) {
+            const rmgui_window_frame_window_t *w = window_of(target);
+            desk.focus_window = target;
+            desk.focus_control = rect_contains(w->close_button, x, y) ?
+                RMGUI_WINDOW_FRAME_CONTROL_CLOSE : rect_contains(w->minimize_button, x, y) ?
+                RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE : RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE;
+        }
     }
     if (target >= 0) {
         window_event(target, in);
@@ -567,11 +628,56 @@ static int desktop_route(const rmgui_input_t *in)
 
 int desktop_event(size_t index, const rmgui_input_t *in)
 {
-    int consumed;
+    int consumed, i;
 
-    if (g.roles[index].cell != DESKTOP_CELL || !arrange())
+    if (!arrange())
         return 0;
+    if (g.roles[index].cell == READOUT_CELL) {
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
+            for (i = 0; i < 3; ++i) {
+                if (!rect_contains(demo_cells[i], in->u.pointer.x, in->u.pointer.y))
+                    continue;
+                let_go();
+                desk.demo = i;
+                memset(desk.maximized, 0, sizeof desk.maximized);
+                memset(desk.placed, 0, sizeof desk.placed);
+                damage_full();
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (g.roles[index].cell != DESKTOP_CELL)
+        return 0;
+    if (in->kind == RMGUI_INPUT_KIND_KEY && desk.demo) {
+        int id = desk.focus_window;
+        const rmgui_window_frame_window_t *w = window_of(id);
+        if (in->u.key.key == RMGUI_INPUT_KEY_LEFT ||
+            in->u.key.key == RMGUI_INPUT_KEY_RIGHT) {
+            int direction = in->u.key.key == RMGUI_INPUT_KEY_RIGHT ? 1 : -1;
+            for (i = 0; i < 3; ++i) {
+                desk.focus_control = 1 + (desk.focus_control - 1 + direction + 3) % 3;
+                if (SHOW(rmgui_window_frame_activate)(&desk.chrome, w,
+                    (rmgui_window_frame_control_t)desk.focus_control).consumed)
+                    break;
+            }
+            damage_full();
+            return 1;
+        }
+        if (in->u.key.key == RMGUI_INPUT_KEY_ENTER ||
+            in->u.key.key == RMGUI_INPUT_KEY_SPACE) {
+            rmgui_input_result_t r = SHOW(rmgui_window_frame_activate)(&desk.chrome, w,
+                (rmgui_window_frame_control_t)desk.focus_control);
+            if (r.kind == RMGUI_INPUT_RESULT_ACTION)
+                control_action(id, r.value);
+            note_result("desktop-keyboard", r);
+            damage_full();
+            return r.consumed;
+        }
+    }
     consumed = desktop_route(in);
+    if (consumed)
+        damage_full();
     lifts_follow();
     return consumed;
 }
@@ -624,6 +730,10 @@ int desktop_hotspots(void)
 
     if (!arrange())
         return 0;
+    for (id = 0; id < 3; ++id)
+        if (push_hotspot(id == 0 ? "desk-legacy" : id == 1 ? "desk-experience" : "desk-lion",
+                         DEMOS[id], g.page, demo_cells[id]) != 0)
+            return -1;
     for (id = 0; id < DESK_WINDOWS; ++id) {
         const rmgui_window_frame_window_t *w = window_of(id);
         rmgui_rect_t run;
@@ -638,6 +748,14 @@ int desktop_hotspots(void)
                              w->close_button) != 0 ||
                 push_control(id, WINDOWS[id].hot_minimize, "minimize",
                              w->minimize_button) != 0)
+                return -1;
+        }
+        if (desk.state[id] == WIN_OPEN && w->maximize_button.w > 0) {
+            char *hot = maximize_hotspots[id];
+            (void)snprintf(hot, sizeof maximize_hotspots[id], "desk-%s-%s",
+                           w->maximized ? "restore" : "maximize", WINDOWS[id].name);
+            if (push_control(id, hot, w->maximized ? "restore" : "maximize",
+                             w->maximize_button) != 0)
                 return -1;
         }
         if (catalog.taskbar_cells[window_slot[id]].w > 0 &&
@@ -695,6 +813,8 @@ static void desktop_summary(void)
                                             NAMES_COUNT(WINDOW_FRAME_PART_NAMES),
                                             (int)desk.drag.part),
                                     PART_PREFIX));
+    shown_line_printf(&receipt, " demo=%s focus=%s:%d", DEMOS[desk.demo],
+                      WINDOWS[desk.focus_window].name, desk.focus_control);
 }
 
 /* One window's line: its state, its arranged rects and its lift; a closed
@@ -706,6 +826,7 @@ static void window_line(int id)
     rmgui_rect_t task = {0, 0, 0, 0};
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
+    rmgui_style_resolved_t rs;
 
     if (w == NULL)
         w = &none;
@@ -719,6 +840,15 @@ static void window_line(int id)
     put_rect("close", w->close_button);
     put_rect("minimize", w->minimize_button);
     put_rect("task", task);
+    put_rect("maximize", w->maximize_button);
+    put_rect("restore", desk.restore_frame[id]);
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
+        demo_style(&rs);
+        put_rect("shadow_bounds", w == &none ? (rmgui_rect_t){0,0,0,0} :
+            SHOW(rmgui_window_frame_shadow_bounds)(&rs, w));
+    }
+    shown_line_printf(&receipt, " maximized=%u inactive=%d flags=%u",
+                      desk.maximized[id], id != active_window(), (unsigned)w->flags);
     (void)anim_lift_visual(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW, w->card_radius, &t,
                            &shadow);
     shown_line_printf(&receipt, " scale=%ld turn=%ld shadow=%u", (long)t.scale_x_q16,
@@ -874,16 +1004,29 @@ static void paint_window(int id, rmgui_rect_t clip)
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW,
                 id == active_window() ? RMGUI_STYLE_STATE_FOCUSED
-                                      : RMGUI_STYLE_STATE_NORMAL,
+                                      : (desk.demo ? SHOW(RMGUI_STYLE_STATE_INACTIVE) : RMGUI_STYLE_STATE_NORMAL),
                 &rs) != 0)
         return;
+    demo_style(&rs);
+    if (desk.demo)
+        rs.states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
+    if (desk.demo && desk.focus_window == id &&
+        g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL))
+        rs.states |= RMGUI_STYLE_STATE_FOCUSED;
+    SHOW(rmgui_window_frame_paint_shadow)(&g.fb, &rs, w, clip);
+    (void)SHOW(rmgui_window_frame_shadow_bounds)(&rs, w);
     if (kind == RMGUI_WINDOW_FRAME_KIND_CARD) {
         text.y = w->content.y + (w->content.h - 2 * line_h) / 2;
-        rounded(w->frame, w->card_radius, clip, opaque(rs.title_button));
+        if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CARD,
+                            rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
+            rounded(w->frame, w->card_radius, clip, opaque(rs.title_button));
         fill(w->close_face, clip, opaque(rs.bevel_dark));
     } else {
-        fill(w->frame, clip, backdrop(&g.style));
-        rmgui_window_frame_paint(&g.fb, &g.font, &rs, w, clip, WINDOWS[id].title);
+        if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+                            rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
+            fill(w->frame, clip, backdrop(&g.style));
+        SHOW(rmgui_window_frame_paint)(&g.fb, &g.font, &rs, w, clip, WINDOWS[id].title,
+                                      desk.chrome_window == id ? &desk.chrome : NULL);
     }
     second = (rmgui_rect_t){text.x, text.y + line_h,
                             text_w(controls_of(id), body_px()), line_h};
@@ -963,14 +1106,18 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     else
         (void)snprintf(lines[0], sizeof lines[0],
                        "catalog: the declaration was refused");
-    (void)snprintf(lines[1], sizeof lines[1],
-                   "of MAX_WINDOWS %d, MAX_TRAY_CELLS %d",
-                   RMGUI_WINDOW_FRAME_MAX_WINDOWS,
-                   RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS);
     (void)snprintf(lines[2], sizeof lines[2],
                    "metrics: title %d, border %d; Notes measure %dx%d",
                    decl.metrics.title_height, decl.metrics.border_width,
                    measured.w, measured.h);
+    if (desk.demo) {
+        const rmgui_rect_t r = desk.restore_frame[desk.focus_window];
+        (void)snprintf(lines[2], sizeof lines[2],
+            "%s %s; restore %d,%d %dx%d; arrows focus, Enter/Space act",
+            WINDOWS[desk.focus_window].title,
+            desk.maximized[desk.focus_window] ? "maximized" : "normal",
+            r.x, r.y, r.w, r.h);
+    }
     list_windows(open, sizeof open, WIN_OPEN);
     list_windows(hidden, sizeof hidden, WIN_MINIMIZED);
     list_windows(closed, sizeof closed, WIN_CLOSED);
@@ -978,11 +1125,19 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     (void)snprintf(lines[4], sizeof lines[4],
                    "minimized: %s; closed: %s (the orb reopens)", hidden,
                    closed);
-    for (n = 0; n < READOUT_LINES; ++n)
+    for (n = 0; n < READOUT_LINES; ++n) {
+        if (n == 1) {
+            int j;
+            for (j = 0; j < 3; ++j)
+                label(demo_cells[j], node->clip, DEMOS[j], body_px(),
+                      j == desk.demo ? g.style.colors.accent : g.style.colors.text_muted);
+            continue;
+        }
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y + n * line_h, lines[n], strlen(lines[n]),
                          body_px(), n == 0 ? g.style.colors.text
                                            : g.style.colors.text_muted);
+    }
 }
 
 void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)

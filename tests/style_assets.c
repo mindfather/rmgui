@@ -1,0 +1,358 @@
+#include <rmgui/skin.h>
+#include <rmgui/style_schema.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"style_assets:%d: %s\n",__LINE__,#x); exit(1); } } while (0)
+static char text[70000],encoded[65537];
+static rmgui_skin_t scratch[257],again[256];
+static const char *const state_names[]={"normal","hover","pressed","disabled","focused","selected","default","inactive"};
+static const rmgui_style_field_t *field(rmgui_style_section_t section,const char *name)
+{
+    size_t i,n;
+    const rmgui_style_field_t *rows=rmgui_style_schema_section_fields(section,&n);
+    for(i=0;i<n;++i) if(strcmp(rmgui_style_field_name(&rows[i]),name)==0) return &rows[i];
+    return NULL;
+}
+static int decode(const char *input,rmgui_style_snapshot_t *out,rmgui_skin_set_t *set,size_t capacity,char *error)
+{
+    return rmgui_style_decode_with_assets_kdl(input,strlen(input),NULL,out,NULL,scratch,capacity,set,error,256);
+}
+static void reject(const char *input)
+{
+    rmgui_style_snapshot_t out,before;
+    rmgui_style_palette_refs_t refs,refs_before;
+    rmgui_skin_set_t set,set_before;
+    char error[256];
+    memset(&out,0xa5,sizeof out); before=out;
+    memset(&refs,0xa5,sizeof refs); refs_before=refs;
+    set=(rmgui_skin_set_t){again,17}; set_before=set;
+    CHECK(rmgui_style_decode_with_assets_kdl(input,strlen(input),NULL,&out,&refs,scratch,256,&set,error,sizeof error)==-1);
+    CHECK(memcmp(&out,&before,sizeof out)==0 && memcmp(&refs,&refs_before,sizeof refs)==0);
+    CHECK(set.entries==set_before.entries && set.count==set_before.count && error[0]);
+}
+typedef struct { const char *name; int lo,hi,value; } expected_t;
+static const expected_t window_rows[]={
+ {"title-height",0,128,0},{"controls-side",0,1,0},{"controls-order",0,5,0},
+ {"close-size",0,48,0},{"minimize-size",0,48,0},{"maximize-size",0,48,0},
+ {"close-gap",-1,16,-1},{"minimize-gap",-1,16,-1},{"maximize-gap",-1,16,-1},
+ {"title-alignment",0,1,0},{"glyph-hover-only",0,1,0},{"shadow-offset-x",-64,64,0},
+ {"shadow-offset-y",-64,64,0},{"shadow-blur",0,16,0},{"shadow-inset",-32,32,0},
+ {"shadow-radius",0,64,0},{"frame-stroke-width",0,8,0}
+};
+static const expected_t progress_rows[]={
+ {"min-length",1,1024,24},{"preferred-length",1,1024,160},{"min-thickness",1,128,4},
+ {"preferred-thickness",1,128,16},{"border-width",0,8,1},{"radius",0,64,0},{"padding",0,32,2},
+ {"chunk-length",1,64,8},{"chunk-gap",0,32,2},{"chunk-cross-size",1,128,12},
+ {"indeterminate-size-pct",1,100,25},{"indeterminate-period-ms",1,4096,1200},
+ {"stripe-period-ms",1,4096,600},{"fill-mode",0,2,0}
+};
+static const expected_t scrollbar_rows[]={
+ {"min-thumb-length",1,256,18},{"arrow-layout",0,3,0},{"arrow-size",1,64,14},
+ {"step-size",1,256,30},{"repeat-delay-ms",1,2000,400},{"repeat-interval-ms",1,1000,60},
+ {"thumb-radius",0,64,0},{"grip-count",0,8,0},{"grip-length",1,32,6},
+ {"grip-gap",0,16,2},{"track-action",0,1,0}
+};
+static const expected_t motion[]={
+ {"press-shake-amplitude",0,32,0},{"press-shake-duration-ms",0,2000,0},
+ {"refusal-shake-amplitude",0,32,0},{"refusal-shake-duration-ms",0,2000,0},
+ {"press-pop-scale-pct",100,150,100},{"hover-glow-blur",0,16,0},
+ {"lift-scale-pct",100,150,100},{"lift-shadow-blur",0,16,0},
+ {"spring-preset",0,2,0}
+};
+static void numeric_rows(rmgui_style_section_t section,const expected_t *rows,size_t n)
+{
+    size_t i;
+    char error[256];
+    rmgui_style_snapshot_t out;
+    for(i=0;i<n;++i) {
+        const rmgui_style_field_t *f=field(section,rows[i].name);
+        CHECK(f && f->min==rows[i].lo && f->max==rows[i].hi);
+        CHECK(rmgui_style_field_int(rmgui_style_builtin(),f)==rows[i].value);
+        snprintf(text,sizeof text,"%s { %s %d; }\nschema 2\n",rmgui_style_schema_section_name(section),rows[i].name,rows[i].value);
+        reject(text);
+        snprintf(text,sizeof text,"%s { %s %d; }\nschema 3\n",rmgui_style_schema_section_name(section),rows[i].name,rows[i].value);
+        CHECK(rmgui_style_decode_kdl(text,strlen(text),&out,error,sizeof error)==0);
+    }
+}
+static void color_rows(rmgui_style_section_t section,const char *const *names,const char *const *roles,size_t n)
+{
+    size_t i;
+    rmgui_color_t zero={0,0,0,0};
+    for(i=0;i<n;++i) {
+        const rmgui_style_field_t *f=field(section,names[i]);
+        const rmgui_style_field_t *ref=roles[i]?field(RMGUI_STYLE_SECTION_COLORS,roles[i]):NULL;
+        rmgui_color_t got,want;
+        CHECK(f && f->kind==RMGUI_STYLE_FIELD_KIND_COLOR && f->min==0 && f->max==255);
+        CHECK(rmgui_style_field_reference(rmgui_style_builtin(),f)==ref);
+        got=rmgui_style_field_color(rmgui_style_builtin(),f);
+        want=ref?rmgui_style_field_color(rmgui_style_builtin(),ref):zero;
+        CHECK(memcmp(&got,&want,sizeof got)==0);
+        snprintf(text,sizeof text,"schema 2\n%s { %s 0 0 0 0; }\n",rmgui_style_schema_section_name(section),names[i]); reject(text);
+    }
+}
+static void schema(void)
+{
+    size_t i,j,total=0,n;
+    unsigned char covered[sizeof(rmgui_style_snapshot_t)]={0};
+    static const char *const wc[]={"shadow","title-button-hover","title-button-pressed","title-button-disabled","title-button-inactive"};
+    static const char *const wr[]={NULL,"hover","hover","hover","hover"};
+    static const char *const pc[]={"track","fill","fill-disabled","border","text"};
+    static const char *const pr[]={"background","accent","border-strong","border","text"};
+    static const char *const sc[]={"track","border","thumb","thumb-hover","thumb-pressed","thumb-disabled","arrow","arrow-hover","arrow-pressed","arrow-disabled","glyph","glyph-disabled","grip"};
+    static const char *const sr[]={"panel","border","border-strong","border-strong","border-strong","border","raised","hover","pressed","panel","text","border-strong","text-muted"};
+    CHECK(rmgui_style_schema_field_count()==379 && sizeof rmgui_style_builtin()->token_ref==384);
+    CHECK(RMGUI_STYLE_CLASS_COUNT==12 && RMGUI_STYLE_SECTION_COUNT==16);
+    for(i=0;i<RMGUI_STYLE_SECTION_COUNT;++i) {
+        const rmgui_style_field_t *rows=rmgui_style_schema_section_fields((rmgui_style_section_t)i,&n);
+        CHECK(rows==rmgui_style_schema_field(total)); total+=n;
+        for(j=0;j<n;++j) {
+            size_t k,width=rows[j].kind==RMGUI_STYLE_FIELD_KIND_COLOR?sizeof(rmgui_color_t):sizeof(int16_t);
+            for(k=rows[j].offset;k<rows[j].offset+width;++k) { CHECK(!covered[k]); covered[k]=1; }
+        }
+    }
+    CHECK(total==379);
+    for(i=0;i<offsetof(rmgui_style_snapshot_t,token_ref);++i) CHECK(covered[i]);
+    numeric_rows(RMGUI_STYLE_SECTION_WINDOW,window_rows,sizeof window_rows/sizeof window_rows[0]);
+    numeric_rows(RMGUI_STYLE_SECTION_PROGRESS,progress_rows,sizeof progress_rows/sizeof progress_rows[0]);
+    numeric_rows(RMGUI_STYLE_SECTION_SCROLLBAR,scrollbar_rows,sizeof scrollbar_rows/sizeof scrollbar_rows[0]);
+    color_rows(RMGUI_STYLE_SECTION_WINDOW,wc,wr,5); color_rows(RMGUI_STYLE_SECTION_PROGRESS,pc,pr,5); color_rows(RMGUI_STYLE_SECTION_SCROLLBAR,sc,sr,13);
+    CHECK(rmgui_style_field_int(rmgui_style_builtin(),field(RMGUI_STYLE_SECTION_PROGRESS,"text-style"))==RMGUI_STYLE_TEXT_CONTROL);
+    {
+        const rmgui_style_field_t *f=field(RMGUI_STYLE_SECTION_PROGRESS,"text-style");
+        CHECK(f->kind==RMGUI_STYLE_FIELD_KIND_TEXT_STYLE && f->min==0 && f->max==RMGUI_STYLE_TEXT_COUNT-1);
+        reject("schema 2\nprogress { text-style control; }\n");
+    }
+    for(i=0;i<RMGUI_STYLE_CLASS_COUNT;++i) {
+        const rmgui_style_field_t *rows=rmgui_style_schema_section_fields(rmgui_style_schema_class_section((rmgui_style_class_t)i),&n);
+        CHECK(n>=11);
+        for(j=0;j<9;++j) {
+            const rmgui_style_field_t *f=&rows[n-11+j];
+            CHECK(strcmp(rmgui_style_field_name(f),motion[j].name)==0 && f->min==motion[j].lo && f->max==motion[j].hi);
+            if(i>=RMGUI_STYLE_CLASS_PROGRESS) CHECK(rmgui_style_field_int(rmgui_style_builtin(),f)==motion[j].value);
+        }
+        CHECK(strcmp(rmgui_style_field_name(&rows[n-2]),"hover-glow")==0 && strcmp(rmgui_style_field_name(&rows[n-1]),"lift-shadow")==0);
+        if(i>=RMGUI_STYLE_CLASS_PROGRESS) for(j=n-2;j<n;++j) {
+            rmgui_color_t c=rmgui_style_field_color(rmgui_style_builtin(),&rows[j]);
+            CHECK(c.r==0 && c.g==0 && c.b==0 && c.a==0 && rows[j].min==0 && rows[j].max==255);
+            CHECK(rmgui_style_field_reference(rmgui_style_builtin(),&rows[j])==NULL);
+        }
+    }
+}
+static void versions(void)
+{
+    rmgui_style_snapshot_t a,b;
+    char error[256];
+    rmgui_style_palette_t palette;
+    rmgui_style_palette_refs_t refs;
+    size_t n;
+    static const char *const old[]={"schema 2\n","button { background panel; padding 4; }\nschema 2\n","colors { accent 1 2 3 4; }\nschema 2\nscheme gruvbox-dark\n","schema 2\ndesktop { cursor-palette { \"0\" 1 2 3 4; } }\n"};
+    size_t i;
+    CHECK(rmgui_style_palette_builtin(RMGUI_STYLE_SCHEME_DEFAULT,&palette)==0);
+    for(i=0;i<sizeof old/sizeof old[0];++i) {
+        CHECK(rmgui_style_decode_kdl(old[i],strlen(old[i]),&a,error,sizeof error)==0);
+        CHECK(rmgui_style_decode_with_assets_kdl(old[i],strlen(old[i]),&palette,
+            &b,&refs,NULL,0,NULL,error,sizeof error)==0);
+        CHECK(b.scheme==a.scheme && memcmp(&a,&b,sizeof a)==0);
+        n=rmgui_style_encode_kdl(&a,encoded,sizeof encoded);
+        CHECK(n==strlen(encoded) && strncmp(encoded,"schema 3\n",9)==0);
+        CHECK(rmgui_style_decode_kdl(encoded,n,&b,error,sizeof error)==0);
+        CHECK(rmgui_style_roundtrip_check(encoded,n,&a,error,sizeof error)==0);
+    }
+    {
+        static const char literal[]="schema 3\nscheme gruvbox-dark\ncolors { accent 1 2 3 4; }\nskins { skin button face normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n";
+        rmgui_skin_set_t set;
+        CHECK(rmgui_style_decode_with_assets_kdl(literal,strlen(literal),NULL,
+            &a,NULL,scratch,256,&set,error,sizeof error)==0);
+        CHECK(rmgui_style_decode_with_assets_kdl(literal,strlen(literal),&palette,
+            &b,&refs,again,256,&set,error,sizeof error)==0);
+        CHECK(a.scheme==RMGUI_STYLE_SCHEME_GRUVBOX_DARK && b.scheme==a.scheme);
+        CHECK(memcmp(&a,&b,sizeof a)==0);
+    }
+    reject("schema 0\n"); reject("schema 1\n"); reject("schema 4\n"); reject("button {}\n");
+    reject("schema 3\nschema 3\n"); reject("schema 2\nprogress {}\n"); reject("schema 2\nscrollbar {}\n");
+    reject("schema 2\nskins {}\n"); reject("colors { background base00; }\nschema 2\n");
+    reject("colors { panel role-panel; }\nschema 2\n");
+    reject("schema 3\nprogress { preferred-length 1; }\n"); reject("schema 3\nprogress { preferred-thickness 1; }\n");
+    reject("schema 3\nprogress { min-thickness 17; }\n"); reject("schema 3\nwindow { close-size 1; }\n");
+    reject("schema 3\nwindow { title-height 1; }\n");
+}
+static void skins(void)
+{
+    static const char *const bad[]={
+      "skin button face normal tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; }",
+      "skin button face normal sheet=sheet tier=125 { source 0 0 3 3; mode tile; }",
+      "skin chart face normal sheet=sheet tier=100 { source 0 0 3 3; mode tile; }",
+      "skin choice face normal sheet=sheet tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button thumb normal sheet=sheet tier=100 { source 0 0 3 3; mode tile; }",
+      "skin progress stripes normal sheet=sheet tier=100 { source 0 0 3 3; mode nine-patch; }",
+      "skin button face \"hover+focused\" sheet=sheet tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face \"inactive+hover\" sheet=sheet tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=Sheet tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=bad_name tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=\"a/b\" tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=sheet sheet=sheet tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 tier=100 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 unknown=0 { source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; source 0 0 3 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; mode tile; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; mode bogus; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; insets 0 0 0 0; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; tile-center 0; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; tile-edges 0; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; skip-center 0; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; insets 2 2 2 2; mode nine-patch; }",
+      "skin button face normal sheet=sheet tier=100 { source -1 0 3 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 0 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 4097 3; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; tint unknown; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; tint 0 0 0 256; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; extra 0; mode tile; }",
+      "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; insets 1 0 2 0; tile-center 1; mode nine-patch; }"
+    };
+    const char *good="skins {\n"
+      "skin window close-glyph \"hover+inactive\" tier=200 sheet=lion { source 2 3 20 18; insets 1 2 3 4; mode nine-patch; tile-edges 1; tile-center 1; skip-center 1; tint accent; }\n"
+      "skin button face \"normal+inactive\" sheet=experience tier=150 { source 0 0 3 3; mode nine-patch; tint 7 8 9 10; }\n"
+      "skin progress stripes normal sheet=pinstripe tier=100 { source 4096 4096 1 4; mode tile; tint none; }\n}\nschema 3\n";
+    rmgui_style_snapshot_t a,b;
+    rmgui_skin_set_t set,out;
+    char error[256];
+    size_t i,n;
+    CHECK(decode(good,&a,&set,256,error)==0 && set.count==3);
+    CHECK(set.entries[0].target==RMGUI_SKIN_TARGET_BUTTON && set.entries[0].states==RMGUI_STYLE_STATE_INACTIVE);
+    CHECK(set.entries[1].part==RMGUI_SKIN_PART_CLOSE_GLYPH && set.entries[1].states==(RMGUI_STYLE_STATE_HOVER|RMGUI_STYLE_STATE_INACTIVE));
+    CHECK(set.entries[1].tint_kind==RMGUI_SKIN_TINT_ROLE && set.entries[1].tint_role==RMGUI_STYLE_ROLE_ACCENT);
+    n=rmgui_style_encode_with_assets_kdl(&a,NULL,&set,encoded,sizeof encoded); CHECK(n && n==strlen(encoded));
+    CHECK(rmgui_style_decode_with_assets_kdl(encoded,n,NULL,&b,NULL,again,256,&out,error,sizeof error)==0);
+    CHECK(out.count==set.count && memcmp(out.entries,set.entries,out.count*sizeof *out.entries)==0);
+    CHECK(rmgui_style_decode_kdl(good,strlen(good),&b,error,sizeof error)==-1 && strstr(error,"rmgui_style_decode_with_assets_kdl"));
+    for(i=0;i<sizeof bad/sizeof bad[0];++i) { snprintf(text,sizeof text,"schema 3\nskins { %s\n}\n",bad[i]); reject(text); }
+    snprintf(text,sizeof text,"schema 3\nskins { %s\n%s\n}\n", "skin button face normal sheet=sheet tier=100 { source 0 0 3 3; mode tile; }", "skin button face normal sheet=other tier=100 { source 0 0 3 3; mode tile; }"); reject(text);
+    reject("schema 3\nskins { skin button face inactive sheet=sheet tier=100 { source 0 0 1 1; mode tile; }\nskin button face \"normal+inactive\" sheet=sheet tier=100 { source 0 0 1 1; mode tile; }\n}\n");
+    reject("schema 3\nskins {}\nskins {}\n");
+    CHECK(rmgui_style_decode_with_assets_kdl("schema 3\nskins {}\n",18,NULL,&b,NULL,NULL,0,&out,error,sizeof error)==0 && out.count==0);
+    CHECK(decode(good,&b,&out,2,error)==-1);
+    memcpy(scratch,again,3*sizeof *scratch);
+    { rmgui_skin_t swap=scratch[0]; scratch[0]=scratch[1]; scratch[1]=swap; }
+    CHECK(rmgui_style_encode_with_assets_kdl(&a,NULL,&set,encoded,sizeof encoded)==0);
+}
+static void grammar_matrix(void)
+{
+    static const struct { const char *target,*part; } tuples[]={
+      {"button","face"},{"dropdown","face"},{"slider","track"},{"slider","fill"},{"slider","thumb"},
+      {"choice","indicator"},{"list-row","face"},{"text-field","face"},{"tab","face"},
+      {"window","face"},{"window","body"},{"window","card"},{"window","title"},
+      {"window","close"},{"window","minimize"},{"window","maximize"},{"window","restore"},
+      {"window","close-glyph"},{"window","minimize-glyph"},{"window","maximize-glyph"},{"window","restore-glyph"},
+      {"context-menu","face"},{"progress","track"},{"progress","fill"},{"progress","stripes"},
+      {"scrollbar","track"},{"scrollbar","thumb"},{"scrollbar","decrement"},{"scrollbar","increment"},
+      {"panel","face"},{"backdrop","face"}
+    };
+    static const unsigned bits[]={0,RMGUI_STYLE_STATE_HOVER,RMGUI_STYLE_STATE_PRESSED,RMGUI_STYLE_STATE_DISABLED,RMGUI_STYLE_STATE_FOCUSED,RMGUI_STYLE_STATE_SELECTED,RMGUI_STYLE_STATE_DEFAULT,RMGUI_STYLE_STATE_INACTIVE};
+    size_t i,j,n;
+    rmgui_style_snapshot_t a,b;
+    rmgui_skin_set_t set,out;
+    char error[256];
+    for(i=0;i<sizeof tuples/sizeof tuples[0];++i) for(j=0;j<8;++j) {
+        snprintf(text,sizeof text,"schema 3\nskins { skin %s %s \"%s\" sheet=abcdefghijklmnopqrstuvwxyz0123456789abc tier=%u { source 1 2 3 4; mode tile; } }\n",
+            tuples[i].target,tuples[i].part,state_names[j],100+(unsigned)(j%3)*50);
+        CHECK(decode(text,&a,&set,1,error)==0 && set.count==1 && set.entries[0].states==bits[j]);
+        CHECK(strlen(set.entries[0].sheet)==39 && set.entries[0].tint_kind==RMGUI_SKIN_TINT_NONE);
+        n=rmgui_style_encode_with_assets_kdl(&a,NULL,&set,encoded,sizeof encoded);
+        CHECK(n && rmgui_style_decode_with_assets_kdl(encoded,n,NULL,&b,NULL,again,1,&out,error,sizeof error)==0);
+        CHECK(out.count==1 && memcmp(set.entries,out.entries,sizeof *out.entries)==0);
+    }
+    reject("schema 3\nskins { skin button face normal sheet=abcdefghijklmnopqrstuvwxyz0123456789abcd tier=100 { source 0 0 1 1; mode tile; } }\n");
+}
+static size_t capacity_document(unsigned count, unsigned nine_patch)
+{
+    static const char *const targets[]={"button","dropdown","list-row","text-field","tab","context-menu","panel","backdrop","window"};
+    unsigned i;
+    size_t n=(size_t)snprintf(text,sizeof text,"%sskins {\n",
+        nine_patch?"schema 3\nscheme gruvbox-dark\nspacing xs=3\ncolors { accent 1 2 3 255; }\nbutton { padding 7; }\ndesktop { cursor-palette { \"0\" 2 3 4 255; } }\n":"schema 3\n");
+    for(i=0;i<count;++i) {
+        unsigned target=i/24;
+        static const char *const window_parts[]={"face","body","card","title"};
+        const char *part=target>=8?window_parts[target-8]:"face";
+        if(target>=8) target=8;
+        n+=(size_t)snprintf(text+n,sizeof text-n,
+            "skin %s %s %s sheet=%s tier=%u { source 0 0 4096 4096; %smode %s; %s}\n",
+            targets[target],part,state_names[(i/3)%8],
+            nine_patch?"abcdefghijklmnopqrstuvwxyz0123456789abc":"sheet",100+(i%3)*50,
+            nine_patch?"insets 1 1 1 1; ":"",nine_patch?"nine-patch":"tile",
+            nine_patch==2?"tile-edges 1; tile-center 1; skip-center 1; ":"");
+    }
+    n+=(size_t)snprintf(text+n,sizeof text-n,"}\n"); return n;
+}
+static void limits(void)
+{
+    rmgui_style_snapshot_t out;
+    rmgui_skin_set_t set;
+    char error[256];
+    size_t n,i;
+    capacity_document(256,0); CHECK(decode(text,&out,&set,256,error)==0 && set.count==256);
+    for(unsigned flags=0;flags<2;++flags) {
+        rmgui_style_snapshot_t roundtrip;
+        rmgui_skin_set_t decoded;
+        CHECK(capacity_document(256,flags+1)<=RMGUI_STYLE_MAX_BYTES);
+        CHECK(decode(text,&out,&set,256,error)==0);
+        n=rmgui_style_encode_with_assets_kdl(&out,NULL,&set,encoded,sizeof encoded);
+        CHECK(n>0 && n<=RMGUI_STYLE_MAX_BYTES && n==strlen(encoded));
+        CHECK(rmgui_style_decode_with_assets_kdl(encoded,n,NULL,&roundtrip,NULL,
+            again,256,&decoded,error,sizeof error)==0);
+        CHECK(decoded.count==256 && memcmp(decoded.entries,set.entries,256*sizeof scratch[0])==0);
+        CHECK(rmgui_style_encode_kdl(&out,text,sizeof text)>0);
+        CHECK(rmgui_style_roundtrip_check(text,strlen(text),&roundtrip,error,sizeof error)==0);
+        if(flags) {
+            for(i=0;i<set.count;++i) {
+                scratch[i].tint_kind=RMGUI_SKIN_TINT_LITERAL;
+                scratch[i].tint=(rmgui_color_t){255,255,255,255};
+            }
+            CHECK(rmgui_style_encode_with_assets_kdl(&out,NULL,&set,NULL,0)==0);
+            CHECK(rmgui_style_encode_with_assets_kdl(&out,NULL,&set,encoded,sizeof encoded)==0);
+            CHECK(encoded[0]==0);
+        }
+    }
+    capacity_document(257,0); reject(text);
+    capacity_document(256,0); CHECK(decode(text,&out,&set,255,error)==-1);
+    reject("schema 3\nskins { skin button face normal sheet=sheet tier=100 { source { x { y 1; } }; mode tile; } }\n");
+    n=(size_t)snprintf(text,sizeof text,"schema 3\n");
+    for(i=0;i<2048;++i) n+=(size_t)snprintf(text+n,sizeof text-n,"button {}\n");
+    reject(text);
+    n=(size_t)snprintf(text,sizeof text,"schema 3\n");
+    for(i=0;i<350;++i) {
+        unsigned j;
+        n+=(size_t)snprintf(text+n,sizeof text-n,"spacing");
+        for(j=0;j<24;++j) n+=(size_t)snprintf(text+n,sizeof text-n," xs=1");
+        n+=(size_t)snprintf(text+n,sizeof text-n,"\n");
+    }
+    CHECK(n<65536); reject(text);
+    memset(text,' ',65537); memcpy(text,"schema 3\n",9); text[65537]=0; reject(text);
+    reject("schema 3\nspacing xs=4097\n");
+    reject("schema 3\nbutton { padding 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1; }\n");
+    reject("schema 3\nbutton { abcdefghijklmnopqrstuvwxyzabcdefghijklmnop 1; }\n");
+    CHECK(rmgui_style_decode_with_assets_kdl("schema 3\n",9,NULL,NULL,NULL,NULL,0,NULL,error,sizeof error)==-1);
+    CHECK(rmgui_style_decode_with_assets_kdl("schema 3\n",9,NULL,&out,NULL,NULL,1,&set,error,sizeof error)==-1);
+    CHECK(rmgui_style_decode_with_assets_kdl("schema 3\n",9,NULL,&out,NULL,scratch,1,NULL,error,sizeof error)==-1);
+}
+int main(int argc, char **argv)
+{
+    schema(); limits(); versions(); skins(); grammar_matrix();
+    if(argc==2 && strcmp(argv[1],"--digest")==0) {
+        rmgui_style_snapshot_t snapshot;
+        rmgui_skin_set_t set;
+        char error[256];
+        size_t i,n;
+        uint32_t hash=2166136261u;
+        capacity_document(256,0);
+        CHECK(decode(text,&snapshot,&set,256,error)==0);
+        n=rmgui_style_encode_with_assets_kdl(&snapshot,NULL,&set,encoded,sizeof encoded);
+        CHECK(n>0 && n<sizeof encoded && n==strlen(encoded));
+        for(i=0;i<n;++i) hash=(hash^(unsigned char)encoded[i])*16777619u;
+        printf("digest=%08x\n",(unsigned)hash);
+    } else puts("style assets: ok");
+    return 0;
+}

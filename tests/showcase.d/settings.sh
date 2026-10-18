@@ -81,6 +81,99 @@ while [ "$page" -lt "$pages" ]; do
     page=$((page + 1))
 done
 
+# - Schema 3 rows: the inspector enumerates the whole schema, 379 rows, and
+#   the census of the page that owns each new class lists every added WINDOW,
+#   PROGRESS and SCROLLBAR row in its own section with its declared range and
+#   default. Catches a row dropped from enumeration, a range or default that
+#   drifted from the declaration, a row filed under another section, and a
+#   new class whose group the Settings window omits.
+schema_fields=$(field_of "$out/settings-open-0.txt" PLAY 1 schema-fields)
+[ "$schema_fields" = 379 ] ||
+    fail "settings: the schema enumerates ${schema_fields:-no} rows, not 379"
+# settings_int <census> <section> <name> <min> <max> <default>: the census
+# lists the integer row <section>.<name> with that range and value
+settings_int() {
+    grep -Eq "^rmgui-showcase: VAR index=[0-9]+ field=$2\\.$3 painted=(\\* )?[^ ]+ kind=int value=$6 range=$4,$5 " "$1" ||
+        fail "settings: $1 lists no integer row $2.$3 with range $4..$5 and default $6"
+}
+# settings_kind <census> <section> <name> <kind>: the census lists the row
+# <section>.<name> of <kind>
+settings_kind() {
+    grep -Eq "^rmgui-showcase: VAR index=[0-9]+ field=$2\\.$3 painted=(\\* )?[^ ]+ kind=$4 " "$1" ||
+        fail "settings: $1 lists no $4 row $2.$3"
+}
+# settings_motion <census> <section>: the census lists the eleven motion rows
+# of <section>
+settings_motion() {
+    for row in press-shake-amplitude press-shake-duration-ms refusal-shake-amplitude \
+        refusal-shake-duration-ms press-pop-scale-pct hover-glow-blur lift-scale-pct \
+        lift-shadow-blur; do
+        settings_kind "$1" "$2" "$row" int
+    done
+    settings_kind "$1" "$2" spring-preset spring
+    settings_kind "$1" "$2" hover-glow color
+    settings_kind "$1" "$2" lift-shadow color
+}
+census=$out/settings-census-$(page_of WINDOW).txt
+settings_int "$census" window title-height 0 128 0
+settings_int "$census" window controls-side 0 1 0
+settings_int "$census" window controls-order 0 5 0
+settings_int "$census" window close-size 0 48 0
+settings_int "$census" window minimize-size 0 48 0
+settings_int "$census" window maximize-size 0 48 0
+settings_int "$census" window close-gap -1 16 -1
+settings_int "$census" window minimize-gap -1 16 -1
+settings_int "$census" window maximize-gap -1 16 -1
+settings_int "$census" window title-alignment 0 1 0
+settings_int "$census" window glyph-hover-only 0 1 0
+settings_int "$census" window shadow-offset-x -64 64 0
+settings_int "$census" window shadow-offset-y -64 64 0
+settings_int "$census" window shadow-blur 0 16 0
+settings_int "$census" window shadow-inset -32 32 0
+settings_int "$census" window shadow-radius 0 64 0
+settings_int "$census" window frame-stroke-width 0 8 0
+for row in shadow title-button-hover title-button-pressed title-button-disabled \
+    title-button-inactive; do
+    settings_kind "$census" window "$row" color
+done
+census=$out/settings-census-$(page_of PROGRESS).txt
+settings_int "$census" progress min-length 1 1024 24
+settings_int "$census" progress preferred-length 1 1024 160
+settings_int "$census" progress min-thickness 1 128 4
+settings_int "$census" progress preferred-thickness 1 128 16
+settings_int "$census" progress border-width 0 8 1
+settings_int "$census" progress radius 0 64 0
+settings_int "$census" progress padding 0 32 2
+settings_int "$census" progress chunk-length 1 64 8
+settings_int "$census" progress chunk-gap 0 32 2
+settings_int "$census" progress chunk-cross-size 1 128 12
+settings_int "$census" progress indeterminate-size-pct 1 100 25
+settings_int "$census" progress indeterminate-period-ms 1 4096 1200
+settings_int "$census" progress stripe-period-ms 1 4096 600
+settings_int "$census" progress fill-mode 0 2 0
+settings_kind "$census" progress text-style text-style
+for row in track fill fill-disabled border text; do
+    settings_kind "$census" progress "$row" color
+done
+settings_motion "$census" progress
+census=$out/settings-census-$(page_of SCROLL).txt
+settings_int "$census" scrollbar min-thumb-length 1 256 18
+settings_int "$census" scrollbar arrow-layout 0 3 0
+settings_int "$census" scrollbar arrow-size 1 64 14
+settings_int "$census" scrollbar step-size 1 256 30
+settings_int "$census" scrollbar repeat-delay-ms 1 2000 400
+settings_int "$census" scrollbar repeat-interval-ms 1 1000 60
+settings_int "$census" scrollbar thumb-radius 0 64 0
+settings_int "$census" scrollbar grip-count 0 8 0
+settings_int "$census" scrollbar grip-length 1 32 6
+settings_int "$census" scrollbar grip-gap 0 16 2
+settings_int "$census" scrollbar track-action 0 1 0
+for row in track border thumb thumb-hover thumb-pressed thumb-disabled arrow \
+    arrow-hover arrow-pressed arrow-disabled glyph glyph-disabled grip; do
+    settings_kind "$census" scrollbar "$row" color
+done
+settings_motion "$census" scrollbar
+
 # settings_walk <name> <page> <group> <host args>...: at the minimum frame,
 # Tab through tab <group> of <page>, then wheel it from the top
 settings_walk() {

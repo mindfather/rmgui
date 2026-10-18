@@ -43,10 +43,32 @@ static void rejects(const char *text, const char *what)
            error[0] && memcmp(&sentinel, &out, sizeof out) == 0, what);
 }
 
+static void rejects_naming(const char *text, const char *needle, const char *what)
+{
+    rmgui_style_snapshot_t sentinel, out;
+    char error[RMGUI_STYLE_ERROR_CAP] = "";
+    memset(&sentinel, 0x5a, sizeof sentinel);
+    out = sentinel;
+    expect(rmgui_style_decode_kdl(text, strlen(text), &out, error, sizeof error) == -1 &&
+           strstr(error, needle) != NULL && memcmp(&sentinel, &out, sizeof out) == 0,
+           what);
+}
+
+static int accepts(const char *text, rmgui_style_snapshot_t *out)
+{
+    char error[RMGUI_STYLE_ERROR_CAP] = "";
+    if (rmgui_style_decode_kdl(text, strlen(text), out, error, sizeof error) == 0)
+        return 1;
+    fprintf(stderr, "decode: %s\n", error);
+    return 0;
+}
+
 static void check_rejections(void)
 {
     char *oversize = (char *)malloc(RMGUI_STYLE_MAX_BYTES + 2u);
+    rejects("schema 0\n", "schema 0 is rejected transactionally");
     rejects("schema 1\n", "schema 1 is rejected transactionally");
+    rejects("schema 4\n", "schema 4 is rejected transactionally");
     rejects("template button { pad 8 }\n", "old template wrapper rejected");
     rejects("schema 2\ntemplate button { background raised }\n", "old template wrapper rejected in schema 2");
     rejects("schema 2\ntokens { spacing xs=3 }\n", "old tokens wrapper rejected");
@@ -63,35 +85,134 @@ static void check_rejections(void)
     rejects("schema 2\ndesktop { cursor-palette { \"4\" 0 0 0 255 } }\n", "invalid palette index rejected");
     rejects("schema 2\nbutton { background 256 2 3 255 }\n", "invalid RGBA rejected");
     rejects("scheme \"nord\"\n", "missing schema rejected");
+    rejects("schema 3\ntemplate button { pad 8 }\n", "old template wrapper rejected in schema 3");
+    rejects("schema 3\nbutton { pad-x 8 }\n", "old metric alias rejected in schema 3");
+    rejects("schema 3\nbutton { background 256 2 3 255 }\n", "invalid RGBA rejected in schema 3");
+    /* Schema-2 documents keep their grammar and cannot spell the schema-3 additions. */
+    rejects("schema 2\nprogress { min-length 24 }\n", "schema 2 rejects the PROGRESS class");
+    rejects("schema 2\nscrollbar { arrow-size 14 }\n", "schema 2 rejects the SCROLLBAR class");
+    rejects("schema 2\nwindow { title-height 20 }\n", "schema 2 rejects a new WINDOW row");
+    rejects("schema 2\nwindow { shadow 0 0 0 128 }\n", "schema 2 rejects the window shadow colour");
+    rejects("schema 2\nskins { }\n", "schema 2 rejects the skins node");
+    rejects("schema 2\ncolors { background base00 }\n", "schema 2 rejects palette slot references");
+    rejects("schema 2\ncolors { panel role-panel }\n", "schema 2 rejects palette role references");
+    /* The plain decoder cannot return slots, roles or skins, so it names the asset entry point. */
+    rejects_naming("schema 3\ncolors { background base00 }\n",
+                   "rmgui_style_decode_with_assets_kdl",
+                   "plain decoder refuses a slot reference and names the asset decoder");
+    rejects_naming("schema 3\ncolors { panel role-panel }\n",
+                   "rmgui_style_decode_with_assets_kdl",
+                   "plain decoder refuses a role reference and names the asset decoder");
+    rejects_naming("schema 3\nskins { }\n", "rmgui_style_decode_with_assets_kdl",
+                   "plain decoder refuses a skins node and names the asset decoder");
+    /* Schema-3 additions outside their declared ranges. */
+    rejects("schema 3\nprogress { min-length 0 }\n", "progress min-length below 1 rejected");
+    rejects("schema 3\nprogress { min-length 1025 }\n", "progress min-length above 1024 rejected");
+    rejects("schema 3\nprogress { fill-mode 3 }\n", "progress fill-mode above 2 rejected");
+    rejects("schema 3\nprogress {\n preferred-length 8\n min-length 9\n}\n",
+            "progress preferred length below its minimum rejected");
+    rejects("schema 3\nscrollbar { arrow-layout 4 }\n", "scrollbar arrow-layout above 3 rejected");
+    rejects("schema 3\nscrollbar { track-action 2 }\n", "scrollbar track-action above 1 rejected");
+    rejects("schema 3\nwindow { title-height 129 }\n", "window title-height above 128 rejected");
+    rejects("schema 3\nwindow { controls-order 6 }\n", "window controls-order above 5 rejected");
+    rejects("schema 3\nwindow { close-gap -2 }\n", "window close-gap below -1 rejected");
+    rejects("schema 3\nwindow { shadow-blur 17 }\n", "window shadow-blur above 16 rejected");
     if (oversize == NULL) {
         expect(0, "oversize fixture allocation");
         return;
     }
     memset(oversize, ' ', RMGUI_STYLE_MAX_BYTES + 1u);
-    memcpy(oversize, "schema 2\n", 9);
+    memcpy(oversize, "schema 3\n", 9);
     oversize[RMGUI_STYLE_MAX_BYTES + 1u] = '\0';
     rejects(oversize, "oversize KDL rejected transactionally");
+    memcpy(oversize, "schema 2\n", 9);
+    rejects(oversize, "oversize schema-2 KDL rejected transactionally");
     free(oversize);
+}
+
+/* Schema-2 input keeps its meaning, schema-3 input adds rows, every writer emits schema 3. */
+static void check_schema_versions(void)
+{
+    static const char *const old_documents[] = {
+        "schema 2\n",
+        "schema 2\nscheme \"nord\"\n",
+        "schema 2\ncolors { accent 1 2 3 255 }\nbutton { background raised }\n",
+        "schema 2\nwindow {\n title-extra-height 9\n border-width 3\n}\n",
+        "schema 2\ndesktop { taskbar-button-gap 6 }\n",
+    };
+    static const char *const new_documents[] = {
+        "schema 3\n",
+        "schema 3\nprogress {\n min-length 30\n fill-mode 2\n}\n",
+        "schema 3\nscrollbar {\n arrow-layout 1\n track-action 1\n}\n",
+        "schema 3\nwindow {\n title-height 32\n controls-side 1\n controls-order 5\n shadow 0 0 0 96\n}\n",
+    };
+    char encoded[RMGUI_STYLE_MAX_BYTES], error[RMGUI_STYLE_ERROR_CAP];
+    size_t i;
+    for (i = 0; i < sizeof old_documents / sizeof old_documents[0]; ++i) {
+        rmgui_style_snapshot_t decoded, again;
+        size_t length;
+        expect(accepts(old_documents[i], &decoded), "a schema-2 document still decodes");
+        length = rmgui_style_encode_kdl(&decoded, encoded, sizeof encoded);
+        expect(length > 0 && strncmp(encoded, "schema 3\n", 9) == 0,
+               "a decoded schema-2 document encodes as schema 3");
+        expect(rmgui_style_decode_kdl(encoded, length, &again, error, sizeof error) == 0 &&
+               rmgui_style_roundtrip_check(encoded, length, &decoded, error, sizeof error) == 0,
+               "the schema-3 encoding of a schema-2 document round-trips");
+    }
+    for (i = 0; i < sizeof new_documents / sizeof new_documents[0]; ++i) {
+        rmgui_style_snapshot_t decoded;
+        size_t length;
+        expect(accepts(new_documents[i], &decoded), "a schema-3 document decodes");
+        length = rmgui_style_encode_kdl(&decoded, encoded, sizeof encoded);
+        expect(length > 0 && rmgui_style_roundtrip_check(encoded, length, &decoded, error,
+                                                         sizeof error) == 0,
+               "a schema-3 document round-trips through its encoding");
+    }
+    {
+        rmgui_style_snapshot_t explicit_old, explicit_new;
+        expect(accepts("schema 2\n", &explicit_old) && accepts("schema 3\n", &explicit_new) &&
+               memcmp(&explicit_old, &explicit_new, sizeof explicit_old) == 0,
+               "schema 2 alone and schema 3 alone decode to the same builtin declaration");
+    }
+    expect(RMGUI_STYLE_SCHEMA_VERSION == 3u, "the schema version written is 3");
 }
 
 static void check_schema(void)
 {
     static const size_t spans[RMGUI_STYLE_SECTION_COUNT] =
-        {5, 3, 11, 21, 23, 20, 20, 23, 19, 24, 36, 29, 27, 30};
-    size_t i, j, sum = 0;
-    expect(rmgui_style_schema_field_count() == 291, "291 schema rows");
+        {5, 3, 11, 21, 23, 20, 20, 23, 19, 24, 58, 29, 27, 31, 35, 30};
+    static const size_t added[RMGUI_STYLE_SECTION_COUNT] =
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 22, 0, 0, 31, 35, 0};
+    size_t i, j, sum = 0, added_sum = 0;
+    expect(rmgui_style_schema_field_count() == 379, "379 schema rows");
+    expect(sizeof ((rmgui_style_snapshot_t *)0)->token_ref == 384,
+           "384 token reference slots");
+    expect(RMGUI_STYLE_CLASS_COUNT == 12 && RMGUI_STYLE_SECTION_COUNT == 16,
+           "twelve classes in sixteen sections");
+    expect((int)RMGUI_STYLE_CLASS_PROGRESS == (int)RMGUI_STYLE_CLASS_CHART + 1 &&
+           (int)RMGUI_STYLE_CLASS_SCROLLBAR == (int)RMGUI_STYLE_CLASS_PROGRESS + 1 &&
+           (int)RMGUI_STYLE_SECTION_PROGRESS == (int)RMGUI_STYLE_SECTION_CHART + 1 &&
+           (int)RMGUI_STYLE_SECTION_SCROLLBAR == (int)RMGUI_STYLE_SECTION_PROGRESS + 1 &&
+           (int)RMGUI_STYLE_SECTION_DESKTOP == (int)RMGUI_STYLE_SECTION_SCROLLBAR + 1,
+           "PROGRESS and SCROLLBAR follow CHART, before DESKTOP");
+    expect(RMGUI_STYLE_STATE_FLAG_COUNT == 7u &&
+           RMGUI_STYLE_STATE_DEFAULT == (1u << 5) && RMGUI_STYLE_STATE_INACTIVE == (1u << 6),
+           "DEFAULT and INACTIVE append to the state bit set");
     for (i = 0; i < RMGUI_STYLE_SECTION_COUNT; ++i) {
         size_t n;
         const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
             (rmgui_style_section_t)i, &n);
         expect(rows != NULL && n == spans[i], "independent section span");
         sum += n;
+        added_sum += added[i];
         for (j = 0; j < n && rows != NULL; ++j)
             expect(rows[j].section == i &&
                    rows + j == rmgui_style_schema_field(sum - n + j),
                    "section rows are contiguous across row 255");
     }
-    expect(sum == 291, "section spans cover entire table");
+    expect(sum == 379, "section spans cover entire table");
+    expect(added_sum == 88 && 291 + added_sum == sum,
+           "WINDOW 22, PROGRESS 31 and SCROLLBAR 35 rows were added to the 291");
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i)
         expect(rmgui_style_schema_class_section((rmgui_style_class_t)i) ==
                (rmgui_style_section_t)(RMGUI_STYLE_SECTION_BUTTON + i),
@@ -105,6 +226,21 @@ static void check_schema(void)
     expect(field(RMGUI_STYLE_SECTION_BUTTON, "pad-x") == NULL &&
            field(RMGUI_STYLE_SECTION_WINDOW, "card-close-face") == NULL,
            "removed aliases have no schema row");
+    expect(field(RMGUI_STYLE_SECTION_WINDOW, "title-height") != NULL &&
+           field(RMGUI_STYLE_SECTION_WINDOW, "title-button-inactive") != NULL &&
+           field(RMGUI_STYLE_SECTION_PROGRESS, "fill-mode") != NULL &&
+           field(RMGUI_STYLE_SECTION_SCROLLBAR, "track-action") != NULL,
+           "the added rows are addressable by section and name");
+    for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i) {
+        size_t n;
+        const rmgui_style_field_t *rows = rmgui_style_schema_section_fields(
+            rmgui_style_schema_class_section((rmgui_style_class_t)i), &n);
+        expect(rows != NULL && n >= 11 &&
+               strcmp(rmgui_style_field_name(&rows[n - 1]), "lift-shadow") == 0 &&
+               strcmp(rmgui_style_field_name(&rows[n - 2]), "hover-glow") == 0 &&
+               strcmp(rmgui_style_field_name(&rows[n - 3]), "spring-preset") == 0,
+               "every class section ends in its eleven motion rows");
+    }
 }
 
 static void check_chart(void)
@@ -309,6 +445,48 @@ static void check_palette_contrast(void)
     }
 }
 
+/* The ten builtin palettes carry the exact scheme overlays: applying one over
+ * the builtin gives the scheme's own eleven colours, and its syntax overlay is
+ * the scheme's own syntax colour, channel for channel. */
+static void check_palette_overlays(void)
+{
+    int scheme, role;
+    for (scheme = 0; scheme < RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
+        rmgui_style_palette_t palette;
+        rmgui_style_snapshot_t by_scheme = *rmgui_style_builtin();
+        rmgui_style_snapshot_t by_palette = *rmgui_style_builtin();
+        rmgui_style_palette_refs_t refs;
+        const rmgui_style_colors_t *a = &by_scheme.colors, *b;
+        memset(&refs, 0, sizeof refs);
+        for (role = 0; role < RMGUI_STYLE_ROLE_COUNT; ++role)
+            refs.roles[role].kind = RMGUI_STYLE_PALETTE_ROLE;
+        expect(rmgui_style_palette_builtin((rmgui_style_scheme_t)scheme, &palette) == 0 &&
+               rmgui_style_scheme_apply(&by_scheme, (rmgui_style_scheme_t)scheme) == 0 &&
+               rmgui_style_palette_apply(&by_palette, &palette, &refs) == 0,
+               "builtin palette and scheme apply");
+        b = &by_palette.colors;
+        expect(palette.role_mask == (1u << RMGUI_STYLE_ROLE_COUNT) - 1u &&
+               palette.syntax_mask == 0x1feu,
+               "builtin palettes carry all eleven role and eight syntax overlays");
+        expect(same_color(a->background, b->background) && same_color(a->panel, b->panel) &&
+               same_color(a->raised, b->raised) && same_color(a->hover, b->hover) &&
+               same_color(a->pressed, b->pressed) && same_color(a->text, b->text) &&
+               same_color(a->text_muted, b->text_muted) && same_color(a->border, b->border) &&
+               same_color(a->border_strong, b->border_strong) &&
+               same_color(a->accent, b->accent) && same_color(a->focus, b->focus),
+               "role overlays equal the scheme's eleven colours");
+        for (role = 0; role < RMGUI_STYLE_SYNTAX_COUNT; ++role) {
+            rmgui_color_t old_ink, new_ink;
+            expect(rmgui_style_scheme_syntax((rmgui_style_scheme_t)scheme,
+                                             (rmgui_style_syntax_t)role, &old_ink) == 0 &&
+                   rmgui_style_palette_syntax(&palette, (rmgui_style_syntax_t)role,
+                                              &new_ink) == 0 &&
+                   same_color(old_ink, new_ink),
+                   "syntax overlay equals the scheme's syntax colour");
+        }
+    }
+}
+
 static void check_scheme_precedence(void)
 {
     const char *first = "schema 2\ncolors { accent 1 2 3 255 }\nscheme \"nord\"\n";
@@ -376,10 +554,11 @@ static void check_scheme_precedence(void)
 static void check_motion(void)
 {
     static const char *names[] = {"button", "dropdown", "slider", "choice",
-        "list-row", "text-field", "tab", "window", "context-menu", "chart"};
+        "list-row", "text-field", "tab", "window", "context-menu", "chart",
+        "progress", "scrollbar"};
     static const char *presets[] = {"balanced", "springy", "soft"};
     char text[8192], error[RMGUI_STYLE_ERROR_CAP];
-    size_t used = (size_t)snprintf(text, sizeof text, "schema 2\n");
+    size_t used = (size_t)snprintf(text, sizeof text, "schema 3\n");
     int i, scale;
     rmgui_style_snapshot_t style;
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i) {
@@ -397,7 +576,7 @@ static void check_motion(void)
     }
     if (rmgui_style_decode_kdl(text, used, &style, error, sizeof error) != 0) {
         fprintf(stderr, "motion decode: %s\n", error);
-        expect(0, "distinct ten-class motion declaration decodes");
+        expect(0, "distinct twelve-class motion declaration decodes");
         return;
     }
     for (i = 0; i < RMGUI_STYLE_CLASS_COUNT; ++i)
@@ -441,6 +620,7 @@ static void check_card_percentages(void)
     request.desktop = (rmgui_rect_t){0, 0, 2000, 1500};
     request.window_count = 1;
     request.windows[0].kind = RMGUI_WINDOW_FRAME_KIND_CARD;
+    request.windows[0].flags = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_RESIZABLE;
     request.windows[0].frame = (rmgui_rect_t){10, 10, 793, 500};
     for (scale = 100; scale <= 200; scale *= 2) {
         rmgui_style_resolved_t window;
@@ -537,6 +717,7 @@ int main(void)
     expect(RMGUI_VERSION_MAJOR != 0 || RMGUI_VERSION_MINOR == RMGUI_ABI_VERSION,
            "MINOR tracks the ABI while MAJOR is 0");
     check_schema();
+    check_schema_versions();
     check_chart();
     check_rejections();
     style.font_size_delta.control = -2;
@@ -546,12 +727,13 @@ int main(void)
     check_reference_identity();
     check_scheme_precedence();
     check_palette_contrast();
+    check_palette_overlays();
     check_motion();
     check_card_percentages();
     check_null_fb();
     if (failures)
         return 1;
-    printf("consumer: rmgui %s ABI %d; schema-2 contract PASS\n",
+    printf("consumer: rmgui %s ABI %d; schema-3 contract, schema-2 input PASS\n",
            rmgui_version(), rmgui_abi_version());
     return 0;
 }

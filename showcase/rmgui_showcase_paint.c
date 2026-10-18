@@ -317,6 +317,27 @@ int status_band_h(int width)
     return needed > dpx(STATUS_H) ? needed : dpx(STATUS_H);
 }
 
+/* The default scrollbar look of this sheet: the builtin SCROLLBAR geometry
+ * (the metrics of a scroll whose `style` is NULL) with the track, outline and
+ * thumb in the panel, border and border_strong tokens of `style`, which is
+ * how every scroll pane has painted since the colour-only painter. */
+void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
+                          const rmgui_style_snapshot_t *style)
+{
+    rmgui_style_resolved_t rs;
+
+    if (scroll == NULL ||
+        rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_SCROLLBAR,
+                            RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
+                            g.scale_percent, &rs) != 0)
+        return;
+    rs.background = style->colors.panel;
+    rs.border = style->colors.border;
+    rs.thumb = rs.thumb_hover = rs.thumb_pressed = rs.thumb_disabled =
+        style->colors.border_strong;
+    SHOW(rmgui_scroll_paint_styled)(&g.fb, scroll, clip, &rs);
+}
+
 /*
  * The status band: which declaration is installed, how many edits produced
  * it and the verdict of the last export, wrapped over the rows the band has
@@ -711,9 +732,7 @@ static void paint_nodes(const rmgui_style_snapshot_t *style, rmgui_rect_t damage
             if (spec != NULL)
                 paint_kernel_specimen(role->specimen, spec, style, node);
             if (scroll != NULL)
-                rmgui_scroll_paint_colors(&g.fb, scroll, node->clip,
-                                          style->colors.panel, style->colors.border,
-                                          style->colors.border_strong);
+                paint_scroll_default(scroll, node->clip, style);
             break;
         }
         case ROLE_GROUP_TAB:

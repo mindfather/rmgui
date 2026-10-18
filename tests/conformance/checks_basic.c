@@ -61,6 +61,22 @@ static int check_resolution(const rmgui_style_resolved_t *rs, const rmgui_conf_t
     ROLE(bevel_light);
     ROLE(bevel_dark);
     ROLE(title_button);
+    ROLE(title_button_hover);
+    ROLE(title_button_pressed);
+    ROLE(title_button_disabled);
+    ROLE(title_button_inactive);
+    ROLE(shadow);
+    ROLE(fill);
+    ROLE(thumb_hover);
+    ROLE(thumb_pressed);
+    ROLE(thumb_disabled);
+    ROLE(arrow);
+    ROLE(arrow_hover);
+    ROLE(arrow_pressed);
+    ROLE(arrow_disabled);
+    ROLE(glyph);
+    ROLE(glyph_disabled);
+    ROLE(grip);
     ROLE(grid);
     ROLE(grid_strong);
     ROLE(crosshair);
@@ -310,6 +326,131 @@ static int check_chart(const rmgui_fb_t *fb, rmgui_rect_t r,
     return fail;
 }
 
+/*
+ * PROGRESS: two bars in the cell (sheet.c). The upper is determinate at half:
+ * its filled extent is floor(inner * HALF / MAXIMUM) device pixels from the
+ * leading edge, over an odd inner extent so rounding would show; the lower is
+ * empty and carries the specimen label over its bare track.
+ */
+static int check_progress(const rmgui_fb_t *fb, rmgui_rect_t r,
+                          const rmgui_style_resolved_t *rs,
+                          const rmgui_conf_test_declared_t *d, const char *state_name)
+{
+    const rmgui_rect_t upper = rmgui_conf_test_progress_bar(r, rs, 0);
+    const rmgui_rect_t lower = rmgui_conf_test_progress_bar(r, rs, 1);
+    const int inset = rs->border_width + rs->padding_x;
+    const rmgui_rect_t inner = {upper.x + inset, upper.y + inset, upper.w - 2 * inset,
+                                upper.h - 2 * inset};
+    const rmgui_rect_t inner_lower = {lower.x + inset, lower.y + inset, lower.w - 2 * inset,
+                                      lower.h - 2 * inset};
+    const int filled = (int)((int64_t)inner.w * PROGRESS_HALF / PROGRESS_MAXIMUM);
+    const int mid = inner.y + inner.h / 2;
+    const int mid_lower = inner_lower.y + inner_lower.h / 2;
+    const rmgui_color_t track = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
+    const rmgui_color_t fill = rmgui_draw_blend(track, d->fill);
+    const rmgui_color_t edge = rmgui_draw_blend(track, d->border);
+    const rmgui_color_t ink = rmgui_conf_test_label_ink(track, d->text, rs->font_px);
+    int fail = 0;
+
+    ++rmgui_conf_test_checks;
+    if (inner.w <= 1 || filled <= 0 || filled >= inner.w || inner.h <= 0) {
+        fprintf(stderr,
+                "rmgui-conformance: FAIL -- T1 PROGRESS/%s: the specimen bar "
+                "leaves an interior of %dx%d, so no fill boundary can be read\n",
+                state_name, inner.w, inner.h);
+        return 1;
+    }
+    fail += rmgui_conf_test_expect_eq_int(inner.w % 2, 1, "T1", "PROGRESS", state_name,
+                                          "the specimen interior is an odd extent");
+    fail += rmgui_conf_test_expect_px(fb, upper.x, upper.y + upper.h / 2, edge, "T1",
+                                      "PROGRESS", state_name, "outline (left edge)");
+    fail += rmgui_conf_test_expect_px(fb, upper.x + upper.w / 2, upper.y, edge, "T1",
+                                      "PROGRESS", state_name, "outline (top edge)");
+    fail += rmgui_conf_test_expect_px(fb, upper.x + upper.w - 1, upper.y + upper.h / 2, edge,
+                                      "T1", "PROGRESS", state_name, "outline (right edge)");
+    if (rs->padding_x > 0)
+        fail += rmgui_conf_test_expect_px(fb, upper.x + rs->border_width, mid, track, "T1",
+                                          "PROGRESS", state_name, "track in the padding");
+    fail += rmgui_conf_test_expect_px(fb, inner.x, mid, fill, "T1", "PROGRESS",
+                                      state_name, "fill at the leading edge");
+    fail += rmgui_conf_test_expect_px(fb, inner.x + filled - 1, mid, fill, "T1", "PROGRESS",
+                                      state_name, "last filled pixel is floor(inner * value / maximum)");
+    fail += rmgui_conf_test_expect_px(fb, inner.x + filled, mid, track, "T1", "PROGRESS",
+                                      state_name, "first unfilled pixel");
+    fail += rmgui_conf_test_expect_px(fb, inner.x + inner.w - 1, mid, track, "T1",
+                                      "PROGRESS", state_name, "track at the trailing edge");
+    fail += rmgui_conf_test_expect_px(fb, inner.x + 3, inner.y, fill, "T1", "PROGRESS",
+                                      state_name, "fill reaches the top of the interior");
+    fail += rmgui_conf_test_expect_px(fb, inner.x + 3, inner.y + inner.h - 1, fill, "T1",
+                                      "PROGRESS", state_name,
+                                      "fill reaches the bottom of the interior");
+    fail += rmgui_conf_test_expect_px(fb, upper.x - 1, upper.y + upper.h / 2,
+                                      rmgui_conf_test_background(), "T1", "PROGRESS",
+                                      state_name, "nothing left of the bar");
+    fail += rmgui_conf_test_expect_px(fb, upper.x + upper.w, upper.y + upper.h / 2,
+                                      rmgui_conf_test_background(), "T1", "PROGRESS",
+                                      state_name, "nothing right of the bar");
+    fail += rmgui_conf_test_expect_px(fb, upper.x + upper.w / 2, upper.y - 1,
+                                      rmgui_conf_test_background(), "T1", "PROGRESS",
+                                      state_name, "nothing above the bar");
+    fail += rmgui_conf_test_expect_px(fb, inner_lower.x, mid_lower, track, "T1", "PROGRESS",
+                                      state_name, "an empty bar has no fill at its leading edge");
+    fail += rmgui_conf_test_expect_px(fb, inner_lower.x + inner_lower.w - 1, mid_lower, track,
+                                      "T1", "PROGRESS", state_name,
+                                      "an empty bar has no fill at its trailing edge");
+    if (!rmgui_conf_test_same_color_rgb(ink, track))
+        fail += rmgui_conf_test_expect_present(fb, lower, ink, "T1", "PROGRESS", state_name,
+                                               "label ink over the empty bar's track");
+    return fail;
+}
+
+/*
+ * SCROLLBAR: one overflowing vertical pane (sheet.c) at offset 0. The lane is
+ * the track colour inside a one-pixel outline, the thumb's ink starts two
+ * pixels in from that outline and its colour is the whole-bar thumb role the
+ * state set selects; the pane's content area is left alone.
+ */
+static int check_scrollbar(const rmgui_fb_t *fb, rmgui_rect_t r,
+                           const rmgui_conf_test_declared_t *d,
+                           rmgui_style_states_t st, const char *state_name)
+{
+    rmgui_scroll_t pane;
+    rmgui_rect_t lane, thumb;
+    rmgui_color_t track, edge, ink;
+    int fail = 0;
+
+    rmgui_conf_test_scroll_pane(r, st, &pane);
+    lane = pane.vertical.track;
+    thumb = pane.vertical.thumb;
+    ++rmgui_conf_test_checks;
+    if (lane.w <= 4 || thumb.h <= 2 || lane.h <= thumb.h + 4) {
+        fprintf(stderr,
+                "rmgui-conformance: FAIL -- T1 SCROLLBAR/%s: the overflowing "
+                "pane has lane %dx%d and thumb %dx%d\n",
+                state_name, lane.w, lane.h, thumb.w, thumb.h);
+        return 1;
+    }
+    track = rmgui_draw_blend(rmgui_conf_test_background(), d->background);
+    edge = rmgui_draw_blend(track, d->border);
+    ink = rmgui_draw_blend(track, d->thumb);
+    fail += rmgui_conf_test_expect_px(fb, lane.x + lane.w / 2, lane.y + lane.h - 3, track,
+                                      "T1", "SCROLLBAR", state_name, "lane below the thumb");
+    fail += rmgui_conf_test_expect_px(fb, lane.x, lane.y + lane.h - 3, edge, "T1",
+                                      "SCROLLBAR", state_name, "outline (left edge)");
+    fail += rmgui_conf_test_expect_px(fb, lane.x + lane.w / 2, lane.y, edge, "T1",
+                                      "SCROLLBAR", state_name, "outline (top edge)");
+    fail += rmgui_conf_test_expect_px(fb, thumb.x + 1, thumb.y + thumb.h / 2, track, "T1",
+                                      "SCROLLBAR", state_name,
+                                      "lane between the outline and the thumb ink");
+    fail += rmgui_conf_test_expect_px(fb, thumb.x + thumb.w / 2, thumb.y + thumb.h / 2, ink,
+                                      "T1", "SCROLLBAR", state_name,
+                                      "thumb ink in the state's thumb colour");
+    fail += rmgui_conf_test_expect_px(fb, lane.x - 1, lane.y + lane.h / 2,
+                                      rmgui_conf_test_background(), "T1", "SCROLLBAR",
+                                      state_name, "the pane's content area is untouched");
+    return fail;
+}
+
 int rmgui_conf_test_check_cells(const rmgui_fb_t *fb, const rmgui_style_snapshot_t *s)
 {
     size_t i;
@@ -380,6 +521,12 @@ int rmgui_conf_test_check_cells(const rmgui_fb_t *fb, const rmgui_style_snapshot
                 break;
             case RMGUI_STYLE_CLASS_CHART:
                 fail += check_chart(fb, r, &d, name.text);
+                break;
+            case RMGUI_STYLE_CLASS_PROGRESS:
+                fail += check_progress(fb, r, &rs, &d, name.text);
+                break;
+            case RMGUI_STYLE_CLASS_SCROLLBAR:
+                fail += check_scrollbar(fb, r, &d, st, name.text);
                 break;
             default:
                 break;
