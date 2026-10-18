@@ -1,0 +1,113 @@
+#include "rmgui_showcase_topics.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static const char *const CAPTIONS[3] = {
+    "rmgui_draw_stroke_rounded: distinct corners, 1 px",
+    "rmgui_draw_stroke_rounded: 2 px ring, ADD",
+    "rmgui_draw_glow_rounded: clock-pulsed focus ring"};
+
+static int build_strokes(int parent)
+{
+    rmgui_layout_node_t row = node_new(node_id(TAG_TOPIC_STROKES, 32),
+                                       RMGUI_LAYOUT_NODE_KIND_HBOX);
+    size_t row_index;
+    row.gap = dpx(MARGIN);
+    row.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+    if (add_paragraph(parent,
+        "Rounded strokes count the same 16 x 16 samples as the other AA shapes. "
+        "The focus glow leaves the button interior untouched; only its input alpha pulses with the showcase clock.",
+        -1, 1, 0, 0) != 0 || node_append(&row, parent, &row_index) != 0)
+        return -1;
+    for (int cell = 0; cell < 3; ++cell) {
+        rmgui_layout_node_t col = node_new(node_id(TAG_TOPIC_STROKES, 40u + (unsigned)cell),
+                                           RMGUI_LAYOUT_NODE_KIND_VBOX);
+        rmgui_layout_node_t canvas = node_new(node_id(TAG_TOPIC_STROKES, (unsigned)cell),
+                                              RMGUI_LAYOUT_NODE_KIND_FIXED);
+        size_t column;
+        col.preferred_w = dpx(260);
+        col.gap = dpx(ROW_GAP);
+        col.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+        canvas.preferred_w = dpx(260);
+        canvas.preferred_h = dpx(158);
+        if (node_append(&col, (int)row_index, &column) != 0 ||
+            add_paragraph((int)column, CAPTIONS[cell], -1, 0, dpx(260), 0) != 0 ||
+            exhibit_node(&canvas, (int)column, cell, NULL) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static void text(rmgui_rect_t r, rmgui_rect_t clip, int x, int y, const char *label)
+{
+    rmgui_paint_text(&g.fb, &g.font, r, clip, x, y, label, strlen(label),
+                     body_px(), g.style.colors.text);
+}
+
+static int sample_red(rmgui_rect_t clip, int x, int y)
+{
+    if (x < 0 || y < 0 || x >= g.fb.width || y >= g.fb.height ||
+        x < clip.x || y < clip.y || x >= (int64_t)clip.x + clip.w ||
+        y >= (int64_t)clip.y + clip.h)
+        return -1;
+    return g.fb.pixels[((size_t)y * (size_t)g.fb.width + (size_t)x) * 4];
+}
+
+static void paint_strokes(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+{
+    rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
+    rmgui_rect_t face = {node->rect.x + dpx(28), node->rect.y + dpx(26),
+                         node->rect.w - dpx(56), dpx(64)};
+    rmgui_corner_radii_t radii = {0, dpx(8), dpx(24), dpx(4)};
+    rmgui_color_t color = g.style.colors.accent;
+    char line[100];
+    int status, alpha = 255, blur = dpx(8), sample_x, sample_y;
+    (void)index;
+    if (!node->visible || cell < 0 || cell >= 3 || face.w <= 0)
+        return;
+    rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.panel);
+    if (cell == 2) {
+        unsigned phase = g.clock_ms % 2000;
+        unsigned ramp = phase <= 1000 ? phase : 2000 - phase;
+        alpha = 48 + (int)(ramp * 176 / 1000);
+        color.a = (uint8_t)alpha;
+        radii = (rmgui_corner_radii_t){dpx(8), dpx(8), dpx(8), dpx(8)};
+        if (blur > 64) blur = 64;
+        status = SHOW(rmgui_draw_glow_rounded)(&g.fb, clip, face, radii, blur,
+                                              color, SHOW(RMGUI_DRAW_MODE_OVER));
+        if (status == 0)
+            status = SHOW(rmgui_draw_stroke_rounded)(&g.fb, clip, face, radii,
+                face.h * 32768, g.style.colors.background, SHOW(RMGUI_DRAW_MODE_OVER));
+        if (status == 0)
+            status = SHOW(rmgui_draw_stroke_rounded)(&g.fb, clip, face, radii,
+                dpx_q16(65536), g.style.colors.border_strong, SHOW(RMGUI_DRAW_MODE_OVER));
+        text(face, clip, face.x + dpx(24), face.y + dpx(20), "Default button");
+    } else {
+        color.a = 197;
+        if (cell == 1)
+            radii = (rmgui_corner_radii_t){dpx(24), dpx(24), dpx(24), dpx(24)};
+        status = SHOW(rmgui_draw_stroke_rounded)(&g.fb, clip, face, radii,
+            dpx_q16((cell + 1) * 65536), color,
+            cell == 0 ? SHOW(RMGUI_DRAW_MODE_OVER) : SHOW(RMGUI_DRAW_MODE_ADD));
+    }
+    sample_x = face.x + face.w / 2;
+    sample_y = cell == 2 ? face.y - dpx(2) : face.y;
+    if (cell == 2)
+        (void)snprintf(line, sizeof line, "alpha=%d blur=%d sample R=%d rc=%d", alpha,
+            blur, sample_red(clip, sample_x, sample_y), status);
+    else
+        (void)snprintf(line, sizeof line, "%d px / radii %d,%d,%d,%d / R=%d rc=%d",
+            dpx(cell + 1), radii.top_left, radii.top_right, radii.bottom_right,
+            radii.bottom_left, sample_red(clip, sample_x, sample_y), status);
+    text(node->rect, clip, node->rect.x + dpx(4), node->rect.y + dpx(117), line);
+}
+
+static unsigned advance_strokes(uint16_t dt_ms)
+{
+    (void)dt_ms;
+    return 16;
+}
+
+const page_hooks_t STROKES_TOPIC = {build_strokes, paint_strokes, NULL, NULL,
+                                    NULL, advance_strokes, NULL, NULL};

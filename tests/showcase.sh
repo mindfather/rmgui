@@ -241,7 +241,7 @@ elements=$(( $(page_of OVERLAY) + 1 ))
 library=$((pages - elements))
 [ "$elements" = 13 ] && [ "$library" = 8 ] ||
     fail "expected 13 ELEMENTS and 8 LIBRARY pages"
-selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
+selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
 awk '
     $2 == "PAGE" {
         for (i = 3; i <= NF; ++i) { split($i, kv, "="); v[kv[1]] = kv[2] }
@@ -283,6 +283,9 @@ for run in $(seq 0 $((pages - 1))) $selected_views; do
         "$(page_of BUTTON):1") expected_view=SHAPES ;;
         "$(page_of BUTTON):2") expected_view=IMAGE ;;
         "$(page_of BUTTON):3") expected_view=RELIEF ;;
+        "$(page_of DRAW):1") expected_view=GRADIENTS ;;
+        "$(page_of DRAW):2") expected_view=STROKES ;;
+        "$(page_of DRAW):3") expected_view='SKIN FILLS' ;;
         "$(page_of TEXT):1") expected_view=DOCUMENT ;;
         "$(page_of EFFECTS):1") expected_view=RELIEF ;;
         "$(page_of EFFECTS):2") expected_view=TARGET ;;
@@ -451,10 +454,12 @@ receipt_has "$f" 1 "^rmgui-showcase: LIVE .*$disabled_live" &&
 # Each composed selector is a normal focus stop. Walk its exact bounded row
 # in both directions, activating the landed button to identify the focus;
 # one more Tab and ENTER must act outside the row, not reactivate its end.
-for label in BUTTON TEXT EFFECTS BACKDROPS; do
+# A view label's space is written _ in the lists below.
+for label in BUTTON DRAW TEXT EFFECTS BACKDROPS; do
     page=$(page_of "$label")
     case $label in
     BUTTON) views='STYLE SHAPES IMAGE RELIEF' ;;
+    DRAW) views='BASICS GRADIENTS STROKES SKIN_FILLS' ;;
     TEXT) views='METRICS DOCUMENT' ;;
     EFFECTS) views='PARTICLES RELIEF TARGET' ;;
     BACKDROPS) views='SCENES TEXTURES' ;;
@@ -485,9 +490,10 @@ for label in BUTTON TEXT EFFECTS BACKDROPS; do
         n=0
         for view in $expected; do
             n=$((n + 1))
-            receipt_has "$f" "$n" " label=$label view=$view " &&
+            shown=$(printf '%s' "$view" | tr _ ' ')
+            receipt_has "$f" "$n" " label=$label view=$shown " &&
                 receipt_has "$f" "$n" '^rmgui-showcase: INPUT event=KEY key=ENTER .*target=page-view result=ACTIVATE ' ||
-                fail "$name: $key did not land on $view"
+                fail "$name: $key did not land on $shown"
         done
         ! receipt_has "$f" "$((count + 1))" '^rmgui-showcase: INPUT .*target=page-view result=ACTIVATE ' ||
             fail "$name: $key could not leave the selector row"
@@ -1658,8 +1664,8 @@ for run in $selected_views; do
             cmp -s "$out/view-fresh.lines" "$out/view-rescaled.lines" ||
                 fail "selected rescale: $run ($state) retains old-scale $key state"
         done
-        a=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]* view=[^ ]*\) .*/\1/p' "$out/view-fresh-$run-$state.txt")
-        b=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]* view=[^ ]*\) .*/\1/p' "$out/view-rescaled-$run-$state.txt")
+        a=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]* view=.*\) nodes=[0-9]* .*/\1/p' "$out/view-fresh-$run-$state.txt")
+        b=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]* view=.*\) nodes=[0-9]* .*/\1/p' "$out/view-rescaled-$run-$state.txt")
         [ -n "$a" ] && [ "$a" = "$b" ] ||
             fail "selected rescale: $run ($state) lost its selected topic"
         cmp -s "$out/view-fresh-$run-$state.raw" "$out/view-rescaled-$run-$state.raw" ||

@@ -1,27 +1,32 @@
 /*
- * rmgui_showcase_page_draw.c — the DRAW exhibit page: every draw.h and fb.h
- * primitive, rmgui_rect_intersect and the paint.h face-box and text painters,
- * each painted into a captioned canvas cell, and a scope crosshair drawn
- * with the anti-aliased shapes beside the same crosshair hard-edged. A
- * scratch framebuffer lives as long as the page does: allocated when the
- * page is built with none, resized by the page's one button, freed when the
- * page is left.
+ * rmgui_showcase_page_draw.c — the DRAW page: a view strip over the BASICS
+ * topic (every draw.h and fb.h primitive, rmgui_rect_intersect and the paint.h
+ * face-box and text painters, each painted into a captioned canvas cell, and a
+ * scope crosshair drawn with the anti-aliased shapes beside the same crosshair
+ * hard-edged) and the GRADIENTS, STROKES and SKIN FILLS topics. BASICS's
+ * scratch framebuffer lives as long as the topic does: allocated when it is
+ * built with none, resized by its one button, freed when it is left.
  * Part of the showcase host; see rmgui_showcase_internal.h.
  */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_topics.h"
 
 #include <string.h>
 
 #define DRAW_COLUMNS 5
-#define CELL_GAP 4
+#define CELL_GAP 2
+/* The grid's row gap. The three vertical gaps and the canvas margin leave the
+ * grid within the sheet height under the view selector at 1180x760. */
+#define GRID_ROW_GAP 2
 /* The scratch framebuffer's two sizes, toggled by the Resize button. */
 #define SCRATCH_SMALL_W 48
 #define SCRATCH_SMALL_H 32
 #define SCRATCH_LARGE_W 64
 #define SCRATCH_LARGE_H 48
 /* A canvas's drawing area holds the larger scratch magnified twice, at any
- * scale >= 100: dpx(INNER_H) >= INNER_H. */
+ * scale >= 100: dpx(INNER_H) >= INNER_H. CANVAS_MARGIN is the canvas's inset
+ * around that area; CANVAS_PAD spaces the sub-rects painted inside it. */
 #define CANVAS_PAD 4
+#define CANVAS_MARGIN 2
 #define INNER_H (2 * SCRATCH_LARGE_H)
 /* The gradient row the vgrad cell marks and reads back, and the swatch's
  * extent above and below it. */
@@ -266,7 +271,7 @@ static int add_cell(int parent, draw_cell_t cell)
     if (cell != CELL_SCRATCH) {
         rmgui_layout_node_t canvas =
             node_new(node_id(TAG_EXHIBIT, cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
-        canvas.preferred_h = dpx(INNER_H) + 2 * dpx(CANVAS_PAD);
+        canvas.preferred_h = dpx(INNER_H) + 2 * dpx(CANVAS_MARGIN);
         if (exhibit_node(&canvas, (int)group_index, (int)cell, NULL) != 0)
             return -1;
     }
@@ -301,7 +306,7 @@ static int build_draw(int parent)
         grid.columns[i].value = 1;
     }
     grid.column_gap = dpx(MARGIN);
-    grid.row_gap = dpx(ROW_GAP);
+    grid.row_gap = dpx(GRID_ROW_GAP);
     if (rmgui_layout_grid_declare(&g.kernel, &grid, &handle) != 0) {
         note_diagnostic("the draw page's cell grid was refused");
         return -1;
@@ -670,7 +675,7 @@ static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (!rect_inside(node->rect, node->clip))
         return;
     rmgui_draw_rect(&g.fb, node->rect, colors->border);
-    area = inset(node->rect, dpx(CANVAS_PAD));
+    area = inset(node->rect, dpx(CANVAS_MARGIN));
     switch ((draw_cell_t)cell) {
     case CELL_PIXEL:
         paint_pixels(area, colors->text);
@@ -766,5 +771,100 @@ static void leave_draw(void)
     memset(&resize_button, 0, sizeof resize_button);
 }
 
-const page_hooks_t DRAW_PAGE = {build_draw, paint_draw, event_draw, hotspots_draw,
-                                leave_draw, NULL, NULL, NULL};
+static const page_hooks_t BASICS_TOPIC = {build_draw, paint_draw, event_draw, hotspots_draw,
+                                          leave_draw, NULL, NULL, NULL};
+
+enum { DRAW_BASICS, DRAW_GRADIENTS, DRAW_STROKES, DRAW_SKINFILL, DRAW_VIEW_COUNT };
+static const char *const DRAW_VIEW_LABELS[DRAW_VIEW_COUNT] = {
+    "BASICS", "GRADIENTS", "STROKES", "SKIN FILLS"};
+static topic_views_t draw_views = {
+    .labels = DRAW_VIEW_LABELS, .count = DRAW_VIEW_COUNT, .tag = TAG_DRAW_VIEWS};
+
+static const page_hooks_t *draw_topic(void)
+{
+    switch (draw_views.selected) {
+    case DRAW_GRADIENTS:
+        return &GRADIENTS_TOPIC;
+    case DRAW_STROKES:
+        return &STROKES_TOPIC;
+    case DRAW_SKINFILL:
+        return &SKINFILL_TOPIC;
+    default:
+        return &BASICS_TOPIC;
+    }
+}
+
+static int build_draw_page(int parent)
+{
+    if (topic_views_build(&draw_views, parent) != 0)
+        return -1;
+    return draw_topic()->build(parent);
+}
+
+static void paint_draw_page(size_t index, const rmgui_layout_snapshot_node_t *node,
+                            int cell)
+{
+    if (cell >= TOPIC_VIEW_CELL_BASE) {
+        topic_views_paint(&draw_views, node, cell);
+        return;
+    }
+    draw_topic()->paint(index, node, cell);
+}
+
+static int event_draw_page(size_t index, int cell, const rmgui_input_t *in)
+{
+    const page_hooks_t *topic = draw_topic();
+    if (cell >= TOPIC_VIEW_CELL_BASE)
+        return topic_views_event(&draw_views, cell, in, topic);
+    return topic->event != NULL ? topic->event(index, cell, in) : 0;
+}
+
+static int hotspots_draw_page(void)
+{
+    const page_hooks_t *topic = draw_topic();
+    if (topic_views_hotspots(&draw_views) != 0)
+        return -1;
+    return topic->hotspots != NULL ? topic->hotspots() : 0;
+}
+
+static void leave_draw_page(void)
+{
+    const page_hooks_t *topic = draw_topic();
+    if (topic->leave != NULL)
+        topic->leave();
+    topic_views_reset(&draw_views, 0);
+}
+
+static unsigned advance_draw_page(uint16_t dt_ms)
+{
+    const page_hooks_t *topic = draw_topic();
+    return topic->advance != NULL ? topic->advance(dt_ms) : 0u;
+}
+
+static int context_draw_page(int x, int y)
+{
+    const page_hooks_t *topic = draw_topic();
+    return topic->context != NULL ? topic->context(x, y) : 0;
+}
+
+static int command_draw_page(int command)
+{
+    const page_hooks_t *topic = draw_topic();
+    return topic->command != NULL ? topic->command(command) : 0;
+}
+
+/* The selected DRAW view; selection survives device-scale rebuilds. */
+const char *draw_view_label(void)
+{
+    return DRAW_VIEW_LABELS[draw_views.selected];
+}
+
+/* Reset DRAW's view for a new top-level navigation. */
+void draw_view_reset(void)
+{
+    topic_views_reset(&draw_views, 1);
+}
+
+const page_hooks_t DRAW_PAGE = {
+    build_draw_page, paint_draw_page, event_draw_page, hotspots_draw_page,
+    leave_draw_page, advance_draw_page, context_draw_page, command_draw_page};
