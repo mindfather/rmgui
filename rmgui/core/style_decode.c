@@ -272,7 +272,11 @@ int rmgui__style_decode_finish(style_decode_t *decode)
     if (!decode->schema_seen)
         return rmgui__style_fail(decode, "mandatory top-level schema is missing");
     if (decode->palette != NULL)
-        decode->candidate.scheme = RMGUI_STYLE_SCHEME_DEFAULT;
+        for (i = 0; i < RMGUI_STYLE_ROLE_COUNT; ++i)
+            if (decode->palette_refs.roles[i].kind != RMGUI_STYLE_PALETTE_LITERAL) {
+                decode->candidate.scheme = RMGUI_STYLE_SCHEME_DEFAULT;
+                break;
+            }
     for (i = 0; i < (size_t)STYLE_ROW_COUNT; ++i) {
         const rmgui_style_field_t *row, *token;
         if (decode->token_ref[i] == 0u)

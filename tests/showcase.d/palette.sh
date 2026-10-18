@@ -104,6 +104,16 @@ done
     [ "$(pal_role "$out/pal-b.txt" 11 rgba)" = "$pal_b_focus" ] ||
     fail "pal-swap: palette B gave panel $(pal_role "$out/pal-b.txt" 2 rgba), not its overlay 201,202,203,255, or an explicit baseNN left its slot"
 
+# A replacement in the same running host must re-evaluate retained references,
+# not merely decode a second interface against the new palette.
+show pal-live-swap --palette "$out/pal-a.kdl" --style "$out/pal-iface.kdl" \
+    --receipt --palette "$out/pal-b.kdl" --receipt ||
+    fail "pal-live-swap: replacing a bound palette did not run"
+receipt_has "$out/pal-live-swap.txt" 2 "^rmgui-showcase: ROLE background kind=slot slot=0 rgba=$pal_b_bg " &&
+    receipt_has "$out/pal-live-swap.txt" 2 '^rmgui-showcase: ROLE panel kind=role slot=0 rgba=201,202,203,255 ' &&
+    receipt_has "$out/pal-live-swap.txt" 2 "^rmgui-showcase: ROLE accent kind=slot slot=13 rgba=$pal_b_accent " ||
+    fail "pal-live-swap: retained slot/role bindings did not follow the replacement"
+
 # pal-export: the export of an asset-aware declaration keeps slot and role
 # identities and the literal, begins schema 3, and decoded against the SAME
 # palette reproduces every role; against the OTHER palette it keeps the

@@ -71,7 +71,7 @@ static int add_row(int parent, row_kind_t kind, int arg, int served,
     node = node_new(node_id(TAG_EXHIBIT, row_count), RMGUI_LAYOUT_NODE_KIND_TEXT);
     node.text = text;
     /* The dense three-column limit table fits its full rows in the sheet. */
-    node.font_px = kind == ROW_LIMIT ? body_px() - dpx(3) : body_px();
+    node.font_px = body_px() - dpx(kind == ROW_LIMIT ? 3 : 2);
     /* ELLIPSIS publishes the truncation verdict the painter checks. */
     node.overflow = RMGUI_LAYOUT_OVERFLOW_ELLIPSIS;
     node.min_w = 0;
@@ -136,16 +136,28 @@ static int add_version(int column)
 static int add_builtin(int column)
 {
     const rmgui_style_snapshot_t *builtin = SHOW(rmgui_style_builtin)();
+    static char document[RMGUI_STYLE_MAX_BYTES];
+    static rmgui_style_snapshot_t decoded;
+    rmgui_color_t comment;
     char error[RMGUI_STYLE_ERROR_CAP];
     int valid = SHOW(rmgui_style_validate)(builtin, error, sizeof error);
     size_t bytes = SHOW(rmgui_style_encode_kdl)(builtin, NULL, 0);
+    int decoded_ok;
+    size_t palette_bytes = SHOW(rmgui_style_palette_encode_kdl)(&g.assets.palette, NULL, 0);
+    int syntax_ok = SHOW(rmgui_style_palette_syntax)(
+        &g.assets.palette, RMGUI_STYLE_SYNTAX_COMMENT, &comment);
+
+    (void)rmgui_style_encode_kdl(builtin, document, sizeof document);
+    decoded_ok = SHOW(rmgui_style_decode_kdl)(document, bytes, &decoded, error, sizeof error);
 
     return add_row(column, ROW_HEADING, 0, -1,
                    "Builtin declaration: rmgui_style_builtin()") ||
            add_row(column, ROW_READOUT, 0, -1, "validate -> %d%s%s", valid,
                    valid == 0 ? "" : ": ", valid == 0 ? "" : error) ||
-           add_row(column, ROW_READOUT, 0, -1, "KDL encode -> %zu bytes, schema %u",
-                   bytes, (unsigned)RMGUI_STYLE_SCHEMA_VERSION) ||
+           add_row(column, ROW_READOUT, 0, -1, "KDL encode %zu bytes; decode -> %d",
+                   bytes, decoded_ok) ||
+           add_row(column, ROW_READOUT, 0, -1, "Palette encode %zu bytes; comment %u,%u,%u (%d)",
+                   palette_bytes, comment.r, comment.g, comment.b, syntax_ok) ||
            add_row(column, ROW_READOUT, 0, -1, "RESET source is the starting preset: %s",
                    memcmp(&g.baseline, preset_declaration(), sizeof g.baseline) == 0
                        ? "yes"

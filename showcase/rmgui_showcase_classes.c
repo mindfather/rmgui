@@ -336,6 +336,41 @@ int add_chart_specimen(int parent, int w, int h)
     return add_specimen(parent, &decl, NULL) != 0 ? -1 : 0;
 }
 
+int add_painted_specimen(int parent, rmgui_layout_node_t *node, int cell,
+                         rmgui_style_class_t class_id, size_t *out_index)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_paint_inset_t face;
+    rmgui_specimen_t *spec;
+    size_t index;
+    int slot = g.specimen_count;
+
+    if (slot >= RMGUI_SHOWCASE_MAX_SPECIMENS ||
+        resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return -1;
+    face = rmgui_paint_face_inset(class_id, &rs);
+    node->pad_l = node->pad_r = face.x;
+    node->pad_t = node->pad_b = face.y;
+    if (exhibit_node(node, parent, cell, &index) != 0)
+        return -1;
+    spec = &g.specimens[slot];
+    memset(spec, 0, sizeof *spec);
+    spec->page = g.page;
+    spec->style_specimen = 1;
+    spec->class_id = class_id;
+    spec->exposure = CLASSES[class_id].exposure;
+    spec->library_painter = CLASSES[class_id].library_painter;
+    (void)snprintf(spec->label, sizeof spec->label, "%s %s",
+                   CLASSES[class_id].name, exposure_name(spec->exposure));
+    (void)snprintf(spec->owner, sizeof spec->owner, "%s", CLASSES[class_id].owner);
+    g.specimen_nodes[slot] = index;
+    g.specimen_meta[slot].purpose = SPEC_STATIC;
+    g.specimen_meta[slot].index = cell;
+    ++g.specimen_count;
+    *out_index = index;
+    return 0;
+}
+
 /* The width of the widest state-set name, so the label beside the live
  * element never truncates whatever combination it has to report. */
 static int state_label_width(void)

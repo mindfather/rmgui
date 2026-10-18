@@ -10,6 +10,8 @@ static struct {
     rmgui_skin_set_t previous, set;
     rmgui_button_t swap;
     rmgui_rect_t swap_rect;
+    size_t swap_node;
+    char swap_label[96];
     uint16_t scroll;
 } skins;
 
@@ -108,7 +110,8 @@ static int build(int parent)
         rmgui_layout_node_t cell = node_new(node_id(TAG_EXHIBIT, 301u + (unsigned)i), RMGUI_LAYOUT_NODE_KIND_FIXED);
         cell.preferred_w = dpx(244); cell.preferred_h = dpx(148);
         cell.focusable = cell_id == 7;
-        if (exhibit_node(&cell, (int)row_index, cell_id, NULL) != 0) return -1;
+        if (exhibit_node(&cell, (int)row_index, cell_id,
+                         cell_id == 7 ? &skins.swap_node : NULL) != 0) return -1;
     }
     return 0;
 }
@@ -116,6 +119,12 @@ static int build(int parent)
 static void label(rmgui_rect_t r, rmgui_rect_t clip, const char *text)
 {
     rmgui_paint_text(&g.fb, &g.font, r, clip, r.x, r.y, text, strlen(text), body_px(), g.style.colors.text);
+}
+
+static rmgui_rect_t sample_box(rmgui_rect_t r)
+{
+    return (rmgui_rect_t){r.x + dpx(4), r.y + dpx(28),
+                          r.w - dpx(8), dpx(28)};
 }
 
 static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
@@ -130,7 +139,7 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
     }
     if (!node->visible || cell < 0 || cell >= 9) return;
     label(r, clip, titles[cell]);
-    box = (rmgui_rect_t){r.x+dpx(4), r.y+dpx(28), r.w-dpx(8), dpx(28)};
+    box = sample_box(r);
     if (cell == 0) {
         static const unsigned states[] = {0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_DISABLED};
         int i;
@@ -197,7 +206,6 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
     } else if (cell == 7) {
         static rmgui_style_snapshot_t palette;
         palette = g.style;
-        skins.swap_rect = box;
         palette.colors.accent = skins.palette ? (rmgui_color_t){235,95,70,255} : (rmgui_color_t){55,155,235,255};
         if (SHOW(rmgui_style_resolve_with_skins)(&palette, assets_binding(), RMGUI_STYLE_CLASS_BUTTON,
             0, SHEET_FONT_PX, g.scale_percent, &rs) == 0) {
@@ -239,10 +247,11 @@ static int event(size_t index, int cell, const rmgui_input_t *in)
 
 static int hotspots(void)
 {
-    char text[96];
-    (void)snprintf(text, sizeof text, "palette=%d bound=%d entries=%lu", skins.palette,
+    skins.swap_rect = sample_box(node_rect(skins.swap_node));
+    (void)snprintf(skins.swap_label, sizeof skins.swap_label,
+        "palette=%d bound=%d entries=%lu", skins.palette,
         assets_binding() != NULL, (unsigned long)g.assets.set.count);
-    return push_hotspot("skins-palette", text, g.page, skins.swap_rect);
+    return push_hotspot("skins-palette", skins.swap_label, g.page, skins.swap_rect);
 }
 
 static void leave(void)

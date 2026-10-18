@@ -43,6 +43,7 @@
 enum { HAS_CLOSE = RMGUI_WINDOW_FRAME_CLOSE, HAS_MINIMIZE = RMGUI_WINDOW_FRAME_MINIMIZE };
 static const char *const DEMOS[] = {"LEGACY", "EXPERIENCE", "LION"};
 static rmgui_rect_t demo_cells[3];
+static char maximize_hotspots[DESK_WINDOWS][64];
 
 /* A window's place on the desktop; OPEN is 0, the page's first look. */
 typedef enum { WIN_OPEN, WIN_MINIMIZED, WIN_CLOSED } win_state_t;
@@ -369,6 +370,15 @@ static int arrange(void)
     desk_rect = node->rect;
     arranged = declare(&rs, &shell) == 0 &&
                SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0;
+    memset(demo_cells, 0, sizeof demo_cells);
+    if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, READOUT_CELL), &index) == 0 &&
+        (node = rmgui_layout_snapshot_node(&g.kernel, index)) != NULL) {
+        int line_h = rmgui_font_line_height(body_px());
+        int j;
+        for (j = 0; j < 3; ++j)
+            demo_cells[j] = (rmgui_rect_t){node->rect.x + j * node->rect.w / 3,
+                node->rect.y + line_h, node->rect.w / 3, line_h};
+    }
     return arranged;
 }
 
@@ -647,7 +657,7 @@ int desktop_event(size_t index, const rmgui_input_t *in)
             int direction = in->u.key.key == RMGUI_INPUT_KEY_RIGHT ? 1 : -1;
             for (i = 0; i < 3; ++i) {
                 desk.focus_control = 1 + (desk.focus_control - 1 + direction + 3) % 3;
-                if (SHOW(rmgui_window_frame_activate)(NULL, w,
+                if (SHOW(rmgui_window_frame_activate)(&desk.chrome, w,
                     (rmgui_window_frame_control_t)desk.focus_control).consumed)
                     break;
             }
@@ -656,7 +666,7 @@ int desktop_event(size_t index, const rmgui_input_t *in)
         }
         if (in->u.key.key == RMGUI_INPUT_KEY_ENTER ||
             in->u.key.key == RMGUI_INPUT_KEY_SPACE) {
-            rmgui_input_result_t r = SHOW(rmgui_window_frame_activate)(NULL, w,
+            rmgui_input_result_t r = SHOW(rmgui_window_frame_activate)(&desk.chrome, w,
                 (rmgui_window_frame_control_t)desk.focus_control);
             if (r.kind == RMGUI_INPUT_RESULT_ACTION)
                 control_action(id, r.value);
@@ -741,8 +751,8 @@ int desktop_hotspots(void)
                 return -1;
         }
         if (desk.state[id] == WIN_OPEN && w->maximize_button.w > 0) {
-            char hot[64];
-            (void)snprintf(hot, sizeof hot, "desk-%s-%s",
+            char *hot = maximize_hotspots[id];
+            (void)snprintf(hot, sizeof maximize_hotspots[id], "desk-%s-%s",
                            w->maximized ? "restore" : "maximize", WINDOWS[id].name);
             if (push_control(id, hot, w->maximized ? "restore" : "maximize",
                              w->maximize_button) != 0)
@@ -1084,12 +1094,6 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     size_t i;
     int n;
 
-    {
-        int j;
-        for (j = 0; j < 3; ++j)
-            demo_cells[j] = (rmgui_rect_t){node->rect.x + j * node->rect.w / 3,
-                node->rect.y + line_h, node->rect.w / 3, line_h};
-    }
     for (i = 0; arranged && i < catalog.tray_count; ++i)
         tray_shown += catalog.tray_cells[i].w > 0;
     for (i = 0; arranged && i < catalog.taskbar_count; ++i)

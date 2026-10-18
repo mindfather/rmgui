@@ -12,6 +12,7 @@
  */
 #include "rmgui/rmgui.h"
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1283,6 +1284,32 @@ static void digest(void)
     rmgui_fb_free(&fb);
 }
 
+static void test_framebuffer_clip(void)
+{
+    rmgui_style_resolved_t rs = style(100, RMGUI_PROGRESS_FILL_SEGMENTED);
+    rmgui_fb_t fb = make_fb(16, 16);
+    int orientation, x, y;
+    rs.border_width = rs.padding_x = rs.padding_y = rs.radius = 0;
+    rs.chunk_length = 1;
+    rs.chunk_gap = 0;
+    rs.chunk_cross_size = 16;
+    for (orientation = RMGUI_PROGRESS_HORIZONTAL;
+         orientation <= RMGUI_PROGRESS_VERTICAL; ++orientation) {
+        rmgui_progress_t p = bar(1, 1, RMGUI_PROGRESS_DETERMINATE,
+                                 (rmgui_progress_orientation_t)orientation);
+        rmgui_rect_t huge = orientation == RMGUI_PROGRESS_HORIZONTAL
+            ? (rmgui_rect_t){0, 0, INT_MAX, 16}
+            : (rmgui_rect_t){0, 0, 16, INT_MAX};
+        rmgui_fb_clear(&fb, SENTINEL);
+        rmgui_progress_paint(&fb, NULL, &rs, huge, huge, &p, NULL);
+        for (y = 0; y < fb.height; ++y)
+            for (x = 0; x < fb.width; ++x)
+                expect(same(pixel(&fb, x, y), FILL),
+                       "huge segmented extent paints only framebuffer-visible pixels");
+    }
+    rmgui_fb_free(&fb);
+}
+
 int main(int argc, char **argv)
 {
     int digest_only = argc == 3 && strcmp(argv[1], "--digest") == 0;
@@ -1303,6 +1330,7 @@ int main(int argc, char **argv)
     test_determinate();
     test_measure();
     test_segments();
+    test_framebuffer_clip();
     test_segment_floor();
     test_segment_cross();
     test_indeterminate();

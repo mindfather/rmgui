@@ -1630,7 +1630,13 @@ static void set_state(rmgui_field_t *self, unsigned bit, int on, rmgui_input_res
 static void end_capture(rmgui_field_t *self, rmgui_field_layout_t *layout,
                         rmgui_input_result_t *result)
 {
-    if (self->capture == CAPTURE_BAR) layout->bar.vertical.dragging = 0;
+    if (self->capture == CAPTURE_BAR) {
+        rmgui_input_t leave = {0};
+        rmgui_input_result_t bar;
+        leave.kind = RMGUI_INPUT_KIND_POINTER_LEAVE;
+        bar = rmgui_scroll_input(&layout->bar, &leave);
+        result->repaint |= bar.repaint;
+    }
     self->capture = CAPTURE_NONE;
     set_state(self, RMGUI_STYLE_STATE_PRESSED, 0, result);
 }

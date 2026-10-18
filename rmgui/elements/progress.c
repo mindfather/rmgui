@@ -430,6 +430,7 @@ void rmgui_progress_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     if (!paint_args_valid(fb, rs, self))
         return;
     visible = rmgui_rect_intersect(rect, clip);
+    visible = rmgui_rect_intersect(visible, (rmgui_rect_t){0, 0, fb->width, fb->height});
     if (visible.w <= 0 || visible.h <= 0)
         return;
     paint_track(fb, rs, rect, visible);

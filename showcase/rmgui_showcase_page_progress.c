@@ -382,6 +382,9 @@ static int add_cell(int parent, int cell, int w, int h)
         node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
     node.preferred_w = w;
     node.preferred_h = h;
+    if (cell == CELL_BAR + (FILL_ROWS - 1) * H_COLUMNS)
+        return add_painted_specimen(parent, &node, cell, RMGUI_STYLE_CLASS_PROGRESS,
+                                     &pr.nodes[cell]);
     return exhibit_node(&node, parent, cell, &pr.nodes[cell]);
 }
 

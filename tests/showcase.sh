@@ -117,7 +117,7 @@ settings_inside() {
 # colour the installed declaration assigns. `rgb`/`edge_rgb` are
 # declaration-derived, `painted`/`edge_painted` are what the painters left
 # there. `sampled=0` means the kernel clipped the specimen out of its
-# viewport: reported, never compared. Exhibit pages register no specimens.
+# viewport: reported, never compared. Exhibits may publish class specimens.
 specs_agree() {
     awk -v page="$2" '
         /^rmgui-showcase: SPEC / {
@@ -304,7 +304,7 @@ for run in $(seq 0 $((pages - 1))) $selected_views; do
     [ "$nodes" -lt "$NODE_CAP" ] ||
         fail "page $page arranged $nodes nodes, at or over RMGUI_LAYOUT_MAX_NODES=$NODE_CAP"
     [ "$nodes" -le "$max_nodes" ] || max_nodes=$nodes
-    if [ "$kind" != exhibit ]; then
+    if [ "$kind" != exhibit ] || grep -q '^rmgui-showcase: SPEC ' "$out/receipt-$run.txt"; then
         specs_agree "$out/receipt-$run.txt" "$page" ||
             fail "a specimen's painted pixel disagrees with the installed declaration (page $page)"
     fi
@@ -1596,7 +1596,7 @@ for run in $scale_pages $selected_views; do
         fail "x-scale: page/view $run Settings frame leaves the surface at scale 200"
     [ "$(nodes_of "$one")" = "$(nodes_of "$two")" ] ||
         fail "x-scale: page $page arranges $(nodes_of "$one") nodes at scale 100, $(nodes_of "$two") at 200"
-    if [ "$(kind_of "$page")" != exhibit ]; then
+    if [ "$(kind_of "$page")" != exhibit ] || grep -q '^rmgui-showcase: SPEC ' "$two"; then
         specs_agree "$two" "$page" ||
             fail "x-scale: a specimen's painted pixel disagrees with the declaration at scale 200 (page $page)"
     fi

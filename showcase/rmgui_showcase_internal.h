@@ -1152,6 +1152,13 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
  * specimen on the CHARTS page. 0, or -1 when the tree refused the node.
  */
 int add_chart_specimen(int parent, int w, int h);
+/* Register a page-painted exhibit node as a static class specimen. Its page
+ * retains painting/input ownership; out_index receives its arranged node. */
+int add_painted_specimen(int parent, rmgui_layout_node_t *node, int cell,
+                         rmgui_style_class_t class_id, size_t *out_index);
+/* Sample the standalone SCROLL pane's track and stroke from its layout. */
+void scrollbar_specimen_sample(rmgui_specimen_t *spec,
+                                const rmgui_style_resolved_t *rs);
 /* The panel under the three-tab strip, then that strip's shelf (the panel
  * paints after the strip's tabs). */
 void class_paint_panel(const rmgui_layout_snapshot_node_t *node,

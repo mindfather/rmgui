@@ -105,8 +105,10 @@ int rmgui_style_decode_with_assets_kdl(const char *text, size_t length,
                     rmgui_skin_set_t *skins_out,
                     char *error, size_t error_cap);
 /* Canonical schema-3 export preserving role identities and sorted declarations.
- * NULL refs/skins mean none. Return required bytes excluding NUL, or 0 for
- * invalid input; a supplied buffer receives a NUL-terminated prefix. */
+ * NULL refs/skins mean none. Skin exports omit scheme-default scalar values
+ * and optional skin defaults. Return required bytes excluding NUL, or 0 for
+ * invalid input or a complete document exceeding decoder byte/node limits.
+ * A supplied buffer receives a NUL-terminated prefix, empty on refusal. */
 size_t rmgui_style_encode_with_assets_kdl(const rmgui_style_snapshot_t *snapshot,
                     const rmgui_style_palette_refs_t *refs,
                     const rmgui_skin_set_t *skins,

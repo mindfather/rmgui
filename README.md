@@ -12,13 +12,16 @@ plus the per-target flags in `rmgui.target`.
 
 ## Module map
 
-    rmgui/core       geom, fb, draw, mask, image, font, text, style(+schema,KDL),
-                     layout kernel, scroll, focus, input, paint
+    rmgui/core       geom, fb, draw (+gradient, rounded, image_fill), mask, image,
+                     font, text, style(+schema,KDL), style_palette.h (palette route),
+                     skin.h (skins, bound sheets), layout kernel, scroll (+parts),
+                     focus, input, paint
     rmgui/effects    motion, element motion (+keyed store), layers,
                      particles, backdrops, patterns, emboss — built on core
-    rmgui/elements   widget painters (button, image button, choice, slider,
-                     dropdown, list row, field, tab, context menu, window frame,
-                     charts) and the dock tree — built on core
+    rmgui/elements   widget painters (button, image button, choice, slider, progress,
+                     dropdown, list row, field, tab, context menu,
+                     window frame (+caption controls, shadow), charts)
+                     and the dock tree — built on core
     rmgui/rmgui.h    the umbrella: the whole public surface
 
 Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
@@ -172,10 +175,10 @@ final tab collapses its group and parent split; the root may be empty.
 
 ## Running the showcase
 
-The top bar groups 21 pages by purpose, independently of their implementation:
+The top bar groups 23 pages by purpose, independently of their implementation:
 
 * **ELEMENTS:** BUTTON, DROPDOWN, SLIDER, CHOICE, TEXT_FIELD, TAB, WINDOW,
-  CONTEXT_MENU, CHARTS, DOCKING, IMAGES, SCROLL, OVERLAY.
+  CONTEXT_MENU, CHARTS, DOCKING, IMAGES, SCROLL, OVERLAY, PROGRESS, SKINS.
 * **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT.
 
 Related demonstrations share page-local view controls:

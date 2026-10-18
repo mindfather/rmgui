@@ -846,10 +846,13 @@ const char *rmgui_showcase_role_line(int role)
         return NULL;
     color = rmgui_style_field_color(&g.style, &rows[role]);
     (void)snprintf(g.line, sizeof g.line,
-                   "%s kind=%s slot=%u rgba=%u,%u,%u,%u",
+                   "%s kind=%s slot=%u rgba=%u,%u,%u,%u role-enum=%s kind-enum=%s",
                    rmgui_style_field_name(&rows[role]), KIND[ref.kind],
                    (unsigned)ref.slot, (unsigned)color.r, (unsigned)color.g,
-                   (unsigned)color.b, (unsigned)color.a);
+                   (unsigned)color.b, (unsigned)color.a,
+                   named(STYLE_COLOR_ROLE_NAMES, NAMES_COUNT(STYLE_COLOR_ROLE_NAMES), role),
+                   named(STYLE_PALETTE_REF_KIND_NAMES,
+                          NAMES_COUNT(STYLE_PALETTE_REF_KIND_NAMES), ref.kind));
     return g.line;
 }
 

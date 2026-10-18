@@ -348,6 +348,17 @@ static void specimen_sample(rmgui_specimen_t *spec, int slot,
                                    rs->series[0]);
         return;
     }
+    case RMGUI_STYLE_CLASS_PROGRESS:
+        spec->sample_x = r.x + rs->border_width + 1;
+        spec->sample_y = r.y + r.h / 2;
+        spec->sample_rgb = composite(bg, rs->background);
+        spec->edge_rgb = rs->border_width > 0
+                             ? composite(rmgui_draw_blend(bg, rs->background),
+                                          rs->border) : spec->sample_rgb;
+        return;
+    case RMGUI_STYLE_CLASS_SCROLLBAR:
+        scrollbar_specimen_sample(spec, rs);
+        return;
     case RMGUI_STYLE_CLASS_WINDOW:
     default:
         if (!g.frame_chrome_valid) {

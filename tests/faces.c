@@ -628,6 +628,57 @@ static void check_field_disabled_mid_drag(void)
            (unsigned)caret, (unsigned)field.caret);
 }
 
+static void check_field_bar_cancel(void)
+{
+    static char text[256] =
+        "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n";
+    const rmgui_rect_t rect = {0, 0, 300, 64};
+    const rmgui_rect_t content = {2, 2, 296, 60};
+    const rmgui_field_metrics_t metrics = {&g_font, 14, 16, 1, 100, 0};
+    int cancel;
+
+    for (cancel = 0; cancel < 3; ++cancel) {
+        rmgui_field_t field = {0};
+        rmgui_field_layout_t layout = {0};
+        rmgui_input_t in = {0};
+        rmgui_rect_t thumb;
+        field.multiline = 1;
+        EXPECT(rmgui_field_bind(&field, text, sizeof text - 1) == 0,
+               "multiline field bind");
+        field.view_row = 0;
+        field.view_explicit = 1;
+        EXPECT(rmgui_field_layout(&field, &metrics, content, &layout) == 0 &&
+                   layout.has_bar, "multiline field scrollbar setup");
+        thumb = layout.bar.vertical.thumb;
+        in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS,
+                     thumb.x + thumb.w / 2, thumb.y + thumb.h / 2);
+        (void)rmgui_field_input(&field, &layout, rect, &in);
+        EXPECT(layout.bar.vertical.dragging &&
+                   layout.bar.vertical.pressed == RMGUI_SCROLL_PART_THUMB,
+               "field scrollbar starts captured");
+        in.kind = cancel == 0 ? RMGUI_INPUT_KIND_POINTER_LEAVE :
+                  cancel == 1 ? RMGUI_INPUT_KIND_FOCUS_OUT : RMGUI_INPUT_KIND_POINTER_MOVE;
+        if (cancel == 2) field.states |= RMGUI_STYLE_STATE_DISABLED;
+        (void)rmgui_field_input(&field, &layout, rect, &in);
+        EXPECT(!layout.bar.vertical.dragging &&
+                   layout.bar.vertical.pressed == RMGUI_SCROLL_PART_NONE &&
+                   layout.bar.vertical.repeat_ms == 0,
+               "field cancellation %d clears every scrollbar capture state", cancel);
+        field.states &= (uint8_t)~RMGUI_STYLE_STATE_DISABLED;
+        EXPECT(rmgui_field_layout(&field, &metrics, content, &layout) == 0,
+               "retained field layout after cancellation");
+        thumb = layout.bar.vertical.thumb;
+        in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS,
+                     thumb.x + thumb.w / 2, thumb.y + thumb.h / 2);
+        (void)rmgui_field_input(&field, &layout, rect, &in);
+        EXPECT(layout.bar.vertical.dragging, "fresh field scrollbar press %d captures", cancel);
+        in.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+        in.u.pointer.y += 20;
+        (void)rmgui_field_input(&field, &layout, rect, &in);
+        EXPECT(field.view_row > 0, "fresh field scrollbar drag %d moves", cancel);
+    }
+}
+
 /* The flag set every pre-flags standard window had: close, minimize and
  * resize bands, never maximize. */
 #define OLD_FRAME_FLAGS (RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE | \
@@ -1342,6 +1393,7 @@ int main(int argc, char **argv)
     check_tab_home_end();
     check_tab_disabled_mid_press();
     check_field_disabled_mid_drag();
+    check_field_bar_cancel();
     check_window_frame_refusals(&fb, before);
     check_window_frame_drag();
     check_window_frame_control_masks(&fb, before);

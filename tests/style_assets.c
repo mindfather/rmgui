@@ -144,15 +144,31 @@ static void versions(void)
 {
     rmgui_style_snapshot_t a,b;
     char error[256];
+    rmgui_style_palette_t palette;
+    rmgui_style_palette_refs_t refs;
     size_t n;
     static const char *const old[]={"schema 2\n","button { background panel; padding 4; }\nschema 2\n","colors { accent 1 2 3 4; }\nschema 2\nscheme gruvbox-dark\n","schema 2\ndesktop { cursor-palette { \"0\" 1 2 3 4; } }\n"};
     size_t i;
+    CHECK(rmgui_style_palette_builtin(RMGUI_STYLE_SCHEME_DEFAULT,&palette)==0);
     for(i=0;i<sizeof old/sizeof old[0];++i) {
         CHECK(rmgui_style_decode_kdl(old[i],strlen(old[i]),&a,error,sizeof error)==0);
+        CHECK(rmgui_style_decode_with_assets_kdl(old[i],strlen(old[i]),&palette,
+            &b,&refs,NULL,0,NULL,error,sizeof error)==0);
+        CHECK(b.scheme==a.scheme && memcmp(&a,&b,sizeof a)==0);
         n=rmgui_style_encode_kdl(&a,encoded,sizeof encoded);
         CHECK(n==strlen(encoded) && strncmp(encoded,"schema 3\n",9)==0);
         CHECK(rmgui_style_decode_kdl(encoded,n,&b,error,sizeof error)==0);
         CHECK(rmgui_style_roundtrip_check(encoded,n,&a,error,sizeof error)==0);
+    }
+    {
+        static const char literal[]="schema 3\nscheme gruvbox-dark\ncolors { accent 1 2 3 4; }\nskins { skin button face normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n";
+        rmgui_skin_set_t set;
+        CHECK(rmgui_style_decode_with_assets_kdl(literal,strlen(literal),NULL,
+            &a,NULL,scratch,256,&set,error,sizeof error)==0);
+        CHECK(rmgui_style_decode_with_assets_kdl(literal,strlen(literal),&palette,
+            &b,&refs,again,256,&set,error,sizeof error)==0);
+        CHECK(a.scheme==RMGUI_STYLE_SCHEME_GRUVBOX_DARK && b.scheme==a.scheme);
+        CHECK(memcmp(&a,&b,sizeof a)==0);
     }
     reject("schema 0\n"); reject("schema 1\n"); reject("schema 4\n"); reject("button {}\n");
     reject("schema 3\nschema 3\n"); reject("schema 2\nprogress {}\n"); reject("schema 2\nscrollbar {}\n");
@@ -251,17 +267,23 @@ static void grammar_matrix(void)
     }
     reject("schema 3\nskins { skin button face normal sheet=abcdefghijklmnopqrstuvwxyz0123456789abcd tier=100 { source 0 0 1 1; mode tile; } }\n");
 }
-static size_t capacity_document(unsigned count)
+static size_t capacity_document(unsigned count, unsigned nine_patch)
 {
     static const char *const targets[]={"button","dropdown","list-row","text-field","tab","context-menu","panel","backdrop","window"};
     unsigned i;
-    size_t n=(size_t)snprintf(text,sizeof text,"schema 3\nskins {\n");
+    size_t n=(size_t)snprintf(text,sizeof text,"%sskins {\n",
+        nine_patch?"schema 3\nscheme gruvbox-dark\nspacing xs=3\ncolors { accent 1 2 3 255; }\nbutton { padding 7; }\ndesktop { cursor-palette { \"0\" 2 3 4 255; } }\n":"schema 3\n");
     for(i=0;i<count;++i) {
         unsigned target=i/24;
         static const char *const window_parts[]={"face","body","card","title"};
         const char *part=target>=8?window_parts[target-8]:"face";
         if(target>=8) target=8;
-        n+=(size_t)snprintf(text+n,sizeof text-n,"skin %s %s %s sheet=sheet tier=%u { source 0 0 1 1; mode tile; }\n",targets[target],part,state_names[(i/3)%8],100+(i%3)*50);
+        n+=(size_t)snprintf(text+n,sizeof text-n,
+            "skin %s %s %s sheet=%s tier=%u { source 0 0 4096 4096; %smode %s; %s}\n",
+            targets[target],part,state_names[(i/3)%8],
+            nine_patch?"abcdefghijklmnopqrstuvwxyz0123456789abc":"sheet",100+(i%3)*50,
+            nine_patch?"insets 1 1 1 1; ":"",nine_patch?"nine-patch":"tile",
+            nine_patch==2?"tile-edges 1; tile-center 1; skip-center 1; ":"");
     }
     n+=(size_t)snprintf(text+n,sizeof text-n,"}\n"); return n;
 }
@@ -271,9 +293,31 @@ static void limits(void)
     rmgui_skin_set_t set;
     char error[256];
     size_t n,i;
-    capacity_document(256); CHECK(decode(text,&out,&set,256,error)==0 && set.count==256);
-    capacity_document(257); reject(text);
-    capacity_document(256); CHECK(decode(text,&out,&set,255,error)==-1);
+    capacity_document(256,0); CHECK(decode(text,&out,&set,256,error)==0 && set.count==256);
+    for(unsigned flags=0;flags<2;++flags) {
+        rmgui_style_snapshot_t roundtrip;
+        rmgui_skin_set_t decoded;
+        CHECK(capacity_document(256,flags+1)<=RMGUI_STYLE_MAX_BYTES);
+        CHECK(decode(text,&out,&set,256,error)==0);
+        n=rmgui_style_encode_with_assets_kdl(&out,NULL,&set,encoded,sizeof encoded);
+        CHECK(n>0 && n<=RMGUI_STYLE_MAX_BYTES && n==strlen(encoded));
+        CHECK(rmgui_style_decode_with_assets_kdl(encoded,n,NULL,&roundtrip,NULL,
+            again,256,&decoded,error,sizeof error)==0);
+        CHECK(decoded.count==256 && memcmp(decoded.entries,set.entries,256*sizeof scratch[0])==0);
+        CHECK(rmgui_style_encode_kdl(&out,text,sizeof text)>0);
+        CHECK(rmgui_style_roundtrip_check(text,strlen(text),&roundtrip,error,sizeof error)==0);
+        if(flags) {
+            for(i=0;i<set.count;++i) {
+                scratch[i].tint_kind=RMGUI_SKIN_TINT_LITERAL;
+                scratch[i].tint=(rmgui_color_t){255,255,255,255};
+            }
+            CHECK(rmgui_style_encode_with_assets_kdl(&out,NULL,&set,NULL,0)==0);
+            CHECK(rmgui_style_encode_with_assets_kdl(&out,NULL,&set,encoded,sizeof encoded)==0);
+            CHECK(encoded[0]==0);
+        }
+    }
+    capacity_document(257,0); reject(text);
+    capacity_document(256,0); CHECK(decode(text,&out,&set,255,error)==-1);
     reject("schema 3\nskins { skin button face normal sheet=sheet tier=100 { source { x { y 1; } }; mode tile; } }\n");
     n=(size_t)snprintf(text,sizeof text,"schema 3\n");
     for(i=0;i<2048;++i) n+=(size_t)snprintf(text+n,sizeof text-n,"button {}\n");
@@ -296,14 +340,14 @@ static void limits(void)
 }
 int main(int argc, char **argv)
 {
-    schema(); versions(); skins(); grammar_matrix(); limits();
+    schema(); limits(); versions(); skins(); grammar_matrix();
     if(argc==2 && strcmp(argv[1],"--digest")==0) {
         rmgui_style_snapshot_t snapshot;
         rmgui_skin_set_t set;
         char error[256];
         size_t i,n;
         uint32_t hash=2166136261u;
-        capacity_document(256);
+        capacity_document(256,0);
         CHECK(decode(text,&snapshot,&set,256,error)==0);
         n=rmgui_style_encode_with_assets_kdl(&snapshot,NULL,&set,encoded,sizeof encoded);
         CHECK(n>0 && n<sizeof encoded && n==strlen(encoded));

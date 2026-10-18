@@ -194,6 +194,9 @@ static int add_cell(int parent, int cell, rmgui_layout_node_kind_t kind,
     node.flex = flex;
     node.min_w = 0;
     node.min_h = 0;
+    if (cell == CELL_HOST)
+        return add_painted_specimen(parent, &node, cell, RMGUI_STYLE_CLASS_SCROLLBAR,
+                                     &cell_nodes[cell]);
     return exhibit_node(&node, parent, cell, &cell_nodes[cell]);
 }
 
@@ -525,6 +528,30 @@ static void paint_host(const rmgui_layout_snapshot_node_t *node)
     rmgui_style_resolved_t rs;
     if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
         SHOW(rmgui_scroll_paint_styled)(&g.fb, &host, node->clip, &rs);
+}
+
+void scrollbar_specimen_sample(rmgui_specimen_t *spec,
+                                const rmgui_style_resolved_t *rs)
+{
+    rmgui_rect_t r = spec->rect;
+    rmgui_style_resolved_t box;
+    rmgui_color_t bg = backdrop(&g.style);
+    rmgui_rect_t track;
+
+    host.scale_percent = g.scale_percent;
+    host.style = &g.style;
+    rmgui_scroll_layout(&host, r.w,
+                        HOST_LINES * line_height() + 2 * dpx(HOST_PAD), r);
+    track = host.vertical.track;
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) == 0)
+        bg = rmgui_draw_blend(bg, box.background);
+    bg = rmgui_draw_blend(bg, rs->background);
+    spec->sample_x = track.x + 1;
+    spec->sample_y = track.y + track.h / 2;
+    spec->sample_rgb = packed(bg);
+    spec->edge_x = track.x;
+    spec->edge_y = spec->sample_y;
+    spec->edge_rgb = composite(bg, rs->border);
 }
 
 static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
