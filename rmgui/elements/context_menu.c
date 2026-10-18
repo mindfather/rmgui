@@ -5,6 +5,7 @@
 
 #include "paint.h"
 #include "paint_internal.h"
+#include "skin.h"
 
 #define ACTION_COUNT ((uint8_t)RMGUI_CONTEXT_MENU_ACTION_COUNT)
 #define ACTION_MASK ((1u << RMGUI_CONTEXT_MENU_ACTION_COUNT) - 1u)
@@ -115,14 +116,18 @@ static void paint_action(rmgui_fb_t *fb, rmgui_font_t *font,
                          rmgui_rect_t row, rmgui_rect_t bound,
                          rmgui_context_menu_action_t action)
 {
-    rmgui__paint_rule(fb, row.x, row.y, row.w, row.h, bound, item->item_background);
-    if ((item->states & RMGUI_STYLE_STATE_FOCUSED) != 0) {
-        rmgui__paint_rule(fb, row.x, row.y, row.w, 1, bound, item->item_border_focused);
-        rmgui__paint_rule(fb, row.x, row.y + row.h - 1, row.w, 1, bound,
-                          item->item_border_focused);
-        rmgui__paint_rule(fb, row.x, row.y, 1, row.h, bound, item->item_border_focused);
-        rmgui__paint_rule(fb, row.x + row.w - 1, row.y, 1, row.h, bound,
-                          item->item_border_focused);
+    if (!rmgui_skin_paint(fb, item, RMGUI_SKIN_TARGET_CONTEXT_MENU,
+                          RMGUI_SKIN_PART_FACE, item->states, row, bound,
+                          item->skin_origin_x, item->skin_origin_y)) {
+        rmgui__paint_rule(fb, row.x, row.y, row.w, row.h, bound, item->item_background);
+        if ((item->states & RMGUI_STYLE_STATE_FOCUSED) != 0) {
+            rmgui__paint_rule(fb, row.x, row.y, row.w, 1, bound, item->item_border_focused);
+            rmgui__paint_rule(fb, row.x, row.y + row.h - 1, row.w, 1, bound,
+                              item->item_border_focused);
+            rmgui__paint_rule(fb, row.x, row.y, 1, row.h, bound, item->item_border_focused);
+            rmgui__paint_rule(fb, row.x + row.w - 1, row.y, 1, row.h, bound,
+                              item->item_border_focused);
+        }
     }
     const char *label = rmgui_context_menu_action_label(action);
     rmgui_paint_text(fb, font, row, bound, row.x + item->padding_x,
@@ -144,17 +149,19 @@ void rmgui_context_menu_paint(
     bound = rmgui_rect_intersect(rect, clip);
     if (bound.w <= 0 || bound.h <= 0)
         return;
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
     border = rs->border_width;
-    if (border > 0) {
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound,
-                          rs->border);
-        rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
-                          bound, rs->border);
-        rmgui__paint_rule(fb, rect.x, rect.y, border, rect.h, bound,
-                          rs->border);
-        rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
-                          bound, rs->border);
+    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_CONTEXT_MENU,
+                          RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
+                          rs->skin_origin_x, rs->skin_origin_y)) {
+        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
+        if (border > 0) {
+            rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
+            rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
+                              bound, rs->border);
+            rmgui__paint_rule(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
+            rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
+                              bound, rs->border);
+        }
     }
     if (rs->separator_gap > 0) {
         rmgui_rect_t select_all = rmgui_context_menu_action_rect(

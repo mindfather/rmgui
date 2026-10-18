@@ -7,6 +7,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
+#include "skin.h"
 #include "text.h"
 
 /* Rows the painter keeps from its one flow pass; a label with more rows is
@@ -156,10 +157,14 @@ void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 {
     if (fb == NULL || rs == NULL)
         return;
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
-    if ((rs->states & RMGUI_STYLE_STATE_DISABLED) != 0)
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->overlay_disabled);
-    rmgui__paint_outline(fb, rect, clip, rs->border);
+    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_BUTTON,
+                          RMGUI_SKIN_PART_FACE, rs->states, rect, clip,
+                          rs->skin_origin_x, rs->skin_origin_y)) {
+        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
+        if ((rs->states & RMGUI_STYLE_STATE_DISABLED) != 0)
+            rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->overlay_disabled);
+        rmgui__paint_outline(fb, rect, clip, rs->border);
+    }
     if (label != NULL)
         paint_label(fb, font, rs, rect, clip, label);
 }
