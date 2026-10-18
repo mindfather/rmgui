@@ -183,6 +183,7 @@ Related demonstrations share page-local view controls:
 | Page | Views, in selector order |
 |---|---|
 | BUTTON | STYLE, SHAPES, IMAGE, RELIEF |
+| DRAW | BASICS, GRADIENTS, STROKES, SKIN FILLS |
 | TEXT | METRICS, DOCUMENT |
 | EFFECTS | PARTICLES, RELIEF, TARGET |
 | BACKDROPS | SCENES, TEXTURES |
