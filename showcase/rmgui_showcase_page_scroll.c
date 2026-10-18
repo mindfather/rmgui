@@ -27,6 +27,9 @@ enum {
     CELL_X,
     CELL_HIDDEN_CAPTION,
     CELL_HIDDEN,
+    CELL_PARTS_BOTH,
+    CELL_PARTS_START,
+    CELL_PARTS_END,
     CELL_COUNT
 };
 
@@ -81,6 +84,52 @@ static unsigned content_serial;
                    .scale_percent = 100}
 static rmgui_scroll_t host = HOST_BOOT;
 
+static rmgui_scroll_t parts[3];
+static int parts_visible;
+static rmgui_style_snapshot_t part_styles[3];
+static const char *const part_names[3] = {"scroll-parts-both", "scroll-parts-start", "scroll-parts-end"};
+static char part_labels[3][160];
+static uint8_t skin_pixels[] = {45, 160, 195, 255, 85, 205, 220, 255};
+static const rmgui_fb_t skin_sheet = {2, 1, skin_pixels};
+static const rmgui_skin_t thumb_skin = {
+    .sheet = "scroll-stripe", .source = {0, 0, 2, 1}, .tier_percent = 100,
+    .target = RMGUI_SKIN_TARGET_SCROLLBAR, .part = RMGUI_SKIN_PART_THUMB,
+    .mode = RMGUI_SKIN_TILE
+};
+static const rmgui_skin_bound_t thumb_bound = {&thumb_skin, &skin_sheet};
+static const rmgui_skin_binding_t thumb_binding = {&thumb_bound, 1};
+
+static void configure_parts(void)
+{
+    int layouts[3] = {SHOW(RMGUI_SCROLL_ARROWS_BOTH), SHOW(RMGUI_SCROLL_ARROWS_START),
+                       SHOW(RMGUI_SCROLL_ARROWS_END)};
+    for (int i = 0; i < 3; ++i) {
+        part_styles[i] = g.style;
+        part_styles[i].scrollbar.arrow_layout = (int16_t)layouts[i];
+        part_styles[i].scrollbar.thumb_radius = 20;
+        part_styles[i].scrollbar.grip_count = 3;
+        part_styles[i].scrollbar.min_thumb_length = 42;
+        part_styles[i].scrollbar.track_action = (int16_t)SHOW(RMGUI_SCROLL_TRACK_PAGE);
+        parts[i].axes = RMGUI_SCROLL_AXES_X;
+        parts[i].scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+        parts[i].scale_percent = g.scale_percent;
+        parts[i].style = &part_styles[i];
+    }
+}
+
+static const char *part_name(unsigned part)
+{
+    const named_t names[] = {
+        {SHOW(RMGUI_SCROLL_PART_NONE), "none"},
+        {SHOW(RMGUI_SCROLL_PART_TRACK_BEFORE), "before"},
+        {SHOW(RMGUI_SCROLL_PART_TRACK_AFTER), "after"},
+        {SHOW(RMGUI_SCROLL_PART_THUMB), "thumb"},
+        {SHOW(RMGUI_SCROLL_PART_DECREMENT), "decrement"},
+        {SHOW(RMGUI_SCROLL_PART_INCREMENT), "increment"}
+    };
+    return name_of(names, NAMES_COUNT(names), (int)part);
+}
+
 /* The Top/Bottom buttons' element states (index 0 Top, 1 Bottom). */
 static rmgui_button_t buttons[2];
 
@@ -128,6 +177,8 @@ static rmgui_scroll_t *state_of(int cell)
 {
     if (cell == CELL_HOST)
         return &host;
+    if (cell >= CELL_PARTS_BOTH && cell <= CELL_PARTS_END)
+        return &parts[cell - CELL_PARTS_BOTH];
     return SHOW(rmgui_layout_scroll_state)(&g.kernel,
                                            node_declared(cell_nodes[cell]).scroll);
 }
@@ -264,6 +315,7 @@ static int add_viewport(int parent, const pane_row_t *row)
     declaration.axes = row->axes;
     declaration.scrollbar = row->scrollbar;
     declaration.scale_percent = g.scale_percent;
+    declaration.style = &g.style;
     if (SHOW(rmgui_layout_scroll_declare)(&g.kernel, node.id, &declaration,
                                           &node.scroll) != 0)
         return -1;
@@ -313,6 +365,7 @@ static int build_scroll(int parent)
     size_t row = 0, column = 0, bar = 0;
 
     content_serial = 0;
+    configure_parts();
     if (add_cell(parent, CELL_READOUT, RMGUI_LAYOUT_NODE_KIND_FIXED,
                  READOUT_LINES * line_height(), 0) != 0 ||
         add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), 1, 0, &row) != 0)
@@ -332,6 +385,20 @@ static int build_scroll(int parent)
     if (add_column(parent, CELL_X_CAPTION, 0, &column) != 0 ||
         add_viewport((int)column, &PANES[2]) != 0)
         return -1;
+    if (!parts_visible) return 0;
+    if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), 0, 0, &row) != 0)
+        return -1;
+    for (int i = 0; i < 3; ++i) {
+        rmgui_layout_node_t node = node_new(node_id(TAG_EXHIBIT, (unsigned)(CELL_PARTS_BOTH + i)),
+                                            RMGUI_LAYOUT_NODE_KIND_FIXED);
+        node.preferred_h = dpx(42);
+        node.preferred_w = 1;
+        node.flex = 1;
+        node.min_w = node.min_h = 0;
+        if (exhibit_node(&node, (int)row, CELL_PARTS_BOTH + i,
+                          &cell_nodes[CELL_PARTS_BOTH + i]) != 0)
+            return -1;
+    }
     return 0;
 }
 
@@ -354,14 +421,17 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     static char lines[READOUT_LINES][RMGUI_SHOWCASE_LINE_CAP];
 
     (void)snprintf(lines[0], sizeof lines[0],
-                   "scale %d%%: bar %d px, min thumb %d px, wheel step %d px",
+                   "scale %d%%: bar %d px, min thumb %d px, wheel step %d px; %s / %s",
                    g.scale_percent, dpx(SHOW(RMGUI_SCROLL_BAR_WIDTH)),
-                   dpx(SHOW(RMGUI_SCROLL_MIN_THUMB)),
-                   dpx(SHOW(RMGUI_SCROLL_WHEEL_STEP)));
+                   dpx(SHOW(RMGUI_SCROLL_MIN_THUMB)), dpx(SHOW(RMGUI_SCROLL_WHEEL_STEP)),
+                   rmgui_style_builtin()->scrollbar.arrow_layout == SHOW(RMGUI_SCROLL_ARROWS_NONE)
+                       ? "no arrows" : "arrows",
+                   rmgui_style_builtin()->scrollbar.track_action == SHOW(RMGUI_SCROLL_TRACK_JUMP)
+                       ? "jump track" : "page track");
     if (last_wheel.pane == NULL)
         (void)snprintf(lines[1], sizeof lines[1],
                        "last wheel: none yet. Wheel over a pane, drag its "
-                       "thumb, press its track, or drag its content.");
+                       "thumb, press its track, or drag its content. Click readout: parts.");
     else
         (void)snprintf(lines[1], sizeof lines[1],
                        "last wheel %s: detents x=%d y=%d; offsets x=%d->%d y=%d->%d",
@@ -452,9 +522,9 @@ static void paint_host(const rmgui_layout_snapshot_node_t *node)
         rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + dpx(HOST_PAD), y,
                          text, strlen(text), body_px(), g.style.colors.text);
     }
-    SHOW(rmgui_scroll_paint_colors)(&g.fb, &host, node->clip,
-                                     g.style.colors.panel, g.style.colors.border,
-                                     g.style.colors.border_strong);
+    rmgui_style_resolved_t rs;
+    if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
+        SHOW(rmgui_scroll_paint_styled)(&g.fb, &host, node->clip, &rs);
 }
 
 static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
@@ -473,6 +543,22 @@ static void paint_scroll(size_t index, const rmgui_layout_snapshot_node_t *node,
     size_t i;
 
     (void)index;
+    if (cell >= CELL_PARTS_BOTH && cell <= CELL_PARTS_END) {
+        int p = cell - CELL_PARTS_BOTH;
+        rmgui_style_resolved_t rs;
+        if (rmgui_style_resolve(&part_styles[p], RMGUI_STYLE_CLASS_SCROLLBAR,
+            RMGUI_STYLE_STATE_NORMAL, body_px(), g.scale_percent, &rs) == 0) {
+            if (p == 2) rs.skin = &thumb_binding;
+            SHOW(rmgui_scroll_paint_styled)(&g.fb, &parts[p], node->clip, &rs);
+        }
+        char label[96];
+        (void)snprintf(label, sizeof label, "%s r%u x%d",
+            p == 0 ? "BOTH pill/grips page" : p == 1 ? "START min42 repeat" : "END skin page",
+            parts[p].horizontal.repeat_ms, parts[p].offset_x);
+        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+            node->rect.y, label, strlen(label), body_px(), g.style.colors.text);
+        return;
+    }
     switch (cell) {
     case CELL_READOUT:
         paint_readout(node);
@@ -498,10 +584,11 @@ static void paint_scroll(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (row != NULL) {
         const rmgui_scroll_t *s = state_of(cell);
         paint_well(node);
-        if (s != NULL)
-            SHOW(rmgui_scroll_paint_colors)(&g.fb, s, node->clip,
-                                             g.style.colors.panel, g.style.colors.border,
-                                             g.style.colors.border_strong);
+        if (s != NULL) {
+            rmgui_style_resolved_t rs;
+            if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
+                SHOW(rmgui_scroll_paint_styled)(&g.fb, s, node->clip, &rs);
+        }
     }
 }
 
@@ -589,6 +676,15 @@ static int button_event(size_t index, int cell, const rmgui_input_t *in)
 static int scroll_event(size_t index, int cell, const rmgui_input_t *in)
 {
     switch (cell) {
+    case CELL_READOUT:
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
+            parts_visible = !parts_visible;
+            memset(parts, 0, sizeof parts);
+            g.structure_dirty = 1;
+            damage_full();
+            return 1;
+        }
+        return in->kind == RMGUI_INPUT_KIND_POINTER_PRESS;
     case CELL_TOP:
     case CELL_BOTTOM:
         return button_event(index, cell, in);
@@ -597,6 +693,9 @@ static int scroll_event(size_t index, int cell, const rmgui_input_t *in)
     case CELL_HIDDEN:
     case CELL_X:
     case CELL_HOST:
+    case CELL_PARTS_BOTH:
+    case CELL_PARTS_START:
+    case CELL_PARTS_END:
         return pane_event(cell, in);
     default:
         return 0;
@@ -642,6 +741,29 @@ static int scroll_hotspots(void)
     size_t i;
 
     host.scale_percent = g.scale_percent;
+    host.style = &g.style;
+    configure_parts();
+    if (push_hotspot("scroll-parts-toggle", "Show/hide scrollbar parts", g.page,
+                      node_rect(cell_nodes[CELL_READOUT])) != 0)
+        return -1;
+    for (int p = 0; parts_visible && p < 3; ++p) {
+        rmgui_rect_t box = node_rect(cell_nodes[CELL_PARTS_BOTH + p]);
+        box.y += dpx(22);
+        box.h -= dpx(22);
+        SHOW(rmgui_scroll_layout)(&parts[p], dpx(1800), box.h, box);
+        const rmgui_scroll_bar_t *bar = &parts[p].horizontal;
+        (void)snprintf(part_labels[p], sizeof part_labels[p],
+            "offset=%d repeat=%u pressed=%s hover=%s min=%d",
+            parts[p].offset_x, bar->repeat_ms, part_name(bar->pressed),
+            part_name(bar->hover), dpx(part_styles[p].scrollbar.min_thumb_length));
+        if (push_hotspot(part_names[p], part_labels[p], g.page, box) != 0 ||
+            push_hotspot("scroll-decrement", part_names[p], g.page, bar->decrement) != 0 ||
+            push_hotspot("scroll-increment", part_names[p], g.page, bar->increment) != 0 ||
+            push_hotspot("scroll-page-after", part_names[p], g.page,
+                (rmgui_rect_t){bar->thumb.x + bar->thumb.w, bar->track.y,
+                    bar->track.x + bar->track.w - bar->thumb.x - bar->thumb.w, bar->track.h}) != 0)
+            return -1;
+    }
     SHOW(rmgui_scroll_layout)(&host, r.w,
                               HOST_LINES * line_height() + 2 * dpx(HOST_PAD), r);
     for (i = 0; i < PANE_COUNT; ++i) {
@@ -685,7 +807,25 @@ static void leave_scroll(void)
     pan.cell = -1;
     host = host_boot;
     memset(&last_wheel, 0, sizeof last_wheel);
+    memset(parts, 0, sizeof parts);
+    parts_visible = 0;
+}
+
+static unsigned advance_scroll(uint16_t dt_ms)
+{
+    unsigned wake = 0;
+    for (size_t i = 0; i < PANE_COUNT + 4; ++i) {
+        rmgui_scroll_t *s = i < PANE_COUNT ? state_of(PANES[i].cell) :
+            i == PANE_COUNT ? &host : &parts[i - PANE_COUNT - 1];
+        if (s == NULL) continue;
+        if (dt_ms && SHOW(rmgui_scroll_step)(s, dt_ms))
+            damage_full();
+        if ((s->horizontal.repeat_ms && s->horizontal.hover == s->horizontal.pressed) ||
+            (s->vertical.repeat_ms && s->vertical.hover == s->vertical.pressed))
+            wake = 1;
+    }
+    return wake;
 }
 
 const page_hooks_t SCROLL_PAGE = {build_scroll, paint_scroll, scroll_event,
-                                  scroll_hotspots, leave_scroll, NULL, NULL, NULL};
+                                  scroll_hotspots, leave_scroll, advance_scroll, NULL, NULL};
