@@ -756,7 +756,9 @@ static int declare_live(rmgui_style_class_t class_id,
         live->text = WINDOW_TITLE;
         live->preferred_h =
             ex.window_minimized
-                ? SHOW(rmgui_window_frame_measure)(rs, title_w, none).h + dpx(8)
+                ? SHOW(rmgui_window_frame_measure)(rs, title_w, none,
+                                                   FRAME_FLAGS_STANDARD).h +
+                      dpx(8)
                 : dpx(FRAME_CELL_H);
         live->min_w = dpx(240);
         live->flex = 1;
@@ -1557,7 +1559,7 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
     default:
         if (g.frame_chrome_valid)
             SHOW(rmgui_window_frame_paint)(fb, &g.font, rs, &g.frame_chrome,
-                                           node->clip, WINDOW_TITLE);
+                                           node->clip, WINDOW_TITLE, NULL);
         break;
     }
 }

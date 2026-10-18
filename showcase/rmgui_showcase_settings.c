@@ -133,7 +133,8 @@ static rmgui_size_t min_size(const rmgui_style_resolved_t *rs)
     rmgui_size_t content = s.content_min;
     if (s.minimized)
         content.h = 0;
-    return SHOW(rmgui_window_frame_measure)(rs, title_w(rs), content);
+    return SHOW(rmgui_window_frame_measure)(rs, title_w(rs), content,
+                                            FRAME_FLAGS_STANDARD);
 }
 
 /* The frame as the window shows. */
@@ -184,7 +185,8 @@ static void keep_inside(const rmgui_style_resolved_t *rs, int surface_w,
 static int arrange_at(const rmgui_style_resolved_t *rs, rmgui_rect_t frame,
                       rmgui_window_frame_window_t *win)
 {
-    return SHOW(rmgui_window_frame_arrange)(rs, frame, title_w(rs), win);
+    return SHOW(rmgui_window_frame_arrange)(rs, frame, title_w(rs),
+                                            FRAME_FLAGS_STANDARD, 0, win);
 }
 
 /* The top bar's bottom edge in the published tree; the first-open window
@@ -816,7 +818,8 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
     /* The window is opaque: the page does not show through its content. */
     rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(win.content, node->clip),
                          backdrop(&g.style));
-    SHOW(rmgui_window_frame_paint)(&g.fb, &g.font, &rs, &win, node->clip, TITLE);
+    SHOW(rmgui_window_frame_paint)(&g.fb, &g.font, &rs, &win, node->clip, TITLE,
+                                   NULL);
     if (s.minimized)
         return;
     mode = published_mode();

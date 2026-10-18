@@ -628,6 +628,11 @@ static void check_field_disabled_mid_drag(void)
            (unsigned)caret, (unsigned)field.caret);
 }
 
+/* The flag set every pre-flags standard window had: close, minimize and
+ * resize bands, never maximize. */
+#define OLD_FRAME_FLAGS (RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE | \
+                         RMGUI_WINDOW_FRAME_RESIZABLE)
+
 /* The window frame painter handed a NULL record or window paints nothing. */
 static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
 {
@@ -639,8 +644,8 @@ static void check_window_frame_refusals(rmgui_fb_t *fb, uint8_t *before)
     window.frame = WIDGET;
     blank(fb);
     snapshot(fb, before);
-    rmgui_window_frame_paint(fb, &g_font, NULL, &window, WIDGET, "t");
-    rmgui_window_frame_paint(fb, &g_font, &rs, NULL, WIDGET, "t");
+    rmgui_window_frame_paint(fb, &g_font, NULL, &window, WIDGET, "t", NULL);
+    rmgui_window_frame_paint(fb, &g_font, &rs, NULL, WIDGET, "t", NULL);
     EXPECT(!differs(fb, before),
            "window frame painted with a NULL record or window");
 }
@@ -744,8 +749,9 @@ static void check_window_frame_drag(void)
 
     resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs);
     memset(&f, 0, sizeof f);
-    EXPECT(rmgui_window_frame_arrange(&rs, frame, 40, &f.win) == 0, "drag fixture arranges");
-    f.min = rmgui_window_frame_measure(&rs, 40, (rmgui_size_t){40, 20});
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, 40, OLD_FRAME_FLAGS, 0, &f.win) == 0,
+           "drag fixture arranges");
+    f.min = rmgui_window_frame_measure(&rs, 40, (rmgui_size_t){40, 20}, OLD_FRAME_FLAGS);
     f.bounds = (rmgui_rect_t){0, 0, 400, 300};
     EXPECT(f.min.w > 0 && f.min.w < frame.w && f.min.h > 0 && f.min.h < frame.h,
            "drag fixture minimum %dx%d", f.min.w, f.min.h);
@@ -839,23 +845,27 @@ static int rows_uniform(const rmgui_fb_t *fb, rmgui_rect_t r)
     return 1;
 }
 
-/* Wider than the title bar of the remove-control fixture. */
+/* Wider than the title bar of the control-mask fixture. */
 static const char LONG_TITLE[] = "A window title wider than its bar";
 
-/*
- * rmgui_window_frame_remove_control: a removed control is empty, never hit
- * and never painted; the minimize control moves into a removed close
- * control's place; the title label reaches the leftmost remaining control,
- * or the title bar's right edge with none, and carries title ink there;
- * a short title stays centred; every refusal leaves the window unchanged.
- */
-static void check_window_frame_remove_control(rmgui_fb_t *fb, uint8_t *before)
+/* A control or band that does not exist is an empty rectangle. */
+static int rect_absent(rmgui_rect_t r)
 {
-    /* At the origin: an empty control rect sits at (0, 0), the frame's own
-     * corner, so a glyph drawn for a removed control lands on the frame. */
+    return r.w <= 0 || r.h <= 0;
+}
+
+/*
+ * rmgui_window_frame_arrange with a control mask: an absent control is empty,
+ * never hit and never painted; the minimize control takes an absent close
+ * control's place; the title label reaches the outermost remaining control,
+ * or the title bar's right edge with none, and carries title ink there; a
+ * short title stays centred; every refusal leaves the window unchanged.
+ */
+static void check_window_frame_control_masks(rmgui_fb_t *fb, uint8_t *before)
+{
     const rmgui_rect_t frame = {0, 0, 152, 60};
     rmgui_style_resolved_t rs;
-    rmgui_window_frame_window_t full, w, card;
+    rmgui_window_frame_window_t full, w, refused;
     rmgui_window_frame_t state;
     rmgui_input_t in;
     rmgui_input_result_t r;
@@ -864,37 +874,39 @@ static void check_window_frame_remove_control(rmgui_fb_t *fb, uint8_t *before)
 
     resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs);
     title_w = rmgui_font_measure(&g_font, LONG_TITLE, sizeof LONG_TITLE - 1u, rs.font_px);
-    EXPECT(rmgui_window_frame_arrange(&rs, frame, title_w, &full) == 0 &&
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, title_w, OLD_FRAME_FLAGS, 0, &full) == 0 &&
                full.title_label.x + full.title_label.w == full.minimize_button.x &&
-               full.minimize_button.x < full.close_button.x,
-           "remove-control fixture: the long title is not cut at the minimize control");
+               full.minimize_button.x < full.close_button.x &&
+               rect_absent(full.maximize_button),
+           "control-mask fixture: the long title is not cut at the minimize control");
 
-    w = full;
-    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE,
-                                             title_w) == 0 &&
-               rect_eq(w.minimize_button, 0, 0, 0, 0) &&
-               rect_eq(w.minimize_face, 0, 0, 0, 0) &&
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, title_w,
+                                      RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_RESIZABLE,
+                                      0, &w) == 0 &&
+               rect_absent(w.minimize_button) && rect_absent(w.minimize_face) &&
                rect_same(w.close_button, full.close_button) &&
                w.title_label.x == full.title.x &&
                w.title_label.x + w.title_label.w == full.close_button.x,
-           "minimize removed: label %d+%d, close at %d", w.title_label.x, w.title_label.w,
+           "minimize absent: label %d+%d, close at %d", w.title_label.x, w.title_label.w,
            w.close_button.x);
 
-    w = full;
-    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
-                                             title_w) == 0 &&
-               rect_eq(w.close_button, 0, 0, 0, 0) && rect_eq(w.close_face, 0, 0, 0, 0) &&
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, title_w,
+                                      RMGUI_WINDOW_FRAME_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE,
+                                      0, &w) == 0 &&
+               rect_absent(w.close_button) && rect_absent(w.close_face) &&
                rect_same(w.minimize_button, full.close_button) &&
                rect_same(w.minimize_face, full.close_face) &&
                w.title_label.x + w.title_label.w == full.close_button.x,
-           "close removed: minimize at %d, label %d+%d", w.minimize_button.x,
+           "close absent: minimize at %d, label %d+%d", w.minimize_button.x,
            w.title_label.x, w.title_label.w);
-    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE,
-                                             title_w) == 0 &&
-               rect_eq(w.minimize_button, 0, 0, 0, 0) &&
+
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, title_w, RMGUI_WINDOW_FRAME_RESIZABLE, 0,
+                                      &w) == 0 &&
+               rect_absent(w.close_button) && rect_absent(w.minimize_button) &&
+               rect_absent(w.control_group) &&
                rect_eq(w.title_label, full.title.x, full.title_label.y, full.title.w,
                        full.title_label.h),
-           "both removed: label %d,%d %dx%d, title bar %d+%d", w.title_label.x,
+           "both absent: label %d,%d %dx%d, title bar %d+%d", w.title_label.x,
            w.title_label.y, w.title_label.w, w.title_label.h, full.title.x, full.title.w);
 
     EXPECT(rmgui_window_frame_part_at(&w, mid_x(full.close_button),
@@ -902,7 +914,7 @@ static void check_window_frame_remove_control(rmgui_fb_t *fb, uint8_t *before)
                rmgui_window_frame_part_at(&w, mid_x(full.minimize_button),
                                           mid_y(full.minimize_button)) ==
                    RMGUI_WINDOW_FRAME_PART_MOVE,
-           "a removed control's place is not the drag handle");
+           "an absent control's place is not the drag handle");
     memset(&state, 0, sizeof state);
     in = pointer(RMGUI_INPUT_KIND_POINTER_PRESS, mid_x(full.close_button),
                  mid_y(full.close_button));
@@ -910,7 +922,7 @@ static void check_window_frame_remove_control(rmgui_fb_t *fb, uint8_t *before)
     in.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
     r = rmgui_window_frame_input(&state, &w, &in);
     EXPECT(r.kind != RMGUI_INPUT_RESULT_ACTION && state.hover == RMGUI_WINDOW_FRAME_CONTROL_NONE,
-           "a click on a removed close control acted (kind %d value %d)", (int)r.kind, r.value);
+           "a click on an absent close control acted (kind %d value %d)", (int)r.kind, r.value);
 
     /* The freed span, title bar rows only: gradient rows without a title,
      * title ink with one. */
@@ -918,35 +930,53 @@ static void check_window_frame_remove_control(rmgui_fb_t *fb, uint8_t *before)
                            full.close_button.x + full.close_button.w - full.minimize_button.x,
                            full.title.h};
     blank(fb);
-    rmgui_window_frame_paint(fb, &g_font, &rs, &w, frame, NULL);
+    rmgui_window_frame_paint(fb, &g_font, &rs, &w, frame, NULL, NULL);
     EXPECT(rows_uniform(fb, freed) &&
                memcmp(&fb->pixels[0], &fb->pixels[(size_t)(frame.w / 2) * 4u], 4) == 0,
-           "a removed control was painted");
+           "an absent control was painted");
     snapshot(fb, before);
-    rmgui_window_frame_paint(fb, &g_font, &rs, &w, frame, LONG_TITLE);
+    rmgui_window_frame_paint(fb, &g_font, &rs, &w, frame, LONG_TITLE, NULL);
     EXPECT(!rows_uniform(fb, freed) && differs(fb, before),
            "the title does not reach into the freed width");
 
-    w = full;
-    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, 10) == 0 &&
+    EXPECT(rmgui_window_frame_arrange(&rs, frame, 10, RMGUI_WINDOW_FRAME_MINIMIZE |
+                                      RMGUI_WINDOW_FRAME_RESIZABLE, 0, &w) == 0 &&
                rect_eq(w.title_label, frame.x + (frame.w - 10) / 2, full.title_label.y, 10,
                        full.title_label.h),
            "a short title is not centred on the frame: %d,%d %dx%d", w.title_label.x,
            w.title_label.y, w.title_label.w, w.title_label.h);
 
-    w = full;
-    card = full;
-    card.card_radius = 12;
-    EXPECT(rmgui_window_frame_remove_control(NULL, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, 0) == -1 &&
-               rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_NONE, 0) == -1 &&
-               rmgui_window_frame_remove_control(&w, (rmgui_window_frame_control_t)3, 0) == -1 &&
-               rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, -1) == -1 &&
-               memcmp(&w, &full, sizeof w) == 0,
-           "a refused remove_control returned 0 or changed the window");
-    w = card;
-    EXPECT(rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, 0) == -1 &&
-               memcmp(&w, &card, sizeof w) == 0,
-           "remove_control accepted CARD chrome");
+    /* Every refusal leaves the destination untouched. */
+    memset(&refused, 0x5a, sizeof refused);
+    w = refused;
+    EXPECT(rmgui_window_frame_arrange(NULL, frame, title_w, OLD_FRAME_FLAGS, 0, &w) == -1 &&
+               rmgui_window_frame_arrange(&rs, frame, title_w, OLD_FRAME_FLAGS, 0, NULL) == -1 &&
+               rmgui_window_frame_arrange(&rs, frame, -1, OLD_FRAME_FLAGS, 0, &w) == -1 &&
+               rmgui_window_frame_arrange(&rs, frame, title_w,
+                                          OLD_FRAME_FLAGS | 0x10u, 0, &w) == -1 &&
+               rmgui_window_frame_arrange(&rs, frame, title_w, OLD_FRAME_FLAGS, 2, &w) == -1 &&
+               rmgui_window_frame_arrange(&rs, frame, title_w, OLD_FRAME_FLAGS, 1, &w) == -1 &&
+               rmgui_window_frame_arrange(&rs, frame, title_w,
+                                          RMGUI_WINDOW_FRAME_CLOSE |
+                                              RMGUI_WINDOW_FRAME_MAXIMIZABLE, 1, &w) == -1 &&
+               memcmp(&w, &refused, sizeof w) == 0,
+           "a refused arrange returned 0 or changed the window");
+
+    /* Control 3 is MAXIMIZE now: valid, but absent from a window without the
+     * capability; control 5 is past RESTORE and invalid. */
+    memset(&state, 0, sizeof state);
+    r = rmgui_window_frame_activate(&state, &full, RMGUI_WINDOW_FRAME_CONTROL_CLOSE);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_ACTION && r.value == RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
+           "activating a present close control did not act (kind %d value %d)", (int)r.kind,
+           r.value);
+    r = rmgui_window_frame_activate(&state, &full, RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE,
+           "activating a maximize control the window lacks acted (kind %d)", (int)r.kind);
+    r = rmgui_window_frame_activate(&state, &full, (rmgui_window_frame_control_t)5);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE,
+           "activating the invalid control 5 acted (kind %d)", (int)r.kind);
+    r = rmgui_window_frame_activate(NULL, &full, RMGUI_WINDOW_FRAME_CONTROL_CLOSE);
+    EXPECT(r.kind == RMGUI_INPUT_RESULT_NONE, "activating through a NULL state acted");
 }
 
 /* A button acts on SPACE and ENTER it is given without ever having had
@@ -1314,7 +1344,7 @@ int main(int argc, char **argv)
     check_field_disabled_mid_drag();
     check_window_frame_refusals(&fb, before);
     check_window_frame_drag();
-    check_window_frame_remove_control(&fb, before);
+    check_window_frame_control_masks(&fb, before);
     check_keys_without_focus_in();
     check_disabled_refusal();
     check_fill_exact(&fb, before);

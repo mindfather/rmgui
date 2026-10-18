@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "style.h"
 #include "style_schema.h"
+#include "skin.h"
 
 #define STYLE_SECTIONS(SECTION) \
     SECTION(SPACING) \
@@ -20,6 +21,8 @@
     SECTION(WINDOW) \
     SECTION(CONTEXT_MENU) \
     SECTION(CHART) \
+    SECTION(PROGRESS) \
+    SECTION(SCROLLBAR) \
     SECTION(DESKTOP)
 
 #define STYLE_ROWS_SPACING(S, INT, COLOR, TEXT, SPRING) \
@@ -237,6 +240,28 @@
     COLOR(S, title_button, "title-button", window.title_button, 0u) \
     COLOR(S, text, "text", window.text, 0u) \
     COLOR(S, text_disabled, "text-disabled", window.text_disabled, 0u) \
+    INT(S, title_height, "title-height", window.title_height, 0, 128, 0u) \
+    INT(S, controls_side, "controls-side", window.controls_side, 0, 1, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, controls_order, "controls-order", window.controls_order, 0, 5, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, close_size, "close-size", window.close_size, 0, 48, 0u) \
+    INT(S, minimize_size, "minimize-size", window.minimize_size, 0, 48, 0u) \
+    INT(S, maximize_size, "maximize-size", window.maximize_size, 0, 48, 0u) \
+    INT(S, close_gap, "close-gap", window.close_gap, -1, 16, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, minimize_gap, "minimize-gap", window.minimize_gap, -1, 16, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, maximize_gap, "maximize-gap", window.maximize_gap, -1, 16, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, title_alignment, "title-alignment", window.title_alignment, 0, 1, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, glyph_hover_only, "glyph-hover-only", window.glyph_hover_only, 0, 1, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, shadow_offset_x, "shadow-offset-x", window.shadow_offset_x, -64, 64, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, shadow_offset_y, "shadow-offset-y", window.shadow_offset_y, -64, 64, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, shadow_blur, "shadow-blur", window.shadow_blur, 0, 16, 0u) \
+    INT(S, shadow_inset, "shadow-inset", window.shadow_inset, -32, 32, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, shadow_radius, "shadow-radius", window.shadow_radius, 0, 64, 0u) \
+    INT(S, frame_stroke_width, "frame-stroke-width", window.frame_stroke_width, 0, 8, 0u) \
+    COLOR(S, shadow, "shadow", window.shadow, 0u) \
+    COLOR(S, title_button_hover, "title-button-hover", window.title_button_hover, 0u) \
+    COLOR(S, title_button_pressed, "title-button-pressed", window.title_button_pressed, 0u) \
+    COLOR(S, title_button_disabled, "title-button-disabled", window.title_button_disabled, 0u) \
+    COLOR(S, title_button_inactive, "title-button-inactive", window.title_button_inactive, 0u) \
     INT(S, press_shake_amplitude, "press-shake-amplitude", window.motion.press_shake_amplitude, 0, 32, 0u) \
     INT(S, press_shake_duration_ms, "press-shake-duration-ms", window.motion.press_shake_duration_ms, 0, 2000, 0u) \
     INT(S, refusal_shake_amplitude, "refusal-shake-amplitude", window.motion.refusal_shake_amplitude, 0, 32, 0u) \
@@ -308,6 +333,76 @@
     COLOR(S, hover_glow, "hover-glow", chart.motion.hover_glow, 0u) \
     COLOR(S, lift_shadow, "lift-shadow", chart.motion.lift_shadow, 0u)
 
+#define STYLE_ROWS_PROGRESS(S, INT, COLOR, TEXT, SPRING) \
+    INT(S, min_length, "min-length", progress.min_length, 1, 1024, 0u) \
+    INT(S, preferred_length, "preferred-length", progress.preferred_length, 1, 1024, 0u) \
+    INT(S, min_thickness, "min-thickness", progress.min_thickness, 1, 128, 0u) \
+    INT(S, preferred_thickness, "preferred-thickness", progress.preferred_thickness, 1, 128, 0u) \
+    INT(S, border_width, "border-width", progress.border_width, 0, 8, 0u) \
+    INT(S, radius, "radius", progress.radius, 0, 64, 0u) \
+    INT(S, padding, "padding", progress.padding, 0, 32, 0u) \
+    INT(S, chunk_length, "chunk-length", progress.chunk_length, 1, 64, 0u) \
+    INT(S, chunk_gap, "chunk-gap", progress.chunk_gap, 0, 32, 0u) \
+    INT(S, chunk_cross_size, "chunk-cross-size", progress.chunk_cross_size, 1, 128, 0u) \
+    INT(S, indeterminate_size_pct, "indeterminate-size-pct", progress.indeterminate_size_pct, 1, 100, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, indeterminate_period_ms, "indeterminate-period-ms", progress.indeterminate_period_ms, 1, 4096, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, stripe_period_ms, "stripe-period-ms", progress.stripe_period_ms, 1, 4096, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, fill_mode, "fill-mode", progress.fill_mode, 0, 2, RMGUI_STYLE_FIELD_LITERAL) \
+    TEXT(S, text_style, "text-style", progress.text_style) \
+    COLOR(S, track, "track", progress.track, 0u) \
+    COLOR(S, fill, "fill", progress.fill, 0u) \
+    COLOR(S, fill_disabled, "fill-disabled", progress.fill_disabled, 0u) \
+    COLOR(S, border, "border", progress.border, 0u) \
+    COLOR(S, text, "text", progress.text, 0u) \
+    INT(S, press_shake_amplitude, "press-shake-amplitude", progress.motion.press_shake_amplitude, 0, 32, 0u) \
+    INT(S, press_shake_duration_ms, "press-shake-duration-ms", progress.motion.press_shake_duration_ms, 0, 2000, 0u) \
+    INT(S, refusal_shake_amplitude, "refusal-shake-amplitude", progress.motion.refusal_shake_amplitude, 0, 32, 0u) \
+    INT(S, refusal_shake_duration_ms, "refusal-shake-duration-ms", progress.motion.refusal_shake_duration_ms, 0, 2000, 0u) \
+    INT(S, press_pop_scale_pct, "press-pop-scale-pct", progress.motion.press_pop_scale_pct, 100, 150, 0u) \
+    INT(S, hover_glow_blur, "hover-glow-blur", progress.motion.hover_glow_blur, 0, 16, 0u) \
+    INT(S, lift_scale_pct, "lift-scale-pct", progress.motion.lift_scale_pct, 100, 150, 0u) \
+    INT(S, lift_shadow_blur, "lift-shadow-blur", progress.motion.lift_shadow_blur, 0, 16, 0u) \
+    SPRING(S, spring_preset, "spring-preset", progress.motion.spring_preset, 0, RMGUI_STYLE_SPRING_COUNT - 1, 0u) \
+    COLOR(S, hover_glow, "hover-glow", progress.motion.hover_glow, 0u) \
+    COLOR(S, lift_shadow, "lift-shadow", progress.motion.lift_shadow, 0u)
+
+#define STYLE_ROWS_SCROLLBAR(S, INT, COLOR, TEXT, SPRING) \
+    INT(S, min_thumb_length, "min-thumb-length", scrollbar.min_thumb_length, 1, 256, 0u) \
+    INT(S, arrow_layout, "arrow-layout", scrollbar.arrow_layout, 0, 3, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, arrow_size, "arrow-size", scrollbar.arrow_size, 1, 64, 0u) \
+    INT(S, step_size, "step-size", scrollbar.step_size, 1, 256, 0u) \
+    INT(S, repeat_delay_ms, "repeat-delay-ms", scrollbar.repeat_delay_ms, 1, 2000, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, repeat_interval_ms, "repeat-interval-ms", scrollbar.repeat_interval_ms, 1, 1000, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, thumb_radius, "thumb-radius", scrollbar.thumb_radius, 0, 64, 0u) \
+    INT(S, grip_count, "grip-count", scrollbar.grip_count, 0, 8, RMGUI_STYLE_FIELD_LITERAL) \
+    INT(S, grip_length, "grip-length", scrollbar.grip_length, 1, 32, 0u) \
+    INT(S, grip_gap, "grip-gap", scrollbar.grip_gap, 0, 16, 0u) \
+    INT(S, track_action, "track-action", scrollbar.track_action, 0, 1, RMGUI_STYLE_FIELD_LITERAL) \
+    COLOR(S, track, "track", scrollbar.track, 0u) \
+    COLOR(S, border, "border", scrollbar.border, 0u) \
+    COLOR(S, thumb, "thumb", scrollbar.thumb, 0u) \
+    COLOR(S, thumb_hover, "thumb-hover", scrollbar.thumb_hover, 0u) \
+    COLOR(S, thumb_pressed, "thumb-pressed", scrollbar.thumb_pressed, 0u) \
+    COLOR(S, thumb_disabled, "thumb-disabled", scrollbar.thumb_disabled, 0u) \
+    COLOR(S, arrow, "arrow", scrollbar.arrow, 0u) \
+    COLOR(S, arrow_hover, "arrow-hover", scrollbar.arrow_hover, 0u) \
+    COLOR(S, arrow_pressed, "arrow-pressed", scrollbar.arrow_pressed, 0u) \
+    COLOR(S, arrow_disabled, "arrow-disabled", scrollbar.arrow_disabled, 0u) \
+    COLOR(S, glyph, "glyph", scrollbar.glyph, 0u) \
+    COLOR(S, glyph_disabled, "glyph-disabled", scrollbar.glyph_disabled, 0u) \
+    COLOR(S, grip, "grip", scrollbar.grip, 0u) \
+    INT(S, press_shake_amplitude, "press-shake-amplitude", scrollbar.motion.press_shake_amplitude, 0, 32, 0u) \
+    INT(S, press_shake_duration_ms, "press-shake-duration-ms", scrollbar.motion.press_shake_duration_ms, 0, 2000, 0u) \
+    INT(S, refusal_shake_amplitude, "refusal-shake-amplitude", scrollbar.motion.refusal_shake_amplitude, 0, 32, 0u) \
+    INT(S, refusal_shake_duration_ms, "refusal-shake-duration-ms", scrollbar.motion.refusal_shake_duration_ms, 0, 2000, 0u) \
+    INT(S, press_pop_scale_pct, "press-pop-scale-pct", scrollbar.motion.press_pop_scale_pct, 100, 150, 0u) \
+    INT(S, hover_glow_blur, "hover-glow-blur", scrollbar.motion.hover_glow_blur, 0, 16, 0u) \
+    INT(S, lift_scale_pct, "lift-scale-pct", scrollbar.motion.lift_scale_pct, 100, 150, 0u) \
+    INT(S, lift_shadow_blur, "lift-shadow-blur", scrollbar.motion.lift_shadow_blur, 0, 16, 0u) \
+    SPRING(S, spring_preset, "spring-preset", scrollbar.motion.spring_preset, 0, RMGUI_STYLE_SPRING_COUNT - 1, 0u) \
+    COLOR(S, hover_glow, "hover-glow", scrollbar.motion.hover_glow, 0u) \
+    COLOR(S, lift_shadow, "lift-shadow", scrollbar.motion.lift_shadow, 0u)
+
 #define STYLE_ROWS_DESKTOP(S, INT, COLOR, TEXT, SPRING) \
     INT(S, taskbar_button_gap, "taskbar-button-gap", desktop.taskbar_button_gap, 0, 16, 0u) \
     INT(S, taskbar_button_padding_x, "taskbar-button-padding-x", desktop.taskbar_button_padding_x, 0, 32, 0u) \
@@ -346,17 +441,19 @@
 #define STYLE_ROW_INDEX_SPRING(S, name, spelling, member, lo, hi, flags) STYLE_ROW_##S##_##name,
 #define STYLE_ROW_INDEX(S) STYLE_ROWS_##S(S, STYLE_ROW_INDEX_INT, STYLE_ROW_INDEX_COLOR, STYLE_ROW_INDEX_TEXT, STYLE_ROW_INDEX_SPRING)
 enum { STYLE_SECTIONS(STYLE_ROW_INDEX) STYLE_ROW_COUNT };
-_Static_assert(STYLE_ROW_COUNT == 291, "schema-2 has exactly 291 rows");
-_Static_assert(STYLE_ROW_COUNT <= 320, "snapshot reference capacity");
+_Static_assert(STYLE_ROW_COUNT == 379, "schema-3 has exactly 379 rows");
+_Static_assert(STYLE_ROW_COUNT <= 384, "snapshot reference capacity");
 #define STYLE_NAME_CAP 40u
 #define STYLE_MAX_DEPTH 4u
 #define STYLE_MAX_ARGUMENTS 24u
-#define STYLE_MAX_NODES 512u
-#define STYLE_MAX_VALUES 1024u
+#define STYLE_MAX_NODES 2048u
+#define STYLE_MAX_VALUES 8192u
 extern const char rmgui__style_text_names[RMGUI_STYLE_TEXT_COUNT][8];
 extern const char rmgui__style_spring_names[RMGUI_STYLE_SPRING_COUNT][9];
 const rmgui_style_field_t *rmgui__style_schema_find(rmgui_style_section_t section,
                                                     const char *name);
+/* Whether a schema-owned row is accepted by schema-2 input. */
+int rmgui__style_schema2_row(const rmgui_style_field_t *field);
 void rmgui__style_field_store(rmgui_style_snapshot_t *style,
                               const rmgui_style_field_t *field, int value);
 void rmgui__style_copy_error(char *error, size_t cap, const char *message);
@@ -373,6 +470,9 @@ typedef struct {
     uint8_t token_ref[STYLE_ROW_COUNT];
     uint16_t nodes, values;
     uint8_t schema_seen, scheme_seen, scheme, failed;
+    uint8_t schema_version;
+    const rmgui_style_palette_t *palette;
+    rmgui_style_palette_refs_t palette_refs;
     char *error;
     size_t error_cap;
 } style_decode_t;
@@ -392,4 +492,26 @@ style_field_shape_t rmgui__style_field_shape(rmgui_style_section_t section,
 int rmgui__style_decode_set(style_decode_t *decode, rmgui_style_section_t section,
                             const char *field, const style_value_t *value);
 int rmgui__style_decode_finish(style_decode_t *decode);
+/* Shared bounded palette codec and validation; invalid input returns -1. */
+int rmgui__style_palette_parse(const char *text, size_t length,
+                              rmgui_style_palette_t *out,
+                              char *error, size_t error_cap);
+/* Writes canonical palette KDL with snprintf-shaped output length. */
+size_t rmgui__style_palette_write(const rmgui_style_palette_t *palette,
+                                 char *out, size_t capacity);
+/* Return nonzero exactly for valid palette values/reference identities. */
+int rmgui__style_palette_valid(const rmgui_style_palette_t *palette);
+int rmgui__style_palette_refs_valid(const rmgui_style_palette_refs_t *refs);
+/* Effective overlay/fallback colour; palette is valid and role is below COUNT. */
+rmgui_color_t rmgui__style_palette_role(const rmgui_style_palette_t *palette,
+                                       size_t role);
+/* Fixed grammar spellings indexed by their respective public enums. */
+extern const char *const rmgui__style_role_names[RMGUI_STYLE_ROLE_COUNT];
+extern const char *const rmgui__style_syntax_names[RMGUI_STYLE_SYNTAX_COUNT];
+extern const char *const rmgui__skin_target_names[RMGUI_SKIN_TARGET_COUNT];
+extern const char *const rmgui__skin_part_names[RMGUI_SKIN_PART_COUNT];
+/* Nonzero for a valid declaration/set; comparison orders declaration tuples. */
+int rmgui__skin_valid(const rmgui_skin_t *skin);
+int rmgui__skin_compare(const void *a, const void *b);
+int rmgui__skin_set_valid(const rmgui_skin_set_t *set);
 #endif

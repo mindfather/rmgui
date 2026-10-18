@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#define I(section, field) rmgui_style_field_int(style, rmgui_style_schema_field(STYLE_ROW_##section##_##field))
+
 void rmgui__style_copy_error(char *error, size_t cap, const char *message)
 {
     if (error && cap) (void)snprintf(error, cap, "%s", message);
@@ -17,6 +19,48 @@ static int bad_row(const rmgui_style_field_t *row, int value,
                        rmgui_style_field_name(row),value,row->min,row->max);
     return -1;
 }
+static int validate_window(const rmgui_style_snapshot_t *style,
+                            char *error, size_t cap)
+{
+    int sizes[3] = {I(WINDOW, close_size), I(WINDOW, minimize_size),
+                    I(WINDOW, maximize_size)};
+    int bevel = I(WINDOW, title_button_bevel_width);
+    int title = I(WINDOW, title_height);
+    size_t i;
+    for (i = 0; i < 3; ++i) {
+        int size = sizes[i] ? sizes[i] : I(WINDOW, title_button_size);
+        if (sizes[i] && size < 2 * bevel) {
+            rmgui__style_copy_error(error, cap,
+                "window control size must fit twice title-button-bevel-width");
+            return -1;
+        }
+        if (title && (title < size || size < 2 * bevel)) {
+            rmgui__style_copy_error(error, cap,
+                "window.title-height must fit caption controls");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int validate_progress(const rmgui_style_snapshot_t *style,
+                              char *error, size_t cap)
+{
+    if (I(PROGRESS, preferred_length) < I(PROGRESS, min_length) ||
+        I(PROGRESS, preferred_thickness) < I(PROGRESS, min_thickness)) {
+        rmgui__style_copy_error(error, cap,
+            "progress preferred dimensions must be at least their minima");
+        return -1;
+    }
+    if (I(PROGRESS, preferred_thickness) <
+        2 * (I(PROGRESS, border_width) + I(PROGRESS, padding)) + 1) {
+        rmgui__style_copy_error(error, cap,
+            "progress.preferred-thickness must fit border, padding and interior");
+        return -1;
+    }
+    return 0;
+}
+
 int rmgui_style_validate(const rmgui_style_snapshot_t *style,
                          char *error, size_t error_cap)
 {
@@ -74,6 +118,9 @@ int rmgui_style_validate(const rmgui_style_snapshot_t *style,
             "spacing tokens must be ordered xs <= sm <= md <= lg <= xl");
         return -1;
     }
+    if (validate_window(style, error, error_cap) != 0 ||
+        validate_progress(style, error, error_cap) != 0)
+        return -1;
     for (i=RMGUI_STYLE_CLASS_BUTTON;i<RMGUI_STYLE_CLASS_COUNT;++i) {
         rmgui_style_section_t section=rmgui_style_schema_class_section((rmgui_style_class_t)i);
         const rmgui_style_field_t *fields;

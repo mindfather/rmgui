@@ -386,6 +386,9 @@ static void refresh_frame_chrome(const rmgui_style_resolved_t *rs,
                                          rmgui_font_measure(&g.font, title,
                                                             sizeof title - 1u,
                                                             rs->font_px),
+                                         RMGUI_WINDOW_FRAME_CLOSE |
+                                             RMGUI_WINDOW_FRAME_MINIMIZE |
+                                             RMGUI_WINDOW_FRAME_RESIZABLE, 0,
                                          &g.frame_chrome) == 0;
 }
 

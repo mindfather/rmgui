@@ -71,21 +71,33 @@ typedef struct {
     const char *owner; /* who paints it when library == 0 */
 } rmgui_conf_test_class_entry_t;
 
-/* "HOVER+PRESSED+FOCUSED+DISABLED+SELECTED" is the longest name the namer
- * can produce; the struct return keeps one name alive per use site without
- * a shared buffer two arguments of the same printf could fight over. */
+/* "HOVER+PRESSED+FOCUSED+DISABLED+SELECTED+DEFAULT+INACTIVE" is the longest
+ * name the namer can produce; the struct return keeps one name alive per use
+ * site without a shared buffer two arguments of the same printf could fight
+ * over. */
 typedef struct {
     char text[9u * RMGUI_STYLE_STATE_FLAG_COUNT + 1u];
 } rmgui_conf_test_state_name_t;
 
-/* Independent expected colour roles; desktop fields never inhabit a WINDOW record. */
+/* Independent expected colour roles; desktop fields never inhabit a WINDOW
+ * record. title_button_painted is the colour the close control's face must
+ * show in a statically painted frame (no per-control interaction):
+ * title_button_disabled under DISABLED, else title_button_inactive under
+ * INACTIVE, else title_button. */
 typedef struct {
     rmgui_color_t background, border, text, text_disabled, text_placeholder, overlay_disabled;
     rmgui_color_t track_filled, thumb, tick, mark, chevron;
     rmgui_color_t item_background, item_border_focused, separator;
     rmgui_color_t title_highlight, title_top, title_bottom, inner_border;
     rmgui_color_t bevel_light, bevel_dark, title_button;
+    rmgui_color_t title_button_hover, title_button_pressed;
+    rmgui_color_t title_button_disabled, title_button_inactive, title_button_painted;
+    rmgui_color_t shadow;
     rmgui_color_t grid, grid_strong, crosshair, series[6], up, down;
+    rmgui_color_t fill;
+    rmgui_color_t thumb_hover, thumb_pressed, thumb_disabled;
+    rmgui_color_t arrow, arrow_hover, arrow_pressed, arrow_disabled;
+    rmgui_color_t glyph, glyph_disabled, grip;
 } rmgui_conf_test_declared_t;
 
 /* ---- the declaration oracle and the vocabulary/sheet fixture surface ---- */
@@ -116,6 +128,26 @@ int rmgui_conf_test_render_cell(rmgui_fb_t *fb, rmgui_style_class_t class_id,
 /* The window frame specimen's arranged chrome for one resolved record. */
 int rmgui_conf_test_frame_chrome(rmgui_rect_t r, const rmgui_style_resolved_t *rs,
                                  rmgui_window_frame_window_t *out);
+/* The PROGRESS specimen: two horizontal determinate bars in a cell. The upper
+ * (lower == 0) is PROGRESS_HALF of PROGRESS_MAXIMUM full and carries no text;
+ * the lower is empty and carries SPECIMEN_TEXT. Returns the bar's outer rect
+ * for the resolved PROGRESS record `rs`. The bar is deliberately an odd
+ * number of device pixels wide, so a floored fill extent differs from a
+ * rounded one. */
+#define PROGRESS_MAXIMUM 100u
+#define PROGRESS_HALF 50u
+rmgui_rect_t rmgui_conf_test_progress_bar(rmgui_rect_t cell,
+                                          const rmgui_style_resolved_t *rs, int lower);
+/* The SCROLLBAR specimen: one vertical pane in a cell, ALWAYS-visible with
+ * SCROLL_CONTENT_H of content in a SCROLL_PANE_H viewport at offset 0 and the
+ * builtin geometry (no arrows, no grips). DISABLED in `st` disables the pane;
+ * PRESSED holds and HOVER hovers the thumb, in that priority. Lays the pane
+ * out into `out`. */
+#define SCROLL_PANE_W 60
+#define SCROLL_PANE_H 100
+#define SCROLL_CONTENT_H 300
+void rmgui_conf_test_scroll_pane(rmgui_rect_t cell, rmgui_style_states_t st,
+                                 rmgui_scroll_t *out);
 /* Rect halves and the composite color helpers the checks read through. */
 rmgui_rect_t rmgui_conf_test_top_half(rmgui_rect_t r);
 rmgui_rect_t rmgui_conf_test_bottom_half(rmgui_rect_t r);

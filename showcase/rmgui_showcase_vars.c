@@ -303,6 +303,33 @@ static void edit_landed(void)
     g.export_ok = 0;
 }
 
+/* The root colour role `row` is, in rmgui_style_color_role_t order (the
+ * COLORS section lists the eleven roles in exactly that order), or -1 for
+ * every other row. */
+static int role_of_field(const rmgui_style_field_t *row)
+{
+    size_t count = 0;
+    const rmgui_style_field_t *rows;
+
+    if ((rmgui_style_section_t)row->section != RMGUI_STYLE_SECTION_COLORS)
+        return -1;
+    rows = SHOW(rmgui_style_schema_section_fields)(RMGUI_STYLE_SECTION_COLORS,
+                                                   &count);
+    if (count != (size_t)RMGUI_STYLE_ROLE_COUNT || row < rows ||
+        (size_t)(row - rows) >= count)
+        return -1;
+    return (int)(row - rows);
+}
+
+/* A literal edit of a root colour ends its palette binding: the role keeps
+ * the colour that was typed, not the slot or role it was resolved from. */
+static void release_role_ref(const rmgui_style_field_t *row)
+{
+    int role = role_of_field(row);
+    if (role >= 0)
+        memset(&g.assets.refs.roles[role], 0, sizeof g.assets.refs.roles[role]);
+}
+
 static int edit_variable(int index, int channel, int value)
 {
     const rmgui_style_field_t *row;
@@ -336,6 +363,7 @@ static int edit_variable(int index, int channel, int value)
     }
     if (install_candidate(&candidate) != 0)
         return -1;
+    release_role_ref(row);
     edit_landed();
     return 0;
 }
@@ -362,6 +390,7 @@ static int edit_variable_color(int index, const unsigned char rgba[4])
                                             color);
     if (install_candidate(&candidate) != 0)
         return -1;
+    release_role_ref(g.variable_rows[index]);
     edit_landed();
     return 0;
 }
@@ -682,6 +711,7 @@ int rmgui_showcase_reset(void)
         return -1;
     if (install_candidate(&g.baseline) != 0)
         return -1;
+    g.assets.refs = g.assets.baseline_refs;
     g.edits = 0;
     g.export_status[0] = '\0';
     g.export_bytes = 0;
@@ -785,6 +815,8 @@ int install_scheme(rmgui_style_scheme_t scheme)
     }
     if (install_candidate(&candidate) != 0)
         return -1;
+    memset(&g.assets.refs, 0, sizeof g.assets.refs);
+    memset(&g.assets.baseline_refs, 0, sizeof g.assets.baseline_refs);
     g.baseline = baseline;
     g.scheme = scheme;
     g.export_status[0] = '\0';
@@ -840,17 +872,35 @@ int rmgui_showcase_select_scheme(const char *name)
 int rmgui_showcase_install_text(const char *text, size_t length)
 {
     rmgui_style_snapshot_t decoded;
+    rmgui_style_palette_refs_t refs;
+    rmgui_skin_set_t set;
     char error[RMGUI_STYLE_ERROR_CAP];
+    unsigned stage;
 
     if (!g.ready)
         return -1;
-    if (SHOW(rmgui_style_decode_kdl)(text, length, &decoded, error,
-                               sizeof error) != 0) {
+    /* The document's skins decode into the half no published set borrows, so
+     * a refused document never touches the installed one. */
+    stage = g.assets.declaration_half ^ 1u;
+    error[0] = '\0';
+    if (SHOW(rmgui_style_decode_with_assets_kdl)(
+            text, length, &g.assets.palette, &decoded, &refs,
+            g.assets.declarations[stage], RMGUI_SKIN_MAX_ENTRIES, &set, error,
+            sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "style text was rejected");
         return -1;
     }
     if (install_candidate(&decoded) != 0)
         return -1;
+    g.assets.refs = refs;
+    g.assets.baseline_refs = refs;
+    g.assets.set = set;
+    g.assets.declaration_half = stage;
+    g.assets.bound = 0;
+    /* Sheets a page holds are bound to the new declarations at once; with
+     * none registered the skins stay declared and unbound. */
+    if (g.assets.image_count != 0)
+        (void)assets_bind();
     /* A loaded declaration is what RESET now restores: the page is playing
      * with this style, not with the one it happened to boot with. */
     g.baseline = g.style;
@@ -863,6 +913,71 @@ int rmgui_showcase_install_text(const char *text, size_t length)
     return rmgui_showcase_frame();
 }
 
+/* Re-evaluate the palette-bound root colours of `snapshot` against
+ * `palette`; a snapshot with none is left exactly as it is (applying would
+ * reset its scheme metadata). 0, or -1 with the diagnostic set. */
+static int apply_palette(rmgui_style_snapshot_t *snapshot,
+                         const rmgui_style_palette_t *palette,
+                         const rmgui_style_palette_refs_t *refs)
+{
+    if (assets_ref_count(refs) == 0)
+        return 0;
+    if (SHOW(rmgui_style_palette_apply)(snapshot, palette, refs) != 0) {
+        note_diagnostic("that palette cannot be applied to this declaration");
+        return -1;
+    }
+    return 0;
+}
+
+/* The re-evaluated installed declaration and RESET source, staged in static
+ * storage (two snapshots would overflow one frame) until both succeed. */
+static rmgui_style_snapshot_t staged_style;
+static rmgui_style_snapshot_t staged_baseline;
+
+int style_text_decodes(const char *text, size_t length)
+{
+    rmgui_style_palette_refs_t refs;
+    rmgui_skin_set_t set;
+    char error[RMGUI_STYLE_ERROR_CAP];
+
+    return g.ready &&
+           rmgui_style_decode_with_assets_kdl(
+               text, length, &g.assets.palette, &staged_style, &refs,
+               g.assets.declarations[g.assets.declaration_half ^ 1u],
+               RMGUI_SKIN_MAX_ENTRIES, &set, error, sizeof error) == 0;
+}
+
+int rmgui_showcase_install_palette_text(const char *text, size_t length)
+{
+    rmgui_style_palette_t palette;
+    char error[RMGUI_STYLE_ERROR_CAP];
+
+    if (!g.ready)
+        return -1;
+    error[0] = '\0';
+    if (SHOW(rmgui_style_palette_decode_kdl)(text, length, &palette, error,
+                                             sizeof error) != 0) {
+        note_diagnostic(error[0] != '\0' ? error : "palette text was rejected");
+        return -1;
+    }
+    staged_style = g.style;
+    staged_baseline = g.baseline;
+    if (apply_palette(&staged_style, &palette, &g.assets.refs) != 0 ||
+        apply_palette(&staged_baseline, &palette, &g.assets.baseline_refs) != 0 ||
+        install_candidate(&staged_style) != 0)
+        return -1;
+    g.baseline = staged_baseline;
+    g.assets.palette = palette;
+    g.assets.palette_installed = 1;
+    g.scheme = (rmgui_style_scheme_t)g.style.scheme;
+    g.export_status[0] = '\0';
+    g.export_bytes = 0;
+    g.export_ok = 0;
+    settings_choice_sync(CHOICE_SCHEME);
+    refresh_variables(&g.style);
+    return rmgui_showcase_frame();
+}
+
 const char *rmgui_showcase_diagnostic(void)
 {
     return g.diagnostic;
@@ -871,4 +986,102 @@ const char *rmgui_showcase_diagnostic(void)
 int rmgui_showcase_edit_count(void)
 {
     return g.edits;
+}
+
+/* ------------------------------------------------------------- the sidecar */
+
+int assets_reset(void)
+{
+    memset(&g.assets, 0, sizeof g.assets);
+    return SHOW(rmgui_style_palette_builtin)(RMGUI_STYLE_SCHEME_DEFAULT,
+                                             &g.assets.palette);
+}
+
+int assets_ref_count(const rmgui_style_palette_refs_t *refs)
+{
+    int role;
+    int count = 0;
+
+    for (role = 0; role < (int)RMGUI_STYLE_ROLE_COUNT; ++role)
+        count += refs->roles[role].kind != RMGUI_STYLE_PALETTE_LITERAL;
+    return count;
+}
+
+int assets_active(void)
+{
+    return assets_ref_count(&g.assets.refs) != 0 || g.assets.set.count != 0;
+}
+
+/* Sheet names are the skin grammar's: [a-z][a-z0-9-]{0,38}. */
+static int sheet_name_valid(const char *name)
+{
+    size_t length = strlen(name);
+    size_t i;
+
+    if (length == 0 || length >= RMGUI_SKIN_NAME_CAP ||
+        name[0] < 'a' || name[0] > 'z')
+        return 0;
+    for (i = 1; i < length; ++i) {
+        if (!((name[i] >= 'a' && name[i] <= 'z') ||
+              (name[i] >= '0' && name[i] <= '9') || name[i] == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+int assets_image_add(const char *name, const rmgui_fb_t *sheet)
+{
+    showcase_assets_t *assets = &g.assets;
+    size_t i;
+
+    if (name == NULL || sheet == NULL || !sheet_name_valid(name))
+        return -1;
+    for (i = 0; i < assets->image_count; ++i) {
+        if (strcmp(assets->images[i].name, name) == 0)
+            break;
+    }
+    if (i == assets->image_count) {
+        if (i == SHOWCASE_MAX_IMAGES)
+            return -1;
+        ++assets->image_count;
+    }
+    assets->images[i].name = name;
+    assets->images[i].sheet = sheet;
+    assets->bound = 0; /* a changed sheet table outdates the binding */
+    return 0;
+}
+
+int assets_bind(void)
+{
+    showcase_assets_t *assets = &g.assets;
+    unsigned half = assets->bound_half ^ 1u;
+    char error[RMGUI_STYLE_ERROR_CAP];
+
+    assets->bound = 0;
+    if (assets->set.count == 0)
+        return 0;
+    error[0] = '\0';
+    if (SHOW(rmgui_skin_bind)(&assets->set, assets->images,
+                              assets->image_count, assets->bound_entries[half],
+                              RMGUI_SKIN_MAX_ENTRIES, &assets->binding, error,
+                              sizeof error) != 0) {
+        note_diagnostic(error[0] != '\0' ? error
+                                         : "skins could not be bound to sheets");
+        return -1;
+    }
+    assets->bound_half = half;
+    assets->bound = 1;
+    return 0;
+}
+
+void assets_unbind(void)
+{
+    g.assets.bound = 0;
+    g.assets.image_count = 0;
+    memset(g.assets.images, 0, sizeof g.assets.images);
+}
+
+const rmgui_skin_binding_t *assets_binding(void)
+{
+    return g.assets.bound ? &g.assets.binding : NULL;
 }

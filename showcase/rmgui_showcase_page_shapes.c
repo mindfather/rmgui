@@ -255,9 +255,8 @@ static void paint_shapes(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (!node->visible)
         return;
     if (cell == CELL_VIEWPORT) {
-        rmgui_scroll_paint_colors(&g.fb, rmgui_layout_scroll_state(&g.kernel, sh.viewport_scroll),
-                                  node->clip, g.style.colors.panel, g.style.colors.border,
-                                  g.style.colors.border_strong);
+        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, sh.viewport_scroll),
+                             node->clip, &g.style);
         return;
     }
     if (cell >= CELL_MAP && cell < CELL_MAP + SHAPES) {

@@ -21,6 +21,11 @@ static int scale(int value, int percent)
     return clamp_int(((int64_t)value * percent + 50) / 100);
 }
 
+static int scale_signed(int value, int percent)
+{
+    return value < 0 ? -scale(-value, percent) : scale(value, percent);
+}
+
 static int text_row_height(const rmgui_style_resolved_t *out)
 {
     return clamp_int((int64_t)out->line_height + 2 * (int64_t)out->padding_y + 2);
@@ -198,7 +203,58 @@ static void resolve_tab(const rmgui_style_snapshot_t *style,
     out->min_height = text_row_height(out);
 }
 
-static void resolve_window(const rmgui_style_snapshot_t *style,
+static int resolve_window_parts(const rmgui_style_snapshot_t *style, int percent,
+                                rmgui_style_resolved_t *out)
+{
+    int title = I(WINDOW, title_height);
+    int close = I(WINDOW, close_size), minimize = I(WINDOW, minimize_size);
+    int maximize = I(WINDOW, maximize_size);
+    int close_gap = I(WINDOW, close_gap), minimize_gap = I(WINDOW, minimize_gap);
+    int maximize_gap = I(WINDOW, maximize_gap);
+    out->title_height = title ? scale(title, percent) : out->min_height;
+    out->min_height = out->title_height;
+    out->controls_side = I(WINDOW, controls_side);
+    out->controls_order = I(WINDOW, controls_order);
+    out->close_size = close ? scale(close, percent) : out->title_button_size;
+    out->minimize_size = minimize ? scale(minimize, percent) : out->title_button_size;
+    out->maximize_size = maximize ? scale(maximize, percent) : out->title_button_size;
+    out->close_gap = close_gap < 0 ? out->title_button_gap : scale(close_gap, percent);
+    out->minimize_gap = minimize_gap < 0 ? out->title_button_gap : scale(minimize_gap, percent);
+    out->maximize_gap = maximize_gap < 0 ? out->title_button_gap : scale(maximize_gap, percent);
+    out->title_alignment = I(WINDOW, title_alignment);
+    out->glyph_hover_only = I(WINDOW, glyph_hover_only);
+    out->frame_stroke_width = I(WINDOW, frame_stroke_width)
+        ? scale(I(WINDOW, frame_stroke_width), percent) : 1;
+    out->shadow_offset_x = scale_signed(I(WINDOW, shadow_offset_x), percent);
+    out->shadow_offset_y = scale_signed(I(WINDOW, shadow_offset_y), percent);
+    out->shadow_blur = scale(I(WINDOW, shadow_blur), percent);
+    if (out->shadow_blur > 64) out->shadow_blur = 64;
+    out->shadow_inset = scale_signed(I(WINDOW, shadow_inset), percent);
+    out->shadow_radius = scale(I(WINDOW, shadow_radius), percent);
+    out->shadow = C(WINDOW, shadow);
+    out->title_button_hover = C(WINDOW, title_button_hover);
+    out->title_button_pressed = C(WINDOW, title_button_pressed);
+    out->title_button_disabled = C(WINDOW, title_button_disabled);
+    out->title_button_inactive = C(WINDOW, title_button_inactive);
+    if ((close && out->close_size < 2 * out->title_button_bevel_width) ||
+        (minimize && out->minimize_size < 2 * out->title_button_bevel_width) ||
+        (maximize && out->maximize_size < 2 * out->title_button_bevel_width))
+        return -1;
+    if (title) {
+        int top = (out->title_height - out->line_height) / 2;
+        if (out->title_height < out->line_height ||
+            top + out->close_size > out->title_height ||
+            top + out->minimize_size > out->title_height ||
+            top + out->maximize_size > out->title_height ||
+            out->close_size < 2 * out->title_button_bevel_width ||
+            out->minimize_size < 2 * out->title_button_bevel_width ||
+            out->maximize_size < 2 * out->title_button_bevel_width)
+            return -1;
+    }
+    return 0;
+}
+
+static int resolve_window(const rmgui_style_snapshot_t *style,
                            rmgui_style_states_t states, int percent,
                            rmgui_style_resolved_t *out)
 {
@@ -216,12 +272,12 @@ static void resolve_window(const rmgui_style_snapshot_t *style,
     if (HAS(states, DISABLED)) {
         out->title_highlight = out->title_top = out->title_bottom = C(COLORS, background);
     } else {
-        out->title_highlight = HAS(states, FOCUSED) ? C(WINDOW, title_highlight_focused)
-                                                     : C(WINDOW, title_highlight);
-        out->title_top = HAS(states, FOCUSED) ? C(WINDOW, title_top_focused)
-                                              : C(WINDOW, title_top);
-        out->title_bottom = HAS(states, FOCUSED) ? C(WINDOW, title_bottom_focused)
-                                                 : C(WINDOW, title_bottom);
+        int focused = HAS(states, FOCUSED) && !HAS(states, INACTIVE);
+        out->title_highlight = focused ? C(WINDOW, title_highlight_focused)
+                                      : C(WINDOW, title_highlight);
+        out->title_top = focused ? C(WINDOW, title_top_focused) : C(WINDOW, title_top);
+        out->title_bottom = focused ? C(WINDOW, title_bottom_focused)
+                                   : C(WINDOW, title_bottom);
     }
     out->background = out->title_top;
     out->inner_border = C(WINDOW, inner_border);
@@ -233,6 +289,7 @@ static void resolve_window(const rmgui_style_snapshot_t *style,
     out->text = HAS(states, DISABLED) ? C(WINDOW, text_disabled) : C(WINDOW, text);
     out->text_disabled = C(WINDOW, text_disabled);
     out->min_height = clamp_int((int64_t)out->line_height + out->title_extra_height);
+    return resolve_window_parts(style, percent, out);
 }
 
 static void resolve_context_menu(const rmgui_style_snapshot_t *style,
@@ -284,6 +341,65 @@ static void resolve_chart(const rmgui_style_snapshot_t *style,
     out->text_disabled = token_disabled_ink(style);
 }
 
+static void resolve_progress(const rmgui_style_snapshot_t *style,
+                             rmgui_style_states_t states, int percent,
+                             rmgui_style_resolved_t *out)
+{
+    out->min_length = scale(I(PROGRESS, min_length), percent);
+    out->preferred_length = scale(I(PROGRESS, preferred_length), percent);
+    out->min_thickness = scale(I(PROGRESS, min_thickness), percent);
+    out->preferred_thickness = scale(I(PROGRESS, preferred_thickness), percent);
+    out->border_width = scale(I(PROGRESS, border_width), percent);
+    out->radius = scale(I(PROGRESS, radius), percent);
+    out->padding_x = out->padding_y = scale(I(PROGRESS, padding), percent);
+    out->chunk_length = scale(I(PROGRESS, chunk_length), percent);
+    out->chunk_gap = scale(I(PROGRESS, chunk_gap), percent);
+    out->chunk_cross_size = scale(I(PROGRESS, chunk_cross_size), percent);
+    out->indeterminate_size_pct = I(PROGRESS, indeterminate_size_pct);
+    out->indeterminate_period_ms = (uint16_t)I(PROGRESS, indeterminate_period_ms);
+    out->stripe_period_ms = (uint16_t)I(PROGRESS, stripe_period_ms);
+    out->fill_mode = I(PROGRESS, fill_mode);
+    out->background = C(PROGRESS, track);
+    out->fill = HAS(states, DISABLED) ? C(PROGRESS, fill_disabled) : C(PROGRESS, fill);
+    out->border = C(PROGRESS, border);
+    out->text_disabled = token_disabled_ink(style);
+    out->text = HAS(states, DISABLED) ? out->text_disabled : C(PROGRESS, text);
+    out->min_width = out->min_length;
+    out->min_height = out->min_thickness;
+}
+
+static void resolve_scrollbar(const rmgui_style_snapshot_t *style,
+                              rmgui_style_states_t states, int percent,
+                              rmgui_style_resolved_t *out)
+{
+    out->min_thumb_length = scale(I(SCROLLBAR, min_thumb_length), percent);
+    out->arrow_layout = I(SCROLLBAR, arrow_layout);
+    out->arrow_size = scale(I(SCROLLBAR, arrow_size), percent);
+    out->step_size = scale(I(SCROLLBAR, step_size), percent);
+    out->repeat_delay_ms = (uint16_t)I(SCROLLBAR, repeat_delay_ms);
+    out->repeat_interval_ms = (uint16_t)I(SCROLLBAR, repeat_interval_ms);
+    out->thumb_radius = scale(I(SCROLLBAR, thumb_radius), percent);
+    out->grip_count = I(SCROLLBAR, grip_count);
+    out->grip_length = scale(I(SCROLLBAR, grip_length), percent);
+    out->grip_gap = scale(I(SCROLLBAR, grip_gap), percent);
+    out->track_action = I(SCROLLBAR, track_action);
+    out->background = C(SCROLLBAR, track);
+    out->border = C(SCROLLBAR, border);
+    out->thumb_hover = C(SCROLLBAR, thumb_hover);
+    out->thumb_pressed = C(SCROLLBAR, thumb_pressed);
+    out->thumb_disabled = C(SCROLLBAR, thumb_disabled);
+    out->thumb = HAS(states, DISABLED) ? out->thumb_disabled
+        : HAS(states, PRESSED) ? out->thumb_pressed
+        : HAS(states, HOVER) ? out->thumb_hover : C(SCROLLBAR, thumb);
+    out->arrow = C(SCROLLBAR, arrow);
+    out->arrow_hover = C(SCROLLBAR, arrow_hover);
+    out->arrow_pressed = C(SCROLLBAR, arrow_pressed);
+    out->arrow_disabled = C(SCROLLBAR, arrow_disabled);
+    out->glyph = C(SCROLLBAR, glyph);
+    out->glyph_disabled = C(SCROLLBAR, glyph_disabled);
+    out->grip = C(SCROLLBAR, grip);
+}
+
 int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
                         rmgui_style_class_t class_id, rmgui_style_states_t states,
                         int font_px, int scale_percent,
@@ -305,12 +421,14 @@ int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
     case RMGUI_STYLE_CLASS_WINDOW: text_style = I(WINDOW, text_style); break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: text_style = I(CONTEXT_MENU, text_style); break;
     case RMGUI_STYLE_CLASS_CHART: text_style = I(CHART, axis_text_style); break;
+    case RMGUI_STYLE_CLASS_PROGRESS: text_style = I(PROGRESS, text_style); break;
     default: break;
     }
     text_px = (int64_t)font_px + text_delta(style, text_style);
     if (text_px <= 0 || text_px > INT_MAX)
         return -1;
     result.states = states;
+    result.scale_percent = scale_percent;
     result.text_style = (rmgui_style_text_t)text_style;
     result.font_px = scale((int)text_px, scale_percent);
     if (class_id != RMGUI_STYLE_CLASS_SLIDER)
@@ -323,9 +441,13 @@ int rmgui_style_resolve(const rmgui_style_snapshot_t *style,
     case RMGUI_STYLE_CLASS_LIST_ROW: resolve_list_row(style, states, scale_percent, &result); break;
     case RMGUI_STYLE_CLASS_TEXT_FIELD: resolve_text_field(style, states, scale_percent, &result); break;
     case RMGUI_STYLE_CLASS_TAB: resolve_tab(style, states, scale_percent, &result); break;
-    case RMGUI_STYLE_CLASS_WINDOW: resolve_window(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_WINDOW:
+        if (resolve_window(style, states, scale_percent, &result) != 0) return -1;
+        break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU: resolve_context_menu(style, states, scale_percent, &result); break;
     case RMGUI_STYLE_CLASS_CHART: resolve_chart(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_PROGRESS: resolve_progress(style, states, scale_percent, &result); break;
+    case RMGUI_STYLE_CLASS_SCROLLBAR: resolve_scrollbar(style, states, scale_percent, &result); break;
     case RMGUI_STYLE_CLASS_COUNT: return -1;
     }
     resolve_motion(style, class_id, scale_percent, &result.motion);
@@ -391,7 +513,7 @@ static size_t name_append(char *out, size_t cap, size_t length, const char *text
 size_t rmgui_style_states_name(rmgui_style_states_t states, char *out, size_t cap)
 {
     static const char *const FLAGS[RMGUI_STYLE_STATE_FLAG_COUNT] = {
-        "HOVER", "PRESSED", "FOCUSED", "DISABLED", "SELECTED"
+        "HOVER", "PRESSED", "FOCUSED", "DISABLED", "SELECTED", "DEFAULT", "INACTIVE"
     };
     size_t length = 0;
     unsigned flag;

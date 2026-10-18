@@ -1,4 +1,4 @@
-/* Canonical schema-2 KDL writer and semantic round-trip comparison. */
+/* Canonical schema-3 writer and semantic round-trip comparison. */
 #include "style_internal.h"
 
 #include <stdarg.h>
@@ -76,7 +76,8 @@ static void encode_int_tokens(sink_t *sink, const rmgui_style_snapshot_t *style,
     sink_printf(sink, "\n");
 }
 
-static void encode_colors(sink_t *sink, const rmgui_style_snapshot_t *style)
+static void encode_colors(sink_t *sink, const rmgui_style_snapshot_t *style,
+                          const rmgui_style_palette_refs_t *refs)
 {
     size_t i, count;
     char name[STYLE_NAME_CAP];
@@ -85,7 +86,12 @@ static void encode_colors(sink_t *sink, const rmgui_style_snapshot_t *style)
     sink_printf(sink, "colors {\n");
     for (i = 0; i < count; ++i) {
         sink_printf(sink, "    %s ", dashed(rmgui_style_field_name(&rows[i]), name));
-        encode_value(sink, style, &rows[i]);
+        if (refs != NULL && refs->roles[i].kind == RMGUI_STYLE_PALETTE_SLOT)
+            sink_printf(sink, "base%02x", (unsigned)refs->roles[i].slot);
+        else if (refs != NULL && refs->roles[i].kind == RMGUI_STYLE_PALETTE_ROLE)
+            sink_printf(sink, "role-%s", rmgui__style_role_names[i]);
+        else
+            encode_value(sink, style, &rows[i]);
         sink_printf(sink, "\n");
     }
     sink_printf(sink, "}\n");
@@ -134,24 +140,104 @@ static void encode_template(sink_t *sink, const rmgui_style_snapshot_t *style,
     sink_printf(sink, "}\n");
 }
 
-size_t rmgui_style_encode_kdl(const rmgui_style_snapshot_t *style, char *out,
-                              size_t cap)
+static void write_color(sink_t *sink, rmgui_color_t c)
+{
+    sink_printf(sink, "%u %u %u %u", (unsigned)c.r, (unsigned)c.g, (unsigned)c.b, (unsigned)c.a);
+}
+static void encode_skins(sink_t *sink, const rmgui_skin_set_t *set)
+{
+    size_t i;
+    static const char *const states[] = {"disabled", "pressed", "hover", "selected", "focused", "default"};
+    static const uint8_t bits[] = {RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_DEFAULT};
+    sink_printf(sink, "\nskins {\n");
+    for (i = 0; i < set->count; ++i) {
+        const rmgui_skin_t *s = &set->entries[i];
+        const char *state = "normal";
+        size_t j;
+        for (j = 0; j < sizeof bits / sizeof bits[0]; ++j)
+            if (s->states & bits[j]) state = states[j];
+        if (s->states == RMGUI_STYLE_STATE_INACTIVE) state = "inactive";
+        sink_printf(sink, "    skin %s %s \"%s%s\" sheet=\"%s\" tier=%u {\n",
+            rmgui__skin_target_names[s->target], rmgui__skin_part_names[s->part], state,
+            (s->states & RMGUI_STYLE_STATE_INACTIVE) && s->states != RMGUI_STYLE_STATE_INACTIVE ? "+inactive" : "",
+            s->sheet, (unsigned)s->tier_percent);
+        sink_printf(sink, "        source %d %d %d %d\n", s->source.x, s->source.y, s->source.w, s->source.h);
+        if (s->mode == RMGUI_SKIN_NINE_PATCH)
+            sink_printf(sink, "        insets %u %u %u %u\n        mode nine-patch\n"
+                "        tile-edges %u\n        tile-center %u\n        skip-center %u\n",
+                (unsigned)s->left, (unsigned)s->top, (unsigned)s->right, (unsigned)s->bottom,
+                (unsigned)s->tile_edges, (unsigned)s->tile_center, (unsigned)s->skip_center);
+        else sink_printf(sink, "        mode tile\n");
+        sink_printf(sink, "        tint ");
+        if (s->tint_kind == RMGUI_SKIN_TINT_ROLE) sink_printf(sink, "%s", rmgui__style_role_names[s->tint_role]);
+        else if (s->tint_kind == RMGUI_SKIN_TINT_LITERAL) write_color(sink, s->tint);
+        else sink_printf(sink, "none");
+        sink_printf(sink, "\n    }\n");
+    }
+    sink_printf(sink, "}\n");
+}
+size_t rmgui_style_encode_with_assets_kdl(const rmgui_style_snapshot_t *style,
+                              const rmgui_style_palette_refs_t *refs,
+                              const rmgui_skin_set_t *skins, char *out, size_t cap)
 {
     sink_t sink = {out, cap, 0};
     int section;
     if (out != NULL && cap != 0)
         out[0] = '\0';
-    if (style == NULL)
+    if (style == NULL || rmgui_style_validate(style, NULL, 0) != 0 ||
+        (refs != NULL && !rmgui__style_palette_refs_valid(refs)) ||
+        (skins != NULL && !rmgui__skin_set_valid(skins)))
         return 0;
     sink_printf(&sink, "schema %u\nscheme \"%s\"\n\n",
                 RMGUI_STYLE_SCHEMA_VERSION,
                 rmgui_style_scheme_name((rmgui_style_scheme_t)style->scheme));
     encode_int_tokens(&sink, style, RMGUI_STYLE_SECTION_SPACING);
     encode_int_tokens(&sink, style, RMGUI_STYLE_SECTION_FONT_SIZE_DELTA);
-    encode_colors(&sink, style);
+    encode_colors(&sink, style, refs);
     for (section = (int)RMGUI_STYLE_SECTION_BUTTON;
          section < (int)RMGUI_STYLE_SECTION_COUNT; ++section)
         encode_template(&sink, style, (rmgui_style_section_t)section);
+    if (skins != NULL) encode_skins(&sink, skins);
+    return sink.length;
+}
+
+size_t rmgui_style_encode_kdl(const rmgui_style_snapshot_t *style, char *out, size_t cap)
+{
+    return rmgui_style_encode_with_assets_kdl(style, NULL, NULL, out, cap);
+}
+
+size_t rmgui__style_palette_write(const rmgui_style_palette_t *palette, char *out, size_t capacity)
+{
+    sink_t sink = {out, capacity, 0};
+    size_t i;
+    if (out != NULL && capacity != 0) out[0] = 0;
+    if (!rmgui__style_palette_valid(palette)) return 0;
+    sink_printf(&sink, "schema 3\npalette {\n");
+    for (i = 0; i < 16; ++i) {
+        sink_printf(&sink, "    base%02x ", (unsigned)i);
+        write_color(&sink, palette->base[i]);
+        sink_printf(&sink, "\n");
+    }
+    if (palette->role_mask) {
+        sink_printf(&sink, "    roles {\n");
+        for (i = 0; i < RMGUI_STYLE_ROLE_COUNT; ++i) if (palette->role_mask & (1u << i)) {
+            sink_printf(&sink, "        %s ", rmgui__style_role_names[i]);
+            write_color(&sink, rmgui__style_palette_role(palette, i));
+            sink_printf(&sink, "\n");
+        }
+        sink_printf(&sink, "    }\n");
+    }
+    if (palette->syntax_mask) {
+        sink_printf(&sink, "    syntax {\n");
+        for (i = 1; i < RMGUI_STYLE_SYNTAX_COUNT; ++i) if (palette->syntax_mask & (1u << i)) {
+            sink_printf(&sink, "        %s ", rmgui__style_syntax_names[i]);
+            write_color(&sink, palette->syntax[i]);
+            sink_printf(&sink, "\n");
+        }
+        sink_printf(&sink, "    }\n");
+    }
+    sink_printf(&sink, "}\n");
     return sink.length;
 }
 

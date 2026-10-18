@@ -8,6 +8,7 @@
 #include "fb.h"
 #include "geom.h"
 #include "input.h"
+#include "style.h"
 
 /* Axes along which content may move. */
 typedef enum { RMGUI_SCROLL_AXES_X, RMGUI_SCROLL_AXES_Y, RMGUI_SCROLL_AXES_BOTH } rmgui_scroll_axes_t;
@@ -23,12 +24,29 @@ enum {
     RMGUI_SCROLL_WHEEL_STEP = 30
 };
 
-/* A bar's half-open track and thumb, and its pointer capture state. An empty
- * track has zero dimensions and cannot be dragged. */
+/* Independent half-open scrollbar hit regions; NONE means no held part. */
+typedef enum {
+    RMGUI_SCROLL_PART_NONE, RMGUI_SCROLL_PART_TRACK_BEFORE,
+    RMGUI_SCROLL_PART_TRACK_AFTER, RMGUI_SCROLL_PART_THUMB,
+    RMGUI_SCROLL_PART_DECREMENT, RMGUI_SCROLL_PART_INCREMENT
+} rmgui_scroll_part_t;
+/* Reserve both arrows at opposite ends, together at the start/end, or none. */
+typedef enum { RMGUI_SCROLL_ARROWS_NONE, RMGUI_SCROLL_ARROWS_BOTH,
+               RMGUI_SCROLL_ARROWS_START, RMGUI_SCROLL_ARROWS_END }
+               rmgui_scroll_arrows_t;
+/* Track press either jumps into a thumb drag or pages once without repeat. */
+typedef enum { RMGUI_SCROLL_TRACK_JUMP,
+               RMGUI_SCROLL_TRACK_PAGE } rmgui_scroll_track_action_t;
+
+/* A bar's half-open thumb lane, thumb and separate arrow rectangles.
+ * Layout owns geometry; input/step own capture and remaining repeat delay. */
 typedef struct {
     rmgui_rect_t track, thumb;
     int drag_anchor;
     uint8_t dragging;
+    rmgui_rect_t decrement, increment;
+    uint16_t repeat_ms; /* Remaining delay; zero while repeat is inactive. */
+    uint8_t hover, pressed; /* rmgui_scroll_part_t */
 } rmgui_scroll_bar_t;
 
 /* The owner supplies key (0 for host panes), axes, visibility and a scale in
@@ -42,6 +60,10 @@ typedef struct {
     int offset_x, offset_y;
     int content_w, content_h, viewport_w, viewport_h;
     rmgui_scroll_bar_t horizontal, vertical;
+    /* Borrowed, immutable geometry/repeat declaration; NULL uses builtin.
+     * Must outlive state use; replace only before layout, never concurrently. */
+    const rmgui_style_snapshot_t *style;
+    uint8_t states; /* Host-owned DISABLED only; all other bits must be zero. */
 } rmgui_scroll_t;
 
 /* Lay out both bars against the full outer rectangle and the natural content
@@ -62,9 +84,13 @@ int rmgui_scroll_set_offset(rmgui_scroll_t *self, rmgui_scroll_axes_t axis, int 
 /* Apply one wheel or pointer event. Wheel detents move both enabled axes
  * independently, with positive detents increasing offsets. A changed result
  * reports Y's offset if Y moved, otherwise X's; clients needing both read
- * the state. Bar pointer presses capture, moves drag, release/leave end capture.
+ * the state. A pointer may capture one bar, either a thumb or a pressed part.
+ * Arrow presses step immediately and start a host-driven repeat countdown.
+ * Moving outside the held arrow pauses repeat and resets its initial delay.
+ * Release/leave/disabled or disappearing geometry cancel capture. An endpoint
+ * arrow or disabled inside press is consumed as REFUSED without capture.
  * A press or move that leaves a captured thumb on the same pixel leaves the
- * offset unchanged.
+ * offset unchanged; the original drag anchor is retained.
  * NULL inputs and unrelated events return an all-zero result. */
 rmgui_input_result_t rmgui_scroll_input(rmgui_scroll_t *self, const rmgui_input_t *in);
 
@@ -72,12 +98,19 @@ rmgui_input_result_t rmgui_scroll_input(rmgui_scroll_t *self, const rmgui_input_
  * their shared corner remains untouched. NULL pointers paint nothing. */
 void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip);
 
-/* Paint both bars with caller-supplied track, outline and thumb colours.
- * A scheme uses panel/border/border_strong for these roles; a resolved text
- * field uses background/border/text_disabled. Geometry and clipping match
- * rmgui_scroll_paint; NULL paints nothing. */
-void rmgui_scroll_paint_colors(rmgui_fb_t *fb, const rmgui_scroll_t *self,
-                               rmgui_rect_t clip, rmgui_color_t track,
-                               rmgui_color_t outline, rmgui_color_t thumb);
+/* Paint current parts without re-layout using a SCROLLBAR record resolved
+ * at self.scale_percent from the same snapshot as self.style (NULL=builtin).
+ * Local colour overrides are permitted. Hover/pressed/endpoint-disabled
+ * states are selected per part; NULL required pointers paint nothing. */
+void rmgui_scroll_paint_styled(rmgui_fb_t *fb, const rmgui_scroll_t *self,
+                              rmgui_rect_t clip,
+                              const rmgui_style_resolved_t *rs);
+
+/* Advance a held arrow's repeat countdown by dt_ms, with arithmetic catch-up
+ * and saturated offsets. Returns 1 if countdown or offset changes, otherwise
+ * 0 (including NULL, dt=0 or no eligible arrow). At an endpoint repeat stops
+ * but capture remains until release. Fixed-state time partitions are equal;
+ * no timer, allocation or loop per elapsed interval is performed. */
+int rmgui_scroll_step(rmgui_scroll_t *self, uint16_t dt_ms);
 
 #endif /* RMGUI_SCROLL_H */

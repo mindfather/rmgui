@@ -1286,10 +1286,7 @@ int rmgui_showcase_paste_text(const char *text, size_t length)
     if (g.focus_target == TARGET_VALUE || g.focus_target == TARGET_EXHIBIT ||
         (g.focus_target == TARGET_LIVE &&
          live_class() == RMGUI_STYLE_CLASS_TEXT_FIELD)) {
-        rmgui_style_snapshot_t decoded;
-        char error[RMGUI_STYLE_ERROR_CAP];
-        if (rmgui_style_decode_kdl(text, length, &decoded, error,
-                                   sizeof error) != 0) {
+        if (!style_text_decodes(text, length)) {
             rmgui_showcase_text(text);
             return 0;
         }

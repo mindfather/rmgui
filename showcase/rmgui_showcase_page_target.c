@@ -307,10 +307,8 @@ static int users_window(rmgui_rect_t r, rmgui_window_frame_window_t *w)
     rmgui_style_resolved_t rs;
     int tw = title_w("Users");
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
-        SHOW(rmgui_window_frame_arrange)(&rs, r, tw, w) != 0)
+        SHOW(rmgui_window_frame_arrange)(&rs, r, tw, FRAME_FLAGS_BARE, 0, w) != 0)
         return -1;
-    (void)SHOW(rmgui_window_frame_remove_control)(w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, tw);
-    (void)rmgui_window_frame_remove_control(w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE, tw);
     return 0;
 }
 
@@ -503,9 +501,11 @@ static int chrome(const char *title, int pads[4])
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
-    floor = SHOW(rmgui_window_frame_measure)(&rs, title_w(title), (rmgui_size_t){1, 1});
+    floor = SHOW(rmgui_window_frame_measure)(&rs, title_w(title), (rmgui_size_t){1, 1},
+                                             FRAME_FLAGS_STANDARD);
     frame = (rmgui_rect_t){0, 0, floor.w, floor.h};
-    if (rmgui_window_frame_arrange(&rs, frame, title_w(title), &w) != 0)
+    if (rmgui_window_frame_arrange(&rs, frame, title_w(title), FRAME_FLAGS_STANDARD, 0,
+                                   &w) != 0)
         return -1;
     pads[0] = w.content.x;
     pads[1] = w.content.y;
@@ -567,7 +567,7 @@ static int add_users(int parent)
     size.w = dpx(ROW_PAD) + dpx(AVATAR) + dpx(NAME_GAP) + names + dpx(ROW_PAD);
     size.w = size.w > dpx(ROWS_MIN_W) ? size.w : dpx(ROWS_MIN_W);
     size.h = USERS * row_h();
-    size = rmgui_window_frame_measure(&rs, title_w("Users"), size);
+    size = rmgui_window_frame_measure(&rs, title_w("Users"), size, FRAME_FLAGS_STANDARD);
     node.preferred_w = size.w;
     node.preferred_h = size.h;
     if (size_layer(size.w, size.h) != 0)
@@ -777,7 +777,7 @@ static void paint_chrome(rmgui_fb_t *fb, const rmgui_window_frame_window_t *w, r
         return;
     rmgui_fb_fill_rect(fb, rmgui_rect_intersect(w->frame, clip),
                        with_alpha(g.style.colors.panel, 255));
-    SHOW(rmgui_window_frame_paint)(fb, &g.font, &rs, w, clip, title);
+    SHOW(rmgui_window_frame_paint)(fb, &g.font, &rs, w, clip, title, NULL);
 }
 
 static void paint_toolbar(const rmgui_layout_snapshot_node_t *node)
@@ -786,10 +786,8 @@ static void paint_toolbar(const rmgui_layout_snapshot_node_t *node)
     rmgui_window_frame_window_t w;
     int tw = title_w("Tools");
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
-        rmgui_window_frame_arrange(&rs, node->rect, tw, &w) != 0)
+        rmgui_window_frame_arrange(&rs, node->rect, tw, FRAME_FLAGS_BARE, 0, &w) != 0)
         return;
-    (void)rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, tw);
-    (void)rmgui_window_frame_remove_control(&w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE, tw);
     paint_chrome(&g.fb, &w, node->clip, "Tools");
 }
 

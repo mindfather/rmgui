@@ -1,0 +1,114 @@
+#ifndef RMGUI_SKIN_H
+#define RMGUI_SKIN_H
+
+#include "style.h"
+#include "style_palette.h"
+#include "fb.h"
+#include "geom.h"
+
+/* Sheet identifiers occupy at most 39 lowercase ASCII kebab-case bytes. */
+#define RMGUI_SKIN_NAME_CAP 40u
+/* Maximum number of declarations in a set. */
+#define RMGUI_SKIN_MAX_ENTRIES 256u
+/* Independent skin targets; values do not index style classes. */
+typedef enum {
+    RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_TARGET_DROPDOWN,
+    RMGUI_SKIN_TARGET_SLIDER, RMGUI_SKIN_TARGET_CHOICE,
+    RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_TARGET_TEXT_FIELD,
+    RMGUI_SKIN_TARGET_TAB, RMGUI_SKIN_TARGET_WINDOW,
+    RMGUI_SKIN_TARGET_CONTEXT_MENU,
+    RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_TARGET_SCROLLBAR,
+    RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_TARGET_BACKDROP,
+    RMGUI_SKIN_TARGET_COUNT
+} rmgui_skin_target_t;
+/* Replaceable visual parts; text/selection marks remain element-owned. */
+typedef enum {
+    RMGUI_SKIN_PART_FACE, RMGUI_SKIN_PART_BODY, RMGUI_SKIN_PART_CARD,
+    RMGUI_SKIN_PART_TITLE, RMGUI_SKIN_PART_TRACK, RMGUI_SKIN_PART_FILL,
+    RMGUI_SKIN_PART_THUMB, RMGUI_SKIN_PART_INDICATOR,
+    RMGUI_SKIN_PART_DECREMENT, RMGUI_SKIN_PART_INCREMENT,
+    RMGUI_SKIN_PART_CLOSE, RMGUI_SKIN_PART_MINIMIZE,
+    RMGUI_SKIN_PART_MAXIMIZE, RMGUI_SKIN_PART_RESTORE,
+    RMGUI_SKIN_PART_CLOSE_GLYPH, RMGUI_SKIN_PART_MINIMIZE_GLYPH,
+    RMGUI_SKIN_PART_MAXIMIZE_GLYPH, RMGUI_SKIN_PART_RESTORE_GLYPH,
+    RMGUI_SKIN_PART_STRIPES, RMGUI_SKIN_PART_COUNT
+} rmgui_skin_part_t;
+/* Nine-patch uses physical source insets; tile repeats the full source. */
+typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;
+/* None uses opaque white; literal and role multiply straight RGBA channels. */
+typedef enum { RMGUI_SKIN_TINT_NONE, RMGUI_SKIN_TINT_LITERAL,
+               RMGUI_SKIN_TINT_ROLE } rmgui_skin_tint_kind_t;
+/* Immutable declaration. Source/insets are physical tier pixels (tier is
+ * 100, 150 or 200). States contain one interaction bit plus optional INACTIVE.
+ * Tile rejects insets and patch flags; STRIPES requires tile. */
+typedef struct {
+    char sheet[RMGUI_SKIN_NAME_CAP];
+    rmgui_rect_t source;
+    uint16_t left, top, right, bottom;
+    uint16_t tier_percent;
+    uint8_t target, part, states, mode;
+    uint8_t tile_edges, tile_center, skip_center;
+    uint8_t tint_kind, tint_role;
+    rmgui_color_t tint;
+} rmgui_skin_t;
+/* Borrowed declarations sorted uniquely by target,part,states,tier_percent. */
+typedef struct { const rmgui_skin_t *entries; size_t count; } rmgui_skin_set_t;
+/* Named borrowed tight RGBA sheet; neither header nor pixels are modified. */
+typedef struct {
+    const char *name;
+    const rmgui_fb_t *sheet;
+} rmgui_skin_image_t;
+/* Parallel bound entry borrowing declaration and read-only sheet. */
+typedef struct {
+    const rmgui_skin_t *declaration;
+    const rmgui_fb_t *sheet;
+} rmgui_skin_bound_t;
+/* Borrowed immutable bound table; keep entries, declarations and sheets alive
+ * until every resolved style using this binding is retired. */
+struct rmgui_skin_binding {
+    const rmgui_skin_bound_t *entries;
+    size_t count;
+};
+
+/* Validate sorted declarations, unique image names and source bounds, then
+ * bind without allocation. Returns 0/-1; out is unchanged on error, scratch
+ * unspecified. Scratch must not alias a published binding. Sheets are borrowed
+ * read-only and must not alias painting destination storage. */
+int rmgui_skin_bind(const rmgui_skin_set_t *set,
+                    const rmgui_skin_image_t *images, size_t image_count,
+                    rmgui_skin_bound_t *scratch, size_t capacity,
+                    rmgui_skin_binding_t *out, char *error, size_t error_cap);
+/* Ordinary resolution plus borrowed skin binding/colour roles. NULL skins is
+ * semantically plain resolution. Returns 0/-1 with out unchanged on error. */
+int rmgui_style_resolve_with_skins(const rmgui_style_snapshot_t *snapshot,
+                    const rmgui_skin_binding_t *skins,
+                    rmgui_style_class_t class_id, rmgui_style_states_t states,
+                    int font_px, int scale_percent,
+                    rmgui_style_resolved_t *out);
+/* Paint exact normalized target/part/state with nearest permitted tier. Never
+ * inherit another state/part. Return 1 for present skin (even transparent),
+ * 0 for no match, NULL inputs or empty dst/clip. Origin is absolute device px;
+ * no allocation or procedural fallback is performed. */
+int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                    rmgui_skin_target_t target, rmgui_skin_part_t part,
+                    rmgui_style_states_t states, rmgui_rect_t dst,
+                    rmgui_rect_t clip, int origin_x, int origin_y);
+/* Unified schema-2/3 decode. Palette requires refs_out. Skin output and scratch
+ * are required together to accept skins; empty skins permits zero capacity.
+ * Returns 0/-1; snapshot/refs/set unchanged on failure, scratch unspecified.
+ * Scratch must not alias an active declaration set. No sheets are loaded. */
+int rmgui_style_decode_with_assets_kdl(const char *text, size_t length,
+                    const rmgui_style_palette_t *palette,
+                    rmgui_style_snapshot_t *out,
+                    rmgui_style_palette_refs_t *refs_out,
+                    rmgui_skin_t *skin_scratch, size_t skin_capacity,
+                    rmgui_skin_set_t *skins_out,
+                    char *error, size_t error_cap);
+/* Canonical schema-3 export preserving role identities and sorted declarations.
+ * NULL refs/skins mean none. Return required bytes excluding NUL, or 0 for
+ * invalid input; a supplied buffer receives a NUL-terminated prefix. */
+size_t rmgui_style_encode_with_assets_kdl(const rmgui_style_snapshot_t *snapshot,
+                    const rmgui_style_palette_refs_t *refs,
+                    const rmgui_skin_set_t *skins,
+                    char *out, size_t capacity);
+#endif

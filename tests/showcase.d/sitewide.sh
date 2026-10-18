@@ -223,25 +223,34 @@ receipt_has "$f" 1 "^rmgui-showcase: VAR index=$sw_row field=tab\\.hover-glow-bl
     ! cmp -s "$out/sw-edit-base-0.raw" "$out/sw-edit-base-300.raw" ||
     fail "sw-edit: hover-glow-blur 0 set in the inspector did not remove the tab's glow"
 
-# sw-9 builtin: `schema 2` alone decodes over the builtin, so --style of it
-# runs the builtin declaration, whose TAB declares no motion: a hovered tab
-# takes no slot, never wakes the host and paints the same bytes at +0 and
-# +300, while the default run's export carries the preset's TAB motion.
-# Catches motion hardcoded in the host rather than authored by the style,
-# and a preset missing from the starting declaration.
-printf 'schema 2\n' > "$out/sw-builtin.kdl"
-f=$out/sw-builtin.txt
-show sw-builtin --style "$out/sw-builtin.kdl" --pointer "$sw_tab" --receipt \
-    --sheet "$out/sw-builtin-0.raw" --advance 300 --receipt --sheet "$out/sw-builtin-300.raw" \
-    --export --export-text "$out/sw-builtin-export.kdl" || fail "sw-builtin did not run"
+# sw-9 builtin: `schema 2` alone and `schema 3` alone decode over the
+# builtin, so --style of either runs the builtin declaration, whose TAB
+# declares no motion: a hovered tab takes no slot, never wakes the host and
+# paints the same bytes at +0 and +300, while the default run's export
+# carries the preset's TAB motion. Every export is written as schema 3, the
+# compatible schema 2 input included. Catches motion hardcoded in the host
+# rather than authored by the style, a preset missing from the starting
+# declaration, a schema 2 document refused or a schema 3 document that
+# decodes differently, and an export that still names schema 2.
 show sw-preset --export --export-text "$out/sw-preset-export.kdl" || fail "sw-preset did not run"
-[ "$(sw_tab_field "$out/sw-builtin-export.kdl" hover-glow-blur)" = 0 ] &&
-    [ "$(sw_tab_field "$out/sw-builtin-export.kdl" press-pop-scale-pct)" = 100 ] &&
-    [ "$(sw_tab_field "$out/sw-preset-export.kdl" hover-glow-blur)" = 6 ] &&
+for sw_schema in 2 3; do
+    printf 'schema %s\n' "$sw_schema" > "$out/sw-builtin-$sw_schema.kdl"
+    f=$out/sw-builtin-$sw_schema.txt
+    show "sw-builtin-$sw_schema" --style "$out/sw-builtin-$sw_schema.kdl" --pointer "$sw_tab" --receipt \
+        --sheet "$out/sw-builtin-0.raw" --advance 300 --receipt --sheet "$out/sw-builtin-300.raw" \
+        --export --export-text "$out/sw-builtin-export-$sw_schema.kdl" ||
+        fail "sw-builtin: --style of a schema $sw_schema document did not run"
+    [ "$(sw_tab_field "$out/sw-builtin-export-$sw_schema.kdl" hover-glow-blur)" = 0 ] &&
+        [ "$(sw_tab_field "$out/sw-builtin-export-$sw_schema.kdl" press-pop-scale-pct)" = 100 ] &&
+        [ "$(sw_anims "$f" 1 active)" = 0 ] && [ "$(sw_anims "$f" 2 active)" = 0 ] &&
+        [ "$(sw_anims "$f" 2 wake)" = 0 ] &&
+        receipt_has "$f" 2 '^rmgui-showcase: CLOCK clock=300 wake=0 ' &&
+        cmp -s "$out/sw-builtin-0.raw" "$out/sw-builtin-300.raw" &&
+        [ "$(sed -n '1p' "$out/sw-builtin-export-$sw_schema.kdl")" = 'schema 3' ] ||
+        fail "sw-builtin: under the builtin declaration (schema $sw_schema) a hovered tab animated, or the export does not start schema 3"
+done
+[ "$(sw_tab_field "$out/sw-preset-export.kdl" hover-glow-blur)" = 6 ] &&
     [ "$(sw_tab_field "$out/sw-preset-export.kdl" press-pop-scale-pct)" = 104 ] &&
-    [ "$(sw_anims "$f" 1 active)" = 0 ] && [ "$(sw_anims "$f" 2 active)" = 0 ] &&
-    [ "$(sw_anims "$f" 2 wake)" = 0 ] &&
-    receipt_has "$f" 2 '^rmgui-showcase: CLOCK clock=300 wake=0 ' &&
-    cmp -s "$out/sw-builtin-0.raw" "$out/sw-builtin-300.raw" ||
-    fail "sw-builtin: under the builtin declaration a hovered tab animated, or the preset is not the starting declaration"
+    [ "$(sed -n '1p' "$out/sw-preset-export.kdl")" = 'schema 3' ] ||
+    fail "sw-builtin: the preset is not the starting declaration, or its export does not start schema 3"
 rm -f "$out"/sw-*.raw

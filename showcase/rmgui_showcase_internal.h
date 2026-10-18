@@ -62,6 +62,13 @@ _Static_assert((int64_t)SHEET_MIN_W * SCALE_MAX_PERCENT <= (int64_t)SHEET_MAX_W 
 /* The sheet resolves at one font size, SHEET_FONT_PX logical (the body
  * font); rmgui_style_resolve scales it and body_px() is its device size. */
 #define SHEET_FONT_PX 16
+/* The caption controls and capability a standard framed window is arranged
+ * and measured with: close, minimize and resize bands, no maximize. */
+#define FRAME_FLAGS_STANDARD                                              \
+    (RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |             \
+     RMGUI_WINDOW_FRAME_RESIZABLE)
+/* The same window with its close and minimize controls omitted. */
+#define FRAME_FLAGS_BARE RMGUI_WINDOW_FRAME_RESIZABLE
 
 #define MARGIN 8
 #define TAB_H 28
@@ -250,7 +257,7 @@ typedef struct {
  * page. Page numbers are global; each bank fits one rmgui_tab_t.
  */
 typedef enum { BANK_ELEMENTS, BANK_LIBRARY, BANK_COUNT } bank_t;
-#define BANK_ELEMENTS_PAGE_COUNT 13
+#define BANK_ELEMENTS_PAGE_COUNT 15
 _Static_assert(BANK_ELEMENTS_PAGE_COUNT > 0 &&
                    BANK_ELEMENTS_PAGE_COUNT <= RMGUI_TAB_MAX &&
                    RMGUI_SHOWCASE_PAGE_COUNT > BANK_ELEMENTS_PAGE_COUNT &&
@@ -408,6 +415,39 @@ typedef enum {
     TARGET_EXHIBIT,
     TARGET_HOST
 } target_t;
+
+/* Images a document's skins can name: the sheets pages register with
+ * assets_image_add while they hold them. */
+#define SHOWCASE_MAX_IMAGES 16
+
+/*
+ * The sidecar of the installed declaration: what a plain snapshot cannot
+ * carry. `palette` is the palette every role reference decodes and applies
+ * against (`palette_installed` once a document replaced the builtin DEFAULT
+ * mapping); `refs` the identity of each of the eleven root colours of
+ * g.style and `baseline_refs` the same for g.baseline. `set` is the
+ * declared skin table, sorted, borrowed from `declarations[declaration_half]`;
+ * a new document decodes into the other half and swaps only on success, so
+ * the published set is never written. `images` are the sheets pages
+ * registered; `binding` (valid while `bound`) is the table assets_bind built
+ * from them in `bound_entries[bound_half]`, rebuilt into the other half so a
+ * binding is never rebuilt over its own storage.
+ */
+typedef struct {
+    rmgui_style_palette_t palette;
+    int palette_installed;
+    rmgui_style_palette_refs_t refs;
+    rmgui_style_palette_refs_t baseline_refs;
+    rmgui_skin_t declarations[2][RMGUI_SKIN_MAX_ENTRIES];
+    rmgui_skin_set_t set;
+    unsigned declaration_half;
+    rmgui_skin_image_t images[SHOWCASE_MAX_IMAGES];
+    size_t image_count;
+    rmgui_skin_bound_t bound_entries[2][RMGUI_SKIN_MAX_ENTRIES];
+    rmgui_skin_binding_t binding;
+    unsigned bound_half;
+    int bound;
+} showcase_assets_t;
 
 struct showcase_state {
     int ready;
@@ -626,6 +666,8 @@ struct showcase_state {
     uint32_t arranged_key;
     uint32_t text_keys[RMGUI_LAYOUT_MAX_NODES];
 
+    showcase_assets_t assets;
+
     char line[RMGUI_SHOWCASE_LINE_CAP];
 };
 
@@ -768,11 +810,23 @@ extern const named_t STYLE_STATE_NAMES[RMGUI_STYLE_STATE_FLAG_COUNT];
 extern const named_t STYLE_TEXT_NAMES[RMGUI_STYLE_TEXT_COUNT];
 extern const named_t STYLE_SPRING_NAMES[RMGUI_STYLE_SPRING_COUNT];
 extern const named_t TAB_FOCUS_NAMES[2];
-extern const named_t WINDOW_FRAME_CONTROL_NAMES[3];
+extern const named_t WINDOW_FRAME_CONTROL_NAMES[5];
 extern const named_t WINDOW_FRAME_KIND_NAMES[2];
 extern const named_t WINDOW_FRAME_PART_NAMES[10];
+extern const named_t PROGRESS_MODE_NAMES[2];
+extern const named_t PROGRESS_ORIENTATION_NAMES[2];
+extern const named_t PROGRESS_FILL_NAMES[3];
+extern const named_t SCROLL_PART_NAMES[6];
+extern const named_t SCROLL_ARROWS_NAMES[4];
+extern const named_t SCROLL_TRACK_ACTION_NAMES[2];
+extern const named_t SKIN_TARGET_NAMES[RMGUI_SKIN_TARGET_COUNT];
+extern const named_t SKIN_PART_NAMES[RMGUI_SKIN_PART_COUNT];
+extern const named_t SKIN_MODE_NAMES[2];
+extern const named_t SKIN_TINT_NAMES[3];
+extern const named_t STYLE_COLOR_ROLE_NAMES[RMGUI_STYLE_ROLE_COUNT];
+extern const named_t STYLE_PALETTE_REF_KIND_NAMES[3];
 /* Every public value macro, in name order. */
-#define LIMIT_ROWS 61
+#define LIMIT_ROWS 69
 extern const limit_t LIMITS[LIMIT_ROWS];
 
 /* One root hook table per page. BUTTON composes CLASS_PAGE's live contract;
@@ -780,7 +834,8 @@ extern const limit_t LIMITS[LIMIT_ROWS];
 extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t BUTTON_PAGE, DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE,
     SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE, MOTION_PAGE, EFFECTS_PAGE,
-    BACKDROPS_PAGE, CHARTS_PAGE, DOCKING_PAGE, IMAGES_PAGE;
+    BACKDROPS_PAGE, CHARTS_PAGE, DOCKING_PAGE, IMAGES_PAGE, PROGRESS_PAGE,
+    SKINS_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role
@@ -1021,6 +1076,38 @@ int scheme_modified(void);
  */
 int install_preset(void);
 const rmgui_style_snapshot_t *preset_declaration(void);
+/*
+ * The sidecar (g.assets). assets_reset starts it empty with the builtin
+ * DEFAULT palette mapping: 0, or -1 when that mapping is refused.
+ * assets_ref_count is how many of the eleven root colours `refs` binds to a
+ * palette slot or role; assets_active is 1 when the installed declaration
+ * binds any or declares skins, which is exactly when export must use the
+ * asset codec to keep them.
+ *
+ * assets_image_add registers a borrowed sheet under `name` (lowercase
+ * kebab-case, at most RMGUI_SKIN_NAME_CAP - 1 bytes, replacing an earlier
+ * sheet of that name): 0, or -1 when the name is invalid or the table is
+ * full. `name` and the sheet's header and pixels must stay alive until
+ * assets_unbind. assets_bind binds the declared skins to the registered
+ * sheets: 0 and assets_binding() is then the table every resolve() consults;
+ * -1 with the diagnostic set and no binding when a declared sheet is missing
+ * or invalid. A document that declares no skins binds nothing and returns 0.
+ * Registering a sheet outdates the binding until the next assets_bind.
+ * assets_unbind drops the binding and every registered sheet, and must run
+ * before the owner frees one. assets_binding is NULL while nothing is bound.
+ */
+int assets_reset(void);
+int assets_ref_count(const rmgui_style_palette_refs_t *refs);
+int assets_active(void);
+int assets_image_add(const char *name, const rmgui_fb_t *sheet);
+int assets_bind(void);
+void assets_unbind(void);
+const rmgui_skin_binding_t *assets_binding(void);
+/* 1 when `text` decodes, with the active palette, as a complete schema-2 or
+ * schema-3 declaration (role references and skins included); nothing is
+ * installed or changed. The paste path asks it before routing text to a
+ * control. */
+int style_text_decodes(const char *text, size_t length);
 
 /* rmgui_showcase_pages.c */
 int build_page(void);
@@ -1186,6 +1273,11 @@ rmgui_rect_t node_clip(size_t index);
 void paint_frame(const rmgui_style_snapshot_t *style);
 void paint_whole(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
+/* Paint `scroll` as every scroll pane of the sheet has always painted: the
+ * builtin SCROLLBAR geometry, the panel, border and border_strong tokens of
+ * `style` as track, outline and thumb. NULL `scroll` paints nothing. */
+void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
+                          const rmgui_style_snapshot_t *style);
 
 /*
  * rmgui_showcase_anim.c. The motion store: elements whose authored motion

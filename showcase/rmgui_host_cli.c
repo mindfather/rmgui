@@ -424,7 +424,7 @@ static int pointer_step(int x, int y)
     return 0;
 }
 
-/* Raw schema-2 KDL, exactly the bytes the page offers for download. */
+/* Raw schema-3 KDL, exactly the bytes the page offers for download. */
 static int write_export(const char *path)
 {
     const char *text = rmgui_showcase_export_text();
@@ -445,9 +445,11 @@ static int write_export(const char *path)
     return fclose(out) == 0 ? 0 : -1;
 }
 
-/* Hand a declaration to the page, which is what the browser file-pick path
- * does with the bytes it reads: the decode happens in C, never in the shim. */
-static int load_style(const char *path)
+/* Hand a document to the page through `install`, which is what the browser
+ * file-pick path does with the bytes it reads: the decode happens in C, never
+ * in the shim. */
+static int load_text(const char *path,
+                     int (*install)(const char *text, size_t length))
 {
     char *text;
     size_t got;
@@ -469,7 +471,7 @@ static int load_style(const char *path)
     }
     (void)fclose(in);
     text[got] = '\0';
-    result = rmgui_showcase_install_text(text, got);
+    result = install(text, got);
     free(text);
     return result;
 }
@@ -629,6 +631,13 @@ static void receipt(void)
     (void)snprintf(line, sizeof line, "IMPORT serial=%u",
                    rmgui_showcase_import_serial());
     emit(line);
+    (void)snprintf(line, sizeof line, "PALETTE %s",
+                   rmgui_showcase_palette_line());
+    emit(line);
+    for (i = 0; rmgui_showcase_role_line(i) != NULL; ++i) {
+        (void)snprintf(line, sizeof line, "ROLE %s", rmgui_showcase_role_line(i));
+        emit(line);
+    }
     (void)snprintf(line, sizeof line, "INPUT %s", rmgui_showcase_input_line());
     emit(line);
     (void)snprintf(line, sizeof line, "SETTINGS %s",
@@ -696,7 +705,8 @@ static void usage(void)
             "                      [--drag FROM TO] [--key [shift+][ctrl+]NAME]\n"
             "                      [--mods MODS] [--text STRING] [--receipt] [--exhibits]\n"
             "                      [--exposure] [--sheet PATH]\n"
-            "                      [--style PATH] [--scheme NAME] [--font CLASS]\n"
+            "                      [--style PATH] [--palette PATH] [--scheme NAME]\n"
+            "                      [--font CLASS]\n"
             "                      [--font-family CLASS=FONT] [--group N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
@@ -731,7 +741,10 @@ static void usage(void)
             "colour scheme, as Settings > INTERFACE > Colour scheme does:");
     for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
         fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
-    fprintf(stderr, ".\n--font sets the interface, every sheet surface's measure and\n"
+    fprintf(stderr, ".\n--style loads schema-2 or schema-3 KDL against the active\n"
+                    "palette; --palette installs a palette document and re-evaluates\n"
+                    "the palette-bound root colours of the loaded style.\n"
+                    "--font sets the interface, every sheet surface's measure and\n"
                     "paint, in the font assigned to one generic class, as Settings >\n"
                     "INTERFACE > Interface font does:");
     for (i = 0; (name = rmgui_showcase_font_class_name(i)) != NULL; ++i)
@@ -973,8 +986,12 @@ int main(int argc, char **argv)
                 return fail("frame after --var");
         } else if (strcmp(arg, "--style") == 0 && i + 1 < argc) {
             /* fail() carries the host's own refusal text. */
-            if (load_style(argv[++i]) != 0)
+            if (load_text(argv[++i], rmgui_showcase_install_text) != 0)
                 return fail("--style could not install that declaration");
+            sheet_current = 0;
+        } else if (strcmp(arg, "--palette") == 0 && i + 1 < argc) {
+            if (load_text(argv[++i], rmgui_showcase_install_palette_text) != 0)
+                return fail("--palette could not install that palette");
             sheet_current = 0;
         } else if (strcmp(arg, "--scheme") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_scheme(argv[++i]) != 0)

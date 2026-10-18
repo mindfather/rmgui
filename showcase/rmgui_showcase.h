@@ -43,7 +43,7 @@
  * publishes that record.
  *
  * Export is the other half of "see what would be produced": the page encodes
- * the live declaration as schema-2 KDL and verifies decode(encode(s)) == s
+ * the live declaration as schema-3 KDL and verifies decode(encode(s)) == s
  * with the real decoder before offering the bytes, so a broken round trip is
  * visible ON the page rather than discovered in a file later.
  *
@@ -75,8 +75,8 @@
  * supporting machinery. Each bank fits RMGUI_TAB_MAX tabs. Page numbers
  * are global; composed pages expose page-view hotspots for their topics.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 21
-#define RMGUI_SHOWCASE_KERNEL_PAGE 13
+#define RMGUI_SHOWCASE_PAGE_COUNT 23
+#define RMGUI_SHOWCASE_KERNEL_PAGE 15
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512
 /* Diagnostics and export verdicts, which compose into a receipt line. */
@@ -97,9 +97,10 @@
 #define RMGUI_SHOWCASE_MAX_VARIABLES 64
 /* Channels of one control row: four for a colour, one for a metric. */
 #define RMGUI_SHOWCASE_MAX_CHANNELS 4
-/* The encoded declaration is ~4 KB; the cap leaves room for a schema that
- * grows without the page silently truncating an export. */
-#define RMGUI_SHOWCASE_EXPORT_CAP 16384
+/* The cap holds the largest document the decoder accepts
+ * (RMGUI_STYLE_MAX_BYTES, 65536) and its NUL, so every declaration the page
+ * can import it can also export, skins included, without silent truncation. */
+#define RMGUI_SHOWCASE_EXPORT_CAP 65537
 /* Bytes the showcase clipboard holds, its NUL included. */
 #define RMGUI_SHOWCASE_CLIPBOARD_CAP 16384
 /*
@@ -532,7 +533,7 @@ const char *rmgui_showcase_exhibit_line(int index);
 int rmgui_showcase_exhibit_dropped(void);
 
 /*
- * The style-variable playground. One control row per schema-2 field in the
+ * The style-variable playground. One control row per schema-3 field in the
  * selected group: shared tokens, one live page class, the WINDOW page's
  * DESKTOP section, or INTERFACE (scheme, fonts and import). The schema table
  * determines the rows; none is silently omitted.
@@ -545,7 +546,7 @@ typedef enum {
 } rmgui_var_kind_t;
 
 typedef struct {
-    /* "button.background", "spacing.md": schema-2 section and field. */
+    /* "button.background", "spacing.md": schema-3 section and field. */
     char label[RMGUI_SHOWCASE_LABEL_CAP];
     /* The field name shown beside the control; the group names its section. */
     char field[RMGUI_SHOWCASE_LABEL_CAP];
@@ -659,14 +660,26 @@ const char *rmgui_showcase_font_line(void);
  */
 const char *rmgui_showcase_font_class_line(int font_class);
 /*
- * Load a declaration from schema-2 KDL bytes: decode with the real decoder,
- * install it, and make it the declaration RESET restores. This is the inverse
- * of the export, so an exported file can be handed back to the page (which is
- * how a gate proves the export reproduces the sheet it came from). Returns -1
- * with rmgui_showcase_diagnostic() set when the bytes are not a valid
- * declaration; the previous generation stays installed.
+ * Load a declaration from schema-2 or schema-3 KDL bytes: decode with the real
+ * asset-aware decoder against the active palette, install it (its role
+ * references and skin declarations with it), and make it the declaration
+ * RESET restores. This is the inverse of the export, so an exported file can
+ * be handed back to the page (which is how a gate proves the export
+ * reproduces the sheet it came from). Skins are kept as declared; they are
+ * bound to sheets only while a page holds sheets for them. Returns -1 with
+ * rmgui_showcase_diagnostic() set when the bytes are not a valid declaration;
+ * the previous generation, references and skins stay installed.
  */
 int rmgui_showcase_install_text(const char *text, size_t length);
+/*
+ * Install a palette document (schema-3 `palette` KDL) as the palette every
+ * role reference resolves against: the installed declaration's palette-bound
+ * root colours are re-evaluated against it, literal colours and class rows
+ * are untouched, and RESET keeps its own references. Returns -1 with
+ * rmgui_showcase_diagnostic() set when the bytes are not a valid palette or
+ * the re-evaluated declaration is refused; nothing changes.
+ */
+int rmgui_showcase_install_palette_text(const char *text, size_t length);
 /* Paste into the focused text control unless the bytes decode as a complete
  * style declaration. Without a focused text control, a rejected declaration
  * reports its diagnostic like install_text. Returns -1 on install refusal. */
@@ -676,8 +689,10 @@ const char *rmgui_showcase_diagnostic(void);
 int rmgui_showcase_edit_count(void);
 
 /*
- * Export: encode the installed declaration as schema-2 KDL and require
- * decode(encode(s)) == s before publishing the bytes. Returns 0 when the
+ * Export: encode the installed declaration as schema-3 KDL (with its role
+ * references and skin declarations through the asset encoder when either is
+ * in force) and require decode(encode(s)) == s, references and skin
+ * declarations included, before publishing the bytes. Returns 0 when the
  * round trip held. The serial lets a presentation host notice a new export
  * without polling the text.
  */
@@ -690,6 +705,21 @@ unsigned rmgui_showcase_import_serial(void);
 const char *rmgui_showcase_export_text(void);
 const char *rmgui_showcase_export_filename(void);
 const char *rmgui_showcase_export_line(void);
+/*
+ * The PALETTE receipt body: `active=<0|1> refs=<n> skins=<n> bound=<0|1>`,
+ * whether a palette document replaced the builtin mapping, how many of the
+ * eleven root colours are bound to a palette slot or role, how many skin
+ * declarations the installed document holds and whether they are bound to
+ * sheets.
+ */
+const char *rmgui_showcase_palette_line(void);
+/*
+ * The ROLE receipt body of root colour `role` (0 <= role < 11, in
+ * rmgui_style_color_role_t order): `<name> kind=<literal|slot|role> slot=<n>
+ * rgba=<r>,<g>,<b>,<a>`, its palette binding and its effective colour in the
+ * installed declaration. NULL past the last role.
+ */
+const char *rmgui_showcase_role_line(int role);
 const char *rmgui_showcase_playground_line(void);
 
 /*

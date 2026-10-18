@@ -80,6 +80,8 @@ static const field_row_t FIELDS[] = {
     {RMGUI_STYLE_CLASS_WINDOW, "window.title_button", offsetof(rmgui_style_snapshot_t, window.title_button), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_WINDOW, "window.text", offsetof(rmgui_style_snapshot_t, window.text), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_WINDOW, "window.text_disabled", offsetof(rmgui_style_snapshot_t, window.text_disabled), RMGUI_STYLE_STATE_DISABLED},
+    {RMGUI_STYLE_CLASS_WINDOW, "window.title_button_disabled", offsetof(rmgui_style_snapshot_t, window.title_button_disabled), RMGUI_STYLE_STATE_DISABLED},
+    {RMGUI_STYLE_CLASS_WINDOW, "window.title_button_inactive", offsetof(rmgui_style_snapshot_t, window.title_button_inactive), RMGUI_STYLE_STATE_INACTIVE},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "context_menu.background", offsetof(rmgui_style_snapshot_t, context_menu.background), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "context_menu.item_background", offsetof(rmgui_style_snapshot_t, context_menu.item_background), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_CONTEXT_MENU, "context_menu.item_background_hover", offsetof(rmgui_style_snapshot_t, context_menu.item_background_hover), RMGUI_STYLE_STATE_HOVER},
@@ -104,6 +106,17 @@ static const field_row_t FIELDS[] = {
     {RMGUI_STYLE_CLASS_CHART, "chart.series[5]", offsetof(rmgui_style_snapshot_t, chart.series[5]), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_CHART, "chart.up", offsetof(rmgui_style_snapshot_t, chart.up), RMGUI_STYLE_STATE_NORMAL},
     {RMGUI_STYLE_CLASS_CHART, "chart.down", offsetof(rmgui_style_snapshot_t, chart.down), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_PROGRESS, "progress.track", offsetof(rmgui_style_snapshot_t, progress.track), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_PROGRESS, "progress.fill", offsetof(rmgui_style_snapshot_t, progress.fill), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_PROGRESS, "progress.fill_disabled", offsetof(rmgui_style_snapshot_t, progress.fill_disabled), RMGUI_STYLE_STATE_DISABLED},
+    {RMGUI_STYLE_CLASS_PROGRESS, "progress.border", offsetof(rmgui_style_snapshot_t, progress.border), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_PROGRESS, "progress.text", offsetof(rmgui_style_snapshot_t, progress.text), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "scrollbar.track", offsetof(rmgui_style_snapshot_t, scrollbar.track), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "scrollbar.border", offsetof(rmgui_style_snapshot_t, scrollbar.border), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "scrollbar.thumb", offsetof(rmgui_style_snapshot_t, scrollbar.thumb), RMGUI_STYLE_STATE_NORMAL},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "scrollbar.thumb_hover", offsetof(rmgui_style_snapshot_t, scrollbar.thumb_hover), RMGUI_STYLE_STATE_HOVER},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "scrollbar.thumb_pressed", offsetof(rmgui_style_snapshot_t, scrollbar.thumb_pressed), RMGUI_STYLE_STATE_PRESSED},
+    {RMGUI_STYLE_CLASS_SCROLLBAR, "scrollbar.thumb_disabled", offsetof(rmgui_style_snapshot_t, scrollbar.thumb_disabled), RMGUI_STYLE_STATE_DISABLED},
  };
 
 size_t rmgui_conf_test_field_row_count(void)
@@ -122,9 +135,29 @@ static const rmgui_style_field_t *color_row(size_t offset)
     return NULL;
 }
 
+/* Colour rows the static sheet cannot paint, so T3 does not list them: the
+ * motion colours are resolved data; the window shadow and the per-control
+ * hover and pressed faces belong to rmgui_window_frame_paint_shadow and to
+ * per-control interaction (tests/window_frame_parts.c); SCROLLBAR arrow,
+ * glyph and grip colours need declared arrows and grips, which the builtin
+ * geometry the specimen pane uses has none of (tests/scroll_parts.c). */
+static int painted_by_sheet(const char *name)
+{
+    static const char *const elsewhere[] = {
+        "hover-glow", "lift-shadow", "shadow", "title-button-hover",
+        "title-button-pressed", "arrow", "arrow-hover", "arrow-pressed",
+        "arrow-disabled", "glyph", "glyph-disabled", "grip"
+    };
+    size_t i;
+    for (i = 0; i < sizeof elsewhere / sizeof elsewhere[0]; ++i)
+        if (strcmp(name, elsewhere[i]) == 0)
+            return 0;
+    return 1;
+}
+
 int rmgui_conf_test_check_fields(const rmgui_style_snapshot_t *s)
 {
-    static const size_t counts[RMGUI_STYLE_CLASS_COUNT] = {7, 7, 7, 8, 8, 6, 8, 13, 11, 13};
+    static const size_t counts[RMGUI_STYLE_CLASS_COUNT] = {7, 7, 7, 8, 8, 6, 8, 15, 11, 13, 5, 6};
     rmgui_fb_t base = {0}, changed = {0};
     size_t i, j;
     int fail = 0;
@@ -137,8 +170,7 @@ int rmgui_conf_test_check_fields(const rmgui_style_snapshot_t *s)
             rmgui_style_schema_class_section((rmgui_style_class_t)i), &n);
         for (j = 0; j < n; ++j)
             schema_colors += fields[j].kind == RMGUI_STYLE_FIELD_KIND_COLOR &&
-                             strcmp(rmgui_style_field_name(&fields[j]), "hover-glow") != 0 &&
-                             strcmp(rmgui_style_field_name(&fields[j]), "lift-shadow") != 0;
+                             painted_by_sheet(rmgui_style_field_name(&fields[j]));
         for (j = 0; j < sizeof FIELDS / sizeof FIELDS[0]; ++j)
             found += FIELDS[j].class_id == (rmgui_style_class_t)i;
         ++rmgui_conf_test_checks;

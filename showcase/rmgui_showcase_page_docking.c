@@ -266,9 +266,11 @@ static int window_insets(int *border, int *content_top)
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
-    floor = SHOW(rmgui_window_frame_measure)(&rs, 0, (rmgui_size_t){1, 1});
+    floor = SHOW(rmgui_window_frame_measure)(&rs, 0, (rmgui_size_t){1, 1},
+                                             FRAME_FLAGS_STANDARD);
     if (SHOW(rmgui_window_frame_arrange)(
-            &rs, (rmgui_rect_t){0, 0, floor.w, floor.h}, 0, &w) != 0)
+            &rs, (rmgui_rect_t){0, 0, floor.w, floor.h}, 0,
+            FRAME_FLAGS_STANDARD, 0, &w) != 0)
         return -1;
     *border = w.content.x;
     *content_top = w.content.y;
@@ -333,7 +335,8 @@ static int bare_chrome(const rmgui_style_resolved_t *rs, rmgui_rect_t outer,
     static const rmgui_rect_t none = {0, 0, 0, 0};
     int border, inside, band;
 
-    if (SHOW(rmgui_window_frame_arrange)(rs, outer, 0, w) != 0)
+    if (SHOW(rmgui_window_frame_arrange)(rs, outer, 0, FRAME_FLAGS_STANDARD, 0,
+                                         w) != 0)
         return -1;
     border = w->content.x - w->frame.x;
     inside = outer.h - 2 * border;
@@ -341,6 +344,7 @@ static int bare_chrome(const rmgui_style_resolved_t *rs, rmgui_rect_t outer,
     w->title = w->title_label = none;
     w->close_button = w->close_face = none;
     w->minimize_button = w->minimize_face = none;
+    w->maximize_button = w->maximize_face = w->control_group = none;
     w->drag_handle = (rmgui_rect_t){w->content.x, outer.y + border,
                                     w->content.w, band};
     w->content.y = outer.y + border + band;
@@ -368,11 +372,8 @@ static int group_chrome(const rmgui_dock_node_t *grp, rmgui_style_resolved_t *rs
     if (grp->count > 1)
         return bare_chrome(rs, outer, w);
     tw = text_w(PANEL[p].title, body_px());
-    if (SHOW(rmgui_window_frame_arrange)(rs, outer, tw, w) != 0 ||
-        SHOW(rmgui_window_frame_remove_control)(
-            w, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE, tw) != 0 ||
-        SHOW(rmgui_window_frame_remove_control)(
-            w, RMGUI_WINDOW_FRAME_CONTROL_CLOSE, tw) != 0)
+    if (SHOW(rmgui_window_frame_arrange)(rs, outer, tw, FRAME_FLAGS_BARE, 0,
+                                         w) != 0)
         return -1;
     return 0;
 }
@@ -1291,7 +1292,7 @@ static void paint_group(const rmgui_dock_node_t *grp, rmgui_rect_t clip)
         return;
     if (pane_of(grp, id, &pane) == 0) {
         rmgui_window_frame_paint(&g.fb, &g.font, &pane.rs, &pane.w, clip,
-                                 grp->count == 1 ? PANEL[p].title : NULL);
+                                 grp->count == 1 ? PANEL[p].title : NULL, NULL);
         if (grp->count > 1)
             paint_strip(grp, pane.w.drag_handle, clip);
         fill(pane.client, clip, opaque(g.style.colors.background));

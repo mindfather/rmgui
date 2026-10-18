@@ -90,8 +90,8 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
     if (!node->visible)
         return;
     if (cell == 16) {
-        rmgui_scroll_paint_colors(&g.fb, rmgui_layout_scroll_state(&g.kernel, viewport_scroll),
-            node->clip, g.style.colors.panel, g.style.colors.border, g.style.colors.border_strong);
+        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, viewport_scroll),
+                             node->clip, &g.style);
         return;
     }
     if (cell < 0 || cell >= 5)

@@ -790,10 +790,8 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
     rmgui_layout_node_t held;
 
     if (cell == CELL_VIEWPORT) {
-        rmgui_scroll_paint_colors(&g.fb,
-                                  rmgui_layout_scroll_state(&g.kernel, page.viewport_scroll),
-                                  node->clip, g.style.colors.panel, g.style.colors.border,
-                                  g.style.colors.border_strong);
+        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, page.viewport_scroll),
+                             node->clip, &g.style);
         return;
     }
     if (cell == CELL_GROW) {
@@ -814,11 +812,9 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
         return;
     rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
     if (cell >= CELL_SCROLL && cell < CELL_SCROLL + 3) {
-        rmgui_scroll_paint_colors(&g.fb,
-                                  rmgui_layout_scroll_state(&g.kernel,
-                                                            page.scrolls[cell - CELL_SCROLL]),
-                                  node->clip, g.style.colors.panel, g.style.colors.border,
-                                  g.style.colors.border_strong);
+        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel,
+                                                       page.scrolls[cell - CELL_SCROLL]),
+                             node->clip, &g.style);
     } else if (cell >= CELL_IMAGE && cell < CELL_IMAGE + 4) {
         paint_image(node, cell - CELL_IMAGE);
     } else if (cell >= CELL_GRID && cell < CELL_GRID + 4) {

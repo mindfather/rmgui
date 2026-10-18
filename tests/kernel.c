@@ -533,13 +533,15 @@ static void test_scroll_x_gutter_remeasures_y(void)
 }
 
 /* Digest from the pre-change default painter on an offset vertical track,
- * including all untouched transparent pixels. Also check scheme colours
- * at distinct track, border and thumb pixels. */
+ * including all untouched transparent pixels. Also check that a SCROLLBAR
+ * record carrying the old effective track, outline and thumb colours paints
+ * scheme colours at distinct track, border and thumb pixels. */
 static void test_scroll_painter_compatibility(void)
 {
     rmgui_fb_t fb = {0};
     rmgui_scroll_t s = {0};
     rmgui_style_snapshot_t style = *rmgui_style_builtin();
+    rmgui_style_resolved_t rs;
     uint64_t digest = UINT64_C(14695981039346656037);
     size_t i;
     const size_t edge = (size_t)(9 * 64 + 29) * 4;
@@ -557,14 +559,50 @@ static void test_scroll_painter_compatibility(void)
     }
     assert(digest == UINT64_C(0xc6f7640b730e06dd));
     assert(rmgui_style_scheme_apply(&style, RMGUI_STYLE_SCHEME_SOLARIZED_LIGHT) == 0);
+    assert(rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_SCROLLBAR, 0, 14, 100, &rs) == 0);
+    rs.background = style.colors.panel;
+    rs.border = style.colors.border;
+    rs.thumb = rs.thumb_hover = rs.thumb_pressed = rs.thumb_disabled =
+        style.colors.border_strong;
     rmgui_fb_clear(&fb, (rmgui_color_t){0});
-    rmgui_scroll_paint_colors(&fb, &s, (rmgui_rect_t){0, 0, 64, 72},
-                              style.colors.panel, style.colors.border,
-                              style.colors.border_strong);
+    rmgui_scroll_paint_styled(&fb, &s, (rmgui_rect_t){0, 0, 64, 72}, &rs);
     assert(memcmp(fb.pixels + edge, &style.colors.border, 4) == 0);
     assert(memcmp(fb.pixels + track, &style.colors.panel, 4) == 0);
     assert(memcmp(fb.pixels + thumb, &style.colors.border_strong, 4) == 0);
     rmgui_fb_free(&fb);
+}
+
+/* A declaration carries its borrowed style and DISABLED state into the
+ * kernel's scroll state; anything else is refused with the state intact. */
+static void test_scroll_declaration_style_states(void)
+{
+    rmgui_scroll_t sd = {0};
+    rmgui_style_snapshot_t style = *rmgui_style_builtin();
+    rmgui_style_snapshot_t invalid = style;
+    uint16_t handle, again;
+    fresh();
+    sd.axes = RMGUI_SCROLL_AXES_Y;
+    sd.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+    sd.style = &style;
+    sd.states = RMGUI_STYLE_STATE_DISABLED;
+    assert(rmgui_layout_scroll_declare(&g_k, 21, &sd, &handle) == 0);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->style == &style);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->states == RMGUI_STYLE_STATE_DISABLED);
+    rmgui_layout_scroll_state(&g_k, handle)->offset_y = 17;
+    sd.states = RMGUI_STYLE_STATE_HOVER;
+    assert(rmgui_layout_scroll_declare(&g_k, 21, &sd, &again) == -1);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->states == RMGUI_STYLE_STATE_DISABLED);
+    sd.states = RMGUI_STYLE_STATE_DISABLED;
+    invalid.token_ref[sizeof invalid.token_ref - 1u] = 1u;
+    sd.style = &invalid;
+    assert(rmgui_layout_scroll_declare(&g_k, 21, &sd, &again) == -1);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->style == &style);
+    sd.style = NULL;
+    sd.states = 0;
+    assert(rmgui_layout_scroll_declare(&g_k, 21, &sd, &again) == 0 && again == handle);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->style == NULL);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->states == 0);
+    assert(rmgui_layout_scroll_state(&g_k, handle)->offset_y == 17);
 }
 
 /* On a scrolling x axis the content keeps its natural width: it overflows a
@@ -1116,6 +1154,7 @@ static void chrome_fixture(rmgui_window_frame_decl_t *d) {
     d->metrics.resize_corner_size = 12;
     d->metrics.resize_edge_width = 8;
     d->metrics.title_label_top = 5;
+    d->metrics.close_gap = d->metrics.minimize_gap = d->metrics.maximize_gap = -1;
     d->metrics.font_height = 14;
     d->metrics.taskbar_top = 0;
     d->metrics.taskbar_height = 16;
@@ -1138,6 +1177,8 @@ static void chrome_fixture(rmgui_window_frame_decl_t *d) {
     d->windows[0].taskbar_min_w = 30;
     d->windows[0].min_content_w = 320;
     d->windows[0].min_content_h = 240;
+    d->windows[0].flags = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |
+                          RMGUI_WINDOW_FRAME_RESIZABLE;
     d->windows[1] = d->windows[0];
     d->windows[1].frame = (rmgui_rect_t){992, 16, 280, 761};
     d->windows[1].title_label_w = 70;
@@ -1184,6 +1225,7 @@ static void test_chrome_catalog(void) {
     assert(c.windows[0].min_frame_h == 265);
 
     d.windows[1].kind = RMGUI_WINDOW_FRAME_KIND_CARD;
+    d.windows[1].flags = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_RESIZABLE;
     assert(rmgui_window_frame_catalog(&d, &c) == 0);
     assert(rect_is(c.windows[1].frame, 992, 16, 280, 761));
     assert(rect_is(c.windows[1].frame_inner, 992, 16, 280, 761));
@@ -1201,6 +1243,7 @@ static void test_chrome_catalog(void) {
     assert(c.windows[1].min_frame_w == 320);
     assert(c.windows[1].min_frame_h == 240);
     d.windows[1].kind = RMGUI_WINDOW_FRAME_KIND_STANDARD;
+    d.windows[1].flags = d.windows[0].flags;
 
     /* Width pressure uses the shell's deterministic left-to-right
      * proportional shrink while the clock cell remains immovable. */
@@ -1240,6 +1283,86 @@ static void test_chrome_catalog(void) {
     assert(rmgui_window_frame_catalog(&d, &c) == -1);
     assert(memcmp(&c, &before, sizeof(c)) == 0);
     assert(rmgui_window_frame_catalog(NULL, &c) == -1);
+}
+
+static int rect_empty(rmgui_rect_t r) {
+    return r.w <= 0 || r.h <= 0;
+}
+
+/* Caption flags: present controls, side and order, capability and state
+ * validation. A refused declaration leaves the catalog untouched. */
+static void test_chrome_flags(void) {
+    const unsigned all = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |
+                         RMGUI_WINDOW_FRAME_RESIZABLE | RMGUI_WINDOW_FRAME_MAXIMIZABLE;
+    rmgui_window_frame_decl_t d;
+    rmgui_window_frame_catalog_t c, before;
+    chrome_fixture(&d);
+    d.metrics.title_button_gap = 3;
+    d.windows[0].flags = (uint8_t)all;
+    assert(rmgui_window_frame_catalog(&d, &c) == 0);
+    assert(rect_is(c.windows[0].close_button, 952, 21, 15, 15));
+    assert(rect_is(c.windows[0].minimize_button, 934, 21, 15, 15));
+    assert(rect_is(c.windows[0].maximize_button, 916, 21, 15, 15));
+    assert(rect_is(c.windows[0].control_group, 916, 21, 51, 15));
+    assert(c.windows[0].maximized == 0 && c.windows[0].flags == all);
+    assert(!rect_empty(c.windows[0].resize_rb));
+
+    d.metrics.controls_side = 1;
+    assert(rmgui_window_frame_catalog(&d, &c) == 0);
+    assert(rect_is(c.windows[0].close_button, 13, 21, 15, 15));
+    assert(rect_is(c.windows[0].minimize_button, 31, 21, 15, 15));
+    assert(rect_is(c.windows[0].maximize_button, 49, 21, 15, 15));
+    d.metrics.controls_side = 0;
+
+    d.metrics.controls_order = 1;
+    assert(rmgui_window_frame_catalog(&d, &c) == 0);
+    assert(rect_is(c.windows[0].close_button, 952, 21, 15, 15));
+    assert(rect_is(c.windows[0].maximize_button, 934, 21, 15, 15));
+    assert(rect_is(c.windows[0].minimize_button, 916, 21, 15, 15));
+    d.metrics.controls_order = 0;
+
+    /* Omitted controls are removed before gaps are counted. */
+    d.windows[0].flags = RMGUI_WINDOW_FRAME_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE;
+    assert(rmgui_window_frame_catalog(&d, &c) == 0);
+    assert(rect_empty(c.windows[0].close_button) && rect_empty(c.windows[0].maximize_button));
+    assert(rect_is(c.windows[0].minimize_button, 952, 21, 15, 15));
+
+    /* MAXIMIZABLE without RESIZABLE stays visible and has no resize bands. */
+    d.windows[0].flags = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |
+                         RMGUI_WINDOW_FRAME_MAXIMIZABLE;
+    assert(rmgui_window_frame_catalog(&d, &c) == 0);
+    assert(!rect_empty(c.windows[0].maximize_button));
+    assert(rect_empty(c.windows[0].resize_rb) && rect_empty(c.windows[0].resize_l));
+
+    /* Maximized windows keep their frame, expose RESTORE in MAXIMIZE's slot
+     * and have no resize bands. */
+    d.windows[0].flags = (uint8_t)all;
+    d.windows[0].maximized = 1;
+    assert(rmgui_window_frame_catalog(&d, &c) == 0);
+    assert(c.windows[0].maximized == 1 && !rect_empty(c.windows[0].maximize_button));
+    assert(rect_empty(c.windows[0].resize_rb) && rect_empty(c.windows[0].resize_t));
+
+    memset(&c, 0xA5, sizeof c);
+    before = c;
+    d.windows[0].flags = 0x10u | RMGUI_WINDOW_FRAME_CLOSE;
+    d.windows[0].maximized = 0;
+    assert(rmgui_window_frame_catalog(&d, &c) == -1);
+    assert(memcmp(&c, &before, sizeof c) == 0);
+    d.windows[0].flags = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MINIMIZE |
+                         RMGUI_WINDOW_FRAME_RESIZABLE;
+    d.windows[0].maximized = 1;
+    assert(rmgui_window_frame_catalog(&d, &c) == -1);
+    assert(memcmp(&c, &before, sizeof c) == 0);
+    d.windows[0].flags = (uint8_t)all;
+    d.windows[0].maximized = 2;
+    assert(rmgui_window_frame_catalog(&d, &c) == -1);
+    assert(memcmp(&c, &before, sizeof c) == 0);
+    d.windows[0].maximized = 0;
+    d.windows[1].kind = RMGUI_WINDOW_FRAME_KIND_CARD;
+    d.windows[1].flags = RMGUI_WINDOW_FRAME_CLOSE | RMGUI_WINDOW_FRAME_MAXIMIZABLE |
+                         RMGUI_WINDOW_FRAME_RESIZABLE;
+    assert(rmgui_window_frame_catalog(&d, &c) == -1);
+    assert(memcmp(&c, &before, sizeof c) == 0);
 }
 
 /* Rect-only hit testing returns the hex button at (0,0), hiding the root
@@ -1380,6 +1503,7 @@ int main(void)
     test_scroll_thumb_preserves_offset();
     test_scroll_x_gutter_remeasures_y();
     test_scroll_painter_compatibility();
+    test_scroll_declaration_style_states();
     test_resize_and_hide_reflow();
     test_flex_extremes();
     test_measure_cache();
@@ -1395,6 +1519,7 @@ int main(void)
     test_root_switch();
     test_scroll_keys();
     test_chrome_catalog();
+    test_chrome_flags();
     test_shape_hits_and_update();
     test_shape_radius_and_clip();
     test_shape_overlay_precedence();

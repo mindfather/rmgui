@@ -1,4 +1,4 @@
-schema 2
+schema 3
 scheme "nord"
 
 // Both live references and deliberately nonbuiltin literals exercise the sheet.
@@ -124,6 +124,11 @@ window {
     border border-strong
     text text
     text-disabled text-muted
+    title-button-hover 66 77 88 255
+    title-button-pressed 55 44 33 255
+    title-button-disabled 91 82 73 255
+    title-button-inactive 111 122 133 255
+    shadow 5 6 7 90
 }
 context-menu {
     background panel
@@ -155,6 +160,54 @@ chart {
     series-5 raised
     up 46 184 92 255
     down 226 36 36 255
+}
+progress {
+    min-length 28
+    preferred-length 150
+    min-thickness 6
+    preferred-thickness 18
+    border-width 1
+    radius 0
+    padding 2
+    chunk-length 7
+    chunk-gap 3
+    chunk-cross-size 10
+    indeterminate-size-pct 30
+    indeterminate-period-ms 1300
+    stripe-period-ms 650
+    fill-mode 0
+    text-style control
+    track 30 36 48 255
+    fill 20 170 120 255
+    fill-disabled 70 76 84 255
+    border border-strong
+    text text
+}
+scrollbar {
+    min-thumb-length 20
+    arrow-layout 0
+    arrow-size 15
+    step-size 28
+    repeat-delay-ms 350
+    repeat-interval-ms 55
+    thumb-radius 0
+    grip-count 0
+    grip-length 7
+    grip-gap 3
+    track-action 0
+    track 18 24 33 255
+    border border
+    thumb 120 140 160 255
+    thumb-hover 130 150 170 255
+    thumb-pressed 100 120 140 255
+    thumb-disabled 60 66 74 255
+    arrow raised
+    arrow-hover hover
+    arrow-pressed pressed
+    arrow-disabled panel
+    glyph text
+    glyph-disabled text-muted
+    grip text-muted
 }
 desktop {
     taskbar-button-gap 3

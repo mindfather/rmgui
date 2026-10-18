@@ -55,6 +55,8 @@
 #include "text.h"
 #include "style.h"
 #include "style_schema.h"
+#include "style_palette.h"
+#include "skin.h"
 #include "scroll.h"
 #include "layout.h"
 #include "focus.h"
@@ -69,6 +71,7 @@
 #include "field.h"
 #include "context_menu.h"
 #include "window_frame.h"
+#include "progress.h"
 #include "dock.h"
 #include "motion.h"
 #include "layer.h"
@@ -90,14 +93,14 @@
 /* Version of the headers being compiled against. While MAJOR is 0, MINOR
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0
-#define RMGUI_VERSION_MINOR 4
-#define RMGUI_VERSION_PATCH 2
-#define RMGUI_VERSION_STRING "0.4.2"
+#define RMGUI_VERSION_MINOR 5
+#define RMGUI_VERSION_PATCH 0
+#define RMGUI_VERSION_STRING "0.5.0"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly. Headers and archive
  * agree exactly when rmgui_abi_version() == RMGUI_ABI_VERSION. */
-#define RMGUI_ABI_VERSION 4
+#define RMGUI_ABI_VERSION 5
 
 /* The version the linked archive was built as: a static NUL-terminated
  * "MAJOR.MINOR.PATCH" string, never NULL. */

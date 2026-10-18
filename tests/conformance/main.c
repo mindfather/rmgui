@@ -11,13 +11,16 @@
  * says" is answerable without a product paint path.
  *
  * Checks:
- *   T1  per class × state SET pixel conformance: every subset of the five
- *       flags (32 rows) against every class (9 columns), face/border/text/
+ *   T1  per class × state SET pixel conformance: every subset of the seven
+ *       flags (128 rows) against every class (12 columns), face/border/text/
  *       focused-border/track-fill/thumb/tick plus the border-width and
- *       track-height thicknesses, the
- *       centred button label and its box model, and the arranged window
- *       frame. The rows come from RMGUI_STYLE_STATE_FLAG_COUNT, so a
- *       sixth flag widens the sheet without a code change here.
+ *       track-height thicknesses, the centred button label and its box
+ *       model, the arranged window frame (a statically painted frame: its
+ *       close face is title_button, or its DISABLED or INACTIVE role), the
+ *       determinate half-filled and empty progress bars, and the overflowing
+ *       scrollbar pane's lane, outline and thumb. The rows come from
+ *       RMGUI_STYLE_STATE_FLAG_COUNT, so another flag widens the sheet
+ *       without a code change here.
  *   T2  completeness by mutation: flip one declared color per class, require
  *       >= 1 changed pixel on the sheet. The class table's length is asserted
  *       against RMGUI_STYLE_CLASS_COUNT, so a class added to style.h without a
@@ -25,7 +28,7 @@
  *       because its class stops responding to its own declaration.
  *   T3  painted template colours change their class/state pixels; each
  *       desktop declaration changes desktop resolution, not window chrome.
- *   T9  installed and independently altered declarations survive schema-2
+ *   T9  installed and independently altered declarations survive schema-3
  *       encode/decode with their authored references.
  *   T5  determinism: the sheet is rendered twice into fresh framebuffers and
  *       must be byte-identical; --sheet writes the raster so the gate script

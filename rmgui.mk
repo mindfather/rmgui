@@ -39,6 +39,7 @@ RMGUI_SRCS = \
     rmgui/core/style.c rmgui/core/style_builtin.c rmgui/core/style_resolve.c \
     rmgui/core/style_schema.c rmgui/core/style_decode.c \
     rmgui/core/style_kdl.c rmgui/core/style_encode.c rmgui/core/style_scheme.c \
+    rmgui/core/style_palette.c rmgui/core/skin.c \
     rmgui/core/paint.c \
     rmgui/core/layout.c rmgui/core/layout_node.c rmgui/core/layout_text.c \
     rmgui/core/layout_measure.c rmgui/core/layout_arrange.c \
@@ -49,6 +50,7 @@ RMGUI_SRCS = \
     rmgui/elements/list_row.c rmgui/elements/dropdown.c rmgui/elements/tab.c \
     rmgui/elements/field.c rmgui/elements/context_menu.c \
     rmgui/elements/window_frame.c rmgui/elements/dock.c \
+    rmgui/elements/progress.c \
     rmgui/elements/chart_series.c rmgui/elements/chart_axis.c \
     rmgui/elements/chart_candles.c \
     rmgui/elements/chart_plot.c rmgui/elements/chart_spark.c \
@@ -72,6 +74,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/core/gradient.h rmgui/core/rounded.h rmgui/core/image_fill.h \
     rmgui/core/font.h rmgui/core/text.h \
     rmgui/core/style.h rmgui/core/style_schema.h \
+    rmgui/core/style_palette.h rmgui/core/skin.h \
     rmgui/core/scroll.h rmgui/core/layout.h \
     rmgui/core/focus.h rmgui/core/paint.h \
     rmgui/elements/button.h rmgui/elements/choice.h rmgui/elements/slider.h \
@@ -79,6 +82,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/elements/list_row.h rmgui/elements/dropdown.h rmgui/elements/tab.h \
     rmgui/elements/field.h rmgui/elements/context_menu.h \
     rmgui/elements/window_frame.h rmgui/elements/dock.h \
+    rmgui/elements/progress.h \
     rmgui/elements/chart_series.h rmgui/elements/chart_axis.h \
     rmgui/elements/chart_candles.h \
     rmgui/effects/motion.h \
