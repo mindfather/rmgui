@@ -8,6 +8,8 @@
 #include "draw.h"
 #include "font.h"
 #include "paint_internal.h"
+#include "skin.h"
+#include "rounded.h"
 
 #define CARD_RADIUS 12
 
@@ -38,11 +40,37 @@ static int contains(rmgui_rect_t r, int x, int y)
            (int64_t)y < (int64_t)r.y + r.h;
 }
 
-/* Width the two controls and their right margin take from a STANDARD frame. */
-static int64_t controls_w(const rmgui_window_frame_metrics_t *m)
+static const unsigned CONTROL_ORDER[6][3] = {
+    {1, 2, 8}, {1, 8, 2}, {2, 8, 1},
+    {2, 1, 8}, {8, 2, 1}, {8, 1, 2}
+};
+
+static int control_size(const rmgui_window_frame_metrics_t *m, unsigned bit)
 {
-    return (int64_t)m->title_button_margin_right +
-           2 * (int64_t)m->title_button_width + m->title_button_gap;
+    return bit == RMGUI_WINDOW_FRAME_CLOSE ? m->close_size :
+           bit == RMGUI_WINDOW_FRAME_MINIMIZE ? m->minimize_size : m->maximize_size;
+}
+
+static int control_gap(const rmgui_window_frame_metrics_t *m, unsigned bit)
+{
+    int gap = bit == RMGUI_WINDOW_FRAME_CLOSE ? m->close_gap :
+              bit == RMGUI_WINDOW_FRAME_MINIMIZE ? m->minimize_gap : m->maximize_gap;
+    return gap < 0 ? m->title_button_gap : gap;
+}
+
+static int64_t controls_w(const rmgui_window_frame_metrics_t *m, unsigned flags)
+{
+    int64_t width = 0;
+    int gap = 0, i;
+    for (i = 0; i < 3; ++i) {
+        unsigned bit = CONTROL_ORDER[m->controls_order][i];
+        int size = control_size(m, bit);
+        if (!(flags & bit))
+            continue;
+        width += gap + (int64_t)(size ? size : m->title_button_width);
+        gap = control_gap(m, bit);
+    }
+    return width ? width + m->title_button_margin_right : 0;
 }
 
 static int window_metrics_valid(const rmgui_window_frame_metrics_t *m)
@@ -61,7 +89,14 @@ static int window_metrics_valid(const rmgui_window_frame_metrics_t *m)
            m->card_close_size_pct >= 1 && m->card_close_size_pct <= 100 &&
            m->title_button_gap >= 0 && m->resize_corner_size > 0 &&
            m->resize_edge_width > 0 && m->title_label_top >= 0 &&
-           m->font_height > 0;
+           m->font_height > 0 && m->controls_side >= 0 && m->controls_side <= 1 &&
+           m->controls_order >= 0 && m->controls_order < 6 &&
+           m->title_alignment >= 0 && m->title_alignment <= 1 &&
+           m->close_gap >= -1 && m->minimize_gap >= -1 && m->maximize_gap >= -1 &&
+           m->close_size >= 0 && m->minimize_size >= 0 && m->maximize_size >= 0 &&
+           (!m->close_size || m->close_size >= 2 * (int64_t)m->title_button_bevel_width) &&
+           (!m->minimize_size || m->minimize_size >= 2 * (int64_t)m->title_button_bevel_width) &&
+           (!m->maximize_size || m->maximize_size >= 2 * (int64_t)m->title_button_bevel_width);
 }
 
 static int desktop_metrics_valid(const rmgui_window_frame_metrics_t *m)
@@ -95,20 +130,26 @@ static int fit_title_label(const rmgui_rect_t *f, int64_t left, int64_t right,
     return put_rect(out, x, y, w, h);
 }
 
-/* Title label: the declared width centred on the frame, narrowed and shifted
- * to stay inside the title bar left of the minimize control. */
 static int place_title_label(const rmgui_window_frame_metrics_t *m,
-                             const rmgui_rect_t *f, int title_label_w,
+                             const rmgui_window_frame_window_decl_t *wd,
                              rmgui_rect_t *out)
 {
+    const rmgui_rect_t *f = &wd->frame;
     int64_t left = (int64_t)f->x + m->border_width;
     int64_t right = (int64_t)f->x + f->w - m->border_width;
-    int64_t controls_left = (int64_t)f->x + f->w - controls_w(m);
-
-    if (controls_left < right)
-        right = controls_left;
-    return fit_title_label(f, left, right, (int64_t)f->y + m->title_label_top,
-                           m->font_height, title_label_w, out);
+    int64_t width = controls_w(m, wd->flags);
+    if (width > m->border_width) {
+        if (m->controls_side)
+            left = (int64_t)f->x + width;
+        else
+            right = (int64_t)f->x + f->w - width;
+    }
+    if (fit_title_label(f, left, right, (int64_t)f->y + m->title_label_top,
+                       m->font_height, wd->title_label_w, out) != 0)
+        return -1;
+    if (m->title_alignment)
+        out->x = (int)left;
+    return 0;
 }
 
 static int is_empty(rmgui_rect_t r)
@@ -116,17 +157,59 @@ static int is_empty(rmgui_rect_t r)
     return r.w <= 0 || r.h <= 0;
 }
 
-/* The title label's right limit on an arranged STANDARD window: the leftmost
- * present control's left edge, else the title bar's right edge. */
-static int64_t title_limit(const rmgui_window_frame_window_t *w)
+static rmgui_rect_t title_interval(const rmgui_window_frame_window_t *w)
 {
-    int64_t right = (int64_t)w->title.x + w->title.w;
+    rmgui_rect_t r = w->title;
+    if (!is_empty(w->control_group)) {
+        if (w->controls_side) {
+            int right = w->control_group.x + w->control_group.w;
+            r.w -= right - r.x;
+            r.x = right;
+        } else {
+            r.w = w->control_group.x - r.x;
+        }
+    }
+    return r;
+}
 
-    if (!is_empty(w->close_button) && w->close_button.x < right)
-        right = w->close_button.x;
-    if (!is_empty(w->minimize_button) && w->minimize_button.x < right)
-        right = w->minimize_button.x;
-    return right;
+static int arrange_controls(const rmgui_window_frame_metrics_t *m,
+                            const rmgui_window_frame_window_decl_t *wd,
+                            rmgui_window_frame_window_t *w)
+{
+    int64_t x = m->controls_side ? (int64_t)wd->frame.x + m->title_button_margin_right :
+                (int64_t)wd->frame.x + wd->frame.w - m->title_button_margin_right;
+    int64_t y = (int64_t)wd->frame.y + m->title_button_top;
+    int64_t first = x, height = 0;
+    int gap = 0, i;
+    for (i = 0; i < 3; ++i) {
+        unsigned bit = CONTROL_ORDER[m->controls_order][i];
+        int size = control_size(m, bit);
+        int bw = size ? size : m->title_button_width;
+        int bh = size ? size : m->title_button_height;
+        int bevel = m->title_button_bevel_width;
+        rmgui_rect_t *button, *face;
+        if (!(wd->flags & bit))
+            continue;
+        if ((int64_t)m->title_button_top + bh > wd->frame.h)
+            return -1;
+        button = bit == RMGUI_WINDOW_FRAME_CLOSE ? &w->close_button :
+                 bit == RMGUI_WINDOW_FRAME_MINIMIZE ? &w->minimize_button : &w->maximize_button;
+        face = bit == RMGUI_WINDOW_FRAME_CLOSE ? &w->close_face :
+               bit == RMGUI_WINDOW_FRAME_MINIMIZE ? &w->minimize_face : &w->maximize_face;
+        x += m->controls_side ? gap : -(int64_t)(gap + bw);
+        if (put_rect(button, x, y, bw, bh) != 0 ||
+            put_rect(face, x + bevel, y + bevel, bw - 2 * bevel, bh - 2 * bevel) != 0)
+            return -1;
+        if (bh > height)
+            height = bh;
+        if (m->controls_side)
+            x += bw;
+        gap = control_gap(m, bit);
+    }
+    if (height)
+        return put_rect(&w->control_group, m->controls_side ? first : x, y,
+                        m->controls_side ? x - first : first - x, height);
+    return 0;
 }
 
 static int arrange_standard(const rmgui_window_frame_metrics_t *m,
@@ -135,16 +218,11 @@ static int arrange_standard(const rmgui_window_frame_metrics_t *m,
 {
     const rmgui_rect_t *f = &wd->frame;
     int64_t inset = m->inner_border_inset;
-    int64_t close_x = (int64_t)f->x + f->w -
-                      m->title_button_margin_right - m->title_button_width;
-    int64_t minimize_x = close_x - m->title_button_width - m->title_button_gap;
-    int64_t control_y = (int64_t)f->y + m->title_button_top;
-    int64_t face = m->title_button_bevel_width;
+    int64_t control_width = controls_w(m, wd->flags);
 
     if ((int64_t)f->w < 2 * (int64_t)m->border_width ||
         (int64_t)f->h < (int64_t)m->content_top + m->border_width ||
-        2 * inset > f->w || 2 * inset > f->h || controls_w(m) > f->w ||
-        (int64_t)m->title_button_top + m->title_button_height > f->h ||
+        2 * inset > f->w || 2 * inset > f->h || control_width > f->w ||
         (int64_t)wd->min_content_w + 2 * (int64_t)m->border_width > INT_MAX ||
         (int64_t)wd->min_content_h + m->content_top + m->border_width > INT_MAX)
         return -1;
@@ -155,22 +233,12 @@ static int arrange_standard(const rmgui_window_frame_metrics_t *m,
                  (int64_t)f->y + m->border_width,
                  (int64_t)f->w - 2 * (int64_t)m->border_width,
                  m->title_height) != 0 ||
-        place_title_label(m, f, wd->title_label_w, &w->title_label) != 0 ||
+        place_title_label(m, wd, &w->title_label) != 0 ||
         put_rect(&w->content, (int64_t)f->x + m->border_width,
                  (int64_t)f->y + m->content_top,
                  (int64_t)f->w - 2 * (int64_t)m->border_width,
                  (int64_t)f->h - m->content_top - m->border_width) != 0 ||
-        put_rect(&w->close_button, close_x, control_y, m->title_button_width,
-                 m->title_button_height) != 0 ||
-        put_rect(&w->close_face, close_x + face, control_y + face,
-                 m->title_button_width - 2 * face,
-                 m->title_button_height - 2 * face) != 0 ||
-        put_rect(&w->minimize_button, minimize_x, control_y,
-                 m->title_button_width,
-                 m->title_button_height) != 0 ||
-        put_rect(&w->minimize_face, minimize_x + face, control_y + face,
-                 m->title_button_width - 2 * face,
-                 m->title_button_height - 2 * face) != 0)
+        arrange_controls(m, wd, w) != 0)
         return -1;
     w->drag_handle = w->title;
     w->min_frame_w =
@@ -221,6 +289,10 @@ static int arrange_card(const rmgui_window_frame_metrics_t *m,
     w->card_radius = CARD_RADIUS;
     w->min_frame_w = wd->min_content_w;
     w->min_frame_h = wd->min_content_h;
+    if (!(wd->flags & RMGUI_WINDOW_FRAME_CLOSE))
+        memset(&w->close_button, 0, sizeof w->close_button),
+        memset(&w->close_face, 0, sizeof w->close_face);
+    w->control_group = w->close_button;
     return 0;
 }
 
@@ -257,8 +329,17 @@ static int arrange_window(const rmgui_window_frame_metrics_t *m,
 
     memset(w, 0, sizeof *w);
     if (wd->frame.w < 0 || wd->frame.h < 0 || wd->title_label_w < 0 ||
-        wd->min_content_w < 0 || wd->min_content_h < 0)
+        wd->min_content_w < 0 || wd->min_content_h < 0 ||
+        (wd->flags & ~RMGUI_WINDOW_FRAME_FLAGS_ALL) || wd->maximized > 1 ||
+        (wd->maximized && (wd->flags & (RMGUI_WINDOW_FRAME_RESIZABLE | RMGUI_WINDOW_FRAME_MAXIMIZABLE)) !=
+                             (RMGUI_WINDOW_FRAME_RESIZABLE | RMGUI_WINDOW_FRAME_MAXIMIZABLE)) ||
+        (wd->kind == RMGUI_WINDOW_FRAME_KIND_CARD && (wd->flags & RMGUI_WINDOW_FRAME_MAXIMIZABLE)))
         return -1;
+    w->flags = wd->flags;
+    w->maximized = wd->maximized;
+    w->controls_side = (uint8_t)m->controls_side;
+    w->controls_order = (uint8_t)m->controls_order;
+    w->title_alignment = (uint8_t)m->title_alignment;
     switch (wd->kind) {
     case RMGUI_WINDOW_FRAME_KIND_STANDARD:
         arranged = arrange_standard(m, wd, w);
@@ -271,7 +352,8 @@ static int arrange_window(const rmgui_window_frame_metrics_t *m,
     }
     if (arranged != 0)
         return -1;
-    return arrange_grips(m, wd->frame, w);
+    return (wd->flags & RMGUI_WINDOW_FRAME_RESIZABLE) && !wd->maximized ?
+               arrange_grips(m, wd->frame, w) : 0;
 }
 
 /* ------------------------------------------------------------ catalog */
@@ -536,6 +618,15 @@ static void style_metrics(const rmgui_style_resolved_t *rs,
     m->title_label_top =
         rs->border_width + (rs->min_height - rs->line_height) / 2;
     m->title_button_top = m->title_label_top;
+    m->controls_side = rs->controls_side;
+    m->controls_order = rs->controls_order;
+    m->close_size = rs->close_size;
+    m->minimize_size = rs->minimize_size;
+    m->maximize_size = rs->maximize_size;
+    m->close_gap = rs->close_gap;
+    m->minimize_gap = rs->minimize_gap;
+    m->maximize_gap = rs->maximize_gap;
+    m->title_alignment = rs->title_alignment;
 }
 
 void rmgui_window_frame_metrics(const rmgui_style_resolved_t *window,
@@ -564,19 +655,23 @@ void rmgui_window_frame_metrics(const rmgui_style_resolved_t *window,
 
 int rmgui_window_frame_arrange(const rmgui_style_resolved_t *rs,
                                rmgui_rect_t frame, int title_label_w,
+                               unsigned flags, int maximized,
                                rmgui_window_frame_window_t *out)
 {
     rmgui_window_frame_metrics_t m;
     rmgui_window_frame_window_decl_t wd;
     rmgui_window_frame_window_t window;
 
-    if (rs == NULL || out == NULL)
+    if (rs == NULL || out == NULL || flags > RMGUI_WINDOW_FRAME_FLAGS_ALL ||
+        maximized < 0 || maximized > 1)
         return -1;
     style_metrics(rs, &m);
     memset(&wd, 0, sizeof wd);
     wd.frame = frame;
     wd.title_label_w = title_label_w;
     wd.kind = RMGUI_WINDOW_FRAME_KIND_STANDARD;
+    wd.flags = (uint8_t)flags;
+    wd.maximized = (uint8_t)maximized;
     if (!window_metrics_valid(&m) || arrange_window(&m, &wd, &window) != 0)
         return -1;
     *out = window;
@@ -591,7 +686,7 @@ static int64_t max3(int64_t a, int64_t b, int64_t c)
 
 rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
                                         int title_label_w,
-                                        rmgui_size_t content_min)
+                                        rmgui_size_t content_min, unsigned flags)
 {
     rmgui_size_t size = {0, 0};
     rmgui_window_frame_metrics_t m;
@@ -602,15 +697,26 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
     int64_t w;
     int64_t h;
 
-    if (rs == NULL)
+    if (rs == NULL || (flags & ~RMGUI_WINDOW_FRAME_FLAGS_ALL))
         return size;
     style_metrics(rs, &m);
-    side = controls_w(&m) > m.border_width ? controls_w(&m) : m.border_width;
+    if (!window_metrics_valid(&m))
+        return size;
+    side = controls_w(&m, flags) > m.border_width ? controls_w(&m, flags) : m.border_width;
     w = max3(content_w + 2 * (int64_t)m.border_width, label + 2 * side,
              2 * (int64_t)m.inner_border_inset);
     h = max3(content_h + m.content_top + m.border_width,
              (int64_t)m.title_button_top + m.title_button_height,
              2 * (int64_t)m.inner_border_inset);
+    {
+        unsigned bit;
+        for (bit = 1; bit <= RMGUI_WINDOW_FRAME_MAXIMIZABLE; bit <<= 1) {
+            int ch = control_size(&m, bit);
+            if ((flags & bit) && bit != RMGUI_WINDOW_FRAME_RESIZABLE &&
+                h < (int64_t)m.title_button_top + (ch ? ch : m.title_button_height))
+                h = (int64_t)m.title_button_top + (ch ? ch : m.title_button_height);
+        }
+    }
     size.w = w > INT_MAX ? INT_MAX : (int)w;
     size.h = h > INT_MAX ? INT_MAX : (int)h;
     return size;
@@ -743,86 +849,197 @@ static void paint_control(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                 opaque(rs->bevel_dark));
 }
 
-void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
-                              const rmgui_style_resolved_t *rs,
-                              const rmgui_window_frame_window_t *window,
-                              rmgui_rect_t clip, const char *title)
+static int skin(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                rmgui_skin_part_t part, unsigned states, rmgui_rect_t rect,
+                rmgui_rect_t clip)
 {
-    const rmgui_rect_t *close;
-    const rmgui_rect_t *min_face;
-    rmgui_color_t ink;
-    rmgui_rect_t bound;
-    rmgui_rect_t title_ink;
-    int64_t title_right;
+    return rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_WINDOW, part,
+                           (rmgui_style_states_t)states, rect, clip,
+                           rs->skin_origin_x, rs->skin_origin_y);
+}
 
-    if (fb == NULL || rs == NULL || window == NULL || window->card_radius != 0)
+static void paint_caption_control(rmgui_fb_t *fb,
+    const rmgui_style_resolved_t *rs, const rmgui_window_frame_window_t *w,
+    const rmgui_window_frame_t *self, int control, rmgui_rect_t button,
+    rmgui_rect_t face, rmgui_skin_part_t part, rmgui_skin_part_t glyph,
+    rmgui_rect_t clip)
+{
+    rmgui_style_resolved_t paint = *rs;
+    unsigned states = rs->states & ~(RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED);
+    rmgui_color_t ink = opaque(rs->text);
+    if (is_empty(button))
         return;
-    close = &window->close_button;
-    min_face = &window->minimize_face;
-    ink = opaque(rs->text);
-    bound = rmgui_rect_intersect(window->frame, clip);
-    if (bound.w <= 0 || bound.h <= 0)
-        return;
-    stroke_rect(fb, window->frame, bound, opaque(rs->border),
-                opaque(rs->border));
-    stroke_rect(fb, window->frame_inner, bound, opaque(rs->inner_border),
-                opaque(rs->inner_border));
-    paint_title_bar(fb, rs, window->title, bound);
-
-    title_ink = window->title;
-    title_right = title_limit(window);
-    if (title_right < (int64_t)title_ink.x + title_ink.w)
-        title_ink.w = (int)(title_right - title_ink.x);
-    draw_fitted(fb, font, window->title_label.x, window->title_label.y,
-                title != NULL ? title : "", rs->font_px, window->title_label.w,
-                rmgui_rect_intersect(title_ink, bound), rs->text);
-
-    if (!is_empty(*close)) {
-        paint_control(fb, rs, *close, window->close_face, bound);
-        clipped_line(fb, close->x + close->w / 4, close->y + close->h / 4,
-                     close->x + (3 * close->w) / 4,
-                     close->y + (3 * close->h) / 4, bound, ink);
-        clipped_line(fb, close->x + (3 * close->w) / 4, close->y + close->h / 4,
-                     close->x + close->w / 4, close->y + (3 * close->h) / 4,
-                     bound, ink);
+    if (self) {
+        states |= self->states & RMGUI_STYLE_STATE_DISABLED;
+        if (self->hover == control)
+            states |= RMGUI_STYLE_STATE_HOVER;
+        if (self->pressed == control && self->hover == control && self->capture)
+            states |= RMGUI_STYLE_STATE_PRESSED;
     }
-    if (!is_empty(window->minimize_button)) {
-        paint_control(fb, rs, window->minimize_button, *min_face, bound);
-        clipped_line(fb, min_face->x + min_face->w / 4,
-                     min_face->y + (3 * min_face->h) / 4,
-                     min_face->x + (3 * min_face->w) / 4,
-                     min_face->y + (3 * min_face->h) / 4, bound, ink);
+    if ((control == RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE ||
+         control == RMGUI_WINDOW_FRAME_CONTROL_RESTORE) &&
+        !(w->flags & RMGUI_WINDOW_FRAME_RESIZABLE))
+        states |= RMGUI_STYLE_STATE_DISABLED;
+    paint.title_button = states & RMGUI_STYLE_STATE_DISABLED ? rs->title_button_disabled :
+        states & RMGUI_STYLE_STATE_PRESSED ? rs->title_button_pressed :
+        states & RMGUI_STYLE_STATE_HOVER ? rs->title_button_hover :
+        states & RMGUI_STYLE_STATE_INACTIVE ? rs->title_button_inactive : rs->title_button;
+    if (skin(fb, rs, part, states, button, clip) != 1)
+        paint_control(fb, &paint, button, face, clip);
+    if (rs->glyph_hover_only && !(rs->states & RMGUI_STYLE_STATE_FOCUSED) &&
+        !(self && self->group_hover))
+        return;
+    if (skin(fb, rs, glyph, states, button, clip) == 1)
+        return;
+    if (control == RMGUI_WINDOW_FRAME_CONTROL_CLOSE) {
+        clipped_line(fb, button.x + button.w / 4, button.y + button.h / 4,
+                     button.x + 3 * button.w / 4, button.y + 3 * button.h / 4, clip, ink);
+        clipped_line(fb, button.x + 3 * button.w / 4, button.y + button.h / 4,
+                     button.x + button.w / 4, button.y + 3 * button.h / 4, clip, ink);
+    } else if (control == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE) {
+        clipped_line(fb, face.x + face.w / 4, face.y + 3 * face.h / 4,
+                     face.x + 3 * face.w / 4, face.y + 3 * face.h / 4, clip, ink);
+    } else {
+        rmgui_rect_t outline = {button.x + button.w / 4, button.y + button.h / 4,
+                               button.w / 2 + 1, button.h / 2 + 1};
+        if (control == RMGUI_WINDOW_FRAME_CONTROL_RESTORE) {
+            outline.w -= 2;
+            outline.h -= 2;
+            outline.x += 2;
+            stroke_rect(fb, outline, clip, ink, ink);
+            outline.x -= 2;
+            outline.y += 2;
+        }
+        stroke_rect(fb, outline, clip, ink, ink);
     }
 }
 
-int rmgui_window_frame_remove_control(rmgui_window_frame_window_t *window,
-                                      rmgui_window_frame_control_t control,
-                                      int title_label_w)
+void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                              const rmgui_style_resolved_t *rs,
+                              const rmgui_window_frame_window_t *window,
+                              rmgui_rect_t clip, const char *title,
+                              const rmgui_window_frame_t *self)
 {
-    static const rmgui_rect_t NO_RECT = {0, 0, 0, 0};
-    rmgui_window_frame_window_t w;
-
-    if (window == NULL || window->card_radius != 0 || title_label_w < 0 ||
-        (control != RMGUI_WINDOW_FRAME_CONTROL_CLOSE &&
-         control != RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE))
-        return -1;
-    w = *window;
-    if (control == RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE) {
-        w.minimize_button = w.minimize_face = NO_RECT;
-    } else {
-        /* Both controls share one size, so the minimize control moves into
-         * the close control's rects whole. */
-        if (!is_empty(w.close_button) && !is_empty(w.minimize_button)) {
-            w.minimize_button = w.close_button;
-            w.minimize_face = w.close_face;
+    rmgui_rect_t bound, ink;
+    int width, i;
+    if (fb == NULL || rs == NULL || window == NULL || window->card_radius != 0)
+        return;
+    bound = rmgui_rect_intersect(window->frame, clip);
+    if (is_empty(bound))
+        return;
+    width = rs->frame_stroke_width > 0 ? rs->frame_stroke_width : 1;
+    if (skin(fb, rs, RMGUI_SKIN_PART_FACE, rs->states, window->frame, bound) != 1) {
+        for (i = 0; i < width && 2 * (int64_t)i < window->frame.w &&
+                    2 * (int64_t)i < window->frame.h; ++i) {
+            rmgui_rect_t r = window->frame;
+            r.x += i; r.y += i; r.w -= 2 * i; r.h -= 2 * i;
+            stroke_rect(fb, r, bound, opaque(rs->border), opaque(rs->border));
+            r = window->frame_inner;
+            if (2 * (int64_t)i < r.w && 2 * (int64_t)i < r.h) {
+                r.x += i; r.y += i; r.w -= 2 * i; r.h -= 2 * i;
+                stroke_rect(fb, r, bound, opaque(rs->inner_border), opaque(rs->inner_border));
+            }
         }
-        w.close_button = w.close_face = NO_RECT;
     }
-    if (fit_title_label(&w.frame, w.title.x, title_limit(&w), w.title_label.y,
-                        w.title_label.h, title_label_w, &w.title_label) != 0)
-        return -1;
-    *window = w;
-    return 0;
+    if (skin(fb, rs, RMGUI_SKIN_PART_TITLE, rs->states, window->title, bound) != 1)
+        paint_title_bar(fb, rs, window->title, bound);
+    ink = rmgui_rect_intersect(title_interval(window), bound);
+    if (font && title)
+        draw_fitted(fb, font, window->title_label.x, window->title_label.y,
+                    title, rs->font_px, window->title_label.w, ink, rs->text);
+    paint_caption_control(fb, rs, window, self, RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
+        window->close_button, window->close_face, RMGUI_SKIN_PART_CLOSE,
+        RMGUI_SKIN_PART_CLOSE_GLYPH, bound);
+    paint_caption_control(fb, rs, window, self, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE,
+        window->minimize_button, window->minimize_face, RMGUI_SKIN_PART_MINIMIZE,
+        RMGUI_SKIN_PART_MINIMIZE_GLYPH, bound);
+    paint_caption_control(fb, rs, window, self, window->maximized ?
+        RMGUI_WINDOW_FRAME_CONTROL_RESTORE : RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE,
+        window->maximize_button, window->maximize_face,
+        window->maximized ? RMGUI_SKIN_PART_RESTORE : RMGUI_SKIN_PART_MAXIMIZE,
+        window->maximized ? RMGUI_SKIN_PART_RESTORE_GLYPH : RMGUI_SKIN_PART_MAXIMIZE_GLYPH, bound);
+}
+
+static int clamp_int(int64_t n)
+{
+    return n < INT_MIN ? INT_MIN : n > INT_MAX ? INT_MAX : (int)n;
+}
+
+static rmgui_rect_t shadow_silhouette(const rmgui_style_resolved_t *rs,
+                                     const rmgui_window_frame_window_t *window)
+{
+    int64_t left = (int64_t)window->frame.x + rs->shadow_inset + rs->shadow_offset_x;
+    int64_t top = (int64_t)window->frame.y + rs->shadow_inset + rs->shadow_offset_y;
+    int64_t right = (int64_t)window->frame.x + window->frame.w - rs->shadow_inset + rs->shadow_offset_x;
+    int64_t bottom = (int64_t)window->frame.y + window->frame.h - rs->shadow_inset + rs->shadow_offset_y;
+    rmgui_rect_t r;
+    r.x = clamp_int(left); r.y = clamp_int(top);
+    r.w = clamp_int((int64_t)clamp_int(right) - r.x);
+    r.h = clamp_int((int64_t)clamp_int(bottom) - r.y);
+    return r;
+}
+
+rmgui_rect_t rmgui_window_frame_shadow_bounds(const rmgui_style_resolved_t *rs,
+    const rmgui_window_frame_window_t *window)
+{
+    rmgui_rect_t r = {0, 0, 0, 0};
+    int64_t right, bottom;
+    int blur;
+    if (!rs || !window || !rs->shadow.a)
+        return r;
+    r = shadow_silhouette(rs, window);
+    if (is_empty(r))
+        return (rmgui_rect_t){0, 0, 0, 0};
+    blur = rs->shadow_blur < 0 ? 0 : rs->shadow_blur > 64 ? 64 : rs->shadow_blur;
+    right = (int64_t)r.x + r.w + blur;
+    bottom = (int64_t)r.y + r.h + blur;
+    r.x = clamp_int((int64_t)r.x - blur);
+    r.y = clamp_int((int64_t)r.y - blur);
+    r.w = clamp_int((int64_t)clamp_int(right) - r.x);
+    r.h = clamp_int((int64_t)clamp_int(bottom) - r.y);
+    return r;
+}
+
+void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
+    const rmgui_style_resolved_t *rs, const rmgui_window_frame_window_t *window,
+    rmgui_rect_t clip)
+{
+    rmgui_rect_t r, visible;
+    int radius, y, blur;
+    if (!fb || !rs || !window || !rs->shadow.a)
+        return;
+    r = shadow_silhouette(rs, window);
+    if (is_empty(r))
+        return;
+    radius = rs->shadow_radius;
+    if (radius > r.w / 2) radius = r.w / 2;
+    if (radius > r.h / 2) radius = r.h / 2;
+    if (radius < 0) radius = 0;
+    visible = rmgui_rect_intersect(r, rmgui_rect_intersect(clip,
+        (rmgui_rect_t){0, 0, fb->width, fb->height}));
+    if (visible.x == r.x && visible.y == r.y && visible.w == r.w && visible.h == r.h) {
+        rmgui_draw_fill_rounded(fb, r, radius, rs->shadow);
+        visible.h = 0;
+    }
+    for (y = visible.y; y < visible.y + visible.h; ++y) {
+        int64_t row = (int64_t)y - r.y, edge = r.h - 1 - row;
+        int inset = 0;
+        if (row < edge) edge = row;
+        if (edge < radius) {
+            int root = 0;
+            int64_t square = (int64_t)radius * radius - (radius - edge) * (radius - edge);
+            while (root < radius && (int64_t)(root + 1) * (root + 1) <= square)
+                ++root;
+            inset = radius - root;
+        }
+        rmgui_draw_fill_rect(fb, rmgui_rect_intersect(
+            (rmgui_rect_t){r.x + inset, y, r.w - 2 * inset, 1}, visible), rs->shadow);
+    }
+    blur = rs->shadow_blur > 64 ? 64 : rs->shadow_blur;
+    if (blur > 0) {
+        rmgui_corner_radii_t radii = {radius, radius, radius, radius};
+        (void)rmgui_draw_glow_rounded(fb, clip, r, radii, blur, rs->shadow, RMGUI_DRAW_MODE_OVER);
+    }
 }
 
 /* ------------------------------------------------------------ input */
@@ -846,7 +1063,40 @@ static uint8_t control_at(const rmgui_window_frame_window_t *window, int x,
         return RMGUI_WINDOW_FRAME_CONTROL_CLOSE;
     if (contains(window->minimize_button, x, y))
         return RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE;
+    if (contains(window->maximize_button, x, y))
+        return window->maximized ? RMGUI_WINDOW_FRAME_CONTROL_RESTORE :
+                                   RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE;
     return RMGUI_WINDOW_FRAME_CONTROL_NONE;
+}
+
+rmgui_input_result_t rmgui_window_frame_activate(const rmgui_window_frame_t *self,
+    const rmgui_window_frame_window_t *window, rmgui_window_frame_control_t control)
+{
+    rmgui_rect_t button;
+    int disabled;
+    if (!self || !window)
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    switch (control) {
+    case RMGUI_WINDOW_FRAME_CONTROL_CLOSE: button = window->close_button; break;
+    case RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE: button = window->minimize_button; break;
+    case RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE:
+    case RMGUI_WINDOW_FRAME_CONTROL_RESTORE:
+        if (control == RMGUI_WINDOW_FRAME_CONTROL_RESTORE && !window->maximized)
+            return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+        button = window->maximize_button;
+        control = window->maximized ? RMGUI_WINDOW_FRAME_CONTROL_RESTORE : RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE;
+        break;
+    default: return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    }
+    if (is_empty(button))
+        return result(RMGUI_INPUT_RESULT_NONE, 0, 0);
+    disabled = (self->states & RMGUI_STYLE_STATE_DISABLED) != 0;
+    if ((control == RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE ||
+         control == RMGUI_WINDOW_FRAME_CONTROL_RESTORE) &&
+        !(window->flags & RMGUI_WINDOW_FRAME_RESIZABLE))
+        disabled = 1;
+    return result(disabled ? RMGUI_INPUT_RESULT_REFUSED : RMGUI_INPUT_RESULT_ACTION,
+                  disabled ? 0 : (int)control, 1);
 }
 
 static rmgui_input_result_t pointer(rmgui_window_frame_t *self,
@@ -862,8 +1112,11 @@ static rmgui_input_result_t pointer(rmgui_window_frame_t *self,
 
     self->hover = inside ? control_at(window, x, y)
                          : (uint8_t)RMGUI_WINDOW_FRAME_CONTROL_NONE;
+    self->group_hover = (uint8_t)contains(window->control_group, x, y);
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS && inside) {
-        if (enabled) {
+        rmgui_input_result_t activation = rmgui_window_frame_activate(
+            self, window, (rmgui_window_frame_control_t)self->hover);
+        if (enabled && activation.kind != RMGUI_INPUT_RESULT_REFUSED) {
             self->capture = 1;
             self->pressed = self->hover;
         } else {
@@ -873,8 +1126,8 @@ static rmgui_input_result_t pointer(rmgui_window_frame_t *self,
         self->capture = 0;
         self->pressed = RMGUI_WINDOW_FRAME_CONTROL_NONE;
         if (pressed != RMGUI_WINDOW_FRAME_CONTROL_NONE && self->hover == pressed)
-            r.kind = RMGUI_INPUT_RESULT_ACTION;
-        r.value = r.kind == RMGUI_INPUT_RESULT_ACTION ? pressed : 0;
+            r = rmgui_window_frame_activate(self, window,
+                (rmgui_window_frame_control_t)pressed);
         r.consumed = 1;
     }
     self->states &= (uint8_t)~POINTER_STATES;
@@ -891,14 +1144,22 @@ rmgui_input_result_t rmgui_window_frame_input(
     const rmgui_input_t *in)
 {
     rmgui_input_result_t r = result(RMGUI_INPUT_RESULT_NONE, 0, 0);
-    uint8_t before_states;
+    rmgui_window_frame_t before;
     int enabled;
 
     if (self == NULL || window == NULL || in == NULL)
         return r;
-    before_states = self->states;
+    before = *self;
     enabled = (self->states & RMGUI_STYLE_STATE_DISABLED) == 0;
     if (!enabled) {
+        self->capture = 0;
+        self->pressed = RMGUI_WINDOW_FRAME_CONTROL_NONE;
+    }
+    if (self->pressed != RMGUI_WINDOW_FRAME_CONTROL_NONE &&
+        (rmgui_window_frame_activate(self, window,
+            (rmgui_window_frame_control_t)self->pressed).kind != RMGUI_INPUT_RESULT_ACTION ||
+         (self->pressed == RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE && window->maximized) ||
+         (self->pressed == RMGUI_WINDOW_FRAME_CONTROL_RESTORE && !window->maximized))) {
         self->capture = 0;
         self->pressed = RMGUI_WINDOW_FRAME_CONTROL_NONE;
     }
@@ -911,6 +1172,7 @@ rmgui_input_result_t rmgui_window_frame_input(
     case RMGUI_INPUT_KIND_POINTER_LEAVE:
         self->hover = self->pressed = RMGUI_WINDOW_FRAME_CONTROL_NONE;
         self->capture = 0;
+        self->group_hover = 0;
         self->states &= (uint8_t)~POINTER_STATES;
         break;
     case RMGUI_INPUT_KIND_FOCUS_IN:
@@ -927,7 +1189,7 @@ rmgui_input_result_t rmgui_window_frame_input(
         break;
     }
     r.captured = self->capture;
-    r.repaint = self->states != before_states;
+    r.repaint = memcmp(self, &before, sizeof before) != 0;
     return r;
 }
 
@@ -957,7 +1219,7 @@ static unsigned part_edges(rmgui_window_frame_part_t part)
 rmgui_window_frame_part_t rmgui_window_frame_part_at(
     const rmgui_window_frame_window_t *window, int x, int y)
 {
-    if (window == NULL ||
+    if (window == NULL || window->maximized ||
         control_at(window, x, y) != RMGUI_WINDOW_FRAME_CONTROL_NONE)
         return RMGUI_WINDOW_FRAME_PART_NONE;
     if (contains(window->resize_lt, x, y))

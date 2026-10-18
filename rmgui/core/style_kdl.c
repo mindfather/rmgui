@@ -318,6 +318,10 @@ static int style_end(reader_t *r, frame_t *f)
         len=strlen(parent); parent[len]='_'; parent[len+1]=field[0]; parent[len+2]=0;
         memcpy(field,parent,len+3);
     } else if(r->depth!=2) return rmgui__style_fail(r->decode,"invalid style hierarchy");
+    if(r->depth==2) {
+        const rmgui_style_field_t *row=rmgui__style_schema_find(section,field);
+        if(row!=NULL && (row->flags&RMGUI_STYLE_FIELD_PALETTE)!=0u) return rmgui__style_fail(r->decode,"unknown style field %s",f->name);
+    }
     if(f->children) return rmgui__style_fail(r->decode,"style row takes no children");
     if(rmgui__style_field_shape(section,field)==STYLE_FIELD_COLOR) {
         if(color(r,f,&v,0)!=0) return -1;

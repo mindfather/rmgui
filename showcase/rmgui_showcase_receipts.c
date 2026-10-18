@@ -701,7 +701,7 @@ static int assets_roundtrip_check(const char *text, size_t length, char *error,
             RMGUI_SKIN_MAX_ENTRIES, &set, error, error_cap) != 0)
         return -1;
     if (declarations_differ(&g.style, &decoded, detail, sizeof detail) != 0) {
-        (void)snprintf(error, error_cap, "round trip changed %s", detail);
+        (void)snprintf(error, error_cap, "round trip changed %.120s", detail);
         return -1;
     }
     for (i = 0; i < (size_t)RMGUI_STYLE_ROLE_COUNT; ++i) {

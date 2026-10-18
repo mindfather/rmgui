@@ -5,6 +5,7 @@
 
 #include "paint.h"
 #include "paint_internal.h"
+#include "skin.h"
 
 /* The horizontal span the thumb's centre column travels. */
 typedef struct {
@@ -107,10 +108,18 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     track_x = clamp_int(track.x);
     track_y = clamp_int((int64_t)rect.y + ((int64_t)rect.h - rs->track_height) / 2);
     column = slider_column(track, self->minimum, self->maximum, self->value);
-    rmgui__paint_rule(fb, track_x, track_y, clamp_int(track.w), rs->track_height,
-                      visible, rs->background);
-    rmgui__paint_rule(fb, track_x, track_y, clamp_int(column - track.x),
-                      rs->track_height, visible, rs->track_filled);
+    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
+                          RMGUI_SKIN_PART_TRACK, rs->states,
+                          (rmgui_rect_t){track_x, track_y, clamp_int(track.w), rs->track_height},
+                          visible, rs->skin_origin_x, rs->skin_origin_y))
+        rmgui__paint_rule(fb, track_x, track_y, clamp_int(track.w), rs->track_height,
+                          visible, rs->background);
+    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
+                          RMGUI_SKIN_PART_FILL, rs->states,
+                          (rmgui_rect_t){track_x, track_y, clamp_int(column - track.x), rs->track_height},
+                          visible, rs->skin_origin_x, rs->skin_origin_y))
+        rmgui__paint_rule(fb, track_x, track_y, clamp_int(column - track.x),
+                          rs->track_height, visible, rs->track_filled);
     for (i = 0; i < detent_count && self->minimum < self->maximum; ++i) {
         if (detents[i] < self->minimum || detents[i] > self->maximum)
             continue;
@@ -120,9 +129,12 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                           track_y - 2, 1, rs->track_height + 4, visible, rs->tick);
     }
     thumb = rmgui_slider_thumb_rect(self, rs, rect);
-    rmgui__paint_rule(fb, thumb.x, thumb.y, thumb.w, thumb.h, visible,
-                      rs->thumb);
-    rmgui__paint_outline(fb, thumb, visible, rs->border);
+    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
+                          RMGUI_SKIN_PART_THUMB, rs->states, thumb, visible,
+                          rs->skin_origin_x, rs->skin_origin_y)) {
+        rmgui__paint_rule(fb, thumb.x, thumb.y, thumb.w, thumb.h, visible, rs->thumb);
+        rmgui__paint_outline(fb, thumb, visible, rs->border);
+    }
 }
 
 /* The value pointer column `x` maps to, or the current value when the track

@@ -6,6 +6,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
+#include "skin.h"
 
 #define POINTER_STATES (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)
 
@@ -355,14 +356,18 @@ void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         border = rect.w;
     if (border > rect.h)
         border = rect.h;
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
-    rmgui__paint_rule(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
-    rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
-                      bound, rs->border);
-    if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
-        rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
+    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_TAB,
+                          RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
+                          rs->skin_origin_x, rs->skin_origin_y)) {
+        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
+        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
+        rmgui__paint_rule(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
+        rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
                           bound, rs->border);
+        if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
+            rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
+                              bound, rs->border);
+    }
     if (label != NULL)
         rmgui_paint_text(fb, font, rect, clip, rect.x + rs->padding_x,
                          rect.y + rs->padding_y, label, strlen(label), rs->font_px,

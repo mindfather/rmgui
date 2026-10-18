@@ -15,6 +15,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
+#include "skin.h"
 
 #define NO_ROW UINT32_MAX
 #define ROW_NONE UINT16_MAX
@@ -756,6 +757,7 @@ static void place_bar(rmgui_field_layout_t *layout)
     layout->bar.axes = RMGUI_SCROLL_AXES_Y;
     layout->bar.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
     layout->bar.scale_percent = layout->metrics.scale_percent;
+    layout->bar.style = NULL;
     layout->bar.offset_y = (int)layout->first * line_height;
     rmgui_scroll_layout(&layout->bar, layout->content.w,
                         (int)layout->rows * line_height,
@@ -1030,6 +1032,10 @@ static void paint_face(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_r
                        rmgui_rect_t clip)
 {
     int inset;
+
+    if (rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE,
+        rs->states, r, clip, rs->skin_origin_x, rs->skin_origin_y))
+        return;
 
     rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->background);
     for (inset = 0; inset < rs->border_width && r.w > 2 * inset && r.h > 2 * inset; ++inset) {
@@ -1499,9 +1505,17 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
     if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
         rmgui__paint_rule(fb, layout->content.x + caret_x, layout->content.y + layout->caret_y, 1,
                           layout->metrics.line_height, text_clip, rs->text);
-    if (layout->has_bar)
-        rmgui_scroll_paint_colors(fb, &layout->bar, visible,
-                                  rs->background, rs->border, rs->text_disabled);
+    if (layout->has_bar) {
+        rmgui_style_resolved_t bar;
+        if (rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_SCROLLBAR,
+            RMGUI_STYLE_STATE_NORMAL, layout->metrics.font_px,
+            layout->bar.scale_percent, &bar) == 0) {
+            bar.background = rs->background;
+            bar.border = rs->border;
+            bar.thumb = bar.thumb_hover = bar.thumb_pressed = bar.thumb_disabled = rs->text_disabled;
+            rmgui_scroll_paint_styled(fb, &layout->bar, visible, &bar);
+        }
+    }
 }
 
 void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
