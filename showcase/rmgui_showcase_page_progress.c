@@ -1,16 +1,8 @@
 /*
- * rmgui_showcase_page_progress.c — the PROGRESS exhibit page: the progress
- * element in its three fill modes (smooth, segmented, barbershop) and a row
- * of the declared fill mode, determinate at 0, 50 and 100 percent and
- * indeterminate, horizontal and vertical, plus one live bar whose value and
- * maximum the buttons change through rmgui_progress_set_value and
- * rmgui_progress_init. Bar sizes come from rmgui_progress_measure at the
- * sheet's UI scale. The animation is stepped by the page's advance hook with
- * rmgui_progress_step; it is off until Animate is pressed, and Reduce motion
- * stops it again (a centred, still chunk and stripes at offset zero), so the
- * page wakes the host only while something on it moves. Every readout is read
- * back through rmgui_progress_accessibility. Part of the showcase host; see
- * rmgui_showcase_internal.h.
+ * rmgui_showcase_page_progress.c — loading contexts and a fill-mode matrix.
+ * The host clock drives activity, stripes and a determinate loading loop.
+ * Reduce motion freezes values and phases and removes the page's wake.
+ * The declared horizontal empty specimen remains static at every clock.
  */
 #include "rmgui_showcase_internal.h"
 
@@ -31,6 +23,10 @@
 #define LIVE_START_PERCENT 30
 #define LIVE_SMALL_MAX 100u
 #define LIVE_LARGE_MAX 1000u
+#define LIVE_TICK_MS 80u
+#define LIVE_WIDTH 432
+#define BAR_BUSY (H_COLUMNS - 1)
+#define BAR_SPEC ((FILL_ROWS - 1) * H_COLUMNS)
 #define CONTAINER_BASE 64u
 
 /* Page-local cell ids of the page's ROLE_EXHIBIT nodes. */
@@ -40,9 +36,11 @@ enum {
     CELL_VALUE,
     CELL_MAXIMUM,
     CELL_READOUT,
+    CELL_BUSY_LABEL,
     CELL_HEADER,
     CELL_ROW_LABEL = CELL_HEADER + H_COLUMNS,
     CELL_V_CAPTION = CELL_ROW_LABEL + FILL_ROWS + 1,
+    CELL_VIEWPORT,
     CELL_BAR,
     CELL_COUNT = CELL_BAR + BAR_COUNT
 };
@@ -62,9 +60,11 @@ static const uint32_t H_PERCENT[H_COLUMNS - 1] = {0, 50, 100};
 /* Page state: entered with the page, dropped when it is left. */
 static struct {
     int entered;
-    int animate;       /* Animate pressed: the advance hook steps the bars */
+    int animate;
     int reduced;       /* Reduce motion: mirrored into every bar's record */
     int large_maximum; /* the live bar's maximum is LIVE_LARGE_MAX */
+    unsigned live_remainder_ms;
+    uint16_t viewport_scroll;
     rmgui_progress_t bars[BAR_COUNT];
     rmgui_button_t buttons[BUTTON_COUNT];
     size_t nodes[CELL_COUNT];
@@ -75,6 +75,7 @@ static struct {
 static char bar_labels[BAR_COUNT][256];
 static char button_hotspots[BUTTON_COUNT][64];
 static char readout_hotspot[256];
+static char viewport_hotspot[128];
 
 static int page_live(void)
 {
@@ -136,8 +137,9 @@ static int bar_style(int bar, rmgui_style_resolved_t *rs)
 
 static int bar_moves(int bar, const rmgui_style_resolved_t *rs)
 {
-    return !pr.bars[bar].reduced_motion &&
-           (bar_indeterminate(bar) || rs->fill_mode == RMGUI_PROGRESS_FILL_BARBERSHOP);
+    return bar != BAR_SPEC && !pr.bars[bar].reduced_motion &&
+           (bar == BAR_LIVE || bar_indeterminate(bar) ||
+            rs->fill_mode == RMGUI_PROGRESS_FILL_BARBERSHOP);
 }
 
 static void bar_name(int bar)
@@ -157,6 +159,7 @@ static int enter_progress(void)
 {
     int bar;
     memset(&pr, 0, sizeof pr);
+    pr.animate = 1;
     for (bar = 0; bar < BAR_COUNT; ++bar) {
         int indeterminate = bar_indeterminate(bar);
         bar_name(bar);
@@ -174,6 +177,12 @@ static int enter_progress(void)
 
 static void leave_progress(void)
 {
+    rmgui_scroll_t *scroll = pr.entered
+                                ? rmgui_layout_scroll_state(&g.kernel, pr.viewport_scroll) : NULL;
+    if (scroll != NULL) {
+        scroll->vertical.dragging = 0;
+        scroll->offset_y = 0;
+    }
     memset(&pr, 0, sizeof pr);
 }
 
@@ -184,11 +193,22 @@ static unsigned advance_progress(uint16_t dt_ms)
 {
     unsigned wake = 0;
     int bar;
-    if (!page_live() || !pr.animate)
+    if (!page_live() || !pr.animate || pr.reduced)
         return 0;
+    if (dt_ms != 0) {
+        rmgui_progress_t *live = &pr.bars[BAR_LIVE];
+        unsigned elapsed = pr.live_remainder_ms + dt_ms;
+        uint32_t percent = (uint32_t)((uint64_t)live->value * 100u / live->maximum);
+        pr.live_remainder_ms = elapsed % LIVE_TICK_MS;
+        percent = (percent + elapsed / LIVE_TICK_MS) % 101u;
+        (void)SHOW(rmgui_progress_set_value)(
+            live, (uint32_t)((uint64_t)percent * live->maximum / 100u));
+    }
     for (bar = 0; bar < BAR_COUNT; ++bar) {
-        rmgui_style_resolved_t rs;
+        rmgui_style_resolved_t rs = {0};
         if (bar_style(bar, &rs) != 0)
+            continue;
+        if (bar == BAR_SPEC)
             continue;
         (void)SHOW(rmgui_progress_step)(&pr.bars[bar], &rs, dt_ms);
         if (bar_moves(bar, &rs))
@@ -210,7 +230,7 @@ static unsigned access_percent(const rmgui_progress_accessibility_t *a)
  * percentage for an indeterminate bar. */
 static void access_line(shown_line_t *line, int bar)
 {
-    rmgui_progress_accessibility_t a;
+    rmgui_progress_accessibility_t a = {0};
     if (SHOW(rmgui_progress_accessibility)(&pr.bars[bar], &a) != 0)
         shown_line_printf(line, "bar %d: no accessible state", bar);
     else if (a.indeterminate)
@@ -229,9 +249,9 @@ static void text_line(const rmgui_layout_snapshot_node_t *node, int y, shown_lin
 
 static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 {
-    rmgui_style_resolved_t rs;
-    rmgui_size_t horizontal_min, vertical_min, horizontal, vertical;
-    shown_line_t line;
+    rmgui_style_resolved_t rs = {0};
+    rmgui_size_t horizontal_min = {0}, vertical_min = {0}, horizontal = {0}, vertical = {0};
+    shown_line_t line = {0};
     int lh = line_height();
     int sample = H_COLUMNS - 1;
 
@@ -242,6 +262,9 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         return;
     memset(&line, 0, sizeof line);
     access_line(&line, BAR_LIVE);
+    shown_line_printf(&line, "; ");
+    shown_line_name(&line, PROGRESS_MODE_NAMES, NAMES_COUNT(PROGRESS_MODE_NAMES),
+                    pr.bars[BAR_LIVE].mode, PREFIX_MODE);
     text_line(node, node->rect.y, &line, g.style.colors.text);
     memset(&line, 0, sizeof line);
     access_line(&line, sample);
@@ -271,26 +294,22 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 
 static void paint_header(const rmgui_layout_snapshot_node_t *node, int column)
 {
-    rmgui_progress_accessibility_t a;
-    shown_line_t line;
-    memset(&line, 0, sizeof line);
-    shown_line_name(&line, PROGRESS_MODE_NAMES, NAMES_COUNT(PROGRESS_MODE_NAMES),
-                    pr.bars[column].mode, PREFIX_MODE);
-    if (rmgui_progress_accessibility(&pr.bars[column], &a) == 0 && !a.indeterminate)
-        shown_line_printf(&line, " %u%%", access_percent(&a));
+    static const char *const captions[H_COLUMNS] = {"0%", "50%", "100%", "busy"};
+    shown_line_t line = {0};
+    shown_line_printf(&line, "%s", captions[column]);
     text_line(node, node->rect.y, &line, g.style.colors.text_muted);
 }
 
 static void paint_row_label(const rmgui_layout_snapshot_node_t *node, int row)
 {
-    rmgui_style_resolved_t rs;
-    shown_line_t line;
+    rmgui_style_resolved_t rs = {0};
+    shown_line_t line = {0};
     int first = row * H_COLUMNS;
     int y = node->rect.y + (node->rect.h - line_height()) / 2;
 
     memset(&line, 0, sizeof line);
     if (row == FILL_ROWS) {
-        shown_line_printf(&line, "live value");
+        shown_line_printf(&line, "Loading assets...");
     } else {
         if (bar_style(first, &rs) != 0)
             return;
@@ -304,9 +323,9 @@ static void paint_row_label(const rmgui_layout_snapshot_node_t *node, int row)
 
 static void paint_caption(const rmgui_layout_snapshot_node_t *node)
 {
-    static const char *const lines[2] = {"vertical: bottom to top,",
-                                         "50% then indeterminate"};
-    shown_line_t line;
+    static const char *const lines[2] = {"Upload buffer: 50%",
+                                         "then busy meters"};
+    shown_line_t line = {0};
     int i;
     for (i = 0; i < 2; ++i) {
         memset(&line, 0, sizeof line);
@@ -317,14 +336,15 @@ static void paint_caption(const rmgui_layout_snapshot_node_t *node)
 
 static void paint_bar(const rmgui_layout_snapshot_node_t *node, int bar)
 {
-    rmgui_style_resolved_t rs;
-    rmgui_progress_accessibility_t a;
+    rmgui_style_resolved_t rs = {0};
+    rmgui_progress_accessibility_t a = {0};
     char text[16];
 
     if (bar_style(bar, &rs) != 0)
         return;
     text[0] = '\0';
-    if (bar != BAR_LIVE && bar_row(bar) == FILL_ROWS - 1 && !bar_vertical(bar) &&
+    if ((bar == BAR_LIVE ||
+         (bar_row(bar) == FILL_ROWS - 1 && !bar_vertical(bar))) &&
         rmgui_progress_accessibility(&pr.bars[bar], &a) == 0 && !a.indeterminate)
         (void)snprintf(text, sizeof text, "%u%%", access_percent(&a));
     SHOW(rmgui_progress_paint)(&g.fb, &g.font, &rs, node->rect, node->clip, &pr.bars[bar],
@@ -333,7 +353,7 @@ static void paint_bar(const rmgui_layout_snapshot_node_t *node, int bar)
 
 static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
 {
-    rmgui_style_resolved_t rs;
+    rmgui_style_resolved_t rs = {0};
     char label[40];
     const rmgui_progress_t *live = &pr.bars[BAR_LIVE];
 
@@ -360,13 +380,20 @@ static void paint_progress(size_t index, const rmgui_layout_snapshot_node_t *nod
     (void)index;
     if (!pr.entered || cell < 0 || cell >= CELL_COUNT)
         return;
-    if (cell >= CELL_BAR)
+    if (cell == CELL_VIEWPORT)
+        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, pr.viewport_scroll),
+                             node->clip, &g.style);
+    else if (cell >= CELL_BAR)
         paint_bar(node, cell - CELL_BAR);
     else if (cell <= CELL_MAXIMUM)
         paint_button(node, cell);
     else if (cell == CELL_READOUT)
         paint_readout(node);
-    else if (cell < CELL_ROW_LABEL)
+    else if (cell == CELL_BUSY_LABEL) {
+        shown_line_t line = {0};
+        shown_line_printf(&line, "Connecting...");
+        text_line(node, node->rect.y, &line, g.style.colors.text_muted);
+    } else if (cell < CELL_ROW_LABEL)
         paint_header(node, cell - CELL_HEADER);
     else if (cell < CELL_V_CAPTION)
         paint_row_label(node, cell - CELL_ROW_LABEL);
@@ -382,7 +409,7 @@ static int add_cell(int parent, int cell, int w, int h)
         node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
     node.preferred_w = w;
     node.preferred_h = h;
-    if (cell == CELL_BAR + (FILL_ROWS - 1) * H_COLUMNS)
+    if (cell == CELL_BAR + BAR_SPEC)
         return add_painted_specimen(parent, &node, cell, RMGUI_STYLE_CLASS_PROGRESS,
                                      &pr.nodes[cell]);
     return exhibit_node(&node, parent, cell, &pr.nodes[cell]);
@@ -429,16 +456,27 @@ static int add_bar_row(int parent, unsigned serial, int label_cell, int first, i
         add_cell((int)row, label_cell, dpx(LABEL_W), h) != 0)
         return -1;
     for (i = 0; i < count; ++i)
-        if (add_cell((int)row, CELL_BAR + first + i, size.w, size.h) != 0)
+        if (count > 1 && first + i == BAR_BUSY) {
+            if (add_spacer((int)row, 21, size.w, size.h) != 0)
+                return -1;
+        } else if (add_cell((int)row, CELL_BAR + first + i, size.w, size.h) != 0)
             return -1;
     return 0;
 }
 
-static int build_horizontal(int parent, rmgui_size_t size)
+static int build_horizontal(int parent, rmgui_size_t size, int available)
 {
     size_t block = 0, header = 0;
     int row, column;
+    rmgui_size_t loading = {dpx(LIVE_WIDTH), size.h > dpx(24) ? size.h : dpx(24)};
+    rmgui_size_t busy = {dpx(LIVE_WIDTH), size.h > dpx(10) ? size.h - dpx(6) : size.h};
+    int track_width = available - dpx(LABEL_W) - dpx(MARGIN);
+    if (loading.w > track_width)
+        loading.w = track_width;
+    busy.w = loading.w;
     if (add_box(parent, 3, RMGUI_LAYOUT_NODE_KIND_VBOX, RMGUI_LAYOUT_ALIGN_START, &block) != 0 ||
+        add_bar_row((int)block, 20, CELL_ROW_LABEL + FILL_ROWS, BAR_LIVE, 1, loading) != 0 ||
+        add_bar_row((int)block, 22, CELL_BUSY_LABEL, BAR_BUSY, 1, busy) != 0 ||
         add_box((int)block, 4, RMGUI_LAYOUT_NODE_KIND_HBOX, RMGUI_LAYOUT_ALIGN_START,
                 &header) != 0 ||
         add_spacer((int)header, 5, dpx(LABEL_W), line_height()) != 0)
@@ -450,7 +488,7 @@ static int build_horizontal(int parent, rmgui_size_t size)
         if (add_bar_row((int)block, 10 + (unsigned)row, CELL_ROW_LABEL + row,
                         row * H_COLUMNS, H_COLUMNS, size) != 0)
             return -1;
-    return add_bar_row((int)block, 20, CELL_ROW_LABEL + FILL_ROWS, BAR_LIVE, 1, size);
+    return 0;
 }
 
 static int build_vertical(int parent, rmgui_size_t size)
@@ -471,33 +509,57 @@ static int build_vertical(int parent, rmgui_size_t size)
 
 static int build_progress(int parent)
 {
-    rmgui_style_resolved_t rs;
-    rmgui_size_t mn, horizontal, vertical;
-    size_t toolbar = 0, body = 0;
-    int cell;
+    rmgui_style_resolved_t rs = {0};
+    rmgui_size_t mn = {0}, horizontal = {0}, vertical = {0}, vertical_min = {0};
+    rmgui_scroll_t scroll = {0};
+    rmgui_layout_node_t viewport =
+        node_new(node_id(TAG_EXHIBIT, CELL_VIEWPORT), RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    rmgui_layout_node_t body =
+        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 2u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    size_t toolbar = 0, viewport_index = 0, body_index = 0;
+    int cell, matrix_width;
+    int available = g.fb.width - 2 * dpx(MARGIN) - dpx(RMGUI_SCROLL_BAR_WIDTH);
 
     if (!pr.entered && enter_progress() != 0)
         return -1;
     if (bar_style(0, &rs) != 0 ||
         SHOW(rmgui_progress_measure)(&rs, RMGUI_PROGRESS_HORIZONTAL, &mn, &horizontal) != 0 ||
-        rmgui_progress_measure(&rs, RMGUI_PROGRESS_VERTICAL, &mn, &vertical) != 0)
+        rmgui_progress_measure(&rs, RMGUI_PROGRESS_VERTICAL, &vertical_min, &vertical) != 0)
         return -1;
+    matrix_width = (available - dpx(LABEL_W) - H_COLUMNS * dpx(MARGIN)) / H_COLUMNS;
+    if (matrix_width < mn.w)
+        matrix_width = mn.w;
+    if (horizontal.w > matrix_width)
+        horizontal.w = matrix_width;
+    scroll.axes = RMGUI_SCROLL_AXES_Y;
+    scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    if (rmgui_layout_scroll_declare(&g.kernel, viewport.id, &scroll,
+                                    &pr.viewport_scroll) != 0)
+        return -1;
+    viewport.scroll = pr.viewport_scroll;
+    viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    viewport.flex = 1;
+    viewport.min_h = 0;
+    viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    body.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+    body.preferred_w = available;
+    body.min_w = 0;
+    body.gap = dpx(MARGIN);
+    body.align = RMGUI_LAYOUT_ALIGN_START;
     memset(pr.nodes, 0, sizeof pr.nodes);
-    if (add_paragraph(parent,
-                      "Each fill row overrides the declared fill-mode for its own bars; "
-                      "the last row follows the PROGRESS declaration. Animate steps the "
-                      "bars with the showcase clock, Reduce motion holds them still.",
-                      -1, 1, 0, 0) != 0 ||
-        add_box(parent, 1, RMGUI_LAYOUT_NODE_KIND_HBOX, RMGUI_LAYOUT_ALIGN_START,
+    if (add_box(parent, 1, RMGUI_LAYOUT_NODE_KIND_HBOX, RMGUI_LAYOUT_ALIGN_START,
                 &toolbar) != 0)
         return -1;
     for (cell = CELL_ANIMATE; cell <= CELL_MAXIMUM; ++cell)
         if (add_button((int)toolbar, cell) != 0)
             return -1;
     if (add_cell(parent, CELL_READOUT, 0, READOUT_LINES * line_height()) != 0 ||
-        add_box(parent, 2, RMGUI_LAYOUT_NODE_KIND_HBOX, RMGUI_LAYOUT_ALIGN_START, &body) != 0 ||
-        build_horizontal((int)body, horizontal) != 0 ||
-        build_vertical((int)body, vertical) != 0)
+        exhibit_node(&viewport, parent, CELL_VIEWPORT, &pr.nodes[CELL_VIEWPORT]) != 0)
+        return -1;
+    viewport_index = pr.nodes[CELL_VIEWPORT];
+    if (node_append(&body, (int)viewport_index, &body_index) != 0 ||
+        build_horizontal((int)body_index, horizontal, available) != 0 ||
+        build_vertical((int)body_index, vertical) != 0)
         return -1;
     return 0;
 }
@@ -555,8 +617,15 @@ static void activate(int cell)
 
 static int event_progress(size_t index, int cell, const rmgui_input_t *in)
 {
-    rmgui_input_result_t r;
-    if (!pr.entered || cell < CELL_ANIMATE || cell > CELL_MAXIMUM)
+    rmgui_input_result_t r = {0};
+    if (!pr.entered)
+        return 0;
+    if (in->kind == RMGUI_INPUT_KIND_WHEEL || cell == CELL_VIEWPORT) {
+        r = rmgui_scroll_input(rmgui_layout_scroll_state(&g.kernel, pr.viewport_scroll), in);
+        note_result("progress-viewport", r);
+        return r.consumed;
+    }
+    if (cell < CELL_ANIMATE || cell > CELL_MAXIMUM)
         return 0;
     r = rmgui_button_input(&pr.buttons[cell], node_rect(index), in);
     note_result(BUTTON_NAMES[cell], r);
@@ -577,9 +646,14 @@ static int push_cell(const char *kind, const char *label, int cell)
 
 static void bar_hotspot(int bar)
 {
-    rmgui_style_resolved_t rs;
-    rmgui_progress_accessibility_t a;
+    rmgui_style_resolved_t rs = {0};
+    rmgui_progress_accessibility_t a = {0};
     const rmgui_progress_t *p = &pr.bars[bar];
+    const rmgui_layout_snapshot_node_t *node =
+        rmgui_layout_snapshot_node(&g.kernel, pr.nodes[CELL_BAR + bar]);
+    rmgui_rect_t visible = node != NULL
+                               ? rmgui_rect_intersect(node->rect, node->clip)
+                               : (rmgui_rect_t){0};
 
     bar_labels[bar][0] = '\0';
     if (bar_style(bar, &rs) != 0 || rmgui_progress_accessibility(p, &a) != 0)
@@ -587,7 +661,7 @@ static void bar_hotspot(int bar)
     (void)snprintf(
         bar_labels[bar], sizeof bar_labels[bar],
         "bar name=%s fill=%s mode=%s orientation=%s min=%u max=%u now=%u "
-        "indeterminate=%d phase=%u stripe=%u reduced=%d moves=%d",
+        "indeterminate=%d phase=%u stripe=%u reduced=%d moves=%d visible=%d",
         a.label,
         name_tail(name_of(PROGRESS_FILL_NAMES, NAMES_COUNT(PROGRESS_FILL_NAMES), rs.fill_mode),
                   PREFIX_FILL),
@@ -598,7 +672,8 @@ static void bar_hotspot(int bar)
                   PREFIX_MODE),
         (unsigned)a.minimum, (unsigned)a.maximum, (unsigned)a.value, a.indeterminate,
         (unsigned)p->phase_ms, (unsigned)p->stripe_phase_ms, p->reduced_motion,
-        bar_moves(bar, &rs));
+        bar_moves(bar, &rs), node != NULL && visible.w == node->rect.w &&
+                                visible.h == node->rect.h && visible.w > 0 && visible.h > 0);
 }
 
 static int hotspots_progress(void)
@@ -606,11 +681,19 @@ static int hotspots_progress(void)
     const rmgui_progress_t *live = &pr.bars[BAR_LIVE];
     int moving = 0;
     int bar;
+    const rmgui_scroll_t *scroll = rmgui_layout_scroll_state(&g.kernel, pr.viewport_scroll);
 
     if (!pr.entered)
         return 0;
+    if (scroll == NULL)
+        return -1;
+    (void)snprintf(viewport_hotspot, sizeof viewport_hotspot,
+                   "offset=%d content=%d viewport=%d", scroll->offset_y,
+                   scroll->content_h, scroll->viewport_h);
+    if (push_cell("progress-viewport", viewport_hotspot, CELL_VIEWPORT) != 0)
+        return -1;
     for (bar = 0; bar < BAR_COUNT; ++bar) {
-        rmgui_style_resolved_t rs;
+        rmgui_style_resolved_t rs = {0};
         bar_hotspot(bar);
         if (bar_style(bar, &rs) == 0 && bar_moves(bar, &rs))
             ++moving;
