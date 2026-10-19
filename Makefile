@@ -111,8 +111,8 @@ S = build/native-san
 # -g1 (line tables, no full DWARF): the instrumented archive stays under
 # the release asset cap while keeping line-level symbolization of
 # library frames.
-RMGUI_SAN_CFLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g1
-RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined
+RMGUI_SAN_CFLAGS = -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -g1
+RMGUI_SAN_LDFLAGS = -fsanitize=address,undefined,float-cast-overflow
 
 # The windows-x86_64 profile: ckdl declares its API dllimport on _WIN32
 # unless KDL_STATIC_LIB is defined (vendor/ckdl/include/kdl/common-macros.h),
@@ -569,6 +569,10 @@ FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts 
 FX_ARGS_progress = $(RMGUI_TEST_FONT)
 FX_ARGS_window_frame_parts = $(RMGUI_TEST_FONT)
 FX_ARGS_skin = $(RMGUI_TEST_FONT)
+FX_TESTS += font_emoji
+FX_ARGS_font_emoji = assets/fonts/NotoSansMono-Regular.ttf
+$(N)/tests/font_emoji.o $(W)/tests/font_emoji.o \
+$(E)/tests/font_emoji.o $(S)/tests/font_emoji.o: private RMGUI_CFLAGS += -isystem vendor/stb
 
 $(FX_TESTS:%=$(N)/test-%): $(N)/test-%: $(N)/tests/%.o $(N)/librmgui.a \
                                         $(N)/libckdl.a

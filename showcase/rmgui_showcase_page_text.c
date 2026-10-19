@@ -53,8 +53,10 @@ static const int SAMPLE_PX[SAMPLE_SIZES] = {12, 16, 24};
 static const char SAMPLE_TEXT[] = "Quartz 0123 \xc3\x84\xc3\xa9\xc3\x91";
 static const char FIT_TEXT[] = "fit() keeps the prefix that fits the box";
 static const char PREFIX_TEXT[] = "na\xc3\xafve \xc2\xb7 caf\xc3\xa9";
-/* CJK ideographs and a symbol the face has no glyph for. */
-static const char MISSING_TEXT[] = "\xe6\xbc\xa2\xe5\xad\x97 \xe2\x98\x83 ok";
+/* Missing glyphs fall back; emoji joiners and selectors remain invisible. */
+static const char MISSING_TEXT[] =
+    "\xe6\xbc\xa2\xe5\xad\x97 \xe2\x98\x83 "
+    "\xf0\x9f\x98\x80\xe2\x80\x8d\xef\xb8\x8f ok";
 static const char PARAGRAPH[] =
     "The line breaker ends a line at the last blank that fits the width, "
     "and inside a token only when one word alone overflows it: "

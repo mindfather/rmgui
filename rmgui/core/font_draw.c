@@ -26,8 +26,8 @@
 #define BAND_MIN_H 8
 #define BAND_SLOTS_MAX (PAGE_W / CELL_MIN_W)
 #define BANDS_MAX (PAGES_MAX * (PAGE_H / BAND_MIN_H))
-#define GLYPHS_MAX 512
-#define INDEX_CAP 1024
+#define GLYPHS_MAX 1536
+#define INDEX_CAP 2048
 #define ATLAS_PAD 1
 #define STANDALONE_MAX_BYTES (16u * 1024u * 1024u)
 #define SUPERSAMPLE_BELOW 12
@@ -70,7 +70,7 @@ typedef struct {
 typedef struct {
     unsigned char *pages[PAGES_MAX];
     band_t bands[BANDS_MAX];
-    cached_glyph_t glyphs[GLYPHS_MAX];
+    cached_glyph_t *glyphs;
     uint16_t index[INDEX_CAP];      /* glyph record + 1; 0 = empty */
     int page_count;
     int glyph_count;
@@ -85,9 +85,8 @@ typedef struct {
     glyph_cache_t cache;
 } font_state_t;
 
-_Static_assert(sizeof(font_state_t) <= RMGUI_FONT_BYTES &&
-               RMGUI_FONT_BYTES - sizeof(font_state_t) < _Alignof(max_align_t),
-               "RMGUI_FONT_BYTES must be the font state rounded to max_align_t");
+_Static_assert(sizeof(font_state_t) <= RMGUI_FONT_BYTES,
+               "font state must fit RMGUI_FONT_BYTES");
 _Static_assert(_Alignof(font_state_t) <= _Alignof(rmgui_font_t),
                "rmgui_font_t storage must align the font state");
 
@@ -354,15 +353,14 @@ static int is_supersampled(int size)
 
 /* The raster box of `glyph` (0: the tofu box) at `size`, at the supersample
  * resolution when the size is supersampled. */
-static void glyph_raster_box(const rmgui_font_face_t *face, int glyph,
+static int glyph_raster_box(const rmgui_font_face_t *face, int glyph,
                              int size, int *x0, int *y0, int *x1, int *y1)
 {
     int factor = is_supersampled(size) ? SUPERSAMPLE_SCALE : 1;
     if (glyph != 0) {
-        rmgui__font_face_glyph_box(face, glyph,
+        return rmgui__font_face_glyph_box(face, glyph,
             rmgui__font_face_scale(face, (float)size * factor),
             x0, y0, x1, y1);
-        return;
     }
     int advance = rmgui__font_tofu_advance(face, size);
     *x0 = factor;
@@ -373,6 +371,7 @@ static void glyph_raster_box(const rmgui_font_face_t *face, int glyph,
     *y1 = -factor;
     if (*y1 <= *y0)
         *y1 = *y0 + 1;
+    return 1;
 }
 
 static void downsample_box(int size, int *x0, int *y0, int *x1, int *y1)
@@ -387,16 +386,18 @@ static void downsample_box(int size, int *x0, int *y0, int *x1, int *y1)
 
 /* The atlas cell of `size`: wide and tall enough for every glyph the face
  * draws at that size, padding included. */
-static void atlas_cell(const rmgui_font_face_t *face, int size, int *cell_w,
+static int atlas_cell(const rmgui_font_face_t *face, int size, int *cell_w,
                        int *band_h)
 {
     int factor = is_supersampled(size) ? SUPERSAMPLE_SCALE : 1;
     int x0, y0, x1, y1, tx0, ty0, tx1, ty1;
-    rmgui__font_face_repertoire_box(face,
-        rmgui__font_face_scale(face, (float)size * factor),
-        &x0, &y0, &x1, &y1);
+    if (!rmgui__font_face_repertoire_box(face,
+            rmgui__font_face_scale(face, (float)size * factor),
+            &x0, &y0, &x1, &y1))
+        return 0;
     downsample_box(size, &x0, &y0, &x1, &y1);
-    glyph_raster_box(face, 0, size, &tx0, &ty0, &tx1, &ty1);
+    if (!glyph_raster_box(face, 0, size, &tx0, &ty0, &tx1, &ty1))
+        return 0;
     downsample_box(size, &tx0, &ty0, &tx1, &ty1);
     long long w = (long long)x1 - x0 > (long long)tx1 - tx0 ?
                   (long long)x1 - x0 : (long long)tx1 - tx0;
@@ -406,6 +407,7 @@ static void atlas_cell(const rmgui_font_face_t *face, int size, int *cell_w,
     h += ATLAS_PAD;
     *cell_w = w < CELL_MIN_W ? CELL_MIN_W : w > INT_MAX ? INT_MAX : (int)w;
     *band_h = h < BAND_MIN_H ? BAND_MIN_H : h > INT_MAX ? INT_MAX : (int)h;
+    return 1;
 }
 
 static void tofu_bitmap(unsigned char *bitmap, int width, int height,
@@ -430,7 +432,7 @@ static int glyph_render(const rmgui_font_face_t *face,
         if (glyph->glyph == 0)
             tofu_bitmap(bitmap, glyph->width, glyph->height, stride, 1);
         else
-            rmgui__font_face_render(face, bitmap, glyph->width,
+            return rmgui__font_face_render(face, bitmap, glyph->width,
                                     glyph->height, stride,
                                     rmgui__font_face_scale(face, (float)size),
                                     glyph->glyph);
@@ -443,10 +445,12 @@ static int glyph_render(const rmgui_font_face_t *face,
         return 0;
     if (glyph->glyph == 0)
         tofu_bitmap(high, high_width, high_height, high_width, factor);
-    else
-        rmgui__font_face_render(face, high, high_width, high_height,
-            high_width, rmgui__font_face_scale(face, (float)size * factor),
-            glyph->glyph);
+    else if (!rmgui__font_face_render(face, high, high_width, high_height,
+                 high_width, rmgui__font_face_scale(face, (float)size * factor),
+                 glyph->glyph)) {
+        free(high);
+        return 0;
+    }
     for (int row = 0; row < glyph->height; ++row) {
         for (int col = 0; col < glyph->width; ++col) {
             int sum = 0;
@@ -481,8 +485,8 @@ static int atlas_place(font_state_t *font, cached_glyph_t *glyph)
 {
     glyph_cache_t *cache = &font->cache;
     int cell_w, band_h;
-    atlas_cell(&font->face, glyph->size, &cell_w, &band_h);
-    if (cell_w > PAGE_W || band_h > PAGE_H ||
+    if (!atlas_cell(&font->face, glyph->size, &cell_w, &band_h) ||
+        cell_w > PAGE_W || band_h > PAGE_H ||
         glyph->width + ATLAS_PAD > cell_w ||
         glyph->height + ATLAS_PAD > band_h)
         return 0;
@@ -563,14 +567,24 @@ static const cached_glyph_t *glyph_get(font_state_t *font, uint16_t glyph,
                                        int size)
 {
     glyph_cache_t *cache = &font->cache;
+    if (cache->glyphs == NULL) {
+        cache->glyphs = calloc(GLYPHS_MAX, sizeof *cache->glyphs);
+        if (cache->glyphs == NULL) {
+            ++cache->dropped;
+            return NULL;
+        }
+    }
     int found = index_find(cache, glyph, size);
     if (found >= 0) {
         glyph_touch(cache, &cache->glyphs[found]);
         return &cache->glyphs[found];
     }
     int high_x0, high_y0, high_x1, high_y1;
-    glyph_raster_box(&font->face, glyph, size, &high_x0, &high_y0, &high_x1,
-                     &high_y1);
+    if (!glyph_raster_box(&font->face, glyph, size, &high_x0, &high_y0,
+                          &high_x1, &high_y1)) {
+        ++cache->dropped;
+        return NULL;
+    }
     int x0 = high_x0, y0 = high_y0, x1 = high_x1, y1 = high_y1;
     downsample_box(size, &x0, &y0, &x1, &y1);
     long long width = (long long)x1 - x0, height = (long long)y1 - y0;
@@ -749,8 +763,12 @@ void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
     rmgui_font_step_t step;
     rmgui__font_shaper_init(&shaper, face, text, 0, length, scale);
     while (rmgui__font_shaper_step(&shaper, &step)) {
-        const cached_glyph_t *glyph =
-            glyph_get(state, face->slots[step.slot].glyph, font_px);
+        if (step.slot == RMGUI_FONT_ZERO_TOKEN)
+            continue;
+        uint16_t glyph_index = step.slot >= RMGUI_FONT_GLYPH_TOKEN ?
+            (uint16_t)(step.slot - RMGUI_FONT_GLYPH_TOKEN) :
+            face->slots[step.slot].glyph;
+        const cached_glyph_t *glyph = glyph_get(state, glyph_index, font_px);
         if (glyph != NULL && glyph->width > 0 && glyph->height > 0)
             glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
                        baseline + glyph->yoff, window, &ink);
@@ -772,8 +790,10 @@ void rmgui_font_fini(rmgui_font_t *font)
     if (font == NULL)
         return;
     glyph_cache_t *cache = &((font_state_t *)(void *)font->bytes)->cache;
-    for (int i = 0; i < GLYPHS_MAX; ++i)
-        free(cache->glyphs[i].standalone);
+    if (cache->glyphs != NULL)
+        for (int i = 0; i < GLYPHS_MAX; ++i)
+            free(cache->glyphs[i].standalone);
+    free(cache->glyphs);
     for (int i = 0; i < cache->page_count; ++i)
         free(cache->pages[i]);
     memset(font, 0, sizeof *font);

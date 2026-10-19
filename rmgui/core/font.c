@@ -22,33 +22,56 @@ int rmgui__font_face_kern(const rmgui_font_face_t *face, int glyph,
     return stbtt_GetGlyphKernAdvance(&face->font, glyph, next_glyph);
 }
 
-void rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
-                                float scale, int *x0, int *y0, int *x1,
-                                int *y1)
+static int scaled_box(int left, int bottom, int right, int top, float scale,
+                       int *x0, int *y0, int *x1, int *y1)
 {
-    stbtt_GetGlyphBitmapBox(&face->font, glyph, scale, scale, x0, y0, x1, y1);
+    float bounds[4] = {left * scale + 0.0f, -top * scale + 0.0f,
+                       right * scale + 0.0f, -bottom * scale + 0.0f};
+    for (unsigned i = 0; i < 4; ++i)
+        if (!((double)bounds[i] >= (double)INT_MIN &&
+              (double)bounds[i] <= (double)INT_MAX))
+            return 0;
+    *x0 = STBTT_ifloor(bounds[0]);
+    *y0 = STBTT_ifloor(bounds[1]);
+    *x1 = STBTT_iceil(bounds[2]);
+    *y1 = STBTT_iceil(bounds[3]);
+    return 1;
 }
 
-void rmgui__font_face_repertoire_box(const rmgui_font_face_t *face,
-                                     float scale, int *x0, int *y0, int *x1,
-                                     int *y1)
+int rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
+                               float scale, int *x0, int *y0, int *x1,
+                               int *y1)
+{
+    int left, bottom, right, top;
+    if (!stbtt_GetGlyphBox(&face->font, glyph, &left, &bottom, &right, &top)) {
+        *x0 = *y0 = *x1 = *y1 = 0;
+        return 1;
+    }
+    return scaled_box(left, bottom, right, top, scale, x0, y0, x1, y1);
+}
+
+int rmgui__font_face_repertoire_box(const rmgui_font_face_t *face,
+                                    float scale, int *x0, int *y0, int *x1,
+                                    int *y1)
 {
     if (face->box_x1 < face->box_x0) {
         *x0 = *y0 = *x1 = *y1 = 0;
-        return;
+        return 1;
     }
-    *x0 = STBTT_ifloor(face->box_x0 * scale + 0.0f);
-    *y0 = STBTT_ifloor(-face->box_y1 * scale + 0.0f);
-    *x1 = STBTT_iceil(face->box_x1 * scale + 0.0f);
-    *y1 = STBTT_iceil(-face->box_y0 * scale + 0.0f);
+    return scaled_box(face->box_x0, face->box_y0, face->box_x1, face->box_y1,
+                       scale, x0, y0, x1, y1);
 }
 
-void rmgui__font_face_render(const rmgui_font_face_t *face,
-                             unsigned char *out, int width, int height,
-                             int stride, float scale, int glyph)
+int rmgui__font_face_render(const rmgui_font_face_t *face,
+                            unsigned char *out, int width, int height,
+                            int stride, float scale, int glyph)
 {
+    int x0, y0, x1, y1;
+    if (!rmgui__font_face_glyph_box(face, glyph, scale, &x0, &y0, &x1, &y1))
+        return 0;
     stbtt_MakeGlyphBitmap(&face->font, out, width, height, stride, scale,
                           scale, glyph);
+    return 1;
 }
 
 static unsigned slot_codepoint(unsigned slot)
@@ -75,6 +98,36 @@ static int16_t glyph_advance(const stbtt_fontinfo *font, int glyph)
     return (int16_t)advance;
 }
 
+unsigned rmgui__font_face_token(const rmgui_font_face_t *face,
+                                unsigned codepoint)
+{
+    int glyph = stbtt_FindGlyphIndex(&face->font, (int)codepoint);
+    return glyph ? RMGUI_FONT_GLYPH_TOKEN + (unsigned)glyph :
+                   RMGUI_FONT_SLOT_OTHER;
+}
+
+int rmgui__font_face_advance(const rmgui_font_face_t *face, unsigned token)
+{
+    return glyph_advance(&face->font, (int)(token - RMGUI_FONT_GLYPH_TOKEN));
+}
+
+static void face_include_glyph(rmgui_font_face_t *face, int glyph)
+{
+    int x0, y0, x1, y1;
+    if (glyph == 0 ||
+        !stbtt_GetGlyphBox(&face->font, glyph, &x0, &y0, &x1, &y1))
+        return;
+    if (face->box_x1 < face->box_x0) {
+        face->box_x0 = x0, face->box_y0 = y0;
+        face->box_x1 = x1, face->box_y1 = y1;
+        return;
+    }
+    face->box_x0 = x0 < face->box_x0 ? x0 : face->box_x0;
+    face->box_y0 = y0 < face->box_y0 ? y0 : face->box_y0;
+    face->box_x1 = x1 > face->box_x1 ? x1 : face->box_x1;
+    face->box_y1 = y1 > face->box_y1 ? y1 : face->box_y1;
+}
+
 /* Resolves every slot to the glyph it draws (the requested glyph, else the
  * face's U+FFFD, else 0 for the tofu box) and its advance, and records the
  * union of the drawn glyphs' boxes. */
@@ -95,19 +148,16 @@ static void face_resolve_slots(rmgui_font_face_t *face)
         entry->glyph = (uint16_t)glyph;
         entry->advance = glyph ? glyph_advance(font, glyph) : face->tofu_advance;
         entry->kerns = 0;
-        int x0, y0, x1, y1;
-        if (glyph == 0 || !stbtt_GetGlyphBox(font, glyph, &x0, &y0, &x1, &y1))
-            continue;
-        if (face->box_x1 < face->box_x0) {
-            face->box_x0 = x0, face->box_y0 = y0;
-            face->box_x1 = x1, face->box_y1 = y1;
-            continue;
-        }
-        face->box_x0 = x0 < face->box_x0 ? x0 : face->box_x0;
-        face->box_y0 = y0 < face->box_y0 ? y0 : face->box_y0;
-        face->box_x1 = x1 > face->box_x1 ? x1 : face->box_x1;
-        face->box_y1 = y1 > face->box_y1 ? y1 : face->box_y1;
+        face_include_glyph(face, glyph);
     }
+    static const unsigned ranges[][2] = {
+        {0x2190u, 0x21ffu}, {0x2300u, 0x23ffu},
+        {0x2600u, 0x27bfu}, {0x2b00u, 0x2bffu},
+        {0x1f000u, 0x1faffu}
+    };
+    for (unsigned r = 0; r < sizeof ranges / sizeof ranges[0]; ++r)
+        for (unsigned cp = ranges[r][0]; cp <= ranges[r][1]; ++cp)
+            face_include_glyph(face, stbtt_FindGlyphIndex(font, (int)cp));
 }
 
 /* 0 only when stbtt_GetGlyphKernAdvance(glyph, any) is 0: the face has
