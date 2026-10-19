@@ -69,7 +69,7 @@ typedef struct {
     uint64_t width_before;
     float scale;
     int font_px;
-    uint16_t slot;
+    unsigned slot;
     uint8_t span;
 } font_prefix_t;
 

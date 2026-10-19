@@ -5,10 +5,10 @@
  * rmgui_font_t with rmgui_font_init before any measuring or painting.
  *
  * Ownership. A font is plain caller storage of RMGUI_FONT_BYTES: the face
- * table and the glyph-cache index live inside it, and nothing about a font
- * lives anywhere else. rmgui_font_draw allocates on glyph-cache misses only:
- * atlas pages (128 KiB each, at most 4) and bitmaps of glyphs too large for
- * an atlas cell (at most 16 MiB together) stay until rmgui_font_fini, the
+ * table and the glyph-cache index live inside it. rmgui_font_draw allocates
+ * on glyph-cache misses only: up to 1536 glyph records, atlas pages (128 KiB
+ * each, at most 4) and bitmaps of glyphs too large for an atlas cell (at most
+ * 16 MiB together) stay until rmgui_font_fini, the
  * one release site; the rasterizer's scratch is freed before the call
  * returns. Measuring never allocates, and drawing already-cached glyphs never
  * allocates. A zero-filled rmgui_font_t (static storage, or one released by
@@ -37,11 +37,17 @@
  * Text is `length` bytes of strict UTF-8 (no terminator is read); each
  * ill-formed maximal subpart counts as one U+FFFD. The repertoire is
  * printable ASCII, U+0080..U+017F, U+2010..U+2015, U+2018..U+201F,
- * U+2022, U+2026 and U+FFFD. A codepoint outside the repertoire, or absent
- * from the face, is drawn and measured as the face's U+FFFD when the face has
- * one, otherwise as a box the width of the face's '?'. Measurements, fits
- * and painting use the same advances, including the face's kerning, so the
- * width of a run is the distance its drawing advances the pen. */
+ * U+2022, U+2026, U+2190..U+21FF, U+2300..U+23FF, U+2600..U+27BF,
+ * U+2B00..U+2BFF, U+1F000..U+1FAFF and U+FFFD. U+200D, U+FE0E and
+ * U+FE0F advance zero pixels and draw nothing, regardless of the face.
+ * Codepoints are independent: no clustering, ligatures or colour glyphs.
+ * A codepoint outside the repertoire, or absent from the face, is drawn and
+ * measured as the face's U+FFFD when the face has one, otherwise as a box
+ * the width of the face's '?'. Measurements, fits and painting use the same
+ * advances; kerning is applied between fixed UI repertoire glyphs, including
+ * missing-glyph replacements, but not pairs involving a present glyph from
+ * the added ranges or a zero-width codepoint. The width of a run is the
+ * distance its drawing advances the pen. */
 #ifndef RMGUI_FONT_H
 #define RMGUI_FONT_H
 
@@ -50,11 +56,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Bytes of caller storage one font occupies: the exact size of the
- * library's font state rounded up to max_align_t (the archive refuses to
- * build when they disagree). The 64-bit state is 25112 bytes, which
- * max_align_t's 16-byte alignment (x86_64) rounds to 25120 and its 8-byte
- * alignment (Apple arm64) leaves unchanged. */
+/* Bytes of caller storage one font occupies, including reserved capacity
+ * for private state; unchanged across patch releases within this ABI. */
 #define RMGUI_FONT_BYTES                                                   \
     (sizeof(void *) == 8 ? (_Alignof(max_align_t) > 8 ? 25120u : 25112u)  \
                          : 20960u)

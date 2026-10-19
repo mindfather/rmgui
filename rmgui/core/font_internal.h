@@ -20,7 +20,7 @@
  * internal linkage and the archive exports no stbtt_ symbol. */
 #include <stb_truetype.h>
 
-/* Repertoire slots: every codepoint maps to exactly one slot. */
+/* Fixed slots cover the UI repertoire; larger tokens name face glyphs. */
 #define RMGUI_FONT_SLOT_LATIN 95u        /* U+0080 -> first Latin slot */
 #define RMGUI_FONT_SLOT_DASH 351u        /* U+2010..U+2015 */
 #define RMGUI_FONT_SLOT_QUOTE 357u       /* U+2018..U+201F */
@@ -30,6 +30,8 @@
 #define RMGUI_FONT_SLOT_OTHER 368u       /* any codepoint outside the repertoire */
 #define RMGUI_FONT_SLOTS 369u
 #define RMGUI_FONT_REPLACEMENT 0xfffdu
+#define RMGUI_FONT_GLYPH_TOKEN 0x110000u
+#define RMGUI_FONT_ZERO_TOKEN (RMGUI_FONT_GLYPH_TOKEN + 65536u)
 
 #define RMGUI_FONT_FACE_MAX_BYTES (16u * 1024u * 1024u)
 
@@ -73,15 +75,20 @@ static inline int rmgui__font_has_face(const rmgui_font_face_t *face)
 float rmgui__font_face_scale(const rmgui_font_face_t *face, float pixel_height);
 int rmgui__font_face_kern(const rmgui_font_face_t *face, int glyph,
                           int next_glyph);
-void rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
-                                float scale, int *x0, int *y0, int *x1,
-                                int *y1);
+unsigned rmgui__font_face_token(const rmgui_font_face_t *face,
+                                unsigned codepoint);
+int rmgui__font_face_advance(const rmgui_font_face_t *face, unsigned token);
+/* Box/render functions return 0 without rasterizing when scaled outline
+ * coordinates cannot be represented as int; otherwise they return 1. */
+int rmgui__font_face_glyph_box(const rmgui_font_face_t *face, int glyph,
+                               float scale, int *x0, int *y0, int *x1,
+                               int *y1);
 /* The pixel box every repertoire glyph box lies within at `scale`, by the
  * same rounding as rmgui__font_face_glyph_box. */
-void rmgui__font_face_repertoire_box(const rmgui_font_face_t *face,
-                                     float scale, int *x0, int *y0, int *x1,
-                                     int *y1);
-void rmgui__font_face_render(const rmgui_font_face_t *face,
+int rmgui__font_face_repertoire_box(const rmgui_font_face_t *face,
+                                    float scale, int *x0, int *y0, int *x1,
+                                    int *y1);
+int rmgui__font_face_render(const rmgui_font_face_t *face,
                              unsigned char *out, int width, int height,
                              int stride, float scale, int glyph);
 
@@ -117,6 +124,14 @@ static inline unsigned rmgui__font_slot(uint32_t codepoint)
         return RMGUI_FONT_SLOT_ELLIPSIS;
     if (codepoint == RMGUI_FONT_REPLACEMENT)
         return RMGUI_FONT_SLOT_REPLACEMENT;
+    if (codepoint == 0x200du || codepoint == 0xfe0eu || codepoint == 0xfe0fu)
+        return RMGUI_FONT_ZERO_TOKEN;
+    if (codepoint - 0x2190u <= 0x21ffu - 0x2190u ||
+        codepoint - 0x2300u <= 0x23ffu - 0x2300u ||
+        codepoint - 0x2600u <= 0x27bfu - 0x2600u ||
+        codepoint - 0x2b00u <= 0x2bffu - 0x2b00u ||
+        codepoint - 0x1f000u <= 0x1faffu - 0x1f000u)
+        return codepoint;
     return RMGUI_FONT_SLOT_OTHER;
 }
 
@@ -172,7 +187,7 @@ typedef struct {
     size_t offset;
     float scale;
     int units, px;
-    uint16_t slot;
+    unsigned slot;
     uint8_t span;
 } rmgui_font_shaper_t;
 
@@ -180,7 +195,7 @@ typedef struct {
     size_t offset;   /* first byte of the codepoint */
     size_t next;     /* one past its last byte */
     unsigned slot;
-    int advance;     /* device pixels, >= 1 */
+    int advance;     /* device pixels, >= 0 */
 } rmgui_font_step_t;
 
 /* Starts at `offset` with nothing decoded. `scale` is
@@ -203,19 +218,32 @@ static inline void rmgui__font_shaper_init(rmgui_font_shaper_t *shaper,
 
 static inline int rmgui__font_shaper_fill(rmgui_font_shaper_t *shaper)
 {
-    if (shaper->span == 0 && shaper->offset < shaper->limit)
-        shaper->slot = (uint16_t)rmgui__font_decode(
+    if (shaper->span == 0 && shaper->offset < shaper->limit) {
+        unsigned token = rmgui__font_decode(
             shaper->bytes + shaper->offset, shaper->limit - shaper->offset,
             &shaper->span);
+        shaper->slot = token >= RMGUI_FONT_SLOTS &&
+                       token != RMGUI_FONT_ZERO_TOKEN ?
+            rmgui__font_face_token(shaper->face, token) : token;
+    }
     return shaper->span != 0;
 }
 
-/* Advance of `slot` followed by slot `next` (-1: none), >= 1 pixel. */
+/* Advance of a token followed by `next` (-1: none), in device pixels. */
 static inline int rmgui__font_shaper_advance(rmgui_font_shaper_t *shaper,
                                              unsigned slot, int next)
 {
     const rmgui_font_face_t *face = shaper->face;
     const rmgui_font_slot_t *slots = face->slots;
+    if (slot == RMGUI_FONT_ZERO_TOKEN)
+        return 0;
+    if (slot >= RMGUI_FONT_GLYPH_TOKEN) {
+        int px = rmgui__font_round_float(
+            (float)rmgui__font_face_advance(face, slot) * shaper->scale);
+        return px > 0 ? px : 1;
+    }
+    if (next >= (int)RMGUI_FONT_SLOTS)
+        next = -1;
     int units = slots[slot].advance;
     if (slots[slot].kerns && next >= 0 && slots[next].glyph != 0 &&
         (slot >= RMGUI_FONT_SLOT_LATIN ||
