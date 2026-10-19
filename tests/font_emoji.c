@@ -364,7 +364,7 @@ static void check_repository_face(const char *path)
         char text[5]; size_t n = utf8(present[i], text);
         unsigned token = rmgui__font_face_token(face, present[i]);
         CHECK(token >= RMGUI_FONT_GLYPH_TOKEN && token != RMGUI_FONT_ZERO_TOKEN);
-        rmgui_font_shaper_t shaper; rmgui_font_step_t step;
+        rmgui_font_shaper_t shaper; rmgui_font_step_t step = {0};
         rmgui__font_shaper_init(&shaper, face, text, 0, n,
                                 rmgui__font_face_scale(face, 16.0f));
         CHECK(rmgui__font_shaper_step(&shaper, &step) && step.slot == token);
