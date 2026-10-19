@@ -1483,11 +1483,19 @@ cmp -s "$out/clock-0.raw" "$out/clock-1000.raw" &&
     fail "x-clock: the sheet does not follow the caret's phase on the clock"
 rm -f "$out"/clock-*.raw
 
-# x-idle: at rest, with nothing focused, no page wakes the host.
+# x-idle: only PROGRESS's default animation wakes an unfocused page.
+progress_page=$(page_of PROGRESS)
 for page in $(seq 0 $((pages - 1))); do
-    grep -q '^rmgui-showcase: CLOCK clock=0 wake=0 ' "$out/receipt-$page.txt" ||
-        fail "x-idle: page $page at rest wakes the host ($(sed -n 's/^rmgui-showcase: CLOCK //p' "$out/receipt-$page.txt"))"
+    wake=0
+    [ "$page" != "$progress_page" ] || wake=1
+    grep -q "^rmgui-showcase: CLOCK clock=0 wake=$wake " "$out/receipt-$page.txt" ||
+        fail "x-idle: page $page at rest expected wake=$wake ($(sed -n 's/^rmgui-showcase: CLOCK //p' "$out/receipt-$page.txt"))"
 done
+show x-idle-progress-reduced --page "$progress_page" --click progress-reduce \
+    --leave --advance 2000 --receipt ||
+    fail "x-idle: PROGRESS Reduce motion did not run"
+receipt_has "$out/x-idle-progress-reduced.txt" 1 '^rmgui-showcase: CLOCK clock=2000 wake=0 ' ||
+    fail "x-idle: PROGRESS with Reduce motion still wakes the host"
 
 # x-scale: the UI scale. Every page of $scale_pages at --scale 200 on a
 # 2360x1520 sheet (1180x760 logical, the default) against scale 100 on
