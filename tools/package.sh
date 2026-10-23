@@ -8,7 +8,7 @@
 #
 # The archive holds a single directory of the same stem. A library target
 # (native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san) holds
-# exactly the package: include/rmgui/*.h, librmgui.a, libckdl.a, licenses/,
+# exactly the package: README.md, include/rmgui/*.h, librmgui.a, libckdl.a, licenses/,
 # rmgui.target (the consumer contract: compile_flags, libraries,
 # consumer_link_flags).
 # A showcase target holds exactly the showcase linked from one library
@@ -93,7 +93,7 @@ need() {
 need "$@" "$src/rmgui.target" "$src/licenses/LICENSE" \
      "$src/licenses/ckdl-COPYING" "$src/licenses/stb_truetype-LICENSE" \
      "$src/licenses/stb_image-LICENSE"
-[ "$target" != "$lib" ] || need "$src/include/rmgui/rmgui.h"
+[ "$target" != "$lib" ] || need README.md "$src/include/rmgui/rmgui.h"
 grep -qx "target=$lib" "$src/rmgui.target" ||
     { echo "package: $src/rmgui.target does not label target=$lib" >&2; exit 1; }
 version=$(sed -n 's/^version=//p' "$src/rmgui.target")
@@ -140,6 +140,7 @@ fi
 if [ "$target" = "$lib" ]; then
     mkdir -p "$stage/include/rmgui"
     cp "$src/rmgui.target" "$stage/"
+    cp README.md "$stage/"
     cp "$src"/include/rmgui/*.h "$stage/include/rmgui/"
 else
     cp assets/fonts/OFL.txt "$stage/licenses/noto-OFL.txt"
