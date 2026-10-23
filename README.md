@@ -257,7 +257,7 @@ double-clickable `rmgui-showcase-window.app` bundle). Each binary needs no
 other file; the Linux window needs libX11. The browser showcase is also
 attached to every packages run.
 
-Each library archive holds `include/rmgui/*.h`, `librmgui.a`, `libckdl.a`, `licenses/` and `rmgui.target`.
+Each library archive holds `README.md`, `include/rmgui/*.h`, `librmgui.a`, `libckdl.a`, `licenses/` and `rmgui.target`.
 `rmgui.target` records `name`, `version`, `abi`, `compile_flags`, `libraries` and `consumer_link_flags`.
 Include `<rmgui/rmgui.h>` and verify the pairing at start-up with `rmgui_abi_version() == RMGUI_ABI_VERSION`.
 
