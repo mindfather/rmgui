@@ -2493,16 +2493,23 @@ overflowed=$(grep -l '^rmgui-showcase: EXHIBITS recorded=[0-9]* dropped=[1-9]' "
 sort -u "$out"/surface-*.txt > "$out/surface.txt"
 sed -n 's/^rmgui-showcase: EXHIBIT name=\([A-Za-z0-9_]*\) .*/\1/p' "$out"/*.txt |
     sort -u > "$out/exhibited.txt"
-missing=$(comm -23 "$out/surface.txt" "$out/exhibited.txt")
+# The optional mesh module is exercised by check-mesh; its exact surface is
+# exempt until the taskbar showcase page supplies real EXHIBIT records.
+sort -u tests/showcase-mesh-exemptions.txt > "$out/mesh-exemptions.txt"
+unknown_exemptions=$(comm -23 "$out/mesh-exemptions.txt" "$out/surface.txt")
+[ -z "$unknown_exemptions" ] || fail "nonpublic mesh exemption: $(echo $unknown_exemptions)"
+comm -23 "$out/surface.txt" "$out/exhibited.txt" > "$out/unexhibited.txt"
+missing=$(comm -23 "$out/unexhibited.txt" "$out/mesh-exemptions.txt")
 [ -z "$missing" ] || fail "public identifiers no page exhibited: $(echo $missing)"
 unknown=$(comm -13 "$out/surface.txt" "$out/exhibited.txt")
 [ -z "$unknown" ] || fail "EXHIBIT names that are not public identifiers: $(echo $unknown)"
 functions=$(wc -l < "$out/surface-functions.txt" | tr -d ' ')
 enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')
 macros=$(wc -l < "$out/surface-macros.txt" | tr -d ' ')
-surface=$(wc -l < "$out/surface.txt" | tr -d ' ')
+surface=$(wc -l < "$out/exhibited.txt" | tr -d ' ')
+deferred=$(comm -12 "$out/unexhibited.txt" "$out/mesh-exemptions.txt" | wc -l | tr -d ' ')
 
-printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 unexhibited; %s of %s swept pointer moves quiet\n' \
+printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, %s mesh-deferred, 0 missing; %s of %s swept pointer moves quiet\n' \
     "$pages" "$class_page_count" "$class_count" "$kind_count" "$state_count" \
     "$max_nodes" "$max_open" "$NODE_CAP" "$scripted" "$functions" "$enums" "$macros" \
-    "$surface" "$quiet_skipped" "$quiet_moves"
+    "$surface" "$deferred" "$quiet_skipped" "$quiet_moves"

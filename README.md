@@ -24,6 +24,8 @@ plus the per-target flags in `rmgui.target`.
                      and the dock tree — built on core
     rmgui/gpu        gpu_sokol.h: GPU compositing inside a host-owned sokol_gfx pass
                      (not in the umbrella; see below)
+    rmgui/mesh       bounded GLB scenes, Hover animation, badge UV instances,
+                     allocation-free orthographic CPU cel painter
     rmgui/rmgui.h    the umbrella: the whole public surface except gpu_sokol.h
 
 Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
@@ -62,6 +64,13 @@ optional coverage shape. The showcase's IMAGES page displays embedded
 procedural PNGs, all four fits, soft alpha and cut-outs, and transactional
 decode refusals. BUTTON's IMAGE view demonstrates the interactive four-frame
 image button whose transparent corners are not clickable.
+
+`mesh/mesh.h` loads bounded GLB bytes into an immutable caller-owned model;
+`mesh_paint.h` rasterizes mutable poses with three cel bands, device-pixel
+outlines and caller-owned supersampling scratch. PNG atlas decoding uses the
+existing image decoder. `make check-mesh`, `check-native` and `check-native-san`
+cover loading, animation, badges and CPU raster arithmetic. Assets are test-only
+and are not installed or packaged with the library.
 
 `gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
 compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an

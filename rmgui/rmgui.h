@@ -6,7 +6,8 @@
  * the layout kernel, focus and the shared painters), the elements (button,
  * image button, choice, slider, list row, dropdown, tab, field, context menu,
  * window frame, docking and chart painters) and the effects (motion, element
- * motion, layer, particle, backdrop, patterns and emboss).
+ * motion, layer, particle, backdrop, patterns and emboss), plus bounded GLB
+ * scenes, animation and the optional CPU cel mesh painter.
  * Every public symbol is prefixed rmgui_ (RMGUI_ for macros and
  * enum constants), and each header is also self-contained on its own.
  * Consumers include it as <rmgui/rmgui.h> and link
@@ -16,7 +17,8 @@
  *
  * One return convention holds across the surface; rects, colors and sizes
  * (geom.h) pass by value. A fallible operation returns 0 on success and -1
- * when refused, leaving every out-parameter and object argument unchanged.
+ * when refused, leaving every out-parameter and object argument unchanged;
+ * mesh operations additionally distinguish documented negative error codes.
  * A mutator that cannot fail returns 1 when it changed state and 0 when it
  * did not. Predicates are named rmgui_<module>_is_<adjective>,
  * rmgui_<module>_has_<noun> or rmgui_<module>_contains and return 1 or 0.
@@ -89,6 +91,8 @@
 #include "chart_candles.h"
 #include "chart_plot.h"
 #include "chart_spark.h"
+#include "mesh.h"
+#include "mesh_paint.h"
 
 /* Version of the headers being compiled against. While MAJOR is 0, MINOR
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */

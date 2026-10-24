@@ -66,6 +66,9 @@ RMGUI_SRCS = \
 
 RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
 
+RMGUI_SRCS += rmgui/mesh/mesh_load.c rmgui/mesh/mesh_scene.c \
+              rmgui/mesh/mesh_paint.c
+
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
 # (basenames are unique); consumers include <rmgui/rmgui.h> or any single
 # header below.
@@ -99,6 +102,7 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h
 
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_sokol.h
+RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh.h rmgui/mesh/mesh_paint.h
 
 # Implementation seams; never installed, never included by a consumer.
 RMGUI_PRIVATE_HEADERS = \
@@ -119,7 +123,7 @@ CKDL_SRCS = \
 # One compiler contract for every target and every unit, library or test.
 RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2
 RMGUI_CPPFLAGS = -Irmgui -Irmgui/core -Irmgui/elements -Irmgui/effects \
-                 -isystem vendor/stb -isystem vendor/ckdl/include
+                 -Irmgui/mesh -isystem vendor/stb -isystem vendor/ckdl/include
 
 # The consumer link contract is `librmgui.a libckdl.a $(RMGUI_LDLIBS)`,
 # after the consumer's own objects.

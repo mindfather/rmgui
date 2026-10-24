@@ -429,6 +429,30 @@ $(S)/include/rmgui/%.h: rmgui/effects/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(N)/include/rmgui/%.h: rmgui/mesh/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/mesh/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(E)/include/rmgui/%.h: rmgui/mesh/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(X)/include/rmgui/%.h: rmgui/mesh/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(M)/include/rmgui/%.h: rmgui/mesh/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/mesh/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(N)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(N) native '$(NATIVE_CC)' '$(RMGUI_CFLAGS)'
 
@@ -566,6 +590,7 @@ FX_TESTS += emboss
 FX_TESTS += image_png
 FX_TESTS += input_shape image_button image_paint
 FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts skin
+FX_TESTS += mesh
 FX_ARGS_progress = $(RMGUI_TEST_FONT)
 FX_ARGS_window_frame_parts = $(RMGUI_TEST_FONT)
 FX_ARGS_skin = $(RMGUI_TEST_FONT)
@@ -641,6 +666,12 @@ check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
 	    $(RMGUI_TEST_FONT) $(CONFORMANCE_FIXTURE) $(N)/test-conformance
 	$(foreach t,$(FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) && \
 	    $(N)/test-$(t) --digest $(FX_ARGS_$(t)) > $(N)/$(t).digest &&) true
+
+.PHONY: check-mesh
+check-mesh: $(N)/test-mesh
+	$(N)/test-mesh
+	$(N)/test-mesh --digest > $(N)/mesh.digest
+	diff -u tests/mesh.digest $(N)/mesh.digest
 
 check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
             $(W)/test-stb-image-provider.js \
