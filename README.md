@@ -22,7 +22,9 @@ plus the per-target flags in `rmgui.target`.
                      dropdown, list row, field, tab, context menu,
                      window frame (+caption controls, shadow), charts)
                      and the dock tree — built on core
-    rmgui/rmgui.h    the umbrella: the whole public surface
+    rmgui/gpu        gpu_sokol.h: GPU compositing inside a host-owned sokol_gfx pass
+                     (not in the umbrella; see below)
+    rmgui/rmgui.h    the umbrella: the whole public surface except gpu_sokol.h
 
 Chart headers (`elements/chart_series.h`, `chart_axis.h`, `chart_bars.h`,
 `chart_flame.h`, `chart_heat.h`, `chart_candles.h`, `chart_plot.h`,
@@ -60,6 +62,26 @@ optional coverage shape. The showcase's IMAGES page displays embedded
 procedural PNGs, all four fits, soft alpha and cut-outs, and transactional
 decode refusals. BUTTON's IMAGE view demonstrates the interactive four-frame
 image button whose transparent corners are not clickable.
+
+`gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
+compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an
+`rmgui_fb_t`; the backend uploads dirty rectangles of that framebuffer into a
+retained GPU image and draws it, and any host-supplied texture view (for
+example a premultiplied RGBA8 atlas rendered earlier in the frame), inside the
+host's pass. The host owns `sg_setup`/`sg_shutdown`, the context, passes and
+`sg_commit`; the library only references `sg_*` symbols (it never defines
+them, never calls `sg_setup`, `sg_begin_pass`, `sg_end_pass` or `sg_commit`,
+and reads nothing back), so a link that pulls the backend needs the host's
+one sokol_gfx implementation, built from the pin recorded in `rmgui.target`.
+Uploads run outside a pass, drawing runs between `rmgui_gpu_begin` and
+`rmgui_gpu_end` inside one, and the host reapplies its own pipeline,
+bindings, uniforms, viewport and scissor afterwards. Shaders are generated
+from one source (`gpu/gpu_sokol.glsl`) by `tools/sokol-shaders.sh` into a
+glsl430+300es variant (every target but macos-arm64) and a glsl410+300es
+variant (macos-arm64). GPU output matches the CPU composite within 1 LSB, not
+bit-exactly, so the pixel-exact gates cover only the CPU path. Verified on
+software GL 4.5 core, GLES 3.2 and WebGL2 (llvmpipe, SwiftShader); not run on
+hardware GPUs, GL 4.1, Windows or macOS.
 
 ## The fastest way in
 
@@ -236,11 +258,13 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | `make check-showcase` | receipts, live states, scripted interactions, exhibit completeness: every public symbol demonstrated or red; its PASS line reports the page, interaction and surface counts |
 | `make windows-x86_64` | MinGW archive; headers + consumer links (PE images linked, not executed) |
 | `make macos-arm64` | osxcross archive (aarch64-apple-darwin27, MacOSX27.0 SDK); headers + consumer links (ad-hoc signed Mach-O arm64 images linked, not executed) |
+| `make check-gpu-sokol` / `check-gpu-sokol-gles3` / `check-gpu-sokol-webgl2` | the GPU compositor as a headless sokol host: exact fixtures, error codes, pass/state handoff, retained UI pages within 1 LSB of the CPU composite (WebGL2 needs chromium and emcc) |
 | `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
-`check-showcase` by construction; a header drifting from the staged set
-fails `check-native`.
+`check-showcase` by construction, except the `rmgui_gpu_*` symbols: the
+showcase is a CPU host with no sokol instance, so `check-gpu-sokol` exercises
+them instead. A header drifting from the staged set fails `check-native`.
 
 ## Releases
 
@@ -258,7 +282,7 @@ other file; the Linux window needs libX11. The browser showcase is also
 attached to every packages run.
 
 Each library archive holds `README.md`, `include/rmgui/*.h`, `librmgui.a`, `libckdl.a`, `licenses/` and `rmgui.target`.
-`rmgui.target` records `name`, `version`, `abi`, `compile_flags`, `libraries` and `consumer_link_flags`.
+`rmgui.target` records `name`, `version`, `abi`, `compile_flags`, `libraries` and `consumer_link_flags`, plus `sokol_gfx_commit`, `sokol_gfx_sha256` and `sokol_shader` (the sokol_gfx.h the objects were compiled against and the generated shader variant); a consumer links its own sokol_gfx implementation and should check the pin equals its own.
 Include `<rmgui/rmgui.h>` and verify the pairing at start-up with `rmgui_abi_version() == RMGUI_ABI_VERSION`.
 
 ## Building
