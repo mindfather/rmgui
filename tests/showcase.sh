@@ -174,14 +174,14 @@ kind_count=$(printf '%s\n' "$KINDS" | wc -l | tr -d ' ')
     [ -n "$NODE_CAP" ] ||
     fail "could not extract the style/kernel vocabularies from rmgui/"
 
-# The target's public surface: archive text symbols, header functions
-# (including static inline APIs), and every umbrella enumerator/value macro.
+# The CPU showcase's public surface excludes host-pass GPU APIs: archive text
+# symbols, header functions (including inlines), umbrella enumerators/macros.
 lib=$target/librmgui.a
 inc=$target/include
 # shellcheck disable=SC2086
 $nm -g --defined-only "$lib" > "$out/archive-symbols.txt" ||
     fail "could not read the symbols of $lib"
-awk '$2 == "T" && $3 ~ /^rmgui_[^_]/ { print $3 }' "$out/archive-symbols.txt" |
+awk '$2 == "T" && $3 ~ /^rmgui_[^_]/ && $3 !~ /^rmgui_gpu_/ { print $3 }' "$out/archive-symbols.txt" |
     sort -u > "$out/archive-functions.txt"
 # shellcheck disable=SC2086
 printf '#include <rmgui/rmgui.h>\n' | $cc -std=c11 -E -P -I"$inc" -x c - \

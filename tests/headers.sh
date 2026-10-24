@@ -5,9 +5,9 @@
 #   1. <include-dir>/rmgui holds exactly the declared public headers: a
 #      private implementation header staged by mistake is a failure.
 #   2. every staged header compiles as the only include of a translation unit,
-#      under the library's strict flags, with nothing but <include-dir> on the
-#      include path: a public header that leans on an unstaged private header
-#      or on an include it forgot is a failure.
+#      under the library's strict flags, with only <include-dir> on the
+#      include path except gpu_sokol.h, which also requires vendor/sokol:
+#      dependencies on private or missing headers are failures.
 #
 # usage: headers.sh <cc> <cflags> <include-dir> <public header>...
 set -eu
@@ -31,8 +31,10 @@ fi
 count=0
 while read -r header; do
     printf '#include <rmgui/%s>\nint rmgui_header_probe;\n' "$header" > "$work/probe.c"
+    header_cflags=
+    case $header in gpu_sokol.h) header_cflags='-isystem vendor/sokol' ;; esac
     # shellcheck disable=SC2086
-    if ! $cc $cflags -fsyntax-only -I "$include_dir" "$work/probe.c"; then
+    if ! $cc $cflags $header_cflags -fsyntax-only -I "$include_dir" "$work/probe.c"; then
         echo "headers: FAIL <rmgui/$header> does not compile on its own" >&2
         exit 1
     fi

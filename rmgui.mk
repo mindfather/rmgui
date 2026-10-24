@@ -64,6 +64,8 @@ RMGUI_SRCS = \
     rmgui/elements/chart_bars.c rmgui/elements/chart_flame.c \
     rmgui/elements/chart_heat.c
 
+RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
+
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
 # (basenames are unique); consumers include <rmgui/rmgui.h> or any single
 # header below.
@@ -96,11 +98,16 @@ RMGUI_PUBLIC_HEADERS = \
     rmgui/elements/chart_heat.h \
     rmgui/elements/chart_plot.h rmgui/elements/chart_spark.h
 
+RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_sokol.h
+
 # Implementation seams; never installed, never included by a consumer.
 RMGUI_PRIVATE_HEADERS = \
     rmgui/core/layout_internal.h rmgui/core/style_internal.h \
     rmgui/core/font_internal.h rmgui/core/draw_math.h \
     rmgui/core/paint_internal.h rmgui/core/fb_internal.h
+
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_sokol_glsl430_300es.h \
+                         rmgui/gpu/gpu_sokol_glsl410_300es.h
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers
 # are a build input only: no public rmgui header exposes a ckdl type.

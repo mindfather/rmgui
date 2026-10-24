@@ -26,6 +26,18 @@ target=$2
 cc=$3
 cflags=$4
 link_flags=${5:-}
+sokol_shader=${RMGUI_GPU_SHADER:-}
+if [ -z "$sokol_shader" ]; then
+    case $target in
+        macos-arm64) sokol_shader=410_300es ;;
+        *) sokol_shader=430_300es ;;
+    esac
+fi
+case $sokol_shader in
+    430_300es|410_300es) ;;
+    *) echo "stage-meta: unsupported Sokol shader '$sokol_shader'" >&2; exit 1 ;;
+esac
+sokol_gfx_sha256=$(sha256sum vendor/sokol/sokol_gfx.h | cut -d ' ' -f 1)
 
 field() {
     value=$(sed -n "s/^#define $1 *\\(.*\\)\$/\\1/p" rmgui/rmgui.h | tr -d '"')
@@ -49,6 +61,10 @@ sed -n '/^This software is available under 2 licenses/,$p' \
     vendor/stb/stb_image.h | sed '$d' > "$dir/licenses/stb_image-LICENSE"
 [ -s "$dir/licenses/stb_image-LICENSE" ] ||
     { echo "stage-meta: no license block found in vendor/stb/stb_image.h" >&2; exit 1; }
+sed -n '/^    zlib\/libpng license$/,/^\*\//p' vendor/sokol/sokol_gfx.h |
+    sed '$d; s/^    //' > "$dir/licenses/sokol_gfx-LICENSE"
+[ -s "$dir/licenses/sokol_gfx-LICENSE" ] ||
+    { echo "stage-meta: no license block found in vendor/sokol/sokol_gfx.h" >&2; exit 1; }
 
 cat > "$dir/rmgui.target" <<EOF
 name=rmgui
@@ -62,5 +78,8 @@ include=include
 headers=include/rmgui/rmgui.h
 libraries=librmgui.a libckdl.a -lm
 consumer_link_flags=$link_flags
-licenses=licenses/LICENSE licenses/ckdl-COPYING licenses/stb_truetype-LICENSE licenses/stb_image-LICENSE
+licenses=licenses/LICENSE licenses/ckdl-COPYING licenses/stb_truetype-LICENSE licenses/stb_image-LICENSE licenses/sokol_gfx-LICENSE
+sokol_gfx_commit=ba938930bd77e7ebcbe3871740a3e0c9d00c96c0
+sokol_gfx_sha256=$sokol_gfx_sha256
+sokol_shader=glsl$sokol_shader
 EOF

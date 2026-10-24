@@ -15,6 +15,11 @@ archive=$2
 listing=$($nm -g --defined-only "$archive")
 defined=$(printf '%s\n' "$listing" | awk 'NF == 3 && $2 ~ /^[A-Z]$/ { print $3 }' | sort -u)
 [ -n "$defined" ] || { echo "symbols: FAIL $archive defines no global symbol" >&2; exit 1; }
+sokol_defined=$(printf '%s\n' "$defined" | awk '/^(sg_|_sg_|sapp_|stm_)/')
+if [ -n "$sokol_defined" ]; then
+    printf 'symbols: FAIL host-owned Sokol global %s\n' $sokol_defined >&2
+    exit 1
+fi
 unprefixed=$(printf '%s\n' "$defined" | awk '$1 !~ /^rmgui_/ { print $1 }')
 if [ -n "$unprefixed" ]; then
     printf 'symbols: FAIL unprefixed library global %s\n' $unprefixed >&2
@@ -22,3 +27,17 @@ if [ -n "$unprefixed" ]; then
 fi
 printf 'symbols: %s global(s) defined by %s, all library-prefixed PASS\n' \
     "$(printf '%s\n' "$defined" | wc -l | tr -d ' ')" "$archive"
+
+# shellcheck disable=SC2086
+undefined_listing=$($nm -g --undefined-only "$archive")
+undefined=$(printf '%s\n' "$undefined_listing" |
+    awk 'NF >= 2 && $(NF - 1) == "U" { print $NF }' | sort -u)
+printf 'symbols: undefined sg_* set for %s:\n' "$archive"
+printf '%s\n' "$undefined" | awk '/^sg_/ { print "  " $0 }'
+host_calls=$(printf '%s\n' "$undefined" |
+    awk '/^(sg_(setup|shutdown|commit|begin_pass|end_pass)$|sapp_|stm_|gl)/')
+if [ -n "$host_calls" ]; then
+    printf 'symbols: FAIL host lifecycle/platform call %s\n' $host_calls >&2
+    exit 1
+fi
+printf 'symbols: no Sokol definitions or host lifecycle/platform imports PASS\n'

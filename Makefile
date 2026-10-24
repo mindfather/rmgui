@@ -925,3 +925,102 @@ docs:
          $(E)/tests/stb_provider.d $(E)/tests/stb_image_provider.d \
          $(S)/tests/consumer.d \
          $(foreach t,$(N) $(W) $(E) $(S),$(FX_TESTS:%=$(t)/tests/%.d))
+
+# ---------------------------------------------------------- Sokol GPU
+
+GPU_PACKAGE_DIRS = $(N) $(W) $(E) $(X) $(M) $(S)
+GPU_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_sokol.o,$(GPU_PACKAGE_DIRS))
+GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
+GPU_HEADERS = $(addsuffix /include/rmgui/gpu_sokol.h,$(GPU_PACKAGE_DIRS))
+GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
+ifeq ($(origin RMGUI_GPU_SHADER),undefined)
+$(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/rmgui.target \
+$(M)/gpu-sokol.shader: RMGUI_GPU_SHADER = 410_300es
+endif
+export RMGUI_GPU_SHADER ?= 430_300es
+SOKOL_SHDC ?= build/tools/sokol-shdc
+
+$(GPU_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
+    -DRMGUI_GPU_SHADER_HEADER=\"gpu_sokol_glsl$(RMGUI_GPU_SHADER).h\" \
+    -DRMGUI_GPU_SHADER_DESC=rmgui_gpu$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_quad_shader_desc
+$(GPU_OBJS): rmgui/gpu/gpu_sokol.h vendor/sokol/sokol_gfx.h \
+             rmgui/gpu/gpu_sokol_glsl430_300es.h \
+             rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
+$(GPU_METADATA): vendor/sokol/sokol_gfx.h Makefile
+$(GPU_OBJS): %/obj/rmgui/gpu/gpu_sokol.o: %/gpu-sokol.shader
+$(GPU_METADATA): %/rmgui.target: %/gpu-sokol.shader
+
+$(GPU_CONFIG): gpu-sokol-force
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(RMGUI_GPU_SHADER)' > $@.tmp; \
+	    if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+
+$(GPU_HEADERS): rmgui/gpu/gpu_sokol.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+GPU_PROVIDER_OBJS = $(addsuffix /tests/gpu_sokol_provider.o,$(GPU_PACKAGE_DIRS))
+$(GPU_PROVIDER_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol
+$(GPU_PROVIDER_OBJS): vendor/sokol/sokol_gfx.h
+$(N)/test-whole-archive: $(N)/tests/gpu_sokol_provider.o
+$(N)/test-whole-archive: private RMGUI_LDLIBS += $(N)/tests/gpu_sokol_provider.o
+
+$(X)/tests/%.o: tests/%.c $(X_HEADERS)
+	@mkdir -p $(@D)
+	$(WINDOWS_CC) $(RMGUI_WINDOWS_CFLAGS) -I$(X)/include -MMD -MP -c $< -o $@
+
+$(M)/tests/%.o: tests/%.c $(M_HEADERS)
+	@mkdir -p $(@D)
+	$(MACOS_CC) $(RMGUI_CFLAGS) -I$(M)/include -MMD -MP -c $< -o $@
+
+$(W)/test-whole-archive.js: $(W)/tests/consumer.o $(W)/tests/gpu_sokol_provider.o \
+                            $(W)/librmgui.a $(W)/libckdl.a
+	$(WASM_CC) -O2 $(WASM_TEST_LDFLAGS) -o $@ $(W)/tests/consumer.o \
+	    -Wl,--whole-archive $(W)/librmgui.a $(W)/libckdl.a \
+	    -Wl,--no-whole-archive $(W)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
+
+$(E)/test-whole-archive.js: $(E)/tests/consumer.o $(E)/tests/gpu_sokol_provider.o \
+                            $(E)/librmgui.a $(E)/libckdl.a
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(WASM_TEST_LDFLAGS) -o $@ \
+	    $(E)/tests/consumer.o -Wl,--whole-archive $(E)/librmgui.a $(E)/libckdl.a \
+	    -Wl,--no-whole-archive $(E)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
+
+$(X)/test-whole-archive.exe: $(X)/tests/consumer.o $(X)/tests/gpu_sokol_provider.o \
+                             $(X)/librmgui.a $(X)/libckdl.a
+	$(WINDOWS_CC) -o $@ $(X)/tests/consumer.o \
+	    -Wl,--whole-archive $(X)/librmgui.a $(X)/libckdl.a \
+	    -Wl,--no-whole-archive $(X)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
+
+$(M)/test-whole-archive: $(M)/tests/consumer.o $(M)/tests/gpu_sokol_provider.o \
+                         $(M)/librmgui.a $(M)/libckdl.a
+	$(MACOS_CC) -o $@ $(M)/tests/consumer.o -Wl,-all_load \
+	    $(M)/librmgui.a $(M)/libckdl.a $(M)/tests/gpu_sokol_provider.o $(RMGUI_LDLIBS)
+
+$(N)/test-gpu-sokol: tests/gpu_sokol.c $(N_HEADERS) \
+                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/sokol \
+	    -o $@ tests/gpu_sokol.c $(N_LINK) -lEGL -lGL
+
+$(N)/test-gpu-sokol-gles3: tests/gpu_sokol.c $(N_HEADERS) \
+                           $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -I$(N)/include \
+	    -isystem vendor/sokol -o $@ tests/gpu_sokol.c $(N_LINK) -lEGL -lGLESv2
+
+check-gpu-sokol-shaders:
+	SOKOL_SHDC='$(SOKOL_SHDC)' sh tools/sokol-shaders.sh --check
+
+check-gpu-sokol: native showcase-native $(N)/test-gpu-sokol check-gpu-sokol-shaders
+	sh tests/gpu_sokol.sh $(N)/test-gpu-sokol $(N)/rmgui-showcase
+
+check-gpu-sokol-gles3: native showcase-native $(N)/test-gpu-sokol-gles3 \
+                        check-gpu-sokol-shaders
+	sh tests/gpu_sokol.sh $(N)/test-gpu-sokol-gles3 $(N)/rmgui-showcase
+
+CHROMIUM ?= chromium
+check-gpu-sokol-webgl2: wasm showcase-native check-gpu-sokol-shaders
+	sh tests/gpu_sokol.sh --webgl2 $(N)/rmgui-showcase '$(WASM_CC)' '$(CHROMIUM)'
+
+.PHONY: check-gpu-sokol-webgl2
+
+.PHONY: check-gpu-sokol check-gpu-sokol-gles3 check-gpu-sokol-shaders gpu-sokol-force
+-include $(N)/tests/gpu_sokol_provider.d
