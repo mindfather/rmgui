@@ -946,7 +946,9 @@ $(GPU_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
 $(GPU_OBJS): rmgui/gpu/gpu_sokol.h vendor/sokol/sokol_gfx.h \
              rmgui/gpu/gpu_sokol_glsl430_300es.h \
              rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
-$(GPU_METADATA): vendor/sokol/sokol_gfx.h Makefile
+$(GPU_METADATA): vendor/sokol/sokol_gfx.h \
+                 rmgui/gpu/gpu_sokol_glsl430_300es.h \
+                 rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
 $(GPU_OBJS): %/obj/rmgui/gpu/gpu_sokol.o: %/gpu-sokol.shader
 $(GPU_METADATA): %/rmgui.target: %/gpu-sokol.shader
 
@@ -1008,13 +1010,23 @@ $(N)/test-gpu-sokol-gles3: tests/gpu_sokol.c $(N_HEADERS) \
 
 check-gpu-sokol-shaders:
 	SOKOL_SHDC='$(SOKOL_SHDC)' sh tools/sokol-shaders.sh --check
+	sh tests/gpu_sokol_metadata.sh '$(NATIVE_CC)'
 
-check-gpu-sokol: native showcase-native $(N)/test-gpu-sokol check-gpu-sokol-shaders
+check-gpu-sokol: native showcase-native $(N)/test-gpu-sokol \
+                 check-gpu-sokol-shaders check-gpu-sokol-native
 	sh tests/gpu_sokol.sh $(N)/test-gpu-sokol $(N)/rmgui-showcase
 
 check-gpu-sokol-gles3: native showcase-native $(N)/test-gpu-sokol-gles3 \
                         check-gpu-sokol-shaders
 	sh tests/gpu_sokol.sh $(N)/test-gpu-sokol-gles3 $(N)/rmgui-showcase
+
+check-gpu-sokol-d3d11:
+	sh tests/gpu_sokol_native.sh d3d11 '$(WINDOWS_CC)'
+
+check-gpu-sokol-metal:
+	sh tests/gpu_sokol_native.sh metal '$(MACOS_CC)'
+
+check-gpu-sokol-native: check-gpu-sokol-d3d11 check-gpu-sokol-metal
 
 CHROMIUM ?= chromium
 check-gpu-sokol-webgl2: wasm showcase-native check-gpu-sokol-shaders
@@ -1023,4 +1035,5 @@ check-gpu-sokol-webgl2: wasm showcase-native check-gpu-sokol-shaders
 .PHONY: check-gpu-sokol-webgl2
 
 .PHONY: check-gpu-sokol check-gpu-sokol-gles3 check-gpu-sokol-shaders gpu-sokol-force
+.PHONY: check-gpu-sokol-native check-gpu-sokol-d3d11 check-gpu-sokol-metal
 -include $(N)/tests/gpu_sokol_provider.d

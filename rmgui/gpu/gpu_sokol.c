@@ -21,7 +21,6 @@ struct rmgui_gpu {
     rmgui_gpu_frame_t frame;
     int active;
     int align_rows;
-    float y_sign;
 };
 
 struct rmgui_gpu_surface {
@@ -74,8 +73,6 @@ rmgui_gpu_result_t rmgui_gpu_create(rmgui_gpu_t **out, const rmgui_gpu_desc_t *d
         return RMGUI_GPU_E_ARGS;
     if (!outside_pass()) return RMGUI_GPU_E_STATE;
     sg_backend backend = sg_query_backend();
-    if (backend != SG_BACKEND_GLCORE && backend != SG_BACKEND_GLES3)
-        return RMGUI_GPU_E_BACKEND;
     sg_pixelformat_info fmt = sg_query_pixelformat(d->color_format);
     sg_pixelformat_info rgba = sg_query_pixelformat(SG_PIXELFORMAT_RGBA8);
     if (!fmt.render || !fmt.blend || !rgba.sample || !rgba.filter ||
@@ -89,7 +86,6 @@ rmgui_gpu_result_t rmgui_gpu_create(rmgui_gpu_t **out, const rmgui_gpu_desc_t *d
     if (!g) return RMGUI_GPU_E_BACKEND;
     sg_features features = sg_query_features();
     g->align_rows = !features.copy_buffer_to_image_relaxed_bytes_per_row;
-    g->y_sign = features.origin_top_left ? -1.0f : 1.0f;
     g->shader = sg_make_shader(shader);
     if (sg_query_shader_state(g->shader) != SG_RESOURCESTATE_VALID) goto fail;
     g->vertices = sg_make_buffer(&(sg_buffer_desc){
@@ -299,7 +295,7 @@ rmgui_gpu_result_t rmgui_gpu_draw_texture(rmgui_gpu_t *g,
         .dst = {(float)dst.x, (float)dst.y, (float)dst.w, (float)dst.h},
         .uv_rect = {t->src.x / t->width, t->src.y / t->height,
                     t->src.w / t->width, t->src.h / t->height},
-        .target = {(float)g->frame.pass_w, (float)g->frame.pass_h, g->y_sign, 0},
+        .target = {(float)g->frame.pass_w, (float)g->frame.pass_h, 1.0f, 0},
         .tint = {tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f, tint.a / 255.0f}
     };
     if (t->v_up) {

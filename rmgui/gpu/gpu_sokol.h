@@ -3,7 +3,8 @@
  *
  * The consumer must use sokol_gfx.h commit
  * ba938930bd77e7ebcbe3871740a3e0c9d00c96c0: sokol structs cross this ABI by
- * value. The host owns sg_setup/shutdown, passes, commits and its GL loader.
+ * value. The host owns one sokol_gfx implementation and its backend selection,
+ * sg_setup/shutdown, devices, contexts, swapchains, passes and commits.
  * All calls run on that host's sg thread. Creation, destruction and uploads
  * run outside passes. Destroy surfaces before their compositor, and destroy
  * the compositor before sg_shutdown. No call takes ownership of host data.

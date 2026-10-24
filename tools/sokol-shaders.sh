@@ -18,9 +18,15 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 for glsl in 430 410; do
     header=gpu_sokol_glsl${glsl}_300es.h
     "$shdc" -i rmgui/gpu/gpu_sokol.glsl -o "$work/$header" \
-        -l "glsl${glsl}:glsl300es" -m "rmgui_gpu${glsl}" --no-log-cmdline
+        -l "glsl${glsl}:glsl300es:hlsl5:metal_macos" -m "rmgui_gpu${glsl}" --no-log-cmdline
     if [ "$check" -eq 1 ]; then
         diff -u "rmgui/gpu/$header" "$work/$header"
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
+            -isystem vendor/sokol -I"$work" \
+            "-DRMGUI_GPU_SHADER_HEADER=\"$header\"" \
+            "-DRMGUI_GPU_SHADER_DESC=rmgui_gpu${glsl}_quad_shader_desc" \
+            tests/gpu_sokol_shaders.c -o "$work/check-$glsl"
+        "$work/check-$glsl"
     else
         cp "$work/$header" "rmgui/gpu/$header"
     fi
@@ -34,4 +40,4 @@ if grep -q 'version 410' "$work/gpu_sokol_glsl430_300es.h" ||
     echo 'sokol-shaders: mixed desktop variants' >&2
     exit 1
 fi
-echo 'sokol-shaders: pinned compiler, distinct desktop variants, generated headers PASS'
+echo 'sokol-shaders: pinned compiler, distinct desktop variants, four language payloads, generated headers PASS'

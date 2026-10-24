@@ -68,8 +68,9 @@ compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an
 `rmgui_fb_t`; the backend uploads dirty rectangles of that framebuffer into a
 retained GPU image and draws it, and any host-supplied texture view (for
 example a premultiplied RGBA8 atlas rendered earlier in the frame), inside the
-host's pass. The host owns `sg_setup`/`sg_shutdown`, the context, passes and
-`sg_commit`; the library only references `sg_*` symbols (it never defines
+host's pass. The host owns its one sokol_gfx implementation, backend macro,
+`sg_setup`/`sg_shutdown`, devices, contexts, swapchains, passes and `sg_commit`;
+the library only references `sg_*` symbols (it never defines
 them, never calls `sg_setup`, `sg_begin_pass`, `sg_end_pass` or `sg_commit`,
 and reads nothing back), so a link that pulls the backend needs the host's
 one sokol_gfx implementation, built from the pin recorded in `rmgui.target`.
@@ -77,11 +78,20 @@ Uploads run outside a pass, drawing runs between `rmgui_gpu_begin` and
 `rmgui_gpu_end` inside one, and the host reapplies its own pipeline,
 bindings, uniforms, viewport and scissor afterwards. Shaders are generated
 from one source (`gpu/gpu_sokol.glsl`) by `tools/sokol-shaders.sh` into a
-glsl430+300es variant (every target but macos-arm64) and a glsl410+300es
-variant (macos-arm64). GPU output matches the CPU composite within 1 LSB, not
-bit-exactly, so the pixel-exact gates cover only the CPU path. Verified on
-software GL 4.5 core, GLES 3.2 and WebGL2 (llvmpipe, SwiftShader); not run on
-hardware GPUs, GL 4.1, Windows or macOS.
+glsl430+300es variant (default) and a glsl410+300es variant (macos-arm64
+default). Both also carry HLSL5/D3D11 and Metal macOS source payloads;
+the host's sokol backend compiles them at runtime. Admission requires a
+generated descriptor for the runtime backend and the required format capabilities.
+GPU output matches the CPU composite within 1 LSB, not bit-exactly, so the
+pixel-exact gates cover only the CPU path. Verified on software GL 4.5 core,
+GLES 3.2 and WebGL2 (llvmpipe, SwiftShader); not run on hardware GPUs or GL 4.1.
+
+Native D3D11/Metal rendering and runtime shader compilation have not been
+executed. Projection Y follows sokol's +Y-up clip space independently of
+framebuffer/texture origin; borrowed textures retain the explicit `v_up`
+storage-row contract. Native gates link a Windows PE image without executing
+it and compile Metal objects only; Metal linking needs Darwin compiler-rt,
+which the gate's toolchain does not provide.
 
 ## The fastest way in
 
@@ -259,6 +269,7 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | `make windows-x86_64` | MinGW archive; headers + consumer links (PE images linked, not executed) |
 | `make macos-arm64` | osxcross archive (aarch64-apple-darwin27, MacOSX27.0 SDK); headers + consumer links (ad-hoc signed Mach-O arm64 images linked, not executed) |
 | `make check-gpu-sokol` / `check-gpu-sokol-gles3` / `check-gpu-sokol-webgl2` | the GPU compositor as a headless sokol host: exact fixtures, error codes, pass/state handoff, retained UI pages within 1 LSB of the CPU composite (WebGL2 needs chromium and emcc) |
+| `make check-gpu-sokol-native` | both shader variants with real sokol implementations: strict C11 compositor objects, D3D11 linked PE images (not executed), Metal compile-only (needs MinGW and osxcross) |
 | `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
@@ -282,7 +293,7 @@ other file; the Linux window needs libX11. The browser showcase is also
 attached to every packages run.
 
 Each library archive holds `README.md`, `include/rmgui/*.h`, `librmgui.a`, `libckdl.a`, `licenses/` and `rmgui.target`.
-`rmgui.target` records `name`, `version`, `abi`, `compile_flags`, `libraries` and `consumer_link_flags`, plus `sokol_gfx_commit`, `sokol_gfx_sha256` and `sokol_shader` (the sokol_gfx.h the objects were compiled against and the generated shader variant); a consumer links its own sokol_gfx implementation and should check the pin equals its own.
+`rmgui.target` records `name`, `version`, `abi`, `compile_flags`, `libraries` and `consumer_link_flags`, plus `sokol_gfx_commit`, `sokol_gfx_sha256` and `sokol_shader` (the sokol_gfx.h the objects were compiled against and the generated shader variant); a consumer links its own sokol_gfx implementation and should check the pin equals its own. `sokol_shader_languages` lists the staged variant's actual comma-separated shader languages (for example `glsl430,glsl300es,hlsl5,metal_macos`), independently of the archive's OS.
 Include `<rmgui/rmgui.h>` and verify the pairing at start-up with `rmgui_abi_version() == RMGUI_ABI_VERSION`.
 
 ## Building

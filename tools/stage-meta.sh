@@ -37,6 +37,12 @@ case $sokol_shader in
     430_300es|410_300es) ;;
     *) echo "stage-meta: unsupported Sokol shader '$sokol_shader'" >&2; exit 1 ;;
 esac
+sokol_header=rmgui/gpu/gpu_sokol_glsl$sokol_shader.h
+sokol_shader_languages=$(sed -n \
+    's/^static const uint8_t .*_vs_source_\([a-z0-9_]*\)\[.*/\1/p' \
+    "$sokol_header" | paste -sd, -)
+[ -n "$sokol_shader_languages" ] ||
+    { echo "stage-meta: no shader languages in $sokol_header" >&2; exit 1; }
 sokol_gfx_sha256=$(sha256sum vendor/sokol/sokol_gfx.h | cut -d ' ' -f 1)
 
 field() {
@@ -82,4 +88,5 @@ licenses=licenses/LICENSE licenses/ckdl-COPYING licenses/stb_truetype-LICENSE li
 sokol_gfx_commit=ba938930bd77e7ebcbe3871740a3e0c9d00c96c0
 sokol_gfx_sha256=$sokol_gfx_sha256
 sokol_shader=glsl$sokol_shader
+sokol_shader_languages=$sokol_shader_languages
 EOF
