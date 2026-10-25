@@ -52,6 +52,40 @@ static struct {
     uint8_t orb_pixels[ORB_TILE_SIDE * ORB_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
 } presenter;
 
+/* Inputs of the last successful surface paint per icon. A surface whose
+ * pose, camera, style, extent and model generation are unchanged already
+ * holds exactly the pixels a repaint would produce, so it is reused. */
+static struct {
+    int valid, width, height;
+    uint64_t generation;
+    rmgui_mesh_camera_t camera;
+    rmgui_mesh_style_t style;
+    rmgui_mesh_instance_t pose;
+} painted[ICONS];
+
+static int surface_current(int icon, const rmgui_fb_t *surface,
+                           const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style)
+{
+    return painted[icon].valid && painted[icon].width == surface->width &&
+           painted[icon].height == surface->height &&
+           painted[icon].generation == presenter.generation &&
+           memcmp(&painted[icon].camera, camera, sizeof *camera) == 0 &&
+           memcmp(&painted[icon].style, style, sizeof *style) == 0 &&
+           memcmp(&painted[icon].pose, &tb.poses[icon], sizeof tb.poses[icon]) == 0;
+}
+
+static void surface_painted(int icon, const rmgui_fb_t *surface,
+                            const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style)
+{
+    painted[icon].valid = tb.paint_result == RMGUI_MESH_OK;
+    painted[icon].width = surface->width;
+    painted[icon].height = surface->height;
+    painted[icon].generation = presenter.generation;
+    painted[icon].camera = *camera;
+    painted[icon].style = *style;
+    painted[icon].pose = tb.poses[icon];
+}
+
 static void release_models(void);
 
 void rmgui_showcase_mesh_presenter(int enabled)
@@ -170,6 +204,7 @@ static void leave_taskbar(void)
     tb.loaded = 0;
     tb.active = -1;
     memset(tb.counts, 0, sizeof tb.counts);
+    memset(painted, 0, sizeof painted);
 }
 
 /* Release retained model storage and reset taskbar controls at shutdown. */
@@ -338,6 +373,7 @@ static void mesh_insertion(rmgui_target_t *target, int icon, rmgui_rect_t rect, 
     visible = rmgui_rect_intersect(visible, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     *tile = (rmgui_fb_t){rect.w, rect.h,
                        icon == 0 ? presenter.orb_pixels : presenter.pixels[icon - 1]};
+    painted[icon].valid = 0;
     if (target->kind == RMGUI_TARGET_RECORD)
         *tile = (rmgui_fb_t){ORB_TILE_SIDE, ORB_TILE_SIDE, presenter.orb_pixels};
     if (target->kind == RMGUI_TARGET_RECORD) {
@@ -428,8 +464,13 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
             if (prepare || target->kind == RMGUI_TARGET_CPU) {
                 *surface = (rmgui_fb_t){rect.w, rect.h,
                     icon == 0 ? presenter.orb_pixels : presenter.pixels[icon - 1]};
-                tb.paint_result = SHOW(rmgui_mesh_paint_surface)(surface, local, local,
-                    &tb.poses[icon], &camera, &style, tb.scratch, tb.scratch_bytes);
+                if (surface_current(icon, surface, &camera, &style)) {
+                    exhibit("rmgui_mesh_paint_surface");
+                } else {
+                    tb.paint_result = SHOW(rmgui_mesh_paint_surface)(surface, local, local,
+                        &tb.poses[icon], &camera, &style, tb.scratch, tb.scratch_bytes);
+                    surface_painted(icon, surface, &camera, &style);
+                }
             }
             if (!prepare && tb.paint_result == RMGUI_MESH_OK)
                 showcase_rmgui_fb_composite(target, 0, surface, local, rect, clip,
