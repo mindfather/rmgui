@@ -1239,12 +1239,16 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
                              rs.skin_origin_x, rs.skin_origin_y) != 1)
             fill(target, prepare, w->close_face, clip, opaque(rs.bevel_dark));
     } else {
-        rmgui_rect_t body = g.skin != 0 ? w->content : w->frame;
-        if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
-                            rs.states, body, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
-            fill(target, prepare, body, clip, backdrop(&g.style));
+        if (g.skin == 0 &&
+            showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+                            rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
+            fill(target, prepare, w->frame, clip, backdrop(&g.style));
         ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, w, clip, WINDOWS[id].title,
                                       desk.chrome_window == id ? &desk.chrome : NULL);
+        if (g.skin != 0 &&
+            showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+                            rs.states, w->content, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
+            fill(target, prepare, w->content, clip, backdrop(&g.style));
     }
     second = (rmgui_rect_t){text.x, text.y + line_h,
                             text_w(controls_of(id), body_px()), line_h};

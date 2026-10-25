@@ -207,7 +207,7 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             } else if (e->part == RMGUI_SKIN_PART_BODY) {
                 v = inner < 128 ? 0 : 255;
             } else if (e->target == RMGUI_SKIN_TARGET_BACKDROP) {
-                v = 224;
+                v = 192;
             } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
                 v = 220;
                 a = (lx + ly) % 12 < 5 ? 65 : 0;
