@@ -104,6 +104,9 @@ typedef struct replay_op_hooks {
     unsigned flags;
     rmgui_replay_result_t (*prepare_root)(rmgui_replay_t *);
     void (*consume_root)(rmgui_replay_t *);
+    /* Only the destination-storage owner registers this callback. Transactional:
+     * failure changes nothing; called after all core growth allocations succeed. */
+    rmgui_replay_result_t (*grow_storage)(rmgui_replay_t *, int, int, size_t);
 } replay_op_hooks_t;
 /* Requires explicit initial content and replay-owned root preparation. */
 enum { REPLAY_OP_DESTINATION_SNAPSHOT = 1u, REPLAY_OP_EXACT_BLEND = 2u };
@@ -118,7 +121,7 @@ typedef struct {
     const unsigned *map;
 } replay_work_t;
 
-/* All heap storage is allocated by create, never prepare or consume. */
+/* Heap storage is allocated by create/grow, never prepare or consume. */
 struct rmgui_replay {
     rmgui_replay_desc_t desc;
     rmgui_rect_t damage;

@@ -47,6 +47,25 @@ static void cancel(rmgui_replay_t *g,void *memory)
     s->result=RMGUI_REPLAY_OK;
     s->capture_count=0;s->readback_used=0;
 }
+static rmgui_replay_result_t grow_storage(rmgui_replay_t *g,int w,int h,size_t bytes)
+{
+    destination_state_t *s=state(g);
+    unsigned char *readback=NULL;
+    if (g->desc.readback && bytes>g->desc.upload_bytes) {
+        readback=malloc(bytes);
+        if (!readback) return RMGUI_REPLAY_BACKEND;
+    }
+    rmgui_replay_result_t result=rmgui__destread_grow(&s->gpu,w,h);
+    if (result!=RMGUI_REPLAY_OK) {
+        free(readback);
+        return result;
+    }
+    if (readback) {
+        free(s->readback);
+        s->readback=readback;
+    }
+    return RMGUI_REPLAY_OK;
+}
 static int gpu_only(const rmgui_replay_t *g,const rmgui_fb_t *fb);
 static rmgui_replay_result_t preflight(rmgui_replay_t *g,
     const rmgui_draw_stream_t *stream,const rmgui_draw_command_t *c,const unsigned *map)
@@ -179,7 +198,8 @@ void rmgui__replay_destread_consume_root(rmgui_replay_t *g)
 /* INVERT never forces root preparation; it retains host prior pixels. */
 const replay_op_hooks_t rmgui__replay_invert_hooks={
     .preflight=preflight,.encode=encode,.consume=consume,
-    .state_bytes=sizeof(destination_state_t),.create=create,.cancel=cancel,.release=release};
+    .state_bytes=sizeof(destination_state_t),.create=create,.cancel=cancel,.release=release,
+    .grow_storage=grow_storage};
 /* CAPTURE requires full-root preparation and explicit CPU-readback policy. */
 const replay_op_hooks_t rmgui__replay_capture_hooks={
     .preflight=preflight,.encode=encode,.consume=consume,

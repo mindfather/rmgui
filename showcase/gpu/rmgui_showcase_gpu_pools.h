@@ -178,9 +178,25 @@ static inline rmgui_replay_desc_t showcase_pools_desc(const showcase_pools_t *p)
     showcase_pools_describe(p, &d);
     return d;
 }
+/* Desired minima for an existing replay; p must outlive grow. Empty classes
+ * need no tiers because grow never installs create-time defaults. */
+static inline rmgui_replay_grow_desc_t showcase_pools_grow_desc(const showcase_pools_t *p)
+{
+    return (rmgui_replay_grow_desc_t){
+        .image_pools = p->tiers[SHOWCASE_POOL_IMAGE],
+        .image_pool_count = p->count[SHOWCASE_POOL_IMAGE],
+        .mask_pools = p->tiers[SHOWCASE_POOL_MASK],
+        .mask_pool_count = p->count[SHOWCASE_POOL_MASK],
+        .surface_pools = p->tiers[SHOWCASE_POOL_SURFACE],
+        .surface_pool_count = p->count[SHOWCASE_POOL_SURFACE],
+        .upload_bytes = showcase_pools_upload_bytes(p),
+        .root_width = p->root_width, .root_height = p->root_height};
+}
 /* Set *next to the pools for a frame needing need and return 1 when replay
- * storage must be recreated: need alone after a viewport change or when the
- * union with have exceeds the budget, else that union. */
+ * storage must change: need alone after a viewport change or when the union
+ * with have exceeds the steady texture budget, else that union. A same-size
+ * superset grows in place; replacement may discard pools to honor the budget.
+ * Transactional growth temporarily holds both old and replacement storage. */
 static inline int showcase_pools_next(showcase_pools_t *next, const showcase_pools_t *have,
     const showcase_pools_t *need, int resized)
 {

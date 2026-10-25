@@ -49,7 +49,7 @@ typedef struct {
     int width, height;
 } rmgui__destread_surface_t;
 /* Caller-owned fixed storage. No function allocates CPU memory. GPU handles
- * are created once by create and released outside passes by release. */
+ * are created by create/grow and released outside passes. */
 typedef struct {
     rmgui__destread_surface_t root[2], *captures;
     size_t capture_capacity, passes, copies;
@@ -66,6 +66,10 @@ typedef struct {
 rmgui_replay_result_t rmgui__destread_create(rmgui__destread_t *out,
     int width, int height, rmgui__destread_surface_t *slots, size_t count,
     int capture_width, int capture_height);
+/* Replace both idle roots with larger positive extents outside passes, retaining
+ * pipelines and capture surfaces. Failure preserves every original handle.
+ * Existing root pixels are scratch and are not copied. No-op allocates nothing. */
+rmgui_replay_result_t rmgui__destread_grow(rmgui__destread_t *state, int width, int height);
 /* Release initialized GPU handles outside passes. CPU storage remains owned
  * by the caller. NULL is a no-op. */
 void rmgui__destread_release(rmgui__destread_t *state);

@@ -6,6 +6,8 @@
 #define SOKOL_TRACE_HOOKS
 #include "gpu_replay_internal.h"
 #include "target_effects.h"
+#include "gpu_replay_fx_destread.h"
+#include <limits.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <stdio.h>
@@ -18,8 +20,10 @@
 static EGLDisplay display;
 static EGLContext context;
 static EGLSurface surface;
-static unsigned errors;
-static size_t draws, copies, passes, image_bytes_made;
+static unsigned errors, expected_backend_errors;
+static int exhausting_images;
+static size_t draws, copies, passes, image_bytes_made, buffers_made, pipelines_made;
+static size_t valid_images_made, images_destroyed;
 static rmgui_replay_t *replay;
 static sg_image output;
 static sg_view attachment;
@@ -34,8 +38,11 @@ static rmgui_draw_stream_t stream;
 static void logger(const char *tag,uint32_t level,uint32_t item,const char *message,
     uint32_t line,const char *file,void *user)
 {
-    (void)item;(void)line;(void)file;(void)user;
-    if (level<=1) ++errors;
+    (void)line;(void)file;(void)user;
+    if (level<=1) {
+        if (exhausting_images && item==SG_LOGITEM_IMAGE_POOL_EXHAUSTED) ++expected_backend_errors;
+        else ++errors;
+    }
     fprintf(stderr,"%s %u %s\n",tag,(unsigned)level,message ? message : "");
 }
 static void trace_draw(int base,int count,int instances,void *user)
@@ -48,11 +55,18 @@ static void trace_pass(const sg_pass *pass,void *user)
 { (void)pass;(void)user;++passes; }
 static void trace_image(const sg_image_desc *desc,sg_image image,void *user)
 {
-    (void)image;(void)user;
+    (void)user;
+    if (sg_query_image_state(image)==SG_RESOURCESTATE_VALID) ++valid_images_made;
     size_t texel=desc->pixel_format==SG_PIXELFORMAT_R8 ? 1 :
         desc->pixel_format==SG_PIXELFORMAT_RGBA32F ? 16 : 4;
     image_bytes_made+=(size_t)desc->width*(size_t)desc->height*texel;
 }
+static void trace_destroy_image(sg_image image,void *user)
+{ (void)image;(void)user;++images_destroyed; }
+static void trace_buffer(const sg_buffer_desc *desc,sg_buffer buffer,void *user)
+{ (void)desc;(void)buffer;(void)user;++buffers_made; }
+static void trace_pipeline(const sg_pipeline_desc *desc,sg_pipeline pipeline,void *user)
+{ (void)desc;(void)pipeline;(void)user;++pipelines_made; }
 static void open_context(void)
 {
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_display=
@@ -356,6 +370,236 @@ static void residency_tests(void)
     rmgui_replay_release(r);
     puts("PASS residency/descriptor root-pair and default-extent validation");
 }
+static void paint_grow_residents(rmgui_target_t *t)
+{
+    paint_a(t);
+    paint_mask(t);
+    const rmgui_color_t color={17,31,73,255};
+    if (t->kind==RMGUI_TARGET_CPU) {
+        rmgui_draw_pixel_to(t,0,0,color);
+        return;
+    }
+    const unsigned char coverage=255;
+    uint32_t id=rmgui_target_glyph(t,91,1,1,&coverage,1,1,1,0,0);
+    CHECK(id!=UINT32_MAX);
+    rmgui_draw_command_t *c=rmgui_target_command(t,RMGUI_CMD_GLYPH);
+    CHECK(c);
+    c->resource=id;c->rect=(rmgui_rect_t){0,0,1,1};
+    c->clip=(rmgui_rect_t){0,0,W,H};
+    rmgui_target_basic_args_t args={.color=color};
+    memcpy(c->data,&args,sizeof args);
+    ++t->destination.record->glyph_placements;
+}
+static GLuint grow_readback_fbo;
+static void *grow_readback_pixels;
+enum { GROW_CAPTURE_SIDE=40, GROW_CAPTURE_BYTES=GROW_CAPTURE_SIDE*GROW_CAPTURE_SIDE*4 };
+static unsigned char grow_capture_pixels[GROW_CAPTURE_BYTES];
+static rmgui_fb_t grow_capture={GROW_CAPTURE_SIDE,GROW_CAPTURE_SIDE,grow_capture_pixels};
+static void paint_large_capture(rmgui_target_t *t)
+{
+    paint_a(t);
+    if (t->kind==RMGUI_TARGET_RECORD)
+        rmgui_capture_to(t,(rmgui_rect_t){0,0,GROW_CAPTURE_SIDE,GROW_CAPTURE_SIDE},&grow_capture);
+}
+static rmgui_replay_result_t grow_readback(void *user,sg_image image,rmgui_rect_t region,
+    void *pixels,size_t stride)
+{
+    (void)user;
+    unsigned char scratch[GROW_CAPTURE_BYTES];
+    CHECK(region.w>0 && region.h>0 && region.w<=GROW_CAPTURE_SIDE &&
+        region.h<=GROW_CAPTURE_SIDE && stride==(size_t)region.w*4);
+    grow_readback_pixels=pixels;
+    sg_gl_image_info info=sg_gl_query_image_info(image);
+    sg_image_desc desc=sg_query_image_desc(image);
+    glBindFramebuffer(GL_FRAMEBUFFER,grow_readback_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,
+        info.tex[info.active_slot],0);
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(region.x,desc.height-region.y-region.h,region.w,region.h,
+        GL_RGBA,GL_UNSIGNED_BYTE,scratch);
+    for (int y=0;y<region.h;++y)
+        memcpy((unsigned char *)pixels+(size_t)y*stride,
+            scratch+(size_t)(region.h-1-y)*stride,stride);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    sg_reset_state_cache();
+    return glGetError()==GL_NO_ERROR ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+}
+static void grow_unchanged(rmgui_replay_t *r,const rmgui_replay_grow_desc_t *growth,
+    rmgui_replay_result_t result)
+{
+    unsigned char before[sizeof *r];
+    memcpy(before,r,sizeof before);
+    rmgui__destread_t *destination=rmgui__replay_destread_state(r);
+    unsigned char roots[sizeof *destination];
+    memcpy(roots,destination,sizeof roots);
+    replay_slot_t slots[16];
+    unsigned char shadow[16][8*6*4];
+    size_t shadow_bytes[16]={0};
+    CHECK(r->slot_count<=sizeof slots/sizeof slots[0]);
+    memcpy(slots,r->slots,r->slot_count*sizeof slots[0]);
+    for (size_t i=0;i<r->surface_first;++i) {
+        shadow_bytes[i]=(size_t)slots[i].content.width*(size_t)slots[i].content.height*
+            (size_t)slots[i].content.channels;
+        CHECK(shadow_bytes[i]<=sizeof shadow[i]);
+        if (shadow_bytes[i]) memcpy(shadow[i],slots[i].shadow,shadow_bytes[i]);
+    }
+    CHECK(rmgui_replay_grow(r,growth)==result);
+    CHECK(!memcmp(before,r,sizeof before) && !memcmp(roots,destination,sizeof roots));
+    CHECK(!memcmp(slots,r->slots,r->slot_count*sizeof slots[0]));
+    for (size_t i=0;i<r->surface_first;++i)
+        if (shadow_bytes[i]) CHECK(!memcmp(shadow[i],r->slots[i].shadow,shadow_bytes[i]));
+}
+static void grow_restored_image_headroom(void)
+{
+    sg_image spare=sg_alloc_image();
+    CHECK(spare.id);
+    sg_image full=sg_alloc_image();
+    CHECK(!full.id);
+    sg_dealloc_image(spare);
+}
+static void grow_tests(void)
+{
+    const rmgui_replay_pool_t initial[]={{4,3,1}};
+    rmgui_replay_desc_t d={.instances=8,.resources=16,.image_resources=8,.upload_bytes=4096,
+        .glyphs=2,.atlas_width=8,.atlas_height=8,.image_pools=initial,.image_pool_count=1,
+        .mask_pools=initial,.mask_pool_count=1,.surface_pools=initial,.surface_pool_count=1,
+        .root_width=W-1,.root_height=H,.readback=grow_readback};
+    rmgui_replay_t *r=NULL;
+    CHECK(rmgui_replay_create(&r,&d)==RMGUI_REPLAY_OK);
+    glGenFramebuffers(1,&grow_readback_fbo);
+    rmgui_replay_prepare_desc_t desc=frame(0);
+    CHECK(residency_frame(r,paint_grow_residents,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_replay_stats(r).glyph_upload_bytes>0);
+    CHECK(residency_frame(r,paint_grow_residents,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(!rmgui_replay_stats(r).glyph_upload_bytes &&
+        !rmgui_replay_stats(r).image_upload_bytes && rmgui_replay_stats(r).resident_hits==2);
+    replay_texture_t atlas=r->atlas,source=r->slots[0].texture,mask=r->slots[r->mask_first].texture;
+    sg_pipeline pipeline=r->pipelines[0];
+    struct replay_atlas *index=r->atlas_index;
+    size_t polygon=r->polygon_capacity;
+    rmgui__destread_t *destination=rmgui__replay_destread_state(r);
+    sg_pipeline destination_pipeline=destination->replace;
+    size_t before_pipelines=pipelines_made,before_buffers=buffers_made;
+    rmgui_replay_grow_desc_t growth={0};
+    size_t made=image_bytes_made;
+    grow_unchanged(r,&growth,RMGUI_REPLAY_OK);
+    CHECK(image_bytes_made==made);
+    CHECK(buffers_made==before_buffers && pipelines_made==before_pipelines);
+    growth.image_pool_count=1;
+    grow_unchanged(r,&growth,RMGUI_REPLAY_ARGS);
+    const rmgui_replay_pool_t malformed[]={{0,3,1}},overflow[]={{4,3,SIZE_MAX}},
+        duplicate[]={{4,3,1},{4,3,2}};
+    growth.image_pools=malformed;grow_unchanged(r,&growth,RMGUI_REPLAY_ARGS);
+    growth.image_pools=overflow;grow_unchanged(r,&growth,RMGUI_REPLAY_ARGS);
+    growth.image_pools=duplicate;growth.image_pool_count=2;
+    grow_unchanged(r,&growth,RMGUI_REPLAY_ARGS);
+    growth=(rmgui_replay_grow_desc_t){.upload_bytes=(size_t)INT_MAX+1};
+    grow_unchanged(r,&growth,RMGUI_REPLAY_ARGS);
+    growth=(rmgui_replay_grow_desc_t){.root_height=-1};
+    grow_unchanged(r,&growth,RMGUI_REPLAY_ARGS);
+    int limit=sg_query_limits().max_image_size_2d;
+    CHECK(limit<INT_MAX);
+    growth=(rmgui_replay_grow_desc_t){.root_width=limit+1};
+    grow_unchanged(r,&growth,RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    const rmgui_replay_pool_t larger[]={{4,3,2},{8,6,1}};
+    growth=(rmgui_replay_grow_desc_t){.image_pools=larger,.image_pool_count=2,
+        .mask_pools=larger,.mask_pool_count=2,.surface_pools=larger,.surface_pool_count=2,
+        .upload_bytes=8192,.root_width=W+4,.root_height=H+4};
+    CHECK(residency_frame(r,paint_grow_residents,&desc,0)==RMGUI_REPLAY_OK);
+    grow_unchanged(r,&growth,RMGUI_REPLAY_STATE);
+    rmgui_replay_cancel(r);
+    grow_unchanged(r,&growth,RMGUI_REPLAY_STATE);
+    sg_commit();
+    sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment});
+    grow_unchanged(r,&growth,RMGUI_REPLAY_STATE);
+    sg_end_pass();sg_commit();
+    desc.transparent_initial=1;
+    CHECK(residency_frame(r,paint_capture,&desc,0)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    rmgui_replay_stats_t stats_before=rmgui_replay_stats(r);
+    rmgui_replay_status_t status_before=rmgui_replay_status(r);
+    CHECK(rmgui_replay_grow(r,&growth)==RMGUI_REPLAY_OK);
+    rmgui_replay_stats_t stats_after=rmgui_replay_stats(r);
+    CHECK(!memcmp(&stats_before,&stats_after,sizeof stats_before));
+    check_same_status(status_before,rmgui_replay_status(r));
+    CHECK(pipelines_made==before_pipelines && buffers_made==before_buffers+2);
+    CHECK(r->slot_count==9 && r->mask_first==3 && r->surface_first==6);
+    CHECK(r->slots[0].texture.image.id==source.image.id &&
+        r->slots[r->mask_first].texture.image.id==mask.image.id &&
+        r->atlas.image.id==atlas.image.id && r->atlas_index==index &&
+        r->pipelines[0].id==pipeline.id && destination->replace.id==destination_pipeline.id);
+    CHECK(r->desc.upload_bytes==8192 && r->polygon_capacity==polygon &&
+        destination->root[0].width==W+4 && destination->root[1].height==H+4);
+    CHECK(residency_frame(r,paint_grow_residents,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(!rmgui_replay_stats(r).glyph_upload_bytes &&
+        !rmgui_replay_stats(r).image_upload_bytes && rmgui_replay_stats(r).resident_hits==2);
+    made=image_bytes_made;
+    grow_unchanged(r,&growth,RMGUI_REPLAY_OK);
+    CHECK(image_bytes_made==made);
+    growth=(rmgui_replay_grow_desc_t){.image_pools=initial,.image_pool_count=1,
+        .upload_bytes=1,.root_width=1,.root_height=1};
+    grow_unchanged(r,&growth,RMGUI_REPLAY_OK);
+    memset(pixel_c,0,sizeof pixel_c);
+    CHECK(residency_frame(r,paint_capture,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(!memcmp(pixel_c,pixel_a,sizeof pixel_c));
+    void *readback_before=grow_readback_pixels;
+    CHECK(readback_before);
+    /* Exhaust backend storage, then leave one image free to exercise partial
+     * slot creation and partial root-pair creation without changing residency. */
+    sg_image held[64];
+    size_t held_count=0;
+    unsigned before_errors=expected_backend_errors;
+    exhausting_images=1;
+    for (size_t i=0;i<sizeof held/sizeof held[0];++i) {
+        sg_image image=sg_alloc_image();
+        if (!image.id) break;
+        held[held_count++]=image;
+    }
+    CHECK(held_count>0 && held_count<sizeof held/sizeof held[0]);
+    sg_dealloc_image(held[--held_count]);
+    const rmgui_replay_pool_t more[]={{4,3,4}};
+    growth=(rmgui_replay_grow_desc_t){.image_pools=more,.image_pool_count=1,
+        .root_width=W+8,.upload_bytes=16384};
+    size_t valid_before=valid_images_made,destroyed_before=images_destroyed;
+    grow_unchanged(r,&growth,RMGUI_REPLAY_BACKEND);
+    CHECK(valid_images_made==valid_before+1 && images_destroyed==destroyed_before+1);
+    grow_restored_image_headroom();
+    CHECK(residency_frame(r,paint_capture,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(grow_readback_pixels==readback_before && !memcmp(pixel_c,pixel_a,sizeof pixel_c));
+    valid_before=valid_images_made;destroyed_before=images_destroyed;
+    growth=(rmgui_replay_grow_desc_t){.root_width=W+8,.upload_bytes=16384};
+    grow_unchanged(r,&growth,RMGUI_REPLAY_BACKEND);
+    CHECK(valid_images_made==valid_before+1 && images_destroyed==destroyed_before+1);
+    grow_restored_image_headroom();
+    exhausting_images=0;
+    CHECK(expected_backend_errors>before_errors);
+    for (size_t i=0;i<held_count;++i) sg_dealloc_image(held[i]);
+    CHECK(residency_frame(r,paint_capture,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(grow_readback_pixels==readback_before && !memcmp(pixel_c,pixel_a,sizeof pixel_c));
+    CHECK(residency_frame(r,paint_grow_residents,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(!rmgui_replay_stats(r).glyph_upload_bytes &&
+        !rmgui_replay_stats(r).image_upload_bytes && rmgui_replay_stats(r).resident_hits==2);
+    CHECK(rmgui_replay_grow(r,&growth)==RMGUI_REPLAY_OK);
+    CHECK(residency_frame(r,paint_capture,&desc,1)==RMGUI_REPLAY_OK);
+    CHECK(!memcmp(pixel_c,pixel_a,sizeof pixel_c));
+    CHECK(pipelines_made==before_pipelines && r->atlas.image.id==atlas.image.id);
+    const rmgui_replay_pool_t large_surface[]={{GROW_CAPTURE_SIDE,GROW_CAPTURE_SIDE,1}};
+    growth=(rmgui_replay_grow_desc_t){.surface_pools=large_surface,.surface_pool_count=1,
+        .root_width=GROW_CAPTURE_SIDE,.root_height=GROW_CAPTURE_SIDE};
+    CHECK(rmgui_replay_grow(r,&growth)==RMGUI_REPLAY_OK);
+    CHECK(GROW_CAPTURE_BYTES>4096 && (size_t)GROW_CAPTURE_BYTES<=r->desc.upload_bytes);
+    memset(grow_capture_pixels,0x5a,sizeof grow_capture_pixels);
+    CHECK(residency_frame(r,paint_large_capture,&desc,1)==RMGUI_REPLAY_OK);
+    const unsigned char transparent[4]={0};
+    for (int y=0;y<GROW_CAPTURE_SIDE;++y)
+        for (int x=0;x<GROW_CAPTURE_SIDE;++x) {
+            const unsigned char *want=x>=2 && x<6 && y>=3 && y<6 ?
+                pixel_a+((size_t)(y-3)*4+(size_t)(x-2))*4 : transparent;
+            CHECK(!memcmp(grow_capture_pixels+((size_t)y*GROW_CAPTURE_SIDE+(size_t)x)*4,want,4));
+        }
+    rmgui_replay_release(r);
+    glDeleteFramebuffers(1,&grow_readback_fbo);
+    puts("PASS grow/transactional exact-class minima staging roots fixed pipelines atlas image-mask residency CPU-capture beyond-original-readback state invalid overflow partial-allocation cleanup-headroom retry no-op");
+}
 int main(void)
 {
     open_context();
@@ -364,7 +608,9 @@ int main(void)
         .image_pool_size=64,.view_pool_size=128});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
-        .copy_buffer_to_image=trace_copy,.begin_pass=trace_pass,.make_image=trace_image});
+        .copy_buffer_to_image=trace_copy,.begin_pass=trace_pass,.make_image=trace_image,
+        .destroy_image=trace_destroy_image,
+        .make_buffer=trace_buffer,.make_pipeline=trace_pipeline});
     placeholders[1][0]=1; /* equal placeholders would share one resident binding */
     output=sg_make_image(&(sg_image_desc){.width=W,.height=H,.usage.color_attachment=true,
         .pixel_format=SG_PIXELFORMAT_RGBA8});
@@ -487,6 +733,7 @@ int main(void)
     rmgui_replay_release(replay);
     prepare_status_tests();
     residency_tests();
+    grow_tests();
     CHECK(sg_query_image_state(saved[0].image)==SG_RESOURCESTATE_VALID);
     CHECK(sg_query_image_state(saved[1].image)==SG_RESOURCESTATE_VALID);
     CHECK(sg_query_view_state(saved[1].view)==SG_RESOURCESTATE_VALID);
@@ -497,6 +744,6 @@ int main(void)
     CHECK(eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT));
     CHECK(eglDestroySurface(display,surface) && eglDestroyContext(display,context));
     CHECK(eglTerminate(display));
-    puts("PASS external/host-ownership zero-backend-errors");
+    puts("PASS external/host-ownership no-unexpected-backend-errors");
     return 0;
 }

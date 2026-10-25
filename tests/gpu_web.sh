@@ -1,6 +1,6 @@
 #!/bin/sh
 # Differential browser gate; inputs must already be built by the caller.
-# Each run writes one /tmp/show-replay/run-* directory: compact logs, failure
+# Each run writes one ${TMPDIR:-/tmp}/show-replay/run-* directory: compact logs, failure
 # receipts/canvases, selected screenshots and <=4 contact sheets; Chromium
 # profiles are removed at exit. GPU parity uses the shared per-class
 # tolerance table also used by the native replay tests.

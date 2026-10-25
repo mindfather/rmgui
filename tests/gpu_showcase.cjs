@@ -7,10 +7,12 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {spawn} = require('node:child_process');
 const assert = require('node:assert/strict');
-const [site, chromium, header, toleranceHeader] = process.argv.slice(2);
+const [site, chromium, header, toleranceHeader, mode] = process.argv.slice(2);
+assert(mode === undefined || mode === '--pool-first-entry',
+  'usage: gpu_showcase.cjs site chromium header toleranceHeader [--pool-first-entry]');
 // One run directory holds all scratch: logs, failure receipts, selected
 // screenshots and contact sheets. Chromium profiles are removed at exit.
-const root = '/tmp/show-replay';
+const root = path.join(require('node:os').tmpdir(), 'show-replay');
 fs.mkdirSync(root, {recursive: true});
 const work = fs.mkdtempSync(path.join(root, 'run-'));
 const sheets = path.join(work, 'sheets');
@@ -740,6 +742,50 @@ async function main() {
     }
     record('boot:shared-core-renderer',{cpu:'24-page CPU host',gpu:'24-page GPU host'});
     const each=async fn=>{for(const [name,page]of Object.entries(pages))await fn(page,name);};
+    // Separate timing-only probe accepts both pre-grow and current receipts.
+    // The default differential gate below still requires every current field.
+    if(mode==='--pool-first-entry') {
+      for(const skin of ['none','experience','lion']) {
+        await each(async page=>{
+          await page.call('reset');
+          check(await page.textCall('select_scheme','default')===0,'default scheme refused');
+          check(await page.textCall('select_skin',skin)===0,`${skin} skin refused`);
+        });
+        for(let i=0;i<labels.length;++i) {
+          const before=await gpu.eval('__rmguiShowcase.rendererInfo()');
+          await each(async page=>{
+            check(await page.call('select_page',i)===0,`select ${labels[i]}`);
+            await page.call('pointer_leave');
+          });
+          await cpu.render(2000);
+          const sample=await gpu.eval(`(()=>{
+            const start=performance.now();
+            __rmguiShowcase.render(2000);
+            const fullRenderMs=performance.now()-start;
+            return {fullRenderMs,info:__rmguiShowcase.rendererInfo()};
+          })()`);
+          const info=sample.info;
+          check(info.replay===true&&info.frameFailures===0&&
+            Number.isFinite(sample.fullRenderMs)&&sample.fullRenderMs>=0&&
+            Number.isFinite(info.prepareMs)&&info.prepareMs>=0,
+            `${labels[i]} ${skin}: invalid first-entry timing receipt`);
+          const row={label:`${labels[i]}-default-${skin}-first-entry`,
+            fullRenderMs:sample.fullRenderMs,prepareMs:info.prepareMs,
+            poolPrepareMs:info.poolPrepareMs??null,consumeMs:info.consumeMs,
+            poolGrows:info.poolGrows??null,replayCreates:info.replayCreates??null,
+            beforePoolGrows:before.poolGrows??null,beforeReplayCreates:before.replayCreates??null,
+            prepareMsIncludesPool:Number.isFinite(info.poolPrepareMs),
+            imageUploadBytes:info.imageUploadBytes,residentHits:info.residentHits,
+            poolBytes:info.poolBytes,timing:'SwiftShader software-only proxy; timing-only, not a parity gate'};
+          fs.appendFileSync(path.join(work,'pool-first-entry.jsonl'),JSON.stringify(row)+'\n');
+          console.log(`POOL-FIRST-ENTRY ${JSON.stringify(row)}`);
+        }
+      }
+      check(!cpuBrowser.errors.length&&!gpuBrowser.errors.length,
+        `browser JS/wasm/GL errors ${JSON.stringify([...cpuBrowser.errors,...gpuBrowser.errors])}`);
+      console.log(`PASS first-entry timing-only probe; artifacts ${work}; no parity verdict`);
+      return;
+    }
     async function syncMeshOracle(info) {
       meshUnderlayOracle = null;
       if (!info.regions || !info.regions.length) return;
@@ -760,12 +806,14 @@ async function main() {
         `${label}: replay control ${JSON.stringify(info.control)} is not mode ${mode}`);
       // commands: root plus substreams; draws: every traced pass including meshes and the final copy.
       const counters={commands:info.commands,draws:info.draws,instances:info.instances,
-        uploadBytes:info.uploadBytes,prepareMs:info.prepareMs,consumeMs:info.consumeMs,
+        uploadBytes:info.uploadBytes,prepareMs:info.prepareMs,poolPrepareMs:info.poolPrepareMs,
+        poolGrows:info.poolGrows,replayCreates:info.replayCreates,consumeMs:info.consumeMs,
         imageAllocationBytes:info.imageAllocationBytes,imagePeakBytes:info.imagePeakBytes,resourceSlots:info.resourceSlots};
       check(['commands','draws','instances'].every(key=>Number.isInteger(counters[key])&&counters[key]>0)&&
-        ['uploadBytes','imageAllocationBytes','imagePeakBytes','resourceSlots'].every(key=>Number.isInteger(counters[key])&&counters[key]>=0)&&
+        ['uploadBytes','imageAllocationBytes','imagePeakBytes','resourceSlots','poolGrows','replayCreates'].every(key=>Number.isInteger(counters[key])&&counters[key]>=0)&&
         counters.imagePeakBytes>=counters.imageAllocationBytes&&
-        [counters.prepareMs,counters.consumeMs].every(ms=>Number.isFinite(ms)&&ms>=0),
+        [counters.prepareMs,counters.poolPrepareMs,counters.consumeMs].every(ms=>Number.isFinite(ms)&&ms>=0)&&
+        counters.prepareMs>=counters.poolPrepareMs,
         `${label}: invalid replay counters ${JSON.stringify(counters)}`);
       const bytes=Buffer.from(evidence.index,'base64'),index=new Uint16Array(evidence.width*evidence.height);
       check(index.length>0&&bytes.length===index.length*2,`${label}: truncated replay class map`);
@@ -816,7 +864,7 @@ async function main() {
       snapshots[label]={a,b};
       const c=replay.counters;
       console.log(`${metrics.parity.ok ? 'PASS' : 'FAIL'} ${label}: receipts sha256=${hash} CPU=GPU; class sets=${metrics.parity.sets.length} max=${metrics.maximum} LSB; exceptions=${metrics.regions.length}`);
-      console.log(`REPLAY ${label} commands=${c.commands} draws=${c.draws} instances=${c.instances} uploadBytes=${c.uploadBytes} imageAllocationBytes=${c.imageAllocationBytes} imagePeakBytes=${c.imagePeakBytes} resourceSlots=${c.resourceSlots} prepareMs=${c.prepareMs.toFixed(3)} consumeMs=${c.consumeMs.toFixed(3)} timing=SwiftShader-software-only-proxy`);
+      console.log(`REPLAY ${label} commands=${c.commands} draws=${c.draws} instances=${c.instances} uploadBytes=${c.uploadBytes} imageAllocationBytes=${c.imageAllocationBytes} imagePeakBytes=${c.imagePeakBytes} resourceSlots=${c.resourceSlots} prepareMs=${c.prepareMs.toFixed(3)} poolPrepareMs=${c.poolPrepareMs.toFixed(3)} poolGrows=${c.poolGrows} replayCreates=${c.replayCreates} consumeMs=${c.consumeMs.toFixed(3)} timing=SwiftShader-software-only-proxy`);
       return {cpu:a,gpu:b};
     }
     async function deviceMetrics(width,height,scale) {
@@ -1111,10 +1159,30 @@ async function main() {
         const suffix=`default-${skin}`,entries=[];
         await selectStyle(skin);
         for(let i=0;i<labels.length;++i) {
+          const before=await gpu.eval('__rmguiShowcase.rendererInfo()');
           await each(async page=>{
             check(await page.call('select_page',i)===0,`select ${labels[i]}`);
             await page.call('pointer_leave');await page.render(2000);
           });
+          const first=await gpu.eval('__rmguiShowcase.rendererInfo()');
+          check(Number.isFinite(first.poolPrepareMs)&&first.poolPrepareMs>=0&&
+            first.prepareMs>=first.poolPrepareMs,`${labels[i]} ${suffix}: missing inclusive pool preparation timing`);
+          check(first.poolBytes<=256*1024*1024,`${labels[i]} ${suffix}: steady pool budget exceeded`);
+          const entry={label:`${labels[i]}-${suffix}-first-entry`,
+            prepareMs:first.prepareMs,poolPrepareMs:first.poolPrepareMs,consumeMs:first.consumeMs,
+            poolGrows:first.poolGrows,replayCreates:first.replayCreates,
+            beforePoolGrows:before.poolGrows,beforeReplayCreates:before.replayCreates,
+            imageUploadBytes:first.imageUploadBytes,residentHits:first.residentHits,
+            poolBytes:first.poolBytes,timing:'SwiftShader software-only proxy'};
+          fs.appendFileSync(path.join(work,'pool-first-entry.jsonl'),JSON.stringify(entry)+'\n');
+          console.log(`POOL ${entry.label} prepareMs=${entry.prepareMs.toFixed(3)} poolPrepareMs=${entry.poolPrepareMs.toFixed(3)} poolGrows=${entry.poolGrows} replayCreates=${entry.replayCreates} poolBytes=${entry.poolBytes} timing=SwiftShader-software-only-proxy`);
+          if(skin==='none'&&labels[i]==='BACKDROPS') {
+            check(first.poolGrows>before.poolGrows,'BACKDROPS first same-viewport entry did not grow its pools');
+            same(first.replayCreates,before.replayCreates,'BACKDROPS first entry rebuilt replay instead of growing');
+            record('replay:BACKDROPS-in-place-grow',{
+              cpu:'same-viewport BACKDROPS page rendered; shared parity checkpoint follows',
+              gpu:entry});
+          }
           await checkpoint(`${labels[i]}-${suffix}-page`,false,entries);
         }
         await each(async page=>{
@@ -1468,11 +1536,11 @@ async function main() {
     fs.writeFileSync(path.join(work,'WebGL2-unavailable.png'),await fallback.screenshot());
     check(!unavailable.errors.length,`fallback browser errors ${JSON.stringify(unavailable.errors)}`);
     record('renderer:WebGL2-unavailable-visible-fallback',{cpu:'live CPU fallback',gpu:'requested GPU unavailable'});
-    console.log('\nREPLAY PER PAGE (prepareMs/consumeMs: SwiftShader software-only proxy, not hardware evidence)');
-    console.log('checkpoint                                commands draws instances uploadBytes imageBytes imagePeak slots prepareMs consumeMs');
+    console.log('\nREPLAY PER PAGE (prepareMs includes poolPrepareMs; SwiftShader software-only proxy, not hardware evidence)');
+    console.log('checkpoint                                commands draws instances uploadBytes imageBytes imagePeak slots prepareMs poolPrepMs consumeMs');
     for(const label of replayLabels) {
       const c=replayCounters.get(label);
-      console.log(`${label.padEnd(41)} ${String(c.commands).padStart(8)} ${String(c.draws).padStart(5)} ${String(c.instances).padStart(9)} ${String(c.uploadBytes).padStart(11)} ${String(c.imageAllocationBytes).padStart(10)} ${String(c.imagePeakBytes).padStart(9)} ${String(c.resourceSlots).padStart(5)} ${c.prepareMs.toFixed(3).padStart(9)} ${c.consumeMs.toFixed(3).padStart(9)}`);
+      console.log(`${label.padEnd(41)} ${String(c.commands).padStart(8)} ${String(c.draws).padStart(5)} ${String(c.instances).padStart(9)} ${String(c.uploadBytes).padStart(11)} ${String(c.imageAllocationBytes).padStart(10)} ${String(c.imagePeakBytes).padStart(9)} ${String(c.resourceSlots).padStart(5)} ${c.prepareMs.toFixed(3).padStart(9)} ${c.poolPrepareMs.toFixed(3).padStart(10)} ${c.consumeMs.toFixed(3).padStart(9)}`);
     }
     console.log('\nRESIZE MEMORY (imageAllocationBytes = live descriptor extents*channels, not physical residency)');
     for(const r of resizeEvidence)console.log(`DPR=${r.scale}% css=${r.width}x${r.height} imageAllocationBytes=${r.imageAllocationBytes} imagePeakBytes=${r.imagePeakBytes} resourceSlots=${r.resourceSlots} HEAPU8=${r.heapBytes}`);

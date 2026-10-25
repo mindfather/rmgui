@@ -384,6 +384,179 @@ fail:
     rmgui_replay_release(g);
     return RMGUI_REPLAY_BACKEND;
 }
+static size_t grow_missing(const rmgui_replay_t *g,size_t first,size_t end,
+    const rmgui_replay_pool_t *tier)
+{
+    size_t have=0;
+    for (size_t i=first;i<end;++i)
+        if (g->slots[i].texture.allocated_width==tier->width &&
+            g->slots[i].texture.allocated_height==tier->height) ++have;
+    return tier->count>have ? tier->count-have : 0;
+}
+
+static rmgui_replay_result_t grow_class_size(const rmgui_replay_t *g,
+    const pool_class_t *c,size_t first,size_t end,size_t *slots,size_t *texels)
+{
+    for (size_t i=0;i<c->count;++i) {
+        const rmgui_replay_pool_t *t=&c->tiers[i];
+        if (!t->count) continue;
+        for (size_t k=0;k<i;++k)
+            if (c->tiers[k].count && c->tiers[k].width==t->width &&
+                c->tiers[k].height==t->height) return RMGUI_REPLAY_ARGS;
+        /* Validate even already-satisfied minima before counting additions. */
+        pool_class_t one={NULL,0,*t};
+        size_t n=0,area=0;
+        if (class_size(&one,&n,&area)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_ARGS;
+        one.fallback.count=grow_missing(g,first,end,t);
+        if (class_size(&one,slots,texels)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_ARGS;
+    }
+    return RMGUI_REPLAY_OK;
+}
+
+static rmgui_replay_result_t grow_class_create(rmgui_replay_t *next,
+    const rmgui_replay_t *g,const pool_class_t *c,size_t first,size_t end,size_t at,
+    int channels,int attachment)
+{
+    for (size_t i=0;i<c->count;++i) {
+        const rmgui_replay_pool_t *t=&c->tiers[i];
+        size_t count=grow_missing(g,first,end,t);
+        for (size_t k=0;k<count;++k) {
+            replay_texture_t *texture=&next->slots[at++].texture;
+            *texture=(replay_texture_t){.width=t->width,.height=t->height,.channels=channels};
+            if (make_texture(texture,attachment,NULL,0)!=RMGUI_REPLAY_OK)
+                return RMGUI_REPLAY_BACKEND;
+        }
+    }
+    return RMGUI_REPLAY_OK;
+}
+
+rmgui_replay_result_t rmgui_replay_grow(rmgui_replay_t *g,
+    const rmgui_replay_grow_desc_t *d)
+{
+    if (!g || !d) return RMGUI_REPLAY_ARGS;
+    if (!outside() || g->ready || g->stream ||
+        (g->bound_once && g->bound_frame==sg_query_stats().prev_frame.frame_index))
+        return RMGUI_REPLAY_STATE;
+    if ((d->image_pool_count && !d->image_pools) ||
+        (d->mask_pool_count && !d->mask_pools) ||
+        (d->surface_pool_count && !d->surface_pools) ||
+        d->root_width<0 || d->root_height<0 || d->upload_bytes>INT_MAX)
+        return RMGUI_REPLAY_ARGS;
+    const pool_class_t classes[3]={
+        {d->image_pools,d->image_pool_count,{0,0,0}},
+        {d->mask_pools,d->mask_pool_count,{0,0,0}},
+        {d->surface_pools,d->surface_pool_count,{0,0,0}}};
+    const size_t old[4]={0,g->mask_first,g->surface_first,g->slot_count};
+    size_t added[3]={0,0,0},texels[3]={0,0,0},start[4]={0,0,0,0};
+    for (int c=0;c<3;++c) {
+        if (classes[c].count>SIZE_MAX/sizeof *classes[c].tiers) return RMGUI_REPLAY_ARGS;
+        rmgui_replay_result_t result=grow_class_size(g,&classes[c],old[c],old[c+1],
+            &added[c],&texels[c]);
+        if (result!=RMGUI_REPLAY_OK) return result;
+        size_t count=old[c+1]-old[c];
+        if (added[c]>SIZE_MAX/sizeof *g->slots-count ||
+            start[c]>SIZE_MAX/sizeof *g->slots-count-added[c]) return RMGUI_REPLAY_ARGS;
+        start[c+1]=start[c]+count+added[c];
+    }
+    size_t bytes=d->upload_bytes>g->desc.upload_bytes ? d->upload_bytes : g->desc.upload_bytes;
+    int w=d->root_width>g->root_width ? d->root_width : g->root_width;
+    int h=d->root_height>g->root_height ? d->root_height : g->root_height;
+    if ((size_t)w>SIZE_MAX/8/(size_t)h) return RMGUI_REPLAY_ARGS;
+    int limit=sg_query_limits().max_image_size_2d;
+    if (w>limit || h>limit) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    for (int c=0;c<3;++c)
+        if (!class_fits(&classes[c],limit)) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    int slots_changed=start[3]!=g->slot_count;
+    int staging_changed=bytes!=g->desc.upload_bytes;
+    int shadow_changed=added[0]!=0 || added[1]!=0;
+    if (!slots_changed && !staging_changed && w==g->root_width && h==g->root_height)
+        return RMGUI_REPLAY_OK;
+    rmgui_replay_t next=*g;
+    next.slots=NULL;
+    if (shadow_changed) next.shadow=NULL;
+    if (staging_changed) {
+        next.upload=next.rollback=NULL;
+        next.staging=next.rollback_staging=(sg_buffer){0};
+    }
+    rmgui_replay_result_t result=RMGUI_REPLAY_BACKEND;
+    if (slots_changed) {
+        next.slots=calloc(start[3],sizeof *next.slots);
+        if (!next.slots) goto fail;
+        for (int c=0;c<3;++c) {
+            size_t count=old[c+1]-old[c];
+            memcpy(next.slots+start[c],g->slots+old[c],count*sizeof *g->slots);
+            if (grow_class_create(&next,g,&classes[c],old[c],old[c+1],start[c]+count,
+                c==1 ? 1 : 4,c==2)!=RMGUI_REPLAY_OK) goto fail;
+        }
+        if (shadow_changed) {
+            size_t shadow_bytes=4*texels[0]+texels[1];
+            for (size_t i=0;i<g->surface_first;++i) {
+                const replay_texture_t *t=&g->slots[i].texture;
+                size_t n=(size_t)t->allocated_width*(size_t)t->allocated_height*
+                    (size_t)t->allocated_channels;
+                if (n>SIZE_MAX-shadow_bytes) {result=RMGUI_REPLAY_ARGS;goto fail;}
+                shadow_bytes+=n;
+            }
+            next.shadow=malloc(shadow_bytes);
+            if (!next.shadow) goto fail;
+            size_t offset=0;
+            for (size_t i=0;i<start[2];++i) {
+                replay_slot_t *slot=&next.slots[i];
+                const replay_texture_t *t=&slot->texture;
+                if (slot->content.channels)
+                    memcpy(next.shadow+offset,slot->shadow,(size_t)slot->content.width*
+                        (size_t)slot->content.height*(size_t)slot->content.channels);
+                slot->shadow=next.shadow+offset;
+                offset+=(size_t)t->allocated_width*(size_t)t->allocated_height*
+                    (size_t)t->allocated_channels;
+            }
+        }
+    }
+    if (staging_changed) {
+        next.upload=malloc(bytes);
+        next.rollback=malloc(bytes);
+        if (!next.upload || !next.rollback) goto fail;
+        next.staging=sg_make_buffer(&(sg_buffer_desc){.size=bytes,
+            .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
+        next.rollback_staging=sg_make_buffer(&(sg_buffer_desc){.size=bytes,
+            .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
+        if (sg_query_buffer_state(next.staging)!=SG_RESOURCESTATE_VALID ||
+            sg_query_buffer_state(next.rollback_staging)!=SG_RESOURCESTATE_VALID) goto fail;
+    }
+    const replay_op_hooks_t *destination=rmgui__replay_op_table[RMGUI_CMD_INVERT];
+    if (destination && destination->grow_storage) {
+        result=destination->grow_storage(g,w,h,bytes);
+        if (result!=RMGUI_REPLAY_OK) goto fail;
+    }
+    if (slots_changed) {
+        free(g->slots);g->slots=next.slots;
+        g->mask_first=start[1];g->surface_first=start[2];g->slot_count=start[3];
+    }
+    if (shadow_changed) {free(g->shadow);g->shadow=next.shadow;}
+    if (staging_changed) {
+        sg_destroy_buffer(g->staging);sg_destroy_buffer(g->rollback_staging);
+        free(g->upload);free(g->rollback);
+        g->upload=next.upload;g->rollback=next.rollback;
+        g->staging=next.staging;g->rollback_staging=next.rollback_staging;
+        g->desc.upload_bytes=bytes;
+    }
+    g->root_width=w;g->root_height=h;
+    return RMGUI_REPLAY_OK;
+fail:
+    if (next.slots) {
+        for (int c=0;c<3;++c)
+            for (size_t i=start[c]+old[c+1]-old[c];i<start[c+1];++i)
+                destroy_texture(&next.slots[i].texture);
+        free(next.slots);
+    }
+    if (shadow_changed) free(next.shadow);
+    if (staging_changed) {
+        free(next.upload);free(next.rollback);
+        if (next.staging.id) sg_destroy_buffer(next.staging);
+        if (next.rollback_staging.id) sg_destroy_buffer(next.rollback_staging);
+    }
+    return result;
+}
 
 static rmgui_replay_result_t validate(rmgui_replay_t *g, const rmgui_draw_stream_t *s,
     const rmgui_draw_stream_t **parents, unsigned depth)

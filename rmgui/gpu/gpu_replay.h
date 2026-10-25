@@ -43,18 +43,18 @@ typedef struct {
  * GPU and stall. It must not commit, allocate replay storage or retain pointers. */
 typedef rmgui_replay_result_t (*rmgui_replay_readback_fn)(void *userdata,
     sg_image image, rmgui_rect_t region, void *pixels, size_t stride);
-/* One create-time pool tier: count slots of width x height texels. */
+/* One pool tier: count slots of width x height texels. */
 typedef struct {
     int width, height;
     size_t count;
 } rmgui_replay_pool_t;
-/* Fixed create-time capacities; instances bounds GPU instances, resources bounds
- * the stream resource map, upload_bytes bounds uploads and atlas rollback staging.
+/* Create-time capacities; instances bounds GPU instances, resources bounds
+ * the stream resource map, upload_bytes bounds growable upload/rollback staging.
  * image_resources bounds per-frame texture bindings (sources, surfaces and
  * external images) independently of glyph resources; zero uses resources, and
  * a nonzero value must not exceed resources.
  * Polygon vertex storage is independent: upload_bytes/sizeof(rmgui_draw_point_t)
- * plus four line-corner vertices per instance, rounded up to 1024 RGBA32F texels.
+ * at create, plus four line-corner vertices per instance, rounded up to 1024 RGBA32F texels.
  * Vertex storage must fit a 1024-wide backend texture and at most 2^24 texels.
  *
  * Texture storage is three independent slot classes, each a list of tiers
@@ -74,7 +74,7 @@ typedef struct {
  * source only uploads its tight extent (sub-rect at the slot origin).
  *
  * Residency: a source whose kind, extent, recorded hash and bytes (compared in
- * full against a create-time CPU copy) equal a slot's committed content binds
+ * full against a CPU copy) equal a slot's committed content binds
  * that slot without upload when it is a least-area fit; identical sources in
  * one frame share one binding. Misses replace the empty or least recently used
  * least-area slot. Content is committed when its upload is issued; failure
@@ -88,8 +88,8 @@ typedef struct {
  *             + 2*upload_bytes + per-instance and per-resource tables.
  * Core needs 3+|I|+|M|+|S| sg images and 3+|I|+|M|+2|S| views; destination
  * roots add 2 images and 4 views. Host pools must also cover concurrently
- * live replays and other registered family resources. No image/view is
- * created after create; changing pools requires a new replay.
+ * live replays and other registered family resources. prepare/consume allocate
+ * nothing; outside-frame grow may add slots and replace staging and roots.
  * The independent persistent R8 glyph atlas has transparent one-texel gutters. */
 typedef struct {
     size_t instances, resources, upload_bytes;
@@ -107,6 +107,22 @@ typedef struct {
     size_t surface_pool_count;
     int root_width, root_height;
 } rmgui_replay_desc_t;
+/* Desired storage minima for outside-frame growth. Pool lists are borrowed only
+ * during grow, with no defaults: omitted classes remain unchanged. Nonempty
+ * tiers require positive extents, unique within their class; zero-count tiers
+ * are ignored. Counts are minima for that exact extent, not fitting capacity.
+ * Zero upload_bytes/root extents retain existing capacities; positive values
+ * only increase them. Each root dimension may grow independently. */
+typedef struct {
+    const rmgui_replay_pool_t *image_pools;
+    size_t image_pool_count;
+    const rmgui_replay_pool_t *mask_pools;
+    size_t mask_pool_count;
+    const rmgui_replay_pool_t *surface_pools;
+    size_t surface_pool_count;
+    size_t upload_bytes;
+    int root_width, root_height;
+} rmgui_replay_grow_desc_t;
 /* Borrowed sampled RGBA8 image replacing CPU upload for one pinned framebuffer
  * identity. Extents must match source and image; view must sample that image's
  * base mip and sole slice. v_up selects bottom-up storage. Host keeps source,
@@ -176,6 +192,18 @@ typedef struct {
  * are required. Failure leaves *out unchanged. */
 rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out,
     const rmgui_replay_desc_t *desc);
+/* Grow idle replay storage outside passes. STATE while prepared, in a pass, or
+ * before the host sg_commit following replay uploads/draws.
+ * ARGS identifies malformed/overflowing minima; STORAGE_EXHAUSTED identifies
+ * backend extent limits; BACKEND identifies allocation/resource failure.
+ * Every failure leaves replay storage, residency, statistics and status intact.
+ * Success preserves existing slot images/content, glyph atlas and pipelines.
+ * Fixed instance/resource/binding/glyph/atlas/polygon capacities do not change.
+ * New resources coexist with old resources until the operation commits; host
+ * sg pools and memory budgets must cover that temporary peak. No-op growth
+ * allocates nothing. Like create, this runs on the host sg thread. */
+rmgui_replay_result_t rmgui_replay_grow(rmgui_replay_t *replay,
+    const rmgui_replay_grow_desc_t *desc);
 /* Release owned resources outside passes; NULL is a no-op. */
 void rmgui_replay_release(rmgui_replay_t *replay);
 /* Prepare a sealed stream outside passes. Stream and borrowed sources remain

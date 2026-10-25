@@ -106,6 +106,27 @@ rmgui_replay_result_t rmgui__destread_create(rmgui__destread_t *s,
     for (size_t i=0;i<count;++i) if (!surface_create(&slots[i],cw,ch)) return RMGUI_REPLAY_BACKEND;
     return RMGUI_REPLAY_OK;
 }
+rmgui_replay_result_t rmgui__destread_grow(rmgui__destread_t *s, int w, int h)
+{
+    if (!s || w<1 || h<1) return RMGUI_REPLAY_ARGS;
+    if (!sg_isvalid() || sg_query_pass_state()!=SG_PASSSTATE_NONE || s->active)
+        return RMGUI_REPLAY_STATE;
+    if (w<s->root[0].width) w=s->root[0].width;
+    if (h<s->root[0].height) h=s->root[0].height;
+    if (w==s->root[0].width && h==s->root[0].height) return RMGUI_REPLAY_OK;
+    int limit=sg_query_limits().max_image_size_2d;
+    if (w>limit || h>limit) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    rmgui__destread_surface_t roots[2]={0};
+    if (!surface_create(&roots[0],w,h) || !surface_create(&roots[1],w,h)) {
+        for (unsigned i=0;i<2;++i) surface_release(&roots[i]);
+        return RMGUI_REPLAY_BACKEND;
+    }
+    for (unsigned i=0;i<2;++i) {
+        surface_release(&s->root[i]);
+        s->root[i]=roots[i];
+    }
+    return RMGUI_REPLAY_OK;
+}
 void rmgui__destread_release(rmgui__destread_t *s)
 {
     if (!s) return;

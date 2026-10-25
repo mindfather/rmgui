@@ -14,8 +14,8 @@
 #include <string.h>
 
 /* Limits are device pixels. Replay storage follows rmgui_showcase_gpu_pools.h:
- * slot pools are recreated only when a frame records extents they lack or the
- * viewport changes; steady frames create no presenter storage or GPU resources. */
+ * same-size union growth preserves replay and output; viewport/budget replacement
+ * recreates storage. Steady frames create no presenter storage or GPU resources. */
 enum { ITEMS = 5, TILE_SIDE = 384, COMMANDS = 65536, RESOURCES = SHOWCASE_REPLAY_RESOURCES,
        IMAGE_RESOURCES = SHOWCASE_REPLAY_BINDINGS, INSTANCES = SHOWCASE_REPLAY_INSTANCES,
        PAYLOAD_BYTES = 16 * 1024 * 1024, CLASS_COUNT = 4096, CLASS_HASH = 8192 };
@@ -50,11 +50,11 @@ static struct {
     uint16_t class_hash[CLASS_HASH];
     size_t class_count;
     showcase_pools_t pools;
-    unsigned frames;
+    unsigned frames, pool_grows, replay_creates;
     int width, height, failed, ready, inspect, control, control_applied;
     int control_command, control_op, control_shifted;
     rmgui_rect_t control_rect;
-    double prepare_ms, consume_ms;
+    double prepare_ms, pool_prepare_ms, consume_ms;
     char diagnostic[256], info[196608];
 } host;
 
@@ -204,6 +204,7 @@ static int resize_output(int width, int height, const showcase_pools_t *pools)
     rmgui_replay_desc_t desc = showcase_pools_desc(&host.pools);
     if (rmgui_replay_create(&host.replay, &desc) != RMGUI_REPLAY_OK || host.failed)
         return fail("GPU replay viewport storage creation failed");
+    ++host.replay_creates;
     if (host.inspect) {
         host.class_pixels = calloc((size_t)width * (size_t)height, sizeof *host.class_pixels);
         if (!host.class_pixels) return fail("GPU inspection storage creation failed");
@@ -450,10 +451,11 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
 static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_replay_stats_t stats)
 {
     int used = snprintf(host.info, sizeof host.info,
-        "{\"frames\":%u,\"replay\":true,\"commands\":%zu,\"draws\":%zu,\"instances\":%zu,\"uploadBytes\":%zu,\"imageUploadBytes\":%zu,\"residentHits\":%zu,\"residentMisses\":%zu,\"prepareMs\":%.6f,\"consumeMs\":%.6f,\"imageAllocationBytes\":%zu,\"imagePeakBytes\":%zu,\"resourceSlots\":%zu,\"recordedImages\":%zu,\"sourceWidth\":%d,\"sourceHeight\":%d,\"poolBytes\":%zu,\"rootWidth\":%d,\"rootHeight\":%d,\"activity\":%.6f,\"phase\":%.6f,\"control\":{\"mode\":%d,\"applied\":%s,\"command\":%d,\"op\":%d,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"shifted\":%d},\"regions\":[",
+        "{\"frames\":%u,\"replay\":true,\"commands\":%zu,\"draws\":%zu,\"instances\":%zu,\"uploadBytes\":%zu,\"imageUploadBytes\":%zu,\"residentHits\":%zu,\"residentMisses\":%zu,\"prepareMs\":%.6f,\"poolPrepareMs\":%.6f,\"poolGrows\":%u,\"replayCreates\":%u,\"consumeMs\":%.6f,\"imageAllocationBytes\":%zu,\"imagePeakBytes\":%zu,\"resourceSlots\":%zu,\"recordedImages\":%zu,\"sourceWidth\":%d,\"sourceHeight\":%d,\"poolBytes\":%zu,\"rootWidth\":%d,\"rootHeight\":%d,\"activity\":%.6f,\"phase\":%.6f,\"control\":{\"mode\":%d,\"applied\":%s,\"command\":%d,\"op\":%d,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"shifted\":%d},\"regions\":[",
         host.frames, host.command_count, host.frame_draws, stats.instances, stats.upload_bytes,
         stats.image_upload_bytes, stats.resident_hits, stats.resident_misses,
-        host.prepare_ms, host.consume_ms, host.image_bytes, host.image_peak_bytes, stats.resources,
+        host.prepare_ms, host.pool_prepare_ms, host.pool_grows, host.replay_creates,
+        host.consume_ms, host.image_bytes, host.image_peak_bytes, stats.resources,
         host.recorded_images, host.source_width, host.source_height, showcase_pools_bytes(&host.pools),
         host.pools.root_width, host.pools.root_height,
         host.motion.activity, host.motion.phase,
@@ -502,6 +504,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         if (items[i].icon == 0) hovered = items[i].hovered;
         underlays[i] = (rmgui_replay_external_t){.source = items[i].underlay};
     }
+    double pool_start = emscripten_get_now();
     static showcase_pools_t need, next;
     if (host.stream.phase == 1) {
         host.capture_count = host.command_count = host.recorded_resources = host.recorded_images = 0;
@@ -512,10 +515,22 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         memset(&need, 0, sizeof need);
         need.root_width = width; need.root_height = height;
     }
-    if (showcase_pools_next(&next, &host.pools, &need, host.width != width || host.height != height)) {
-        if (resize_output(width, height, &next) != 0) return -1;
-        x = y = 0; w = width; h = height;
+    int resized = host.width != width || host.height != height;
+    if (showcase_pools_next(&next, &host.pools, &need, resized)) {
+        if (showcase_pools_bytes(&next) > SHOWCASE_POOL_BUDGET_BYTES)
+            return fail("GPU replay frame exceeds presenter texture budget");
+        if (!resized && host.replay && showcase_pools_cover(&next, &host.pools)) {
+            rmgui_replay_grow_desc_t growth = showcase_pools_grow_desc(&next);
+            if (rmgui_replay_grow(host.replay, &growth) != RMGUI_REPLAY_OK || host.failed)
+                return fail("GPU replay pool growth failed");
+            host.pools = next;
+            ++host.pool_grows;
+        } else {
+            if (resize_output(width, height, &next) != 0) return -1;
+            x = y = 0; w = width; h = height;
+        }
     }
+    host.pool_prepare_ms = emscripten_get_now() - pool_start;
     if (rmgui_gpu_cloud_orb_motion_update(&host.motion, hovered != 0, (float)dt / 1000.0f) != RMGUI_GPU_OK)
         return fail("GPU cloud motion is invalid");
     if (w > 0 && h > 0) {
@@ -537,7 +552,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
                 .transparent_initial = 1,
                 .gpu_only_captures = host.captures, .gpu_only_capture_count = host.capture_count,
                 .external_resources = host.external, .external_resource_count = (size_t)count});
-        host.prepare_ms = emscripten_get_now() - start;
+        host.prepare_ms = host.pool_prepare_ms + emscripten_get_now() - start;
         if (result != RMGUI_REPLAY_OK) {
             char message[256];
             rmgui_replay_status_t status = rmgui_replay_status(host.replay);

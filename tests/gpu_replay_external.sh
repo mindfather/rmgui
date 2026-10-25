@@ -8,8 +8,9 @@ case "$1" in
 esac
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-mkdir -p /tmp/show-replay
-out=$(mktemp -d "/tmp/show-replay/external.${1#--}.XXXXXX")
+scratch="${TMPDIR:-/tmp}/show-replay"
+mkdir -p "$scratch"
+out=$(mktemp -d "$scratch/external.${1#--}.XXXXXX")
 trap 'echo "gpu-replay-external artifacts retained: $out"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
