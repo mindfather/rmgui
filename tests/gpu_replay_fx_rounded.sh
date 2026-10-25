@@ -4,6 +4,7 @@ set -eu
 mode=$1
 package=$2
 compiler=${3:-cc}
+browser=${4:-chromium}
 mkdir -p /tmp/FxGradShadow
 out=$(mktemp -d /tmp/FxGradShadow/rounded.XXXXXX)
 trap 'rm -rf "$out"' EXIT HUP INT TERM
@@ -24,7 +25,6 @@ if [ "$mode" != webgl2 ]; then
     "$compiler" "$@" $libs -o "$out/test"
     LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless "$out/test"
 else
-    browser=${4:-chromium}
     "$compiler" "$@" -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sENVIRONMENT=web \
         -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sSINGLE_FILE=1 -sEXIT_RUNTIME=1 \
         -o "$out/test.js"
