@@ -828,7 +828,7 @@ extern const named_t SCROLL_TRACK_ACTION_NAMES[2];
 extern const named_t SKIN_TARGET_NAMES[RMGUI_SKIN_TARGET_COUNT];
 extern const named_t SKIN_PART_NAMES[RMGUI_SKIN_PART_COUNT];
 extern const named_t SKIN_MODE_NAMES[2];
-extern const named_t SKIN_TINT_NAMES[4];
+extern const named_t SKIN_TINT_NAMES[5];
 extern const named_t STYLE_COLOR_ROLE_NAMES[RMGUI_STYLE_ROLE_COUNT];
 extern const named_t STYLE_PALETTE_REF_KIND_NAMES[3];
 /* Every public value macro, in name order. */

@@ -174,6 +174,28 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL) tint = skin->tint;
     if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE && rs->skin_colors != NULL)
         tint = tint_role(rs->skin_colors, skin->tint_role);
+    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL) {
+        rmgui_color_t low = {0, 0, 0, 255}, face = {128, 128, 128, 255};
+        rmgui_color_t high = {255, 255, 255, 255};
+        rmgui_nine_patch_t patch = {
+            {skin->left, skin->top, skin->right, skin->bottom},
+            skin->tile_edges, skin->tile_center, skin->skip_center
+        };
+        if (rs->skin_colors != NULL) {
+            low = tint_role(rs->skin_colors, skin->tint.r);
+            face = tint_role(rs->skin_colors, skin->tint_role);
+            high = tint_role(rs->skin_colors, skin->tint.g);
+            if (54u * low.r * low.r + 183u * low.g * low.g + 19u * low.b * low.b >
+                54u * high.r * high.r + 183u * high.g * high.g + 19u * high.b * high.b) {
+                rmgui_color_t swap = low; low = high; high = swap;
+            }
+        }
+        if (skin->mode == RMGUI_SKIN_TILE)
+            return rmgui__draw_tile_bevel(fb, clip, dst, bound->sheet, skin->source,
+                       origin_x, origin_y, scale, low, face, high) == 0;
+        return rmgui__draw_nine_patch_bevel(fb, clip, dst, bound->sheet, skin->source,
+                   &patch, scale, low, face, high) == 0;
+    }
     if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP) {
         rmgui_color_t low = {0, 0, 0, 255}, high = {255, 255, 255, 255};
         rmgui_nine_patch_t patch = {

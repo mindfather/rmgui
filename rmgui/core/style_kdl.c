@@ -46,11 +46,13 @@ int rmgui__skin_valid(const rmgui_skin_t *s)
     if (s == NULL || !strict_name(s->sheet) || !meaningful(s->target, s->part) ||
         (s->states & ~RMGUI_STYLE_STATE_ALL) != 0 || s->mode > RMGUI_SKIN_TILE ||
         s->tile_edges > 1 || s->tile_center > 1 || s->skip_center > 1 ||
-        s->tint_kind > RMGUI_SKIN_TINT_ROLE_RAMP ||
-        ((s->tint_kind == RMGUI_SKIN_TINT_ROLE || s->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP) &&
-         s->tint_role >= RMGUI_STYLE_ROLE_COUNT) ||
+        s->tint_kind > RMGUI_SKIN_TINT_ROLE_BEVEL ||
+        (s->tint_kind >= RMGUI_SKIN_TINT_ROLE && s->tint_role >= RMGUI_STYLE_ROLE_COUNT) ||
         (s->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP &&
          (s->tint.r >= RMGUI_STYLE_ROLE_COUNT || s->tint.g || s->tint.b || s->tint.a != 255)) ||
+        (s->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL &&
+         (s->tint.r >= RMGUI_STYLE_ROLE_COUNT || s->tint.g >= RMGUI_STYLE_ROLE_COUNT ||
+          s->tint.b || s->tint.a != 255)) ||
         (s->tier_percent != 100 && s->tier_percent != 150 && s->tier_percent != 200) ||
         s->source.x < 0 || s->source.x > 4096 || s->source.y < 0 || s->source.y > 4096 ||
         s->source.w < 1 || s->source.w > 4096 || s->source.h < 1 || s->source.h > 4096 ||
@@ -239,6 +241,16 @@ static int skin_child(reader_t *r, frame_t *f)
         r->skin.tint_kind=RMGUI_SKIN_TINT_ROLE_RAMP;
         r->skin.tint_role=(uint8_t)high;
         r->skin.tint=(rmgui_color_t){(uint8_t)low,0,0,255};
+    } else if(f->argc==4 && f->args[0].kind==STYLE_VALUE_NAME &&
+              same(f->args[0].name,"bevel") && f->args[1].kind==STYLE_VALUE_NAME &&
+              f->args[2].kind==STYLE_VALUE_NAME && f->args[3].kind==STYLE_VALUE_NAME) {
+        int a=named(f->args[1].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        int face=named(f->args[2].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        int b=named(f->args[3].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
+        if(a<0 || face<0 || b<0) return rmgui__style_fail(r->decode,"unknown tint bevel role");
+        r->skin.tint_kind=RMGUI_SKIN_TINT_ROLE_BEVEL;
+        r->skin.tint_role=(uint8_t)face;
+        r->skin.tint=(rmgui_color_t){(uint8_t)a,(uint8_t)b,0,255};
     } else if(f->argc==1 && f->args[0].kind==STYLE_VALUE_NAME) {
         int role=named(f->args[0].name,rmgui__style_role_names,RMGUI_STYLE_ROLE_COUNT);
         if(same(f->args[0].name,"none")) r->skin.tint_kind=RMGUI_SKIN_TINT_NONE;

@@ -43,9 +43,15 @@ typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;
  * ROLE_RAMP maps source luminance floor((54R+183G+19B)/256) from the role
  * in tint.r (black endpoint) to tint_role (white endpoint), interpolating
  * straight RGBA with halves-up /255 rounding, then multiplying source alpha.
- * tint.g/b must be zero and tint.a must be 255. KDL: tint ramp LOW HIGH. */
+ * tint.g/b must be zero and tint.a must be 255. KDL: tint ramp LOW HIGH.
+ * ROLE_BEVEL uses tint.r/tint.g as an unordered pair of edge roles, ordered
+ * dark/light by (54R²+183G²+19B²)/256 in the active scheme; tint_role is the
+ * face role. Luminance 0/128/255 selects shade/face/highlight, with linear
+ * halves-up RGBA interpolation between stops; source alpha still multiplies.
+ * tint.b must be zero and tint.a must be 255. KDL: tint bevel EDGE FACE EDGE. */
 typedef enum { RMGUI_SKIN_TINT_NONE, RMGUI_SKIN_TINT_LITERAL,
-               RMGUI_SKIN_TINT_ROLE, RMGUI_SKIN_TINT_ROLE_RAMP } rmgui_skin_tint_kind_t;
+               RMGUI_SKIN_TINT_ROLE, RMGUI_SKIN_TINT_ROLE_RAMP,
+               RMGUI_SKIN_TINT_ROLE_BEVEL } rmgui_skin_tint_kind_t;
 /* Immutable declaration. Source/insets are physical tier pixels (tier is
  * 100, 150 or 200). States contain one interaction bit plus optional INACTIVE.
  * Tile rejects insets and patch flags; STRIPES requires tile. */

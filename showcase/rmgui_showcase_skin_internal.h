@@ -38,6 +38,8 @@ int sk_global_radius(int skin, const rmgui_skin_t *entry, int width, int height)
 int sk_global_cover(int skin, int x, int y, int width, int height, int radius, int top_only);
 /* Map black/white art to two active scheme roles; preserves source alpha. */
 void sk_role_ramp(rmgui_skin_t *entry, unsigned low_role, unsigned high_role);
+/* Three stops: shade/face/highlight. Edge roles are ordered by active luminance. */
+void sk_role_bevel(rmgui_skin_t *entry, unsigned edge_a, unsigned face, unsigned edge_b);
 void sk_global_draw_glyph(int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
 void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
 

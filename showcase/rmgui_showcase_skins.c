@@ -997,6 +997,13 @@ void sk_role_ramp(rmgui_skin_t *e, unsigned low_role, unsigned high_role)
     e->tint = (rmgui_color_t){(uint8_t)low_role, 0, 0, 255};
 }
 
+void sk_role_bevel(rmgui_skin_t *e, unsigned edge_a, unsigned face, unsigned edge_b)
+{
+    e->tint_kind = RMGUI_SKIN_TINT_ROLE_BEVEL;
+    e->tint_role = (uint8_t)face;
+    e->tint = (rmgui_color_t){(uint8_t)edge_a, (uint8_t)edge_b, 0, 255};
+}
+
 static void sk_global_geometry(int skin, rmgui_skin_t *e, int *w, int *h,
                                int *ix, int *iy)
 {
@@ -1096,7 +1103,7 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
                     sk_global_tint(skin, &e);
                     if (GLOBAL_STYLES[skin - 1]->configure != NULL)
                         GLOBAL_STYLES[skin - 1]->configure(&e, &w, &h, &ix, &iy);
-                    (void)named(SKIN_TINT_NAMES, 4, e.tint_kind);
+                    (void)named(SKIN_TINT_NAMES, 5, e.tint_kind);
                     w = sk_px(w, tier);
                     h = sk_px(h, tier);
                     if (x + w > SK_GLOBAL_SHEET_W) {

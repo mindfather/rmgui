@@ -245,7 +245,10 @@ static void encode_skins(sink_t *sink, const rmgui_skin_set_t *set)
         if (s->tint_kind != RMGUI_SKIN_TINT_NONE) {
             ++sink->nodes;
             sink_printf(sink, "tint ");
-            if (s->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP)
+            if (s->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL)
+                sink_printf(sink, "bevel %s %s %s", rmgui__style_role_names[s->tint.r],
+                            rmgui__style_role_names[s->tint_role], rmgui__style_role_names[s->tint.g]);
+            else if (s->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP)
                 sink_printf(sink, "ramp %s %s", rmgui__style_role_names[s->tint.r],
                             rmgui__style_role_names[s->tint_role]);
             else if (s->tint_kind == RMGUI_SKIN_TINT_ROLE)

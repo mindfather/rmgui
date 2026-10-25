@@ -795,9 +795,13 @@ static size_t allocator_calls;
 #define rmgui_draw_tile counted_tile
 #define rmgui__draw_nine_patch_ramp counted_nine_patch_ramp
 #define rmgui__draw_tile_ramp counted_tile_ramp
+#define rmgui__draw_nine_patch_bevel counted_nine_patch_bevel
+#define rmgui__draw_tile_bevel counted_tile_bevel
 #include "../rmgui/core/style_resolve.c"
 #include "../rmgui/core/image_fill.c"
 #include "../rmgui/core/skin.c"
+#undef rmgui__draw_tile_bevel
+#undef rmgui__draw_nine_patch_bevel
 #undef rmgui__draw_tile_ramp
 #undef rmgui__draw_nine_patch_ramp
 #undef rmgui_draw_tile
@@ -843,7 +847,69 @@ static void allocation_contract(void)
     storage[0].mode = RMGUI_SKIN_NINE_PATCH;
     expect(counted_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
         0, rect, cut, 0, 0) == 1, "role-ramp/allocation-free-patch");
+    storage[0].tint_kind = RMGUI_SKIN_TINT_ROLE_BEVEL;
+    storage[0].tint.g = RMGUI_STYLE_ROLE_TEXT;
+    expect(counted_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+        0, rect, cut, 0, 0) == 1, "role-bevel/allocation-free-patch");
+    storage[0].mode = RMGUI_SKIN_TILE;
+    expect(counted_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+        0, rect, cut, 0, 0) == 1, "role-bevel/allocation-free-tile");
     expect(allocator_calls == before, "bind/resolve/paint allocator counters unchanged");
+}
+
+static void role_bevel(void)
+{
+    static char encoded[16384];
+    static uint8_t samples[] = {
+        0,0,0,255, 64,64,64,128, 128,128,128,255, 192,192,192,255, 255,255,255,255
+    };
+    const rmgui_fb_t source = {5,1,samples};
+    const rmgui_skin_image_t image_entry = {"synthetic", &source};
+    rmgui_skin_t storage[1], decoded[1];
+    rmgui_skin_bound_t scratch[1];
+    rmgui_skin_set_t set, roundtrip;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style, copy;
+    rmgui_style_resolved_t rs;
+    int mode, reverse, i;
+    expect(decode("schema 3\nskins {\nskin button face normal sheet=\"synthetic\" tier=100 {\nsource 0 0 5 1\nmode tile\ntint bevel background raised text\n}\n}\n",
+        &style, storage, 1, &set) == 0, "role-bevel/decode");
+    expect(rmgui_style_encode_with_assets_kdl(&style, NULL, &set, encoded, sizeof encoded) > 0 &&
+        decode(encoded, &copy, decoded, 1, &roundtrip) == 0 &&
+        memcmp(storage, decoded, sizeof storage) == 0, "role-bevel/canonical-roundtrip");
+    for (mode = 0; mode < 2; ++mode) {
+        storage[0].mode = mode ? RMGUI_SKIN_NINE_PATCH : RMGUI_SKIN_TILE;
+        expect(rmgui_skin_bind(&set, &image_entry, 1, scratch, 1, &binding, NULL, 0) == 0,
+            "role-bevel/bind");
+        for (reverse = 0; reverse < 2; ++reverse) {
+            rmgui_color_t low = {12,24,36,255}, face = {100,140,120,192}, high = {232,244,250,255};
+            rmgui_rect_t dst = {0,0,5,1};
+            style.colors.background = reverse ? high : low;
+            style.colors.text = reverse ? low : high;
+            style.colors.raised = face;
+            expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_BUTTON,
+                0, 14, 100, &rs) == 0, "role-bevel/resolve");
+            ground(&a); ground(&b);
+            expect(rmgui_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, dst, all, 0, 0) == 1, "role-bevel/paint");
+            for (i = 0; i < 5; ++i) {
+                unsigned v = samples[4*i], n = v <= 128 ? v : v-128;
+                unsigned den = v <= 128 ? 128 : 127;
+                rmgui_color_t l = v <= 128 ? low : face, h = v <= 128 ? face : high;
+                rmgui_color_t c = {
+                    (uint8_t)((l.r*(den-n)+h.r*n+den/2)/den),
+                    (uint8_t)((l.g*(den-n)+h.g*n+den/2)/den),
+                    (uint8_t)((l.b*(den-n)+h.b*n+den/2)/den),
+                    (uint8_t)((l.a*(den-n)+h.a*n+den/2)/den)};
+                c.a = (uint8_t)((c.a*samples[4*i+3]+127)/255);
+                rmgui_draw_pixel(&b, i, 0, c);
+            }
+            expect(equal(), "role-bevel/shade-face-highlight-order-and-alpha");
+        }
+    }
+    storage[0].tint.g = RMGUI_STYLE_ROLE_COUNT;
+    expect(rmgui_skin_bind(&set, &image_entry, 1, scratch, 1, &binding, NULL, 0) == -1,
+        "role-bevel/reject-invalid-third-role");
 }
 
 static void role_ramp(void)
@@ -943,6 +1009,7 @@ int main(int argc, char **argv)
     matrix(); states_and_tiers(); fallback_and_transparency(); refusals(); tile_and_tint(); painters();
     allocation_contract();
     role_ramp();
+    role_bevel();
     chrome_hooks();
     field_chrome_hooks();
     independent_choice_indicators();

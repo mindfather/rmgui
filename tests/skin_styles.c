@@ -277,6 +277,7 @@ static void declaration_art(const char *style)
                 (caption && (d->states & RMGUI_STYLE_STATE_HOVER));
             require(d->tint_kind == RMGUI_SKIN_TINT_ROLE ||
                     d->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP ||
+                    d->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL ||
                     ((identity || xp_white_glyph || lion_black_glyph) && d->tint_kind == RMGUI_SKIN_TINT_LITERAL),
                     style, "global tint is neither role nor permitted identity literal");
         }

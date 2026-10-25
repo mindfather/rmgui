@@ -303,6 +303,12 @@ In C, `RMGUI_SKIN_TINT_ROLE_RAMP` stores the low role in `tint.r` and the high
 role in `tint_role`, with `tint.g = tint.b = 0` and `tint.a = 255`. This adds
 no fields to `rmgui_skin_t`; existing tint kinds retain their multiply behavior.
 
+`tint bevel EDGE_A FACE EDGE_B` adds a face stop at source luminance 128.
+The two edge roles are ordered by active-scheme luminance, so white artwork
+always selects the lighter edge even when a light scheme reverses TEXT and
+BACKGROUND. In C, use `RMGUI_SKIN_TINT_ROLE_BEVEL`, `tint.r = EDGE_A`,
+`tint.g = EDGE_B`, `tint_role = FACE`, `tint.b = 0`, `tint.a = 255`.
+
 Three kinds of host drive the same showcase core (`showcase/`):
 
 * `rmgui-showcase` (`.exe` on Windows) is the scripted test host: it
