@@ -1,6 +1,40 @@
 @module rmgui_replay
-@vs vs
+@block quad_vertex
 layout(binding=0) uniform vertex_params { vec4 target; };
+/* Instance quads are clipped to the integral per-instance clip in place of a
+ * scissor; rect corners stay exact because both rectangles are integral. */
+vec2 quad_pixel(vec2 corner, vec4 quad, vec4 clip) {
+    vec2 low = max(quad.xy, clip.xy);
+    vec2 high = max(min(quad.xy + quad.zw, clip.xy + clip.zw), low);
+    return low + corner * (high - low);
+}
+vec4 quad_position(vec2 point) {
+    return vec4(point.x * 2.0 / target.x - 1.0,
+        (1.0 - point.y * 2.0 / target.y) * target.z, 0.0, 1.0);
+}
+@end
+
+@block fragment_uniforms
+/* Run constants: image extent/flip/blend, mask extent/flip/presence and the
+ * glyph atlas extent/flip. */
+layout(binding=1) uniform fragment_params { vec4 image_info; vec4 mask_info; vec4 atlas_info; };
+@end
+
+@block glyph_coverage
+/* The glyph atlas has a dedicated binding: glyphs never constrain the image
+ * binding of the run they join. */
+layout(binding=3) uniform texture2D glyph_atlas;
+layout(binding=3) uniform sampler atlas_sampler;
+float glyph_alpha(vec2 point, float alpha) {
+    ivec2 texel = clamp(ivec2(floor(point)), ivec2(0), ivec2(atlas_info.xy) - 1);
+    if (atlas_info.z > 0.0) texel.y = int(atlas_info.z) - 1 - texel.y;
+    alpha *= texelFetch(sampler2D(glyph_atlas, atlas_sampler), texel, 0).r;
+    return floor(alpha * 255.0 + 0.5) / 255.0;
+}
+@end
+
+@vs vs
+@include_block quad_vertex
 layout(location=0) in vec2 corner;
 layout(location=1) in vec4 instance_rect;
 layout(location=2) in vec4 instance_color;
@@ -9,8 +43,7 @@ layout(location=4) in vec4 instance_p0;
 layout(location=5) in vec4 instance_p1;
 layout(location=6) in vec4 instance_p2;
 layout(location=7) in vec4 instance_config;
-layout(location=8) in vec4 instance_image_info;
-layout(location=9) in vec4 instance_mask_info;
+layout(location=8) in vec4 instance_clip;
 out vec2 pixel;
 flat out vec4 rect;
 flat out vec4 color;
@@ -19,12 +52,9 @@ flat out vec4 p0;
 flat out vec4 p1;
 flat out vec4 p2;
 flat out vec4 config;
-flat out vec4 image_info;
-flat out vec4 mask_info;
 void main() {
-    pixel = instance_rect.xy + corner * instance_rect.zw;
-    gl_Position = vec4(pixel.x * 2.0 / target.x - 1.0,
-        (1.0 - pixel.y * 2.0 / target.y) * target.z, 0.0, 1.0);
+    pixel = quad_pixel(corner, instance_rect, instance_clip);
+    gl_Position = quad_position(pixel);
     rect = instance_rect;
     color = instance_color;
     uv = instance_uv;
@@ -32,12 +62,57 @@ void main() {
     p1 = instance_p1;
     p2 = instance_p2;
     config = instance_config;
-    image_info = instance_image_info;
-    mask_info = instance_mask_info;
+}
+@end
+
+@vs vs_basic
+@include_block quad_vertex
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 instance_rect;
+layout(location=2) in vec4 instance_color;
+layout(location=3) in vec4 instance_uv;
+layout(location=4) in vec4 instance_config;
+layout(location=5) in vec4 instance_clip;
+out vec2 pixel;
+flat out vec4 rect;
+flat out vec4 color;
+flat out vec4 uv;
+flat out float kind;
+void main() {
+    pixel = quad_pixel(corner, instance_rect, instance_clip);
+    gl_Position = quad_position(pixel);
+    rect = instance_rect;
+    color = instance_color;
+    uv = instance_uv;
+    kind = instance_config.x;
+}
+@end
+
+@fs fs_basic
+/* Solid and glyph instances only: the same arithmetic as the general shader
+ * without its exact-coverage register footprint. */
+@include_block fragment_uniforms
+@include_block glyph_coverage
+in vec2 pixel;
+flat in vec4 rect;
+flat in vec4 color;
+flat in vec4 uv;
+flat in float kind;
+out vec4 frag_color;
+void main() {
+    vec4 result = color;
+    if (kind == 6.0) {
+        vec2 point = uv.xy + (pixel - rect.xy) * (uv.zw - uv.xy) / rect.zw;
+        result.a = glyph_alpha(point, result.a);
+        if (result.a == 0.0 && image_info.w != 0.0) discard;
+    }
+    frag_color = result;
 }
 @end
 
 @fs fs
+@include_block fragment_uniforms
+@include_block glyph_coverage
 layout(binding=0) uniform texture2D image;
 layout(binding=1) uniform texture2D mask_image;
 layout(binding=0) uniform sampler image_sampler;
@@ -52,8 +127,6 @@ flat in vec4 p0;
 flat in vec4 p1;
 flat in vec4 p2;
 flat in vec4 config;
-flat in vec4 image_info;
-flat in vec4 mask_info;
 out vec4 frag_color;
 
 uvec2 wide_product(uint a, uint b) {
@@ -67,7 +140,11 @@ uvec2 wide_product(uint a, uint b) {
 bool wide_less(uvec2 a, uvec2 b) {
     return a.y < b.y || (a.y == b.y && a.x < b.x);
 }
+bool small_operand(int value) { return uint(value) + 46340u <= 92680u; }
 bool product_greater(int a, int b, int c, int d) {
+    /* |operands| <= 46340 keeps both products exact in 32-bit range. */
+    if (small_operand(a) && small_operand(b) && small_operand(c) && small_operand(d))
+        return a * b > c * d;
     bool negative_a = (a < 0) != (b < 0) && a != 0 && b != 0;
     bool negative_b = (c < 0) != (d < 0) && c != 0 && d != 0;
     if (negative_a != negative_b) return negative_b;
@@ -77,6 +154,9 @@ bool product_greater(int a, int b, int c, int d) {
 }
 bool circle_inside(ivec2 delta, int radius) {
     if (radius <= 0 || any(greaterThanEqual(abs(delta), ivec2(radius)))) return false;
+    /* Squares below 2^30 sum without unsigned overflow. */
+    if (radius <= 32768)
+        return uint(delta.x * delta.x) + uint(delta.y * delta.y) < uint(radius * radius);
     uvec2 x = wide_product(uint(abs(delta.x)), uint(abs(delta.x)));
     uvec2 y = wide_product(uint(abs(delta.y)), uint(abs(delta.y)));
     uint low = x.x + y.x;
@@ -121,17 +201,34 @@ vec4 polygon_point(int index) {
     return texelFetch(sampler2D(polygon_image, polygon_sampler),
         ivec2(slot % 1024, slot / 1024), 0);
 }
+/* Lines and quads (<= 4 vertices) are fetched once per fragment. */
+ivec2 vertex_cache[4];
+int polygon_orientation;
+void load_polygon() {
+    vec4 first = polygon_point(0);
+    polygon_orientation = int(first.z);
+    vertex_cache[0] = ivec2(first.xy);
+    if (int(config.y) <= 4)
+        for (int i = 1; i < 4; ++i)
+            if (i < int(config.y)) vertex_cache[i] = ivec2(polygon_point(i).xy);
+}
+ivec2 polygon_vertex(int index) {
+    return int(config.y) <= 4 ? vertex_cache[index] : ivec2(polygon_point(index).xy);
+}
 bool edge_inside(ivec2 a, ivec2 direction, int orientation, int sx, int sy) {
     return product_greater(orientation * direction.x, sy - a.y,
         orientation * direction.y, sx - a.x);
 }
-int polygon_pixel_class() {
-    int orientation = int(polygon_point(0).z);
+/* -1: every sample outside; 1: every sample inside; else 0. cutting gets bit
+ * i for each edge i < 32 that does not contain all the pixel's samples. */
+int polygon_pixel_class(out uint cutting) {
+    int orientation = polygon_orientation;
     ivec2 origin = ivec2(floor(pixel)) * 256;
-    ivec2 a = ivec2(polygon_point(int(config.y) - 1).xy);
+    ivec2 a = polygon_vertex(int(config.y) - 1);
     bool full = true;
+    cutting = 0u;
     for (int i = 0; i < int(config.y); ++i) {
-        ivec2 b = ivec2(polygon_point(i).xy);
+        ivec2 b = polygon_vertex(i);
         ivec2 direction = b - a;
         if (any(notEqual(direction, ivec2(0)))) {
             ivec2 coefficient = orientation * ivec2(-direction.y, direction.x);
@@ -139,6 +236,7 @@ int polygon_pixel_class() {
                 coefficient.y < 0 ? 248 : 8);
             if (!edge_inside(a, direction, orientation, nearest.x, nearest.y)) {
                 full = false;
+                cutting |= i < 32 ? 1u << uint(i) : 0u;
                 ivec2 farthest = origin * 2 + 256 - nearest;
                 if (!edge_inside(a, direction, orientation, farthest.x, farthest.y)) return -1;
             }
@@ -147,15 +245,19 @@ int polygon_pixel_class() {
     }
     return full ? 1 : 0;
 }
-ivec2 polygon_span(int sy, int first, int last) {
-    int orientation = int(polygon_point(0).z);
+/* Row span of samples inside every edge, searched within [first, last].
+ * Edges without a cutting bit contain the whole search window and are
+ * skipped; edges at index >= 32 are always evaluated. */
+ivec2 polygon_span(int sy, int first, int last, uint cutting) {
+    int orientation = polygon_orientation;
     if (orientation == 0) return ivec2(1, 0);
     ivec2 span = ivec2(first, last);
-    ivec2 a = ivec2(polygon_point(int(config.y) - 1).xy);
+    ivec2 a = polygon_vertex(int(config.y) - 1);
     for (int i = 0; i < int(config.y); ++i) {
-        ivec2 b = ivec2(polygon_point(i).xy);
+        ivec2 b = polygon_vertex(i);
         ivec2 direction = b - a;
-        if (any(notEqual(direction, ivec2(0)))) {
+        if ((i >= 32 || (cutting & (1u << uint(i))) != 0u) &&
+            any(notEqual(direction, ivec2(0)))) {
             int coefficient = -orientation * direction.y;
             if (coefficient == 0) {
                 if (!edge_inside(a, direction, orientation, 0, sy)) return ivec2(1, 0);
@@ -165,7 +267,13 @@ ivec2 polygon_span(int sy, int first, int last) {
                 int guess = int(clamp(floor(crossing) + 1.0, float(first), float(last)));
                 int lo = first, hi = last;
                 bool increasing = coefficient > 0;
-                for (int correction = 0; correction < 2; ++correction) {
+                /* A crossing far outside the range (beyond float error)
+                 * leaves every searched sample on one side: the clamped
+                 * guess is the search result. */
+                float margin = 64.0 + abs(crossing) * 0.0001;
+                if (crossing > float(last) + margin || crossing < float(first) - margin)
+                    lo = hi = guess;
+                for (int correction = 0; correction < 2 && lo < hi; ++correction) {
                     bool at = edge_inside(a, direction, orientation, guess * 16 + 8, sy);
                     bool before = edge_inside(a, direction, orientation, (guess - 1) * 16 + 8, sy);
                     if ((increasing && at && !before) || (!increasing && !at && before)) {
@@ -249,21 +357,44 @@ int coverage_samples(int kind) {
     int outer = int(p0.z * 256.0), inner = int(p0.w * 256.0);
     if (kind == 1) return disc_samples(centre, outer);
     if (kind == 2) return disc_samples(centre, outer) - disc_samples(centre, inner);
-    int classification = polygon_pixel_class();
+    if (kind == 3) {
+        /* Every line sample lies within radius + 2/256 px of its segment
+         * (rounded corner normals and capped hull gaps included); pixel
+         * samples lie within 0.663 px of the centre, so 1 px is exact slack. */
+        int radius = int(p1.x * 128.0);
+        vec2 from = p0.xy, along = p0.zw - p0.xy;
+        vec2 offset = floor(pixel) + 0.5 - from;
+        float t = clamp(dot(offset, along) / max(dot(along, along), 1e-30), 0.0, 1.0);
+        if (length(offset - along * t) > float(radius) / 256.0 + 1.0) return 0;
+        if (p1.y > 0.0) {
+            ivec2 low = ivec2(floor(pixel)) * 256 + 8;
+            ivec2 high = low + 240;
+            ivec2 tip = ivec2(p0.zw * 256.0);
+            if (circle_inside(max(abs(low - centre), abs(high - centre)), radius) ||
+                circle_inside(max(abs(low - tip), abs(high - tip)), radius)) return 256;
+        }
+    }
+    load_polygon();
+    uint cutting;
+    int classification = polygon_pixel_class(cutting);
     if (classification > 0) return 256;
-    if (classification < 0 && (kind != 3 || p1.y == 0.0)) return 0;
+    bool caps = kind == 3 && p1.y > 0.0;
+    if (classification < 0 && !caps) return 0;
     int first = int(floor(pixel.x)) * 16;
     int y = int(floor(pixel.y)) * 256;
+    int radius = int(p1.x * 128.0);
+    ivec2 tip = ivec2(p0.zw * 256.0);
     int count = 0;
     for (int j = 0; j < 16; ++j) {
         int sy = y + j * 16 + 8;
         ivec2 span;
-        bool caps = kind == 3 && p1.y > 0.0;
-        span = polygon_span(sy, caps ? -2097152 : first, caps ? 2097152 : first + 16);
+        /* Capped hulls need whole-row polygon spans, so every edge counts. */
         if (caps) {
-            int radius = int(p1.x * 128.0);
+            span = polygon_span(sy, -2097152, 2097152, 0xffffffffu);
             span = span_hull(span, disc_span(centre, radius, sy));
-            span = span_hull(span, disc_span(ivec2(p0.zw * 256.0), radius, sy));
+            span = span_hull(span, disc_span(tip, radius, sy));
+        } else {
+            span = polygon_span(sy, first, first + 16, cutting);
         }
         count += span_count(span, first);
     }
@@ -464,7 +595,7 @@ void main() {
         result.a = float(alpha) / 255.0;
     } else if (kind == 6) {
         vec2 point = uv.xy + (pixel - rect.xy) * (uv.zw - uv.xy) / rect.zw;
-        result.a = rounded_alpha(result.a * image_texel(ivec2(floor(point)), false).r);
+        result.a = glyph_alpha(point, result.a);
     } else if (kind != 0) {
         uint alpha = uint(floor(result.a * 255.0 + 0.5));
         result.a = float((alpha * uint(coverage_samples(kind)) + 128u) / 256u) / 255.0;
@@ -474,3 +605,4 @@ void main() {
 }
 @end
 @program replay vs fs
+@program replay_basic vs_basic fs_basic

@@ -4,7 +4,7 @@
 #include <limits.h>
 #include <string.h>
 
-_Static_assert(sizeof(replay_vertex_t) == 144, "replay instance size");
+_Static_assert(sizeof(replay_vertex_t) == 128, "replay instance size");
 
 typedef struct { int64_t x, y, w, h; } encode_rect_t;
 typedef struct {

@@ -5,10 +5,12 @@
 /* The bounded hybrid encoder retains integer-square-root rounded rows and
  * Bresenham pixel instances: their integer tie rules are not portable float
  * rasterization rules. VGRAD stop interpolation and image shading run in shaders. */
-/* GPU instance attributes: rect, straight color, UV texels, and shape parameters. */
+/* GPU instance attributes: rect, straight color, UV texels, shape parameters,
+ * kind/polygon/filter/slot config and the integral clip rectangle. rect, color,
+ * uv and p0 lead the record: effect families read that prefix directly. */
 typedef struct {
     float rect[4], color[4], uv[4], p0[4], p1[4], p2[4];
-    float config[4], image_info[4], mask_info[4];
+    float config[4], clip[4];
 } replay_vertex_t;
 /* Shader kind: solid, disc, ring, AA line, polygon, texture, glyph, layer. */
 enum { REPLAY_SOLID, REPLAY_DISC, REPLAY_RING, REPLAY_LINE, REPLAY_POLYGON,
@@ -135,9 +137,9 @@ struct rmgui_replay {
     int atlas_written;
     size_t draw_count, texture_count, upload_used;
     size_t glyph_upload_bytes;
-    sg_shader shader;
-    sg_pipeline pipelines[4];
-    sg_buffer corners, instances, staging;
+    sg_shader shader, basic_shader;
+    sg_pipeline pipelines[8];
+    sg_buffer corners, quad_indices, instances, staging;
     sg_sampler samplers[2];
     replay_texture_t atlas, white;
     float y_sign;
