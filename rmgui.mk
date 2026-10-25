@@ -67,6 +67,10 @@ RMGUI_SRCS = \
 RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
 RMGUI_SRCS += rmgui/gpu/gpu_mesh.c
 RMGUI_SRCS += rmgui/gpu/gpu_cloud_orb.c
+RMGUI_SRCS += rmgui/gpu/draw_target.c rmgui/gpu/draw_target_primitives.c \
+              rmgui/gpu/draw_target_replay.c rmgui/gpu/target_composite.c \
+              rmgui/gpu/target_layer.c rmgui/gpu/target_effects.c \
+              rmgui/gpu/target_clip.c
 
 RMGUI_SRCS += rmgui/mesh/mesh_load.c rmgui/mesh/mesh_scene.c \
               rmgui/mesh/mesh_paint.c
@@ -106,6 +110,9 @@ RMGUI_PUBLIC_HEADERS = \
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_sokol.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_mesh.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_cloud_orb.h
+RMGUI_PUBLIC_HEADERS += rmgui/gpu/draw_target.h rmgui/gpu/target_font.h \
+                        rmgui/gpu/target_composite.h rmgui/gpu/target_layer.h \
+                        rmgui/gpu/target_scroll.h rmgui/gpu/target_effects.h
 RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh.h rmgui/mesh/mesh_paint.h
 
 # Implementation seams; never installed, never included by a consumer.
@@ -113,6 +120,9 @@ RMGUI_PRIVATE_HEADERS = \
     rmgui/core/layout_internal.h rmgui/core/style_internal.h \
     rmgui/core/font_internal.h rmgui/core/draw_math.h \
     rmgui/core/paint_internal.h rmgui/core/fb_internal.h
+RMGUI_PRIVATE_HEADERS += rmgui/core/image_fill_internal.h
+RMGUI_PRIVATE_HEADERS += rmgui/core/draw_internal.h \
+                         rmgui/effects/backdrop_internal.h rmgui/gpu/target_clip.h
 
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_sokol_glsl430_300es.h \
                          rmgui/gpu/gpu_sokol_glsl410_300es.h
@@ -131,7 +141,8 @@ CKDL_SRCS = \
 # One compiler contract for every target and every unit, library or test.
 RMGUI_CFLAGS = -std=c11 -Wall -Wextra -Werror -pedantic -O2
 RMGUI_CPPFLAGS = -Irmgui -Irmgui/core -Irmgui/elements -Irmgui/effects \
-                 -Irmgui/mesh -isystem vendor/stb -isystem vendor/ckdl/include
+                 -Irmgui/mesh -Irmgui/gpu \
+                 -isystem vendor/stb -isystem vendor/ckdl/include
 
 # The consumer link contract is `librmgui.a libckdl.a $(RMGUI_LDLIBS)`,
 # after the consumer's own objects.

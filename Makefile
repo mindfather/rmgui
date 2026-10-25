@@ -588,6 +588,7 @@ FX_TESTS += chart_axis
 FX_ARGS_chart_axis = $(RMGUI_TEST_FONT)
 FX_TESTS += chart_perf
 FX_ARGS_chart_perf = $(RMGUI_TEST_FONT)
+FX_TESTS += target_effects target_record_layer target_record_total target_record_package target_clip
 FX_TESTS += chart_candles
 FX_TESTS += chart_plot
 FX_ARGS_chart_plot = $(RMGUI_TEST_FONT)
@@ -653,6 +654,43 @@ $(S)/test-consumer: $(S)/tests/consumer.o $(S)/librmgui.a $(S)/libckdl.a Makefil
 $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
                                         $(S)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_SAN_LDFLAGS) -o $@ $< $(S_LINK)
+
+RECORD_WRAP = -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
+RECORD_DRIVERS = core painters
+RECORD_FX_TESTS = target_effects target_record_layer target_record_total target_record_package target_clip
+$(RECORD_DRIVERS:%=$(N)/test-target_record_%): $(N)/test-target_record_%: \
+        tests/target_record_%.c $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -I$(N)/include/rmgui \
+	    $< $(RECORD_WRAP) $(N_LINK) -o $@
+$(RECORD_DRIVERS:%=$(S)/test-target_record_%): $(S)/test-target_record_%: \
+        tests/target_record_%.c $(S_HEADERS) $(S)/librmgui.a $(S)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) \
+	    -I$(S)/include -I$(S)/include/rmgui $< $(RECORD_WRAP) \
+	    $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
+
+.PHONY: check-record check-record-san
+check-record: native $(RMGUI_TEST_FONT) \
+              $(RECORD_DRIVERS:%=$(N)/test-target_record_%) \
+              $(RECORD_FX_TESTS:%=$(N)/test-%) $(N)/test-target_record_showcase
+	sh tests/target_record_core.sh '$(N)/test-target_record_core'
+	sh tests/target_record_painters.sh '$(N)/test-target_record_painters' '$(RMGUI_TEST_FONT)'
+	sh tests/target_record_package.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' \
+	    '$(N)/include' '$(N)/librmgui.a' '$(N)/libckdl.a' '$(RMGUI_LDLIBS)'
+	$(foreach t,$(RECORD_FX_TESTS),$(N)/test-$(t) &&) true
+	sh tests/target_record_showcase.sh native '$(N)/test-target_record_showcase'
+
+check-record-san: native-san $(RMGUI_TEST_FONT) $(N)/test-target_record_core \
+                  $(RECORD_DRIVERS:%=$(S)/test-target_record_%) \
+                  $(RECORD_FX_TESTS:%=$(S)/test-%) $(S)/test-target_record_showcase
+	sh tests/target_record_core.sh '$(N)/test-target_record_core' '$(S)/test-target_record_core'
+	env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+	    sh tests/target_record_painters.sh '$(S)/test-target_record_painters' '$(RMGUI_TEST_FONT)'
+	$(foreach t,$(RECORD_FX_TESTS),env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+	    UBSAN_OPTIONS=halt_on_error=1 $(S)/test-$(t) &&) true
+	sh tests/target_record_showcase.sh san '$(S)/test-target_record_showcase'
+
+check-native: check-record
+check-native-san: check-record-san
 
 check-native: native $(RMGUI_TEST_FONT) $(N)/test-consumer \
               $(N)/test-whole-archive $(N)/test-kernel $(N)/test-faces \
@@ -767,6 +805,25 @@ $(E)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 
 $(N)/rmgui-showcase: $(N_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) -o $@ $(N_SHOWCASE_OBJS) $(N_LINK)
+
+N_RECORD_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o
+S_RECORD_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(S)/%.o) $(S)/showcase/faces.o
+$(N)/test-target_record_showcase: tests/target_record_showcase.c \
+        $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -I$(N)/include/rmgui \
+	    $< $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(N_LINK) -o $@
+$(S)/showcase/%.o: showcase/%.c $(S_HEADERS)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(SHOWCASE_CFLAGS) \
+	    -I$(S)/include -MMD -MP -c $< -o $@
+$(S)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
+	@mkdir -p $(@D)
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) -c $< -o $@
+$(S)/test-target_record_showcase: tests/target_record_showcase.c \
+        $(S_RECORD_SHOWCASE_OBJS) $(S)/librmgui.a $(S)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) \
+	    -I$(S)/include -I$(S)/include/rmgui $< $(S_RECORD_SHOWCASE_OBJS) \
+	    $(RECORD_WRAP) $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
 
 # The showcase's CLI host on windows-x86_64: the same driver sources, faces
 # and archives, statically linked (no MinGW runtime DLL beside the exe).
