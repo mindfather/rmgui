@@ -1544,3 +1544,15 @@ check-gpu-showcase: showcase-web-gate check-tray-icons
 check-gpu-web: check-gpu-showcase check-gpu-replay-webgl2
 
 .PHONY: check-gpu-web check-gpu-showcase
+
+# native-shader330: offline source-array bridge; independent of package builds.
+build/tools/native-shader330: tools/native_shader330.c
+	mkdir -p $(@D)
+	$(NATIVE_CC) -std=c11 -Wall -Wextra -Werror -pedantic -O2 -o $@ $<
+
+native-shader330: build/tools/native-shader330
+
+check-native-shader330: native-shader330
+	sh tests/native_shader330.sh build/tools/native-shader330 '$(NATIVE_CC)'
+
+.PHONY: native-shader330 check-native-shader330
