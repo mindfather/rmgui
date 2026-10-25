@@ -707,6 +707,7 @@ static void usage(void)
             "                      [--exposure] [--sheet PATH]\n"
             "                      [--style PATH] [--palette PATH] [--scheme NAME]\n"
             "                      [--font CLASS]\n"
+            "                      [--skin NAME]\n"
             "                      [--font-family CLASS=FONT] [--group N]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
@@ -741,6 +742,10 @@ static void usage(void)
             "colour scheme, as Settings > INTERFACE > Colour scheme does:");
     for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
         fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
+    fprintf(stderr, ".\n--skin changes the whole sheet's surface treatment without\n"
+                    "changing its palette, as Settings > INTERFACE > Skin does:");
+    for (i = 0; i < rmgui_showcase_skin_count(); ++i)
+        fprintf(stderr, " %s", rmgui_showcase_skin_name(i));
     fprintf(stderr, ".\n--style loads schema-2 or schema-3 KDL against the active\n"
                     "palette; --palette installs a palette document and re-evaluates\n"
                     "the palette-bound root colours of the loaded style.\n"
@@ -996,6 +1001,10 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--scheme") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_scheme(argv[++i]) != 0)
                 return fail("--scheme names no built-in colour scheme");
+            sheet_current = 0;
+        } else if (strcmp(arg, "--skin") == 0 && i + 1 < argc) {
+            if (rmgui_showcase_select_skin(argv[++i]) != 0)
+                return fail("--skin names no built-in skin");
             sheet_current = 0;
         } else if (strcmp(arg, "--font") == 0 && i + 1 < argc) {
             if (rmgui_showcase_select_interface_font(argv[++i]) != 0)

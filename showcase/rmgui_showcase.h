@@ -604,7 +604,8 @@ const char *rmgui_showcase_variable_line(int index);
  * generation stays installed and rmgui_showcase_diagnostic() says why.
  */
 int rmgui_showcase_variable_set(int index, int channel, int value);
-/* Restore the declaration the page was loaded with. */
+/* Restore the loaded declaration and palette, removing all skin declarations
+ * and selecting skin none. Registered built-in sheets remain available. */
 int rmgui_showcase_reset(void);
 /*
  * Recolour the whole sheet with the built-in colour scheme spelled `name`
@@ -615,9 +616,24 @@ int rmgui_showcase_reset(void);
  */
 int rmgui_showcase_select_scheme(const char *name);
 /*
+ * Number of built-in showcase skin choices, including none at index zero;
+ * name returns the lowercase CLI token, or NULL for an invalid index.
+ */
+int rmgui_showcase_skin_count(void);
+const char *rmgui_showcase_skin_name(int index);
+/*
+ * Apply the named skin globally without changing the palette, edited colours,
+ * text colours, metrics or edit count. none removes all skin declarations.
+ * Sheets are generated on demand and retained until showcase shutdown.
+ * Returns -1 with a diagnostic for an unknown name or allocation/bind failure;
+ * the installed declaration and selection remain unchanged on failure.
+ */
+int rmgui_showcase_select_skin(const char *name);
+/*
  * The STYLE receipt body: `scheme=<name>` last applied (default at boot)
  * and `modified=1` once any colour of the installed declaration differs
  * from that scheme's (a colour edit, or a loaded declaration), else 0.
+ * Non-none host skin selections append `skin=<name>`; omission means none.
  */
 const char *rmgui_showcase_style_line(void);
 /*
@@ -666,10 +682,10 @@ const char *rmgui_showcase_font_class_line(int font_class);
  * Load a declaration from schema-2 or schema-3 KDL bytes: decode with the real
  * asset-aware decoder against the active palette, install it (its role
  * references and skin declarations with it), and make it the declaration
- * RESET restores. This is the inverse of the export, so an exported file can
- * be handed back to the page (which is how a gate proves the export
- * reproduces the sheet it came from). Skins are kept as declared; they are
- * bound to sheets only while a page holds sheets for them. Returns -1 with
+ * RESET restores without skins. This is the inverse of the export.
+ * Built-in sheet names generate and bind their neutral artwork on demand;
+ * other skins bind only while their owner registers their sheets.
+ * Skins remain declared when a sheet cannot be bound. Returns -1 with
  * rmgui_showcase_diagnostic() set when the bytes are not a valid declaration;
  * the previous generation, references and skins stay installed.
  */

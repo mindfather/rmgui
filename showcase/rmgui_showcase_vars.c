@@ -719,6 +719,8 @@ int rmgui_showcase_reset(void)
     if (install_candidate(&g.baseline) != 0)
         return -1;
     g.assets.refs = g.assets.baseline_refs;
+    if (install_skin(0) != 0)
+        return -1;
     g.edits = 0;
     g.export_status[0] = '\0';
     g.export_bytes = 0;
@@ -904,6 +906,7 @@ int rmgui_showcase_install_text(const char *text, size_t length)
     g.assets.set = set;
     g.assets.declaration_half = stage;
     g.assets.bound = 0;
+    g.skin = skins_import_selection();
     /* Sheets a page holds are bound to the new declarations at once; with
      * none registered the skins stay declared and unbound. */
     if (g.assets.image_count != 0)
@@ -913,6 +916,7 @@ int rmgui_showcase_install_text(const char *text, size_t length)
     g.baseline = g.style;
     g.scheme = (rmgui_style_scheme_t)g.style.scheme;
     settings_choice_reset(CHOICE_SCHEME);
+    settings_choice_reset(CHOICE_SKIN);
     g.edits = 0;
     g.export_status[0] = '\0';
     g.export_bytes = 0;

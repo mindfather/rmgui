@@ -1179,6 +1179,206 @@ if $runner --scheme no-such-scheme > "$out/scheme-unknown.txt" 2>&1; then
     fail "x-scheme: --scheme accepted a name no scheme has"
 fi
 
+# Global skins change paint, never layout or the selected palette. Normalize
+# receipt geometry to identities and boxes, not skin-dependent labels, sampled
+# colours or generation counters. The status band's generation/export text is
+# deliberately excluded from raster equality; every pixel above it is compared.
+skin_geometry() {
+    awk -v n="$2" '
+        /^rmgui-showcase: target=/ { ++r }
+        r == n && $2 == "LAYOUT" { print; next }
+        r == n && ($2 == "SPEC" || $2 == "HOT" || $2 == "SETTINGS") {
+            printf "%s", $2
+            for (i = 3; i <= NF; ++i)
+                if ($i ~ /^(hotspot|page|vocabulary|rect|content|boxed|center|frame|min|surface|layer|open|minimized|rows)=/)
+                    printf " %s", $i
+            print ""
+        }' "$1"
+}
+skin_raster() {
+    dd if="$1" of="$2" bs=4 count="$skin_pixel_count" 2>/dev/null
+}
+global_skins='cool-blue warm-metal minimal'
+skin_page=$(page_of BUTTON)
+show x-global-skin-none --page "$skin_page" --scheme gruvbox-dark --skin none \
+    --leave --advance 2000 --receipt --sheet "$out/global-skin-none.raw" ||
+    fail "global skins: explicit none did not run"
+skin_size=$(field_of "$out/x-global-skin-none.txt" LAYOUT 1 size)
+skin_status=$(field_of "$out/x-global-skin-none.txt" LAYOUT 1 status)
+skin_width=${skin_size%x*}
+skin_status_y=${skin_status#*,}
+skin_status_y=${skin_status_y%%,*}
+[ -n "$skin_width" ] && [ -n "$skin_status_y" ] && [ "$skin_status_y" -gt 0 ] ||
+    fail "global skins: no raster extent above the status band"
+skin_pixel_count=$((skin_width * skin_status_y))
+skin_raster "$out/global-skin-none.raw" "$out/global-skin-none.pixels"
+receipt_has "$out/x-global-skin-none.txt" 1 \
+    '^rmgui-showcase: STYLE scheme=gruvbox-dark modified=0$' ||
+    fail "global skins: none changed the legacy STYLE receipt"
+
+for skin in $global_skins; do
+    f=$out/x-global-skin-$skin.txt
+    show "x-global-skin-$skin" --page "$skin_page" --scheme gruvbox-dark \
+        --skin "$skin" --leave --advance 2000 --receipt --sheet "$out/global-skin-a.raw" \
+        --skin none --receipt --sheet "$out/global-skin-b.raw" \
+        --skin "$skin" --receipt --sheet "$out/global-skin-c.raw" \
+        --export --export-text "$out/global-skin-$skin.kdl" \
+        --style "$out/global-skin-$skin.kdl" --receipt --sheet "$out/global-skin-d.raw" \
+        --reset --receipt --sheet "$out/global-skin-e.raw" ||
+        fail "global skins: $skin selection, export/import or RESET did not run"
+    for n in 1 3; do
+        receipt_has "$f" "$n" \
+            "^rmgui-showcase: STYLE scheme=gruvbox-dark modified=0 skin=$skin\$" &&
+            receipt_has "$f" "$n" '^rmgui-showcase: PALETTE .* skins=[1-9][0-9]* bound=1$' ||
+            fail "global skins: $skin receipt $n did not install bound declarations"
+    done
+    for n in 2 5; do
+        receipt_has "$f" "$n" '^rmgui-showcase: STYLE scheme=gruvbox-dark modified=0$' &&
+            receipt_has "$f" "$n" '^rmgui-showcase: PALETTE .* skins=0 bound=0$' ||
+            fail "global skins: none/RESET left $skin selected or bound"
+    done
+    receipt_has "$f" 4 '^rmgui-showcase: PALETTE .* skins=[1-9][0-9]* bound=1$' &&
+        receipt_has "$f" 4 '^rmgui-showcase: PLAY .* edits=0 .*diagnostic=""$' ||
+        fail "global skins: importing $skin did not rebind its retained registered sheet"
+    bytes=$(sed -n 's/^rmgui-showcase: export serial=[0-9]* ok=1 bytes=\([0-9]*\) .*/\1/p' "$f")
+    [ -n "$bytes" ] && [ "$bytes" -eq "$(wc -c < "$out/global-skin-$skin.kdl")" ] ||
+        fail "global skins: $skin export did not verify and write its complete declaration"
+    for shot in a b c d e; do
+        skin_raster "$out/global-skin-$shot.raw" "$out/global-skin-$shot.pixels"
+    done
+    if cmp -s "$out/global-skin-a.pixels" "$out/global-skin-none.pixels"; then
+        fail "global skins: $skin painted none's pixels"
+    fi
+    cmp -s "$out/global-skin-a.pixels" "$out/global-skin-c.pixels" ||
+        fail "global skins: selecting $skin twice painted different pixels"
+    cmp -s "$out/global-skin-none.pixels" "$out/global-skin-b.pixels" &&
+        cmp -s "$out/global-skin-none.pixels" "$out/global-skin-e.pixels" ||
+        fail "global skins: none/RESET did not restore the exact unskinned pixels after $skin"
+    cmp -s "$out/global-skin-none.raw" "$out/global-skin-b.raw" ||
+        fail "global skins: choosing none after $skin changed the full original raster"
+    cmp -s "$out/global-skin-a.pixels" "$out/global-skin-d.pixels" ||
+        fail "global skins: $skin export/import changed pixels instead of rebinding the retained sheet"
+    cp "$out/global-skin-a.pixels" "$out/global-skin-$skin.pixels"
+
+    # Loading that same document in a fresh host must resolve its named builtin
+    # sheet too, rather than succeeding only because selection registered it.
+    show "x-global-skin-fresh-$skin" --page "$skin_page" \
+        --style "$out/global-skin-$skin.kdl" --leave --advance 2000 --receipt \
+        --sheet "$out/global-skin.raw" ||
+        fail "global skins: fresh $skin import did not run"
+    receipt_has "$out/x-global-skin-fresh-$skin.txt" 1 \
+        '^rmgui-showcase: PALETTE .* skins=[1-9][0-9]* bound=1$' ||
+        fail "global skins: fresh $skin import left its builtin sheet unbound"
+    skin_raster "$out/global-skin.raw" "$out/global-skin-a.pixels"
+    cmp -s "$out/global-skin-$skin.pixels" "$out/global-skin-a.pixels" ||
+        fail "global skins: fresh $skin import changed its exported pixels"
+
+    for scheme in gruvbox-dark solarized-light; do
+        show x-global-skin-order-a --page "$skin_page" --skin "$skin" --scheme "$scheme" \
+            --leave --advance 2000 --receipt --sheet "$out/global-skin-a.raw" &&
+            show x-global-skin-order-b --page "$skin_page" --scheme "$scheme" --skin "$skin" \
+                --leave --advance 2000 --receipt --sheet "$out/global-skin-b.raw" ||
+            fail "global skins: $skin/$scheme commute paths did not run"
+        for order in a b; do
+            receipt_has "$out/x-global-skin-order-$order.txt" 1 \
+                "^rmgui-showcase: STYLE scheme=$scheme modified=0 skin=$skin\$" ||
+                fail "global skins: $skin/$scheme order $order lost the palette or skin"
+            skin_raster "$out/global-skin-$order.raw" "$out/global-skin-$order.pixels"
+            skin_geometry "$out/x-global-skin-order-$order.txt" 1 > "$out/global-skin-$order.geometry"
+        done
+        cmp -s "$out/global-skin-a.pixels" "$out/global-skin-b.pixels" &&
+            cmp -s "$out/global-skin-a.geometry" "$out/global-skin-b.geometry" ||
+            fail "global skins: selecting $skin and $scheme did not commute"
+    done
+
+    # Compare both closed page geometry and open Settings INTERFACE geometry
+    # across every class plus the progress/scroll composites.
+    for page in $class_pages "$(page_of PROGRESS)" "$(page_of SCROLL)"; do
+        show x-global-skin-geometry --page "$page" --receipt --skin "$skin" --receipt \
+            --skin none --click settings --click interface-tab --leave --receipt \
+            --skin "$skin" --receipt ||
+            fail "global skins: $skin geometry on page $page did not run"
+        for pair in '1 2' '3 4'; do
+            set -- $pair
+            skin_geometry "$out/x-global-skin-geometry.txt" "$1" > "$out/global-skin-a.geometry"
+            skin_geometry "$out/x-global-skin-geometry.txt" "$2" > "$out/global-skin-b.geometry"
+            cmp -s "$out/global-skin-a.geometry" "$out/global-skin-b.geometry" ||
+                fail "global skins: $skin moved page $page or Settings geometry ($pair)"
+        done
+        text_boxed "$out/x-global-skin-geometry.txt" ||
+            fail "global skins: $skin clipped page $page or Settings text"
+    done
+
+    # A skin switch must not discard an existing shared-token edit.
+    show x-global-skin-edit --page 1 --scheme gruvbox-dark --click settings \
+        --click group-tab:0 --var "$color_var,0,254" --receipt \
+        --skin "$skin" --receipt --skin none --receipt ||
+        fail "global skins: $skin token-edit preservation did not run"
+    for n in 1 2 3; do
+        receipt_has "$out/x-global-skin-edit.txt" "$n" \
+            '^rmgui-showcase: VAR .*field=colors.background .*rgba=254,' &&
+            receipt_has "$out/x-global-skin-edit.txt" "$n" '^rmgui-showcase: PLAY .* edits=1 ' ||
+            fail "global skins: $skin selection discarded the palette edit in receipt $n"
+    done
+done
+for pair in 'cool-blue warm-metal' 'cool-blue minimal' 'warm-metal minimal'; do
+    set -- $pair
+    if cmp -s "$out/global-skin-$1.pixels" "$out/global-skin-$2.pixels"; then
+        fail "global skins: $1 and $2 painted identical builtin pixels"
+    fi
+done
+
+# Real pointer selection of every option, including the return to none. Leave
+# the pointer and let motion settle before comparing the same open window.
+f=$out/x-global-skin-choice.txt
+set -- --page "$skin_page" --scheme gruvbox-dark --click settings \
+    --click interface-tab --click skin --click skin-option:0 --leave --advance 2000 \
+    --receipt --sheet "$out/global-skin-a.raw"
+n=1
+for skin in $global_skins; do
+    set -- "$@" --click skin --click "skin-option:$n" --leave --advance 2000 --receipt
+    n=$((n + 1))
+done
+set -- "$@" --click skin --click skin-option:0 --leave --advance 2000 --receipt \
+    --sheet "$out/global-skin-b.raw"
+show x-global-skin-choice "$@" || fail "global skins: Settings pointer choice did not run"
+n=2
+for skin in $global_skins; do
+    receipt_has "$f" "$n" "^rmgui-showcase: STYLE scheme=gruvbox-dark modified=0 skin=$skin\$" ||
+        fail "global skins: Settings option $((n - 1)) did not select $skin"
+    n=$((n + 1))
+done
+receipt_has "$f" 5 '^rmgui-showcase: STYLE scheme=gruvbox-dark modified=0$' ||
+    fail "global skins: Settings option 0 did not return to none"
+skin_raster "$out/global-skin-a.raw" "$out/global-skin-a.pixels"
+skin_raster "$out/global-skin-b.raw" "$out/global-skin-b.pixels"
+cmp -s "$out/global-skin-a.pixels" "$out/global-skin-b.pixels" ||
+    fail "global skins: Settings none did not restore the exact open-window pixels"
+# shellcheck disable=SC2086
+if $runner --skin no-such-skin > "$out/global-skin-unknown.txt" 2>&1; then
+    fail "global skins: --skin accepted an unknown builtin"
+fi
+# Page-local comparison bindings must ignore the host skin on both sides.
+show x-global-skin-exhibit --page "$(page_of SKINS)" --receipt \
+    --sheet "$out/global-skin-a.raw" --skin warm-metal --receipt \
+    --sheet "$out/global-skin-b.raw" ||
+    fail "global skins: the page-local comparison did not render"
+samples=$(awk '
+    /^rmgui-showcase: target=/ { ++r }
+    r == 1 && / HOT hotspot=skins-sample / {
+        for (i=3; i<=NF; ++i) if ($i ~ /^center=/) print substr($i,8)
+    }' "$out/x-global-skin-exhibit.txt")
+count=0
+for sample in $samples; do
+    x=${sample%,*} y=${sample#*,}
+    [ "$(pixel "$out/global-skin-a.raw" 1180 "$x" "$y")" = \
+      "$(pixel "$out/global-skin-b.raw" 1180 "$x" "$y")" ] ||
+        fail "global skins: the host binding leaked into a page-local sample"
+    count=$((count + 1))
+done
+[ "$count" = 4 ] || fail "global skins: missing page-local comparison samples"
+rm -f "$out"/global-skin*.raw "$out"/global-skin*.pixels "$out"/global-skin*.geometry
+
 # x-token-link: typing a SHARED token's name into a role row's value entry
 # links the row to that token through rmgui_style_field_set_reference: the
 # receipt names it in reference= and the row's colour becomes the token's.

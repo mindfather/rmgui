@@ -249,6 +249,15 @@ painter; hover or keyboard focus animates the bell, bug and gear. Choose a
 the start orb reopens closed windows. Click the count inside Notifications to
 dismiss one; the −/+ controls adjust its 0–99 count.
 
+Settings > INTERFACE pairs Colour scheme with Skin (`none`, `cool-blue`,
+`warm-metal`, `minimal`); the scripted host also accepts `--skin NAME`.
+Skins supply neutral, scheme-tinted artwork, not palette or text colours.
+Changing a scheme retains the skin; changing a skin retains edited colours
+and layout metrics. RESET restores the loaded style with skin `none`.
+Export includes skin declarations; importing built-in sheet names regenerates
+and binds their artwork. Other sheet names remain declared but unbound until
+their owner registers them.
+
 Three kinds of host drive the same showcase core (`showcase/`):
 
 * `rmgui-showcase` (`.exe` on Windows) is the scripted test host: it

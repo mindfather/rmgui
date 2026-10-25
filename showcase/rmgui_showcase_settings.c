@@ -393,6 +393,7 @@ typedef struct {
 static const choice_row_t CHOICES[CHOICE_COUNT] = {
     [CHOICE_SCHEME] = {"Colour scheme", "scheme", "scheme-option",
                        "colour-scheme"},
+    [CHOICE_SKIN] = {"Skin", "skin", "skin-option", "skin"},
     [CHOICE_INTERFACE_FONT] = {"Interface font", "font", "font-option",
                                "interface-font"},
     [CHOICE_SANS_SERIF_FONT] = {"Sans-serif font", "sans-serif-font",
@@ -434,6 +435,8 @@ static size_t option_count(settings_choice_t choice)
     switch (choice) {
     case CHOICE_SCHEME:
         return RMGUI_STYLE_SCHEME_COUNT;
+    case CHOICE_SKIN:
+        return (size_t)rmgui_showcase_skin_count();
     case CHOICE_INTERFACE_FONT:
         return FONT_CLASS_COUNT;
     default:
@@ -441,13 +444,15 @@ static size_t option_count(settings_choice_t choice)
     }
 }
 
-/* How option `option` of `choice` reads: the library's spelling of a
- * scheme, a font class's name, the readable name of a font. */
+/* How option `option` of `choice` reads: a scheme or skin name, a font
+ * class's name, the readable name of a font. */
 static const char *option_label(settings_choice_t choice, size_t option)
 {
     switch (choice) {
     case CHOICE_SCHEME:
         return rmgui_style_scheme_name((rmgui_style_scheme_t)option);
+    case CHOICE_SKIN:
+        return rmgui_showcase_skin_name((int)option);
     case CHOICE_INTERFACE_FONT:
         return rmgui_showcase_font_class_name((int)option);
     default:
@@ -458,7 +463,8 @@ static const char *option_label(settings_choice_t choice, size_t option)
 /* Its kebab spelling, which names it in the hotspot receipt. */
 static const char *option_name(settings_choice_t choice, size_t option)
 {
-    if (choice == CHOICE_SCHEME || choice == CHOICE_INTERFACE_FONT)
+    if (choice == CHOICE_SCHEME || choice == CHOICE_SKIN ||
+        choice == CHOICE_INTERFACE_FONT)
         return option_label(choice, option);
     return rmgui_showcase_font_name((int)option);
 }
@@ -469,6 +475,8 @@ static size_t choice_value(settings_choice_t choice)
     switch (choice) {
     case CHOICE_SCHEME:
         return (size_t)g.style.scheme;
+    case CHOICE_SKIN:
+        return (size_t)g.skin;
     case CHOICE_INTERFACE_FONT:
         return (size_t)g.interface_class;
     default:
@@ -484,6 +492,8 @@ static int choice_install(settings_choice_t choice, size_t option)
     switch (choice) {
     case CHOICE_SCHEME:
         return install_scheme((rmgui_style_scheme_t)option);
+    case CHOICE_SKIN:
+        return install_skin((int)option);
     case CHOICE_INTERFACE_FONT:
         return install_fonts((font_class_t)option, g.class_font);
     default:

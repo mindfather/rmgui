@@ -382,6 +382,7 @@ typedef enum {
  */
 typedef enum {
     CHOICE_SCHEME,
+    CHOICE_SKIN,
     CHOICE_INTERFACE_FONT,
     CHOICE_SANS_SERIF_FONT,
     CHOICE_SERIF_FONT,
@@ -547,6 +548,8 @@ struct showcase_state {
     /* The built-in colour scheme the declaration was last recoloured with
      * (RMGUI_STYLE_SCHEME_DEFAULT at boot). */
     rmgui_style_scheme_t scheme;
+    /* Host skin selection; zero leaves the declaration's painters plain. */
+    int skin;
     /* The class the interface is set in (sans-serif at boot), the font table
      * row each class is assigned, and the count of assignment changes, which
      * pages holding font instances of their own compare to refresh them. */
@@ -1120,6 +1123,10 @@ int assets_image_add(const char *name, const rmgui_fb_t *sheet);
 int assets_bind(void);
 void assets_unbind(void);
 const rmgui_skin_binding_t *assets_binding(void);
+/* Shared procedural artwork and run-lifetime global skin installation. */
+int install_skin(int skin);
+int skins_import_selection(void);
+void skins_shutdown(void);
 /* 1 when `text` decodes, with the active palette, as a complete schema-2 or
  * schema-3 declaration (role references and skins included); nothing is
  * installed or changed. The paste path asks it before routing text to a

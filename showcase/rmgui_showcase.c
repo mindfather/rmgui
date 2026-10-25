@@ -891,6 +891,7 @@ void rmgui_showcase_shutdown(void)
     shapes_shutdown();
     images_release();
     taskbar_shutdown();
+    skins_shutdown();
     rmgui_font_fini(&g.font);
     rmgui_fb_free(&g.fb);
     rmgui_fb_free(&g.pattern);

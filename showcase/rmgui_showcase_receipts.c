@@ -888,6 +888,11 @@ const char *rmgui_showcase_style_line(void)
     (void)snprintf(g.line, sizeof g.line, "scheme=%s modified=%d",
                    rmgui_style_scheme_name((rmgui_style_scheme_t)g.style.scheme),
                    scheme_modified());
+    if (g.skin != 0) {
+        size_t used = strlen(g.line);
+        (void)snprintf(g.line + used, sizeof g.line - used, " skin=%s",
+                       rmgui_showcase_skin_name(g.skin));
+    }
     return g.line;
 }
 

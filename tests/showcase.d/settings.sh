@@ -1,11 +1,11 @@
 # settings.sh — the Settings window: every tab one scrolled list, INTERFACE
-# holding the colour scheme and the fonts. Sourced by tests/showcase.sh with
+# holding the colour scheme, skin and fonts. Sourced by tests/showcase.sh with
 # its helpers in scope.
 #
 # - Census: every tab of every page, opened through --group, arranges under
 #   RMGUI_LAYOUT_MAX_NODES; a schema tab holds one row per schema field of its
 #   group (rows = group-fields = controls: nothing is paged away), the last
-#   tab is INTERFACE with the five choice rows, and the scheme and font
+#   tab is INTERFACE with the six choice rows, and the scheme, skin and font
 #   controls are published on INTERFACE and on no other tab. Catches: a tab
 #   that pages or truncates its rows, the choice rows left on (or copied to)
 #   a schema tab, a tab past the node cap.
@@ -20,7 +20,7 @@
 #   changes a tab's rows. Catches: a scrollbar that is painted but not
 #   grabbable, rows that follow the window size (paging).
 settings_rb=$(($(enum_index RMGUI_WINDOW_FRAME_PART_RESIZE_RB) - 1))
-settings_choice_hot='^rmgui-showcase: HOT hotspot=(scheme|font|sans-serif-font|serif-font|mono-font) '
+settings_choice_hot='^rmgui-showcase: HOT hotspot=(scheme|skin|font|sans-serif-font|serif-font|mono-font) '
 
 # settings_tab <groups> <group>: the hotspot that opens tab <group>
 settings_tab() {
@@ -52,7 +52,7 @@ while [ "$page" -lt "$pages" ]; do
             interface = label == "INTERFACE"
             if (nodes >= cap) { print "tab " group " arranges " nodes " nodes"; bad = 1 }
             if (interface != (group == groups - 1)) { print "tab " group " is " label; bad = 1 }
-            if (interface && (rows != 5 || choices != 5)) {
+            if (interface && (rows != 6 || choices != 6)) {
                 print "INTERFACE holds " rows " rows, " choices " choice controls"; bad = 1
             }
             if (!interface && (rows != fields || controls != fields || choices != 0)) {
