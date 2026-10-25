@@ -26,7 +26,7 @@ if [ -n "$unprefixed" ]; then
     exit 1
 fi
 replay_expected=$(printf '%s\n' rmgui_replay_cancel rmgui_replay_consume \
-    rmgui_replay_create rmgui_replay_prepare rmgui_replay_refused_operation \
+    rmgui_replay_create rmgui_replay_grow rmgui_replay_prepare rmgui_replay_refused_operation \
     rmgui_replay_release rmgui_replay_stats rmgui_replay_status)
 replay_defined=$(printf '%s\n' "$defined" | awk '/^rmgui_replay_/')
 if [ "$replay_defined" != "$replay_expected" ]; then

@@ -1024,6 +1024,7 @@ static void repeat_region_tests(void)
             printf("REPEAT %s instances=%zu extent=%dx%d\n",name,instances,dst.w,dst.h);
             result(name,instances==(kind<3 ? 1u : size==2 ? 8u : 9u));
             rmgui_replay_cancel(replay);
+            sg_commit();
         }
     }
     repeat_precision_tests();
