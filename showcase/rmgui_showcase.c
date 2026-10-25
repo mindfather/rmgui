@@ -142,12 +142,17 @@ uint64_t node_id(unsigned tag, unsigned index)
            (uint64_t)index;
 }
 
+void node_init(rmgui_layout_node_t *node, uint64_t id, rmgui_layout_node_kind_t kind)
+{
+    memset(node, 0, sizeof *node);
+    node->id = id;
+    node->kind = kind;
+}
+
 rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind)
 {
     rmgui_layout_node_t node;
-    memset(&node, 0, sizeof node);
-    node.id = id;
-    node.kind = kind;
+    node_init(&node, id, kind);
     return node;
 }
 

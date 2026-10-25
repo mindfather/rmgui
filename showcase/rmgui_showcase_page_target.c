@@ -422,14 +422,13 @@ static int size_layer(int w, int h)
 /* The motion record follows the style: the BUTTON class's, the record the
  * built-in declaration authors its attention and refusal shakes in, drives
  * the window's shake and rock and a refused row's shake. */
-static int sync_motion(void)
+static int sync_motion(rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs;
     if (tg.motion_generation == g.style_generation)
         return 0;
-    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, rs) != 0)
         return -1;
-    tg.motion = rs.motion;
+    tg.motion = rs->motion;
     tg.motion_generation = g.style_generation;
     return 0;
 }
@@ -446,7 +445,7 @@ static void leave_target(void)
 }
 
 /* Page entry: targeting off, nothing moving, the motion at rest. */
-static int enter_target(void)
+static int enter_target(rmgui_style_resolved_t *rs)
 {
     memset(&tg, 0, sizeof tg);
     tg.tooltip = -1;
@@ -456,7 +455,7 @@ static int enter_target(void)
     tg.last_row = -1;
     tg.motion_generation = g.style_generation + 1u;
     if (SHOW(rmgui_list_row_init)(&tg.list, USERS, RMGUI_LIST_ROW_NONE) != 0 ||
-        sync_motion() != 0)
+        sync_motion(rs) != 0)
         return -1;
     SHOW(rmgui_element_motion_init)(&tg.shake, &tg.motion);
     rmgui_element_motion_init(&tg.refusal, &tg.motion);
@@ -492,19 +491,18 @@ static int add_layer(rmgui_layout_node_t *node, int cell, rmgui_layout_overlay_m
 }
 
 /* The chrome around a window's content: left, top, right, bottom. */
-static int chrome(const char *title, int pads[4])
+static int chrome(const char *title, int pads[4], rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs;
     rmgui_window_frame_window_t w;
     rmgui_size_t floor;
     rmgui_rect_t frame;
 
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, rs) != 0)
         return -1;
-    floor = SHOW(rmgui_window_frame_measure)(&rs, title_w(title), (rmgui_size_t){1, 1},
+    floor = SHOW(rmgui_window_frame_measure)(rs, title_w(title), (rmgui_size_t){1, 1},
                                              FRAME_FLAGS_STANDARD);
     frame = (rmgui_rect_t){0, 0, floor.w, floor.h};
-    if (rmgui_window_frame_arrange(&rs, frame, title_w(title), FRAME_FLAGS_STANDARD, 0,
+    if (rmgui_window_frame_arrange(rs, frame, title_w(title), FRAME_FLAGS_STANDARD, 0,
                                    &w) != 0)
         return -1;
     pads[0] = w.content.x;
@@ -514,45 +512,41 @@ static int chrome(const char *title, int pads[4])
     return 0;
 }
 
-static int add_toolbar(int parent)
+static int add_toolbar(int parent, rmgui_layout_node_t *node, rmgui_style_resolved_t *rs)
 {
-    rmgui_layout_node_t window =
-        node_new(node_id(TAG_TOPIC_TARGET, CELL_TOOLBAR), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    rmgui_layout_node_t row =
-        node_new(node_id(TAG_TOPIC_TARGET, CONTAINER_BASE + 2), RMGUI_LAYOUT_NODE_KIND_HBOX);
     size_t row_index = 0;
     int pads[4];
     int t;
 
-    if (chrome("Tools", pads) != 0)
+    if (chrome("Tools", pads, rs) != 0)
         return -1;
-    window.pad_l = pads[0] + dpx(ICON_PAD);
-    window.pad_t = pads[1] + dpx(ICON_PAD);
-    window.pad_r = pads[2] + dpx(ICON_PAD);
-    window.pad_b = pads[3] + dpx(ICON_PAD);
-    window.align = RMGUI_LAYOUT_ALIGN_START;
-    row.gap = dpx(ICON_GAP);
-    if (add_cell(&window, parent, CELL_TOOLBAR) != 0 ||
-        node_append(&row, (int)tg.nodes[CELL_TOOLBAR], &row_index) != 0)
+    node_init(node, node_id(TAG_TOPIC_TARGET, CELL_TOOLBAR), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node->pad_l = pads[0] + dpx(ICON_PAD);
+    node->pad_t = pads[1] + dpx(ICON_PAD);
+    node->pad_r = pads[2] + dpx(ICON_PAD);
+    node->pad_b = pads[3] + dpx(ICON_PAD);
+    node->align = RMGUI_LAYOUT_ALIGN_START;
+    if (add_cell(node, parent, CELL_TOOLBAR) != 0)
+        return -1;
+    node_init(node, node_id(TAG_TOPIC_TARGET, CONTAINER_BASE + 2), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node->gap = dpx(ICON_GAP);
+    if (node_append(node, (int)tg.nodes[CELL_TOOLBAR], &row_index) != 0)
         return -1;
     for (t = 0; t < TOOLS; ++t) {
-        rmgui_layout_node_t icon =
-            node_new(node_id(TAG_TOPIC_TARGET, (unsigned)t), RMGUI_LAYOUT_NODE_KIND_GRAPHIC);
-        icon.preferred_w = icon.preferred_h = dpx(ICON_CELL);
-        icon.image_w = icon.image_h = dpx(ICON_ART);
-        icon.image_fit = RMGUI_LAYOUT_IMAGE_FIT_CONTAIN;
-        icon.focusable = 1;
-        if (add_cell(&icon, (int)row_index, t) != 0)
+        node_init(node, node_id(TAG_TOPIC_TARGET, (unsigned)t), RMGUI_LAYOUT_NODE_KIND_GRAPHIC);
+        node->preferred_w = node->preferred_h = dpx(ICON_CELL);
+        node->image_w = node->image_h = dpx(ICON_ART);
+        node->image_fit = RMGUI_LAYOUT_IMAGE_FIT_CONTAIN;
+        node->focusable = 1;
+        if (add_cell(node, (int)row_index, t) != 0)
             return -1;
     }
     return 0;
 }
 
 /* The Users window: one cell as large as its chrome around the rows. */
-static int add_users(int parent)
+static int add_users(int parent, rmgui_layout_node_t *node, rmgui_style_resolved_t *rs)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_TOPIC_TARGET, CELL_USERS), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_style_resolved_t rs;
     rmgui_size_t size;
     int names = 0;
     int u;
@@ -562,32 +556,33 @@ static int add_users(int parent)
         names = w > names ? w : names;
     }
     names += title_w(" banned");
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, rs) != 0)
         return -1;
     size.w = dpx(ROW_PAD) + dpx(AVATAR) + dpx(NAME_GAP) + names + dpx(ROW_PAD);
     size.w = size.w > dpx(ROWS_MIN_W) ? size.w : dpx(ROWS_MIN_W);
     size.h = USERS * row_h();
-    size = rmgui_window_frame_measure(&rs, title_w("Users"), size, FRAME_FLAGS_STANDARD);
-    node.preferred_w = size.w;
-    node.preferred_h = size.h;
+    size = rmgui_window_frame_measure(rs, title_w("Users"), size, FRAME_FLAGS_STANDARD);
+    node_init(node, node_id(TAG_TOPIC_TARGET, CELL_USERS), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    node->preferred_w = size.w;
+    node->preferred_h = size.h;
     if (size_layer(size.w, size.h) != 0)
         return -1;
-    return add_cell(&node, parent, CELL_USERS);
+    return add_cell(node, parent, CELL_USERS);
 }
 
-static int add_scrim(void)
+static int add_scrim(rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t scrim = node_new(node_id(TAG_TOPIC_TARGET, CELL_SCRIM), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    scrim.align_h = scrim.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
-    scrim.focusable = 1;
-    return add_layer(&scrim, CELL_SCRIM, RMGUI_LAYOUT_OVERLAY_MODE_MODAL, 0u);
+    node_init(node, node_id(TAG_TOPIC_TARGET, CELL_SCRIM), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node->align_h = node->align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    node->focusable = 1;
+    return add_layer(node, CELL_SCRIM, RMGUI_LAYOUT_OVERLAY_MODE_MODAL, 0u);
 }
 
-static int add_tooltip(int tool)
+static int add_tooltip(int tool, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_TOPIC_TARGET, CELL_TOOLTIP), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    node.pad_l = node.pad_r = node.pad_t = node.pad_b = dpx(TOOLTIP_PAD);
-    if (add_layer(&node, CELL_TOOLTIP, RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP,
+    node_init(node, node_id(TAG_TOPIC_TARGET, CELL_TOOLTIP), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node->pad_l = node->pad_r = node->pad_t = node->pad_b = dpx(TOOLTIP_PAD);
+    if (add_layer(node, CELL_TOOLTIP, RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP,
                   node_id(TAG_TOPIC_TARGET, (unsigned)tool)) != 0)
         return -1;
     return add_label((int)tg.nodes[CELL_TOOLTIP], text_slot(NULL, "%s", TOOL_TIPS[tool]), -1, 0,
@@ -596,33 +591,22 @@ static int add_tooltip(int tool)
 
 static int build_target(int parent)
 {
-    rmgui_layout_node_t body = node_new(node_id(TAG_TOPIC_TARGET, CELL_BODY), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    rmgui_layout_node_t row =
-        node_new(node_id(TAG_TOPIC_TARGET, CONTAINER_BASE + 1), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t readout =
-        node_new(node_id(TAG_TOPIC_TARGET, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t top = node_new(node_id(TAG_TOPIC_TARGET, CELL_TOP), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t node;
+    rmgui_style_resolved_t rs;
     size_t row_index = 0;
 
-    if (!tg.entered && enter_target() != 0)
+    if (!tg.entered && enter_target(&rs) != 0)
         return -1;
-    if (sync_motion() != 0 || (tg.avatar_px != dpx(AVATAR) && make_avatars(dpx(AVATAR)) != 0))
+    if (sync_motion(&rs) != 0 || (tg.avatar_px != dpx(AVATAR) && make_avatars(dpx(AVATAR)) != 0))
         return -1;
     memset(tg.built, 0, sizeof tg.built);
-    body.flex = 1;
-    body.min_w = 0;
-    body.gap = dpx(ROW_GAP);
-    body.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    body.pad_l = body.pad_t = body.pad_r = body.pad_b = dpx(MARGIN);
-    row.gap = dpx(MARGIN);
-    row.min_w = 0;
-    row.align = RMGUI_LAYOUT_ALIGN_START;
-    row.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
-    readout.preferred_w = dpx(READOUT_W);
-    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) + 2 * dpx(READOUT_PAD);
-    /* One pixel, so it is published and painted last in the body. */
-    top.preferred_w = top.preferred_h = 1;
-    if (add_cell(&body, parent, CELL_BODY) != 0 ||
+    node_init(&node, node_id(TAG_TOPIC_TARGET, CELL_BODY), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node.flex = 1;
+    node.min_w = 0;
+    node.gap = dpx(ROW_GAP);
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    node.pad_l = node.pad_t = node.pad_r = node.pad_b = dpx(MARGIN);
+    if (add_cell(&node, parent, CELL_BODY) != 0 ||
         add_paragraph((int)tg.nodes[CELL_BODY],
                       text_slot(NULL, "%s",
                                 "The crosshair arms targeting: a MODAL layer takes every event, "
@@ -632,15 +616,30 @@ static int build_target(int parent)
                                 "the rows does nothing and keeps targeting armed; Esc or a "
                                 "right-click cancels. A banned user refuses a second ban; Reset "
                                 "lifts every ban."),
-                      -1, 1, 0, 0) != 0 ||
-        node_append(&row, (int)tg.nodes[CELL_BODY], &row_index) != 0 ||
-        add_toolbar((int)row_index) != 0 || add_users((int)row_index) != 0 ||
-        add_cell(&readout, (int)row_index, CELL_READOUT) != 0 ||
-        add_cell(&top, (int)tg.nodes[CELL_BODY], CELL_TOP) != 0)
+                      -1, 1, 0, 0) != 0)
+        return -1;
+    node_init(&node, node_id(TAG_TOPIC_TARGET, CONTAINER_BASE + 1), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node.gap = dpx(MARGIN);
+    node.min_w = 0;
+    node.align = RMGUI_LAYOUT_ALIGN_START;
+    node.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+    if (node_append(&node, (int)tg.nodes[CELL_BODY], &row_index) != 0 ||
+        add_toolbar((int)row_index, &node, &rs) != 0 ||
+        add_users((int)row_index, &node, &rs) != 0)
+        return -1;
+    node_init(&node, node_id(TAG_TOPIC_TARGET, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    node.preferred_w = dpx(READOUT_W);
+    node.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) + 2 * dpx(READOUT_PAD);
+    if (add_cell(&node, (int)row_index, CELL_READOUT) != 0)
+        return -1;
+    node_init(&node, node_id(TAG_TOPIC_TARGET, CELL_TOP), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    /* One pixel, so it is published and painted last in the body. */
+    node.preferred_w = node.preferred_h = 1;
+    if (add_cell(&node, (int)tg.nodes[CELL_BODY], CELL_TOP) != 0)
         return -1;
     if (tg.armed)
-        return add_scrim();
-    return tg.tooltip >= 0 ? add_tooltip(tg.tooltip) : 0;
+        return add_scrim(&node);
+    return tg.tooltip >= 0 ? add_tooltip(tg.tooltip, &node) : 0;
 }
 
 /* ---------------------------------------------------------------- icons */
@@ -657,29 +656,34 @@ static rmgui_draw_point_t at_polar(rmgui_draw_point_t c, int32_t r_q16, int32_t 
 
 /* The scope: a green ring, four green bars each notched where it crosses
  * inside the ring, and a red dot. */
-static void icon_crosshair(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip)
+static void icon_crosshair(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip,
+                           rmgui_draw_point_t *points)
 {
-    rmgui_draw_point_t c = {a.x * RMGUI_MOTION_ONE + part_q16(a.w, 1, 2),
-                            a.y * RMGUI_MOTION_ONE + part_q16(a.h, 1, 2)};
+    points[0] = point_q16(a.x * RMGUI_MOTION_ONE + part_q16(a.w, 1, 2),
+                          a.y * RMGUI_MOTION_ONE + part_q16(a.h, 1, 2));
     int32_t r = part_q16(a.w, 38, 100);
     int32_t bar = part_q16(a.w, 11, 100);
     int32_t notch = part_q16(a.w, 6, 100);
     int k;
 
-    ((void)SHOW(rmgui_draw_aa_ring), showcase_rmgui_draw_aa_ring)(target, prepare, clip, c, r, r - part_q16(a.w, 9, 100), GREEN,
+    ((void)SHOW(rmgui_draw_aa_ring), showcase_rmgui_draw_aa_ring)(target, prepare, clip, points[0], r, r - part_q16(a.w, 9, 100), GREEN,
                              RMGUI_DRAW_MODE_OVER);
     for (k = 0; k < 4; ++k) {
         int32_t turn = k * 16384;
         int32_t inner = r * 30 / 100;
         int32_t cut = r * 68 / 100;
         int32_t outer = r * 128 / 100;
-        ((void)SHOW(rmgui_draw_aa_line), showcase_rmgui_draw_aa_line)(target, prepare, clip, at_polar(c, inner, turn),
-                                 at_polar(c, cut - notch, turn), bar, RMGUI_DRAW_CAP_BUTT, GREEN,
+        points[1] = at_polar(points[0], inner, turn);
+        points[2] = at_polar(points[0], cut - notch, turn);
+        ((void)SHOW(rmgui_draw_aa_line), showcase_rmgui_draw_aa_line)(target, prepare, clip, points[1],
+                                 points[2], bar, RMGUI_DRAW_CAP_BUTT, GREEN,
                                  RMGUI_DRAW_MODE_OVER);
-        showcase_rmgui_draw_aa_line(target, prepare, clip, at_polar(c, cut + notch, turn), at_polar(c, outer, turn),
+        points[1] = at_polar(points[0], cut + notch, turn);
+        points[2] = at_polar(points[0], outer, turn);
+        showcase_rmgui_draw_aa_line(target, prepare, clip, points[1], points[2],
                            bar, RMGUI_DRAW_CAP_BUTT, GREEN, RMGUI_DRAW_MODE_OVER);
     }
-    showcase_rmgui_draw_aa_disc(target, prepare, clip, c, part_q16(a.w, 12, 100), RED, RMGUI_DRAW_MODE_OVER);
+    showcase_rmgui_draw_aa_disc(target, prepare, clip, points[0], part_q16(a.w, 12, 100), RED, RMGUI_DRAW_MODE_OVER);
 }
 
 static rmgui_draw_point_t in_art(rmgui_rect_t a, int x_pct, int y_pct)
@@ -689,44 +693,62 @@ static rmgui_draw_point_t in_art(rmgui_rect_t a, int x_pct, int y_pct)
 }
 
 /* A warning triangle with a mark: a placeholder. */
-static void icon_warn(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip)
+static void icon_warn(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip,
+                      rmgui_draw_point_t *points)
 {
-    rmgui_draw_point_t tri[3] = {in_art(a, 50, 8), in_art(a, 94, 90), in_art(a, 6, 90)};
     rmgui_color_t ink = {40, 28, 8, 255};
-    ((void)SHOW(rmgui_draw_aa_polygon), showcase_rmgui_draw_aa_polygon)(target, prepare, clip, tri, 3, (rmgui_color_t){240, 180, 40, 255},
+    points[0] = in_art(a, 50, 8);
+    points[1] = in_art(a, 94, 90);
+    points[2] = in_art(a, 6, 90);
+    ((void)SHOW(rmgui_draw_aa_polygon), showcase_rmgui_draw_aa_polygon)(target, prepare, clip, points, 3, (rmgui_color_t){240, 180, 40, 255},
                                 RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_draw_aa_line(target, prepare, clip, in_art(a, 50, 36), in_art(a, 50, 62), part_q16(a.w, 10, 100),
+    points[0] = in_art(a, 50, 36);
+    points[1] = in_art(a, 50, 62);
+    showcase_rmgui_draw_aa_line(target, prepare, clip, points[0], points[1], part_q16(a.w, 10, 100),
                        RMGUI_DRAW_CAP_ROUND, ink, RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_draw_aa_disc(target, prepare, clip, in_art(a, 50, 77), part_q16(a.w, 6, 100), ink,
+    points[0] = in_art(a, 50, 77);
+    showcase_rmgui_draw_aa_disc(target, prepare, clip, points[0], part_q16(a.w, 6, 100), ink,
                        RMGUI_DRAW_MODE_OVER);
 }
 
 /* A speaker struck through: a placeholder. */
-static void icon_mute(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip)
+static void icon_mute(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip,
+                      rmgui_draw_point_t *points)
 {
-    rmgui_draw_point_t box[4] = {in_art(a, 8, 36), in_art(a, 26, 36), in_art(a, 26, 64),
-                                 in_art(a, 8, 64)};
-    rmgui_draw_point_t cone[4] = {in_art(a, 24, 36), in_art(a, 52, 12), in_art(a, 52, 88),
-                                  in_art(a, 24, 64)};
     rmgui_color_t ink = with_alpha(g.style.colors.text, 255);
     int32_t w = part_q16(a.w, 9, 100);
-    showcase_rmgui_draw_aa_polygon(target, prepare, clip, box, 4, ink, RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_draw_aa_polygon(target, prepare, clip, cone, 4, ink, RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_draw_aa_line(target, prepare, clip, in_art(a, 64, 34), in_art(a, 92, 66), w, RMGUI_DRAW_CAP_ROUND,
+    points[0] = in_art(a, 8, 36);
+    points[1] = in_art(a, 26, 36);
+    points[2] = in_art(a, 26, 64);
+    points[3] = in_art(a, 8, 64);
+    showcase_rmgui_draw_aa_polygon(target, prepare, clip, points, 4, ink, RMGUI_DRAW_MODE_OVER);
+    points[0] = in_art(a, 24, 36);
+    points[1] = in_art(a, 52, 12);
+    points[2] = in_art(a, 52, 88);
+    points[3] = in_art(a, 24, 64);
+    showcase_rmgui_draw_aa_polygon(target, prepare, clip, points, 4, ink, RMGUI_DRAW_MODE_OVER);
+    points[0] = in_art(a, 64, 34);
+    points[1] = in_art(a, 92, 66);
+    showcase_rmgui_draw_aa_line(target, prepare, clip, points[0], points[1], w, RMGUI_DRAW_CAP_ROUND,
                        RED, RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_draw_aa_line(target, prepare, clip, in_art(a, 92, 34), in_art(a, 64, 66), w, RMGUI_DRAW_CAP_ROUND,
+    points[0] = in_art(a, 92, 34);
+    points[1] = in_art(a, 64, 66);
+    showcase_rmgui_draw_aa_line(target, prepare, clip, points[0], points[1], w, RMGUI_DRAW_CAP_ROUND,
                        RED, RMGUI_DRAW_MODE_OVER);
 }
 
 /* A ring with an arrowhead: lift every ban. */
-static void icon_reset(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip)
+static void icon_reset(rmgui_target_t *target, int prepare, rmgui_rect_t a, rmgui_rect_t clip,
+                       rmgui_draw_point_t *points)
 {
-    rmgui_draw_point_t c = in_art(a, 50, 54);
-    rmgui_draw_point_t head[3] = {in_art(a, 60, 4), in_art(a, 88, 20), in_art(a, 60, 36)};
     rmgui_color_t ink = with_alpha(g.style.colors.focus, 255);
-    showcase_rmgui_draw_aa_ring(target, prepare, clip, c, part_q16(a.w, 36, 100), part_q16(a.w, 26, 100), ink,
+    points[0] = in_art(a, 50, 54);
+    showcase_rmgui_draw_aa_ring(target, prepare, clip, points[0], part_q16(a.w, 36, 100), part_q16(a.w, 26, 100), ink,
                        RMGUI_DRAW_MODE_OVER);
-    showcase_rmgui_draw_aa_polygon(target, prepare, clip, head, 3, ink, RMGUI_DRAW_MODE_OVER);
+    points[0] = in_art(a, 60, 4);
+    points[1] = in_art(a, 88, 20);
+    points[2] = in_art(a, 60, 36);
+    showcase_rmgui_draw_aa_polygon(target, prepare, clip, points, 3, ink, RMGUI_DRAW_MODE_OVER);
 }
 
 static rmgui_style_states_t tool_states(int t)
@@ -741,30 +763,39 @@ static void paint_tool(rmgui_target_t *target, int prepare, const rmgui_layout_s
 {
     rmgui_style_states_t states = tool_states(t);
     rmgui_rect_t clip = node->clip;
-    rmgui_style_resolved_t rs;
+    union {
+        rmgui_style_resolved_t style;
+        rmgui_draw_point_t points[4];
+    } scratch;
+    int painted = 0;
 
-    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
-                             RMGUI_SKIN_PART_FACE, states, node->rect, clip) != 1 &&
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &scratch.style) == 0)
+        painted = showcase_rmgui_skin_paint(target, prepare, &scratch.style,
+                                            RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+                                            states, node->rect, clip,
+                                            scratch.style.skin_origin_x,
+                                            scratch.style.skin_origin_y);
+    if (painted != 1 &&
         (states & (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED |
                    RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED)) != 0 &&
-        resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) == 0) {
+        resolve(RMGUI_STYLE_CLASS_BUTTON, states, &scratch.style) == 0) {
         if (rect_inside(node->rect, clip))
-            showcase_rmgui_draw_fill_rounded(target, prepare, node->rect, dpx(6), rs.background);
+            showcase_rmgui_draw_fill_rounded(target, prepare, node->rect, dpx(6), scratch.style.background);
         if ((states & RMGUI_STYLE_STATE_FOCUSED) != 0 && rect_inside(node->rect, clip))
             showcase_rmgui_draw_rect(target, prepare, node->rect, with_alpha(g.style.colors.focus, 255));
     }
     switch (t) {
     case TOOL_CROSSHAIR:
-        icon_crosshair(target, prepare, node->image_rect, clip);
+        icon_crosshair(target, prepare, node->image_rect, clip, scratch.points);
         break;
     case TOOL_WARN:
-        icon_warn(target, prepare, node->image_rect, clip);
+        icon_warn(target, prepare, node->image_rect, clip, scratch.points);
         break;
     case TOOL_MUTE:
-        icon_mute(target, prepare, node->image_rect, clip);
+        icon_mute(target, prepare, node->image_rect, clip, scratch.points);
         break;
     default:
-        icon_reset(target, prepare, node->image_rect, clip);
+        icon_reset(target, prepare, node->image_rect, clip, scratch.points);
         break;
     }
 }
@@ -1113,12 +1144,13 @@ static void paint_target(rmgui_target_t *target, int prepare, size_t index, cons
 
 static unsigned advance_target(uint16_t dt_ms)
 {
+    rmgui_style_resolved_t rs;
     static const rmgui_particle_physics_t NONE = {0, 0, 0};
     rmgui_particle_physics_t physics = NONE;
 
     if (!tg.entered)
         return 0;
-    if (sync_motion() != 0)
+    if (sync_motion(&rs) != 0)
         return 0;
     (void)SHOW(rmgui_element_motion_step)(&tg.shake, &tg.motion, dt_ms);
     (void)rmgui_element_motion_step(&tg.refusal, &tg.motion, dt_ms);

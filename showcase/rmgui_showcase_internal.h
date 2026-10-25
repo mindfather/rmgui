@@ -959,6 +959,7 @@ void settings_choice_paint(rmgui_target_t *target, int prepare, const node_role_
  * showcase clock (1 while one moves, else 0). */
 int  desktop_build(int readout_parent, int desktop_parent);
 void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
+void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip);
 int  desktop_event(size_t index, const rmgui_input_t *in);
 int  desktop_hotspots(void);
 unsigned desktop_advance(uint16_t dt_ms);
@@ -1003,6 +1004,7 @@ extern const kernel_demo_t KERNEL_DEMOS[];
 
 /* rmgui_showcase.c */
 uint64_t node_id(unsigned tag, unsigned index);
+void node_init(rmgui_layout_node_t *node, uint64_t id, rmgui_layout_node_kind_t kind);
 rmgui_layout_node_t node_new(uint64_t id, rmgui_layout_node_kind_t kind);
 int node_append(const rmgui_layout_node_t *node, int parent,
                 size_t *out_index);

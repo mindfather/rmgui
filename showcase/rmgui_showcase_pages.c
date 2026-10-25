@@ -52,9 +52,10 @@ static size_t strip_capacity(const int *widths, int count, int available,
 static int add_bar_button(int parent, uint64_t id, const char *label,
                           int height, int focusable, size_t *out_index)
 {
-    rmgui_layout_node_t button = node_new(id, RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    rmgui_layout_node_t button;
     rmgui_style_resolved_t rs;
 
+    node_init(&button, id, RMGUI_LAYOUT_NODE_KIND_BUTTON);
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     button.preferred_w = SHOW(rmgui_button_measure)(&g.font, &rs, label, 0).w;
@@ -68,25 +69,24 @@ static int add_bar_button(int parent, uint64_t id, const char *label,
  * bank selected and its tab the strip's one focus stop. Its width is added
  * to *used.
  */
-static int add_bank_strip(int parent, int height, int *used)
+static int add_bank_strip(int parent, int height, int *used,
+                          const rmgui_style_resolved_t *tab_rs)
 {
-    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 3u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_style_resolved_t tab_rs;
+    rmgui_layout_node_t strip;
     size_t strip_index = 0;
     size_t index = 0;
     int bank;
 
-    if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0)
-        return -1;
+    node_init(&strip, node_id(TAG_STRIP, 3u), RMGUI_LAYOUT_NODE_KIND_HBOX);
     strip.gap = dpx(g.style.tab.gap);
     strip.preferred_h = height;
     if (node_append(&strip, parent, &strip_index) != 0)
         return -1;
     g.roles[strip_index].role = ROLE_BANK_STRIP;
     for (bank = 0; bank < BANK_COUNT; ++bank) {
-        rmgui_layout_node_t tab = node_new(node_id(TAG_BANK_TAB, (unsigned)bank),
-                                           RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
-        tab.preferred_w = rmgui_tab_measure(&g.font, &tab_rs,
+        rmgui_layout_node_t tab;
+        node_init(&tab, node_id(TAG_BANK_TAB, (unsigned)bank), RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+        tab.preferred_w = rmgui_tab_measure(&g.font, tab_rs,
                                             bank_label((bank_t)bank)).w;
         tab.preferred_h = height;
         tab.focusable = (size_t)bank == g.bank_tabs.selected ? 1u : 0u;
@@ -108,10 +108,8 @@ static int add_bank_strip(int parent, int height, int *used)
  */
 static int add_top_bar(int parent)
 {
-    rmgui_layout_node_t bar = node_new(node_id(TAG_TOP_BAR, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_style_resolved_t tab_rs;
-    rmgui_style_resolved_t button_rs;
+    rmgui_layout_node_t bar, strip;
+    rmgui_style_resolved_t rs;
     int widths[RMGUI_TAB_MAX];
     int first_page = bank_first(bank_of(g.page));
     int count = bank_size(bank_of(g.page));
@@ -127,12 +125,13 @@ static int add_top_bar(int parent)
     size_t last;
     size_t tab;
 
-    if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0 ||
-        resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &button_rs) != 0)
+    node_init(&bar, node_id(TAG_TOP_BAR, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node_init(&strip, node_id(TAG_STRIP, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
     for (tab = 0; tab < (size_t)count; ++tab) {
         rmgui_size_t size = SHOW(rmgui_tab_measure)(
-            &g.font, &tab_rs, page_label_of(first_page + (int)tab));
+            &g.font, &rs, page_label_of(first_page + (int)tab));
         widths[tab] = size.w;
         if (size.h > height)
             height = size.h;
@@ -142,10 +141,12 @@ static int add_top_bar(int parent)
     bar.preferred_h = height;
     bar.align = RMGUI_LAYOUT_ALIGN_STRETCH;
     if (node_append(&bar, parent, &bar_index) != 0 ||
-        add_bank_strip((int)bar_index, height, &bank_w) != 0)
+        add_bank_strip((int)bar_index, height, &bank_w, &rs) != 0)
         return -1;
-    settings_w = rmgui_button_measure(&g.font, &button_rs, SETTINGS_LABEL, 0).w;
-    step_w = rmgui_button_measure(&g.font, &button_rs, "<", 0).w;
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+        return -1;
+    settings_w = rmgui_button_measure(&g.font, &rs, SETTINGS_LABEL, 0).w;
+    step_w = rmgui_button_measure(&g.font, &rs, "<", 0).w;
     SHOW(rmgui_tab_viewport)(
         &g.tabs, strip_capacity(widths, count,
                                 g.fb.width - 2 * dpx(MARGIN) - bank_w - dpx(MARGIN) -
@@ -170,8 +171,8 @@ static int add_top_bar(int parent)
     last = first + g.tabs.visible_count;
     for (tab = first; tab < last; ++tab) {
         int page = first_page + (int)tab;
-        rmgui_layout_node_t node = node_new(node_id(TAG_TAB, (unsigned)page),
-                                            RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+        rmgui_layout_node_t node;
+        node_init(&node, node_id(TAG_TAB, (unsigned)page), RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         node.preferred_w = widths[tab];
         node.preferred_h = height;
         node.focusable = tab == g.tabs.selected ? 1u : 0u;
@@ -302,11 +303,7 @@ static int status_band_w(void)
 
 int build_page(void)
 {
-    rmgui_layout_node_t root;
-    rmgui_layout_node_t page_node;
-    rmgui_layout_node_t body;
-    rmgui_layout_node_t sheet;
-    rmgui_layout_node_t status;
+    rmgui_layout_node_t node;
     size_t page_index = 0;
     size_t body_index = 0;
     size_t sheet_index = 0;
@@ -334,17 +331,17 @@ int build_page(void)
      * mechanism the kernel page demonstrates), and a root that changed kind
      * when a menu opened would re-measure everything underneath it.
      */
-    root = node_new(node_id(TAG_ROOT, 0), RMGUI_LAYOUT_NODE_KIND_LAYER);
-    if (node_append(&root, -1, &g.root) != 0)
+    node_init(&node, node_id(TAG_ROOT, 0), RMGUI_LAYOUT_NODE_KIND_LAYER);
+    if (node_append(&node, -1, &g.root) != 0)
         return -1;
-    page_node = node_new(node_id(TAG_PAGE, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    page_node.pad_l = page_node.pad_t = dpx(MARGIN);
-    page_node.pad_r = page_node.pad_b = dpx(MARGIN);
-    page_node.gap = dpx(ROW_GAP);
-    page_node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    page_node.align_h = RMGUI_LAYOUT_ALIGN_STRETCH;
-    page_node.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&page_node, (int)g.root, &page_index) != 0)
+    node_init(&node, node_id(TAG_PAGE, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node.pad_l = node.pad_t = dpx(MARGIN);
+    node.pad_r = node.pad_b = dpx(MARGIN);
+    node.gap = dpx(ROW_GAP);
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    node.align_h = RMGUI_LAYOUT_ALIGN_STRETCH;
+    node.align_v = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&node, (int)g.root, &page_index) != 0)
         return -1;
     g.page_root = page_index;
     /* Before the page body: the window's overlay layer is published below
@@ -356,21 +353,21 @@ int build_page(void)
         add_heading((int)page_index, page) != 0)
         return -1;
 
-    body = node_new(node_id(TAG_BODY, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    body.gap = dpx(MARGIN);
+    node_init(&node, node_id(TAG_BODY, 0), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node.gap = dpx(MARGIN);
     /* The body takes what the top bar, the heading and the status band
      * leave, so the page fills the window it was given at every size. */
-    body.flex = 1;
-    body.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&body, (int)page_index, &body_index) != 0)
+    node.flex = 1;
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&node, (int)page_index, &body_index) != 0)
         return -1;
 
-    sheet = node_new(node_id(TAG_ROWS, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    sheet.gap = dpx(ROW_GAP);
-    sheet.flex = 1;
-    sheet.min_w = 0;
-    sheet.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&sheet, (int)body_index, &sheet_index) != 0)
+    node_init(&node, node_id(TAG_ROWS, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node.gap = dpx(ROW_GAP);
+    node.flex = 1;
+    node.min_w = 0;
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&node, (int)body_index, &sheet_index) != 0)
         return -1;
     g.roles[sheet_index].role = ROLE_SHEET;
     if (PAGES[page].hooks->build((int)sheet_index) != 0)
@@ -384,9 +381,9 @@ int build_page(void)
      * the arranged tree at all. Its height is taken here, at the page's inner
      * width, for the first line as it reads at this build.
      */
-    status = node_new(node_id(TAG_STATUS, 0), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    status.preferred_h = status_band_h(status_band_w());
-    if (node_append(&status, (int)page_index, &index) != 0)
+    node_init(&node, node_id(TAG_STATUS, 0), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    node.preferred_h = status_band_h(status_band_w());
+    if (node_append(&node, (int)page_index, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_STATUS;
     g.structure_dirty = 0;

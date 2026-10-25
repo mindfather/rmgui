@@ -341,7 +341,7 @@ int settings_build(int root_layer)
     if (rmgui_layout_overlay_declare(&g.kernel, &overlay, &handle) != 0)
         return -1;
 
-    node = node_new(node_id(TAG_SETTINGS, 1u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node_init(&node, node_id(TAG_SETTINGS, 1u), RMGUI_LAYOUT_NODE_KIND_VBOX);
     node.overlay = handle;
     node.preferred_w = frame.w;
     node.preferred_h = frame.h;
@@ -363,17 +363,17 @@ int settings_build(int root_layer)
 
     if (add_inspector((int)index) != 0)
         return -1;
-    {
-        rmgui_layout_node_t column = node_declared(g.inspector_node);
-        s.content_min.w = column.min_w + in.l + in.r - (frame.w - win.content.w);
-        s.content_min.h = column.min_h + status_h() + in.t + in.b -
-                          (frame.h - win.content.h);
-    }
+    if (rmgui_layout_node_get(&g.kernel, g.inspector_node, &node) != 0)
+        return -1;
+    s.content_min.w = node.min_w + in.l + in.r - (frame.w - win.content.w);
+    s.content_min.h = node.min_h + status_h() + in.t + in.b -
+                      (frame.h - win.content.h);
     keep_inside(&rs, g.fb.width, g.fb.height);
     if (s.frame.x != frame.x || s.frame.y != frame.y || s.frame.w != frame.w ||
         s.frame.h != frame.h) {
         /* A frame that grew past the sheet moved back inside. */
-        node = node_declared(index);
+        if (rmgui_layout_node_get(&g.kernel, index, &node) != 0)
+            return -1;
         node.preferred_w = s.frame.w;
         node.preferred_h = s.frame.h;
         place_at(&node, s.frame);

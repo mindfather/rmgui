@@ -1203,7 +1203,7 @@ static void paint_taskbar(rmgui_target_t *target, int prepare, const rmgui_style
  * kind only when it is painted whole: inside the window's content, the
  * desktop and the node's clip, and under no window in front of it.
  */
-static void paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip)
+void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip)
 {
     const rmgui_window_frame_window_t *w = window_of(id);
     rmgui_window_frame_kind_t kind = WINDOWS[id].kind;
@@ -1310,7 +1310,7 @@ static void list_windows(char *out, size_t cap, win_state_t state)
 
 static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
-    char lines[READOUT_LINES][RMGUI_SHOWCASE_LABEL_CAP];
+    char line[RMGUI_SHOWCASE_LABEL_CAP];
     char open[RMGUI_SHOWCASE_LABEL_CAP / 2];
     char hidden[RMGUI_SHOWCASE_LABEL_CAP / 4];
     char closed[RMGUI_SHOWCASE_LABEL_CAP / 4];
@@ -1324,35 +1324,6 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
         tray_shown += catalog.tray_cells[i].w > 0;
     for (i = 0; arranged && i < catalog.taskbar_count; ++i)
         cells_shown += catalog.taskbar_cells[i].w > 0;
-    if (arranged)
-        (void)snprintf(lines[0], sizeof lines[0],
-                       "catalog: %zu windows, %zu taskbar cells, %zu/%zu tray",
-                       catalog.window_count, cells_shown, tray_shown,
-                       catalog.tray_count);
-    else
-        (void)snprintf(lines[0], sizeof lines[0],
-                       "catalog: the declaration was refused");
-    (void)snprintf(lines[2], sizeof lines[2],
-                   desktop_is_taskbar() ?
-                       "metrics: title %d, border %d; Volume measure %dx%d" :
-                       "metrics: title %d, border %d; Notes measure %dx%d",
-                   decl.metrics.title_height, decl.metrics.border_width,
-                   measured.w, measured.h);
-    if (desk.demo) {
-        const rmgui_rect_t r = desk.restore_frame[desk.focus_window];
-        (void)snprintf(lines[2], sizeof lines[2],
-            "%s %s; restore %d,%d %dx%d; arrows focus, Enter/Space act",
-            WINDOWS[desk.focus_window].title,
-            desk.maximized[desk.focus_window] ? "maximized" : "normal",
-            r.x, r.y, r.w, r.h);
-    }
-    list_windows(open, sizeof open, WIN_OPEN);
-    list_windows(hidden, sizeof hidden, WIN_MINIMIZED);
-    list_windows(closed, sizeof closed, WIN_CLOSED);
-    (void)snprintf(lines[3], sizeof lines[3], "front to back: %s", open);
-    (void)snprintf(lines[4], sizeof lines[4],
-                   "minimized: %s; closed: %s (the orb reopens)", hidden,
-                   closed);
     for (n = 0; n < READOUT_LINES; ++n) {
         int row = n;
         if (desktop_is_taskbar()) {
@@ -1368,10 +1339,44 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
                       j == desk.demo ? g.style.colors.accent : g.style.colors.text_muted);
             continue;
         }
+        switch (n) {
+        case 0:
+            if (arranged)
+                (void)snprintf(line, sizeof line,
+                    "catalog: %zu windows, %zu taskbar cells, %zu/%zu tray",
+                    catalog.window_count, cells_shown, tray_shown, catalog.tray_count);
+            else
+                (void)snprintf(line, sizeof line, "catalog: the declaration was refused");
+            break;
+        case 2:
+            (void)snprintf(line, sizeof line,
+                desktop_is_taskbar() ?
+                    "metrics: title %d, border %d; Volume measure %dx%d" :
+                    "metrics: title %d, border %d; Notes measure %dx%d",
+                decl.metrics.title_height, decl.metrics.border_width, measured.w, measured.h);
+            if (desk.demo) {
+                const rmgui_rect_t r = desk.restore_frame[desk.focus_window];
+                (void)snprintf(line, sizeof line,
+                    "%s %s; restore %d,%d %dx%d; arrows focus, Enter/Space act",
+                    WINDOWS[desk.focus_window].title,
+                    desk.maximized[desk.focus_window] ? "maximized" : "normal",
+                    r.x, r.y, r.w, r.h);
+            }
+            break;
+        case 3:
+            list_windows(open, sizeof open, WIN_OPEN);
+            (void)snprintf(line, sizeof line, "front to back: %s", open);
+            break;
+        default:
+            list_windows(hidden, sizeof hidden, WIN_MINIMIZED);
+            list_windows(closed, sizeof closed, WIN_CLOSED);
+            (void)snprintf(line, sizeof line,
+                "minimized: %s; closed: %s (the orb reopens)", hidden, closed);
+            break;
+        }
         showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
-                         node->rect.y + row * line_h, lines[n], strlen(lines[n]),
-                         body_px(), n == 0 ? g.style.colors.text
-                                           : g.style.colors.text_muted);
+                         node->rect.y + row * line_h, line, strlen(line),
+                         body_px(), n == 0 ? g.style.colors.text : g.style.colors.text_muted);
     }
 }
 
@@ -1407,7 +1412,7 @@ void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgu
             continue;
         lifted = anim_lift_open(target, prepare, &desk.lift[id], RMGUI_STYLE_CLASS_WINDOW,
                                 window_of(id)->frame, clip, window_of(id)->card_radius) == 0;
-        paint_window(target, prepare, id, clip);
+        desktop_paint_window(target, prepare, id, clip);
         if (lifted)
             anim_lift_close(target, prepare);
     }

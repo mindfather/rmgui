@@ -409,20 +409,20 @@ static void sk_label(rmgui_target_t *target, int prepare, rmgui_rect_t box, rmgu
                      g.style.colors.text);
 }
 
-static void sk_paint_stage(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
+static void sk_paint_stage(rmgui_target_t *target, int prepare, int skinned,
+    rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs = {0};
     rmgui_rect_t stage = sk_at(sk_geo.stage);
 
     if (sk_resolve(skinned, skinned ? RMGUI_STYLE_CLASS_WINDOW : RMGUI_STYLE_CLASS_TEXT_FIELD,
-                   0, g.scale_percent, &rs) != 0)
+                   0, g.scale_percent, rs) != 0)
         return;
     if (skinned)
-        (void)((void)SHOW(rmgui_skin_paint), showcase_rmgui_skin_paint)(target, prepare, &rs, RMGUI_SKIN_TARGET_BACKDROP,
+        (void)((void)SHOW(rmgui_skin_paint), showcase_rmgui_skin_paint)(target, prepare, rs, RMGUI_SKIN_TARGET_BACKDROP,
                                      RMGUI_SKIN_PART_FACE, 0, stage, clip, stage.x,
                                      stage.y);
     else
-        showcase_rmgui_paint_box_clipped(target, prepare, stage, clip, &rs);
+        showcase_rmgui_paint_box_clipped(target, prepare, stage, clip, rs);
 }
 
 static void sk_paint_window(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
@@ -449,17 +449,17 @@ static void sk_paint_window(rmgui_target_t *target, int prepare, int skinned, rm
                                      win.content.x, win.content.y);
 }
 
-static void sk_paint_buttons(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
+static void sk_paint_buttons(rmgui_target_t *target, int prepare, int skinned,
+    rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {
     static const unsigned states[SK_BUTTONS] = {
         0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED, RMGUI_STYLE_STATE_DISABLED};
-    rmgui_style_resolved_t rs = {0};
     int i;
 
     for (i = 0; i < SK_BUTTONS; ++i)
         if (sk_resolve(skinned, RMGUI_STYLE_CLASS_BUTTON, states[i], g.scale_percent,
-                       &rs) == 0)
-            showcase_rmgui_button_paint(target, prepare, &g.font, &rs, sk_at(sk_geo.button[i]), clip,
+                       rs) == 0)
+            showcase_rmgui_button_paint(target, prepare, &g.font, rs, sk_at(sk_geo.button[i]), clip,
                                SK_BUTTON_LABELS[i]);
 }
 
@@ -542,17 +542,17 @@ static void sk_paint_list(rmgui_target_t *target, int prepare, int skinned, rmgu
         ((void)SHOW(rmgui_scroll_paint_styled), showcase_rmgui_scroll_paint_styled)(target, prepare, &scroll, clip, &rs);
 }
 
-static void sk_paint_choices(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
+static void sk_paint_choices(rmgui_target_t *target, int prepare, int skinned,
+    rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {
     static const unsigned states[SK_CHOICES] = {RMGUI_STYLE_STATE_SELECTED, 0,
                                                 RMGUI_STYLE_STATE_SELECTED, 0};
-    rmgui_style_resolved_t rs = {0};
     int i;
 
     for (i = 0; i < SK_CHOICES; ++i)
         if (sk_resolve(skinned, RMGUI_STYLE_CLASS_CHOICE, states[i], g.scale_percent,
-                       &rs) == 0)
-            showcase_rmgui_choice_paint(target, prepare, &g.font, &rs, g.scale_percent,
+                       rs) == 0)
+            showcase_rmgui_choice_paint(target, prepare, &g.font, rs, g.scale_percent,
                                sk_at(sk_geo.choice[i]), clip,
                                i < 2 ? RMGUI_CHOICE_KIND_CHECK : RMGUI_CHOICE_KIND_RADIO,
                                SK_CHOICE_LABELS[i]);
@@ -584,9 +584,9 @@ static void sk_paint_meters(rmgui_target_t *target, int prepare, int skinned, rm
     }
 }
 
-static void sk_paint_tiers(rmgui_target_t *target, int prepare, int skinned, rmgui_rect_t clip)
+static void sk_paint_tiers(rmgui_target_t *target, int prepare, int skinned,
+    rmgui_rect_t clip, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs = {0};
     int i;
 
     for (i = 0; i < SK_TIER_BUTTONS; ++i) {
@@ -595,8 +595,8 @@ static void sk_paint_tiers(rmgui_target_t *target, int prepare, int skinned, rmg
                              sk_org_y + sk_geo.tier_label_y, sk_geo.tier_slot_w,
                              rmgui_font_line_height(body_px())};
         if (sk_resolve(skinned, RMGUI_STYLE_CLASS_BUTTON, 0,
-                       SK_TIER_SCALES[i] * g.scale_percent / 100, &rs) == 0)
-            showcase_rmgui_button_paint(target, prepare, &g.font, &rs, box, clip, "Go");
+                       SK_TIER_SCALES[i] * g.scale_percent / 100, rs) == 0)
+            showcase_rmgui_button_paint(target, prepare, &g.font, rs, box, clip, "Go");
         sk_label(target, prepare, slot, clip, slot.x + (slot.w - sk_text_w(SK_TIER_LABELS[i])) / 2,
                  SK_TIER_LABELS[i]);
     }
@@ -605,6 +605,7 @@ static void sk_paint_tiers(rmgui_target_t *target, int prepare, int skinned, rmg
 static void sk_paint_column(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int skinned)
 {
     rmgui_rect_t clip = node->clip, caption;
+    rmgui_style_resolved_t rs = {0};
     char text[64];
 
     if (!node->visible || sk_layout_column(node->rect.w) != 0)
@@ -619,15 +620,15 @@ static void sk_paint_column(rmgui_target_t *target, int prepare, const rmgui_lay
     else
         (void)snprintf(text, sizeof text, "%s", "Procedural: no skins");
     sk_label(target, prepare, caption, clip, caption.x, text);
-    sk_paint_stage(target, prepare, skinned, clip);
+    sk_paint_stage(target, prepare, skinned, clip, &rs);
     sk_paint_window(target, prepare, skinned, clip);
-    sk_paint_buttons(target, prepare, skinned, clip);
+    sk_paint_buttons(target, prepare, skinned, clip, &rs);
     sk_paint_form(target, prepare, skinned, clip);
     sk_paint_tabs(target, prepare, skinned, clip);
     sk_paint_list(target, prepare, skinned, clip);
-    sk_paint_choices(target, prepare, skinned, clip);
+    sk_paint_choices(target, prepare, skinned, clip, &rs);
     sk_paint_meters(target, prepare, skinned, clip);
-    sk_paint_tiers(target, prepare, skinned, clip);
+    sk_paint_tiers(target, prepare, skinned, clip, &rs);
 }
 
 static void sk_paint_atlas(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
@@ -739,51 +740,48 @@ static int sk_toggle_w(void)
     return w;
 }
 
-static int sk_add_box(int parent, unsigned serial, rmgui_layout_node_kind_t kind,
-                      rmgui_layout_align_t align, size_t *out_index)
+static int sk_add_box(rmgui_layout_node_t *node, int parent, unsigned serial,
+    rmgui_layout_node_kind_t kind, rmgui_layout_align_t align, size_t *out_index)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_EXHIBIT, SK_BOX_BASE + serial), kind);
-    node.gap = kind == RMGUI_LAYOUT_NODE_KIND_HBOX ? dpx(MARGIN) : dpx(ROW_GAP);
-    node.min_w = 0;
-    node.align = align;
-    return node_append(&node, parent, out_index);
+    node_init(node, node_id(TAG_EXHIBIT, SK_BOX_BASE + serial), kind);
+    node->gap = kind == RMGUI_LAYOUT_NODE_KIND_HBOX ? dpx(MARGIN) : dpx(ROW_GAP);
+    node->min_w = 0;
+    node->align = align;
+    return node_append(node, parent, out_index);
 }
 
-static int sk_add_cell(int parent, int cell, int w, int h)
+static int sk_add_cell(rmgui_layout_node_t *node, int parent, int cell, int w, int h)
 {
-    rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    node.preferred_w = w;
-    node.preferred_h = h;
-    return exhibit_node(&node, parent, cell, &skins.nodes[cell]);
+    node_init(node, node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    node->preferred_w = w;
+    node->preferred_h = h;
+    return exhibit_node(node, parent, cell, &skins.nodes[cell]);
 }
 
-static int sk_add_toggle(int parent, int cell, int w)
+static int sk_add_toggle(rmgui_layout_node_t *node, int parent, int cell, int w)
 {
-    rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-    node.preferred_w = w;
-    node.preferred_h = dpx(TOGGLE_H);
-    node.focusable = 1;
-    return exhibit_node(&node, parent, cell, &skins.nodes[cell]);
+    node_init(node, node_id(TAG_EXHIBIT, (unsigned)cell), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    node->preferred_w = w;
+    node->preferred_h = dpx(TOGGLE_H);
+    node->focusable = 1;
+    return exhibit_node(node, parent, cell, &skins.nodes[cell]);
 }
 
-static int sk_add_viewport(int parent, size_t *out_index)
+static int sk_add_viewport(rmgui_layout_node_t *node, int parent, size_t *out_index)
 {
-    rmgui_layout_node_t node =
-        node_new(node_id(TAG_EXHIBIT, SK_CELL_VIEWPORT), RMGUI_LAYOUT_NODE_KIND_SCROLL);
     rmgui_scroll_t scroll;
 
+    node_init(node, node_id(TAG_EXHIBIT, SK_CELL_VIEWPORT), RMGUI_LAYOUT_NODE_KIND_SCROLL);
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    if (rmgui_layout_scroll_declare(&g.kernel, node.id, &scroll, &skins.scroll) != 0)
+    if (rmgui_layout_scroll_declare(&g.kernel, node->id, &scroll, &skins.scroll) != 0)
         return -1;
-    node.scroll = skins.scroll;
-    node.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
-    node.flex = 1;
-    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    return exhibit_node(&node, parent, SK_CELL_VIEWPORT, out_index);
+    node->scroll = skins.scroll;
+    node->overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    node->flex = 1;
+    node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    return exhibit_node(node, parent, SK_CELL_VIEWPORT, out_index);
 }
 
 static int build(int parent)
@@ -806,25 +804,25 @@ static int build(int parent)
                       "skins (right). The art is generated on entry; Palette swaps the "
                       "accent role over the same artwork.",
                       -1, 1, 0, 0) != 0 ||
-        sk_add_box(parent, 1, RMGUI_LAYOUT_NODE_KIND_HBOX, RMGUI_LAYOUT_ALIGN_START,
+        sk_add_box(&row_node, parent, 1, RMGUI_LAYOUT_NODE_KIND_HBOX, RMGUI_LAYOUT_ALIGN_START,
                    &toolbar) != 0)
         return -1;
     for (cell = SK_CELL_THEME; cell <= SK_CELL_PALETTE; ++cell)
-        if (sk_add_toggle((int)toolbar, cell, sk_toggle_w()) != 0)
+        if (sk_add_toggle(&row_node, (int)toolbar, cell, sk_toggle_w()) != 0)
             return -1;
-    if (sk_add_viewport(parent, &viewport) != 0 ||
-        sk_add_box((int)viewport, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, RMGUI_LAYOUT_ALIGN_STRETCH,
+    if (sk_add_viewport(&row_node, parent, &viewport) != 0 ||
+        sk_add_box(&row_node, (int)viewport, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, RMGUI_LAYOUT_ALIGN_STRETCH,
                    &content) != 0)
         return -1;
-    row_node = node_new(node_id(TAG_EXHIBIT, SK_BOX_BASE + 3u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node_init(&row_node, node_id(TAG_EXHIBIT, SK_BOX_BASE + 3u), RMGUI_LAYOUT_NODE_KIND_HBOX);
     row_node.gap = dpx(MARGIN);
     row_node.min_w = 0;
     row_node.align = RMGUI_LAYOUT_ALIGN_START;
     row_node.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
     if (node_append(&row_node, (int)content, &row) != 0 ||
-        sk_add_cell((int)row, SK_CELL_PLAIN, column_w, sk_geo.h) != 0 ||
-        sk_add_cell((int)row, SK_CELL_SKINNED, column_w, sk_geo.h) != 0 ||
-        sk_add_cell((int)content, SK_CELL_ATLAS, 0, sk_atlas_h(avail)) != 0)
+        sk_add_cell(&row_node, (int)row, SK_CELL_PLAIN, column_w, sk_geo.h) != 0 ||
+        sk_add_cell(&row_node, (int)row, SK_CELL_SKINNED, column_w, sk_geo.h) != 0 ||
+        sk_add_cell(&row_node, (int)content, SK_CELL_ATLAS, 0, sk_atlas_h(avail)) != 0)
         return -1;
     return 0;
 }

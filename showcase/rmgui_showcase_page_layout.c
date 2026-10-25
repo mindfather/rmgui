@@ -126,23 +126,22 @@ static uint64_t container_id(void)
     return node_id(TAG_EXHIBIT, CONTAINER_BASE + page.serial++);
 }
 
-static rmgui_layout_node_t box_node(int cell, rmgui_layout_node_kind_t kind,
-                                    int w, int h)
+static void box_node(rmgui_layout_node_t *node, int cell,
+                     rmgui_layout_node_kind_t kind, int w, int h)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_EXHIBIT, (unsigned)cell), kind);
-    node.preferred_w = w;
-    node.preferred_h = h;
-    node.pad_l = node.pad_t = node.pad_r = node.pad_b = dpx(BOX_PAD);
-    node.font_px = body_px();
-    return node;
+    node_init(node, node_id(TAG_EXHIBIT, (unsigned)cell), kind);
+    node->preferred_w = w;
+    node->preferred_h = h;
+    node->pad_l = node->pad_t = node->pad_r = node->pad_b = dpx(BOX_PAD);
+    node->font_px = body_px();
 }
 
 static int add_container(int parent, rmgui_layout_node_kind_t kind, int gap,
-                         size_t *index)
+                         size_t *index, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t node = node_new(container_id(), kind);
-    node.gap = gap;
-    return node_append(&node, parent, index);
+    node_init(node, container_id(), kind);
+    node->gap = gap;
+    return node_append(node, parent, index);
 }
 
 /* A caption above a demonstration: an empty text slot now, spelled by the
@@ -163,9 +162,9 @@ static void spell(int slot, const char *text)
 
 /* A column: the caption over one demonstration. */
 static int add_column(int parent, size_t *column, int *slot,
-                      size_t *caption)
+                      size_t *caption, rmgui_layout_node_t *node)
 {
-    if (add_container(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(2), column) != 0)
+    if (add_container(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(2), column, node) != 0)
         return -1;
     return add_caption((int)*column, slot, caption);
 }
@@ -178,10 +177,8 @@ static int add_column(int parent, size_t *column, int *slot,
  * published generation stays the first one). On the page's kernel the
  * refusal would take the whole frame down with it.
  */
-static int run_probe(void)
+static int run_probe(rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t root = node_new(1u, RMGUI_LAYOUT_NODE_KIND_VBOX);
-    rmgui_layout_node_t text = node_new(2u, RMGUI_LAYOUT_NODE_KIND_TEXT);
     const rmgui_layout_snapshot_t *snapshot;
     size_t root_index = 0;
 
@@ -190,12 +187,15 @@ static int run_probe(void)
                                         &g.font);
     /* STRETCH hands the sentence the root's width, which is what it must
      * fit; at its intrinsic width it would fit any box. */
-    root.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    text.text = SENTENCE;
-    text.font_px = body_px();
-    text.overflow = RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS;
-    if (SHOW(rmgui_layout_add_root)(page.probe, &root, &root_index) != 0 ||
-        SHOW(rmgui_layout_add_child)(page.probe, root_index, &text,
+    node_init(node, 1u, RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (SHOW(rmgui_layout_add_root)(page.probe, node, &root_index) != 0)
+        return -1;
+    node_init(node, 2u, RMGUI_LAYOUT_NODE_KIND_TEXT);
+    node->text = SENTENCE;
+    node->font_px = body_px();
+    node->overflow = RMGUI_LAYOUT_OVERFLOW_ASSERT_FITS;
+    if (SHOW(rmgui_layout_add_child)(page.probe, root_index, node,
                                      &page.probe_text) != 0)
         return -1;
     page.probe_wide = SHOW(rmgui_layout_arrange)(
@@ -224,25 +224,24 @@ static void spell_text_caption(int slot, const rmgui_layout_node_t *box)
         spell(slot, name);
 }
 
-static int add_text_box(int row, int i)
+static int add_text_box(int row, int i, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t box = box_node(CELL_TEXT_BOX + i, RMGUI_LAYOUT_NODE_KIND_TEXT,
-                                       dpx(BOX_W), dpx(BOX_H));
-    rmgui_layout_node_t held;
     size_t column = 0, caption = 0, index = 0;
     int slot = -1;
 
-    if (add_column(row, &column, &slot, &caption) != 0)
+    if (add_column(row, &column, &slot, &caption, node) != 0)
         return -1;
-    box.text = SENTENCE;
-    box.overflow = TEXT_POLICIES[i];
-    if (box.overflow == RMGUI_LAYOUT_OVERFLOW_CLIP)
-        box.preferred_w += dpx(GROW_PX) * page.grow_steps;
-    if (exhibit_node(&box, (int)column, CELL_TEXT_BOX + i, &index) != 0 ||
-        SHOW(rmgui_layout_node_get)(&g.kernel, index, &held) != 0)
+    box_node(node, CELL_TEXT_BOX + i, RMGUI_LAYOUT_NODE_KIND_TEXT,
+             dpx(BOX_W), dpx(BOX_H));
+    node->text = SENTENCE;
+    node->overflow = TEXT_POLICIES[i];
+    if (node->overflow == RMGUI_LAYOUT_OVERFLOW_CLIP)
+        node->preferred_w += dpx(GROW_PX) * page.grow_steps;
+    if (exhibit_node(node, (int)column, CELL_TEXT_BOX + i, &index) != 0 ||
+        SHOW(rmgui_layout_node_get)(&g.kernel, index, node) != 0)
         return -1;
-    spell_text_caption(slot, &held);
-    if (held.overflow == RMGUI_LAYOUT_OVERFLOW_CLIP) {
+    spell_text_caption(slot, node);
+    if (node->overflow == RMGUI_LAYOUT_OVERFLOW_CLIP) {
         page.clip_caption = caption;
         page.clip_caption_slot = slot;
     }
@@ -251,31 +250,26 @@ static int add_text_box(int row, int i)
 
 /* ASSERT_FITS: the probe kernel's verdict, painted into a box the size of
  * the others; the caption reads the policy back off the probe kernel. */
-static int add_assert_box(int row)
+static int add_assert_box(int row, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t box = box_node(CELL_ASSERT, RMGUI_LAYOUT_NODE_KIND_FIXED,
-                                       dpx(BOX_W), dpx(BOX_H));
-    rmgui_layout_node_t held;
     size_t column = 0, caption = 0;
     int slot = -1;
 
-    if (add_column(row, &column, &slot, &caption) != 0 ||
-        exhibit_node(&box, (int)column, CELL_ASSERT, NULL) != 0 ||
-        SHOW(rmgui_layout_node_get)(page.probe, page.probe_text, &held) != 0)
+    if (add_column(row, &column, &slot, &caption, node) != 0)
+        return -1;
+    box_node(node, CELL_ASSERT, RMGUI_LAYOUT_NODE_KIND_FIXED,
+             dpx(BOX_W), dpx(BOX_H));
+    if (exhibit_node(node, (int)column, CELL_ASSERT, NULL) != 0 ||
+        SHOW(rmgui_layout_node_get)(page.probe, page.probe_text, node) != 0)
         return -1;
     spell(slot, name_tail(named(OVERFLOW_NAMES, NAMES_COUNT(OVERFLOW_NAMES),
-                                (int)held.overflow),
+                                (int)node->overflow),
                           OVERFLOW_PREFIX));
     return 0;
 }
 
-static int add_scroll_box(int row, int i)
+static int add_scroll_box(int row, int i, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t box = box_node(CELL_SCROLL + i, RMGUI_LAYOUT_NODE_KIND_SCROLL,
-                                       dpx(BOX_W), dpx(BOX_H));
-    rmgui_layout_node_t child = box_node(CELL_SCROLL_TEXT + i,
-                                         RMGUI_LAYOUT_NODE_KIND_TEXT,
-                                         dpx(SCROLL_DEMOS[i].child_w), 0);
     rmgui_scroll_t scroll;
     size_t column = 0, caption = 0, index = 0;
     int slot = -1;
@@ -283,34 +277,40 @@ static int add_scroll_box(int row, int i)
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = SCROLL_DEMOS[i].axes;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    if (add_column(row, &column, &slot, &caption) != 0 ||
-        rmgui_layout_scroll_declare(&g.kernel, box.id, &scroll,
+    if (add_column(row, &column, &slot, &caption, node) != 0)
+        return -1;
+    box_node(node, CELL_SCROLL + i, RMGUI_LAYOUT_NODE_KIND_SCROLL,
+             dpx(BOX_W), dpx(BOX_H));
+    if (rmgui_layout_scroll_declare(&g.kernel, node->id, &scroll,
                                     &page.scrolls[i]) != 0)
         return -1;
-    box.pad_l = box.pad_t = box.pad_r = box.pad_b = 1;
-    box.overflow = SCROLL_DEMOS[i].overflow;
-    box.scroll = page.scrolls[i];
-    box.align = RMGUI_LAYOUT_ALIGN_START;
-    child.text = SCROLL_DEMOS[i].text;
-    child.overflow = SCROLL_DEMOS[i].child_overflow;
-    if (exhibit_node(&box, (int)column, CELL_SCROLL + i, &index) != 0 ||
-        exhibit_node(&child, (int)index, CELL_SCROLL_TEXT + i, NULL) != 0)
+    node->pad_l = node->pad_t = node->pad_r = node->pad_b = 1;
+    node->overflow = SCROLL_DEMOS[i].overflow;
+    node->scroll = page.scrolls[i];
+    node->align = RMGUI_LAYOUT_ALIGN_START;
+    if (exhibit_node(node, (int)column, CELL_SCROLL + i, &index) != 0)
         return -1;
+    box_node(node, CELL_SCROLL_TEXT + i, RMGUI_LAYOUT_NODE_KIND_TEXT,
+             dpx(SCROLL_DEMOS[i].child_w), 0);
+    node->text = SCROLL_DEMOS[i].text;
+    node->overflow = SCROLL_DEMOS[i].child_overflow;
+    if (exhibit_node(node, (int)index, CELL_SCROLL_TEXT + i, NULL) != 0)
+        return -1;
+    if (rmgui_layout_node_get(&g.kernel, index, node) != 0)
+        memset(node, 0, sizeof *node);
     spell(slot, name_tail(named(OVERFLOW_NAMES, NAMES_COUNT(OVERFLOW_NAMES),
-                                (int)node_declared(index).overflow),
+                                (int)node->overflow),
                           OVERFLOW_PREFIX));
     return 0;
 }
 
-static int add_overflow_section(int body)
+static int add_overflow_section(int body, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t grow = node_new(node_id(TAG_EXHIBIT, CELL_GROW),
-                                        RMGUI_LAYOUT_NODE_KIND_BUTTON);
-    rmgui_layout_node_t row_node = node_new(container_id(), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    uint64_t row_id = container_id();
     size_t title = 0, row = 0;
     int i;
 
-    if (add_container(body, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), &title) != 0 ||
+    if (add_container(body, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), &title, node) != 0 ||
         add_paragraph((int)title,
                       text_slot(NULL, "%s",
                                 "Overflow: one sentence per policy in boxes of "
@@ -318,32 +318,34 @@ static int add_overflow_section(int body)
                                 "kernel holds for its box."),
                       -1, 0, 0, 1) != 0)
         return -1;
-    grow.text = "Grow the CLIP box";
-    grow.font_px = body_px();
-    grow.focusable = 1;
-    grow.pad_l = grow.pad_r = dpx(DEMO_BUTTON_PAD_X) + RMGUI_PAINT_STROKE_PX;
-    grow.pad_t = grow.pad_b = dpx(DEMO_BUTTON_PAD_Y) + RMGUI_PAINT_STROKE_PX;
-    if (exhibit_node(&grow, (int)title, CELL_GROW, NULL) != 0)
+    node_init(node, node_id(TAG_EXHIBIT, CELL_GROW), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    node->text = "Grow the CLIP box";
+    node->font_px = body_px();
+    node->focusable = 1;
+    node->pad_l = node->pad_r = dpx(DEMO_BUTTON_PAD_X) + RMGUI_PAINT_STROKE_PX;
+    node->pad_t = node->pad_b = dpx(DEMO_BUTTON_PAD_Y) + RMGUI_PAINT_STROKE_PX;
+    if (exhibit_node(node, (int)title, CELL_GROW, NULL) != 0)
         return -1;
     /* A wrapping row: at a narrow sheet the boxes re-flow, never shrink. */
-    row_node.gap = dpx(MARGIN);
-    row_node.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
-    if (node_append(&row_node, body, &row) != 0)
+    node_init(node, row_id, RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node->gap = dpx(MARGIN);
+    node->overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+    if (node_append(node, body, &row) != 0)
         return -1;
     for (i = 0; i < 3; ++i)
-        if (add_text_box((int)row, i) != 0)
+        if (add_text_box((int)row, i, node) != 0)
             return -1;
-    if (add_assert_box((int)row) != 0)
+    if (add_assert_box((int)row, node) != 0)
         return -1;
     for (i = 0; i < 3; ++i)
-        if (add_scroll_box((int)row, i) != 0)
+        if (add_scroll_box((int)row, i, node) != 0)
             return -1;
     return 0;
 }
 
 /* ------------------------------------------------------------ image fit */
 
-static int add_image_section(int body)
+static int add_image_section(int body, rmgui_layout_node_t *node)
 {
     size_t row = 0;
     int i;
@@ -358,23 +360,26 @@ static int add_image_section(int body)
                                 "filtered (rmgui_fb_blit_filtered), "
                                 "INTEGER_SCALE stays nearest-neighbour."),
                       -1, 0, 0, 0) != 0 ||
-        add_container(body, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), &row) != 0)
+        add_container(body, RMGUI_LAYOUT_NODE_KIND_HBOX, dpx(MARGIN), &row, node) != 0)
         return -1;
     for (i = 0; i < 4; ++i) {
-        rmgui_layout_node_t image = box_node(CELL_IMAGE + i, RMGUI_LAYOUT_NODE_KIND_IMAGE,
-                                             dpx(IMAGE_BOX_W), dpx(IMAGE_BOX_H));
         size_t column = 0, caption = 0, index = 0;
         int slot = -1;
-        image.image_w = IMAGE_W;
-        image.image_h = IMAGE_H;
-        image.image_max_scale = 4;
-        image.image_fit = IMAGE_FITS[i];
-        image.corner_radius = dpx(IMAGE_RADII[i]);
-        if (add_column((int)row, &column, &slot, &caption) != 0 ||
-            exhibit_node(&image, (int)column, CELL_IMAGE + i, &index) != 0)
+        if (add_column((int)row, &column, &slot, &caption, node) != 0)
             return -1;
+        box_node(node, CELL_IMAGE + i, RMGUI_LAYOUT_NODE_KIND_IMAGE,
+                 dpx(IMAGE_BOX_W), dpx(IMAGE_BOX_H));
+        node->image_w = IMAGE_W;
+        node->image_h = IMAGE_H;
+        node->image_max_scale = 4;
+        node->image_fit = IMAGE_FITS[i];
+        node->corner_radius = dpx(IMAGE_RADII[i]);
+        if (exhibit_node(node, (int)column, CELL_IMAGE + i, &index) != 0)
+            return -1;
+        if (rmgui_layout_node_get(&g.kernel, index, node) != 0)
+            memset(node, 0, sizeof *node);
         spell(slot, name_tail(named(IMAGE_FIT_NAMES, NAMES_COUNT(IMAGE_FIT_NAMES),
-                                    (int)node_declared(index).image_fit),
+                                    (int)node->image_fit),
                               sizeof "RMGUI_LAYOUT_IMAGE_FIT_" - 1u));
     }
     return 0;
@@ -382,13 +387,13 @@ static int add_image_section(int body)
 
 /* ------------------------------------------------------------ grid columns */
 
-static int add_grid_section(int body)
+static int add_grid_section(int body, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t grid_node = node_new(container_id(), RMGUI_LAYOUT_NODE_KIND_GRID);
     rmgui_layout_grid_t grid;
     size_t grid_index = 0;
     size_t i;
 
+    node_init(node, container_id(), RMGUI_LAYOUT_NODE_KIND_GRID);
     memset(&grid, 0, sizeof grid);
     grid.column_count = 4;
     memcpy(grid.columns, GRID_COLUMNS, sizeof GRID_COLUMNS);
@@ -402,8 +407,8 @@ static int add_grid_section(int body)
                                 "Grid columns: one of each kind; each cell "
                                 "paints the width the kernel arranged it at."),
                       -1, 0, 0, 0) != 0 ||
-        SHOW(rmgui_layout_grid_declare)(&g.kernel, &grid, &grid_node.grid) != 0 ||
-        node_append(&grid_node, body, &grid_index) != 0)
+        SHOW(rmgui_layout_grid_declare)(&g.kernel, &grid, &node->grid) != 0 ||
+        node_append(node, body, &grid_index) != 0)
         return -1;
     /* Row one: each column's kind, named from the declaration the kernel was
      * handed; row two: the cells whose arranged widths the page paints. */
@@ -420,10 +425,9 @@ static int add_grid_section(int body)
             return -1;
     }
     for (i = 0; i < grid.column_count; ++i) {
-        rmgui_layout_node_t cell = box_node(CELL_GRID + (int)i,
-                                            RMGUI_LAYOUT_NODE_KIND_FIXED, 0,
-                                            dpx(GRID_CELL_H));
-        if (exhibit_node(&cell, (int)grid_index, CELL_GRID + (int)i, NULL) != 0)
+        box_node(node, CELL_GRID + (int)i, RMGUI_LAYOUT_NODE_KIND_FIXED, 0,
+                 dpx(GRID_CELL_H));
+        if (exhibit_node(node, (int)grid_index, CELL_GRID + (int)i, NULL) != 0)
             return -1;
     }
     return 0;
@@ -431,7 +435,7 @@ static int add_grid_section(int body)
 
 /* ------------------------------------------------------------ max bounds */
 
-static int add_bounds_section(int body)
+static int add_bounds_section(int body, rmgui_layout_node_t *node)
 {
     size_t row = 0;
     int i;
@@ -442,59 +446,57 @@ static int add_bounds_section(int body)
                                 "max_w and max_h caps the box; the rest of the "
                                 "sentence wraps or is clipped."),
                       -1, 0, 0, 0) != 0 ||
-        add_container(body, RMGUI_LAYOUT_NODE_KIND_HBOX, 2 * dpx(MARGIN), &row) != 0)
+        add_container(body, RMGUI_LAYOUT_NODE_KIND_HBOX, 2 * dpx(MARGIN), &row, node) != 0)
         return -1;
     for (i = 0; i < 2; ++i) {
-        rmgui_layout_node_t box = box_node(CELL_BOUND + i, RMGUI_LAYOUT_NODE_KIND_TEXT,
-                                           dpx(BOUNDS[i].preferred_w), 0);
-        rmgui_layout_node_t held;
         size_t column = 0, caption = 0, index = 0;
         int slot = -1;
-        box.text = SENTENCE;
-        box.overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
-        box.max_bound = BOUNDS[i].bound;
-        box.max_w = dpx(BOUND_MAX_W);
-        box.max_h = dpx(BOUND_MAX_H);
-        if (add_column((int)row, &column, &slot, &caption) != 0 ||
-            exhibit_node(&box, (int)column, CELL_BOUND + i, &index) != 0)
+        if (add_column((int)row, &column, &slot, &caption, node) != 0)
             return -1;
-        held = node_declared(index);
+        box_node(node, CELL_BOUND + i, RMGUI_LAYOUT_NODE_KIND_TEXT,
+                 dpx(BOUNDS[i].preferred_w), 0);
+        node->text = SENTENCE;
+        node->overflow = RMGUI_LAYOUT_OVERFLOW_WRAP;
+        node->max_bound = BOUNDS[i].bound;
+        node->max_w = dpx(BOUND_MAX_W);
+        node->max_h = dpx(BOUND_MAX_H);
+        if (exhibit_node(node, (int)column, CELL_BOUND + i, &index) != 0)
+            return -1;
+        if (rmgui_layout_node_get(&g.kernel, index, node) != 0)
+            memset(node, 0, sizeof *node);
         (void)snprintf(g.text[slot], sizeof g.text[slot], "%s, %s %d",
                        name_tail(named(BOUND_NAMES, NAMES_COUNT(BOUND_NAMES),
-                                       (int)held.max_bound),
+                                       (int)node->max_bound),
                                  BOUND_PREFIX),
-                       held.max_bound == RMGUI_LAYOUT_BOUND_W ? "max_w" : "max_h",
-                       held.max_bound == RMGUI_LAYOUT_BOUND_W ? held.max_w
-                                                              : held.max_h);
+                       node->max_bound == RMGUI_LAYOUT_BOUND_W ? "max_w" : "max_h",
+                       node->max_bound == RMGUI_LAYOUT_BOUND_W ? node->max_w
+                                                               : node->max_h);
     }
     return 0;
 }
 
 /* ------------------------------------------------------------- the page */
 
-static int add_api_section(int body)
+static int add_api_section(int body, rmgui_layout_node_t *node)
 {
-    rmgui_layout_node_t cell = box_node(CELL_API, RMGUI_LAYOUT_NODE_KIND_FIXED, 0,
-                                        API_LINES * rmgui_font_line_height(body_px()) +
-                                            2 * dpx(BOX_PAD));
     if (add_paragraph(body,
                       text_slot(NULL, "%s",
                                 "The kernel's query API, read every frame:"),
                       -1, 0, 0, 0) != 0)
         return -1;
-    return exhibit_node(&cell, body, CELL_API, NULL);
+    box_node(node, CELL_API, RMGUI_LAYOUT_NODE_KIND_FIXED, 0,
+             API_LINES * rmgui_font_line_height(body_px()) + 2 * dpx(BOX_PAD));
+    return exhibit_node(node, body, CELL_API, NULL);
 }
 
 /* The page's tree, with page.probe live (heap) throughout. */
 static int build_body(int parent)
 {
-    rmgui_layout_node_t viewport = node_new(node_id(TAG_EXHIBIT, CELL_VIEWPORT),
-                                            RMGUI_LAYOUT_NODE_KIND_SCROLL);
-    rmgui_layout_node_t body_node;
+    rmgui_layout_node_t node;
     rmgui_scroll_t scroll;
     size_t viewport_index = 0, body = 0;
 
-    if (run_probe() != 0) {
+    if (run_probe(&node) != 0) {
         note_diagnostic("the LAYOUT page's probe kernel refused its tree");
         return -1;
     }
@@ -502,23 +504,26 @@ static int build_body(int parent)
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    if (rmgui_layout_scroll_declare(&g.kernel, viewport.id, &scroll,
+    node_init(&node, node_id(TAG_EXHIBIT, CELL_VIEWPORT),
+              RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    if (rmgui_layout_scroll_declare(&g.kernel, node.id, &scroll,
                                     &page.viewport_scroll) != 0)
         return -1;
-    viewport.scroll = page.viewport_scroll;
-    viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
-    viewport.flex = 1;
-    viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    body_node = node_new(container_id(), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    body_node.gap = dpx(ROW_GAP);
-    body_node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (exhibit_node(&viewport, parent, CELL_VIEWPORT, &viewport_index) != 0 ||
-        node_append(&body_node, (int)viewport_index, &body) != 0 ||
-        add_overflow_section((int)body) != 0 ||
-        add_image_section((int)body) != 0 ||
-        add_grid_section((int)body) != 0 ||
-        add_bounds_section((int)body) != 0 ||
-        add_api_section((int)body) != 0)
+    node.scroll = page.viewport_scroll;
+    node.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    node.flex = 1;
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (exhibit_node(&node, parent, CELL_VIEWPORT, &viewport_index) != 0)
+        return -1;
+    node_init(&node, container_id(), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node.gap = dpx(ROW_GAP);
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&node, (int)viewport_index, &body) != 0 ||
+        add_overflow_section((int)body, &node) != 0 ||
+        add_image_section((int)body, &node) != 0 ||
+        add_grid_section((int)body, &node) != 0 ||
+        add_bounds_section((int)body, &node) != 0 ||
+        add_api_section((int)body, &node) != 0)
         return -1;
     return 0;
 }
@@ -709,9 +714,10 @@ static void paint_lines(rmgui_target_t *target, int prepare, const rmgui_layout_
                          i == 0 ? g.style.colors.text : g.style.colors.text_muted);
 }
 
-static void paint_assert(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
+static void paint_assert(rmgui_target_t *target, int prepare,
+                         const rmgui_layout_snapshot_node_t *node,
+                         char lines[][RMGUI_SHOWCASE_LINE_CAP])
 {
-    char lines[3][RMGUI_SHOWCASE_LINE_CAP];
     (void)snprintf(lines[0], sizeof lines[0], "%d px wide: %d", dpx(PROBE_WIDE_W),
                    page.probe_wide);
     (void)snprintf(lines[1], sizeof lines[1], "%d px wide: %d", dpx(BOX_W),
@@ -732,29 +738,30 @@ static rmgui_rect_t published_rect(size_t index)
 }
 
 /* The query API over the page's own kernel, as of this frame. */
-static void paint_api(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
+static void paint_api(rmgui_target_t *target, int prepare,
+                      const rmgui_layout_snapshot_node_t *node,
+                      char lines[][RMGUI_SHOWCASE_LINE_CAP],
+                      rmgui_layout_node_t *clip)
 {
-    char lines[API_LINES][RMGUI_SHOWCASE_LINE_CAP];
     const rmgui_layout_snapshot_t *snapshot = SHOW(rmgui_layout_snapshot)(&g.kernel);
     const rmgui_layout_snapshot_node_t *ellipsis = NULL;
-    rmgui_layout_node_t clip;
     rmgui_layout_links_t links;
     rmgui_rect_t bound[2];
     size_t index = 0;
     int i;
 
-    memset(lines, 0, sizeof lines);
+    memset(lines, 0, API_LINES * sizeof lines[0]);
     if (SHOW(rmgui_layout_find)(&g.kernel, node_id(TAG_EXHIBIT, CELL_TEXT_BOX),
                                 &index) == 0 &&
-        SHOW(rmgui_layout_node_get)(&g.kernel, index, &clip) == 0) {
+        SHOW(rmgui_layout_node_get)(&g.kernel, index, clip) == 0) {
         links = SHOW(rmgui_layout_links)(&g.kernel, index);
         (void)snprintf(lines[0], sizeof lines[0],
                        "find(CLIP box) -> node %zu; node_get: preferred_w %d, "
                        "overflow %s; links: parent %d, first_child %d, "
                        "next_sibling %d",
-                       index, clip.preferred_w,
+                       index, clip->preferred_w,
                        name_tail(named(OVERFLOW_NAMES, NAMES_COUNT(OVERFLOW_NAMES),
-                                       (int)clip.overflow),
+                                       (int)clip->overflow),
                                  OVERFLOW_PREFIX),
                        links.parent, links.first_child, links.next_sibling);
     }
@@ -793,6 +800,7 @@ static void layout_paint(rmgui_target_t *target, int prepare, size_t index, cons
 {
     rmgui_style_resolved_t rs;
     rmgui_layout_node_t held;
+    char lines[API_LINES][RMGUI_SHOWCASE_LINE_CAP];
 
     if (cell == CELL_VIEWPORT) {
         paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, page.viewport_scroll),
@@ -804,12 +812,16 @@ static void layout_paint(rmgui_target_t *target, int prepare, size_t index, cons
             return;
         rs.padding_x = dpx(DEMO_BUTTON_PAD_X);
         rs.padding_y = dpx(DEMO_BUTTON_PAD_Y);
+        if (rmgui_layout_node_get(&g.kernel, index, &held) != 0)
+            memset(&held, 0, sizeof held);
         showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
-                           node_declared(index).text);
+                           held.text);
         return;
     }
     if (cell >= CELL_SCROLL_TEXT && cell < CELL_SCROLL_TEXT + 3) {
-        showcase_rmgui_paint_paragraph(target, prepare, &g.font, node, node_declared(index).text,
+        if (rmgui_layout_node_get(&g.kernel, index, &held) != 0)
+            memset(&held, 0, sizeof held);
+        showcase_rmgui_paint_paragraph(target, prepare, &g.font, node, held.text,
                               body_px(), g.style.colors.text);
         return;
     }
@@ -823,15 +835,15 @@ static void layout_paint(rmgui_target_t *target, int prepare, size_t index, cons
     } else if (cell >= CELL_IMAGE && cell < CELL_IMAGE + 4) {
         paint_image(target, prepare, node, cell - CELL_IMAGE);
     } else if (cell >= CELL_GRID && cell < CELL_GRID + 4) {
-        char lines[1][RMGUI_SHOWCASE_LINE_CAP];
         (void)snprintf(lines[0], sizeof lines[0], "%d px", node->rect.w);
         paint_lines(target, prepare, node, lines, 1);
     } else if (cell == CELL_ASSERT) {
-        paint_assert(target, prepare, node);
+        paint_assert(target, prepare, node, lines);
     } else if (cell == CELL_API) {
-        paint_api(target, prepare, node);
+        paint_api(target, prepare, node, lines, &held);
     } else {
-        held = node_declared(index);
+        if (rmgui_layout_node_get(&g.kernel, index, &held) != 0)
+            memset(&held, 0, sizeof held);
         showcase_rmgui_paint_paragraph(target, prepare, &g.font, node, held.text != NULL ? held.text : "",
                               body_px(), g.style.colors.text);
     }

@@ -11,22 +11,22 @@
 /* One control node of a variable row. `kind` decides the painter; the role
  * decides what the pointer does with it. A track and a named value's cycle
  * are `elastic`: they fill what the fixed controls of their row leave. */
-static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t kind,
-                       int width, int elastic, role_kind_t role, int variable,
-                       int channel, size_t *out_index)
+static int add_control(rmgui_layout_node_t *node, int parent, unsigned tag_index,
+                       rmgui_layout_node_kind_t kind, int width, int elastic,
+                       role_kind_t role, int variable, int channel, size_t *out_index)
 {
-    rmgui_layout_node_t node = node_new(node_id(TAG_VAR_CONTROL, tag_index), kind);
     size_t index = 0;
-    node.preferred_w = width;
-    node.preferred_h = dpx(VAR_ROW_H);
+    node_init(node, node_id(TAG_VAR_CONTROL, tag_index), kind);
+    node->preferred_w = width;
+    node->preferred_h = dpx(VAR_ROW_H);
     if (elastic) {
-        node.flex = 1;
-        node.min_w = width;
+        node->flex = 1;
+        node->min_w = width;
     }
-    node.focusable = role == ROLE_VAR_STEP || role == ROLE_VAR_CYCLE ||
-                             role == ROLE_VAR_VALUE
-                         ? 1u : 0u;
-    if (node_append(&node, parent, &index) != 0)
+    node->focusable = role == ROLE_VAR_STEP || role == ROLE_VAR_CYCLE ||
+                              role == ROLE_VAR_VALUE
+                          ? 1u : 0u;
+    if (node_append(node, parent, &index) != 0)
         return -1;
     g.roles[index].role = role;
     g.roles[index].variable = variable;
@@ -52,13 +52,10 @@ static int add_control(int parent, unsigned tag_index, rmgui_layout_node_kind_t 
  * painted dim and labelled `* name`: the control still edits the declaration
  * (and the export carries it), but the page refuses to imply otherwise.
  */
-static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row,
+static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
+                            const rmgui_style_field_t *row,
                             const rmgui_style_snapshot_t *style)
 {
-    rmgui_layout_node_t line = node_new(node_id(TAG_VAR_ROW, (unsigned)slot),
-                              RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t controls = node_new(node_id(TAG_VAR_CONTROLS, (unsigned)slot),
-                                            RMGUI_LAYOUT_NODE_KIND_HBOX);
     rmgui_variable_t *var = &g.variables[slot];
     size_t line_index = 0;
     size_t label_index = 0;
@@ -84,11 +81,12 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
                    var->live ? "" : "* ", name);
     g.variable_rows[slot] = row;
 
-    line.gap = dpx(VAR_GAP);
-    line.preferred_h = dpx(VAR_ROW_H);
-    line.align = RMGUI_LAYOUT_ALIGN_CENTER;
-    line.main_align = SHOW(RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN);
-    if (node_append(&line, parent, &line_index) != 0)
+    node_init(node, node_id(TAG_VAR_ROW, (unsigned)slot), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node->gap = dpx(VAR_GAP);
+    node->preferred_h = dpx(VAR_ROW_H);
+    node->align = RMGUI_LAYOUT_ALIGN_CENTER;
+    node->main_align = SHOW(RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN);
+    if (node_append(node, parent, &line_index) != 0)
         return -1;
     g.variable_nodes[slot] = line_index;
 
@@ -104,11 +102,13 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     }
     g.variable_labels[slot] = label_index;
 
-    controls.gap = dpx(VAR_GAP);
-    controls.preferred_w = controls.min_w = dpx(VAR_CONTROLS_W);
-    controls.preferred_h = dpx(VAR_ROW_H);
-    controls.align = RMGUI_LAYOUT_ALIGN_CENTER;
-    if (node_append(&controls, (int)line_index, &controls_index) != 0)
+    node_init(node, node_id(TAG_VAR_CONTROLS, (unsigned)slot),
+              RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node->gap = dpx(VAR_GAP);
+    node->preferred_w = node->min_w = dpx(VAR_CONTROLS_W);
+    node->preferred_h = dpx(VAR_ROW_H);
+    node->align = RMGUI_LAYOUT_ALIGN_CENTER;
+    if (node_append(node, (int)line_index, &controls_index) != 0)
         return -1;
     box = (int)controls_index;
 
@@ -116,7 +116,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     case RMGUI_VAR_COLOR:
         for (channel = 0; channel < RMGUI_SHOWCASE_MAX_CHANNELS; ++channel) {
             size_t track = 0;
-            if (add_control(box, base + (unsigned)channel, RMGUI_LAYOUT_NODE_KIND_FIXED,
+            if (add_control(node, box, base + (unsigned)channel, RMGUI_LAYOUT_NODE_KIND_FIXED,
                             dpx(VAR_TRACK_MIN_W), 1, ROLE_VAR_TRACK, slot, channel,
                             &track) != 0)
                 return -1;
@@ -126,7 +126,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
         break;
     case RMGUI_VAR_SPRING:
     case RMGUI_VAR_TEXT_STYLE:
-        if (add_control(box, base + 5u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
+        if (add_control(node, box, base + 5u, RMGUI_LAYOUT_NODE_KIND_BUTTON,
                         dpx(VAR_TRACK_MIN_W), 1, ROLE_VAR_CYCLE, slot, 0, NULL) != 0)
             return -1;
         var->track_count = 0;
@@ -134,11 +134,11 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     case RMGUI_VAR_INT:
     default: {
         size_t track = 0;
-        if (add_control(box, base + 6u, RMGUI_LAYOUT_NODE_KIND_BUTTON, dpx(VAR_STEP_W), 0,
+        if (add_control(node, box, base + 6u, RMGUI_LAYOUT_NODE_KIND_BUTTON, dpx(VAR_STEP_W), 0,
                         ROLE_VAR_STEP, slot, -1, NULL) != 0 ||
-            add_control(box, base + 0u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_TRACK_MIN_W),
+            add_control(node, box, base + 0u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_TRACK_MIN_W),
                         1, ROLE_VAR_TRACK, slot, 0, &track) != 0 ||
-            add_control(box, base + 7u, RMGUI_LAYOUT_NODE_KIND_BUTTON, dpx(VAR_STEP_W), 0,
+            add_control(node, box, base + 7u, RMGUI_LAYOUT_NODE_KIND_BUTTON, dpx(VAR_STEP_W), 0,
                         ROLE_VAR_STEP, slot, 1, NULL) != 0)
             return -1;
         g.variable_tracks[slot][0] = track;
@@ -149,7 +149,7 @@ static int add_variable_row(int parent, int slot, const rmgui_style_field_t *row
     /* Node ids are (row, control) pairs: channels 0..3, the value entry 4,
      * the named-value cycle 5, the two metric steps 6 and 7. Distinct ids are
      * a kernel requirement, not a style. */
-    if (add_control(box, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_VALUE_W), 0,
+    if (add_control(node, box, base + 4u, RMGUI_LAYOUT_NODE_KIND_FIXED, dpx(VAR_VALUE_W), 0,
                     ROLE_VAR_VALUE, slot, 0, &value_index) != 0)
         return -1;
     g.variable_values[slot] = value_index;
@@ -195,25 +195,30 @@ static int child_min_w(const rmgui_layout_node_t *child)
  * Reading the arranged declaration keeps this honest: add a control to a row,
  * or a row to the column, and the minimum follows it with nothing to update.
  */
-static int inspector_min_w(size_t column_index)
+static int inspector_min_w(rmgui_layout_node_t *node, size_t column_index)
 {
     int row = rmgui_layout_links(&g.kernel, column_index).first_child;
     int widest = 0;
     for (; row >= 0; row = rmgui_layout_links(&g.kernel, (size_t)row).next_sibling) {
-        rmgui_layout_node_t line = node_declared((size_t)row);
         int child = rmgui_layout_links(&g.kernel, (size_t)row).first_child;
-        int total = line.pad_l + line.pad_r;
+        int total;
+        int gap;
         int children = 0;
-        if (line.kind != RMGUI_LAYOUT_NODE_KIND_HBOX)
+        if (rmgui_layout_node_get(&g.kernel, (size_t)row, node) != 0)
+            memset(node, 0, sizeof *node);
+        if (node->kind != RMGUI_LAYOUT_NODE_KIND_HBOX)
             continue;
+        total = node->pad_l + node->pad_r;
+        gap = node->gap;
         for (; child >= 0;
              child = rmgui_layout_links(&g.kernel, (size_t)child).next_sibling) {
-            rmgui_layout_node_t declared = node_declared((size_t)child);
-            total += child_min_w(&declared);
+            if (rmgui_layout_node_get(&g.kernel, (size_t)child, node) != 0)
+                memset(node, 0, sizeof *node);
+            total += child_min_w(node);
             ++children;
         }
         if (children > 1)
-            total += (children - 1) * line.gap;
+            total += (children - 1) * gap;
         if (total > widest)
             widest = total;
     }
@@ -353,27 +358,28 @@ static int window_min_h(int width)
 
 /* The group strip: one tab per group of the live page, each at its
  * measured width. */
-static int add_group_strip(int column, const rmgui_style_resolved_t *tab_rs)
+static int add_group_strip(rmgui_layout_node_t *node, int column,
+                           const rmgui_style_resolved_t *tab_rs)
 {
-    rmgui_layout_node_t strip = node_new(node_id(TAG_STRIP, 1u), RMGUI_LAYOUT_NODE_KIND_HBOX);
     size_t strip_index = 0;
     int groups = group_count_of(g.page);
     int group;
 
-    strip.gap = dpx(VAR_GAP);
-    strip.preferred_h = dpx(GROUP_TAB_H);
-    if (node_append(&strip, column, &strip_index) != 0)
+    node_init(node, node_id(TAG_STRIP, 1u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node->gap = dpx(VAR_GAP);
+    node->preferred_h = dpx(GROUP_TAB_H);
+    if (node_append(node, column, &strip_index) != 0)
         return -1;
     g.roles[strip_index].role = ROLE_GROUP_STRIP;
     for (group = 0; group < groups; ++group) {
-        rmgui_layout_node_t tab = node_new(node_id(TAG_GROUP_TAB, (unsigned)group),
-                                 RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
-        tab.preferred_w = rmgui_tab_measure(&g.font, tab_rs,
-                                            group_label_at(g.page, group)).w;
-        tab.preferred_h = dpx(GROUP_TAB_H);
-        tab.focusable = 1;
-        if (node_append(&tab, (int)strip_index, &index) != 0)
+        node_init(node, node_id(TAG_GROUP_TAB, (unsigned)group),
+                  RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+        node->preferred_w = rmgui_tab_measure(&g.font, tab_rs,
+                                             group_label_at(g.page, group)).w;
+        node->preferred_h = dpx(GROUP_TAB_H);
+        node->focusable = 1;
+        if (node_append(node, (int)strip_index, &index) != 0)
             return -1;
         g.roles[index].role = ROLE_GROUP_TAB;
         g.roles[index].page = group;
@@ -387,20 +393,19 @@ static int add_group_strip(int column, const rmgui_style_resolved_t *tab_rs)
  * the offset survives every rebuild), over a column of the tab's prose and
  * a column of its rows, whose index is returned in *rows.
  */
-static int add_list(int column, const char *prose, size_t *rows)
+static int add_list(rmgui_layout_node_t *node, int column, const char *prose,
+                    size_t *rows)
 {
-    rmgui_layout_node_t list = node_new(node_id(TAG_INSPECTOR, 1u), RMGUI_LAYOUT_NODE_KIND_SCROLL);
-    rmgui_layout_node_t content = node_new(node_id(TAG_INSPECTOR, 2u), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    rmgui_layout_node_t row_column = node_new(node_id(TAG_INSPECTOR, 3u), RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_scroll_t scroll;
     size_t list_index = 0;
     size_t content_index = 0;
     uint16_t handle = 0;
 
+    node_init(node, node_id(TAG_INSPECTOR, 1u), RMGUI_LAYOUT_NODE_KIND_SCROLL);
     memset(&scroll, 0, sizeof scroll);
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
-    if (rmgui_layout_scroll_declare(&g.kernel, list.id, &scroll, &handle) != 0)
+    if (rmgui_layout_scroll_declare(&g.kernel, node->id, &scroll, &handle) != 0)
         return -1;
     if (g.inspector_scroll_top) {
         rmgui_scroll_t *state = rmgui_layout_scroll_state(&g.kernel, handle);
@@ -409,24 +414,27 @@ static int add_list(int column, const char *prose, size_t *rows)
         state->offset_y = 0;
         g.inspector_scroll_top = 0;
     }
-    list.scroll = handle;
-    list.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
-    list.flex = 1;
-    list.preferred_h = 1;
-    list.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&list, column, &list_index) != 0)
+    node->scroll = handle;
+    node->overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    node->flex = 1;
+    node->preferred_h = 1;
+    node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(node, column, &list_index) != 0)
         return -1;
     g.roles[list_index].role = ROLE_SCROLLBAR;
     g.roles[list_index].specimen = -1;
     g.roles[list_index].slot = (int)handle;
 
-    content.gap = dpx(VAR_GAP);
-    content.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    row_column.gap = dpx(VAR_GAP);
-    row_column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&content, (int)list_index, &content_index) != 0 ||
-        add_paragraph((int)content_index, prose, -1, 1, dpx(INSPECTOR_TEXT_W), 0) != 0 ||
-        node_append(&row_column, (int)content_index, rows) != 0)
+    node_init(node, node_id(TAG_INSPECTOR, 2u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node->gap = dpx(VAR_GAP);
+    node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(node, (int)list_index, &content_index) != 0 ||
+        add_paragraph((int)content_index, prose, -1, 1, dpx(INSPECTOR_TEXT_W), 0) != 0)
+        return -1;
+    node_init(node, node_id(TAG_INSPECTOR, 3u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node->gap = dpx(VAR_GAP);
+    node->align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(node, (int)content_index, rows) != 0)
         return -1;
     g.inspector_scroll_node = list_index;
     g.inspector_scroll = handle;
@@ -436,10 +444,8 @@ static int add_list(int column, const char *prose, size_t *rows)
 
 /* An import request is an in-canvas action; the size is the host's current
  * device framebuffer and UI scale, recalculated when the tree rebuilds. */
-static int add_interface_import(int rows)
+static int add_interface_import(rmgui_layout_node_t *node, int rows)
 {
-    rmgui_layout_node_t button = node_new(node_id(TAG_ACTION, 4u),
-                                          RMGUI_LAYOUT_NODE_KIND_BUTTON);
     size_t index = 0;
     int slot = -1;
     const char *size = text_slot(&slot,
@@ -448,10 +454,11 @@ static int add_interface_import(int rows)
                                  (int)((int64_t)g.fb.width * 100 / g.scale_percent),
                                  (int)((int64_t)g.fb.height * 100 / g.scale_percent),
                                  g.scale_percent);
-    button.preferred_w = dpx(ACTION_W);
-    button.preferred_h = dpx(ACTION_H);
-    button.focusable = 1;
-    if (node_append(&button, rows, &index) != 0)
+    node_init(node, node_id(TAG_ACTION, 4u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    node->preferred_w = dpx(ACTION_W);
+    node->preferred_h = dpx(ACTION_H);
+    node->focusable = 1;
+    if (node_append(node, rows, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_IMPORT;
     return add_label(rows, size, slot, 1, dpx(ACTION_H), NULL);
@@ -459,25 +466,28 @@ static int add_interface_import(int rows)
 
 /* RESET reinstalls the loaded declaration; EXPORT writes the live one as
  * KDL and round-trips it. */
-static int add_actions(int column)
+static int add_actions(rmgui_layout_node_t *node, int column)
 {
-    rmgui_layout_node_t actions = node_new(node_id(TAG_ROW, 97u), RMGUI_LAYOUT_NODE_KIND_HBOX);
-    rmgui_layout_node_t reset = node_new(node_id(TAG_ACTION, 2u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
-    rmgui_layout_node_t export_button = node_new(node_id(TAG_ACTION, 3u),
-                                                 RMGUI_LAYOUT_NODE_KIND_BUTTON);
     size_t actions_index = 0;
     size_t index = 0;
 
-    actions.gap = dpx(VAR_GAP);
-    actions.preferred_h = dpx(ACTION_H);
-    reset.preferred_w = export_button.preferred_w = dpx(ACTION_W);
-    reset.preferred_h = export_button.preferred_h = dpx(ACTION_H);
-    reset.focusable = export_button.focusable = 1;
-    if (node_append(&actions, column, &actions_index) != 0 ||
-        node_append(&reset, (int)actions_index, &index) != 0)
+    node_init(node, node_id(TAG_ROW, 97u), RMGUI_LAYOUT_NODE_KIND_HBOX);
+    node->gap = dpx(VAR_GAP);
+    node->preferred_h = dpx(ACTION_H);
+    if (node_append(node, column, &actions_index) != 0)
+        return -1;
+    node_init(node, node_id(TAG_ACTION, 2u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    node->preferred_w = dpx(ACTION_W);
+    node->preferred_h = dpx(ACTION_H);
+    node->focusable = 1;
+    if (node_append(node, (int)actions_index, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_RESET;
-    if (node_append(&export_button, (int)actions_index, &index) != 0)
+    node_init(node, node_id(TAG_ACTION, 3u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    node->preferred_w = dpx(ACTION_W);
+    node->preferred_h = dpx(ACTION_H);
+    node->focusable = 1;
+    if (node_append(node, (int)actions_index, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_EXPORT;
     return 0;
@@ -499,9 +509,11 @@ static int add_actions(int column)
  */
 int add_inspector(int parent)
 {
-    const rmgui_style_field_t *fields[RMGUI_SHOWCASE_MAX_VARIABLES];
-    rmgui_layout_node_t column = node_new(node_id(TAG_INSPECTOR, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
-    rmgui_layout_node_t declared;
+    union {
+        const rmgui_style_field_t *fields[RMGUI_SHOWCASE_MAX_VARIABLES];
+        char message[RMGUI_SHOWCASE_MESSAGE_CAP];
+    } storage;
+    rmgui_layout_node_t node;
     rmgui_style_resolved_t tab_rs;
     size_t column_index = 0;
     size_t rows = 0;
@@ -511,29 +523,29 @@ int add_inspector(int parent)
     size_t i;
 
     if (total > RMGUI_SHOWCASE_MAX_VARIABLES) {
-        char message[RMGUI_SHOWCASE_MESSAGE_CAP];
-        (void)snprintf(message, sizeof message,
+        (void)snprintf(storage.message, sizeof storage.message,
                        "group %s has %zu schema fields, more than "
                        "RMGUI_SHOWCASE_MAX_VARIABLES=%d rows",
                        group_label_of(g.group), total,
                        (int)RMGUI_SHOWCASE_MAX_VARIABLES);
-        note_diagnostic(message);
+        note_diagnostic(storage.message);
         return -1;
     }
-    (void)group_fields(g.page, g.group, fields, RMGUI_SHOWCASE_MAX_VARIABLES);
+    (void)group_fields(g.page, g.group, storage.fields, RMGUI_SHOWCASE_MAX_VARIABLES);
     g.group_field_count = (int)total;
     if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab_rs) != 0)
         return -1;
 
-    column.gap = dpx(VAR_GAP);
-    column.flex = 1;
-    column.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&column, parent, &column_index) != 0)
+    node_init(&node, node_id(TAG_INSPECTOR, 0), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node.gap = dpx(VAR_GAP);
+    node.flex = 1;
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&node, parent, &column_index) != 0)
         return -1;
     g.roles[column_index].role = ROLE_INSPECTOR;
     g.inspector_node = column_index;
-    if (add_group_strip((int)column_index, &tab_rs) != 0 ||
-        add_list((int)column_index,
+    if (add_group_strip(&node, (int)column_index, &tab_rs) != 0 ||
+        add_list(&node, (int)column_index,
                  interface ? INTERFACE_PROSE
                            : text_slot(NULL, GROUP_PROSE_FMT,
                                        group_label_of(g.group), total,
@@ -542,25 +554,26 @@ int add_inspector(int parent)
         return -1;
     if (interface) {
         if (settings_choices_build((int)rows) != 0 ||
-            add_interface_import((int)rows) != 0)
+            add_interface_import(&node, (int)rows) != 0)
             return -1;
     } else {
         for (i = 0; i < total; ++i) {
-            if (add_variable_row((int)rows, (int)i, fields[i], &g.style) != 0)
+            if (add_variable_row(&node, (int)rows, (int)i, storage.fields[i], &g.style) != 0)
                 return -1;
             g.variable_count = (int)i + 1;
         }
     }
-    if (add_actions((int)column_index) != 0)
+    if (add_actions(&node, (int)column_index) != 0)
         return -1;
 
-    minimum = inspector_min_w(rows) + RMGUI_SCROLL_BAR_WIDTH;
-    declared = node_declared(column_index);
-    declared.min_w = window_min_w(&tab_rs);
-    if (minimum > declared.min_w)
-        declared.min_w = minimum;
-    declared.min_h = window_min_h(declared.min_w);
-    return rmgui_layout_update(&g.kernel, column_index, &declared);
+    minimum = inspector_min_w(&node, rows) + RMGUI_SCROLL_BAR_WIDTH;
+    if (rmgui_layout_node_get(&g.kernel, column_index, &node) != 0)
+        return -1;
+    node.min_w = window_min_w(&tab_rs);
+    if (minimum > node.min_w)
+        node.min_w = minimum;
+    node.min_h = window_min_h(node.min_w);
+    return rmgui_layout_update(&g.kernel, column_index, &node);
 }
 
 rmgui_scroll_t *inspector_scroll_state(void)

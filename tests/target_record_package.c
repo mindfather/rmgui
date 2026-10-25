@@ -25,7 +25,7 @@ static void paint(rmgui_target_t *target, const rmgui_fb_t *source)
     rmgui_draw_pixel_to(target, 3, 2, (rmgui_color_t){31, 43, 59, 255});
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     rmgui_fb_t direct = {0}, cpu = {0}, replay = {0};
     unsigned char source_bytes[] = {1, 2, 3, 4, 211, 197, 181, 163};
@@ -40,6 +40,7 @@ int main(void)
     const unsigned char corner[] = {31, 43, 59, 255};
     unsigned char before[4 * 3 * RMGUI_FB_BYTES_PER_PIXEL];
     int result = 1;
+    uint64_t digest = UINT64_C(1469598103934665603);
 
     if (rmgui_abi_version() != RMGUI_ABI_VERSION ||
         strcmp(rmgui_version(), RMGUI_VERSION_STRING) != 0 ||
@@ -75,15 +76,20 @@ int main(void)
         rmgui_target_submit(&stream, &replay, NULL, 0) != RMGUI_TARGET_STATE)
         goto done;
     result = 0;
+    for (size_t i = 0; i < sizeof before; ++i)
+        digest = (digest ^ replay.pixels[i]) * UINT64_C(1099511628211);
 
 done:
     rmgui_target_discard(&stream);
     rmgui_fb_free(&replay);
     rmgui_fb_free(&cpu);
     rmgui_fb_free(&direct);
-    printf("installed record consumer ABI=%d sizeof_fb=%zu sizeof_command=%zu "
-        "legacy_CPU=explicit_CPU=record_replay %s\n",
-        RMGUI_ABI_VERSION, sizeof(rmgui_fb_t), sizeof(rmgui_draw_command_t),
-        result == 0 ? "PASS" : "FAIL");
+    if (argc == 2 && strcmp(argv[1], "--digest") == 0)
+        printf("record-consumer rgba=%016llx\n", (unsigned long long)digest);
+    else
+        printf("installed record consumer ABI=%d sizeof_fb=%zu sizeof_command=%zu "
+            "legacy_CPU=explicit_CPU=record_replay %s\n",
+            RMGUI_ABI_VERSION, sizeof(rmgui_fb_t), sizeof(rmgui_draw_command_t),
+            result == 0 ? "PASS" : "FAIL");
     return result;
 }

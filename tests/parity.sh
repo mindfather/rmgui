@@ -9,7 +9,7 @@ set -eu
 
 [ "$#" -eq 2 ] || { echo "usage: parity.sh <reference-dir> <candidate-dir>" >&2; exit 2; }
 for run in builtin fixture; do
-    cmp "$1/sheet-$run.raw" "$2/sheet-$run.raw" || {
+    cmp "$1/sheet-$run.raw.gz" "$2/sheet-$run.raw.gz" || {
         echo "parity: FAIL the $run sheet of $2 differs from $1" >&2
         exit 1
     }

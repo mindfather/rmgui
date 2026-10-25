@@ -306,14 +306,7 @@ static int add_modal(void)
 
 static int build_overlay(int parent)
 {
-    rmgui_layout_node_t readout =
-        node_new(node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t canvas =
-        node_new(node_id(TAG_EXHIBIT, CELL_CANVAS), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t corner =
-        node_new(node_id(TAG_EXHIBIT, CELL_CORNER_CANVAS), RMGUI_LAYOUT_NODE_KIND_FIXED);
-    rmgui_layout_node_t column =
-        node_new(node_id(TAG_EXHIBIT, CONTAINER_BASE + 6u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    rmgui_layout_node_t node;
     size_t row = 0;
     size_t canvases = 0;
 
@@ -339,23 +332,33 @@ static int build_overlay(int parent)
         add_button((int)row, CELL_TOOLTIP_ANCHOR) != 0)
         return -1;
 
-    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) +
-                          dpx(OVERLAY_PAD);
-    if (add_cell(&readout, parent, CELL_READOUT) != 0 ||
+    node_init(&node, node_id(TAG_EXHIBIT, CELL_READOUT), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    node.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px()) +
+                       dpx(OVERLAY_PAD);
+    if (add_cell(&node, parent, CELL_READOUT) != 0 ||
         add_spacer(parent, 3u) != 0)
         return -1;
 
     /* The bottom row sits on the sheet's bottom edge: no room below it. The
      * corner canvas is its lowest cell. */
-    canvas.preferred_w = corner.preferred_w = dpx(CANVAS_W);
-    canvas.preferred_h = corner.preferred_h = dpx(CANVAS_H);
-    canvas.focusable = corner.focusable = 1;
-    column.gap = dpx(MARGIN);
     if (add_row(parent, 4u, RMGUI_LAYOUT_ALIGN_END, &row) != 0 ||
-        add_button((int)row, CELL_PLACE_BELOW) != 0 || add_spacer((int)row, 5u) != 0 ||
-        node_append(&column, (int)row, &canvases) != 0 ||
-        add_cell(&canvas, (int)canvases, CELL_CANVAS) != 0 ||
-        add_cell(&corner, (int)canvases, CELL_CORNER_CANVAS) != 0)
+        add_button((int)row, CELL_PLACE_BELOW) != 0 || add_spacer((int)row, 5u) != 0)
+        return -1;
+    node_init(&node, node_id(TAG_EXHIBIT, CONTAINER_BASE + 6u), RMGUI_LAYOUT_NODE_KIND_VBOX);
+    node.gap = dpx(MARGIN);
+    if (node_append(&node, (int)row, &canvases) != 0)
+        return -1;
+    node_init(&node, node_id(TAG_EXHIBIT, CELL_CANVAS), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    node.preferred_w = dpx(CANVAS_W);
+    node.preferred_h = dpx(CANVAS_H);
+    node.focusable = 1;
+    if (add_cell(&node, (int)canvases, CELL_CANVAS) != 0)
+        return -1;
+    node_init(&node, node_id(TAG_EXHIBIT, CELL_CORNER_CANVAS), RMGUI_LAYOUT_NODE_KIND_FIXED);
+    node.preferred_w = dpx(CANVAS_W);
+    node.preferred_h = dpx(CANVAS_H);
+    node.focusable = 1;
+    if (add_cell(&node, (int)canvases, CELL_CORNER_CANVAS) != 0)
         return -1;
 
     /* Declared in z-order: the modal covers everything the page opened. */
@@ -478,11 +481,10 @@ static void paint_line(rmgui_target_t *target, int prepare, const rmgui_layout_s
 }
 
 static void paint_box(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
-                      rmgui_style_class_t class_id)
+                      rmgui_style_class_t class_id, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs;
-    if (resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
-        showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
+    if (resolve(class_id, RMGUI_STYLE_STATE_NORMAL, rs) == 0)
+        showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, rs);
 }
 
 /* The published layers, the front scope, and what the library's hit test
@@ -547,7 +549,7 @@ static void paint_gap(rmgui_target_t *target, int prepare, const rmgui_layout_sn
                       const rmgui_layout_snapshot_node_t *node, rmgui_rect_t r,
                       int placed, char *field, size_t cap)
 {
-    char line[RMGUI_SHOWCASE_LINE_CAP];
+    char line[RMGUI_SHOWCASE_LABEL_CAP];
     int gap;
 
     (void)snprintf(field, cap, "gap=-");
@@ -579,7 +581,8 @@ static int corner_expected(int point, int size, int start, int end)
  * side it was arranged on (or where the pointer put it) and, when anchored,
  * the gap the kernel left against RMGUI_LAYOUT_OVERLAY_GAP. */
 static void paint_popup(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_t *s,
-                        const rmgui_layout_snapshot_node_t *node, size_t index)
+                        const rmgui_layout_snapshot_node_t *node, size_t index,
+                        rmgui_style_resolved_t *rs)
 {
     char line[RMGUI_SHOWCASE_LINE_CAP];
     int layer = layer_of(s, index);
@@ -589,7 +592,7 @@ static void paint_popup(rmgui_target_t *target, int prepare, const rmgui_layout_
     int moved = 0;
     char gap[16];
 
-    paint_box(target, prepare, node, RMGUI_STYLE_CLASS_CONTEXT_MENU);
+    paint_box(target, prepare, node, RMGUI_STYLE_CLASS_CONTEXT_MENU, rs);
     (void)snprintf(line, sizeof line, "%s layer, node %u",
                    layer < 0 ? "?" : mode_label(s->overlay_layers[layer].mode),
                    (unsigned)index);
@@ -652,21 +655,21 @@ static void paint_popup(rmgui_target_t *target, int prepare, const rmgui_layout_
 
 /* A canvas: a click on it opens the popup at the placement it is named for,
  * and the click is marked while that popup is open. */
-static void paint_canvas(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_canvas(rmgui_target_t *target, int prepare,
+    const rmgui_layout_snapshot_node_t *node, int cell, rmgui_style_resolved_t *rs)
 {
     const char *const *text = CANVAS_TEXT[cell - CELL_CANVAS];
-    rmgui_style_resolved_t rs;
 
-    if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
+    if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, rs) != 0)
         return;
-    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, rs);
     if (ov.canvas_focused[cell - CELL_CANVAS]) {
         /* The focus ring: a one-pixel border, no fill, one pixel inside. */
-        rs.background = (rmgui_color_t){0, 0, 0, 0};
-        rs.border = g.style.colors.focus;
-        rs.border_width = 1;
-        rs.skin = NULL;
-        showcase_rmgui_paint_box_clipped(target, prepare, inset(node->rect, 1), node->clip, &rs);
+        rs->background = (rmgui_color_t){0, 0, 0, 0};
+        rs->border = g.style.colors.focus;
+        rs->border_width = 1;
+        rs->skin = NULL;
+        showcase_rmgui_paint_box_clipped(target, prepare, inset(node->rect, 1), node->clip, rs);
     }
     paint_line(target, prepare, node, 0, text[0], 0);
     paint_line(target, prepare, node, 1, text[1], 0);
@@ -701,16 +704,16 @@ static void paint_cell(rmgui_target_t *target, int prepare, size_t index, const 
     switch (cell) {
     case CELL_CANVAS:
     case CELL_CORNER_CANVAS:
-        paint_canvas(target, prepare, node, cell);
+        paint_canvas(target, prepare, node, cell, &rs);
         break;
     case CELL_READOUT:
         paint_readout(target, prepare, s, node);
         break;
     case CELL_POPUP:
-        paint_popup(target, prepare, s, node, index);
+        paint_popup(target, prepare, s, node, index, &rs);
         break;
     case CELL_TOOLTIP:
-        paint_box(target, prepare, node, RMGUI_STYLE_CLASS_CONTEXT_MENU);
+        paint_box(target, prepare, node, RMGUI_STYLE_CLASS_CONTEXT_MENU, &rs);
         break;
     case CELL_SCRIM:
         if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
@@ -722,7 +725,7 @@ static void paint_cell(rmgui_target_t *target, int prepare, size_t index, const 
     case CELL_DIALOG: {
         char line[96];
         int layer = layer_of(s, index);
-        paint_box(target, prepare, node, RMGUI_STYLE_CLASS_WINDOW);
+        paint_box(target, prepare, node, RMGUI_STYLE_CLASS_WINDOW, &rs);
         (void)snprintf(line, sizeof line, "%s layer: it holds the input",
                        layer < 0 ? "?" : mode_label(s->overlay_layers[layer].mode));
         showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip,

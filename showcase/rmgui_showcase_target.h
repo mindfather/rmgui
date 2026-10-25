@@ -151,11 +151,11 @@ static inline rmgui_field_layout_t show_local_field(const rmgui_target_t *target
     return local;
 }
 
-static inline rmgui_window_frame_window_t show_local_window(const rmgui_target_t *target,
-    const rmgui_window_frame_window_t *window)
+static inline void show_local_window(rmgui_window_frame_window_t *local,
+    const rmgui_target_t *target, const rmgui_window_frame_window_t *window)
 {
-    rmgui_window_frame_window_t local = *window;
-#define SHOW_LOCAL_WINDOW_RECT(member) local.member = show_local_rect(target, local.member)
+    *local = *window;
+#define SHOW_LOCAL_WINDOW_RECT(member) local->member = show_local_rect(target, local->member)
     SHOW_LOCAL_WINDOW_RECT(frame);
     SHOW_LOCAL_WINDOW_RECT(frame_inner);
     SHOW_LOCAL_WINDOW_RECT(title);
@@ -178,7 +178,6 @@ static inline rmgui_window_frame_window_t show_local_window(const rmgui_target_t
     SHOW_LOCAL_WINDOW_RECT(resize_r);
     SHOW_LOCAL_WINDOW_RECT(resize_b);
 #undef SHOW_LOCAL_WINDOW_RECT
-    return local;
 }
 /* Capture the enlarged insertion spans at the sizes emitted by LAND painting. */
 static inline int showcase_prepare_landing(rmgui_font_t *font, rmgui_target_t *target,
@@ -753,6 +752,7 @@ static inline void showcase_rmgui_backdrop_tile(rmgui_target_t *target, int prep
         return;
     }
     exhibit("rmgui_backdrop_tile_to");
+    exhibit("rmgui_backdrop_tile_shaped_to");
     rmgui_backdrop_tile_to(target, show_local_rect(target, rect), tile, offset_x, offset_y, mode);
 }
 
@@ -893,7 +893,8 @@ static inline void showcase_rmgui_window_frame_paint(rmgui_target_t *target, int
     }
     exhibit("rmgui_window_frame_paint_to");
     if (window != NULL && target->kind == RMGUI_TARGET_RECORD) {
-        rmgui_window_frame_window_t local = show_local_window(target, window);
+        rmgui_window_frame_window_t local;
+        show_local_window(&local, target, window);
         rmgui_window_frame_paint_to(target, font, rs, &local, show_scope_clip(target, clip), title, self);
     } else rmgui_window_frame_paint_to(target, font, rs, window, clip, title, self);
 }
@@ -1179,8 +1180,11 @@ static inline void showcase_rmgui_window_frame_paint_shadow(rmgui_target_t *targ
         return;
     }
     exhibit("rmgui_window_frame_paint_shadow_to");
+    if (rs != NULL && window != NULL && rs->shadow.a && rs->skin == NULL)
+        exhibit("rmgui_draw_frame_shadow_to");
     if (window != NULL && target->kind == RMGUI_TARGET_RECORD) {
-        rmgui_window_frame_window_t local = show_local_window(target, window);
+        rmgui_window_frame_window_t local;
+        show_local_window(&local, target, window);
         rmgui_window_frame_paint_shadow_to(target, rs, &local, show_scope_clip(target, clip));
     } else rmgui_window_frame_paint_shadow_to(target, rs, window, clip);
 }

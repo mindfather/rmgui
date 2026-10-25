@@ -110,10 +110,11 @@ static int add_demo_child(int parent, const char *text, int preferred_w,
     /* Ids come off one running counter: a per-demo arithmetic scheme collides
      * the moment two demonstrations have different child counts, and the
      * kernel refuses a duplicate id (as it should). */
-    rmgui_layout_node_t child = node_new(node_id(TAG_DEMO, g.demo_serial++),
-                               role == ROLE_DEMO_BUTTON ? RMGUI_LAYOUT_NODE_KIND_BUTTON
-                                                        : RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+    rmgui_layout_node_t child;
     size_t index = 0;
+    node_init(&child, node_id(TAG_DEMO, g.demo_serial++),
+              role == ROLE_DEMO_BUTTON ? RMGUI_LAYOUT_NODE_KIND_BUTTON
+                                       : RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
     child.text = text;
     child.font_px = body_px();
     child.preferred_w = preferred_w;
@@ -161,8 +162,6 @@ static int declare_cell_scroll(rmgui_layout_node_t *cell)
 static int add_kernel_demo(int parent, int demo_index)
 {
     const kernel_demo_t *demo = &KERNEL_DEMOS[demo_index];
-    rmgui_layout_node_t group = node_new(node_id(TAG_ROW, (unsigned)demo_index),
-                               RMGUI_LAYOUT_NODE_KIND_VBOX);
     rmgui_layout_node_t cell;
     size_t group_index = 0;
     size_t cell_index = 0;
@@ -173,9 +172,11 @@ static int add_kernel_demo(int parent, int demo_index)
 
     if (slot >= RMGUI_SHOWCASE_MAX_SPECIMENS)
         return -1;
-    group.gap = dpx(2);
-    group.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&group, parent, &group_index) != 0)
+    node_init(&cell, node_id(TAG_ROW, (unsigned)demo_index),
+              RMGUI_LAYOUT_NODE_KIND_VBOX);
+    cell.gap = dpx(2);
+    cell.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&cell, parent, &group_index) != 0)
         return -1;
     /* The caption names the kind the kernel holds for the cell, so its text
      * is written once the cell is declared; the node borrows the slot until
@@ -185,8 +186,8 @@ static int add_kernel_demo(int parent, int demo_index)
         add_paragraph((int)group_index, caption, caption_slot, 0, 0, 0) != 0)
         return -1;
 
-    cell = node_new(node_id(TAG_CELL, 128u + (unsigned)demo_index),
-                    demo->kind);
+    node_init(&cell, node_id(TAG_CELL, 128u + (unsigned)demo_index),
+              demo->kind);
     cell.preferred_h = dpx(demo->height);
     cell.pad_l = cell.pad_t = cell.pad_r = cell.pad_b = dpx(KERNEL_PAD);
     cell.gap = dpx(MARGIN);
@@ -250,9 +251,11 @@ static int add_kernel_demo(int parent, int demo_index)
     }
     if (node_append(&cell, (int)group_index, &cell_index) != 0)
         return -1;
+    if (rmgui_layout_node_get(&g.kernel, cell_index, &cell) != 0)
+        memset(&cell, 0, sizeof cell);
     (void)snprintf(g.text[caption_slot], sizeof g.text[caption_slot], "%s: %s",
                    shown(NODE_KIND_NAMES, NAMES_COUNT(NODE_KIND_NAMES),
-                         (int)node_declared(cell_index).kind, KIND_PREFIX),
+                         (int)cell.kind, KIND_PREFIX),
                    demo->caption);
 
     /* The cell is a specimen too: its frame is painted from the declaration,
@@ -309,16 +312,18 @@ static int add_kernel_demo(int parent, int demo_index)
             RMGUI_LAYOUT_MAIN_ALIGN_START, RMGUI_LAYOUT_MAIN_ALIGN_CENTER, RMGUI_LAYOUT_MAIN_ALIGN_END,
             RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN};
         for (i = 0; i < 4; ++i) {
-            rmgui_layout_node_t row = node_new(node_id(TAG_INNER,
-                                             (unsigned)(demo_index * 16 + i)),
-                                     RMGUI_LAYOUT_NODE_KIND_HBOX);
+            node_init(&cell, node_id(TAG_INNER,
+                                    (unsigned)(demo_index * 16 + i)),
+                      RMGUI_LAYOUT_NODE_KIND_HBOX);
             size_t row_index = 0;
             int child_index;
-            row.main_align = POLICIES[i];
-            row.gap = dpx(4);
-            row.preferred_h = dpx(JUSTIFY_ROW_H);
-            if (node_append(&row, (int)cell_index, &row_index) != 0)
+            cell.main_align = POLICIES[i];
+            cell.gap = dpx(4);
+            cell.preferred_h = dpx(JUSTIFY_ROW_H);
+            if (node_append(&cell, (int)cell_index, &row_index) != 0)
                 return -1;
+            if (rmgui_layout_node_get(&g.kernel, row_index, &cell) != 0)
+                memset(&cell, 0, sizeof cell);
             /* The first child is the row's caption: the policy the kernel
              * holds for the row, at its intrinsic width. */
             for (child_index = 0; child_index < 3; ++child_index) {
@@ -327,7 +332,7 @@ static int add_kernel_demo(int parent, int demo_index)
                 const char *text =
                     child_index == 0
                         ? shown(MAIN_ALIGN_NAMES, NAMES_COUNT(MAIN_ALIGN_NAMES),
-                                (int)node_declared(row_index).main_align,
+                                (int)cell.main_align,
                                 sizeof "RMGUI_LAYOUT_MAIN_ALIGN_" - 1u)
                         : DEMO_CHILDREN[child_index];
                 if (add_demo_child((int)row_index, text,
@@ -348,17 +353,19 @@ static int add_kernel_demo(int parent, int demo_index)
         static const rmgui_layout_align_t POLICIES[4] = {
             RMGUI_LAYOUT_ALIGN_START, RMGUI_LAYOUT_ALIGN_CENTER, RMGUI_LAYOUT_ALIGN_END, RMGUI_LAYOUT_ALIGN_STRETCH};
         for (i = 0; i < 4; ++i) {
-            rmgui_layout_node_t column = node_new(
-                node_id(TAG_INNER, 64u + (unsigned)(demo_index * 16 + i)),
-                RMGUI_LAYOUT_NODE_KIND_VBOX);
+            node_init(&cell,
+                      node_id(TAG_INNER, 64u + (unsigned)(demo_index * 16 + i)),
+                      RMGUI_LAYOUT_NODE_KIND_VBOX);
             size_t column_index = 0;
             int child_index;
             char name[PROBE_NAME_CAP];
-            column.align = POLICIES[i];
-            column.gap = dpx(2);
-            column.flex = 1;
-            if (node_append(&column, (int)cell_index, &column_index) != 0)
+            cell.align = POLICIES[i];
+            cell.gap = dpx(2);
+            cell.flex = 1;
+            if (node_append(&cell, (int)cell_index, &column_index) != 0)
                 return -1;
+            if (rmgui_layout_node_get(&g.kernel, column_index, &cell) != 0)
+                memset(&cell, 0, sizeof cell);
             /* A wide child named after the column's policy as the kernel
              * holds it, over a thin one, so the policy shows in the gap. */
             for (child_index = 0; child_index < 2; ++child_index) {
@@ -366,7 +373,7 @@ static int add_kernel_demo(int parent, int demo_index)
                 const char *text =
                     child_index == 0
                         ? shown(LAYOUT_ALIGN_NAMES, NAMES_COUNT(LAYOUT_ALIGN_NAMES),
-                                (int)node_declared(column_index).align,
+                                (int)cell.align,
                                 sizeof "RMGUI_LAYOUT_ALIGN_" - 1u)
                         : "x";
                 if (add_demo_child((int)column_index, text, 0, dpx(20), 0,
@@ -434,7 +441,7 @@ static int add_kernel_demo(int parent, int demo_index)
             return -1;
         g.roles[cell_index].role = ROLE_SCROLLBAR;
         g.roles[cell_index].specimen = slot;
-        g.roles[cell_index].slot = (int)node_declared(cell_index).scroll;
+        g.roles[cell_index].slot = (int)cell.scroll;
         return add_probe(demo_index, "child0", child);
     }
     case DEMO_LAYER: {
@@ -442,17 +449,17 @@ static int add_kernel_demo(int parent, int demo_index)
          * the OVERLAY page's subject: one declared here would be published
          * above the Settings window, and a POPUP one would become the scope
          * of hit testing and focus for the whole page. */
-        rmgui_layout_node_t child = node_new(node_id(TAG_INNER, 210u),
-                                             RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
+        node_init(&cell, node_id(TAG_INNER, 210u),
+                  RMGUI_LAYOUT_NODE_KIND_SELECTABLE);
         size_t index = 0;
-        child.text = "an aligned child";
-        child.font_px = body_px();
-        child.preferred_w = dpx(148);
-        child.preferred_h = dpx(20);
-        child.align_h = RMGUI_LAYOUT_ALIGN_END;
-        child.align_v = RMGUI_LAYOUT_ALIGN_START;
-        child.pad_l = child.pad_r = dpx(6);
-        if (node_append(&child, (int)cell_index, &index) != 0)
+        cell.text = "an aligned child";
+        cell.font_px = body_px();
+        cell.preferred_w = dpx(148);
+        cell.preferred_h = dpx(20);
+        cell.align_h = RMGUI_LAYOUT_ALIGN_END;
+        cell.align_v = RMGUI_LAYOUT_ALIGN_START;
+        cell.pad_l = cell.pad_r = dpx(6);
+        if (node_append(&cell, (int)cell_index, &index) != 0)
             return -1;
         g.roles[index].role = ROLE_DEMO_BOX;
         return add_probe(demo_index, "child0", index);
@@ -522,8 +529,9 @@ static pointer_probe_t probe_pointer(void)
 /* The probe's readout cell: two lines under the demonstrations. */
 static int add_pointer_probe(int sheet)
 {
-    rmgui_layout_node_t cell = node_new(node_id(TAG_EXHIBIT, 0u),
-                                        RMGUI_LAYOUT_NODE_KIND_FIXED);
+    rmgui_layout_node_t cell;
+    node_init(&cell, node_id(TAG_EXHIBIT, 0u),
+              RMGUI_LAYOUT_NODE_KIND_FIXED);
     cell.preferred_h = 2 * rmgui_font_line_height(body_px()) + 2 * dpx(KERNEL_PAD);
     return exhibit_node(&cell, sheet, 0, NULL);
 }
@@ -590,8 +598,7 @@ static const char *pointer_probe_line(int index)
 
 int add_kernel_body(int sheet)
 {
-    rmgui_layout_node_t viewport = node_new(node_id(TAG_ROWS, 2u), RMGUI_LAYOUT_NODE_KIND_SCROLL);
-    rmgui_layout_node_t grid_node = node_new(node_id(TAG_ROWS, 1u), RMGUI_LAYOUT_NODE_KIND_GRID);
+    rmgui_layout_node_t node;
     rmgui_layout_grid_t grid;
     rmgui_scroll_t scroll;
     uint16_t handle = 0;
@@ -631,18 +638,20 @@ int add_kernel_body(int sheet)
         note_diagnostic("the kernel page's scroll viewport was refused");
         return -1;
     }
-    viewport.scroll = scroll_handle;
-    viewport.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
-    viewport.flex = 1;
-    viewport.min_h = 0;
-    viewport.align = RMGUI_LAYOUT_ALIGN_STRETCH;
-    if (node_append(&viewport, sheet, &viewport_index) != 0)
+    node_init(&node, node_id(TAG_ROWS, 2u), RMGUI_LAYOUT_NODE_KIND_SCROLL);
+    node.scroll = scroll_handle;
+    node.overflow = RMGUI_LAYOUT_OVERFLOW_SCROLL_Y;
+    node.flex = 1;
+    node.min_h = 0;
+    node.align = RMGUI_LAYOUT_ALIGN_STRETCH;
+    if (node_append(&node, sheet, &viewport_index) != 0)
         return -1;
     g.roles[viewport_index].role = ROLE_SCROLLBAR;
     g.roles[viewport_index].specimen = -1;
     g.roles[viewport_index].slot = (int)scroll_handle;
-    grid_node.grid = handle;
-    if (node_append(&grid_node, (int)viewport_index, &grid_index) != 0)
+    node_init(&node, node_id(TAG_ROWS, 1u), RMGUI_LAYOUT_NODE_KIND_GRID);
+    node.grid = handle;
+    if (node_append(&node, (int)viewport_index, &grid_index) != 0)
         return -1;
     for (i = 0; i < KERNEL_DEMO_COUNT; ++i) {
         if (add_kernel_demo((int)grid_index, i) == 0)

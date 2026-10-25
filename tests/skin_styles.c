@@ -73,6 +73,21 @@ int __real_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
 int __wrap_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
     rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
     rmgui_rect_t, rmgui_rect_t, int, int);
+int __real_rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
+int __wrap_rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
+int __wrap_rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part, rmgui_style_states_t states,
+    rmgui_rect_t dst, rmgui_rect_t clip, int ox, int oy)
+{
+    if (fb != NULL && fb->kind == RMGUI_TARGET_CPU)
+        return __wrap_rmgui_skin_paint(fb->destination.cpu, rs, target, part,
+                                      states, dst, clip, ox, oy);
+    return __real_rmgui_skin_paint_to(fb, rs, target, part, states, dst, clip, ox, oy);
+}
 static uint32_t rect_hash(const rmgui_fb_t *fb, rmgui_rect_t r)
 {
     uint32_t h = 2166136261u;

@@ -123,7 +123,7 @@ RMGUI_PRIVATE_HEADERS = \
 RMGUI_PRIVATE_HEADERS += rmgui/core/image_fill_internal.h
 RMGUI_PRIVATE_HEADERS += rmgui/core/draw_internal.h \
                          rmgui/effects/backdrop_internal.h rmgui/gpu/target_clip.h \
-                         rmgui/gpu/target_shade.h
+                         rmgui/gpu/target_shade.h rmgui/gpu/target_substream_internal.h
 
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_sokol_glsl430_300es.h \
                          rmgui/gpu/gpu_sokol_glsl410_300es.h

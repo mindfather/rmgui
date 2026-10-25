@@ -38,6 +38,7 @@ fail() {
 rm -rf "$out"
 mkdir -p "$out"
 
+
 # run <name> <harness arguments>...: receipt-<name>.txt and .logical
 run() {
     name=$1
@@ -47,6 +48,7 @@ run() {
         cat "$out/receipt-$name.txt"
         return 1
     fi
+    gzip -n "$out/sheet-$name.raw" || return 1
     sed -e 's/target=[a-z]*/target=<target>/' -e "s|$out/|<out>/|g" \
         "$out/receipt-$name.txt" > "$out/receipt-$name.logical"
 }
@@ -65,17 +67,17 @@ grep -q "state_sets=$state_sets\$" "$out/receipt-builtin.txt" ||
 
 run builtin-again --sheet "$out/sheet-builtin-again.raw" ||
     fail "second builtin run"
-cmp -s "$out/sheet-builtin.raw" "$out/sheet-builtin-again.raw" ||
+cmp -s "$out/sheet-builtin.raw.gz" "$out/sheet-builtin-again.raw.gz" ||
     fail "T5 two processes rendering the same declaration produced different sheets"
 
 run fixture --style "$fixture" --sheet "$out/sheet-fixture.raw" ||
     fail "installed-declaration conformance (expectations must re-derive, not pin builtin values)"
 grep '^rmgui-conformance: \(T[0-9]\|PASS\)' "$out/receipt-fixture.txt"
-if cmp -s "$out/sheet-builtin.raw" "$out/sheet-fixture.raw"; then
+if cmp -s "$out/sheet-builtin.raw.gz" "$out/sheet-fixture.raw.gz"; then
     fail "the fixture declaration rendered the same bytes as the builtin one"
 fi
 
 printf 'conformance: PASS %s state sets; builtin sheet sha256 %s stable across two processes; fixture sheet sha256 %s distinct\n' \
     "$state_sets" \
-    "$(sha256sum "$out/sheet-builtin.raw" | cut -d' ' -f1)" \
-    "$(sha256sum "$out/sheet-fixture.raw" | cut -d' ' -f1)"
+    "$(gzip -cd "$out/sheet-builtin.raw.gz" | sha256sum | cut -d' ' -f1)" \
+    "$(gzip -cd "$out/sheet-fixture.raw.gz" | sha256sum | cut -d' ' -f1)"

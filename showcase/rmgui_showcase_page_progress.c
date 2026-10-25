@@ -247,115 +247,118 @@ static void text_line(rmgui_target_t *target, int prepare, const rmgui_layout_sn
     shown_line_paint(target, prepare, line, node->rect, node->clip, node->rect.x, y, color);
 }
 
-static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
+                          shown_line_t *line, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs = {0};
     rmgui_size_t horizontal_min = {0}, vertical_min = {0}, horizontal = {0}, vertical = {0};
-    shown_line_t line = {0};
     int lh = line_height();
     int sample = H_COLUMNS - 1;
 
-    if (bar_style(BAR_LIVE, &rs) != 0 ||
-        SHOW(rmgui_progress_measure)(&rs, RMGUI_PROGRESS_HORIZONTAL, &horizontal_min,
+    memset(rs, 0, sizeof *rs);
+    if (bar_style(BAR_LIVE, rs) != 0 ||
+        SHOW(rmgui_progress_measure)(rs, RMGUI_PROGRESS_HORIZONTAL, &horizontal_min,
                                      &horizontal) != 0 ||
-        rmgui_progress_measure(&rs, RMGUI_PROGRESS_VERTICAL, &vertical_min, &vertical) != 0)
+        rmgui_progress_measure(rs, RMGUI_PROGRESS_VERTICAL, &vertical_min, &vertical) != 0)
         return;
-    memset(&line, 0, sizeof line);
-    access_line(&line, BAR_LIVE);
-    shown_line_printf(&line, "; ");
-    shown_line_name(&line, PROGRESS_MODE_NAMES, NAMES_COUNT(PROGRESS_MODE_NAMES),
+    memset(line, 0, sizeof *line);
+    access_line(line, BAR_LIVE);
+    shown_line_printf(line, "; ");
+    shown_line_name(line, PROGRESS_MODE_NAMES, NAMES_COUNT(PROGRESS_MODE_NAMES),
                     pr.bars[BAR_LIVE].mode, PREFIX_MODE);
-    text_line(target, prepare, node, node->rect.y, &line, g.style.colors.text);
-    memset(&line, 0, sizeof line);
-    access_line(&line, sample);
-    shown_line_printf(&line, "; ");
-    shown_line_name(&line, PROGRESS_MODE_NAMES, NAMES_COUNT(PROGRESS_MODE_NAMES),
+    text_line(target, prepare, node, node->rect.y, line, g.style.colors.text);
+    memset(line, 0, sizeof *line);
+    access_line(line, sample);
+    shown_line_printf(line, "; ");
+    shown_line_name(line, PROGRESS_MODE_NAMES, NAMES_COUNT(PROGRESS_MODE_NAMES),
                     pr.bars[sample].mode, PREFIX_MODE);
-    text_line(target, prepare, node, node->rect.y + lh, &line, g.style.colors.text_muted);
-    memset(&line, 0, sizeof line);
-    shown_line_printf(&line, "scale %d%%: ", g.scale_percent);
-    shown_line_name(&line, PROGRESS_ORIENTATION_NAMES, NAMES_COUNT(PROGRESS_ORIENTATION_NAMES),
+    text_line(target, prepare, node, node->rect.y + lh, line, g.style.colors.text_muted);
+    memset(line, 0, sizeof *line);
+    shown_line_printf(line, "scale %d%%: ", g.scale_percent);
+    shown_line_name(line, PROGRESS_ORIENTATION_NAMES, NAMES_COUNT(PROGRESS_ORIENTATION_NAMES),
                     pr.bars[0].orientation, PREFIX_MODE);
-    shown_line_printf(&line, " min %dx%d preferred %dx%d, ", horizontal_min.w, horizontal_min.h,
+    shown_line_printf(line, " min %dx%d preferred %dx%d, ", horizontal_min.w, horizontal_min.h,
                       horizontal.w, horizontal.h);
-    shown_line_name(&line, PROGRESS_ORIENTATION_NAMES, NAMES_COUNT(PROGRESS_ORIENTATION_NAMES),
+    shown_line_name(line, PROGRESS_ORIENTATION_NAMES, NAMES_COUNT(PROGRESS_ORIENTATION_NAMES),
                     pr.bars[H_BARS].orientation, PREFIX_MODE);
-    shown_line_printf(&line, " min %dx%d preferred %dx%d", vertical_min.w, vertical_min.h,
+    shown_line_printf(line, " min %dx%d preferred %dx%d", vertical_min.w, vertical_min.h,
                       vertical.w, vertical.h);
-    text_line(target, prepare, node, node->rect.y + 2 * lh, &line, g.style.colors.text_muted);
-    memset(&line, 0, sizeof line);
-    shown_line_printf(&line, "declared fill-mode ");
-    shown_line_name(&line, PROGRESS_FILL_NAMES, NAMES_COUNT(PROGRESS_FILL_NAMES),
-                    rs.fill_mode, PREFIX_FILL);
-    shown_line_printf(&line, "; Animate %s, Reduce motion %s", pr.animate ? "on" : "off",
+    text_line(target, prepare, node, node->rect.y + 2 * lh, line, g.style.colors.text_muted);
+    memset(line, 0, sizeof *line);
+    shown_line_printf(line, "declared fill-mode ");
+    shown_line_name(line, PROGRESS_FILL_NAMES, NAMES_COUNT(PROGRESS_FILL_NAMES),
+                    rs->fill_mode, PREFIX_FILL);
+    shown_line_printf(line, "; Animate %s, Reduce motion %s", pr.animate ? "on" : "off",
                       pr.reduced ? "on" : "off");
-    text_line(target, prepare, node, node->rect.y + 3 * lh, &line, g.style.colors.text_muted);
+    text_line(target, prepare, node, node->rect.y + 3 * lh, line, g.style.colors.text_muted);
 }
 
-static void paint_header(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int column)
+static void paint_header(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
+                         int column, shown_line_t *line)
 {
     static const char *const captions[H_COLUMNS] = {"0%", "50%", "100%", "busy"};
-    shown_line_t line = {0};
-    shown_line_printf(&line, "%s", captions[column]);
-    text_line(target, prepare, node, node->rect.y, &line, g.style.colors.text_muted);
+    memset(line, 0, sizeof *line);
+    shown_line_printf(line, "%s", captions[column]);
+    text_line(target, prepare, node, node->rect.y, line, g.style.colors.text_muted);
 }
 
-static void paint_row_label(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row)
+static void paint_row_label(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
+                            int row, shown_line_t *line, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs = {0};
-    shown_line_t line = {0};
     int first = row * H_COLUMNS;
     int y = node->rect.y + (node->rect.h - line_height()) / 2;
 
-    memset(&line, 0, sizeof line);
+    memset(rs, 0, sizeof *rs);
+    memset(line, 0, sizeof *line);
     if (row == FILL_ROWS) {
-        shown_line_printf(&line, "Loading assets...");
+        shown_line_printf(line, "Loading assets...");
     } else {
-        if (bar_style(first, &rs) != 0)
+        if (bar_style(first, rs) != 0)
             return;
         if (row == FILL_ROWS - 1)
-            shown_line_printf(&line, "declared: ");
-        shown_line_name(&line, PROGRESS_FILL_NAMES, NAMES_COUNT(PROGRESS_FILL_NAMES),
-                        rs.fill_mode, PREFIX_FILL);
+            shown_line_printf(line, "declared: ");
+        shown_line_name(line, PROGRESS_FILL_NAMES, NAMES_COUNT(PROGRESS_FILL_NAMES),
+                        rs->fill_mode, PREFIX_FILL);
     }
-    text_line(target, prepare, node, y, &line, g.style.colors.text);
+    text_line(target, prepare, node, y, line, g.style.colors.text);
 }
 
-static void paint_caption(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
+static void paint_caption(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
+                          shown_line_t *line)
 {
     static const char *const lines[2] = {"Upload buffer: 50%",
                                          "then busy meters"};
-    shown_line_t line = {0};
     int i;
     for (i = 0; i < 2; ++i) {
-        memset(&line, 0, sizeof line);
-        shown_line_printf(&line, "%s", lines[i]);
-        text_line(target, prepare, node, node->rect.y + i * line_height(), &line, g.style.colors.text_muted);
+        memset(line, 0, sizeof *line);
+        shown_line_printf(line, "%s", lines[i]);
+        text_line(target, prepare, node, node->rect.y + i * line_height(), line, g.style.colors.text_muted);
     }
 }
 
-static void paint_bar(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int bar)
+static void paint_bar(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
+                      int bar, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs = {0};
     rmgui_progress_accessibility_t a = {0};
     char text[16];
 
-    if (bar_style(bar, &rs) != 0)
+    memset(rs, 0, sizeof *rs);
+    if (bar_style(bar, rs) != 0)
         return;
     text[0] = '\0';
     if ((bar == BAR_LIVE ||
          (bar_row(bar) == FILL_ROWS - 1 && !bar_vertical(bar))) &&
         rmgui_progress_accessibility(&pr.bars[bar], &a) == 0 && !a.indeterminate)
         (void)snprintf(text, sizeof text, "%u%%", access_percent(&a));
-    ((void)SHOW(rmgui_progress_paint), showcase_rmgui_progress_paint)(target, prepare, &g.font, &rs, node->rect, node->clip, &pr.bars[bar],
+    ((void)SHOW(rmgui_progress_paint), showcase_rmgui_progress_paint)(target, prepare, &g.font, rs, node->rect, node->clip, &pr.bars[bar],
                                text);
 }
 
-static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
+                         int cell, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs = {0};
     char label[40];
     const rmgui_progress_t *live = &pr.bars[BAR_LIVE];
+    memset(rs, 0, sizeof *rs);
 
     switch (cell) {
     case CELL_ANIMATE:
@@ -371,12 +374,15 @@ static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout
         (void)snprintf(label, sizeof label, "Maximum %u", (unsigned)live->maximum);
         break;
     }
-    if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)pr.buttons[cell].states, &rs) == 0)
-        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, label);
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)pr.buttons[cell].states, rs) == 0)
+        showcase_rmgui_button_paint(target, prepare, &g.font, rs, node->rect, node->clip, label);
 }
 
 static void paint_progress(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
+    shown_line_t line;
+    rmgui_style_resolved_t rs;
+
     (void)index;
     if (!pr.entered || cell < 0 || cell >= CELL_COUNT)
         return;
@@ -384,21 +390,21 @@ static void paint_progress(rmgui_target_t *target, int prepare, size_t index, co
         paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, pr.viewport_scroll),
                              node->clip, &g.style);
     else if (cell >= CELL_BAR)
-        paint_bar(target, prepare, node, cell - CELL_BAR);
+        paint_bar(target, prepare, node, cell - CELL_BAR, &rs);
     else if (cell <= CELL_MAXIMUM)
-        paint_button(target, prepare, node, cell);
+        paint_button(target, prepare, node, cell, &rs);
     else if (cell == CELL_READOUT)
-        paint_readout(target, prepare, node);
+        paint_readout(target, prepare, node, &line, &rs);
     else if (cell == CELL_BUSY_LABEL) {
-        shown_line_t line = {0};
+        memset(&line, 0, sizeof line);
         shown_line_printf(&line, "Connecting...");
         text_line(target, prepare, node, node->rect.y, &line, g.style.colors.text_muted);
     } else if (cell < CELL_ROW_LABEL)
-        paint_header(target, prepare, node, cell - CELL_HEADER);
+        paint_header(target, prepare, node, cell - CELL_HEADER, &line);
     else if (cell < CELL_V_CAPTION)
-        paint_row_label(target, prepare, node, cell - CELL_ROW_LABEL);
+        paint_row_label(target, prepare, node, cell - CELL_ROW_LABEL, &line, &rs);
     else
-        paint_caption(target, prepare, node);
+        paint_caption(target, prepare, node, &line);
 }
 
 /* ----------------------------------------------------------------- build */

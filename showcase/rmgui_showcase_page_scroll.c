@@ -496,23 +496,24 @@ static void paint_host_caption(rmgui_target_t *target, int prepare, const rmgui_
     paint_lines(target, prepare, node, lines, CAPTION_LINES);
 }
 
-static void paint_well(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
+static void paint_well(rmgui_target_t *target, int prepare,
+    const rmgui_layout_snapshot_node_t *node, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t box;
-    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &box) == 0)
-        showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &box);
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, rs) == 0)
+        showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, rs);
 }
 
 /* The host pane's visible lines are clipped to the scroll model's viewport,
  * leaving the right gutter for the library's painted vertical control. */
-static void paint_host(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
+static void paint_host(rmgui_target_t *target, int prepare,
+    const rmgui_layout_snapshot_node_t *node, rmgui_style_resolved_t *rs)
 {
     int line_h = line_height();
     rmgui_rect_t view = node->rect;
     char text[64];
     int i;
 
-    paint_well(target, prepare, node);
+    paint_well(target, prepare, node, rs);
     view.w = host.viewport_w;
     view.h = host.viewport_h;
     view = rmgui_rect_intersect(view, node->clip);
@@ -526,9 +527,8 @@ static void paint_host(rmgui_target_t *target, int prepare, const rmgui_layout_s
         showcase_rmgui_paint_text(target, prepare, &g.font, view, node->clip, view.x + dpx(HOST_PAD), y,
                          text, strlen(text), body_px(), g.style.colors.text);
     }
-    rmgui_style_resolved_t rs;
-    if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
-        ((void)SHOW(rmgui_scroll_paint_styled), showcase_rmgui_scroll_paint_styled)(target, prepare, &host, node->clip, &rs);
+    if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, rs) == 0)
+        ((void)SHOW(rmgui_scroll_paint_styled), showcase_rmgui_scroll_paint_styled)(target, prepare, &host, node->clip, rs);
 }
 
 void scrollbar_specimen_sample(rmgui_specimen_t *spec,
@@ -555,12 +555,12 @@ void scrollbar_specimen_sample(rmgui_specimen_t *spec,
     spec->edge_rgb = composite(bg, rs->border);
 }
 
-static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_button(rmgui_target_t *target, int prepare,
+    const rmgui_layout_snapshot_node_t *node, int cell, rmgui_style_resolved_t *rs)
 {
-    rmgui_style_resolved_t rs;
     const rmgui_button_t *b = &buttons[cell == CELL_BOTTOM];
-    if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)b->states, &rs) == 0)
-        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)b->states, rs) == 0)
+        showcase_rmgui_button_paint(target, prepare, &g.font, rs, node->rect, node->clip,
                            cell == CELL_TOP ? "Top" : "Bottom");
 }
 
@@ -568,12 +568,12 @@ static void paint_scroll(rmgui_target_t *target, int prepare, size_t index, cons
                          int cell)
 {
     const pane_row_t *row;
+    rmgui_style_resolved_t rs;
     size_t i;
 
     (void)index;
     if (cell >= CELL_PARTS_BOTH && cell <= CELL_PARTS_END) {
         int p = cell - CELL_PARTS_BOTH;
-        rmgui_style_resolved_t rs;
         if (rmgui_style_resolve(&part_styles[p], RMGUI_STYLE_CLASS_SCROLLBAR,
             RMGUI_STYLE_STATE_NORMAL, body_px(), g.scale_percent, &rs) == 0) {
             if (p == 2) rs.skin = &thumb_binding;
@@ -605,11 +605,11 @@ static void paint_scroll(rmgui_target_t *target, int prepare, size_t index, cons
         paint_host_caption(target, prepare, node);
         return;
     case CELL_HOST:
-        paint_host(target, prepare, node);
+        paint_host(target, prepare, node, &rs);
         return;
     case CELL_TOP:
     case CELL_BOTTOM:
-        paint_button(target, prepare, node, cell);
+        paint_button(target, prepare, node, cell, &rs);
         return;
     default:
         break;
@@ -621,9 +621,8 @@ static void paint_scroll(rmgui_target_t *target, int prepare, size_t index, cons
     row = pane_of(cell);
     if (row != NULL) {
         const rmgui_scroll_t *s = state_of(cell);
-        paint_well(target, prepare, node);
+        paint_well(target, prepare, node, &rs);
         if (s != NULL) {
-            rmgui_style_resolved_t rs;
             if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
                 ((void)SHOW(rmgui_scroll_paint_styled), showcase_rmgui_scroll_paint_styled)(target, prepare, s, node->clip, &rs);
         }

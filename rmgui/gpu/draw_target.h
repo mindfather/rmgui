@@ -18,6 +18,10 @@ typedef enum {
 } rmgui_target_status_t;
 
 /* Primitive argument semantics are exactly those of the named CPU function.
+ * CPU replay must be byte-identical to the corresponding CPU painters for
+ * the same initial destination, immutable sources, arguments and clipping.
+ * Opcode values 0..23 and their command/payload layouts are fixed; extensions
+ * append values without changing them. COUNT is not a replayable command.
  * REPLACE is verbatim RGBA; RECT/PIXEL/HLINE/VLINE/OUTLINE/LINE are straight
  * OVER; VGRAD is opaque replace. AA uses Q16 positions, 1/256-pixel rounding,
  * 16x16 sample coverage and OVER/ADD from draw.h. BLIT variants preserve
@@ -220,6 +224,10 @@ typedef struct { rmgui_layer_transform_t transform; } rmgui_target_layer_args_t;
  * NINE/TILE extra is the corresponding payload offset; tint is straight RGBA.
  * GLYPH uses basic.color and rect.x/y as coverage origin.
  * LAYER uses array.offset for transform payload and SUBSTREAM resource.
+ * COMPOSITE uses blit.extra for target_composite.h's value payload. Its
+ * source is immutable RGBA or a sealed SUBSTREAM rendered on transparent
+ * black; the latter is sampled as straight RGBA by the same image kernel.
+ * Child reads are isolated and its storage remains acquired until consume.
  */
 typedef struct { rmgui_color_t color; int values[5]; } rmgui_target_basic_args_t;
 /* Array payload reference and optional polygon color. */

@@ -14,6 +14,12 @@ int __real_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
 int __wrap_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
     rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
     rmgui_rect_t, rmgui_rect_t, int, int);
+int __real_rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
+int __wrap_rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
 static void require(int ok, const char *what)
 {
     if (!ok) { fprintf(stderr, "skin-arrange: FAIL %s settings=%d: %s\n", scene_skin, scene_settings, what); ++failures; }
@@ -29,6 +35,15 @@ int __wrap_rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
             queries[query_count++] = (struct query){target, part, states, rect, result};
     }
     return result;
+}
+int __wrap_rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part, rmgui_style_states_t states,
+    rmgui_rect_t rect, rmgui_rect_t clip, int ox, int oy)
+{
+    if (fb != NULL && fb->kind == RMGUI_TARGET_CPU)
+        return __wrap_rmgui_skin_paint(fb->destination.cpu, rs, target, part,
+                                      states, rect, clip, ox, oy);
+    return __real_rmgui_skin_paint_to(fb, rs, target, part, states, rect, clip, ox, oy);
 }
 static int same_rect(rmgui_rect_t a, rmgui_rect_t b)
 {

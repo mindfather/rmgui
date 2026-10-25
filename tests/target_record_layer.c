@@ -245,7 +245,7 @@ static void cycles_and_depth(void)
     rmgui_target_discard(&b.stream);
     rmgui_target_discard(&a.stream);
 
-    struct storage chain[33];
+    static struct storage chain[33];
     rmgui_target_t targets[33];
     for (size_t i = 0; i < 33; ++i)
         targets[i] = record(&chain[i], 1, 1);

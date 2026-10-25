@@ -130,8 +130,8 @@ enum {
 #define HEAT_V1 1023
 /* The ghost strip: the heap reduced one column per GHOST_REDUCTION
  * samples, at most GHOST_MAX of them. */
-#define GHOST_MAX 128u
 #define GHOST_REDUCTION 8u
+#define GHOST_MAX (RING / GHOST_REDUCTION)
 /* The flame's per-depth colours: rs->series[0] darkened this many
  * 1/8-toward-black painter steps per depth, so three depths read as
  * three clearly different shades of one hue. */
@@ -668,7 +668,6 @@ static void paint_bars(rmgui_target_t *target, int prepare, const rmgui_layout_s
 static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
-    rmgui_style_resolved_t sel;
     int rows, depth;
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
@@ -684,7 +683,7 @@ static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_
     if (rows >= (int)SHOW(RMGUI_CHART_FLAME_MAX_DEPTH))
         return;
     for (depth = 0; depth <= rows; ++depth) {
-        rmgui_style_resolved_t rs_d = rs;
+        rmgui_color_t original = rs.series[depth % 6];
         rmgui_color_t c = rs.series[0];
         rmgui_rect_t band = node->rect;
         int step;
@@ -694,29 +693,30 @@ static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_
             c.b = (uint8_t)(c.b * 224 / 256);
         }
         c.a = 255;
-        rs_d.series[depth % 6] = c;
+        rs.series[depth % 6] = c;
         band.y = node->rect.y + (int)((int64_t)depth * node->rect.h / (rows + 1));
         band.h = node->rect.y +
                  (int)((int64_t)(depth + 1) * node->rect.h / (rows + 1)) - band.y;
         ((void)SHOW(rmgui_chart_flame_paint), showcase_rmgui_chart_flame_paint)(target, prepare, node->rect,
-                                      rmgui_rect_intersect(band, node->clip), &rs_d,
+                                      rmgui_rect_intersect(band, node->clip), &rs,
                                       &g.font, rs.font_px, FRAMES, FRAMES_N,
                                       FRAME_TOTAL);
+        rs.series[depth % 6] = original;
     }
     /* The frame under the pointer takes the class's SELECTED face, its
      * label repainted so it stays readable. */
     if (ct.flame < 0 || ct.flame >= (int)FRAMES_N ||
-        resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_SELECTED, &sel) != 0)
+        resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_SELECTED, &rs) != 0)
         return;
     {
         rmgui_rect_t cell;
         if (fixture_cell((size_t)ct.flame, node->rect, &cell) == 0 && cell.w > 0 &&
             cell.h > 0) {
-            showcase_rmgui_paint_box_clipped(target, prepare, cell, node->clip, &sel);
+            showcase_rmgui_paint_box_clipped(target, prepare, cell, node->clip, &rs);
             showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, cell.x + 2,
-                             cell.y + (cell.h - sel.line_height) / 2,
+                             cell.y + (cell.h - rs.line_height) / 2,
                              FRAMES[ct.flame].text, FRAMES[ct.flame].text_len,
-                             sel.font_px, sel.text);
+                             rs.font_px, rs.text);
         }
     }
 }

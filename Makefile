@@ -243,10 +243,12 @@ SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
 # STACK_SIZE: the library's 64 KiB frame budget (test-kernel) plus as much
 # again for the showcase's own frames, each under SHOWCASE_CFLAGS' 4 KiB.
 # wasm has no stack guard at -O2: an overflow writes into static data.
+# Bounded record scopes and hosted surfaces occupy less than 32 MiB of static
+# linear memory; framebuffer and cache allocations grow within the same cap.
 SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
     -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=512MB \
-    -sSTACK_SIZE=131072 \
+    -sINITIAL_MEMORY=32MB -sSTACK_SIZE=131072 \
     -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS) \
     -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS)
 
@@ -615,6 +617,7 @@ FX_ARGS_chart_perf = $(RMGUI_TEST_FONT)
 FX_TESTS += target_effects target_record_layer target_record_total target_record_package target_clip
 FX_TESTS += target_mutations
 FX_ARGS_target_mutations = $(RMGUI_TEST_FONT)
+FX_TESTS += target_stream_image
 $(N)/tests/target_mutations.o $(W)/tests/target_mutations.o \
 $(E)/tests/target_mutations.o $(S)/tests/target_mutations.o: \
     private RMGUI_CFLAGS += -Irmgui/core -Irmgui/gpu
@@ -686,7 +689,7 @@ $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
 
 RECORD_WRAP = -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 RECORD_DRIVERS = core painters
-RECORD_FX_TESTS = target_effects target_record_layer target_record_total target_record_package target_clip target_mutations
+RECORD_FX_TESTS = target_effects target_record_layer target_record_total target_record_package target_clip target_mutations target_stream_image
 $(RECORD_DRIVERS:%=$(N)/test-target_record_%): $(N)/test-target_record_%: \
         tests/target_record_%.c $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -I$(N)/include/rmgui \
@@ -841,9 +844,10 @@ $(N)/test-target_record_showcase: tests/target_record_showcase.c \
         $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -Ishowcase -I$(N)/include -I$(N)/include/rmgui \
 	    $< $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(N_LINK) -o $@
+# Keep ASan-expanded helper lifetimes in separate frames under the stack bound.
 $(S)/showcase/%.o: showcase/%.c $(S_HEADERS)
 	@mkdir -p $(@D)
-	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(SHOWCASE_CFLAGS) \
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) $(SHOWCASE_CFLAGS) -fno-inline \
 	    -I$(S)/include -MMD -MP -c $< -o $@
 $(S)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)
@@ -993,7 +997,7 @@ showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
 $(N)/test-skin_styles: $(N)/tests/skin_styles.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile
-	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -o $@ \
+	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -Wl,--wrap=rmgui_skin_paint_to -o $@ \
 	    $(N)/tests/skin_styles.o $(SHOWCASE_SRCS:%.c=$(N)/%.o) \
 	    $(N)/showcase/faces.o $(N_LINK)
 
@@ -1006,7 +1010,7 @@ $(N)/test-skin_chrome: $(N)/tests/skin_chrome.o \
 $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile
-	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -o $@ $(N)/tests/skin_arrange.o \
+	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -Wl,--wrap=rmgui_skin_paint_to -o $@ $(N)/tests/skin_arrange.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
 $(N)/test-tray_icons: $(N)/tests/tray_icons.o \
