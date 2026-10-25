@@ -1,4 +1,5 @@
 #include <rmgui/rmgui.h>
+#include "../rmgui/core/skin_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -797,9 +798,11 @@ static size_t allocator_calls;
 #define rmgui__draw_tile_ramp counted_tile_ramp
 #define rmgui__draw_nine_patch_bevel counted_nine_patch_bevel
 #define rmgui__draw_tile_bevel counted_tile_bevel
+#define rmgui__skin_title_ink counted_skin_title_ink
 #include "../rmgui/core/style_resolve.c"
 #include "../rmgui/core/image_fill.c"
 #include "../rmgui/core/skin.c"
+#undef rmgui__skin_title_ink
 #undef rmgui__draw_tile_bevel
 #undef rmgui__draw_nine_patch_bevel
 #undef rmgui__draw_tile_ramp
@@ -855,6 +858,42 @@ static void allocation_contract(void)
     expect(counted_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
         0, rect, cut, 0, 0) == 1, "role-bevel/allocation-free-tile");
     expect(allocator_calls == before, "bind/resolve/paint allocator counters unchanged");
+}
+
+static void title_ink_contract(void)
+{
+    static uint8_t white_pixel[] = {255,255,255,255};
+    const rmgui_fb_t source = {1,1,white_pixel};
+    const rmgui_skin_image_t image_entry = {"synthetic", &source};
+    rmgui_skin_t storage[1];
+    rmgui_skin_bound_t scratch[1];
+    rmgui_skin_set_t set;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_style_resolved_t rs, plain;
+    int reverse;
+    expect(decode("schema 3\nskins {\nskin window title normal sheet=\"synthetic\" tier=100 {\nsource 0 0 1 1\nmode tile\ntint ramp pressed accent\n}\n}\n",
+        &style, storage, 1, &set) == 0, "title-ink/decode");
+    expect(rmgui_skin_bind(&set, &image_entry, 1, scratch, 1, &binding, NULL, 0) == 0,
+        "title-ink/bind");
+    for (reverse = 0; reverse < 2; ++reverse) {
+        rmgui_color_t ink;
+        style.colors.background = reverse ? (rmgui_color_t){245,245,245,255} : (rmgui_color_t){10,10,10,255};
+        style.colors.text = reverse ? (rmgui_color_t){20,20,20,255} : (rmgui_color_t){240,240,240,255};
+        style.colors.accent = reverse ? (rmgui_color_t){40,30,70,255} : (rmgui_color_t){180,220,240,255};
+        expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_WINDOW,
+            0, 14, 100, &rs) == 0 &&
+            rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_WINDOW, 0, 14, 100, &plain) == 0,
+            "title-ink/resolve");
+        ink = rmgui__skin_title_ink(&rs);
+        expect(memcmp(&ink, &style.colors.background, sizeof ink) == 0,
+            "title-ink/picks-contrasting-scheme-role");
+        expect(memcmp(&rs.text, &plain.text, sizeof rs.text) == 0,
+            "title-ink/body-and-resolved-text-unchanged");
+        rs.skin = NULL;
+        ink = rmgui__skin_title_ink(&rs);
+        expect(memcmp(&ink, &plain.text, sizeof ink) == 0, "title-ink/none-unchanged");
+    }
 }
 
 static void role_bevel(void)
@@ -1010,6 +1049,7 @@ int main(int argc, char **argv)
     allocation_contract();
     role_ramp();
     role_bevel();
+    title_ink_contract();
     chrome_hooks();
     field_chrome_hooks();
     independent_choice_indicators();

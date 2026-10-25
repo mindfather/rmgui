@@ -1,5 +1,7 @@
 #include "style_internal.h"
 #include "image_fill_internal.h"
+#include "draw.h"
+#include "skin_internal.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -113,6 +115,75 @@ static rmgui_color_t tint_role(const rmgui_style_colors_t *colors, unsigned role
     }
 }
 
+static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
+                    unsigned target, unsigned part, unsigned states, int percent)
+{
+    rmgui_skin_t key = {0};
+    size_t lo = 0, hi, chosen;
+    const rmgui_skin_t *skin;
+    if (binding == NULL || binding->entries == NULL || binding->count == 0)
+        return NULL;
+    key.target = (uint8_t)target; key.part = (uint8_t)part;
+    key.states = normalized(states);
+    hi = binding->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (rmgui__skin_compare(binding->entries[mid].declaration, &key) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == binding->count) return NULL;
+    chosen = lo;
+    skin = binding->entries[chosen].declaration;
+    if (skin->target != key.target || skin->part != key.part || skin->states != key.states)
+        return NULL;
+    while (skin->tier_percent < percent && chosen + 1 < binding->count) {
+        const rmgui_skin_t *next = binding->entries[chosen + 1].declaration;
+        if (next->target != key.target || next->part != key.part || next->states != key.states)
+            break;
+        skin = next; ++chosen;
+    }
+    return &binding->entries[chosen];
+}
+
+static unsigned lightness(rmgui_color_t c)
+{
+    return (54u * c.r * c.r + 183u * c.g * c.g + 19u * c.b * c.b) / 256;
+}
+
+static unsigned ink_contrast(rmgui_color_t ink, rmgui_color_t face)
+{
+    unsigned a = lightness(rmgui_draw_blend(face, ink)), b = lightness(face);
+    return ((a > b ? a : b) + 3251) * 1024 / ((a > b ? b : a) + 3251);
+}
+
+rmgui_color_t rmgui__skin_title_ink(const rmgui_style_resolved_t *rs)
+{
+    const rmgui_skin_bound_t *b = find_part(rs->skin, RMGUI_SKIN_TARGET_WINDOW,
+        RMGUI_SKIN_PART_TITLE, rs->states, rs->scale_percent);
+    const rmgui_skin_t *e;
+    const uint8_t *p;
+    unsigned v;
+    rmgui_color_t low, high, face, text, background;
+    if (b == NULL || rs->skin_colors == NULL) return rs->text;
+    e = b->declaration;
+    if (e->tint_kind != RMGUI_SKIN_TINT_ROLE_RAMP) return rs->text;
+    p = b->sheet->pixels + ((size_t)(e->source.y + e->source.h / 2) *
+        (size_t)b->sheet->width + (size_t)(e->source.x + e->source.w / 2)) * 4;
+    v = (54u * p[0] + 183u * p[1] + 19u * p[2]) / 256;
+    low = tint_role(rs->skin_colors, e->tint.r);
+    high = tint_role(rs->skin_colors, e->tint_role);
+    face = (rmgui_color_t){
+        (uint8_t)((low.r * (255 - v) + high.r * v + 127) / 255),
+        (uint8_t)((low.g * (255 - v) + high.g * v + 127) / 255),
+        (uint8_t)((low.b * (255 - v) + high.b * v + 127) / 255),
+        (uint8_t)((low.a * (255 - v) + high.a * v + 127) / 255)};
+    face.a = (uint8_t)((face.a * p[3] + 127) / 255);
+    background = rs->skin_colors->background;
+    text = rs->skin_colors->text;
+    face = rmgui_draw_blend(background, face);
+    return ink_contrast(background, face) > ink_contrast(text, face) ? background : text;
+}
+
 static int overlaps(const rmgui_fb_t *a, const rmgui_fb_t *b)
 {
     uintptr_t x = (uintptr_t)a->pixels, y = (uintptr_t)b->pixels;
@@ -131,10 +202,8 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_style_states_t states, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y)
 {
-    rmgui_skin_t key = {0};
     const rmgui_skin_bound_t *bound;
     const rmgui_skin_t *skin;
-    size_t lo = 0, hi, chosen;
     int scale;
     int64_t ratio;
     rmgui_color_t tint = {255, 255, 255, 255};
@@ -144,29 +213,9 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         part < 0 || part >= RMGUI_SKIN_PART_COUNT ||
         dst.w <= 0 || dst.h <= 0 || clip.w <= 0 || clip.h <= 0)
         return 0;
-    key.target = (uint8_t)target;
-    key.part = (uint8_t)part;
-    key.states = normalized(states);
-    hi = rs->skin->count;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        if (rmgui__skin_compare(rs->skin->entries[mid].declaration, &key) < 0)
-            lo = mid + 1;
-        else hi = mid;
-    }
-    if (lo == rs->skin->count) return 0;
-    chosen = lo;
-    skin = rs->skin->entries[lo].declaration;
-    if (skin->target != key.target || skin->part != key.part ||
-        skin->states != key.states) return 0;
-    while (skin->tier_percent < rs->scale_percent && chosen + 1 < rs->skin->count) {
-        const rmgui_skin_t *next = rs->skin->entries[chosen + 1].declaration;
-        if (next->target != key.target || next->part != key.part ||
-            next->states != key.states) break;
-        skin = next;
-        ++chosen;
-    }
-    bound = &rs->skin->entries[chosen];
+    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
+    if (bound == NULL) return 0;
+    skin = bound->declaration;
     if (overlaps(fb, bound->sheet)) return 0;
     ratio = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
             skin->tier_percent;

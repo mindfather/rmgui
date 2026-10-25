@@ -5,6 +5,7 @@
  * text-bearing surfaces/states >=2:1, including semantic accent backgrounds.
  */
 #include "../showcase/rmgui_showcase_internal.h"
+#include "../rmgui/core/skin_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -378,9 +379,108 @@ static void declaration_semantics(const char *style, rmgui_fb_t *fb)
                visible ? "checked" : "transparent-no-effect");
     }
 }
+static double luminance(rmgui_color_t c);
+
+static void experience_title_contract(rmgui_fb_t *fb)
+{
+    int scheme;
+    for (scheme = 0; scheme < RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
+        const rmgui_skin_bound_t *b;
+        const rmgui_skin_t *e;
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t rect;
+        int row, ch, levels[2];
+        rmgui_color_t ink;
+        char gate[160];
+        const char *name = rmgui_style_scheme_name((rmgui_style_scheme_t)scheme);
+        require(rmgui_showcase_select_scheme(name) == 0, "experience-scheme", name);
+        b = entry(RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE, 0, 100);
+        require(b != NULL, "experience-title-present", name);
+        if (b == NULL) return;
+        e = b->declaration;
+        (void)snprintf(gate, sizeof gate, "experience-title-role-gradient/%s", name);
+        require(e->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP &&
+            e->tint.r == RMGUI_STYLE_ROLE_PRESSED && e->tint_role == RMGUI_STYLE_ROLE_ACCENT,
+            gate, "title does not derive its gradient from the active scheme roles");
+        require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+            RMGUI_STYLE_CLASS_WINDOW, 0, 16, 100, &rs) == 0, gate, "resolve failed");
+        ink = rmgui__skin_title_ink(&rs);
+        rect = (rmgui_rect_t){3, 3, e->source.w, e->source.h};
+        rmgui_fb_clear(fb, (rmgui_color_t){0});
+        require(rmgui_skin_paint(fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE,
+            0, rect, (rmgui_rect_t){0, 0, CW, CH}, 0, 0) == 1, gate, "paint failed");
+        for (row = 0; row < 2; ++row) {
+            int y = row ? e->source.h - 6 : 4;
+            const uint8_t *source = pixel(b->sheet, e->source.x + e->source.w / 2, e->source.y + y);
+            const uint8_t *painted = pixel(fb, rect.x + rect.w / 2, rect.y + y);
+            uint8_t low[3] = {g.style.colors.pressed.r, g.style.colors.pressed.g, g.style.colors.pressed.b};
+            uint8_t high[3] = {g.style.colors.accent.r, g.style.colors.accent.g, g.style.colors.accent.b};
+            unsigned v = (54u * source[0] + 183u * source[1] + 19u * source[2]) / 256;
+            require(painted[3] == 255, gate, "title gradient is translucent/washed out");
+            for (ch = 0; ch < 3; ++ch) {
+                int expected = (int)((low[ch] * (255 - v) + high[ch] * v + 127) / 255);
+                require(delta(painted[ch], expected) <= 1, gate, "gradient hue does not follow scheme endpoints");
+            }
+            levels[row] = gray(painted);
+            {
+                rmgui_color_t face = {painted[0], painted[1], painted[2], 255};
+                double a = luminance(ink), b = luminance(face);
+                double ratio = a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+                require(ratio >= 2.0, gate, "role-derived title ink lacks2:1 contrast");
+            }
+        }
+        {
+            uint8_t low[4] = {g.style.colors.pressed.r, g.style.colors.pressed.g, g.style.colors.pressed.b, 255};
+            uint8_t high[4] = {g.style.colors.accent.r, g.style.colors.accent.g, g.style.colors.accent.b, 255};
+            require((levels[0] - levels[1]) * (gray(high) - gray(low)) > 0,
+                gate, "gradient luminance ordering does not follow scheme endpoint ordering");
+        }
+    }
+}
+
+static void experience_glyph_closed_box(unsigned states, unsigned tier)
+{
+    const rmgui_skin_bound_t *b = entry(RMGUI_SKIN_TARGET_WINDOW,
+        RMGUI_SKIN_PART_MAXIMIZE_GLYPH, states, tier);
+    int x, y, minx, miny, maxx = -1, maxy = -1, sides[4] = {0};
+    rmgui_rect_t r;
+    char gate[128];
+    (void)snprintf(gate, sizeof gate, "experience-maximize-glyph-closed-box/tier%u/state%u", tier, states);
+    require(b != NULL, gate, "missing maximize glyph");
+    if (b == NULL) return;
+    r = b->declaration->source; minx = r.w; miny = r.h;
+    for (y = r.h / 4; y <= 3 * r.h / 4; ++y)
+        for (x = r.w / 4; x <= 3 * r.w / 4; ++x)
+            if (pixel(b->sheet, r.x + x, r.y + y)[3] >= 240) {
+                if (x < minx) minx = x;
+                if (y < miny) miny = y;
+                if (x > maxx) maxx = x;
+                if (y > maxy) maxy = y;
+            }
+    if (maxx < minx || maxy < miny) { require(0, gate, "empty glyph"); return; }
+    for (y = miny; y <= maxy; ++y) {
+        sides[0] += pixel(b->sheet, r.x + minx, r.y + y)[3] >= 240;
+        sides[1] += pixel(b->sheet, r.x + maxx, r.y + y)[3] >= 240;
+    }
+    for (x = minx; x <= maxx; ++x) {
+        sides[2] += pixel(b->sheet, r.x + x, r.y + miny)[3] >= 240;
+        sides[3] += pixel(b->sheet, r.x + x, r.y + maxy)[3] >= 240;
+    }
+    require(sides[0] >= maxy - miny && sides[1] >= maxy - miny &&
+        sides[2] >= maxx - minx && sides[3] >= maxx - minx,
+        gate, "scale/pressed offset dropped a glyph edge");
+}
+
 static void caption_contract(const char *style, rmgui_fb_t *fb)
 {
-    static const unsigned states[] = {0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED};
+    static const unsigned states[] = {
+        0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED, RMGUI_STYLE_STATE_FOCUSED,
+        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_INACTIVE,
+        RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_HOVER,
+        RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_FOCUSED,
+        RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_DISABLED
+    };
     static const int tiers[] = {100, 150, 200};
     unsigned part;
     size_t t, state;
@@ -402,6 +502,9 @@ static void caption_contract(const char *style, rmgui_fb_t *fb)
                 require(rmgui_skin_paint(fb, &rs, RMGUI_SKIN_TARGET_WINDOW,
                     (rmgui_skin_part_t)part, states[state], rect,
                     (rmgui_rect_t){0, 0, CW, CH}, 0, 0) == 1, "caption-part-present", style);
+                if (strcmp(style, "experience") == 0 && part == RMGUI_SKIN_PART_MAXIMIZE &&
+                    !(states[state] & (RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_DISABLED)))
+                    experience_glyph_closed_box(states[state], (unsigned)tiers[t]);
                 for (y = 0; y < CH; ++y) for (x = 0; x < CW; ++x) {
                     if (!pixel(fb, x, y)[3]) continue;
                     if (x < rect.x || y < rect.y || x >= rect.x + rect.w || y >= rect.y + rect.h)
@@ -416,14 +519,64 @@ static void caption_contract(const char *style, rmgui_fb_t *fb)
                 require(!overflow && minx <= rect.x + 1 && miny <= rect.y + 1 &&
                     maxx >= rect.x + rect.w - 2 && maxy >= rect.y + rect.h - 2,
                     name, "caption art overflows or undershoots the resolved part rect by more than1px");
-                if (!state) normal = rect_hash(fb, rect);
-                else {
-                    (void)snprintf(name, sizeof name, "caption-%s-visible/%s/%s/tier%d",
-                        state == 1 ? "hover" : "pressed", style, part_names[part], tiers[t]);
+                if (!states[state] || states[state] == RMGUI_STYLE_STATE_INACTIVE)
+                    normal = rect_hash(fb, rect);
+                else if (states[state] & (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)) {
+                    (void)snprintf(name, sizeof name, "caption-%s-visible/%s/%s/tier%d/inactive%d",
+                        states[state] & RMGUI_STYLE_STATE_HOVER ? "hover" : "pressed",
+                        style, part_names[part], tiers[t], !!(states[state] & RMGUI_STYLE_STATE_INACTIVE));
                     require(rect_hash(fb, rect) != normal, name, "interaction render equals normal");
                 }
             }
         }
+}
+
+static int caption_raster(const char *out)
+{
+    static const char *const colors[] = {"default", "catppuccin-latte", "gruvbox-dark", "nord"};
+    static const unsigned interactions[] = {0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_DISABLED};
+    static const int tiers[] = {100, 150, 200};
+    rmgui_fb_t contact = {0};
+    int s, scheme, row, tier;
+    if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0 ||
+        rmgui_fb_alloc(&contact, 432, 360) != 0) return 1;
+    for (s = 0; s < STYLES; ++s) {
+        require(rmgui_showcase_select_skin(styles[s]) == 0, styles[s], "selection failed");
+        for (scheme = 0; scheme < 4; ++scheme) {
+            char path[1024];
+            require(rmgui_showcase_select_scheme(colors[scheme]) == 0, "caption-raster", colors[scheme]);
+            rmgui_fb_clear(&contact, g.style.colors.panel);
+            for (row = 0; row < 10; ++row) for (tier = 0; tier < 3; ++tier) {
+                rmgui_style_resolved_t rs;
+                unsigned states = interactions[row % 5] | (row >= 5 ? RMGUI_STYLE_STATE_INACTIVE : 0);
+                unsigned part;
+                int x = tier * 144 + 3;
+                require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+                    RMGUI_STYLE_CLASS_WINDOW, states, 16, tiers[tier], &rs) == 0,
+                    "caption-raster-resolve", styles[s]);
+                for (part = RMGUI_SKIN_PART_CLOSE; part <= RMGUI_SKIN_PART_RESTORE; ++part) {
+                    int size = part == RMGUI_SKIN_PART_CLOSE ? rs.close_size :
+                        part == RMGUI_SKIN_PART_MINIMIZE ? rs.minimize_size : rs.maximize_size;
+                    rmgui_rect_t rect = {x, row * 36 + 3, size, size};
+                    require(rmgui_skin_paint(&contact, &rs, RMGUI_SKIN_TARGET_WINDOW,
+                        (rmgui_skin_part_t)part, states, rect, (rmgui_rect_t){0,0,432,360}, 0, 0) == 1,
+                        "caption-raster-face", styles[s]);
+                    require(rmgui_skin_paint(&contact, &rs, RMGUI_SKIN_TARGET_WINDOW,
+                        (rmgui_skin_part_t)(RMGUI_SKIN_PART_CLOSE_GLYPH + part - RMGUI_SKIN_PART_CLOSE),
+                        states, rect, (rmgui_rect_t){0,0,432,360}, 0, 0) == 1,
+                        "caption-raster-glyph", styles[s]);
+                    x += size + 3;
+                }
+            }
+            require(snprintf(path, sizeof path, "%s/caption-%s-%s-4x.ppm", out,
+                styles[s], colors[scheme]) < (int)sizeof path, "caption-raster", "path too long");
+            require(ppm(path, &contact, 4) == 0, "caption-raster", "image write failed");
+        }
+    }
+    rmgui_fb_free(&contact);
+    rmgui_showcase_shutdown();
+    return errors != 0;
 }
 
 static double luminance(rmgui_color_t c)
@@ -446,6 +599,8 @@ static void contrast_surface(const char *style, const char *scheme, const char *
     (void)snprintf(gate, sizeof gate, "%s/%s/%s/state%u", style, scheme, name, state);
     require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding, class_id, state, 16, 100, &rs) == 0,
             gate, "contrast resolve failed");
+    if (target == RMGUI_SKIN_TARGET_WINDOW && part == RMGUI_SKIN_PART_TITLE)
+        rs.text = rmgui__skin_title_ink(&rs);
     rmgui_fb_clear(fb, g.style.colors.background);
     require(rmgui_skin_paint(fb, &rs, target, part, state, rect, rect, 0, 0) == 1,
             gate, "text-bearing surface paint missing");
@@ -532,6 +687,7 @@ static int art(const char *out)
         tuple_inventory(styles[s]);
         declaration_art(styles[s]);
         caption_contract(styles[s], &face);
+        if (strcmp(styles[s], "experience") == 0) experience_title_contract(&face);
         declaration_semantics(styles[s], &face);
         for (scheme = 0; scheme < 2; ++scheme) {
             rmgui_fb_t *sheet = &sheets[scheme][s];
@@ -1223,6 +1379,7 @@ int main(int argc, char **argv)
         for (s = 0; s < STYLES; ++s) {
             require(rmgui_showcase_select_skin(styles[s]) == 0, styles[s], "selection failed");
             caption_contract(styles[s], &face);
+            if (strcmp(styles[s], "experience") == 0) experience_title_contract(&face);
         }
         rmgui_fb_free(&face);
         rmgui_showcase_shutdown();
@@ -1239,9 +1396,10 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "pairing") == 0) return pairing();
     if (argc == 2 && strcmp(argv[1], "taskbar") == 0) return taskbar_unplated();
     if (argc == 3 && strcmp(argv[1], "art") == 0) return art(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "caption-raster") == 0) return caption_raster(argv[2]);
     if (argc == 3 && strcmp(argv[1], "coverage") == 0) return coverage(argv[2]);
     if (argc == 6 && strcmp(argv[1], "baseline") == 0)
         return baseline(argv[2], argv[3], argv[4], argv[5]);
-    fprintf(stderr, "usage: %s [art|coverage OUT] | inventory | caption | pairing | taskbar | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
+    fprintf(stderr, "usage: %s [art|coverage|caption-raster OUT] | inventory | caption | pairing | taskbar | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
     return 2;
 }

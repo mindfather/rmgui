@@ -239,6 +239,8 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
  * otherwise hover/press are per control. rs DISABLED/INACTIVE remain
  * orthogonal; glyph-hover-only uses group_hover or rs FOCUSED. group_hover
  * supplies HOVER to every glyph query without changing the other faces.
+ * A ROLE_RAMP title selects scheme TEXT or BACKGROUND ink by contrast to its
+ * center source sample; other titles retain rs->text. Body ink is unchanged.
  * A CARD paints nothing. No pixel outside window->frame intersect clip is
  * written. NULL fb/rs/window paints nothing; NULL font paints no title.
  */

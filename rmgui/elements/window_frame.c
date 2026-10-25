@@ -9,6 +9,7 @@
 #include "font.h"
 #include "paint_internal.h"
 #include "skin.h"
+#include "skin_internal.h"
 #include "rounded.h"
 
 #define CARD_RADIUS 12
@@ -948,7 +949,7 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     ink = rmgui_rect_intersect(title_interval(window), bound);
     if (font && title)
         draw_fitted(fb, font, window->title_label.x, window->title_label.y,
-                    title, rs->font_px, window->title_label.w, ink, rs->text);
+                    title, rs->font_px, window->title_label.w, ink, rmgui__skin_title_ink(rs));
     paint_caption_control(fb, rs, window, self, RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
         window->close_button, window->close_face, RMGUI_SKIN_PART_CLOSE,
         RMGUI_SKIN_PART_CLOSE_GLYPH, bound);
