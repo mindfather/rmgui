@@ -49,7 +49,6 @@
 #define BIG_PAYLOAD (64u * 1024u * 1024u)
 #define BIG_RESOURCES 8192u
 #define GPU_PERSISTENT_BUDGET ((size_t)1024 * 1024 * 1024)
-#define GLYPH_PACK_BUDGET 1024u
 #define INSTANCE_BUDGET 131072u
 #define GL_TIME_ELAPSED_EXT_ 0x88BF
 #define RMGUI_BENCH_FONT "assets/fonts/NotoSans-Regular.ttf"
@@ -1118,18 +1117,6 @@ static int size_capacity(const bench_scene_t *s)
     printf("STREAM scene=%s commands=%zu resources=%zu glyph_resources=%zu image_resources=%zu "
         "placements=%zu instances_estimate=%zu\n", s->name, result.info.commands, result.info.resources,
         result.info.glyphs, result.info.images, result.info.placements, result.info.instances);
-    /* Prepare packs every recorded glyph resource into the atlas;
-     * gpu_replay_atlas.c find_rectangle scans occupied x occupied candidates
-     * with an O(slots) overlap test each. Measured on the dev host: 760 glyph
-     * resources prepare in ms, 1995 (the eviction stress scenes) exceed 15
-     * minutes for the first frame, beyond the 1500 s job budget. */
-    if (result.info.glyphs > GLYPH_PACK_BUDGET) {
-        result.status = "CAPACITY";
-        result.capacity_kind = "BENCH_GLYPH_PACK_BUDGET";
-        result.error = "glyph resources exceed 1024: first-frame replay atlas packing is super-linear "
-            "(gpu_replay_atlas.c find_rectangle) and does not finish within the job budget";
-        return 1;
-    }
     return 0;
 }
 

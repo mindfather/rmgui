@@ -40,9 +40,9 @@
 # phase_ms values use the same timing objects as above. gpu_wait_and_sync is
 # measured per frame as end_to_end - record - prepare - consume, then summarized;
 # it includes pass/commit overhead plus glFinish waiting, not pure GPU time.
-# Policy limits: 131072 replay instances, 1 GiB descriptor-backed GPU storage,
-# 1024 glyph resources (first-frame atlas placement budget). Preflight policy
-# rejections have BENCH_* capacity_kind and never fabricate an API status.
+# Policy limits: 131072 replay instances and 1 GiB descriptor-backed GPU
+# storage. Preflight policy rejections have BENCH_* capacity_kind and never
+# fabricate an API status.
 set -eu
 [ "$#" -eq 1 ] || { echo 'usage: gpu_bench.sh BINARY' >&2; exit 2; }
 bin=$1
