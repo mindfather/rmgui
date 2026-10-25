@@ -34,6 +34,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         sk_role_ramp(e, RMGUI_STYLE_ROLE_BACKGROUND, RMGUI_STYLE_ROLE_PANEL);
     } else if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         sk_role_ramp(e, RMGUI_STYLE_ROLE_BACKGROUND,
+                     e->states & GD ? RMGUI_STYLE_ROLE_PANEL :
                      e->states & GS ? RMGUI_STYLE_ROLE_ACCENT :
                      e->states & GH ? RMGUI_STYLE_ROLE_HOVER : RMGUI_STYLE_ROLE_RAISED);
     } else if (e->part == RMGUI_SKIN_PART_FILL) {
@@ -190,7 +191,7 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                                                           (d2 > (radius - 2) * (radius - 2) ? 255 : 190);
                 else if (hover && d2 > (inner - 2) * (inner - 2)) value = 0;
             } else if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
-                value = selected ? 100 : hover ? 255 : 0;
+                value = disabled ? 128 : selected ? 100 : hover ? 255 : 0;
                 if ((e->states & GF) && edge == 1 && ((lx + ly) & 1) == 0)
                     value = 255;
             } else if (e->part == RMGUI_SKIN_PART_FILL) {
