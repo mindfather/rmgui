@@ -322,7 +322,7 @@ static void painter_window(rmgui_font_t *font)
     rmgui_fb_t cpu = {W, H, expected};
     rmgui_target_t target = reset(&gpu_record, W, H);
     CHECK(rmgui_font_prepare_to(font, &target, title, sizeof title - 1, style.font_px) == 0);
-    CHECK(rmgui_font_prepare_to(font, &target, "\xe2\x80\xa6", 3, style.font_px) == 0);
+    CHECK(rmgui_font_prepare_to(font, &target, "...", 3, style.font_px) == 0);
     rmgui_window_frame_paint(&cpu, font, &style, &window, (rmgui_rect_t){0, 0, W, H}, title, NULL);
     rmgui_window_frame_paint_to(&target, font, &style, &window,
         (rmgui_rect_t){0, 0, W, H}, title, NULL);

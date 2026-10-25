@@ -228,6 +228,7 @@ void rmgui__replay_backend_draw(rmgui_replay_t *r, size_t first, size_t count,
         if (pipeline!=d->blend) {
             sg_apply_pipeline(r->pipelines[d->blend]);
             pipeline=d->blend; ++r->pending_state_changes;
+            uniforms=0;
         }
         if (!uniforms) {
             sg_apply_uniforms(0,&(sg_range){&vertex,sizeof vertex});

@@ -80,7 +80,7 @@ typedef struct replay_op_hooks {
     void (*consume_root)(rmgui_replay_t *);
 } replay_op_hooks_t;
 /* Requires explicit initial content and replay-owned root preparation. */
-enum { REPLAY_OP_DESTINATION_SNAPSHOT = 1u };
+enum { REPLAY_OP_DESTINATION_SNAPSHOT = 1u, REPLAY_OP_EXACT_BLEND = 2u };
 extern const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT];
 extern const char *const rmgui__replay_op_names[RMGUI_CMD_COUNT];
 extern const replay_op_hooks_t rmgui__replay_core_hooks;
@@ -138,6 +138,7 @@ struct rmgui_replay {
     unsigned char family_initialized[RMGUI_CMD_COUNT];
     rmgui_replay_prepare_desc_t frame;
     const replay_op_hooks_t *destination_hooks;
+    replay_texture_t *image_slots, *layer_slots;
 };
 /* Return this opcode family's create-time state; op is a validated opcode. */
 static inline void *rmgui__replay_family_state(rmgui_replay_t *g, unsigned op)

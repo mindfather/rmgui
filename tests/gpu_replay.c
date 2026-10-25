@@ -517,7 +517,7 @@ static void control_fixture(recording_t *r, recording_t *child,
         rmgui_target_t t = {.kind = RMGUI_TARGET_RECORD,
             .width = W, .height = H, .destination.record = &r->stream};
         rmgui_draw_fill_rect_to(&t, (rmgui_rect_t){0, 0, W, H},
-            (rmgui_color_t){17, 231, 59, 193});
+            (rmgui_color_t){17, 231, 59, 255});
     }
 }
 
@@ -1260,7 +1260,8 @@ int main(void)
         result("host-context", 0); context_close(); return 1;
     }
     sg_setup(&(sg_desc){.environment.defaults = {.color_format = SG_PIXELFORMAT_RGBA8,
-        .depth_format = SG_PIXELFORMAT_NONE, .sample_count = 1}, .logger.func = logger});
+        .depth_format = SG_PIXELFORMAT_NONE, .sample_count = 1}, .logger.func = logger,
+        .image_pool_size=512,.view_pool_size=1024});
     CHECK(sg_isvalid());
     printf("sokol backend=%d\n", (int)sg_query_backend());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw = trace_draw, .draw_ex = trace_draw_ex});

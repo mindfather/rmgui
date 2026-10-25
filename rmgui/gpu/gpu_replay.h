@@ -25,7 +25,11 @@ typedef rmgui_replay_result_t (*rmgui_replay_readback_fn)(void *userdata,
 /* Fixed create-time capacities; instances bounds GPU instances, resources bounds
  * the image bind table, upload_bytes bounds uploads and atlas rollback staging.
  * resource_width/height bound every persistent RGBA8 bind-table slot, including
- * isolated layers and expanded masks. No image is created after create.
+ * isolated layers and expanded masks. Each slot owns an upload image and a
+ * separate immutable attachment image (8*width*height bytes total). Core needs
+ * 2*resources+3 sg images and 3*resources+3 views; host pools must also cover
+ * concurrently live replays and registered family resources. No image/view
+ * is created after create.
  * The independent persistent R8 glyph atlas has transparent one-texel gutters. */
 typedef struct {
     size_t instances, resources, upload_bytes;
@@ -51,7 +55,9 @@ typedef struct {
  * gpu_only_captures is an explicit opt-out table of framebuffer identities:
  * those captures feed later GPU commands but do NOT update CPU pixels. The
  * table (count <= resources) remains immutable/alive until consume/cancel.
- * Missing readback for any CPU-visible capture refuses the entire prefix. */
+ * Missing readback for any CPU-visible capture refuses the entire prefix.
+ * exact_blend selects registered integer destination-blending families; those
+ * families use the same explicit snapshot/root ownership contract. */
 typedef struct {
     int width, height;
     const rmgui_rect_t *damage;
@@ -61,6 +67,7 @@ typedef struct {
     int transparent_initial;
     const rmgui_fb_t *const *gpu_only_captures;
     size_t gpu_only_capture_count;
+    int exact_blend;
 } rmgui_replay_prepare_desc_t;
 /* Successful consume commits counters; failed prepare/cancel leave them intact.
  * instances/upload_bytes/resources/glyph_upload_bytes describe the last frame;

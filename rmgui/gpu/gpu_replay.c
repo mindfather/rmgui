@@ -5,7 +5,7 @@
 #include <string.h>
 
 /* Validate payload layouts after bounds and resource ownership are checked. */
-int rmgui_target_replay_valid(const rmgui_draw_stream_t *);
+int rmgui__target_replay_valid(const rmgui_draw_stream_t *);
 
 static int outside(void)
 {
@@ -119,8 +119,10 @@ void rmgui_replay_release(rmgui_replay_t *g)
         if (hooks->release) hooks->release(g,g->family_state[op]);
         free(g->family_state[op]);
     }
-    for (size_t i = 2; g->textures && i < g->desc.resources + 2; ++i)
-        destroy_texture(&g->textures[i]);
+    for (size_t i=0;i<g->desc.resources;++i) {
+        if (g->image_slots) destroy_texture(&g->image_slots[i]);
+        if (g->layer_slots) destroy_texture(&g->layer_slots[i]);
+    }
     destroy_texture(&g->atlas);
     destroy_texture(&g->white);
     if (g->staging.id) sg_destroy_buffer(g->staging);
@@ -129,6 +131,7 @@ void rmgui_replay_release(rmgui_replay_t *g)
     free(g->uploads); free(g->layers); free(g->resource_map); free(g->upload);
     free(g->resident_glyphs); free(g->atlas_pixels); free(g->rollback);
     free(g->work); free(g->polygon_pixels);
+    free(g->image_slots); free(g->layer_slots);
     free(g->glyphs); free(g->textures); free(g->vertices); free(g->draws); free(g);
 }
 
@@ -139,7 +142,7 @@ static rmgui_replay_result_t make_texture(replay_texture_t *t, int attachment,
         .pixel_format = t->channels == 1 ? SG_PIXELFORMAT_R8 : SG_PIXELFORMAT_RGBA8,
         .sample_count = 1 };
     d.usage.color_attachment = attachment != 0;
-    d.usage.copy_dst = !initial;
+    d.usage.copy_dst = !attachment && !initial;
     if (initial) d.data.mip_levels[0] = (sg_range){initial, initial_bytes};
     t->image = sg_make_image(&d);
     if (sg_query_image_state(t->image) != SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
@@ -177,6 +180,8 @@ rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out, const rmgui_repl
     g->draws = calloc(d->instances, sizeof *g->draws);
     g->vertices = calloc(d->instances, sizeof *g->vertices);
     g->textures = calloc(d->resources + 2, sizeof *g->textures);
+    g->image_slots=calloc(d->resources,sizeof *g->image_slots);
+    g->layer_slots=calloc(d->resources,sizeof *g->layer_slots);
     g->glyphs = calloc(d->glyphs, sizeof *g->glyphs);
     g->upload = malloc(d->upload_bytes);
     g->resident_glyphs = calloc(d->glyphs,sizeof *g->resident_glyphs);
@@ -189,6 +194,7 @@ rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out, const rmgui_repl
     g->polygon_pixels = calloc(((d->instances + 63) / 64) * 1024 * 4, sizeof(float));
     if (!g->draws || !g->vertices || !g->textures || !g->glyphs || !g->upload ||
         !g->resource_map || !g->layers || !g->uploads || !g->resident_glyphs ||
+        !g->image_slots || !g->layer_slots ||
         !g->atlas_pixels || !g->rollback || !g->work || !g->polygon_pixels) goto fail;
     g->texture_count = 2;
     g->white = (replay_texture_t){ .width = 1, .height = 1, .channels = 4 };
@@ -197,10 +203,12 @@ rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out, const rmgui_repl
     g->atlas = (replay_texture_t){ .width = d->atlas_width, .height = d->atlas_height, .channels = 1 };
     if (make_texture(&g->atlas, 0, NULL, 0) != RMGUI_REPLAY_OK) goto fail;
     g->textures[0] = g->white; g->textures[1] = g->atlas;
-    for (size_t i=2;i<d->resources+2;++i) {
-        g->textures[i]=(replay_texture_t){.width=d->resource_width,
+    for (size_t i=0;i<d->resources;++i) {
+        g->image_slots[i]=(replay_texture_t){.width=d->resource_width,
             .height=d->resource_height,.channels=4};
-        if (make_texture(&g->textures[i],1,NULL,0) != RMGUI_REPLAY_OK) goto fail;
+        g->layer_slots[i]=g->image_slots[i];
+        if (make_texture(&g->image_slots[i],0,NULL,0) != RMGUI_REPLAY_OK ||
+            make_texture(&g->layer_slots[i],1,NULL,0) != RMGUI_REPLAY_OK) goto fail;
     }
     g->staging = sg_make_buffer(&(sg_buffer_desc){ .size = d->upload_bytes,
         .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true } });
@@ -396,8 +404,11 @@ static rmgui_replay_result_t preflight_hooks(rmgui_replay_t *g,
             }
         }
         const replay_op_hooks_t *hooks=rmgui__replay_op_table[op];
-        if (hooks->flags & REPLAY_OP_DESTINATION_SNAPSHOT) {
-            if ((g->destination_hooks && g->destination_hooks!=hooks) ||
+        if ((hooks->flags & REPLAY_OP_DESTINATION_SNAPSHOT) ||
+            ((hooks->flags & REPLAY_OP_EXACT_BLEND) && g->frame.exact_blend)) {
+            if ((g->destination_hooks &&
+                (g->destination_hooks->prepare_root!=hooks->prepare_root ||
+                 g->destination_hooks->consume_root!=hooks->consume_root)) ||
                 !hooks->prepare_root || !hooks->consume_root) {
                 g->refused_operation=rmgui__replay_op_names[op];
                 return RMGUI_REPLAY_REFUSED;
@@ -458,6 +469,8 @@ static rmgui_replay_result_t encode_stream(rmgui_replay_t *g,
         unsigned id=(unsigned)g->texture_count++;
         map[i]=id;
         replay_texture_t *tex=&g->textures[id];
+        *tex=(r->kind==RMGUI_RESOURCE_SUBSTREAM || r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) ?
+            g->layer_slots[id-2] : g->image_slots[id-2];
         if (r->width>g->desc.resource_width || r->height>g->desc.resource_height)
             return RMGUI_REPLAY_STORAGE_EXHAUSTED;
         tex->v_up=0;
@@ -498,12 +511,15 @@ static rmgui_replay_result_t encode_stream(rmgui_replay_t *g,
         if (g->work_count == g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
         size_t begin = g->draw_count;
         const replay_op_hooks_t *hooks = rmgui__replay_op_table[c->op];
+        rmgui_rect_t damage=g->damage;
+        g->damage=rmgui_rect_intersect(damage,c->clip);
         rmgui_replay_result_t result = hooks->preflight ?
             hooks->preflight(g,s,c,map) : RMGUI_REPLAY_OK;
         if (result == RMGUI_REPLAY_OK)
             result = hooks->encode(g,s,c,map);
+        g->damage=damage;
         if (result != RMGUI_REPLAY_OK) {
-            if (result == RMGUI_REPLAY_REFUSED)
+            if (result == RMGUI_REPLAY_REFUSED && !g->refused_operation)
                 g->refused_operation = rmgui__replay_op_names[c->op];
             return result;
         }
@@ -592,7 +608,7 @@ rmgui_replay_result_t rmgui_replay_prepare(rmgui_replay_t *g,
     if (r==RMGUI_REPLAY_OK) r=validate(s,parents,0);
     if (r==RMGUI_REPLAY_OK && (s->width != width || s->height != height))
         r=RMGUI_REPLAY_INVALID;
-    if (r==RMGUI_REPLAY_OK && !rmgui_target_replay_valid(s)) r=RMGUI_REPLAY_INVALID;
+    if (r==RMGUI_REPLAY_OK && !rmgui__target_replay_valid(s)) r=RMGUI_REPLAY_INVALID;
     if (r==RMGUI_REPLAY_OK && g->destination_hooks) {
         if (width>g->desc.resource_width || height>g->desc.resource_height)
             r=RMGUI_REPLAY_STORAGE_EXHAUSTED;
