@@ -64,11 +64,12 @@ async function main() {
   })`,awaitPromise:true},sessionId);
   if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));
   const rows=[];
-  const sizes=process.env.SKIN_PERF_MATRIX ?
-    [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]] : [[1180,760,100]];
+  const sizes=process.env.SKIN_PERF_SIZES ? JSON.parse(process.env.SKIN_PERF_SIZES) :
+    process.env.SKIN_PERF_MATRIX ?
+      [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]] : [[1180,760,100]];
   for(const [w,h,s] of sizes) {
     const measured=await send('Runtime.evaluate',{expression:
-      `(${benchmark.toString()})(window.bench,['none','experience','lion'],Array.from({length:24},(_,i)=>i),${w},${h},${s})`,
+      `(${benchmark.toString()})(window.bench,['none','experience','lion'],Array.from({length:24},(_,i)=>i),${w},${h},${s},${!!process.env.SKIN_PERF_EVENTS_ONLY})`,
       returnByValue:true},sessionId);
     if(measured.exceptionDetails)throw Error(JSON.stringify(measured.exceptionDetails));
     if(!rows.length)rows.push('width,height,scale,'+measured.result.value.split('\n')[0]);

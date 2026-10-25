@@ -95,9 +95,11 @@ async function wasm() {
     const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), imports);
     receive(instance); return instance.exports;
   }});
-  if(process.env.SKIN_PERF_MATRIX) {
+  if(process.env.SKIN_PERF_MATRIX||process.env.SKIN_PERF_SIZES) {
     const rows=['width,height,scale,kind,skin,page,mode,median_ms,p95_ms,damage_pixels,full_frames'];
-    for(const [w,h,s] of [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]]) {
+    const sizes=process.env.SKIN_PERF_SIZES ? JSON.parse(process.env.SKIN_PERF_SIZES) :
+      [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]];
+    for(const [w,h,s] of sizes) {
       rows.push(...benchmark(m,['none','experience','lion'],Array.from({length:24},(_,i)=>i),w,h,s,!!process.env.SKIN_PERF_EVENTS_ONLY)
         .trim().split('\n').slice(1).map(row=>`${w},${h},${s},${row}`));
       fs.writeFileSync(destination,rows.join('\n')+'\n');
