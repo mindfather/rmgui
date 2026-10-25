@@ -1451,11 +1451,21 @@ static void paint_actions(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_
         const char *label = self->actions->action[i].label;
         size_t length;
         int width;
-        if (clip.w <= 0 || clip.h <= 0) continue;
+        rmgui_style_states_t states = rs->states &
+            ~(RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED);
+        if (self->states & RMGUI_STYLE_STATE_DISABLED)
+            states |= RMGUI_STYLE_STATE_DISABLED;
         if (self->capture == CAPTURE_ACTION && self->action == i &&
             (self->states & RMGUI_STYLE_STATE_PRESSED))
-            rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->border);
-        paint_outline(fb, r, clip, rs->border);
+            states |= RMGUI_STYLE_STATE_PRESSED;
+        if (clip.w <= 0 || clip.h <= 0) continue;
+        if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+            states, r, clip, rs->skin_origin_x, rs->skin_origin_y)) {
+            if (self->capture == CAPTURE_ACTION && self->action == i &&
+                (self->states & RMGUI_STYLE_STATE_PRESSED))
+                rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->border);
+            paint_outline(fb, r, clip, rs->border);
+        }
         length = strlen(label);
         width = rmgui_font_measure(font, label, length, layout->metrics.font_px);
         rmgui_font_draw(font, fb, clip, r.x + (r.w - width) / 2, r.y, label, length,
@@ -1513,6 +1523,10 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
             bar.background = rs->background;
             bar.border = rs->border;
             bar.thumb = bar.thumb_hover = bar.thumb_pressed = bar.thumb_disabled = rs->text_disabled;
+            bar.skin = rs->skin;
+            bar.skin_colors = rs->skin_colors;
+            bar.skin_origin_x = rs->skin_origin_x;
+            bar.skin_origin_y = rs->skin_origin_y;
             rmgui_scroll_paint_styled(fb, &layout->bar, visible, &bar);
         }
     }

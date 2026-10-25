@@ -1251,7 +1251,10 @@ static void paint_strip(const rmgui_dock_node_t *grp, rmgui_rect_t band,
 
     if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &shelf) != 0)
         return;
-    fill(band, clip, opaque(g.style.colors.panel));
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             band, clip) != 1)
+        fill(band, clip, opaque(g.style.colors.panel));
     for (i = 0; i < grp->count; ++i) {
         rmgui_rect_t tab = tab_rect(grp, band, i);
         int p = panel_index(grp->ids[i]);
@@ -1295,7 +1298,11 @@ static void paint_group(const rmgui_dock_node_t *grp, rmgui_rect_t clip)
                                  grp->count == 1 ? PANEL[p].title : NULL, NULL);
         if (grp->count > 1)
             paint_strip(grp, pane.w.drag_handle, clip);
-        fill(pane.client, clip, opaque(g.style.colors.background));
+        if (rmgui_skin_paint(&g.fb, &pane.rs, RMGUI_SKIN_TARGET_WINDOW,
+                             RMGUI_SKIN_PART_BODY, pane.rs.states,
+                             pane.client, clip, pane.rs.skin_origin_x,
+                             pane.rs.skin_origin_y) != 1)
+            fill(pane.client, clip, opaque(g.style.colors.background));
     }
     docking_content_paint(id, pane.fit, rmgui_rect_intersect(clip, pane.client),
                           &dk.dock, dk.current);
@@ -1313,6 +1320,10 @@ static void paint_preview(rmgui_rect_t clip)
     r = rmgui_rect_intersect(dk.marker, clip);
     if (r.w <= 0 || r.h <= 0)
         return;
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_TAB,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_SELECTED,
+                             dk.marker, clip) == 1)
+        return;
     tint.a = 96;
     edge.a = 220;
     fill(r, clip, tint);
@@ -1329,7 +1340,10 @@ static void paint_canvas(const rmgui_layout_snapshot_node_t *node)
     rmgui_rect_t clip = rmgui_rect_intersect(node->clip, dk.canvas);
     int i, k;
 
-    fill(dk.canvas, clip, opaque(g.style.colors.panel));
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             dk.canvas, clip) != 1)
+        fill(dk.canvas, clip, opaque(g.style.colors.panel));
     for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (!n->used || n->floating)
@@ -1338,9 +1352,13 @@ static void paint_canvas(const rmgui_layout_snapshot_node_t *node)
             paint_group(n, clip);
         } else if (n->splitter.w > 0 && n->splitter.h > 0) {
             int held = dk.grab == GRAB_SPLIT && dk.split_slot == i;
-            fill(n->splitter, clip,
-                 opaque(held ? g.style.colors.accent
-                             : g.style.colors.border_strong));
+            if (showcase_skin_paint(RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
+                                     RMGUI_SKIN_PART_FACE,
+                                     held ? RMGUI_STYLE_STATE_PRESSED : RMGUI_STYLE_STATE_NORMAL,
+                                     n->splitter, clip) != 1)
+                fill(n->splitter, clip,
+                     opaque(held ? g.style.colors.accent
+                                 : g.style.colors.border_strong));
         }
     }
     count = float_slots(floats);

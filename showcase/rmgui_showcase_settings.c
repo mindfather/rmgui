@@ -827,8 +827,11 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         arrange_at(&rs, node->rect, &win) != 0)
         return;
     /* The window is opaque: the page does not show through its content. */
-    rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(win.content, node->clip),
-                         backdrop(&g.style));
+    if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+                         rs.states, win.content, node->clip,
+                         rs.skin_origin_x, rs.skin_origin_y) != 1)
+        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(win.content, node->clip),
+                             backdrop(&g.style));
     SHOW(rmgui_window_frame_paint)(&g.fb, &g.font, &rs, &win, node->clip, TITLE,
                                    NULL);
     if (s.minimized)

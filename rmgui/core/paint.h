@@ -45,9 +45,10 @@ rmgui_paint_inset_t rmgui_paint_face_inset(rmgui_style_class_t class_id,
 rmgui_rect_t rmgui_paint_content_box(rmgui_rect_t r, rmgui_paint_inset_t inset);
 
 /*
- * Fills `r` with `style->background` and strokes `style->border_width`
- * nested one-pixel rings of `style->border` inside it. Writes only pixels
- * of `r` that lie in the framebuffer. NULL `fb` or `style` paints nothing.
+ * Paints PANEL/FACE for style->states when bound. Otherwise fills `r` with
+ * `style->background` and strokes `style->border_width` nested one-pixel
+ * rings of `style->border` inside it. Writes only pixels of `r` that lie in
+ * the framebuffer. NULL `fb` or `style` paints nothing.
  */
 void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
                      const rmgui_style_resolved_t *style);

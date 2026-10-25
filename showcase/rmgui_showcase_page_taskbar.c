@@ -305,8 +305,11 @@ static void paint_badge(rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_style_
     badge = (rmgui_rect_t){rect.x + rect.w - width, rect.y + dpx(2), width, height};
     from = (rmgui_draw_point_t){badge.x * 65536 + height * 32768, badge.y * 65536 + height * 32768};
     to = (rmgui_draw_point_t){(badge.x + width) * 65536 - height * 32768, from.y_q16};
-    rmgui_draw_aa_line(&g.fb, clip, from, to, height * 65536, RMGUI_DRAW_CAP_ROUND,
-                       (rmgui_color_t){196, 24, 36, 255}, RMGUI_DRAW_MODE_OVER);
+    if (rmgui_skin_paint(&g.fb, window, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+                         RMGUI_STYLE_STATE_SELECTED, badge, clip,
+                         window->skin_origin_x, window->skin_origin_y) != 1)
+        rmgui_draw_aa_line(&g.fb, clip, from, to, height * 65536, RMGUI_DRAW_CAP_ROUND,
+                           (rmgui_color_t){196, 24, 36, 255}, RMGUI_DRAW_MODE_OVER);
     rmgui_paint_text(&g.fb, &g.font, badge, clip, badge.x + (width - text_w) / 2,
                      badge.y + (height - line_h) / 2, digits, strlen(digits), font_px,
                      (rmgui_color_t){255, 255, 255, 255});

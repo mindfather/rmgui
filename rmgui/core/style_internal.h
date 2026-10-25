@@ -446,8 +446,8 @@ _Static_assert(STYLE_ROW_COUNT <= 384, "snapshot reference capacity");
 #define STYLE_NAME_CAP 40u
 #define STYLE_MAX_DEPTH 4u
 #define STYLE_MAX_ARGUMENTS 24u
-#define STYLE_MAX_NODES 2048u
-#define STYLE_MAX_VALUES 8192u
+#define STYLE_MAX_NODES 8192u
+#define STYLE_MAX_VALUES 32768u
 extern const char rmgui__style_text_names[RMGUI_STYLE_TEXT_COUNT][8];
 extern const char rmgui__style_spring_names[RMGUI_STYLE_SPRING_COUNT][9];
 const rmgui_style_field_t *rmgui__style_schema_find(rmgui_style_section_t section,

@@ -1,11 +1,12 @@
 #include <rmgui/skin.h>
 #include <rmgui/style_schema.h>
+#include "../rmgui/core/style_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"style_assets:%d: %s\n",__LINE__,#x); exit(1); } } while (0)
-static char text[70000],encoded[65537];
+static char text[RMGUI_STYLE_MAX_BYTES+2],encoded[RMGUI_STYLE_MAX_BYTES+1];
 static rmgui_skin_t scratch[257],again[256];
 static const char *const state_names[]={"normal","hover","pressed","disabled","focused","selected","default","inactive"};
 static const rmgui_style_field_t *field(rmgui_style_section_t section,const char *name)
@@ -244,11 +245,14 @@ static void grammar_matrix(void)
     static const struct { const char *target,*part; } tuples[]={
       {"button","face"},{"dropdown","face"},{"slider","track"},{"slider","fill"},{"slider","thumb"},
       {"choice","indicator"},{"list-row","face"},{"text-field","face"},{"tab","face"},
+      {"choice","radio-indicator"},
       {"window","face"},{"window","body"},{"window","card"},{"window","title"},
       {"window","close"},{"window","minimize"},{"window","maximize"},{"window","restore"},
       {"window","close-glyph"},{"window","minimize-glyph"},{"window","maximize-glyph"},{"window","restore-glyph"},
+      {"window","shadow"},
       {"context-menu","face"},{"progress","track"},{"progress","fill"},{"progress","stripes"},
       {"scrollbar","track"},{"scrollbar","thumb"},{"scrollbar","decrement"},{"scrollbar","increment"},
+      {"scrollbar","arrow-up"},{"scrollbar","arrow-down"},{"scrollbar","arrow-left"},{"scrollbar","arrow-right"},
       {"panel","face"},{"backdrop","face"}
     };
     static const unsigned bits[]={0,RMGUI_STYLE_STATE_HOVER,RMGUI_STYLE_STATE_PRESSED,RMGUI_STYLE_STATE_DISABLED,RMGUI_STYLE_STATE_FOCUSED,RMGUI_STYLE_STATE_SELECTED,RMGUI_STYLE_STATE_DEFAULT,RMGUI_STYLE_STATE_INACTIVE};
@@ -266,6 +270,12 @@ static void grammar_matrix(void)
         CHECK(out.count==1 && memcmp(set.entries,out.entries,sizeof *out.entries)==0);
     }
     reject("schema 3\nskins { skin button face normal sheet=abcdefghijklmnopqrstuvwxyz0123456789abcd tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button shadow normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button radio-indicator normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button arrow-up normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button arrow-down normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button arrow-left normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
+    reject("schema 3\nskins { skin button arrow-right normal sheet=sheet tier=100 { source 0 0 1 1; mode tile; } }\n");
 }
 static size_t capacity_document(unsigned count, unsigned nine_patch)
 {
@@ -311,26 +321,31 @@ static void limits(void)
                 scratch[i].tint_kind=RMGUI_SKIN_TINT_LITERAL;
                 scratch[i].tint=(rmgui_color_t){255,255,255,255};
             }
-            CHECK(rmgui_style_encode_with_assets_kdl(&out,NULL,&set,NULL,0)==0);
-            CHECK(rmgui_style_encode_with_assets_kdl(&out,NULL,&set,encoded,sizeof encoded)==0);
-            CHECK(encoded[0]==0);
+            n=rmgui_style_encode_with_assets_kdl(&out,NULL,&set,NULL,0);
+            CHECK(n>0 && n<=RMGUI_STYLE_MAX_BYTES);
+            CHECK(rmgui_style_encode_with_assets_kdl(&out,NULL,&set,encoded,sizeof encoded)==n);
+            CHECK(n==strlen(encoded));
+            CHECK(rmgui_style_decode_with_assets_kdl(encoded,n,NULL,&roundtrip,NULL,
+                again,256,&decoded,error,sizeof error)==0);
+            CHECK(decoded.count==256 && memcmp(decoded.entries,set.entries,256*sizeof scratch[0])==0);
         }
     }
     capacity_document(257,0); reject(text);
     capacity_document(256,0); CHECK(decode(text,&out,&set,255,error)==-1);
     reject("schema 3\nskins { skin button face normal sheet=sheet tier=100 { source { x { y 1; } }; mode tile; } }\n");
     n=(size_t)snprintf(text,sizeof text,"schema 3\n");
-    for(i=0;i<2048;++i) n+=(size_t)snprintf(text+n,sizeof text-n,"button {}\n");
+    for(i=0;i<STYLE_MAX_NODES;++i) n+=(size_t)snprintf(text+n,sizeof text-n,"button {}\n");
     reject(text);
     n=(size_t)snprintf(text,sizeof text,"schema 3\n");
-    for(i=0;i<350;++i) {
+    for(i=0;i<=STYLE_MAX_VALUES/24;++i) {
         unsigned j;
         n+=(size_t)snprintf(text+n,sizeof text-n,"spacing");
         for(j=0;j<24;++j) n+=(size_t)snprintf(text+n,sizeof text-n," xs=1");
         n+=(size_t)snprintf(text+n,sizeof text-n,"\n");
     }
-    CHECK(n<65536); reject(text);
-    memset(text,' ',65537); memcpy(text,"schema 3\n",9); text[65537]=0; reject(text);
+    CHECK(n<RMGUI_STYLE_MAX_BYTES); reject(text);
+    memset(text,' ',RMGUI_STYLE_MAX_BYTES+1); memcpy(text,"schema 3\n",9);
+    text[RMGUI_STYLE_MAX_BYTES+1]=0; reject(text);
     reject("schema 3\nspacing xs=4097\n");
     reject("schema 3\nbutton { padding 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1; }\n");
     reject("schema 3\nbutton { abcdefghijklmnopqrstuvwxyzabcdefghijklmnop 1; }\n");

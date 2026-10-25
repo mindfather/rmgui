@@ -282,11 +282,16 @@ minimize or restore their windows; the start orb reopens closed windows.
 Click the count inside Notifications to dismiss one; the −/+ controls adjust
 its 0–99 count.
 
-Settings > INTERFACE pairs Colour scheme with Skin (`none`, `cool-blue`,
-`warm-metal`, `minimal`); the scripted host also accepts `--skin NAME`.
-Skins supply neutral, scheme-tinted artwork, not palette or text colours.
+Settings > INTERFACE pairs Colour scheme with Skin (`none`, `bevel-classic`,
+`flat-hairline`, `pixel-retro`, `experience`, `lion`); the scripted host also
+accepts `--skin NAME`. Skins supply structurally distinct neutral,
+scheme-tinted artwork; Experience's close/progress identities and Lion's
+traffic-light captions retain their semantic colours.
 Changing a scheme retains the skin; changing a skin retains edited colours
 and layout metrics. RESET restores the loaded style with skin `none`.
+On WINDOW and TASKBAR, the LEGACY arrangement follows an Experience or Lion
+skin's caption arrangement; an explicit non-LEGACY demo selector overrides
+that pairing without changing the exported layout declaration.
 Export includes skin declarations; importing built-in sheet names regenerates
 and binds their artwork. Other sheet names remain declared but unbound until
 their owner registers them.

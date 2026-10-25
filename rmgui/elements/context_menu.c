@@ -166,9 +166,13 @@ void rmgui_context_menu_paint(
     if (rs->separator_gap > 0) {
         rmgui_rect_t select_all = rmgui_context_menu_action_rect(
             rs, rect, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
-        rmgui__paint_rule(fb, rect.x + border,
-                          select_all.y - (rs->separator_gap + 1) / 2,
-                          rect.w - 2 * border, 1, bound, rs->separator);
+        rmgui_rect_t separator = {rect.x + border,
+            select_all.y - (rs->separator_gap + 1) / 2, rect.w - 2 * border, 1};
+        if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+            rs->states, separator, bound, rs->skin_origin_x, rs->skin_origin_y))
+            rmgui__paint_rule(fb, rect.x + border,
+                              select_all.y - (rs->separator_gap + 1) / 2,
+                              rect.w - 2 * border, 1, bound, rs->separator);
     }
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
         paint_action(fb, font, &actions[action],

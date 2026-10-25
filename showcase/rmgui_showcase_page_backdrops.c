@@ -1195,6 +1195,26 @@ static void paint_card(const rmgui_layout_snapshot_node_t *node, int cell)
     panel.a = 214;
     if (!rect_inside(r, node->clip))
         return;
+    if (covering_canvas(cell, r, &hole)) {
+        rmgui_rect_t strips[4] = {
+            {r.x, r.y, r.w, hole.y - r.y},
+            {r.x, hole.y + hole.h, r.w, r.y + r.h - hole.y - hole.h},
+            {r.x, hole.y, hole.x - r.x, hole.h},
+            {hole.x + hole.w, hole.y, r.x + r.w - hole.x - hole.w, hole.h}
+        };
+        int painted = 0;
+        size_t i;
+        for (i = 0; i < sizeof strips / sizeof strips[0]; ++i)
+            painted |= showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                                            RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                                            r, rmgui_rect_intersect(strips[i], node->clip));
+        if (painted == 1)
+            return;
+    } else if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                                   RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                                   r, node->clip) == 1) {
+        return;
+    }
     corner = corner > 0 ? corner : 0;
     if (!covering_canvas(cell, r, &hole)) {
         rmgui_draw_fill_rounded(&g.fb, r, radius, panel);

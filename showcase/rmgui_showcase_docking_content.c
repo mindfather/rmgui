@@ -194,6 +194,14 @@ static void fill(rmgui_rect_t rect, rmgui_rect_t clip, rmgui_color_t color)
         rmgui_draw_fill_rect(&g.fb, part, color);
 }
 
+static void chrome_fill(rmgui_rect_t rect, rmgui_rect_t clip, rmgui_color_t color)
+{
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             rect, clip) != 1)
+        fill(rect, clip, color);
+}
+
 static rmgui_rect_t flow_rect(const flow_t *flow, int x, int y, int w, int h)
 {
     rmgui_rect_t rect;
@@ -303,7 +311,7 @@ static int flow_wrap(flow_t *flow, const char *text, int font_px,
 static void flow_rule(flow_t *flow)
 {
     if (flow->draw)
-        fill(flow_rect(flow, 0, flow->y, flow->width, 1), flow->clip,
+        chrome_fill(flow_rect(flow, 0, flow->y, flow->width, 1), flow->clip,
              g.style.colors.border);
     flow_space(flow, dpx(7));
 }
@@ -334,7 +342,7 @@ static int boxed_paragraph(flow_t *flow, const char *text)
                      g.style.colors.text) != 0)
         return -1;
     if (flow->draw)
-        fill(flow_rect(flow, 0, start - dpx(4), flow->width,
+        chrome_fill(flow_rect(flow, 0, start - dpx(4), flow->width,
                        measure.y - start + dpx(8)), flow->clip,
              g.style.colors.raised);
     if (flow_wrap_at(flow, inset, width, text, body_px(),
@@ -363,7 +371,7 @@ static int paint_project(flow_t *flow)
         int indent = dpx((int)row->depth * 15);
         int meta_w = dpx(118);
         if (flow->draw && (i & 1u) != 0)
-            fill(flow_rect(flow, 0, flow->y, flow->width, row_h), flow->clip,
+            chrome_fill(flow_rect(flow, 0, flow->y, flow->width, row_h), flow->clip,
                  g.style.colors.background);
         text_at(flow, indent, flow->y, dpx(30), row->mark, body_px(),
                 row->depth < 2 ? g.style.colors.accent : g.style.colors.text_muted);
@@ -415,7 +423,7 @@ static int code_block(flow_t *flow)
     if (flow->stats != NULL)
         ++flow->stats->blocks;
     if (flow->draw)
-        fill(flow_rect(flow, 0, start, flow->width,
+        chrome_fill(flow_rect(flow, 0, start, flow->width,
                        (int)(sizeof lines / sizeof lines[0]) * line_h + dpx(12)),
              flow->clip, g.style.colors.background);
     flow_space(flow, dpx(6));
@@ -539,7 +547,7 @@ static int console_row(flow_t *flow, const log_row_t *row, size_t index)
             return -1;
     }
     if (flow->draw && (index & 1u) != 0)
-        fill(flow_rect(flow, 0, start, flow->width, measure.y - start),
+        chrome_fill(flow_rect(flow, 0, start, flow->width, measure.y - start),
              flow->clip, g.style.colors.background);
     if (wide) {
         text_at(flow, 0, start, dpx(92), row->time, small,
@@ -609,7 +617,7 @@ static int property_row(flow_t *flow, const char *name, const char *value,
             return -1;
         flow_space(&measure, dpx(4));
         if (flow->draw && (row & 1u) != 0)
-            fill(flow_rect(flow, 0, start, flow->width, measure.y - start),
+            chrome_fill(flow_rect(flow, 0, start, flow->width, measure.y - start),
                  flow->clip, g.style.colors.background);
         text_at(flow, pad, flow->y, flow->width - 2 * pad, name, body_px(),
                 g.style.colors.text_muted);
@@ -630,7 +638,7 @@ static int property_row(flow_t *flow, const char *name, const char *value,
             return -1;
         flow_space(&measure, dpx(4));
         if (flow->draw && (row & 1u) != 0)
-            fill(flow_rect(flow, 0, flow->y, flow->width,
+            chrome_fill(flow_rect(flow, 0, flow->y, flow->width,
                            measure.y - flow->y),
                  flow->clip, g.style.colors.background);
         text_at(flow, pad, flow->y, name_w - pad, name, body_px(),
@@ -958,7 +966,10 @@ void docking_content_paint(uint64_t panel_id, rmgui_rect_t viewport,
             summarize_panel(index, viewport, dock, selected_id);
         return;
     }
-    fill(viewport, clip, solid(g.style.colors.panel));
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             viewport, clip) != 1)
+        fill(viewport, clip, solid(g.style.colors.panel));
     memset(&state->stats, 0, sizeof state->stats);
     begin_flow(&flow, viewport, clip, state, 1);
     if (render_panel(index, &flow, dock, selected_id) != 0) {

@@ -167,8 +167,14 @@ void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     visible = rmgui_rect_intersect(rect, clip);
     box = rmgui_choice_indicator_rect(rs, scale_percent, rect);
     skinned = rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_CHOICE,
-                               RMGUI_SKIN_PART_INDICATOR, rs->states, box, visible,
+                               kind == RMGUI_CHOICE_KIND_RADIO ?
+                                   RMGUI_SKIN_PART_RADIO_INDICATOR : RMGUI_SKIN_PART_INDICATOR,
+                               rs->states, box, visible,
                                rs->skin_origin_x, rs->skin_origin_y);
+    if (!skinned && kind == RMGUI_CHOICE_KIND_RADIO)
+        skinned = rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_CHOICE,
+                                   RMGUI_SKIN_PART_INDICATOR, rs->states, box, visible,
+                                   rs->skin_origin_x, rs->skin_origin_y);
     if (kind == RMGUI_CHOICE_KIND_RADIO)
         paint_radio(fb, rs, box, visible, scale_percent, skinned);
     else

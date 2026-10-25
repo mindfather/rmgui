@@ -736,7 +736,10 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
             SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip, POST_LABEL);
         return;
     }
-    rmgui_draw_rect(&g.fb, clip, g.style.colors.border);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) != 1)
+        rmgui_draw_rect(&g.fb, clip, g.style.colors.border);
     if (cell == CELL_LABEL) {
         paint_label(node->rect, clip);
         return;

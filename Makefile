@@ -900,9 +900,22 @@ showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
               $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/noto-OFL.txt \
               $(SHOWCASE_WEB)/rmgui-gpu.js $(SHOWCASE_WEB)/gpu.html
 
-check-showcase: showcase-native $(SHOWCASE_FACES)
+$(N)/test-skin_styles: $(N)/tests/skin_styles.o \
+                     $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
+                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -o $@ \
+	    $(N)/tests/skin_styles.o $(SHOWCASE_SRCS:%.c=$(N)/%.o) \
+	    $(N)/showcase/faces.o $(N_LINK)
+
+check-skin-styles: showcase-native $(N)/test-skin_styles
+	$(N)/test-skin_styles
+
+.PHONY: check-skin-styles
+
+check-showcase: showcase-native $(SHOWCASE_FACES) $(N)/test-skin_styles
 	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
 	    $(N)/rmgui-showcase --quiet-check --damage-check
+	$(N)/test-skin_styles
 
 check-window: showcase-native showcase-x11 $(N)/window-probe
 	sh tests/window.sh $(N)/window-check $(N)/rmgui-showcase-window \

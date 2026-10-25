@@ -826,7 +826,10 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     rmgui_color_t edge = g.style.colors.border;
 
     edge.a = 120;
-    if (rect_inside(node->rect, node->clip))
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) != 1 &&
+        rect_inside(node->rect, node->clip))
         rmgui_draw_rect(&g.fb, node->rect, edge);
     readout_counts(node);
     readout_burst(node);

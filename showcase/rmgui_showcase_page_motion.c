@@ -888,8 +888,12 @@ static void paint_slot(const rmgui_layout_snapshot_node_t *node, int cell)
     if (!rect_inside(node->rect, node->clip))
         return;
     fill.a = 28;
-    rmgui_draw_fill_rect(&g.fb, inset(node->rect, 1), fill);
-    rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) != 1) {
+        rmgui_draw_fill_rect(&g.fb, inset(node->rect, 1), fill);
+        rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
+    }
     rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(6),
                      node->rect.y + dpx(2), label, strlen(label), body_px(),
                      g.style.colors.text_muted);

@@ -674,7 +674,10 @@ static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
      * clipped is left blank rather than painted outside its box. */
     if (!rect_inside(node->rect, node->clip))
         return;
-    rmgui_draw_rect(&g.fb, node->rect, colors->border);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) != 1)
+        rmgui_draw_rect(&g.fb, node->rect, colors->border);
     area = inset(node->rect, dpx(CANVAS_MARGIN));
     switch ((draw_cell_t)cell) {
     case CELL_PIXEL:

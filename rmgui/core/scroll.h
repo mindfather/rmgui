@@ -101,7 +101,11 @@ void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t
 /* Paint current parts without re-layout using a SCROLLBAR record resolved
  * at self.scale_percent from the same snapshot as self.style (NULL=builtin).
  * Local colour overrides are permitted. Hover/pressed/endpoint-disabled
- * states are selected per part; NULL required pointers paint nothing. */
+ * states are selected per part. DECREMENT/INCREMENT skins replace the full
+ * arrow, including its glyph. ARROW_UP/DOWN/LEFT/RIGHT optionally overlay
+ * direction glyphs, selected by axis and decrement/increment. Procedural
+ * ink is drawn only when neither the full-arrow nor glyph skin is present.
+ * NULL required pointers paint nothing. */
 void rmgui_scroll_paint_styled(rmgui_fb_t *fb, const rmgui_scroll_t *self,
                               rmgui_rect_t clip,
                               const rmgui_style_resolved_t *rs);

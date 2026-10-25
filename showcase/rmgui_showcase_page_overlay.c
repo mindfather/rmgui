@@ -665,6 +665,7 @@ static void paint_canvas(const rmgui_layout_snapshot_node_t *node, int cell)
         rs.background = (rmgui_color_t){0, 0, 0, 0};
         rs.border = g.style.colors.focus;
         rs.border_width = 1;
+        rs.skin = NULL;
         rmgui_paint_box_clipped(&g.fb, inset(node->rect, 1), node->clip, &rs);
     }
     paint_line(node, 0, text[0], 0);
@@ -712,8 +713,11 @@ static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node,
         paint_box(node, RMGUI_STYLE_CLASS_CONTEXT_MENU);
         break;
     case CELL_SCRIM:
-        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(node->rect, node->clip),
-                             (rmgui_color_t){0, 0, 0, 112});
+        if (showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
+                                 RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_INACTIVE,
+                                 node->rect, node->clip) != 1)
+            rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(node->rect, node->clip),
+                                 (rmgui_color_t){0, 0, 0, 112});
         break;
     case CELL_DIALOG: {
         char line[96];

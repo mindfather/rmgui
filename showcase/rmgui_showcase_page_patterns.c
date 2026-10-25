@@ -797,6 +797,10 @@ static void put_text_centred(const rmgui_layout_snapshot_node_t *node, int y, co
 static void paint_card(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_rect_t vis = rmgui_rect_intersect(node->rect, node->clip);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) == 1)
+        return;
     rmgui_draw_fill_rect(&g.fb, vis, g.style.colors.panel);
     if (rect_inside(node->rect, node->clip))
         rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);

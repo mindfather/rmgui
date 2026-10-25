@@ -99,9 +99,9 @@
 /* Channels of one control row: four for a colour, one for a metric. */
 #define RMGUI_SHOWCASE_MAX_CHANNELS 4
 /* The cap holds the largest document the decoder accepts
- * (RMGUI_STYLE_MAX_BYTES, 65536) and its NUL, so every declaration the page
+ * (RMGUI_STYLE_MAX_BYTES) and its NUL, so every declaration the page
  * can import it can also export, skins included, without silent truncation. */
-#define RMGUI_SHOWCASE_EXPORT_CAP 65537
+#define RMGUI_SHOWCASE_EXPORT_CAP (RMGUI_STYLE_MAX_BYTES + 1u)
 /* Bytes the showcase clipboard holds, its NUL included. */
 #define RMGUI_SHOWCASE_CLIPBOARD_CAP 16384
 /*
@@ -665,7 +665,7 @@ const char *rmgui_showcase_variable_line(int index);
  */
 int rmgui_showcase_variable_set(int index, int channel, int value);
 /* Restore the loaded declaration and palette, removing all skin declarations
- * and selecting skin none. Registered built-in sheets remain available. */
+ * and selecting skin none. Unreferenced built-in sheets are released. */
 int rmgui_showcase_reset(void);
 /*
  * Recolour the whole sheet with the built-in colour scheme spelled `name`
@@ -684,7 +684,8 @@ const char *rmgui_showcase_skin_name(int index);
 /*
  * Apply the named skin globally without changing the palette, edited colours,
  * text colours, metrics or edit count. none removes all skin declarations.
- * Sheets are generated on demand and retained until showcase shutdown.
+ * Sheets are generated on demand and retained while referenced by the
+ * installed skin declarations; an ordinary switch retires the old sheet.
  * Returns -1 with a diagnostic for an unknown name or allocation/bind failure;
  * the installed declaration and selection remain unchanged on failure.
  */

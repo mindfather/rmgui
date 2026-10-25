@@ -396,10 +396,16 @@ void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         gap_left = right;
     if (gap_right < strip.x)
         gap_right = strip.x;
-    if (gap_left > strip.x)
+    if (gap_left > strip.x &&
+        !rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+            rs->states, (rmgui_rect_t){strip.x, y, gap_left - strip.x, border},
+            clip, rs->skin_origin_x, rs->skin_origin_y))
         rmgui__paint_rule(fb, strip.x, y, gap_left - strip.x, border, clip,
                           rs->border);
-    if (gap_right < right)
+    if (gap_right < right &&
+        !rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+            rs->states, (rmgui_rect_t){gap_right, y, right - gap_right, border},
+            clip, rs->skin_origin_x, rs->skin_origin_y))
         rmgui__paint_rule(fb, gap_right, y, right - gap_right, border, clip,
                           rs->border);
 }

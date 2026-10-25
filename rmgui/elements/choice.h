@@ -69,6 +69,10 @@ rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
  * in resolved `text` (including disabled text). Inset, gap, vertical floor
  * and indicator strokes round at `scale_percent` (1..400); the resolved
  * metrics are not scaled again. Writes only inside rect ∩ clip.
+ * CHOICE/INDICATOR replaces checkbox chrome; radios first consult
+ * CHOICE/RADIO_INDICATOR, then the shared CHOICE/INDICATOR when absent.
+ * Missing skins retain the complete procedural indicator; selected marks
+ * and labels remain element-owned.
  * NULL fb/rs or invalid scale paints nothing; NULL label/font omits text.
  */
 void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,

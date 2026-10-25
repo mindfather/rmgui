@@ -75,6 +75,9 @@ typedef struct {
  *       inserts a line break, UP/DOWN move between rows, nothing submits
  *       from a key).
  *   actions: the action buttons inside the field (NULL: none); host-owned.
+ *   Action chrome consults BUTTON/FACE; the embedded scrollbar borrows the
+ *   field's skin binding. Action labels, caret and selection remain owned
+ *   by the field.
  * Every other member is read-only for hosts except the DISABLED bit of
  * `states`; hosts never write the bytes of `text`.
  *   view_row, view_explicit: when view_explicit is 1 the window is pinned with

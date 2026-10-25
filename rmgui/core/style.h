@@ -9,7 +9,7 @@
 /* Output schema version; the decoder also accepts schema-2 input. */
 #define RMGUI_STYLE_SCHEMA_VERSION 3u
 #define RMGUI_STYLE_ERROR_CAP 160u
-#define RMGUI_STYLE_MAX_BYTES 65536u
+#define RMGUI_STYLE_MAX_BYTES 262144u
 
 /* Twelve paintable template classes, in schema section order. */
 typedef enum {

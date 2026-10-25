@@ -8,8 +8,8 @@
 
 /* Sheet identifiers occupy at most 39 lowercase ASCII kebab-case bytes. */
 #define RMGUI_SKIN_NAME_CAP 40u
-/* Maximum number of declarations in a set. */
-#define RMGUI_SKIN_MAX_ENTRIES 256u
+/** Maximum declarations in a set; caller-provided capacities remain binding. */
+#define RMGUI_SKIN_MAX_ENTRIES 1024u
 /* Independent skin targets; values do not index style classes. */
 typedef enum {
     RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_TARGET_DROPDOWN,
@@ -31,7 +31,11 @@ typedef enum {
     RMGUI_SKIN_PART_MAXIMIZE, RMGUI_SKIN_PART_RESTORE,
     RMGUI_SKIN_PART_CLOSE_GLYPH, RMGUI_SKIN_PART_MINIMIZE_GLYPH,
     RMGUI_SKIN_PART_MAXIMIZE_GLYPH, RMGUI_SKIN_PART_RESTORE_GLYPH,
-    RMGUI_SKIN_PART_STRIPES, RMGUI_SKIN_PART_COUNT
+    RMGUI_SKIN_PART_STRIPES, RMGUI_SKIN_PART_SHADOW,
+    RMGUI_SKIN_PART_RADIO_INDICATOR,
+    RMGUI_SKIN_PART_ARROW_UP, RMGUI_SKIN_PART_ARROW_DOWN,
+    RMGUI_SKIN_PART_ARROW_LEFT, RMGUI_SKIN_PART_ARROW_RIGHT,
+    RMGUI_SKIN_PART_COUNT
 } rmgui_skin_part_t;
 /* Nine-patch uses physical source insets; tile repeats the full source. */
 typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;

@@ -10,6 +10,23 @@
 
 /* --------------------------------------------------------------- painting */
 
+void showcase_skin_panel_edges(const rmgui_style_resolved_t *rs,
+                               const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_rect_t rect = node->rect, clip = node->clip;
+    rmgui_rect_t edges[4] = {
+        {rect.x, rect.y, rect.w, RMGUI_PAINT_STROKE_PX},
+        {rect.x, rect.y + rect.h - RMGUI_PAINT_STROKE_PX, rect.w, RMGUI_PAINT_STROKE_PX},
+        {rect.x, rect.y, RMGUI_PAINT_STROKE_PX, rect.h},
+        {rect.x + rect.w - RMGUI_PAINT_STROKE_PX, rect.y, RMGUI_PAINT_STROKE_PX, rect.h}
+    };
+    size_t i;
+    for (i = 0; i < sizeof edges / sizeof edges[0]; ++i)
+        (void)rmgui_skin_paint(&g.fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+                               rs->states, rect, rmgui_rect_intersect(edges[i], clip),
+                               rs->skin_origin_x, rs->skin_origin_y);
+}
+
 /* A field's text metrics in the page's font: the class page's live field
  * grows from FIELD_MIN_ROWS to FIELD_MAX_ROWS rows with its text, every other
  * entry is one fixed row. */
@@ -325,6 +342,7 @@ void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
                           const rmgui_style_snapshot_t *style)
 {
     rmgui_style_resolved_t rs;
+    rmgui_style_resolved_t installed;
 
     if (scroll == NULL ||
         rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_SCROLLBAR,
@@ -335,6 +353,12 @@ void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
     rs.border = style->colors.border;
     rs.thumb = rs.thumb_hover = rs.thumb_pressed = rs.thumb_disabled =
         style->colors.border_strong;
+    if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &installed) == 0) {
+        rs.skin = installed.skin;
+        rs.skin_colors = installed.skin_colors;
+        rs.skin_origin_x = installed.skin_origin_x;
+        rs.skin_origin_y = installed.skin_origin_y;
+    }
     SHOW(rmgui_scroll_paint_styled)(&g.fb, scroll, clip, &rs);
 }
 
@@ -368,7 +392,10 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
     int y = node->rect.y;
 
     if (loud) {
-        rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
+        if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                                 RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                                 node->rect, node->clip) != 1)
+            rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
         if (luma(backdrop(style)) > luma(text)) {
             text = backdrop(style);
             dim = text;
@@ -583,6 +610,9 @@ static void paint_nodes(const rmgui_style_snapshot_t *style, rmgui_rect_t damage
         rmgui_fb_fill_rect(&g.fb, damage, bg);
     else
         rmgui_fb_clear(&g.fb, bg);
+    (void)showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
+                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                              sheet, damage);
     if (snapshot == NULL)
         return;
     g.paint_damage = narrow ? damage : sheet;

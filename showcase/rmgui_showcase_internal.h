@@ -1028,6 +1028,23 @@ int group_count_of(int page);
 void emit_value(const char *event, const char *fmt, ...);
 int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out);
+/* Paint host-owned chrome through the installed binding; 0 keeps the
+ * original painter responsible for every pixel. */
+static inline int showcase_skin_paint(rmgui_style_class_t class_id,
+                                      rmgui_skin_target_t target,
+                                      rmgui_skin_part_t part,
+                                      rmgui_style_states_t states,
+                                      rmgui_rect_t rect, rmgui_rect_t clip)
+{
+    rmgui_style_resolved_t rs;
+    if (resolve(class_id, states, &rs) != 0)
+        return 0;
+    return rmgui_skin_paint(&g.fb, &rs, target, part, states, rect, clip,
+                            rs.skin_origin_x, rs.skin_origin_y);
+}
+/* Repaint only a panel's one-device-pixel perimeter after authored content. */
+void showcase_skin_panel_edges(const rmgui_style_resolved_t *rs,
+                               const rmgui_layout_snapshot_node_t *node);
 int init_group_tabs(void);
 /* A strip of `count` tabs whose ids are node_id(tag, base + i), selecting
  * `selected`; 0, or -1 when rmgui_tab_init refused it. */

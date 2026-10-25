@@ -66,7 +66,10 @@ static void paint_strokes(size_t index, const rmgui_layout_snapshot_node_t *node
     (void)index;
     if (!node->visible || cell < 0 || cell >= 3 || face.w <= 0)
         return;
-    rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.panel);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, clip) != 1)
+        rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.panel);
     if (cell == 2) {
         unsigned phase = g.clock_ms % 2000;
         unsigned ramp = phase <= 1000 ? phase : 2000 - phase;

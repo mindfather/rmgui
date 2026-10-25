@@ -736,7 +736,7 @@ static void paint_candles(const rmgui_layout_snapshot_node_t *node)
 static void paint_heat(const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
-    int32_t cells[HEAT_ROWS * HEAT_COLS];
+    static int32_t cells[HEAT_ROWS * HEAT_COLS];
     rmgui_rect_t strip = node->rect;
     int swatch = dpx(8);
     size_t row, col;
@@ -762,6 +762,7 @@ static void paint_heat(const rmgui_layout_snapshot_node_t *node)
             cells[row * HEAT_COLS + col] = heat_value(row, col);
     SHOW(rmgui_chart_heat_paint)(&g.fb, strip, node->clip, &rs, cells, HEAT_ROWS,
                                  HEAT_COLS, HEAT_V0, HEAT_V1);
+    showcase_skin_panel_edges(&rs, node);
 }
 
 static void readout_line(const rmgui_layout_snapshot_node_t *node, int row,

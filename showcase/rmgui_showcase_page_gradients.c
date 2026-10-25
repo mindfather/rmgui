@@ -98,7 +98,10 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
         return;
     rmgui_rect_t r = node->rect, clip = rmgui_rect_intersect(r, node->clip);
     rmgui_rect_t swatch = {r.x + dpx(8), r.y + dpx(32), r.w - dpx(16), dpx(112)};
-    rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.panel);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             r, clip) != 1)
+        rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.panel);
     rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(swatch, clip),
                           (rmgui_color_t){24, 58, 116, 255});
     int result;

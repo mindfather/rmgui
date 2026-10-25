@@ -1008,6 +1008,9 @@ void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
     int radius, y, blur;
     if (!fb || !rs || !window || !rs->shadow.a)
         return;
+    if (skin(fb, rs, RMGUI_SKIN_PART_SHADOW, rs->states,
+             rmgui_window_frame_shadow_bounds(rs, window), clip))
+        return;
     r = shadow_silhouette(rs, window);
     if (is_empty(r))
         return;

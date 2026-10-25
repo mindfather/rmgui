@@ -264,9 +264,10 @@ rmgui_rect_t rmgui_window_frame_shadow_bounds(
     const rmgui_style_resolved_t *rs,
     const rmgui_window_frame_window_t *window);
 
-/* Paint shadow silhouette fill and outer glow, clipped to fb and clip,
- * before host body and frame paint. NULL or transparent shadow paints
- * nothing. No allocation or pixels outside shadow_bounds are permitted. */
+/* Paint WINDOW/SHADOW over shadow_bounds when bound; otherwise paint the
+ * shadow silhouette fill and outer glow. Clipped to fb and clip, before
+ * host body and frame paint. NULL or transparent shadow paints nothing.
+ * No allocation or pixels outside shadow_bounds are permitted. */
 void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
     const rmgui_style_resolved_t *rs,
     const rmgui_window_frame_window_t *window, rmgui_rect_t clip);

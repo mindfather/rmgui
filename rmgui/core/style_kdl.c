@@ -14,7 +14,8 @@ const char *const rmgui__skin_target_names[RMGUI_SKIN_TARGET_COUNT] = {
 const char *const rmgui__skin_part_names[RMGUI_SKIN_PART_COUNT] = {
     "face", "body", "card", "title", "track", "fill", "thumb", "indicator",
     "decrement", "increment", "close", "minimize", "maximize", "restore",
-    "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes"
+    "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
+    "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right"
 };
 static int strict_name(const char *name)
 {
@@ -32,10 +33,10 @@ static int meaningful(unsigned target, unsigned part)
     if (target >= RMGUI_SKIN_TARGET_COUNT || part >= RMGUI_SKIN_PART_COUNT) return 0;
     switch (target) {
     case RMGUI_SKIN_TARGET_SLIDER: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_THUMB;
-    case RMGUI_SKIN_TARGET_CHOICE: return part == RMGUI_SKIN_PART_INDICATOR;
-    case RMGUI_SKIN_TARGET_WINDOW: return part <= RMGUI_SKIN_PART_TITLE || (part >= RMGUI_SKIN_PART_CLOSE && part <= RMGUI_SKIN_PART_RESTORE_GLYPH);
+    case RMGUI_SKIN_TARGET_CHOICE: return part == RMGUI_SKIN_PART_INDICATOR || part == RMGUI_SKIN_PART_RADIO_INDICATOR;
+    case RMGUI_SKIN_TARGET_WINDOW: return part <= RMGUI_SKIN_PART_TITLE || (part >= RMGUI_SKIN_PART_CLOSE && part <= RMGUI_SKIN_PART_RESTORE_GLYPH) || part == RMGUI_SKIN_PART_SHADOW;
     case RMGUI_SKIN_TARGET_PROGRESS: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_STRIPES;
-    case RMGUI_SKIN_TARGET_SCROLLBAR: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_THUMB || part == RMGUI_SKIN_PART_DECREMENT || part == RMGUI_SKIN_PART_INCREMENT;
+    case RMGUI_SKIN_TARGET_SCROLLBAR: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_THUMB || part == RMGUI_SKIN_PART_DECREMENT || part == RMGUI_SKIN_PART_INCREMENT || (part >= RMGUI_SKIN_PART_ARROW_UP && part <= RMGUI_SKIN_PART_ARROW_RIGHT);
     default: return part == RMGUI_SKIN_PART_FACE;
     }
 }

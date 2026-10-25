@@ -1521,10 +1521,15 @@ static rmgui_rect_t paint_page(const rmgui_layout_snapshot_node_t *node,
     rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
     rmgui_rect_t view = inset(node->rect, 1);
 
-    rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.background);
-    rmgui_draw_rect(&g.fb, clip,
-                    focused_pane() == pane ? g.style.colors.focus
-                                        : g.style.colors.border);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD,
+                             RMGUI_SKIN_PART_FACE,
+                             focused_pane() == pane ? RMGUI_STYLE_STATE_FOCUSED : RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) != 1) {
+        rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.background);
+        rmgui_draw_rect(&g.fb, clip,
+                        focused_pane() == pane ? g.style.colors.focus
+                                            : g.style.colors.border);
+    }
     view.w = panes[pane].viewport_w > 2 ? panes[pane].viewport_w - 2 : 0;
     view.h = panes[pane].viewport_h > 2 ? panes[pane].viewport_h - 2 : 0;
     return rmgui_rect_intersect(view, node->clip);

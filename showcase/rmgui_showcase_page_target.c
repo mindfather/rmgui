@@ -743,7 +743,9 @@ static void paint_tool(const rmgui_layout_snapshot_node_t *node, int t)
     rmgui_rect_t clip = node->clip;
     rmgui_style_resolved_t rs;
 
-    if ((states & (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED |
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
+                             RMGUI_SKIN_PART_FACE, states, node->rect, clip) != 1 &&
+        (states & (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED |
                    RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED)) != 0 &&
         resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) == 0) {
         if (rect_inside(node->rect, clip))
@@ -775,8 +777,11 @@ static void paint_chrome(rmgui_fb_t *fb, const rmgui_window_frame_window_t *w, r
     rmgui_style_resolved_t rs;
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_fb_fill_rect(fb, rmgui_rect_intersect(w->frame, clip),
-                       with_alpha(g.style.colors.panel, 255));
+    if (rmgui_skin_paint(fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+                         rs.states, w->frame, clip, rs.skin_origin_x,
+                         rs.skin_origin_y) != 1)
+        rmgui_fb_fill_rect(fb, rmgui_rect_intersect(w->frame, clip),
+                           with_alpha(g.style.colors.panel, 255));
     SHOW(rmgui_window_frame_paint)(fb, &g.font, &rs, w, clip, title, NULL);
 }
 
@@ -1050,7 +1055,10 @@ static void paint_target(size_t index, const rmgui_layout_snapshot_node_t *node,
         paint_crosshair(node->clip);
         break;
     case CELL_TOOLTIP:
-        if (rect_inside(node->rect, node->clip)) {
+        if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                                 RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                                 node->rect, node->clip) != 1 &&
+            rect_inside(node->rect, node->clip)) {
             rmgui_draw_fill_rect(&g.fb, node->rect, with_alpha(g.style.colors.raised, 255));
             rmgui_draw_rect(&g.fb, node->rect, with_alpha(g.style.colors.border, 255));
         }

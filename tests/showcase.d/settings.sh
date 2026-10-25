@@ -344,3 +344,30 @@ while [ "$n" -le 5 ]; do
 done
 printf 'settings: busiest tab %s of RMGUI_LAYOUT_MAX_NODES=%s nodes; every tab row reached by wheel and Tab at the minimum frame\n' \
     "$settings_busiest" "$NODE_CAP"
+
+# The visible Skin menu is the same six-entry contract under every palette
+# and global treatment; a clipped/offscreen option is not declaration coverage.
+for skin in none bevel-classic flat-hairline pixel-retro experience lion; do
+    for scheme in default gruvbox-dark solarized-light catppuccin-latte; do
+        show settings-skin-menu --page 0 --scheme "$scheme" --skin "$skin" \
+            --click settings --click interface-tab --click skin --leave --receipt ||
+            fail "settings: $skin/$scheme Skin menu did not open"
+        f=$out/settings-skin-menu.txt
+        count=$(grep -c '^rmgui-showcase: HOT hotspot=skin-option ' "$f" || true)
+        [ "$count" = 6 ] ||
+            fail "settings: $skin/$scheme Skin menu publishes $count options, expected6"
+        awk -v labels="none bevel-classic flat-hairline pixel-retro experience lion" '
+            BEGIN { split(labels, expected, " ") }
+            /^rmgui-showcase: HOT hotspot=skin-option / {
+                label = $0; sub(/^.* label="/, "", label); sub(/".*$/, "", label)
+                if (label != expected[++seen]) bad = 1
+            }
+            END { exit bad || seen != 6 ? 1 : 0 }
+        ' "$f" || fail "settings: $skin/$scheme Skin labels are missing, reordered or obsolete"
+        text_boxed "$f" && settings_inside "$f" ||
+            fail "settings: $skin/$scheme menu clips text or escapes Settings"
+        nodes=$(nodes_of "$f")
+        [ "$nodes" -lt "$NODE_CAP" ] ||
+            fail "settings: $skin/$scheme menu exceeds node cap"
+    done
+done

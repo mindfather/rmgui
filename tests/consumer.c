@@ -146,7 +146,8 @@ static void check_schema_versions(void)
         "schema 3\nscrollbar {\n arrow-layout 1\n track-action 1\n}\n",
         "schema 3\nwindow {\n title-height 32\n controls-side 1\n controls-order 5\n shadow 0 0 0 96\n}\n",
     };
-    char encoded[RMGUI_STYLE_MAX_BYTES], error[RMGUI_STYLE_ERROR_CAP];
+    static char encoded[RMGUI_STYLE_MAX_BYTES];
+    char error[RMGUI_STYLE_ERROR_CAP];
     size_t i;
     for (i = 0; i < sizeof old_documents / sizeof old_documents[0]; ++i) {
         rmgui_style_snapshot_t decoded, again;

@@ -576,6 +576,16 @@ static void paint_scroll(size_t index, const rmgui_layout_snapshot_node_t *node,
         if (rmgui_style_resolve(&part_styles[p], RMGUI_STYLE_CLASS_SCROLLBAR,
             RMGUI_STYLE_STATE_NORMAL, body_px(), g.scale_percent, &rs) == 0) {
             if (p == 2) rs.skin = &thumb_binding;
+            {
+                rmgui_style_resolved_t installed;
+                if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &installed) == 0 &&
+                    installed.skin != NULL) {
+                    rs.skin = installed.skin;
+                    rs.skin_colors = installed.skin_colors;
+                    rs.skin_origin_x = installed.skin_origin_x;
+                    rs.skin_origin_y = installed.skin_origin_y;
+                }
+            }
             SHOW(rmgui_scroll_paint_styled)(&g.fb, &parts[p], node->clip, &rs);
         }
         char label[96];

@@ -136,7 +136,13 @@ static void skin_paint(size_t index, const rmgui_layout_snapshot_node_t *node, i
     int result, origin = 0;
     (void)index;
     if (cell == SKIN_VIEWPORT) {
-        rmgui_scroll_paint(&g.fb,rmgui_layout_scroll_state(&g.kernel,sk.scroll),node->clip);
+        rmgui_style_resolved_t rs;
+        if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &rs) == 0 &&
+            rs.skin != NULL)
+            rmgui_scroll_paint_styled(&g.fb, rmgui_layout_scroll_state(&g.kernel, sk.scroll),
+                                      node->clip, &rs);
+        else
+            rmgui_scroll_paint(&g.fb,rmgui_layout_scroll_state(&g.kernel,sk.scroll),node->clip);
         return;
     }
     if (cell < 0 || cell >= SKIN_CELLS || !sk.entered)

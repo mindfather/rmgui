@@ -324,6 +324,11 @@ static void record_row(unsigned cell)
         break;
     case ROW_VOCABULARY:
         (void)exhibit(VOCABULARY[rows[cell].arg].name);
+        if (strcmp(VOCABULARY[rows[cell].arg].name, "RMGUI_SKIN_PART_COUNT") == 0) {
+            int part;
+            for (part = RMGUI_SKIN_PART_SHADOW; part < RMGUI_SKIN_PART_COUNT; ++part)
+                (void)named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, part);
+        }
         break;
     case ROW_FIELD_KIND:
         (void)named(STYLE_FIELD_KIND_NAMES, NAMES_COUNT(STYLE_FIELD_KIND_NAMES),

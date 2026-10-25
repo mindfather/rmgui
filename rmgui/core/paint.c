@@ -8,6 +8,7 @@
 #include "draw.h"
 #include "font.h"
 #include "paint_internal.h"
+#include "skin.h"
 #include "text.h"
 
 rmgui_paint_inset_t rmgui_paint_face_inset(rmgui_style_class_t class_id,
@@ -56,6 +57,10 @@ void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
     int inset;
 
     if (fb == NULL || style == NULL)
+        return;
+    if (rmgui_skin_paint(fb, style, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+        style->states, r, (rmgui_rect_t){0, 0, fb->width, fb->height},
+        style->skin_origin_x, style->skin_origin_y))
         return;
     rmgui_draw_fill_rect(fb, r, style->background);
     for (inset = 0;
@@ -134,6 +139,9 @@ void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
     int inset;
 
     if (fb == NULL || style == NULL)
+        return;
+    if (rmgui_skin_paint(fb, style, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+        style->states, r, clip, style->skin_origin_x, style->skin_origin_y))
         return;
     rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, style->background);
     for (inset = 0;

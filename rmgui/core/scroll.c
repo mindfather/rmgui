@@ -486,12 +486,19 @@ static void paint_arrow(rmgui_fb_t *fb, const rmgui_scroll_t *self,
         states & RMGUI_STYLE_STATE_PRESSED ? rs->arrow_pressed :
         states & RMGUI_STYLE_STATE_HOVER ? rs->arrow_hover : rs->arrow;
     rmgui_color_t glyph = states & RMGUI_STYLE_STATE_DISABLED ? rs->glyph_disabled : rs->glyph;
-    int horizontal = axis == RMGUI_SCROLL_AXES_X, i, span;
+    int horizontal = axis == RMGUI_SCROLL_AXES_X, i, span, face_painted;
     if (r.w <= 0 || r.h <= 0) return;
-    if (skin(fb, rs, part == RMGUI_SCROLL_PART_DECREMENT ? RMGUI_SKIN_PART_DECREMENT :
-        RMGUI_SKIN_PART_INCREMENT, states, r, clip)) return;
-    rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, face);
-    rmgui__paint_outline(fb, r, clip, rs->border);
+    face_painted = skin(fb, rs, part == RMGUI_SCROLL_PART_DECREMENT ? RMGUI_SKIN_PART_DECREMENT :
+        RMGUI_SKIN_PART_INCREMENT, states, r, clip);
+    if (!face_painted) {
+        rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, face);
+        rmgui__paint_outline(fb, r, clip, rs->border);
+    }
+    if (skin(fb, rs, horizontal ?
+        (part == RMGUI_SCROLL_PART_DECREMENT ? RMGUI_SKIN_PART_ARROW_LEFT : RMGUI_SKIN_PART_ARROW_RIGHT) :
+        (part == RMGUI_SCROLL_PART_DECREMENT ? RMGUI_SKIN_PART_ARROW_UP : RMGUI_SKIN_PART_ARROW_DOWN),
+        states, r, clip) || face_painted)
+        return;
     span = clamp_int((r.w < r.h ? r.w : r.h) / 2 - 2, 0, 3);
     for (i = 0; i < span; ++i) {
         int along = part == RMGUI_SCROLL_PART_DECREMENT ? i : -i;

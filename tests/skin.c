@@ -350,7 +350,7 @@ static void element(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, int kind)
 static void painters(void)
 {
     static const char *const targets[] = {"button face", "dropdown face", "slider thumb",
-        "choice indicator", "choice indicator", "list-row face", "tab face", "context-menu face"};
+        "choice indicator", "choice radio-indicator", "list-row face", "tab face", "context-menu face"};
     static const rmgui_style_class_t classes[] = {RMGUI_STYLE_CLASS_BUTTON,
         RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_STYLE_CLASS_SLIDER, RMGUI_STYLE_CLASS_CHOICE,
         RMGUI_STYLE_CLASS_CHOICE, RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_CLASS_TAB,
@@ -426,6 +426,356 @@ static void painters(void)
         rmgui_draw_fill_rect(&b, rmgui_rect_intersect((rmgui_rect_t){thumb.x+thumb.w-1,thumb.y+1,1,thumb.h-2}, cut), rs.border);
         expect(equal(), "missing fill preserves present track skin and full procedural fill/thumb"); hash(&a);
     }
+}
+
+static void directional_arrow_hooks(void)
+{
+    rmgui_skin_t storage[4];
+    rmgui_skin_bound_t scratch[4];
+    rmgui_skin_set_t set;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    int scale, direction;
+    expect(decode("schema 3\nskins {\n"
+        "skin scrollbar arrow-up normal sheet=synthetic tier=100 { source 1 1 1 1; mode tile; }\n"
+        "skin scrollbar arrow-down normal sheet=synthetic tier=100 { source 2 1 1 1; mode tile; }\n"
+        "skin scrollbar arrow-left normal sheet=synthetic tier=100 { source 3 1 1 1; mode tile; }\n"
+        "skin scrollbar arrow-right normal sheet=synthetic tier=100 { source 4 1 1 1; mode tile; }\n"
+        "}\n", &style, storage, 4, &set) == 0, "directional arrow decode");
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 4, &binding, NULL, 0) == 0,
+        "directional arrow bind");
+    style.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_BOTH;
+    for (scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs, plain;
+        rmgui_scroll_t scroll = {0};
+        rmgui_rect_t arrows[4];
+        expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_SCROLLBAR,
+            0, 14, scale, &rs) == 0, "directional arrow resolve");
+        scroll.style = &style; scroll.scale_percent = scale;
+        scroll.axes = RMGUI_SCROLL_AXES_BOTH;
+        scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+        rmgui_scroll_layout(&scroll, 500, 500, all);
+        expect(rmgui_scroll_set_offset(&scroll, RMGUI_SCROLL_AXES_X, 50),
+            "horizontal arrows away from endpoints");
+        expect(rmgui_scroll_set_offset(&scroll, RMGUI_SCROLL_AXES_Y, 50),
+            "vertical arrows away from endpoints");
+        arrows[0] = scroll.vertical.decrement;
+        arrows[1] = scroll.vertical.increment;
+        arrows[2] = scroll.horizontal.decrement;
+        arrows[3] = scroll.horizontal.increment;
+        plain = rs; plain.skin = NULL; plain.skin_colors = NULL;
+        plain.glyph.a = plain.glyph_disabled.a = 0;
+        for (direction = 0; direction < 4; ++direction) {
+            rmgui_rect_t clip = arrows[direction];
+            expect(clip.w > 0 && clip.h > 0, "directional arrow fixture has geometry");
+            ground(&a); ground(&b);
+            rmgui_scroll_paint_styled(&a, &scroll, clip, &rs);
+            rmgui_scroll_paint_styled(&b, &scroll, clip, &plain);
+            expect(rmgui_draw_tile(&b, clip, clip, &sheet, storage[direction].source,
+                0, 0, scale, white) == 0, "directional arrow glyph oracle");
+            expect(equal(), "directional glyph replaces ink once, retaining face and border");
+        }
+        scroll.vertical.hover = RMGUI_SCROLL_PART_DECREMENT;
+        plain = rs; plain.skin = NULL; plain.skin_colors = NULL;
+        ground(&a); ground(&b);
+        rmgui_scroll_paint_styled(&a, &scroll, arrows[0], &rs);
+        rmgui_scroll_paint_styled(&b, &scroll, arrows[0], &plain);
+        expect(equal(), "missing directional hover skin retains exact procedural glyph");
+        {
+            rmgui_skin_t legacy[3] = {storage[0], storage[1], storage[0]};
+            rmgui_skin_bound_t legacy_bound[3];
+            rmgui_skin_binding_t legacy_binding;
+            rmgui_skin_set_t legacy_set = {legacy, 2};
+            legacy[0].part = RMGUI_SKIN_PART_DECREMENT;
+            legacy[1].part = RMGUI_SKIN_PART_INCREMENT;
+            legacy[2].source = (rmgui_rect_t){4, 1, 1, 1};
+            scroll.vertical.hover = RMGUI_SCROLL_PART_NONE;
+            expect(rmgui_skin_bind(&legacy_set, &image, 1, legacy_bound, 3,
+                &legacy_binding, NULL, 0) == 0, "combined arrow skin bind");
+            rs.skin = &legacy_binding;
+            for (direction = 0; direction < 4; ++direction) {
+                rmgui_rect_t clip = arrows[direction];
+                ground(&a); ground(&b);
+                rmgui_scroll_paint_styled(&a, &scroll, clip, &rs);
+                expect(rmgui_draw_tile(&b, clip, clip, &sheet, legacy[direction & 1].source,
+                    0, 0, scale, white) == 0, "combined arrow primitive oracle");
+                expect(equal(), "combined decrement/increment skins suppress procedural glyph overpaint");
+            }
+            legacy_set.count = 3;
+            expect(rmgui_skin_bind(&legacy_set, &image, 1, legacy_bound, 3,
+                &legacy_binding, NULL, 0) == 0, "combined arrow plus directional glyph bind");
+            ground(&a); ground(&b);
+            rmgui_scroll_paint_styled(&a, &scroll, arrows[0], &rs);
+            expect(rmgui_draw_tile(&b, arrows[0], arrows[0], &sheet, legacy[0].source,
+                0, 0, scale, white) == 0, "combined arrow layer oracle");
+            expect(rmgui_draw_tile(&b, arrows[0], arrows[0], &sheet, legacy[2].source,
+                0, 0, scale, white) == 0, "directional glyph overlay oracle");
+            expect(equal(), "directional glyph still overlays a present combined arrow skin");
+        }
+    }
+}
+
+static void declaration_capacity(void)
+{
+    static const struct { uint8_t target, part; } tuples[] = {
+        {RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_SLIDER, RMGUI_SKIN_PART_TRACK},
+        {RMGUI_SKIN_TARGET_SLIDER, RMGUI_SKIN_PART_FILL},
+        {RMGUI_SKIN_TARGET_SLIDER, RMGUI_SKIN_PART_THUMB},
+        {RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_PART_INDICATOR},
+        {RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_PART_RADIO_INDICATOR},
+        {RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_TAB, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CARD},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CLOSE},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_MINIMIZE},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_MAXIMIZE},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_RESTORE},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CLOSE_GLYPH},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_MINIMIZE_GLYPH},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_MAXIMIZE_GLYPH},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_RESTORE_GLYPH},
+        {RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_SHADOW},
+        {RMGUI_SKIN_TARGET_CONTEXT_MENU, RMGUI_SKIN_PART_FACE},
+        {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_TRACK},
+        {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_FILL},
+        {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_STRIPES}
+    };
+    static rmgui_skin_t storage[RMGUI_SKIN_MAX_ENTRIES + 1];
+    static rmgui_skin_bound_t scratch[RMGUI_SKIN_MAX_ENTRIES];
+    rmgui_skin_set_t set;
+    rmgui_skin_binding_t binding, saved;
+    size_t tuple, count = 0;
+    unsigned state, tier;
+    for (tuple = 0; tuple < sizeof tuples / sizeof tuples[0]; ++tuple)
+        for (state = 0; state < 14; ++state)
+            for (tier = 100; tier <= 200 && count <= RMGUI_SKIN_MAX_ENTRIES; tier += 50) {
+                rmgui_skin_t *skin = &storage[count++];
+                unsigned interaction = state % 7;
+                (void)snprintf(skin->sheet, sizeof skin->sheet, "synthetic");
+                skin->source = (rmgui_rect_t){0, 0, 1, 1};
+                skin->tier_percent = (uint16_t)tier;
+                skin->target = tuples[tuple].target;
+                skin->part = tuples[tuple].part;
+                skin->states = (uint8_t)((interaction ? 1u << (interaction - 1) : 0) |
+                    (state >= 7 ? RMGUI_STYLE_STATE_INACTIVE : 0));
+                skin->mode = RMGUI_SKIN_TILE;
+            }
+    expect(count == RMGUI_SKIN_MAX_ENTRIES + 1, "capacity fixture spans declaration limit");
+    set = (rmgui_skin_set_t){storage, RMGUI_SKIN_MAX_ENTRIES};
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, RMGUI_SKIN_MAX_ENTRIES,
+        &binding, NULL, 0) == 0, "full declaration capacity binds");
+    saved = binding;
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 256,
+        &binding, NULL, 0) == -1, "legacy caller capacity remains enforced");
+    expect(binding.entries == saved.entries && binding.count == saved.count,
+        "undersized caller leaves published binding unchanged");
+    set.count++;
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, RMGUI_SKIN_MAX_ENTRIES + 1,
+        &binding, NULL, 0) == -1, "declarations above global maximum are refused");
+    expect(binding.entries == saved.entries && binding.count == saved.count,
+        "global capacity refusal leaves published binding unchanged");
+}
+
+static void independent_choice_indicators(void)
+{
+    rmgui_skin_t storage[2];
+    rmgui_skin_bound_t scratch[2];
+    rmgui_skin_set_t set;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_style_resolved_t rs, plain;
+    rmgui_rect_t box;
+    int radio;
+    expect(decode("schema 3\nskins {\n"
+        "skin choice indicator normal sheet=synthetic tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin choice radio-indicator normal sheet=synthetic tier=100 { source 2 0 1 1; mode tile; }\n"
+        "}\n", &style, storage, 2, &set) == 0, "independent choice decode");
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 2, &binding, NULL, 0) == 0,
+        "independent choice bind");
+    expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_CHOICE,
+        0, 14, 100, &rs) == 0, "independent choice resolve");
+    box = rmgui_choice_indicator_rect(&rs, 100, rect);
+    for (radio = 0; radio < 2; ++radio) {
+        rmgui_choice_kind_t kind = radio ? RMGUI_CHOICE_KIND_RADIO : RMGUI_CHOICE_KIND_CHECK;
+        ground(&a); ground(&b);
+        rmgui_choice_paint(&a, NULL, &rs, 100, rect, cut, kind, NULL);
+        expect(rmgui_draw_tile(&b, cut, box, &sheet, storage[radio].source,
+            0, 0, 100, white) == 0, "independent choice primitive oracle");
+        expect(equal(), "checkbox and radio consult distinct indicator artwork");
+    }
+    storage[1].source = (rmgui_rect_t){11, 11, 1, 1};
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 2, &binding, NULL, 0) == 0,
+        "transparent independent radio bind");
+    ground(&a); ground(&b);
+    rmgui_choice_paint(&a, NULL, &rs, 100, rect, cut, RMGUI_CHOICE_KIND_RADIO, NULL);
+    expect(equal(), "present transparent radio skin suppresses shared and procedural fallback");
+    set.count = 1;
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 2, &binding, NULL, 0) == 0,
+        "shared-only indicator skin bind");
+    ground(&a); ground(&b);
+    rmgui_choice_paint(&a, NULL, &rs, 100, rect, cut, RMGUI_CHOICE_KIND_RADIO, NULL);
+    expect(rmgui_draw_tile(&b, cut, box, &sheet, storage[0].source,
+        0, 0, 100, white) == 0, "shared radio indicator primitive oracle");
+    expect(equal(), "radio retains authored shared indicator when independent part is absent");
+    set.count = 0;
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 2, &binding, NULL, 0) == 0,
+        "empty choice skin bind");
+    plain = rs; plain.skin = NULL; plain.skin_colors = NULL;
+    ground(&a); ground(&b);
+    rmgui_choice_paint(&a, NULL, &rs, 100, rect, cut, RMGUI_CHOICE_KIND_RADIO, NULL);
+    rmgui_choice_paint(&b, NULL, &plain, 100, rect, cut, RMGUI_CHOICE_KIND_RADIO, NULL);
+    expect(equal(), "missing independent and shared skins retain complete procedural radio");
+}
+
+static void chrome_hooks(void)
+{
+    rmgui_skin_t storage[2];
+    rmgui_skin_bound_t scratch[2];
+    rmgui_skin_set_t set;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_style_resolved_t rs, plain, actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
+    rmgui_window_frame_window_t window = {0};
+    rmgui_rect_t bounds, selected = {35, 11, 24, 16};
+    size_t i;
+    int clipped;
+    expect(decode("schema 3\nskins {\n"
+        "skin window shadow normal sheet=synthetic tier=100 { source 1 1 1 1; mode tile; }\n"
+        "skin panel face normal sheet=synthetic tier=100 { source 1 1 1 1; mode tile; }\n"
+        "}\n", &style, storage, 2, &set) == 0, "chrome hook decode");
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 2, &binding, NULL, 0) == 0,
+        "chrome hook bind");
+    expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_TEXT_FIELD,
+        0, 14, 100, &rs) == 0, "panel hook resolve");
+    for (clipped = 0; clipped < 2; ++clipped) {
+        rmgui_rect_t clip = clipped ? cut : all;
+        ground(&a); ground(&b);
+        if (clipped) rmgui_paint_box_clipped(&a, rect, clip, &rs);
+        else rmgui_paint_box(&a, rect, &rs);
+        expect(rmgui_draw_tile(&b, clip, rect, &sheet, storage[1].source,
+            0, 0, 100, white) == 0, "panel hook primitive oracle");
+        expect(equal(), "panel hook replaces complete box, once");
+    }
+    rs.states = RMGUI_STYLE_STATE_HOVER;
+    plain = rs; plain.skin = NULL; plain.skin_colors = NULL;
+    ground(&a); ground(&b);
+    rmgui_paint_box_clipped(&a, rect, cut, &rs);
+    rmgui_paint_box_clipped(&b, rect, cut, &plain);
+    expect(equal(), "missing panel state preserves complete box fallback");
+    expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_TAB,
+        0, 14, 100, &rs) == 0, "shelf hook resolve");
+    rs.border_width = 2;
+    ground(&a); ground(&b);
+    rmgui_tab_paint_shelf(&a, &rs, (rmgui_rect_t){rect.x, rect.y, rect.w, 16}, cut, selected);
+    expect(rmgui_draw_tile(&b, cut,
+        (rmgui_rect_t){rect.x, rect.y + 14, selected.x - rect.x, 2},
+        &sheet, storage[1].source, 0, 0, 100, white) == 0, "shelf left oracle");
+    expect(rmgui_draw_tile(&b, cut,
+        (rmgui_rect_t){selected.x + selected.w, rect.y + 14,
+            rect.x + rect.w - selected.x - selected.w, 2},
+        &sheet, storage[1].source, 0, 0, 100, white) == 0, "shelf right oracle");
+    expect(equal(), "shelf skin preserves selected tab gap");
+    expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_CONTEXT_MENU,
+        0, 14, 100, &rs) == 0, "separator hook resolve");
+    rs.background.a = rs.border.a = rs.item_background.a = 0;
+    rs.item_height = 10; rs.separator_gap = 5; rs.padding_y = 0;
+    for (i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) actions[i] = rs;
+    bounds = rmgui_context_menu_action_rect(&rs, rect, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
+    ground(&a); ground(&b);
+    rmgui_context_menu_paint(&a, NULL, &rs, actions, rect, cut);
+    expect(rmgui_draw_tile(&b, cut, (rmgui_rect_t){rect.x + rs.border_width,
+        bounds.y - 3, rect.w - 2 * rs.border_width, 1},
+        &sheet, storage[1].source, 0, 0, 100, white) == 0, "separator primitive oracle");
+    expect(equal(), "menu separator skin is clipped and independent of row faces");
+    expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_WINDOW,
+        0, 14, 100, &rs) == 0, "shadow hook resolve");
+    rs.shadow = (rmgui_color_t){20, 30, 40, 128};
+    rs.shadow_offset_x = 3; rs.shadow_offset_y = 4;
+    rs.shadow_inset = 2; rs.shadow_blur = 5; rs.shadow_radius = 3;
+    window.frame = rect;
+    bounds = rmgui_window_frame_shadow_bounds(&rs, &window);
+    ground(&a); ground(&b);
+    rmgui_window_frame_paint_shadow(&a, &rs, &window, cut);
+    expect(rmgui_draw_tile(&b, cut, bounds, &sheet, storage[0].source,
+        0, 0, 100, white) == 0, "shadow primitive oracle");
+    expect(equal(), "shadow skin replaces silhouette and glow without doublepaint");
+    rs.states = RMGUI_STYLE_STATE_INACTIVE;
+    plain = rs; plain.skin = NULL; plain.skin_colors = NULL;
+    ground(&a); ground(&b);
+    rmgui_window_frame_paint_shadow(&a, &rs, &window, cut);
+    rmgui_window_frame_paint_shadow(&b, &plain, &window, cut);
+    expect(equal(), "missing shadow state retains exact silhouette and glow fallback");
+}
+
+static void field_chrome_hooks(void)
+{
+    rmgui_skin_t storage[3];
+    rmgui_skin_bound_t scratch[3];
+    rmgui_skin_set_t set;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_style_resolved_t rs, plain;
+    rmgui_field_t field = {0};
+    rmgui_field_layout_t layout = {0};
+    rmgui_field_action_t action = {"", RMGUI_FIELD_SLOT_TRAIL, 0};
+    rmgui_field_actions_t actions = {&action, 1};
+    rmgui_field_metrics_t metrics = {&font, 14, 16, 1, 100, 0};
+    rmgui_input_t input = {0};
+    rmgui_rect_t box = {10, 12, 90, 32}, clip;
+    char text[64] = "a\nb\nc\nd\ne\nf\ng\nh";
+    int pressed;
+    expect(decode("schema 3\nskins {\n"
+        "skin button face normal sheet=synthetic tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin button face pressed sheet=synthetic tier=100 { source 2 0 1 1; mode tile; }\n"
+        "skin scrollbar track normal sheet=synthetic tier=100 { source 4 0 1 1; mode tile; }\n"
+        "}\n", &style, storage, 3, &set) == 0, "field chrome decode");
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 3, &binding, NULL, 0) == 0,
+        "field chrome bind");
+    expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_TEXT_FIELD,
+        0, 14, 100, &rs) == 0, "field chrome resolve");
+    rs.background.a = rs.border.a = rs.text.a = rs.text_disabled.a = 0;
+    field.multiline = 1; field.actions = &actions;
+    expect(rmgui_field_bind(&field, text, sizeof text - 1) == 0, "field chrome bind text");
+    expect(rmgui_field_layout(&field, &metrics, box, &layout) == 0,
+        "field chrome layout");
+    expect(layout.has_bar, "field chrome fixture contains embedded scrollbar");
+    for (pressed = 0; pressed < 2; ++pressed) {
+        clip = layout.action[0];
+        if (pressed) {
+            input.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+            input.u.pointer.x = clip.x + clip.w / 2;
+            input.u.pointer.y = clip.y + clip.h / 2;
+            expect(rmgui_field_input(&field, &layout, box, &input).captured,
+                "field action press fixture");
+        }
+        ground(&a); ground(&b);
+        rmgui_field_paint(&a, &font, &rs, box, clip, &field, &layout, RMGUI_FIELD_CARET_HIDDEN);
+        expect(rmgui_draw_tile(&b, clip, clip, &sheet, storage[pressed].source,
+            0, 0, 100, white) == 0, "field action primitive oracle");
+        expect(equal(), "embedded field action consults independent normal/pressed button skin");
+    }
+    clip = layout.bar.vertical.track;
+    expect(clip.w > 0 && clip.h > 0, "field scrollbar track fixture");
+    ground(&a); ground(&b);
+    rmgui_field_paint(&a, &font, &rs, box, clip, &field, &layout, RMGUI_FIELD_CARET_HIDDEN);
+    expect(rmgui_draw_tile(&b, clip, clip, &sheet, storage[2].source,
+        0, 0, 100, white) == 0, "field scrollbar primitive oracle");
+    expect(equal(), "embedded field scrollbar retains parent skin binding");
+    input.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+    expect(rmgui_field_input(&field, &layout, box, &input).consumed,
+        "field action release fixture");
+    rs.states = RMGUI_STYLE_STATE_FOCUSED;
+    plain = rs; plain.skin = NULL; plain.skin_colors = NULL;
+    ground(&a); ground(&b);
+    rmgui_field_paint(&a, &font, &rs, box, layout.action[0], &field, &layout, RMGUI_FIELD_CARET_HIDDEN);
+    rmgui_field_paint(&b, &font, &plain, box, layout.action[0], &field, &layout, RMGUI_FIELD_CARET_HIDDEN);
+    expect(equal(), "missing focused action skin retains complete field action fallback");
 }
 
 /* The actual bind/resolve/fill implementations under translation-unit-local
@@ -515,6 +865,11 @@ int main(int argc, char **argv)
     if ((!only_digest && argc != 2) || setup(argv[argc-1]) != 0) return 2;
     matrix(); states_and_tiers(); fallback_and_transparency(); refusals(); tile_and_tint(); painters();
     allocation_contract();
+    chrome_hooks();
+    field_chrome_hooks();
+    independent_choice_indicators();
+    declaration_capacity();
+    directional_arrow_hooks();
     expect(memcmp(original, pixels, sizeof pixels) == 0, "borrowed source bytes never written");
     rmgui_fb_free(&a); rmgui_fb_free(&b); rmgui_font_fini(&font); free(font_bytes);
     if (failures != 0) return 1;

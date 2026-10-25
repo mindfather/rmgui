@@ -64,3 +64,49 @@ show windowparts-reopen --page 6 --click desk-experience --click desk-maximize-n
     [ "$(wp "$f" 2 notes maximized)" = 0 ] ||
     fail 'windowparts: reopening did not reset maximized state'
 printf 'windowparts: layouts, maximize/restore, logical restore DPI, inactive and keyboard PASS\n'
+
+# Global pairing moves only caption controls; the explicit desktop selector
+# still wins and none returns the exact original controls and frame.
+for page in "$(page_of WINDOW)" "$(page_of TASKBAR)"; do
+    case "$page" in "$(page_of WINDOW)") who=notes;; *) who=volume;; esac
+    show windowparts-global-pairing --page "$page" --skin none --click desk-legacy --receipt \
+        --skin experience --receipt --skin lion --receipt \
+        --click desk-experience --receipt \
+        --skin experience --click desk-lion --receipt \
+        --skin none --click desk-legacy --receipt ||
+        fail "windowparts: global pairing page$page did not run"
+    f=$out/windowparts-global-pairing.txt
+    for n in 1 2 3 6; do
+        [ "$(wp "$f" "$n" desktop demo)" = LEGACY ] ||
+            fail "windowparts: global style changed the explicit LEGACY selector"
+    done
+    [ "$(wp "$f" 4 desktop demo)" = EXPERIENCE ] &&
+        [ "$(wp "$f" 5 desktop demo)" = LION ] ||
+        fail "windowparts: explicit nonlegacy selector did not override global style"
+    for n in 2 3 4 5 6; do
+        [ "$(wp "$f" "$n" "$who" frame)" = "$(wp "$f" 1 "$who" frame)" ] ||
+            fail "windowparts: pairing changed page$page $who frame"
+    done
+    for n in 2 4; do
+        frame=$(wp "$f" "$n" "$who" frame)
+        close=$(wp "$f" "$n" "$who" close)
+        minimize=$(wp "$f" "$n" "$who" minimize)
+        awk -v f="$frame" -v c="$close" -v m="$minimize" 'BEGIN {
+            split(f,a,","); split(c,b,","); split(m,d,",")
+            exit !(b[1] > a[1]+a[3]/2 && d[1] > a[1]+a[3]/2 && b[1] > d[1])
+        }' || fail "windowparts: Experience controls are not right-side close-before-minimize"
+    done
+    for n in 3 5; do
+        frame=$(wp "$f" "$n" "$who" frame)
+        close=$(wp "$f" "$n" "$who" close)
+        minimize=$(wp "$f" "$n" "$who" minimize)
+        awk -v f="$frame" -v c="$close" -v m="$minimize" 'BEGIN {
+            split(f,a,","); split(c,b,","); split(m,d,",")
+            exit !(b[1] < a[1]+a[3]/2 && d[1] < a[1]+a[3]/2 && b[1] < d[1])
+        }' || fail "windowparts: Lion controls are not left-side close-before-minimize"
+    done
+    for key in close minimize maximize; do
+        [ "$(wp "$f" 1 "$who" "$key")" = "$(wp "$f" 6 "$who" "$key")" ] ||
+            fail "windowparts: none did not restore exact $key geometry on page$page"
+    done
+done

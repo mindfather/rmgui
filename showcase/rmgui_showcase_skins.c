@@ -144,7 +144,8 @@ static const char *const SK_PART_KDL[RMGUI_SKIN_PART_COUNT] = {
     "face", "body", "card", "title", "track", "fill", "thumb", "indicator",
     "decrement", "increment", "close", "minimize", "maximize", "restore",
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph",
-    "stripes"};
+    "stripes", "shadow", "radio-indicator", "arrow-up", "arrow-down",
+    "arrow-left", "arrow-right"};
 
 static int sk_px(int logical, int tier)
 {
@@ -821,12 +822,83 @@ fail:
     return -1;
 }
 
-static const char *const SK_NAMES[] = {"none", "cool-blue", "warm-metal", "minimal"};
-#define SK_GLOBAL_LOOKS 3
+enum {
+    SK_BEVEL = 1, SK_FLAT, SK_RETRO, SK_EXPERIENCE, SK_LION, SK_GLOBAL_COUNT
+};
+static const char *const SK_NAMES[] = {
+    "none", "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion"
+};
+static rmgui_fb_t global_sheets[SK_GLOBAL_COUNT - 1];
 
-/* Each tight RGBA atlas is 512 * sk_sheet_h * 4 bytes. Selected atlases are
- * borrowed by g.assets and retained through page switches until shutdown. */
-static rmgui_fb_t global_sheets[SK_GLOBAL_LOOKS];
+typedef struct {
+    uint8_t width, height, radius, border, thumb, caption, tile;
+} sk_global_style_t;
+
+static const sk_global_style_t GLOBAL_STYLES[] = {
+    {24, 24, 0, 2, 18, 18, 8},
+    {20, 24, 0, 1, 16, 16, 4},
+    {24, 24, 4, 3, 18, 18, 8},
+    {32, 28, 4, 3, 20, 20, 8},
+    {40, 28, 14, 1, 22, 18, 12}
+};
+
+#define GH RMGUI_STYLE_STATE_HOVER
+#define GP RMGUI_STYLE_STATE_PRESSED
+#define GF RMGUI_STYLE_STATE_FOCUSED
+#define GD RMGUI_STYLE_STATE_DISABLED
+#define GS RMGUI_STYLE_STATE_SELECTED
+#define GA RMGUI_STYLE_STATE_DEFAULT
+#define GI RMGUI_STYLE_STATE_INACTIVE
+#define G_ALL (GH | GP | GF | GD | GS | GA)
+
+typedef struct {
+    uint8_t target, part, states, inactive;
+} sk_global_part_t;
+
+#define G_PART(target, part, states, inactive) \
+    {RMGUI_SKIN_TARGET_##target, RMGUI_SKIN_PART_##part, states, inactive}
+
+/* The ordered global inventory is independent of exhibit SPECS and covers
+ * all normalized interaction states, plus orthogonal inactive window states. */
+static const sk_global_part_t GLOBAL_PARTS[] = {
+    G_PART(BUTTON, FACE, G_ALL, 0),
+    G_PART(DROPDOWN, FACE, G_ALL, 0),
+    G_PART(SLIDER, TRACK, G_ALL, 0),
+    G_PART(SLIDER, FILL, G_ALL, 0),
+    G_PART(SLIDER, THUMB, G_ALL, 0),
+    G_PART(CHOICE, INDICATOR, G_ALL, 0),
+    G_PART(CHOICE, RADIO_INDICATOR, G_ALL, 0),
+    G_PART(LIST_ROW, FACE, G_ALL, 0),
+    G_PART(TEXT_FIELD, FACE, G_ALL, 0),
+    G_PART(TAB, FACE, G_ALL, 0),
+    G_PART(WINDOW, FACE, G_ALL, 1),
+    G_PART(WINDOW, BODY, G_ALL, 1),
+    G_PART(WINDOW, CARD, G_ALL, 1),
+    G_PART(WINDOW, TITLE, G_ALL, 1),
+    G_PART(WINDOW, CLOSE, G_ALL, 1),
+    G_PART(WINDOW, MINIMIZE, G_ALL, 1),
+    G_PART(WINDOW, MAXIMIZE, G_ALL, 1),
+    G_PART(WINDOW, RESTORE, G_ALL, 1),
+    G_PART(WINDOW, CLOSE_GLYPH, G_ALL, 1),
+    G_PART(WINDOW, MINIMIZE_GLYPH, G_ALL, 1),
+    G_PART(WINDOW, MAXIMIZE_GLYPH, G_ALL, 1),
+    G_PART(WINDOW, RESTORE_GLYPH, G_ALL, 1),
+    G_PART(WINDOW, SHADOW, G_ALL, 1),
+    G_PART(CONTEXT_MENU, FACE, G_ALL, 0),
+    G_PART(PROGRESS, TRACK, G_ALL, 0),
+    G_PART(PROGRESS, FILL, G_ALL, 0),
+    G_PART(PROGRESS, STRIPES, G_ALL, 0),
+    G_PART(SCROLLBAR, TRACK, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, THUMB, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, DECREMENT, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, INCREMENT, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, ARROW_UP, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, ARROW_DOWN, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, ARROW_LEFT, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, ARROW_RIGHT, GH | GP | GD, 0),
+    G_PART(PANEL, FACE, G_ALL, 0),
+    G_PART(BACKDROP, FACE, G_ALL, 1)
+};
 
 int rmgui_showcase_skin_count(void)
 {
@@ -838,176 +910,655 @@ const char *rmgui_showcase_skin_name(int index)
     return index >= 0 && index < rmgui_showcase_skin_count() ? SK_NAMES[index] : NULL;
 }
 
-/* White-centred luminance modulation preserves the scheme's light/dark
- * surfaces. No global artwork or declaration owns a hue or text colour. */
-static sk_look_t sk_neutral(int skin)
+static int sk_global_glyph(unsigned part)
 {
-    sk_look_t l = LOOKS[skin == 2 ? 1 : 0];
-    l.ink = l.dim = l.top = l.lit = l.well_bottom = l.row =
-        l.stripe_a = l.weave = (rmgui_color_t){255, 255, 255, 255};
-    l.mid = l.well_top = (rmgui_color_t){248, 248, 248, 255};
-    l.bottom = (rmgui_color_t){238, 238, 238, 255};
-    l.edge = (rmgui_color_t){170, 170, 170, 255};
-    l.shade = (rmgui_color_t){215, 215, 215, 255};
-    l.stripe_b = (rmgui_color_t){250, 250, 250, 255};
-    l.hover_tone = l.select_tone = 0;
-    return l;
+    return part >= RMGUI_SKIN_PART_CLOSE_GLYPH &&
+           part <= RMGUI_SKIN_PART_RESTORE_GLYPH;
 }
 
-static void sk_paint_global(int skin, rmgui_fb_t *sheet)
+static int sk_global_arrow(unsigned part)
 {
-    sk_look_t l = sk_neutral(skin);
-    int t;
-    size_t s;
-
-    for (t = 0; t < SK_TIERS; ++t)
-        for (s = 0; s < SK_SPEC_COUNT; ++s) {
-            sk_spec_t spec = SPECS[s];
-            rmgui_rect_t r = sk_cell(s, t);
-            if (spec.variant == SK_DANGER)
-                spec.variant = SK_HOVER;
-            if (skin == 3 && spec.art < SK_ART_GLYPH_CLOSE) {
-                sk_slab_t slab;
-                memset(&slab, 0, sizeof slab);
-                slab.c[0] = slab.c[1] = slab.c[2] =
-                    (rmgui_color_t){255, 255, 255, 255};
-                slab.edge = (rmgui_color_t){180, 180, 180, 255};
-                sk_draw_slab(sheet, r, SK_TIER_PERCENT[t], &slab, 0);
-            } else if (skin == 2 &&
-                       (spec.art == SK_ART_PLATE || spec.art == SK_ART_CAPTION ||
-                        spec.art == SK_ART_TITLE || spec.art == SK_ART_FILL)) {
-                sk_slab_t slab = spec.art == SK_ART_FILL ? sk_fill(&l)
-                                   : spec.art == SK_ART_TITLE ? sk_title(&l)
-                                   : sk_plate(&l, spec.variant, 1);
-                slab.radius = 1;
-                slab.gloss = 0;
-                slab.brush = 12;
-                sk_draw_slab(sheet, r, SK_TIER_PERCENT[t], &slab,
-                             (unsigned)(r.x * 31 + r.y * 17 + spec.part));
-            } else {
-                sk_paint_cell(&l, &spec, SK_TIER_PERCENT[t], sheet, r);
-            }
-        }
+    return part >= RMGUI_SKIN_PART_ARROW_UP && part <= RMGUI_SKIN_PART_ARROW_RIGHT;
 }
 
-static int sk_register(int skin)
+static int sk_global_caption(unsigned part)
 {
-    rmgui_fb_t *sheet = &global_sheets[skin - 1];
-    int bound = g.assets.bound;
-
-    if (sheet->pixels == NULL) {
-        sk_pack();
-        if (rmgui_fb_alloc(sheet, SK_SHEET_W, sk_sheet_h) != 0) {
-            note_diagnostic("the skin sheet could not be allocated");
-            return -1;
-        }
-        sk_paint_global(skin, sheet);
-    }
-    if (assets_image_add(SK_NAMES[skin], sheet) != 0) {
-        note_diagnostic("the skin sheet registry is full");
-        return -1;
-    }
-    /* Adding an immutable, uniquely named sheet cannot outdate the current
-     * binding; the caller publishes a replacement only after it binds. */
-    g.assets.bound = bound;
-    return 0;
+    return part >= RMGUI_SKIN_PART_CLOSE && part <= RMGUI_SKIN_PART_RESTORE;
 }
 
-static unsigned sk_role(const rmgui_skin_t *e)
+static unsigned sk_global_role(const rmgui_skin_t *e)
 {
-    if (e->part >= RMGUI_SKIN_PART_CLOSE_GLYPH &&
-        e->part <= RMGUI_SKIN_PART_RESTORE_GLYPH)
-        return (e->states & RMGUI_STYLE_STATE_DISABLED) != 0
-                   ? RMGUI_STYLE_ROLE_TEXT_MUTED : RMGUI_STYLE_ROLE_TEXT;
+    if (sk_global_glyph(e->part) || sk_global_arrow(e->part))
+        return e->states & GD ? RMGUI_STYLE_ROLE_TEXT_MUTED : RMGUI_STYLE_ROLE_TEXT;
+    if (e->part == RMGUI_SKIN_PART_SHADOW)
+        return RMGUI_STYLE_ROLE_BORDER_STRONG;
+    if (e->target == RMGUI_SKIN_TARGET_LIST_ROW && (e->states & GS))
+        return RMGUI_STYLE_ROLE_RAISED;
     if (e->part == RMGUI_SKIN_PART_FILL ||
-        (e->target == RMGUI_SKIN_TARGET_CHOICE &&
-         (e->states & RMGUI_STYLE_STATE_SELECTED) != 0) ||
-        (e->target == RMGUI_SKIN_TARGET_LIST_ROW &&
-         (e->states & RMGUI_STYLE_STATE_SELECTED) != 0))
+        (e->target == RMGUI_SKIN_TARGET_CHOICE && (e->states & GS)))
         return RMGUI_STYLE_ROLE_ACCENT;
     if (e->part == RMGUI_SKIN_PART_STRIPES)
         return RMGUI_STYLE_ROLE_TEXT;
+    if (e->states & GD)
+        return RMGUI_STYLE_ROLE_PANEL;
+    if (e->states & GP)
+        return RMGUI_STYLE_ROLE_PRESSED;
+    if (e->states & GH)
+        return RMGUI_STYLE_ROLE_HOVER;
     if (e->target == RMGUI_SKIN_TARGET_WINDOW && e->part == RMGUI_SKIN_PART_FACE)
         return RMGUI_STYLE_ROLE_BORDER_STRONG;
-    if ((e->states & RMGUI_STYLE_STATE_HOVER) != 0)
-        return RMGUI_STYLE_ROLE_HOVER;
-    if ((e->states & RMGUI_STYLE_STATE_PRESSED) != 0)
-        return RMGUI_STYLE_ROLE_PRESSED;
     if (e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
         e->target == RMGUI_SKIN_TARGET_LIST_ROW ||
         e->target == RMGUI_SKIN_TARGET_BACKDROP)
         return RMGUI_STYLE_ROLE_BACKGROUND;
+    if (e->part == RMGUI_SKIN_PART_TITLE)
+        return e->states & GI ? RMGUI_STYLE_ROLE_PANEL : RMGUI_STYLE_ROLE_RAISED;
     if (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_INDICATOR ||
+        e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ||
         e->part == RMGUI_SKIN_PART_BODY || e->part == RMGUI_SKIN_PART_CARD ||
         e->target == RMGUI_SKIN_TARGET_PANEL ||
-        e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
-        (e->states & (RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_DISABLED)) != 0)
+        e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU || (e->states & (GS | GI)))
         return RMGUI_STYLE_ROLE_PANEL;
     return RMGUI_STYLE_ROLE_RAISED;
 }
 
-static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set)
+static void sk_global_tint(int skin, rmgui_skin_t *e)
 {
-    char error[RMGUI_STYLE_ERROR_CAP];
-    size_t i, n = 0;
+    /* Fixed identities: Aqua traffic lights/black glyphs; Luna close,
+     * progress blocks, white caption glyphs/inner rings. Other art uses roles. */
+    static const rmgui_color_t identity[] = {
+        {232, 74, 63, 255}, {242, 191, 55, 255}, {68, 185, 81, 255},
+        {255, 255, 255, 255}, {0, 0, 0, 255}
+    };
+    int literal = -1;
+    e->tint_kind = RMGUI_SKIN_TINT_ROLE;
+    e->tint_role = (uint8_t)sk_global_role(e);
+    if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_TITLE)
+        e->tint_role = e->states & GI ? RMGUI_STYLE_ROLE_PANEL : RMGUI_STYLE_ROLE_ACCENT;
+    if (e->target == RMGUI_SKIN_TARGET_WINDOW && sk_global_caption(e->part)) {
+        if (skin == SK_EXPERIENCE)
+            e->tint_role = RMGUI_STYLE_ROLE_ACCENT;
+        if (skin == SK_LION)
+            literal = e->part == RMGUI_SKIN_PART_CLOSE ? 0 :
+                      e->part == RMGUI_SKIN_PART_MINIMIZE ? 1 : 2;
+        else if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_CLOSE)
+            literal = 0;
+        else if (e->part == RMGUI_SKIN_PART_CLOSE && (e->states & GH))
+            literal = 0;
+    }
+    if (skin == SK_EXPERIENCE && e->target == RMGUI_SKIN_TARGET_PROGRESS &&
+        e->part == RMGUI_SKIN_PART_FILL)
+        literal = 2;
+    if (skin == SK_EXPERIENCE && sk_global_glyph(e->part))
+        literal = 3;
+    if (skin == SK_LION && sk_global_glyph(e->part))
+        literal = 4;
+    if (literal >= 0) {
+        e->tint_kind = RMGUI_SKIN_TINT_LITERAL;
+        e->tint_role = 0;
+        e->tint = identity[literal];
+    }
+}
 
-    sk_pack();
-    if (sk_emit() != 0 ||
-        rmgui_style_decode_with_assets_kdl(
-            sk_document, strlen(sk_document), NULL, &sk_decoded, NULL,
-            scratch, RMGUI_SKIN_MAX_ENTRIES, set, error, sizeof error) != 0) {
-        note_diagnostic("the built-in skin declaration was rejected");
+static void sk_global_geometry(int skin, rmgui_skin_t *e, int *w, int *h,
+                               int *ix, int *iy)
+{
+    const sk_global_style_t *s = &GLOBAL_STYLES[skin - 1];
+    int radius = s->radius;
+    *w = s->width;
+    *h = s->height;
+    *ix = *iy = radius > s->border ? radius : s->border;
+    if (sk_global_arrow(e->part)) {
+        *w = *h = 18;
+        *ix = *iy = 0;
+    } else if (sk_global_caption(e->part) || sk_global_glyph(e->part)) {
+        *w = *h = s->caption;
+        *ix = *iy = skin == SK_LION ? s->caption / 2 : s->border + 1;
+    } else if (e->part == RMGUI_SKIN_PART_THUMB) {
+        *w = s->thumb;
+        *h = skin == SK_LION ? s->thumb : s->height;
+        *ix = *iy = skin == SK_LION ? s->thumb / 2 : s->border + 1;
+    } else if (e->part == RMGUI_SKIN_PART_INDICATOR ||
+               e->part == RMGUI_SKIN_PART_RADIO_INDICATOR) {
+        *w = *h = skin == SK_LION ? 20 : 18;
+        *ix = *iy = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? *h / 2 :
+                    skin == SK_LION ? 6 : s->border + 1;
+    } else if (e->part == RMGUI_SKIN_PART_DECREMENT ||
+               e->part == RMGUI_SKIN_PART_INCREMENT) {
+        *w = *h = 18;
+        *ix = *iy = skin == SK_LION ? 8 : s->border + 1;
+    } else if (e->part == RMGUI_SKIN_PART_TRACK ||
+               e->part == RMGUI_SKIN_PART_FILL) {
+        *h = e->target == RMGUI_SKIN_TARGET_SLIDER ? 8 : 16;
+        *w = skin == SK_LION ? 24 : 16;
+        *ix = *iy = skin == SK_LION ? *h / 2 : s->border;
+        if (e->target == RMGUI_SKIN_TARGET_PROGRESS &&
+            e->part == RMGUI_SKIN_PART_FILL &&
+            (skin == SK_RETRO || skin == SK_EXPERIENCE || skin == SK_LION)) {
+            *w = skin == SK_LION ? *h + s->tile : s->tile;
+            e->tile_center = e->tile_edges = 1;
+            *ix = skin == SK_LION ? *h / 2 : 0;
+        }
+    } else if (e->part == RMGUI_SKIN_PART_BODY ||
+               e->target == RMGUI_SKIN_TARGET_BACKDROP ||
+               e->part == RMGUI_SKIN_PART_STRIPES) {
+        *w = *h = s->tile;
+        *ix = *iy = 0;
+        e->mode = RMGUI_SKIN_TILE;
+    } else if (e->part == RMGUI_SKIN_PART_SHADOW) {
+        *w = *h = 32;
+        *ix = *iy = 12;
+        e->skip_center = 1;
+    } else if (e->target == RMGUI_SKIN_TARGET_WINDOW &&
+               (e->part == RMGUI_SKIN_PART_FACE || e->part == RMGUI_SKIN_PART_TITLE)) {
+        *w = 32;
+        *h = e->part == RMGUI_SKIN_PART_TITLE ? 28 : 32;
+        *ix = *iy = skin >= SK_EXPERIENCE ? 10 : s->border;
+        e->skip_center = e->part == RMGUI_SKIN_PART_FACE;
+    } else if (e->target == RMGUI_SKIN_TARGET_PANEL ||
+               e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
+               e->part == RMGUI_SKIN_PART_CARD) {
+        *w = *h = skin == SK_LION ? 24 : 20;
+        *ix = *iy = skin == SK_LION ? 8 : s->border + 1;
+    }
+    if (*ix > (*w - 1) / 2)
+        *ix = (*w - 1) / 2;
+    if (*iy > (*h - 1) / 2)
+        *iy = (*h - 1) / 2;
+}
+
+static unsigned sk_global_art_variant(int skin, const rmgui_skin_t *e)
+{
+    if (e->mode == RMGUI_SKIN_TILE || e->part == RMGUI_SKIN_PART_SHADOW ||
+        sk_global_arrow(e->part))
+        return 0;
+    if (sk_global_glyph(e->part))
+        return skin == SK_LION && (e->states & (GH | GP)) ? 1u : 0u;
+    if ((e->states & GD) && skin != SK_RETRO)
+        return 2;
+    if (e->states & GP)
+        return 1;
+    return e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS) ? 3u : 0u;
+}
+
+static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
+                         int *height)
+{
+    static const uint8_t states[] = {0, GH, GP, GF, GD, GS, GA};
+    int x = 0, y = 0, row = 0;
+    size_t p, count = 0;
+    for (p = 0; p < sizeof GLOBAL_PARTS / sizeof GLOBAL_PARTS[0]; ++p) {
+        const sk_global_part_t *part = &GLOBAL_PARTS[p];
+        rmgui_rect_t cells[4][SK_TIERS] = {{{0}}};
+        unsigned inactive;
+        for (inactive = 0; inactive <= part->inactive; ++inactive) {
+            size_t s;
+            for (s = 0; s < sizeof states / sizeof states[0]; ++s) {
+                int t;
+                if (states[s] != 0 && !(part->states & states[s]))
+                    continue;
+                for (t = 0; t < SK_TIERS; ++t) {
+                    rmgui_skin_t e = {0};
+                    int w, h, ix, iy, tier = SK_TIER_PERCENT[t];
+                    unsigned variant;
+                    if (count == RMGUI_SKIN_MAX_ENTRIES) {
+                        note_diagnostic("the built-in skin has too many declarations");
+                        return -1;
+                    }
+                    e.target = part->target;
+                    e.part = part->part;
+                    e.states = states[s] | (inactive ? GI : 0);
+                    e.tier_percent = (uint16_t)tier;
+                    (void)snprintf(e.sheet, sizeof e.sheet, "%s", SK_NAMES[skin]);
+                    sk_global_geometry(skin, &e, &w, &h, &ix, &iy);
+                    w = sk_px(w, tier);
+                    h = sk_px(h, tier);
+                    variant = sk_global_art_variant(skin, &e);
+                    if (cells[variant][t].w == 0) {
+                        if (x + w > SK_SHEET_W) {
+                            x = 0;
+                            y += row + 1;
+                            row = 0;
+                        }
+                        cells[variant][t] = (rmgui_rect_t){x, y, w, h};
+                        x += w + 1;
+                        if (h > row)
+                            row = h;
+                    }
+                    e.source = cells[variant][t];
+                    e.left = e.right = (uint16_t)sk_px(ix, tier);
+                    e.top = e.bottom = (uint16_t)sk_px(iy, tier);
+                    sk_global_tint(skin, &e);
+                    scratch[count++] = e;
+                }
+            }
+        }
+    }
+    *height = y + row;
+    *set = (rmgui_skin_set_t){scratch, count};
+    return 0;
+}
+
+static rmgui_color_t sk_grey(int value, int alpha)
+{
+    uint8_t v = sk_u8(value);
+    return (rmgui_color_t){v, v, v, sk_u8(alpha)};
+}
+
+static int sk_global_radius(int skin, const rmgui_skin_t *e, int w, int h)
+{
+    int radius = GLOBAL_STYLES[skin - 1].radius;
+    if (e->part == RMGUI_SKIN_PART_RADIO_INDICATOR)
+        return (w < h ? w : h) / 2;
+    if (skin == SK_BEVEL || skin == SK_FLAT)
+        return 0;
+    if (sk_global_caption(e->part))
+        return skin == SK_LION ? h / 2 : skin == SK_RETRO ? 4 : 3;
+    if (e->part == RMGUI_SKIN_PART_THUMB)
+        return skin == SK_LION ? (w < h ? w : h) / 2 : skin == SK_RETRO ? 4 : 2;
+    if (e->part == RMGUI_SKIN_PART_INDICATOR)
+        return skin == SK_LION ? 6 : skin == SK_RETRO ? 4 : 2;
+    if (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_FILL)
+        return skin == SK_LION ? h / 2 : skin == SK_RETRO ? 2 : 3;
+    if (e->target == RMGUI_SKIN_TARGET_WINDOW &&
+        (e->part == RMGUI_SKIN_PART_FACE || e->part == RMGUI_SKIN_PART_TITLE))
+        return skin >= SK_EXPERIENCE ? 8 : 0;
+    if (e->target == RMGUI_SKIN_TARGET_PANEL ||
+        e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
+        e->part == RMGUI_SKIN_PART_CARD)
+        return skin == SK_LION ? 8 : radius;
+    return radius;
+}
+
+/* A hard stair mask for retro, a subpixel circular mask for rounded styles. */
+static int sk_global_cover(int skin, int x, int y, int w, int h, int radius,
+                           int top_only)
+{
+    int ex = x < w - 1 - x ? x : w - 1 - x;
+    int ey = top_only ? y : y < h - 1 - y ? y : h - 1 - y;
+    int dx, dy, distance;
+    if (radius <= 0 || ex >= radius || ey >= radius)
+        return 255;
+    if (skin == SK_RETRO)
+        return ex + ey < radius ? 0 : 255;
+    dx = 16 * radius - (16 * ex + 8);
+    dy = 16 * radius - (16 * ey + 8);
+    distance = (int)sk_isqrt((unsigned)(dx * dx + dy * dy));
+    return sk_clamp((16 * radius - distance + 8) * 255 / 16, 0, 255);
+}
+
+static void sk_global_caption_ring(rmgui_fb_t *fb, rmgui_rect_t r, int tier)
+{
+    int x, y, bw = sk_px(1, tier);
+    for (y = bw; y < r.h - bw; ++y)
+        for (x = bw; x < r.w - bw; ++x) {
+            int outer = sk_global_cover(SK_EXPERIENCE, x - bw, y - bw,
+                r.w - 2 * bw, r.h - 2 * bw, sk_px(2, tier), 0);
+            int inner = 0;
+            int alpha;
+            if (x >= 2 * bw && y >= 2 * bw &&
+                x < r.w - 2 * bw && y < r.h - 2 * bw)
+                inner = sk_global_cover(SK_EXPERIENCE, x - 2 * bw, y - 2 * bw,
+                    r.w - 4 * bw, r.h - 4 * bw, bw, 0);
+            alpha = outer * (255 - inner) / 255;
+            if (alpha != 0)
+                sk_put(fb, r.x + x, r.y + y, sk_grey(255, alpha));
+        }
+}
+
+static void sk_global_draw_glyph(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+{
+    rmgui_rect_t r = e->source;
+    int x, y, tier = e->tier_percent;
+    int art = SK_ART_GLYPH_CLOSE + e->part - RMGUI_SKIN_PART_CLOSE_GLYPH;
+    if (skin == SK_LION && !(e->states & (GH | GP)))
+        return;
+    if (skin != SK_RETRO) {
+        sk_draw_glyph(fb, r, art, sk_grey(255, 255), tier);
+        if (skin == SK_EXPERIENCE)
+            sk_global_caption_ring(fb, r, tier);
+        return;
+    }
+    for (y = 0; y < r.h; ++y)
+        for (x = 0; x < r.w; ++x) {
+            int lx = x * 18 / r.w, ly = y * 18 / r.h;
+            int on = 0;
+            switch (e->part) {
+            case RMGUI_SKIN_PART_CLOSE_GLYPH:
+                on = lx >= 5 && lx <= 12 && ly >= 5 && ly <= 12 &&
+                     (lx == ly || lx + ly == 17);
+                break;
+            case RMGUI_SKIN_PART_MINIMIZE_GLYPH:
+                on = lx >= 5 && lx <= 12 && ly >= 11 && ly <= 12;
+                break;
+            case RMGUI_SKIN_PART_MAXIMIZE_GLYPH:
+                on = lx >= 5 && lx <= 12 && ly >= 5 && ly <= 12 &&
+                     (lx == 5 || lx == 12 || ly <= 6 || ly == 12);
+                break;
+            default:
+                on = (lx >= 4 && lx <= 10 && ly >= 7 && ly <= 13 &&
+                      (lx == 4 || lx == 10 || ly == 7 || ly == 13)) ||
+                     (lx >= 7 && lx <= 13 && ly >= 4 && ly <= 10 &&
+                      (ly == 4 || lx == 13));
+                break;
+            }
+            if (on)
+                sk_put(fb, r.x + x, r.y + y, sk_grey(255, 255));
+        }
+}
+
+static void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+{
+    rmgui_rect_t r = e->source;
+    int x, y;
+    for (y = 0; y < r.h; ++y)
+        for (x = 0; x < r.w; ++x) {
+            int lx = x * 18 / r.w, ly = y * 18 / r.h;
+            int dx, on;
+            if (e->part == RMGUI_SKIN_PART_ARROW_DOWN)
+                ly = 17 - ly;
+            else if (e->part == RMGUI_SKIN_PART_ARROW_LEFT) {
+                int swap = lx;
+                lx = ly;
+                ly = swap;
+            } else if (e->part == RMGUI_SKIN_PART_ARROW_RIGHT) {
+                int swap = lx;
+                lx = ly;
+                ly = 17 - swap;
+            }
+            dx = lx > 9 ? lx - 9 : 9 - lx;
+            switch (skin) {
+            case SK_BEVEL:
+                on = ly >= 6 && ly <= 11 && dx <= ly - 6;
+                break;
+            case SK_FLAT:
+                on = dx <= 4 && ly == 6 + dx;
+                break;
+            case SK_RETRO:
+                on = (ly >= 4 && ly <= 9 && dx <= (ly - 4) / 2 * 2 + 1) ||
+                     (ly >= 9 && ly <= 13 && dx <= 1);
+                break;
+            case SK_EXPERIENCE:
+                on = dx <= 4 && ly >= 5 + dx && ly <= 6 + dx;
+                break;
+            default:
+                on = dx + (ly > 6 ? ly - 6 : 6 - ly) <= 1 ||
+                     (lx >= 5 && lx <= 7 && ly >= 8 && ly <= 10 &&
+                      (lx == 6 || ly == 9)) ||
+                     (lx >= 11 && lx <= 13 && ly >= 8 && ly <= 10 &&
+                      (lx == 12 || ly == 9));
+                break;
+            }
+            if (on)
+                sk_put(fb, r.x + x, r.y + y, sk_grey(255, 255));
+        }
+}
+
+static void sk_global_paint_cell(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+{
+    const sk_global_style_t *s = &GLOBAL_STYLES[skin - 1];
+    rmgui_rect_t r = e->source;
+    int tier = e->tier_percent, x, y;
+    int logical_w = (r.w * 100 + tier / 2) / tier;
+    int logical_h = (r.h * 100 + tier / 2) / tier;
+    int radius = sk_px(sk_global_radius(skin, e, logical_w, logical_h), tier);
+    int border = sk_px(s->border, tier);
+    int recessed = e->part == RMGUI_SKIN_PART_TRACK ||
+                   e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
+                   e->part == RMGUI_SKIN_PART_INDICATOR ||
+                   e->part == RMGUI_SKIN_PART_RADIO_INDICATOR || (e->states & GP);
+    int top_only = skin == SK_EXPERIENCE &&
+                   (e->target == RMGUI_SKIN_TARGET_TAB ||
+                    (e->target == RMGUI_SKIN_TARGET_WINDOW &&
+                     (e->part == RMGUI_SKIN_PART_FACE ||
+                      e->part == RMGUI_SKIN_PART_TITLE)));
+    if (sk_global_glyph(e->part)) {
+        sk_global_draw_glyph(skin, fb, e);
+        return;
+    }
+    if (sk_global_arrow(e->part)) {
+        sk_global_draw_arrow(skin, fb, e);
+        return;
+    }
+    if (e->target == RMGUI_SKIN_TARGET_TAB && skin == SK_EXPERIENCE)
+        radius = sk_px(6, tier);
+    for (y = 0; y < r.h; ++y)
+        for (x = 0; x < r.w; ++x) {
+            int ex = x < r.w - 1 - x ? x : r.w - 1 - x;
+            int ey = y < r.h - 1 - y ? y : r.h - 1 - y;
+            int edge = ex < ey ? ex : ey;
+            int lx = x * 100 / tier, ly = y * 100 / tier;
+            int value = 248, alpha = 255;
+            int shaped = e->mode != RMGUI_SKIN_TILE &&
+                         e->part != RMGUI_SKIN_PART_SHADOW;
+            int cover = shaped ? sk_global_cover(skin, x, y, r.w, r.h,
+                                                  radius, top_only) : 255;
+            int on_border = edge < border;
+            if (shaped && radius > 0 && !on_border)
+                on_border = sk_global_cover(skin, x - border, y - border,
+                    r.w - 2 * border, r.h - 2 * border,
+                    radius > border ? radius - border : 0, top_only) < 128;
+            if (e->part == RMGUI_SKIN_PART_SHADOW) {
+                int extent = sk_px(skin == SK_FLAT ? 2 : skin == SK_RETRO ? 4 : 8, tier);
+                int distance = ex < ey ? ex : ey;
+                value = 160;
+                alpha = skin == SK_RETRO ? (distance < extent ? 255 : 0) :
+                        sk_clamp(distance * 64 / (extent ? extent : 1), 0, 64);
+            } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
+                value = 255;
+                if (skin == SK_LION)
+                    alpha = ((lx + ly) % s->tile) < s->tile / 2 ? 88 : 0;
+                else if (skin == SK_RETRO || skin == SK_EXPERIENCE)
+                    alpha = 0;
+                else
+                    alpha = ((lx + ly) & 7) < 3 ? 40 : 0;
+            } else if (e->part == RMGUI_SKIN_PART_BODY ||
+                       e->target == RMGUI_SKIN_TARGET_BACKDROP) {
+                if (skin == SK_LION)
+                    value = e->part == RMGUI_SKIN_PART_BODY ?
+                            (lx % 4 == 0 ? 244 : 255) : (ly % 3 == 0 ? 231 : 255);
+                else if (skin == SK_RETRO)
+                    value = ((lx ^ ly) & 1) ? 228 : 255;
+                else if (skin == SK_EXPERIENCE)
+                    value = ly == 0 ? 244 : 255;
+                else if (e->target == RMGUI_SKIN_TARGET_BACKDROP)
+                    value = skin == SK_BEVEL ? 232 : 224;
+                else
+                    value = 255;
+            } else {
+                switch (skin) {
+                case SK_BEVEL:
+                    value = 240;
+                    if (on_border) {
+                        int upper = x < border || y < border;
+                        int outer = edge < sk_px(1, tier);
+                        value = upper != recessed ? (outer ? 210 : 255) :
+                                                    (outer ? 80 : 164);
+                    }
+                    break;
+                case SK_FLAT:
+                    value = on_border ? 152 : 255;
+                    break;
+                case SK_RETRO:
+                    value = on_border ? 100 : ((lx ^ ly) & 1) ? 225 : 255;
+                    break;
+                case SK_EXPERIENCE:
+                    value = recessed ? 222 + y * 30 / r.h : 225 + y * 30 / r.h;
+                    if (on_border)
+                        value = edge < sk_px(1, tier) ? 135 :
+                                (x < border || y < border) ? 255 : 190;
+                    if (e->part == RMGUI_SKIN_PART_TITLE && !on_border)
+                        value = y < r.h / 4 ? 255 : 225 - y * 18 / r.h;
+                    if (sk_global_caption(e->part) && edge >= sk_px(1, tier) &&
+                        edge < sk_px(2, tier))
+                        value = 255;
+                    break;
+                default:
+                    value = recessed ? 210 + y * 40 / r.h : 220 + y * 30 / r.h;
+                    if (!recessed && y > border && y < r.h * 9 / 20)
+                        value = 255 - y * 8 / r.h;
+                    if (!recessed && y == r.h * 9 / 20)
+                        value = 194;
+                    if (on_border)
+                        value = 144;
+                    if (e->part == RMGUI_SKIN_PART_TITLE && !on_border)
+                        value = 236 + (ly % 3 == 0 ? 12 : 0);
+                    break;
+                }
+                if (e->target == RMGUI_SKIN_TARGET_PROGRESS &&
+                    e->part == RMGUI_SKIN_PART_FILL) {
+                    if (skin == SK_RETRO || skin == SK_EXPERIENCE) {
+                        value = lx < 2 ? 135 : ly < 3 ? 255 : 225;
+                        alpha = lx >= s->tile - 2 ? 0 : 255;
+                    } else if (skin == SK_LION && !on_border) {
+                        value = (lx + ly) % s->tile < s->tile / 2 ? 255 : 190;
+                    }
+                }
+                if (e->part == RMGUI_SKIN_PART_THUMB && skin != SK_LION &&
+                    lx >= logical_w / 2 - 2 && lx <= logical_w / 2 + 2 &&
+                    ly >= logical_h / 2 - 4 && ly <= logical_h / 2 + 4 &&
+                    ly % 3 == 0)
+                    value = 136;
+                if (e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS) &&
+                    y >= r.h - border)
+                    value = skin == SK_FLAT ? 128 : 255;
+                if ((e->states & GD) && skin != SK_RETRO)
+                    value = 200 + value * 55 / 255;
+                if (e->states & GP)
+                    value -= 12;
+                if (skin == SK_EXPERIENCE && sk_global_caption(e->part) &&
+                    e->part != RMGUI_SKIN_PART_CLOSE)
+                    value = value * 148 / 255;
+            }
+            if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_TITLE)
+                alpha = 128;
+            if (e->mode != RMGUI_SKIN_TILE && e->part != RMGUI_SKIN_PART_SHADOW)
+                alpha = alpha * cover / 255;
+            sk_put(fb, r.x + x, r.y + y, sk_grey(value, alpha));
+        }
+}
+
+static int sk_global_referenced(const rmgui_skin_set_t *set, int skin)
+{
+    size_t i;
+    for (i = 0; i < set->count; ++i)
+        if (strcmp(set->entries[i].sheet, SK_NAMES[skin]) == 0)
+            return 1;
+    return 0;
+}
+
+static int sk_global_index(const char *name)
+{
+    int skin;
+    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
+        if (strcmp(name, SK_NAMES[skin]) == 0)
+            return skin;
+    return 0;
+}
+
+static int sk_global_allocate(int skin, const rmgui_skin_set_t *built, int height)
+{
+    rmgui_fb_t *sheet = &global_sheets[skin - 1];
+    size_t i;
+    if (sheet->pixels != NULL)
+        return 0;
+    if (rmgui_fb_alloc(sheet, SK_SHEET_W, height) != 0) {
+        note_diagnostic("the skin sheet could not be allocated");
         return -1;
     }
-    for (i = 0; i < set->count; ++i) {
-        rmgui_skin_t e = scratch[i];
-        /* Arrow parts combine face and ink in one image/tint; leave these to
-         * the library so their contrast follows the scheme's text role. */
-        if (e.part == RMGUI_SKIN_PART_DECREMENT || e.part == RMGUI_SKIN_PART_INCREMENT)
-            continue;
-        (void)snprintf(e.sheet, sizeof e.sheet, "%s", SK_NAMES[skin]);
-        e.tint_kind = RMGUI_SKIN_TINT_ROLE;
-        e.tint_role = (uint8_t)sk_role(&e);
-        e.tint = (rmgui_color_t){0, 0, 0, 0};
-        scratch[n++] = e;
+    for (i = 0; i < built->count; ++i) {
+        const rmgui_skin_t *e = &built->entries[i];
+        size_t j = i;
+        while (j != 0) {
+            const rmgui_skin_t *previous = &built->entries[j - 1];
+            if (previous->target != e->target || previous->part != e->part)
+                break;
+            if (previous->source.x == e->source.x && previous->source.y == e->source.y)
+                break;
+            --j;
+        }
+        if (j == 0 || built->entries[j - 1].target != e->target ||
+            built->entries[j - 1].part != e->part)
+            sk_global_paint_cell(skin, sheet, e);
     }
-    set->count = n;
     return 0;
+}
+
+/* Retire registry borrows before any atlas is freed. Non-global page sheets
+ * remain registered; only names required by the replacement set are added. */
+static int sk_global_registry(const rmgui_skin_set_t *set)
+{
+    rmgui_skin_image_t images[SHOWCASE_MAX_IMAGES];
+    size_t count = g.assets.image_count, i;
+    int skin;
+    memcpy(images, g.assets.images, count * sizeof images[0]);
+    assets_unbind();
+    for (i = 0; i < count; ++i)
+        if (sk_global_index(images[i].name) == 0 &&
+            assets_image_add(images[i].name, images[i].sheet) != 0)
+            return -1;
+    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
+        if (sk_global_referenced(set, skin) &&
+            assets_image_add(SK_NAMES[skin], &global_sheets[skin - 1]) != 0) {
+            note_diagnostic("the skin sheet registry is full");
+            return -1;
+        }
+    return 0;
+}
+
+static void sk_global_release_unused(const rmgui_skin_set_t *set)
+{
+    int skin;
+    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
+        if (!sk_global_referenced(set, skin))
+            rmgui_fb_free(&global_sheets[skin - 1]);
 }
 
 int install_skin(int skin)
 {
     unsigned stage = g.assets.declaration_half ^ 1u;
     rmgui_skin_set_t set = {0}, previous = g.assets.set;
-    int bound = g.assets.bound;
-
+    rmgui_skin_binding_t binding = g.assets.binding;
+    rmgui_skin_image_t images[SHOWCASE_MAX_IMAGES];
+    size_t image_count = g.assets.image_count;
+    unsigned bound_half = g.assets.bound_half;
+    int bound = g.assets.bound, height;
     if (skin < 0 || skin >= rmgui_showcase_skin_count()) {
         note_diagnostic("no such skin");
         return -1;
     }
     if (skin != 0 &&
-        (sk_register(skin) != 0 ||
-         sk_global_set(skin, g.assets.declarations[stage], &set) != 0))
+        (sk_global_set(skin, g.assets.declarations[stage], &set, &height) != 0 ||
+         sk_global_allocate(skin, &set, height) != 0))
         return -1;
+    memcpy(images, g.assets.images, image_count * sizeof images[0]);
+    if (sk_global_registry(&set) != 0)
+        goto rollback;
     g.assets.set = set;
-    if (assets_bind() != 0) {
-        g.assets.set = previous;
-        g.assets.bound = bound;
-        return -1;
-    }
+    if (assets_bind() != 0)
+        goto rollback;
     g.assets.declaration_half = stage;
+    sk_global_release_unused(&set);
     g.skin = skin;
     g.export_status[0] = '\0';
     g.export_bytes = 0;
     g.export_ok = 0;
     settings_choice_sync(CHOICE_SKIN);
     return 0;
+rollback:
+    assets_unbind();
+    memcpy(g.assets.images, images, image_count * sizeof images[0]);
+    g.assets.image_count = image_count;
+    g.assets.set = previous;
+    g.assets.binding = binding;
+    g.assets.bound_half = bound_half;
+    g.assets.bound = bound;
+    return -1;
 }
 
 int rmgui_showcase_select_skin(const char *name)
 {
     int skin;
-
     if (!g.ready || name == NULL)
         return -1;
     for (skin = 0; skin < rmgui_showcase_skin_count(); ++skin)
@@ -1020,29 +1571,35 @@ int rmgui_showcase_select_skin(const char *name)
 
 int skins_import_selection(void)
 {
-    int selected = 0;
+    unsigned stage = g.assets.declaration_half ^ 1u;
+    int selected = 0, mixed = 0, skin;
     size_t i;
-
     for (i = 0; i < g.assets.set.count; ++i) {
-        int skin;
-        for (skin = 1; skin < rmgui_showcase_skin_count(); ++skin)
-            if (strcmp(g.assets.set.entries[i].sheet, SK_NAMES[skin]) == 0)
-                break;
-        if (skin == rmgui_showcase_skin_count() || sk_register(skin) != 0)
-            return 0;
+        int current = sk_global_index(g.assets.set.entries[i].sheet);
         if (i == 0)
-            selected = skin;
-        else if (selected != skin)
-            selected = 0;
+            selected = current;
+        else if (current != selected)
+            mixed = 1;
     }
-    return selected;
+    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
+        if (sk_global_referenced(&g.assets.set, skin) &&
+            global_sheets[skin - 1].pixels == NULL) {
+            rmgui_skin_set_t built;
+            int height;
+            if (sk_global_set(skin, g.assets.declarations[stage], &built, &height) != 0 ||
+                sk_global_allocate(skin, &built, height) != 0)
+                return 0;
+        }
+    if (sk_global_registry(&g.assets.set) != 0)
+        return 0;
+    sk_global_release_unused(&g.assets.set);
+    return mixed ? 0 : selected;
 }
 
 void skins_shutdown(void)
 {
     int i;
-
     assets_unbind();
-    for (i = 0; i < SK_GLOBAL_LOOKS; ++i)
+    for (i = 0; i < SK_GLOBAL_COUNT - 1; ++i)
         rmgui_fb_free(&global_sheets[i]);
 }

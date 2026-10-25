@@ -1,0 +1,1099 @@
+/* CPU-only style gates. Link the showcase objects without its CLI main.
+ * Edges are adjacent neutral luminance deltas >=8/255 or alpha deltas >=32.
+ * Every pair must disagree on >=3% of pixels of the nine-primitive sheet.
+ * WCAG relative-luminance bounds: normal button text >=3:1; other active
+ * text-bearing surfaces/states >=2:1, including semantic accent backgrounds.
+ */
+#include "../showcase/rmgui_showcase_internal.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+
+#define WIDTH 1180
+#define HEIGHT 760
+#define CELLS 9
+#define CW 96
+#define CH 36
+#define STYLES 5
+static const char *const styles[STYLES] = {
+    "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion"
+};
+static const char *const schemes[] = {
+    "default", "gruvbox-dark", "solarized-light", "catppuccin-latte"
+};
+static const unsigned targets[CELLS] = {
+    RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_TARGET_CHOICE, RMGUI_SKIN_TARGET_CHOICE,
+    RMGUI_SKIN_TARGET_SLIDER, RMGUI_SKIN_TARGET_SCROLLBAR, RMGUI_SKIN_TARGET_WINDOW,
+    RMGUI_SKIN_TARGET_TAB, RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_TARGET_SCROLLBAR
+};
+static const unsigned parts[CELLS] = {
+    RMGUI_SKIN_PART_FACE, RMGUI_SKIN_PART_INDICATOR, RMGUI_SKIN_PART_RADIO_INDICATOR,
+    RMGUI_SKIN_PART_THUMB, RMGUI_SKIN_PART_DECREMENT, RMGUI_SKIN_PART_CLOSE,
+    RMGUI_SKIN_PART_FACE, RMGUI_SKIN_PART_FILL, RMGUI_SKIN_PART_THUMB
+};
+static const char *const primitive_names[CELLS] = {
+    "button", "checkbox", "radio", "slider-thumb", "scrollbar-arrow", "caption",
+    "tab", "progress", "scrollbar-thumb"
+};
+static const char *const target_names[RMGUI_SKIN_TARGET_COUNT] = {
+    "button", "dropdown", "slider", "choice", "list-row", "text-field", "tab",
+    "window", "context-menu", "progress", "scrollbar", "panel", "backdrop"
+};
+static const char *const part_names[RMGUI_SKIN_PART_COUNT] = {
+    "face", "body", "card", "title", "track", "fill", "thumb", "indicator",
+    "decrement", "increment", "close", "minimize", "maximize", "restore",
+    "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
+    "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right"
+};
+static int errors;
+static void require(int ok, const char *name, const char *detail)
+{
+    if (!ok) { fprintf(stderr, "skin-styles: FAIL %s: %s\n", name, detail); ++errors; }
+}
+static const uint8_t *pixel(const rmgui_fb_t *fb, int x, int y)
+{
+    return fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+}
+
+typedef struct {
+    rmgui_rect_t rect, hole, dst;
+    unsigned target, part, states;
+    int painted, sheet, changed;
+} paint_query_t;
+static paint_query_t queries[8192];
+static size_t query_count;
+static int recording;
+int __real_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
+int __wrap_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
+static uint32_t rect_hash(const rmgui_fb_t *fb, rmgui_rect_t r)
+{
+    uint32_t h = 2166136261u;
+    int x, y;
+    for (y = r.y; y < r.y + r.h; ++y)
+        for (x = r.x; x < r.x + r.w; ++x) {
+            const uint8_t *p = pixel(fb, x, y);
+            int k;
+            for (k = 0; k < 4; ++k) h = (h ^ p[k]) * 16777619u;
+        }
+    return h;
+}
+static void inset_pair(int extent, int near, int far, int scale, int *a, int *b)
+{
+    *a = (near * scale + 50) / 100;
+    *b = (far * scale + 50) / 100;
+    if (*a + *b > extent) {
+        *a = (int)((int64_t)extent * *a / (*a + *b));
+        *b = extent - *a;
+    }
+}
+static rmgui_rect_t frame_hole(const rmgui_style_resolved_t *rs, unsigned target,
+                               unsigned part, unsigned states, rmgui_rect_t dst)
+{
+    static const unsigned priority[] = {
+        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_PRESSED, RMGUI_STYLE_STATE_HOVER,
+        RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_DEFAULT
+    };
+    const rmgui_skin_t *chosen = NULL;
+    unsigned normalized = states & RMGUI_STYLE_STATE_INACTIVE;
+    size_t i;
+    int scale, left, right, top, bottom;
+    if (target != RMGUI_SKIN_TARGET_WINDOW || part != RMGUI_SKIN_PART_FACE || rs->skin == NULL)
+        return (rmgui_rect_t){0};
+    for (i = 0; i < sizeof priority / sizeof priority[0]; ++i)
+        if (states & priority[i]) { normalized |= priority[i]; break; }
+    for (i = 0; i < rs->skin->count; ++i) {
+        const rmgui_skin_t *d = rs->skin->entries[i].declaration;
+        if (d->target != target || d->part != part || d->states != normalized) continue;
+        chosen = d;
+        if (d->tier_percent >= rs->scale_percent) break;
+    }
+    if (chosen == NULL || !chosen->skip_center) return (rmgui_rect_t){0};
+    scale = (rs->scale_percent * 100 + chosen->tier_percent / 2) / chosen->tier_percent;
+    if (scale < 1) scale = 1;
+    inset_pair(dst.w, chosen->left, chosen->right, scale, &left, &right);
+    inset_pair(dst.h, chosen->top, chosen->bottom, scale, &top, &bottom);
+    return (rmgui_rect_t){dst.x + left, dst.y + top, dst.w - left - right, dst.h - top - bottom};
+}
+static int local_skins_rect(rmgui_rect_t rect)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t node;
+    if (g.page != 14 || g.skin == 0 || rect.w <= 0 || rect.h <= 0) return 0;
+    for (node = 0; node < snapshot->node_count; ++node) {
+        rmgui_rect_t box;
+        /* SK_CELL_PLAIN..SK_CELL_ATLAS in the page-local SKINS enum. */
+        if (g.roles[node].role != ROLE_EXHIBIT || g.roles[node].cell < 3 ||
+            g.roles[node].cell > 5 || !snapshot->nodes[node].visible) continue;
+        box = rmgui_rect_intersect(snapshot->nodes[node].rect, snapshot->nodes[node].clip);
+        if (rect.x >= box.x && rect.y >= box.y &&
+            rect.x + rect.w <= box.x + box.w && rect.y + rect.h <= box.y + box.h) return 1;
+    }
+    return 0;
+}
+int __wrap_rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part, rmgui_style_states_t states,
+    rmgui_rect_t dst, rmgui_rect_t clip, int ox, int oy)
+{
+    int capture = recording && rs != NULL &&
+        (rs->skin == NULL || rs->skin == &g.assets.binding);
+    rmgui_rect_t r = rmgui_rect_intersect(dst, clip);
+    uint32_t before = 0;
+    int result, sheet = fb == rmgui_showcase_framebuffer();
+    r = rmgui_rect_intersect(r, (rmgui_rect_t){0, 0, fb->width, fb->height});
+    if (capture && sheet && rs->skin == NULL && local_skins_rect(r)) capture = 0;
+    if (capture && !sheet && r.w > 0 && r.h > 0) before = rect_hash(fb, r);
+    result = __real_rmgui_skin_paint(fb, rs, target, part, states, dst, clip, ox, oy);
+    if (capture && r.w > 0 && r.h > 0) {
+        require(query_count < sizeof queries / sizeof queries[0], "query-capacity", "paint audit overflow");
+        if (query_count < sizeof queries / sizeof queries[0])
+            queries[query_count++] = (paint_query_t){
+                .rect = r, .hole = frame_hole(rs, target, part, states, dst), .dst = dst,
+                .target = target, .part = part, .states = states, .painted = result,
+                .sheet = sheet, .changed = !sheet && before != rect_hash(fb, r)};
+    }
+    return result;
+}
+static int gray(const uint8_t *p) { return (p[0] * 54 + p[1] * 183 + p[2] * 19) / 256; }
+static int delta(int a, int b) { return a > b ? a - b : b - a; }
+static int edge(const rmgui_fb_t *fb, int x, int y)
+{
+    const uint8_t *p = pixel(fb, x, y);
+    if (x + 1 < fb->width) {
+        const uint8_t *q = pixel(fb, x + 1, y);
+        if (delta(gray(p), gray(q)) >= 8 || delta(p[3], q[3]) >= 32) return 1;
+    }
+    if (y + 1 < fb->height) {
+        const uint8_t *q = pixel(fb, x, y + 1);
+        if (delta(gray(p), gray(q)) >= 8 || delta(p[3], q[3]) >= 32) return 1;
+    }
+    return 0;
+}
+static int ppm(const char *path, const rmgui_fb_t *fb, int zoom)
+{
+    FILE *f = fopen(path, "wb");
+    int x, y, failed = 0;
+    if (f == NULL) return -1;
+    if (fprintf(f, "P6\n%d %d\n255\n", fb->width * zoom, fb->height * zoom) < 0) failed = 1;
+    for (y = 0; y < fb->height * zoom && !failed; ++y)
+        for (x = 0; x < fb->width * zoom; ++x) {
+            const uint8_t *p = pixel(fb, x / zoom, y / zoom);
+            uint8_t rgb[3];
+            int k;
+            for (k = 0; k < 3; ++k) rgb[k] = (uint8_t)((p[k] * p[3] + 128 * (255 - p[3])) / 255);
+            if (fwrite(rgb, 1, sizeof rgb, f) != sizeof rgb) { failed = 1; break; }
+        }
+    if (fclose(f) != 0) failed = 1;
+    return failed ? -1 : 0;
+}
+static const rmgui_skin_bound_t *entry(unsigned target, unsigned part, unsigned state, unsigned tier)
+{
+    size_t i;
+    for (i = 0; i < g.assets.binding.count; ++i) {
+        const rmgui_skin_t *d = g.assets.binding.entries[i].declaration;
+        if (d->target == target && d->part == part && d->states == state && d->tier_percent == tier)
+            return &g.assets.binding.entries[i];
+    }
+    return NULL;
+}
+#define PART(p) (1u << RMGUI_SKIN_PART_##p)
+static void tuple_inventory(const char *style)
+{
+    static const unsigned expected[RMGUI_SKIN_TARGET_COUNT] = {
+        PART(FACE), PART(FACE), PART(TRACK) | PART(FILL) | PART(THUMB),
+        PART(INDICATOR) | PART(RADIO_INDICATOR), PART(FACE), PART(FACE), PART(FACE),
+        PART(FACE) | PART(BODY) | PART(CARD) | PART(TITLE) | PART(CLOSE) | PART(MINIMIZE) |
+            PART(MAXIMIZE) | PART(RESTORE) | PART(CLOSE_GLYPH) | PART(MINIMIZE_GLYPH) |
+            PART(MAXIMIZE_GLYPH) | PART(RESTORE_GLYPH) | PART(SHADOW),
+        PART(FACE), PART(TRACK) | PART(FILL) | PART(STRIPES),
+        PART(TRACK) | PART(THUMB) | PART(DECREMENT) | PART(INCREMENT) |
+            PART(ARROW_UP) | PART(ARROW_DOWN) | PART(ARROW_LEFT) | PART(ARROW_RIGHT),
+        PART(FACE), PART(FACE)
+    };
+    static const unsigned states[] = {
+        0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED, RMGUI_STYLE_STATE_DISABLED,
+        RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_DEFAULT
+    };
+    static const unsigned tiers[] = {100, 150, 200};
+    unsigned target, part, inactive;
+    size_t s, t, count = 0;
+    for (target = 0; target < RMGUI_SKIN_TARGET_COUNT; ++target)
+        for (part = 0; part < RMGUI_SKIN_PART_COUNT; ++part) {
+            if (!(expected[target] & (1u << part))) continue;
+            for (inactive = 0; inactive <=
+                 (target == RMGUI_SKIN_TARGET_WINDOW || target == RMGUI_SKIN_TARGET_BACKDROP ? 1u : 0u); ++inactive)
+                for (s = 0; s < sizeof states / sizeof states[0]; ++s) {
+                    unsigned state = states[s] | (inactive ? RMGUI_STYLE_STATE_INACTIVE : 0);
+                    if (target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+                        states[s] != 0 && states[s] != RMGUI_STYLE_STATE_HOVER &&
+                        states[s] != RMGUI_STYLE_STATE_PRESSED && states[s] != RMGUI_STYLE_STATE_DISABLED) continue;
+                    for (t = 0; t < sizeof tiers / sizeof tiers[0]; ++t) {
+                        char tuple[160];
+                        (void)snprintf(tuple, sizeof tuple, "%s/%s/%s/state%u/tier%u",
+                                       style, target_names[target], part_names[part], state, tiers[t]);
+                        require(entry(target, part, state, tiers[t]) != NULL, tuple, "required declaration missing");
+                        ++count;
+                    }
+                }
+        }
+    printf("INVENTORY style=%s required=%zu actual=%zu capacity=%u\n",
+           style, count, g.assets.binding.count, RMGUI_SKIN_MAX_ENTRIES);
+    require(count == 999 && g.assets.binding.count >= count &&
+            g.assets.binding.count <= RMGUI_SKIN_MAX_ENTRIES,
+            style, "complete state/part/tier inventory does not fit the declared contract");
+}
+#undef PART
+static void declaration_art(const char *style)
+{
+    size_t i;
+    unsigned seen[RMGUI_SKIN_TARGET_COUNT] = {0};
+    for (i = 0; i < g.assets.binding.count; ++i) {
+        const rmgui_skin_bound_t *b = &g.assets.binding.entries[i];
+        const rmgui_skin_t *d = b->declaration;
+        int x, y;
+        seen[d->target] = 1;
+        {
+            int caption = d->target == RMGUI_SKIN_TARGET_WINDOW &&
+                (d->part == RMGUI_SKIN_PART_CLOSE || d->part == RMGUI_SKIN_PART_MINIMIZE ||
+                 d->part == RMGUI_SKIN_PART_MAXIMIZE || d->part == RMGUI_SKIN_PART_RESTORE);
+            int xp_white_glyph = strcmp(style, "experience") == 0 &&
+                d->target == RMGUI_SKIN_TARGET_WINDOW &&
+                d->part >= RMGUI_SKIN_PART_CLOSE_GLYPH && d->part <= RMGUI_SKIN_PART_RESTORE_GLYPH &&
+                d->tint.r == 255 && d->tint.g == 255 && d->tint.b == 255 && d->tint.a == 255;
+            int lion_black_glyph = strcmp(style, "lion") == 0 &&
+                d->target == RMGUI_SKIN_TARGET_WINDOW &&
+                d->part >= RMGUI_SKIN_PART_CLOSE_GLYPH && d->part <= RMGUI_SKIN_PART_RESTORE_GLYPH &&
+                d->tint.r == 0 && d->tint.g == 0 && d->tint.b == 0 && d->tint.a == 255;
+            int identity = (strcmp(style, "lion") == 0 && caption) ||
+                (strcmp(style, "experience") == 0 &&
+                 ((d->target == RMGUI_SKIN_TARGET_PROGRESS && d->part == RMGUI_SKIN_PART_FILL) ||
+                  (d->target == RMGUI_SKIN_TARGET_WINDOW && d->part == RMGUI_SKIN_PART_CLOSE))) ||
+                (caption && (d->states & RMGUI_STYLE_STATE_HOVER));
+            require(d->tint_kind == RMGUI_SKIN_TINT_ROLE ||
+                    ((identity || xp_white_glyph || lion_black_glyph) && d->tint_kind == RMGUI_SKIN_TINT_LITERAL),
+                    style, "global tint is neither role nor permitted identity literal");
+        }
+        for (y = d->source.y; y < d->source.y + d->source.h; ++y)
+            for (x = d->source.x; x < d->source.x + d->source.w; ++x) {
+                const uint8_t *p = pixel(b->sheet, x, y);
+                require(p[0] == p[1] && p[1] == p[2], style, "global art has authored chroma");
+                if (strcmp(style, "pixel-retro") == 0)
+                    require(p[3] == 0 || p[3] == 255, style, "retro has antialiased coverage");
+                if (errors) return;
+            }
+        printf("DECL style=%s target=%u part=%u state=%u tier=%u source=%d,%d,%d,%d\n",
+               style, d->target, d->part, d->states, d->tier_percent,
+               d->source.x, d->source.y, d->source.w, d->source.h);
+    }
+    for (i = 0; i < RMGUI_SKIN_TARGET_COUNT; ++i)
+        require(seen[i] != 0, style, "missing entire target");
+    {
+        const rmgui_skin_bound_t *b = entry(RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE, 0, 100);
+        require(b != NULL, style, "missing normal button at tier100");
+        if (b != NULL) {
+            rmgui_rect_t r = b->declaration->source;
+            int midx = r.x + r.w / 2, midy = r.y + r.h / 2;
+            if (strcmp(style, "flat-hairline") == 0) {
+                int face = gray(pixel(b->sheet, midx, midy));
+                int y, x;
+                require(delta(gray(pixel(b->sheet, midx, r.y)), face) >= 8 &&
+                        delta(gray(pixel(b->sheet, r.x, midy)), face) >= 8,
+                        style, "flat has no one-pixel border");
+                for (y = r.y + 1; y < r.y + r.h - 1; ++y)
+                    for (x = r.x + 1; x < r.x + r.w - 1; ++x)
+                        require(gray(pixel(b->sheet, x, y)) == face, style, "flat interior is not uniform after width1 border");
+            }
+            if (strcmp(style, "lion") == 0) {
+                int inset = 0, y, jump = 0;
+                while (inset < r.w / 2 && pixel(b->sheet, r.x + inset, r.y)[3] < 128) ++inset;
+                require(inset >= 8, style, "lion pill top corner radius is below8");
+                for (y = r.y + 2; y < r.y + r.h / 2; ++y) {
+                    int d = delta(gray(pixel(b->sheet, midx, y)), gray(pixel(b->sheet, midx, y - 1)));
+                    if (d > jump) jump = d;
+                }
+                require(jump >= 12, style, "lion lacks sharp specular band");
+            }
+        }
+    }
+}
+static void declaration_semantics(const char *style, rmgui_fb_t *fb)
+{
+    size_t i;
+    static const int tiers[] = {100, 150, 200};
+    static uint8_t reference[CW * CH * 4];
+    static const uint8_t transparent[CW * CH * 4] = {0};
+    rmgui_rect_t rect = {0, 0, CW, CH};
+    for (i = 0; i < g.assets.binding.count; ++i) {
+        const rmgui_skin_t *d = g.assets.binding.entries[i].declaration;
+        const rmgui_fb_t *source = g.assets.binding.entries[i].sheet;
+        int t, scheme, x, y, visible = 0;
+        for (y = d->source.y; y < d->source.y + d->source.h && !visible; ++y)
+            for (x = d->source.x; x < d->source.x + d->source.w; ++x)
+                if (pixel(source, x, y)[3] != 0) { visible = 1; break; }
+        for (t = 0; t < 3; ++t) {
+            rmgui_style_resolved_t rs;
+            require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+                    RMGUI_STYLE_CLASS_BUTTON, d->states, 16, tiers[t], &rs) == 0,
+                    style, "declared tuple resolve failed");
+            rmgui_fb_clear(fb, (rmgui_color_t){0});
+            require(rmgui_skin_paint(fb, &rs, (rmgui_skin_target_t)d->target,
+                    (rmgui_skin_part_t)d->part, d->states, rect, rect, 0, 0) == 1,
+                    style, "declared tuple is unavailable at a consulted tier");
+            if (!visible) require(memcmp(fb->pixels, transparent, sizeof transparent) == 0,
+                    style, "transparent source modified the destination at a consulted tier");
+        }
+        for (t = 0; t < 3; ++t)
+            require(entry(d->target, d->part, d->states, (unsigned)tiers[t]) != NULL,
+                    style, "tuple missing one of three physical source tiers");
+        for (scheme = 0; scheme < 2; ++scheme) {
+            rmgui_style_resolved_t rs;
+            require(rmgui_showcase_select_scheme(scheme ? "catppuccin-latte" : "gruvbox-dark") == 0,
+                    style, "recolour scheme selection failed");
+            require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+                    RMGUI_STYLE_CLASS_BUTTON, d->states, 16, 100, &rs) == 0,
+                    style, "recolour tuple resolve failed");
+            rmgui_fb_clear(fb, (rmgui_color_t){0});
+            require(rmgui_skin_paint(fb, &rs, (rmgui_skin_target_t)d->target,
+                    (rmgui_skin_part_t)d->part, d->states, rect, rect, 0, 0) == 1,
+                    style, "recolour tuple paint failed");
+            if (!visible) require(memcmp(fb->pixels, transparent, sizeof transparent) == 0,
+                    style, "transparent source changed the destination under a scheme");
+            if (!scheme) memcpy(reference, fb->pixels, sizeof reference);
+            else {
+                int equal = memcmp(reference, fb->pixels, sizeof reference) == 0;
+                require(!visible || d->tint_kind == RMGUI_SKIN_TINT_LITERAL ? equal : !equal,
+                        style, "literal/transparent identity changed or visible role tint failed to recolour");
+            }
+        }
+        printf("TUPLE style=%s target=%u part=%u state=%u source-tier=%u consulted-tiers=100,150,200 recolour=%s\n",
+               style, d->target, d->part, d->states, d->tier_percent,
+               visible ? "checked" : "transparent-no-effect");
+    }
+}
+static double luminance(rmgui_color_t c)
+{
+    double a[3] = {c.r / 255.0, c.g / 255.0, c.b / 255.0};
+    int i;
+    for (i = 0; i < 3; ++i) a[i] = a[i] <= 0.04045 ? a[i] / 12.92 : pow((a[i] + 0.055) / 1.055, 2.4);
+    return a[0] * 0.2126 + a[1] * 0.7152 + a[2] * 0.0722;
+}
+static void contrast_surface(const char *style, const char *scheme, const char *name,
+                             rmgui_style_class_t class_id, rmgui_skin_target_t target,
+                             rmgui_skin_part_t part, unsigned state, rmgui_fb_t *fb)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t rect = {0, 0, fb->width, fb->height};
+    char gate[192];
+    int x, y;
+    double minimum = 100.0;
+    double bound = target == RMGUI_SKIN_TARGET_BUTTON && state == 0 ? 3.0 : 2.0;
+    (void)snprintf(gate, sizeof gate, "%s/%s/%s/state%u", style, scheme, name, state);
+    require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding, class_id, state, 16, 100, &rs) == 0,
+            gate, "contrast resolve failed");
+    rmgui_fb_clear(fb, g.style.colors.background);
+    require(rmgui_skin_paint(fb, &rs, target, part, state, rect, rect, 0, 0) == 1,
+            gate, "text-bearing surface paint missing");
+    for (y = 8; y < fb->height - 8; ++y)
+        for (x = 16; x < fb->width - 16; ++x) {
+            const uint8_t *p = pixel(fb, x, y);
+            rmgui_color_t background = {p[0], p[1], p[2], 255};
+            rmgui_color_t ink = {
+                (uint8_t)((rs.text.r * rs.text.a + p[0] * (255 - rs.text.a)) / 255),
+                (uint8_t)((rs.text.g * rs.text.a + p[1] * (255 - rs.text.a)) / 255),
+                (uint8_t)((rs.text.b * rs.text.a + p[2] * (255 - rs.text.a)) / 255), 255
+            };
+            double fg = luminance(ink), bg = luminance(background);
+            double ratio = fg > bg ? (fg + 0.05) / (bg + 0.05) : (bg + 0.05) / (fg + 0.05);
+            if (ratio < minimum) minimum = ratio;
+        }
+    printf("CONTRAST style=%s scheme=%s element=%s state=%u ink=%u,%u,%u,%u minimum=%.3f bound=%.3f\n",
+           style, scheme, name, state, rs.text.r, rs.text.g, rs.text.b, rs.text.a, minimum, bound);
+    require(minimum >= bound, gate, "actual text ink/background contrast below documented bound");
+}
+static void contrast(const char *style, rmgui_fb_t *fb)
+{
+    static const struct {
+        const char *name;
+        rmgui_style_class_t class_id;
+        rmgui_skin_target_t target;
+        rmgui_skin_part_t part;
+    } surfaces[] = {
+        {"button", RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE},
+        {"dropdown", RMGUI_STYLE_CLASS_DROPDOWN, RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_PART_FACE},
+        {"list-row", RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE},
+        {"text-field", RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE},
+        {"tab", RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_TAB, RMGUI_SKIN_PART_FACE},
+        {"context-menu", RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_SKIN_TARGET_CONTEXT_MENU, RMGUI_SKIN_PART_FACE},
+        {"window-title", RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE},
+        {"window-body", RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY},
+        {"window-card", RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CARD},
+        {"panel", RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE}
+    };
+    static const unsigned states[] = {
+        0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_FOCUSED
+    };
+    size_t scheme, surface, state;
+    for (scheme = 0; scheme < sizeof schemes / sizeof schemes[0]; ++scheme) {
+        require(rmgui_showcase_select_scheme(schemes[scheme]) == 0, style, "contrast scheme selection failed");
+        for (surface = 0; surface < sizeof surfaces / sizeof surfaces[0]; ++surface)
+            for (state = 0; state < sizeof states / sizeof states[0]; ++state)
+                contrast_surface(style, schemes[scheme], surfaces[surface].name,
+                    surfaces[surface].class_id, surfaces[surface].target, surfaces[surface].part, states[state], fb);
+    }
+}
+static int art(const char *out)
+{
+    rmgui_fb_t sheets[STYLES] = {{0}}, face = {0}, contact = {0};
+    rmgui_style_colors_t neutral;
+    int s, c, a, b;
+    char path[1024];
+    memset(&neutral, 255, sizeof neutral);
+    if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
+    require(rmgui_showcase_skin_count() == STYLES + 1, "names", "builtin skin count is not6");
+    require(strcmp(rmgui_showcase_skin_name(0), "none") == 0, "names", "index0 is not none");
+    if (rmgui_fb_alloc(&contact, CW * CELLS, CH * STYLES) != 0 || rmgui_fb_alloc(&face, CW, CH) != 0) return 1;
+    for (s = 0; s < STYLES; ++s) {
+        rmgui_style_resolved_t rs;
+        require(strcmp(rmgui_showcase_skin_name(s + 1), styles[s]) == 0, "names", styles[s]);
+        require(rmgui_showcase_select_skin(styles[s]) == 0, styles[s], "selection failed");
+        {
+            size_t image, retained = 0;
+            for (image = 0; image < g.assets.image_count; ++image) {
+                const rmgui_skin_image_t *asset = &g.assets.images[image];
+                int builtin;
+                for (builtin = 1; builtin < rmgui_showcase_skin_count(); ++builtin)
+                    if (strcmp(asset->name, rmgui_showcase_skin_name(builtin)) == 0) ++retained;
+                if (strcmp(asset->name, styles[s]) == 0)
+                    printf("ATLAS style=%s width=%d height=%d rgba-bytes=%zu\n", styles[s],
+                           asset->sheet->width, asset->sheet->height,
+                           (size_t)asset->sheet->width * (size_t)asset->sheet->height * 4);
+            }
+            require(retained == 1, styles[s], "ordinary style switch retained other builtin atlases");
+            require(rmgui_showcase_export() == 0 && rmgui_showcase_export_ok(),
+                    styles[s], "resource evidence export failed roundtrip");
+            printf("EXPORT style=%s measured-bytes=%zu\n", styles[s], strlen(rmgui_showcase_export_text()));
+        }
+        tuple_inventory(styles[s]);
+        declaration_art(styles[s]);
+        declaration_semantics(styles[s], &face);
+        if (rmgui_fb_alloc(&sheets[s], CW * CELLS, CH) != 0) return 1;
+        require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding, RMGUI_STYLE_CLASS_BUTTON, 0, 16, 100, &rs) == 0,
+                styles[s], "resolve failed");
+        rs.skin_colors = &neutral;
+        for (c = 0; c < CELLS; ++c) {
+            rmgui_rect_t r = {CW * c + 2, 2, CW - 4, CH - 4};
+            if (targets[c] == RMGUI_SKIN_TARGET_CHOICE || parts[c] == RMGUI_SKIN_PART_CLOSE ||
+                parts[c] == RMGUI_SKIN_PART_DECREMENT) { r.w = 28; r.h = 28; }
+            if (targets[c] == RMGUI_SKIN_TARGET_SLIDER) r.w = 20;
+            require(rmgui_skin_paint(&sheets[s], &rs, (rmgui_skin_target_t)targets[c], (rmgui_skin_part_t)parts[c], 0,
+                                    r, r, 0, 0) == 1, styles[s], primitive_names[c]);
+            if (parts[c] == RMGUI_SKIN_PART_DECREMENT)
+                require(rmgui_skin_paint(&sheets[s], &rs, RMGUI_SKIN_TARGET_SCROLLBAR,
+                        RMGUI_SKIN_PART_ARROW_UP, 0, r, r, 0, 0) == 1,
+                        styles[s], "scrollbar-arrow direction glyph");
+        }
+        rmgui_fb_blit(&contact, &sheets[s], 0, s * CH);
+        contrast(styles[s], &face);
+    }
+    for (a = 0; a < STYLES; ++a)
+        for (b = a + 1; b < STYLES; ++b) {
+            int x, y, different = 0, total = CW * CELLS * CH;
+            for (y = 0; y < CH; ++y)
+                for (x = 0; x < CW * CELLS; ++x)
+                    if (edge(&sheets[a], x, y) != edge(&sheets[b], x, y)) ++different;
+            printf("STRUCTURE left=%s right=%s disagreement=%d total=%d threshold=3%%\n", styles[a], styles[b], different, total);
+            require(different * 100 >= total * 3, "grayscale-edge-map", "style pair below3% structural disagreement");
+        }
+    require(snprintf(path, sizeof path, "%s/primitive-contact-4x.ppm", out) < (int)sizeof path,
+            "contact", "path too long");
+    require(ppm(path, &contact, 4) == 0, "contact", "PPM write failed");
+    for (s = 0; s < STYLES; ++s) rmgui_fb_free(&sheets[s]);
+    rmgui_fb_free(&contact); rmgui_fb_free(&face);
+    rmgui_showcase_shutdown();
+    return errors != 0;
+}
+
+static int raw(const char *path, rmgui_fb_t *fb)
+{
+    FILE *f = fopen(path, "rb");
+    size_t bytes = (size_t)WIDTH * HEIGHT * 4;
+    int failed;
+    if (f == NULL || rmgui_fb_alloc(fb, WIDTH, HEIGHT) != 0) { if (f != NULL) fclose(f); return -1; }
+    failed = fread(fb->pixels, 1, bytes, f) != bytes || fgetc(f) != EOF;
+    if (fclose(f) != 0) failed = 1;
+    return failed ? -1 : 0;
+}
+static int inside(rmgui_rect_t r, int x, int y)
+{
+    return x >= r.x && y >= r.y && x - r.x < r.w && y - r.y < r.h;
+}
+static int query_occludes(const paint_query_t *q, int x, int y)
+{
+    if (!q->sheet || !inside(q->rect, x, y) || inside(q->hole, x, y)) return 0;
+    /* Sparse glyph layers are not opaque face rectangles. Border samples
+     * remain eligible; the exact glyph lookup is asserted independently. */
+    if ((q->target == RMGUI_SKIN_TARGET_WINDOW &&
+         q->part >= RMGUI_SKIN_PART_CLOSE_GLYPH && q->part <= RMGUI_SKIN_PART_RESTORE_GLYPH) ||
+        (q->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+         q->part >= RMGUI_SKIN_PART_ARROW_UP && q->part <= RMGUI_SKIN_PART_ARROW_RIGHT)) return 0;
+    return 1;
+}
+static int settings_view(int open);
+static int about_receipt(const char *path, char scheme[64], int *open)
+{
+    FILE *f = fopen(path, "r");
+    static char line[4096];
+    int summary = 0, style = 0, settings = 0, failed;
+    if (f == NULL) return -1;
+    while (fgets(line, sizeof line, f) != NULL) {
+        const char *p;
+        if (strstr(line, "rmgui-showcase: target=") == line)
+            summary += strstr(line, " page=22 ") != NULL;
+        if (strstr(line, "rmgui-showcase: STYLE ") == line) {
+            p = strstr(line, " scheme=");
+            style += p != NULL && sscanf(p + 8, "%63s", scheme) == 1 && strstr(line, " skin=") == NULL;
+        }
+        if (strstr(line, "rmgui-showcase: SETTINGS ") == line) {
+            p = strstr(line, " open=");
+            settings += p != NULL && sscanf(p + 6, "%d", open) == 1;
+        }
+    }
+    failed = ferror(f);
+    if (fclose(f) != 0) failed = 1;
+    return !failed && summary == 1 && style == 1 && settings == 1 ? 0 : -1;
+}
+static int baseline(const char *before, const char *after, const char *old_receipt, const char *new_receipt)
+{
+    rmgui_fb_t old = {0}, now = {0};
+    static const char *const fields[] = {
+        "RMGUI_SKIN_PART_COUNT", "RMGUI_SKIN_MAX_ENTRIES", "RMGUI_STYLE_MAX_BYTES"
+    };
+    static const char *const current[] = {"25", "1024", "262144"};
+    const rmgui_layout_snapshot_t *snapshot;
+    rmgui_rect_t a[3] = {{0}};
+    char old_scheme[64] = "", new_scheme[64] = "";
+    int old_open = -1, new_open = -1;
+    int x, y, changed = 0, outside = 0, row;
+    size_t node;
+    require(about_receipt(old_receipt, old_scheme, &old_open) == 0 &&
+            about_receipt(new_receipt, new_scheme, &new_open) == 0 &&
+            strcmp(old_scheme, new_scheme) == 0 && old_open == new_open,
+            "none-baseline", "receipts do not identify matching ABOUT/none scenes");
+    if (errors || rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
+    require(rmgui_showcase_select_page(22) == 0 && rmgui_showcase_select_scheme(new_scheme) == 0 &&
+            rmgui_showcase_select_skin("none") == 0 && rmgui_showcase_frame() == 0 &&
+            settings_view(new_open) == 0, "none-baseline", "ABOUT reconstruction failed");
+    snapshot = rmgui_layout_snapshot(&g.kernel);
+    for (row = 0; row < 3; ++row) {
+        char expected[96];
+        int found = 0;
+        (void)snprintf(expected, sizeof expected, "%s = %s", fields[row], current[row]);
+        for (node = 0; node < snapshot->node_count; ++node) {
+            rmgui_layout_node_t declared = node_declared(node);
+            if (declared.text != NULL && strcmp(declared.text, expected) == 0) {
+                a[row] = snapshot->nodes[node].rect;
+                ++found;
+            }
+        }
+        require(found == 1, "none-baseline", "authorized ABOUT metadata row/value is not unique");
+    }
+    if (errors || raw(before, &old) != 0 || raw(after, &now) != 0) return 1;
+    for (y = 0; y < HEIGHT; ++y)
+        for (x = 0; x < WIDTH; ++x)
+            if (memcmp(pixel(&old, x, y), pixel(&now, x, y), 4) != 0) {
+                int authorized = 0;
+                for (row = 0; row < 3; ++row)
+                    if (inside(a[row], x, y)) authorized = 1;
+                if (authorized) ++changed; else ++outside;
+            }
+    require(changed > 0 && outside == 0, "none-baseline", "pixels outside three authorized ABOUT metadata rows changed");
+    printf("NONE_BASELINE authorized=ABOUT-parts19-to25,entries256-to1024,bytes65536-to262144 changed=%d outside=%d\n",
+           changed, outside);
+    rmgui_fb_free(&old); rmgui_fb_free(&now);
+    rmgui_showcase_shutdown();
+    return errors != 0;
+}
+static int click(const char *name)
+{
+    int i, x = 0, y = 0;
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        char found[128];
+        const char *center = strstr(line, "center=");
+        if (sscanf(line, "hotspot=%127s", found) == 1 && strcmp(found, name) == 0 &&
+            center != NULL && sscanf(center + 7, "%d,%d", &x, &y) == 2) {
+            rmgui_showcase_pointer_move(x, y);
+            if (rmgui_showcase_frame() != 0) return -1;
+            rmgui_showcase_pointer_button(x, y, 1);
+            rmgui_showcase_pointer_button(x, y, 0);
+            return rmgui_showcase_frame();
+        }
+    }
+    return -1;
+}
+static int settings_view(int open)
+{
+    if (settings_is_shown() && !settings_is_open() && click("settings") != 0) return -1;
+    if (settings_is_open() != open && click("settings") != 0) return -1;
+    if (open && click("interface-tab") != 0) return -1;
+    return settings_is_open() == open && settings_is_shown() == open ? 0 : -1;
+}
+static int scene_count(int page) { return page == 12 ? 5 : page == 0 || page == 1 ? 3 : 2; }
+static int scene_settings(int page, int scene) { return scene == 1 || (page == 0 && scene == 2); }
+static const char *scene_name(int page, int scene)
+{
+    if (scene == 0) return "closed";
+    if (scene == 1) return "settings";
+    if (page == 0) return "settings-skin-popup";
+    if (page == 1) return "dropdown-popup";
+    return scene == 2 ? "overlay-popup" : scene == 3 ? "overlay-modal" : "overlay-tooltip";
+}
+static int overlay_node(rmgui_layout_overlay_mode_t mode)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t i;
+    for (i = 0; i < snapshot->overlay_count; ++i)
+        if (snapshot->overlay_layers[i].mode == mode) return snapshot->overlay_layers[i].node;
+    return -1;
+}
+static int hover(const char *name)
+{
+    int i;
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        const char *center = strstr(line, "center=");
+        char found[128];
+        int x, y;
+        if (sscanf(line, "hotspot=%127s", found) == 1 && strcmp(found, name) == 0 &&
+            center != NULL && sscanf(center + 7, "%d,%d", &x, &y) == 2) {
+            rmgui_showcase_pointer_move(x, y);
+            return rmgui_showcase_frame();
+        }
+    }
+    return -1;
+}
+static int scene_apply(int page, int scene)
+{
+    if (scene < 2) return 0;
+    if (page == 0) return g.choice_dropdown[CHOICE_SKIN].open ? 0 : click("skin");
+    if (page == 1) return g.dropdown.open ? 0 : click("live-specimen");
+    if (scene == 2)
+        return overlay_node(RMGUI_LAYOUT_OVERLAY_MODE_POPUP) >= 0 ? 0 : click("place");
+    if (scene == 3)
+        return overlay_node(RMGUI_LAYOUT_OVERLAY_MODE_MODAL) >= 0 ? 0 : click("modal-open");
+    /* This page's tooltip is driven immediately by POINTER_ENTER, not a timer. */
+    return hover("tooltip-anchor");
+}
+static int queried_rect(unsigned target, unsigned part, rmgui_rect_t rect)
+{
+    size_t i;
+    int x = rect.x + rect.w / 2, y = rect.y + rect.h / 2;
+    for (i = 0; i < query_count; ++i)
+        if (queries[i].sheet && queries[i].target == target && queries[i].part == part &&
+            inside(queries[i].rect, x, y)) return 1;
+    return 0;
+}
+static void scene_assert(int page, int scene)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    int count = 0, matched = 0, i;
+    if (page == 7 && scene == 0) {
+        require(g.live_specimen >= 0, "context-menu", "live specimen missing");
+        if (g.live_specimen >= 0)
+            require(queried_rect(RMGUI_SKIN_TARGET_CONTEXT_MENU, RMGUI_SKIN_PART_FACE,
+                                g.specimens[g.live_specimen].rect), "context-menu", "live menu face was not consulted");
+    }
+    if (scene < 2) return;
+    if (page == 0) {
+        require(g.choice_dropdown[CHOICE_SKIN].open, "settings-skin-popup", "Skin popup is closed");
+        for (i = 0; (size_t)i < snapshot->node_count; ++i)
+            if (g.roles[i].role == ROLE_CHOICE_OPTION && g.roles[i].cell == CHOICE_SKIN &&
+                snapshot->nodes[i].visible) {
+                ++count;
+                matched += queried_rect(RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE, snapshot->nodes[i].rect);
+            }
+        require(count == 6 && matched == count, "settings-skin-popup", "six named option faces were not painted");
+    } else if (page == 1) {
+        require(g.dropdown.open, "dropdown-popup", "live dropdown popup is closed");
+        for (i = 0; i < g.specimen_count; ++i)
+            if (g.specimen_meta[i].purpose == SPEC_OPTION) {
+                ++count;
+                matched += queried_rect(RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE, g.specimens[i].rect);
+            }
+        require(count > 0 && matched == count, "dropdown-popup", "live option rows were not painted");
+    } else {
+        int node = overlay_node(scene == 2 ? RMGUI_LAYOUT_OVERLAY_MODE_POPUP :
+                                scene == 3 ? RMGUI_LAYOUT_OVERLAY_MODE_MODAL : RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP);
+        require(node >= 0, scene_name(page, scene), "conditional overlay layer missing");
+        count = 1;
+        if (node >= 0) matched = queried_rect(scene == 3 ? RMGUI_SKIN_TARGET_BACKDROP : RMGUI_SKIN_TARGET_PANEL,
+                    RMGUI_SKIN_PART_FACE, snapshot->nodes[node].rect);
+        require(matched == count, scene_name(page, scene), "named overlay chrome was not consulted");
+    }
+    printf("CONDITIONAL name=%s expected-elements=%d queried-elements=%d\n", scene_name(page, scene), count, matched);
+}
+static void crop_primitives(rmgui_fb_t *contact, const rmgui_fb_t *source,
+                            unsigned seen[STYLES + 1][CELLS], int row)
+{
+    int c;
+    size_t i;
+    for (c = 0; c < CELLS; ++c) {
+        if (seen[row][c]) continue;
+        for (i = 0; i < query_count; ++i) {
+            paint_query_t q = queries[i];
+            int x, y, w, h;
+            if (!q.sheet || q.target != targets[c] || q.part != parts[c] ||
+                q.rect.w < 4 || q.rect.h < 4) continue;
+            w = q.rect.w < CW ? q.rect.w : CW;
+            h = q.rect.h < CH ? q.rect.h : CH;
+            for (y = 0; y < h; ++y)
+                for (x = 0; x < w; ++x)
+                    memcpy(contact->pixels + ((size_t)(row * CH + y) * (size_t)contact->width +
+                           (size_t)(c * CW + x)) * 4, pixel(source, q.rect.x + x, q.rect.y + y), 4);
+            printf("CROP row=%d style=%s column=%d primitive=%s rect=%d,%d,%d,%d\n",
+                   row, row ? styles[row - 1] : "none", c, primitive_names[c],
+                   q.rect.x, q.rect.y, w, h);
+            seen[row][c] = 1;
+            break;
+        }
+    }
+}
+static int arrow_contact(rmgui_fb_t *contact, unsigned seen[STYLES + 1][CELLS])
+{
+    static rmgui_style_snapshot_t style;
+    int row;
+    for (row = 0; row <= STYLES; ++row) {
+        rmgui_fb_t probe = {0};
+        rmgui_scroll_t scroll = {0};
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t all = {0, 0, 32, 96}, arrow;
+        const char *name = row ? styles[row - 1] : "none";
+        size_t i;
+        int x, y, glyph = 0;
+        if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0 || rmgui_fb_alloc(&probe, all.w, all.h) != 0) return -1;
+        require(rmgui_showcase_select_skin(name) == 0, "scrollbar-arrow-probe", "style selection failed");
+        style = g.style;
+        style.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_BOTH;
+        scroll.style = &style; scroll.scale_percent = 100;
+        scroll.axes = RMGUI_SCROLL_AXES_Y; scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
+        rmgui_scroll_layout(&scroll, 1, 500, all);
+        require(rmgui_scroll_set_offset(&scroll, RMGUI_SCROLL_AXES_Y, 50),
+                "scrollbar-arrow-probe", "probe did not move away from endpoints");
+        require(rmgui_style_resolve_with_skins(&style, row ? &g.assets.binding : NULL,
+                    RMGUI_STYLE_CLASS_SCROLLBAR, 0, 16, 100, &rs) == 0,
+                "scrollbar-arrow-probe", "resolve failed");
+        rmgui_fb_clear(&probe, style.colors.background);
+        query_count = 0; recording = 1;
+        rmgui_scroll_paint_styled(&probe, &scroll, all, &rs);
+        recording = 0;
+        for (i = 0; i < query_count; ++i)
+            if (queries[i].part == RMGUI_SKIN_PART_ARROW_UP && queries[i].painted == 1) glyph = 1;
+        require(!row || glyph, "scrollbar-arrow-probe", "real styled scrollbar did not paint the direction glyph");
+        arrow = scroll.vertical.decrement;
+        require(arrow.w > 0 && arrow.h > 0 && arrow.w <= CW && arrow.h <= CH,
+                "scrollbar-arrow-probe", "decrement arrow has no crop geometry");
+        if (arrow.w > 0 && arrow.h > 0 && arrow.w <= CW && arrow.h <= CH) {
+            for (y = 0; y < arrow.h; ++y)
+                for (x = 0; x < arrow.w; ++x)
+                    memcpy(contact->pixels + ((size_t)(row * CH + y) * (size_t)contact->width +
+                           (size_t)(4 * CW + x)) * 4, pixel(&probe, arrow.x + x, arrow.y + y), 4);
+            seen[row][4] = 1;
+        }
+        printf("PROBE name=scrollbar-arrow style=%s painter=rmgui_scroll_paint_styled layout=both offset=50 rect=%d,%d,%d,%d\n",
+               name, arrow.x, arrow.y, arrow.w, arrow.h);
+        rmgui_fb_free(&probe); rmgui_showcase_shutdown();
+    }
+    return errors ? -1 : 0;
+}
+static int same_rect(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+static int owned_perimeter(size_t current, size_t owners[4])
+{
+    const paint_query_t *q = &queries[current];
+    rmgui_rect_t d = q->dst;
+    rmgui_rect_t edges[4] = {
+        {d.x, d.y, d.w, 1}, {d.x, d.y + d.h - 1, d.w, 1},
+        {d.x, d.y, 1, d.h}, {d.x + d.w - 1, d.y, 1, d.h}
+    };
+    int edge;
+    if (q->target != RMGUI_SKIN_TARGET_PANEL || q->part != RMGUI_SKIN_PART_FACE ||
+        !same_rect(q->rect, d) || d.w <= 1 || d.h <= 1) return 0;
+    for (edge = 0; edge < 4; ++edge) {
+        size_t i;
+        for (i = current + 1; i < query_count; ++i) {
+            const paint_query_t *next = &queries[i];
+            if (next->sheet && next->target == q->target && next->part == q->part &&
+                next->states == q->states && same_rect(next->dst, d) && same_rect(next->rect, edges[edge])) break;
+        }
+        if (i == query_count) return 0;
+        owners[edge] = i;
+    }
+    return 1;
+}
+static int coverage(const char *out)
+{
+    rmgui_fb_t contact = {0};
+    unsigned seen[STYLES + 1][CELLS] = {{0}};
+    unsigned visible_body[STYLES][4] = {{0}}, visible_caption[STYLES][4] = {{0}};
+    char contact_path[1024];
+    int s, scheme, page, view, c;
+    if (rmgui_fb_alloc(&contact, CW * CELLS, CH * (STYLES + 1)) != 0) return 1;
+    if (arrow_contact(&contact, seen) != 0) { rmgui_fb_free(&contact); return 1; }
+    for (s = 0; s < STYLES; ++s)
+        for (scheme = 0; scheme < 4; ++scheme)
+            for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page)
+                for (view = 0; view < scene_count(page); ++view) {
+                    rmgui_fb_t plain = {0}, styled = {0};
+                    static rmgui_rect_t texts[1024];
+                    char path[1024], name[256];
+                    int nt = 0, t;
+                    size_t i;
+                    const char *mode = scene_name(page, view);
+                    if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
+                    require(rmgui_showcase_select_page(page) == 0 &&
+                            rmgui_showcase_select_scheme(schemes[scheme]) == 0 &&
+                            rmgui_showcase_select_skin("none") == 0 &&
+                            rmgui_showcase_frame() == 0, "coverage", "scene setup failed");
+                    require(settings_view(scene_settings(page, view)) == 0, "coverage", "requested Settings visibility was not established");
+                    rmgui_showcase_pointer_leave();
+                    (void)rmgui_showcase_advance(2000);
+                    require(rmgui_showcase_frame() == 0, "coverage", "settled frame failed");
+                    require(scene_apply(page, view) == 0, mode, "conditional scene did not open");
+                    query_count = 0; recording = 1;
+                    require(rmgui_showcase_repaint() == 0, "coverage", "none repaint failed");
+                    recording = 0;
+                    if (scheme == 0) crop_primitives(&contact, rmgui_showcase_framebuffer(), seen, 0);
+                    if (rmgui_fb_alloc(&plain, WIDTH, HEIGHT) != 0 ||
+                        rmgui_fb_alloc(&styled, WIDTH, HEIGHT) != 0) return 1;
+                    memcpy(plain.pixels, rmgui_showcase_pixels(), (size_t)WIDTH * HEIGHT * 4);
+                    require(rmgui_showcase_select_skin(styles[s]) == 0 &&
+                            rmgui_showcase_frame() == 0, "coverage", "style selection failed");
+                    require(scene_apply(page, view) == 0, mode, "style switch lost conditional scene");
+                    query_count = 0;
+                    recording = 1;
+                    require(rmgui_showcase_repaint() == 0, "coverage", "whole repaint failed");
+                    recording = 0;
+                    require(query_count > 0, "coverage", "page has no intercepted paint queries");
+                    scene_assert(page, view);
+                    {
+                        const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+                        size_t node;
+                        for (node = 0; node < snapshot->node_count && nt < 1024; ++node) {
+                            rmgui_layout_node_t declared = node_declared(node);
+                            if (declared.kind == RMGUI_LAYOUT_NODE_KIND_TEXT && declared.text != NULL &&
+                                snapshot->nodes[node].visible) texts[nt++] = snapshot->nodes[node].rect;
+                        }
+                    }
+                    memcpy(styled.pixels, rmgui_showcase_pixels(), (size_t)WIDTH * HEIGHT * 4);
+                    if (scheme == 0) crop_primitives(&contact, &styled, seen, s + 1);
+                    for (i = 0; i < query_count; ++i) {
+                        paint_query_t q = queries[i];
+                        int x, y, samples = 0, changed = 0;
+                        size_t owners[4];
+                        (void)snprintf(name, sizeof name, "%s/%s/page%d/%s/%s/%s/instance%zu",
+                                       styles[s], schemes[scheme], page, mode, target_names[q.target], part_names[q.part], i);
+                        require(q.painted == 1, name, "consulted tuple has no declaration");
+                        if (!q.sheet) {
+                            printf("LAYER name=%s state=%u painted=%d changed=%d\n", name, q.states, q.painted, q.changed);
+                            require(q.changed, name, "layer art changed no non-text pixels");
+                            continue;
+                        }
+                        if (owned_perimeter(i, owners)) {
+                            printf("OWNERSHIP name=%s chrome=perimeter child-instances=%zu,%zu,%zu,%zu\n",
+                                   name, owners[0], owners[1], owners[2], owners[3]);
+                            continue;
+                        }
+                        for (y = q.rect.y; y < q.rect.y + q.rect.h; ++y)
+                            for (x = q.rect.x; x < q.rect.x + q.rect.w; ++x) {
+                                size_t j;
+                                int masked = 0;
+                                if (x - q.rect.x >= 4 && x < q.rect.x + q.rect.w - 4 &&
+                                    y - q.rect.y >= 3 && y < q.rect.y + q.rect.h - 3 &&
+                                    !(q.target == RMGUI_SKIN_TARGET_WINDOW && q.part == RMGUI_SKIN_PART_BODY &&
+                                      (x - q.rect.x) % 4 == 0 && (y - q.rect.y) % 4 == 0)) continue;
+                                for (t = 0; t < nt; ++t)
+                                    if (inside(texts[t], x, y)) { masked = 1; break; }
+                                for (j = i + 1; !masked && j < query_count; ++j)
+                                    if (query_occludes(&queries[j], x, y)) masked = 1;
+                                if (masked) continue;
+                                ++samples;
+                                if (memcmp(pixel(&plain, x, y), pixel(&styled, x, y), 3) != 0) ++changed;
+                            }
+                        printf("ELEMENT name=%s state=%u rect=%d,%d,%d,%d nontext=%d changed=%d\n",
+                               name, q.states, q.rect.x, q.rect.y, q.rect.w, q.rect.h, samples, changed);
+                        if (samples > 0 && q.target == RMGUI_SKIN_TARGET_WINDOW) {
+                            if (q.part == RMGUI_SKIN_PART_BODY) ++visible_body[s][scheme];
+                            if (q.part >= RMGUI_SKIN_PART_CLOSE && q.part <= RMGUI_SKIN_PART_RESTORE)
+                                ++visible_caption[s][scheme];
+                        }
+                        /* A later painted rectangle can fully occlude a part.
+                         * Its lookup remains required; only visible chrome is compared. */
+                        if (samples > 0) require(changed > 0, name, "visible non-text chrome equals none");
+                    }
+                    require(snprintf(path, sizeof path, "%s/%s-%s-p%d-%s.ppm", out, styles[s], schemes[scheme], page, mode) < (int)sizeof path,
+                            "coverage", "path too long");
+                    require(ppm(path, &styled, 1) == 0, "coverage", "screenshot write failed");
+                    rmgui_fb_free(&plain); rmgui_fb_free(&styled);
+                    rmgui_showcase_shutdown();
+                }
+    for (s = 0; s < STYLES; ++s)
+        for (scheme = 0; scheme < 4; ++scheme) {
+            require(visible_body[s][scheme] > 0 && visible_caption[s][scheme] > 0,
+                    styles[s], "window BODY/caption chrome was never visibly sampled");
+            printf("VISIBILITY style=%s scheme=%s body-elements=%u caption-elements=%u sampling=border-and-body-grid4\n",
+                   styles[s], schemes[scheme], visible_body[s][scheme], visible_caption[s][scheme]);
+        }
+    for (s = 0; s <= STYLES; ++s)
+        for (c = 0; c < CELLS; ++c)
+            require(seen[s][c] != 0, "screenshot-contact", "named primitive crop was never painted");
+    require(snprintf(contact_path, sizeof contact_path, "%s/primitive-screenshots-4x.ppm", out) < (int)sizeof contact_path,
+            "screenshot-contact", "path too long");
+    require(ppm(contact_path, &contact, 4) == 0, "screenshot-contact", "4x contact sheet write failed");
+    rmgui_fb_free(&contact);
+    return errors != 0;
+}
+static void inventory_emit(int page, int view, const char *interaction)
+{
+    size_t i;
+    static const unsigned priority[] = {
+        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_PRESSED, RMGUI_STYLE_STATE_HOVER,
+        RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_DEFAULT
+    };
+    for (i = 0; i < query_count; ++i) {
+        paint_query_t q = queries[i];
+        unsigned state = q.states & RMGUI_STYLE_STATE_INACTIVE;
+        size_t p;
+        for (p = 0; p < sizeof priority / sizeof priority[0]; ++p)
+            if (q.states & priority[p]) { state |= priority[p]; break; }
+        printf("QUERY page=%d settings=%d interaction=%s target=%u part=%u target-name=%s part-name=%s states=%u normalized=%u rect=%d,%d,%d,%d sheet=%d\n",
+               page, view, interaction, q.target, q.part, target_names[q.target], part_names[q.part], q.states, state,
+               q.rect.x, q.rect.y, q.rect.w, q.rect.h, q.sheet);
+    }
+    query_count = 0;
+}
+static int inventory(void)
+{
+    int page, view;
+    for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page)
+        for (view = 0; view < scene_count(page); ++view) {
+            static const char *const names[] = {"live-specimen", "disabled-toggle", "skin", "scheme", "font"};
+            size_t n;
+            if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
+            require(rmgui_showcase_select_page(page) == 0 &&
+                    rmgui_showcase_select_skin("none") == 0 && rmgui_showcase_frame() == 0,
+                    "inventory", "page setup failed");
+            require(settings_view(scene_settings(page, view)) == 0, "inventory", "requested Settings visibility was not established");
+            require(scene_apply(page, view) == 0, "inventory", "conditional scene did not open");
+            recording = 1; query_count = 0;
+            require(rmgui_showcase_repaint() == 0, "inventory", "normal repaint failed");
+            inventory_emit(page, view, "normal");
+            for (n = 0; n < sizeof names / sizeof names[0]; ++n) {
+                int i;
+                for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+                    const char *line = rmgui_showcase_hotspot_line(i);
+                    const char *center = strstr(line, "center=");
+                    char found[128];
+                    int x, y;
+                    if (sscanf(line, "hotspot=%127s", found) != 1 || strcmp(found, names[n]) != 0 ||
+                        center == NULL || sscanf(center + 7, "%d,%d", &x, &y) != 2) continue;
+                    rmgui_showcase_pointer_move(x, y);
+                    require(rmgui_showcase_frame() == 0, "inventory", "hover frame failed");
+                    inventory_emit(page, view, "hover");
+                    rmgui_showcase_pointer_button(x, y, 1);
+                    require(rmgui_showcase_frame() == 0, "inventory", "press frame failed");
+                    inventory_emit(page, view, "pressed");
+                    rmgui_showcase_pointer_button(x, y, 0);
+                    require(rmgui_showcase_frame() == 0, "inventory", "release frame failed");
+                    inventory_emit(page, view, names[n]);
+                    rmgui_showcase_pointer_leave();
+                    require(rmgui_showcase_frame() == 0, "inventory", "leave frame failed");
+                    inventory_emit(page, view, "focused-selected");
+                    break;
+                }
+            }
+            recording = 0;
+            rmgui_showcase_shutdown();
+        }
+    return errors != 0;
+}
+static int caption_glyph_at(int x, int y)
+{
+    size_t i;
+    for (i = 0; i < query_count; ++i)
+        if (queries[i].sheet && queries[i].target == RMGUI_SKIN_TARGET_WINDOW &&
+            queries[i].part == RMGUI_SKIN_PART_CLOSE_GLYPH && inside(queries[i].rect, x, y)) return 1;
+    return 0;
+}
+static int pairing(void)
+{
+    static const char *const global[] = {"lion", "experience", "lion", "experience"};
+    static const char *const explicit[] = {"desk-legacy", "desk-legacy", "desk-experience", "desk-lion"};
+    static const int hover_only[] = {1, 0, 0, 1};
+    static const int pages[] = {6, 23};
+    int p, c;
+    for (p = 0; p < 2; ++p)
+        for (c = 0; c < 4; ++c) {
+            const char *close_name = p ? "desk-close-volume" : "desk-close-notes";
+            const char *title_name = p ? "desk-title-volume" : "desk-title-notes";
+            int i, x = -1, y = -1;
+            if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
+            require(rmgui_showcase_select_page(pages[p]) == 0 &&
+                    rmgui_showcase_select_skin(global[c]) == 0 && rmgui_showcase_frame() == 0 &&
+                    settings_view(0) == 0 && click(explicit[c]) == 0 && click(title_name) == 0,
+                    "pairing", "desktop pairing setup failed");
+            /* Move focus off the desktop: keyboard focus legitimately reveals glyphs. */
+            require(settings_view(1) == 0 && settings_view(0) == 0, "pairing", "host focus setup failed");
+            rmgui_showcase_pointer_leave();
+            (void)rmgui_showcase_advance(2000);
+            require(rmgui_showcase_frame() == 0, "pairing", "rest frame failed");
+            for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+                const char *line = rmgui_showcase_hotspot_line(i);
+                const char *center = strstr(line, "center=");
+                char name[128];
+                if (sscanf(line, "hotspot=%127s", name) == 1 && strcmp(name, close_name) == 0 &&
+                    center != NULL && sscanf(center + 7, "%d,%d", &x, &y) == 2) break;
+            }
+            require(x >= 0 && y >= 0, "pairing", "active close control hotspot missing");
+            query_count = 0; recording = 1;
+            require(rmgui_showcase_repaint() == 0, "pairing", "rest repaint failed");
+            recording = 0;
+            require(caption_glyph_at(x, y) == !hover_only[c], "pairing",
+                    "paired or explicitly selected caption glyph visibility is wrong at rest");
+            rmgui_showcase_pointer_move(x, y);
+            require(rmgui_showcase_frame() == 0, "pairing", "hover frame failed");
+            query_count = 0; recording = 1;
+            require(rmgui_showcase_repaint() == 0, "pairing", "hover repaint failed");
+            recording = 0;
+            require(caption_glyph_at(x, y), "pairing", "hovered caption glyph was not painted");
+            printf("PAIRING page=%d global=%s explicit=%s hover-only=%d rest-and-hover=checked\n",
+                   pages[p], global[c], explicit[c], hover_only[c]);
+            rmgui_showcase_shutdown();
+        }
+    return errors != 0;
+}
+int main(int argc, char **argv)
+{
+    if (argc == 1) {
+        if (mkdir("/tmp/SkinStyles", 0700) != 0 && errno != EEXIST) return 1;
+        if (art("/tmp/SkinStyles") != 0) return 1;
+        if (pairing() != 0) return 1;
+        return coverage("/tmp/SkinStyles");
+    }
+    if (argc == 2 && strcmp(argv[1], "inventory") == 0) return inventory();
+    if (argc == 2 && strcmp(argv[1], "pairing") == 0) return pairing();
+    if (argc == 3 && strcmp(argv[1], "art") == 0) return art(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "coverage") == 0) return coverage(argv[2]);
+    if (argc == 6 && strcmp(argv[1], "baseline") == 0)
+        return baseline(argv[2], argv[3], argv[4], argv[5]);
+    fprintf(stderr, "usage: %s [art|coverage OUT] | inventory | pairing | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
+    return 2;
+}

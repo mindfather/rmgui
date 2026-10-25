@@ -633,12 +633,16 @@ static void paint_checker(rmgui_rect_t rect, rmgui_rect_t clip)
 static void paint_picture(const rmgui_layout_snapshot_node_t *node, const rmgui_fb_t *source,
                           rmgui_color_t tint, int checker)
 {
+    int skinned = showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                                       RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                                       node->rect, node->clip) == 1;
     if (checker)
         paint_checker(node->rect, node->clip);
-    else
+    else if (!skinned)
         fill_clipped(node->rect, node->clip, g.style.colors.panel);
     SHOW(rmgui_image_paint)(&g.fb, source, node, node->clip, tint);
-    outline(node->rect, node->clip, g.style.colors.border);
+    if (!skinned)
+        outline(node->rect, node->clip, g.style.colors.border);
     outline(node->image_rect, node->image_clip, g.style.colors.border_strong);
 }
 
@@ -653,8 +657,12 @@ static void paint_line(const rmgui_layout_snapshot_node_t *node, int line, const
 
 static void paint_info_box(const rmgui_layout_snapshot_node_t *node)
 {
-    fill_clipped(node->rect, node->clip, g.style.colors.panel);
-    outline(node->rect, node->clip, g.style.colors.border);
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                             node->rect, node->clip) != 1) {
+        fill_clipped(node->rect, node->clip, g.style.colors.panel);
+        outline(node->rect, node->clip, g.style.colors.border);
+    }
 }
 
 static void fit_line(char *out, size_t cap, int fit)
@@ -844,9 +852,14 @@ static void paint_frames(const rmgui_layout_snapshot_node_t *node)
 
 static void paint_mask(const rmgui_layout_snapshot_node_t *node)
 {
-    fill_clipped(node->rect, node->clip, g.style.colors.panel);
+    int skinned = showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+                                       RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                                       node->rect, node->clip) == 1;
+    if (!skinned)
+        fill_clipped(node->rect, node->clip, g.style.colors.panel);
     SHOW(rmgui_mask_fill)(&g.fb, node->rect, node->clip, &im.button_mask, g.style.colors.text);
-    outline(node->rect, node->clip, g.style.colors.border);
+    if (!skinned)
+        outline(node->rect, node->clip, g.style.colors.border);
 }
 
 static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
