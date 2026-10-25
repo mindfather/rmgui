@@ -102,6 +102,20 @@ storage-row contract. Native gates link a Windows PE image without executing
 it and compile Metal objects only; Metal linking needs Darwin compiler-rt,
 which the gate's toolchain does not provide.
 
+`gpu/gpu_mesh.h` draws loaded `mesh.h` models in the same host-owned pass
+contract, outside the umbrella header. Create once per immutable model outside
+a pass, then begin/draw/end inside a pass; model and instance storage remain
+caller-owned. The host must provide a depth attachment and reapply its render
+state afterwards. Cel lighting uses the CPU style's linear bands. An sRGB
+attachment provides linear-light blending; RGBA8 encodes shader output before
+fixed-function blending, so translucent overlaps differ from the CPU oracle.
+GPU antialiasing follows the host attachment sample count, not the CPU style's
+supersample field. Inverted-hull outlines expand the silhouette in device
+pixels; they do not reproduce CPU screen-space internal depth/material edges.
+The optional start-orb mesh style is the CPU's radial emerald stand-in, not
+volumetric clouds. `tools/sokol-shaders.sh` regenerates and `--check` verifies
+all compositor and mesh headers with the same pinned compiler and language set.
+
 ## The fastest way in
 
 * `rmgui/rmgui.h` — one header declaring the whole surface; the comments

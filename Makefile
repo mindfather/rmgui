@@ -965,11 +965,12 @@ docs:
 
 GPU_PACKAGE_DIRS = $(N) $(W) $(E) $(X) $(M) $(S)
 GPU_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_sokol.o,$(GPU_PACKAGE_DIRS))
+GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
 GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
-GPU_HEADERS = $(addsuffix /include/rmgui/gpu_sokol.h,$(GPU_PACKAGE_DIRS))
+GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h))
 GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
 ifeq ($(origin RMGUI_GPU_SHADER),undefined)
-$(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/rmgui.target \
+$(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/obj/rmgui/gpu/gpu_mesh.o $(M)/rmgui.target \
 $(M)/gpu-sokol.shader: RMGUI_GPU_SHADER = 410_300es
 endif
 export RMGUI_GPU_SHADER ?= 430_300es
@@ -981,6 +982,13 @@ $(GPU_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
 $(GPU_OBJS): rmgui/gpu/gpu_sokol.h vendor/sokol/sokol_gfx.h \
              rmgui/gpu/gpu_sokol_glsl430_300es.h \
              rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
+$(GPU_MESH_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
+    -DRMGUI_GPU_MESH_SHADER_HEADER=\"gpu_mesh_glsl$(RMGUI_GPU_SHADER).h\" \
+    -DRMGUI_GPU_MESH_SHADER_DESC=rmgui_gpu_mesh$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_mesh_shader_desc
+$(GPU_MESH_OBJS): rmgui/gpu/gpu_mesh.h vendor/sokol/sokol_gfx.h \
+                  rmgui/gpu/gpu_mesh_glsl430_300es.h \
+                  rmgui/gpu/gpu_mesh_glsl410_300es.h Makefile
+$(GPU_MESH_OBJS): %/obj/rmgui/gpu/gpu_mesh.o: %/gpu-sokol.shader
 $(GPU_METADATA): vendor/sokol/sokol_gfx.h \
                  rmgui/gpu/gpu_sokol_glsl430_300es.h \
                  rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
@@ -992,7 +1000,10 @@ $(GPU_CONFIG): gpu-sokol-force
 	@printf '%s\n' '$(RMGUI_GPU_SHADER)' > $@.tmp; \
 	    if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 
-$(GPU_HEADERS): rmgui/gpu/gpu_sokol.h
+$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_sokol.h): rmgui/gpu/gpu_sokol.h
+	@mkdir -p $(@D)
+	cp $< $@
+$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_mesh.h): rmgui/gpu/gpu_mesh.h
 	@mkdir -p $(@D)
 	cp $< $@
 

@@ -6,7 +6,7 @@
 #      private implementation header staged by mistake is a failure.
 #   2. every staged header compiles as the only include of a translation unit,
 #      under the library's strict flags, with only <include-dir> on the
-#      include path except gpu_sokol.h, which also requires vendor/sokol:
+#      include path except optional gpu_*.h, which also require vendor/sokol:
 #      dependencies on private or missing headers are failures.
 #
 # usage: headers.sh <cc> <cflags> <include-dir> <public header>...
@@ -32,7 +32,7 @@ count=0
 while read -r header; do
     printf '#include <rmgui/%s>\nint rmgui_header_probe;\n' "$header" > "$work/probe.c"
     header_cflags=
-    case $header in gpu_sokol.h) header_cflags='-isystem vendor/sokol' ;; esac
+    case $header in gpu_sokol.h|gpu_mesh.h|gpu_cloud_orb.h) header_cflags='-isystem vendor/sokol' ;; esac
     # shellcheck disable=SC2086
     if ! $cc $cflags $header_cflags -fsyntax-only -I "$include_dir" "$work/probe.c"; then
         echo "headers: FAIL <rmgui/$header> does not compile on its own" >&2
