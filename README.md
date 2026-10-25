@@ -296,6 +296,13 @@ Export includes skin declarations; importing built-in sheet names regenerates
 and binds their artwork. Other sheet names remain declared but unbound until
 their owner registers them.
 
+Skin KDL also accepts `tint ramp LOW_ROLE HIGH_ROLE`. Black artwork samples
+select the low scheme role and white samples select the high role; intermediate
+source luminance interpolates straight RGBA, then multiplies source alpha.
+In C, `RMGUI_SKIN_TINT_ROLE_RAMP` stores the low role in `tint.r` and the high
+role in `tint_role`, with `tint.g = tint.b = 0` and `tint.a = 255`. This adds
+no fields to `rmgui_skin_t`; existing tint kinds retain their multiply behavior.
+
 Three kinds of host drive the same showcase core (`showcase/`):
 
 * `rmgui-showcase` (`.exe` on Windows) is the scripted test host: it

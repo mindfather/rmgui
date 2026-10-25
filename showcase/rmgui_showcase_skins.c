@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#define SK_GLOBAL_SHEET_W 1024
 #define SK_TIERS 3
 #define SK_SHEET_W 512
 #define SK_SHEET "look"
@@ -956,7 +957,8 @@ static void sk_global_tint(int skin, rmgui_skin_t *e)
     e->tint_kind = RMGUI_SKIN_TINT_ROLE;
     e->tint_role = (uint8_t)sk_global_role(e);
     if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_TITLE)
-        e->tint_role = e->states & GI ? RMGUI_STYLE_ROLE_PANEL : RMGUI_STYLE_ROLE_ACCENT;
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER_STRONG,
+                     e->states & GI ? RMGUI_STYLE_ROLE_PANEL : RMGUI_STYLE_ROLE_ACCENT);
     if (e->target == RMGUI_SKIN_TARGET_WINDOW && sk_global_caption(e->part)) {
         if (skin == SK_EXPERIENCE)
             e->tint_role = RMGUI_STYLE_ROLE_ACCENT;
@@ -980,6 +982,19 @@ static void sk_global_tint(int skin, rmgui_skin_t *e)
         e->tint_role = 0;
         e->tint = identity[literal];
     }
+    if (e->target == RMGUI_SKIN_TARGET_WINDOW && sk_global_caption(e->part) &&
+        (e->states & (GI | GD))) {
+        e->tint_kind = RMGUI_SKIN_TINT_ROLE;
+        e->tint = (rmgui_color_t){0};
+        e->tint_role = RMGUI_STYLE_ROLE_TEXT_MUTED;
+    }
+}
+
+void sk_role_ramp(rmgui_skin_t *e, unsigned low_role, unsigned high_role)
+{
+    e->tint_kind = RMGUI_SKIN_TINT_ROLE_RAMP;
+    e->tint_role = (uint8_t)high_role;
+    e->tint = (rmgui_color_t){(uint8_t)low_role, 0, 0, 255};
 }
 
 static void sk_global_geometry(int skin, rmgui_skin_t *e, int *w, int *h,
@@ -995,7 +1010,7 @@ static void sk_global_geometry(int skin, rmgui_skin_t *e, int *w, int *h,
         *ix = *iy = 0;
     } else if (sk_global_caption(e->part) || sk_global_glyph(e->part)) {
         *w = *h = s->caption;
-        *ix = *iy = skin == SK_LION ? s->caption / 2 : s->border + 1;
+        *ix = *iy = 0;
     } else if (e->part == RMGUI_SKIN_PART_THUMB) {
         *w = s->thumb;
         *h = skin == SK_LION ? s->thumb : s->height;
@@ -1049,19 +1064,6 @@ static void sk_global_geometry(int skin, rmgui_skin_t *e, int *w, int *h,
         *iy = (*h - 1) / 2;
 }
 
-static unsigned sk_global_art_variant(int skin, const rmgui_skin_t *e)
-{
-    if (e->mode == RMGUI_SKIN_TILE || e->part == RMGUI_SKIN_PART_SHADOW ||
-        sk_global_arrow(e->part))
-        return 0;
-    if (sk_global_glyph(e->part))
-        return skin == SK_LION && (e->states & (GH | GP)) ? 1u : 0u;
-    if ((e->states & GD) && skin != SK_RETRO)
-        return 2;
-    if (e->states & GP)
-        return 1;
-    return e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS) ? 3u : 0u;
-}
 
 static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
                          int *height)
@@ -1071,7 +1073,6 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
     size_t p, count = 0;
     for (p = 0; p < sizeof GLOBAL_PARTS / sizeof GLOBAL_PARTS[0]; ++p) {
         const sk_global_part_t *part = &GLOBAL_PARTS[p];
-        rmgui_rect_t cells[4][SK_TIERS] = {{{0}}};
         unsigned inactive;
         for (inactive = 0; inactive <= part->inactive; ++inactive) {
             size_t s;
@@ -1082,7 +1083,6 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
                 for (t = 0; t < SK_TIERS; ++t) {
                     rmgui_skin_t e = {0};
                     int w, h, ix, iy, tier = SK_TIER_PERCENT[t];
-                    unsigned variant;
                     if (count == RMGUI_SKIN_MAX_ENTRIES) {
                         note_diagnostic("the built-in skin has too many declarations");
                         return -1;
@@ -1093,24 +1093,23 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
                     e.tier_percent = (uint16_t)tier;
                     (void)snprintf(e.sheet, sizeof e.sheet, "%s", SK_NAMES[skin]);
                     sk_global_geometry(skin, &e, &w, &h, &ix, &iy);
+                    sk_global_tint(skin, &e);
+                    if (GLOBAL_STYLES[skin - 1]->configure != NULL)
+                        GLOBAL_STYLES[skin - 1]->configure(&e, &w, &h, &ix, &iy);
+                    (void)named(SKIN_TINT_NAMES, 4, e.tint_kind);
                     w = sk_px(w, tier);
                     h = sk_px(h, tier);
-                    variant = sk_global_art_variant(skin, &e);
-                    if (cells[variant][t].w == 0) {
-                        if (x + w > SK_SHEET_W) {
-                            x = 0;
-                            y += row + 1;
-                            row = 0;
-                        }
-                        cells[variant][t] = (rmgui_rect_t){x, y, w, h};
-                        x += w + 1;
-                        if (h > row)
-                            row = h;
+                    if (x + w > SK_GLOBAL_SHEET_W) {
+                        x = 0;
+                        y += row + 1;
+                        row = 0;
                     }
-                    e.source = cells[variant][t];
+                    e.source = (rmgui_rect_t){x, y, w, h};
+                    x += w + 1;
+                    if (h > row)
+                        row = h;
                     e.left = e.right = (uint16_t)sk_px(ix, tier);
                     e.top = e.bottom = (uint16_t)sk_px(iy, tier);
-                    sk_global_tint(skin, &e);
                     scratch[count++] = e;
                 }
             }
@@ -1301,24 +1300,12 @@ static int sk_global_allocate(int skin, const rmgui_skin_set_t *built, int heigh
     size_t i;
     if (sheet->pixels != NULL)
         return 0;
-    if (rmgui_fb_alloc(sheet, SK_SHEET_W, height) != 0) {
+    if (rmgui_fb_alloc(sheet, SK_GLOBAL_SHEET_W, height) != 0) {
         note_diagnostic("the skin sheet could not be allocated");
         return -1;
     }
     for (i = 0; i < built->count; ++i) {
-        const rmgui_skin_t *e = &built->entries[i];
-        size_t j = i;
-        while (j != 0) {
-            const rmgui_skin_t *previous = &built->entries[j - 1];
-            if (previous->target != e->target || previous->part != e->part)
-                break;
-            if (previous->source.x == e->source.x && previous->source.y == e->source.y)
-                break;
-            --j;
-        }
-        if (j == 0 || built->entries[j - 1].target != e->target ||
-            built->entries[j - 1].part != e->part)
-            GLOBAL_STYLES[skin - 1]->paint(skin, sheet, e);
+        GLOBAL_STYLES[skin - 1]->paint(skin, sheet, &built->entries[i]);
     }
     return 0;
 }

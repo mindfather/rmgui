@@ -1,5 +1,5 @@
 #include "style_internal.h"
-#include "image_fill.h"
+#include "image_fill_internal.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -174,6 +174,22 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL) tint = skin->tint;
     if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE && rs->skin_colors != NULL)
         tint = tint_role(rs->skin_colors, skin->tint_role);
+    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP) {
+        rmgui_color_t low = {0, 0, 0, 255}, high = {255, 255, 255, 255};
+        rmgui_nine_patch_t patch = {
+            {skin->left, skin->top, skin->right, skin->bottom},
+            skin->tile_edges, skin->tile_center, skin->skip_center
+        };
+        if (rs->skin_colors != NULL) {
+            low = tint_role(rs->skin_colors, skin->tint.r);
+            high = tint_role(rs->skin_colors, skin->tint_role);
+        }
+        if (skin->mode == RMGUI_SKIN_TILE)
+            return rmgui__draw_tile_ramp(fb, clip, dst, bound->sheet, skin->source,
+                       origin_x, origin_y, scale, low, high) == 0;
+        return rmgui__draw_nine_patch_ramp(fb, clip, dst, bound->sheet, skin->source,
+                   &patch, scale, low, high) == 0;
+    }
     if (skin->mode == RMGUI_SKIN_TILE)
         return rmgui_draw_tile(fb, clip, dst, bound->sheet, skin->source,
                                origin_x, origin_y, scale, tint) == 0;

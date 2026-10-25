@@ -96,7 +96,7 @@ static int enter(void)
         (void)named(SKIN_TARGET_NAMES, RMGUI_SKIN_TARGET_COUNT, e->target);
         (void)named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, e->part);
         (void)named(SKIN_MODE_NAMES, 2, e->mode);
-        (void)named(SKIN_TINT_NAMES, 3, e->tint_kind);
+        (void)named(SKIN_TINT_NAMES, 4, e->tint_kind);
     }
     skins.live = 1;
     return 0;

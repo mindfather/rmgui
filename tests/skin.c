@@ -793,9 +793,13 @@ static size_t allocator_calls;
 #define rmgui_style_states_name counted_states_name
 #define rmgui_draw_nine_patch counted_nine_patch
 #define rmgui_draw_tile counted_tile
+#define rmgui__draw_nine_patch_ramp counted_nine_patch_ramp
+#define rmgui__draw_tile_ramp counted_tile_ramp
 #include "../rmgui/core/style_resolve.c"
 #include "../rmgui/core/image_fill.c"
 #include "../rmgui/core/skin.c"
+#undef rmgui__draw_tile_ramp
+#undef rmgui__draw_nine_patch_ramp
 #undef rmgui_draw_tile
 #undef rmgui_draw_nine_patch
 #undef rmgui_style_resolve
@@ -831,7 +835,80 @@ static void allocation_contract(void)
     expect(counted_skin_bind(&set, &image, 1, scratch, 1, &binding, NULL, 0) == 0, "allocation tile bind");
     expect(counted_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
         0, rect, cut, -3, 7) == 1, "allocation tile paint");
+    storage[0].tint_kind = RMGUI_SKIN_TINT_ROLE_RAMP;
+    storage[0].tint_role = RMGUI_STYLE_ROLE_ACCENT;
+    storage[0].tint = (rmgui_color_t){RMGUI_STYLE_ROLE_PANEL, 0, 0, 255};
+    expect(counted_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+        0, rect, cut, -3, 7) == 1, "role-ramp/allocation-free-tile");
+    storage[0].mode = RMGUI_SKIN_NINE_PATCH;
+    expect(counted_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+        0, rect, cut, 0, 0) == 1, "role-ramp/allocation-free-patch");
     expect(allocator_calls == before, "bind/resolve/paint allocator counters unchanged");
+}
+
+static void role_ramp(void)
+{
+    static char encoded[16384];
+    rmgui_skin_t storage[1], decoded[1];
+    rmgui_skin_bound_t scratch[1];
+    rmgui_skin_set_t set, roundtrip;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style, copy;
+    rmgui_style_resolved_t rs;
+    int mode, scheme, x, y;
+    expect(decode("schema 3\nskins {\nskin button face normal sheet=\"synthetic\" tier=100 {\nsource 0 0 12 12\nmode tile\ntint ramp panel accent\n}\n}\n",
+        &style, storage, 1, &set) == 0, "role-ramp/decode");
+    expect(storage[0].tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP &&
+        storage[0].tint.r == RMGUI_STYLE_ROLE_PANEL &&
+        storage[0].tint_role == RMGUI_STYLE_ROLE_ACCENT, "role-ramp/endpoint-identities");
+    expect(rmgui_style_encode_with_assets_kdl(&style, NULL, &set, encoded, sizeof encoded) > 0 &&
+        decode(encoded, &copy, decoded, 1, &roundtrip) == 0 &&
+        memcmp(storage, decoded, sizeof storage) == 0, "role-ramp/canonical-roundtrip");
+    for (mode = 0; mode < 2; ++mode) {
+        storage[0].mode = mode ? RMGUI_SKIN_NINE_PATCH : RMGUI_SKIN_TILE;
+        expect(rmgui_skin_bind(&set, &image, 1, scratch, 1, &binding, NULL, 0) == 0,
+            "role-ramp/bind");
+        for (scheme = 0; scheme < 3; ++scheme) {
+            rmgui_color_t low = {20, 50, 180, 128}, high = {240, 170, 40, 255};
+            rmgui_rect_t dst = {0, 0, 12, 12};
+            if (scheme == 1) {
+                low = (rmgui_color_t){210, 170, 40, 255};
+                high = (rmgui_color_t){30, 70, 220, 0};
+            } else if (scheme == 2) {
+                low.a = high.a = 0;
+            }
+            style.colors.panel = low; style.colors.accent = high;
+            expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_BUTTON,
+                0, 14, 100, &rs) == 0, "role-ramp/resolve");
+            ground(&a); ground(&b);
+            expect(rmgui_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, dst, all, 0, 0) == 1, "role-ramp/paint");
+            for (y = 0; y < 12; ++y) for (x = 0; x < 12; ++x) {
+                const uint8_t *s = pixels + (y * 12 + x) * 4;
+                unsigned v = (s[0] * 54u + s[1] * 183u + s[2] * 19u) / 256;
+                rmgui_color_t c = {
+                    (uint8_t)((low.r * (255 - v) + high.r * v + 127) / 255),
+                    (uint8_t)((low.g * (255 - v) + high.g * v + 127) / 255),
+                    (uint8_t)((low.b * (255 - v) + high.b * v + 127) / 255),
+                    (uint8_t)((low.a * (255 - v) + high.a * v + 127) / 255)
+                };
+                c.a = (uint8_t)((c.a * s[3] + 127) / 255);
+                rmgui_draw_pixel(&b, x, y, c);
+            }
+            expect(equal(), "role-ramp/luminance-alpha-and-endpoint-oracle");
+        }
+    }
+    storage[0].tint.r = RMGUI_STYLE_ROLE_COUNT;
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 1, &binding, NULL, 0) == -1,
+        "role-ramp/reject-invalid-low-role");
+    storage[0].tint.r = RMGUI_STYLE_ROLE_PANEL;
+    storage[0].tint_role = RMGUI_STYLE_ROLE_COUNT;
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 1, &binding, NULL, 0) == -1,
+        "role-ramp/reject-invalid-high-role");
+    storage[0].tint_role = RMGUI_STYLE_ROLE_ACCENT;
+    storage[0].tint.g = 1;
+    expect(rmgui_skin_bind(&set, &image, 1, scratch, 1, &binding, NULL, 0) == -1,
+        "role-ramp/reject-noncanonical-metadata");
 }
 
 static int setup(const char *path)
@@ -865,6 +942,7 @@ int main(int argc, char **argv)
     if ((!only_digest && argc != 2) || setup(argv[argc-1]) != 0) return 2;
     matrix(); states_and_tiers(); fallback_and_transparency(); refusals(); tile_and_tint(); painters();
     allocation_contract();
+    role_ramp();
     chrome_hooks();
     field_chrome_hooks();
     independent_choice_indicators();

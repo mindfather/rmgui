@@ -18,6 +18,7 @@ enum {
 typedef struct {
     uint8_t width, height, radius, border, thumb, caption, tile;
     void (*paint)(int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
+    void (*configure)(rmgui_skin_t *entry, int *width, int *height, int *ix, int *iy);
 } sk_global_style_t;
 
 extern const sk_global_style_t sk_style_bevel_classic;
@@ -35,6 +36,8 @@ int sk_global_arrow(unsigned part);
 int sk_global_caption(unsigned part);
 int sk_global_radius(int skin, const rmgui_skin_t *entry, int width, int height);
 int sk_global_cover(int skin, int x, int y, int width, int height, int radius, int top_only);
+/* Map black/white art to two active scheme roles; preserves source alpha. */
+void sk_role_ramp(rmgui_skin_t *entry, unsigned low_role, unsigned high_role);
 void sk_global_draw_glyph(int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
 void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);
 

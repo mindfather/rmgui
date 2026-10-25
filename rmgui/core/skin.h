@@ -39,9 +39,13 @@ typedef enum {
 } rmgui_skin_part_t;
 /* Nine-patch uses physical source insets; tile repeats the full source. */
 typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;
-/* None uses opaque white; literal and role multiply straight RGBA channels. */
+/* None uses opaque white; literal and role multiply straight RGBA channels.
+ * ROLE_RAMP maps source luminance floor((54R+183G+19B)/256) from the role
+ * in tint.r (black endpoint) to tint_role (white endpoint), interpolating
+ * straight RGBA with halves-up /255 rounding, then multiplying source alpha.
+ * tint.g/b must be zero and tint.a must be 255. KDL: tint ramp LOW HIGH. */
 typedef enum { RMGUI_SKIN_TINT_NONE, RMGUI_SKIN_TINT_LITERAL,
-               RMGUI_SKIN_TINT_ROLE } rmgui_skin_tint_kind_t;
+               RMGUI_SKIN_TINT_ROLE, RMGUI_SKIN_TINT_ROLE_RAMP } rmgui_skin_tint_kind_t;
 /* Immutable declaration. Source/insets are physical tier pixels (tier is
  * 100, 150 or 200). States contain one interaction bit plus optional INACTIVE.
  * Tile rejects insets and patch flags; STRIPES requires tile. */

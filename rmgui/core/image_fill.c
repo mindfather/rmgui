@@ -1,4 +1,4 @@
-#include "image_fill.h"
+#include "image_fill_internal.h"
 
 #include "draw_math.h"
 
@@ -42,14 +42,14 @@ static int rmgui__fill_sample(rmgui__fill_axis_t axis, int position)
 static void rmgui__fill_region(rmgui_fb_t *fb, rmgui_rect_t clip,
                                 const rmgui_fb_t *sheet,
                                 rmgui__fill_axis_t ax, rmgui__fill_axis_t ay,
-                                rmgui_color_t tint)
+                                rmgui_color_t tint, const rmgui_color_t *low)
 {
     int x0, x1, y0, y1;
     int64_t left = ax.start, top = ay.start;
     int64_t right = left + ax.extent, bottom = top + ay.extent;
     if (fb->pixels == NULL || ax.count <= 0 || ay.count <= 0 ||
         ax.extent <= 0 || ay.extent <= 0 || clip.w <= 0 || clip.h <= 0 ||
-        tint.a == 0)
+        (tint.a == 0 && (low == NULL || low->a == 0)))
         return;
     if (left < clip.x) left = clip.x;
     if (top < clip.y) top = clip.y;
@@ -65,10 +65,20 @@ static void rmgui__fill_region(rmgui_fb_t *fb, rmgui_rect_t clip,
             int sx = rmgui__fill_sample(ax, x);
             const uint8_t *s = sheet->pixels +
                 ((size_t)sy * (size_t)sheet->width + (size_t)sx) * 4;
-            blend_over(d, divide_255((unsigned)s[0] * tint.r),
-                       divide_255((unsigned)s[1] * tint.g),
-                       divide_255((unsigned)s[2] * tint.b),
-                       divide_255((unsigned)s[3] * tint.a));
+            if (low != NULL) {
+                unsigned v = ((unsigned)s[0] * 54 + (unsigned)s[1] * 183 +
+                              (unsigned)s[2] * 19) / 256;
+                blend_over(d, divide_255(low->r * (255 - v) + tint.r * v),
+                           divide_255(low->g * (255 - v) + tint.g * v),
+                           divide_255(low->b * (255 - v) + tint.b * v),
+                           divide_255((unsigned)s[3] *
+                               divide_255(low->a * (255 - v) + tint.a * v)));
+            } else {
+                blend_over(d, divide_255((unsigned)s[0] * tint.r),
+                           divide_255((unsigned)s[1] * tint.g),
+                           divide_255((unsigned)s[2] * tint.b),
+                           divide_255((unsigned)s[3] * tint.a));
+            }
         }
     }
 }
@@ -86,10 +96,10 @@ static void rmgui__fill_borders(int extent, int near, int far, int scale,
     }
 }
 
-int rmgui_draw_nine_patch(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
-                          const rmgui_fb_t *sheet, rmgui_rect_t src,
-                          const rmgui_nine_patch_t *patch, int scale_percent,
-                          rmgui_color_t tint)
+static int nine_patch(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                       const rmgui_fb_t *sheet, rmgui_rect_t src,
+                       const rmgui_nine_patch_t *patch, int scale_percent,
+                       rmgui_color_t tint, const rmgui_color_t *low)
 {
     rmgui__fill_axis_t ax[3], ay[3];
     int sw[3], sh[3];
@@ -125,16 +135,16 @@ int rmgui_draw_nine_patch(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
             rmgui__fill_axis_t a = ax[col], b = ay[row];
             a.tiled = col == 1 && tile;
             b.tiled = row == 1 && tile;
-            rmgui__fill_region(fb, clip, sheet, a, b, tint);
+            rmgui__fill_region(fb, clip, sheet, a, b, tint, low);
         }
     }
     return 0;
 }
 
-int rmgui_draw_tile(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
-                    const rmgui_fb_t *sheet, rmgui_rect_t src,
-                    int origin_x, int origin_y, int scale_percent,
-                    rmgui_color_t tint)
+static int tile(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                 const rmgui_fb_t *sheet, rmgui_rect_t src,
+                 int origin_x, int origin_y, int scale_percent,
+                 rmgui_color_t tint, const rmgui_color_t *low)
 {
     if (!rmgui__fill_valid(fb, sheet, src, scale_percent))
         return -1;
@@ -151,6 +161,38 @@ int rmgui_draw_tile(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
         return 0;
     rmgui__fill_axis_t ax = {x0, x1 - x0, rmgui__fill_scaled(src.w, scale_percent), origin_x, src.x, src.w, 1};
     rmgui__fill_axis_t ay = {y0, y1 - y0, rmgui__fill_scaled(src.h, scale_percent), origin_y, src.y, src.h, 1};
-    rmgui__fill_region(fb, (rmgui_rect_t){x0, y0, x1 - x0, y1 - y0}, sheet, ax, ay, tint);
+    rmgui__fill_region(fb, (rmgui_rect_t){x0, y0, x1 - x0, y1 - y0}, sheet, ax, ay, tint, low);
     return 0;
+}
+
+int rmgui_draw_nine_patch(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                          const rmgui_fb_t *sheet, rmgui_rect_t src,
+                          const rmgui_nine_patch_t *patch, int scale_percent,
+                          rmgui_color_t tint)
+{
+    return nine_patch(fb, clip, dst, sheet, src, patch, scale_percent, tint, NULL);
+}
+
+int rmgui_draw_tile(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                    const rmgui_fb_t *sheet, rmgui_rect_t src,
+                    int origin_x, int origin_y, int scale_percent,
+                    rmgui_color_t tint)
+{
+    return tile(fb, clip, dst, sheet, src, origin_x, origin_y, scale_percent, tint, NULL);
+}
+
+int rmgui__draw_nine_patch_ramp(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                               const rmgui_fb_t *sheet, rmgui_rect_t src,
+                               const rmgui_nine_patch_t *patch, int scale_percent,
+                               rmgui_color_t low, rmgui_color_t high)
+{
+    return nine_patch(fb, clip, dst, sheet, src, patch, scale_percent, high, &low);
+}
+
+int rmgui__draw_tile_ramp(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                         const rmgui_fb_t *sheet, rmgui_rect_t src,
+                         int origin_x, int origin_y, int scale_percent,
+                         rmgui_color_t low, rmgui_color_t high)
+{
+    return tile(fb, clip, dst, sheet, src, origin_x, origin_y, scale_percent, high, &low);
 }

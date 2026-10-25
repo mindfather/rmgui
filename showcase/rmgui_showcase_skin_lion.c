@@ -3,7 +3,7 @@
 static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
 
 const sk_global_style_t sk_style_lion = {
-    40, 28, 14, 1, 22, 18, 12, paint
+    40, 28, 14, 1, 22, 18, 12, paint, NULL
 };
 
 static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
@@ -113,6 +113,8 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                     e->part != RMGUI_SKIN_PART_CLOSE)
                     value = value * 148 / 255;
             }
+            if ((e->states & GH) && !(e->states & GD))
+                value += 20;
             if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_TITLE)
                 alpha = 128;
             if (e->mode != RMGUI_SKIN_TILE && e->part != RMGUI_SKIN_PART_SHADOW)

@@ -276,6 +276,7 @@ static void declaration_art(const char *style)
                   (d->target == RMGUI_SKIN_TARGET_WINDOW && d->part == RMGUI_SKIN_PART_CLOSE))) ||
                 (caption && (d->states & RMGUI_STYLE_STATE_HOVER));
             require(d->tint_kind == RMGUI_SKIN_TINT_ROLE ||
+                    d->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP ||
                     ((identity || xp_white_glyph || lion_black_glyph) && d->tint_kind == RMGUI_SKIN_TINT_LITERAL),
                     style, "global tint is neither role nor permitted identity literal");
         }
@@ -376,6 +377,54 @@ static void declaration_semantics(const char *style, rmgui_fb_t *fb)
                visible ? "checked" : "transparent-no-effect");
     }
 }
+static void caption_contract(const char *style, rmgui_fb_t *fb)
+{
+    static const unsigned states[] = {0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED};
+    static const int tiers[] = {100, 150, 200};
+    unsigned part;
+    size_t t, state;
+    for (part = RMGUI_SKIN_PART_CLOSE; part <= RMGUI_SKIN_PART_RESTORE; ++part)
+        for (t = 0; t < sizeof tiers / sizeof tiers[0]; ++t) {
+            uint32_t normal = 0;
+            for (state = 0; state < sizeof states / sizeof states[0]; ++state) {
+                rmgui_style_resolved_t rs;
+                rmgui_rect_t rect;
+                int x, y, minx = CW, miny = CH, maxx = -1, maxy = -1, overflow = 0;
+                char name[160];
+                require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+                    RMGUI_STYLE_CLASS_WINDOW, states[state], 16, tiers[t], &rs) == 0,
+                    "caption-style-resolve", style);
+                rect = (rmgui_rect_t){3, 3, part == RMGUI_SKIN_PART_CLOSE ? rs.close_size :
+                    part == RMGUI_SKIN_PART_MINIMIZE ? rs.minimize_size : rs.maximize_size, 0};
+                rect.h = rect.w;
+                rmgui_fb_clear(fb, (rmgui_color_t){0});
+                require(rmgui_skin_paint(fb, &rs, RMGUI_SKIN_TARGET_WINDOW,
+                    (rmgui_skin_part_t)part, states[state], rect,
+                    (rmgui_rect_t){0, 0, CW, CH}, 0, 0) == 1, "caption-part-present", style);
+                for (y = 0; y < CH; ++y) for (x = 0; x < CW; ++x) {
+                    if (!pixel(fb, x, y)[3]) continue;
+                    if (x < rect.x || y < rect.y || x >= rect.x + rect.w || y >= rect.y + rect.h)
+                        overflow = 1;
+                    if (x < minx) minx = x;
+                    if (x > maxx) maxx = x;
+                    if (y < miny) miny = y;
+                    if (y > maxy) maxy = y;
+                }
+                (void)snprintf(name, sizeof name, "caption-part-rect/%s/%s/tier%d/state%u",
+                    style, part_names[part], tiers[t], states[state]);
+                require(!overflow && minx <= rect.x + 1 && miny <= rect.y + 1 &&
+                    maxx >= rect.x + rect.w - 2 && maxy >= rect.y + rect.h - 2,
+                    name, "caption art overflows or undershoots the resolved part rect by more than1px");
+                if (!state) normal = rect_hash(fb, rect);
+                else {
+                    (void)snprintf(name, sizeof name, "caption-%s-visible/%s/%s/tier%d",
+                        state == 1 ? "hover" : "pressed", style, part_names[part], tiers[t]);
+                    require(rect_hash(fb, rect) != normal, name, "interaction render equals normal");
+                }
+            }
+        }
+}
+
 static double luminance(rmgui_color_t c)
 {
     double a[3] = {c.r / 255.0, c.g / 255.0, c.b / 255.0};
@@ -482,6 +531,7 @@ static int art(const char *out)
         }
         tuple_inventory(styles[s]);
         declaration_art(styles[s]);
+        caption_contract(styles[s], &face);
         declaration_semantics(styles[s], &face);
         if (rmgui_fb_alloc(&sheets[s], CW * CELLS, CH) != 0) return 1;
         require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding, RMGUI_STYLE_CLASS_BUTTON, 0, 16, 100, &rs) == 0,
@@ -1151,6 +1201,19 @@ static int taskbar_unplated(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "caption") == 0) {
+        rmgui_fb_t face = {0};
+        int s;
+        if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0 ||
+            rmgui_fb_alloc(&face, CW, CH) != 0) return 1;
+        for (s = 0; s < STYLES; ++s) {
+            require(rmgui_showcase_select_skin(styles[s]) == 0, styles[s], "selection failed");
+            caption_contract(styles[s], &face);
+        }
+        rmgui_fb_free(&face);
+        rmgui_showcase_shutdown();
+        return errors != 0;
+    }
     if (argc == 1) {
         if (mkdir("/tmp/SkinStyles", 0700) != 0 && errno != EEXIST) return 1;
         if (art("/tmp/SkinStyles") != 0) return 1;
@@ -1165,6 +1228,6 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "coverage") == 0) return coverage(argv[2]);
     if (argc == 6 && strcmp(argv[1], "baseline") == 0)
         return baseline(argv[2], argv[3], argv[4], argv[5]);
-    fprintf(stderr, "usage: %s [art|coverage OUT] | inventory | pairing | taskbar | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
+    fprintf(stderr, "usage: %s [art|coverage OUT] | inventory | caption | pairing | taskbar | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
     return 2;
 }
