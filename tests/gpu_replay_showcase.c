@@ -5,6 +5,7 @@
 #define SOKOL_IMPL
 #define SOKOL_TRACE_HOOKS
 #include "gpu_replay_internal.h"
+#include "gpu_replay_fx_destread.h"
 #include "rmgui_showcase_internal.h"
 #include "mask.h"
 #ifdef __EMSCRIPTEN__
@@ -39,11 +40,12 @@ typedef struct {
     int width, height, aa;
 } bounds_t;
 static const char *active_page;
+static const char *active_mode;
 static unsigned failures, log_errors;
 #ifdef REPLAY_WRAP_ALLOC
 static int allocation_guard;
 #endif
-static size_t traced_draws, traced_states;
+static size_t traced_draws, traced_states, traced_passes, traced_upload_copies;
 #ifdef __EMSCRIPTEN__
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
 #else
@@ -107,6 +109,18 @@ static void trace_pipeline(sg_pipeline pipeline, void *user)
 {
     (void)pipeline; (void)user;
     ++traced_states;
+}
+
+static void trace_pass(const sg_pass *pass, void *user)
+{
+    (void)pass; (void)user;
+    ++traced_passes;
+}
+
+static void trace_upload_copy(const sg_copy_buffer_to_image_desc *desc, void *user)
+{
+    (void)desc; (void)user;
+    ++traced_upload_copies;
 }
 
 static int context_open(void)
@@ -404,9 +418,9 @@ static int compare(const unsigned char *reference, const unsigned char *actual,
     double mean = (double)sum / PIXEL_BYTES;
     int equal = maximum[0] <= limit.maximum && maximum[1] <= limit.maximum &&
         maximum[2] <= limit.maximum && maximum[3] <= limit.maximum && mean <= limit.mean;
-    printf("DIFF page=%s oracle=%s control=%s max_rgba=%u,%u,%u,%u mean_absolute=%.8f "
+    printf("DIFF page=%s mode=%s oracle=%s control=%s max_rgba=%u,%u,%u,%u mean_absolute=%.8f "
         "differing_pixels=%zu/%d limit_max=%u limit_mean=%.3f comparison=%s\n",
-        active_page, oracle, controls[control], maximum[0], maximum[1], maximum[2], maximum[3],
+        active_page, active_mode, oracle, controls[control], maximum[0], maximum[1], maximum[2], maximum[3],
         mean, differing, WIDTH * HEIGHT, limit.maximum, limit.mean, equal ? "equal" : "different");
     return equal;
 }
@@ -455,16 +469,24 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
     if (!byte_equal) ++failures;
     sg_setup(&(sg_desc){.environment.defaults = {.color_format = SG_PIXELFORMAT_RGBA8,
         .depth_format = SG_PIXELFORMAT_NONE, .sample_count = 1}, .logger.func = logger,
-        .image_pool_size = (int)(2 * capacity.resources + 4),
-        .view_pool_size = (int)(3 * capacity.resources + 4)});
+        .image_pool_size = (int)(2 * capacity.resources + 7),
+        .view_pool_size = (int)(3 * capacity.resources + 9)});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw = trace_draw, .draw_ex = trace_draw_ex,
-        .apply_pipeline = trace_pipeline});
+        .apply_pipeline = trace_pipeline, .begin_pass = trace_pass,
+        .copy_buffer_to_image = trace_upload_copy});
     sg_image output = sg_make_image(&(sg_image_desc){.width = WIDTH, .height = HEIGHT,
         .pixel_format = SG_PIXELFORMAT_RGBA8, .sample_count = 1, .usage.color_attachment = true});
     CHECK(sg_query_image_state(output) == SG_RESOURCESTATE_VALID);
     sg_view attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = output});
     CHECK(sg_query_view_state(attachment) == SG_RESOURCESTATE_VALID);
+    memset(actual, 0xa5, PIXEL_BYTES);
+    sg_image initial = sg_make_image(&(sg_image_desc){.width = WIDTH, .height = HEIGHT,
+        .pixel_format = SG_PIXELFORMAT_RGBA8, .sample_count = 1,
+        .data.mip_levels[0] = {actual, PIXEL_BYTES}});
+    CHECK(sg_query_image_state(initial) == SG_RESOURCESTATE_VALID);
+    sg_view initial_view = sg_make_view(&(sg_view_desc){.texture.image = initial});
+    CHECK(sg_query_view_state(initial_view) == SG_RESOURCESTATE_VALID);
     rmgui_replay_t *replay = NULL;
     CHECK(rmgui_replay_create(&replay, &capacity) == RMGUI_REPLAY_OK);
     printf("LIMITS page=%s size=%dx%d instances=%zu resources=%zu upload_bytes=%zu "
@@ -472,27 +494,34 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
         "image_pool=%zu view_pool=%zu\n", active_page, WIDTH, HEIGHT,
         capacity.instances, capacity.resources, capacity.upload_bytes, capacity.glyphs,
         capacity.resource_width, capacity.resource_height, persistent_bytes,
-        2 * capacity.resources + 4, 3 * capacity.resources + 4);
+        2 * capacity.resources + 7, 3 * capacity.resources + 9);
     tolerance_t limit = tolerances[bounds.aa ? TOL_PAINTER_AA : TOL_PAINTER];
-    for (int control = NORMAL; control < CONTROL_COUNT; ++control) {
+    for (int scenario = 0; scenario <= CONTROL_COUNT; ++scenario) {
+        int exact = scenario == CONTROL_COUNT;
+        int control = exact ? NORMAL : scenario;
+        active_mode = exact ? "EXACT" : "FAST";
         gpu_arena->used = 0;
         rmgui_draw_stream_t *gpu_stream = clone_stream(gpu_arena, record, 0);
         gpu_stream->phase = 0;
         if (!mutate(gpu_stream, control) ||
             (control == STALE && !stale_residency(replay, gpu_stream))) {
-            printf("CONTROL page=%s control=%s applicable=no\n", active_page, controls[control]);
+            printf("CONTROL page=%s mode=%s control=%s applicable=no\n",
+                active_page, active_mode, controls[control]);
             rmgui_target_discard(gpu_stream);
             continue;
         }
         CHECK(rmgui_target_finish(gpu_stream) == RMGUI_TARGET_OK);
         size_t draw_start = traced_draws, state_start = traced_states;
+        size_t pass_start = traced_passes, copy_start = traced_upload_copies;
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
         set_allocation_guard(1);
         rmgui_replay_result_t result = rmgui_replay_prepare(replay, gpu_stream,
-            &(rmgui_replay_prepare_desc_t){.width = WIDTH, .height = HEIGHT});
+            &(rmgui_replay_prepare_desc_t){.width = WIDTH, .height = HEIGHT,
+                .initial = initial, .initial_view = initial_view, .exact_blend = exact});
         set_allocation_guard(0);
         if (result != RMGUI_REPLAY_OK) {
-            fprintf(stderr, "FAIL page=%s control=%s prepare=%d refused=%s\n", active_page,
+            fprintf(stderr, "FAIL page=%s mode=%s control=%s prepare=%d refused=%s\n", active_page,
+                active_mode,
                 controls[control], (int)result, rmgui_replay_refused_operation(replay) ?
                 rmgui_replay_refused_operation(replay) : "-");
             ++failures;
@@ -500,7 +529,8 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
             continue;
         }
         if (!mutate_prepared(replay, control)) {
-            printf("CONTROL page=%s control=%s applicable=no\n", active_page, controls[control]);
+            printf("CONTROL page=%s mode=%s control=%s applicable=no\n",
+                active_page, active_mode, controls[control]);
             rmgui_replay_cancel(replay);
             sg_commit();
             continue;
@@ -517,24 +547,44 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
         sg_end_pass();
         sg_commit();
         rmgui_replay_stats_t stats = rmgui_replay_stats(replay);
-        printf("STATS page=%s control=%s commands=%zu instances=%zu upload_bytes=%zu "
+        rmgui__destread_t *root = rmgui__replay_destread_state(replay);
+        int snapshot = replay->destination_hooks != NULL;
+        printf("STATS page=%s mode=%s control=%s commands=%zu instances=%zu upload_bytes=%zu "
             "resources=%zu glyph_upload_bytes=%zu draws=%zu state_changes=%zu "
-            "traced_draws=%zu traced_pipeline_applies=%zu allocation_guard=%s\n",
-            active_page, controls[control], bounds.commands, stats.instances, stats.upload_bytes,
+            "offscreen_passes=%zu root_passes=%zu root_copies=%zu upload_copies=%zu "
+            "traced_draws=%zu traced_pipeline_applies=%zu exact_root=%s allocation_guard=%s\n",
+            active_page, active_mode, controls[control], bounds.commands, stats.instances, stats.upload_bytes,
             stats.resources, stats.glyph_upload_bytes, stats.draws - before.draws,
-            stats.state_changes - before.state_changes, traced_draws - draw_start, traced_states - state_start,
+            stats.state_changes - before.state_changes, traced_passes - pass_start - 1,
+            snapshot ? root->passes : 0, snapshot ? root->copies : 0,
+            traced_upload_copies - copy_start, traced_draws - draw_start, traced_states - state_start,
+            snapshot ? "yes" : "no",
 #ifdef REPLAY_WRAP_ALLOC
             "native-malloc-calloc-realloc-zero");
 #else
             "unavailable-WebGL2");
 #endif
+        if (control == NORMAL)
+            printf("AGGREGATE kind=showcase page=%s mode=%s exact_root=%s exact_status=%s "
+                "draws=%zu state_changes=%zu instances=%zu upload_bytes=%zu "
+                "offscreen_passes=%zu root_passes=%zu root_copies=%zu upload_copies=%zu "
+                "traced_draws=%zu traced_pipeline_applies=%zu\n",
+                active_page, active_mode, snapshot ? "yes" : "no",
+                exact ? (snapshot ? "active" : "not-applicable") : "not-requested",
+                stats.draws - before.draws, stats.state_changes - before.state_changes,
+                stats.instances, stats.upload_bytes, traced_passes - pass_start - 1,
+                snapshot ? root->passes : 0, snapshot ? root->copies : 0,
+                traced_upload_copies - copy_start, traced_draws - draw_start, traced_states - state_start);
         int direct_equal = compare(direct, actual, limit, "direct-CPU", control);
         int record_equal = compare(cpu, actual, limit, "independent-CPU-record-replay", control);
         int passed = control == NORMAL ? direct_equal && record_equal : !direct_equal && !record_equal;
-        printf("%s page=%s control=%s applicable=yes\n", passed ? "PASS" : "FAIL", active_page, controls[control]);
+        printf("%s page=%s mode=%s control=%s applicable=yes\n",
+            passed ? "PASS" : "FAIL", active_page, active_mode, controls[control]);
         if (!passed) ++failures;
     }
     rmgui_replay_release(replay);
+    sg_destroy_view(initial_view);
+    sg_destroy_image(initial);
     sg_destroy_view(attachment);
     sg_destroy_image(output);
     CHECK(glGetError() == GL_NO_ERROR);

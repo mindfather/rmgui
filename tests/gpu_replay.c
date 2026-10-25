@@ -5,6 +5,7 @@
 #define SOKOL_IMPL
 #define SOKOL_TRACE_HOOKS
 #include "gpu_replay_internal.h"
+#include "gpu_replay_fx_destread.h"
 #include "mask.h"
 #include "image_fill_internal.h"
 #include "target_composite.h"
@@ -55,7 +56,12 @@ static const rmgui_color_t background = {31, 67, 109, 113};
 static const rmgui_color_t color = {219, 37, 143, 157};
 static const rmgui_color_t tint = {183, 229, 151, 173};
 static unsigned passes, failures, log_errors;
-static size_t traced_draws;
+static size_t traced_draws, traced_states, traced_passes, traced_upload_copies;
+static int painter_mode;
+static sg_image painter_initial;
+static sg_view painter_initial_view;
+static rmgui_replay_stats_t painter_before;
+static size_t painter_draw_start, painter_state_start, painter_pass_start, painter_copy_start;
 static sg_image output_image;
 static sg_view output_attachment;
 static rmgui_replay_t *replay;
@@ -127,6 +133,24 @@ static void trace_draw_ex(int base, int count, int instances, int vertex,
 {
     (void)vertex; (void)instance;
     trace_draw(base, count, instances, user);
+}
+
+static void trace_pipeline(sg_pipeline pipeline, void *user)
+{
+    (void)pipeline; (void)user;
+    ++traced_states;
+}
+
+static void trace_pass(const sg_pass *pass, void *user)
+{
+    (void)pass; (void)user;
+    ++traced_passes;
+}
+
+static void trace_upload_copy(const sg_copy_buffer_to_image_desc *desc, void *user)
+{
+    (void)desc; (void)user;
+    ++traced_upload_copies;
 }
 
 static int context_open(void)
@@ -604,10 +628,28 @@ static int compare_pixels(const char *name, unsigned class_id)
     tolerance_t limit = tolerances[class_id];
     int good = e.max[0] <= limit.maximum && e.max[1] <= limit.maximum &&
         e.max[2] <= limit.maximum && e.max[3] <= limit.maximum && e.mean <= limit.mean;
-    printf("DIFF %s max_rgba=%u,%u,%u,%u mean_absolute=%.8f differing_pixels=%zu/%d "
-        "limit_max=%u limit_mean=%.3f comparison=%s\n", name,
+    printf("DIFF %s mode=%s max_rgba=%u,%u,%u,%u mean_absolute=%.8f differing_pixels=%zu/%d "
+        "limit_max=%u limit_mean=%.3f comparison=%s\n", name, painter_mode == 2 ? "EXACT" : "FAST",
         e.max[0], e.max[1], e.max[2], e.max[3], e.mean, e.differing, W * H,
         limit.maximum,limit.mean,good ? "PASS" : "FAIL");
+    const char *suffix = strrchr(name, '/');
+    if (painter_mode && suffix != NULL && strcmp(suffix, "/direct") == 0) {
+        rmgui_replay_stats_t stats = rmgui_replay_stats(replay);
+        rmgui__destread_t *root = rmgui__replay_destread_state(replay);
+        int snapshot = replay->destination_hooks != NULL;
+        printf("AGGREGATE kind=painter scene=%.*s mode=%s exact_root=%s exact_status=%s "
+            "draws=%zu state_changes=%zu instances=%zu upload_bytes=%zu "
+            "offscreen_passes=%zu root_passes=%zu root_copies=%zu upload_copies=%zu "
+            "traced_draws=%zu traced_pipeline_applies=%zu\n",
+            (int)(suffix - name), name, painter_mode == 2 ? "EXACT" : "FAST",
+            snapshot ? "yes" : "no",
+            painter_mode == 2 ? (snapshot ? "active" : "not-applicable") : "not-requested",
+            stats.draws - painter_before.draws,
+            stats.state_changes - painter_before.state_changes, stats.instances, stats.upload_bytes,
+            traced_passes - painter_pass_start - 1, snapshot ? root->passes : 0,
+            snapshot ? root->copies : 0, traced_upload_copies - painter_copy_start,
+            traced_draws - painter_draw_start, traced_states - painter_state_start);
+    }
     return good;
 }
 
@@ -1097,76 +1139,34 @@ static void capacity_case(int kind)
     rmgui_replay_release(small);
 }
 
-static void refused_fixture(rmgui_target_t *target, int op)
-{
-    const rmgui_rect_t rect = {9, 7, 31, 29}, clip = {0, 0, W, H};
-    const rmgui_draw_point_t from = {9 * 65536, 7 * 65536}, to = {39 * 65536, 35 * 65536};
-    rmgui_gradient_stop_t stops[] = {{0, {13, 89, 211, 173}}, {65535, {239, 31, 77, 213}}};
-    rmgui_corner_radii_t radii = {3, 4, 5, 6};
-    rmgui_backdrop_palette_t palette;
-    for (unsigned i = 0; i < 256; ++i)
-        palette.colors[i] = (rmgui_color_t){(uint8_t)i, 31, 173, 197};
-    switch (op) {
-    case RMGUI_CMD_GRADIENT_LINEAR:
-        CHECK(rmgui_gradient_linear_to(target, clip, rect, from, to, stops, 2, RMGUI_DRAW_MODE_OVER) == 0); break;
-    case RMGUI_CMD_GRADIENT_RADIAL:
-        CHECK(rmgui_gradient_radial_to(target, clip, rect, to, 15 * 65536, 12 * 65536,
-            stops, 2, RMGUI_DRAW_MODE_OVER) == 0); break;
-    case RMGUI_CMD_STROKE_ROUNDED:
-        CHECK(rmgui_draw_stroke_rounded_to(target, clip, rect, radii, 2 * 65536, color, RMGUI_DRAW_MODE_OVER) == 0); break;
-    case RMGUI_CMD_GLOW_ROUNDED:
-        CHECK(rmgui_draw_glow_rounded_to(target, clip, rect, radii, 3, color, RMGUI_DRAW_MODE_OVER) == 0); break;
-    case RMGUI_CMD_FRAME_SHADOW:
-        rmgui_draw_frame_shadow_to(target, rect, clip, 4, 3, color); break;
-    case RMGUI_CMD_LAYER_SHADOW: {
-        rmgui_target_t child = reset(&gpu_child, 31, 29);
-        rmgui_draw_fill_rect_to(&child, (rmgui_rect_t){0, 0, 31, 29}, color);
-        rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
-        rmgui_layer_shadow_t shadow = {.offset_x = 1, .offset_y = 2,
-            .corner_radius = 3, .blur_px = 2, .color = {7, 11, 19, 173}, .mode = RMGUI_DRAW_MODE_OVER};
-        CHECK(rmgui_layer_composite_to(target, &child, rect, clip, &transform, &shadow) == 0); break;
-    }
-    case RMGUI_CMD_BACKDROP_RADIAL:
-        rmgui_backdrop_radial_to(target, rect, 19, 17, 23, &palette, RMGUI_DRAW_MODE_OVER); break;
-    case RMGUI_CMD_BACKDROP_NOISE:
-        rmgui_backdrop_noise_to(target, rect, 7919, 2, -3, 5, &palette, RMGUI_DRAW_MODE_OVER); break;
-    case RMGUI_CMD_BACKDROP_TILE:
-        rmgui_backdrop_tile_to(target, rect, &opaque_source, -3, 5, RMGUI_DRAW_MODE_OVER); break;
-    case RMGUI_CMD_EMBOSS:
-        rmgui_draw_emboss_to(target, rect, &mask, 2, RMGUI_EMBOSS_LIGHT_SW,
-            RMGUI_EMBOSS_RECESSED, tint, color, clip); break;
-    case RMGUI_CMD_PARTICLES: {
-        rmgui_particle_t particle = {.x_q16 = 19 * 65536, .y_q16 = 17 * 65536,
-            .life_ms = 100, .w = 5, .h = 3, .color = {239, 31, 77, 213}};
-        rmgui_particle_paint_to(target, clip, &particle, 1, RMGUI_DRAW_MODE_OVER, RMGUI_MOTION_EASE_OUT_BACK, 0); break;
-    }
-    case RMGUI_CMD_MASK_FILL: rmgui_mask_fill_to(target, rect, clip, &mask, color); break;
-    case RMGUI_CMD_INVERT: rmgui_invert_to(target, rect, clip); break;
-    case RMGUI_CMD_CAPTURE: rmgui_capture_to(target, (rmgui_rect_t){1, 2, 3, 3}, &opaque_source); break;
-    default: CHECK(0); break;
-    }
-}
 
-static void refused_classes(void)
+static void refused_inputs(void)
 {
-    for (int op = RMGUI_CMD_GRADIENT_LINEAR; op <= RMGUI_CMD_CAPTURE; ++op) {
-        if (rmgui__replay_op_table[op] != NULL) continue;
+    static const char *const names[] = {
+        "capture-without-readback", "capture-without-initial-root", "invalid-opcode"
+    };
+    for (size_t test = 0; test < sizeof names / sizeof *names; ++test) {
         rmgui_target_t target = reset(&gpu_record, W, H);
         rmgui_draw_fill_rect_to(&target, (rmgui_rect_t){0, 0, W, H}, color);
         rmgui_fb_blit_to(&target, &source, 2, 3);
-        refused_fixture(&target, op);
+        if (test < 2)
+            rmgui_capture_to(&target, (rmgui_rect_t){1, 2, 3, 3}, &opaque_source);
         CHECK(gpu_record.stream.status == RMGUI_TARGET_OK);
-        CHECK(gpu_record.commands[gpu_record.stream.command_count - 1].op == op);
         CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
+        if (test == 2) gpu_record.commands[0].op = RMGUI_CMD_COUNT;
         size_t resources = gpu_record.stream.resource_count, draws = traced_draws;
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
+        const rmgui_fb_t *gpu_only[] = {&opaque_source};
         rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream,
-            &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H,
+                .gpu_only_captures=test == 1 ? gpu_only : NULL,
+                .gpu_only_capture_count=test == 1 ? 1 : 0});
         const char *refused = rmgui_replay_refused_operation(replay);
-        printf("REFUSED class=%s code=%d operation=%s no_draws=%d counters_unchanged=%d\n",
-            class_names[op], (int)code, refused != NULL ? refused : "(null)",
+        rmgui_replay_result_t wanted = test == 2 ? RMGUI_REPLAY_INVALID : RMGUI_REPLAY_REFUSED;
+        printf("REFUSED input=%s code=%d expected=%d operation=%s no_draws=%d counters_unchanged=%d\n",
+            names[test], (int)code, (int)wanted, refused != NULL ? refused : "(null)",
             traced_draws == draws, stats_equal(before, rmgui_replay_stats(replay)));
-        result(class_names[op], code == RMGUI_REPLAY_REFUSED && refused != NULL &&
+        result(names[test], code == wanted && (test == 2 || refused != NULL) &&
             traced_draws == draws && stats_equal(before, rmgui_replay_stats(replay)) &&
             released(&gpu_record, resources));
         CHECK(consume_output(replay) == RMGUI_REPLAY_STATE);
@@ -1296,7 +1296,24 @@ static void initialize_pixels(void)
         tall_glyph_pixels[i] = (unsigned char)(11 + (i * 43 + i / 210 * 13) % 241);
 }
 
+static rmgui_replay_result_t painter_prepare(rmgui_replay_t *r,
+    rmgui_draw_stream_t *stream, const rmgui_replay_prepare_desc_t *frame)
+{
+    rmgui_replay_prepare_desc_t desc = *frame;
+    desc.exact_blend = painter_mode == 2;
+    desc.initial = painter_initial;
+    desc.initial_view = painter_initial_view;
+    painter_before = rmgui_replay_stats(r);
+    painter_draw_start = traced_draws;
+    painter_state_start = traced_states;
+    painter_pass_start = traced_passes;
+    painter_copy_start = traced_upload_copies;
+    return rmgui_replay_prepare(r, stream, &desc);
+}
+
+#define rmgui_replay_prepare painter_prepare
 #include "gpu_replay_painters.c"
+#undef rmgui_replay_prepare
 
 int main(void)
 {
@@ -1309,7 +1326,9 @@ int main(void)
         .image_pool_size=512,.view_pool_size=1024});
     CHECK(sg_isvalid());
     printf("sokol backend=%d\n", (int)sg_query_backend());
-    (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw = trace_draw, .draw_ex = trace_draw_ex});
+    (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw = trace_draw, .draw_ex = trace_draw_ex,
+        .apply_pipeline = trace_pipeline, .begin_pass = trace_pass,
+        .copy_buffer_to_image = trace_upload_copy});
     output_image = sg_make_image(&(sg_image_desc){.width = W, .height = H,
         .pixel_format = SG_PIXELFORMAT_RGBA8, .sample_count = 1, .usage.color_attachment = true});
     CHECK(sg_query_image_state(output_image) == SG_RESOURCESTATE_VALID);
@@ -1324,6 +1343,11 @@ int main(void)
         "glyphs=%zu resource_extent=%dx%d instance_stride=%zu\n",
         desc.instances, desc.resources, desc.upload_bytes, desc.atlas_width, desc.atlas_height,
         desc.glyphs, desc.resource_width, desc.resource_height, sizeof(replay_vertex_t));
+    for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op) {
+        CHECK(rmgui__replay_op_table[op] != NULL);
+        CHECK(rmgui__replay_op_table[op]->encode != NULL);
+    }
+    printf("REGISTRY registered=%u expected=%u\n", (unsigned)RMGUI_CMD_COUNT, (unsigned)RMGUI_CMD_COUNT);
     command_classes();
     negative_controls();
     persistent_glyph_slot();
@@ -1337,12 +1361,23 @@ int main(void)
     capacity_case(5);
     capacity_case(6);
     validation_cases();
-    refused_classes();
+    refused_inputs();
     resource_extent_cases();
     damage_cases();
     frame_lifetime_and_empty_capacity();
     review_regressions();
-    painter_tests();
+    unsigned char initial_pixels[W * H * 4];
+    for (size_t i = 0; i < W * H; ++i) memcpy(initial_pixels + i * 4, &background, 4);
+    painter_initial = sg_make_image(&(sg_image_desc){.width=W,.height=H,
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.sample_count=1,
+        .data.mip_levels[0]={initial_pixels,sizeof initial_pixels}});
+    CHECK(sg_query_image_state(painter_initial) == SG_RESOURCESTATE_VALID);
+    painter_initial_view = sg_make_view(&(sg_view_desc){.texture.image=painter_initial});
+    CHECK(sg_query_view_state(painter_initial_view) == SG_RESOURCESTATE_VALID);
+    for (painter_mode = 1; painter_mode <= 2; ++painter_mode) painter_tests();
+    painter_mode = 0;
+    sg_destroy_view(painter_initial_view);
+    sg_destroy_image(painter_initial);
     rmgui_replay_release(replay);
     sg_destroy_view(output_attachment);
     sg_destroy_image(output_image);
