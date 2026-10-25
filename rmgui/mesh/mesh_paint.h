@@ -77,4 +77,15 @@ rmgui_mesh_result_t rmgui_mesh_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
                                      const rmgui_mesh_style_t *style,
                                      void *scratch, size_t scratch_size);
 
+/* Render the same samples as rmgui_mesh_paint into straight RGBA instead
+ * of compositing them. Uncovered pixels in rect intersect clip intersect fb
+ * become transparent black; pixels outside remain unchanged. The resulting
+ * immutable caller-owned surface may be composited 1:1 with straight OVER
+ * to reproduce rmgui_mesh_paint exactly. Validation, scratch, bounds,
+ * ownership and error semantics are identical to rmgui_mesh_paint. */
+rmgui_mesh_result_t rmgui_mesh_paint_surface(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_instance_t *instance,
+    const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    void *scratch, size_t scratch_size);
+
 #endif /* RMGUI_MESH_PAINT_H */

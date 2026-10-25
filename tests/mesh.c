@@ -8,6 +8,7 @@
 #include "rmgui/mesh.h"
 #include "rmgui/mesh_paint.h"
 #include "rmgui/image.h"
+#include "rmgui/draw.h"
 
 #include <float.h>
 #include <math.h>
@@ -428,8 +429,30 @@ static int render(rmgui_fb_t *fb, const rmgui_mesh_instance_t *instance,
 {
     size_t size = rmgui_mesh_scratch_size(fb->width, fb->height, style->supersample);
     void *scratch = allocate(size ? size : 1);
+    size_t bytes=(size_t)fb->width*(size_t)fb->height*4;
+    unsigned char *surface_pixels=allocate(bytes ? bytes : 1);
+    unsigned char *composed_pixels=allocate(bytes ? bytes : 1);
+    memcpy(composed_pixels,fb->pixels,bytes);
+    memset(surface_pixels,0xa7,bytes);
+    rmgui_fb_t surface={fb->width,fb->height,surface_pixels};
+    rmgui_fb_t composed={fb->width,fb->height,composed_pixels};
     rmgui_rect_t rect = {0,0,fb->width,fb->height};
     int result = rmgui_mesh_paint(fb, rect, rect, instance, camera, style, scratch, size);
+    int surface_result=rmgui_mesh_paint_surface(&surface,rect,rect,instance,
+        camera,style,scratch,size);
+    expect(surface_result==result,"straight surface","result differs from direct paint");
+    if (surface_result==RMGUI_MESH_OK) {
+        for (int y=0;y<fb->height;++y)
+            for (int x=0;x<fb->width;++x) {
+                const unsigned char *p=surface_pixels+
+                    ((size_t)y*(size_t)fb->width+(size_t)x)*4;
+                rmgui_draw_pixel(&composed,x,y,(rmgui_color_t){p[0],p[1],p[2],p[3]});
+            }
+        expect(memcmp(fb->pixels,composed_pixels,bytes)==0,
+            "straight surface OVER","surface composite differs from direct paint");
+    }
+    free(composed_pixels);
+    free(surface_pixels);
     free(scratch);
     expect(result == RMGUI_MESH_OK, "paint", "valid scene refused");
     return result == RMGUI_MESH_OK;

@@ -940,7 +940,7 @@ static int64_t paint_min64(int64_t a, int64_t b)
 }
 
 static void paint_present(const paint_context_t *context, rmgui_fb_t *fb,
-                           rmgui_rect_t rect, rmgui_rect_t clip)
+                           rmgui_rect_t rect, rmgui_rect_t clip, int straight)
 {
     if (clip.w <= 0 || clip.h <= 0)
         return;
@@ -968,18 +968,23 @@ static void paint_present(const paint_context_t *context, rmgui_fb_t *fb,
                         sum[i] += sample->rgba[i];
                 }
             }
-            if (sum[3] <= 0.0f)
-                continue;
-            uint8_t alpha = paint_byte(sum[3] / divisor);
             uint8_t *pixel = fb->pixels +
                 ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+            if (sum[3] <= 0.0f) {
+                if (straight)
+                    memset(pixel, 0, 4);
+                continue;
+            }
+            uint8_t alpha = paint_byte(sum[3] / divisor);
             for (int i = 0; i < 3; ++i) {
                 uint8_t channel = paint_encode(sum[i] / sum[3]);
-                pixel[i] = paint_divide_255((unsigned)channel * alpha +
-                                            (unsigned)pixel[i] * (255u - alpha));
+                pixel[i] = straight ? channel :
+                    paint_divide_255((unsigned)channel * alpha +
+                                     (unsigned)pixel[i] * (255u - alpha));
             }
-            pixel[3] = paint_divide_255(255u * alpha +
-                                        (unsigned)pixel[3] * (255u - alpha));
+            pixel[3] = straight ? alpha :
+                paint_divide_255(255u * alpha +
+                                 (unsigned)pixel[3] * (255u - alpha));
         }
     }
 }
@@ -1018,12 +1023,10 @@ static rmgui_mesh_result_t paint_storage_valid(
 
 /* Render a complete validated pose without allocation. Refusal never writes fb;
  * scratch is temporary, aligned, disjoint storage and may change on refusal. */
-rmgui_mesh_result_t rmgui_mesh_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
-                                     rmgui_rect_t clip,
-                                     const rmgui_mesh_instance_t *instance,
-                                     const rmgui_mesh_camera_t *camera,
-                                     const rmgui_mesh_style_t *style,
-                                     void *scratch, size_t scratch_size)
+static rmgui_mesh_result_t paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_instance_t *instance,
+    const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    void *scratch, size_t scratch_size, int straight)
 {
     if (!paint_range(fb, sizeof *fb) ||
         (uintptr_t)fb % _Alignof(rmgui_fb_t) != 0 ||
@@ -1073,6 +1076,22 @@ rmgui_mesh_result_t rmgui_mesh_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
     if (!paint_render(&context))
         return RMGUI_MESH_INVALID;
     paint_outline(&context);
-    paint_present(&context, fb, rect, clip);
+    paint_present(&context, fb, rect, clip, straight);
     return RMGUI_MESH_OK;
+}
+
+rmgui_mesh_result_t rmgui_mesh_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_instance_t *instance,
+    const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    void *scratch, size_t scratch_size)
+{
+    return paint(fb, rect, clip, instance, camera, style, scratch, scratch_size, 0);
+}
+
+rmgui_mesh_result_t rmgui_mesh_paint_surface(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_instance_t *instance,
+    const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    void *scratch, size_t scratch_size)
+{
+    return paint(fb, rect, clip, instance, camera, style, scratch, scratch_size, 1);
 }
