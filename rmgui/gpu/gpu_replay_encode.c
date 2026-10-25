@@ -73,6 +73,9 @@ static rmgui_replay_result_t append(rmgui_replay_t *r, const replay_draw_t *d)
     if (visible.w<=0 || visible.h<=0) return RMGUI_REPLAY_OK;
     if (clip.w <= 0 || clip.h <= 0) return RMGUI_REPLAY_OK;
     if (r->draw_count >= r->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if ((size_t)d->polygon_count > r->polygon_capacity - r->polygon_count)
+        return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    r->polygon_count += (size_t)d->polygon_count;
     r->draws[r->draw_count] = *d;
     r->draws[r->draw_count++].clip = clip;
     return RMGUI_REPLAY_OK;
@@ -272,6 +275,51 @@ static int64_t q8(int32_t value)
 }
 
 static float shape_coordinate(int32_t value) { return (float)q8(value)/256.0f; }
+static void polygon_vertex(const replay_draw_t *d, int index, int64_t out[2])
+{
+    if (d->polygon) {
+        rmgui_draw_point_t p;
+        memcpy(&p, d->polygon + (size_t)index * sizeof p, sizeof p);
+        out[0] = q8(p.x_q16); out[1] = q8(p.y_q16);
+    } else {
+        out[0] = d->corners[2 * index]; out[1] = d->corners[2 * index + 1];
+    }
+}
+
+static int polygon_orientation(const replay_draw_t *d)
+{
+    int64_t a[2], b[2], c[2];
+    polygon_vertex(d, 0, a); polygon_vertex(d, 1, b);
+    for (int i = 0; i < d->polygon_count; ++i) {
+        polygon_vertex(d, (i + 2) % d->polygon_count, c);
+        int64_t turn = (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
+        if (turn) return turn > 0 ? 1 : -1;
+        memcpy(a, b, sizeof a); memcpy(b, c, sizeof b);
+    }
+    return 0;
+}
+
+static int64_t round_away(int64_t value, int64_t denominator)
+{
+    return value >= 0 ? (value + denominator/2)/denominator :
+        -((-value + denominator/2)/denominator);
+}
+
+static void line_corners(replay_draw_t *d, int64_t fx, int64_t fy,
+                         int64_t tx, int64_t ty, int64_t half)
+{
+    int64_t ex=tx-fx, ey=ty-fy;
+    while (ex > -((int64_t)1<<23) && ex < ((int64_t)1<<23) &&
+           ey > -((int64_t)1<<23) && ey < ((int64_t)1<<23)) {
+        ex*=2; ey*=2;
+    }
+    int64_t length=(int64_t)square_root((uint64_t)(ex*ex+ey*ey)*4096, INT_MAX);
+    int64_t nx=round_away(-ey*half*64,length), ny=round_away(ex*half*64,length);
+    int64_t vertices[8]={fx+nx,fy+ny,tx+nx,ty+ny,tx-nx,ty-ny,fx-nx,fy-ny};
+    for (int i=0;i<8;++i) d->corners[i]=(int32_t)vertices[i];
+    d->polygon_count=4;
+    d->polygon_orientation=polygon_orientation(d);
+}
 
 static int64_t floor_coordinate(float value)
 {
@@ -282,14 +330,27 @@ static int64_t floor_coordinate(float value)
 static rmgui_rect_t shape_bounds(rmgui_replay_t *r, const replay_draw_t *d)
 {
     float left,top,right,bottom;
-    if (d->kind == REPLAY_POLYGON) {
-        left=right=d->polygon[0]; top=bottom=d->polygon[1];
+    if (d->polygon_count) {
+        int64_t point[2];
+        polygon_vertex(d,0,point);
+        left=right=(float)point[0]/256.0f; top=bottom=(float)point[1]/256.0f;
         for (int i=1;i<d->polygon_count;++i) {
-            float x=d->polygon[2*i],y=d->polygon[2*i+1];
+            polygon_vertex(d,i,point);
+            float x=(float)point[0]/256.0f,y=(float)point[1]/256.0f;
             if (x<left) left=x;
             if (x>right) right=x;
             if (y<top) top=y;
             if (y>bottom) bottom=y;
+        }
+        if (d->kind==REPLAY_LINE && d->vertex.p1[1]>0) {
+            float half=d->vertex.p1[0]/2;
+            for (int i=0;i<2;++i) {
+                float x=d->vertex.p0[2*i], y=d->vertex.p0[2*i+1];
+                if (x-half<left) left=x-half;
+                if (x+half>right) right=x+half;
+                if (y-half<top) top=y-half;
+                if (y+half>bottom) bottom=y+half;
+            }
         }
     } else if (d->kind == REPLAY_LINE) {
         float ax=d->vertex.p0[0],ay=d->vertex.p0[1];
@@ -318,17 +379,14 @@ static rmgui_replay_result_t analytic(rmgui_replay_t *r,
     if (c->op == RMGUI_CMD_AA_POLYGON) {
         rmgui_target_array_args_t a;
         memcpy(&a, c->data, sizeof a);
-        if (a.count > 16) return RMGUI_REPLAY_REFUSED;
         if (a.count < 3 || !array_valid(s, a.offset, a.count, sizeof(rmgui_draw_point_t)))
             return RMGUI_REPLAY_INVALID;
+        if ((size_t)a.count > r->polygon_capacity) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
         d = draw_base(clip, a.color, REPLAY_POLYGON, blend);
         d.polygon_count = a.count;
-        for (int i = 0; i < a.count; ++i) {
-            rmgui_draw_point_t p;
-            memcpy(&p, s->payload+a.offset+(size_t)i*sizeof p, sizeof p);
-            d.polygon[2*i] = shape_coordinate(p.x_q16);
-            d.polygon[2*i+1] = shape_coordinate(p.y_q16);
-        }
+        d.polygon = s->payload+a.offset;
+        d.polygon_orientation = polygon_orientation(&d);
+        if (!d.polygon_orientation) return RMGUI_REPLAY_OK;
     } else {
         rmgui_target_aa_args_t a;
         memcpy(&a, c->data, sizeof a);
@@ -338,14 +396,27 @@ static rmgui_replay_result_t analytic(rmgui_replay_t *r,
         d.vertex.p0[0] = shape_coordinate(a.from.x_q16);
         d.vertex.p0[1] = shape_coordinate(a.from.y_q16);
         if (kind == REPLAY_LINE) {
-            if (a.width <= 0) return RMGUI_REPLAY_REFUSED;
+            if (a.width <= 0) return RMGUI_REPLAY_OK;
             d.vertex.p0[2] = shape_coordinate(a.to.x_q16);
             d.vertex.p0[3] = shape_coordinate(a.to.y_q16);
             d.vertex.p1[0] = (float)(((int64_t)a.width+256)/512)/128.0f;
             d.vertex.p1[1] = (float)((c->flags >> 1)&1u);
+            int64_t fx=q8(a.from.x_q16),fy=q8(a.from.y_q16);
+            int64_t tx=q8(a.to.x_q16),ty=q8(a.to.y_q16);
+            int64_t half=((int64_t)a.width+256)/512;
+            if (!half) return RMGUI_REPLAY_OK;
+            if (fx==tx && fy==ty) {
+                if (!(c->flags&2u)) return RMGUI_REPLAY_OK;
+                d.kind=REPLAY_DISC;
+                d.vertex.p0[2]=(float)half/256.0f;
+                d.vertex.p0[3]=0;
+            } else {
+                line_corners(&d,fx,fy,tx,ty,half);
+                if (!d.polygon_orientation) return RMGUI_REPLAY_OK;
+            }
         } else {
             if (q8(a.width) <= 0 || (kind == REPLAY_RING && q8(a.to.x_q16) >= q8(a.width)))
-                return RMGUI_REPLAY_REFUSED;
+                return RMGUI_REPLAY_OK;
             d.vertex.p0[2] = shape_coordinate(a.width);
             d.vertex.p0[3] = kind == REPLAY_RING ?
                 (float)maximum(q8(a.to.x_q16), 0)/256.0f : 0;

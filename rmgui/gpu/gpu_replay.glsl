@@ -56,263 +56,218 @@ flat in vec4 image_info;
 flat in vec4 mask_info;
 out vec4 frag_color;
 
-float edge_coverage(float inside_distance, vec2 normal) {
-    vec2 n = abs(normal);
-    float a = max(n.x, n.y);
-    float b = min(n.x, n.y);
-    float reach = 0.5 * (a + b);
-    if (inside_distance >= reach) return 1.0;
-    if (inside_distance <= -reach) return 0.0;
-    if (b < 0.0001) return clamp(inside_distance / max(a, 0.0001) + 0.5, 0.0, 1.0);
-    float t = inside_distance + 0.5 * (a + b);
-    vec4 q = max(vec4(t, t - a, t - b, t - a - b), vec4(0.0));
-    return clamp((q.x * q.x - q.y * q.y - q.z * q.z + q.w * q.w) / (2.0 * a * b), 0.0, 1.0);
+uvec2 wide_product(uint a, uint b) {
+    uint low = (a & 65535u) * (b & 65535u);
+    uint middle = (a >> 16u) * (b & 65535u) + (low >> 16u);
+    uint high = middle >> 16u;
+    middle = (a & 65535u) * (b >> 16u) + (middle & 65535u);
+    return uvec2((middle << 16u) | (low & 65535u),
+        (a >> 16u) * (b >> 16u) + high + (middle >> 16u));
 }
-float circle_edge_area(vec2 a, vec2 b, float radius) {
-    vec2 direction = b - a;
-    float length_squared = dot(direction, direction);
-    if (length_squared == 0.0) return 0.0;
-    float projection = -dot(a, direction) / length_squared;
-    float cross = a.x * direction.y - a.y * direction.x;
-    float height_squared = radius * radius - cross * cross / length_squared;
-    vec4 cuts = vec4(0.0, 0.0, 1.0, 1.0);
-    if (height_squared > 0.0) {
-        float reach = sqrt(height_squared / length_squared);
-        cuts.yz = clamp(vec2(projection - reach, projection + reach), 0.0, 1.0);
+bool wide_less(uvec2 a, uvec2 b) {
+    return a.y < b.y || (a.y == b.y && a.x < b.x);
+}
+bool product_greater(int a, int b, int c, int d) {
+    bool negative_a = (a < 0) != (b < 0) && a != 0 && b != 0;
+    bool negative_b = (c < 0) != (d < 0) && c != 0 && d != 0;
+    if (negative_a != negative_b) return negative_b;
+    uvec2 x = wide_product(uint(abs(a)), uint(abs(b)));
+    uvec2 y = wide_product(uint(abs(c)), uint(abs(d)));
+    return negative_a ? wide_less(x, y) : wide_less(y, x);
+}
+bool circle_inside(ivec2 delta, int radius) {
+    if (radius <= 0 || any(greaterThanEqual(abs(delta), ivec2(radius)))) return false;
+    uvec2 x = wide_product(uint(abs(delta.x)), uint(abs(delta.x)));
+    uvec2 y = wide_product(uint(abs(delta.y)), uint(abs(delta.y)));
+    uint low = x.x + y.x;
+    uvec2 sum = uvec2(low, x.y + y.y + uint(low < x.x));
+    return wide_less(sum, wide_product(uint(radius), uint(radius)));
+}
+int floor_divide(int value, int denominator) {
+    int quotient = value / denominator;
+    return quotient - int(value < 0 && value % denominator != 0);
+}
+ivec2 disc_span(ivec2 centre, int radius, int sy) {
+    int dy = sy - centre.y;
+    if (radius <= 0 || abs(dy) >= radius) return ivec2(1, 0);
+    uint low = 0u;
+    uint high = uint(radius - 1);
+    uvec2 squared = wide_product(uint(radius), uint(radius));
+    uvec2 vertical = wide_product(uint(abs(dy)), uint(abs(dy)));
+    uint remainder = squared.x - vertical.x;
+    squared = uvec2(remainder, squared.y - vertical.y - uint(squared.x < vertical.x));
+    remainder = squared.x - 1u;
+    squared = uvec2(remainder, squared.y - uint(squared.x == 0u));
+    uint guess = min(uint(sqrt(float(squared.y) * 4294967296.0 + float(squared.x))), high);
+    for (int correction = 0; correction < 2; ++correction) {
+        bool at = circle_inside(ivec2(int(guess), dy), radius);
+        bool next = circle_inside(ivec2(int(guess + 1u), dy), radius);
+        if (at && !next) { low = high = guess; break; }
+        if (at) ++guess;
+        else if (guess > 0u) --guess;
     }
-    float area = 0.0;
-    for (int i = 0; i < 3; ++i) {
-        if (cuts[i + 1] <= cuts[i]) continue;
-        vec2 start = a + cuts[i] * direction;
-        vec2 end = a + cuts[i + 1] * direction;
-        vec2 middle = (start + end) * 0.5;
-        float determinant = start.x * end.y - start.y * end.x;
-        if (dot(middle, middle) < radius * radius)
-            area += determinant * 0.5;
-        else
-            area += radius * radius * atan(determinant, dot(start, end)) * 0.5;
+    for (int bit = 0; bit < 24; ++bit) {
+        if (low >= high) break;
+        uint middle = low + (high - low + 1u) / 2u;
+        if (circle_inside(ivec2(int(middle), dy), radius)) low = middle;
+        else high = middle - 1u;
     }
-    return area;
-}
-float circle_rect_area(vec2 centre, float radius, vec2 low, vec2 high) {
-    if (radius <= 0.0 || any(lessThanEqual(high, low))) return 0.0;
-    low -= centre;
-    high -= centre;
-    vec2 nearest = clamp(vec2(0.0), low, high);
-    if (dot(nearest, nearest) >= radius * radius) return 0.0;
-    float rectangle_area = (high.x - low.x) * (high.y - low.y);
-    vec2 farthest = max(abs(low), abs(high));
-    if (dot(farthest, farthest) <= radius * radius) return rectangle_area;
-    vec2 a = low;
-    vec2 b = vec2(high.x, low.y);
-    vec2 c = high;
-    vec2 d = vec2(low.x, high.y);
-    float area = circle_edge_area(a, b, radius) + circle_edge_area(b, c, radius) +
-        circle_edge_area(c, d, radius) + circle_edge_area(d, a, radius);
-    return clamp(area, 0.0, rectangle_area);
-}
-float disc_coverage(vec2 centre, float radius) {
-    if (radius <= 0.0) return 0.0;
-    if (radius < 8.0)
-        return circle_rect_area(centre, radius, pixel - 0.5, pixel + 0.5);
-    vec2 delta = pixel - centre;
-    float distance = length(delta);
-    vec2 normal = distance > 0.0 ? delta / distance : vec2(1.0, 0.0);
-    return edge_coverage(radius - distance, normal);
-}
-float rounded_distance(vec2 s, vec4 box, vec4 radii, out vec2 normal) {
-    vec2 end = box.xy + box.zw;
-    bvec2 far_side = greaterThanEqual(s * 2.0, box.xy + end);
-    float radius = far_side.y ? (far_side.x ? radii.z : radii.w) :
-        (far_side.x ? radii.y : radii.x);
-    vec2 q = vec2(far_side.x ? s.x - end.x + radius : box.x + radius - s.x,
-                  far_side.y ? s.y - end.y + radius : box.y + radius - s.y);
-    vec2 positive = max(q, vec2(0.0));
-    float corner_distance = length(positive);
-    normal = corner_distance > 0.0 ? positive / corner_distance :
-        (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
-    return corner_distance + min(max(q.x, q.y), 0.0) - radius;
-}
-float rounded_coverage(vec4 box, vec4 radii) {
-    if (any(lessThanEqual(box.zw, vec2(0.0)))) return 0.0;
-    if (all(lessThan(radii, vec4(8.0)))) {
-        vec2 low = max(pixel - 0.5, box.xy);
-        vec2 high = min(pixel + 0.5, box.xy + box.zw);
-        if (any(lessThanEqual(high, low))) return 0.0;
-        float area = (high.x - low.x) * (high.y - low.y);
-        for (int i = 0; i < 4; ++i) {
-            float radius = radii[i];
-            if (radius <= 0.0) continue;
-            bvec2 far_side = bvec2(i == 1 || i == 2, i >= 2);
-            vec2 centre = vec2(far_side.x ? box.x + box.z - radius : box.x + radius,
-                far_side.y ? box.y + box.w - radius : box.y + radius);
-            vec2 corner_low = max(low, vec2(far_side.x ? centre.x : box.x,
-                far_side.y ? centre.y : box.y));
-            vec2 corner_high = min(high, vec2(far_side.x ? box.x + box.z : centre.x,
-                far_side.y ? box.y + box.w : centre.y));
-            if (any(lessThanEqual(corner_high, corner_low))) continue;
-            vec2 extent = corner_high - corner_low;
-            area -= extent.x * extent.y -
-                circle_rect_area(centre, radius, corner_low, corner_high);
-        }
-        return clamp(area, 0.0, 1.0);
-    }
-    vec2 normal;
-    float distance = rounded_distance(pixel, box, radii, normal);
-    return edge_coverage(-distance, normal);
+    int reach = int(low);
+    return ivec2(-floor_divide(-(centre.x - reach - 8), 16),
+        floor_divide(centre.x + reach - 8, 16) + 1);
 }
 vec4 polygon_point(int index) {
-    int slot = int(config.w);
+    int slot = int(config.w) + index;
     return texelFetch(sampler2D(polygon_image, polygon_sampler),
-        ivec2((slot % 64) * 16 + index, slot / 64), 0);
+        ivec2(slot % 1024, slot / 1024), 0);
 }
-float polygon_coverage() {
-    float orientation = config.y >= 3.0 ? polygon_point(0).z : 0.0;
-    if (orientation == 0.0) return 0.0;
-    vec2 vertices[20];
-    vec2 clipped[20];
-    vertices[0] = vec2(-0.5, -0.5);
-    vertices[1] = vec2(0.5, -0.5);
-    vertices[2] = vec2(0.5, 0.5);
-    vertices[3] = vec2(-0.5, 0.5);
-    int count = 4;
-    for (int i = 0; i < 16; ++i) {
-        if (i >= int(config.y)) break;
-        int next = i + 1 == int(config.y) ? 0 : i + 1;
-        vec2 a = polygon_point(i).xy - pixel;
-        vec2 direction = polygon_point(next).xy - polygon_point(i).xy;
-        float edge_length = length(direction);
-        if (edge_length == 0.0) continue;
-        vec2 normal = orientation * vec2(-direction.y, direction.x) / edge_length;
-        float centre_distance = -dot(normal, a);
-        float reach = 0.5 * (abs(normal.x) + abs(normal.y));
-        if (centre_distance >= reach) continue;
-        if (centre_distance <= -reach) return 0.0;
-        int output_count = 0;
-        vec2 previous = vertices[count - 1];
-        float previous_distance = dot(normal, previous - a);
-        for (int j = 0; j < 20; ++j) {
-            if (j >= count) break;
-            vec2 current = vertices[j];
-            float current_distance = dot(normal, current - a);
-            if ((previous_distance > 0.0 && current_distance < 0.0) ||
-                (previous_distance < 0.0 && current_distance > 0.0)) {
-                clipped[output_count++] = mix(previous, current,
-                    previous_distance / (previous_distance - current_distance));
+bool edge_inside(ivec2 a, ivec2 direction, int orientation, int sx, int sy) {
+    return product_greater(orientation * direction.x, sy - a.y,
+        orientation * direction.y, sx - a.x);
+}
+int polygon_pixel_class() {
+    int orientation = int(polygon_point(0).z);
+    ivec2 origin = ivec2(floor(pixel)) * 256;
+    ivec2 a = ivec2(polygon_point(int(config.y) - 1).xy);
+    bool full = true;
+    for (int i = 0; i < int(config.y); ++i) {
+        ivec2 b = ivec2(polygon_point(i).xy);
+        ivec2 direction = b - a;
+        if (any(notEqual(direction, ivec2(0)))) {
+            ivec2 coefficient = orientation * ivec2(-direction.y, direction.x);
+            ivec2 nearest = origin + ivec2(coefficient.x < 0 ? 248 : 8,
+                coefficient.y < 0 ? 248 : 8);
+            if (!edge_inside(a, direction, orientation, nearest.x, nearest.y)) {
+                full = false;
+                ivec2 farthest = origin * 2 + 256 - nearest;
+                if (!edge_inside(a, direction, orientation, farthest.x, farthest.y)) return -1;
             }
-            if (current_distance >= 0.0) clipped[output_count++] = current;
-            previous = current;
-            previous_distance = current_distance;
         }
-        count = output_count;
-        if (count < 3) return 0.0;
-        for (int j = 0; j < 20; ++j) {
-            if (j >= count) break;
-            vertices[j] = clipped[j];
+        a = b;
+    }
+    return full ? 1 : 0;
+}
+ivec2 polygon_span(int sy, int first, int last) {
+    int orientation = int(polygon_point(0).z);
+    if (orientation == 0) return ivec2(1, 0);
+    ivec2 span = ivec2(first, last);
+    ivec2 a = ivec2(polygon_point(int(config.y) - 1).xy);
+    for (int i = 0; i < int(config.y); ++i) {
+        ivec2 b = ivec2(polygon_point(i).xy);
+        ivec2 direction = b - a;
+        if (any(notEqual(direction, ivec2(0)))) {
+            int coefficient = -orientation * direction.y;
+            if (coefficient == 0) {
+                if (!edge_inside(a, direction, orientation, 0, sy)) return ivec2(1, 0);
+            } else {
+                float crossing = (float(a.x) +
+                    float(direction.x) * float(sy - a.y) / float(direction.y) - 8.0) / 16.0;
+                int guess = int(clamp(floor(crossing) + 1.0, float(first), float(last)));
+                int lo = first, hi = last;
+                bool increasing = coefficient > 0;
+                for (int correction = 0; correction < 2; ++correction) {
+                    bool at = edge_inside(a, direction, orientation, guess * 16 + 8, sy);
+                    bool before = edge_inside(a, direction, orientation, (guess - 1) * 16 + 8, sy);
+                    if ((increasing && at && !before) || (!increasing && !at && before)) {
+                        lo = hi = guess;
+                        break;
+                    }
+                    guess = clamp(guess + ((at == increasing) ? -1 : 1), first, last);
+                }
+                for (int bit = 0; bit < 23; ++bit) {
+                    if (lo >= hi) break;
+                    int middle = lo + (hi - lo) / 2;
+                    bool at = edge_inside(a, direction, orientation, middle * 16 + 8, sy);
+                    if (at == increasing) hi = middle; else lo = middle + 1;
+                }
+                if (increasing) span.x = max(span.x, lo);
+                else span.y = min(span.y, lo);
+            }
         }
+        if (span.x >= span.y) return ivec2(1, 0);
+        a = b;
     }
-    float area = 0.0;
-    vec2 previous = vertices[count - 1];
-    for (int j = 0; j < 20; ++j) {
-        if (j >= count) break;
-        vec2 current = vertices[j];
-        area += previous.x * current.y - previous.y * current.x;
-        previous = current;
-    }
-    return clamp(abs(area) * 0.5, 0.0, 1.0);
+    return span;
 }
-int clip_line_polygon(inout vec2 vertices[8], int count, vec2 normal, float distance) {
-    if (count == 0) return 0;
-    vec2 clipped[8];
-    int output_count = 0;
-    vec2 previous = vertices[count - 1];
-    float previous_distance = dot(normal, previous) + distance;
-    for (int i = 0; i < 8; ++i) {
-        if (i >= count) break;
-        vec2 current = vertices[i];
-        float current_distance = dot(normal, current) + distance;
-        if ((previous_distance > 0.0 && current_distance < 0.0) ||
-            (previous_distance < 0.0 && current_distance > 0.0))
-            clipped[output_count++] = mix(previous, current,
-                previous_distance / (previous_distance - current_distance));
-        if (current_distance >= 0.0) clipped[output_count++] = current;
-        previous = current;
-        previous_distance = current_distance;
-    }
-    for (int i = 0; i < 8; ++i) {
-        if (i >= output_count) break;
-        vertices[i] = clipped[i];
-    }
-    return output_count;
+ivec2 span_hull(ivec2 a, ivec2 b) {
+    if (b.x >= b.y) return a;
+    if (a.x >= a.y) return b;
+    return ivec2(min(a.x, b.x), max(a.y, b.y));
 }
-float capsule_coverage(vec2 tangent, vec2 normal, float line_length, float half_width) {
-    if (half_width <= 0.0) return 0.0;
-    float along = dot(pixel - p0.xy, tangent);
-    float side = dot(pixel - p0.xy, normal);
-    float result = 0.0;
-    for (int part = 0; part < 3; ++part) {
-        vec2 vertices[8];
-        vertices[0] = vec2(-0.5, -0.5);
-        vertices[1] = vec2(0.5, -0.5);
-        vertices[2] = vec2(0.5, 0.5);
-        vertices[3] = vec2(-0.5, 0.5);
-        int count = 4;
-        if (part == 0) {
-            count = clip_line_polygon(vertices, count, tangent, along);
-            count = clip_line_polygon(vertices, count, -tangent, line_length - along);
-            count = clip_line_polygon(vertices, count, normal, half_width + side);
-            count = clip_line_polygon(vertices, count, -normal, half_width - side);
+int span_count(ivec2 span, int first) {
+    return max(0, min(span.y, first + 16) - max(span.x, first));
+}
+int disc_samples(ivec2 centre, int radius) {
+    ivec2 low = ivec2(floor(pixel)) * 256 + 8 - centre;
+    ivec2 high = low + 240;
+    ivec2 farthest = max(abs(low), abs(high));
+    if (circle_inside(farthest, radius)) return 256;
+    ivec2 nearest = max(max(low, -high), ivec2(0));
+    if (!circle_inside(nearest, radius)) return 0;
+    int first = int(floor(pixel.x)) * 16;
+    int y = int(floor(pixel.y)) * 256;
+    int count = 0;
+    for (int j = 0; j < 16; ++j)
+        count += span_count(disc_span(centre, radius, y + j * 16 + 8), first);
+    return count;
+}
+bool rounded_inside(ivec2 point, ivec2 low, ivec2 high, int radius) {
+    if (any(lessThanEqual(point, low)) || any(greaterThanEqual(point, high))) return false;
+    ivec2 delta = max(max(low + radius - point, point - high + radius), ivec2(0));
+    return radius == 0 || circle_inside(delta, radius);
+}
+int rounded_samples(vec4 box, float radius) {
+    ivec2 low = ivec2(box.xy * 256.0);
+    ivec2 high = ivec2((box.xy + box.zw) * 256.0);
+    int r = int(radius * 256.0);
+    ivec2 origin = ivec2(floor(pixel)) * 256;
+    if (rounded_inside(origin + 8, low, high, r) &&
+        rounded_inside(origin + ivec2(248, 8), low, high, r) &&
+        rounded_inside(origin + ivec2(8, 248), low, high, r) &&
+        rounded_inside(origin + 248, low, high, r)) return 256;
+    int count = 0;
+    for (int j = 0; j < 16; ++j) {
+        int sy = origin.y + 16 * j + 8;
+        if (sy <= low.y || sy >= high.y) continue;
+        ivec2 span;
+        if (r == 0) {
+            span = ivec2(floor_divide(low.x - 8, 16) + 1,
+                -floor_divide(-(high.x - 8), 16));
         } else {
-            vec2 nearest = max(abs(pixel - (part == 1 ? p0.xy : p0.zw)) - 0.5, vec2(0.0));
-            if (dot(nearest, nearest) >= half_width * half_width) continue;
-            count = clip_line_polygon(vertices, count,
-                part == 1 ? -tangent : tangent,
-                part == 1 ? -along : along - line_length);
+            int cy = clamp(sy, low.y + r, high.y - r);
+            span = disc_span(ivec2(low.x + r, cy), r, sy);
+            if (span.x >= span.y) continue;
+            span.y += (high.x - low.x - 2 * r) / 16;
         }
-        if (count < 3) continue;
-        vec2 centre_offset = pixel - (part == 1 ? p0.xy : p0.zw);
-        vec2 previous = vertices[count - 1];
-        float area = 0.0;
-        for (int i = 0; i < 8; ++i) {
-            if (i >= count) break;
-            vec2 current = vertices[i];
-            if (part == 0)
-                area += (previous.x * current.y - previous.y * current.x) * 0.5;
-            else
-                area += circle_edge_area(previous + centre_offset,
-                    current + centre_offset, half_width);
-            previous = current;
-        }
-        result += max(area, 0.0);
+        count += span_count(span, origin.x / 16);
     }
-    return clamp(result, 0.0, 1.0);
+    return count;
 }
-float line_coverage() {
-    vec2 direction = p0.zw - p0.xy;
-    float line_length = length(direction);
-    float half_width = p1.x * 0.5;
-    if (line_length == 0.0) return p1.y > 0.0 ? disc_coverage(p0.xy, half_width) : 0.0;
-    vec2 tangent = direction / line_length;
-    vec2 normal = vec2(-tangent.y, tangent.x);
-    if (p1.y > 0.0 && half_width < 8.0)
-        return capsule_coverage(tangent, normal, line_length, half_width);
-    float along = dot(pixel - p0.xy, tangent);
-    if (p1.y > 0.0 && (along < 0.0 || along > line_length))
-        return disc_coverage(along < 0.0 ? p0.xy : p0.zw, half_width);
-    float side = dot(pixel - p0.xy, normal);
-    float result = edge_coverage(half_width - side, normal) -
-                   edge_coverage(-half_width - side, normal);
-    if (p1.y == 0.0)
-        result *= edge_coverage(along, tangent) - edge_coverage(along - line_length, tangent);
-    return clamp(result, 0.0, 1.0);
-}
-float coverage(int kind) {
-    if (kind == 1) return disc_coverage(p0.xy, p0.z);
-    if (kind == 2) return max(0.0, disc_coverage(p0.xy, p0.z) - disc_coverage(p0.xy, p0.w));
-    if (kind == 3) return line_coverage();
-    if (kind == 4) return polygon_coverage();
-    if (kind == 5) return rounded_coverage(p0, vec4(p1.x));
-    return 0.0;
+int coverage_samples(int kind) {
+    if (kind == 5) return rounded_samples(p0, p1.x);
+    ivec2 centre = ivec2(p0.xy * 256.0);
+    int outer = int(p0.z * 256.0), inner = int(p0.w * 256.0);
+    if (kind == 1) return disc_samples(centre, outer);
+    if (kind == 2) return disc_samples(centre, outer) - disc_samples(centre, inner);
+    int classification = polygon_pixel_class();
+    if (classification > 0) return 256;
+    if (classification < 0 && (kind != 3 || p1.y == 0.0)) return 0;
+    int first = int(floor(pixel.x)) * 16;
+    int y = int(floor(pixel.y)) * 256;
+    int count = 0;
+    for (int j = 0; j < 16; ++j) {
+        int sy = y + j * 16 + 8;
+        ivec2 span;
+        bool caps = kind == 3 && p1.y > 0.0;
+        span = polygon_span(sy, caps ? -2097152 : first, caps ? 2097152 : first + 16);
+        if (caps) {
+            int radius = int(p1.x * 128.0);
+            span = span_hull(span, disc_span(centre, radius, sy));
+            span = span_hull(span, disc_span(ivec2(p0.zw * 256.0), radius, sy));
+        }
+        count += span_count(span, first);
+    }
+    return count;
 }
 float rounded_alpha(float alpha) { return floor(alpha * 255.0 + 0.5) / 255.0; }
 vec4 rounded_channels(vec4 value) { return floor(value * 255.0 + 0.5) / 255.0; }
@@ -499,15 +454,20 @@ void main() {
         if (any(lessThan(point, vec2(-margin))) || any(greaterThanEqual(point, p1.zw + margin))) discard;
         result = rounded_channels(result * (config.z > 0.0 ? bilinear(point, true, true) : image_texel(ivec2(floor(point)), true)));
     } else if (kind == 5) {
-        result = rounded_channels(result * texture_sample());
-        result.a = rounded_alpha(rounded_alpha(result.a) * coverage(5));
-        result.a = rounded_alpha(result.a * mask_coverage());
+        uvec4 ink = uvec4(floor(result * 255.0 + 0.5));
+        uvec4 sampled = uvec4(floor(texture_sample() * 255.0 + 0.5));
+        uvec4 tinted = (ink * sampled + 127u) / 255u;
+        result = vec4(tinted) / 255.0;
+        uint alpha = tinted.a;
+        alpha = (alpha * uint(coverage_samples(5)) + 128u) / 256u;
+        alpha = (alpha * uint(floor(mask_coverage() * 255.0 + 0.5)) + 127u) / 255u;
+        result.a = float(alpha) / 255.0;
     } else if (kind == 6) {
         vec2 point = uv.xy + (pixel - rect.xy) * (uv.zw - uv.xy) / rect.zw;
         result.a = rounded_alpha(result.a * image_texel(ivec2(floor(point)), false).r);
     } else if (kind != 0) {
-        float covered = coverage(kind);
-        result.a = rounded_alpha(result.a * covered);
+        uint alpha = uint(floor(result.a * 255.0 + 0.5));
+        result.a = float((alpha * uint(coverage_samples(kind)) + 128u) / 256u) / 255.0;
     }
     if (result.a == 0.0 && kind != 0 && image_info.w != 0.0) discard;
     frag_color = result;

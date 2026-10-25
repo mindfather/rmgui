@@ -15,13 +15,15 @@ enum { REPLAY_SOLID, REPLAY_DISC, REPLAY_RING, REPLAY_LINE, REPLAY_POLYGON,
     REPLAY_TEXTURE, REPLAY_GLYPH, REPLAY_LAYER, REPLAY_VGRAD, REPLAY_SHADE };
 /* Blend index: replace, straight-over, additive, premultiplied-over. */
 enum { REPLAY_REPLACE, REPLAY_OVER, REPLAY_ADD, REPLAY_PREMULTIPLIED };
-/* Draw metadata references one compact uploaded instance. Polygon bound is 16. */
+/* Draw metadata references one compact uploaded instance and retained geometry. */
 typedef struct {
     replay_vertex_t vertex;
     rmgui_rect_t clip;
     unsigned texture, mask, blend, kind;
     int linear, polygon_count;
-    float polygon[32];
+    const unsigned char *polygon;
+    int32_t corners[8];
+    int polygon_orientation;
     const struct replay_op_hooks *hooks;
 } replay_draw_t;
 /* Prepared texture; R8 coverage and RGBA8 pictures use a single texture view. */
@@ -133,7 +135,7 @@ struct rmgui_replay {
     replay_work_t *work;
     size_t work_count;
     float *polygon_pixels;
-    size_t polygon_count, polygon_upload_bytes;
+    size_t polygon_count, polygon_capacity, polygon_upload_bytes;
     sg_image polygon_image;
     sg_view polygon_view;
     sg_buffer polygon_staging;

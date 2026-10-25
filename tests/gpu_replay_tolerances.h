@@ -13,21 +13,21 @@ static const tolerance_t tolerances[] = {
     {1, 0.1}, /* rounded */
     {1, 0.03}, /* line */
     {0, 0}, /* vgrad */
-    {3, 0.02}, /* aa-disc */
-    {4, 0.02}, /* aa-ring */
-    {4, 0.02}, /* aa-line */
-    {2, 0.02}, /* aa-polygon */
+    {1, 0.01}, /* aa-disc */
+    {1, 0.01}, /* aa-ring */
+    {1, 0.01}, /* aa-line */
+    {1, 0.02}, /* aa-polygon */
     {0, 0}, /* blit */
     {0, 0}, /* blit-scaled */
     {0, 0}, /* blit-stretch */
     {1, 0.01}, /* blit-filtered */
-    {3, 0.05}, /* blit-masked */
+    {1, 0.05}, /* blit-masked */
     {1, 0.05}, /* blit-shaped */
     {1, 0.05}, /* nine */
     {1, 0.05}, /* tile */
     {1, 0.15}, /* glyph */
     {1, 0.03}, /* layer */
-    {3, 0.05}, /* composite */
+    {1, 0.05}, /* composite */
     {1, 1.0}, /* gradient-linear */
     {1, 1.0}, /* gradient-radial */
     {2, 0.25}, /* stroke-rounded, including two-overdraw */

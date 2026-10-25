@@ -25,6 +25,9 @@ typedef rmgui_replay_result_t (*rmgui_replay_readback_fn)(void *userdata,
     sg_image image, rmgui_rect_t region, void *pixels, size_t stride);
 /* Fixed create-time capacities; instances bounds GPU instances, resources bounds
  * the image bind table, upload_bytes bounds uploads and atlas rollback staging.
+ * Polygon vertex storage is independent: upload_bytes/sizeof(rmgui_draw_point_t)
+ * plus four line-corner vertices per instance, rounded up to 1024 RGBA32F texels.
+ * Vertex storage must fit a 1024-wide backend texture and at most 2^24 texels.
  * resource_width/height bound every persistent RGBA8 bind-table slot, including
  * isolated layers and expanded masks. Each slot owns an upload image and a
  * separate immutable attachment image (8*width*height bytes total). Core needs

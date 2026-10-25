@@ -20,6 +20,7 @@
 #endif
 #include <limits.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "gpu_replay_tolerances.h"
@@ -44,6 +45,7 @@ static recording_t cpu_record, gpu_record, cpu_child, gpu_child;
 static rmgui_fb_t *fixture_destination;
 static int fixture_glyph_variant;
 static int wrong_blend_control;
+static int source_output_mode;
 static unsigned char expected[W * H * 4], actual[W * H * 4], scratch[80 * 72 * 4];
 static unsigned char source_pixels[8 * 7 * 4], mask_pixels[W * H];
 static unsigned char opaque_pixels[3 * 3 * 4];
@@ -373,12 +375,44 @@ static void fixture(recording_t *r, recording_t *child, rmgui_target_op_t op, in
         {9, {233, 99, 1, 3}}, {31, {0, 42, 149, 0}}};
     rmgui_nine_patch_t nine = {{2, 1, 2, 2}, 1, 1, 0};
     rmgui_draw_mode_t mode = variant == 1 ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER;
+    if (op == RMGUI_CMD_AA_POLYGON && variant >= 2) {
+        static const int counts[] = {3,16,17,64,500,17,64,500,4,4,4};
+        int index=variant-2;
+        CHECK((unsigned)index < sizeof counts/sizeof *counts);
+        int count=counts[index];
+        rmgui_draw_point_t vertices[500];
+        for (int i=0;i<count;++i) {
+            double angle=6.2831853071795864769*(double)i/count;
+            double radius=index>=5 && index<=7 && (i&1) ? 11.0 : 22.0;
+            vertices[i]=(rmgui_draw_point_t){(int32_t)((32+radius*cos(angle))*65536),
+                (int32_t)((28+radius*sin(angle))*65536)};
+        }
+        if (index==8) {
+            vertices[0]=(rmgui_draw_point_t){8*65536,8*65536};
+            vertices[1]=(rmgui_draw_point_t){52*65536,44*65536};
+            vertices[2]=(rmgui_draw_point_t){8*65536,44*65536};
+            vertices[3]=(rmgui_draw_point_t){52*65536,8*65536};
+        } else if (index==9) {
+            vertices[0]=(rmgui_draw_point_t){4*65536,18*65536+32000};
+            vertices[1]=(rmgui_draw_point_t){59*65536,18*65536+32768};
+            vertices[2]=(rmgui_draw_point_t){59*65536,18*65536+36864};
+            vertices[3]=(rmgui_draw_point_t){4*65536,18*65536+36096};
+        } else if (index==10) {
+            vertices[0]=(rmgui_draw_point_t){INT32_MIN,INT32_MIN};
+            vertices[1]=(rmgui_draw_point_t){INT32_MAX,INT32_MIN};
+            vertices[2]=(rmgui_draw_point_t){INT32_MAX,INT32_MAX};
+            vertices[3]=(rmgui_draw_point_t){INT32_MIN,INT32_MAX};
+        }
+        rmgui_draw_aa_polygon_to(&t,(rmgui_rect_t){0,0,W,H},vertices,count,color,mode);
+        return;
+    }
     if (variant >= 2 && op >= RMGUI_CMD_AA_DISC && op <= RMGUI_CMD_AA_LINE) {
-        static const int32_t radii[] = {256,16384,32768,65536,131072,524032,524288};
+        static const int32_t radii[] = {256,16384,32768,65536,131072,524032,524288,8192};
         a = (rmgui_draw_point_t){10 * 65536 + 32768, 10 * 65536 + 32768};
         clip = (rmgui_rect_t){0, 0, W, H};
-        CHECK((unsigned)(variant - 2) < sizeof radii / sizeof *radii);
-        int32_t radius = radii[variant - 2];
+        int index=variant>=10 ? variant-10 : variant-2;
+        CHECK((unsigned)index < sizeof radii / sizeof *radii);
+        int32_t radius = radii[index];
         if (op == RMGUI_CMD_AA_DISC)
             rmgui_draw_aa_disc_to(&t, clip, a, radius, color, mode);
         else if (op == RMGUI_CMD_AA_RING)
@@ -387,7 +421,7 @@ static void fixture(recording_t *r, recording_t *child, rmgui_target_op_t op, in
         else {
             b = (rmgui_draw_point_t){16 * 65536 + 32768, 13 * 65536 + 32768};
             rmgui_draw_aa_line_to(&t, clip, a, b, 2 * radius,
-                RMGUI_DRAW_CAP_ROUND, color, mode);
+                variant>=10 ? RMGUI_DRAW_CAP_BUTT : RMGUI_DRAW_CAP_ROUND, color, mode);
         }
         CHECK(r->stream.status == RMGUI_TARGET_OK);
         return;
@@ -578,8 +612,10 @@ static void begin_output(void)
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = output_attachment,
         .action.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
             .store_action = SG_STOREACTION_STORE,
-            .clear_value = {background.r / 255.0f, background.g / 255.0f,
-                background.b / 255.0f, background.a / 255.0f}}});
+            .clear_value = {source_output_mode ? 0 : background.r / 255.0f,
+                source_output_mode ? 0 : background.g / 255.0f,
+                source_output_mode ? 0 : background.b / 255.0f,
+                source_output_mode ? 0 : background.a / 255.0f}}});
 }
 
 static rmgui_replay_result_t consume_output(rmgui_replay_t *r)
@@ -675,6 +711,17 @@ static int compare_records(const char *name)
         ++failures;
         return -1;
     }
+    if (strncmp(name,"class/",6)==0) {
+        size_t bbox=0,covered=0;
+        for (size_t i=replay->root_first;i<replay->draw_count;++i) {
+            const replay_draw_t *d=&replay->draws[i];
+            bbox+=(size_t)d->vertex.rect[2]*(size_t)d->vertex.rect[3];
+        }
+        for (size_t i=0;i<W*H;++i)
+            covered+=memcmp(expected+i*4,&background,4)!=0;
+        printf("RASTER %s bbox_pixels=%zu covered_pixels=%zu instances=%zu\n",
+            name,bbox,covered,replay->draw_count-replay->root_first);
+    }
     if (wrong_blend_control)
         for (size_t i = replay->root_first; i < replay->draw_count; ++i)
             replay->draws[i].blend = cpu_record.commands[0].op == RMGUI_CMD_VGRAD ?
@@ -696,6 +743,8 @@ static void command_classes(void)
     for (int op = RMGUI_CMD_REPLACE; op < RMGUI_CMD_COUNT; ++op) {
         if (op > RMGUI_CMD_COMPOSITE && op < RMGUI_CMD_NINE_SHADE) continue;
         int variants = (op >= RMGUI_CMD_AA_DISC && op <= RMGUI_CMD_AA_POLYGON) || op == RMGUI_CMD_LAYER ? 2 : 1;
+        if (op == RMGUI_CMD_AA_POLYGON) variants=13;
+        if (op == RMGUI_CMD_AA_LINE) variants=18;
         if (op == RMGUI_CMD_BLIT_FILTERED) variants = 4;
         if (op == RMGUI_CMD_NINE_SHADE || op == RMGUI_CMD_TILE_SHADE) variants = 2;
         if (op == RMGUI_CMD_COMPOSITE || op == RMGUI_CMD_GLYPH) variants = 2;
@@ -716,6 +765,147 @@ static void command_classes(void)
             (void)snprintf(name, sizeof name, "class-direct/%s/%d", class_names[op], variant);
             result(name, compare_pixels(name, (unsigned)op));
         }
+    }
+}
+
+static void source_output_tests(void)
+{
+    for (int op=RMGUI_CMD_AA_DISC;op<=RMGUI_CMD_AA_POLYGON;++op) {
+        int variants=op==RMGUI_CMD_AA_POLYGON ? 13 : op==RMGUI_CMD_AA_LINE ? 18 : 10;
+        for (int variant=0;variant<variants;++variant) {
+            if (variant==1) continue;
+            fixture(&gpu_record,&gpu_child,(rmgui_target_op_t)op,variant);
+            CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
+            memset(expected,0,sizeof expected);
+            rmgui_fb_t oracle={W,H,expected};
+            fixture_destination=&oracle;
+            fixture(&cpu_record,&cpu_child,(rmgui_target_op_t)op,variant);
+            fixture_destination=NULL;
+            CHECK(rmgui_replay_prepare(replay,&gpu_record.stream,
+                &(rmgui_replay_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_OK);
+            size_t pixels=0;
+            for (size_t i=0;i<replay->draw_count;++i) {
+                replay_draw_t *d=&replay->draws[i];
+                d->blend=REPLAY_REPLACE;
+                pixels+=(size_t)d->vertex.rect[2]*(size_t)d->vertex.rect[3];
+            }
+            source_output_mode=1;
+            CHECK(consume_output(replay)==RMGUI_REPLAY_OK);
+            source_output_mode=0;
+            unsigned maximum=0;
+            size_t sum=0,covered=0;
+            for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
+                const unsigned char *a=actual+((size_t)(H-1-y)*W+(size_t)x)*4;
+                const unsigned char *b=expected+((size_t)y*W+(size_t)x)*4;
+                unsigned delta=(unsigned)abs((int)a[3]-b[3]);
+                if (delta>maximum) maximum=delta;
+                sum+=delta;
+                if (b[3]) {
+                    const unsigned char *ink=(const unsigned char *)&color;
+                    ++covered;
+                    for (int c=0;c<3;++c) {
+                        delta=(unsigned)abs((int)a[c]-ink[c]);
+                        if (delta>maximum) maximum=delta;
+                        sum+=delta;
+                    }
+                }
+            }
+            char name[96];
+            (void)snprintf(name,sizeof name,"source/%s/%d",class_names[op],variant);
+            printf("SOURCE %s max=%u mean=%.8f covered_pixels=%zu bbox_pixels=%zu "
+                "instances=%zu polygon_vertices=%zu blend=REPLACE rgb_scope=nonzero-alpha\n",
+                name,maximum,(double)sum/(W*H+3*covered),covered,pixels,
+                replay->draw_count,replay->polygon_count);
+            result(name,maximum==0 && sum==0);
+        }
+    }
+}
+
+static void image_source_output_tests(void)
+{
+    static const rmgui_target_op_t operations[]={RMGUI_CMD_BLIT_MASKED,RMGUI_CMD_COMPOSITE};
+    unsigned char sampled[W*H*4];
+    for (size_t test=0;test<sizeof operations/sizeof *operations;++test) {
+        rmgui_target_op_t op=operations[test];
+        for (int variant=0;variant<4;++variant) {
+            fixture(&gpu_record,&gpu_child,op,variant);
+            CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
+            rmgui_draw_command_t command=gpu_record.commands[0];
+            rmgui_target_blit_args_t args;
+            memcpy(&args,command.data,sizeof args);
+            memset(expected,0,sizeof expected);
+            rmgui_fb_t oracle={W,H,expected};
+            fixture_destination=&oracle;
+            fixture(&cpu_record,&cpu_child,op,variant);
+            fixture_destination=NULL;
+            memset(sampled,0,sizeof sampled);
+            rmgui_fb_t image={W,H,sampled};
+            const rmgui_fb_t *input=(op==RMGUI_CMD_BLIT_MASKED ? variant==3 : variant>=2) ?
+                &opaque_source : &source;
+            int nearest=op==RMGUI_CMD_COMPOSITE && (variant==1 || variant==2);
+            if (!nearest) {
+                rmgui_fb_blit_filtered(&image,input,args.src,command.rect,command.clip);
+            } else {
+                for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
+                    int dx=x-command.rect.x,dy=y-command.rect.y;
+                    if (dx<0 || dy<0 || dx>=command.rect.w || dy>=command.rect.h) continue;
+                    int sx=args.src.x+dx*args.src.w/command.rect.w;
+                    int sy=args.src.y+dy*args.src.h/command.rect.h;
+                    memcpy(sampled+((size_t)y*W+(size_t)x)*4,
+                        input->pixels+((size_t)sy*(size_t)input->width+(size_t)sx)*4,4);
+                }
+            }
+            CHECK(rmgui_replay_prepare(replay,&gpu_record.stream,
+                &(rmgui_replay_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_OK);
+            for (size_t i=0;i<replay->draw_count;++i) replay->draws[i].blend=REPLAY_REPLACE;
+            source_output_mode=1;
+            CHECK(consume_output(replay)==RMGUI_REPLAY_OK);
+            source_output_mode=0;
+            unsigned maximum=0;
+            size_t sum=0,covered=0;
+            for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
+                size_t offset=((size_t)y*W+(size_t)x)*4;
+                const unsigned char *a=actual+((size_t)(H-1-y)*W+(size_t)x)*4;
+                unsigned delta=(unsigned)abs((int)a[3]-expected[offset+3]);
+                if (delta>maximum) maximum=delta;
+                sum+=delta;
+                if (expected[offset+3]) {
+                    ++covered;
+                    const unsigned char *ink=(const unsigned char *)&args.tint;
+                    for (int c=0;c<3;++c) {
+                        unsigned channel=((unsigned)sampled[offset+(size_t)c]*ink[c]+127)/255;
+                        delta=(unsigned)abs((int)a[c]-(int)channel);
+                        if (delta>maximum) maximum=delta;
+                        sum+=delta;
+                    }
+                }
+            }
+            char name[96];
+            (void)snprintf(name,sizeof name,"source/%s/%d",class_names[op],variant);
+            printf("SOURCE %s max=%u mean=%.8f covered_pixels=%zu blend=REPLACE "
+                "rgb_scope=nonzero-alpha oracle=CPU-filter-and-integer-tint\n",
+                name,maximum,(double)sum/(W*H+3*covered),covered);
+            result(name,maximum==0 && sum==0);
+        }
+    }
+}
+
+static void polygon_payload_controls(void)
+{
+    static const rmgui_draw_point_t triangle[]={
+        {65536,65536},{8*65536,65536},{65536,8*65536}};
+    for (int variant=2;variant<13;++variant) {
+        fixture(&cpu_record,&cpu_child,RMGUI_CMD_AA_POLYGON,variant);
+        fixture(&gpu_record,&gpu_child,RMGUI_CMD_AA_POLYGON,variant);
+        rmgui_target_array_args_t args;
+        memcpy(&args,gpu_record.commands[0].data,sizeof args);
+        for (int i=0;i<args.count;++i)
+            memcpy(gpu_record.payload.bytes+args.offset+(size_t)i*sizeof triangle[0],
+                &triangle[i<2 ? i : 2],sizeof triangle[0]);
+        char name[96];
+        (void)snprintf(name,sizeof name,"negative/polygon-payload/%d",variant);
+        printf("CONTROL polygon_fixture=%d control=replace-geometry expected_comparison=FAIL\n",variant);
+        result(name,compare_records(name)==0);
     }
 }
 
@@ -1009,11 +1199,11 @@ static void validation_cases(void)
 {
     static const char *const names[] = {"unsealed-stream", "command-count-over-capacity",
         "payload-offset-out-of-bounds", "pinned-rgba-changed", "glyph-width-exceeds-atlas-gutter",
-        "polygon-over-16-vertices", "filtered-downsample-over-7x",
+        "polygon-payload-out-of-bounds", "filtered-downsample-over-7x",
         "glyph-height-exceeds-atlas-gutter", "sealed-child-width-changed"};
     static const rmgui_replay_result_t expected_codes[] = {RMGUI_REPLAY_STATE,
         RMGUI_REPLAY_INVALID, RMGUI_REPLAY_INVALID, RMGUI_REPLAY_CHANGED,
-        RMGUI_REPLAY_GLYPH_TOO_LARGE, RMGUI_REPLAY_REFUSED, RMGUI_REPLAY_REFUSED,
+        RMGUI_REPLAY_GLYPH_TOO_LARGE, RMGUI_REPLAY_INVALID, RMGUI_REPLAY_REFUSED,
         RMGUI_REPLAY_GLYPH_TOO_LARGE, RMGUI_REPLAY_CHANGED};
     for (size_t test = 0; test < sizeof names / sizeof *names; ++test) {
         rmgui_target_t t = reset(&gpu_record, W, H);
@@ -1040,6 +1230,11 @@ static void validation_cases(void)
                     (10 + i / 5 * 3) * 65536};
             rmgui_draw_aa_polygon_to(&t, (rmgui_rect_t){0, 0, W, H}, points, 17,
                 color, (rmgui_draw_mode_t)0);
+            rmgui_draw_command_t *c = &gpu_record.commands[gpu_record.stream.command_count - 1];
+            rmgui_target_array_args_t args;
+            memcpy(&args, c->data, sizeof args);
+            args.offset = UINT32_MAX;
+            memcpy(c->data, &args, sizeof args);
         }
         if (test == 6)
             rmgui_fb_blit_filtered_to(&t, &source, (rmgui_rect_t){0, 0, 8, 7},
@@ -1349,6 +1544,9 @@ int main(void)
     }
     printf("REGISTRY registered=%u expected=%u\n", (unsigned)RMGUI_CMD_COUNT, (unsigned)RMGUI_CMD_COUNT);
     command_classes();
+    source_output_tests();
+    image_source_output_tests();
+    polygon_payload_controls();
     negative_controls();
     persistent_glyph_slot();
     cancelled_glyph_residency();

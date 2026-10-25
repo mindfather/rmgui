@@ -191,7 +191,10 @@ rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out, const rmgui_repl
     g->layers = calloc(d->resources, sizeof *g->layers);
     g->uploads = calloc(d->resources, sizeof *g->uploads);
     g->work = calloc(d->instances, sizeof *g->work);
-    g->polygon_pixels = calloc(((d->instances + 63) / 64) * 1024 * 4, sizeof(float));
+    g->polygon_capacity = d->upload_bytes / sizeof(rmgui_draw_point_t) + 4 * d->instances;
+    g->polygon_capacity = (g->polygon_capacity + 1023) / 1024 * 1024;
+    if (g->polygon_capacity > (size_t)1 << 24) goto fail;
+    g->polygon_pixels = calloc(g->polygon_capacity * 4, sizeof(float));
     if (!g->draws || !g->vertices || !g->textures || !g->glyphs || !g->upload ||
         !g->resource_map || !g->layers || !g->uploads || !g->resident_glyphs ||
         !g->image_slots || !g->layer_slots ||

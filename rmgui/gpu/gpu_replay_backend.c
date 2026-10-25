@@ -91,7 +91,7 @@ rmgui_replay_result_t rmgui__replay_backend_create(rmgui_replay_t *r)
     sg_pixelformat_info rgba=sg_query_pixelformat(SG_PIXELFORMAT_RGBA8);
     sg_pixelformat_info r8=sg_query_pixelformat(SG_PIXELFORMAT_R8);
     sg_pixelformat_info parameters=sg_query_pixelformat(SG_PIXELFORMAT_RGBA32F);
-    int rows=(int)((r->desc.instances+63)/64);
+    int rows=(int)(r->polygon_capacity/1024);
     if (limits.max_vertex_attrs<10 || limits.max_texture_bindings_per_stage<3 ||
         limits.max_image_size_2d<1024 || rows>limits.max_image_size_2d ||
         !rgba.render || !rgba.blend || !rgba.sample || !rgba.filter ||
@@ -109,7 +109,7 @@ rmgui_replay_result_t rmgui__replay_backend_create(rmgui_replay_t *r)
         .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
     r->polygon_view=sg_make_view(&(sg_view_desc){.texture.image=r->polygon_image});
     r->polygon_staging=sg_make_buffer(&(sg_buffer_desc){
-        .size=(size_t)rows*1024*4*sizeof(float),
+        .size=r->polygon_capacity*4*sizeof(float),
         .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
     for (int i=0;i<2;++i) r->samplers[i]=sg_make_sampler(&(sg_sampler_desc){
         .min_filter=i ? SG_FILTER_LINEAR : SG_FILTER_NEAREST,
@@ -131,19 +131,6 @@ static int texture_valid(const rmgui_replay_t *r, unsigned index)
         sg_query_image_state(t->image)==SG_RESOURCESTATE_VALID;
 }
 
-static float polygon_orientation(const replay_draw_t *d)
-{
-    for (int i=0;i<d->polygon_count;++i) {
-        int j=(i+1)%d->polygon_count, k=(i+2)%d->polygon_count;
-        double ax=d->polygon[2*j]-(double)d->polygon[2*i];
-        double ay=d->polygon[2*j+1]-(double)d->polygon[2*i+1];
-        double bx=d->polygon[2*k]-(double)d->polygon[2*j];
-        double by=d->polygon[2*k+1]-(double)d->polygon[2*j+1];
-        double turn=ax*by-ay*bx;
-        if (turn!=0.0) return turn>0.0 ? 1.0f : -1.0f;
-    }
-    return 0.0f;
-}
 
 rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
 {
@@ -152,7 +139,7 @@ rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
         const replay_draw_t *d=&r->draws[i];
         if (d->hooks && d->hooks->consume) continue;
         if (d->kind>REPLAY_SHADE || d->blend>REPLAY_PREMULTIPLIED ||
-            d->linear<0 || d->linear>1 || d->polygon_count<0 || d->polygon_count>16)
+            d->linear<0 || d->linear>1 || d->polygon_count<0)
             return RMGUI_REPLAY_INVALID;
         if (!texture_valid(r,d->texture) ||
             (d->mask!=UINT_MAX && !texture_valid(r,d->mask))) return RMGUI_REPLAY_BACKEND;
@@ -174,27 +161,39 @@ rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
         v->mask_info[2]=mask->v_up ? (float)mask->allocated_height : 0.0f;
         v->mask_info[3]=d->mask!=UINT_MAX ? 1.0f : 0.0f;
         if (d->polygon_count) {
-            size_t slot=r->polygon_count++;
+            size_t slot=r->polygon_count;
+            if ((size_t)d->polygon_count > r->polygon_capacity-slot)
+                return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+            r->polygon_count+=(size_t)d->polygon_count;
             v->config[3]=(float)slot;
-            float *pixels=r->polygon_pixels+slot*64;
+            float *pixels=r->polygon_pixels+slot*4;
             for (int j=0;j<d->polygon_count;++j) {
-                pixels[j*4]=d->polygon[j*2]; pixels[j*4+1]=d->polygon[j*2+1];
+                if (d->polygon) {
+                    rmgui_draw_point_t p;
+                    memcpy(&p,d->polygon+(size_t)j*sizeof p,sizeof p);
+                    int64_t x=(int64_t)p.x_q16+128,y=(int64_t)p.y_q16+128;
+                    pixels[j*4]=(float)(x>=0 ? x/256 : -((-x+255)/256));
+                    pixels[j*4+1]=(float)(y>=0 ? y/256 : -((-y+255)/256));
+                } else {
+                    pixels[j*4]=(float)d->corners[j*2];
+                    pixels[j*4+1]=(float)d->corners[j*2+1];
+                }
             }
-            pixels[2]=polygon_orientation(d);
+            pixels[2]=(float)d->polygon_orientation;
         }
     }
     if (r->draw_count) sg_write_buffer_transient(&(sg_write_buffer_desc){
         .src.data={r->vertices,r->draw_count*sizeof *r->vertices},.dst.buffer=r->instances});
     if (r->polygon_count) {
-        size_t rows=(r->polygon_count+63)/64;
-        size_t columns=r->polygon_count<64 ? r->polygon_count : 64;
-        r->polygon_upload_bytes=rows*columns*64*sizeof(float);
+        size_t rows=(r->polygon_count+1023)/1024;
+        size_t columns=rows==1 ? r->polygon_count : 1024;
+        r->polygon_upload_bytes=rows*columns*4*sizeof(float);
         sg_write_buffer_transient(&(sg_write_buffer_desc){
             .src.data={r->polygon_pixels,r->polygon_upload_bytes},.dst.buffer=r->polygon_staging});
         sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
-            .src={.buffer=r->polygon_staging,.bytes_per_row=(int)(columns*64*sizeof(float)),
+            .src={.buffer=r->polygon_staging,.bytes_per_row=(int)(columns*4*sizeof(float)),
                 .bytes_per_slice=(int)r->polygon_upload_bytes},
-            .dst.image=r->polygon_image,.size={.width=(int)columns*16,.height=(int)rows,.num_slices=1}});
+            .dst.image=r->polygon_image,.size={.width=(int)columns,.height=(int)rows,.num_slices=1}});
     }
     return RMGUI_REPLAY_OK;
 }
