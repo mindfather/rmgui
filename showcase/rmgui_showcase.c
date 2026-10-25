@@ -426,12 +426,25 @@ int group_count_of(int page)
 int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out)
 {
+    int result;
     if (g.assets.bound)
-        return SHOW(rmgui_style_resolve_with_skins)(
+        result = SHOW(rmgui_style_resolve_with_skins)(
             &g.style, &g.assets.binding, class_id, states, SHEET_FONT_PX,
             g.scale_percent, out);
-    return SHOW(rmgui_style_resolve)(&g.style, class_id, states, SHEET_FONT_PX,
-                                     g.scale_percent, out);
+    else
+        result = SHOW(rmgui_style_resolve)(&g.style, class_id, states, SHEET_FONT_PX,
+                                          g.scale_percent, out);
+    if (result == 0 && g.skin != 0) {
+        out->text_disabled = g.style.colors.text_muted;
+        if (class_id == RMGUI_STYLE_CLASS_TAB && (states & RMGUI_STYLE_STATE_SELECTED))
+            out->text = g.style.colors.accent;
+        if (states & RMGUI_STYLE_STATE_DISABLED) {
+            out->text = out->text_disabled;
+            out->chevron = out->text_disabled;
+            out->mark = out->text_disabled;
+        }
+    }
+    return result;
 }
 
 /* ----------------------------------------------------- the emitted values */

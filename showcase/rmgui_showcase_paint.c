@@ -362,17 +362,8 @@ void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
     SHOW(rmgui_scroll_paint_styled)(&g.fb, scroll, clip, &rs);
 }
 
-/*
- * The status band: which declaration is installed, how many edits produced
- * it and the verdict of the last export, wrapped over the rows the band has
- * above its tail; the refused install, if any; and the input line on the last
- * row. A failed round trip or a refused install is filled with a loud host
- * colour first — this band is the page's own chrome, not a styled specimen,
- * which is why it is the one rect painted from a literal colour (the same
- * licence rmgui_scroll_paint takes). The fill is dark, so its text is the
- * lighter of the declaration's text and background colours: legible on it
- * under either a dark or a light scheme.
- */
+/* The status band's text follows the scheme. Unskinned error frames retain
+ * their diagnostic fill; skinned errors use the scheme's pressed surface. */
 static void paint_status(const rmgui_layout_snapshot_node_t *node,
                          const rmgui_style_snapshot_t *style)
 {
@@ -395,8 +386,11 @@ static void paint_status(const rmgui_layout_snapshot_node_t *node,
         if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                                  RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                  node->rect, node->clip) != 1)
-            rmgui_draw_fill_rect(&g.fb, node->rect, (rmgui_color_t){150, 36, 44, 255});
-        if (luma(backdrop(style)) > luma(text)) {
+            rmgui_draw_fill_rect(&g.fb, g.skin != 0 ?
+                                 rmgui_rect_intersect(node->rect, node->clip) : node->rect,
+                                 g.skin != 0 ? style->colors.pressed :
+                                     (rmgui_color_t){150, 36, 44, 255});
+        if (g.skin == 0 && luma(backdrop(style)) > luma(text)) {
             text = backdrop(style);
             dim = text;
         }
