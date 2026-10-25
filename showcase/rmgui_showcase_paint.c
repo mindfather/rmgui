@@ -1107,6 +1107,26 @@ static void damage_settle(const rmgui_layout_snapshot_t *s)
     g.damage_full = 0;
 }
 
+static rmgui_draw_stream_t *presenter_stream;
+
+void rmgui_showcase_record_presenter(rmgui_draw_stream_t *stream)
+{
+    if (presenter_stream != NULL)
+        rmgui_target_discard(presenter_stream);
+    presenter_stream = stream;
+    damage_full();
+}
+
+static void record_presenter_frame(void)
+{
+    rmgui_target_t target;
+    rmgui_target_discard(presenter_stream);
+    target = rmgui_target_record(presenter_stream, g.fb.width, g.fb.height);
+    if (rmgui_showcase_target_prepare(&target) == 0)
+        showcase_target_record(&target);
+    (void)rmgui_target_finish(presenter_stream);
+}
+
 void paint_whole(const rmgui_style_snapshot_t *style)
 {
     rmgui_target_t cpu_target = rmgui_target_cpu(&g.fb);
@@ -1115,7 +1135,10 @@ void paint_whole(const rmgui_style_snapshot_t *style)
 
     rmgui_rect_t anim;
 
-    paint_nodes(target, prepare, style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    if (presenter_stream != NULL)
+        record_presenter_frame();
+    else
+        paint_nodes(target, prepare, style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     anim_frame_done();
     (void)anim_damage_take(&anim);
     ++g.paint_generation;
@@ -1144,6 +1167,16 @@ void paint_frame(const rmgui_style_snapshot_t *style)
     if (!whole && rect_empty_of(damage)) {
         damage_settle(snapshot);
         g.frame_damage = (rmgui_rect_t){0, 0, 0, 0};
+        return;
+    }
+    if (presenter_stream != NULL) {
+        record_presenter_frame();
+        anim_frame_done();
+        (void)anim_damage_take(&anim);
+        ++g.paint_generation;
+        damage_settle(snapshot);
+        g.frame_damage = whole ? sheet : damage;
+        g.presented = join(g.presented, g.frame_damage);
         return;
     }
     if (!whole) {

@@ -25,6 +25,8 @@ typedef struct {
     int32_t corners[8];
     int polygon_orientation;
     const struct replay_op_hooks *hooks;
+    unsigned opcode;
+    size_t command_index;
 } replay_draw_t;
 /* Prepared texture; R8 coverage and RGBA8 pictures use a single texture view. */
 typedef struct {
@@ -144,11 +146,21 @@ struct rmgui_replay {
     rmgui_replay_prepare_desc_t frame;
     const replay_op_hooks_t *destination_hooks;
     replay_texture_t *image_slots, *layer_slots;
+    rmgui_replay_status_t status;
+    const rmgui_draw_stream_t *status_stream;
+    size_t status_resource;
 };
 /* Return this opcode family's create-time state; op is a validated opcode. */
 static inline void *rmgui__replay_family_state(rmgui_replay_t *g, unsigned op)
 {
     return g->family_state[op];
+}
+/* Annotate the exact exhausted storage without changing the existing result. */
+static inline rmgui_replay_result_t rmgui__replay_capacity(rmgui_replay_t *g,
+    rmgui_replay_capacity_t capacity, rmgui_replay_result_t result)
+{
+    g->status.capacity=capacity;
+    return result;
 }
 /* Initialize GPU resources outside passes. */
 rmgui_replay_result_t rmgui__replay_backend_create(rmgui_replay_t *);

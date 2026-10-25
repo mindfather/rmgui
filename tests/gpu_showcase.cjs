@@ -3,13 +3,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {spawn} = require('node:child_process');
 const assert = require('node:assert/strict');
-const [site, chromium, header] = process.argv.slice(2);
-const root = '/tmp/GpuShowcase';
+const [site, chromium, header, toleranceHeader] = process.argv.slice(2);
+// One run directory holds all scratch: logs, failure receipts, selected
+// screenshots and contact sheets. Chromium profiles are removed at exit.
+const root = '/tmp/show-replay';
 fs.mkdirSync(root, {recursive: true});
-const work = fs.mkdtempSync(path.join(root, 'parity-'));
+const work = fs.mkdtempSync(path.join(root, 'run-'));
+const sheets = path.join(work, 'sheets');
+fs.mkdirSync(sheets);
 const declarations = [...fs.readFileSync(header, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(
   /(?:^|\n)\s*([\w\s*]+?)\s*\b(rmgui_showcase_\w+)\s*\(([^)]*)\)\s*;/g
 )].map(([, result, name, args]) => ({result: result.trim(), name, args: args.trim()}));
@@ -17,6 +22,150 @@ assert(declarations.length > 100, 'cannot enumerate showcase header exports');
 const labels = 'BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY PROGRESS SKINS KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT TASKBAR'.split(' ');
 const captures = new Set('BUTTON TEXT_FIELD WINDOW CHARTS DOCKING IMAGES TEXT ABOUT TASKBAR'.split(' '));
 const failures = [];
+function check(condition, message) { assert(condition, message); }
+function same(a, b, message) { assert.deepEqual(a, b, message); }
+// Rows of the shared native table, indexed exactly as tests/gpu_replay_tolerances.h:
+// RMGUI_CMD ops first, then TOL_PAINTER..TOL_EXACT. The GPU host's class map uses these indices.
+const tolerance = (() => {
+  const text = fs.readFileSync(toleranceHeader, 'utf8');
+  const table = /tolerances\[\]\s*=\s*\{([\s\S]*?)\n\};/.exec(text);
+  const extra = /enum\s*\{\s*(TOL_PAINTER\s*=\s*RMGUI_CMD_COUNT[^}]*)\}/.exec(text);
+  check(table && extra, 'cannot parse shared GPU replay tolerance header');
+  const rows = [...table[1].matchAll(/\{\s*(\d+)\s*,\s*([\d.]+)\s*\}\s*,\s*\/\*\s*([^*]*?)\s*\*\//g)]
+    .map(([, maximum, mean, name]) => ({maximum: +maximum, mean: +mean, name: name.split(/[,:]/)[0].trim()}));
+  const names = extra[1].split(',').map(name => /\w+/.exec(name)[0]);
+  check(rows.length <= 64 && names[names.length - 1] === 'TOL_EXACT' && rows.length > names.length &&
+    rows[0].name === 'replace' && rows[0].maximum === 0 && rows[0].mean === 0,
+    'shared tolerance table does not match its class enum');
+  return {rows};
+})();
+/* Per-pixel bound from the oracle recording's class set: every command that
+ * touched the pixel since the last opaque rectangular overwrite. Exact-only
+ * regions stay exact; overlapping classes never gain a wider blanket bound. */
+function setTolerance(lo, hi) {
+  const members = [];
+  for (let i = 0; i < 64; ++i) if (((i < 32 ? lo >>> i : hi >>> (i - 32)) & 1) !== 0) members.push(i);
+  check(members.every(i => i < tolerance.rows.length), `replay class set ${lo},${hi} names an unknown tolerance class`);
+  if (!members.length) return {name: 'uncovered', members, limitMax: 0, limitMean: 0};
+  let limitMax = 0, limitMean = 0;
+  for (const i of members) {
+    limitMax = Math.max(limitMax, tolerance.rows[i].maximum);
+    limitMean = Math.max(limitMean, tolerance.rows[i].mean);
+  }
+  return {name: members.map(i => tolerance.rows[i].name).join('+'), members, limitMax, limitMean};
+}
+/* Class-aware CPU/GPU comparison outside takeover masks. Each class region's
+ * mean is its channel-error sum divided by its own covered channels.
+ * status: 0 equal, 1 within bound, 2 exceeding, 3 masked. */
+function classParity(cpu, gpu, classes, mask) {
+  same([classes.width, classes.height], [cpu.width, cpu.height], 'replay class map does not cover the canvas');
+  const sets = classes.sets.map(([lo, hi]) => ({...setTolerance(lo, hi), pixels: 0, exceeding: 0, max: [0, 0, 0, 0], sum: 0, first: ''}));
+  const status = new Uint8Array(cpu.width * cpu.height);
+  let maximum = 0;
+  for (let p = 0; p < status.length; ++p) {
+    if (mask[p]) { status[p] = 3; continue; }
+    const k = classes.index[p];
+    check(k < sets.length, `replay class index ${k} outside its class table at pixel ${p}`);
+    const s = sets[k];
+    let delta = 0;
+    ++s.pixels;
+    for (let c = 0; c < 4; ++c) {
+      const d = Math.abs(cpu.rgba[p*4+c] - gpu.rgba[p*4+c]);
+      s.max[c] = Math.max(s.max[c], d); s.sum += d; delta = Math.max(delta, d);
+    }
+    maximum = Math.max(maximum, delta);
+    if (delta > s.limitMax) {
+      status[p] = 2;
+      if (!s.exceeding++) s.first = `${p % cpu.width},${Math.floor(p / cpu.width)} CPU=${[...cpu.rgba.subarray(p*4, p*4+4)]} GPU=${[...gpu.rgba.subarray(p*4, p*4+4)]}`;
+    } else if (delta) status[p] = 1;
+  }
+  const used = sets.filter(s => s.pixels).map(({sum, ...s}) =>
+    ({...s, mean: sum / (s.pixels * 4), ok: !s.exceeding && sum / (s.pixels * 4) <= s.limitMean}));
+  return {ok: used.every(s => s.ok), sets: used, status, maximum};
+}
+function parityFailure(label, parity) {
+  return `${label}: replay class parity failed: ` + parity.sets.filter(s => !s.ok).map(s =>
+    `class=${s.name} pixels=${s.pixels} exceeding=${s.exceeding} max_rgba=${s.max} limit_max=${s.limitMax} ` +
+    `mean=${s.mean.toFixed(6)} limit_mean=${s.limitMean} first=${s.first}`).join('; ');
+}
+function takeoverMask(width, height, regions) {
+  const mask = Buffer.alloc(width * height);
+  for (const r of regions) for (let y = r.y; y < r.y + r.h; ++y) mask.fill(1, y*width + r.x, y*width + r.x + r.w);
+  return mask;
+}
+const crcTable = Array.from({length: 256}, (_, n) => {
+  for (let k = 0; k < 8; ++k) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = crcTable[(c ^ b) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function encodePNG(width, height, rgba) {
+  const raw = Buffer.alloc((width*4 + 1) * height);
+  for (let y = 0; y < height; ++y) rgba.copy(raw, y*(width*4 + 1) + 1, y*width*4, (y + 1)*width*4);
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(data.length + 12);
+    out.writeUInt32BE(data.length, 0); out.write(type, 4, 'ascii'); data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const THUMB = 4;
+function thumbnail(image) {
+  const width = Math.floor(image.width / THUMB), height = Math.floor(image.height / THUMB);
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let y = 0; y < height; ++y) for (let x = 0; x < width; ++x) for (let c = 0; c < 3; ++c) {
+    let sum = 0;
+    for (let dy = 0; dy < THUMB; ++dy) for (let dx = 0; dx < THUMB; ++dx)
+      sum += image.rgba[((y*THUMB + dy)*image.width + x*THUMB + dx)*4 + c];
+    rgba[(y*width + x)*4 + c] = Math.round(sum / (THUMB * THUMB));
+  }
+  return {width, height, rgba};
+}
+// Worst status per block: black equal, blue within class bound, red exceeding, olive masked takeover.
+const statusColors = [[0,0,0], [60,110,220], [255,40,40], [90,90,40]];
+function statusThumbnail(status, imageWidth, imageHeight) {
+  const width = Math.floor(imageWidth / THUMB), height = Math.floor(imageHeight / THUMB);
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let y = 0; y < height; ++y) for (let x = 0; x < width; ++x) {
+    let worst = 0;
+    for (let dy = 0; dy < THUMB; ++dy) for (let dx = 0; dx < THUMB; ++dx) {
+      const s = status[(y*THUMB + dy)*imageWidth + x*THUMB + dx];
+      if (s === 2 || (s > worst && worst !== 2)) worst = s;
+    }
+    for (let c = 0; c < 3; ++c) rgba[(y*width + x)*4 + c] = statusColors[worst][c];
+  }
+  return {width, height, rgba};
+}
+// One PNG plus a plain-text index naming each entry's grid cell and tile order.
+function writeSheet(name, entries, columns) {
+  check(entries.length, `empty contact sheet ${name}`);
+  const {width, height} = entries[0].tiles[0], tiles = entries[0].tiles.length, gap = 4;
+  const entryWidth = tiles*(width + gap) + gap, entryHeight = height + 2*gap;
+  const sheetWidth = columns * entryWidth, sheetHeight = Math.ceil(entries.length / columns) * entryHeight;
+  const rgba = Buffer.alloc(sheetWidth * sheetHeight * 4, 48);
+  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255;
+  entries.forEach((entry, n) => {
+    const ox = (n % columns)*entryWidth + gap, oy = Math.floor(n / columns)*entryHeight + gap;
+    check(entry.tiles.length === tiles, `${name} ${entry.label} tile count differs`);
+    entry.tiles.forEach((tile, k) => {
+      same([tile.width, tile.height], [width, height], `${name} ${entry.label} tile size differs`);
+      for (let y = 0; y < height; ++y)
+        tile.rgba.copy(rgba, ((oy + y)*sheetWidth + ox + k*(width + gap))*4, y*width*4, (y + 1)*width*4);
+    });
+  });
+  const file = path.join(sheets, name + '.png');
+  fs.writeFileSync(file, encodePNG(sheetWidth, sheetHeight, rgba));
+  fs.writeFileSync(path.join(sheets, name + '.txt'), entries.map((entry, n) =>
+    `${n} row=${Math.floor(n / columns)} column=${n % columns} ${entry.label} tiles=${entry.kinds}`).join('\n') + '\n');
+  console.log(`SHEET ${file}: ${entries.length} entries; tiles=${entries[0].kinds}`);
+}
 const features = new Map();
 const requiredFeatures = [...labels.map(label=>'page:'+label),
   'boot:shared-core-renderer','taskbar:bell-hover-drag','keyboard:text-shortcuts-clipboard',
@@ -32,11 +181,11 @@ const requiredFeatures = [...labels.map(label=>'page:'+label),
   'taskbar:unplated-skins',
   'taskbar:tray-geometry','taskbar:tray-actions','taskbar:tray-badge',
   'taskbar:tray-priority',
-  'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback'];
+  'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback',
+  'replay:default-none','replay:default-experience','replay:default-lion',
+  'replay:settings','replay:taskbar-hover-drag','replay:negative-drop','replay:negative-clip-shift'];
 const browsers = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-function check(condition, message) { assert(condition, message); }
-function same(a, b, message) { assert.deepEqual(a, b, message); }
 function record(name, evidence) {
   check(evidence.cpu && evidence.gpu, `unexercised JS feature ${name}`);
   features.set(name, evidence);
@@ -49,11 +198,12 @@ class Browser {
     this.fileChoosers=[];
     this.downloads=path.join(work,name+'-downloads');fs.mkdirSync(this.downloads);
     this.log = fs.openSync(path.join(work, `${name}-chromium.log`), 'w');
+    this.profile = path.join(work, name);
     this.process = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
       '--no-first-run', '--no-default-browser-check', '--remote-debugging-pipe',
       '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
       '--force-device-scale-factor=1', '--hide-scrollbars', '--window-size=1180,760',
-      `--user-data-dir=${path.join(work, name)}`, ...extra, 'about:blank'],
+      `--user-data-dir=${this.profile}`, ...extra, 'about:blank'],
     {stdio: ['ignore', this.log, this.log, 'pipe', 'pipe']});
     browsers.push(this);
     this.process.on('error', error => this.reject(error));
@@ -149,7 +299,15 @@ class Browser {
     }
     throw new Error(`showcase boot timeout ${url}`);
   }
-  close() { if (this.process.exitCode === null) this.process.kill('SIGTERM'); fs.closeSync(this.log); }
+  async close() {
+    if (this.process.exitCode === null && this.process.signalCode === null) {
+      const exited = new Promise(resolve => this.process.once('exit', resolve));
+      this.process.kill('SIGTERM');
+      await Promise.race([exited, delay(5000)]);
+    }
+    fs.closeSync(this.log);
+    fs.rmSync(this.profile, {recursive: true, force: true});
+  }
 }
 class Page {
   constructor(browser, session,target) { this.browser = browser; this.session = session;this.target=target; }
@@ -218,11 +376,13 @@ function installGate(api) {
     if (typeof fn !== 'function') throw new Error(`unwired exported API ${entry.name}`);
     if(!(entry.name in counts))throw new Error(`unwired boot export ${entry.name}`);
     if (/char\s*\*/.test(entry.result)) strings.add(entry.name);
-    roles[entry.name] = /_(init|shutdown|resize|frame|repaint|reset|export|select_\w+|assign_font|install_\w+|paste_text|variable_set|advance|seed|pointer_\w+|context_click|command|wheel|key|text|mesh_presenter|damage)$/.test(entry.name)
+    // Recording/target entry points take host-owned C streams; JS never drives them.
+    roles[entry.name] = /\brmgui_(draw_stream|target)_t\s*\*/.test(entry.args) ? 'host-presenter' :
+      /_(init|shutdown|resize|frame|repaint|reset|export|select_\w+|assign_font|install_\w+|paste_text|variable_set|advance|seed|pointer_\w+|context_click|command|wheel|key|text|mesh_presenter|damage)$/.test(entry.name)
       ? 'driver' : 'observer';
   }
   for(const name of Object.keys(counts))if(!api.some(entry=>entry.name===name)) {
-    if(!/^rmgui_showcase_gpu_(init|shutdown|present|info|diagnostic)$/.test(name))
+    if(!/^rmgui_showcase_gpu_(init|shutdown|present|info|diagnostic|control|inspect)$/.test(name))
       throw new Error(`unmapped exported showcase entry ${name}`);
     roles[name]='renderer-only';
   }
@@ -291,6 +451,16 @@ function installGate(api) {
       ['skin_name', call('skin_count')], ['font_name', 3], ['font_class_name', 3]]) {
       receipt[full(name)] = Array.from({length: n}, (_, i) => call(name, i));
     }
+    // CPU layer allocation and record-layer composition intentionally exercise
+    // different renderer APIs. Their instrumentation and sampled CPU pixels
+    // are renderer observations, not UI state; real canvases are class-checked.
+    const observations = {specimens: receipt[full('specimen_line')], exhibits: {}};
+    for (const name of ['exhibit_count', 'exhibit_line', 'exhibit_dropped']) {
+      observations.exhibits[name] = receipt[full(name)];
+      delete receipt[full(name)];
+    }
+    receipt[full('specimen_line')] = receipt[full('specimen_line')].map(line =>
+      line.replace(/ (?:painted|edge_painted)=[^ ]+/g, ''));
     const info=host.rendererInfo();
     if(info.renderer==='cpu') {
       const canvas=document.getElementById('rmgui-canvas'),base=call('pixels');
@@ -298,23 +468,27 @@ function installGate(api) {
       for(let i=0;i<image.length;++i)if(image[i]!==module.HEAPU8[base+i])
         throw new Error(`unwired CPU canvas presentation: channel ${i}, canvas=${image[i]}, core=${module.HEAPU8[base+i]}`);
     }
-    for(const region of info.regions||[]) {
-      function encodeTile(base,stride,x,y,w,h) {
-        let bytes='';
-        for(let row=0;row<h;++row)for(let column=0;column<w*4;++column)
-          bytes+=String.fromCharCode(module.HEAPU8[base+((y+row)*stride+x)*4+column]);
-        return btoa(bytes);
-      }
-      region.overlay=encodeTile(call('pixels'),call('width'),region.x,region.y,region.w,region.h);
-      region.underlay=encodeTile(region.underlayPixels,region.underlayWidth,
-        region.x-region.rect.x,region.y-region.rect.y,region.w,region.h);
-    }
-    return {receipt, info, counts: {...counts}, roles};
+    return {receipt, observations, info, counts: {...counts}, roles};
   }
-  window.__gate = {call, textCall, snapshot};
+  function base64(bytes) {
+    let text='';
+    for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));
+    return btoa(text);
+  }
+  // The GPU host's oracle class map for the last replayed frame (inspect mode only).
+  function classes() {
+    const info=host.rendererInfo(),map=info.classMap;
+    if(!info.replay||!map)throw new Error(`unwired replay class map ${JSON.stringify({replay:info.replay,error:info.frameError})}`);
+    return {width:map.width,height:map.height,sets:map.classes,
+      index:base64(module.HEAPU8.subarray(map.pixels,map.pixels+map.width*map.height*2)),info};
+  }
+  window.__gate = {call, textCall, snapshot, classes};
   call('shutdown');
   if (call('init', 1180, 760, 100) !== 0) throw new Error('test init failed');
-  call('mesh_presenter', host.rendererInfo().renderer === 'gpu' ? 1 : 0);
+  const gpu=host.rendererInfo().renderer === 'gpu';
+  call('mesh_presenter', gpu ? 1 : 0);
+  // gpu_inspect repaints once; the CPU page repaints too so paint generations stay equal.
+  if(gpu)module._rmgui_showcase_gpu_inspect(1); else call('repaint');
   call('seed', 12345); call('resize', 1180, 760, 100);
   call('damage', 0, 0, 0, 0);
   call('repaint'); host.render(0);
@@ -352,60 +526,64 @@ function decodePNG(bytes) {
   return {width, height, rgba};
 }
 const defaultMeshContrast = new Map();
+/* Replay has no mesh-free CPU underlay or post-mesh overlay: every bound here
+ * derives from the CPU-rasterised mesh capture and the GPU capture alone. */
 function boundedMesh(cpu, gpu, region, label) {
-  const {x,y,w,h} = region, max = [0,0,0], contrast = [0,0,0];
+  const {x,y,w,h} = region, max = [0,0,0], low = [255,255,255], high = [0,0,0];
   let sum = 0, interiorSum = 0, interiors = 0;
-  const underlay=Buffer.from(region.underlay,'base64'),overlay=Buffer.from(region.overlay,'base64');
-  check(underlay.length===w*h*4,'missing taskbar underlay evidence');
-  let intersection=0,union=0,occluded=0;
   for (let yy = y; yy < y+h; ++yy) for (let xx = x; xx < x+w; ++xx) {
     const p = (yy*cpu.width+xx)*4;
-    const local=((yy-y)*w+xx-x)*4;
-    const unoccluded=overlay[local+3]===0;
-    if(!unoccluded)++occluded;
-    const cpuInk=unoccluded&&[0,1,2].some(c=>Math.abs(cpu.rgba[p+c]-underlay[local+c])>8);
-    const gpuInk=unoccluded&&[0,1,2].some(c=>Math.abs(gpu.rgba[p+c]-underlay[local+c])>8);
-    if(cpuInk||gpuInk)++union;if(cpuInk&&gpuInk)++intersection;
-    let flat = cpuInk && xx >= x+2 && yy >= y+2 && xx < x+w-2 && yy < y+h-2;
+    let flat = xx >= x+2 && yy >= y+2 && xx < x+w-2 && yy < y+h-2;
     for (let dy=-2; flat && dy<=2; ++dy) for (let dx=-2; flat && dx<=2; ++dx) {
       const q = ((yy+dy)*cpu.width+xx+dx)*4;
-      if(overlay[(((yy+dy-y)*w)+(xx+dx-x))*4+3]!==0)flat=false;
       for (let c=0;c<3;++c) if (Math.abs(cpu.rgba[q+c]-cpu.rgba[p+c])>2) flat=false;
     }
     if (flat) ++interiors;
     for (let c=0;c<3;++c) {
       const delta=Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c]);
-      if(cpuInk)contrast[c]=Math.max(contrast[c],Math.abs(cpu.rgba[p+c]-underlay[local+c]));
+      low[c]=Math.min(low[c],cpu.rgba[p+c]); high[c]=Math.max(high[c],cpu.rgba[p+c]);
       max[c]=Math.max(max[c],delta); sum+=delta; if(flat)interiorSum+=delta;
     }
   }
+  const contrast=high.map((n,c)=>n-low[c]);
   const mae=sum/(w*h*3), interiorMae=interiors?interiorSum/(interiors*3):0;
   // Interpolate the module's 48/64/256 px bounds. TASKBAR zooms its camera
-  // from the oracle's 2.8 to 2.2; bound full-slot error and support loss by
-  // the corresponding projected-area ratio, without relaxing colour/interior.
+  // from the oracle's 2.8 to 2.2; bound full-slot error by the corresponding
+  // projected-area ratio, without relaxing colour/interior.
   const size=region.rect.w,small=Math.min(1,Math.max(0,(size-48)/16));
   const large=Math.min(1,Math.max(0,(size-64)/192)),area=(2.8/2.2)**2;
   const limit=(size<=64?8.5+(6.3-8.5)*small:6.3+(2.0-6.3)*large)*area;
-  const referenceIoU=size<=64?0.90+(0.925-0.90)*small:0.925+(0.975-0.925)*large;
-  const minimumIoU=1-(1-referenceIoU)*area;
-  const iou=union?intersection/union:0,supportLoss=(union-intersection)/(w*h);
-  // Occlusion can remove all agreeing interior pixels while leaving an edge:
-  // bound remaining disagreement against the full slot, not that tiny remnant.
-  const supportOK=occluded?supportLoss<=1-minimumIoU:iou>=minimumIoU;
   const maxLimit=[205,200,215];
-  const skinCase=/^TASKBAR-default-(none|bevel-classic|flat-hairline|pixel-retro|experience|lion)-\d+$/.exec(label);
-  const contrastKey=`${region.icon}:${size}`;
+  const skinCase=/^TASKBAR-default-(none|bevel-classic|flat-hairline|pixel-retro|experience|lion)-(\d+|page|hover|drag)$/.exec(label);
+  // Plated skins scale colour bounds by CPU slot contrast against unplated `none` in the same phase.
+  const contrastKey=`${skinCase&&/^\d+$/.test(skinCase[2])?'size':skinCase?.[2]}:${region.icon}:${size}`;
   if(skinCase && skinCase[1]==='none')defaultMeshContrast.set(contrastKey,contrast);
   if(skinCase && skinCase[1]!=='none') {
     const reference=defaultMeshContrast.get(contrastKey);
     check(reference && reference.every(n=>n>0),`${label} missing none/default contrast oracle`);
     for(let c=0;c<3;++c)maxLimit[c]=Math.min(255,Math.ceil(maxLimit[c]*Math.max(1,contrast[c]/reference[c])));
   }
-  check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
-    `TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
-  return {max, maxLimit, contrast, mae, interiorMae, interiors, limit,iou,minimumIoU,occluded,supportLoss};
+  check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1,
+    `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels`);
+  return {max, maxLimit, contrast, mae, interiorMae, interiors, limit};
 }
-function compareImages(cpuPNG, gpuPNG, label, info, scale) {
+/* The volumetric GPU orb has no CPU oracle inside its disc; outside the 1.05
+ * radius both captures show the same non-orb content. */
+function orbContainment(cpu, gpu, region, regions, label) {
+  let outside=0, escaped=0;
+  for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
+    const nx=2*(x+0.5-region.rect.x)/region.rect.w-1,ny=2*(y+0.5-region.rect.y)/region.rect.h-1;
+    if(nx*nx+ny*ny<=1.05*1.05||
+       regions.some(other=>other!==region&&x>=other.x&&y>=other.y&&x<other.x+other.w&&y<other.y+other.h))continue;
+    ++outside;
+    const p=(y*cpu.width+x)*4;
+    if([0,1,2,3].some(c=>Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c])>3))++escaped;
+  }
+  check(outside>=16&&escaped<=Math.max(4,outside*0.01),
+    `${label} GPU orb ink escaped its disc: ${escaped}/${outside} outside pixels differ from CPU by >3`);
+  return {outside, escaped};
+}
+function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=true) {
   const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
   same([cpu.width,cpu.height],[gpu.width,gpu.height],`${label} browser canvas size`);
   const regions=info.regions || [];
@@ -418,52 +596,16 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale) {
       r.w>0 && r.h>0 && r.w<=bound && r.h<=bound && r.x>=0 && r.y>=0 &&
       r.x+r.w<=cpu.width && r.y+r.h<=cpu.height, `${label} invalid takeover region ${JSON.stringify(r)}`);
     for(let y=r.y;y<r.y+r.h;++y)mask.fill(1,y*cpu.width+r.x,y*cpu.width+r.x+r.w);
-    const overlay=Buffer.from(r.overlay,'base64');
-    check(overlay.length===r.w*r.h*4,`${label} missing CPU overlay evidence`);
-    let protectedPixels=0;
-    for(let y=0;y<r.h;++y)for(let x=0;x<r.w;++x)if(overlay[(y*r.w+x)*4+3]===255) {
-      ++protectedPixels;
-      const p=((r.y+y)*cpu.width+r.x+x)*4;
-      for(let c=0;c<4;++c)check(Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c])<=1,
-        `${label} CPU badge/window overlay obscured at ${r.x+x},${r.y+y}`);
-    }
-    r.protectedOverlayPixels=protectedPixels;
+    if(!meshBounds)continue;
     if(r.kind==='mesh')r.metrics=boundedMesh(cpu,gpu,r,label);
-    else {
-      const underlay=Buffer.from(r.underlay,'base64');
-      check(underlay.length===r.w*r.h*4,`${label} missing orb underlay`);
-      function measureOrb(sample) {
-        let eligible=0,ink=0,outside=0;
-        for(let y=r.y;y<r.y+r.h;++y)for(let x=r.x;x<r.x+r.w;++x) {
-          const local=((y-r.y)*r.w+x-r.x)*4,p=(y*gpu.width+x)*4;
-          if(overlay[local+3]!==0||underlay[local+3]!==255||
-             regions.some(other=>other!==r&&x>=other.x&&y>=other.y&&x<other.x+other.w&&y<other.y+other.h))continue;
-          ++eligible;
-          if(![0,1,2].some(c=>Math.abs(sample(p,local,c)-underlay[local+c])>3))continue;
-          ++ink;
-          const nx=2*(x+0.5-r.rect.x)/r.rect.w-1,ny=2*(y+0.5-r.rect.y)/r.rect.h-1;
-          if(nx*nx+ny*ny>1.05*1.05)++outside;
-        }
-        return {eligible,ink,outside,coverage:eligible?ink/eligible:0};
-      }
-      const withinOrbBounds=m=>m.eligible>=32&&m.ink>=Math.max(16,m.eligible*0.05)&&m.coverage<=0.9&&m.outside<=Math.max(4,m.ink*0.01);
-      const actual=measureOrb((p,local,c)=>gpu.rgba[p+c]);
-      const blank=measureOrb((p,local,c)=>underlay[local+c]);
-      check(blank.ink===0&&!withinOrbBounds(blank),`${label} orb bounds accept the missing-draw counterfactual`);
-      check(withinOrbBounds(actual),`${label} GPU orb lacks bounded visible ink above its underlay: ${JSON.stringify(actual)}`);
-      r.oracle='none (volumetric GPU orb); bounded underlay-relative ink, missing-draw counterfactual rejected';
-      r.inkMetrics=actual;r.blankCounterfactual=blank;
-    }
+    else r.containment=orbContainment(cpu,gpu,r,regions,label);
   }
-  let maximum=0, changed=0, compared=0, first='';
-  for(let i=0;i<cpu.width*cpu.height;++i)if(!mask[i])for(let c=0;c<4;++c) {
-    const d=Math.abs(cpu.rgba[i*4+c]-gpu.rgba[i*4+c]);maximum=Math.max(maximum,d);++compared;
-    if(d>1){++changed;if(!first)first=`${i%cpu.width},${Math.floor(i/cpu.width)} channel ${c} CPU=${cpu.rgba[i*4+c]} GPU=${gpu.rgba[i*4+c]}`;}
-  }
-  fs.appendFileSync(path.join(work,'pixels.jsonl'),JSON.stringify({label,maximum,changed,compared,regions})+'\n');
-  check(!changed, `${label} browser CPU/GPU >1 LSB: ${changed} channels, max=${maximum}, first=${first}`);
+  const parity=classParity(cpu,gpu,classes,mask);
+  fs.appendFileSync(path.join(work,'pixels.jsonl'),JSON.stringify({label,maximum:parity.maximum,classes:parity.sets,
+    regions})+'\n');
+  if (!parity.ok) failures.push(parityFailure(label,parity));
   if(label.startsWith('TASKBAR'))check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='orb'),`${label} missing mesh/orb takeover`);
-  return {maximum, regions};
+  return {maximum:parity.maximum, regions, parity, cpu, gpu};
 }
 
 function desktopRect(line,key) {
@@ -513,21 +655,6 @@ function vistaGeometry(state,size,scale,label) {
   }
   return {bar,orb,rows};
 }
-function protrusionInk(image,region,label) {
-  const underlay=Buffer.from(region.underlay,'base64'),overlay=Buffer.from(region.overlay,'base64');
-  let eligible=0,ink=0;
-  for(let y=Math.ceil(region.h*0.15);y<Math.floor(region.h*0.28);++y)
-    for(let x=Math.ceil(region.w*0.35);x<Math.floor(region.w*0.65);++x) {
-      const local=(y*region.w+x)*4,p=((region.y+y)*image.width+region.x+x)*4;
-      check(underlay[local+3]===255,`${label} no opaque content beneath protruding cap`);
-      check(overlay[local+3]===0,`${label} opaque window overlay occludes protruding orb`);
-      ++eligible;
-      if([0,1,2].some(c=>Math.abs(image.rgba[p+c]-underlay[local+c])>3))++ink;
-    }
-  check(eligible>16&&ink>=eligible*0.3,`${label} small/clipped/occluded orb cap: ${ink}/${eligible}`);
-  return {eligible,ink};
-}
-
 async function main() {
   const server=http.createServer((request,response)=>{
     const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname);
@@ -553,20 +680,73 @@ async function main() {
     }
     record('boot:shared-core-renderer',{cpu:'24-page CPU host',gpu:'24-page GPU host'});
     const each=async fn=>{for(const [name,page]of Object.entries(pages))await fn(page,name);};
-    const snapshots={};
-    async function checkpoint(label,save=false) {
+    const snapshots={},replayLabels=[],replayCounters=new Map(),resizeEvidence=[];
+    const receiptHash=state=>crypto.createHash('sha256').update(JSON.stringify(state.receipt)).digest('hex');
+    // Counters and the oracle class map of the GPU page's last replayed frame.
+    async function replayEvidence(label,mode=0) {
+      const evidence=await gpu.eval('__gate.classes()'),info=evidence.info;
+      check(info.replay===true,`${label}: GPU frame was not produced by rmgui_replay: ${info.frameError}`);
+      check(info.frameFailures===0,`${label}: ${info.frameFailures} GPU replay frame failures: ${info.frameError}`);
+      check(info.control&&info.control.mode===mode&&(mode===0||info.control.applied===true),
+        `${label}: replay control ${JSON.stringify(info.control)} is not mode ${mode}`);
+      // commands: root plus substreams; draws: every traced pass including meshes and the final copy.
+      const counters={commands:info.commands,draws:info.draws,instances:info.instances,
+        uploadBytes:info.uploadBytes,prepareMs:info.prepareMs,consumeMs:info.consumeMs,
+        imageAllocationBytes:info.imageAllocationBytes,imagePeakBytes:info.imagePeakBytes,resourceSlots:info.resourceSlots};
+      check(['commands','draws','instances'].every(key=>Number.isInteger(counters[key])&&counters[key]>0)&&
+        ['uploadBytes','imageAllocationBytes','imagePeakBytes','resourceSlots'].every(key=>Number.isInteger(counters[key])&&counters[key]>=0)&&
+        counters.imagePeakBytes>=counters.imageAllocationBytes&&
+        [counters.prepareMs,counters.consumeMs].every(ms=>Number.isFinite(ms)&&ms>=0),
+        `${label}: invalid replay counters ${JSON.stringify(counters)}`);
+      const bytes=Buffer.from(evidence.index,'base64'),index=new Uint16Array(evidence.width*evidence.height);
+      check(index.length>0&&bytes.length===index.length*2,`${label}: truncated replay class map`);
+      check(Array.isArray(evidence.sets)&&evidence.sets.length>0&&evidence.sets.length<=65536&&
+        evidence.sets.every(set=>set.length===2&&set.every(n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff)),
+        `${label}: malformed replay class table`);
+      for(let i=0;i<index.length;++i)index[i]=bytes.readUInt16LE(i*2);
+      fs.appendFileSync(path.join(work,'replay.jsonl'),JSON.stringify({label,mode,...counters,
+        control:info.control,timing:'SwiftShader software-only proxy'})+'\n');
+      return {counters,info,classes:{width:evidence.width,height:evidence.height,sets:evidence.sets,index}};
+    }
+    async function checkpoint(label,save=false,entries=null) {
       const a=await cpu.snapshot(), b=await gpu.snapshot();
-      fs.writeFileSync(path.join(work,label+'-cpu.json'),JSON.stringify(a.receipt,null,2)+'\n');
-      fs.writeFileSync(path.join(work,label+'-gpu.json'),JSON.stringify(b.receipt,null,2)+'\n');
+      // Receipts are kept only as failure evidence; hashes are printed on success.
+      if(JSON.stringify(a.receipt)!==JSON.stringify(b.receipt)) {
+        fs.writeFileSync(path.join(work,label+'-cpu.json'),JSON.stringify(a.receipt,null,2)+'\n');
+        fs.writeFileSync(path.join(work,label+'-gpu.json'),JSON.stringify(b.receipt,null,2)+'\n');
+      }
       same(a.receipt,b.receipt,`${label}: byte-identical core receipts`);
+      const hash=receiptHash(a);
+      same(receiptHash(b),hash,`${label}: CPU/GPU state receipt hashes`);
+      const replay=await replayEvidence(label);
+      check(replay.info.frames===b.info.frames,`${label}: class map and snapshot describe different GPU frames`);
       const cpuPNG=await cpu.png(),gpuPNG=await gpu.png();
       // Pixel comparisons use the actual canvas; visual evidence also includes
       // browser navigation and visible renderer/fallback disclosures.
-      if(save){fs.writeFileSync(path.join(root,label+'-cpu.png'),await cpu.screenshot());fs.writeFileSync(path.join(root,label+'-gpu.png'),await gpu.screenshot());}
+      if(save){fs.writeFileSync(path.join(work,label+'-cpu.png'),await cpu.screenshot());fs.writeFileSync(path.join(work,label+'-gpu.png'),await gpu.screenshot());}
       const scale=+/percent=(\d+)/.exec(b.receipt.rmgui_showcase_scale_line)[1];
-      const metrics=compareImages(cpuPNG,gpuPNG,label,b.info,scale);
+      let metrics;
+      try { metrics=compareImages(cpuPNG,gpuPNG,label,b.info,scale,replay.classes); }
+      catch(error) {
+        fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),cpuPNG);
+        fs.writeFileSync(path.join(work,label+'-gpu-canvas.png'),gpuPNG);
+        throw error;
+      }
+      if (!metrics.parity.ok) {
+        fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),cpuPNG);
+        fs.writeFileSync(path.join(work,label+'-gpu-canvas.png'),gpuPNG);
+        console.error(parityFailure(label,metrics.parity));
+      }
+      if(entries) {
+        entries.push({label,kinds:'cpu|gpu|class-status',tiles:[thumbnail(metrics.cpu),thumbnail(metrics.gpu),
+          statusThumbnail(metrics.parity.status,metrics.cpu.width,metrics.cpu.height)]});
+        replayLabels.push(label);
+      }
+      replayCounters.set(label,replay.counters);
       snapshots[label]={a,b};
-      console.log(`PASS ${label}: core receipts byte-identical; browser pixels max=${metrics.maximum} LSB; exceptions=${metrics.regions.length}`);
+      const c=replay.counters;
+      console.log(`${metrics.parity.ok ? 'PASS' : 'FAIL'} ${label}: receipts sha256=${hash} CPU=GPU; class sets=${metrics.parity.sets.length} max=${metrics.maximum} LSB; exceptions=${metrics.regions.length}`);
+      console.log(`REPLAY ${label} commands=${c.commands} draws=${c.draws} instances=${c.instances} uploadBytes=${c.uploadBytes} imageAllocationBytes=${c.imageAllocationBytes} imagePeakBytes=${c.imagePeakBytes} resourceSlots=${c.resourceSlots} prepareMs=${c.prepareMs.toFixed(3)} consumeMs=${c.consumeMs.toFixed(3)} timing=SwiftShader-software-only-proxy`);
       return {cpu:a,gpu:b};
     }
     async function deviceMetrics(width,height,scale) {
@@ -589,6 +769,18 @@ async function main() {
         check(new RegExp(`percent=${scale}(?: |$)`).test(await page.textCall('scale_line')),'device metrics UI scale mismatch');
         await page.render();
       });
+      // Resize may recreate fixed GPU storage; the following steady frame must not grow it.
+      const memory=()=>gpu.eval(`(()=>{const i=__rmguiShowcase.rendererInfo();return {imageAllocationBytes:i.imageAllocationBytes,imagePeakBytes:i.imagePeakBytes,resourceSlots:i.resourceSlots,heapBytes:__rmguiShowcase.module.HEAPU8.buffer.byteLength};})()`);
+      const resized=await memory();
+      await each(page=>page.render(16));
+      const steady=await memory();
+      same([steady.imageAllocationBytes,steady.resourceSlots,steady.heapBytes],
+        [resized.imageAllocationBytes,resized.resourceSlots,resized.heapBytes],
+        `DPR ${scale}% ${width}x${height}: steady GPU frame changed image/resource/heap storage`);
+      const row={width,height,scale,...steady};
+      resizeEvidence.push(row);
+      fs.appendFileSync(path.join(work,'resize-memory.jsonl'),JSON.stringify(row)+'\n');
+      console.log(`MEMORY DPR=${scale}% css=${width}x${height} imageAllocationBytes=${steady.imageAllocationBytes} imagePeakBytes=${steady.imagePeakBytes} resourceSlots=${steady.resourceSlots} HEAPU8.buffer.byteLength=${steady.heapBytes}`);
     }
     async function vistaOrbGate() {
       const evidence={cpu:[],gpu:[]};
@@ -618,9 +810,7 @@ async function main() {
           check(insideRect([x+Math.floor(d*.12),y+Math.floor(d*.08),Math.ceil(d*.55),Math.ceil(d*.21)],frame),
             `${label} ${name} window does not cover the protruding test area`);
           check(/drag=volume:/.test(geometry.rows[0]),`${label} ${name} window drag not held`);
-          const region=held.gpu.info.regions.find(r=>r.kind==='orb');
-          const ink=protrusionInk(decodePNG(await pages[name].png()),region,label+' '+name);
-          evidence[name].push({size,scale,orb:geometry.orb,ink});
+          evidence[name].push({size,scale,orb:geometry.orb});
         }
         await each(async(page,name)=>{
           await page.mouse('mouseReleased',points[name],'left',0);await page.render(1000);
@@ -646,6 +836,23 @@ async function main() {
         const hover=await checkpoint(label+'-hover',true);
         for(const name of ['cpu','gpu'])vistaGeometry(hover[name],size,scale,label+' hover '+name);
         check(hover.gpu.info.activity>0,`${label} protruding hover did not activate GPU orb`);
+        // Without a mesh-free underlay, priority is proven by motion: an animated
+        // orb cap drawn above the covering window changes between GPU frames.
+        const rows=hover.gpu.receipt.rmgui_showcase_desktop_line;
+        const volume=desktopRect(rows.find(row=>row.startsWith('window=volume ')),'frame');
+        const [ox,oy,d]=desktopRect(rows[0],'start');
+        const cap=[ox+Math.ceil(d*.35),oy+Math.ceil(d*.15),Math.floor(d*.3),Math.floor(d*.13)];
+        check(insideRect(cap,volume),`${label} hover: volume window no longer covers the protruding cap`);
+        const before=decodePNG(await gpu.png());
+        await each(page=>page.render(137));
+        const after=decodePNG(await gpu.png());
+        let moved=0;
+        for(let y=cap[1];y<cap[1]+cap[3];++y)for(let x=cap[0];x<cap[0]+cap[2];++x) {
+          const p=(y*after.width+x)*4;
+          if([0,1,2].some(c=>Math.abs(before.rgba[p+c]-after.rgba[p+c])>1))++moved;
+        }
+        check(moved>=8,`${label} GPU orb cap hidden under window or static: ${moved}/${cap[2]*cap[3]} cap pixels changed`);
+        evidence.gpu[evidence.gpu.length-1].capMotion=moved;
       }
       record('taskbar:vista-orb-geometry',evidence);
       record('taskbar:vista-orb-priority',evidence);
@@ -737,8 +944,6 @@ async function main() {
     }
     async function taskbarSkinsGate() {
       const skins=['none','bevel-classic','flat-hairline','pixel-retro','experience','lion'];
-      const out='/tmp/TrayIcons';
-      fs.mkdirSync(out,{recursive:true});
       const evidence={cpu:[],gpu:[]};
       for(const scheme of ['default','catppuccin-latte'])for(const skin of skins)for(const size of [48,56,64]) {
         await each(async page=>{
@@ -751,28 +956,21 @@ async function main() {
           await page.render(2000);
         });
         const label=`TASKBAR-${scheme}-${skin}-${size}`,state={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
+        if(JSON.stringify(state.cpu.receipt)!==JSON.stringify(state.gpu.receipt))
+          for(const name of ['cpu','gpu'])fs.writeFileSync(path.join(work,label+'-'+name+'.json'),JSON.stringify(state[name].receipt,null,2)+'\n');
         same(state.cpu.receipt,state.gpu.receipt,`${label} byte-identical core receipts`);
         same(state.cpu.receipt.rmgui_showcase_skin_name,skins,`${label} structural skin choices`);
+        const replay=await replayEvidence(label);
+        check(replay.info.frames===state.gpu.info.frames,`${label}: class map and snapshot describe different GPU frames`);
         vistaGeometry(state.cpu,size,100,label+' CPU');
         vistaGeometry(state.gpu,size,100,label+' GPU');
-        if(scheme==='default')compareImages(await cpu.png(),await gpu.png(),label,state.gpu.info,100);
-        const images={cpu:decodePNG(await cpu.png()),gpu:decodePNG(await gpu.png())};
-        same([images.cpu.width,images.cpu.height],[images.gpu.width,images.gpu.height],`${label} canvas size`);
-        const mask=Buffer.alloc(images.cpu.width*images.cpu.height);
-        for(const region of state.gpu.info.regions)
-          for(let y=region.y;y<region.y+region.h;++y)
-            mask.fill(1,y*images.cpu.width+region.x,y*images.cpu.width+region.x+region.w);
-        for(let p=0;p<mask.length;++p)if(!mask[p])
-          for(let c=0;c<4;++c)check(Math.abs(images.cpu.rgba[p*4+c]-images.gpu.rgba[p*4+c])<=1,
-            `${label} non-mesh chrome differs at pixel ${p}`);
+        // Every scheme gets class-aware chrome parity; mesh/orb bounds keep their default-scheme oracle.
+        compareImages(await cpu.png(),await gpu.png(),label,state.gpu.info,100,replay.classes,scheme==='default');
         check(state.gpu.info.regions.filter(r=>r.kind==='mesh').length===4,`${label} missing mesh slots`);
-        for(const [name,page]of Object.entries(pages)) {
-          fs.writeFileSync(path.join(out,label+'-'+name+'.png'),await page.screenshot());
-          fs.writeFileSync(path.join(work,label+'-'+name+'.json'),JSON.stringify(state[name].receipt,null,2)+'\n');
+        for(const name of ['cpu','gpu'])
           for(const region of state.gpu.info.regions.filter(r=>r.kind==='mesh'))
             evidence[name].push({scheme,skin,size,icon:region.icon,pixels:region.w*region.h});
-        }
-        console.log(`PASS ${label}: byte-identical receipts; exact non-mesh chrome${scheme==='default'?'; bounded mesh/orb parity':''}`);
+        console.log(`PASS ${label}: byte-identical receipts; class-aware non-mesh chrome${scheme==='default'?'; bounded mesh/orb parity':''}`);
       }
       await each(async page=>{
         await page.textCall('select_scheme','default');
@@ -795,6 +993,124 @@ async function main() {
       await checkpoint(label+'-idle');
       record(label==='TASKBAR'?'pacing:TASKBAR-idle':'pacing:idle',{cpu:true,gpu:true});
     }
+    // Hover the open bell window's tray icon, then drag its title onto the taskbar.
+    async function taskbarHoverDrag(prefix,entries=null) {
+      await each(async page=>{const p=await page.hot('taskbar-bell');await page.mouse('mouseMoved',p);await page.render(80);});
+      await checkpoint(prefix+'-hover',true,entries);
+      await each(async page=>{
+        const rows=await page.eval('__rmguiShowcase.hotspots()');
+        const line=rows.find(line=>/^hotspot=desk-title-/.test(line));
+        check(line,`${prefix} opened bell has no draggable window`);
+        const kind=/hotspot=([^ ]+)/.exec(line)[1],p=await page.hot(kind);
+        await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
+        const desktop=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_desktop_line(0))');
+        const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(desktop).slice(1).map(Number);
+        await page.mouse('mouseMoved',{x:p.x+34,y:bar[1]+Math.floor(bar[3]/2)},'left',1);
+        await page.render(160);
+      });
+      const dragged=await checkpoint(prefix+'-drag',true,entries);
+      for(const name of ['cpu','gpu']) {
+        const rows=dragged[name].receipt.rmgui_showcase_desktop_line;
+        const summary=rows[0],drag=/drag=([^: ]+):/.exec(summary);
+        check(drag,`${prefix} ${name} taskbar drag not held`);
+        const row=rows.find(line=>line.startsWith(`window=${drag[1]} `));
+        const frame=/frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(row).slice(1).map(Number);
+        const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
+        const area=/area=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
+        const scale=+/scale=(\d+)/.exec(row)[1],shadow=+/shadow=(\d+)/.exec(row)[1];
+        check(frame[1]+frame[3]===area[1]+area[3]&&frame[1]+frame[3]<=bar[1],
+          `${prefix} ${name} taskbar-bottom drag did not clamp the retained frame above the bar`);
+        const visualBottom=frame[1]+frame[3]/2+frame[3]*scale/131072;
+        check(scale>65536&&shadow>0&&visualBottom>bar[1],
+          `${prefix} ${name} taskbar-bottom drag did not lift visual/shadow into the taskbar`);
+        fs.appendFileSync(path.join(work,'taskbar-overlap.jsonl'),JSON.stringify({prefix,name,frame,bar,area,scale,shadow,visualBottom})+'\n');
+      }
+      await each(async page=>{await page.mouse('mouseReleased',{x:650,y:300},'left',0);await page.render(1000);});
+    }
+    async function selectStyle(skin) {
+      await each(async page=>{
+        await page.call('reset');
+        check(await page.textCall('select_scheme','default')===0,'default scheme refused');
+        check(await page.textCall('select_skin',skin)===0,`${skin} skin refused`);
+      });
+    }
+    // Every page, Settings and TASKBAR hover/drag under scheme default, per skin.
+    async function replayMatrix() {
+      for(const skin of ['none','experience','lion']) {
+        const suffix=`default-${skin}`,entries=[];
+        await selectStyle(skin);
+        for(let i=0;i<labels.length;++i) {
+          await each(async page=>{
+            check(await page.call('select_page',i)===0,`select ${labels[i]}`);
+            await page.call('pointer_leave');await page.render(2000);
+          });
+          await checkpoint(`${labels[i]}-${suffix}-page`,false,entries);
+        }
+        await each(async page=>{
+          await page.call('select_page',0);await page.call('pointer_leave');await page.render(1000);
+          await page.click('settings');await page.render(1000);
+        });
+        await checkpoint(`Settings-${suffix}`,true,entries);
+        await each(page=>page.click('settings-close'));
+        await each(async page=>{
+          await page.call('select_page',23);await page.render(2000);
+          await page.click('taskbar-bell');await page.render(80);
+        });
+        await taskbarHoverDrag(`TASKBAR-${suffix}`,entries);
+        writeSheet(`replay-${suffix}`,entries,2);
+        record(`replay:${suffix}`,{cpu:`${entries.length} CPU canvases`,gpu:`${entries.length} class-aware replay checkpoints`});
+      }
+      record('replay:settings',{cpu:'Settings open per skin',gpu:'class-aware replay parity per skin'});
+      record('replay:taskbar-hover-drag',{cpu:'bell hover and taskbar drag per skin',gpu:'class-aware replay parity plus mesh/orb bounds per skin'});
+    }
+    /* Negative controls mutate the actual recorded GPU stream only; the same
+     * comparator that passes the unmutated frame must reject both. */
+    async function controlGate() {
+      const entries=[],evidence={drop:[],clip:[]};
+      await selectStyle('none');
+      for(let i=0;i<labels.length;++i) {
+        const page=labels[i],tiles=[];
+        await each(async view=>{
+          check(await view.call('select_page',i)===0,`select ${page}`);
+          await view.call('pointer_leave');await view.render(2000);
+        });
+        await checkpoint(`${page}-control-normal`);
+        const cpuImage=decodePNG(await cpu.png());
+        for(const [mode,name] of [[1,'drop'],[2,'clip-shift']]) {
+          // gpu_control repaints the GPU core; the CPU page repaints in lockstep.
+          await gpu.eval(`__rmguiShowcase.gpuControl(${mode})`);await cpu.call('repaint');
+          await each(view=>view.render(0));
+          same((await gpu.snapshot()).receipt,(await cpu.snapshot()).receipt,`${page} ${name}: control changed core state`);
+          const {info,classes}=await replayEvidence(`${page}-control-${name}`,mode);
+          const gpuImage=decodePNG(await gpu.png());
+          const parity=classParity(cpuImage,gpuImage,classes,takeoverMask(gpuImage.width,gpuImage.height,info.regions||[]));
+          const exceeding=parity.sets.reduce((n,s)=>n+s.exceeding,0);
+          check(!parity.ok,`${page} ${name}: comparator accepted the recorded-stream negative control ${JSON.stringify(info.control)}`);
+          if(mode===1) {
+            const r=info.control.rect;
+            check(r&&r.w>0&&r.h>0,`${page} drop: no visible dropped command rect ${JSON.stringify(info.control)}`);
+            let inside=0;
+            for(let y=Math.max(0,r.y);y<Math.min(gpuImage.height,r.y+r.h);++y)
+              for(let x=Math.max(0,r.x);x<Math.min(gpuImage.width,r.x+r.w);++x)if(parity.status[y*gpuImage.width+x]===2)++inside;
+            check(inside>0,`${page} drop: rejection lies outside dropped command ${info.control.command} rect ${JSON.stringify(r)}`);
+          } else check(info.control.shifted>0,`${page} clip-shift: no recorded clip shifted ${JSON.stringify(info.control)}`);
+          const failing=parity.sets.filter(s=>!s.ok).map(s=>s.name);
+          evidence[mode===1?'drop':'clip'].push({page,control:info.control,exceeding,failing});
+          tiles.push(thumbnail(gpuImage),statusThumbnail(parity.status,gpuImage.width,gpuImage.height));
+          console.log(`PASS ${page} negative ${name}: comparator rejected ${exceeding} pixels; failing classes=${failing.join(',')}`);
+        }
+        await gpu.eval('__rmguiShowcase.gpuControl(0)');await cpu.call('repaint');
+        await each(view=>view.render(0));
+        await checkpoint(`${page}-control-restored`);
+        entries.push({label:page,kinds:'gpu-drop|drop-status|gpu-clip-shift|clip-status',tiles});
+      }
+      writeSheet('replay-negative-controls',entries,2);
+      record('replay:negative-drop',{cpu:'unchanged CPU oracle',gpu:evidence.drop});
+      record('replay:negative-clip-shift',{cpu:'unchanged CPU oracle',gpu:evidence.clip});
+    }
+    await replayMatrix();
+    await controlGate();
+    await selectStyle('none');
     const actions=['live-specimen','live-specimen','live-specimen','live-specimen','live-specimen','panel-tab',
       'desk-experience','menu-action','run','dock-tab-console','images-narrower','pane-bottom','modal-open',
       'progress-value','skins-theme','settings','draw-resize','page-view','layout-grow','shake','stage','drift','settings','taskbar-bell'];
@@ -812,37 +1128,7 @@ async function main() {
       if(label==='OVERLAY')await each(page=>page.key('Escape'));
       if(label==='KERNEL'||label==='ABOUT')await each(page=>page.click('settings-close'));
       if(label==='TASKBAR') {
-        await each(async page=>{const p=await page.hot('taskbar-bell');await page.mouse('mouseMoved',p);await page.render(80);});
-        await checkpoint('TASKBAR-hover',true);
-        await each(async page=>{
-          const rows=await page.eval('__rmguiShowcase.hotspots()');
-          const line=rows.find(line=>/^hotspot=desk-title-/.test(line));
-          check(line,'TASKBAR opened bell has no draggable window');
-          const kind=/hotspot=([^ ]+)/.exec(line)[1],p=await page.hot(kind);
-          await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
-          const desktop=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_desktop_line(0))');
-          const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(desktop).slice(1).map(Number);
-          await page.mouse('mouseMoved',{x:p.x+34,y:bar[1]+Math.floor(bar[3]/2)},'left',1);
-          await page.render(160);
-        });
-        const dragged=await checkpoint('TASKBAR-drag',true);
-        for(const name of ['cpu','gpu']) {
-          const rows=dragged[name].receipt.rmgui_showcase_desktop_line;
-          const summary=rows[0],drag=/drag=([^: ]+):/.exec(summary);
-          check(drag,`${name} taskbar drag not held`);
-          const row=rows.find(line=>line.startsWith(`window=${drag[1]} `));
-          const frame=/frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(row).slice(1).map(Number);
-          const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
-          const area=/area=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
-          const scale=+/scale=(\d+)/.exec(row)[1],shadow=+/shadow=(\d+)/.exec(row)[1];
-          check(frame[1]+frame[3]===area[1]+area[3]&&frame[1]+frame[3]<=bar[1],
-            `${name} taskbar-bottom drag did not clamp the retained frame above the bar`);
-          const visualBottom=frame[1]+frame[3]/2+frame[3]*scale/131072;
-          check(scale>65536&&shadow>0&&visualBottom>bar[1],
-            `${name} taskbar-bottom drag did not lift visual/shadow into the taskbar`);
-          fs.appendFileSync(path.join(work,'taskbar-overlap.jsonl'),JSON.stringify({name,frame,bar,area,scale,shadow,visualBottom})+'\n');
-        }
-        await each(async page=>{await page.mouse('mouseReleased',{x:650,y:300},'left',0);await page.render(1000);});
+        await taskbarHoverDrag('TASKBAR');
         record('taskbar:bell-hover-drag',{cpu:true,gpu:true});
         const orbFrames=[];
         for(const dt of [137,246]) {
@@ -858,7 +1144,7 @@ async function main() {
           if([0,1,2].some(c=>Math.abs(orbFrames[0].rgba[p+c]-orbFrames[1].rgba[p+c])>1))++orbChanged;
         }
         check(orbChanged>16,'GPU orb hover activity did not change visible cloud pixels');
-        record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'underlay-rejecting bounded ink plus hover pixel changes'});
+        record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'disc containment against CPU capture plus hover pixel changes'});
         await vistaOrbGate();
         await idleGate('TASKBAR');
         await taskbarSkinsGate();
@@ -1094,7 +1380,7 @@ async function main() {
     await idleGate('BUTTON');
     await gpu.eval(`(()=>{const m=__rmguiShowcase.module;if(m._rmgui_showcase_gpu_diagnostic)m._rmgui_showcase_gpu_diagnostic();if(m._rmgui_showcase_gpu_shutdown)m._rmgui_showcase_gpu_shutdown();})()`);
     const final={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
-    record('presentation:canvas-core-oracle',{cpu:'every canvas channel equals CPU core bytes',gpu:'every canvas PNG compared to CPU canvas, bounded TASKBAR exceptions only'});
+    record('presentation:canvas-core-oracle',{cpu:'every canvas channel equals CPU core bytes',gpu:'every canvas PNG compared to CPU canvas under shared per-class replay tolerances; bounded TASKBAR mesh/orb exceptions only'});
     record('presentation:resize-DPR',{cpu:'CDP viewport/DPR and registered MQL change event; core scale/size asserted',gpu:'same at 100–400%'});
     record('host:hotspot-script',{cpu:'all 24 pages via native browser pointer events at core hotspots',gpu:'same interaction script'});
     const errors=[...cpuBrowser.errors,...gpuBrowser.errors];
@@ -1108,14 +1394,24 @@ async function main() {
     const oldPage=await fallback.eval('__rmguiShowcase.page()');
     await fallback.key('ArrowRight');
     check(await fallback.eval('__rmguiShowcase.page()')!==oldPage,'fallback showcase cannot navigate');
-    fs.writeFileSync(path.join(root,'WebGL2-unavailable.png'),await fallback.screenshot());
+    fs.writeFileSync(path.join(work,'WebGL2-unavailable.png'),await fallback.screenshot());
     check(!unavailable.errors.length,`fallback browser errors ${JSON.stringify(unavailable.errors)}`);
     record('renderer:WebGL2-unavailable-visible-fallback',{cpu:'live CPU fallback',gpu:'requested GPU unavailable'});
+    console.log('\nREPLAY PER PAGE (prepareMs/consumeMs: SwiftShader software-only proxy, not hardware evidence)');
+    console.log('checkpoint                                commands draws instances uploadBytes imageBytes imagePeak slots prepareMs consumeMs');
+    for(const label of replayLabels) {
+      const c=replayCounters.get(label);
+      console.log(`${label.padEnd(41)} ${String(c.commands).padStart(8)} ${String(c.draws).padStart(5)} ${String(c.instances).padStart(9)} ${String(c.uploadBytes).padStart(11)} ${String(c.imageAllocationBytes).padStart(10)} ${String(c.imagePeakBytes).padStart(9)} ${String(c.resourceSlots).padStart(5)} ${c.prepareMs.toFixed(3).padStart(9)} ${c.consumeMs.toFixed(3).padStart(9)}`);
+    }
+    console.log('\nRESIZE MEMORY (imageAllocationBytes = live descriptor extents*channels, not physical residency)');
+    for(const r of resizeEvidence)console.log(`DPR=${r.scale}% css=${r.width}x${r.height} imageAllocationBytes=${r.imageAllocationBytes} imagePeakBytes=${r.imagePeakBytes} resourceSlots=${r.resourceSlots} HEAPU8=${r.heapBytes}`);
+    check([100,200,300,400].every(scale=>resizeEvidence.some(r=>r.scale===scale)),'resize memory evidence lacks a DPR case');
+    console.log(`Contact sheets: ${sheets}`);
     console.log('\nSHOWCASE API                              CPU calls GPU calls role');
     for(const entry of declarations) {
       const a=final.cpu.counts[entry.name],b=final.gpu.counts[entry.name];
       console.log(`${entry.name.padEnd(44)} ${String(a).padStart(7)} ${String(b).padStart(9)} ${final.cpu.roles[entry.name]}`);
-      if(!a||!b)failures.push(`unwired API ${entry.name}: CPU=${a} GPU=${b}`);
+      if((!a||!b)&&final.cpu.roles[entry.name]!=='host-presenter')failures.push(`unwired API ${entry.name}: CPU=${a} GPU=${b}`);
     }
     for(const name of Object.keys(final.gpu.counts).filter(name=>!declarations.some(entry=>entry.name===name))) {
       const count=final.gpu.counts[name];
@@ -1129,9 +1425,9 @@ async function main() {
     for(const name of requiredFeatures)check(features.has(name),`unwired JS feature category ${name}`);
     fs.writeFileSync(path.join(work,'features.json'),JSON.stringify(Object.fromEntries(features),null,2)+'\n');
     console.log('PASS WebGL2 unavailable: visible message and interactive CPU fallback');
-    console.log(`PASS differential showcase gate; artifacts ${work}; PNGs ${root}; SwiftShader (not hardware evidence)`);
+    console.log(`PASS differential showcase gate; scratch ${work}; contact sheets ${sheets}; SwiftShader (not hardware evidence)`);
   } finally {
-    browsers.forEach(browser=>browser.close());
+    await Promise.all(browsers.map(browser=>browser.close()));
     await new Promise(resolve=>server.close(resolve));
   }
 }

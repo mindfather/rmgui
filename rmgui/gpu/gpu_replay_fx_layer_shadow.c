@@ -144,7 +144,8 @@ static rmgui_replay_result_t plan(rmgui_replay_t *g, const rmgui_draw_stream_t *
         p.box=map_box(&p.map,clip);
         if (p.box.w>0 && p.box.h>0) out[(*count)++]=p;
     }
-    if (*count>g->desc.instances-g->draw_count) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (*count>g->desc.instances-g->draw_count)
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     return RMGUI_REPLAY_OK;
 }
 

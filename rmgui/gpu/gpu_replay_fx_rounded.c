@@ -91,7 +91,8 @@ static rmgui_replay_result_t encode(rmgui_replay_t *g,
     clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0, g->width, g->height});
     rmgui_rect_t visible = rmgui_rect_intersect(bounds, clip);
     if (visible.w <= 0 || visible.h <= 0) return RMGUI_REPLAY_OK;
-    if (g->draw_count >= g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (g->draw_count >= g->desc.instances)
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     replay_draw_t *d = &g->draws[g->draw_count++];
     memset(d, 0, sizeof *d);
     d->hooks = &rmgui__replay_rounded_hooks;

@@ -71,6 +71,11 @@ void show_scope_mask_end(rmgui_target_t *target, const rmgui_mask_t *shape,
 void show_scope_origin(const rmgui_target_t *target, int *x, int *y);
 /* Translate a global destination clip without moving it with direct paint. */
 rmgui_rect_t show_scope_clip(const rmgui_target_t *target, rmgui_rect_t rect);
+/* Record the window shadow outside an isolated scope on its parent, matching
+ * the CPU staging path's untransformed pixels outside the parked source rect. */
+void show_scope_window_shadow_overflow(rmgui_target_t *target,
+    const rmgui_style_resolved_t *style, const rmgui_window_frame_window_t *window,
+    rmgui_rect_t clip);
 
 static inline int show_local_x(const rmgui_target_t *target, int x)
 {
@@ -1182,6 +1187,8 @@ static inline void showcase_rmgui_window_frame_paint_shadow(rmgui_target_t *targ
     exhibit("rmgui_window_frame_paint_shadow_to");
     if (rs != NULL && window != NULL && rs->shadow.a && rs->skin == NULL)
         exhibit("rmgui_draw_frame_shadow_to");
+    if (window != NULL && target->kind == RMGUI_TARGET_RECORD)
+        show_scope_window_shadow_overflow(target, rs, window, clip);
     if (window != NULL && target->kind == RMGUI_TARGET_RECORD) {
         rmgui_window_frame_window_t local;
         show_local_window(&local, target, window);

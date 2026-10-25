@@ -22,11 +22,11 @@ static destination_state_t *state(rmgui_replay_t *g)
 static rmgui_replay_result_t create(rmgui_replay_t *g,void *memory)
 {
     destination_state_t *s=memory;
-    if (g->desc.resources>(size_t)INT_MAX ||
-        g->desc.resources>SIZE_MAX/sizeof *s->captures)
+    if (g->desc.image_resources>(size_t)INT_MAX ||
+        g->desc.image_resources>SIZE_MAX/sizeof *s->captures)
         return RMGUI_REPLAY_STORAGE_EXHAUSTED;
     if (g->desc.readback) {
-        s->captures=malloc(g->desc.resources*sizeof *s->captures);
+        s->captures=malloc(g->desc.image_resources*sizeof *s->captures);
         s->readback=malloc(g->desc.upload_bytes);
         if (!s->captures || !s->readback) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
     }
@@ -53,15 +53,18 @@ static rmgui_replay_result_t preflight(rmgui_replay_t *g,
     const rmgui_draw_stream_t *stream,const rmgui_draw_command_t *c,const unsigned *map)
 {
     (void)map;
-    if (g->draw_count==g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (g->draw_count==g->desc.instances)
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     if (c->op==RMGUI_CMD_CAPTURE && (c->rect.w>g->desc.resource_width ||
-        c->rect.h>g->desc.resource_height)) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        c->rect.h>g->desc.resource_height))
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_IMAGES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     if (c->op==RMGUI_CMD_CAPTURE && !gpu_only(g,stream->resources[c->resource].borrowed)) {
         destination_state_t *s=state(g);
         const rmgui_draw_resource_t *r=&stream->resources[c->resource];
-        if (s->capture_count==g->desc.resources ||
-            r->bytes>g->desc.upload_bytes-s->readback_used)
-            return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        if (s->capture_count==g->desc.image_resources)
+            return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_IMAGES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
+        if (r->bytes>g->desc.upload_bytes-s->readback_used)
+            return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_STAGING,RMGUI_REPLAY_STORAGE_EXHAUSTED);
         const rmgui_fb_t *output=r->borrowed;
         s->captures[s->capture_count++]=(capture_plan_t){output->pixels,s->readback_used,r->bytes};
         s->readback_used+=r->bytes;
@@ -133,6 +136,10 @@ static void consume(rmgui_replay_t *g,size_t first,size_t count,int w,int h)
                 s->result=g->desc.readback(g->desc.readback_userdata,to.image,
                     (rmgui_rect_t){0,0,source.w,source.h},
                     s->readback+capture->offset,(size_t)source.w*4);
+                if (s->result!=RMGUI_REPLAY_OK && !g->ready) {
+                    g->status.opcode=d->opcode;
+                    g->status.command_index=d->command_index;
+                }
             }
             ++g->pending_draws;g->pending_state_changes+=3;
         }

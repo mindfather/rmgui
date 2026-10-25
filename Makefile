@@ -972,8 +972,8 @@ $(SHOWCASE_WEB)/rmgui-gpu.js: $(E)/showcase/gpu/rmgui_showcase_gpu.o \
                              showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) \
-	    $(filter-out -sEXPORTED_FUNCTIONS=%,$(SHOWCASE_WEB_LDFLAGS)) \
-	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info \
+	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=64MB \
+	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect \
 	    -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 \
 	    -o $@ $(E)/showcase/gpu/rmgui_showcase_gpu.o $(E_SHOWCASE_OBJS) $(E_LINK)
 
@@ -1393,6 +1393,14 @@ check-gpu-replay-mixed-webgl2: wasm
 	sh tests/gpu_replay_mixed.sh --webgl2
 
 .PHONY: check-gpu-replay-mixed check-gpu-replay-mixed-gles3 check-gpu-replay-mixed-webgl2
+
+check-gpu-replay-external: native
+	sh tests/gpu_replay_external.sh --native
+
+check-gpu-replay-external-gles3: native
+	sh tests/gpu_replay_external.sh --gles3
+
+.PHONY: check-gpu-replay-external check-gpu-replay-external-gles3
 
 # -------------------------------------------------------- Volumetric orb
 

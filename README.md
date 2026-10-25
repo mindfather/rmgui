@@ -178,10 +178,17 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
 * `make showcase-web` — the same showcase as a static page
   (`build/showcase-web/`). `index.html` presents the CPU-painted sheet with
   Canvas 2D; `gpu.html` runs the same core and browser host with WebGL2.
-  Painters still rasterize on the CPU: the GPU composites the sheet and renders
-  the TASKBAR's 3D mesh icons and volumetric cloud orb. Both pages expose all
-  pages and Settings. If WebGL2 is unavailable, a visible message accompanies
-  the fully functional Canvas 2D fallback.
+  The GPU host records the UI into bounded draw streams and rasterizes them
+  through `gpu/gpu_replay.h`, including text through a persistent R8 glyph atlas.
+  TASKBAR meshes and its cloud orb render into hosted GPU textures composited
+  at their recorded insertion positions. Both pages expose all pages and Settings.
+  Startup failure or context loss visibly selects the Canvas 2D fallback;
+  recording/replay failures remain visible without silently changing renderer.
+  Replay storage is fixed between viewport/source-extent changes. Resizing or
+  selecting a larger source atlas recreates that storage; first-use glyph/font,
+  skin and model caches retain their existing bounded allocation contracts.
+  Normal replay preparation and consumption allocate nothing. Test-only
+  inspection builds command-class coverage receipts; production skips that work.
 
 The showcase's BUTTON / SHAPES view has rounded, elliptical, hexagonal and concave
 star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /

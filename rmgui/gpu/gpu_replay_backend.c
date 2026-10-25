@@ -131,6 +131,14 @@ static int texture_valid(const rmgui_replay_t *r, unsigned index)
         sg_query_image_state(t->image)==SG_RESOURCESTATE_VALID;
 }
 
+static rmgui_replay_result_t draw_failure(rmgui_replay_t *r, const replay_draw_t *d,
+    rmgui_replay_result_t result)
+{
+    r->status.opcode=d->opcode;
+    r->status.command_index=d->command_index;
+    return result;
+}
+
 
 rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
 {
@@ -140,9 +148,10 @@ rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
         if (d->hooks && d->hooks->consume) continue;
         if (d->kind>REPLAY_SHADE || d->blend>REPLAY_PREMULTIPLIED ||
             d->linear<0 || d->linear>1 || d->polygon_count<0)
-            return RMGUI_REPLAY_INVALID;
+            return draw_failure(r,d,RMGUI_REPLAY_INVALID);
         if (!texture_valid(r,d->texture) ||
-            (d->mask!=UINT_MAX && !texture_valid(r,d->mask))) return RMGUI_REPLAY_BACKEND;
+            (d->mask!=UINT_MAX && !texture_valid(r,d->mask)))
+            return draw_failure(r,d,RMGUI_REPLAY_BACKEND);
     }
     r->polygon_count=0;
     for (size_t i=0;i<r->draw_count;++i) {
@@ -163,7 +172,8 @@ rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
         if (d->polygon_count) {
             size_t slot=r->polygon_count;
             if ((size_t)d->polygon_count > r->polygon_capacity-slot)
-                return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+                return draw_failure(r,d,rmgui__replay_capacity(r,
+                    RMGUI_REPLAY_CAPACITY_STAGING,RMGUI_REPLAY_STORAGE_EXHAUSTED));
             r->polygon_count+=(size_t)d->polygon_count;
             v->config[3]=(float)slot;
             float *pixels=r->polygon_pixels+slot*4;

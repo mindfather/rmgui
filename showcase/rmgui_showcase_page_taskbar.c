@@ -43,7 +43,7 @@ static struct {
 /* Four bar-size insertions and one 1.5x orb, at scale <=400. */
 enum { MESH_TILE_SIDE = 64 * 4, ORB_TILE_SIDE = 96 * 4 };
 static struct {
-    int enabled, count;
+    int enabled, count, recording;
     uint64_t generation;
     rmgui_showcase_mesh_item_t items[ICONS];
     rmgui_fb_t tiles[ICONS];
@@ -82,6 +82,7 @@ int rmgui_showcase_mesh_item(int index, rmgui_showcase_mesh_item_t *out)
 void taskbar_mesh_frame_begin(void)
 {
     presenter.count = 0;
+    presenter.recording = 0;
     if (presenter.enabled && desktop_is_taskbar())
         damage_full();
 }
@@ -105,6 +106,8 @@ static void straight_pixel(uint8_t *pixel)
 void taskbar_mesh_frame_end(void)
 {
     int i;
+    if (presenter.recording)
+        return;
     for (i = 0; i < presenter.count; ++i) {
         rmgui_rect_t clip = presenter.items[i].clip;
         int x, y;
@@ -314,7 +317,7 @@ static void paint_badge(rmgui_target_t *target, int prepare, rmgui_rect_t rect, 
                      (rmgui_color_t){255, 255, 255, 255});
 }
 
-static void mesh_insertion(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
+static void mesh_insertion(rmgui_target_t *target, int icon, rmgui_rect_t rect, rmgui_rect_t clip,
                            int minimized, int active, int hovered,
                            const rmgui_mesh_camera_t *camera,
                            const rmgui_mesh_style_t *style,
@@ -329,20 +332,29 @@ static void mesh_insertion(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
     visible = rmgui_rect_intersect(visible, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     *tile = (rmgui_fb_t){rect.w, rect.h,
                        icon == 0 ? presenter.orb_pixels : presenter.pixels[icon - 1]};
-    memset(tile->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
-    for (y = visible.y; visible.w > 0 && y < visible.y + visible.h; ++y)
-        memcpy(tile->pixels + ((size_t)(y - rect.y) * (size_t)rect.w +
-                               (size_t)(visible.x - rect.x)) * RMGUI_FB_BYTES_PER_PIXEL,
-               g.fb.pixels + ((size_t)y * (size_t)g.fb.width + (size_t)visible.x) *
-                                 RMGUI_FB_BYTES_PER_PIXEL,
-               (size_t)visible.w * RMGUI_FB_BYTES_PER_PIXEL);
-    for (y = visible.y; visible.w > 0 && y < visible.y + visible.h; ++y) {
-        int x;
-        for (x = visible.x; x < visible.x + visible.w; ++x)
-            straight_pixel(tile->pixels + ((size_t)(y - rect.y) * (size_t)rect.w +
-                           (size_t)(x - rect.x)) * RMGUI_FB_BYTES_PER_PIXEL);
+    if (target->kind == RMGUI_TARGET_RECORD)
+        *tile = (rmgui_fb_t){ORB_TILE_SIDE, ORB_TILE_SIDE, presenter.orb_pixels};
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        presenter.recording = 1;
+        showcase_rmgui_fb_composite(target, 0, tile,
+            (rmgui_rect_t){0, 0, rect.w, rect.h}, rect, clip,
+            (rmgui_color_t){255, 255, 255, 255});
+    } else {
+        memset(tile->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
+        for (y = visible.y; visible.w > 0 && y < visible.y + visible.h; ++y)
+            memcpy(tile->pixels + ((size_t)(y - rect.y) * (size_t)rect.w +
+                                   (size_t)(visible.x - rect.x)) * RMGUI_FB_BYTES_PER_PIXEL,
+                   g.fb.pixels + ((size_t)y * (size_t)g.fb.width + (size_t)visible.x) *
+                                     RMGUI_FB_BYTES_PER_PIXEL,
+                   (size_t)visible.w * RMGUI_FB_BYTES_PER_PIXEL);
+        for (y = visible.y; visible.w > 0 && y < visible.y + visible.h; ++y) {
+            int x;
+            for (x = visible.x; x < visible.x + visible.w; ++x)
+                straight_pixel(tile->pixels + ((size_t)(y - rect.y) * (size_t)rect.w +
+                               (size_t)(x - rect.x)) * RMGUI_FB_BYTES_PER_PIXEL);
+        }
+        rmgui_fb_fill_rect(&g.fb, visible, (rmgui_color_t){0, 0, 0, 0});
     }
-    rmgui_fb_fill_rect(&g.fb, visible, (rmgui_color_t){0, 0, 0, 0});
     *item = (rmgui_showcase_mesh_item_t){
         .icon = icon, .minimized = minimized, .active = active, .hovered = hovered,
         .notification_count = tb.count, .model_generation = presenter.generation,
@@ -400,7 +412,11 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
     seconds = hovered && icon >= 2 ? (float)elapsed_ms() / 1000.0f : 0;
     tb.paint_result = SHOW(rmgui_mesh_sample)(&tb.poses[icon], seconds, 1);
     if (tb.paint_result == RMGUI_MESH_OK) {
-        if (target->kind == RMGUI_TARGET_RECORD || (!presenter.enabled && icon != 0)) {
+        if (presenter.enabled && target->kind == RMGUI_TARGET_RECORD) {
+            if (!prepare)
+                mesh_insertion(target, icon, rect, clip, minimized, active, hovered,
+                               &camera, &style, desktop);
+        } else if (target->kind == RMGUI_TARGET_RECORD || (!presenter.enabled && icon != 0)) {
             rmgui_fb_t *surface = &presenter.surfaces[icon];
             rmgui_rect_t local = {0, 0, rect.w, rect.h};
             if (prepare || target->kind == RMGUI_TARGET_CPU) {
@@ -414,7 +430,7 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
                     (rmgui_color_t){255, 255, 255, 255});
         } else if (presenter.enabled) {
             exhibit("rmgui_mesh_paint");
-            mesh_insertion(icon, rect, clip, minimized, active, hovered,
+            mesh_insertion(target, icon, rect, clip, minimized, active, hovered,
                            &camera, &style, desktop);
         } else {
             tb.paint_result = SHOW(rmgui_mesh_paint)(target->destination.cpu, rect, clip,

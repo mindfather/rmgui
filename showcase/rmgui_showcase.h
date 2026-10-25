@@ -222,6 +222,12 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * cursor, tray, windows, Settings, shadows and popovers in their paint order.
  * Captured tiles and the final sheet use ordinary straight-alpha, encoded
  * RGBA8, suitable for the same surface upload path as the default CPU sheet.
+ * With a record presenter installed, underlay instead identifies an immutable
+ * 384x384 placeholder source. The stream COMPOSITEs its rect.w by rect.h prefix
+ * at the insertion position. Bind a host-rendered encoded RGBA8 texture for
+ * this source through replay's external_resources; no CPU tile is painted or
+ * cleared. Mesh content, later badges, windows and the enlarged orb retain the
+ * same command order without sheet uploads.
  *
  * Poses, tiles and descriptors expire at the next mutating showcase call.
  * Models remain live and immutable across page leaves and scale changes while
@@ -942,6 +948,14 @@ void rmgui_showcase_key(int key, unsigned mods);
  * entry it is dropped, exactly as a page with no caret should.
  */
 void rmgui_showcase_text(const char *utf8);
+
+/* Install caller-owned recording storage for subsequent frame/repaint calls.
+ * NULL restores CPU painting. Storage and pinned sources stay live until the
+ * presenter consumes/discards the stream; each new frame discards its predecessor.
+ * Recording failures remain latched in the stream and must be shown by the host.
+ * The CPU framebuffer and pixel observers retain the last CPU paint, not GPU
+ * readback; the presenter owns the recorded frame's actual output pixels. */
+void rmgui_showcase_record_presenter(rmgui_draw_stream_t *stream);
 
 /* Explicit glyph planning walks the arranged full frame without painting.
  * Caller owns bounded stream storage; planning may populate font caches. */

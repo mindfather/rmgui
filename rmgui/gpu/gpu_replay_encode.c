@@ -72,9 +72,10 @@ static rmgui_replay_result_t append(rmgui_replay_t *r, const replay_draw_t *d)
     rmgui_rect_t visible=intersect(r,bounds,wide_rect(clip));
     if (visible.w<=0 || visible.h<=0) return RMGUI_REPLAY_OK;
     if (clip.w <= 0 || clip.h <= 0) return RMGUI_REPLAY_OK;
-    if (r->draw_count >= r->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (r->draw_count >= r->desc.instances)
+        return rmgui__replay_capacity(r,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     if ((size_t)d->polygon_count > r->polygon_capacity - r->polygon_count)
-        return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        return rmgui__replay_capacity(r,RMGUI_REPLAY_CAPACITY_STAGING,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     r->polygon_count += (size_t)d->polygon_count;
     r->draws[r->draw_count] = *d;
     r->draws[r->draw_count++].clip = clip;
@@ -381,7 +382,8 @@ static rmgui_replay_result_t analytic(rmgui_replay_t *r,
         memcpy(&a, c->data, sizeof a);
         if (a.count < 3 || !array_valid(s, a.offset, a.count, sizeof(rmgui_draw_point_t)))
             return RMGUI_REPLAY_INVALID;
-        if ((size_t)a.count > r->polygon_capacity) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        if ((size_t)a.count > r->polygon_capacity)
+            return rmgui__replay_capacity(r,RMGUI_REPLAY_CAPACITY_STAGING,RMGUI_REPLAY_STORAGE_EXHAUSTED);
         d = draw_base(clip, a.color, REPLAY_POLYGON, blend);
         d.polygon_count = a.count;
         d.polygon = s->payload+a.offset;

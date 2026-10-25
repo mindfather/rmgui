@@ -245,6 +245,41 @@ static int show_scope_open(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect
     return 0;
 }
 
+void show_scope_window_shadow_overflow(rmgui_target_t *target,
+    const rmgui_style_resolved_t *style, const rmgui_window_frame_window_t *window,
+    rmgui_rect_t clip)
+{
+    show_scope_t *scope;
+    rmgui_window_frame_window_t local;
+    rmgui_rect_t held, strips[4];
+    int middle_top, middle_bottom;
+    if (target->kind != RMGUI_TARGET_RECORD || show_scopes.depth == 0)
+        return;
+    scope = show_scopes.stack[show_scopes.depth - 1];
+    if (scope->direct || target->destination.record != &scope->stream)
+        return;
+    held = (rmgui_rect_t){scope->origin_x, scope->origin_y, scope->rect.w, scope->rect.h};
+    middle_top = clip.y > held.y ? clip.y : held.y;
+    middle_bottom = clip.y + clip.h < held.y + held.h ? clip.y + clip.h : held.y + held.h;
+    strips[0] = (rmgui_rect_t){clip.x, clip.y, clip.w, held.y - clip.y};
+    strips[1] = (rmgui_rect_t){clip.x, held.y + held.h, clip.w, clip.y + clip.h - held.y - held.h};
+    strips[2] = (rmgui_rect_t){clip.x, middle_top, held.x - clip.x, middle_bottom - middle_top};
+    strips[3] = (rmgui_rect_t){held.x + held.w, middle_top,
+        clip.x + clip.w - held.x - held.w, middle_bottom - middle_top};
+    if (scope->parent.destination.record->payload_bytes < scope->stream.payload_bytes)
+        scope->parent.destination.record->payload_bytes = scope->stream.payload_bytes;
+    --show_scopes.depth;
+    show_local_window(&local, &scope->parent, window);
+    for (unsigned i = 0; i < 4; ++i) {
+        rmgui_rect_t outside = rmgui_rect_intersect(strips[i], clip);
+        if (outside.w > 0 && outside.h > 0)
+            rmgui_window_frame_paint_shadow_to(&scope->parent, style, &local,
+                show_scope_clip(&scope->parent, outside));
+    }
+    ++show_scopes.depth;
+    scope->stream.payload_bytes = scope->parent.destination.record->payload_bytes;
+}
+
 int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
     const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
 {

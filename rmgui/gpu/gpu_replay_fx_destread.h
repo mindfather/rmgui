@@ -36,8 +36,9 @@
  * CPU-visible capture results are staged during prepare and committed only by
  * successful consume; failed prepare and cancel leave caller pixels intact.
  * With a readback callback, the family reserves desc.upload_bytes readback
- * bytes and desc.resources capture plans at create. Preflight rejects
- * cumulative CPU-visible capture bytes above that bound; GPU-only reserves none.
+ * bytes and desc.image_resources capture plans at create (zero uses resources).
+ * Preflight rejects cumulative CPU-visible capture bytes above that bound;
+ * GPU-only captures reserve no readback bytes.
  */
 
 /* Private destination surface: physical extent is fixed at create. Logical

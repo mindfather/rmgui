@@ -3,8 +3,9 @@
 /*
  * Shared browser platform shim for the CPU and GPU showcase. The same C core
  * owns pages, painters, layout, input, receipts and declaration validation.
- * Only presentation changes: CPU canvas blits, or a GPU sheet compositor with
- * taskbar meshes and the cloud orb. Browser transports and wake pacing are shared.
+ * Only presentation changes: CPU canvas blits, or GPU rasterization of the
+ * core's recorded draws with taskbar meshes and the cloud orb. Browser
+ * transports and wake pacing are shared.
  */
 (function () {
   var canvas = document.getElementById('rmgui-canvas');
@@ -59,7 +60,15 @@
     var context = null;
     var requestedRenderer = document.body.dataset.renderer === 'gpu' ? 'gpu' : 'cpu';
     var renderer = 'cpu';
+    /* Persistent GPU diagnostics: the startup or context-loss CPU takeover,
+     * and the last runtime presentation refusal (the renderer stays GPU). */
     var gpuError = '';
+    var frameError = '';
+    var frameFailures = 0;
+    function warn() {
+      presentationWarning = [gpuError, frameError].filter(Boolean).join('\n');
+      report('failed', presentationWarning);
+    }
     var canvasListeners = [];
     function onCanvas(name, handler, options) {
       canvasListeners.push([name, handler, options]);
@@ -69,11 +78,9 @@
       if (module._rmgui_showcase_gpu_shutdown)
         module._rmgui_showcase_gpu_shutdown();
       module._rmgui_showcase_mesh_presenter(0);
-      if (message) {
-        gpuError = 'GPU unavailable; using the full CPU showcase. ' + message;
-        presentationWarning = gpuError;
-        report('failed', gpuError);
-      }
+      gpuError = 'GPU unavailable; using the full CPU showcase. ' +
+          (message || 'The GPU host reported no diagnostic.');
+      warn();
       /* A canvas cannot change context type. Every event closure uses this
        * current variable, and the replacement receives the same listeners. */
       var replacement = canvas.cloneNode(false);
@@ -180,18 +187,22 @@
             presentWhole ? 0 : rect[0], presentWhole ? 0 : rect[1],
             presentWhole ? width : changed ? rect[2] : 0,
             presentWhole ? height : changed ? rect[3] : 0, dt);
-        presentWhole = false;
         if (result >= 0) {
+          presentWhole = false;
           presentationWake = result;
           return;
         }
-        cpuFallback(module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic()));
-        /* Takeover changed the painted sheet; regenerate CPU pixels before
-         * presenting the replacement canvas, without advancing core time. */
-        if (module._rmgui_showcase_frame() !== 0) {
-          report('failed', module.UTF8ToString(module._rmgui_showcase_diagnostic()));
-          return;
-        }
+        /* A refused replay or failed present is this frame's visible error,
+         * not a CPU takeover: the canvas keeps the last GPU frame and the
+         * next present replays the whole sheet. */
+        presentWhole = true;
+        ++frameFailures;
+        frameError = 'GPU frame ' + (presented + 1) + ' failed (' + frameFailures +
+            ' failed so far): ' +
+            (module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic()) ||
+             'the GPU host reported no diagnostic');
+        warn();
+        return;
       }
       if (presentWhole) {
         context.putImageData(sheetImage(), 0, 0);
@@ -241,7 +252,7 @@
         return;
       }
       resizeFailed = false;
-      if (!gpuError) clearReport();
+      clearReport();
       follow(dpr);
       kick();
     }
@@ -722,15 +733,30 @@
           throw new Error('frame duration must be finite nonnegative milliseconds');
         present(0, Math.round(dt));
       },
+      /* The GPU host's replay receipt (or the CPU blit's), with the
+       * persistent diagnostics this file shows. */
       rendererInfo: function () {
         var info = renderer === 'gpu'
             ? JSON.parse(module.UTF8ToString(module._rmgui_showcase_gpu_info()))
-            : {regions: [], frames: presented};
+            : {replay: false, regions: [], frames: presented};
         info.renderer = renderer;
         info.requested = requestedRenderer;
         info.fallback = requestedRenderer === 'gpu' && renderer === 'cpu';
         info.error = gpuError;
+        info.frameError = frameError;
+        info.frameFailures = frameFailures;
         return info;
+      },
+      /* The GPU host's negative control (0 normal, 1 drop a recorded
+       * command, 2 shift a clip by 1px); the next present replays the whole
+       * sheet under it. Returns the host's result. */
+      gpuControl: function (mode) {
+        if (renderer !== 'gpu' || !module._rmgui_showcase_gpu_control)
+          throw new Error('the GPU renderer and its control are not active');
+        if (mode !== 0 && mode !== 1 && mode !== 2)
+          throw new Error('GPU control mode must be 0, 1 or 2');
+        presentWhole = true;
+        return module._rmgui_showcase_gpu_control(mode);
       },
     };
     kick();

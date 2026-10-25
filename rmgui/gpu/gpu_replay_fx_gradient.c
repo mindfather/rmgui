@@ -95,7 +95,8 @@ static rmgui_replay_result_t gradient_encode(rmgui_replay_t *g,
     if (result != RMGUI_REPLAY_OK) return result;
     rmgui_rect_t box=gradient_bounds(g,c);
     if (box.w <= 0 || box.h <= 0) return RMGUI_REPLAY_OK;
-    if (g->draw_count >= g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (g->draw_count >= g->desc.instances)
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     rmgui_target_gradient_args_t a;
     if (!gradient_payload(s,c,&a)) return RMGUI_REPLAY_INVALID;
     rmgui_gradient_gradient_fragment_t record={0};

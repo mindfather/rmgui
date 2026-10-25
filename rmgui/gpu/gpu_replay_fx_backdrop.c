@@ -114,7 +114,8 @@ static rmgui_replay_result_t preflight(rmgui_replay_t *g,
             ++count;
         }
     }
-    if(count>g->desc.instances-g->draw_count) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if(count>g->desc.instances-g->draw_count)
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     return RMGUI_REPLAY_OK;
 }
 static void append(rmgui_replay_t *g, family_t *f, const item_t *item,

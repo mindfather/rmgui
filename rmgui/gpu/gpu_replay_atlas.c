@@ -62,7 +62,7 @@ rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *g,
 {
     if ((int64_t)r->width + 2 > g->desc.atlas_width ||
         (int64_t)r->height + 2 > g->desc.atlas_height)
-        return RMGUI_REPLAY_GLYPH_TOO_LARGE;
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_GLYPH_TOO_LARGE);
     uint64_t hash = coverage_hash(s->payload + r->offset, r->bytes);
     size_t slot = g->desc.glyphs;
     for (size_t i = 0; i < g->desc.glyphs; ++i) {
@@ -78,7 +78,8 @@ rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *g,
         if (!entry->occupied && slot == g->desc.glyphs) slot = i;
     }
     if (slot == g->desc.glyphs) slot = oldest_unpinned(g);
-    if (slot == g->desc.glyphs) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (slot == g->desc.glyphs)
+        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     g->glyphs[slot].occupied = 0;
     int width = r->width + 2, height = r->height + 2;
     for (size_t attempt = 0; attempt < g->desc.glyphs; ++attempt) {
@@ -101,8 +102,9 @@ rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *g,
             return RMGUI_REPLAY_OK;
         }
         size_t victim = oldest_unpinned(g);
-        if (victim == g->desc.glyphs) return RMGUI_REPLAY_ATLAS_FULL;
+        if (victim == g->desc.glyphs)
+            return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_ATLAS_FULL);
         g->glyphs[victim].occupied = 0;
     }
-    return RMGUI_REPLAY_ATLAS_FULL;
+    return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_ATLAS_FULL);
 }
