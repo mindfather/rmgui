@@ -3,10 +3,13 @@
 #include "gpu_replay.h"
 
 /* GPU instance attributes: rect, straight color, UV texels, and shape parameters. */
-typedef struct { float rect[4], color[4], uv[4], p0[4], p1[4], p2[4]; } replay_vertex_t;
+typedef struct {
+    float rect[4], color[4], uv[4], p0[4], p1[4], p2[4];
+    float config[4], image_info[4], mask_info[4];
+} replay_vertex_t;
 /* Shader kind: solid, disc, ring, AA line, polygon, texture, glyph, layer. */
 enum { REPLAY_SOLID, REPLAY_DISC, REPLAY_RING, REPLAY_LINE, REPLAY_POLYGON,
-    REPLAY_TEXTURE, REPLAY_GLYPH, REPLAY_LAYER };
+    REPLAY_TEXTURE, REPLAY_GLYPH, REPLAY_LAYER, REPLAY_VGRAD, REPLAY_SHADE };
 /* Blend index: replace, straight-over, additive, premultiplied-over. */
 enum { REPLAY_REPLACE, REPLAY_OVER, REPLAY_ADD, REPLAY_PREMULTIPLIED };
 /* Draw metadata references one compact uploaded instance. Polygon bound is 16. */
@@ -16,12 +19,14 @@ typedef struct {
     unsigned texture, mask, blend, kind;
     int linear, polygon_count;
     float polygon[32];
+    const struct replay_op_hooks *hooks;
 } replay_draw_t;
 /* Prepared texture; R8 coverage and RGBA8 pictures use a single texture view. */
 typedef struct {
     sg_image image;
     sg_view view, attachment;
     int width, height, channels, v_up;
+    int allocated_width, allocated_height, allocated_channels;
 } replay_texture_t;
 /* Persistent variable atlas rectangles include one transparent texel per edge. */
 typedef struct {
@@ -43,13 +48,20 @@ typedef struct {
  * Private draw lists must preserve their command position, never sort across
  * another command. Destination reads and blend/clip/texture changes break runs.
  *
- * Registration: one entry per opcode in replay_op_table, defined by the build's
- * gpu_replay_registry.c. A NULL entry refuses the opcode by replay_op_names.
+ * Registration: one entry per opcode in rmgui__replay_op_table, defined by the
+ * build's gpu_replay_registry.c. NULL refuses by rmgui__replay_op_names.
  * New modules define a const replay_op_hooks_t and the integrator changes only
  * that registry, not lifecycle/encoder/backend core. All callbacks receive a
  * validated stream, its current command, and its stream-local resource map.
  * Hooks may use the shared bounded arrays below; no growing storage or hidden
  * globals. Capacities must be rejected before any prepare side effect.
+ * state_bytes is zero-filled once at create, shared by opcodes referencing the
+ * same hook struct, and freed by core after release. Optional create/release
+ * own additional fixed GPU/storage resources; cancel rolls back pending state.
+ * These callbacks run once per distinct hook struct, outside passes. create
+ * must leave partial state releasable on failure. Module phase callbacks obtain
+ * their state via rmgui__replay_family_state(g,command->op). No callback may
+ * start/end the host consuming pass or commit the host frame.
  */
 typedef struct replay_op_hooks {
     rmgui_replay_result_t (*preflight)(rmgui_replay_t *,
@@ -59,10 +71,21 @@ typedef struct replay_op_hooks {
     rmgui_replay_result_t (*prepare)(rmgui_replay_t *,
         const rmgui_draw_stream_t *, const rmgui_draw_command_t *, const unsigned *);
     void (*consume)(rmgui_replay_t *, size_t first, size_t count, int width, int height);
+    size_t state_bytes;
+    rmgui_replay_result_t (*create)(rmgui_replay_t *, void *state);
+    void (*cancel)(rmgui_replay_t *, void *state);
+    void (*release)(rmgui_replay_t *, void *state);
 } replay_op_hooks_t;
-extern const replay_op_hooks_t *const replay_op_table[RMGUI_CMD_COUNT];
-extern const char *const replay_op_names[RMGUI_CMD_COUNT];
-extern const replay_op_hooks_t replay_core_hooks;
+extern const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT];
+extern const char *const rmgui__replay_op_names[RMGUI_CMD_COUNT];
+extern const replay_op_hooks_t rmgui__replay_core_hooks;
+
+/* Deferred family work retains no storage beyond the borrowed stream lifetime. */
+typedef struct {
+    const rmgui_draw_stream_t *stream;
+    const rmgui_draw_command_t *command;
+    const unsigned *map;
+} replay_work_t;
 
 /* All heap storage is allocated by create, never prepare or consume. */
 struct rmgui_replay {
@@ -99,22 +122,36 @@ struct rmgui_replay {
     size_t layer_count, root_first;
     replay_upload_t *uploads;
     size_t upload_count;
+    replay_work_t *work;
+    size_t work_count;
+    float *polygon_pixels;
+    size_t polygon_count, polygon_upload_bytes;
+    sg_image polygon_image;
+    sg_view polygon_view;
+    sg_buffer polygon_staging;
+    void *family_state[RMGUI_CMD_COUNT];
+    unsigned char family_initialized[RMGUI_CMD_COUNT];
 };
+/* Return this opcode family's create-time state; op is a validated opcode. */
+static inline void *rmgui__replay_family_state(rmgui_replay_t *g, unsigned op)
+{
+    return g->family_state[op];
+}
 /* Initialize GPU resources outside passes. */
-rmgui_replay_result_t replay_backend_create(rmgui_replay_t *);
+rmgui_replay_result_t rmgui__replay_backend_create(rmgui_replay_t *);
 /* Destroy all backend-owned handles outside passes. */
-void replay_backend_destroy(rmgui_replay_t *);
+void rmgui__replay_backend_destroy(rmgui_replay_t *);
 /* Upload the prepared compact instance prefix outside passes. */
-rmgui_replay_result_t replay_backend_upload(rmgui_replay_t *);
+rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *);
 /* Draw a validated range in an active pass at the specified dimensions. */
-void replay_backend_draw(rmgui_replay_t *, size_t first, size_t count, int width, int height);
+void rmgui__replay_backend_draw(rmgui_replay_t *, size_t first, size_t count, int width, int height);
 /* Encode one command; map entries identify texture table entries; glyph UV uses atlas. */
-rmgui_replay_result_t replay_encode(rmgui_replay_t *, const rmgui_draw_stream_t *,
+rmgui_replay_result_t rmgui__replay_encode(rmgui_replay_t *, const rmgui_draw_stream_t *,
     const rmgui_draw_command_t *, const unsigned *map);
 /* Plan one unique glyph against the pinned working atlas; no GPU writes. */
-rmgui_replay_result_t replay_atlas_glyph(rmgui_replay_t *, const rmgui_draw_stream_t *,
+rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *, const rmgui_draw_stream_t *,
     const rmgui_draw_resource_t *, unsigned *);
 /* Stage a tightly packed source; NULL creates zero-filled rows. */
-rmgui_replay_result_t replay_stage(rmgui_replay_t *, unsigned, int, int, int, int, int,
+rmgui_replay_result_t rmgui__replay_stage(rmgui_replay_t *, unsigned, int, int, int, int, int,
     const unsigned char *);
 #endif

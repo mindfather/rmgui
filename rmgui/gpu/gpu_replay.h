@@ -18,11 +18,14 @@ typedef enum {
 } rmgui_replay_result_t;
 /* Fixed create-time capacities; instances bounds GPU instances, resources bounds
  * the image bind table, upload_bytes bounds uploads and atlas rollback staging.
+ * resource_width/height bound every persistent RGBA8 bind-table slot, including
+ * isolated layers and expanded masks. No image is created after create.
  * The independent persistent R8 glyph atlas has transparent one-texel gutters. */
 typedef struct {
     size_t instances, resources, upload_bytes;
     int atlas_width, atlas_height;
     size_t glyphs;
+    int resource_width, resource_height;
 } rmgui_replay_desc_t;
 /* Successful consume commits counters; failed prepare/cancel leave them intact.
  * instances/upload_bytes/resources/glyph_upload_bytes describe the last frame;
