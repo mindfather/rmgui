@@ -2,6 +2,7 @@
 
 #include "draw_math.h"
 #include "../gpu/draw_target.h"
+#include "../gpu/target_shade.h"
 
 typedef struct {
     int64_t start, extent, period, origin;
@@ -51,7 +52,7 @@ static void rmgui__fill_region(rmgui_target_t *fb, rmgui_rect_t clip,
     int x0, x1, y0, y1;
     int64_t left = ax.start, top = ay.start;
     int64_t right = left + ax.extent, bottom = top + ay.extent;
-    if ((fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu->pixels == NULL) ||
+    if (fb->destination.cpu->pixels == NULL ||
         ax.count <= 0 || ay.count <= 0 ||
         ax.extent <= 0 || ay.extent <= 0 || clip.w <= 0 || clip.h <= 0 ||
         (tint.a == 0 && (low == NULL || low->a == 0) && (middle == NULL || middle->a == 0)))
@@ -65,8 +66,6 @@ static void rmgui__fill_region(rmgui_target_t *fb, rmgui_rect_t clip,
         return;
     for (int y = y0; y < y1; ++y) {
         int sy = rmgui__fill_sample(ay, y);
-        int run = x0;
-        rmgui_color_t previous = {0, 0, 0, 0};
         for (int x = x0; x < x1; ++x) {
             rmgui_color_t color;
             int sx = rmgui__fill_sample(ax, x);
@@ -100,21 +99,10 @@ static void rmgui__fill_region(rmgui_target_t *fb, rmgui_rect_t clip,
                     divide_255((unsigned)s[2] * tint.b),
                     divide_255((unsigned)s[3] * tint.a)};
             }
-            if (fb->kind == RMGUI_TARGET_CPU) {
-                uint8_t *d = fb->destination.cpu->pixels +
-                    ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
-                blend_over(d, color.r, color.g, color.b, color.a);
-            } else {
-                if (x != x0 && (color.r != previous.r || color.g != previous.g ||
-                    color.b != previous.b || color.a != previous.a)) {
-                    rmgui_draw_hline_to(fb, run, y, x - run, previous);
-                    run = x;
-                }
-                previous = color;
-            }
+            uint8_t *d = fb->destination.cpu->pixels +
+                ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+            blend_over(d, color.r, color.g, color.b, color.a);
         }
-        if (fb->kind == RMGUI_TARGET_RECORD && run < x1)
-            rmgui_draw_hline_to(fb, run, y, x1 - run, previous);
     }
 }
 
@@ -225,6 +213,14 @@ int rmgui__draw_nine_patch_ramp_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_
                                const rmgui_nine_patch_t *patch, int scale_percent,
                                rmgui_color_t low, rmgui_color_t high)
 {
+    if (fb != NULL && fb->kind == RMGUI_TARGET_RECORD) {
+        rmgui_target_shade_args_t a = {.scale = scale_percent, .stops = 2,
+            .low = low, .high = high};
+        if (patch != NULL)
+            a.patch = *patch;
+        return rmgui__target_shade_record(fb, RMGUI_CMD_NINE_SHADE, clip, dst,
+            sheet, src, patch != NULL ? &a : NULL);
+    }
     return nine_patch(fb, clip, dst, sheet, src, patch, scale_percent, high, &low, NULL);
 }
 
@@ -233,6 +229,13 @@ int rmgui__draw_tile_ramp_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_t
                          int origin_x, int origin_y, int scale_percent,
                          rmgui_color_t low, rmgui_color_t high)
 {
+    if (fb != NULL && fb->kind == RMGUI_TARGET_RECORD) {
+        rmgui_target_shade_args_t a = {.scale = scale_percent,
+            .origin_x = origin_x, .origin_y = origin_y, .stops = 2,
+            .low = low, .high = high};
+        return rmgui__target_shade_record(fb, RMGUI_CMD_TILE_SHADE, clip, dst,
+            sheet, src, &a);
+    }
     return tile(fb, clip, dst, sheet, src, origin_x, origin_y, scale_percent, high, &low, NULL);
 }
 
@@ -241,6 +244,14 @@ int rmgui__draw_nine_patch_bevel_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui
                                 const rmgui_nine_patch_t *patch, int scale_percent,
                                 rmgui_color_t low, rmgui_color_t face, rmgui_color_t high)
 {
+    if (fb != NULL && fb->kind == RMGUI_TARGET_RECORD) {
+        rmgui_target_shade_args_t a = {.scale = scale_percent, .stops = 3,
+            .low = low, .middle = face, .high = high};
+        if (patch != NULL)
+            a.patch = *patch;
+        return rmgui__target_shade_record(fb, RMGUI_CMD_NINE_SHADE, clip, dst,
+            sheet, src, patch != NULL ? &a : NULL);
+    }
     return nine_patch(fb, clip, dst, sheet, src, patch, scale_percent, high, &low, &face);
 }
 
@@ -249,5 +260,12 @@ int rmgui__draw_tile_bevel_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_
                           int origin_x, int origin_y, int scale_percent,
                           rmgui_color_t low, rmgui_color_t face, rmgui_color_t high)
 {
+    if (fb != NULL && fb->kind == RMGUI_TARGET_RECORD) {
+        rmgui_target_shade_args_t a = {.scale = scale_percent,
+            .origin_x = origin_x, .origin_y = origin_y, .stops = 3,
+            .low = low, .middle = face, .high = high};
+        return rmgui__target_shade_record(fb, RMGUI_CMD_TILE_SHADE, clip, dst,
+            sheet, src, &a);
+    }
     return tile(fb, clip, dst, sheet, src, origin_x, origin_y, scale_percent, high, &low, &face);
 }
