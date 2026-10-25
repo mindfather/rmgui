@@ -1402,6 +1402,23 @@ check-gpu-replay-external-gles3: native
 
 .PHONY: check-gpu-replay-external check-gpu-replay-external-gles3
 
+# ------------------------------------------------------ GPU replay benchmark
+# Hardware evidence: CPU raster + upload versus GPU replay on the EGL
+# surfaceless GLES3 device. Native cc/make only; committed shader headers.
+
+$(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
+                     tests/gpu_replay_tolerances.h $(N_RECORD_SHOWCASE_OBJS) \
+                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -Ishowcase -I$(N)/include \
+	    $(RMGUI_CPPFLAGS) -isystem vendor/sokol $< $(N_RECORD_SHOWCASE_OBJS) \
+	    $(RECORD_WRAP) $(N_LINK) -lEGL -lGLESv2 -o $@
+
+check-gpu-bench: $(RMGUI_TEST_FONT) $(N)/test-gpu-bench
+	sh tests/gpu_bench.sh '$(N)/test-gpu-bench'
+
+.PHONY: check-gpu-bench
+
+
 # -------------------------------------------------------- Volumetric orb
 
 $(N)/test-gpu-cloud-orb: tests/gpu_cloud_orb.c $(N_HEADERS) \
