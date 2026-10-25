@@ -121,6 +121,20 @@ static void refusal_matrix(rmgui_native_t *native)
         CHECK(rmgui__native_op_table[op].preflight && rmgui__native_op_table[op].encode);
         CHECK(rmgui__native_op_table[op].preflight(&context)==RMGUI_REPLAY_REFUSED);
     }
+    (void)reset(&native_record,W,H);
+    rmgui_target_t child=reset(&native_child,9,7);
+    rmgui_draw_fill_rect_to(&child,(rmgui_rect_t){0,0,9,7},color);
+    CHECK(rmgui_target_finish(&native_child.stream)==RMGUI_TARGET_OK);
+    native_record.stream.resource_count=1;
+    native_record.resources[0]=(rmgui_draw_resource_t){.kind=RMGUI_RESOURCE_SUBSTREAM,
+        .borrowed=&native_child.stream,.width=9,.height=7};
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    guard(1);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
+    guard(0);
+    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_RECT &&
+        rmgui_native_status(native).command_index==0);
+    CHECK(native_record.stream.phase==2 && native_child.stream.phase==2);
     result("native-all-original-opcodes-refuse-before-GPU-work",1);
 }
 
@@ -210,6 +224,18 @@ static void malformed_inputs(rmgui_native_t *native)
     frame.width=W+1;
     CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_INVALID);
     frame.width=W;
+    (void)reset(&native_record,W,H);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_external_t external={.representation=(rmgui_native_alpha_t)99};
+    frame.external_resources=&external; frame.external_resource_count=1;
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_INVALID);
+    frame.external_resources=NULL; frame.external_resource_count=0;
+    (void)reset(&native_record,W,H);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    const rmgui_fb_t *gpu_only=&capture_fb;
+    frame.gpu_only_captures=&gpu_only; frame.gpu_only_capture_count=1;
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_INVALID);
+    frame.gpu_only_captures=NULL; frame.gpu_only_capture_count=0;
     fixture(&native_record,&native_child,RMGUI_CMD_REPLACE,0);
     rmgui_draw_command_t command=native_record.commands[0];
     (void)reset(&native_record,W,H);

@@ -119,7 +119,12 @@ static int capacities_valid(const rmgui_native_desc_t *d)
         bounded(d->indices,sizeof(uint32_t)) && bounded(d->parameters,4*sizeof(float)) &&
         bounded(d->runs,sizeof(rmgui__native_run_t)) &&
         bounded(d->passes,sizeof(rmgui__native_pass_t)) &&
-        bounded(d->dependencies,sizeof(rmgui__native_dependency_t));
+        bounded(d->dependencies,sizeof(rmgui__native_dependency_t)) &&
+        d->storage.upload_bytes<=(size_t)INT_MAX &&
+        (uint64_t)d->storage.instances*sizeof(rmgui__native_instance_t)+
+        (uint64_t)d->vertices*sizeof(rmgui__native_vertex_t)+
+        (uint64_t)d->indices*sizeof(uint32_t)+(uint64_t)d->parameters*4*sizeof(float)+
+        2*(uint64_t)d->storage.upload_bytes<=SIZE_MAX;
 }
 
 static rmgui_replay_result_t allocate_arrays(rmgui_native_t *g)
@@ -230,9 +235,11 @@ static uint64_t stream_hash(const rmgui_draw_stream_t *s)
 }
 
 static rmgui_replay_result_t preflight(rmgui_native_t *g,
-    const rmgui_draw_stream_t *s, unsigned depth)
+    const rmgui_draw_stream_t *s, unsigned depth, uint32_t *next_scope)
 {
-    if (depth==RMGUI_TARGET_LAYER_DEPTH_MAX) return RMGUI_REPLAY_INVALID;
+    if (depth==RMGUI_TARGET_LAYER_DEPTH_MAX || *next_scope==UINT32_MAX ||
+        s->command_count>UINT32_MAX) return RMGUI_REPLAY_INVALID;
+    uint32_t scope=(*next_scope)++;
     if (s->resource_count>g->desc.storage.resources-g->map_count) {
         g->status.capacity=RMGUI_REPLAY_CAPACITY_RESOURCES;
         return RMGUI_REPLAY_STORAGE_EXHAUSTED;
@@ -248,7 +255,7 @@ static rmgui_replay_result_t preflight(rmgui_native_t *g,
         const rmgui__native_op_hooks_t *hooks=&rmgui__native_op_table[command->op];
         rmgui__native_context_t context={.native=g,.store=g->store,.writer=&g->writer,
             .stream=s,.command=command,.resource_map=g->resource_map+first,
-            .command_index=i,.scope=depth,.epoch=(uint32_t)i,
+            .command_index=i,.scope=scope,.epoch=(uint32_t)i,
             .target=RMGUI_GPU_SLOT_INVALID,.width=s->width,.height=s->height};
         rmgui_replay_result_t result=hooks->preflight(&context);
         if (result!=RMGUI_REPLAY_OK) return result;
@@ -256,7 +263,7 @@ static rmgui_replay_result_t preflight(rmgui_native_t *g,
     }
     for (size_t i=0;i<s->resource_count;++i) {
         if (s->resources[i].kind!=RMGUI_RESOURCE_SUBSTREAM) continue;
-        rmgui_replay_result_t result=preflight(g,s->resources[i].borrowed,depth+1);
+        rmgui_replay_result_t result=preflight(g,s->resources[i].borrowed,depth+1,next_scope);
         if (result!=RMGUI_REPLAY_OK) return result;
     }
     return RMGUI_REPLAY_OK;
@@ -338,6 +345,7 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
 {
     if (g) g->status=initial_status();
     if (!g || !stream || !frame || frame->width<=0 || frame->height<=0 ||
+        (size_t)frame->width>SIZE_MAX/(size_t)frame->height ||
         frame->gpu_only_capture_count>g->desc.storage.resources ||
         (frame->gpu_only_capture_count && !frame->gpu_only_captures) ||
         frame->external_resource_count>g->desc.storage.resources ||
@@ -356,7 +364,8 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
         result=RMGUI_REPLAY_INVALID;
     if (result==RMGUI_REPLAY_OK) result=validate_bindings(g);
     reset_writer(&g->writer,1);
-    if (result==RMGUI_REPLAY_OK) result=preflight(g,stream,0);
+    uint32_t next_scope=0;
+    if (result==RMGUI_REPLAY_OK) result=preflight(g,stream,0,&next_scope);
     finish_status(g,result);
     if (result!=RMGUI_REPLAY_OK) { rmgui_native_cancel(g); return result; }
     /* No family is accepted by the initial capability registry. An empty tree
@@ -365,6 +374,42 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     g->bound_frame=sg_query_stats().prev_frame.frame_index;
     g->ready=1;
     return RMGUI_REPLAY_OK;
+}
+
+static size_t damaged_pixels(const rmgui_native_t *g)
+{
+    int64_t left=g->damage.x>0 ? g->damage.x : 0;
+    int64_t top=g->damage.y>0 ? g->damage.y : 0;
+    int64_t right=(int64_t)g->damage.x+g->damage.w;
+    int64_t bottom=(int64_t)g->damage.y+g->damage.h;
+    if (right>g->frame.width) right=g->frame.width;
+    if (bottom>g->frame.height) bottom=g->frame.height;
+    if (right<=left || bottom<=top) return 0;
+    return (size_t)(right-left)*(size_t)(bottom-top);
+}
+
+static void resource_stats(rmgui_native_t *g)
+{
+    rmgui__gpu_store_stats_t store=rmgui__gpu_store_stats(g->store);
+    rmgui_native_stats_t *s=&g->pending_stats;
+    s->glyph_hits=store.glyph_hits; s->glyph_misses=store.glyph_misses;
+    s->image_hits=store.resident_hits; s->image_misses=store.resident_misses;
+    s->glyph_upload_bytes=store.glyph_upload_bytes;
+    s->image_upload_bytes=store.image_upload_bytes;
+    s->staging_upload_bytes=store.upload_bytes;
+    s->pool_slots=store.image_slots+store.mask_slots+store.surface_slots;
+    s->pool_slots_used=store.used_slots;
+    s->gpu_bytes[0]=store.atlas_bytes; s->gpu_bytes[1]=store.image_bytes;
+    s->gpu_bytes[2]=store.mask_bytes; s->gpu_bytes[5]=store.surface_bytes;
+    s->gpu_bytes[7]=store.staging_bytes+
+        g->desc.storage.instances*sizeof(rmgui__native_instance_t)+
+        g->desc.vertices*sizeof(rmgui__native_vertex_t)+
+        g->desc.indices*sizeof(uint32_t)+g->desc.parameters*4*sizeof(float);
+    for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
+        s->peak_gpu_bytes[i]=s->gpu_bytes[i]>g->stats.peak_gpu_bytes[i] ?
+            s->gpu_bytes[i] : g->stats.peak_gpu_bytes[i];
+    s->damage_pixels=damaged_pixels(g);
+    s->dependency_pixels=s->damage_pixels;
 }
 
 rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
@@ -377,6 +422,7 @@ rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
     result=validate_bindings(g);
     if (result!=RMGUI_REPLAY_OK) return result;
     rmgui__gpu_store_commit(g->store);
+    resource_stats(g);
     g->pending_stats.submissions=g->stats.submissions+1;
     g->pending_stats.draws+=g->stats.draws;
     g->stats=g->pending_stats;
