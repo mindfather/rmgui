@@ -79,13 +79,6 @@ static void status_finish(rmgui_replay_t *g, rmgui_replay_result_t result)
     g->status.upload_bytes=g->upload_used;
 }
 
-static uint64_t hash_bytes(const unsigned char *p, size_t n)
-{
-    uint64_t h = UINT64_C(1469598103934665603);
-    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * UINT64_C(1099511628211);
-    return h;
-}
-
 static void release_stream(rmgui_draw_stream_t *s, unsigned depth)
 {
     if (!s || depth == 32 || s->phase == 2) return;
@@ -166,8 +159,7 @@ void rmgui_replay_cancel(rmgui_replay_t *g)
     release_stream(g->stream, 0);
     g->stream = NULL;
     g->ready = 0;
-    if (g->glyphs && g->resident_glyphs)
-        memcpy(g->glyphs,g->resident_glyphs,g->desc.glyphs*sizeof *g->glyphs);
+    rmgui__replay_atlas_restore(g);
     g->draw_count = 0;
     g->texture_count = 2;
     g->upload_used = g->upload_count = g->glyph_upload_bytes = 0;
@@ -198,6 +190,7 @@ void rmgui_replay_release(rmgui_replay_t *g)
     rmgui__replay_backend_destroy(g);
     free(g->uploads); free(g->layers); free(g->resource_map); free(g->upload);
     free(g->resident_glyphs); free(g->atlas_pixels); free(g->rollback);
+    rmgui__replay_atlas_destroy(g);
     free(g->work); free(g->polygon_pixels);
     free(g->image_slots); free(g->layer_slots);
     free(g->glyphs); free(g->textures); free(g->vertices); free(g->draws); free(g);
@@ -259,6 +252,7 @@ rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out, const rmgui_repl
     g->glyphs = calloc(d->glyphs, sizeof *g->glyphs);
     g->upload = malloc(d->upload_bytes);
     g->resident_glyphs = calloc(d->glyphs,sizeof *g->resident_glyphs);
+    g->atlas_index = rmgui__replay_atlas_create(d);
     g->atlas_pixels = calloc((size_t)d->atlas_width,(size_t)d->atlas_height);
     g->rollback = calloc(1,d->upload_bytes);
     g->resource_map = calloc(d->resources, sizeof *g->resource_map);
@@ -270,7 +264,7 @@ rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out, const rmgui_repl
     if (g->polygon_capacity > (size_t)1 << 24) goto fail;
     g->polygon_pixels = calloc(g->polygon_capacity * 4, sizeof(float));
     if (!g->draws || !g->vertices || !g->textures || !g->glyphs || !g->upload ||
-        !g->resource_map || !g->layers || !g->uploads || !g->resident_glyphs ||
+        !g->resource_map || !g->layers || !g->uploads || !g->resident_glyphs || !g->atlas_index ||
         !g->image_slots || !g->layer_slots ||
         !g->atlas_pixels || !g->rollback || !g->work || !g->polygon_pixels) goto fail;
     g->texture_count = 2;
@@ -366,27 +360,10 @@ static rmgui_replay_result_t validate(rmgui_replay_t *g, const rmgui_draw_stream
             continue;
         default: return RMGUI_REPLAY_INVALID;
         }
-        if (hash_bytes(bytes, r->bytes) != r->hash) return RMGUI_REPLAY_CHANGED;
+        if (rmgui__target_pinned_hash(bytes, r->bytes) != r->hash) return RMGUI_REPLAY_CHANGED;
     }
     status_command(g,NULL,0);
     return RMGUI_REPLAY_OK;
-}
-
-static void pin_cached(rmgui_replay_t *g, const rmgui_draw_stream_t *s, unsigned depth)
-{
-    if (depth == 32) return;
-    for (size_t i = 0; i < s->resource_count; ++i) {
-        const rmgui_draw_resource_t *r = &s->resources[i];
-        if (r->kind == RMGUI_RESOURCE_SUBSTREAM) pin_cached(g, r->borrowed, depth + 1);
-        if (r->kind != RMGUI_RESOURCE_GLYPH || !r->bytes) continue;
-        uint64_t hash = hash_bytes(s->payload + r->offset, r->bytes);
-        for (size_t j = 0; j < g->desc.glyphs; ++j) {
-            replay_glyph_t *v = &g->glyphs[j];
-            if (v->occupied && v->identity == r->identity && v->glyph == r->glyph &&
-                v->size == r->pixel_size && v->width == r->width &&
-                v->height == r->height && v->hash == hash) v->pinned = 1;
-        }
-    }
 }
 
 rmgui_replay_result_t rmgui__replay_stage(rmgui_replay_t *g, unsigned texture, int x, int y,
@@ -843,7 +820,7 @@ rmgui_replay_result_t rmgui_replay_prepare(rmgui_replay_t *g,
     if (r==RMGUI_REPLAY_OK) {
         rmgui_rect_t damage=g->damage;
         if (g->destination_hooks) g->damage=(rmgui_rect_t){0,0,width,height};
-        pin_cached(g,s,0);
+        rmgui__replay_atlas_pin(g,s);
         r=encode_stream(g,s,&g->root_first,0);
         g->damage=damage;
     }
@@ -873,6 +850,7 @@ static void atlas_commit(rmgui_replay_t *g)
         g->resident_glyphs[i].pinned=0;
     }
     ++g->atlas_age;
+    rmgui__replay_atlas_commit(g);
     g->atlas_written=0;
 }
 

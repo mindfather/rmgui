@@ -111,6 +111,7 @@ struct rmgui_replay {
     replay_glyph_t *glyphs;
     unsigned char *upload;
     replay_glyph_t *resident_glyphs;
+    struct replay_atlas *atlas_index;
     unsigned char *atlas_pixels, *rollback;
     sg_buffer rollback_staging;
     uint64_t atlas_age;
@@ -176,6 +177,23 @@ rmgui_replay_result_t rmgui__replay_encode(rmgui_replay_t *, const rmgui_draw_st
 /* Plan one unique glyph against the pinned working atlas; no GPU writes. */
 rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *, const rmgui_draw_stream_t *,
     const rmgui_draw_resource_t *, unsigned *);
+/* Create-time placement, lookup and recency index for desc->glyphs slots and
+ * the desc atlas extent; NULL on allocation failure. Never allocates later. */
+struct replay_atlas *rmgui__replay_atlas_create(const rmgui_replay_desc_t *desc);
+/* Free the index; NULL-safe. */
+void rmgui__replay_atlas_destroy(rmgui_replay_t *);
+/* Reset working glyph metadata to resident metadata, dropping index changes
+ * made since the last commit. NULL-safe for partially created replays. */
+void rmgui__replay_atlas_restore(rmgui_replay_t *);
+/* Pin and refresh every resident glyph the stream tree references. */
+void rmgui__replay_atlas_pin(rmgui_replay_t *, const rmgui_draw_stream_t *);
+/* Accept the working index as resident after the glyph metadata commit. */
+void rmgui__replay_atlas_commit(rmgui_replay_t *);
+/* Process-local content hash; equal bytes give equal hashes in one process. */
+uint64_t rmgui__target_content_hash(const void *bytes, size_t count);
+/* rmgui__target_content_hash in debug builds, 0 under NDEBUG: the recorder's
+ * pinned-source hash. */
+uint64_t rmgui__target_pinned_hash(const void *bytes, size_t count);
 /* Stage a tightly packed source; NULL creates zero-filled rows. */
 rmgui_replay_result_t rmgui__replay_stage(rmgui_replay_t *, unsigned, int, int, int, int, int,
     const unsigned char *);

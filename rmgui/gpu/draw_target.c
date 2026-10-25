@@ -31,18 +31,77 @@ static rmgui_draw_stream_t *active(rmgui_target_t *t)
     return s->phase == 0 && s->status == RMGUI_TARGET_OK ? s : NULL;
 }
 
-static uint64_t hash_bytes(const unsigned char *p, size_t bytes)
+static uint64_t rotate(uint64_t value, int bits)
+{
+    return (value << bits) | (value >> (64 - bits));
+}
+
+static uint64_t load64(const unsigned char *p)
+{
+    uint64_t value;
+    memcpy(&value, p, sizeof value);
+    return value;
+}
+
+enum { HASH_P1 = 0, HASH_P2, HASH_P3, HASH_P4, HASH_P5 };
+static const uint64_t hash_prime[5] = {
+    UINT64_C(0x9E3779B185EBCA87), UINT64_C(0xC2B2AE3D27D4EB4F),
+    UINT64_C(0x165667B19E3779F9), UINT64_C(0x85EBCA77C2B2AE63),
+    UINT64_C(0x27D4EB2F165667C5)
+};
+
+static uint64_t hash_round(uint64_t accumulator, uint64_t lane)
+{
+    return rotate(accumulator + lane * hash_prime[HASH_P2], 31) * hash_prime[HASH_P1];
+}
+
+/* Process-local 64-bit content hash (xxHash64 rounds over native-order
+ * words): four independent lanes keep pinned-source checks memory bound. */
+uint64_t rmgui__target_content_hash(const void *bytes, size_t count)
+{
+    const unsigned char *p = bytes;
+    size_t left = count;
+    uint64_t hash;
+    if (left >= 32) {
+        uint64_t v[4] = {hash_prime[HASH_P1] + hash_prime[HASH_P2],
+            hash_prime[HASH_P2], 0, 0 - hash_prime[HASH_P1]};
+        for (; left >= 32; p += 32, left -= 32)
+            for (int i = 0; i < 4; ++i)
+                v[i] = hash_round(v[i], load64(p + 8 * i));
+        hash = rotate(v[0], 1) + rotate(v[1], 7) + rotate(v[2], 12) + rotate(v[3], 18);
+        for (int i = 0; i < 4; ++i)
+            hash = (hash ^ hash_round(0, v[i])) * hash_prime[HASH_P1] + hash_prime[HASH_P4];
+    } else {
+        hash = hash_prime[HASH_P5];
+    }
+    hash += (uint64_t)count;
+    for (; left >= 8; p += 8, left -= 8)
+        hash = rotate(hash ^ hash_round(0, load64(p)), 27) * hash_prime[HASH_P1] +
+            hash_prime[HASH_P4];
+    for (; left > 0; ++p, --left)
+        hash = rotate(hash ^ (uint64_t)*p * hash_prime[HASH_P5], 11) * hash_prime[HASH_P1];
+    hash ^= hash >> 33;
+    hash *= hash_prime[HASH_P2];
+    hash ^= hash >> 29;
+    hash *= hash_prime[HASH_P3];
+    return hash ^ (hash >> 32);
+}
+
+/* Debug content hash of pinned sources; release builds check headers only. */
+uint64_t rmgui__target_pinned_hash(const void *bytes, size_t count)
 {
 #ifndef NDEBUG
-    uint64_t hash = UINT64_C(1469598103934665603);
-    for (size_t i = 0; i < bytes; ++i)
-        hash = (hash ^ p[i]) * UINT64_C(1099511628211);
-    return hash;
+    return rmgui__target_content_hash(bytes, count);
 #else
-    (void)p;
     (void)bytes;
+    (void)count;
     return 0;
 #endif
+}
+
+static uint64_t hash_bytes(const unsigned char *p, size_t bytes)
+{
+    return rmgui__target_pinned_hash(p, bytes);
 }
 
 rmgui_target_t rmgui_target_cpu(rmgui_fb_t *fb)
