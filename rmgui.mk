@@ -66,7 +66,8 @@ RMGUI_SRCS = \
 
 RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
 RMGUI_SRCS += rmgui/gpu/gpu_mesh.c
-RMGUI_SRCS += rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_atlas.c \
+RMGUI_SRCS += rmgui/gpu/gpu_replay.c \
+              rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c \
               rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c \
               rmgui/gpu/gpu_replay_registry.c
 RMGUI_SRCS += rmgui/gpu/gpu_replay_fx_destread.c \
@@ -82,6 +83,17 @@ RMGUI_SRCS += rmgui/gpu/draw_target.c rmgui/gpu/draw_target_primitives.c \
 
 RMGUI_SRCS += rmgui/mesh/mesh_load.c rmgui/mesh/mesh_scene.c \
               rmgui/mesh/mesh_paint.c
+
+# Native API inclusion is independent of the renderer-neutral replay store.
+export RMGUI_NATIVE_GPU ?= 1
+ifneq ($(RMGUI_NATIVE_GPU),0)
+ifneq ($(RMGUI_NATIVE_GPU),1)
+$(error RMGUI_NATIVE_GPU must be 0 or 1)
+endif
+endif
+ifeq ($(RMGUI_NATIVE_GPU),1)
+RMGUI_SRCS += rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c
+endif
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
 # (basenames are unique); consumers include <rmgui/rmgui.h> or any single
@@ -118,6 +130,7 @@ RMGUI_PUBLIC_HEADERS = \
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_sokol.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_mesh.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_replay.h
+RMGUI_PUBLIC_HEADERS += rmgui/gpu/native_gpu.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_cloud_orb.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/draw_target.h rmgui/gpu/target_font.h \
                         rmgui/gpu/target_composite.h rmgui/gpu/target_layer.h \
@@ -156,6 +169,10 @@ RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_fx_backdrop.h \
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
                          rmgui/gpu/gpu_cloud_orb_glsl410_300es.h
 RMGUI_PRIVATE_HEADERS += rmgui/mesh/mesh_render.h
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_resources.h
+ifeq ($(RMGUI_NATIVE_GPU),1)
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_internal.h
+endif
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers
 # are a build input only: no public rmgui header exposes a ckdl type.

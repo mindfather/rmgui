@@ -1178,13 +1178,16 @@ GPU_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_sokol.o,$(GPU_PACKAGE_DIRS))
 GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
 GPU_CLOUD_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_cloud_orb.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/gpu_replay%.c,$(RMGUI_SRCS))))
+GPU_STORE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c))
+GPU_NATIVE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c,$(RMGUI_SRCS))))
+GPU_NATIVE_CONFIG = $(addsuffix /native-gpu.config,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_BACKEND_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_backend.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_GRADIENT_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_gradient.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_ROUNDED_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_rounded.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_SHADOW_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_layer_shadow.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_BACKDROP_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_backdrop.o,$(GPU_PACKAGE_DIRS))
 GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
-GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_replay.h gpu_cloud_orb.h))
+GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_replay.h gpu_cloud_orb.h native_gpu.h))
 GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
 ifeq ($(origin RMGUI_GPU_SHADER),undefined)
 $(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/obj/rmgui/gpu/gpu_mesh.o \
@@ -1215,6 +1218,12 @@ $(GPU_MESH_OBJS): %/obj/rmgui/gpu/gpu_mesh.o: %/gpu-sokol.shader
 $(GPU_REPLAY_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol
 $(GPU_REPLAY_OBJS): rmgui/gpu/gpu_replay.h rmgui/gpu/gpu_replay_internal.h \
                     vendor/sokol/sokol_gfx.h Makefile
+$(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol
+$(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): rmgui/gpu/native_resources.h \
+    rmgui/gpu/gpu_replay.h vendor/sokol/sokol_gfx.h Makefile
+ifeq ($(RMGUI_NATIVE_GPU),1)
+$(GPU_NATIVE_OBJS): rmgui/gpu/native_gpu.h rmgui/gpu/native_internal.h
+endif
 $(GPU_REPLAY_BACKEND_OBJS): private RMGUI_CFLAGS += \
     -DRMGUI_GPU_REPLAY_SHADER_HEADER=\"gpu_replay_glsl$(RMGUI_GPU_SHADER).h\" \
     -DRMGUI_GPU_REPLAY_SHADER_DESC=rmgui_replay$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_replay_shader_desc
@@ -1251,6 +1260,14 @@ $(GPU_METADATA): vendor/sokol/sokol_gfx.h \
                  rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
 $(GPU_OBJS): %/obj/rmgui/gpu/gpu_sokol.o: %/gpu-sokol.shader
 $(GPU_METADATA): %/rmgui.target: %/gpu-sokol.shader
+$(GPU_METADATA): rmgui/gpu/native_programs.glsl
+$(addsuffix /librmgui.a,$(GPU_PACKAGE_DIRS)): %/librmgui.a: %/native-gpu.config
+$(GPU_METADATA): %/rmgui.target: %/native-gpu.config
+
+$(GPU_NATIVE_CONFIG): gpu-sokol-force
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(RMGUI_NATIVE_GPU)' > $@.tmp; \
+	    if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 
 $(GPU_CONFIG): gpu-sokol-force
 	@mkdir -p $(@D)
@@ -1267,6 +1284,9 @@ $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_replay.h): rmgui/gpu/gpu_
 	@mkdir -p $(@D)
 	cp $< $@
 $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_cloud_orb.h): rmgui/gpu/gpu_cloud_orb.h
+	@mkdir -p $(@D)
+	cp $< $@
+$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/native_gpu.h): rmgui/gpu/native_gpu.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -1386,6 +1406,23 @@ check-gpu-replay-webgl2: wasm check-gpu-sokol-shaders
 	sh tests/gpu_replay.sh --webgl2
 
 .PHONY: check-gpu-replay check-gpu-replay-gles3 check-gpu-replay-webgl2
+
+ifeq ($(RMGUI_NATIVE_GPU),1)
+$(N)/test-native-skeleton: tests/native_skeleton.c tests/gpu_replay.c $(N_HEADERS) \
+                         $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include \
+	    -isystem vendor/sokol -DREPLAY_WRAP_ALLOC \
+	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
+	    -o $@ tests/native_skeleton.c $(N_LINK) -lEGL -lGL -ldl
+
+check-native-skeleton: native $(N)/test-native-skeleton
+	$(N)/test-native-skeleton
+else
+check-native-skeleton:
+	@echo 'check-native-skeleton requires RMGUI_NATIVE_GPU=1' >&2; exit 1
+endif
+
+.PHONY: check-native-skeleton
 $(filter %/obj/rmgui/gpu/gpu_replay_fx_destread.o,$(GPU_REPLAY_OBJS)): \
     rmgui/gpu/gpu_replay_fx_destread_shader.h
 

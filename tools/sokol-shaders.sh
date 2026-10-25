@@ -49,4 +49,40 @@ for module in sokol mesh replay cloud_orb; do
         exit 1
     fi
 done
+
+# Only declared native programs produce payloads; the refusing skeleton has none.
+native_input=rmgui/gpu/native_programs.glsl
+native_programs=$(awk '$1 == "@program" { print $2 }' "$native_input")
+if [ -n "$native_programs" ]; then
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
+        tools/native_shader330.c -o "$work/native-shader330"
+    for glsl in 430 410; do
+        header=native_programs_glsl${glsl}_300es.h
+        "$shdc" -i "$native_input" -o "$work/$header" \
+            -l "glsl${glsl}:glsl300es:hlsl5:metal_macos" \
+            -m "rmgui_native${glsl}" --no-log-cmdline
+        if [ "$check" -eq 1 ]; then
+            diff -u "rmgui/gpu/$header" "$work/$header"
+            for program in $native_programs; do
+                "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
+                    -isystem vendor/sokol -I"$work" \
+                    "-DRMGUI_GPU_SHADER_HEADER=\"$header\"" \
+                    "-DRMGUI_GPU_SHADER_DESC=rmgui_native${glsl}_${program}_shader_desc" \
+                    tests/gpu_sokol_shaders.c -o "$work/check-native-${program}-${glsl}"
+                "$work/check-native-${program}-${glsl}"
+            done
+        else
+            cp "$work/$header" "rmgui/gpu/$header"
+        fi
+    done
+    "$work/native-shader330" "$work/native_programs_glsl410_300es.h" \
+        "$work/native_programs_glsl330.h"
+    if [ "$check" -eq 1 ]; then
+        diff -u rmgui/gpu/native_programs_glsl330.h "$work/native_programs_glsl330.h"
+    else
+        cp "$work/native_programs_glsl330.h" rmgui/gpu/native_programs_glsl330.h
+    fi
+else
+    echo 'sokol-shaders: native inventory has zero active programs; no shader payloads'
+fi
 echo 'sokol-shaders: pinned compiler, distinct desktop variants, four language payloads, generated headers PASS'

@@ -44,6 +44,20 @@ sokol_shader_languages=$(sed -n \
 [ -n "$sokol_shader_languages" ] ||
     { echo "stage-meta: no shader languages in $sokol_header" >&2; exit 1; }
 sokol_gfx_sha256=$(sha256sum vendor/sokol/sokol_gfx.h | cut -d ' ' -f 1)
+native_gpu=${RMGUI_NATIVE_GPU:-1}
+case $native_gpu in
+    0|1) ;;
+    *) echo 'stage-meta: RMGUI_NATIVE_GPU must be 0 or 1' >&2; exit 1 ;;
+esac
+native_shader_programs=0
+native_shader_languages=none
+if [ "$native_gpu" -eq 1 ]; then
+    native_shader_programs=$(awk '$1 == "@program" { count++ } END { print count+0 }' \
+        rmgui/gpu/native_programs.glsl)
+    if [ "$native_shader_programs" -gt 0 ]; then
+        native_shader_languages=glsl330,glsl300es,hlsl5,metal_macos
+    fi
+fi
 
 field() {
     value=$(sed -n "s/^#define $1 *\\(.*\\)\$/\\1/p" rmgui/rmgui.h | tr -d '"')
@@ -89,4 +103,7 @@ sokol_gfx_commit=ba938930bd77e7ebcbe3871740a3e0c9d00c96c0
 sokol_gfx_sha256=$sokol_gfx_sha256
 sokol_shader=glsl$sokol_shader
 sokol_shader_languages=$sokol_shader_languages
+native_gpu=$native_gpu
+native_shader_programs=$native_shader_programs
+native_shader_languages=$native_shader_languages
 EOF

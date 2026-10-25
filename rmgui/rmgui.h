@@ -103,6 +103,14 @@
 #include "target_scroll.h"
 #include "target_effects.h"
 
+/* Optional GPU declarations require the host's Sokol types first. Defining
+ * RMGUI_NATIVE_GPU to zero omits the native declarations from this umbrella. */
+#if defined(SOKOL_GFX_INCLUDED)
+#if !defined(RMGUI_NATIVE_GPU) || RMGUI_NATIVE_GPU
+#include "native_gpu.h"
+#endif
+#endif
+
 /* Version of the headers being compiled against. While MAJOR is 0, MINOR
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0

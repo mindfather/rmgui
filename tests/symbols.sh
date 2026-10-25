@@ -45,6 +45,19 @@ if [ "$replay_defined" != "$replay_expected" ]; then
         "$replay_expected" "$replay_defined" >&2
     exit 1
 fi
+case ${RMGUI_NATIVE_GPU:-1} in
+    1) native_expected=$(printf '%s\n' rmgui_native_cancel rmgui_native_consume \
+        rmgui_native_create rmgui_native_prepare rmgui_native_release \
+        rmgui_native_stats rmgui_native_status) ;;
+    0) native_expected= ;;
+    *) echo 'symbols: RMGUI_NATIVE_GPU must be 0 or 1' >&2; exit 2 ;;
+esac
+native_defined=$(printf '%s\n' "$defined" | awk '/^rmgui_native_/')
+if [ "$native_defined" != "$native_expected" ]; then
+    printf 'symbols: FAIL public native symbol set differs; expected:\n%s\nactual:\n%s\n' \
+        "$native_expected" "$native_defined" >&2
+    exit 1
+fi
 printf 'symbols: %s global(s) defined by %s, all library-prefixed PASS\n' \
     "$(printf '%s\n' "$defined" | wc -l | tr -d ' ')" "$archive"
 
