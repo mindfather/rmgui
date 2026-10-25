@@ -966,11 +966,13 @@ docs:
 GPU_PACKAGE_DIRS = $(N) $(W) $(E) $(X) $(M) $(S)
 GPU_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_sokol.o,$(GPU_PACKAGE_DIRS))
 GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
+GPU_CLOUD_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_cloud_orb.o,$(GPU_PACKAGE_DIRS))
 GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
-GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h))
+GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_cloud_orb.h))
 GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
 ifeq ($(origin RMGUI_GPU_SHADER),undefined)
-$(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/obj/rmgui/gpu/gpu_mesh.o $(M)/rmgui.target \
+$(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/obj/rmgui/gpu/gpu_mesh.o \
+$(M)/obj/rmgui/gpu/gpu_cloud_orb.o $(M)/rmgui.target \
 $(M)/gpu-sokol.shader: RMGUI_GPU_SHADER = 410_300es
 endif
 export RMGUI_GPU_SHADER ?= 430_300es
@@ -989,6 +991,13 @@ $(GPU_MESH_OBJS): rmgui/gpu/gpu_mesh.h vendor/sokol/sokol_gfx.h \
                   rmgui/gpu/gpu_mesh_glsl430_300es.h \
                   rmgui/gpu/gpu_mesh_glsl410_300es.h Makefile
 $(GPU_MESH_OBJS): %/obj/rmgui/gpu/gpu_mesh.o: %/gpu-sokol.shader
+$(GPU_CLOUD_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
+    -DRMGUI_GPU_CLOUD_ORB_SHADER_HEADER=\"gpu_cloud_orb_glsl$(RMGUI_GPU_SHADER).h\" \
+    -DRMGUI_GPU_CLOUD_ORB_SHADER_DESC=rmgui_gpu_cloud_orb$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_orb_shader_desc
+$(GPU_CLOUD_OBJS): rmgui/gpu/gpu_cloud_orb.h vendor/sokol/sokol_gfx.h \
+                   rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
+                   rmgui/gpu/gpu_cloud_orb_glsl410_300es.h Makefile
+$(GPU_CLOUD_OBJS): %/obj/rmgui/gpu/gpu_cloud_orb.o: %/gpu-sokol.shader
 $(GPU_METADATA): vendor/sokol/sokol_gfx.h \
                  rmgui/gpu/gpu_sokol_glsl430_300es.h \
                  rmgui/gpu/gpu_sokol_glsl410_300es.h Makefile
@@ -1004,6 +1013,9 @@ $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_sokol.h): rmgui/gpu/gpu_s
 	@mkdir -p $(@D)
 	cp $< $@
 $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_mesh.h): rmgui/gpu/gpu_mesh.h
+	@mkdir -p $(@D)
+	cp $< $@
+$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_cloud_orb.h): rmgui/gpu/gpu_cloud_orb.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -1110,3 +1122,26 @@ check-gpu-mesh-webgl2: wasm check-gpu-sokol-shaders
 	sh tests/gpu_mesh.sh --webgl2 '$(WASM_CC)' '$(CHROMIUM)'
 
 .PHONY: check-gpu-mesh check-gpu-mesh-gles3 check-gpu-mesh-webgl2
+
+# -------------------------------------------------------- Volumetric orb
+
+$(N)/test-gpu-cloud-orb: tests/gpu_cloud_orb.c $(N_HEADERS) \
+                         $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -isystem vendor/sokol \
+	    -o $@ tests/gpu_cloud_orb.c $(N_LINK) -lEGL -lGL
+
+$(N)/test-gpu-cloud-orb-gles3: tests/gpu_cloud_orb.c $(N_HEADERS) \
+                               $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -I$(N)/include \
+	    -isystem vendor/sokol -o $@ tests/gpu_cloud_orb.c $(N_LINK) -lEGL -lGLESv2
+
+check-gpu-cloud-orb: native $(N)/test-gpu-cloud-orb check-gpu-sokol-shaders
+	sh tests/gpu_cloud_orb.sh $(N)/test-gpu-cloud-orb
+
+check-gpu-cloud-orb-gles3: native $(N)/test-gpu-cloud-orb-gles3 check-gpu-sokol-shaders
+	sh tests/gpu_cloud_orb.sh $(N)/test-gpu-cloud-orb-gles3
+
+check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
+	sh tests/gpu_cloud_orb.sh --webgl2 '$(WASM_CC)' '$(CHROMIUM)'
+
+.PHONY: check-gpu-cloud-orb check-gpu-cloud-orb-gles3 check-gpu-cloud-orb-webgl2

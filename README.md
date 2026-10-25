@@ -114,7 +114,17 @@ supersample field. Inverted-hull outlines expand the silhouette in device
 pixels; they do not reproduce CPU screen-space internal depth/material edges.
 The optional start-orb mesh style is the CPU's radial emerald stand-in, not
 volumetric clouds. `tools/sokol-shaders.sh` regenerates and `--check` verifies
-all compositor and mesh headers with the same pinned compiler and language set.
+all compositor, mesh and cloud headers with the same pinned compiler/language set.
+
+`gpu/gpu_cloud_orb.h` draws the texture-free volumetric start orb and provides
+continuous hover motion (2 s acceleration, 0.5 s deceleration). Its 128-byte
+params hold eight aligned vec4 values, with linear palette RGB and model-local
+orthonormal camera axes. The host creates/destroys outside passes and draws
+inside begin/end, after opaque content and before a transparent shell. Output
+is straight linear RGBA; use an sRGB attachment or a linear intermediate and
+perform output transfer once after compositing. No CPU cloud oracle exists.
+`make check-gpu-cloud-orb`, `-gles3`, and `-webgl2` exercise the shader;
+the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
 
 ## The fastest way in
 

@@ -66,6 +66,7 @@ RMGUI_SRCS = \
 
 RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
 RMGUI_SRCS += rmgui/gpu/gpu_mesh.c
+RMGUI_SRCS += rmgui/gpu/gpu_cloud_orb.c
 
 RMGUI_SRCS += rmgui/mesh/mesh_load.c rmgui/mesh/mesh_scene.c \
               rmgui/mesh/mesh_paint.c
@@ -104,6 +105,7 @@ RMGUI_PUBLIC_HEADERS = \
 
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_sokol.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_mesh.h
+RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_cloud_orb.h
 RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh.h rmgui/mesh/mesh_paint.h
 
 # Implementation seams; never installed, never included by a consumer.
@@ -116,6 +118,8 @@ RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_sokol_glsl430_300es.h \
                          rmgui/gpu/gpu_sokol_glsl410_300es.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_mesh_glsl430_300es.h \
                          rmgui/gpu/gpu_mesh_glsl410_300es.h
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
+                         rmgui/gpu/gpu_cloud_orb_glsl410_300es.h
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers
 # are a build input only: no public rmgui header exposes a ckdl type.
