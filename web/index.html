@@ -1,20 +1,5 @@
 <!DOCTYPE html>
-<!--
-  index.html — the RMGui showcase and style playground.
-
-  A SECOND HOST of the retained-mode library: the page boots
-  rmgui-showcase.js (the modularized module built from showcase/ against the
-  installed wasm-eh package) and shows every element class in its live state
-  set, painted by the library's own painters into an RGBA framebuffer.
-
-  The tree is static and self-contained: this file, rmgui.js and the
-  rmgui-showcase.js/.wasm pair sit side by side and are found by relative
-  URL, so any static file server can serve the directory at any path.
-
-  JavaScript boots the canvas, presents the framebuffer, forwards input and
-  carries clipboard, download and hidden file-picker bytes. Every visible
-  playground control, including import, lives in the C-painted canvas.
--->
+<!-- The CPU entrypoint; gpu.html uses the same core and browser host. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -57,7 +42,7 @@
 </head>
 <body>
   <canvas id="rmgui-canvas" tabindex="0" autofocus></canvas>
-  <a id="rmgui-gpu-link" href="gpu.html">GPU taskbar / cloud orb</a>
+  <a id="rmgui-gpu-link" href="gpu.html">GPU renderer</a>
   <input id="rmgui-import" type="file" accept=".kdl,text/plain" tabindex="-1" aria-hidden="true">
   <div id="rmgui-error" role="alert" hidden></div>
   <script src="rmgui-showcase.js"></script>

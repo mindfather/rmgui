@@ -1,256 +1,305 @@
-/* Standalone WebGL2 host. Assets are mounted at /assets/tycoon by emcc.
- * Mesh/cloud shading and alpha composition are linear in an sRGB scene target.
- * The opaque scene is sampled with hardware sRGB decode, then encoded once for
- * the RGBA8 browser swapchain; no alpha composition occurs in encoded space. */
+/* Browser-owned WebGL2 lifecycle; CPU painters feed gpu_sokol surfaces.
+ * Encoded UI layers are decoded before linear blending in the SRGB8A8 scene.
+ * The final pass encodes exactly once for the RGBA8 browser swapchain. */
 #define SOKOL_IMPL
 #include <rmgui/gpu_mesh.h>
 #include <rmgui/gpu_cloud_orb.h>
+#include "../rmgui_showcase.h"
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include <string.h>
 
-/* Read one bounded HTML control value on the browser's main thread. */
-EM_JS(int, rmgui_gpu_showcase_input, (int field), {
-    var s = window.rmguiGpu;
-    return field === 0 ? s.hover : field === 1 ? s.selected :
-        field === 2 ? s.size : field === 3 ? s.count : s.capture;
-})
-/* Display a terminal host failure without throwing a JavaScript exception. */
-EM_JS(void, rmgui_gpu_showcase_error, (const char *message), {
-    window.rmguiGpu.fail(UTF8ToString(message));
-})
-/* Publish a completed GPU frame and deterministic screenshot receipt. */
-EM_JS(void, rmgui_gpu_showcase_frame, (unsigned frame, double activity, double phase), {
-    window.rmguiGpu.present(frame, activity, phase);
-})
-
-enum { ICONS = 5, WIDTH = 768, HEIGHT = 368 };
-static const char *const names[ICONS] = {"start", "volume", "bell", "bug", "gear"};
+enum { ITEMS = 5 };
 static struct {
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
-    rmgui_mesh_model_t models[ICONS];
-    rmgui_mesh_instance_t poses[ICONS];
-    rmgui_gpu_mesh_t *meshes[ICONS];
+    rmgui_gpu_t *compositor;
+    rmgui_gpu_surface_t *sheet, *tiles[ITEMS];
+    rmgui_gpu_mesh_t *meshes[ITEMS];
+    const rmgui_mesh_model_t *models[ITEMS];
+    uint64_t generations[ITEMS];
+    int tile_w[ITEMS], tile_h[ITEMS];
     rmgui_gpu_cloud_orb_t *cloud;
     rmgui_gpu_cloud_orb_motion_t motion;
-    sg_image scene_image, depth_image;
-    sg_view scene_attachment, scene_texture, depth_attachment;
+    sg_image scene_image, stage_image, depth_image;
+    sg_view scene_attachment, scene_texture, stage_attachment, stage_texture, depth_attachment;
     sg_sampler sampler;
-    sg_shader transfer_shader;
-    sg_pipeline transfer_pipeline;
+    sg_shader encode_shader, decode_shader;
+    sg_pipeline encode_pipeline, decode_pipeline;
     sg_buffer triangle;
-    double previous_ms;
-    float hover_seconds[ICONS];
-    unsigned frame;
-    int failed, stopped, badge_count;
-} host = {.badge_count = -1};
+    unsigned frames;
+    int width, height, failed, ready;
+    char diagnostic[256], info[4096];
+} host;
 
-static void fail(const char *message)
+static int fail(const char *message)
 {
-    if (!host.failed) rmgui_gpu_showcase_error(message);
+    if (!host.failed) (void)snprintf(host.diagnostic, sizeof host.diagnostic, "%s", message);
     host.failed = 1;
+    return -1;
 }
 
 static void logger(const char *tag, uint32_t level, uint32_t item,
                    const char *message, uint32_t line, const char *file, void *user)
 {
     (void)tag; (void)item; (void)line; (void)file; (void)user;
-    if (level <= 1) fail(message ? message : "GPU backend failure");
+    if (level <= 1) (void)fail(message ? message : "GPU backend failure");
 }
 
-static void shutdown_host(void)
+static void release_targets(void)
 {
-    if (host.stopped) return;
-    host.stopped = 1;
-    emscripten_cancel_main_loop();
+    rmgui_gpu_surface_destroy(host.sheet);
+    host.sheet = NULL;
+    if (host.scene_texture.id) sg_destroy_view(host.scene_texture);
+    if (host.scene_attachment.id) sg_destroy_view(host.scene_attachment);
+    if (host.stage_texture.id) sg_destroy_view(host.stage_texture);
+    if (host.stage_attachment.id) sg_destroy_view(host.stage_attachment);
+    if (host.depth_attachment.id) sg_destroy_view(host.depth_attachment);
+    if (host.scene_image.id) sg_destroy_image(host.scene_image);
+    if (host.stage_image.id) sg_destroy_image(host.stage_image);
+    if (host.depth_image.id) sg_destroy_image(host.depth_image);
+    host.scene_texture = host.scene_attachment = host.stage_texture =
+        host.stage_attachment = host.depth_attachment = (sg_view){0};
+    host.scene_image = host.stage_image = host.depth_image = (sg_image){0};
+    host.width = host.height = 0;
+}
+
+/* Release GPU resources before the core releases its borrowed model data. */
+EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_shutdown(void)
+{
+    if (host.context <= 0) return;
     if (sg_isvalid()) {
-        for (int i = 0; i < ICONS; ++i) rmgui_gpu_mesh_destroy(host.meshes[i]);
+        release_targets();
+        for (int i = 0; i < ITEMS; ++i) {
+            rmgui_gpu_mesh_destroy(host.meshes[i]);
+            rmgui_gpu_surface_destroy(host.tiles[i]);
+            host.meshes[i] = NULL;
+            host.tiles[i] = NULL;
+        }
         rmgui_gpu_cloud_orb_destroy(host.cloud);
-        if (host.transfer_pipeline.id) sg_destroy_pipeline(host.transfer_pipeline);
-        if (host.transfer_shader.id) sg_destroy_shader(host.transfer_shader);
+        rmgui_gpu_destroy(host.compositor);
+        if (host.encode_pipeline.id) sg_destroy_pipeline(host.encode_pipeline);
+        if (host.decode_pipeline.id) sg_destroy_pipeline(host.decode_pipeline);
+        if (host.encode_shader.id) sg_destroy_shader(host.encode_shader);
+        if (host.decode_shader.id) sg_destroy_shader(host.decode_shader);
         if (host.triangle.id) sg_destroy_buffer(host.triangle);
         if (host.sampler.id) sg_destroy_sampler(host.sampler);
-        if (host.scene_texture.id) sg_destroy_view(host.scene_texture);
-        if (host.scene_attachment.id) sg_destroy_view(host.scene_attachment);
-        if (host.depth_attachment.id) sg_destroy_view(host.depth_attachment);
-        if (host.scene_image.id) sg_destroy_image(host.scene_image);
-        if (host.depth_image.id) sg_destroy_image(host.depth_image);
         sg_shutdown();
     }
-    for (int i = 0; i < ICONS; ++i) rmgui_mesh_release(&host.models[i]);
-    if (host.context > 0) emscripten_webgl_destroy_context(host.context);
+    emscripten_webgl_destroy_context(host.context);
+    host.context = 0;
+    host.ready = 0;
 }
 
-static int load_icon(int icon, const rmgui_gpu_desc_t *desc)
+static sg_shader transfer_shader(const char *fragment)
 {
-    char path[80];
-    (void)snprintf(path, sizeof path, "/assets/tycoon/%s.glb", names[icon]);
-    FILE *file = fopen(path, "rb");
-    if (!file) return 0;
-    int good = fseek(file, 0, SEEK_END) == 0;
-    long length = good ? ftell(file) : -1;
-    good = length > 0 && length <= RMGUI_MESH_MAX_BYTES && fseek(file, 0, SEEK_SET) == 0;
-    unsigned char *bytes = good ? malloc((size_t)length) : NULL;
-    good = bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length;
-    if (fclose(file) != 0) good = 0;
-    if (good) good = rmgui_mesh_load(&host.models[icon], sizeof host.models[icon],
-                                    bytes, (size_t)length) == RMGUI_MESH_OK;
-    free(bytes);
-    if (!good) return 0;
-    return rmgui_mesh_instance_init(&host.poses[icon], &host.models[icon]) == RMGUI_MESH_OK &&
-           rmgui_gpu_mesh_create(&host.meshes[icon], desc, &host.models[icon]) == RMGUI_GPU_OK;
-}
-
-static int create_transfer(void)
-{
-    static const float vertices[] = {-1, -1, 3, -1, -1, 3};
     static const char vertex[] =
         "#version 300 es\nprecision highp float;\n"
-        "in vec2 rmgui_gpu_position;out vec2 rmgui_gpu_uv;"
-        "void main(){gl_Position=vec4(rmgui_gpu_position,0,1);"
-        "rmgui_gpu_uv=rmgui_gpu_position*0.5+0.5;}";
-    static const char fragment[] =
-        "#version 300 es\nprecision highp float;\n"
-        "uniform sampler2D rmgui_gpu_linear;in vec2 rmgui_gpu_uv;out vec4 rmgui_gpu_color;"
-        "void main(){vec3 c=clamp(texture(rmgui_gpu_linear,rmgui_gpu_uv).rgb,0.0,1.0);"
-        "vec3 e=mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,"
-        "step(vec3(0.0031308),c));rmgui_gpu_color=vec4(e,1);}";
-    host.scene_image = sg_make_image(&(sg_image_desc){
-        .width = WIDTH, .height = HEIGHT, .pixel_format = SG_PIXELFORMAT_SRGB8A8,
-        .sample_count = 1, .usage.color_attachment = true,
-        .label = "rmgui_gpu_scene_srgb"});
-    host.depth_image = sg_make_image(&(sg_image_desc){
-        .width = WIDTH, .height = HEIGHT, .pixel_format = SG_PIXELFORMAT_DEPTH,
-        .sample_count = 1, .usage.depth_stencil_attachment = true,
-        .label = "rmgui_gpu_scene_depth"});
-    host.scene_attachment = sg_make_view(&(sg_view_desc){
-        .color_attachment.image = host.scene_image});
-    host.scene_texture = sg_make_view(&(sg_view_desc){.texture.image = host.scene_image});
-    host.depth_attachment = sg_make_view(&(sg_view_desc){
-        .depth_stencil_attachment.image = host.depth_image});
-    host.sampler = sg_make_sampler(&(sg_sampler_desc){
-        .min_filter = SG_FILTER_NEAREST, .mag_filter = SG_FILTER_NEAREST,
-        .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE});
-    host.triangle = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(vertices)});
-    host.transfer_shader = sg_make_shader(&(sg_shader_desc){
+        "in vec2 position;out vec2 uv;"
+        "void main(){gl_Position=vec4(position,0,1);uv=position*0.5+0.5;}";
+    return sg_make_shader(&(sg_shader_desc){
         .vertex_func.source = vertex, .fragment_func.source = fragment,
-        .attrs[0] = {.base_type = SG_SHADERATTRBASETYPE_FLOAT,
-                     .glsl_name = "rmgui_gpu_position"},
+        .attrs[0] = {.base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position"},
         .views[0].texture = {.stage = SG_SHADERSTAGE_FRAGMENT,
             .image_type = SG_IMAGETYPE_2D, .sample_type = SG_IMAGESAMPLETYPE_FLOAT},
         .samplers[0] = {.stage = SG_SHADERSTAGE_FRAGMENT,
             .sampler_type = SG_SAMPLERTYPE_FILTERING},
         .texture_sampler_pairs[0] = {.stage = SG_SHADERSTAGE_FRAGMENT,
-            .view_slot = 0, .sampler_slot = 0, .glsl_name = "rmgui_gpu_linear"}});
-    host.transfer_pipeline = sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = host.transfer_shader, .layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT2,
+            .view_slot = 0, .sampler_slot = 0, .glsl_name = "picture"}});
+}
+
+static int create_transfer(void)
+{
+    static const float vertices[] = {-1, -1, 3, -1, -1, 3};
+    static const char encode[] =
+        "#version 300 es\nprecision highp float;\n"
+        "uniform sampler2D picture;in vec2 uv;out vec4 color;"
+        "void main(){vec3 c=clamp(texture(picture,uv).rgb,0.0,1.0);"
+        "vec3 e=mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,"
+        "step(vec3(0.0031308),c));color=vec4(e,1);}";
+    static const char decode[] =
+        "#version 300 es\nprecision highp float;\n"
+        "uniform sampler2D picture;in vec2 uv;out vec4 color;"
+        "void main(){vec4 p=texture(picture,uv);if(p.a<=0.0)discard;"
+        /* gpu_sokol staged straight-alpha CPU pixels onto transparent black. */
+        "vec3 e=clamp(p.rgb/p.a,0.0,1.0);"
+        "vec3 c=mix(e/12.92,pow((e+0.055)/1.055,vec3(2.4)),"
+        "step(vec3(0.04045),e));color=vec4(c,p.a);}";
+    host.sampler = sg_make_sampler(&(sg_sampler_desc){
+        .min_filter = SG_FILTER_NEAREST, .mag_filter = SG_FILTER_NEAREST,
+        .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE});
+    host.triangle = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(vertices)});
+    host.encode_shader = transfer_shader(encode);
+    host.decode_shader = transfer_shader(decode);
+    sg_pipeline_desc pipeline = {
+        .shader = host.encode_shader, .layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT2,
         .depth = {.pixel_format = SG_PIXELFORMAT_DEPTH, .compare = SG_COMPAREFUNC_ALWAYS},
-        .sample_count = 1, .colors[0].pixel_format = SG_PIXELFORMAT_RGBA8});
-    return sg_query_image_state(host.scene_image) == SG_RESOURCESTATE_VALID &&
-        sg_query_image_state(host.depth_image) == SG_RESOURCESTATE_VALID &&
-        sg_query_view_state(host.scene_attachment) == SG_RESOURCESTATE_VALID &&
-        sg_query_view_state(host.scene_texture) == SG_RESOURCESTATE_VALID &&
-        sg_query_view_state(host.depth_attachment) == SG_RESOURCESTATE_VALID &&
-        sg_query_sampler_state(host.sampler) == SG_RESOURCESTATE_VALID &&
+        .sample_count = 1, .colors[0].pixel_format = SG_PIXELFORMAT_RGBA8};
+    host.encode_pipeline = sg_make_pipeline(&pipeline);
+    pipeline.shader = host.decode_shader;
+    pipeline.colors[0].pixel_format = SG_PIXELFORMAT_SRGB8A8;
+    pipeline.colors[0].blend = (sg_blend_state){
+        .enabled = true, .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA,
+        .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        .src_factor_alpha = SG_BLENDFACTOR_ONE,
+        .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA};
+    host.decode_pipeline = sg_make_pipeline(&pipeline);
+    return sg_query_sampler_state(host.sampler) == SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(host.triangle) == SG_RESOURCESTATE_VALID &&
-        sg_query_shader_state(host.transfer_shader) == SG_RESOURCESTATE_VALID &&
-        sg_query_pipeline_state(host.transfer_pipeline) == SG_RESOURCESTATE_VALID;
+        sg_query_shader_state(host.encode_shader) == SG_RESOURCESTATE_VALID &&
+        sg_query_shader_state(host.decode_shader) == SG_RESOURCESTATE_VALID &&
+        sg_query_pipeline_state(host.encode_pipeline) == SG_RESOURCESTATE_VALID &&
+        sg_query_pipeline_state(host.decode_pipeline) == SG_RESOURCESTATE_VALID;
 }
 
-static rmgui_rect_t icon_rect(int icon, int size)
+static int resize_targets(int width, int height)
 {
-    return (rmgui_rect_t){344 + icon * 76 + (64 - size) / 2,
-                          128 + (64 - size) / 2, size, size};
+    release_targets();
+    host.scene_image = sg_make_image(&(sg_image_desc){
+        .width = width, .height = height, .pixel_format = SG_PIXELFORMAT_SRGB8A8,
+        .sample_count = 1, .usage.color_attachment = true});
+    host.stage_image = sg_make_image(&(sg_image_desc){
+        .width = width, .height = height, .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .sample_count = 1, .usage.color_attachment = true});
+    host.depth_image = sg_make_image(&(sg_image_desc){
+        .width = width, .height = height, .pixel_format = SG_PIXELFORMAT_DEPTH,
+        .sample_count = 1, .usage.depth_stencil_attachment = true});
+    host.scene_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.scene_image});
+    host.scene_texture = sg_make_view(&(sg_view_desc){.texture.image = host.scene_image});
+    host.stage_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.stage_image});
+    host.stage_texture = sg_make_view(&(sg_view_desc){.texture.image = host.stage_image});
+    host.depth_attachment = sg_make_view(&(sg_view_desc){.depth_stencil_attachment.image = host.depth_image});
+    if (sg_query_image_state(host.scene_image) != SG_RESOURCESTATE_VALID ||
+        sg_query_image_state(host.stage_image) != SG_RESOURCESTATE_VALID ||
+        sg_query_image_state(host.depth_image) != SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(host.scene_attachment) != SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(host.scene_texture) != SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(host.stage_attachment) != SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(host.stage_texture) != SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(host.depth_attachment) != SG_RESOURCESTATE_VALID ||
+        rmgui_gpu_surface_create(host.compositor, &host.sheet, width, height) != RMGUI_GPU_OK)
+        return fail("GPU sheet or scene allocation failed for this viewport");
+    host.width = width;
+    host.height = height;
+    return 0;
 }
 
-static void draw_cloud(rmgui_rect_t dst)
+static void transfer(sg_pipeline pipeline, sg_view texture)
 {
-    rmgui_gpu_cloud_orb_params_t params = rmgui_gpu_cloud_orb_default_params(1.0f);
-    params.motion[0] = (float)host.motion.phase;
-    params.motion[1] = (float)host.motion.activity;
-    if (rmgui_gpu_cloud_orb_draw(host.cloud, &params, dst, dst) != RMGUI_GPU_OK)
-        fail("Cloud renderer refused the frame");
+    sg_apply_viewport(0, 0, host.width, host.height, true);
+    sg_apply_scissor_rect(0, 0, host.width, host.height, true);
+    sg_apply_pipeline(pipeline);
+    sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = host.triangle,
+        .views[0] = texture, .samplers[0] = host.sampler});
+    sg_draw(0, 3, 1);
 }
 
-static void draw_mesh(int icon, rmgui_rect_t dst)
+static void begin_scene(int clear)
 {
-    rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
-    rmgui_mesh_style_t style = rmgui_mesh_style_default();
-    /* Preserve CrystalGlass material alpha; never use the opaque CPU orb style. */
-    if (icon == 0) {
+    sg_begin_pass(&(sg_pass){
+        .attachments = {.colors[0] = host.scene_attachment,
+            .depth_stencil = host.depth_attachment},
+        .action = {.colors[0] = {.load_action = clear ? SG_LOADACTION_CLEAR : SG_LOADACTION_LOAD,
+            .store_action = SG_STOREACTION_STORE, .clear_value = {0, 0, 0, 1}},
+            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f}}});
+}
+
+/* Stage one CPU layer in encoded RGBA8, then straight-over it in linear space. */
+static int composite(const rmgui_gpu_surface_t *surface, rmgui_rect_t dst,
+                     rmgui_rect_t clip, int clear)
+{
+    sg_begin_pass(&(sg_pass){
+        .attachments = {.colors[0] = host.stage_attachment,
+            .depth_stencil = host.depth_attachment},
+        .action = {.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
+            .store_action = SG_STOREACTION_STORE, .clear_value = {0, 0, 0, 0}},
+            .depth = {.load_action = SG_LOADACTION_DONTCARE}}});
+    rmgui_gpu_begin(host.compositor, &(rmgui_gpu_frame_t){host.width, host.height});
+    int result = rmgui_gpu_draw_surface(host.compositor, surface, dst, clip);
+    rmgui_gpu_end(host.compositor);
+    sg_end_pass();
+    if (result != RMGUI_GPU_OK) return fail("GPU compositor refused a CPU layer");
+    begin_scene(clear);
+    transfer(host.decode_pipeline, host.stage_texture);
+    sg_end_pass();
+    return host.failed ? -1 : 0;
+}
+
+static float linear_channel(uint8_t byte)
+{
+    float value = (float)byte / 255.0f;
+    return value <= 0.04045f ? value / 12.92f : powf((value + 0.055f) / 1.055f, 2.4f);
+}
+
+static int mesh_frame(const rmgui_showcase_mesh_item_t *item, int slot)
+{
+    const rmgui_gpu_desc_t desc = {SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
+    if (host.models[slot] != item->instance->model ||
+        host.generations[slot] != item->model_generation) {
+        rmgui_gpu_mesh_destroy(host.meshes[slot]);
+        host.meshes[slot] = NULL;
+        if (rmgui_gpu_mesh_create(&host.meshes[slot], &desc, item->instance->model) != RMGUI_GPU_OK)
+            return fail("GPU taskbar model upload failed");
+        host.models[slot] = item->instance->model;
+        host.generations[slot] = item->model_generation;
+    }
+    if (host.tile_w[slot] != item->underlay->width || host.tile_h[slot] != item->underlay->height) {
+        rmgui_gpu_surface_destroy(host.tiles[slot]);
+        host.tiles[slot] = NULL;
+        if (rmgui_gpu_surface_create(host.compositor, &host.tiles[slot],
+                item->underlay->width, item->underlay->height) != RMGUI_GPU_OK)
+            return fail("GPU taskbar underlay allocation failed");
+        host.tile_w[slot] = item->underlay->width;
+        host.tile_h[slot] = item->underlay->height;
+    }
+    if (rmgui_gpu_surface_write(host.tiles[slot], item->underlay,
+            (rmgui_rect_t){0, 0, item->underlay->width, item->underlay->height}) != RMGUI_GPU_OK)
+        return fail("GPU taskbar underlay upload failed");
+    return 0;
+}
+
+static int draw_item(const rmgui_showcase_mesh_item_t *item, int slot)
+{
+    begin_scene(0);
+    const rmgui_gpu_frame_t frame = {host.width, host.height};
+    if (item->icon == 0) {
+        rmgui_gpu_cloud_orb_params_t params = rmgui_gpu_cloud_orb_default_params(
+            (float)item->rect.w / (float)item->rect.h);
+        params.motion[0] = (float)host.motion.phase;
+        params.motion[1] = (float)host.motion.activity;
+        params.dark_color[0] = linear_channel(item->cloud_dark.r);
+        params.dark_color[1] = linear_channel(item->cloud_dark.g);
+        params.dark_color[2] = linear_channel(item->cloud_dark.b);
+        params.light_color[0] = linear_channel(item->cloud_light.r);
+        params.light_color[1] = linear_channel(item->cloud_light.g);
+        params.light_color[2] = linear_channel(item->cloud_light.b);
+        rmgui_gpu_cloud_orb_begin(host.cloud, &frame);
+        int result = rmgui_gpu_cloud_orb_draw(host.cloud, &params, item->rect, item->clip);
+        rmgui_gpu_cloud_orb_end(host.cloud);
+        if (result != RMGUI_GPU_OK) {
+            sg_end_pass();
+            return fail("GPU cloud orb refused the frame");
+        }
+    }
+    rmgui_mesh_style_t style = item->style;
+    if (item->icon == 0) {
+        /* The cloud volume supplies the interior; retain the GLB glass alpha. */
+        style = rmgui_mesh_style_default();
         style.outline_width = 0;
         style.rim_threshold = 0.82f;
         style.rim_tint[0] = style.rim_tint[1] = style.rim_tint[2] = 0.25f;
     }
-    rmgui_gpu_mesh_begin(host.meshes[icon], &(rmgui_gpu_frame_t){WIDTH, HEIGHT});
-    if (rmgui_gpu_mesh_draw(host.meshes[icon], &host.poses[icon], dst, dst,
-                           &camera, &style) != RMGUI_GPU_OK)
-        fail("Mesh renderer refused the frame");
-    rmgui_gpu_mesh_end(host.meshes[icon]);
+    rmgui_gpu_mesh_begin(host.meshes[slot], &frame);
+    int result = rmgui_gpu_mesh_draw(host.meshes[slot], item->instance,
+        item->rect, item->clip, &item->camera, &style);
+    rmgui_gpu_mesh_end(host.meshes[slot]);
+    sg_end_pass();
+    return result == RMGUI_GPU_OK && !host.failed ? 0 : fail("GPU mesh refused the frame");
 }
 
-static void frame(void)
-{
-    const rmgui_rect_t preview = {32, 32, 256, 256};
-    int hovered = rmgui_gpu_showcase_input(0), selected = rmgui_gpu_showcase_input(1);
-    int size = rmgui_gpu_showcase_input(2), count = rmgui_gpu_showcase_input(3);
-    int capture = rmgui_gpu_showcase_input(4);
-    double now = emscripten_get_now();
-    float dt = capture ? 1.0f / 60.0f :
-        (host.previous_ms > 0 ? (float)((now - host.previous_ms) / 1000.0) : 0.0f);
-    host.previous_ms = now;
-    if (host.failed) { shutdown_host(); return; }
-    if (capture && host.frame >= 180) return;
-    if (rmgui_gpu_cloud_orb_motion_update(&host.motion, hovered == 0, dt) != RMGUI_GPU_OK)
-        fail("Cloud motion state is invalid");
-    for (int i = 0; i < ICONS; ++i) {
-        if (hovered != i && host.hover_seconds[i] == 0) continue;
-        host.hover_seconds[i] = hovered == i ? host.hover_seconds[i] + dt : 0;
-        if (rmgui_mesh_sample(&host.poses[i], host.hover_seconds[i], 1) != RMGUI_MESH_OK)
-            fail("Mesh Hover animation was refused");
-    }
-    if (count != host.badge_count) {
-        if (rmgui_mesh_badge(&host.poses[2], count) != RMGUI_MESH_OK)
-            fail("Bell badge update was refused");
-        else host.badge_count = count;
-    }
-    if (host.failed) { shutdown_host(); return; }
-    sg_begin_pass(&(sg_pass){
-        .attachments = {.colors[0] = host.scene_attachment,
-            .depth_stencil = host.depth_attachment},
-        .action = {.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
-            .store_action = SG_STOREACTION_STORE,
-            .clear_value = {0.001935f, 0.003677f, 0.005209f, 1}},
-            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f}}});
-    rmgui_gpu_cloud_orb_begin(host.cloud, &(rmgui_gpu_frame_t){WIDTH, HEIGHT});
-    draw_cloud(icon_rect(0, size));
-    if (selected == 0) draw_cloud(preview);
-    rmgui_gpu_cloud_orb_end(host.cloud);
-    for (int i = 0; i < ICONS; ++i) draw_mesh(i, icon_rect(i, size));
-    draw_mesh(selected, preview);
-    sg_end_pass();
-    sg_begin_pass(&(sg_pass){
-        .swapchain = {.width = WIDTH, .height = HEIGHT, .sample_count = 1,
-            .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_DEPTH,
-            .gl.framebuffer = 0},
-        .action = {.colors[0] = {.load_action = SG_LOADACTION_DONTCARE},
-            .depth = {.load_action = SG_LOADACTION_DONTCARE}}});
-    sg_apply_viewport(0, 0, WIDTH, HEIGHT, true);
-    sg_apply_scissor_rect(0, 0, WIDTH, HEIGHT, true);
-    sg_apply_pipeline(host.transfer_pipeline);
-    sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = host.triangle,
-        .views[0] = host.scene_texture, .samplers[0] = host.sampler});
-    sg_draw(0, 3, 1);
-    sg_end_pass();
-    sg_commit();
-    if (host.failed) { shutdown_host(); return; }
-    rmgui_gpu_showcase_frame(++host.frame, host.motion.activity, host.motion.phase);
-}
-
-/* Boot the standalone browser demo; context/resource failure reports in the page. */
-int main(void)
+/* Initialize WebGL2 after the shared core; failure leaves the CPU core usable. */
+EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
 {
     EmscriptenWebGLContextAttributes attr;
     emscripten_webgl_init_context_attributes(&attr);
@@ -261,25 +310,112 @@ int main(void)
     attr.stencil = EM_FALSE;
     attr.antialias = EM_FALSE;
     attr.preserveDrawingBuffer = EM_TRUE;
-    host.context = emscripten_webgl_create_context("#rmgui-gpu-canvas", &attr);
+    host.context = emscripten_webgl_create_context("#rmgui-canvas", &attr);
     if (host.context <= 0 ||
-        emscripten_webgl_make_context_current(host.context) != EMSCRIPTEN_RESULT_SUCCESS) {
-        fail("WebGL2 is unavailable. Enable WebGL2 or use a browser with GPU support.");
-        shutdown_host();
-        return 0;
-    }
+        emscripten_webgl_make_context_current(host.context) != EMSCRIPTEN_RESULT_SUCCESS)
+        return fail("WebGL2 context creation failed");
     sg_setup(&(sg_desc){.environment.defaults = {
         .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_DEPTH,
         .sample_count = 1}, .logger.func = logger});
-    rmgui_gpu_desc_t mesh_desc = {SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
-    rmgui_gpu_desc_t cloud_desc = {SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
+    const rmgui_gpu_desc_t ui = {SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH, 1};
+    const rmgui_gpu_desc_t scene = {SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
     if (!sg_isvalid() || !create_transfer() ||
-        rmgui_gpu_cloud_orb_create(&host.cloud, &cloud_desc) != RMGUI_GPU_OK)
-        fail("WebGL2 GPU resources could not be created");
-    for (int i = 0; i < ICONS && !host.failed; ++i)
-        if (!load_icon(i, &mesh_desc)) fail("Embedded taskbar GLB could not be loaded");
-    if (host.failed) { shutdown_host(); return 0; }
-    if (atexit(shutdown_host) != 0) { fail("Host cleanup registration failed"); shutdown_host(); return 0; }
-    emscripten_set_main_loop(frame, rmgui_gpu_showcase_input(4) ? 60 : 0, 0);
+        rmgui_gpu_create(&host.compositor, &ui) != RMGUI_GPU_OK ||
+        rmgui_gpu_cloud_orb_create(&host.cloud, &scene) != RMGUI_GPU_OK || host.failed)
+        return fail("WebGL2 compositor resources could not be created");
+    host.ready = 1;
     return 0;
+}
+
+/* Present the shared core frame. dirty is device pixels; dt is core elapsed ms.
+ * Zero dirty extents retain the sheet upload. Return 0 idle, 1 next frame,
+ * -1 failure (the CPU core remains usable). */
+EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, unsigned dt)
+{
+    if (!host.ready || host.failed) return -1;
+    int width = rmgui_showcase_width(), height = rmgui_showcase_height();
+    if (host.width != width || host.height != height) {
+        if (resize_targets(width, height) != 0) return -1;
+        x = y = 0;
+        w = width;
+        h = height;
+    }
+    rmgui_showcase_mesh_item_t items[ITEMS];
+    int count = rmgui_showcase_mesh_item_count();
+    if (count < 0 || count > ITEMS) return fail("Core taskbar item count exceeds host capacity");
+    int hovered = 0;
+    for (int i = 0; i < count; ++i) {
+        if (rmgui_showcase_mesh_item(i, &items[i]) != 0) return fail("Core taskbar item is unavailable");
+        if (items[i].clip.w > 0 && items[i].clip.h > 0 && mesh_frame(&items[i], i) != 0)
+            return -1;
+        if (items[i].icon == 0) hovered = items[i].hovered;
+    }
+    if (rmgui_gpu_cloud_orb_motion_update(&host.motion, hovered != 0, (float)dt / 1000.0f) != RMGUI_GPU_OK)
+        return fail("GPU cloud motion is invalid");
+    if (w > 0 && h > 0) {
+        const rmgui_fb_t fb = {width, height, (uint8_t *)rmgui_showcase_pixels()};
+        if (rmgui_gpu_surface_write(host.sheet, &fb, (rmgui_rect_t){x, y, w, h}) != RMGUI_GPU_OK)
+            return fail("GPU dirty sheet upload failed");
+    }
+    /* Each captured underlay contains CPU marks painted since the preceding
+     * item. Interleave it with its mesh, then composite the final CPU overlay. */
+    if (count > 0) {
+        begin_scene(1);
+        sg_end_pass();
+    }
+    for (int i = 0; i < count; ++i) {
+        if (items[i].clip.w <= 0 || items[i].clip.h <= 0) continue;
+        if (composite(host.tiles[i], items[i].rect, items[i].clip, 0) != 0 ||
+            draw_item(&items[i], i) != 0) return -1;
+    }
+    rmgui_rect_t sheet = {0, 0, width, height};
+    if (composite(host.sheet, sheet, sheet, count == 0) != 0) return -1;
+    sg_begin_pass(&(sg_pass){
+        .swapchain = {.width = width, .height = height, .sample_count = 1,
+            .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_DEPTH,
+            .gl.framebuffer = 0},
+        .action = {.colors[0] = {.load_action = SG_LOADACTION_DONTCARE},
+            .depth = {.load_action = SG_LOADACTION_DONTCARE}}});
+    transfer(host.encode_pipeline, host.scene_texture);
+    sg_end_pass();
+    sg_commit();
+    if (host.failed) return -1;
+    ++host.frames;
+    int used = snprintf(host.info, sizeof host.info,
+        "{\"frames\":%u,\"activity\":%.6f,\"phase\":%.6f,\"regions\":[",
+        host.frames, host.motion.activity, host.motion.phase);
+    for (int i = 0; i < count && used > 0 && (size_t)used < sizeof host.info; ++i) {
+        const rmgui_showcase_mesh_item_t *item = &items[i];
+        rmgui_rect_t visible = rmgui_rect_intersect(item->rect, item->clip);
+        int added = snprintf(host.info + used, sizeof host.info - (size_t)used,
+            "%s{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"kind\":\"%s\",\"icon\":%d,"
+            "\"hovered\":%d,\"count\":%d,\"underlayWidth\":%d,\"underlayHeight\":%d,"
+            "\"underlayPixels\":%u,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},"
+            "\"clip\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}}",
+            i ? "," : "", visible.x, visible.y, visible.w, visible.h,
+            item->icon == 0 ? "orb" : "mesh", item->icon, item->hovered,
+            item->notification_count, item->underlay->width, item->underlay->height,
+            (unsigned)(uintptr_t)item->underlay->pixels,
+            item->rect.x, item->rect.y, item->rect.w, item->rect.h,
+            item->clip.x, item->clip.y, item->clip.w, item->clip.h);
+        if (added < 0 || (size_t)added >= sizeof host.info - (size_t)used)
+            return fail("GPU frame receipt exceeds host capacity");
+        used += added;
+    }
+    if (used < 0 || (size_t)used + 3 > sizeof host.info)
+        return fail("GPU frame receipt exceeds host capacity");
+    memcpy(host.info + used, "]}", 3);
+    return count > 0 && (hovered || host.motion.activity > 0) ? 1 : 0;
+}
+
+/* Last GPU failure; remains valid after shutdown so the CPU fallback can report it. */
+EMSCRIPTEN_KEEPALIVE const char *rmgui_showcase_gpu_diagnostic(void)
+{
+    return host.diagnostic;
+}
+
+/* JSON receipt for the last presentation; tile pointers borrow the core frame. */
+EMSCRIPTEN_KEEPALIVE const char *rmgui_showcase_gpu_info(void)
+{
+    return host.frames ? host.info : "{\"frames\":0,\"regions\":[]}";
 }

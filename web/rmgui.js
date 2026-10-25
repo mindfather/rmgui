@@ -1,49 +1,26 @@
 'use strict';
 
 /*
- * rmgui.js — boot, present, forward. Nothing else.
- *
- * The RMGui showcase (showcase/rmgui_showcase.c) is a C host of the
- * retained-mode library: it owns the page list, the layout, the style
- * resolution, the state selection and every pixel. This file is the browser
- * platform shim:
- *
- *   1. boot          — instantiate rmgui-showcase.js and size the module;
- *   2. present       — step the host's clock and hand the canvas the RGBA8
- *                      framebuffer where it lies in the module's memory,
- *                      only while the host's wake says a frame changes or
- *                      an event that may change one asked for it;
- *   3. forward       — hand pointer, context-click, key and command events
- *                      to the C entry points;
- *   4. deliver       — when the in-canvas EXPORT control produces a verified
- *                      declaration, hand its bytes to the download and
- *                      clipboard transports, and hand every copy the host
- *                      makes to the clipboard;
- *   5. accept        — carry the bytes of a picked or pasted file back into
- *                      the host, which DECODES AND VALIDATES them and refuses
- *                      in the canvas if they are not a declaration.
- *
- * The declaration is produced, verified and named in C, and a declaration
- * coming back in is decoded and validated in C. This file never parses,
- * formats or edits a style: it moves an opaque string, which is why the
- * round-trip verdict on the page — and the refusal — is the C host's and not
- * a claim made here. There is deliberately no layout arithmetic and no DOM
- * control surface: the page's controls are painted by the library inside the
- * canvas.
+ * Shared browser platform shim for the CPU and GPU showcase. The same C core
+ * owns pages, painters, layout, input, receipts and declaration validation.
+ * Only presentation changes: CPU canvas blits, or a GPU sheet compositor with
+ * taskbar meshes and the cloud orb. Browser transports and wake pacing are shared.
  */
 (function () {
   var canvas = document.getElementById('rmgui-canvas');
   var importer = document.getElementById('rmgui-import');
   var errorBox = document.getElementById('rmgui-error');
+  var presentationWarning = '';
 
   function report(state, text) {
     if (state !== 'failed' && state !== 'refused') return;
-    errorBox.textContent = text;
+    errorBox.textContent = presentationWarning && text !== presentationWarning
+        ? presentationWarning + '\n' + text : text;
     errorBox.hidden = false;
   }
   function clearReport() {
-    errorBox.hidden = true;
-    errorBox.textContent = '';
+    errorBox.hidden = !presentationWarning;
+    errorBox.textContent = presentationWarning;
   }
 
   /*
@@ -79,7 +56,40 @@
     var image = null;
     var imageBuffer = null;
     var imageBase = 0;
-    var context = canvas.getContext('2d', {alpha: false});
+    var context = null;
+    var requestedRenderer = document.body.dataset.renderer === 'gpu' ? 'gpu' : 'cpu';
+    var renderer = 'cpu';
+    var gpuError = '';
+    var canvasListeners = [];
+    function onCanvas(name, handler, options) {
+      canvasListeners.push([name, handler, options]);
+      canvas.addEventListener(name, handler, options);
+    }
+    function cpuFallback(message) {
+      if (module._rmgui_showcase_gpu_shutdown)
+        module._rmgui_showcase_gpu_shutdown();
+      module._rmgui_showcase_mesh_presenter(0);
+      if (message) {
+        gpuError = 'GPU unavailable; using the full CPU showcase. ' + message;
+        presentationWarning = gpuError;
+        report('failed', gpuError);
+      }
+      /* A canvas cannot change context type. Every event closure uses this
+       * current variable, and the replacement receives the same listeners. */
+      var replacement = canvas.cloneNode(false);
+      canvas.replaceWith(replacement);
+      canvas = replacement;
+      module.canvas = canvas;
+      canvasListeners.forEach(function (entry) {
+        canvas.addEventListener(entry[0], entry[1], entry[2]);
+      });
+      context = canvas.getContext('2d', {alpha: false});
+      renderer = 'cpu';
+      presentWhole = true;
+      image = null;
+      canvas.style.cursor = cursorHidden ? 'none' : '';
+      canvas.focus();
+    }
     /*
      * The frame loop's state. `due` is the wake the last presented frame
      * reported (rmgui_showcase_advance: 0 idle, 1 next frame, N ms); `last`
@@ -89,8 +99,11 @@
     var due = 0;
     var timer = 0;
     var scheduled = false;
+    var animation = 0;
+    var frozen = false;
     var presented = 0;
     var resizeFailed = false;
+    var presentationWake = 0;
 
     /*
      * The sheet is the canvas's backing store at the screen's real device
@@ -110,6 +123,19 @@
       report('failed', 'the RMGui showcase host refused to initialise: ' +
           module.UTF8ToString(module._rmgui_showcase_diagnostic()));
       return;
+    }
+    if (requestedRenderer === 'gpu') {
+      if (module._rmgui_showcase_gpu_init &&
+          module._rmgui_showcase_gpu_init() === 0) {
+        renderer = 'gpu';
+        module._rmgui_showcase_mesh_presenter(1);
+      } else {
+        cpuFallback(module._rmgui_showcase_gpu_diagnostic
+            ? module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic())
+            : 'The GPU module did not publish its presenter.');
+      }
+    } else {
+      context = canvas.getContext('2d', {alpha: false});
     }
     /*
      * The page is sized by the WINDOW, on boot, on every resize and on every
@@ -144,10 +170,29 @@
       report('failed', 'the RMGui showcase module is out of memory');
       return;
     }
-    function presentSheet() {
+    function presentSheet(dt) {
+      presentationWake = 0;
       var changed = module._rmgui_showcase_damage(damageRect, damageRect + 4, damageRect + 8,
                                                   damageRect + 12);
       var rect = new Int32Array(module.HEAPU8.buffer, damageRect, 4);
+      if (renderer === 'gpu') {
+        var result = module._rmgui_showcase_gpu_present(
+            presentWhole ? 0 : rect[0], presentWhole ? 0 : rect[1],
+            presentWhole ? width : changed ? rect[2] : 0,
+            presentWhole ? height : changed ? rect[3] : 0, dt);
+        presentWhole = false;
+        if (result >= 0) {
+          presentationWake = result;
+          return;
+        }
+        cpuFallback(module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic()));
+        /* Takeover changed the painted sheet; regenerate CPU pixels before
+         * presenting the replacement canvas, without advancing core time. */
+        if (module._rmgui_showcase_frame() !== 0) {
+          report('failed', module.UTF8ToString(module._rmgui_showcase_diagnostic()));
+          return;
+        }
+      }
       if (presentWhole) {
         context.putImageData(sheetImage(), 0, 0);
         presentWhole = false;
@@ -157,9 +202,18 @@
     }
     /* A restored context starts cleared: the next present puts the whole
      * sheet. */
-    canvas.addEventListener('contextrestored', function () {
+    onCanvas('contextrestored', function () {
       presentWhole = true;
       kick();
+    });
+    onCanvas('webglcontextlost', function (event) {
+      event.preventDefault();
+      cpuFallback('The WebGL2 context was lost.');
+      kick();
+    });
+    window.addEventListener('pagehide', function (event) {
+      if (!event.persisted && module._rmgui_showcase_gpu_shutdown)
+        module._rmgui_showcase_gpu_shutdown();
     });
 
     function sheetImage() {
@@ -187,7 +241,7 @@
         return;
       }
       resizeFailed = false;
-      clearReport();
+      if (!gpuError) clearReport();
       follow(dpr);
       kick();
     }
@@ -256,11 +310,11 @@
 
     /* Ask for one presented frame at the next animation frame. */
     function kick() {
-      if (scheduled) return;
+      if (scheduled || frozen) return;
       scheduled = true;
       clearTimeout(timer);
       timer = 0;
-      window.requestAnimationFrame(present);
+      animation = window.requestAnimationFrame(present);
     }
 
     /*
@@ -270,10 +324,12 @@
      * wake decides what follows: the next animation frame, a timer for a
      * change N ms away (the caret's blink), or nothing until an event.
      */
-    function present(now) {
+    function present(now, step) {
       var wake;
-      var dt = last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
+      var dt = typeof step === 'number' ? step :
+          last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
       scheduled = false;
+      animation = 0;
       if (resizeFailed) return;
       wake = module._rmgui_showcase_advance(Math.max(dt, 0)) >>> 0;
       if (module._rmgui_showcase_frame() !== 0) {
@@ -287,13 +343,14 @@
          * before a single pixel is presented. */
         follow(ratio());
       }
-      presentSheet();
+      presentSheet(Math.max(dt, 0));
+      if (presentationWake === 1) wake = 1;
       deliver();
       syncClipboard();
       syncCursor();
       ++presented;
       due = wake;
-      if (wake === 0) {
+      if (wake === 0 || frozen) {
         last = 0;
         return;
       }
@@ -414,7 +471,7 @@
       requestImport();
       settle();
     }
-    canvas.addEventListener('pointermove', function (event) {
+    onCanvas('pointermove', function (event) {
       if (heldPointer !== null && event.pointerId !== heldPointer) return;
       if (heldPointer !== null &&
           (event.buttons & (heldButton === 0 ? 1 : 4)) === 0) {
@@ -426,7 +483,7 @@
       if (module._rmgui_showcase_pointer_move_repaints(point.x, point.y) !== 0)
         settle();
     });
-    canvas.addEventListener('pointerdown', function (event) {
+    onCanvas('pointerdown', function (event) {
       if (heldPointer !== null || (event.button !== 0 && event.button !== 1))
         return;
       var point = at(event);
@@ -442,14 +499,14 @@
         module._rmgui_showcase_pointer_button(point.x, point.y, 1);
       settle();
     });
-    canvas.addEventListener('pointerup', function (event) {
+    onCanvas('pointerup', function (event) {
       if (event.pointerId !== heldPointer || event.button !== heldButton) return;
       releasePointer(event);
     });
-    canvas.addEventListener('pointercancel', cancelPointer);
-    canvas.addEventListener('lostpointercapture', cancelPointer);
+    onCanvas('pointercancel', cancelPointer);
+    onCanvas('lostpointercapture', cancelPointer);
     window.addEventListener('blur', cancelPointer);
-    canvas.addEventListener('contextmenu', function (event) {
+    onCanvas('contextmenu', function (event) {
       var point = at(event);
       event.preventDefault();
       module._rmgui_showcase_pointer_mods(modsOf(event));
@@ -457,14 +514,14 @@
       module._rmgui_showcase_context_click(point.x, point.y);
       settle();
     });
-    canvas.addEventListener('pointerleave', function () {
+    onCanvas('pointerleave', function () {
       if (heldPointer !== null) return;
       module._rmgui_showcase_pointer_leave();
       settle();
     });
     /* Wheel axes stay independent: positive detents move content toward
      * each axis' end, as rmgui_input_t's WHEEL says. */
-    canvas.addEventListener('wheel', function (event) {
+    onCanvas('wheel', function (event) {
       var point = at(event);
       var notchesX = Math.sign(event.deltaX);
       var notchesY = Math.sign(event.deltaY);
@@ -487,7 +544,7 @@
 
     /* Ctrl/Cmd+A and Ctrl/Cmd+C are the live page's commands when it takes
      * them; the browser keeps them otherwise. */
-    canvas.addEventListener('keydown', function (event) {
+    onCanvas('keydown', function (event) {
       var name = event.key;
       var command = name.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && !event.altKey && command in COMMANDS) {
@@ -649,6 +706,32 @@
       },
       /* Frames presented since boot: constant while the page is idle. */
       presented: function () { return presented; },
+      /* Deterministic presentation without a second browser input path. */
+      freeze: function (enabled) {
+        frozen = !!enabled;
+        clearTimeout(timer);
+        window.cancelAnimationFrame(animation);
+        timer = animation = 0;
+        scheduled = false;
+        last = 0;
+        if (!frozen) kick();
+      },
+      render: function (dt) {
+        if (!frozen) throw new Error('freeze the showcase before stepping it');
+        if (!Number.isFinite(dt) || dt < 0)
+          throw new Error('frame duration must be finite nonnegative milliseconds');
+        present(0, Math.round(dt));
+      },
+      rendererInfo: function () {
+        var info = renderer === 'gpu'
+            ? JSON.parse(module.UTF8ToString(module._rmgui_showcase_gpu_info()))
+            : {regions: [], frames: presented};
+        info.renderer = renderer;
+        info.requested = requestedRenderer;
+        info.fallback = requestedRenderer === 'gpu' && renderer === 'cpu';
+        info.error = gpuError;
+        return info;
+      },
     };
     kick();
   }
@@ -657,7 +740,7 @@
     report('failed', 'rmgui-showcase.js did not publish createRmguiShowcase');
     return;
   }
-  createRmguiShowcase({}).then(boot).catch(function (error) {
+  createRmguiShowcase({canvas: canvas}).then(boot).catch(function (error) {
     report('failed', 'RMGui showcase module failed to load: ' + error);
   });
 })();
