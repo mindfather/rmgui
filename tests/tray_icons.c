@@ -41,6 +41,8 @@ static int oracle(int size, int scale)
     rmgui_rect_t bar, desktop, tray, clock;
     int i, result = -1;
     const char *line = rmgui_showcase_desktop_line(0);
+    const char *skin = rmgui_showcase_skin_name(g.skin);
+    int panel_band = skin != NULL && strcmp(skin, "bevel-classic") == 0;
     if (!read_rect(line, "taskbar=", &bar) || !read_rect(line, "desktop=", &desktop) ||
         !read_rect(line, "tray=", &tray) || !read_rect(line, "clock=", &clock) ||
         bar.h != size * scale / 100 || tray.w != 4 * bar.h || tray.h != bar.h ||
@@ -57,8 +59,10 @@ static int oracle(int size, int scale)
         background.a = 255;
         rmgui_draw_fill_rect(&expected, desktop, background);
     }
-    if (rmgui_skin_paint(&expected, &window, RMGUI_SKIN_TARGET_WINDOW,
-            RMGUI_SKIN_PART_TITLE, RMGUI_STYLE_STATE_NORMAL, bar, bar,
+    if (rmgui_skin_paint(&expected, &window,
+            panel_band ? RMGUI_SKIN_TARGET_PANEL : RMGUI_SKIN_TARGET_WINDOW,
+            panel_band ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_TITLE,
+            RMGUI_STYLE_STATE_NORMAL, bar, bar,
             window.skin_origin_x, window.skin_origin_y) != 1) {
         rmgui_draw_vgrad_stop_t stops[] = {
             {0, shell.taskbar_highlight}, {1, shell.taskbar_top},

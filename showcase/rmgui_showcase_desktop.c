@@ -1112,10 +1112,14 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
     int active = active_window();
     rmgui_draw_vgrad_stop_t stops[4];
     size_t i;
+    const char *skin = rmgui_showcase_skin_name(g.skin);
+    int panel_band = skin != NULL && strcmp(skin, "bevel-classic") == 0;
 
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_WINDOW,
-                             RMGUI_SKIN_PART_TITLE, RMGUI_STYLE_STATE_NORMAL,
-                             bar, clip) != 1 && band.w > 0 && band.h > 0) {
+    if (showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW,
+                             panel_band ? RMGUI_SKIN_TARGET_PANEL : RMGUI_SKIN_TARGET_WINDOW,
+                             panel_band ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_TITLE,
+                             RMGUI_STYLE_STATE_NORMAL, bar, clip) != 1 &&
+        band.w > 0 && band.h > 0) {
         stops[0] = (rmgui_draw_vgrad_stop_t){0 - skip, desktop->taskbar_highlight};
         stops[1] = (rmgui_draw_vgrad_stop_t){1 - skip, desktop->taskbar_top};
         stops[2] = (rmgui_draw_vgrad_stop_t){bar.h / 2 - skip,
