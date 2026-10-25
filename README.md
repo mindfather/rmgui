@@ -242,11 +242,12 @@ CLI `--receipt` lists global page indices. `--click page-view:N` selects the
 zero-based local view through the same input path as the browser and window:
 `build/native/rmgui-showcase --page 0 --click page-view:1 --receipt`.
 
-TASKBAR renders the embedded start orb, volume, bell, bug and gear with the
-CPU mesh painter. Choose 32/48/64 px; hover or focus an icon to inspect its
-256 px preview and Hover clip. Click the bell to increment its 0–99 count;
-Shift-click or right-click decrements it. The emerald start orb is a CPU
-glass stand-in without volumetric clouds.
+TASKBAR is a desktop with draggable Volume, Notifications, Bug report and
+Settings windows. Its start orb, volume, bell, bug and gear use the CPU mesh
+painter; hover or keyboard focus animates the bell, bug and gear. Choose a
+48/56/64 px taskbar height. Taskbar icons raise, minimize or restore their windows;
+the start orb reopens closed windows. Click the count inside Notifications to
+dismiss one; the −/+ controls adjust its 0–99 count.
 
 Three kinds of host drive the same showcase core (`showcase/`):
 

@@ -955,6 +955,19 @@ int  desktop_event(size_t index, const rmgui_input_t *in);
 int  desktop_hotspots(void);
 unsigned desktop_advance(uint16_t dt_ms);
 
+/* TASKBAR shares the desktop engine; icon ids are start, volume, bell, bug,
+ * gear. Hover is -1 off a slot; keyboard slot focus is a hover equivalent. */
+int desktop_is_taskbar(void);
+int desktop_taskbar_hover(void);
+int taskbar_icon_size(void);
+/* Add delta to the retained notification count, saturating at 0 and 99. */
+void taskbar_notifications_change(int delta);
+int taskbar_notification_count(void);
+void taskbar_icon_paint(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
+                       int minimized, int active, int hovered,
+                       const rmgui_style_resolved_t *window,
+                       const rmgui_desktop_style_resolved_t *desktop);
+
 /* The DOCKING page (rmgui_showcase_page_docking.c): 1 while its canvas holds
  * a press, so pointer_leave keeps the press for the host's capture. */
 int docking_pointer_capture(void);

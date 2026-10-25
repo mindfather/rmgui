@@ -1,8 +1,9 @@
 /*
- * rmgui_showcase_desktop.c — the WINDOW class page's desktop: five declared
- * windows (STANDARD with both controls, with minimize only, with close only
- * and with none, and a CARD), a taskbar cell each, every tray cell, the
- * clock, the start orb and the cursor, arranged by rmgui_window_frame_catalog
+ * Shared desktop engine. WINDOW declares five windows (STANDARD with both
+ * controls, minimize only, close only and none, plus a CARD). TASKBAR
+ * declares four STANDARD windows and paints meshes in its slots. Each has
+ * independent window state; the transient catalog, tray, clock, start orb
+ * and cursor are arranged by rmgui_window_frame_catalog
  * from the metrics the installed WINDOW record implies and painted from the
  * catalog's rects. The pointer drives it: a press raises the window under it,
  * a drag on its title moves it and one on a grip resizes it
@@ -32,7 +33,8 @@
 #define CURSOR_H 19
 #define CAPTION_PAD 6
 #define TRAY_INSET 8
-#define DESK_WINDOWS 5
+#define MAX_WINDOWS 5
+#define DESK_WINDOWS (desktop_is_taskbar() ? 4 : MAX_WINDOWS)
 /* The cursor's place when the pointer is off the desktop, in percent. */
 #define CURSOR_X_PCT 62
 #define CURSOR_Y_PCT 76
@@ -43,7 +45,7 @@
 enum { HAS_CLOSE = RMGUI_WINDOW_FRAME_CLOSE, HAS_MINIMIZE = RMGUI_WINDOW_FRAME_MINIMIZE };
 static const char *const DEMOS[] = {"LEGACY", "EXPERIENCE", "LION"};
 static rmgui_rect_t demo_cells[3];
-static char maximize_hotspots[DESK_WINDOWS][64];
+static char maximize_hotspots[MAX_WINDOWS][64];
 
 /* A window's place on the desktop; OPEN is 0, the page's first look. */
 typedef enum { WIN_OPEN, WIN_MINIMIZED, WIN_CLOSED } win_state_t;
@@ -54,7 +56,7 @@ static const char CLOCK[] = "12:00";
 /* The declared windows, and where each first sits, in percent of the area
  * above the taskbar. Id order is taskbar order and the first back-to-front
  * order. The hotspot kinds are desk-<part>-<name>. */
-static const struct {
+typedef struct {
     const char *name;
     const char *title;
     const char *task; /* the taskbar cell's label */
@@ -62,7 +64,8 @@ static const struct {
     rmgui_window_frame_kind_t kind;
     unsigned controls;
     int x, y, w, h;
-} WINDOWS[DESK_WINDOWS] = {
+} desktop_window_t;
+static const desktop_window_t WINDOW_WINDOWS[MAX_WINDOWS] = {
     {"notes", "Notes", "Notes", "desk-title-notes", "desk-close-notes",
      "desk-minimize-notes", "desk-task-notes", RMGUI_WINDOW_FRAME_KIND_STANDARD,
      HAS_CLOSE | HAS_MINIMIZE, 1, 3, 38, 52},
@@ -79,41 +82,65 @@ static const struct {
      "desk-minimize-card", "desk-task-card", RMGUI_WINDOW_FRAME_KIND_CARD,
      HAS_CLOSE, 82, 6, 16, 42}};
 
+static const desktop_window_t TASK_WINDOWS[4] = {
+    {"volume", "Volume", "Volume", "desk-title-volume", "desk-close-volume",
+     "desk-minimize-volume", "desk-task-volume", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 2, 5, 38, 48},
+    {"bell", "Notifications", "Notifications", "desk-title-bell", "desk-close-bell",
+     "desk-minimize-bell", "desk-task-bell", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 18, 45, 40, 50},
+    {"bug", "Bug report", "Bug report", "desk-title-bug", "desk-close-bug",
+     "desk-minimize-bug", "desk-task-bug", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_MINIMIZE, 56, 4, 34, 43},
+    {"gear", "Settings", "Settings", "desk-title-gear", "desk-close-gear",
+     "desk-minimize-gear", "desk-task-gear", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 61, 53, 36, 44}};
+#define WINDOWS (desktop_is_taskbar() ? TASK_WINDOWS : WINDOW_WINDOWS)
+
+int desktop_is_taskbar(void)
+{
+    return PAGES[g.page].hooks == &TASKBAR_PAGE;
+}
+
 /* The start orb's pressed-cell marker; taskbar cells use window ids. */
 #define PRESSED_START DESK_WINDOWS
 #define PRESSED_NONE (-1)
 
 /* What the pointer did to the desktop. */
-static struct {
+typedef struct {
     int ready;
     int demo;
-    uint8_t maximized[DESK_WINDOWS];
-    rmgui_rect_t restore_frame[DESK_WINDOWS]; /* logical px, relative to desktop */
+    uint8_t maximized[MAX_WINDOWS];
+    rmgui_rect_t restore_frame[MAX_WINDOWS]; /* logical px, relative to desktop */
     int focus_window, focus_control;
-    win_state_t state[DESK_WINDOWS];
+    win_state_t state[MAX_WINDOWS];
     /* frame[i] is a dragged frame relative to the desktop's top-left, taken
      * at UI scale placed_scale; unplaced windows sit at their defaults. */
-    int placed[DESK_WINDOWS];
-    rmgui_rect_t frame[DESK_WINDOWS];
+    int placed[MAX_WINDOWS];
+    rmgui_rect_t frame[MAX_WINDOWS];
     int placed_scale;
-    int z[DESK_WINDOWS]; /* every window id, back to front */
+    int z[MAX_WINDOWS]; /* every window id, back to front */
     rmgui_window_frame_drag_t drag;
     int drag_window;             /* the dragged window, -1 idle */
     rmgui_window_frame_t chrome; /* control state of chrome_window */
     int chrome_window;           /* the window the pointer is on, -1 none */
     int pressed_cell;            /* a window id, PRESSED_START or _NONE */
-    anim_lift_t lift[DESK_WINDOWS];
-} desk;
+    anim_lift_t lift[MAX_WINDOWS];
+    int focus_icon; /* -1 while keyboard focus belongs to window controls */
+    int pressed_notice;
+} desktop_state_t;
+static desktop_state_t desks[2];
+#define desk desks[desktop_is_taskbar() != 0]
 
 /* Static: the catalog alone is tens of KiB, far past the stack guard. The
  * arrangement of the last arrange() call; slot k of the catalog is window
  * slot_window[k], and window_slot[i] is -1 while window i is closed. */
 static rmgui_window_frame_decl_t decl;
 static rmgui_window_frame_catalog_t catalog;
-static int slot_window[DESK_WINDOWS];
-static int window_slot[DESK_WINDOWS];
-static int title_width[DESK_WINDOWS];
-static rmgui_size_t floor_size[DESK_WINDOWS]; /* the smallest frame each takes */
+static int slot_window[MAX_WINDOWS];
+static int window_slot[MAX_WINDOWS];
+static int title_width[MAX_WINDOWS];
+static rmgui_size_t floor_size[MAX_WINDOWS]; /* the smallest frame each takes */
 static rmgui_rect_t desk_rect, area;
 static int arranged;
 /* The first STANDARD window's measured floor, for the readout. */
@@ -131,6 +158,7 @@ static void desk_start(void)
     desk.pressed_cell = PRESSED_NONE;
     desk.focus_window = 0;
     desk.focus_control = RMGUI_WINDOW_FRAME_CONTROL_CLOSE;
+    desk.focus_icon = -1;
     desk.ready = 1;
 }
 
@@ -143,7 +171,8 @@ int desktop_build(int readout_parent, int desktop_parent)
 
     node.focusable = 1;
     readout.focusable = 1;
-    readout.preferred_h = READOUT_LINES * rmgui_font_line_height(body_px());
+    readout.preferred_h = (READOUT_LINES - desktop_is_taskbar()) *
+                          rmgui_font_line_height(body_px());
     readout.min_w = 0;
     node.preferred_w = dpx(DESKTOP_W);
     node.preferred_h = dpx(DESKTOP_H);
@@ -205,8 +234,8 @@ static int text_w(const char *text, int font_px)
 
 static int is_window_page(void)
 {
-    return page_is_class(g.page) &&
-           page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW;
+    return desktop_is_taskbar() || (page_is_class(g.page) &&
+           page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW);
 }
 
 static unsigned flags_of(int id)
@@ -273,7 +302,7 @@ static int declare(const rmgui_style_resolved_t *window,
                    const rmgui_desktop_style_resolved_t *desktop)
 {
     int line_h = rmgui_font_line_height(body_px());
-    int taskbar_h = dpx(TASKBAR_H);
+    int taskbar_h = dpx(desktop_is_taskbar() ? taskbar_icon_size() : TASKBAR_H);
     size_t n = 0;
     int id;
 
@@ -286,6 +315,15 @@ static int declare(const rmgui_style_resolved_t *window,
     SHOW(rmgui_window_frame_metrics)(window, desktop, taskbar_h,
                                      text_w(CLOCK, window->font_px),
                                      dpx(CURSOR_W), dpx(CURSOR_H), &decl.metrics);
+    if (desktop_is_taskbar()) {
+        decl.metrics.start_orb = (rmgui_rect_t){desktop->start_orb_left,
+            desktop->start_orb_top * taskbar_h / dpx(TASKBAR_H),
+            desktop->start_orb_width * taskbar_h / dpx(16),
+            desktop->start_orb_height * taskbar_h / dpx(16)};
+        decl.metrics.taskbar_buttons_left =
+            desktop->taskbar_buttons_left * taskbar_h / dpx(16);
+        decl.metrics.tray_cell_width = dpx(TASKBAR_H);
+    }
     decl.metrics.taskbar_top = area.h;
     decl.metrics.tray_count = SHOW(RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS);
     for (id = 0; id < DESK_WINDOWS; ++id) {
@@ -296,7 +334,8 @@ static int declare(const rmgui_style_resolved_t *window,
             larger(text_w(caption_of(WINDOWS[id].kind), body_px()),
                    text_w(controls_of(id), body_px())) +
                 2 * dpx(CAPTION_PAD),
-            2 * line_h + 2 * dpx(CAPTION_PAD)};
+            (desktop_is_taskbar() && id == 1 ? 3 : 2) * line_h +
+                2 * dpx(CAPTION_PAD)};
         rmgui_size_t floor = content;
 
         window_slot[id] = -1;
@@ -323,8 +362,8 @@ static int declare(const rmgui_style_resolved_t *window,
         wd->maximized = desk.maximized[id];
         wd->frame = frame_of(id, floor);
         wd->title_label_w = title_w;
-        wd->taskbar_min_w = 2 * desktop->taskbar_button_padding_x;
-        wd->taskbar_desired_w = task_w + 4 * desktop->taskbar_button_padding_x;
+        wd->taskbar_min_w = desktop_is_taskbar() ? taskbar_h : 2 * desktop->taskbar_button_padding_x;
+        wd->taskbar_desired_w = desktop_is_taskbar() ? taskbar_h : task_w + 4 * desktop->taskbar_button_padding_x;
         wd->min_content_w = content.w;
         wd->min_content_h = content.h;
         slot_window[n] = id;
@@ -387,6 +426,14 @@ static int arrange(void)
 static const rmgui_window_frame_window_t *window_of(int id)
 {
     return window_slot[id] >= 0 ? &catalog.windows[window_slot[id]] : NULL;
+}
+
+static rmgui_rect_t notification_target(const rmgui_window_frame_window_t *w)
+{
+    rmgui_rect_t r = inset(w->content, dpx(CAPTION_PAD));
+    r.y += 2 * rmgui_font_line_height(body_px());
+    r.h = rmgui_font_line_height(body_px());
+    return rmgui_rect_intersect(r, w->content);
 }
 
 /* The frontmost open window, -1 when none is. */
@@ -468,6 +515,20 @@ static int cell_at(int x, int y)
     return PRESSED_NONE;
 }
 
+int desktop_taskbar_hover(void)
+{
+    int cell;
+    if (!desktop_is_taskbar() || !arranged)
+        return -1;
+    cell = g.pointer_inside ? cell_at(g.pointer_x, g.pointer_y) : PRESSED_NONE;
+    if (cell != PRESSED_NONE)
+        return cell == PRESSED_START ? 0 : cell + 1;
+    if (desk.focus_icon > 0 && desk.state[desk.focus_icon - 1] == WIN_CLOSED)
+        return -1;
+    return g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL) ?
+               desk.focus_icon : -1;
+}
+
 /* A taskbar cell: restores a minimized window, raises an open one behind
  * another, and minimizes the active one when it keeps a minimize control. */
 static void taskbar_action(int id)
@@ -514,6 +575,7 @@ static void let_go(void)
     memset(&desk.chrome, 0, sizeof desk.chrome);
     desk.drag_window = desk.chrome_window = -1;
     desk.pressed_cell = PRESSED_NONE;
+    desk.pressed_notice = 0;
 }
 
 /* A control ACTION of window `id`. */
@@ -602,11 +664,15 @@ static int desktop_route(const rmgui_input_t *in)
         desk.chrome_window = target;
     }
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
+        if (desktop_is_taskbar())
+            desk.focus_icon = -1;
         desk.pressed_cell = target < 0 ? cell_at(x, y) : PRESSED_NONE;
         if (target >= 0)
             raise_window(target);
         if (target >= 0) {
             const rmgui_window_frame_window_t *w = window_of(target);
+            desk.pressed_notice = desktop_is_taskbar() && target == 1 &&
+                                  rect_contains(notification_target(w), x, y);
             desk.focus_window = target;
             desk.focus_control = rect_contains(w->close_button, x, y) ?
                 RMGUI_WINDOW_FRAME_CONTROL_CLOSE : rect_contains(w->minimize_button, x, y) ?
@@ -614,6 +680,12 @@ static int desktop_route(const rmgui_input_t *in)
         }
     }
     if (target >= 0) {
+        if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE && desk.pressed_notice) {
+            if (desktop_is_taskbar() && target == 1 &&
+                rect_contains(notification_target(window_of(target)), x, y))
+                taskbar_notifications_change(-1);
+            desk.pressed_notice = 0;
+        }
         window_event(target, in);
     } else if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
         int cell = cell_at(x, y);
@@ -649,6 +721,43 @@ int desktop_event(size_t index, const rmgui_input_t *in)
     }
     if (g.roles[index].cell != DESKTOP_CELL)
         return 0;
+    if (desktop_is_taskbar()) {
+        if (in->kind == RMGUI_INPUT_KIND_FOCUS_IN)
+            desk.focus_icon = 0;
+        if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT)
+            desk.focus_icon = -1;
+        if (in->kind == RMGUI_INPUT_KIND_KEY) {
+            if (in->u.key.key == RMGUI_INPUT_KEY_UP ||
+                in->u.key.key == RMGUI_INPUT_KEY_DOWN) {
+                desk.focus_icon = in->u.key.key == RMGUI_INPUT_KEY_UP ? 0 : -1;
+                damage_full();
+                return 1;
+            }
+            if ((!desk.demo || desk.focus_icon >= 0) &&
+                (in->u.key.key == RMGUI_INPUT_KEY_LEFT ||
+                 in->u.key.key == RMGUI_INPUT_KEY_RIGHT)) {
+                int direction = in->u.key.key == RMGUI_INPUT_KEY_RIGHT ? 1 : -1;
+                for (i = 0; i < 5; ++i) {
+                    desk.focus_icon = (desk.focus_icon + direction + 5) % 5;
+                    if (desk.focus_icon == 0 ||
+                        desk.state[desk.focus_icon - 1] != WIN_CLOSED)
+                        break;
+                }
+                damage_full();
+                return 1;
+            }
+            if ((in->u.key.key == RMGUI_INPUT_KEY_ENTER ||
+                 in->u.key.key == RMGUI_INPUT_KEY_SPACE) && desk.focus_icon >= 0) {
+                int id = desk.focus_icon - 1;
+                if (id < 0)
+                    reopen_closed();
+                else if (desk.state[id] != WIN_CLOSED)
+                    taskbar_action(id);
+                damage_full();
+                return 1;
+            }
+        }
+    }
     if (in->kind == RMGUI_INPUT_KIND_KEY && desk.demo) {
         int id = desk.focus_window;
         const rmgui_window_frame_window_t *w = window_of(id);
@@ -749,6 +858,10 @@ int desktop_hotspots(void)
                 push_control(id, WINDOWS[id].hot_minimize, "minimize",
                              w->minimize_button) != 0)
                 return -1;
+            if (desktop_is_taskbar() && id == 1 &&
+                push_control(id, "desk-notifications", "dismiss notification",
+                             notification_target(w)) != 0)
+                return -1;
         }
         if (desk.state[id] == WIN_OPEN && w->maximize_button.w > 0) {
             char *hot = maximize_hotspots[id];
@@ -762,7 +875,18 @@ int desktop_hotspots(void)
             push_hotspot(WINDOWS[id].hot_task, WINDOWS[id].task, g.page,
                          catalog.taskbar_cells[window_slot[id]]) != 0)
             return -1;
+        if (desktop_is_taskbar() && catalog.taskbar_cells[window_slot[id]].w > 0) {
+            static const char *const icons[4] = {
+                "taskbar-volume", "taskbar-bell", "taskbar-bug", "taskbar-gear"};
+            if (push_hotspot(icons[id], WINDOWS[id].task, g.page,
+                             catalog.taskbar_cells[window_slot[id]]) != 0)
+                return -1;
+        }
     }
+    if (desktop_is_taskbar() &&
+        push_hotspot("taskbar-start", "reopen closed windows", g.page,
+                     catalog.start_orb) != 0)
+        return -1;
     return push_hotspot("desk-start", "reopen closed windows", g.page,
                         catalog.start_orb);
 }
@@ -949,6 +1073,17 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
         rmgui_rect_t shadow;
         if (cell.w <= 0)
             continue;
+        if (desktop_is_taskbar()) {
+            int id = slot_window[i];
+            if (cell.w > cell.h) {
+                cell.x += (cell.w - cell.h) / 2;
+                cell.w = cell.h;
+            }
+            taskbar_icon_paint(id + 1, cell, clip,
+                desk.state[id] == WIN_MINIMIZED, id == active,
+                desktop_taskbar_hover() == id + 1, window, desktop);
+            continue;
+        }
         fill(cell, clip, opaque(slot_window[i] == active
                                     ? desktop->taskbar_button_selected
                                     : desktop->taskbar_button));
@@ -978,11 +1113,16 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
         label(catalog.clock_label, clip, CLOCK, window->font_px, window->text);
     }
     fill(catalog.clock_separator, clip, opaque(window->bevel_dark));
-    for (i = 1; i < sizeof desktop->start_orb_palette /
-                        sizeof desktop->start_orb_palette[0]; ++i)
-        rounded(inset(catalog.start_orb, dpx((int)i - 1)),
-                catalog.start_orb.h / 2, clip,
-                palette(desktop->start_orb_palette[i]));
+    if (desktop_is_taskbar()) {
+        taskbar_icon_paint(0, catalog.start_orb, clip, 0, 0,
+                          desktop_taskbar_hover() == 0, window, desktop);
+    } else {
+        for (i = 1; i < sizeof desktop->start_orb_palette /
+                            sizeof desktop->start_orb_palette[0]; ++i)
+            rounded(inset(catalog.start_orb, dpx((int)i - 1)),
+                    catalog.start_orb.h / 2, clip,
+                    palette(desktop->start_orb_palette[i]));
+    }
 }
 
 /*
@@ -1034,6 +1174,15 @@ static void paint_window(int id, rmgui_rect_t clip)
           g.style.colors.text);
     label(rmgui_rect_intersect(second, w->content), clip, controls_of(id),
           body_px(), g.style.colors.text_muted);
+    if (desktop_is_taskbar() && id == 1) {
+        char notifications[48];
+        (void)snprintf(notifications, sizeof notifications, "%d notifications - click to dismiss",
+                       taskbar_notification_count());
+        text.y += 2 * line_h;
+        text.w = text_w(notifications, body_px());
+        label(rmgui_rect_intersect(text, w->content), clip, notifications,
+              body_px(), rs.text);
+    }
     if (rect_inside(text, w->content) && rect_inside(text, catalog.desktop_fill) &&
         rect_inside(text, clip) && !covered(id, text))
         (void)named(WINDOW_FRAME_KIND_NAMES, NAMES_COUNT(WINDOW_FRAME_KIND_NAMES),
@@ -1107,7 +1256,9 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         (void)snprintf(lines[0], sizeof lines[0],
                        "catalog: the declaration was refused");
     (void)snprintf(lines[2], sizeof lines[2],
-                   "metrics: title %d, border %d; Notes measure %dx%d",
+                   desktop_is_taskbar() ?
+                       "metrics: title %d, border %d; Volume measure %dx%d" :
+                       "metrics: title %d, border %d; Notes measure %dx%d",
                    decl.metrics.title_height, decl.metrics.border_width,
                    measured.w, measured.h);
     if (desk.demo) {
@@ -1126,6 +1277,13 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
                    "minimized: %s; closed: %s (the orb reopens)", hidden,
                    closed);
     for (n = 0; n < READOUT_LINES; ++n) {
+        int row = n;
+        if (desktop_is_taskbar()) {
+            if (n == 3)
+                continue;
+            if (n > 3)
+                --row;
+        }
         if (n == 1) {
             int j;
             for (j = 0; j < 3; ++j)
@@ -1134,7 +1292,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
             continue;
         }
         rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
-                         node->rect.y + n * line_h, lines[n], strlen(lines[n]),
+                         node->rect.y + row * line_h, lines[n], strlen(lines[n]),
                          body_px(), n == 0 ? g.style.colors.text
                                            : g.style.colors.text_muted);
     }

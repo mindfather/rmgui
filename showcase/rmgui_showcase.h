@@ -458,9 +458,12 @@ const char *rmgui_showcase_charts_line(void);
  */
 int rmgui_showcase_cursor_hidden(void);
 /*
- * The WINDOW page's desktop as the last frame arranged it: count lines, 0
- * off the WINDOW page or while its declaration is refused ("" for an index
- * outside [0, rmgui_showcase_desktop_count())). Line 0 is the desktop:
+ * The WINDOW and TASKBAR pages' shared desktop as the last frame arranged
+ * it: count lines, 0 off those pages or while its declaration is refused
+ * ("" for an index outside [0, rmgui_showcase_desktop_count())).
+ * WINDOW declares notes/mail/clock/welcome/card; TASKBAR declares
+ * volume/bell/bug/gear. Both use the CLI's DESK receipt prefix.
+ * Line 0 is the desktop:
  *   `desktop=x,y,w,h area=x,y,w,h taskbar=x,y,w,h start=x,y,w,h
  *    z=<name>,...|- active=<name>|- drag=<name>:<PART>|-`,
  * `area` the part above the taskbar every window is kept inside, `start`

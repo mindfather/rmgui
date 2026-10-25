@@ -6,8 +6,8 @@
 #      kernel page is the colour the installed declaration assigns (face and
 #      stroke), no text leaves the box that bounds it, no control name or
 #      specimen content box is cut, the open window is MODELESS and inside the
-#      surface, every style class is on exactly one page with exactly one live
-#      element, and every node kind is demonstrated;
+#      surface, every style class has one owning page (TASKBAR also consumes
+#      WINDOW), every class page has one live element, and every node kind is demonstrated;
 #   2. on every class page the live element's state SET follows hover, press,
 #      focus, selection and the DISABLED toggle, its pixels follow each set,
 #      and Tab alone reaches it;
@@ -259,10 +259,12 @@ awk '
         if (v["label"] == "SCROLL" &&
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "SCROLLBAR")) bad = 1
         if (v["label"] == "SKINS" && (v["kind"] != "exhibit" || v["classes"] != 0)) bad = 1
+        if (v["label"] == "TASKBAR" &&
+            (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "WINDOW")) bad = 1
     }
     END { exit bad || classes != 8 || kernels != 1 || exhibits != 15 ? 1 : 0 }
 ' "$out/receipt-boot.txt" ||
-    fail "page kinds or the CHART, PROGRESS, SCROLLBAR and SKINS exhibit ownership changed"
+    fail "page kinds or exhibit style ownership changed"
 kind_of() {
     sed -n "s/^rmgui-showcase: PAGE page=$1 .* kind=\([a-z]*\)\$/\1/p" \
         "$out/receipt-boot.txt"
@@ -332,8 +334,10 @@ done > "$out/receipts.txt"
 for class in $CLASSES; do
     hosts=$(grep -c "^rmgui-showcase: PAGE .*class[0-9]*=$class\( \|$\)" \
         "$out/receipt-0.txt" || true)
-    [ "$hosts" = "1" ] ||
-        fail "RMGUI_STYLE_CLASS_$class appears on $hosts pages of the page table, expected exactly 1"
+    expected_hosts=1
+    [ "$class" != WINDOW ] || expected_hosts=2
+    [ "$hosts" = "$expected_hosts" ] ||
+        fail "RMGUI_STYLE_CLASS_$class appears on $hosts pages of the page table, expected $expected_hosts"
     grep -q "SPEC .*vocabulary=$class " "$out/receipts.txt" ||
         fail "no specimen for $class"
 done
@@ -2485,100 +2489,265 @@ $runner --damage-check --page 5 --click settings --var "$border,3,96" --click se
     --advance 600 > "$out/damage-tab-border.txt" ||
     fail "damage: a frame under a translucent tab border differs from the whole repaint"
 
-# TASKBAR uses the same retained targets, clock, receipts and repaint oracle.
+# TASKBAR shares WINDOW's desktop engine, but owns independent windows and
+# mesh taskbar cells. Inspect DESK geometry, not the former boxed preview.
 taskbar_page=$(page_of TASKBAR)
+show x-taskbar-idle --page "$taskbar_page" --receipt ||
+    fail "x-taskbar: desktop did not render"
+f=$out/x-taskbar-idle.txt
+[ "$(desk "$f" 1 desktop z)" = volume,bell,bug,gear ] &&
+    [ "$(desk "$f" 1 desktop active)" = gear ] ||
+    fail "x-taskbar: initial desktop order or active window mismatch"
+taskbar_area=$(desk_rect "$f" 1 desktop area)
+for w in volume bell bug gear; do
+    # shellcheck disable=SC2046,SC2086
+    desk_inside $(desk_rect "$f" 1 "$w" frame) $taskbar_area &&
+        [ "$(desk "$f" 1 "$w" state)" = open ] &&
+        desk_hot "$f" 1 "desk-title-$w" && desk_hot "$f" 1 "desk-task-$w" &&
+        desk_hot "$f" 1 "taskbar-$w" ||
+        fail "x-taskbar: $w is not open, inside the desktop and reachable"
+done
+receipt_has "$f" 1 'HOT hotspot=taskbar-state .*size=56 count=12 ' ||
+    fail "x-taskbar: default height or notification count mismatch"
+for icon in start volume; do
+    show "x-taskbar-static-$icon" --page "$taskbar_page" --pointer "taskbar-$icon" \
+        --advance 500 --receipt --leave --receipt ||
+        fail "x-taskbar: static $icon hover failed"
+    receipt_has "$out/x-taskbar-static-$icon.txt" 1 \
+        "HOT hotspot=taskbar-state .*active=$icon elapsed=0 result=0 " &&
+        receipt_has "$out/x-taskbar-static-$icon.txt" 1 \
+        '^rmgui-showcase: CLOCK clock=500 wake=0 ' &&
+        receipt_has "$out/x-taskbar-static-$icon.txt" 2 \
+        '^rmgui-showcase: CLOCK clock=500 wake=0 ' ||
+        fail "x-taskbar: static $icon hover unnecessarily wakes the host"
+done
+
+show x-taskbar-drag --page "$taskbar_page" \
+    --drag desk-title-volume @30,20 --leave --advance 2000 --receipt ||
+    fail "x-taskbar: title drag failed"
+f=$out/x-taskbar-drag.txt
+# shellcheck disable=SC2046
+set -- $(desk_rect "$out/x-taskbar-idle.txt" 1 volume frame) \
+    $(desk_rect "$f" 1 volume frame)
+[ "$#" = 8 ] && [ "$5" = $(($1 + 30)) ] && [ "$6" = $(($2 + 20)) ] &&
+    [ "$7" = "$3" ] && [ "$8" = "$4" ] &&
+    [ "$(desk "$f" 1 desktop active)" = volume ] &&
+    [ "$(desk "$f" 1 desktop drag)" = - ] ||
+    fail "x-taskbar: dragging did not move, retain size and raise Volume"
+show x-taskbar-actions --page "$taskbar_page" \
+    --click desk-task-volume --receipt --click desk-task-volume --receipt \
+    --click desk-task-volume --receipt --click desk-close-volume --receipt \
+    --click desk-start --receipt ||
+    fail "x-taskbar: raise, minimize, restore, close or reopen failed"
+f=$out/x-taskbar-actions.txt
+[ "$(desk "$f" 1 desktop active)" = volume ] &&
+    [ "$(desk "$f" 2 volume state)" = minimized ] &&
+    ! desk_hot "$f" 2 desk-title-volume && desk_hot "$f" 2 desk-task-volume &&
+    [ "$(desk "$f" 3 volume state)" = open ] &&
+    [ "$(desk "$f" 3 desktop active)" = volume ] &&
+    [ "$(desk "$f" 4 volume state)" = closed ] &&
+    ! desk_hot "$f" 4 desk-task-volume && ! desk_hot "$f" 4 taskbar-volume &&
+    [ "$(desk "$f" 5 volume state)" = open ] &&
+    desk_hot "$f" 5 desk-title-volume && desk_hot "$f" 5 taskbar-volume ||
+    fail "x-taskbar: window state and taskbar targets disagreed"
+# The WINDOW page must retain its own five-window state after a TASKBAR visit.
+show x-taskbar-independent --page 6 --click desk-task-notes \
+    --click desk-task-notes --page "$taskbar_page" --click desk-task-volume \
+    --click desk-task-volume --page 6 --receipt --page "$taskbar_page" --receipt ||
+    fail "x-taskbar: independent desktops failed"
+f=$out/x-taskbar-independent.txt
+[ "$(desk "$f" 1 notes state)" = minimized ] &&
+    [ "$(desk "$f" 2 volume state)" = minimized ] ||
+    fail "x-taskbar: switching pages reset or mixed desktop state"
+
 show x-taskbar-count --page "$taskbar_page" --receipt \
-    --click taskbar-bell --receipt --mods shift --click taskbar-bell --receipt \
-    --mods none --context taskbar-bell --receipt ||
+    --click taskbar-count-plus --receipt --click taskbar-count-minus --receipt \
+    --click taskbar-bell --receipt ||
     fail "x-taskbar: notification input failed"
-for observation in 1:12 2:13 3:12 4:11; do
+for observation in 1:12 2:13 3:12 4:12; do
     receipt_has "$out/x-taskbar-count.txt" "${observation%:*}" \
         "HOT hotspot=taskbar-state .* count=${observation#*:} " ||
-        fail "x-taskbar: primary, Shift or context count mismatch"
+        fail "x-taskbar: count controls or bell window action changed the wrong state"
 done
-set -- --page "$taskbar_page"
-i=0
-while [ "$i" -lt 100 ]; do
-    set -- "$@" --click taskbar-bell
-    i=$((i + 1))
+show x-taskbar-dismiss --page "$taskbar_page" --click desk-notifications \
+    --click desk-notifications --receipt ||
+    fail "x-taskbar: notification window dismiss target failed"
+receipt_has "$out/x-taskbar-dismiss.txt" 1 \
+    'HOT hotspot=taskbar-state .* count=10 ' ||
+    fail "x-taskbar: notification window did not dismiss exactly two"
+for bound in 99 0; do
+    set -- --page "$taskbar_page"
+    control=taskbar-count-plus
+    [ "$bound" != 0 ] || control=taskbar-count-minus
+    i=0
+    while [ "$i" -lt 100 ]; do
+        set -- "$@" --click "$control"
+        i=$((i + 1))
+    done
+    show "x-taskbar-count-$bound" "$@" --receipt ||
+        fail "x-taskbar: count bound $bound input failed"
+    receipt_has "$out/x-taskbar-count-$bound.txt" 1 \
+        "HOT hotspot=taskbar-state .* count=$bound " ||
+        fail "x-taskbar: count did not clamp at $bound"
 done
-show x-taskbar-clamp "$@" --receipt ||
-    fail "x-taskbar: increment script failed"
-receipt_has "$out/x-taskbar-clamp.txt" 1 'HOT hotspot=taskbar-state .* count=99 ' ||
-    fail "x-taskbar: count did not clamp at 99"
-set -- --page "$taskbar_page" --mods shift
-i=0
-while [ "$i" -lt 14 ]; do
-    set -- "$@" --click taskbar-bell
-    i=$((i + 1))
-done
-show x-taskbar-zero "$@" --receipt ||
-    fail "x-taskbar: decrement script failed"
-receipt_has "$out/x-taskbar-zero.txt" 1 'HOT hotspot=taskbar-state .* count=0 ' ||
-    fail "x-taskbar: count did not clamp at zero"
-for size in 32 48 64; do
+for size in 48 56 64; do
     show "x-taskbar-size-$size" --page "$taskbar_page" \
         --click "taskbar-size-$size" --receipt ||
         fail "x-taskbar: size $size input failed"
-    receipt_has "$out/x-taskbar-size-$size.txt" 1 \
-        "HOT hotspot=taskbar-state .*size=$size " &&
-    receipt_has "$out/x-taskbar-size-$size.txt" 1 \
-        "HOT hotspot=taskbar-start .* rect=[0-9]+,[0-9]+,$size,$size " ||
-        fail "x-taskbar: size $size did not arrange exact icon dimensions"
+    f=$out/x-taskbar-size-$size.txt
+    receipt_has "$f" 1 "HOT hotspot=taskbar-state .*size=$size " ||
+        fail "x-taskbar: size $size did not persist"
+    # shellcheck disable=SC2046
+    set -- $(desk_rect "$f" 1 desktop taskbar)
+    [ "$#" = 4 ] && [ "$4" = "$size" ] ||
+        fail "x-taskbar: size $size did not set the desktop taskbar height"
+    for icon in start volume bell bug gear; do
+        # shellcheck disable=SC2046
+        desk_inside $(vis_hot "$f" "taskbar-$icon") "$@" ||
+            fail "x-taskbar: $icon escaped the $size px taskbar"
+    done
 done
 show x-taskbar-minimum --size 720x520 --page "$taskbar_page" \
     --click taskbar-size-64 --pointer taskbar-gear --receipt ||
     fail "x-taskbar: minimum viewport failed"
 receipt_has "$out/x-taskbar-minimum.txt" 1 \
     'HOT hotspot=taskbar-state .*size=64 .*selected=gear active=gear .*result=0 ' ||
-    fail "x-taskbar: the minimum viewport clipped the taskbar hit targets"
+    fail "x-taskbar: minimum viewport clipped taskbar hit targets"
+minimum_sheet=$(awk '$2 == "LAYOUT" {
+    for (i = 3; i <= NF; ++i) if ($i ~ /^sheet=/) {
+        sub(/^sheet=/, "", $i); gsub(/,/, " ", $i); print $i; exit
+    }
+}' "$out/x-taskbar-minimum.txt")
+# shellcheck disable=SC2046,SC2086
+desk_inside $(desk_rect "$out/x-taskbar-minimum.txt" 1 desktop taskbar) $minimum_sheet ||
+    fail "x-taskbar: minimum viewport clips the taskbar or its icon baselines"
 show x-taskbar-rescale --page "$taskbar_page" --click taskbar-size-64 \
     --resize 2360x1520@200 --pointer taskbar-bug --advance 500 --receipt ||
     fail "x-taskbar: dynamic UI rescale failed"
-receipt_has "$out/x-taskbar-rescale.txt" 1 \
-    'HOT hotspot=taskbar-start .* rect=[0-9]+,[0-9]+,128,128 ' &&
-receipt_has "$out/x-taskbar-rescale.txt" 1 \
+f=$out/x-taskbar-rescale.txt
+# shellcheck disable=SC2046
+set -- $(desk_rect "$f" 1 desktop taskbar)
+[ "$#" = 4 ] && [ "$4" = 128 ] &&
+    receipt_has "$f" 1 \
     'HOT hotspot=taskbar-state .*size=64 count=12 selected=bug active=bug elapsed=500 result=0 ' ||
     fail "x-taskbar: rescale lost retained size, pose or correctly sized scratch"
-show x-taskbar-animation --page "$taskbar_page" --pointer taskbar-bug \
-    --receipt --sheet "$out/taskbar-rest.raw" \
-    --advance 500 --receipt --sheet "$out/taskbar-hover.raw" \
-    --leave --receipt --sheet "$out/taskbar-exit.raw" ||
-    fail "x-taskbar: Hover clip failed"
-receipt_has "$out/x-taskbar-animation.txt" 2 \
-    'HOT hotspot=taskbar-state .*selected=bug active=bug elapsed=500 result=0 ' &&
-receipt_has "$out/x-taskbar-animation.txt" 3 \
-    'HOT hotspot=taskbar-state .*selected=bug active=none elapsed=0 result=0 ' ||
-    fail "x-taskbar: clock or exit pose mismatch"
-# Crop the preview itself: status text changing with time cannot pass this test.
-set -- $(sed -n 's/.*HOT hotspot=taskbar-state .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
-    "$out/x-taskbar-animation.txt" | sed -n '1p')
-[ "$#" = 4 ] || fail "x-taskbar: missing preview geometry"
-for state in rest hover exit; do
-    : > "$out/taskbar-preview-$state.raw"
-    row=0
-    while [ "$row" -lt "$4" ]; do
-        dd if="$out/taskbar-$state.raw" bs=1 skip=$(( (($2 + row) * 1180 + $1) * 4 )) \
-            count=$(($3 * 4)) 2>/dev/null >> "$out/taskbar-preview-$state.raw"
-        row=$((row + 1))
+
+# Compare mesh pixels at non-tooth-period Hover times: the gear's repeated
+# teeth alias at 250/500 ms. Leaving must restore the exact resting pixels.
+for icon in bell bug gear; do
+    show "x-taskbar-animation-$icon" --page "$taskbar_page" --leave \
+        --receipt --sheet "$out/taskbar-$icon-rest.raw" \
+        --pointer "taskbar-$icon" --advance 137 --receipt \
+        --sheet "$out/taskbar-$icon-early.raw" \
+        --advance 246 --receipt --sheet "$out/taskbar-$icon-hover.raw" \
+        --leave --receipt --sheet "$out/taskbar-$icon-exit.raw" \
+        --advance 2000 --receipt --sheet "$out/taskbar-$icon-idle.raw" ||
+        fail "x-taskbar: $icon Hover clip failed"
+    f=$out/x-taskbar-animation-$icon.txt
+    receipt_has "$f" 2 \
+        "HOT hotspot=taskbar-state .*selected=$icon active=$icon elapsed=137 result=0 " &&
+        receipt_has "$f" 3 \
+        "HOT hotspot=taskbar-state .*selected=$icon active=$icon elapsed=383 result=0 " &&
+        receipt_has "$f" 4 \
+        "HOT hotspot=taskbar-state .*selected=$icon active=none elapsed=0 result=0 " &&
+        receipt_has "$f" 2 '^rmgui-showcase: CLOCK clock=137 wake=1 ' &&
+        receipt_has "$f" 4 '^rmgui-showcase: CLOCK clock=383 wake=0 ' &&
+        receipt_has "$f" 5 '^rmgui-showcase: CLOCK clock=2383 wake=0 ' ||
+        fail "x-taskbar: $icon clock, exit pose or idle wake mismatch"
+    # shellcheck disable=SC2046
+    set -- $(vis_hot "$f" "taskbar-$icon")
+    [ "$#" = 4 ] && [ "$3" -gt 0 ] && [ "$4" -gt 0 ] ||
+        fail "x-taskbar: missing $icon taskbar geometry"
+    for state in rest early hover exit idle; do
+        vis_crop "$out/taskbar-$icon-$state.raw" "$@" \
+            "$out/taskbar-$icon-$state.crop"
     done
+    ! cmp -s "$out/taskbar-$icon-rest.crop" "$out/taskbar-$icon-hover.crop" &&
+        ! cmp -s "$out/taskbar-$icon-early.crop" "$out/taskbar-$icon-hover.crop" ||
+        fail "x-taskbar: $icon Hover did not change mesh pixels with time"
+    cmp "$out/taskbar-$icon-rest.crop" "$out/taskbar-$icon-exit.crop" &&
+        cmp "$out/taskbar-$icon-rest.crop" "$out/taskbar-$icon-idle.crop" ||
+        fail "x-taskbar: $icon did not restore and retain resting pixels"
 done
-if cmp -s "$out/taskbar-preview-rest.raw" "$out/taskbar-preview-hover.raw"; then
-    fail "x-taskbar: Hover did not change preview pixels"
-fi
-cmp "$out/taskbar-preview-rest.raw" "$out/taskbar-preview-exit.raw" ||
-    fail "x-taskbar: pointer exit did not restore base pose"
-show x-taskbar-focus --page "$taskbar_page" --click taskbar-bug --leave \
-    --advance 500 --receipt ||
-    fail "x-taskbar: focused Hover failed"
-receipt_has "$out/x-taskbar-focus.txt" 1 \
-    'HOT hotspot=taskbar-state .*selected=bug active=bug elapsed=500 result=0 ' ||
-    fail "x-taskbar: keyboard focus did not retain Hover after pointer exit"
-show x-taskbar-split --page "$taskbar_page" --pointer taskbar-bug \
-    --advance 250 --advance 250 --sheet "$out/taskbar-split.raw" ||
+show x-taskbar-focus --page "$taskbar_page" --click desk-title-volume --leave \
+    --key up --key right --key right --key right --advance 500 --receipt \
+    --key enter --receipt --key space --receipt --key tab --advance 2000 --receipt ||
+    fail "x-taskbar: keyboard taskbar actions failed"
+f=$out/x-taskbar-focus.txt
+receipt_has "$f" 1 \
+    'HOT hotspot=taskbar-state .*selected=bug active=bug elapsed=500 result=0 ' &&
+    [ "$(desk "$f" 2 desktop active)" = bug ] &&
+    [ "$(desk "$f" 3 bug state)" = minimized ] &&
+    receipt_has "$f" 4 '^rmgui-showcase: CLOCK .* wake=0 ' ||
+    fail "x-taskbar: keyboard focus, activation or focus-exit wake mismatch"
+show x-taskbar-focus-closed --page "$taskbar_page" --click desk-close-gear \
+    --click desk-title-volume --leave --key up --key right --key right \
+    --key right --key right --advance 500 --receipt --key enter --receipt ||
+    fail "x-taskbar: closed slot keyboard traversal failed"
+f=$out/x-taskbar-focus-closed.txt
+receipt_has "$f" 1 \
+    'HOT hotspot=taskbar-state .*selected=start active=start elapsed=0 result=0 ' &&
+    receipt_has "$f" 1 '^rmgui-showcase: CLOCK .* wake=0 ' &&
+    [ "$(desk "$f" 2 gear state)" = open ] ||
+    fail "x-taskbar: closed icon kept focus/waking or the focused orb did not reopen"
+show x-taskbar-split --page "$taskbar_page" --leave --pointer taskbar-bug \
+    --advance 137 --advance 246 --sheet "$out/taskbar-split.raw" ||
     fail "x-taskbar: split animation clock failed"
-cmp "$out/taskbar-hover.raw" "$out/taskbar-split.raw" ||
+cmp "$out/taskbar-bug-hover.raw" "$out/taskbar-split.raw" ||
     fail "x-taskbar: splitting the clock changed the rendered frame"
+
+# Edits must reach desktop/window pixels with Settings closed, not just its
+# own controls. Read row identities and live badges from TASKBAR's groups.
+for group in 1 2; do
+    show "x-taskbar-vars-$group" --page "$taskbar_page" --click settings \
+        --click "group-tab:$group" --receipt ||
+        fail "x-taskbar: Settings group $group could not be read"
+done
+for field in desktop.taskbar-button-padding-x desktop.taskbar-text-shadow; do
+    receipt_has "$out/x-taskbar-vars-2.txt" 1 "VAR .*field=$field .* live=0 " ||
+        fail "x-taskbar: unused $field is incorrectly marked live"
+done
+for field in desktop.background desktop.taskbar-highlight desktop.taskbar-top \
+    desktop.taskbar-middle desktop.taskbar-bottom desktop.start-orb-palette-1 \
+    window.title-top-focused \
+    window.title-bottom-focused window.bevel-light window.bevel-dark; do
+    group=1
+    region=gear
+    key=frame
+    case $field in
+    desktop.*) group=2; region=desktop; key=taskbar ;;
+    esac
+    [ "$field" != desktop.background ] || key=desktop
+    f=$out/x-taskbar-vars-$group.txt
+    index=$(awk -v field="$field" '$2 == "VAR" {
+        for (i = 3; i <= NF; ++i) {
+            if ($i == "field=" field) found = 1
+            if ($i ~ /^index=/) idx = substr($i, 7)
+        }
+        if (found) { print idx; exit }
+    }' "$f")
+    [ -n "$index" ] &&
+        receipt_has "$f" 1 "VAR index=$index field=$field .* live=1 " ||
+        fail "x-taskbar: $field is missing or incorrectly declaration-only"
+    show "x-taskbar-edit-$field" --page "$taskbar_page" --click settings \
+        --click "group-tab:$group" --click settings-close --leave --advance 2000 \
+        --receipt --sheet "$out/taskbar-style-before.raw" \
+        --click settings --click "group-tab:$group" \
+        --var "$index,0,241" --var "$index,1,17" --var "$index,2,193" \
+        --var "$index,3,255" --click settings-close --leave --advance 2000 \
+        --receipt --sheet "$out/taskbar-style-after.raw" ||
+        fail "x-taskbar: $field edit failed"
+    f=$out/x-taskbar-edit-$field.txt
+    # shellcheck disable=SC2046
+    set -- $(desk_rect "$f" 1 "$region" "$key")
+    [ "$#" = 4 ] && [ "$3" -gt 0 ] && [ "$4" -gt 0 ] ||
+        fail "x-taskbar: missing $field paint geometry"
+    vis_crop "$out/taskbar-style-before.raw" "$@" "$out/taskbar-style-before.crop"
+    vis_crop "$out/taskbar-style-after.raw" "$@" "$out/taskbar-style-after.crop"
+    ! cmp -s "$out/taskbar-style-before.crop" "$out/taskbar-style-after.crop" ||
+        fail "x-taskbar: $field changed no desktop/window pixels"
+done
+rm -f "$out"/taskbar-*.raw "$out"/taskbar-*.crop
 
 # ------------------------------------------------- 4. the public surface
 # A full record drops identifiers, which would otherwise surface below as

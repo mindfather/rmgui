@@ -918,6 +918,7 @@ static int pointer_paints_at(int x, int y)
         rmgui_showcase_cursor_hidden())
         return 1;
     if (!backdrops_scenes_live() && strcmp(label, "CHARTS") != 0 &&
+        !desktop_is_taskbar() &&
         !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW))
         return 0;
     snapshot = rmgui_layout_snapshot(&g.kernel);

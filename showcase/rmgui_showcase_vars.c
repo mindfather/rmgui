@@ -17,8 +17,9 @@
  */
 static int desktop_group(int page)
 {
-    return PAGES[page].kind == PAGE_KIND_CLASS &&
-                   PAGES[page].classes[0] == RMGUI_STYLE_CLASS_WINDOW
+    return (PAGES[page].kind == PAGE_KIND_CLASS &&
+            PAGES[page].classes[0] == RMGUI_STYLE_CLASS_WINDOW) ||
+                   PAGES[page].hooks == &TASKBAR_PAGE
                ? 1 + (int)PAGES[page].class_count : -1;
 }
 
@@ -166,8 +167,14 @@ int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
         if (rmgui_style_resolve_desktop(style, g.scale_percent,
                                         &shell_before) != 0 ||
             rmgui_style_resolve_desktop(&candidate, g.scale_percent,
-                                        &shell_after) != 0 ||
-            memcmp(&shell_before, &shell_after, sizeof shell_before) != 0)
+                                        &shell_after) != 0)
+            return 1;
+        if (PAGES[g.page].hooks == &TASKBAR_PAGE) {
+            shell_after.taskbar_button_padding_x =
+                shell_before.taskbar_button_padding_x;
+            shell_after.taskbar_text_shadow = shell_before.taskbar_text_shadow;
+        }
+        if (memcmp(&shell_before, &shell_after, sizeof shell_before) != 0)
             return 1;
     }
 
