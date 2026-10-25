@@ -1,5 +1,6 @@
 #include "draw_target.h"
 #include "mask.h"
+#include "target_substream_internal.h"
 
 #include <limits.h>
 #include <string.h>
@@ -141,6 +142,79 @@ static uint32_t resource(rmgui_target_t *t, rmgui_draw_resource_t value)
     uint32_t id = (uint32_t)s->resource_count++;
     s->resources[id] = value;
     return id;
+}
+
+static const char *child_tree(const rmgui_draw_stream_t *stream,
+    const rmgui_draw_stream_t **ancestors, unsigned depth)
+{
+    if (stream == NULL)
+        return "layer child state";
+    for (unsigned i = 0; i < depth; ++i)
+        if (ancestors[i] == stream)
+            return "layer substream cycle";
+    if (depth == RMGUI_TARGET_LAYER_DEPTH_MAX)
+        return "layer substream depth";
+    if (stream->status != RMGUI_TARGET_OK || stream->phase != 1 ||
+        stream->resource_count > stream->resource_capacity ||
+        (stream->resource_count != 0 && stream->resources == NULL))
+        return "layer child state";
+    ancestors[depth] = stream;
+    for (size_t i = 0; i < stream->resource_count; ++i) {
+        const rmgui_draw_resource_t *entry = &stream->resources[i];
+        if (entry->kind == RMGUI_RESOURCE_SUBSTREAM) {
+            const char *error = child_tree(entry->borrowed, ancestors, depth + 1);
+            if (error != NULL)
+                return error;
+        }
+    }
+    return NULL;
+}
+
+uint32_t rmgui__target_substream(rmgui_target_t *parent, rmgui_target_t *child,
+    rmgui_draw_resource_t *entry)
+{
+    rmgui_draw_stream_t *stream = active(parent);
+    if (stream == NULL)
+        return UINT32_MAX;
+    if (child == NULL || child->kind != RMGUI_TARGET_RECORD ||
+        child->destination.record == NULL) {
+        fail(stream, RMGUI_TARGET_REFUSED, "layer child state");
+        return UINT32_MAX;
+    }
+    rmgui_draw_stream_t *substream = child->destination.record;
+    if (substream == stream) {
+        fail(stream, RMGUI_TARGET_REFUSED, "layer substream cycle");
+        return UINT32_MAX;
+    }
+    if (stream->resource_count >= stream->resource_capacity ||
+        stream->resource_count >= UINT32_MAX) {
+        fail(stream, RMGUI_TARGET_CAPACITY, "layer resource capacity");
+        return UINT32_MAX;
+    }
+    if (child->width != substream->width || child->height != substream->height ||
+        child->width < 0 || child->height < 0 ||
+        (child->width != 0 &&
+         (size_t)child->height > SIZE_MAX / (size_t)child->width / 4)) {
+        fail(stream, RMGUI_TARGET_REFUSED, "substream extent");
+        return UINT32_MAX;
+    }
+    if (substream->phase == 0 && rmgui_target_finish(substream) != RMGUI_TARGET_OK) {
+        fail(stream, RMGUI_TARGET_REFUSED, "layer child state");
+        return UINT32_MAX;
+    }
+    const rmgui_draw_stream_t *ancestors[RMGUI_TARGET_LAYER_DEPTH_MAX];
+    ancestors[0] = stream;
+    const char *error = child_tree(substream, ancestors, 1);
+    if (error != NULL) {
+        fail(stream, RMGUI_TARGET_REFUSED, error);
+        return UINT32_MAX;
+    }
+    *entry = (rmgui_draw_resource_t){0};
+    entry->kind = RMGUI_RESOURCE_SUBSTREAM;
+    entry->borrowed = substream;
+    entry->width = child->width;
+    entry->height = child->height;
+    return (uint32_t)stream->resource_count;
 }
 
 static int dimensions(int w, int h, size_t channels, size_t *bytes)
@@ -406,6 +480,12 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
                 hash_bytes(m->coverage, r->bytes) != r->hash)
                 return RMGUI_TARGET_RESOURCE_CHANGED;
         } else if (r->kind == RMGUI_RESOURCE_SUBSTREAM) {
+            const rmgui_draw_stream_t *child = r->borrowed;
+            size_t bytes;
+            if (child == NULL || r->width != child->width ||
+                r->height != child->height ||
+                !dimensions(r->width, r->height, 4, &bytes))
+                return RMGUI_TARGET_INVALID;
             rmgui_target_status_t status = validate(r->borrowed, ancestors, depth + 1);
             if (status != RMGUI_TARGET_OK)
                 return status;

@@ -1,4 +1,5 @@
 #include "target_layer.h"
+#include "target_substream_internal.h"
 
 #include <string.h>
 
@@ -6,30 +7,6 @@ static int refuse(rmgui_target_t *parent, const char *operation)
 {
     rmgui_target_refuse(parent, operation);
     return -1;
-}
-
-static const char *child_tree(const rmgui_draw_stream_t *stream,
-    const rmgui_draw_stream_t **ancestors, unsigned depth)
-{
-    if (stream == NULL)
-        return "layer child state";
-    for (unsigned i = 0; i < depth; ++i)
-        if (ancestors[i] == stream)
-            return "layer substream cycle";
-    if (depth == RMGUI_TARGET_LAYER_DEPTH_MAX)
-        return "layer substream depth";
-    if (stream->status != RMGUI_TARGET_OK || stream->phase != 1)
-        return "layer child state";
-    ancestors[depth] = stream;
-    for (size_t i = 0; i < stream->resource_count; ++i) {
-        const rmgui_draw_resource_t *resource = &stream->resources[i];
-        if (resource->kind == RMGUI_RESOURCE_SUBSTREAM) {
-            const char *error = child_tree(resource->borrowed, ancestors, depth + 1);
-            if (error != NULL)
-                return error;
-        }
-    }
-    return NULL;
 }
 
 int rmgui_layer_composite_to(rmgui_target_t *parent, rmgui_target_t *child,
@@ -68,24 +45,11 @@ int rmgui_layer_composite_to(rmgui_target_t *parent, rmgui_target_t *child,
     if (rmgui_layer_composite(&layer, &destination, &source,
             rect, clip, &probe, shadow) != 0)
         return refuse(parent, "layer geometry or transform");
-    if (stream->resource_count >= stream->resource_capacity ||
-        stream->resource_count >= UINT32_MAX) {
-        if (stream->status == RMGUI_TARGET_OK) {
-            stream->status = RMGUI_TARGET_CAPACITY;
-            stream->operation = "layer resource capacity";
-        }
+    rmgui_draw_resource_t resource;
+    uint32_t source_id = rmgui__target_substream(parent, child, &resource);
+    if (source_id == UINT32_MAX)
         return -1;
-    }
-    rmgui_draw_stream_t *substream = child->destination.record;
-    if (substream == NULL)
-        return refuse(parent, "layer child state");
-    if (substream->phase == 0 && rmgui_target_finish(substream) != RMGUI_TARGET_OK)
-        return refuse(parent, "layer child state");
-    const rmgui_draw_stream_t *ancestors[RMGUI_TARGET_LAYER_DEPTH_MAX];
-    ancestors[0] = stream;
-    const char *error = child_tree(substream, ancestors, 1);
-    if (error != NULL)
-        return refuse(parent, error);
+    const rmgui_draw_stream_t *substream = child->destination.record;
 
     int casts = shadow != NULL && shadow->color.a != 0;
     rmgui_target_layer_shadow_args_t arguments = {0};
@@ -102,12 +66,7 @@ int rmgui_layer_composite_to(rmgui_target_t *parent, rmgui_target_t *child,
         casts ? RMGUI_CMD_LAYER_SHADOW : RMGUI_CMD_LAYER);
     if (command == NULL)
         return -1;
-    rmgui_draw_resource_t resource = {0};
-    resource.kind = RMGUI_RESOURCE_SUBSTREAM;
-    resource.borrowed = substream;
-    resource.width = child->width;
-    resource.height = child->height;
-    command->resource = (uint32_t)stream->resource_count;
+    command->resource = source_id;
     stream->resources[stream->resource_count++] = resource;
     command->rect = rect;
     command->clip = clip;
