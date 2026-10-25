@@ -1,0 +1,666 @@
+#include "gpu_replay_internal.h"
+#include "mask.h"
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Validate payload layouts after bounds and resource ownership are checked. */
+int rmgui_target_replay_valid(const rmgui_draw_stream_t *);
+
+static int outside(void)
+{
+    return sg_isvalid() && sg_query_pass_state() == SG_PASSSTATE_NONE;
+}
+
+static uint64_t hash_bytes(const unsigned char *p, size_t n)
+{
+    uint64_t h = UINT64_C(1469598103934665603);
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * UINT64_C(1099511628211);
+    return h;
+}
+
+static void release_stream(rmgui_draw_stream_t *s, unsigned depth)
+{
+    if (!s || depth == 32 || s->phase == 2) return;
+    s->phase = 2;
+    size_t n = s->resource_count < s->resource_capacity ? s->resource_count : s->resource_capacity;
+    if (!s->resources) return;
+    for (size_t i = 0; i < n; ++i) {
+        rmgui_draw_resource_t *r = &s->resources[i];
+        if (r->kind == RMGUI_RESOURCE_SUBSTREAM)
+            release_stream((rmgui_draw_stream_t *)(void *)r->borrowed, depth + 1);
+        memset(r, 0, sizeof *r);
+    }
+}
+
+static void destroy_texture(replay_texture_t *t)
+{
+    if (t->attachment.id) sg_destroy_view(t->attachment);
+    if (t->view.id) sg_destroy_view(t->view);
+    if (t->image.id) sg_destroy_image(t->image);
+    memset(t, 0, sizeof *t);
+}
+
+static void atlas_restore(rmgui_replay_t *g)
+{
+    if (!g->atlas_written) return;
+    for (size_t i=0;i<g->upload_count;++i) {
+        const replay_upload_t *u=&g->uploads[i];
+        if (u->texture != 1) continue;
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data={g->rollback+u->offset,u->pitch*(size_t)u->height},
+            .dst={.buffer=g->rollback_staging,.offset=u->offset} });
+    }
+    for (size_t i=0;i<g->upload_count;++i) {
+        const replay_upload_t *u=&g->uploads[i];
+        if (u->texture != 1) continue;
+        sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
+            .src={.buffer=g->rollback_staging,.offset=u->offset,.bytes_per_row=(int)u->pitch,
+                .bytes_per_slice=(int)(u->pitch*(size_t)u->height)},
+            .dst={.image=g->atlas.image,.x=u->x,.y=u->y},
+            .size={.width=u->width,.height=u->height,.num_slices=1} });
+    }
+    g->atlas_written=0;
+}
+
+static rmgui_replay_result_t create_families(rmgui_replay_t *g)
+{
+    for (unsigned op=0;op<RMGUI_CMD_COUNT;++op) {
+        const replay_op_hooks_t *hooks=rmgui__replay_op_table[op];
+        if (!hooks) continue;
+        unsigned first=0;
+        while (first<op && rmgui__replay_op_table[first]!=hooks) ++first;
+        if (first!=op) {
+            g->family_state[op]=g->family_state[first];
+            continue;
+        }
+        if (hooks->state_bytes) {
+            g->family_state[op]=calloc(1,hooks->state_bytes);
+            if (!g->family_state[op]) return RMGUI_REPLAY_BACKEND;
+        }
+        g->family_initialized[op]=1;
+        if (hooks->create) {
+            rmgui_replay_result_t result=hooks->create(g,g->family_state[op]);
+            if (result!=RMGUI_REPLAY_OK) return result;
+        }
+    }
+    return RMGUI_REPLAY_OK;
+}
+
+void rmgui_replay_cancel(rmgui_replay_t *g)
+{
+    if (!g || !outside()) return;
+    for (unsigned op=0;op<RMGUI_CMD_COUNT;++op) {
+        const replay_op_hooks_t *hooks=rmgui__replay_op_table[op];
+        if (g->family_initialized[op] && hooks->cancel)
+            hooks->cancel(g,g->family_state[op]);
+    }
+    atlas_restore(g);
+    release_stream(g->stream, 0);
+    g->stream = NULL;
+    g->ready = 0;
+    if (g->glyphs && g->resident_glyphs)
+        memcpy(g->glyphs,g->resident_glyphs,g->desc.glyphs*sizeof *g->glyphs);
+    g->draw_count = 0;
+    g->texture_count = 2;
+    g->upload_used = g->upload_count = g->glyph_upload_bytes = 0;
+    g->layer_count = g->map_count = g->root_first = 0;
+    g->pending_draws = g->pending_state_changes = 0;
+    g->work_count = g->polygon_count = g->polygon_upload_bytes = 0;
+}
+
+void rmgui_replay_release(rmgui_replay_t *g)
+{
+    if (!g || !outside()) return;
+    rmgui_replay_cancel(g);
+    for (unsigned op=0;op<RMGUI_CMD_COUNT;++op) {
+        const replay_op_hooks_t *hooks=rmgui__replay_op_table[op];
+        if (!g->family_initialized[op]) continue;
+        if (hooks->release) hooks->release(g,g->family_state[op]);
+        free(g->family_state[op]);
+    }
+    for (size_t i = 2; g->textures && i < g->desc.resources + 2; ++i)
+        destroy_texture(&g->textures[i]);
+    destroy_texture(&g->atlas);
+    destroy_texture(&g->white);
+    if (g->staging.id) sg_destroy_buffer(g->staging);
+    if (g->rollback_staging.id) sg_destroy_buffer(g->rollback_staging);
+    rmgui__replay_backend_destroy(g);
+    free(g->uploads); free(g->layers); free(g->resource_map); free(g->upload);
+    free(g->resident_glyphs); free(g->atlas_pixels); free(g->rollback);
+    free(g->work); free(g->polygon_pixels);
+    free(g->glyphs); free(g->textures); free(g->vertices); free(g->draws); free(g);
+}
+
+static rmgui_replay_result_t make_texture(replay_texture_t *t, int attachment,
+    const void *initial, size_t initial_bytes)
+{
+    sg_image_desc d = { .width = t->width, .height = t->height,
+        .pixel_format = t->channels == 1 ? SG_PIXELFORMAT_R8 : SG_PIXELFORMAT_RGBA8,
+        .sample_count = 1 };
+    d.usage.color_attachment = attachment != 0;
+    d.usage.copy_dst = !initial;
+    if (initial) d.data.mip_levels[0] = (sg_range){initial, initial_bytes};
+    t->image = sg_make_image(&d);
+    if (sg_query_image_state(t->image) != SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+    t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
+    if (sg_query_view_state(t->view) != SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+    if (attachment) {
+        t->attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = t->image });
+        if (sg_query_view_state(t->attachment) != SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+    }
+    t->allocated_width = t->width; t->allocated_height = t->height;
+    t->allocated_channels = t->channels;
+    return RMGUI_REPLAY_OK;
+}
+
+rmgui_replay_result_t rmgui_replay_create(rmgui_replay_t **out, const rmgui_replay_desc_t *d)
+{
+    if (!out || !d || !d->instances || !d->resources || !d->upload_bytes ||
+        !d->glyphs || d->atlas_width < 3 || d->atlas_height < 3 ||
+        d->resource_width < 1 || d->resource_height < 1 ||
+        d->glyphs > (size_t)INT_MAX / sizeof(replay_glyph_t) ||
+        d->instances > (size_t)INT_MAX / sizeof(replay_draw_t) ||
+        d->resources > (size_t)INT_MAX / sizeof(replay_texture_t) - 2 ||
+        d->upload_bytes > INT_MAX) return RMGUI_REPLAY_ARGS;
+    if ((size_t)d->atlas_width > SIZE_MAX/(size_t)d->atlas_height)
+        return RMGUI_REPLAY_ARGS;
+    if (!outside()) return RMGUI_REPLAY_STATE;
+    if (d->atlas_width > sg_query_limits().max_image_size_2d ||
+        d->atlas_height > sg_query_limits().max_image_size_2d ||
+        d->resource_width > sg_query_limits().max_image_size_2d ||
+        d->resource_height > sg_query_limits().max_image_size_2d)
+        return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    rmgui_replay_t *g = calloc(1, sizeof *g);
+    if (!g) return RMGUI_REPLAY_BACKEND;
+    g->desc = *d;
+    g->draws = calloc(d->instances, sizeof *g->draws);
+    g->vertices = calloc(d->instances, sizeof *g->vertices);
+    g->textures = calloc(d->resources + 2, sizeof *g->textures);
+    g->glyphs = calloc(d->glyphs, sizeof *g->glyphs);
+    g->upload = malloc(d->upload_bytes);
+    g->resident_glyphs = calloc(d->glyphs,sizeof *g->resident_glyphs);
+    g->atlas_pixels = calloc((size_t)d->atlas_width,(size_t)d->atlas_height);
+    g->rollback = calloc(1,d->upload_bytes);
+    g->resource_map = calloc(d->resources, sizeof *g->resource_map);
+    g->layers = calloc(d->resources, sizeof *g->layers);
+    g->uploads = calloc(d->resources, sizeof *g->uploads);
+    g->work = calloc(d->instances, sizeof *g->work);
+    g->polygon_pixels = calloc(((d->instances + 63) / 64) * 1024 * 4, sizeof(float));
+    if (!g->draws || !g->vertices || !g->textures || !g->glyphs || !g->upload ||
+        !g->resource_map || !g->layers || !g->uploads || !g->resident_glyphs ||
+        !g->atlas_pixels || !g->rollback || !g->work || !g->polygon_pixels) goto fail;
+    g->texture_count = 2;
+    g->white = (replay_texture_t){ .width = 1, .height = 1, .channels = 4 };
+    static const unsigned char white[4] = {255,255,255,255};
+    if (make_texture(&g->white, 0, white, sizeof white) != RMGUI_REPLAY_OK) goto fail;
+    g->atlas = (replay_texture_t){ .width = d->atlas_width, .height = d->atlas_height, .channels = 1 };
+    if (make_texture(&g->atlas, 0, NULL, 0) != RMGUI_REPLAY_OK) goto fail;
+    g->textures[0] = g->white; g->textures[1] = g->atlas;
+    for (size_t i=2;i<d->resources+2;++i) {
+        g->textures[i]=(replay_texture_t){.width=d->resource_width,
+            .height=d->resource_height,.channels=4};
+        if (make_texture(&g->textures[i],1,NULL,0) != RMGUI_REPLAY_OK) goto fail;
+    }
+    g->staging = sg_make_buffer(&(sg_buffer_desc){ .size = d->upload_bytes,
+        .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true } });
+    g->rollback_staging = sg_make_buffer(&(sg_buffer_desc){ .size = d->upload_bytes,
+        .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true } });
+    if (sg_query_buffer_state(g->staging) != SG_RESOURCESTATE_VALID ||
+        sg_query_buffer_state(g->rollback_staging) != SG_RESOURCESTATE_VALID ||
+        rmgui__replay_backend_create(g) != RMGUI_REPLAY_OK) goto fail;
+    rmgui_replay_result_t result=create_families(g);
+    if (result!=RMGUI_REPLAY_OK) {
+        rmgui_replay_release(g);
+        return result;
+    }
+    *out = g;
+    return RMGUI_REPLAY_OK;
+fail:
+    rmgui_replay_release(g);
+    return RMGUI_REPLAY_BACKEND;
+}
+
+static rmgui_replay_result_t validate(const rmgui_draw_stream_t *s,
+    const rmgui_draw_stream_t **parents, unsigned depth)
+{
+    if (!s || depth == 32 || s->phase != 1 || s->status != RMGUI_TARGET_OK)
+        return RMGUI_REPLAY_STATE;
+    for (unsigned i = 0; i < depth; ++i) if (parents[i] == s) return RMGUI_REPLAY_INVALID;
+    parents[depth] = s;
+    if (s->command_count > s->command_capacity || s->payload_bytes > s->payload_capacity ||
+        s->resource_count > s->resource_capacity ||
+        (s->command_count && !s->commands) || (s->payload_bytes && !s->payload) ||
+        (s->resource_count && !s->resources)) return RMGUI_REPLAY_INVALID;
+    for (size_t i = 0; i < s->resource_count; ++i) {
+        const rmgui_draw_resource_t *r = &s->resources[i];
+        if (r->width < 0 || r->height < 0 ||
+            r->width > sg_query_limits().max_image_size_2d ||
+            r->height > sg_query_limits().max_image_size_2d) return RMGUI_REPLAY_INVALID;
+        if (r->kind == RMGUI_RESOURCE_SUBSTREAM) {
+            rmgui_replay_result_t v = validate(r->borrowed, parents, depth + 1);
+            if (v != RMGUI_REPLAY_OK) return v;
+            continue;
+        }
+        size_t channels = r->kind == RMGUI_RESOURCE_PINNED_RGBA ||
+            r->kind == RMGUI_RESOURCE_SNAPSHOT_RGBA ||
+            r->kind == RMGUI_RESOURCE_CAPTURE_RGBA ? 4 : 1;
+        if ((r->height && (size_t)r->width > SIZE_MAX / (size_t)r->height / channels) ||
+            r->bytes != (size_t)r->width * (size_t)r->height * channels)
+            return RMGUI_REPLAY_INVALID;
+        const unsigned char *bytes;
+        switch (r->kind) {
+        case RMGUI_RESOURCE_CAPTURE_RGBA: {
+            const rmgui_fb_t *fb=r->borrowed;
+            if (!fb || fb->width!=r->width || fb->height!=r->height ||
+                (r->bytes && !fb->pixels)) return RMGUI_REPLAY_CHANGED;
+            continue;
+        }
+        case RMGUI_RESOURCE_PINNED_RGBA: {
+            const rmgui_fb_t *fb = r->borrowed;
+            if (!fb || fb->width != r->width || fb->height != r->height || (r->bytes && !fb->pixels))
+                return RMGUI_REPLAY_CHANGED;
+            bytes = fb->pixels; break;
+        }
+        case RMGUI_RESOURCE_PINNED_MASK: {
+            const rmgui_mask_t *m = r->borrowed;
+            if (!m || m->width != r->width || m->height != r->height || (r->bytes && !m->coverage))
+                return RMGUI_REPLAY_CHANGED;
+            bytes = m->coverage; break;
+        }
+        case RMGUI_RESOURCE_SNAPSHOT_RGBA: case RMGUI_RESOURCE_GLYPH:
+            if (r->offset > s->payload_bytes || r->bytes > s->payload_bytes - r->offset)
+                return RMGUI_REPLAY_INVALID;
+            if (r->kind == RMGUI_RESOURCE_GLYPH && (!r->identity || r->stride != r->width))
+                return RMGUI_REPLAY_INVALID;
+            continue;
+        default: return RMGUI_REPLAY_INVALID;
+        }
+        if (hash_bytes(bytes, r->bytes) != r->hash) return RMGUI_REPLAY_CHANGED;
+    }
+    return RMGUI_REPLAY_OK;
+}
+
+static void pin_cached(rmgui_replay_t *g, const rmgui_draw_stream_t *s, unsigned depth)
+{
+    if (depth == 32) return;
+    for (size_t i = 0; i < s->resource_count; ++i) {
+        const rmgui_draw_resource_t *r = &s->resources[i];
+        if (r->kind == RMGUI_RESOURCE_SUBSTREAM) pin_cached(g, r->borrowed, depth + 1);
+        if (r->kind != RMGUI_RESOURCE_GLYPH || !r->bytes) continue;
+        uint64_t hash = hash_bytes(s->payload + r->offset, r->bytes);
+        for (size_t j = 0; j < g->desc.glyphs; ++j) {
+            replay_glyph_t *v = &g->glyphs[j];
+            if (v->occupied && v->identity == r->identity && v->glyph == r->glyph &&
+                v->size == r->pixel_size && v->width == r->width &&
+                v->height == r->height && v->hash == hash) v->pinned = 1;
+        }
+    }
+}
+
+rmgui_replay_result_t rmgui__replay_stage(rmgui_replay_t *g, unsigned texture, int x, int y,
+    int w, int h, int channels, const unsigned char *bytes)
+{
+    int expanded=texture>1 && channels==1;
+    size_t pitch = (size_t)w * (size_t)(expanded ? 4 : channels);
+    if (!sg_query_features().copy_buffer_to_image_relaxed_bytes_per_row)
+        pitch = (pitch + 255) & ~(size_t)255;
+    size_t at = (g->upload_used + 255) & ~(size_t)255;
+    if (g->upload_count == g->desc.resources || at > g->desc.upload_bytes ||
+        (size_t)h > (g->desc.upload_bytes - at) / pitch) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    size_t n = pitch * (size_t)h;
+    memset(g->upload + at, 0, n);
+    for (int row = 0; bytes && row < h; ++row) {
+        unsigned char *out=g->upload+at+(size_t)row*pitch;
+        const unsigned char *in=bytes+(size_t)row*(size_t)w*(size_t)channels;
+        if (expanded) {
+            for (int col=0;col<w;++col) out[(size_t)col*4]=in[col];
+        } else memcpy(out,in,(size_t)w*(size_t)channels);
+    }
+    g->uploads[g->upload_count++] = (replay_upload_t){at,pitch,texture,x,y,w,h};
+    g->upload_used = at + n;
+    return RMGUI_REPLAY_OK;
+}
+
+
+static int64_t floor_divide(int64_t a, int64_t b)
+{
+    int64_t q = a / b;
+    return q - (a % b < 0);
+}
+
+static rmgui_replay_result_t encode_layer(rmgui_replay_t *g,
+    const rmgui_draw_stream_t *s, const rmgui_draw_command_t *c, unsigned texture)
+{
+    if (g->draw_count == g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    rmgui_target_array_args_t a;
+    rmgui_target_layer_args_t args;
+    memcpy(&a,c->data,sizeof a); memcpy(&args,s->payload+a.offset,sizeof args);
+    const rmgui_layer_transform_t *t = &args.transform;
+    int64_t cosine = rmgui_motion_sine((int32_t)(((uint32_t)t->rotation_turns_q16 + 16384u) & 65535u));
+    int64_t sine = rmgui_motion_sine((int32_t)((uint32_t)t->rotation_turns_q16 & 65535u));
+    int64_t ix = INT64_C(4294967296) / t->scale_x_q16;
+    int64_t iy = INT64_C(4294967296) / t->scale_y_q16;
+    float m00 = (float)floor_divide(cosine * ix,65536) / 65536.0f;
+    float m01 = (float)floor_divide(sine * ix,65536) / 65536.0f;
+    float m10 = (float)-floor_divide(sine * iy,65536) / 65536.0f;
+    float m11 = (float)floor_divide(cosine * iy,65536) / 65536.0f;
+    float sx = (float)c->rect.w * 0.5f + (float)t->pivot_x_q16 / 65536.0f;
+    float sy = (float)c->rect.h * 0.5f + (float)t->pivot_y_q16 / 65536.0f;
+    float dx = (float)c->rect.x + sx + (float)t->offset_x_q16 / 65536.0f;
+    float dy = (float)c->rect.y + sy + (float)t->offset_y_q16 / 65536.0f;
+    rmgui_rect_t bounds = rmgui_layer_bounds(c->rect,t,NULL,100);
+    rmgui_rect_t clip=rmgui_rect_intersect(c->clip,g->damage);
+    clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,g->width,g->height});
+    rmgui_rect_t visible=rmgui_rect_intersect(clip,bounds);
+    if (visible.w<=0 || visible.h<=0) return RMGUI_REPLAY_OK;
+    replay_draw_t *d = &g->draws[g->draw_count++];
+    memset(d,0,sizeof *d);
+    d->vertex.rect[0]=(float)bounds.x; d->vertex.rect[1]=(float)bounds.y;
+    d->vertex.rect[2]=(float)bounds.w; d->vertex.rect[3]=(float)bounds.h;
+    for (int i=0;i<4;++i) d->vertex.color[i]=(float)t->opacity/255.0f;
+    d->vertex.uv[2]=(float)c->rect.w; d->vertex.uv[3]=(float)c->rect.h;
+    d->vertex.p0[0]=m00; d->vertex.p0[1]=m01; d->vertex.p0[2]=m10; d->vertex.p0[3]=m11;
+    d->vertex.p1[0]=sx-m00*dx-m01*dy; d->vertex.p1[1]=sy-m10*dx-m11*dy;
+    d->vertex.p1[2]=(float)c->rect.w; d->vertex.p1[3]=(float)c->rect.h;
+    d->clip=clip; d->texture=texture; d->mask=UINT_MAX;
+    d->blend=REPLAY_PREMULTIPLIED; d->kind=REPLAY_LAYER;
+    d->linear=t->filter == RMGUI_LAYER_FILTER_BILINEAR;
+    return RMGUI_REPLAY_OK;
+}
+
+static rmgui_replay_result_t preflight_hooks(rmgui_replay_t *g,
+    const rmgui_draw_stream_t *s, unsigned depth)
+{
+    if (depth == RMGUI_TARGET_LAYER_DEPTH_MAX) return RMGUI_REPLAY_INVALID;
+    if (!s || s->phase!=1 || s->status!=RMGUI_TARGET_OK) return RMGUI_REPLAY_STATE;
+    if (s->command_count>s->command_capacity || s->resource_count>s->resource_capacity ||
+        (s->command_count && !s->commands) || (s->resource_count && !s->resources))
+        return RMGUI_REPLAY_INVALID;
+    for (size_t i = 0; i < s->command_count; ++i) {
+        unsigned op = s->commands[i].op;
+        if (op >= RMGUI_CMD_COUNT) return RMGUI_REPLAY_INVALID;
+        if (!rmgui__replay_op_table[op] || !rmgui__replay_op_table[op]->encode) {
+            g->refused_operation = rmgui__replay_op_names[op];
+            return RMGUI_REPLAY_REFUSED;
+        }
+        if (op==RMGUI_CMD_CAPTURE && !g->desc.readback) {
+            const rmgui_draw_command_t *c=&s->commands[i];
+            if (c->resource>=s->resource_count) return RMGUI_REPLAY_INVALID;
+            const void *fb=s->resources[c->resource].borrowed;
+            size_t j=0;
+            while (j<g->frame.gpu_only_capture_count && g->frame.gpu_only_captures[j]!=fb) ++j;
+            if (j==g->frame.gpu_only_capture_count) {
+                g->refused_operation=rmgui__replay_op_names[op];
+                return RMGUI_REPLAY_REFUSED;
+            }
+        }
+        const replay_op_hooks_t *hooks=rmgui__replay_op_table[op];
+        if (hooks->flags & REPLAY_OP_DESTINATION_SNAPSHOT) {
+            if ((g->destination_hooks && g->destination_hooks!=hooks) ||
+                !hooks->prepare_root || !hooks->consume_root) {
+                g->refused_operation=rmgui__replay_op_names[op];
+                return RMGUI_REPLAY_REFUSED;
+            }
+            g->destination_hooks=hooks;
+            if (!g->frame.initial.id && !g->frame.transparent_initial) {
+                g->refused_operation=rmgui__replay_op_names[op];
+                return RMGUI_REPLAY_REFUSED;
+            }
+        }
+    }
+    for (size_t i = 0; i < s->resource_count; ++i) {
+        if (s->resources[i].kind != RMGUI_RESOURCE_SUBSTREAM) continue;
+        rmgui_replay_result_t r = preflight_hooks(g,s->resources[i].borrowed,depth+1);
+        if (r != RMGUI_REPLAY_OK) return r;
+    }
+    return RMGUI_REPLAY_OK;
+}
+
+static rmgui_replay_result_t core_encode(rmgui_replay_t *g,
+    const rmgui_draw_stream_t *s, const rmgui_draw_command_t *c, const unsigned *map)
+{
+    return c->op == RMGUI_CMD_LAYER ? encode_layer(g,s,c,map[c->resource]) :
+        rmgui__replay_encode(g,s,c,map);
+}
+
+const replay_op_hooks_t rmgui__replay_core_hooks = { .encode = core_encode };
+
+static rmgui_replay_result_t encode_stream(rmgui_replay_t *g,
+    const rmgui_draw_stream_t *s, size_t *first, unsigned depth)
+{
+    if (depth == 32 || s->resource_count > g->desc.resources - g->map_count)
+        return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    unsigned *map = g->resource_map + g->map_count;
+    g->map_count += s->resource_count;
+    for (size_t i=0;i<s->resource_count;++i) {
+        const rmgui_draw_resource_t *r=&s->resources[i];
+        rmgui_replay_result_t result;
+        if (r->kind != RMGUI_RESOURCE_SUBSTREAM && !r->bytes) {
+            map[i] = r->kind == RMGUI_RESOURCE_GLYPH ? 0x80000000u : 0u;
+            continue;
+        }
+        if (r->kind == RMGUI_RESOURCE_GLYPH) {
+            result=rmgui__replay_atlas_glyph(g,s,r,&map[i]);
+            if (result != RMGUI_REPLAY_OK) return result;
+            continue;
+        }
+        if (r->kind==RMGUI_RESOURCE_SUBSTREAM) {
+            int surface=0;
+            for (size_t j=0;j<s->command_count;++j) {
+                const rmgui_draw_command_t *c=&s->commands[j];
+                if (c->resource==i && (c->op==RMGUI_CMD_LAYER || c->op==RMGUI_CMD_COMPOSITE ||
+                    (c->op==RMGUI_CMD_LAYER_SHADOW && !(c->flags&1u)))) surface=1;
+            }
+            if (!surface) { map[i]=0; continue; }
+        }
+        if (g->texture_count == g->desc.resources + 2) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        unsigned id=(unsigned)g->texture_count++;
+        map[i]=id;
+        replay_texture_t *tex=&g->textures[id];
+        if (r->width>g->desc.resource_width || r->height>g->desc.resource_height)
+            return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        tex->v_up=0;
+        tex->width = r->width; tex->height = r->height;
+        tex->channels = r->kind == RMGUI_RESOURCE_PINNED_MASK ? 1 : 4;
+        if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
+            tex->v_up=!sg_query_features().origin_top_left;
+            continue;
+        }
+        if (r->kind == RMGUI_RESOURCE_SUBSTREAM) {
+            size_t begin;
+            int parent_width=g->width, parent_height=g->height;
+            rmgui_rect_t parent_damage=g->damage;
+            g->damage=(rmgui_rect_t){0,0,r->width,r->height};
+            g->width=r->width; g->height=r->height;
+            result=encode_stream(g,r->borrowed,&begin,depth+1);
+            g->width=parent_width; g->height=parent_height;
+            g->damage=parent_damage;
+            if (result != RMGUI_REPLAY_OK) return result;
+            if (g->layer_count == g->desc.resources) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+            g->layers[g->layer_count++]=(replay_layer_t){begin,g->draw_count-begin,id};
+            tex->v_up=!sg_query_features().origin_top_left;
+        } else {
+            const unsigned char *bytes;
+            if (r->kind == RMGUI_RESOURCE_PINNED_RGBA)
+                bytes=((const rmgui_fb_t *)r->borrowed)->pixels;
+            else if (r->kind == RMGUI_RESOURCE_PINNED_MASK)
+                bytes=((const rmgui_mask_t *)r->borrowed)->coverage;
+            else
+                bytes=s->payload+r->offset;
+            result=rmgui__replay_stage(g,id,0,0,r->width,r->height,tex->channels,bytes);
+            if (result != RMGUI_REPLAY_OK) return result;
+        }
+    }
+    *first=g->draw_count;
+    for (size_t i=0;i<s->command_count;++i) {
+        const rmgui_draw_command_t *c=&s->commands[i];
+        if (g->work_count == g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        size_t begin = g->draw_count;
+        const replay_op_hooks_t *hooks = rmgui__replay_op_table[c->op];
+        rmgui_replay_result_t result = hooks->preflight ?
+            hooks->preflight(g,s,c,map) : RMGUI_REPLAY_OK;
+        if (result == RMGUI_REPLAY_OK)
+            result = hooks->encode(g,s,c,map);
+        if (result != RMGUI_REPLAY_OK) {
+            if (result == RMGUI_REPLAY_REFUSED)
+                g->refused_operation = rmgui__replay_op_names[c->op];
+            return result;
+        }
+        for (size_t j = begin; j < g->draw_count; ++j) g->draws[j].hooks = hooks;
+        g->work[g->work_count++] = (replay_work_t){s,c,map};
+    }
+    return RMGUI_REPLAY_OK;
+}
+
+static rmgui_replay_result_t upload_prepared(rmgui_replay_t *g)
+{
+    for (size_t i=0;i<g->upload_count;++i) {
+        const replay_upload_t *u=&g->uploads[i];
+        if (u->texture != 1) continue;
+        memset(g->rollback+u->offset,0,u->pitch*(size_t)u->height);
+        for (int y=0;y<u->height;++y)
+            memcpy(g->rollback+u->offset+(size_t)y*u->pitch,
+                g->atlas_pixels+(size_t)(u->y+y)*(size_t)g->desc.atlas_width+(size_t)u->x,
+                (size_t)u->width);
+        g->atlas_written=1;
+    }
+    if (g->upload_used) sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src.data={g->upload,g->upload_used},.dst.buffer=g->staging });
+    if (g->upload_used) {
+        g->bound_once=1;
+        g->bound_frame=sg_query_stats().prev_frame.frame_index;
+    }
+    for (size_t i=0;i<g->upload_count;++i) {
+        replay_upload_t *u=&g->uploads[i];
+        sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
+            .src={.buffer=g->staging,.offset=u->offset,.bytes_per_row=(int)u->pitch,
+                .bytes_per_slice=(int)(u->pitch*(size_t)u->height)},
+            .dst={.image=g->textures[u->texture].image,.x=u->x,.y=u->y},
+            .size={.width=u->width,.height=u->height,.num_slices=1} });
+    }
+    rmgui_replay_result_t r=rmgui__replay_backend_upload(g);
+    if (r != RMGUI_REPLAY_OK) return r;
+    if (g->draw_count) {
+        g->bound_once=1;
+        g->bound_frame=sg_query_stats().prev_frame.frame_index;
+    }
+    for (size_t i=0;i<g->work_count;++i) {
+        const replay_work_t *w=&g->work[i];
+        const replay_op_hooks_t *hooks=rmgui__replay_op_table[w->command->op];
+        if (!hooks->prepare) continue;
+        r=hooks->prepare(g,w->stream,w->command,w->map);
+        if (r != RMGUI_REPLAY_OK) return r;
+    }
+    for (size_t i=0;i<g->layer_count;++i) {
+        replay_layer_t *l=&g->layers[i];
+        replay_texture_t *t=&g->textures[l->texture];
+        sg_begin_pass(&(sg_pass){.attachments.colors[0]=t->attachment,
+            .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.store_action=SG_STOREACTION_STORE,
+                .clear_value={0,0,0,0}}});
+        rmgui__replay_backend_draw(g,l->first,l->count,t->width,t->height);
+        sg_end_pass();
+    }
+    if (g->layer_count) {
+        g->bound_once=1;
+        g->bound_frame=sg_query_stats().prev_frame.frame_index;
+    }
+    return RMGUI_REPLAY_OK;
+}
+
+rmgui_replay_result_t rmgui_replay_prepare(rmgui_replay_t *g,
+    rmgui_draw_stream_t *s, const rmgui_replay_prepare_desc_t *frame)
+{
+    if (!g || !s || !frame || frame->width<=0 || frame->height<=0 ||
+        frame->gpu_only_capture_count>g->desc.resources ||
+        (frame->gpu_only_capture_count && !frame->gpu_only_captures))
+        return RMGUI_REPLAY_ARGS;
+    int width=frame->width, height=frame->height;
+    if (!outside() || g->ready) return RMGUI_REPLAY_STATE;
+    if (g->bound_once && g->bound_frame == sg_query_stats().prev_frame.frame_index) {
+        release_stream(s,0);
+        return RMGUI_REPLAY_STATE;
+    }
+    rmgui_replay_cancel(g);
+    g->frame=*frame;
+    g->destination_hooks=NULL;
+    g->stream=s; g->width=width; g->height=height;
+    g->damage=frame->damage ? *frame->damage : (rmgui_rect_t){0,0,width,height};
+    g->refused_operation = NULL;
+    const rmgui_draw_stream_t *parents[32];
+    rmgui_replay_result_t r=preflight_hooks(g,s,0);
+    if (r==RMGUI_REPLAY_OK) r=validate(s,parents,0);
+    if (r==RMGUI_REPLAY_OK && (s->width != width || s->height != height))
+        r=RMGUI_REPLAY_INVALID;
+    if (r==RMGUI_REPLAY_OK && !rmgui_target_replay_valid(s)) r=RMGUI_REPLAY_INVALID;
+    if (r==RMGUI_REPLAY_OK && g->destination_hooks) {
+        if (width>g->desc.resource_width || height>g->desc.resource_height)
+            r=RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        if (r==RMGUI_REPLAY_OK && frame->initial.id) {
+            sg_image_desc initial=sg_query_image_desc(frame->initial);
+            sg_view_desc view=sg_query_view_desc(frame->initial_view);
+            if (sg_query_image_state(frame->initial)!=SG_RESOURCESTATE_VALID ||
+                initial.width!=width || initial.height!=height ||
+                initial.pixel_format!=SG_PIXELFORMAT_RGBA8 || initial.sample_count!=1 ||
+                sg_query_view_state(frame->initial_view)!=SG_RESOURCESTATE_VALID ||
+                view.texture.image.id!=frame->initial.id)
+                r=RMGUI_REPLAY_INVALID;
+        }
+    }
+    if (r==RMGUI_REPLAY_OK) {
+        pin_cached(g,s,0);
+        r=encode_stream(g,s,&g->root_first,0);
+    }
+    if (r==RMGUI_REPLAY_OK) r=upload_prepared(g);
+    if (r==RMGUI_REPLAY_OK && g->destination_hooks)
+        r=g->destination_hooks->prepare_root(g);
+    if (r!=RMGUI_REPLAY_OK) { rmgui_replay_cancel(g); return r; }
+    g->ready=1;
+    return RMGUI_REPLAY_OK;
+}
+
+static void atlas_commit(rmgui_replay_t *g)
+{
+    for (size_t i=0;i<g->upload_count;++i) {
+        const replay_upload_t *u=&g->uploads[i];
+        if (u->texture != 1) continue;
+        for (int y=0;y<u->height;++y)
+            memcpy(g->atlas_pixels+(size_t)(u->y+y)*(size_t)g->desc.atlas_width+(size_t)u->x,
+                g->upload+u->offset+(size_t)y*u->pitch,(size_t)u->width);
+    }
+    for (size_t i=0;i<g->desc.glyphs;++i) {
+        if (g->glyphs[i].occupied==2) g->glyphs[i].occupied=1;
+        g->resident_glyphs[i]=g->glyphs[i];
+        g->resident_glyphs[i].pinned=0;
+    }
+    ++g->atlas_age;
+    g->atlas_written=0;
+}
+
+rmgui_replay_result_t rmgui_replay_consume(rmgui_replay_t *g)
+{
+    if (!g || !g->ready || !sg_isvalid() || sg_query_pass_state()!=SG_PASSSTATE_RENDER)
+        return RMGUI_REPLAY_STATE;
+    if (g->destination_hooks) g->destination_hooks->consume_root(g);
+    else rmgui__replay_backend_draw(g,g->root_first,g->draw_count-g->root_first,g->width,g->height);
+    atlas_commit(g);
+    g->stats.instances=g->draw_count;
+    g->stats.upload_bytes=g->upload_used+g->draw_count*sizeof(replay_vertex_t)+g->polygon_upload_bytes;
+    g->stats.resources=g->map_count; g->stats.glyph_upload_bytes=g->glyph_upload_bytes;
+    g->stats.draws+=g->pending_draws;
+    g->stats.state_changes+=g->pending_state_changes;
+    ++g->stats.submissions;
+    g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
+    release_stream(g->stream,0); g->stream=NULL; g->ready=0;
+    return RMGUI_REPLAY_OK;
+}
+
+rmgui_replay_stats_t rmgui_replay_stats(const rmgui_replay_t *g)
+{
+    return g ? g->stats : (rmgui_replay_stats_t){0};
+}
+
+const char *rmgui_replay_refused_operation(const rmgui_replay_t *g)
+{
+    return g ? g->refused_operation : NULL;
+}
