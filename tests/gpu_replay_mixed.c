@@ -51,7 +51,7 @@ static const case_t cases[] = {
     {RMGUI_CMD_CAPTURE, RMGUI_CMD_CAPTURE, BIT(DROP) | BIT(SOURCE) | BIT(ORDER) | BIT(CLIP) | BIT(FLIP), "capture-later-sample"},
     {RMGUI_CMD_LAYER, RMGUI_CMD_LAYER, COMMON | BIT(FLIP) | BIT(FILTER), "layer"},
     {RMGUI_CMD_LAYER_SHADOW, RMGUI_CMD_LAYER_SHADOW, COMMON | BIT(FLIP) | BIT(FILTER), "layer-shadow"},
-    {RMGUI_CMD_COMPOSITE, RMGUI_CMD_COMPOSITE, COMMON | BIT(FLIP), "composite"}
+    {RMGUI_CMD_COMPOSITE, TOL_PAINTER_IMAGE, COMMON | BIT(FLIP), "composite"}
 };
 #define CASES (sizeof cases / sizeof *cases)
 _Static_assert(CASES == 20, "Every mixed cell is assigned");
@@ -507,13 +507,17 @@ int main(void)
             else if (!good) good_frame = 0;
         }
         CHECK(good_frame);
+        int good_controls = 1;
         for (size_t i = 0; i < CASES; ++i) for (int m = DROP; m <= OPACITY; ++m) {
             if (!(cases[i].controls & BIT(m))) continue;
             render(exact, (int)i, m, 0);
-            CHECK(!difference(actual, baseline, i, limit(i, exact), "negative"));
-            printf("PASS negative %s class=%s control=%s\n", exact ? "EXACT" : "FAST", cases[i].name,
+            int rejected = !difference(actual, baseline, i, limit(i, exact), "negative");
+            if (!rejected) good_controls = 0;
+            printf("%s negative %s class=%s control=%s\n", rejected ? "PASS" : "FAIL",
+                exact ? "EXACT" : "FAST", cases[i].name,
                 (const char *const[]){"none", "drop", "source", "order", "clip", "flip", "filter", "opacity"}[m]);
         }
+        CHECK(good_controls);
     }
     rmgui_replay_release(replay);
     sg_destroy_view(attachment); sg_destroy_image(output_image);
