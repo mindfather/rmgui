@@ -1595,8 +1595,12 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
     case RMGUI_STYLE_CLASS_WINDOW:
     default:
         if (g.frame_chrome_valid) {
-            if (g.skin != 0)
+            if (g.skin != 0) {
                 showcase_rmgui_window_frame_paint_shadow(target, prepare, rs, &g.frame_chrome, node->clip);
+                (void)showcase_rmgui_skin_paint(target, prepare, rs, RMGUI_SKIN_TARGET_WINDOW,
+                    RMGUI_SKIN_PART_BODY, rs->states, g.frame_chrome.content, node->clip,
+                    rs->skin_origin_x, rs->skin_origin_y);
+            }
             ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, rs, &g.frame_chrome,
                                            node->clip, WINDOW_TITLE,
                                            g.skin != 0 ? &g.frame : NULL);

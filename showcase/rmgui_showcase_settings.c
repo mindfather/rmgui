@@ -839,8 +839,8 @@ void settings_paint(rmgui_target_t *target, int prepare, size_t index, const rmg
     if (g.skin != 0)
         showcase_rmgui_window_frame_paint_shadow(target, prepare, &rs, &win, node->clip);
     /* The window is opaque: the page does not show through its content. */
-    if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
-                         rs.states, win.content, node->clip,
+    if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+                         RMGUI_STYLE_STATE_NORMAL, win.content, node->clip,
                          rs.skin_origin_x, rs.skin_origin_y) != 1)
         showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(win.content, node->clip),
                              backdrop(&g.style));

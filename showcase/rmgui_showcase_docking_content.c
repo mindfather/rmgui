@@ -1,5 +1,5 @@
 /* Dense docking-panel fixtures; geometry and input remain client-local. */
-#include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_skin_internal.h"
 #include "rmgui_showcase_docking_content.h"
 
 #include <inttypes.h>
@@ -969,8 +969,10 @@ void docking_content_paint(rmgui_target_t *target, int prepare, uint64_t panel_i
             summarize_panel(target, prepare, index, viewport, dock, selected_id);
         return;
     }
-    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
-                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW,
+                             g.skin == SK_RETRO ? RMGUI_SKIN_TARGET_PANEL : RMGUI_SKIN_TARGET_WINDOW,
+                             g.skin == SK_RETRO ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_BODY,
+                             RMGUI_STYLE_STATE_NORMAL,
                              viewport, clip) != 1)
         fill(target, prepare, viewport, clip, solid(g.style.colors.panel));
     memset(&state->stats, 0, sizeof state->stats);
