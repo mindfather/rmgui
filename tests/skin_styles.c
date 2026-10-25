@@ -1,6 +1,6 @@
 /* CPU-only style gates. Link the showcase objects without its CLI main.
- * Edges are adjacent neutral luminance deltas >=8/255 or alpha deltas >=32.
- * Every pair must disagree on >=3% of pixels of the nine-primitive sheet.
+ * Edges are adjacent luminance deltas >=8/255 or alpha deltas >=32.
+ * Every pair must disagree on >=3% of pixels under both default and Latte.
  * WCAG relative-luminance bounds: normal button text >=3:1; other active
  * text-bearing surfaces/states >=2:1, including semantic accent backgrounds.
  */
@@ -500,15 +500,14 @@ static void contrast(const char *style, rmgui_fb_t *fb)
 }
 static int art(const char *out)
 {
-    rmgui_fb_t sheets[STYLES] = {{0}}, face = {0}, contact = {0};
-    rmgui_style_colors_t neutral;
-    int s, c, a, b;
+    static const char *const structure_schemes[] = {"default", "catppuccin-latte"};
+    rmgui_fb_t sheets[2][STYLES] = {{{0}}}, face = {0}, contact = {0};
+    int s, c, a, b, scheme, minimum = CW * CELLS * CH, min_a = 0, min_b = 1, min_scheme = 0;
     char path[1024];
-    memset(&neutral, 255, sizeof neutral);
     if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
     require(rmgui_showcase_skin_count() == STYLES + 1, "names", "builtin skin count is not6");
     require(strcmp(rmgui_showcase_skin_name(0), "none") == 0, "names", "index0 is not none");
-    if (rmgui_fb_alloc(&contact, CW * CELLS, CH * STYLES) != 0 || rmgui_fb_alloc(&face, CW, CH) != 0) return 1;
+    if (rmgui_fb_alloc(&contact, CW * CELLS, CH * STYLES * 2) != 0 || rmgui_fb_alloc(&face, CW, CH) != 0) return 1;
     for (s = 0; s < STYLES; ++s) {
         rmgui_style_resolved_t rs;
         require(strcmp(rmgui_showcase_skin_name(s + 1), styles[s]) == 0, "names", styles[s]);
@@ -534,38 +533,52 @@ static int art(const char *out)
         declaration_art(styles[s]);
         caption_contract(styles[s], &face);
         declaration_semantics(styles[s], &face);
-        if (rmgui_fb_alloc(&sheets[s], CW * CELLS, CH) != 0) return 1;
-        require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding, RMGUI_STYLE_CLASS_BUTTON, 0, 16, 100, &rs) == 0,
-                styles[s], "resolve failed");
-        rs.skin_colors = &neutral;
-        for (c = 0; c < CELLS; ++c) {
-            rmgui_rect_t r = {CW * c + 2, 2, CW - 4, CH - 4};
-            if (targets[c] == RMGUI_SKIN_TARGET_CHOICE || parts[c] == RMGUI_SKIN_PART_CLOSE ||
-                parts[c] == RMGUI_SKIN_PART_DECREMENT) { r.w = 28; r.h = 28; }
-            if (targets[c] == RMGUI_SKIN_TARGET_SLIDER) r.w = 20;
-            require(rmgui_skin_paint(&sheets[s], &rs, (rmgui_skin_target_t)targets[c], (rmgui_skin_part_t)parts[c], 0,
-                                    r, r, 0, 0) == 1, styles[s], primitive_names[c]);
-            if (parts[c] == RMGUI_SKIN_PART_DECREMENT)
-                require(rmgui_skin_paint(&sheets[s], &rs, RMGUI_SKIN_TARGET_SCROLLBAR,
-                        RMGUI_SKIN_PART_ARROW_UP, 0, r, r, 0, 0) == 1,
-                        styles[s], "scrollbar-arrow direction glyph");
+        for (scheme = 0; scheme < 2; ++scheme) {
+            rmgui_fb_t *sheet = &sheets[scheme][s];
+            require(rmgui_showcase_select_scheme(structure_schemes[scheme]) == 0,
+                    "structural-scheme", "scheme selection failed");
+            if (rmgui_fb_alloc(sheet, CW * CELLS, CH) != 0) return 1;
+            rmgui_fb_clear(sheet, g.style.colors.background);
+            require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding, RMGUI_STYLE_CLASS_BUTTON,
+                    0, 16, 100, &rs) == 0, styles[s], "resolve failed");
+            for (c = 0; c < CELLS; ++c) {
+                rmgui_rect_t r = {CW * c + 2, 2, CW - 4, CH - 4};
+                if (targets[c] == RMGUI_SKIN_TARGET_CHOICE || parts[c] == RMGUI_SKIN_PART_CLOSE ||
+                    parts[c] == RMGUI_SKIN_PART_DECREMENT) { r.w = 28; r.h = 28; }
+                if (targets[c] == RMGUI_SKIN_TARGET_SLIDER) r.w = 20;
+                require(rmgui_skin_paint(sheet, &rs, (rmgui_skin_target_t)targets[c],
+                        (rmgui_skin_part_t)parts[c], 0, r, r, 0, 0) == 1, styles[s], primitive_names[c]);
+                if (parts[c] == RMGUI_SKIN_PART_DECREMENT)
+                    require(rmgui_skin_paint(sheet, &rs, RMGUI_SKIN_TARGET_SCROLLBAR,
+                            RMGUI_SKIN_PART_ARROW_UP, 0, r, r, 0, 0) == 1,
+                            styles[s], "scrollbar-arrow direction glyph");
+            }
+            rmgui_fb_blit(&contact, sheet, 0, (scheme * STYLES + s) * CH);
         }
-        rmgui_fb_blit(&contact, &sheets[s], 0, s * CH);
         contrast(styles[s], &face);
     }
-    for (a = 0; a < STYLES; ++a)
-        for (b = a + 1; b < STYLES; ++b) {
-            int x, y, different = 0, total = CW * CELLS * CH;
-            for (y = 0; y < CH; ++y)
-                for (x = 0; x < CW * CELLS; ++x)
-                    if (edge(&sheets[a], x, y) != edge(&sheets[b], x, y)) ++different;
-            printf("STRUCTURE left=%s right=%s disagreement=%d total=%d threshold=3%%\n", styles[a], styles[b], different, total);
-            require(different * 100 >= total * 3, "grayscale-edge-map", "style pair below3% structural disagreement");
-        }
+    for (scheme = 0; scheme < 2; ++scheme)
+        for (a = 0; a < STYLES; ++a)
+            for (b = a + 1; b < STYLES; ++b) {
+                int x, y, different = 0, total = CW * CELLS * CH;
+                for (y = 0; y < CH; ++y)
+                    for (x = 0; x < CW * CELLS; ++x)
+                        if (edge(&sheets[scheme][a], x, y) != edge(&sheets[scheme][b], x, y))
+                            ++different;
+                printf("STRUCTURE scheme=%s left=%s right=%s disagreement=%d total=%d threshold=3%%\n",
+                       structure_schemes[scheme], styles[a], styles[b], different, total);
+                require(different * 100 >= total * 3, "grayscale-edge-map", "style pair below3% structural disagreement");
+                if (different < minimum) {
+                    minimum = different; min_a = a; min_b = b; min_scheme = scheme;
+                }
+            }
+    printf("STRUCTURE_MINIMUM scheme=%s left=%s right=%s disagreement=%d total=%d threshold=3%%\n",
+           structure_schemes[min_scheme], styles[min_a], styles[min_b], minimum, CW * CELLS * CH);
     require(snprintf(path, sizeof path, "%s/primitive-contact-4x.ppm", out) < (int)sizeof path,
             "contact", "path too long");
     require(ppm(path, &contact, 4) == 0, "contact", "PPM write failed");
-    for (s = 0; s < STYLES; ++s) rmgui_fb_free(&sheets[s]);
+    for (scheme = 0; scheme < 2; ++scheme)
+        for (s = 0; s < STYLES; ++s) rmgui_fb_free(&sheets[scheme][s]);
     rmgui_fb_free(&contact); rmgui_fb_free(&face);
     rmgui_showcase_shutdown();
     return errors != 0;
