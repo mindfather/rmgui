@@ -389,12 +389,34 @@ static void painters(void)
             plain.border = (rmgui_color_t){0,0,0,0};
         } else {
             plain.background = plain.border = plain.overlay_disabled = (rmgui_color_t){0,0,0,0};
-            if (kind == 7) plain.item_background = (rmgui_color_t){0,0,0,0};
         }
         ground(&a); ground(&b);
         element(&a, &rs, kind); element(&b, &plain, kind);
         expect(equal(), "authored transparent part retains original text and selected marks"); hash(&a);
         expect(memcmp(&binding, &saved_binding, sizeof binding) == 0, "paint leaves published binding unchanged");
+    }
+    {
+        rmgui_style_snapshot_t style;
+        rmgui_style_resolved_t rs, actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
+        int action;
+        style = *rmgui_style_builtin();
+        expect(rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CONTEXT_MENU,
+            0, 14, 100, &rs) == 0, "none menu row resolve");
+        rs.background.a = 0;
+        rs.border_width = rs.separator_gap = rs.padding_y = 0;
+        rs.item_height = 6;
+        ground(&a); ground(&b);
+        for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
+            rmgui_rect_t row = rmgui_context_menu_action_rect(&rs, rect,
+                (rmgui_context_menu_action_t)action);
+            actions[action] = rs;
+            actions[action].item_background = (rmgui_color_t){
+                (uint8_t)(30 + action * 20), 70, 120, 255};
+            rmgui_draw_fill_rect(&b, rmgui_rect_intersect(row, cut),
+                actions[action].item_background);
+        }
+        rmgui_context_menu_paint(&a, NULL, &rs, actions, rect, cut);
+        expect(equal(), "none menu rows retain exact procedural background pixels");
     }
     {
         rmgui_skin_t storage[1];

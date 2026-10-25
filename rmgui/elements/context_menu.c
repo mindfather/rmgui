@@ -116,7 +116,7 @@ static void paint_action(rmgui_fb_t *fb, rmgui_font_t *font,
                          rmgui_rect_t row, rmgui_rect_t bound,
                          rmgui_context_menu_action_t action)
 {
-    if (!rmgui_skin_paint(fb, item, RMGUI_SKIN_TARGET_CONTEXT_MENU,
+    if (!rmgui_skin_paint(fb, item, RMGUI_SKIN_TARGET_LIST_ROW,
                           RMGUI_SKIN_PART_FACE, item->states, row, bound,
                           item->skin_origin_x, item->skin_origin_y)) {
         rmgui__paint_rule(fb, row.x, row.y, row.w, row.h, bound, item->item_background);
