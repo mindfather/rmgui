@@ -7,6 +7,10 @@
 #include <time.h>
 
 #define SAMPLES 21
+static int frame_width = 1180, frame_height = 760, frame_scale = 100;
+static int assert_steady;
+static int selected_page = -1;
+static const char *selected_skin;
 static size_t expansions, allocations, live_bytes, peak_bytes;
 static struct { void *pointer; size_t size; } blocks[8192];
 void *__real_malloc(size_t);
@@ -71,11 +75,11 @@ rmgui_skin_cache_t *__wrap_rmgui_skin_cache_create(size_t capacity)
     rmgui_skin_cache_t *cache = __real_rmgui_skin_cache_create(capacity);
     if (cache != NULL) {
         int index = block_index(cache);
-        if (capacity != 16u * 1024u * 1024u || index < 0 ||
+        if (capacity < 16u * 1024u * 1024u || capacity > 96u * 1024u * 1024u || index < 0 ||
             blocks[index].size < capacity ||
             blocks[index].size > capacity + 64u * 1024u ||
             live_bytes - before != blocks[index].size) {
-            fputs("FAIL cache exceeds 16 MiB plus 64 KiB fixed metadata\n", stderr);
+            fputs("FAIL cache exceeds 16..96 MiB plus 64 KiB fixed metadata\n", stderr);
             exit(1);
         }
         cache_allocation = blocks[index].size;
@@ -122,6 +126,8 @@ static void measure(const char *skin, int page, const char *mode)
     double samples[SAMPLES];
     rmgui_specimen_t specimen;
     int live = rmgui_showcase_live_specimen();
+    uint64_t damage_pixels = 0, full_frames = 0;
+    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
     int x = 600, y = 400;
     size_t misses = 0, allocs = 0;
     if (live >= 0 && rmgui_showcase_specimen(live, &specimen) == 0) {
@@ -133,15 +139,35 @@ static void measure(const char *skin, int page, const char *mode)
         if (strcmp(mode, "hover") == 0)
             rmgui_showcase_pointer_move((i & 1) ? x : 1, (i & 1) ? y : 1);
         start = now_ms();
+        if (strcmp(mode, "scroll") == 0)
+            rmgui_showcase_wheel(x, y, 0, (i & 1) ? 1 : -1);
+        if (strcmp(mode, "animation") == 0)
+            (void)rmgui_showcase_advance(16);
         if (i == 0) { misses = expansions; allocs = allocations; }
         require(strcmp(mode, "repaint") == 0 || strcmp(mode, "settings") == 0 ?
             rmgui_showcase_repaint() : rmgui_showcase_frame());
         if (i >= 0) samples[i] = now_ms() - start;
+        {
+            int w = 0, h = 0;
+            (void)rmgui_showcase_damage(NULL, NULL, &w, &h);
+            if (i >= 0) {
+                damage_pixels += (uint64_t)w * (uint64_t)h;
+                full_frames += w == frame_width && h == frame_height;
+            }
+        }
     }
     qsort(samples, SAMPLES, sizeof samples[0], compare);
-    printf("frame,%s,%d,%s,%.6f,%.6f,%zu,%zu\n", skin, page, mode,
+    printf("%d,%d,%d,frame,%s,%d,%s,%.6f,%.6f,%zu,%zu,%llu,%llu\n",
+        frame_width, frame_height, frame_scale, skin, page, mode,
         samples[SAMPLES / 2], samples[SAMPLES * 95 / 100],
-        expansions - misses, allocations - allocs);
+        expansions - misses, allocations - allocs,
+        (unsigned long long)(damage_pixels / SAMPLES),
+        (unsigned long long)full_frames);
+    if (assert_steady && strcmp(mode, "repaint") == 0 &&
+        (expansions != misses || allocations != allocs)) {
+        fputs("FAIL steady large-sheet repaint regenerated or allocated sprites\n", stderr);
+        exit(1);
+    }
 }
 static void settings_open(void)
 {
@@ -217,32 +243,70 @@ static int growth(void)
         fprintf(stderr, "FAIL %zu tracked bytes remain after shutdown\n", live_bytes);
         return 1;
     }
-    puts("growth: bounded 16 MiB arena plus metadata; 1200 switches, all palettes/pages/skins PASS");
-    printf("growth: cache allocation=%zu bytes (16 MiB arena plus fixed metadata)\n",
+    puts("growth: bounded 16..96 MiB arena plus metadata; 1200 switches, all palettes/pages/skins PASS");
+    printf("growth: cache allocation=%zu bytes (sheet-sized arena plus fixed metadata)\n",
         cache_allocation);
     return 0;
 }
 int main(int argc, char **argv)
 {
+    int events_only = getenv("SKIN_PERF_EVENTS_ONLY") != NULL;
     if (argc == 2 && strcmp(argv[1], "--growth") == 0) return growth();
-    if (argc != 1) return 2;
-    puts("kind,skin,page,mode,median_ms,p95_ms,expansions,allocations");
+    if (argc == 2 && strcmp(argv[1], "--large") == 0) {
+        frame_width = 3840; frame_height = 2160; assert_steady = 1;
+        selected_skin = "lion";
+    } else if (argc >= 5 && argc <= 7 && strcmp(argv[1], "--size") == 0) {
+        frame_width = atoi(argv[2]); frame_height = atoi(argv[3]);
+        frame_scale = atoi(argv[4]);
+        if (argc >= 6) selected_page = atoi(argv[5]);
+        if (argc == 7) selected_skin = argv[6];
+    } else if (argc != 1) return 2;
+    puts("width,height,scale,kind,skin,page,mode,median_ms,p95_ms,expansions,allocations,damage_pixels,full_frames");
     for (int skin = 0; skin < rmgui_showcase_skin_count(); ++skin) {
         const char *name = rmgui_showcase_skin_name(skin);
         double start;
-        require(rmgui_showcase_init(1180, 760, 100));
+        if (selected_skin != NULL && strcmp(name, selected_skin) != 0) continue;
+        if (skin != 0 && strcmp(name, "lion") != 0 && strcmp(name, "experience") != 0)
+            continue;
+        require(rmgui_showcase_init(frame_width, frame_height, frame_scale));
         start = now_ms();
         require(rmgui_showcase_select_skin(name));
-        printf("switch,%s,-1,first,%.6f,0\n", name, now_ms() - start);
+        printf("%d,%d,%d,switch,%s,-1,first,%.6f,0,0,0,0,0\n",
+            frame_width, frame_height, frame_scale, name, now_ms() - start);
         for (int page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
+            if (selected_page >= 0 && page != selected_page) continue;
+            start = now_ms();
             require(rmgui_showcase_select_page(page));
-            measure(name, page, "repaint");
-            measure(name, page, "idle");
-            measure(name, page, "hover");
+            printf("%d,%d,%d,switch,%s,%d,page,%.6f,0,0,0,0,0\n",
+                frame_width, frame_height, frame_scale, name, page, now_ms() - start);
+            if (!events_only) {
+                measure(name, page, "repaint");
+                measure(name, page, "idle");
+                measure(name, page, "hover");
+                measure(name, page, "scroll");
+                measure(name, page, "animation");
+                continue;
+            }
+            start = now_ms();
+            require(rmgui_showcase_select_scheme("gruvbox-dark"));
+            printf("%d,%d,%d,switch,%s,%d,scheme,%.6f,0,0,0,0,0\n",
+                frame_width, frame_height, frame_scale, name, page, now_ms() - start);
+            require(rmgui_showcase_select_scheme("default"));
+            start = now_ms();
+            require(rmgui_showcase_resize(frame_width + 8, frame_height, frame_scale));
+            printf("%d,%d,%d,switch,%s,%d,resize,%.6f,0,0,0,0,0\n",
+                frame_width, frame_height, frame_scale, name, page, now_ms() - start);
+            require(rmgui_showcase_resize(frame_width, frame_height, frame_scale));
+            start = now_ms();
+            settings_open();
+            printf("%d,%d,%d,switch,%s,%d,settings-open,%.6f,0,0,0,0,0\n",
+                frame_width, frame_height, frame_scale, name, page, now_ms() - start);
+            rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
+            require(rmgui_showcase_frame());
         }
         require(rmgui_showcase_select_page(0));
         settings_open();
-        measure(name, 0, "settings");
+        if (!events_only) measure(name, 0, "settings");
         rmgui_showcase_shutdown();
     }
     return 0;

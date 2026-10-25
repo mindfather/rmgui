@@ -829,14 +829,31 @@ static const char *const SK_NAMES[] = {
 };
 static rmgui_fb_t global_sheets[SK_GLOBAL_COUNT - 1];
 static rmgui_skin_cache_t *sprite_cache;
+static size_t sprite_capacity;
+
+int skins_cache_prepare(int width, int height)
+{
+    const size_t floor = 16u * 1024u * 1024u, limit = 96u * 1024u * 1024u;
+    size_t sheet = (size_t)width * (size_t)height * 4;
+    size_t capacity = sheet > (limit - 4u * 1024u * 1024u) / 2 ?
+        limit : sheet * 2 + 4u * 1024u * 1024u;
+    rmgui_skin_cache_t *next;
+    if (capacity < floor) capacity = floor;
+    if (sprite_capacity >= capacity) return 0;
+    next = SHOW(rmgui_skin_cache_create)(capacity);
+    if (next == NULL) {
+        note_diagnostic("the skin sprite cache could not be allocated");
+        return -1;
+    }
+    SHOW(rmgui_skin_cache_destroy)(sprite_cache);
+    sprite_cache = next;
+    sprite_capacity = capacity;
+    return 0;
+}
 
 static int sk_cache_create(void)
 {
-    if (sprite_cache != NULL) return 0;
-    sprite_cache = SHOW(rmgui_skin_cache_create)(16u * 1024u * 1024u);
-    if (sprite_cache != NULL) return 0;
-    note_diagnostic("the skin sprite cache could not be allocated");
-    return -1;
+    return skins_cache_prepare(g.fb.width, g.fb.height);
 }
 
 rmgui_skin_cache_t *skins_cache_begin(void)
@@ -1390,6 +1407,7 @@ int install_skin(int skin)
     if (skin == 0) {
         SHOW(rmgui_skin_cache_destroy)(sprite_cache);
         sprite_cache = NULL;
+        sprite_capacity = 0;
     }
     g.export_status[0] = '\0';
     g.export_bytes = 0;
@@ -1454,6 +1472,7 @@ void skins_shutdown(void)
     assets_unbind();
     SHOW(rmgui_skin_cache_destroy)(sprite_cache);
     sprite_cache = NULL;
+    sprite_capacity = 0;
     for (i = 0; i < SK_GLOBAL_COUNT - 1; ++i)
         rmgui_fb_free(&global_sheets[i]);
 }

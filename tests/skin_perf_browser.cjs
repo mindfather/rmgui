@@ -10,8 +10,8 @@ if (!directory || !chromium || !destination) {
   process.exit(2);
 }
 const root = path.resolve(directory);
-fs.mkdirSync('/tmp/skin-perf', {recursive:true});
-const work = fs.mkdtempSync('/tmp/skin-perf/browser-');
+fs.mkdirSync('/tmp/lion-lag', {recursive:true});
+const work = fs.mkdtempSync('/tmp/lion-lag/browser-');
 const pending = new Map();
 let serial = 0, buffer = '', browser;
 const server = http.createServer((request, response) => {
@@ -28,7 +28,7 @@ const server = http.createServer((request, response) => {
 function send(method, params = {}, sessionId) {
   const id = ++serial;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {pending.delete(id);reject(Error('CDP timeout '+method));}, 120000);
+    const timer = setTimeout(() => {pending.delete(id);reject(Error('CDP timeout '+method));}, 1800000);
     pending.set(id, {resolve, reject, timer});
     browser.stdio[3].write(JSON.stringify({id, method, params, sessionId})+'\0');
   });
@@ -57,13 +57,24 @@ async function main() {
     const deadline=performance.now()+30000;
     function ready(){
       if(window.failure)return reject(Error(window.failure));
-      if(window.bench)return resolve((${benchmark.toString()})(window.bench,['none','experience','lion'],[0,6,14,23]));
+      if(window.bench)return resolve(window.bench);
       if(performance.now()>deadline)return reject(Error('module startup timed out'));
       setTimeout(ready,20);
     }ready();
-  })`,awaitPromise:true,returnByValue:true},sessionId);
+  })`,awaitPromise:true},sessionId);
   if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));
-  fs.writeFileSync(destination,result.result.value);
+  const rows=[];
+  const sizes=process.env.SKIN_PERF_MATRIX ?
+    [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]] : [[1180,760,100]];
+  for(const [w,h,s] of sizes) {
+    const measured=await send('Runtime.evaluate',{expression:
+      `(${benchmark.toString()})(window.bench,['none','experience','lion'],Array.from({length:24},(_,i)=>i),${w},${h},${s})`,
+      returnByValue:true},sessionId);
+    if(measured.exceptionDetails)throw Error(JSON.stringify(measured.exceptionDetails));
+    if(!rows.length)rows.push('width,height,scale,'+measured.result.value.split('\n')[0]);
+    rows.push(...measured.result.value.trim().split('\n').slice(1).map(row=>`${w},${h},${s},${row}`));
+    fs.writeFileSync(destination,rows.join('\n')+'\n');
+  }
   console.log('browser paint benchmark: '+destination);
 }
 main().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{

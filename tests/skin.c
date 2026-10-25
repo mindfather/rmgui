@@ -1133,6 +1133,53 @@ static void sprite_cache_contract(void)
         RMGUI_STYLE_CLASS_BUTTON, 0, 14, 100, &rs) == 0, "opaque query resolve");
     expect(rmgui_skin_is_opaque(&rs, RMGUI_SKIN_TARGET_BUTTON,
         RMGUI_SKIN_PART_FACE, 0) == 1, "opaque source covers destination");
+    rmgui_skin_cache_clear(cache);
+    expect(rmgui_skin_cache_scope(cache) == NULL, "periodic cache scope");
+    for (int i = 0; i < 12; ++i) {
+        rmgui_rect_t dst = {-i, -i, 120 + i, 96 + i};
+        ground(&a); ground(&b);
+        (void)rmgui_skin_cache_scope(NULL);
+        expect(rmgui_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON,
+            RMGUI_SKIN_PART_FACE, 0, dst, all, dst.x, dst.y) == 1, "periodic reference");
+        (void)rmgui_skin_cache_scope(cache);
+        expect(rmgui_skin_paint(&b, &rs, RMGUI_SKIN_TARGET_BUTTON,
+            RMGUI_SKIN_PART_FACE, 0, dst, all, dst.x, dst.y) == 1, "periodic cached paint");
+        expect(equal(), "periodic clipped resizing matches reference");
+    }
+    {
+        size_t entries = 0, bytes = 0;
+        for (unsigned i = 0; i < SPRITE_CAP; ++i) {
+            entries += cache->entries[i].bytes != 0;
+            bytes += cache->entries[i].bytes;
+        }
+        expect(entries == 1 && bytes < 256, "tile cache stores one period across destination sizes");
+    }
+    rmgui_skin_cache_clear(cache);
+    declaration.mode = RMGUI_SKIN_NINE_PATCH;
+    declaration.source = (rmgui_rect_t){0, 0, 12, 12};
+    declaration.left = declaration.top = declaration.right = declaration.bottom = 2;
+    declaration.skip_center = 1;
+    expect(rmgui_skin_bind(&set, &image, 1, &bound, 1, &binding, NULL, 0) == 0,
+        "sparse sprite bind");
+    rmgui_rect_t sparse_dst = {3, 5, 80, 72};
+    ground(&a); ground(&b);
+    (void)rmgui_skin_cache_scope(NULL);
+    expect(rmgui_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, 0, sparse_dst, all, 0, 0) == 1, "sparse sprite reference");
+    (void)rmgui_skin_cache_scope(cache);
+    expect(rmgui_skin_paint(&b, &rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, 0, sparse_dst, all, 0, 0) == 1, "sparse sprite paint");
+    expect(equal(), "packed sparse sprite preserves transparent and blended runs");
+    {
+        size_t bytes = 0;
+        for (unsigned i = 0; i < SPRITE_CAP; ++i) bytes += cache->entries[i].bytes;
+        expect(bytes > 0 && bytes < 12u * 1024u, "sparse sprites do not retain transparent centre pixels");
+    }
+    (void)rmgui_skin_cache_scope(NULL);
+    declaration.mode = RMGUI_SKIN_TILE;
+    declaration.source = (rmgui_rect_t){0, 2, 12, 1};
+    declaration.left = declaration.top = declaration.right = declaration.bottom = 0;
+    declaration.skip_center = 0;
     declaration.tint_kind = RMGUI_SKIN_TINT_LITERAL;
     declaration.tint.a = 128;
     expect(rmgui_skin_is_opaque(&rs, RMGUI_SKIN_TARGET_BUTTON,

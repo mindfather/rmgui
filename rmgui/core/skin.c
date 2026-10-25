@@ -250,7 +250,7 @@ typedef struct {
     uint64_t age;
     unsigned next;
 } sprite_entry_t;
-typedef struct { int x, width, opaque; } sprite_run_t;
+typedef struct { int x, width, flags; unsigned offset; } sprite_run_t;
 struct rmgui_skin_cache {
     uint8_t *pixels;
     size_t capacity;
@@ -364,10 +364,22 @@ static int sprite_alpha(unsigned alpha)
     return alpha == 0 ? 0 : alpha == 255 ? 1 : 2;
 }
 
-static size_t sprite_runs(const sprite_key_t *key, const uint8_t *pixels,
-                           unsigned *rows, sprite_run_t *runs)
+static void sprite_run_emit(uint8_t *pixels, const uint8_t *row, int x, int width,
+                             int flags, sprite_run_t *runs, size_t *count, size_t *packed)
 {
-    size_t count = 0;
+    size_t bytes = (flags & 2) ? 4 : (size_t)width * 4;
+    if (runs != NULL) {
+        runs[*count] = (sprite_run_t){x, width, flags, (unsigned)(*packed / 4)};
+        memmove(pixels + *packed, row + (size_t)x * 4, bytes);
+    }
+    *packed += bytes;
+    ++*count;
+}
+
+static size_t sprite_runs(const sprite_key_t *key, uint8_t *pixels,
+                           unsigned *rows, sprite_run_t *runs, size_t *packed_bytes)
+{
+    size_t count = 0, packed = 0;
     for (int y = 0; y < key->height; ++y) {
         const uint8_t *row = pixels + (size_t)y * (size_t)key->width * 4;
         if (rows != NULL) rows[y] = (unsigned)count;
@@ -376,14 +388,121 @@ static size_t sprite_runs(const sprite_key_t *key, const uint8_t *pixels,
             while (end < key->width && sprite_alpha(row[(size_t)end * 4 + 3]) == kind)
                 ++end;
             if (kind != 0) {
-                if (runs != NULL) runs[count] = (sprite_run_t){x, end - x, kind == 1};
-                ++count;
+                int literal = x;
+                for (int at = x; at < end;) {
+                    int solid = at + 1;
+                    while (solid < end &&
+                        memcmp(row + (size_t)at * 4, row + (size_t)solid * 4, 4) == 0)
+                        ++solid;
+                    if (solid - at >= 4) {
+                        if (literal < at)
+                            sprite_run_emit(pixels, row, literal, at - literal, kind == 1,
+                                            runs, &count, &packed);
+                        sprite_run_emit(pixels, row, at, solid - at, (kind == 1) | 2,
+                                        runs, &count, &packed);
+                        literal = solid;
+                    }
+                    at = solid;
+                }
+                if (literal < end)
+                    sprite_run_emit(pixels, row, literal, end - literal, kind == 1,
+                                    runs, &count, &packed);
             }
             x = end;
         }
     }
     if (rows != NULL) rows[key->height] = (unsigned)count;
+    if (packed_bytes != NULL) *packed_bytes = packed;
     return count;
+}
+
+static void sprite_tile_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                             const rmgui_skin_cache_t *cache,
+                             const sprite_entry_t *entry)
+{
+    int x0, x1, y0, y1;
+    int64_t left = dst.x > clip.x ? dst.x : clip.x;
+    int64_t top = dst.y > clip.y ? dst.y : clip.y;
+    int64_t right = (int64_t)dst.x + dst.w, bottom = (int64_t)dst.y + dst.h;
+    const uint8_t *pixels = cache->pixels + entry->offset;
+    int width = entry->key.width, height = entry->key.height;
+    const unsigned *rows = (const unsigned *)(pixels + entry->pixel_bytes);
+    const sprite_run_t *runs = (const sprite_run_t *)(rows + (size_t)height + 1);
+    if (right > (int64_t)clip.x + clip.w) right = (int64_t)clip.x + clip.w;
+    if (bottom > (int64_t)clip.y + clip.h) bottom = (int64_t)clip.y + clip.h;
+    if (fb->pixels == NULL || !clip_span(left, right, fb->width, &x0, &x1) ||
+        !clip_span(top, bottom, fb->height, &y0, &y1)) return;
+    for (int y = y0; y < y1; ++y) {
+        unsigned row = (unsigned)(((int64_t)y - dst.y) % height);
+        if (rows[row + 1] - rows[row] == 1 && (runs[rows[row]].flags & 2) &&
+            runs[rows[row]].x == 0 && runs[rows[row]].width == width) {
+            const uint8_t *s = pixels + (size_t)runs[rows[row]].offset * 4;
+            int end = y + 1;
+            while (end < y1) {
+                unsigned next = (unsigned)(((int64_t)end - dst.y) % height);
+                if (rows[next + 1] - rows[next] != 1 || !(runs[rows[next]].flags & 2) ||
+                    runs[rows[next]].x != 0 || runs[rows[next]].width != width ||
+                    memcmp(s, pixels + (size_t)runs[rows[next]].offset * 4, 4) != 0)
+                    break;
+                ++end;
+            }
+            blend_rect(fb, x0, y, x1, end, s[0], s[1], s[2], s[3]);
+            y = end - 1;
+            continue;
+        }
+        if (rows[row + 1] - rows[row] == 1 && runs[rows[row]].flags == 1 &&
+            runs[rows[row]].x == 0 && runs[rows[row]].width == width) {
+            uint8_t *d = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x0) * 4;
+            const uint8_t *s = pixels + (size_t)runs[rows[row]].offset * 4;
+            size_t total = (size_t)(x1 - x0) * 4, done;
+            int offset = (int)(((int64_t)x0 - dst.x) % width);
+            if (y > y0) {
+                unsigned previous = (unsigned)(((int64_t)y - 1 - dst.y) % height);
+                if (rows[previous + 1] - rows[previous] == 1 &&
+                    runs[rows[previous]].flags == 1 && runs[rows[previous]].width == width &&
+                    memcmp(s, pixels + (size_t)runs[rows[previous]].offset * 4,
+                           (size_t)width * 4) == 0) {
+                    memcpy(d, d - (size_t)fb->width * 4, total);
+                    continue;
+                }
+            }
+            done = (size_t)(width - offset) * 4;
+            if (done > total) done = total;
+            memcpy(d, s + (size_t)offset * 4, done);
+            if (done < total && offset != 0) {
+                size_t count = (size_t)offset * 4;
+                if (count > total - done) count = total - done;
+                memcpy(d + done, s, count);
+                done += count;
+            }
+            while (done < total) {
+                size_t count = total - done < done ? total - done : done;
+                memcpy(d + done, d, count);
+                done += count;
+            }
+            continue;
+        }
+        for (int64_t base = (int64_t)x0 - ((int64_t)x0 - dst.x) % width; base < x1; base += width) {
+            for (unsigned i = rows[row]; i < rows[row + 1]; ++i) {
+                int64_t a = base + runs[i].x, b = a + runs[i].width;
+                uint8_t *d;
+                const uint8_t *s;
+                if (a < x0) a = x0;
+                if (b > x1) b = x1;
+                if (a >= b) continue;
+                d = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)a) * 4;
+                s = pixels + (size_t)runs[i].offset * 4;
+                if (runs[i].flags & 2) {
+                    blend_rect(fb, (int)a, y, (int)b, y + 1, s[0], s[1], s[2], s[3]);
+                } else {
+                    s += (size_t)(a - base - runs[i].x) * 4;
+                    if (runs[i].flags & 1) memcpy(d, s, (size_t)(b - a) * 4);
+                    else for (; a < b; ++a, d += 4, s += 4)
+                        blend_over(d, s[0], s[1], s[2], s[3]);
+                }
+            }
+        }
+    }
 }
 
 static void sprite_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
@@ -399,6 +518,10 @@ static void sprite_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
     if (top < clip.y) top = clip.y;
     if (right > (int64_t)clip.x + clip.w) right = (int64_t)clip.x + clip.w;
     if (bottom > (int64_t)clip.y + clip.h) bottom = (int64_t)clip.y + clip.h;
+    if (!(entry->key.flags & 1)) {
+        sprite_tile_blit(fb, clip, dst, cache, entry);
+        return;
+    }
     if (fb->pixels == NULL || !clip_span(left, right, fb->width, &x0, &x1) ||
         !clip_span(top, bottom, fb->height, &y0, &y1)) return;
     for (int y = y0; y < y1; ++y) {
@@ -411,11 +534,13 @@ static void sprite_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
             if (b > x1) b = x1;
             if (a >= b) continue;
             d = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)a) * 4;
-            s = pixels + ((size_t)row * (size_t)dst.w + (size_t)(a - dst.x)) * 4;
-            if (runs[i].opaque) {
-                memcpy(d, s, (size_t)(b - a) * 4);
+            s = pixels + (size_t)runs[i].offset * 4;
+            if (runs[i].flags & 2) {
+                blend_rect(fb, (int)a, y, (int)b, y + 1, s[0], s[1], s[2], s[3]);
             } else {
-                for (; a < b; ++a, d += 4, s += 4)
+                s += (size_t)(a - dst.x - runs[i].x) * 4;
+                if (runs[i].flags & 1) memcpy(d, s, (size_t)(b - a) * 4);
+                else for (; a < b; ++a, d += 4, s += 4)
                     blend_over(d, s[0], s[1], s[2], s[3]);
             }
         }
@@ -435,8 +560,10 @@ static int sprite_paint(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
     unsigned bucket;
     int index = -1;
     rmgui_fb_t sprite;
-    if (cache == NULL || scale < 1 || scale > 400 ||
-        (uint64_t)dst.w * (uint64_t)dst.h > cache->capacity / 4)
+    if ((int64_t)dst.x + dst.w <= clip.x || (int64_t)clip.x + clip.w <= dst.x ||
+        (int64_t)dst.y + dst.h <= clip.y || (int64_t)clip.y + clip.h <= dst.y)
+        return 1;
+    if (cache == NULL || scale < 1 || scale > 400)
         return 0;
     memset(&key, 0, sizeof key);
     key.pixels = sheet->pixels; key.sheet_width = sheet->width;
@@ -458,7 +585,12 @@ static int sprite_paint(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
         int64_t oy = ((int64_t)origin_y - dst.y) % (py > 0 ? py : 1);
         if (ox < INT_MIN || ox > INT_MAX || oy < INT_MIN || oy > INT_MAX) return 0;
         key.origin_x = (int)ox; key.origin_y = (int)oy;
+        if (px > INT_MAX || py > INT_MAX) return 0;
+        key.width = (int)px; key.height = (int)py;
     }
+    if ((uint64_t)key.width * (uint64_t)key.height > cache->capacity / 4 ||
+        (uint64_t)key.width * (uint64_t)key.height > UINT_MAX)
+        return 0;
     if (++cache->clock == 0) rmgui_skin_cache_clear(cache);
     bucket = sprite_hash(&key);
     for (unsigned link = cache->buckets[bucket]; link != 0;) {
@@ -475,16 +607,16 @@ static int sprite_paint(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
     if (index < 0) index = sprite_oldest(cache, -1);
     entry = &cache->entries[index];
     entry->bytes = 0;
-    pixels = (size_t)dst.w * (size_t)dst.h * 4;
+    pixels = (size_t)key.width * (size_t)key.height * 4;
     if (sprite_reserve(cache, index, pixels) != 0) return 0;
     entry->key = key; entry->pixel_bytes = pixels; entry->age = cache->clock;
-    sprite = (rmgui_fb_t){dst.w, dst.h, cache->pixels + entry->offset};
+    sprite = (rmgui_fb_t){key.width, key.height, cache->pixels + entry->offset};
     memset(sprite.pixels, 0, pixels);
     if (rmgui__fill_sprite(&sprite, sheet, source, patch, scale, tint, low, middle,
                             key.origin_x, key.origin_y) != 0) goto fail;
-    run_count = sprite_runs(&key, sprite.pixels, NULL, NULL);
-    if ((size_t)dst.h + 1 > (SIZE_MAX - pixels) / sizeof(unsigned)) goto fail;
-    bytes = pixels + ((size_t)dst.h + 1) * sizeof(unsigned);
+    run_count = sprite_runs(&key, sprite.pixels, NULL, NULL, NULL);
+    if ((size_t)key.height + 1 > (SIZE_MAX - pixels) / sizeof(unsigned)) goto fail;
+    bytes = pixels + ((size_t)key.height + 1) * sizeof(unsigned);
     if (bytes > SIZE_MAX - 7 || run_count > UINT_MAX ||
         run_count > (SIZE_MAX - bytes - 7) / sizeof(sprite_run_t)) goto fail;
     bytes = (bytes + run_count * sizeof(sprite_run_t) + 7) & ~(size_t)7;
@@ -492,8 +624,12 @@ static int sprite_paint(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
     {
         uint8_t *data = cache->pixels + entry->offset;
         unsigned *rows = (unsigned *)(data + pixels);
-        sprite_run_t *runs = (sprite_run_t *)(rows + (size_t)dst.h + 1);
-        (void)sprite_runs(&key, data, rows, runs);
+        sprite_run_t *runs = (sprite_run_t *)(rows + (size_t)key.height + 1);
+        size_t packed;
+        (void)sprite_runs(&key, data, rows, runs, &packed);
+        memmove(data + packed, rows, bytes - pixels);
+        entry->pixel_bytes = packed;
+        entry->bytes = (packed + bytes - pixels + 7) & ~(size_t)7;
     }
     sprite_rehash(cache);
     sprite_blit(fb, clip, dst, cache, entry);

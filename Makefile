@@ -238,8 +238,9 @@ SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
 # The sheet bound is 8192x4608 device px. The RGBA framebuffer, the backdrop
 # scene cache and the animation scratch (kept while the sheet's size and page
 # hold; released before a resize reallocates the framebuffer) can each
-# occupy 144 MiB, so the three together need 432 MiB plus page state,
-# allocator overhead and wasm's growth headroom.
+# occupy 144 MiB. The sprite arena is capped at 96 MiB, with the previous
+# arena retained during a resize allocation; leave headroom for all five,
+# page state and allocator overhead.
 # STACK_SIZE: the library's 64 KiB frame budget (test-kernel) plus as much
 # again for the showcase's own frames, each under SHOWCASE_CFLAGS' 4 KiB.
 # wasm has no stack guard at -O2: an overflow writes into static data.
@@ -247,7 +248,7 @@ SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
 # linear memory; framebuffer and cache allocations grow within the same cap.
 SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
-    -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=512MB \
+    -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=768MB \
     -sINITIAL_MEMORY=32MB -sSTACK_SIZE=131072 \
     -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS) \
     -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS)
@@ -1023,6 +1024,10 @@ bench-skins: $(N)/test-skin_perf
 .PHONY: bench-skins-growth
 bench-skins-growth: $(N)/test-skin_perf
 	$(N)/test-skin_perf --growth
+
+.PHONY: bench-skins-large
+bench-skins-large: $(N)/test-skin_perf
+	$(N)/test-skin_perf --large
 
 $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
