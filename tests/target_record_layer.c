@@ -34,6 +34,14 @@ static void initial(unsigned char *bytes, size_t count)
         bytes[i] = (unsigned char)(i * 37 + 19);
 }
 
+static void digest(const unsigned char *pixels,size_t bytes)
+{
+    uint64_t hash=UINT64_C(1469598103934665603);
+    for (size_t i=0;i<bytes;++i)
+        hash=(hash^pixels[i])*UINT64_C(1099511628211);
+    printf("layer rgba=%016llx\n",(unsigned long long)hash);
+}
+
 static void paint_child(rmgui_target_t *target)
 {
     rmgui_rect_t clip = {1, 2, CW - 3, CH - 4};
@@ -99,6 +107,7 @@ static void transformed_layers(void)
         CHECK(arguments.transform.opacity == transform.opacity);
         CHECK(rmgui_target_submit(&parent_storage.stream, &replay, scratch, sizeof scratch) == RMGUI_TARGET_OK);
         CHECK(memcmp(direct_bytes, replay_bytes, sizeof direct_bytes) == 0);
+        digest(replay_bytes,sizeof replay_bytes);
         CHECK(child_storage.stream.phase == 2 && parent_storage.stream.phase == 2);
         CHECK(parent_storage.resources[0].borrowed == NULL);
         CHECK(rmgui_target_submit(&child_storage.stream, &surface, NULL, 0) == RMGUI_TARGET_STATE);
@@ -274,7 +283,7 @@ static void scratch_alias(void)
 
 static void shadow_layers(void)
 {
-    for (int mode=0;mode<2;++mode) {
+    for (int mode=0;mode<4;++mode) {
         for (int filter=0;filter<2;++filter) {
             struct storage parent_storage,child_storage;
             rmgui_target_t parent=record(&parent_storage,W,H);
@@ -285,7 +294,7 @@ static void shadow_layers(void)
             rmgui_fb_t direct={W,H,a},destination={W,H,b};
             rmgui_fb_t surface={CW,CH,surface_bytes};
             rmgui_target_t cpu_child=rmgui_target_cpu(&surface);
-            paint_child(&cpu_child); paint_child(&child);
+            if (mode<2) { paint_child(&cpu_child); paint_child(&child); }
             rmgui_layer_t layer={0};
             CHECK(rmgui_layer_alloc(&layer,CW,CH,100)==0);
             rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
@@ -293,17 +302,20 @@ static void shadow_layers(void)
             transform.scale_x_q16=73931;
             transform.opacity=193;
             transform.filter=(rmgui_layer_filter_t)filter;
-            rmgui_layer_shadow_t shadow={2,3,7,4,{91,39,131,187},(rmgui_draw_mode_t)mode};
+            rmgui_layer_shadow_t shadow={2,3,7,4,{91,39,131,187},(rmgui_draw_mode_t)(mode&1)};
             rmgui_rect_t rect={17,11,CW,CH},clip={3,4,W-7,H-9};
             CHECK(rmgui_layer_composite(&layer,&direct,&surface,rect,clip,&transform,&shadow)==0);
             CHECK(rmgui_layer_composite_to(&parent,&child,rect,clip,&transform,&shadow)==0);
             CHECK(parent_storage.commands[0].op==RMGUI_CMD_LAYER_SHADOW);
-            CHECK(rmgui_target_submit(&parent_storage.stream,&destination,scratch,sizeof scratch)==RMGUI_TARGET_OK);
+            CHECK(parent_storage.commands[0].flags==(mode>=2));
+            CHECK(rmgui_target_submit(&parent_storage.stream,&destination,scratch,
+                mode>=2 ? 64*64*4 : sizeof scratch)==RMGUI_TARGET_OK);
+            digest(b,sizeof b);
             CHECK(memcmp(a,b,sizeof a)==0);
             rmgui_layer_free(&layer);
         }
     }
-    puts("layer shadows/glows OVER/ADD x nearest/bilinear cached-mask oracle byte_exact PASS");
+    puts("empty/nonempty layer shadows/glows OVER/ADD x nearest/bilinear cached-mask oracle byte_exact PASS");
 }
 
 int main(void)

@@ -47,7 +47,7 @@ static void mutation_controls(void)
 
 static void capture_controls(void)
 {
-    for (int mutation=0;mutation<4;++mutation) {
+    for (int mutation=0;mutation<5;++mutation) {
         unsigned char a[W*H*4],b[W*H*4],before[W*H*4];
         unsigned char direct_capture[7*9*4],record_capture[7*9*4];
         for (size_t i=0;i<sizeof a;++i) a[i]=(unsigned char)(i*13+17);
@@ -73,6 +73,7 @@ static void capture_controls(void)
             cb.pixels=b;
             resources[0].identity=(uint64_t)(uintptr_t)b;
         }
+        if (mutation==4) --destination.width;
         rmgui_target_status_t status=rmgui_target_submit(&stream,&destination,NULL,0);
         if (mutation==0) {
             CHECK(status==RMGUI_TARGET_OK);
@@ -83,7 +84,7 @@ static void capture_controls(void)
             CHECK(memcmp(before,b,sizeof b)==0);
         }
     }
-    puts("ordered capture/outside transparency; unknown op/forward capture/alias atomic negatives PASS");
+    puts("ordered capture/outside transparency; unknown op/forward capture/alias/extent atomic negatives PASS");
 }
 
 static void frame_shadow_controls(void)
@@ -111,11 +112,55 @@ static void frame_shadow_controls(void)
     puts("frame-shadow clipped/full byte-exact and altered-command negative PASS");
 }
 
+static void capture_metadata_controls(void)
+{
+    for (int variant=0;variant<6;++variant) {
+        rmgui_draw_command_t child_commands[4],sibling_commands[4];
+        rmgui_draw_resource_t child_resources[2],sibling_resources[2];
+        union { max_align_t alignment; unsigned char bytes[64]; } child_payload,sibling_payload;
+        rmgui_draw_stream_t child_stream={.commands=child_commands,.command_capacity=4,
+            .resources=child_resources,.resource_capacity=2,
+            .payload=child_payload.bytes,.payload_capacity=sizeof child_payload.bytes};
+        rmgui_draw_stream_t sibling_stream={.commands=sibling_commands,.command_capacity=4,
+            .resources=sibling_resources,.resource_capacity=2,
+            .payload=sibling_payload.bytes,.payload_capacity=sizeof sibling_payload.bytes};
+        unsigned char pixels[W*H*4],before[sizeof pixels],source_pixels[4]={13,29,47,255};
+        unsigned char scratch[8];
+        memset(pixels,73,sizeof pixels); memcpy(before,pixels,sizeof pixels);
+        rmgui_fb_t destination={W,H,pixels},source={1,1,source_pixels},output={1,1,NULL};
+        rmgui_target_t parent=reset();
+        rmgui_target_t child=rmgui_target_record(&child_stream,1,1);
+        rmgui_target_t sibling=rmgui_target_record(&sibling_stream,1,1);
+        rmgui_draw_pixel_to(&parent,0,0,(rmgui_color_t){1,2,3,255});
+        if (variant==0) output.pixels=(unsigned char *)&commands[2];
+        if (variant==1) output.pixels=sibling_payload.bytes;
+        if (variant==2) output.pixels=(unsigned char *)&output.width;
+        if (variant==3) {
+            CHECK(rmgui_target_source(&parent,&source,0)!=UINT32_MAX);
+            output.pixels=(unsigned char *)&source.width;
+        }
+        if (variant==4) output.pixels=(unsigned char *)&destination.width;
+        if (variant==5) output.pixels=(unsigned char *)&child_stream.phase;
+        rmgui_capture_to(&child,(rmgui_rect_t){0,0,1,1},&output);
+        rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+        CHECK(rmgui_layer_composite_to(&parent,&child,(rmgui_rect_t){1,1,1,1},
+            (rmgui_rect_t){0,0,W,H},&transform,NULL)==0);
+        CHECK(rmgui_layer_composite_to(&parent,&sibling,(rmgui_rect_t){2,2,1,1},
+            (rmgui_rect_t){0,0,W,H},&transform,NULL)==0);
+        CHECK(rmgui_target_submit(&stream,&destination,scratch,sizeof scratch)==RMGUI_TARGET_INVALID);
+        CHECK(memcmp(pixels,before,sizeof pixels)==0);
+        CHECK(destination.width==W && output.width==1 && source.width==1);
+    }
+    puts("nested captures reject parent/sibling storage and borrowed/self/destination headers before prefix PASS");
+}
+
+
 int main(void)
 {
     mutation_controls();
     capture_controls();
     frame_shadow_controls();
+    capture_metadata_controls();
     puts("target_record_total PASS");
     return 0;
 }

@@ -61,6 +61,10 @@ rmgui_target_t rmgui_target_record(rmgui_draw_stream_t *s, int w, int h)
     t.width = w;
     t.height = h;
     t.destination.record = s;
+    if (s != NULL) {
+        s->width = w;
+        s->height = h;
+    }
     if (w < 0 || h < 0 || s == NULL ||
         (s->command_capacity != 0 && s->commands == NULL) ||
         (s->payload_capacity != 0 && s->payload == NULL) ||
@@ -92,6 +96,7 @@ rmgui_draw_command_t *rmgui_target_command(rmgui_target_t *t,
     memset(c, 0, sizeof *c);
     c->op = (uint16_t)op;
     c->resource = UINT32_MAX;
+    c->clip = (rmgui_rect_t){0, 0, t->width, t->height};
     return c;
 }
 

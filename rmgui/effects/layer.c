@@ -1263,6 +1263,26 @@ int rmgui_layer_composite(rmgui_layer_t *layer, rmgui_fb_t *dst, const rmgui_fb_
     return 0;
 }
 
+int rmgui__layer_shadow(rmgui_layer_t *layer, rmgui_fb_t *dst,
+    rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
+{
+    if (layer == NULL || dst == NULL || transform == NULL || shadow == NULL ||
+        rect.w <= 0 || rect.h <= 0 || rect.w > RMGUI_LAYER_SOURCE_MAX_PX ||
+        rect.h > RMGUI_LAYER_SOURCE_MAX_PX || !transform_valid(transform) ||
+        !shadow_valid(shadow, layer->scale_percent) ||
+        layer->phase != PHASE_IDLE || fb_shares(dst, &layer->surface) ||
+        fb_shares(dst, &layer->mask))
+        return -1;
+    if (!casts_shadow(shadow) || transform->opacity == 0)
+        return 0;
+    if (!mask_casts(layer, rect.w, rect.h, shadow))
+        return -1;
+    affine_t element = element_affine(rect, transform);
+    composite_shadow(layer, dst, clip, &element, shadow, transform);
+    return 0;
+}
+
 rmgui_rect_t rmgui_layer_bounds(rmgui_rect_t rect, const rmgui_layer_transform_t *transform,
                                 const rmgui_layer_shadow_t *shadow, int scale_percent)
 {

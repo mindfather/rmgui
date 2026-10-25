@@ -1,4 +1,5 @@
 #include "target_effects.h"
+#include "backdrop_internal.h"
 
 #include <string.h>
 
@@ -514,9 +515,11 @@ int rmgui__target_effect_replay(const rmgui_draw_stream_t *s,
         const rmgui_backdrop_palette_t *palette =
             (const rmgui_backdrop_palette_t *)(s->payload + p.palette_offset);
         if (c->op == RMGUI_CMD_BACKDROP_RADIAL)
-            rmgui_backdrop_radial(dst, c->rect, p.x, p.y, p.radius, palette, mode);
+            rmgui_backdrop_radial(dst, rmgui_rect_intersect(c->rect,c->clip),
+                p.x, p.y, p.radius, palette, mode);
         else
-            rmgui_backdrop_noise(dst, c->rect, p.seed, p.cell_log2,
+            rmgui_backdrop_noise(dst, rmgui_rect_intersect(c->rect,c->clip),
+                p.seed, p.cell_log2,
                 p.offset_x, p.offset_y, palette, mode);
         return 0;
     }
@@ -526,9 +529,11 @@ int rmgui__target_effect_replay(const rmgui_draw_stream_t *s,
         memcpy(&p, s->payload + a.offset, sizeof p);
         const rmgui_fb_t *tile = source(s, c->resource, &view);
         if (p.shape_resource == UINT32_MAX)
-            rmgui_backdrop_tile(dst, c->rect, tile, p.offset_x, p.offset_y, mode);
+            rmgui__backdrop_tile_clipped(dst, c->rect, c->clip, tile,
+                p.offset_x, p.offset_y, mode);
         else
-            rmgui_backdrop_tile_shaped(dst, c->rect, tile, p.offset_x, p.offset_y,
+            rmgui__backdrop_tile_shaped_clipped(dst, c->rect, c->clip, tile,
+                p.offset_x, p.offset_y,
                 s->resources[p.shape_resource].borrowed, mode);
         return 0;
     }

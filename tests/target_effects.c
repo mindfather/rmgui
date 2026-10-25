@@ -134,15 +134,32 @@ static void differential(void)
     fixture_t f;
     unsigned char expected[WIDTH * HEIGHT * 4], actual[sizeof expected];
     rmgui_fb_t cpu = {WIDTH, HEIGHT, expected}, dst = {WIDTH, HEIGHT, actual};
-    for (int mode = RMGUI_DRAW_MODE_OVER; mode <= RMGUI_DRAW_MODE_ADD; ++mode) {
+    for (int mode = 0; mode < 4; ++mode) {
         initialize(&f);
         initial_pixels(expected);
         memcpy(actual, expected, sizeof actual);
-        scene(&f, &cpu, (rmgui_draw_mode_t)mode);
-        scene(&f, NULL, (rmgui_draw_mode_t)mode);
+        scene(&f, &cpu, (rmgui_draw_mode_t)(mode&1));
+        scene(&f, NULL, (rmgui_draw_mode_t)(mode&1));
         assert(f.stream.command_count == 13);
+        if (mode>=2) {
+            rmgui_rect_t clip={8,6,17,11};
+            for (size_t i=0;i<f.stream.command_count;++i)
+                f.commands[i].clip=rmgui_rect_intersect(f.commands[i].clip,clip);
+            for (int y=0;y<HEIGHT;++y)
+                for (int x=0;x<WIDTH;++x)
+                    if (x<clip.x || y<clip.y || x>=clip.x+clip.w || y>=clip.y+clip.h)
+                        for (size_t c=0;c<4;++c) {
+                            size_t i=((size_t)y*WIDTH+(size_t)x)*4+c;
+                            expected[i]=(unsigned char)(i*29+i/17);
+                        }
+        }
         assert(rmgui_target_submit(&f.stream, &dst, NULL, 0) == RMGUI_TARGET_OK);
         assert(memcmp(expected, actual, sizeof actual) == 0);
+        uint64_t hash=UINT64_C(1469598103934665603);
+        for (size_t i=0;i<sizeof actual;++i)
+            hash=(hash^actual[i])*UINT64_C(1099511628211);
+        printf("target effects mode=%d clipped=%d rgba=%016llx\n",
+            mode&1,mode>=2,(unsigned long long)hash);
     }
 }
 

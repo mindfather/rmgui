@@ -100,6 +100,7 @@ typedef struct rmgui_draw_stream {
     rmgui_target_status_t status;
     const char *operation;
     unsigned phase;
+    int width, height;
 } rmgui_draw_stream_t;
 
 /* Tagged destination: a record target has no framebuffer or pixel pointer. */
@@ -111,7 +112,8 @@ typedef struct {
 
 /* Wrap a valid CPU framebuffer, preserving all existing primitive semantics. */
 rmgui_target_t rmgui_target_cpu(rmgui_fb_t *fb);
-/* Bind caller-owned bounded storage, initialized empty, to a record target. */
+/* Bind empty caller-owned bounded storage to an extent. Submit requires the
+ * same destination dimensions; mismatches reject atomically with INVALID. */
 rmgui_target_t rmgui_target_record(rmgui_draw_stream_t *stream, int width, int height);
 /* Latch an explicit unsupported operation; CPU targets are unchanged.
  * operation must refer to static-lifetime text retained through discard. */
@@ -123,7 +125,8 @@ void rmgui_target_discard(rmgui_draw_stream_t *stream);
 /* Validate all resources, commands and replay destinations before any writes;
  * replay once and release resources. Invalid commands return INVALID.
  * scratch is caller-owned replay-only RGBA storage for nested layers; its
- * capacity must hold the sum of simultaneously active layer surface bytes.
+ * capacity must hold the sum of simultaneously active layer surface bytes
+ * and 64*64*4 bytes for each simultaneously active shadowed scope.
  * It must not overlap destination pixels, immutable stream storage or pinned
  * sources. Destination overlap is rejected with INVALID before any writes.
  */
@@ -242,6 +245,9 @@ typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_t
  * FRAME_SHADOW: shadow_args; rect is the inset/offset silhouette.
  * LAYER_SHADOW: layer_shadow_args and SUBSTREAM resource, with the same
  * scope semantics as LAYER; the shadow is composited below that scope.
+ * Flag bit 0 denotes an empty child: only the shadow is evaluated, with no
+ * child surface allocation or transparent-pixel composition. The empty
+ * SUBSTREAM is still acquired, validated and released normally.
  * BACKDROP_RADIAL/NOISE: backdrop_args, palette_offset names 256 colors.
  * BACKDROP_TILE: backdrop_tile_args, RGBA resource; flags bit 0 OVER/ADD.
  * EMBOSS: emboss_args, resource is A8 mask.

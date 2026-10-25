@@ -5,6 +5,7 @@
  * are the same on every target.
  */
 #include "backdrop.h"
+#include "backdrop_internal.h"
 
 #include <string.h>
 
@@ -775,13 +776,14 @@ static void tile_columns(uint8_t *dst, const uint8_t *src, int period, int first
     }
 }
 
-void rmgui_backdrop_tile(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *tile,
-                         int offset_x, int offset_y, rmgui_draw_mode_t mode)
+void rmgui__backdrop_tile_clipped(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_fb_t *tile, int offset_x, int offset_y,
+    rmgui_draw_mode_t mode)
 {
     int x0, x1, y0, y1;
     if (tile == NULL || tile == fb || tile->pixels == NULL || tile->width <= 0 ||
         tile->height <= 0 || (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD) ||
-        !clip_to_fb(fb, rect, &x0, &x1, &y0, &y1))
+        !clip_to_fb(fb, rmgui_rect_intersect(rect, clip), &x0, &x1, &y0, &y1))
         return;
     int period = tile->width;
     int width = x1 - x0;
@@ -802,15 +804,15 @@ void rmgui_backdrop_tile(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *ti
     }
 }
 
-void rmgui_backdrop_tile_shaped(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_fb_t *tile,
-                                int offset_x, int offset_y, const rmgui_mask_t *shape,
-                                rmgui_draw_mode_t mode)
+void rmgui__backdrop_tile_shaped_clipped(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_fb_t *tile, int offset_x, int offset_y,
+    const rmgui_mask_t *shape, rmgui_draw_mode_t mode)
 {
     int x0, x1, y0, y1;
     if (tile == NULL || tile == fb || tile->pixels == NULL || tile->width <= 0 ||
         tile->height <= 0 || shape == NULL || shape->coverage == NULL || shape->width <= 0 ||
         shape->height <= 0 || (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD) ||
-        !clip_to_fb(fb, rect, &x0, &x1, &y0, &y1))
+        !clip_to_fb(fb, rmgui_rect_intersect(rect, clip), &x0, &x1, &y0, &y1))
         return;
     int first = (int)floor_mod((int64_t)x0 - rect.x + offset_x, tile->width);
     for (int y = y0; y < y1; ++y) {
@@ -830,4 +832,20 @@ void rmgui_backdrop_tile_shaped(rmgui_fb_t *fb, rmgui_rect_t rect, const rmgui_f
                                                          : premul_over(pixel_load(dst), s));
         }
     }
+}
+
+void rmgui_backdrop_tile(rmgui_fb_t *fb, rmgui_rect_t rect,
+    const rmgui_fb_t *tile, int offset_x, int offset_y, rmgui_draw_mode_t mode)
+{
+    rmgui_rect_t clip = {0, 0, fb ? fb->width : 0, fb ? fb->height : 0};
+    rmgui__backdrop_tile_clipped(fb, rect, clip, tile, offset_x, offset_y, mode);
+}
+
+void rmgui_backdrop_tile_shaped(rmgui_fb_t *fb, rmgui_rect_t rect,
+    const rmgui_fb_t *tile, int offset_x, int offset_y,
+    const rmgui_mask_t *shape, rmgui_draw_mode_t mode)
+{
+    rmgui_rect_t clip = {0, 0, fb ? fb->width : 0, fb ? fb->height : 0};
+    rmgui__backdrop_tile_shaped_clipped(fb, rect, clip, tile, offset_x,
+        offset_y, shape, mode);
 }

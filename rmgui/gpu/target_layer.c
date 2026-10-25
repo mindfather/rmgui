@@ -111,6 +111,7 @@ int rmgui_layer_composite_to(rmgui_target_t *parent, rmgui_target_t *child,
     stream->resources[stream->resource_count++] = resource;
     command->rect = rect;
     command->clip = clip;
+    command->flags = (uint16_t)(casts && substream->command_count == 0);
     rmgui_target_array_args_t array = {0};
     array.offset = (uint32_t)offset;
     memcpy(command->data, &array, sizeof array);
