@@ -913,16 +913,24 @@ $(N)/test-skin_chrome: $(N)/tests/skin_chrome.o \
 	$(NATIVE_CC) -o $@ $(N)/tests/skin_chrome.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
+$(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
+                     $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
+                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -o $@ $(N)/tests/skin_arrange.o \
+	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
+
 check-skin-styles: showcase-native $(N)/test-skin_styles
 	$(N)/test-skin_styles
 
 .PHONY: check-skin-styles
 
-check-showcase: showcase-native $(SHOWCASE_FACES) $(N)/test-skin_styles $(N)/test-skin_chrome
+check-showcase: showcase-native $(SHOWCASE_FACES) $(N)/test-skin_styles $(N)/test-skin_chrome $(N)/test-skin_arrange
+	$(N)/test-skin_arrange --geometry
 	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
 	    $(N)/rmgui-showcase --quiet-check --damage-check
 	$(N)/test-skin_styles
 	$(N)/test-skin_chrome
+	$(N)/test-skin_arrange
 	sh tests/skin_chrome.sh
 
 check-window: showcase-native showcase-x11 $(N)/window-probe

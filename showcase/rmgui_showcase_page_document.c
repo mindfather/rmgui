@@ -1112,6 +1112,7 @@ static void lay_out_panes(void)
         panes[CELL_PROSE].scale_percent != g.scale_percent)
         break_article(width);
     panes[CELL_PROSE].scale_percent = panes[CELL_CODE].scale_percent = g.scale_percent;
+    panes[CELL_PROSE].style = panes[CELL_CODE].style = showcase_scroll_style(NULL);
     SHOW(rmgui_scroll_layout)(&panes[CELL_PROSE], r.w, prose.content_h, r);
     width = panes[CELL_PROSE].viewport_w - 2 * dpx(PANE_PAD);
     if (width != prose.width) {

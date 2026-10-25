@@ -419,6 +419,29 @@ int group_count_of(int page)
     return interface_group(page) + 1;
 }
 
+const rmgui_style_snapshot_t *showcase_scroll_style(const rmgui_style_snapshot_t *style)
+{
+    const char *skin = rmgui_showcase_skin_name(g.skin);
+    if (style == &g.scroll_styles[0])
+        style = NULL;
+    else if (style == &g.scroll_styles[1])
+        style = &g.style;
+    if (skin == NULL || strcmp(skin, "lion") != 0 ||
+        (style != NULL && style != &g.style && style != rmgui_style_builtin()))
+        return style != NULL ? style : rmgui_style_builtin();
+    if (g.scroll_style_generation != g.style_generation) {
+        size_t i;
+        g.scroll_styles[0] = *rmgui_style_builtin();
+        g.scroll_styles[1] = g.style;
+        for (i = 0; i < 2; ++i) {
+            g.scroll_styles[i].scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_END;
+            g.scroll_styles[i].scrollbar.track_action = RMGUI_SCROLL_TRACK_JUMP;
+        }
+        g.scroll_style_generation = g.style_generation;
+    }
+    return &g.scroll_styles[style == &g.style];
+}
+
 /* The record of `class_id` in `states`, from the host's declaration at the
  * sheet's one font size and scale. While a skin binding is published
  * (assets_bind) the record carries it, and the element painters consult it;
@@ -427,14 +450,18 @@ int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out)
 {
     int result;
+    const rmgui_style_snapshot_t *style = class_id == RMGUI_STYLE_CLASS_SCROLLBAR ?
+        showcase_scroll_style(&g.style) : &g.style;
     if (g.assets.bound)
         result = SHOW(rmgui_style_resolve_with_skins)(
-            &g.style, &g.assets.binding, class_id, states, SHEET_FONT_PX,
+            style, &g.assets.binding, class_id, states, SHEET_FONT_PX,
             g.scale_percent, out);
     else
-        result = SHOW(rmgui_style_resolve)(&g.style, class_id, states, SHEET_FONT_PX,
+        result = SHOW(rmgui_style_resolve)(style, class_id, states, SHEET_FONT_PX,
                                           g.scale_percent, out);
     if (result == 0 && g.skin != 0) {
+        if (class_id == RMGUI_STYLE_CLASS_WINDOW)
+            showcase_window_style(out);
         out->text_disabled = g.style.colors.text_muted;
         if (class_id == RMGUI_STYLE_CLASS_TAB && (states & RMGUI_STYLE_STATE_SELECTED))
             out->text = g.style.colors.accent;
@@ -1087,6 +1114,14 @@ int rmgui_showcase_frame(void)
         g.structure_dirty = 1;
     if (g.structure_dirty && build_page() != 0)
         return -1;
+    {
+        size_t i;
+        for (i = 0; i < g.kernel.scroll_count; ++i) {
+            rmgui_scroll_t *scroll = rmgui_layout_scroll_state(&g.kernel, (uint16_t)(i + 1));
+            if (scroll != NULL)
+                scroll->style = showcase_scroll_style(scroll->style);
+        }
+    }
     if (rmgui_layout_arrange(&g.kernel, g.root,
                              (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
         return -1;

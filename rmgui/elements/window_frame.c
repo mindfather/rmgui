@@ -889,6 +889,8 @@ static void paint_caption_control(rmgui_fb_t *fb,
     if (rs->glyph_hover_only && !(rs->states & RMGUI_STYLE_STATE_FOCUSED) &&
         !(self && self->group_hover))
         return;
+    if (rs->glyph_hover_only && self && self->group_hover)
+        states |= RMGUI_STYLE_STATE_HOVER;
     if (skin(fb, rs, glyph, states, button, clip) == 1)
         return;
     if (control == RMGUI_WINDOW_FRAME_CONTROL_CLOSE) {

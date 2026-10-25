@@ -422,14 +422,15 @@ static void paint_lines(const rmgui_layout_snapshot_node_t *node,
 static void paint_readout(const rmgui_layout_snapshot_node_t *node)
 {
     static char lines[READOUT_LINES][RMGUI_SHOWCASE_LINE_CAP];
+    const rmgui_style_snapshot_t *style = showcase_scroll_style(NULL);
 
     (void)snprintf(lines[0], sizeof lines[0],
                    "scale %d%%: bar %d px, min thumb %d px, wheel step %d px; %s / %s",
                    g.scale_percent, dpx(SHOW(RMGUI_SCROLL_BAR_WIDTH)),
                    dpx(SHOW(RMGUI_SCROLL_MIN_THUMB)), dpx(SHOW(RMGUI_SCROLL_WHEEL_STEP)),
-                   rmgui_style_builtin()->scrollbar.arrow_layout == SHOW(RMGUI_SCROLL_ARROWS_NONE)
+                   style->scrollbar.arrow_layout == SHOW(RMGUI_SCROLL_ARROWS_NONE)
                        ? "no arrows" : "arrows",
-                   rmgui_style_builtin()->scrollbar.track_action == SHOW(RMGUI_SCROLL_TRACK_JUMP)
+                   style->scrollbar.track_action == SHOW(RMGUI_SCROLL_TRACK_JUMP)
                        ? "jump track" : "page track");
     if (last_wheel.pane == NULL)
         (void)snprintf(lines[1], sizeof lines[1],
@@ -539,7 +540,7 @@ void scrollbar_specimen_sample(rmgui_specimen_t *spec,
     rmgui_rect_t track;
 
     host.scale_percent = g.scale_percent;
-    host.style = &g.style;
+    host.style = showcase_scroll_style(&g.style);
     rmgui_scroll_layout(&host, r.w,
                         HOST_LINES * line_height() + 2 * dpx(HOST_PAD), r);
     track = host.vertical.track;
@@ -778,7 +779,7 @@ static int scroll_hotspots(void)
     size_t i;
 
     host.scale_percent = g.scale_percent;
-    host.style = &g.style;
+    host.style = showcase_scroll_style(&g.style);
     configure_parts();
     if (push_hotspot("scroll-parts-toggle", "Show/hide scrollbar parts", g.page,
                       node_rect(cell_nodes[CELL_READOUT])) != 0)

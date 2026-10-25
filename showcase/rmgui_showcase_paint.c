@@ -345,7 +345,7 @@ void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
     rmgui_style_resolved_t installed;
 
     if (scroll == NULL ||
-        rmgui_style_resolve(rmgui_style_builtin(), RMGUI_STYLE_CLASS_SCROLLBAR,
+        rmgui_style_resolve(showcase_scroll_style(NULL), RMGUI_STYLE_CLASS_SCROLLBAR,
                             RMGUI_STYLE_STATE_NORMAL, SHEET_FONT_PX,
                             g.scale_percent, &rs) != 0)
         return;

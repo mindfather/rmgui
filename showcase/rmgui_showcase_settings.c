@@ -115,10 +115,20 @@ static int focus_inside(void)
  * inside the window (the active title). */
 static int chrome_rs(rmgui_style_resolved_t *rs)
 {
+    int focused = focus_inside();
+    int index = focused_node();
+    int foreground = focused || (s.open && !s.minimized &&
+        (index < 0 || node_declared((size_t)index).id == node_id(TAG_SETTINGS_BUTTON, 0)));
+    int result;
     rmgui_style_states_t states = s.chrome.states;
-    if (focus_inside())
+    if (focused || (g.skin != 0 && foreground))
         states = (rmgui_style_states_t)(states | RMGUI_STYLE_STATE_FOCUSED);
-    return resolve(RMGUI_STYLE_CLASS_WINDOW, states, rs);
+    if (g.skin != 0 && !foreground)
+        states = (rmgui_style_states_t)(states | RMGUI_STYLE_STATE_INACTIVE);
+    result = resolve(RMGUI_STYLE_CLASS_WINDOW, states, rs);
+    if (result == 0 && g.skin != 0 && !focused)
+        rs->states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
+    return result;
 }
 
 static int title_w(const rmgui_style_resolved_t *rs)
@@ -826,6 +836,8 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
     if (!s.built || index != s.node || chrome_rs(&rs) != 0 ||
         arrange_at(&rs, node->rect, &win) != 0)
         return;
+    if (g.skin != 0)
+        rmgui_window_frame_paint_shadow(&g.fb, &rs, &win, node->clip);
     /* The window is opaque: the page does not show through its content. */
     if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
                          rs.states, win.content, node->clip,
@@ -833,7 +845,7 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(win.content, node->clip),
                              backdrop(&g.style));
     SHOW(rmgui_window_frame_paint)(&g.fb, &g.font, &rs, &win, node->clip, TITLE,
-                                   NULL);
+                                   g.skin != 0 ? &s.chrome : NULL);
     if (s.minimized)
         return;
     mode = published_mode();

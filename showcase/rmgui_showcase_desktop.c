@@ -263,9 +263,13 @@ static int effective_demo(void)
     return demo;
 }
 
-static void demo_style(rmgui_style_resolved_t *rs)
+void showcase_window_style(rmgui_style_resolved_t *rs)
 {
     int demo = effective_demo();
+    if (g.skin != 0 && (rs->states & RMGUI_STYLE_STATE_INACTIVE))
+        rs->states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
+    if (g.skin != 0)
+        rs->states &= (rmgui_style_states_t)~(RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED);
     if (!demo)
         return;
     rs->controls_side = demo == 2;
@@ -414,7 +418,8 @@ static int arrange(void)
         resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         SHOW(rmgui_style_resolve_desktop)(&g.style, g.scale_percent, &shell) != 0)
         return 0;
-    demo_style(&rs);
+    if (g.skin == 0)
+        showcase_window_style(&rs);
     if (desk.placed_scale != g.scale_percent) {
         memset(desk.placed, 0, sizeof desk.placed);
         desk.placed_scale = g.scale_percent;
@@ -740,6 +745,7 @@ int desktop_event(size_t index, const rmgui_input_t *in)
                     continue;
                 let_go();
                 desk.demo = i;
+                g.frame_chrome_valid = 0;
                 memset(desk.maximized, 0, sizeof desk.maximized);
                 memset(desk.placed, 0, sizeof desk.placed);
                 damage_full();
@@ -996,7 +1002,8 @@ static void window_line(int id)
     put_rect("maximize", w->maximize_button);
     put_rect("restore", desk.restore_frame[id]);
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
-        demo_style(&rs);
+        if (g.skin == 0)
+            showcase_window_style(&rs);
         put_rect("shadow_bounds", w == &none ? (rmgui_rect_t){0,0,0,0} :
             SHOW(rmgui_window_frame_shadow_bounds)(&rs, w));
     }
@@ -1190,11 +1197,12 @@ static void paint_window(int id, rmgui_rect_t clip)
     int demo = effective_demo();
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW,
-                id == active_window() ? RMGUI_STYLE_STATE_FOCUSED
-                                      : (desk.demo ? SHOW(RMGUI_STYLE_STATE_INACTIVE) : RMGUI_STYLE_STATE_NORMAL),
+                id == active_window() && (g.skin == 0 || !settings_is_open()) ? RMGUI_STYLE_STATE_FOCUSED
+                                      : ((g.skin != 0 || desk.demo) ? SHOW(RMGUI_STYLE_STATE_INACTIVE) : RMGUI_STYLE_STATE_NORMAL),
                 &rs) != 0)
         return;
-    demo_style(&rs);
+    if (g.skin == 0)
+        showcase_window_style(&rs);
     if (demo)
         rs.states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
     if (demo && desk.focus_window == id &&

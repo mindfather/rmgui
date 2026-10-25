@@ -237,7 +237,8 @@ rmgui_size_t rmgui_window_frame_measure(const rmgui_style_resolved_t *rs,
  * title_label's width and kept inside its free interval, and each present
  * control (face, bevel and glyph). self=NULL selects normal interaction;
  * otherwise hover/press are per control. rs DISABLED/INACTIVE remain
- * orthogonal; glyph-hover-only uses group_hover or rs FOCUSED.
+ * orthogonal; glyph-hover-only uses group_hover or rs FOCUSED. group_hover
+ * supplies HOVER to every glyph query without changing the other faces.
  * A CARD paints nothing. No pixel outside window->frame intersect clip is
  * written. NULL fb/rs/window paints nothing; NULL font paints no title.
  */

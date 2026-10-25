@@ -44,6 +44,9 @@ rmgui_style_states_t live_states(void)
                                                RMGUI_CONTEXT_MENU_ACTION_COPY) |
                (g.menu.states & RMGUI_STYLE_STATE_FOCUSED) | selected;
     case RMGUI_STYLE_CLASS_WINDOW:
+        if (g.skin != 0 && settings_is_open())
+            return (g.frame.states & (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED) |
+                   selected | RMGUI_STYLE_STATE_INACTIVE;
         return g.frame.states | selected;
     case RMGUI_STYLE_CLASS_LIST_ROW:
     case RMGUI_STYLE_CLASS_COUNT:
@@ -387,10 +390,12 @@ static void refresh_frame_chrome(const rmgui_style_resolved_t *rs,
     static const char title[] = "Example window";
 
     if (g.frame_chrome_valid && g.frame_generation == g.style_generation &&
+        g.frame_skin == g.skin &&
         memcmp(&g.frame_cell, &cell, sizeof cell) == 0)
         return;
     g.frame_cell = cell;
     g.frame_generation = g.style_generation;
+    g.frame_skin = g.skin;
     g.frame_chrome_valid =
         cell.w > dpx(16) && cell.h > dpx(16) &&
         SHOW(rmgui_window_frame_arrange)(rs, inset(cell, dpx(4)),

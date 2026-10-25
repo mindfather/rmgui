@@ -1,0 +1,498 @@
+#include "../showcase/rmgui_showcase_internal.h"
+#include <stdio.h>
+#include <string.h>
+
+#define QUERY_CAP 1024
+static struct query { unsigned target, part, states; rmgui_rect_t rect; int painted; } queries[QUERY_CAP];
+static size_t query_count;
+static int recording, failures;
+static const char *scene_skin = "none";
+static int scene_settings;
+int __real_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
+int __wrap_rmgui_skin_paint(rmgui_fb_t *, const rmgui_style_resolved_t *,
+    rmgui_skin_target_t, rmgui_skin_part_t, rmgui_style_states_t,
+    rmgui_rect_t, rmgui_rect_t, int, int);
+static void require(int ok, const char *what)
+{
+    if (!ok) { fprintf(stderr, "skin-arrange: FAIL %s settings=%d: %s\n", scene_skin, scene_settings, what); ++failures; }
+}
+int __wrap_rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part, rmgui_style_states_t states,
+    rmgui_rect_t rect, rmgui_rect_t clip, int ox, int oy)
+{
+    int result = __real_rmgui_skin_paint(fb, rs, target, part, states, rect, clip, ox, oy);
+    if (recording && (target == RMGUI_SKIN_TARGET_WINDOW || target == RMGUI_SKIN_TARGET_SCROLLBAR)) {
+        require(query_count < QUERY_CAP, "paint query capacity");
+        if (query_count < QUERY_CAP)
+            queries[query_count++] = (struct query){target, part, states, rect, result};
+    }
+    return result;
+}
+static int same_rect(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+static const struct query *query(unsigned part, rmgui_rect_t rect)
+{
+    size_t i;
+    for (i = 0; i < query_count; ++i)
+        if (queries[i].target == RMGUI_SKIN_TARGET_WINDOW && queries[i].part == part &&
+            same_rect(queries[i].rect, rect)) return &queries[i];
+    return NULL;
+}
+static uint32_t hash_rect(const rmgui_fb_t *fb, rmgui_rect_t rect)
+{
+    uint32_t hash = 2166136261u;
+    int x, y, channel;
+    rect = rmgui_rect_intersect(rect, (rmgui_rect_t){0, 0, fb->width, fb->height});
+    for (y = rect.y; y < rect.y + rect.h; ++y)
+        for (x = rect.x; x < rect.x + rect.w; ++x)
+            for (channel = 0; channel < 4; ++channel)
+                hash = (hash ^ fb->pixels[((size_t)y * (size_t)fb->width + (size_t)x) * 4u + (size_t)channel]) * 16777619u;
+    return hash;
+}
+static int hotspot(const char *name, int *x, int *y)
+{
+    int i;
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        const char *center = strstr(line, "center=");
+        char found[128];
+        if (sscanf(line, "hotspot=%127s", found) == 1 && strcmp(found, name) == 0 &&
+            center != NULL && sscanf(center + 7, "%d,%d", x, y) == 2) return 0;
+    }
+    return -1;
+}
+static int click(const char *name)
+{
+    int x, y;
+    if (hotspot(name, &x, &y) != 0) return -1;
+    rmgui_showcase_pointer_move(x, y);
+    if (rmgui_showcase_frame() != 0) return -1;
+    rmgui_showcase_pointer_button(x, y, 1);
+    rmgui_showcase_pointer_button(x, y, 0);
+    return rmgui_showcase_frame();
+}
+static int scene(const char *skin, int page, int settings)
+{
+    scene_skin = skin;
+    scene_settings = settings;
+    if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+        rmgui_showcase_select_page(6) != 0 ||
+        rmgui_showcase_select_skin(skin) != 0 ||
+        rmgui_showcase_frame() != 0) return -1;
+    if (settings_is_open() && click("settings") != 0) return -1;
+    if (click("desk-legacy") != 0 || rmgui_showcase_select_page(page) != 0) return -1;
+    if (settings && click("settings") != 0) return -1;
+    rmgui_showcase_pointer_leave();
+    (void)rmgui_showcase_advance(2000);
+    return rmgui_showcase_frame();
+}
+static void repaint(void)
+{
+    query_count = 0;
+    recording = 1;
+    require(rmgui_showcase_repaint() == 0, "whole repaint");
+    recording = 0;
+}
+static int hotspot_rect(const char *name, const char *label, rmgui_rect_t *out)
+{
+    int i;
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        const char *rect = strstr(line, "rect=");
+        const char *caption = strstr(line, "label=\"");
+        char found[128], text[128];
+        if (sscanf(line, "hotspot=%127s", found) != 1 || strcmp(found, name) != 0 ||
+            rect == NULL || (label != NULL &&
+                (caption == NULL || sscanf(caption + 7, "%127[^\"]", text) != 1 ||
+                 strcmp(text, label) != 0))) continue;
+        return sscanf(rect + 5, "%d,%d,%d,%d", &out->x, &out->y, &out->w, &out->h) == 4 ? 0 : -1;
+    }
+    return -1;
+}
+
+static int expected_frame(rmgui_rect_t outer, const char *title, int skin,
+                          rmgui_window_frame_window_t *out)
+{
+    rmgui_style_resolved_t rs;
+    if (rmgui_style_resolve(&g.style, RMGUI_STYLE_CLASS_WINDOW, 0, SHEET_FONT_PX,
+                             g.scale_percent, &rs) != 0) return -1;
+    if (skin != 0) {
+        rs.controls_side = skin == 2;
+        rs.controls_order = skin == 1 ? 1 : 0;
+    }
+    return rmgui_window_frame_arrange(&rs, outer,
+        rmgui_font_measure(&g.font, title, strlen(title), rs.font_px),
+        FRAME_FLAGS_STANDARD, 0, out);
+}
+
+static rmgui_rect_t expected_probe(const rmgui_window_frame_window_t *window,
+                                  rmgui_window_frame_part_t part, rmgui_rect_t grip)
+{
+    int i;
+    if (rmgui_window_frame_part_at(window, grip.x + grip.w / 2, grip.y + grip.h / 2) == part)
+        return grip;
+    for (i = 0; i < 4; ++i) {
+        int x = grip.x + (i & 1 ? grip.w - 1 : 0);
+        int y = grip.y + (i & 2 ? grip.h - 1 : 0);
+        if (rmgui_window_frame_part_at(window, x, y) == part)
+            return (rmgui_rect_t){x, y, 1, 1};
+    }
+    return grip;
+}
+static struct { rmgui_rect_t rect; int axis; } expected_thumbs[2 * RMGUI_LAYOUT_MAX_SCROLLS + 3];
+static size_t expected_thumb_count;
+
+static void remember_thumb(rmgui_rect_t rect, int axis)
+{
+    if (rect.w <= 0 || rect.h <= 0) return;
+    require(expected_thumb_count < sizeof expected_thumbs / sizeof expected_thumbs[0], "thumb oracle capacity");
+    if (expected_thumb_count < sizeof expected_thumbs / sizeof expected_thumbs[0]) {
+        expected_thumbs[expected_thumb_count].rect = rect;
+        expected_thumbs[expected_thumb_count++].axis = axis;
+    }
+}
+
+static void bar_geometry(const rmgui_scroll_bar_t *actual, const rmgui_scroll_bar_t *expected)
+{
+    require(same_rect(actual->track, expected->track), "track equals independent END/JUMP layout");
+    require(same_rect(actual->thumb, expected->thumb), "thumb equals independent END/JUMP layout");
+    require(same_rect(actual->decrement, expected->decrement) &&
+        same_rect(actual->increment, expected->increment), "arrows equal independent END/JUMP layout");
+}
+
+static int scroll_painted(unsigned part, rmgui_rect_t rect)
+{
+    size_t i;
+    for (i = 0; i < query_count; ++i)
+        if (queries[i].target == RMGUI_SKIN_TARGET_SCROLLBAR && queries[i].part == part &&
+            same_rect(queries[i].rect, rect)) return 1;
+    return 0;
+}
+
+static void owned_scroll_geometry(const char *name, int installed)
+{
+    rmgui_style_snapshot_t style = installed ? g.style : *rmgui_style_builtin();
+    rmgui_scroll_t expected = {0};
+    rmgui_rect_t outer;
+    int i, offset = 0, maximum = 0;
+    if (hotspot_rect(name, NULL, &outer) != 0) return;
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        const char *off = strstr(line, "offset=");
+        const char *max = strstr(line, "max=");
+        char found[128];
+        int x;
+        if (sscanf(line, "hotspot=%127s", found) != 1 || strcmp(found, name) != 0 ||
+            off == NULL || max == NULL) continue;
+        if (installed) {
+            require(sscanf(off + 7, "%d,%d", &x, &offset) == 2 &&
+                sscanf(max + 4, "%d,%d", &x, &maximum) == 2, "owned scroll source extents");
+        } else {
+            require(sscanf(off + 7, "%d", &offset) == 1 &&
+                sscanf(max + 4, "%d", &maximum) == 1, "document scroll source extents");
+        }
+        break;
+    }
+    require(i < rmgui_showcase_hotspot_count(), "owned scroll source receipt");
+    style.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_END;
+    style.scrollbar.track_action = RMGUI_SCROLL_TRACK_JUMP;
+    expected.axes = RMGUI_SCROLL_AXES_Y;
+    expected.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
+    expected.scale_percent = g.scale_percent;
+    expected.offset_y = offset;
+    expected.style = &style;
+    rmgui_scroll_layout(&expected, outer.w, outer.h + maximum, outer);
+    remember_thumb(expected.vertical.thumb, RMGUI_SCROLL_AXES_Y);
+    if (expected.vertical.track.h > 0) {
+        require(scroll_painted(RMGUI_SKIN_PART_TRACK, expected.vertical.track),
+            "owned painted track equals independent END/JUMP layout");
+        require(scroll_painted(RMGUI_SKIN_PART_THUMB, expected.vertical.thumb),
+            "owned painted thumb equals independent END/JUMP layout");
+    }
+}
+
+static void scroll_geometry(void)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t i;
+    if (strcmp(scene_skin, "lion") != 0) return;
+    expected_thumb_count = 0;
+    repaint();
+    for (i = 0; i < snapshot->node_count; ++i) {
+        rmgui_layout_node_t declared = node_declared(i);
+        rmgui_scroll_t *actual;
+        rmgui_scroll_t expected;
+        rmgui_style_snapshot_t style;
+        if (declared.scroll == 0) continue;
+        actual = rmgui_layout_scroll_state(&g.kernel, declared.scroll);
+        if (actual == NULL) continue;
+        style = actual->style == &g.scroll_styles[1] ? g.style : *rmgui_style_builtin();
+        style.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_END;
+        style.scrollbar.track_action = RMGUI_SCROLL_TRACK_JUMP;
+        expected = *actual;
+        expected.style = &style;
+        rmgui_scroll_layout(&expected, actual->content_w, actual->content_h, snapshot->nodes[i].rect);
+        bar_geometry(&actual->horizontal, &expected.horizontal);
+        bar_geometry(&actual->vertical, &expected.vertical);
+        remember_thumb(expected.horizontal.thumb, RMGUI_SCROLL_AXES_X);
+        remember_thumb(expected.vertical.thumb, RMGUI_SCROLL_AXES_Y);
+    }
+    owned_scroll_geometry("scroll-pane", 1);
+    owned_scroll_geometry("doc-prose", 0);
+    owned_scroll_geometry("doc-code", 0);
+    for (i = 0; i < (size_t)rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line((int)i);
+        const char *box = strstr(line, "rect=");
+        rmgui_rect_t actual;
+        char name[128];
+        int axis;
+        size_t j;
+        if (sscanf(line, "hotspot=%127s", name) != 1) continue;
+        if (strcmp(name, "scroll-thumb-x") == 0) axis = RMGUI_SCROLL_AXES_X;
+        else if (strcmp(name, "scroll-thumb-y") == 0 || strcmp(name, "doc-thumb") == 0) axis = RMGUI_SCROLL_AXES_Y;
+        else continue;
+        require(box != NULL && sscanf(box + 5, "%d,%d,%d,%d", &actual.x, &actual.y, &actual.w, &actual.h) == 4,
+            "thumb hotspot rectangle");
+        for (j = 0; j < expected_thumb_count; ++j)
+            if (expected_thumbs[j].axis == axis && same_rect(actual, expected_thumbs[j].rect)) break;
+        require(j < expected_thumb_count, "thumb hotspot equals independent END/JUMP layout");
+    }
+}
+
+
+static void caption_geometry(void)
+{
+    const char *skins[] = {"none", "experience", "lion"};
+    int skin, page;
+    for (skin = 0; skin < 3; ++skin) {
+        rmgui_window_frame_window_t expected;
+        rmgui_rect_t actual;
+        if (scene(skins[skin], 6, 0) != 0) { require(0, "live geometry scene"); return; }
+        require(expected_frame(g.frame_chrome.frame, "Example window", skin, &expected) == 0,
+            "independent live preset arrangement");
+        require(hotspot_rect("window-close", NULL, &actual) == 0 &&
+            same_rect(actual, expected.close_button), "live close hotspot equals expected preset rect");
+        require(hotspot_rect("window-minimize", NULL, &actual) == 0 &&
+            same_rect(actual, expected.minimize_button), "live minimize hotspot equals expected preset rect");
+        rmgui_showcase_shutdown();
+        for (page = 0; page < RMGUI_SHOWCASE_PAGE_COUNT; ++page) {
+            const rmgui_layout_snapshot_t *snapshot;
+            rmgui_rect_t outer = {0};
+            size_t i;
+            if (scene(skins[skin], page, 1) != 0) { require(0, "Settings geometry scene"); return; }
+            snapshot = rmgui_layout_snapshot(&g.kernel);
+            for (i = 0; i < snapshot->node_count; ++i)
+                if (g.roles[i].role == ROLE_SETTINGS && snapshot->nodes[i].visible)
+                    outer = snapshot->nodes[i].rect;
+            require(outer.w > 0 && expected_frame(outer, "Settings", skin, &expected) == 0,
+                "independent Settings preset arrangement");
+            require(hotspot_rect("settings-close", NULL, &actual) == 0 &&
+                same_rect(actual, expected.close_button), "Settings close hotspot equals expected preset rect");
+            require(hotspot_rect("settings-minimize", NULL, &actual) == 0 &&
+                same_rect(actual, expected.minimize_button), "Settings minimize hotspot equals expected preset rect");
+            require(hotspot_rect("settings-part", "RESIZE_LT", &actual) == 0 &&
+                same_rect(actual, expected_probe(&expected, RMGUI_WINDOW_FRAME_PART_RESIZE_LT, expected.resize_lt)),
+                "Settings top-left probe equals expected control-aware hit point");
+            require(hotspot_rect("settings-part", "RESIZE_RT", &actual) == 0 &&
+                same_rect(actual, expected_probe(&expected, RMGUI_WINDOW_FRAME_PART_RESIZE_RT, expected.resize_rt)),
+                "Settings top-right probe equals expected control-aware hit point");
+            scroll_geometry();
+            rmgui_showcase_shutdown();
+        }
+    }
+}
+
+static int settings_frame(rmgui_window_frame_window_t *out)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    rmgui_style_resolved_t rs;
+    size_t i;
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_FOCUSED, &rs) != 0) return -1;
+    for (i = 0; i < snapshot->node_count; ++i)
+        if (g.roles[i].role == ROLE_SETTINGS && snapshot->nodes[i].visible)
+            return rmgui_window_frame_arrange(&rs, snapshot->nodes[i].rect,
+                rmgui_font_measure(&g.font, "Settings", 8, rs.font_px), FRAME_FLAGS_STANDARD, 0, out);
+    return -1;
+}
+static void control_hover(rmgui_window_frame_window_t *window, int settings)
+{
+    rmgui_rect_t controls[2] = {window->close_button, window->minimize_button};
+    unsigned parts[2] = {RMGUI_SKIN_PART_CLOSE, RMGUI_SKIN_PART_MINIMIZE};
+    unsigned ids[2] = {RMGUI_WINDOW_FRAME_CONTROL_CLOSE, RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE};
+    int i, j;
+    for (i = 0; i < 2; ++i) {
+        uint32_t before[2];
+        const struct query *paint;
+        rmgui_showcase_pointer_leave();
+        require(rmgui_showcase_frame() == 0, "leave frame");
+        for (j = 0; j < 2; ++j) before[j] = hash_rect(&g.fb, controls[j]);
+        rmgui_showcase_pointer_move(controls[i].x + controls[i].w / 2, controls[i].y + controls[i].h / 2);
+        require(rmgui_showcase_frame() == 0, "control hover frame");
+        repaint();
+        if (!settings) require(g.frame.hover == ids[i], "live hit-test selects painted control");
+        for (j = 0; j < 2; ++j) {
+            paint = query(parts[j], controls[j]);
+            require(paint != NULL, "control paint query uses arranged hit rect");
+            if (paint) require(!!(paint->states & RMGUI_STYLE_STATE_HOVER) == (j == i), "face hover is per control");
+            if (j == i) require(before[j] != hash_rect(&g.fb, controls[j]), "hover changes control pixels");
+        }
+        rmgui_showcase_pointer_button(controls[i].x + controls[i].w / 2, controls[i].y + controls[i].h / 2, 1);
+        require(rmgui_showcase_frame() == 0, "control pressed frame");
+        repaint();
+        paint = query(parts[i], controls[i]);
+        require(paint && (paint->states & RMGUI_STYLE_STATE_PRESSED), "held control receives PRESSED");
+        rmgui_showcase_pointer_move(window->content.x + 2, window->content.y + 2);
+        rmgui_showcase_pointer_button(window->content.x + 2, window->content.y + 2, 0);
+        require(rmgui_showcase_frame() == 0, "cancel control action");
+    }
+}
+static void window_scenes(void)
+{
+    const char *skins[] = {"experience", "lion"};
+    int skin, settings;
+    for (skin = 0; skin < 2; ++skin)
+        for (settings = 0; settings < 2; ++settings) {
+            rmgui_style_resolved_t rs;
+            rmgui_window_frame_window_t frame;
+            const struct query *paint;
+            require(scene(skins[skin], 6, settings) == 0, "window scene setup");
+            require(resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0, "window effective resolve");
+            require(rs.controls_side == skin && rs.controls_order == (skin ? 0 : 1) &&
+                rs.glyph_hover_only == skin, "active skin selects effective arrangement");
+            if (settings) require(settings_frame(&frame) == 0, "settings effective arrange");
+            else frame = g.frame_chrome;
+            require(skin ? frame.close_button.x < frame.frame.x + frame.frame.w / 2 :
+                           frame.close_button.x > frame.frame.x + frame.frame.w / 2, "controls use preset side");
+            repaint();
+            paint = query(RMGUI_SKIN_PART_CLOSE, g.frame_chrome.close_button);
+            require(paint && (!settings || (paint->states & RMGUI_STYLE_STATE_INACTIVE)), "live window inactive behind Settings");
+            if (settings) {
+                paint = query(RMGUI_SKIN_PART_CLOSE, frame.close_button);
+                require(paint && !(paint->states & RMGUI_STYLE_STATE_INACTIVE), "foreground Settings active");
+                {
+                    size_t i;
+                    for (i = 0; i < query_count; ++i)
+                        if (queries[i].target == RMGUI_SKIN_TARGET_WINDOW &&
+                            queries[i].part == RMGUI_SKIN_PART_CLOSE &&
+                            !same_rect(queries[i].rect, frame.close_button))
+                            require(queries[i].states & RMGUI_STYLE_STATE_INACTIVE, "all desktop frames inactive behind Settings");
+                }
+            }
+            control_hover(&frame, settings);
+            if (!settings) {
+                require(click(skin ? "desk-experience" : "desk-lion") == 0, "explicit preset selection");
+                require(resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 && rs.controls_side == !skin,
+                    "explicit non-LEGACY preset overrides skin");
+                require((g.frame_chrome.close_button.x < g.frame_chrome.frame.x + g.frame_chrome.frame.w / 2) == !skin,
+                    "explicit selector invalidates live arrangement");
+            }
+            rmgui_showcase_shutdown();
+        }
+}
+static void group_hover(void)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_window_frame_window_t window;
+    rmgui_window_frame_t self = {0};
+    rmgui_fb_t fb = {0};
+    rmgui_rect_t all = {0, 0, 400, 200}, controls[3];
+    rmgui_input_t move = {0};
+    unsigned faces[3] = {RMGUI_SKIN_PART_CLOSE, RMGUI_SKIN_PART_MINIMIZE, RMGUI_SKIN_PART_MAXIMIZE};
+    unsigned glyphs[3] = {RMGUI_SKIN_PART_CLOSE_GLYPH, RMGUI_SKIN_PART_MINIMIZE_GLYPH, RMGUI_SKIN_PART_MAXIMIZE_GLYPH};
+    uint32_t before[3];
+    int i;
+    require(scene("lion", 6, 0) == 0, "group-hover setup");
+    require(resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0, "group-hover resolve");
+    rs.states = RMGUI_STYLE_STATE_NORMAL;
+    require(rmgui_window_frame_arrange(&rs, (rmgui_rect_t){20, 20, 350, 150}, 40,
+        FRAME_FLAGS_STANDARD | RMGUI_WINDOW_FRAME_MAXIMIZABLE, 0, &window) == 0, "three-control arrangement");
+    require(rmgui_fb_alloc(&fb, all.w, all.h) == 0, "group framebuffer");
+    controls[0] = window.close_button; controls[1] = window.minimize_button; controls[2] = window.maximize_button;
+    rmgui_fb_clear(&fb, g.style.colors.background);
+    rmgui_window_frame_paint(&fb, &g.font, &rs, &window, all, "Group", &self);
+    for (i = 0; i < 3; ++i) before[i] = hash_rect(&fb, controls[i]);
+    move.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+    move.u.pointer.x = controls[0].x + controls[0].w / 2;
+    move.u.pointer.y = controls[0].y + controls[0].h / 2;
+    (void)rmgui_window_frame_input(&self, &window, &move);
+    require(self.group_hover && self.hover == RMGUI_WINDOW_FRAME_CONTROL_CLOSE, "group hover from real control hit-test");
+    query_count = 0; recording = 1;
+    rmgui_fb_clear(&fb, g.style.colors.background);
+    rmgui_window_frame_paint(&fb, &g.font, &rs, &window, all, "Group", &self);
+    recording = 0;
+    for (i = 0; i < 3; ++i) {
+        const struct query *glyph = query(glyphs[i], controls[i]);
+        const struct query *face = query(faces[i], controls[i]);
+        require(glyph && (glyph->states & RMGUI_STYLE_STATE_HOVER), "all three glyph queries reveal on group hover");
+        require(face && !!(face->states & RMGUI_STYLE_STATE_HOVER) == (i == 0), "group hover does not hover other faces");
+        require(before[i] != hash_rect(&fb, controls[i]), "all three traffic lights change pixels");
+    }
+    rmgui_fb_free(&fb);
+    rmgui_showcase_shutdown();
+}
+static void scroll_scenes(void)
+{
+    const char *skins[] = {"none", "lion"};
+    int skin, arrows;
+    size_t i;
+    for (skin = 0; skin < 2; ++skin) {
+        require(scene(skins[skin], 11, 0) == 0, "scroll scene setup");
+        scroll_geometry();
+        arrows = 0;
+        for (i = 0; i < g.kernel.scroll_count; ++i) {
+            rmgui_scroll_t *state = rmgui_layout_scroll_state(&g.kernel, (uint16_t)(i + 1));
+            rmgui_scroll_t probe;
+            const rmgui_scroll_bar_t *bar;
+            rmgui_style_resolved_t rs;
+            rmgui_input_t move = {0};
+            if (state == NULL) continue;
+            probe = *state;
+            bar = &probe.vertical;
+            require(rmgui_style_resolve(probe.style, RMGUI_STYLE_CLASS_SCROLLBAR, 0, 14, 100, &rs) == 0, "scroll model resolve");
+            require(rs.arrow_layout == (skin ? RMGUI_SCROLL_ARROWS_END : RMGUI_SCROLL_ARROWS_NONE), "effective arrows reach model metrics");
+            if (bar->track.w <= 0 || probe.scrollbar == RMGUI_SCROLL_VISIBILITY_HIDDEN) continue;
+            if (!skin) { require(bar->decrement.h == 0 && bar->increment.h == 0, "none has no arrow hit rects"); continue; }
+            require(bar->decrement.h > 0 && bar->increment.h > 0 &&
+                bar->decrement.y >= bar->track.y + bar->track.h && bar->increment.y > bar->decrement.y,
+                "Tiger arrows share bottom end");
+            move.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+            move.u.pointer.x = bar->decrement.x + bar->decrement.w / 2;
+            move.u.pointer.y = bar->decrement.y + bar->decrement.h / 2;
+            (void)rmgui_scroll_input(&probe, &move);
+            require(probe.vertical.hover == RMGUI_SCROLL_PART_DECREMENT, "decrement painted rect is hit-testable");
+            move.u.pointer.y = bar->increment.y + bar->increment.h / 2;
+            (void)rmgui_scroll_input(&probe, &move);
+            require(probe.vertical.hover == RMGUI_SCROLL_PART_INCREMENT, "increment painted rect is hit-testable");
+            ++arrows;
+        }
+        if (skin) require(arrows > 0, "lion scroll pane has arrow controls");
+        repaint();
+        arrows = 0;
+        for (i = 0; i < query_count; ++i)
+            if (queries[i].target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+                (queries[i].part == RMGUI_SKIN_PART_DECREMENT || queries[i].part == RMGUI_SKIN_PART_INCREMENT) &&
+                queries[i].rect.w > 0 && queries[i].rect.h > 0 && queries[i].painted == 1) ++arrows;
+        require(skin ? arrows > 0 : arrows == 0, "arrow art agrees with layout");
+        rmgui_showcase_shutdown();
+    }
+}
+int main(int argc, char **argv)
+{
+    if (argc != 1 && (argc != 2 || strcmp(argv[1], "--geometry") != 0)) return 2;
+    caption_geometry();
+    if (argc == 2) {
+        if (failures) return 1;
+        puts("skin-arrange: exact caption and resize-probe preset geometry passes on every page");
+        return 0;
+    }
+    window_scenes();
+    group_hover();
+    scroll_scenes();
+    if (failures) return 1;
+    puts("skin-arrange: shared presets, per-control hover/press, inactive frames, group glyph reveal and Tiger arrow hit geometry pass");
+    return 0;
+}

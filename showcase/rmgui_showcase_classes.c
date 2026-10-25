@@ -1592,9 +1592,13 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
         break;
     case RMGUI_STYLE_CLASS_WINDOW:
     default:
-        if (g.frame_chrome_valid)
+        if (g.frame_chrome_valid) {
+            if (g.skin != 0)
+                rmgui_window_frame_paint_shadow(fb, rs, &g.frame_chrome, node->clip);
             SHOW(rmgui_window_frame_paint)(fb, &g.font, rs, &g.frame_chrome,
-                                           node->clip, WINDOW_TITLE, NULL);
+                                           node->clip, WINDOW_TITLE,
+                                           g.skin != 0 ? &g.frame : NULL);
+        }
         break;
     }
 }

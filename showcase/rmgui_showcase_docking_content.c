@@ -23,7 +23,7 @@ typedef struct {
 typedef struct {
     rmgui_rect_t viewport;
     uint64_t selected_id, style_generation;
-    int scale_percent;
+    int scale_percent, skin;
     /* Exact Inspector query: arrange geometry does not advance generation. */
     rmgui_dock_window_t inspected;
     uint8_t loaded_font, inspected_present, valid;
@@ -111,6 +111,7 @@ static content_key_t make_content_key(int index, rmgui_rect_t viewport,
     key.viewport = viewport;
     key.style_generation = g.style_generation;
     key.scale_percent = g.scale_percent;
+    key.skin = g.skin;
     key.loaded_font = g.class_font[g.interface_class];
     if (index == 3) {
         key.selected_id = selected_id;
@@ -146,6 +147,7 @@ static int same_content_key(const content_key_t *a, const content_key_t *b)
            a->selected_id == b->selected_id &&
            a->style_generation == b->style_generation &&
            a->scale_percent == b->scale_percent &&
+           a->skin == b->skin &&
            a->loaded_font == b->loaded_font &&
            same_inspected_window(a, b);
 }
@@ -847,6 +849,7 @@ static int layout_panel(int index, rmgui_rect_t viewport,
     next.axes = RMGUI_SCROLL_AXES_Y;
     next.scrollbar = RMGUI_SCROLL_VISIBILITY_AUTOMATIC;
     next.scale_percent = g.scale_percent;
+    next.style = showcase_scroll_style(NULL);
     if (viewport.w <= 0 || viewport.h <= 0) {
         rmgui_rect_t empty = {viewport.x, viewport.y, 0, 0};
         rmgui_scroll_layout(&next, 0, 0, empty);

@@ -1179,21 +1179,40 @@ if $runner --scheme no-such-scheme > "$out/scheme-unknown.txt" 2>&1; then
     fail "x-scheme: --scheme accepted a name no scheme has"
 fi
 
-# Global skins change paint, never layout or the selected palette. Normalize
-# receipt geometry to identities and boxes, not skin-dependent labels, sampled
-# colours or generation counters. The status band's generation/export text is
-# deliberately excluded from raster equality; every pixel above it is compared.
+# Global skins preserve outer/content/layout geometry and the selected palette.
+# Experience/Lion caption positions follow their arrangement presets, validated
+# independently by test-skin_arrange --geometry before this comparison.
+# The status band is excluded from raster equality, not from geometry checks.
 skin_geometry() {
-    awk -v n="$2" -v paired="${3-0}" '
+    awk -v n="$2" -v paired="${3-0}" -v skin="${4-}" '
         /^rmgui-showcase: target=/ { ++r }
         r == n && $2 == "LAYOUT" { print; next }
         r == n && ($2 == "SPEC" || $2 == "HOT" || $2 == "SETTINGS") {
             caption = paired && $2 == "HOT" &&
                 $0 ~ / hotspot=desk-(close|minimize|maximize|restore)-/
+            caption = caption || (paired && $2 == "HOT" &&
+                $0 ~ / hotspot=(window-close|window-minimize|settings-close|settings-minimize) /)
+            corner = paired && $2 == "HOT" && $0 ~ / hotspot=settings-part / &&
+                $0 ~ / label="RESIZE_(LT|RT)"/
+            thumb_x = skin == "lion" && $2 == "HOT" && $0 ~ / hotspot=scroll-thumb-x /
+            thumb_y = skin == "lion" && $2 == "HOT" && $0 ~ / hotspot=(scroll-thumb-y|doc-thumb) /
             printf "%s", $2
             for (i = 3; i <= NF; ++i)
                 if ($i ~ /^(hotspot|page|vocabulary|rect|content|boxed|center|frame|min|surface|layer|open|minimized|rows)=/) {
-                    if (caption && $i ~ /^rect=/) {
+                    if ((thumb_x || thumb_y) && $i ~ /^rect=/) {
+                        split(substr($i, 6), v, ",")
+                        if (thumb_x) printf " rect=%s,%s,paired-lane,%s", v[1], v[2], v[4]
+                        else printf " rect=%s,%s,%s,paired-lane", v[1], v[2], v[3]
+                    } else if ((thumb_x || thumb_y) && $i ~ /^center=/) {
+                        split(substr($i, 8), v, ",")
+                        if (thumb_x) printf " center=paired-lane,%s", v[2]
+                        else printf " center=%s,paired-lane", v[1]
+                    } else if (corner && $i ~ /^rect=/) {
+                        split(substr($i, 6), v, ",")
+                        printf " rect=%s,%s,paired-probe,paired-probe", v[1], v[2]
+                    } else if (corner && $i ~ /^center=/) {
+                        printf " center=paired-probe"
+                    } else if (caption && $i ~ /^rect=/) {
                         split(substr($i, 6), v, ",")
                         printf " rect=paired-x,%s,%s,%s", v[2], v[3], v[4]
                     } else if (caption && $i ~ /^center=/) {
@@ -1338,13 +1357,12 @@ for skin in $global_skins; do
             fail "global skins: $skin geometry on page $page did not run"
         paired=0
         case "$skin:$page" in
-            "experience:$(page_of WINDOW)"|"experience:$(page_of TASKBAR)"|\
-            "lion:$(page_of WINDOW)"|"lion:$(page_of TASKBAR)") paired=1;;
+            experience:*|lion:*) paired=1;;
         esac
         for pair in '1 2' '3 4'; do
             set -- $pair
-            skin_geometry "$out/x-global-skin-geometry.txt" "$1" "$paired" > "$out/global-skin-a.geometry"
-            skin_geometry "$out/x-global-skin-geometry.txt" "$2" "$paired" > "$out/global-skin-b.geometry"
+            skin_geometry "$out/x-global-skin-geometry.txt" "$1" "$paired" "$skin" > "$out/global-skin-a.geometry"
+            skin_geometry "$out/x-global-skin-geometry.txt" "$2" "$paired" "$skin" > "$out/global-skin-b.geometry"
             cmp -s "$out/global-skin-a.geometry" "$out/global-skin-b.geometry" ||
                 fail "global skins: $skin moved page $page or Settings geometry ($pair)"
         done

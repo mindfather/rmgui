@@ -465,6 +465,8 @@ struct showcase_state {
      * with). */
     rmgui_style_snapshot_t style;
     uint64_t style_generation;
+    rmgui_style_snapshot_t scroll_styles[2];
+    uint64_t scroll_style_generation;
     rmgui_tab_t tabs;       /* the page strip: the live bank's pages, tab i
                              * is page bank_first(bank) + i */
     rmgui_tab_t bank_tabs;  /* the bank strip: tab b is bank b */
@@ -592,6 +594,7 @@ struct showcase_state {
     rmgui_window_frame_window_t frame_chrome;
     rmgui_rect_t frame_cell;
     uint64_t frame_generation;
+    int frame_skin;
     int frame_chrome_valid;
 
     struct {
@@ -1028,6 +1031,10 @@ int group_count_of(int page);
 void emit_value(const char *event, const char *fmt, ...);
 int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out);
+/* Apply the selected caption arrangement and skinned inactive-window state. */
+void showcase_window_style(rmgui_style_resolved_t *rs);
+/* Effective default/installed scrollbar metrics; explicit exhibit styles pass through. */
+const rmgui_style_snapshot_t *showcase_scroll_style(const rmgui_style_snapshot_t *style);
 /* Paint host-owned chrome through the installed binding; 0 keeps the
  * original painter responsible for every pixel. */
 static inline int showcase_skin_paint(rmgui_style_class_t class_id,

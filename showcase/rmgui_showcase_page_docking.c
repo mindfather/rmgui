@@ -316,6 +316,8 @@ static uint64_t group_active_id(const rmgui_dock_node_t *grp)
 static int group_focused(const rmgui_dock_node_t *grp)
 {
     int i;
+    if (g.skin != 0 && settings_is_open())
+        return 0;
     if (!grp->floating)
         return dk.current != 0 && dk.current == group_active_id(grp);
     for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i)
@@ -367,7 +369,7 @@ static int group_chrome(const rmgui_dock_node_t *grp, rmgui_style_resolved_t *rs
     if (p < 0 ||
         resolve(RMGUI_STYLE_CLASS_WINDOW,
                 group_focused(grp) ? RMGUI_STYLE_STATE_FOCUSED
-                                   : RMGUI_STYLE_STATE_NORMAL, rs) != 0)
+                                   : (g.skin != 0 ? RMGUI_STYLE_STATE_INACTIVE : RMGUI_STYLE_STATE_NORMAL), rs) != 0)
         return -1;
     if (grp->count > 1)
         return bare_chrome(rs, outer, w);
@@ -1294,6 +1296,8 @@ static void paint_group(const rmgui_dock_node_t *grp, rmgui_rect_t clip)
     if (p < 0)
         return;
     if (pane_of(grp, id, &pane) == 0) {
+        if (g.skin != 0)
+            rmgui_window_frame_paint_shadow(&g.fb, &pane.rs, &pane.w, clip);
         rmgui_window_frame_paint(&g.fb, &g.font, &pane.rs, &pane.w, clip,
                                  grp->count == 1 ? PANEL[p].title : NULL, NULL);
         if (grp->count > 1)
