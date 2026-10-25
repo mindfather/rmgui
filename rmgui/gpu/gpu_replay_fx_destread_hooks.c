@@ -30,8 +30,7 @@ static rmgui_replay_result_t create(rmgui_replay_t *g,void *memory)
         s->readback=malloc(g->desc.upload_bytes);
         if (!s->captures || !s->readback) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
     }
-    return rmgui__destread_create(&s->gpu,g->desc.resource_width,
-        g->desc.resource_height,NULL,0,0,0);
+    return rmgui__destread_create(&s->gpu,g->root_width,g->root_height,NULL,0,0,0);
 }
 static void release(rmgui_replay_t *g,void *memory)
 {
@@ -52,12 +51,14 @@ static int gpu_only(const rmgui_replay_t *g,const rmgui_fb_t *fb);
 static rmgui_replay_result_t preflight(rmgui_replay_t *g,
     const rmgui_draw_stream_t *stream,const rmgui_draw_command_t *c,const unsigned *map)
 {
-    (void)map;
     if (g->draw_count==g->desc.instances)
         return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
-    if (c->op==RMGUI_CMD_CAPTURE && (c->rect.w>g->desc.resource_width ||
-        c->rect.h>g->desc.resource_height))
-        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_IMAGES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    if (c->op==RMGUI_CMD_CAPTURE) {
+        unsigned id=map[c->resource];
+        if (id>=g->texture_count || c->rect.w>g->textures[id].allocated_width ||
+            c->rect.h>g->textures[id].allocated_height)
+            return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_IMAGES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    }
     if (c->op==RMGUI_CMD_CAPTURE && !gpu_only(g,stream->resources[c->resource].borrowed)) {
         destination_state_t *s=state(g);
         const rmgui_draw_resource_t *r=&stream->resources[c->resource];

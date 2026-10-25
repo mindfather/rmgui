@@ -12,8 +12,8 @@ extern const replay_op_hooks_t rmgui__replay_backdrop_hooks;
 /* Draw exactly one encoded source against an RGBA8 destination snapshot using
  * integer compositing with fixed-function blending disabled. The caller owns
  * the active target, unchanged-pixel copies, and snapshot/ping-pong ordering.
- * Snapshot coordinates use a bottom-left origin and desc.resource_height rows;
- * width/height are the active pass's logical extent. */
+ * Snapshot coordinates use a bottom-left origin and the physical rows of the
+ * destination view's image; width/height are the active pass's logical extent. */
 void rmgui__replay_backdrop_exact(rmgui_replay_t *g, size_t index,
     int width, int height, sg_view destination);
 #endif

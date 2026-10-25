@@ -132,7 +132,7 @@ void rmgui__replay_destread_consume_root(rmgui_replay_t *replay);
 rmgui__destread_t *rmgui__replay_destread_state(rmgui_replay_t *replay);
 /* Snapshot the active marker scope. Root markers ping-pong; isolated layers
  * copy to the spare root then resume their own attachment. The returned view
- * uses resource_height physical rows and is never the resumed attachment. */
+ * uses the roots' physical rows and is never the resumed attachment. */
 sg_view rmgui__replay_destread_snapshot(rmgui_replay_t *replay,
     size_t index, int width, int height);
 #endif

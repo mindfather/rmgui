@@ -35,6 +35,23 @@ typedef struct {
     int width, height, channels, v_up;
     int allocated_width, allocated_height, allocated_channels;
 } replay_texture_t;
+/* Source content identity: extent, channels (0: none) and recorded hash. */
+typedef struct {
+    uint64_t hash;
+    int width, height, channels;
+} replay_content_t;
+/* Create-time pool slot. texture's allocated_* extent is fixed. Source slots
+ * mirror committed GPU content in shadow; pending borrows the source staged
+ * this prepare until its upload commits. claim is this prepare's binding
+ * (0: free) and used the serial of the last claiming prepare. */
+typedef struct {
+    replay_texture_t texture;
+    replay_content_t content, pending_content;
+    unsigned char *shadow;
+    const unsigned char *pending;
+    uint64_t used;
+    unsigned claim;
+} replay_slot_t;
 /* Persistent variable atlas rectangles include one transparent texel per edge. */
 typedef struct {
     uint64_t identity, hash, age;
@@ -146,7 +163,14 @@ struct rmgui_replay {
     unsigned char family_initialized[RMGUI_CMD_COUNT];
     rmgui_replay_prepare_desc_t frame;
     const replay_op_hooks_t *destination_hooks;
-    replay_texture_t *image_slots, *layer_slots;
+    /* Slot classes: image [0,mask_first), mask [mask_first,surface_first),
+     * surface [surface_first,slot_count). shadow backs source-slot copies. */
+    replay_slot_t *slots;
+    size_t mask_first, surface_first, slot_count;
+    unsigned char *shadow;
+    int root_width, root_height;
+    uint64_t serial;
+    size_t image_upload_bytes, resident_hits, resident_misses;
     rmgui_replay_status_t status;
     const rmgui_draw_stream_t *status_stream;
     size_t status_resource;

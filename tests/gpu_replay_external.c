@@ -5,6 +5,7 @@
 #define SOKOL_IMPL
 #define SOKOL_TRACE_HOOKS
 #include "gpu_replay_internal.h"
+#include "target_effects.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <stdio.h>
@@ -18,7 +19,7 @@ static EGLDisplay display;
 static EGLContext context;
 static EGLSurface surface;
 static unsigned errors;
-static size_t draws, copies, passes;
+static size_t draws, copies, passes, image_bytes_made;
 static rmgui_replay_t *replay;
 static sg_image output;
 static sg_view attachment;
@@ -45,6 +46,13 @@ static void trace_copy(const sg_copy_buffer_to_image_desc *desc,void *user)
 { (void)desc;(void)user;++copies; }
 static void trace_pass(const sg_pass *pass,void *user)
 { (void)pass;(void)user;++passes; }
+static void trace_image(const sg_image_desc *desc,sg_image image,void *user)
+{
+    (void)image;(void)user;
+    size_t texel=desc->pixel_format==SG_PIXELFORMAT_R8 ? 1 :
+        desc->pixel_format==SG_PIXELFORMAT_RGBA32F ? 16 : 4;
+    image_bytes_made+=(size_t)desc->width*(size_t)desc->height*texel;
+}
 static void open_context(void)
 {
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_display=
@@ -203,6 +211,151 @@ static void prepare_status_tests(void)
     }
     puts("PASS external/prepare-status capacity-kind command counters cancel reset args state");
 }
+/* Pinned/snapshot residency, per-class pools and root bounds. */
+static unsigned char pixel_a[4*3*4], pixel_b[4*3*4], pixel_c[4*3*4], coverage[4*3];
+static rmgui_fb_t image_a={4,3,pixel_a}, image_b={4,3,pixel_b}, image_c={4,3,pixel_c};
+static rmgui_mask_t mask_a={4,3,coverage};
+static rmgui_fb_t capture_out={4,3,pixel_c};
+typedef void (*paint_fn)(rmgui_target_t *);
+static void blit_snapshot(rmgui_target_t *t,const rmgui_fb_t *src,int x,int y)
+{
+    if (t->kind!=RMGUI_TARGET_RECORD) { rmgui_fb_blit_to(t,src,x,y); return; }
+    uint32_t id=rmgui_target_source(t,src,1);
+    rmgui_draw_command_t *c=rmgui_target_command(t,RMGUI_CMD_BLIT);
+    CHECK(id!=UINT32_MAX && c);
+    rmgui_target_blit_args_t a={{0,0,0,0},{0,0,0,0},0};
+    c->resource=id; c->rect=(rmgui_rect_t){x,y,0,0};
+    memcpy(c->data,&a,sizeof a);
+}
+static void paint_a(rmgui_target_t *t) { rmgui_fb_blit_to(t,&image_a,2,3); }
+static void paint_b(rmgui_target_t *t) { rmgui_fb_blit_to(t,&image_b,2,3); }
+static void paint_ab(rmgui_target_t *t) { paint_a(t); rmgui_fb_blit_to(t,&image_b,9,5); }
+static void paint_twins(rmgui_target_t *t) { paint_a(t); rmgui_fb_blit_to(t,&image_c,9,5); }
+static void paint_snapshot_a(rmgui_target_t *t) { blit_snapshot(t,&image_a,2,3); }
+static void paint_snapshot_b(rmgui_target_t *t) { blit_snapshot(t,&image_b,2,3); }
+static void paint_mask(rmgui_target_t *t)
+{ rmgui_mask_fill_to(t,(rmgui_rect_t){5,4,4,3},(rmgui_rect_t){0,0,W,H},&mask_a,(rmgui_color_t){201,37,93,255}); }
+static void paint_overflow(rmgui_target_t *t)
+{
+    paint_a(t);
+    for (int i=0;i<9;++i) rmgui_draw_fill_rect_to(t,(rmgui_rect_t){i,0,1,1},(rmgui_color_t){9,9,9,255});
+}
+static void paint_capture(rmgui_target_t *t)
+{
+    paint_a(t);
+    if (t->kind==RMGUI_TARGET_RECORD) rmgui_capture_to(t,(rmgui_rect_t){2,3,4,3},&capture_out);
+}
+/* Record paint, run one frame and return its prepare result; on success the
+ * consumed pixels must equal the CPU painter's. */
+static rmgui_replay_result_t residency_frame(rmgui_replay_t *r,paint_fn paint,
+    const rmgui_replay_prepare_desc_t *desc,int consume_frame)
+{
+    memset(expected,0,sizeof expected);
+    rmgui_fb_t cpu={W,H,expected};
+    rmgui_target_t target=rmgui_target_cpu(&cpu);
+    paint(&target);
+    target=reset();
+    paint(&target);
+    CHECK(rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
+    rmgui_replay_result_t result=rmgui_replay_prepare(r,&stream,desc);
+    if (result!=RMGUI_REPLAY_OK || !consume_frame) return result;
+    rmgui_replay_t *saved=replay;
+    replay=r;
+    CHECK(consume()==RMGUI_REPLAY_OK && matches());
+    replay=saved;
+    return result;
+}
+static void expect_frame(rmgui_replay_t *r,paint_fn paint,size_t hits,size_t misses,
+    size_t upload,const char *name)
+{
+    rmgui_replay_prepare_desc_t desc=frame(0);
+    size_t before=copies;
+    CHECK(residency_frame(r,paint,&desc,1)==RMGUI_REPLAY_OK);
+    rmgui_replay_stats_t s=rmgui_replay_stats(r);
+    if (s.resident_hits!=hits || s.resident_misses!=misses || s.image_upload_bytes!=upload ||
+        copies-before!=misses) {
+        fprintf(stderr,"FAIL residency/%s hits=%zu misses=%zu upload=%zu copies=%zu\n",
+            name,s.resident_hits,s.resident_misses,s.image_upload_bytes,copies-before);
+        exit(1);
+    }
+    printf("PASS residency/%s hits=%zu misses=%zu image_upload_bytes=%zu pixels=CPU\n",
+        name,hits,misses,upload);
+}
+static void residency_tests(void)
+{
+    for (int i=0;i<4*3;++i) {
+        unsigned char *a=pixel_a+i*4,*b=pixel_b+i*4;
+        a[0]=(unsigned char)(40+i*17);a[1]=(unsigned char)(200-i*9);a[2]=(unsigned char)(i*21);a[3]=255;
+        b[0]=(unsigned char)(250-i*13);b[1]=(unsigned char)(i*19);b[2]=(unsigned char)(90+i*7);b[3]=255;
+        coverage[i]=(unsigned char)(i%3 ? 255 : 0);
+    }
+    memcpy(pixel_c,pixel_a,sizeof pixel_c);
+    size_t rgba=sg_query_features().copy_buffer_to_image_relaxed_bytes_per_row ? 4*3*4 : 256*3;
+    size_t r8=sg_query_features().copy_buffer_to_image_relaxed_bytes_per_row ? 4*3 : 256*3;
+    const rmgui_replay_pool_t images[]={{8,8,1},{4,3,1}}, masks[]={{4,3,1}}, surfaces[]={{4,3,1}};
+    rmgui_replay_desc_t d={.instances=8,.resources=16,.image_resources=8,.upload_bytes=4096,
+        .glyphs=1,.atlas_width=8,.atlas_height=8,.image_pools=images,.image_pool_count=2,
+        .mask_pools=masks,.mask_pool_count=1,.surface_pools=surfaces,.surface_pool_count=1,
+        .root_width=W,.root_height=H};
+    size_t polygon=(d.upload_bytes/sizeof(rmgui_draw_point_t)+4*d.instances+1023)/1024*1024;
+    size_t footprint=8*8+4+4*(8*8+4*3)+4*3+4*(4*3)+8*W*H+16*polygon;
+    rmgui_replay_t *r=NULL;
+    size_t made=image_bytes_made;
+    CHECK(rmgui_replay_create(&r,&d)==RMGUI_REPLAY_OK);
+    if (image_bytes_made-made!=footprint) {
+        fprintf(stderr,"FAIL residency/footprint made=%zu formula=%zu\n",image_bytes_made-made,footprint);
+        exit(1);
+    }
+    printf("PASS residency/footprint texture_bytes=%zu equals header formula\n",footprint);
+    expect_frame(r,paint_a,0,1,rgba,"first-upload least-area-slot");
+    expect_frame(r,paint_a,1,0,0,"unchanged-pinned zero-upload");
+    pixel_a[5]^=0x5a;
+    expect_frame(r,paint_a,0,1,rgba,"mutated-pixel same-size reupload");
+    pixel_a[5]^=0x5a;
+    expect_frame(r,paint_a,0,1,rgba,"restored-pixel reupload");
+    expect_frame(r,paint_snapshot_a,0,1,rgba,"snapshot first upload");
+    expect_frame(r,paint_snapshot_a,1,0,0,"snapshot equal-bytes resident");
+    expect_frame(r,paint_snapshot_b,0,1,rgba,"snapshot equal-key different-bytes full-compare");
+    expect_frame(r,paint_twins,1,1,rgba,"equal-content identities share one upload");
+    expect_frame(r,paint_ab,1,1,rgba,"second-binding next-least-area tier sub-rect upload");
+    expect_frame(r,paint_ab,2,0,0,"two-tier steady state");
+    expect_frame(r,paint_b,0,1,rgba,"least-area slot replaced over larger resident copy");
+    expect_frame(r,paint_ab,1,1,rgba,"larger resident copy reused when least-area");
+    rmgui_replay_prepare_desc_t desc=frame(0);
+    pixel_a[0]^=1;
+    CHECK(residency_frame(r,paint_overflow,&desc,0)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    CHECK(rmgui_replay_status(r).capacity==RMGUI_REPLAY_CAPACITY_INSTANCES);
+    pixel_a[0]^=1;
+    expect_frame(r,paint_a,1,0,0,"failed-before-upload keeps resident content");
+    pixel_a[0]^=1;
+    CHECK(residency_frame(r,paint_a,&desc,0)==RMGUI_REPLAY_OK);
+    rmgui_replay_cancel(r);
+    sg_commit();
+    pixel_a[0]^=1;
+    expect_frame(r,paint_a,0,1,rgba,"cancel-after-upload invalidates resident content");
+    expect_frame(r,paint_mask,0,1,r8,"mask R8 slot tight upload");
+    expect_frame(r,paint_mask,1,0,0,"mask resident");
+    desc.gpu_only_captures=(const rmgui_fb_t *const[]){&capture_out};
+    desc.gpu_only_capture_count=1;
+    desc.transparent_initial=1;
+    CHECK(residency_frame(r,paint_capture,&desc,1)==RMGUI_REPLAY_OK);
+    puts("PASS residency/capture surface slot within roots");
+    rmgui_replay_release(r);
+    d.root_width=W-1;
+    CHECK(rmgui_replay_create(&r,&d)==RMGUI_REPLAY_OK);
+    CHECK(residency_frame(r,paint_capture,&desc,0)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    CHECK(rmgui_replay_status(r).capacity==RMGUI_REPLAY_CAPACITY_IMAGES);
+    puts("PASS residency/destination frame beyond roots refused");
+    rmgui_replay_release(r);
+    d.root_width=0;
+    CHECK(rmgui_replay_create(&r,&d)==RMGUI_REPLAY_ARGS);
+    d.root_width=W; d.image_pool_count=0;
+    CHECK(rmgui_replay_create(&r,&d)==RMGUI_REPLAY_ARGS);
+    d.resource_width=W; d.resource_height=H;
+    CHECK(rmgui_replay_create(&r,&d)==RMGUI_REPLAY_OK);
+    rmgui_replay_release(r);
+    puts("PASS residency/descriptor root-pair and default-extent validation");
+}
 int main(void)
 {
     open_context();
@@ -211,7 +364,8 @@ int main(void)
         .image_pool_size=64,.view_pool_size=128});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
-        .copy_buffer_to_image=trace_copy,.begin_pass=trace_pass});
+        .copy_buffer_to_image=trace_copy,.begin_pass=trace_pass,.make_image=trace_image});
+    placeholders[1][0]=1; /* equal placeholders would share one resident binding */
     output=sg_make_image(&(sg_image_desc){.width=W,.height=H,.usage.color_attachment=true,
         .pixel_format=SG_PIXELFORMAT_RGBA8});
     attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=output});
@@ -332,6 +486,7 @@ int main(void)
     puts("PASS external/4096-glyph-resource-map two-image-capacity small-sg-pools");
     rmgui_replay_release(replay);
     prepare_status_tests();
+    residency_tests();
     CHECK(sg_query_image_state(saved[0].image)==SG_RESOURCESTATE_VALID);
     CHECK(sg_query_image_state(saved[1].image)==SG_RESOURCESTATE_VALID);
     CHECK(sg_query_view_state(saved[1].view)==SG_RESOURCESTATE_VALID);

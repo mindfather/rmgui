@@ -250,7 +250,8 @@ static void draw(rmgui_replay_t *g,size_t index,size_t instances,int width,int h
     uniforms->effect.source_size[0]=src->width; uniforms->effect.source_size[1]=src->height;
     uniforms->effect.source_size[2]=mask->width; uniforms->effect.source_size[3]=mask->height;
     uniforms->effect.argument1[0]=destination.id!=0;
-    uniforms->effect.argument1[1]=g->desc.resource_height;
+    uniforms->effect.argument1[1]=destination.id ?
+        sg_query_image_desc(sg_query_view_desc(destination).texture.image).height : 0;
     uniforms->effect.argument1[2]=src->v_up?src->allocated_height:0;
     uniforms->effect.argument1[3]=mask->v_up?mask->allocated_height:0;
     struct { float bounds[4],viewport[4]; } geometry={

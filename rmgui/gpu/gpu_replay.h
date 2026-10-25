@@ -43,18 +43,53 @@ typedef struct {
  * GPU and stall. It must not commit, allocate replay storage or retain pointers. */
 typedef rmgui_replay_result_t (*rmgui_replay_readback_fn)(void *userdata,
     sg_image image, rmgui_rect_t region, void *pixels, size_t stride);
+/* One create-time pool tier: count slots of width x height texels. */
+typedef struct {
+    int width, height;
+    size_t count;
+} rmgui_replay_pool_t;
 /* Fixed create-time capacities; instances bounds GPU instances, resources bounds
  * the stream resource map, upload_bytes bounds uploads and atlas rollback staging.
- * image_resources bounds RGBA8 texture bindings independently of glyph resources;
- * zero uses resources, and a nonzero value must not exceed resources.
+ * image_resources bounds per-frame texture bindings (sources, surfaces and
+ * external images) independently of glyph resources; zero uses resources, and
+ * a nonzero value must not exceed resources.
  * Polygon vertex storage is independent: upload_bytes/sizeof(rmgui_draw_point_t)
  * plus four line-corner vertices per instance, rounded up to 1024 RGBA32F texels.
  * Vertex storage must fit a 1024-wide backend texture and at most 2^24 texels.
- * resource_width/height bound each persistent image/layer slot. Each slot owns
- * an upload image and a separate immutable attachment image (8*width*height
- * bytes total). Core needs 2*image_resources+3 sg images and
- * 3*image_resources+3 views; host pools must also cover concurrently live replays
- * and registered family resources. No image/view is created after create.
+ *
+ * Texture storage is three independent slot classes, each a list of tiers
+ * (pointer borrowed only during create; zero-count tiers are ignored):
+ *  image_pools   sampled RGBA8 slots for PINNED_RGBA and SNAPSHOT_RGBA sources;
+ *                default one tier of image_resources slots of resource extent.
+ *  mask_pools    sampled R8 slots for PINNED_MASK; with no mask slots, masks
+ *                use image slots with coverage expanded to RGBA.
+ *  surface_pools RGBA8 attachment slots for layer substreams and CAPTURE
+ *                outputs; default one tier of image_resources slots of
+ *                resource extent.
+ * root_width/height size the two destination-read roots used by snapshot and
+ * exact-blend streams (both zero: resource extent). Such a stream's frame and
+ * every layer surface it renders must fit the roots. resource_width/height
+ * must be positive only when a default above uses them.
+ * Each binding takes the free slot of least area that fits its extent; a
+ * source only uploads its tight extent (sub-rect at the slot origin).
+ *
+ * Residency: a source whose kind, extent, recorded hash and bytes (compared in
+ * full against a create-time CPU copy) equal a slot's committed content binds
+ * that slot without upload when it is a least-area fit; identical sources in
+ * one frame share one binding. Misses replace the empty or least recently used
+ * least-area slot. Content is committed when its upload is issued; failure
+ * before that keeps the previous content.
+ *
+ * Footprint, with I/M/S the image/mask/surface slots, R the root extent,
+ * P the polygon texel capacity and V the instance record size:
+ *   GPU bytes = atlas_width*atlas_height + 4 + 4*sum_I(w*h) + sum_M(w*h)
+ *             + 4*sum_S(w*h) + 8*R.w*R.h + V*instances + 32*P + 2*upload_bytes
+ *   CPU bytes = atlas_width*atlas_height + 4*sum_I(w*h) + sum_M(w*h)
+ *             + 2*upload_bytes + per-instance and per-resource tables.
+ * Core needs 3+|I|+|M|+|S| sg images and 3+|I|+|M|+2|S| views; destination
+ * roots add 2 images and 4 views. Host pools must also cover concurrently
+ * live replays and other registered family resources. No image/view is
+ * created after create; changing pools requires a new replay.
  * The independent persistent R8 glyph atlas has transparent one-texel gutters. */
 typedef struct {
     size_t instances, resources, upload_bytes;
@@ -64,6 +99,13 @@ typedef struct {
     rmgui_replay_readback_fn readback;
     void *readback_userdata;
     size_t image_resources;
+    const rmgui_replay_pool_t *image_pools;
+    size_t image_pool_count;
+    const rmgui_replay_pool_t *mask_pools;
+    size_t mask_pool_count;
+    const rmgui_replay_pool_t *surface_pools;
+    size_t surface_pool_count;
+    int root_width, root_height;
 } rmgui_replay_desc_t;
 /* Borrowed sampled RGBA8 image replacing CPU upload for one pinned framebuffer
  * identity. Extents must match source and image; view must sample that image's
@@ -86,7 +128,7 @@ typedef struct {
  * texture storage (nonzero) versus top-down (zero).
  * Invalid initial requires transparent_initial != 0, explicitly selecting
  * transparent black. Consume REPLACEs the damaged region, overwriting the host
- * pixels there. These streams must fit resource_width/resource_height.
+ * pixels there. These streams must fit the destination roots.
  *
  * CAPTURE stages CPU output via readback and commits caller framebuffer bytes
  * only on successful consume. Failed prepare and cancel leave CPU outputs
@@ -118,10 +160,14 @@ typedef struct {
 } rmgui_replay_prepare_desc_t;
 /* Successful consume commits counters; failed prepare/cancel leave them intact.
  * instances/upload_bytes/resources/glyph_upload_bytes describe the last frame;
- * draws/state_changes/submissions accumulate across successful frames. */
+ * draws/state_changes/submissions accumulate across successful frames.
+ * image_upload_bytes counts the last frame's staged source/mask bytes;
+ * resident_hits counts its source bindings served without upload (resident
+ * or shared within the frame), resident_misses those uploaded. */
 typedef struct {
     size_t instances, upload_bytes, resources, glyph_upload_bytes;
     size_t draws, submissions, state_changes;
+    size_t image_upload_bytes, resident_hits, resident_misses;
 } rmgui_replay_stats_t;
 /* Allocate fixed storage and GPU resources outside passes. Positive capacities
  * are required. Failure leaves *out unchanged. */
