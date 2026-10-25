@@ -47,6 +47,7 @@ static struct {
     uint64_t generation;
     rmgui_showcase_mesh_item_t items[ICONS];
     rmgui_fb_t tiles[ICONS];
+    rmgui_fb_t surfaces[ICONS];
     uint8_t pixels[ICONS - 1][MESH_TILE_SIDE * MESH_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
     uint8_t orb_pixels[ORB_TILE_SIDE * ORB_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
 } presenter;
@@ -287,7 +288,7 @@ static float linear_byte(uint8_t value)
     return encoded <= 0.04045f ? encoded / 12.92f : powf((encoded + 0.055f) / 1.055f, 2.4f);
 }
 
-static void paint_badge(rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_style_resolved_t *window)
+static void paint_badge(rmgui_target_t *target, int prepare, rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_style_resolved_t *window)
 {
     char digits[12];
     int font_px = window->font_px > dpx(12) ? window->font_px : dpx(12);
@@ -306,9 +307,9 @@ static void paint_badge(rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_style_
     badge = (rmgui_rect_t){rect.x + rect.w - width, rect.y + dpx(2), width, height};
     from = (rmgui_draw_point_t){badge.x * 65536 + height * 32768, badge.y * 65536 + height * 32768};
     to = (rmgui_draw_point_t){(badge.x + width) * 65536 - height * 32768, from.y_q16};
-    rmgui_draw_aa_line(&g.fb, clip, from, to, height * 65536, RMGUI_DRAW_CAP_ROUND,
+    showcase_rmgui_draw_aa_line(target, prepare, clip, from, to, height * 65536, RMGUI_DRAW_CAP_ROUND,
                        (rmgui_color_t){196, 24, 36, 255}, RMGUI_DRAW_MODE_OVER);
-    rmgui_paint_text(&g.fb, &g.font, badge, clip, badge.x + (width - text_w) / 2,
+    showcase_rmgui_paint_text(target, prepare, &g.font, badge, clip, badge.x + (width - text_w) / 2,
                      badge.y + (height - line_h) / 2, digits, strlen(digits), font_px,
                      (rmgui_color_t){255, 255, 255, 255});
 }
@@ -356,7 +357,7 @@ static void mesh_insertion(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
 
 /* Paint a free-standing icon, <=64 logical px or <=96 for the start orb.
  * Minimized cel bands blend 60% toward window.text_disabled in linear RGB. */
-void taskbar_icon_paint(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
+void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rect_t rect, rmgui_rect_t clip,
                        int minimized, int active, int hovered,
                        const rmgui_style_resolved_t *window,
                        const rmgui_desktop_style_resolved_t *desktop)
@@ -399,38 +400,51 @@ void taskbar_icon_paint(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
     seconds = hovered && icon >= 2 ? (float)elapsed_ms() / 1000.0f : 0;
     tb.paint_result = SHOW(rmgui_mesh_sample)(&tb.poses[icon], seconds, 1);
     if (tb.paint_result == RMGUI_MESH_OK) {
-        if (presenter.enabled) {
+        if (target->kind == RMGUI_TARGET_RECORD || (!presenter.enabled && icon != 0)) {
+            rmgui_fb_t *surface = &presenter.surfaces[icon];
+            rmgui_rect_t local = {0, 0, rect.w, rect.h};
+            if (prepare || target->kind == RMGUI_TARGET_CPU) {
+                *surface = (rmgui_fb_t){rect.w, rect.h,
+                    icon == 0 ? presenter.orb_pixels : presenter.pixels[icon - 1]};
+                tb.paint_result = SHOW(rmgui_mesh_paint_surface)(surface, local, local,
+                    &tb.poses[icon], &camera, &style, tb.scratch, tb.scratch_bytes);
+            }
+            if (!prepare && tb.paint_result == RMGUI_MESH_OK)
+                showcase_rmgui_fb_composite(target, 0, surface, local, rect, clip,
+                    (rmgui_color_t){255, 255, 255, 255});
+        } else if (presenter.enabled) {
             exhibit("rmgui_mesh_paint");
             mesh_insertion(icon, rect, clip, minimized, active, hovered,
                            &camera, &style, desktop);
         } else {
-            tb.paint_result = SHOW(rmgui_mesh_paint)(&g.fb, rect, clip, &tb.poses[icon], &camera, &style, tb.scratch, tb.scratch_bytes);
+            tb.paint_result = SHOW(rmgui_mesh_paint)(target->destination.cpu, rect, clip,
+                &tb.poses[icon], &camera, &style, tb.scratch, tb.scratch_bytes);
         }
     }
     if (tb.paint_result != RMGUI_MESH_OK)
         note_diagnostic("TASKBAR cel painter refused its pose or scratch");
     if (active) {
         rmgui_rect_t line = {rect.x + rect.w / 4, rect.y + rect.h - dpx(3), rect.w / 2, dpx(2)};
-        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(line, clip), desktop->taskbar_button_selected);
+        showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(line, clip), desktop->taskbar_button_selected);
     }
     if (minimized) {
         rmgui_rect_t mark = {rect.x + rect.w / 2 - dpx(2),
                             rect.y + rect.h - dpx(4), dpx(4), dpx(3)};
-        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(mark, clip),
+        showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(mark, clip),
                              window->text_disabled);
     }
     if (icon == 2)
-        paint_badge(rect, clip, window);
+        paint_badge(target, prepare, rect, clip, window);
 }
 
-static void line(const rmgui_layout_snapshot_node_t *node, int row, const char *text)
+static void line(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row, const char *text)
 {
     int height = rmgui_font_line_height(body_px());
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
         node->rect.y + row * height, text, strlen(text), body_px(), g.style.colors.text);
 }
 
-static void paint_info(const rmgui_layout_snapshot_node_t *node)
+static void paint_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char text[256];
     const rmgui_mesh_model_t *m = &tb.models[tb.selected];
@@ -438,13 +452,13 @@ static void paint_info(const rmgui_layout_snapshot_node_t *node)
     (void)snprintf(text, sizeof text, "%s · %d px taskbar · count %d · nodes %u · triangles %u · Hover %.1f s · %s",
                    ICON_NAMES[tb.selected], SIZES[tb.size_index], tb.count, m->node_count, m->triangle_count,
                    (double)m->duration, tb.active >= 2 ? "playing" : "rest");
-    line(node, 0, text);
+    line(target, prepare, node, 0, text);
     (void)snprintf(text, sizeof text, "GLBs %zu bytes · scratch %zu bytes · caller-owned poses · CPU cel / optional GPU clouds",
                    tb.embedded_bytes, tb.scratch_bytes);
-    line(node, 1, text);
-    line(node, 2, "Mesh limits: BYTES / NODES / PRIMITIVES / MATERIALS / TRIANGLES / VERTICES / CHANNELS / KEYS / NAME_SIZE / DIMENSION");
-    line(node, 3, "Paths: TRANSLATION / ROTATION / SCALE · Results: OK / INVALID / UNSUPPORTED / LIMIT / ARGUMENT / STORAGE / MEMORY");
-    line(node, 4, "Minimized: cel bands blend 60% toward window.text_disabled · start bands use desktop.start_orb_palette");
+    line(target, prepare, node, 1, text);
+    line(target, prepare, node, 2, "Mesh limits: BYTES / NODES / PRIMITIVES / MATERIALS / TRIANGLES / VERTICES / CHANNELS / KEYS / NAME_SIZE / DIMENSION");
+    line(target, prepare, node, 3, "Paths: TRANSLATION / ROTATION / SCALE · Results: OK / INVALID / UNSUPPORTED / LIMIT / ARGUMENT / STORAGE / MEMORY");
+    line(target, prepare, node, 4, "Minimized: cel bands blend 60% toward window.text_disabled · start bands use desktop.start_orb_palette");
     if (rect_inside(node->rect, node->clip)) {
         for (i = 0; i < (int)NAMES_COUNT(BUDGETS); ++i)
             exhibit(BUDGETS[i].name);
@@ -455,21 +469,21 @@ static void paint_info(const rmgui_layout_snapshot_node_t *node)
     }
 }
 
-static void paint_taskbar(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_taskbar(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
     update_active();
     if (cell == CELL_INFO) {
-        paint_info(node);
+        paint_info(target, prepare, node);
     } else if (cell >= CELL_SIZE && cell < CELL_SIZE + 3) {
         unsigned option = (unsigned)(cell - CELL_SIZE);
         if (resolve(RMGUI_STYLE_CLASS_CHOICE, rmgui_choice_states(&tb.size, option), &rs) == 0)
-            rmgui_choice_paint(&g.fb, &g.font, &rs, g.scale_percent, node->rect, node->clip, RMGUI_CHOICE_KIND_RADIO, SIZE_NAMES[option]);
+            showcase_rmgui_choice_paint(target, prepare, &g.font, &rs, g.scale_percent, node->rect, node->clip, RMGUI_CHOICE_KIND_RADIO, SIZE_NAMES[option]);
     } else if (cell == CELL_MINUS || cell == CELL_PLUS) {
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, tb.counts[cell - CELL_MINUS].states, &rs) == 0)
-            rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, cell == CELL_MINUS ? "-1" : "+1");
+            showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, cell == CELL_MINUS ? "-1" : "+1");
     } else {
-        desktop_paint(index, node);
+        desktop_paint(target, prepare, index, node);
     }
 }
 

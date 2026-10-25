@@ -41,6 +41,111 @@ static const limit_t VOCABULARY[] = {
     LIMIT(RMGUI_LAYOUT_NODE_KIND_COUNT), LIMIT(RMGUI_SKIN_TARGET_COUNT),
     LIMIT(RMGUI_SKIN_PART_COUNT), LIMIT(RMGUI_STYLE_ROLE_COUNT)};
 
+static const named_t DRAW_VALUES[] = {
+    NAMED(RMGUI_TARGET_OK), NAMED(RMGUI_TARGET_CAPACITY), NAMED(RMGUI_TARGET_REFUSED),
+    NAMED(RMGUI_TARGET_RESOURCE_CHANGED), NAMED(RMGUI_TARGET_STATE), NAMED(RMGUI_TARGET_INVALID),
+    NAMED(RMGUI_TARGET_CPU), NAMED(RMGUI_TARGET_RECORD),
+    NAMED(RMGUI_RESOURCE_PINNED_RGBA), NAMED(RMGUI_RESOURCE_PINNED_MASK),
+    NAMED(RMGUI_RESOURCE_SNAPSHOT_RGBA), NAMED(RMGUI_RESOURCE_GLYPH),
+    NAMED(RMGUI_RESOURCE_SUBSTREAM), NAMED(RMGUI_RESOURCE_CAPTURE_RGBA),
+    NAMED(RMGUI_CMD_REPLACE), NAMED(RMGUI_CMD_RECT), NAMED(RMGUI_CMD_PIXEL),
+    NAMED(RMGUI_CMD_HLINE), NAMED(RMGUI_CMD_VLINE), NAMED(RMGUI_CMD_OUTLINE),
+    NAMED(RMGUI_CMD_ROUNDED), NAMED(RMGUI_CMD_LINE), NAMED(RMGUI_CMD_VGRAD),
+    NAMED(RMGUI_CMD_AA_DISC), NAMED(RMGUI_CMD_AA_RING), NAMED(RMGUI_CMD_AA_LINE),
+    NAMED(RMGUI_CMD_AA_POLYGON), NAMED(RMGUI_CMD_BLIT), NAMED(RMGUI_CMD_BLIT_SCALED),
+    NAMED(RMGUI_CMD_BLIT_STRETCH), NAMED(RMGUI_CMD_BLIT_FILTERED),
+    NAMED(RMGUI_CMD_BLIT_MASKED), NAMED(RMGUI_CMD_BLIT_SHAPED), NAMED(RMGUI_CMD_NINE),
+    NAMED(RMGUI_CMD_TILE), NAMED(RMGUI_CMD_GLYPH), NAMED(RMGUI_CMD_LAYER),
+    NAMED(RMGUI_CMD_COMPOSITE), NAMED(RMGUI_CMD_GRADIENT_LINEAR),
+    NAMED(RMGUI_CMD_GRADIENT_RADIAL), NAMED(RMGUI_CMD_STROKE_ROUNDED),
+    NAMED(RMGUI_CMD_GLOW_ROUNDED), NAMED(RMGUI_CMD_FRAME_SHADOW),
+    NAMED(RMGUI_CMD_LAYER_SHADOW), NAMED(RMGUI_CMD_BACKDROP_RADIAL),
+    NAMED(RMGUI_CMD_BACKDROP_NOISE), NAMED(RMGUI_CMD_BACKDROP_TILE),
+    NAMED(RMGUI_CMD_EMBOSS), NAMED(RMGUI_CMD_PARTICLES), NAMED(RMGUI_CMD_MASK_FILL),
+    NAMED(RMGUI_CMD_INVERT), NAMED(RMGUI_CMD_CAPTURE), NAMED(RMGUI_CMD_COUNT)
+};
+
+static int draw_contract_probe(void)
+{
+    static struct {
+        rmgui_draw_command_t commands[16];
+        unsigned char payload[4096];
+        rmgui_draw_resource_t resources[8];
+        rmgui_draw_command_t child_commands[2];
+        unsigned char child_payload[64];
+        rmgui_draw_resource_t child_resources[1];
+        unsigned char source_pixels[16], output_pixels[16], expected_pixels[16], captured_pixels[4];
+        unsigned char coverage;
+    } storage;
+    rmgui_draw_stream_t stream = {
+        .commands = storage.commands, .command_capacity = 16,
+        .payload = storage.payload, .payload_capacity = sizeof storage.payload,
+        .resources = storage.resources, .resource_capacity = 8
+    };
+    rmgui_draw_stream_t child_stream = {
+        .commands = storage.child_commands, .command_capacity = 2,
+        .payload = storage.child_payload, .payload_capacity = sizeof storage.child_payload,
+        .resources = storage.child_resources, .resource_capacity = 1
+    };
+    rmgui_fb_t source = {2, 2, storage.source_pixels};
+    rmgui_fb_t output = {2, 2, storage.output_pixels};
+    rmgui_fb_t expected = {2, 2, storage.expected_pixels};
+    rmgui_fb_t captured = {1, 1, storage.captured_pixels};
+    rmgui_mask_t mask = {0};
+    rmgui_rect_t whole = {0, 0, 2, 2};
+    rmgui_target_t cpu = SHOW(rmgui_target_cpu)(&expected);
+    rmgui_target_t target = SHOW(rmgui_target_record)(&stream, 2, 2);
+    rmgui_target_t child = rmgui_target_record(&child_stream, 1, 1);
+    rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
+    unsigned char scratch[4];
+    rmgui_target_basic_args_t basic = {.color = {10, 30, 80, 255}};
+    uint32_t identity = 1;
+    int equal = 0;
+    storage.coverage = 255;
+    if (rmgui_mask_alloc(&mask, 1, 1) != 0)
+        goto done;
+    mask.coverage[0] = 255;
+    rmgui_fb_clear(&source, (rmgui_color_t){32, 64, 96, 255});
+    rmgui_draw_command_t *command = SHOW(rmgui_target_command)(&target, RMGUI_CMD_REPLACE);
+    if (command == NULL)
+        goto done;
+    command->rect = whole;
+    command->clip = whole;
+    memcpy(command->data, &basic, sizeof basic);
+    if (SHOW(rmgui_target_payload)(&target, &identity, sizeof identity, _Alignof(uint32_t)) == SIZE_MAX ||
+        SHOW(rmgui_target_source)(&target, &source, 1) == UINT32_MAX ||
+        SHOW(rmgui_target_mask)(&target, &mask) == UINT32_MAX ||
+        SHOW(rmgui_target_glyph)(&target, 1, 1, 1, &storage.coverage, 1, 1, 1, 0, 0) == UINT32_MAX ||
+        SHOW(rmgui_target_find_glyph)(&target, 1, 1, 1) == UINT32_MAX ||
+        SHOW(rmgui_font_prepare_to)(&g.font, &target, "A", 1, 14) != 0)
+        goto done;
+    rmgui_fb_clear_to(&cpu, basic.color);
+    rmgui_fb_blit_to(&cpu, &source, 0, 0);
+    rmgui_fb_blit_to(&target, &source, 0, 0);
+    SHOW(rmgui_capture_to)(&target, (rmgui_rect_t){0, 0, 1, 1}, &captured);
+    SHOW(rmgui_invert_to)(&target, whole, whole);
+    rmgui_invert_to(&cpu, whole, whole);
+    rmgui_draw_fill_rect_to(&child, (rmgui_rect_t){0, 0, 1, 1},
+        (rmgui_color_t){20, 40, 60, 255});
+    if (SHOW(rmgui_layer_composite_to)(&target, &child, (rmgui_rect_t){0, 0, 1, 1},
+        whole, &transform, NULL) != 0)
+        goto done;
+    rmgui_draw_fill_rect_to(&cpu, (rmgui_rect_t){0, 0, 1, 1},
+        (rmgui_color_t){20, 40, 60, 255});
+    if (SHOW(rmgui_target_finish)(&stream) == RMGUI_TARGET_OK &&
+        SHOW(rmgui_target_submit)(&stream, &output, scratch, sizeof scratch) == RMGUI_TARGET_OK)
+        equal = memcmp(output.pixels, expected.pixels, sizeof storage.output_pixels) == 0 &&
+            memcmp(captured.pixels, source.pixels, sizeof storage.captured_pixels) == 0;
+done:
+    SHOW(rmgui_target_discard)(&stream);
+    rmgui_target_discard(&child_stream);
+    rmgui_mask_free(&mask);
+    target = rmgui_target_record(&stream, 2, 2);
+    SHOW(rmgui_target_refuse)(&target, "ABOUT intentional unsupported-operation diagnostic");
+    equal &= rmgui_target_finish(&stream) == RMGUI_TARGET_REFUSED;
+    rmgui_target_discard(&stream);
+    return equal;
+}
 static struct {
     row_kind_t kind;
     int arg;
@@ -301,6 +406,10 @@ static int build_about(int parent)
     size_t panels[3];
     size_t census[RMGUI_STYLE_SECTION_COUNT] = {0};
 
+    int record_equal = draw_contract_probe();
+    for (size_t i = 0; i < NAMES_COUNT(DRAW_VALUES); ++i)
+        (void)exhibit(DRAW_VALUES[i].name);
+    (void)exhibit("RMGUI_TARGET_LAYER_DEPTH_MAX");
     row_count = 0;
     box_count = 0;
     if (add_box(parent, RMGUI_LAYOUT_NODE_KIND_VBOX, dpx(ROW_GAP), 0, &about) != 0 ||
@@ -310,7 +419,10 @@ static int build_about(int parent)
         add_vocabulary((int)panels[1]) != 0 ||
         add_census((int)panels[1], census) != 0 ||
         add_sections((int)panels[2], census) != 0 ||
-        add_springs((int)panels[0]) != 0)
+        add_springs((int)panels[0]) != 0 ||
+        add_row((int)panels[0], ROW_READOUT, 0, -1,
+            "Bounded RECORD: byte-equal=%d commands=%d scopes=%d", record_equal,
+            RMGUI_CMD_COUNT, RMGUI_TARGET_LAYER_DEPTH_MAX) != 0)
         return -1;
     return add_limits((int)about);
 }

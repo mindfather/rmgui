@@ -645,23 +645,26 @@ static void layout_leave(void)
 static void paint_pattern_into(rmgui_target_t *target, int prepare, rmgui_rect_t image, rmgui_rect_t clip)
 {
     if (prepare) return;
-    (void)target;
-
     rmgui_rect_t visible = rmgui_rect_intersect(
         rmgui_rect_intersect(image, clip),
         (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
-    int x, y;
-
     if (image.w <= 0 || image.h <= 0 || g.pattern.pixels == NULL)
         return;
-    for (y = visible.y; y < visible.y + visible.h; ++y) {
-        int sy = (int)((int64_t)(y - image.y) * g.pattern.height / image.h);
-        for (x = visible.x; x < visible.x + visible.w; ++x) {
-            int sx = (int)((int64_t)(x - image.x) * g.pattern.width / image.w);
+    for (int sy = 0; sy < g.pattern.height; ++sy) {
+        int top = image.y + (int)(((int64_t)sy * image.h + g.pattern.height - 1) / g.pattern.height);
+        int bottom = image.y + (int)(((int64_t)(sy + 1) * image.h + g.pattern.height - 1) / g.pattern.height);
+        if (bottom <= visible.y || top >= visible.y + visible.h)
+            continue;
+        for (int sx = 0; sx < g.pattern.width; ++sx) {
+            int left = image.x + (int)(((int64_t)sx * image.w + g.pattern.width - 1) / g.pattern.width);
+            int right = image.x + (int)(((int64_t)(sx + 1) * image.w + g.pattern.width - 1) / g.pattern.width);
+            rmgui_rect_t block = rmgui_rect_intersect(
+                (rmgui_rect_t){left, top, right - left, bottom - top}, visible);
             const unsigned char *p = &g.pattern.pixels[
                 ((size_t)sy * (size_t)g.pattern.width + (size_t)sx) * RMGUI_FB_BYTES_PER_PIXEL];
-            showcase_rmgui_fb_fill_rect(target, prepare, (rmgui_rect_t){x, y, 1, 1},
-                (rmgui_color_t){p[0], p[1], p[2], p[3]});
+            if (block.w > 0 && block.h > 0)
+                showcase_rmgui_fb_fill_rect(target, prepare, block,
+                    (rmgui_color_t){p[0], p[1], p[2], p[3]});
         }
     }
 }

@@ -148,6 +148,7 @@ static struct {
      * opacity) and the pulse button (glow mask). `direct` is never
      * allocated: whole-pixel offsets and the identity paint directly. */
     rmgui_layer_t card_layer, badge_layer, pulse_layer, direct;
+    rmgui_fb_t diagnostic[2];
     rmgui_button_t buttons[CELL_BUTTON_COUNT];
     rmgui_button_t card_button;
     rmgui_motion_tween_t pop, score, flash;
@@ -398,6 +399,8 @@ static void leave_motion(void)
     SHOW(rmgui_layer_free)(&mo.card_layer);
     SHOW(rmgui_layer_free)(&mo.badge_layer);
     SHOW(rmgui_layer_free)(&mo.pulse_layer);
+    rmgui_fb_free(&mo.diagnostic[0]);
+    rmgui_fb_free(&mo.diagnostic[1]);
     memset(&mo, 0, sizeof mo);
 }
 
@@ -784,28 +787,80 @@ static rmgui_style_states_t button_states(int cell)
     return (rmgui_style_states_t)states;
 }
 
-static uint32_t fnv1a_rect(rmgui_target_t *target, int prepare, rmgui_rect_t r)
+static uint32_t fnv1a_rect(const rmgui_fb_t *fixture)
 {
-    if (prepare) return 0;
-    if (target->kind != RMGUI_TARGET_CPU) {
-        rmgui_target_refuse(target, "showcase.fnv1a_rect.framebuffer_pixels");
-        return 0;
-    }
-
-    rmgui_rect_t in = rmgui_rect_intersect(r, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     uint32_t hash = 2166136261u;
-    int y;
+    size_t count = (size_t)fixture->width * (size_t)fixture->height * RMGUI_FB_BYTES_PER_PIXEL;
+    for (size_t i = 0; i < count; ++i)
+        hash = (hash ^ fixture->pixels[i]) * 16777619u;
+    return hash;
+}
 
-    for (y = in.y; y < in.y + in.h; ++y) {
-        const uint8_t *row = g.fb.pixels + ((size_t)y * (size_t)g.fb.width + (size_t)in.x) *
-                                               RMGUI_FB_BYTES_PER_PIXEL;
-        size_t i;
-        for (i = 0; i < (size_t)in.w * RMGUI_FB_BYTES_PER_PIXEL; ++i) {
-            hash ^= row[i];
-            hash *= 16777619u;
-        }
+static uint32_t fnv1a_frame_rect(const rmgui_fb_t *frame, rmgui_rect_t rect)
+{
+    rmgui_rect_t in = rmgui_rect_intersect(rect, (rmgui_rect_t){0, 0, frame->width, frame->height});
+    uint32_t hash = 2166136261u;
+    for (int y = in.y; y < in.y + in.h; ++y) {
+        const uint8_t *row = frame->pixels +
+            ((size_t)y * (size_t)frame->width + (size_t)in.x) * RMGUI_FB_BYTES_PER_PIXEL;
+        for (size_t i = 0; i < (size_t)in.w * RMGUI_FB_BYTES_PER_PIXEL; ++i)
+            hash = (hash ^ row[i]) * 16777619u;
     }
     return hash;
+}
+
+static void fixture_background(rmgui_fb_t *fixture, rmgui_rect_t original)
+{
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t clip = {0, 0, fixture->width, fixture->height};
+    rmgui_fb_clear(fixture, backdrop(&g.style));
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0)
+        (void)rmgui_skin_paint(fixture, &rs, RMGUI_SKIN_TARGET_BACKDROP,
+            RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+            (rmgui_rect_t){-original.x, -original.y, g.fb.width, g.fb.height}, clip,
+            rs.skin_origin_x - original.x, rs.skin_origin_y - original.y);
+}
+
+static int paint_layer_button(rmgui_target_t *target, int prepare, rmgui_layer_t *layer,
+    rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_layer_transform_t *transform,
+    const rmgui_layer_shadow_t *shadow, const rmgui_style_resolved_t *rs, const char *label)
+{
+    if (prepare) {
+        showcase_rmgui_button_paint(target, prepare, &g.font, rs, rect, clip, label);
+        return 0;
+    }
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        if (show_scope_begin(target, rect, clip, transform, shadow) != 0)
+            return -1;
+        showcase_rmgui_button_paint(target, 0, &g.font, rs, rect, clip, label);
+        show_scope_end(target);
+    } else {
+        rmgui_layer_target_t out;
+        if (rmgui_layer_begin(layer, target->destination.cpu, rect, clip, transform, shadow, &out) != 0)
+            return -1;
+        rmgui_button_paint(out.fb, &g.font, rs, out.rect, out.clip, label);
+        rmgui_layer_end(layer);
+    }
+    return 0;
+}
+
+static uint32_t shake_fixture(const rmgui_layout_snapshot_node_t *node,
+    const rmgui_style_resolved_t *style, const char *label, const rmgui_element_motion_t *motion)
+{
+    rmgui_rect_t local = {0, 0, node->rect.w, node->rect.h};
+    rmgui_fb_t *fixture = &mo.diagnostic[0];
+    if (rmgui_fb_resize(fixture, local.w, local.h) != 0)
+        return 0;
+    rmgui_target_t target = rmgui_target_cpu(fixture);
+    rmgui_style_resolved_t rs = *style;
+    rmgui_layer_transform_t transform;
+    rmgui_layer_shadow_t shadow;
+    fixture_background(fixture, node->rect);
+    rs.skin_origin_x -= node->rect.x;
+    rs.skin_origin_y -= node->rect.y;
+    (void)element_visual(motion, &transform, &shadow);
+    (void)paint_layer_button(&target, 0, &mo.direct, local, local, &transform, NULL, &rs, label);
+    return fnv1a_rect(fixture);
 }
 
 /* A button moved by its driver's whole-pixel shake: the direct path, no
@@ -816,29 +871,23 @@ static void paint_shaken(rmgui_target_t *target, int prepare, const rmgui_layout
 {
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
-    rmgui_layer_target_t out;
+    (void)prepare;
 
     (void)element_visual(m, &t, &shadow);
-    if (((void)SHOW(rmgui_layer_begin), showcase_rmgui_layer_begin)(&mo.direct, target, prepare, node->rect, node->clip, &t, NULL, &out) != 0)
-        return;
-    rmgui_button_paint(out.fb, &g.font, rs, out.rect, out.clip, label);
-    SHOW(rmgui_layer_end)(&mo.direct);
+    (void)paint_layer_button(target, prepare, &mo.direct, node->rect, node->clip, &t, NULL, rs, label);
 }
 
 /* The pulse's face and ADD glow follow the styled hover colour and blur. */
 static void paint_pulse(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, rmgui_style_resolved_t *rs)
 {
     rmgui_layer_shadow_t glow;
-    rmgui_layer_target_t out;
+    (void)prepare;
 
     pulse_glow(&glow);
     rs->background = pulse_face(rs->background);
     /* The glow spills past the button's row, inside the page body. */
-    if (showcase_rmgui_layer_begin(&mo.pulse_layer, target, prepare, node->rect, body_clip(), &IDENTITY,
-                          glow.color.a > 0 ? &glow : NULL, &out) != 0)
-        return;
-    rmgui_button_paint(out.fb, &g.font, rs, out.rect, out.clip, BUTTON_LABELS[CELL_PULSE]);
-    rmgui_layer_end(&mo.pulse_layer);
+    (void)paint_layer_button(target, prepare, &mo.pulse_layer, node->rect, body_clip(), &IDENTITY,
+        glow.color.a > 0 ? &glow : NULL, rs, BUTTON_LABELS[CELL_PULSE]);
 }
 
 static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
@@ -850,7 +899,10 @@ static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout
     switch (cell) {
     case CELL_SHAKE:
         paint_shaken(target, prepare, node, &rs, BUTTON_LABELS[cell], &mo.shake_motion);
-        mo.shake_digest = fnv1a_rect(target, prepare, node->rect);
+        if (target->kind == RMGUI_TARGET_CPU)
+            mo.shake_digest = fnv1a_frame_rect(target->destination.cpu, node->rect);
+        else if (prepare)
+            mo.shake_digest = shake_fixture(node, &rs, BUTTON_LABELS[cell], &mo.shake_motion);
         break;
     case CELL_LOCKED:
         paint_shaken(target, prepare, node, &rs, BUTTON_LABELS[cell], &mo.locked_motion);
@@ -869,7 +921,6 @@ static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout
 static void paint_badge(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_layer_transform_t t = IDENTITY;
-    rmgui_layer_target_t out;
     rmgui_style_resolved_t rs;
     int32_t scale = pop_scale();
 
@@ -880,10 +931,7 @@ static void paint_badge(rmgui_target_t *target, int prepare, const rmgui_layout_
     rs.text = g.style.colors.background;
     t.scale_x_q16 = t.scale_y_q16 = scale;
     t.opacity = (uint8_t)pop_opacity();
-    if (showcase_rmgui_layer_begin(&mo.badge_layer, target, prepare, node->rect, body_clip(), &t, NULL, &out) != 0)
-        return;
-    rmgui_button_paint(out.fb, &g.font, &rs, out.rect, out.clip, BADGE_LABEL);
-    rmgui_layer_end(&mo.badge_layer);
+    (void)paint_layer_button(target, prepare, &mo.badge_layer, node->rect, body_clip(), &t, NULL, &rs, BADGE_LABEL);
 }
 
 static void paint_slot(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
@@ -910,9 +958,7 @@ static void paint_slot(rmgui_target_t *target, int prepare, const rmgui_layout_s
 static void paint_identity(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
-    rmgui_layer_target_t out;
     rmgui_rect_t plain;
-    int y;
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
@@ -922,21 +968,49 @@ static void paint_identity(rmgui_target_t *target, int prepare, const rmgui_layo
     }
     if (rect_inside(node->rect, node->clip))
         (void)exhibit("RMGUI_LAYER_IDENTITY");
-    if (showcase_rmgui_layer_begin(&mo.direct, target, prepare, node->rect, node->clip, &IDENTITY, NULL, &out) != 0)
+    if (paint_layer_button(target, prepare, &mo.direct, node->rect, node->clip,
+        &IDENTITY, NULL, &rs, IDENTITY_LABEL) != 0)
         return;
-    rmgui_button_paint(out.fb, &g.font, &rs, out.rect, out.clip, IDENTITY_LABEL);
-    rmgui_layer_end(&mo.direct);
+    if (!prepare && target->kind == RMGUI_TARGET_RECORD)
+        return;
     plain = cell_rect(CELL_IDENTITY_PLAIN);
-    mo.identity_equal = plain.w == node->rect.w && plain.h == node->rect.h &&
-                        rect_inside(plain, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) &&
-                        rect_inside(node->rect, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
-    for (y = 0; mo.identity_equal && y < plain.h; ++y) {
-        size_t row = (size_t)g.fb.width * RMGUI_FB_BYTES_PER_PIXEL;
-        const uint8_t *a = g.fb.pixels + (size_t)(plain.y + y) * row +
-                           (size_t)plain.x * RMGUI_FB_BYTES_PER_PIXEL;
-        const uint8_t *b = g.fb.pixels + (size_t)(node->rect.y + y) * row +
-                           (size_t)node->rect.x * RMGUI_FB_BYTES_PER_PIXEL;
-        mo.identity_equal = memcmp(a, b, (size_t)plain.w * RMGUI_FB_BYTES_PER_PIXEL) == 0;
+    if (target->kind == RMGUI_TARGET_CPU) {
+        const rmgui_fb_t *frame = target->destination.cpu;
+        rmgui_rect_t bounds = {0, 0, frame->width, frame->height};
+        mo.identity_equal = plain.w == node->rect.w && plain.h == node->rect.h &&
+            rect_inside(plain, bounds) && rect_inside(node->rect, bounds);
+        for (int y = 0; mo.identity_equal && y < plain.h; ++y) {
+            size_t row = (size_t)frame->width * RMGUI_FB_BYTES_PER_PIXEL;
+            const uint8_t *a = frame->pixels + (size_t)(plain.y + y) * row +
+                (size_t)plain.x * RMGUI_FB_BYTES_PER_PIXEL;
+            const uint8_t *b = frame->pixels + (size_t)(node->rect.y + y) * row +
+                (size_t)node->rect.x * RMGUI_FB_BYTES_PER_PIXEL;
+            mo.identity_equal = memcmp(a, b, (size_t)plain.w * RMGUI_FB_BYTES_PER_PIXEL) == 0;
+        }
+        return;
+    }
+    mo.identity_equal = plain.w == node->rect.w && plain.h == node->rect.h;
+    if (mo.identity_equal && plain.w > 0 && plain.h > 0) {
+        size_t bytes = (size_t)plain.w * (size_t)plain.h * RMGUI_FB_BYTES_PER_PIXEL;
+        rmgui_fb_t *direct = &mo.diagnostic[0], *layered = &mo.diagnostic[1];
+        if (rmgui_fb_resize(direct, plain.w, plain.h) != 0 ||
+            rmgui_fb_resize(layered, plain.w, plain.h) != 0) {
+            mo.identity_equal = 0;
+            return;
+        }
+        rmgui_rect_t local = {0, 0, plain.w, plain.h};
+        rmgui_target_t cpu = rmgui_target_cpu(layered);
+        rmgui_style_resolved_t direct_style = rs, layer_style = rs;
+        fixture_background(direct, plain);
+        fixture_background(layered, node->rect);
+        direct_style.skin_origin_x -= plain.x;
+        direct_style.skin_origin_y -= plain.y;
+        layer_style.skin_origin_x -= node->rect.x;
+        layer_style.skin_origin_y -= node->rect.y;
+        rmgui_button_paint(direct, &g.font, &direct_style, local, local, IDENTITY_LABEL);
+        (void)paint_layer_button(&cpu, 0, &mo.direct, local, local,
+            &IDENTITY, NULL, &layer_style, IDENTITY_LABEL);
+        mo.identity_equal = memcmp(direct->pixels, layered->pixels, bytes) == 0;
     }
 }
 
@@ -957,7 +1031,6 @@ static void paint_card(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
 {
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
-    rmgui_layer_target_t out;
     rmgui_style_resolved_t rs;
     rmgui_rect_t r = cell_rect(CELL_CARD);
     unsigned states = mo.card_button.states;
@@ -970,10 +1043,9 @@ static void paint_card(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)states, &rs) != 0)
         return;
     casts = card_transform(r, &t, &shadow);
-    if (showcase_rmgui_layer_begin(&mo.card_layer, target, prepare, r, clip, &t, casts ? &shadow : NULL, &out) != 0)
+    if (paint_layer_button(target, prepare, &mo.card_layer, r, clip, &t,
+        casts ? &shadow : NULL, &rs, CARD_LABEL) != 0)
         return;
-    rmgui_button_paint(out.fb, &g.font, &rs, out.rect, out.clip, CARD_LABEL);
-    rmgui_layer_end(&mo.card_layer);
     if (mo.show_bounds) {
         rmgui_rect_t b = card_bounds(r);
         if (rect_inside(b, clip))

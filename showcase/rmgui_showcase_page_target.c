@@ -924,8 +924,20 @@ static void paint_users(rmgui_target_t *target, int prepare, const rmgui_layout_
     rmgui_layer_target_t out;
 
     users_transform(node->rect, &t);
-    if (((void)SHOW(rmgui_layer_begin), showcase_rmgui_layer_begin)(&tg.layer, target, prepare, node->rect, body_clip(), &t, NULL, &out) != 0) {
+    if (prepare) {
         paint_users_window(target, prepare, &g.fb, node->rect, node->clip);
+        return;
+    }
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        if (show_scope_begin(target, node->rect, body_clip(), &t, NULL) != 0)
+            return;
+        paint_users_window(target, 0, NULL, node->rect, node->clip);
+        show_scope_end(target);
+        return;
+    }
+    if (SHOW(rmgui_layer_begin)(&tg.layer, target->destination.cpu, node->rect,
+        body_clip(), &t, NULL, &out) != 0) {
+        paint_users_window(target, 0, target->destination.cpu, node->rect, node->clip);
         return;
     }
     paint_users_window(NULL, 0, out.fb, out.rect, out.clip);
@@ -951,9 +963,17 @@ static void paint_pieces(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
                       (int64_t)dpx(PIECE_GRAVITY) * RMGUI_MOTION_ONE * age * age / 2000000);
         t.rotation_turns_q16 = (int32_t)((int64_t)p->spin_q16 * age / 1000);
         t.opacity = (uint8_t)(255 - SHOW(rmgui_motion_mix)(0, 255, fade));
-        (void)((void)SHOW(rmgui_layer_composite), showcase_rmgui_layer_composite)(&tg.pieces_layer, target, prepare, &tg.piece_fb[i],
-                                          (rmgui_rect_t){p->home_x, p->home_y, p->w, p->h},
-                                          clip, &t, NULL);
+        rmgui_rect_t rect = {p->home_x, p->home_y, p->w, p->h};
+        if (prepare)
+            continue;
+        if (target->kind == RMGUI_TARGET_RECORD) {
+            if (show_scope_surface_begin(target, rect, clip, &t, NULL) != 0)
+                return;
+            showcase_rmgui_fb_blit(target, 0, &tg.piece_fb[i], rect.x, rect.y);
+            show_scope_end(target);
+        } else
+            (void)SHOW(rmgui_layer_composite)(&tg.pieces_layer, target->destination.cpu,
+                &tg.piece_fb[i], rect, clip, &t, NULL);
     }
 }
 
