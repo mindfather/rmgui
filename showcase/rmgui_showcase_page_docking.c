@@ -1310,7 +1310,7 @@ static void paint_group(rmgui_target_t *target, int prepare, const rmgui_dock_no
     if (p < 0)
         return;
     if (pane_of(grp, id, &pane) == 0) {
-        if (g.skin != 0)
+        if (g.skin != 0 && grp->floating)
             showcase_rmgui_window_frame_paint_shadow(target, prepare, &pane.rs, &pane.w, clip);
         showcase_rmgui_window_frame_paint(target, prepare, &g.font, &pane.rs, &pane.w, clip,
                                  grp->count == 1 ? PANEL[p].title : NULL, NULL);
@@ -1358,10 +1358,7 @@ static void paint_canvas(rmgui_target_t *target, int prepare, const rmgui_layout
     rmgui_rect_t clip = rmgui_rect_intersect(node->clip, dk.canvas);
     int i, k;
 
-    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
-                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
-                             dk.canvas, clip) != 1)
-        fill(target, prepare, dk.canvas, clip, opaque(g.style.colors.background));
+    fill(target, prepare, dk.canvas, clip, opaque(g.style.colors.background));
     for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (!n->used || n->floating)

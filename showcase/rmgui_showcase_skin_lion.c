@@ -243,8 +243,7 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                 if (e->states & GP) v = v * 3 / 4;
                 if (e->states & GH) v += 22;
                 if (e->states & GD) v = 195 + v / 5;
-                if (inner < 128 && !(e->target == RMGUI_SKIN_TARGET_LIST_ROW &&
-                    !(e->states & (GS | GH | GP | GF))))
+                if (inner < 128)
                     v = e->states & (GF | GH) ? 0 : 28;
                 if ((e->states & (GH | GF)) && inner >= 128 &&
                     cover(x - 2 * bw, y - 2 * bw, r.w - 4 * bw, r.h - 4 * bw,

@@ -1145,11 +1145,7 @@ static int role_scene_surface(int page, int scene, const paint_query_t *q)
         if (scene == 2 && g.roles[node].role == ROLE_CHOICE_OPTION &&
             g.roles[node].cell == CHOICE_SKIN && same_rect(q->dst, r)) return 1;
         if (scene == 1 && g.roles[node].role == ROLE_SETTINGS &&
-            q->target == RMGUI_SKIN_TARGET_PANEL &&
-            q->dst.w >= r.w - 16 && q->dst.h >= r.h - 64 &&
-            q->dst.x >= r.x && q->dst.y >= r.y &&
-            q->dst.x + q->dst.w <= r.x + r.w &&
-            q->dst.y + q->dst.h <= r.y + r.h) return 1;
+            q->target == RMGUI_SKIN_TARGET_WINDOW && same_rect(q->dst, r)) return 1;
     }
     return 0;
 }
@@ -1188,11 +1184,14 @@ static int surface_scene_roles(void)
                 for (query = 0; query < query_count; ++query) {
                     const paint_query_t *q = &queries[query];
                     const uint8_t *p;
-                    int x = q->dst.x + 6, y = q->dst.y + q->dst.h / 2;
-                    if (!q->sheet || q->part != RMGUI_SKIN_PART_FACE || q->states != 0 ||
-                        (q->target != RMGUI_SKIN_TARGET_PANEL &&
-                         q->target != RMGUI_SKIN_TARGET_CONTEXT_MENU &&
-                         q->target != RMGUI_SKIN_TARGET_LIST_ROW) ||
+                    int settings = scenes[scene].page == 0 && scenes[scene].scene == 1 &&
+                        q->target == RMGUI_SKIN_TARGET_WINDOW;
+                    int x = q->dst.x + (settings ? 8 : 6), y = q->dst.y + q->dst.h / 2;
+                    if (!q->sheet || q->part != RMGUI_SKIN_PART_FACE ||
+                        (!settings && (q->states != 0 ||
+                         (q->target != RMGUI_SKIN_TARGET_PANEL &&
+                          q->target != RMGUI_SKIN_TARGET_CONTEXT_MENU &&
+                          q->target != RMGUI_SKIN_TARGET_LIST_ROW))) ||
                         q->dst.w < 20 || q->dst.h < 16 ||
                         !inside(q->rect, x, y) ||
                         !role_scene_surface(scenes[scene].page, scenes[scene].scene, q)) continue;
@@ -1410,9 +1409,11 @@ static int coverage(const char *out)
                          * Its lookup remains required; only visible chrome is compared. */
                         if (samples > 0) require(changed > 0, name, "visible non-text chrome equals none");
                     }
-                    require(snprintf(path, sizeof path, "%s/%s-%s-p%d-%s.ppm", out, styles[s], schemes[scheme], page, mode) < (int)sizeof path,
-                            "coverage", "path too long");
-                    require(ppm(path, &styled, 1) == 0, "coverage", "screenshot write failed");
+                    if (out != NULL) {
+                        require(snprintf(path, sizeof path, "%s/%s-%s-p%d-%s.ppm", out, styles[s], schemes[scheme], page, mode) < (int)sizeof path,
+                                "coverage", "path too long");
+                        require(ppm(path, &styled, 1) == 0, "coverage", "screenshot write failed");
+                    }
                     rmgui_fb_free(&plain); rmgui_fb_free(&styled);
                     rmgui_showcase_shutdown();
                 }
@@ -1426,9 +1427,11 @@ static int coverage(const char *out)
     for (s = 0; s <= STYLES; ++s)
         for (c = 0; c < CELLS; ++c)
             require(seen[s][c] != 0, "screenshot-contact", "named primitive crop was never painted");
-    require(snprintf(contact_path, sizeof contact_path, "%s/primitive-screenshots-4x.ppm", out) < (int)sizeof contact_path,
-            "screenshot-contact", "path too long");
-    require(ppm(contact_path, &contact, 4) == 0, "screenshot-contact", "4x contact sheet write failed");
+    if (out != NULL) {
+        require(snprintf(contact_path, sizeof contact_path, "%s/primitive-screenshots-4x.ppm", out) < (int)sizeof contact_path,
+                "screenshot-contact", "path too long");
+        require(ppm(contact_path, &contact, 4) == 0, "screenshot-contact", "4x contact sheet write failed");
+    }
     rmgui_fb_free(&contact);
     return errors != 0;
 }
@@ -1638,12 +1641,16 @@ int main(int argc, char **argv)
         return errors != 0;
     }
     if (argc == 1) {
+        const char *tmp = getenv("TMPDIR");
+        char out[1024];
+        int length = snprintf(out, sizeof out, "%s/SkinStyles", tmp != NULL ? tmp : "/tmp");
+        if (length < 0 || length >= (int)sizeof out) return 1;
         if (surface_roles() != 0 || surface_scene_roles() != 0) return 1;
-        if (mkdir("/tmp/SkinStyles", 0700) != 0 && errno != EEXIST) return 1;
-        if (art("/tmp/SkinStyles") != 0) return 1;
+        if (mkdir(out, 0700) != 0 && errno != EEXIST) return 1;
+        if (art(out) != 0) return 1;
         if (pairing() != 0) return 1;
         if (taskbar_unplated() != 0) return 1;
-        return coverage("/tmp/SkinStyles");
+        return coverage(NULL);
     }
     if (argc == 2 && strcmp(argv[1], "inventory") == 0) return inventory();
     if (argc == 2 && strcmp(argv[1], "pairing") == 0) return pairing();

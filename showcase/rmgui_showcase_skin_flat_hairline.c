@@ -32,7 +32,9 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
         (e->target == RMGUI_SKIN_TARGET_LIST_ROW &&
          ((e->states & GD) || !(e->states & (GS | GH | GP))))) {
-        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
+        sk_role_ramp(e, e->target == RMGUI_SKIN_TARGET_PANEL ?
+                     RMGUI_STYLE_ROLE_BORDER_STRONG : RMGUI_STYLE_ROLE_BORDER,
+                     RMGUI_STYLE_ROLE_BACKGROUND);
         return;
     }
     if (e->target == RMGUI_SKIN_TARGET_DROPDOWN)

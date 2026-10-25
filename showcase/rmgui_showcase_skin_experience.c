@@ -206,9 +206,9 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             if (lx < 1) value = 145;
             if (lx >= 6) alpha = 0;
         } else if (flat) {
-            value = outline ? 0 : bevel ? 128 : 255;
-            if (e->target == RMGUI_SKIN_TARGET_LIST_ROW && !(e->states & (GS | GH | GF)))
-                value = bevel ? 128 : 255;
+            value = outline ?
+                (e->target == RMGUI_SKIN_TARGET_LIST_ROW && (e->states & (GS | GH | GF)) ? 0 : 96) :
+                bevel ? 128 : 255;
         } else {
             if (well) value = e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ?
                 (bevel ? 128 : 255) : bevel ? 112 + y * 16 / r.h : 228 + y * 27 / r.h;
