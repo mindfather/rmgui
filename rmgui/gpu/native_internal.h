@@ -1,0 +1,186 @@
+#ifndef RMGUI_NATIVE_INTERNAL_H
+#define RMGUI_NATIVE_INTERNAL_H
+#include "native_resources.h"
+#include <stddef.h>
+
+/* Fixed ABI between native families, not an installed/public ABI. Encoders
+ * borrow validated streams and maps only until consume/cancel. They allocate
+ * nothing, never mutate input, never reorder painter order and never issue sg
+ * work. Preflight must declare every instance/parameter/mesh/pass dependency;
+ * encode cannot exceed those capacities. Only frame/backend submit sg work.
+ * An object owns its store, buffers, arrays and family state independently of
+ * every other renderer. No module may retain ephemeral stream pointers after
+ * cancel/consume. Object use is serialized on the host sg thread. */
+typedef struct {
+    float rect[4], clip[4], uv[4];
+    uint32_t tint, flags;
+    float p0[4], p1[4];
+    uint32_t resource, parameter;
+} rmgui__native_instance_t;
+_Static_assert(sizeof(rmgui__native_instance_t) == 96, "native instance is 96 bytes");
+_Static_assert(_Alignof(rmgui__native_instance_t) == _Alignof(float), "native instance alignment");
+_Static_assert(offsetof(rmgui__native_instance_t, p0) == 56, "native p0 offset");
+_Static_assert(offsetof(rmgui__native_instance_t, resource) == 88, "native resource offset");
+
+typedef enum {
+    RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_PROGRAM_PAINT,
+    RMGUI_NATIVE_PROGRAM_POLYGON, RMGUI_NATIVE_PROGRAM_BLUR,
+    RMGUI_NATIVE_PROGRAM_COPY, RMGUI_NATIVE_PROGRAM_COUNT
+} rmgui__native_program_t;
+typedef enum {
+    RMGUI_NATIVE_BLEND_REPLACE, RMGUI_NATIVE_BLEND_OVER,
+    RMGUI_NATIVE_BLEND_ADD, RMGUI_NATIVE_BLEND_PREMULTIPLIED,
+    RMGUI_NATIVE_BLEND_INVERT
+} rmgui__native_blend_t;
+typedef enum { RMGUI_NATIVE_NEAREST, RMGUI_NATIVE_LINEAR,
+    RMGUI_NATIVE_LINEAR_MIPMAP } rmgui__native_sampler_t;
+/* flags low byte is family kind, next byte blend, next byte sampler;
+ * high byte is family-specific. Color packs R in bits 0..7 through A 24..31.
+ * p0/p1 and parameter rows are family-tagged, never interpreted by the store. */
+enum { RMGUI_NATIVE_KIND_MASK = 255, RMGUI_NATIVE_BLEND_SHIFT = 8,
+    RMGUI_NATIVE_SAMPLER_SHIFT = 16, RMGUI_NATIVE_FAMILY_SHIFT = 24 };
+/* Compact polygon stream, device position + analytic fringe coverage. */
+typedef struct { float x, y, coverage; uint32_t tint; } rmgui__native_vertex_t;
+/* Clip and instance opacity are NOT run-key fields. target is a frame-local
+ * surface slot; INVALID means the host/root attachment selected by backend.
+ * Source/mask never alias the active attachment. Glyph binding is independent
+ * of source/mask and fixed for the frame. Only adjacent equal keys may merge. */
+typedef struct {
+    rmgui__native_program_t program;
+    rmgui__native_blend_t blend;
+    rmgui__gpu_slot_id target, source, mask;
+    rmgui__native_sampler_t sampler, mask_sampler;
+    rmgui_native_alpha_t alpha;
+} rmgui__native_run_key_t;
+typedef struct {
+    rmgui__native_run_key_t key;
+    size_t first, count, first_index, index_count;
+    uint32_t class_mask;
+} rmgui__native_run_t;
+typedef enum {
+    RMGUI_NATIVE_PASS_UI, RMGUI_NATIVE_PASS_LAYER, RMGUI_NATIVE_PASS_COPY,
+    RMGUI_NATIVE_PASS_DOWNSAMPLE, RMGUI_NATIVE_PASS_BLUR_H,
+    RMGUI_NATIVE_PASS_BLUR_V, RMGUI_NATIVE_PASS_CAPTURE
+} rmgui__native_pass_kind_t;
+typedef enum { RMGUI_NATIVE_DEP_SOURCE, RMGUI_NATIVE_DEP_ORDERED_DESTINATION,
+    RMGUI_NATIVE_DEP_CPU_CAPTURE } rmgui__native_dependency_kind_t;
+/* source epoch is writer sequence in this scope, not a global frame counter.
+ * Ordered dependencies execute after preceding writes and before following
+ * runs. ROI includes declared support/apron; output is independently bounded.
+ * No implicit access to a parent of an isolated layer is permitted. */
+typedef struct {
+    rmgui__native_dependency_kind_t kind;
+    rmgui__native_pass_kind_t pass;
+    rmgui__gpu_slot_id source, destination;
+    rmgui_rect_t source_region, output_region;
+    uint32_t scope, source_epoch;
+    size_t after_run, parameter;
+    const rmgui_fb_t *capture;
+} rmgui__native_dependency_t;
+typedef struct {
+    rmgui__native_pass_kind_t kind;
+    rmgui__gpu_slot_id target;
+    rmgui_rect_t region;
+    size_t first_run, run_count, first_dependency, dependency_count;
+    uint32_t scope;
+    int width, height, load;
+} rmgui__native_pass_t;
+/* Bounded writer is object-owned. Preflight uses count-only reservations;
+ * encode resets counts and writes exactly the declared prefix. Reservation
+ * failure changes no count and returns STORAGE_EXHAUSTED. Returned pointers
+ * live until cancel/consume, cannot be retained by a family beyond that frame. */
+typedef struct {
+    rmgui__native_instance_t *instances;
+    rmgui__native_vertex_t *vertices;
+    uint32_t *indices;
+    float (*parameters)[4];
+    rmgui__native_run_t *runs;
+    rmgui__native_pass_t *passes;
+    rmgui__native_dependency_t *dependencies;
+    size_t instance_count, vertex_count, index_count, parameter_count;
+    size_t run_count, pass_count, dependency_count;
+    size_t instance_capacity, vertex_capacity, index_capacity, parameter_capacity;
+    size_t run_capacity, pass_capacity, dependency_capacity;
+    int counting;
+} rmgui__native_writer_t;
+/* One command context. resource_map[command resource] is a frame-local store
+ * slot, except glyph entries which are placement indices for glyph_rect().
+ * SUBSTREAM maps to the isolated surface reserved for that resource. */
+typedef struct {
+    rmgui_native_t *native;
+    rmgui__gpu_store_t *store;
+    rmgui__native_writer_t *writer;
+    const rmgui_draw_stream_t *stream;
+    const rmgui_draw_command_t *command;
+    const rmgui__gpu_slot_id *resource_map;
+    size_t command_index;
+    uint32_t scope, epoch;
+    rmgui__gpu_slot_id target;
+    int width, height;
+} rmgui__native_context_t;
+typedef rmgui_replay_result_t (*rmgui__native_command_fn)(rmgui__native_context_t *);
+typedef struct {
+    const char *name;
+    rmgui__native_command_fn preflight, encode;
+} rmgui__native_op_hooks_t;
+/* Closed indexed table. Slots 40..42 reserve ellipse/image blur/backdrop blur;
+ * recorder values are appended by their owning slices, not by this header.
+ * Every slot is non-NULL; missing families explicitly REFUSE in preflight. */
+extern const rmgui__native_op_hooks_t rmgui__native_op_table[RMGUI_NATIVE_OPCODE_CAPACITY];
+rmgui_replay_result_t rmgui__native_unimplemented(rmgui__native_context_t *context);
+#define RMGUI_NATIVE_DECLARE_FAMILY(name) \
+    rmgui_replay_result_t rmgui__native_##name##_preflight(rmgui__native_context_t *); \
+    rmgui_replay_result_t rmgui__native_##name##_encode(rmgui__native_context_t *)
+RMGUI_NATIVE_DECLARE_FAMILY(solid);
+RMGUI_NATIVE_DECLARE_FAMILY(text);
+RMGUI_NATIVE_DECLARE_FAMILY(image);
+RMGUI_NATIVE_DECLARE_FAMILY(gradient);
+RMGUI_NATIVE_DECLARE_FAMILY(geometry);
+RMGUI_NATIVE_DECLARE_FAMILY(effects);
+RMGUI_NATIVE_DECLARE_FAMILY(layer);
+RMGUI_NATIVE_DECLARE_FAMILY(blur);
+#undef RMGUI_NATIVE_DECLARE_FAMILY
+rmgui_replay_result_t rmgui__native_write_instances(rmgui__native_writer_t *,
+    size_t count, rmgui__native_instance_t **out);
+rmgui_replay_result_t rmgui__native_write_vertices(rmgui__native_writer_t *,
+    size_t count, rmgui__native_vertex_t **out);
+rmgui_replay_result_t rmgui__native_write_indices(rmgui__native_writer_t *,
+    size_t count, uint32_t **out);
+rmgui_replay_result_t rmgui__native_write_parameters(rmgui__native_writer_t *,
+    size_t count, float (**out)[4]);
+rmgui_replay_result_t rmgui__native_write_run(rmgui__native_writer_t *,
+    const rmgui__native_run_t *run);
+rmgui_replay_result_t rmgui__native_write_pass(rmgui__native_writer_t *,
+    const rmgui__native_pass_t *pass);
+rmgui_replay_result_t rmgui__native_enqueue_dependency(rmgui__native_context_t *,
+    const rmgui__native_dependency_t *dependency);
+/* B owns frame/batch/backend definitions. Create/release outside passes;
+ * frame preflight/encode are CPU-only; prepare submits the scheduled dependency
+ * passes and uploads; consume is infallible after the core revalidation guard. */
+rmgui_replay_result_t rmgui__native_backend_create(rmgui_native_t *);
+void rmgui__native_backend_release(rmgui_native_t *);
+rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *);
+void rmgui__native_frame_consume(rmgui_native_t *);
+/* Only core allocates this object's fixed arrays. Backend/families may keep
+ * create-time handles in backend_state/family_state; core never interprets
+ * them. Ownership must be released by backend before store/core destruction. */
+struct rmgui_native {
+    rmgui_native_desc_t desc;
+    rmgui_native_prepare_desc_t frame;
+    rmgui__gpu_store_t *store;
+    rmgui__native_writer_t writer;
+    rmgui__gpu_slot_id *resource_map;
+    size_t map_count;
+    rmgui_draw_stream_t *stream;
+    rmgui_rect_t damage;
+    rmgui_native_stats_t stats, pending_stats;
+    rmgui_replay_status_t status;
+    uint32_t bound_frame;
+    int ready, bound_once;
+    void *backend_state;
+    void *family_state[8];
+};
+/* Shared recorder validation: bounds/ownership then payload layouts. */
+rmgui_target_status_t rmgui__target_validate_stream(const rmgui_draw_stream_t *stream);
+int rmgui__target_replay_valid(const rmgui_draw_stream_t *stream);
+#endif
