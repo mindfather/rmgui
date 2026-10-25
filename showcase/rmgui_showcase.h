@@ -75,7 +75,7 @@
  * supporting machinery. Each bank fits RMGUI_TAB_MAX tabs. Page numbers
  * are global; composed pages expose page-view hotspots for their topics.
  */
-#define RMGUI_SHOWCASE_PAGE_COUNT 23
+#define RMGUI_SHOWCASE_PAGE_COUNT 24
 #define RMGUI_SHOWCASE_KERNEL_PAGE 15
 #define RMGUI_SHOWCASE_LABEL_CAP 96
 #define RMGUI_SHOWCASE_LINE_CAP 512

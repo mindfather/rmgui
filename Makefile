@@ -185,6 +185,8 @@ SHOWCASE_FACES = \
     assets/fonts/NotoSans-Italic.ttf assets/fonts/NotoSerif-Regular.ttf \
     assets/fonts/NotoSerif-Italic.ttf assets/fonts/NotoSansMono-Regular.ttf \
     assets/fonts/NotoSansMono-Bold.ttf
+SHOWCASE_GLBS = assets/tycoon/start.glb assets/tycoon/volume.glb \
+    assets/tycoon/bell.glb assets/tycoon/bug.glb assets/tycoon/gear.glb
 SHOWCASE_SRCS = \
     showcase/rmgui_showcase.c showcase/rmgui_showcase_exhibit.c \
     showcase/rmgui_showcase_vars.c showcase/rmgui_showcase_pages.c \
@@ -206,6 +208,7 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_docking.c \
     showcase/rmgui_showcase_page_shapes.c showcase/rmgui_showcase_page_patterns.c \
     showcase/rmgui_showcase_page_images.c showcase/rmgui_showcase_assets.c \
+    showcase/rmgui_showcase_page_taskbar.c \
     showcase/rmgui_showcase_docking_content.c \
     showcase/rmgui_showcase_specimens.c \
     showcase/rmgui_showcase_paint.c showcase/rmgui_showcase_anim.c \
@@ -746,8 +749,8 @@ $(GEN)/bin2c: tools/bin2c.c
 	@mkdir -p $(@D)
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -o $@ tools/bin2c.c
 
-$(SHOWCASE_FACES_SRC): $(GEN)/bin2c $(SHOWCASE_FACES)
-	$(GEN)/bin2c $(SHOWCASE_FACES) > $@
+$(SHOWCASE_FACES_SRC): $(GEN)/bin2c $(SHOWCASE_FACES) $(SHOWCASE_GLBS)
+	$(GEN)/bin2c $(SHOWCASE_FACES) $(SHOWCASE_GLBS) > $@
 
 $(N)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 	@mkdir -p $(@D)

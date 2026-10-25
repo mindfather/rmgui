@@ -153,8 +153,25 @@ rmgui_mesh_style_t rmgui_mesh_style_default(void)
         {{0.45f, 0.48f, 0.55f}, {0.82f, 0.85f, 0.90f},
          {1.0f, 1.0f, 1.0f}},
         0.0f, {0.0f, 0.0f, 0.0f},
-        {24, 28, 39, 255}, 1, 2
+        {24, 28, 39, 255}, 1, 2, 0
     };
+    return style;
+}
+
+/* Return radial palette shading without changing retained mesh materials. */
+rmgui_mesh_style_t rmgui_mesh_style_start_orb(int hovered)
+{
+    rmgui_mesh_style_t style = rmgui_mesh_style_default();
+    const uint8_t dark[3] = {0, 144, 0}, light[3] = {166, 228, 0};
+    for (int i = 0; i < 3; ++i) {
+        style.bands[0][i] = paint_decode(dark[i]);
+        style.bands[2][i] = paint_decode(light[i]);
+        float mix = hovered ? 0.70f : 0.48f;
+        style.bands[1][i] = style.bands[0][i] * (1.0f - mix) +
+                            style.bands[2][i] * mix;
+    }
+    style.start_orb = hovered ? 2 : 1;
+    style.outline_width = 0;
     return style;
 }
 
@@ -180,6 +197,7 @@ size_t rmgui_mesh_scratch_size(int width, int height, int supersample)
 static int paint_style_valid(const rmgui_mesh_style_t *style)
 {
     if (style->outline_width < 0 || style->outline_width > 4 ||
+        (style->start_orb < 0 || style->start_orb > 2) ||
         (style->supersample != 1 && style->supersample != 2 &&
          style->supersample != 4) ||
         !paint_finite(style->light, 3) ||
@@ -495,10 +513,47 @@ static void paint_atlas(const paint_context_t *context, float u, float v,
     rgba[3] = (float)pixel[3] / 255.0f;
 }
 
+static void paint_orb(const paint_context_t *context, const float normal[3],
+                       float color[4])
+{
+    float x = paint_dot(normal, context->right);
+    float y = paint_dot(normal, context->up);
+    float dx = x + 0.22f, dy = y - 0.26f;
+    float radius2 = dx * dx + dy * dy;
+    int band = radius2 < 0.28f ? 2 : (radius2 < 0.82f ? 1 : 0);
+    dx = (x + 0.34f) / 0.15f;
+    dy = (y - 0.40f) / 0.20f;
+    float spot = dx * dx + dy * dy;
+    dx = (x + 0.06f) / 0.065f;
+    dy = (y - 0.60f) / 0.075f;
+    int white = spot <= 1.0f || dx * dx + dy * dy <= 1.0f;
+    float highlight = context->style->start_orb == 2 ? 1.0f : 0.78f;
+    for (int i = 0; i < 3; ++i)
+        color[i] = white ? highlight : context->style->bands[band][i];
+    color[3] = 1.0f;
+}
+
+static void paint_badge_ink(const paint_context_t *context, const float uv[2],
+                             float color[4])
+{
+    static const int offset[5][2] = {{0,0},{-2,0},{2,0},{0,-2},{0,2}};
+    float alpha = 0.0f;
+    for (int tap = 0; tap < 5; ++tap) {
+        float texel[4];
+        paint_atlas(context, uv[0] + (float)offset[tap][0] /
+                    (float)context->model->atlas.width,
+                    uv[1] + (float)offset[tap][1] /
+                    (float)context->model->atlas.height, texel);
+        alpha = fmaxf(alpha, texel[3]);
+    }
+    color[0] = color[1] = color[2] = 1.0f;
+    color[3] = alpha;
+}
+
 static int paint_shade(const paint_context_t *context,
                        const rmgui_mesh_material_t *material,
                        const paint_triangle_t *triangle, const float weight[3],
-                       float normal[3], float color[4])
+                       int badge_ink, float normal[3], float color[4])
 {
     for (int i = 0; i < 3; ++i) {
         normal[i] = triangle->vertex[0].normal[i] * weight[0] +
@@ -511,6 +566,10 @@ static int paint_shade(const paint_context_t *context,
         for (int i = 0; i < 3; ++i)
             normal[i] = -normal[i];
     }
+    if (context->style->start_orb) {
+        paint_orb(context, normal, color);
+        return 1;
+    }
     float texture[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     if (material->textured) {
         float uv[2];
@@ -521,6 +580,10 @@ static int paint_shade(const paint_context_t *context,
         }
         if (!paint_finite(uv, 2))
             return 0;
+        if (badge_ink) {
+            paint_badge_ink(context, uv, color);
+            return 1;
+        }
         paint_atlas(context, uv[0], uv[1], texture);
     }
     float illumination = paint_dot(normal, context->light);
@@ -553,6 +616,10 @@ static int paint_raster_triangle(paint_context_t *context,
                                   const paint_triangle_t *triangle)
 {
     const rmgui_mesh_material_t *material = paint_material(context, draw->primitive);
+    const char *node_name = context->model->nodes[draw->node].name;
+    int badge_ink = material->textured && material->blend &&
+        (strcmp(node_name, "BadgeDigitOnes") == 0 ||
+         strcmp(node_name, "BadgeDigitTens") == 0);
     int material_id = context->model->primitives[draw->primitive].material;
     if (material_id < 0)
         material_id = RMGUI_MESH_MAX_MATERIALS;
@@ -584,7 +651,8 @@ static int paint_raster_triangle(paint_context_t *context,
             if (depth >= sample->opaque_depth)
                 continue;
             float normal[3], color[4];
-            if (!paint_shade(context, material, triangle, weight, normal, color))
+            if (!paint_shade(context, material, triangle, weight, badge_ink,
+                             normal, color))
                 return 0;
             if (color[3] <= 0.0f)
                 continue;

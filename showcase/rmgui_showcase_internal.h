@@ -835,7 +835,7 @@ extern const page_hooks_t CLASS_PAGE, KERNEL_PAGE;
 extern const page_hooks_t BUTTON_PAGE, DRAW_PAGE, TEXT_PAGE, LAYOUT_PAGE,
     SCROLL_PAGE, OVERLAY_PAGE, ABOUT_PAGE, MOTION_PAGE, EFFECTS_PAGE,
     BACKDROPS_PAGE, CHARTS_PAGE, DOCKING_PAGE, IMAGES_PAGE, PROGRESS_PAGE,
-    SKINS_PAGE;
+    SKINS_PAGE, TASKBAR_PAGE;
 
 /*
  * An exhibit node: node_append of `node` under `parent` (-1: root) with role
@@ -965,6 +965,10 @@ void shapes_shutdown(void);
  * it decoded and the masks its nodes' `shape` fields point at. Called once
  * by rmgui_showcase_shutdown, after which no snapshot is queried. */
 void images_release(void);
+
+/* Release TASKBAR model atlases and scratch, and reset its retained controls
+ * at showcase shutdown. Page switches retain size, selection and count. */
+void taskbar_shutdown(void);
 
 /* The tables, each defined once beside its owner. */
 extern const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT];

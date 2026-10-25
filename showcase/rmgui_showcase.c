@@ -122,7 +122,9 @@ const page_row_t PAGES[] = {
     {"BACKDROPS", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
      PAGE_KIND_EXHIBIT, BANK_LIBRARY, &BACKDROPS_PAGE},
     {"ABOUT", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
-     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &ABOUT_PAGE}
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &ABOUT_PAGE},
+    {"TASKBAR", 0, {RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_BUTTON}, 0,
+     PAGE_KIND_EXHIBIT, BANK_LIBRARY, &TASKBAR_PAGE}
 };
 /* The header's page count IS this table's length. */
 typedef char rmgui_page_table_matches_header[
@@ -888,6 +890,7 @@ void rmgui_showcase_shutdown(void)
         PAGES[g.page].hooks->leave();
     shapes_shutdown();
     images_release();
+    taskbar_shutdown();
     rmgui_font_fini(&g.font);
     rmgui_fb_free(&g.fb);
     rmgui_fb_free(&g.pattern);

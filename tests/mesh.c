@@ -2,9 +2,12 @@
  * Run from the repository root so the assets/tycoon GLBs resolve. --digest hashes
  * analytical flat-band pixels; --pixel-digest hashes the real asset scenes.
  * --dump DIR preserves RGBA PNG evidence; DIR must already exist.
+ * --fix-dump DIR [BASELINE] renders only focused before/after and animation
+ * evidence with CSV measurements; BASELINE defaults to /tmp/CelMesh.
  * --bytes prints model, instance, atlas and scratch storage quantities. */
 #include "rmgui/mesh.h"
 #include "rmgui/mesh_paint.h"
+#include "rmgui/image.h"
 
 #include <float.h>
 #include <math.h>
@@ -490,6 +493,50 @@ static void check_flat(void)
     free(model);
 }
 
+static void check_orb(void)
+{
+    static const float xy[][2] = {{0.8f,-0.4f},{0.5f,0},{0,0},
+                                  {-0.34f,0.40f},{-0.06f,0.60f}};
+    static const int band[] = {0,1,2,3,3};
+    rmgui_mesh_model_t *model = allocate(sizeof *model);
+    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_camera_t camera = front_camera();
+    rmgui_fb_t fb = {0};
+    expect(rmgui_fb_alloc(&fb,48,48) == 0,"orb framebuffer","allocation failed");
+    for (int hovered = 0; hovered <= 1; ++hovered) {
+        rmgui_mesh_style_t style = rmgui_mesh_style_start_orb(hovered);
+        expect(style.outline_width == 0 && style.start_orb == hovered+1,
+               "orb style","radial shading must be explicit and outline-free");
+        for (size_t s = 0; s < COUNT(xy); ++s) {
+            geometry_t g = flat_geometry();
+            g.colors[0][0] = g.colors[0][1] = g.colors[0][2] = 0;
+            for (unsigned v = 0; v < 4; ++v) {
+                g.normals[v][0] = xy[s][0];
+                g.normals[v][1] = xy[s][1];
+                g.normals[v][2] = sqrtf(1-xy[s][0]*xy[s][0]-xy[s][1]*xy[s][1]);
+            }
+            if (!load_fixture(model,&g))
+                continue;
+            expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
+                   "orb instance","initialization failed");
+            if (fb.pixels != NULL && render(&fb,instance,&camera,&style)) {
+                const uint8_t *pixel = fb.pixels+(24*48+24)*4;
+                for (int c = 0; c < 3; ++c) {
+                    uint8_t expected = band[s] == 3 ?
+                        srgb(hovered ? 1.0 : 0.78f) : srgb(style.bands[band[s]][c]);
+                    expect(pixel[c] == expected,"orb radial bands",
+                           "palette or hover highlight intensity differs from oracle");
+                }
+                expect(pixel[3] == 255,"orb opacity","orb must be opaque");
+            }
+            rmgui_mesh_release(model);
+        }
+    }
+    rmgui_fb_free(&fb);
+    free(instance);
+    free(model);
+}
+
 static geometry_t cube_geometry(void)
 {
     static const float faces[6][4][3] = {
@@ -638,7 +685,7 @@ static void check_paint_refusals(void)
     rmgui_rect_t rect = {0,0,32,32};
     size_t size = rmgui_mesh_scratch_size(32,32,1);
     void *scratch = allocate(size+16);
-    for (int fault = 0; fault < 12; ++fault) {
+    for (int fault = 0; fault < 13; ++fault) {
         rmgui_mesh_camera_t c = camera;
         rmgui_mesh_style_t s = style;
         const rmgui_mesh_instance_t *pose = instance;
@@ -658,7 +705,8 @@ static void check_paint_refusals(void)
         case 8: pose = NULL; break;
         case 9: camera_ptr = NULL; break;
         case 10: style_ptr = NULL; break;
-        default: memory = (uint8_t *)scratch+1; break;
+        case 11: memory = (uint8_t *)scratch+1; break;
+        default: s.start_orb = 3; break;
         }
         expect(rmgui_mesh_paint(&fb,rect,rect,pose,camera_ptr,style_ptr,memory,length)
                != RMGUI_MESH_OK, "paint preflight", "invalid input accepted");
@@ -1134,6 +1182,13 @@ static void image_case(const char *name, const rmgui_mesh_instance_t *instance,
         coverage += first.pixels[i] != 0;
     expect(coverage > 0 && coverage < (unsigned)(size*size),
            name,"empty rendering or no transparent background");
+    if (strcmp(name,"bell_48_badge_12") == 0) {
+        unsigned white = 0;
+        for (size_t p = 0; p < bytes; p += 4)
+            white += first.pixels[p] >= 224 && first.pixels[p+1] >= 224 &&
+                     first.pixels[p+2] >= 224 && first.pixels[p+3] >= 128;
+        expect(white >= 4,name,"subpixel badge ink lost its unlit white contrast");
+    }
     pixel_hash = hash_bytes(pixel_hash,name,strlen(name));
     pixel_hash = hash_bytes(pixel_hash,first.pixels,bytes);
     if (dump_directory != NULL)
@@ -1154,6 +1209,201 @@ static void print_bytes(const char *name, size_t length,
            rmgui_mesh_scratch_size(48,48,style.supersample),
            rmgui_mesh_scratch_size(64,64,style.supersample),
            rmgui_mesh_scratch_size(256,256,style.supersample),style.supersample);
+}
+
+static double image_delta(const rmgui_fb_t *a, const rmgui_fb_t *b)
+{
+    double difference = 0;
+    for (int p = 0; p < a->width*a->height; ++p) {
+        const uint8_t *aa = a->pixels+p*4, *bb = b->pixels+p*4;
+        for (int c = 0; c < 3; ++c)
+            difference += fabs((double)aa[c]*aa[3]/255-(double)bb[c]*bb[3]/255);
+        difference += abs((int)aa[3]-(int)bb[3]);
+    }
+    return difference/(a->width*a->height*4);
+}
+
+static void image_measure(const char *name, const rmgui_fb_t *fb, int ss, int width,
+                           int frame, double temporal, double reference)
+{
+    unsigned coverage = 0, white = 0, neutral_peak = 0;
+    for (int p = 0; p < fb->width*fb->height; ++p) {
+        const uint8_t *pixel = fb->pixels+p*4;
+        coverage += pixel[3] != 0;
+        white += pixel[0] >= 224 && pixel[1] >= 224 &&
+                 pixel[2] >= 224 && pixel[3] >= 128;
+        if (pixel[3] == 255 && pixel[0] == pixel[1] && pixel[1] == pixel[2] &&
+            pixel[0] > neutral_peak)
+            neutral_peak = pixel[0];
+    }
+    printf("%s,%d,%d,%d,%d,%u,%u,%.6f,%.6f,%u\n",
+           name,fb->width,ss,width,frame,coverage,white,temporal,reference,neutral_peak);
+}
+
+static void baseline_png(const char *directory, const char *name)
+{
+    char path[1024], output[128];
+    int n = snprintf(path,sizeof path,"%s/%s.png",directory,name);
+    if (n < 0 || (size_t)n >= sizeof path) exit(1);
+    FILE *file = fopen(path,"rb");
+    if (file == NULL) {
+        expect(0,path,"baseline PNG unavailable");
+        return;
+    }
+    long length = -1;
+    if (fseek(file,0,SEEK_END) == 0)
+        length = ftell(file);
+    int okay = length > 0 && length <= RMGUI_MESH_MAX_BYTES &&
+               fseek(file,0,SEEK_SET) == 0;
+    uint8_t *bytes = allocate(okay ? (size_t)length : 1);
+    if (okay)
+        okay = fread(bytes,1,(size_t)length,file) == (size_t)length;
+    if (fclose(file) != 0)
+        okay = 0;
+    rmgui_fb_t fb = {0};
+    if (okay)
+        okay = rmgui_image_decode_png(&fb,bytes,(size_t)length) == 0;
+    expect(okay,path,"baseline PNG read/decode failed");
+    if (okay) {
+        n = snprintf(output,sizeof output,"before_%s",name);
+        if (n < 0 || (size_t)n >= sizeof output) exit(1);
+        write_png(output,&fb);
+        image_measure(output,&fb,2,1,0,0,0);
+    }
+    rmgui_fb_free(&fb);
+    free(bytes);
+}
+
+static void animation_evidence(const char *name, rmgui_mesh_instance_t *instance,
+                                const rmgui_mesh_camera_t *camera)
+{
+    enum { SIZE = 48, FRAMES = 17 };
+    for (int ss = 1; ss <= 4; ss *= 2) {
+        rmgui_fb_t current = {0}, previous = {0}, reference = {0}, strip = {0};
+        if (rmgui_fb_alloc(&current,SIZE,SIZE) != 0 ||
+            rmgui_fb_alloc(&previous,SIZE,SIZE) != 0 ||
+            rmgui_fb_alloc(&reference,SIZE,SIZE) != 0 ||
+            rmgui_fb_alloc(&strip,SIZE*FRAMES,SIZE) != 0) {
+            expect(0,name,"animation evidence allocation failed");
+            goto done;
+        }
+        rmgui_mesh_style_t style = rmgui_mesh_style_default();
+        style.supersample = ss;
+        for (int frame = 0; frame < FRAMES; ++frame) {
+            expect(rmgui_mesh_sample(instance,instance->model->duration*(float)frame/
+                   (FRAMES-1),0) == RMGUI_MESH_OK,name,"animation sample refused");
+            rmgui_fb_clear(&current,(rmgui_color_t){0,0,0,0});
+            rmgui_fb_clear(&reference,(rmgui_color_t){0,0,0,0});
+            if (!render(&current,instance,camera,&style))
+                break;
+            rmgui_mesh_style_t reference_style = style;
+            reference_style.supersample = 4;
+            if (!render(&reference,instance,camera,&reference_style))
+                break;
+            image_measure(name,&current,ss,1,frame,
+                          frame ? image_delta(&current,&previous) : 0,
+                          image_delta(&current,&reference));
+            for (int y = 0; y < SIZE; ++y)
+                memcpy(strip.pixels+((size_t)y*SIZE*FRAMES+frame*SIZE)*4,
+                       current.pixels+(size_t)y*SIZE*4,SIZE*4);
+            memcpy(previous.pixels,current.pixels,SIZE*SIZE*4);
+        }
+        char output[96];
+        int n = snprintf(output,sizeof output,"%s_48_ss%d_width1_animation",name,ss);
+        if (n < 0 || (size_t)n >= sizeof output) exit(1);
+        write_png(output,&strip);
+done:
+        rmgui_fb_free(&strip);
+        rmgui_fb_free(&reference);
+        rmgui_fb_free(&previous);
+        rmgui_fb_free(&current);
+    }
+}
+
+/* CSV deltas are mean absolute premultiplied encoded RGBA byte differences.
+ * Temporal deltas include intended motion; ss4 deltas compare identical poses.
+ * Baseline PNGs are copied from the explicit retained pre-treatment directory. */
+static void fix_evidence(const char *baseline)
+{
+    puts("icon,size,ss,outline_width,frame,coverage_pixels,white_ink_pixels,temporal_l1,ss4_l1,neutral_peak");
+    static const int sizes[] = {48,64,256};
+    static const int counts[] = {0,7,12,99};
+    rmgui_mesh_model_t *model = allocate(sizeof *model);
+    rmgui_mesh_model_t *saved = allocate(sizeof *saved);
+    rmgui_mesh_instance_t *instance = allocate(sizeof *instance);
+    rmgui_mesh_camera_t camera = rmgui_mesh_camera_default();
+    for (size_t asset = 1; asset < COUNT(assets); ++asset) {
+        const char *name = assets[asset].name;
+        size_t length;
+        uint8_t *bytes = read_asset(name,&length);
+        if (bytes == NULL)
+            continue;
+        int loaded = rmgui_mesh_load(model,sizeof *model,bytes,length) == RMGUI_MESH_OK;
+        expect(loaded,name,"evidence GLB refused");
+        free(bytes);
+        if (!loaded)
+            continue;
+        memcpy(saved,model,sizeof *saved);
+        expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
+               name,"evidence instance refused");
+        if (strcmp(name,"bug") == 0 || strcmp(name,"gear") == 0) {
+            for (size_t s = 0; s < COUNT(sizes); ++s) {
+                char output[96];
+                int n = snprintf(output,sizeof output,"%s_%d_rest",name,sizes[s]);
+                if (n < 0 || (size_t)n >= sizeof output) exit(1);
+                baseline_png(baseline,output);
+                rmgui_fb_t fb = {0};
+                if (rmgui_fb_alloc(&fb,sizes[s],sizes[s]) != 0) {
+                    expect(0,name,"rest evidence allocation failed");
+                    continue;
+                }
+                rmgui_mesh_style_t style = rmgui_mesh_style_default();
+                n = snprintf(output,sizeof output,"after_%s_%d_rest",name,sizes[s]);
+                if (n < 0 || (size_t)n >= sizeof output) exit(1);
+                if (render(&fb,instance,&camera,&style)) {
+                    write_png(output,&fb);
+                    image_measure(output,&fb,2,1,0,0,0);
+                }
+                rmgui_fb_free(&fb);
+            }
+            animation_evidence(name,instance,&camera);
+        } else
+            for (size_t s = 0; s < COUNT(sizes); ++s) {
+                char output[96];
+                int n = snprintf(output,sizeof output,"%s_%d_rest",name,sizes[s]);
+                if (n < 0 || (size_t)n >= sizeof output) exit(1);
+                baseline_png(baseline,output);
+                rmgui_fb_t fb = {0};
+                if (rmgui_fb_alloc(&fb,sizes[s],sizes[s]) != 0) {
+                    expect(0,name,"evidence framebuffer allocation failed");
+                    continue;
+                }
+                int orb = strcmp(name,"start") == 0;
+                for (int state = 0; state < (orb ? 2 : 4); ++state) {
+                    rmgui_mesh_style_t style = orb ?
+                        rmgui_mesh_style_start_orb(state) : rmgui_mesh_style_default();
+                    if (!orb)
+                        expect(rmgui_mesh_badge(instance,counts[state]) == RMGUI_MESH_OK,
+                               name,"evidence badge refused");
+                    n = snprintf(output,sizeof output,"after_%s_%d_%s_%02d",
+                                 name,sizes[s],orb ? "hover" : "badge",
+                                 orb ? state : counts[state]);
+                    if (n < 0 || (size_t)n >= sizeof output) exit(1);
+                    rmgui_fb_clear(&fb,(rmgui_color_t){0,0,0,0});
+                    if (render(&fb,instance,&camera,&style)) {
+                        write_png(output,&fb);
+                        image_measure(output,&fb,style.supersample,style.outline_width,0,0,0);
+                    }
+                }
+                rmgui_fb_free(&fb);
+            }
+        expect(memcmp(saved,model,sizeof *model) == 0,
+               name,"visual treatment mutated immutable model");
+        rmgui_mesh_release(model);
+    }
+    free(instance);
+    free(saved);
+    free(model);
 }
 
 static void check_assets(void)
@@ -1203,6 +1453,8 @@ static void check_assets(void)
             check_animation(manifest->name,model);
         expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
                manifest->name,"instance initialization failed");
+        style = strcmp(manifest->name,"start") == 0 ?
+            rmgui_mesh_style_start_orb(0) : rmgui_mesh_style_default();
         for (size_t s = 0; s < COUNT(sizes); ++s) {
             char name[96];
             int n = snprintf(name,sizeof name,"%s_%d_rest",manifest->name,sizes[s]);
@@ -1210,14 +1462,15 @@ static void check_assets(void)
             image_case(name,instance,sizes[s],&camera,&style);
         }
         if (strcmp(manifest->name,"bell") == 0)
-            for (size_t c = 0; c < COUNT(counts); ++c) {
-                expect(rmgui_mesh_badge(instance,counts[c]) == RMGUI_MESH_OK,
-                       "bell image badge","badge refused");
-                char name[96];
-                int n = snprintf(name,sizeof name,"bell_64_badge_%02d",counts[c]);
-                if (n < 0 || (size_t)n >= sizeof name) exit(1);
-                image_case(name,instance,64,&camera,&style);
-            }
+            for (size_t s = 0; s < 2; ++s)
+                for (size_t c = 0; c < COUNT(counts); ++c) {
+                    expect(rmgui_mesh_badge(instance,counts[c]) == RMGUI_MESH_OK,
+                           "bell image badge","badge refused");
+                    char name[96];
+                    int n = snprintf(name,sizeof name,"bell_%d_badge_%02d",sizes[s],counts[c]);
+                    if (n < 0 || (size_t)n >= sizeof name) exit(1);
+                    image_case(name,instance,sizes[s],&camera,&style);
+                }
         if (strcmp(manifest->name,"bug") == 0 || strcmp(manifest->name,"gear") == 0)
             for (unsigned quarter = 1; quarter <= 2; ++quarter) {
                 expect(rmgui_mesh_sample(instance,model->duration*(float)quarter/4,0)
@@ -1275,12 +1528,18 @@ int main(int argc, char **argv)
         bytes_mode = 1;
     else if (argc == 3 && strcmp(argv[1],"--dump") == 0)
         dump_directory = argv[2];
+    else if ((argc == 3 || argc == 4) && strcmp(argv[1],"--fix-dump") == 0) {
+        dump_directory = argv[2];
+        fix_evidence(argc == 4 ? argv[3] : "/tmp/CelMesh");
+        return failures ? 1 : 0;
+    }
     else if (argc != 1) {
-        fprintf(stderr,"usage: test-mesh [--digest | --pixel-digest | --bytes | --dump DIR]\n");
+        fprintf(stderr,"usage: test-mesh [--digest | --pixel-digest | --bytes | --dump DIR | --fix-dump DIR [BASELINE]]\n");
         return 2;
     }
     check_flat();
     if (!digest) {
+        check_orb();
         check_loader();
         check_synthetic_animation();
         check_outline();

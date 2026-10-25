@@ -21,6 +21,9 @@ typedef struct {
  * highlight otherwise. Each band's linear RGB is factor*band tint, clamped.
  * Optional rim adds rim_tint when 1-|N.V| >= rim_threshold (0 disables rim).
  * Outline width is 0..4 device pixels; supersample is 1, 2 or 4 per axis.
+ * start_orb is 0 for ordinary cel shading, 1 for radial rest or 2 for hovered.
+ * Radial shading replaces material RGBA with opaque bands and two hard white
+ * spots at linear intensity 0.78 (rest) or 1 (hover); no clouds are drawn.
  * Thresholds are ordered within [-1,1], band/rim RGB is finite nonnegative,
  * rim_threshold is in [0,1], and light is finite nonzero. Silhouette outlines
  * expand N pixels outwards; internal depth/material/normal lines are N pixels
@@ -33,6 +36,9 @@ typedef struct {
  * multiplicity), stable node/primitive order on equal depths.
  * Alpha-textured blend materials are decals: their borders do not seed internal
  * outline edges, preserving thin atlas glyphs at small device sizes.
+ * Named BadgeDigitOnes/Tens textured blend quads use unlit white ink with a
+ * two-atlas-texel cross dilation of alpha; this deterministic contrast treatment
+ * preserves subpixel segments without changing shared atlas pixels or UVs.
  * Blend primitives do not write depth. All internal lighting, blending and
  * premultiplied box averaging use linear RGB; output is unpremultiplied and
  * sRGB encoded once, then straight-alpha composited over encoded fb contents. */
@@ -41,12 +47,19 @@ typedef struct {
     float rim_threshold, rim_tint[3];
     rmgui_color_t outline;
     int outline_width, supersample;
+    int start_orb;
 } rmgui_mesh_style_t;
 
 /* Return the preview camera near (3.1,2.8,8), target zero, +Y up, span 2.8. */
 rmgui_mesh_camera_t rmgui_mesh_camera_default(void);
 /* Return three cel bands, a dark one-pixel outline and 2x2 supersampling. */
 rmgui_mesh_style_t rmgui_mesh_style_default(void);
+/* Return an opt-in CPU stand-in for the GPU cloud shader: three radial cel
+ * bands from #009000 to #A6E400 and two hard white highlights, without clouds
+ * or outlines. Nonzero hovered brightens the middle band and both highlights.
+ * Material RGBA is replaced with opaque fill only at paint time; models and
+ * instances remain unchanged. */
+rmgui_mesh_style_t rmgui_mesh_style_start_orb(int hovered);
 /* Return scratch bytes for width,height and supersample (1,2,4), or zero for
  * invalid/excessive dimensions. Scratch must have malloc/max_align_t alignment. */
 size_t rmgui_mesh_scratch_size(int width, int height, int supersample);

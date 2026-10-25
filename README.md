@@ -69,8 +69,8 @@ image button whose transparent corners are not clickable.
 `mesh_paint.h` rasterizes mutable poses with three cel bands, device-pixel
 outlines and caller-owned supersampling scratch. PNG atlas decoding uses the
 existing image decoder. `make check-mesh`, `check-native` and `check-native-san`
-cover loading, animation, badges and CPU raster arithmetic. Assets are test-only
-and are not installed or packaged with the library.
+cover loading, animation, badges and CPU raster arithmetic. TASKBAR embeds five
+GLBs in the showcase; these assets are not installed or packaged with the library.
 
 `gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
 compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an
@@ -216,11 +216,11 @@ final tab collapses its group and parent split; the root may be empty.
 
 ## Running the showcase
 
-The top bar groups 23 pages by purpose, independently of their implementation:
+The top bar groups 24 pages by purpose, independently of their implementation:
 
 * **ELEMENTS:** BUTTON, DROPDOWN, SLIDER, CHOICE, TEXT_FIELD, TAB, WINDOW,
   CONTEXT_MENU, CHARTS, DOCKING, IMAGES, SCROLL, OVERLAY, PROGRESS, SKINS.
-* **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT.
+* **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT, TASKBAR.
 
 Related demonstrations share page-local view controls:
 
@@ -241,6 +241,12 @@ top-level pages through the strip arrows.
 CLI `--receipt` lists global page indices. `--click page-view:N` selects the
 zero-based local view through the same input path as the browser and window:
 `build/native/rmgui-showcase --page 0 --click page-view:1 --receipt`.
+
+TASKBAR renders the embedded start orb, volume, bell, bug and gear with the
+CPU mesh painter. Choose 32/48/64 px; hover or focus an icon to inspect its
+256 px preview and Hover clip. Click the bell to increment its 0–99 count;
+Shift-click or right-click decrements it. The emerald start orb is a CPU
+glass stand-in without volumetric clouds.
 
 Three kinds of host drive the same showcase core (`showcase/`):
 

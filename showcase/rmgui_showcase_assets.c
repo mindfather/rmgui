@@ -6,6 +6,7 @@
  * artwork drawn for the showcase. Part of the showcase host.
  */
 #include "rmgui_showcase_assets.h"
+#include <string.h>
 
 static const unsigned char photo_png[12130] = {
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -2178,3 +2179,21 @@ static const unsigned char sheet_png[16908] = {
 const showcase_asset_t ASSET_PHOTO = {photo_png, sizeof photo_png};
 const showcase_asset_t ASSET_ICON = {icon_png, sizeof icon_png};
 const showcase_asset_t ASSET_SHEET = {sheet_png, sizeof sheet_png};
+
+extern const char *const embedded_file_paths[];
+extern const unsigned char *const embedded_file_bytes[];
+extern const size_t embedded_file_lengths[];
+extern const size_t embedded_file_count;
+
+showcase_asset_t showcase_mesh_asset(size_t index)
+{
+    static const char *const paths[] = {
+        "assets/tycoon/start.glb", "assets/tycoon/volume.glb",
+        "assets/tycoon/bell.glb", "assets/tycoon/bug.glb", "assets/tycoon/gear.glb"};
+    size_t i;
+    if (index < sizeof paths / sizeof paths[0])
+        for (i = 0; i < embedded_file_count; ++i)
+            if (strcmp(paths[index], embedded_file_paths[i]) == 0)
+                return (showcase_asset_t){embedded_file_bytes[i], embedded_file_lengths[i]};
+    return (showcase_asset_t){NULL, 0};
+}

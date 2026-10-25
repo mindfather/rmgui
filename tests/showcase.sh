@@ -229,8 +229,8 @@ page_of() {
         END { if (seen == 1) print value; else exit 1 }' "$out/receipt-boot.txt" ||
         fail "no unique PAGE receipt for $1"
 }
-[ "$pages" = 23 ] || fail "expected 23 showcase pages, got $pages"
-expected_labels='BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY PROGRESS SKINS KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT'
+[ "$pages" = 24 ] || fail "expected 24 showcase pages, got $pages"
+expected_labels='BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY PROGRESS SKINS KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT TASKBAR'
 page=0
 for label in $expected_labels; do
     [ "$(page_of "$label")" = "$page" ] ||
@@ -239,8 +239,8 @@ for label in $expected_labels; do
 done
 elements=$(( $(page_of SKINS) + 1 ))
 library=$((pages - elements))
-[ "$elements" = 15 ] && [ "$library" = 8 ] ||
-    fail "expected 15 ELEMENTS and 8 LIBRARY pages"
+[ "$elements" = 15 ] && [ "$library" = 9 ] ||
+    fail "expected 15 ELEMENTS and 9 LIBRARY pages"
 selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(page_of DRAW):1 $(page_of DRAW):2 $(page_of DRAW):3 $(page_of TEXT):1 $(page_of EFFECTS):1 $(page_of EFFECTS):2 $(page_of BACKDROPS):1"
 awk '
     $2 == "PAGE" {
@@ -260,7 +260,7 @@ awk '
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "SCROLLBAR")) bad = 1
         if (v["label"] == "SKINS" && (v["kind"] != "exhibit" || v["classes"] != 0)) bad = 1
     }
-    END { exit bad || classes != 8 || kernels != 1 || exhibits != 14 ? 1 : 0 }
+    END { exit bad || classes != 8 || kernels != 1 || exhibits != 15 ? 1 : 0 }
 ' "$out/receipt-boot.txt" ||
     fail "page kinds or the CHART, PROGRESS, SCROLLBAR and SKINS exhibit ownership changed"
 kind_of() {
@@ -2485,6 +2485,101 @@ $runner --damage-check --page 5 --click settings --var "$border,3,96" --click se
     --advance 600 > "$out/damage-tab-border.txt" ||
     fail "damage: a frame under a translucent tab border differs from the whole repaint"
 
+# TASKBAR uses the same retained targets, clock, receipts and repaint oracle.
+taskbar_page=$(page_of TASKBAR)
+show x-taskbar-count --page "$taskbar_page" --receipt \
+    --click taskbar-bell --receipt --mods shift --click taskbar-bell --receipt \
+    --mods none --context taskbar-bell --receipt ||
+    fail "x-taskbar: notification input failed"
+for observation in 1:12 2:13 3:12 4:11; do
+    receipt_has "$out/x-taskbar-count.txt" "${observation%:*}" \
+        "HOT hotspot=taskbar-state .* count=${observation#*:} " ||
+        fail "x-taskbar: primary, Shift or context count mismatch"
+done
+set -- --page "$taskbar_page"
+i=0
+while [ "$i" -lt 100 ]; do
+    set -- "$@" --click taskbar-bell
+    i=$((i + 1))
+done
+show x-taskbar-clamp "$@" --receipt ||
+    fail "x-taskbar: increment script failed"
+receipt_has "$out/x-taskbar-clamp.txt" 1 'HOT hotspot=taskbar-state .* count=99 ' ||
+    fail "x-taskbar: count did not clamp at 99"
+set -- --page "$taskbar_page" --mods shift
+i=0
+while [ "$i" -lt 14 ]; do
+    set -- "$@" --click taskbar-bell
+    i=$((i + 1))
+done
+show x-taskbar-zero "$@" --receipt ||
+    fail "x-taskbar: decrement script failed"
+receipt_has "$out/x-taskbar-zero.txt" 1 'HOT hotspot=taskbar-state .* count=0 ' ||
+    fail "x-taskbar: count did not clamp at zero"
+for size in 32 48 64; do
+    show "x-taskbar-size-$size" --page "$taskbar_page" \
+        --click "taskbar-size-$size" --receipt ||
+        fail "x-taskbar: size $size input failed"
+    receipt_has "$out/x-taskbar-size-$size.txt" 1 \
+        "HOT hotspot=taskbar-state .*size=$size " &&
+    receipt_has "$out/x-taskbar-size-$size.txt" 1 \
+        "HOT hotspot=taskbar-start .* rect=[0-9]+,[0-9]+,$size,$size " ||
+        fail "x-taskbar: size $size did not arrange exact icon dimensions"
+done
+show x-taskbar-minimum --size 720x520 --page "$taskbar_page" \
+    --click taskbar-size-64 --pointer taskbar-gear --receipt ||
+    fail "x-taskbar: minimum viewport failed"
+receipt_has "$out/x-taskbar-minimum.txt" 1 \
+    'HOT hotspot=taskbar-state .*size=64 .*selected=gear active=gear .*result=0 ' ||
+    fail "x-taskbar: the minimum viewport clipped the taskbar hit targets"
+show x-taskbar-rescale --page "$taskbar_page" --click taskbar-size-64 \
+    --resize 2360x1520@200 --pointer taskbar-bug --advance 500 --receipt ||
+    fail "x-taskbar: dynamic UI rescale failed"
+receipt_has "$out/x-taskbar-rescale.txt" 1 \
+    'HOT hotspot=taskbar-start .* rect=[0-9]+,[0-9]+,128,128 ' &&
+receipt_has "$out/x-taskbar-rescale.txt" 1 \
+    'HOT hotspot=taskbar-state .*size=64 count=12 selected=bug active=bug elapsed=500 result=0 ' ||
+    fail "x-taskbar: rescale lost retained size, pose or correctly sized scratch"
+show x-taskbar-animation --page "$taskbar_page" --pointer taskbar-bug \
+    --receipt --sheet "$out/taskbar-rest.raw" \
+    --advance 500 --receipt --sheet "$out/taskbar-hover.raw" \
+    --leave --receipt --sheet "$out/taskbar-exit.raw" ||
+    fail "x-taskbar: Hover clip failed"
+receipt_has "$out/x-taskbar-animation.txt" 2 \
+    'HOT hotspot=taskbar-state .*selected=bug active=bug elapsed=500 result=0 ' &&
+receipt_has "$out/x-taskbar-animation.txt" 3 \
+    'HOT hotspot=taskbar-state .*selected=bug active=none elapsed=0 result=0 ' ||
+    fail "x-taskbar: clock or exit pose mismatch"
+# Crop the preview itself: status text changing with time cannot pass this test.
+set -- $(sed -n 's/.*HOT hotspot=taskbar-state .* rect=\([0-9]*\),\([0-9]*\),\([0-9]*\),\([0-9]*\) .*/\1 \2 \3 \4/p' \
+    "$out/x-taskbar-animation.txt" | sed -n '1p')
+[ "$#" = 4 ] || fail "x-taskbar: missing preview geometry"
+for state in rest hover exit; do
+    : > "$out/taskbar-preview-$state.raw"
+    row=0
+    while [ "$row" -lt "$4" ]; do
+        dd if="$out/taskbar-$state.raw" bs=1 skip=$(( (($2 + row) * 1180 + $1) * 4 )) \
+            count=$(($3 * 4)) 2>/dev/null >> "$out/taskbar-preview-$state.raw"
+        row=$((row + 1))
+    done
+done
+if cmp -s "$out/taskbar-preview-rest.raw" "$out/taskbar-preview-hover.raw"; then
+    fail "x-taskbar: Hover did not change preview pixels"
+fi
+cmp "$out/taskbar-preview-rest.raw" "$out/taskbar-preview-exit.raw" ||
+    fail "x-taskbar: pointer exit did not restore base pose"
+show x-taskbar-focus --page "$taskbar_page" --click taskbar-bug --leave \
+    --advance 500 --receipt ||
+    fail "x-taskbar: focused Hover failed"
+receipt_has "$out/x-taskbar-focus.txt" 1 \
+    'HOT hotspot=taskbar-state .*selected=bug active=bug elapsed=500 result=0 ' ||
+    fail "x-taskbar: keyboard focus did not retain Hover after pointer exit"
+show x-taskbar-split --page "$taskbar_page" --pointer taskbar-bug \
+    --advance 250 --advance 250 --sheet "$out/taskbar-split.raw" ||
+    fail "x-taskbar: split animation clock failed"
+cmp "$out/taskbar-hover.raw" "$out/taskbar-split.raw" ||
+    fail "x-taskbar: splitting the clock changed the rendered frame"
+
 # ------------------------------------------------- 4. the public surface
 # A full record drops identifiers, which would otherwise surface below as
 # unexhibited names without their cause.
@@ -2493,13 +2588,8 @@ overflowed=$(grep -l '^rmgui-showcase: EXHIBITS recorded=[0-9]* dropped=[1-9]' "
 sort -u "$out"/surface-*.txt > "$out/surface.txt"
 sed -n 's/^rmgui-showcase: EXHIBIT name=\([A-Za-z0-9_]*\) .*/\1/p' "$out"/*.txt |
     sort -u > "$out/exhibited.txt"
-# The optional mesh module is exercised by check-mesh; its exact surface is
-# exempt until the taskbar showcase page supplies real EXHIBIT records.
-sort -u tests/showcase-mesh-exemptions.txt > "$out/mesh-exemptions.txt"
-unknown_exemptions=$(comm -23 "$out/mesh-exemptions.txt" "$out/surface.txt")
-[ -z "$unknown_exemptions" ] || fail "nonpublic mesh exemption: $(echo $unknown_exemptions)"
 comm -23 "$out/surface.txt" "$out/exhibited.txt" > "$out/unexhibited.txt"
-missing=$(comm -23 "$out/unexhibited.txt" "$out/mesh-exemptions.txt")
+missing=$(cat "$out/unexhibited.txt")
 [ -z "$missing" ] || fail "public identifiers no page exhibited: $(echo $missing)"
 unknown=$(comm -13 "$out/surface.txt" "$out/exhibited.txt")
 [ -z "$unknown" ] || fail "EXHIBIT names that are not public identifiers: $(echo $unknown)"
@@ -2507,9 +2597,8 @@ functions=$(wc -l < "$out/surface-functions.txt" | tr -d ' ')
 enums=$(wc -l < "$out/surface-enums.txt" | tr -d ' ')
 macros=$(wc -l < "$out/surface-macros.txt" | tr -d ' ')
 surface=$(wc -l < "$out/exhibited.txt" | tr -d ' ')
-deferred=$(comm -12 "$out/unexhibited.txt" "$out/mesh-exemptions.txt" | wc -l | tr -d ' ')
 
-printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, %s mesh-deferred, 0 missing; %s of %s swept pointer moves quiet\n' \
+printf 'showcase: PASS %s pages (%s class) hosting %s classes, one live element each; %s node kinds demonstrated; %s state flags reachable by pointer and keyboard; busiest page %s (%s with the Settings window open) of RMGUI_LAYOUT_MAX_NODES=%s nodes; %s scripted interactions; surface %s functions, %s enum constants, %s macros: %s exhibited, 0 missing; %s of %s swept pointer moves quiet\n' \
     "$pages" "$class_page_count" "$class_count" "$kind_count" "$state_count" \
     "$max_nodes" "$max_open" "$NODE_CAP" "$scripted" "$functions" "$enums" "$macros" \
-    "$surface" "$deferred" "$quiet_skipped" "$quiet_moves"
+    "$surface" "$quiet_skipped" "$quiet_moves"
