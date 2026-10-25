@@ -6,6 +6,7 @@
 #include "../rmgui/gpu/gpu_replay_fx_backdrop.c"
 #include "target_effects.h"
 #include "target_layer.h"
+#include "gpu_replay_tolerances.h"
 extern const replay_op_hooks_t rmgui__replay_invert_hooks;
 const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT]={
     [RMGUI_CMD_REPLACE]=&rmgui__replay_core_hooks,
@@ -487,7 +488,8 @@ int main(void)
                 render(&g,exact,0);double mean;unsigned max=difference(&mean);
                 printf("%s op=%d mode=%d opaque=%d exact=%d max=%u mean=%.9f\n",
                     exact||opaque||mode?"PARITY":"FAST-CHAIN-DIAGNOSTIC",op,mode,opaque,exact,max,mean);
-                if(exact||opaque||mode) CHECK(max==0);
+                if(exact||opaque||mode)
+                    CHECK(max<=tolerances[op].maximum && mean<=tolerances[op].mean);
             }
         }
         for(int fault=1;fault<=6;++fault)negative(&g,op,fault);

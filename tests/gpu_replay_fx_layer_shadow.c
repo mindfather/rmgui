@@ -5,6 +5,7 @@
 #define SOKOL_IMPL
 #include "../rmgui/gpu/gpu_replay_internal.h"
 #include "../rmgui/gpu/target_layer.h"
+#include "gpu_replay_tolerances.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #else
@@ -219,7 +220,8 @@ static int compare(const unsigned char *a,const unsigned char *b,int *max,double
         sum+=(unsigned)d;
     }
     *mean=(double)sum/BYTES;
-    return *max<=1;
+    return (unsigned)*max<=tolerances[RMGUI_CMD_LAYER_SHADOW].maximum &&
+        *mean<=tolerances[RMGUI_CMD_LAYER_SHADOW].mean;
 }
 static void artifact(const char *dir,const char *name,int id,const unsigned char *bytes)
 {
@@ -338,7 +340,9 @@ int main(int argc,char **argv)
             check("negative GPU replay",render(replay,&root.stream));
             (void)compare(gpu,direct,&max,&mean);
             printf("negative class=%d fault=%d max=%d mean=%.9f\n",id,fault,max,mean);
-            check("negative rejected by unchanged oracle",max>1);
+            check("negative rejected by unchanged oracle",
+                (unsigned)max>tolerances[RMGUI_CMD_LAYER_SHADOW].maximum ||
+                mean>tolerances[RMGUI_CMD_LAYER_SHADOW].mean);
         }
         if (id<8) {
             check("record stale resource",make_stream(&root,&child,&t,&s,only,0));

@@ -24,6 +24,7 @@ static rmgui_replay_t *integrated;
 #endif
 #include "../rmgui/gpu/target_layer.h"
 #include "../rmgui/gpu/target_effects.h"
+#include "gpu_replay_tolerances.h"
 
 #define W 83
 #define H 79
@@ -228,9 +229,10 @@ static void fixture(unsigned op, int variant, int negative)
     CHECK(memcmp(direct_pixels, replay_pixels, BYTES) == 0);
     render(0, 0);
     double mean;
-    unsigned tolerance = op == RMGUI_CMD_FRAME_SHADOW && (variant == 5 || variant == 7) ? 1 : 2;
-    unsigned bad = compare(replay_pixels, tolerance, &mean);
-    if (tolerance == 2 && mean > 0.25) bad = 1;
+    tolerance_t tolerance = tolerances[op == RMGUI_CMD_FRAME_SHADOW &&
+        (variant == 5 || variant == 7) ? TOL_FRAME_SOLID : op];
+    unsigned bad = compare(replay_pixels, tolerance.maximum, &mean);
+    if (mean > tolerance.mean) bad = 1;
     unsigned maximum = 0;
     for (size_t i = 0; i < BYTES; ++i) {
         unsigned d = (unsigned)abs((int)actual[i] - replay_pixels[i]);
@@ -241,8 +243,8 @@ static void fixture(unsigned op, int variant, int negative)
     CHECK(bad == 0);
     if (negative) for (int mutation = 1; mutation <= 6; ++mutation) {
         render(mutation, 0);
-        CHECK(compare(replay_pixels, tolerance, &mean) != 0 ||
-            (tolerance == 2 && mean > 0.25));
+        CHECK(compare(replay_pixels, tolerance.maximum, &mean) != 0 ||
+            mean > tolerance.mean);
         printf("PASS negative %s %s\n", rmgui__replay_op_names[op],
             (const char *const[]){"", "drop", "order", "clip+1px", "payload-alpha", "blend", "stale-corners-resource"}[mutation]);
     }
@@ -263,8 +265,8 @@ static void fixture(unsigned op, int variant, int negative)
         memcpy(actual + y * W * 4, pixels + (H - 1 - y) * W * 4, W * 4);
     CHECK(glGetError() == GL_NO_ERROR);
     sg_end_pass(); sg_commit();
-    CHECK(compare(replay_pixels, tolerance, &mean) == 0);
-    CHECK(tolerance == 1 || mean <= 0.25);
+    CHECK(compare(replay_pixels, tolerance.maximum, &mean) == 0);
+    CHECK(mean <= tolerance.mean);
     printf("PASS integrated %s variant=%d mean=%.9f\n", rmgui__replay_op_names[op], variant, mean);
 #endif
 }

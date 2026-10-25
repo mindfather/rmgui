@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../rmgui/gpu/target_effects.h"
+#include "gpu_replay_tolerances.h"
 static int allocation_locked;
 static unsigned late_allocations;
 static void *tracked_calloc(size_t count, size_t size)
@@ -180,7 +181,7 @@ static void source_oracle(rmgui_replay_t *g, const rmgui_draw_stream_t *stream,
         }
 }
 
-static unsigned difference(const unsigned char *a, const unsigned char *b, unsigned tolerance)
+static unsigned difference(const unsigned char *a, const unsigned char *b, tolerance_t tolerance)
 {
     unsigned bad=0, maximum=0;
     unsigned long sum=0;
@@ -188,11 +189,11 @@ static unsigned difference(const unsigned char *a, const unsigned char *b, unsig
         unsigned d=(unsigned)abs((int)a[i]-(int)b[i]);
         if (d > maximum) maximum=d;
         sum+=d;
-        if (d > tolerance) ++bad;
+        if (d > tolerance.maximum) ++bad;
     }
     printf("  max_channel_error=%u mean_channel_error=%.9f mismatching_channels=%u tolerance=%u\n",
-        maximum,(double)sum/BYTES,bad,tolerance);
-    return bad;
+        maximum,(double)sum/BYTES,bad,tolerance.maximum);
+    return bad || (double)sum/BYTES > tolerance.mean;
 }
 
 static void artifact(const char *name, const unsigned char *bytes)
@@ -257,9 +258,9 @@ static void integrated_render(rmgui_draw_stream_t *stream, unsigned op, int vari
     sg_end_pass(); sg_commit();
     char name[128];
     snprintf(name,sizeof name,"op%u-case%d-integrated-direct",op,variant);
-    check(name,difference(actual,direct,1) == 0);
+    check(name,difference(actual,direct,tolerances[op]) == 0);
     snprintf(name,sizeof name,"op%u-case%d-integrated-replay",op,variant);
-    check(name,difference(actual,replayed,1) == 0);
+    check(name,difference(actual,replayed,tolerances[op]) == 0);
     snprintf(name,sizeof name,"op%u-case%d-integrated-gpu",op,variant);
     artifact(name,actual);
     rmgui_replay_stats_t after=rmgui_replay_stats(integrated_replay);
@@ -344,7 +345,7 @@ static void run_case(rmgui_replay_t *g, unsigned op, int variant)
     rmgui_draw_stream_t copy=stream;
     fb.pixels=replayed;
     check("CPU replay",rmgui_target_submit(&copy,&fb,NULL,0) == RMGUI_TARGET_OK);
-    check("CPU direct equals replay byte exact",difference(direct,replayed,0) == 0);
+    check("CPU direct equals replay byte exact",difference(direct,replayed,tolerances[TOL_EXACT]) == 0);
 #if RMGUI_FX_INTEGRATED
     integrated_render(&stream,op,variant);
 #endif
@@ -357,13 +358,13 @@ static void run_case(rmgui_replay_t *g, unsigned op, int variant)
     for (size_t i=0;i<g->draw_count;++i) {
         source_oracle(g,&stream,&commands[i]); render(g,i,1,1,0);
         snprintf(name,sizeof name,"op%u-case%d-source%zu",op,variant,i);
-        check(name,difference(actual,expected,0) == 0); artifact(name,actual);
+        check(name,difference(actual,expected,tolerances[TOL_EXACT]) == 0); artifact(name,actual);
         snprintf(name,sizeof name,"op%u-case%d-source%zu-oracle",op,variant,i);
         artifact(name,expected);
     }
     render(g,0,g->draw_count,0,0);
     snprintf(name,sizeof name,"op%u-case%d-blend",op,variant);
-    check(name,difference(actual,direct,1) == 0); artifact(name,actual);
+    check(name,difference(actual,direct,tolerances[op]) == 0); artifact(name,actual);
     if (variant == 0) {
         gradient_state_t *state=rmgui__replay_family_state(g,op);
         replay_draw_t saved=g->draws[1];
@@ -378,7 +379,7 @@ static void run_case(rmgui_replay_t *g, unsigned op, int variant)
             if (mutation == 7) state->records[1]=state->records[0];
             render(g,0,n,0,mutation);
             snprintf(name,sizeof name,"op%u-negative-%d",op,mutation);
-            check(name,difference(actual,direct,1) != 0);
+            check(name,difference(actual,direct,tolerances[op]) != 0);
             g->draws[1]=saved; state->records[1]=saved_record;
         }
     }
