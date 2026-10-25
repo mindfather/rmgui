@@ -316,12 +316,11 @@ static int declare(const rmgui_style_resolved_t *window,
                                      text_w(CLOCK, window->font_px),
                                      dpx(CURSOR_W), dpx(CURSOR_H), &decl.metrics);
     if (desktop_is_taskbar()) {
+        int diameter = 3 * taskbar_h / 2;
         decl.metrics.start_orb = (rmgui_rect_t){desktop->start_orb_left,
-            desktop->start_orb_top * taskbar_h / dpx(TASKBAR_H),
-            desktop->start_orb_width * taskbar_h / dpx(16),
-            desktop->start_orb_height * taskbar_h / dpx(16)};
+            taskbar_h - diameter, diameter, diameter};
         decl.metrics.taskbar_buttons_left =
-            desktop->taskbar_buttons_left * taskbar_h / dpx(16);
+            desktop->start_orb_left + diameter + dpx(4);
         decl.metrics.tray_cell_width = dpx(TASKBAR_H);
     }
     decl.metrics.taskbar_top = area.h;
@@ -406,7 +405,8 @@ static int arrange(void)
         memset(desk.placed, 0, sizeof desk.placed);
         desk.placed_scale = g.scale_percent;
     }
-    desk_rect = node->rect;
+    desk_rect = desktop_is_taskbar() ?
+        rmgui_rect_intersect(node->rect, node->clip) : node->rect;
     arranged = declare(&rs, &shell) == 0 &&
                SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0;
     memset(demo_cells, 0, sizeof demo_cells);
@@ -503,11 +503,24 @@ static int window_at(int x, int y)
     return -1;
 }
 
+static int start_at(int x, int y)
+{
+    rmgui_rect_t orb = catalog.start_orb;
+    int64_t dx, dy;
+    if (!rect_contains(orb, x, y))
+        return 0;
+    if (!desktop_is_taskbar())
+        return 1;
+    dx = 2 * (int64_t)(x - orb.x) + 1 - orb.w;
+    dy = 2 * (int64_t)(y - orb.y) + 1 - orb.h;
+    return dx * dx + dy * dy <= (int64_t)orb.w * orb.w;
+}
+
 /* The taskbar cell's window or the start orb under (x, y). */
 static int cell_at(int x, int y)
 {
     size_t k;
-    if (rect_contains(catalog.start_orb, x, y))
+    if (start_at(x, y))
         return PRESSED_START;
     for (k = 0; k < catalog.taskbar_count; ++k)
         if (rect_contains(catalog.taskbar_cells[k], x, y))
@@ -658,7 +671,9 @@ static int desktop_route(const rmgui_input_t *in)
     x = in->u.pointer.x;
     y = in->u.pointer.y;
     /* A press held on a window keeps every event until its release. */
-    target = desk.chrome.capture ? desk.chrome_window : window_at(x, y);
+    target = desk.chrome.capture ? desk.chrome_window :
+        desktop_is_taskbar() && (start_at(x, y) || desk.pressed_cell == PRESSED_START) ?
+            -1 : window_at(x, y);
     if (target != desk.chrome_window) {
         let_go();
         desk.chrome_window = target;

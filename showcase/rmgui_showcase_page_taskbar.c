@@ -39,14 +39,15 @@ static struct {
     int paint_result;
 } tb = {.size_index = 1, .count = 12, .active = -1};
 
-/* Five insertions per full TASKBAR paint, each <=64 logical px at scale<=400. */
-enum { MESH_TILE_SIDE = 64 * 4 };
+/* Four bar-size insertions and one 1.5x orb, at scale <=400. */
+enum { MESH_TILE_SIDE = 64 * 4, ORB_TILE_SIDE = 96 * 4 };
 static struct {
     int enabled, count;
     uint64_t generation;
     rmgui_showcase_mesh_item_t items[ICONS];
     rmgui_fb_t tiles[ICONS];
-    uint8_t pixels[ICONS][MESH_TILE_SIDE * MESH_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
+    uint8_t pixels[ICONS - 1][MESH_TILE_SIDE * MESH_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
+    uint8_t orb_pixels[ORB_TILE_SIDE * ORB_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
 } presenter;
 
 static void release_models(void);
@@ -175,7 +176,8 @@ void taskbar_shutdown(void)
 
 static int size_scratch(void)
 {
-    size_t bytes = SHOW(rmgui_mesh_scratch_size)(dpx(64), dpx(64), 2);
+    int side = 3 * dpx(64) / 2;
+    size_t bytes = SHOW(rmgui_mesh_scratch_size)(side, side, 2);
     void *scratch;
     if (bytes && bytes <= tb.scratch_bytes)
         return 0;
@@ -266,7 +268,7 @@ static int build_taskbar(int parent)
     return append_cell(parent, CELL_INFO, 900, 100, 0);
 }
 
-/* Logical taskbar height; all mesh paint rects fit the scaled 64 px maximum. */
+/* Logical taskbar height; the start orb is 1.5 times this size. */
 int taskbar_icon_size(void)
 {
     return SIZES[tb.size_index];
@@ -323,7 +325,8 @@ static void mesh_insertion(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
     int y;
 
     visible = rmgui_rect_intersect(visible, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
-    *tile = (rmgui_fb_t){rect.w, rect.h, presenter.pixels[index]};
+    *tile = (rmgui_fb_t){rect.w, rect.h,
+                       icon == 0 ? presenter.orb_pixels : presenter.pixels[icon - 1]};
     memset(tile->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
     for (y = visible.y; visible.w > 0 && y < visible.y + visible.h; ++y)
         memcpy(tile->pixels + ((size_t)(y - rect.y) * (size_t)rect.w +
@@ -350,8 +353,8 @@ static void mesh_insertion(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
     };
 }
 
-/* Paint a free-standing icon into a <=dpx(64) square. Minimized cel bands
- * blend 60% toward window.text_disabled in linear RGB; materials stay intact. */
+/* Paint a free-standing icon, <=64 logical px or <=96 for the start orb.
+ * Minimized cel bands blend 60% toward window.text_disabled in linear RGB. */
 void taskbar_icon_paint(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
                        int minimized, int active, int hovered,
                        const rmgui_style_resolved_t *window,
@@ -366,6 +369,8 @@ void taskbar_icon_paint(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
     {
         int side = rect.w < rect.h ? rect.w : rect.h;
         int maximum = dpx(taskbar_icon_size());
+        if (icon == 0)
+            maximum = 3 * maximum / 2;
         if (side > maximum)
             side = maximum;
         if (side <= 0)

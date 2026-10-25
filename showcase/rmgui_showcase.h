@@ -203,6 +203,11 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * rect and clip use sheet device pixels. icon is 0=start, 1=volume, 2=bell,
  * 3=bug, 4=gear. notification_count is 0..99. cloud colours are the resolved
  * start-orb palette endpoints, for a host's optional cloud-orb renderer.
+ * Normal icons use bar-height squares (at most 64 logical px); the start orb
+ * is last, with diameter floor(1.5 * bar height), at most 96 logical px.
+ * Its left offset is the resolved start-orb-left, its bottom meets the bar's
+ * bottom, and its centre is bar.y + bar.h - diameter/2; one third protrudes
+ * above the bar. Its circular hit area wins over windows, not its corners.
  *
  * The CPU captures underlay (rect.w by rect.h RGBA8, positioned at rect.x/y)
  * immediately before this mesh and clears only rect intersect clip to zero.
@@ -518,9 +523,11 @@ int rmgui_showcase_cursor_hidden(void);
  *   `desktop=x,y,w,h area=x,y,w,h taskbar=x,y,w,h start=x,y,w,h
  *    z=<name>,...|- active=<name>|- drag=<name>:<PART>|-`,
  * `area` the part above the taskbar every window is kept inside, `start`
- * the start orb, `z` the open windows in paint order (back to front),
- * `active` the frontmost open one and `drag` the window a held
- * rmgui_window_frame_drag moves or resizes with its part. Line 1 + i is
+ * the full start-orb bounds (on TASKBAR, diameter floor(1.5 * taskbar.h),
+ * bottom-aligned to the bar, including the protrusion above it), `z` the
+ * open windows in paint order (back to front), `active` the frontmost open
+ * one and `drag` the window a held rmgui_window_frame_drag moves or resizes
+ * with its part. Line 1 + i is
  * declared window i:
  *   `window=<name> state=<open|minimized|closed> frame=x,y,w,h
  *    title=x,y,w,h label=x,y,w,h close=x,y,w,h minimize=x,y,w,h
