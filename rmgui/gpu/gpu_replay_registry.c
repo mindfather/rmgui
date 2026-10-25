@@ -1,4 +1,5 @@
 #include "gpu_replay_internal.h"
+extern const replay_op_hooks_t rmgui__replay_invert_hooks, rmgui__replay_capture_hooks;
 
 /* The only opcode-to-family registration table. NULL is an explicit refusal. */
 const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT] = {
@@ -26,6 +27,8 @@ const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT] = {
     [RMGUI_CMD_GLYPH] = &rmgui__replay_core_hooks,
     [RMGUI_CMD_LAYER] = &rmgui__replay_core_hooks,
     [RMGUI_CMD_COMPOSITE] = &rmgui__replay_core_hooks,
+    [RMGUI_CMD_INVERT] = &rmgui__replay_invert_hooks,
+    [RMGUI_CMD_CAPTURE] = &rmgui__replay_capture_hooks,
     [RMGUI_CMD_NINE_SHADE] = &rmgui__replay_core_hooks,
     [RMGUI_CMD_TILE_SHADE] = &rmgui__replay_core_hooks
 };

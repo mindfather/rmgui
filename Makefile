@@ -1301,6 +1301,20 @@ check-gpu-replay-webgl2: wasm check-gpu-sokol-shaders
 	sh tests/gpu_replay.sh --webgl2
 
 .PHONY: check-gpu-replay check-gpu-replay-gles3 check-gpu-replay-webgl2
+$(filter %/obj/rmgui/gpu/gpu_replay_fx_destread.o,$(GPU_REPLAY_OBJS)): \
+    rmgui/gpu/gpu_replay_fx_destread_shader.h
+
+regen-gpu-replay-destread-shaders:
+	$(SOKOL_SHDC) --input rmgui/gpu/gpu_replay_fx_destread.glsl \
+	    --output rmgui/gpu/gpu_replay_fx_destread_shader.h --slang glsl430:glsl300es
+
+check-gpu-replay-destread:
+	sh tests/gpu_replay_fx_destread.sh native
+	sh tests/gpu_replay_fx_destread.sh gles
+	sh tests/gpu_replay_fx_destread.sh web
+
+.PHONY: regen-gpu-replay-destread-shaders check-gpu-replay-destread
+
 
 check-gpu-replay-d3d11:
 	sh tests/gpu_replay_native.sh d3d11 '$(WINDOWS_CC)'
