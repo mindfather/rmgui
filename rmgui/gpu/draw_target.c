@@ -400,31 +400,44 @@ uint32_t rmgui_target_mask(rmgui_target_t *t, const rmgui_mask_t *mask)
     return resource(t, r);
 }
 
+static int glyph_matches(const rmgui_draw_resource_t *r, uint64_t face, int glyph, int size)
+{
+    return r->kind == RMGUI_RESOURCE_GLYPH && r->identity == face &&
+        r->glyph == glyph && r->pixel_size == size;
+}
+
 uint32_t rmgui_target_find_glyph(const rmgui_target_t *t, uint64_t face,
                                 int glyph, int size)
 {
     if (t == NULL || t->kind != RMGUI_TARGET_RECORD || t->destination.record == NULL)
         return UINT32_MAX;
     const rmgui_draw_stream_t *s = t->destination.record;
-    for (size_t i = 0; i < s->resource_count; ++i) {
-        const rmgui_draw_resource_t *r = &s->resources[i];
-        if (r->kind == RMGUI_RESOURCE_GLYPH && r->identity == face &&
-            r->glyph == glyph && r->pixel_size == size)
+    for (size_t i = 0; i < s->resource_count; ++i)
+        if (glyph_matches(&s->resources[i], face, glyph, size))
             return (uint32_t)i;
-    }
     return UINT32_MAX;
 }
 
-uint32_t rmgui_target_glyph(rmgui_target_t *t, uint64_t face, int glyph,
+/* Glyph resources are unique per key within a stream, so a hint naming a
+ * matching resource is the search result; any other hint searches. */
+uint32_t rmgui__target_find_glyph_hint(const rmgui_target_t *t, uint64_t face,
+    int glyph, int size, uint32_t hint)
+{
+    if (t != NULL && t->kind == RMGUI_TARGET_RECORD && t->destination.record != NULL &&
+        hint < t->destination.record->resource_count &&
+        glyph_matches(&t->destination.record->resources[hint], face, glyph, size))
+        return hint;
+    return rmgui_target_find_glyph(t, face, glyph, size);
+}
+
+/* Capture a glyph the caller has just failed to find in this stream. */
+uint32_t rmgui__target_glyph_capture(rmgui_target_t *t, uint64_t face, int glyph,
     int size, const unsigned char *coverage, int w, int h,
     int stride, int xoff, int yoff)
 {
     rmgui_draw_stream_t *s = active(t);
     if (s == NULL)
         return UINT32_MAX;
-    uint32_t found = rmgui_target_find_glyph(t, face, glyph, size);
-    if (found != UINT32_MAX)
-        return found;
     size_t bytes;
     if (face == 0 || !dimensions(w, h, 1, &bytes) || stride < w ||
         (bytes != 0 && coverage == NULL)) {
@@ -449,6 +462,19 @@ uint32_t rmgui_target_glyph(rmgui_target_t *t, uint64_t face, int glyph,
         memcpy(s->payload + r.offset + (size_t)row * (size_t)w,
                coverage + (size_t)row * (size_t)stride, (size_t)w);
     return resource(t, r);
+}
+
+uint32_t rmgui_target_glyph(rmgui_target_t *t, uint64_t face, int glyph,
+    int size, const unsigned char *coverage, int w, int h,
+    int stride, int xoff, int yoff)
+{
+    if (active(t) == NULL)
+        return UINT32_MAX;
+    uint32_t found = rmgui_target_find_glyph(t, face, glyph, size);
+    if (found != UINT32_MAX)
+        return found;
+    return rmgui__target_glyph_capture(t, face, glyph, size, coverage, w, h,
+                                       stride, xoff, yoff);
 }
 
 static void release_depth(rmgui_draw_stream_t *s, unsigned depth)

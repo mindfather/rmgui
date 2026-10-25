@@ -21,6 +21,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Record-target glyph seams of draw_target.c: lookup verifying a resource
+ * index hint first, and capture after a failed lookup. */
+uint32_t rmgui__target_find_glyph_hint(const rmgui_target_t *, uint64_t, int, int, uint32_t);
+uint32_t rmgui__target_glyph_capture(rmgui_target_t *, uint64_t, int, int,
+    const unsigned char *, int, int, int, int, int);
+
 #define PAGE_W 512
 #define PAGE_H 256
 #define PAGES_MAX 4
@@ -52,6 +58,7 @@ typedef struct {
     int16_t xoff, yoff;
     uint8_t band;
     uint8_t slot;
+    uint32_t record;    /* resource index of its last record lookup; a hint */
 } cached_glyph_t;
 
 /* One band of a page. h == 0 marks an unused record; a live band has
@@ -734,6 +741,20 @@ static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
                    ink->color.a);
 }
 
+/* The stream resource of a prepared glyph, or UINT32_MAX. The cached
+ * glyph's record hint makes repeated lookups O(1); the cache itself is
+ * neither filled nor reordered. */
+static uint32_t recorded_glyph(font_state_t *state, const rmgui_target_t *target,
+                               uint16_t glyph, int size)
+{
+    int cached = index_find(&state->cache, glyph, size);
+    uint32_t id = rmgui__target_find_glyph_hint(target, state->generation, glyph, size,
+        cached >= 0 ? state->cache.glyphs[cached].record : UINT32_MAX);
+    if (cached >= 0 && id != UINT32_MAX)
+        state->cache.glyphs[cached].record = id;
+    return id;
+}
+
 void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
                         rmgui_rect_t clip, int x, int y, const char *text,
                         size_t length, int font_px, rmgui_color_t color)
@@ -780,8 +801,7 @@ void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
                 glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
                            baseline + glyph->yoff, window, &ink);
         } else {
-            uint32_t id = rmgui_target_find_glyph(target, state->generation,
-                                                 glyph_index, font_px);
+            uint32_t id = recorded_glyph(state, target, glyph_index, font_px);
             if (id == UINT32_MAX) {
                 rmgui_target_refuse(target, "glyph coverage not prepared");
                 return;
@@ -862,7 +882,7 @@ int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,
         uint16_t index = step.slot >= RMGUI_FONT_GLYPH_TOKEN
             ? (uint16_t)(step.slot - RMGUI_FONT_GLYPH_TOKEN)
             : state->face.slots[step.slot].glyph;
-        if (rmgui_target_find_glyph(target, state->generation, index, font_px) != UINT32_MAX)
+        if (recorded_glyph(state, target, index, font_px) != UINT32_MAX)
             continue;
         const cached_glyph_t *g = glyph_get(state, index, font_px);
         if (g == NULL) {
@@ -875,9 +895,11 @@ int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,
             coverage = atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
             stride = PAGE_W;
         }
-        if (rmgui_target_glyph(target, state->generation, index, font_px,
-                coverage, g->width, g->height, stride, g->xoff, g->yoff) == UINT32_MAX)
+        uint32_t id = rmgui__target_glyph_capture(target, state->generation, index, font_px,
+            coverage, g->width, g->height, stride, g->xoff, g->yoff);
+        if (id == UINT32_MAX)
             return -1;
+        ((cached_glyph_t *)g)->record = id;
     }
     return 0;
 }
