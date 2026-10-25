@@ -79,6 +79,12 @@ int rmgui_showcase_mesh_item(int index, rmgui_showcase_mesh_item_t *out)
     return 0;
 }
 
+const uint8_t *rmgui_showcase_mesh_underlay_pixels(int index)
+{
+    return index >= 0 && index < rmgui_showcase_mesh_item_count()
+        ? presenter.items[index].underlay->pixels : NULL;
+}
+
 void taskbar_mesh_frame_begin(void)
 {
     presenter.count = 0;

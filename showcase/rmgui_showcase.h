@@ -262,6 +262,10 @@ int rmgui_showcase_mesh_item_count(void);
 /* Copy insertion index into *out: 0 on success, -1 for NULL/out-of-range,
  * leaving *out unchanged. No ownership transfers and no allocation occurs. */
 int rmgui_showcase_mesh_item(int index, rmgui_showcase_mesh_item_t *out);
+/* Borrow an insertion's straight RGBA8 underlay bytes, or NULL for an invalid
+ * index. Width/height are item.underlay dimensions; lifetime matches mesh_item.
+ * Record presenters expose placeholder bytes, not CPU-rendered underlays. */
+const uint8_t *rmgui_showcase_mesh_underlay_pixels(int index);
 
 int rmgui_showcase_page_count(void);
 const char *rmgui_showcase_page_label(int page);

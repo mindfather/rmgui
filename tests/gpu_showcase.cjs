@@ -482,9 +482,33 @@ function installGate(api) {
     return {width:map.width,height:map.height,sets:map.classes,
       index:base64(module.HEAPU8.subarray(map.pixels,map.pixels+map.width*map.height*2)),info};
   }
-  window.__gate = {call, textCall, snapshot, classes};
+  function meshUnderlays(regions) {
+    const result = [];
+    call('mesh_presenter', 1);
+    if (call('frame') !== 0) throw new Error('CPU mesh oracle frame refused');
+    try {
+      const base = call('pixels'), width = call('width');
+      for (let i = 0; i < regions.length; ++i) {
+        const r = regions[i], pixels = call('mesh_underlay_pixels', i);
+        if (!pixels) throw new Error('CPU underlay observer refused insertion ' + i);
+        const overlay = new Uint8Array(r.w * r.h);
+        for (let y = 0; y < r.h; ++y) for (let x = 0; x < r.w; ++x)
+          overlay[y*r.w+x] = module.HEAPU8[base + ((r.y+y)*width+r.x+x)*4+3];
+        result.push({icon:r.icon,width:r.rect.w,height:r.rect.h,
+          pixels:base64(module.HEAPU8.subarray(pixels,pixels+r.rect.w*r.rect.h*4)),
+          overlay:base64(overlay)});
+      }
+    } finally {
+      call('mesh_presenter', 0);
+      if (call('frame') !== 0)
+        throw new Error('CPU mesh oracle restoration refused');
+    }
+    return result;
+  }
+  window.__gate = {call, textCall, snapshot, classes, meshUnderlays};
   call('shutdown');
   if (call('init', 1180, 760, 100) !== 0) throw new Error('test init failed');
+  call('mesh_underlay_pixels', -1);
   const gpu=host.rendererInfo().renderer === 'gpu';
   call('mesh_presenter', gpu ? 1 : 0);
   // gpu_inspect repaints once; the CPU page repaints too so paint generations stay equal.
@@ -526,33 +550,47 @@ function decodePNG(bytes) {
   return {width, height, rgba};
 }
 const defaultMeshContrast = new Map();
-/* Replay has no mesh-free CPU underlay or post-mesh overlay: every bound here
- * derives from the CPU-rasterised mesh capture and the GPU capture alone. */
+let meshUnderlayOracle = null;
+/* Mesh contrast is measured against independent CPU-host insertion underlays;
+ * the GPU host never CPU-rasterizes an oracle sheet. */
 function boundedMesh(cpu, gpu, region, label) {
-  const {x,y,w,h} = region, max = [0,0,0], low = [255,255,255], high = [0,0,0];
-  let sum = 0, interiorSum = 0, interiors = 0;
+  const {x,y,w,h} = region, max = [0,0,0], contrast = [0,0,0];
+  const oracle = meshUnderlayOracle && meshUnderlayOracle.find(item => item.icon === region.icon);
+  check(oracle,`${label} missing CPU underlay oracle`);
+  let sum = 0, interiorSum = 0, interiors = 0, intersection = 0, union = 0, occluded = 0;
   for (let yy = y; yy < y+h; ++yy) for (let xx = x; xx < x+w; ++xx) {
     const p = (yy*cpu.width+xx)*4;
-    let flat = xx >= x+2 && yy >= y+2 && xx < x+w-2 && yy < y+h-2;
+    const source = ((yy-region.rect.y)*oracle.width+xx-region.rect.x)*4;
+    const local = (yy-y)*w+xx-x, unoccluded = oracle.overlay[local] === 0;
+    if (!unoccluded) ++occluded;
+    const cpuInk = unoccluded && [0,1,2].some(c=>Math.abs(cpu.rgba[p+c]-oracle.pixels[source+c])>8);
+    const gpuInk = unoccluded && [0,1,2].some(c=>Math.abs(gpu.rgba[p+c]-oracle.pixels[source+c])>8);
+    if (cpuInk || gpuInk) ++union;
+    if (cpuInk && gpuInk) ++intersection;
+    let flat = cpuInk && xx >= x+2 && yy >= y+2 && xx < x+w-2 && yy < y+h-2;
     for (let dy=-2; flat && dy<=2; ++dy) for (let dx=-2; flat && dx<=2; ++dx) {
       const q = ((yy+dy)*cpu.width+xx+dx)*4;
+      if (oracle.overlay[(yy+dy-y)*w+xx+dx-x] !== 0) flat=false;
       for (let c=0;c<3;++c) if (Math.abs(cpu.rgba[q+c]-cpu.rgba[p+c])>2) flat=false;
     }
     if (flat) ++interiors;
     for (let c=0;c<3;++c) {
       const delta=Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c]);
-      low[c]=Math.min(low[c],cpu.rgba[p+c]); high[c]=Math.max(high[c],cpu.rgba[p+c]);
+      if (cpuInk) contrast[c] = Math.max(contrast[c], Math.abs(cpu.rgba[p+c]-oracle.pixels[source+c]));
       max[c]=Math.max(max[c],delta); sum+=delta; if(flat)interiorSum+=delta;
     }
   }
-  const contrast=high.map((n,c)=>n-low[c]);
   const mae=sum/(w*h*3), interiorMae=interiors?interiorSum/(interiors*3):0;
   // Interpolate the module's 48/64/256 px bounds. TASKBAR zooms its camera
-  // from the oracle's 2.8 to 2.2; bound full-slot error by the corresponding
-  // projected-area ratio, without relaxing colour/interior.
+  // from the oracle's 2.8 to 2.2; bound full-slot error and support loss by
+  // the corresponding projected-area ratio, without relaxing colour/interior.
   const size=region.rect.w,small=Math.min(1,Math.max(0,(size-48)/16));
   const large=Math.min(1,Math.max(0,(size-64)/192)),area=(2.8/2.2)**2;
   const limit=(size<=64?8.5+(6.3-8.5)*small:6.3+(2.0-6.3)*large)*area;
+  const referenceIoU=size<=64?0.90+(0.925-0.90)*small:0.925+(0.975-0.925)*large;
+  const minimumIoU=1-(1-referenceIoU)*area;
+  const iou=union?intersection/union:0,supportLoss=(union-intersection)/(w*h);
+  const supportOK=occluded?supportLoss<=1-minimumIoU:iou>=minimumIoU;
   const maxLimit=[205,200,215];
   const skinCase=/^TASKBAR-default-(none|bevel-classic|flat-hairline|pixel-retro|experience|lion)-(\d+|page|hover|drag)$/.exec(label);
   // Plated skins scale colour bounds by CPU slot contrast against unplated `none` in the same phase.
@@ -563,25 +601,37 @@ function boundedMesh(cpu, gpu, region, label) {
     check(reference && reference.every(n=>n>0),`${label} missing none/default contrast oracle`);
     for(let c=0;c<3;++c)maxLimit[c]=Math.min(255,Math.ceil(maxLimit[c]*Math.max(1,contrast[c]/reference[c])));
   }
-  check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1,
-    `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels`);
-  return {max, maxLimit, contrast, mae, interiorMae, interiors, limit};
+  check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
+    `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
+  return {max, maxLimit, contrast, mae, interiorMae, interiors, limit, iou, minimumIoU, occluded, supportLoss};
 }
-/* The volumetric GPU orb has no CPU oracle inside its disc; outside the 1.05
- * radius both captures show the same non-orb content. */
+/* The volumetric orb has no CPU painter oracle; retain the underlay-relative
+ * visible-ink, containment and missing-draw counterfactual bounds. */
 function orbContainment(cpu, gpu, region, regions, label) {
-  let outside=0, escaped=0;
-  for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
-    const nx=2*(x+0.5-region.rect.x)/region.rect.w-1,ny=2*(y+0.5-region.rect.y)/region.rect.h-1;
-    if(nx*nx+ny*ny<=1.05*1.05||
-       regions.some(other=>other!==region&&x>=other.x&&y>=other.y&&x<other.x+other.w&&y<other.y+other.h))continue;
-    ++outside;
-    const p=(y*cpu.width+x)*4;
-    if([0,1,2,3].some(c=>Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c])>3))++escaped;
+  const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===region.icon);
+  check(oracle,`${label} missing CPU orb underlay`);
+  function measure(sample) {
+    let eligible=0,ink=0,outside=0;
+    for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
+      const local=(y-region.y)*region.w+x-region.x;
+      const source=((y-region.rect.y)*oracle.width+x-region.rect.x)*4;
+      const p=(y*gpu.width+x)*4;
+      if(oracle.overlay[local]!==0||oracle.pixels[source+3]!==255||
+         regions.some(other=>other!==region&&x>=other.x&&y>=other.y&&x<other.x+other.w&&y<other.y+other.h))continue;
+      ++eligible;
+      if(![0,1,2].some(c=>Math.abs(sample(p,source,c)-oracle.pixels[source+c])>3))continue;
+      ++ink;
+      const nx=2*(x+0.5-region.rect.x)/region.rect.w-1,ny=2*(y+0.5-region.rect.y)/region.rect.h-1;
+      if(nx*nx+ny*ny>1.05*1.05)++outside;
+    }
+    return {eligible,ink,outside,coverage:eligible?ink/eligible:0};
   }
-  check(outside>=16&&escaped<=Math.max(4,outside*0.01),
-    `${label} GPU orb ink escaped its disc: ${escaped}/${outside} outside pixels differ from CPU by >3`);
-  return {outside, escaped};
+  const within=m=>m.eligible>=32&&m.ink>=Math.max(16,m.eligible*0.05)&&m.coverage<=0.9&&m.outside<=Math.max(4,m.ink*0.01);
+  const actual=measure((p,source,c)=>gpu.rgba[p+c]);
+  const blank=measure((p,source,c)=>oracle.pixels[source+c]);
+  check(blank.ink===0&&!within(blank),`${label} orb bounds accept missing draw`);
+  check(within(actual),`${label} GPU orb lacks bounded visible ink: ${JSON.stringify(actual)}`);
+  return {...actual,blankCounterfactual:blank};
 }
 function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=true) {
   const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
@@ -597,6 +647,16 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
       r.x+r.w<=cpu.width && r.y+r.h<=cpu.height, `${label} invalid takeover region ${JSON.stringify(r)}`);
     for(let y=r.y;y<r.y+r.h;++y)mask.fill(1,y*cpu.width+r.x,y*cpu.width+r.x+r.w);
     if(!meshBounds)continue;
+    const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===r.icon);
+    check(oracle,`${label} missing CPU overlay oracle`);
+    let protectedPixels=0;
+    for(let y=0;y<r.h;++y)for(let x=0;x<r.w;++x)if(oracle.overlay[y*r.w+x]===255) {
+      ++protectedPixels;
+      const p=((r.y+y)*cpu.width+r.x+x)*4;
+      for(let c=0;c<4;++c)check(Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c])<=1,
+        `${label} badge/window overlay obscured at ${r.x+x},${r.y+y}`);
+    }
+    r.protectedOverlayPixels=protectedPixels;
     if(r.kind==='mesh')r.metrics=boundedMesh(cpu,gpu,r,label);
     else r.containment=orbContainment(cpu,gpu,r,regions,label);
   }
@@ -680,6 +740,15 @@ async function main() {
     }
     record('boot:shared-core-renderer',{cpu:'24-page CPU host',gpu:'24-page GPU host'});
     const each=async fn=>{for(const [name,page]of Object.entries(pages))await fn(page,name);};
+    async function syncMeshOracle(info) {
+      meshUnderlayOracle = null;
+      if (!info.regions || !info.regions.length) return;
+      const encoded = await cpu.eval(`__gate.meshUnderlays(${JSON.stringify(info.regions)})`);
+      meshUnderlayOracle = encoded.map(item => ({...item,pixels:Buffer.from(item.pixels,'base64'),
+        overlay:Buffer.from(item.overlay,'base64')}));
+      await gpu.eval(`(()=>{__gate.call('mesh_underlay_pixels',-1);__gate.call('frame');__gate.call('frame');})()`);
+      await cpu.render(0); await gpu.render(0);
+    }
     const snapshots={},replayLabels=[],replayCounters=new Map(),resizeEvidence=[];
     const receiptHash=state=>crypto.createHash('sha256').update(JSON.stringify(state.receipt)).digest('hex');
     // Counters and the oracle class map of the GPU page's last replayed frame.
@@ -709,6 +778,7 @@ async function main() {
       return {counters,info,classes:{width:evidence.width,height:evidence.height,sets:evidence.sets,index}};
     }
     async function checkpoint(label,save=false,entries=null) {
+      await syncMeshOracle(await gpu.eval('__rmguiShowcase.rendererInfo()'));
       const a=await cpu.snapshot(), b=await gpu.snapshot();
       // Receipts are kept only as failure evidence; hashes are printed on success.
       if(JSON.stringify(a.receipt)!==JSON.stringify(b.receipt)) {
@@ -955,6 +1025,7 @@ async function main() {
           await page.call('pointer_leave');
           await page.render(2000);
         });
+        await syncMeshOracle(await gpu.eval('__rmguiShowcase.rendererInfo()'));
         const label=`TASKBAR-${scheme}-${skin}-${size}`,state={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
         if(JSON.stringify(state.cpu.receipt)!==JSON.stringify(state.gpu.receipt))
           for(const name of ['cpu','gpu'])fs.writeFileSync(path.join(work,label+'-'+name+'.json'),JSON.stringify(state[name].receipt,null,2)+'\n');
@@ -1144,7 +1215,7 @@ async function main() {
           if([0,1,2].some(c=>Math.abs(orbFrames[0].rgba[p+c]-orbFrames[1].rgba[p+c])>1))++orbChanged;
         }
         check(orbChanged>16,'GPU orb hover activity did not change visible cloud pixels');
-        record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'disc containment against CPU capture plus hover pixel changes'});
+        record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'underlay-relative bounded visible ink, containment, missing-draw rejection and hover pixel changes'});
         await vistaOrbGate();
         await idleGate('TASKBAR');
         await taskbarSkinsGate();

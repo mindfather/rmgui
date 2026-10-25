@@ -189,6 +189,9 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   skin and model caches retain their existing bounded allocation contracts.
   Normal replay preparation and consumption allocate nothing. Test-only
   inspection builds command-class coverage receipts; production skips that work.
+  The browser gate captures insertion underlays from the independent CPU host,
+  not from CPU painting inside the GPU host. Mesh colour/interior/silhouette,
+  badge/window occlusion and underlay-relative cloud-ink bounds remain enforced.
 
 The showcase's BUTTON / SHAPES view has rounded, elliptical, hexagonal and concave
 star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /
