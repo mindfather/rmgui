@@ -5,9 +5,32 @@
 #define SOKOL_IMPL
 #include "../rmgui/gpu/gpu_replay_fx_backdrop.c"
 #include "target_effects.h"
+#include "target_layer.h"
+extern const replay_op_hooks_t rmgui__replay_invert_hooks;
+const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT]={
+    [RMGUI_CMD_REPLACE]=&rmgui__replay_core_hooks,
+    [RMGUI_CMD_LAYER]=&rmgui__replay_core_hooks,
+    [RMGUI_CMD_INVERT]=&rmgui__replay_invert_hooks,
+    [RMGUI_CMD_BACKDROP_RADIAL]=&rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_BACKDROP_NOISE]=&rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_BACKDROP_TILE]=&rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_EMBOSS]=&rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_PARTICLES]=&rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_MASK_FILL]=&rmgui__replay_backdrop_hooks};
+const char *const rmgui__replay_op_names[RMGUI_CMD_COUNT]={
+    [RMGUI_CMD_BACKDROP_RADIAL]="BACKDROP_RADIAL",[RMGUI_CMD_BACKDROP_NOISE]="BACKDROP_NOISE",
+    [RMGUI_CMD_BACKDROP_TILE]="BACKDROP_TILE",[RMGUI_CMD_EMBOSS]="EMBOSS",
+    [RMGUI_CMD_PARTICLES]="PARTICLES",[RMGUI_CMD_MASK_FILL]="MASK_FILL"};
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <emscripten/html5.h>
+EM_JS(int,rmgui__backdrop_web_identity,(void),{
+    var extension=GLctx.getExtension('WEBGL_debug_renderer_info');
+    if(!extension)return 0;
+    var renderer=GLctx.getParameter(extension.UNMASKED_RENDERER_WEBGL);
+    out('GL unmasked renderer='+renderer);
+    return renderer.indexOf('SwiftShader')>=0;
+})
 #else
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -74,6 +97,9 @@ static void context_open(void)
     CHECK(surface!=EGL_NO_SURFACE && eglMakeCurrent(display,surface,surface,context));
 #endif
     printf("GL version=%s\nGL renderer=%s\n",glGetString(GL_VERSION),glGetString(GL_RENDERER));
+#ifdef __EMSCRIPTEN__
+    CHECK(rmgui__backdrop_web_identity());
+#endif
 }
 static void context_close(void)
 {
@@ -86,7 +112,8 @@ static void context_close(void)
 }
 static replay_texture_t texture(int width,int height,int channels,const void *bytes,int target)
 {
-    replay_texture_t t={.width=width,.height=height,.channels=channels,.v_up=target};
+    replay_texture_t t={.width=width,.height=height,.channels=channels,.v_up=target,
+        .allocated_width=width,.allocated_height=height,.allocated_channels=channels};
     sg_image_desc d={.width=width,.height=height,.pixel_format=channels==1?SG_PIXELFORMAT_R8:SG_PIXELFORMAT_RGBA8};
     if(target) d.usage.color_attachment=true;
     else d.data.mip_levels[0]=(sg_range){bytes,(size_t)width*(size_t)height*(size_t)channels};
@@ -354,16 +381,104 @@ static void refusals(rmgui_replay_t *g)
     CHECK(encode(g,&stream,&commands[0],map)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
     CHECK(g->draw_count==0);g->desc.instances=32;puts("PASS particle instance capacity refusal");
 }
+static void child_scene(rmgui_target_t *parent,rmgui_target_t *child,int op)
+{
+    rmgui_fb_clear_to(child,(rmgui_color_t){31,73,109,255});paint(child,op,0,0);
+    rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+    transform.filter=RMGUI_LAYER_FILTER_NEAREST;
+    CHECK(rmgui_layer_composite_to(parent,child,(rmgui_rect_t){17,13,64,48},all,&transform,NULL)==0);
+}
+static void nested(rmgui_replay_t *replay,replay_texture_t *input,replay_texture_t *host)
+{
+    rmgui_draw_command_t child_commands[8];rmgui_draw_resource_t child_resources[8];
+    union { max_align_t align;unsigned char bytes[8192]; } child_payload;
+    unsigned char child_pixels[64*48*4],scratch[64*48*4],bottom[BYTES];
+    const rmgui_replay_prepare_desc_t frame={.width=W,.height=H,.initial=input->image,
+        .initial_view=input->view,.exact_blend=1};
+    for(int op=30;op<=35;++op) {
+        fixtures(0);
+        for(int oracle=0;oracle<2;++oracle) {
+            stream=(rmgui_draw_stream_t){.commands=commands,.command_capacity=8,.resources=resources,
+                .resource_capacity=8,.payload=payload.bytes,.payload_capacity=sizeof payload.bytes};
+            rmgui_draw_stream_t child_stream={.commands=child_commands,.command_capacity=8,
+                .resources=child_resources,.resource_capacity=8,.payload=child_payload.bytes,
+                .payload_capacity=sizeof child_payload.bytes};
+            rmgui_target_t parent=rmgui_target_record(&stream,W,H),child=rmgui_target_record(&child_stream,64,48);
+            child_scene(&parent,&child,op);CHECK(rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
+            if(oracle) {
+                initial(reference);rmgui_fb_t fb={W,H,reference};
+                CHECK(rmgui_target_submit(&stream,&fb,scratch,sizeof scratch)==RMGUI_TARGET_OK);
+                double mean;CHECK(difference(&mean)==0);
+            } else {
+                allocation_guard=1;CHECK(rmgui_replay_prepare(replay,&stream,&frame)==RMGUI_REPLAY_OK);
+                allocation_guard=0;begin(host,1);allocation_guard=1;
+                CHECK(rmgui_replay_consume(replay)==RMGUI_REPLAY_OK);allocation_guard=0;
+                glReadPixels(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,bottom);
+                for(int y=0;y<H;++y)memcpy(output+y*W*4,bottom+(H-1-y)*W*4,W*4);
+                sg_end_pass();sg_commit();
+            }
+        }
+        initial(direct);rmgui_fb_t parent_fb={W,H,direct},child_fb={64,48,child_pixels};
+        rmgui_target_t parent=rmgui_target_cpu(&parent_fb),child=rmgui_target_cpu(&child_fb);
+        child_scene(&parent,&child,op);CHECK(memcmp(output,direct,BYTES)==0);
+        printf("PASS integrated exact isolated child op=%d max=0 mean=0\n",op);
+    }
+}
+static void integrated(void)
+{
+    const rmgui_replay_desc_t desc={.instances=32,.resources=8,.upload_bytes=65536,
+        .atlas_width=16,.atlas_height=16,.glyphs=8,.resource_width=W+8,.resource_height=H+8};
+    rmgui_replay_t *replay=NULL;
+    CHECK(rmgui_replay_create(&replay,&desc)==RMGUI_REPLAY_OK);
+    unsigned char seed[BYTES];initial(seed);
+    replay_texture_t input=texture(W,H,4,seed,0),host=texture(W,H,4,NULL,1);
+    const rmgui_replay_prepare_desc_t frame={.width=W,.height=H,.initial=input.image,
+        .initial_view=input.view,.exact_blend=1};
+    for(int op=30;op<=35;++op) for(int opaque=0;opaque<=1;++opaque) for(int mode=0;mode<=1;++mode) {
+        if((op==33||op==35)&&mode)continue;
+        record(op,mode,opaque);stream.phase=1;
+        allocation_guard=1;
+        CHECK(rmgui_replay_prepare(replay,&stream,&frame)==RMGUI_REPLAY_OK);
+        allocation_guard=0;
+        begin(&host,1);allocation_guard=1;
+        CHECK(rmgui_replay_consume(replay)==RMGUI_REPLAY_OK);
+        allocation_guard=0;
+        unsigned char bottom[BYTES];glReadPixels(0,0,W,H,GL_RGBA,GL_UNSIGNED_BYTE,bottom);
+        for(int y=0;y<H;++y)memcpy(output+y*W*4,bottom+(H-1-y)*W*4,W*4);
+        sg_end_pass();sg_commit();
+        double mean;CHECK(difference(&mean)==0);
+        rmgui__destread_t *root=rmgui__replay_destread_state(replay);
+        if(mode || (opaque && (op==30||op==31||op==34))) CHECK(root->passes==1 && root->copies==1);
+        printf("PASS integrated exact root op=%d mode=%d opaque=%d padded=%dx%d passes=%zu copies=%zu max=0 mean=0\n",
+            op,mode,opaque,W+8,H+8,root->passes,root->copies);
+    }
+    nested(replay,&input,&host);
+    record(30,0,0);stream.phase=1;
+    rmgui_target_array_args_t a;memcpy(&a,commands[1].data,sizeof a);
+    rmgui_target_backdrop_args_t p;memcpy(&p,stream.payload+a.offset,sizeof p);
+    p.radius=4096;memcpy(stream.payload+a.offset,&p,sizeof p);
+    CHECK(rmgui_replay_prepare(replay,&stream,&frame)==RMGUI_REPLAY_REFUSED);
+    CHECK(strcmp(rmgui_replay_refused_operation(replay),"BACKDROP_RADIAL")==0);
+    puts("PASS integrated named radial prefix refusal");
+    record(35,0,0);stream.phase=1;mask_bytes[0]^=255;
+    CHECK(rmgui_replay_prepare(replay,&stream,&frame)==RMGUI_REPLAY_CHANGED);
+    mask_bytes[0]^=255;puts("PASS integrated stale mask resource refusal");
+    destroy(&input);destroy(&host);rmgui_replay_release(replay);
+}
 int main(void)
 {
-    context_open();sg_setup(&(sg_desc){.logger.func=logger,.uniform_buffer_size=4*1024*1024});CHECK(sg_isvalid());
-    rmgui_replay_t g={.desc.instances=32,.width=W,.height=H,.y_sign=1,.damage=all};
+    context_open();sg_setup(&(sg_desc){.logger.func=logger,.uniform_buffer_size=4*1024*1024,
+        .image_pool_size=512,.view_pool_size=1024});CHECK(sg_isvalid());
+    rmgui_replay_t g={.desc={.instances=32,.resource_width=W,.resource_height=H},
+        .width=W,.height=H,.y_sign=1,.damage=all};
     g.draws=calloc(32,sizeof *g.draws);g.textures=calloc(8,sizeof *g.textures);CHECK(g.draws&&g.textures);
     void *state=calloc(1,rmgui__replay_backdrop_hooks.state_bytes);CHECK(state);
     for(int i=30;i<=35;++i)g.family_state[i]=state;
     const unsigned char white[]={255,255,255,255};g.white=texture(1,1,4,white,0);
     g.samplers[0]=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_NEAREST,.mag_filter=SG_FILTER_NEAREST});
     CHECK(rmgui__replay_backdrop_hooks.create(&g,state)==RMGUI_REPLAY_OK);
+    printf("BOUND item_bytes=%zu family_bytes=%zu effect_uniform_bytes=%zu corner_bytes=48\n",
+        sizeof(item_t),sizeof(family_t),sizeof(effect_uniforms_t));
     for(int op=30;op<=35;++op) {
         for(int opaque=0;opaque<=1;++opaque) for(int mode=0;mode<=1;++mode) {
             if((op==33||op==35)&&mode)continue;
@@ -383,6 +498,7 @@ int main(void)
     for(int i=1;i<=8;++i)variant(&g,31,i);
     for(int i=0;i<8;++i)variant(&g,33,i);
     variant(&g,32,0);
+    integrated();
     refusals(&g);
     CHECK(allocation_guard==0);
     rmgui__replay_backdrop_hooks.release(&g,state);free(state);free(g.draws);free(g.textures);

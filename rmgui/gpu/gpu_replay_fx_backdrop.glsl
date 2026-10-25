@@ -31,7 +31,6 @@ layout(binding=1) uniform backdrop_effect {
     ivec4 argument1;
     ivec4 source_size;
     ivec4 light;
-    ivec4 dark;
     ivec4 palette[64];
 };
 layout(binding=0) uniform texture2D source_image;
@@ -71,6 +70,7 @@ int noise_index(ivec2 p) {
 }
 int radial_index(ivec2 p) {
     ivec2 delta = p - argument0.xy;
+    if(any(greaterThanEqual(abs(delta),ivec2(argument0.z)))) return 255;
     uint n = uint(delta.x*delta.x + delta.y*delta.y);
     uint r2 = uint(argument0.z*argument0.z);
     if (n >= r2) return 255;
@@ -88,13 +88,13 @@ uint coverage(ivec2 p) {
     ivec2 d=p-rect.xy;
     if(any(lessThan(d,ivec2(0))) || any(greaterThanEqual(d,rect.zw))) return 0u;
     ivec2 at=d*source_size.zw/rect.zw;
-    if(argument1.w != 0) at.y=source_size.w-1-at.y;
+    if(argument1.w != 0) at.y=argument1.w-1-at.y;
     return uint(floor(texelFetch(sampler2D(mask_image,point_sampler),at,0).r*255.0+0.5));
 }
 uvec4 source_pixel(ivec2 p) {
     ivec2 at=ivec2(floor_mod(p.x-rect.x+argument0.x,source_size.x),
         floor_mod(p.y-rect.y+argument0.y,source_size.y));
-    if(argument1.z != 0) at.y=source_size.y-1-at.y;
+    if(argument1.z != 0) at.y=argument1.z-1-at.y;
     return uvec4(floor(texelFetch(sampler2D(source_image,point_sampler),at,0)*255.0+0.5));
 }
 void main() {

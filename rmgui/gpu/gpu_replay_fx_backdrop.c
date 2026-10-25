@@ -1,4 +1,5 @@
 #include "gpu_replay_fx_backdrop.h"
+#include "gpu_replay_fx_destread.h"
 #include "particle.h"
 #include <limits.h>
 #include <stdlib.h>
@@ -13,22 +14,25 @@
 
 typedef struct {
     int rect[4], control[4], argument0[4], argument1[4], source_size[4];
-    int light[4], dark[4];
+    int light[4];
 } effect_t;
+typedef struct { effect_t effect; uint32_t palette[256]; } effect_uniforms_t;
 typedef struct {
     effect_t effect;
     rmgui_rect_t bounds;
     unsigned source, mask, blend;
     const rmgui_backdrop_palette_t *palette;
     const rmgui_draw_command_t *group;
+    int opaque;
 } item_t;
 typedef struct {
     sg_shader shader;
     sg_pipeline pipeline[4];
     sg_buffer corners;
     item_t *items;
+    effect_uniforms_t uniforms;
 } family_t;
-_Static_assert(sizeof(effect_t)==112,"backdrop effect uniform layout");
+_Static_assert(sizeof(effect_t)==96,"backdrop effect uniform layout");
 
 static void color(int out[4], rmgui_color_t c)
 { out[0]=c.r; out[1]=c.g; out[2]=c.b; out[3]=c.a; }
@@ -145,6 +149,8 @@ static rmgui_replay_result_t encode(rmgui_replay_t *g,
     if(c->op==RMGUI_CMD_BACKDROP_RADIAL || c->op==RMGUI_CMD_BACKDROP_NOISE) {
         rmgui_target_backdrop_args_t p; arguments(s,c,&p,sizeof p);
         item.palette=(const rmgui_backdrop_palette_t *)(s->payload+p.palette_offset);
+        item.opaque=1;
+        for(int i=0;i<256;++i) if(item.palette->colors[i].a!=255) { item.opaque=0;break; }
         if(c->op==RMGUI_CMD_BACKDROP_RADIAL) {
             item.effect.argument0[0]=p.x; item.effect.argument0[1]=p.y; item.effect.argument0[2]=p.radius;
         } else {
@@ -232,17 +238,20 @@ static void draw(rmgui_replay_t *g,size_t index,size_t instances,int width,int h
     if(instances==1) clip=rmgui_rect_intersect(clip,item->bounds);
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,width,height});
     if(clip.w<=0||clip.h<=0) return;
-    struct { effect_t effect; uint32_t palette[256]; } uniforms={.effect=item->effect};
+    effect_uniforms_t *uniforms=&f->uniforms;
+    uniforms->effect=item->effect;
     if(item->palette) for(int i=0;i<256;++i) {
         rmgui_color_t c=item->palette->colors[i];
-        uniforms.palette[i]=(uint32_t)c.r|((uint32_t)c.g<<8)|((uint32_t)c.b<<16)|((uint32_t)c.a<<24);
+        uniforms->palette[i]=(uint32_t)c.r|((uint32_t)c.g<<8)|((uint32_t)c.b<<16)|((uint32_t)c.a<<24);
     }
     replay_texture_t *src=item->source==UINT_MAX?&g->white:&g->textures[item->source];
     replay_texture_t *mask=item->mask==UINT_MAX?&g->white:&g->textures[item->mask];
-    uniforms.effect.source_size[0]=src->width; uniforms.effect.source_size[1]=src->height;
-    uniforms.effect.source_size[2]=mask->width; uniforms.effect.source_size[3]=mask->height;
-    uniforms.effect.argument1[0]=destination.id!=0; uniforms.effect.argument1[1]=height;
-    uniforms.effect.argument1[2]=src->v_up; uniforms.effect.argument1[3]=mask->v_up;
+    uniforms->effect.source_size[0]=src->width; uniforms->effect.source_size[1]=src->height;
+    uniforms->effect.source_size[2]=mask->width; uniforms->effect.source_size[3]=mask->height;
+    uniforms->effect.argument1[0]=destination.id!=0;
+    uniforms->effect.argument1[1]=g->desc.resource_height;
+    uniforms->effect.argument1[2]=src->v_up?src->allocated_height:0;
+    uniforms->effect.argument1[3]=mask->v_up?mask->allocated_height:0;
     struct { float bounds[4],viewport[4]; } geometry={
         {(float)clip.x,(float)clip.y,(float)clip.w,(float)clip.h},
         {(float)width,(float)height,g->y_sign,item->effect.control[0]==34?1.0f:0.0f}};
@@ -254,17 +263,28 @@ static void draw(rmgui_replay_t *g,size_t index,size_t instances,int width,int h
         .views={src->view,mask->view,destination.id?destination:g->white.view},.samplers[0]=g->samplers[0]};
     sg_apply_bindings(&bindings);
     sg_apply_uniforms(0,&(sg_range){&geometry,sizeof geometry});
-    sg_apply_uniforms(1,&(sg_range){&uniforms,sizeof uniforms});
+    sg_apply_uniforms(1,&(sg_range){uniforms,sizeof *uniforms});
     sg_draw(0,6,(int)instances);
     ++g->pending_draws; g->pending_state_changes+=6;
+}
+static int snapshot_needed(const rmgui_replay_t *g,const item_t *item)
+{
+    return g->frame.exact_blend && item->blend!=REPLAY_ADD && !item->opaque &&
+        !(item->effect.control[0]==RMGUI_CMD_PARTICLES && item->effect.light[3]==255);
 }
 static void consume(rmgui_replay_t *g,size_t first,size_t count,int width,int height)
 {
     family_t *f=rmgui__replay_family_state(g,RMGUI_CMD_BACKDROP_RADIAL);
     for(size_t i=0;i<count;) {
+        if(snapshot_needed(g,&f->items[first+i])) {
+            sg_view snapshot=rmgui__replay_destread_snapshot(g,first+i,width,height);
+            rmgui__replay_backdrop_exact(g,first+i,width,height,snapshot);
+            ++i;continue;
+        }
         size_t run=1;
         if(f->items[first+i].effect.control[0]==34)
-            while(run<count-i && f->items[first+i+run].group==f->items[first+i].group) ++run;
+            while(run<count-i && f->items[first+i+run].group==f->items[first+i].group &&
+                !snapshot_needed(g,&f->items[first+i+run])) ++run;
         draw(g,first+i,run,width,height,(sg_view){0});
         i+=run;
     }
@@ -274,5 +294,7 @@ void rmgui__replay_backdrop_exact(rmgui_replay_t *g,size_t index,
 { draw(g,index,1,width,height,destination); }
 const replay_op_hooks_t rmgui__replay_backdrop_hooks={
     .preflight=preflight,.encode=encode,.consume=consume,
-    .state_bytes=sizeof(family_t),.create=create,.release=release
+    .state_bytes=sizeof(family_t),.create=create,.release=release,
+    .flags=REPLAY_OP_EXACT_BLEND,.prepare_root=rmgui__replay_destread_prepare_root,
+    .consume_root=rmgui__replay_destread_consume_root
 };

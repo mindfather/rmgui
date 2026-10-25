@@ -5,6 +5,7 @@ case ${1-} in
     *) echo 'usage: gpu_replay_fx_backdrop.sh --native|--gles3|--webgl2 <library-directory>' >&2; exit 2 ;;
 esac
 [ "$#" -eq 2 ] || exit 2
+sources='rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c rmgui/gpu/gpu_replay_atlas.c rmgui/gpu/gpu_replay_fx_destread.c rmgui/gpu/gpu_replay_fx_destread_hooks.c'
 mkdir -p /tmp/FxBackdropEffects
 work=$(mktemp -d /tmp/FxBackdropEffects/gate.XXXXXX)
 trap 'rm -rf "$work"' 0
@@ -24,14 +25,14 @@ if [ "$mode" != --webgl2 ]; then
     else backend='-DSOKOL_GLCORE'; gl=-lGL; fi
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 $backend -DRMGUI_BACKDROP_ALLOC_GUARD \
         -Irmgui -Irmgui/core -Irmgui/effects -Irmgui/gpu -isystem vendor/sokol \
-        tests/gpu_replay_fx_backdrop.c "$2/librmgui.a" "$2/libckdl.a" \
+        tests/gpu_replay_fx_backdrop.c $sources "$2/librmgui.a" "$2/libckdl.a" \
         -lm -lEGL "$gl" -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -o "$work/backdrop"
     LIBGL_ALWAYS_SOFTWARE=1 "$work/backdrop"
     exit 0
 fi
 "${EMCC:-emcc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DSOKOL_GLES3 \
     -Irmgui -Irmgui/core -Irmgui/effects -Irmgui/gpu -isystem vendor/sokol \
-    tests/gpu_replay_fx_backdrop.c "$2/librmgui.a" "$2/libckdl.a" -lm \
+    tests/gpu_replay_fx_backdrop.c $sources "$2/librmgui.a" "$2/libckdl.a" -lm \
     -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sENVIRONMENT=web \
     -sSTACK_SIZE=1048576 -sSINGLE_FILE=1 -sEXIT_RUNTIME=1 -o "$work/backdrop.js"
 cat > "$work/index.html" <<'HTML'
@@ -52,4 +53,5 @@ timeout 180 "${CHROMIUM:-chromium}" --headless --no-sandbox --disable-dev-shm-us
 cat "$work/dom.html"
 grep -q '<pre id="result">PASS</pre>' "$work/dom.html"
 grep -q 'GL version=OpenGL ES 3' "$work/dom.html"
+grep -q 'GL unmasked renderer=.*SwiftShader' "$work/dom.html"
 printf '%s\n' 'PASS WebGL2 SwiftShader backdrop parity (software rendering)'
