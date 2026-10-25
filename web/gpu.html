@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>RMGui · GPU taskbar</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #060c10; color: #dce9e5; font: 15px/1.6 system-ui, sans-serif; }
+  main { width: min(832px, 100%); margin: 48px auto; padding: 0 24px; }
+  a { color: #93cbb7; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+  h1 { font-size: 28px; letter-spacing: -.8px; margin: 8px 0; font-weight: 550; }
+  .eyebrow { color: #80c4aa; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; }
+  .intro { color: #9db1aa; margin: 0 0 24px; max-width: 640px; }
+  .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 24px; margin-bottom: 18px; }
+  label { color: #a5bbb2; font-size: 13px; }
+  select, input { font: inherit; color: #e2f4ec; border: 1px solid #30483e; border-radius: 5px; background: #101e18; padding: 4px 8px; margin-left: 8px; }
+  input { width: 72px; }
+  .viewport { overflow-x: auto; border: 1px solid #263d34; border-radius: 12px; background: #060c10; }
+  .stage { position: relative; width: 768px; height: 368px; }
+  canvas { display: block; width: 768px; height: 368px; }
+  .preview-frame { position: absolute; left: 24px; top: 24px; width: 272px; height: 272px; border: 1px solid #243d33; border-radius: 10px; pointer-events: none; }
+  .preview-label { position: absolute; left: 32px; top: 308px; color: #99b8aa; font-size: 13px; }
+  .strip-title { position: absolute; left: 344px; top: 64px; color: #8ab7a3; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; }
+  .icon { position: absolute; top: 128px; width: 64px; height: 64px; padding: 0; border: 1px solid transparent; background: transparent; color: #bfd2c8; border-radius: 8px; cursor: pointer; }
+  .icon:hover, .icon:focus-visible { border-color: #578c72; background: #8cddb00a; outline: none; }
+  .icon[aria-pressed="true"] { border-bottom-color: #7fc69e; }
+  .icon span { position: absolute; top: 76px; left: -5px; width: 74px; font: 12px/1.5 system-ui, sans-serif; }
+  .strip-note { position: absolute; left: 344px; top: 254px; width: 360px; color: #789386; font-size: 12px; line-height: 1.8; }
+  footer { display: flex; justify-content: space-between; gap: 16px; color: #708d7d; font-size: 12px; margin-top: 16px; }
+  #rmgui-gpu-error { color: #f0b9b9; border: 1px solid #673c40; border-radius: 8px; padding: 16px; margin: 16px 0; white-space: pre-wrap; }
+  [hidden] { display: none !important; }
+  #rmgui-gpu-receipt { display: none; }
+  @media (max-width: 600px) { main { margin: 24px auto; padding: 0 12px; } header { display: block; } h1 { font-size: 24px; } footer { display: block; } }
+</style>
+</head>
+<body>
+<main>
+  <header><div><div class="eyebrow">RMGui / optional GPU modules</div><h1>Small icons. Real geometry.</h1></div><a href="index.html">CPU showcase ↗</a></header>
+  <p class="intro">Five animated GLB icons, an emerald glass shell and moving cloud banks. A standalone WebGL2 host, without a windowing framework.</p>
+  <div class="controls">
+    <label>Taskbar size<select id="icon-size"><option value="32">32 px</option><option value="48" selected>48 px</option><option value="64">64 px</option></select></label>
+    <label>Notifications<input id="bell-count" type="number" min="0" max="99" value="12" aria-label="Bell notification count"></label>
+    <span id="motion-label" aria-live="off">Clouds · idle</span>
+  </div>
+  <div id="rmgui-gpu-error" role="alert" hidden></div>
+  <div class="viewport"><div class="stage">
+    <canvas id="rmgui-gpu-canvas" width="768" height="368" aria-label="GPU taskbar icons and selected 256 pixel preview"></canvas>
+    <div class="preview-frame"></div><div class="preview-label"><span id="preview-name">Emerald orb</span> / 256 px</div>
+    <div class="strip-title">Live taskbar / hover to animate</div>
+    <button class="icon" id="icon-start" data-icon="0" style="left:344px" aria-label="Emerald orb" aria-pressed="true"><span>Orb</span></button>
+    <button class="icon" id="icon-volume" data-icon="1" style="left:420px" aria-label="Volume" aria-pressed="false"><span>Volume</span></button>
+    <button class="icon" id="icon-bell" data-icon="2" style="left:496px" aria-label="Bell; click adds one notification, right-click removes one" aria-pressed="false"><span>Bell</span></button>
+    <button class="icon" id="icon-bug" data-icon="3" style="left:572px" aria-label="Bug" aria-pressed="false"><span>Bug</span></button>
+    <button class="icon" id="icon-gear" data-icon="4" style="left:648px" aria-label="Gear" aria-pressed="false"><span>Gear</span></button>
+    <div class="strip-note">Click the bell +1 · right-click −1 · bounded 0–99.<br>Cloud motion rises over 2 s, settles over 0.5 s.<br>Hover or focus any icon to inspect its live pose.</div>
+  </div></div>
+  <footer><span>Immutable mesh · caller-owned animation · transparent glass</span><span id="gpu-status">Starting WebGL2…</span></footer>
+  <output id="rmgui-gpu-receipt" data-state="loading" data-errors="0"></output>
+</main>
+<script>
+'use strict';
+(function () {
+  var receipt = document.getElementById('rmgui-gpu-receipt');
+  var errorBox = document.getElementById('rmgui-gpu-error');
+  var countInput = document.getElementById('bell-count');
+  var buttons = Array.from(document.querySelectorAll('.icon'));
+  var labels = ['Emerald orb', 'Volume', 'Bell', 'Bug', 'Gear'];
+  var scenario = new URLSearchParams(location.search).get('capture');
+  var errors = [];
+  var state = window.rmguiGpu = {
+    hover: -1, selected: 0, size: 48, count: 12,
+    capture: ['default', 'bell', 'orb'].includes(scenario) ? 1 : 0,
+    fail: function (message) {
+      errors.push(String(message));
+      receipt.dataset.errors = String(errors.length);
+      receipt.dataset.state = 'failed';
+      errorBox.textContent = errors.join('\n');
+      errorBox.hidden = false;
+      document.getElementById('gpu-status').textContent = 'GPU unavailable';
+      document.title = 'RMGui GPU · unavailable';
+    },
+    present: function (frame, activity, phase) {
+      receipt.dataset.frame = String(frame);
+      receipt.dataset.hover = String(state.hover);
+      receipt.dataset.selected = String(state.selected);
+      receipt.dataset.count = String(state.count);
+      receipt.dataset.activity = activity.toFixed(6);
+      receipt.dataset.phase = phase.toFixed(6);
+      document.getElementById('gpu-status').textContent = 'WebGL2 / live';
+      document.getElementById('motion-label').textContent = activity > 0 ? 'Clouds · ' + Math.round(activity * 100) + '%' : 'Clouds · idle';
+      if (!errors.length && (!state.capture || frame === 180)) {
+        receipt.dataset.state = 'ready';
+        document.title = 'RMGui GPU · ready';
+      }
+    }
+  };
+  var originalError = console.error.bind(console);
+  console.error = function () {
+    state.fail(Array.from(arguments).join(' '));
+    originalError.apply(console, arguments);
+  };
+  window.addEventListener('error', function (event) {
+    state.fail(event.message || 'Page resource failed: ' + (event.target.src || event.target.href || 'unknown'));
+  }, true);
+  window.addEventListener('unhandledrejection', function (event) { state.fail(event.reason); });
+  document.getElementById('rmgui-gpu-canvas').addEventListener('webglcontextlost', function (event) {
+    event.preventDefault(); state.fail('The WebGL2 context was lost. Reload to resume.');
+  });
+  function select(index) {
+    state.selected = index;
+    document.getElementById('preview-name').textContent = labels[index];
+    buttons.forEach(function (button, i) { button.setAttribute('aria-pressed', String(i === index)); });
+  }
+  function setCount(value) {
+    state.count = Math.max(0, Math.min(99, Math.trunc(Number(value) || 0)));
+    countInput.value = String(state.count);
+  }
+  document.getElementById('icon-size').addEventListener('change', function (event) { state.size = Number(event.target.value); });
+  countInput.addEventListener('input', function () { setCount(countInput.value); });
+  buttons.forEach(function (button, index) {
+    function enter() { state.hover = index; select(index); }
+    function leave() { if (state.hover === index) state.hover = -1; }
+    button.addEventListener('pointerenter', enter);
+    button.addEventListener('pointerleave', leave);
+    button.addEventListener('focus', enter);
+    button.addEventListener('blur', leave);
+    button.addEventListener('click', function () { select(index); if (index === 2) setCount(state.count + 1); });
+    button.addEventListener('contextmenu', function (event) { event.preventDefault(); select(index); if (index === 2) setCount(state.count - 1); });
+  });
+  if (state.capture && scenario !== 'default') {
+    var index = scenario === 'bell' ? 2 : 0;
+    if (scenario === 'bell') {
+      setCount(0); buttons[index].dispatchEvent(new Event('contextmenu'));
+      if (state.count !== 0) state.fail('Bell decrement did not clamp at zero');
+      setCount(99); buttons[index].click();
+      if (state.count !== 99) state.fail('Bell increment did not clamp at 99');
+      setCount(12); buttons[index].dispatchEvent(new Event('contextmenu'));
+      if (state.count !== 11) state.fail('Bell right-click did not decrement');
+      buttons[index].click();
+      if (state.count !== 12) state.fail('Bell click did not increment');
+    }
+    buttons[index].dispatchEvent(new Event('pointerenter'));
+  }
+  window.Module = {
+    canvas: document.getElementById('rmgui-gpu-canvas'),
+    print: function (line) { console.log(line); },
+    printErr: function (line) { state.fail(line); },
+    onAbort: function (reason) { state.fail('WebAssembly stopped: ' + reason); }
+  };
+})();
+</script>
+<script src="rmgui-gpu.js"></script>
+</body>
+</html>

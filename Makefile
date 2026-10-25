@@ -868,7 +868,18 @@ $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
 	    $(E_SHOWCASE_OBJS) $(E_LINK)
 
-$(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js: $(SHOWCASE_WEB)/%: web/%
+$(SHOWCASE_WEB)/rmgui-gpu.js: showcase/gpu/rmgui_showcase_gpu.c $(E_HEADERS) \
+                             $(E)/librmgui.a $(E)/libckdl.a $(SHOWCASE_GLBS) Makefile
+	@mkdir -p $(@D)
+	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -DSOKOL_GLES3 \
+	    -I$(E)/include -isystem vendor/sokol showcase/gpu/rmgui_showcase_gpu.c \
+	    $(E_LINK) $(RMGUI_WASM_EH_LDFLAGS) \
+	    -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sENVIRONMENT=web \
+	    -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sNO_EXIT_RUNTIME=1 \
+	    -sEXPORTED_FUNCTIONS='["_main"]' --embed-file assets/tycoon@/assets/tycoon \
+	    -o $@
+
+$(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/gpu.html: $(SHOWCASE_WEB)/%: web/%
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -882,7 +893,8 @@ $(SHOWCASE_WEB)/licenses/noto-OFL.txt: assets/fonts/OFL.txt \
 showcase-native: $(N)/rmgui-showcase
 
 showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
-              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/noto-OFL.txt
+              $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/noto-OFL.txt \
+              $(SHOWCASE_WEB)/rmgui-gpu.js $(SHOWCASE_WEB)/gpu.html
 
 check-showcase: showcase-native $(SHOWCASE_FACES)
 	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
@@ -1145,3 +1157,8 @@ check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
 	sh tests/gpu_cloud_orb.sh --webgl2 '$(WASM_CC)' '$(CHROMIUM)'
 
 .PHONY: check-gpu-cloud-orb check-gpu-cloud-orb-gles3 check-gpu-cloud-orb-webgl2
+
+check-gpu-web: showcase-web
+	sh tests/gpu_web.sh $(SHOWCASE_WEB) '$(CHROMIUM)' '$(NODE)'
+
+.PHONY: check-gpu-web

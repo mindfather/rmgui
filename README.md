@@ -138,7 +138,9 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   public identifier the run demonstrated. `make showcase-native` builds
   it; its faces are linked in, so it runs from any directory.
 * `make showcase-web` — the same showcase as a static page
-  (`build/showcase-web/`) for browsing in a browser.
+  (`build/showcase-web/`) for browsing in a browser. Its `gpu.html` link opens a
+  separate WebGL2 host with GPU cel taskbar icons and a volumetric cloud orb;
+  unavailable WebGL2 reports a visible message without replacing the CPU page.
 
 The showcase's BUTTON / SHAPES view has rounded, elliptical, hexagonal and concave
 star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /

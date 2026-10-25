@@ -44,10 +44,20 @@
     white-space: pre-wrap;
   }
   #rmgui-error[hidden] { display: none; }
+  #rmgui-gpu-link {
+    position: fixed;
+    right: 12px;
+    bottom: 10px;
+    color: #a6e400;
+    background: #05080c;
+    padding: 5px 8px;
+    font: 12px/1.5 ui-monospace, monospace;
+  }
 </style>
 </head>
 <body>
   <canvas id="rmgui-canvas" tabindex="0" autofocus></canvas>
+  <a id="rmgui-gpu-link" href="gpu.html">GPU taskbar / cloud orb</a>
   <input id="rmgui-import" type="file" accept=".kdl,text/plain" tabindex="-1" aria-hidden="true">
   <div id="rmgui-error" role="alert" hidden></div>
   <script src="rmgui-showcase.js"></script>
