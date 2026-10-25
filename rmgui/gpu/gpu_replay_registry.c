@@ -1,6 +1,10 @@
 #include "gpu_replay_internal.h"
 extern const replay_op_hooks_t rmgui__replay_invert_hooks, rmgui__replay_capture_hooks;
 
+extern const replay_op_hooks_t rmgui__replay_gradient_hooks;
+extern const replay_op_hooks_t rmgui__replay_rounded_hooks;
+extern const replay_op_hooks_t rmgui__replay_layer_shadow_hooks;
+
 /* The only opcode-to-family registration table. NULL is an explicit refusal. */
 const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT] = {
     [RMGUI_CMD_REPLACE] = &rmgui__replay_core_hooks,
@@ -29,6 +33,12 @@ const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT] = {
     [RMGUI_CMD_COMPOSITE] = &rmgui__replay_core_hooks,
     [RMGUI_CMD_INVERT] = &rmgui__replay_invert_hooks,
     [RMGUI_CMD_CAPTURE] = &rmgui__replay_capture_hooks,
+    [RMGUI_CMD_GRADIENT_LINEAR] = &rmgui__replay_gradient_hooks,
+    [RMGUI_CMD_GRADIENT_RADIAL] = &rmgui__replay_gradient_hooks,
+    [RMGUI_CMD_STROKE_ROUNDED] = &rmgui__replay_rounded_hooks,
+    [RMGUI_CMD_GLOW_ROUNDED] = &rmgui__replay_rounded_hooks,
+    [RMGUI_CMD_FRAME_SHADOW] = &rmgui__replay_rounded_hooks,
+    [RMGUI_CMD_LAYER_SHADOW] = &rmgui__replay_layer_shadow_hooks,
     [RMGUI_CMD_NINE_SHADE] = &rmgui__replay_core_hooks,
     [RMGUI_CMD_TILE_SHADE] = &rmgui__replay_core_hooks
 };

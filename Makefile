@@ -1120,6 +1120,9 @@ GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
 GPU_CLOUD_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_cloud_orb.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/gpu_replay%.c,$(RMGUI_SRCS))))
 GPU_REPLAY_BACKEND_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_backend.o,$(GPU_PACKAGE_DIRS))
+GPU_REPLAY_GRADIENT_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_gradient.o,$(GPU_PACKAGE_DIRS))
+GPU_REPLAY_ROUNDED_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_rounded.o,$(GPU_PACKAGE_DIRS))
+GPU_REPLAY_SHADOW_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_layer_shadow.o,$(GPU_PACKAGE_DIRS))
 GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
 GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_replay.h gpu_cloud_orb.h))
 GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
@@ -1127,6 +1130,9 @@ ifeq ($(origin RMGUI_GPU_SHADER),undefined)
 $(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/obj/rmgui/gpu/gpu_mesh.o \
 $(M)/obj/rmgui/gpu/gpu_cloud_orb.o $(M)/rmgui.target \
 $(M)/obj/rmgui/gpu/gpu_replay_backend.o \
+$(M)/obj/rmgui/gpu/gpu_replay_fx_gradient.o \
+$(M)/obj/rmgui/gpu/gpu_replay_fx_rounded.o \
+$(M)/obj/rmgui/gpu/gpu_replay_fx_layer_shadow.o \
 $(M)/gpu-sokol.shader: RMGUI_GPU_SHADER = 410_300es
 endif
 export RMGUI_GPU_SHADER ?= 430_300es
@@ -1154,6 +1160,19 @@ $(GPU_REPLAY_BACKEND_OBJS): private RMGUI_CFLAGS += \
 $(GPU_REPLAY_BACKEND_OBJS): rmgui/gpu/gpu_replay_glsl430_300es.h \
                            rmgui/gpu/gpu_replay_glsl410_300es.h
 $(GPU_REPLAY_BACKEND_OBJS): %/obj/rmgui/gpu/gpu_replay_backend.o: %/gpu-sokol.shader
+$(GPU_REPLAY_GRADIENT_OBJS): private RMGUI_CFLAGS += \
+    -DRMGUI_GPU_GRADIENT_SHADER_HEADER=\"gpu_replay_fx_gradient_glsl$(RMGUI_GPU_SHADER).h\"
+$(GPU_REPLAY_ROUNDED_OBJS): private RMGUI_CFLAGS += \
+    -DRMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER=\"gpu_replay_fx_rounded_glsl$(RMGUI_GPU_SHADER).h\"
+$(GPU_REPLAY_SHADOW_OBJS): private RMGUI_CFLAGS += \
+    -DRMGUI_GPU_LAYER_SHADOW_SHADER_HEADER=\"gpu_replay_fx_layer_shadow_glsl$(RMGUI_GPU_SHADER).h\" \
+    -DRMGUI_GPU_LAYER_SHADOW_SHADER_DESC=rmgui_layer_shadow$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_layer_shadow_shader_desc
+$(GPU_REPLAY_GRADIENT_OBJS): rmgui/gpu/gpu_replay_fx_gradient_glsl430_300es.h \
+    rmgui/gpu/gpu_replay_fx_gradient_glsl410_300es.h
+$(GPU_REPLAY_ROUNDED_OBJS): rmgui/gpu/gpu_replay_fx_rounded_glsl430_300es.h \
+    rmgui/gpu/gpu_replay_fx_rounded_glsl410_300es.h
+$(GPU_REPLAY_SHADOW_OBJS): rmgui/gpu/gpu_replay_fx_layer_shadow_glsl430_300es.h \
+    rmgui/gpu/gpu_replay_fx_layer_shadow_glsl410_300es.h
 $(GPU_CLOUD_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_HEADER=\"gpu_cloud_orb_glsl$(RMGUI_GPU_SHADER).h\" \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_DESC=rmgui_gpu_cloud_orb$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_orb_shader_desc
@@ -1325,6 +1344,26 @@ check-gpu-replay-metal:
 check-gpu-replay-native: check-gpu-replay-d3d11 check-gpu-replay-metal
 
 .PHONY: check-gpu-replay-native check-gpu-replay-d3d11 check-gpu-replay-metal
+
+check-gpu-replay-fx-shaders:
+	SOKOL_SHDC='$(SOKOL_SHDC)' sh tests/gpu_replay_fx_shaders.sh
+
+check-gpu-replay-style: native check-gpu-replay-fx-shaders
+	RMGUI_FX_INTEGRATED=1 sh tests/gpu_replay_fx_gradient.sh gl '$(N)' '$(NATIVE_CC)'
+	RMGUI_FX_INTEGRATED=1 sh tests/gpu_replay_fx_rounded.sh gl '$(N)' '$(NATIVE_CC)'
+	sh tests/gpu_replay_fx_layer_shadow.sh --integrated-gl '$(NATIVE_CC)' '$(N)'
+
+check-gpu-replay-style-gles3: native check-gpu-replay-fx-shaders
+	RMGUI_FX_INTEGRATED=1 sh tests/gpu_replay_fx_gradient.sh gles3 '$(N)' '$(NATIVE_CC)'
+	RMGUI_FX_INTEGRATED=1 sh tests/gpu_replay_fx_rounded.sh gles '$(N)' '$(NATIVE_CC)'
+	sh tests/gpu_replay_fx_layer_shadow.sh --integrated-gles '$(NATIVE_CC)' '$(N)'
+
+check-gpu-replay-style-webgl2: wasm check-gpu-replay-fx-shaders
+	RMGUI_FX_INTEGRATED=1 sh tests/gpu_replay_fx_gradient.sh webgl2 '$(W)' '$(WASM_CC)' '$(CHROMIUM)'
+	RMGUI_FX_INTEGRATED=1 sh tests/gpu_replay_fx_rounded.sh webgl2 '$(W)' '$(WASM_CC)' '$(CHROMIUM)'
+	sh tests/gpu_replay_fx_layer_shadow.sh --integrated-webgl2 '$(WASM_CC)' '$(CHROMIUM)' '$(W)'
+
+.PHONY: check-gpu-replay-style check-gpu-replay-style-gles3 check-gpu-replay-style-webgl2 check-gpu-replay-fx-shaders
 
 # -------------------------------------------------------- Volumetric orb
 
