@@ -613,6 +613,11 @@ FX_ARGS_chart_axis = $(RMGUI_TEST_FONT)
 FX_TESTS += chart_perf
 FX_ARGS_chart_perf = $(RMGUI_TEST_FONT)
 FX_TESTS += target_effects target_record_layer target_record_total target_record_package target_clip
+FX_TESTS += target_mutations
+FX_ARGS_target_mutations = $(RMGUI_TEST_FONT)
+$(N)/tests/target_mutations.o $(W)/tests/target_mutations.o \
+$(E)/tests/target_mutations.o $(S)/tests/target_mutations.o: \
+    private RMGUI_CFLAGS += -Irmgui/core -Irmgui/gpu
 FX_TESTS += chart_candles
 FX_TESTS += chart_plot
 FX_ARGS_chart_plot = $(RMGUI_TEST_FONT)
@@ -681,7 +686,7 @@ $(FX_TESTS:%=$(S)/test-%): $(S)/test-%: $(S)/tests/%.o $(S)/librmgui.a \
 
 RECORD_WRAP = -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 RECORD_DRIVERS = core painters
-RECORD_FX_TESTS = target_effects target_record_layer target_record_total target_record_package target_clip
+RECORD_FX_TESTS = target_effects target_record_layer target_record_total target_record_package target_clip target_mutations
 $(RECORD_DRIVERS:%=$(N)/test-target_record_%): $(N)/test-target_record_%: \
         tests/target_record_%.c $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -I$(N)/include/rmgui \
@@ -700,7 +705,7 @@ check-record: native $(RMGUI_TEST_FONT) \
 	sh tests/target_record_painters.sh '$(N)/test-target_record_painters' '$(RMGUI_TEST_FONT)'
 	sh tests/target_record_package.sh '$(NATIVE_CC)' '$(RMGUI_CFLAGS)' \
 	    '$(N)/include' '$(N)/librmgui.a' '$(N)/libckdl.a' '$(RMGUI_LDLIBS)'
-	$(foreach t,$(RECORD_FX_TESTS),$(N)/test-$(t) &&) true
+	$(foreach t,$(RECORD_FX_TESTS),$(N)/test-$(t) $(FX_ARGS_$(t)) &&) true
 	sh tests/target_record_showcase.sh native '$(N)/test-target_record_showcase'
 
 check-record-san: native-san $(RMGUI_TEST_FONT) $(N)/test-target_record_core \
@@ -710,7 +715,7 @@ check-record-san: native-san $(RMGUI_TEST_FONT) $(N)/test-target_record_core \
 	env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 	    sh tests/target_record_painters.sh '$(S)/test-target_record_painters' '$(RMGUI_TEST_FONT)'
 	$(foreach t,$(RECORD_FX_TESTS),env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
-	    UBSAN_OPTIONS=halt_on_error=1 $(S)/test-$(t) &&) true
+	    UBSAN_OPTIONS=halt_on_error=1 $(S)/test-$(t) $(FX_ARGS_$(t)) &&) true
 	sh tests/target_record_showcase.sh san '$(S)/test-target_record_showcase'
 
 check-native: check-record

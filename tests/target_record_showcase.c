@@ -155,6 +155,8 @@ static int paint_record(rmgui_target_t *target, stream_capture_t *capture)
            stream->resource_count * sizeof *stream->resources);
     capture->stream.resources = capture->resources;
     result = showcase_target_submit(target, replay_scratch, SCRATCH_CAPACITY);
+    capture->stream.status = stream->status;
+    capture->stream.operation = stream->operation;
     recording = 0;
     return result;
 }

@@ -3,6 +3,7 @@
 #include "target_layer.h"
 #include "target_effects.h"
 #include "target_clip.h"
+#include "target_shade.h"
 #include "fb_internal.h"
 
 #include <string.h>
@@ -12,6 +13,8 @@ void rmgui__target_replay_glyph(rmgui_fb_t *, rmgui_rect_t, int, int,
     const unsigned char *, int, int, rmgui_color_t);
 int rmgui__layer_shadow(rmgui_layer_t *,rmgui_fb_t *,rmgui_rect_t,rmgui_rect_t,
     const rmgui_layer_transform_t *,const rmgui_layer_shadow_t *);
+int rmgui__target_effect_valid(const rmgui_draw_stream_t *,const rmgui_draw_command_t *);
+int rmgui__target_effect_replay(const rmgui_draw_stream_t *,const rmgui_draw_command_t *,rmgui_fb_t *);
 
 static int span(const rmgui_draw_stream_t *s,size_t offset,size_t bytes)
 {
@@ -136,6 +139,8 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
             s->resources[c->resource].kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
             c->rect.w==s->resources[c->resource].width &&
             c->rect.h==s->resources[c->resource].height;
+    case RMGUI_CMD_NINE_SHADE: case RMGUI_CMD_TILE_SHADE:
+        return rmgui__target_shade_valid(s,c);
     default:
         return rmgui__target_effect_valid(s,c);
     }
@@ -257,7 +262,8 @@ static int replay_ready(const rmgui_draw_stream_t *s,const rmgui_fb_t *dst,
         return 0;
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *c=&s->commands[i];
-        if (c->op==RMGUI_CMD_NINE || c->op==RMGUI_CMD_TILE) {
+        if (c->op==RMGUI_CMD_NINE || c->op==RMGUI_CMD_TILE ||
+            c->op==RMGUI_CMD_NINE_SHADE || c->op==RMGUI_CMD_TILE_SHADE) {
             rmgui_fb_t view;
             const rmgui_fb_t *src=source(s,c->resource,&view);
             if (dst==src || (dst->pixels!=NULL && dst->pixels==src->pixels))
@@ -399,6 +405,8 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
         rmgui_capture_to(&target,r,(rmgui_fb_t *)(void *)s->resources[c->resource].borrowed);
         break;
     }
+    case RMGUI_CMD_NINE_SHADE: case RMGUI_CMD_TILE_SHADE:
+        return rmgui__target_shade_replay(s,c,dst);
     default:
         return rmgui__target_effect_replay(s,c,dst);
     }

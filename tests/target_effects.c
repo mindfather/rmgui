@@ -285,12 +285,17 @@ static void malformed(void)
 
 static void unknown(void)
 {
-    rmgui_draw_stream_t stream = {0};
-    rmgui_draw_command_t c = {0};
-    rmgui_fb_t empty = {0};
-    c.op = UINT16_MAX;
-    assert(rmgui__target_effect_valid(&stream, &c) == 0);
-    assert(rmgui__target_effect_replay(&stream, &c, &empty) == -1);
+    fixture_t fixture;
+    initialize(&fixture);
+    rmgui_draw_command_t *c=rmgui_target_command(&fixture.target,
+        (rmgui_target_op_t)UINT16_MAX);
+    assert(c!=NULL);
+    unsigned char pixels[WIDTH*HEIGHT*4],before[sizeof pixels];
+    initial_pixels(pixels);
+    memcpy(before,pixels,sizeof pixels);
+    rmgui_fb_t destination={WIDTH,HEIGHT,pixels};
+    assert(rmgui_target_submit(&fixture.stream,&destination,NULL,0)==RMGUI_TARGET_INVALID);
+    assert(memcmp(before,pixels,sizeof pixels)==0);
 }
 
 int main(void)

@@ -55,12 +55,4 @@ void rmgui_mask_fill_to(rmgui_target_t *, rmgui_rect_t rect,
 /* Complement RGB in rect intersect clip intersect destination; keep alpha. */
 void rmgui_invert_to(rmgui_target_t *, rmgui_rect_t rect, rmgui_rect_t clip);
 
-/* Internal extension dispatch: 1 valid, 0 invalid or unrecognized. Resource
- * lifetimes/content and stream storage are checked by the submit boundary. */
-int rmgui__target_effect_valid(const rmgui_draw_stream_t *,
-    const rmgui_draw_command_t *);
-/* Internal dispatch for prevalidated commands: 0 success, -1 unknown/failure. */
-int rmgui__target_effect_replay(const rmgui_draw_stream_t *,
-    const rmgui_draw_command_t *, rmgui_fb_t *);
-
 #endif

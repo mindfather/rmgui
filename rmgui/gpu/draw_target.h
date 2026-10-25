@@ -40,6 +40,7 @@ typedef enum {
     RMGUI_CMD_BACKDROP_RADIAL, RMGUI_CMD_BACKDROP_NOISE,
     RMGUI_CMD_BACKDROP_TILE, RMGUI_CMD_EMBOSS, RMGUI_CMD_PARTICLES,
     RMGUI_CMD_MASK_FILL, RMGUI_CMD_INVERT, RMGUI_CMD_CAPTURE,
+    RMGUI_CMD_NINE_SHADE, RMGUI_CMD_TILE_SHADE,
     RMGUI_CMD_COUNT
 } rmgui_target_op_t;
 
@@ -274,6 +275,11 @@ typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_t
  * RGBA resources and recorded with COMPOSITE.
  * Image-button frames, chart bars/legends and patterns decompose into these
  * primitives; they introduce no additional stream opcode.
+ * NINE_SHADE/TILE_SHADE preserve image_fill.h sampling with a luminance ramp:
+ * blit.src identifies the source region, blit.extra references shade_args,
+ * resource pins the sheet. Two stops interpolate low/high; three interpolate
+ * low/middle/high at luminance 0/128/255. These commands read destination
+ * through straight OVER and preserve rect-relative sampling under clipping.
  */
 
 /* Linear endpoints or radial centre/from and Q16 radii/to; stops_offset
@@ -319,6 +325,14 @@ typedef struct {
     rmgui_motion_ease_t fade;
     uint16_t streak_ms;
 } rmgui_target_particles_args_t;
+
+/* Shaded nine-patch/tile parameters, copied by value. stops is 2 or 3;
+ * nine-patch uses patch, tile uses origin_x/y; scale is integer percent. */
+typedef struct {
+    rmgui_nine_patch_t patch;
+    int scale, origin_x, origin_y, stops;
+    rmgui_color_t low, middle, high;
+} rmgui_target_shade_args_t;
 
 /* Return a matching captured glyph resource or UINT32_MAX; no allocation. */
 uint32_t rmgui_target_find_glyph(const rmgui_target_t *, uint64_t, int, int);

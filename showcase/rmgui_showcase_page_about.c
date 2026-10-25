@@ -62,7 +62,8 @@ static const named_t DRAW_VALUES[] = {
     NAMED(RMGUI_CMD_LAYER_SHADOW), NAMED(RMGUI_CMD_BACKDROP_RADIAL),
     NAMED(RMGUI_CMD_BACKDROP_NOISE), NAMED(RMGUI_CMD_BACKDROP_TILE),
     NAMED(RMGUI_CMD_EMBOSS), NAMED(RMGUI_CMD_PARTICLES), NAMED(RMGUI_CMD_MASK_FILL),
-    NAMED(RMGUI_CMD_INVERT), NAMED(RMGUI_CMD_CAPTURE), NAMED(RMGUI_CMD_COUNT)
+    NAMED(RMGUI_CMD_INVERT), NAMED(RMGUI_CMD_CAPTURE), NAMED(RMGUI_CMD_NINE_SHADE),
+    NAMED(RMGUI_CMD_TILE_SHADE), NAMED(RMGUI_CMD_COUNT)
 };
 
 static int draw_contract_probe(void)
@@ -106,6 +107,8 @@ static int draw_contract_probe(void)
         goto done;
     mask.coverage[0] = 255;
     rmgui_fb_clear(&source, (rmgui_color_t){32, 64, 96, 255});
+    if (SHOW(rmgui_font_prepare_to)(&g.font, &target, "A", 1, 14) != 0)
+        goto done;
     rmgui_draw_command_t *command = SHOW(rmgui_target_command)(&target, RMGUI_CMD_REPLACE);
     if (command == NULL)
         goto done;
@@ -116,8 +119,7 @@ static int draw_contract_probe(void)
         SHOW(rmgui_target_source)(&target, &source, 1) == UINT32_MAX ||
         SHOW(rmgui_target_mask)(&target, &mask) == UINT32_MAX ||
         SHOW(rmgui_target_glyph)(&target, 1, 1, 1, &storage.coverage, 1, 1, 1, 0, 0) == UINT32_MAX ||
-        SHOW(rmgui_target_find_glyph)(&target, 1, 1, 1) == UINT32_MAX ||
-        SHOW(rmgui_font_prepare_to)(&g.font, &target, "A", 1, 14) != 0)
+        SHOW(rmgui_target_find_glyph)(&target, 1, 1, 1) == UINT32_MAX)
         goto done;
     rmgui_fb_clear_to(&cpu, basic.color);
     rmgui_fb_blit_to(&cpu, &source, 0, 0);
