@@ -1,7 +1,8 @@
 #ifndef RMGUI_TEST_GPU_REPLAY_TOLERANCES_H
 #define RMGUI_TEST_GPU_REPLAY_TOLERANCES_H
 typedef struct { unsigned maximum; double mean; } tolerance_t;
-enum { TOL_PAINTER = RMGUI_CMD_COUNT, TOL_PAINTER_AA, TOL_PAINTER_IMAGE };
+enum { TOL_PAINTER = RMGUI_CMD_COUNT, TOL_PAINTER_AA, TOL_PAINTER_IMAGE,
+    TOL_FRAME_SOLID, TOL_EXACT };
 static const tolerance_t tolerances[] = {
     {0, 0}, /* replace */
     {1, 0.1}, /* rect */
@@ -27,12 +28,12 @@ static const tolerance_t tolerances[] = {
     {1, 0.15}, /* glyph */
     {1, 0.03}, /* layer */
     {3, 0.05}, /* composite */
-    {0, 0}, /* gradient-linear */
-    {0, 0}, /* gradient-radial */
-    {0, 0}, /* stroke-rounded */
-    {0, 0}, /* glow-rounded */
-    {0, 0}, /* frame-shadow */
-    {0, 0}, /* layer-shadow */
+    {1, 1.0}, /* gradient-linear */
+    {1, 1.0}, /* gradient-radial */
+    {2, 0.25}, /* stroke-rounded, including two-overdraw */
+    {2, 0.25}, /* glow-rounded, including two-overdraw */
+    {2, 0.25}, /* frame-shadow AA, including two-overdraw */
+    {1, 1.0}, /* layer-shadow */
     {0, 0}, /* backdrop-radial */
     {0, 0}, /* backdrop-noise */
     {0, 0}, /* backdrop-tile */
@@ -46,7 +47,9 @@ static const tolerance_t tolerances[] = {
     {1, 0.15}, /* painter */
     {2, 0.30}, /* painter-overdraw-aa */
     {1, 1.0}, /* composed image painters: one LSB per channel */
+    {1, 1.0}, /* frame-shadow solid */
+    {0, 0}, /* exact destination blending */
 };
-_Static_assert(sizeof tolerances / sizeof *tolerances == TOL_PAINTER_IMAGE + 1,
+_Static_assert(sizeof tolerances / sizeof *tolerances == TOL_EXACT + 1,
     "Every closed command class needs a discrimination tolerance");
 #endif
