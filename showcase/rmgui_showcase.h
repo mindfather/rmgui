@@ -2,11 +2,11 @@
  * rmgui_showcase.h — the RMGui showcase: a SECOND HOST of the library.
  *
  * The showcase is a consumer of the installed package, not part of it: it
- * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm and
- * nothing else — no SDL, no runtime, no daemon. Every pixel it shows is
- * painted by the library's element painters from a record resolved by
- * rmgui_style_resolve, which is what makes the page the library's own index
- * instead of a picture of it.
+ * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm.
+ * The default sheet is painted by the library's element painters from
+ * records resolved by rmgui_style_resolve. A host can opt into borrowed
+ * TASKBAR mesh presentation without replacing the shared page or its input,
+ * layout, styles, animation, receipts or two-dimensional painters.
  *
  * Four platform hosts drive this API and all are thin:
  *   - showcase/rmgui_host_cli.c — a script driver: argv in, receipt lines
@@ -63,6 +63,7 @@
 #include <rmgui/fb.h>
 #include <rmgui/style.h>
 #include <rmgui/rmgui.h>
+#include <rmgui/mesh_paint.h>
 
 /*
  * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
@@ -195,6 +196,54 @@ int rmgui_showcase_height(void);
 uint8_t *rmgui_showcase_pixels(void);
 /* 0xRRGGBB at (x, y); 0xffffffff outside the sheet (the probe idiom). */
 uint32_t rmgui_showcase_pixel(int x, int y);
+
+/*
+ * One TASKBAR mesh insertion in paint order. instance and its immutable model
+ * are borrowed from the core; camera/style are the exact CPU painter inputs.
+ * rect and clip use sheet device pixels. icon is 0=start, 1=volume, 2=bell,
+ * 3=bug, 4=gear. notification_count is 0..99. cloud colours are the resolved
+ * start-orb palette endpoints, for a host's optional cloud-orb renderer.
+ *
+ * The CPU captures underlay (rect.w by rect.h RGBA8, positioned at rect.x/y)
+ * immediately before this mesh and clears only rect intersect clip to zero.
+ * It then paints the badge, active/minimized marks and all later content.
+ * Present each underlay OVER, then its mesh clipped to clip, in query order;
+ * present the final sheet OVER last. This preserves overlapping slots,
+ * cursor, tray, windows, Settings, shadows and popovers in their paint order.
+ * Captured tiles and the final sheet use ordinary straight-alpha, encoded
+ * RGBA8, suitable for the same surface upload path as the default CPU sheet.
+ *
+ * Poses, tiles and descriptors expire at the next mutating showcase call.
+ * Models remain live and immutable across page leaves and scale changes while
+ * the presenter is enabled. Destroy retained GPU resources BEFORE disabling
+ * the presenter, reinitializing or shutting down the showcase. Key resources by
+ * model pointer AND model_generation; generation is never reset by shutdown.
+ * All calls and borrowed uses belong to the showcase's single calling thread.
+ */
+typedef struct {
+    int icon, minimized, active, hovered, notification_count;
+    uint64_t model_generation;
+    const rmgui_mesh_instance_t *instance;
+    rmgui_mesh_camera_t camera;
+    rmgui_mesh_style_t style;
+    rmgui_rect_t rect, clip;
+    const rmgui_fb_t *underlay;
+    rmgui_color_t cloud_dark, cloud_light;
+} rmgui_showcase_mesh_item_t;
+
+/*
+ * Opt into host mesh presentation (nonzero), or restore CPU pixels (zero).
+ * Default and shutdown state is disabled. Call after init, then frame before
+ * presenting. Changing the setting invalidates borrowed items and damages the
+ * whole sheet; it changes no page state, receipt or library ABI.
+ */
+void rmgui_showcase_mesh_presenter(int enabled);
+/* Borrowed insertions of the last successful frame/repaint: 0 outside TASKBAR
+ * or with the presenter disabled, otherwise at most five. No allocation. */
+int rmgui_showcase_mesh_item_count(void);
+/* Copy insertion index into *out: 0 on success, -1 for NULL/out-of-range,
+ * leaving *out unchanged. No ownership transfers and no allocation occurs. */
+int rmgui_showcase_mesh_item(int index, rmgui_showcase_mesh_item_t *out);
 
 int rmgui_showcase_page_count(void);
 const char *rmgui_showcase_page_label(int page);

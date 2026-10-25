@@ -985,6 +985,10 @@ void images_release(void);
 /* Release TASKBAR model atlases and scratch, and reset its retained controls
  * at showcase shutdown. Page switches retain size, selection and count. */
 void taskbar_shutdown(void);
+/* Invalidate the bounded mesh insertion list before a frame or full repaint. */
+void taskbar_mesh_frame_begin(void);
+/* Publish straight-alpha pixels only after all CPU overlays have painted. */
+void taskbar_mesh_frame_end(void);
 
 /* The tables, each defined once beside its owner. */
 extern const class_row_t CLASSES[RMGUI_STYLE_CLASS_COUNT];

@@ -1068,6 +1068,7 @@ int rmgui_showcase_frame(void)
 {
     if (!g.ready)
         return -1;
+    taskbar_mesh_frame_begin();
     g.rebuilt = 0;
     if (!g.structure_dirty && status_band_stale())
         g.structure_dirty = 1;
@@ -1101,6 +1102,7 @@ int rmgui_showcase_frame(void)
     if (collect_hotspots() != 0)
         return -1;
     paint_frame(&g.style);
+    taskbar_mesh_frame_end();
     return 0;
 }
 
@@ -1126,7 +1128,9 @@ int rmgui_showcase_repaint(void)
 {
     if (!g.ready)
         return -1;
+    taskbar_mesh_frame_begin();
     paint_whole(&g.style);
+    taskbar_mesh_frame_end();
     return 0;
 }
 
