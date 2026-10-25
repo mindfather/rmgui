@@ -252,10 +252,184 @@ static int growth(void)
         cache_allocation);
     return 0;
 }
+
+enum { TASKBAR_WARMUP = 5, TASKBAR_DT_MS = 16 };
+static void taskbar_expect(int condition, const char *message)
+{
+    if (!condition) {
+        fprintf(stderr, "FAIL TASKBAR: %s\n", message);
+        exit(1);
+    }
+}
+static const char *taskbar_hotspot(const char *kind)
+{
+    size_t length = strlen(kind);
+    for (int i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        if (strncmp(line, "hotspot=", 8) == 0 &&
+            strncmp(line + 8, kind, length) == 0 && line[8 + length] == ' ')
+            return line;
+    }
+    fprintf(stderr, "FAIL TASKBAR: missing hotspot %s\n", kind);
+    exit(1);
+}
+static void taskbar_center(const char *kind, int *x, int *y)
+{
+    const char *center = strstr(taskbar_hotspot(kind), " center=");
+    taskbar_expect(center != NULL && sscanf(center, " center=%d,%d", x, y) == 2,
+                   "invalid hotspot center");
+}
+static rmgui_rect_t taskbar_window(void)
+{
+    rmgui_rect_t rect = {0, 0, 0, 0};
+    for (int i = 1; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        if (strncmp(line, "window=volume ", 14) != 0) continue;
+        const char *frame = strstr(line, " frame=");
+        taskbar_expect(frame != NULL &&
+            sscanf(frame, " frame=%d,%d,%d,%d", &rect.x, &rect.y, &rect.w, &rect.h) == 4,
+            "missing dragged window geometry");
+        return rect;
+    }
+    taskbar_expect(0, "missing dragged window");
+    return rect;
+}
+static unsigned long long taskbar_elapsed(void)
+{
+    const char *line = taskbar_hotspot("taskbar-state");
+    const char *elapsed = strstr(line, " elapsed=");
+    unsigned long long ms = 0;
+    taskbar_expect(strstr(line, " active=globe ") != NULL &&
+        elapsed != NULL && sscanf(elapsed, " elapsed=%llu", &ms) == 1,
+        "start globe clip is not active");
+    return ms;
+}
+static void taskbar_measure(const char *skin, int page, const char *mode)
+{
+    double samples[SAMPLES];
+    rmgui_rect_t previous = {0, 0, 0, 0}, bounds = {0, 0, 0, 0};
+    uint64_t damage_pixels = 0;
+    int full_frames = 0, no_damage = 0, x = 0, y = 0, other_x = 0, other_y = 0;
+    int drag = strcmp(mode, "drag") == 0, globe = strcmp(mode, "hover-start") == 0;
+    int elsewhere = strcmp(mode, "hover-elsewhere") == 0;
+    size_t misses = 0, allocs = 0, clears = 0;
+    unsigned long long elapsed = 0;
+    int step = 8 * frame_scale / 100;
+
+    cache_allocation = 0;
+    require(rmgui_showcase_init(frame_width, frame_height, frame_scale));
+    require(rmgui_showcase_select_skin(skin));
+    require(rmgui_showcase_select_page(page));
+    rmgui_showcase_pointer_leave();
+    if (globe) taskbar_center("taskbar-start", &x, &y);
+    if (elsewhere) {
+        taskbar_center("taskbar-volume", &x, &y);
+        taskbar_center("desk-title-volume", &other_x, &other_y);
+    }
+    if (drag) taskbar_center("desk-title-volume", &x, &y);
+    if (globe || elsewhere || drag) rmgui_showcase_pointer_move(x, y);
+    (void)rmgui_showcase_advance(TASKBAR_DT_MS);
+    require(rmgui_showcase_frame());
+    if (drag) {
+        rmgui_showcase_pointer_button(x, y, 1);
+        (void)rmgui_showcase_advance(TASKBAR_DT_MS);
+        require(rmgui_showcase_frame());
+        previous = taskbar_window();
+    }
+    if (globe) elapsed = taskbar_elapsed();
+    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    for (int i = -TASKBAR_WARMUP; i < SAMPLES; ++i) {
+        rmgui_rect_t dirty = {0, 0, 0, 0};
+        unsigned wake;
+        int phase = (i + TASKBAR_WARMUP) & 1;
+        int offset = phase ? 0 : step;
+        double start;
+        if (i == 0) {
+            misses = expansions; allocs = allocations; clears = cache_clears;
+            peak_bytes = live_bytes;
+        }
+        start = now_ms();
+        if (elsewhere)
+            rmgui_showcase_pointer_move(phase ? x : other_x, phase ? y : other_y);
+        if (drag) rmgui_showcase_pointer_move(x + offset, y + offset / 2);
+        wake = rmgui_showcase_advance(TASKBAR_DT_MS);
+        require(rmgui_showcase_frame());
+        if (i >= 0) samples[i] = now_ms() - start;
+        if (globe) {
+            unsigned long long next = taskbar_elapsed();
+            taskbar_expect(wake == 1 && next == elapsed + TASKBAR_DT_MS,
+                           "start clip did not advance by one frame");
+            elapsed = next;
+        }
+        if (!globe && !drag)
+            taskbar_expect(strstr(taskbar_hotspot("taskbar-state"),
+                elsewhere && phase ? " active=volume " : " active=none ") != NULL,
+                "non-animated hover target is not active");
+        if (drag) {
+            rmgui_rect_t next = taskbar_window();
+            taskbar_expect(strstr(rmgui_showcase_desktop_line(0), " drag=volume:") != NULL &&
+                (next.x != previous.x || next.y != previous.y),
+                "held title drag did not move the actual window");
+            previous = next;
+        }
+        if (rmgui_showcase_damage(&dirty.x, &dirty.y, &dirty.w, &dirty.h) && i >= 0) {
+            int right = dirty.x + dirty.w, bottom = dirty.y + dirty.h;
+            damage_pixels += (uint64_t)dirty.w * (uint64_t)dirty.h;
+            full_frames += dirty.w == frame_width && dirty.h == frame_height;
+            if (bounds.w == 0) bounds = dirty;
+            else {
+                if (right < bounds.x + bounds.w) right = bounds.x + bounds.w;
+                if (bottom < bounds.y + bounds.h) bottom = bounds.y + bounds.h;
+                if (dirty.x < bounds.x) bounds.x = dirty.x;
+                if (dirty.y < bounds.y) bounds.y = dirty.y;
+                bounds.w = right - bounds.x; bounds.h = bottom - bounds.y;
+            }
+        } else if (i >= 0) ++no_damage;
+    }
+    qsort(samples, SAMPLES, sizeof samples[0], compare);
+    printf("%d,%d,%d,frame,%s,%d,%s,%.6f,%.6f,%d,%d,%d,"
+           "%zu,%zu,%zu,%zu,%zu,%zu,%llu,%d,%d,%d,%d,%d,%d\n",
+        frame_width, frame_height, frame_scale, skin, page, mode,
+        samples[SAMPLES / 2], samples[SAMPLES * 95 / 100],
+        SAMPLES, TASKBAR_WARMUP, TASKBAR_DT_MS,
+        expansions - misses, allocations - allocs, cache_clears - clears,
+        cache_allocation, live_bytes, peak_bytes,
+        (unsigned long long)(damage_pixels / SAMPLES), full_frames, no_damage,
+        bounds.x, bounds.y, bounds.w, bounds.h);
+    if (drag) {
+        rmgui_showcase_pointer_button(x, y, 0);
+        (void)rmgui_showcase_advance(TASKBAR_DT_MS);
+        require(rmgui_showcase_frame());
+    }
+    rmgui_showcase_shutdown();
+}
+static int taskbar(void)
+{
+    static const int sizes[][3] = {{1920, 1080, 100}, {3840, 2160, 200}};
+    static const char *const skins[] = {"none", "lion", "experience"};
+    static const char *const modes[] = {"idle", "hover-start", "hover-elsewhere", "drag"};
+    int page = -1;
+    for (int i = 0; i < rmgui_showcase_page_count(); ++i)
+        if (strcmp(rmgui_showcase_page_label(i), "TASKBAR") == 0) page = i;
+    taskbar_expect(page >= 0, "page missing");
+    puts("width,height,scale,kind,skin,page,mode,median_ms,p95_ms,samples,warmup,dt_ms,"
+         "expansions,allocations,cache_clears,cache_bytes,live_bytes,peak_bytes,"
+         "damage_pixels,full_frames,no_damage_frames,"
+         "damage_union_x,damage_union_y,damage_union_w,damage_union_h");
+    for (size_t size = 0; size < sizeof sizes / sizeof sizes[0]; ++size) {
+        frame_width = sizes[size][0]; frame_height = sizes[size][1];
+        frame_scale = sizes[size][2];
+        for (size_t skin = 0; skin < sizeof skins / sizeof skins[0]; ++skin)
+            for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode)
+                taskbar_measure(skins[skin], page, modes[mode]);
+    }
+    return 0;
+}
 int main(int argc, char **argv)
 {
     int events_only = getenv("SKIN_PERF_EVENTS_ONLY") != NULL;
     if (argc == 2 && strcmp(argv[1], "--growth") == 0) return growth();
+    if (argc == 2 && strcmp(argv[1], "--taskbar") == 0) return taskbar();
     if (argc == 2 && strcmp(argv[1], "--large") == 0) {
         frame_width = 3840; frame_height = 2160; assert_steady = 1;
         selected_skin = "lion";

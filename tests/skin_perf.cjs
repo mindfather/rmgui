@@ -83,6 +83,130 @@ function benchmark(m, selectedSkins, selectedPages, width=1180, height=760, scal
     if(!opened)throw Error('Settings hotspot missing');
   }
 }
+function taskbarBenchmark(m) {
+  const samples=21,warmup=5,dt=16;
+  const rows=['width,height,scale,kind,skin,page,mode,median_ms,p95_ms,samples,warmup,dt_ms,'+
+    'expansions,allocations,cache_clears,cache_bytes,live_bytes,peak_bytes,'+
+    'damage_pixels,full_frames,no_damage_frames,damage_union_x,damage_union_y,damage_union_w,damage_union_h'];
+  const expect=(condition,message)=>{if(!condition)throw Error('TASKBAR: '+message);};
+  const requireZero=n=>expect(n===0,'showcase call failed: '+n);
+  function hotspot(kind) {
+    for(let i=0;i<m._rmgui_showcase_hotspot_count();++i) {
+      const line=m.UTF8ToString(m._rmgui_showcase_hotspot_line(i));
+      if(line.startsWith(`hotspot=${kind} `))return line;
+    }
+    throw Error('TASKBAR: missing hotspot '+kind);
+  }
+  function center(kind) {
+    const match=hotspot(kind).match(/ center=(-?\d+),(-?\d+)/);
+    expect(match,'invalid hotspot center');
+    return match.slice(1).map(Number);
+  }
+  function windowFrame() {
+    for(let i=1;i<m._rmgui_showcase_desktop_count();++i) {
+      const line=m.UTF8ToString(m._rmgui_showcase_desktop_line(i));
+      if(!line.startsWith('window=volume '))continue;
+      const match=line.match(/ frame=(-?\d+),(-?\d+),(\d+),(\d+)/);
+      expect(match,'missing dragged window geometry');
+      return match.slice(1).map(Number);
+    }
+    throw Error('TASKBAR: missing dragged window');
+  }
+  function elapsed() {
+    const line=hotspot('taskbar-state'),match=line.match(/ elapsed=(\d+)/);
+    expect(line.includes(' active=globe ')&&match,'start globe clip is not active');
+    return Number(match[1]);
+  }
+  let page=-1;
+  for(let i=0;i<m._rmgui_showcase_page_count();++i)
+    if(m.UTF8ToString(m._rmgui_showcase_page_label(i))==='TASKBAR')page=i;
+  expect(page>=0,'page missing');
+  const damage=m._malloc(16);
+  expect(damage,'damage scratch allocation failed');
+  try {
+    for(const [width,height,scale] of [[1920,1080,100],[3840,2160,200]])
+      for(const skin of ['none','lion','experience'])
+        for(const kind of ['idle','hover-start','hover-elsewhere','drag']) {
+          requireZero(m._rmgui_showcase_init(width,height,scale));
+          try {
+            const name=m._malloc(skin.length+1);
+            expect(name,'skin name allocation failed');
+            try {
+              m.stringToUTF8(skin,name,skin.length+1);
+              requireZero(m._rmgui_showcase_select_skin(name));
+            } finally {m._free(name);}
+            requireZero(m._rmgui_showcase_select_page(page));
+            m._rmgui_showcase_pointer_leave();
+            const drag=kind==='drag',globe=kind==='hover-start',elsewhere=kind==='hover-elsewhere';
+            let x=0,y=0,otherX=0,otherY=0,previous,previousElapsed=0;
+            if(globe)[x,y]=center('taskbar-start');
+            if(elsewhere) {
+              [x,y]=center('taskbar-volume');
+              [otherX,otherY]=center('desk-title-volume');
+            }
+            if(drag)[x,y]=center('desk-title-volume');
+            if(globe||elsewhere||drag)m._rmgui_showcase_pointer_move(x,y);
+            m._rmgui_showcase_advance(dt);requireZero(m._rmgui_showcase_frame());
+            if(drag) {
+              m._rmgui_showcase_pointer_button(x,y,1);
+              m._rmgui_showcase_advance(dt);requireZero(m._rmgui_showcase_frame());
+              previous=windowFrame();
+            }
+            if(globe)previousElapsed=elapsed();
+            m._rmgui_showcase_damage(0,0,0,0);
+            const times=[],bounds=[0,0,0,0],step=8*scale/100;
+            let damagePixels=0,fullFrames=0,noDamage=0;
+            for(let i=-warmup;i<samples;++i) {
+              const phase=(i+warmup)&1,offset=phase?0:step;
+              const start=performance.now();
+              if(elsewhere)m._rmgui_showcase_pointer_move(phase?x:otherX,phase?y:otherY);
+              if(drag)m._rmgui_showcase_pointer_move(x+offset,y+offset/2);
+              const wake=m._rmgui_showcase_advance(dt);
+              requireZero(m._rmgui_showcase_frame());
+              if(i>=0)times.push(performance.now()-start);
+              if(globe) {
+                const next=elapsed();
+                expect(wake===1&&next===previousElapsed+dt,'start clip did not advance by one frame');
+                previousElapsed=next;
+              }
+              if(!globe&&!drag)
+                expect(hotspot('taskbar-state').includes(elsewhere&&phase?' active=volume ':' active=none '),
+                  'non-animated hover target is not active');
+              if(drag) {
+                const next=windowFrame(),line=m.UTF8ToString(m._rmgui_showcase_desktop_line(0));
+                expect(line.includes(' drag=volume:')&&(next[0]!==previous[0]||next[1]!==previous[1]),
+                  'held title drag did not move the actual window');
+                previous=next;
+              }
+              const dirty=m._rmgui_showcase_damage(damage,damage+4,damage+8,damage+12);
+              if(i<0)continue;
+              if(!dirty){++noDamage;continue;}
+              const view=new DataView(m.HEAPU8.buffer);
+              const rect=Array.from({length:4},(_,j)=>view.getInt32(damage+4*j,true));
+              damagePixels+=rect[2]*rect[3];
+              fullFrames+=Number(rect[2]===width&&rect[3]===height);
+              if(!bounds[2])bounds.splice(0,4,...rect);
+              else {
+                const right=Math.max(rect[0]+rect[2],bounds[0]+bounds[2]);
+                const bottom=Math.max(rect[1]+rect[3],bounds[1]+bounds[3]);
+                bounds[0]=Math.min(rect[0],bounds[0]);bounds[1]=Math.min(rect[1],bounds[1]);
+                bounds[2]=right-bounds[0];bounds[3]=bottom-bounds[1];
+              }
+            }
+            times.sort((a,b)=>a-b);
+            rows.push([width,height,scale,'frame',skin,page,kind,
+              times[Math.floor(samples/2)].toFixed(6),times[Math.floor(samples*95/100)].toFixed(6),
+              samples,warmup,dt,'','','','','','',
+              Math.floor(damagePixels/samples),fullFrames,noDamage,...bounds].join(','));
+            if(drag) {
+              m._rmgui_showcase_pointer_button(x,y,0);
+              m._rmgui_showcase_advance(dt);requireZero(m._rmgui_showcase_frame());
+            }
+          } finally {m._rmgui_showcase_shutdown();}
+        }
+  } finally {m._free(damage);}
+  return rows.join('\n')+'\n';
+}
 async function wasm() {
   const root = path.resolve(location);
   const context = vm.createContext({console, WebAssembly, TextDecoder, TextEncoder,
@@ -95,6 +219,10 @@ async function wasm() {
     const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), imports);
     receive(instance); return instance.exports;
   }});
+  if(mode==='taskbar-wasm') {
+    fs.writeFileSync(destination,taskbarBenchmark(m));
+    return;
+  }
   if(process.env.SKIN_PERF_MATRIX||process.env.SKIN_PERF_SIZES) {
     const rows=['width,height,scale,kind,skin,page,mode,median_ms,p95_ms,damage_pixels,full_frames'];
     const sizes=process.env.SKIN_PERF_SIZES ? JSON.parse(process.env.SKIN_PERF_SIZES) :
@@ -183,12 +311,12 @@ function lionSequence() {
   } finally {fs.rmSync(work,{recursive:true,force:true});}
   console.log(`lion-sequence: ${count} complete RGBA hover/wheel frames byte-identical, including intermediate scroll offsets`);
 }
-module.exports = {benchmark};
+module.exports = {benchmark,taskbarBenchmark};
 if (require.main === module) {
-  if (!['wasm','capture','compare','lion-capture','lion-compare','damage','lion-sequence'].includes(mode)) {
-    console.error('usage: node tests/skin_perf.cjs wasm <built-web-dir> <csv> | capture|compare|lion-capture|lion-compare <native-cli> <capture-dir> | damage <native-cli> | lion-sequence <baseline-cli> <candidate-cli>');
+  if (!['wasm','taskbar-wasm','capture','compare','lion-capture','lion-compare','damage','lion-sequence'].includes(mode)) {
+    console.error('usage: node tests/skin_perf.cjs wasm|taskbar-wasm <built-web-dir> <csv> | capture|compare|lion-capture|lion-compare <native-cli> <capture-dir> | damage <native-cli> | lion-sequence <baseline-cli> <candidate-cli>');
     process.exitCode=2;
   } else {
-    (mode==='wasm'?wasm():Promise.resolve().then(mode==='damage'?damage:mode==='lion-sequence'?lionSequence:capture)).catch(e=>{console.error(e);process.exitCode=1;});
+    (mode==='wasm'||mode==='taskbar-wasm'?wasm():Promise.resolve().then(mode==='damage'?damage:mode==='lion-sequence'?lionSequence:capture)).catch(e=>{console.error(e);process.exitCode=1;});
   }
 }
