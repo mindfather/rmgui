@@ -4,6 +4,15 @@
 
 #include "fb.h"
 
+/* Verbatim RGBA copies with fb.h sampling; clip does not rebase the map.
+ * Source and destination storage must be disjoint. No allocation. */
+void rmgui__fb_blit_clip(rmgui_fb_t *, const rmgui_fb_t *, int, int,
+                          rmgui_rect_t);
+void rmgui__fb_blit_scaled_clip(rmgui_fb_t *, const rmgui_fb_t *, int, int, int,
+                                 rmgui_rect_t);
+void rmgui__fb_blit_stretch_clip(rmgui_fb_t *, const rmgui_fb_t *,
+                                  rmgui_rect_t, rmgui_rect_t);
+
 /* Composite src_rect into rect, inside clip and the rounded `mask` (radius
  * in px, same coverage as rmgui_fb_blit_masked). Optional shape is mapped
  * over shape_rect and multiplies alpha after rounded coverage. Nonzero

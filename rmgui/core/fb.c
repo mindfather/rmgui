@@ -1,6 +1,7 @@
 /* fb.c — framebuffer allocation, opaque fills and opaque blits (fb.h). */
 #include "fb.h"
 #include "fb_internal.h"
+#include "draw_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -82,12 +83,15 @@ void rmgui_fb_fill_rect(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_color_t color)
               stride, (size_t)(c1 - c0), (size_t)(r1 - r0), rgba);
 }
 
-void rmgui_fb_blit(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y)
+void rmgui__fb_blit_clip(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
+                          rmgui_rect_t clip)
 {
     int c0, c1, r0, r1;
     if (dst == NULL || src == NULL || dst == src ||
-        !clip_span(x, (int64_t)x + src->width, dst->width, &c0, &c1) ||
-        !clip_span(y, (int64_t)y + src->height, dst->height, &r0, &r1))
+        !rmgui__clip_span(x, (int64_t)x + src->width, clip.x, clip.w,
+                         dst->width, &c0, &c1) ||
+        !rmgui__clip_span(y, (int64_t)y + src->height, clip.y, clip.h,
+                         dst->height, &r0, &r1))
         return;
     size_t dst_stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
     size_t src_stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
@@ -99,6 +103,14 @@ void rmgui_fb_blit(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y)
                         (size_t)((int64_t)c0 - x) * RMGUI_FB_BYTES_PER_PIXEL;
     for (int row = r0; row < r1; ++row, out += dst_stride, in += src_stride)
         memcpy(out, in, bytes);
+}
+
+void rmgui_fb_blit(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y)
+{
+    if (dst == NULL)
+        return;
+    rmgui__fb_blit_clip(dst, src, x, y,
+                          (rmgui_rect_t){0, 0, dst->width, dst->height});
 }
 
 /*
@@ -124,15 +136,15 @@ static void replicate_row(uint8_t *out, const uint8_t *src_row, int64_t col,
     }
 }
 
-void rmgui_fb_blit_scaled(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
-                          int k)
+void rmgui__fb_blit_scaled_clip(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                                 int x, int y, int k, rmgui_rect_t clip)
 {
     int c0, c1, r0, r1;
     if (dst == NULL || src == NULL || dst == src || k <= 0 ||
-        !clip_span(x, (int64_t)x + (int64_t)src->width * k, dst->width,
-                   &c0, &c1) ||
-        !clip_span(y, (int64_t)y + (int64_t)src->height * k, dst->height,
-                   &r0, &r1))
+        !rmgui__clip_span(x, (int64_t)x + (int64_t)src->width * k,
+                         clip.x, clip.w, dst->width, &c0, &c1) ||
+        !rmgui__clip_span(y, (int64_t)y + (int64_t)src->height * k,
+                         clip.y, clip.h, dst->height, &r0, &r1))
         return;
     size_t dst_stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
     size_t src_stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
@@ -158,6 +170,15 @@ void rmgui_fb_blit_scaled(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
         ++src_y;
         row_skip = 0;
     }
+}
+
+void rmgui_fb_blit_scaled(rmgui_fb_t *dst, const rmgui_fb_t *src, int x, int y,
+                          int k)
+{
+    if (dst == NULL)
+        return;
+    rmgui__fb_blit_scaled_clip(dst, src, x, y, k,
+                                 (rmgui_rect_t){0, 0, dst->width, dst->height});
 }
 
 /*
@@ -202,14 +223,16 @@ static void stretch_advance(stretch_map_t *m)
     }
 }
 
-void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
-                           rmgui_rect_t rect)
+void rmgui__fb_blit_stretch_clip(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                                  rmgui_rect_t rect, rmgui_rect_t clip)
 {
     int c0, c1, r0, r1;
     if (dst == NULL || src == NULL || dst == src || rect.w <= 0 ||
         rect.h <= 0 || src->width <= 0 || src->height <= 0 ||
-        !clip_span(rect.x, (int64_t)rect.x + rect.w, dst->width, &c0, &c1) ||
-        !clip_span(rect.y, (int64_t)rect.y + rect.h, dst->height, &r0, &r1))
+        !rmgui__clip_span(rect.x, (int64_t)rect.x + rect.w, clip.x, clip.w,
+                         dst->width, &c0, &c1) ||
+        !rmgui__clip_span(rect.y, (int64_t)rect.y + rect.h, clip.y, clip.h,
+                         dst->height, &r0, &r1))
         return;
     size_t dst_stride = (size_t)dst->width * RMGUI_FB_BYTES_PER_PIXEL;
     size_t src_stride = (size_t)src->width * RMGUI_FB_BYTES_PER_PIXEL;
@@ -240,6 +263,15 @@ void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
         }
         stretch_advance(&rows);
     }
+}
+
+void rmgui_fb_blit_stretch(rmgui_fb_t *dst, const rmgui_fb_t *src,
+                           rmgui_rect_t rect)
+{
+    if (dst == NULL)
+        return;
+    rmgui__fb_blit_stretch_clip(dst, src, rect,
+                                  (rmgui_rect_t){0, 0, dst->width, dst->height});
 }
 
 /* The bilinear axis total and the largest src_rect a filtered blit reads:

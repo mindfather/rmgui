@@ -1,6 +1,7 @@
 /* draw_shapes.c — outlines, fills, lines, gradients, bevels and the
  * anti-aliased shapes (draw.h). */
 #include "draw.h"
+#include "draw_internal.h"
 
 #include <limits.h>
 
@@ -45,8 +46,9 @@ void rmgui_draw_fill_rect(rmgui_fb_t *fb, rmgui_rect_t rect,
                (int64_t)rect.y + rect.h, color.r, color.g, color.b, color.a);
 }
 
-void rmgui_draw_fill_rounded(rmgui_fb_t *fb, rmgui_rect_t rect, int radius,
-                             rmgui_color_t color)
+void rmgui__draw_rounded_clip(rmgui_fb_t *fb, rmgui_rect_t clip,
+                               rmgui_rect_t rect, int radius,
+                               rmgui_color_t color)
 {
     if (fb == NULL || rect.w <= 0 || rect.h <= 0 || color.a == 0)
         return;
@@ -54,11 +56,16 @@ void rmgui_draw_fill_rounded(rmgui_fb_t *fb, rmgui_rect_t rect, int radius,
     if (radius > max_radius)
         radius = max_radius;
     if (radius <= 0) {
-        rmgui_draw_fill_rect(fb, rect, color);
+        rmgui__draw_fill_clip(fb, clip, rect.x, rect.y,
+                                (int64_t)rect.x + rect.w,
+                                (int64_t)rect.y + rect.h, color);
         return;
     }
-    int top, bottom;
-    if (!clip_span(rect.y, (int64_t)rect.y + rect.h, fb->height, &top, &bottom))
+    int left, right, top, bottom;
+    if (!rmgui__clip_span(rect.x, (int64_t)rect.x + rect.w, clip.x, clip.w,
+                         fb->width, &left, &right) ||
+        !rmgui__clip_span(rect.y, (int64_t)rect.y + rect.h, clip.y, clip.h,
+                         fb->height, &top, &bottom))
         return;
     int64_t radius_sq = (int64_t)radius * radius;
     for (int py = top; py < bottom; ++py) {
@@ -69,10 +76,19 @@ void rmgui_draw_fill_rounded(rmgui_fb_t *fb, rmgui_rect_t rect, int radius,
             int64_t corner_y = radius - edge;
             inset = radius - isqrt_bounded(radius_sq - corner_y * corner_y, radius);
         }
-        blend_rect(fb, (int64_t)rect.x + inset, py,
-                   (int64_t)rect.x + rect.w - inset, (int64_t)py + 1, color.r,
-                   color.g, color.b, color.a);
+        rmgui__draw_fill_clip(fb, clip, (int64_t)rect.x + inset, py,
+                                (int64_t)rect.x + rect.w - inset,
+                                (int64_t)py + 1, color);
     }
+}
+
+void rmgui_draw_fill_rounded(rmgui_fb_t *fb, rmgui_rect_t rect, int radius,
+                             rmgui_color_t color)
+{
+    if (fb == NULL)
+        return;
+    rmgui__draw_rounded_clip(fb, (rmgui_rect_t){0, 0, fb->width, fb->height},
+                               rect, radius, color);
 }
 
 /*
@@ -132,19 +148,26 @@ typedef struct {
     int sign;
     int64_t span;
     int limit;
+    int lower;
     ptrdiff_t stride;
 } line_axis_t;
 
-void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
-                     rmgui_color_t color)
+void rmgui__draw_line_clip(rmgui_fb_t *fb, rmgui_rect_t clip,
+                            int x0, int y0, int x1, int y1, rmgui_color_t color)
 {
     if (fb == NULL || color.a == 0)
         return;
+    int left, right, top, bottom;
+    if (!rmgui__clip_span(0, fb->width, clip.x, clip.w, fb->width,
+                         &left, &right) ||
+        !rmgui__clip_span(0, fb->height, clip.y, clip.h, fb->height,
+                         &top, &bottom))
+        return;
     ptrdiff_t row_bytes = (ptrdiff_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
-    line_axis_t ax = {x0, x1 > x0 ? 1 : -1, (int64_t)x1 - x0, fb->width,
-                      RMGUI_FB_BYTES_PER_PIXEL};
-    line_axis_t ay = {y0, y1 > y0 ? 1 : -1, (int64_t)y1 - y0, fb->height,
-                      row_bytes};
+    line_axis_t ax = {x0, x1 > x0 ? 1 : -1, (int64_t)x1 - x0, right - left,
+                      left, RMGUI_FB_BYTES_PER_PIXEL};
+    line_axis_t ay = {y0, y1 > y0 ? 1 : -1, (int64_t)y1 - y0, bottom - top,
+                      top, row_bytes};
     if (ax.span < 0)
         ax.span = -ax.span;
     if (ay.span < 0)
@@ -153,10 +176,10 @@ void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
     const line_axis_t *minor = major == &ax ? &ay : &ax;
 
     int64_t lo, hi, minor_lo, minor_hi;
-    if (!visible_steps(major->start, major->sign, major->span, major->limit,
-                       &lo, &hi) ||
-        !visible_steps(minor->start, minor->sign, minor->span, minor->limit,
-                       &minor_lo, &minor_hi))
+    if (!visible_steps(major->start - major->lower, major->sign, major->span,
+                       major->limit, &lo, &hi) ||
+        !visible_steps(minor->start - minor->lower, minor->sign, minor->span,
+                       minor->limit, &minor_lo, &minor_hi))
         return;
     /* Minor offset at step i: floor((inc*i + span-1) / den), stepped by
      * adding inc to the remainder. */
@@ -204,6 +227,15 @@ void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
             px += minor_step;
         }
     }
+}
+
+void rmgui_draw_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
+                     rmgui_color_t color)
+{
+    if (fb == NULL)
+        return;
+    rmgui__draw_line_clip(fb, (rmgui_rect_t){0, 0, fb->width, fb->height},
+                            x0, y0, x1, y1, color);
 }
 
 /*
@@ -255,14 +287,17 @@ rmgui_color_t rmgui_draw_vgrad_color(const rmgui_draw_vgrad_stop_t *stops,
     return (rmgui_color_t){rgba[0], rgba[1], rgba[2], rgba[3]};
 }
 
-void rmgui_draw_vgrad(rmgui_fb_t *fb, rmgui_rect_t rect,
-                      const rmgui_draw_vgrad_stop_t *stops, int n_stops)
+void rmgui__draw_vgrad_clip(rmgui_fb_t *fb, rmgui_rect_t clip,
+                             rmgui_rect_t rect,
+                             const rmgui_draw_vgrad_stop_t *stops, int n_stops)
 {
     int c0, c1, top, bottom;
     if (fb == NULL || rect.w <= 0 || rect.h <= 0 || stops == NULL ||
         n_stops <= 0 ||
-        !clip_span(rect.x, (int64_t)rect.x + rect.w, fb->width, &c0, &c1) ||
-        !clip_span(rect.y, (int64_t)rect.y + rect.h, fb->height, &top, &bottom))
+        !rmgui__clip_span(rect.x, (int64_t)rect.x + rect.w, clip.x, clip.w,
+                         fb->width, &c0, &c1) ||
+        !rmgui__clip_span(rect.y, (int64_t)rect.y + rect.h, clip.y, clip.h,
+                         fb->height, &top, &bottom))
         return;
     size_t stride = (size_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL;
     uint8_t *out = fb->pixels + (size_t)top * stride +
@@ -273,6 +308,15 @@ void rmgui_draw_vgrad(rmgui_fb_t *fb, rmgui_rect_t rect,
         vgrad_color(stops, n_stops, (int64_t)py - rect.y, &segment, rgba);
         fill_rows(out, stride, (size_t)(c1 - c0), 1, rgba);
     }
+}
+
+void rmgui_draw_vgrad(rmgui_fb_t *fb, rmgui_rect_t rect,
+                      const rmgui_draw_vgrad_stop_t *stops, int n_stops)
+{
+    if (fb == NULL)
+        return;
+    rmgui__draw_vgrad_clip(fb, (rmgui_rect_t){0, 0, fb->width, fb->height},
+                             rect, stops, n_stops);
 }
 
 void rmgui_draw_bevel_raised(rmgui_fb_t *fb, rmgui_rect_t rect,
