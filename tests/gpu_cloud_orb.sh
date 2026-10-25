@@ -7,8 +7,8 @@ usage() {
     exit 2
 }
 
-mkdir -p /tmp/GpuMesh
-out=$(mktemp -d /tmp/GpuMesh/cloud-orb.XXXXXX)
+mkdir -p "${TMPDIR:-/tmp}/GpuMesh"
+out=$(mktemp -d "${TMPDIR:-/tmp}/GpuMesh/cloud-orb.XXXXXX")
 echo "gpu-cloud-orb: artifacts retained in $out"
 if [ "${1-}" != --webgl2 ]; then
     [ "$#" -eq 1 ] || usage

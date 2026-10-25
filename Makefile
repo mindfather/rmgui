@@ -1334,10 +1334,10 @@ regen-gpu-replay-destread-shaders:
 	$(SOKOL_SHDC) --input rmgui/gpu/gpu_replay_fx_destread.glsl \
 	    --output rmgui/gpu/gpu_replay_fx_destread_shader.h --slang glsl430:glsl300es
 
-check-gpu-replay-destread:
-	sh tests/gpu_replay_fx_destread.sh native
-	sh tests/gpu_replay_fx_destread.sh gles
-	sh tests/gpu_replay_fx_destread.sh web
+check-gpu-replay-destread: native wasm
+	sh tests/gpu_replay_fx_destread.sh native '$(N)'
+	sh tests/gpu_replay_fx_destread.sh gles '$(N)'
+	sh tests/gpu_replay_fx_destread.sh web '$(W)'
 
 .PHONY: regen-gpu-replay-destread-shaders check-gpu-replay-destread
 

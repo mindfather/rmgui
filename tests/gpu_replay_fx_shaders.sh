@@ -7,8 +7,8 @@ expected=f227db5b282dcaa8085796ba83cda217d3114cf34913ca6ba4b0103f25ccc779
 actual=$(sha256sum "$shdc")
 actual=${actual%% *}
 [ "$actual" = "$expected" ] || { echo "FAIL shader compiler SHA256: $actual" >&2; exit 1; }
-mkdir -p /tmp/FxGradShadow
-out=$(mktemp -d /tmp/FxGradShadow/shaders.XXXXXX)
+mkdir -p /tmp/gpu-integ
+out=$(mktemp -d /tmp/gpu-integ/shaders.XXXXXX)
 trap 'rm -rf "$out"' EXIT HUP INT TERM
 for family in gradient rounded layer_shadow; do
     for glsl in 430 410; do

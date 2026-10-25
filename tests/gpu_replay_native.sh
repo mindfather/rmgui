@@ -13,8 +13,8 @@ command -v "$cc" >/dev/null 2>&1 || {
     echo "gpu-replay-native: required $backend compiler not found: $cc" >&2
     exit 1
 }
-mkdir -p /tmp/gpu-core
-work=$(mktemp -d /tmp/gpu-core/cross.XXXXXX)
+mkdir -p /tmp/gpu-integ
+work=$(mktemp -d /tmp/gpu-integ/cross.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 for unit in gpu_replay gpu_replay_atlas gpu_replay_encode gpu_replay_registry; do
     "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -D"$define" \

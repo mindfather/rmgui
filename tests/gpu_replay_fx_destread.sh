@@ -1,28 +1,30 @@
 #!/bin/sh
 set -eu
 mode=${1-native}
-work=/tmp/FxDestRead
-mkdir -p "$work"
+mkdir -p /tmp/gpu-integ
+work=$(mktemp -d /tmp/gpu-integ/destread.XXXXXX)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+package=${2-build/native}
 sources='rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c rmgui/gpu/gpu_replay_atlas.c rmgui/gpu/gpu_replay_fx_destread_hooks.c'
 case $mode in
 native|gles)
-    make -j1 native N="$work/native" SOKOL_SHDC=/workspace/rmgui/build/tools/sokol-shdc MACOS_CC=/srv/repodev-toolchains/osxcross-darwin27-llvm22-20261024/bin/aarch64-apple-darwin27-clang
+    test -f "$package/librmgui.a"
     define=SOKOL_GLCORE; libs='-lEGL -lGL'
     if [ "$mode" = gles ]; then define=SOKOL_GLES3; libs='-lEGL -lGLESv2'; fi
     cc -std=c11 -Wall -Wextra -Werror -pedantic -O2 -D"$define" \
         -isystem vendor/sokol -Irmgui/gpu -Irmgui/core -Irmgui/effects -Irmgui/elements \
         tests/gpu_replay_fx_destread.c rmgui/gpu/gpu_replay_fx_destread.c \
         $sources \
-        "$work/native/librmgui.a" $libs -lm -o "$work/test-$mode"
+        "$package/librmgui.a" $libs -lm -o "$work/test-$mode"
     env LIBGL_ALWAYS_SOFTWARE=1 "$work/test-$mode"
     ;;
 web)
-    make -j1 wasm W="$work/wasm" SOKOL_SHDC=/workspace/rmgui/build/tools/sokol-shdc MACOS_CC=/srv/repodev-toolchains/osxcross-darwin27-llvm22-20261024/bin/aarch64-apple-darwin27-clang
+    test -f "$package/librmgui.a"
     emcc -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DSOKOL_GLES3 \
         -isystem vendor/sokol -Irmgui/gpu -Irmgui/core -Irmgui/effects -Irmgui/elements \
         tests/gpu_replay_fx_destread.c rmgui/gpu/gpu_replay_fx_destread.c \
         $sources \
-        "$work/wasm/librmgui.a" -lm -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
+        "$package/librmgui.a" -lm -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
         -sENVIRONMENT=web -sSTACK_SIZE=1048576 -sSINGLE_FILE=1 -sEXIT_RUNTIME=1 -o "$work/test.js"
     cat > "$work/index.html" <<'HTML'
 <!doctype html><html><head><meta charset="utf-8"><title>RUNNING</title></head><body><canvas id="canvas"></canvas><pre id="out"></pre><script>

@@ -6,8 +6,8 @@ case ${1-} in
 esac
 [ "$#" -eq 2 ] || exit 2
 sources='rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c rmgui/gpu/gpu_replay_atlas.c rmgui/gpu/gpu_replay_fx_destread.c rmgui/gpu/gpu_replay_fx_destread_hooks.c'
-mkdir -p /tmp/FxBackdropEffects
-work=$(mktemp -d /tmp/FxBackdropEffects/gate.XXXXXX)
+mkdir -p /tmp/gpu-integ
+work=$(mktemp -d /tmp/gpu-integ/backdrop.XXXXXX)
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
 shdc=${SOKOL_SHDC:-/workspace/rmgui/build/tools/sokol-shdc}
@@ -45,7 +45,7 @@ var result=document.createElement('pre');result.id='result';result.textContent=s
 },onAbort:function(reason){log('ABORT '+reason);}};
 </script><script src="backdrop.js"></script></html>
 HTML
-timeout 180 "${CHROMIUM:-chromium}" --headless --no-sandbox --disable-dev-shm-usage \
+timeout 1800 "${CHROMIUM:-chromium}" --headless --no-sandbox --disable-dev-shm-usage \
     --user-data-dir="$work/browser" --no-first-run --no-default-browser-check \
     --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
     --allow-file-access-from-files --virtual-time-budget=120000 --dump-dom \

@@ -18,8 +18,8 @@ case "$mode" in
 esac
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-mkdir -p /tmp/gpu-core
-out=$(mktemp -d "/tmp/gpu-core/gates.${mode#--}.XXXXXX")
+mkdir -p /tmp/gpu-integ
+out=$(mktemp -d "/tmp/gpu-integ/core.${mode#--}.XXXXXX")
 printf 'gpu-replay artifacts=%s\n' "$out"
 trap 'echo "gpu-replay artifacts retained: $out"' EXIT
 trap 'exit 130' INT

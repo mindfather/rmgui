@@ -16,8 +16,8 @@ else
     [ "$#" -eq 1 ] || usage
     executable=$1
 fi
-mkdir -p /tmp/GpuMesh
-out=$(mktemp -d "/tmp/GpuMesh/${mode}.XXXXXX")
+mkdir -p "${TMPDIR:-/tmp}/GpuMesh"
+out=$(mktemp -d "${TMPDIR:-/tmp}/GpuMesh/${mode}.XXXXXX")
 printf 'gpu-mesh: retained artifacts %s\n' "$out"
 trap 'echo "gpu-mesh: retained artifacts $out" >&2' EXIT
 trap 'exit 130' INT

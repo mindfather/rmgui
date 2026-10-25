@@ -26,8 +26,8 @@ esac
 [ -f rmgui/gpu/gpu_replay.c ] && [ -f rmgui/gpu/gpu_replay_backend.c ] || {
     echo 'layer-shadow: integrate GPU replay core sources before running' >&2; exit 2;
 }
-mkdir -p /tmp/FxLayerShadow
-out=$(mktemp -d /tmp/FxLayerShadow/run.XXXXXX)
+mkdir -p /tmp/gpu-integ
+out=$(mktemp -d /tmp/gpu-integ/layer-shadow.XXXXXX)
 printf 'layer-shadow: retained artifacts %s\n' "$out"
 trap 'echo "layer-shadow: retained artifacts $out" >&2' EXIT
 trap 'exit 130' INT

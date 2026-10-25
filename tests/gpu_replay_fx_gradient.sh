@@ -12,8 +12,8 @@ package=$2
 shift 2
 integrated=${RMGUI_FX_INTEGRATED:-0}
 case "$integrated" in 0|1) ;; *) usage ;; esac
-mkdir -p /tmp/FxGradShadow
-out=$(mktemp -d "/tmp/FxGradShadow/gradient-${mode}.XXXXXX")
+mkdir -p /tmp/gpu-integ
+out=$(mktemp -d "/tmp/gpu-integ/gradient-${mode}.XXXXXX")
 printf 'gradient artifacts: %s\n' "$out"
 case "$mode" in
     gl|gles3)

@@ -5,8 +5,8 @@ mode=$1
 package=$2
 compiler=${3:-cc}
 browser=${4:-chromium}
-mkdir -p /tmp/FxGradShadow
-out=$(mktemp -d /tmp/FxGradShadow/rounded.XXXXXX)
+mkdir -p /tmp/gpu-integ
+out=$(mktemp -d /tmp/gpu-integ/rounded.XXXXXX)
 trap 'status=$?; if [ "$status" -eq 0 ]; then rm -rf "$out"; else echo "rounded failure artifacts: $out" >&2; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
@@ -37,7 +37,7 @@ function log(s) { document.getElementById('log').appendChild(document.createText
 var Module={print:log,printErr:log,onExit:function(status){document.title=status?'FAIL':'PASS';var p=document.createElement('pre');p.id='result';p.textContent=document.title;document.body.appendChild(p);},onAbort:function(s){log(s);document.title='FAIL';}};
 </script><script src="test.js"></script></body></html>
 HTML
-    "$browser" --headless --no-sandbox --disable-dev-shm-usage \
+    timeout 1800 "$browser" --headless --no-sandbox --disable-dev-shm-usage \
         --user-data-dir="$out/browser" --no-first-run --no-default-browser-check \
         --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
         --allow-file-access-from-files --virtual-time-budget=180000 --dump-dom \
