@@ -504,6 +504,19 @@ static void control_fixture(recording_t *r, recording_t *child,
         rmgui_draw_fill_rect_to(&t, (rmgui_rect_t){0, 0, W, H},
             (rmgui_color_t){17, 231, 59, 255});
     }
+    if (op != RMGUI_CMD_GLYPH &&
+        (control == CONTROL_COVERAGE || control == CONTROL_STALE)) {
+        /* Every class also discriminates shared glyph-atlas faults. Binary
+         * coverage and opaque color keep exact classes' baselines exact. */
+        unsigned char coverage[sizeof glyph_pixels[0]];
+        for (size_t i = 0; i < sizeof coverage; ++i)
+            coverage[i] = glyph_pixels[0][i] >= 128 ? 255 : 0;
+        rmgui_target_t t = {.kind = RMGUI_TARGET_RECORD,
+            .width = W, .height = H, .destination.record = &r->stream};
+        captured_glyph(&t, 103, coverage, 12, 13, 48, 40);
+        rmgui_target_basic_args_t args = {.color = {237, 193, 43, 255}};
+        memcpy(r->commands[r->stream.command_count - 1].data, &args, sizeof args);
+    }
 }
 
 static void mutate(recording_t *r, control_t control)
@@ -519,13 +532,15 @@ static void mutate(recording_t *r, control_t control)
     }
     case CONTROL_CLIP: ++r->commands[0].clip.x; break;
     case CONTROL_COVERAGE: {
-        rmgui_draw_resource_t *g = &r->resources[r->commands[0].resource];
+        size_t at = r->commands[0].op == RMGUI_CMD_GLYPH ? 0 : r->stream.command_count - 1;
+        rmgui_draw_resource_t *g = &r->resources[r->commands[at].resource];
         for (size_t i = 0; i < g->bytes; ++i) r->payload.bytes[g->offset + i] ^= 255;
         break;
     }
     case CONTROL_BLEND: break;
     case CONTROL_STALE: {
-        rmgui_draw_resource_t *g = &r->resources[r->commands[0].resource];
+        size_t at = r->commands[0].op == RMGUI_CMD_GLYPH ? 0 : r->stream.command_count - 1;
+        rmgui_draw_resource_t *g = &r->resources[r->commands[at].resource];
         CHECK(g->bytes == sizeof glyph_pixels[1]);
         g->identity = 102;
         memcpy(r->payload.bytes + g->offset, glyph_pixels[1], g->bytes);
@@ -620,8 +635,8 @@ static int compare_records(const char *name)
     }
     if (wrong_blend_control)
         for (size_t i = replay->root_first; i < replay->draw_count; ++i)
-            replay->draws[i].blend = replay->draws[i].blend == REPLAY_REPLACE ?
-                REPLAY_OVER : REPLAY_REPLACE;
+            replay->draws[i].blend = cpu_record.commands[0].op == RMGUI_CMD_VGRAD ?
+                REPLAY_ADD : replay->draws[i].blend == REPLAY_REPLACE ? REPLAY_OVER : REPLAY_REPLACE;
     code = consume_output(replay);
     CHECK(code == RMGUI_REPLAY_OK);
     rmgui_replay_stats_t stats = rmgui_replay_stats(replay);
@@ -726,12 +741,9 @@ static void negative_controls(void)
         "shift-clip-1px", "corrupt-glyph-coverage", "wrong-blend-mode", "stale-glyph-slot"};
     for (int op = 0; op < RMGUI_CMD_COUNT; ++op) {
         if (op > RMGUI_CMD_COMPOSITE && op < RMGUI_CMD_NINE_SHADE) continue;
-        printf("CONTROL applicability class=%s drop=1 swap=1 clip=1 coverage=%d blend=%d stale=%d\n",
-            class_names[op], op == RMGUI_CMD_GLYPH, op != RMGUI_CMD_VGRAD, op == RMGUI_CMD_GLYPH);
+        printf("CONTROL applicability class=%s drop=1 swap=1 clip=1 coverage=1 blend=1 stale=1 "
+            "glyph_canary=%d\n", class_names[op], op != RMGUI_CMD_GLYPH);
         for (int control = CONTROL_DROP; control <= CONTROL_STALE; ++control) {
-            if ((control == CONTROL_COVERAGE || control == CONTROL_STALE) &&
-                op != RMGUI_CMD_GLYPH) continue;
-            if (control == CONTROL_BLEND && op == RMGUI_CMD_VGRAD) continue;
             char name[128];
             (void)snprintf(name, sizeof name, "control-baseline/%s/%s",
                 class_names[op], names[control]);

@@ -2,6 +2,9 @@
 #define RMGUI_GPU_REPLAY_INTERNAL_H
 #include "gpu_replay.h"
 
+/* The bounded hybrid encoder retains integer-square-root rounded rows and
+ * Bresenham pixel instances: their integer tie rules are not portable float
+ * rasterization rules. VGRAD stop interpolation and image shading run in shaders. */
 /* GPU instance attributes: rect, straight color, UV texels, and shape parameters. */
 typedef struct {
     float rect[4], color[4], uv[4], p0[4], p1[4], p2[4];
