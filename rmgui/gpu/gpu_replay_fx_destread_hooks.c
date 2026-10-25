@@ -80,7 +80,7 @@ static void consume(rmgui_replay_t *g,size_t first,size_t count,int w,int h)
         replay_draw_t *d=&g->draws[i];
         if (d->kind==RMGUI_CMD_INVERT) {
             rmgui__destread_invert(&s->gpu,w,h,d->clip,d->clip,d->clip);
-            if (d->clip.w>0 && d->clip.h>0) {++g->pending_draws;g->pending_state_changes+=4;}
+            if (d->clip.w>0 && d->clip.h>0) {++g->pending_draws;g->pending_state_changes+=3;}
             continue;
         }
         if (s->result!=RMGUI_REPLAY_OK) continue;
@@ -103,7 +103,7 @@ static void consume(rmgui_replay_t *g,size_t first,size_t count,int w,int h)
                 s->result=g->desc.readback(g->desc.readback_userdata,to.image,
                     (rmgui_rect_t){0,0,source.w,source.h},output->pixels,(size_t)source.w*4);
             }
-            ++g->pending_draws;g->pending_state_changes+=4;
+            ++g->pending_draws;g->pending_state_changes+=3;
         }
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=from.attachment,
             .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
@@ -119,7 +119,7 @@ rmgui_replay_result_t rmgui__replay_destread_prepare_root(rmgui_replay_t *g)
     rmgui_replay_result_t result=rmgui__destread_begin_extent(&s->gpu,
         g->frame.initial_view,g->frame.transparent_initial,g->width,g->height,g->frame.initial_v_up);
     if (result!=RMGUI_REPLAY_OK) return result;
-    if (g->frame.initial.id) {++g->pending_draws;g->pending_state_changes+=4;}
+    if (g->frame.initial.id) {++g->pending_draws;g->pending_state_changes+=3;}
     rmgui__replay_backend_draw(g,g->root_first,g->draw_count-g->root_first,g->width,g->height);
     rmgui__destread_end(&s->gpu);
     g->bound_once=1;g->bound_frame=sg_query_stats().prev_frame.frame_index;
@@ -128,7 +128,8 @@ rmgui_replay_result_t rmgui__replay_destread_prepare_root(rmgui_replay_t *g)
 void rmgui__replay_destread_consume_root(rmgui_replay_t *g)
 {
     rmgui__destread_consume(&state(g)->gpu,g->damage);
-    if (g->damage.w>0 && g->damage.h>0) {++g->pending_draws;g->pending_state_changes+=4;}
+    rmgui_rect_t clip=rmgui_rect_intersect(g->damage,(rmgui_rect_t){0,0,g->width,g->height});
+    if (clip.w>0 && clip.h>0) {++g->pending_draws;g->pending_state_changes+=3;}
 }
 /* INVERT never forces root preparation; it retains host prior pixels. */
 const replay_op_hooks_t rmgui__replay_invert_hooks={
@@ -149,7 +150,7 @@ sg_view rmgui__replay_destread_snapshot(rmgui_replay_t *g,size_t index,int w,int
     destination_state_t *s=state(g);
     if (index>=g->root_first) {
         sg_view snapshot=rmgui__destread_exact_begin(&s->gpu);
-        ++g->pending_draws;g->pending_state_changes+=4;
+        ++g->pending_draws;g->pending_state_changes+=3;
         sg_apply_viewport(0,0,w,h,true);
         return snapshot;
     }
@@ -160,7 +161,7 @@ sg_view rmgui__replay_destread_snapshot(rmgui_replay_t *g,size_t index,int w,int
         rmgui__destread_surface_t *scratch=&s->gpu.root[s->gpu.current^1u];
         sg_end_pass();
         rmgui__destread_copy_into(&s->gpu,&from,w,h,scratch,(rmgui_rect_t){0,0,w,h});
-        ++g->pending_draws;g->pending_state_changes+=4;
+        ++g->pending_draws;g->pending_state_changes+=3;
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=from.attachment,
             .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
         sg_apply_viewport(0,0,w,h,true);++s->gpu.passes;

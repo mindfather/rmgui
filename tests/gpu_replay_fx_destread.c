@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#define SOKOL_TRACE_HOOKS
 #define SOKOL_IMPL
 #include "gpu_replay_fx_destread.h"
 #include "gpu_replay_internal.h"
@@ -43,6 +44,19 @@ const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT]={
 const char *const rmgui__replay_op_names[RMGUI_CMD_COUNT]={
     [RMGUI_CMD_INVERT]="INVERT",[RMGUI_CMD_CAPTURE]="CAPTURE"};
 static GLuint readback_fbo;
+static unsigned traced_draws, traced_allocations;
+static void trace_draw(int first,int count,int instances,void *user)
+{
+    (void)first;(void)count;(void)instances;(void)user;++traced_draws;
+}
+static void trace_image(const sg_image_desc *desc,sg_image image,void *user)
+{
+    (void)desc;(void)image;(void)user;++traced_allocations;
+}
+static void trace_view(const sg_view_desc *desc,sg_view view,void *user)
+{
+    (void)desc;(void)view;(void)user;++traced_allocations;
+}
 static void check(const char *name,int good)
 {
     printf("%s %s\n",good?"PASS":"FAIL",name);
@@ -253,10 +267,11 @@ static rmgui_replay_result_t readback(void *user,sg_image image,rmgui_rect_t r,
 static void record_scene(rmgui_target_t *t,rmgui_fb_t *capture,int captures)
 {
     rmgui_fb_fill_rect_to(t,(rmgui_rect_t){9,2,111,23},(rmgui_color_t){71,91,137,109});
+    rmgui_draw_fill_rect_to(t,(rmgui_rect_t){1,1,9,25},(rmgui_color_t){17,91,49,255});
     rmgui_invert_to(t,(rmgui_rect_t){17,4,181,23},(rmgui_rect_t){21,7,211,21});
     if(captures){
         rmgui_capture_to(t,(rmgui_rect_t){-3,3,capture->width,capture->height},capture);
-        rmgui_fb_blit_to(t,capture,200,9);
+        if(captures==1)rmgui_fb_blit_to(t,capture,200,9);
     }
     rmgui_fb_fill_rect_to(t,(rmgui_rect_t){43,13,121,9},(rmgui_color_t){151,3,87,47});
 }
@@ -273,27 +288,34 @@ static void replay_cases(void)
     rmgui_fb_t capture={27,15,capture_pixels},direct_cap={27,15,direct_capture};
     rmgui_draw_command_t commands[16];rmgui_draw_resource_t resources[4];
     unsigned char payload[1024];
+    unsigned char direct_gpu[BYTES];
     rmgui_rect_t damage={11,6,223,23};
-    for(int captures=0;captures<=1;++captures){
+    for(int captures=0;captures<=2;++captures){
         rmgui_draw_stream_t stream={.commands=commands,.command_capacity=16,
             .resources=resources,.resource_capacity=4,.payload=payload,.payload_capacity=sizeof payload};
         rmgui_target_t t=rmgui_target_record(&stream,W,H);record_scene(&t,&capture,captures);
         check("stream-seal",rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
         rmgui_replay_prepare_desc_t frame={.width=W,.height=H,.initial=initial,
-            .initial_view=initial_view,.initial_v_up=1,.damage=captures?&damage:NULL};
-        check("stream-prepare",rmgui_replay_prepare(replay,&stream,&frame)==RMGUI_REPLAY_OK);
+            .initial_view=initial_view,.initial_v_up=1,.damage=captures==1?&damage:NULL};
         begin();rmgui__destread_end(&state);
+        unsigned draws=traced_draws,allocations=traced_allocations;
+        rmgui_replay_stats_t before=rmgui_replay_stats(replay);
+        check("stream-prepare",rmgui_replay_prepare(replay,&stream,&frame)==RMGUI_REPLAY_OK);
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=state.root[state.current].attachment,
             .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
         check("stream-consume",rmgui_replay_consume(replay)==RMGUI_REPLAY_OK);
         sg_end_pass();read_surface(&state.root[state.current],actual);sg_commit();
+        check("no-prepare-consume-image-view-allocation",traced_allocations==allocations);
+        check("reported-draws-match-GPU-calls",rmgui_replay_stats(replay).draws-before.draws==traced_draws-draws);
+        if(captures==0)memcpy(direct_gpu,actual,BYTES);
+        if(captures==2)compare("segmented-root-equals-direct-host-mixed-scene",actual,direct_gpu,0);
         memcpy(expected,seed,BYTES);rmgui_fb_t fb={W,H,expected};
         rmgui_target_t cpu=rmgui_target_cpu(&fb);record_scene(&cpu,&direct_cap,captures);
         memcpy(saved,expected,BYTES);
-        if(captures)for(int y=0;y<H;++y)for(int x=0;x<W;++x)
+        if(captures==1)for(int y=0;y<H;++y)for(int x=0;x<W;++x)
             if(x<damage.x||y<damage.y||x>=damage.x+damage.w||y>=damage.y+damage.h)
                 memcpy(expected+(y*W+x)*4,seed+(y*W+x)*4,4);
-        compare(captures?"replay-CAPTURE-damage-exact":"replay-INVERT-direct-host-exact",actual,expected,0);
+        compare(captures==1?"replay-CAPTURE-damage-exact":"replay-INVERT-direct-host-exact",actual,expected,0);
         if(captures)check("capture-CPU-readback-exact",memcmp(capture_pixels,direct_capture,sizeof capture_pixels)==0);
         stream=(rmgui_draw_stream_t){.commands=commands,.command_capacity=16,
             .resources=resources,.resource_capacity=4,.payload=payload,.payload_capacity=sizeof payload};
@@ -384,6 +406,7 @@ int main(void)
     sg_setup(&(sg_desc){.environment.defaults={.color_format=SG_PIXELFORMAT_RGBA8,
         .depth_format=SG_PIXELFORMAT_NONE,.sample_count=1},.image_pool_size=512,
         .view_pool_size=1024,.logger.func=logger});
+    sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.make_image=trace_image,.make_view=trace_view});
     for(int y=0;y<H;++y)for(int x=0;x<W;++x){unsigned char *p=seed+(y*W+x)*4;
         p[0]=(unsigned char)x;p[1]=(unsigned char)(x+y*13);p[2]=(unsigned char)(255-x);p[3]=(unsigned char)(x+y*7);}
     for(int y=0;y<H;++y)memcpy(bottom+y*W*4,seed+(H-1-y)*W*4,W*4);

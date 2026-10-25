@@ -34,7 +34,7 @@ HTML
         --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
         --allow-file-access-from-files --virtual-time-budget=120000 --dump-dom \
         "file://$work/index.html" > "$work/dom.html" 2> "$work/browser.log"
-    node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8"); const m=s.match(/<pre id="out">([\s\S]*?)<\/pre>/); console.log(m?m[1]:s); if(!s.includes("<title>PASS</title>")||!s.includes("DESTREAD PASS failures=0"))process.exit(1)' "$work/dom.html"
+    node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8"); const m=s.match(/<pre id="out">([\s\S]*?)<\/pre>/); console.log(m?m[1]:s); if(!s.includes("<title>PASS</title>")||!s.includes("DESTREAD PASS failures=0")||!s.includes("SwiftShader"))process.exit(1)' "$work/dom.html"
     ;;
 *) echo 'usage: gpu_replay_fx_destread.sh native|gles|web' >&2; exit 2 ;;
 esac
