@@ -596,6 +596,13 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
     return RMGUI_TARGET_OK;
 }
 
+/* Shared sealed-tree boundary; command payload validation remains separate. */
+rmgui_target_status_t rmgui__target_validate_stream(const rmgui_draw_stream_t *s)
+{
+    const rmgui_draw_stream_t *ancestors[RMGUI_TARGET_LAYER_DEPTH_MAX];
+    return validate(s, ancestors, 0);
+}
+
 /* The replay module validates command payloads and computes layer scratch. */
 int rmgui__target_replay_valid(const rmgui_draw_stream_t *);
 size_t rmgui__target_replay_scratch(const rmgui_draw_stream_t *);
@@ -613,8 +620,7 @@ rmgui_target_status_t rmgui_target_submit(rmgui_draw_stream_t *s,
         if (status != RMGUI_TARGET_OK)
             return status;
     }
-    const rmgui_draw_stream_t *ancestors[RMGUI_TARGET_LAYER_DEPTH_MAX];
-    rmgui_target_status_t status = validate(s, ancestors, 0);
+    rmgui_target_status_t status = rmgui__target_validate_stream(s);
     if (status == RMGUI_TARGET_OK && !rmgui__target_replay_valid(s))
         status = RMGUI_TARGET_INVALID;
     size_t need = status == RMGUI_TARGET_OK ? rmgui__target_replay_scratch(s) : 0;

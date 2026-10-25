@@ -175,6 +175,8 @@ struct rmgui_native {
     rmgui_rect_t damage;
     rmgui_native_stats_t stats, pending_stats;
     rmgui_replay_status_t status;
+    uint64_t stream_hash;
+    sg_buffer instance_buffer, vertex_buffer, index_buffer, parameter_buffer;
     uint32_t bound_frame;
     int ready, bound_once;
     void *backend_state;
