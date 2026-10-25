@@ -275,9 +275,12 @@ TASKBAR is a desktop with draggable Volume, Notifications, Bug report and
 Settings windows. Its start orb, volume, bell, bug and gear use the CPU mesh
 painter on the CPU host and the GPU mesh/cloud renderers on the GPU host;
 hover or keyboard focus animates the bell, bug and gear. Choose a 48/56/64 px
-taskbar height. Taskbar icons raise, minimize or restore their windows;
-the start orb reopens closed windows. Click the count inside Notifications to
-dismiss one; the −/+ controls adjust its 0–99 count.
+taskbar height. The Vista-style start orb is 1.5 times that height, protrudes
+above the band, and remains above overlapping windows; its circular hit area
+includes the protrusion. Other icons begin to its right. Taskbar icons raise,
+minimize or restore their windows; the start orb reopens closed windows.
+Click the count inside Notifications to dismiss one; the −/+ controls adjust
+its 0–99 count.
 
 Settings > INTERFACE pairs Colour scheme with Skin (`none`, `cool-blue`,
 `warm-metal`, `minimal`); the scripted host also accepts `--skin NAME`.
