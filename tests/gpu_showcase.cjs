@@ -25,6 +25,8 @@ const requiredFeatures = [...labels.map(label=>'page:'+label),
   'settings:scheme','settings:skin','settings:font','settings:sans-serif-font','settings:scale',
   'transport:export-import-roundtrip','authoring:palette-schema-mutation',
   'navigation:page-bank-tabs','pointer:touch','keyboard:composition-contract',
+  'navigation:settings-group-tabs','settings:schema-editing','settings:palette',
+  'presentation:resize-DPR','host:hotspot-script',
   'taskbar:orb-ink-motion',
   'taskbar:vista-orb-geometry','taskbar:vista-orb-priority','taskbar:vista-orb-containment',
   'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback'];
@@ -912,6 +914,8 @@ async function main() {
         'schema mutation did not alter the installed value, generation and edit count');
     });
     await checkpoint('Settings-schema-edit');
+    record('navigation:settings-group-tabs',{cpu:'DOM group-tab plus direct API selection',gpu:'same'});
+    record('settings:schema-editing',{cpu:'changed schema value, generation and edit count',gpu:'same'});
     await each(async page=>{
       const linked='schema 3\ncolors { background base00; accent base08; }\n';
       check(await page.textCall('install_text',linked,Buffer.byteLength(linked))===0,'palette-linked declaration refused');
@@ -922,6 +926,7 @@ async function main() {
         'valid palette did not update the active palette and linked background role');
     });
     await checkpoint('valid-palette');
+    record('settings:palette',{cpu:'valid document installs linked background role; malformed document refused next',gpu:'same'});
     await each(async page=>{
       const result=await page.textCall('install_palette_text','not a palette',13);
       check(result===-1&&await page.textCall('diagnostic'),'palette invalid input not refused');
@@ -937,6 +942,8 @@ async function main() {
     await gpu.eval(`(()=>{const m=__rmguiShowcase.module;if(m._rmgui_showcase_gpu_diagnostic)m._rmgui_showcase_gpu_diagnostic();if(m._rmgui_showcase_gpu_shutdown)m._rmgui_showcase_gpu_shutdown();})()`);
     const final={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
     record('presentation:canvas-core-oracle',{cpu:'every canvas channel equals CPU core bytes',gpu:'every canvas PNG compared to CPU canvas, bounded TASKBAR exceptions only'});
+    record('presentation:resize-DPR',{cpu:'CDP viewport/DPR and registered MQL change event; core scale/size asserted',gpu:'same at 100–400%'});
+    record('host:hotspot-script',{cpu:'all 24 pages via native browser pointer events at core hotspots',gpu:'same interaction script'});
     const errors=[...cpuBrowser.errors,...gpuBrowser.errors];
     check(!errors.length,`browser JS/wasm/GL errors ${JSON.stringify(errors)}`);
     const unavailable=new Browser(['--disable-webgl'],'unavailable');
