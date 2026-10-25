@@ -740,10 +740,11 @@ rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
     r = rmgui_dropdown_input(dd, node_rect(s.choice_node[choice]),
                              dd->open ? options : NULL, in);
     note_result(CHOICES[choice].element, r);
-    if (r.kind == RMGUI_INPUT_RESULT_OPEN || r.kind == RMGUI_INPUT_RESULT_CANCEL)
+    if (r.kind == RMGUI_INPUT_RESULT_OPEN || r.kind == RMGUI_INPUT_RESULT_CANCEL ||
+        r.kind == RMGUI_INPUT_RESULT_CHANGE)
         g.structure_dirty = 1;
-    else if (r.kind == RMGUI_INPUT_RESULT_CHANGE &&
-             choice_install(choice, (size_t)r.value) != 0)
+    if (r.kind == RMGUI_INPUT_RESULT_CHANGE &&
+        choice_install(choice, (size_t)r.value) != 0)
         settings_choice_reset(choice);
     return r;
 }

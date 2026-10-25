@@ -438,7 +438,7 @@ static void paint_info(const rmgui_layout_snapshot_node_t *node)
                    ICON_NAMES[tb.selected], SIZES[tb.size_index], tb.count, m->node_count, m->triangle_count,
                    (double)m->duration, tb.active >= 2 ? "playing" : "rest");
     line(node, 0, text);
-    (void)snprintf(text, sizeof text, "GLBs %zu bytes · scratch %zu bytes · caller-owned poses · CPU emerald stand-in; no clouds",
+    (void)snprintf(text, sizeof text, "GLBs %zu bytes · scratch %zu bytes · caller-owned poses · CPU cel / optional GPU clouds",
                    tb.embedded_bytes, tb.scratch_bytes);
     line(node, 1, text);
     line(node, 2, "Mesh limits: BYTES / NODES / PRIMITIVES / MATERIALS / TRIANGLES / VERTICES / CHANNELS / KEYS / NAME_SIZE / DIMENSION");
