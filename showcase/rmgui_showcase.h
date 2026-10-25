@@ -236,6 +236,8 @@ typedef struct {
  * Default and shutdown state is disabled. Call after init, then frame before
  * presenting. Changing the setting invalidates borrowed items and damages the
  * whole sheet; it changes no page state, receipt or library ABI.
+ * Enabled TASKBAR frames repaint the whole sheet and publish a coherent
+ * insertion list even when page state is unchanged; other pages are unaffected.
  */
 void rmgui_showcase_mesh_presenter(int enabled);
 /* Borrowed insertions of the last successful frame/repaint: 0 outside TASKBAR

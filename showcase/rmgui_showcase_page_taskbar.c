@@ -79,6 +79,8 @@ int rmgui_showcase_mesh_item(int index, rmgui_showcase_mesh_item_t *out)
 void taskbar_mesh_frame_begin(void)
 {
     presenter.count = 0;
+    if (presenter.enabled && desktop_is_taskbar())
+        damage_full();
 }
 
 static void straight_pixel(uint8_t *pixel)
