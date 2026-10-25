@@ -1128,10 +1128,7 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
         label(catalog.clock_label, clip, CLOCK, window->font_px, window->text);
     }
     fill(catalog.clock_separator, clip, opaque(window->bevel_dark));
-    if (desktop_is_taskbar()) {
-        taskbar_icon_paint(0, catalog.start_orb, clip, 0, 0,
-                          desktop_taskbar_hover() == 0, window, desktop);
-    } else {
+    if (!desktop_is_taskbar()) {
         for (i = 1; i < sizeof desktop->start_orb_palette /
                             sizeof desktop->start_orb_palette[0]; ++i)
             rounded(inset(catalog.start_orb, dpx((int)i - 1)),
@@ -1333,6 +1330,8 @@ void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         return;
     clip = rmgui_rect_intersect(node->clip, catalog.desktop_fill);
     fill(catalog.desktop_fill, clip, opaque(shell.background));
+    if (desktop_is_taskbar())
+        paint_taskbar(&rs, &shell, clip);
     for (k = 0; k < DESK_WINDOWS; ++k) {
         int id = desk.z[k];
         int lifted;
@@ -1344,6 +1343,10 @@ void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         if (lifted)
             anim_lift_close();
     }
-    paint_taskbar(&rs, &shell, clip);
+    if (desktop_is_taskbar())
+        taskbar_icon_paint(0, catalog.start_orb, clip, 0, 0,
+                          desktop_taskbar_hover() == 0, &rs, &shell);
+    else
+        paint_taskbar(&rs, &shell, clip);
     paint_cursor(&shell, clip);
 }

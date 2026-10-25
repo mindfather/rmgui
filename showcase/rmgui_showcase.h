@@ -208,6 +208,8 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * Its left offset is the resolved start-orb-left, its bottom meets the bar's
  * bottom, and its centre is bar.y + bar.h - diameter/2; one third protrudes
  * above the bar. Its circular hit area wins over windows, not its corners.
+ * The bar and normal icons paint before windows; the orb paints after windows.
+ * The cursor and the final sheet's later overlays retain their topmost order.
  *
  * The CPU captures underlay (rect.w by rect.h RGBA8, positioned at rect.x/y)
  * immediately before this mesh and clears only rect intersect clip to zero.
