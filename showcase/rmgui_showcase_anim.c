@@ -74,11 +74,14 @@ enum {
 
 typedef struct {
     rmgui_draw_stream_t stream;
+    rmgui_draw_stream_t shadow_stream;
     rmgui_target_t parent;
     rmgui_rect_t rect, clip;
     rmgui_layer_transform_t transform;
     rmgui_layer_shadow_t shadow;
     int shadowed, origin_x, origin_y;
+    int direct, clip_origin_x, clip_origin_y;
+    size_t first_command;
     rmgui_draw_command_t commands[SHOW_SCOPE_COMMANDS];
     rmgui_draw_resource_t resources[SHOW_SCOPE_RESOURCES];
 } show_scope_t;
@@ -125,8 +128,25 @@ void show_scope_origin(const rmgui_target_t *target, int *x, int *y)
     }
 }
 
-int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
-    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
+rmgui_rect_t show_scope_clip(const rmgui_target_t *target, rmgui_rect_t rect)
+{
+    int x, y;
+    show_scope_origin(target, &x, &y);
+    if (target->kind == RMGUI_TARGET_RECORD && show_scopes.depth != 0) {
+        const show_scope_t *scope = show_scopes.stack[show_scopes.depth - 1];
+        if (target->destination.record == &scope->stream && scope->direct) {
+            x = scope->clip_origin_x;
+            y = scope->clip_origin_y;
+        }
+    }
+    rect.x -= x;
+    rect.y -= y;
+    return rect;
+}
+
+static int show_scope_open(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow,
+    int isolate)
 {
     show_scope_t *scope;
     rmgui_target_t child;
@@ -161,12 +181,54 @@ int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t cli
     };
     scope->parent = *target;
     scope->rect = show_local_rect(target, rect);
-    scope->clip = show_local_rect(target, clip);
+    scope->clip = show_scope_clip(target, clip);
     scope->origin_x = rect.x;
     scope->origin_y = rect.y;
     scope->transform = *transform;
     scope->shadowed = shadow != NULL;
     if (shadow != NULL) scope->shadow = *shadow;
+    scope->direct = !isolate && transform->scale_x_q16 == RMGUI_MOTION_ONE &&
+        transform->scale_y_q16 == RMGUI_MOTION_ONE &&
+        transform->rotation_turns_q16 == 0 && transform->opacity == 255 &&
+        transform->offset_x_q16 % RMGUI_MOTION_ONE == 0 &&
+        transform->offset_y_q16 % RMGUI_MOTION_ONE == 0;
+    if (scope->direct) {
+        int ox, oy;
+        rmgui_rect_t origin = show_scope_clip(target, (rmgui_rect_t){0, 0, 0, 0});
+        scope->clip_origin_x = -origin.x;
+        scope->clip_origin_y = -origin.y;
+        show_scope_origin(target, &ox, &oy);
+        scope->origin_x = ox - transform->offset_x_q16 / RMGUI_MOTION_ONE;
+        scope->origin_y = oy - transform->offset_y_q16 / RMGUI_MOTION_ONE;
+        if (shadow != NULL && shadow->color.a != 0) {
+            rmgui_target_t empty;
+            scope->shadow_stream = (rmgui_draw_stream_t){
+                .payload = target->destination.record->payload,
+                .payload_capacity = target->destination.record->payload_capacity,
+                .payload_bytes = target->destination.record->payload_bytes
+            };
+            empty = rmgui_target_record(&scope->shadow_stream, rect.w, rect.h);
+            exhibit("rmgui_layer_composite_to");
+            if (rmgui_layer_composite_to(target, &empty, scope->rect, scope->clip,
+                    transform, shadow) != 0) {
+                rmgui_target_discard(&scope->shadow_stream);
+                return -1;
+            }
+        }
+        {
+            rmgui_rect_t moved = scope->rect;
+            moved.x += transform->offset_x_q16 / RMGUI_MOTION_ONE;
+            moved.y += transform->offset_y_q16 / RMGUI_MOTION_ONE;
+            scope->clip = rmgui_rect_intersect(scope->clip, moved);
+        }
+        scope->stream = *target->destination.record;
+        scope->first_command = scope->stream.command_count;
+        child = *target;
+        child.destination.record = &scope->stream;
+        show_scopes.stack[show_scopes.depth++] = scope;
+        *target = child;
+        return 0;
+    }
     child = rmgui_target_record(&scope->stream, rect.w, rect.h);
     root = show_scopes.root.destination.record;
     for (i = 0; i < root->resource_count; ++i) {
@@ -181,6 +243,18 @@ int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t cli
     show_scopes.stack[show_scopes.depth++] = scope;
     *target = child;
     return 0;
+}
+
+int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
+{
+    return show_scope_open(target, rect, clip, transform, shadow, 0);
+}
+
+int show_scope_surface_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
+{
+    return show_scope_open(target, rect, clip, transform, shadow, 1);
 }
 
 void show_scope_end(rmgui_target_t *target)
@@ -201,6 +275,16 @@ void show_scope_end(rmgui_target_t *target)
     *target = scope->parent;
     target->destination.record->payload_bytes = scope->stream.payload_bytes;
     --show_scopes.depth;
+    if (scope->direct) {
+        size_t i;
+        for (i = scope->first_command; i < scope->stream.command_count; ++i)
+            scope->stream.commands[i].clip =
+                rmgui_rect_intersect(scope->stream.commands[i].clip, scope->clip);
+        *target->destination.record = scope->stream;
+        if (scope->stream.status != RMGUI_TARGET_OK)
+            show_scope_fail(target, scope->stream.status, scope->stream.operation);
+        return;
+    }
     exhibit("rmgui_layer_composite_to");
     if (rmgui_layer_composite_to(target, &child, scope->rect, scope->clip,
             &scope->transform, scope->shadowed ? &scope->shadow : NULL) != 0) {
