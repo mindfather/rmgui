@@ -26,6 +26,7 @@ const requiredFeatures = [...labels.map(label=>'page:'+label),
   'transport:export-import-roundtrip','authoring:palette-schema-mutation',
   'navigation:page-bank-tabs','pointer:touch','keyboard:composition-contract',
   'taskbar:orb-ink-motion',
+  'taskbar:vista-orb-geometry','taskbar:vista-orb-priority','taskbar:vista-orb-containment',
   'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback'];
 const browsers = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -164,7 +165,11 @@ class Page {
   }
   async mouse(type, point, button = 'none', buttons = 0) {
     await this.activate();
-    await this.send('Input.dispatchMouseEvent', {type, x: point.x, y: point.y, button, buttons,
+    const css = await this.run(point => {
+      const canvas=document.getElementById('rmgui-canvas'),box=canvas.getBoundingClientRect();
+      return {x:box.left+point.x*box.width/canvas.width,y:box.top+point.y*box.height/canvas.height};
+    }, point);
+    await this.send('Input.dispatchMouseEvent', {type, x: css.x, y: css.y, button, buttons,
       clickCount: type === 'mouseMoved' ? 0 : 1});
     await this.render();
   }
@@ -365,15 +370,17 @@ function boundedMesh(cpu, gpu, region) {
     `TASKBAR mesh ${region.icon} bounds: max=${max}, mae=${mae}/${limit}, interior=${interiorMae}/0.1, silhouette IoU=${iou}/${minimumIoU}`);
   return {max, mae, interiorMae, interiors, limit,iou,minimumIoU};
 }
-function compareImages(cpuPNG, gpuPNG, label, info) {
+function compareImages(cpuPNG, gpuPNG, label, info, scale) {
   const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
   same([cpu.width,cpu.height],[gpu.width,gpu.height],`${label} browser canvas size`);
   const regions=info.regions || [];
   check(label.startsWith('TASKBAR') || regions.length===0, `${label} unexpected GPU exceptions`);
   const mask=Buffer.alloc(cpu.width*cpu.height);
+  check(Number.isInteger(scale)&&scale>=100&&scale<=400,`${label} missing renderer UI scale`);
   for(const r of regions) {
+    const bound=Math.ceil((r.kind==='orb'?96:64)*scale/100);
     check(['mesh','orb'].includes(r.kind) && [r.x,r.y,r.w,r.h].every(Number.isInteger) &&
-      r.w>0 && r.h>0 && r.w<=96 && r.h<=96 && r.x>=0 && r.y>=0 &&
+      r.w>0 && r.h>0 && r.w<=bound && r.h<=bound && r.x>=0 && r.y>=0 &&
       r.x+r.w<=cpu.width && r.y+r.h<=cpu.height, `${label} invalid takeover region ${JSON.stringify(r)}`);
     for(let y=r.y;y<r.y+r.h;++y)mask.fill(1,y*cpu.width+r.x,y*cpu.width+r.x+r.w);
     const overlay=Buffer.from(r.overlay,'base64');
@@ -424,6 +431,52 @@ function compareImages(cpuPNG, gpuPNG, label, info) {
   return {maximum, regions};
 }
 
+function desktopRect(line,key) {
+  const match=new RegExp(`(?:^| )${key}=(-?\\d+),(-?\\d+),(\\d+),(\\d+)`).exec(line);
+  check(match,`missing desktop ${key}: ${line}`);
+  return match.slice(1).map(Number);
+}
+function insideRect(inner,outer) {
+  return inner[2]>0&&inner[3]>0&&inner[0]>=outer[0]&&inner[1]>=outer[1]&&
+    inner[0]+inner[2]<=outer[0]+outer[2]&&inner[1]+inner[3]<=outer[1]+outer[3];
+}
+function vistaGeometry(state,size,scale,label) {
+  const rows=state.receipt.rmgui_showcase_desktop_line,summary=rows[0];
+  const desktop=desktopRect(summary,'desktop'),bar=desktopRect(summary,'taskbar'),orb=desktopRect(summary,'start');
+  const h=Math.round(size*scale/100),diameter=Math.floor(3*h/2);
+  same(bar[3],h,`${label} taskbar height`);
+  same(orb.slice(1),[bar[1]+h-diameter,diameter,diameter],`${label} 1.5x bottom-aligned orb`);
+  check(insideRect(bar,desktop)&&insideRect(orb,desktop),`${label} taskbar/orb escaped desktop`);
+  const sheet=[0,0,state.receipt.rmgui_showcase_width,state.receipt.rmgui_showcase_height];
+  check(insideRect(bar,sheet)&&insideRect(orb,sheet),`${label} taskbar/orb clipped by sheet`);
+  for(const row of rows.slice(1))if(!/state=closed/.test(row)) {
+    const cell=desktopRect(row,'task');
+    same(cell.slice(2),[h,h],`${label} normal mesh cell enlarged with orb`);
+    check(insideRect(cell,bar)&&cell[0]>=orb[0]+diameter,`${label} normal mesh overlaps orb or escapes bar`);
+  }
+  if(state.info.renderer==='gpu') {
+    const region=state.info.regions.find(r=>r.kind==='orb');
+    check(region,`${label} no declared GPU orb region`);
+    same([region.rect.x,region.rect.y,region.rect.w,region.rect.h],orb,`${label} orb draw rect clipped or undersized`);
+    same([region.x,region.y,region.w,region.h],orb,`${label} orb takeover clipped or undersized`);
+  }
+  return {bar,orb,rows};
+}
+function protrusionInk(image,region,label) {
+  const underlay=Buffer.from(region.underlay,'base64'),overlay=Buffer.from(region.overlay,'base64');
+  let eligible=0,ink=0;
+  for(let y=Math.ceil(region.h*0.15);y<Math.floor(region.h*0.28);++y)
+    for(let x=Math.ceil(region.w*0.35);x<Math.floor(region.w*0.65);++x) {
+      const local=(y*region.w+x)*4,p=((region.y+y)*image.width+region.x+x)*4;
+      check(underlay[local+3]===255,`${label} no opaque content beneath protruding cap`);
+      check(overlay[local+3]===0,`${label} opaque window overlay occludes protruding orb`);
+      ++eligible;
+      if([0,1,2].some(c=>Math.abs(image.rgba[p+c]-underlay[local+c])>3))++ink;
+    }
+  check(eligible>16&&ink>=eligible*0.3,`${label} small/clipped/occluded orb cap: ${ink}/${eligible}`);
+  return {eligible,ink};
+}
+
 async function main() {
   const server=http.createServer((request,response)=>{
     const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname);
@@ -458,10 +511,98 @@ async function main() {
       const cpuPNG=await cpu.png(),gpuPNG=await gpu.png();
       // Keep the real rendered canvas, not the shared core framebuffer.
       if(save){fs.writeFileSync(path.join(root,label+'-cpu.png'),cpuPNG);fs.writeFileSync(path.join(root,label+'-gpu.png'),gpuPNG);}
-      const metrics=compareImages(cpuPNG,gpuPNG,label,b.info);
+      const scale=+/percent=(\d+)/.exec(b.receipt.rmgui_showcase_scale_line)[1];
+      const metrics=compareImages(cpuPNG,gpuPNG,label,b.info,scale);
       snapshots[label]={a,b};
       console.log(`PASS ${label}: core receipts byte-identical; browser pixels max=${metrics.maximum} LSB; exceptions=${metrics.regions.length}`);
       return {cpu:a,gpu:b};
+    }
+    async function deviceMetrics(width,height,scale) {
+      await each(async page=>{
+        await page.send('Emulation.setDeviceMetricsOverride',
+          {width,height,deviceScaleFactor:scale/100,mobile:false});
+        for(let i=0;i<100;++i) {
+          if(await page.call('width')===width*scale/100&&
+             await page.call('height')===height*scale/100&&
+             /percent=(\d+)/.exec(await page.textCall('scale_line'))[1]===String(scale))break;
+          await delay(20);
+        }
+        same([await page.call('width'),await page.call('height')],[width*scale/100,height*scale/100],
+          'device metrics did not reach the shared core');
+        check(new RegExp(`percent=${scale}(?: |$)`).test(await page.textCall('scale_line')),'device metrics UI scale mismatch');
+        await page.render();
+      });
+    }
+    async function vistaOrbGate() {
+      const evidence={cpu:[],gpu:[]};
+      for(const scale of [100,200])for(const size of [48,56,64]) {
+        const label=`TASKBAR-vista-${size}-${scale}`,points={};
+        await deviceMetrics(1180,760,scale);
+        await each(async page=>{
+          await page.click('taskbar-size-'+size);await page.click('taskbar-start');
+          for(const id of ['gear','bug','bell']) {
+            const summary=await page.textCall('desktop_line',0);
+            if(!summary.includes(`active=${id} `))await page.click('desk-task-'+id);
+            await page.click('desk-close-'+id);
+          }
+          const rows=(await page.snapshot()).receipt.rmgui_showcase_desktop_line;
+          const frame=desktopRect(rows.find(row=>row.startsWith('window=volume ')),'frame');
+          const area=desktopRect(rows[0],'area'),bar=desktopRect(rows[0],'taskbar');
+          const p=await page.hot('desk-title-volume'),target={x:p.x+area[0]-frame[0],y:p.y+bar[1]-frame[1]-frame[3]};
+          await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
+          await page.mouse('mouseMoved',target,'left',1);await page.render(160);
+          points[page===cpu?'cpu':'gpu']=target;
+        });
+        const held=await checkpoint(label+'-drag',true);
+        for(const name of ['cpu','gpu']) {
+          const geometry=vistaGeometry(held[name],size,scale,label+' '+name);
+          const frame=desktopRect(geometry.rows.find(row=>row.startsWith('window=volume ')),'frame');
+          const [x,y,d]=geometry.orb;
+          check(insideRect([x+Math.floor(d*.12),y+Math.floor(d*.08),Math.ceil(d*.55),Math.ceil(d*.21)],frame),
+            `${label} ${name} window does not cover the protruding test area`);
+          check(/drag=volume:/.test(geometry.rows[0]),`${label} ${name} window drag not held`);
+          const region=held.gpu.info.regions.find(r=>r.kind==='orb');
+          const ink=protrusionInk(decodePNG(await pages[name].png()),region,label+' '+name);
+          evidence[name].push({size,scale,orb:geometry.orb,ink});
+        }
+        await each(async(page,name)=>{
+          await page.mouse('mouseReleased',points[name],'left',0);await page.render(1000);
+          const summary=await page.textCall('desktop_line',0),[x,y,d]=desktopRect(summary,'start');
+          const corner={x:x+Math.floor(d*.12),y:y+Math.floor(d*.08)};
+          const cap={x:x+Math.floor(d*.5),y:y+Math.floor(d*.18)};
+          for(const [point,reopens] of [[corner,false],[cap,true]]) {
+            const nx=2*(point.x-x)+1-d,ny=2*(point.y-y)+1-d;
+            same(nx*nx+ny*ny<=d*d,reopens,`${label} manufactured circle disagreement`);
+            await page.mouse('mouseMoved',point);
+            await page.mouse('mousePressed',point,'left',1);
+            await page.mouse('mouseReleased',point,'left',0);
+            const rows=(await page.snapshot()).receipt.rmgui_showcase_desktop_line;
+            const gear=rows.find(row=>row.startsWith('window=gear '));
+            check(gear.includes(`state=${reopens?'open':'closed'} `),
+              `${label} ${name} ${reopens?'protruding circular hit lost to window':'rectangular orb hit stole window corner'}`);
+            if(!reopens)check(/active=volume /.test(rows[0]),`${label} ${name} corner did not reach underlying window`);
+          }
+          const orb=desktopRect(await page.textCall('desktop_line',0),'start');
+          await page.mouse('mouseMoved',{x:orb[0]+Math.floor(orb[2]/2),y:orb[1]+Math.floor(orb[3]*.18)});
+          await page.render(383);
+        });
+        const hover=await checkpoint(label+'-hover',true);
+        for(const name of ['cpu','gpu'])vistaGeometry(hover[name],size,scale,label+' hover '+name);
+        check(hover.gpu.info.activity>0,`${label} protruding hover did not activate GPU orb`);
+      }
+      record('taskbar:vista-orb-geometry',evidence);
+      record('taskbar:vista-orb-priority',evidence);
+      const contained={cpu:[],gpu:[]};
+      for(const scale of [100,200,300,400])for(const size of [48,56,64]) {
+        await deviceMetrics(720,520,scale);
+        await each(async page=>{await page.click('taskbar-size-'+size);await page.call('pointer_leave');await page.render(1000);});
+        const label=`TASKBAR-vista-minimum-${size}-${scale}`,state=await checkpoint(label);
+        for(const name of ['cpu','gpu'])contained[name].push(vistaGeometry(state[name],size,scale,label+' '+name));
+      }
+      record('taskbar:vista-orb-containment',contained);
+      await deviceMetrics(1180,760,100);
+      await each(async page=>{await page.click('taskbar-size-56');await page.call('pointer_leave');await page.render(1000);});
+      fs.writeFileSync(path.join(work,'vista-orb.json'),JSON.stringify({evidence,contained},null,2)+'\n');
     }
     async function idleGate(label) {
       await each(async page=>{await page.call('pointer_leave');await page.render(5000);await page.eval('__rmguiShowcase.freeze(false)');});
@@ -541,6 +682,7 @@ async function main() {
         }
         check(orbChanged>16,'GPU orb hover activity did not change visible cloud pixels');
         record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'underlay-rejecting bounded ink plus hover pixel changes'});
+        await vistaOrbGate();
         await idleGate('TASKBAR');
       }
     }

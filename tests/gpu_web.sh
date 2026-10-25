@@ -1,5 +1,6 @@
 #!/bin/sh
 # Differential browser gate; inputs must already be built by the caller.
+# Paired CPU/GPU captures and failure receipts are retained in /tmp/GpuShowcase.
 set -eu
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
     echo 'usage: gpu_web.sh <built-web-directory> <chromium> [node]' >&2

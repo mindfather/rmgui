@@ -2801,11 +2801,21 @@ for size in 48 56 64; do
     set -- $(desk_rect "$f" 1 desktop taskbar)
     [ "$#" = 4 ] && [ "$4" = "$size" ] ||
         fail "x-taskbar: size $size did not set the desktop taskbar height"
-    for icon in start volume bell bug gear; do
+    for icon in volume bell bug gear; do
         # shellcheck disable=SC2046
         desk_inside $(vis_hot "$f" "taskbar-$icon") "$@" ||
             fail "x-taskbar: $icon escaped the $size px taskbar"
     done
+    # shellcheck disable=SC2046
+    set -- $(desk_rect "$f" 1 desktop taskbar) $(desk_rect "$f" 1 desktop start)
+    diameter=$((3 * size / 2))
+    [ "$#" = 8 ] && [ "$7" = "$diameter" ] && [ "$8" = "$diameter" ] &&
+        [ "$6" = $(($2 + $4 - diameter)) ] &&
+        [ "$6" -lt "$2" ] && [ $(($6 + $8)) = $(($2 + $4)) ] ||
+        fail "x-taskbar: start must be a bottom-aligned 1.5x orb, not a bar-sized or clipped cell"
+    # shellcheck disable=SC2046
+    desk_inside $(desk_rect "$f" 1 desktop start) $(desk_rect "$f" 1 desktop desktop) ||
+        fail "x-taskbar: enlarged start orb escaped the desktop"
 done
 show x-taskbar-minimum --size 720x520 --page "$taskbar_page" \
     --click taskbar-size-64 --pointer taskbar-gear --receipt ||
