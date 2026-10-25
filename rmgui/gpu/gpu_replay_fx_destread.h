@@ -33,6 +33,11 @@
  * only final REPLACE uses damage. CAPTURE ignores its command clip/damage,
  * preserves alpha verbatim, zeros out-of-root pixels, and has no effect on
  * the current scope. A scope cannot capture parent pixels.
+ * CPU-visible capture results are staged during prepare and committed only by
+ * successful consume; failed prepare and cancel leave caller pixels intact.
+ * With a readback callback, the family reserves desc.upload_bytes readback
+ * bytes and desc.resources capture plans at create. Preflight rejects
+ * cumulative CPU-visible capture bytes above that bound; GPU-only reserves none.
  */
 
 /* Private destination surface: physical extent is fixed at create. Logical

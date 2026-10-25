@@ -45,6 +45,7 @@ const char *const rmgui__replay_op_names[RMGUI_CMD_COUNT]={
     [RMGUI_CMD_INVERT]="INVERT",[RMGUI_CMD_CAPTURE]="CAPTURE"};
 static GLuint readback_fbo;
 static unsigned traced_draws, traced_allocations;
+static unsigned readback_calls,readback_fail_at;
 static void trace_draw(int first,int count,int instances,void *user)
 {
     (void)first;(void)count;(void)instances;(void)user;++traced_draws;
@@ -61,6 +62,11 @@ static void check(const char *name,int good)
 {
     printf("%s %s\n",good?"PASS":"FAIL",name);
     if (!good) ++failures;
+}
+static int bytes_are(const unsigned char *pixels,size_t bytes,unsigned char value)
+{
+    for(size_t i=0;i<bytes;++i)if(pixels[i]!=value)return 0;
+    return 1;
 }
 static void logger(const char *tag,uint32_t level,uint32_t item,const char *message,
     uint32_t line,const char *file,void *user)
@@ -253,6 +259,11 @@ static rmgui_replay_result_t readback(void *user,sg_image image,rmgui_rect_t r,
     void *pixels,size_t stride)
 {
     (void)user;
+    ++readback_calls;
+    if(readback_fail_at && readback_calls==readback_fail_at){
+        memset(pixels,0xEF,(size_t)r.h*stride);
+        return RMGUI_REPLAY_BACKEND;
+    }
     sg_gl_image_info info=sg_gl_query_image_info(image);
     sg_image_desc desc=sg_query_image_desc(image);
     glBindFramebuffer(GL_FRAMEBUFFER,readback_fbo);
@@ -275,6 +286,86 @@ static void record_scene(rmgui_target_t *t,rmgui_fb_t *capture,int captures)
     }
     rmgui_fb_fill_rect_to(t,(rmgui_rect_t){43,13,121,9},(rmgui_color_t){151,3,87,47});
 }
+static void transaction_scene(rmgui_target_t *t,rmgui_fb_t *a,rmgui_fb_t *b)
+{
+    rmgui_fb_clear_to(t,(rmgui_color_t){11,29,47,255});
+    rmgui_capture_to(t,(rmgui_rect_t){0,0,a->width,a->height},a);
+    rmgui_invert_to(t,all,all);
+    rmgui_capture_to(t,(rmgui_rect_t){0,0,b->width,b->height},b);
+}
+static void transaction_cases(rmgui_replay_t *replay,const rmgui_replay_desc_t *desc)
+{
+    unsigned char a_pixels[27*15*4],b_pixels[27*15*4],payload[1024];
+    rmgui_fb_t a={27,15,a_pixels},b={27,15,b_pixels};
+    rmgui_draw_command_t commands[16];rmgui_draw_resource_t resources[4];
+    for(unsigned scenario=0;scenario<3;++scenario){
+        memset(a_pixels,0xCD,sizeof a_pixels);memset(b_pixels,0xCD,sizeof b_pixels);
+        rmgui_draw_stream_t stream={.commands=commands,.command_capacity=16,
+            .resources=resources,.resource_capacity=4,.payload=payload,.payload_capacity=sizeof payload};
+        rmgui_target_t t=rmgui_target_record(&stream,W,H);transaction_scene(&t,&a,&b);
+        check("transaction-seal",rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
+        rmgui_replay_prepare_desc_t frame={.width=W,.height=H,.initial=initial,
+            .initial_view=initial_view,.initial_v_up=1};
+        readback_calls=0;readback_fail_at=scenario==1?2:0;
+        rmgui_replay_stats_t before=rmgui_replay_stats(replay);
+        rmgui_replay_result_t result=rmgui_replay_prepare(replay,&stream,&frame);
+        check("transaction-prepare-result",result==(scenario==1?RMGUI_REPLAY_BACKEND:RMGUI_REPLAY_OK));
+        check("transaction-readbacks-exercised",readback_calls==2);
+        check("capture-outputs-unchanged-after-prepare",bytes_are(a_pixels,sizeof a_pixels,0xCD) &&
+            bytes_are(b_pixels,sizeof b_pixels,0xCD));
+        if(scenario==2){
+            begin();rmgui__destread_end(&state);
+            sg_begin_pass(&(sg_pass){.attachments.colors[0]=state.root[0].attachment,
+                .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
+            check("transaction-consume",rmgui_replay_consume(replay)==RMGUI_REPLAY_OK);
+            sg_end_pass();
+            static const unsigned char ca[4]={11,29,47,255},cb[4]={244,226,208,255};
+            int good=1;for(size_t i=0;i<sizeof a_pixels;++i)
+                if(a_pixels[i]!=ca[i%4] || b_pixels[i]!=cb[i%4])good=0;
+            check("capture-outputs-commit-only-at-consume",good);
+        }else{
+            rmgui_replay_cancel(replay);
+            check(scenario==1?"later-readback-failure-discards-CPU-prefix":"cancel-discards-CPU-prefix",
+                bytes_are(a_pixels,sizeof a_pixels,0xCD) && bytes_are(b_pixels,sizeof b_pixels,0xCD));
+            check("failed-or-cancelled-capture-stats-unchanged",
+                rmgui_replay_stats(replay).draws==before.draws &&
+                rmgui_replay_stats(replay).submissions==before.submissions);
+        }
+        sg_commit();
+    }
+    readback_fail_at=0;
+    rmgui_replay_desc_t bounded=*desc;bounded.upload_bytes=2000;
+    rmgui_replay_t *small=NULL;
+    check("readback-capacity-create",rmgui_replay_create(&small,&bounded)==RMGUI_REPLAY_OK);
+    if(!small)return;
+    for(int gpu_only=0;gpu_only<2;++gpu_only){
+        memset(a_pixels,0xCD,sizeof a_pixels);memset(b_pixels,0xCD,sizeof b_pixels);
+        rmgui_draw_stream_t stream={.commands=commands,.command_capacity=16,
+            .resources=resources,.resource_capacity=4,.payload=payload,.payload_capacity=sizeof payload};
+        rmgui_target_t t=rmgui_target_record(&stream,W,H);transaction_scene(&t,&a,&b);
+        check("readback-capacity-seal",rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
+        const rmgui_fb_t *only[]={&a,&b};
+        rmgui_replay_prepare_desc_t frame={.width=W,.height=H,.initial=initial,
+            .initial_view=initial_view,.initial_v_up=1,
+            .gpu_only_captures=gpu_only?only:NULL,.gpu_only_capture_count=gpu_only?2:0};
+        unsigned draws=traced_draws;readback_calls=0;
+        rmgui_replay_result_t result=rmgui_replay_prepare(small,&stream,&frame);
+        if(!gpu_only){
+            check("cumulative-readback-capacity-prefix-refusal",result==RMGUI_REPLAY_STORAGE_EXHAUSTED &&
+                readback_calls==0 && traced_draws==draws);
+        }else{
+            check("GPU-only-does-not-reserve-CPU-readback-storage",result==RMGUI_REPLAY_OK && readback_calls==0);
+            begin();rmgui__destread_end(&state);
+            sg_begin_pass(&(sg_pass){.attachments.colors[0]=state.root[0].attachment,
+                .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
+            check("GPU-only-capacity-consume",rmgui_replay_consume(small)==RMGUI_REPLAY_OK);
+            sg_end_pass();sg_commit();
+        }
+        check("readback-capacity-CPU-outputs-unchanged",bytes_are(a_pixels,sizeof a_pixels,0xCD) &&
+            bytes_are(b_pixels,sizeof b_pixels,0xCD));
+    }
+    rmgui_replay_release(small);
+}
 static void replay_cases(void)
 {
     rmgui_replay_t *replay=NULL;
@@ -293,6 +384,7 @@ static void replay_cases(void)
     for(int captures=0;captures<=2;++captures){
         rmgui_draw_stream_t stream={.commands=commands,.command_capacity=16,
             .resources=resources,.resource_capacity=4,.payload=payload,.payload_capacity=sizeof payload};
+        memset(capture_pixels,0xCD,sizeof capture_pixels);
         rmgui_target_t t=rmgui_target_record(&stream,W,H);record_scene(&t,&capture,captures);
         check("stream-seal",rmgui_target_finish(&stream)==RMGUI_TARGET_OK);
         rmgui_replay_prepare_desc_t frame={.width=W,.height=H,.initial=initial,
@@ -301,6 +393,7 @@ static void replay_cases(void)
         unsigned draws=traced_draws,allocations=traced_allocations;
         rmgui_replay_stats_t before=rmgui_replay_stats(replay);
         check("stream-prepare",rmgui_replay_prepare(replay,&stream,&frame)==RMGUI_REPLAY_OK);
+        check("CPU-capture-not-written-during-prepare",bytes_are(capture_pixels,sizeof capture_pixels,0xCD));
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=state.root[state.current].attachment,
             .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
         check("stream-consume",rmgui_replay_consume(replay)==RMGUI_REPLAY_OK);
@@ -361,6 +454,7 @@ static void replay_cases(void)
             }
         }
     }
+    transaction_cases(replay,&desc);
     replay->desc.readback=NULL;
     for(int policy=0;policy<5;++policy){
         rmgui_draw_stream_t stream={.commands=commands,.command_capacity=16,
