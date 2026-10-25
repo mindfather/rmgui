@@ -64,12 +64,14 @@ static void fault_free(void *pointer)
 #define free fault_free
 #define rmgui_image_decode_png rmgui_fault_decode_png
 #define rmgui_image_paint rmgui_fault_image_paint
+#define rmgui_image_paint_to rmgui_fault_image_paint_to
 #ifndef PNG_DECODER_SOURCE
 #define PNG_DECODER_SOURCE "../rmgui/core/image.c"
 #endif
 #include PNG_DECODER_SOURCE
 #undef rmgui_image_decode_png
 #undef rmgui_image_paint
+#undef rmgui_image_paint_to
 #undef malloc
 #undef realloc
 #undef free

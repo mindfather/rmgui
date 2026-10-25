@@ -460,6 +460,30 @@ $(S)/include/rmgui/%.h: rmgui/mesh/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(N)/include/rmgui/%.h: rmgui/gpu/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(W)/include/rmgui/%.h: rmgui/gpu/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(E)/include/rmgui/%.h: rmgui/gpu/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(X)/include/rmgui/%.h: rmgui/gpu/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(M)/include/rmgui/%.h: rmgui/gpu/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(S)/include/rmgui/%.h: rmgui/gpu/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
 $(N)/rmgui.target: $(PACKAGE_INPUTS)
 	sh tools/stage-meta.sh $(N) native '$(NATIVE_CC)' '$(RMGUI_CFLAGS)'
 
@@ -810,7 +834,7 @@ N_RECORD_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o
 S_RECORD_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(S)/%.o) $(S)/showcase/faces.o
 $(N)/test-target_record_showcase: tests/target_record_showcase.c \
         $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
-	$(NATIVE_CC) $(RMGUI_CFLAGS) -I$(N)/include -I$(N)/include/rmgui \
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Ishowcase -I$(N)/include -I$(N)/include/rmgui \
 	    $< $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(N_LINK) -o $@
 $(S)/showcase/%.o: showcase/%.c $(S_HEADERS)
 	@mkdir -p $(@D)
@@ -822,7 +846,7 @@ $(S)/showcase/faces.o: $(SHOWCASE_FACES_SRC)
 $(S)/test-target_record_showcase: tests/target_record_showcase.c \
         $(S_RECORD_SHOWCASE_OBJS) $(S)/librmgui.a $(S)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_SAN_CFLAGS) \
-	    -I$(S)/include -I$(S)/include/rmgui $< $(S_RECORD_SHOWCASE_OBJS) \
+	    -Ishowcase -I$(S)/include -I$(S)/include/rmgui $< $(S_RECORD_SHOWCASE_OBJS) \
 	    $(RECORD_WRAP) $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
 
 # The showcase's CLI host on windows-x86_64: the same driver sources, faces

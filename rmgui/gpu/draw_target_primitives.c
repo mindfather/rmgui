@@ -194,7 +194,9 @@ static void blit(rmgui_target_t *t,rmgui_target_op_t op,const rmgui_fb_t *src,
         rmgui_target_blit_args_t a={source,tint,extra};
         c->resource=id;
         c->rect=rect;
-        c->clip=clip;
+        if (op!=RMGUI_CMD_BLIT && op!=RMGUI_CMD_BLIT_SCALED &&
+            op!=RMGUI_CMD_BLIT_STRETCH)
+            c->clip=clip;
         memcpy(c->data,&a,sizeof a);
     }
 }

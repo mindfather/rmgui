@@ -821,9 +821,19 @@ static size_t allocator_calls;
 #define rmgui__draw_nine_patch_bevel counted_nine_patch_bevel
 #define rmgui__draw_tile_bevel counted_tile_bevel
 #define rmgui__skin_title_ink counted_skin_title_ink
+#define rmgui_skin_paint_to counted_skin_paint_to
+#define rmgui__draw_nine_patch_ramp_to counted_nine_patch_ramp_to
+#define rmgui__draw_tile_ramp_to counted_tile_ramp_to
+#define rmgui__draw_nine_patch_bevel_to counted_nine_patch_bevel_to
+#define rmgui__draw_tile_bevel_to counted_tile_bevel_to
 #include "../rmgui/core/style_resolve.c"
 #include "../rmgui/core/image_fill.c"
 #include "../rmgui/core/skin.c"
+#undef rmgui_skin_paint_to
+#undef rmgui__draw_nine_patch_ramp_to
+#undef rmgui__draw_tile_ramp_to
+#undef rmgui__draw_nine_patch_bevel_to
+#undef rmgui__draw_tile_bevel_to
 #undef rmgui__skin_title_ink
 #undef rmgui__draw_tile_bevel
 #undef rmgui__draw_nine_patch_bevel
