@@ -890,6 +890,145 @@ static void image_source_output_tests(void)
     }
 }
 
+static void repeat_fixture(rmgui_target_t *target, const rmgui_fb_t *sheet,
+    rmgui_rect_t src, rmgui_rect_t dst, rmgui_rect_t clip,
+    const rmgui_nine_patch_t *patch, int scale, int kind, int origin_x, int origin_y)
+{
+    rmgui_color_t low={13,229,71,255}, middle={197,23,163,255}, high={41,181,239,255};
+    switch (kind) {
+    case 0:
+        CHECK(rmgui_draw_tile_to(target,clip,dst,sheet,src,origin_x,origin_y,scale,high)==0);
+        break;
+    case 1:
+        CHECK(rmgui__draw_tile_ramp_to(target,clip,dst,sheet,src,
+            origin_x,origin_y,scale,low,high)==0);
+        break;
+    case 2:
+        CHECK(rmgui__draw_tile_bevel_to(target,clip,dst,sheet,src,
+            origin_x,origin_y,scale,low,middle,high)==0);
+        break;
+    case 3:
+        CHECK(rmgui_draw_nine_patch_to(target,clip,dst,sheet,src,patch,scale,high)==0);
+        break;
+    case 4:
+        CHECK(rmgui__draw_nine_patch_ramp_to(target,clip,dst,sheet,src,
+            patch,scale,low,high)==0);
+        break;
+    case 5:
+        CHECK(rmgui__draw_nine_patch_bevel_to(target,clip,dst,sheet,src,
+            patch,scale,low,middle,high)==0);
+        break;
+    }
+}
+
+static void repeat_precision_tests(void)
+{
+    static unsigned char pixels[16250*4];
+    replay_draw_t draws[260];
+    const unsigned map[]={0};
+    for (int axis=0;axis<2;++axis) {
+        rmgui_fb_t sheet={axis ? 1 : 16250,axis ? 16250 : 1,pixels};
+        rmgui_rect_t rect={0,0,axis ? 1 : 16775000,axis ? 16775000 : 1};
+        rmgui_target_t target=reset(&gpu_record,rect.w,rect.h);
+        CHECK(rmgui_draw_tile_to(&target,rect,rect,&sheet,
+            (rmgui_rect_t){0,0,sheet.width,sheet.height},
+            axis ? 0 : -60000,axis ? -60000 : 0,400,
+            (rmgui_color_t){255,255,255,255})==0);
+        CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
+        CHECK(gpu_record.stream.command_count==1 && gpu_record.stream.resource_count==1);
+        replay_texture_t texture={.width=sheet.width,.height=sheet.height,.channels=4};
+        rmgui_replay_t encoder={.desc={.instances=260},.draws=draws,
+            .textures=&texture,.texture_count=1,.width=rect.w,.height=rect.h,.damage=rect};
+        CHECK(rmgui__replay_encode(&encoder,&gpu_record.stream,
+            &gpu_record.commands[0],map)==RMGUI_REPLAY_OK);
+        char name[96];
+        (void)snprintf(name,sizeof name,"repeat/exact-span-split/axis-%d",axis);
+        result(name,encoder.draw_count==2 &&
+            draws[0].vertex.rect[axis]==-60000 &&
+            draws[0].vertex.rect[axis+2]==16770000 &&
+            draws[1].vertex.rect[axis]==16710000 &&
+            draws[1].vertex.rect[axis+2]==65000);
+        encoder.draw_count=0;
+        if (axis) rect.h=1<<24; else rect.w=1<<24;
+        encoder.width=rect.w; encoder.height=rect.h; encoder.damage=rect;
+        gpu_record.commands[0].rect=rect;
+        gpu_record.commands[0].clip=rect;
+        (void)snprintf(name,sizeof name,"repeat/original-last-tile-refusal/axis-%d",axis);
+        result(name,rmgui__replay_encode(&encoder,&gpu_record.stream,
+            &gpu_record.commands[0],map)==RMGUI_REPLAY_REFUSED && encoder.draw_count==0);
+    }
+}
+
+static void repeat_region_tests(void)
+{
+    unsigned char pixels[sizeof source_pixels];
+    memcpy(pixels,source_pixels,sizeof pixels);
+    for (size_t i=3;i<sizeof pixels;i+=4) pixels[i]=255;
+    static const unsigned char levels[]={0,127,128,129,255};
+    for (size_t i=0;i<sizeof levels;++i)
+        for (size_t channel=0;channel<3;++channel)
+            pixels[(2*8+i+1)*4+channel]=levels[i];
+    rmgui_fb_t sheet={8,7,pixels}, oracle={W,H,expected};
+    for (int test=0;test<448;++test) {
+        int scale=test<400 ? test+1 : 125;
+        int kind=test<400 ? test%6 : (test-400)/8;
+        int variant=test<400 ? (test/6)%8 : (test-400)%8;
+        rmgui_rect_t src={1,1,6,5}, dst={-7,-9,70,65}, clip={3,4,51,43};
+        rmgui_nine_patch_t patch={{2,1,1,2},1,1,0};
+        if (variant==0) dst=(rmgui_rect_t){9,10,1,1};
+        if (variant==1) dst=(rmgui_rect_t){4,5,3,2};
+        if (variant==3) patch.skip_center=1;
+        if (variant==4) patch.tile_edges=0;
+        if (variant==5) patch.tile_center=0;
+        if (variant==6) {
+            src=(rmgui_rect_t){3,2,1,1};
+            patch=(rmgui_nine_patch_t){{0,0,0,0},1,1,0};
+        }
+        rmgui_rect_t damage=variant==7 ? (rmgui_rect_t){0,0,0,0} :
+            (variant==2 ? (rmgui_rect_t){11,13,29,23} : (rmgui_rect_t){0,0,W,H});
+        static const int origins[][2]={{-101,-73},{101,73},{INT_MIN,INT_MAX},{INT_MAX,INT_MIN}};
+        int origin_x=origins[variant%4][0],origin_y=origins[variant%4][1];
+        rmgui_target_t target=reset(&gpu_record,W,H);
+        repeat_fixture(&target,&sheet,src,dst,clip,&patch,scale,kind,origin_x,origin_y);
+        CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
+        for (size_t i=0;i<W*H;++i) memcpy(expected+i*4,&background,4);
+        target=rmgui_target_cpu(&oracle);
+        rmgui_rect_t cpu_clip=rmgui_rect_intersect(clip,damage);
+        repeat_fixture(&target,&sheet,src,dst,cpu_clip,&patch,scale,kind,origin_x,origin_y);
+        CHECK(rmgui_replay_prepare(replay,&gpu_record.stream,
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H,.damage=&damage})==RMGUI_REPLAY_OK);
+        size_t instances=replay->draw_count-replay->root_first;
+        CHECK(consume_output(replay)==RMGUI_REPLAY_OK);
+        error_t error=measure();
+        char name[96];
+        (void)snprintf(name,sizeof name,"repeat/oracle/kind-%d/scale-%d/variant-%d",kind,scale,variant);
+        printf("REPEAT %s instances=%zu differing_pixels=%zu oracle=CPU-opaque-exact\n",
+            name,instances,error.differing);
+        result(name,error.differing==0 && instances<=(kind<3 ? 1u : 9u));
+        if (kind<3) CHECK(instances==(size_t)(variant!=7));
+        if (test>=400 && variant==2 && kind>=3) CHECK(instances==1);
+    }
+    for (int kind=0;kind<6;++kind) {
+        for (int size=0;size<(kind<3 ? 2 : 3);++size) {
+            rmgui_target_t target=reset(&gpu_record,W,H);
+            rmgui_rect_t dst={1,1,size ? W-2 : 7,size ? H-2 : 7};
+            rmgui_nine_patch_t patch={{1,1,1,1},1,1,(uint8_t)(size==2)};
+            repeat_fixture(&target,&sheet,(rmgui_rect_t){1,1,3,3},dst,
+                (rmgui_rect_t){0,0,W,H},&patch,100,kind,-5,13);
+            CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
+            CHECK(rmgui_replay_prepare(replay,&gpu_record.stream,
+                &(rmgui_replay_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_OK);
+            size_t instances=replay->draw_count-replay->root_first;
+            char name[96];
+            (void)snprintf(name,sizeof name,"repeat/constant-instances/kind-%d/size-%d",kind,size);
+            printf("REPEAT %s instances=%zu extent=%dx%d\n",name,instances,dst.w,dst.h);
+            result(name,instances==(kind<3 ? 1u : size==2 ? 8u : 9u));
+            rmgui_replay_cancel(replay);
+        }
+    }
+    repeat_precision_tests();
+}
+
 static void polygon_payload_controls(void)
 {
     static const rmgui_draw_point_t triangle[]={
@@ -1546,6 +1685,7 @@ int main(void)
     command_classes();
     source_output_tests();
     image_source_output_tests();
+    repeat_region_tests();
     polygon_payload_controls();
     negative_controls();
     persistent_glyph_slot();

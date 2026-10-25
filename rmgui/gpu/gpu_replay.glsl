@@ -508,9 +508,18 @@ vec4 texture_sample() {
     if (mode == 5) return filtered_sample();
     if (mode != 0) {
         vec2 offset = floor(pixel) - rect.xy;
+        vec2 extent = rect.zw;
+        if (mode == 6 || mode == 7) {
+            offset.x = float(uint(offset.x) % uint(p1.x));
+            extent.x = p1.x;
+        }
+        if (mode == 6 || mode == 8) {
+            offset.y = float(uint(offset.y) % uint(p1.w));
+            extent.y = p1.w;
+        }
         point = uv.xy + vec2(
-            source_axis(offset.x, uv.z - uv.x, rect.z, mode == 1 || mode == 3),
-            source_axis(offset.y, uv.w - uv.y, rect.w, mode == 1 || mode == 4)) + 0.5;
+            source_axis(offset.x, uv.z - uv.x, extent.x, mode == 1 || mode == 3 || mode == 8),
+            source_axis(offset.y, uv.w - uv.y, extent.y, mode == 1 || mode == 4 || mode == 7)) + 0.5;
     }
     point = clamp(point, uv.xy + 0.5, uv.zw - 0.5);
     return config.z > 0.0 && mode == 0 ? rounded_channels(bilinear(point, false, false)) : image_texel(ivec2(floor(point)), false);
@@ -590,7 +599,8 @@ void main() {
         uvec4 tinted = (ink * sampled + 127u) / 255u;
         result = vec4(tinted) / 255.0;
         uint alpha = tinted.a;
-        alpha = (alpha * uint(coverage_samples(5)) + 128u) / 256u;
+        if (p1.y < 6.0)
+            alpha = (alpha * uint(coverage_samples(5)) + 128u) / 256u;
         alpha = (alpha * uint(floor(mask_coverage() * 255.0 + 0.5)) + 127u) / 255u;
         result.a = float(alpha) / 255.0;
     } else if (kind == 6) {

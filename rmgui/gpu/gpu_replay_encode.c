@@ -458,7 +458,8 @@ static int exact_rect(encode_rect_t a)
 static rmgui_replay_result_t texture_quad(rmgui_replay_t *r, unsigned texture,
     rmgui_rect_t src, encode_rect_t dst, rmgui_rect_t clip,
     rmgui_color_t tint, unsigned blend, int linear, int sampling,
-    encode_rect_t mask_rect, float radius, unsigned mask, encode_rect_t shape_rect)
+    encode_rect_t mask_rect, float radius, float repeat_y, unsigned mask,
+    encode_rect_t shape_rect)
 {
     rmgui_rect_t visible=intersect(r,dst,wide_rect(clip));
     if (visible.w<=0 || visible.h<=0) return RMGUI_REPLAY_OK;
@@ -473,6 +474,7 @@ static rmgui_replay_result_t texture_quad(rmgui_replay_t *r, unsigned texture,
     set_rect(d.vertex.p2, shape_rect);
     d.vertex.p1[0] = (float)radius;
     d.vertex.p1[1] = (float)sampling;
+    d.vertex.p1[3] = repeat_y;
     d.vertex.uv[0] = (float)src.x; d.vertex.uv[1] = (float)src.y;
     d.vertex.uv[2] = (float)((int64_t)src.x+src.w);
     d.vertex.uv[3] = (float)((int64_t)src.y+src.h);
@@ -503,14 +505,33 @@ static rmgui_replay_result_t fill_region(rmgui_replay_t *r, unsigned texture,
     int64_t yfirst = ay.tiled ? tile_start(visible.y,ay.origin,ay.period) : ay.start;
     int64_t w = ax.tiled ? ax.period : ax.extent;
     int64_t h = ay.tiled ? ay.period : ay.extent;
-    int sampling = ax.tiled ? (ay.tiled ? 2 : 4) : (ay.tiled ? 3 : 1);
-    for (int64_t y = yfirst; y < (int64_t)visible.y+visible.h; y += h) {
-        for (int64_t x = xfirst; x < (int64_t)visible.x+visible.w; x += w) {
+    int64_t xlast = ax.tiled ?
+        tile_start((int64_t)visible.x+visible.w-1,ax.origin,ax.period) : ax.start;
+    int64_t ylast = ay.tiled ?
+        tile_start((int64_t)visible.y+visible.h-1,ay.origin,ay.period) : ay.start;
+    if (!exact_rect((encode_rect_t){xfirst,yfirst,w,h}) ||
+        !exact_rect((encode_rect_t){xlast,ylast,w,h}))
+        return RMGUI_REPLAY_REFUSED;
+    encode_rect_t dst = {xfirst,yfirst,
+        ax.tiled ? (int64_t)visible.x+visible.w-xfirst : w,
+        ay.tiled ? (int64_t)visible.y+visible.h-yfirst : h};
+    int sampling = ax.tiled ? (ay.tiled ? 6 : 7) : (ay.tiled ? 8 : 1);
+    const int64_t bound = (int64_t)1 << 24;
+    int columns = dst.w > bound ? 2 : 1, rows = dst.h > bound ? 2 : 1;
+    int64_t xs[3] = {dst.x,dst.x+dst.w,dst.x+dst.w};
+    int64_t ys[3] = {dst.y,dst.y+dst.h,dst.y+dst.h};
+    /* A visible tiled axis starts less than one period before zero. The
+     * last-tile bound therefore needs at most two tile-aligned exact spans. */
+    if (columns == 2) xs[1] = dst.x + bound/ax.period*ax.period;
+    if (rows == 2) ys[1] = dst.y + bound/ay.period*ay.period;
+    for (int row=0;row<rows;++row) {
+        for (int col=0;col<columns;++col) {
+            encode_rect_t quad = {xs[col],ys[row],xs[col+1]-xs[col],ys[row+1]-ys[row]};
             rmgui_replay_result_t status = texture_quad(r, texture,
                 (rmgui_rect_t){ax.source,ay.source,ax.count,ay.count},
-                (encode_rect_t){x,y,w,h}, visible, tint, REPLAY_OVER, 0,
-                sampling, wide_rect(visible), 0, UINT_MAX,
-                (encode_rect_t){x,y,w,h});
+                quad, visible, tint, REPLAY_OVER, 0, sampling, wide_rect(visible),
+                ax.tiled ? (float)ax.period : 0, ay.tiled ? (float)ay.period : 0,
+                UINT_MAX, quad);
             if (status != RMGUI_REPLAY_OK) return status;
         }
     }
@@ -671,7 +692,7 @@ static rmgui_replay_result_t blit(rmgui_replay_t *r,
     }
     clip=intersect(r,wide_rect(clip),mask_rect);
     return texture_quad(r,texture,a.src,dst,clip,tint,blend,linear,sampling,
-                         mask_rect,radius,mask,dst);
+                         mask_rect,radius,0,mask,dst);
 }
 
 static rmgui_replay_result_t composite(rmgui_replay_t *r,
@@ -715,7 +736,7 @@ static rmgui_replay_result_t composite(rmgui_replay_t *r,
         minimum(args.mask.w,args.mask.h)),0)/2.0f;
     if (radius>65536.0f) radius=65536.0f;
     return texture_quad(r,texture,a.src,dst,clip,a.tint,REPLAY_OVER,0,
-        args.nearest ? 2 : 5,wide_rect(args.mask),radius,mask,
+        args.nearest ? 2 : 5,wide_rect(args.mask),radius,0,mask,
         wide_rect(args.shape_rect));
 }
 
