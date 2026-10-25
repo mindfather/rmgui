@@ -137,6 +137,13 @@ function taskbarBenchmark(m) {
             } finally {m._free(name);}
             requireZero(m._rmgui_showcase_select_page(page));
             m._rmgui_showcase_pointer_leave();
+            let settled=false;
+            for(let frame=0;frame<128&&!settled;++frame) {
+              const wake=m._rmgui_showcase_advance(dt);
+              requireZero(m._rmgui_showcase_frame());
+              settled=wake===0&&!m._rmgui_showcase_damage(0,0,0,0);
+            }
+            expect(settled,'previous desktop motion did not settle');
             const drag=kind==='drag',globe=kind==='hover-start',elsewhere=kind==='hover-elsewhere';
             let x=0,y=0,otherX=0,otherY=0,previous,previousElapsed=0;
             if(globe)[x,y]=center('taskbar-start');

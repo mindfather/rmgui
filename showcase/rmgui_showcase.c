@@ -1161,7 +1161,8 @@ int rmgui_showcase_frame(void)
     previous = skins_cache_begin();
     paint_frame(&g.style);
     (void)SHOW(rmgui_skin_cache_scope)(previous);
-    taskbar_mesh_frame_end();
+    if (g.frame_damage.w > 0 && g.frame_damage.h > 0)
+        taskbar_mesh_frame_end();
     return 0;
 }
 

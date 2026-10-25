@@ -321,6 +321,16 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
     require(rmgui_showcase_select_skin(skin));
     require(rmgui_showcase_select_page(page));
     rmgui_showcase_pointer_leave();
+    {
+        int settled = 0;
+        for (int frame = 0; frame < 128 && !settled; ++frame) {
+            unsigned wake = rmgui_showcase_advance(TASKBAR_DT_MS);
+            require(rmgui_showcase_frame());
+            settled = wake == 0 &&
+                rmgui_showcase_damage(NULL, NULL, NULL, NULL) == 0;
+        }
+        taskbar_expect(settled, "previous desktop motion did not settle");
+    }
     if (globe) taskbar_center("taskbar-start", &x, &y);
     if (elsewhere) {
         taskbar_center("taskbar-volume", &x, &y);

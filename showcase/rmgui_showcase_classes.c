@@ -1465,10 +1465,11 @@ static const int DETENTS[] = {SLIDER_MAX / 4, 3 * SLIDER_MAX / 4};
 
 /* A one-pixel outline of `r`, drawn only when the whole ring is inside
  * `clip` (the draw primitives clip to the surface, not to a node). */
-static void outline(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip)
+static void outline(rmgui_target_t *target, int prepare, rmgui_rect_t r,
+                    rmgui_rect_t clip, rmgui_color_t color)
 {
     if (r.w > 0 && r.h > 0 && rect_inside(r, clip))
-        showcase_rmgui_draw_rect(target, prepare, r, g.style.colors.text_muted);
+        showcase_rmgui_draw_rect(target, prepare, r, color);
 }
 
 rmgui_field_caret_t live_field_caret(void)
@@ -1529,7 +1530,8 @@ static void paint_live_menu(rmgui_target_t *target, int prepare, const rmgui_lay
         outline(target, prepare, inset(SHOW(rmgui_context_menu_action_rect)(
                           &menu, r, (rmgui_context_menu_action_t)action),
                       dpx(2)),
-                node->clip);
+                node->clip, (actions[action].states & RMGUI_STYLE_STATE_DISABLED) != 0
+                    ? actions[action].text_disabled : g.style.colors.text_muted);
 }
 
 void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const rmgui_specimen_t *spec,
@@ -1566,7 +1568,7 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
         thumb.y -= 1;
         thumb.w += 2;
         thumb.h += 2;
-        outline(target, prepare, thumb, node->clip);
+        outline(target, prepare, thumb, node->clip, g.style.colors.text_muted);
         break;
     }
     case RMGUI_STYLE_CLASS_CHOICE:

@@ -155,9 +155,17 @@ static int globe_failure(const char *reason)
 
 static int idle_frames(int items)
 {
-    unsigned before = surface_paints;
-    int frame;
-    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    unsigned before;
+    int frame, settled = 0;
+    for (frame = 0; frame < 128 && !settled; ++frame) {
+        unsigned wake = rmgui_showcase_advance(16);
+        if (rmgui_showcase_frame() != 0)
+            return globe_failure("settling frame");
+        settled = wake == 0 && rmgui_showcase_damage(NULL, NULL, NULL, NULL) == 0;
+    }
+    if (!settled)
+        return globe_failure("desktop motion or damage never settles");
+    before = surface_paints;
     for (frame = 0; frame < 8; ++frame) {
         if (rmgui_showcase_advance(16) != 0 || rmgui_showcase_frame() != 0 ||
             rmgui_showcase_damage(NULL, NULL, NULL, NULL) != 0 ||
@@ -256,7 +264,8 @@ int main(void)
                         rmgui_showcase_frame() != 0 || click_size(size) != 0)
                         return 1;
                     rmgui_showcase_mesh_presenter(1);
-                    if (rmgui_showcase_repaint() != 0 || oracle(size, scale) != 0) {
+                    if (rmgui_showcase_repaint() != 0 || oracle(size, scale) != 0 ||
+                        idle_frames(5) != 0) {
                         fprintf(stderr, "tray-icons: FAIL skin=%s scheme=%s size=%d scale=%d\n",
                                 skins[skin], schemes[scheme], size, scale);
                         return 1;
