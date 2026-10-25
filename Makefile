@@ -1291,7 +1291,7 @@ check-gpu-mesh-webgl2: wasm check-gpu-sokol-shaders
 
 # ---------------------------------------------------------- GPU replay
 
-check-gpu-replay: native check-gpu-sokol-shaders
+check-gpu-replay: native check-gpu-sokol-shaders check-gpu-replay-native
 	sh tests/gpu_replay.sh --native
 
 check-gpu-replay-gles3: native check-gpu-sokol-shaders
@@ -1301,6 +1301,16 @@ check-gpu-replay-webgl2: wasm check-gpu-sokol-shaders
 	sh tests/gpu_replay.sh --webgl2
 
 .PHONY: check-gpu-replay check-gpu-replay-gles3 check-gpu-replay-webgl2
+
+check-gpu-replay-d3d11:
+	sh tests/gpu_replay_native.sh d3d11 '$(WINDOWS_CC)'
+
+check-gpu-replay-metal:
+	sh tests/gpu_replay_native.sh metal '$(MACOS_CC)'
+
+check-gpu-replay-native: check-gpu-replay-d3d11 check-gpu-replay-metal
+
+.PHONY: check-gpu-replay-native check-gpu-replay-d3d11 check-gpu-replay-metal
 
 # -------------------------------------------------------- Volumetric orb
 
