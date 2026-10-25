@@ -23,7 +23,10 @@ const requiredFeatures = [...labels.map(label=>'page:'+label),
   'pointer:wheel-middle-pan','pointer:context-click','pointer:capture-cancel',
   'presentation:host-cursor','presentation:canvas-core-oracle',
   'settings:scheme','settings:skin','settings:font','settings:sans-serif-font','settings:scale',
-  'transport:export-import-roundtrip','pacing:idle','renderer:WebGL2-unavailable-visible-fallback'];
+  'transport:export-import-roundtrip','authoring:palette-schema-mutation',
+  'navigation:page-bank-tabs','pointer:touch','keyboard:composition-contract',
+  'taskbar:orb-ink-motion',
+  'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback'];
 const browsers = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function check(condition, message) { assert(condition, message); }
@@ -385,19 +388,29 @@ function compareImages(cpuPNG, gpuPNG, label, info) {
     r.protectedOverlayPixels=protectedPixels;
     if(r.kind==='mesh')r.metrics=boundedMesh(cpu,gpu,r);
     else {
-      const colors=new Set();
-      for(let y=r.y;y<r.y+r.h;++y)for(let x=r.x;x<r.x+r.w;++x) {
-        const p=(y*gpu.width+x)*4;colors.add(gpu.rgba.readUInt32LE(p));
+      const underlay=Buffer.from(r.underlay,'base64');
+      check(underlay.length===r.w*r.h*4,`${label} missing orb underlay`);
+      function measureOrb(sample) {
+        let eligible=0,ink=0,outside=0;
+        for(let y=r.y;y<r.y+r.h;++y)for(let x=r.x;x<r.x+r.w;++x) {
+          const local=((y-r.y)*r.w+x-r.x)*4,p=(y*gpu.width+x)*4;
+          if(overlay[local+3]!==0||underlay[local+3]!==255||
+             regions.some(other=>other!==r&&x>=other.x&&y>=other.y&&x<other.x+other.w&&y<other.y+other.h))continue;
+          ++eligible;
+          if(![0,1,2].some(c=>Math.abs(sample(p,local,c)-underlay[local+c])>3))continue;
+          ++ink;
+          const nx=2*(x+0.5-r.rect.x)/r.rect.w-1,ny=2*(y+0.5-r.rect.y)/r.rect.h-1;
+          if(nx*nx+ny*ny>1.05*1.05)++outside;
+        }
+        return {eligible,ink,outside,coverage:eligible?ink/eligible:0};
       }
-      check(colors.size>16, `${label} orb missing visible GPU content`);
-      r.oracle='none (volumetric GPU orb); nonempty finite bounded content only';
-      let distinctFromCPU=0;
-      for(let y=r.y;y<r.y+r.h;++y)for(let x=r.x;x<r.x+r.w;++x) {
-        const p=(y*gpu.width+x)*4;
-        if([0,1,2].some(c=>Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c])>1))++distinctFromCPU;
-      }
-      check(distinctFromCPU>16,`${label} orb was not replaced by the GPU volume`);
-      r.distinctFromCPU=distinctFromCPU;
+      const withinOrbBounds=m=>m.eligible>=32&&m.ink>=Math.max(16,m.eligible*0.05)&&m.coverage<=0.9&&m.outside<=Math.max(4,m.ink*0.01);
+      const actual=measureOrb((p,local,c)=>gpu.rgba[p+c]);
+      const blank=measureOrb((p,local,c)=>underlay[local+c]);
+      check(blank.ink===0&&!withinOrbBounds(blank),`${label} orb bounds accept the missing-draw counterfactual`);
+      check(withinOrbBounds(actual),`${label} GPU orb lacks bounded visible ink above its underlay: ${JSON.stringify(actual)}`);
+      r.oracle='none (volumetric GPU orb); bounded underlay-relative ink, missing-draw counterfactual rejected';
+      r.inkMetrics=actual;r.blankCounterfactual=blank;
     }
   }
   let maximum=0, changed=0, compared=0, first='';
@@ -450,6 +463,20 @@ async function main() {
       console.log(`PASS ${label}: core receipts byte-identical; browser pixels max=${metrics.maximum} LSB; exceptions=${metrics.regions.length}`);
       return {cpu:a,gpu:b};
     }
+    async function idleGate(label) {
+      await each(async page=>{await page.call('pointer_leave');await page.render(5000);await page.eval('__rmguiShowcase.freeze(false)');});
+      await delay(1000);
+      const counts={};
+      for(const [name,page]of Object.entries(pages))counts[name]=await page.eval('__rmguiShowcase.presented()');
+      await delay(250);
+      for(const [name,page]of Object.entries(pages)) {
+        same(await page.eval('__rmguiShowcase.presented()'),counts[name],`${name} ${label} idle repaints`);
+        await page.eval('__rmguiShowcase.freeze(true)');
+        check(await page.call('advance',0)===0,`${name} ${label} core is not idle`);
+      }
+      await checkpoint(label+'-idle');
+      record(label==='TASKBAR'?'pacing:TASKBAR-idle':'pacing:idle',{cpu:true,gpu:true});
+    }
     const actions=['live-specimen','live-specimen','live-specimen','live-specimen','live-specimen','panel-tab',
       'desk-experience','menu-action','run','dock-tab-project','images-narrower','pane-bottom','modal-open',
       'progress-value','skins-theme','settings','draw-resize','page-view','layout-grow','shake','stage','drift','settings','taskbar-bell'];
@@ -475,14 +502,69 @@ async function main() {
           check(line,'TASKBAR opened bell has no draggable window');
           const kind=/hotspot=([^ ]+)/.exec(line)[1],p=await page.hot(kind);
           await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
-          await page.mouse('mouseMoved',{x:p.x+34,y:p.y+24},'left',1);await page.render(80);
+          const desktop=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_desktop_line(0))');
+          const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(desktop).slice(1).map(Number);
+          await page.mouse('mouseMoved',{x:p.x+34,y:bar[1]+Math.floor(bar[3]/2)},'left',1);
+          await page.render(160);
         });
         const dragged=await checkpoint('TASKBAR-drag',true);
-        for(const name of ['cpu','gpu'])check(dragged[name].receipt.rmgui_showcase_desktop_line.some(line=>/drag=[^-]/.test(line)),`${name} taskbar drag not held`);
+        for(const name of ['cpu','gpu']) {
+          const rows=dragged[name].receipt.rmgui_showcase_desktop_line;
+          const summary=rows[0],drag=/drag=([^: ]+):/.exec(summary);
+          check(drag,`${name} taskbar drag not held`);
+          const row=rows.find(line=>line.startsWith(`window=${drag[1]} `));
+          const frame=/frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(row).slice(1).map(Number);
+          const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
+          const area=/area=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
+          const scale=+/scale=(\d+)/.exec(row)[1],shadow=+/shadow=(\d+)/.exec(row)[1];
+          check(frame[1]+frame[3]===area[1]+area[3]&&frame[1]+frame[3]<=bar[1],
+            `${name} taskbar-bottom drag did not clamp the retained frame above the bar`);
+          const visualBottom=frame[1]+frame[3]/2+frame[3]*scale/131072;
+          check(scale>65536&&shadow>0&&visualBottom>bar[1],
+            `${name} taskbar-bottom drag did not lift visual/shadow into the taskbar`);
+          fs.appendFileSync(path.join(work,'taskbar-overlap.jsonl'),JSON.stringify({name,frame,bar,area,scale,shadow,visualBottom})+'\n');
+        }
         await each(async page=>{await page.mouse('mouseReleased',{x:650,y:300},'left',0);await page.render(1000);});
         record('taskbar:bell-hover-drag',{cpu:true,gpu:true});
+        const orbFrames=[];
+        for(const dt of [137,246]) {
+          await each(async page=>{const p=await page.hot('taskbar-start');await page.mouse('mouseMoved',p);await page.render(dt);});
+          const state=await checkpoint('TASKBAR-orb-'+dt,true);
+          check(state.gpu.info.activity>0,'orb hover did not activate GPU cloud motion');
+          orbFrames.push(decodePNG(await gpu.png()));
+        }
+        const orbRegion=(await gpu.snapshot()).info.regions.find(region=>region.kind==='orb');
+        let orbChanged=0;
+        for(let y=orbRegion.y;y<orbRegion.y+orbRegion.h;++y)for(let x=orbRegion.x;x<orbRegion.x+orbRegion.w;++x) {
+          const p=(y*orbFrames[0].width+x)*4;
+          if([0,1,2].some(c=>Math.abs(orbFrames[0].rgba[p+c]-orbFrames[1].rgba[p+c])>1))++orbChanged;
+        }
+        check(orbChanged>16,'GPU orb hover activity did not change visible cloud pixels');
+        record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'underlay-rejecting bounded ink plus hover pixel changes'});
+        await idleGate('TASKBAR');
       }
     }
+    await each(async page=>{
+      await page.call('select_page',0);await page.render();
+      const target=await page.hot('page-tab',1),expected=+/page=(\d+)/.exec(target.line)[1];
+      await page.click('page-tab',1);check(await page.call('page')===expected,'page-tab DOM navigation unwired');
+      await page.click('bank-tab',1);check(await page.call('page')!==expected,'bank-tab DOM navigation unwired');
+      await page.click('bank-tab',0);await page.click('page-tab',0);
+    });
+    await checkpoint('page-bank-tabs');record('navigation:page-bank-tabs',{cpu:true,gpu:true});
+    await each(async page=>{
+      const before=await page.eval('__rmguiShowcase.liveLine()'),p=await page.hot('live-specimen');
+      const activations=+/activations=(\d+)/.exec(before)[1];
+      await page.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+      await page.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,x:p.x,y:p.y,radiusX:8,radiusY:8,force:1}]});
+      await page.render();
+      await page.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{id:1,x:p.x+2,y:p.y+2,radiusX:8,radiusY:8,force:1}]});
+      await page.render();
+      await page.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.render();
+      check(+/activations=(\d+)/.exec(await page.eval('__rmguiShowcase.liveLine()'))[1]===activations+1,'touch PointerEvents did not activate exactly once');
+      await page.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+    });
+    await checkpoint('touch-pointer');record('pointer:touch',{cpu:true,gpu:true});
     await each(async page=>{await page.call('select_page',4);await page.render();await page.click('live-specimen');});
     await each(async page=>{await page.key('a',2);await page.key('Z');await page.render();});
     let textState=await checkpoint('text-input');
@@ -499,6 +581,24 @@ async function main() {
       await page.render();
     });
     textState=await checkpoint('clipboard-paste');
+    await each(async page=>{
+      const before=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_entry_line())');
+      await page.eval(`(()=>{
+        const canvas=document.getElementById('rmgui-canvas');
+        canvas.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));
+        canvas.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:'候'}));
+        canvas.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'insertCompositionText',data:'候',isComposing:true}));
+        canvas.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'候'}));
+      })()`);
+      await page.render();
+      same(await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_entry_line())'),before,
+        'composition/beforeinput changed the keydown-only host contract');
+      await page.key('é');
+      const after=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_entry_line())');
+      check((after.match(/é/g)||[]).length===1&&!after.includes('候'),'printable Unicode did not insert once after composition events');
+    });
+    await checkpoint('composition-contract');
+    record('keyboard:composition-contract',{cpu:'composition/beforeinput ignored; printable Unicode keydown inserted once',gpu:'same existing keydown-only behavior; not an IME-support claim'});
     const clipboardEvidence={};
     for(const [name,page]of Object.entries(pages)) {
       const transports=await page.eval('__transports');
@@ -615,11 +715,33 @@ async function main() {
       await page.textCall('select_skin','none');
       await page.textCall('select_interface_font','sans-serif');
       await page.textCall('assign_font','sans-serif','noto-sans');
-      await page.call('select_group',0);await page.render();
+      await page.click('group-tab',0);await page.render();
+      check(await page.call('group')===0,'Settings group-tab DOM navigation unwired');
       const first=await page.eval('__rmguiShowcase.variables()[0]');
       const value=/value=(-?\d+)/.exec(first)||/rgba=(\d+)/.exec(first);
-      check(value,'first style variable has no value');
-      check(await page.call('variable_set',0,0,+value[1])===0,'variable_set refused valid channel');
+      const range=/range=(-?\d+),(-?\d+)/.exec(first);
+      check(value&&range,'first style variable has no value/range');
+      const next=+value[1]<+range[2]?+value[1]+1:+value[1]-1;
+      const generation=await page.call('style_generation'),edits=await page.call('edit_count');
+      check(await page.call('variable_set',0,0,next)===0,'variable_set refused changed valid channel');
+      await page.render();
+      const changed=await page.eval('__rmguiShowcase.variables()[0]');
+      const changedValue=/value=(-?\d+)/.exec(changed)||/rgba=(\d+)/.exec(changed);
+      check(+changedValue[1]===next&&await page.call('edit_count')===edits+1&&await page.call('style_generation')!==generation,
+        'schema mutation did not alter the installed value, generation and edit count');
+    });
+    await checkpoint('Settings-schema-edit');
+    await each(async page=>{
+      const linked='schema 3\ncolors { background base00; accent base08; }\n';
+      check(await page.textCall('install_text',linked,Buffer.byteLength(linked))===0,'palette-linked declaration refused');
+      const palette='palette {\n'+Array.from({length:16},(_,i)=>`base${i.toString(16).padStart(2,'0')} "#${(i+1).toString(16).padStart(2,'0')}0203ff"`).join('\n')+'\nroles { panel "#334455ff"; text "#ddeeffff"; }\n}\nschema 3\n';
+      check(await page.textCall('install_palette_text',palette,Buffer.byteLength(palette))===0,'valid palette document refused');
+      await page.render();
+      check(/active=1/.test(await page.textCall('palette_line'))&&/rgba=1,2,3,255/.test(await page.textCall('role_line',0)),
+        'valid palette did not update the active palette and linked background role');
+    });
+    await checkpoint('valid-palette');
+    await each(async page=>{
       const result=await page.textCall('install_palette_text','not a palette',13);
       check(result===-1&&await page.textCall('diagnostic'),'palette invalid input not refused');
       check(await page.textCall('install_text',bytes,Buffer.byteLength(bytes))===0,'direct style install refused');
@@ -628,19 +750,26 @@ async function main() {
       await page.render(2000);
     });
     await checkpoint('authoring-api');
-    await each(async page=>{
-      await page.click('settings-close');await page.call('select_page',0);await page.render(5000);
-      await page.eval('__rmguiShowcase.freeze(false)');
-    });
-    await delay(1000);
-    const idle={};for(const [name,page]of Object.entries(pages))idle[name]=await page.eval('__rmguiShowcase.presented()');
-    await delay(250);
-    for(const [name,page]of Object.entries(pages))same(await page.eval('__rmguiShowcase.presented()'),idle[name],`${name} idle repaints`);
-    record('pacing:idle',{cpu:true,gpu:true});
-    await each(page=>page.eval('__rmguiShowcase.freeze(true)'));
+    record('authoring:palette-schema-mutation',{cpu:true,gpu:true});
+    await each(async page=>{await page.click('settings-close');await page.call('select_page',0);await page.render();});
+    await idleGate('BUTTON');
     await gpu.eval(`(()=>{const m=__rmguiShowcase.module;if(m._rmgui_showcase_gpu_diagnostic)m._rmgui_showcase_gpu_diagnostic();if(m._rmgui_showcase_gpu_shutdown)m._rmgui_showcase_gpu_shutdown();})()`);
     const final={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
     record('presentation:canvas-core-oracle',{cpu:'every canvas channel equals CPU core bytes',gpu:'every canvas PNG compared to CPU canvas, bounded TASKBAR exceptions only'});
+    const errors=[...cpuBrowser.errors,...gpuBrowser.errors];
+    check(!errors.length,`browser JS/wasm/GL errors ${JSON.stringify(errors)}`);
+    const unavailable=new Browser(['--disable-webgl'],'unavailable');
+    const fallback=await unavailable.page(origin+'/gpu.html');
+    const info=await fallback.eval('__rmguiShowcase.rendererInfo()');
+    const visible=await fallback.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
+    check(info.fallback&&info.renderer==='cpu'&&/WebGL2|GPU.*unavailable|fallback/i.test(visible),`WebGL2 unavailable has no visible CPU fallback: ${JSON.stringify({info,visible})}`);
+    await fallback.eval('__rmguiShowcase.freeze(true)');
+    const oldPage=await fallback.eval('__rmguiShowcase.page()');
+    await fallback.key('ArrowRight');
+    check(await fallback.eval('__rmguiShowcase.page()')!==oldPage,'fallback showcase cannot navigate');
+    fs.writeFileSync(path.join(root,'WebGL2-unavailable.png'),await fallback.png());
+    check(!unavailable.errors.length,`fallback browser errors ${JSON.stringify(unavailable.errors)}`);
+    record('renderer:WebGL2-unavailable-visible-fallback',{cpu:'live CPU fallback',gpu:'requested GPU unavailable'});
     console.log('\nSHOWCASE API                              CPU calls GPU calls role');
     for(const entry of declarations) {
       const a=final.cpu.counts[entry.name],b=final.gpu.counts[entry.name];
@@ -656,22 +785,7 @@ async function main() {
     for(const [name,evidence]of features)console.log(`${name.padEnd(43)} exercised exercised ${JSON.stringify(evidence)}`);
     fs.writeFileSync(path.join(work,'coverage.json'),JSON.stringify({api:Object.keys(final.gpu.counts).map(name=>({name,cpu:final.cpu.counts[name]??null,gpu:final.gpu.counts[name],role:final.gpu.roles[name]})),features:Object.fromEntries(features)},null,2)+'\n');
     check(!failures.length,failures.join('\n'));
-    const errors=[...cpuBrowser.errors,...gpuBrowser.errors];
-    check(!errors.length,`browser JS/wasm/GL errors ${JSON.stringify(errors)}`);
-    const unavailable=new Browser(['--disable-webgl'],'unavailable');
-    const fallback=await unavailable.page(origin+'/gpu.html');
-    const info=await fallback.eval('__rmguiShowcase.rendererInfo()');
-    const visible=await fallback.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
-    check(info.fallback&&info.renderer==='cpu'&&/WebGL2|GPU.*unavailable|fallback/i.test(visible),`WebGL2 unavailable has no visible CPU fallback: ${JSON.stringify({info,visible})}`);
-    await fallback.eval('__rmguiShowcase.freeze(true)');
-    const oldPage=await fallback.eval('__rmguiShowcase.page()');
-    await fallback.key('ArrowRight');
-    check(await fallback.eval('__rmguiShowcase.page()')!==oldPage,'fallback showcase cannot navigate');
-    fs.writeFileSync(path.join(root,'WebGL2-unavailable.png'),await fallback.png());
-    check(!unavailable.errors.length,`fallback browser errors ${JSON.stringify(unavailable.errors)}`);
-    record('renderer:WebGL2-unavailable-visible-fallback',{cpu:'live CPU fallback',gpu:'requested GPU unavailable'});
     for(const name of requiredFeatures)check(features.has(name),`unwired JS feature category ${name}`);
-    console.log('renderer:WebGL2-unavailable-visible-fallback  exercised exercised');
     fs.writeFileSync(path.join(work,'features.json'),JSON.stringify(Object.fromEntries(features),null,2)+'\n');
     console.log('PASS WebGL2 unavailable: visible message and interactive CPU fallback');
     console.log(`PASS differential showcase gate; artifacts ${work}; PNGs ${root}; SwiftShader (not hardware evidence)`);
