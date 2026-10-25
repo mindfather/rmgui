@@ -206,6 +206,10 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_charts.c \
     showcase/rmgui_showcase_page_progress.c showcase/rmgui_showcase_page_skins.c \
     showcase/rmgui_showcase_skins.c \
+    showcase/rmgui_showcase_skin_bevel_classic.c \
+    showcase/rmgui_showcase_skin_flat_hairline.c \
+    showcase/rmgui_showcase_skin_pixel_retro.c \
+    showcase/rmgui_showcase_skin_experience.c showcase/rmgui_showcase_skin_lion.c \
     showcase/rmgui_showcase_page_docking.c \
     showcase/rmgui_showcase_page_shapes.c showcase/rmgui_showcase_page_patterns.c \
     showcase/rmgui_showcase_page_images.c showcase/rmgui_showcase_assets.c \

@@ -1,5 +1,6 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_skins.h"
+#include "rmgui_showcase_skin_internal.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -147,12 +148,12 @@ static const char *const SK_PART_KDL[RMGUI_SKIN_PART_COUNT] = {
     "stripes", "shadow", "radio-indicator", "arrow-up", "arrow-down",
     "arrow-left", "arrow-right"};
 
-static int sk_px(int logical, int tier)
+int sk_px(int logical, int tier)
 {
     return (logical * tier + 50) / 100;
 }
 
-static int sk_clamp(int v, int lo, int hi)
+int sk_clamp(int v, int lo, int hi)
 {
     return v < lo ? lo : v > hi ? hi : v;
 }
@@ -201,7 +202,7 @@ static unsigned sk_isqrt(unsigned n)
     return root;
 }
 
-static void sk_put(rmgui_fb_t *fb, int x, int y, rmgui_color_t c)
+void sk_put(rmgui_fb_t *fb, int x, int y, rmgui_color_t c)
 {
     uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4u;
     p[0] = c.r;
@@ -822,34 +823,15 @@ fail:
     return -1;
 }
 
-enum {
-    SK_BEVEL = 1, SK_FLAT, SK_RETRO, SK_EXPERIENCE, SK_LION, SK_GLOBAL_COUNT
-};
 static const char *const SK_NAMES[] = {
     "none", "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion"
 };
 static rmgui_fb_t global_sheets[SK_GLOBAL_COUNT - 1];
 
-typedef struct {
-    uint8_t width, height, radius, border, thumb, caption, tile;
-} sk_global_style_t;
-
-static const sk_global_style_t GLOBAL_STYLES[] = {
-    {24, 24, 0, 2, 18, 18, 8},
-    {20, 24, 0, 1, 16, 16, 4},
-    {24, 24, 4, 3, 18, 18, 8},
-    {32, 28, 4, 3, 20, 20, 8},
-    {40, 28, 14, 1, 22, 18, 12}
+static const sk_global_style_t *const GLOBAL_STYLES[] = {
+    &sk_style_bevel_classic, &sk_style_flat_hairline, &sk_style_pixel_retro,
+    &sk_style_experience, &sk_style_lion
 };
-
-#define GH RMGUI_STYLE_STATE_HOVER
-#define GP RMGUI_STYLE_STATE_PRESSED
-#define GF RMGUI_STYLE_STATE_FOCUSED
-#define GD RMGUI_STYLE_STATE_DISABLED
-#define GS RMGUI_STYLE_STATE_SELECTED
-#define GA RMGUI_STYLE_STATE_DEFAULT
-#define GI RMGUI_STYLE_STATE_INACTIVE
-#define G_ALL (GH | GP | GF | GD | GS | GA)
 
 typedef struct {
     uint8_t target, part, states, inactive;
@@ -910,18 +892,18 @@ const char *rmgui_showcase_skin_name(int index)
     return index >= 0 && index < rmgui_showcase_skin_count() ? SK_NAMES[index] : NULL;
 }
 
-static int sk_global_glyph(unsigned part)
+int sk_global_glyph(unsigned part)
 {
     return part >= RMGUI_SKIN_PART_CLOSE_GLYPH &&
            part <= RMGUI_SKIN_PART_RESTORE_GLYPH;
 }
 
-static int sk_global_arrow(unsigned part)
+int sk_global_arrow(unsigned part)
 {
     return part >= RMGUI_SKIN_PART_ARROW_UP && part <= RMGUI_SKIN_PART_ARROW_RIGHT;
 }
 
-static int sk_global_caption(unsigned part)
+int sk_global_caption(unsigned part)
 {
     return part >= RMGUI_SKIN_PART_CLOSE && part <= RMGUI_SKIN_PART_RESTORE;
 }
@@ -1003,7 +985,7 @@ static void sk_global_tint(int skin, rmgui_skin_t *e)
 static void sk_global_geometry(int skin, rmgui_skin_t *e, int *w, int *h,
                                int *ix, int *iy)
 {
-    const sk_global_style_t *s = &GLOBAL_STYLES[skin - 1];
+    const sk_global_style_t *s = GLOBAL_STYLES[skin - 1];
     int radius = s->radius;
     *w = s->width;
     *h = s->height;
@@ -1139,15 +1121,15 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
     return 0;
 }
 
-static rmgui_color_t sk_grey(int value, int alpha)
+rmgui_color_t sk_grey(int value, int alpha)
 {
     uint8_t v = sk_u8(value);
     return (rmgui_color_t){v, v, v, sk_u8(alpha)};
 }
 
-static int sk_global_radius(int skin, const rmgui_skin_t *e, int w, int h)
+int sk_global_radius(int skin, const rmgui_skin_t *e, int w, int h)
 {
-    int radius = GLOBAL_STYLES[skin - 1].radius;
+    int radius = GLOBAL_STYLES[skin - 1]->radius;
     if (e->part == RMGUI_SKIN_PART_RADIO_INDICATOR)
         return (w < h ? w : h) / 2;
     if (skin == SK_BEVEL || skin == SK_FLAT)
@@ -1171,7 +1153,7 @@ static int sk_global_radius(int skin, const rmgui_skin_t *e, int w, int h)
 }
 
 /* A hard stair mask for retro, a subpixel circular mask for rounded styles. */
-static int sk_global_cover(int skin, int x, int y, int w, int h, int radius,
+int sk_global_cover(int skin, int x, int y, int w, int h, int radius,
                            int top_only)
 {
     int ex = x < w - 1 - x ? x : w - 1 - x;
@@ -1206,7 +1188,7 @@ static void sk_global_caption_ring(rmgui_fb_t *fb, rmgui_rect_t r, int tier)
         }
 }
 
-static void sk_global_draw_glyph(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+void sk_global_draw_glyph(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     rmgui_rect_t r = e->source;
     int x, y, tier = e->tier_percent;
@@ -1247,7 +1229,7 @@ static void sk_global_draw_glyph(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e
         }
 }
 
-static void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
+void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
     rmgui_rect_t r = e->source;
     int x, y;
@@ -1294,149 +1276,6 @@ static void sk_global_draw_arrow(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e
         }
 }
 
-static void sk_global_paint_cell(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
-{
-    const sk_global_style_t *s = &GLOBAL_STYLES[skin - 1];
-    rmgui_rect_t r = e->source;
-    int tier = e->tier_percent, x, y;
-    int logical_w = (r.w * 100 + tier / 2) / tier;
-    int logical_h = (r.h * 100 + tier / 2) / tier;
-    int radius = sk_px(sk_global_radius(skin, e, logical_w, logical_h), tier);
-    int border = sk_px(s->border, tier);
-    int recessed = e->part == RMGUI_SKIN_PART_TRACK ||
-                   e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
-                   e->part == RMGUI_SKIN_PART_INDICATOR ||
-                   e->part == RMGUI_SKIN_PART_RADIO_INDICATOR || (e->states & GP);
-    int top_only = skin == SK_EXPERIENCE &&
-                   (e->target == RMGUI_SKIN_TARGET_TAB ||
-                    (e->target == RMGUI_SKIN_TARGET_WINDOW &&
-                     (e->part == RMGUI_SKIN_PART_FACE ||
-                      e->part == RMGUI_SKIN_PART_TITLE)));
-    if (sk_global_glyph(e->part)) {
-        sk_global_draw_glyph(skin, fb, e);
-        return;
-    }
-    if (sk_global_arrow(e->part)) {
-        sk_global_draw_arrow(skin, fb, e);
-        return;
-    }
-    if (e->target == RMGUI_SKIN_TARGET_TAB && skin == SK_EXPERIENCE)
-        radius = sk_px(6, tier);
-    for (y = 0; y < r.h; ++y)
-        for (x = 0; x < r.w; ++x) {
-            int ex = x < r.w - 1 - x ? x : r.w - 1 - x;
-            int ey = y < r.h - 1 - y ? y : r.h - 1 - y;
-            int edge = ex < ey ? ex : ey;
-            int lx = x * 100 / tier, ly = y * 100 / tier;
-            int value = 248, alpha = 255;
-            int shaped = e->mode != RMGUI_SKIN_TILE &&
-                         e->part != RMGUI_SKIN_PART_SHADOW;
-            int cover = shaped ? sk_global_cover(skin, x, y, r.w, r.h,
-                                                  radius, top_only) : 255;
-            int on_border = edge < border;
-            if (shaped && radius > 0 && !on_border)
-                on_border = sk_global_cover(skin, x - border, y - border,
-                    r.w - 2 * border, r.h - 2 * border,
-                    radius > border ? radius - border : 0, top_only) < 128;
-            if (e->part == RMGUI_SKIN_PART_SHADOW) {
-                int extent = sk_px(skin == SK_FLAT ? 2 : skin == SK_RETRO ? 4 : 8, tier);
-                int distance = ex < ey ? ex : ey;
-                value = 160;
-                alpha = skin == SK_RETRO ? (distance < extent ? 255 : 0) :
-                        sk_clamp(distance * 64 / (extent ? extent : 1), 0, 64);
-            } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
-                value = 255;
-                if (skin == SK_LION)
-                    alpha = ((lx + ly) % s->tile) < s->tile / 2 ? 88 : 0;
-                else if (skin == SK_RETRO || skin == SK_EXPERIENCE)
-                    alpha = 0;
-                else
-                    alpha = ((lx + ly) & 7) < 3 ? 40 : 0;
-            } else if (e->part == RMGUI_SKIN_PART_BODY ||
-                       e->target == RMGUI_SKIN_TARGET_BACKDROP) {
-                if (skin == SK_LION)
-                    value = e->part == RMGUI_SKIN_PART_BODY ?
-                            (lx % 4 == 0 ? 244 : 255) : (ly % 3 == 0 ? 231 : 255);
-                else if (skin == SK_RETRO)
-                    value = ((lx ^ ly) & 1) ? 228 : 255;
-                else if (skin == SK_EXPERIENCE)
-                    value = ly == 0 ? 244 : 255;
-                else if (e->target == RMGUI_SKIN_TARGET_BACKDROP)
-                    value = skin == SK_BEVEL ? 232 : 224;
-                else
-                    value = 255;
-            } else {
-                switch (skin) {
-                case SK_BEVEL:
-                    value = 240;
-                    if (on_border) {
-                        int upper = x < border || y < border;
-                        int outer = edge < sk_px(1, tier);
-                        value = upper != recessed ? (outer ? 210 : 255) :
-                                                    (outer ? 80 : 164);
-                    }
-                    break;
-                case SK_FLAT:
-                    value = on_border ? 152 : 255;
-                    break;
-                case SK_RETRO:
-                    value = on_border ? 100 : ((lx ^ ly) & 1) ? 225 : 255;
-                    break;
-                case SK_EXPERIENCE:
-                    value = recessed ? 222 + y * 30 / r.h : 225 + y * 30 / r.h;
-                    if (on_border)
-                        value = edge < sk_px(1, tier) ? 135 :
-                                (x < border || y < border) ? 255 : 190;
-                    if (e->part == RMGUI_SKIN_PART_TITLE && !on_border)
-                        value = y < r.h / 4 ? 255 : 225 - y * 18 / r.h;
-                    if (sk_global_caption(e->part) && edge >= sk_px(1, tier) &&
-                        edge < sk_px(2, tier))
-                        value = 255;
-                    break;
-                default:
-                    value = recessed ? 210 + y * 40 / r.h : 220 + y * 30 / r.h;
-                    if (!recessed && y > border && y < r.h * 9 / 20)
-                        value = 255 - y * 8 / r.h;
-                    if (!recessed && y == r.h * 9 / 20)
-                        value = 194;
-                    if (on_border)
-                        value = 144;
-                    if (e->part == RMGUI_SKIN_PART_TITLE && !on_border)
-                        value = 236 + (ly % 3 == 0 ? 12 : 0);
-                    break;
-                }
-                if (e->target == RMGUI_SKIN_TARGET_PROGRESS &&
-                    e->part == RMGUI_SKIN_PART_FILL) {
-                    if (skin == SK_RETRO || skin == SK_EXPERIENCE) {
-                        value = lx < 2 ? 135 : ly < 3 ? 255 : 225;
-                        alpha = lx >= s->tile - 2 ? 0 : 255;
-                    } else if (skin == SK_LION && !on_border) {
-                        value = (lx + ly) % s->tile < s->tile / 2 ? 255 : 190;
-                    }
-                }
-                if (e->part == RMGUI_SKIN_PART_THUMB && skin != SK_LION &&
-                    lx >= logical_w / 2 - 2 && lx <= logical_w / 2 + 2 &&
-                    ly >= logical_h / 2 - 4 && ly <= logical_h / 2 + 4 &&
-                    ly % 3 == 0)
-                    value = 136;
-                if (e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS) &&
-                    y >= r.h - border)
-                    value = skin == SK_FLAT ? 128 : 255;
-                if ((e->states & GD) && skin != SK_RETRO)
-                    value = 200 + value * 55 / 255;
-                if (e->states & GP)
-                    value -= 12;
-                if (skin == SK_EXPERIENCE && sk_global_caption(e->part) &&
-                    e->part != RMGUI_SKIN_PART_CLOSE)
-                    value = value * 148 / 255;
-            }
-            if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_TITLE)
-                alpha = 128;
-            if (e->mode != RMGUI_SKIN_TILE && e->part != RMGUI_SKIN_PART_SHADOW)
-                alpha = alpha * cover / 255;
-            sk_put(fb, r.x + x, r.y + y, sk_grey(value, alpha));
-        }
-}
 
 static int sk_global_referenced(const rmgui_skin_set_t *set, int skin)
 {
@@ -1479,7 +1318,7 @@ static int sk_global_allocate(int skin, const rmgui_skin_set_t *built, int heigh
         }
         if (j == 0 || built->entries[j - 1].target != e->target ||
             built->entries[j - 1].part != e->part)
-            sk_global_paint_cell(skin, sheet, e);
+            GLOBAL_STYLES[skin - 1]->paint(skin, sheet, e);
     }
     return 0;
 }
