@@ -1118,12 +1118,15 @@ GPU_PACKAGE_DIRS = $(N) $(W) $(E) $(X) $(M) $(S)
 GPU_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_sokol.o,$(GPU_PACKAGE_DIRS))
 GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
 GPU_CLOUD_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_cloud_orb.o,$(GPU_PACKAGE_DIRS))
+GPU_REPLAY_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/gpu_replay%.c,$(RMGUI_SRCS))))
+GPU_REPLAY_BACKEND_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_backend.o,$(GPU_PACKAGE_DIRS))
 GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
-GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_cloud_orb.h))
+GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_replay.h gpu_cloud_orb.h))
 GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
 ifeq ($(origin RMGUI_GPU_SHADER),undefined)
 $(M)/obj/rmgui/gpu/gpu_sokol.o $(M)/obj/rmgui/gpu/gpu_mesh.o \
 $(M)/obj/rmgui/gpu/gpu_cloud_orb.o $(M)/rmgui.target \
+$(M)/obj/rmgui/gpu/gpu_replay_backend.o \
 $(M)/gpu-sokol.shader: RMGUI_GPU_SHADER = 410_300es
 endif
 export RMGUI_GPU_SHADER ?= 430_300es
@@ -1142,6 +1145,15 @@ $(GPU_MESH_OBJS): rmgui/gpu/gpu_mesh.h vendor/sokol/sokol_gfx.h \
                   rmgui/gpu/gpu_mesh_glsl430_300es.h \
                   rmgui/gpu/gpu_mesh_glsl410_300es.h Makefile
 $(GPU_MESH_OBJS): %/obj/rmgui/gpu/gpu_mesh.o: %/gpu-sokol.shader
+$(GPU_REPLAY_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol
+$(GPU_REPLAY_OBJS): rmgui/gpu/gpu_replay.h rmgui/gpu/gpu_replay_internal.h \
+                    vendor/sokol/sokol_gfx.h Makefile
+$(GPU_REPLAY_BACKEND_OBJS): private RMGUI_CFLAGS += \
+    -DRMGUI_GPU_REPLAY_SHADER_HEADER=\"gpu_replay_glsl$(RMGUI_GPU_SHADER).h\" \
+    -DRMGUI_GPU_REPLAY_SHADER_DESC=rmgui_replay$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_replay_shader_desc
+$(GPU_REPLAY_BACKEND_OBJS): rmgui/gpu/gpu_replay_glsl430_300es.h \
+                           rmgui/gpu/gpu_replay_glsl410_300es.h
+$(GPU_REPLAY_BACKEND_OBJS): %/obj/rmgui/gpu/gpu_replay_backend.o: %/gpu-sokol.shader
 $(GPU_CLOUD_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_HEADER=\"gpu_cloud_orb_glsl$(RMGUI_GPU_SHADER).h\" \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_DESC=rmgui_gpu_cloud_orb$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_orb_shader_desc
@@ -1164,6 +1176,9 @@ $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_sokol.h): rmgui/gpu/gpu_s
 	@mkdir -p $(@D)
 	cp $< $@
 $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_mesh.h): rmgui/gpu/gpu_mesh.h
+	@mkdir -p $(@D)
+	cp $< $@
+$(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_replay.h): rmgui/gpu/gpu_replay.h
 	@mkdir -p $(@D)
 	cp $< $@
 $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/include/rmgui/gpu_cloud_orb.h): rmgui/gpu/gpu_cloud_orb.h
@@ -1274,6 +1289,19 @@ check-gpu-mesh-webgl2: wasm check-gpu-sokol-shaders
 
 .PHONY: check-gpu-mesh check-gpu-mesh-gles3 check-gpu-mesh-webgl2
 
+# ---------------------------------------------------------- GPU replay
+
+check-gpu-replay: native check-gpu-sokol-shaders
+	sh tests/gpu_replay.sh --native
+
+check-gpu-replay-gles3: native check-gpu-sokol-shaders
+	sh tests/gpu_replay.sh --gles3
+
+check-gpu-replay-webgl2: wasm check-gpu-sokol-shaders
+	sh tests/gpu_replay.sh --webgl2
+
+.PHONY: check-gpu-replay check-gpu-replay-gles3 check-gpu-replay-webgl2
+
 # -------------------------------------------------------- Volumetric orb
 
 $(N)/test-gpu-cloud-orb: tests/gpu_cloud_orb.c $(N_HEADERS) \
@@ -1300,6 +1328,6 @@ check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
 check-gpu-showcase: showcase-web check-tray-icons
 	sh tests/gpu_web.sh $(SHOWCASE_WEB) '$(CHROMIUM)' '$(NODE)'
 
-check-gpu-web: check-gpu-showcase
+check-gpu-web: check-gpu-showcase check-gpu-replay-webgl2
 
 .PHONY: check-gpu-web check-gpu-showcase

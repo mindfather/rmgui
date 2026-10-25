@@ -25,6 +25,15 @@ if [ -n "$unprefixed" ]; then
     printf 'symbols: FAIL unprefixed library global %s\n' $unprefixed >&2
     exit 1
 fi
+replay_expected=$(printf '%s\n' rmgui_replay_cancel rmgui_replay_consume \
+    rmgui_replay_create rmgui_replay_prepare rmgui_replay_refused_operation \
+    rmgui_replay_release rmgui_replay_stats)
+replay_defined=$(printf '%s\n' "$defined" | awk '/^rmgui_replay_/')
+if [ "$replay_defined" != "$replay_expected" ]; then
+    printf 'symbols: FAIL public replay symbol set differs; expected:\n%s\nactual:\n%s\n' \
+        "$replay_expected" "$replay_defined" >&2
+    exit 1
+fi
 printf 'symbols: %s global(s) defined by %s, all library-prefixed PASS\n' \
     "$(printf '%s\n' "$defined" | wc -l | tr -d ' ')" "$archive"
 
