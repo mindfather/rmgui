@@ -379,11 +379,11 @@ static int stale_residency(rmgui_replay_t *replay, const rmgui_draw_stream_t *st
         if (command->op != RMGUI_CMD_GLYPH) continue;
         const rmgui_draw_resource_t *resource = &stream->resources[command->resource];
         for (size_t i = 0; i < replay->desc.glyphs; ++i) {
-            replay_glyph_t *a = &replay->resident_glyphs[i];
+            rmgui__gpu_glyph_t *a = &replay->store->resident_glyphs[i];
             if (!a->occupied || a->identity != resource->identity ||
                 a->glyph != resource->glyph || a->size != resource->pixel_size) continue;
             for (size_t j = 0; j < replay->desc.glyphs; ++j) {
-                replay_glyph_t *b = &replay->resident_glyphs[j];
+                rmgui__gpu_glyph_t *b = &replay->store->resident_glyphs[j];
                 if (!b->occupied || a->width != b->width || a->height != b->height ||
                     a->hash == b->hash) continue;
                 int x = a->x, y = a->y;

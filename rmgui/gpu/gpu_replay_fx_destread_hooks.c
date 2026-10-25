@@ -74,8 +74,8 @@ static rmgui_replay_result_t preflight(rmgui_replay_t *g,
         return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_INSTANCES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     if (c->op==RMGUI_CMD_CAPTURE) {
         unsigned id=map[c->resource];
-        if (id>=g->texture_count || c->rect.w>g->textures[id].allocated_width ||
-            c->rect.h>g->textures[id].allocated_height)
+        if (id>=g->store->texture_count || c->rect.w>g->store->textures[id].allocated_width ||
+            c->rect.h>g->store->textures[id].allocated_height)
             return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_IMAGES,RMGUI_REPLAY_STORAGE_EXHAUSTED);
     }
     if (c->op==RMGUI_CMD_CAPTURE && !gpu_only(g,stream->resources[c->resource].borrowed)) {
@@ -116,7 +116,7 @@ static rmgui_replay_result_t encode(rmgui_replay_t *g,
     }
     return RMGUI_REPLAY_OK;
 }
-static rmgui__destread_surface_t surface(const replay_texture_t *texture)
+static rmgui__destread_surface_t surface(const rmgui__gpu_texture_t *texture)
 {
     return (rmgui__destread_surface_t){texture->image,texture->view,texture->attachment,
         texture->allocated_width,texture->allocated_height};
@@ -142,10 +142,10 @@ static void consume(rmgui_replay_t *g,size_t first,size_t count,int w,int h)
         for (size_t j=0;j<g->layer_count;++j) {
             const replay_layer_t *layer=&g->layers[j];
             if (i>=layer->first && i-layer->first<layer->count) {
-                from=surface(&g->textures[layer->texture]);break;
+                from=surface(&g->store->textures[layer->texture]);break;
             }
         }
-        rmgui__destread_surface_t to=surface(&g->textures[d->texture]);
+        rmgui__destread_surface_t to=surface(&g->store->textures[d->texture]);
         rmgui_rect_t source={(int)d->vertex.rect[0],(int)d->vertex.rect[1],
             (int)d->vertex.rect[2],(int)d->vertex.rect[3]};
         sg_end_pass();s->gpu.active=0;
@@ -222,7 +222,7 @@ sg_view rmgui__replay_destread_snapshot(rmgui_replay_t *g,size_t index,int w,int
     for (size_t i=0;i<g->layer_count;++i) {
         const replay_layer_t *layer=&g->layers[i];
         if (index<layer->first || index-layer->first>=layer->count) continue;
-        rmgui__destread_surface_t from=surface(&g->textures[layer->texture]);
+        rmgui__destread_surface_t from=surface(&g->store->textures[layer->texture]);
         rmgui__destread_surface_t *scratch=&s->gpu.root[s->gpu.current^1u];
         sg_end_pass();
         rmgui__destread_copy_into(&s->gpu,&from,w,h,scratch,(rmgui_rect_t){0,0,w,h});

@@ -429,15 +429,17 @@ static void grow_unchanged(rmgui_replay_t *r,const rmgui_replay_grow_desc_t *gro
 {
     unsigned char before[sizeof *r];
     memcpy(before,r,sizeof before);
+    unsigned char store_before[sizeof *r->store];
+    memcpy(store_before,r->store,sizeof store_before);
     rmgui__destread_t *destination=rmgui__replay_destread_state(r);
     unsigned char roots[sizeof *destination];
     memcpy(roots,destination,sizeof roots);
-    replay_slot_t slots[16];
+    rmgui__gpu_pool_slot_t slots[16];
     unsigned char shadow[16][8*6*4];
     size_t shadow_bytes[16]={0};
-    CHECK(r->slot_count<=sizeof slots/sizeof slots[0]);
-    memcpy(slots,r->slots,r->slot_count*sizeof slots[0]);
-    for (size_t i=0;i<r->surface_first;++i) {
+    CHECK(r->store->slot_count<=sizeof slots/sizeof slots[0]);
+    memcpy(slots,r->store->slots,r->store->slot_count*sizeof slots[0]);
+    for (size_t i=0;i<r->store->surface_first;++i) {
         shadow_bytes[i]=(size_t)slots[i].content.width*(size_t)slots[i].content.height*
             (size_t)slots[i].content.channels;
         CHECK(shadow_bytes[i]<=sizeof shadow[i]);
@@ -445,9 +447,10 @@ static void grow_unchanged(rmgui_replay_t *r,const rmgui_replay_grow_desc_t *gro
     }
     CHECK(rmgui_replay_grow(r,growth)==result);
     CHECK(!memcmp(before,r,sizeof before) && !memcmp(roots,destination,sizeof roots));
-    CHECK(!memcmp(slots,r->slots,r->slot_count*sizeof slots[0]));
-    for (size_t i=0;i<r->surface_first;++i)
-        if (shadow_bytes[i]) CHECK(!memcmp(shadow[i],r->slots[i].shadow,shadow_bytes[i]));
+    CHECK(!memcmp(store_before,r->store,sizeof store_before));
+    CHECK(!memcmp(slots,r->store->slots,r->store->slot_count*sizeof slots[0]));
+    for (size_t i=0;i<r->store->surface_first;++i)
+        if (shadow_bytes[i]) CHECK(!memcmp(shadow[i],r->store->slots[i].shadow,shadow_bytes[i]));
 }
 static void grow_restored_image_headroom(void)
 {
@@ -473,9 +476,9 @@ static void grow_tests(void)
     CHECK(residency_frame(r,paint_grow_residents,&desc,1)==RMGUI_REPLAY_OK);
     CHECK(!rmgui_replay_stats(r).glyph_upload_bytes &&
         !rmgui_replay_stats(r).image_upload_bytes && rmgui_replay_stats(r).resident_hits==2);
-    replay_texture_t atlas=r->atlas,source=r->slots[0].texture,mask=r->slots[r->mask_first].texture;
+    rmgui__gpu_texture_t atlas=r->store->atlas,source=r->store->slots[0].texture,mask=r->store->slots[r->store->mask_first].texture;
     sg_pipeline pipeline=r->pipelines[0];
-    struct replay_atlas *index=r->atlas_index;
+    struct rmgui__gpu_atlas *index=r->store->atlas_index;
     size_t polygon=r->polygon_capacity;
     rmgui__destread_t *destination=rmgui__replay_destread_state(r);
     sg_pipeline destination_pipeline=destination->replace;
@@ -522,10 +525,10 @@ static void grow_tests(void)
     CHECK(!memcmp(&stats_before,&stats_after,sizeof stats_before));
     check_same_status(status_before,rmgui_replay_status(r));
     CHECK(pipelines_made==before_pipelines && buffers_made==before_buffers+2);
-    CHECK(r->slot_count==9 && r->mask_first==3 && r->surface_first==6);
-    CHECK(r->slots[0].texture.image.id==source.image.id &&
-        r->slots[r->mask_first].texture.image.id==mask.image.id &&
-        r->atlas.image.id==atlas.image.id && r->atlas_index==index &&
+    CHECK(r->store->slot_count==9 && r->store->mask_first==3 && r->store->surface_first==6);
+    CHECK(r->store->slots[0].texture.image.id==source.image.id &&
+        r->store->slots[r->store->mask_first].texture.image.id==mask.image.id &&
+        r->store->atlas.image.id==atlas.image.id && r->store->atlas_index==index &&
         r->pipelines[0].id==pipeline.id && destination->replace.id==destination_pipeline.id);
     CHECK(r->desc.upload_bytes==8192 && r->polygon_capacity==polygon &&
         destination->root[0].width==W+4 && destination->root[1].height==H+4);
@@ -581,7 +584,7 @@ static void grow_tests(void)
     CHECK(rmgui_replay_grow(r,&growth)==RMGUI_REPLAY_OK);
     CHECK(residency_frame(r,paint_capture,&desc,1)==RMGUI_REPLAY_OK);
     CHECK(!memcmp(pixel_c,pixel_a,sizeof pixel_c));
-    CHECK(pipelines_made==before_pipelines && r->atlas.image.id==atlas.image.id);
+    CHECK(pipelines_made==before_pipelines && r->store->atlas.image.id==atlas.image.id);
     const rmgui_replay_pool_t large_surface[]={{GROW_CAPTURE_SIDE,GROW_CAPTURE_SIDE,1}};
     growth=(rmgui_replay_grow_desc_t){.surface_pools=large_surface,.surface_pool_count=1,
         .root_width=GROW_CAPTURE_SIDE,.root_height=GROW_CAPTURE_SIDE};
@@ -728,7 +731,7 @@ int main(void)
     desc=frame(0);
     CHECK(stream.resource_count==4096);
     CHECK(rmgui_replay_prepare(replay,&stream,&desc)==RMGUI_REPLAY_OK);
-    CHECK(replay->texture_count==2 && consume()==RMGUI_REPLAY_OK);
+    CHECK(replay->store->texture_count==2 && consume()==RMGUI_REPLAY_OK);
     puts("PASS external/4096-glyph-resource-map two-image-capacity small-sg-pools");
     rmgui_replay_release(replay);
     prepare_status_tests();

@@ -23,7 +23,7 @@ typedef struct {
     int width, height, allocated_width, allocated_height, v_up;
     rmgui_native_alpha_t representation;
 } rmgui__gpu_store_view_t;
-/* Create borrows only descriptor tier lists; failure leaves *out unchanged. */
+/* Create consumes tier lists only during this call; failure leaves *out unchanged. */
 rmgui_replay_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out,
     const rmgui_replay_desc_t *desc);
 void rmgui__gpu_store_release(rmgui__gpu_store_t *store);
@@ -39,8 +39,9 @@ rmgui_replay_result_t rmgui__gpu_store_bind(rmgui__gpu_store_t *store,
 rmgui_replay_result_t rmgui__gpu_store_external(rmgui__gpu_store_t *store,
     const rmgui_native_external_t *external, rmgui__gpu_slot_id *slot);
 /* Pin the whole validated tree before glyph placement, preserving all glyphs
- * needed this frame. glyph returns x/y in atlas texels through the placement;
- * slot is always GLYPH. No allocation or GPU work occurs here. */
+ * needed this frame. glyph returns an opaque placement token, not a binding ID;
+ * glyph_rect returns its atlas texels. Empty coverage returns INVALID.
+ * Sample all placements through slot GLYPH. No allocation or GPU work occurs. */
 void rmgui__gpu_store_pin(rmgui__gpu_store_t *store,
     const rmgui_draw_stream_t *stream);
 rmgui_replay_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *store,
@@ -50,6 +51,102 @@ int rmgui__gpu_store_glyph_rect(const rmgui__gpu_store_t *store,
     unsigned placement, rmgui_rect_t *rect);
 int rmgui__gpu_store_view(const rmgui__gpu_store_t *store,
     rmgui__gpu_slot_id slot, rmgui__gpu_store_view_t *view);
-/* Complete staging upload outside passes, after whole-frame preflight. */
+/* Upload staging once outside passes, after whole-frame preflight, before commit. */
 rmgui_replay_result_t rmgui__gpu_store_upload(rmgui__gpu_store_t *store);
+/* Snapshot of the current transaction, retained after commit until begin/cancel.
+ * Glyph bytes count unpadded coverage; image/upload bytes include row padding.
+ * bindings excludes WHITE/GLYPH. gpu_bytes counts owned texture and staging
+ * payload bytes, not driver overhead or external bindings. capacity identifies
+ * the most recent bounded planning failure. */
+typedef struct {
+    size_t bindings, upload_bytes, glyph_upload_bytes, image_upload_bytes;
+    size_t resident_hits, resident_misses, glyph_hits, glyph_misses;
+    size_t image_slots, mask_slots, surface_slots, used_slots, gpu_bytes;
+    size_t atlas_bytes, image_bytes, mask_bytes, surface_bytes, staging_bytes;
+    rmgui_replay_capacity_t capacity;
+} rmgui__gpu_store_stats_t;
+rmgui__gpu_store_stats_t rmgui__gpu_store_stats(const rmgui__gpu_store_t *store);
+
+/* Private storage records shared with the exact scheduler/backend. */
+/* Prepared texture; R8 coverage and RGBA8 pictures use a single texture view. */
+typedef struct {
+    sg_image image;
+    sg_view view, attachment;
+    int width, height, channels, v_up;
+    int allocated_width, allocated_height, allocated_channels;
+} rmgui__gpu_texture_t;
+/* Source content identity: extent, channels (0: none) and recorded hash. */
+typedef struct {
+    uint64_t hash;
+    int width, height, channels;
+} rmgui__gpu_content_t;
+/* Create-time pool slot. texture's allocated_* extent is fixed. Source slots
+ * mirror committed GPU content in shadow; pending borrows the source staged
+ * this prepare until its upload commits. claim is this prepare's binding
+ * (0: free) and used the serial of the last claiming prepare. */
+typedef struct {
+    rmgui__gpu_texture_t texture;
+    rmgui__gpu_content_t content, pending_content;
+    unsigned char *shadow;
+    const unsigned char *pending;
+    uint64_t used;
+    unsigned claim;
+} rmgui__gpu_pool_slot_t;
+/* Persistent variable atlas rectangles include one transparent texel per edge. */
+typedef struct {
+    uint64_t identity, hash, age;
+    int glyph, size, width, height, occupied, pinned, x, y;
+} rmgui__gpu_glyph_t;
+/* Staged bounded texture upload, copied only after complete preflight. */
+typedef struct {
+    size_t offset, pitch;
+    unsigned texture;
+    int x, y, width, height;
+} rmgui__gpu_upload_t;
+
+struct rmgui__gpu_store {
+    rmgui_replay_desc_t desc;
+    rmgui__gpu_texture_t *textures, atlas, white;
+    rmgui__gpu_glyph_t *glyphs, *resident_glyphs;
+    struct rmgui__gpu_atlas *atlas_index;
+    unsigned char *upload, *rollback, *atlas_pixels, *shadow;
+    rmgui__gpu_upload_t *uploads;
+    rmgui__gpu_pool_slot_t *slots;
+    sg_buffer staging, rollback_staging;
+    size_t texture_count, upload_used, upload_count, glyph_upload_bytes;
+    size_t mask_first, surface_first, slot_count;
+    size_t image_upload_bytes, resident_hits, resident_misses;
+    size_t glyph_hits, glyph_misses;
+    uint64_t serial, atlas_age;
+    int atlas_written, begun;
+    rmgui_replay_capacity_t capacity;
+    rmgui_native_alpha_t *representations;
+};
+/* Annotate a bounded storage failure without changing the result code. */
+static inline rmgui_replay_result_t rmgui__gpu_store_capacity(rmgui__gpu_store_t *g,
+    rmgui_replay_capacity_t capacity, rmgui_replay_result_t result)
+{
+    g->capacity=capacity;
+    return result;
+}
+/* Stage tightly packed source rows, or zero-filled rows when bytes is NULL. */
+rmgui_replay_result_t rmgui__gpu_store_stage(rmgui__gpu_store_t *, unsigned,
+    int, int, int, int, int, const unsigned char *);
+/* Atlas index allocation and transaction machinery; never called by encoders. */
+struct rmgui__gpu_atlas *rmgui__gpu_atlas_create(const rmgui_replay_desc_t *);
+void rmgui__gpu_atlas_destroy(rmgui__gpu_store_t *);
+void rmgui__gpu_atlas_restore(rmgui__gpu_store_t *);
+void rmgui__gpu_atlas_commit(rmgui__gpu_store_t *);
+/* A growth transaction borrows all unchanged storage until finish. Prepare
+ * allocates additions only; finish accepts atomically or releases additions. */
+typedef struct {
+    rmgui__gpu_store_t next;
+    size_t old[4], start[4];
+    int slots_changed, staging_changed, shadow_changed;
+} rmgui__gpu_store_growth_t;
+rmgui_replay_result_t rmgui__gpu_store_grow_prepare(rmgui__gpu_store_t *,
+    const rmgui_replay_grow_desc_t *, rmgui__gpu_store_growth_t *);
+void rmgui__gpu_store_grow_finish(rmgui__gpu_store_t *, rmgui__gpu_store_growth_t *, int);
+/* Recorder's process-local content identity. */
+uint64_t rmgui__target_content_hash(const void *, size_t);
 #endif

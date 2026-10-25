@@ -1,6 +1,7 @@
 #ifndef RMGUI_GPU_REPLAY_INTERNAL_H
 #define RMGUI_GPU_REPLAY_INTERNAL_H
 #include "gpu_replay.h"
+#include "native_resources.h"
 
 /* The bounded hybrid encoder retains integer-square-root rounded rows and
  * Bresenham pixel instances: their integer tie rules are not portable float
@@ -30,43 +31,8 @@ typedef struct {
     unsigned opcode;
     size_t command_index;
 } replay_draw_t;
-/* Prepared texture; R8 coverage and RGBA8 pictures use a single texture view. */
-typedef struct {
-    sg_image image;
-    sg_view view, attachment;
-    int width, height, channels, v_up;
-    int allocated_width, allocated_height, allocated_channels;
-} replay_texture_t;
-/* Source content identity: extent, channels (0: none) and recorded hash. */
-typedef struct {
-    uint64_t hash;
-    int width, height, channels;
-} replay_content_t;
-/* Create-time pool slot. texture's allocated_* extent is fixed. Source slots
- * mirror committed GPU content in shadow; pending borrows the source staged
- * this prepare until its upload commits. claim is this prepare's binding
- * (0: free) and used the serial of the last claiming prepare. */
-typedef struct {
-    replay_texture_t texture;
-    replay_content_t content, pending_content;
-    unsigned char *shadow;
-    const unsigned char *pending;
-    uint64_t used;
-    unsigned claim;
-} replay_slot_t;
-/* Persistent variable atlas rectangles include one transparent texel per edge. */
-typedef struct {
-    uint64_t identity, hash, age;
-    int glyph, size, width, height, occupied, pinned, x, y;
-} replay_glyph_t;
 /* Offscreen layer ranges execute in dependency order during prepare. */
 typedef struct { size_t first, count; unsigned texture; } replay_layer_t;
-/* Staged bounded texture upload, copied only after complete preflight. */
-typedef struct {
-    size_t offset, pitch;
-    unsigned texture;
-    int x, y, width, height;
-} replay_upload_t;
 /* Per-family phase contract: preflight and encode run without GPU side effects;
  * prepare runs outside passes only after EVERY command has passed preflight
  * and encode; consume runs inside a pass and must not allocate or fail.
@@ -129,22 +95,12 @@ struct rmgui_replay {
     size_t pending_draws, pending_state_changes;
     replay_draw_t *draws;
     replay_vertex_t *vertices;
-    replay_texture_t *textures;
-    replay_glyph_t *glyphs;
-    unsigned char *upload;
-    replay_glyph_t *resident_glyphs;
-    struct replay_atlas *atlas_index;
-    unsigned char *atlas_pixels, *rollback;
-    sg_buffer rollback_staging;
-    uint64_t atlas_age;
-    int atlas_written;
-    size_t draw_count, texture_count, upload_used;
-    size_t glyph_upload_bytes;
+    rmgui__gpu_store_t *store;
+    size_t draw_count;
     sg_shader shader, basic_shader;
     sg_pipeline pipelines[8];
-    sg_buffer corners, quad_indices, instances, staging;
+    sg_buffer corners, quad_indices, instances;
     sg_sampler samplers[2];
-    replay_texture_t atlas, white;
     float y_sign;
     int width, height, ready;
     uint32_t bound_frame;
@@ -155,8 +111,6 @@ struct rmgui_replay {
     size_t map_count;
     replay_layer_t *layers;
     size_t layer_count, root_first;
-    replay_upload_t *uploads;
-    size_t upload_count;
     replay_work_t *work;
     size_t work_count;
     float *polygon_pixels;
@@ -168,14 +122,7 @@ struct rmgui_replay {
     unsigned char family_initialized[RMGUI_CMD_COUNT];
     rmgui_replay_prepare_desc_t frame;
     const replay_op_hooks_t *destination_hooks;
-    /* Slot classes: image [0,mask_first), mask [mask_first,surface_first),
-     * surface [surface_first,slot_count). shadow backs source-slot copies. */
-    replay_slot_t *slots;
-    size_t mask_first, surface_first, slot_count;
-    unsigned char *shadow;
     int root_width, root_height;
-    uint64_t serial;
-    size_t image_upload_bytes, resident_hits, resident_misses;
     rmgui_replay_status_t status;
     const rmgui_draw_stream_t *status_stream;
     size_t status_resource;
@@ -203,27 +150,9 @@ void rmgui__replay_backend_draw(rmgui_replay_t *, size_t first, size_t count, in
 /* Encode one command; map entries identify texture table entries; glyph UV uses atlas. */
 rmgui_replay_result_t rmgui__replay_encode(rmgui_replay_t *, const rmgui_draw_stream_t *,
     const rmgui_draw_command_t *, const unsigned *map);
-/* Plan one unique glyph against the pinned working atlas; no GPU writes. */
-rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *, const rmgui_draw_stream_t *,
-    const rmgui_draw_resource_t *, unsigned *);
-/* Create-time placement, lookup and recency index for desc->glyphs slots and
- * the desc atlas extent; NULL on allocation failure. Never allocates later. */
-struct replay_atlas *rmgui__replay_atlas_create(const rmgui_replay_desc_t *desc);
-/* Free the index; NULL-safe. */
-void rmgui__replay_atlas_destroy(rmgui_replay_t *);
-/* Reset working glyph metadata to resident metadata, dropping index changes
- * made since the last commit. NULL-safe for partially created replays. */
-void rmgui__replay_atlas_restore(rmgui_replay_t *);
-/* Pin and refresh every resident glyph the stream tree references. */
-void rmgui__replay_atlas_pin(rmgui_replay_t *, const rmgui_draw_stream_t *);
-/* Accept the working index as resident after the glyph metadata commit. */
-void rmgui__replay_atlas_commit(rmgui_replay_t *);
 /* Process-local content hash; equal bytes give equal hashes in one process. */
 uint64_t rmgui__target_content_hash(const void *bytes, size_t count);
 /* rmgui__target_content_hash in debug builds, 0 under NDEBUG: the recorder's
  * pinned-source hash. */
 uint64_t rmgui__target_pinned_hash(const void *bytes, size_t count);
-/* Stage a tightly packed source; NULL creates zero-filled rows. */
-rmgui_replay_result_t rmgui__replay_stage(rmgui_replay_t *, unsigned, int, int, int, int, int,
-    const unsigned char *);
 #endif

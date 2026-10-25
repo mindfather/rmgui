@@ -111,9 +111,9 @@ static void context_close(void)
     CHECK(eglDestroySurface(display,surface)); CHECK(eglDestroyContext(display,context)); CHECK(eglTerminate(display));
 #endif
 }
-static replay_texture_t texture(int width,int height,int channels,const void *bytes,int target)
+static rmgui__gpu_texture_t texture(int width,int height,int channels,const void *bytes,int target)
 {
-    replay_texture_t t={.width=width,.height=height,.channels=channels,.v_up=target,
+    rmgui__gpu_texture_t t={.width=width,.height=height,.channels=channels,.v_up=target,
         .allocated_width=width,.allocated_height=height,.allocated_channels=channels};
     sg_image_desc d={.width=width,.height=height,.pixel_format=channels==1?SG_PIXELFORMAT_R8:SG_PIXELFORMAT_RGBA8};
     if(target) d.usage.color_attachment=true;
@@ -123,18 +123,18 @@ static replay_texture_t texture(int width,int height,int channels,const void *by
     if(target) t.attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=t.image});
     return t;
 }
-static void destroy(replay_texture_t *t)
+static void destroy(rmgui__gpu_texture_t *t)
 {
     if(t->attachment.id) sg_destroy_view(t->attachment);
     sg_destroy_view(t->view); sg_destroy_image(t->image); memset(t,0,sizeof *t);
 }
-static void begin(replay_texture_t *t,int clear)
+static void begin(rmgui__gpu_texture_t *t,int clear)
 {
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=t->attachment,
         .action.colors[0]={.load_action=clear?SG_LOADACTION_CLEAR:SG_LOADACTION_LOAD,
         .store_action=SG_STOREACTION_STORE,.clear_value={29.0f/255,53.0f/255,71.0f/255,113.0f/255}}});
 }
-static void gpu_copy(replay_texture_t *dst,replay_texture_t *src)
+static void gpu_copy(rmgui__gpu_texture_t *dst,rmgui__gpu_texture_t *src)
 {
     GLuint fbo[2]; glGenFramebuffers(2,fbo);
     sg_gl_image_info from=sg_gl_query_image_info(src->image),to=sg_gl_query_image_info(dst->image);
@@ -221,12 +221,12 @@ static void upload_resources(rmgui_replay_t *g,unsigned map[8],int stale)
             const rmgui_mask_t *m=r->borrowed;
             unsigned char changed[63]; memcpy(changed,m->coverage,sizeof changed);
             if(stale) for(size_t j=0;j<sizeof changed;++j) changed[j]^=255;
-            g->textures[i]=texture(m->width,m->height,1,stale?changed:m->coverage,0);
+            g->store->textures[i]=texture(m->width,m->height,1,stale?changed:m->coverage,0);
         } else {
             const rmgui_fb_t *fb=r->borrowed;
             unsigned char changed[140]; memcpy(changed,fb->pixels,sizeof changed);
             if(stale) for(size_t j=0;j<sizeof changed;++j) changed[j]^=127;
-            g->textures[i]=texture(fb->width,fb->height,4,stale?changed:fb->pixels,0);
+            g->store->textures[i]=texture(fb->width,fb->height,4,stale?changed:fb->pixels,0);
         }
     }
 }
@@ -245,7 +245,7 @@ static void render(rmgui_replay_t *g,int exact,int fault)
     replay_vertex_t vertices[32];
     for(size_t i=0;i<g->draw_count;++i) vertices[i]=g->draws[i].vertex;
     g->instances=sg_make_buffer(&(sg_buffer_desc){.data={vertices,g->draw_count*sizeof vertices[0]}});
-    replay_texture_t root[2]={texture(W,H,4,NULL,1),texture(W,H,4,NULL,1)};
+    rmgui__gpu_texture_t root[2]={texture(W,H,4,NULL,1),texture(W,H,4,NULL,1)};
     unsigned current=0; begin(&root[0],1);
     allocation_guard=1;
     if(!exact) rmgui__replay_backdrop_hooks.consume(g,0,g->draw_count,W,H);
@@ -261,7 +261,7 @@ static void render(rmgui_replay_t *g,int exact,int fault)
     for(int y=0;y<H;++y) memcpy(output+y*W*4,bottom_up+(H-1-y)*W*4,W*4);
     sg_end_pass(); sg_commit(); destroy(&root[0]);destroy(&root[1]);
     sg_destroy_buffer(g->instances); g->instances=(sg_buffer){0};
-    for(size_t i=0;i<stream.resource_count;++i) destroy(&g->textures[i]);
+    for(size_t i=0;i<stream.resource_count;++i) destroy(&g->store->textures[i]);
 }
 static unsigned difference(double *mean)
 {
@@ -390,7 +390,7 @@ static void child_scene(rmgui_target_t *parent,rmgui_target_t *child,int op)
     transform.filter=RMGUI_LAYER_FILTER_NEAREST;
     CHECK(rmgui_layer_composite_to(parent,child,(rmgui_rect_t){17,13,64,48},all,&transform,NULL)==0);
 }
-static void nested(rmgui_replay_t *replay,replay_texture_t *input,replay_texture_t *host)
+static void nested(rmgui_replay_t *replay,rmgui__gpu_texture_t *input,rmgui__gpu_texture_t *host)
 {
     rmgui_draw_command_t child_commands[8];rmgui_draw_resource_t child_resources[8];
     union { max_align_t align;unsigned char bytes[8192]; } child_payload;
@@ -433,7 +433,7 @@ static void integrated(void)
     rmgui_replay_t *replay=NULL;
     CHECK(rmgui_replay_create(&replay,&desc)==RMGUI_REPLAY_OK);
     unsigned char seed[BYTES];initial(seed);
-    replay_texture_t input=texture(W,H,4,seed,0),host=texture(W,H,4,NULL,1);
+    rmgui__gpu_texture_t input=texture(W,H,4,seed,0),host=texture(W,H,4,NULL,1);
     const rmgui_replay_prepare_desc_t frame={.width=W,.height=H,.initial=input.image,
         .initial_view=input.view,.exact_blend=1};
     for(int op=30;op<=35;++op) for(int opaque=0;opaque<=1;++opaque) for(int mode=0;mode<=1;++mode) {
@@ -491,12 +491,13 @@ int main(void)
     wrap_arithmetic();
     context_open();sg_setup(&(sg_desc){.logger.func=logger,.uniform_buffer_size=4*1024*1024,
         .image_pool_size=512,.view_pool_size=1024});CHECK(sg_isvalid());
+    rmgui__gpu_store_t store={0};
     rmgui_replay_t g={.desc={.instances=32,.resource_width=W,.resource_height=H},
-        .width=W,.height=H,.y_sign=1,.damage=all};
-    g.draws=calloc(32,sizeof *g.draws);g.textures=calloc(8,sizeof *g.textures);CHECK(g.draws&&g.textures);
+        .width=W,.height=H,.y_sign=1,.damage=all,.store=&store};
+    g.draws=calloc(32,sizeof *g.draws);store.textures=calloc(8,sizeof *store.textures);CHECK(g.draws&&store.textures);
     void *state=calloc(1,rmgui__replay_backdrop_hooks.state_bytes);CHECK(state);
     for(int i=30;i<=35;++i)g.family_state[i]=state;
-    const unsigned char white[]={255,255,255,255};g.white=texture(1,1,4,white,0);
+    const unsigned char white[]={255,255,255,255};store.white=texture(1,1,4,white,0);
     g.samplers[0]=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_NEAREST,.mag_filter=SG_FILTER_NEAREST});
     CHECK(rmgui__replay_backdrop_hooks.create(&g,state)==RMGUI_REPLAY_OK);
     printf("BOUND item_bytes=%zu family_bytes=%zu effect_uniform_bytes=%zu corner_bytes=48\n",
@@ -526,7 +527,7 @@ int main(void)
     integrated();
     refusals(&g);
     CHECK(allocation_guard==0);
-    rmgui__replay_backdrop_hooks.release(&g,state);free(state);free(g.draws);free(g.textures);
-    destroy(&g.white);sg_destroy_sampler(g.samplers[0]);CHECK(errors==0);sg_shutdown();context_close();
+    rmgui__replay_backdrop_hooks.release(&g,state);free(state);free(g.draws);free(store.textures);
+    destroy(&store.white);sg_destroy_sampler(g.samplers[0]);CHECK(errors==0);sg_shutdown();context_close();
     puts("PASS backdrop GPU parity and negative controls");return 0;
 }

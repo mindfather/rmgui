@@ -42,7 +42,7 @@ else
     set -- "$@" -DRMGUI_LAYER_SHADOW_STANDALONE \
         rmgui/gpu/gpu_replay_fx_layer_shadow.c \
         rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_encode.c \
-        rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_atlas.c
+        rmgui/gpu/gpu_replay_backend.c rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c
 fi
 set -- "$@" "$libraries/librmgui.a" "$libraries/libckdl.a" -lm \
     -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \

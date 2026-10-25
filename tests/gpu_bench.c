@@ -1963,8 +1963,8 @@ static void batch_attribute_record(batch_timer_record_t *record)
         record->attachment == destination->root[1].attachment.id) return;
     for (size_t i = 0; i < batch_replay->draw_count; ++i) {
         const replay_draw_t *draw = &batch_replay->draws[i];
-        if (draw->opcode == RMGUI_CMD_CAPTURE && draw->texture < batch_replay->texture_count &&
-            batch_replay->textures[draw->texture].attachment.id == record->attachment) {
+        if (draw->opcode == RMGUI_CMD_CAPTURE && draw->texture < batch_replay->store->texture_count &&
+            batch_replay->store->textures[draw->texture].attachment.id == record->attachment) {
             record->opcode = RMGUI_CMD_CAPTURE;
             break;
         }

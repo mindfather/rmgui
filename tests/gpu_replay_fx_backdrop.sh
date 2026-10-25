@@ -5,7 +5,7 @@ case ${1-} in
     *) echo 'usage: gpu_replay_fx_backdrop.sh --native|--gles3|--webgl2 <library-directory>' >&2; exit 2 ;;
 esac
 [ "$#" -eq 2 ] || exit 2
-sources='rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c rmgui/gpu/gpu_replay_atlas.c rmgui/gpu/gpu_replay_fx_destread.c rmgui/gpu/gpu_replay_fx_destread_hooks.c'
+sources='rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c rmgui/gpu/gpu_replay_fx_destread.c rmgui/gpu/gpu_replay_fx_destread_hooks.c'
 mkdir -p /tmp/gpu-integ
 work=$(mktemp -d /tmp/gpu-integ/backdrop.XXXXXX)
 trap 'rm -rf "$work"' 0

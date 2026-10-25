@@ -1,4 +1,4 @@
-#include "gpu_replay_internal.h"
+#include "native_resources.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +31,7 @@ typedef struct {
 } atlas_slot_t;
 typedef struct { uint64_t age; uint32_t slot; } atlas_order_t;
 
-struct replay_atlas {
+struct rmgui__gpu_atlas {
     atlas_slot_t *slots;
     uint32_t *table, *free_slots;
     atlas_order_t *order;
@@ -41,9 +41,9 @@ struct replay_atlas {
     int width, height, valid, changed;
 };
 
-struct replay_atlas *rmgui__replay_atlas_create(const rmgui_replay_desc_t *d)
+struct rmgui__gpu_atlas *rmgui__gpu_atlas_create(const rmgui_replay_desc_t *d)
 {
-    struct replay_atlas *a = calloc(1, sizeof *a);
+    struct rmgui__gpu_atlas *a = calloc(1, sizeof *a);
     if (!a) return NULL;
     size_t table = 2;
     while (table < 2 * d->glyphs) table *= 2;
@@ -65,9 +65,9 @@ struct replay_atlas *rmgui__replay_atlas_create(const rmgui_replay_desc_t *d)
     return a;
 }
 
-void rmgui__replay_atlas_destroy(rmgui_replay_t *g)
+void rmgui__gpu_atlas_destroy(rmgui__gpu_store_t *g)
 {
-    struct replay_atlas *a = g->atlas_index;
+    struct rmgui__gpu_atlas *a = g->atlas_index;
     if (!a) return;
     free(a->slots); free(a->table); free(a->free_slots); free(a->order);
     free(a->shelves); free(a);
@@ -76,7 +76,7 @@ void rmgui__replay_atlas_destroy(rmgui_replay_t *g)
 
 /* ---- lookup: linear probing, backward-shift delete ---- */
 
-static size_t key_home(const struct replay_atlas *a, uint64_t identity, int glyph,
+static size_t key_home(const struct rmgui__gpu_atlas *a, uint64_t identity, int glyph,
     int size, int width, int height, uint64_t hash)
 {
     uint64_t k = hash ^ identity * UINT64_C(0x9E3779B97F4A7C15) ^
@@ -88,12 +88,12 @@ static size_t key_home(const struct replay_atlas *a, uint64_t identity, int glyp
     return (size_t)k & a->table_mask;
 }
 
-static size_t entry_home(const struct replay_atlas *a, const replay_glyph_t *e)
+static size_t entry_home(const struct rmgui__gpu_atlas *a, const rmgui__gpu_glyph_t *e)
 {
     return key_home(a, e->identity, e->glyph, e->size, e->width, e->height, e->hash);
 }
 
-static int matches(const replay_glyph_t *e, const rmgui_draw_resource_t *r, uint64_t hash)
+static int matches(const rmgui__gpu_glyph_t *e, const rmgui_draw_resource_t *r, uint64_t hash)
 {
     return e->occupied && e->identity == r->identity && e->glyph == r->glyph &&
         e->size == r->pixel_size && e->width == r->width && e->height == r->height &&
@@ -102,7 +102,7 @@ static int matches(const replay_glyph_t *e, const rmgui_draw_resource_t *r, uint
 
 /* The table holds at most glyphs < table_mask+1 entries, so every probe
  * sequence meets an empty entry. */
-static uint32_t lookup(const rmgui_replay_t *g, const struct replay_atlas *a,
+static uint32_t lookup(const rmgui__gpu_store_t *g, const struct rmgui__gpu_atlas *a,
     const rmgui_draw_resource_t *r, uint64_t hash)
 {
     size_t at = key_home(a, r->identity, r->glyph, r->pixel_size, r->width, r->height, hash);
@@ -114,7 +114,7 @@ static uint32_t lookup(const rmgui_replay_t *g, const struct replay_atlas *a,
     return NONE;
 }
 
-static void table_insert(const rmgui_replay_t *g, struct replay_atlas *a, uint32_t slot)
+static void table_insert(const rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t slot)
 {
     size_t at = entry_home(a, &g->glyphs[slot]);
     for (size_t probe = 0; probe <= a->table_mask && a->table[at] != NONE; ++probe)
@@ -122,7 +122,7 @@ static void table_insert(const rmgui_replay_t *g, struct replay_atlas *a, uint32
     a->table[at] = slot;
 }
 
-static void table_remove(const rmgui_replay_t *g, struct replay_atlas *a, uint32_t slot)
+static void table_remove(const rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t slot)
 {
     size_t hole = entry_home(a, &g->glyphs[slot]), probe = 0;
     for (; probe <= a->table_mask && a->table[hole] != slot; ++probe)
@@ -142,7 +142,7 @@ static void table_remove(const rmgui_replay_t *g, struct replay_atlas *a, uint32
 
 /* ---- recency: oldest .. newest; pinned glyphs are always the newest ---- */
 
-static void recency_unlink(struct replay_atlas *a, uint32_t slot)
+static void recency_unlink(struct rmgui__gpu_atlas *a, uint32_t slot)
 {
     atlas_slot_t *s = &a->slots[slot];
     if (s->older != NONE) a->slots[s->older].newer = s->newer; else a->oldest = s->newer;
@@ -150,7 +150,7 @@ static void recency_unlink(struct replay_atlas *a, uint32_t slot)
     s->older = s->newer = NONE;
 }
 
-static void recency_append(struct replay_atlas *a, uint32_t slot)
+static void recency_append(struct rmgui__gpu_atlas *a, uint32_t slot)
 {
     atlas_slot_t *s = &a->slots[slot];
     s->older = a->newest;
@@ -161,7 +161,7 @@ static void recency_append(struct replay_atlas *a, uint32_t slot)
 
 /* ---- shelves ---- */
 
-static size_t shelf_at(const struct replay_atlas *a, int y)
+static size_t shelf_at(const struct rmgui__gpu_atlas *a, int y)
 {
     size_t lo = 0, hi = a->shelf_count;
     while (lo < hi) {
@@ -171,7 +171,7 @@ static size_t shelf_at(const struct replay_atlas *a, int y)
     return lo;
 }
 
-static void shelf_refresh(struct replay_atlas *a, atlas_shelf_t *shelf)
+static void shelf_refresh(struct rmgui__gpu_atlas *a, atlas_shelf_t *shelf)
 {
     int right = 0, gap = 0;
     for (uint32_t i = shelf->first; i != NONE; i = a->slots[i].next) {
@@ -182,7 +182,7 @@ static void shelf_refresh(struct replay_atlas *a, atlas_shelf_t *shelf)
     shelf->gap = a->width - right > gap ? a->width - right : gap;
 }
 
-static int shelf_open(struct replay_atlas *a, size_t index, int y, int height)
+static int shelf_open(struct rmgui__gpu_atlas *a, size_t index, int y, int height)
 {
     if (a->shelf_count == a->shelf_capacity) return 0;
     memmove(&a->shelves[index + 1], &a->shelves[index],
@@ -193,7 +193,7 @@ static int shelf_open(struct replay_atlas *a, size_t index, int y, int height)
 }
 
 /* Link slot (rect.x set) into shelf order by x. */
-static void shelf_link(struct replay_atlas *a, atlas_shelf_t *shelf, uint32_t slot)
+static void shelf_link(struct rmgui__gpu_atlas *a, atlas_shelf_t *shelf, uint32_t slot)
 {
     atlas_slot_t *s = &a->slots[slot];
     uint32_t before = NONE, after = shelf->first;
@@ -207,7 +207,7 @@ static void shelf_link(struct replay_atlas *a, atlas_shelf_t *shelf, uint32_t sl
     if (after != NONE) a->slots[after].previous = slot;
 }
 
-static void shelf_release(struct replay_atlas *a, uint32_t slot)
+static void shelf_release(struct rmgui__gpu_atlas *a, uint32_t slot)
 {
     atlas_slot_t *s = &a->slots[slot];
     if (!s->rect.height) return;
@@ -226,7 +226,7 @@ static void shelf_release(struct replay_atlas *a, uint32_t slot)
 }
 
 /* Place slot at the first free run of shelf index wide enough for width. */
-static void shelf_place(struct replay_atlas *a, size_t index, uint32_t slot,
+static void shelf_place(struct rmgui__gpu_atlas *a, size_t index, uint32_t slot,
     int width, int height)
 {
     atlas_shelf_t *shelf = &a->shelves[index];
@@ -240,7 +240,7 @@ static void shelf_place(struct replay_atlas *a, size_t index, uint32_t slot,
     shelf_refresh(a, shelf);
 }
 
-static int allocate(struct replay_atlas *a, uint32_t slot, int width, int height)
+static int allocate(struct rmgui__gpu_atlas *a, uint32_t slot, int width, int height)
 {
     size_t best = NONE;
     int best_waste = 0;
@@ -258,6 +258,7 @@ static int allocate(struct replay_atlas *a, uint32_t slot, int width, int height
     }
     int rounded = height <= a->height - 3 ? (height + 3) & ~3 : height, top = 0;
     for (size_t i = 0; i <= a->shelf_count; ++i) {
+
         int room = (i < a->shelf_count ? a->shelves[i].y : a->height) - top;
         if (room >= height && shelf_open(a, i, top, rounded < room ? rounded : room)) {
             shelf_place(a, i, slot, width, height);
@@ -281,15 +282,38 @@ static int allocate(struct replay_atlas *a, uint32_t slot, int width, int height
 
 /* ---- index lifecycle ---- */
 
-static int older_first(const void *left, const void *right)
+static int older_first(const atlas_order_t *a, const atlas_order_t *b)
 {
-    const atlas_order_t *a = left, *b = right;
-    if (a->age != b->age) return a->age < b->age ? -1 : 1;
-    return a->slot < b->slot ? -1 : a->slot > b->slot;
+    return a->age<b->age || (a->age==b->age && a->slot<b->slot);
+}
+
+static void order_sift(atlas_order_t *order, size_t root, size_t count)
+{
+    while (root<count/2) {
+        size_t child=2*root+1;
+        if (child+1<count && older_first(&order[child],&order[child+1])) ++child;
+        if (!older_first(&order[root],&order[child])) break;
+        atlas_order_t swap=order[root];
+        order[root]=order[child];
+        order[child]=swap;
+        root=child;
+    }
+}
+
+/* In-place heapsort keeps atlas rebuilds independent of libc sort allocation. */
+static void order_sort(atlas_order_t *order, size_t count)
+{
+    for (size_t root=count/2;root>0;--root) order_sift(order,root-1,count);
+    for (size_t end=count;end>1;--end) {
+        atlas_order_t swap=order[0];
+        order[0]=order[end-1];
+        order[end-1]=swap;
+        order_sift(order,0,end-1);
+    }
 }
 
 /* Adopt an existing placement; shelves are keyed by their top row. */
-static void shelf_adopt(struct replay_atlas *a, uint32_t slot, atlas_rect_t rect)
+static void shelf_adopt(struct rmgui__gpu_atlas *a, uint32_t slot, atlas_rect_t rect)
 {
     size_t index = shelf_at(a, rect.y);
     if ((index == a->shelf_count || a->shelves[index].y != rect.y) &&
@@ -303,7 +327,7 @@ static void shelf_adopt(struct replay_atlas *a, uint32_t slot, atlas_rect_t rect
     shelf_link(a, shelf, slot);
 }
 
-static void rebuild(const rmgui_replay_t *g, struct replay_atlas *a)
+static void rebuild(const rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a)
 {
     memset(a->table, 0xff, (a->table_mask + 1) * sizeof *a->table);
     a->free_count = a->shelf_count = 0;
@@ -316,10 +340,10 @@ static void rebuild(const rmgui_replay_t *g, struct replay_atlas *a)
         else
             a->free_slots[a->free_count++] = (uint32_t)i;
     }
-    qsort(a->order, count, sizeof *a->order, older_first);
+    order_sort(a->order,count);
     for (size_t i = 0; i < count; ++i) {
         uint32_t slot = a->order[i].slot;
-        const replay_glyph_t *e = &g->glyphs[slot];
+        const rmgui__gpu_glyph_t *e = &g->glyphs[slot];
         recency_append(a, slot);
         table_insert(g, a, slot);
         shelf_adopt(a, slot, (atlas_rect_t){e->x - 1, e->y - 1, e->width + 2, e->height + 2});
@@ -329,29 +353,29 @@ static void rebuild(const rmgui_replay_t *g, struct replay_atlas *a)
     a->changed = 0;
 }
 
-static struct replay_atlas *index_of(const rmgui_replay_t *g)
+static struct rmgui__gpu_atlas *index_of(const rmgui__gpu_store_t *g)
 {
-    struct replay_atlas *a = g->atlas_index;
+    struct rmgui__gpu_atlas *a = g->atlas_index;
     if (!a->valid) rebuild(g, a);
     return a;
 }
 
-void rmgui__replay_atlas_restore(rmgui_replay_t *g)
+void rmgui__gpu_atlas_restore(rmgui__gpu_store_t *g)
 {
     if (g->glyphs && g->resident_glyphs)
         memcpy(g->glyphs, g->resident_glyphs, g->desc.glyphs * sizeof *g->glyphs);
-    struct replay_atlas *a = g->atlas_index;
+    struct rmgui__gpu_atlas *a = g->atlas_index;
     if (a && a->changed) a->valid = a->changed = 0;
 }
 
-void rmgui__replay_atlas_commit(rmgui_replay_t *g)
+void rmgui__gpu_atlas_commit(rmgui__gpu_store_t *g)
 {
     g->atlas_index->changed = 0;
 }
 
-static void touch(rmgui_replay_t *g, struct replay_atlas *a, uint32_t slot)
+static void touch(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t slot)
 {
-    replay_glyph_t *e = &g->glyphs[slot];
+    rmgui__gpu_glyph_t *e = &g->glyphs[slot];
     if (!e->pinned) {
         e->pinned = 1;
         recency_unlink(a, slot);
@@ -361,7 +385,7 @@ static void touch(rmgui_replay_t *g, struct replay_atlas *a, uint32_t slot)
     a->changed = 1;
 }
 
-static void evict(rmgui_replay_t *g, struct replay_atlas *a, uint32_t slot)
+static void evict(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a, uint32_t slot)
 {
     table_remove(g, a, slot);
     recency_unlink(a, slot);
@@ -376,7 +400,7 @@ static uint64_t coverage_hash(const rmgui_draw_stream_t *s, const rmgui_draw_res
     return rmgui__target_content_hash(s->payload + r->offset, r->bytes);
 }
 
-static void pin_stream(rmgui_replay_t *g, struct replay_atlas *a,
+static void pin_stream(rmgui__gpu_store_t *g, struct rmgui__gpu_atlas *a,
     const rmgui_draw_stream_t *s, unsigned depth)
 {
     if (depth == 32) return;
@@ -390,30 +414,38 @@ static void pin_stream(rmgui_replay_t *g, struct replay_atlas *a,
     }
 }
 
-void rmgui__replay_atlas_pin(rmgui_replay_t *g, const rmgui_draw_stream_t *s)
+void rmgui__gpu_store_pin(rmgui__gpu_store_t *g, const rmgui_draw_stream_t *s)
 {
+    if (!g || !s) return;
     pin_stream(g, index_of(g), s, 0);
 }
 
 /* Plans validated, tightly packed glyph coverage in working metadata and staging.
  * Returns atlas/size/storage failure without touching resident state or the GPU. */
-rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *g,
+rmgui_replay_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
     const rmgui_draw_stream_t *s, const rmgui_draw_resource_t *r, unsigned *out)
 {
+    if (!g || !s || !r || !out || r->kind!=RMGUI_RESOURCE_GLYPH)
+        return RMGUI_REPLAY_ARGS;
+    if (!r->bytes) {
+        *out=RMGUI_GPU_SLOT_INVALID;
+        return RMGUI_REPLAY_OK;
+    }
     if ((int64_t)r->width + 2 > g->desc.atlas_width ||
         (int64_t)r->height + 2 > g->desc.atlas_height)
-        return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_GLYPH_TOO_LARGE);
-    struct replay_atlas *a = index_of(g);
+        return rmgui__gpu_store_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_GLYPH_TOO_LARGE);
+    struct rmgui__gpu_atlas *a = index_of(g);
     uint64_t hash = coverage_hash(s, r);
     uint32_t slot = lookup(g, a, r, hash);
     if (slot != NONE) {
         touch(g, a, slot);
+        ++g->glyph_hits;
         *out = 0x80000000u | slot;
         return RMGUI_REPLAY_OK;
     }
     if (!a->free_count) {
         if (a->oldest == NONE || g->glyphs[a->oldest].pinned)
-            return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_STORAGE_EXHAUSTED);
+            return rmgui__gpu_store_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_STORAGE_EXHAUSTED);
         evict(g, a, a->oldest);
     }
     slot = a->free_slots[--a->free_count];
@@ -422,22 +454,22 @@ rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *g,
     while (!allocate(a, slot, width, height)) {
         if (a->oldest == NONE || g->glyphs[a->oldest].pinned) {
             a->free_slots[a->free_count++] = slot;
-            return rmgui__replay_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_ATLAS_FULL);
+            return rmgui__gpu_store_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_ATLAS_FULL);
         }
         evict(g, a, a->oldest);
     }
     const atlas_rect_t place = a->slots[slot].rect;
-    rmgui_replay_result_t status = rmgui__replay_stage(g, 1, place.x, place.y, width, height, 1, NULL);
+    rmgui_replay_result_t status = rmgui__gpu_store_stage(g, 1, place.x, place.y, width, height, 1, NULL);
     if (status != RMGUI_REPLAY_OK) {
         shelf_release(a, slot);
         a->free_slots[a->free_count++] = slot;
         return status;
     }
-    const replay_upload_t *upload = &g->uploads[g->upload_count - 1];
+    const rmgui__gpu_upload_t *upload = &g->uploads[g->upload_count - 1];
     for (int row = 0; row < r->height; ++row)
         memcpy(g->upload + upload->offset + (size_t)(row + 1) * upload->pitch + 1,
             s->payload + r->offset + (size_t)row * (size_t)r->width, (size_t)r->width);
-    g->glyphs[slot] = (replay_glyph_t){
+    g->glyphs[slot] = (rmgui__gpu_glyph_t){
         .identity = r->identity, .hash = hash, .age = g->atlas_age + 1,
         .glyph = r->glyph, .size = r->pixel_size,
         .width = r->width, .height = r->height,
@@ -446,6 +478,7 @@ rmgui_replay_result_t rmgui__replay_atlas_glyph(rmgui_replay_t *g,
     table_insert(g, a, slot);
     recency_append(a, slot);
     g->glyph_upload_bytes += r->bytes;
+    ++g->glyph_misses;
     *out = 0x80000000u | slot;
     return RMGUI_REPLAY_OK;
 }

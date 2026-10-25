@@ -245,8 +245,8 @@ static void draw(rmgui_replay_t *g,size_t index,size_t instances,int width,int h
         rmgui_color_t c=item->palette->colors[i];
         uniforms->palette[i]=(uint32_t)c.r|((uint32_t)c.g<<8)|((uint32_t)c.b<<16)|((uint32_t)c.a<<24);
     }
-    replay_texture_t *src=item->source==UINT_MAX?&g->white:&g->textures[item->source];
-    replay_texture_t *mask=item->mask==UINT_MAX?&g->white:&g->textures[item->mask];
+    rmgui__gpu_texture_t *src=item->source==UINT_MAX?&g->store->white:&g->store->textures[item->source];
+    rmgui__gpu_texture_t *mask=item->mask==UINT_MAX?&g->store->white:&g->store->textures[item->mask];
     uniforms->effect.source_size[0]=src->width; uniforms->effect.source_size[1]=src->height;
     uniforms->effect.source_size[2]=mask->width; uniforms->effect.source_size[3]=mask->height;
     uniforms->effect.argument1[0]=destination.id!=0;
@@ -262,7 +262,7 @@ static void draw(rmgui_replay_t *g,size_t index,size_t instances,int width,int h
     sg_apply_pipeline(f->pipeline[destination.id?REPLAY_REPLACE:item->blend]);
     sg_bindings bindings={.vertex_buffers={f->corners,g->instances},
         .vertex_buffer_offsets[1]=(int)(index*sizeof(replay_vertex_t)),
-        .views={src->view,mask->view,destination.id?destination:g->white.view},.samplers[0]=g->samplers[0]};
+        .views={src->view,mask->view,destination.id?destination:g->store->white.view},.samplers[0]=g->samplers[0]};
     sg_apply_bindings(&bindings);
     sg_apply_uniforms(0,&(sg_range){&geometry,sizeof geometry});
     sg_apply_uniforms(1,&(sg_range){uniforms,sizeof *uniforms});

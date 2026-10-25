@@ -5,7 +5,7 @@ mkdir -p /tmp/gpu-integ
 work=$(mktemp -d /tmp/gpu-integ/destread.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 package=${2-build/native}
-sources='rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c rmgui/gpu/gpu_replay_atlas.c rmgui/gpu/gpu_replay_fx_destread_hooks.c'
+sources='rmgui/gpu/gpu_replay.c rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c rmgui/gpu/gpu_replay_fx_destread_hooks.c'
 case $mode in
 native|gles)
     test -f "$package/librmgui.a"

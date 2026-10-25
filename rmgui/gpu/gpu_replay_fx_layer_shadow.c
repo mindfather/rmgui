@@ -118,13 +118,13 @@ static rmgui_replay_result_t plan(rmgui_replay_t *g, const rmgui_draw_stream_t *
     unsigned texture=map[c->resource];
     if (resource->kind!=RMGUI_RESOURCE_SUBSTREAM || !resource->borrowed ||
         resource->width<c->rect.w || resource->height<c->rect.h ||
-        (c->flags==0 && (texture>=g->texture_count || g->textures[texture].channels!=4)))
+        (c->flags==0 && (texture>=g->store->texture_count || g->store->textures[texture].channels!=4)))
         return RMGUI_REPLAY_INVALID;
     shadow_state_t *state=rmgui__replay_family_state(g,c->op);
     if (!state || sg_query_shader_state(state->shader)!=SG_RESOURCESTATE_VALID ||
         sg_query_pipeline_state(state->over)!=SG_RESOURCESTATE_VALID ||
         sg_query_pipeline_state(state->add)!=SG_RESOURCESTATE_VALID ||
-        (c->flags==0 && sg_query_view_state(g->textures[texture].view)!=SG_RESOURCESTATE_VALID))
+        (c->flags==0 && sg_query_view_state(g->store->textures[texture].view)!=SG_RESOURCESTATE_VALID))
         return RMGUI_REPLAY_BACKEND;
     if (t->opacity==0) return RMGUI_REPLAY_OK;
     rmgui_rect_t clip=rmgui_rect_intersect(c->clip,g->damage);
@@ -185,7 +185,7 @@ static void consume(rmgui_replay_t *g, size_t first, size_t count, int width, in
         const shadow_map_t *m=&p->map;
         const rmgui_layer_shadow_t *h=&p->args.shadow;
         const rmgui_layer_transform_t *t=&p->args.transform;
-        const replay_texture_t *texture=&g->textures[p->element ? p->texture : 0];
+        const rmgui__gpu_texture_t *texture=&g->store->textures[p->element ? p->texture : 0];
         int r=h->corner_radius;
         if (r<0) r=0;
         int least=p->map.w-(!p->element ? 6*h->blur_px : 0);

@@ -936,9 +936,10 @@ static void repeat_precision_tests(void)
             (rmgui_color_t){255,255,255,255})==0);
         CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
         CHECK(gpu_record.stream.command_count==1 && gpu_record.stream.resource_count==1);
-        replay_texture_t texture={.width=sheet.width,.height=sheet.height,.channels=4};
+        rmgui__gpu_texture_t texture={.width=sheet.width,.height=sheet.height,.channels=4};
+        rmgui__gpu_store_t store={.textures=&texture,.texture_count=1};
         rmgui_replay_t encoder={.desc={.instances=260},.draws=draws,
-            .textures=&texture,.texture_count=1,.width=rect.w,.height=rect.h,.damage=rect};
+            .store=&store,.width=rect.w,.height=rect.h,.damage=rect};
         CHECK(rmgui__replay_encode(&encoder,&gpu_record.stream,
             &gpu_record.commands[0],map)==RMGUI_REPLAY_OK);
         char name[96];
@@ -1141,7 +1142,7 @@ static int atlas_rectangles_valid(const rmgui_replay_t *r, size_t expected_count
 {
     size_t count = 0;
     for (size_t i = 0; i < r->desc.glyphs; ++i) {
-        const replay_glyph_t *g = &r->resident_glyphs[i];
+        const rmgui__gpu_glyph_t *g = &r->store->resident_glyphs[i];
         if (!g->occupied) continue;
         ++count;
         if (g->x < 1 || g->y < 1 || g->width <= 0 || g->height <= 0 ||
@@ -1151,15 +1152,15 @@ static int atlas_rectangles_valid(const rmgui_replay_t *r, size_t expected_count
         size_t top = (size_t)(g->y - 1) * pitch;
         size_t bottom = (size_t)(g->y + g->height) * pitch;
         for (int x = g->x - 1; x <= g->x + g->width; ++x)
-            if (r->atlas_pixels[top + (size_t)x] ||
-                r->atlas_pixels[bottom + (size_t)x]) return 0;
+            if (r->store->atlas_pixels[top + (size_t)x] ||
+                r->store->atlas_pixels[bottom + (size_t)x]) return 0;
         for (int y = g->y; y < g->y + g->height; ++y) {
             size_t row = (size_t)y * pitch;
-            if (r->atlas_pixels[row + (size_t)(g->x - 1)] ||
-                r->atlas_pixels[row + (size_t)(g->x + g->width)]) return 0;
+            if (r->store->atlas_pixels[row + (size_t)(g->x - 1)] ||
+                r->store->atlas_pixels[row + (size_t)(g->x + g->width)]) return 0;
         }
         for (size_t j = i + 1; j < r->desc.glyphs; ++j) {
-            const replay_glyph_t *other = &r->resident_glyphs[j];
+            const rmgui__gpu_glyph_t *other = &r->store->resident_glyphs[j];
             if (other->occupied && g->x - 1 < other->x + other->width + 1 &&
                 other->x - 1 < g->x + g->width + 1 &&
                 g->y - 1 < other->y + other->height + 1 &&
@@ -1276,9 +1277,9 @@ static void cancelled_glyph_residency(void)
     glyph(&cpu, 0, 19, 17);
     glyph(&gpu, 0, 19, 17);
     result("atlas-cancel/commit-A", compare_records("atlas-cancel/commit-A") == 1);
-    replay_glyph_t resident = single->resident_glyphs[0];
+    rmgui__gpu_glyph_t resident = single->store->resident_glyphs[0];
     unsigned char mirror[32 * 32];
-    memcpy(mirror, single->atlas_pixels, sizeof mirror);
+    memcpy(mirror, single->store->atlas_pixels, sizeof mirror);
     rmgui_replay_stats_t before = rmgui_replay_stats(single);
     size_t draws = traced_draws;
     gpu = reset(&gpu_record, W, H);
@@ -1287,11 +1288,11 @@ static void cancelled_glyph_residency(void)
     CHECK(rmgui_replay_prepare(single, &gpu_record.stream,
         &(rmgui_replay_prepare_desc_t){.width=W,.height=H}) == RMGUI_REPLAY_OK);
     result("atlas-cancel/B-prepared-without-draws",
-        traced_draws == draws && single->glyph_upload_bytes == sizeof glyph_pixels[1]);
+        traced_draws == draws && single->store->glyph_upload_bytes == sizeof glyph_pixels[1]);
     rmgui_replay_cancel(single);
     result("atlas-cancel/resident-metadata-and-mirror-unchanged",
-        memcmp(&resident, &single->resident_glyphs[0], sizeof resident) == 0 &&
-        memcmp(mirror, single->atlas_pixels, sizeof mirror) == 0);
+        memcmp(&resident, &single->store->resident_glyphs[0], sizeof resident) == 0 &&
+        memcmp(mirror, single->store->atlas_pixels, sizeof mirror) == 0);
     result("atlas-cancel/no-committed-counters",
         traced_draws == draws && stats_equal(before, rmgui_replay_stats(single)));
     result("atlas-cancel/source-released", released(&gpu_record, 1));

@@ -435,13 +435,13 @@ static int texture_index(const rmgui_replay_t *r, const rmgui_draw_stream_t *s,
                          int channels)
 {
     if (map == NULL || id >= s->resource_count || (map[id]&0x80000000u) ||
-        map[id] >= r->texture_count || r->textures[map[id]].channels != channels)
+        map[id] >= r->store->texture_count || r->store->textures[map[id]].channels != channels)
         return 0;
     *index = map[id];
     return 1;
 }
 
-static int valid_source(const replay_texture_t *t, rmgui_rect_t src)
+static int valid_source(const rmgui__gpu_texture_t *t, rmgui_rect_t src)
 {
     return src.x >= 0 && src.y >= 0 && src.w > 0 && src.h > 0 &&
         (int64_t)src.x+src.w <= t->width && (int64_t)src.y+src.h <= t->height;
@@ -625,7 +625,7 @@ static rmgui_replay_result_t blit(rmgui_replay_t *r,
     }
     unsigned texture;
     if (!texture_index(r,s,map,c->resource,&texture,4)) return RMGUI_REPLAY_INVALID;
-    const replay_texture_t *t=&r->textures[texture];
+    const rmgui__gpu_texture_t *t=&r->store->textures[texture];
     encode_rect_t dst=wide_rect(c->rect),mask_rect;
     rmgui_rect_t clip={0,0,r->width,r->height};
     rmgui_color_t tint={255,255,255,255};
@@ -723,7 +723,7 @@ static rmgui_replay_result_t composite(rmgui_replay_t *r,
     unsigned texture;
     if (!texture_index(r,s,map,c->resource,&texture,4))
         return RMGUI_REPLAY_INVALID;
-    if (!valid_source(&r->textures[texture],a.src) ||
+    if (!valid_source(&r->store->textures[texture],a.src) ||
         (uint64_t)a.src.w*(uint64_t)a.src.h>((uint64_t)1<<47))
         return RMGUI_REPLAY_OK;
     if (!args.nearest &&
@@ -751,8 +751,8 @@ static rmgui_replay_result_t glyph(rmgui_replay_t *r,
     if (resource->width==0 || resource->height==0) return RMGUI_REPLAY_OK;
     if (map==NULL || !(map[c->resource]&0x80000000u)) return RMGUI_REPLAY_INVALID;
     unsigned slot=map[c->resource]&0x7fffffffu;
-    if (slot>=r->desc.glyphs || r->glyphs==NULL) return RMGUI_REPLAY_INVALID;
-    const replay_glyph_t *entry=&r->glyphs[slot];
+    if (slot>=r->desc.glyphs || r->store->glyphs==NULL) return RMGUI_REPLAY_INVALID;
+    const rmgui__gpu_glyph_t *entry=&r->store->glyphs[slot];
     if (!entry->occupied || entry->width!=resource->width ||
         entry->height!=resource->height || entry->x<1 || entry->y<1 ||
         (int64_t)entry->x+entry->width>=r->desc.atlas_width ||

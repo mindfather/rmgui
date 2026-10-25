@@ -30,9 +30,9 @@ enum { REPLAY_ATLAS_TEXTURE = 1, ATLAS_VIEW_SLOT = 3 };
 typedef struct { float target[4]; } vertex_params_t;
 typedef struct { float image_info[4], mask_info[4], atlas_info[4]; } fragment_params_t;
 
-static const replay_texture_t *draw_texture(const rmgui_replay_t *r, unsigned index)
+static const rmgui__gpu_texture_t *draw_texture(const rmgui_replay_t *r, unsigned index)
 {
-    return &r->textures[index];
+    return &r->store->textures[index];
 }
 
 static int backend_valid(const rmgui_replay_t *r)
@@ -160,8 +160,8 @@ rmgui_replay_result_t rmgui__replay_backend_create(rmgui_replay_t *r)
 
 static int texture_valid(const rmgui_replay_t *r, unsigned index)
 {
-    if (index>=r->texture_count) return 0;
-    const replay_texture_t *t=draw_texture(r,index);
+    if (index>=r->store->texture_count) return 0;
+    const rmgui__gpu_texture_t *t=draw_texture(r,index);
     return t->width>0 && t->height>0 &&
         sg_query_view_state(t->view)==SG_RESOURCESTATE_VALID &&
         sg_query_image_state(t->image)==SG_RESOURCESTATE_VALID;
@@ -383,16 +383,16 @@ static int run_accepts(run_t *run, const replay_draw_t *d)
     return 1;
 }
 
-static float flip_height(const replay_texture_t *t)
+static float flip_height(const rmgui__gpu_texture_t *t)
 {
     return t->v_up ? (float)t->allocated_height : 0.0f;
 }
 
 static fragment_params_t fragment_params(const rmgui_replay_t *r, const run_t *run)
 {
-    const replay_texture_t *image=draw_texture(r,run->texture==UINT_MAX ? 0 : run->texture);
-    const replay_texture_t *mask=draw_texture(r,run->mask==UINT_MAX ? 0 : run->mask);
-    const replay_texture_t *atlas=draw_texture(r,REPLAY_ATLAS_TEXTURE);
+    const rmgui__gpu_texture_t *image=draw_texture(r,run->texture==UINT_MAX ? 0 : run->texture);
+    const rmgui__gpu_texture_t *mask=draw_texture(r,run->mask==UINT_MAX ? 0 : run->mask);
+    const rmgui__gpu_texture_t *atlas=draw_texture(r,REPLAY_ATLAS_TEXTURE);
     return (fragment_params_t){
         {(float)image->width,(float)image->height,flip_height(image),(float)run->blend},
         {(float)mask->width,(float)mask->height,flip_height(mask),
@@ -439,8 +439,8 @@ void rmgui__replay_backend_draw(rmgui_replay_t *r, size_t first, size_t count,
             sg_apply_uniforms(FRAGMENT_PARAMS_SLOT,&(sg_range){&fragment,sizeof fragment});
             applied=fragment; ++r->pending_state_changes;
         }
-        const replay_texture_t *image=draw_texture(r,run.texture==UINT_MAX ? 0 : run.texture);
-        const replay_texture_t *mask=draw_texture(r,run.mask==UINT_MAX ? 0 : run.mask);
+        const rmgui__gpu_texture_t *image=draw_texture(r,run.texture==UINT_MAX ? 0 : run.texture);
+        const rmgui__gpu_texture_t *mask=draw_texture(r,run.mask==UINT_MAX ? 0 : run.mask);
         sg_bindings bindings={
             .vertex_buffers={[0]=r->corners,[1]=r->instances},
             .vertex_buffer_offsets[1]=(int)(i*sizeof(replay_vertex_t)),
