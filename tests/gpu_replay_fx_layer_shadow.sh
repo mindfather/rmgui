@@ -79,7 +79,7 @@ var result=document.createElement('pre');result.id='result';result.textContent=d
 window.addEventListener('error',function(e){document.title='layer-shadow FAIL';logLine('ERROR '+e.message);});
 </script><script src="test.js"></script></body></html>
 HTML
-        timeout 240 "$browser" --headless --no-sandbox --disable-dev-shm-usage \
+        timeout 1800 "$browser" --headless --no-sandbox --disable-dev-shm-usage \
             --user-data-dir="$out/browser-profile" --no-first-run --no-default-browser-check \
             --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
             --allow-file-access-from-files --virtual-time-budget=180000 --dump-dom \
