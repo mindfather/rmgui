@@ -1104,12 +1104,6 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
         rmgui_rect_t shadow;
         if (cell.w <= 0)
             continue;
-        if (desktop_is_taskbar())
-            (void)showcase_skin_paint(RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
-                                      RMGUI_SKIN_PART_FACE,
-                                      (slot_window[i] == active ? RMGUI_STYLE_STATE_SELECTED : 0) |
-                                      (desktop_taskbar_hover() == slot_window[i] + 1 ? RMGUI_STYLE_STATE_HOVER : 0),
-                                      cell, clip);
         if (desktop_is_taskbar()) {
             int id = slot_window[i];
             if (cell.w > cell.h) {

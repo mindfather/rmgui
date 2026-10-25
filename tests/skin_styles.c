@@ -1080,20 +1080,91 @@ static int pairing(void)
         }
     return errors != 0;
 }
+static int taskbar_unplated(void)
+{
+    int s, scheme;
+    for (s = -1; s < STYLES; ++s)
+        for (scheme = 0; scheme < 4; ++scheme) {
+            const char *skin = s < 0 ? "none" : styles[s];
+            rmgui_fb_t expected = {0};
+            rmgui_style_resolved_t rs;
+            rmgui_desktop_style_resolved_t shell;
+            rmgui_rect_t bar, desktop;
+            const char *line;
+            int i, meshes = 0;
+            if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
+            require(rmgui_showcase_select_page(23) == 0 &&
+                    rmgui_showcase_select_scheme(schemes[scheme]) == 0 &&
+                    rmgui_showcase_select_skin(skin) == 0 &&
+                    rmgui_showcase_frame() == 0 && settings_view(0) == 0,
+                    skin, "unplated taskbar setup failed");
+            rmgui_showcase_pointer_leave();
+            (void)rmgui_showcase_advance(2000);
+            rmgui_showcase_mesh_presenter(1);
+            require(rmgui_showcase_repaint() == 0, skin, "presenter repaint failed");
+            line = strstr(rmgui_showcase_desktop_line(0), "taskbar=");
+            if (line == NULL || sscanf(line, "taskbar=%d,%d,%d,%d",
+                    &bar.x, &bar.y, &bar.w, &bar.h) != 4) return 1;
+            line = strstr(rmgui_showcase_desktop_line(0), "desktop=");
+            if (line == NULL || sscanf(line, "desktop=%d,%d,%d,%d",
+                    &desktop.x, &desktop.y, &desktop.w, &desktop.h) != 4) return 1;
+            if (rmgui_fb_alloc(&expected, WIDTH, HEIGHT) != 0 ||
+                resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
+                rmgui_style_resolve_desktop(&g.style, 100, &shell) != 0) return 1;
+            if (rmgui_skin_paint(&expected, &rs, RMGUI_SKIN_TARGET_BACKDROP,
+                    RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL, desktop, desktop,
+                    rs.skin_origin_x, rs.skin_origin_y) != 1) {
+                rmgui_color_t background = shell.background;
+                background.a = 255;
+                rmgui_draw_fill_rect(&expected, desktop, background);
+            }
+            if (rmgui_skin_paint(&expected, &rs, RMGUI_SKIN_TARGET_WINDOW,
+                    RMGUI_SKIN_PART_TITLE, RMGUI_STYLE_STATE_NORMAL, bar, bar,
+                    rs.skin_origin_x, rs.skin_origin_y) != 1) {
+                rmgui_draw_vgrad_stop_t stops[] = {
+                    {0, shell.taskbar_highlight}, {1, shell.taskbar_top},
+                    {bar.h / 2, shell.taskbar_middle}, {bar.h - 1, shell.taskbar_bottom}
+                };
+                rmgui_draw_vgrad(&expected, bar, stops, 4);
+            }
+            for (i = 0; i < rmgui_showcase_mesh_item_count(); ++i) {
+                rmgui_showcase_mesh_item_t item;
+                int x, y, different = 0;
+                require(rmgui_showcase_mesh_item(i, &item) == 0, skin, "missing insertion");
+                if (item.icon == 0) continue;
+                ++meshes;
+                for (y = 0; y < item.rect.h; ++y)
+                    for (x = 0; x < item.rect.w; ++x)
+                        if (memcmp(pixel(item.underlay, x, y),
+                                   pixel(&expected, item.rect.x + x, item.rect.y + y), 4) != 0)
+                            ++different;
+                require(different == 0, skin, "mesh underlay contains pixels other than taskbar band");
+                printf("UNPLATED skin=%s scheme=%s icon=%d pixels=%d different=%d\n",
+                       skin, schemes[scheme], item.icon, item.rect.w * item.rect.h, different);
+            }
+            require(meshes == 4, skin, "unplated check did not observe all four mesh slots");
+            rmgui_fb_free(&expected);
+            rmgui_showcase_shutdown();
+        }
+    return errors != 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 1) {
         if (mkdir("/tmp/SkinStyles", 0700) != 0 && errno != EEXIST) return 1;
         if (art("/tmp/SkinStyles") != 0) return 1;
         if (pairing() != 0) return 1;
+        if (taskbar_unplated() != 0) return 1;
         return coverage("/tmp/SkinStyles");
     }
     if (argc == 2 && strcmp(argv[1], "inventory") == 0) return inventory();
     if (argc == 2 && strcmp(argv[1], "pairing") == 0) return pairing();
+    if (argc == 2 && strcmp(argv[1], "taskbar") == 0) return taskbar_unplated();
     if (argc == 3 && strcmp(argv[1], "art") == 0) return art(argv[2]);
     if (argc == 3 && strcmp(argv[1], "coverage") == 0) return coverage(argv[2]);
     if (argc == 6 && strcmp(argv[1], "baseline") == 0)
         return baseline(argv[2], argv[3], argv[4], argv[5]);
-    fprintf(stderr, "usage: %s [art|coverage OUT] | inventory | pairing | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
+    fprintf(stderr, "usage: %s [art|coverage OUT] | inventory | pairing | taskbar | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
     return 2;
 }

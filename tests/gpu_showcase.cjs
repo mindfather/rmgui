@@ -29,6 +29,7 @@ const requiredFeatures = [...labels.map(label=>'page:'+label),
   'presentation:resize-DPR','host:hotspot-script',
   'taskbar:orb-ink-motion',
   'taskbar:vista-orb-geometry','taskbar:vista-orb-priority','taskbar:vista-orb-containment',
+  'taskbar:unplated-skins',
   'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback'];
 const browsers = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -630,6 +631,60 @@ async function main() {
       await each(async page=>{await page.click('taskbar-size-56');await page.call('pointer_leave');await page.render(1000);});
       fs.writeFileSync(path.join(work,'vista-orb.json'),JSON.stringify({evidence,contained},null,2)+'\n');
     }
+    async function taskbarSkinsGate() {
+      const skins=['none','bevel-classic','flat-hairline','pixel-retro','experience','lion'];
+      const out='/tmp/FinalIntegrate';
+      fs.mkdirSync(out,{recursive:true});
+      const evidence={cpu:[],gpu:[]};
+      for(const scheme of ['default','catppuccin-latte'])for(const skin of skins) {
+        await each(async page=>{
+          await page.call('reset');
+          await page.textCall('select_scheme',scheme);
+          await page.textCall('select_skin',skin);
+          await page.call('select_page',23);
+          await page.call('pointer_leave');
+          await page.render(2000);
+        });
+        const label=`TASKBAR-${scheme}-${skin}`,state={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
+        same(state.cpu.receipt,state.gpu.receipt,`${label} byte-identical core receipts`);
+        same(state.cpu.receipt.rmgui_showcase_skin_name,skins,`${label} structural skin choices`);
+        const images={cpu:decodePNG(await cpu.png()),gpu:decodePNG(await gpu.png())};
+        same([images.cpu.width,images.cpu.height],[images.gpu.width,images.gpu.height],`${label} canvas size`);
+        const mask=Buffer.alloc(images.cpu.width*images.cpu.height);
+        for(const region of state.gpu.info.regions)
+          for(let y=region.y;y<region.y+region.h;++y)
+            mask.fill(1,y*images.cpu.width+region.x,y*images.cpu.width+region.x+region.w);
+        for(let p=0;p<mask.length;++p)if(!mask[p])
+          for(let c=0;c<4;++c)check(Math.abs(images.cpu.rgba[p*4+c]-images.gpu.rgba[p*4+c])<=1,
+            `${label} non-mesh chrome differs at pixel ${p}`);
+        check(state.gpu.info.regions.filter(r=>r.kind==='mesh').length===4,`${label} missing mesh slots`);
+        for(const [name,page]of Object.entries(pages)) {
+          const image=images[name];
+          fs.writeFileSync(path.join(out,label+'-'+name+'.png'),await page.screenshot());
+          fs.writeFileSync(path.join(work,label+'-'+name+'.json'),JSON.stringify(state[name].receipt,null,2)+'\n');
+          for(const region of state.gpu.info.regions.filter(r=>r.kind==='mesh')) {
+            const underlay=Buffer.from(region.underlay,'base64');
+            let samples=0;
+            // Upper/left margins exclude mesh silhouettes, badge and active marks.
+            for(let y=0;y<region.h;++y)for(let x=0;x<region.w;++x) {
+              if(x>1&&y>1)continue;
+              const p=((region.y+y)*image.width+region.x+x)*4,local=(y*region.w+x)*4;
+              same([...image.rgba.subarray(p,p+3)],[...underlay.subarray(local,local+3)],
+                `${label} ${name} icon ${region.icon} margin is not bare band`);
+              ++samples;
+            }
+            evidence[name].push({scheme,skin,icon:region.icon,samples});
+          }
+        }
+        console.log(`PASS ${label}: byte-identical receipts; exact non-mesh chrome and bare-band icon margins`);
+      }
+      await each(async page=>{
+        await page.textCall('select_scheme','default');
+        await page.textCall('select_skin','none');
+        await page.render(2000);
+      });
+      record('taskbar:unplated-skins',evidence);
+    }
     async function idleGate(label) {
       await each(async page=>{await page.call('pointer_leave');await page.render(5000);await page.eval('__rmguiShowcase.freeze(false)');});
       await delay(1000);
@@ -710,6 +765,7 @@ async function main() {
         record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'underlay-rejecting bounded ink plus hover pixel changes'});
         await vistaOrbGate();
         await idleGate('TASKBAR');
+        await taskbarSkinsGate();
       }
     }
     await each(async page=>{
