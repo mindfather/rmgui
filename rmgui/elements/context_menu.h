@@ -11,6 +11,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* The menu's actions, in painted order. */
 typedef enum {
@@ -106,5 +107,12 @@ rmgui_input_result_t rmgui_context_menu_input(rmgui_context_menu_t *self,
                                               const rmgui_style_resolved_t *rs,
                                               rmgui_rect_t rect,
                                               const rmgui_input_t *in);
+
+/* Explicit menu destination with CPU geometry and action-state behavior.
+ * RECORD needs prepared action glyphs and immutable sheets; failures latch. */
+void rmgui_context_menu_paint_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *,
+    const rmgui_style_resolved_t [RMGUI_CONTEXT_MENU_ACTION_COUNT],
+    rmgui_rect_t, rmgui_rect_t);
 
 #endif /* RMGUI_CONTEXT_MENU_H */

@@ -47,13 +47,13 @@ static void span_rows(int32_t top_v, int32_t bot_v,
 
 /* Blends `ink` over `r` ∩ `clip`; rmgui_draw_fill_rect refuses empty
  * rects and clips to the fb itself. */
-static void paint_rect(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+static void paint_rect(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                        rmgui_color_t ink)
 {
-    rmgui_draw_fill_rect(fb, rmgui_rect_intersect(r, clip), ink);
+    rmgui_draw_fill_rect_to(fb, rmgui_rect_intersect(r, clip), ink);
 }
 
-void rmgui_chart_candles_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+void rmgui_chart_candles_paint_to(rmgui_target_t *fb, rmgui_rect_t rect,
                                rmgui_rect_t clip,
                                const rmgui_chart_view_t *view,
                                const rmgui_style_resolved_t *rs,
@@ -99,4 +99,13 @@ void rmgui_chart_candles_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
         r.h = (int)(bot - top + 1);
         paint_rect(fb, r, clip, ink);
     }
+}
+
+void rmgui_chart_candles_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+                               rmgui_rect_t clip, const rmgui_chart_view_t *view,
+                               const rmgui_style_resolved_t *rs,
+                               const rmgui_chart_candle_t *candles, size_t count)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_candles_paint_to(&target, rect, clip, view, rs, candles, count);
 }

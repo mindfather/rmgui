@@ -339,7 +339,7 @@ rmgui_size_t rmgui_tab_measure(const rmgui_font_t *font,
     return size;
 }
 
-void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                      const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                      rmgui_rect_t clip, const char *label)
 {
@@ -356,25 +356,25 @@ void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         border = rect.w;
     if (border > rect.h)
         border = rect.h;
-    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_TAB,
+    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_TAB,
                           RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
                           rs->skin_origin_x, rs->skin_origin_y)) {
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
-        rmgui__paint_rule(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
-        rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
-                          bound, rs->border);
+        rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
+        rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
+        rmgui__paint_rule_to(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
+        rmgui__paint_rule_to(fb, rect.x + rect.w - border, rect.y, border, rect.h,
+                             bound, rs->border);
         if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
-            rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
-                              bound, rs->border);
+            rmgui__paint_rule_to(fb, rect.x, rect.y + rect.h - border, rect.w, border,
+                                 bound, rs->border);
     }
     if (label != NULL)
-        rmgui_paint_text(fb, font, rect, clip, rect.x + rs->padding_x,
-                         rect.y + rs->padding_y, label, strlen(label), rs->font_px,
-                         rs->text);
+        rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
+                            rect.y + rs->padding_y, label, strlen(label), rs->font_px,
+                            rs->text);
 }
 
-void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+void rmgui_tab_paint_shelf_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                            rmgui_rect_t strip, rmgui_rect_t clip,
                            rmgui_rect_t selected)
 {
@@ -397,15 +397,31 @@ void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if (gap_right < strip.x)
         gap_right = strip.x;
     if (gap_left > strip.x &&
-        !rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+        !rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
             rs->states, (rmgui_rect_t){strip.x, y, gap_left - strip.x, border},
             clip, rs->skin_origin_x, rs->skin_origin_y))
-        rmgui__paint_rule(fb, strip.x, y, gap_left - strip.x, border, clip,
-                          rs->border);
+        rmgui__paint_rule_to(fb, strip.x, y, gap_left - strip.x, border, clip,
+                             rs->border);
     if (gap_right < right &&
-        !rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+        !rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
             rs->states, (rmgui_rect_t){gap_right, y, right - gap_right, border},
             clip, rs->skin_origin_x, rs->skin_origin_y))
-        rmgui__paint_rule(fb, gap_right, y, right - gap_right, border, clip,
-                          rs->border);
+        rmgui__paint_rule_to(fb, gap_right, y, right - gap_right, border, clip,
+                             rs->border);
+}
+
+void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                     const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                     rmgui_rect_t clip, const char *label)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_tab_paint_to(&target, font, rs, rect, clip, label);
+}
+
+void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                           rmgui_rect_t strip, rmgui_rect_t clip,
+                           rmgui_rect_t selected)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_tab_paint_shelf_to(&target, rs, strip, clip, selected);
 }

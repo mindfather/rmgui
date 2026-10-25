@@ -14,6 +14,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* Largest window count of one catalog declaration. */
 #define RMGUI_WINDOW_FRAME_MAX_WINDOWS 80
@@ -250,6 +251,15 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                               rmgui_rect_t clip, const char *title,
                               const rmgui_window_frame_t *self);
 
+/* Explicit destination STANDARD chrome, preserving CPU geometry and order.
+ * RECORD titles require prepared glyphs, including "..."; sheets remain
+ * immutable until submit/discard. No allocation; stream failures latch. */
+void rmgui_window_frame_paint_to(rmgui_target_t *, rmgui_font_t *,
+                                 const rmgui_style_resolved_t *,
+                                 const rmgui_window_frame_window_t *,
+                                 rmgui_rect_t, const char *,
+                                 const rmgui_window_frame_t *);
+
 /* Activate a present control using the same validation as pointer release.
  * ACTION carries its control (MAXIMIZE becomes RESTORE when maximized).
  * Disabled whole window/capability returns consumed REFUSED; inactive alone
@@ -274,6 +284,10 @@ rmgui_rect_t rmgui_window_frame_shadow_bounds(
 void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
     const rmgui_style_resolved_t *rs,
     const rmgui_window_frame_window_t *window, rmgui_rect_t clip);
+/* Explicit shadow destination; skin dispatch precedes the procedural shadow.
+ * RECORD pins skin sheets and appends bounded commands; failures latch. */
+void rmgui_window_frame_paint_shadow_to(rmgui_target_t *,
+    const rmgui_style_resolved_t *, const rmgui_window_frame_window_t *, rmgui_rect_t);
 
 /*
  * Applies one event to an arranged window. A press inside the frame holds

@@ -127,7 +127,7 @@ static rmgui_color_t depth_color(const rmgui_style_resolved_t *rs, int depth)
     return c;
 }
 
-void rmgui_chart_flame_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+void rmgui_chart_flame_paint_to(rmgui_target_t *fb, rmgui_rect_t rect,
                              rmgui_rect_t clip,
                              const rmgui_style_resolved_t *rs,
                              rmgui_font_t *font, int font_px,
@@ -151,16 +151,26 @@ void rmgui_chart_flame_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
         rmgui_rect_t inner = rmgui_rect_intersect(box, bounds);
         if (inner.w <= 0 || inner.h <= 0)
             continue;
-        rmgui_draw_fill_rect(fb, inner, depth_color(rs, cell.depth));
+        rmgui_draw_fill_rect_to(fb, inner, depth_color(rs, cell.depth));
         if (font != NULL && frames[i].text != NULL && frames[i].text_len > 0 &&
             font_px >= 1) {
             int lh = rmgui_font_line_height(font_px);
             int ty = y0 + (y1 - y0 - lh) / 2;
-            rmgui_paint_text(fb, font, box, bounds, box.x + 2, ty,
+            rmgui_paint_text_to(fb, font, box, bounds, box.x + 2, ty,
                              frames[i].text, frames[i].text_len, font_px,
                              rs->text);
         }
     }
+}
+
+void rmgui_chart_flame_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+                             rmgui_rect_t clip, const rmgui_style_resolved_t *rs,
+                             rmgui_font_t *font, int font_px,
+                             const rmgui_chart_frame_t *frames, size_t count,
+                             int32_t total)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_flame_paint_to(&target, rect, clip, rs, font, font_px, frames, count, total);
 }
 
 

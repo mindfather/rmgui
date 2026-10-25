@@ -14,8 +14,10 @@
  * is older. */
 #include "font_internal.h"
 #include "draw_math.h"
+#include "../gpu/target_font.h"
 
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -83,6 +85,7 @@ typedef struct {
 typedef struct {
     rmgui_font_face_t face;         /* first: rmgui__font_face reads it */
     glyph_cache_t cache;
+    uint64_t generation;
 } font_state_t;
 
 _Static_assert(sizeof(font_state_t) <= RMGUI_FONT_BYTES,
@@ -731,11 +734,14 @@ static void glyph_blit(const glyph_cache_t *cache, rmgui_fb_t *fb,
                    ink->color.a);
 }
 
-void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
-                     int x, int y, const char *text, size_t length,
-                     int font_px, rmgui_color_t color)
+void rmgui_font_draw_to(rmgui_font_t *font, rmgui_target_t *target,
+                        rmgui_rect_t clip, int x, int y, const char *text,
+                        size_t length, int font_px, rmgui_color_t color)
 {
-    if (font == NULL || fb == NULL || fb->pixels == NULL || text == NULL ||
+    rmgui_fb_t *fb = target != NULL && target->kind == RMGUI_TARGET_CPU
+                         ? target->destination.cpu : NULL;
+    if (font == NULL || target == NULL || text == NULL ||
+        (target->kind == RMGUI_TARGET_CPU && (fb == NULL || fb->pixels == NULL)) ||
         color.a == 0 || font_px < 1 || clip.w <= 0 || clip.h <= 0)
         return;
     font_state_t *state = (font_state_t *)(void *)font->bytes;
@@ -744,8 +750,8 @@ void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
         return;
     clip_t window = {
         clip.x > 0 ? clip.x : 0, clip.y > 0 ? clip.y : 0,
-        (long long)clip.x + clip.w < fb->width ? clip.x + clip.w : fb->width,
-        (long long)clip.y + clip.h < fb->height ? clip.y + clip.h : fb->height
+        (long long)clip.x + clip.w < target->width ? clip.x + clip.w : target->width,
+        (long long)clip.y + clip.h < target->height ? clip.y + clip.h : target->height
     };
     if (window.right <= window.left || window.bottom <= window.top)
         return;
@@ -768,14 +774,136 @@ void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
         uint16_t glyph_index = step.slot >= RMGUI_FONT_GLYPH_TOKEN ?
             (uint16_t)(step.slot - RMGUI_FONT_GLYPH_TOKEN) :
             face->slots[step.slot].glyph;
-        const cached_glyph_t *glyph = glyph_get(state, glyph_index, font_px);
-        if (glyph != NULL && glyph->width > 0 && glyph->height > 0)
-            glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
-                       baseline + glyph->yoff, window, &ink);
+        if (target->kind == RMGUI_TARGET_CPU) {
+            const cached_glyph_t *glyph = glyph_get(state, glyph_index, font_px);
+            if (glyph != NULL && glyph->width > 0 && glyph->height > 0)
+                glyph_blit(&state->cache, fb, glyph, pen + glyph->xoff,
+                           baseline + glyph->yoff, window, &ink);
+        } else {
+            uint32_t id = rmgui_target_find_glyph(target, state->generation,
+                                                 glyph_index, font_px);
+            if (id == UINT32_MAX) {
+                rmgui_target_refuse(target, "glyph coverage not prepared");
+                return;
+            }
+            rmgui_draw_stream_t *stream = target->destination.record;
+            const rmgui_draw_resource_t *g = &stream->resources[id];
+            long long gx = pen + g->xoff, gy = baseline + g->yoff;
+            if (g->width > 0 && g->height > 0 &&
+                gx < window.right && gy < window.bottom &&
+                gx + g->width > window.left && gy + g->height > window.top) {
+                rmgui_draw_command_t *command =
+                    rmgui_target_command(target, RMGUI_CMD_GLYPH);
+                if (command == NULL)
+                    return;
+                rmgui_target_basic_args_t args = {0};
+                args.color = color;
+                command->resource = id;
+                command->rect = (rmgui_rect_t){(int)gx, (int)gy, g->width, g->height};
+                command->clip = (rmgui_rect_t){window.left, window.top,
+                    window.right - window.left, window.bottom - window.top};
+                memcpy(command->data, &args, sizeof args);
+                ++stream->glyph_placements;
+            }
+        }
         if (pen > LLONG_MAX - step.advance)
             break;
         pen += step.advance;
     }
+}
+
+void rmgui_font_draw(rmgui_font_t *font, rmgui_fb_t *fb, rmgui_rect_t clip,
+                     int x, int y, const char *text, size_t length,
+                     int font_px, rmgui_color_t color)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_font_draw_to(font, &target, clip, x, y, text, length, font_px, color);
+}
+
+int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,
+                          const char *text, size_t length, int font_px)
+{
+    static atomic_uint_fast64_t next_generation = ATOMIC_VAR_INIT(1);
+    if (target != NULL && target->kind == RMGUI_TARGET_CPU)
+        return 0;
+    if (font == NULL || target == NULL || text == NULL || font_px < 1)
+        return -1;
+    rmgui_draw_stream_t *stream = target->destination.record;
+    if (stream == NULL || stream->status != RMGUI_TARGET_OK)
+        return -1;
+    if (stream->phase != 0 || stream->command_count != 0) {
+        rmgui_target_refuse(target, "glyph preparation after recording");
+        return -1;
+    }
+    font_state_t *state = (font_state_t *)(void *)font->bytes;
+    if (!rmgui__font_has_face(&state->face))
+        return 0;
+    if (state->generation == 0) {
+        for (unsigned attempt = 0; attempt < 64 && state->generation == 0; ++attempt) {
+            uint_fast64_t candidate = atomic_load(&next_generation);
+            if (candidate == UINT64_MAX)
+                break;
+            if (atomic_compare_exchange_strong(&next_generation, &candidate,
+                                               candidate + 1))
+                state->generation = candidate;
+        }
+        if (state->generation == 0) {
+            rmgui_target_refuse(target, "font generation unavailable");
+            return -1;
+        }
+    }
+    float scale = rmgui__font_face_scale(&state->face, (float)font_px);
+    rmgui_font_shaper_t shaper;
+    rmgui_font_step_t step;
+    rmgui__font_shaper_init(&shaper, &state->face, text, 0, length, scale);
+    while (rmgui__font_shaper_step(&shaper, &step)) {
+        if (step.slot == RMGUI_FONT_ZERO_TOKEN)
+            continue;
+        uint16_t index = step.slot >= RMGUI_FONT_GLYPH_TOKEN
+            ? (uint16_t)(step.slot - RMGUI_FONT_GLYPH_TOKEN)
+            : state->face.slots[step.slot].glyph;
+        if (rmgui_target_find_glyph(target, state->generation, index, font_px) != UINT32_MAX)
+            continue;
+        const cached_glyph_t *g = glyph_get(state, index, font_px);
+        if (g == NULL) {
+            rmgui_target_refuse(target, "glyph preparation raster failure");
+            return -1;
+        }
+        const unsigned char *coverage = g->standalone;
+        int stride = g->width;
+        if (g->width != 0 && g->height != 0 && coverage == NULL) {
+            coverage = atlas_pixels(&state->cache, &state->cache.bands[g->band], g->slot);
+            stride = PAGE_W;
+        }
+        if (rmgui_target_glyph(target, state->generation, index, font_px,
+                coverage, g->width, g->height, stride, g->xoff, g->yoff) == UINT32_MAX)
+            return -1;
+    }
+    return 0;
+}
+
+void rmgui_target_replay_glyph(rmgui_fb_t *fb, rmgui_rect_t clip, int x, int y,
+    const unsigned char *coverage, int width, int height, rmgui_color_t color)
+{
+    if (fb == NULL || fb->pixels == NULL || coverage == NULL || color.a == 0 ||
+        clip.w <= 0 || clip.h <= 0)
+        return;
+    int left = clip.x > 0 ? clip.x : 0;
+    int top = clip.y > 0 ? clip.y : 0;
+    int right = (int64_t)clip.x + clip.w < fb->width ? clip.x + clip.w : fb->width;
+    int bottom = (int64_t)clip.y + clip.h < fb->height ? clip.y + clip.h : fb->height;
+    int c0, c1, r0, r1;
+    if (!clip_span((int64_t)left - x, (int64_t)right - x, width, &c0, &c1) ||
+        !clip_span((int64_t)top - y, (int64_t)bottom - y, height, &r0, &r1))
+        return;
+    ink_t ink = {.color = color};
+    ink_fill(&ink);
+    uint8_t *pixels = fb->pixels +
+        ((size_t)((int64_t)y + r0) * (size_t)fb->width +
+         (size_t)((int64_t)x + c0)) * RMGUI_FB_BYTES_PER_PIXEL;
+    glyph_rows(pixels, (size_t)fb->width * RMGUI_FB_BYTES_PER_PIXEL,
+        coverage + (size_t)r0 * (size_t)width + (size_t)c0,
+        (size_t)width, r1 - r0, (size_t)(c1 - c0), ink.source, color.a);
 }
 
 uint64_t rmgui_font_dropped_glyphs(const rmgui_font_t *font)

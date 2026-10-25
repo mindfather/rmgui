@@ -16,6 +16,9 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin.h"
+#include "../gpu/target_font.h"
+#include "../gpu/target_scroll.h"
+#include "../gpu/target_effects.h"
 
 #define NO_ROW UINT32_MAX
 #define ROW_NONE UINT16_MAX
@@ -1018,26 +1021,26 @@ rmgui_size_t rmgui_field_measure(const rmgui_style_resolved_t *rs,
 
 /* ------------------------------------------------------------------ paint */
 
-static void paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t c)
+static void paint_outline(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t c)
 {
-    rmgui__paint_rule(fb, r.x, r.y, r.w, 1, clip, c);
-    if (r.h > 1) rmgui__paint_rule(fb, r.x, r.y + r.h - 1, r.w, 1, clip, c);
+    rmgui__paint_rule_to(fb, r.x, r.y, r.w, 1, clip, c);
+    if (r.h > 1) rmgui__paint_rule_to(fb, r.x, r.y + r.h - 1, r.w, 1, clip, c);
     if (r.h > 2) {
-        rmgui__paint_rule(fb, r.x, r.y + 1, 1, r.h - 2, clip, c);
-        if (r.w > 1) rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, c);
+        rmgui__paint_rule_to(fb, r.x, r.y + 1, 1, r.h - 2, clip, c);
+        if (r.w > 1) rmgui__paint_rule_to(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, c);
     }
 }
 
-static void paint_face(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_rect_t r,
+static void paint_face(rmgui_target_t *fb, const rmgui_style_resolved_t *rs, rmgui_rect_t r,
                        rmgui_rect_t clip)
 {
     int inset;
 
-    if (rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE,
+    if (rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE,
         rs->states, r, clip, rs->skin_origin_x, rs->skin_origin_y))
         return;
 
-    rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->background);
+    rmgui__paint_rule_to(fb, r.x, r.y, r.w, r.h, clip, rs->background);
     for (inset = 0; inset < rs->border_width && r.w > 2 * inset && r.h > 2 * inset; ++inset) {
         rmgui_rect_t ring = {r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset};
         paint_outline(fb, ring, clip, rs->border);
@@ -1045,21 +1048,12 @@ static void paint_face(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs, rmgui_r
 }
 
 /* Invert RGB of every pixel in `box`; `box` lies inside the framebuffer. */
-static void invert(rmgui_fb_t *fb, rmgui_rect_t box)
+static void invert(rmgui_target_t *target, rmgui_rect_t box)
 {
-    int x, y;
-
-    for (y = box.y; y < box.y + box.h; ++y) {
-        uint8_t *pixel = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)box.x) * 4u;
-        for (x = 0; x < box.w; ++x, pixel += 4) {
-            pixel[0] = (uint8_t)(255u - pixel[0]);
-            pixel[1] = (uint8_t)(255u - pixel[1]);
-            pixel[2] = (uint8_t)(255u - pixel[2]);
-        }
-    }
+    rmgui_invert_to(target, box, box);
 }
 
-static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+static void paint_row(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                       const rmgui_field_t *self, const rmgui_field_layout_t *layout,
                       unsigned index, rmgui_rect_t clip)
 {
@@ -1071,7 +1065,7 @@ static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_reso
     uint32_t start = row->start, end = row->end;
 
     if (end > start)
-        rmgui_font_draw(font, fb, clip, layout->content.x, y, self->text + start,
+        rmgui_font_draw_to(font, fb, clip, layout->content.x, y, self->text + start,
                         end - start, layout->metrics.font_px, rs->text);
     if ((a > start ? a : start) < (b < end ? b : end)) {
         int x0 = a > start ? layout->sel_x0 : 0;
@@ -1217,7 +1211,7 @@ static int same_color(rmgui_color_t a, rmgui_color_t b)
  * fade_den > 0 every colour's alpha is scaled by fade_num / fade_den
  * (rounded) and a span whose alpha scales to 0 is skipped.
  */
-static void draw_inked(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t clip, int x, int y,
+static void draw_inked(rmgui_target_t *fb, rmgui_font_t *font, rmgui_rect_t clip, int x, int y,
                        const char *text, uint32_t from, uint32_t to, int font_px,
                        const glyph_ink_t *ink, int64_t fade_num, int64_t fade_den)
 {
@@ -1237,7 +1231,7 @@ static void draw_inked(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t clip, in
         end = w.end < to ? (uint32_t)w.end : to;
         if (fade_den > 0) color.a = (uint8_t)((color.a * fade_num + fade_den / 2) / fade_den);
         if (fade_den <= 0 || color.a > 0)
-            rmgui_font_draw(font, fb, clip,
+            rmgui_font_draw_to(font, fb, clip,
                             at == from ? x : x + rmgui_font_measure(font, text + from, at - from,
                                                                      font_px),
                             y, text + at, end - at, font_px, color);
@@ -1253,7 +1247,7 @@ static void draw_inked(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t clip, in
  * sweep has passed its centre, over `feather` px: nothing before the edge
  * reaches it, the ink's own alpha once the edge has passed it.
  */
-static void paint_wipe(rmgui_fb_t *fb, rmgui_font_t *font, const glyph_ink_t *ink,
+static void paint_wipe(rmgui_target_t *fb, rmgui_font_t *font, const glyph_ink_t *ink,
                        rmgui_rect_t clip, int x, int y, int width, const char *text, uint32_t from,
                        uint32_t to, int font_px, uint16_t age_ms)
 {
@@ -1281,7 +1275,7 @@ static void paint_wipe(rmgui_fb_t *fb, rmgui_font_t *font, const glyph_ink_t *in
 /* Inserted bytes text[from, to), `width` wide at (x, y), at the stage of
  * an edit `age_ms` old: WIPE fades them in behind an edge moving right,
  * LAND draws them larger about their own centre. */
-static void paint_insertion(rmgui_fb_t *fb, rmgui_font_t *font, const glyph_ink_t *ink,
+static void paint_insertion(rmgui_target_t *fb, rmgui_font_t *font, const glyph_ink_t *ink,
                             rmgui_rect_t clip, int x, int y, int width, const char *text,
                             uint32_t from, uint32_t to, int font_px, uint16_t age_ms,
                             rmgui_field_glyphs_mode_t mode)
@@ -1318,7 +1312,7 @@ static unsigned sort_points(uint32_t *point, unsigned n)
 /* What one animated paint draws: the text, its ink, the recorded edits and
  * (for a label) the colours of each edit's ghost bytes. */
 typedef struct {
-    rmgui_fb_t *fb;
+    rmgui_target_t *fb;
     rmgui_font_t *font;
     rmgui_rect_t clip;
     const char *text;
@@ -1404,7 +1398,7 @@ static int paint_glyph_row(const glyph_paint_t *p, uint32_t start, uint32_t end,
  * field's text colour, the selection and the caret moving right by the
  * gaps before them.
  */
-static void paint_row_glyphs(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+static void paint_row_glyphs(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                              const rmgui_field_t *self, const rmgui_field_layout_t *layout,
                              unsigned index, rmgui_rect_t clip, const rmgui_field_glyphs_t *g,
                              rmgui_field_glyphs_mode_t mode)
@@ -1439,7 +1433,7 @@ static void paint_row_glyphs(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_sty
 /* The existing actions: each outlined in the border colour, filled with it
  * while pressed with the pointer over it, its label centred in the text
  * colour. */
-static void paint_actions(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+static void paint_actions(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                           const rmgui_field_t *self, const rmgui_field_layout_t *layout,
                           rmgui_rect_t visible)
 {
@@ -1459,22 +1453,22 @@ static void paint_actions(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_
             (self->states & RMGUI_STYLE_STATE_PRESSED))
             states |= RMGUI_STYLE_STATE_PRESSED;
         if (clip.w <= 0 || clip.h <= 0) continue;
-        if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
+        if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
             states, r, clip, rs->skin_origin_x, rs->skin_origin_y)) {
             if (self->capture == CAPTURE_ACTION && self->action == i &&
                 (self->states & RMGUI_STYLE_STATE_PRESSED))
-                rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, rs->border);
+                rmgui__paint_rule_to(fb, r.x, r.y, r.w, r.h, clip, rs->border);
             paint_outline(fb, r, clip, rs->border);
         }
         length = strlen(label);
         width = rmgui_font_measure(font, label, length, layout->metrics.font_px);
-        rmgui_font_draw(font, fb, clip, r.x + (r.w - width) / 2, r.y, label, length,
+        rmgui_font_draw_to(font, fb, clip, r.x + (r.w - width) / 2, r.y, label, length,
                         layout->metrics.font_px, rs->text);
     }
 }
 
 /* rmgui_field_paint, animating the rows `glyphs` (when not NULL) touches. */
-static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+static void field_paint(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
                         const rmgui_field_layout_t *layout, rmgui_field_caret_t caret,
                         const rmgui_field_glyphs_t *glyphs, rmgui_field_glyphs_mode_t mode)
@@ -1483,7 +1477,9 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
     unsigned index, end;
     int caret_x;
 
-    if (fb == NULL || fb->pixels == NULL || rs == NULL) return;
+    if (fb == NULL || rs == NULL ||
+        (fb->kind == RMGUI_TARGET_CPU &&
+         (fb->destination.cpu == NULL || fb->destination.cpu->pixels == NULL))) return;
     surface.x = surface.y = 0;
     surface.w = fb->width;
     surface.h = fb->height;
@@ -1498,7 +1494,7 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
     text_clip = rmgui_rect_intersect(layout->content, visible);
     if (text_clip.w <= 0 || text_clip.h <= 0) return;
     if (self->length == 0 && self->hint != NULL)
-        rmgui_font_draw(font, fb, text_clip, layout->content.x, layout->content.y, self->hint,
+        rmgui_font_draw_to(font, fb, text_clip, layout->content.x, layout->content.y, self->hint,
                         strlen(self->hint), layout->metrics.font_px, rs->text_placeholder);
     end = (unsigned)layout->first + layout->visible;
     if (end > (unsigned)layout->base + layout->count) end = (unsigned)layout->base + layout->count;
@@ -1513,7 +1509,7 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
         caret_x += ghost_shift(glyphs, layout, font, (int)(layout->caret_row - layout->base),
                                layout->caret, glyphs->caret_after_ghost);
     if (caret == RMGUI_FIELD_CARET_SHOWN && layout->caret_in_view)
-        rmgui__paint_rule(fb, layout->content.x + caret_x, layout->content.y + layout->caret_y, 1,
+        rmgui__paint_rule_to(fb, layout->content.x + caret_x, layout->content.y + layout->caret_y, 1,
                           layout->metrics.line_height, text_clip, rs->text);
     if (layout->has_bar) {
         rmgui_style_resolved_t bar;
@@ -1527,19 +1523,19 @@ static void field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_re
             bar.skin_colors = rs->skin_colors;
             bar.skin_origin_x = rs->skin_origin_x;
             bar.skin_origin_y = rs->skin_origin_y;
-            rmgui_scroll_paint_styled(fb, &layout->bar, visible, &bar);
+            rmgui_scroll_paint_styled_to(fb, &layout->bar, visible, &bar);
         }
     }
 }
 
-void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+void rmgui_field_paint_to(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                        rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
                        const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
 {
     field_paint(fb, font, rs, rect, clip, self, layout, caret, NULL, RMGUI_FIELD_GLYPHS_WIPE);
 }
 
-void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+void rmgui_field_glyphs_paint_to(rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
                               rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
                               const rmgui_field_layout_t *layout, rmgui_field_caret_t caret,
                               const rmgui_field_glyphs_t *glyphs, rmgui_field_glyphs_mode_t mode)
@@ -1548,6 +1544,24 @@ void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_st
         (mode != RMGUI_FIELD_GLYPHS_WIPE && mode != RMGUI_FIELD_GLYPHS_LAND))
         glyphs = NULL;
     field_paint(fb, font, rs, rect, clip, self, layout, caret, glyphs, mode);
+}
+
+void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+                       rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
+                       const rmgui_field_layout_t *layout, rmgui_field_caret_t caret)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_field_paint_to(&target, font, rs, rect, clip, self, layout, caret);
+}
+
+void rmgui_field_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                              const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                              rmgui_rect_t clip, const rmgui_field_t *self,
+                              const rmgui_field_layout_t *layout, rmgui_field_caret_t caret,
+                              const rmgui_field_glyphs_t *glyphs, rmgui_field_glyphs_mode_t mode)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_field_glyphs_paint_to(&target, font, rs, rect, clip, self, layout, caret, glyphs, mode);
 }
 
 /* ------------------------------------------------------------------ input */
@@ -2074,7 +2088,7 @@ static int label_row_inserts(const glyph_paint_t *p, const rmgui_field_row_t *ro
     return 0;
 }
 
-void rmgui_label_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t rect,
+void rmgui_label_glyphs_paint_to(rmgui_target_t *fb, rmgui_font_t *font, rmgui_rect_t rect,
                               rmgui_rect_t clip, int font_px, int wrap_w,
                               const rmgui_label_text_t *label, const rmgui_label_glyphs_t *glyphs,
                               rmgui_field_glyphs_mode_t mode)
@@ -2129,4 +2143,13 @@ void rmgui_label_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r
             draw_inked(fb, font, visible, rect.x, (int)y, label->text, row.start, row.end, font_px,
                        &p.ink, 0, 0);
     }
+}
+
+void rmgui_label_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t rect,
+                              rmgui_rect_t clip, int font_px, int wrap_w,
+                              const rmgui_label_text_t *label, const rmgui_label_glyphs_t *glyphs,
+                              rmgui_field_glyphs_mode_t mode)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_label_glyphs_paint_to(&target, font, rect, clip, font_px, wrap_w, label, glyphs, mode);
 }

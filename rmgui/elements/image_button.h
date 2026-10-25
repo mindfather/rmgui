@@ -57,4 +57,9 @@ void rmgui_image_button_paint(rmgui_fb_t *fb, const rmgui_fb_t *sheet,
 int rmgui_image_button_shape(rmgui_mask_t *mask, const rmgui_fb_t *sheet,
                              unsigned frame_count);
 
+/* Explicit sprite destination; RECORD pins the complete sheet until submit.
+ * Frame sampling and disabled overlay match CPU; bounded failures latch. */
+void rmgui_image_button_paint_to(rmgui_target_t *, const rmgui_fb_t *, unsigned,
+    const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, rmgui_style_states_t);
+
 #endif /* RMGUI_IMAGE_BUTTON_H */

@@ -61,13 +61,13 @@ static rmgui_color_t series_color(const rmgui_style_resolved_t *rs, int series_i
 /* State common to one plot pass: the paint surface, the mapped colour and
  * the clip-intersect-rect frame every write reduces to. */
 typedef struct {
-    rmgui_fb_t *fb;
+    rmgui_target_t *fb;
     rmgui_rect_t rect, frame;
     const rmgui_chart_view_t *view;
     rmgui_color_t color;
 } plot_t;
 
-static plot_t plot_setup(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+static plot_t plot_setup(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                          const rmgui_chart_view_t *view, rmgui_color_t color)
 {
     plot_t p = {fb, rect, rmgui_rect_intersect(clip, rect), view, color};
@@ -114,7 +114,7 @@ static void fill_below(plot_t p, int x, int top)
     if (to > p.frame.y + p.frame.h - 1)
         to = p.frame.y + p.frame.h - 1;
     if (from <= to)
-        rmgui_draw_vline(p.fb, x, from, to - from + 1, p.color);
+        rmgui_draw_vline_to(p.fb, x, from, to - from + 1, p.color);
 }
 
 /* A filled row run [x0, x1) at rows [top, bottom], reduced to the frame. */
@@ -129,7 +129,7 @@ static void fill_extent(plot_t p, int x0, int x1, int top, int bottom)
     if (bottom > p.frame.y + p.frame.h - 1)
         bottom = p.frame.y + p.frame.h - 1;
     if (x0 < x1 && top <= bottom)
-        rmgui_draw_fill_rect(p.fb, (rmgui_rect_t){x0, top, x1 - x0, bottom - top + 1},
+        rmgui_draw_fill_rect_to(p.fb, (rmgui_rect_t){x0, top, x1 - x0, bottom - top + 1},
                              p.color);
 }
 
@@ -146,7 +146,7 @@ static void paint_polyline(plot_t p, const rmgui_chart_series_t *series)
         int x = view_x(p.view, p.rect, t);
         int y = view_y(p.view, p.rect, v);
         if (i > 0)
-            rmgui_draw_aa_line(p.fb, p.frame, qpx(px, py), qpx(x, y), CHART_ONE_Q16,
+            rmgui_draw_aa_line_to(p.fb, p.frame, qpx(px, py), qpx(x, y), CHART_ONE_Q16,
                                RMGUI_DRAW_CAP_BUTT, p.color, RMGUI_DRAW_MODE_OVER);
         px = x;
         py = y;
@@ -226,7 +226,7 @@ static void paint_samples_flags(plot_t p, const rmgui_chart_series_t *series,
         paint_polyline(p, series);
 }
 
-void rmgui_chart_plot_samples(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+void rmgui_chart_plot_samples_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                               const rmgui_chart_view_t *view,
                               const rmgui_style_resolved_t *rs,
                               const rmgui_chart_series_t *series, int series_index,
@@ -238,6 +238,16 @@ void rmgui_chart_plot_samples(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
     if (plot_refused(&p, series_index, flags))
         return;
     paint_samples_flags(p, series, flags);
+}
+
+void rmgui_chart_plot_samples(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                              const rmgui_chart_view_t *view,
+                              const rmgui_style_resolved_t *rs,
+                              const rmgui_chart_series_t *series, int series_index,
+                              unsigned flags)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_plot_samples_to(&target, rect, clip, view, rs, series, series_index, flags);
 }
 
 /* A column holding no sample reads {0, 0, 0, 0}; the sentinel is refused
@@ -259,7 +269,7 @@ static int column_x1(rmgui_rect_t rect, size_t n, size_t i)
     return (int)(rect.x + (int64_t)(i + 1) * rect.w / (int64_t)n);
 }
 
-void rmgui_chart_plot_columns(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+void rmgui_chart_plot_columns_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                               const rmgui_chart_view_t *view,
                               const rmgui_style_resolved_t *rs,
                               const rmgui_chart_column_t *cols, size_t n,
@@ -295,7 +305,7 @@ void rmgui_chart_plot_columns(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
             int x = column_x0(rect, n, i);
             int y = view_y(view, rect, cols[i].max);
             if (have)
-                rmgui_draw_aa_line(p.fb, p.frame, qpx(px, py), qpx(x, y),
+                rmgui_draw_aa_line_to(p.fb, p.frame, qpx(px, py), qpx(x, y),
                                    CHART_ONE_Q16, RMGUI_DRAW_CAP_BUTT, p.color,
                                    RMGUI_DRAW_MODE_OVER);
             px = x;
@@ -303,6 +313,16 @@ void rmgui_chart_plot_columns(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
             have = 1;
         }
     }
+}
+
+void rmgui_chart_plot_columns(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                              const rmgui_chart_view_t *view,
+                              const rmgui_style_resolved_t *rs,
+                              const rmgui_chart_column_t *cols, size_t n,
+                              int series_index, unsigned flags)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_plot_columns_to(&target, rect, clip, view, rs, cols, n, series_index, flags);
 }
 
 int rmgui_chart_plot_hit(const rmgui_rect_t *rect, const rmgui_chart_view_t *view,
@@ -335,7 +355,7 @@ int rmgui_chart_plot_hit(const rmgui_rect_t *rect, const rmgui_chart_view_t *vie
     return 0;
 }
 
-void rmgui_chart_crosshair_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+void rmgui_chart_crosshair_paint_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                                  const rmgui_chart_view_t *view,
                                  const rmgui_style_resolved_t *rs,
                                  const rmgui_chart_series_t *series, size_t idx,
@@ -361,13 +381,23 @@ void rmgui_chart_crosshair_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t
         if (to > p.frame.y + p.frame.h - 1)
             to = p.frame.y + p.frame.h - 1;
         if (from <= to)
-            rmgui_draw_vline(fb, x, from, to - from + 1, rs->crosshair);
+            rmgui_draw_vline_to(fb, x, from, to - from + 1, rs->crosshair);
     }
-    rmgui_draw_aa_disc(fb, p.frame, qpx(x, y), CHART_ONE_Q16, rs->crosshair,
+    rmgui_draw_aa_disc_to(fb, p.frame, qpx(x, y), CHART_ONE_Q16, rs->crosshair,
                        RMGUI_DRAW_MODE_OVER);
 }
 
-void rmgui_chart_legend_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+void rmgui_chart_crosshair_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                                 const rmgui_chart_view_t *view,
+                                 const rmgui_style_resolved_t *rs,
+                                 const rmgui_chart_series_t *series, size_t idx,
+                                 rmgui_font_t *font, int font_px)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_crosshair_paint_to(&target, rect, clip, view, rs, series, idx, font, font_px);
+}
+
+void rmgui_chart_legend_paint_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                               const rmgui_style_resolved_t *rs, rmgui_font_t *font,
                               int font_px, const char *const *names,
                               const uint32_t *name_lens, int count)
@@ -385,11 +415,11 @@ void rmgui_chart_legend_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
         rmgui_rect_t swatch = {x, rect.y, font_px, font_px};
         rmgui_rect_t visible = rmgui_rect_intersect(swatch, frame);
         if (visible.w > 0 && visible.h > 0)
-            rmgui_draw_fill_rect(fb, visible, rs->series[i > 5 ? 5 : i]);
+            rmgui_draw_fill_rect_to(fb, visible, rs->series[i > 5 ? 5 : i]);
         x += font_px + gap;
         int fit = rmgui_font_fit(font, names[i], name_lens[i], font_px, right - x);
         if (fit > 0) {
-            rmgui_paint_text(fb, font, rect, clip, x, rect.y, names[i], fit, font_px,
+            rmgui_paint_text_to(fb, font, rect, clip, x, rect.y, names[i], fit, font_px,
                              rs->text);
             x += rmgui_font_measure(font, names[i], fit, font_px);
         }
@@ -397,4 +427,13 @@ void rmgui_chart_legend_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
             break; /* truncated: no room for another entry */
         x += font_px;
     }
+}
+
+void rmgui_chart_legend_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                              const rmgui_style_resolved_t *rs, rmgui_font_t *font,
+                              int font_px, const char *const *names,
+                              const uint32_t *name_lens, int count)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_legend_paint_to(&target, rect, clip, rs, font, font_px, names, name_lens, count);
 }

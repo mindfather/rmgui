@@ -10,6 +10,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /*
  * Retained button state; all-zero is the initial state.
@@ -49,6 +50,11 @@ rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
 void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                         const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                         rmgui_rect_t clip, const char *label);
+/* Explicit destination button paint; RECORD labels require prepared glyphs
+ * and immutable skin sheets until submit/discard. Errors latch; no allocation. */
+void rmgui_button_paint_to(rmgui_target_t *, rmgui_font_t *,
+                           const rmgui_style_resolved_t *, rmgui_rect_t,
+                           rmgui_rect_t, const char *);
 
 /*
  * Applies one event to the button whose arranged rect is `rect`.

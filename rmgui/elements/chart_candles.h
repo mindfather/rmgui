@@ -9,6 +9,7 @@
 #include "fb.h"
 #include "geom.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* The value/time window the chart painters map; chart_axis.h declares the
  * same type and the guard reconciles the copies. v0 < v1 and t0 < t1:
@@ -46,5 +47,11 @@ void rmgui_chart_candles_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
                                const rmgui_style_resolved_t *rs,
                                const rmgui_chart_candle_t *candles,
                                size_t count);
+
+/* Explicit destination candles, preserving CPU geometry and clipping.
+ * RECORD appends bounded commands without allocation; failures latch. */
+void rmgui_chart_candles_paint_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_chart_view_t *, const rmgui_style_resolved_t *,
+    const rmgui_chart_candle_t *, size_t);
 
 #endif /* RMGUI_CHART_CANDLES_H */

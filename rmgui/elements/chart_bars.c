@@ -40,14 +40,14 @@ static int bar_height(int32_t value, int plot_h, int32_t v_max)
     return (int)(((int64_t)value * plot_h) / v_max);
 }
 
-static void fill_cell(rmgui_fb_t *fb, rmgui_rect_t cell, rmgui_rect_t clip,
+static void fill_cell(rmgui_target_t *fb, rmgui_rect_t cell, rmgui_rect_t clip,
                       rmgui_rect_t rect, rmgui_color_t color)
 {
     cell = rmgui_rect_intersect(cell, rmgui_rect_intersect(clip, rect));
-    rmgui_draw_fill_rect(fb, cell, color);
+    rmgui_draw_fill_rect_to(fb, cell, color);
 }
 
-void rmgui_chart_bars_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+void rmgui_chart_bars_paint_to(rmgui_target_t *fb, rmgui_rect_t rect,
                             rmgui_rect_t clip,
                             const rmgui_style_resolved_t *rs,
                             const int32_t *values, size_t groups,
@@ -99,7 +99,7 @@ void rmgui_chart_bars_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
     }
 }
 
-void rmgui_chart_bar_h(rmgui_fb_t *fb, rmgui_rect_t row, rmgui_rect_t clip,
+void rmgui_chart_bar_h_to(rmgui_target_t *fb, rmgui_rect_t row, rmgui_rect_t clip,
                        const rmgui_style_resolved_t *rs, int32_t value,
                        int32_t v_max, rmgui_color_t fill)
 {
@@ -112,4 +112,21 @@ void rmgui_chart_bar_h(rmgui_fb_t *fb, rmgui_rect_t row, rmgui_rect_t clip,
     int w = (int)((2 * (int64_t)value * row.w + v_max) / (2 * (int64_t)v_max));
     rmgui_rect_t cell = {row.x, row.y, w, row.h};
     fill_cell(fb, cell, clip, row, fill);
+}
+
+void rmgui_chart_bars_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+                            rmgui_rect_t clip, const rmgui_style_resolved_t *rs,
+                            const int32_t *values, size_t groups,
+                            size_t series_per, int32_t v_max, int stacked)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_bars_paint_to(&target, rect, clip, rs, values, groups, series_per, v_max, stacked);
+}
+
+void rmgui_chart_bar_h(rmgui_fb_t *fb, rmgui_rect_t row, rmgui_rect_t clip,
+                       const rmgui_style_resolved_t *rs, int32_t value,
+                       int32_t v_max, rmgui_color_t fill)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_bar_h_to(&target, row, clip, rs, value, v_max, fill);
 }

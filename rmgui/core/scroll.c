@@ -6,6 +6,7 @@
 
 #include "paint_internal.h"
 #include "skin.h"
+#include "../gpu/target_scroll.h"
 
 static int clamp_int(int64_t value, int low, int high)
 {
@@ -447,36 +448,36 @@ static rmgui_style_states_t part_states(const rmgui_scroll_t *self,
     return (rmgui_style_states_t)states;
 }
 
-static int skin(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static int skin(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                  rmgui_skin_part_t part, rmgui_style_states_t states,
                  rmgui_rect_t rect, rmgui_rect_t clip)
 {
-    return rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_SCROLLBAR, part, states, rect, clip,
-                            rs->skin_origin_x, rs->skin_origin_y);
+    return rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_SCROLLBAR, part, states, rect, clip,
+                               rs->skin_origin_x, rs->skin_origin_y);
 }
 
-static void rounded_ink(rmgui_fb_t *fb, rmgui_rect_t ink, rmgui_rect_t clip,
+static void rounded_ink(rmgui_target_t *fb, rmgui_rect_t ink, rmgui_rect_t clip,
                         int radius, rmgui_color_t color)
 {
     int row, inset = radius, d;
     radius = clamp_int(radius, 0, (ink.w < ink.h ? ink.w : ink.h) / 2);
     inset = radius;
     if (!radius) {
-        rmgui__paint_rule(fb, ink.x, ink.y, ink.w, ink.h, clip, color);
+        rmgui__paint_rule_to(fb, ink.x, ink.y, ink.w, ink.h, clip, color);
         return;
     }
     for (row = 0; row < radius; ++row) {
         d = radius - row;
         while (inset > 0 && (int64_t)(radius - inset + 1) * (radius - inset + 1) +
                (int64_t)d * d <= (int64_t)radius * radius) --inset;
-        rmgui__paint_rule(fb, ink.x + inset, ink.y + row, ink.w - 2 * inset, 1, clip, color);
-        rmgui__paint_rule(fb, ink.x + inset, ink.y + ink.h - 1 - row,
-                          ink.w - 2 * inset, 1, clip, color);
+        rmgui__paint_rule_to(fb, ink.x + inset, ink.y + row, ink.w - 2 * inset, 1, clip, color);
+        rmgui__paint_rule_to(fb, ink.x + inset, ink.y + ink.h - 1 - row,
+                             ink.w - 2 * inset, 1, clip, color);
     }
-    rmgui__paint_rule(fb, ink.x, ink.y + radius, ink.w, ink.h - 2 * radius, clip, color);
+    rmgui__paint_rule_to(fb, ink.x, ink.y + radius, ink.w, ink.h - 2 * radius, clip, color);
 }
 
-static void paint_arrow(rmgui_fb_t *fb, const rmgui_scroll_t *self,
+static void paint_arrow(rmgui_target_t *fb, const rmgui_scroll_t *self,
     const rmgui_scroll_bar_t *bar, rmgui_scroll_axes_t axis, unsigned part,
     rmgui_rect_t clip, const rmgui_style_resolved_t *rs)
 {
@@ -491,8 +492,8 @@ static void paint_arrow(rmgui_fb_t *fb, const rmgui_scroll_t *self,
     face_painted = skin(fb, rs, part == RMGUI_SCROLL_PART_DECREMENT ? RMGUI_SKIN_PART_DECREMENT :
         RMGUI_SKIN_PART_INCREMENT, states, r, clip);
     if (!face_painted) {
-        rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, face);
-        rmgui__paint_outline(fb, r, clip, rs->border);
+        rmgui__paint_rule_to(fb, r.x, r.y, r.w, r.h, clip, face);
+        rmgui__paint_outline_to(fb, r, clip, rs->border);
     }
     if (skin(fb, rs, horizontal ?
         (part == RMGUI_SCROLL_PART_DECREMENT ? RMGUI_SKIN_PART_ARROW_LEFT : RMGUI_SKIN_PART_ARROW_RIGHT) :
@@ -503,16 +504,16 @@ static void paint_arrow(rmgui_fb_t *fb, const rmgui_scroll_t *self,
     for (i = 0; i < span; ++i) {
         int along = part == RMGUI_SCROLL_PART_DECREMENT ? i : -i;
         if (horizontal)
-            rmgui__paint_rule(fb, r.x + r.w / 2 + along - (part == RMGUI_SCROLL_PART_DECREMENT ? 1 : 0),
+            rmgui__paint_rule_to(fb, r.x + r.w / 2 + along - (part == RMGUI_SCROLL_PART_DECREMENT ? 1 : 0),
                 r.y + r.h / 2 - i, 1, 2 * i + 1, clip, glyph);
         else
-            rmgui__paint_rule(fb, r.x + r.w / 2 - i,
+            rmgui__paint_rule_to(fb, r.x + r.w / 2 - i,
                 r.y + r.h / 2 + along - (part == RMGUI_SCROLL_PART_DECREMENT ? 1 : 0),
                 2 * i + 1, 1, clip, glyph);
     }
 }
 
-static void paint_bar(rmgui_fb_t *fb, const rmgui_scroll_t *self,
+static void paint_bar(rmgui_target_t *fb, const rmgui_scroll_t *self,
     const rmgui_scroll_bar_t *bar, rmgui_scroll_axes_t axis,
     rmgui_rect_t clip, const rmgui_style_resolved_t *rs, int legacy)
 {
@@ -524,8 +525,8 @@ static void paint_bar(rmgui_fb_t *fb, const rmgui_scroll_t *self,
     if (bar->track.w <= 0 || bar->track.h <= 0) return;
     states = part_states(self, bar, axis, RMGUI_SCROLL_PART_TRACK_BEFORE, rs);
     if (!skin(fb, rs, RMGUI_SKIN_PART_TRACK, states, bar->track, clip)) {
-        rmgui__paint_rule(fb, bar->track.x, bar->track.y, bar->track.w, bar->track.h, clip, rs->background);
-        rmgui__paint_outline(fb, bar->track, clip, rs->border);
+        rmgui__paint_rule_to(fb, bar->track.x, bar->track.y, bar->track.w, bar->track.h, clip, rs->background);
+        rmgui__paint_outline_to(fb, bar->track, clip, rs->border);
     }
     states = part_states(self, bar, axis, RMGUI_SCROLL_PART_THUMB, rs);
     thumb = !legacy && (states & RMGUI_STYLE_STATE_DISABLED) ? rs->thumb_disabled :
@@ -547,8 +548,8 @@ static void paint_bar(rmgui_fb_t *fb, const rmgui_scroll_t *self,
                         ink.y + (ink.h - rs->grip_length) / 2, 1, rs->grip_length}
                     : (rmgui_rect_t){ink.x + (ink.w - rs->grip_length) / 2,
                         ink.y + (ink.h - total) / 2 + i * spacing, rs->grip_length, 1};
-                rmgui__paint_rule(fb, grip.x, grip.y, grip.w, grip.h,
-                                  rmgui_rect_intersect(clip, ink), rs->grip);
+                rmgui__paint_rule_to(fb, grip.x, grip.y, grip.w, grip.h,
+                                     rmgui_rect_intersect(clip, ink), rs->grip);
             }
         }
     }
@@ -556,15 +557,15 @@ static void paint_bar(rmgui_fb_t *fb, const rmgui_scroll_t *self,
     paint_arrow(fb, self, bar, axis, RMGUI_SCROLL_PART_INCREMENT, clip, rs);
 }
 
-void rmgui_scroll_paint_styled(rmgui_fb_t *fb, const rmgui_scroll_t *self,
-                              rmgui_rect_t clip, const rmgui_style_resolved_t *rs)
+void rmgui_scroll_paint_styled_to(rmgui_target_t *fb, const rmgui_scroll_t *self,
+                                 rmgui_rect_t clip, const rmgui_style_resolved_t *rs)
 {
     if (fb == NULL || self == NULL || rs == NULL) return;
     paint_bar(fb, self, &self->horizontal, RMGUI_SCROLL_AXES_X, clip, rs, 0);
     paint_bar(fb, self, &self->vertical, RMGUI_SCROLL_AXES_Y, clip, rs, 0);
 }
 
-void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip)
+void rmgui_scroll_paint_to(rmgui_target_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip)
 {
     rmgui_style_resolved_t rs;
     if (fb == NULL || self == NULL ||
@@ -574,4 +575,17 @@ void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t
     rs.thumb = rs.thumb_hover = rs.thumb_pressed = (rmgui_color_t){116, 132, 151, 255};
     paint_bar(fb, self, &self->horizontal, RMGUI_SCROLL_AXES_X, clip, &rs, 1);
     paint_bar(fb, self, &self->vertical, RMGUI_SCROLL_AXES_Y, clip, &rs, 1);
+}
+
+void rmgui_scroll_paint_styled(rmgui_fb_t *fb, const rmgui_scroll_t *self,
+                              rmgui_rect_t clip, const rmgui_style_resolved_t *rs)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_scroll_paint_styled_to(&target, self, clip, rs);
+}
+
+void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t clip)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_scroll_paint_to(&target, self, clip);
 }

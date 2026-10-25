@@ -12,6 +12,7 @@
 #include "font.h"
 #include "geom.h"
 #include "style.h"
+#include "draw_target.h"
 
 #ifndef RMGUI_CHART_VIEW_T_DEFINED
 #define RMGUI_CHART_VIEW_T_DEFINED
@@ -81,5 +82,10 @@ size_t rmgui_chart_time_label(uint32_t t_ms, char *out, size_t cap);
 void rmgui_chart_axis_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                             const rmgui_chart_view_t *view, const rmgui_style_resolved_t *rs,
                             rmgui_font_t *font, int font_px);
+
+/* Explicit destination axis paint; prepared glyphs are required for RECORD.
+ * Geometry and labels match the CPU painter; bounded failures latch. */
+void rmgui_chart_axis_paint_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_chart_view_t *, const rmgui_style_resolved_t *, rmgui_font_t *, int);
 
 #endif /* RMGUI_CHART_AXIS_H */

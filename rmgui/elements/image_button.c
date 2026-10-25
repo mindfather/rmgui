@@ -49,28 +49,40 @@ rmgui_size_t rmgui_image_button_measure(const rmgui_fb_t *sheet,
     return size;
 }
 
-void rmgui_image_button_paint(rmgui_fb_t *fb, const rmgui_fb_t *sheet,
+void rmgui_image_button_paint_to(rmgui_target_t *fb, const rmgui_fb_t *sheet,
                              unsigned frame_count,
                              const rmgui_style_resolved_t *rs,
                              rmgui_rect_t rect, rmgui_rect_t clip,
                              rmgui_style_states_t states)
 {
-    rmgui_fb_t view;
+    int height;
+    unsigned frame;
 
-    if (!valid_sheet(sheet, frame_count) || fb == NULL || fb->pixels == NULL ||
-        fb->width <= 0 || fb->height <= 0 || fb == sheet ||
-        fb->pixels == sheet->pixels || rect.w <= 0 || rect.h <= 0 ||
+    if (!valid_sheet(sheet, frame_count) || fb == NULL ||
+        (fb->kind == RMGUI_TARGET_CPU &&
+         (fb->destination.cpu == NULL || fb->destination.cpu->pixels == NULL ||
+          fb->destination.cpu == sheet || fb->destination.cpu->pixels == sheet->pixels)) ||
+        fb->width <= 0 || fb->height <= 0 || rect.w <= 0 || rect.h <= 0 ||
         clip.w <= 0 || clip.h <= 0)
         return;
-    view = frame_view(sheet, frame_count,
-                      rmgui_image_button_frame(states, frame_count));
-    rmgui_fb_blit_masked(fb, &view,
-                         (rmgui_rect_t){0, 0, view.width, view.height},
+    height = sheet->height / (int)frame_count;
+    frame = rmgui_image_button_frame(states, frame_count);
+    rmgui_fb_blit_masked_to(fb, sheet,
+                         (rmgui_rect_t){0, (int)frame * height, sheet->width, height},
                          rect, clip, rect, 0,
                          (rmgui_color_t){255, 255, 255, 255});
     if ((states & RMGUI_STYLE_STATE_DISABLED) && frame_count < 4 && rs != NULL)
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip,
+        rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, clip,
                           rs->overlay_disabled);
+}
+
+void rmgui_image_button_paint(rmgui_fb_t *fb, const rmgui_fb_t *sheet,
+                             unsigned frame_count, const rmgui_style_resolved_t *rs,
+                             rmgui_rect_t rect, rmgui_rect_t clip,
+                             rmgui_style_states_t states)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_image_button_paint_to(&target, sheet, frame_count, rs, rect, clip, states);
 }
 
 int rmgui_image_button_shape(rmgui_mask_t *mask, const rmgui_fb_t *sheet,

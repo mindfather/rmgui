@@ -111,32 +111,32 @@ rmgui_style_states_t rmgui_context_menu_states(const rmgui_context_menu_t *self,
     return states;
 }
 
-static void paint_action(rmgui_fb_t *fb, rmgui_font_t *font,
+static void paint_action(rmgui_target_t *fb, rmgui_font_t *font,
                          const rmgui_style_resolved_t *item,
                          rmgui_rect_t row, rmgui_rect_t bound,
                          rmgui_context_menu_action_t action)
 {
-    if (!rmgui_skin_paint(fb, item, RMGUI_SKIN_TARGET_LIST_ROW,
+    if (!rmgui_skin_paint_to(fb, item, RMGUI_SKIN_TARGET_LIST_ROW,
                           RMGUI_SKIN_PART_FACE, item->states, row, bound,
                           item->skin_origin_x, item->skin_origin_y)) {
-        rmgui__paint_rule(fb, row.x, row.y, row.w, row.h, bound, item->item_background);
+        rmgui__paint_rule_to(fb, row.x, row.y, row.w, row.h, bound, item->item_background);
         if ((item->states & RMGUI_STYLE_STATE_FOCUSED) != 0) {
-            rmgui__paint_rule(fb, row.x, row.y, row.w, 1, bound, item->item_border_focused);
-            rmgui__paint_rule(fb, row.x, row.y + row.h - 1, row.w, 1, bound,
+            rmgui__paint_rule_to(fb, row.x, row.y, row.w, 1, bound, item->item_border_focused);
+            rmgui__paint_rule_to(fb, row.x, row.y + row.h - 1, row.w, 1, bound,
                               item->item_border_focused);
-            rmgui__paint_rule(fb, row.x, row.y, 1, row.h, bound, item->item_border_focused);
-            rmgui__paint_rule(fb, row.x + row.w - 1, row.y, 1, row.h, bound,
+            rmgui__paint_rule_to(fb, row.x, row.y, 1, row.h, bound, item->item_border_focused);
+            rmgui__paint_rule_to(fb, row.x + row.w - 1, row.y, 1, row.h, bound,
                               item->item_border_focused);
         }
     }
     const char *label = rmgui_context_menu_action_label(action);
-    rmgui_paint_text(fb, font, row, bound, row.x + item->padding_x,
+    rmgui_paint_text_to(fb, font, row, bound, row.x + item->padding_x,
                      row.y + (row.h - item->line_height) / 2, label,
                      strlen(label), item->font_px, item->text);
 }
 
-void rmgui_context_menu_paint(
-    rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+void rmgui_context_menu_paint_to(
+    rmgui_target_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
     const rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT],
     rmgui_rect_t rect, rmgui_rect_t clip)
 {
@@ -150,16 +150,16 @@ void rmgui_context_menu_paint(
     if (bound.w <= 0 || bound.h <= 0)
         return;
     border = rs->border_width;
-    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_CONTEXT_MENU,
+    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_CONTEXT_MENU,
                           RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
                           rs->skin_origin_x, rs->skin_origin_y)) {
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
+        rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
         if (border > 0) {
-            rmgui__paint_rule(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
-            rmgui__paint_rule(fb, rect.x, rect.y + rect.h - border, rect.w, border,
+            rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
+            rmgui__paint_rule_to(fb, rect.x, rect.y + rect.h - border, rect.w, border,
                               bound, rs->border);
-            rmgui__paint_rule(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
-            rmgui__paint_rule(fb, rect.x + rect.w - border, rect.y, border, rect.h,
+            rmgui__paint_rule_to(fb, rect.x, rect.y, border, rect.h, bound, rs->border);
+            rmgui__paint_rule_to(fb, rect.x + rect.w - border, rect.y, border, rect.h,
                               bound, rs->border);
         }
     }
@@ -168,9 +168,9 @@ void rmgui_context_menu_paint(
             rs, rect, RMGUI_CONTEXT_MENU_ACTION_SELECT_ALL);
         rmgui_rect_t separator = {rect.x + border,
             select_all.y - (rs->separator_gap + 1) / 2, rect.w - 2 * border, 1};
-        if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+        if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
             rs->states, separator, bound, rs->skin_origin_x, rs->skin_origin_y))
-            rmgui__paint_rule(fb, rect.x + border,
+            rmgui__paint_rule_to(fb, rect.x + border,
                               select_all.y - (rs->separator_gap + 1) / 2,
                               rect.w - 2 * border, 1, bound, rs->separator);
     }
@@ -179,6 +179,15 @@ void rmgui_context_menu_paint(
                      rmgui_context_menu_action_rect(
                          rs, rect, (rmgui_context_menu_action_t)action),
                      bound, (rmgui_context_menu_action_t)action);
+}
+
+void rmgui_context_menu_paint(
+    rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+    const rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT],
+    rmgui_rect_t rect, rmgui_rect_t clip)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_context_menu_paint_to(&target, font, rs, actions, rect, clip);
 }
 
 /* Action row under (x, y), or RMGUI_CONTEXT_MENU_NONE. */

@@ -140,7 +140,7 @@ static int64_t clamp_ticks(int64_t room)
     return room < 1 ? 1 : room > AXIS_MAX_TICKS ? AXIS_MAX_TICKS : room;
 }
 
-void rmgui_chart_axis_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+void rmgui_chart_axis_paint_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                             const rmgui_chart_view_t *view, const rmgui_style_resolved_t *rs,
                             rmgui_font_t *font, int font_px)
 {
@@ -169,14 +169,14 @@ void rmgui_chart_axis_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip
         if (!to_int(axis_position(rect.y, (int64_t)view->v1 - values[i],
                                   (int64_t)view->v1 - view->v0, rect.h), &y))
             continue;
-        rmgui_draw_fill_rect(fb, rmgui_rect_intersect((rmgui_rect_t){rect.x, y, rect.w, 1}, target),
+        rmgui_draw_fill_rect_to(fb, rmgui_rect_intersect((rmgui_rect_t){rect.x, y, rect.w, 1}, target),
                              values[i] == 0 ? rs->grid_strong : rs->grid);
     }
     for (size_t i = 0; i < time_count; ++i) {
         int x;
         if (!to_int(axis_position(rect.x, (uint32_t)(times[i] - view->t0), span, rect.w), &x))
             continue;
-        rmgui_draw_fill_rect(fb, rmgui_rect_intersect((rmgui_rect_t){x, rect.y, 1, rect.h}, target),
+        rmgui_draw_fill_rect_to(fb, rmgui_rect_intersect((rmgui_rect_t){x, rect.y, 1, rect.h}, target),
                              rs->grid);
     }
     for (size_t i = 0; i < time_count; ++i) {
@@ -187,6 +187,14 @@ void rmgui_chart_axis_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip
                     &x) ||
             !to_int((int64_t)rect.y + rect.h - line_height, &y))
             continue;
-        rmgui_paint_text(fb, font, rect, clip, x, y, label, length, font_px, rs->text);
+        rmgui_paint_text_to(fb, font, rect, clip, x, y, label, length, font_px, rs->text);
     }
+}
+
+void rmgui_chart_axis_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                            const rmgui_chart_view_t *view, const rmgui_style_resolved_t *rs,
+                            rmgui_font_t *font, int font_px)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_axis_paint_to(&target, rect, clip, view, rs, font, font_px);
 }

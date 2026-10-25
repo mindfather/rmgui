@@ -4,7 +4,7 @@
 
 #include "chart_plot.h"
 
-void rmgui_chart_spark_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+void rmgui_chart_spark_paint_to(rmgui_target_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
                              const rmgui_style_resolved_t *rs,
                              const rmgui_chart_series_t *series, int series_index,
                              int filled)
@@ -37,6 +37,15 @@ void rmgui_chart_spark_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cli
     if (t1 == t0 || v1 == v0)
         return; /* nothing to fit */
     rmgui_chart_view_t view = {v0, v1, t0, t1};
-    rmgui_chart_plot_samples(fb, rect, clip, &view, rs, series, series_index,
+    rmgui_chart_plot_samples_to(fb, rect, clip, &view, rs, series, series_index,
                              filled ? RMGUI_CHART_PLOT_AREA : RMGUI_CHART_PLOT_LINE);
+}
+
+void rmgui_chart_spark_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t clip,
+                             const rmgui_style_resolved_t *rs,
+                             const rmgui_chart_series_t *series, int series_index,
+                             int filled)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_spark_paint_to(&target, rect, clip, rs, series, series_index, filled);
 }

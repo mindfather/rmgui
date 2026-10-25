@@ -12,6 +12,7 @@
 
 #include "fb.h"
 #include "layout.h"
+#include "draw_target.h"
 
 /* The largest accepted width or height of a decoded image, in pixels. */
 #define RMGUI_IMAGE_MAX_DIMENSION 16384
@@ -91,5 +92,12 @@ int rmgui_image_decode_png(rmgui_fb_t *out, const uint8_t *bytes,
 void rmgui_image_paint(rmgui_fb_t *fb, const rmgui_fb_t *image,
                        const rmgui_layout_snapshot_node_t *node,
                        rmgui_rect_t clip, rmgui_color_t tint);
+
+/* Explicit destination image paint with identical sampling and masks.
+ * RECORD pins image and shape through submit/discard; no allocation.
+ * Resource/capacity failures latch on the stream. */
+void rmgui_image_paint_to(rmgui_target_t *, const rmgui_fb_t *,
+                          const rmgui_layout_snapshot_node_t *,
+                          rmgui_rect_t, rmgui_color_t);
 
 #endif /* RMGUI_IMAGE_H */

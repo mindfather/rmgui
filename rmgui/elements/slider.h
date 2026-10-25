@@ -10,6 +10,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /*
  * Retained slider state, built by rmgui_slider_init.
@@ -94,5 +95,10 @@ rmgui_input_result_t rmgui_slider_input(rmgui_slider_t *self,
                                         const rmgui_style_resolved_t *rs,
                                         rmgui_rect_t rect,
                                         const rmgui_input_t *in);
+
+/* Explicit slider destination with identical detents and skin dispatch.
+ * RECORD pins sheets and appends bounded value commands; failures latch. */
+void rmgui_slider_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+    rmgui_rect_t, rmgui_rect_t, const rmgui_slider_t *, const int *, size_t);
 
 #endif /* RMGUI_SLIDER_H */

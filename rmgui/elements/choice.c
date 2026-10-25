@@ -67,7 +67,7 @@ rmgui_size_t rmgui_choice_measure(const rmgui_font_t *font,
 
 /* Filled disc of `radius` centred on (cx, cy): each row spans the widest x
  * with x*x + dy*dy <= radius*radius. */
-static void fill_disc(rmgui_fb_t *fb, int cx, int cy, int radius,
+static void fill_disc(rmgui_target_t *fb, int cx, int cy, int radius,
                       rmgui_rect_t clip, rmgui_color_t color)
 {
     int64_t r2 = (int64_t)radius * radius;
@@ -77,13 +77,13 @@ static void fill_disc(rmgui_fb_t *fb, int cx, int cy, int radius,
     for (dy = 0; dy <= radius; ++dy) {
         while (x > 0 && (int64_t)x * x + (int64_t)dy * dy > r2)
             --x;
-        rmgui__paint_rule(fb, cx - x, cy + dy, 2 * x + 1, 1, clip, color);
+        rmgui__paint_rule_to(fb, cx - x, cy + dy, 2 * x + 1, 1, clip, color);
         if (dy != 0)
-            rmgui__paint_rule(fb, cx - x, cy - dy, 2 * x + 1, 1, clip, color);
+            rmgui__paint_rule_to(fb, cx - x, cy - dy, 2 * x + 1, 1, clip, color);
     }
 }
 
-static void paint_radio(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_radio(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t box, rmgui_rect_t clip, int scale_percent,
                         int skinned)
 {
@@ -103,7 +103,7 @@ static void paint_radio(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         fill_disc(fb, cx, cy, box.w / 4, clip, rs->mark);
 }
 
-static void paint_check(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_check(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t box, rmgui_rect_t clip, int scale_percent,
                         int skinned)
 {
@@ -118,18 +118,18 @@ static void paint_check(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     if (rim < 1) rim = 1;
     if (size <= 0) return;
     if (!skinned) {
-        rmgui__paint_rule(fb, box.x, box.y, size, size, clip, rs->border);
+        rmgui__paint_rule_to(fb, box.x, box.y, size, size, clip, rs->border);
         if (size > 2 * rim)
-            rmgui__paint_rule(fb, box.x + rim, box.y + rim,
+            rmgui__paint_rule_to(fb, box.x + rim, box.y + rim,
                               size - 2 * rim, size - 2 * rim, clip, rs->background);
     }
     if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
         return;
     for (i = 0; i < size / 3; ++i)
-        rmgui__paint_rule(fb, box.x + inset + i, box.y + size / 2 + i,
+        rmgui__paint_rule_to(fb, box.x + inset + i, box.y + size / 2 + i,
                           stroke, stroke, clip, rs->mark);
     for (i = 0; i < size / 2; ++i)
-        rmgui__paint_rule(fb, box.x + size / 3 + i,
+        rmgui__paint_rule_to(fb, box.x + size / 3 + i,
                           box.y + 2 * size / 3 - i, stroke, stroke, clip,
                           rs->mark);
 }
@@ -153,7 +153,7 @@ rmgui_rect_t rmgui_choice_indicator_rect(const rmgui_style_resolved_t *rs,
     return box;
 }
 
-void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+void rmgui_choice_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                         const rmgui_style_resolved_t *rs, int scale_percent,
                         rmgui_rect_t rect, rmgui_rect_t clip,
                         rmgui_choice_kind_t kind, const char *label)
@@ -166,13 +166,13 @@ void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         return;
     visible = rmgui_rect_intersect(rect, clip);
     box = rmgui_choice_indicator_rect(rs, scale_percent, rect);
-    skinned = rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_CHOICE,
+    skinned = rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_CHOICE,
                                kind == RMGUI_CHOICE_KIND_RADIO ?
                                    RMGUI_SKIN_PART_RADIO_INDICATOR : RMGUI_SKIN_PART_INDICATOR,
                                rs->states, box, visible,
                                rs->skin_origin_x, rs->skin_origin_y);
     if (!skinned && kind == RMGUI_CHOICE_KIND_RADIO)
-        skinned = rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_CHOICE,
+        skinned = rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_CHOICE,
                                    RMGUI_SKIN_PART_INDICATOR, rs->states, box, visible,
                                    rs->skin_origin_x, rs->skin_origin_y);
     if (kind == RMGUI_CHOICE_KIND_RADIO)
@@ -180,10 +180,19 @@ void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     else
         paint_check(fb, rs, box, visible, scale_percent, skinned);
     if (label != NULL)
-        rmgui_paint_text(fb, font, rect, clip,
+        rmgui_paint_text_to(fb, font, rect, clip,
                          box.x + box.w + scaled(6, scale_percent),
                          rect.y + (rect.h - rs->line_height) / 2, label,
                          strlen(label), rs->font_px, rs->text);
+}
+
+void rmgui_choice_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                        const rmgui_style_resolved_t *rs, int scale_percent,
+                        rmgui_rect_t rect, rmgui_rect_t clip,
+                        rmgui_choice_kind_t kind, const char *label)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_choice_paint_to(&target, font, rs, scale_percent, rect, clip, kind, label);
 }
 
 rmgui_style_states_t rmgui_choice_states(const rmgui_choice_t *self,

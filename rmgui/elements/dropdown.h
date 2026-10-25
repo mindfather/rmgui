@@ -11,6 +11,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* Largest option count a dropdown holds. */
 #define RMGUI_DROPDOWN_MAX_OPTIONS 0xFFFEu
@@ -106,5 +107,10 @@ rmgui_input_result_t rmgui_dropdown_input(rmgui_dropdown_t *self,
                                           rmgui_rect_t row,
                                           const rmgui_rect_t *options,
                                           const rmgui_input_t *in);
+
+/* Explicit dropdown destination, preserving fitted labels and chevron.
+ * RECORD needs prepared label/dot glyphs and immutable sheets; failures latch. */
+void rmgui_dropdown_paint_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, const char *);
 
 #endif /* RMGUI_DROPDOWN_H */

@@ -11,6 +11,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* How options select: CHECK toggles each option independently, RADIO keeps
  * exactly one option selected. */
@@ -117,5 +118,11 @@ rmgui_style_states_t rmgui_choice_states(const rmgui_choice_t *self,
 rmgui_input_result_t rmgui_choice_input(rmgui_choice_t *self,
                                         const rmgui_rect_t *options,
                                         const rmgui_input_t *in);
+
+/* Explicit choice destination with identical indicator and skin behavior.
+ * RECORD needs prepared label glyphs and immutable sheets; failures latch. */
+void rmgui_choice_paint_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *, int, rmgui_rect_t, rmgui_rect_t,
+    rmgui_choice_kind_t, const char *);
 
 #endif /* RMGUI_CHOICE_H */

@@ -11,6 +11,7 @@
 #include "fb.h"
 #include "geom.h"
 #include "style.h"
+#include "draw_target.h"
 
 /*
  * Paints `groups` groups of `series_per` series each into `rect`; the value
@@ -55,5 +56,13 @@ void rmgui_chart_bars_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
 void rmgui_chart_bar_h(rmgui_fb_t *fb, rmgui_rect_t row, rmgui_rect_t clip,
                        const rmgui_style_resolved_t *rs, int32_t value,
                        int32_t v_max, rmgui_color_t fill);
+
+/* Explicit destination bars with identical clipping and series colors.
+ * RECORD uses caller-owned command storage and latches bounded failures. */
+void rmgui_chart_bars_paint_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_style_resolved_t *, const int32_t *, size_t, size_t, int32_t, int);
+/* Explicit horizontal bar destination; same value clamping and rounding. */
+void rmgui_chart_bar_h_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_style_resolved_t *, int32_t, int32_t, rmgui_color_t);
 
 #endif /* RMGUI_CHART_BARS_H */

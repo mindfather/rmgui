@@ -26,7 +26,7 @@ rmgui_color_t rmgui_chart_heat_color(const rmgui_style_resolved_t *rs,
     return out;
 }
 
-void rmgui_chart_heat_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+void rmgui_chart_heat_paint_to(rmgui_target_t *fb, rmgui_rect_t rect,
                             rmgui_rect_t clip,
                             const rmgui_style_resolved_t *rs,
                             const int32_t *cells, size_t rows, size_t cols,
@@ -48,8 +48,17 @@ void rmgui_chart_heat_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
             rmgui_rect_t cell = {x0, y0, x1 - x0, y1 - y0};
             cell = rmgui_rect_intersect(cell,
                                         rmgui_rect_intersect(clip, rect));
-            rmgui_draw_fill_rect(fb, cell,
+            rmgui_draw_fill_rect_to(fb, cell,
                 rmgui_chart_heat_color(rs, cells[r * cols + c], v0, v1));
         }
     }
+}
+
+void rmgui_chart_heat_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+                            rmgui_rect_t clip, const rmgui_style_resolved_t *rs,
+                            const int32_t *cells, size_t rows, size_t cols,
+                            int32_t v0, int32_t v1)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_chart_heat_paint_to(&target, rect, clip, rs, cells, rows, cols, v0, v1);
 }

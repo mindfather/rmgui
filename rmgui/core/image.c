@@ -2,6 +2,7 @@
  * linkage, so the archive exports no stbi_ symbol. */
 #include "image.h"
 #include "fb_internal.h"
+#include "../gpu/target_composite.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -107,14 +108,17 @@ static int valid_fb(const rmgui_fb_t *fb)
     return fb != NULL && fb->pixels != NULL && fb->width > 0 && fb->height > 0;
 }
 
-void rmgui_image_paint(rmgui_fb_t *fb, const rmgui_fb_t *image,
+void rmgui_image_paint_to(rmgui_target_t *fb, const rmgui_fb_t *image,
                        const rmgui_layout_snapshot_node_t *node,
                        rmgui_rect_t clip, rmgui_color_t tint)
 {
     rmgui_rect_t art, cut, visible;
 
-    if (!valid_fb(fb) || !valid_fb(image) || fb == image ||
-        fb->pixels == image->pixels || node == NULL || !node->visible || tint.a == 0)
+    if (fb == NULL || !valid_fb(image) ||
+        (fb->kind == RMGUI_TARGET_CPU &&
+         (!valid_fb(fb->destination.cpu) || fb->destination.cpu == image ||
+          fb->destination.cpu->pixels == image->pixels)) ||
+        node == NULL || !node->visible || tint.a == 0)
         return;
     art = node->image_rect;
     if (art.w <= 0 || art.h <= 0)
@@ -125,8 +129,16 @@ void rmgui_image_paint(rmgui_fb_t *fb, const rmgui_fb_t *image,
         (rmgui_rect_t){0, 0, fb->width, fb->height});
     if (visible.w <= 0 || visible.h <= 0)
         return;
-    rmgui__fb_composite(fb, image,
+    rmgui__fb_composite_to(fb, image,
                         (rmgui_rect_t){0, 0, image->width, image->height},
                         art, visible, node->rect, node->corner_radius,
                         node->shape, node->rect, node->image_scale != 0, tint);
+}
+
+void rmgui_image_paint(rmgui_fb_t *fb, const rmgui_fb_t *image,
+                       const rmgui_layout_snapshot_node_t *node,
+                       rmgui_rect_t clip, rmgui_color_t tint)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_image_paint_to(&target, image, node, clip, tint);
 }

@@ -2,24 +2,25 @@
 #define RMGUI_IMAGE_FILL_INTERNAL_H
 
 #include "image_fill.h"
+#include "../gpu/draw_target.h"
 
 /* Source luminance selects low..high; source alpha multiplies endpoint alpha.
  * Geometry, ownership, rounding and refusal rules match image_fill.h. */
-int rmgui__draw_nine_patch_ramp(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+int rmgui__draw_nine_patch_ramp_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
                                const rmgui_fb_t *sheet, rmgui_rect_t src,
                                const rmgui_nine_patch_t *patch, int scale_percent,
                                rmgui_color_t low, rmgui_color_t high);
-int rmgui__draw_tile_ramp(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+int rmgui__draw_tile_ramp_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
                          const rmgui_fb_t *sheet, rmgui_rect_t src,
                          int origin_x, int origin_y, int scale_percent,
                          rmgui_color_t low, rmgui_color_t high);
 
 /* Three luminance stops: 0=low, 128=face, 255=high. */
-int rmgui__draw_nine_patch_bevel(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+int rmgui__draw_nine_patch_bevel_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
                                 const rmgui_fb_t *sheet, rmgui_rect_t src,
                                 const rmgui_nine_patch_t *patch, int scale_percent,
                                 rmgui_color_t low, rmgui_color_t face, rmgui_color_t high);
-int rmgui__draw_tile_bevel(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+int rmgui__draw_tile_bevel_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
                           const rmgui_fb_t *sheet, rmgui_rect_t src,
                           int origin_x, int origin_y, int scale_percent,
                           rmgui_color_t low, rmgui_color_t face, rmgui_color_t high);

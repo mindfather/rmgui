@@ -86,14 +86,14 @@ rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
     return size;
 }
 
-static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font,
+static void paint_row(rmgui_target_t *fb, rmgui_font_t *font,
                       const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                       rmgui_rect_t clip, rmgui_rect_t content,
                       const char *label, button_row_t row, int64_t y)
 {
     if (row.end == row.start)
         return;
-    rmgui_paint_text(fb, font, rect, clip,
+    rmgui_paint_text_to(fb, font, rect, clip,
                      clamp_int(content.x + ((int64_t)content.w - row.width) / 2),
                      clamp_int(y), label + row.start,
                      (size_t)row.end - row.start, rs->font_px, rs->text);
@@ -102,7 +102,7 @@ static void paint_row(rmgui_fb_t *fb, rmgui_font_t *font,
 /* The label, flowed once: rows are kept while they fit BUTTON_KEPT_ROWS,
  * the rest only counted; a longer label is flowed again to paint, stopping
  * below the visible area. */
-static void paint_label(rmgui_fb_t *fb, rmgui_font_t *font,
+static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
                         const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                         rmgui_rect_t clip, const char *label)
 {
@@ -151,22 +151,30 @@ static void paint_label(rmgui_fb_t *fb, rmgui_font_t *font,
     }
 }
 
-void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+void rmgui_button_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                         const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                         rmgui_rect_t clip, const char *label)
 {
     if (fb == NULL || rs == NULL)
         return;
-    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_BUTTON,
+    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_BUTTON,
                           RMGUI_SKIN_PART_FACE, rs->states, rect, clip,
                           rs->skin_origin_x, rs->skin_origin_y)) {
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
+        rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
         if ((rs->states & RMGUI_STYLE_STATE_DISABLED) != 0)
-            rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->overlay_disabled);
-        rmgui__paint_outline(fb, rect, clip, rs->border);
+            rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->overlay_disabled);
+        rmgui__paint_outline_to(fb, rect, clip, rs->border);
     }
     if (label != NULL)
         paint_label(fb, font, rs, rect, clip, label);
+}
+
+void rmgui_button_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                        rmgui_rect_t clip, const char *label)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_button_paint_to(&target, font, rs, rect, clip, label);
 }
 
 static void set_state(rmgui_button_t *self, unsigned state, int on)

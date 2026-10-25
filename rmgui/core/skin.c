@@ -2,6 +2,7 @@
 #include "image_fill_internal.h"
 #include "draw.h"
 #include "skin_internal.h"
+#include "../gpu/draw_target.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -197,7 +198,7 @@ static int overlaps(const rmgui_fb_t *a, const rmgui_fb_t *b)
     return x <= y ? (uint64_t)(y - x) < an : (uint64_t)(x - y) < bn;
 }
 
-int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y)
@@ -208,6 +209,7 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     int64_t ratio;
     rmgui_color_t tint = {255, 255, 255, 255};
     if (fb == NULL || rs == NULL || rs->skin == NULL ||
+        (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
         rs->skin->entries == NULL || rs->skin->count == 0 ||
         target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
         part < 0 || part >= RMGUI_SKIN_PART_COUNT ||
@@ -216,7 +218,7 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return 0;
     skin = bound->declaration;
-    if (overlaps(fb, bound->sheet)) return 0;
+    if (fb->kind == RMGUI_TARGET_CPU && overlaps(fb->destination.cpu, bound->sheet)) return 0;
     ratio = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
             skin->tier_percent;
     scale = ratio < 1 ? 1 : ratio > INT_MAX ? INT_MAX : (int)ratio;
@@ -240,9 +242,9 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
             }
         }
         if (skin->mode == RMGUI_SKIN_TILE)
-            return rmgui__draw_tile_bevel(fb, clip, dst, bound->sheet, skin->source,
+            return rmgui__draw_tile_bevel_to(fb, clip, dst, bound->sheet, skin->source,
                        origin_x, origin_y, scale, low, face, high) == 0;
-        return rmgui__draw_nine_patch_bevel(fb, clip, dst, bound->sheet, skin->source,
+        return rmgui__draw_nine_patch_bevel_to(fb, clip, dst, bound->sheet, skin->source,
                    &patch, scale, low, face, high) == 0;
     }
     if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP) {
@@ -256,20 +258,31 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
             high = tint_role(rs->skin_colors, skin->tint_role);
         }
         if (skin->mode == RMGUI_SKIN_TILE)
-            return rmgui__draw_tile_ramp(fb, clip, dst, bound->sheet, skin->source,
+            return rmgui__draw_tile_ramp_to(fb, clip, dst, bound->sheet, skin->source,
                        origin_x, origin_y, scale, low, high) == 0;
-        return rmgui__draw_nine_patch_ramp(fb, clip, dst, bound->sheet, skin->source,
+        return rmgui__draw_nine_patch_ramp_to(fb, clip, dst, bound->sheet, skin->source,
                    &patch, scale, low, high) == 0;
     }
     if (skin->mode == RMGUI_SKIN_TILE)
-        return rmgui_draw_tile(fb, clip, dst, bound->sheet, skin->source,
+        return rmgui_draw_tile_to(fb, clip, dst, bound->sheet, skin->source,
                                origin_x, origin_y, scale, tint) == 0;
     {
         rmgui_nine_patch_t patch = {
             {skin->left, skin->top, skin->right, skin->bottom},
             skin->tile_edges, skin->tile_center, skin->skip_center
         };
-        return rmgui_draw_nine_patch(fb, clip, dst, bound->sheet, skin->source,
+        return rmgui_draw_nine_patch_to(fb, clip, dst, bound->sheet, skin->source,
                                      &patch, scale, tint) == 0;
     }
+}
+
+int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                    rmgui_skin_target_t target, rmgui_skin_part_t part,
+                    rmgui_style_states_t states, rmgui_rect_t dst,
+                    rmgui_rect_t clip, int origin_x, int origin_y)
+{
+    rmgui_target_t destination = rmgui_target_cpu(fb);
+    if (fb == NULL) return 0;
+    return rmgui_skin_paint_to(&destination, rs, target, part, states, dst,
+                               clip, origin_x, origin_y);
 }

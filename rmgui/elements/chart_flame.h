@@ -12,6 +12,7 @@
 #include "font.h"
 #include "geom.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* One flame frame. parent is the index of the parent frame, or -1 for a
  * root (child of the chart total). text[0, text_len) is the cell label;
@@ -71,5 +72,11 @@ void rmgui_chart_flame_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
 int rmgui_chart_flame_hit(const rmgui_rect_t *rect,
                           const rmgui_chart_frame_t *frames, size_t count,
                           int32_t total, int x, int y, size_t *idx);
+
+/* Explicit destination flame paint; prepare label glyphs before RECORD.
+ * Frame geometry is unchanged; bounded command and glyph failures latch. */
+void rmgui_chart_flame_paint_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_style_resolved_t *, rmgui_font_t *, int,
+    const rmgui_chart_frame_t *, size_t, int32_t);
 
 #endif /* RMGUI_CHART_FLAME_H */

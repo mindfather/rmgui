@@ -28,6 +28,7 @@
 
 #include "chart_axis.h"
 #include "chart_series.h"
+#include "draw_target.h"
 
 /* What rmgui_chart_plot_samples and rmgui_chart_plot_columns paint: a
  * bitwise-or of these; any other bit refuses. */
@@ -48,6 +49,12 @@ void rmgui_chart_plot_samples(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
                               const rmgui_style_resolved_t *rs,
                               const rmgui_chart_series_t *series, int series_index,
                               unsigned flags);
+/* Explicit destination sample plot, identical mapping and paint order.
+ * RECORD appends bounded value/AA commands without allocation; failures latch. */
+void rmgui_chart_plot_samples_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+                                  const rmgui_chart_view_t *,
+                                  const rmgui_style_resolved_t *,
+                                  const rmgui_chart_series_t *, int, unsigned);
 
 /*
  * Paints the pre-downsampled `cols[0, n)` covering the window `view` left
@@ -102,5 +109,20 @@ void rmgui_chart_legend_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cl
                               const rmgui_style_resolved_t *rs, rmgui_font_t *font,
                               int font_px, const char *const *names,
                               const uint32_t *name_lens, int count);
+
+/* Explicit destination columns with CPU plot flags and coverage.
+ * RECORD snapshots values into bounded commands; no allocation. */
+void rmgui_chart_plot_columns_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_chart_view_t *, const rmgui_style_resolved_t *,
+    const rmgui_chart_column_t *, size_t, int, unsigned);
+/* Explicit crosshair destination; the font parameters remain unused. */
+void rmgui_chart_crosshair_paint_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_chart_view_t *, const rmgui_style_resolved_t *,
+    const rmgui_chart_series_t *, size_t, rmgui_font_t *, int);
+/* Explicit legend destination; RECORD requires prepared name glyphs.
+ * Swatches and text use the same clipping and colors as CPU. */
+void rmgui_chart_legend_paint_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_style_resolved_t *, rmgui_font_t *, int, const char *const *,
+    const uint32_t *, int);
 
 #endif /* RMGUI_CHART_PLOT_H */

@@ -16,6 +16,7 @@
 #include "scroll.h"
 #include "style.h"
 #include "text.h"
+#include "draw_target.h"
 
 /* Largest usable capacity in bytes (terminator excluded): every text the field
  * can hold is accepted by the bounded text flow. */
@@ -247,6 +248,14 @@ void rmgui_field_paint(rmgui_fb_t *fb, rmgui_font_t *font, const rmgui_style_res
                        rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_field_t *self,
                        const rmgui_field_layout_t *layout, rmgui_field_caret_t caret);
 
+/* Explicit destination field paint. Selection records ordered RGB inversion
+ * with alpha unchanged. Text must be prepared and skins immutable through
+ * submit/discard. No allocation; failures latch on the stream. */
+void rmgui_field_paint_to(rmgui_target_t *, rmgui_font_t *,
+                          const rmgui_style_resolved_t *, rmgui_rect_t,
+                          rmgui_rect_t, const rmgui_field_t *,
+                          const rmgui_field_layout_t *, rmgui_field_caret_t);
+
 /*
  * Apply one event to the field whose arranged rect is `rect`, keeping `layout`
  * current (an edit re-wraps only the rows it affects).
@@ -476,5 +485,18 @@ void rmgui_label_glyphs_paint(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r
                               rmgui_rect_t clip, int font_px, int wrap_w,
                               const rmgui_label_text_t *label, const rmgui_label_glyphs_t *glyphs,
                               rmgui_field_glyphs_mode_t mode);
+
+/* Explicit destination animated field paint, including ordered RGB inversion.
+ * Prepare every drawn size, hint, action and ghost glyph before RECORD. */
+void rmgui_field_glyphs_paint_to(rmgui_target_t *, rmgui_font_t *,
+                                 const rmgui_style_resolved_t *, rmgui_rect_t,
+                                 rmgui_rect_t, const rmgui_field_t *,
+                                 const rmgui_field_layout_t *, rmgui_field_caret_t,
+                                 const rmgui_field_glyphs_t *, rmgui_field_glyphs_mode_t);
+/* Explicit destination label animation. Prepare current/ghost glyphs at every
+ * emitted size before RECORD; no allocation and stream failures latch. */
+void rmgui_label_glyphs_paint_to(rmgui_target_t *, rmgui_font_t *, rmgui_rect_t,
+                                 rmgui_rect_t, int, int, const rmgui_label_text_t *,
+                                 const rmgui_label_glyphs_t *, rmgui_field_glyphs_mode_t);
 
 #endif /* RMGUI_FIELD_H */

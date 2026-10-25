@@ -11,6 +11,7 @@
 #include "paint_internal.h"
 #include "rounded.h"
 #include "skin.h"
+#include "../gpu/target_effects.h"
 
 #define STRIPE_TILE_PX 8
 
@@ -145,11 +146,12 @@ int rmgui_progress_measure(const rmgui_style_resolved_t *rs,
 
 /* ------------------------------------------------------------------ paint */
 
-static int paint_args_valid(const rmgui_fb_t *fb,
+static int paint_args_valid(const rmgui_target_t *fb,
                             const rmgui_style_resolved_t *rs,
                             const rmgui_progress_t *self)
 {
-    return fb != NULL && fb->pixels != NULL && rs != NULL &&
+    return fb != NULL && (fb->kind != RMGUI_TARGET_CPU ||
+           (fb->destination.cpu != NULL && fb->destination.cpu->pixels != NULL)) && rs != NULL &&
            valid_progress(self) && valid_metrics(rs) && rs->radius >= 0 &&
            valid_fill_mode(rs->fill_mode) && rs->scale_percent >= 1 &&
            rs->scale_percent <= 400;
@@ -204,12 +206,12 @@ static void clip_span(const bar_t *b, rmgui_rect_t clip, int64_t *lo,
     }
 }
 
-static void paint_rings(rmgui_fb_t *fb, rmgui_rect_t rect, int width,
+static void paint_rings(rmgui_target_t *fb, rmgui_rect_t rect, int width,
                         rmgui_rect_t clip, rmgui_color_t color)
 {
     int ring;
     for (ring = 0; ring < width && rect.w > 0 && rect.h > 0; ++ring) {
-        rmgui__paint_outline(fb, rect, clip, color);
+        rmgui__paint_outline_to(fb, rect, clip, color);
         rect.x = clamp_int((int64_t)rect.x + 1);
         rect.y = clamp_int((int64_t)rect.y + 1);
         rect.w -= 2;
@@ -217,7 +219,7 @@ static void paint_rings(rmgui_fb_t *fb, rmgui_rect_t rect, int width,
     }
 }
 
-static void paint_rounded_track(rmgui_fb_t *fb,
+static void paint_rounded_track(rmgui_target_t *fb,
                                 const rmgui_style_resolved_t *rs,
                                 rmgui_rect_t rect, rmgui_rect_t clip)
 {
@@ -231,17 +233,17 @@ static void paint_rounded_track(rmgui_fb_t *fb,
     if (ring > INT32_MAX)
         ring = INT32_MAX;
     if (full > 0)
-        (void)rmgui_draw_stroke_rounded(fb, clip, rect, radii, (int32_t)full,
+        (void)rmgui_draw_stroke_rounded_to(fb, clip, rect, radii, (int32_t)full,
                                         rs->background, RMGUI_DRAW_MODE_OVER);
     if (ring > 0)
-        (void)rmgui_draw_stroke_rounded(fb, clip, rect, radii, (int32_t)ring,
+        (void)rmgui_draw_stroke_rounded_to(fb, clip, rect, radii, (int32_t)ring,
                                         rs->border, RMGUI_DRAW_MODE_OVER);
 }
 
-static void paint_track(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_track(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip)
 {
-    if (rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PROGRESS,
+    if (rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_PROGRESS,
                          RMGUI_SKIN_PART_TRACK, rs->states, rect, clip,
                          rs->skin_origin_x, rs->skin_origin_y) != 0)
         return;
@@ -249,17 +251,17 @@ static void paint_track(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         paint_rounded_track(fb, rs, rect, clip);
         return;
     }
-    rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
+    rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->background);
     paint_rings(fb, rect, rs->border_width, clip, rs->border);
 }
 
-static void paint_fill(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_fill(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                        rmgui_rect_t rect, rmgui_rect_t clip)
 {
-    if (rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PROGRESS,
+    if (rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_PROGRESS,
                          RMGUI_SKIN_PART_FILL, rs->states, rect, clip,
                          rs->skin_origin_x, rs->skin_origin_y) == 0)
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->fill);
+        rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, clip, rs->fill);
 }
 
 /* The skin set's states normalization: one interaction state in priority
@@ -312,7 +314,7 @@ static int64_t stripe_tile_period(const rmgui_style_resolved_t *rs,
     return max64((dimension * ratio + 50) / 100, 1);
 }
 
-static void paint_stripes(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_stripes(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                           const rmgui_progress_t *self, const bar_t *b,
                           rmgui_rect_t rect, rmgui_rect_t clip)
 {
@@ -326,11 +328,11 @@ static void paint_stripes(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         origin_x += shift;
     else
         origin_y -= shift;
-    if (rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_PROGRESS,
+    if (rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_PROGRESS,
                          RMGUI_SKIN_PART_STRIPES, rs->states, rect, clip,
                          clamp_int(origin_x), clamp_int(origin_y)) != 0)
         return;
-    (void)rmgui_draw_tile(fb, clip, rect, &stripe_sheet,
+    (void)rmgui_draw_tile_to(fb, clip, rect, &stripe_sheet,
                           (rmgui_rect_t){0, 0, STRIPE_TILE_PX, STRIPE_TILE_PX},
                           clamp_int(origin_x), clamp_int(origin_y),
                           rs->scale_percent, (rmgui_color_t){255, 255, 255, 255});
@@ -339,7 +341,7 @@ static void paint_stripes(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
 /* Candidate blocks of chunk_length separated by chunk_gap, partitioned from
  * the leading edge of the window [start, start + window); a block paints
  * only when its whole extent inside the window is at most `lit`. */
-static void paint_blocks(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_blocks(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                          const bar_t *b, rmgui_rect_t clip, int64_t start,
                          int64_t window, int64_t lit)
 {
@@ -371,7 +373,7 @@ static int64_t sweep(int64_t travel, int64_t period, int64_t phase)
     return travel * (u <= period / 2 ? 2 * u : 2 * (period - u)) / period;
 }
 
-static void paint_activity(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_activity(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                            const rmgui_progress_t *self, const bar_t *b,
                            rmgui_rect_t clip)
 {
@@ -403,7 +405,7 @@ static void paint_activity(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
         paint_stripes(fb, rs, self, b, fill, clip);
 }
 
-static void paint_text(rmgui_fb_t *fb, rmgui_font_t *font,
+static void paint_text(rmgui_target_t *fb, rmgui_font_t *font,
                        const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                        rmgui_rect_t clip, const char *text)
 {
@@ -414,13 +416,13 @@ static void paint_text(rmgui_fb_t *fb, rmgui_font_t *font,
     length = strlen(text);
     width = rmgui_font_measure(font, text, length, rs->font_px);
     line = rmgui_font_line_height(rs->font_px);
-    rmgui_paint_text(fb, font, rect, clip,
+    rmgui_paint_text_to(fb, font, rect, clip,
                      clamp_int((int64_t)rect.x + ((int64_t)rect.w - width) / 2),
                      clamp_int((int64_t)rect.y + ((int64_t)rect.h - line) / 2),
                      text, length, rs->font_px, rs->text);
 }
 
-void rmgui_progress_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+void rmgui_progress_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                           rmgui_rect_t clip, const rmgui_progress_t *self,
                           const char *text)
@@ -438,6 +440,15 @@ void rmgui_progress_paint(rmgui_fb_t *fb, rmgui_font_t *font,
     if (bar.extent > 0 && bar.cross > 0)
         paint_activity(fb, rs, self, &bar, visible);
     paint_text(fb, font, rs, rect, visible, text);
+}
+
+void rmgui_progress_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const rmgui_progress_t *self,
+                          const char *text)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_progress_paint_to(&target, font, rs, rect, clip, self, text);
 }
 
 /* ------------------------------------------------------------------- step */

@@ -87,7 +87,7 @@ rmgui_rect_t rmgui_slider_thumb_rect(const rmgui_slider_t *self,
     return thumb;
 }
 
-void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+void rmgui_slider_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                         rmgui_rect_t rect, rmgui_rect_t clip,
                         const rmgui_slider_t *self, const int *detents,
                         size_t detent_count)
@@ -108,33 +108,42 @@ void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     track_x = clamp_int(track.x);
     track_y = clamp_int((int64_t)rect.y + ((int64_t)rect.h - rs->track_height) / 2);
     column = slider_column(track, self->minimum, self->maximum, self->value);
-    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
+    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
                           RMGUI_SKIN_PART_TRACK, rs->states,
                           (rmgui_rect_t){track_x, track_y, clamp_int(track.w), rs->track_height},
                           visible, rs->skin_origin_x, rs->skin_origin_y))
-        rmgui__paint_rule(fb, track_x, track_y, clamp_int(track.w), rs->track_height,
+        rmgui__paint_rule_to(fb, track_x, track_y, clamp_int(track.w), rs->track_height,
                           visible, rs->background);
-    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
+    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
                           RMGUI_SKIN_PART_FILL, rs->states,
                           (rmgui_rect_t){track_x, track_y, clamp_int(column - track.x), rs->track_height},
                           visible, rs->skin_origin_x, rs->skin_origin_y))
-        rmgui__paint_rule(fb, track_x, track_y, clamp_int(column - track.x),
+        rmgui__paint_rule_to(fb, track_x, track_y, clamp_int(column - track.x),
                           rs->track_height, visible, rs->track_filled);
     for (i = 0; i < detent_count && self->minimum < self->maximum; ++i) {
         if (detents[i] < self->minimum || detents[i] > self->maximum)
             continue;
-        rmgui__paint_rule(fb,
+        rmgui__paint_rule_to(fb,
                           clamp_int(slider_column(track, self->minimum,
                                                   self->maximum, detents[i])),
                           track_y - 2, 1, rs->track_height + 4, visible, rs->tick);
     }
     thumb = rmgui_slider_thumb_rect(self, rs, rect);
-    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
+    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_SLIDER,
                           RMGUI_SKIN_PART_THUMB, rs->states, thumb, visible,
                           rs->skin_origin_x, rs->skin_origin_y)) {
-        rmgui__paint_rule(fb, thumb.x, thumb.y, thumb.w, thumb.h, visible, rs->thumb);
-        rmgui__paint_outline(fb, thumb, visible, rs->border);
+        rmgui__paint_rule_to(fb, thumb.x, thumb.y, thumb.w, thumb.h, visible, rs->thumb);
+        rmgui__paint_outline_to(fb, thumb, visible, rs->border);
     }
+}
+
+void rmgui_slider_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+                        rmgui_rect_t rect, rmgui_rect_t clip,
+                        const rmgui_slider_t *self, const int *detents,
+                        size_t detent_count)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_slider_paint_to(&target, rs, rect, clip, self, detents, detent_count);
 }
 
 /* The value pointer column `x` maps to, or the current value when the track

@@ -5,6 +5,7 @@
 #include "style_palette.h"
 #include "fb.h"
 #include "geom.h"
+#include "draw_target.h"
 
 /* Sheet identifiers occupy at most 39 lowercase ASCII kebab-case bytes. */
 #define RMGUI_SKIN_NAME_CAP 40u
@@ -107,6 +108,12 @@ int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y);
+/* Explicit destination skin painter. Sheets remain immutable through RECORD
+ * submit/discard. Return matches rmgui_skin_paint; stream errors latch. */
+int rmgui_skin_paint_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+                         rmgui_skin_target_t, rmgui_skin_part_t,
+                         rmgui_style_states_t, rmgui_rect_t, rmgui_rect_t,
+                         int, int);
 /* Unified schema-2/3 decode. Palette requires refs_out. Skin output and scratch
  * are required together to accept skins; empty skins permits zero capacity.
  * Returns 0/-1; snapshot/refs/set unchanged on failure, scratch unspecified.

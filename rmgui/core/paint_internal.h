@@ -23,6 +23,13 @@ void rmgui__paint_rule(rmgui_fb_t *fb, int x, int y, int w, int h,
 void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                           rmgui_color_t color);
 
+/* Explicit destination rule; geometry/clipping match rmgui__paint_rule. */
+void rmgui__paint_rule_to(rmgui_target_t *, int, int, int, int,
+                          rmgui_rect_t, rmgui_color_t);
+/* Explicit destination outline; corners are blended once. */
+void rmgui__paint_outline_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+                             rmgui_color_t);
+
 /* 1 when (x, y) lies inside the half-open rect `r`, else 0. */
 static inline int rmgui__paint_contains(rmgui_rect_t r, int x, int y)
 {

@@ -11,6 +11,8 @@
 #include "skin.h"
 #include "skin_internal.h"
 #include "rounded.h"
+#include "../gpu/target_font.h"
+#include "../gpu/target_layer.h"
 
 #define CARD_RADIUS 12
 
@@ -733,24 +735,24 @@ static rmgui_color_t opaque(rmgui_color_t color)
 
 /* One-pixel outline of `r` with rmgui_draw_rect's edge ownership; `tl`
  * paints the top and left edges, `br` the bottom and right. */
-static void stroke_rect(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+static void stroke_rect(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                         rmgui_color_t tl, rmgui_color_t br)
 {
     if (r.w <= 0 || r.h <= 0)
         return;
-    rmgui__paint_rule(fb, r.x, r.y, r.w, 1, clip, tl);
+    rmgui__paint_rule_to(fb, r.x, r.y, r.w, 1, clip, tl);
     if (r.h > 1)
-        rmgui__paint_rule(fb, r.x, r.y + r.h - 1, r.w, 1, clip, br);
+        rmgui__paint_rule_to(fb, r.x, r.y + r.h - 1, r.w, 1, clip, br);
     if (r.h > 2) {
-        rmgui__paint_rule(fb, r.x, r.y + 1, 1, r.h - 2, clip, tl);
+        rmgui__paint_rule_to(fb, r.x, r.y + 1, 1, r.h - 2, clip, tl);
         if (r.w > 1)
-            rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, br);
+            rmgui__paint_rule_to(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, br);
     }
 }
 
 /* Integer Bresenham from (x0, y0) to (x1, y1), endpoints inclusive, writing
  * only pixels inside `clip`. The loop runs max(|dx|, |dy|) + 1 times. */
-static void clipped_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
+static void clipped_line(rmgui_target_t *fb, int x0, int y0, int x1, int y1,
                          rmgui_rect_t clip, rmgui_color_t color)
 {
     int dx = x1 > x0 ? x1 - x0 : x0 - x1;
@@ -762,7 +764,7 @@ static void clipped_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
     for (;;) {
         int e2 = 2 * err;
         if (contains(clip, x0, y0))
-            rmgui_draw_pixel(fb, x0, y0, color);
+            rmgui_draw_pixel_to(fb, x0, y0, color);
         if (x0 == x1 && y0 == y1)
             return;
         if (e2 > -dy) {
@@ -776,17 +778,17 @@ static void clipped_line(rmgui_fb_t *fb, int x0, int y0, int x1, int y1,
     }
 }
 
-static void fill_opaque(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+static void fill_opaque(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                         rmgui_color_t color)
 {
     rmgui_rect_t area = rmgui_rect_intersect(r, clip);
     if (area.w > 0 && area.h > 0)
-        rmgui_fb_fill_rect(fb, area, opaque(color));
+        rmgui_fb_fill_rect_to(fb, area, opaque(color));
 }
 
 /* The title gradient with its stops anchored to the title's own top row,
  * however much of it `clip` removes. */
-static void paint_title_bar(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_title_bar(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                             rmgui_rect_t title, rmgui_rect_t clip)
 {
     rmgui_rect_t band = rmgui_rect_intersect(title, clip);
@@ -799,7 +801,7 @@ static void paint_title_bar(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
     stops[0] = (rmgui_draw_vgrad_stop_t){0 - skip, rs->title_highlight};
     stops[1] = (rmgui_draw_vgrad_stop_t){1 - skip, rs->title_top};
     stops[2] = (rmgui_draw_vgrad_stop_t){title.h - 1 - skip, rs->title_bottom};
-    rmgui_draw_vgrad(fb, band, stops, 3);
+    rmgui_draw_vgrad_to(fb, band, stops, 3);
 }
 
 /*
@@ -809,7 +811,7 @@ static void paint_title_bar(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
  * cut clips the whole text, so a glyph past the prefix that overhangs into
  * it still paints there. Nothing is written outside `ink`.
  */
-static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
+static void draw_fitted(rmgui_target_t *fb, rmgui_font_t *font, int x, int y,
                         const char *text, int font_px, int width,
                         rmgui_rect_t ink, rmgui_color_t color)
 {
@@ -824,7 +826,7 @@ static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
     if (width < 0)
         width = 0;
     if (rmgui_font_fit(font, text, length, font_px, width) == length) {
-        rmgui_font_draw(font, fb, ink, x, y, text, length, font_px, color);
+        rmgui_font_draw_to(font, fb, ink, x, y, text, length, font_px, color);
         return;
     }
     dots_w = rmgui_font_measure(font, ELLIPSIS, sizeof ELLIPSIS - 1u, font_px);
@@ -834,14 +836,14 @@ static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
     if ((int64_t)x + prefix_w < (int64_t)cut.x + cut.w)
         cut.w = (int)((int64_t)x + prefix_w - cut.x);
     if (cut.w > 0)
-        rmgui_font_draw(font, fb, cut, x, y, text, length, font_px, color);
+        rmgui_font_draw_to(font, fb, cut, x, y, text, length, font_px, color);
     if (dots_w <= width)
-        rmgui_font_draw(font, fb, ink, x + prefix_w, y, ELLIPSIS,
+        rmgui_font_draw_to(font, fb, ink, x + prefix_w, y, ELLIPSIS,
                         sizeof ELLIPSIS - 1u, font_px, color);
 }
 
 /* A control: opaque face, raised bevel around the whole button. */
-static void paint_control(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static void paint_control(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                           rmgui_rect_t button, rmgui_rect_t face,
                           rmgui_rect_t clip)
 {
@@ -850,16 +852,16 @@ static void paint_control(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                 opaque(rs->bevel_dark));
 }
 
-static int skin(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+static int skin(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                 rmgui_skin_part_t part, unsigned states, rmgui_rect_t rect,
                 rmgui_rect_t clip)
 {
-    return rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_WINDOW, part,
+    return rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_WINDOW, part,
                            (rmgui_style_states_t)states, rect, clip,
                            rs->skin_origin_x, rs->skin_origin_y);
 }
 
-static void paint_caption_control(rmgui_fb_t *fb,
+static void paint_caption_control(rmgui_target_t *fb,
     const rmgui_style_resolved_t *rs, const rmgui_window_frame_window_t *w,
     const rmgui_window_frame_t *self, int control, rmgui_rect_t button,
     rmgui_rect_t face, rmgui_skin_part_t part, rmgui_skin_part_t glyph,
@@ -917,7 +919,7 @@ static void paint_caption_control(rmgui_fb_t *fb,
     }
 }
 
-void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+void rmgui_window_frame_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                               const rmgui_style_resolved_t *rs,
                               const rmgui_window_frame_window_t *window,
                               rmgui_rect_t clip, const char *title,
@@ -963,6 +965,16 @@ void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         window->maximized ? RMGUI_SKIN_PART_RESTORE_GLYPH : RMGUI_SKIN_PART_MAXIMIZE_GLYPH, bound);
 }
 
+void rmgui_window_frame_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                              const rmgui_style_resolved_t *rs,
+                              const rmgui_window_frame_window_t *window,
+                              rmgui_rect_t clip, const char *title,
+                              const rmgui_window_frame_t *self)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_window_frame_paint_to(&target, font, rs, window, clip, title, self);
+}
+
 static int clamp_int(int64_t n)
 {
     return n < INT_MIN ? INT_MIN : n > INT_MAX ? INT_MAX : (int)n;
@@ -1003,12 +1015,11 @@ rmgui_rect_t rmgui_window_frame_shadow_bounds(const rmgui_style_resolved_t *rs,
     return r;
 }
 
-void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
+void rmgui_window_frame_paint_shadow_to(rmgui_target_t *fb,
     const rmgui_style_resolved_t *rs, const rmgui_window_frame_window_t *window,
     rmgui_rect_t clip)
 {
-    rmgui_rect_t r, visible;
-    int radius, y, blur;
+    rmgui_rect_t r;
     if (!fb || !rs || !window || !rs->shadow.a)
         return;
     if (skin(fb, rs, RMGUI_SKIN_PART_SHADOW, rs->states,
@@ -1017,35 +1028,15 @@ void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
     r = shadow_silhouette(rs, window);
     if (is_empty(r))
         return;
-    radius = rs->shadow_radius;
-    if (radius > r.w / 2) radius = r.w / 2;
-    if (radius > r.h / 2) radius = r.h / 2;
-    if (radius < 0) radius = 0;
-    visible = rmgui_rect_intersect(r, rmgui_rect_intersect(clip,
-        (rmgui_rect_t){0, 0, fb->width, fb->height}));
-    if (visible.x == r.x && visible.y == r.y && visible.w == r.w && visible.h == r.h) {
-        rmgui_draw_fill_rounded(fb, r, radius, rs->shadow);
-        visible.h = 0;
-    }
-    for (y = visible.y; y < visible.y + visible.h; ++y) {
-        int64_t row = (int64_t)y - r.y, edge = r.h - 1 - row;
-        int inset = 0;
-        if (row < edge) edge = row;
-        if (edge < radius) {
-            int root = 0;
-            int64_t square = (int64_t)radius * radius - (radius - edge) * (radius - edge);
-            while (root < radius && (int64_t)(root + 1) * (root + 1) <= square)
-                ++root;
-            inset = radius - root;
-        }
-        rmgui_draw_fill_rect(fb, rmgui_rect_intersect(
-            (rmgui_rect_t){r.x + inset, y, r.w - 2 * inset, 1}, visible), rs->shadow);
-    }
-    blur = rs->shadow_blur > 64 ? 64 : rs->shadow_blur;
-    if (blur > 0) {
-        rmgui_corner_radii_t radii = {radius, radius, radius, radius};
-        (void)rmgui_draw_glow_rounded(fb, clip, r, radii, blur, rs->shadow, RMGUI_DRAW_MODE_OVER);
-    }
+    rmgui_draw_frame_shadow_to(fb, r, clip, rs->shadow_radius, rs->shadow_blur, rs->shadow);
+}
+
+void rmgui_window_frame_paint_shadow(rmgui_fb_t *fb,
+    const rmgui_style_resolved_t *rs, const rmgui_window_frame_window_t *window,
+    rmgui_rect_t clip)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_window_frame_paint_shadow_to(&target, rs, window, clip);
 }
 
 /* ------------------------------------------------------------ input */

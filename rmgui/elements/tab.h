@@ -11,6 +11,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* Largest tab count of one strip; `disabled` has one bit per tab. */
 #define RMGUI_TAB_MAX 32
@@ -121,6 +122,15 @@ void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
 void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                            rmgui_rect_t strip, rmgui_rect_t clip,
                            rmgui_rect_t selected);
+
+/* Explicit tab destination; RECORD requires label glyphs prepared beforehand.
+ * Geometry, clipping and skin semantics match rmgui_tab_paint. */
+void rmgui_tab_paint_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, const char *);
+
+/* Explicit shelf destination with the same border and edge ownership. */
+void rmgui_tab_paint_shelf_to(rmgui_target_t *, const rmgui_style_resolved_t *,
+    rmgui_rect_t, rmgui_rect_t, rmgui_rect_t);
 
 /*
  * State set of tab `tab`: HOVER under the pointer, PRESSED while pressed and

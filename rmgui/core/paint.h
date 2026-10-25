@@ -12,6 +12,7 @@
 #include "geom.h"
 #include "layout.h"
 #include "style.h"
+#include "draw_target.h"
 
 /*
  * The box model every face obeys. A face strokes itself inside the rect it
@@ -92,5 +93,22 @@ void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
                            const rmgui_layout_snapshot_node_t *node,
                            const char *text, int font_px,
                            rmgui_color_t color);
+
+/* Explicit destination versions preserve the corresponding framebuffer
+ * painter's geometry and clipping. RECORD text requires prepared glyphs;
+ * failures latch on the stream, without allocation or implicit preparation. */
+void rmgui_paint_box_to(rmgui_target_t *, rmgui_rect_t,
+                        const rmgui_style_resolved_t *);
+/* Paint a box through clip, with the same target failure contract above. */
+void rmgui_paint_box_clipped_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+                                const rmgui_style_resolved_t *);
+/* Paint prepared text through rect intersect clip; no allocation in RECORD. */
+void rmgui_paint_text_to(rmgui_target_t *, rmgui_font_t *, rmgui_rect_t,
+                         rmgui_rect_t, int, int, const char *, size_t, int,
+                         rmgui_color_t);
+/* Paint the published paragraph; every emitted glyph must be prepared. */
+void rmgui_paint_paragraph_to(rmgui_target_t *, rmgui_font_t *,
+                              const rmgui_layout_snapshot_node_t *,
+                              const char *, int, rmgui_color_t);
 
 #endif /* RMGUI_PAINT_H */

@@ -7,6 +7,7 @@
 
 #include "draw.h"
 #include "font.h"
+#include "../gpu/target_font.h"
 #include "paint_internal.h"
 #include "skin.h"
 #include "text.h"
@@ -51,22 +52,22 @@ rmgui_rect_t rmgui_paint_content_box(rmgui_rect_t r, rmgui_paint_inset_t inset)
     return content;
 }
 
-void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
+void rmgui_paint_box_to(rmgui_target_t *fb, rmgui_rect_t r,
                      const rmgui_style_resolved_t *style)
 {
     int inset;
 
     if (fb == NULL || style == NULL)
         return;
-    if (rmgui_skin_paint(fb, style, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+    if (rmgui_skin_paint_to(fb, style, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
         style->states, r, (rmgui_rect_t){0, 0, fb->width, fb->height},
         style->skin_origin_x, style->skin_origin_y))
         return;
-    rmgui_draw_fill_rect(fb, r, style->background);
+    rmgui_draw_fill_rect_to(fb, r, style->background);
     for (inset = 0;
          inset < style->border_width && r.w > 2 * inset && r.h > 2 * inset;
          ++inset)
-        rmgui_draw_rect(fb,
+        rmgui_draw_rect_to(fb,
                         (rmgui_rect_t){r.x + inset, r.y + inset,
                                        r.w - 2 * inset, r.h - 2 * inset},
                         style->border);
@@ -91,7 +92,7 @@ static rmgui_rect_t clip_overlap(rmgui_rect_t a, rmgui_rect_t b)
     return out;
 }
 
-void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
+void rmgui_paint_text_to(rmgui_target_t *fb, rmgui_font_t *font, rmgui_rect_t r,
                       rmgui_rect_t clip, int x, int y, const char *text,
                       size_t length, int font_px, rmgui_color_t color)
 {
@@ -102,10 +103,10 @@ void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
     visible = clip_overlap(r, clip);
     if (visible.w == 0 || visible.h == 0)
         return;
-    rmgui_font_draw(font, fb, visible, x, y, text, length, font_px, color);
+    rmgui_font_draw_to(font, fb, visible, x, y, text, length, font_px, color);
 }
 
-void rmgui__paint_rule(rmgui_fb_t *fb, int x, int y, int w, int h,
+void rmgui__paint_rule_to(rmgui_target_t *fb, int x, int y, int w, int h,
                        rmgui_rect_t clip, rmgui_color_t color)
 {
     rmgui_rect_t span;
@@ -115,39 +116,39 @@ void rmgui__paint_rule(rmgui_fb_t *fb, int x, int y, int w, int h,
     span = clip_overlap((rmgui_rect_t){x, y, w, h}, clip);
     if (span.w == 0 || span.h == 0)
         return;
-    rmgui_draw_fill_rect(fb, span, color);
+    rmgui_draw_fill_rect_to(fb, span, color);
 }
 
-void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+void rmgui__paint_outline_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                           rmgui_color_t color)
 {
     if (r.w <= 0 || r.h <= 0)
         return;
-    rmgui__paint_rule(fb, r.x, r.y, r.w, 1, clip, color);
+    rmgui__paint_rule_to(fb, r.x, r.y, r.w, 1, clip, color);
     if (r.h > 1)
-        rmgui__paint_rule(fb, r.x, r.y + r.h - 1, r.w, 1, clip, color);
+        rmgui__paint_rule_to(fb, r.x, r.y + r.h - 1, r.w, 1, clip, color);
     if (r.h <= 2)
         return;
-    rmgui__paint_rule(fb, r.x, r.y + 1, 1, r.h - 2, clip, color);
+    rmgui__paint_rule_to(fb, r.x, r.y + 1, 1, r.h - 2, clip, color);
     if (r.w > 1)
-        rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, color);
+        rmgui__paint_rule_to(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip, color);
 }
 
-void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+void rmgui_paint_box_clipped_to(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                              const rmgui_style_resolved_t *style)
 {
     int inset;
 
     if (fb == NULL || style == NULL)
         return;
-    if (rmgui_skin_paint(fb, style, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+    if (rmgui_skin_paint_to(fb, style, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
         style->states, r, clip, style->skin_origin_x, style->skin_origin_y))
         return;
-    rmgui__paint_rule(fb, r.x, r.y, r.w, r.h, clip, style->background);
+    rmgui__paint_rule_to(fb, r.x, r.y, r.w, r.h, clip, style->background);
     for (inset = 0;
          inset < style->border_width && r.w > 2 * inset && r.h > 2 * inset;
          ++inset)
-        rmgui__paint_outline(fb,
+        rmgui__paint_outline_to(fb,
                              (rmgui_rect_t){r.x + inset, r.y + inset,
                                             r.w - 2 * inset, r.h - 2 * inset},
                              clip, style->border);
@@ -155,7 +156,7 @@ void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
 
 /* The kernel's measured prefix, then U+2026 where the prefix ends when it
  * ellipsized: the two runs rmgui__layout_measure_ellipsis measured. */
-static void paint_truncated(rmgui_fb_t *fb, rmgui_font_t *font,
+static void paint_truncated(rmgui_target_t *fb, rmgui_font_t *font,
                             const rmgui_layout_snapshot_node_t *node,
                             const char *text, size_t length, int font_px,
                             rmgui_color_t color)
@@ -164,18 +165,18 @@ static void paint_truncated(rmgui_fb_t *fb, rmgui_font_t *font,
     size_t bytes = node->text_bytes < length ? node->text_bytes : length;
     int64_t x;
 
-    rmgui_paint_text(fb, font, node->rect, node->clip, node->text_x,
+    rmgui_paint_text_to(fb, font, node->rect, node->clip, node->text_x,
                      node->text_y, text, bytes, font_px, color);
     if (!node->text_ellipsis)
         return;
     x = (int64_t)node->text_x + rmgui_font_measure(font, text, bytes, font_px);
     if (x > INT_MAX)
         return;
-    rmgui_paint_text(fb, font, node->rect, node->clip, (int)x, node->text_y,
+    rmgui_paint_text_to(fb, font, node->rect, node->clip, (int)x, node->text_y,
                      ellipsis, sizeof ellipsis - 1u, font_px, color);
 }
 
-void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
+void rmgui_paint_paragraph_to(rmgui_target_t *fb, rmgui_font_t *font,
                            const rmgui_layout_snapshot_node_t *node,
                            const char *text, int font_px,
                            rmgui_color_t color)
@@ -210,9 +211,53 @@ void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
             flow.next <= offset)
             return;
         if (flow.end > offset && y + line_height > visible.y)
-            rmgui_paint_text(fb, font, node->rect, node->clip, node->text_x,
+            rmgui_paint_text_to(fb, font, node->rect, node->clip, node->text_x,
                              (int)y, text + offset, flow.end - offset,
                              font_px, color);
         offset = flow.next;
     }
+}
+
+void rmgui_paint_box(rmgui_fb_t *fb, rmgui_rect_t r,
+                     const rmgui_style_resolved_t *style)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_paint_box_to(&target, r, style);
+}
+
+void rmgui_paint_box_clipped(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                             const rmgui_style_resolved_t *style)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_paint_box_clipped_to(&target, r, clip, style);
+}
+
+void rmgui_paint_text(rmgui_fb_t *fb, rmgui_font_t *font, rmgui_rect_t r,
+                      rmgui_rect_t clip, int x, int y, const char *text,
+                      size_t length, int font_px, rmgui_color_t color)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_paint_text_to(&target, font, r, clip, x, y, text, length, font_px, color);
+}
+
+void rmgui_paint_paragraph(rmgui_fb_t *fb, rmgui_font_t *font,
+                           const rmgui_layout_snapshot_node_t *node,
+                           const char *text, int font_px, rmgui_color_t color)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_paint_paragraph_to(&target, font, node, text, font_px, color);
+}
+
+void rmgui__paint_rule(rmgui_fb_t *fb, int x, int y, int w, int h,
+                       rmgui_rect_t clip, rmgui_color_t color)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui__paint_rule_to(&target, x, y, w, h, clip, color);
+}
+
+void rmgui__paint_outline(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+                          rmgui_color_t color)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui__paint_outline_to(&target, r, clip, color);
 }

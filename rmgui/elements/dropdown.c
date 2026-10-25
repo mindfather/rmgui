@@ -7,6 +7,7 @@
 #include "paint.h"
 #include "paint_internal.h"
 #include "skin.h"
+#include "../gpu/target_font.h"
 
 enum { CAPTURE_NONE, CAPTURE_ROW, CAPTURE_OPTION };
 
@@ -398,7 +399,7 @@ rmgui_size_t rmgui_dropdown_measure(const rmgui_font_t *font,
  * cut clips the whole text, so a glyph past the prefix that overhangs into
  * it still paints there. Nothing is written outside `ink`.
  */
-static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
+static void draw_fitted(rmgui_target_t *fb, rmgui_font_t *font, int x, int y,
                         const char *text, int font_px, int width,
                         rmgui_rect_t ink, rmgui_color_t color)
 {
@@ -413,7 +414,7 @@ static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
     if (width < 0)
         width = 0;
     if (rmgui_font_fit(font, text, length, font_px, width) == length) {
-        rmgui_font_draw(font, fb, ink, x, y, text, length, font_px, color);
+        rmgui_font_draw_to(font, fb, ink, x, y, text, length, font_px, color);
         return;
     }
     dots_w = rmgui_font_measure(font, ELLIPSIS, sizeof ELLIPSIS - 1u, font_px);
@@ -423,41 +424,41 @@ static void draw_fitted(rmgui_fb_t *fb, rmgui_font_t *font, int x, int y,
     if ((int64_t)x + prefix_w < (int64_t)cut.x + cut.w)
         cut.w = (int)((int64_t)x + prefix_w - cut.x);
     if (cut.w > 0)
-        rmgui_font_draw(font, fb, cut, x, y, text, length, font_px, color);
+        rmgui_font_draw_to(font, fb, cut, x, y, text, length, font_px, color);
     if (dots_w <= width)
-        rmgui_font_draw(font, fb, ink, x + prefix_w, y, ELLIPSIS,
+        rmgui_font_draw_to(font, fb, ink, x + prefix_w, y, ELLIPSIS,
                         sizeof ELLIPSIS - 1u, font_px, color);
 }
 
 /* The one-pixel outline of `r` with rmgui_draw_rect's edge ownership. */
-static void stroke_rect(rmgui_fb_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
+static void stroke_rect(rmgui_target_t *fb, rmgui_rect_t r, rmgui_rect_t clip,
                         rmgui_color_t color)
 {
     if (r.w <= 0 || r.h <= 0)
         return;
-    rmgui__paint_rule(fb, r.x, r.y, r.w, 1, clip, color);
+    rmgui__paint_rule_to(fb, r.x, r.y, r.w, 1, clip, color);
     if (r.h > 1)
-        rmgui__paint_rule(fb, r.x, r.y + r.h - 1, r.w, 1, clip, color);
+        rmgui__paint_rule_to(fb, r.x, r.y + r.h - 1, r.w, 1, clip, color);
     if (r.h > 2) {
-        rmgui__paint_rule(fb, r.x, r.y + 1, 1, r.h - 2, clip, color);
+        rmgui__paint_rule_to(fb, r.x, r.y + 1, 1, r.h - 2, clip, color);
         if (r.w > 1)
-            rmgui__paint_rule(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip,
+            rmgui__paint_rule_to(fb, r.x + r.w - 1, r.y + 1, 1, r.h - 2, clip,
                               color);
     }
 }
 
 /* The downward chevron whose lower vertex is (cx, cy + 1). */
-static void paint_chevron(rmgui_fb_t *fb, int cx, int cy, rmgui_rect_t clip,
+static void paint_chevron(rmgui_target_t *fb, int cx, int cy, rmgui_rect_t clip,
                           rmgui_color_t color)
 {
     int i;
     for (i = 0; i < 4; ++i) {
-        rmgui__paint_rule(fb, cx - 3 + i, cy - 2 + i, 1, 1, clip, color);
-        rmgui__paint_rule(fb, cx + i, cy + 1 - i, 1, 1, clip, color);
+        rmgui__paint_rule_to(fb, cx - 3 + i, cy - 2 + i, 1, 1, clip, color);
+        rmgui__paint_rule_to(fb, cx + i, cy + 1 - i, 1, 1, clip, color);
     }
 }
 
-void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+void rmgui_dropdown_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                           rmgui_rect_t clip, const char *label)
 {
@@ -471,10 +472,10 @@ void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
         return;
     content = rmgui_paint_content_box(
         rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_DROPDOWN, rs));
-    if (!rmgui_skin_paint(fb, rs, RMGUI_SKIN_TARGET_DROPDOWN,
+    if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_DROPDOWN,
                           RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
                           rs->skin_origin_x, rs->skin_origin_y)) {
-        rmgui__paint_rule(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
+        rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
         stroke_rect(fb, rect, bound, rs->border);
     }
     draw_fitted(fb, font, content.x, rect.y + (rect.h - rs->line_height) / 2,
@@ -483,4 +484,12 @@ void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                 rmgui_rect_intersect(bound, content), rs->text);
     paint_chevron(fb, content.x + content.w - 3, rect.y + rect.h / 2 - 1,
                   bound, rs->chevron);
+}
+
+void rmgui_dropdown_paint(rmgui_fb_t *fb, rmgui_font_t *font,
+                          const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                          rmgui_rect_t clip, const char *label)
+{
+    rmgui_target_t target = rmgui_target_cpu(fb);
+    rmgui_dropdown_paint_to(&target, font, rs, rect, clip, label);
 }

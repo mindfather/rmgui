@@ -7,6 +7,7 @@
 #include "font.h"
 #include "geom.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* Activity mode is independent of the resolved fill presentation. */
 typedef enum { RMGUI_PROGRESS_DETERMINATE,
@@ -73,5 +74,11 @@ int rmgui_progress_step(rmgui_progress_t *self,
  * self or NULL output returns -1 unchanged; success returns 0. */
 int rmgui_progress_accessibility(const rmgui_progress_t *self,
                        rmgui_progress_accessibility_t *out);
+
+/* Explicit progress destination with identical track, fill and phase behavior.
+ * RECORD requires prepared text glyphs and immutable sheets; failures latch. */
+void rmgui_progress_paint_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_progress_t *, const char *);
 
 #endif /* RMGUI_PROGRESS_H */

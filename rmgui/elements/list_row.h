@@ -11,6 +11,7 @@
 #include "geom.h"
 #include "input.h"
 #include "style.h"
+#include "draw_target.h"
 
 /* The row-index value meaning "no row"; also one past the largest count. */
 #define RMGUI_LIST_ROW_NONE 0xFFFFu
@@ -58,6 +59,11 @@ rmgui_size_t rmgui_list_row_measure(const rmgui_font_t *font,
 void rmgui_list_row_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                           const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                           rmgui_rect_t clip, const char *label);
+
+/* Explicit row destination with identical skin, text and clipping semantics.
+ * RECORD requires prepared label glyphs and latches bounded-storage failures. */
+void rmgui_list_row_paint_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, const char *);
 
 /*
  * The state set to paint row `row` with: SELECTED when selected, HOVER when

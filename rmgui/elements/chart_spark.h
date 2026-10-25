@@ -12,6 +12,7 @@
 #include "style.h"
 
 #include "chart_series.h"
+#include "draw_target.h"
 
 /*
  * Paints the whole `series` across `rect` with `rs->series[series_index]`
@@ -28,5 +29,10 @@ void rmgui_chart_spark_paint(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_rect_t cli
                              const rmgui_style_resolved_t *rs,
                              const rmgui_chart_series_t *series, int series_index,
                              int filled);
+
+/* Explicit destination sparkline with the CPU automatic view fit.
+ * RECORD emits bounded plot commands without allocation; failures latch. */
+void rmgui_chart_spark_paint_to(rmgui_target_t *, rmgui_rect_t, rmgui_rect_t,
+    const rmgui_style_resolved_t *, const rmgui_chart_series_t *, int, int);
 
 #endif /* RMGUI_CHART_SPARK_H */
