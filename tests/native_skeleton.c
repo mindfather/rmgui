@@ -263,6 +263,32 @@ static void independent_stores(rmgui_native_t *native)
     result("native-replay-share-store-code-not-residency-or-cancel-state",1);
 }
 
+static void resource_capacity_and_release(const rmgui_native_desc_t *desc)
+{
+    rmgui_native_desc_t small=*desc;
+    small.storage.resources=1;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_OK);
+    rmgui_native_t *original=native;
+    small.vertices=0;
+    CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_ARGS && native==original);
+    fixture(&native_record,&native_child,RMGUI_CMD_GLYPH,0);
+    CHECK(native_record.stream.resource_count==2);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    guard(1);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    guard(0);
+    CHECK(rmgui_native_status(native).capacity==RMGUI_REPLAY_CAPACITY_RESOURCES);
+    CHECK(native_record.stream.phase==2);
+    (void)reset(&native_record,W,H);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    rmgui_native_release(native);
+    CHECK(native_record.stream.phase==2);
+    result("native-capacity-failure-preserves-output-pointer-and-release-releases-input",1);
+}
+
 int main(void)
 {
     initialize_pixels();
@@ -294,6 +320,7 @@ int main(void)
     CHECK(rmgui_native_status(native).result==RMGUI_REPLAY_ARGS);
     CHECK(rmgui_native_status(NULL).command_index==SIZE_MAX);
     CHECK(rmgui_native_stats(NULL).submissions==0);
+    resource_capacity_and_release(&desc);
     refusal_matrix(native);
     writer_boundaries(native);
     empty_lifecycle(native);

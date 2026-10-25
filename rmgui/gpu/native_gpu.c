@@ -274,6 +274,65 @@ static rmgui_replay_result_t finish_status(rmgui_native_t *g, rmgui_replay_resul
     return result;
 }
 
+static size_t resource_matches(const rmgui_draw_stream_t *s,
+    rmgui_resource_kind_t kind, const void *source)
+{
+    size_t count=0;
+    for (size_t i=0;i<s->resource_count;++i) {
+        const rmgui_draw_resource_t *r=&s->resources[i];
+        if (r->kind==kind && r->borrowed==source) ++count;
+        if (r->kind==RMGUI_RESOURCE_SUBSTREAM)
+            count+=resource_matches(r->borrowed,kind,source);
+    }
+    return count;
+}
+
+static int sampled_image_valid(sg_image handle, sg_view sampled_view,
+    int width, int height, sg_pixel_format format)
+{
+    if (width<1 || height<1 || sg_query_image_state(handle)!=SG_RESOURCESTATE_VALID ||
+        sg_query_view_state(sampled_view)!=SG_RESOURCESTATE_VALID) return 0;
+    sg_image_desc image=sg_query_image_desc(handle);
+    sg_view_desc view=sg_query_view_desc(sampled_view);
+    return image.width==width && image.height==height &&
+        image.pixel_format==format && image.sample_count==1 &&
+        image.type==SG_IMAGETYPE_2D && image.num_slices==1 &&
+        view.texture.image.id==handle.id && view.texture.mip_levels.base==0 &&
+        view.texture.mip_levels.count==1 && view.texture.slices.base==0 &&
+        view.texture.slices.count==1;
+}
+
+static rmgui_replay_result_t validate_bindings(const rmgui_native_t *g)
+{
+    const rmgui_native_prepare_desc_t *f=&g->frame;
+    for (size_t i=0;i<f->external_resource_count;++i) {
+        const rmgui_native_external_t *e=&f->external_resources[i];
+        if ((unsigned)e->representation>RMGUI_NATIVE_R8 || !e->binding.source ||
+            !e->binding.source->pixels || e->binding.source->width!=e->binding.width ||
+            e->binding.source->height!=e->binding.height ||
+            !sampled_image_valid(e->binding.image,e->binding.view,e->binding.width,
+                e->binding.height,e->representation==RMGUI_NATIVE_R8 ?
+                SG_PIXELFORMAT_R8 : SG_PIXELFORMAT_RGBA8) ||
+            !resource_matches(g->stream,RMGUI_RESOURCE_PINNED_RGBA,e->binding.source))
+            return RMGUI_REPLAY_INVALID;
+        for (size_t j=0;j<i;++j)
+            if (f->external_resources[j].binding.source==e->binding.source)
+                return RMGUI_REPLAY_INVALID;
+    }
+    for (size_t i=0;i<f->gpu_only_capture_count;++i) {
+        const rmgui_fb_t *output=f->gpu_only_captures[i];
+        if (!output || !resource_matches(g->stream,RMGUI_RESOURCE_CAPTURE_RGBA,output))
+            return RMGUI_REPLAY_INVALID;
+        for (size_t j=0;j<i;++j)
+            if (f->gpu_only_captures[j]==output) return RMGUI_REPLAY_INVALID;
+    }
+    if (f->initial.id || f->initial_view.id) {
+        if (!sampled_image_valid(f->initial,f->initial_view,f->width,f->height,
+            SG_PIXELFORMAT_RGBA8)) return RMGUI_REPLAY_INVALID;
+    }
+    return RMGUI_REPLAY_OK;
+}
+
 rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     rmgui_draw_stream_t *stream, const rmgui_native_prepare_desc_t *frame)
 {
@@ -295,6 +354,7 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     rmgui_replay_result_t result=validate_stream(stream);
     if (result==RMGUI_REPLAY_OK && (stream->width!=frame->width || stream->height!=frame->height))
         result=RMGUI_REPLAY_INVALID;
+    if (result==RMGUI_REPLAY_OK) result=validate_bindings(g);
     reset_writer(&g->writer,1);
     if (result==RMGUI_REPLAY_OK) result=preflight(g,stream,0);
     finish_status(g,result);
@@ -314,6 +374,8 @@ rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
     rmgui_replay_result_t result=validate_stream(g->stream);
     if (result!=RMGUI_REPLAY_OK) return result;
     if (stream_hash(g->stream)!=g->stream_hash) return RMGUI_REPLAY_CHANGED;
+    result=validate_bindings(g);
+    if (result!=RMGUI_REPLAY_OK) return result;
     rmgui__gpu_store_commit(g->store);
     g->pending_stats.submissions=g->stats.submissions+1;
     g->pending_stats.draws+=g->stats.draws;
