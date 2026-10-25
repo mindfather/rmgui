@@ -55,12 +55,18 @@ void show_scope_reset(rmgui_target_t *target);
  * CPU targets remain unchanged, using their existing layer paths. */
 int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
     const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow);
-/* Always isolate a transparent child, including identity transforms, for
- * premultiplied source surfaces that require layer_composite semantics. */
+/* Always isolate a transparent child, including identity transforms.
+ * Close with show_scope_end for layer semantics or show_scope_mask_end for
+ * straight-RGBA shaped image sampling. */
 int show_scope_surface_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
     const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow);
 /* Restore the parent, adopting direct commands or compositing an isolated child. */
 void show_scope_end(rmgui_target_t *target);
+/* Restore the parent and shape-composite its top forced-surface scope, opened
+ * with identity transform and no shadow. Borrow shape until frame consumption;
+ * CPU targets remain unchanged. Latch recording failures in the root stream. */
+void show_scope_mask_end(rmgui_target_t *target, const rmgui_mask_t *shape,
+    rmgui_color_t tint);
 /* Effective global painting origin; CPU and root targets return zero. */
 void show_scope_origin(const rmgui_target_t *target, int *x, int *y);
 /* Translate a global destination clip without moving it with direct paint. */

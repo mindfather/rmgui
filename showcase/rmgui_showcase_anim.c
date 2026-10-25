@@ -257,7 +257,8 @@ int show_scope_surface_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_re
     return show_scope_open(target, rect, clip, transform, shadow, 1);
 }
 
-void show_scope_end(rmgui_target_t *target)
+static void show_scope_close(rmgui_target_t *target, const rmgui_mask_t *shape,
+    rmgui_color_t tint, int shaped)
 {
     show_scope_t *scope;
     rmgui_target_t child;
@@ -283,15 +284,39 @@ void show_scope_end(rmgui_target_t *target)
         *target->destination.record = scope->stream;
         if (scope->stream.status != RMGUI_TARGET_OK)
             show_scope_fail(target, scope->stream.status, scope->stream.operation);
-        return;
+    } else if (shaped) {
+        rmgui_rect_t source = {0, 0, scope->rect.w, scope->rect.h};
+        exhibit("rmgui_fb_composite_stream_to");
+        if (rmgui_fb_composite_stream_to(target, &child, source, scope->rect,
+                scope->clip, scope->rect, 0, shape, scope->rect, 0, tint) != 0) {
+            show_scope_fail(target, target->destination.record->status,
+                target->destination.record->operation);
+            rmgui_target_discard(&scope->stream);
+        }
+    } else {
+        exhibit("rmgui_layer_composite_to");
+        if (rmgui_layer_composite_to(target, &child, scope->rect, scope->clip,
+                &scope->transform, scope->shadowed ? &scope->shadow : NULL) != 0) {
+            show_scope_fail(target, target->destination.record->status,
+                target->destination.record->operation);
+            rmgui_target_discard(&scope->stream);
+        }
     }
-    exhibit("rmgui_layer_composite_to");
-    if (rmgui_layer_composite_to(target, &child, scope->rect, scope->clip,
-            &scope->transform, scope->shadowed ? &scope->shadow : NULL) != 0) {
-        show_scope_fail(target, target->destination.record->status,
-            target->destination.record->operation);
-        rmgui_target_discard(&scope->stream);
-    }
+    if (show_scopes.root.destination.record->payload_bytes <
+            target->destination.record->payload_bytes)
+        show_scopes.root.destination.record->payload_bytes =
+            target->destination.record->payload_bytes;
+}
+
+void show_scope_end(rmgui_target_t *target)
+{
+    show_scope_close(target, NULL, (rmgui_color_t){255,255,255,255}, 0);
+}
+
+void show_scope_mask_end(rmgui_target_t *target, const rmgui_mask_t *shape,
+    rmgui_color_t tint)
+{
+    show_scope_close(target, shape, tint, 1);
 }
 /* The largest lean of a lifted element, degrees: a gentle sway, a quarter
  * of the MOTION page's card. */

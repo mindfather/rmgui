@@ -275,11 +275,29 @@ static void paint_shapes(rmgui_target_t *target, int prepare, size_t index, cons
     ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, r, node->clip, &sh.masks[cell], rs.border);
     r = inset(r, dpx(2));
     if (cell == 1 || cell == 3) {
-        rmgui_rect_t src = {0, 0, r.w, r.h};
-        rmgui_fb_clear(&sh.scratch, (rmgui_color_t){0,0,0,0});
-        rmgui_button_paint(&sh.scratch, &g.font, &rs, src, src, NAMES[cell]);
-        ((void)SHOW(rmgui_fb_blit_shaped), showcase_rmgui_fb_blit_shaped)(target, prepare, &sh.scratch, src, r, node->clip,
-                                  &sh.masks[cell], (rmgui_color_t){255,255,255,255});
+        if (prepare) {
+            showcase_rmgui_button_paint(target, 1, &g.font, &rs, r, node->clip, NAMES[cell]);
+        } else if (target->kind == RMGUI_TARGET_RECORD) {
+            const rmgui_layer_transform_t identity = RMGUI_LAYER_IDENTITY;
+            if (show_scope_surface_begin(target, r, node->clip, &identity, NULL) != 0)
+                return;
+            showcase_rmgui_button_paint(target, 0, &g.font, &rs, r, r, NAMES[cell]);
+            show_scope_mask_end(target, &sh.masks[cell], (rmgui_color_t){255,255,255,255});
+        } else {
+            rmgui_rect_t src = {0, 0, r.w, r.h};
+            rmgui_fb_clear(&sh.scratch, (rmgui_color_t){0,0,0,0});
+            rmgui_button_paint(&sh.scratch, &g.font, &rs, src, src, NAMES[cell]);
+            if (cell == 3) {
+                rmgui_target_t source = rmgui_target_cpu(&sh.scratch);
+                if (SHOW(rmgui_fb_composite_stream_to)(target, &source, src, r,
+                        node->clip, r, 0, &sh.masks[cell], r, 0,
+                        (rmgui_color_t){255,255,255,255}) != 0)
+                    note_diagnostic("shaped button composite refused");
+            } else {
+                ((void)SHOW(rmgui_fb_blit_shaped), showcase_rmgui_fb_blit_shaped)(target, 0, &sh.scratch, src, r, node->clip,
+                                          &sh.masks[cell], (rmgui_color_t){255,255,255,255});
+            }
+        }
     } else {
         int width = rmgui_font_measure(&g.font, NAMES[cell], strlen(NAMES[cell]), body_px());
         int height = rmgui_font_line_height(body_px());
