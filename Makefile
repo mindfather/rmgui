@@ -1383,6 +1383,17 @@ check-gpu-replay-backdrop-webgl2: wasm
 
 .PHONY: check-gpu-replay-backdrop check-gpu-replay-backdrop-gles3 check-gpu-replay-backdrop-webgl2
 
+check-gpu-replay-mixed: native
+	sh tests/gpu_replay_mixed.sh --native
+
+check-gpu-replay-mixed-gles3: native
+	sh tests/gpu_replay_mixed.sh --gles3
+
+check-gpu-replay-mixed-webgl2: wasm
+	sh tests/gpu_replay_mixed.sh --webgl2
+
+.PHONY: check-gpu-replay-mixed check-gpu-replay-mixed-gles3 check-gpu-replay-mixed-webgl2
+
 # -------------------------------------------------------- Volumetric orb
 
 $(N)/test-gpu-cloud-orb: tests/gpu_cloud_orb.c $(N_HEADERS) \
