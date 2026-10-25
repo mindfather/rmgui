@@ -19,6 +19,7 @@
 #include "target_font.h"
 #include "image_fill_internal.h"
 #include "mask.h"
+#include "gpu/rmgui_showcase_gpu_pools.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <stdint.h>
@@ -55,6 +56,18 @@
 #define GL_GPU_DISJOINT_EXT_ 0x8FBB
 
 static const rmgui_color_t BACKGROUND = {23, 53, 97, 255};
+/* Probe recording's per-class slot pools; 0 keeps viewport-extent defaults. */
+static showcase_pools_t bench_pools;
+static int bench_pools_valid;
+/* Explicit pool slots and their root pair, beyond the default image_resources slots. */
+static size_t pool_slots(const rmgui_replay_desc_t *d)
+{
+    if (!d->image_pools) return 0;
+    size_t n = 2;
+    for (int c = 0; c < SHOWCASE_POOL_CLASSES; ++c)
+        for (size_t k = 0; k < bench_pools.count[c]; ++k) n += bench_pools.tiers[c][k].count;
+    return n;
+}
 
 /* ------------------------------------------------------------ statistics */
 typedef struct { double v[MAX_SAMPLES]; int n; } series_t;
@@ -839,8 +852,8 @@ static rmgui_replay_result_t gpu_open(gpu_t *gpu, int width, int height, const r
     *gpu = (gpu_t){.width = width, .height = height, .desc = *desc};
     sg_setup(&(sg_desc){.environment.defaults = {.color_format = SG_PIXELFORMAT_RGBA8,
         .depth_format = SG_PIXELFORMAT_NONE, .sample_count = 1}, .logger.func = logger,
-        .image_pool_size = (int)(2 * desc->image_resources + 64),
-        .view_pool_size = (int)(3 * desc->image_resources + 64),
+        .image_pool_size = (int)(2 * desc->image_resources + pool_slots(desc) + 64),
+        .view_pool_size = (int)(3 * desc->image_resources + 2 * pool_slots(desc) + 64),
         .buffer_pool_size = 256, .shader_pool_size = 64, .pipeline_pool_size = 128,
         .sampler_pool_size = 64});
     FATAL(sg_isvalid());
@@ -869,6 +882,7 @@ static rmgui_replay_result_t gpu_open(gpu_t *gpu, int width, int height, const r
 /* ------------------------------------------------------------ measurement */
 typedef struct {
     size_t draws, state_changes, submissions, instances, upload_bytes, glyph_upload_bytes, resources;
+    size_t image_upload_bytes, resident_hits, resident_misses;
     size_t traced_draws, traced_pipelines, offscreen_passes, upload_copies, root_passes, root_copies, readbacks;
 } counters_t;
 
@@ -1011,7 +1025,9 @@ static counters_t counters_since(const gpu_t *gpu, rmgui_replay_stats_t before, 
         .state_changes = after.state_changes - before.state_changes,
         .submissions = after.submissions - before.submissions, .instances = after.instances,
         .upload_bytes = after.upload_bytes, .glyph_upload_bytes = after.glyph_upload_bytes,
-        .resources = after.resources, .traced_draws = traced_draws - draws,
+        .resources = after.resources, .image_upload_bytes = after.image_upload_bytes,
+        .resident_hits = after.resident_hits, .resident_misses = after.resident_misses,
+        .traced_draws = traced_draws - draws,
         .traced_pipelines = traced_pipelines - pipelines,
         .offscreen_passes = traced_passes - passes - 1, .upload_copies = traced_copies - copies,
         .root_passes = root ? root->passes : 0, .root_copies = root ? root->copies : 0,
@@ -1094,6 +1110,9 @@ static int size_capacity(const bench_scene_t *s)
     }
     result.info = (stream_info_t){.width = 1, .height = 1};
     stream_info(st, &result.info, 0);
+    /* The showcase presenter's slot policy: exact per-class source/mask/surface
+     * extents and viewport-sized roots; viewport-extent defaults otherwise. */
+    bench_pools_valid = showcase_pools_require(&bench_pools, st, NULL, 0, s->width, s->height);
     rmgui_target_discard(st);
     result.exact_capable = has_flag(&result.info, REPLAY_OP_EXACT_BLEND);
     result.snapshot = has_flag(&result.info, REPLAY_OP_DESTINATION_SNAPSHOT) || result.exact_capable;
@@ -1112,6 +1131,7 @@ static int size_capacity(const bench_scene_t *s)
         if (d->resource_width < s->width) d->resource_width = s->width;
         if (d->resource_height < s->height) d->resource_height = s->height;
     }
+    if (bench_pools_valid) showcase_pools_describe(&bench_pools, d);
     d->upload_bytes = result.info.uploads + upload_size(2048, 2048, 1) +
         d->instances * sizeof(replay_vertex_t);
     printf("STREAM scene=%s commands=%zu resources=%zu glyph_resources=%zu image_resources=%zu "
@@ -1120,14 +1140,16 @@ static int size_capacity(const bench_scene_t *s)
     return 0;
 }
 
-/* Descriptor-backed storage: two RGBA8 slots per image binding, R8 atlas,
- * instance vertices, independent polygon image plus staging, and texture
- * upload plus rollback staging. Family-specific resources are not included. */
+/* Descriptor-backed storage: per-class slot pools and destination roots (or
+ * two RGBA8 slots per image binding by default), R8 atlas, instance vertices,
+ * independent polygon image plus staging, and texture upload plus rollback
+ * staging. Family-specific resources are not included. */
 typedef struct { size_t slots, atlas, instances, polygon, staging, total; } gpu_estimate_t;
 static gpu_estimate_t gpu_estimate(const rmgui_replay_desc_t *d)
 {
     gpu_estimate_t e = {
-        .slots = d->image_resources * (size_t)d->resource_width * (size_t)d->resource_height * 8,
+        .slots = d->image_pools ? showcase_pools_bytes(&bench_pools) :
+            d->image_resources * (size_t)d->resource_width * (size_t)d->resource_height * 8,
         .atlas = (size_t)d->atlas_width * (size_t)d->atlas_height,
         .instances = d->instances * sizeof(replay_vertex_t),
         .polygon = ((d->upload_bytes / sizeof(rmgui_draw_point_t) + 4 * d->instances + 1023) / 1024) * 1024 * 16,
@@ -1186,7 +1208,11 @@ static int open_verified(const bench_scene_t *s, gpu_t *gpu)
                 if (d->instances > INSTANCE_BUDGET) d->instances = INSTANCE_BUDGET;
                 break;
             case RMGUI_REPLAY_CAPACITY_RESOURCES: d->resources *= 2; break;
-            case RMGUI_REPLAY_CAPACITY_IMAGES: d->image_resources *= 2; break;
+            case RMGUI_REPLAY_CAPACITY_IMAGES:
+                d->image_resources *= 2;
+                for (int c = 0; c < SHOWCASE_POOL_CLASSES; ++c)
+                    for (size_t k = 0; k < bench_pools.count[c]; ++k) bench_pools.tiers[c][k].count *= 2;
+                break;
             case RMGUI_REPLAY_CAPACITY_ATLAS: d->glyphs *= 2; break;
             case RMGUI_REPLAY_CAPACITY_UPLOAD: case RMGUI_REPLAY_CAPACITY_STAGING:
                 d->upload_bytes *= 2; break;
@@ -1409,10 +1435,12 @@ static void json_check(const char *key, const check_t *c)
 static void json_counters(const char *key, const counters_t *c)
 {
     fprintf(json, "\"%s\":{\"draws\":%zu,\"state_changes\":%zu,\"submissions\":%zu,\"instances\":%zu,"
-        "\"upload_bytes\":%zu,\"glyph_upload_bytes\":%zu,\"resources\":%zu,\"traced_draws\":%zu,"
+        "\"upload_bytes\":%zu,\"glyph_upload_bytes\":%zu,\"resources\":%zu,\"image_upload_bytes\":%zu,"
+        "\"resident_hits\":%zu,\"resident_misses\":%zu,\"traced_draws\":%zu,"
         "\"traced_pipeline_applies\":%zu,\"offscreen_passes\":%zu,\"upload_copies\":%zu,"
         "\"root_passes\":%zu,\"root_copies\":%zu,\"readbacks\":%zu}", key, c->draws, c->state_changes,
         c->submissions, c->instances, c->upload_bytes, c->glyph_upload_bytes, c->resources,
+        c->image_upload_bytes, c->resident_hits, c->resident_misses,
         c->traced_draws, c->traced_pipelines, c->offscreen_passes, c->upload_copies,
         c->root_passes, c->root_copies, c->readbacks);
 }
