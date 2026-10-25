@@ -919,12 +919,23 @@ $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
 	$(NATIVE_CC) -Wl,--wrap=rmgui_skin_paint -o $@ $(N)/tests/skin_arrange.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
+$(N)/test-tray_icons: $(N)/tests/tray_icons.o \
+                     $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
+                     $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) -o $@ $(N)/tests/tray_icons.o \
+	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
+
+check-tray-icons: $(N)/test-tray_icons
+	$(N)/test-tray_icons
+
+.PHONY: check-tray-icons
+
 check-skin-styles: showcase-native $(N)/test-skin_styles
 	$(N)/test-skin_styles
 
 .PHONY: check-skin-styles
 
-check-showcase: showcase-native $(SHOWCASE_FACES) $(N)/test-skin_styles $(N)/test-skin_chrome $(N)/test-skin_arrange
+check-showcase: showcase-native $(SHOWCASE_FACES) $(N)/test-skin_styles $(N)/test-skin_chrome $(N)/test-skin_arrange check-tray-icons
 	$(N)/test-skin_arrange --geometry
 	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
 	    $(N)/rmgui-showcase --quiet-check --damage-check
@@ -1192,7 +1203,7 @@ check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
 
 .PHONY: check-gpu-cloud-orb check-gpu-cloud-orb-gles3 check-gpu-cloud-orb-webgl2
 
-check-gpu-showcase: showcase-web
+check-gpu-showcase: showcase-web check-tray-icons
 	sh tests/gpu_web.sh $(SHOWCASE_WEB) '$(CHROMIUM)' '$(NODE)'
 
 check-gpu-web: check-gpu-showcase

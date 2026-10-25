@@ -1,8 +1,9 @@
 /* TASKBAR: shared desktop with core-owned mesh poses and optional host paint.
  * The 48/56/64 logical-pixel selector sets the catalog's taskbar height;
- * icons fill its slots without cells. No large preview competes with the
- * desktop. Left/right focuses icons, up selects icon focus, down selects
- * window-control focus in EXPERIENCE/LION modes; Enter/Space activates. */
+ * four system icons fill the right tray without plates; the left cells
+ * represent windows. Left/right focuses persistent tray launchers, up selects
+ * icon focus, down selects window-control focus in EXPERIENCE/LION modes;
+ * Enter/Space activates. */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_assets.h"
 #include <rmgui/mesh.h>
@@ -252,7 +253,7 @@ static int build_taskbar(int parent)
     int i;
     if (load_models() != 0)
         return -1;
-    if (add_paragraph(parent, "Desktop mesh icons · hover or focus to animate · bell opens notifications · count -/+ (0-99)", -1, 0, 0, 0) != 0)
+    if (add_paragraph(parent, "System tray mesh icons · hover or focus to animate · bell opens notifications · count -/+ (0-99)", -1, 0, 0, 0) != 0)
         return -1;
     row = node_new(node_id(TAG_EXHIBIT, 40), RMGUI_LAYOUT_NODE_KIND_HBOX);
     row.gap = dpx(12);
@@ -305,11 +306,8 @@ static void paint_badge(rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_style_
     badge = (rmgui_rect_t){rect.x + rect.w - width, rect.y + dpx(2), width, height};
     from = (rmgui_draw_point_t){badge.x * 65536 + height * 32768, badge.y * 65536 + height * 32768};
     to = (rmgui_draw_point_t){(badge.x + width) * 65536 - height * 32768, from.y_q16};
-    if (rmgui_skin_paint(&g.fb, window, RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_PART_FACE,
-                         RMGUI_STYLE_STATE_SELECTED, badge, clip,
-                         window->skin_origin_x, window->skin_origin_y) != 1)
-        rmgui_draw_aa_line(&g.fb, clip, from, to, height * 65536, RMGUI_DRAW_CAP_ROUND,
-                           (rmgui_color_t){196, 24, 36, 255}, RMGUI_DRAW_MODE_OVER);
+    rmgui_draw_aa_line(&g.fb, clip, from, to, height * 65536, RMGUI_DRAW_CAP_ROUND,
+                       (rmgui_color_t){196, 24, 36, 255}, RMGUI_DRAW_MODE_OVER);
     rmgui_paint_text(&g.fb, &g.font, badge, clip, badge.x + (width - text_w) / 2,
                      badge.y + (height - line_h) / 2, digits, strlen(digits), font_px,
                      (rmgui_color_t){255, 255, 255, 255});

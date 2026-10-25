@@ -203,7 +203,9 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * rect and clip use sheet device pixels. icon is 0=start, 1=volume, 2=bell,
  * 3=bug, 4=gear. notification_count is 0..99. cloud colours are the resolved
  * start-orb palette endpoints, for a host's optional cloud-orb renderer.
- * Normal icons use bar-height squares (at most 64 logical px); the start orb
+ * Normal icons occupy four free-standing bar-height squares in the right
+ * tray (at most 64 logical px), including closed windows' launcher slots.
+ * Left taskbar cells contain window labels, not duplicate meshes. The start orb
  * is last, with diameter floor(1.5 * bar height), at most 96 logical px.
  * Its left offset is the resolved start-orb-left, its bottom meets the bar's
  * bottom, and its centre is bar.y + bar.h - diameter/2; one third protrudes
@@ -529,13 +531,17 @@ int rmgui_showcase_cursor_hidden(void);
  * bottom-aligned to the bar, including the protrusion above it), `z` the
  * open windows in paint order (back to front), `active` the frontmost open
  * one and `drag` the window a held rmgui_window_frame_drag moves or resizes
- * with its part. Line 1 + i is
- * declared window i:
+ * with its part.
+ * TASKBAR also publishes `tray=x,y,w,h clock=x,y,w,h`: the tray reserves
+ * four bar-height squares at 48/56/64 logical px, scaled once at 100..400%;
+ * its slots and far-right clock remain contained at a 720x520 logical sheet.
+ * Line 1 + i is declared window i:
  *   `window=<name> state=<open|minimized|closed> frame=x,y,w,h
  *    title=x,y,w,h label=x,y,w,h close=x,y,w,h minimize=x,y,w,h
  *    task=x,y,w,h scale=<q16> turn=<q16> shadow=<0-255>`,
  * its arranged frame, drag handle, title label, controls and taskbar cell;
- * a closed window's rects and a removed control's are 0,0,0,0. `scale`,
+ * A closed window's rects and a removed control's are 0,0,0,0.
+ * TASKBAR adds `tray=x,y,w,h` for each persistent icon slot, even when closed. `scale`,
  * `turn` and `shadow` are its paint-only lift under a title drag: the
  * layer scale, the lean in Q16 turns and the lift shadow's alpha (65536,
  * 0 and 0 at rest).

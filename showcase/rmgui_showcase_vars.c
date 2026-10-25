@@ -169,11 +169,6 @@ int field_moves_a_pixel(const rmgui_style_snapshot_t *style,
             rmgui_style_resolve_desktop(&candidate, g.scale_percent,
                                         &shell_after) != 0)
             return 1;
-        if (PAGES[g.page].hooks == &TASKBAR_PAGE) {
-            shell_after.taskbar_button_padding_x =
-                shell_before.taskbar_button_padding_x;
-            shell_after.taskbar_text_shadow = shell_before.taskbar_text_shadow;
-        }
         if (memcmp(&shell_before, &shell_after, sizeof shell_before) != 0)
             return 1;
     }

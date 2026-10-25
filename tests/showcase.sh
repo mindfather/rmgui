@@ -2754,7 +2754,7 @@ $runner --damage-check --page 5 --click settings --var "$border,3,96" --click se
     fail "damage: a frame under a translucent tab border differs from the whole repaint"
 
 # TASKBAR shares WINDOW's desktop engine, but owns independent windows and
-# mesh taskbar cells. Inspect DESK geometry, not the former boxed preview.
+# free-standing system tray meshes and separate text window cells.
 taskbar_page=$(page_of TASKBAR)
 show x-taskbar-idle --page "$taskbar_page" --receipt ||
     fail "x-taskbar: desktop did not render"
@@ -2810,7 +2810,7 @@ f=$out/x-taskbar-actions.txt
     [ "$(desk "$f" 3 volume state)" = open ] &&
     [ "$(desk "$f" 3 desktop active)" = volume ] &&
     [ "$(desk "$f" 4 volume state)" = closed ] &&
-    ! desk_hot "$f" 4 desk-task-volume && ! desk_hot "$f" 4 taskbar-volume &&
+    ! desk_hot "$f" 4 desk-task-volume && desk_hot "$f" 4 taskbar-volume &&
     [ "$(desk "$f" 5 volume state)" = open ] &&
     desk_hot "$f" 5 desk-title-volume && desk_hot "$f" 5 taskbar-volume ||
     fail "x-taskbar: window state and taskbar targets disagreed"
@@ -2880,6 +2880,58 @@ for size in 48 56 64; do
     # shellcheck disable=SC2046
     desk_inside $(desk_rect "$f" 1 desktop start) $(desk_rect "$f" 1 desktop desktop) ||
         fail "x-taskbar: enlarged start orb escaped the desktop"
+done
+for scale in 100 200 300 400; do
+    for size in 48 56 64; do
+        show "x-taskbar-tray-$size-$scale" --size "$((720 * scale / 100))x$((520 * scale / 100))" --scale "$scale" \
+            --page "$taskbar_page" --click "taskbar-size-$size" --leave --receipt ||
+            fail "x-taskbar: tray $size/$scale arrangement failed"
+        f=$out/x-taskbar-tray-$size-$scale.txt
+        tray=$(desk_rect "$f" 1 desktop tray)
+        bar=$(desk_rect "$f" 1 desktop taskbar)
+        # shellcheck disable=SC2046,SC2086
+        desk_inside $tray $bar &&
+            desk_inside $(desk_rect "$f" 1 desktop clock) $bar ||
+            fail "x-taskbar: tray or clock escaped bar at $size/$scale"
+        for icon in volume bell bug gear; do
+            # shellcheck disable=SC2046,SC2086
+            desk_inside $(desk_rect "$f" 1 "$icon" tray) $tray &&
+                [ "$(vis_hot "$f" "taskbar-$icon")" = "$(desk_rect "$f" 1 "$icon" tray)" ] ||
+                fail "x-taskbar: $icon not hit-testable in tray at $size/$scale"
+        done
+    done
+done
+for icon in volume bell bug gear; do
+    show "x-taskbar-tray-action-$icon" --page "$taskbar_page" \
+        --click "taskbar-$icon" --receipt --click "taskbar-$icon" --receipt \
+        --click "taskbar-$icon" --receipt ||
+        fail "x-taskbar: $icon tray activation failed"
+    f=$out/x-taskbar-tray-action-$icon.txt
+    # Gear starts active; its first click minimizes instead of raising.
+    if [ "$icon" = gear ]; then
+        [ "$(desk "$f" 1 "$icon" state)" = minimized ] &&
+            [ "$(desk "$f" 2 "$icon" state)" = open ] &&
+            [ "$(desk "$f" 3 "$icon" state)" = minimized ] ||
+            fail "x-taskbar: active gear tray toggle mismatch"
+    else
+        [ "$(desk "$f" 1 desktop active)" = "$icon" ] &&
+            [ "$(desk "$f" 2 "$icon" state)" = minimized ] &&
+            [ "$(desk "$f" 3 "$icon" state)" = open ] ||
+            fail "x-taskbar: $icon tray raise/minimize/restore mismatch"
+    fi
+done
+for icon in volume bell gear; do
+    other=volume
+    [ "$icon" != volume ] || other=bell
+    show "x-taskbar-tray-reopen-$icon" --page "$taskbar_page" \
+        --click "desk-task-$other" --click "taskbar-$icon" \
+        --click "desk-close-$icon" --receipt --click "taskbar-$icon" --receipt ||
+        fail "x-taskbar: $icon closed tray launcher failed"
+    f=$out/x-taskbar-tray-reopen-$icon.txt
+    [ "$(desk "$f" 1 "$icon" state)" = closed ] &&
+        ! desk_hot "$f" 1 "desk-task-$icon" && desk_hot "$f" 1 "taskbar-$icon" &&
+        [ "$(desk "$f" 2 "$icon" state)" = open ] ||
+        fail "x-taskbar: $icon persistent tray launcher did not restore closed window"
 done
 show x-taskbar-minimum --size 720x520 --page "$taskbar_page" \
     --click taskbar-size-64 --pointer taskbar-gear --receipt ||
@@ -2960,10 +3012,10 @@ show x-taskbar-focus-closed --page "$taskbar_page" --click desk-close-gear \
     fail "x-taskbar: closed slot keyboard traversal failed"
 f=$out/x-taskbar-focus-closed.txt
 receipt_has "$f" 1 \
-    'HOT hotspot=taskbar-state .*selected=start active=start elapsed=0 result=0 ' &&
-    receipt_has "$f" 1 '^rmgui-showcase: CLOCK .* wake=0 ' &&
+    'HOT hotspot=taskbar-state .*selected=gear active=gear elapsed=500 result=0 ' &&
+    receipt_has "$f" 1 '^rmgui-showcase: CLOCK .* wake=1 ' &&
     [ "$(desk "$f" 2 gear state)" = open ] ||
-    fail "x-taskbar: closed icon kept focus/waking or the focused orb did not reopen"
+    fail "x-taskbar: closed tray launcher lost focus or did not reopen its window"
 show x-taskbar-split --page "$taskbar_page" --leave --pointer taskbar-bug \
     --advance 137 --advance 246 --sheet "$out/taskbar-split.raw" ||
     fail "x-taskbar: split animation clock failed"
@@ -2978,8 +3030,8 @@ for group in 1 2; do
         fail "x-taskbar: Settings group $group could not be read"
 done
 for field in desktop.taskbar-button-padding-x desktop.taskbar-text-shadow; do
-    receipt_has "$out/x-taskbar-vars-2.txt" 1 "VAR .*field=$field .* live=0 " ||
-        fail "x-taskbar: unused $field is incorrectly marked live"
+    receipt_has "$out/x-taskbar-vars-2.txt" 1 "VAR .*field=$field .* live=1 " ||
+        fail "x-taskbar: window text cell $field is incorrectly marked unused"
 done
 for field in desktop.background desktop.taskbar-highlight desktop.taskbar-top \
     desktop.taskbar-middle desktop.taskbar-bottom desktop.start-orb-palette-1 \

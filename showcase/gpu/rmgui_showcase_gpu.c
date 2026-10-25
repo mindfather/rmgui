@@ -389,11 +389,12 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         rmgui_rect_t visible = rmgui_rect_intersect(item->rect, item->clip);
         int added = snprintf(host.info + used, sizeof host.info - (size_t)used,
             "%s{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"kind\":\"%s\",\"icon\":%d,"
-            "\"hovered\":%d,\"count\":%d,\"underlayWidth\":%d,\"underlayHeight\":%d,"
+            "\"slot\":\"%s\",\"hovered\":%d,\"count\":%d,\"underlayWidth\":%d,\"underlayHeight\":%d,"
             "\"underlayPixels\":%u,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},"
             "\"clip\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}}",
             i ? "," : "", visible.x, visible.y, visible.w, visible.h,
-            item->icon == 0 ? "orb" : "mesh", item->icon, item->hovered,
+            item->icon == 0 ? "orb" : "mesh", item->icon,
+            item->icon == 0 ? "start" : "tray", item->hovered,
             item->notification_count, item->underlay->width, item->underlay->height,
             (unsigned)(uintptr_t)item->underlay->pixels,
             item->rect.x, item->rect.y, item->rect.w, item->rect.h,

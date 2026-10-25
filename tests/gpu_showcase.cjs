@@ -30,6 +30,8 @@ const requiredFeatures = [...labels.map(label=>'page:'+label),
   'taskbar:orb-ink-motion',
   'taskbar:vista-orb-geometry','taskbar:vista-orb-priority','taskbar:vista-orb-containment',
   'taskbar:unplated-skins',
+  'taskbar:tray-geometry','taskbar:tray-actions','taskbar:tray-badge',
+  'taskbar:tray-priority',
   'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback'];
 const browsers = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -470,16 +472,32 @@ function vistaGeometry(state,size,scale,label) {
   check(insideRect(bar,desktop)&&insideRect(orb,desktop),`${label} taskbar/orb escaped desktop`);
   const sheet=[0,0,state.receipt.rmgui_showcase_width,state.receipt.rmgui_showcase_height];
   check(insideRect(bar,sheet)&&insideRect(orb,sheet),`${label} taskbar/orb clipped by sheet`);
-  for(const row of rows.slice(1))if(!/state=closed/.test(row)) {
-    const cell=desktopRect(row,'task');
-    same(cell.slice(2),[h,h],`${label} normal mesh cell enlarged with orb`);
-    check(insideRect(cell,bar)&&cell[0]>=orb[0]+diameter,`${label} normal mesh overlaps orb or escapes bar`);
+  const tray=desktopRect(summary,'tray'),clock=desktopRect(summary,'clock');
+  same(tray.slice(2),[4*h,h],`${label} four tray squares`);
+  check(insideRect(tray,bar)&&insideRect(clock,bar),`${label} tray/clock escaped bar`);
+  same(clock[0],tray[0]+tray[2],`${label} clock is not immediately right of tray`);
+  for(const [index,row] of rows.slice(1).entries()) {
+    const slot=desktopRect(row,'tray');
+    same(slot,[tray[0]+index*h,tray[1],h,h],`${label} persistent tray icon geometry`);
+    check(insideRect(slot,tray),`${label} icon escaped tray`);
+    if(!/state=closed/.test(row)) {
+      const cell=desktopRect(row,'task');
+      check(insideRect(cell,bar)&&cell[0]>=orb[0]+diameter&&cell[0]+cell[2]<=tray[0],
+        `${label} window cell overlaps orb/tray or escapes bar`);
+    }
   }
   if(state.info.renderer==='gpu') {
     const region=state.info.regions.find(r=>r.kind==='orb');
     check(region,`${label} no declared GPU orb region`);
     same([region.rect.x,region.rect.y,region.rect.w,region.rect.h],orb,`${label} orb draw rect clipped or undersized`);
     same([region.x,region.y,region.w,region.h],orb,`${label} orb takeover clipped or undersized`);
+    const meshes=state.info.regions.filter(r=>r.kind==='mesh');
+    same(meshes.map(r=>r.icon),[1,2,3,4],`${label} missing or duplicate tray meshes`);
+    for(const r of meshes) {
+      same(r.slot,'tray',`${label} GPU host did not identify tray slot`);
+      same([r.rect.x,r.rect.y,r.rect.w,r.rect.h],desktopRect(rows[r.icon],'tray'),
+        `${label} GPU insertion does not match tray hit area`);
+    }
   }
   return {bar,orb,rows};
 }
@@ -627,27 +645,105 @@ async function main() {
         for(const name of ['cpu','gpu'])contained[name].push(vistaGeometry(state[name],size,scale,label+' '+name));
       }
       record('taskbar:vista-orb-containment',contained);
+      record('taskbar:tray-geometry',contained);
       await deviceMetrics(1180,760,100);
       await each(async page=>{await page.click('taskbar-size-56');await page.call('pointer_leave');await page.render(1000);});
       fs.writeFileSync(path.join(work,'vista-orb.json'),JSON.stringify({evidence,contained},null,2)+'\n');
     }
+    async function trayActionsGate() {
+      const evidence=[];
+      for(const icon of ['volume','bell','bug','gear']) {
+        await each(async page=>{
+          await page.call('reset');await page.call('select_page',23);await page.render();
+          await page.click('desk-task-volume');
+          if(icon==='volume')await page.click('desk-task-volume');
+          await page.click('taskbar-'+icon);
+        });
+        const raised=await checkpoint('TASKBAR-tray-'+icon+'-raise');
+        for(const name of ['cpu','gpu'])
+          check(raised[name].receipt.rmgui_showcase_desktop_line[0].includes(`active=${icon} `),
+            `${name} ${icon} tray did not raise its window`);
+        await each(page=>page.click('taskbar-'+icon));
+        const minimized=await checkpoint('TASKBAR-tray-'+icon+'-minimize');
+        for(const name of ['cpu','gpu'])
+          check(minimized[name].receipt.rmgui_showcase_desktop_line.some(row=>row.startsWith(`window=${icon} state=minimized `)),
+            `${name} ${icon} tray did not minimize active window`);
+        await each(page=>page.click('taskbar-'+icon));
+        const restored=await checkpoint('TASKBAR-tray-'+icon+'-restore');
+        for(const name of ['cpu','gpu'])
+          check(restored[name].receipt.rmgui_showcase_desktop_line.some(row=>row.startsWith(`window=${icon} state=open `)),
+            `${name} ${icon} tray did not restore window`);
+        if(icon!=='bug') {
+          await each(async page=>{await page.click('desk-close-'+icon);await page.click('taskbar-'+icon);});
+          const reopened=await checkpoint('TASKBAR-tray-'+icon+'-reopen');
+          for(const name of ['cpu','gpu'])
+            check(reopened[name].receipt.rmgui_showcase_desktop_line.some(row=>row.startsWith(`window=${icon} state=open `)),
+              `${name} ${icon} persistent tray launcher did not reopen closed window`);
+        }
+        await each(async page=>{
+          const title=await page.hot('desk-title-'+icon),tray=await page.hot('taskbar-'+icon);
+          await page.mouse('mouseMoved',title);
+          await page.mouse('mousePressed',title,'left',1);
+          await page.mouse('mouseMoved',tray,'left',1);
+          await page.render(160);
+        });
+        const captured=await checkpoint('TASKBAR-tray-'+icon+'-captured');
+        for(const name of ['cpu','gpu'])
+          check(captured[name].receipt.rmgui_showcase_desktop_line[0].includes(`drag=${icon}:`),
+            `${name} ${icon} tray stole captured window drag`);
+        await each(async page=>{
+          await page.mouse('mouseReleased',await page.hot('taskbar-'+icon),'left',0);
+          await page.render(1000);
+        });
+        evidence.push(icon);
+      }
+      record('taskbar:tray-actions',{cpu:evidence,gpu:evidence});
+      record('taskbar:tray-priority',{cpu:evidence,gpu:evidence});
+      await each(async page=>{
+        await page.call('reset');await page.call('select_page',23);
+        await page.call('pointer_leave');await page.render();
+      });
+      const withBadge={cpu:decodePNG(await cpu.png()),gpu:decodePNG(await gpu.png())};
+      await each(async page=>{
+        for(let n=0;n<12;++n)await page.click('taskbar-count-minus');
+        await page.call('pointer_leave');await page.render();
+      });
+      const zero=await checkpoint('TASKBAR-tray-badge-zero');
+      for(const name of ['cpu','gpu']) {
+        const image=decodePNG(await pages[name].png());
+        const slot=desktopRect(zero[name].receipt.rmgui_showcase_desktop_line[2],'tray');
+        let changed=0;
+        for(let y=slot[1];y<slot[1]+Math.floor(slot[3]/2);++y)
+          for(let x=slot[0]+Math.floor(slot[2]/2);x<slot[0]+slot[2];++x) {
+            const p=(y*image.width+x)*4;
+            if([0,1,2].some(c=>image.rgba[p+c]!==withBadge[name].rgba[p+c]))++changed;
+          }
+        check(changed>40,`${name} tray bell count badge has no visible ink`);
+      }
+      record('taskbar:tray-badge',{cpu:'12 to 0 removes upper-right badge ink',gpu:'same'});
+      await each(async page=>{await page.call('reset');await page.call('select_page',23);await page.render();});
+    }
     async function taskbarSkinsGate() {
       const skins=['none','bevel-classic','flat-hairline','pixel-retro','experience','lion'];
-      const out='/tmp/FinalIntegrate';
+      const out='/tmp/TrayIcons';
       fs.mkdirSync(out,{recursive:true});
       const evidence={cpu:[],gpu:[]};
-      for(const scheme of ['default','catppuccin-latte'])for(const skin of skins) {
+      for(const scheme of ['default','catppuccin-latte'])for(const skin of skins)for(const size of [48,56,64]) {
         await each(async page=>{
           await page.call('reset');
           await page.textCall('select_scheme',scheme);
           await page.textCall('select_skin',skin);
           await page.call('select_page',23);
+          await page.click('taskbar-size-'+size);
           await page.call('pointer_leave');
           await page.render(2000);
         });
-        const label=`TASKBAR-${scheme}-${skin}`,state={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
+        const label=`TASKBAR-${scheme}-${skin}-${size}`,state={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
         same(state.cpu.receipt,state.gpu.receipt,`${label} byte-identical core receipts`);
         same(state.cpu.receipt.rmgui_showcase_skin_name,skins,`${label} structural skin choices`);
+        vistaGeometry(state.cpu,size,100,label+' CPU');
+        vistaGeometry(state.gpu,size,100,label+' GPU');
+        if(scheme==='default')compareImages(await cpu.png(),await gpu.png(),label,state.gpu.info,100);
         const images={cpu:decodePNG(await cpu.png()),gpu:decodePNG(await gpu.png())};
         same([images.cpu.width,images.cpu.height],[images.gpu.width,images.gpu.height],`${label} canvas size`);
         const mask=Buffer.alloc(images.cpu.width*images.cpu.height);
@@ -659,31 +755,19 @@ async function main() {
             `${label} non-mesh chrome differs at pixel ${p}`);
         check(state.gpu.info.regions.filter(r=>r.kind==='mesh').length===4,`${label} missing mesh slots`);
         for(const [name,page]of Object.entries(pages)) {
-          const image=images[name];
           fs.writeFileSync(path.join(out,label+'-'+name+'.png'),await page.screenshot());
           fs.writeFileSync(path.join(work,label+'-'+name+'.json'),JSON.stringify(state[name].receipt,null,2)+'\n');
-          for(const region of state.gpu.info.regions.filter(r=>r.kind==='mesh')) {
-            const underlay=Buffer.from(region.underlay,'base64');
-            let samples=0;
-            // Upper/left margins exclude mesh silhouettes, badge and active marks.
-            for(let y=0;y<region.h;++y)for(let x=0;x<region.w;++x) {
-              if(x>1&&y>1)continue;
-              const p=((region.y+y)*image.width+region.x+x)*4,local=(y*region.w+x)*4;
-              same([...image.rgba.subarray(p,p+3)],[...underlay.subarray(local,local+3)],
-                `${label} ${name} icon ${region.icon} margin is not bare band`);
-              ++samples;
-            }
-            evidence[name].push({scheme,skin,icon:region.icon,samples});
-          }
+          for(const region of state.gpu.info.regions.filter(r=>r.kind==='mesh'))
+            evidence[name].push({scheme,skin,size,icon:region.icon,pixels:region.w*region.h});
         }
-        console.log(`PASS ${label}: byte-identical receipts; exact non-mesh chrome and bare-band icon margins`);
+        console.log(`PASS ${label}: byte-identical receipts; exact non-mesh chrome${scheme==='default'?'; bounded mesh/orb parity':''}`);
       }
       await each(async page=>{
         await page.textCall('select_scheme','default');
         await page.textCall('select_skin','none');
         await page.render(2000);
       });
-      record('taskbar:unplated-skins',evidence);
+      record('taskbar:unplated-skins',{...evidence,native:'test-tray_icons independently checks every underlay pixel at all sizes and scales'});
     }
     async function idleGate(label) {
       await each(async page=>{await page.call('pointer_leave');await page.render(5000);await page.eval('__rmguiShowcase.freeze(false)');});
@@ -766,6 +850,7 @@ async function main() {
         await vistaOrbGate();
         await idleGate('TASKBAR');
         await taskbarSkinsGate();
+        await trayActionsGate();
       }
     }
     await each(async page=>{
