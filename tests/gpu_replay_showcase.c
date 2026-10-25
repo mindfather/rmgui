@@ -28,11 +28,7 @@
 #define SCRATCH_CAPACITY (16u * 1024u * 1024u)
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL showcase %s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
-typedef struct { unsigned maximum; double mean; } tolerance_t;
-static const tolerance_t tolerances[] = {
-    {1, 0.15}, /* non-AA composition, including dense glyph coverage */
-    {2, 0.30}  /* AA painter composition */
-};
+#include "gpu_replay_tolerances.h"
 static const char *const pages[] = {"BUTTON", "TEXT_FIELD", "TEXT"};
 static const char *const controls[] = {"none", "dropped-command", "swapped-order",
     "clip-shift-1px", "corrupt-glyph", "wrong-blend", "stale-slot"};
@@ -222,6 +218,32 @@ static size_t upload_size(int width, int height, int channels)
     return (((size_t)width * (size_t)channels + 255) & ~(size_t)255) * (size_t)height + 256;
 }
 
+static int glyph_overdraw(const rmgui_draw_stream_t *s, size_t at)
+{
+    const rmgui_draw_command_t *a=&s->commands[at];
+    if (a->op!=RMGUI_CMD_GLYPH) return 0;
+    const rmgui_draw_resource_t *ra=&s->resources[a->resource];
+    for (size_t i=0;i<at;++i) {
+        const rmgui_draw_command_t *b=&s->commands[i];
+        if (b->op!=RMGUI_CMD_GLYPH) continue;
+        const rmgui_draw_resource_t *rb=&s->resources[b->resource];
+        rmgui_rect_t overlap=rmgui_rect_intersect(a->rect,b->rect);
+        overlap=rmgui_rect_intersect(overlap,a->clip);
+        overlap=rmgui_rect_intersect(overlap,b->clip);
+        for (int y=overlap.y;y<overlap.y+overlap.h;++y)
+            for (int x=overlap.x;x<overlap.x+overlap.w;++x) {
+                size_t ia=(size_t)(y-a->rect.y)*(size_t)ra->width+(size_t)(x-a->rect.x);
+                size_t ib=(size_t)(y-b->rect.y)*(size_t)rb->width+(size_t)(x-b->rect.x);
+                if (s->payload[ra->offset+ia] && s->payload[rb->offset+ib]) {
+                    printf("COVERAGE page=%s overlapping-glyph-commands=%zu,%zu pixel=%d,%d "
+                        "class=AA-composition\n",active_page,i,at,x,y);
+                    return 1;
+                }
+            }
+    }
+    return 0;
+}
+
 static void stream_bounds(const rmgui_draw_stream_t *stream, bounds_t *bounds, unsigned depth)
 {
     CHECK(depth < RMGUI_TARGET_LAYER_DEPTH_MAX);
@@ -252,6 +274,7 @@ static void stream_bounds(const rmgui_draw_stream_t *stream, bounds_t *bounds, u
         else if (c->op == RMGUI_CMD_TILE || c->op == RMGUI_CMD_TILE_SHADE)
             count = (size_t)WIDTH * HEIGHT;
         if (c->op >= RMGUI_CMD_AA_DISC && c->op <= RMGUI_CMD_AA_POLYGON) bounds->aa = 1;
+        if (!bounds->aa && glyph_overdraw(stream,i)) bounds->aa=1;
         bounds->instances += count;
     }
 }
@@ -439,7 +462,7 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
         capacity.instances, capacity.resources, capacity.upload_bytes, capacity.glyphs,
         capacity.resource_width, capacity.resource_height, persistent_bytes,
         2 * capacity.resources + 4, 3 * capacity.resources + 4);
-    tolerance_t limit = tolerances[bounds.aa != 0];
+    tolerance_t limit = tolerances[bounds.aa ? TOL_PAINTER_AA : TOL_PAINTER];
     for (int control = NORMAL; control < CONTROL_COUNT; ++control) {
         gpu_arena->used = 0;
         rmgui_draw_stream_t *gpu_stream = clone_stream(gpu_arena, record, 0);
