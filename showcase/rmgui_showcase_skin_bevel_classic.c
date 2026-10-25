@@ -29,8 +29,12 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         *w = 64;
         *ix = 2;
         *iy = 1;
-    } else if (e->part == RMGUI_SKIN_PART_BODY ||
-               e->target == RMGUI_SKIN_TARGET_BACKDROP) {
+    } else if (e->part == RMGUI_SKIN_PART_BODY) {
+        *w = *h = 8;
+        *ix = *iy = 1;
+        e->mode = RMGUI_SKIN_NINE_PATCH;
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
+    } else if (e->target == RMGUI_SKIN_TARGET_BACKDROP) {
         sk_role_ramp(e, RMGUI_STYLE_ROLE_BACKGROUND, RMGUI_STYLE_ROLE_PANEL);
     } else if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         sk_role_ramp(e, RMGUI_STYLE_ROLE_BACKGROUND,
@@ -173,7 +177,7 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             } else if (e->target == RMGUI_SKIN_TARGET_BACKDROP) {
                 value = 64;
             } else if (e->part == RMGUI_SKIN_PART_BODY) {
-                value = 255;
+                value = edge < 1 ? 0 : 255;
             } else if (e->part == RMGUI_SKIN_PART_TITLE) {
                 value = 80 + lx * 110 / (w > 1 ? w - 1 : 1);
                 if (e->states & (GF | GS)) value += 14;

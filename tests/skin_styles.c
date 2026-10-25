@@ -668,6 +668,49 @@ static void contrast(const char *style, rmgui_fb_t *fb)
                     surfaces[surface].class_id, surfaces[surface].target, surfaces[surface].part, states[state], fb);
     }
 }
+static void client_background_contract(const char *style, rmgui_fb_t *fb)
+{
+    static const unsigned states[] = {
+        0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_FOCUSED,
+        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_INACTIVE,
+        RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_DISABLED
+    };
+    rmgui_rect_t rect = {0, 0, fb->width, fb->height};
+    size_t scheme, state;
+    if (strcmp(style, "pixel-retro") == 0) return;
+    for (scheme = 0; scheme < sizeof schemes / sizeof schemes[0]; ++scheme) {
+        require(rmgui_showcase_select_scheme(schemes[scheme]) == 0,
+                style, "client scheme selection failed");
+        for (state = 0; state < sizeof states / sizeof states[0]; ++state) {
+            rmgui_style_resolved_t rs;
+            const uint8_t *p;
+            rmgui_fb_clear(fb, (rmgui_color_t){255, 0, 255, 255});
+            require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+                    RMGUI_STYLE_CLASS_WINDOW, states[state], 16, 100, &rs) == 0,
+                    style, "client resolve failed");
+            require(rmgui_skin_paint(fb, &rs, RMGUI_SKIN_TARGET_WINDOW,
+                    RMGUI_SKIN_PART_BODY, states[state], rect, rect, 0, 0) == 1,
+                    style, "client body paint missing");
+            p = pixel(fb, fb->width / 2, fb->height / 2);
+            require(p[0] == g.style.colors.background.r &&
+                    p[1] == g.style.colors.background.g &&
+                    p[2] == g.style.colors.background.b && p[3] == 255,
+                    style, "client body must use window background, not chrome panel");
+            p = pixel(fb, 0, fb->height / 2);
+            require(p[0] == g.style.colors.border.r &&
+                    p[1] == g.style.colors.border.g &&
+                    p[2] == g.style.colors.border.b && p[3] == 255,
+                    style, "client inset border must separate the document from chrome");
+        }
+        printf("CLIENT style=%s scheme=%s states=%zu background=%u,%u,%u border=%u,%u,%u\n",
+               style, schemes[scheme], sizeof states / sizeof states[0],
+               g.style.colors.background.r, g.style.colors.background.g,
+               g.style.colors.background.b, g.style.colors.border.r,
+               g.style.colors.border.g, g.style.colors.border.b);
+    }
+}
+
 static int art(const char *out)
 {
     static const char *const structure_schemes[] = {"default", "catppuccin-latte"};
@@ -727,6 +770,7 @@ static int art(const char *out)
             rmgui_fb_blit(&contact, sheet, 0, (scheme * STYLES + s) * CH);
         }
         contrast(styles[s], &face);
+        client_background_contract(styles[s], &face);
     }
     for (scheme = 0; scheme < 2; ++scheme)
         for (a = 0; a < STYLES; ++a)

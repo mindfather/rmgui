@@ -10,6 +10,13 @@ const sk_global_style_t sk_style_experience = {
 static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
 {
     unsigned low = RMGUI_STYLE_ROLE_BORDER_STRONG, high = RMGUI_STYLE_ROLE_RAISED;
+    if (e->part == RMGUI_SKIN_PART_BODY) {
+        *w = *h = 8;
+        *ix = *iy = 1;
+        e->mode = RMGUI_SKIN_NINE_PATCH;
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
+        return;
+    }
     if (sk_global_glyph(e->part) || sk_global_arrow(e->part) ||
         e->part == RMGUI_SKIN_PART_SHADOW || e->part == RMGUI_SKIN_PART_STRIPES)
         return;
@@ -28,7 +35,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->part == RMGUI_SKIN_PART_FILL) {
         if (e->tint_kind == RMGUI_SKIN_TINT_LITERAL) return;
         low = RMGUI_STYLE_ROLE_PRESSED; high = RMGUI_STYLE_ROLE_ACCENT;
-    } else if (e->part == RMGUI_SKIN_PART_BODY || e->target == RMGUI_SKIN_TARGET_PANEL ||
+    } else if (e->target == RMGUI_SKIN_TARGET_PANEL ||
                e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU || e->part == RMGUI_SKIN_PART_CARD) {
         high = RMGUI_STYLE_ROLE_PANEL;
     } else if (e->target == RMGUI_SKIN_TARGET_BACKDROP) {
@@ -39,11 +46,17 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         high = RMGUI_STYLE_ROLE_BACKGROUND;
     }
     if (e->states & GD) {
-        low = RMGUI_STYLE_ROLE_BORDER; high = RMGUI_STYLE_ROLE_PANEL;
+        low = RMGUI_STYLE_ROLE_BORDER; high = e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ?
+            RMGUI_STYLE_ROLE_BACKGROUND : RMGUI_STYLE_ROLE_PANEL;
     } else if (e->states & GP && !sk_global_caption(e->part)) {
-        high = RMGUI_STYLE_ROLE_PRESSED;
+        low = RMGUI_STYLE_ROLE_ACCENT;
+        high = e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ? RMGUI_STYLE_ROLE_BACKGROUND :
+            e->target == RMGUI_SKIN_TARGET_BUTTON || e->target == RMGUI_SKIN_TARGET_DROPDOWN ?
+                RMGUI_STYLE_ROLE_PANEL : RMGUI_STYLE_ROLE_PRESSED;
     } else if (e->states & GH && !sk_global_caption(e->part)) {
-        low = RMGUI_STYLE_ROLE_ACCENT; high = RMGUI_STYLE_ROLE_HOVER;
+        low = RMGUI_STYLE_ROLE_FOCUS;
+        high = e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ?
+            RMGUI_STYLE_ROLE_BACKGROUND : RMGUI_STYLE_ROLE_PANEL;
     } else if (e->states & (GF | GA) && !sk_global_caption(e->part)) {
         low = e->states & GF ? RMGUI_STYLE_ROLE_FOCUS : RMGUI_STYLE_ROLE_ACCENT;
     } else if (e->target == RMGUI_SKIN_TARGET_TAB && e->states & GS) {
@@ -55,16 +68,19 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     }
     if (!sk_global_caption(e->part) && e->target != RMGUI_SKIN_TARGET_BACKDROP &&
         e->part != RMGUI_SKIN_PART_FILL && !(e->states & (GH | GF | GA)) &&
+        !(e->states & GP && (e->target == RMGUI_SKIN_TARGET_BUTTON ||
+                            e->target == RMGUI_SKIN_TARGET_DROPDOWN)) &&
         !(e->states & GS && (e->target == RMGUI_SKIN_TARGET_TAB ||
                             e->target == RMGUI_SKIN_TARGET_LIST_ROW ||
                             e->target == RMGUI_SKIN_TARGET_CHOICE)))
         sk_role_bevel(e,
-            e->part == RMGUI_SKIN_PART_TRACK || e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
+            e->part == RMGUI_SKIN_PART_TRACK ||
             e->part == RMGUI_SKIN_PART_INDICATOR || e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ||
             e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU || e->target == RMGUI_SKIN_TARGET_PANEL ||
             e->part == RMGUI_SKIN_PART_CARD
                 ? RMGUI_STYLE_ROLE_BORDER_STRONG : RMGUI_STYLE_ROLE_BACKGROUND,
-            high, RMGUI_STYLE_ROLE_TEXT_MUTED);
+            high, e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ?
+                RMGUI_STYLE_ROLE_BORDER_STRONG : RMGUI_STYLE_ROLE_TEXT_MUTED);
     else
         sk_role_ramp(e, low, high);
     if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) {
@@ -142,7 +158,8 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
     if (sk_global_arrow(e->part)) { sk_global_draw_arrow(skin, fb, e); return; }
     if (title || frame) radius = sk_px(7, tier);
     if (e->part == RMGUI_SKIN_PART_RADIO_INDICATOR) radius = r.h / 2;
-    if (flat || e->target == RMGUI_SKIN_TARGET_TEXT_FIELD) radius = 0;
+    if (flat || e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
+        e->part == RMGUI_SKIN_PART_BODY) radius = 0;
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int lx = x * 100 / tier, ly = y * 100 / tier;
         int ex = x < r.w - 1 - x ? x : r.w - 1 - x;
@@ -160,7 +177,7 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
         } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
             alpha = 0;
         } else if (e->part == RMGUI_SKIN_PART_BODY) {
-            value = bevel ? 128 : 255;
+            value = edge < unit ? 0 : 255;
         } else if (e->target == RMGUI_SKIN_TARGET_BACKDROP) {
             value = ly == 0 ? 24 : 0;
         } else if (frame) {

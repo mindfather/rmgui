@@ -20,7 +20,14 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     unsigned edge = RMGUI_STYLE_ROLE_BORDER;
     unsigned fill = RMGUI_STYLE_ROLE_RAISED;
     int disabled = (e->states & GD) != 0;
-    if (e->part == RMGUI_SKIN_PART_BODY || e->part == RMGUI_SKIN_PART_CARD ||
+    if (e->part == RMGUI_SKIN_PART_BODY) {
+        *w = *h = 8;
+        *ix = *iy = 1;
+        e->mode = RMGUI_SKIN_NINE_PATCH;
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
+        return;
+    }
+    if (e->part == RMGUI_SKIN_PART_CARD ||
         e->target == RMGUI_SKIN_TARGET_PANEL ||
         e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
         e->target == RMGUI_SKIN_TARGET_DROPDOWN)
@@ -180,7 +187,8 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
         sk_global_draw_arrow(skin, fb, e);
         return;
     }
-    if (caption || tile || e->part == RMGUI_SKIN_PART_TITLE)
+    if (caption || tile || e->part == RMGUI_SKIN_PART_TITLE ||
+        e->part == RMGUI_SKIN_PART_BODY)
         radius = 0;
     if (e->part == RMGUI_SKIN_PART_RADIO_INDICATOR || (slider && thumb))
         radius = (r.w < r.h ? r.w : r.h) / 2;
@@ -203,7 +211,8 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
                 alpha = 0;
             } else if (tile || e->part == RMGUI_SKIN_PART_BODY) {
-                value = e->target == RMGUI_SKIN_TARGET_BACKDROP ? 232 : 255;
+                value = e->part == RMGUI_SKIN_PART_BODY ? (border ? 0 : 255) :
+                    e->target == RMGUI_SKIN_TARGET_BACKDROP ? 232 : 255;
             } else if (caption) {
                 value = (e->states & (GF | GH)) && border ? 0 : 255;
                 if (e->tint_kind == RMGUI_SKIN_TINT_LITERAL)
