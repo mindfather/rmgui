@@ -65,6 +65,150 @@
 #include <string.h>
 
 #define ANIM_SLOTS 32
+
+enum {
+    SHOW_SCOPE_COUNT = 64,
+    SHOW_SCOPE_COMMANDS = 4096,
+    SHOW_SCOPE_RESOURCES = 2048
+};
+
+typedef struct {
+    rmgui_draw_stream_t stream;
+    rmgui_target_t parent;
+    rmgui_rect_t rect, clip;
+    rmgui_layer_transform_t transform;
+    rmgui_layer_shadow_t shadow;
+    int shadowed, origin_x, origin_y;
+    rmgui_draw_command_t commands[SHOW_SCOPE_COMMANDS];
+    rmgui_draw_resource_t resources[SHOW_SCOPE_RESOURCES];
+} show_scope_t;
+
+static struct {
+    rmgui_target_t root;
+    unsigned count, depth;
+    show_scope_t *stack[RMGUI_TARGET_LAYER_DEPTH_MAX - 1];
+    show_scope_t scopes[SHOW_SCOPE_COUNT];
+} show_scopes;
+
+static void show_scope_fail(rmgui_target_t *target, rmgui_target_status_t status,
+    const char *operation)
+{
+    rmgui_draw_stream_t *stream = target->destination.record;
+    if (stream != NULL && stream->status == RMGUI_TARGET_OK) {
+        stream->status = status;
+        stream->operation = operation;
+    }
+    stream = show_scopes.root.destination.record;
+    if (stream != NULL && stream->status == RMGUI_TARGET_OK) {
+        stream->status = status;
+        stream->operation = operation;
+    }
+}
+
+void show_scope_reset(rmgui_target_t *target)
+{
+    if (target->kind != RMGUI_TARGET_RECORD) return;
+    show_scopes.root = *target;
+    show_scopes.count = 0;
+    show_scopes.depth = 0;
+}
+
+void show_scope_origin(const rmgui_target_t *target, int *x, int *y)
+{
+    *x = *y = 0;
+    if (target->kind == RMGUI_TARGET_RECORD && show_scopes.depth != 0) {
+        const show_scope_t *scope = show_scopes.stack[show_scopes.depth - 1];
+        if (target->destination.record == &scope->stream) {
+            *x = scope->origin_x;
+            *y = scope->origin_y;
+        }
+    }
+}
+
+int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow)
+{
+    show_scope_t *scope;
+    rmgui_target_t child;
+    rmgui_draw_stream_t *root;
+    size_t i;
+    if (target->kind != RMGUI_TARGET_RECORD) return -1;
+    if (target->destination.record == NULL) return -1;
+    if (target->destination.record->status != RMGUI_TARGET_OK) return -1;
+    if (show_scopes.root.destination.record == NULL ||
+        target->destination.record->phase != 0) {
+        show_scope_fail(target, RMGUI_TARGET_STATE, "showcase scope state");
+        return -1;
+    }
+    if (show_scopes.depth == RMGUI_TARGET_LAYER_DEPTH_MAX - 1 ||
+        show_scopes.count == SHOW_SCOPE_COUNT) {
+        show_scope_fail(target, RMGUI_TARGET_CAPACITY, "showcase scope capacity");
+        return -1;
+    }
+    if (rect.w <= 0 || rect.h <= 0 || transform == NULL) {
+        show_scope_fail(target, RMGUI_TARGET_INVALID, "showcase scope geometry");
+        return -1;
+    }
+    scope = &show_scopes.scopes[show_scopes.count++];
+    scope->stream = (rmgui_draw_stream_t){
+        .commands = scope->commands, .command_capacity = SHOW_SCOPE_COMMANDS,
+        /* Payload offsets stay root-relative. Child append ranges begin at
+         * the parent's high-water mark; sealed ranges are never reused. */
+        .payload = target->destination.record->payload,
+        .payload_capacity = target->destination.record->payload_capacity,
+        .payload_bytes = target->destination.record->payload_bytes,
+        .resources = scope->resources, .resource_capacity = SHOW_SCOPE_RESOURCES
+    };
+    scope->parent = *target;
+    scope->rect = show_local_rect(target, rect);
+    scope->clip = show_local_rect(target, clip);
+    scope->origin_x = rect.x;
+    scope->origin_y = rect.y;
+    scope->transform = *transform;
+    scope->shadowed = shadow != NULL;
+    if (shadow != NULL) scope->shadow = *shadow;
+    child = rmgui_target_record(&scope->stream, rect.w, rect.h);
+    root = show_scopes.root.destination.record;
+    for (i = 0; i < root->resource_count; ++i) {
+        rmgui_draw_resource_t resource = root->resources[i];
+        if (resource.kind != RMGUI_RESOURCE_GLYPH) continue;
+        if (scope->stream.resource_count == scope->stream.resource_capacity) {
+            show_scope_fail(target, RMGUI_TARGET_CAPACITY, "showcase scope glyphs");
+            return -1;
+        }
+        scope->resources[scope->stream.resource_count++] = resource;
+    }
+    show_scopes.stack[show_scopes.depth++] = scope;
+    *target = child;
+    return 0;
+}
+
+void show_scope_end(rmgui_target_t *target)
+{
+    show_scope_t *scope;
+    rmgui_target_t child;
+    if (target->kind != RMGUI_TARGET_RECORD) return;
+    if (show_scopes.depth == 0) {
+        show_scope_fail(target, RMGUI_TARGET_STATE, "showcase scope close");
+        return;
+    }
+    scope = show_scopes.stack[show_scopes.depth - 1];
+    if (target->destination.record != &scope->stream) {
+        show_scope_fail(target, RMGUI_TARGET_STATE, "showcase scope order");
+        return;
+    }
+    child = *target;
+    *target = scope->parent;
+    target->destination.record->payload_bytes = scope->stream.payload_bytes;
+    --show_scopes.depth;
+    exhibit("rmgui_layer_composite_to");
+    if (rmgui_layer_composite_to(target, &child, scope->rect, scope->clip,
+            &scope->transform, scope->shadowed ? &scope->shadow : NULL) != 0) {
+        show_scope_fail(target, target->destination.record->status,
+            target->destination.record->operation);
+        rmgui_target_discard(&scope->stream);
+    }
+}
 /* The largest lean of a lifted element, degrees: a gentle sway, a quarter
  * of the MOTION page's card. */
 #define LIFT_SWAY_MAX_DEG 2
@@ -814,7 +958,7 @@ static rmgui_rect_t glow_source(size_t index, const rmgui_layout_snapshot_node_t
 /* Composites slot i's glow `shadow` of node `index` onto g.fb inside `clip`
  * and the paint's damage, cast from its selector part, and records it as
  * bounded by `clip`. 0, or -1 when the layer cannot be had. */
-static int cast_glow(int i, size_t index, const rmgui_layout_snapshot_node_t *node,
+static int cast_glow(rmgui_target_t *target, int i, size_t index, const rmgui_layout_snapshot_node_t *node,
                      rmgui_layer_shadow_t shadow, rmgui_rect_t clip)
 {
     const rmgui_layer_transform_t identity = RMGUI_LAYER_IDENTITY;
@@ -823,6 +967,15 @@ static int cast_glow(int i, size_t index, const rmgui_layout_snapshot_node_t *no
 
     if (source.w <= 0 || source.h <= 0 || clip.w <= 0 || clip.h <= 0)
         return 0;
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        if (show_scope_begin(target, source, rmgui_rect_intersect(clip, g.paint_damage),
+                &identity, &shadow) != 0) return -1;
+        show_scope_end(target);
+        seen_put(seen_of(rmgui_motion_store_id(&an.store, i), NULL, SEEN_GLOW,
+            PAINT_DIRECT, source, &identity, &shadow,
+            visual_bounds(source, clip, &identity, &shadow)));
+        return 0;
+    }
     /* Cast inside a staged paint, it writes only the pixels that holds. */
     if (an.staged)
         clip = rmgui_rect_intersect(clip, an.held);
@@ -852,7 +1005,7 @@ static int cast_glow(int i, size_t index, const rmgui_layout_snapshot_node_t *no
  * layer refuses the element (for a composed one: it exceeds
  * RMGUI_LAYER_SOURCE_MAX_PX, or rmgui_layer_bounds refuses t or shadow).
  */
-static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
+static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
                       rmgui_rect_t clip, const rmgui_layer_transform_t *t,
                       const rmgui_layer_shadow_t *shadow)
 {
@@ -866,6 +1019,16 @@ static int open_layer(anim_paint_t *p, rmgui_layer_t *layer, rmgui_rect_t rect,
     memset(p, 0, sizeof *p);
     p->layer = layer;
     p->rect = rect;
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        p->clip = rmgui_rect_intersect(clip, g.paint_damage);
+        if (show_scope_begin(target, rect, p->clip, t, shadow) != 0) return -1;
+        p->mode = PAINT_SURFACE;
+        p->t = *t;
+        p->shadowed = shadow != NULL;
+        if (shadow != NULL) p->shadow = *shadow;
+        p->bounds = visual_bounds(rect, clip, t, shadow);
+        return 0;
+    }
     p->dx = surface ? 0 : t->offset_x_q16 / RMGUI_MOTION_ONE;
     p->dy = surface ? 0 : t->offset_y_q16 / RMGUI_MOTION_ONE;
     stages = surface || p->dx != 0 || p->dy != 0;
@@ -963,7 +1126,7 @@ static int glows(unsigned flags, const rmgui_layer_shadow_t *shadow)
 /* Open paint `p` of node `index` through slot i's visual (its glow, if
  * any, was cast when its visual root painted). p->mode says how the node
  * is to be painted; PAINT_NONE paints it plainly. */
-static void paint_open(anim_paint_t *p, int i, size_t index,
+static void paint_open(rmgui_target_t *target, anim_paint_t *p, int i, size_t index,
                        const rmgui_layout_snapshot_node_t *node)
 {
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
@@ -975,7 +1138,7 @@ static void paint_open(anim_paint_t *p, int i, size_t index,
 
     memset(p, 0, sizeof *p);
     if (glows(flags, &shadow) && root == index)
-        slot->glow_path = cast_glow(i, index, node, shadow, node_clip(index)) == 0
+        slot->glow_path = cast_glow(target, i, index, node, shadow, node_clip(index)) == 0
                               ? PATH_DIRECT
                               : PATH_FALLBACK;
     slot->path = glows(flags, &shadow) ? slot->glow_path : PATH_PLAIN;
@@ -984,7 +1147,7 @@ static void paint_open(anim_paint_t *p, int i, size_t index,
         flags &= ~RMGUI_ELEMENT_MOTION_VISUAL_SHADOW;
     if (flags == 0)
         return;
-    if (open_layer(p, &slot->layer, node->rect, node_clip(root), &t,
+    if (open_layer(target, p, &slot->layer, node->rect, node_clip(root), &t,
                    (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL) != 0) {
         slot->path = PATH_FALLBACK;
         ++an.fallbacks;
@@ -998,24 +1161,6 @@ static void paint_open(anim_paint_t *p, int i, size_t index,
 void anim_glows_under(rmgui_target_t *target, int prepare, size_t root)
 {
     if (prepare) return;
-    if (target->kind != RMGUI_TARGET_CPU) {
-        const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(&g.kernel);
-        int slot;
-        for (slot = 0; s != NULL && slot < ANIM_SLOTS; ++slot) {
-            uint64_t id = rmgui_motion_store_id(&an.store, slot);
-            size_t index = 0;
-            rmgui_layer_transform_t transform;
-            rmgui_layer_shadow_t shadow;
-            if (id != 0 && rmgui_layout_find(&g.kernel, id, &index) == 0 &&
-                index < s->node_count && index != root && s->nodes[index].visible &&
-                animated_class(index) == slot_class(slot) && visual_root(s, index) == root &&
-                glows(visual_of(slot, &s->nodes[index], &transform, &shadow), &shadow)) {
-                rmgui_target_refuse(target, "showcase.anim_glows_under.layer_shadow");
-                return;
-            }
-        }
-        return;
-    }
 
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     int i;
@@ -1031,7 +1176,7 @@ void anim_glows_under(rmgui_target_t *target, int prepare, size_t root)
             visual_root(snapshot, index) != root ||
             !glows(visual_of(i, &snapshot->nodes[index], &t, &shadow), &shadow))
             continue;
-        an.slots[i].glow_path = cast_glow(i, index, &snapshot->nodes[index], shadow,
+        an.slots[i].glow_path = cast_glow(target, i, index, &snapshot->nodes[index], shadow,
                                           node_clip(root)) == 0
                                     ? PATH_DIRECT
                                     : PATH_FALLBACK;
@@ -1039,9 +1184,14 @@ void anim_glows_under(rmgui_target_t *target, int prepare, size_t root)
     }
 }
 
-static void paint_close(anim_paint_t *p)
+static void paint_close(rmgui_target_t *target, anim_paint_t *p)
 {
     plane_t scratch = {an.scratch, p->held.w};
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        if (p->mode != PAINT_NONE) show_scope_end(target);
+        memset(p, 0, sizeof *p);
+        return;
+    }
 
     switch (p->mode) {
     case PAINT_SURFACE:
@@ -1083,15 +1233,6 @@ static void paint_close(anim_paint_t *p)
 void anim_paint_begin(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node)
 {
     if (prepare) return;
-    if (target->kind != RMGUI_TARGET_CPU) {
-        int slot = node->id != 0 ? rmgui_motion_store_find(&an.store, node->id) : -1;
-        rmgui_layer_transform_t transform;
-        rmgui_layer_shadow_t shadow;
-        if (slot >= 0 && slot_class(slot) == animated_class(index) &&
-            visual_of(slot, node, &transform, &shadow) != 0)
-            rmgui_target_refuse(target, "showcase.anim_paint_begin.layer");
-        return;
-    }
 
     int i = node->id != 0 ? rmgui_motion_store_find(&an.store, node->id) : -1;
 
@@ -1099,27 +1240,25 @@ void anim_paint_begin(rmgui_target_t *target, int prepare, size_t index, const r
         return;
     if (g.roles[index].role == ROLE_SETTINGS) {
         anim_group_end(target, prepare);
-        paint_open(&an.group, i, index, node);
+        paint_open(target, &an.group, i, index, node);
         return;
     }
-    paint_open(&an.element, i, index, node);
+    paint_open(target, &an.element, i, index, node);
 }
 
 void anim_paint_end(rmgui_target_t *target, int prepare)
 {
     if (prepare) return;
-    if (target->kind != RMGUI_TARGET_CPU) return;
 
-    paint_close(&an.element);
+    paint_close(target, &an.element);
 }
 
 void anim_group_end(rmgui_target_t *target, int prepare)
 {
     if (prepare) return;
-    if (target->kind != RMGUI_TARGET_CPU) return;
 
-    paint_close(&an.element);
-    paint_close(&an.group);
+    paint_close(target, &an.element);
+    paint_close(target, &an.group);
 }
 
 /* ------------------------------------------------------ page-painted lifts */
@@ -1199,11 +1338,7 @@ int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui
 
     if (flags == 0 || an.host.mode != PAINT_NONE)
         return -1;
-    if (target->kind != RMGUI_TARGET_CPU) {
-        rmgui_target_refuse(target, "showcase.anim_lift_open.layer");
-        return -1;
-    }
-    if (open_layer(&an.host, &lift->layer, rect, clip, &t,
+    if (open_layer(target, &an.host, &lift->layer, rect, clip, &t,
                    (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL) != 0) {
         ++an.fallbacks;
         return -1;
@@ -1215,8 +1350,8 @@ int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui
 
 void anim_lift_close(rmgui_target_t *target, int prepare)
 {
-    if (prepare || target->kind != RMGUI_TARGET_CPU) return;
-    paint_close(&an.host);
+    if (prepare) return;
+    paint_close(target, &an.host);
 }
 
 static void scratch_free(void)

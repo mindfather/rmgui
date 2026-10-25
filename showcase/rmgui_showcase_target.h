@@ -7,6 +7,7 @@
 #include <rmgui/target_scroll.h>
 #include <rmgui/target_effects.h>
 #include <rmgui/target_layer.h>
+#include <rmgui/target_composite.h>
 #include <string.h>
 
 #include <rmgui/backdrop.h>
@@ -43,6 +44,129 @@
 #include <rmgui/tab.h>
 #include <rmgui/window_frame.h>
 
+const char *exhibit(const char *identifier);
+
+/* Reset caller-backed scope storage before a record frame's prepare pass.
+ * The previous frame must already have been submitted or discarded. */
+void show_scope_reset(rmgui_target_t *target);
+/* Open a transparent record child for global rect/clip geometry. Returns
+ * zero and replaces target, or -1 with the first bounded error latched.
+ * CPU targets are unchanged; their existing layer paths remain in use. */
+int show_scope_begin(rmgui_target_t *target, rmgui_rect_t rect, rmgui_rect_t clip,
+    const rmgui_layer_transform_t *transform, const rmgui_layer_shadow_t *shadow);
+/* Seal the current child, restore its parent and append its composite. */
+void show_scope_end(rmgui_target_t *target);
+/* Global origin of a record child; CPU and root targets return zero. */
+void show_scope_origin(const rmgui_target_t *target, int *x, int *y);
+
+static inline int show_local_x(const rmgui_target_t *target, int x)
+{
+    int ox, oy;
+    if (target->kind == RMGUI_TARGET_CPU) return x;
+    show_scope_origin(target, &ox, &oy);
+    return x - ox;
+}
+
+static inline int show_local_y(const rmgui_target_t *target, int y)
+{
+    int ox, oy;
+    if (target->kind == RMGUI_TARGET_CPU) return y;
+    show_scope_origin(target, &ox, &oy);
+    return y - oy;
+}
+
+static inline rmgui_rect_t show_local_rect(const rmgui_target_t *target, rmgui_rect_t r)
+{
+    int ox, oy;
+    if (target->kind == RMGUI_TARGET_CPU) return r;
+    show_scope_origin(target, &ox, &oy);
+    r.x -= ox;
+    r.y -= oy;
+    return r;
+}
+
+static inline rmgui_draw_point_t show_local_point(const rmgui_target_t *target,
+    rmgui_draw_point_t p)
+{
+    int ox, oy;
+    if (target->kind == RMGUI_TARGET_CPU) return p;
+    show_scope_origin(target, &ox, &oy);
+    p.x_q16 = (int32_t)((int64_t)p.x_q16 - (int64_t)ox * 65536);
+    p.y_q16 = (int32_t)((int64_t)p.y_q16 - (int64_t)oy * 65536);
+    return p;
+}
+
+static inline rmgui_scroll_t show_local_scroll(const rmgui_target_t *target,
+    const rmgui_scroll_t *self)
+{
+    rmgui_scroll_t local = *self;
+    local.horizontal.track = show_local_rect(target, local.horizontal.track);
+    local.horizontal.thumb = show_local_rect(target, local.horizontal.thumb);
+    local.horizontal.decrement = show_local_rect(target, local.horizontal.decrement);
+    local.horizontal.increment = show_local_rect(target, local.horizontal.increment);
+    local.vertical.track = show_local_rect(target, local.vertical.track);
+    local.vertical.thumb = show_local_rect(target, local.vertical.thumb);
+    local.vertical.decrement = show_local_rect(target, local.vertical.decrement);
+    local.vertical.increment = show_local_rect(target, local.vertical.increment);
+    return local;
+}
+
+static inline rmgui_layout_snapshot_node_t show_local_node(const rmgui_target_t *target,
+    const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_layout_snapshot_node_t local = *node;
+    local.rect = show_local_rect(target, local.rect);
+    local.clip = show_local_rect(target, local.clip);
+    local.visual_bounds = show_local_rect(target, local.visual_bounds);
+    local.image_rect = show_local_rect(target, local.image_rect);
+    local.image_clip = show_local_rect(target, local.image_clip);
+    local.text_x = show_local_x(target, local.text_x);
+    local.text_y = show_local_y(target, local.text_y);
+    return local;
+}
+
+static inline rmgui_field_layout_t show_local_field(const rmgui_target_t *target,
+    const rmgui_field_layout_t *layout)
+{
+    rmgui_field_layout_t local = *layout;
+    unsigned i;
+    local.box = show_local_rect(target, local.box);
+    local.content = show_local_rect(target, local.content);
+    for (i = 0; i < RMGUI_FIELD_ACTION_MAX; ++i)
+        local.action[i] = show_local_rect(target, local.action[i]);
+    local.bar = show_local_scroll(target, &local.bar);
+    return local;
+}
+
+static inline rmgui_window_frame_window_t show_local_window(const rmgui_target_t *target,
+    const rmgui_window_frame_window_t *window)
+{
+    rmgui_window_frame_window_t local = *window;
+#define SHOW_LOCAL_WINDOW_RECT(member) local.member = show_local_rect(target, local.member)
+    SHOW_LOCAL_WINDOW_RECT(frame);
+    SHOW_LOCAL_WINDOW_RECT(frame_inner);
+    SHOW_LOCAL_WINDOW_RECT(title);
+    SHOW_LOCAL_WINDOW_RECT(title_label);
+    SHOW_LOCAL_WINDOW_RECT(content);
+    SHOW_LOCAL_WINDOW_RECT(close_button);
+    SHOW_LOCAL_WINDOW_RECT(close_face);
+    SHOW_LOCAL_WINDOW_RECT(minimize_button);
+    SHOW_LOCAL_WINDOW_RECT(minimize_face);
+    SHOW_LOCAL_WINDOW_RECT(maximize_button);
+    SHOW_LOCAL_WINDOW_RECT(maximize_face);
+    SHOW_LOCAL_WINDOW_RECT(control_group);
+    SHOW_LOCAL_WINDOW_RECT(drag_handle);
+    SHOW_LOCAL_WINDOW_RECT(resize_lt);
+    SHOW_LOCAL_WINDOW_RECT(resize_rt);
+    SHOW_LOCAL_WINDOW_RECT(resize_lb);
+    SHOW_LOCAL_WINDOW_RECT(resize_rb);
+    SHOW_LOCAL_WINDOW_RECT(resize_l);
+    SHOW_LOCAL_WINDOW_RECT(resize_t);
+    SHOW_LOCAL_WINDOW_RECT(resize_r);
+    SHOW_LOCAL_WINDOW_RECT(resize_b);
+#undef SHOW_LOCAL_WINDOW_RECT
+    return local;
+}
 /* Capture the enlarged insertion spans at the sizes emitted by LAND painting. */
 static inline int showcase_prepare_landing(rmgui_font_t *font, rmgui_target_t *target,
     const char *text, size_t length, int font_px, const rmgui_field_glyph_t *glyph,
@@ -74,7 +198,8 @@ static inline void showcase_rmgui_draw_fill_rect(rmgui_target_t *target, int pre
     if (prepare) {
         return;
     }
-    rmgui_draw_fill_rect_to(target, rect, color);
+    exhibit("rmgui_draw_fill_rect_to");
+    rmgui_draw_fill_rect_to(target, show_local_rect(target, rect), color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -85,7 +210,8 @@ static inline void showcase_rmgui_draw_rect(rmgui_target_t *target, int prepare,
     if (prepare) {
         return;
     }
-    rmgui_draw_rect_to(target, rect, color);
+    exhibit("rmgui_draw_rect_to");
+    rmgui_draw_rect_to(target, show_local_rect(target, rect), color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -105,7 +231,8 @@ static inline void showcase_rmgui_paint_text(rmgui_target_t *target, int prepare
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, font_px) != 0) return;
         return;
     }
-    rmgui_paint_text_to(target, font, r, clip, x, y, text, length, font_px, color);
+    exhibit("rmgui_paint_text_to");
+    rmgui_paint_text_to(target, font, show_local_rect(target, r), show_local_rect(target, clip), show_local_x(target, x), show_local_y(target, y), text, length, font_px, color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -124,7 +251,8 @@ static inline void showcase_rmgui_font_draw(rmgui_font_t *font,
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, font_px) != 0) return;
         return;
     }
-    rmgui_font_draw_to(font, target, clip, x, y, text, length, font_px, color);
+    exhibit("rmgui_font_draw_to");
+    rmgui_font_draw_to(font, target, show_local_rect(target, clip), show_local_x(target, x), show_local_y(target, y), text, length, font_px, color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -135,7 +263,11 @@ static inline void showcase_rmgui_scroll_paint(rmgui_target_t *target, int prepa
     if (prepare) {
         return;
     }
-    rmgui_scroll_paint_to(target, self, clip);
+    exhibit("rmgui_scroll_paint_to");
+    if (self != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_scroll_t local = show_local_scroll(target, self);
+        rmgui_scroll_paint_to(target, &local, show_local_rect(target, clip));
+    } else rmgui_scroll_paint_to(target, self, clip);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -147,9 +279,16 @@ static inline void showcase_rmgui_context_menu_paint(rmgui_target_t *target, int
     rmgui_rect_t clip)
 {
     if (prepare) {
+        int i;
+        for (i = 0; i < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++i) {
+            const char *label = rmgui_context_menu_action_label((rmgui_context_menu_action_t)i);
+            if (rmgui_font_prepare_to(font, target, label, strlen(label), actions[i].font_px) != 0 ||
+                rmgui_font_prepare_to(font, target, "\xe2\x80\xa6", 3, actions[i].font_px) != 0) return;
+        }
         return;
     }
-    rmgui_context_menu_paint_to(target, font, rs, actions, rect, clip);
+    exhibit("rmgui_context_menu_paint_to");
+    rmgui_context_menu_paint_to(target, font, rs, actions, show_local_rect(target, rect), show_local_rect(target, clip));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -162,7 +301,8 @@ static inline void showcase_rmgui_draw_hline(rmgui_target_t *target, int prepare
     if (prepare) {
         return;
     }
-    rmgui_draw_hline_to(target, x, y, len, color);
+    exhibit("rmgui_draw_hline_to");
+    rmgui_draw_hline_to(target, show_local_x(target, x), show_local_y(target, y), len, color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -175,7 +315,8 @@ static inline void showcase_rmgui_draw_vline(rmgui_target_t *target, int prepare
     if (prepare) {
         return;
     }
-    rmgui_draw_vline_to(target, x, y, len, color);
+    exhibit("rmgui_draw_vline_to");
+    rmgui_draw_vline_to(target, show_local_x(target, x), show_local_y(target, y), len, color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -187,7 +328,8 @@ static inline void showcase_rmgui_draw_fill_rounded(rmgui_target_t *target, int 
     if (prepare) {
         return;
     }
-    rmgui_draw_fill_rounded_to(target, rect, radius, color);
+    exhibit("rmgui_draw_fill_rounded_to");
+    rmgui_draw_fill_rounded_to(target, show_local_rect(target, rect), radius, color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -201,7 +343,8 @@ static inline void showcase_rmgui_draw_line(rmgui_target_t *target, int prepare,
     if (prepare) {
         return;
     }
-    rmgui_draw_line_to(target, x0, y0, x1, y1, color);
+    exhibit("rmgui_draw_line_to");
+    rmgui_draw_line_to(target, show_local_x(target, x0), show_local_y(target, y0), show_local_x(target, x1), show_local_y(target, y1), color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -213,7 +356,8 @@ static inline void showcase_rmgui_draw_vgrad(rmgui_target_t *target, int prepare
     if (prepare) {
         return;
     }
-    rmgui_draw_vgrad_to(target, rect, stops, n_stops);
+    exhibit("rmgui_draw_vgrad_to");
+    rmgui_draw_vgrad_to(target, show_local_rect(target, rect), stops, n_stops);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -224,7 +368,8 @@ static inline void showcase_rmgui_fb_fill_rect(rmgui_target_t *target, int prepa
     if (prepare) {
         return;
     }
-    rmgui_fb_fill_rect_to(target, rect, color);
+    exhibit("rmgui_fb_fill_rect_to");
+    rmgui_fb_fill_rect_to(target, show_local_rect(target, rect), color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -236,7 +381,8 @@ static inline void showcase_rmgui_draw_bevel_raised(rmgui_target_t *target, int 
     if (prepare) {
         return;
     }
-    rmgui_draw_bevel_raised_to(target, rect, light, dark);
+    exhibit("rmgui_draw_bevel_raised_to");
+    rmgui_draw_bevel_raised_to(target, show_local_rect(target, rect), light, dark);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -248,7 +394,8 @@ static inline void showcase_rmgui_draw_bevel_recessed(rmgui_target_t *target, in
     if (prepare) {
         return;
     }
-    rmgui_draw_bevel_recessed_to(target, rect, light, dark);
+    exhibit("rmgui_draw_bevel_recessed_to");
+    rmgui_draw_bevel_recessed_to(target, show_local_rect(target, rect), light, dark);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -259,7 +406,8 @@ static inline void showcase_rmgui_paint_box(rmgui_target_t *target, int prepare,
     if (prepare) {
         return;
     }
-    rmgui_paint_box_to(target, r, style);
+    exhibit("rmgui_paint_box_to");
+    rmgui_paint_box_to(target, show_local_rect(target, r), style);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -271,7 +419,8 @@ static inline void showcase_rmgui_fb_blit(rmgui_target_t *target, int prepare,
     if (prepare) {
         return;
     }
-    rmgui_fb_blit_to(target, src, x, y);
+    exhibit("rmgui_fb_blit_to");
+    rmgui_fb_blit_to(target, src, show_local_x(target, x), show_local_y(target, y));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -284,7 +433,8 @@ static inline void showcase_rmgui_fb_blit_scaled(rmgui_target_t *target, int pre
     if (prepare) {
         return;
     }
-    rmgui_fb_blit_scaled_to(target, src, x, y, k);
+    exhibit("rmgui_fb_blit_scaled_to");
+    rmgui_fb_blit_scaled_to(target, src, show_local_x(target, x), show_local_y(target, y), k);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -298,7 +448,8 @@ static inline void showcase_rmgui_draw_aa_disc(rmgui_target_t *target, int prepa
     if (prepare) {
         return;
     }
-    rmgui_draw_aa_disc_to(target, clip, centre, radius_q16, color, mode);
+    exhibit("rmgui_draw_aa_disc_to");
+    rmgui_draw_aa_disc_to(target, show_local_rect(target, clip), show_local_point(target, centre), radius_q16, color, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -313,7 +464,8 @@ static inline void showcase_rmgui_draw_aa_ring(rmgui_target_t *target, int prepa
     if (prepare) {
         return;
     }
-    rmgui_draw_aa_ring_to(target, clip, centre, outer_q16, inner_q16, color, mode);
+    exhibit("rmgui_draw_aa_ring_to");
+    rmgui_draw_aa_ring_to(target, show_local_rect(target, clip), show_local_point(target, centre), outer_q16, inner_q16, color, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -329,7 +481,8 @@ static inline void showcase_rmgui_draw_aa_line(rmgui_target_t *target, int prepa
     if (prepare) {
         return;
     }
-    rmgui_draw_aa_line_to(target, clip, from, to, width_q16, cap, color, mode);
+    exhibit("rmgui_draw_aa_line_to");
+    rmgui_draw_aa_line_to(target, show_local_rect(target, clip), show_local_point(target, from), show_local_point(target, to), width_q16, cap, color, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -343,7 +496,21 @@ static inline void showcase_rmgui_draw_aa_polygon(rmgui_target_t *target, int pr
     if (prepare) {
         return;
     }
-    rmgui_draw_aa_polygon_to(target, clip, points, count, color, mode);
+    exhibit("rmgui_draw_aa_polygon_to");
+    if (target->kind == RMGUI_TARGET_RECORD && points != NULL && count > 0) {
+        rmgui_draw_point_t local[64];
+        int i;
+        if (count > (int)(sizeof local / sizeof local[0])) {
+            rmgui_draw_stream_t *stream = target->destination.record;
+            if (stream->status == RMGUI_TARGET_OK) {
+                stream->status = RMGUI_TARGET_CAPACITY;
+                stream->operation = "showcase polygon points";
+            }
+            return;
+        }
+        for (i = 0; i < count; ++i) local[i] = show_local_point(target, points[i]);
+        rmgui_draw_aa_polygon_to(target, show_local_rect(target, clip), local, count, color, mode);
+    } else rmgui_draw_aa_polygon_to(target, clip, points, count, color, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -355,7 +522,8 @@ static inline void showcase_rmgui_draw_pixel(rmgui_target_t *target, int prepare
     if (prepare) {
         return;
     }
-    rmgui_draw_pixel_to(target, x, y, color);
+    exhibit("rmgui_draw_pixel_to");
+    rmgui_draw_pixel_to(target, show_local_x(target, x), show_local_y(target, y), color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -371,7 +539,8 @@ static inline void showcase_rmgui_button_paint(rmgui_target_t *target, int prepa
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
         return;
     }
-    rmgui_button_paint_to(target, font, rs, rect, clip, label);
+    exhibit("rmgui_button_paint_to");
+    rmgui_button_paint_to(target, font, rs, show_local_rect(target, rect), show_local_rect(target, clip), label);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -382,7 +551,8 @@ static inline void showcase_rmgui_fb_blit_stretch(rmgui_target_t *target, int pr
     if (prepare) {
         return;
     }
-    rmgui_fb_blit_stretch_to(target, src, rect);
+    exhibit("rmgui_fb_blit_stretch_to");
+    rmgui_fb_blit_stretch_to(target, src, show_local_rect(target, rect));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -397,7 +567,18 @@ static inline void showcase_rmgui_particle_paint(rmgui_target_t *target, int pre
     if (prepare) {
         return;
     }
-    rmgui_particle_paint_to(target, clip, pool, capacity, mode, fade, streak_ms);
+    exhibit("rmgui_particle_paint_to");
+    if (target->kind == RMGUI_TARGET_RECORD && pool != NULL) {
+        size_t i;
+        for (i = 0; i < capacity; ++i) {
+            rmgui_particle_t local = pool[i];
+            rmgui_draw_point_t p = {local.x_q16, local.y_q16};
+            p = show_local_point(target, p);
+            local.x_q16 = p.x_q16;
+            local.y_q16 = p.y_q16;
+            rmgui_particle_paint_to(target, show_local_rect(target, clip), &local, 1, mode, fade, streak_ms);
+        }
+    } else rmgui_particle_paint_to(target, clip, pool, capacity, mode, fade, streak_ms);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -413,7 +594,8 @@ static inline int showcase_rmgui_gradient_linear(rmgui_target_t *target, int pre
     if (prepare) {
         return 0;
     }
-    return rmgui_gradient_linear_to(target, clip, rect, from, to, stops, n_stops, mode);
+    exhibit("rmgui_gradient_linear_to");
+    return rmgui_gradient_linear_to(target, show_local_rect(target, clip), show_local_rect(target, rect), show_local_point(target, from), show_local_point(target, to), stops, n_stops, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -430,7 +612,8 @@ static inline int showcase_rmgui_gradient_radial(rmgui_target_t *target, int pre
     if (prepare) {
         return 0;
     }
-    return rmgui_gradient_radial_to(target, clip, rect, centre, radius_x_q16, radius_y_q16, stops, n_stops, mode);
+    exhibit("rmgui_gradient_radial_to");
+    return rmgui_gradient_radial_to(target, show_local_rect(target, clip), show_local_rect(target, rect), show_local_point(target, centre), radius_x_q16, radius_y_q16, stops, n_stops, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -443,7 +626,11 @@ static inline void showcase_rmgui_image_paint(rmgui_target_t *target, int prepar
     if (prepare) {
         return;
     }
-    rmgui_image_paint_to(target, image, node, clip, tint);
+    exhibit("rmgui_image_paint_to");
+    if (node != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_layout_snapshot_node_t local = show_local_node(target, node);
+        rmgui_image_paint_to(target, image, &local, show_local_rect(target, clip), tint);
+    } else rmgui_image_paint_to(target, image, node, clip, tint);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -458,7 +645,8 @@ static inline void showcase_rmgui_image_button_paint(rmgui_target_t *target, int
     if (prepare) {
         return;
     }
-    rmgui_image_button_paint_to(target, sheet, frame_count, rs, rect, clip, states);
+    exhibit("rmgui_image_button_paint_to");
+    rmgui_image_button_paint_to(target, sheet, frame_count, rs, show_local_rect(target, rect), show_local_rect(target, clip), states);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -471,7 +659,8 @@ static inline void showcase_rmgui_mask_fill(rmgui_target_t *target, int prepare,
     if (prepare) {
         return;
     }
-    rmgui_mask_fill_to(target, rect, clip, shape, color);
+    exhibit("rmgui_mask_fill_to");
+    rmgui_mask_fill_to(target, show_local_rect(target, rect), show_local_rect(target, clip), shape, color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -484,7 +673,8 @@ static inline void showcase_rmgui_fb_blit_filtered(rmgui_target_t *target, int p
     if (prepare) {
         return;
     }
-    rmgui_fb_blit_filtered_to(target, src, src_rect, rect, clip);
+    exhibit("rmgui_fb_blit_filtered_to");
+    rmgui_fb_blit_filtered_to(target, src, src_rect, show_local_rect(target, rect), show_local_rect(target, clip));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -500,7 +690,8 @@ static inline void showcase_rmgui_fb_blit_masked(rmgui_target_t *target, int pre
     if (prepare) {
         return;
     }
-    rmgui_fb_blit_masked_to(target, src, src_rect, rect, clip, mask, radius, tint);
+    exhibit("rmgui_fb_blit_masked_to");
+    rmgui_fb_blit_masked_to(target, src, src_rect, show_local_rect(target, rect), show_local_rect(target, clip), show_local_rect(target, mask), radius, tint);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -516,7 +707,11 @@ static inline void showcase_rmgui_paint_paragraph(rmgui_target_t *target, int pr
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, font_px) != 0) return;
         return;
     }
-    rmgui_paint_paragraph_to(target, font, node, text, font_px, color);
+    exhibit("rmgui_paint_paragraph_to");
+    if (node != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_layout_snapshot_node_t local = show_local_node(target, node);
+        rmgui_paint_paragraph_to(target, font, &local, text, font_px, color);
+    } else rmgui_paint_paragraph_to(target, font, node, text, font_px, color);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -528,27 +723,10 @@ static inline void showcase_rmgui_paint_box_clipped(rmgui_target_t *target, int 
     if (prepare) {
         return;
     }
-    rmgui_paint_box_clipped_to(target, r, clip, style);
+    exhibit("rmgui_paint_box_clipped_to");
+    rmgui_paint_box_clipped_to(target, show_local_rect(target, r), show_local_rect(target, clip), style);
 }
 
-/* Explicit destination; preparation captures glyphs without painting. */
-static inline int showcase_rmgui_layer_begin(rmgui_layer_t *layer,
-    rmgui_target_t *target, int prepare,
-    rmgui_rect_t rect,
-    rmgui_rect_t clip,
-    const rmgui_layer_transform_t *transform,
-    const rmgui_layer_shadow_t *shadow,
-    rmgui_layer_target_t *out)
-{
-    if (prepare) {
-        return -1;
-    }
-    if (target->kind != RMGUI_TARGET_CPU) {
-        rmgui_target_refuse(target, "rmgui_layer_begin");
-        return -1;
-    }
-    return rmgui_layer_begin(layer, target->destination.cpu, rect, clip, transform, shadow, out);
-}
 
 /* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_backdrop_tile(rmgui_target_t *target, int prepare,
@@ -561,7 +739,8 @@ static inline void showcase_rmgui_backdrop_tile(rmgui_target_t *target, int prep
     if (prepare) {
         return;
     }
-    rmgui_backdrop_tile_to(target, rect, tile, offset_x, offset_y, mode);
+    exhibit("rmgui_backdrop_tile_to");
+    rmgui_backdrop_tile_to(target, show_local_rect(target, rect), tile, offset_x, offset_y, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -578,7 +757,8 @@ static inline void showcase_rmgui_draw_emboss(rmgui_target_t *target, int prepar
     if (prepare) {
         return;
     }
-    rmgui_draw_emboss_to(target, rect, mask, depth_px, direction, relief, light, dark, clip);
+    exhibit("rmgui_draw_emboss_to");
+    rmgui_draw_emboss_to(target, show_local_rect(target, rect), mask, depth_px, direction, relief, light, dark, show_local_rect(target, clip));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -592,9 +772,11 @@ static inline void showcase_rmgui_progress_paint(rmgui_target_t *target, int pre
 {
     if (prepare) {
         if (text != NULL && rmgui_font_prepare_to(font, target, text, strlen(text), rs->font_px) != 0) return;
+        if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
         return;
     }
-    rmgui_progress_paint_to(target, font, rs, rect, clip, self, text);
+    exhibit("rmgui_progress_paint_to");
+    rmgui_progress_paint_to(target, font, rs, show_local_rect(target, rect), show_local_rect(target, clip), self, text);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -606,7 +788,11 @@ static inline void showcase_rmgui_scroll_paint_styled(rmgui_target_t *target, in
     if (prepare) {
         return;
     }
-    rmgui_scroll_paint_styled_to(target, self, clip, rs);
+    exhibit("rmgui_scroll_paint_styled_to");
+    if (self != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_scroll_t local = show_local_scroll(target, self);
+        rmgui_scroll_paint_styled_to(target, &local, show_local_rect(target, clip), rs);
+    } else rmgui_scroll_paint_styled_to(target, self, clip, rs);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -621,7 +807,8 @@ static inline void showcase_rmgui_fb_blit_shaped(rmgui_target_t *target, int pre
     if (prepare) {
         return;
     }
-    rmgui_fb_blit_shaped_to(target, src, src_rect, rect, clip, shape, tint);
+    exhibit("rmgui_fb_blit_shaped_to");
+    rmgui_fb_blit_shaped_to(target, src, src_rect, show_local_rect(target, rect), show_local_rect(target, clip), shape, tint);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -637,7 +824,8 @@ static inline int showcase_rmgui_draw_nine_patch(rmgui_target_t *target, int pre
     if (prepare) {
         return 0;
     }
-    return rmgui_draw_nine_patch_to(target, clip, dst, sheet, src, patch, scale_percent, tint);
+    exhibit("rmgui_draw_nine_patch_to");
+    return rmgui_draw_nine_patch_to(target, show_local_rect(target, clip), show_local_rect(target, dst), sheet, src, patch, scale_percent, tint);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -654,7 +842,8 @@ static inline int showcase_rmgui_draw_tile(rmgui_target_t *target, int prepare,
     if (prepare) {
         return 0;
     }
-    return rmgui_draw_tile_to(target, clip, dst, sheet, src, origin_x, origin_y, scale_percent, tint);
+    exhibit("rmgui_draw_tile_to");
+    return rmgui_draw_tile_to(target, show_local_rect(target, clip), show_local_rect(target, dst), sheet, src, show_local_x(target, origin_x), show_local_y(target, origin_y), scale_percent, tint);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -671,7 +860,8 @@ static inline int showcase_rmgui_skin_paint(rmgui_target_t *target, int prepare,
     if (prepare) {
         return 0;
     }
-    return rmgui_skin_paint_to(target, rs, skin_target, part, states, dst, clip, origin_x, origin_y);
+    exhibit("rmgui_skin_paint_to");
+    return rmgui_skin_paint_to(target, rs, skin_target, part, states, show_local_rect(target, dst), show_local_rect(target, clip), show_local_x(target, origin_x), show_local_y(target, origin_y));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -688,7 +878,11 @@ static inline void showcase_rmgui_window_frame_paint(rmgui_target_t *target, int
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
         return;
     }
-    rmgui_window_frame_paint_to(target, font, rs, window, clip, title, self);
+    exhibit("rmgui_window_frame_paint_to");
+    if (window != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_window_frame_window_t local = show_local_window(target, window);
+        rmgui_window_frame_paint_to(target, font, rs, &local, show_local_rect(target, clip), title, self);
+    } else rmgui_window_frame_paint_to(target, font, rs, window, clip, title, self);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -713,7 +907,11 @@ static inline void showcase_rmgui_field_paint(rmgui_target_t *target, int prepar
             }
         return;
     }
-    rmgui_field_paint_to(target, font, rs, rect, clip, self, layout, caret);
+    exhibit("rmgui_field_paint_to");
+    if (layout != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_field_layout_t local = show_local_field(target, layout);
+        rmgui_field_paint_to(target, font, rs, show_local_rect(target, rect), show_local_rect(target, clip), self, &local, caret);
+    } else rmgui_field_paint_to(target, font, rs, rect, clip, self, layout, caret);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -729,7 +927,8 @@ static inline void showcase_rmgui_dropdown_paint(rmgui_target_t *target, int pre
         if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
         return;
     }
-    rmgui_dropdown_paint_to(target, font, rs, rect, clip, label);
+    exhibit("rmgui_dropdown_paint_to");
+    rmgui_dropdown_paint_to(target, font, rs, show_local_rect(target, rect), show_local_rect(target, clip), label);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -745,7 +944,8 @@ static inline void showcase_rmgui_tab_paint(rmgui_target_t *target, int prepare,
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
         return;
     }
-    rmgui_tab_paint_to(target, font, rs, rect, clip, label);
+    exhibit("rmgui_tab_paint_to");
+    rmgui_tab_paint_to(target, font, rs, show_local_rect(target, rect), show_local_rect(target, clip), label);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -758,7 +958,8 @@ static inline void showcase_rmgui_tab_paint_shelf(rmgui_target_t *target, int pr
     if (prepare) {
         return;
     }
-    rmgui_tab_paint_shelf_to(target, rs, strip, clip, selected);
+    exhibit("rmgui_tab_paint_shelf_to");
+    rmgui_tab_paint_shelf_to(target, rs, show_local_rect(target, strip), show_local_rect(target, clip), show_local_rect(target, selected));
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -774,7 +975,8 @@ static inline void showcase_rmgui_list_row_paint(rmgui_target_t *target, int pre
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
         return;
     }
-    rmgui_list_row_paint_to(target, font, rs, rect, clip, label);
+    exhibit("rmgui_list_row_paint_to");
+    rmgui_list_row_paint_to(target, font, rs, show_local_rect(target, rect), show_local_rect(target, clip), label);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -792,7 +994,8 @@ static inline void showcase_rmgui_choice_paint(rmgui_target_t *target, int prepa
         if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
         return;
     }
-    rmgui_choice_paint_to(target, font, rs, scale_percent, rect, clip, kind, label);
+    exhibit("rmgui_choice_paint_to");
+    rmgui_choice_paint_to(target, font, rs, scale_percent, show_local_rect(target, rect), show_local_rect(target, clip), kind, label);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -807,7 +1010,8 @@ static inline void showcase_rmgui_slider_paint(rmgui_target_t *target, int prepa
     if (prepare) {
         return;
     }
-    rmgui_slider_paint_to(target, rs, rect, clip, self, detents, detent_count);
+    exhibit("rmgui_slider_paint_to");
+    rmgui_slider_paint_to(target, rs, show_local_rect(target, rect), show_local_rect(target, clip), self, detents, detent_count);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -822,7 +1026,8 @@ static inline int showcase_rmgui_draw_glow_rounded(rmgui_target_t *target, int p
     if (prepare) {
         return 0;
     }
-    return rmgui_draw_glow_rounded_to(target, clip, rect, radii, blur, color, mode);
+    exhibit("rmgui_draw_glow_rounded_to");
+    return rmgui_draw_glow_rounded_to(target, show_local_rect(target, clip), show_local_rect(target, rect), radii, blur, color, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -837,7 +1042,8 @@ static inline int showcase_rmgui_draw_stroke_rounded(rmgui_target_t *target, int
     if (prepare) {
         return 0;
     }
-    return rmgui_draw_stroke_rounded_to(target, clip, rect, radii, width_q16, color, mode);
+    exhibit("rmgui_draw_stroke_rounded_to");
+    return rmgui_draw_stroke_rounded_to(target, show_local_rect(target, clip), show_local_rect(target, rect), radii, width_q16, color, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -863,7 +1069,8 @@ static inline void showcase_rmgui_label_glyphs_paint(rmgui_target_t *target, int
                 glyphs->glyph, glyphs->count, mode) != 0) return;
         return;
     }
-    rmgui_label_glyphs_paint_to(target, font, rect, clip, font_px, wrap_w, label, glyphs, mode);
+    exhibit("rmgui_label_glyphs_paint_to");
+    rmgui_label_glyphs_paint_to(target, font, show_local_rect(target, rect), show_local_rect(target, clip), font_px, wrap_w, label, glyphs, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -873,6 +1080,7 @@ static inline void showcase_rmgui_fb_clear(rmgui_target_t *target, int prepare,
     if (prepare) {
         return;
     }
+    exhibit("rmgui_fb_clear_to");
     rmgui_fb_clear_to(target, color);
 }
 
@@ -889,7 +1097,8 @@ static inline void showcase_rmgui_chart_plot_samples(rmgui_target_t *target, int
     if (prepare) {
         return;
     }
-    rmgui_chart_plot_samples_to(target, rect, clip, view, rs, series, series_index, flags);
+    exhibit("rmgui_chart_plot_samples_to");
+    rmgui_chart_plot_samples_to(target, show_local_rect(target, rect), show_local_rect(target, clip), view, rs, series, series_index, flags);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -906,7 +1115,8 @@ static inline void showcase_rmgui_chart_bars_paint(rmgui_target_t *target, int p
     if (prepare) {
         return;
     }
-    rmgui_chart_bars_paint_to(target, rect, clip, rs, values, groups, series_per, v_max, stacked);
+    exhibit("rmgui_chart_bars_paint_to");
+    rmgui_chart_bars_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), rs, values, groups, series_per, v_max, stacked);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -939,7 +1149,11 @@ static inline void showcase_rmgui_field_glyphs_paint(rmgui_target_t *target, int
                 layout->metrics.font_px, glyphs->glyph, glyphs->count, mode) != 0) return;
         return;
     }
-    rmgui_field_glyphs_paint_to(target, font, rs, rect, clip, self, layout, caret, glyphs, mode);
+    exhibit("rmgui_field_glyphs_paint_to");
+    if (layout != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_field_layout_t local = show_local_field(target, layout);
+        rmgui_field_glyphs_paint_to(target, font, rs, show_local_rect(target, rect), show_local_rect(target, clip), self, &local, caret, glyphs, mode);
+    } else rmgui_field_glyphs_paint_to(target, font, rs, rect, clip, self, layout, caret, glyphs, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -951,7 +1165,11 @@ static inline void showcase_rmgui_window_frame_paint_shadow(rmgui_target_t *targ
     if (prepare) {
         return;
     }
-    rmgui_window_frame_paint_shadow_to(target, rs, window, clip);
+    exhibit("rmgui_window_frame_paint_shadow_to");
+    if (window != NULL && target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_window_frame_window_t local = show_local_window(target, window);
+        rmgui_window_frame_paint_shadow_to(target, rs, &local, show_local_rect(target, clip));
+    } else rmgui_window_frame_paint_shadow_to(target, rs, window, clip);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -966,7 +1184,8 @@ static inline void showcase_rmgui_backdrop_radial(rmgui_target_t *target, int pr
     if (prepare) {
         return;
     }
-    rmgui_backdrop_radial_to(target, rect, center_x, center_y, radius, palette, mode);
+    exhibit("rmgui_backdrop_radial_to");
+    rmgui_backdrop_radial_to(target, show_local_rect(target, rect), show_local_x(target, center_x), show_local_y(target, center_y), radius, palette, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -982,7 +1201,10 @@ static inline void showcase_rmgui_backdrop_noise(rmgui_target_t *target, int pre
     if (prepare) {
         return;
     }
-    rmgui_backdrop_noise_to(target, rect, seed, cell_log2, offset_x, offset_y, palette, mode);
+    int ox, oy;
+    show_scope_origin(target, &ox, &oy);
+    exhibit("rmgui_backdrop_noise_to");
+    rmgui_backdrop_noise_to(target, show_local_rect(target, rect), seed, cell_log2, offset_x + ox, offset_y + oy, palette, mode);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1000,9 +1222,11 @@ static inline void showcase_rmgui_chart_legend_paint(rmgui_target_t *target, int
         int i;
         for (i = 0; i < count; ++i)
             if (names[i] != NULL && rmgui_font_prepare_to(font, target, names[i], name_lens[i], font_px) != 0) return;
+        if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, font_px) != 0) return;
         return;
     }
-    rmgui_chart_legend_paint_to(target, rect, clip, rs, font, font_px, names, name_lens, count);
+    exhibit("rmgui_chart_legend_paint_to");
+    rmgui_chart_legend_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), rs, font, font_px, names, name_lens, count);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1015,10 +1239,12 @@ static inline void showcase_rmgui_chart_axis_paint(rmgui_target_t *target, int p
     int font_px)
 {
     if (prepare) {
-        if (rmgui_font_prepare_to(font, target, "0123456789-+.,eEkKmMgG", 20, font_px) != 0) return;
+        static const char numbers[] = "0123456789-+.,:eEkKmMgG";
+        if (rmgui_font_prepare_to(font, target, numbers, sizeof numbers - 1, font_px) != 0) return;
         return;
     }
-    rmgui_chart_axis_paint_to(target, rect, clip, view, rs, font, font_px);
+    exhibit("rmgui_chart_axis_paint_to");
+    rmgui_chart_axis_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), view, rs, font, font_px);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1033,10 +1259,12 @@ static inline void showcase_rmgui_chart_crosshair_paint(rmgui_target_t *target, 
     int font_px)
 {
     if (prepare) {
-        if (rmgui_font_prepare_to(font, target, "0123456789-+.,eEkKmMgG", 20, font_px) != 0) return;
+        static const char numbers[] = "0123456789-+.,:eEkKmMgG";
+        if (rmgui_font_prepare_to(font, target, numbers, sizeof numbers - 1, font_px) != 0) return;
         return;
     }
-    rmgui_chart_crosshair_paint_to(target, rect, clip, view, rs, series, idx, font, font_px);
+    exhibit("rmgui_chart_crosshair_paint_to");
+    rmgui_chart_crosshair_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), view, rs, series, idx, font, font_px);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1053,7 +1281,8 @@ static inline void showcase_rmgui_chart_plot_columns(rmgui_target_t *target, int
     if (prepare) {
         return;
     }
-    rmgui_chart_plot_columns_to(target, rect, clip, view, rs, cols, n, series_index, flags);
+    exhibit("rmgui_chart_plot_columns_to");
+    rmgui_chart_plot_columns_to(target, show_local_rect(target, rect), show_local_rect(target, clip), view, rs, cols, n, series_index, flags);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1068,7 +1297,8 @@ static inline void showcase_rmgui_chart_spark_paint(rmgui_target_t *target, int 
     if (prepare) {
         return;
     }
-    rmgui_chart_spark_paint_to(target, rect, clip, rs, series, series_index, filled);
+    exhibit("rmgui_chart_spark_paint_to");
+    rmgui_chart_spark_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), rs, series, series_index, filled);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1083,7 +1313,8 @@ static inline void showcase_rmgui_chart_bar_h(rmgui_target_t *target, int prepar
     if (prepare) {
         return;
     }
-    rmgui_chart_bar_h_to(target, row, clip, rs, value, v_max, fill);
+    exhibit("rmgui_chart_bar_h_to");
+    rmgui_chart_bar_h_to(target, show_local_rect(target, row), show_local_rect(target, clip), rs, value, v_max, fill);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1098,9 +1329,14 @@ static inline void showcase_rmgui_chart_flame_paint(rmgui_target_t *target, int 
     int32_t total)
 {
     if (prepare) {
+        size_t i;
+        for (i = 0; frames != NULL && i < count; ++i)
+            if (frames[i].text != NULL && rmgui_font_prepare_to(font, target, frames[i].text, frames[i].text_len, font_px) != 0) return;
+        if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, font_px) != 0) return;
         return;
     }
-    rmgui_chart_flame_paint_to(target, rect, clip, rs, font, font_px, frames, count, total);
+    exhibit("rmgui_chart_flame_paint_to");
+    rmgui_chart_flame_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), rs, font, font_px, frames, count, total);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1115,7 +1351,8 @@ static inline void showcase_rmgui_chart_candles_paint(rmgui_target_t *target, in
     if (prepare) {
         return;
     }
-    rmgui_chart_candles_paint_to(target, rect, clip, view, rs, candles, count);
+    exhibit("rmgui_chart_candles_paint_to");
+    rmgui_chart_candles_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), view, rs, candles, count);
 }
 
 /* Explicit destination; preparation captures glyphs without painting. */
@@ -1132,22 +1369,21 @@ static inline void showcase_rmgui_chart_heat_paint(rmgui_target_t *target, int p
     if (prepare) {
         return;
     }
-    rmgui_chart_heat_paint_to(target, rect, clip, rs, cells, rows, cols, v0, v1);
+    exhibit("rmgui_chart_heat_paint_to");
+    rmgui_chart_heat_paint_to(target, show_local_rect(target, rect), show_local_rect(target, clip), rs, cells, rows, cols, v0, v1);
 }
 
-/* CPU surface composites require explicit child streams before recording. */
-static inline int showcase_rmgui_layer_composite(rmgui_layer_t *layer,
-    rmgui_target_t *target, int prepare, const rmgui_fb_t *source,
-    rmgui_rect_t rect, rmgui_rect_t clip, const rmgui_layer_transform_t *transform,
-    const rmgui_layer_shadow_t *shadow)
+/* Straight RGBA source-over, with source coordinates unchanged by scopes. */
+static inline void showcase_rmgui_fb_composite(rmgui_target_t *target, int prepare,
+    const rmgui_fb_t *source, rmgui_rect_t src_rect, rmgui_rect_t rect,
+    rmgui_rect_t clip, rmgui_color_t tint)
 {
-    if (prepare) return -1;
-    if (target->kind != RMGUI_TARGET_CPU) {
-        rmgui_target_refuse(target, "rmgui_layer_composite");
-        return -1;
-    }
-    return rmgui_layer_composite(layer, target->destination.cpu, source,
-        rect, clip, transform, shadow);
+    if (prepare) return;
+    exhibit("rmgui_fb_composite_to");
+    rmgui_fb_composite_to(target, source, src_rect, show_local_rect(target, rect),
+        show_local_rect(target, clip), show_local_rect(target, rect), 0, NULL,
+        show_local_rect(target, rect), 0, tint);
 }
+
 
 #endif
