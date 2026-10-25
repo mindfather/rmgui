@@ -17,6 +17,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #endif
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -296,6 +297,19 @@ static void layer(rmgui_target_t *t, recording_t *child, int variant)
     unsigned char pixels[80 * 72 * 4] = {0};
     rmgui_fb_t cpu_surface = {variant >= 2 ? (variant == 2 ? 80 : 4) : 18,
         variant >= 2 ? (variant == 2 ? 72 : 4) : 14, pixels};
+    if (variant==4) {
+        cpu_surface.width=cpu_surface.height=1;
+        rmgui_target_t sub=t->kind==RMGUI_TARGET_CPU ?
+            rmgui_target_cpu(&cpu_surface) : reset(child,1,1);
+        rmgui_draw_fill_rect_to(&sub,(rmgui_rect_t){0,0,1,1},
+            (rmgui_color_t){239,41,73,255});
+        rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+        transform.pivot_x_q16=INT_MAX;
+        transform.offset_x_q16=32769;
+        CHECK(rmgui_layer_composite_to(t,&sub,(rmgui_rect_t){0,0,1,1},
+            (rmgui_rect_t){0,0,W,H},&transform,NULL)==0);
+        return;
+    }
     if (variant >= 2) {
         int large = variant == 2;
         rmgui_target_t sub = t->kind == RMGUI_TARGET_CPU ?
@@ -415,7 +429,25 @@ static void fixture(recording_t *r, recording_t *child, rmgui_target_op_t op, in
     case RMGUI_CMD_LINE:
         rmgui_draw_line_to(&t, -11, 47, 57, -3, color);
         rmgui_draw_line_to(&t, 9, 3, 19, 49, color); break;
-    case RMGUI_CMD_VGRAD: rmgui_draw_vgrad_to(&t, rect, stops, 3); break;
+    case RMGUI_CMD_VGRAD:
+        if (variant==1) {
+            stops[0].row=INT_MIN; stops[1].row=INT_MAX;
+            rmgui_draw_vgrad_to(&t,rect,stops,2);
+        } else if (variant==2) {
+            stops[0].row=0; stops[1].row=0; stops[2].row=27;
+            rmgui_draw_vgrad_to(&t,rect,stops,3);
+        } else if (variant==3) {
+            stops[0].row=INT_MAX;
+            rmgui_draw_vgrad_to(&t,rect,stops,1);
+        } else if (variant==4) {
+            stops[0].row=INT_MIN; stops[1].row=0; stops[2].row=INT_MAX;
+            rect.y=INT_MIN+32; rect.h=INT_MAX;
+            rmgui_draw_vgrad_to(&t,rect,stops,3);
+        } else if (variant==5) {
+            stops[0].row=9; stops[1].row=3;
+            rmgui_draw_vgrad_to(&t,rect,stops,3);
+        } else rmgui_draw_vgrad_to(&t,rect,stops,3);
+        break;
     case RMGUI_CMD_AA_DISC: rmgui_draw_aa_disc_to(&t, clip, a, 14 * 65536 + 127, color, mode); break;
     case RMGUI_CMD_AA_RING: rmgui_draw_aa_ring_to(&t, clip, a, 16 * 65536, 10 * 65536 + 128, color, mode); break;
     case RMGUI_CMD_AA_LINE:
@@ -658,6 +690,7 @@ static void command_classes(void)
         if (op == RMGUI_CMD_BLIT_FILTERED) variants = 4;
         if (op == RMGUI_CMD_NINE_SHADE || op == RMGUI_CMD_TILE_SHADE) variants = 2;
         if (op == RMGUI_CMD_COMPOSITE || op == RMGUI_CMD_GLYPH) variants = 2;
+        if (op == RMGUI_CMD_VGRAD) variants = 6;
         for (int variant = 0; variant < variants; ++variant) {
             char name[96];
             (void)snprintf(name, sizeof name, "class/%s/%d", class_names[op], variant);
@@ -685,6 +718,7 @@ static void review_regressions(void)
         int variant;
     } cases[] = {
         {"review/layer-child80x72-scaled-translated", RMGUI_CMD_LAYER, 2},
+        {"review/layer-large-pivot-q16-nearest", RMGUI_CMD_LAYER, 4},
         {"review/layer-child4x4-crop2x2-bilinear", RMGUI_CMD_LAYER, 3},
         {"review/masked-downsample8x7-to3x2", RMGUI_CMD_BLIT_MASKED, 1},
         {"review/masked-mixed8x7-to3x12", RMGUI_CMD_BLIT_MASKED, 2},
@@ -970,11 +1004,11 @@ static void validation_cases(void)
     static const char *const names[] = {"unsealed-stream", "command-count-over-capacity",
         "payload-offset-out-of-bounds", "pinned-rgba-changed", "glyph-width-exceeds-atlas-gutter",
         "polygon-over-16-vertices", "filtered-downsample-over-7x",
-        "glyph-height-exceeds-atlas-gutter"};
+        "glyph-height-exceeds-atlas-gutter", "sealed-child-width-changed"};
     static const rmgui_replay_result_t expected_codes[] = {RMGUI_REPLAY_STATE,
         RMGUI_REPLAY_INVALID, RMGUI_REPLAY_INVALID, RMGUI_REPLAY_CHANGED,
         RMGUI_REPLAY_GLYPH_TOO_LARGE, RMGUI_REPLAY_REFUSED, RMGUI_REPLAY_REFUSED,
-        RMGUI_REPLAY_GLYPH_TOO_LARGE};
+        RMGUI_REPLAY_GLYPH_TOO_LARGE, RMGUI_REPLAY_CHANGED};
     for (size_t test = 0; test < sizeof names / sizeof *names; ++test) {
         rmgui_target_t t = reset(&gpu_record, W, H);
         rmgui_draw_fill_rect_to(&t, (rmgui_rect_t){0, 0, W, H}, color);
@@ -1004,10 +1038,12 @@ static void validation_cases(void)
         if (test == 6)
             rmgui_fb_blit_filtered_to(&t, &source, (rmgui_rect_t){0, 0, 8, 7},
                 (rmgui_rect_t){10, 12, 1, 7}, (rmgui_rect_t){0, 0, W, H});
+        if (test==8) layer(&t,&gpu_child,0);
         CHECK(gpu_record.stream.status == RMGUI_TARGET_OK);
         if (test != 0) CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
         if (test == 1) gpu_record.stream.command_count = gpu_record.stream.command_capacity + 1;
         if (test == 3) source_pixels[0] ^= 1;
+        if (test==8) ++gpu_child.stream.width;
         size_t resources = gpu_record.stream.resource_count;
         size_t draws = traced_draws;
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
@@ -1150,6 +1186,7 @@ static void refused_fixture(rmgui_target_t *target, int op)
 static void refused_classes(void)
 {
     for (int op = RMGUI_CMD_GRADIENT_LINEAR; op <= RMGUI_CMD_CAPTURE; ++op) {
+        if (rmgui__replay_op_table[op] != NULL) continue;
         rmgui_target_t target = reset(&gpu_record, W, H);
         rmgui_draw_fill_rect_to(&target, (rmgui_rect_t){0, 0, W, H}, color);
         rmgui_fb_blit_to(&target, &source, 2, 3);
@@ -1228,6 +1265,49 @@ static void damage_cases(void)
     }
 }
 
+static void frame_lifetime_and_empty_capacity(void)
+{
+    rmgui_replay_t *small=NULL;
+    rmgui_replay_desc_t desc={.instances=1,.resources=1,.upload_bytes=4096,
+        .atlas_width=8,.atlas_height=8,.glyphs=1,.resource_width=8,.resource_height=8};
+    CHECK(rmgui_replay_create(&small,&desc)==RMGUI_REPLAY_OK);
+    for (int visible=0;visible<2;++visible) {
+        rmgui_target_t target=reset(&gpu_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,3,3},color);
+        rmgui_draw_command_t *c=rmgui_target_command(&target,RMGUI_CMD_PIXEL);
+        CHECK(c!=NULL);
+        c->rect=(rmgui_rect_t){W+1,H+1,1,1};
+        rmgui_target_basic_args_t args={.color=color};
+        memcpy(c->data,&args,sizeof args);
+        CHECK(gpu_record.stream.command_count==2);
+        CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
+        rmgui_rect_t empty={0};
+        rmgui_replay_stats_t before=rmgui_replay_stats(small);
+        CHECK(rmgui_replay_prepare(small,&gpu_record.stream,
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H,.damage=visible ? NULL : &empty})
+            ==RMGUI_REPLAY_OK);
+        CHECK(consume_output(small)==RMGUI_REPLAY_OK);
+        rmgui_replay_stats_t after=rmgui_replay_stats(small);
+        result(visible ? "capacity/invisible-command-does-not-consume-instance" :
+            "capacity/empty-damage-multiple-commands-zero-instances",
+            after.instances==(size_t)visible && after.draws-before.draws==(size_t)visible);
+    }
+    rmgui_target_t target=reset(&gpu_record,W,H);
+    rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,3,3},color);
+    CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
+    rmgui_replay_stats_t before=rmgui_replay_stats(small);
+    CHECK(rmgui_replay_prepare(small,&gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_OK);
+    sg_commit();
+    size_t draws=traced_draws;
+    CHECK(consume_output(small)==RMGUI_REPLAY_STATE);
+    result("frame/expired-transient-prefix-not-drawn",traced_draws==draws &&
+        stats_equal(before,rmgui_replay_stats(small)));
+    rmgui_replay_cancel(small);
+    result("frame/expired-stream-explicit-cancel",gpu_record.stream.phase==2);
+    rmgui_replay_release(small);
+}
+
 static void initialize_pixels(void)
 {
     memset(opaque_pixels, 255, sizeof opaque_pixels);
@@ -1296,6 +1376,7 @@ int main(void)
     refused_classes();
     resource_extent_cases();
     damage_cases();
+    frame_lifetime_and_empty_capacity();
     review_regressions();
     painter_tests();
     rmgui_replay_release(replay);

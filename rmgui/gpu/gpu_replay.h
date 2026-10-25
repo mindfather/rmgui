@@ -17,7 +17,8 @@ typedef enum {
     RMGUI_REPLAY_GLYPH_TOO_LARGE
 } rmgui_replay_result_t;
 /* Host readback runs outside passes after GPU capture. region uses top-left
- * image coordinates, pixels is writable RGBA8 with stride bytes per row.
+ * image coordinates, pixels is replay-owned writable RGBA8 staging with stride
+ * bytes per row, not the caller's capture framebuffer.
  * Return OK only after pixels are complete; this callback may synchronize the
  * GPU and stall. It must not commit, allocate replay storage or retain pointers. */
 typedef rmgui_replay_result_t (*rmgui_replay_readback_fn)(void *userdata,
@@ -51,7 +52,9 @@ typedef struct {
  * transparent black. Consume REPLACEs the damaged region, overwriting the host
  * pixels there. These streams must fit resource_width/resource_height.
  *
- * CAPTURE normally updates its caller-owned CPU framebuffer via readback.
+ * CAPTURE stages CPU output via readback and commits caller framebuffer bytes
+ * only on successful consume. Failed prepare and cancel leave CPU outputs
+ * unchanged. CPU readback staging is bounded by desc.upload_bytes.
  * gpu_only_captures is an explicit opt-out table of framebuffer identities:
  * those captures feed later GPU commands but do NOT update CPU pixels. The
  * table (count <= resources) remains immutable/alive until consume/cancel.
@@ -86,7 +89,9 @@ void rmgui_replay_release(rmgui_replay_t *replay);
  * immutable/alive until consume/cancel. Preflight failure releases its stream.
  * damage is NULL for full extent or a device-pixel scissor; empty damage draws
  * nothing. Offscreen isolated layers are prepared before the host pass.
- * After an upload/offscreen draw, host sg_commit precedes another prepare. */
+ * After an upload/offscreen draw, host sg_commit precedes another prepare.
+ * Consume must precede the next host sg_commit; crossing a commit returns STATE
+ * without drawing. Cancel outside the pass to release that expired stream. */
 rmgui_replay_result_t rmgui_replay_prepare(rmgui_replay_t *replay,
     rmgui_draw_stream_t *stream, const rmgui_replay_prepare_desc_t *desc);
 /* Consume once inside a host RGBA8, no-depth, single-sample pass, allocating

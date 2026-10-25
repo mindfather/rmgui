@@ -246,6 +246,9 @@ static rmgui_replay_result_t validate(const rmgui_draw_stream_t *s,
             r->width > sg_query_limits().max_image_size_2d ||
             r->height > sg_query_limits().max_image_size_2d) return RMGUI_REPLAY_INVALID;
         if (r->kind == RMGUI_RESOURCE_SUBSTREAM) {
+            const rmgui_draw_stream_t *child=r->borrowed;
+            if (child && (child->width!=r->width || child->height!=r->height))
+                return RMGUI_REPLAY_CHANGED;
             rmgui_replay_result_t v = validate(r->borrowed, parents, depth + 1);
             if (v != RMGUI_REPLAY_OK) return v;
             continue;
@@ -353,10 +356,10 @@ static rmgui_replay_result_t encode_layer(rmgui_replay_t *g,
     float m01 = (float)floor_divide(sine * ix,65536) / 65536.0f;
     float m10 = (float)-floor_divide(sine * iy,65536) / 65536.0f;
     float m11 = (float)floor_divide(cosine * iy,65536) / 65536.0f;
-    float sx = (float)c->rect.w * 0.5f + (float)t->pivot_x_q16 / 65536.0f;
-    float sy = (float)c->rect.h * 0.5f + (float)t->pivot_y_q16 / 65536.0f;
-    float dx = (float)c->rect.x + sx + (float)t->offset_x_q16 / 65536.0f;
-    float dy = (float)c->rect.y + sy + (float)t->offset_y_q16 / 65536.0f;
+    double sx = (double)c->rect.w * 0.5 + (double)t->pivot_x_q16 / 65536.0;
+    double sy = (double)c->rect.h * 0.5 + (double)t->pivot_y_q16 / 65536.0;
+    double dx = (double)c->rect.x + sx + (double)t->offset_x_q16 / 65536.0;
+    double dy = (double)c->rect.y + sy + (double)t->offset_y_q16 / 65536.0;
     rmgui_rect_t bounds = rmgui_layer_bounds(c->rect,t,NULL,100);
     rmgui_rect_t clip=rmgui_rect_intersect(c->clip,g->damage);
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,g->width,g->height});
@@ -508,9 +511,10 @@ static rmgui_replay_result_t encode_stream(rmgui_replay_t *g,
     *first=g->draw_count;
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *c=&s->commands[i];
-        if (g->work_count == g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
         size_t begin = g->draw_count;
         const replay_op_hooks_t *hooks = rmgui__replay_op_table[c->op];
+        if (hooks->prepare && g->work_count==g->desc.instances)
+            return RMGUI_REPLAY_STORAGE_EXHAUSTED;
         rmgui_rect_t damage=g->damage;
         g->damage=rmgui_rect_intersect(damage,c->clip);
         rmgui_replay_result_t result = hooks->preflight ?
@@ -524,7 +528,7 @@ static rmgui_replay_result_t encode_stream(rmgui_replay_t *g,
             return result;
         }
         for (size_t j = begin; j < g->draw_count; ++j) g->draws[j].hooks = hooks;
-        g->work[g->work_count++] = (replay_work_t){s,c,map};
+        if (hooks->prepare) g->work[g->work_count++] = (replay_work_t){s,c,map};
     }
     return RMGUI_REPLAY_OK;
 }
@@ -619,7 +623,10 @@ rmgui_replay_result_t rmgui_replay_prepare(rmgui_replay_t *g,
                 initial.width!=width || initial.height!=height ||
                 initial.pixel_format!=SG_PIXELFORMAT_RGBA8 || initial.sample_count!=1 ||
                 sg_query_view_state(frame->initial_view)!=SG_RESOURCESTATE_VALID ||
-                view.texture.image.id!=frame->initial.id)
+                initial.type!=SG_IMAGETYPE_2D || initial.num_slices!=1 ||
+                view.texture.image.id!=frame->initial.id ||
+                view.texture.mip_levels.base!=0 || view.texture.slices.base!=0 ||
+                view.texture.slices.count!=1)
                 r=RMGUI_REPLAY_INVALID;
         }
     }
@@ -634,6 +641,7 @@ rmgui_replay_result_t rmgui_replay_prepare(rmgui_replay_t *g,
     if (r==RMGUI_REPLAY_OK && g->destination_hooks)
         r=g->destination_hooks->prepare_root(g);
     if (r!=RMGUI_REPLAY_OK) { rmgui_replay_cancel(g); return r; }
+    g->bound_frame=sg_query_stats().prev_frame.frame_index;
     g->ready=1;
     return RMGUI_REPLAY_OK;
 }
@@ -659,6 +667,8 @@ static void atlas_commit(rmgui_replay_t *g)
 rmgui_replay_result_t rmgui_replay_consume(rmgui_replay_t *g)
 {
     if (!g || !g->ready || !sg_isvalid() || sg_query_pass_state()!=SG_PASSSTATE_RENDER)
+        return RMGUI_REPLAY_STATE;
+    if (g->bound_frame!=sg_query_stats().prev_frame.frame_index)
         return RMGUI_REPLAY_STATE;
     if (g->destination_hooks) g->destination_hooks->consume_root(g);
     else rmgui__replay_backend_draw(g,g->root_first,g->draw_count-g->root_first,g->width,g->height);
