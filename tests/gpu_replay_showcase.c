@@ -40,7 +40,9 @@ typedef struct {
 } bounds_t;
 static const char *active_page;
 static unsigned failures, log_errors;
+#ifdef REPLAY_WRAP_ALLOC
 static int allocation_guard;
+#endif
 static size_t traced_draws, traced_states;
 #ifdef __EMSCRIPTEN__
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
@@ -69,6 +71,15 @@ void *__wrap_realloc(void *pointer, size_t size)
     return __real_realloc(pointer, size);
 }
 #endif
+
+static void set_allocation_guard(int enabled)
+{
+#ifdef REPLAY_WRAP_ALLOC
+    allocation_guard=enabled;
+#else
+    (void)enabled;
+#endif
+}
 
 static void logger(const char *tag, uint32_t level, uint32_t item,
     const char *message, uint32_t line, const char *file, void *user)
@@ -413,10 +424,10 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
     memset(fb->pixels, 0xa5, PIXEL_BYTES);
     rmgui_target_t target = rmgui_target_record(record, WIDTH, HEIGHT);
     CHECK(rmgui_showcase_target_prepare(&target) == 0);
-    allocation_guard = 1;
+    set_allocation_guard(1);
     showcase_target_record(&target);
     CHECK(rmgui_target_finish(record) == RMGUI_TARGET_OK);
-    allocation_guard = 0;
+    set_allocation_guard(0);
     for (size_t i = 0; i < PIXEL_BYTES; ++i) CHECK(fb->pixels[i] == 0xa5);
     bounds_t bounds = {.width = 1, .height = 1};
     stream_bounds(record, &bounds, 0);
@@ -435,9 +446,9 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
     rmgui_draw_stream_t *cpu_stream = clone_stream(cpu_arena, record, 0);
     memset(cpu, 0xa5, PIXEL_BYTES);
     rmgui_fb_t cpu_fb = {WIDTH, HEIGHT, cpu};
-    allocation_guard = 1;
+    set_allocation_guard(1);
     CHECK(rmgui_target_submit(cpu_stream, &cpu_fb, scratch, SCRATCH_CAPACITY) == RMGUI_TARGET_OK);
-    allocation_guard = 0;
+    set_allocation_guard(0);
     int byte_equal = memcmp(cpu, direct, PIXEL_BYTES) == 0;
     printf("CPU page=%s direct-vs-independent-record-replay=%s commands=%zu resources=%zu glyphs=%zu\n",
         active_page, byte_equal ? "byte-equal" : "DIFFERENT", bounds.commands, bounds.resources, bounds.glyphs);
@@ -476,10 +487,10 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
         CHECK(rmgui_target_finish(gpu_stream) == RMGUI_TARGET_OK);
         size_t draw_start = traced_draws, state_start = traced_states;
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
-        allocation_guard = 1;
+        set_allocation_guard(1);
         rmgui_replay_result_t result = rmgui_replay_prepare(replay, gpu_stream,
             &(rmgui_replay_prepare_desc_t){.width = WIDTH, .height = HEIGHT});
-        allocation_guard = 0;
+        set_allocation_guard(0);
         if (result != RMGUI_REPLAY_OK) {
             fprintf(stderr, "FAIL page=%s control=%s prepare=%d refused=%s\n", active_page,
                 controls[control], (int)result, rmgui_replay_refused_operation(replay) ?
@@ -498,9 +509,9 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
             .action.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
                 .store_action = SG_STOREACTION_STORE,
                 .clear_value = {165 / 255.0f, 165 / 255.0f, 165 / 255.0f, 165 / 255.0f}}});
-        allocation_guard = 1;
+        set_allocation_guard(1);
         CHECK(rmgui_replay_consume(replay) == RMGUI_REPLAY_OK);
-        allocation_guard = 0;
+        set_allocation_guard(0);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, actual);
         sg_end_pass();
