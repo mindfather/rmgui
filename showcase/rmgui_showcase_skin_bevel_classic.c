@@ -218,13 +218,13 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                         ly >= h / 2 - 3 && ly <= h / 2 + 3)
                         value = lx % 3 == 0 ? 100 : lx % 3 == 1 ? 255 : value;
                 }
+                if ((e->states & GI) && sk_global_caption(e->part) && edge >= 2)
+                    value = 128;
                 if (hover && edge == 2) value = 255;
                 if (hover && edge == 3 && !track && !field && !choice) value = 110;
                 if ((e->states & (GF | GA)) && !disabled && edge == 4 &&
                     ((lx + ly) & 1) == 0) value = 0;
                 if ((e->states & GA) && edge == 0) value = 0;
-                if ((e->states & GI) && sk_global_caption(e->part) && edge >= 2)
-                    value = 128;
                 if (disabled && edge >= 2) value = 128;
             }
             sk_put(fb, r.x + x, r.y + y, sk_grey(value, alpha));
