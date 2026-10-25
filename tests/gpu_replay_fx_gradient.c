@@ -183,12 +183,15 @@ static void source_oracle(rmgui_replay_t *g, const rmgui_draw_stream_t *stream,
 static unsigned difference(const unsigned char *a, const unsigned char *b, unsigned tolerance)
 {
     unsigned bad=0, maximum=0;
+    unsigned long sum=0;
     for (size_t i=0;i<BYTES;++i) {
         unsigned d=(unsigned)abs((int)a[i]-(int)b[i]);
         if (d > maximum) maximum=d;
+        sum+=d;
         if (d > tolerance) ++bad;
     }
-    printf("  max_channel_error=%u mismatching_channels=%u tolerance=%u\n",maximum,bad,tolerance);
+    printf("  max_channel_error=%u mean_channel_error=%.9f mismatching_channels=%u tolerance=%u\n",
+        maximum,(double)sum/BYTES,bad,tolerance);
     return bad;
 }
 
@@ -332,6 +335,8 @@ static void run_case(rmgui_replay_t *g, unsigned op, int variant)
     check("direct first",paint(&cpu,op,clip,from,to,stops,count,mode) == 0);
     from.x_q16+=7919; from.y_q16-=1237;
     stops[0].color=(rmgui_color_t){211,233,13,129};
+    if (variant == 0)
+        for (int i=0;i<count;++i) stops[i].color.r=(uint8_t)(255-stops[i].color.r);
     check("record second",paint(&record,op,(rmgui_rect_t){11,7,49,43},from,to,stops,count,RMGUI_DRAW_MODE_OVER) == 0);
     check("direct second",paint(&cpu,op,(rmgui_rect_t){11,7,49,43},from,to,stops,count,RMGUI_DRAW_MODE_OVER) == 0);
     check("finish",rmgui_target_finish(&stream) == RMGUI_TARGET_OK);
