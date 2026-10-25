@@ -5,6 +5,7 @@
 #include <rmgui/gpu_cloud_orb.h>
 #include <rmgui/gpu_replay.h>
 #include "../rmgui_showcase.h"
+#include "rmgui_showcase_gpu_pools.h"
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include <math.h>
@@ -12,11 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Limits are device pixels; viewport/source-extent changes recreate replay
- * storage. Steady frames create no presenter storage or GPU resources. */
-enum { ITEMS = 5, TILE_SIDE = 384, COMMANDS = 65536, RESOURCES = 8192,
-       IMAGE_RESOURCES = 24, INSTANCES = 131072, PAYLOAD_BYTES = 16 * 1024 * 1024,
-       UPLOAD_BYTES = 32 * 1024 * 1024, CLASS_COUNT = 4096, CLASS_HASH = 8192 };
+/* Limits are device pixels. Replay storage follows rmgui_showcase_gpu_pools.h:
+ * slot pools are recreated only when a frame records extents they lack or the
+ * viewport changes; steady frames create no presenter storage or GPU resources. */
+enum { ITEMS = 5, TILE_SIDE = 384, COMMANDS = 65536, RESOURCES = SHOWCASE_REPLAY_RESOURCES,
+       IMAGE_RESOURCES = SHOWCASE_REPLAY_BINDINGS, INSTANCES = SHOWCASE_REPLAY_INSTANCES,
+       PAYLOAD_BYTES = 16 * 1024 * 1024, CLASS_COUNT = 4096, CLASS_HASH = 8192 };
 static struct {
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
     rmgui_replay_t *replay;
@@ -47,7 +49,7 @@ static struct {
     uint64_t classes[CLASS_COUNT];
     uint16_t class_hash[CLASS_HASH];
     size_t class_count;
-    int resource_width, resource_height;
+    showcase_pools_t pools;
     unsigned frames;
     int width, height, failed, ready, inspect, control, control_applied;
     int control_command, control_op, control_shifted;
@@ -191,24 +193,22 @@ static void transfer(sg_pipeline pipeline, sg_view texture, int width, int heigh
         .views[0] = texture, .samplers[0] = host.sampler});
     sg_apply_uniforms(0, &SG_RANGE(control)); sg_draw(0, 3, 1);
 }
-static int resize_output(int width, int height, int resource_width, int resource_height)
+static int resize_output(int width, int height, const showcase_pools_t *pools)
 {
     release_output();
     host.output = sg_make_image(&(sg_image_desc){.width = width, .height = height,
         .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.color_attachment = true});
     host.output_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.output});
     host.output_texture = sg_make_view(&(sg_view_desc){.texture.image = host.output});
-    rmgui_replay_result_t result = rmgui_replay_create(&host.replay, &(rmgui_replay_desc_t){
-        .instances = INSTANCES, .resources = RESOURCES, .image_resources = IMAGE_RESOURCES,
-        .upload_bytes = UPLOAD_BYTES, .atlas_width = 2048, .atlas_height = 2048, .glyphs = 8192,
-        .resource_width = resource_width, .resource_height = resource_height});
-    if (result != RMGUI_REPLAY_OK || host.failed) return fail("GPU replay viewport storage creation failed");
+    host.pools = *pools;
+    rmgui_replay_desc_t desc = showcase_pools_desc(&host.pools);
+    if (rmgui_replay_create(&host.replay, &desc) != RMGUI_REPLAY_OK || host.failed)
+        return fail("GPU replay viewport storage creation failed");
     if (host.inspect) {
         host.class_pixels = calloc((size_t)width * (size_t)height, sizeof *host.class_pixels);
         if (!host.class_pixels) return fail("GPU inspection storage creation failed");
     }
     host.width = width; host.height = height;
-    host.resource_width = resource_width; host.resource_height = resource_height;
     return 0;
 }
 static float linear_channel(uint8_t byte)
@@ -450,10 +450,12 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
 static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_replay_stats_t stats)
 {
     int used = snprintf(host.info, sizeof host.info,
-        "{\"frames\":%u,\"replay\":true,\"commands\":%zu,\"draws\":%zu,\"instances\":%zu,\"uploadBytes\":%zu,\"prepareMs\":%.6f,\"consumeMs\":%.6f,\"imageAllocationBytes\":%zu,\"imagePeakBytes\":%zu,\"resourceSlots\":%zu,\"recordedImages\":%zu,\"sourceWidth\":%d,\"sourceHeight\":%d,\"resourceWidth\":%d,\"resourceHeight\":%d,\"activity\":%.6f,\"phase\":%.6f,\"control\":{\"mode\":%d,\"applied\":%s,\"command\":%d,\"op\":%d,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"shifted\":%d},\"regions\":[",
+        "{\"frames\":%u,\"replay\":true,\"commands\":%zu,\"draws\":%zu,\"instances\":%zu,\"uploadBytes\":%zu,\"imageUploadBytes\":%zu,\"residentHits\":%zu,\"residentMisses\":%zu,\"prepareMs\":%.6f,\"consumeMs\":%.6f,\"imageAllocationBytes\":%zu,\"imagePeakBytes\":%zu,\"resourceSlots\":%zu,\"recordedImages\":%zu,\"sourceWidth\":%d,\"sourceHeight\":%d,\"poolBytes\":%zu,\"rootWidth\":%d,\"rootHeight\":%d,\"activity\":%.6f,\"phase\":%.6f,\"control\":{\"mode\":%d,\"applied\":%s,\"command\":%d,\"op\":%d,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"shifted\":%d},\"regions\":[",
         host.frames, host.command_count, host.frame_draws, stats.instances, stats.upload_bytes,
+        stats.image_upload_bytes, stats.resident_hits, stats.resident_misses,
         host.prepare_ms, host.consume_ms, host.image_bytes, host.image_peak_bytes, stats.resources,
-        host.recorded_images, host.source_width, host.source_height, host.resource_width, host.resource_height,
+        host.recorded_images, host.source_width, host.source_height, showcase_pools_bytes(&host.pools),
+        host.pools.root_width, host.pools.root_height,
         host.motion.activity, host.motion.phase,
         host.control, host.control_applied ? "true" : "false", host.control_command,
         host.control_op, host.control_rect.x, host.control_rect.y, host.control_rect.w,
@@ -491,23 +493,28 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
 {
     if (!host.ready || host.failed) return -1;
     int width = rmgui_showcase_width(), height = rmgui_showcase_height();
-    if (host.stream.phase == 1) {
-        host.capture_count = host.command_count = host.recorded_resources = host.recorded_images = 0;
-        host.source_width = host.source_height = 0; stream_inventory(&host.stream, 0);
-    }
-    int resource_width = width > host.source_width ? width : host.source_width;
-    int resource_height = height > host.source_height ? height : host.source_height;
-    if (host.width != width || host.height != height ||
-        resource_width > host.resource_width || resource_height > host.resource_height) {
-        if (resize_output(width, height, resource_width, resource_height) != 0) return -1;
-        x = y = 0; w = width; h = height;
-    }
     rmgui_showcase_mesh_item_t items[ITEMS];
+    rmgui_replay_external_t underlays[ITEMS];
     int count = rmgui_showcase_mesh_item_count(), hovered = 0;
     if (count < 0 || count > ITEMS) return fail("Core taskbar item count exceeds presenter capacity");
     for (int i = 0; i < count; ++i) {
         if (rmgui_showcase_mesh_item(i, &items[i]) != 0) return fail("Core taskbar insertion unavailable");
         if (items[i].icon == 0) hovered = items[i].hovered;
+        underlays[i] = (rmgui_replay_external_t){.source = items[i].underlay};
+    }
+    static showcase_pools_t need, next;
+    if (host.stream.phase == 1) {
+        host.capture_count = host.command_count = host.recorded_resources = host.recorded_images = 0;
+        host.source_width = host.source_height = 0; stream_inventory(&host.stream, 0);
+        if (!showcase_pools_require(&need, &host.stream, underlays, (size_t)count, width, height))
+            return fail("GPU replay pool inventory exceeds presenter capacity");
+    } else {
+        memset(&need, 0, sizeof need);
+        need.root_width = width; need.root_height = height;
+    }
+    if (showcase_pools_next(&next, &host.pools, &need, host.width != width || host.height != height)) {
+        if (resize_output(width, height, &next) != 0) return -1;
+        x = y = 0; w = width; h = height;
     }
     if (rmgui_gpu_cloud_orb_motion_update(&host.motion, hovered != 0, (float)dt / 1000.0f) != RMGUI_GPU_OK)
         return fail("GPU cloud motion is invalid");
@@ -535,10 +542,11 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
             char message[256];
             rmgui_replay_status_t status = rmgui_replay_status(host.replay);
             (void)snprintf(message, sizeof message,
-                "GPU prepare refused: result=%d capacity=%d opcode=%u command=%zu instances=%zu/%u resources=%zu/%u images=%zu/%u upload=%zu/%u extent=%dx%d",
+                "GPU prepare refused: result=%d capacity=%d opcode=%u command=%zu instances=%zu/%u resources=%zu/%u images=%zu/%u upload=%zu/%zu extent=%dx%d",
                 (int)result, (int)status.capacity, status.opcode, status.command_index,
                 status.instances, INSTANCES, status.resources, RESOURCES,
-                status.images, IMAGE_RESOURCES, status.upload_bytes, UPLOAD_BYTES,
+                status.images, IMAGE_RESOURCES, status.upload_bytes,
+                showcase_pools_upload_bytes(&host.pools),
                 host.source_width, host.source_height);
             sg_commit(); return fail(message);
         }

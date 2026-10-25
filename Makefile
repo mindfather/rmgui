@@ -962,6 +962,7 @@ $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
 	    $(E_SHOWCASE_OBJS) $(E_LINK)
 
 $(E)/showcase/gpu/rmgui_showcase_gpu.o: showcase/gpu/rmgui_showcase_gpu.c \
+                                      showcase/gpu/rmgui_showcase_gpu_pools.h \
                                       showcase/rmgui_showcase.h $(E_HEADERS)
 	@mkdir -p $(@D)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -DSOKOL_GLES3 \
