@@ -16,6 +16,9 @@ esac
 set -- -std=c11 -Wall -Wextra -Werror -pedantic -O2 -D"$define" \
     -isystem vendor/sokol -Irmgui/core -Irmgui/effects -Irmgui/gpu \
     tests/gpu_replay_fx_rounded.c "$package/librmgui.a" "$package/libckdl.a" -lm
+if [ "${RMGUI_FX_INTEGRATED:-0}" = 1 ]; then
+    set -- -DRMGUI_FX_INTEGRATED "$@"
+fi
 if [ "$mode" != webgl2 ]; then
     # Backend library flags are a fixed list, not caller-provided shell input.
     "$compiler" "$@" $libs -o "$out/test"

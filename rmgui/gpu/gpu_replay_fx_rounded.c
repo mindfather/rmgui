@@ -1,7 +1,10 @@
 #include "gpu_replay_internal.h"
 #include <limits.h>
 #include <string.h>
-#include "gpu_replay_fx_rounded_glsl430_300es.h"
+#ifndef RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER
+#define RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER "gpu_replay_fx_rounded_glsl430_300es.h"
+#endif
+#include RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER
 
 typedef struct {
     sg_shader shader;
