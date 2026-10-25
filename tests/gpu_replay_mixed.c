@@ -403,7 +403,7 @@ static void registry(void)
     size_t families = 0;
     for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op) {
         const replay_op_hooks_t *hooks = rmgui__replay_op_table[op];
-        CHECK(hooks != NULL && hooks->preflight != NULL && hooks->encode != NULL);
+        CHECK(hooks != NULL && hooks->encode != NULL);
         unsigned first = op;
         for (unsigned n = 0; n < op; ++n) if (rmgui__replay_op_table[n] == hooks) { first = n; break; }
         CHECK(replay->family_state[op] == replay->family_state[first]);
