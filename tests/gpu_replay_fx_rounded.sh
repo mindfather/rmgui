@@ -7,7 +7,9 @@ compiler=${3:-cc}
 browser=${4:-chromium}
 mkdir -p /tmp/FxGradShadow
 out=$(mktemp -d /tmp/FxGradShadow/rounded.XXXXXX)
-trap 'rm -rf "$out"' EXIT HUP INT TERM
+trap 'status=$?; if [ "$status" -eq 0 ]; then rm -rf "$out"; else echo "rounded failure artifacts: $out" >&2; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
 case "$mode" in
     gl) define=SOKOL_GLCORE; libs='-lEGL -lGL' ;;
     gles) define=SOKOL_GLES3; libs='-lEGL -lGLESv2' ;;
@@ -29,7 +31,7 @@ else
         -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sSINGLE_FILE=1 -sEXIT_RUNTIME=1 \
         -o "$out/test.js"
     cat > "$out/index.html" <<'HTML'
-<!doctype html><html><head><title>RUNNING</title></head><body><canvas id="canvas" width="83" height="79"></canvas><pre id="log"></pre>
+<!doctype html><html><head><meta charset="utf-8"><title>RUNNING</title></head><body><canvas id="canvas" width="83" height="79"></canvas><pre id="log"></pre>
 <script>
 function log(s) { document.getElementById('log').appendChild(document.createTextNode(s+'\n')); }
 var Module={print:log,printErr:log,onExit:function(status){document.title=status?'FAIL':'PASS';var p=document.createElement('pre');p.id='result';p.textContent=document.title;document.body.appendChild(p);},onAbort:function(s){log(s);document.title='FAIL';}};
