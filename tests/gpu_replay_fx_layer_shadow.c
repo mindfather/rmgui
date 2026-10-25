@@ -157,7 +157,7 @@ static int make_stream(recording_t *root,recording_t *child,
 {
     rmgui_target_t p=recording(root,W,H), c=recording(child,40,32);
     if (!shadow_only) child_paint(&c,fault==6);
-    rmgui_fb_clear_to(&p,background);
+    rmgui_fb_clear_to(&p,fault==7 ? (rmgui_color_t){0,0,0,0} : background);
     rmgui_layer_transform_t transform=*t;
     rmgui_layer_shadow_t shadow=*s;
     rmgui_rect_t scissor=clip;
@@ -166,7 +166,7 @@ static int make_stream(recording_t *root,recording_t *child,
     if (fault==5) shadow.mode=shadow.mode==RMGUI_DRAW_MODE_ADD ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD;
     if (fault==6 && shadow_only) { shadow.offset_x-=9; shadow.offset_y+=5; }
     if (rmgui_layer_composite_to(&p,&c,rect,scissor,&transform,&shadow)!=0) return 0;
-    rmgui_draw_fill_rect_to(&p,foreground,accent);
+    if (fault!=7) rmgui_draw_fill_rect_to(&p,foreground,accent);
     if (fault==1) {
         root->commands[1]=root->commands[2]; --root->stream.command_count;
     } else if (fault==2) {
@@ -231,6 +231,60 @@ static void artifact(const char *dir,const char *name,int id,const unsigned char
     if (fwrite(bytes,1,BYTES,f)!=BYTES) ++errors;
     if (fclose(f)!=0) ++errors;
 }
+static void source_proof(rmgui_replay_t *replay,rmgui_layer_transform_t transform,
+    rmgui_layer_shadow_t shadow,int id)
+{
+    transform.opacity=255;
+    shadow.color=(rmgui_color_t){255,255,255,255};
+    memset(direct,0,sizeof direct);
+    memset(child_pixels,0,sizeof child_pixels);
+    rmgui_fb_t destination={W,H,direct}, source={40,32,child_pixels};
+    rmgui_layer_t layer={.mask={64,64,mask},.scale_percent=400};
+    check("integer source direct",rmgui_layer_composite(&layer,&destination,&source,
+        rect,clip,&transform,&shadow)==0);
+    recording_t root,child;
+    check("integer source record",make_stream(&root,&child,&transform,&shadow,1,7));
+    destination.pixels=cpu;
+    memset(cpu,0,sizeof cpu);
+    check("integer source CPU replay",rmgui_target_submit(&root.stream,&destination,
+        scratch,sizeof scratch)==RMGUI_TARGET_OK);
+    check("integer source CPU exact",memcmp(cpu,direct,BYTES)==0);
+    check("integer source GPU record",make_stream(&root,&child,&transform,&shadow,1,7));
+    check("integer source GPU replay",render(replay,&root.stream));
+    int maximum; double mean;
+    (void)compare(gpu,direct,&maximum,&mean);
+    printf("integer source case=%d max=%d mean=%.9f\n",id,maximum,mean);
+    check("integer source exact",maximum==0);
+    if (id>=4) return;
+    for (int fault=1;fault<=5;++fault) {
+        check("integer source negative record",make_stream(&root,&child,&transform,&shadow,1,7));
+        rmgui_draw_command_t *command=&root.commands[1];
+        if (fault==1) --root.stream.command_count;
+        else if (fault==2) {
+            rmgui_draw_command_t temporary=root.commands[0];
+            root.commands[0]=root.commands[1]; root.commands[1]=temporary;
+        } else if (fault==3) { ++command->clip.x; --command->clip.w; }
+        else {
+            rmgui_target_array_args_t array;
+            memcpy(&array,command->data,sizeof array);
+            rmgui_target_layer_shadow_args_t args;
+            memcpy(&args,root.payload+array.offset,sizeof args);
+            if (fault==4) args.shadow.color.a=37;
+            else args.shadow.mode=args.shadow.mode==RMGUI_DRAW_MODE_OVER ?
+                RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER;
+            memcpy(root.payload+array.offset,&args,sizeof args);
+        }
+        check("integer source negative GPU",render(replay,&root.stream));
+        (void)compare(gpu,direct,&maximum,&mean);
+        check("integer source negative rejected",maximum>0);
+    }
+    check("integer source stale record",make_stream(&root,&child,&transform,&shadow,1,7));
+    ++child.stream.width;
+    check("integer source stale refused",rmgui_replay_prepare(replay,&root.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H})!=RMGUI_REPLAY_OK);
+    rmgui_replay_cancel(replay); sg_commit();
+}
+
 int main(int argc,char **argv)
 {
     const char *dir=".";
@@ -299,6 +353,7 @@ int main(int argc,char **argv)
             rmgui_replay_cancel(replay);
             sg_commit();
         }
+        source_proof(replay,t,s,id);
     }
     if (fclose(metrics)!=0) ++errors;
     check("no allocations after create",allocation_errors==0);
