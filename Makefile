@@ -224,11 +224,10 @@ SHOWCASE_FACES_SRC = $(GEN)/showcase_faces.c
 N_SHOWCASE_OBJS = $(SHOWCASE_CLI_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o
 E_SHOWCASE_OBJS = $(SHOWCASE_SRCS:%.c=$(E)/%.o) $(E)/showcase/faces.o
 SHOWCASE_WEB = build/showcase-web
-# Exactly the entry points web/rmgui.js calls, plus the page selector a
-# browser test drives, plus _malloc/_free, which carry an imported or typed
-# string into the module. One line: emcc rejects the empty entry a
-# continuation's space would make.
-SHOWCASE_EXPORTS = _rmgui_showcase_init,_rmgui_showcase_resize,_rmgui_showcase_scale_line,_rmgui_showcase_frame,_rmgui_showcase_damage,_rmgui_showcase_pixels,_rmgui_showcase_pixel,_rmgui_showcase_width,_rmgui_showcase_height,_rmgui_showcase_page,_rmgui_showcase_page_count,_rmgui_showcase_page_label,_rmgui_showcase_select_page,_rmgui_showcase_node_count,_rmgui_showcase_specimen_count,_rmgui_showcase_specimen_line,_rmgui_showcase_summary_line,_rmgui_showcase_exposure_count,_rmgui_showcase_exposure_line,_rmgui_showcase_hotspot_count,_rmgui_showcase_hotspot_line,_rmgui_showcase_live_state,_rmgui_showcase_live_line,_rmgui_showcase_layout_line,_rmgui_showcase_text_count,_rmgui_showcase_text_line,_rmgui_showcase_kernel_count,_rmgui_showcase_kernel_line,_rmgui_showcase_emit_count,_rmgui_showcase_emit_line,_rmgui_showcase_text,_rmgui_showcase_pointer_move,_rmgui_showcase_pointer_move_repaints,_rmgui_showcase_pointer_button,_rmgui_showcase_pointer_middle,_rmgui_showcase_pointer_leave,_rmgui_showcase_key,_rmgui_showcase_wheel,_rmgui_showcase_playground_line,_rmgui_showcase_variable_count,_rmgui_showcase_variable_line,_rmgui_showcase_group,_rmgui_showcase_group_label,_rmgui_showcase_install_text,_rmgui_showcase_paste_text,_rmgui_showcase_export_ok,_rmgui_showcase_export_serial,_rmgui_showcase_import_serial,_rmgui_showcase_export_text,_rmgui_showcase_export_filename,_rmgui_showcase_export_line,_rmgui_showcase_diagnostic,_rmgui_showcase_advance,_rmgui_showcase_context_click,_rmgui_showcase_command,_rmgui_showcase_pointer_mods,_rmgui_showcase_clipboard,_rmgui_showcase_clipboard_serial,_rmgui_showcase_seed,_rmgui_showcase_cursor_hidden,_rmgui_showcase_dock_count,_rmgui_showcase_dock_line,_rmgui_showcase_shapes_count,_rmgui_showcase_shapes_line,_malloc,_free
+# Both browser renderers expose the complete showcase host contract. Derive
+# exports from declarations so an additive showcase API cannot silently vanish
+# from either browser module.
+SHOWCASE_EXPORTS = $(shell awk 'BEGIN { printf "_malloc,_free" } /^[[:alpha:]_].*rmgui_showcase_[[:alnum:]_]*/ { match($$0, /rmgui_showcase_[[:alnum:]_]*/); printf ",_%s", substr($$0, RSTART, RLENGTH) }' showcase/rmgui_showcase.h)
 # HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
 # lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
 SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
@@ -863,21 +862,26 @@ $(N)/window-probe: tests/window_probe.c
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
 $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
-                                   $(E)/libckdl.a Makefile
+                                   $(E)/libckdl.a showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
 	    $(E_SHOWCASE_OBJS) $(E_LINK)
 
-$(SHOWCASE_WEB)/rmgui-gpu.js: showcase/gpu/rmgui_showcase_gpu.c $(E_HEADERS) \
-                             $(E)/librmgui.a $(E)/libckdl.a $(SHOWCASE_GLBS) Makefile
+$(E)/showcase/gpu/rmgui_showcase_gpu.o: showcase/gpu/rmgui_showcase_gpu.c \
+                                      showcase/rmgui_showcase.h $(E_HEADERS)
 	@mkdir -p $(@D)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -DSOKOL_GLES3 \
-	    -I$(E)/include -isystem vendor/sokol showcase/gpu/rmgui_showcase_gpu.c \
-	    $(E_LINK) $(RMGUI_WASM_EH_LDFLAGS) \
-	    -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sENVIRONMENT=web \
-	    -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sNO_EXIT_RUNTIME=1 \
-	    -sEXPORTED_FUNCTIONS='["_main"]' --embed-file assets/tycoon@/assets/tycoon \
-	    -o $@
+	    -I$(E)/include -isystem vendor/sokol -MMD -MP -c $< -o $@
+
+$(SHOWCASE_WEB)/rmgui-gpu.js: $(E)/showcase/gpu/rmgui_showcase_gpu.o \
+                             $(E_SHOWCASE_OBJS) $(E)/librmgui.a $(E)/libckdl.a \
+                             showcase/rmgui_showcase.h Makefile
+	@mkdir -p $(@D)
+	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) \
+	    $(filter-out -sEXPORTED_FUNCTIONS=%,$(SHOWCASE_WEB_LDFLAGS)) \
+	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info \
+	    -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 \
+	    -o $@ $(E)/showcase/gpu/rmgui_showcase_gpu.o $(E_SHOWCASE_OBJS) $(E_LINK)
 
 $(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/gpu.html: $(SHOWCASE_WEB)/%: web/%
 	@mkdir -p $(@D)
@@ -962,6 +966,7 @@ docs:
          $(N_CONFORMANCE_OBJS:.o=.d) $(W_CONFORMANCE_OBJS:.o=.d) \
          $(E_CONFORMANCE_OBJS:.o=.d) \
          $(N_SHOWCASE_OBJS:.o=.d) $(E_SHOWCASE_OBJS:.o=.d) \
+         $(E)/showcase/gpu/rmgui_showcase_gpu.d \
          $(N)/showcase/window/rmgui_host_x11.d \
          $(X)/obj/showcase/window/rmgui_host_win32.d \
          $(M)/obj/showcase/window/rmgui_host_cocoa.d \
@@ -1158,7 +1163,9 @@ check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
 
 .PHONY: check-gpu-cloud-orb check-gpu-cloud-orb-gles3 check-gpu-cloud-orb-webgl2
 
-check-gpu-web: showcase-web
+check-gpu-showcase: showcase-web
 	sh tests/gpu_web.sh $(SHOWCASE_WEB) '$(CHROMIUM)' '$(NODE)'
 
-.PHONY: check-gpu-web
+check-gpu-web: check-gpu-showcase
+
+.PHONY: check-gpu-web check-gpu-showcase

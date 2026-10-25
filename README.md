@@ -138,9 +138,12 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   public identifier the run demonstrated. `make showcase-native` builds
   it; its faces are linked in, so it runs from any directory.
 * `make showcase-web` — the same showcase as a static page
-  (`build/showcase-web/`) for browsing in a browser. Its `gpu.html` link opens a
-  separate WebGL2 host with GPU cel taskbar icons and a volumetric cloud orb;
-  unavailable WebGL2 reports a visible message without replacing the CPU page.
+  (`build/showcase-web/`). `index.html` presents the CPU-painted sheet with
+  Canvas 2D; `gpu.html` runs the same core and browser host with WebGL2.
+  Painters still rasterize on the CPU: the GPU composites the sheet and renders
+  the TASKBAR's 3D mesh icons and volumetric cloud orb. Both pages expose all
+  pages and Settings. If WebGL2 is unavailable, a visible message accompanies
+  the fully functional Canvas 2D fallback.
 
 The showcase's BUTTON / SHAPES view has rounded, elliptical, hexagonal and concave
 star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /
@@ -270,8 +273,9 @@ zero-based local view through the same input path as the browser and window:
 
 TASKBAR is a desktop with draggable Volume, Notifications, Bug report and
 Settings windows. Its start orb, volume, bell, bug and gear use the CPU mesh
-painter; hover or keyboard focus animates the bell, bug and gear. Choose a
-48/56/64 px taskbar height. Taskbar icons raise, minimize or restore their windows;
+painter on the CPU host and the GPU mesh/cloud renderers on the GPU host;
+hover or keyboard focus animates the bell, bug and gear. Choose a 48/56/64 px
+taskbar height. Taskbar icons raise, minimize or restore their windows;
 the start orb reopens closed windows. Click the count inside Notifications to
 dismiss one; the −/+ controls adjust its 0–99 count.
 
@@ -321,12 +325,13 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | `make macos-arm64` | osxcross archive (aarch64-apple-darwin27, MacOSX27.0 SDK); headers + consumer links (ad-hoc signed Mach-O arm64 images linked, not executed) |
 | `make check-gpu-sokol` / `check-gpu-sokol-gles3` / `check-gpu-sokol-webgl2` | the GPU compositor as a headless sokol host: exact fixtures, error codes, pass/state handoff, retained UI pages within 1 LSB of the CPU composite (WebGL2 needs chromium and emcc) |
 | `make check-gpu-sokol-native` | both shader variants with real sokol implementations: strict C11 compositor objects, D3D11 linked PE images (not executed), Metal compile-only (needs MinGW and osxcross) |
+| `make check-gpu-showcase` / `check-gpu-web` | both browser renderers' API and host-feature wiring, all-page differential pixels and receipts, taskbar occlusion, idle pacing and WebGL2 fallback (SwiftShader WebGL2; needs chromium and emcc) |
 | `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
-`check-showcase` by construction, except the `rmgui_gpu_*` symbols: the
-showcase is a CPU host with no sokol instance, so `check-gpu-sokol` exercises
-them instead. A header drifting from the staged set fails `check-native`.
+`check-showcase` by construction, except the `rmgui_gpu_*` symbols: optional
+GPU modules have their own `check-gpu-*` gates. A header drifting from the
+staged set fails `check-native`.
 
 ## Releases
 
