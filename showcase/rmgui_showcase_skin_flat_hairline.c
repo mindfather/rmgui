@@ -1,111 +1,246 @@
 #include "rmgui_showcase_skin_internal.h"
 
 static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e);
+static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy);
 
 const sk_global_style_t sk_style_flat_hairline = {
-    20, 24, 0, 1, 16, 16, 4, paint, NULL
+    28, 28, 2, 1, 18, 24, 4, paint, configure
 };
+
+static int accented(const rmgui_skin_t *e)
+{
+    return ((e->target == RMGUI_SKIN_TARGET_CHOICE ||
+             e->target == RMGUI_SKIN_TARGET_LIST_ROW ||
+             e->target == RMGUI_SKIN_TARGET_BUTTON) && (e->states & GS)) ||
+           (e->target == RMGUI_SKIN_TARGET_BUTTON && (e->states & GA));
+}
+
+static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
+{
+    unsigned edge = RMGUI_STYLE_ROLE_BORDER;
+    unsigned fill = RMGUI_STYLE_ROLE_RAISED;
+    int disabled = (e->states & GD) != 0;
+    if (e->part == RMGUI_SKIN_PART_BODY || e->part == RMGUI_SKIN_PART_CARD ||
+        e->target == RMGUI_SKIN_TARGET_PANEL ||
+        e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
+        e->target == RMGUI_SKIN_TARGET_DROPDOWN)
+        fill = RMGUI_STYLE_ROLE_PANEL;
+    if (e->target == RMGUI_SKIN_TARGET_BACKDROP ||
+        e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
+        e->target == RMGUI_SKIN_TARGET_LIST_ROW)
+        fill = RMGUI_STYLE_ROLE_BACKGROUND;
+    if (e->target == RMGUI_SKIN_TARGET_BACKDROP)
+        edge = RMGUI_STYLE_ROLE_PANEL;
+    if (e->part == RMGUI_SKIN_PART_TRACK)
+        fill = RMGUI_STYLE_ROLE_PANEL;
+    if (e->part == RMGUI_SKIN_PART_TITLE)
+        fill = e->states & GI ? RMGUI_STYLE_ROLE_PANEL : RMGUI_STYLE_ROLE_RAISED;
+    if (e->part == RMGUI_SKIN_PART_FILL) {
+        fill = RMGUI_STYLE_ROLE_ACCENT;
+        edge = RMGUI_STYLE_ROLE_ACCENT;
+    }
+    if (accented(e)) {
+        edge = RMGUI_STYLE_ROLE_ACCENT;
+        fill = RMGUI_STYLE_ROLE_PANEL;
+    }
+    if (e->target == RMGUI_SKIN_TARGET_SLIDER && e->part == RMGUI_SKIN_PART_THUMB)
+        fill = RMGUI_STYLE_ROLE_ACCENT;
+    if (e->states & GH) {
+        fill = RMGUI_STYLE_ROLE_HOVER;
+        edge = RMGUI_STYLE_ROLE_ACCENT;
+    }
+    if (e->states & GP) {
+        fill = RMGUI_STYLE_ROLE_PRESSED;
+        edge = RMGUI_STYLE_ROLE_ACCENT;
+    }
+    if (e->states & GF)
+        edge = RMGUI_STYLE_ROLE_ACCENT;
+    if (e->target == RMGUI_SKIN_TARGET_TAB) {
+        fill = e->states & (GH | GP) ? fill : RMGUI_STYLE_ROLE_PANEL;
+        if (e->states & GS)
+            edge = RMGUI_STYLE_ROLE_ACCENT;
+    }
+    if (disabled) {
+        edge = RMGUI_STYLE_ROLE_BORDER;
+        fill = RMGUI_STYLE_ROLE_PANEL;
+    }
+    sk_role_ramp(e, edge, fill);
+    if (sk_global_caption(e->part)) {
+        *w = 24;
+        *h = 24;
+        *ix = *iy = 0;
+        e->mode = RMGUI_SKIN_NINE_PATCH;
+        if (e->part == RMGUI_SKIN_PART_CLOSE && (e->states & GH) &&
+            !(e->states & (GD | GI))) {
+            e->tint_kind = RMGUI_SKIN_TINT_LITERAL;
+            e->tint_role = 0;
+            e->tint = (rmgui_color_t){232, 74, 63, 255};
+        }
+    } else if (sk_global_glyph(e->part) || sk_global_arrow(e->part)) {
+        if (sk_global_glyph(e->part)) {
+            *w = *h = 16;
+        }
+        e->tint_kind = RMGUI_SKIN_TINT_ROLE;
+        e->tint = (rmgui_color_t){0};
+        e->tint_role = (uint8_t)(e->states & (GD | GI) ?
+            RMGUI_STYLE_ROLE_TEXT_MUTED : RMGUI_STYLE_ROLE_TEXT);
+    } else if (e->part == RMGUI_SKIN_PART_THUMB &&
+               e->target == RMGUI_SKIN_TARGET_SLIDER) {
+        *w = *h = 18;
+        *ix = *iy = 8;
+    } else if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+               e->part == RMGUI_SKIN_PART_THUMB) {
+        *w = *h = 18;
+        *ix = *iy = 8;
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_PANEL,
+            disabled ? RMGUI_STYLE_ROLE_BORDER :
+            e->states & (GH | GP) ? RMGUI_STYLE_ROLE_ACCENT : RMGUI_STYLE_ROLE_TEXT_MUTED);
+    } else if (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_FILL) {
+        *w = *h = 12;
+        *ix = *iy = 5;
+    } else if (e->part == RMGUI_SKIN_PART_INDICATOR ||
+               e->part == RMGUI_SKIN_PART_RADIO_INDICATOR) {
+        *ix = *iy = 7;
+    } else if (e->part != RMGUI_SKIN_PART_BODY &&
+               e->part != RMGUI_SKIN_PART_SHADOW &&
+               e->part != RMGUI_SKIN_PART_STRIPES &&
+               e->target != RMGUI_SKIN_TARGET_BACKDROP) {
+        *ix = *iy = 4;
+    }
+}
+
+static int coverage(int x, int y, int w, int h, int radius)
+{
+    if (x < 0 || y < 0 || x >= w || y >= h)
+        return 0;
+    if (radius > w / 2) radius = w / 2;
+    if (radius > h / 2) radius = h / 2;
+    return sk_global_cover(SK_FLAT, x, y, w, h, radius, 0);
+}
+
+static void glyph(rmgui_fb_t *fb, const rmgui_skin_t *e)
+{
+    rmgui_rect_t r = e->source;
+    int x, y, bw = sk_px(1, e->tier_percent);
+    int side = r.h * 9 / 16;
+    int left = (r.w - side) / 2, top = (r.h - side) / 2;
+    int right = left + side - 1, bottom = top + side - 1;
+    for (y = top; y <= bottom; ++y)
+        for (x = left; x <= right; ++x) {
+            int on = 0;
+            switch (e->part) {
+            case RMGUI_SKIN_PART_CLOSE_GLYPH: {
+                int d = x - left - (y - top);
+                int a = x - left + y - top - side + 1;
+                on = (d > -bw && d < bw) || (a > -bw && a < bw);
+                break;
+            }
+            case RMGUI_SKIN_PART_MINIMIZE_GLYPH:
+                on = y >= bottom - bw + 1;
+                break;
+            case RMGUI_SKIN_PART_MAXIMIZE_GLYPH:
+                on = x < left + bw || x > right - bw ||
+                     y < top + bw || y > bottom - bw;
+                break;
+            default: {
+                int shift = 2 * bw;
+                on = (x <= right - shift && y >= top + shift &&
+                      (x < left + bw || x > right - shift - bw ||
+                       y < top + shift + bw || y > bottom - bw)) ||
+                     (x >= left + shift && y <= bottom - shift &&
+                      (y < top + bw || x > right - bw));
+                break;
+            }
+            }
+            if (on)
+                sk_put(fb, r.x + x, r.y + y,
+                    sk_grey(255, e->states & GD ? 128 : e->states & GI ? 180 : 255));
+        }
+}
 
 static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
 {
-    const sk_global_style_t *s = &sk_style_flat_hairline;
     rmgui_rect_t r = e->source;
     int tier = e->tier_percent, x, y;
-    int logical_w = (r.w * 100 + tier / 2) / tier;
-    int logical_h = (r.h * 100 + tier / 2) / tier;
-    int radius = sk_px(sk_global_radius(skin, e, logical_w, logical_h), tier);
-    int border = sk_px(s->border, tier);
-    int top_only = skin == SK_EXPERIENCE &&
-                   (e->target == RMGUI_SKIN_TARGET_TAB ||
-                    (e->target == RMGUI_SKIN_TARGET_WINDOW &&
-                     (e->part == RMGUI_SKIN_PART_FACE ||
-                      e->part == RMGUI_SKIN_PART_TITLE)));
+    int bw = sk_px(e->states & GF ? 2 : 1, tier);
+    int radius = sk_px(2, tier);
+    int caption = sk_global_caption(e->part);
+    int slider = e->target == RMGUI_SKIN_TARGET_SLIDER;
+    int scroll = e->target == RMGUI_SKIN_TARGET_SCROLLBAR;
+    int thumb = e->part == RMGUI_SKIN_PART_THUMB;
+    int track = e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_FILL;
+    int tile = e->mode == RMGUI_SKIN_TILE;
+    if (caption && (e->states & GF))
+        bw = sk_px(3, tier);
     if (sk_global_glyph(e->part)) {
-        sk_global_draw_glyph(skin, fb, e);
+        glyph(fb, e);
         return;
     }
     if (sk_global_arrow(e->part)) {
         sk_global_draw_arrow(skin, fb, e);
         return;
     }
-    if (e->target == RMGUI_SKIN_TARGET_TAB && skin == SK_EXPERIENCE)
-        radius = sk_px(6, tier);
+    if (caption || tile || e->part == RMGUI_SKIN_PART_TITLE)
+        radius = 0;
+    if (e->part == RMGUI_SKIN_PART_RADIO_INDICATOR || (slider && thumb))
+        radius = (r.w < r.h ? r.w : r.h) / 2;
     for (y = 0; y < r.h; ++y)
         for (x = 0; x < r.w; ++x) {
-            int ex = x < r.w - 1 - x ? x : r.w - 1 - x;
-            int ey = y < r.h - 1 - y ? y : r.h - 1 - y;
-            int edge = ex < ey ? ex : ey;
-            int lx = x * 100 / tier, ly = y * 100 / tier;
-            int value = 248, alpha = 255;
-            int shaped = e->mode != RMGUI_SKIN_TILE &&
-                         e->part != RMGUI_SKIN_PART_SHADOW;
-            int cover = shaped ? sk_global_cover(skin, x, y, r.w, r.h,
-                                                  radius, top_only) : 255;
-            int on_border = edge < border;
-            if (shaped && radius > 0 && !on_border)
-                on_border = sk_global_cover(skin, x - border, y - border,
-                    r.w - 2 * border, r.h - 2 * border,
-                    radius > border ? radius - border : 0, top_only) < 128;
+            int value = 255, alpha = 255;
+            int cover = coverage(x, y, r.w, r.h, radius);
+            int inner = coverage(x - bw, y - bw, r.w - 2 * bw,
+                r.h - 2 * bw, radius > bw ? radius - bw : 0);
+            int border = inner < 128;
             if (e->part == RMGUI_SKIN_PART_SHADOW) {
-                int extent = sk_px(skin == SK_FLAT ? 2 : skin == SK_RETRO ? 4 : 8, tier);
-                int distance = ex < ey ? ex : ey;
-                value = 160;
-                alpha = skin == SK_RETRO ? (distance < extent ? 255 : 0) :
-                        sk_clamp(distance * 64 / (extent ? extent : 1), 0, 64);
+                /* Elevation is a hairline, never a drop shadow. */
+                int margin = sk_px(11, tier);
+                int outer = coverage(x - margin, y - margin,
+                    r.w - 2 * margin, r.h - 2 * margin, radius);
+                int inside = coverage(x - margin - bw, y - margin - bw,
+                    r.w - 2 * (margin + bw), r.h - 2 * (margin + bw), radius);
+                alpha = outer * (255 - inside) / 510;
+                value = 0;
             } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
-                value = 255;
-                if (skin == SK_LION)
-                    alpha = ((lx + ly) % s->tile) < s->tile / 2 ? 88 : 0;
-                else if (skin == SK_RETRO || skin == SK_EXPERIENCE)
-                    alpha = 0;
-                else
-                    alpha = ((lx + ly) & 7) < 3 ? 40 : 0;
-            } else if (e->part == RMGUI_SKIN_PART_BODY ||
-                       e->target == RMGUI_SKIN_TARGET_BACKDROP) {
-                if (skin == SK_LION)
-                    value = e->part == RMGUI_SKIN_PART_BODY ?
-                            (lx % 4 == 0 ? 244 : 255) : (ly % 3 == 0 ? 231 : 255);
-                else if (skin == SK_RETRO)
-                    value = ((lx ^ ly) & 1) ? 228 : 255;
-                else if (skin == SK_EXPERIENCE)
-                    value = ly == 0 ? 244 : 255;
-                else if (e->target == RMGUI_SKIN_TARGET_BACKDROP)
-                    value = skin == SK_BEVEL ? 232 : 224;
-                else
+                alpha = 0;
+            } else if (tile || e->part == RMGUI_SKIN_PART_BODY) {
+                value = e->target == RMGUI_SKIN_TARGET_BACKDROP ? 232 : 255;
+            } else if (caption) {
+                value = (e->states & (GF | GH)) && border ? 0 : 255;
+                if (e->tint_kind == RMGUI_SKIN_TINT_LITERAL)
                     value = 255;
+                alpha = e->states & GD ? 100 : 255;
+            } else if (track && (slider || e->target == RMGUI_SKIN_TARGET_PROGRESS)) {
+                int inset = sk_px(slider ? 4 : 5, tier);
+                int inset_x = slider ? 0 : inset;
+                cover = coverage(x - inset_x, y - inset, r.w - 2 * inset_x,
+                    r.h - 2 * inset, sk_px(2, tier));
+                value = e->part == RMGUI_SKIN_PART_FILL ? 255 : 0;
+            } else if (scroll && thumb) {
+                int inset = sk_px(e->states & (GH | GP) ? 3 : 5, tier);
+                cover = coverage(x - inset, y - inset, r.w - 2 * inset,
+                    r.h - 2 * inset, sk_px(3, tier));
+                value = 255;
+                alpha = e->states & GD ? 90 : e->states & GP ? 210 : 255;
+            } else if (scroll && e->part == RMGUI_SKIN_PART_TRACK) {
+                value = 255;
+                alpha = e->states & (GH | GP) ? 255 : 130;
+            } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
+                int underline = y >= r.h - sk_px(e->states & GS ? 3 : 1, tier);
+                value = underline || ((e->states & GF) && border) ? 0 : 255;
+            } else if (e->part == RMGUI_SKIN_PART_TITLE) {
+                value = y >= r.h - sk_px(1, tier) ? 0 : 255;
             } else {
-                    value = on_border ? 152 : 255;
-
-                if (e->target == RMGUI_SKIN_TARGET_PROGRESS &&
-                    e->part == RMGUI_SKIN_PART_FILL) {
-                    if (skin == SK_RETRO || skin == SK_EXPERIENCE) {
-                        value = lx < 2 ? 135 : ly < 3 ? 255 : 225;
-                        alpha = lx >= s->tile - 2 ? 0 : 255;
-                    } else if (skin == SK_LION && !on_border) {
-                        value = (lx + ly) % s->tile < s->tile / 2 ? 255 : 190;
-                    }
-                }
-                if (e->part == RMGUI_SKIN_PART_THUMB && skin != SK_LION &&
-                    lx >= logical_w / 2 - 2 && lx <= logical_w / 2 + 2 &&
-                    ly >= logical_h / 2 - 4 && ly <= logical_h / 2 + 4 &&
-                    ly % 3 == 0)
-                    value = 136;
-                if (e->target == RMGUI_SKIN_TARGET_TAB && (e->states & GS) &&
-                    y >= r.h - border)
-                    value = skin == SK_FLAT ? 128 : 255;
-                if ((e->states & GD) && skin != SK_RETRO)
-                    value = 200 + value * 55 / 255;
-                if (e->states & GP)
-                    value -= 12;
-                if (skin == SK_EXPERIENCE && sk_global_caption(e->part) &&
-                    e->part != RMGUI_SKIN_PART_CLOSE)
-                    value = value * 148 / 255;
+                value = border ? 0 : 255;
+                if (accented(e) && !border)
+                    value = 192;
+                if ((e->states & GD) && !border)
+                    alpha = 190;
+                if ((e->states & GI) && border)
+                    alpha = 160;
             }
-            if ((e->states & GH) && !(e->states & GD))
-                value += 20;
-            if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_TITLE)
-                alpha = 128;
-            if (e->mode != RMGUI_SKIN_TILE && e->part != RMGUI_SKIN_PART_SHADOW)
+            if ((e->states & GA) && !caption && border)
+                value = 0;
+            if (e->part != RMGUI_SKIN_PART_SHADOW)
                 alpha = alpha * cover / 255;
             sk_put(fb, r.x + x, r.y + y, sk_grey(value, alpha));
         }
