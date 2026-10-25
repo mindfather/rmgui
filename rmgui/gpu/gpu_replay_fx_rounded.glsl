@@ -102,6 +102,13 @@ int distance_q8(ivec4 box, ivec4 radii, ivec2 p, int b) {
 uint glow(ivec4 box, ivec4 radii, ivec2 p, int b, uint alpha) {
     int d = distance_q8(box, radii, p + ivec2(128), b);
     if (d < 0 || d >= b) return 0u;
+    if (((uint(b) | uint(d)) & 63u) == 0u && b <= 16384 && alpha <= 255u) {
+        uint rb = uint(b) >> 6u, rd = uint(d) >> 6u;
+        uint denominator = rb * rb * rb;
+        uint delta = rb - rd;
+        uint numerator = delta * delta * (rb + 2u * rd) * alpha;
+        return (numerator + denominator / 2u) / denominator;
+    }
     uvec2 denominator = scale64(mul32(uint(b), uint(b)), uint(b));
     uvec2 numerator = scale64(mul32(uint(b - d), uint(b - d)), uint(b + 2 * d));
     numerator = scale64(numerator, alpha);

@@ -128,6 +128,47 @@ static rmgui_target_t record_reset(void)
     return rmgui_target_record(&stream, W, H);
 }
 
+static uint32_t glow_alpha_reference(uint32_t b, uint32_t d, uint32_t alpha)
+{
+    uint64_t denominator = (uint64_t)b * b * b;
+    uint64_t numerator = (uint64_t)(b - d) * (b - d) * (b + 2 * d) * alpha;
+    return (uint32_t)((numerator + denominator / 2) / denominator);
+}
+
+static uint32_t glow_alpha_model(uint32_t b, uint32_t d, uint32_t alpha)
+{
+    if (((b | d) & 63u) == 0u && b <= 16384 && alpha <= 255) {
+        uint32_t rb = b >> 6, rd = d >> 6;
+        uint32_t denominator = rb * rb * rb;
+        uint32_t delta = rb - rd;
+        uint32_t numerator = delta * delta * (rb + 2 * rd) * alpha;
+        return (numerator + denominator / 2) / denominator;
+    }
+    return glow_alpha_reference(b, d, alpha);
+}
+
+static void glow_alpha_regression(void)
+{
+    for (uint32_t b = 1; b <= 256; ++b)
+        for (uint32_t d = 0; d < b; ++d)
+            for (uint32_t alpha = 0; alpha <= 255; ++alpha)
+                CHECK(glow_alpha_model(b * 64, d * 64, alpha) ==
+                    glow_alpha_reference(b * 64, d * 64, alpha));
+    static const uint32_t bounds[] = {1, 63, 64, 65, 16320, 16383, 16384, 16385, 16448};
+    for (size_t i = 0; i < sizeof bounds / sizeof bounds[0]; ++i) {
+        uint32_t b = bounds[i];
+        int distances[] = {0, 1, 63, 64, 65, (int)b / 2 - 1, (int)b / 2,
+            (int)b / 2 + 1, (int)b - 65, (int)b - 64, (int)b - 1};
+        for (size_t j = 0; j < sizeof distances / sizeof distances[0]; ++j) {
+            if (distances[j] < 0 || (uint32_t)distances[j] >= b) continue;
+            uint32_t d = (uint32_t)distances[j];
+            for (uint32_t alpha = 0; alpha <= 255; ++alpha)
+                CHECK(glow_alpha_model(b, d, alpha) == glow_alpha_reference(b, d, alpha));
+        }
+    }
+    puts("PASS glow alpha: exhaustive reduced b=1..256 d=0..b-1 alpha=0..255; fallback boundaries");
+}
+
 static void paint(rmgui_target_t *target, unsigned op, int index, int variant)
 {
     rmgui_rect_t rect = {13 + 5 * index, 12 + 3 * index, 45, 43};
@@ -140,11 +181,20 @@ static void paint(rmgui_target_t *target, unsigned op, int index, int variant)
         rect = (rmgui_rect_t){-16320, 4, 32767, 32767};
         radii = (rmgui_corner_radii_t){16383, 16383, 16383, 16383};
     }
+    if (variant >= 8) {
+        rect = (rmgui_rect_t){64 + index, 31 + 3 * index, 13, 17};
+        clip = (rmgui_rect_t){0, 0, W, H};
+        radii = (rmgui_corner_radii_t){3, 3, 3, 3};
+    }
     rmgui_color_t color = index ? (rmgui_color_t){31, 193, 87, 149} :
         (rmgui_color_t){213, 47, 113, 191};
     if (variant == 5) color.a = 255;
+    if (variant == 8 || variant == 9) color.a = 255;
+    if (variant == 10) color.a = 1;
+    if (variant == 11) color.a = 128;
     rmgui_draw_mode_t mode = variant == 2 ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER;
     int blur = variant == 3 ? 64 : variant == 5 ? 1 : 9;
+    if (variant >= 8) blur = (const int[]){63, 64, 1, 2}[variant - 8];
     if (op == RMGUI_CMD_STROKE_ROUNDED) {
         int width = variant == 3 ? 21 * 65536 : variant == 5 ? 1 : 98305;
         CHECK(rmgui_draw_stroke_rounded_to(target, clip, rect, radii, width, color, mode) == 0);
@@ -294,6 +344,7 @@ static void source_fixture(unsigned op, int variant)
 
 int main(void)
 {
+    glow_alpha_regression();
     context_open();
     sg_setup(&(sg_desc){.environment = {.defaults = {.color_format = SG_PIXELFORMAT_RGBA8,
         .depth_format = SG_PIXELFORMAT_NONE, .sample_count = 1}}, .logger.func = logger});
@@ -324,6 +375,11 @@ int main(void)
     for (unsigned op = RMGUI_CMD_STROKE_ROUNDED; op <= RMGUI_CMD_FRAME_SHADOW; ++op)
         for (int variant = 0; variant < 7; ++variant) source_fixture(op, variant);
     source_fixture(RMGUI_CMD_FRAME_SHADOW, 7);
+    for (unsigned op = RMGUI_CMD_GLOW_ROUNDED; op <= RMGUI_CMD_FRAME_SHADOW; ++op)
+        for (int variant = 8; variant <= 11; ++variant) {
+            source_fixture(op, variant);
+            fixture(op, variant, 0);
+        }
     for (unsigned op = RMGUI_CMD_STROKE_ROUNDED; op <= RMGUI_CMD_FRAME_SHADOW; ++op) {
         for (int variant = 0; variant < 7; ++variant)
             fixture(op, variant, variant == 0);
