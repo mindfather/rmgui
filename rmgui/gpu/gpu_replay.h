@@ -138,7 +138,10 @@ typedef struct {
  * table (count <= resources) remains immutable/alive until consume/cancel.
  * Missing readback for any CPU-visible capture refuses the entire prefix.
  * exact_blend selects registered integer destination-blending families; those
- * families use the same explicit snapshot/root ownership contract. */
+ * families use the same explicit snapshot/root ownership contract. Zero is the
+ * recommended default: fixed-function OVER stays within the documented
+ * per-class tolerances without snapshot passes. Nonzero trades destination
+ * snapshots and root copies for integer blending of those families. */
 /* external_resources replaces uploads only for matching pinned RGBA identities.
  * Every supplied entry must match a stream resource (including child streams);
  * duplicate/stale entries and invalid handles/extents fail before GPU work.

@@ -19,8 +19,8 @@
 
 /* Pipeline index: program * 4 + blend. */
 enum { PROGRAM_GENERAL, PROGRAM_BASIC, PROGRAM_COUNT };
-/* Basic-capable instances at least this visible area never join a general
- * run: one extra draw is cheaper than shading them with the general program. */
+/* Pixel budget of basic-capable members a general run may shade: beyond it
+ * one extra draw costs less than shading them with the general program. */
 enum { BASIC_PREFERRED_AREA = 4096 };
 /* Uniform block bindings declared by gpu_replay.glsl. */
 enum { VERTEX_PARAMS_SLOT = 0, FRAGMENT_PARAMS_SLOT = 1 };
@@ -175,6 +175,63 @@ static rmgui_replay_result_t draw_failure(rmgui_replay_t *r, const replay_draw_t
     return result;
 }
 
+/* An opaque solid writes its color to every pixel of its visible rect under
+ * REPLACE and straight OVER alike, without reading the destination. */
+static int occluder(const replay_draw_t *d, int box[4])
+{
+    if (d->hooks || d->kind!=REPLAY_SOLID || d->mask!=UINT_MAX || d->vertex.color[3]!=1.0f ||
+        (d->blend!=REPLAY_REPLACE && d->blend!=REPLAY_OVER))
+        return 0;
+    const float *q=d->vertex.rect;
+    if (q[0]!=(float)(int)q[0] || q[1]!=(float)(int)q[1] ||
+        q[2]!=(float)(int)q[2] || q[3]!=(float)(int)q[3]) return 0;
+    int64_t x0=(int64_t)q[0], y0=(int64_t)q[1], x1=x0+(int64_t)q[2], y1=y0+(int64_t)q[3];
+    if (x0<d->clip.x) x0=d->clip.x;
+    if (y0<d->clip.y) y0=d->clip.y;
+    if (x1>(int64_t)d->clip.x+d->clip.w) x1=(int64_t)d->clip.x+d->clip.w;
+    if (y1>(int64_t)d->clip.y+d->clip.h) y1=(int64_t)d->clip.y+d->clip.h;
+    if (x1-x0<64 || y1-y0<64) return 0;
+    box[0]=(int)x0; box[1]=(int)y0; box[2]=(int)x1; box[3]=(int)y1;
+    return 1;
+}
+
+/* Painter order inside one target: a draw whose self-clipped quad lies inside
+ * the visible rect of a later opaque solid never shows, unless a hooked draw
+ * between them reads the destination. Its instance gets an empty clip. The
+ * backward scan keeps the OCCLUDERS largest occluders seen since the last hook. */
+enum { OCCLUDERS = 8 };
+static void cull_occluded(rmgui_replay_t *r, size_t first, size_t count)
+{
+    int boxes[OCCLUDERS][4];
+    int64_t areas[OCCLUDERS];
+    size_t held=0;
+    for (size_t i=first+count;i-- > first;) {
+        const replay_draw_t *d=&r->draws[i];
+        if (d->hooks) { held=0; continue; }
+        replay_vertex_t *v=&r->vertices[i];
+        double x0=v->rect[0]>v->clip[0] ? v->rect[0] : v->clip[0];
+        double y0=v->rect[1]>v->clip[1] ? v->rect[1] : v->clip[1];
+        double x1=v->rect[0]+v->rect[2], y1=v->rect[1]+v->rect[3];
+        if (x1>(double)v->clip[0]+v->clip[2]) x1=(double)v->clip[0]+v->clip[2];
+        if (y1>(double)v->clip[1]+v->clip[3]) y1=(double)v->clip[1]+v->clip[3];
+        for (size_t k=0;k<held;++k)
+            if (x0>=boxes[k][0] && y0>=boxes[k][1] && x1<=boxes[k][2] && y1<=boxes[k][3]) {
+                v->clip[2]=v->clip[3]=0;
+                break;
+            }
+        int box[4];
+        if (v->clip[2]==0 || !occluder(d,box)) continue;
+        int64_t area=(int64_t)(box[2]-box[0])*(box[3]-box[1]);
+        size_t slot=held;
+        if (held==OCCLUDERS) {
+            slot=0;
+            for (size_t k=1;k<held;++k) if (areas[k]<areas[slot]) slot=k;
+            if (areas[slot]>=area) continue;
+        } else ++held;
+        memcpy(boxes[slot],box,sizeof box);
+        areas[slot]=area;
+    }
+}
 
 rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
 {
@@ -230,6 +287,8 @@ rmgui_replay_result_t rmgui__replay_backend_upload(rmgui_replay_t *r)
             pixels[2]=(float)d->polygon_orientation;
         }
     }
+    for (size_t i=0;i<r->layer_count;++i) cull_occluded(r,r->layers[i].first,r->layers[i].count);
+    cull_occluded(r,r->root_first,r->draw_count-r->root_first);
     if (r->draw_count) sg_write_buffer_transient(&(sg_write_buffer_desc){
         .src.data={r->vertices,r->draw_count*sizeof *r->vertices},.dst.buffer=r->instances});
     if (r->polygon_count) {
@@ -257,16 +316,16 @@ static int basic_capable(unsigned kind)
     return kind==REPLAY_SOLID || kind==REPLAY_GLYPH;
 }
 
-static int basic_preferred(const replay_draw_t *d)
+/* Visible pixels of a draw: its rect clipped to its clip. */
+static double visible_area(const replay_draw_t *d)
 {
-    if (!basic_capable(d->kind)) return 0;
     double left=d->vertex.rect[0]>d->clip.x ? d->vertex.rect[0] : d->clip.x;
     double top=d->vertex.rect[1]>d->clip.y ? d->vertex.rect[1] : d->clip.y;
     double right=d->vertex.rect[0]+d->vertex.rect[2];
     double bottom=d->vertex.rect[1]+d->vertex.rect[3];
     if (right>(double)d->clip.x+d->clip.w) right=(double)d->clip.x+d->clip.w;
     if (bottom>(double)d->clip.y+d->clip.h) bottom=(double)d->clip.y+d->clip.h;
-    return right>left && bottom>top && (right-left)*(bottom-top)>=BASIC_PREFERRED_AREA;
+    return right>left && bottom>top ? (right-left)*(bottom-top) : 0.0;
 }
 
 /* Opaque solids and vertical gradients (alpha 1) write identical pixels
@@ -280,10 +339,12 @@ static int blend_agnostic(const replay_draw_t *d)
 /* A run shares one pipeline, image and mask binding. Instances clip
  * themselves, so clip rectangles never break runs. UINT_MAX image means no
  * member samples yet; mask is decided by the first textured member; blend by
- * the first member that is not blend-agnostic. */
+ * the first member that is not blend-agnostic. A general run carries less
+ * than BASIC_PREFERRED_AREA pixels of basic-capable members, summed. */
 typedef struct {
     unsigned blend, texture, mask;
-    int members, blend_fixed, general, mask_set, keeps_basic;
+    int members, blend_fixed, general, mask_set;
+    double basic_area;
 } run_t;
 
 static void run_start(run_t *run, const replay_draw_t *d)
@@ -308,16 +369,16 @@ static int run_accepts(run_t *run, const replay_draw_t *d)
     if (samples_image(d->kind) && run->texture!=UINT_MAX && run->texture!=d->texture)
         return 0;
     if (d->kind==REPLAY_TEXTURE && run->mask_set && run->mask!=d->mask) return 0;
-    int preferred=basic_preferred(d);
-    if (!basic_capable(d->kind) && run->keeps_basic) return 0;
-    if (preferred && run->general) return 0;
+    int basic=basic_capable(d->kind);
+    double area=basic ? run->basic_area+visible_area(d) : run->basic_area;
+    if ((run->general || !basic) && area>=BASIC_PREFERRED_AREA) return 0;
     run_t next=*run;
     if (!run_blend(&next,d)) return 0;
     *run=next;
     if (samples_image(d->kind)) run->texture=d->texture;
     if (d->kind==REPLAY_TEXTURE) { run->mask=d->mask; run->mask_set=1; }
-    run->general|=!basic_capable(d->kind);
-    run->keeps_basic|=preferred;
+    run->general|=!basic;
+    run->basic_area=area;
     ++run->members;
     return 1;
 }

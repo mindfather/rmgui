@@ -534,7 +534,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         double start = emscripten_get_now();
         rmgui_replay_result_t result = rmgui_replay_prepare(host.replay, &host.stream,
             &(rmgui_replay_prepare_desc_t){.width = width, .height = height, .damage = &damage,
-                .transparent_initial = 1, .exact_blend = 1,
+                .transparent_initial = 1,
                 .gpu_only_captures = host.captures, .gpu_only_capture_count = host.capture_count,
                 .external_resources = host.external, .external_resource_count = (size_t)count});
         host.prepare_ms = emscripten_get_now() - start;
