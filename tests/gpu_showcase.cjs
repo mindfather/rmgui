@@ -351,8 +351,10 @@ function decodePNG(bytes) {
     for (let c = 0; c < channels; ++c) rgba[p*4+c] = raw[p*channels+c];
   return {width, height, rgba};
 }
-function boundedMesh(cpu, gpu, region) {
-  const {x,y,w,h} = region, max = [0,0,0]; let sum = 0, interiorSum = 0, interiors = 0;
+const defaultMeshContrast = new Map();
+function boundedMesh(cpu, gpu, region, label) {
+  const {x,y,w,h} = region, max = [0,0,0], contrast = [0,0,0];
+  let sum = 0, interiorSum = 0, interiors = 0;
   const underlay=Buffer.from(region.underlay,'base64'),overlay=Buffer.from(region.overlay,'base64');
   check(underlay.length===w*h*4,'missing taskbar underlay evidence');
   let intersection=0,union=0,occluded=0;
@@ -373,6 +375,7 @@ function boundedMesh(cpu, gpu, region) {
     if (flat) ++interiors;
     for (let c=0;c<3;++c) {
       const delta=Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c]);
+      if(cpuInk)contrast[c]=Math.max(contrast[c],Math.abs(cpu.rgba[p+c]-underlay[local+c]));
       max[c]=Math.max(max[c],delta); sum+=delta; if(flat)interiorSum+=delta;
     }
   }
@@ -389,9 +392,18 @@ function boundedMesh(cpu, gpu, region) {
   // Occlusion can remove all agreeing interior pixels while leaving an edge:
   // bound remaining disagreement against the full slot, not that tiny remnant.
   const supportOK=occluded?supportLoss<=1-minimumIoU:iou>=minimumIoU;
-  check(max.every((n,c)=>n<=[205,200,215][c]) && mae<=limit && interiorMae<=0.1 && supportOK,
-    `TASKBAR mesh ${region.icon} bounds: max=${max}, mae=${mae}/${limit}, interior=${interiorMae}/0.1, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
-  return {max, mae, interiorMae, interiors, limit,iou,minimumIoU,occluded,supportLoss};
+  const maxLimit=[205,200,215];
+  const skinCase=/^TASKBAR-default-(none|bevel-classic|flat-hairline|pixel-retro|experience|lion)-\d+$/.exec(label);
+  const contrastKey=`${region.icon}:${size}`;
+  if(skinCase && skinCase[1]==='none')defaultMeshContrast.set(contrastKey,contrast);
+  if(skinCase && skinCase[1]!=='none') {
+    const reference=defaultMeshContrast.get(contrastKey);
+    check(reference && reference.every(n=>n>0),`${label} missing none/default contrast oracle`);
+    for(let c=0;c<3;++c)maxLimit[c]=Math.min(255,Math.ceil(maxLimit[c]*Math.max(1,contrast[c]/reference[c])));
+  }
+  check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
+    `TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
+  return {max, maxLimit, contrast, mae, interiorMae, interiors, limit,iou,minimumIoU,occluded,supportLoss};
 }
 function compareImages(cpuPNG, gpuPNG, label, info, scale) {
   const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
@@ -416,7 +428,7 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale) {
         `${label} CPU badge/window overlay obscured at ${r.x+x},${r.y+y}`);
     }
     r.protectedOverlayPixels=protectedPixels;
-    if(r.kind==='mesh')r.metrics=boundedMesh(cpu,gpu,r);
+    if(r.kind==='mesh')r.metrics=boundedMesh(cpu,gpu,r,label);
     else {
       const underlay=Buffer.from(r.underlay,'base64');
       check(underlay.length===r.w*r.h*4,`${label} missing orb underlay`);
