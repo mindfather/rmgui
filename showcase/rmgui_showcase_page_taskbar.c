@@ -540,6 +540,7 @@ static void compatibility_paint(rmgui_target_t *target, int prepare,
     rmgui_mesh_style_t styles[2] = {
         SHOW(rmgui_mesh_style_default)(), SHOW(rmgui_mesh_style_start_orb)(0)};
     static uint8_t pixels[2][112 * 112 * RMGUI_FB_BYTES_PER_PIXEL];
+    static rmgui_fb_t surfaces[2];
     int badge, i;
     if (!tb.compatibility_model)
         return;
@@ -554,18 +555,28 @@ static void compatibility_paint(rmgui_target_t *target, int prepare,
         rmgui_rect_t rect = {node->rect.x + node->rect.w - dpx(56 - i * 28),
                             node->rect.y, dpx(28), dpx(28)};
         rmgui_rect_t local = {0, 0, rect.w, rect.h};
-        rmgui_fb_t surface = {rect.w, rect.h, pixels[i]};
+        rmgui_fb_t *surface = &surfaces[i];
         if (prepare || target->kind == RMGUI_TARGET_CPU) {
-            memset(surface.pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
-            if (SHOW(rmgui_mesh_paint)(&surface, local, local, &tb.compatibility_pose,
-                    &camera, &styles[i], tb.scratch, tb.scratch_bytes) != RMGUI_MESH_OK) {
+            *surface = (rmgui_fb_t){rect.w, rect.h, pixels[i]};
+            memset(surface->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
+            rmgui_mesh_result_t result = i == 0
+                ? SHOW(rmgui_mesh_paint_surface)(surface, local, local, &tb.compatibility_pose,
+                    &camera, &styles[i], tb.scratch, tb.scratch_bytes)
+                : SHOW(rmgui_mesh_paint)(surface, local, local, &tb.compatibility_pose,
+                    &camera, &styles[i], tb.scratch, tb.scratch_bytes);
+            if (result != RMGUI_MESH_OK) {
                 note_diagnostic("ABI5 compatibility specimen paint refused");
                 return;
             }
         }
-        if (!prepare)
-            showcase_rmgui_fb_blit_masked(target, 0, &surface, local, rect, node->clip, rect, 0,
-                (rmgui_color_t){255, 255, 255, 255});
+        if (!prepare) {
+            if (i == 0)
+                showcase_rmgui_fb_composite(target, 0, surface, local, rect, node->clip,
+                    (rmgui_color_t){255, 255, 255, 255});
+            else
+                showcase_rmgui_fb_blit_masked(target, 0, surface, local, rect, node->clip, rect, 0,
+                    (rmgui_color_t){255, 255, 255, 255});
+        }
     }
 }
 
