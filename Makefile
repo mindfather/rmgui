@@ -702,6 +702,21 @@ $(RECORD_DRIVERS:%=$(S)/test-target_record_%): $(S)/test-target_record_%: \
 	    -I$(S)/include -I$(S)/include/rmgui $< $(RECORD_WRAP) \
 	    $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
 
+# Independent native image metrics; no GPU runtime or exact-replay thresholds.
+NATIVE_METRICS_SRCS = tests/native_metrics.c tests/native_fixtures.c \
+                      tests/native_controls.c tests/native_metrics_selftest.c
+NATIVE_METRICS_HEADERS = tests/native_metrics.h tests/native_tolerances.h \
+                         tests/native_fixtures.h tests/native_controls.h
+$(N)/test-native-metrics: $(NATIVE_METRICS_SRCS) $(NATIVE_METRICS_HEADERS) \
+                         $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
+	    -I$(N)/include -I$(N)/include/rmgui $(NATIVE_METRICS_SRCS) \
+	    $(N_LINK) -o $@
+.PHONY: check-native-metrics
+check-native-metrics: $(N)/test-native-metrics $(RMGUI_TEST_FONT)
+	$(N)/test-native-metrics
+	$(NODE) tests/native_metrics_agreement.cjs $(N)/test-native-metrics
+
 .PHONY: check-record check-record-san
 check-record: native $(RMGUI_TEST_FONT) \
               $(RECORD_DRIVERS:%=$(N)/test-target_record_%) \

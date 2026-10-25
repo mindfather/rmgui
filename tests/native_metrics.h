@@ -1,0 +1,71 @@
+#ifndef NATIVE_METRICS_H
+#define NATIVE_METRICS_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "native_tolerances.h"
+
+/* Packed RGBA8 encoded-space pixels. Stride is bytes, >= width*4. */
+typedef struct { const uint8_t *rgba; int width, height; size_t stride; } native_image;
+/* Half-open device-pixel rectangle, clipped to image extent by the comparator. */
+typedef struct { int x, y, w, h; } native_rect;
+/* Per-pixel reference provenance (width*height bytes, no padding). EDGE is the
+ * reference geometry's one-device-pixel band; INK/EFFECT prevent empty-space
+ * dilution; LOCK enforces spatial/discontinuity positions (max <= 1).
+ * UNTOUCHED requires byte equality (outside damage/clip and sigma-zero copies).
+ * SUPPORT requires nonzero candidate standalone coverage where reference > 0.
+ * Coverage arrays are standalone A8, not framebuffer alpha on opaque roots.
+ * Null coverage uses image alpha. Null regions means the entire ROI is interior.
+ * Local metrics select INK pixels when any exist in ROI, otherwise EFFECT
+ * when any exist, otherwise the entire ROI. Mark the exterior half of an AA
+ * band too; never tag arbitrary source translucency as a geometric edge.
+ * For glyphs, EDGE permits the transformed/fractional-position edge allowance;
+ * integer-aligned untransformed glyph coverage stays under the interior limit.
+ * Full-frame metrics always inspect every pixel, regardless of ROI/regions.
+ * require_fractional is a native-only assertion: binary CPU legacy baselines
+ * cannot satisfy it and must be measured with it disabled. */
+enum { NATIVE_REGION_EDGE=1, NATIVE_REGION_INK=2, NATIVE_REGION_EFFECT=4,
+       NATIVE_REGION_LOCK=8, NATIVE_REGION_SUPPORT=16, NATIVE_REGION_UNTOUCHED=32 };
+typedef struct {
+    native_rect roi;
+    const uint8_t *regions, *reference_coverage, *candidate_coverage;
+    int require_fractional, grayscale;
+} native_roi;
+/* All MAE/max values are RGBA8 code values; percentages are [0,100], centroid
+ * and boundary distances device pixels, energy/coverage errors percentages.
+ * Low-pass is [1,2,1] outer-product /16, clamped at image edges, no rounding.
+ * Coverage error is abs(sum(reference)-sum(candidate)), in percent of reference
+ * sum and /255 pixel equivalents; disagreement is the sum of absolute per-pixel
+ * differences in those units. Centroid uses standalone coverage weights.
+ * Boundary displacement is symmetric Hausdorff distance between coverage>=128
+ * sets, in the selected ROI. Empty regions produce zero metrics. A missing
+ * nonempty candidate coverage has distance hypot(width,height), not zero. */
+typedef struct {
+    double max_channel[4], max_error, mae, percent_gt[4], filtered_mae,
+        filtered_alpha_mae, interior_max, interior_mae, interior_percent_gt8,
+        interior_percent_gt16, edge_max, edge_mae,
+        edge_percent_gt64, roi_filtered_mae, alpha_interior_max,
+        boundary_displacement, coverage_error_percent, coverage_error_pixels,
+        coverage_disagreement_percent, coverage_disagreement_pixels,
+        centroid_shift, alpha_energy_error_percent, ink_mae, ink_max,
+        locked_max, untouched_max, omitted_support, fractional_pixels, colored_fringe;
+    size_t pixels, interior_pixels, edge_pixels, ink_pixels, effect_pixels;
+    int pass;
+    const char *failed_metric;
+    double failed_value, failed_threshold;
+} native_report;
+/* Returns 1 on every applicable frozen class/local/aggregate gate passing, 0
+ * on a metric failure or malformed input. No allocation; inputs unchanged.
+ * Images must have equal nonnegative dimensions and valid packed storage.
+ * Report failure names are stable and JS uses the identical report shape. */
+int native_compare(native_class op, native_image reference, native_image candidate,
+    const native_roi *roi_meta, native_report *report);
+/* One JSON object/line: {"class":"NAME","pass":bool,"failed_metric":"...",
+ * "failed_value":number,"failed_threshold":number,...all numeric report
+ * fields...}. Arrays max_channel/percent_gt retain channel/threshold order.
+ * Doubles use %.17g; no NaN/Infinity. Caller supplies the line terminator.
+ * JS exports compare and reportLine. */
+void native_report_print(FILE *out, native_class op, const native_report *report);
+
+#endif

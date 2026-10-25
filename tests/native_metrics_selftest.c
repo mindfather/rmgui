@@ -1,0 +1,227 @@
+#include "native_controls.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int agreement;
+static size_t cases, failures;
+static native_fixture fixture;
+static uint8_t candidate[NATIVE_FIXTURE_MAX_PIXELS*4];
+static uint8_t candidate_coverage[NATIVE_FIXTURE_MAX_PIXELS];
+
+static void hex(const uint8_t *p, size_t n)
+{
+    static const char digits[]="0123456789abcdef";
+    if (!p) { fputs("null",stdout); return; }
+    putchar('"');
+    for (size_t i=0;i<n;++i) { putchar(digits[p[i]>>4]); putchar(digits[p[i]&15]); }
+    putchar('"');
+}
+static void image_json(native_image im)
+{
+    printf("{\"width\":%d,\"height\":%d,\"stride\":%zu,\"rgba\":",im.width,im.height,im.stride);
+    hex(im.rgba,im.width>0 && im.height>0 ? im.stride*(size_t)im.height : 0);
+    putchar('}');
+}
+static void emit(const char *name, native_class op, native_image a, native_image b,
+    const native_roi *m, const native_report *r)
+{
+    printf("{\"name\":\"%s\",\"class\":%d,\"reference\":",name,op);
+    image_json(a); fputs(",\"candidate\":",stdout); image_json(b);
+    if (!m) fputs(",\"meta\":null",stdout);
+    else {
+        size_t n=a.width>0 && a.height>0 ? (size_t)a.width*(size_t)a.height : 0;
+        printf(",\"meta\":{\"roi\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"regions\":",m->roi.x,m->roi.y,m->roi.w,m->roi.h);
+        hex(m->regions,n); fputs(",\"reference_coverage\":",stdout); hex(m->reference_coverage,n);
+        fputs(",\"candidate_coverage\":",stdout); hex(m->candidate_coverage,n);
+        printf(",\"require_fractional\":%d,\"grayscale\":%d}",m->require_fractional,m->grayscale);
+    }
+    fputs(",\"report\":",stdout); native_report_print(stdout,op,r); puts("}");
+}
+static native_report compare_case(const char *name, native_class op, native_image a,
+    native_image b, const native_roi *m, int expected)
+{
+    native_report r;
+    int pass=native_compare(op,a,b,m,&r);
+    ++cases;
+    if (pass!=expected) {
+        ++failures;
+        fprintf(stderr,"FAIL %s class=%s expected=%d actual=%d metric=%s value=%.17g threshold=%.17g\n",
+            name,op>=0 && op<NATIVE_CLASS_COUNT ? native_tolerances[op].name : "INVALID",
+            expected,pass,r.failed_metric,r.failed_value,r.failed_threshold);
+    }
+    if (agreement) emit(name,op,a,b,m,&r);
+    return r;
+}
+static void assertion(int condition, const char *name)
+{
+    if (!condition) { ++failures; fprintf(stderr,"FAIL analytic metric %s\n",name); }
+}
+static void synthetic(void)
+{
+    uint8_t a[36]={0},b[36]={0},regions[9]={0},ac[9]={0},bc[9]={0};
+    native_image ia={a,1,1,4},ib={b,1,1,4};
+    native_roi m={{0,0,1,1},NULL,NULL,NULL,0,0};
+    native_report r=compare_case("one-pixel-self",NATIVE_REPLACE,ia,ib,&m,1);
+    assertion(r.mae==0 && r.pixels==1,"self exact zero");
+    b[3]=4;
+    r=compare_case("alpha-only",NATIVE_RECT,ia,ib,&m,0);
+    assertion(r.max_channel[0]==0 && r.max_channel[3]==4 && r.mae==1 &&
+        r.filtered_alpha_mae==4 && r.filtered_mae==1,"alpha-only low-pass clamps");
+    memset(b,255,4);
+    r=compare_case("saturated",NATIVE_COMPOSITE,ia,ib,&m,0);
+    assertion(r.max_error==255 && r.mae==255 && r.percent_gt[3]==100,"saturated channels");
+    memset(b,0,sizeof b); m.roi.w=0;
+    r=compare_case("empty-roi",NATIVE_AA_DISC,ia,ib,&m,1);
+    assertion(r.interior_pixels==0 && r.edge_pixels==0 && r.roi_filtered_mae==0,"empty local ROI");
+    b[0]=255;
+    r=compare_case("empty-roi-nondilution",NATIVE_RECT,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"mae")==0,"empty ROI preserves aggregate ceiling");
+    b[0]=0;
+    native_image empty={NULL,0,0,0};
+    compare_case("zero-image",NATIVE_REPLACE,empty,empty,NULL,1);
+    native_image mismatch={b,2,1,8};
+    compare_case("invalid-dimensions",NATIVE_RECT,ia,mismatch,NULL,0);
+    m.roi=(native_rect){0,0,-1,1};
+    compare_case("invalid-roi",NATIVE_RECT,ia,ib,&m,0);
+    ia=(native_image){a,5,1,20}; ib=(native_image){b,5,1,20};
+    b[0]=1;
+    r=compare_case("exact-mae-at-limit",NATIVE_REPLACE,ia,ib,NULL,1);
+    assertion(r.interior_mae==.05,"inclusive exact MAE threshold");
+    b[1]=1;
+    compare_case("exact-mae-over-limit",NATIVE_REPLACE,ia,ib,NULL,0);
+    memset(b,0,sizeof b);
+    b[0]=4; b[4]=8; b[8]=16; b[12]=64; b[16]=65;
+    r=compare_case("strict-percent-thresholds",NATIVE_GRADIENT_LINEAR,ia,ib,NULL,0);
+    assertion(r.percent_gt[0]==80 && r.percent_gt[1]==60 &&
+        r.percent_gt[2]==40 && r.percent_gt[3]==20,"strict greater-than percentages");
+    memset(b,0,sizeof b);
+    ia=(native_image){a,3,3,12}; ib=(native_image){b,3,3,12};
+    m=(native_roi){{0,0,3,3},regions,ac,bc,0,0};
+    a[16+3]=255; b[16+3]=255; ac[4]=255; bc[4]=255;
+    b[16]=4;
+    r=compare_case("filter-impulse",NATIVE_GRADIENT_LINEAR,ia,ib,&m,1);
+    assertion(fabs(r.filtered_mae-1.0/9)<1e-12 && fabs(r.mae-1.0/9)<1e-12,"separable impulse integral");
+    b[16]=5;
+    compare_case("field-max-plus-one",NATIVE_GRADIENT_LINEAR,ia,ib,&m,0);
+    b[16]=0; regions[4]=NATIVE_REGION_EDGE;
+    bc[4]=254;
+    r=compare_case("tiny-coverage-alternative",NATIVE_AA_DISC,ia,ib,&m,1);
+    assertion(fabs(r.coverage_error_percent-100.0/255)<1e-12 &&
+        fabs(r.coverage_error_pixels-1.0/255)<1e-12,"tiny area units");
+    regions[4]=NATIVE_REGION_LOCK; b[16]=2;
+    compare_case("locked-pixel",NATIVE_GRADIENT_LINEAR,ia,ib,&m,0);
+    memset(b,0,sizeof b); bc[4]=0; bc[5]=255;
+    memset(regions,0,sizeof regions); regions[4]=regions[5]=NATIVE_REGION_EFFECT;
+    m.require_fractional=0;
+    r=compare_case("effect-centroid-one-pixel",NATIVE_IMAGE_BLUR,ia,ia,&m,0);
+    assertion(r.centroid_shift==1 && r.alpha_energy_error_percent==0 &&
+        strcmp(r.failed_metric,"centroid_shift")==0,"centroid isolates translation");
+    bc[5]=0; regions[4]=NATIVE_REGION_EFFECT|NATIVE_REGION_SUPPORT;
+    r=compare_case("effect-empty-support",NATIVE_IMAGE_BLUR,ia,ia,&m,0);
+    assertion(r.omitted_support==1 && r.alpha_energy_error_percent==100,"missing effect support");
+    regions[3]=NATIVE_REGION_EFFECT; bc[3]=127; bc[5]=128;
+    r=compare_case("effect-support-balanced-energy",NATIVE_IMAGE_BLUR,ia,ia,&m,0);
+    assertion(r.alpha_energy_error_percent==0 && r.centroid_shift<.5 &&
+        strcmp(r.failed_metric,"omitted_support")==0,"support detects compensated omission");
+    memcpy(b,a,sizeof b); b[0]=1;
+    memset(regions,0,sizeof regions); regions[0]=NATIVE_REGION_UNTOUCHED;
+    r=compare_case("sigma-zero-copy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"untouched_max")==0,"sigma-zero exact copy");
+}
+static int fractional_class(native_class op)
+{
+    native_policy p=native_tolerances[op].policy;
+    return p==NATIVE_AA || p==NATIVE_LEGACY;
+}
+static void table(void)
+{
+    puts("class policy interior_max interior_mae edge_max edge_mae edge_gt64 source_gt8 source_gt16 filtered_roi alpha_max displacement coverage_percent coverage_pixels centroid energy");
+    for (int i=0;i<NATIVE_CLASS_COUNT;++i) {
+        const native_tolerance *t=&native_tolerances[i];
+        printf("%s %d %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",
+            t->name,t->policy,t->interior_max,t->interior_mae,t->edge_max,t->edge_mae,
+            t->edge_gt64,t->source_gt8,t->source_gt16,t->filtered_roi,t->alpha_max,
+            t->displacement,t->coverage_percent,t->coverage_pixels,t->centroid,t->energy);
+    }
+}
+static void fixtures(void)
+{
+    native_report controls[NATIVE_CONTROL_COUNT];
+    double control_margin[NATIVE_CONTROL_COUNT];
+    double max_interior[NATIVE_CLASS_COUNT]={0},max_local_mae[NATIVE_CLASS_COUNT]={0};
+    double max_mae[NATIVE_CLASS_COUNT]={0},max_filtered[NATIVE_CLASS_COUNT]={0};
+    double max_edge[NATIVE_CLASS_COUNT]={0},max_edge_mae[NATIVE_CLASS_COUNT]={0};
+    double max_local_filtered[NATIVE_CLASS_COUNT]={0};
+    memset(controls,0,sizeof controls);
+    for (int c=0;c<NATIVE_CONTROL_COUNT;++c) control_margin[c]=1e300;
+    for (int op=0;op<NATIVE_CLASS_COUNT;++op)
+        for (int scale=1;scale<=2;++scale)
+            for (int opaque=0;opaque<=1;++opaque)
+                for (int variant=0;variant<3;++variant) {
+                    if (!native_fixture_build(&fixture,(native_class)op,scale,opaque,variant)) {
+                        ++failures; fprintf(stderr,"FAIL fixture %s scale=%d opaque=%d variant=%d\n",native_tolerances[op].name,scale,opaque,variant); continue;
+                    }
+                    native_roi m=fixture.meta;
+                    m.require_fractional=0;
+                    m.candidate_coverage=fixture.coverage;
+                    char name[128];
+                    snprintf(name,sizeof name,"self-%s-%dx-%d-%d",native_tolerances[op].name,scale,opaque,variant);
+                    compare_case(name,(native_class)op,fixture.reference,fixture.reference,&m,1);
+                    native_legal_standin(&fixture,candidate,candidate_coverage);
+                    assertion(memcmp(candidate,fixture.rgba,
+                        fixture.reference.stride*(size_t)fixture.reference.height)!=0,
+                        "legal stand-in is nonidentical");
+                    native_image b={candidate,fixture.reference.width,fixture.reference.height,fixture.reference.stride};
+                    m.candidate_coverage=candidate_coverage;
+                    m.require_fractional=fractional_class((native_class)op);
+                    snprintf(name,sizeof name,"legal-%s-%dx-%d-%d",native_tolerances[op].name,scale,opaque,variant);
+                    native_report legal=compare_case(name,(native_class)op,fixture.reference,b,&m,1);
+                    max_interior[op]=fmax(max_interior[op],legal.interior_max);
+                    max_local_mae[op]=fmax(max_local_mae[op],legal.interior_mae);
+                    max_mae[op]=fmax(max_mae[op],legal.mae);
+                    max_filtered[op]=fmax(max_filtered[op],legal.filtered_mae);
+                    max_edge[op]=fmax(max_edge[op],legal.edge_max);
+                    max_edge_mae[op]=fmax(max_edge_mae[op],legal.edge_mae);
+                    max_local_filtered[op]=fmax(max_local_filtered[op],legal.roi_filtered_mae);
+                    for (int c=0;c<NATIVE_CONTROL_COUNT;++c) {
+                        if (native_control_class((native_control)c)!=(native_class)op) continue;
+                        if (!native_control_apply((native_control)c,&fixture,candidate,candidate_coverage)) {
+                            ++failures; fprintf(stderr,"FAIL constructing control %s\n",native_control_name((native_control)c)); continue;
+                        }
+                        snprintf(name,sizeof name,"control-%s-%dx-%d-%d",native_control_name((native_control)c),scale,opaque,variant);
+                        native_report r=compare_case(name,(native_class)op,fixture.reference,b,&m,0);
+                        double margin=strcmp(r.failed_metric,"fractional_pixels")==0 ?
+                            r.failed_threshold-r.failed_value : r.failed_value-r.failed_threshold;
+                        if (margin<control_margin[c]) { controls[c]=r; control_margin[c]=margin; }
+                    }
+                }
+    if (agreement) return;
+    puts("control class failing_metric value threshold rejection_margin (weakest of 12 variants)");
+    for (int c=0;c<NATIVE_CONTROL_COUNT;++c) {
+        native_report *r=&controls[c];
+        if (!r->failed_metric) { ++failures; fprintf(stderr,"FAIL control not exercised %d\n",c); continue; }
+        printf("%s %s %s %.9g %.9g %.9g\n",native_control_name((native_control)c),
+            native_tolerances[native_control_class((native_control)c)].name,
+            r->failed_metric,r->failed_value,r->failed_threshold,control_margin[c]);
+    }
+    puts("legal class max_interior margin_interior max_interior_mae margin_interior_mae max_frame_mae margin_frame_mae max_filtered margin_filtered max_edge margin_edge max_edge_mae margin_edge_mae max_roi_filtered margin_roi_filtered (worst of 12 variants)");
+    for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
+        const native_tolerance *t=&native_tolerances[op];
+        printf("legal %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",t->name,
+            max_interior[op],t->interior_max-max_interior[op],max_local_mae[op],
+            t->interior_mae<0 ? -1 : t->interior_mae-max_local_mae[op],
+            max_mae[op],2-max_mae[op],max_filtered[op],1-max_filtered[op],
+            max_edge[op],t->edge_max-max_edge[op],max_edge_mae[op],t->edge_mae-max_edge_mae[op],
+            max_local_filtered[op],t->filtered_roi<0 ? -1 : t->filtered_roi-max_local_filtered[op]);
+    }
+}
+int main(int argc, char **argv)
+{
+    if (argc>1 && strcmp(argv[1],"--table")==0) { table(); return 0; }
+    if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
+    else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
+    synthetic(); fixtures();
+    fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen before native output\n",cases,failures);
+    return failures ? 1 : 0;
+}
