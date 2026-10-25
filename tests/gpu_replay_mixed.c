@@ -249,8 +249,9 @@ static void paint_case(rmgui_target_t *t, size_t i, int mutation)
     rmgui_nine_patch_t nine = {{2, 1, 2, 2}, 1, 1, 0};
     rmgui_rect_t src = {0, 0, 8, 7};
     rmgui_rect_t base = rect;
-    int count = cases[i].op >= RMGUI_CMD_STROKE_ROUNDED &&
-        cases[i].op <= RMGUI_CMD_FRAME_SHADOW ? 2 : 1;
+    int count = cases[i].op == RMGUI_CMD_RECT ||
+        (cases[i].op >= RMGUI_CMD_STROKE_ROUNDED &&
+         cases[i].op <= RMGUI_CMD_FRAME_SHADOW) ? 2 : 1;
     for (int item = 0; item < count; ++item) {
         int n = mutation == ORDER ? count - 1 - item : item;
         rect = base; rect.x += n * 3; rect.y += n * 2;
@@ -499,11 +500,13 @@ int main(void)
     registry();
     for (int exact = 0; exact < 2; ++exact) {
         render(exact, -1, 0, 1); memcpy(baseline, actual, BYTES);
+        int good_frame = 1;
         for (size_t i = 0; i < CASES; ++i) {
             int good = difference(actual, expected, i, limit(i, exact), exact ? "EXACT" : "FAST");
             if (!exact && backdrop(i)) printf("DIAGNOSTIC FAST %s measured-only no-acceptance-bound\n", cases[i].name);
-            else CHECK(good);
+            else if (!good) good_frame = 0;
         }
+        CHECK(good_frame);
         for (size_t i = 0; i < CASES; ++i) for (int m = DROP; m <= OPACITY; ++m) {
             if (!(cases[i].controls & BIT(m))) continue;
             render(exact, (int)i, m, 0);
