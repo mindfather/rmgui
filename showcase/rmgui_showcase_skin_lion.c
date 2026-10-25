@@ -109,10 +109,11 @@ static void caption(rmgui_fb_t *fb, const rmgui_skin_t *e)
                               (d - 2 * bw) / 2, 0);
             int t = y * 255 / d;
             int v = t < 112 ? 255 - t / 4 : 155 + (t - 112) / 3;
+            if (e->states & GI) v = 210 - t / 5;
             if (e->states & GH) v += 38;
             if (e->states & GF) v += 18;
             if (e->states & GP) v = v * 2 / 3;
-            if (e->states & (GI | GD)) v = 210 - t / 5;
+            if (e->states & GD) v = 210 - t / 5;
             if (inner < 128) v = e->states & GH ? 125 : 78;
             sk_put(fb, r.x + ox + x, r.y + oy + y, sk_grey(v, outer));
         }
