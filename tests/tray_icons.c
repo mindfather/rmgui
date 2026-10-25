@@ -153,6 +153,20 @@ static int globe_failure(const char *reason)
     return -1;
 }
 
+static int idle_frames(int items)
+{
+    unsigned before = surface_paints;
+    int frame;
+    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    for (frame = 0; frame < 8; ++frame) {
+        if (rmgui_showcase_advance(16) != 0 || rmgui_showcase_frame() != 0 ||
+            rmgui_showcase_damage(NULL, NULL, NULL, NULL) != 0 ||
+            rmgui_showcase_mesh_item_count() != items || surface_paints != before)
+            return globe_failure("idle clock damages sheet or loses retained presenter items");
+    }
+    return 0;
+}
+
 static int globe_state(void)
 {
     rmgui_rect_t globe;
@@ -170,6 +184,8 @@ static int globe_state(void)
     if (rmgui_showcase_repaint() != 0 || surface_paints != before ||
         !read_rect(rmgui_showcase_desktop_line(0), "start=", &globe))
         return globe_failure("initial rest sprite reused");
+    if (idle_frames(0) != 0)
+        return -1;
     x = globe.x + globe.w / 2;
     y = globe.y + globe.h / 2;
     rmgui_showcase_pointer_move(x, y);
@@ -208,6 +224,8 @@ static int globe_state(void)
     rmgui_showcase_key(RMGUI_SHOWCASE_KEY_DOWN, 0);
     if (rmgui_showcase_frame() != 0 || rmgui_showcase_advance(0) != 0)
         return globe_failure("window-control focus returns globe to idle");
+    if (idle_frames(5) != 0)
+        return -1;
     if (rmgui_showcase_select_page(6) != 0 || rmgui_showcase_frame() != 0 ||
         rmgui_showcase_mesh_item_count() != 1 || rmgui_showcase_mesh_item(0, &item) != 0 ||
         item.icon != 0 || item.instance->model->triangle_count != 48612)

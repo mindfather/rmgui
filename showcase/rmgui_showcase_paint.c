@@ -616,6 +616,7 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
     shelf_t shelves[SHELF_COUNT];
     size_t i;
 
+    taskbar_mesh_frame_begin();
     memset(shelves, 0, sizeof shelves);
     paint_backdrop(target, prepare, style, sheet, damage, narrow);
     if (snapshot == NULL)
@@ -1179,6 +1180,8 @@ void paint_frame(const rmgui_style_snapshot_t *style)
         g.frame_damage = (rmgui_rect_t){0, 0, 0, 0};
         return;
     }
+    if (rmgui_showcase_mesh_item_count() > 0)
+        whole = 1;
     if (presenter_stream != NULL) {
         record_presenter_frame();
         anim_frame_done();

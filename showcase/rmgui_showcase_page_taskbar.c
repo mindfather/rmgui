@@ -126,8 +126,6 @@ void taskbar_mesh_frame_begin(void)
 {
     presenter.count = 0;
     presenter.recording = 0;
-    if (presenter.enabled)
-        damage_full();
 }
 
 static void straight_pixel(uint8_t *pixel)

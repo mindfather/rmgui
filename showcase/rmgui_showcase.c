@@ -1118,7 +1118,6 @@ int rmgui_showcase_frame(void)
     rmgui_skin_cache_t *previous;
     if (!g.ready)
         return -1;
-    taskbar_mesh_frame_begin();
     g.rebuilt = 0;
     if (!g.structure_dirty && status_band_stale())
         g.structure_dirty = 1;
@@ -1189,7 +1188,6 @@ int rmgui_showcase_repaint(void)
     rmgui_skin_cache_t *previous;
     if (!g.ready)
         return -1;
-    taskbar_mesh_frame_begin();
     previous = skins_cache_begin();
     paint_whole(&g.style);
     (void)SHOW(rmgui_skin_cache_scope)(previous);
@@ -1234,7 +1232,8 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
      * frame reads back (g.field_glyphs). */
     /* Exhibit painters own their clock-dependent records, including readouts
      * that can change without requesting another animation wake. */
-    if ((dt_ms != 0 && !page_is_class(g.page)) ||
+    if ((dt_ms != 0 && !page_is_class(g.page) &&
+         PAGES[g.page].hooks != &TASKBAR_PAGE) ||
         (step != NULL && moving != 0 &&
          !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD)))
         damage_full();
