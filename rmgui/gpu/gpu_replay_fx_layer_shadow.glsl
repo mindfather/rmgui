@@ -8,7 +8,7 @@ out vec2 pixel;
 void main() {
     pixel = strip.xy + corner * strip.zw;
     gl_Position = vec4(pixel.x * 2.0 / viewport.x - 1.0,
-        (pixel.y * 2.0 / viewport.y - 1.0) * viewport.z, 0.0, 1.0);
+        (1.0 - pixel.y * 2.0 / viewport.y) * viewport.z, 0.0, 1.0);
 }
 @end
 @fs layer_shadow_fs

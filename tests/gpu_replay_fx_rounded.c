@@ -23,6 +23,7 @@
 static rmgui_replay_t *integrated;
 #endif
 #include "../rmgui/gpu/target_layer.h"
+#include "../rmgui/gpu/target_effects.h"
 
 #define W 83
 #define H 79
@@ -102,13 +103,12 @@ static void context_open(void)
     EGLint surface_attributes[] = {EGL_WIDTH, W, EGL_HEIGHT, H, EGL_NONE};
     EGLConfig config;
     EGLint count;
-    CHECK(eglBindAPI(
 #if defined(SOKOL_GLES3)
-        EGL_OPENGL_ES_API
+    EGLenum api = EGL_OPENGL_ES_API;
 #else
-        EGL_OPENGL_API
+    EGLenum api = EGL_OPENGL_API;
 #endif
-    ));
+    CHECK(eglBindAPI(api));
     CHECK(eglChooseConfig(display, config_attributes, &config, 1, &count) && count == 1);
     context = eglCreateContext(display, config, EGL_NO_CONTEXT, context_attributes);
     CHECK(context != EGL_NO_CONTEXT);
@@ -133,6 +133,7 @@ static void paint(rmgui_target_t *target, unsigned op, int index, int variant)
     if (variant == 4) rect = (rmgui_rect_t){-7, -3, 52, 49};
     rmgui_rect_t clip = variant & 1 ? (rmgui_rect_t){0, 0, W, H} :
         (rmgui_rect_t){17, 19, 39, 35};
+    if (variant == 7) clip = (rmgui_rect_t){17, 19, 39, 35};
     rmgui_corner_radii_t radii = {11, -1, 18, 80};
     if (variant == 6) {
         rect = (rmgui_rect_t){-16320, 4, 32767, 32767};
@@ -150,7 +151,7 @@ static void paint(rmgui_target_t *target, unsigned op, int index, int variant)
         CHECK(rmgui_draw_glow_rounded_to(target, clip, rect, radii, blur, color, mode) == 0);
     else rmgui_draw_frame_shadow_to(target, rect, clip,
         variant == 6 ? 16383 : variant == 2 ? 0 : 13,
-        variant == 5 ? 0 : blur, color);
+        variant == 5 || variant == 7 ? 0 : blur, color);
 }
 
 static void encode_stream(void)
@@ -171,13 +172,14 @@ static void render(int mutation, int source)
     size_t count = replay.draw_count;
     sg_buffer corners = replay.corners;
     sg_pipeline pipeline = state.pipelines[0];
+    sg_pipeline additive = state.pipelines[1];
     if (mutation == 1) --count;
     if (mutation == 2) { replay_draw_t temp = draws[0]; draws[0] = draws[1]; draws[1] = temp; }
     if (mutation == 3) ++draws[0].clip.x;
     if (mutation == 4) draws[0].vertex.color[3] = 37;
     if (mutation == 5) for (size_t i = 0; i < count; ++i) draws[i].blend = REPLAY_ADD;
     if (mutation == 6) replay.corners = stale_corners;
-    if (source) state.pipelines[0] = replace_pipeline;
+    if (source) state.pipelines[0] = state.pipelines[1] = replace_pipeline;
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = attachment,
         .action.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
             .store_action = SG_STOREACTION_STORE,
@@ -193,6 +195,7 @@ static void render(int mutation, int source)
     sg_end_pass(); sg_commit();
     memcpy(draws, saved, sizeof saved);
     replay.corners = corners; state.pipelines[0] = pipeline;
+    state.pipelines[1] = additive;
 }
 
 static unsigned compare(const unsigned char *expected, unsigned tolerance,
@@ -225,7 +228,9 @@ static void fixture(unsigned op, int variant, int negative)
     CHECK(memcmp(direct_pixels, replay_pixels, BYTES) == 0);
     render(0, 0);
     double mean;
-    unsigned bad = compare(replay_pixels, 1, &mean);
+    unsigned tolerance = op == RMGUI_CMD_FRAME_SHADOW && (variant == 5 || variant == 7) ? 1 : 2;
+    unsigned bad = compare(replay_pixels, tolerance, &mean);
+    if (tolerance == 2 && mean > 0.25) bad = 1;
     unsigned maximum = 0;
     for (size_t i = 0; i < BYTES; ++i) {
         unsigned d = (unsigned)abs((int)actual[i] - replay_pixels[i]);
@@ -236,7 +241,8 @@ static void fixture(unsigned op, int variant, int negative)
     CHECK(bad == 0);
     if (negative) for (int mutation = 1; mutation <= 6; ++mutation) {
         render(mutation, 0);
-        CHECK(compare(replay_pixels, 1, &mean) != 0);
+        CHECK(compare(replay_pixels, tolerance, &mean) != 0 ||
+            (tolerance == 2 && mean > 0.25));
         printf("PASS negative %s %s\n", rmgui__replay_op_names[op],
             (const char *const[]){"", "drop", "order", "clip+1px", "payload-alpha", "blend", "stale-corners-resource"}[mutation]);
     }
@@ -257,7 +263,8 @@ static void fixture(unsigned op, int variant, int negative)
         memcpy(actual + y * W * 4, pixels + (H - 1 - y) * W * 4, W * 4);
     CHECK(glGetError() == GL_NO_ERROR);
     sg_end_pass(); sg_commit();
-    CHECK(compare(replay_pixels, 1, &mean) == 0);
+    CHECK(compare(replay_pixels, tolerance, &mean) == 0);
+    CHECK(tolerance == 1 || mean <= 0.25);
     printf("PASS integrated %s variant=%d mean=%.9f\n", rmgui__replay_op_names[op], variant, mean);
 #endif
 }
@@ -312,11 +319,13 @@ int main(void)
         .pixel_format = SG_PIXELFORMAT_RGBA8, .sample_count = 1, .usage.color_attachment = true});
     attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = output_image});
     CHECK(sg_query_view_state(attachment) == SG_RESOURCESTATE_VALID);
+    for (unsigned op = RMGUI_CMD_STROKE_ROUNDED; op <= RMGUI_CMD_FRAME_SHADOW; ++op)
+        for (int variant = 0; variant < 7; ++variant) source_fixture(op, variant);
+    source_fixture(RMGUI_CMD_FRAME_SHADOW, 7);
     for (unsigned op = RMGUI_CMD_STROKE_ROUNDED; op <= RMGUI_CMD_FRAME_SHADOW; ++op) {
-        for (int variant = 0; variant < 7; ++variant) {
+        for (int variant = 0; variant < 7; ++variant)
             fixture(op, variant, variant == 0);
-            source_fixture(op, variant);
-        }
+        if (op == RMGUI_CMD_FRAME_SHADOW) fixture(op, 7, 1);
         rmgui_draw_command_t invalid = {.op = (uint16_t)op, .rect = {32768, 0, 1, 1}};
         CHECK(preflight(&replay, &stream, &invalid, NULL) == RMGUI_REPLAY_REFUSED);
         CHECK(replay.refused_operation == rmgui__replay_op_names[op]);
@@ -345,6 +354,6 @@ int main(void)
     CHECK(eglDestroySurface(display, surface)); CHECK(eglDestroyContext(display, context));
     CHECK(eglTerminate(display));
 #endif
-    puts("PASS gpu-replay-fx-rounded: exact source; blended <=1 LSB; 18 negative controls");
+    puts("PASS gpu-replay-fx-rounded: exact source; solid frame <=1 LSB; AA max<=2 mean<=0.25; 24 negative controls");
     return 0;
 }

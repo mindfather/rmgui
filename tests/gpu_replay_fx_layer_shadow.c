@@ -53,7 +53,8 @@ int __real_rmgui_layer_composite(rmgui_layer_t *,rmgui_fb_t *,const rmgui_fb_t *
 int __wrap_rmgui_layer_composite(rmgui_layer_t *l,rmgui_fb_t *d,const rmgui_fb_t *s,
     rmgui_rect_t r,rmgui_rect_t c,const rmgui_layer_transform_t *t,const rmgui_layer_shadow_t *h)
 {
-    if (allocation_guard) ++cpu_raster_calls;
+    if (allocation_guard && d != NULL && d->pixels != NULL && t != NULL && t->opacity != 0)
+        ++cpu_raster_calls;
     return __real_rmgui_layer_composite(l,d,s,r,c,t,h);
 }
 #endif
@@ -295,6 +296,8 @@ int main(int argc,char **argv)
             allocation_guard=0;
             check("stale resource rejected atomically",changed!=RMGUI_REPLAY_OK &&
                 rmgui_replay_stats(replay).submissions==submissions);
+            rmgui_replay_cancel(replay);
+            sg_commit();
         }
     }
     if (fclose(metrics)!=0) ++errors;

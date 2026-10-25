@@ -236,7 +236,8 @@ static void integrated_render(rmgui_draw_stream_t *stream, unsigned op, int vari
 {
     rmgui_draw_stream_t copy=*stream;
     rmgui_replay_stats_t before=rmgui_replay_stats(integrated_replay);
-    rmgui_replay_result_t result=rmgui_replay_prepare(integrated_replay,&copy,WIDTH,HEIGHT,NULL);
+    rmgui_replay_result_t result=rmgui_replay_prepare(integrated_replay,&copy,
+        &(rmgui_replay_prepare_desc_t){.width=WIDTH,.height=HEIGHT});
     check("integrated public prepare",result == RMGUI_REPLAY_OK);
     if (result != RMGUI_REPLAY_OK) {
         const char *refusal=rmgui_replay_refused_operation(integrated_replay);
