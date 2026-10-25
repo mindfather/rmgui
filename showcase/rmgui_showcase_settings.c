@@ -759,7 +759,7 @@ rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
     return r;
 }
 
-void settings_choice_paint(const node_role_t *role,
+void settings_choice_paint(rmgui_target_t *target, int prepare, const node_role_t *role,
                            const rmgui_layout_snapshot_node_t *node)
 {
     settings_choice_t choice = (settings_choice_t)role->cell;
@@ -770,7 +770,7 @@ void settings_choice_paint(const node_role_t *role,
     if (role->role == ROLE_CHOICE) {
         if (resolve(RMGUI_STYLE_CLASS_DROPDOWN, dd->states, &rs) != 0)
             return;
-        rmgui_dropdown_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+        showcase_rmgui_dropdown_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
                              option_label(choice, dd->selected));
         /* The row exhibits the scheme named by the installed snapshot. */
         if (choice == CHOICE_SCHEME && node->visible && !node->clipped)
@@ -781,7 +781,7 @@ void settings_choice_paint(const node_role_t *role,
     option = (size_t)dd->first_visible + (size_t)role->page;
     if (resolve(RMGUI_STYLE_CLASS_LIST_ROW,
                 rmgui_dropdown_option_states(dd, option), &rs) == 0)
-        rmgui_list_row_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+        showcase_rmgui_list_row_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
                              option_label(choice, option));
 }
 
@@ -825,7 +825,7 @@ static int choice_hotspots(settings_choice_t choice)
 
 static int tab_rows(void);
 
-void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
+void settings_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_window_frame_window_t win;
@@ -837,14 +837,14 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         arrange_at(&rs, node->rect, &win) != 0)
         return;
     if (g.skin != 0)
-        rmgui_window_frame_paint_shadow(&g.fb, &rs, &win, node->clip);
+        showcase_rmgui_window_frame_paint_shadow(target, prepare, &rs, &win, node->clip);
     /* The window is opaque: the page does not show through its content. */
-    if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+    if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
                          rs.states, win.content, node->clip,
                          rs.skin_origin_x, rs.skin_origin_y) != 1)
-        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(win.content, node->clip),
+        showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(win.content, node->clip),
                              backdrop(&g.style));
-    SHOW(rmgui_window_frame_paint)(&g.fb, &g.font, &rs, &win, node->clip, TITLE,
+    ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, &win, node->clip, TITLE,
                                    g.skin != 0 ? &s.chrome : NULL);
     if (s.minimized)
         return;
@@ -864,7 +864,7 @@ void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
     shown_line_printf(&line, " min=%dx%d rows=%d", min.w, min.h, tab_rows());
     {
         insets_t in = content_insets(&win);
-        shown_line_paint(&line, win.content, node->clip, win.frame.x + in.l,
+        shown_line_paint(target, prepare, &line, win.content, node->clip, win.frame.x + in.l,
                          win.frame.y + in.t, g.style.colors.text_muted);
     }
 }

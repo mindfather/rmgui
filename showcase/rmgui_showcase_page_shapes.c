@@ -199,13 +199,13 @@ static int build_shapes_topic(int parent)
     return build_shapes((int)body_index);
 }
 
-static void text(rmgui_rect_t r, rmgui_rect_t clip, int y, const char *label, rmgui_color_t color)
+static void text(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, int y, const char *label, rmgui_color_t color)
 {
-    rmgui_paint_text(&g.fb, &g.font, r, clip, r.x, y, label, strlen(label), body_px(), color);
+    showcase_rmgui_paint_text(target, prepare, &g.font, r, clip, r.x, y, label, strlen(label), body_px(), color);
 }
 
 /* Both the raster and the receipt use the kernel query, never a mask verdict. */
-static void hit_map(int cell, const rmgui_layout_snapshot_node_t *map, int paint)
+static void hit_map(rmgui_target_t *target, int prepare, int cell, const rmgui_layout_snapshot_node_t *map, int paint)
 {
     const rmgui_layout_snapshot_node_t *face = rmgui_layout_snapshot_node(&g.kernel, sh.nodes[cell]);
     char hits[GRID_CELLS + 1], mask[GRID_CELLS + 1], contains[GRID_CELLS + 1];
@@ -226,7 +226,7 @@ static void hit_map(int cell, const rmgui_layout_snapshot_node_t *map, int paint
             if (paint) {
                 rmgui_rect_t dot = {map->rect.x + col * dpx(20), map->rect.y + dpx(50) + row * dpx(16),
                                     dpx(17), dpx(13)};
-                rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(dot, map->clip),
+                showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(dot, map->clip),
                     verdict ? g.style.colors.accent : g.style.colors.border);
             }
         }
@@ -241,13 +241,13 @@ static void hit_map(int cell, const rmgui_layout_snapshot_node_t *map, int paint
     if (paint) {
         char line[80];
         (void)snprintf(line, sizeof line, "activations: %u", sh.counters[cell]);
-        text(map->rect, map->clip, map->rect.y, line, g.style.colors.text);
+        text(target, prepare, map->rect, map->clip, map->rect.y, line, g.style.colors.text);
         (void)snprintf(line, sizeof line, "%s hits", sh.rect_hits ? "rectangle" : "shape");
-        text(map->rect, map->clip, map->rect.y + dpx(24), line, g.style.colors.text_muted);
+        text(target, prepare, map->rect, map->clip, map->rect.y + dpx(24), line, g.style.colors.text_muted);
     }
 }
 
-static void paint_shapes(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_shapes(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
     rmgui_rect_t r = node->rect;
@@ -255,39 +255,39 @@ static void paint_shapes(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (!node->visible)
         return;
     if (cell == CELL_VIEWPORT) {
-        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, sh.viewport_scroll),
+        paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, sh.viewport_scroll),
                              node->clip, &g.style);
         return;
     }
     if (cell >= CELL_MAP && cell < CELL_MAP + SHAPES) {
-        hit_map(cell - CELL_MAP, node, 1);
+        hit_map(target, prepare, cell - CELL_MAP, node, 1);
         return;
     }
     if (cell < 0 || cell > CELL_DISABLED ||
         resolve(RMGUI_STYLE_CLASS_BUTTON, sh.buttons[cell].states, &rs) != 0)
         return;
     if (cell >= SHAPES) {
-        rmgui_button_paint(&g.fb, &g.font, &rs, r, node->clip,
+        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, r, node->clip,
             cell == CELL_MODE ? (sh.rect_hits ? "rect hits" : "shape hits") :
                                (sh.disabled ? "Enable shapes" : "Disable shapes"));
         return;
     }
-    SHOW(rmgui_mask_fill)(&g.fb, r, node->clip, &sh.masks[cell], rs.border);
+    ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, r, node->clip, &sh.masks[cell], rs.border);
     r = inset(r, dpx(2));
     if (cell == 1 || cell == 3) {
         rmgui_rect_t src = {0, 0, r.w, r.h};
         rmgui_fb_clear(&sh.scratch, (rmgui_color_t){0,0,0,0});
         rmgui_button_paint(&sh.scratch, &g.font, &rs, src, src, NAMES[cell]);
-        SHOW(rmgui_fb_blit_shaped)(&g.fb, &sh.scratch, src, r, node->clip,
+        ((void)SHOW(rmgui_fb_blit_shaped), showcase_rmgui_fb_blit_shaped)(target, prepare, &sh.scratch, src, r, node->clip,
                                   &sh.masks[cell], (rmgui_color_t){255,255,255,255});
     } else {
         int width = rmgui_font_measure(&g.font, NAMES[cell], strlen(NAMES[cell]), body_px());
         int height = rmgui_font_line_height(body_px());
         rmgui_rect_t label = {r.x + (r.w - width) / 2, r.y + (r.h - height) / 2, width, height};
-        SHOW(rmgui_mask_fill)(&g.fb, r, node->clip, &sh.masks[cell], rs.background);
+        ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, r, node->clip, &sh.masks[cell], rs.background);
         if (sh.disabled)
-            SHOW(rmgui_mask_fill)(&g.fb, r, node->clip, &sh.masks[cell], rs.overlay_disabled);
-        text(label, node->clip, label.y, NAMES[cell], sh.disabled ? rs.text_disabled : rs.text);
+            ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, r, node->clip, &sh.masks[cell], rs.overlay_disabled);
+        text(target, prepare, label, node->clip, label.y, NAMES[cell], sh.disabled ? rs.text_disabled : rs.text);
     }
 }
 
@@ -344,11 +344,15 @@ static int event_shapes(size_t index, int cell, const rmgui_input_t *in)
 
 static int hotspots_shapes(void)
 {
+    rmgui_target_t cpu_target = rmgui_target_cpu(&g.fb);
+    rmgui_target_t *target = &cpu_target;
+    int prepare = 0;
+
     int i;
     for (i = 0; i < SHAPES; ++i) {
         if (push_hotspot("shape", NAMES[i], g.page, node_rect(sh.nodes[i])) != 0)
             return -1;
-        hit_map(i, NULL, 0);
+        hit_map(target, prepare, i, NULL, 0);
     }
     if (push_hotspot("hit-mode", "hit-mode", g.page, node_rect(sh.nodes[CELL_MODE])) != 0 ||
         push_hotspot("shape-disabled", "shape-disabled", g.page, node_rect(sh.nodes[CELL_DISABLED])) != 0 ||

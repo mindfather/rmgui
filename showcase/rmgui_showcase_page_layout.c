@@ -642,8 +642,11 @@ static void layout_leave(void)
 
 /* The test pattern resampled into `image`, only where `clip` shows it:
  * nearest-neighbour, the pattern's corners on the rect's corners. */
-static void paint_pattern_into(rmgui_rect_t image, rmgui_rect_t clip)
+static void paint_pattern_into(rmgui_target_t *target, int prepare, rmgui_rect_t image, rmgui_rect_t clip)
 {
+    if (prepare) return;
+    (void)target;
+
     rmgui_rect_t visible = rmgui_rect_intersect(
         rmgui_rect_intersect(image, clip),
         (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
@@ -655,11 +658,10 @@ static void paint_pattern_into(rmgui_rect_t image, rmgui_rect_t clip)
         int sy = (int)((int64_t)(y - image.y) * g.pattern.height / image.h);
         for (x = visible.x; x < visible.x + visible.w; ++x) {
             int sx = (int)((int64_t)(x - image.x) * g.pattern.width / image.w);
-            memcpy(&g.fb.pixels[((size_t)y * (size_t)g.fb.width + (size_t)x) *
-                                RMGUI_FB_BYTES_PER_PIXEL],
-                   &g.pattern.pixels[((size_t)sy * (size_t)g.pattern.width +
-                                      (size_t)sx) * RMGUI_FB_BYTES_PER_PIXEL],
-                   RMGUI_FB_BYTES_PER_PIXEL);
+            const unsigned char *p = &g.pattern.pixels[
+                ((size_t)sy * (size_t)g.pattern.width + (size_t)sx) * RMGUI_FB_BYTES_PER_PIXEL];
+            showcase_rmgui_fb_fill_rect(target, prepare, (rmgui_rect_t){x, y, 1, 1},
+                (rmgui_color_t){p[0], p[1], p[2], p[3]});
         }
     }
 }
@@ -669,7 +671,7 @@ static void paint_pattern_into(rmgui_rect_t image, rmgui_rect_t clip)
  * whole-number scale stays nearest-neighbour. CONTAIN and COVER composite
  * the pattern inside the visible artwork (image_rect within image_clip)
  * rounded by the node's corner_radius. */
-static void paint_image(const rmgui_layout_snapshot_node_t *node, int fit)
+static void paint_image(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int fit)
 {
     const rmgui_rect_t source = {0, 0, g.pattern.width, g.pattern.height};
     const rmgui_color_t untinted = {255, 255, 255, 255};
@@ -677,34 +679,34 @@ static void paint_image(const rmgui_layout_snapshot_node_t *node, int fit)
 
     switch (IMAGE_FITS[fit]) {
     case RMGUI_LAYOUT_IMAGE_FIT_INTEGER_SCALE:
-        paint_pattern_into(node->image_rect, clip);
+        paint_pattern_into(target, prepare, node->image_rect, clip);
         break;
     case RMGUI_LAYOUT_IMAGE_FIT_STRETCH:
-        SHOW(rmgui_fb_blit_filtered)(&g.fb, &g.pattern, source, node->image_rect, clip);
+        ((void)SHOW(rmgui_fb_blit_filtered), showcase_rmgui_fb_blit_filtered)(target, prepare, &g.pattern, source, node->image_rect, clip);
         break;
     case RMGUI_LAYOUT_IMAGE_FIT_CONTAIN:
     case RMGUI_LAYOUT_IMAGE_FIT_COVER:
-        SHOW(rmgui_fb_blit_masked)(&g.fb, &g.pattern, source, node->image_rect, node->clip,
+        ((void)SHOW(rmgui_fb_blit_masked), showcase_rmgui_fb_blit_masked)(target, prepare, &g.pattern, source, node->image_rect, node->clip,
                                    rmgui_rect_intersect(node->image_rect, node->image_clip),
                                    node->corner_radius, untinted);
         break;
     }
 }
 
-static void paint_lines(const rmgui_layout_snapshot_node_t *node,
+static void paint_lines(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                         char lines[][RMGUI_SHOWCASE_LINE_CAP], int count)
 {
     int line_h = rmgui_font_line_height(body_px());
     int i;
     for (i = 0; i < count; ++i)
-        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
+        showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip,
                          node->rect.x + dpx(BOX_PAD),
                          node->rect.y + dpx(BOX_PAD) + i * line_h, lines[i],
                          strlen(lines[i]), body_px(),
                          i == 0 ? g.style.colors.text : g.style.colors.text_muted);
 }
 
-static void paint_assert(const rmgui_layout_snapshot_node_t *node)
+static void paint_assert(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char lines[3][RMGUI_SHOWCASE_LINE_CAP];
     (void)snprintf(lines[0], sizeof lines[0], "%d px wide: %d", dpx(PROBE_WIDE_W),
@@ -715,7 +717,7 @@ static void paint_assert(const rmgui_layout_snapshot_node_t *node)
                    (unsigned long long)page.probe_generation_after,
                    page.probe_generation_after == page.probe_generation ? "kept"
                                                                         : "moved");
-    paint_lines(node, lines, 3);
+    paint_lines(target, prepare, node, lines, 3);
 }
 
 static rmgui_rect_t published_rect(size_t index)
@@ -727,7 +729,7 @@ static rmgui_rect_t published_rect(size_t index)
 }
 
 /* The query API over the page's own kernel, as of this frame. */
-static void paint_api(const rmgui_layout_snapshot_node_t *node)
+static void paint_api(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char lines[API_LINES][RMGUI_SHOWCASE_LINE_CAP];
     const rmgui_layout_snapshot_t *snapshot = SHOW(rmgui_layout_snapshot)(&g.kernel);
@@ -780,17 +782,17 @@ static void paint_api(const rmgui_layout_snapshot_node_t *node)
                    "bounds: max_w %d -> box %dx%d; max_h %d -> box %dx%d",
                    dpx(BOUND_MAX_W), bound[0].w, bound[0].h, dpx(BOUND_MAX_H),
                    bound[1].w, bound[1].h);
-    paint_lines(node, lines, API_LINES);
+    paint_lines(target, prepare, node, lines, API_LINES);
 }
 
-static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void layout_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                          int cell)
 {
     rmgui_style_resolved_t rs;
     rmgui_layout_node_t held;
 
     if (cell == CELL_VIEWPORT) {
-        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, page.viewport_scroll),
+        paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, page.viewport_scroll),
                              node->clip, &g.style);
         return;
     }
@@ -799,35 +801,35 @@ static void layout_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
             return;
         rs.padding_x = dpx(DEMO_BUTTON_PAD_X);
         rs.padding_y = dpx(DEMO_BUTTON_PAD_Y);
-        rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
                            node_declared(index).text);
         return;
     }
     if (cell >= CELL_SCROLL_TEXT && cell < CELL_SCROLL_TEXT + 3) {
-        rmgui_paint_paragraph(&g.fb, &g.font, node, node_declared(index).text,
+        showcase_rmgui_paint_paragraph(target, prepare, &g.font, node, node_declared(index).text,
                               body_px(), g.style.colors.text);
         return;
     }
     if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     if (cell >= CELL_SCROLL && cell < CELL_SCROLL + 3) {
-        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel,
+        paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel,
                                                        page.scrolls[cell - CELL_SCROLL]),
                              node->clip, &g.style);
     } else if (cell >= CELL_IMAGE && cell < CELL_IMAGE + 4) {
-        paint_image(node, cell - CELL_IMAGE);
+        paint_image(target, prepare, node, cell - CELL_IMAGE);
     } else if (cell >= CELL_GRID && cell < CELL_GRID + 4) {
         char lines[1][RMGUI_SHOWCASE_LINE_CAP];
         (void)snprintf(lines[0], sizeof lines[0], "%d px", node->rect.w);
-        paint_lines(node, lines, 1);
+        paint_lines(target, prepare, node, lines, 1);
     } else if (cell == CELL_ASSERT) {
-        paint_assert(node);
+        paint_assert(target, prepare, node);
     } else if (cell == CELL_API) {
-        paint_api(node);
+        paint_api(target, prepare, node);
     } else {
         held = node_declared(index);
-        rmgui_paint_paragraph(&g.fb, &g.font, node, held.text != NULL ? held.text : "",
+        showcase_rmgui_paint_paragraph(target, prepare, &g.font, node, held.text != NULL ? held.text : "",
                               body_px(), g.style.colors.text);
     }
 }

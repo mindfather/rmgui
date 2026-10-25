@@ -595,33 +595,33 @@ static const rmgui_layout_snapshot_node_t *published(int cell)
     return node != NULL && node->visible ? node : NULL;
 }
 
-static void fill_clipped(rmgui_rect_t rect, rmgui_rect_t clip, rmgui_color_t color)
+static void fill_clipped(rmgui_target_t *target, int prepare, rmgui_rect_t rect, rmgui_rect_t clip, rmgui_color_t color)
 {
     rmgui_rect_t r = rmgui_rect_intersect(rect, clip);
     if (r.w > 0 && r.h > 0)
-        rmgui_draw_fill_rect(&g.fb, r, color);
+        showcase_rmgui_draw_fill_rect(target, prepare, r, color);
 }
 
-static void outline(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
+static void outline(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
 {
-    fill_clipped((rmgui_rect_t){r.x, r.y, r.w, 1}, clip, color);
-    fill_clipped((rmgui_rect_t){r.x, r.y + r.h - 1, r.w, 1}, clip, color);
-    fill_clipped((rmgui_rect_t){r.x, r.y, 1, r.h}, clip, color);
-    fill_clipped((rmgui_rect_t){r.x + r.w - 1, r.y, 1, r.h}, clip, color);
+    fill_clipped(target, prepare, (rmgui_rect_t){r.x, r.y, r.w, 1}, clip, color);
+    fill_clipped(target, prepare, (rmgui_rect_t){r.x, r.y + r.h - 1, r.w, 1}, clip, color);
+    fill_clipped(target, prepare, (rmgui_rect_t){r.x, r.y, 1, r.h}, clip, color);
+    fill_clipped(target, prepare, (rmgui_rect_t){r.x + r.w - 1, r.y, 1, r.h}, clip, color);
 }
 
-static void paint_checker(rmgui_rect_t rect, rmgui_rect_t clip)
+static void paint_checker(rmgui_target_t *target, int prepare, rmgui_rect_t rect, rmgui_rect_t clip)
 {
     const int square = dpx(8);
     rmgui_color_t light = rmgui_draw_blend(g.style.colors.panel, (rmgui_color_t){255, 255, 255, 36});
     int x, y;
 
-    fill_clipped(rect, clip, g.style.colors.panel);
+    fill_clipped(target, prepare, rect, clip, g.style.colors.panel);
     for (y = 0; y * square < rect.h; ++y)
         for (x = 0; x * square < rect.w; ++x) {
             if ((x + y) % 2 == 0)
                 continue;
-            fill_clipped((rmgui_rect_t){rect.x + x * square, rect.y + y * square,
+            fill_clipped(target, prepare, (rmgui_rect_t){rect.x + x * square, rect.y + y * square,
                                         x * square + square > rect.w ? rect.w - x * square : square,
                                         y * square + square > rect.h ? rect.h - y * square : square},
                          clip, light);
@@ -630,38 +630,38 @@ static void paint_checker(rmgui_rect_t rect, rmgui_rect_t clip)
 
 /* An IMAGE cell: the backdrop, the picture by rmgui_image_paint, then the
  * outline of the rect the kernel placed it in. */
-static void paint_picture(const rmgui_layout_snapshot_node_t *node, const rmgui_fb_t *source,
+static void paint_picture(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, const rmgui_fb_t *source,
                           rmgui_color_t tint, int checker)
 {
-    int skinned = showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    int skinned = showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                                        RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                        node->rect, node->clip) == 1;
     if (checker)
-        paint_checker(node->rect, node->clip);
+        paint_checker(target, prepare, node->rect, node->clip);
     else if (!skinned)
-        fill_clipped(node->rect, node->clip, g.style.colors.panel);
-    SHOW(rmgui_image_paint)(&g.fb, source, node, node->clip, tint);
+        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.panel);
+    ((void)SHOW(rmgui_image_paint), showcase_rmgui_image_paint)(target, prepare, source, node, node->clip, tint);
     if (!skinned)
-        outline(node->rect, node->clip, g.style.colors.border);
-    outline(node->image_rect, node->image_clip, g.style.colors.border_strong);
+        outline(target, prepare, node->rect, node->clip, g.style.colors.border);
+    outline(target, prepare, node->image_rect, node->image_clip, g.style.colors.border_strong);
 }
 
-static void paint_line(const rmgui_layout_snapshot_node_t *node, int line, const char *text,
+static void paint_line(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int line, const char *text,
                        int dim)
 {
     int line_h = rmgui_font_line_height(body_px());
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(INFO_PAD),
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x + dpx(INFO_PAD),
                      node->rect.y + dpx(INFO_PAD) + line * line_h, text, strlen(text), body_px(),
                      dim ? g.style.colors.text_muted : g.style.colors.text);
 }
 
-static void paint_info_box(const rmgui_layout_snapshot_node_t *node)
+static void paint_info_box(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) != 1) {
-        fill_clipped(node->rect, node->clip, g.style.colors.panel);
-        outline(node->rect, node->clip, g.style.colors.border);
+        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.panel);
+        outline(target, prepare, node->rect, node->clip, g.style.colors.border);
     }
 }
 
@@ -680,14 +680,14 @@ static void fit_line(char *out, size_t cap, int fit)
                    node->image_rect.h, node->image_scale, node->corner_radius);
 }
 
-static void paint_fit_info(const rmgui_layout_snapshot_node_t *node)
+static void paint_fit_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char line[LINE_CAP];
     int i;
-    paint_info_box(node);
+    paint_info_box(target, prepare, node);
     for (i = 0; i < FITS; ++i) {
         fit_line(line, sizeof line, i);
-        paint_line(node, i, line, 0);
+        paint_line(target, prepare, node, i, line, 0);
     }
 }
 
@@ -704,13 +704,13 @@ static void hit_probe(int cell, int *corner, int *centre)
                                     node->rect.y + node->rect.h / 2);
 }
 
-static void paint_icon_info(const rmgui_layout_snapshot_node_t *node)
+static void paint_icon_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char line[LINE_CAP];
     int corner, centre;
     int i, used = 0;
 
-    paint_info_box(node);
+    paint_info_box(target, prepare, node);
     line[0] = '\0';
     for (i = 0; i < ICONS; ++i) {
         hit_probe(CELL_ICON + i, &corner, &centre);
@@ -719,17 +719,17 @@ static void paint_icon_info(const rmgui_layout_snapshot_node_t *node)
                                                   : i == ICON_SHAPED   ? "shaped" : "tinted",
                          corner, centre);
     }
-    paint_line(node, 0, "hit test, corner/centre (rmgui_layout_contains):", 1);
-    paint_line(node, 1, line, 0);
+    paint_line(target, prepare, node, 0, "hit test, corner/centre (rmgui_layout_contains):", 1);
+    paint_line(target, prepare, node, 1, line, 0);
 }
 
-static void paint_asset_info(const rmgui_layout_snapshot_node_t *node)
+static void paint_asset_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     const rmgui_fb_t *decoded[ASSETS] = {&im.photo, &im.icon, &im.sheet};
     char line[LINE_CAP];
     int i;
 
-    paint_info_box(node);
+    paint_info_box(target, prepare, node);
     for (i = 0; i < ASSETS; ++i) {
         if (i == 2)
             (void)snprintf(line, sizeof line, "%s %dx%d; %d frames %dx%d",
@@ -739,35 +739,35 @@ static void paint_asset_info(const rmgui_layout_snapshot_node_t *node)
             (void)snprintf(line, sizeof line, "%s  %zu B -> %dx%d %s", ASSET_NAMES[i],
                            ASSET_FILES[i]->length, decoded[i]->width, decoded[i]->height,
                            i == 0 ? "opaque" : "RGBA");
-        paint_line(node, i, line, 0);
+        paint_line(target, prepare, node, i, line, 0);
     }
     (void)snprintf(line, sizeof line, "caps %d px a side, %d px in all", RMGUI_IMAGE_MAX_DIMENSION,
                    RMGUI_IMAGE_MAX_PIXELS);
-    paint_line(node, 3, line, 1);
+    paint_line(target, prepare, node, 3, line, 1);
 }
 
-static void paint_corrupt_info(const rmgui_layout_snapshot_node_t *node)
+static void paint_corrupt_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char line[LINE_CAP];
 
-    paint_info_box(node);
+    paint_info_box(target, prepare, node);
     if (!im.last.made) {
-        paint_line(node, 0, "No damaged copy decoded yet.", 1);
+        paint_line(target, prepare, node, 0, "No damaged copy decoded yet.", 1);
         (void)snprintf(line, sizeof line, "The photo shown stays %dx%d (fnv %08x).",
                        im.photo.width, im.photo.height, (unsigned)im.photo_fnv);
-        paint_line(node, 2, line, 1);
+        paint_line(target, prepare, node, 2, line, 1);
         return;
     }
     (void)snprintf(line, sizeof line, "%s, %s: %zu bytes", ASSET_NAMES[im.last.asset],
                    DAMAGE_NAMES[im.last.damage], im.last.bytes);
-    paint_line(node, 0, line, 0);
+    paint_line(target, prepare, node, 0, line, 0);
     (void)snprintf(line, sizeof line, "decode returned %d; destination %s",
                    im.last.status, im.last.untouched ? "untouched" : "OVERWRITTEN");
-    paint_line(node, 1, line, 0);
+    paint_line(target, prepare, node, 1, line, 0);
     (void)snprintf(line, sizeof line, "the shown photo %s: %dx%d fnv %08x",
                    im.last.intact ? "is intact" : "CHANGED", im.photo.width, im.photo.height,
                    (unsigned)im.photo_fnv);
-    paint_line(node, 2, line, 1);
+    paint_line(target, prepare, node, 2, line, 1);
 }
 
 static const char *state_text(unsigned states, char *out, size_t cap)
@@ -796,25 +796,25 @@ static unsigned button_frame(void)
     return SHOW(rmgui_image_button_frame)(im.buttons[CELL_IBUTTON].states, FRAMES);
 }
 
-static void paint_button_info(const rmgui_layout_snapshot_node_t *node)
+static void paint_button_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char line[LINE_CAP], states[48];
     rmgui_size_t natural = rmgui_image_button_measure(&im.sheet, FRAMES);
 
-    paint_info_box(node);
+    paint_info_box(target, prepare, node);
     (void)snprintf(line, sizeof line, "measure %dx%d, %d frames, hit mask %dx%d from REST alpha",
                    natural.w, natural.h, FRAMES, im.button_mask.width, im.button_mask.height);
-    paint_line(node, 0, line, 0);
+    paint_line(target, prepare, node, 0, line, 0);
     (void)snprintf(line, sizeof line, "states %s -> frame %u %s",
                    state_text(im.buttons[CELL_IBUTTON].states, states, sizeof states),
                    button_frame(), FRAME_NAMES[button_frame()]);
-    paint_line(node, 1, line, 0);
+    paint_line(target, prepare, node, 1, line, 0);
     (void)snprintf(line, sizeof line, "activations %d", im.activations);
-    paint_line(node, 2, line, 0);
-    paint_line(node, 3, "A press in a transparent corner reaches nothing.", 1);
+    paint_line(target, prepare, node, 2, line, 0);
+    paint_line(target, prepare, node, 3, "A press in a transparent corner reaches nothing.", 1);
 }
 
-static void paint_button_cell(const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_button_cell(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
     rmgui_style_states_t states = im.buttons[cell].states;
@@ -822,14 +822,14 @@ static void paint_button_cell(const rmgui_layout_snapshot_node_t *node, int cell
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) != 0)
         return;
     if (cell == CELL_IBUTTON)
-        SHOW(rmgui_image_button_paint)(&g.fb, &im.sheet, FRAMES, &rs, node->rect, node->clip, states);
+        ((void)SHOW(rmgui_image_button_paint), showcase_rmgui_image_button_paint)(target, prepare, &im.sheet, FRAMES, &rs, node->rect, node->clip, states);
     else
-        rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, button_label(cell));
+        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, button_label(cell));
 }
 
 /* The four frames at a fraction of their size, each drawn for the state it
  * belongs to; the one the live button shows is outlined. */
-static void paint_frames(const rmgui_layout_snapshot_node_t *node)
+static void paint_frames(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     static const rmgui_style_states_t STATES[FRAMES] = {
         RMGUI_STYLE_STATE_NORMAL, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED,
@@ -843,70 +843,70 @@ static void paint_frames(const rmgui_layout_snapshot_node_t *node)
     for (i = 0; i < FRAMES; ++i) {
         rmgui_rect_t r = {node->rect.x + (int)i * (dpx(MINI_FRAME) + dpx(4)), node->rect.y,
                           dpx(MINI_FRAME), dpx(MINI_FRAME)};
-        fill_clipped(r, node->clip, g.style.colors.panel);
-        rmgui_image_button_paint(&g.fb, &im.sheet, FRAMES, &rs, r, node->clip, STATES[i]);
-        outline(r, node->clip,
+        fill_clipped(target, prepare, r, node->clip, g.style.colors.panel);
+        showcase_rmgui_image_button_paint(target, prepare, &im.sheet, FRAMES, &rs, r, node->clip, STATES[i]);
+        outline(target, prepare, r, node->clip,
                 i == active ? g.style.colors.accent : g.style.colors.border);
     }
 }
 
-static void paint_mask(const rmgui_layout_snapshot_node_t *node)
+static void paint_mask(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
-    int skinned = showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    int skinned = showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                                        RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                        node->rect, node->clip) == 1;
     if (!skinned)
-        fill_clipped(node->rect, node->clip, g.style.colors.panel);
-    SHOW(rmgui_mask_fill)(&g.fb, node->rect, node->clip, &im.button_mask, g.style.colors.text);
+        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.panel);
+    ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, node->rect, node->clip, &im.button_mask, g.style.colors.text);
     if (!skinned)
-        outline(node->rect, node->clip, g.style.colors.border);
+        outline(target, prepare, node->rect, node->clip, g.style.colors.border);
 }
 
-static void paint_cell(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_cell(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
     if (is_button(cell)) {
-        paint_button_cell(node, cell);
+        paint_button_cell(target, prepare, node, cell);
         return;
     }
     if (cell >= CELL_FIT && cell < CELL_FIT + FITS) {
-        paint_picture(node, &im.thumb, UNTINTED, 0);
+        paint_picture(target, prepare, node, &im.thumb, UNTINTED, 0);
         return;
     }
     if (cell >= CELL_ICON && cell < CELL_ICON + ICONS) {
-        paint_picture(node, &im.icon, cell == CELL_ICON + ICON_TINTED ? ICON_TINT : UNTINTED, 1);
+        paint_picture(target, prepare, node, &im.icon, cell == CELL_ICON + ICON_TINTED ? ICON_TINT : UNTINTED, 1);
         return;
     }
     if (cell >= CELL_ASSET && cell < CELL_ASSET + ASSETS) {
         const rmgui_fb_t *source[ASSETS] = {&im.photo, &im.icon, &im.sheet};
-        paint_picture(node, source[cell - CELL_ASSET], UNTINTED, cell != CELL_ASSET);
+        paint_picture(target, prepare, node, source[cell - CELL_ASSET], UNTINTED, cell != CELL_ASSET);
         return;
     }
     switch (cell) {
     case CELL_VIEWPORT:
-        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, im.viewport_scroll),
+        paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, im.viewport_scroll),
                              node->clip, &g.style);
         break;
     case CELL_FIT_INFO:
-        paint_fit_info(node);
+        paint_fit_info(target, prepare, node);
         break;
     case CELL_ICON_INFO:
-        paint_icon_info(node);
+        paint_icon_info(target, prepare, node);
         break;
     case CELL_ASSET_INFO:
-        paint_asset_info(node);
+        paint_asset_info(target, prepare, node);
         break;
     case CELL_CORRUPT_INFO:
-        paint_corrupt_info(node);
+        paint_corrupt_info(target, prepare, node);
         break;
     case CELL_IBUTTON_INFO:
-        paint_button_info(node);
+        paint_button_info(target, prepare, node);
         break;
     case CELL_IMASK:
-        paint_mask(node);
+        paint_mask(target, prepare, node);
         break;
     case CELL_FRAMES:
-        paint_frames(node);
+        paint_frames(target, prepare, node);
         break;
     default:
         break;

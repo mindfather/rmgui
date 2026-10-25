@@ -36,7 +36,7 @@ typedef struct {
 /* Append focusable, wrapping view controls under parent; 0 or -1. */
 int topic_views_build(topic_views_t *views, int parent);
 /* Paint a selector cell, clipped to node. Non-selector cells do nothing. */
-void topic_views_paint(topic_views_t *views, const rmgui_layout_snapshot_node_t *node, int cell);
+void topic_views_paint(rmgui_target_t *target, int prepare, topic_views_t *views, const rmgui_layout_snapshot_node_t *node, int cell);
 /* Process a selector event. Returns the button's consumption result, or 0
  * for a non-selector, unbuilt cell or NULL event. Unhandled events remain
  * available to the host; callers must not forward selector cells to children.

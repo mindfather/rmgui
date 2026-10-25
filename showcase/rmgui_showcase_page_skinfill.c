@@ -128,7 +128,7 @@ static int skin_build(int parent)
     return 0;
 }
 
-static void skin_paint(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void skin_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_rect_t box, clip;
     rmgui_nine_patch_t patch = {{5,5,5,5},0,0,0};
@@ -139,10 +139,10 @@ static void skin_paint(size_t index, const rmgui_layout_snapshot_node_t *node, i
         rmgui_style_resolved_t rs;
         if (resolve(RMGUI_STYLE_CLASS_SCROLLBAR, RMGUI_STYLE_STATE_NORMAL, &rs) == 0 &&
             rs.skin != NULL)
-            rmgui_scroll_paint_styled(&g.fb, rmgui_layout_scroll_state(&g.kernel, sk.scroll),
+            showcase_rmgui_scroll_paint_styled(target, prepare, rmgui_layout_scroll_state(&g.kernel, sk.scroll),
                                       node->clip, &rs);
         else
-            rmgui_scroll_paint(&g.fb,rmgui_layout_scroll_state(&g.kernel,sk.scroll),node->clip);
+            showcase_rmgui_scroll_paint(target, prepare,rmgui_layout_scroll_state(&g.kernel,sk.scroll),node->clip);
         return;
     }
     if (cell < 0 || cell >= SKIN_CELLS || !sk.entered)
@@ -150,40 +150,45 @@ static void skin_paint(size_t index, const rmgui_layout_snapshot_node_t *node, i
     clip = rmgui_rect_intersect(node->rect, node->clip);
     box = (rmgui_rect_t){node->rect.x+dpx(6),node->rect.y+dpx(6),
                          node->rect.w-dpx(12),dpx(100)};
-    rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(box, clip), g.style.colors.border);
+    showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(box, clip), g.style.colors.border);
     rmgui_fb_t *sheet = &sk.sheets[cell];
     rmgui_rect_t src = {0,0,sheet->width,sheet->height};
     if (cell == 0) {
         box.w = box.w * (int)(50 + (g.clock_ms / 700 % 4) * 15) / 100;
         box.h = dpx(48 + (int)(g.clock_ms / 700 % 4) * 12);
-        result = SHOW(rmgui_draw_nine_patch)(&g.fb,clip,box,sheet,src,&patch,g.scale_percent,WHITE);
+        result = ((void)SHOW(rmgui_draw_nine_patch), showcase_rmgui_draw_nine_patch)(target, prepare,clip,box,sheet,src,&patch,g.scale_percent,WHITE);
     } else if (cell == 1) {
         patch.insets = (rmgui_nine_insets_t){3,0,3,0};
         box.h = dpx(36);
-        result = SHOW(rmgui_draw_nine_patch)(&g.fb,clip,box,sheet,src,&patch,g.scale_percent,WHITE);
+        result = ((void)SHOW(rmgui_draw_nine_patch), showcase_rmgui_draw_nine_patch)(target, prepare,clip,box,sheet,src,&patch,g.scale_percent,WHITE);
     } else if (cell == 3) {
         patch.insets = (rmgui_nine_insets_t){2,2,2,2};
         patch.tile_edges = 1;
         patch.skip_center = 1;
-        result = SHOW(rmgui_draw_tile)(&g.fb,clip,box,sheet,src,0,0,g.scale_percent,WHITE);
+        result = ((void)SHOW(rmgui_draw_tile), showcase_rmgui_draw_tile)(target, prepare,clip,box,sheet,src,0,0,g.scale_percent,WHITE);
         if (result == 0)
-            result = SHOW(rmgui_draw_nine_patch)(&g.fb,clip,box,sheet,src,&patch,g.scale_percent,
+            result = ((void)SHOW(rmgui_draw_nine_patch), showcase_rmgui_draw_nine_patch)(target, prepare,clip,box,sheet,src,&patch,g.scale_percent,
                                                 (rmgui_color_t){220,244,255,255});
     } else {
         if (cell == 4) origin = dpx((int)(g.clock_ms / 80 % 16));
-        result = SHOW(rmgui_draw_tile)(&g.fb,clip,box,sheet,src,origin,0,g.scale_percent,WHITE);
+        result = ((void)SHOW(rmgui_draw_tile), showcase_rmgui_draw_tile)(target, prepare,clip,box,sheet,src,origin,0,g.scale_percent,WHITE);
     }
     int x = box.x + box.w / 2, y = box.y + box.h / 2;
     unsigned r = 0, green = 0, b = 0;
     if (x >= 0 && y >= 0 && x < g.fb.width && y < g.fb.height &&
         x >= clip.x && y >= clip.y && (int64_t)x < (int64_t)clip.x + clip.w &&
         (int64_t)y < (int64_t)clip.y + clip.h) {
+        if (prepare) return;
+        if (target->kind != RMGUI_TARGET_CPU) {
+            rmgui_target_refuse(target, "showcase.skin_pixel.readback");
+            return;
+        }
         const uint8_t *p = skin_pixel(&g.fb,x,y);
         r = p[0]; green = p[1]; b = p[2];
     }
     (void)snprintf(readout,sizeof readout,"%d%% w=%d x=%d #%02x%02x%02x rc=%d",
         g.scale_percent,box.w,origin,r,green,b,result);
-    rmgui_paint_text(&g.fb,&g.font,node->rect,clip,node->rect.x+dpx(4),
+    showcase_rmgui_paint_text(target, prepare,&g.font,node->rect,clip,node->rect.x+dpx(4),
                      node->rect.y+dpx(116),readout,strlen(readout),body_px(),g.style.colors.text_muted);
 }
 

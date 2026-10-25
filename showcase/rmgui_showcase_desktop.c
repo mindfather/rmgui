@@ -1060,15 +1060,15 @@ static rmgui_color_t palette(const uint8_t rgba[4])
     return color;
 }
 
-static void fill(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
+static void fill(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
 {
     rmgui_rect_t part = rmgui_rect_intersect(r, clip);
     if (part.w > 0 && part.h > 0)
-        rmgui_draw_fill_rect(&g.fb, part, color);
+        showcase_rmgui_draw_fill_rect(target, prepare, part, color);
 }
 
 /* A one-pixel bevel: `tl` on the top and left edges, `br` on the others. */
-static void bevel(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t tl,
+static void bevel(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t tl,
                   rmgui_color_t br)
 {
     rmgui_rect_t top = {r.x, r.y, r.w, 1};
@@ -1077,32 +1077,32 @@ static void bevel(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t tl,
     rmgui_rect_t right = {r.x + r.w - 1, r.y, 1, r.h};
     if (r.w <= 0 || r.h <= 0)
         return;
-    fill(top, clip, tl);
-    fill(left, clip, tl);
-    fill(bottom, clip, br);
-    fill(right, clip, br);
+    fill(target, prepare, top, clip, tl);
+    fill(target, prepare, left, clip, tl);
+    fill(target, prepare, bottom, clip, br);
+    fill(target, prepare, right, clip, br);
 }
 
 /* A shape the primitives cannot clip is drawn only when wholly inside. */
-static void rounded(rmgui_rect_t r, int radius, rmgui_rect_t clip,
+static void rounded(rmgui_target_t *target, int prepare, rmgui_rect_t r, int radius, rmgui_rect_t clip,
                     rmgui_color_t color)
 {
     if (rect_inside(r, clip))
-        rmgui_draw_fill_rounded(&g.fb, r, radius, color);
+        showcase_rmgui_draw_fill_rounded(target, prepare, r, radius, color);
     else
-        fill(r, clip, color);
+        fill(target, prepare, r, clip, color);
 }
 
-static void label(rmgui_rect_t r, rmgui_rect_t clip, const char *text,
+static void label(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, const char *text,
                   int font_px, rmgui_color_t color)
 {
-    rmgui_paint_text(&g.fb, &g.font, r, clip, r.x, r.y, text, strlen(text),
+    showcase_rmgui_paint_text(target, prepare, &g.font, r, clip, r.x, r.y, text, strlen(text),
                      font_px, color);
 }
 
 /* The taskbar's gradient, its stops anchored to the band's own top row; the
  * active window's cell is the selected one. */
-static void paint_taskbar(const rmgui_style_resolved_t *window,
+static void paint_taskbar(rmgui_target_t *target, int prepare, const rmgui_style_resolved_t *window,
                           const rmgui_desktop_style_resolved_t *desktop,
                           rmgui_rect_t clip)
 {
@@ -1115,7 +1115,7 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
     const char *skin = rmgui_showcase_skin_name(g.skin);
     int panel_band = skin != NULL && strcmp(skin, "bevel-classic") == 0;
 
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW,
                              panel_band ? RMGUI_SKIN_TARGET_PANEL : RMGUI_SKIN_TARGET_WINDOW,
                              panel_band ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_TITLE,
                              RMGUI_STYLE_STATE_NORMAL, bar, clip) != 1 &&
@@ -1126,7 +1126,7 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
                                               desktop->taskbar_middle};
         stops[3] = (rmgui_draw_vgrad_stop_t){bar.h - 1 - skip,
                                               desktop->taskbar_bottom};
-        rmgui_draw_vgrad(&g.fb, band, stops, 4);
+        showcase_rmgui_draw_vgrad(target, prepare, band, stops, 4);
     }
     for (i = 0; i < catalog.taskbar_count; ++i) {
         rmgui_rect_t cell = catalog.taskbar_cells[i];
@@ -1134,22 +1134,22 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
         rmgui_rect_t shadow;
         if (cell.w <= 0)
             continue;
-        if (showcase_skin_paint(RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
+        if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
                                  RMGUI_SKIN_PART_FACE,
                                  slot_window[i] == active ? RMGUI_STYLE_STATE_SELECTED : RMGUI_STYLE_STATE_NORMAL,
                                  cell, clip) != 1) {
-            fill(cell, clip, opaque(slot_window[i] == active
+            fill(target, prepare, cell, clip, opaque(slot_window[i] == active
                                         ? desktop->taskbar_button_selected
                                         : desktop->taskbar_button));
-            bevel(cell, clip, opaque(window->bevel_light),
+            bevel(target, prepare, cell, clip, opaque(window->bevel_light),
                   opaque(window->bevel_dark));
         }
         shadow = rmgui_rect_intersect(catalog.taskbar_labels[i], cell);
         ++shadow.x;
         ++shadow.y;
-        label(shadow, rmgui_rect_intersect(clip, cell), text, window->font_px,
+        label(target, prepare, shadow, rmgui_rect_intersect(clip, cell), text, window->font_px,
               desktop->taskbar_text_shadow);
-        label(rmgui_rect_intersect(catalog.taskbar_labels[i], cell), clip, text,
+        label(target, prepare, rmgui_rect_intersect(catalog.taskbar_labels[i], cell), clip, text,
               window->font_px,
               desk.state[slot_window[i]] == WIN_MINIMIZED ? window->text_disabled
                                                           : window->text);
@@ -1160,38 +1160,38 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
         rmgui_rect_t cell = inset(catalog.tray_cells[i], dpx(TRAY_INSET));
         if (catalog.tray_cells[i].w <= 2 * dpx(TRAY_INSET))
             continue;
-        if (showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_PANEL,
+        if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_PANEL,
                                  RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                  cell, clip) != 1) {
-            fill(cell, clip, palette(desktop->start_orb_palette[1 + i % 5u]));
-            bevel(cell, clip, opaque(window->bevel_dark),
+            fill(target, prepare, cell, clip, palette(desktop->start_orb_palette[1 + i % 5u]));
+            bevel(target, prepare, cell, clip, opaque(window->bevel_dark),
                   opaque(window->bevel_light));
         }
     }
     if (desktop_is_taskbar())
         for (i = 0; i < 4; ++i)
-            taskbar_icon_paint((int)i + 1, tray_icons[i], clip,
+            taskbar_icon_paint(target, prepare, (int)i + 1, tray_icons[i], clip,
                 desk.state[i] == WIN_MINIMIZED, (int)i == active,
                 desktop_taskbar_hover() == (int)i + 1, window, desktop);
     if (catalog.clock_cell.w > 0) {
-        if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD,
+        if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD,
                                  RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                  catalog.clock_cell, clip) != 1)
-            bevel(catalog.clock_cell, clip, opaque(window->bevel_dark),
+            bevel(target, prepare, catalog.clock_cell, clip, opaque(window->bevel_dark),
                   opaque(window->bevel_light));
-        label(catalog.clock_label, clip, CLOCK, window->font_px, window->text);
+        label(target, prepare, catalog.clock_label, clip, CLOCK, window->font_px, window->text);
     }
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              catalog.clock_separator, clip) != 1)
-        fill(catalog.clock_separator, clip, opaque(window->bevel_dark));
+        fill(target, prepare, catalog.clock_separator, clip, opaque(window->bevel_dark));
     if (!desktop_is_taskbar() &&
-        showcase_skin_paint(RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
+        showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
                              RMGUI_SKIN_PART_FACE,
                              RMGUI_STYLE_STATE_NORMAL, catalog.start_orb, clip) != 1) {
         for (i = 1; i < sizeof desktop->start_orb_palette /
                             sizeof desktop->start_orb_palette[0]; ++i)
-            rounded(inset(catalog.start_orb, dpx((int)i - 1)),
+            rounded(target, prepare, inset(catalog.start_orb, dpx((int)i - 1)),
                     catalog.start_orb.h / 2, clip,
                     palette(desktop->start_orb_palette[i]));
     }
@@ -1203,7 +1203,7 @@ static void paint_taskbar(const rmgui_style_resolved_t *window,
  * kind only when it is painted whole: inside the window's content, the
  * desktop and the node's clip, and under no window in front of it.
  */
-static void paint_window(int id, rmgui_rect_t clip)
+static void paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip)
 {
     const rmgui_window_frame_window_t *w = window_of(id);
     rmgui_window_frame_kind_t kind = WINDOWS[id].kind;
@@ -1227,29 +1227,29 @@ static void paint_window(int id, rmgui_rect_t clip)
     if (demo && desk.focus_window == id &&
         g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL))
         rs.states |= RMGUI_STYLE_STATE_FOCUSED;
-    SHOW(rmgui_window_frame_paint_shadow)(&g.fb, &rs, w, clip);
+    ((void)SHOW(rmgui_window_frame_paint_shadow), showcase_rmgui_window_frame_paint_shadow)(target, prepare, &rs, w, clip);
     (void)SHOW(rmgui_window_frame_shadow_bounds)(&rs, w);
     if (kind == RMGUI_WINDOW_FRAME_KIND_CARD) {
         text.y = w->content.y + (w->content.h - 2 * line_h) / 2;
-        if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CARD,
+        if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CARD,
                             rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
-            rounded(w->frame, w->card_radius, clip, opaque(rs.title_button));
-        if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CLOSE,
+            rounded(target, prepare, w->frame, w->card_radius, clip, opaque(rs.title_button));
+        if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CLOSE,
                              rs.states, w->close_face, clip,
                              rs.skin_origin_x, rs.skin_origin_y) != 1)
-            fill(w->close_face, clip, opaque(rs.bevel_dark));
+            fill(target, prepare, w->close_face, clip, opaque(rs.bevel_dark));
     } else {
-        if (rmgui_skin_paint(&g.fb, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+        if (showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
                             rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
-            fill(w->frame, clip, backdrop(&g.style));
-        SHOW(rmgui_window_frame_paint)(&g.fb, &g.font, &rs, w, clip, WINDOWS[id].title,
+            fill(target, prepare, w->frame, clip, backdrop(&g.style));
+        ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, w, clip, WINDOWS[id].title,
                                       desk.chrome_window == id ? &desk.chrome : NULL);
     }
     second = (rmgui_rect_t){text.x, text.y + line_h,
                             text_w(controls_of(id), body_px()), line_h};
-    label(rmgui_rect_intersect(text, w->content), clip, caption, body_px(),
+    label(target, prepare, rmgui_rect_intersect(text, w->content), clip, caption, body_px(),
           g.style.colors.text);
-    label(rmgui_rect_intersect(second, w->content), clip, controls_of(id),
+    label(target, prepare, rmgui_rect_intersect(second, w->content), clip, controls_of(id),
           body_px(), g.style.colors.text_muted);
     if (desktop_is_taskbar() && id == 1) {
         char notifications[48];
@@ -1257,7 +1257,7 @@ static void paint_window(int id, rmgui_rect_t clip)
                        taskbar_notification_count());
         text.y += 2 * line_h;
         text.w = text_w(notifications, body_px());
-        label(rmgui_rect_intersect(text, w->content), clip, notifications,
+        label(target, prepare, rmgui_rect_intersect(text, w->content), clip, notifications,
               body_px(), rs.text);
     }
     if (rect_inside(text, w->content) && rect_inside(text, catalog.desktop_fill) &&
@@ -1267,7 +1267,7 @@ static void paint_window(int id, rmgui_rect_t clip)
 }
 
 /* The arrow sprite shades its lower half with palette index 2. */
-static void paint_cursor(const rmgui_desktop_style_resolved_t *desktop,
+static void paint_cursor(rmgui_target_t *target, int prepare, const rmgui_desktop_style_resolved_t *desktop,
                          rmgui_rect_t clip)
 {
     rmgui_rect_t c = catalog.cursor;
@@ -1277,12 +1277,12 @@ static void paint_cursor(const rmgui_desktop_style_resolved_t *desktop,
     for (row = 0; row < c.h; ++row) {
         int run = 1 + row * (c.w - 1) / (c.h - 1 > 0 ? c.h - 1 : 1);
         int shade = row > c.h / 2 ? 2 : 3;
-        rmgui_draw_hline(&g.fb, c.x, c.y + row, run,
+        showcase_rmgui_draw_hline(target, prepare, c.x, c.y + row, run,
                          palette(desktop->cursor_palette[row == c.h - 1 ? 1
                                                                          : shade]));
-        rmgui_draw_pixel(&g.fb, c.x, c.y + row,
+        showcase_rmgui_draw_pixel(target, prepare, c.x, c.y + row,
                          palette(desktop->cursor_palette[1]));
-        rmgui_draw_pixel(&g.fb, c.x + run - 1, c.y + row,
+        showcase_rmgui_draw_pixel(target, prepare, c.x + run - 1, c.y + row,
                          palette(desktop->cursor_palette[1]));
     }
 }
@@ -1308,7 +1308,7 @@ static void list_windows(char *out, size_t cap, win_state_t state)
         (void)snprintf(out, cap, "none");
 }
 
-static void paint_readout(const rmgui_layout_snapshot_node_t *node)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char lines[READOUT_LINES][RMGUI_SHOWCASE_LABEL_CAP];
     char open[RMGUI_SHOWCASE_LABEL_CAP / 2];
@@ -1364,18 +1364,18 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         if (n == 1) {
             int j;
             for (j = 0; j < 3; ++j)
-                label(demo_cells[j], node->clip, DEMOS[j], body_px(),
+                label(target, prepare, demo_cells[j], node->clip, DEMOS[j], body_px(),
                       j == desk.demo ? g.style.colors.accent : g.style.colors.text_muted);
             continue;
         }
-        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+        showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
                          node->rect.y + row * line_h, lines[n], strlen(lines[n]),
                          body_px(), n == 0 ? g.style.colors.text
                                            : g.style.colors.text_muted);
     }
 }
 
-void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
+void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_desktop_style_resolved_t shell;
@@ -1386,7 +1386,7 @@ void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         return;
     if (g.roles[index].cell == READOUT_CELL) {
         (void)arrange();
-        paint_readout(node);
+        paint_readout(target, prepare, node);
         return;
     }
     if (g.roles[index].cell != DESKTOP_CELL || !arrange() ||
@@ -1394,27 +1394,27 @@ void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node)
         rmgui_style_resolve_desktop(&g.style, g.scale_percent, &shell) != 0)
         return;
     clip = rmgui_rect_intersect(node->clip, catalog.desktop_fill);
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              catalog.desktop_fill, clip) != 1)
-        fill(catalog.desktop_fill, clip, opaque(shell.background));
+        fill(target, prepare, catalog.desktop_fill, clip, opaque(shell.background));
     if (desktop_is_taskbar())
-        paint_taskbar(&rs, &shell, clip);
+        paint_taskbar(target, prepare, &rs, &shell, clip);
     for (k = 0; k < DESK_WINDOWS; ++k) {
         int id = desk.z[k];
         int lifted;
         if (desk.state[id] != WIN_OPEN)
             continue;
-        lifted = anim_lift_open(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW,
+        lifted = anim_lift_open(target, prepare, &desk.lift[id], RMGUI_STYLE_CLASS_WINDOW,
                                 window_of(id)->frame, clip, window_of(id)->card_radius) == 0;
-        paint_window(id, clip);
+        paint_window(target, prepare, id, clip);
         if (lifted)
-            anim_lift_close();
+            anim_lift_close(target, prepare);
     }
     if (desktop_is_taskbar())
-        taskbar_icon_paint(0, catalog.start_orb, clip, 0, 0,
+        taskbar_icon_paint(target, prepare, 0, catalog.start_orb, clip, 0, 0,
                           desktop_taskbar_hover() == 0, &rs, &shell);
     else
-        paint_taskbar(&rs, &shell, clip);
-    paint_cursor(&shell, clip);
+        paint_taskbar(target, prepare, &rs, &shell, clip);
+    paint_cursor(target, prepare, &shell, clip);
 }

@@ -28,6 +28,7 @@
 
 #include "rmgui_showcase.h"
 
+#include "rmgui_showcase_target.h"
 #include <rmgui/draw.h>
 #include <rmgui/style_schema.h>
 #include <rmgui/rmgui.h>
@@ -242,7 +243,7 @@ typedef enum { PAGE_KIND_CLASS, PAGE_KIND_KERNEL, PAGE_KIND_EXHIBIT } page_kind_
  */
 typedef struct {
     int  (*build)(int parent);
-    void (*paint)(size_t index, const rmgui_layout_snapshot_node_t *node, int cell);
+    void (*paint)(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell);
     int  (*event)(size_t index, int cell, const rmgui_input_t *in);
     int  (*hotspots)(void);
     void (*leave)(void);
@@ -583,6 +584,7 @@ struct showcase_state {
     uint64_t focus_id; /* focus survives a rebuild by id, not by index */
     /* Frames painted since init: the input line's per-frame trail. */
     unsigned frame_serial;
+    uint64_t paint_generation;
     /* The showcase clock (rmgui_showcase_advance) and the clock time the
      * caret's blink phase last restarted. */
     uint32_t clock_ms, caret_epoch_ms;
@@ -905,7 +907,7 @@ int push_hotspot(const char *kind, const char *label, int page, rmgui_rect_t rec
  */
 int  settings_build(int root_layer);
 int  settings_pointer(const rmgui_input_t *in);
-void settings_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
+void settings_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
 void settings_toggle(void);
 void settings_clamp(int surface_w, int surface_h);
 /* The window's frame, held in device px, carried from scale `from_percent`
@@ -944,7 +946,7 @@ void settings_choice_reset(settings_choice_t choice);
 void settings_choice_sync(settings_choice_t choice);
 rmgui_input_result_t settings_choice_deliver(settings_choice_t choice,
                                              const rmgui_input_t *in);
-void settings_choice_paint(const node_role_t *role,
+void settings_choice_paint(rmgui_target_t *target, int prepare, const node_role_t *role,
                            const rmgui_layout_snapshot_node_t *node);
 
 /* The desktop (rmgui_showcase_desktop.c), shown on the WINDOW_FRAME class
@@ -956,7 +958,7 @@ void settings_choice_paint(const node_role_t *role,
  * lift of every window a title drag holds or let go by dt_ms of the
  * showcase clock (1 while one moves, else 0). */
 int  desktop_build(int readout_parent, int desktop_parent);
-void desktop_paint(size_t index, const rmgui_layout_snapshot_node_t *node);
+void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
 int  desktop_event(size_t index, const rmgui_input_t *in);
 int  desktop_hotspots(void);
 unsigned desktop_advance(uint16_t dt_ms);
@@ -1037,7 +1039,8 @@ void showcase_window_style(rmgui_style_resolved_t *rs);
 const rmgui_style_snapshot_t *showcase_scroll_style(const rmgui_style_snapshot_t *style);
 /* Paint host-owned chrome through the installed binding; 0 keeps the
  * original painter responsible for every pixel. */
-static inline int showcase_skin_paint(rmgui_style_class_t class_id,
+static inline int showcase_skin_paint(rmgui_target_t *destination, int prepare,
+                                      rmgui_style_class_t class_id,
                                       rmgui_skin_target_t target,
                                       rmgui_skin_part_t part,
                                       rmgui_style_states_t states,
@@ -1046,11 +1049,12 @@ static inline int showcase_skin_paint(rmgui_style_class_t class_id,
     rmgui_style_resolved_t rs;
     if (resolve(class_id, states, &rs) != 0)
         return 0;
-    return rmgui_skin_paint(&g.fb, &rs, target, part, states, rect, clip,
+    return showcase_rmgui_skin_paint(destination, prepare, &rs, target, part, states, rect, clip,
                             rs.skin_origin_x, rs.skin_origin_y);
 }
 /* Repaint only a panel's one-device-pixel perimeter after authored content. */
-void showcase_skin_panel_edges(const rmgui_style_resolved_t *rs,
+void showcase_skin_panel_edges(rmgui_target_t *target, int prepare,
+                               const rmgui_style_resolved_t *rs,
                                const rmgui_layout_snapshot_node_t *node);
 int init_group_tabs(void);
 /* A strip of `count` tabs whose ids are node_id(tag, base + i), selecting
@@ -1194,7 +1198,7 @@ rmgui_input_result_t class_deliver(target_t target, const rmgui_input_t *in);
 /* A completed activation of specimen `slot` the element does not own (a
  * panel tab reached by the keyboard). */
 void class_activate(int slot);
-void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
+void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const rmgui_specimen_t *spec,
                           const rmgui_style_resolved_t *rs,
                           const rmgui_layout_snapshot_node_t *node);
 /*
@@ -1213,7 +1217,7 @@ void scrollbar_specimen_sample(rmgui_specimen_t *spec,
                                 const rmgui_style_resolved_t *rs);
 /* The panel under the three-tab strip, then that strip's shelf (the panel
  * paints after the strip's tabs). */
-void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
+void class_paint_panel(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                        const rmgui_style_snapshot_t *style);
 
 /* rmgui_showcase_inspector.c */
@@ -1231,7 +1235,7 @@ rmgui_scroll_t *inspector_scroll_state(void);
 /* rmgui_showcase_kernel.c */
 int add_kernel_body(int sheet);
 /* The pointer-probe cell's painter (KERNEL_PAGE's paint hook). */
-void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
+void kernel_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                   int cell);
 
 /* rmgui_showcase_specimens.c */
@@ -1239,7 +1243,7 @@ rmgui_style_states_t live_states(void);
 rmgui_rect_t menu_live_rect(void);
 /* The CHART class's specimen face: the fixture painted with the chart
  * painters over the specimen's rect. */
-void chart_specimen_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+void chart_specimen_paint(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                           rmgui_rect_t r, rmgui_rect_t clip);
 void refresh_specimens(const rmgui_style_snapshot_t *style);
 void refresh_variable_geometry(void);
@@ -1278,7 +1282,7 @@ void shown_line_name(shown_line_t *line, const named_t *table, size_t count,
 /* Paint line->text at body_px() with its line box's top-left at (x, y),
  * writing only pixels inside r and clip, then record every name it painted
  * whole. */
-void shown_line_paint(const shown_line_t *line, rmgui_rect_t r,
+void shown_line_paint(rmgui_target_t *target, int prepare, const shown_line_t *line, rmgui_rect_t r,
                       rmgui_rect_t clip, int x, int y, rmgui_color_t color);
 rmgui_field_metrics_t entry_metrics(const rmgui_style_resolved_t *rs, const rmgui_field_t *entry);
 int entry_layout(const rmgui_layout_snapshot_node_t *node,
@@ -1292,7 +1296,7 @@ int caret_is_visible(void);
 unsigned caret_wake(void);
 /* One editable field painted over its retained layout; `focused` shows the
  * caret on its blink phase. */
-void paint_entry(const rmgui_layout_snapshot_node_t *node,
+void paint_entry(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                  const rmgui_style_resolved_t *rs, const rmgui_field_t *entry,
                  rmgui_field_layout_t *layout, int focused);
 /*
@@ -1332,10 +1336,16 @@ rmgui_rect_t node_clip(size_t index);
 void paint_frame(const rmgui_style_snapshot_t *style);
 void paint_whole(const rmgui_style_snapshot_t *style);
 void paint_pattern(void);
+/* Record the arranged full frame without sealing or committing. Requires a
+ * ready host and an open record target matching its framebuffer dimensions. */
+void showcase_target_record(rmgui_target_t *target);
+/* Seal/submit a matching recorded frame; commit host generation/damage only
+ * after successful replay. Failed streams release resources without painting. */
+int showcase_target_submit(rmgui_target_t *target, void *scratch, size_t capacity);
 /* Paint `scroll` as every scroll pane of the sheet has always painted: the
  * builtin SCROLLBAR geometry, the panel, border and border_strong tokens of
  * `style` as track, outline and thumb. NULL `scroll` paints nothing. */
-void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
+void paint_scroll_default(rmgui_target_t *target, int prepare, const rmgui_scroll_t *scroll, rmgui_rect_t clip,
                           const rmgui_style_snapshot_t *style);
 
 /*
@@ -1420,10 +1430,10 @@ void paint_scroll_default(const rmgui_scroll_t *scroll, rmgui_rect_t clip,
 void anim_sync(void);
 unsigned anim_advance(uint16_t dt_ms);
 void anim_refuse(int index);
-void anim_paint_begin(size_t index, const rmgui_layout_snapshot_node_t *node);
-void anim_paint_end(void);
-void anim_group_end(void);
-void anim_glows_under(size_t root);
+void anim_paint_begin(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
+void anim_paint_end(rmgui_target_t *target, int prepare);
+void anim_group_end(rmgui_target_t *target, int prepare);
+void anim_glows_under(rmgui_target_t *target, int prepare, size_t root);
 /* A lifted element's lean (rmgui_element_sway_*), by at most the Settings
  * window's angle about the point where the drag grabbed it. */
 typedef struct {
@@ -1445,9 +1455,9 @@ unsigned anim_lift_step(anim_lift_t *lift, rmgui_style_class_t class_id, uint16_
 unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
                           int corner_radius, rmgui_layer_transform_t *t,
                           rmgui_layer_shadow_t *shadow);
-int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
+int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
                    rmgui_rect_t clip, int corner_radius);
-void anim_lift_close(void);
+void anim_lift_close(rmgui_target_t *target, int prepare);
 void anim_frame_done(void);
 void anim_drop_scratch(void);
 int anim_damage_take(rmgui_rect_t *out);

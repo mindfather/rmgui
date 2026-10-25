@@ -683,7 +683,7 @@ static rmgui_style_states_t button_states(int cell)
     return (rmgui_style_states_t)states;
 }
 
-static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
     char label[32];
@@ -691,7 +691,7 @@ static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, button_states(cell), &rs) != 0)
         return;
-    rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip,
+    showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
                        button_label(cell, value, label, sizeof label));
     if (cell == fx->active) {
         /* The active burst's mark: a focus-coloured bar inside the stroke. */
@@ -699,12 +699,12 @@ static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
         rmgui_rect_t bar = {node->rect.x + dpx(ACTIVE_BAR_INSET),
                             node->rect.y + node->rect.h - RMGUI_PAINT_STROKE_PX - h,
                             node->rect.w - 2 * dpx(ACTIVE_BAR_INSET), h};
-        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(bar, node->clip),
+        showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(bar, node->clip),
                              with_alpha(g.style.colors.focus, 255));
     }
 }
 
-static void paint_stage(const rmgui_layout_snapshot_node_t *node)
+static void paint_stage(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char hint[64];
     int line_h = rmgui_font_line_height(body_px());
@@ -713,28 +713,28 @@ static void paint_stage(const rmgui_layout_snapshot_node_t *node)
         (void)snprintf(hint, sizeof hint, "click or drag anywhere: %s", BURST[fx->active].label);
     else
         (void)snprintf(hint, sizeof hint, "click anywhere: %s", BURST[fx->active].label);
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(HINT_X),
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x + dpx(HINT_X),
                      node->rect.y + node->rect.h - line_h - dpx(HINT_BOTTOM), hint,
                      strlen(hint), body_px(), g.style.colors.text_muted);
 }
 
-static void paint_top(void)
+static void paint_top(rmgui_target_t *target, int prepare)
 {
     rmgui_rect_t clip = body_clip();
     size_t i;
 
     for (i = 0; i < POOLS; ++i) {
         int pool = PAINT_ORDER[i];
-        SHOW(rmgui_particle_paint)(&g.fb, clip, pool_slots(pool), POOL_CAPS[pool],
+        ((void)SHOW(rmgui_particle_paint), showcase_rmgui_particle_paint)(target, prepare, clip, pool_slots(pool), POOL_CAPS[pool],
                                    pool_mode(pool), pool_fade(pool), STREAK_MS);
     }
 }
 
 /* -------------------------------------------------------------- readout */
 
-static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, const char *text)
+static void readout_line(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row, const char *text)
 {
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(READOUT_PAD),
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x + dpx(READOUT_PAD),
                      node->rect.y + dpx(READOUT_PAD) + row * rmgui_font_line_height(body_px()),
                      text, strlen(text), body_px(),
                      row == 0 ? g.style.colors.text_muted : g.style.colors.text);
@@ -742,7 +742,7 @@ static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, cons
 
 /* "<SHAPE> <MODE> fade <EASE>" of the active burst, every name recorded
  * when painted. */
-static void readout_names(const rmgui_layout_snapshot_node_t *node, int row)
+static void readout_names(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row)
 {
     int b = fx->active;
     shown_line_t line;
@@ -756,13 +756,13 @@ static void readout_names(const rmgui_layout_snapshot_node_t *node, int row)
     shown_line_printf(&line, " fade ");
     shown_line_name(&line, MOTION_EASE_NAMES, NAMES_COUNT(MOTION_EASE_NAMES), (int)BURST[b].fade,
                     EASE_PREFIX);
-    shown_line_paint(&line, node->rect, node->clip, node->rect.x + dpx(READOUT_PAD),
+    shown_line_paint(target, prepare, &line, node->rect, node->clip, node->rect.x + dpx(READOUT_PAD),
                      node->rect.y + dpx(READOUT_PAD) + row * rmgui_font_line_height(body_px()),
                      g.style.colors.text);
 }
 
 /* The active burst's caption: every parameter its emitter and pool use. */
-static void readout_burst(const rmgui_layout_snapshot_node_t *node)
+static void readout_burst(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     const burst_t *d = &BURST[fx->active];
     int b = fx->active;
@@ -770,89 +770,89 @@ static void readout_burst(const rmgui_layout_snapshot_node_t *node)
 
     (void)snprintf(line, sizeof line, "%s: %zu %s  spin +-%d", d->label,
                    COUNTS[knob_of(b, KNOB_COUNT)], d->unit, d->spin_rate_max);
-    readout_line(node, 2, line);
-    readout_names(node, 3);
+    readout_line(target, prepare, node, 2, line);
+    readout_names(target, prepare, node, 3);
     (void)snprintf(line, sizeof line, "speed %d-%d px/s  life %u-%u ms", dpx(d->speed_min),
                    dpx(d->speed_max), (unsigned)d->life_min_ms, (unsigned)d->life_max_ms);
-    readout_line(node, 4, line);
+    readout_line(target, prepare, node, 4, line);
     (void)snprintf(line, sizeof line, "gravity %d px/s2  drag %u/256 per s",
                    dpx(GRAVITIES[knob_of(b, KNOB_GRAVITY)]),
                    (unsigned)DRAGS[knob_of(b, KNOB_DRAG)]);
-    readout_line(node, 5, line);
+    readout_line(target, prepare, node, 5, line);
     (void)snprintf(line, sizeof line, "wind %d px/s2  spread +-%d deg", dpx(d->wind),
                    SPREADS_DEG[knob_of(b, KNOB_SPREAD)]);
-    readout_line(node, 6, line);
+    readout_line(target, prepare, node, 6, line);
     (void)snprintf(line, sizeof line, "box %dx%d px  size %d-%d x %d-%d px", dpx(d->box_w),
                    dpx(d->box_h), dpx(d->w_min), dpx(d->w_max), dpx(d->h_min), dpx(d->h_max));
-    readout_line(node, 7, line);
-    readout_line(node, 8, d->note);
+    readout_line(target, prepare, node, 7, line);
+    readout_line(target, prepare, node, 8, d->note);
     if (d->spray > 0)
         (void)snprintf(line, sizeof line, "a drag sprays %d per %u ms", d->spray,
                        (unsigned)TICK_MS);
     else
         (void)snprintf(line, sizeof line, "one burst per click, no spray");
-    readout_line(node, 9, line);
+    readout_line(target, prepare, node, 9, line);
 }
 
-static void readout_counts(const rmgui_layout_snapshot_node_t *node)
+static void readout_counts(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char line[96];
     rmgui_motion_rng_t peek = fx->rng;
 
     (void)snprintf(line, sizeof line, "clock %lu ms  moving %d", (unsigned long)g.clock_ms,
                    effects_moving());
-    readout_line(node, 0, line);
+    readout_line(target, prepare, node, 0, line);
     (void)snprintf(line, sizeof line, "seed %lu  next draw %08lx", (unsigned long)page_seed(),
                    (unsigned long)SHOW(rmgui_motion_rng_next)(&peek));
-    readout_line(node, 1, line);
+    readout_line(target, prepare, node, 1, line);
     if (fx->last_burst >= 0)
         (void)snprintf(line, sizeof line, "last %s +%zu at %d,%d",
                        BURST[fx->last_burst].label, fx->last_spawned, fx->last_x, fx->last_y);
     else
         (void)snprintf(line, sizeof line, "last: none yet");
-    readout_line(node, 10, line);
+    readout_line(target, prepare, node, 10, line);
     (void)snprintf(line, sizeof line, "live %d  refused %lu", live_total(), refused_total());
-    readout_line(node, 11, line);
+    readout_line(target, prepare, node, 11, line);
     (void)snprintf(line, sizeof line, "stars %d/%d  trail %d/%d %s", live_count(POOL_STARS),
                    STARS_CAP, live_count(POOL_TRAIL), TRAIL_CAP, fx->trail_on ? "on" : "off");
-    readout_line(node, 12, line);
+    readout_line(target, prepare, node, 12, line);
     (void)snprintf(line, sizeof line, "%d slots x %zu B static, %d colours", POOL_SLOTS,
                    sizeof(rmgui_particle_t), SHOW(RMGUI_PARTICLE_COLORS_MAX));
-    readout_line(node, 13, line);
+    readout_line(target, prepare, node, 13, line);
 }
 
-static void paint_readout(const rmgui_layout_snapshot_node_t *node)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_color_t edge = g.style.colors.border;
 
     edge.a = 120;
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) != 1 &&
         rect_inside(node->rect, node->clip))
-        rmgui_draw_rect(&g.fb, node->rect, edge);
-    readout_counts(node);
-    readout_burst(node);
+        showcase_rmgui_draw_rect(target, prepare, node->rect, edge);
+    readout_counts(target, prepare, node);
+    readout_burst(target, prepare, node);
 }
 
-static void paint_effects(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_effects(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
     if (fx == NULL || cell < 0 || cell >= CELL_COUNT)
         return;
     if (cell < CELL_BUTTON_COUNT) {
-        paint_button(node, cell);
+        paint_button(target, prepare, node, cell);
         return;
     }
     switch (cell) {
     case CELL_STAGE:
-        paint_stage(node);
+        paint_stage(target, prepare, node);
         break;
     case CELL_READOUT:
-        paint_readout(node);
+        paint_readout(target, prepare, node);
         break;
     case CELL_TOP:
-        paint_top();
+        paint_top(target, prepare);
         break;
     default:
         break;
@@ -1308,15 +1308,15 @@ static int effects_build_page(int parent)
     return active_topic()->build(parent);
 }
 
-static void paint_page(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_page(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     const page_hooks_t *topic = active_topic();
     if (cell >= TOPIC_VIEW_CELL_BASE) {
-        topic_views_paint(&views, node, cell);
+        topic_views_paint(target, prepare, &views, node, cell);
         return;
     }
     if (topic->paint != NULL)
-        topic->paint(index, node, cell);
+        topic->paint(target, prepare, index, node, cell);
 }
 
 static int event_page(size_t index, int cell, const rmgui_input_t *in)

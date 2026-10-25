@@ -323,72 +323,72 @@ static int build_draw(int parent)
 
 /* ------------------------------------------------------------ painters */
 
-static void paint_pixels(rmgui_rect_t area, rmgui_color_t color)
+static void paint_pixels(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_color_t color)
 {
-    void (*pixel)(rmgui_fb_t *, int, int, rmgui_color_t) = SHOW(rmgui_draw_pixel);
+    void (*pixel)(rmgui_target_t *, int, int, int, rmgui_color_t) =
+        showcase_rmgui_draw_pixel;
+    (void)SHOW(rmgui_draw_pixel);
     int x, y;
 
     for (y = 0; y < area.h; ++y)
         for (x = 0; x < area.w; ++x) {
             int size = x < area.w / 2 ? 1 : 4;
             if (((x / size) + (y / size)) & 1)
-                pixel(&g.fb, area.x + x, area.y + y, color);
+                pixel(target, prepare, area.x + x, area.y + y, color);
         }
 }
 
-static void paint_hatch(rmgui_rect_t area)
+static void paint_hatch(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int i, step = dpx(6);
     for (i = 0; i < area.h; i += step)
-        SHOW(rmgui_draw_hline)(&g.fb, area.x, area.y + i, area.w,
+        ((void)SHOW(rmgui_draw_hline), showcase_rmgui_draw_hline)(target, prepare, area.x, area.y + i, area.w,
                                with_alpha(RED, 160));
     for (i = 0; i < area.w; i += step)
-        SHOW(rmgui_draw_vline)(&g.fb, area.x + i, area.y, area.h,
+        ((void)SHOW(rmgui_draw_vline), showcase_rmgui_draw_vline)(target, prepare, area.x + i, area.y, area.h,
                                with_alpha(BLUE, 160));
 }
 
-static void paint_rects(rmgui_rect_t area)
+static void paint_rects(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     rmgui_rect_t box = {area.x + area.w / 4, area.y + area.h / 4, area.w / 2,
                         area.h / 2};
     int i;
 
     for (i = 0; i * dpx(8) < area.w; ++i)
-        SHOW(rmgui_draw_fill_rect)(
-            &g.fb, (rmgui_rect_t){area.x + i * dpx(8), area.y, dpx(4), area.h},
+        ((void)SHOW(rmgui_draw_fill_rect), showcase_rmgui_draw_fill_rect)(target, prepare, (rmgui_rect_t){area.x + i * dpx(8), area.y, dpx(4), area.h},
             (i & 1) ? GREEN : AMBER);
-    SHOW(rmgui_draw_fill_rect)(&g.fb, box, with_alpha(BLUE, 128));
-    SHOW(rmgui_draw_rect)(&g.fb, box, WHITE);
-    SHOW(rmgui_draw_rect)(&g.fb, area, RED);
+    ((void)SHOW(rmgui_draw_fill_rect), showcase_rmgui_draw_fill_rect)(target, prepare, box, with_alpha(BLUE, 128));
+    ((void)SHOW(rmgui_draw_rect), showcase_rmgui_draw_rect)(target, prepare, box, WHITE);
+    ((void)SHOW(rmgui_draw_rect), showcase_rmgui_draw_rect)(target, prepare, area, RED);
 }
 
-static void paint_rounded(rmgui_rect_t area)
+static void paint_rounded(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int w = (area.w - 2 * dpx(CANVAS_PAD)) / 3;
     int i;
 
     for (i = 0; i < 3; ++i)
-        SHOW(rmgui_draw_fill_rounded)(
-            &g.fb,
+        ((void)SHOW(rmgui_draw_fill_rounded), showcase_rmgui_draw_fill_rounded)(target, prepare,
             (rmgui_rect_t){area.x + i * (w + dpx(CANVAS_PAD)), area.y, w, area.h},
             dpx(RADII[i]), i == 1 ? GREEN : BLUE);
 }
 
-static void paint_fan(rmgui_rect_t area)
+static void paint_fan(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int x0 = area.x;
     int y0 = area.y + area.h - 1;
     int i;
 
     for (i = 0; i <= 8; ++i) {
-        SHOW(rmgui_draw_line)(&g.fb, x0, y0, area.x + i * (area.w - 1) / 8, area.y,
+        ((void)SHOW(rmgui_draw_line), showcase_rmgui_draw_line)(target, prepare, x0, y0, area.x + i * (area.w - 1) / 8, area.y,
                               RED);
-        SHOW(rmgui_draw_line)(&g.fb, x0, y0, area.x + area.w - 1,
+        ((void)SHOW(rmgui_draw_line), showcase_rmgui_draw_line)(target, prepare, x0, y0, area.x + area.w - 1,
                               y0 - i * (area.h - 1) / 8, BLUE);
     }
 }
 
-static void paint_vgrad(rmgui_rect_t area, rmgui_color_t ink)
+static void paint_vgrad(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_color_t ink)
 {
     rmgui_draw_vgrad_stop_t stops[3];
     rmgui_rect_t ramp = {area.x, area.y, area.w * 2 / 3, area.h};
@@ -397,16 +397,16 @@ static void paint_vgrad(rmgui_rect_t area, rmgui_color_t ink)
                            area.w - ramp.w - dpx(CANVAS_PAD), 2 * dpx(SWATCH_HALF) + 1};
 
     grad_stops(stops);
-    SHOW(rmgui_draw_vgrad)(&g.fb, ramp, stops, 3);
-    rmgui_fb_fill_rect(&g.fb, swatch,
+    ((void)SHOW(rmgui_draw_vgrad), showcase_rmgui_draw_vgrad)(target, prepare, ramp, stops, 3);
+    showcase_rmgui_fb_fill_rect(target, prepare, swatch,
                        SHOW(rmgui_draw_vgrad_color)(stops, 3, dpx(MARK_ROW)));
     /* The marker: a 1 px tick from inside the ramp's right edge to the
      * swatch, on the row the swatch reports. */
-    rmgui_draw_hline(&g.fb, ramp.x + ramp.w - dpx(6), mark, dpx(6) + dpx(CANVAS_PAD),
+    showcase_rmgui_draw_hline(target, prepare, ramp.x + ramp.w - dpx(6), mark, dpx(6) + dpx(CANVAS_PAD),
                      ink);
 }
 
-static void paint_blend(rmgui_rect_t area)
+static void paint_blend(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int w = (area.w - 2 * dpx(CANVAS_PAD)) / 3;
     rmgui_rect_t under = {area.x, area.y, w, area.h};
@@ -415,16 +415,16 @@ static void paint_blend(rmgui_rect_t area)
     rmgui_rect_t painted = {blended.x, area.y + area.h / 2, w,
                             area.h - area.h / 2};
 
-    rmgui_fb_fill_rect(&g.fb, under, BLEND_UNDER);
-    rmgui_fb_fill_rect(&g.fb, top, with_alpha(BLEND_TOP, 255));
+    showcase_rmgui_fb_fill_rect(target, prepare, under, BLEND_UNDER);
+    showcase_rmgui_fb_fill_rect(target, prepare, top, with_alpha(BLEND_TOP, 255));
     /* Upper half: the colour rmgui_draw_blend computes; lower half: the top
      * blended over the ground by rmgui_draw_fill_rect. They are the same. */
-    rmgui_fb_fill_rect(&g.fb, blended, SHOW(rmgui_draw_blend)(BLEND_UNDER, BLEND_TOP));
-    rmgui_fb_fill_rect(&g.fb, painted, BLEND_UNDER);
-    rmgui_draw_fill_rect(&g.fb, painted, BLEND_TOP);
+    showcase_rmgui_fb_fill_rect(target, prepare, blended, SHOW(rmgui_draw_blend)(BLEND_UNDER, BLEND_TOP));
+    showcase_rmgui_fb_fill_rect(target, prepare, painted, BLEND_UNDER);
+    showcase_rmgui_draw_fill_rect(target, prepare, painted, BLEND_TOP);
 }
 
-static void paint_bevels(rmgui_rect_t area)
+static void paint_bevels(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     rmgui_style_resolved_t rs;
     int w = (area.w - dpx(CANVAS_PAD)) / 2;
@@ -433,37 +433,37 @@ static void paint_bevels(rmgui_rect_t area)
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_fb_fill_rect(&g.fb, raised, rs.title_button);
-    rmgui_fb_fill_rect(&g.fb, recessed, rs.title_button);
+    showcase_rmgui_fb_fill_rect(target, prepare, raised, rs.title_button);
+    showcase_rmgui_fb_fill_rect(target, prepare, recessed, rs.title_button);
     /* Two nested rings each: the 2 px bevel of a classic control. */
-    SHOW(rmgui_draw_bevel_raised)(&g.fb, raised, rs.bevel_light, rs.bevel_dark);
-    SHOW(rmgui_draw_bevel_raised)(&g.fb, inset(raised, 1), rs.bevel_light,
+    ((void)SHOW(rmgui_draw_bevel_raised), showcase_rmgui_draw_bevel_raised)(target, prepare, raised, rs.bevel_light, rs.bevel_dark);
+    ((void)SHOW(rmgui_draw_bevel_raised), showcase_rmgui_draw_bevel_raised)(target, prepare, inset(raised, 1), rs.bevel_light,
                                   rs.bevel_dark);
-    SHOW(rmgui_draw_bevel_recessed)(&g.fb, recessed, rs.bevel_light, rs.bevel_dark);
-    SHOW(rmgui_draw_bevel_recessed)(&g.fb, inset(recessed, 1), rs.bevel_light,
+    ((void)SHOW(rmgui_draw_bevel_recessed), showcase_rmgui_draw_bevel_recessed)(target, prepare, recessed, rs.bevel_light, rs.bevel_dark);
+    ((void)SHOW(rmgui_draw_bevel_recessed), showcase_rmgui_draw_bevel_recessed)(target, prepare, inset(recessed, 1), rs.bevel_light,
                                     rs.bevel_dark);
 }
 
-static void paint_intersect(rmgui_rect_t area)
+static void paint_intersect(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     rmgui_rect_t a = offset(scaled(RECT_A), area);
     rmgui_rect_t b = offset(scaled(RECT_B), area);
 
-    rmgui_draw_fill_rect(&g.fb, SHOW(rmgui_rect_intersect)(a, b),
+    showcase_rmgui_draw_fill_rect(target, prepare, SHOW(rmgui_rect_intersect)(a, b),
                          with_alpha(AMBER, 176));
-    rmgui_draw_rect(&g.fb, a, RED);
-    rmgui_draw_rect(&g.fb, b, BLUE);
+    showcase_rmgui_draw_rect(target, prepare, a, RED);
+    showcase_rmgui_draw_rect(target, prepare, b, BLUE);
 }
 
-static void paint_face_box(rmgui_rect_t area, rmgui_color_t accent)
+static void paint_face_box(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_color_t accent)
 {
     rmgui_style_resolved_t rs;
     rmgui_rect_t box = inset(area, dpx(8));
 
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    SHOW(rmgui_paint_box)(&g.fb, box, &rs);
-    rmgui_draw_rect(&g.fb,
+    ((void)SHOW(rmgui_paint_box), showcase_rmgui_paint_box)(target, prepare, box, &rs);
+    showcase_rmgui_draw_rect(target, prepare,
                     SHOW(rmgui_paint_content_box)(
                         box, SHOW(rmgui_paint_face_inset)(RMGUI_STYLE_CLASS_BUTTON,
                                                           &rs)),
@@ -471,32 +471,32 @@ static void paint_face_box(rmgui_rect_t area, rmgui_color_t accent)
 }
 
 /* The scratch at (x, y), at `scale`, when that lands inside `area`. */
-static void paint_blit(rmgui_rect_t area, int scale)
+static void paint_blit(rmgui_target_t *target, int prepare, rmgui_rect_t area, int scale)
 {
     rmgui_rect_t dst = {area.x, area.y, scratch.width * scale,
                         scratch.height * scale};
     if (!rect_inside(dst, area))
         return;
     if (scale == 1)
-        SHOW(rmgui_fb_blit)(&g.fb, &scratch, dst.x, dst.y);
+        ((void)SHOW(rmgui_fb_blit), showcase_rmgui_fb_blit)(target, prepare, &scratch, dst.x, dst.y);
     else
-        SHOW(rmgui_fb_blit_scaled)(&g.fb, &scratch, dst.x, dst.y, scale);
+        ((void)SHOW(rmgui_fb_blit_scaled), showcase_rmgui_fb_blit_scaled)(target, prepare, &scratch, dst.x, dst.y, scale);
 }
 
-static void paint_text_clip(rmgui_rect_t area, rmgui_color_t ink,
+static void paint_text_clip(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_color_t ink,
                             rmgui_color_t edge)
 {
     int line_h = rmgui_font_line_height(body_px());
     rmgui_rect_t narrow = {area.x, area.y + line_h + dpx(8), area.w * 3 / 5,
                            line_h + dpx(8)};
 
-    SHOW(rmgui_paint_text)(&g.fb, &g.font, area, area, area.x, area.y + dpx(4),
+    ((void)SHOW(rmgui_paint_text), showcase_rmgui_paint_text)(target, prepare, &g.font, area, area, area.x, area.y + dpx(4),
                            CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, body_px(),
                            ink);
-    SHOW(rmgui_paint_text)(&g.fb, &g.font, area, narrow, area.x, narrow.y + dpx(4),
+    ((void)SHOW(rmgui_paint_text), showcase_rmgui_paint_text)(target, prepare, &g.font, area, narrow, area.x, narrow.y + dpx(4),
                            CLIPPED_TEXT, sizeof CLIPPED_TEXT - 1u, body_px(),
                            ink);
-    rmgui_draw_rect(&g.fb, narrow, edge);
+    showcase_rmgui_draw_rect(target, prepare, narrow, edge);
 }
 
 /* The logical Q16 offset (x, y) from area's origin, in device Q16. */
@@ -508,7 +508,7 @@ static rmgui_draw_point_t at(rmgui_rect_t area, int32_t x_q16, int32_t y_q16)
 
 /* Discs of radius 0.5 to 9 px, each centre a further third of a px off the
  * pixel grid, then a large disc clipped to the outlined rect below them. */
-static void paint_aa_discs(rmgui_rect_t area)
+static void paint_aa_discs(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     static const int32_t RADII_Q16[6] = {Q16_PX / 2, Q16_PX, 2 * Q16_PX, 7 * Q16_PX / 2,
                                          6 * Q16_PX, 9 * Q16_PX};
@@ -518,19 +518,19 @@ static void paint_aa_discs(rmgui_rect_t area)
 
     for (i = 0; i < 6; ++i) {
         x += RADII_Q16[i];
-        SHOW(rmgui_draw_aa_disc)(&g.fb, area, at(area, x + i * Q16_PX / 3, 20 * Q16_PX + i * Q16_PX / 3),
+        ((void)SHOW(rmgui_draw_aa_disc), showcase_rmgui_draw_aa_disc)(target, prepare, area, at(area, x + i * Q16_PX / 3, 20 * Q16_PX + i * Q16_PX / 3),
                                  dpx_q16(RADII_Q16[i]), i % 2 ? AMBER : RED, RMGUI_DRAW_MODE_OVER);
         x += RADII_Q16[i] + 6 * Q16_PX;
     }
-    rmgui_draw_aa_disc(&g.fb, rmgui_rect_intersect(clip, area),
+    showcase_rmgui_draw_aa_disc(target, prepare, rmgui_rect_intersect(clip, area),
                        at(area, 70 * Q16_PX + Q16_PX / 3, 76 * Q16_PX), dpx_q16(24 * Q16_PX),
                        BLUE, RMGUI_DRAW_MODE_OVER);
-    rmgui_draw_rect(&g.fb, clip, WHITE);
+    showcase_rmgui_draw_rect(target, prepare, clip, WHITE);
 }
 
 /* Concentric rings, band 0.5 px outermost to 4 px innermost, and a
  * translucent ring over them. */
-static void paint_aa_rings(rmgui_rect_t area)
+static void paint_aa_rings(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     static const int32_t BANDS_Q16[5] = {Q16_PX / 2, Q16_PX, 3 * Q16_PX / 2, 5 * Q16_PX / 2,
                                          4 * Q16_PX};
@@ -538,35 +538,35 @@ static void paint_aa_rings(rmgui_rect_t area)
     int i;
 
     for (i = 0; i < 5; ++i) {
-        SHOW(rmgui_draw_aa_ring)(&g.fb, area, at(area, 60 * Q16_PX, 47 * Q16_PX + Q16_PX / 2),
+        ((void)SHOW(rmgui_draw_aa_ring), showcase_rmgui_draw_aa_ring)(target, prepare, area, at(area, 60 * Q16_PX, 47 * Q16_PX + Q16_PX / 2),
                                  dpx_q16(outer), dpx_q16(outer - BANDS_Q16[i]),
                                  i % 2 ? GREEN : WHITE, RMGUI_DRAW_MODE_OVER);
         outer -= BANDS_Q16[i] + 5 * Q16_PX;
     }
-    rmgui_draw_aa_ring(&g.fb, area, at(area, 120 * Q16_PX + Q16_PX / 4, 47 * Q16_PX),
+    showcase_rmgui_draw_aa_ring(target, prepare, area, at(area, 120 * Q16_PX + Q16_PX / 4, 47 * Q16_PX),
                        dpx_q16(34 * Q16_PX), dpx_q16(22 * Q16_PX), with_alpha(BLUE, 160),
                        RMGUI_DRAW_MODE_OVER);
 }
 
 /* Seven lines of widths 0.5 to 6.5 px, BUTT capped in the upper half and
  * ROUND capped in the lower. */
-static void paint_aa_lines(rmgui_rect_t area)
+static void paint_aa_lines(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int i;
 
     for (i = 0; i < 7; ++i) {
         int32_t x = (10 + i * 28) * Q16_PX, w = dpx_q16(i * Q16_PX + Q16_PX / 2);
-        SHOW(rmgui_draw_aa_line)(&g.fb, area, at(area, x, 40 * Q16_PX),
+        ((void)SHOW(rmgui_draw_aa_line), showcase_rmgui_draw_aa_line)(target, prepare, area, at(area, x, 40 * Q16_PX),
                                  at(area, x + 14 * Q16_PX, 6 * Q16_PX), w,
                                  SHOW(RMGUI_DRAW_CAP_BUTT), RED, RMGUI_DRAW_MODE_OVER);
-        rmgui_draw_aa_line(&g.fb, area, at(area, x, 56 * Q16_PX),
+        showcase_rmgui_draw_aa_line(target, prepare, area, at(area, x, 56 * Q16_PX),
                            at(area, x + 14 * Q16_PX, 90 * Q16_PX), w,
                            SHOW(RMGUI_DRAW_CAP_ROUND), BLUE, RMGUI_DRAW_MODE_OVER);
     }
 }
 
 /* A triangle and a hexagon OVER; three overlapping lights in ADD. */
-static void paint_aa_polygons(rmgui_rect_t area)
+static void paint_aa_polygons(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     /* A hexagon about (64, 44) logical px, and the three lights' centres. */
     static const int HEX[6][2] = {{64, 20}, {84, 32}, {84, 56}, {64, 68}, {44, 56}, {44, 32}};
@@ -579,15 +579,15 @@ static void paint_aa_polygons(rmgui_rect_t area)
     shape[0] = at(area, 4 * Q16_PX, 88 * Q16_PX);
     shape[1] = at(area, 20 * Q16_PX + Q16_PX / 3, 6 * Q16_PX);
     shape[2] = at(area, 38 * Q16_PX, 80 * Q16_PX);
-    SHOW(rmgui_draw_aa_polygon)(&g.fb, area, shape, 3, AMBER, RMGUI_DRAW_MODE_OVER);
+    ((void)SHOW(rmgui_draw_aa_polygon), showcase_rmgui_draw_aa_polygon)(target, prepare, area, shape, 3, AMBER, RMGUI_DRAW_MODE_OVER);
     for (i = 0; i < 6; ++i)
         shape[i] = at(area, HEX[i][0] * Q16_PX + Q16_PX / 2, (HEX[i][1] + 4) * Q16_PX);
-    rmgui_draw_aa_polygon(&g.fb, area, shape, 6, GREEN, RMGUI_DRAW_MODE_OVER);
+    showcase_rmgui_draw_aa_polygon(target, prepare, area, shape, 6, GREEN, RMGUI_DRAW_MODE_OVER);
     for (l = 0; l < 3; ++l) {
         for (i = 0; i < 6; ++i)
             shape[i] = at(area, (LIGHT_AT[l][0] * 4 + (HEX[i][0] - 64) * 3) * Q16_PX / 4,
                           (LIGHT_AT[l][1] * 4 + (HEX[i][1] - 44) * 3) * Q16_PX / 4);
-        rmgui_draw_aa_polygon(&g.fb, area, shape, 6, LIGHTS[l], RMGUI_DRAW_MODE_ADD);
+        showcase_rmgui_draw_aa_polygon(target, prepare, area, shape, 6, LIGHTS[l], RMGUI_DRAW_MODE_ADD);
     }
 }
 
@@ -601,17 +601,17 @@ static rmgui_draw_point_t along(rmgui_draw_point_t c, int dx, int dy, int length
 
 /* The crosshair about the device Q16 point `c` with the anti-aliased
  * shapes, clipped to `clip`. */
-static void crosshair_aa(rmgui_rect_t clip, rmgui_draw_point_t c)
+static void crosshair_aa(rmgui_target_t *target, int prepare, rmgui_rect_t clip, rmgui_draw_point_t c)
 {
     int d, s;
 
-    rmgui_draw_aa_ring(&g.fb, clip, c, dpx_q16(CROSS_RING_OUTER * Q16_PX),
+    showcase_rmgui_draw_aa_ring(target, prepare, clip, c, dpx_q16(CROSS_RING_OUTER * Q16_PX),
                        dpx_q16(CROSS_RING_INNER * Q16_PX), RED, RMGUI_DRAW_MODE_OVER);
-    rmgui_draw_aa_disc(&g.fb, clip, c, dpx_q16(CROSS_DOT * Q16_PX), RED, RMGUI_DRAW_MODE_OVER);
+    showcase_rmgui_draw_aa_disc(target, prepare, clip, c, dpx_q16(CROSS_DOT * Q16_PX), RED, RMGUI_DRAW_MODE_OVER);
     for (d = 0; d < 4; ++d)
         for (s = 0; s < 2; ++s) {
             int dx = d == 0 ? 1 : d == 1 ? -1 : 0, dy = d == 2 ? 1 : d == 3 ? -1 : 0;
-            rmgui_draw_aa_line(&g.fb, clip, along(c, dx, dy, CROSS_BARS[s][0]),
+            showcase_rmgui_draw_aa_line(target, prepare, clip, along(c, dx, dy, CROSS_BARS[s][0]),
                                along(c, dx, dy, CROSS_BARS[s][1]),
                                dpx_q16(CROSS_BAR_W * Q16_PX), RMGUI_DRAW_CAP_BUTT, GREEN,
                                RMGUI_DRAW_MODE_OVER);
@@ -620,7 +620,7 @@ static void crosshair_aa(rmgui_rect_t clip, rmgui_draw_point_t c)
 
 /* The same crosshair hard-edged, about the device pixel corner (cx, cy):
  * a rounded fill, the ring's pixels by their centres, rect bars. */
-static void crosshair_hard(int cx, int cy)
+static void crosshair_hard(rmgui_target_t *target, int prepare, int cx, int cy)
 {
     int outer = dpx(CROSS_RING_OUTER), inner = dpx(CROSS_RING_INNER), dot = dpx(CROSS_DOT);
     int bar = dpx(CROSS_BAR_W);
@@ -630,33 +630,33 @@ static void crosshair_hard(int cx, int cy)
         for (x = -outer; x < outer; ++x) {
             int64_t r2 = (int64_t)(2 * x + 1) * (2 * x + 1) + (int64_t)(2 * y + 1) * (2 * y + 1);
             if (r2 < 4 * (int64_t)outer * outer && r2 >= 4 * (int64_t)inner * inner)
-                rmgui_draw_pixel(&g.fb, cx + x, cy + y, RED);
+                showcase_rmgui_draw_pixel(target, prepare, cx + x, cy + y, RED);
         }
-    rmgui_draw_fill_rounded(&g.fb, (rmgui_rect_t){cx - dot, cy - dot, 2 * dot, 2 * dot}, dot,
+    showcase_rmgui_draw_fill_rounded(target, prepare, (rmgui_rect_t){cx - dot, cy - dot, 2 * dot, 2 * dot}, dot,
                             RED);
     for (s = 0; s < 2; ++s) {
         int near = dpx(CROSS_BARS[s][0]), len = dpx(CROSS_BARS[s][1]) - near;
-        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx + near, cy - bar / 2, len, bar}, GREEN);
-        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx - near - len, cy - bar / 2, len, bar}, GREEN);
-        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx - bar / 2, cy + near, bar, len}, GREEN);
-        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){cx - bar / 2, cy - near - len, bar, len}, GREEN);
+        showcase_rmgui_draw_fill_rect(target, prepare, (rmgui_rect_t){cx + near, cy - bar / 2, len, bar}, GREEN);
+        showcase_rmgui_draw_fill_rect(target, prepare, (rmgui_rect_t){cx - near - len, cy - bar / 2, len, bar}, GREEN);
+        showcase_rmgui_draw_fill_rect(target, prepare, (rmgui_rect_t){cx - bar / 2, cy + near, bar, len}, GREEN);
+        showcase_rmgui_draw_fill_rect(target, prepare, (rmgui_rect_t){cx - bar / 2, cy - near - len, bar, len}, GREEN);
     }
 }
 
 /* The scope crosshair twice about the same pixel corner of each half:
  * anti-aliased in the left half, hard-edged in the right. */
-static void paint_crosshair(rmgui_rect_t area)
+static void paint_crosshair(rmgui_target_t *target, int prepare, rmgui_rect_t area)
 {
     int half = area.w / 2;
     rmgui_rect_t left = {area.x, area.y, half, area.h};
     int cy = area.y + dpx(INNER_H / 2);
     rmgui_draw_point_t c = {(area.x + half / 2) * Q16_PX, cy * Q16_PX};
 
-    crosshair_aa(left, c);
-    crosshair_hard(area.x + half + half / 2, cy);
+    crosshair_aa(target, prepare, left, c);
+    crosshair_hard(target, prepare, area.x + half + half / 2, cy);
 }
 
-static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_draw(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                        int cell)
 {
     const rmgui_style_colors_t *colors = &g.style.colors;
@@ -666,7 +666,7 @@ static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (cell == CELL_SCRATCH) {
         rmgui_style_resolved_t rs;
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, resize_button.states, &rs) == 0)
-            SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip,
+            ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, &rs, node->rect, node->clip,
                                      RESIZE_LABEL);
         return;
     }
@@ -674,68 +674,68 @@ static void paint_draw(size_t index, const rmgui_layout_snapshot_node_t *node,
      * clipped is left blank rather than painted outside its box. */
     if (!rect_inside(node->rect, node->clip))
         return;
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) != 1)
-        rmgui_draw_rect(&g.fb, node->rect, colors->border);
+        showcase_rmgui_draw_rect(target, prepare, node->rect, colors->border);
     area = inset(node->rect, dpx(CANVAS_MARGIN));
     switch ((draw_cell_t)cell) {
     case CELL_PIXEL:
-        paint_pixels(area, colors->text);
+        paint_pixels(target, prepare, area, colors->text);
         break;
     case CELL_HATCH:
-        paint_hatch(area);
+        paint_hatch(target, prepare, area);
         break;
     case CELL_RECT:
-        paint_rects(area);
+        paint_rects(target, prepare, area);
         break;
     case CELL_ROUNDED:
-        paint_rounded(area);
+        paint_rounded(target, prepare, area);
         break;
     case CELL_LINE:
-        paint_fan(area);
+        paint_fan(target, prepare, area);
         break;
     case CELL_VGRAD:
-        paint_vgrad(area, colors->text);
+        paint_vgrad(target, prepare, area, colors->text);
         break;
     case CELL_BLEND:
-        paint_blend(area);
+        paint_blend(target, prepare, area);
         break;
     case CELL_BEVEL:
-        paint_bevels(area);
+        paint_bevels(target, prepare, area);
         break;
     case CELL_INTERSECT:
-        paint_intersect(area);
+        paint_intersect(target, prepare, area);
         break;
     case CELL_FACE_BOX:
-        paint_face_box(area, colors->text);
+        paint_face_box(target, prepare, area, colors->text);
         break;
     case CELL_BLIT:
-        paint_blit(area, 1);
+        paint_blit(target, prepare, area, 1);
         break;
     case CELL_BLIT_SCALED:
-        paint_blit(area, 2);
+        paint_blit(target, prepare, area, 2);
         break;
     case CELL_BLIT_STRETCH:
-        SHOW(rmgui_fb_blit_stretch)(&g.fb, &scratch, area);
+        ((void)SHOW(rmgui_fb_blit_stretch), showcase_rmgui_fb_blit_stretch)(target, prepare, &scratch, area);
         break;
     case CELL_TEXT_CLIP:
-        paint_text_clip(area, colors->text, colors->text_muted);
+        paint_text_clip(target, prepare, area, colors->text, colors->text_muted);
         break;
     case CELL_AA_DISC:
-        paint_aa_discs(area);
+        paint_aa_discs(target, prepare, area);
         break;
     case CELL_AA_RING:
-        paint_aa_rings(area);
+        paint_aa_rings(target, prepare, area);
         break;
     case CELL_AA_LINE:
-        paint_aa_lines(area);
+        paint_aa_lines(target, prepare, area);
         break;
     case CELL_AA_POLYGON:
-        paint_aa_polygons(area);
+        paint_aa_polygons(target, prepare, area);
         break;
     case CELL_CROSSHAIR:
-        paint_crosshair(area);
+        paint_crosshair(target, prepare, area);
         break;
     case CELL_SCRATCH:
     case CELL_COUNT:
@@ -804,14 +804,14 @@ static int build_draw_page(int parent)
     return draw_topic()->build(parent);
 }
 
-static void paint_draw_page(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_draw_page(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                             int cell)
 {
     if (cell >= TOPIC_VIEW_CELL_BASE) {
-        topic_views_paint(&draw_views, node, cell);
+        topic_views_paint(target, prepare, &draw_views, node, cell);
         return;
     }
-    draw_topic()->paint(index, node, cell);
+    draw_topic()->paint(target, prepare, index, node, cell);
 }
 
 static int event_draw_page(size_t index, int cell, const rmgui_input_t *in)

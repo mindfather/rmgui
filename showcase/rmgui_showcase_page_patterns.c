@@ -780,33 +780,33 @@ static int build_relief_button(int parent)
 
 /* ------------------------------------------------------------- paint */
 
-static void put_text(const rmgui_layout_snapshot_node_t *node, int x, int y, const char *text,
+static void put_text(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int x, int y, const char *text,
                      rmgui_color_t color)
 {
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, x, y, text, strlen(text), body_px(),
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, x, y, text, strlen(text), body_px(),
                      color);
 }
 
-static void put_text_centred(const rmgui_layout_snapshot_node_t *node, int y, const char *text,
+static void put_text_centred(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int y, const char *text,
                              rmgui_color_t color)
 {
     int w = rmgui_font_measure(&g.font, text, strlen(text), body_px());
-    put_text(node, node->rect.x + (node->rect.w - w) / 2, y, text, color);
+    put_text(target, prepare, node, node->rect.x + (node->rect.w - w) / 2, y, text, color);
 }
 
-static void paint_card(const rmgui_layout_snapshot_node_t *node)
+static void paint_card(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_rect_t vis = rmgui_rect_intersect(node->rect, node->clip);
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) == 1)
         return;
-    rmgui_draw_fill_rect(&g.fb, vis, g.style.colors.panel);
+    showcase_rmgui_draw_fill_rect(target, prepare, vis, g.style.colors.panel);
     if (rect_inside(node->rect, node->clip))
-        rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
+        showcase_rmgui_draw_rect(target, prepare, node->rect, g.style.colors.border);
 }
 
-static void paint_control(const rmgui_layout_snapshot_node_t *node, int control)
+static void paint_control(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int control)
 {
     rmgui_style_states_t states = pt.buttons[control].states;
     int group = group_of(control);
@@ -815,31 +815,31 @@ static void paint_control(const rmgui_layout_snapshot_node_t *node, int control)
     if (control - PG_FIRST[group] == selection[group])
         states = (rmgui_style_states_t)(states | RMGUI_STYLE_STATE_SELECTED);
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) == 0)
-        rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, control_label(control, 1));
+        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, control_label(control, 1));
 }
 
 /* `stage` (premultiplied, node-sized at `origin`) put on the sheet inside
  * `vis`. */
-static void put_stage(rmgui_rect_t vis, rmgui_rect_t origin, const rmgui_fb_t *stage)
+static void put_stage(rmgui_target_t *target, int prepare, rmgui_rect_t vis, rmgui_rect_t origin, const rmgui_fb_t *stage)
 {
     if (vis.w <= 0 || vis.h <= 0 || stage->pixels == NULL)
         return;
-    SHOW(rmgui_backdrop_tile)(&g.fb, vis, stage, vis.x - origin.x, vis.y - origin.y,
+    ((void)SHOW(rmgui_backdrop_tile), showcase_rmgui_backdrop_tile)(target, prepare, vis, stage, vis.x - origin.x, vis.y - origin.y,
                               RMGUI_DRAW_MODE_OVER);
 }
 
-static void paint_panel(const rmgui_layout_snapshot_node_t *node)
+static void paint_panel(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_rect_t vis = rmgui_rect_intersect(node->rect, node->clip);
 
     if (vis.w <= 0 || vis.h <= 0 || sync_panel(node->rect) != 0)
         return;
-    put_stage(vis, node->rect, &pt.panel_stage);
+    put_stage(target, prepare, vis, node->rect, &pt.panel_stage);
     if (rect_inside(node->rect, node->clip))
-        rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
+        showcase_rmgui_draw_rect(target, prepare, node->rect, g.style.colors.border);
 }
 
-static void paint_panel_readout(const rmgui_layout_snapshot_node_t *node)
+static void paint_panel_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char line[96];
     int y = node->rect.y;
@@ -848,15 +848,15 @@ static void paint_panel_readout(const rmgui_layout_snapshot_node_t *node)
         return;
     (void)snprintf(line, sizeof line, "cell %d px, grout %d px, set %s", pt.tile_key.cell_px,
                    pt.tile_key.grout_px, SETS[selection[PG_COLORS]].name);
-    put_text(node, node->rect.x, y, line, g.style.colors.text_muted);
+    put_text(target, prepare, node, node->rect.x, y, line, g.style.colors.text_muted);
     y += line_h();
     (void)snprintf(line, sizeof line, "tile %dx%d px, limit %d px", pt.tile.width, pt.tile.height,
                    SHOW(RMGUI_PATTERN_SIZE_MAX));
-    put_text(node, node->rect.x, y, line, g.style.colors.text_muted);
+    put_text(target, prepare, node, node->rect.x, y, line, g.style.colors.text_muted);
     y += line_h();
     (void)snprintf(line, sizeof line, "tile (0,0) = #%08lx premultiplied",
                    (unsigned long)pixel_at(&pt.tile, 0, 0));
-    put_text(node, node->rect.x, y, line, g.style.colors.text_muted);
+    put_text(target, prepare, node, node->rect.x, y, line, g.style.colors.text_muted);
 }
 
 /* The square a swatch or plate cell paints its shape in: centred in the
@@ -876,37 +876,37 @@ static rmgui_rect_t button_plate_rect(const rmgui_layout_snapshot_node_t *node)
                           node->rect.y + (square_px() - h) / 2, w, h};
 }
 
-static void paint_plain_swatch(const rmgui_layout_snapshot_node_t *node, int which)
+static void paint_plain_swatch(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int which)
 {
     rmgui_rect_t r = square_in(node);
     rmgui_rect_t vis = rmgui_rect_intersect(r, node->clip);
 
     if (sync_hatch() != 0 || vis.w <= 0 || vis.h <= 0)
         return;
-    SHOW(rmgui_backdrop_tile)(&g.fb, vis, &pt.hatch[which], vis.x - r.x, vis.y - r.y,
+    ((void)SHOW(rmgui_backdrop_tile), showcase_rmgui_backdrop_tile)(target, prepare, vis, &pt.hatch[which], vis.x - r.x, vis.y - r.y,
                               RMGUI_DRAW_MODE_OVER);
     if (rect_inside(r, node->clip))
-        rmgui_draw_rect(&g.fb, r, g.style.colors.border);
+        showcase_rmgui_draw_rect(target, prepare, r, g.style.colors.border);
 }
 
-static void paint_swatch(const rmgui_layout_snapshot_node_t *node, int i)
+static void paint_swatch(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int i)
 {
     rmgui_rect_t r = square_in(node);
 
     if (i < SHAPED_SWATCHES) {
         if (sync_shape_stage(i) == 0)
-            put_stage(rmgui_rect_intersect(r, node->clip), r, &pt.shape_stage[i]);
+            put_stage(target, prepare, rmgui_rect_intersect(r, node->clip), r, &pt.shape_stage[i]);
     } else {
-        paint_plain_swatch(node, i - SHAPED_SWATCHES);
+        paint_plain_swatch(target, prepare, node, i - SHAPED_SWATCHES);
     }
-    put_text_centred(node, node->rect.y + square_px() + dpx(2), SWATCH_LABELS[i],
+    put_text_centred(target, prepare, node, node->rect.y + square_px() + dpx(2), SWATCH_LABELS[i],
                      g.style.colors.text_muted);
 }
 
 /* Plate `shape` in relief `which`: the mask filled with the raised surface,
  * then its relief in the chosen light, depth and relief; the button plate
  * carries a real label. */
-static void paint_plate(const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_plate(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     static const rmgui_color_t LIGHT = {255, 255, 255, 170};
     static const rmgui_color_t DARK = {0, 0, 0, 150};
@@ -920,41 +920,41 @@ static void paint_plate(const rmgui_layout_snapshot_node_t *node, int cell)
         return;
     if (shape == SHAPE_BUTTON)
         r = button_plate_rect(node);
-    SHOW(rmgui_mask_fill)(&g.fb, r, node->clip, &pt.shape_mask[shape],
+    ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, r, node->clip, &pt.shape_mask[shape],
                           opaque(g.style.colors.raised));
-    SHOW(rmgui_draw_emboss)(&g.fb, r, &pt.shape_mask[shape], emboss_depth_px(), light_direction(),
+    ((void)SHOW(rmgui_draw_emboss), showcase_rmgui_draw_emboss)(target, prepare, r, &pt.shape_mask[shape], emboss_depth_px(), light_direction(),
                             relief, LIGHT, DARK, node->clip);
     if (shape == SHAPE_BUTTON && resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
         const char *label = "Apply";
         int w = rmgui_font_measure(&g.font, label, strlen(label), rs.font_px);
-        rmgui_paint_text(&g.fb, &g.font, r, node->clip, r.x + (r.w - w) / 2,
+        showcase_rmgui_paint_text(target, prepare, &g.font, r, node->clip, r.x + (r.w - w) / 2,
                          r.y + (r.h - rmgui_font_line_height(rs.font_px)) / 2, label, strlen(label),
                          rs.font_px, rs.text);
     }
-    put_text_centred(node, node->rect.y + square_px() + dpx(2),
+    put_text_centred(target, prepare, node, node->rect.y + square_px() + dpx(2),
                      name_tail(named(EMBOSS_RELIEF_NAMES, 2, (int)relief), RELIEF_PREFIX),
                      g.style.colors.text_muted);
 }
 
-static void paint_patterns(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_patterns(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
     if (!pt.entered || cell < 0 || cell >= CELL_COUNT || !pt.built[cell])
         return;
     if (cell < CONTROLS)
-        paint_control(node, cell);
+        paint_control(target, prepare, node, cell);
     else if (cell == CELL_PANEL)
-        paint_panel(node);
+        paint_panel(target, prepare, node);
     else if (cell == CELL_PANEL_READ)
-        paint_panel_readout(node);
+        paint_panel_readout(target, prepare, node);
     else if (cell >= CELL_SWATCH && cell < CELL_SWATCH + SWATCHES)
-        paint_swatch(node, cell - CELL_SWATCH);
+        paint_swatch(target, prepare, node, cell - CELL_SWATCH);
     else if (cell >= CELL_PLATE && cell < CELL_PLATE + PLATES)
-        paint_plate(node, cell);
+        paint_plate(target, prepare, node, cell);
     else if (cell >= CELL_CARD_ZELLIGE && cell <= CELL_CARD_RELIEF)
-        paint_card(node);
+        paint_card(target, prepare, node);
     else if (cell == CELL_VIEWPORT)
-        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, viewport_handle),
+        paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, viewport_handle),
                              node->clip, &g.style);
 }
 

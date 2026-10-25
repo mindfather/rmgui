@@ -1,0 +1,410 @@
+#include "rmgui_showcase_internal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define COMMAND_CAPACITY 262144u
+#define PAYLOAD_CAPACITY (32u * 1024u * 1024u)
+#define RESOURCE_CAPACITY 8192u
+
+static int recording;
+static size_t recording_allocations;
+
+void *__real_malloc(size_t);
+void *__real_calloc(size_t, size_t);
+void *__real_realloc(void *, size_t);
+
+void *__wrap_malloc(size_t size)
+{
+    if (recording) ++recording_allocations;
+    return __real_malloc(size);
+}
+
+void *__wrap_calloc(size_t count, size_t size)
+{
+    if (recording) ++recording_allocations;
+    return __real_calloc(count, size);
+}
+
+void *__wrap_realloc(void *pointer, size_t size)
+{
+    if (recording) ++recording_allocations;
+    return __real_realloc(pointer, size);
+}
+
+typedef struct {
+    uint64_t generation;
+    rmgui_rect_t paint, frame, presented;
+    int full;
+    int painted, painted_caret;
+    uint32_t arranged_key;
+    uint32_t text_keys[RMGUI_LAYOUT_MAX_NODES];
+} host_commit_t;
+
+typedef struct {
+    rmgui_draw_stream_t stream;
+    rmgui_draw_resource_t resources[RESOURCE_CAPACITY];
+} stream_capture_t;
+
+static void host_commit(host_commit_t *out)
+{
+    out->generation = rmgui_showcase_paint_generation();
+    out->paint = g.paint_damage;
+    out->frame = g.frame_damage;
+    out->presented = g.presented;
+    out->full = g.damage_full;
+    out->painted = g.painted;
+    out->painted_caret = g.painted_caret;
+    out->arranged_key = g.arranged_key;
+    memcpy(out->text_keys, g.text_keys, sizeof out->text_keys);
+}
+
+static int same_rect(rmgui_rect_t a, rmgui_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+static int unchanged(const host_commit_t *before)
+{
+    return before->generation == rmgui_showcase_paint_generation() &&
+        before->full == g.damage_full && before->painted == g.painted &&
+        before->painted_caret == g.painted_caret &&
+        before->arranged_key == g.arranged_key &&
+        memcmp(before->text_keys, g.text_keys, sizeof before->text_keys) == 0 &&
+        same_rect(before->paint, g.paint_damage) &&
+        same_rect(before->frame, g.frame_damage) &&
+        same_rect(before->presented, g.presented);
+}
+
+static void restore_retained(const host_commit_t *saved)
+{
+    g.paint_damage = saved->paint;
+    g.frame_damage = saved->frame;
+    g.presented = saved->presented;
+    g.damage_full = saved->full;
+    g.painted = saved->painted;
+    g.painted_caret = saved->painted_caret;
+    g.arranged_key = saved->arranged_key;
+    memcpy(g.text_keys, saved->text_keys, sizeof g.text_keys);
+}
+
+static int settled(const host_commit_t *expected, const rmgui_fb_t *fb)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    rmgui_rect_t sheet = {0, 0, fb->width, fb->height};
+    return snapshot != NULL && g.painted == 1 && g.damage_full == 0 &&
+        g.painted_caret == caret_is_visible() && g.arranged_key == expected->arranged_key &&
+        memcmp(g.text_keys, expected->text_keys,
+               snapshot->node_count * sizeof g.text_keys[0]) == 0 &&
+        same_rect(g.frame_damage, sheet) && same_rect(g.presented, sheet);
+}
+
+static int fail(const char *message, int page)
+{
+    fprintf(stderr, "showcase target FAIL page=%d %s\n", page, message);
+    return 1;
+}
+
+static int paint_record(rmgui_target_t *target, stream_capture_t *capture)
+{
+    rmgui_draw_stream_t *stream = target->destination.record;
+    int result;
+    recording_allocations = 0;
+    recording = 1;
+    showcase_target_record(target);
+    capture->stream = *stream;
+    memcpy(capture->resources, stream->resources,
+           stream->resource_count * sizeof *stream->resources);
+    capture->stream.resources = capture->resources;
+    result = showcase_target_submit(target, NULL, 0);
+    recording = 0;
+    return result;
+}
+
+static int artifact(int page, const char *suffix, const void *data, size_t bytes)
+{
+    const char *directory = getenv("TARGET_RECORD_ARTIFACTS");
+    char path[1024];
+    FILE *file;
+    int length, result;
+    if (directory == NULL) directory = ".";
+    length = snprintf(path, sizeof path, "%s/page%d.%s", directory, page, suffix);
+    if (length < 0 || (size_t)length >= sizeof path) return -1;
+    file = fopen(path, "wb");
+    if (file == NULL) return -1;
+    result = fwrite(data, 1, bytes, file) == bytes ? 0 : -1;
+    if (fclose(file) != 0) result = -1;
+    return result;
+}
+
+static void disagreement(int page, const char *stage, const unsigned char *direct,
+    const unsigned char *initial, const rmgui_fb_t *fb, size_t bytes,
+    uint64_t generation_before, uint64_t generation_expected,
+    const stream_capture_t *capture)
+{
+    const rmgui_draw_stream_t *stream = &capture->stream;
+    const char *directory = getenv("TARGET_RECORD_ARTIFACTS");
+    size_t at = 0, i;
+    uint64_t generation_after = rmgui_showcase_paint_generation();
+    char message[1024];
+    int length, retained = 1;
+    while (at < bytes && direct[at] == fb->pixels[at]) ++at;
+    if (directory == NULL) directory = ".";
+    length = snprintf(message, sizeof message,
+        "DISAGREEMENT page=%d stage=%s pixels=%s first_byte=%zu x=%zu y=%zu channel=%zu "
+        "direct=%u replay=%u generation_before=%llu generation_after=%llu "
+        "generation_expected=%llu commands=%zu payload_bytes=%zu resources=%zu "
+        "glyph_placements=%zu status=%d operation=%s artifacts=%s\n",
+        page, stage, at == bytes ? "equal" : "differ", at,
+        at == bytes ? 0 : at / RMGUI_FB_BYTES_PER_PIXEL % (size_t)fb->width,
+        at == bytes ? 0 : at / RMGUI_FB_BYTES_PER_PIXEL / (size_t)fb->width,
+        at == bytes ? 0 : at % RMGUI_FB_BYTES_PER_PIXEL,
+        at == bytes ? 0u : (unsigned)direct[at],
+        at == bytes ? 0u : (unsigned)fb->pixels[at],
+        (unsigned long long)generation_before, (unsigned long long)generation_after,
+        (unsigned long long)generation_expected, stream->command_count,
+        stream->payload_bytes, stream->resource_count, stream->glyph_placements,
+        (int)stream->status, stream->operation != NULL ? stream->operation : "-", directory);
+    if (length >= 0 && (size_t)length < sizeof message) {
+        fputs(message, stderr);
+        if (artifact(page, "disagreement.txt", message, (size_t)length) != 0) retained = 0;
+    } else retained = 0;
+    if (artifact(page, "direct.rgba", direct, bytes) != 0) retained = 0;
+    if (artifact(page, "replay.rgba", fb->pixels, bytes) != 0) retained = 0;
+    if (artifact(page, "initial.rgba", initial, bytes) != 0) retained = 0;
+    if (artifact(page, "stream.bin", stream, sizeof *stream) != 0) retained = 0;
+    if (artifact(page, "commands.bin", stream->commands,
+                 stream->command_count * sizeof *stream->commands) != 0) retained = 0;
+    if (artifact(page, "payload.bin", stream->payload, stream->payload_bytes) != 0) retained = 0;
+    if (artifact(page, "resources.bin", stream->resources,
+                 stream->resource_count * sizeof *stream->resources) != 0) retained = 0;
+    for (i = 0; i < stream->resource_count; ++i) {
+        const rmgui_draw_resource_t *resource = &stream->resources[i];
+        const void *data = NULL;
+        char suffix[64];
+        if (resource->kind == RMGUI_RESOURCE_PINNED_RGBA) {
+            const rmgui_fb_t *source = resource->borrowed;
+            data = source->pixels;
+        } else if (resource->kind == RMGUI_RESOURCE_PINNED_MASK) {
+            const rmgui_mask_t *source = resource->borrowed;
+            data = source->coverage;
+        }
+        if (data == NULL) continue;
+        length = snprintf(suffix, sizeof suffix, "resource.%zu.bin", i);
+        if (length < 0 || (size_t)length >= sizeof suffix ||
+            artifact(page, suffix, data, resource->bytes) != 0) retained = 0;
+    }
+    if (!retained) fprintf(stderr, "artifact retention incomplete page=%d directory=%s\n", page, directory);
+}
+
+int main(void)
+{
+    rmgui_draw_stream_t stream = {0};
+    static stream_capture_t capture;
+    rmgui_target_t target;
+    unsigned char *reference, *before;
+    const rmgui_fb_t *fb;
+    size_t bytes;
+    int page, passed = 0, refused = 0, retry_page = -1;
+    int result = 1;
+
+    stream.commands = malloc(COMMAND_CAPACITY * sizeof *stream.commands);
+    stream.command_capacity = COMMAND_CAPACITY;
+    stream.payload = malloc(PAYLOAD_CAPACITY);
+    stream.payload_capacity = PAYLOAD_CAPACITY;
+    stream.resources = calloc(RESOURCE_CAPACITY, sizeof *stream.resources);
+    stream.resource_capacity = RESOURCE_CAPACITY;
+    if (stream.commands == NULL || stream.payload == NULL || stream.resources == NULL)
+        goto free_stream;
+    if (rmgui_showcase_init(1180, 760, 100) != 0) {
+        (void)fail("host initialization", -1);
+        goto shutdown;
+    }
+    fb = rmgui_showcase_framebuffer();
+    bytes = (size_t)fb->width * (size_t)fb->height * RMGUI_FB_BYTES_PER_PIXEL;
+    reference = malloc(bytes);
+    before = malloc(bytes);
+    if (reference == NULL || before == NULL) {
+        free(reference);
+        free(before);
+        goto shutdown;
+    }
+    if (rmgui_showcase_page_count() != 23) {
+        (void)fail("expected the complete 23-page catalogue", -1);
+        goto free_pixels;
+    }
+    printf("MANIFEST driver=tests/target_record_showcase.c pages=23 size=%dx%d "
+           "command_capacity=%u payload_capacity=%u resource_capacity=%u "
+           "command_bytes=%zu framebuffer_bytes=%zu scratch_bytes=0 initial_bytes=identical-a5\n",
+           fb->width, fb->height, COMMAND_CAPACITY, PAYLOAD_CAPACITY,
+           RESOURCE_CAPACITY, sizeof *stream.commands, bytes);
+    for (page = 0; page < 23; ++page) {
+        host_commit_t commit;
+        size_t glyphs;
+        int painted;
+        if (rmgui_showcase_select_page(page) != 0) {
+            (void)fail("page selection", page);
+            goto free_pixels;
+        }
+        memset(fb->pixels, 0xa5, bytes);
+        memcpy(before, fb->pixels, bytes);
+        if (rmgui_showcase_repaint() != 0) {
+            (void)fail("direct full composition", page);
+            goto free_pixels;
+        }
+        memcpy(reference, fb->pixels, bytes);
+        memcpy(fb->pixels, before, bytes);
+        target = rmgui_target_record(&stream, fb->width, fb->height);
+        host_commit(&commit);
+        if (rmgui_showcase_target_prepare(&target) != 0 ||
+            memcmp(before, fb->pixels, bytes) != 0 || !unchanged(&commit)) {
+            capture.stream = stream;
+            memcpy(capture.resources, stream.resources,
+                   stream.resource_count * sizeof *stream.resources);
+            capture.stream.resources = capture.resources;
+            disagreement(page, "preparation", before, before, fb, bytes,
+                         commit.generation, commit.generation, &capture);
+            (void)fail("bounded preparation mutated host or exhausted storage", page);
+            goto free_pixels;
+        }
+        glyphs = stream.resource_count;
+        host_commit(&commit);
+        painted = paint_record(&target, &capture);
+        if (recording_allocations != 0) {
+            (void)fail("allocation during record/replay", page);
+            goto free_pixels;
+        }
+        if (painted == 0) {
+            if (memcmp(reference, fb->pixels, bytes) != 0 ||
+                rmgui_showcase_paint_generation() != commit.generation + 1) {
+                disagreement(page, "replay", reference, before, fb, bytes,
+                             commit.generation, commit.generation + 1, &capture);
+                (void)fail("replay differs from full direct CPU composition or commits twice", page);
+                goto free_pixels;
+            }
+            if (retry_page < 0 && page_is_class(page)) retry_page = page;
+            ++passed;
+        } else {
+            if (stream.status != RMGUI_TARGET_REFUSED || stream.operation == NULL ||
+                memcmp(before, fb->pixels, bytes) != 0 || !unchanged(&commit)) {
+                disagreement(page, "refusal", before, before, fb, bytes,
+                             commit.generation, commit.generation, &capture);
+                (void)fail("refusal missing actual operation or mutating host", page);
+                goto free_pixels;
+            }
+            ++refused;
+        }
+        printf("PAGE page=%d label=%s verdict=%s operation=%s "
+               "commands=%zu payload_bytes=%zu resources=%zu unique_glyphs=%zu "
+               "glyph_placements=%zu recording_allocations=%zu\n",
+               page, rmgui_showcase_page_label(page), painted == 0 ? "PASS" : "REFUSED",
+               stream.operation != NULL ? stream.operation : "-", stream.command_count,
+               stream.payload_bytes, stream.resource_count, glyphs,
+               stream.glyph_placements, recording_allocations);
+        rmgui_target_discard(&stream);
+        memcpy(fb->pixels, reference, bytes);
+    }
+    if (passed == 0 || refused == 0 || passed + refused != 23) {
+        (void)fail("oracle must exercise successful pages and actual refusals", -1);
+        goto free_pixels;
+    }
+    if (retry_page < 0 || rmgui_showcase_select_page(retry_page) != 0 ||
+        rmgui_showcase_frame() != 0)
+        goto free_pixels;
+    {
+        host_commit_t expected, commit;
+        rmgui_field_glyphs_t old_glyphs = g.field_glyphs, dirty_glyphs;
+        int old_edits = g.edits, old_activations = g.activations;
+        size_t key;
+        uint64_t generation;
+        host_commit(&expected);
+        ++g.edits;
+        ++g.activations;
+        ++g.field_glyphs.revision;
+        dirty_glyphs = g.field_glyphs;
+        memset(fb->pixels, 0x5a, bytes);
+        memcpy(before, fb->pixels, bytes);
+        if (rmgui_showcase_repaint() != 0)
+            goto free_pixels;
+        memcpy(reference, fb->pixels, bytes);
+        memcpy(fb->pixels, before, bytes);
+        g.damage_full = 1;
+        g.painted = 0;
+        g.painted_caret = !caret_is_visible();
+        g.arranged_key ^= UINT32_C(0x5a5a5a5a);
+        for (key = 0; key < RMGUI_LAYOUT_MAX_NODES; ++key)
+            g.text_keys[key] ^= UINT32_C(0xa5a5a5a5);
+        g.frame_damage = (rmgui_rect_t){3, 5, 7, 11};
+        g.presented = (rmgui_rect_t){13, 17, 19, 23};
+        host_commit(&commit);
+        target = rmgui_target_record(&stream, fb->width, fb->height);
+        if (rmgui_showcase_target_prepare(&target) != 0 || !unchanged(&commit))
+            goto free_pixels;
+        stream.command_capacity = 1;
+        if (paint_record(&target, &capture) == 0 || stream.status != RMGUI_TARGET_CAPACITY ||
+            stream.command_count != 1 || recording_allocations != 0 ||
+            memcmp(before, fb->pixels, bytes) != 0 || !unchanged(&commit)) {
+            disagreement(retry_page, "exhaustion", before, before, fb, bytes,
+                         commit.generation, commit.generation, &capture);
+            (void)fail("exhaustion must preserve dirty retained paint state and pixels", retry_page);
+            goto free_pixels;
+        }
+        printf("ATOMIC page=%d verdict=PASS scenario=exhaustion-after-prefix "
+               "commands=%zu operation=%s generation=%llu retained=unchanged dirty_full=1\n",
+               retry_page, stream.command_count,
+               stream.operation != NULL ? stream.operation : "-",
+               (unsigned long long)commit.generation);
+        rmgui_target_discard(&stream);
+        g.edits = old_edits;
+        g.activations = old_activations;
+        g.field_glyphs = old_glyphs;
+        restore_retained(&expected);
+        generation = rmgui_showcase_paint_generation();
+        if (rmgui_showcase_frame() != 0 ||
+            rmgui_showcase_paint_generation() != generation ||
+            g.frame_damage.w != 0 || g.frame_damage.h != 0) {
+            (void)fail("failed record committed private live/full/glyph history", retry_page);
+            goto free_pixels;
+        }
+        g.edits = old_edits + 1;
+        g.activations = old_activations + 1;
+        g.field_glyphs = dirty_glyphs;
+        restore_retained(&commit);
+        stream.command_capacity = COMMAND_CAPACITY;
+        if (rmgui_showcase_target_prepare(&target) != 0 || !unchanged(&commit) ||
+            paint_record(&target, &capture) != 0 || recording_allocations != 0 ||
+            memcmp(reference, fb->pixels, bytes) != 0 ||
+            rmgui_showcase_paint_generation() != commit.generation + 1 ||
+            !settled(&expected, fb)) {
+            disagreement(retry_page, "discard-retry", reference, before, fb, bytes,
+                         commit.generation, commit.generation + 1, &capture);
+            (void)fail("retry must settle existing retained state and commit exactly once", retry_page);
+            goto free_pixels;
+        }
+        generation = rmgui_showcase_paint_generation();
+        if (rmgui_showcase_frame() != 0 ||
+            rmgui_showcase_paint_generation() != generation ||
+            g.frame_damage.w != 0 || g.frame_damage.h != 0 ||
+            memcmp(reference, fb->pixels, bytes) != 0) {
+            (void)fail("successful record left stale private live/full/glyph history", retry_page);
+            goto free_pixels;
+        }
+        printf("ATOMIC page=%d verdict=PASS scenario=discard-retry commits=1 "
+               "retained=settled private_history=quiet-next-frame\n", retry_page);
+    }
+    printf("SUMMARY pages=23 pass=%d refused=%d differential=byte-equal "
+           "atomic=PASS recording_allocations=0\n", passed, refused);
+    result = 0;
+free_pixels:
+    free(reference);
+    free(before);
+shutdown:
+    rmgui_showcase_shutdown();
+free_stream:
+    rmgui_target_discard(&stream);
+    free(stream.commands);
+    free(stream.payload);
+    free(stream.resources);
+    return result;
+}

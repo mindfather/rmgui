@@ -533,7 +533,7 @@ static int add_pointer_probe(int sheet)
  * from the retained pointer, so the readout follows the pointer without a
  * rebuild.
  */
-void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
+void kernel_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                   int cell)
 {
     pointer_probe_t probe = probe_pointer();
@@ -566,9 +566,9 @@ void kernel_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
                    "before the page under it"
                  : "in the page tree: an open Settings window's MODELESS "
                    "layer would be tried first";
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, box.x, box.y,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, box.x, box.y,
                      line, strlen(line), body_px(), g.style.colors.text);
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, box.x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, box.x,
                      box.y + line_h, second, strlen(second), body_px(),
                      g.style.colors.text_muted);
 }

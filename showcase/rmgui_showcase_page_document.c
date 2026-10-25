@@ -1516,18 +1516,18 @@ static rmgui_color_t selection_ink(void)
 /* The pane's page: the surface every syntax colour is chosen against, its
  * outline (the focus colour while the pane holds the focus), and the rect
  * inside both the outline and the scrollbar. */
-static rmgui_rect_t paint_page(const rmgui_layout_snapshot_node_t *node,
+static rmgui_rect_t paint_page(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                                int pane)
 {
     rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
     rmgui_rect_t view = inset(node->rect, 1);
 
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD,
                              RMGUI_SKIN_PART_FACE,
                              focused_pane() == pane ? RMGUI_STYLE_STATE_FOCUSED : RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) != 1) {
-        rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.background);
-        rmgui_draw_rect(&g.fb, clip,
+        showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.background);
+        showcase_rmgui_draw_rect(target, prepare, clip,
                         focused_pane() == pane ? g.style.colors.focus
                                             : g.style.colors.border);
     }
@@ -1536,13 +1536,13 @@ static rmgui_rect_t paint_page(const rmgui_layout_snapshot_node_t *node,
     return rmgui_rect_intersect(view, node->clip);
 }
 
-static void paint_refusal(const rmgui_layout_snapshot_node_t *node,
+static void paint_refusal(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                           rmgui_rect_t view, unsigned mask)
 {
     char text[64];
     (void)snprintf(text, sizeof text, "rmgui_font_init refused %d face(s)",
                    refused_of(mask));
-    rmgui_paint_text(&g.fb, &g.font, view, node->clip, view.x + dpx(PANE_PAD),
+    showcase_rmgui_paint_text(target, prepare, &g.font, view, node->clip, view.x + dpx(PANE_PAD),
                      view.y + dpx(PANE_PAD), text, strlen(text), body_px(),
                      g.style.colors.text_muted);
 }
@@ -1550,7 +1550,7 @@ static void paint_refusal(const rmgui_layout_snapshot_node_t *node,
 /* The selected part of `line` (box top y, fragments from x): each selected
  * fragment range, and one space's width past the line's end when the
  * selection runs on past it. */
-static void paint_prose_selection(const line_t *line, rmgui_rect_t view,
+static void paint_prose_selection(rmgui_target_t *target, int prepare, const line_t *line, rmgui_rect_t view,
                                   int x, int y, int px)
 {
     int line_h = rmgui_font_line_height(px);
@@ -1578,7 +1578,7 @@ static void paint_prose_selection(const line_t *line, rmgui_rect_t view,
             continue;
         x0 = rmgui_font_measure(font, f->text, a, px);
         x1 = rmgui_font_measure(font, f->text, b, px);
-        rmgui_draw_fill_rect(&g.fb,
+        showcase_rmgui_draw_fill_rect(target, prepare,
                              rmgui_rect_intersect((rmgui_rect_t){x + f->x + x0, y,
                                                                  x1 - x0, line_h},
                                                   view),
@@ -1587,8 +1587,7 @@ static void paint_prose_selection(const line_t *line, rmgui_rect_t view,
     if (line->count > 0 && end > line_end(line)) {
         const fragment_t *f = &prose.fragments[line->first + line->count - 1u];
         const rmgui_font_t *font = font_of(f->face);
-        rmgui_draw_fill_rect(
-            &g.fb,
+        showcase_rmgui_draw_fill_rect(target, prepare,
             rmgui_rect_intersect(
                 (rmgui_rect_t){x + f->x + rmgui_font_measure(font, f->text,
                                                              f->length, px),
@@ -1598,7 +1597,7 @@ static void paint_prose_selection(const line_t *line, rmgui_rect_t view,
     }
 }
 
-static void paint_prose_line(const line_t *line, rmgui_rect_t view, int left,
+static void paint_prose_line(rmgui_target_t *target, int prepare, const line_t *line, rmgui_rect_t view, int left,
                              int top)
 {
     const block_kind_t kind = ARTICLE[line->block].kind;
@@ -1609,21 +1608,21 @@ static void paint_prose_line(const line_t *line, rmgui_rect_t view, int left,
     int line_h = rmgui_font_line_height(px);
     unsigned i;
 
-    paint_prose_selection(line, view, x, y, px);
+    paint_prose_selection(target, prepare, line, view, x, y, px);
     if (kind == BLOCK_QUOTE)
-        rmgui_draw_fill_rect(&g.fb,
+        showcase_rmgui_draw_fill_rect(target, prepare,
                              rmgui_rect_intersect((rmgui_rect_t){left + dpx(QUOTE_RULE_X),
                                                                  y, dpx(QUOTE_RULE_W),
                                                                  line_h},
                                                   view),
                              g.style.colors.focus);
     if (kind == BLOCK_BULLET && line->lead)
-        SHOW(rmgui_font_draw)(font_of(ARTICLE[line->block].spans[0].face), &g.fb,
+        ((void)SHOW(rmgui_font_draw), showcase_rmgui_font_draw)(font_of(ARTICLE[line->block].spans[0].face), target, prepare,
                               view, left + dpx(BULLET_X), y, BULLET,
                               sizeof BULLET - 1u, px, g.style.colors.text_muted);
     for (i = 0; i < line->count; ++i) {
         const fragment_t *f = &prose.fragments[line->first + i];
-        SHOW(rmgui_font_draw)(font_of(f->face), &g.fb, view,
+        ((void)SHOW(rmgui_font_draw), showcase_rmgui_font_draw)(font_of(f->face), target, prepare, view,
                               x + f->x, y, f->text, f->length, px,
                               ink(style->dim));
     }
@@ -1631,15 +1630,15 @@ static void paint_prose_line(const line_t *line, rmgui_rect_t view, int left,
 
 /* Only the lines the viewport shows, each at its content y less the
  * offset. */
-static void paint_prose(const rmgui_layout_snapshot_node_t *node)
+static void paint_prose(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     const rmgui_scroll_t *s = &panes[CELL_PROSE];
-    rmgui_rect_t view = paint_page(node, CELL_PROSE);
+    rmgui_rect_t view = paint_page(target, prepare, node, CELL_PROSE);
     int top = node->rect.y - s->offset_y;
     int i;
 
     if (refused_of(prose.faces) != 0) {
-        paint_refusal(node, view, prose.faces);
+        paint_refusal(target, prepare, node, view, prose.faces);
         return;
     }
     for (i = 0; i < prose.line_count; ++i) {
@@ -1649,9 +1648,9 @@ static void paint_prose(const rmgui_layout_snapshot_node_t *node)
             break;
         if (y + rmgui_font_line_height(dpx(BLOCK_STYLES[ARTICLE[line->block].kind].px)) >
             view.y)
-            paint_prose_line(line, view, node->rect.x + dpx(PANE_PAD), top);
+            paint_prose_line(target, prepare, line, view, node->rect.x + dpx(PANE_PAD), top);
     }
-    SHOW(rmgui_scroll_paint)(&g.fb, s, node->clip);
+    ((void)SHOW(rmgui_scroll_paint), showcase_rmgui_scroll_paint)(target, prepare, s, node->clip);
 }
 
 /* Where the code pane's tokens land this frame. */
@@ -1663,9 +1662,15 @@ typedef struct {
 } code_pen_t;
 
 /* The pixel of `box` farthest from `under`: a token's most inked pixel. */
-static void sample_ink(rmgui_rect_t box, rmgui_color_t under, int *out_x,
+static void sample_ink(rmgui_target_t *target, int prepare, rmgui_rect_t box, rmgui_color_t under, int *out_x,
                        int *out_y)
 {
+    if (prepare) return;
+    if (target->kind != RMGUI_TARGET_CPU) {
+        rmgui_target_refuse(target, "showcase.sample_ink.framebuffer_pixels");
+        return;
+    }
+
     int best = -1;
     int x, y;
 
@@ -1689,7 +1694,7 @@ static void sample_ink(rmgui_rect_t box, rmgui_color_t under, int *out_x,
 /* Draw one token from `column` on the line whose box top is `y`, split at
  * its tabs; returns the column after it. The first token of each role
  * painted whole is sampled. */
-static int draw_token(const code_pen_t *pen, const char *text, size_t length,
+static int draw_token(rmgui_target_t *target, int prepare, const code_pen_t *pen, const char *text, size_t length,
                       int column, int y, rmgui_style_syntax_t role)
 {
     face_t face =
@@ -1705,11 +1710,11 @@ static int draw_token(const code_pen_t *pen, const char *text, size_t length,
             int after = advance_columns(text + at, run - at, column);
             rmgui_rect_t box = {pen->x + column * code.advance, y,
                                 (after - column) * code.advance, line_h};
-            SHOW(rmgui_font_draw)(font_of(face), &g.fb, pen->clip, box.x, y,
+            ((void)SHOW(rmgui_font_draw), showcase_rmgui_font_draw)(font_of(face), target, prepare, pen->clip, box.x, y,
                                   text + at, run - at, dpx(CODE_PX),
                                   pen->palette[role]);
             if ((code.sampled >> role & 1u) == 0 && rect_inside(box, pen->clip)) {
-                sample_ink(box, pen->under, &code.sample[role].x,
+                sample_ink(target, prepare, box, pen->under, &code.sample[role].x,
                            &code.sample[role].y);
                 code.sampled |= 1u << role;
             }
@@ -1724,7 +1729,7 @@ static int draw_token(const code_pen_t *pen, const char *text, size_t length,
 
 /* The selected part of listing line `i` (box top y): its selected columns,
  * and one more column when the selection runs on past its end. */
-static void paint_code_selection(const code_pen_t *pen, size_t i, int y)
+static void paint_code_selection(rmgui_target_t *target, int prepare, const code_pen_t *pen, size_t i, int y)
 {
     const char *line = LISTING[i];
     size_t length = strlen(line);
@@ -1740,8 +1745,7 @@ static void paint_code_selection(const code_pen_t *pen, size_t i, int y)
     x0 = advance_columns(line, a, 0);
     x1 = advance_columns(line, b, 0) + (end > first + length);
     if (x1 > x0)
-        rmgui_draw_fill_rect(
-            &g.fb,
+        showcase_rmgui_draw_fill_rect(target, prepare,
             rmgui_rect_intersect((rmgui_rect_t){pen->x + x0 * code.advance, y,
                                                 (x1 - x0) * code.advance,
                                                 rmgui_font_line_height(dpx(CODE_PX))},
@@ -1749,7 +1753,7 @@ static void paint_code_selection(const code_pen_t *pen, size_t i, int y)
             selection_ink());
 }
 
-static void paint_code_line(const code_pen_t *pen, rmgui_rect_t view,
+static void paint_code_line(rmgui_target_t *target, int prepare, const code_pen_t *pen, rmgui_rect_t view,
                             int gutter_x, size_t i, int y)
 {
     const char *line = LISTING[i];
@@ -1761,12 +1765,12 @@ static void paint_code_line(const code_pen_t *pen, rmgui_rect_t view,
     int digits = (code.gutter_w - 2 * dpx(GUTTER_PAD)) / code.advance;
 
     (void)snprintf(number, sizeof number, "%*zu", digits, i + 1u);
-    SHOW(rmgui_font_draw)(font_of(FACE_MONO), &g.fb, view, gutter_x, y, number,
+    ((void)SHOW(rmgui_font_draw), showcase_rmgui_font_draw)(font_of(FACE_MONO), target, prepare, view, gutter_x, y, number,
                           strlen(number), dpx(CODE_PX), g.style.colors.text_muted);
-    paint_code_selection(pen, i, y);
+    paint_code_selection(target, prepare, pen, i, y);
     while (next_token(line, length, at, &carry, &token)) {
         column = advance_columns(line + at, token.start - at, column);
-        column = draw_token(pen, line + token.start, token.end - token.start,
+        column = draw_token(target, prepare, pen, line + token.start, token.end - token.start,
                             column, y, token.role);
         at = token.end;
     }
@@ -1774,10 +1778,10 @@ static void paint_code_line(const code_pen_t *pen, rmgui_rect_t view,
 
 /* The listing: a line-number gutter, then each visible line's tokens in
  * their role's colour for the active scheme. */
-static void paint_code(const rmgui_layout_snapshot_node_t *node)
+static void paint_code(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     const rmgui_scroll_t *s = &panes[CELL_CODE];
-    rmgui_rect_t view = paint_page(node, CELL_CODE);
+    rmgui_rect_t view = paint_page(target, prepare, node, CELL_CODE);
     int line_h = rmgui_font_line_height(dpx(CODE_PX));
     int gutter_x = node->rect.x + dpx(GUTTER_PAD);
     code_pen_t pen;
@@ -1786,13 +1790,13 @@ static void paint_code(const rmgui_layout_snapshot_node_t *node)
 
     code.sampled = 0;
     if (refused_of(CODE_FACES) != 0) {
-        paint_refusal(node, view, CODE_FACES);
+        paint_refusal(target, prepare, node, view, CODE_FACES);
         return;
     }
     for (role = 0; role < (int)RMGUI_STYLE_SYNTAX_COUNT; ++role) {
         if (SHOW(rmgui_style_scheme_syntax)(g.scheme, (rmgui_style_syntax_t)role,
                                             &pen.palette[role]) != 0) {
-            paint_refusal(node, view, 0);
+            paint_refusal(target, prepare, node, view, 0);
             return;
         }
     }
@@ -1800,7 +1804,7 @@ static void paint_code(const rmgui_layout_snapshot_node_t *node)
     pen.clip = rmgui_rect_intersect(
         view, (rmgui_rect_t){pen.x, view.y, code.text_w, view.h});
     pen.under = g.style.colors.background;
-    rmgui_draw_fill_rect(&g.fb,
+    showcase_rmgui_draw_fill_rect(target, prepare,
                          rmgui_rect_intersect((rmgui_rect_t){node->rect.x + code.gutter_w,
                                                              view.y, 1, view.h},
                                               view),
@@ -1810,13 +1814,13 @@ static void paint_code(const rmgui_layout_snapshot_node_t *node)
         if (y >= view.y + view.h)
             break;
         if (y + line_h > view.y)
-            paint_code_line(&pen, view, gutter_x, i, y);
+            paint_code_line(target, prepare, &pen, view, gutter_x, i, y);
     }
-    SHOW(rmgui_scroll_paint)(&g.fb, s, node->clip);
+    ((void)SHOW(rmgui_scroll_paint), showcase_rmgui_scroll_paint)(target, prepare, s, node->clip);
 }
 
 /* The pane's scroll state, and how many bytes of it are selected. */
-static void paint_readout(const rmgui_layout_snapshot_node_t *node, int pane)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int pane)
 {
     const rmgui_scroll_t *s = &panes[pane];
     char text[160];
@@ -1834,14 +1838,14 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node, int pane)
     if (used > 0 && (size_t)used < sizeof text && selection_in(pane, &start, &end))
         (void)snprintf(text + used, sizeof text - (size_t)used,
                        ", %zu bytes selected", end - start);
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
                      node->rect.y + 1, text, strlen(text), dpx(READOUT_PX),
                      g.style.colors.text_muted);
 }
 
 /* A role's swatch in its colour under the active scheme, then its name; the
  * name is recorded once painted whole. */
-static void paint_legend_entry(const rmgui_layout_snapshot_node_t *node, int role)
+static void paint_legend_entry(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int role)
 {
     static shown_line_t line;
     rmgui_rect_t r = node->rect;
@@ -1853,18 +1857,18 @@ static void paint_legend_entry(const rmgui_layout_snapshot_node_t *node, int rol
 
     if (SHOW(rmgui_style_scheme_syntax)(g.scheme, (rmgui_style_syntax_t)role,
                                         &color) == 0)
-        rmgui_draw_fill_rect(&g.fb, swatch, color);
-    rmgui_draw_rect(&g.fb, swatch, g.style.colors.border);
+        showcase_rmgui_draw_fill_rect(target, prepare, swatch, color);
+    showcase_rmgui_draw_rect(target, prepare, swatch, g.style.colors.border);
     memset(&line, 0, sizeof line);
     shown_line_name(&line, STYLE_SYNTAX_NAMES, NAMES_COUNT(STYLE_SYNTAX_NAMES),
                     role, SYNTAX_PREFIX);
-    shown_line_paint(&line, r, node->clip, r.x + dpx(SWATCH) + dpx(SWATCH_GAP), r.y,
+    shown_line_paint(target, prepare, &line, r, node->clip, r.x + dpx(SWATCH) + dpx(SWATCH_GAP), r.y,
                      g.style.colors.text);
 }
 
-static void paint_count_entry(const rmgui_layout_snapshot_node_t *node)
+static void paint_count_entry(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
                      node->rect.y, count_text, strlen(count_text), body_px(),
                      g.style.colors.text_muted);
     if (node->visible && !node->clipped)
@@ -1872,7 +1876,7 @@ static void paint_count_entry(const rmgui_layout_snapshot_node_t *node)
 }
 
 /* The open menu, each action in the state set the element reports for it. */
-static void paint_menu(const rmgui_layout_snapshot_node_t *node)
+static void paint_menu(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_style_resolved_t actions[RMGUI_CONTEXT_MENU_ACTION_COUNT];
@@ -1887,35 +1891,35 @@ static void paint_menu(const rmgui_layout_snapshot_node_t *node)
                     &actions[action]) != 0)
             actions[action] = rs;
     }
-    SHOW(rmgui_context_menu_paint)(&g.fb, &g.font, &rs, actions, node->rect,
+    ((void)SHOW(rmgui_context_menu_paint), showcase_rmgui_context_menu_paint)(target, prepare, &g.font, &rs, actions, node->rect,
                                    node->clip);
 }
 
-static void paint_document(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_document(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                            int cell)
 {
     (void)index;
     switch (cell) {
     case CELL_PROSE:
-        paint_prose(node);
+        paint_prose(target, prepare, node);
         return;
     case CELL_CODE:
-        paint_code(node);
+        paint_code(target, prepare, node);
         return;
     case CELL_READOUT + CELL_PROSE:
     case CELL_READOUT + CELL_CODE:
-        paint_readout(node, cell - CELL_READOUT);
+        paint_readout(target, prepare, node, cell - CELL_READOUT);
         return;
     case CELL_COUNT_ENTRY:
-        paint_count_entry(node);
+        paint_count_entry(target, prepare, node);
         return;
     case CELL_MENU:
-        paint_menu(node);
+        paint_menu(target, prepare, node);
         return;
     default:
         if (cell >= CELL_ROLE_BASE &&
             cell < CELL_ROLE_BASE + (int)RMGUI_STYLE_SYNTAX_COUNT)
-            paint_legend_entry(node, cell - CELL_ROLE_BASE);
+            paint_legend_entry(target, prepare, node, cell - CELL_ROLE_BASE);
         return;
     }
 }

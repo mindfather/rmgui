@@ -596,80 +596,80 @@ static int build_text(int parent)
 
 /* ------------------------------------------------------------------ paint */
 
-static void fill(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
+static void fill(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
 {
-    rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(r, clip), color);
+    showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(r, clip), color);
 }
 
-static void draw_b(rmgui_rect_t clip, int x, int y, const char *text,
+static void draw_b(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y, const char *text,
                    size_t length, int font_px, rmgui_color_t color)
 {
-    SHOW(rmgui_font_draw)(font_b, &g.fb, clip, x, y, text, length, font_px,
+    ((void)SHOW(rmgui_font_draw), showcase_rmgui_font_draw)(font_b, target, prepare, clip, x, y, text, length, font_px,
                           color);
 }
 
-static void paint_sizes(rmgui_rect_t clip, int x, int y)
+static void paint_sizes(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
     int i;
     for (i = 0; i < SAMPLE_SIZES; ++i) {
-        draw_b(clip, x, y, SAMPLE_TEXT, sizeof SAMPLE_TEXT - 1u, dpx(SAMPLE_PX[i]),
+        draw_b(target, prepare, clip, x, y, SAMPLE_TEXT, sizeof SAMPLE_TEXT - 1u, dpx(SAMPLE_PX[i]),
                g.style.colors.text);
         y += size_lh[i];
-        fill((rmgui_rect_t){x, y, size_w[i], dpx(BAR_H)}, clip, g.style.colors.focus);
+        fill(target, prepare, (rmgui_rect_t){x, y, size_w[i], dpx(BAR_H)}, clip, g.style.colors.focus);
         y += dpx(BAR_H) + dpx(CANVAS_PAD);
     }
 }
 
-static void paint_fit(rmgui_rect_t clip, int x, int y)
+static void paint_fit(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
     int h = rmgui_font_line_height(body_px());
     rmgui_rect_t box = {x, y - dpx(2), dpx(FIT_W), h + 2 * dpx(2)};
-    rmgui_draw_rect(&g.fb, rmgui_rect_intersect(box, clip), g.style.colors.border);
-    draw_b(clip, x, y, FIT_TEXT, fit_bytes, body_px(), g.style.colors.text);
+    showcase_rmgui_draw_rect(target, prepare, rmgui_rect_intersect(box, clip), g.style.colors.border);
+    draw_b(target, prepare, clip, x, y, FIT_TEXT, fit_bytes, body_px(), g.style.colors.text);
     /* The cut, then what fit() left out, past the box. */
-    fill((rmgui_rect_t){x + fit_w, y - dpx(2), 1, h + 2 * dpx(2)}, clip,
+    fill(target, prepare, (rmgui_rect_t){x + fit_w, y - dpx(2), 1, h + 2 * dpx(2)}, clip,
          g.style.colors.focus);
-    draw_b(clip, x + dpx(FIT_W) + dpx(CANVAS_PAD), y, FIT_TEXT + fit_bytes,
+    draw_b(target, prepare, clip, x + dpx(FIT_W) + dpx(CANVAS_PAD), y, FIT_TEXT + fit_bytes,
            sizeof FIT_TEXT - 1u - fit_bytes, body_px(),
            g.style.colors.text_muted);
 }
 
-static void paint_prefix(rmgui_rect_t clip, int x, int y)
+static void paint_prefix(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
     int i, h = rmgui_font_line_height(body_px());
-    draw_b(clip, x, y, PREFIX_TEXT, sizeof PREFIX_TEXT - 1u, body_px(),
+    draw_b(target, prepare, clip, x, y, PREFIX_TEXT, sizeof PREFIX_TEXT - 1u, body_px(),
            g.style.colors.text);
     for (i = 0; i < tick_count; ++i)
-        fill((rmgui_rect_t){x + tick_x[i], y + h, 1, dpx(TICK_H)}, clip,
+        fill(target, prepare, (rmgui_rect_t){x + tick_x[i], y + h, 1, dpx(TICK_H)}, clip,
              g.style.colors.focus);
 }
 
-static void paint_dropped(rmgui_rect_t clip, int x, int y)
+static void paint_dropped(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
     char line[64];
     uint64_t before = SHOW(rmgui_font_dropped_glyphs)(font_b), after;
-    draw_b(clip, x, y, MISSING_TEXT, sizeof MISSING_TEXT - 1u, body_px(),
+    draw_b(target, prepare, clip, x, y, MISSING_TEXT, sizeof MISSING_TEXT - 1u, body_px(),
            g.style.colors.text);
     after = rmgui_font_dropped_glyphs(font_b);
     (void)snprintf(line, sizeof line, "dropped glyphs: %llu -> %llu",
                    (unsigned long long)before, (unsigned long long)after);
-    draw_b(clip, x, y + rmgui_font_line_height(body_px()), line,
+    draw_b(target, prepare, clip, x, y + rmgui_font_line_height(body_px()), line,
            strlen(line), body_px(), g.style.colors.text_muted);
 }
 
-static void paint_flow(rmgui_rect_t clip, int x, int y)
+static void paint_flow(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
     int i, h = rmgui_font_line_height(body_px());
     /* The width both breakers were given. */
-    fill((rmgui_rect_t){x + dpx(FLOW_W), y, 1, flow_count * h}, clip,
+    fill(target, prepare, (rmgui_rect_t){x + dpx(FLOW_W), y, 1, flow_count * h}, clip,
          g.style.colors.focus);
     for (i = 0; i < flow_count; ++i, y += h)
-        draw_b(clip, x, y, PARAGRAPH + flow_offsets[i],
+        draw_b(target, prepare, clip, x, y, PARAGRAPH + flow_offsets[i],
                flow_lines[i].end - flow_offsets[i], body_px(),
                g.style.colors.text);
 }
 
-static void paint_text_roles(rmgui_rect_t clip, int x, int y)
+static void paint_text_roles(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
     static const char *const SAMPLES[RMGUI_STYLE_TEXT_COUNT] = {
         "Body text", "Heading text", "Control text"};
@@ -677,7 +677,7 @@ static void paint_text_roles(rmgui_rect_t clip, int x, int y)
     for (t = 0; t < (int)RMGUI_STYLE_TEXT_COUNT; ++t) {
         if (role_px[t] <= 0)
             continue;
-        draw_b(clip, x, y, SAMPLES[t], strlen(SAMPLES[t]), role_px[t],
+        draw_b(target, prepare, clip, x, y, SAMPLES[t], strlen(SAMPLES[t]), role_px[t],
                g.style.colors.text);
         y += rmgui_font_line_height(role_px[t]);
     }
@@ -696,22 +696,22 @@ static void label_halves(rmgui_rect_t rect, rmgui_rect_t *land, rmgui_rect_t *wi
 
 /* The line twice, wrapped at the halves' width: through the LAND record in
  * the top half and the WIPE record in the bottom half. */
-static void paint_label(rmgui_rect_t rect, rmgui_rect_t clip)
+static void paint_label(rmgui_target_t *target, int prepare, rmgui_rect_t rect, rmgui_rect_t clip)
 {
     rmgui_label_run_t runs[LABEL_RUNS_CAP];
     rmgui_label_text_t label = chat_label(&chat, runs);
     rmgui_rect_t land, wipe;
 
     label_halves(rect, &land, &wipe);
-    fill((rmgui_rect_t){rect.x + 1, wipe.y - dpx(CANVAS_PAD) / 2 - 1, rect.w - 2, 1}, clip,
+    fill(target, prepare, (rmgui_rect_t){rect.x + 1, wipe.y - dpx(CANVAS_PAD) / 2 - 1, rect.w - 2, 1}, clip,
          g.style.colors.border);
-    SHOW(rmgui_label_glyphs_paint)(&g.fb, &g.font, land, clip, body_px(), land.w, &label,
+    ((void)SHOW(rmgui_label_glyphs_paint), showcase_rmgui_label_glyphs_paint)(target, prepare, &g.font, land, clip, body_px(), land.w, &label,
                                    &label_land, RMGUI_FIELD_GLYPHS_LAND);
-    rmgui_label_glyphs_paint(&g.fb, &g.font, wipe, clip, body_px(), wipe.w, &label, &label_wipe,
+    showcase_rmgui_label_glyphs_paint(target, prepare, &g.font, wipe, clip, body_px(), wipe.w, &label, &label_wipe,
                              RMGUI_FIELD_GLYPHS_WIPE);
 }
 
-static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_text(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                        int cell)
 {
     rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
@@ -719,51 +719,51 @@ static void paint_text(size_t index, const rmgui_layout_snapshot_node_t *node,
 
     (void)index;
     if (cell == CELL_VIEWPORT) {
-        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, text_viewport),
+        paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, text_viewport),
                              node->clip, &g.style);
         return;
     }
     if (cell == CELL_PARAGRAPH) {
         /* The kernel measured and flowed this node with the sheet's font;
          * its painter replays that flow. */
-        SHOW(rmgui_paint_paragraph)(&g.fb, &g.font, node, PARAGRAPH,
+        ((void)SHOW(rmgui_paint_paragraph), showcase_rmgui_paint_paragraph)(target, prepare, &g.font, node, PARAGRAPH,
                                     body_px(), g.style.colors.text);
         return;
     }
     if (cell == CELL_LABEL_POST) {
         rmgui_style_resolved_t rs;
         if (resolve(RMGUI_STYLE_CLASS_BUTTON, post_button.states, &rs) == 0)
-            SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip, POST_LABEL);
+            ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, &rs, node->rect, node->clip, POST_LABEL);
         return;
     }
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) != 1)
-        rmgui_draw_rect(&g.fb, clip, g.style.colors.border);
+        showcase_rmgui_draw_rect(target, prepare, clip, g.style.colors.border);
     if (cell == CELL_LABEL) {
-        paint_label(node->rect, clip);
+        paint_label(target, prepare, node->rect, clip);
         return;
     }
     if (!font_b_live)
         return;
     switch (cell) {
     case CELL_SIZES:
-        paint_sizes(clip, x, y);
+        paint_sizes(target, prepare, clip, x, y);
         break;
     case CELL_FIT:
-        paint_fit(clip, x, y);
+        paint_fit(target, prepare, clip, x, y);
         break;
     case CELL_PREFIX:
-        paint_prefix(clip, x, y);
+        paint_prefix(target, prepare, clip, x, y);
         break;
     case CELL_DROPPED:
-        paint_dropped(clip, x, y);
+        paint_dropped(target, prepare, clip, x, y);
         break;
     case CELL_FLOW:
-        paint_flow(clip, x, y);
+        paint_flow(target, prepare, clip, x, y);
         break;
     case CELL_TEXT_ROLES:
-        paint_text_roles(clip, x, y);
+        paint_text_roles(target, prepare, clip, x, y);
         break;
     default:
         break;
@@ -851,14 +851,14 @@ static int build_text_page(int parent)
     return text_topic()->build(parent);
 }
 
-static void paint_text_page(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_text_page(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                             int cell)
 {
     if (cell >= TOPIC_VIEW_CELL_BASE) {
-        topic_views_paint(&text_views, node, cell);
+        topic_views_paint(target, prepare, &text_views, node, cell);
         return;
     }
-    text_topic()->paint(index, node, cell);
+    text_topic()->paint(target, prepare, index, node, cell);
 }
 
 static int event_text_page(size_t index, int cell, const rmgui_input_t *in)

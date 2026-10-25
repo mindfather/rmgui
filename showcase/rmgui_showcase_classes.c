@@ -1465,10 +1465,10 @@ static const int DETENTS[] = {SLIDER_MAX / 4, 3 * SLIDER_MAX / 4};
 
 /* A one-pixel outline of `r`, drawn only when the whole ring is inside
  * `clip` (the draw primitives clip to the surface, not to a node). */
-static void outline(rmgui_rect_t r, rmgui_rect_t clip)
+static void outline(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip)
 {
     if (r.w > 0 && r.h > 0 && rect_inside(r, clip))
-        rmgui_draw_rect(&g.fb, r, g.style.colors.text_muted);
+        showcase_rmgui_draw_rect(target, prepare, r, g.style.colors.text_muted);
 }
 
 rmgui_field_caret_t live_field_caret(void)
@@ -1481,7 +1481,7 @@ rmgui_field_caret_t live_field_caret(void)
 
 /* The live field over its retained layout, with the caret argument the
  * readout names. */
-static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
+static void paint_live_field(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                              const rmgui_style_resolved_t *rs)
 {
     rmgui_field_metrics_t metrics = entry_metrics(rs, &g.field_entry);
@@ -1491,12 +1491,12 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
     if (g.field_entry.text == NULL ||
         SHOW(rmgui_field_layout)(&g.field_entry, &metrics, content,
                                  &g.field_layout) != 0) {
-        rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, rs);
+        showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, rs);
         return;
     }
     ex.field_caret = live_field_caret();
     ex.field_painted = 1;
-    SHOW(rmgui_field_glyphs_paint)(&g.fb, &g.font, rs, node->rect, node->clip, &g.field_entry,
+    ((void)SHOW(rmgui_field_glyphs_paint), showcase_rmgui_field_glyphs_paint)(target, prepare, &g.font, rs, node->rect, node->clip, &g.field_entry,
                                    &g.field_layout, ex.field_caret, &g.field_glyphs,
                                    g.field_glyph_mode);
 }
@@ -1504,7 +1504,7 @@ static void paint_live_field(const rmgui_layout_snapshot_node_t *node,
 /* The live menu, each action in its own state set: Copy carries the live
  * set, the others what the menu element reports for them (Paste DISABLED).
  * Each action's rect is outlined two pixels inside it. */
-static void paint_live_menu(const rmgui_layout_snapshot_node_t *node,
+static void paint_live_menu(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                             const rmgui_style_resolved_t *rs, rmgui_rect_t r)
 {
     rmgui_style_resolved_t menu;
@@ -1523,30 +1523,32 @@ static void paint_live_menu(const rmgui_layout_snapshot_node_t *node,
                          &actions[action]) != 0)
             actions[action] = menu;
     }
-    SHOW(rmgui_context_menu_paint)(&g.fb, &g.font, &menu, actions, r,
+    ((void)SHOW(rmgui_context_menu_paint), showcase_rmgui_context_menu_paint)(target, prepare, &g.font, &menu, actions, r,
                                    node->clip);
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action)
-        outline(inset(SHOW(rmgui_context_menu_action_rect)(
+        outline(target, prepare, inset(SHOW(rmgui_context_menu_action_rect)(
                           &menu, r, (rmgui_context_menu_action_t)action),
                       dpx(2)),
                 node->clip);
 }
 
-void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
+void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const rmgui_specimen_t *spec,
                           const rmgui_style_resolved_t *rs,
                           const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_fb_t *fb = &g.fb;
+
+
     rmgui_rect_t r = spec->rect;
     const char *text = g.specimen_text[slot];
     spec_purpose_t purpose = g.specimen_meta[slot].purpose;
 
     switch (spec->class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
-        SHOW(rmgui_button_paint)(fb, &g.font, rs, r, node->clip, text);
+        ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
-        SHOW(rmgui_dropdown_paint)(fb, &g.font, rs, r, node->clip,
+        ((void)SHOW(rmgui_dropdown_paint), showcase_rmgui_dropdown_paint)(target, prepare, &g.font, rs, r, node->clip,
                                    DROPDOWN_LABELS[g.dropdown.selected]);
         break;
     case RMGUI_STYLE_CLASS_SLIDER: {
@@ -1555,8 +1557,8 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
         rmgui_rect_t thumb;
         rmgui_slider_t shown = slider_shown();
         const int detents[] = {DETENTS[0] * GLIDE_Q, DETENTS[1] * GLIDE_Q};
-        SHOW(rmgui_slider_paint)(fb, rs, top_half(r), node->clip, &shown, NULL, 0);
-        rmgui_slider_paint(fb, rs, bottom_half(r), node->clip, &shown, detents,
+        ((void)SHOW(rmgui_slider_paint), showcase_rmgui_slider_paint)(target, prepare, rs, top_half(r), node->clip, &shown, NULL, 0);
+        showcase_rmgui_slider_paint(target, prepare, rs, bottom_half(r), node->clip, &shown, detents,
                            sizeof detents / sizeof detents[0]);
         ex.thumb = SHOW(rmgui_slider_thumb_rect)(&shown, rs, bottom_half(r));
         thumb = ex.thumb;
@@ -1564,38 +1566,38 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
         thumb.y -= 1;
         thumb.w += 2;
         thumb.h += 2;
-        outline(thumb, node->clip);
+        outline(target, prepare, thumb, node->clip);
         break;
     }
     case RMGUI_STYLE_CLASS_CHOICE:
         /* Painted with the kind of the element the specimen belongs to. */
-        SHOW(rmgui_choice_paint)(fb, &g.font, rs, g.scale_percent, r, node->clip,
+        ((void)SHOW(rmgui_choice_paint), showcase_rmgui_choice_paint)(target, prepare, &g.font, rs, g.scale_percent, r, node->clip,
                                  (rmgui_choice_kind_t)(purpose == SPEC_RADIO
                                                            ? g.density.kind
                                                            : g.check.kind),
                                  text);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
-        SHOW(rmgui_list_row_paint)(fb, &g.font, rs, r, node->clip, text);
+        ((void)SHOW(rmgui_list_row_paint), showcase_rmgui_list_row_paint)(target, prepare, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
-        paint_live_field(node, rs);
+        paint_live_field(target, prepare, node, rs);
         break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        paint_live_menu(node, rs, r);
+        paint_live_menu(target, prepare, node, rs, r);
         break;
     case RMGUI_STYLE_CLASS_TAB:
-        SHOW(rmgui_tab_paint)(fb, &g.font, rs, r, node->clip, text);
+        ((void)SHOW(rmgui_tab_paint), showcase_rmgui_tab_paint)(target, prepare, &g.font, rs, r, node->clip, text);
         break;
     case RMGUI_STYLE_CLASS_CHART:
-        chart_specimen_paint(fb, rs, r, node->clip);
+        chart_specimen_paint(target, prepare, fb, rs, r, node->clip);
         break;
     case RMGUI_STYLE_CLASS_WINDOW:
     default:
         if (g.frame_chrome_valid) {
             if (g.skin != 0)
-                rmgui_window_frame_paint_shadow(fb, rs, &g.frame_chrome, node->clip);
-            SHOW(rmgui_window_frame_paint)(fb, &g.font, rs, &g.frame_chrome,
+                showcase_rmgui_window_frame_paint_shadow(target, prepare, rs, &g.frame_chrome, node->clip);
+            ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, rs, &g.frame_chrome,
                                            node->clip, WINDOW_TITLE,
                                            g.skin != 0 ? &g.frame : NULL);
         }
@@ -1606,7 +1608,7 @@ void class_paint_specimen(int slot, const rmgui_specimen_t *spec,
 /* The panel under the three-tab strip, naming the tab that selects it, its
  * panel id and where Enter sends the focus; then the strip's shelf, on top
  * of the tab faces painted before it. */
-void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
+void class_paint_panel(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                        const rmgui_style_snapshot_t *style)
 {
     rmgui_style_resolved_t rs;
@@ -1625,17 +1627,17 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
                 focused ? RMGUI_STYLE_STATE_FOCUSED : RMGUI_STYLE_STATE_NORMAL,
                 &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     (void)snprintf(line, sizeof line, "panel of the \"%s\" tab",
                    PANEL_LABELS[selected]);
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip,
                      node->rect.x + rs.padding_x + rs.border_width,
                      node->rect.y + rs.padding_y + rs.border_width, line, strlen(line),
                      rs.font_px, style->colors.text);
     (void)snprintf(line, sizeof line, "panel=%#llx enter=%#llx",
                    (unsigned long long)SHOW(rmgui_tab_panel)(&g.panel_tabs),
                    (unsigned long long)SHOW(rmgui_tab_enter)(&g.panel_tabs));
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip,
                      node->rect.x + rs.padding_x + rs.border_width,
                      node->rect.y + rs.padding_y + rs.border_width + line_h, line,
                      strlen(line), rs.font_px, style->colors.text_muted);
@@ -1643,7 +1645,7 @@ void class_paint_panel(const rmgui_layout_snapshot_node_t *node,
         resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab) != 0)
         return;
     part_rects(ROLE_SPECIMEN, SPEC_PANEL_TAB, parts, PANEL_TABS);
-    SHOW(rmgui_tab_paint_shelf)(&g.fb, &tab, strip, rmgui_rect_intersect(strip, g.paint_damage),
+    ((void)SHOW(rmgui_tab_paint_shelf), showcase_rmgui_tab_paint_shelf)(target, prepare, &tab, strip, rmgui_rect_intersect(strip, g.paint_damage),
                                 parts[selected]);
 }
 
@@ -1655,14 +1657,14 @@ typedef struct {
     int x, y, line_h;
 } readout_t;
 
-static void readout(readout_t *out, int dim, const char *fmt, ...)
+static void readout(rmgui_target_t *target, int prepare, readout_t *out, int dim, const char *fmt, ...)
 {
     char line[RMGUI_SHOWCASE_LINE_CAP];
     va_list args;
     va_start(args, fmt);
     (void)vsnprintf(line, sizeof line, fmt, args);
     va_end(args);
-    rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, out->x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, out->node->rect, out->node->clip, out->x,
                      out->y, line, strlen(line), body_px(),
                      dim ? g.style.colors.text_muted : g.style.colors.text);
     out->y += out->line_h;
@@ -1670,7 +1672,7 @@ static void readout(readout_t *out, int dim, const char *fmt, ...)
 
 /* The page's classes, every state flag lit when the live set has it, and
  * the live set's name. */
-static void readout_common(readout_t *out)
+static void readout_common(rmgui_target_t *target, int prepare, readout_t *out)
 {
     static const char legend[] = "states:";
     const page_row_t *row = &PAGES[g.page];
@@ -1681,16 +1683,16 @@ static void readout_common(readout_t *out)
     size_t i;
 
     if (row->class_count > 1)
-        readout(out, 0, "class %s + %s",
+        readout(target, prepare, out, 0, "class %s + %s",
                 named(STYLE_CLASS_NAMES, NAMES_COUNT(STYLE_CLASS_NAMES),
                       (int)row->classes[0]),
                 named(STYLE_CLASS_NAMES, NAMES_COUNT(STYLE_CLASS_NAMES),
                       (int)row->classes[1]));
     else
-        readout(out, 0, "class %s",
+        readout(target, prepare, out, 0, "class %s",
                 named(STYLE_CLASS_NAMES, NAMES_COUNT(STYLE_CLASS_NAMES),
                       (int)row->classes[0]));
-    rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, out->node->rect, out->node->clip, x,
                      out->y, legend, sizeof legend - 1u, body_px(),
                      g.style.colors.text_muted);
     x += rmgui_font_measure(&g.font, legend, sizeof legend - 1u,
@@ -1702,14 +1704,14 @@ static void readout_common(readout_t *out)
             prefix);
         size_t length = strlen(name);
         int lit = (live & (rmgui_style_states_t)STYLE_STATE_NAMES[i].value) != 0;
-        rmgui_paint_text(&g.fb, &g.font, out->node->rect, out->node->clip, x,
+        showcase_rmgui_paint_text(target, prepare, &g.font, out->node->rect, out->node->clip, x,
                          out->y, name, length, body_px(),
                          lit ? g.style.colors.text : g.style.colors.text_muted);
         x += rmgui_font_measure(&g.font, name, length, body_px()) + dpx(8);
     }
     out->y += out->line_h;
     (void)SHOW(rmgui_style_states_name)(live, names, sizeof names);
-    readout(out, 0, "names=%s", names);
+    readout(target, prepare, out, 0, "names=%s", names);
 }
 
 static rmgui_rect_t live_rect(void)
@@ -1717,7 +1719,7 @@ static rmgui_rect_t live_rect(void)
     return node_rect(g.specimen_nodes[g.live_specimen]);
 }
 
-static void readout_button(readout_t *out, const rmgui_style_resolved_t *rs)
+static void readout_button(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_paint_inset_t inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_BUTTON, rs);
     int wrap_max = dpx(WRAP_BUTTON_MAX_W) + 2 * inset.x;
@@ -1727,14 +1729,14 @@ static void readout_button(readout_t *out, const rmgui_style_resolved_t *rs)
     rmgui_rect_t a = live_rect();
     rmgui_rect_t b = node_rect(ex.wrap_node);
 
-    readout(out, 0, "measure(\"Submit\", 0) = %dx%d, arranged %dx%d", live.w,
+    readout(target, prepare, out, 0, "measure(\"Submit\", 0) = %dx%d, arranged %dx%d", live.w,
             live.h, a.w, a.h);
-    readout(out, 0, "measure(wrap label, %d) = %dx%d, arranged %dx%d",
+    readout(target, prepare, out, 0, "measure(wrap label, %d) = %dx%d, arranged %dx%d",
             wrap_max, wrap.w, wrap.h, b.w, b.h);
-    readout(out, 1, "activations=%d", g.activations);
+    readout(target, prepare, out, 1, "activations=%d", g.activations);
 }
 
-static void readout_dropdown(readout_t *out, const rmgui_style_resolved_t *rs)
+static void readout_dropdown(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_style_resolved_t row;
     rmgui_size_t size = SHOW(rmgui_dropdown_measure)(&g.font, rs,
@@ -1744,52 +1746,52 @@ static void readout_dropdown(readout_t *out, const rmgui_style_resolved_t *rs)
     rmgui_rect_t a = live_rect();
     int i;
 
-    readout(out, 0, "measure(%d labels) = %dx%d, arranged %dx%d",
+    readout(target, prepare, out, 0, "measure(%d labels) = %dx%d, arranged %dx%d",
             DROPDOWN_OPTIONS, size.w, size.h, a.w, a.h);
     if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_STATE_NORMAL, &row) != 0)
         memset(&row, 0, sizeof row);
     for (i = 0; i < LIST_ROWS; ++i)
         rows[i] = SHOW(rmgui_list_row_measure)(&g.font, &row, LIST_LABELS[i]);
-    readout(out, 0, "row measure = %dx%d, %dx%d, %dx%d (rows declared at h)",
+    readout(target, prepare, out, 0, "row measure = %dx%d, %dx%d, %dx%d (rows declared at h)",
             rows[0].w, rows[0].h, rows[1].w, rows[1].h, rows[2].w, rows[2].h);
-    readout(out, 1, "selected=%d \"%s\" open=%d", (int)g.dropdown.selected,
+    readout(target, prepare, out, 1, "selected=%d \"%s\" open=%d", (int)g.dropdown.selected,
             DROPDOWN_LABELS[g.dropdown.selected], (int)g.dropdown.open);
-    readout(out, 1, "list row=%d", (int)g.list.selected);
+    readout(target, prepare, out, 1, "list row=%d", (int)g.list.selected);
 }
 
-static void readout_slider(readout_t *out, const rmgui_style_resolved_t *rs)
+static void readout_slider(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_size_t size = SHOW(rmgui_slider_measure)(rs);
     rmgui_rect_t a = live_rect();
 
-    readout(out, 0, "measure = %dx%d, node %dx%d holds two", size.w, size.h,
+    readout(target, prepare, out, 0, "measure = %dx%d, node %dx%d holds two", size.w, size.h,
             a.w, a.h);
-    readout(out, 0, "thumb_rect (detent slider) = %d,%d,%d,%d", ex.thumb.x,
+    readout(target, prepare, out, 0, "thumb_rect (detent slider) = %d,%d,%d,%d", ex.thumb.x,
             ex.thumb.y, ex.thumb.w, ex.thumb.h);
-    readout(out, 1, "value=%d of %d", g.slider.value, SLIDER_MAX);
+    readout(target, prepare, out, 1, "value=%d of %d", g.slider.value, SLIDER_MAX);
 }
 
-static void readout_radio(readout_t *out, const rmgui_style_resolved_t *rs)
+static void readout_radio(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_size_t size = SHOW(rmgui_choice_measure)(
         &g.font, rs, g.scale_percent, "Enabled");
     int i;
 
-    readout(out, 0, "\"Enabled\" %s, measure %dx%d",
+    readout(target, prepare, out, 0, "\"Enabled\" %s, measure %dx%d",
             named(CHOICE_KIND_NAMES, NAMES_COUNT(CHOICE_KIND_NAMES),
                   g.check.kind),
             size.w, size.h);
     for (i = 0; i < RADIO_OPTIONS; ++i) {
         size = SHOW(rmgui_choice_measure)(
             &g.font, rs, g.scale_percent, DENSITY_LABELS[i]);
-        readout(out, 0, "\"%s\" %s, measure %dx%d", DENSITY_LABELS[i],
+        readout(target, prepare, out, 0, "\"%s\" %s, measure %dx%d", DENSITY_LABELS[i],
                 named(CHOICE_KIND_NAMES, NAMES_COUNT(CHOICE_KIND_NAMES),
                       g.density.kind),
                 size.w, size.h);
     }
 }
 
-static void readout_field(readout_t *out, const rmgui_style_resolved_t *rs)
+static void readout_field(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_field_metrics_t metrics = entry_metrics(rs, &g.field_entry);
     rmgui_size_t size = SHOW(rmgui_field_measure)(rs, &metrics, &g.field_entry, &g.field_layout);
@@ -1797,9 +1799,9 @@ static void readout_field(readout_t *out, const rmgui_style_resolved_t *rs)
     size_t start = 0;
     size_t end = 0;
 
-    readout(out, 0, "measure(rows %d..%d) = %dx%d, arranged %dx%d",
+    readout(target, prepare, out, 0, "measure(rows %d..%d) = %dx%d, arranged %dx%d",
             metrics.min_rows, metrics.max_rows, size.w, size.h, a.w, a.h);
-    readout(out, 0, "actions %s %s, %s %s, %s %s%s",
+    readout(target, prepare, out, 0, "actions %s %s, %s %s, %s %s%s",
             FIELD_ACTION_ROWS[0].label,
             name_tail(named(FIELD_SLOT_NAMES, NAMES_COUNT(FIELD_SLOT_NAMES),
                             FIELD_ACTION_ROWS[0].slot),
@@ -1813,7 +1815,7 @@ static void readout_field(readout_t *out, const rmgui_style_resolved_t *rs)
                             FIELD_ACTION_ROWS[2].slot),
                       sizeof "RMGUI_FIELD_SLOT_" - 1u),
             g.field_layout.action[FIELD_ACTION_SEND].w > 0 ? "" : " (with text)");
-    readout(out, 0, "caret=%s, glyphs %s: %u of %d edits animating",
+    readout(target, prepare, out, 0, "caret=%s, glyphs %s: %u of %d edits animating",
             ex.field_painted
                 ? named(FIELD_CARET_NAMES, NAMES_COUNT(FIELD_CARET_NAMES),
                         (int)ex.field_caret)
@@ -1823,17 +1825,17 @@ static void readout_field(readout_t *out, const rmgui_style_resolved_t *rs)
                       sizeof "RMGUI_FIELD_GLYPHS_" - 1u),
             (unsigned)g.field_glyphs.count, RMGUI_FIELD_GLYPHS_CAP);
     if (SHOW(rmgui_field_selection)(&g.field_entry, &start, &end) == 0)
-        readout(out, 0, "selection [%zu,%zu) caret=%u", start, end,
+        readout(target, prepare, out, 0, "selection [%zu,%zu) caret=%u", start, end,
                 (unsigned)g.field_entry.caret);
     else
-        readout(out, 0, "selection none caret=%u",
+        readout(target, prepare, out, 0, "selection none caret=%u",
                 (unsigned)g.field_entry.caret);
-    readout(out, 1, "length=%u rows=%u visible=%u first=%u",
+    readout(target, prepare, out, 1, "length=%u rows=%u visible=%u first=%u",
             (unsigned)g.field_entry.length, (unsigned)g.field_layout.rows,
             (unsigned)g.field_layout.visible, (unsigned)g.field_layout.first);
 }
 
-static void readout_tab(readout_t *out, const rmgui_style_resolved_t *rs)
+static void readout_tab(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_size_t live = SHOW(rmgui_tab_measure)(&g.font, rs, "Live tab");
     rmgui_size_t tabs[PANEL_TABS];
@@ -1842,47 +1844,47 @@ static void readout_tab(readout_t *out, const rmgui_style_resolved_t *rs)
 
     for (i = 0; i < PANEL_TABS; ++i)
         tabs[i] = SHOW(rmgui_tab_measure)(&g.font, rs, PANEL_LABELS[i]);
-    readout(out, 0, "measure(\"Live tab\") = %dx%d, arranged %dx%d", live.w,
+    readout(target, prepare, out, 0, "measure(\"Live tab\") = %dx%d, arranged %dx%d", live.w,
             live.h, a.w, a.h);
-    readout(out, 0, "panel tabs measure %dx%d, %dx%d, %dx%d", tabs[0].w,
+    readout(target, prepare, out, 0, "panel tabs measure %dx%d, %dx%d, %dx%d", tabs[0].w,
             tabs[0].h, tabs[1].w, tabs[1].h, tabs[2].w, tabs[2].h);
     if (ex.tab_focus_mode >= 0)
-        readout(out, 0, "last select: focus mode=%s -> %#llx",
+        readout(target, prepare, out, 0, "last select: focus mode=%s -> %#llx",
                 named(TAB_FOCUS_NAMES, NAMES_COUNT(TAB_FOCUS_NAMES),
                       ex.tab_focus_mode),
                 (unsigned long long)ex.tab_focus_target);
     else
-        readout(out, 1, "last select: none yet");
-    readout(out, 1, "selected=%d \"%s\"", (int)g.panel_tabs.selected,
+        readout(target, prepare, out, 1, "last select: none yet");
+    readout(target, prepare, out, 1, "selected=%d \"%s\"", (int)g.panel_tabs.selected,
             PANEL_LABELS[g.panel_tabs.selected < PANEL_TABS
                              ? g.panel_tabs.selected : 0]);
 }
 
-static void readout_window(readout_t *out)
+static void readout_window(rmgui_target_t *target, int prepare, readout_t *out)
 {
     const char *none = "-";
     rmgui_rect_t f = g.frame_chrome.frame;
 
-    readout(out, 0, "hover=%s",
+    readout(target, prepare, out, 0, "hover=%s",
             named(WINDOW_FRAME_CONTROL_NAMES,
                   NAMES_COUNT(WINDOW_FRAME_CONTROL_NAMES), g.frame.hover));
-    readout(out, 0, "last action=%s",
+    readout(target, prepare, out, 0, "last action=%s",
             ex.window_action >= 0
                 ? named(WINDOW_FRAME_CONTROL_NAMES,
                         NAMES_COUNT(WINDOW_FRAME_CONTROL_NAMES),
                         ex.window_action)
                 : none);
-    readout(out, 1, "minimized=%d frame=%d,%d,%d,%d", ex.window_minimized,
+    readout(target, prepare, out, 1, "minimized=%d frame=%d,%d,%d,%d", ex.window_minimized,
             f.x, f.y, f.w, f.h);
 }
 
-static void readout_menu(readout_t *out, const rmgui_style_resolved_t *rs)
+static void readout_menu(rmgui_target_t *target, int prepare, readout_t *out, const rmgui_style_resolved_t *rs)
 {
     rmgui_size_t size = SHOW(rmgui_context_menu_measure)(rs);
     rmgui_rect_t menu = live_rect();
     int action;
 
-    readout(out, 0, "%d actions (RMGUI_CONTEXT_MENU_ACTION_COUNT), measure %dx%d",
+    readout(target, prepare, out, 0, "%d actions (RMGUI_CONTEXT_MENU_ACTION_COUNT), measure %dx%d",
             (int)SHOW(RMGUI_CONTEXT_MENU_ACTION_COUNT), size.w, size.h);
     for (action = 0; action < RMGUI_CONTEXT_MENU_ACTION_COUNT; ++action) {
         rmgui_context_menu_action_t a = (rmgui_context_menu_action_t)action;
@@ -1890,13 +1892,13 @@ static void readout_menu(readout_t *out, const rmgui_style_resolved_t *rs)
         char states[8u * RMGUI_STYLE_STATE_FLAG_COUNT + 8u];
         (void)rmgui_style_states_name(SHOW(rmgui_context_menu_states)(&g.menu, a),
                                       states, sizeof states);
-        readout(out, 0, "%s \"%s\" rect=%d,%d,%d,%d %s",
+        readout(target, prepare, out, 0, "%s \"%s\" rect=%d,%d,%d,%d %s",
                 named(CONTEXT_MENU_ACTION_NAMES,
                       NAMES_COUNT(CONTEXT_MENU_ACTION_NAMES), action),
                 SHOW(rmgui_context_menu_action_label)(a), r.x, r.y, r.w, r.h,
                 states);
     }
-    readout(out, 1, "picked=%s, %s %d,%d",
+    readout(target, prepare, out, 1, "picked=%s, %s %d,%d",
             ex.menu_action >= 0
                 ? named(CONTEXT_MENU_ACTION_NAMES,
                         NAMES_COUNT(CONTEXT_MENU_ACTION_NAMES), ex.menu_action)
@@ -1904,7 +1906,7 @@ static void readout_menu(readout_t *out, const rmgui_style_resolved_t *rs)
             menu_is_popped() ? "popped up at" : "docked at", menu.x, menu.y);
 }
 
-static void paint_readout(const rmgui_layout_snapshot_node_t *node)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_class_t class_id = page_class(g.page);
     rmgui_style_resolved_t box;
@@ -1916,37 +1918,37 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         resolve(class_id, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         g.live_specimen < 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &box);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &box);
     inset = rmgui_paint_face_inset(RMGUI_STYLE_CLASS_TEXT_FIELD, &box);
     out.node = node;
     out.x = node->rect.x + inset.x;
     out.y = node->rect.y + inset.y;
     out.line_h = rmgui_font_line_height(body_px());
-    readout_common(&out);
+    readout_common(target, prepare, &out);
     switch (class_id) {
     case RMGUI_STYLE_CLASS_BUTTON:
-        readout_button(&out, &rs);
+        readout_button(target, prepare, &out, &rs);
         break;
     case RMGUI_STYLE_CLASS_DROPDOWN:
-        readout_dropdown(&out, &rs);
+        readout_dropdown(target, prepare, &out, &rs);
         break;
     case RMGUI_STYLE_CLASS_SLIDER:
-        readout_slider(&out, &rs);
+        readout_slider(target, prepare, &out, &rs);
         break;
     case RMGUI_STYLE_CLASS_CHOICE:
-        readout_radio(&out, &rs);
+        readout_radio(target, prepare, &out, &rs);
         break;
     case RMGUI_STYLE_CLASS_TEXT_FIELD:
-        readout_field(&out, &rs);
+        readout_field(target, prepare, &out, &rs);
         break;
     case RMGUI_STYLE_CLASS_TAB:
-        readout_tab(&out, &rs);
+        readout_tab(target, prepare, &out, &rs);
         break;
     case RMGUI_STYLE_CLASS_WINDOW:
-        readout_window(&out);
+        readout_window(target, prepare, &out);
         break;
     case RMGUI_STYLE_CLASS_CONTEXT_MENU:
-        readout_menu(&out, &rs);
+        readout_menu(target, prepare, &out, &rs);
         break;
     case RMGUI_STYLE_CLASS_LIST_ROW:
     case RMGUI_STYLE_CLASS_COUNT:
@@ -1955,35 +1957,35 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     }
 }
 
-static void paint_adopt(const rmgui_layout_snapshot_node_t *node)
+static void paint_adopt(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, ex.adopt.states, &rs) == 0)
-        SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip,
+        ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, &rs, node->rect, node->clip,
                                  "Load sample");
 }
 
-static void paint_glyphs_button(const rmgui_layout_snapshot_node_t *node)
+static void paint_glyphs_button(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, ex.glyphs.states, &rs) == 0)
-        SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip,
+        ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, &rs, node->rect, node->clip,
                                  glyphs_label());
 }
 
-static void class_paint(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void class_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                         int cell)
 {
     if (cell >= DESKTOP_CELL_FIRST) {
-        desktop_paint(index, node);
+        desktop_paint(target, prepare, index, node);
         return;
     }
     if (cell == CELL_READOUT)
-        paint_readout(node);
+        paint_readout(target, prepare, node);
     else if (cell == CELL_ADOPT)
-        paint_adopt(node);
+        paint_adopt(target, prepare, node);
     else if (cell == CELL_GLYPHS)
-        paint_glyphs_button(node);
+        paint_glyphs_button(target, prepare, node);
 }
 
 /* The class pages' clocks: the FIELD page's glyph motion, the SLIDER
@@ -2045,14 +2047,14 @@ static int build_button(int sheet)
     return add_readout(sheet, RMGUI_STYLE_CLASS_BUTTON);
 }
 
-static void paint_button(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_button(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     if (cell >= TOPIC_VIEW_CELL_BASE) {
-        topic_views_paint(&button_views, node, cell);
+        topic_views_paint(target, prepare, &button_views, node, cell);
         return;
     }
     if (button_topic()->paint != NULL)
-        button_topic()->paint(index, node, cell);
+        button_topic()->paint(target, prepare, index, node, cell);
 }
 
 static int event_button(size_t index, int cell, const rmgui_input_t *in)

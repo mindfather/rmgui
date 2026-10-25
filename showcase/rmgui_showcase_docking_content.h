@@ -8,7 +8,7 @@ void docking_content_reset(void);
 
 /* Paint panel IDs 1..4 into viewport intersected with clip. Reads dock and
  * selected_id for live inspection; never mutates docking membership/geometry. */
-void docking_content_paint(uint64_t panel_id, rmgui_rect_t viewport,
+void docking_content_paint(rmgui_target_t *target, int prepare, uint64_t panel_id, rmgui_rect_t viewport,
                             rmgui_rect_t clip, const rmgui_dock_t *dock,
                             uint64_t selected_id);
 

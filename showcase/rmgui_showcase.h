@@ -64,6 +64,7 @@
 #include <rmgui/style.h>
 #include <rmgui/rmgui.h>
 #include <rmgui/mesh_paint.h>
+#include <rmgui/draw_target.h>
 
 /*
  * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
@@ -941,5 +942,15 @@ void rmgui_showcase_key(int key, unsigned mods);
  * entry it is dropped, exactly as a page with no caret should.
  */
 void rmgui_showcase_text(const char *utf8);
+
+/* Explicit glyph planning walks the arranged full frame without painting.
+ * Caller owns bounded stream storage; planning may populate font caches. */
+int rmgui_showcase_target_prepare(rmgui_target_t *target);
+/* Record the same full composition, seal and replay into the host framebuffer.
+ * Failure preserves framebuffer bytes, paint generation and published damage.
+ * Success advances paint generation once and publishes whole-frame damage. */
+int rmgui_showcase_target_frame(rmgui_target_t *target, void *scratch, size_t capacity);
+/* Number of successful CPU paints or explicit record/replay commits. */
+uint64_t rmgui_showcase_paint_generation(void);
 
 #endif /* RMGUI_SHOWCASE_H */

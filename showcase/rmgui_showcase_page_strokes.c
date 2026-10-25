@@ -39,14 +39,20 @@ static int build_strokes(int parent)
     return 0;
 }
 
-static void text(rmgui_rect_t r, rmgui_rect_t clip, int x, int y, const char *label)
+static void text(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, int x, int y, const char *label)
 {
-    rmgui_paint_text(&g.fb, &g.font, r, clip, x, y, label, strlen(label),
+    showcase_rmgui_paint_text(target, prepare, &g.font, r, clip, x, y, label, strlen(label),
                      body_px(), g.style.colors.text);
 }
 
-static int sample_red(rmgui_rect_t clip, int x, int y)
+static int sample_red(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
 {
+    if (prepare) return (int){0};
+    if (target->kind != RMGUI_TARGET_CPU) {
+        rmgui_target_refuse(target, "showcase.sample_red.framebuffer_pixels");
+        return (int){0};
+    }
+
     if (x < 0 || y < 0 || x >= g.fb.width || y >= g.fb.height ||
         x < clip.x || y < clip.y || x >= (int64_t)clip.x + clip.w ||
         y >= (int64_t)clip.y + clip.h)
@@ -54,7 +60,7 @@ static int sample_red(rmgui_rect_t clip, int x, int y)
     return g.fb.pixels[((size_t)y * (size_t)g.fb.width + (size_t)x) * 4];
 }
 
-static void paint_strokes(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_strokes(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_rect_t clip = rmgui_rect_intersect(node->rect, node->clip);
     rmgui_rect_t face = {node->rect.x + dpx(28), node->rect.y + dpx(26),
@@ -66,10 +72,10 @@ static void paint_strokes(size_t index, const rmgui_layout_snapshot_node_t *node
     (void)index;
     if (!node->visible || cell < 0 || cell >= 3 || face.w <= 0)
         return;
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, clip) != 1)
-        rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.panel);
+        showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.panel);
     if (cell == 2) {
         unsigned phase = g.clock_ms % 2000;
         unsigned ramp = phase <= 1000 ? phase : 2000 - phase;
@@ -77,20 +83,20 @@ static void paint_strokes(size_t index, const rmgui_layout_snapshot_node_t *node
         color.a = (uint8_t)alpha;
         radii = (rmgui_corner_radii_t){dpx(8), dpx(8), dpx(8), dpx(8)};
         if (blur > 64) blur = 64;
-        status = SHOW(rmgui_draw_glow_rounded)(&g.fb, clip, face, radii, blur,
+        status = ((void)SHOW(rmgui_draw_glow_rounded), showcase_rmgui_draw_glow_rounded)(target, prepare, clip, face, radii, blur,
                                               color, SHOW(RMGUI_DRAW_MODE_OVER));
         if (status == 0)
-            status = SHOW(rmgui_draw_stroke_rounded)(&g.fb, clip, face, radii,
+            status = ((void)SHOW(rmgui_draw_stroke_rounded), showcase_rmgui_draw_stroke_rounded)(target, prepare, clip, face, radii,
                 face.h * 32768, g.style.colors.background, SHOW(RMGUI_DRAW_MODE_OVER));
         if (status == 0)
-            status = SHOW(rmgui_draw_stroke_rounded)(&g.fb, clip, face, radii,
+            status = ((void)SHOW(rmgui_draw_stroke_rounded), showcase_rmgui_draw_stroke_rounded)(target, prepare, clip, face, radii,
                 dpx_q16(65536), g.style.colors.border_strong, SHOW(RMGUI_DRAW_MODE_OVER));
-        text(face, clip, face.x + dpx(24), face.y + dpx(20), "Default button");
+        text(target, prepare, face, clip, face.x + dpx(24), face.y + dpx(20), "Default button");
     } else {
         color.a = 197;
         if (cell == 1)
             radii = (rmgui_corner_radii_t){dpx(24), dpx(24), dpx(24), dpx(24)};
-        status = SHOW(rmgui_draw_stroke_rounded)(&g.fb, clip, face, radii,
+        status = ((void)SHOW(rmgui_draw_stroke_rounded), showcase_rmgui_draw_stroke_rounded)(target, prepare, clip, face, radii,
             dpx_q16((cell + 1) * 65536), color,
             cell == 0 ? SHOW(RMGUI_DRAW_MODE_OVER) : SHOW(RMGUI_DRAW_MODE_ADD));
     }
@@ -98,12 +104,12 @@ static void paint_strokes(size_t index, const rmgui_layout_snapshot_node_t *node
     sample_y = cell == 2 ? face.y - dpx(2) : face.y;
     if (cell == 2)
         (void)snprintf(line, sizeof line, "alpha=%d blur=%d sample R=%d rc=%d", alpha,
-            blur, sample_red(clip, sample_x, sample_y), status);
+            blur, sample_red(target, prepare, clip, sample_x, sample_y), status);
     else
         (void)snprintf(line, sizeof line, "%d px / radii %d,%d,%d,%d / R=%d rc=%d",
             dpx(cell + 1), radii.top_left, radii.top_right, radii.bottom_right,
-            radii.bottom_left, sample_red(clip, sample_x, sample_y), status);
-    text(node->rect, clip, node->rect.x + dpx(4), node->rect.y + dpx(117), line);
+            radii.bottom_left, sample_red(target, prepare, clip, sample_x, sample_y), status);
+    text(target, prepare, node->rect, clip, node->rect.x + dpx(4), node->rect.y + dpx(117), line);
 }
 
 static unsigned advance_strokes(uint16_t dt_ms)

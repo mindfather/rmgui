@@ -601,8 +601,11 @@ static rmgui_input_result_t content_event(uint64_t id, rmgui_rect_t fit,
  * content scrollbar drag (ended by a LEAVE in its current viewport, which
  * is empty should the pane be gone: the content must end its drag either
  * way, so a refused pane is not a reason to skip it). */
-static void let_go(void)
+static void let_go(rmgui_target_t *target, int prepare)
 {
+    (void)target;
+    (void)prepare;
+
     if (dk.grab == GRAB_CONTENT) {
         pane_t pane;
         rmgui_input_t leave;
@@ -686,8 +689,11 @@ static int frame_press(const rmgui_dock_node_t *grp, const pane_t *pane,
  * that panel's dock drag); Ctrl on the rest of the header arms the whole
  * group's; a floating frame part moves or resizes; the fitted viewport
  * routes to the active panel's content. */
-static int group_press(int slot, int x, int y, const rmgui_input_t *in)
+static int group_press(rmgui_target_t *target, int prepare, int slot, int x, int y, const rmgui_input_t *in)
 {
+    (void)target;
+    (void)prepare;
+
     const rmgui_dock_node_t *grp = &dk.dock.nodes[slot];
     uint64_t id = group_active_id(grp), tab;
     int ctrl = (g.pointer_mods & RMGUI_INPUT_MOD_CTRL) != 0;
@@ -735,14 +741,14 @@ static int split_press(int slot)
     return 1;
 }
 
-static int dock_press(int x, int y, const rmgui_input_t *in)
+static int dock_press(rmgui_target_t *target, int prepare, int x, int y, const rmgui_input_t *in)
 {
     int slot;
     if (dk.grab != GRAB_NONE)
         return 1;
     slot = group_at(x, y);
     if (slot >= 0)
-        return group_press(slot, x, y, in);
+        return group_press(target, prepare, slot, x, y, in);
     slot = split_at(x, y);
     if (slot >= 0)
         return split_press(slot);
@@ -814,11 +820,11 @@ static void dock_hover(int x, int y)
     }
 }
 
-static int dock_move(int x, int y, const rmgui_input_t *in)
+static int dock_move(rmgui_target_t *target, int prepare, int x, int y, const rmgui_input_t *in)
 {
     if (dk.grab == GRAB_DOCK) {
         if ((g.pointer_mods & RMGUI_INPUT_MOD_CTRL) == 0) {
-            let_go();
+            let_go(target, prepare);
             set_last("cancel:ctrl-release", NULL);
             report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
             return 1;
@@ -887,11 +893,11 @@ static int dock_commit(int x, int y)
     return SHOW(rmgui_dock_drag_commit)(&dk.dock) == 0;
 }
 
-static int dock_release(int x, int y, const rmgui_input_t *in)
+static int dock_release(rmgui_target_t *target, int prepare, int x, int y, const rmgui_input_t *in)
 {
     if (dk.grab == GRAB_DOCK) {
         if ((g.pointer_mods & RMGUI_INPUT_MOD_CTRL) == 0) {
-            let_go();
+            let_go(target, prepare);
             set_last("cancel:ctrl-release", NULL);
             report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
             return 1;
@@ -931,8 +937,11 @@ static int dock_release(int x, int y, const rmgui_input_t *in)
 }
 
 /* A wheel over the visible fitted viewport scrolls that panel's content. */
-static int dock_wheel(const rmgui_input_t *in)
+static int dock_wheel(rmgui_target_t *target, int prepare, const rmgui_input_t *in)
 {
+    (void)target;
+    (void)prepare;
+
     int slot = group_at(in->u.wheel.x, in->u.wheel.y);
     uint64_t id;
     pane_t pane;
@@ -1024,13 +1033,13 @@ static int dock_step(const rmgui_input_t *in)
 }
 
 
-static int dock_key(const rmgui_input_t *in)
+static int dock_key(rmgui_target_t *target, int prepare, const rmgui_input_t *in)
 {
     int mods = in->u.key.mods;
 
     if (in->u.key.key == RMGUI_INPUT_KEY_ESCAPE) {
         if (dk.grab == GRAB_DOCK && dk.dock.drag.held) {
-            let_go();
+            let_go(target, prepare);
             set_last("cancel:%s", panel_name(dk.grab_id));
             report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
             return 1;
@@ -1038,7 +1047,7 @@ static int dock_key(const rmgui_input_t *in)
         if (dk.grab == GRAB_FRAME) {
             (void)SHOW(rmgui_dock_float_frame)(&dk.dock, dk.grab_id,
                                                dk.frame_saved);
-            let_go();
+            let_go(target, prepare);
             set_last("frame-cancel:%s", panel_name(dk.grab_id));
             report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
             return 1;
@@ -1046,13 +1055,13 @@ static int dock_key(const rmgui_input_t *in)
         if (dk.grab == GRAB_SPLIT) {
             (void)SHOW(rmgui_dock_split_ratio)(&dk.dock, dk.split_slot,
                                                dk.split_saved);
-            let_go();
+            let_go(target, prepare);
             set_last("split-cancel", NULL);
             report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
             return 1;
         }
         if (dk.grab != GRAB_NONE) {
-            let_go();
+            let_go(target, prepare);
             set_last("cancel", NULL);
             report("docking", RMGUI_INPUT_RESULT_CANCEL, 0);
             return 1;
@@ -1073,6 +1082,10 @@ static int dock_key(const rmgui_input_t *in)
 
 static int event_dock(size_t index, int cell, const rmgui_input_t *in)
 {
+    rmgui_target_t cpu_target = rmgui_target_cpu(&g.fb);
+    rmgui_target_t *target = &cpu_target;
+    int prepare = 0;
+
     int x, y;
 
     (void)index;
@@ -1080,13 +1093,13 @@ static int event_dock(size_t index, int cell, const rmgui_input_t *in)
     if (cell != CELL_CANVAS || !arrange())
         return 0;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_LEAVE) {
-        let_go();
+        let_go(target, prepare);
         return 1;
     }
     if (in->kind == RMGUI_INPUT_KIND_KEY)
-        return dock_key(in);
+        return dock_key(target, prepare, in);
     if (in->kind == RMGUI_INPUT_KIND_WHEEL)
-        return dock_wheel(in);
+        return dock_wheel(target, prepare, in);
     if (in->kind != RMGUI_INPUT_KIND_POINTER_PRESS &&
         in->kind != RMGUI_INPUT_KIND_POINTER_MOVE &&
         in->kind != RMGUI_INPUT_KIND_POINTER_RELEASE)
@@ -1094,10 +1107,10 @@ static int event_dock(size_t index, int cell, const rmgui_input_t *in)
     x = in->u.pointer.x;
     y = in->u.pointer.y;
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS)
-        return dock_press(x, y, in);
+        return dock_press(target, prepare, x, y, in);
     if (in->kind == RMGUI_INPUT_KIND_POINTER_MOVE)
-        return dock_move(x, y, in) || rect_contains(dk.canvas, x, y);
-    return dock_release(x, y, in);
+        return dock_move(target, prepare, x, y, in) || rect_contains(dk.canvas, x, y);
+    return dock_release(target, prepare, x, y, in);
 }
 
 /* A secondary click re-adds every closed panel at its default place, with
@@ -1213,6 +1226,10 @@ static int build_dock(int parent)
 
 static void leave_dock(void)
 {
+    rmgui_target_t cpu_target = rmgui_target_cpu(&g.fb);
+    rmgui_target_t *target = &cpu_target;
+    int prepare = 0;
+
     if (dk.grab == GRAB_SPLIT)
         (void)SHOW(rmgui_dock_split_ratio)(&dk.dock, dk.split_slot,
                                            dk.split_saved);
@@ -1222,7 +1239,7 @@ static void leave_dock(void)
         g.press_node = -1;
         g.pointer_down = 0;
     }
-    let_go();
+    let_go(target, prepare);
     dk.entered = 0;
     dk.arranged = 0;
 }
@@ -1235,15 +1252,15 @@ static rmgui_color_t opaque(rmgui_color_t color)
     return color;
 }
 
-static void fill(rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
+static void fill(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, rmgui_color_t color)
 {
     rmgui_rect_t part = rmgui_rect_intersect(r, clip);
     if (part.w > 0 && part.h > 0)
-        rmgui_draw_fill_rect(&g.fb, part, color);
+        showcase_rmgui_draw_fill_rect(target, prepare, part, color);
 }
 
 /* Paint each measured TAB face and the canonical shelf in the header band. */
-static void paint_strip(const rmgui_dock_node_t *grp, rmgui_rect_t band,
+static void paint_strip(rmgui_target_t *target, int prepare, const rmgui_dock_node_t *grp, rmgui_rect_t band,
                         rmgui_rect_t clip)
 {
     rmgui_style_resolved_t rs, shelf;
@@ -1253,10 +1270,10 @@ static void paint_strip(const rmgui_dock_node_t *grp, rmgui_rect_t band,
 
     if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &shelf) != 0)
         return;
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              band, clip) != 1)
-        fill(band, clip, opaque(g.style.colors.panel));
+        fill(target, prepare, band, clip, opaque(g.style.colors.panel));
     for (i = 0; i < grp->count; ++i) {
         rmgui_rect_t tab = tab_rect(grp, band, i);
         int p = panel_index(grp->ids[i]);
@@ -1277,17 +1294,17 @@ static void paint_strip(const rmgui_dock_node_t *grp, rmgui_rect_t band,
             selected = tab;
         }
         if (resolve(RMGUI_STYLE_CLASS_TAB, state, &rs) == 0)
-            SHOW(rmgui_tab_paint)(&g.fb, &g.font, &rs, tab, clip,
+            ((void)SHOW(rmgui_tab_paint), showcase_rmgui_tab_paint)(target, prepare, &g.font, &rs, tab, clip,
                                   PANEL[p].title);
     }
-    SHOW(rmgui_tab_paint_shelf)(&g.fb, &shelf, band, clip, selected);
+    ((void)SHOW(rmgui_tab_paint_shelf), showcase_rmgui_tab_paint_shelf)(target, prepare, &shelf, band, clip, selected);
 }
 
 /* One group: its WINDOW frame (a singleton's title, else no title row),
  * the TAB band of a group of several, the client's letterbox and the
  * active panel's content in its fitted viewport. The content module is
  * called even for an empty viewport, so its record follows this frame. */
-static void paint_group(const rmgui_dock_node_t *grp, rmgui_rect_t clip)
+static void paint_group(rmgui_target_t *target, int prepare, const rmgui_dock_node_t *grp, rmgui_rect_t clip)
 {
     uint64_t id = group_active_id(grp);
     int p = panel_index(id);
@@ -1297,24 +1314,24 @@ static void paint_group(const rmgui_dock_node_t *grp, rmgui_rect_t clip)
         return;
     if (pane_of(grp, id, &pane) == 0) {
         if (g.skin != 0)
-            rmgui_window_frame_paint_shadow(&g.fb, &pane.rs, &pane.w, clip);
-        rmgui_window_frame_paint(&g.fb, &g.font, &pane.rs, &pane.w, clip,
+            showcase_rmgui_window_frame_paint_shadow(target, prepare, &pane.rs, &pane.w, clip);
+        showcase_rmgui_window_frame_paint(target, prepare, &g.font, &pane.rs, &pane.w, clip,
                                  grp->count == 1 ? PANEL[p].title : NULL, NULL);
         if (grp->count > 1)
-            paint_strip(grp, pane.w.drag_handle, clip);
-        if (rmgui_skin_paint(&g.fb, &pane.rs, RMGUI_SKIN_TARGET_WINDOW,
+            paint_strip(target, prepare, grp, pane.w.drag_handle, clip);
+        if (showcase_rmgui_skin_paint(target, prepare, &pane.rs, RMGUI_SKIN_TARGET_WINDOW,
                              RMGUI_SKIN_PART_BODY, pane.rs.states,
                              pane.client, clip, pane.rs.skin_origin_x,
                              pane.rs.skin_origin_y) != 1)
-            fill(pane.client, clip, opaque(g.style.colors.background));
+            fill(target, prepare, pane.client, clip, opaque(g.style.colors.background));
     }
-    docking_content_paint(id, pane.fit, rmgui_rect_intersect(clip, pane.client),
+    docking_content_paint(target, prepare, id, pane.fit, rmgui_rect_intersect(clip, pane.client),
                           &dk.dock, dk.current);
 }
 
 /* The drop preview: the model's split/float rect, or the exact measured
  * header insertion boundary. */
-static void paint_preview(rmgui_rect_t clip)
+static void paint_preview(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
 {
     rmgui_color_t tint = g.style.colors.accent;
     rmgui_color_t edge = g.style.colors.accent;
@@ -1324,63 +1341,63 @@ static void paint_preview(rmgui_rect_t clip)
     r = rmgui_rect_intersect(dk.marker, clip);
     if (r.w <= 0 || r.h <= 0)
         return;
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_TAB,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_TAB,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_SELECTED,
                              dk.marker, clip) == 1)
         return;
     tint.a = 96;
     edge.a = 220;
-    fill(r, clip, tint);
-    fill((rmgui_rect_t){r.x, r.y, r.w, 1}, clip, edge);
-    fill((rmgui_rect_t){r.x, r.y + r.h - 1, r.w, 1}, clip, edge);
-    fill((rmgui_rect_t){r.x, r.y, 1, r.h}, clip, edge);
-    fill((rmgui_rect_t){r.x + r.w - 1, r.y, 1, r.h}, clip, edge);
+    fill(target, prepare, r, clip, tint);
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y, r.w, 1}, clip, edge);
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y + r.h - 1, r.w, 1}, clip, edge);
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y, 1, r.h}, clip, edge);
+    fill(target, prepare, (rmgui_rect_t){r.x + r.w - 1, r.y, 1, r.h}, clip, edge);
 }
 
-static void paint_canvas(const rmgui_layout_snapshot_node_t *node)
+static void paint_canvas(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     uint8_t floats[PANELS];
     int count;
     rmgui_rect_t clip = rmgui_rect_intersect(node->clip, dk.canvas);
     int i, k;
 
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              dk.canvas, clip) != 1)
-        fill(dk.canvas, clip, opaque(g.style.colors.panel));
+        fill(target, prepare, dk.canvas, clip, opaque(g.style.colors.panel));
     for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (!n->used || n->floating)
             continue;
         if (n->kind == RMGUI_DOCK_GROUP) {
-            paint_group(n, clip);
+            paint_group(target, prepare, n, clip);
         } else if (n->splitter.w > 0 && n->splitter.h > 0) {
             int held = dk.grab == GRAB_SPLIT && dk.split_slot == i;
-            if (showcase_skin_paint(RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
+            if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
                                      RMGUI_SKIN_PART_FACE,
                                      held ? RMGUI_STYLE_STATE_PRESSED : RMGUI_STYLE_STATE_NORMAL,
                                      n->splitter, clip) != 1)
-                fill(n->splitter, clip,
+                fill(target, prepare, n->splitter, clip,
                      opaque(held ? g.style.colors.accent
                                  : g.style.colors.border_strong));
         }
     }
     count = float_slots(floats);
     for (k = 0; k < count; ++k)
-        paint_group(&dk.dock.nodes[floats[k]], clip);
-    paint_preview(clip);
+        paint_group(target, prepare, &dk.dock.nodes[floats[k]], clip);
+    paint_preview(target, prepare, clip);
 }
 
-static void label(rmgui_rect_t r, rmgui_rect_t clip, const char *text,
+static void label(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect_t clip, const char *text,
                   int font_px, rmgui_color_t color)
 {
-    rmgui_paint_text(&g.fb, &g.font, r, clip, r.x, r.y, text, strlen(text),
+    showcase_rmgui_paint_text(target, prepare, &g.font, r, clip, r.x, r.y, text, strlen(text),
                      font_px, color);
 }
 
 /* The readout's live tree and drag lines, with the dock vocabulary spelled
  * from the name tables (painting them whole is what records them). */
-static void paint_readout(const rmgui_layout_snapshot_node_t *node)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     shown_line_t tree, drag;
     int line_h = rmgui_font_line_height(body_px());
@@ -1410,7 +1427,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
             shown_line_printf(&tree, "(%lu)", (unsigned long)n->ratio);
         }
     }
-    shown_line_paint(&tree, node->rect, node->clip, x, y, g.style.colors.text);
+    shown_line_paint(target, prepare, &tree, node->rect, node->clip, x, y, g.style.colors.text);
     memset(&drag, 0, sizeof drag);
     shown_line_printf(&drag, "drag: ");
     if (dk.grab == GRAB_DOCK && dk.dock.drag.held) {
@@ -1437,7 +1454,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     } else {
         shown_line_printf(&drag, "-");
     }
-    shown_line_paint(&drag, node->rect, node->clip, x, y + line_h,
+    shown_line_paint(target, prepare, &drag, node->rect, node->clip, x, y + line_h,
                      g.style.colors.text);
     used = 0;
     for (i = 0; i < PANELS; ++i) {
@@ -1455,13 +1472,13 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         char line[sizeof text + RMGUI_SHOWCASE_LABEL_CAP];
         (void)snprintf(line, sizeof line, "current: %s; closed: %s",
                        dk.current != 0 ? panel_name(dk.current) : "-", text);
-        label((rmgui_rect_t){x, y + 2 * line_h, node->rect.w, line_h}, node->clip,
+        label(target, prepare, (rmgui_rect_t){x, y + 2 * line_h, node->rect.w, line_h}, node->clip,
               line, body_px(), g.style.colors.text);
         (void)snprintf(line, sizeof line,
                        "generation=%lu windows=%u last=%s",
                        (unsigned long)dk.dock.generation,
                        (unsigned)dk.dock.window_count, dk.last);
-        label((rmgui_rect_t){x, y + 3 * line_h, node->rect.w, line_h}, node->clip,
+        label(target, prepare, (rmgui_rect_t){x, y + 3 * line_h, node->rect.w, line_h}, node->clip,
               line, body_px(), g.style.colors.text_muted);
         /* While the token is held, the backend its commit calls: painting
          * the name is what records it. */
@@ -1472,7 +1489,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         else
             (void)snprintf(line, sizeof line, "%s",
                            "DELETE removes; right-click restores");
-        label((rmgui_rect_t){x, y + 4 * line_h, node->rect.w, line_h}, node->clip,
+        label(target, prepare, (rmgui_rect_t){x, y + 4 * line_h, node->rect.w, line_h}, node->clip,
               line, body_px(), g.style.colors.text_muted);
     }
     memset(&tree, 0, sizeof tree);
@@ -1482,7 +1499,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         shown_line_name(&tree, DOCK_KIND_NAMES, NAMES_COUNT(DOCK_KIND_NAMES),
                         i, DOCK_PREFIX);
     }
-    shown_line_paint(&tree, node->rect, node->clip, x, y + 5 * line_h,
+    shown_line_paint(target, prepare, &tree, node->rect, node->clip, x, y + 5 * line_h,
                      g.style.colors.text_muted);
     memset(&tree, 0, sizeof tree);
     shown_line_printf(&tree, "split:");
@@ -1491,7 +1508,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         shown_line_name(&tree, DOCK_PLACEMENT_NAMES,
                         NAMES_COUNT(DOCK_PLACEMENT_NAMES), i, DOCK_PREFIX);
     }
-    shown_line_paint(&tree, node->rect, node->clip, x, y + 6 * line_h,
+    shown_line_paint(target, prepare, &tree, node->rect, node->clip, x, y + 6 * line_h,
                      g.style.colors.text_muted);
     memset(&tree, 0, sizeof tree);
     shown_line_printf(&tree, "merge:");
@@ -1500,11 +1517,11 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         shown_line_name(&tree, DOCK_PLACEMENT_NAMES,
                         NAMES_COUNT(DOCK_PLACEMENT_NAMES), i, DOCK_PREFIX);
     }
-    shown_line_paint(&tree, node->rect, node->clip, x, y + 7 * line_h,
+    shown_line_paint(target, prepare, &tree, node->rect, node->clip, x, y + 7 * line_h,
                      g.style.colors.text_muted);
 }
 
-static void paint_dock(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_dock(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                        int cell)
 {
     (void)index;
@@ -1512,9 +1529,9 @@ static void paint_dock(size_t index, const rmgui_layout_snapshot_node_t *node,
         !arrange())
         return;
     if (cell == CELL_CANVAS)
-        paint_canvas(node);
+        paint_canvas(target, prepare, node);
     else
-        paint_readout(node);
+        paint_readout(target, prepare, node);
 }
 
 /* ------------------------------------------------------------ hotspots */

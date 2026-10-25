@@ -352,14 +352,14 @@ static void record_row(unsigned cell)
     }
 }
 
-static void paint_about(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_about(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                         int cell)
 {
     rmgui_layout_node_t declared = node_declared(index);
 
     if (cell < 0 || (unsigned)cell >= row_count || declared.text == NULL)
         return;
-    rmgui_paint_paragraph(&g.fb, &g.font, node, declared.text, declared.font_px,
+    showcase_rmgui_paint_paragraph(target, prepare, &g.font, node, declared.text, declared.font_px,
                           rows[cell].kind == ROW_HEADING ? g.style.colors.text_muted
                                                          : g.style.colors.text);
     if (node->visible && !node->clipped && !node->text_truncated &&

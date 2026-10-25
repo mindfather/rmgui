@@ -636,20 +636,20 @@ static int plot_x(rmgui_rect_t area, int i, int count)
     return area.x + (int)((int64_t)i * (area.w - 1) / (count - 1));
 }
 
-static void plot_frame(rmgui_rect_t area, int32_t lo, int32_t hi, int32_t mark)
+static void plot_frame(rmgui_target_t *target, int prepare, rmgui_rect_t area, int32_t lo, int32_t hi, int32_t mark)
 {
-    rmgui_draw_rect(&g.fb, area, g.style.colors.border);
-    rmgui_draw_hline(&g.fb, area.x + 1, plot_y(area, mark, lo, hi), area.w - 2,
+    showcase_rmgui_draw_rect(target, prepare, area, g.style.colors.border);
+    showcase_rmgui_draw_hline(target, prepare, area.x + 1, plot_y(area, mark, lo, hi), area.w - 2,
                      g.style.colors.text_muted);
 }
 
 /* `count` (> 1) samples of `v`, stretched across the area's width. */
-static void plot_series(rmgui_rect_t area, const int32_t *v, int count, int32_t lo,
+static void plot_series(rmgui_target_t *target, int prepare, rmgui_rect_t area, const int32_t *v, int count, int32_t lo,
                         int32_t hi, rmgui_color_t color)
 {
     int x;
     for (x = 1; x < count; ++x)
-        rmgui_draw_line(&g.fb, plot_x(area, x - 1, count), plot_y(area, v[x - 1], lo, hi),
+        showcase_rmgui_draw_line(target, prepare, plot_x(area, x - 1, count), plot_y(area, v[x - 1], lo, hi),
                         plot_x(area, x, count), plot_y(area, v[x], lo, hi), color);
 }
 
@@ -669,41 +669,41 @@ static int32_t curve_sample(int cell, int x, int count)
 }
 
 /* A cell's curve sampled once per device column of the area. */
-static void plot_curve(rmgui_rect_t area, int cell, int32_t lo, int32_t hi,
+static void plot_curve(rmgui_target_t *target, int prepare, rmgui_rect_t area, int cell, int32_t lo, int32_t hi,
                        rmgui_color_t color)
 {
     int32_t prev = curve_sample(cell, 0, area.w);
     int x;
     for (x = 1; x < area.w; ++x) {
         int32_t v = curve_sample(cell, x, area.w);
-        rmgui_draw_line(&g.fb, area.x + x - 1, plot_y(area, prev, lo, hi), area.x + x,
+        showcase_rmgui_draw_line(target, prepare, area.x + x - 1, plot_y(area, prev, lo, hi), area.x + x,
                         plot_y(area, v, lo, hi), color);
         prev = v;
     }
 }
 
-static void plot_dot(int x, int y)
+static void plot_dot(rmgui_target_t *target, int prepare, int x, int y)
 {
-    rmgui_draw_fill_rounded(&g.fb,
+    showcase_rmgui_draw_fill_rounded(target, prepare,
                             (rmgui_rect_t){x - dpx(MARKER) / 2, y - dpx(MARKER) / 2,
                                            dpx(MARKER), dpx(MARKER)},
                             dpx(MARKER) / 2, g.style.colors.focus);
 }
 
 /* A dot where `t`, running on `ease`, is on that curve. */
-static void plot_tween(rmgui_rect_t area, const rmgui_motion_tween_t *t,
+static void plot_tween(rmgui_target_t *target, int prepare, rmgui_rect_t area, const rmgui_motion_tween_t *t,
                        rmgui_motion_ease_t ease, int32_t lo, int32_t hi)
 {
     if (!tween_running(t) || t->ease != ease)
         return;
-    plot_dot(area.x + (int)((uint64_t)t->elapsed_ms * (uint64_t)(area.w - 1) / t->duration_ms),
+    plot_dot(target, prepare, area.x + (int)((uint64_t)t->elapsed_ms * (uint64_t)(area.w - 1) / t->duration_ms),
              plot_y(area, tween_progress(t), lo, hi));
 }
 
 /* A dot where a driver channel's progress `p`, strictly between 0 and ONE,
  * is on the `on` curve: the first column that curve reaches p. The curve
  * plotted is `ease`; `on` is non-decreasing. */
-static void plot_progress(rmgui_rect_t area, rmgui_motion_ease_t ease, rmgui_motion_ease_t on,
+static void plot_progress(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_motion_ease_t ease, rmgui_motion_ease_t on,
                           int32_t p, int32_t lo, int32_t hi)
 {
     int x = 0;
@@ -711,66 +711,66 @@ static void plot_progress(rmgui_rect_t area, rmgui_motion_ease_t ease, rmgui_mot
         return;
     while (x < area.w - 1 && curve_sample(CELL_CURVE + (int)on, x, area.w) < p)
         ++x;
-    plot_dot(area.x + x, plot_y(area, p, lo, hi));
+    plot_dot(target, prepare, area.x + x, plot_y(area, p, lo, hi));
 }
 
-static void paint_caption(rmgui_rect_t cell, rmgui_rect_t clip, const char *text, int line)
+static void paint_caption(rmgui_target_t *target, int prepare, rmgui_rect_t cell, rmgui_rect_t clip, const char *text, int line)
 {
     int line_h = rmgui_font_line_height(body_px());
-    rmgui_paint_text(&g.fb, &g.font, cell, clip, cell.x + dpx(PLOT_W) + dpx(MARGIN),
+    showcase_rmgui_paint_text(target, prepare, &g.font, cell, clip, cell.x + dpx(PLOT_W) + dpx(MARGIN),
                      cell.y + line * line_h, text, strlen(text), body_px(),
                      g.style.colors.text_muted);
 }
 
-static void paint_curve(const rmgui_layout_snapshot_node_t *node, rmgui_motion_ease_t ease)
+static void paint_curve(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, rmgui_motion_ease_t ease)
 {
     const int32_t lo = -RMGUI_MOTION_ONE / 8;
     const int32_t hi = RMGUI_MOTION_ONE + RMGUI_MOTION_ONE / 5;
     rmgui_rect_t area = plot_area(node->rect);
     shown_line_t name;
 
-    plot_frame(area, lo, hi, RMGUI_MOTION_ONE);
-    plot_curve(area, CELL_CURVE + (int)ease, lo, hi, g.style.colors.text);
-    plot_tween(area, &mo.pop, ease, lo, hi);
+    plot_frame(target, prepare, area, lo, hi, RMGUI_MOTION_ONE);
+    plot_curve(target, prepare, area, CELL_CURVE + (int)ease, lo, hi, g.style.colors.text);
+    plot_tween(target, prepare, area, &mo.pop, ease, lo, hi);
     if (mo.score_started)
-        plot_tween(area, &mo.score, ease, lo, hi);
-    plot_tween(area, &mo.flash, ease, lo, hi);
-    plot_progress(area, ease, RMGUI_MOTION_EASE_OUT_QUAD,
+        plot_tween(target, prepare, area, &mo.score, ease, lo, hi);
+    plot_tween(target, prepare, area, &mo.flash, ease, lo, hi);
+    plot_progress(target, prepare, area, ease, RMGUI_MOTION_EASE_OUT_QUAD,
                   rmgui_element_motion_progress(&mo.shake_motion,
                                                 SHOW(RMGUI_ELEMENT_MOTION_SHAKE)),
                   lo, hi);
-    plot_progress(area, ease, RMGUI_MOTION_EASE_OUT_QUAD,
+    plot_progress(target, prepare, area, ease, RMGUI_MOTION_EASE_OUT_QUAD,
                   rmgui_element_motion_progress(&mo.locked_motion,
                                                 SHOW(RMGUI_ELEMENT_MOTION_REFUSAL)),
                   lo, hi);
-    plot_progress(area, ease, RMGUI_MOTION_EASE_IN_OUT_QUAD,
+    plot_progress(target, prepare, area, ease, RMGUI_MOTION_EASE_IN_OUT_QUAD,
                   rmgui_element_motion_progress(&mo.pulse_motion, RMGUI_ELEMENT_MOTION_HOVER),
                   lo, hi);
     memset(&name, 0, sizeof name);
     shown_line_name(&name, MOTION_EASE_NAMES, NAMES_COUNT(MOTION_EASE_NAMES), (int)ease,
                     EASE_PREFIX);
-    shown_line_paint(&name, node->rect, node->clip, node->rect.x + dpx(PLOT_W) + dpx(MARGIN),
+    shown_line_paint(target, prepare, &name, node->rect, node->clip, node->rect.x + dpx(PLOT_W) + dpx(MARGIN),
                      node->rect.y + (node->rect.h - rmgui_font_line_height(body_px())) / 2,
                      g.style.colors.text);
 }
 
-static void paint_waves(const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_waves(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_rect_t area = plot_area(node->rect);
 
     if (cell == CELL_SPRING_PLOT) {
-        plot_frame(area, 0, SPRING_PLOT_TO * 7 / 4, SPRING_PLOT_TO);
-        plot_series(area, mo.spring_curve[1], PLOT_W, 0, SPRING_PLOT_TO * 7 / 4,
+        plot_frame(target, prepare, area, 0, SPRING_PLOT_TO * 7 / 4, SPRING_PLOT_TO);
+        plot_series(target, prepare, area, mo.spring_curve[1], PLOT_W, 0, SPRING_PLOT_TO * 7 / 4,
                     g.style.colors.focus);
-        plot_series(area, mo.spring_curve[0], PLOT_W, 0, SPRING_PLOT_TO * 7 / 4,
+        plot_series(target, prepare, area, mo.spring_curve[0], PLOT_W, 0, SPRING_PLOT_TO * 7 / 4,
                     g.style.colors.text);
-        paint_caption(node->rect, node->clip, "k900 c40", 0);
-        paint_caption(node->rect, node->clip, "k600 c8", 1);
+        paint_caption(target, prepare, node->rect, node->clip, "k900 c40", 0);
+        paint_caption(target, prepare, node->rect, node->clip, "k600 c8", 1);
         return;
     }
-    plot_frame(area, -RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, 0);
-    plot_curve(area, cell, -RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, g.style.colors.text);
-    paint_caption(node->rect, node->clip, cell == CELL_SINE ? "sine" : "noise", 0);
+    plot_frame(target, prepare, area, -RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, 0);
+    plot_curve(target, prepare, area, cell, -RMGUI_MOTION_ONE, RMGUI_MOTION_ONE, g.style.colors.text);
+    paint_caption(target, prepare, node->rect, node->clip, cell == CELL_SINE ? "sine" : "noise", 0);
 }
 
 /* ---------------------------------------------------------------- stage */
@@ -784,8 +784,14 @@ static rmgui_style_states_t button_states(int cell)
     return (rmgui_style_states_t)states;
 }
 
-static uint32_t fnv1a_rect(rmgui_rect_t r)
+static uint32_t fnv1a_rect(rmgui_target_t *target, int prepare, rmgui_rect_t r)
 {
+    if (prepare) return 0;
+    if (target->kind != RMGUI_TARGET_CPU) {
+        rmgui_target_refuse(target, "showcase.fnv1a_rect.framebuffer_pixels");
+        return 0;
+    }
+
     rmgui_rect_t in = rmgui_rect_intersect(r, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     uint32_t hash = 2166136261u;
     int y;
@@ -804,7 +810,7 @@ static uint32_t fnv1a_rect(rmgui_rect_t r)
 
 /* A button moved by its driver's whole-pixel shake: the direct path, no
  * allocation. */
-static void paint_shaken(const rmgui_layout_snapshot_node_t *node,
+static void paint_shaken(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node,
                          const rmgui_style_resolved_t *rs, const char *label,
                          const rmgui_element_motion_t *m)
 {
@@ -813,14 +819,14 @@ static void paint_shaken(const rmgui_layout_snapshot_node_t *node,
     rmgui_layer_target_t out;
 
     (void)element_visual(m, &t, &shadow);
-    if (SHOW(rmgui_layer_begin)(&mo.direct, &g.fb, node->rect, node->clip, &t, NULL, &out) != 0)
+    if (((void)SHOW(rmgui_layer_begin), showcase_rmgui_layer_begin)(&mo.direct, target, prepare, node->rect, node->clip, &t, NULL, &out) != 0)
         return;
     rmgui_button_paint(out.fb, &g.font, rs, out.rect, out.clip, label);
     SHOW(rmgui_layer_end)(&mo.direct);
 }
 
 /* The pulse's face and ADD glow follow the styled hover colour and blur. */
-static void paint_pulse(const rmgui_layout_snapshot_node_t *node, rmgui_style_resolved_t *rs)
+static void paint_pulse(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, rmgui_style_resolved_t *rs)
 {
     rmgui_layer_shadow_t glow;
     rmgui_layer_target_t out;
@@ -828,14 +834,14 @@ static void paint_pulse(const rmgui_layout_snapshot_node_t *node, rmgui_style_re
     pulse_glow(&glow);
     rs->background = pulse_face(rs->background);
     /* The glow spills past the button's row, inside the page body. */
-    if (rmgui_layer_begin(&mo.pulse_layer, &g.fb, node->rect, body_clip(), &IDENTITY,
+    if (showcase_rmgui_layer_begin(&mo.pulse_layer, target, prepare, node->rect, body_clip(), &IDENTITY,
                           glow.color.a > 0 ? &glow : NULL, &out) != 0)
         return;
     rmgui_button_paint(out.fb, &g.font, rs, out.rect, out.clip, BUTTON_LABELS[CELL_PULSE]);
     rmgui_layer_end(&mo.pulse_layer);
 }
 
-static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_button(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
 
@@ -843,24 +849,24 @@ static void paint_button(const rmgui_layout_snapshot_node_t *node, int cell)
         return;
     switch (cell) {
     case CELL_SHAKE:
-        paint_shaken(node, &rs, BUTTON_LABELS[cell], &mo.shake_motion);
-        mo.shake_digest = fnv1a_rect(node->rect);
+        paint_shaken(target, prepare, node, &rs, BUTTON_LABELS[cell], &mo.shake_motion);
+        mo.shake_digest = fnv1a_rect(target, prepare, node->rect);
         break;
     case CELL_LOCKED:
-        paint_shaken(node, &rs, BUTTON_LABELS[cell], &mo.locked_motion);
+        paint_shaken(target, prepare, node, &rs, BUTTON_LABELS[cell], &mo.locked_motion);
         break;
     case CELL_PULSE:
-        paint_pulse(node, &rs);
+        paint_pulse(target, prepare, node, &rs);
         break;
     default:
-        SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip,
+        ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, &rs, node->rect, node->clip,
                                  BUTTON_LABELS[cell]);
         break;
     }
 }
 
 /* The badge, scaled and faded about its centre; nothing below 1/256. */
-static void paint_badge(const rmgui_layout_snapshot_node_t *node)
+static void paint_badge(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_layer_transform_t t = IDENTITY;
     rmgui_layer_target_t out;
@@ -874,13 +880,13 @@ static void paint_badge(const rmgui_layout_snapshot_node_t *node)
     rs.text = g.style.colors.background;
     t.scale_x_q16 = t.scale_y_q16 = scale;
     t.opacity = (uint8_t)pop_opacity();
-    if (rmgui_layer_begin(&mo.badge_layer, &g.fb, node->rect, body_clip(), &t, NULL, &out) != 0)
+    if (showcase_rmgui_layer_begin(&mo.badge_layer, target, prepare, node->rect, body_clip(), &t, NULL, &out) != 0)
         return;
     rmgui_button_paint(out.fb, &g.font, &rs, out.rect, out.clip, BADGE_LABEL);
     rmgui_layer_end(&mo.badge_layer);
 }
 
-static void paint_slot(const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_slot(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_color_t fill = g.style.colors.text_muted;
     const char *label = cell == CELL_SLOT_A ? "slot A" : "slot B";
@@ -888,20 +894,20 @@ static void paint_slot(const rmgui_layout_snapshot_node_t *node, int cell)
     if (!rect_inside(node->rect, node->clip))
         return;
     fill.a = 28;
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) != 1) {
-        rmgui_draw_fill_rect(&g.fb, inset(node->rect, 1), fill);
-        rmgui_draw_rect(&g.fb, node->rect, g.style.colors.border);
+        showcase_rmgui_draw_fill_rect(target, prepare, inset(node->rect, 1), fill);
+        showcase_rmgui_draw_rect(target, prepare, node->rect, g.style.colors.border);
     }
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x + dpx(6),
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x + dpx(6),
                      node->rect.y + dpx(2), label, strlen(label), body_px(),
                      g.style.colors.text_muted);
 }
 
 /* The identity pair: after the second is painted, 1 when every row of the
  * two rects holds the same bytes. */
-static void paint_identity(const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_identity(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     rmgui_style_resolved_t rs;
     rmgui_layer_target_t out;
@@ -911,12 +917,12 @@ static void paint_identity(const rmgui_layout_snapshot_node_t *node, int cell)
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
     if (cell == CELL_IDENTITY_PLAIN) {
-        rmgui_button_paint(&g.fb, &g.font, &rs, node->rect, node->clip, IDENTITY_LABEL);
+        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, IDENTITY_LABEL);
         return;
     }
     if (rect_inside(node->rect, node->clip))
         (void)exhibit("RMGUI_LAYER_IDENTITY");
-    if (rmgui_layer_begin(&mo.direct, &g.fb, node->rect, node->clip, &IDENTITY, NULL, &out) != 0)
+    if (showcase_rmgui_layer_begin(&mo.direct, target, prepare, node->rect, node->clip, &IDENTITY, NULL, &out) != 0)
         return;
     rmgui_button_paint(out.fb, &g.font, &rs, out.rect, out.clip, IDENTITY_LABEL);
     rmgui_layer_end(&mo.direct);
@@ -934,20 +940,20 @@ static void paint_identity(const rmgui_layout_snapshot_node_t *node, int cell)
     }
 }
 
-static void paint_score_value(const rmgui_layout_snapshot_node_t *node)
+static void paint_score_value(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char text[24];
     int n = snprintf(text, sizeof text, "%d", score_shown());
     if (n <= 0)
         return;
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
                      node->rect.y + (node->rect.h - rmgui_font_line_height(body_px())) / 2,
                      text, (size_t)n, body_px(), g.style.colors.text);
 }
 
 /* The card through its layer, above every neighbour, kept inside the page
  * body; then the bounds outline when it is on. */
-static void paint_card(rmgui_rect_t clip)
+static void paint_card(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
 {
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
@@ -964,26 +970,26 @@ static void paint_card(rmgui_rect_t clip)
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)states, &rs) != 0)
         return;
     casts = card_transform(r, &t, &shadow);
-    if (rmgui_layer_begin(&mo.card_layer, &g.fb, r, clip, &t, casts ? &shadow : NULL, &out) != 0)
+    if (showcase_rmgui_layer_begin(&mo.card_layer, target, prepare, r, clip, &t, casts ? &shadow : NULL, &out) != 0)
         return;
     rmgui_button_paint(out.fb, &g.font, &rs, out.rect, out.clip, CARD_LABEL);
     rmgui_layer_end(&mo.card_layer);
     if (mo.show_bounds) {
         rmgui_rect_t b = card_bounds(r);
         if (rect_inside(b, clip))
-            rmgui_draw_rect(&g.fb, b, g.style.colors.focus);
+            showcase_rmgui_draw_rect(target, prepare, b, g.style.colors.focus);
     }
 }
 
-static void paint_top(void)
+static void paint_top(rmgui_target_t *target, int prepare)
 {
     int alpha = flash_alpha();
 
-    paint_card(body_clip());
+    paint_card(target, prepare, body_clip());
     if (alpha > 0) {
         rmgui_color_t c = g.style.colors.text;
         c.a = (uint8_t)alpha;
-        rmgui_draw_fill_rect(&g.fb, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}, c);
+        showcase_rmgui_draw_fill_rect(target, prepare, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}, c);
     }
 }
 
@@ -998,18 +1004,18 @@ static const char *q16_text(char *out, size_t cap, int32_t v)
     return out;
 }
 
-static void readout_line(const rmgui_layout_snapshot_node_t *node, int row, const char *text)
+static void readout_line(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row, const char *text)
 {
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, node->rect.x,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
                      node->rect.y + row * rmgui_font_line_height(body_px()), text,
                      strlen(text), body_px(), row == 0 ? g.style.colors.text_muted
                                                            : g.style.colors.text);
 }
 
-static void readout_names(const rmgui_layout_snapshot_node_t *node, int row,
+static void readout_names(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row,
                           const shown_line_t *line)
 {
-    shown_line_paint(line, node->rect, node->clip, node->rect.x,
+    shown_line_paint(target, prepare, line, node->rect, node->clip, node->rect.x,
                      node->rect.y + row * rmgui_font_line_height(body_px()),
                      g.style.colors.text);
 }
@@ -1017,7 +1023,7 @@ static void readout_names(const rmgui_layout_snapshot_node_t *node, int row,
 static int motion_moving(void);
 static const char *hit_visual(rmgui_rect_t r, rmgui_rect_t bounds);
 
-static void readout_springs(const rmgui_layout_snapshot_node_t *node, int row)
+static void readout_springs(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row)
 {
     char a[24];
     char b[24];
@@ -1030,20 +1036,20 @@ static void readout_springs(const rmgui_layout_snapshot_node_t *node, int row)
                                                           RMGUI_ELEMENT_MOTION_LIFTED)),
                    mo.held, rmgui_element_motion_is_moving(&mo.card_motion),
                    SHOW(rmgui_element_motion_is_at_rest)(&mo.card_motion));
-    readout_line(node, row, line);
+    readout_line(target, prepare, node, row, line);
     (void)snprintf(line, sizeof line, "sway turn %s (max %d deg)  moving %d  kicks %u",
                    q16_text(a, sizeof a,
                             rmgui_element_sway_turns_q16(&mo.sway,
                                                          SWAY_MAX_DEG * RMGUI_MOTION_ONE)),
                    SWAY_MAX_DEG, rmgui_element_sway_is_moving(&mo.sway), mo.kicks);
-    readout_line(node, row + 1, line);
+    readout_line(target, prepare, node, row + 1, line);
     (void)snprintf(line, sizeof line, "dx %s  dy %s px -> %s",
                    q16_text(a, sizeof a, mo.dx.value_q16), q16_text(b, sizeof b, mo.dy.value_q16),
                    q16_text(c, sizeof c, mo.dx.target_q16));
-    readout_line(node, row + 2, line);
+    readout_line(target, prepare, node, row + 2, line);
 }
 
-static void paint_readout(const rmgui_layout_snapshot_node_t *node)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
@@ -1061,34 +1067,34 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
         face = pulse_face(rs.background);
     (void)snprintf(line, sizeof line, "clock %lu ms  moving %d", (unsigned long)g.clock_ms,
                    motion_moving());
-    readout_line(node, 0, line);
+    readout_line(target, prepare, node, 0, line);
     (void)snprintf(line, sizeof line, "shake dx %+d px  refuse dx %+d px",
                    shake_px(&mo.shake_motion), shake_px(&mo.locked_motion));
-    readout_line(node, 1, line);
+    readout_line(target, prepare, node, 1, line);
     (void)snprintf(line, sizeof line, "pop scale %s  opacity %d",
                    q16_text(a, sizeof a, pop_scale()), pop_opacity());
-    readout_line(node, 2, line);
+    readout_line(target, prepare, node, 2, line);
     (void)snprintf(line, sizeof line, "score %d/%d  flash alpha %d", score_shown(), SCORE_TO,
                    flash_alpha());
-    readout_line(node, 3, line);
+    readout_line(target, prepare, node, 3, line);
     memset(&names, 0, sizeof names);
     shown_line_printf(&names, "pulse face #%06lx  glow ", (unsigned long)packed(face));
     shown_line_name(&names, DRAW_MODE_NAMES, NAMES_COUNT(DRAW_MODE_NAMES),
                     (int)RMGUI_DRAW_MODE_ADD, MODE_PREFIX);
-    readout_names(node, 4, &names);
+    readout_names(target, prepare, node, 4, &names);
     (void)snprintf(line, sizeof line, "card slot %c  held %d", mo.slot == SLOT_A ? 'A' : 'B',
                    mo.held);
-    readout_line(node, 5, line);
-    readout_springs(node, 6);
+    readout_line(target, prepare, node, 5, line);
+    readout_springs(target, prepare, node, 6);
     (void)snprintf(line, sizeof line, "scale %s  turn %s", q16_text(a, sizeof a, t.scale_x_q16),
                    q16_text(c, sizeof c, t.rotation_turns_q16));
-    readout_line(node, 9, line);
+    readout_line(target, prepare, node, 9, line);
     memset(&names, 0, sizeof names);
     shown_line_printf(&names, "shadow ");
     shown_line_name(&names, DRAW_MODE_NAMES, NAMES_COUNT(DRAW_MODE_NAMES),
                     (int)shadow.mode, MODE_PREFIX);
     shown_line_printf(&names, " alpha %d blur %d", shadow.color.a, shadow.blur_px);
-    readout_names(node, 10, &names);
+    readout_names(target, prepare, node, 10, &names);
     memset(&names, 0, sizeof names);
     shown_line_printf(&names, "filter ");
     shown_line_name(&names, LAYER_FILTER_NAMES, NAMES_COUNT(LAYER_FILTER_NAMES),
@@ -1099,18 +1105,18 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     shown_line_printf(&names, "/");
     shown_line_name(&names, LAYER_FILTER_NAMES, NAMES_COUNT(LAYER_FILTER_NAMES),
                     (int)RMGUI_LAYER_FILTER_BILINEAR, FILTER_PREFIX);
-    readout_names(node, 11, &names);
+    readout_names(target, prepare, node, 11, &names);
     (void)snprintf(line, sizeof line, "bounds %d,%d %dx%d", b.x, b.y, b.w, b.h);
-    readout_line(node, 12, line);
+    readout_line(target, prepare, node, 12, line);
     (void)snprintf(line, sizeof line, "hit test at a bounds corner: %s", hit_visual(r, b));
-    readout_line(node, 13, line);
+    readout_line(target, prepare, node, 13, line);
     (void)snprintf(line, sizeof line, "identity pair equal %d", mo.identity_equal);
-    readout_line(node, 14, line);
+    readout_line(target, prepare, node, 14, line);
     (void)snprintf(line, sizeof line, "refusal noise seed %08lx", (unsigned long)mo.refuse_seed);
-    readout_line(node, 15, line);
+    readout_line(target, prepare, node, 15, line);
 }
 
-static void paint_motion(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint_motion(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
     if (!mo.entered || cell < 0 || cell >= CELL_COUNT)
@@ -1118,12 +1124,12 @@ static void paint_motion(size_t index, const rmgui_layout_snapshot_node_t *node,
     if (sync_style_motion() != 0)
         return;
     if (cell < CELL_BUTTON_COUNT) {
-        paint_button(node, cell);
+        paint_button(target, prepare, node, cell);
         return;
     }
     if (cell >= CELL_CURVE && cell < CELL_SPRING_PLOT) {
         if (rect_inside(node->rect, node->clip))
-            paint_curve(node, (rmgui_motion_ease_t)(cell - CELL_CURVE));
+            paint_curve(target, prepare, node, (rmgui_motion_ease_t)(cell - CELL_CURVE));
         return;
     }
     switch (cell) {
@@ -1131,27 +1137,27 @@ static void paint_motion(size_t index, const rmgui_layout_snapshot_node_t *node,
     case CELL_SINE:
     case CELL_NOISE:
         if (rect_inside(node->rect, node->clip))
-            paint_waves(node, cell);
+            paint_waves(target, prepare, node, cell);
         break;
     case CELL_SLOT_A:
     case CELL_SLOT_B:
-        paint_slot(node, cell);
+        paint_slot(target, prepare, node, cell);
         break;
     case CELL_BADGE:
-        paint_badge(node);
+        paint_badge(target, prepare, node);
         break;
     case CELL_SCORE_VALUE:
-        paint_score_value(node);
+        paint_score_value(target, prepare, node);
         break;
     case CELL_IDENTITY_PLAIN:
     case CELL_IDENTITY_LAYER:
-        paint_identity(node, cell);
+        paint_identity(target, prepare, node, cell);
         break;
     case CELL_READOUT:
-        paint_readout(node);
+        paint_readout(target, prepare, node);
         break;
     case CELL_TOP:
-        paint_top();
+        paint_top(target, prepare);
         break;
     default:
         break;

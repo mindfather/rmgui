@@ -995,8 +995,28 @@ static void paint_open(anim_paint_t *p, int i, size_t index,
     slot->path = p->mode == PAINT_SURFACE ? PATH_SURFACE : PATH_DIRECT;
 }
 
-void anim_glows_under(size_t root)
+void anim_glows_under(rmgui_target_t *target, int prepare, size_t root)
 {
+    if (prepare) return;
+    if (target->kind != RMGUI_TARGET_CPU) {
+        const rmgui_layout_snapshot_t *s = rmgui_layout_snapshot(&g.kernel);
+        int slot;
+        for (slot = 0; s != NULL && slot < ANIM_SLOTS; ++slot) {
+            uint64_t id = rmgui_motion_store_id(&an.store, slot);
+            size_t index = 0;
+            rmgui_layer_transform_t transform;
+            rmgui_layer_shadow_t shadow;
+            if (id != 0 && rmgui_layout_find(&g.kernel, id, &index) == 0 &&
+                index < s->node_count && index != root && s->nodes[index].visible &&
+                animated_class(index) == slot_class(slot) && visual_root(s, index) == root &&
+                glows(visual_of(slot, &s->nodes[index], &transform, &shadow), &shadow)) {
+                rmgui_target_refuse(target, "showcase.anim_glows_under.layer_shadow");
+                return;
+            }
+        }
+        return;
+    }
+
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     int i;
 
@@ -1060,27 +1080,44 @@ static void paint_close(anim_paint_t *p)
     memset(p, 0, sizeof *p);
 }
 
-void anim_paint_begin(size_t index, const rmgui_layout_snapshot_node_t *node)
+void anim_paint_begin(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node)
 {
+    if (prepare) return;
+    if (target->kind != RMGUI_TARGET_CPU) {
+        int slot = node->id != 0 ? rmgui_motion_store_find(&an.store, node->id) : -1;
+        rmgui_layer_transform_t transform;
+        rmgui_layer_shadow_t shadow;
+        if (slot >= 0 && slot_class(slot) == animated_class(index) &&
+            visual_of(slot, node, &transform, &shadow) != 0)
+            rmgui_target_refuse(target, "showcase.anim_paint_begin.layer");
+        return;
+    }
+
     int i = node->id != 0 ? rmgui_motion_store_find(&an.store, node->id) : -1;
 
     if (i < 0 || slot_class(i) != animated_class(index))
         return;
     if (g.roles[index].role == ROLE_SETTINGS) {
-        anim_group_end();
+        anim_group_end(target, prepare);
         paint_open(&an.group, i, index, node);
         return;
     }
     paint_open(&an.element, i, index, node);
 }
 
-void anim_paint_end(void)
+void anim_paint_end(rmgui_target_t *target, int prepare)
 {
+    if (prepare) return;
+    if (target->kind != RMGUI_TARGET_CPU) return;
+
     paint_close(&an.element);
 }
 
-void anim_group_end(void)
+void anim_group_end(rmgui_target_t *target, int prepare)
 {
+    if (prepare) return;
+    if (target->kind != RMGUI_TARGET_CPU) return;
+
     paint_close(&an.element);
     paint_close(&an.group);
 }
@@ -1152,15 +1189,20 @@ unsigned anim_lift_visual(const anim_lift_t *lift, rmgui_style_class_t class_id,
     return flags;
 }
 
-int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
+int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t rect,
                    rmgui_rect_t clip, int corner_radius)
 {
+    if (prepare) return -1;
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
     unsigned flags = anim_lift_visual(lift, class_id, corner_radius, &t, &shadow);
 
     if (flags == 0 || an.host.mode != PAINT_NONE)
         return -1;
+    if (target->kind != RMGUI_TARGET_CPU) {
+        rmgui_target_refuse(target, "showcase.anim_lift_open.layer");
+        return -1;
+    }
     if (open_layer(&an.host, &lift->layer, rect, clip, &t,
                    (flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW) != 0 ? &shadow : NULL) != 0) {
         ++an.fallbacks;
@@ -1171,8 +1213,9 @@ int anim_lift_open(anim_lift_t *lift, rmgui_style_class_t class_id, rmgui_rect_t
     return 0;
 }
 
-void anim_lift_close(void)
+void anim_lift_close(rmgui_target_t *target, int prepare)
 {
+    if (prepare || target->kind != RMGUI_TARGET_CPU) return;
     paint_close(&an.host);
 }
 

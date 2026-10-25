@@ -175,23 +175,30 @@ static void chart_specimen_points(rmgui_rect_t r, const rmgui_style_resolved_t *
     *face_y = bp.y + bp.h - h + h / 2;
 }
 
-void chart_specimen_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
+void chart_specimen_paint(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                           rmgui_rect_t r, rmgui_rect_t clip)
 {
+    rmgui_target_t local_target;
+    if (target == NULL) {
+        local_target = rmgui_target_cpu(fb);
+        target = &local_target;
+    }
+    (void)fb;
+
     rmgui_chart_series_t s;
     rmgui_chart_sample_t slots[SPEC_CHART_N];
     rmgui_rect_t plot, bars;
     size_t i;
 
-    rmgui_paint_box_clipped(fb, r, clip, rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, r, clip, rs);
     chart_specimen_rects(r, rs, &plot, &bars);
     SHOW(rmgui_chart_series_init)(&s, slots, SPEC_CHART_N);
     for (i = 0; i < SPEC_CHART_N; ++i)
         (void)rmgui_chart_series_push(&s, (uint32_t)(i * 1000),
                                       SPEC_CHART_VALUES[i]);
-    SHOW(rmgui_chart_plot_samples)(fb, plot, clip, &SPEC_CHART_VIEW, rs, &s, 0,
+    ((void)SHOW(rmgui_chart_plot_samples), showcase_rmgui_chart_plot_samples)(target, prepare, plot, clip, &SPEC_CHART_VIEW, rs, &s, 0,
                                    RMGUI_CHART_PLOT_LINE);
-    SHOW(rmgui_chart_bars_paint)(fb, bars, clip, rs, SPEC_CHART_BARS, 1, 2,
+    ((void)SHOW(rmgui_chart_bars_paint), showcase_rmgui_chart_bars_paint)(target, prepare, bars, clip, rs, SPEC_CHART_BARS, 1, 2,
                                  SPEC_CHART_BARS_MAX, 0);
 }
 

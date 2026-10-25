@@ -528,7 +528,7 @@ static int32_t heat_value(size_t row, size_t col)
 
 /* -------------------------------------------------------------- paint */
 
-static void paint_plot(const rmgui_layout_snapshot_node_t *node)
+static void paint_plot(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_rect_t legend, plot;
@@ -540,23 +540,23 @@ static void paint_plot(const rmgui_layout_snapshot_node_t *node)
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     plot_rects(node->rect, &legend, &plot);
     if (plot.h <= 0)
         return;
-    SHOW(rmgui_chart_legend_paint)(&g.fb, legend, node->clip, &rs, &g.font,
+    ((void)SHOW(rmgui_chart_legend_paint), showcase_rmgui_chart_legend_paint)(target, prepare, legend, node->clip, &rs, &g.font,
                                    rs.font_px, names, lens, 2);
     if (chart_view(&view) != 0)
         return;
-    SHOW(rmgui_chart_axis_paint)(&g.fb, plot, node->clip, &view, &rs, &g.font,
+    ((void)SHOW(rmgui_chart_axis_paint), showcase_rmgui_chart_axis_paint)(target, prepare, plot, node->clip, &view, &rs, &g.font,
                                  rs.font_px);
     /* Z-order: the sine's area fill first, then the series lines — no
      * line paints over another series' fill. The heap's reduced columns
      * live in their own strip cell under this one. */
-    SHOW(rmgui_chart_plot_samples)(&g.fb, plot, node->clip, &view, &rs, &ct.s[0], 0,
+    ((void)SHOW(rmgui_chart_plot_samples), showcase_rmgui_chart_plot_samples)(target, prepare, plot, node->clip, &view, &rs, &ct.s[0], 0,
                                    (unsigned)SHOW(RMGUI_CHART_PLOT_AREA) |
                                        (unsigned)SHOW(RMGUI_CHART_PLOT_LINE));
-    SHOW(rmgui_chart_plot_samples)(&g.fb, plot, node->clip, &view, &rs, &ct.s[1], 1,
+    ((void)SHOW(rmgui_chart_plot_samples), showcase_rmgui_chart_plot_samples)(target, prepare, plot, node->clip, &view, &rs, &ct.s[1], 1,
                                    (unsigned)SHOW(RMGUI_CHART_PLOT_LINE));
     /* The host's value labels, from the same ticks the grid consumes. */
     n = SHOW(rmgui_chart_ticks)(view.v0, view.v1, 3, vticks, 4);
@@ -565,13 +565,13 @@ static void paint_plot(const rmgui_layout_snapshot_node_t *node)
         int w;
         (void)snprintf(label, sizeof label, "%d", vticks[i]);
         w = rmgui_font_measure(&g.font, label, strlen(label), rs.font_px);
-        rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
+        showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip,
                          plot.x + plot.w - w - dpx(2),
                          map_y(&view, plot, vticks[i]) - rs.line_height / 2, label,
                          strlen(label), rs.font_px, rs.text);
     }
     if (ct.hit >= 0)
-        SHOW(rmgui_chart_crosshair_paint)(&g.fb, plot, node->clip, &view, &rs,
+        ((void)SHOW(rmgui_chart_crosshair_paint), showcase_rmgui_chart_crosshair_paint)(target, prepare, plot, node->clip, &view, &rs,
                                           &ct.s[0], (size_t)ct.hit, &g.font,
                                           rs.font_px);
 }
@@ -580,7 +580,7 @@ static void paint_plot(const rmgui_layout_snapshot_node_t *node)
  * plot draws, reduced one column per GHOST_REDUCTION samples through
  * rmgui_chart_series_columns and painted as a min/max band through
  * rmgui_chart_plot_columns, so the reduction reads as intent. */
-static void paint_ghost(const rmgui_layout_snapshot_node_t *node)
+static void paint_ghost(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_chart_view_t view;
@@ -591,8 +591,8 @@ static void paint_ghost(const rmgui_layout_snapshot_node_t *node)
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, strip.x + dpx(2),
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, strip.x + dpx(2),
                      strip.y + dpx(2), CAPTION, sizeof CAPTION - 1, body_px(),
                      g.style.colors.text_muted);
     strip.y += rmgui_font_line_height(body_px()) + dpx(2);
@@ -607,21 +607,21 @@ static void paint_ghost(const rmgui_layout_snapshot_node_t *node)
                                                        ghost, n)
                     : 0;
     if (columns > 0)
-        SHOW(rmgui_chart_plot_columns)(&g.fb, strip, node->clip, &view, &rs, ghost,
+        ((void)SHOW(rmgui_chart_plot_columns), showcase_rmgui_chart_plot_columns)(target, prepare, strip, node->clip, &view, &rs, ghost,
                                        columns, 1,
                                        (unsigned)SHOW(RMGUI_CHART_PLOT_BAND));
 }
 
-static void paint_spark(const rmgui_layout_snapshot_node_t *node)
+static void paint_spark(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
-    SHOW(rmgui_chart_spark_paint)(&g.fb, node->rect, node->clip, &rs, &ct.s[2], 2, 1);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
+    ((void)SHOW(rmgui_chart_spark_paint), showcase_rmgui_chart_spark_paint)(target, prepare, node->rect, node->clip, &rs, &ct.s[2], 2, 1);
 }
 
-static void paint_bars(const rmgui_layout_snapshot_node_t *node)
+static void paint_bars(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_chart_view_t view;
@@ -630,7 +630,7 @@ static void paint_bars(const rmgui_layout_snapshot_node_t *node)
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     /* One horizontal fill per live series: where its newest sample sits
      * in today's fit. A series with no sample yet paints nothing. */
     if (chart.h > strip && chart_view(&view) == 0) {
@@ -649,23 +649,23 @@ static void paint_bars(const rmgui_layout_snapshot_node_t *node)
             row1.h = rows.h - row0.h - 1;
             if (k > 0) {
                 (void)rmgui_chart_series_at(&ct.s[0], k - 1, NULL, &v);
-                SHOW(rmgui_chart_bar_h)(&g.fb, row0, node->clip, &rs, v - view.v0,
+                ((void)SHOW(rmgui_chart_bar_h), showcase_rmgui_chart_bar_h)(target, prepare, row0, node->clip, &rs, v - view.v0,
                                         view.v1 - view.v0, rs.series[0]);
             }
             k = SHOW(rmgui_chart_series_count)(&ct.s[1]);
             if (k > 0) {
                 (void)rmgui_chart_series_at(&ct.s[1], k - 1, NULL, &v);
-                rmgui_chart_bar_h(&g.fb, row1, node->clip, &rs, v - view.v0,
+                showcase_rmgui_chart_bar_h(target, prepare, row1, node->clip, &rs, v - view.v0,
                                   view.v1 - view.v0, rs.series[1]);
             }
         }
     }
     chart.h = chart.h > strip ? chart.h - strip : 0;
-    SHOW(rmgui_chart_bars_paint)(&g.fb, chart, node->clip, &rs, BAR_VALUES,
+    ((void)SHOW(rmgui_chart_bars_paint), showcase_rmgui_chart_bars_paint)(target, prepare, chart, node->clip, &rs, BAR_VALUES,
                                  BAR_GROUPS, BAR_SERIES, BAR_MAX, 1);
 }
 
-static void paint_flame(const rmgui_layout_snapshot_node_t *node)
+static void paint_flame(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_style_resolved_t sel;
@@ -673,7 +673,7 @@ static void paint_flame(const rmgui_layout_snapshot_node_t *node)
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     /* The per-depth colours: one clipped pass per depth, the style's
      * depth colour replaced by an explicit one (rs->series[0] darkened
      * FLAME_DEPTH_STEP painter steps per depth) — the painter's own
@@ -698,7 +698,7 @@ static void paint_flame(const rmgui_layout_snapshot_node_t *node)
         band.y = node->rect.y + (int)((int64_t)depth * node->rect.h / (rows + 1));
         band.h = node->rect.y +
                  (int)((int64_t)(depth + 1) * node->rect.h / (rows + 1)) - band.y;
-        SHOW(rmgui_chart_flame_paint)(&g.fb, node->rect,
+        ((void)SHOW(rmgui_chart_flame_paint), showcase_rmgui_chart_flame_paint)(target, prepare, node->rect,
                                       rmgui_rect_intersect(band, node->clip), &rs_d,
                                       &g.font, rs.font_px, FRAMES, FRAMES_N,
                                       FRAME_TOTAL);
@@ -712,8 +712,8 @@ static void paint_flame(const rmgui_layout_snapshot_node_t *node)
         rmgui_rect_t cell;
         if (fixture_cell((size_t)ct.flame, node->rect, &cell) == 0 && cell.w > 0 &&
             cell.h > 0) {
-            rmgui_paint_box_clipped(&g.fb, cell, node->clip, &sel);
-            rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip, cell.x + 2,
+            showcase_rmgui_paint_box_clipped(target, prepare, cell, node->clip, &sel);
+            showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, cell.x + 2,
                              cell.y + (cell.h - sel.line_height) / 2,
                              FRAMES[ct.flame].text, FRAMES[ct.flame].text_len,
                              sel.font_px, sel.text);
@@ -721,19 +721,19 @@ static void paint_flame(const rmgui_layout_snapshot_node_t *node)
     }
 }
 
-static void paint_candles(const rmgui_layout_snapshot_node_t *node)
+static void paint_candles(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     rmgui_chart_view_t view;
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     candle_view(&view);
-    SHOW(rmgui_chart_candles_paint)(&g.fb, node->rect, node->clip, &view, &rs,
+    ((void)SHOW(rmgui_chart_candles_paint), showcase_rmgui_chart_candles_paint)(target, prepare, node->rect, node->clip, &view, &rs,
                                     ct.ring, CANDLE_VISIBLE);
 }
 
-static void paint_heat(const rmgui_layout_snapshot_node_t *node)
+static void paint_heat(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     static int32_t cells[HEAT_ROWS * HEAT_COLS];
@@ -743,39 +743,39 @@ static void paint_heat(const rmgui_layout_snapshot_node_t *node)
 
     if (resolve(RMGUI_STYLE_CLASS_CHART, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return;
-    rmgui_paint_box_clipped(&g.fb, node->rect, node->clip, &rs);
+    showcase_rmgui_paint_box_clipped(target, prepare, node->rect, node->clip, &rs);
     /* The ramp's two stops beside the strip: the coldest and the hottest
      * colour, from the same ramp the painter blends through. */
     if (strip.w > 3 * swatch + 2 * dpx(2)) {
         rmgui_rect_t stop = {strip.x + strip.w - 2 * swatch - dpx(2),
                              strip.y + dpx(2), swatch, strip.h - 2 * dpx(2)};
-        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(stop, node->clip),
+        showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(stop, node->clip),
                              SHOW(rmgui_chart_heat_color)(&rs, HEAT_V0, HEAT_V0,
                                                           HEAT_V1));
         stop.x += swatch + dpx(2);
-        rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(stop, node->clip),
+        showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(stop, node->clip),
                              rmgui_chart_heat_color(&rs, HEAT_V1, HEAT_V0, HEAT_V1));
         strip.w -= 2 * swatch + 3 * dpx(2);
     }
     for (row = 0; row < HEAT_ROWS; ++row)
         for (col = 0; col < HEAT_COLS; ++col)
             cells[row * HEAT_COLS + col] = heat_value(row, col);
-    SHOW(rmgui_chart_heat_paint)(&g.fb, strip, node->clip, &rs, cells, HEAT_ROWS,
+    ((void)SHOW(rmgui_chart_heat_paint), showcase_rmgui_chart_heat_paint)(target, prepare, strip, node->clip, &rs, cells, HEAT_ROWS,
                                  HEAT_COLS, HEAT_V0, HEAT_V1);
-    showcase_skin_panel_edges(&rs, node);
+    showcase_skin_panel_edges(target, prepare, &rs, node);
 }
 
-static void readout_line(const rmgui_layout_snapshot_node_t *node, int row,
+static void readout_line(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int row,
                          const char *text, rmgui_color_t color)
 {
-    rmgui_paint_text(&g.fb, &g.font, node->rect, node->clip,
+    showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip,
                      node->rect.x + dpx(READOUT_PAD),
                      node->rect.y + dpx(READOUT_PAD) +
                          row * rmgui_font_line_height(body_px()),
                      text, strlen(text), body_px(), color);
 }
 
-static void paint_readout(const rmgui_layout_snapshot_node_t *node)
+static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_chart_view_t view;
     char line[128];
@@ -786,18 +786,18 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
     (void)snprintf(line, sizeof line, "samples=%u moving=%u hit=%d",
                    (unsigned)SHOW(rmgui_chart_series_count)(&ct.s[0]),
                    ct.running ? 1u : 0u, ct.hit);
-    readout_line(node, 0, line, text);
+    readout_line(target, prepare, node, 0, line, text);
     (void)snprintf(line, sizeof line, "frame=%d candle=%lu wick=%d", ct.flame,
                    (unsigned long)(ct.c_count - CANDLES) * CANDLE_MS,
                    ct.ring[CANDLES].high - ct.ring[CANDLES].low);
-    readout_line(node, 1, line, text);
+    readout_line(target, prepare, node, 1, line, text);
     (void)snprintf(line, sizeof line, "heat=%d..%d", HEAT_V0, HEAT_V1);
-    readout_line(node, 2, line, text);
+    readout_line(target, prepare, node, 2, line, text);
     if (ct.hit >= 0)
         (void)snprintf(line, sizeof line, "t=%u v=%d", (unsigned)ct.hit_t, ct.hit_v);
     else
         (void)snprintf(line, sizeof line, "t=- v=-");
-    readout_line(node, 3, line, ct.hit >= 0 ? text : muted);
+    readout_line(target, prepare, node, 3, line, ct.hit >= 0 ? text : muted);
     if (have_view) {
         int32_t vticks[4];
         uint32_t tticks[4];
@@ -817,7 +817,7 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
             used += (size_t)wrote;
         }
         (void)snprintf(line + used, sizeof line - used, " %s..%s", label0, label1);
-        readout_line(node, 4, line, text);
+        readout_line(target, prepare, node, 4, line, text);
         (void)snprintf(line, sizeof line, "ticks v=");
         used = strlen(line);
         for (i = 0; i < n; ++i) {
@@ -827,25 +827,25 @@ static void paint_readout(const rmgui_layout_snapshot_node_t *node)
                 break;
             used += (size_t)wrote;
         }
-        readout_line(node, 5, line, text);
+        readout_line(target, prepare, node, 5, line, text);
     } else {
-        readout_line(node, 4, "ticks v=-", muted);
-        readout_line(node, 5, "ticks t=-", muted);
+        readout_line(target, prepare, node, 4, "ticks v=-", muted);
+        readout_line(target, prepare, node, 5, "ticks t=-", muted);
     }
 }
 
-static void paint_run(const rmgui_layout_snapshot_node_t *node)
+static void paint_run(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
     unsigned states = ct.run_button.states;
     if (ct.running)
         states |= RMGUI_STYLE_STATE_SELECTED;
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)states, &rs) == 0)
-        SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip,
+        ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, &rs, node->rect, node->clip,
                                  RUN_LABEL);
 }
 
-static void paint_charts(size_t index, const rmgui_layout_snapshot_node_t *node,
+static void paint_charts(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node,
                          int cell)
 {
     (void)index;
@@ -853,31 +853,31 @@ static void paint_charts(size_t index, const rmgui_layout_snapshot_node_t *node,
         return;
     switch (cell) {
     case CELL_PLOT:
-        paint_plot(node);
+        paint_plot(target, prepare, node);
         break;
     case CELL_GHOST:
-        paint_ghost(node);
+        paint_ghost(target, prepare, node);
         break;
     case CELL_SPARK:
-        paint_spark(node);
+        paint_spark(target, prepare, node);
         break;
     case CELL_BARS:
-        paint_bars(node);
+        paint_bars(target, prepare, node);
         break;
     case CELL_FLAME:
-        paint_flame(node);
+        paint_flame(target, prepare, node);
         break;
     case CELL_CANDLES:
-        paint_candles(node);
+        paint_candles(target, prepare, node);
         break;
     case CELL_HEAT:
-        paint_heat(node);
+        paint_heat(target, prepare, node);
         break;
     case CELL_RUN:
-        paint_run(node);
+        paint_run(target, prepare, node);
         break;
     case CELL_READOUT:
-        paint_readout(node);
+        paint_readout(target, prepare, node);
         break;
     default:
         break;

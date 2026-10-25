@@ -78,19 +78,19 @@ static int build(int parent)
     return 0;
 }
 
-static void text(rmgui_rect_t rect, rmgui_rect_t clip, int y, const char *label)
+static void text(rmgui_target_t *target, int prepare, rmgui_rect_t rect, rmgui_rect_t clip, int y, const char *label)
 {
-    rmgui_paint_text(&g.fb, &g.font, rect, clip, rect.x + dpx(8), y,
+    showcase_rmgui_paint_text(target, prepare, &g.font, rect, clip, rect.x + dpx(8), y,
                      label, strlen(label), body_px(), g.style.colors.text);
 }
 
-static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
+static void paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     (void)index;
     if (!node->visible)
         return;
     if (cell == 16) {
-        paint_scroll_default(rmgui_layout_scroll_state(&g.kernel, viewport_scroll),
+        paint_scroll_default(target, prepare, rmgui_layout_scroll_state(&g.kernel, viewport_scroll),
                              node->clip, &g.style);
         return;
     }
@@ -98,11 +98,11 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
         return;
     rmgui_rect_t r = node->rect, clip = rmgui_rect_intersect(r, node->clip);
     rmgui_rect_t swatch = {r.x + dpx(8), r.y + dpx(32), r.w - dpx(16), dpx(112)};
-    if (showcase_skin_paint(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
+    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              r, clip) != 1)
-        rmgui_draw_fill_rect(&g.fb, clip, g.style.colors.panel);
-    rmgui_draw_fill_rect(&g.fb, rmgui_rect_intersect(swatch, clip),
+        showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.panel);
+    showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(swatch, clip),
                           (rmgui_color_t){24, 58, 116, 255});
     int result;
     if (cell < 3) {
@@ -116,16 +116,16 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
             b = point(swatch.x, swatch.y + swatch.h);
             stops = glossy;
         }
-        result = SHOW(rmgui_gradient_linear)(&g.fb, clip, swatch, a, b, stops, 4,
+        result = ((void)SHOW(rmgui_gradient_linear), showcase_rmgui_gradient_linear)(target, prepare, clip, swatch, a, b, stops, 4,
                                               RMGUI_DRAW_MODE_OVER);
     } else {
         rmgui_draw_point_t c = point(swatch.x + swatch.w / 3, swatch.y + swatch.h / 3);
-        result = SHOW(rmgui_gradient_radial)(&g.fb, clip, swatch, c,
+        result = ((void)SHOW(rmgui_gradient_radial), showcase_rmgui_gradient_radial)(target, prepare, clip, swatch, c,
             q16(swatch.w * 2 / 3), q16(swatch.h * 2 / 3), cell == 3 ? gel : glow,
             3, cell == 3 ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD);
         if (result == 0 && cell == 4) {
             c = point(swatch.x + swatch.w * 2 / 3, swatch.y + swatch.h * 2 / 3);
-            result = SHOW(rmgui_gradient_radial)(&g.fb, clip, swatch, c,
+            result = ((void)SHOW(rmgui_gradient_radial), showcase_rmgui_gradient_radial)(target, prepare, clip, swatch, c,
                 q16(swatch.w * 2 / 3), q16(swatch.h * 2 / 3), gel, 3, RMGUI_DRAW_MODE_ADD);
         }
     }
@@ -134,7 +134,7 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
     const rmgui_gradient_stop_t *stops = cell == 2 ? glossy :
                                          cell == 3 ? gel : cell == 4 ? glow : spectrum;
     rmgui_color_t mid = SHOW(rmgui_gradient_color)(stops, cell < 3 ? 4 : 3, 32768);
-    text(r, clip, r.y + dpx(6), labels[cell]);
+    text(target, prepare, r, clip, r.y + dpx(6), labels[cell]);
     if (result != 0) {
         (void)snprintf(line, sizeof line, "gradient refused");
     } else if (x >= 0 && x < g.fb.width && y >= 0 && y < g.fb.height &&
@@ -146,7 +146,7 @@ static void paint(size_t index, const rmgui_layout_snapshot_node_t *node, int ce
     } else {
         (void)snprintf(line, sizeof line, "sample outside clip");
     }
-    text(r, clip, r.y + dpx(151), line);
+    text(target, prepare, r, clip, r.y + dpx(151), line);
 }
 
 const page_hooks_t GRADIENTS_TOPIC = {build, paint, NULL, NULL, NULL, NULL, NULL, NULL};

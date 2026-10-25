@@ -45,7 +45,7 @@ int topic_views_build(topic_views_t *views, int parent)
     return 0;
 }
 
-void topic_views_paint(topic_views_t *views, const rmgui_layout_snapshot_node_t *node, int cell)
+void topic_views_paint(rmgui_target_t *target, int prepare, topic_views_t *views, const rmgui_layout_snapshot_node_t *node, int cell)
 {
     unsigned i = (unsigned)cell - TOPIC_VIEW_CELL_BASE;
     rmgui_style_states_t states;
@@ -58,7 +58,7 @@ void topic_views_paint(topic_views_t *views, const rmgui_layout_snapshot_node_t 
     if (i == views->selected)
         states = (rmgui_style_states_t)(states | RMGUI_STYLE_STATE_SELECTED);
     if (resolve(RMGUI_STYLE_CLASS_BUTTON, states, &rs) == 0)
-        SHOW(rmgui_button_paint)(&g.fb, &g.font, &rs, node->rect, node->clip, views->labels[i]);
+        ((void)SHOW(rmgui_button_paint), showcase_rmgui_button_paint)(target, prepare, &g.font, &rs, node->rect, node->clip, views->labels[i]);
 }
 
 int topic_views_hotspots(const topic_views_t *views)
