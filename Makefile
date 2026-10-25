@@ -1123,6 +1123,7 @@ GPU_REPLAY_BACKEND_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_backend.o,$(GPU_
 GPU_REPLAY_GRADIENT_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_gradient.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_ROUNDED_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_rounded.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_SHADOW_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_layer_shadow.o,$(GPU_PACKAGE_DIRS))
+GPU_REPLAY_BACKDROP_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_backdrop.o,$(GPU_PACKAGE_DIRS))
 GPU_METADATA = $(addsuffix /rmgui.target,$(GPU_PACKAGE_DIRS))
 GPU_HEADERS = $(foreach d,$(GPU_PACKAGE_DIRS),$(addprefix $(d)/include/rmgui/,gpu_sokol.h gpu_mesh.h gpu_replay.h gpu_cloud_orb.h))
 GPU_CONFIG = $(addsuffix /gpu-sokol.shader,$(GPU_PACKAGE_DIRS))
@@ -1133,6 +1134,7 @@ $(M)/obj/rmgui/gpu/gpu_replay_backend.o \
 $(M)/obj/rmgui/gpu/gpu_replay_fx_gradient.o \
 $(M)/obj/rmgui/gpu/gpu_replay_fx_rounded.o \
 $(M)/obj/rmgui/gpu/gpu_replay_fx_layer_shadow.o \
+$(M)/obj/rmgui/gpu/gpu_replay_fx_backdrop.o \
 $(M)/gpu-sokol.shader: RMGUI_GPU_SHADER = 410_300es
 endif
 export RMGUI_GPU_SHADER ?= 430_300es
@@ -1173,6 +1175,11 @@ $(GPU_REPLAY_ROUNDED_OBJS): rmgui/gpu/gpu_replay_fx_rounded_glsl430_300es.h \
     rmgui/gpu/gpu_replay_fx_rounded_glsl410_300es.h
 $(GPU_REPLAY_SHADOW_OBJS): rmgui/gpu/gpu_replay_fx_layer_shadow_glsl430_300es.h \
     rmgui/gpu/gpu_replay_fx_layer_shadow_glsl410_300es.h
+$(GPU_REPLAY_BACKDROP_OBJS): private RMGUI_CFLAGS += \
+    -DRMGUI_GPU_BACKDROP_SHADER_HEADER=\"gpu_replay_fx_backdrop_glsl$(RMGUI_GPU_SHADER).h\" \
+    -DRMGUI_GPU_BACKDROP_SHADER_DESC=rmgui__backdrop$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_backdrop_shader_desc
+$(GPU_REPLAY_BACKDROP_OBJS): rmgui/gpu/gpu_replay_fx_backdrop_glsl430_300es.h \
+    rmgui/gpu/gpu_replay_fx_backdrop_glsl410_300es.h
 $(GPU_CLOUD_OBJS): private RMGUI_CFLAGS += -isystem vendor/sokol \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_HEADER=\"gpu_cloud_orb_glsl$(RMGUI_GPU_SHADER).h\" \
     -DRMGUI_GPU_CLOUD_ORB_SHADER_DESC=rmgui_gpu_cloud_orb$(firstword $(subst _, ,$(RMGUI_GPU_SHADER)))_orb_shader_desc
@@ -1364,6 +1371,17 @@ check-gpu-replay-style-webgl2: wasm check-gpu-replay-fx-shaders
 	sh tests/gpu_replay_fx_layer_shadow.sh --integrated-webgl2 '$(WASM_CC)' '$(CHROMIUM)' '$(W)'
 
 .PHONY: check-gpu-replay-style check-gpu-replay-style-gles3 check-gpu-replay-style-webgl2 check-gpu-replay-fx-shaders
+
+check-gpu-replay-backdrop: native
+	SOKOL_SHDC='$(SOKOL_SHDC)' sh tests/gpu_replay_fx_backdrop.sh --native '$(N)'
+
+check-gpu-replay-backdrop-gles3: native
+	SOKOL_SHDC='$(SOKOL_SHDC)' sh tests/gpu_replay_fx_backdrop.sh --gles3 '$(N)'
+
+check-gpu-replay-backdrop-webgl2: wasm
+	SOKOL_SHDC='$(SOKOL_SHDC)' sh tests/gpu_replay_fx_backdrop.sh --webgl2 '$(W)'
+
+.PHONY: check-gpu-replay-backdrop check-gpu-replay-backdrop-gles3 check-gpu-replay-backdrop-webgl2
 
 # -------------------------------------------------------- Volumetric orb
 

@@ -1,4 +1,5 @@
 #include "gpu_replay_internal.h"
+#include "gpu_replay_fx_backdrop.h"
 extern const replay_op_hooks_t rmgui__replay_invert_hooks, rmgui__replay_capture_hooks;
 
 extern const replay_op_hooks_t rmgui__replay_gradient_hooks;
@@ -39,6 +40,12 @@ const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT] = {
     [RMGUI_CMD_GLOW_ROUNDED] = &rmgui__replay_rounded_hooks,
     [RMGUI_CMD_FRAME_SHADOW] = &rmgui__replay_rounded_hooks,
     [RMGUI_CMD_LAYER_SHADOW] = &rmgui__replay_layer_shadow_hooks,
+    [RMGUI_CMD_BACKDROP_RADIAL] = &rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_BACKDROP_NOISE] = &rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_BACKDROP_TILE] = &rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_EMBOSS] = &rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_PARTICLES] = &rmgui__replay_backdrop_hooks,
+    [RMGUI_CMD_MASK_FILL] = &rmgui__replay_backdrop_hooks,
     [RMGUI_CMD_NINE_SHADE] = &rmgui__replay_core_hooks,
     [RMGUI_CMD_TILE_SHADE] = &rmgui__replay_core_hooks
 };

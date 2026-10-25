@@ -73,6 +73,7 @@ RMGUI_SRCS += rmgui/gpu/gpu_replay_fx_destread.c \
               rmgui/gpu/gpu_replay_fx_destread_hooks.c
 RMGUI_SRCS += rmgui/gpu/gpu_replay_fx_gradient.c \
               rmgui/gpu/gpu_replay_fx_rounded.c rmgui/gpu/gpu_replay_fx_layer_shadow.c
+RMGUI_SRCS += rmgui/gpu/gpu_replay_fx_backdrop.c
 RMGUI_SRCS += rmgui/gpu/gpu_cloud_orb.c
 RMGUI_SRCS += rmgui/gpu/draw_target.c rmgui/gpu/draw_target_primitives.c \
               rmgui/gpu/draw_target_replay.c rmgui/gpu/target_composite.c \
@@ -148,6 +149,9 @@ RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_fx_gradient_glsl430_300es.h \
                          rmgui/gpu/gpu_replay_fx_rounded_glsl410_300es.h \
                          rmgui/gpu/gpu_replay_fx_layer_shadow_glsl430_300es.h \
                          rmgui/gpu/gpu_replay_fx_layer_shadow_glsl410_300es.h
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_fx_backdrop.h \
+                         rmgui/gpu/gpu_replay_fx_backdrop_glsl430_300es.h \
+                         rmgui/gpu/gpu_replay_fx_backdrop_glsl410_300es.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
                          rmgui/gpu/gpu_cloud_orb_glsl410_300es.h
 
