@@ -249,7 +249,8 @@ static void paint_case(rmgui_target_t *t, size_t i, int mutation)
     rmgui_nine_patch_t nine = {{2, 1, 2, 2}, 1, 1, 0};
     rmgui_rect_t src = {0, 0, 8, 7};
     rmgui_rect_t base = rect;
-    int count = cases[i].op == RMGUI_CMD_NINE_SHADE ? 1 : 2;
+    int count = cases[i].op >= RMGUI_CMD_STROKE_ROUNDED &&
+        cases[i].op <= RMGUI_CMD_FRAME_SHADOW ? 2 : 1;
     for (int item = 0; item < count; ++item) {
         int n = mutation == ORDER ? count - 1 - item : item;
         rect = base; rect.x += n * 3; rect.y += n * 2;
@@ -312,22 +313,24 @@ static void paint_case(rmgui_target_t *t, size_t i, int mutation)
             if (n == 0) {
                 rmgui_rect_t area = {box.x + 5, box.y + 9, 16, 12};
                 rmgui_draw_fill_rect_to(t, area, (rmgui_color_t){mutation == SOURCE ? 17 : 211, 37, 83, 255});
-                rmgui_draw_fill_rect_to(t, (rmgui_rect_t){area.x + 1, area.y + 2, 5, 3}, (rmgui_color_t){17, 239, 53, 255});
-                rmgui_draw_fill_rect_to(t, (rmgui_rect_t){area.x + 9, area.y + 7, 6, 4}, (rmgui_color_t){31, 61, 229, 255});
+                int top = mutation == FLIP ? area.y + 7 : area.y + 2;
+                int bottom = mutation == FLIP ? area.y + 1 : area.y + 7;
+                rmgui_draw_fill_rect_to(t, (rmgui_rect_t){area.x + 1, top, 5, 3}, (rmgui_color_t){17, 239, 53, 255});
+                rmgui_draw_fill_rect_to(t, (rmgui_rect_t){area.x + 9, bottom, 6, 4}, (rmgui_color_t){31, 61, 229, 255});
                 if (mutation == CLIP) ++area.x;
                 if (mutation != DROP) rmgui_capture_to(t, area, captured);
                 rmgui_draw_fill_rect_to(t, area, (rmgui_color_t){71, 13, 193, 255});
                 rmgui_fb_composite_to(t, captured, (rmgui_rect_t){0, 0, 16, 12},
                     (rmgui_rect_t){box.x + 29, box.y + 27, 16, 12}, box, box, 0, NULL,
-                    box, mutation == FLIP, (rmgui_color_t){255, 255, 255, 255});
+                    box, 0, (rmgui_color_t){255, 255, 255, 255});
             }
             break;
         case RMGUI_CMD_LAYER: case RMGUI_CMD_LAYER_SHADOW:
             if (n == 0) layer_paint(t, i, rect, clip, mutation);
             break;
         case RMGUI_CMD_COMPOSITE:
-            rmgui_fb_composite_to(t, mutation == SOURCE ? &flipped : &picture, src, rect, clip,
-                rect, 6, &shape, rect, mutation == FLIP, c); break;
+            rmgui_fb_composite_to(t, mutation == SOURCE || mutation == FLIP ? &flipped : &picture, src, rect, clip,
+                rect, 6, &shape, rect, 0, c); break;
         default: CHECK(0);
         }
     }
