@@ -964,10 +964,12 @@ int  desktop_event(size_t index, const rmgui_input_t *in);
 int  desktop_hotspots(void);
 unsigned desktop_advance(uint16_t dt_ms);
 
-/* TASKBAR shares the desktop engine; icon ids are start, volume, bell, bug,
+/* TASKBAR shares the desktop engine; icon ids are globe, volume, bell, bug,
  * gear. Hover is -1 off a slot; keyboard slot focus is a hover equivalent. */
 int desktop_is_taskbar(void);
 int desktop_taskbar_hover(void);
+/* Load retained large meshes and reserve painter scratch for the current scale. */
+int taskbar_mesh_prepare(void);
 int taskbar_icon_size(void);
 /* Add delta to the retained notification count, saturating at 0 and 99. */
 void taskbar_notifications_change(int delta);

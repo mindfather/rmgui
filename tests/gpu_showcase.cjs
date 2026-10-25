@@ -178,8 +178,8 @@ const requiredFeatures = [...labels.map(label=>'page:'+label),
   'navigation:page-bank-tabs','pointer:touch','keyboard:composition-contract',
   'navigation:settings-group-tabs','settings:schema-editing','settings:palette',
   'presentation:resize-DPR','host:hotspot-script',
-  'taskbar:orb-ink-motion',
-  'taskbar:vista-orb-geometry','taskbar:vista-orb-priority','taskbar:vista-orb-containment',
+  'taskbar:globe-ink-motion',
+  'taskbar:globe-geometry','taskbar:globe-priority','taskbar:globe-containment',
   'taskbar:unplated-skins',
   'taskbar:tray-geometry','taskbar:tray-actions','taskbar:tray-badge',
   'taskbar:tray-priority',
@@ -607,11 +607,10 @@ function boundedMesh(cpu, gpu, region, label) {
     `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
   return {max, maxLimit, contrast, mae, interiorMae, interiors, limit, iou, minimumIoU, occluded, supportLoss};
 }
-/* The volumetric orb has no CPU painter oracle; retain the underlay-relative
- * visible-ink, containment and missing-draw counterfactual bounds. */
-function orbContainment(cpu, gpu, region, regions, label) {
+/* Globe ink is bounded by the insertion and compared with the CPU mesh/sprite. */
+function globeContainment(cpu, gpu, region, regions, label) {
   const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===region.icon);
-  check(oracle,`${label} missing CPU orb underlay`);
+  check(oracle,`${label} missing CPU globe underlay`);
   function measure(sample) {
     let eligible=0,ink=0,outside=0;
     for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
@@ -631,20 +630,58 @@ function orbContainment(cpu, gpu, region, regions, label) {
   const within=m=>m.eligible>=32&&m.ink>=Math.max(16,m.eligible*0.05)&&m.coverage<=0.9&&m.outside<=Math.max(4,m.ink*0.01);
   const actual=measure((p,source,c)=>gpu.rgba[p+c]);
   const blank=measure((p,source,c)=>oracle.pixels[source+c]);
-  check(blank.ink===0&&!within(blank),`${label} orb bounds accept missing draw`);
-  check(within(actual),`${label} GPU orb lacks bounded visible ink: ${JSON.stringify(actual)}`);
+  check(blank.ink===0&&!within(blank),`${label} globe bounds accept missing draw`);
+  check(within(actual),`${label} GPU globe lacks bounded visible ink: ${JSON.stringify(actual)}`);
   return {...actual,blankCounterfactual:blank};
+}
+function globeOrientation(cpu, gpu, region, regions, label) {
+  const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===region.icon);
+  check(oracle,`${label} missing CPU globe orientation oracle`);
+  const actual={actualError:0,invertedError:0},blank={actualError:0,invertedError:0},flipped={actualError:0,invertedError:0};
+  let eligible=0;
+  function accumulate(metric,sample,reference,inverted) {
+    metric.actualError+=(sample-reference)**2;
+    metric.invertedError+=(sample-inverted)**2;
+  }
+  for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
+    const flippedY=2*region.rect.y+region.rect.h-1-y;
+    if(flippedY<region.y||flippedY>=region.y+region.h)continue;
+    const local=(y-region.y)*region.w+x-region.x;
+    const flippedLocal=(flippedY-region.y)*region.w+x-region.x;
+    const source=((y-region.rect.y)*oracle.width+x-region.rect.x)*4;
+    const flippedSource=((flippedY-region.rect.y)*oracle.width+x-region.rect.x)*4;
+    if(oracle.overlay[local]!==0||oracle.overlay[flippedLocal]!==0||
+       oracle.pixels[source+3]!==255||oracle.pixels[flippedSource+3]!==255||
+       regions.some(other=>other!==region&&x>=other.x&&x<other.x+other.w&&
+         ((y>=other.y&&y<other.y+other.h)||(flippedY>=other.y&&flippedY<other.y+other.h))))continue;
+    const p=(y*cpu.width+x)*4,q=(flippedY*cpu.width+x)*4;
+    ++eligible;
+    for(let c=0;c<3;++c) {
+      const reference=cpu.rgba[p+c]-oracle.pixels[source+c];
+      const inverted=cpu.rgba[q+c]-oracle.pixels[flippedSource+c];
+      const sample=gpu.rgba[p+c]-oracle.pixels[source+c];
+      accumulate(actual,sample,reference,inverted);
+      accumulate(blank,0,reference,inverted);
+      accumulate(flipped,inverted,reference,inverted);
+    }
+  }
+  const oriented=metric=>metric.actualError<metric.invertedError;
+  check(eligible>=32&&flipped.actualError>0,`${label} globe orientation fixture is not discriminating`);
+  check(!oriented(blank),`${label} globe orientation accepts missing-draw counterfactual`);
+  check(!oriented(flipped),`${label} globe orientation accepts vertically inverted counterfactual`);
+  check(oriented(actual),`${label} missing/inverted globe: CPU error=${actual.actualError}, inverted=${actual.invertedError}`);
+  return {eligible,...actual,blankCounterfactual:blank,invertedCounterfactual:flipped};
 }
 function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=true) {
   const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
   same([cpu.width,cpu.height],[gpu.width,gpu.height],`${label} browser canvas size`);
   const regions=info.regions || [];
-  check(label.startsWith('TASKBAR') || regions.length===0, `${label} unexpected GPU exceptions`);
+  check(label.startsWith('TASKBAR') || label.startsWith('WINDOW') || regions.length===0, `${label} unexpected GPU meshes`);
   const mask=Buffer.alloc(cpu.width*cpu.height);
   check(Number.isInteger(scale)&&scale>=100&&scale<=400,`${label} missing renderer UI scale`);
   for(const r of regions) {
-    const bound=Math.ceil((r.kind==='orb'?96:64)*scale/100);
-    check(['mesh','orb'].includes(r.kind) && [r.x,r.y,r.w,r.h].every(Number.isInteger) &&
+    const bound=Math.ceil((r.kind==='globe'?96:64)*scale/100);
+    check(['mesh','globe'].includes(r.kind) && [r.x,r.y,r.w,r.h].every(Number.isInteger) &&
       r.w>0 && r.h>0 && r.w<=bound && r.h<=bound && r.x>=0 && r.y>=0 &&
       r.x+r.w<=cpu.width && r.y+r.h<=cpu.height, `${label} invalid takeover region ${JSON.stringify(r)}`);
     for(let y=r.y;y<r.y+r.h;++y)mask.fill(1,y*cpu.width+r.x,y*cpu.width+r.x+r.w);
@@ -659,14 +696,17 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
         `${label} badge/window overlay obscured at ${r.x+x},${r.y+y}`);
     }
     r.protectedOverlayPixels=protectedPixels;
-    if(r.kind==='mesh')r.metrics=boundedMesh(cpu,gpu,r,label);
-    else r.containment=orbContainment(cpu,gpu,r,regions,label);
+    r.metrics=boundedMesh(cpu,gpu,r,label);
+    if(r.kind==='globe') {
+      r.containment=globeContainment(cpu,gpu,r,regions,label);
+      r.orientation=globeOrientation(cpu,gpu,r,regions,label);
+    }
   }
   const parity=classParity(cpu,gpu,classes,mask);
   fs.appendFileSync(path.join(work,'pixels.jsonl'),JSON.stringify({label,maximum:parity.maximum,classes:parity.sets,
     regions})+'\n');
   if (!parity.ok) failures.push(parityFailure(label,parity));
-  if(label.startsWith('TASKBAR'))check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='orb'),`${label} missing mesh/orb takeover`);
+  if(label.startsWith('TASKBAR'))check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='globe'),`${label} missing tray/globe meshes`);
   return {maximum:parity.maximum, regions, parity, cpu, gpu};
 }
 
@@ -679,15 +719,15 @@ function insideRect(inner,outer) {
   return inner[2]>0&&inner[3]>0&&inner[0]>=outer[0]&&inner[1]>=outer[1]&&
     inner[0]+inner[2]<=outer[0]+outer[2]&&inner[1]+inner[3]<=outer[1]+outer[3];
 }
-function vistaGeometry(state,size,scale,label) {
+function globeGeometry(state,size,scale,label) {
   const rows=state.receipt.rmgui_showcase_desktop_line,summary=rows[0];
-  const desktop=desktopRect(summary,'desktop'),bar=desktopRect(summary,'taskbar'),orb=desktopRect(summary,'start');
+  const desktop=desktopRect(summary,'desktop'),bar=desktopRect(summary,'taskbar'),globe=desktopRect(summary,'start');
   const h=Math.round(size*scale/100),diameter=Math.floor(3*h/2);
   same(bar[3],h,`${label} taskbar height`);
-  same(orb.slice(1),[bar[1]+h-diameter,diameter,diameter],`${label} 1.5x bottom-aligned orb`);
-  check(insideRect(bar,desktop)&&insideRect(orb,desktop),`${label} taskbar/orb escaped desktop`);
+  same(globe.slice(1),[bar[1]+h-diameter,diameter,diameter],`${label} 1.5x bottom-aligned globe`);
+  check(insideRect(bar,desktop)&&insideRect(globe,desktop),`${label} taskbar/globe escaped desktop`);
   const sheet=[0,0,state.receipt.rmgui_showcase_width,state.receipt.rmgui_showcase_height];
-  check(insideRect(bar,sheet)&&insideRect(orb,sheet),`${label} taskbar/orb clipped by sheet`);
+  check(insideRect(bar,sheet)&&insideRect(globe,sheet),`${label} taskbar/globe clipped by sheet`);
   const tray=desktopRect(summary,'tray'),clock=desktopRect(summary,'clock');
   same(tray.slice(2),[4*h,h],`${label} four tray squares`);
   check(insideRect(tray,bar)&&insideRect(clock,bar),`${label} tray/clock escaped bar`);
@@ -698,15 +738,16 @@ function vistaGeometry(state,size,scale,label) {
     check(insideRect(slot,tray),`${label} icon escaped tray`);
     if(!/state=closed/.test(row)) {
       const cell=desktopRect(row,'task');
-      check(insideRect(cell,bar)&&cell[0]>=orb[0]+diameter&&cell[0]+cell[2]<=tray[0],
-        `${label} window cell overlaps orb/tray or escapes bar`);
+      check(insideRect(cell,bar)&&cell[0]>=globe[0]+diameter&&cell[0]+cell[2]<=tray[0],
+        `${label} window cell overlaps globe/tray or escapes bar`);
     }
   }
   if(state.info.renderer==='gpu') {
-    const region=state.info.regions.find(r=>r.kind==='orb');
-    check(region,`${label} no declared GPU orb region`);
-    same([region.rect.x,region.rect.y,region.rect.w,region.rect.h],orb,`${label} orb draw rect clipped or undersized`);
-    same([region.x,region.y,region.w,region.h],orb,`${label} orb takeover clipped or undersized`);
+    const region=state.info.regions.find(r=>r.kind==='globe');
+    check(region,`${label} no declared GPU globe region`);
+    same(region.meshDraws,2,`${label} globe did not use exactly two GPU mesh draws`);
+    same([region.rect.x,region.rect.y,region.rect.w,region.rect.h],globe,`${label} globe draw rect clipped or undersized`);
+    same([region.x,region.y,region.w,region.h],globe,`${label} globe insertion clipped or undersized`);
     const meshes=state.info.regions.filter(r=>r.kind==='mesh');
     same(meshes.map(r=>r.icon),[1,2,3,4],`${label} missing or duplicate tray meshes`);
     for(const r of meshes) {
@@ -715,8 +756,26 @@ function vistaGeometry(state,size,scale,label) {
         `${label} GPU insertion does not match tray hit area`);
     }
   }
-  return {bar,orb,rows};
+  return {bar,globe,rows};
 }
+function protrusionInk(image,region,label) {
+  const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===region.icon);
+  check(oracle,`${label} missing CPU protrusion underlay`);
+  let eligible=0,ink=0;
+  for(let y=Math.ceil(region.h*0.15);y<Math.floor(region.h*0.28);++y)
+    for(let x=Math.ceil(region.w*0.35);x<Math.floor(region.w*0.65);++x) {
+      const local=y*region.w+x;
+      const source=((region.y+y-region.rect.y)*oracle.width+region.x+x-region.rect.x)*4;
+      const p=((region.y+y)*image.width+region.x+x)*4;
+      check(oracle.pixels[source+3]===255,`${label} no opaque content beneath protruding cap`);
+      check(oracle.overlay[local]===0,`${label} opaque window overlay occludes protruding globe`);
+      ++eligible;
+      if([0,1,2].some(c=>Math.abs(image.rgba[p+c]-oracle.pixels[source+c])>3))++ink;
+    }
+  check(eligible>16&&ink>=eligible*0.3,`${label} small/clipped/occluded globe cap: ${ink}/${eligible}`);
+  return {eligible,ink};
+}
+
 async function main() {
   const server=http.createServer((request,response)=>{
     const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname);
@@ -900,7 +959,7 @@ async function main() {
       fs.appendFileSync(path.join(work,'resize-memory.jsonl'),JSON.stringify(row)+'\n');
       console.log(`MEMORY DPR=${scale}% css=${width}x${height} imageAllocationBytes=${steady.imageAllocationBytes} imagePeakBytes=${steady.imagePeakBytes} resourceSlots=${steady.resourceSlots} HEAPU8.buffer.byteLength=${steady.heapBytes}`);
     }
-    async function vistaOrbGate() {
+    async function globeGate() {
       const evidence={cpu:[],gpu:[]};
       for(const scale of [100,200])for(const size of [48,56,64]) {
         const label=`TASKBAR-vista-${size}-${scale}`,points={};
@@ -922,13 +981,15 @@ async function main() {
         });
         const held=await checkpoint(label+'-drag',true);
         for(const name of ['cpu','gpu']) {
-          const geometry=vistaGeometry(held[name],size,scale,label+' '+name);
+          const geometry=globeGeometry(held[name],size,scale,label+' '+name);
           const frame=desktopRect(geometry.rows.find(row=>row.startsWith('window=volume ')),'frame');
-          const [x,y,d]=geometry.orb;
+          const [x,y,d]=geometry.globe;
           check(insideRect([x+Math.floor(d*.12),y+Math.floor(d*.08),Math.ceil(d*.55),Math.ceil(d*.21)],frame),
             `${label} ${name} window does not cover the protruding test area`);
           check(/drag=volume:/.test(geometry.rows[0]),`${label} ${name} window drag not held`);
-          evidence[name].push({size,scale,orb:geometry.orb});
+          const region=held.gpu.info.regions.find(r=>r.kind==='globe');
+          const ink=protrusionInk(decodePNG(await pages[name].png()),region,label+' '+name);
+          evidence[name].push({size,scale,globe:geometry.globe,ink});
         }
         await each(async(page,name)=>{
           await page.mouse('mouseReleased',points[name],'left',0);await page.render(1000);
@@ -944,18 +1005,16 @@ async function main() {
             const rows=(await page.snapshot()).receipt.rmgui_showcase_desktop_line;
             const gear=rows.find(row=>row.startsWith('window=gear '));
             check(gear.includes(`state=${reopens?'open':'closed'} `),
-              `${label} ${name} ${reopens?'protruding circular hit lost to window':'rectangular orb hit stole window corner'}`);
+              `${label} ${name} ${reopens?'protruding circular hit lost to window':'rectangular globe hit stole window corner'}`);
             if(!reopens)check(/active=volume /.test(rows[0]),`${label} ${name} corner did not reach underlying window`);
           }
-          const orb=desktopRect(await page.textCall('desktop_line',0),'start');
-          await page.mouse('mouseMoved',{x:orb[0]+Math.floor(orb[2]/2),y:orb[1]+Math.floor(orb[3]*.18)});
+          const globe=desktopRect(await page.textCall('desktop_line',0),'start');
+          await page.mouse('mouseMoved',{x:globe[0]+Math.floor(globe[2]/2),y:globe[1]+Math.floor(globe[3]*.18)});
           await page.render(383);
         });
         const hover=await checkpoint(label+'-hover',true);
-        for(const name of ['cpu','gpu'])vistaGeometry(hover[name],size,scale,label+' hover '+name);
-        check(hover.gpu.info.activity>0,`${label} protruding hover did not activate GPU orb`);
-        // Without a mesh-free underlay, priority is proven by motion: an animated
-        // orb cap drawn above the covering window changes between GPU frames.
+        for(const name of ['cpu','gpu'])globeGeometry(hover[name],size,scale,label+' hover '+name);
+        check(hover.gpu.info.regions.some(r=>r.kind==='globe'&&r.hovered),`${label} protruding hover did not activate GPU globe`);
         const rows=hover.gpu.receipt.rmgui_showcase_desktop_line;
         const volume=desktopRect(rows.find(row=>row.startsWith('window=volume ')),'frame');
         const [ox,oy,d]=desktopRect(rows[0],'start');
@@ -969,23 +1028,23 @@ async function main() {
           const p=(y*after.width+x)*4;
           if([0,1,2].some(c=>Math.abs(before.rgba[p+c]-after.rgba[p+c])>1))++moved;
         }
-        check(moved>=8,`${label} GPU orb cap hidden under window or static: ${moved}/${cap[2]*cap[3]} cap pixels changed`);
+        check(moved>=8,`${label} GPU globe cap hidden under window or static: ${moved}/${cap[2]*cap[3]} cap pixels changed`);
         evidence.gpu[evidence.gpu.length-1].capMotion=moved;
       }
-      record('taskbar:vista-orb-geometry',evidence);
-      record('taskbar:vista-orb-priority',evidence);
+      record('taskbar:globe-geometry',evidence);
+      record('taskbar:globe-priority',evidence);
       const contained={cpu:[],gpu:[]};
       for(const scale of [100,200,300,400])for(const size of [48,56,64]) {
         await deviceMetrics(720,520,scale);
         await each(async page=>{await page.click('taskbar-size-'+size);await page.call('pointer_leave');await page.render(1000);});
         const label=`TASKBAR-vista-minimum-${size}-${scale}`,state=await checkpoint(label);
-        for(const name of ['cpu','gpu'])contained[name].push(vistaGeometry(state[name],size,scale,label+' '+name));
+        for(const name of ['cpu','gpu'])contained[name].push(globeGeometry(state[name],size,scale,label+' '+name));
       }
-      record('taskbar:vista-orb-containment',contained);
+      record('taskbar:globe-containment',contained);
       record('taskbar:tray-geometry',contained);
       await deviceMetrics(1180,760,100);
       await each(async page=>{await page.click('taskbar-size-56');await page.call('pointer_leave');await page.render(1000);});
-      fs.writeFileSync(path.join(work,'vista-orb.json'),JSON.stringify({evidence,contained},null,2)+'\n');
+      fs.writeFileSync(path.join(work,'globe.json'),JSON.stringify({evidence,contained},null,2)+'\n');
     }
     async function trayActionsGate() {
       const evidence=[];
@@ -1081,15 +1140,15 @@ async function main() {
         same(state.cpu.receipt.rmgui_showcase_skin_name,skins,`${label} structural skin choices`);
         const replay=await replayEvidence(label);
         check(replay.info.frames===state.gpu.info.frames,`${label}: class map and snapshot describe different GPU frames`);
-        vistaGeometry(state.cpu,size,100,label+' CPU');
-        vistaGeometry(state.gpu,size,100,label+' GPU');
-        // Every scheme gets class-aware chrome parity; mesh/orb bounds keep their default-scheme oracle.
+        globeGeometry(state.cpu,size,100,label+' CPU');
+        globeGeometry(state.gpu,size,100,label+' GPU');
+        // Every scheme gets class-aware chrome parity; meshes keep their default-scheme oracle.
         compareImages(await cpu.png(),await gpu.png(),label,state.gpu.info,100,replay.classes,scheme==='default');
         check(state.gpu.info.regions.filter(r=>r.kind==='mesh').length===4,`${label} missing mesh slots`);
         for(const name of ['cpu','gpu'])
           for(const region of state.gpu.info.regions.filter(r=>r.kind==='mesh'))
             evidence[name].push({scheme,skin,size,icon:region.icon,pixels:region.w*region.h});
-        console.log(`PASS ${label}: byte-identical receipts; class-aware non-mesh chrome${scheme==='default'?'; bounded mesh/orb parity':''}`);
+        console.log(`PASS ${label}: byte-identical receipts; class-aware non-mesh chrome${scheme==='default'?'; bounded tray/globe mesh parity':''}`);
       }
       await each(async page=>{
         await page.textCall('select_scheme','default');
@@ -1200,7 +1259,7 @@ async function main() {
         record(`replay:${suffix}`,{cpu:`${entries.length} CPU canvases`,gpu:`${entries.length} class-aware replay checkpoints`});
       }
       record('replay:settings',{cpu:'Settings open per skin',gpu:'class-aware replay parity per skin'});
-      record('replay:taskbar-hover-drag',{cpu:'bell hover and taskbar drag per skin',gpu:'class-aware replay parity plus mesh/orb bounds per skin'});
+      record('replay:taskbar-hover-drag',{cpu:'bell hover and taskbar drag per skin',gpu:'class-aware replay parity plus tray/globe mesh bounds per skin'});
     }
     /* Negative controls mutate the actual recorded GPU stream only; the same
      * comparator that passes the unmutated frame must reject both. */
@@ -1269,22 +1328,27 @@ async function main() {
       if(label==='TASKBAR') {
         await taskbarHoverDrag('TASKBAR');
         record('taskbar:bell-hover-drag',{cpu:true,gpu:true});
-        const orbFrames=[];
+        const globeFrames={cpu:[],gpu:[]};
         for(const dt of [137,246]) {
           await each(async page=>{const p=await page.hot('taskbar-start');await page.mouse('mouseMoved',p);await page.render(dt);});
-          const state=await checkpoint('TASKBAR-orb-'+dt,true);
-          check(state.gpu.info.activity>0,'orb hover did not activate GPU cloud motion');
-          orbFrames.push(decodePNG(await gpu.png()));
+          const state=await checkpoint('TASKBAR-globe-'+dt,true);
+          check(state.gpu.info.regions.some(r=>r.kind==='globe'&&r.hovered),'globe hover did not activate embedded Hover');
+          for(const name of ['cpu','gpu'])globeFrames[name].push(decodePNG(await pages[name].png()));
         }
-        const orbRegion=(await gpu.snapshot()).info.regions.find(region=>region.kind==='orb');
-        let orbChanged=0;
-        for(let y=orbRegion.y;y<orbRegion.y+orbRegion.h;++y)for(let x=orbRegion.x;x<orbRegion.x+orbRegion.w;++x) {
-          const p=(y*orbFrames[0].width+x)*4;
-          if([0,1,2].some(c=>Math.abs(orbFrames[0].rgba[p+c]-orbFrames[1].rgba[p+c])>1))++orbChanged;
+        const globeRegion=(await gpu.snapshot()).info.regions.find(region=>region.kind==='globe');
+        const changed={};
+        for(const name of ['cpu','gpu']) {
+          let pixels=0;
+          const frames=globeFrames[name];
+          for(let y=globeRegion.y;y<globeRegion.y+globeRegion.h;++y)for(let x=globeRegion.x;x<globeRegion.x+globeRegion.w;++x) {
+            const p=(y*frames[0].width+x)*4;
+            if([0,1,2].some(c=>Math.abs(frames[0].rgba[p+c]-frames[1].rgba[p+c])>1))++pixels;
+          }
+          check(pixels>16,`${name} globe Hover did not change visible textured pixels`);
+          changed[name]=pixels;
         }
-        check(orbChanged>16,'GPU orb hover activity did not change visible cloud pixels');
-        record('taskbar:orb-ink-motion',{cpu:'no volumetric CPU oracle',gpu:'underlay-relative bounded visible ink, containment, missing-draw rejection and hover pixel changes'});
-        await vistaOrbGate();
+        record('taskbar:globe-ink-motion',changed);
+        await globeGate();
         await idleGate('TASKBAR');
         await taskbarSkinsGate();
         await trayActionsGate();
@@ -1519,7 +1583,7 @@ async function main() {
     await idleGate('BUTTON');
     await gpu.eval(`(()=>{const m=__rmguiShowcase.module;if(m._rmgui_showcase_gpu_diagnostic)m._rmgui_showcase_gpu_diagnostic();if(m._rmgui_showcase_gpu_shutdown)m._rmgui_showcase_gpu_shutdown();})()`);
     const final={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
-    record('presentation:canvas-core-oracle',{cpu:'every canvas channel equals CPU core bytes',gpu:'every canvas PNG compared to CPU canvas under shared per-class replay tolerances; bounded TASKBAR mesh/orb exceptions only'});
+    record('presentation:canvas-core-oracle',{cpu:'every canvas channel equals CPU core bytes',gpu:'every canvas PNG compared to CPU canvas under shared per-class replay tolerances; bounded TASKBAR tray/globe mesh exceptions only'});
     record('presentation:resize-DPR',{cpu:'CDP viewport/DPR and registered MQL change event; core scale/size asserted',gpu:'same at 100–400%'});
     record('host:hotspot-script',{cpu:'all 24 pages via native browser pointer events at core hotspots',gpu:'same interaction script'});
     const errors=[...cpuBrowser.errors,...gpuBrowser.errors];

@@ -6,8 +6,8 @@
  * Enter/Space activates. */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_assets.h"
-#include <rmgui/mesh.h>
-#include <rmgui/mesh_paint.h>
+#include <rmgui/mesh_large.h>
+#include <rmgui/mesh_large_paint.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -15,7 +15,7 @@
 #include <string.h>
 
 enum { ICONS = 5, CELL_INFO = 19, CELL_SIZE = 20, CELL_MINUS = 23, CELL_PLUS, CELLS };
-static const char *const ICON_NAMES[ICONS] = {"start", "volume", "bell", "bug", "gear"};
+static const char *const ICON_NAMES[ICONS] = {"globe", "volume", "bell", "bug", "gear"};
 static const char *const SIZE_NAMES[3] = {"48 px", "56 px", "64 px"};
 static const int SIZES[3] = {48, 56, 64};
 static const named_t RESULTS[] = {
@@ -24,24 +24,28 @@ static const named_t RESULTS[] = {
 static const named_t PATHS[] = {
     NAMED(RMGUI_MESH_TRANSLATION), NAMED(RMGUI_MESH_ROTATION), NAMED(RMGUI_MESH_SCALE)};
 static const limit_t BUDGETS[] = {
-    LIMIT(RMGUI_MESH_MAX_BYTES), LIMIT(RMGUI_MESH_MAX_NODES), LIMIT(RMGUI_MESH_MAX_PRIMITIVES),
-    LIMIT(RMGUI_MESH_MAX_MATERIALS), LIMIT(RMGUI_MESH_MAX_TRIANGLES), LIMIT(RMGUI_MESH_MAX_VERTICES),
+    LIMIT(RMGUI_MESH_LARGE_MAX_BYTES), LIMIT(RMGUI_MESH_MAX_NODES), LIMIT(RMGUI_MESH_MAX_PRIMITIVES),
+    LIMIT(RMGUI_MESH_MAX_MATERIALS), LIMIT(RMGUI_MESH_LARGE_MAX_TRIANGLES), LIMIT(RMGUI_MESH_LARGE_MAX_VERTICES),
     LIMIT(RMGUI_MESH_MAX_CHANNELS), LIMIT(RMGUI_MESH_MAX_KEYS), LIMIT(RMGUI_MESH_NAME_SIZE), LIMIT(RMGUI_MESH_MAX_DIMENSION)};
+static const limit_t LEGACY_BUDGETS[] = {
+    LIMIT(RMGUI_MESH_MAX_BYTES), LIMIT(RMGUI_MESH_MAX_TRIANGLES), LIMIT(RMGUI_MESH_MAX_VERTICES)};
 static struct {
-    rmgui_mesh_model_t models[ICONS];
-    rmgui_mesh_instance_t poses[ICONS];
+    rmgui_mesh_large_model_t models[ICONS];
+    rmgui_mesh_large_instance_t poses[ICONS];
+    rmgui_mesh_model_t *compatibility_model;
+    rmgui_mesh_instance_t compatibility_pose;
     rmgui_button_t counts[2];
     rmgui_choice_t size;
     void *scratch;
-    size_t scratch_bytes, embedded_bytes;
+    size_t scratch_bytes, embedded_bytes, model_record_bytes;
     size_t nodes[CELLS];
     int loaded, models_ready, selected, size_index, count, active;
     uint64_t started_ms;
     int paint_result;
 } tb = {.size_index = 1, .count = 12, .active = -1};
 
-/* Four bar-size insertions and one 1.5x orb, at scale <=400. */
-enum { MESH_TILE_SIDE = 64 * 4, ORB_TILE_SIDE = 96 * 4 };
+/* Four bar-size insertions and one 1.5x globe, at scale <=400. */
+enum { MESH_TILE_SIDE = 64 * 4, GLOBE_TILE_SIDE = 96 * 4 };
 static struct {
     int enabled, count, recording;
     uint64_t generation;
@@ -49,7 +53,7 @@ static struct {
     rmgui_fb_t tiles[ICONS];
     rmgui_fb_t surfaces[ICONS];
     uint8_t pixels[ICONS - 1][MESH_TILE_SIDE * MESH_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
-    uint8_t orb_pixels[ORB_TILE_SIDE * ORB_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
+    uint8_t globe_pixels[GLOBE_TILE_SIDE * GLOBE_TILE_SIDE * RMGUI_FB_BYTES_PER_PIXEL];
 } presenter;
 
 /* Inputs of the last successful surface paint per icon. A surface whose
@@ -60,7 +64,7 @@ static struct {
     uint64_t generation;
     rmgui_mesh_camera_t camera;
     rmgui_mesh_style_t style;
-    rmgui_mesh_instance_t pose;
+    rmgui_mesh_large_instance_t pose;
 } painted[ICONS];
 
 static int surface_current(int icon, const rmgui_fb_t *surface,
@@ -101,8 +105,7 @@ void rmgui_showcase_mesh_presenter(int enabled)
 
 int rmgui_showcase_mesh_item_count(void)
 {
-    return g.ready && presenter.enabled && tb.loaded && desktop_is_taskbar()
-               ? presenter.count : 0;
+    return g.ready && presenter.enabled && tb.loaded ? presenter.count : 0;
 }
 
 int rmgui_showcase_mesh_item(int index, rmgui_showcase_mesh_item_t *out)
@@ -123,7 +126,7 @@ void taskbar_mesh_frame_begin(void)
 {
     presenter.count = 0;
     presenter.recording = 0;
-    if (presenter.enabled && desktop_is_taskbar())
+    if (presenter.enabled)
         damage_full();
 }
 
@@ -168,7 +171,12 @@ static void release_models(void)
 {
     int i;
     for (i = 0; i < ICONS; ++i)
-        SHOW(rmgui_mesh_release)(&tb.models[i]);
+        SHOW(rmgui_mesh_large_release)(&tb.models[i]);
+    if (tb.compatibility_model) {
+        SHOW(rmgui_mesh_release)(tb.compatibility_model);
+        free(tb.compatibility_model);
+        tb.compatibility_model = NULL;
+    }
     tb.models_ready = 0;
 }
 
@@ -190,7 +198,7 @@ static void update_active(void)
 
 static uint64_t elapsed_ms(void)
 {
-    return tb.active >= 2 ? g.clock_ms - tb.started_ms : 0;
+    return tb.active == 0 || tb.active >= 2 ? g.clock_ms - tb.started_ms : 0;
 }
 
 static void leave_taskbar(void)
@@ -222,48 +230,64 @@ void taskbar_shutdown(void)
 
 static int size_scratch(void)
 {
-    int side = 3 * dpx(64) / 2;
-    size_t bytes = SHOW(rmgui_mesh_scratch_size)(side, side, 2);
+    int side = 3 * dpx(64) / 2, i;
+    size_t bytes = 0;
     void *scratch;
-    if (bytes && bytes <= tb.scratch_bytes)
+    for (i = 0; i < ICONS; ++i) {
+        size_t required = SHOW(rmgui_mesh_large_scratch_size)(&tb.models[i], side, side, 2);
+        if (!required)
+            return -1;
+        if (required > bytes)
+            bytes = required;
+    }
+    {
+        size_t legacy = SHOW(rmgui_mesh_scratch_size)(side, side, 2);
+        if (!legacy)
+            return -1;
+        if (legacy > bytes)
+            bytes = legacy;
+    }
+    if (bytes <= tb.scratch_bytes)
         return 0;
-    if (!bytes || (scratch = realloc(tb.scratch, bytes)) == NULL)
+    if ((scratch = realloc(tb.scratch, bytes)) == NULL)
         return -1;
     tb.scratch = scratch;
     tb.scratch_bytes = bytes;
     return 0;
 }
 
-static int load_models(void)
+int taskbar_mesh_prepare(void)
 {
     int i;
     if (tb.loaded)
         return size_scratch();
     if (!tb.models_ready) {
         tb.embedded_bytes = 0;
+        tb.model_record_bytes = 0;
         for (i = 0; i < ICONS; ++i) {
             showcase_asset_t asset = showcase_mesh_asset((size_t)i);
             size_t measured = 0;
-            SHOW(rmgui_mesh_release)(&tb.models[i]);
-            if (SHOW(rmgui_mesh_measure)(asset.bytes, asset.length, &measured) != RMGUI_MESH_OK ||
-                SHOW(rmgui_mesh_load)(&tb.models[i], measured, asset.bytes, asset.length) != RMGUI_MESH_OK ||
-                SHOW(rmgui_mesh_instance_init)(&tb.poses[i], &tb.models[i]) != RMGUI_MESH_OK)
+            SHOW(rmgui_mesh_large_release)(&tb.models[i]);
+            if (SHOW(rmgui_mesh_large_measure)(asset.bytes, asset.length, &measured) != RMGUI_MESH_OK ||
+                SHOW(rmgui_mesh_large_load)(&tb.models[i], asset.bytes, asset.length) != RMGUI_MESH_OK ||
+                SHOW(rmgui_mesh_large_instance_init)(&tb.poses[i], &tb.models[i]) != RMGUI_MESH_OK)
                 goto fail;
             tb.embedded_bytes += asset.length;
+            tb.model_record_bytes += measured;
         }
         tb.models_ready = 1;
         ++presenter.generation;
     } else {
-        exhibit("rmgui_mesh_measure");
-        exhibit("rmgui_mesh_load");
+        exhibit("rmgui_mesh_large_measure");
+        exhibit("rmgui_mesh_large_load");
         for (i = 0; i < ICONS; ++i)
-            if (SHOW(rmgui_mesh_instance_init)(&tb.poses[i], &tb.models[i]) != RMGUI_MESH_OK)
+            if (SHOW(rmgui_mesh_large_instance_init)(&tb.poses[i], &tb.models[i]) != RMGUI_MESH_OK)
                 goto fail;
     }
     {
-        int badge = SHOW(rmgui_mesh_node_find)(&tb.models[2], "NotificationBadge");
-        if (SHOW(rmgui_mesh_badge)(&tb.poses[2], 0) != RMGUI_MESH_OK ||
-            SHOW(rmgui_mesh_visible)(&tb.poses[2], badge, 0) != RMGUI_MESH_OK)
+        int badge = SHOW(rmgui_mesh_large_node_find)(&tb.models[2], "NotificationBadge");
+        if (SHOW(rmgui_mesh_large_badge)(&tb.poses[2], 0) != RMGUI_MESH_OK ||
+            SHOW(rmgui_mesh_large_visible)(&tb.poses[2], badge, 0) != RMGUI_MESH_OK)
             goto fail;
     }
     if (size_scratch() != 0)
@@ -278,6 +302,26 @@ fail:
         release_models();
     note_diagnostic("TASKBAR could not load its embedded GLBs or allocate cel scratch");
     return -1;
+}
+
+static int compatibility_prepare(void)
+{
+    showcase_asset_t asset = showcase_mesh_asset(2);
+    size_t bytes = 0;
+    if (tb.compatibility_model)
+        return 0;
+    if (SHOW(rmgui_mesh_measure)(asset.bytes, asset.length, &bytes) != RMGUI_MESH_OK)
+        return -1;
+    tb.compatibility_model = calloc(1, bytes);
+    if (!tb.compatibility_model ||
+        SHOW(rmgui_mesh_load)(tb.compatibility_model, bytes, asset.bytes, asset.length) != RMGUI_MESH_OK ||
+        SHOW(rmgui_mesh_instance_init)(&tb.compatibility_pose, tb.compatibility_model) != RMGUI_MESH_OK) {
+        SHOW(rmgui_mesh_release)(tb.compatibility_model);
+        free(tb.compatibility_model);
+        tb.compatibility_model = NULL;
+        return -1;
+    }
+    return 0;
 }
 
 static int append_cell(int parent, int cell, int w, int h, int focusable)
@@ -296,7 +340,7 @@ static int build_taskbar(int parent)
     size_t choices;
     rmgui_layout_node_t row;
     int i;
-    if (load_models() != 0)
+    if (taskbar_mesh_prepare() != 0 || compatibility_prepare() != 0)
         return -1;
     if (add_paragraph(parent, "System tray mesh icons · hover or focus to animate · bell opens notifications · count -/+ (0-99)", -1, 0, 0, 0) != 0)
         return -1;
@@ -314,7 +358,7 @@ static int build_taskbar(int parent)
     return append_cell(parent, CELL_INFO, 900, 100, 0);
 }
 
-/* Logical taskbar height; the start orb is 1.5 times this size. */
+/* Logical taskbar height; the start globe is 1.5 times this size. */
 int taskbar_icon_size(void)
 {
     return SIZES[tb.size_index];
@@ -361,8 +405,7 @@ static void paint_badge(rmgui_target_t *target, int prepare, rmgui_rect_t rect, 
 static void mesh_insertion(rmgui_target_t *target, int icon, rmgui_rect_t rect, rmgui_rect_t clip,
                            int minimized, int active, int hovered,
                            const rmgui_mesh_camera_t *camera,
-                           const rmgui_mesh_style_t *style,
-                           const rmgui_desktop_style_resolved_t *desktop)
+                           const rmgui_mesh_style_t *style)
 {
     int index = presenter.count++;
     rmgui_showcase_mesh_item_t *item = &presenter.items[index];
@@ -372,10 +415,8 @@ static void mesh_insertion(rmgui_target_t *target, int icon, rmgui_rect_t rect, 
 
     visible = rmgui_rect_intersect(visible, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     *tile = (rmgui_fb_t){rect.w, rect.h,
-                       icon == 0 ? presenter.orb_pixels : presenter.pixels[icon - 1]};
+                       icon == 0 ? presenter.globe_pixels : presenter.pixels[icon - 1]};
     painted[icon].valid = 0;
-    if (target->kind == RMGUI_TARGET_RECORD)
-        *tile = (rmgui_fb_t){ORB_TILE_SIDE, ORB_TILE_SIDE, presenter.orb_pixels};
     if (target->kind == RMGUI_TARGET_RECORD) {
         presenter.recording = 1;
         showcase_rmgui_fb_composite(target, 0, tile,
@@ -401,15 +442,11 @@ static void mesh_insertion(rmgui_target_t *target, int icon, rmgui_rect_t rect, 
         .icon = icon, .minimized = minimized, .active = active, .hovered = hovered,
         .notification_count = tb.count, .model_generation = presenter.generation,
         .instance = &tb.poses[icon], .camera = *camera, .style = *style,
-        .rect = rect, .clip = visible, .underlay = tile,
-        .cloud_dark = {desktop->start_orb_palette[1][0], desktop->start_orb_palette[1][1],
-                       desktop->start_orb_palette[1][2], desktop->start_orb_palette[1][3]},
-        .cloud_light = {desktop->start_orb_palette[5][0], desktop->start_orb_palette[5][1],
-                        desktop->start_orb_palette[5][2], desktop->start_orb_palette[5][3]}
+        .rect = rect, .clip = visible, .underlay = tile
     };
 }
 
-/* Paint a free-standing icon, <=64 logical px or <=96 for the start orb.
+/* Paint a free-standing icon, <=64 logical px or <=96 for the start globe.
  * Minimized cel bands blend 60% toward window.text_disabled in linear RGB. */
 void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rect_t rect, rmgui_rect_t clip,
                        int minimized, int active, int hovered,
@@ -435,15 +472,12 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
         rect.y += (rect.h - side) / 2;
         rect.w = rect.h = side;
     }
-    camera.scale = 2.2f;
+    camera.scale = icon == 0 && active ? 2.3f : 2.2f;
     update_active();
-    style = icon == 0 ? SHOW(rmgui_mesh_style_start_orb)(hovered) : SHOW(rmgui_mesh_style_default)();
+    style = SHOW(rmgui_mesh_style_default)();
     if (icon == 0) {
-        for (band = 0; band < 3; ++band) {
-            int palette_index = band == 2 ? 5 : 1 + band * 2 + (hovered ? 1 : 0);
-            for (channel = 0; channel < 3; ++channel)
-                style.bands[band][channel] = linear_byte(desktop->start_orb_palette[palette_index][channel]);
-        }
+        style.outline_width = 0;
+        style.supersample = 1;
     }
     if (minimized) {
         float disabled[3] = {linear_byte(window->text_disabled.r), linear_byte(window->text_disabled.g), linear_byte(window->text_disabled.b)};
@@ -451,42 +485,36 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
             for (channel = 0; channel < 3; ++channel)
                 style.bands[band][channel] = style.bands[band][channel] * 0.4f + disabled[channel] * 0.6f;
     }
-    seconds = hovered && icon >= 2 ? (float)elapsed_ms() / 1000.0f : 0;
-    tb.paint_result = SHOW(rmgui_mesh_sample)(&tb.poses[icon], seconds, 1);
+    seconds = hovered && (icon == 0 || icon >= 2) ? (float)elapsed_ms() / 1000.0f : 0;
+    tb.paint_result = SHOW(rmgui_mesh_large_sample)(&tb.poses[icon], seconds, 1);
     if (tb.paint_result == RMGUI_MESH_OK) {
-        if (presenter.enabled && target->kind == RMGUI_TARGET_RECORD) {
+        if (presenter.enabled) {
             if (!prepare)
                 mesh_insertion(target, icon, rect, clip, minimized, active, hovered,
-                               &camera, &style, desktop);
-        } else if (target->kind == RMGUI_TARGET_RECORD || (!presenter.enabled && icon != 0)) {
+                               &camera, &style);
+        } else {
             rmgui_fb_t *surface = &presenter.surfaces[icon];
             rmgui_rect_t local = {0, 0, rect.w, rect.h};
             if (prepare || target->kind == RMGUI_TARGET_CPU) {
                 *surface = (rmgui_fb_t){rect.w, rect.h,
-                    icon == 0 ? presenter.orb_pixels : presenter.pixels[icon - 1]};
+                    icon == 0 ? presenter.globe_pixels : presenter.pixels[icon - 1]};
                 if (surface_current(icon, surface, &camera, &style)) {
-                    exhibit("rmgui_mesh_paint_surface");
+                    exhibit("rmgui_mesh_large_paint");
                 } else {
-                    tb.paint_result = SHOW(rmgui_mesh_paint_surface)(surface, local, local,
+                    memset(surface->pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
+                    tb.paint_result = SHOW(rmgui_mesh_large_paint)(surface, local, local,
                         &tb.poses[icon], &camera, &style, tb.scratch, tb.scratch_bytes);
                     surface_painted(icon, surface, &camera, &style);
                 }
             }
             if (!prepare && tb.paint_result == RMGUI_MESH_OK)
-                showcase_rmgui_fb_composite(target, 0, surface, local, rect, clip,
+                showcase_rmgui_fb_blit_masked(target, 0, surface, local, rect, clip, rect, 0,
                     (rmgui_color_t){255, 255, 255, 255});
-        } else if (presenter.enabled) {
-            exhibit("rmgui_mesh_paint");
-            mesh_insertion(target, icon, rect, clip, minimized, active, hovered,
-                           &camera, &style, desktop);
-        } else {
-            tb.paint_result = SHOW(rmgui_mesh_paint)(target->destination.cpu, rect, clip,
-                &tb.poses[icon], &camera, &style, tb.scratch, tb.scratch_bytes);
         }
     }
     if (tb.paint_result != RMGUI_MESH_OK)
         note_diagnostic("TASKBAR cel painter refused its pose or scratch");
-    if (active) {
+    if (active && icon != 0) {
         rmgui_rect_t line = {rect.x + rect.w / 4, rect.y + rect.h - dpx(3), rect.w / 2, dpx(2)};
         showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(line, clip), desktop->taskbar_button_selected);
     }
@@ -507,21 +535,57 @@ static void line(rmgui_target_t *target, int prepare, const rmgui_layout_snapsho
         node->rect.y + row * height, text, strlen(text), body_px(), g.style.colors.text);
 }
 
+static void compatibility_paint(rmgui_target_t *target, int prepare,
+                                const rmgui_layout_snapshot_node_t *node)
+{
+    rmgui_mesh_camera_t camera = SHOW(rmgui_mesh_camera_default)();
+    rmgui_mesh_style_t styles[2] = {
+        SHOW(rmgui_mesh_style_default)(), SHOW(rmgui_mesh_style_start_orb)(0)};
+    static uint8_t pixels[2][112 * 112 * RMGUI_FB_BYTES_PER_PIXEL];
+    int badge, i;
+    if (!tb.compatibility_model)
+        return;
+    badge = SHOW(rmgui_mesh_node_find)(tb.compatibility_model, "NotificationBadge");
+    if (SHOW(rmgui_mesh_badge)(&tb.compatibility_pose, tb.count) != RMGUI_MESH_OK ||
+        SHOW(rmgui_mesh_visible)(&tb.compatibility_pose, badge, tb.count != 0) != RMGUI_MESH_OK ||
+        SHOW(rmgui_mesh_sample)(&tb.compatibility_pose, 0, 1) != RMGUI_MESH_OK) {
+        note_diagnostic("ABI5 compatibility specimen pose refused");
+        return;
+    }
+    for (i = 0; i < 2; ++i) {
+        rmgui_rect_t rect = {node->rect.x + node->rect.w - dpx(56 - i * 28),
+                            node->rect.y, dpx(28), dpx(28)};
+        rmgui_rect_t local = {0, 0, rect.w, rect.h};
+        rmgui_fb_t surface = {rect.w, rect.h, pixels[i]};
+        if (prepare || target->kind == RMGUI_TARGET_CPU) {
+            memset(surface.pixels, 0, (size_t)rect.w * (size_t)rect.h * RMGUI_FB_BYTES_PER_PIXEL);
+            if (SHOW(rmgui_mesh_paint)(&surface, local, local, &tb.compatibility_pose,
+                    &camera, &styles[i], tb.scratch, tb.scratch_bytes) != RMGUI_MESH_OK) {
+                note_diagnostic("ABI5 compatibility specimen paint refused");
+                return;
+            }
+        }
+        if (!prepare)
+            showcase_rmgui_fb_blit_masked(target, 0, &surface, local, rect, node->clip, rect, 0,
+                (rmgui_color_t){255, 255, 255, 255});
+    }
+}
+
 static void paint_info(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node)
 {
     char text[256];
-    const rmgui_mesh_model_t *m = &tb.models[tb.selected];
+    const rmgui_mesh_large_model_t *m = &tb.models[tb.selected];
     int i;
     (void)snprintf(text, sizeof text, "%s · %d px taskbar · count %d · nodes %u · triangles %u · Hover %.1f s · %s",
                    ICON_NAMES[tb.selected], SIZES[tb.size_index], tb.count, m->node_count, m->triangle_count,
-                   (double)m->duration, tb.active >= 2 ? "playing" : "rest");
+                   (double)m->duration, tb.active == 0 || tb.active >= 2 ? "playing" : "rest");
     line(target, prepare, node, 0, text);
-    (void)snprintf(text, sizeof text, "GLBs %zu bytes · scratch %zu bytes · caller-owned poses · CPU cel / optional GPU clouds",
-                   tb.embedded_bytes, tb.scratch_bytes);
+    (void)snprintf(text, sizeof text, "GLBs %zu bytes · model records %zu bytes · scratch %zu bytes · CPU/GPU textured cel",
+                   tb.embedded_bytes, tb.model_record_bytes, tb.scratch_bytes);
     line(target, prepare, node, 1, text);
     line(target, prepare, node, 2, "Mesh limits: BYTES / NODES / PRIMITIVES / MATERIALS / TRIANGLES / VERTICES / CHANNELS / KEYS / NAME_SIZE / DIMENSION");
     line(target, prepare, node, 3, "Paths: TRANSLATION / ROTATION / SCALE · Results: OK / INVALID / UNSUPPORTED / LIMIT / ARGUMENT / STORAGE / MEMORY");
-    line(target, prepare, node, 4, "Minimized: cel bands blend 60% toward window.text_disabled · start bands use desktop.start_orb_palette");
+    line(target, prepare, node, 4, "Opaque Earth atlas · minimized bands blend 60% toward disabled ink · ABI5 cel/radial bell specimens");
     if (rect_inside(node->rect, node->clip)) {
         for (i = 0; i < (int)NAMES_COUNT(BUDGETS); ++i)
             exhibit(BUDGETS[i].name);
@@ -529,7 +593,10 @@ static void paint_info(rmgui_target_t *target, int prepare, const rmgui_layout_s
             (void)named(PATHS, NAMES_COUNT(PATHS), PATHS[i].value);
         for (i = 0; i < (int)NAMES_COUNT(RESULTS); ++i)
             (void)named(RESULTS, NAMES_COUNT(RESULTS), RESULTS[i].value);
+        for (i = 0; i < (int)NAMES_COUNT(LEGACY_BUDGETS); ++i)
+            exhibit(LEGACY_BUDGETS[i].name);
     }
+    compatibility_paint(target, prepare, node);
 }
 
 static void paint_taskbar(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
@@ -594,7 +661,7 @@ static unsigned advance_taskbar(uint16_t dt_ms)
 {
     unsigned moving = desktop_advance(dt_ms);
     update_active();
-    return tb.active >= 2 ? 1 : moving;
+    return tb.active == 0 || tb.active >= 2 ? 1 : moving;
 }
 
 static int taskbar_hotspots(void)

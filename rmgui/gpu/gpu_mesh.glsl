@@ -65,8 +65,34 @@ vec3 encode_srgb(vec3 linear_rgb) {
     return mix(value * 12.92, 1.055 * pow(value, vec3(1.0 / 2.4)) - 0.055,
                greaterThan(value, vec3(0.0031308)));
 }
+vec4 atlas_texel(ivec2 index, ivec2 size, int modes) {
+    index.x = (modes & 1) != 0 ? (index.x % size.x + size.x) % size.x :
+        clamp(index.x, 0, size.x - 1);
+    index.y = (modes & 2) != 0 ? (index.y % size.y + size.y) % size.y :
+        clamp(index.y, 0, size.y - 1);
+    vec4 texel = texelFetch(sampler2D(atlas, atlas_sampler), index, 0);
+    return vec4(decode_srgb(texel.rgb), texel.a);
+}
 vec4 atlas_sample(vec2 coordinate) {
-    return texture(sampler2D(atlas, atlas_sampler), coordinate);
+    if (flags.x < 1.5)
+        return texture(sampler2D(atlas, atlas_sampler), coordinate);
+    ivec2 size = textureSize(sampler2D(atlas, atlas_sampler), 0);
+    int modes = int(atlas_step.w);
+    coordinate.x = (modes & 1) != 0 ? coordinate.x - floor(coordinate.x) :
+        clamp(coordinate.x, 0.0, 1.0);
+    coordinate.y = (modes & 2) != 0 ? coordinate.y - floor(coordinate.y) :
+        clamp(coordinate.y, 0.0, 1.0);
+    vec2 pixel = coordinate * vec2(size);
+    if ((modes & 4) == 0)
+        return atlas_texel(ivec2(pixel), size, modes);
+    pixel -= vec2(0.5);
+    ivec2 base = ivec2(floor(pixel));
+    vec2 fraction = pixel - vec2(base);
+    vec4 top = atlas_texel(base, size, modes) * (1.0 - fraction.x) +
+        atlas_texel(base + ivec2(1, 0), size, modes) * fraction.x;
+    vec4 bottom = atlas_texel(base + ivec2(0, 1), size, modes) * (1.0 - fraction.x) +
+        atlas_texel(base + ivec2(1, 1), size, modes) * fraction.x;
+    return top * (1.0 - fraction.y) + bottom * fraction.y;
 }
 void main() {
     vec3 scaled_normal = world_normal / max(max(abs(world_normal.x), abs(world_normal.y)), abs(world_normal.z));
@@ -99,7 +125,8 @@ void main() {
             float illumination = dot(n, light.xyz);
             vec3 band = illumination < thresholds.x ? band_shadow.rgb :
                         (illumination < thresholds.y ? band_base.rgb : band_highlight.rgb);
-            vec3 linear_rgb = clamp(material.rgb * decode_srgb(texel.rgb) * band, 0.0, 1.0);
+            vec3 texture_rgb = flags.x > 1.5 ? texel.rgb : decode_srgb(texel.rgb);
+            vec3 linear_rgb = clamp(material.rgb * texture_rgb * band, 0.0, 1.0);
             if (thresholds.z > 0.0 && 1.0 - abs(dot(n, forward.xyz)) >= thresholds.z)
                 linear_rgb = clamp(linear_rgb + rim.rgb, 0.0, 1.0);
             color = vec4(linear_rgb, flags.y > 0.5 ? material.a * texel.a : 1.0);
@@ -107,6 +134,10 @@ void main() {
     }
     if (color.a <= 0.0) discard;
     if (flags.w > 0.5) color.rgb = encode_srgb(color.rgb);
+    else if (atlas_step.w >= 8.0 && flags.y < 0.5) {
+        vec3 encoded_byte = floor(encode_srgb(color.rgb) * 255.0 + 0.5) / 255.0;
+        color.rgb = decode_srgb(encoded_byte);
+    }
     frag_color = color;
 }
 @end

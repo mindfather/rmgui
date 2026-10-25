@@ -93,6 +93,8 @@
 #include "chart_spark.h"
 #include "mesh.h"
 #include "mesh_paint.h"
+#include "mesh_large.h"
+#include "mesh_large_paint.h"
 
 #include "draw_target.h"
 #include "target_font.h"

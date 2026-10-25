@@ -140,11 +140,11 @@ for size in 48 64 256; do
     convert "$@" -background '#505050' -alpha remove -append "$out/size-$size-sheet.png"
 done
 rows=$(awk 'END { print NR-1 }' "$out/metrics.tsv")
-if [ "$rows" -ne 40 ]; then
-    echo "FAIL expected 39 icon cases plus one transparent-order fixture, got $rows" >&2
+if [ "$rows" -ne 43 ]; then
+    echo "FAIL expected 42 icon cases plus one transparent-order fixture, got $rows" >&2
     status=1
 fi
 if [ "$status" -eq 0 ]; then
-    echo "PASS gpu-mesh-$mode (39 icon cases + transparent-order fixture; CPU left/presentation-normalized GPU right; software GPU evidence)"
+    echo "PASS gpu-mesh-$mode (42 icon cases + transparent-order fixture; CPU left/presentation-normalized GPU right; software GPU evidence)"
 fi
 exit "$status"

@@ -899,7 +899,7 @@ static int add_class_extras(int parent, rmgui_style_class_t class_id,
                                        "collapses it to its title bar. "
                                        "Below, a desktop: drag a title, a "
                                        "press raises, the taskbar restores "
-                                       "and minimizes, the orb reopens "
+                                       "and minimizes, the globe reopens "
                                        "closed windows."),
                              -1, 1, 0, 0);
     case RMGUI_STYLE_CLASS_LIST_ROW:

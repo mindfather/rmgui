@@ -123,6 +123,7 @@ RMGUI_PUBLIC_HEADERS += rmgui/gpu/draw_target.h rmgui/gpu/target_font.h \
                         rmgui/gpu/target_composite.h rmgui/gpu/target_layer.h \
                         rmgui/gpu/target_scroll.h rmgui/gpu/target_effects.h
 RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh.h rmgui/mesh/mesh_paint.h
+RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh_large.h rmgui/mesh/mesh_large_paint.h
 
 # Implementation seams; never installed, never included by a consumer.
 RMGUI_PRIVATE_HEADERS = \
@@ -154,6 +155,7 @@ RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_fx_backdrop.h \
                          rmgui/gpu/gpu_replay_fx_backdrop_glsl410_300es.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
                          rmgui/gpu/gpu_cloud_orb_glsl410_300es.h
+RMGUI_PRIVATE_HEADERS += rmgui/mesh/mesh_render.h
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers
 # are a build input only: no public rmgui header exposes a ckdl type.

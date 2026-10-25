@@ -65,6 +65,7 @@
 #include <rmgui/rmgui.h>
 #include <rmgui/mesh_paint.h>
 #include <rmgui/draw_target.h>
+#include <rmgui/mesh_large.h>
 
 /*
  * Pages, from the page TABLE in rmgui_showcase.c: a class page hosts every
@@ -199,19 +200,18 @@ uint8_t *rmgui_showcase_pixels(void);
 uint32_t rmgui_showcase_pixel(int x, int y);
 
 /*
- * One TASKBAR mesh insertion in paint order. instance and its immutable model
+ * One desktop mesh insertion in paint order. instance and its immutable model
  * are borrowed from the core; camera/style are the exact CPU painter inputs.
- * rect and clip use sheet device pixels. icon is 0=start, 1=volume, 2=bell,
- * 3=bug, 4=gear. notification_count is 0..99. cloud colours are the resolved
- * start-orb palette endpoints, for a host's optional cloud-orb renderer.
+ * rect and clip use sheet device pixels. icon is 0=globe, 1=volume, 2=bell,
+ * 3=bug, 4=gear. notification_count is 0..99.
  * Normal icons occupy four free-standing bar-height squares in the right
  * tray (at most 64 logical px), including closed windows' launcher slots.
- * Left taskbar cells contain window labels, not duplicate meshes. The start orb
- * is last, with diameter floor(1.5 * bar height), at most 96 logical px.
+ * Left taskbar cells contain window labels, not duplicate meshes. The start globe
+ * is last, with diameter floor(1.5 * bar height), at most 96 logical px on TASKBAR.
  * Its left offset is the resolved start-orb-left, its bottom meets the bar's
  * bottom, and its centre is bar.y + bar.h - diameter/2; one third protrudes
  * above the bar. Its circular hit area wins over windows, not its corners.
- * The bar and normal icons paint before windows; the orb paints after windows.
+ * The bar and normal icons paint before windows; the globe paints after windows.
  * The cursor and the final sheet's later overlays retain their topmost order.
  *
  * The CPU captures underlay (rect.w by rect.h RGBA8, positioned at rect.x/y)
@@ -226,7 +226,7 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * 384x384 placeholder source. The stream COMPOSITEs its rect.w by rect.h prefix
  * at the insertion position. Bind a host-rendered encoded RGBA8 texture for
  * this source through replay's external_resources; no CPU tile is painted or
- * cleared. Mesh content, later badges, windows and the enlarged orb retain the
+ * cleared. Mesh content, later badges, windows and the enlarged globe retain the
  * same command order without sheet uploads.
  *
  * Poses, tiles and descriptors expire at the next mutating showcase call.
@@ -239,12 +239,11 @@ uint32_t rmgui_showcase_pixel(int x, int y);
 typedef struct {
     int icon, minimized, active, hovered, notification_count;
     uint64_t model_generation;
-    const rmgui_mesh_instance_t *instance;
+    const rmgui_mesh_large_instance_t *instance;
     rmgui_mesh_camera_t camera;
     rmgui_mesh_style_t style;
     rmgui_rect_t rect, clip;
     const rmgui_fb_t *underlay;
-    rmgui_color_t cloud_dark, cloud_light;
 } rmgui_showcase_mesh_item_t;
 
 /*
@@ -252,11 +251,11 @@ typedef struct {
  * Default and shutdown state is disabled. Call after init, then frame before
  * presenting. Changing the setting invalidates borrowed items and damages the
  * whole sheet; it changes no page state, receipt or library ABI.
- * Enabled TASKBAR frames repaint the whole sheet and publish a coherent
- * insertion list even when page state is unchanged; other pages are unaffected.
+ * Enabled desktop frames repaint the whole sheet and publish a coherent
+ * insertion list even when page state is unchanged.
  */
 void rmgui_showcase_mesh_presenter(int enabled);
-/* Borrowed insertions of the last successful frame/repaint: 0 outside TASKBAR
+/* Borrowed insertions of the last successful frame/repaint: 0 without a desktop
  * or with the presenter disabled, otherwise at most five. No allocation. */
 int rmgui_showcase_mesh_item_count(void);
 /* Copy insertion index into *out: 0 on success, -1 for NULL/out-of-range,
@@ -538,7 +537,7 @@ int rmgui_showcase_cursor_hidden(void);
  *   `desktop=x,y,w,h area=x,y,w,h taskbar=x,y,w,h start=x,y,w,h
  *    z=<name>,...|- active=<name>|- drag=<name>:<PART>|-`,
  * `area` the part above the taskbar every window is kept inside, `start`
- * the full start-orb bounds (on TASKBAR, diameter floor(1.5 * taskbar.h),
+ * the full start-globe bounds (on TASKBAR, diameter floor(1.5 * taskbar.h),
  * bottom-aligned to the bar, including the protrusion above it), `z` the
  * open windows in paint order (back to front), `active` the frontmost open
  * one and `drag` the window a held rmgui_window_frame_drag moves or resizes

@@ -1557,7 +1557,6 @@ static int taskbar_unplated(void)
     for (s = -1; s < STYLES; ++s)
         for (scheme = 0; scheme < 4; ++scheme) {
             const char *skin = s < 0 ? "none" : styles[s];
-            int panel_band = strcmp(skin, "bevel-classic") == 0;
             rmgui_fb_t expected = {0};
             rmgui_style_resolved_t rs;
             rmgui_desktop_style_resolved_t shell;
@@ -1591,8 +1590,7 @@ static int taskbar_unplated(void)
                 rmgui_draw_fill_rect(&expected, desktop, background);
             }
             if (rmgui_skin_paint(&expected, &rs,
-                    panel_band ? RMGUI_SKIN_TARGET_PANEL : RMGUI_SKIN_TARGET_WINDOW,
-                    panel_band ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_TITLE,
+                    RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE,
                     RMGUI_STYLE_STATE_NORMAL, bar, bar,
                     rs.skin_origin_x, rs.skin_origin_y) != 1) {
                 rmgui_draw_vgrad_stop_t stops[] = {

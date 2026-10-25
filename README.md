@@ -65,12 +65,19 @@ procedural PNGs, all four fits, soft alpha and cut-outs, and transactional
 decode refusals. BUTTON's IMAGE view demonstrates the interactive four-frame
 image button whose transparent corners are not clickable.
 
-`mesh/mesh.h` loads bounded GLB bytes into an immutable caller-owned model;
-`mesh_paint.h` rasterizes mutable poses with three cel bands, device-pixel
-outlines and caller-owned supersampling scratch. PNG atlas decoding uses the
-existing image decoder. `make check-mesh`, `check-native` and `check-native-san`
-cover loading, animation, badges and CPU raster arithmetic. TASKBAR embeds five
-GLBs in the showcase; these assets are not installed or packaged with the library.
+`mesh/mesh.h` retains the ABI 5 fixed-record GLB API for small scenes.
+`mesh_large.h` adds exact-sized owned geometry, 32-bit indices, at most 65,536
+triangles, 131,072 exported vertices and 8 MiB of GLB input. Release loaded
+large models with `rmgui_mesh_large_release`; their small caller-owned poses
+borrow the live model and store only per-primitive UV offsets. Both APIs
+support embedded Hover animation, visibility and notification badges.
+`mesh_paint.h` and `mesh_large_paint.h` rasterize cel bands and device-pixel
+outlines with caller-owned supersampling scratch; the large path also supports
+repeating UVs and sRGB-correct base-level bilinear PNG sampling. GPU large-mesh
+entry points share the ordinary textured-mesh renderer. TASKBAR's Earth
+jigsaw globe is the start button: Hover rotates it, and clicking reopens
+closed windows. Its rest image is cached. The five embedded showcase GLBs
+are not installed or packaged with the library.
 
 `gpu/draw_target.h` provides explicit CPU and bounded record destinations.
 The caller supplies command, payload and resource storage before painting;
@@ -140,9 +147,9 @@ storage-row contract. Native gates link a Windows PE image without executing
 it and compile Metal objects only; Metal linking needs Darwin compiler-rt,
 which the gate's toolchain does not provide.
 
-`gpu/gpu_mesh.h` draws loaded `mesh.h` models in the same host-owned pass
-contract, outside the umbrella header. Create once per immutable model outside
-a pass, then begin/draw/end inside a pass; model and instance storage remain
+`gpu/gpu_mesh.h` draws loaded fixed or large mesh models in the same host-owned
+pass contract, outside the umbrella header. Create once per immutable model
+outside a pass, then begin/draw/end inside a pass; model and instance storage remain
 caller-owned. The host must provide a depth attachment and reapply its render
 state afterwards. Cel lighting uses the CPU style's linear bands. An sRGB
 attachment provides linear-light blending; RGBA8 encodes shader output before
@@ -150,12 +157,13 @@ fixed-function blending, so translucent overlaps differ from the CPU oracle.
 GPU antialiasing follows the host attachment sample count, not the CPU style's
 supersample field. Inverted-hull outlines expand the silhouette in device
 pixels; they do not reproduce CPU screen-space internal depth/material edges.
-The optional start-orb mesh style is the CPU's radial emerald stand-in, not
-volumetric clouds. `tools/sokol-shaders.sh` regenerates and `--check` verifies
+The optional ABI 5 radial emerald style remains available independently of
+the globe. `tools/sokol-shaders.sh` regenerates and `--check` verifies
 all compositor, mesh and cloud headers with the same pinned compiler/language set.
 
-`gpu/gpu_cloud_orb.h` draws the texture-free volumetric start orb and provides
-continuous hover motion (2 s acceleration, 0.5 s deceleration). Its 128-byte
+`gpu/gpu_cloud_orb.h` remains an exported ABI 5 texture-free volume renderer;
+the showcase start button does not use it. Its continuous motion has 2 s
+acceleration and 0.5 s deceleration. Its 128-byte
 params hold eight aligned vec4 values, with linear palette RGB and model-local
 orthonormal camera axes. The host creates/destroys outside passes and draws
 inside begin/end, after opaque content and before a transparent shell. Output
@@ -180,7 +188,7 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   Canvas 2D; `gpu.html` runs the same core and browser host with WebGL2.
   The GPU host records the UI into bounded draw streams and rasterizes them
   through `gpu/gpu_replay.h`, including text through a persistent R8 glyph atlas.
-  TASKBAR meshes and its cloud orb render into hosted GPU textures composited
+  TASKBAR's five meshes, including the textured Earth globe, render into GPU textures composited
   at their recorded insertion positions. Both pages expose all pages and Settings.
   Startup failure or context loss visibly selects the Canvas 2D fallback;
   recording/replay failures remain visible without silently changing renderer.
@@ -191,7 +199,7 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   inspection builds command-class coverage receipts; production skips that work.
   The browser gate captures insertion underlays from the independent CPU host,
   not from CPU painting inside the GPU host. Mesh colour/interior/silhouette,
-  badge/window occlusion and underlay-relative cloud-ink bounds remain enforced.
+  badge/window occlusion and bounded globe insertion checks remain enforced.
 
 The showcase's BUTTON / SHAPES view has rounded, elliptical, hexagonal and concave
 star BUTTON nodes. Its hit maps query the layout kernel; `shape hits` /
@@ -320,13 +328,13 @@ zero-based local view through the same input path as the browser and window:
 `build/native/rmgui-showcase --page 0 --click page-view:1 --receipt`.
 
 TASKBAR is a desktop with draggable Volume, Notifications, Bug report and
-Settings windows. Its start orb, volume, bell, bug and gear use the CPU mesh
-painter on the CPU host and the GPU mesh/cloud renderers on the GPU host;
-hover or keyboard focus animates the bell, bug and gear. Choose a 48/56/64 px
-taskbar height. The Vista-style start orb is 1.5 times that height, protrudes
+Settings windows. Its globe, volume, bell, bug and gear use the CPU mesh
+painter on the CPU host and the GPU mesh renderer on the GPU host;
+hover or keyboard focus animates the globe, bell, bug and gear. Choose a 48/56/64 px
+taskbar height. The globe is 1.5 times that height, protrudes
 above the band, and remains above overlapping windows; its circular hit area
 includes the protrusion. Other icons begin to its right. Taskbar icons raise,
-minimize or restore their windows; the start orb reopens closed windows.
+minimize or restore their windows; the globe reopens closed windows.
 Click the count inside Notifications to dismiss one; the −/+ controls adjust
 its 0–99 count.
 

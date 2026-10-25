@@ -1,7 +1,24 @@
 #include "../showcase/rmgui_showcase_internal.h"
+#include <rmgui/mesh_large_paint.h>
 
 #include <stdio.h>
 #include <string.h>
+
+static unsigned surface_paints;
+
+rmgui_mesh_result_t __real_rmgui_mesh_large_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_large_instance_t *instance,
+    const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    void *scratch, size_t bytes);
+
+rmgui_mesh_result_t __wrap_rmgui_mesh_large_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_large_instance_t *instance,
+    const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    void *scratch, size_t bytes)
+{
+    ++surface_paints;
+    return __real_rmgui_mesh_large_paint(fb, rect, clip, instance, camera, style, scratch, bytes);
+}
 
 static int read_rect(const char *line, const char *key, rmgui_rect_t *rect)
 {
@@ -41,8 +58,6 @@ static int oracle(int size, int scale)
     rmgui_rect_t bar, desktop, tray, clock;
     int i, result = -1;
     const char *line = rmgui_showcase_desktop_line(0);
-    const char *skin = rmgui_showcase_skin_name(g.skin);
-    int panel_band = skin != NULL && strcmp(skin, "bevel-classic") == 0;
     if (!read_rect(line, "taskbar=", &bar) || !read_rect(line, "desktop=", &desktop) ||
         !read_rect(line, "tray=", &tray) || !read_rect(line, "clock=", &clock) ||
         bar.h != size * scale / 100 || tray.w != 4 * bar.h || tray.h != bar.h ||
@@ -60,8 +75,7 @@ static int oracle(int size, int scale)
         rmgui_draw_fill_rect(&expected, desktop, background);
     }
     if (rmgui_skin_paint(&expected, &window,
-            panel_band ? RMGUI_SKIN_TARGET_PANEL : RMGUI_SKIN_TARGET_WINDOW,
-            panel_band ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_TITLE,
+            RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE,
             RMGUI_STYLE_STATE_NORMAL, bar, bar,
             window.skin_origin_x, window.skin_origin_y) != 1) {
         rmgui_draw_vgrad_stop_t stops[] = {
@@ -103,10 +117,103 @@ static int oracle(int size, int scale)
             }
         }
     }
+    {
+        rmgui_showcase_mesh_item_t globe;
+        const rmgui_mesh_large_model_t *model;
+        unsigned material;
+        if (rmgui_showcase_mesh_item(4, &globe) != 0 || globe.icon != 0 ||
+            globe.style.start_orb != 0 || globe.style.outline_width != 0 ||
+            globe.style.supersample != 1) {
+            fprintf(stderr, "tray-icons: globe insertion is not single-sample ordinary cel without outline\n");
+            goto done;
+        }
+        model = globe.instance->model;
+        if (model->triangle_count != 48612 || model->vertex_count != 88435 ||
+            model->duration != 4.0f || model->atlas.width != 512 || model->atlas.height != 256 ||
+            model->primitive_count != 2 || model->material_count != 2 || model->draw_count != 2 ||
+            !model->materials[0].textured || model->materials[1].textured) {
+            fprintf(stderr, "tray-icons: globe geometry, atlas or surface/recess materials differ from delivered GLB\n");
+            goto done;
+        }
+        for (material = 0; material < model->material_count; ++material)
+            if (model->materials[material].blend || model->materials[material].color[3] != 1.0f) {
+                fprintf(stderr, "tray-icons: globe material %u is not opaque\n", material);
+                goto done;
+            }
+    }
     result = 0;
 done:
     rmgui_fb_free(&expected);
     return result;
+}
+
+static int globe_failure(const char *reason)
+{
+    fprintf(stderr, "tray-icons: globe state: %s\n", reason);
+    return -1;
+}
+
+static int globe_state(void)
+{
+    rmgui_rect_t globe;
+    rmgui_showcase_mesh_item_t item;
+    float rest[RMGUI_MESH_MAX_NODES][16];
+    unsigned before;
+    int x, y;
+    if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+        rmgui_showcase_select_page(23) != 0 || rmgui_showcase_frame() != 0)
+        return globe_failure("initial TASKBAR frame");
+    rmgui_showcase_pointer_leave();
+    if (rmgui_showcase_frame() != 0)
+        return globe_failure("initial pointer leave frame");
+    before = surface_paints;
+    if (rmgui_showcase_repaint() != 0 || surface_paints != before ||
+        !read_rect(rmgui_showcase_desktop_line(0), "start=", &globe))
+        return globe_failure("initial rest sprite reused");
+    x = globe.x + globe.w / 2;
+    y = globe.y + globe.h / 2;
+    rmgui_showcase_pointer_move(x, y);
+    if (rmgui_showcase_frame() != 0)
+        return globe_failure("hover entry frame");
+    rmgui_showcase_advance(1000);
+    if (rmgui_showcase_frame() != 0 || surface_paints <= before)
+        return globe_failure("hover invalidates cached pixels");
+    rmgui_showcase_pointer_leave();
+    if (rmgui_showcase_frame() != 0)
+        return globe_failure("return-to-rest frame");
+    before = surface_paints;
+    if (rmgui_showcase_repaint() != 0 || surface_paints != before)
+        return globe_failure("returned rest sprite reused");
+    rmgui_showcase_mesh_presenter(1);
+    if (rmgui_showcase_repaint() != 0 || rmgui_showcase_mesh_item(4, &item) != 0)
+        return globe_failure("presenter globe insertion");
+    memcpy(rest, item.instance->world, sizeof rest);
+    rmgui_showcase_pointer_move(x, y);
+    if (rmgui_showcase_frame() != 0 || rmgui_showcase_advance(1000) != 1 ||
+        rmgui_showcase_frame() != 0 || rmgui_showcase_mesh_item(4, &item) != 0 ||
+        memcmp(rest, item.instance->world, sizeof rest) == 0)
+        return globe_failure("one-second Hover changes pose");
+    rmgui_showcase_advance(3000);
+    if (rmgui_showcase_frame() != 0 || rmgui_showcase_mesh_item(4, &item) != 0 ||
+        memcmp(rest, item.instance->world, sizeof rest) != 0)
+        return globe_failure("four-second Hover wraps to rest");
+    rmgui_showcase_pointer_button(x, y, 1);
+    if (rmgui_showcase_frame() != 0 || rmgui_showcase_mesh_item(4, &item) != 0 ||
+        item.camera.scale != 2.3f)
+        return globe_failure("pressed globe camera scale");
+    rmgui_showcase_pointer_button(x, y, 0);
+    rmgui_showcase_pointer_leave();
+    if (rmgui_showcase_frame() != 0 || rmgui_showcase_advance(0) != 1)
+        return globe_failure("clicked globe retains keyboard-focus animation");
+    rmgui_showcase_key(RMGUI_SHOWCASE_KEY_DOWN, 0);
+    if (rmgui_showcase_frame() != 0 || rmgui_showcase_advance(0) != 0)
+        return globe_failure("window-control focus returns globe to idle");
+    if (rmgui_showcase_select_page(6) != 0 || rmgui_showcase_frame() != 0 ||
+        rmgui_showcase_mesh_item_count() != 1 || rmgui_showcase_mesh_item(0, &item) != 0 ||
+        item.icon != 0 || item.instance->model->triangle_count != 48612)
+        return globe_failure("WINDOW desktop globe insertion");
+    rmgui_showcase_shutdown();
+    return 0;
 }
 
 int main(void)
@@ -116,6 +223,10 @@ int main(void)
     };
     static const char *const schemes[] = {"default", "catppuccin-latte"};
     int skin, scheme, size, scale, cases = 0;
+    if (globe_state() != 0) {
+        fprintf(stderr, "tray-icons: FAIL globe mesh, Hover loop, pressed state or rest sprite cache\n");
+        return 1;
+    }
     for (skin = 0; skin < 6; ++skin)
         for (scheme = 0; scheme < 2; ++scheme)
             for (size = 48; size <= 64; size += 8)
@@ -135,6 +246,6 @@ int main(void)
                     rmgui_showcase_shutdown();
                     ++cases;
                 }
-    printf("tray-icons: PASS %d minimum-sheet cases; four contained persistent tray squares, far-right clock, badge count 12 and every underlay pixel equals the independently painted band\n", cases);
+    printf("tray-icons: PASS globe Hover/cache/pressed/desktop state and %d minimum-sheet cases; opaque textured globe, four contained persistent tray squares, far-right clock, badge count 12 and independent underlay oracle\n", cases);
     return 0;
 }

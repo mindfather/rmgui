@@ -2,14 +2,14 @@
  * Shared desktop engine. WINDOW declares five windows (STANDARD with both
  * controls, minimize only, close only and none, plus a CARD). TASKBAR
  * declares four STANDARD windows and paints meshes in its slots. Each has
- * independent window state; the transient catalog, tray, clock, start orb
+ * independent window state; the transient catalog, tray, clock, start globe
  * and cursor are arranged by rmgui_window_frame_catalog
  * from the metrics the installed WINDOW record implies and painted from the
  * catalog's rects. The pointer drives it: a press raises the window under it,
  * a drag on its title moves it and one on a grip resizes it
  * (rmgui_window_frame_drag, kept inside the area above the taskbar), a
  * control acts through rmgui_window_frame_input, a taskbar cell restores,
- * raises or minimizes its window, and the start orb reopens every closed
+ * raises or minimizes its window, and the start globe reopens every closed
  * window. A window dragged by its title lifts and leans with the pointer as
  * the Settings window does (anim_lift_t, the WINDOW record's motion), paint
  * only: every hit test reads the arranged rects. The declaration is
@@ -102,7 +102,7 @@ int desktop_is_taskbar(void)
     return PAGES[g.page].hooks == &TASKBAR_PAGE;
 }
 
-/* The start orb's pressed-cell marker; taskbar cells use window ids. */
+/* The start globe's pressed-cell marker; taskbar cells use window ids. */
 #define PRESSED_START DESK_WINDOWS
 #define PRESSED_NONE (-1)
 
@@ -170,6 +170,8 @@ int desktop_build(int readout_parent, int desktop_parent)
     rmgui_layout_node_t node =
         node_new(node_id(TAG_EXHIBIT, DESKTOP_CELL), RMGUI_LAYOUT_NODE_KIND_FIXED);
 
+    if (taskbar_mesh_prepare() != 0)
+        return -1;
     node.focusable = 1;
     readout.focusable = 1;
     readout.preferred_h = (READOUT_LINES - desktop_is_taskbar()) *
@@ -532,18 +534,17 @@ static int window_at(int x, int y)
 
 static int start_at(int x, int y)
 {
-    rmgui_rect_t orb = catalog.start_orb;
-    int64_t dx, dy;
-    if (!rect_contains(orb, x, y))
+    rmgui_rect_t globe = catalog.start_orb;
+    int64_t dx, dy, width = globe.w, height = globe.h;
+    if (!rect_contains(globe, x, y))
         return 0;
-    if (!desktop_is_taskbar())
-        return 1;
-    dx = 2 * (int64_t)(x - orb.x) + 1 - orb.w;
-    dy = 2 * (int64_t)(y - orb.y) + 1 - orb.h;
-    return dx * dx + dy * dy <= (int64_t)orb.w * orb.w;
+    dx = 2 * (int64_t)(x - globe.x) + 1 - width;
+    dy = 2 * (int64_t)(y - globe.y) + 1 - height;
+    return dx * dx * height * height + dy * dy * width * width <=
+           width * width * height * height;
 }
 
-/* The taskbar cell's window or the start orb under (x, y). */
+/* The taskbar cell's window or the start globe under (x, y). */
 static int cell_at(int x, int y)
 {
     size_t k;
@@ -562,8 +563,10 @@ static int cell_at(int x, int y)
 int desktop_taskbar_hover(void)
 {
     int cell;
-    if (!desktop_is_taskbar() || !arranged)
+    if (!arranged)
         return -1;
+    if (!desktop_is_taskbar())
+        return g.pointer_inside && start_at(g.pointer_x, g.pointer_y) ? 0 : -1;
     cell = g.pointer_inside ? cell_at(g.pointer_x, g.pointer_y) : PRESSED_NONE;
     if (cell != PRESSED_NONE)
         return cell == PRESSED_START ? 0 : cell + 1;
@@ -591,7 +594,7 @@ static void taskbar_action(int id)
     }
 }
 
-/* The start orb reopens every closed window at its default place, in front. */
+/* The start globe reopens every closed window at its default place, in front. */
 static void reopen_closed(void)
 {
     int id;
@@ -707,7 +710,7 @@ static int desktop_route(const rmgui_input_t *in)
     y = in->u.pointer.y;
     /* A press held on a window keeps every event until its release. */
     target = desk.chrome.capture ? desk.chrome_window :
-        desktop_is_taskbar() && (start_at(x, y) || desk.pressed_cell == PRESSED_START) ?
+        (start_at(x, y) || desk.pressed_cell == PRESSED_START) ?
             -1 : window_at(x, y);
     if (target != desk.chrome_window) {
         let_go();
@@ -845,7 +848,7 @@ unsigned desktop_advance(uint16_t dt_ms)
     lifts_follow();
     for (id = 0; id < DESK_WINDOWS; ++id)
         moving |= anim_lift_step(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW, dt_ms);
-    return moving;
+    return moving | (desktop_taskbar_hover() == 0);
 }
 
 /* ------------------------------------------------------------- hotspots */
@@ -932,10 +935,10 @@ int desktop_hotspots(void)
         }
     }
     if (desktop_is_taskbar() &&
-        push_hotspot("taskbar-start", "reopen closed windows", g.page,
+        push_hotspot("taskbar-start", "globe: reopen closed windows", g.page,
                      catalog.start_orb) != 0)
         return -1;
-    return push_hotspot("desk-start", "reopen closed windows", g.page,
+    return push_hotspot("desk-start", "globe: reopen closed windows", g.page,
                         catalog.start_orb);
 }
 
@@ -955,7 +958,7 @@ static void put_rect(const char *key, rmgui_rect_t r)
     shown_line_printf(&receipt, " %s=%d,%d,%d,%d", key, r.x, r.y, r.w, r.h);
 }
 
-/* The desktop line: the area, taskbar and start orb, the paint order of
+/* The desktop line: the area, taskbar and start globe, the paint order of
  * the open windows, the active one and the held drag. */
 static void desktop_summary(void)
 {
@@ -1112,12 +1115,9 @@ static void paint_taskbar(rmgui_target_t *target, int prepare, const rmgui_style
     int active = active_window();
     rmgui_draw_vgrad_stop_t stops[4];
     size_t i;
-    const char *skin = rmgui_showcase_skin_name(g.skin);
-    int panel_band = skin != NULL && strcmp(skin, "bevel-classic") == 0;
 
     if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW,
-                             panel_band ? RMGUI_SKIN_TARGET_PANEL : RMGUI_SKIN_TARGET_WINDOW,
-                             panel_band ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_TITLE,
+                             RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE,
                              RMGUI_STYLE_STATE_NORMAL, bar, clip) != 1 &&
         band.w > 0 && band.h > 0) {
         stops[0] = (rmgui_draw_vgrad_stop_t){0 - skip, desktop->taskbar_highlight};
@@ -1185,16 +1185,6 @@ static void paint_taskbar(rmgui_target_t *target, int prepare, const rmgui_style
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              catalog.clock_separator, clip) != 1)
         fill(target, prepare, catalog.clock_separator, clip, opaque(window->bevel_dark));
-    if (!desktop_is_taskbar() &&
-        showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_BUTTON, RMGUI_SKIN_TARGET_BUTTON,
-                             RMGUI_SKIN_PART_FACE,
-                             RMGUI_STYLE_STATE_NORMAL, catalog.start_orb, clip) != 1) {
-        for (i = 1; i < sizeof desktop->start_orb_palette /
-                            sizeof desktop->start_orb_palette[0]; ++i)
-            rounded(target, prepare, inset(catalog.start_orb, dpx((int)i - 1)),
-                    catalog.start_orb.h / 2, clip,
-                    palette(desktop->start_orb_palette[i]));
-    }
 }
 
 /*
@@ -1376,7 +1366,7 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
             list_windows(hidden, sizeof hidden, WIN_MINIMIZED);
             list_windows(closed, sizeof closed, WIN_CLOSED);
             (void)snprintf(line, sizeof line,
-                "minimized: %s; closed: %s (the orb reopens)", hidden, closed);
+                "minimized: %s; closed: %s (the globe reopens)", hidden, closed);
             break;
         }
         showcase_rmgui_paint_text(target, prepare, &g.font, node->rect, node->clip, node->rect.x,
@@ -1421,10 +1411,10 @@ void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgu
         if (lifted)
             anim_lift_close(target, prepare);
     }
-    if (desktop_is_taskbar())
-        taskbar_icon_paint(target, prepare, 0, catalog.start_orb, clip, 0, 0,
-                          desktop_taskbar_hover() == 0, &rs, &shell);
-    else
+    if (!desktop_is_taskbar())
         paint_taskbar(target, prepare, &rs, &shell, clip);
+    taskbar_icon_paint(target, prepare, 0, catalog.start_orb, clip, 0,
+                      desk.pressed_cell == PRESSED_START && desktop_taskbar_hover() == 0,
+                      desktop_taskbar_hover() == 0, &rs, &shell);
     paint_cursor(target, prepare, &shell, clip);
 }

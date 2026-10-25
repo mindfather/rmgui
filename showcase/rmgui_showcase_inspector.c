@@ -36,11 +36,24 @@ static int add_control(rmgui_layout_node_t *node, int parent, unsigned tag_index
     return 0;
 }
 
+static const char *field_caption(const rmgui_style_field_t *row)
+{
+    const char *name = rmgui_style_field_name(row);
+    if ((rmgui_style_section_t)row->section == RMGUI_STYLE_SECTION_DESKTOP &&
+        strncmp(name, "start-orb-palette-", sizeof "start-orb-palette-" - 1u) == 0) {
+        static const char *const captions[] = {
+            "tray-fallback-palette-1", "tray-fallback-palette-2", "tray-fallback-palette-3"};
+        size_t digit = sizeof "start-orb-palette-" - 1u;
+        if (name[digit] >= '1' && name[digit] <= '3')
+            return captions[name[digit] - '1'];
+    }
+    return name;
+}
+
 /*
  * One schema row, one control row. The row's shape comes from the field's
  * kind: a metric gets a track plus single-unit steps, a colour gets one track
- * per RGBA channel, and text styles and spring presets cycle their three names. Nothing
- * in here names a field.
+ * per RGBA channel, and text styles and spring presets cycle their three names.
  *
  * The row spaces its two children apart (RMGUI_LAYOUT_MAIN_ALIGN_SPACE_BETWEEN):
  * the label at the left, the controls at the right in a box VAR_CONTROLS_W
@@ -66,6 +79,7 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
     int channel;
     int box;
     const char *name = SHOW(rmgui_style_field_name)(row);
+    const char *caption = field_caption(row);
 
     memset(var, 0, sizeof *var);
     var->kind = var_kind_of(row);
@@ -78,7 +92,7 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
     var->live = style == NULL ? 1 : field_moves_a_pixel(style, row);
     var->consumer = var->live ? "" : consumer_of(row);
     (void)snprintf(var->field, sizeof var->field, "%s%s",
-                   var->live ? "" : "* ", name);
+                   var->live ? "" : "* ", caption);
     g.variable_rows[slot] = row;
 
     node_init(node, node_id(TAG_VAR_ROW, (unsigned)slot), RMGUI_LAYOUT_NODE_KIND_HBOX);
@@ -91,11 +105,11 @@ static int add_variable_row(rmgui_layout_node_t *node, int parent, int slot,
     g.variable_nodes[slot] = line_index;
 
     if (var->live) {
-        if (add_label((int)line_index, name, -1, 0, dpx(VAR_ROW_H),
+        if (add_label((int)line_index, caption, -1, 0, dpx(VAR_ROW_H),
                       &label_index) != 0)
             return -1;
     } else {
-        const char *text = text_slot(&label_slot, "* %s", name);
+        const char *text = text_slot(&label_slot, "* %s", caption);
         if (add_label((int)line_index, text, label_slot, 1, dpx(VAR_ROW_H),
                       &label_index) != 0)
             return -1;
@@ -236,7 +250,7 @@ static int inspector_min_w(rmgui_layout_node_t *node, size_t column_index)
 static int row_min_w(const rmgui_style_field_t *row)
 {
     char label[RMGUI_SHOWCASE_LINE_CAP];
-    (void)snprintf(label, sizeof label, "* %s", rmgui_style_field_name(row));
+    (void)snprintf(label, sizeof label, "* %s", field_caption(row));
     return rmgui_font_measure(&g.font, label, strlen(label), body_px()) + dpx(VAR_GAP) +
            dpx(VAR_CONTROLS_W);
 }

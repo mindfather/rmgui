@@ -14,7 +14,7 @@ if [ "${1:-}" = --fix ]; then
     baseline=${3:-/tmp/CelMesh}
     mkdir -p "$out"
     "$runner" --fix-dump "$out" "$baseline" > "$out/measurements.csv"
-    for icon in start bell; do
+    for icon in bell; do
         for size in 48 64 256; do
             test -s "$out/before_${icon}_${size}_rest.png"
         done

@@ -1,5 +1,5 @@
 /* mesh_load.c — bounded GLB parsing with transactional model ownership. */
-#include "mesh.h"
+#include "mesh_large.h"
 #include "image.h"
 
 #include <float.h>
@@ -35,7 +35,8 @@ typedef struct {
     unsigned components, component, view;
 } mesh_accessor;
 typedef struct {
-    rmgui_mesh_model_t model;
+    rmgui_mesh_large_model_t model;
+    int large;
     char json[JSON_BYTES + 1];
     json_token tokens[JSON_TOKENS];
     unsigned token_count;
@@ -324,7 +325,8 @@ static int uint_value(mesh_reader *r, unsigned id, size_t *out)
 {
     if (!kind(r, id, J_NUMBER)) return 0;
     double value = r->tokens[id].number;
-    if (value < 0 || value > RMGUI_MESH_MAX_BYTES || floor(value) != value)
+    if (value < 0 || value > (r->large ? RMGUI_MESH_LARGE_MAX_BYTES : RMGUI_MESH_MAX_BYTES) ||
+        floor(value) != value)
         return refuse(r, RMGUI_MESH_INVALID);
     *out = (size_t)value;
     return 1;
@@ -507,7 +509,8 @@ static int accessor_bounds(mesh_reader *r, unsigned object, mesh_accessor *a)
         !uint_member(r, object, "byteOffset", 0, &offset) ||
         !uint_value(r, member(r, object, "componentType"), &component) ||
         !uint_value(r, member(r, object, "count"), &a->count)) return 0;
-    if (component != 5123 && component != 5126) return refuse(r, RMGUI_MESH_UNSUPPORTED);
+    if (component != 5123 && component != 5126 && !(r->large && component == 5125))
+        return refuse(r, RMGUI_MESH_UNSUPPORTED);
     a->component = (unsigned)component;
     unsigned type = member(r, object, "type");
     if (text(r, type, "SCALAR")) a->components = 1;
@@ -515,7 +518,8 @@ static int accessor_bounds(mesh_reader *r, unsigned object, mesh_accessor *a)
     else if (text(r, type, "VEC3")) a->components = 3;
     else if (text(r, type, "VEC4")) a->components = 4;
     else return refuse(r, RMGUI_MESH_UNSUPPORTED);
-    if (component == 5123 && a->components != 1) return refuse(r, RMGUI_MESH_UNSUPPORTED);
+    if ((component == 5123 || component == 5125) && a->components != 1)
+        return refuse(r, RMGUI_MESH_UNSUPPORTED);
     unsigned norm = member(r, object, "normalized");
     if (norm && r->tokens[norm].kind != J_FALSE) {
         if (r->tokens[norm].kind != J_TRUE) return refuse(r, RMGUI_MESH_INVALID);
@@ -534,10 +538,13 @@ static int accessor_bounds(mesh_reader *r, unsigned object, mesh_accessor *a)
         unsigned id = member(r, object, bound ? "max" : "min");
         float values[4];
         if (id && !floats(r, id, values, a->components)) return 0;
-        if (id && component == 5123)
-            for (unsigned k = 0; k < a->components; ++k)
-                if (values[k] < 0 || values[k] > 65535 || floorf(values[k]) != values[k])
+        if (id && (component == 5123 || component == 5125))
+            for (unsigned k = 0; k < a->components; ++k) {
+                double value = r->tokens[element(r, id, k)].number;
+                double maximum = component == 5123 ? 65535.0 : 4294967295.0;
+                if (value < 0 || value > maximum || floor(value) != value)
                     return refuse(r, RMGUI_MESH_INVALID);
+            }
     }
     unsigned lo = member(r, object, "min"), hi = member(r, object, "max");
     if (lo && hi)
@@ -562,7 +569,7 @@ static int accessor_floats(mesh_reader *r, const mesh_accessor *a, size_t index,
 static unsigned accessor_index(const mesh_reader *r, const mesh_accessor *a, size_t index)
 {
     const uint8_t *p = r->bin + a->offset + index * a->stride;
-    return (unsigned)p[0] | (unsigned)p[1] << 8;
+    return a->component == 5125 ? little32(p) : (unsigned)p[0] | (unsigned)p[1] << 8;
 }
 
 static int read_accessors(mesh_reader *r)
@@ -719,9 +726,20 @@ static int read_atlas(mesh_reader *r)
             !uint_member(r, object, "minFilter", 9728, &min) ||
             !uint_member(r, object, "wrapS", 10497, &s) ||
             !uint_member(r, object, "wrapT", 10497, &t)) return 0;
-        if (mag != 9728 || (min != 9728 && min != 9984) ||
-            s != 33071 || t != 33071)
-            return refuse(r, RMGUI_MESH_UNSUPPORTED);
+        if (!r->large) {
+            if (mag != 9728 || (min != 9728 && min != 9984) ||
+                s != 33071 || t != 33071)
+                return refuse(r, RMGUI_MESH_UNSUPPORTED);
+        } else {
+            if ((mag != 9728 && mag != 9729) ||
+                (min != 9728 && min != 9729 && min != 9984 && min != 9985 &&
+                 min != 9986 && min != 9987) ||
+                (s != 33071 && s != 10497) || (t != 33071 && t != 10497))
+                return refuse(r, RMGUI_MESH_UNSUPPORTED);
+            r->model.atlas_repeat_u = s == 10497;
+            r->model.atlas_repeat_v = t == 10497;
+            r->model.atlas_linear = mag == 9729;
+        }
     }
     unsigned image = element(r, images, 0), view;
     if (!kind(r, image, J_OBJECT)) return 0;
@@ -761,8 +779,19 @@ static int primitive_vertices(mesh_reader *r, rmgui_mesh_primitive_t *p,
                               const mesh_accessor *uv, const mesh_accessor *indices, size_t count)
 {
     size_t vertices = normal ? position->count : count;
-    if (vertices > RMGUI_MESH_MAX_VERTICES - r->model.vertex_count)
+    size_t limit = r->large ? RMGUI_MESH_LARGE_MAX_VERTICES : RMGUI_MESH_MAX_VERTICES;
+    if (vertices > limit - r->model.vertex_count)
         return refuse(r, RMGUI_MESH_LIMIT);
+    size_t vertex_count = r->model.vertex_count + vertices;
+    size_t index_count = r->model.index_count + count;
+    rmgui_mesh_vertex_t *new_vertices = realloc(r->model.vertices,
+                                               vertex_count * sizeof *new_vertices);
+    if (!new_vertices) return refuse(r, RMGUI_MESH_MEMORY);
+    r->model.vertices = new_vertices;
+    uint32_t *new_indices = realloc(r->model.indices, index_count * sizeof *new_indices);
+    if (!new_indices) return refuse(r, RMGUI_MESH_MEMORY);
+    r->model.indices = new_indices;
+    memset(new_vertices + r->model.vertex_count, 0, vertices * sizeof *new_vertices);
     p->first_vertex = r->model.vertex_count;
     p->vertex_count = (uint32_t)vertices;
     p->first_index = r->model.index_count;
@@ -770,7 +799,7 @@ static int primitive_vertices(mesh_reader *r, rmgui_mesh_primitive_t *p,
     for (size_t i = 0; i < count; ++i) {
         unsigned index = indices ? accessor_index(r, indices, i) : (unsigned)i;
         if (index >= position->count) return refuse(r, RMGUI_MESH_INVALID);
-        r->model.indices[p->first_index + i] = (uint16_t)(p->first_vertex + (normal ? index : i));
+        r->model.indices[p->first_index + i] = (uint32_t)(p->first_vertex + (normal ? index : i));
     }
     for (size_t i = 0; i < vertices; ++i) {
         size_t index = normal ? i : (indices ? accessor_index(r, indices, i) : i);
@@ -826,14 +855,16 @@ static int read_primitive(mesh_reader *r, unsigned object, unsigned mesh)
     if (index_id) {
         if (!reference(r, index_id, r->accessor_count, &index)) return 0;
         indices = &r->accessors[index];
-        if (indices->component != 5123 || indices->components != 1)
+        if ((indices->component != 5123 && !(r->large && indices->component == 5125)) ||
+            indices->components != 1)
             return refuse(r, RMGUI_MESH_UNSUPPORTED);
         const mesh_view *v = &r->views[indices->view];
         if (v->stride || (v->target && v->target != 34963)) return refuse(r, RMGUI_MESH_INVALID);
     }
     size_t count = indices ? indices->count : position->count;
     if (count % 3) return refuse(r, RMGUI_MESH_INVALID);
-    if (count / 3 > RMGUI_MESH_MAX_TRIANGLES - r->model.triangle_count)
+    size_t triangle_limit = r->large ? RMGUI_MESH_LARGE_MAX_TRIANGLES : RMGUI_MESH_MAX_TRIANGLES;
+    if (count / 3 > triangle_limit - r->model.triangle_count)
         return refuse(r, RMGUI_MESH_LIMIT);
     rmgui_mesh_primitive_t *p = &r->model.primitives[r->model.primitive_count];
     p->mesh = (int)mesh;
@@ -946,7 +977,7 @@ static int read_nodes(mesh_reader *r)
 
 static int badge_layout(mesh_reader *r)
 {
-    const rmgui_mesh_model_t *model = &r->model;
+    const rmgui_mesh_large_model_t *model = &r->model;
     for (uint32_t node = 0; node < model->node_count; ++node) {
         const rmgui_mesh_node_t *digit = &model->nodes[node];
         if (strcmp(digit->name, "BadgeDigitOnes") != 0 &&
@@ -1062,17 +1093,20 @@ static int read_animation(mesh_reader *r)
     return 1;
 }
 
-static rmgui_mesh_result_t parse_model(const uint8_t *bytes, size_t length, mesh_reader **out)
+static rmgui_mesh_result_t parse_model(const uint8_t *bytes, size_t length, int large,
+                                      mesh_reader **out)
 {
     if (!bytes) return RMGUI_MESH_ARGUMENT;
-    if (length > RMGUI_MESH_MAX_BYTES) return RMGUI_MESH_LIMIT;
+    if (length > (large ? RMGUI_MESH_LARGE_MAX_BYTES : RMGUI_MESH_MAX_BYTES))
+        return RMGUI_MESH_LIMIT;
     mesh_reader *r = calloc(1, sizeof *r);
     if (!r) return RMGUI_MESH_MEMORY;
+    r->large = large;
     if (!glb_chunks(r, bytes, length) || !read_views(r) || !read_accessors(r) ||
         !read_materials(r) || !read_meshes(r) || !read_nodes(r) || !badge_layout(r) ||
         !read_animation(r) || !read_atlas(r)) {
         rmgui_mesh_result_t error = r->error;
-        rmgui_fb_free(&r->model.atlas);
+        rmgui_mesh_large_release(&r->model);
         free(r);
         return error;
     }
@@ -1086,9 +1120,9 @@ rmgui_mesh_result_t rmgui_mesh_measure(const uint8_t *bytes, size_t length, size
 {
     if (!model_bytes) return RMGUI_MESH_ARGUMENT;
     mesh_reader *r;
-    rmgui_mesh_result_t result = parse_model(bytes, length, &r);
+    rmgui_mesh_result_t result = parse_model(bytes, length, 0, &r);
     if (result != RMGUI_MESH_OK) return result;
-    rmgui_fb_free(&r->model.atlas);
+    rmgui_mesh_large_release(&r->model);
     free(r);
     *model_bytes = sizeof(rmgui_mesh_model_t);
     return RMGUI_MESH_OK;
@@ -1102,9 +1136,30 @@ rmgui_mesh_result_t rmgui_mesh_load(rmgui_mesh_model_t *out, size_t storage_size
     if (!out || !bytes) return RMGUI_MESH_ARGUMENT;
     if (storage_size < sizeof *out) return RMGUI_MESH_STORAGE;
     mesh_reader *r;
-    rmgui_mesh_result_t result = parse_model(bytes, length, &r);
+    rmgui_mesh_result_t result = parse_model(bytes, length, 0, &r);
     if (result != RMGUI_MESH_OK) return result;
-    memcpy(out, &r->model, sizeof *out);
+    rmgui_mesh_model_t *model = out;
+    memset(model, 0, sizeof *model);
+    model->node_count = r->model.node_count;
+    model->mesh_count = r->model.mesh_count;
+    model->primitive_count = r->model.primitive_count;
+    model->material_count = r->model.material_count;
+    model->vertex_count = r->model.vertex_count;
+    model->index_count = r->model.index_count;
+    model->triangle_count = r->model.triangle_count;
+    model->draw_count = r->model.draw_count;
+    model->channel_count = r->model.channel_count;
+    model->duration = r->model.duration;
+    memcpy(model->vertices, r->model.vertices, model->vertex_count * sizeof model->vertices[0]);
+    for (uint32_t i = 0; i < model->index_count; ++i)
+        model->indices[i] = (uint16_t)r->model.indices[i];
+    memcpy(model->primitives, r->model.primitives, sizeof model->primitives);
+    memcpy(model->materials, r->model.materials, sizeof model->materials);
+    memcpy(model->nodes, r->model.nodes, sizeof model->nodes);
+    memcpy(model->channels, r->model.channels, sizeof model->channels);
+    model->atlas = r->model.atlas;
+    memset(&r->model.atlas, 0, sizeof r->model.atlas);
+    rmgui_mesh_large_release(&r->model);
     free(r);
     return RMGUI_MESH_OK;
 }
@@ -1114,6 +1169,40 @@ rmgui_mesh_result_t rmgui_mesh_load(rmgui_mesh_model_t *out, size_t storage_size
 void rmgui_mesh_release(rmgui_mesh_model_t *model)
 {
     if (!model) return;
+    rmgui_fb_free(&model->atlas);
+    memset(model, 0, sizeof *model);
+}
+
+rmgui_mesh_result_t rmgui_mesh_large_measure(const uint8_t *bytes, size_t length,
+                                            size_t *model_bytes)
+{
+    if (!model_bytes) return RMGUI_MESH_ARGUMENT;
+    mesh_reader *r;
+    rmgui_mesh_result_t result = parse_model(bytes, length, 1, &r);
+    if (result != RMGUI_MESH_OK) return result;
+    rmgui_mesh_large_release(&r->model);
+    free(r);
+    *model_bytes = sizeof(rmgui_mesh_large_model_t);
+    return RMGUI_MESH_OK;
+}
+
+rmgui_mesh_result_t rmgui_mesh_large_load(rmgui_mesh_large_model_t *out,
+                                         const uint8_t *bytes, size_t length)
+{
+    if (!out || !bytes) return RMGUI_MESH_ARGUMENT;
+    mesh_reader *r;
+    rmgui_mesh_result_t result = parse_model(bytes, length, 1, &r);
+    if (result != RMGUI_MESH_OK) return result;
+    memcpy(out, &r->model, sizeof *out);
+    free(r);
+    return RMGUI_MESH_OK;
+}
+
+void rmgui_mesh_large_release(rmgui_mesh_large_model_t *model)
+{
+    if (!model) return;
+    free(model->vertices);
+    free(model->indices);
     rmgui_fb_free(&model->atlas);
     memset(model, 0, sizeof *model);
 }

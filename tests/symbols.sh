@@ -15,6 +15,17 @@ archive=$2
 listing=$($nm -g --defined-only "$archive")
 defined=$(printf '%s\n' "$listing" | awk 'NF == 3 && $2 ~ /^[A-Z]$/ { print $3 }' | sort -u)
 [ -n "$defined" ] || { echo "symbols: FAIL $archive defines no global symbol" >&2; exit 1; }
+for symbol in rmgui_mesh_large_measure rmgui_mesh_large_load \
+    rmgui_mesh_large_release rmgui_mesh_large_instance_init \
+    rmgui_mesh_large_node_find rmgui_mesh_large_sample \
+    rmgui_mesh_large_visible rmgui_mesh_large_badge \
+    rmgui_mesh_large_scratch_size rmgui_mesh_large_paint \
+    rmgui_gpu_mesh_large_create rmgui_gpu_mesh_large_draw; do
+    if ! printf '%s\n' "$defined" | grep -Fx "$symbol" >/dev/null; then
+        printf 'symbols: FAIL missing large-mesh export %s\n' "$symbol" >&2
+        exit 1
+    fi
+done
 sokol_defined=$(printf '%s\n' "$defined" | awk '/^(sg_|_sg_|sapp_|stm_)/')
 if [ -n "$sokol_defined" ]; then
     printf 'symbols: FAIL host-owned Sokol global %s\n' $sokol_defined >&2

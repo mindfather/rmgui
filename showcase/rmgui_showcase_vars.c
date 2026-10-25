@@ -57,6 +57,15 @@ size_t group_fields(int page, int group,
             SHOW(rmgui_style_schema_section_fields)(sections[i], &count);
         size_t j;
         for (j = 0; j < count; ++j) {
+            if (sections[i] == RMGUI_STYLE_SECTION_DESKTOP) {
+                const char *name = rmgui_style_field_name(&rows[j]);
+                const char *prefix = "start-orb-palette-";
+                size_t length = strlen(prefix);
+                if (strncmp(name, prefix, length) == 0 &&
+                    (PAGES[page].hooks == &TASKBAR_PAGE ||
+                     name[length] < '1' || name[length] > '3'))
+                    continue;
+            }
             if (out != NULL && total < cap)
                 out[total] = &rows[j];
             ++total;

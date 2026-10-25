@@ -4,6 +4,7 @@
 
 #include "gpu_sokol.h"
 #include "mesh_paint.h"
+#include "mesh_large_paint.h"
 
 /* One immutable model's GPU geometry, atlas and target-specific pipelines.
  * The model is borrowed and must remain live and immutable until destruction.
@@ -18,6 +19,13 @@ typedef struct rmgui_gpu_mesh rmgui_gpu_mesh_t;
 rmgui_gpu_result_t rmgui_gpu_mesh_create(rmgui_gpu_mesh_t **out,
                                          const rmgui_gpu_desc_t *desc,
                                          const rmgui_mesh_model_t *model);
+
+/* Upload a large model with uint32 indices and its declared base-level atlas
+ * filter/wrap modes. RGB is sRGB-decoded before bilinear filtering. Same
+ * ownership, target, state and transactional output contract as mesh_create. */
+rmgui_gpu_result_t rmgui_gpu_mesh_large_create(rmgui_gpu_mesh_t **out,
+                                               const rmgui_gpu_desc_t *desc,
+                                               const rmgui_mesh_large_model_t *model);
 
 /* Release outside all passes, before sg_shutdown; NULL is safe. */
 void rmgui_gpu_mesh_destroy(rmgui_gpu_mesh_t *g);
@@ -48,6 +56,15 @@ rmgui_gpu_result_t rmgui_gpu_mesh_draw(rmgui_gpu_mesh_t *g,
                                        rmgui_rect_t dst, rmgui_rect_t clip,
                                        const rmgui_mesh_camera_t *camera,
                                        const rmgui_mesh_style_t *style);
+
+/* Draw a large pose using per-primitive UV offsets. Same preflight, pixel and
+ * host-pass contract as mesh_draw; use the shared begin/end/destroy lifecycle.
+ * No allocation or geometry/atlas upload. */
+rmgui_gpu_result_t rmgui_gpu_mesh_large_draw(rmgui_gpu_mesh_t *g,
+                                             const rmgui_mesh_large_instance_t *instance,
+                                             rmgui_rect_t dst, rmgui_rect_t clip,
+                                             const rmgui_mesh_camera_t *camera,
+                                             const rmgui_mesh_style_t *style);
 
 /* End without ending the host pass, restoring state or committing. */
 void rmgui_gpu_mesh_end(rmgui_gpu_mesh_t *g);

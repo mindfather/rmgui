@@ -1,4 +1,6 @@
 #include "mesh_paint.h"
+#include "mesh_large_paint.h"
+#include "mesh_render.h"
 
 #include <float.h>
 #include <limits.h>
@@ -25,6 +27,10 @@ typedef struct {
 } paint_draw_t;
 
 typedef struct {
+    float xy[2], depth;
+} paint_position_t;
+
+typedef struct {
     float xy[2], depth, normal[3], uv[2];
 } paint_vertex_t;
 
@@ -35,8 +41,11 @@ typedef struct {
 } paint_triangle_t;
 
 typedef struct {
-    const rmgui_mesh_model_t *model;
-    const rmgui_mesh_instance_t *instance;
+    const rmgui_mesh_render_model_t *model;
+    const rmgui_mesh_render_instance_t *instance;
+    paint_position_t *projected;
+    uint8_t *projected_valid;
+    int projected_node;
     const rmgui_mesh_camera_t *camera;
     const rmgui_mesh_style_t *style;
     paint_sample_t *samples;
@@ -264,6 +273,43 @@ static int paint_normal_matrix(const float world[16], float out[9])
     return paint_finite(out, 9);
 }
 
+static int paint_project_position(const paint_context_t *context, int node,
+                                  uint32_t index, paint_position_t *out)
+{
+    const float *position = context->model->vertices[index].position;
+    const float *world = context->instance->world[node];
+    float relative[3];
+    for (int i = 0; i < 3; ++i)
+        relative[i] = world[i] * position[0] + world[4 + i] * position[1] +
+                      world[8 + i] * position[2] + world[12 + i] -
+                      context->camera->position[i];
+    if (!paint_finite(relative, 3))
+        return 0;
+    out->depth = paint_dot(relative, context->forward);
+    out->xy[0] = (float)context->width * 0.5f +
+                 paint_dot(relative, context->right) * context->projection;
+    out->xy[1] = (float)context->height * 0.5f -
+                 paint_dot(relative, context->up) * context->projection;
+    return isfinite(out->depth) && out->depth > 0.0f && paint_finite(out->xy, 2);
+}
+
+static int paint_attributes(const paint_context_t *context, int node, int primitive,
+                             uint32_t index, paint_vertex_t *out)
+{
+    const rmgui_mesh_vertex_t *vertex = &context->model->vertices[index];
+    const float *normal = context->normal_matrix[node];
+    for (int i = 0; i < 3; ++i)
+        out->normal[i] = normal[i] * vertex->normal[0] +
+                         normal[3 + i] * vertex->normal[1] +
+                         normal[6 + i] * vertex->normal[2];
+    if (!paint_finite(out->normal, 3) ||
+        (out->normal[0] == 0.0f && out->normal[1] == 0.0f && out->normal[2] == 0.0f))
+        return 0;
+    for (int axis = 0; axis < 2; ++axis)
+        out->uv[axis] = vertex->uv[axis] + context->instance->uv_offset[primitive][axis];
+    return 1;
+}
+
 static int paint_project(const paint_context_t *context, int node,
                          uint32_t index, paint_vertex_t *out)
 {
@@ -280,18 +326,16 @@ static int paint_project(const paint_context_t *context, int node,
                          normal[3 + i] * vertex->normal[1] +
                          normal[6 + i] * vertex->normal[2];
     }
-    if (!paint_finite(relative, 3) || !paint_finite(out->normal, 3))
-        return 0;
-    float check[3];
-    memcpy(check, out->normal, sizeof check);
-    if (!paint_normalize(check))
+    if (!paint_finite(relative, 3) || !paint_finite(out->normal, 3) ||
+        (out->normal[0] == 0.0f && out->normal[1] == 0.0f && out->normal[2] == 0.0f))
         return 0;
     out->depth = paint_dot(relative, context->forward);
     out->xy[0] = (float)context->width * 0.5f +
                  paint_dot(relative, context->right) * context->projection;
     out->xy[1] = (float)context->height * 0.5f -
                  paint_dot(relative, context->up) * context->projection;
-    memcpy(out->uv, context->instance->uv[index], sizeof out->uv);
+    memcpy(out->uv, context->instance->uv ? context->instance->uv[index] :
+           vertex->uv, sizeof out->uv);
     return isfinite(out->depth) && out->depth > 0.0f &&
            paint_finite(out->xy, 2);
 }
@@ -305,24 +349,50 @@ static const rmgui_mesh_material_t *paint_material(
 
 static rmgui_mesh_result_t paint_model_valid(paint_context_t *context)
 {
-    const rmgui_mesh_model_t *model = context->model;
+    const rmgui_mesh_render_model_t *model = context->model;
+    uint32_t vertex_limit = model->large ? RMGUI_MESH_LARGE_MAX_VERTICES : RMGUI_MESH_MAX_VERTICES;
+    uint32_t triangle_limit = model->large ? RMGUI_MESH_LARGE_MAX_TRIANGLES : RMGUI_MESH_MAX_TRIANGLES;
     if (model->node_count > RMGUI_MESH_MAX_NODES ||
         model->mesh_count > RMGUI_MESH_MAX_PRIMITIVES ||
         model->primitive_count > RMGUI_MESH_MAX_PRIMITIVES ||
         model->material_count > RMGUI_MESH_MAX_MATERIALS ||
-        model->vertex_count > RMGUI_MESH_MAX_VERTICES ||
-        model->index_count > RMGUI_MESH_MAX_TRIANGLES * 3 ||
-        model->triangle_count > RMGUI_MESH_MAX_TRIANGLES ||
+        model->vertex_count > vertex_limit ||
+        model->index_count > triangle_limit * 3 ||
+        model->triangle_count > triangle_limit ||
         model->draw_count > PAINT_MAX_DRAWS ||
         model->channel_count > RMGUI_MESH_MAX_CHANNELS)
         return RMGUI_MESH_LIMIT;
+    if ((model->vertex_count && !model->vertices) ||
+        (model->index_count && !(model->large ? (const void *)model->indices32 :
+                                             (const void *)model->indices16)))
+        return RMGUI_MESH_INVALID;
+    if (model->large) {
+        for (uint32_t p = 0; p < model->primitive_count; ++p) {
+            const float *offset = context->instance->uv_offset[p];
+            if (!paint_finite(offset, 2))
+                return RMGUI_MESH_INVALID;
+            if (offset[0] == 0.0f && offset[1] == 0.0f)
+                continue;
+            const rmgui_mesh_primitive_t *primitive = &model->primitives[p];
+            for (uint32_t j = 0; j < primitive->vertex_count; ++j)
+                for (int axis = 0; axis < 2; ++axis)
+                    if (!isfinite(model->vertices[primitive->first_vertex + j].uv[axis] +
+                                  offset[axis]))
+                        return RMGUI_MESH_INVALID;
+        }
+        for (uint32_t node = 0; node < model->node_count; ++node)
+            if (!paint_normal_matrix(context->instance->world[node],
+                                     context->normal_matrix[node]))
+                return RMGUI_MESH_INVALID;
+        return RMGUI_MESH_OK;
+    }
     for (uint32_t i = 0; i < model->vertex_count; ++i) {
         const rmgui_mesh_vertex_t *vertex = &model->vertices[i];
-        float normal[3];
-        memcpy(normal, vertex->normal, sizeof normal);
         if (!paint_finite(vertex->position, 3) ||
-            !paint_normalize(normal) || !paint_finite(vertex->uv, 2) ||
-            !paint_finite(context->instance->uv[i], 2))
+            !paint_finite(vertex->normal, 3) ||
+            (vertex->normal[0] == 0.0f && vertex->normal[1] == 0.0f && vertex->normal[2] == 0.0f) ||
+            !paint_finite(vertex->uv, 2) ||
+            (context->instance->uv && !paint_finite(context->instance->uv[i], 2)))
             return RMGUI_MESH_INVALID;
     }
     for (uint32_t i = 0; i < model->material_count; ++i) {
@@ -351,13 +421,13 @@ static rmgui_mesh_result_t paint_model_valid(paint_context_t *context)
             return RMGUI_MESH_INVALID;
         triangles += primitive->index_count / 3;
         for (uint32_t j = 0; j < primitive->index_count; ++j) {
-            uint32_t index = model->indices[primitive->first_index + j];
+            uint32_t index = rmgui_mesh_render_index(model, primitive->first_index + j);
             if (index < primitive->first_vertex ||
                 index - primitive->first_vertex >= primitive->vertex_count)
                 return RMGUI_MESH_INVALID;
         }
     }
-    if (triangles > RMGUI_MESH_MAX_TRIANGLES)
+    if (triangles > triangle_limit)
         return RMGUI_MESH_LIMIT;
     for (uint32_t i = 0; i < model->node_count; ++i) {
         const rmgui_mesh_node_t *node = &model->nodes[i];
@@ -391,22 +461,52 @@ static int paint_node_visible(const paint_context_t *context, int node)
     return 1;
 }
 
+static int paint_prepare_node(paint_context_t *context, int node)
+{
+    if (!context->projected || context->projected_node == node ||
+        context->model->nodes[node].mesh < 0)
+        return 1;
+    const rmgui_mesh_render_model_t *model = context->model;
+    memset(context->projected_valid, 0, model->vertex_count);
+    for (uint32_t p = 0; p < model->primitive_count; ++p) {
+        const rmgui_mesh_primitive_t *primitive = &model->primitives[p];
+        if (primitive->mesh != model->nodes[node].mesh)
+            continue;
+        for (uint32_t j = 0; j < primitive->index_count; ++j) {
+            uint32_t index = rmgui_mesh_render_index(model, primitive->first_index + j);
+            if (!context->projected_valid[index]) {
+                if (!paint_project_position(context, node, index, &context->projected[index]))
+                    return 0;
+                context->projected_valid[index] = 1;
+            }
+        }
+    }
+    context->projected_node = node;
+    return 1;
+}
+
 static int paint_collect_draws(paint_context_t *context)
 {
-    const rmgui_mesh_model_t *model = context->model;
+    const rmgui_mesh_render_model_t *model = context->model;
     context->draw_count = 0;
     for (uint32_t node = 0; node < model->node_count; ++node) {
+        if (!paint_prepare_node(context, (int)node))
+            return 0;
         int visible = paint_node_visible(context, (int)node);
         for (uint32_t p = 0; p < model->primitive_count; ++p) {
             const rmgui_mesh_primitive_t *primitive = &model->primitives[p];
             if (primitive->mesh != model->nodes[node].mesh)
                 continue;
             float depth = 0.0f;
-            for (uint32_t v = 0; v < primitive->index_count; ++v) {
+            int needs_mean = !model->large || paint_material(context, (int)p)->blend;
+            for (uint32_t v = 0; needs_mean && v < primitive->index_count; ++v) {
                 paint_vertex_t vertex;
-                uint32_t index = model->indices[primitive->first_index + v];
-                if (!paint_project(context, (int)node, index, &vertex))
+                uint32_t index = rmgui_mesh_render_index(model, primitive->first_index + v);
+                if (context->projected) {
+                    vertex.depth = context->projected[index].depth;
+                } else if (!paint_project(context, (int)node, index, &vertex)) {
                     return 0;
+                }
                 depth += vertex.depth / (float)primitive->index_count;
             }
             if (!isfinite(depth))
@@ -429,23 +529,93 @@ static float paint_edge(const paint_vertex_t *a, const paint_vertex_t *b,
            (b->xy[1] - a->xy[1]) * (x - a->xy[0]);
 }
 
+static int paint_top_left(const paint_vertex_t *a, const paint_vertex_t *b)
+{
+    float dy = b->xy[1] - a->xy[1];
+    return dy < 0.0f || (dy == 0.0f && b->xy[0] > a->xy[0]);
+}
+
+static int paint_triangle_has_sample(const paint_triangle_t *triangle)
+{
+    const paint_vertex_t *v = triangle->vertex;
+    int inclusive[3] = {paint_top_left(&v[1], &v[2]),
+                        paint_top_left(&v[2], &v[0]),
+                        paint_top_left(&v[0], &v[1])};
+    for (int y = triangle->y0; y <= triangle->y1; ++y) {
+        for (int x = triangle->x0; x <= triangle->x1; ++x) {
+            float px = (float)x + 0.5f, py = (float)y + 0.5f;
+            float edge[3] = {paint_edge(&v[1], &v[2], px, py),
+                             paint_edge(&v[2], &v[0], px, py),
+                             paint_edge(&v[0], &v[1], px, py)};
+            if ((edge[0] > 0.0f || (edge[0] == 0.0f && inclusive[0])) &&
+                (edge[1] > 0.0f || (edge[1] == 0.0f && inclusive[1])) &&
+                (edge[2] > 0.0f || (edge[2] == 0.0f && inclusive[2])))
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static int paint_finite_bounds(const paint_context_t *context,
+                                paint_triangle_t *triangle)
+{
+    const paint_vertex_t *v = triangle->vertex;
+    float xmin = v[0].xy[0], xmax = xmin;
+    float ymin = v[0].xy[1], ymax = ymin;
+    for (int i = 1; i < 3; ++i) {
+        if (v[i].xy[0] < xmin) xmin = v[i].xy[0];
+        if (v[i].xy[0] > xmax) xmax = v[i].xy[0];
+        if (v[i].xy[1] < ymin) ymin = v[i].xy[1];
+        if (v[i].xy[1] > ymax) ymax = v[i].xy[1];
+    }
+    if (xmax < 0.5f || ymax < 0.5f || xmin > (float)context->width - 0.5f ||
+        ymin > (float)context->height - 0.5f)
+        return 0;
+    float x0 = xmin - 0.5f, y0 = ymin - 0.5f;
+    float x1 = xmax - 0.5f, y1 = ymax - 0.5f;
+    if (x0 < 0.0f) x0 = 0.0f;
+    if (y0 < 0.0f) y0 = 0.0f;
+    if (x1 > (float)context->width - 1.0f) x1 = (float)context->width - 1.0f;
+    if (y1 > (float)context->height - 1.0f) y1 = (float)context->height - 1.0f;
+    triangle->x0 = (int)x0 + ((float)(int)x0 < x0);
+    triangle->y0 = (int)y0 + ((float)(int)y0 < y0);
+    triangle->x1 = (int)x1;
+    triangle->y1 = (int)y1;
+    return triangle->x0 <= triangle->x1 && triangle->y0 <= triangle->y1;
+}
+
 static int paint_triangle_setup(const paint_context_t *context,
                                 const paint_draw_t *draw, uint32_t first,
                                 paint_triangle_t *triangle)
 {
+    uint32_t indices[3];
     for (int i = 0; i < 3; ++i) {
-        uint32_t index = context->model->indices[first + (uint32_t)i];
-        if (!paint_project(context, draw->node, index, &triangle->vertex[i]))
+        uint32_t index = rmgui_mesh_render_index(context->model, first + (uint32_t)i);
+        indices[i] = index;
+        if (context->projected) {
+            memcpy(triangle->vertex[i].xy, context->projected[index].xy, sizeof(float) * 2);
+            triangle->vertex[i].depth = context->projected[index].depth;
+        } else if (!paint_project(context, draw->node, index, &triangle->vertex[i])) {
             return -1;
+        }
     }
     paint_vertex_t *v = triangle->vertex;
-    float xmin = fminf(v[0].xy[0], fminf(v[1].xy[0], v[2].xy[0]));
-    float xmax = fmaxf(v[0].xy[0], fmaxf(v[1].xy[0], v[2].xy[0]));
-    float ymin = fminf(v[0].xy[1], fminf(v[1].xy[1], v[2].xy[1]));
-    float ymax = fmaxf(v[0].xy[1], fmaxf(v[1].xy[1], v[2].xy[1]));
-    if (xmax < 0.5f || ymax < 0.5f || xmin > (float)context->width - 0.5f ||
-        ymin > (float)context->height - 0.5f)
-        return 0;
+    if (context->projected) {
+        if (!paint_finite_bounds(context, triangle))
+            return 0;
+    } else {
+        float xmin = fminf(v[0].xy[0], fminf(v[1].xy[0], v[2].xy[0]));
+        float xmax = fmaxf(v[0].xy[0], fmaxf(v[1].xy[0], v[2].xy[0]));
+        float ymin = fminf(v[0].xy[1], fminf(v[1].xy[1], v[2].xy[1]));
+        float ymax = fmaxf(v[0].xy[1], fmaxf(v[1].xy[1], v[2].xy[1]));
+        if (xmax < 0.5f || ymax < 0.5f || xmin > (float)context->width - 0.5f ||
+            ymin > (float)context->height - 0.5f)
+            return 0;
+        triangle->x0 = (int)ceilf(fmaxf(xmin - 0.5f, 0.0f));
+        triangle->y0 = (int)ceilf(fmaxf(ymin - 0.5f, 0.0f));
+        triangle->x1 = (int)floorf(fminf(xmax - 0.5f, (float)context->width - 1.0f));
+        triangle->y1 = (int)floorf(fminf(ymax - 0.5f, (float)context->height - 1.0f));
+    }
     float area = paint_edge(&v[0], &v[1], v[2].xy[0], v[2].xy[1]);
     if (!isfinite(area))
         return -1;
@@ -455,9 +625,18 @@ static int paint_triangle_setup(const paint_context_t *context,
     if (triangle->back && !paint_material(context, draw->primitive)->double_sided)
         return 0;
     if (area < 0.0f) {
-        paint_vertex_t temporary = v[1];
-        v[1] = v[2];
-        v[2] = temporary;
+        if (context->projected) {
+            float x = v[1].xy[0], y = v[1].xy[1], depth = v[1].depth;
+            memcpy(v[1].xy, v[2].xy, sizeof v[1].xy);
+            v[1].depth = v[2].depth;
+            v[2].xy[0] = x; v[2].xy[1] = y; v[2].depth = depth;
+            uint32_t index = indices[1];
+            indices[1] = indices[2]; indices[2] = index;
+        } else {
+            paint_vertex_t temporary = v[1];
+            v[1] = v[2];
+            v[2] = temporary;
+        }
         area = -area;
     }
     triangle->area = area;
@@ -470,10 +649,6 @@ static int paint_triangle_setup(const paint_context_t *context,
                          area;
     if (!isfinite(triangle->inverse_area) || !paint_finite(triangle->slope, 2))
         return -1;
-    triangle->x0 = (int)ceilf(fmaxf(xmin - 0.5f, 0.0f));
-    triangle->y0 = (int)ceilf(fmaxf(ymin - 0.5f, 0.0f));
-    triangle->x1 = (int)floorf(fminf(xmax - 0.5f, (float)context->width - 1.0f));
-    triangle->y1 = (int)floorf(fminf(ymax - 0.5f, (float)context->height - 1.0f));
     for (int edge = 0; edge < 3; ++edge) {
         const paint_vertex_t *a = &v[edge];
         const paint_vertex_t *b = &v[(edge + 1) % 3];
@@ -487,30 +662,65 @@ static int paint_triangle_setup(const paint_context_t *context,
                                  (float)triangle->y1 + 0.5f)))
             return -1;
     }
+    if (context->projected) {
+        if (!paint_triangle_has_sample(triangle))
+            return 0;
+        for (int i = 0; i < 3; ++i)
+            if (!paint_attributes(context, draw->node, draw->primitive, indices[i], &v[i]))
+                return -1;
+    }
     return 1;
 }
 
-static int paint_top_left(const paint_vertex_t *a, const paint_vertex_t *b)
+
+static int paint_texel_index(int index, int size, int repeat)
 {
-    float dy = b->xy[1] - a->xy[1];
-    return dy < 0.0f || (dy == 0.0f && b->xy[0] > a->xy[0]);
+    if (repeat) {
+        index %= size;
+        return index < 0 ? index + size : index;
+    }
+    return index < 0 ? 0 : (index >= size ? size - 1 : index);
 }
 
-static void paint_atlas(const paint_context_t *context, float u, float v,
-                         float rgba[4])
+static void paint_texel(const paint_context_t *context, int x, int y, float rgba[4])
 {
-    const rmgui_fb_t *atlas = &context->model->atlas;
-    int x = (int)(paint_clamp(u) * (float)atlas->width);
-    int y = (int)(paint_clamp(v) * (float)atlas->height);
-    if (x >= atlas->width)
-        x = atlas->width - 1;
-    if (y >= atlas->height)
-        y = atlas->height - 1;
+    const rmgui_mesh_render_model_t *model = context->model;
+    const rmgui_fb_t *atlas = &model->atlas;
+    x = paint_texel_index(x, atlas->width, model->atlas_repeat_u);
+    y = paint_texel_index(y, atlas->height, model->atlas_repeat_v);
     const uint8_t *pixel = atlas->pixels +
         ((size_t)y * (size_t)atlas->width + (size_t)x) * 4;
     for (int i = 0; i < 3; ++i)
         rgba[i] = context->srgb[pixel[i]];
     rgba[3] = (float)pixel[3] / 255.0f;
+}
+
+static void paint_atlas(const paint_context_t *context, float u, float v,
+                         float rgba[4])
+{
+    const rmgui_mesh_render_model_t *model = context->model;
+    u = model->atlas_repeat_u ? u - floorf(u) : paint_clamp(u);
+    v = model->atlas_repeat_v ? v - floorf(v) : paint_clamp(v);
+    float x = u * (float)model->atlas.width;
+    float y = v * (float)model->atlas.height;
+    if (!model->atlas_linear) {
+        paint_texel(context, (int)x, (int)y, rgba);
+        return;
+    }
+    x -= 0.5f;
+    y -= 0.5f;
+    int x0 = (int)floorf(x), y0 = (int)floorf(y);
+    float fx = x - (float)x0, fy = y - (float)y0;
+    float taps[4][4];
+    paint_texel(context, x0, y0, taps[0]);
+    paint_texel(context, x0 + 1, y0, taps[1]);
+    paint_texel(context, x0, y0 + 1, taps[2]);
+    paint_texel(context, x0 + 1, y0 + 1, taps[3]);
+    for (int i = 0; i < 4; ++i) {
+        float top = taps[0][i] * (1.0f - fx) + taps[1][i] * fx;
+        float bottom = taps[2][i] * (1.0f - fx) + taps[3][i] * fx;
+        rgba[i] = top * (1.0f - fy) + bottom * fy;
+    }
 }
 
 static void paint_orb(const paint_context_t *context, const float normal[3],
@@ -675,6 +885,8 @@ static int paint_raster_triangle(paint_context_t *context,
 
 static int paint_draw(paint_context_t *context, const paint_draw_t *draw)
 {
+    if (!paint_prepare_node(context, draw->node))
+        return 0;
     const rmgui_mesh_primitive_t *primitive =
         &context->model->primitives[draw->primitive];
     for (uint32_t i = 0; i < primitive->index_count; i += 3) {
@@ -743,7 +955,7 @@ static void paint_mark_edge(paint_context_t *context, paint_sample_t *a,
     int material_a = a->material & ~PAINT_EDGE;
     int material_b = b->material & ~PAINT_EDGE;
     if (material_a != material_b) {
-        const rmgui_mesh_model_t *model = context->model;
+        const rmgui_mesh_render_model_t *model = context->model;
         int decal_a = material_a < (int)model->material_count &&
             model->materials[material_a].textured && model->materials[material_a].blend;
         int decal_b = material_b < (int)model->material_count &&
@@ -990,12 +1202,12 @@ static void paint_present(const paint_context_t *context, rmgui_fb_t *fb,
 }
 
 static rmgui_mesh_result_t paint_storage_valid(
-    rmgui_fb_t *fb, const rmgui_mesh_instance_t *instance,
+    rmgui_fb_t *fb, const rmgui_mesh_render_model_t *model,
+    const rmgui_mesh_render_instance_t *instance,
     const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
     void *scratch, size_t scratch_size, size_t required)
 {
     size_t fb_bytes, atlas_bytes;
-    const rmgui_mesh_model_t *model = instance->model;
     if (!paint_fb_bytes(fb, &fb_bytes) ||
         !paint_fb_bytes(&model->atlas, &atlas_bytes))
         return RMGUI_MESH_ARGUMENT;
@@ -1006,53 +1218,71 @@ static rmgui_mesh_result_t paint_storage_valid(
         return RMGUI_MESH_ARGUMENT;
     if (paint_overlap(scratch, scratch_size, fb, sizeof *fb) ||
         paint_overlap(scratch, scratch_size, fb->pixels, fb_bytes) ||
-        paint_overlap(scratch, scratch_size, model, sizeof *model) ||
-        paint_overlap(scratch, scratch_size, instance, sizeof *instance) ||
+        paint_overlap(scratch, scratch_size, model->owner, model->owner_size) ||
+        paint_overlap(scratch, scratch_size, instance->owner, instance->owner_size) ||
         paint_overlap(scratch, scratch_size, camera, sizeof *camera) ||
         paint_overlap(scratch, scratch_size, style, sizeof *style) ||
         paint_overlap(scratch, scratch_size, model->atlas.pixels, atlas_bytes) ||
-        paint_overlap(fb->pixels, fb_bytes, model, sizeof *model) ||
-        paint_overlap(fb->pixels, fb_bytes, instance, sizeof *instance) ||
+        paint_overlap(fb->pixels, fb_bytes, model->owner, model->owner_size) ||
+        paint_overlap(fb->pixels, fb_bytes, instance->owner, instance->owner_size) ||
         paint_overlap(fb->pixels, fb_bytes, camera, sizeof *camera) ||
         paint_overlap(fb->pixels, fb_bytes, style, sizeof *style) ||
         paint_overlap(fb->pixels, fb_bytes, fb, sizeof *fb) ||
         paint_overlap(fb->pixels, fb_bytes, model->atlas.pixels, atlas_bytes))
         return RMGUI_MESH_ARGUMENT;
+    if (model->large) {
+        size_t vertex_bytes = (size_t)model->vertex_count * sizeof *model->vertices;
+        size_t index_bytes = (size_t)model->index_count * sizeof *model->indices32;
+        if (!paint_range(model->vertices, vertex_bytes) ||
+            !paint_range(model->indices32, index_bytes) ||
+            paint_overlap(scratch, scratch_size, model->vertices, vertex_bytes) ||
+            paint_overlap(scratch, scratch_size, model->indices32, index_bytes) ||
+            paint_overlap(fb->pixels, fb_bytes, model->vertices, vertex_bytes) ||
+            paint_overlap(fb->pixels, fb_bytes, model->indices32, index_bytes))
+            return RMGUI_MESH_ARGUMENT;
+    }
     return RMGUI_MESH_OK;
 }
 
-/* Render a complete validated pose without allocation. Refusal never writes fb;
- * scratch is temporary, aligned, disjoint storage and may change on refusal. */
-static rmgui_mesh_result_t paint(rmgui_fb_t *fb, rmgui_rect_t rect,
-    rmgui_rect_t clip, const rmgui_mesh_instance_t *instance,
+/* Render a validated pose; scratch is temporary and may change on refusal. */
+static rmgui_mesh_result_t paint_scene(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_render_model_t *model,
+    const rmgui_mesh_render_instance_t *instance,
     const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
     void *scratch, size_t scratch_size, int straight)
 {
     if (!paint_range(fb, sizeof *fb) ||
         (uintptr_t)fb % _Alignof(rmgui_fb_t) != 0 ||
-        !paint_range(instance, sizeof *instance) ||
-        (uintptr_t)instance % _Alignof(rmgui_mesh_instance_t) != 0 ||
+        !paint_range(instance->owner, instance->owner_size) ||
         !paint_range(camera, sizeof *camera) ||
         (uintptr_t)camera % _Alignof(rmgui_mesh_camera_t) != 0 ||
         !paint_range(style, sizeof *style) ||
         (uintptr_t)style % _Alignof(rmgui_mesh_style_t) != 0)
         return RMGUI_MESH_ARGUMENT;
-    if (!paint_range(instance->model, sizeof *instance->model) ||
-        (uintptr_t)instance->model % _Alignof(rmgui_mesh_model_t) != 0 ||
-        !paint_style_valid(style))
+    if (!paint_style_valid(style))
         return RMGUI_MESH_ARGUMENT;
     if (rect.w > RMGUI_MESH_MAX_DIMENSION || rect.h > RMGUI_MESH_MAX_DIMENSION)
         return RMGUI_MESH_LIMIT;
-    size_t required = rmgui_mesh_scratch_size(rect.w, rect.h, style->supersample);
+    size_t base = rmgui_mesh_scratch_size(rect.w, rect.h, style->supersample);
+    size_t aligned = (base + _Alignof(paint_position_t) - 1) &
+                     ~(size_t)(_Alignof(paint_position_t) - 1);
+    size_t required = base;
+    if (model->large) {
+        if (model->vertex_count > RMGUI_MESH_LARGE_MAX_VERTICES ||
+            model->index_count > RMGUI_MESH_LARGE_MAX_TRIANGLES * 3)
+            return RMGUI_MESH_LIMIT;
+        required = base ? aligned + (size_t)model->vertex_count *
+                   (sizeof(paint_position_t) + sizeof(uint8_t)) : 0;
+    }
     if (required == 0)
         return RMGUI_MESH_ARGUMENT;
     rmgui_mesh_result_t result = paint_storage_valid(
-        fb, instance, camera, style, scratch, scratch_size, required);
+        fb, model, instance, camera, style, scratch, scratch_size, required);
     if (result != RMGUI_MESH_OK)
         return result;
     paint_context_t context;
     memset(&context, 0, sizeof context);
-    context.model = instance->model;
+    context.model = model;
     context.instance = instance;
     context.camera = camera;
     context.style = style;
@@ -1062,6 +1292,11 @@ static rmgui_mesh_result_t paint(rmgui_fb_t *fb, rmgui_rect_t rect,
     size_t count = (size_t)context.width * (size_t)context.height;
     context.nearest_x = (uint16_t *)((unsigned char *)scratch +
                                     count * sizeof(paint_sample_t));
+    context.projected_node = -1;
+    if (model->large) {
+        context.projected = (paint_position_t *)((unsigned char *)scratch + aligned);
+        context.projected_valid = (uint8_t *)(context.projected + model->vertex_count);
+    }
     if (!paint_camera_setup(&context))
         return RMGUI_MESH_ARGUMENT;
     result = paint_model_valid(&context);
@@ -1080,12 +1315,44 @@ static rmgui_mesh_result_t paint(rmgui_fb_t *fb, rmgui_rect_t rect,
     return RMGUI_MESH_OK;
 }
 
+size_t rmgui_mesh_large_scratch_size(const rmgui_mesh_large_model_t *model,
+                                    int width, int height, int supersample)
+{
+    if (!model || model->vertex_count > RMGUI_MESH_LARGE_MAX_VERTICES)
+        return 0;
+    size_t base = rmgui_mesh_scratch_size(width, height, supersample);
+    if (!base)
+        return 0;
+    size_t aligned = (base + _Alignof(paint_position_t) - 1) &
+                     ~(size_t)(_Alignof(paint_position_t) - 1);
+    return aligned + (size_t)model->vertex_count *
+           (sizeof(paint_position_t) + sizeof(uint8_t));
+}
+
+static rmgui_mesh_result_t paint_legacy(rmgui_fb_t *fb, rmgui_rect_t rect,
+    rmgui_rect_t clip, const rmgui_mesh_instance_t *instance,
+    const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
+    void *scratch, size_t scratch_size, int straight)
+{
+    if (!paint_range(instance, sizeof *instance) ||
+        (uintptr_t)instance % _Alignof(rmgui_mesh_instance_t) ||
+        !paint_range(instance->model, sizeof *instance->model) ||
+        (uintptr_t)instance->model % _Alignof(rmgui_mesh_model_t))
+        return RMGUI_MESH_ARGUMENT;
+    rmgui_mesh_render_model_t model = rmgui_mesh_render_legacy(instance->model);
+    rmgui_mesh_render_instance_t pose = {
+        .world = instance->world, .uv = instance->uv, .visible = instance->visible,
+        .owner = instance, .owner_size = sizeof *instance
+    };
+    return paint_scene(fb, rect, clip, &model, &pose, camera, style, scratch, scratch_size, straight);
+}
+
 rmgui_mesh_result_t rmgui_mesh_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
     rmgui_rect_t clip, const rmgui_mesh_instance_t *instance,
     const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
     void *scratch, size_t scratch_size)
 {
-    return paint(fb, rect, clip, instance, camera, style, scratch, scratch_size, 0);
+    return paint_legacy(fb, rect, clip, instance, camera, style, scratch, scratch_size, 0);
 }
 
 rmgui_mesh_result_t rmgui_mesh_paint_surface(rmgui_fb_t *fb, rmgui_rect_t rect,
@@ -1093,5 +1360,25 @@ rmgui_mesh_result_t rmgui_mesh_paint_surface(rmgui_fb_t *fb, rmgui_rect_t rect,
     const rmgui_mesh_camera_t *camera, const rmgui_mesh_style_t *style,
     void *scratch, size_t scratch_size)
 {
-    return paint(fb, rect, clip, instance, camera, style, scratch, scratch_size, 1);
+    return paint_legacy(fb, rect, clip, instance, camera, style, scratch, scratch_size, 1);
+}
+
+rmgui_mesh_result_t rmgui_mesh_large_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
+                                         rmgui_rect_t clip,
+                                         const rmgui_mesh_large_instance_t *instance,
+                                         const rmgui_mesh_camera_t *camera,
+                                         const rmgui_mesh_style_t *style,
+                                         void *scratch, size_t scratch_size)
+{
+    if (!paint_range(instance, sizeof *instance) ||
+        (uintptr_t)instance % _Alignof(rmgui_mesh_large_instance_t) ||
+        !paint_range(instance->model, sizeof *instance->model) ||
+        (uintptr_t)instance->model % _Alignof(rmgui_mesh_large_model_t))
+        return RMGUI_MESH_ARGUMENT;
+    rmgui_mesh_render_model_t model = rmgui_mesh_render_large(instance->model);
+    rmgui_mesh_render_instance_t pose = {
+        .world = instance->world, .uv_offset = instance->uv_offset,
+        .visible = instance->visible, .owner = instance, .owner_size = sizeof *instance
+    };
+    return paint_scene(fb, rect, clip, &model, &pose, camera, style, scratch, scratch_size, 0);
 }

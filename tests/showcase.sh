@@ -2773,7 +2773,7 @@ for w in volume bell bug gear; do
 done
 receipt_has "$f" 1 'HOT hotspot=taskbar-state .*size=56 count=12 ' ||
     fail "x-taskbar: default height or notification count mismatch"
-for icon in start volume; do
+for icon in volume; do
     show "x-taskbar-static-$icon" --page "$taskbar_page" --pointer "taskbar-$icon" \
         --advance 500 --receipt --leave --receipt ||
         fail "x-taskbar: static $icon hover failed"
@@ -2785,6 +2785,16 @@ for icon in start volume; do
         '^rmgui-showcase: CLOCK clock=500 wake=0 ' ||
         fail "x-taskbar: static $icon hover unnecessarily wakes the host"
 done
+show x-taskbar-globe --page "$taskbar_page" --pointer taskbar-start \
+    --advance 500 --receipt --leave --receipt ||
+    fail "x-taskbar: globe hover failed"
+receipt_has "$out/x-taskbar-globe.txt" 1 \
+    'HOT hotspot=taskbar-state .*active=globe elapsed=500 result=0 ' &&
+    receipt_has "$out/x-taskbar-globe.txt" 1 \
+    '^rmgui-showcase: CLOCK clock=500 wake=1 ' &&
+    receipt_has "$out/x-taskbar-globe.txt" 2 \
+    '^rmgui-showcase: CLOCK clock=500 wake=0 ' ||
+    fail "x-taskbar: globe Hover does not animate or return to idle"
 
 show x-taskbar-drag --page "$taskbar_page" \
     --drag desk-title-volume @30,20 --leave --advance 2000 --receipt ||
@@ -2876,10 +2886,10 @@ for size in 48 56 64; do
     [ "$#" = 8 ] && [ "$7" = "$diameter" ] && [ "$8" = "$diameter" ] &&
         [ "$6" = $(($2 + $4 - diameter)) ] &&
         [ "$6" -lt "$2" ] && [ $(($6 + $8)) = $(($2 + $4)) ] ||
-        fail "x-taskbar: start must be a bottom-aligned 1.5x orb, not a bar-sized or clipped cell"
+        fail "x-taskbar: start must be a bottom-aligned 1.5x globe, not a bar-sized or clipped cell"
     # shellcheck disable=SC2046
     desk_inside $(desk_rect "$f" 1 desktop start) $(desk_rect "$f" 1 desktop desktop) ||
-        fail "x-taskbar: enlarged start orb escaped the desktop"
+        fail "x-taskbar: enlarged start globe escaped the desktop"
 done
 for scale in 100 200 300 400; do
     for size in 48 56 64; do
@@ -3033,8 +3043,40 @@ for field in desktop.taskbar-button-padding-x desktop.taskbar-text-shadow; do
     receipt_has "$out/x-taskbar-vars-2.txt" 1 "VAR .*field=$field .* live=1 " ||
         fail "x-taskbar: window text cell $field is incorrectly marked unused"
 done
+if grep -Eq 'VAR .*field=desktop.start-orb-palette-' "$out/x-taskbar-vars-2.txt"; then
+    fail "x-taskbar: globe exposes unused palette controls"
+fi
+show x-window-tray-palette --page 6 --click settings --click group-tab:2 --receipt ||
+    fail "x-window: tray fallback palette controls could not be read"
+for entry in 1 2 3; do
+    receipt_has "$out/x-window-tray-palette.txt" 1 \
+        "VAR .*field=desktop.start-orb-palette-$entry painted=tray-fallback-palette-$entry .* live=1 " ||
+        fail "x-window: tray fallback palette $entry has stale metadata"
+    index=$(awk -v field="desktop.start-orb-palette-$entry" '
+        $2 == "VAR" {
+            idx = ""; found = 0
+            for (i = 3; i <= NF; ++i) {
+                if ($i ~ /^index=/) idx = substr($i, 7)
+                if ($i == "field=" field) found = 1
+            }
+            if (found) { print idx; exit }
+        }' "$out/x-window-tray-palette.txt")
+    [ -n "$index" ] || fail "x-window: missing tray fallback palette index"
+    show "x-window-tray-palette-$entry" --page 6 --click settings \
+        --click group-tab:2 --click settings-close --leave --advance 2000 \
+        --sheet "$out/window-tray-before.raw" \
+        --click settings --click group-tab:2 \
+        --var "$index,0,241" --var "$index,1,17" --var "$index,2,193" --var "$index,3,255" \
+        --click settings-close --leave --advance 2000 --sheet "$out/window-tray-after.raw" ||
+        fail "x-window: tray fallback palette $entry edit failed"
+    ! cmp -s "$out/window-tray-before.raw" "$out/window-tray-after.raw" ||
+        fail "x-window: tray fallback palette $entry has no visible consumer"
+done
+if grep -Eq 'VAR .*field=desktop.start-orb-palette-(0|4|5) ' "$out/x-window-tray-palette.txt"; then
+    fail "x-window: unused palette entries remain editable controls"
+fi
 for field in desktop.background desktop.taskbar-highlight desktop.taskbar-top \
-    desktop.taskbar-middle desktop.taskbar-bottom desktop.start-orb-palette-1 \
+    desktop.taskbar-middle desktop.taskbar-bottom \
     window.title-top-focused \
     window.title-bottom-focused window.bevel-light window.bevel-dark; do
     group=1

@@ -632,6 +632,7 @@ FX_TESTS += image_png
 FX_TESTS += input_shape image_button image_paint
 FX_TESTS += style_assets style_palette progress window_frame_parts scroll_parts skin
 FX_TESTS += mesh
+$(N)/tests/mesh.o $(W)/tests/mesh.o $(E)/tests/mesh.o $(S)/tests/mesh.o: tests/mesh_large_cases.h
 FX_ARGS_progress = $(RMGUI_TEST_FONT)
 FX_ARGS_window_frame_parts = $(RMGUI_TEST_FONT)
 FX_ARGS_skin = $(RMGUI_TEST_FONT)
@@ -767,6 +768,9 @@ check-wasm: check-native wasm $(W)/test-consumer.js $(W)/test-stb-provider.js \
 	$(foreach t,$(FX_TESTS),$(NODE) $(W)/test-$(t).js $(FX_ARGS_$(t)) && \
 	    $(NODE) $(W)/test-$(t).js --digest $(FX_ARGS_$(t)) > $(W)/$(t).digest && \
 	    cmp $(N)/$(t).digest $(W)/$(t).digest &&) true
+	$(N)/test-mesh --pixel-digest > $(N)/mesh-pixels.digest
+	$(NODE) $(W)/test-mesh.js --pixel-digest > $(W)/mesh-pixels.digest
+	cmp $(N)/mesh-pixels.digest $(W)/mesh-pixels.digest
 
 check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
                $(E)/test-stb-provider.js $(E)/test-stb-image-provider.js \
@@ -785,6 +789,9 @@ check-wasm-eh: check-native wasm-eh $(E)/test-consumer.js \
 	$(foreach t,$(FX_TESTS),$(NODE) $(E)/test-$(t).js $(FX_ARGS_$(t)) && \
 	    $(NODE) $(E)/test-$(t).js --digest $(FX_ARGS_$(t)) > $(E)/$(t).digest && \
 	    cmp $(N)/$(t).digest $(E)/$(t).digest &&) true
+	$(N)/test-mesh --pixel-digest > $(N)/mesh-pixels.digest
+	$(NODE) $(E)/test-mesh.js --pixel-digest > $(E)/mesh-pixels.digest
+	cmp $(N)/mesh-pixels.digest $(E)/mesh-pixels.digest
 
 # Every archive under the strict flags, then each package's installed
 # headers (exactly the public set, each self-contained) and its symbol
@@ -1042,7 +1049,7 @@ $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
 $(N)/test-tray_icons: $(N)/tests/tray_icons.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile
-	$(NATIVE_CC) -o $@ $(N)/tests/tray_icons.o \
+	$(NATIVE_CC) -Wl,--wrap=rmgui_mesh_large_paint -o $@ $(N)/tests/tray_icons.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
 check-tray-icons: $(N)/test-tray_icons

@@ -7,6 +7,7 @@
  * --bytes prints model, instance, atlas and scratch storage quantities. */
 #include "rmgui/mesh.h"
 #include "rmgui/mesh_paint.h"
+#include "rmgui/mesh_large_paint.h"
 #include "rmgui/image.h"
 #include "rmgui/draw.h"
 
@@ -15,7 +16,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define GLB_CAP 32768
@@ -1148,8 +1153,7 @@ static const manifest_t assets[] = {
     {"volume",568,3,1,3,426,1},
     {"bell",1044,5,5,7,668,8},
     {"bug",1213,5,5,11,971,9},
-    {"gear",640,2,1,2,1088,2},
-    {"start",960,1,1,1,482,1}
+    {"gear",640,2,1,2,1088,2}
 };
 
 static uint8_t *read_asset(const char *name, size_t *length)
@@ -1169,7 +1173,7 @@ static uint8_t *read_asset(const char *name, size_t *length)
         return NULL;
     }
     long size = ftell(file);
-    if (size <= 0 || size > RMGUI_MESH_MAX_BYTES || fseek(file,0,SEEK_SET) != 0) {
+    if (size <= 0 || size > RMGUI_MESH_LARGE_MAX_BYTES || fseek(file,0,SEEK_SET) != 0) {
         expect(0,path,"invalid asset size or seek failure");
         if (fclose(file) != 0) expect(0,path,"close failed");
         return NULL;
@@ -1401,16 +1405,12 @@ static void fix_evidence(const char *baseline)
                     expect(0,name,"evidence framebuffer allocation failed");
                     continue;
                 }
-                int orb = strcmp(name,"start") == 0;
-                for (int state = 0; state < (orb ? 2 : 4); ++state) {
-                    rmgui_mesh_style_t style = orb ?
-                        rmgui_mesh_style_start_orb(state) : rmgui_mesh_style_default();
-                    if (!orb)
-                        expect(rmgui_mesh_badge(instance,counts[state]) == RMGUI_MESH_OK,
-                               name,"evidence badge refused");
-                    n = snprintf(output,sizeof output,"after_%s_%d_%s_%02d",
-                                 name,sizes[s],orb ? "hover" : "badge",
-                                 orb ? state : counts[state]);
+                for (int state = 0; state < 4; ++state) {
+                    rmgui_mesh_style_t style = rmgui_mesh_style_default();
+                    expect(rmgui_mesh_badge(instance,counts[state]) == RMGUI_MESH_OK,
+                           name,"evidence badge refused");
+                    n = snprintf(output,sizeof output,"after_%s_%d_badge_%02d",
+                                 name,sizes[s],counts[state]);
                     if (n < 0 || (size_t)n >= sizeof output) exit(1);
                     rmgui_fb_clear(&fb,(rmgui_color_t){0,0,0,0});
                     if (render(&fb,instance,&camera,&style)) {
@@ -1476,8 +1476,7 @@ static void check_assets(void)
             check_animation(manifest->name,model);
         expect(rmgui_mesh_instance_init(instance,model) == RMGUI_MESH_OK,
                manifest->name,"instance initialization failed");
-        style = strcmp(manifest->name,"start") == 0 ?
-            rmgui_mesh_style_start_orb(0) : rmgui_mesh_style_default();
+        style = rmgui_mesh_style_default();
         for (size_t s = 0; s < COUNT(sizes); ++s) {
             char name[96];
             int n = snprintf(name,sizeof name,"%s_%d_rest",manifest->name,sizes[s]);
@@ -1538,11 +1537,17 @@ static void check_assets(void)
     free(model);
 }
 
+#include "mesh_large_cases.h"
+
 /* Run all contracts, or emit the requested deterministic/evidence output.
  * Invalid options return 2; a violated contract or failed evidence write is 1. */
 int main(int argc, char **argv)
 {
     int digest = 0, pixels = 0;
+    if (argc == 2 && strcmp(argv[1], "--bench-globe") == 0) {
+        benchmark_large_globe();
+        return failures ? 1 : 0;
+    }
     if (argc == 2 && strcmp(argv[1],"--digest") == 0)
         digest = 1;
     else if (argc == 2 && strcmp(argv[1],"--pixel-digest") == 0)
@@ -1557,7 +1562,7 @@ int main(int argc, char **argv)
         return failures ? 1 : 0;
     }
     else if (argc != 1) {
-        fprintf(stderr,"usage: test-mesh [--digest | --pixel-digest | --bytes | --dump DIR | --fix-dump DIR [BASELINE]]\n");
+        fprintf(stderr,"usage: test-mesh [--digest | --pixel-digest | --bytes | --bench-globe | --dump DIR | --fix-dump DIR [BASELINE]]\n");
         return 2;
     }
     check_flat();
@@ -1569,6 +1574,8 @@ int main(int argc, char **argv)
         check_alpha();
         check_paint_refusals();
         check_assets();
+        check_large_limits();
+        check_large_globe();
     }
     if (failures)
         return 1;
