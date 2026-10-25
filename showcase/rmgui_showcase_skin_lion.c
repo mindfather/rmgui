@@ -41,6 +41,11 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER_STRONG, RMGUI_STYLE_ROLE_BORDER_STRONG);
         return;
     }
+    if (e->target == RMGUI_SKIN_TARGET_PANEL || e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
+        e->part == RMGUI_SKIN_PART_CARD) {
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
+        return;
+    }
     if (e->target == RMGUI_SKIN_TARGET_WINDOW && e->part == RMGUI_SKIN_PART_FACE) {
         *w = *h = 24;
         *ix = *iy = 8;
@@ -72,10 +77,6 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     }
     if (e->target == RMGUI_SKIN_TARGET_BACKDROP) {
         low = RMGUI_STYLE_ROLE_PANEL; high = RMGUI_STYLE_ROLE_BACKGROUND;
-    } else if (e->target == RMGUI_SKIN_TARGET_PANEL || e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
-               e->part == RMGUI_SKIN_PART_CARD) {
-        low = RMGUI_STYLE_ROLE_BORDER;
-        high = RMGUI_STYLE_ROLE_PANEL;
     } else if (e->part == RMGUI_SKIN_PART_STRIPES) {
         low = RMGUI_STYLE_ROLE_ACCENT;
         high = RMGUI_STYLE_ROLE_RAISED;
@@ -101,6 +102,8 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         high = e->target == RMGUI_SKIN_TARGET_TEXT_FIELD || e->part == RMGUI_SKIN_PART_TITLE ?
             RMGUI_STYLE_ROLE_BACKGROUND : RMGUI_STYLE_ROLE_PANEL;
     }
+    if (e->target == RMGUI_SKIN_TARGET_LIST_ROW && !(e->states & (GS | GH | GP)))
+        high = RMGUI_STYLE_ROLE_BACKGROUND;
     if ((e->part == RMGUI_SKIN_PART_FILL || e->part == RMGUI_SKIN_PART_THUMB) &&
         !(e->states & (GD | GI)))
         sk_role_bevel(e, RMGUI_STYLE_ROLE_TEXT, RMGUI_STYLE_ROLE_ACCENT,
@@ -247,6 +250,13 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                     cover(x - 2 * bw, y - 2 * bw, r.w - 4 * bw, r.h - 4 * bw,
                           rad > 2 * bw ? rad - 2 * bw : 0, title) < 128)
                     v = 225;
+                if (inner >= 128 &&
+                    (e->target == RMGUI_SKIN_TARGET_PANEL ||
+                     e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
+                     e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
+                     e->part == RMGUI_SKIN_PART_CARD ||
+                     (e->target == RMGUI_SKIN_TARGET_LIST_ROW && !(e->states & (GS | GH | GP)))))
+                    v = 255;
             }
             sk_put(fb, r.x + x, r.y + y, sk_grey(v, a));
         }
