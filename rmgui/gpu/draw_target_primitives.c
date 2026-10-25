@@ -164,6 +164,14 @@ void rmgui_draw_aa_polygon_to(rmgui_target_t *t,rmgui_rect_t clip,
     if (cpu(t)) { rmgui_draw_aa_polygon(t->destination.cpu,clip,points,count,color,mode); return; }
     if (points == NULL || count < 3 ||
         (mode != RMGUI_DRAW_MODE_OVER && mode != RMGUI_DRAW_MODE_ADD)) return;
+    if ((size_t)count > SIZE_MAX / sizeof *points) {
+        if (t != NULL && t->kind == RMGUI_TARGET_RECORD &&
+            t->destination.record->status == RMGUI_TARGET_OK) {
+            t->destination.record->status = RMGUI_TARGET_CAPACITY;
+            t->destination.record->operation = "polygon payload capacity";
+        }
+        return;
+    }
     size_t offset=rmgui_target_payload(t,points,(size_t)count*sizeof *points,_Alignof(rmgui_draw_point_t));
     if (offset == SIZE_MAX) return;
     rmgui_draw_command_t *c=rmgui_target_command(t,RMGUI_CMD_AA_POLYGON);

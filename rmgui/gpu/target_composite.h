@@ -19,8 +19,9 @@ typedef struct {
  * All coordinates/sampling/tint/no-op rules are unchanged. Sources and the
  * optional shape are pinned until submit/discard. Recording never allocates.
  */
-void rmgui__fb_composite_to(rmgui_target_t *, const rmgui_fb_t *,
-    rmgui_rect_t, rmgui_rect_t, rmgui_rect_t, rmgui_rect_t, int,
-    const rmgui_mask_t *, rmgui_rect_t, int, rmgui_color_t);
+void rmgui_fb_composite_to(rmgui_target_t *target, const rmgui_fb_t *source,
+    rmgui_rect_t source_rect, rmgui_rect_t rect, rmgui_rect_t clip,
+    rmgui_rect_t rounded_mask, int radius, const rmgui_mask_t *shape,
+    rmgui_rect_t shape_rect, int nearest, rmgui_color_t tint);
 
 #endif

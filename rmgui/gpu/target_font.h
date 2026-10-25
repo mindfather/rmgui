@@ -22,8 +22,5 @@ int rmgui_font_prepare_to(rmgui_font_t *, rmgui_target_t *, const char *, size_t
 void rmgui_font_draw_to(rmgui_font_t *, rmgui_target_t *, rmgui_rect_t,
     int, int, const char *, size_t, int, rmgui_color_t);
 
-/* Replay captured A8 through the same CPU glyph-row kernel; no font borrowed. */
-void rmgui_target_replay_glyph(rmgui_fb_t *, rmgui_rect_t, int, int,
-    const unsigned char *, int, int, rmgui_color_t);
 
 #endif

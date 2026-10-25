@@ -3,7 +3,7 @@
 
 #include <string.h>
 
-void rmgui__fb_composite_to(rmgui_target_t *target,const rmgui_fb_t *src,
+void rmgui_fb_composite_to(rmgui_target_t *target,const rmgui_fb_t *src,
     rmgui_rect_t src_rect,rmgui_rect_t rect,rmgui_rect_t clip,rmgui_rect_t mask,
     int radius,const rmgui_mask_t *shape,rmgui_rect_t shape_rect,
     int nearest,rmgui_color_t tint)

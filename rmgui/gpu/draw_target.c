@@ -65,6 +65,8 @@ rmgui_target_t rmgui_target_record(rmgui_draw_stream_t *s, int w, int h)
         (s->command_capacity != 0 && s->commands == NULL) ||
         (s->payload_capacity != 0 && s->payload == NULL) ||
         (s->resource_capacity != 0 && s->resources == NULL) ||
+        s->command_capacity > SIZE_MAX / sizeof *s->commands ||
+        s->resource_capacity > SIZE_MAX / sizeof *s->resources ||
         (s != NULL && s->payload_capacity > UINT32_MAX))
         fail(s, RMGUI_TARGET_INVALID, "target storage");
     return t;
@@ -156,11 +158,11 @@ uint32_t rmgui_target_source(rmgui_target_t *t, const rmgui_fb_t *src,
         fail(s, RMGUI_TARGET_INVALID, "source framebuffer");
         return UINT32_MAX;
     }
-    if (!snapshot)
-        for (size_t i = 0; i < s->resource_count; ++i)
-            if (s->resources[i].kind == RMGUI_RESOURCE_PINNED_RGBA &&
-                s->resources[i].borrowed == src)
-                return (uint32_t)i;
+    for (size_t i = 0; i < s->resource_count; ++i)
+        if ((s->resources[i].kind == RMGUI_RESOURCE_CAPTURE_RGBA ||
+             (!snapshot && s->resources[i].kind == RMGUI_RESOURCE_PINNED_RGBA)) &&
+            s->resources[i].borrowed == src)
+            return (uint32_t)i;
     rmgui_draw_resource_t r = {0};
     r.kind = snapshot ? RMGUI_RESOURCE_SNAPSHOT_RGBA : RMGUI_RESOURCE_PINNED_RGBA;
     r.width = src->width;
@@ -176,6 +178,62 @@ uint32_t rmgui_target_source(rmgui_target_t *t, const rmgui_fb_t *src,
         r.hash = hash_bytes(src->pixels, bytes);
     }
     return resource(t, r);
+}
+
+void rmgui_capture_to(rmgui_target_t *t, rmgui_rect_t rect, rmgui_fb_t *out)
+{
+    size_t bytes;
+    if (t == NULL)
+        return;
+    if (out == NULL || rect.w < 0 || rect.h < 0 ||
+        out->width != rect.w || out->height != rect.h ||
+        !dimensions(rect.w, rect.h, 4, &bytes) ||
+        (bytes != 0 && out->pixels == NULL)) {
+        if (t->kind == RMGUI_TARGET_RECORD)
+            fail(t->destination.record, RMGUI_TARGET_INVALID, "capture output");
+        return;
+    }
+    if (t->kind == RMGUI_TARGET_CPU) {
+        const rmgui_fb_t *src = t->destination.cpu;
+        if (src == NULL || src == out || src->pixels == out->pixels)
+            return;
+        for (int y = 0; y < rect.h; ++y) {
+            int64_t sy = (int64_t)rect.y + y;
+            for (int x = 0; x < rect.w; ++x) {
+                int64_t sx = (int64_t)rect.x + x;
+                unsigned char *p = out->pixels + ((size_t)y * rect.w + x) * 4;
+                if (sx < 0 || sy < 0 || sx >= src->width || sy >= src->height)
+                    memset(p, 0, 4);
+                else
+                    memcpy(p, src->pixels + ((size_t)sy * src->width + (size_t)sx) * 4, 4);
+            }
+        }
+        return;
+    }
+    rmgui_draw_stream_t *s = active(t);
+    if (s == NULL)
+        return;
+    for (size_t i = 0; i < s->resource_count; ++i)
+        if (s->resources[i].borrowed == out) {
+            fail(s, RMGUI_TARGET_INVALID, "capture output already referenced");
+            return;
+        }
+    rmgui_draw_resource_t r = {0};
+    r.kind = RMGUI_RESOURCE_CAPTURE_RGBA;
+    r.borrowed = out;
+    r.width = out->width;
+    r.height = out->height;
+    r.bytes = bytes;
+    r.offset = s->command_count;
+    r.identity = (uint64_t)(uintptr_t)out->pixels;
+    uint32_t id = resource(t, r);
+    if (id == UINT32_MAX)
+        return;
+    rmgui_draw_command_t *c = rmgui_target_command(t, RMGUI_CMD_CAPTURE);
+    if (c == NULL)
+        return;
+    c->rect = rect;
+    c->resource = id;
 }
 
 uint32_t rmgui_target_mask(rmgui_target_t *t, const rmgui_mask_t *mask)
@@ -300,14 +358,34 @@ rmgui_target_status_t rmgui_target_finish(rmgui_draw_stream_t *s)
 static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
     const rmgui_draw_stream_t **ancestors, unsigned depth)
 {
-    if (s == NULL || depth == 32 || s->status != RMGUI_TARGET_OK || s->phase != 1)
+    if (s == NULL || depth == RMGUI_TARGET_LAYER_DEPTH_MAX ||
+        s->status != RMGUI_TARGET_OK || s->phase != 1)
         return RMGUI_TARGET_STATE;
+    if (s->command_count > s->command_capacity ||
+        s->payload_bytes > s->payload_capacity ||
+        s->resource_count > s->resource_capacity ||
+        s->command_capacity > SIZE_MAX / sizeof *s->commands ||
+        s->resource_capacity > SIZE_MAX / sizeof *s->resources ||
+        (s->command_count != 0 && s->commands == NULL) ||
+        (s->payload_bytes != 0 && s->payload == NULL) ||
+        (s->resource_count != 0 && s->resources == NULL))
+        return RMGUI_TARGET_INVALID;
     for (unsigned i = 0; i < depth; ++i)
         if (ancestors[i] == s)
             return RMGUI_TARGET_INVALID;
     ancestors[depth] = s;
     for (size_t i = 0; i < s->resource_count; ++i) {
         const rmgui_draw_resource_t *r = &s->resources[i];
+        if ((unsigned)r->kind > RMGUI_RESOURCE_CAPTURE_RGBA)
+            return RMGUI_TARGET_INVALID;
+        if (r->kind != RMGUI_RESOURCE_SUBSTREAM) {
+            size_t bytes;
+            size_t channels = r->kind == RMGUI_RESOURCE_PINNED_MASK ||
+                r->kind == RMGUI_RESOURCE_GLYPH ? 1 : 4;
+            if (!dimensions(r->width, r->height, channels, &bytes) ||
+                bytes != r->bytes)
+                return RMGUI_TARGET_INVALID;
+        }
         if (r->kind == RMGUI_RESOURCE_PINNED_RGBA) {
             const rmgui_fb_t *fb = r->borrowed;
             if (fb == NULL || fb->width != r->width || fb->height != r->height ||
@@ -326,7 +404,21 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
             rmgui_target_status_t status = validate(r->borrowed, ancestors, depth + 1);
             if (status != RMGUI_TARGET_OK)
                 return status;
-        } else if (r->offset > s->payload_bytes ||
+        } else if (r->kind == RMGUI_RESOURCE_CAPTURE_RGBA) {
+            const rmgui_fb_t *fb = r->borrowed;
+            size_t bytes;
+            if (fb == NULL || fb->width != r->width || fb->height != r->height ||
+                !dimensions(fb->width, fb->height, 4, &bytes) || bytes != r->bytes ||
+                (bytes != 0 && fb->pixels == NULL) ||
+                (uint64_t)(uintptr_t)fb->pixels != r->identity)
+                return RMGUI_TARGET_RESOURCE_CHANGED;
+            if (r->offset >= s->command_count ||
+                s->commands[r->offset].op != RMGUI_CMD_CAPTURE ||
+                s->commands[r->offset].resource != i)
+                return RMGUI_TARGET_INVALID;
+        } else if ((r->kind != RMGUI_RESOURCE_SNAPSHOT_RGBA &&
+                    r->kind != RMGUI_RESOURCE_GLYPH) ||
+                   r->offset > s->payload_bytes ||
                    r->bytes > s->payload_bytes - r->offset) {
             return RMGUI_TARGET_INVALID;
         }
@@ -335,9 +427,9 @@ static rmgui_target_status_t validate(const rmgui_draw_stream_t *s,
 }
 
 /* The replay module validates command payloads and computes layer scratch. */
-int rmgui_target_replay_valid(const rmgui_draw_stream_t *);
-size_t rmgui_target_replay_scratch(const rmgui_draw_stream_t *);
-int rmgui_target_replay_stream(const rmgui_draw_stream_t *, rmgui_fb_t *, void *, size_t);
+int rmgui__target_replay_valid(const rmgui_draw_stream_t *);
+size_t rmgui__target_replay_scratch(const rmgui_draw_stream_t *);
+int rmgui__target_replay_stream(const rmgui_draw_stream_t *, rmgui_fb_t *, void *, size_t);
 /* Requires validated command metadata; checks actual destination/scratch aliases. */
 int rmgui__target_replay_ready(const rmgui_draw_stream_t *,const rmgui_fb_t *,void *,size_t);
 
@@ -351,17 +443,17 @@ rmgui_target_status_t rmgui_target_submit(rmgui_draw_stream_t *s,
         if (status != RMGUI_TARGET_OK)
             return status;
     }
-    const rmgui_draw_stream_t *ancestors[32];
+    const rmgui_draw_stream_t *ancestors[RMGUI_TARGET_LAYER_DEPTH_MAX];
     rmgui_target_status_t status = validate(s, ancestors, 0);
-    if (status == RMGUI_TARGET_OK && !rmgui_target_replay_valid(s))
+    if (status == RMGUI_TARGET_OK && !rmgui__target_replay_valid(s))
         status = RMGUI_TARGET_INVALID;
-    size_t need = status == RMGUI_TARGET_OK ? rmgui_target_replay_scratch(s) : 0;
+    size_t need = status == RMGUI_TARGET_OK ? rmgui__target_replay_scratch(s) : 0;
     if (status == RMGUI_TARGET_OK && (need == SIZE_MAX || need > capacity ||
         (need != 0 && scratch == NULL)))
         status = RMGUI_TARGET_CAPACITY;
-    if (status == RMGUI_TARGET_OK && !rmgui__target_replay_ready(s,dst,scratch,need))
+    if (status == RMGUI_TARGET_OK && !rmgui__target_replay_ready(s,dst,scratch,capacity))
         status = RMGUI_TARGET_INVALID;
-    if (status == RMGUI_TARGET_OK && rmgui_target_replay_stream(s, dst, scratch, capacity) != 0)
+    if (status == RMGUI_TARGET_OK && rmgui__target_replay_stream(s, dst, scratch, capacity) != 0)
         status = RMGUI_TARGET_INVALID;
     if (status != RMGUI_TARGET_OK)
         fail(s, status, "submit preflight");

@@ -243,7 +243,7 @@ typedef struct { rmgui_rect_t src; rmgui_color_t tint; uint32_t extra; } rmgui_t
  * LAYER_SHADOW: layer_shadow_args and SUBSTREAM resource, with the same
  * scope semantics as LAYER; the shadow is composited below that scope.
  * BACKDROP_RADIAL/NOISE: backdrop_args, palette_offset names 256 colors.
- * BACKDROP_TILE: tile_args, resource is RGBA, flags bit 0 is OVER/ADD.
+ * BACKDROP_TILE: backdrop_tile_args, RGBA resource; flags bit 0 OVER/ADD.
  * EMBOSS: emboss_args, resource is A8 mask.
  * PARTICLES: particles_args, pool_offset names count particle values.
  * MASK_FILL: basic.color, resource is A8 mask, rect is mask mapping.
@@ -295,6 +295,11 @@ typedef struct {
     uint32_t palette_offset, seed;
     int x, y, radius, cell_log2, offset_x, offset_y;
 } rmgui_target_backdrop_args_t;
+/* Repeated premultiplied tile offsets and optional A8 mask resource index. */
+typedef struct {
+    int offset_x, offset_y;
+    uint32_t shape_resource;
+} rmgui_target_backdrop_tile_args_t;
 /* Relief mask values; resource carries the immutable coverage mask. */
 typedef struct {
     int depth_px;
@@ -313,5 +318,12 @@ typedef struct {
 uint32_t rmgui_target_find_glyph(const rmgui_target_t *, uint64_t, int, int);
 /* Record a pinned caller-owned coverage mask; UINT32_MAX on exhaustion. */
 uint32_t rmgui_target_mask(rmgui_target_t *, const rmgui_mask_t *);
+
+/* Capture the current destination region into caller-owned RGBA output.
+ * output dimensions must equal source extent and remain fixed through
+ * submit/discard. RECORD performs no immediate pixel writes or reads;
+ * capture executes in stream order during submit and may feed later image
+ * commands. Invalid geometry/alias/storage latches INVALID atomically. */
+void rmgui_capture_to(rmgui_target_t *, rmgui_rect_t source, rmgui_fb_t *output);
 
 #endif

@@ -129,7 +129,7 @@ void rmgui_image_paint_to(rmgui_target_t *fb, const rmgui_fb_t *image,
         (rmgui_rect_t){0, 0, fb->width, fb->height});
     if (visible.w <= 0 || visible.h <= 0)
         return;
-    rmgui__fb_composite_to(fb, image,
+    rmgui_fb_composite_to(fb, image,
                         (rmgui_rect_t){0, 0, image->width, image->height},
                         art, visible, node->rect, node->corner_radius,
                         node->shape, node->rect, node->image_scale != 0, tint);

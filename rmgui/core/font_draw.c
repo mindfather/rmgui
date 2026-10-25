@@ -882,7 +882,7 @@ int rmgui_font_prepare_to(rmgui_font_t *font, rmgui_target_t *target,
     return 0;
 }
 
-void rmgui_target_replay_glyph(rmgui_fb_t *fb, rmgui_rect_t clip, int x, int y,
+void rmgui__target_replay_glyph(rmgui_fb_t *fb, rmgui_rect_t clip, int x, int y,
     const unsigned char *coverage, int width, int height, rmgui_color_t color)
 {
     if (fb == NULL || fb->pixels == NULL || coverage == NULL || color.a == 0 ||

@@ -1,11 +1,13 @@
 #include "draw_target.h"
 #include "target_composite.h"
+#include "target_layer.h"
+#include "target_effects.h"
 #include "fb_internal.h"
 
 #include <string.h>
 
 /* Blends captured coverage through font_draw.c's CPU glyph kernel. */
-void rmgui_target_replay_glyph(rmgui_fb_t *, rmgui_rect_t, int, int,
+void rmgui__target_replay_glyph(rmgui_fb_t *, rmgui_rect_t, int, int,
     const unsigned char *, int, int, rmgui_color_t);
 
 static int span(const rmgui_draw_stream_t *s,size_t offset,size_t bytes)
@@ -17,7 +19,8 @@ static int source_kind(const rmgui_draw_stream_t *s,uint32_t id)
 {
     return id < s->resource_count &&
         (s->resources[id].kind == RMGUI_RESOURCE_PINNED_RGBA ||
-         s->resources[id].kind == RMGUI_RESOURCE_SNAPSHOT_RGBA);
+         s->resources[id].kind == RMGUI_RESOURCE_SNAPSHOT_RGBA ||
+         s->resources[id].kind == RMGUI_RESOURCE_CAPTURE_RGBA);
 }
 
 static const rmgui_fb_t *source(const rmgui_draw_stream_t *,uint32_t,rmgui_fb_t *);
@@ -37,15 +40,21 @@ static int layer_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *
     const rmgui_draw_resource_t *r=&s->resources[c->resource];
     rmgui_target_array_args_t a;
     memcpy(&a,c->data,sizeof a);
-    if (!span(s,a.offset,sizeof(rmgui_target_layer_args_t)) || r->borrowed == NULL ||
-        r->width < c->rect.w || r->height < c->rect.h)
+    size_t bytes = c->op == RMGUI_CMD_LAYER_SHADOW ?
+        sizeof(rmgui_target_layer_shadow_args_t) : sizeof(rmgui_target_layer_args_t);
+    if (!array_span(s,a.offset,1,bytes,_Alignof(rmgui_target_layer_args_t)) ||
+        r->borrowed == NULL || r->width < c->rect.w || r->height < c->rect.h)
         return 0;
-    rmgui_target_layer_args_t p;
-    memcpy(&p,s->payload+a.offset,sizeof p);
-    unsigned char dummy=0;
-    rmgui_fb_t src={r->width,r->height,&dummy},dst={0};
+    rmgui_target_layer_shadow_args_t p = {0};
+    memcpy(&p,s->payload+a.offset,bytes);
+    unsigned char pixel=0,mask_pixel=0;
+    rmgui_fb_t src={r->width,r->height,&pixel},dst={0};
     rmgui_layer_t layer={0};
-    return rmgui_layer_composite(&layer,&dst,&src,c->rect,c->clip,&p.transform,NULL)==0;
+    layer.mask=(rmgui_fb_t){64,64,&mask_pixel};
+    layer.scale_percent=400;
+    p.transform.opacity=0;
+    return rmgui_layer_composite(&layer,&dst,&src,c->rect,c->clip,&p.transform,
+        c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL)==0;
 }
 
 static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c)
@@ -95,7 +104,7 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     }
     case RMGUI_CMD_GLYPH:
         return c->resource < s->resource_count && s->resources[c->resource].kind==RMGUI_RESOURCE_GLYPH;
-    case RMGUI_CMD_LAYER:
+    case RMGUI_CMD_LAYER: case RMGUI_CMD_LAYER_SHADOW:
         return layer_valid(s,c);
     case RMGUI_CMD_COMPOSITE: {
         if (!source_kind(s,c->resource) ||
@@ -106,31 +115,51 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
             (p.shape_resource<s->resource_count &&
              s->resources[p.shape_resource].kind==RMGUI_RESOURCE_PINNED_MASK);
     }
+    case RMGUI_CMD_FRAME_SHADOW:
+        return c->flags==0 && array_span(s,array.offset,1,
+            sizeof(rmgui_target_shadow_args_t),_Alignof(rmgui_target_shadow_args_t));
+    case RMGUI_CMD_CAPTURE:
+        return c->flags==0 && c->resource<s->resource_count &&
+            s->resources[c->resource].kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
+            c->rect.w==s->resources[c->resource].width &&
+            c->rect.h==s->resources[c->resource].height;
+    default:
+        return rmgui__target_effect_valid(s,c);
     }
     return 0;
 }
 
-int rmgui_target_replay_valid(const rmgui_draw_stream_t *s)
+int rmgui__target_replay_valid(const rmgui_draw_stream_t *s)
 {
-    for (size_t i=0;i<s->command_count;++i)
-        if (!command_valid(s,&s->commands[i])) return 0;
+    for (size_t i=0;i<s->command_count;++i) {
+        const rmgui_draw_command_t *c=&s->commands[i];
+        if (!command_valid(s,c)) return 0;
+        if (c->resource<s->resource_count &&
+            s->resources[c->resource].kind==RMGUI_RESOURCE_CAPTURE_RGBA &&
+            c->op!=RMGUI_CMD_CAPTURE && s->resources[c->resource].offset>=i)
+            return 0;
+    }
     for (size_t i=0;i<s->resource_count;++i)
         if (s->resources[i].kind==RMGUI_RESOURCE_SUBSTREAM &&
-            !rmgui_target_replay_valid(s->resources[i].borrowed)) return 0;
+            !rmgui__target_replay_valid(s->resources[i].borrowed)) return 0;
     return 1;
 }
 
-size_t rmgui_target_replay_scratch(const rmgui_draw_stream_t *s)
+size_t rmgui__target_replay_scratch(const rmgui_draw_stream_t *s)
 {
     size_t need=0;
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *c=&s->commands[i];
-        if (c->op!=RMGUI_CMD_LAYER) continue;
+        if (c->op!=RMGUI_CMD_LAYER && c->op!=RMGUI_CMD_LAYER_SHADOW) continue;
         const rmgui_draw_resource_t *r=&s->resources[c->resource];
         if (r->width<=0 || r->height<=0 ||
             (size_t)r->height>SIZE_MAX/(size_t)r->width/4) return SIZE_MAX;
         size_t bytes=(size_t)r->width*(size_t)r->height*4;
-        size_t nested=rmgui_target_replay_scratch(r->borrowed);
+        if (c->op==RMGUI_CMD_LAYER_SHADOW) {
+            if (bytes>SIZE_MAX-64*64*4) return SIZE_MAX;
+            bytes+=64*64*4;
+        }
+        size_t nested=rmgui__target_replay_scratch(r->borrowed);
         if (nested==SIZE_MAX || nested>SIZE_MAX-bytes) return SIZE_MAX;
         if (bytes+nested>need) need=bytes+nested;
     }
@@ -140,7 +169,8 @@ size_t rmgui_target_replay_scratch(const rmgui_draw_stream_t *s)
 static const rmgui_fb_t *source(const rmgui_draw_stream_t *s,uint32_t id,rmgui_fb_t *view)
 {
     const rmgui_draw_resource_t *r=&s->resources[id];
-    if (r->kind==RMGUI_RESOURCE_PINNED_RGBA) return r->borrowed;
+    if (r->kind==RMGUI_RESOURCE_PINNED_RGBA || r->kind==RMGUI_RESOURCE_CAPTURE_RGBA)
+        return r->borrowed;
     *view=(rmgui_fb_t){r->width,r->height,s->payload+r->offset};
     return view;
 }
@@ -152,6 +182,30 @@ static int overlaps(const void *a,size_t an,const void *b,size_t bn)
     return x<=y ? y-x<an : x-y<bn;
 }
 
+static int aliases_stream(const rmgui_draw_stream_t *s,const void *p,size_t bytes,
+    const rmgui_draw_resource_t *ignore)
+{
+    if (overlaps(p,bytes,s->commands,s->command_capacity*sizeof *s->commands) ||
+        overlaps(p,bytes,s->payload,s->payload_capacity) ||
+        overlaps(p,bytes,s->resources,s->resource_capacity*sizeof *s->resources))
+        return 1;
+    for (size_t i=0;i<s->resource_count;++i) {
+        const rmgui_draw_resource_t *r=&s->resources[i];
+        if (r==ignore) continue;
+        if (r->kind==RMGUI_RESOURCE_SUBSTREAM) {
+            if (aliases_stream(r->borrowed,p,bytes,ignore)) return 1;
+        } else if (r->kind==RMGUI_RESOURCE_PINNED_RGBA ||
+                   r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
+            const rmgui_fb_t *fb=r->borrowed;
+            if (overlaps(p,bytes,fb->pixels,r->bytes)) return 1;
+        } else if (r->kind==RMGUI_RESOURCE_PINNED_MASK) {
+            const rmgui_mask_t *mask=r->borrowed;
+            if (overlaps(p,bytes,mask->coverage,r->bytes)) return 1;
+        }
+    }
+    return 0;
+}
+
 /* Prevalidated streams need disjoint destination/layer scratch and must not
  * trigger an image-fill alias refusal after a prefix has already replayed. */
 int rmgui__target_replay_ready(const rmgui_draw_stream_t *s,const rmgui_fb_t *dst,
@@ -161,7 +215,18 @@ int rmgui__target_replay_ready(const rmgui_draw_stream_t *s,const rmgui_fb_t *ds
         (dst->width!=0 && (size_t)dst->height>SIZE_MAX/(size_t)dst->width/4))
         return 0;
     size_t destination_bytes=(size_t)dst->width*(size_t)dst->height*4;
-    if (overlaps(dst->pixels,destination_bytes,scratch,available)) return 0;
+    if ((destination_bytes!=0 && dst->pixels==NULL) ||
+        overlaps(dst->pixels,destination_bytes,scratch,available) ||
+        aliases_stream(s,dst->pixels,destination_bytes,NULL) ||
+        aliases_stream(s,scratch,available,NULL))
+        return 0;
+    for (size_t i=0;i<s->resource_count;++i) {
+        const rmgui_draw_resource_t *r=&s->resources[i];
+        if (r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
+            const rmgui_fb_t *fb=r->borrowed;
+            if (aliases_stream(s,fb->pixels,r->bytes,r)) return 0;
+        }
+    }
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *c=&s->commands[i];
         if (c->op==RMGUI_CMD_NINE || c->op==RMGUI_CMD_TILE) {
@@ -169,9 +234,10 @@ int rmgui__target_replay_ready(const rmgui_draw_stream_t *s,const rmgui_fb_t *ds
             const rmgui_fb_t *src=source(s,c->resource,&view);
             if (dst==src || (dst->pixels!=NULL && dst->pixels==src->pixels))
                 return 0;
-        } else if (c->op==RMGUI_CMD_LAYER) {
+        } else if (c->op==RMGUI_CMD_LAYER || c->op==RMGUI_CMD_LAYER_SHADOW) {
             const rmgui_draw_resource_t *r=&s->resources[c->resource];
             size_t bytes=(size_t)r->width*(size_t)r->height*4;
+            if (c->op==RMGUI_CMD_LAYER_SHADOW) bytes+=64*64*4;
             if (bytes>available || scratch==NULL) return 0;
             rmgui_fb_t child={r->width,r->height,scratch};
             if (!rmgui__target_replay_ready(r->borrowed,&child,
@@ -181,7 +247,7 @@ int rmgui__target_replay_ready(const rmgui_draw_stream_t *s,const rmgui_fb_t *ds
     return 1;
 }
 
-int rmgui_target_replay_stream(const rmgui_draw_stream_t *s,rmgui_fb_t *dst,
+int rmgui__target_replay_stream(const rmgui_draw_stream_t *s,rmgui_fb_t *dst,
     void *scratch,size_t capacity);
 
 static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
@@ -252,26 +318,47 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
     }
     case RMGUI_CMD_GLYPH: {
         const rmgui_draw_resource_t *g=&s->resources[c->resource];
-        rmgui_target_replay_glyph(dst,c->clip,r.x,r.y,s->payload+g->offset,g->width,g->height,a.color); break;
+        rmgui__target_replay_glyph(dst,c->clip,r.x,r.y,s->payload+g->offset,g->width,g->height,a.color); break;
     }
-    case RMGUI_CMD_LAYER: {
+    case RMGUI_CMD_LAYER: case RMGUI_CMD_LAYER_SHADOW: {
         const rmgui_draw_resource_t *g=&s->resources[c->resource];
         size_t bytes=(size_t)g->width*(size_t)g->height*4;
-        if (bytes>capacity || scratch==NULL) return -1;
+        size_t mask_bytes=c->op==RMGUI_CMD_LAYER_SHADOW ? 64*64*4 : 0;
+        if (bytes>capacity || mask_bytes>capacity-bytes || scratch==NULL) return -1;
         rmgui_fb_t surface={g->width,g->height,scratch};
         memset(scratch,0,bytes);
-        if (rmgui_target_replay_stream(g->borrowed,&surface,(unsigned char *)scratch+bytes,capacity-bytes)!=0) return -1;
-        rmgui_target_layer_args_t p;
-        memcpy(&p,s->payload+array.offset,sizeof p);
+        if (rmgui__target_replay_stream(g->borrowed,&surface,
+            (unsigned char *)scratch+bytes+mask_bytes,capacity-bytes-mask_bytes)!=0)
+            return -1;
+        rmgui_target_layer_shadow_args_t p={0};
+        memcpy(&p,s->payload+array.offset,c->op==RMGUI_CMD_LAYER_SHADOW ?
+            sizeof p : sizeof(rmgui_target_layer_args_t));
         rmgui_layer_t layer={0};
-        if (rmgui_layer_composite(&layer,dst,&surface,r,c->clip,&p.transform,NULL)!=0) return -1;
+        layer.mask=(rmgui_fb_t){64,64,(unsigned char *)scratch+bytes};
+        layer.scale_percent=400;
+        if (rmgui_layer_composite(&layer,dst,&surface,r,c->clip,&p.transform,
+            c->op==RMGUI_CMD_LAYER_SHADOW ? &p.shadow : NULL)!=0) return -1;
         break;
     }
+    case RMGUI_CMD_FRAME_SHADOW: {
+        rmgui_target_shadow_args_t p;
+        memcpy(&p,s->payload+array.offset,sizeof p);
+        rmgui_target_t target=rmgui_target_cpu(dst);
+        rmgui_draw_frame_shadow_to(&target,r,c->clip,p.radius,p.blur,p.color);
+        break;
+    }
+    case RMGUI_CMD_CAPTURE: {
+        rmgui_target_t target=rmgui_target_cpu(dst);
+        rmgui_capture_to(&target,r,(rmgui_fb_t *)(void *)s->resources[c->resource].borrowed);
+        break;
+    }
+    default:
+        return rmgui__target_effect_replay(s,c,dst);
     }
     return 0;
 }
 
-int rmgui_target_replay_stream(const rmgui_draw_stream_t *s,rmgui_fb_t *dst,
+int rmgui__target_replay_stream(const rmgui_draw_stream_t *s,rmgui_fb_t *dst,
     void *scratch,size_t capacity)
 {
     for (size_t i=0;i<s->command_count;++i)
