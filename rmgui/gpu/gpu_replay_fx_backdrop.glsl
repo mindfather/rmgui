@@ -47,7 +47,12 @@ uvec4 scale255(uvec4 c, uint a) {
     return uvec4(div255(c.r*a), div255(c.g*a), div255(c.b*a), div255(c.a*a));
 }
 int floor_div(int a, int b) { return a>=0?a/b:-((-a+b-1)/b); }
-int floor_mod(int a, int b) { return a - floor_div(a,b)*b; }
+/* Positive source extents and bounded coordinates exclude INT_MIN. */
+int floor_mod(int a, int b) {
+    uint magnitude=uint(a<0 ? -a : a);
+    uint remainder=magnitude%uint(b);
+    return a<0 && remainder!=0u ? b-int(remainder) : int(remainder);
+}
 uint lattice(ivec2 p) {
     uint h = uint(argument0.x) ^ (uint(p.x)*0x27d4eb2du) ^ (uint(p.y)*0x165667b1u);
     h ^= h >> 15u; h *= 0x2c1b3c6du; h ^= h >> 12u;

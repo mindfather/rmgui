@@ -344,6 +344,7 @@ static void variant(rmgui_replay_t *g,int op,int value)
             memcpy(stream.payload+a.offset,&p,sizeof p);
         } else if(op==32) {
             rmgui_target_backdrop_tile_args_t p;memcpy(&p,stream.payload+a.offset,sizeof p);
+            if(value) { p.offset_x=value;p.offset_y=-value; }
             p.shape_resource=UINT32_MAX;memcpy(stream.payload+a.offset,&p,sizeof p);
         }
     }
@@ -466,8 +467,28 @@ static void integrated(void)
     mask_bytes[0]^=255;puts("PASS integrated stale mask resource refusal");
     destroy(&input);destroy(&host);rmgui_replay_release(replay);
 }
+static void wrap_arithmetic(void)
+{
+    const int divisors[]={1,2,3,5,7,16,31,64,127,255,1023,8191,16383};
+    size_t compared=0;
+    for(size_t i=0;i<sizeof divisors/sizeof divisors[0];++i) {
+        int b=divisors[i];
+        for(int a=-49149;a<=49149;++a) {
+            int quotient=a>=0?a/b:-((-a+b-1)/b);
+            int expected=a-quotient*b;
+            uint32_t magnitude=(uint32_t)(a<0?-a:a);
+            uint32_t remainder=magnitude%(uint32_t)b;
+            int actual=a<0&&remainder!=0?b-(int)remainder:(int)remainder;
+            CHECK(actual==expected&&actual>=0&&actual<b);
+            ++compared;
+        }
+    }
+    printf("PASS backdrop unsigned remainder arithmetic comparisons=%zu\n",compared);
+}
+
 int main(void)
 {
+    wrap_arithmetic();
     context_open();sg_setup(&(sg_desc){.logger.func=logger,.uniform_buffer_size=4*1024*1024,
         .image_pool_size=512,.view_pool_size=1024});CHECK(sg_isvalid());
     rmgui_replay_t g={.desc={.instances=32,.resource_width=W,.resource_height=H},
@@ -500,6 +521,8 @@ int main(void)
     for(int i=1;i<=8;++i)variant(&g,31,i);
     for(int i=0;i<8;++i)variant(&g,33,i);
     variant(&g,32,0);
+    const int offsets[]={-16383,-100,-7,-1,1,7,100,16383};
+    for(size_t i=0;i<sizeof offsets/sizeof offsets[0];++i)variant(&g,32,offsets[i]);
     integrated();
     refusals(&g);
     CHECK(allocation_guard==0);
