@@ -1029,6 +1029,10 @@ bench-skins-growth: $(N)/test-skin_perf
 bench-skins-large: $(N)/test-skin_perf
 	$(N)/test-skin_perf --large
 
+.PHONY: check-skins-damage
+check-skins-damage: showcase-native
+	$(NODE) tests/skin_perf.cjs damage $(N)/rmgui-showcase
+
 $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile

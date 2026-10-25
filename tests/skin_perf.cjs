@@ -139,12 +139,54 @@ function capture() {
   }
   console.log(mode+': 192 full RGBA frames '+(mode==='capture'?'saved':'byte-identical'));
 }
+function damage() {
+  let count=0;
+  for(const [w,h,s] of [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]])
+    for(const skin of ['none','experience','lion'])for(let page=0;page<24;++page) {
+      const args=['--size',`${w}x${h}`,'--scale',String(s),'--skin',skin,'--page',String(page),
+        '--damage-check','--quiet-check','--pointer','1,1','--pointer','1,1','--advance','0',
+        '--advance','16','--pointer',`${w/2|0},${h/2|0}`,'--wheel','1','--pointer','1,1',
+        '--advance','0','--advance','16','--resize',`${w+8}x${h}@${s}`,
+        '--click','settings','--key','escape','--scheme','gruvbox-dark','--pointer','1,1',
+        '--scheme','default','--damage-counts'];
+      const result=spawnSync(location,args,{encoding:'utf8'});
+      if(result.status!==0)throw Error(`${skin}/${page}/${w}x${h}@${s}: ${result.stderr||result.stdout}`);
+      ++count;
+    }
+  console.log(`damage: ${count} page/skin/size sequences match whole repaint after idle, clock, hover, wheel, resize, Settings and scheme changes`);
+}
+function lionSequence() {
+  let count=0;
+  const scratch=process.env.TMPDIR||'/tmp/lion-lag';
+  fs.mkdirSync(scratch,{recursive:true});
+  const work=fs.mkdtempSync(path.join(scratch,'sequence-')),raw=path.join(work,'frame.rgba');
+  try {
+  const steps=[[],['--pointer','scroll-pane'],['--wheel','1'],['--wheel','1'],
+    ['--pointer','1,1'],['--pointer','scroll-pane'],['--wheel','-1'],['--wheel','-1']];
+  for(const [w,h,s] of [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]])
+    for(const scheme of schemes) {
+      const args=['--size',`${w}x${h}`,'--scale',String(s),'--page','11','--skin','lion','--scheme',scheme];
+      for(const step of steps) {
+        args.push(...step);
+        const render=exe=>{
+          const result=spawnSync(exe,[...args,'--sheet',raw],{encoding:'utf8'});
+          if(result.status!==0)throw Error(result.stderr||result.stdout);
+          const bytes=fs.readFileSync(raw);fs.unlinkSync(raw);return bytes;
+        };
+        if(!render(location).equals(render(destination)))
+          throw Error(`Lion scrolling pixel difference ${w}x${h}@${s}/${scheme}/frame${count}`);
+        ++count;
+      }
+    }
+  } finally {fs.rmSync(work,{recursive:true,force:true});}
+  console.log(`lion-sequence: ${count} complete RGBA hover/wheel frames byte-identical, including intermediate scroll offsets`);
+}
 module.exports = {benchmark};
 if (require.main === module) {
-  if (!['wasm','capture','compare','lion-capture','lion-compare'].includes(mode)) {
-    console.error('usage: node tests/skin_perf.cjs wasm <built-web-dir> <csv> | capture|compare|lion-capture|lion-compare <native-cli> <capture-dir>');
+  if (!['wasm','capture','compare','lion-capture','lion-compare','damage','lion-sequence'].includes(mode)) {
+    console.error('usage: node tests/skin_perf.cjs wasm <built-web-dir> <csv> | capture|compare|lion-capture|lion-compare <native-cli> <capture-dir> | damage <native-cli> | lion-sequence <baseline-cli> <candidate-cli>');
     process.exitCode=2;
   } else {
-    (mode==='wasm'?wasm():Promise.resolve().then(capture)).catch(e=>{console.error(e);process.exitCode=1;});
+    (mode==='wasm'?wasm():Promise.resolve().then(mode==='damage'?damage:mode==='lion-sequence'?lionSequence:capture)).catch(e=>{console.error(e);process.exitCode=1;});
   }
 }

@@ -1072,7 +1072,7 @@ static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
     arranged_now = arranged_key(s);
     for (i = 0; i < s->node_count; ++i)
         text_now[i] = g.roles[i].role == ROLE_TEXT ? text_key(i) : 0u;
-    if (!page_is_class(g.page) || g.damage_full || !g.painted || g.rebuilt ||
+    if (g.damage_full || !g.painted || g.rebuilt ||
         arranged_now != g.arranged_key || memcmp(full_now, full_was, sizeof full_now) != 0)
         return 1;
     if (memcmp(live_now, live_was, sizeof live_now) != 0) {

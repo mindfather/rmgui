@@ -1232,8 +1232,11 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
     /* A page that moved before or during the steps may paint anything; the
      * TEXT_FIELD page's clock moves only the live field's glyphs, which the
      * frame reads back (g.field_glyphs). */
-    if (step != NULL && moving != 0 &&
-        !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD))
+    /* Exhibit painters own their clock-dependent records, including readouts
+     * that can change without requesting another animation wake. */
+    if ((dt_ms != 0 && !page_is_class(g.page)) ||
+        (step != NULL && moving != 0 &&
+         !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD)))
         damage_full();
     return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());
 }

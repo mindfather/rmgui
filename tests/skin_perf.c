@@ -168,6 +168,10 @@ static void measure(const char *skin, int page, const char *mode)
         fputs("FAIL steady large-sheet repaint regenerated or allocated sprites\n", stderr);
         exit(1);
     }
+    if (assert_steady && strcmp(mode, "idle") == 0 && damage_pixels != 0) {
+        fputs("FAIL unchanged idle frame damaged the retained sheet\n", stderr);
+        exit(1);
+    }
 }
 static void settings_open(void)
 {
