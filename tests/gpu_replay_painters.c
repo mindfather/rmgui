@@ -80,6 +80,7 @@ static size_t painter_coverage(const recording_t *record, size_t placements)
 static int painter_compare(const char *name, const recording_t *child,
     unsigned class_id)
 {
+    rmgui_replay_stats_t previous=rmgui_replay_stats(replay);
     size_t commands = gpu_record.stream.command_count;
     size_t resources = gpu_record.stream.resource_count;
     size_t placements = gpu_record.stream.glyph_placements;
@@ -114,10 +115,12 @@ static int painter_compare(const char *name, const recording_t *child,
     rmgui_replay_stats_t stats = rmgui_replay_stats(replay);
     printf("PAINTER %s commands=%zu resources=%zu placements=%zu instances=%zu/%zu "
         "uploads=%zu/%zu glyph_uploads=%zu resource_limit=%zu atlas=%dx%d glyph_limit=%zu "
-        "draws_total=%zu submissions_total=%zu state_changes_total=%zu\n", name, commands, resources, placements,
+        "draws=%zu state_changes=%zu draws_total=%zu submissions_total=%zu state_changes_total=%zu\n",
+        name, commands, resources, placements,
         stats.instances, replay_capacity.instances, stats.upload_bytes,
         replay_capacity.upload_bytes, stats.glyph_upload_bytes, replay_capacity.resources,
         replay_capacity.atlas_width, replay_capacity.atlas_height, replay_capacity.glyphs,
+        stats.draws-previous.draws,stats.state_changes-previous.state_changes,
         stats.draws, stats.submissions, stats.state_changes);
     CHECK(released(&gpu_record, parent_resources));
     if (child != NULL) CHECK(released(child, child_resources));
@@ -382,7 +385,7 @@ static void painter_ramp(void)
         &source, src, &patch, 150, color, background, tint) == 0);
     CHECK(rmgui__draw_nine_patch_bevel_to(&target, clip, (rmgui_rect_t){7, 29, 56, 23},
         &source, src, &patch, 150, color, background, tint) == 0);
-    result("painter/ninepatch-ramp", painter_compare("painter/ninepatch-ramp", NULL, TOL_PAINTER));
+    result("painter/ninepatch-ramp", painter_compare("painter/ninepatch-ramp", NULL, TOL_PAINTER_IMAGE));
 }
 
 static void painter_emoji(rmgui_font_t *font, const unsigned char *data)

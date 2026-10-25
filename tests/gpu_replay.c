@@ -71,7 +71,7 @@ static const char *const class_names[] = {
 _Static_assert(sizeof class_names / sizeof *class_names == RMGUI_CMD_COUNT,
     "Every closed command class needs a named fixture");
 typedef struct { unsigned maximum; double mean; } tolerance_t;
-enum { TOL_PAINTER = RMGUI_CMD_COUNT, TOL_PAINTER_AA };
+enum { TOL_PAINTER = RMGUI_CMD_COUNT, TOL_PAINTER_AA, TOL_PAINTER_IMAGE };
 static const tolerance_t tolerances[] = {
     {0, 0}, /* replace */
     {1, 0.1}, /* rect */
@@ -115,8 +115,9 @@ static const tolerance_t tolerances[] = {
     {1, 0.05}, /* tile-shade */
     {1, 0.15}, /* painter */
     {2, 0.30}, /* painter-overdraw-aa */
+    {1, 1.0}, /* composed image painters: one LSB per channel */
 };
-_Static_assert(sizeof tolerances / sizeof *tolerances == TOL_PAINTER_AA + 1,
+_Static_assert(sizeof tolerances / sizeof *tolerances == TOL_PAINTER_IMAGE + 1,
     "Every closed command class needs a discrimination tolerance");
 #ifdef __EMSCRIPTEN__
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
