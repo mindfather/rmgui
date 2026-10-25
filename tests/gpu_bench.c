@@ -1,8 +1,10 @@
 /* GPU replay benchmark: CPU raster + texture upload versus record/prepare/consume.
- * Usage: test-gpu-bench OUTDIR FRAMES WARMUP. Runs from the repository root
- * (painter font path). Writes OUTDIR/gpu.json and OUTDIR/bench.json; prints
- * GL_RENDERER=<renderer> and a human table. Exit 0 iff no scene failed its
- * correctness check or errored; REFUSED/CAPACITY scenes are reported, not fatal. */
+ * Usage: test-gpu-bench OUTDIR FRAMES WARMUP [SCENE-SUBSTRING]. Runs from the
+ * repository root (painter font path). Writes OUTDIR/gpu.json and bench.json.
+ * RMGUI_BENCH_GPU_BATCH_TIMERS=1 adds gpu-batches.jsonl from separate diagnostic
+ * frames, including guarded CLEAR/DONTCARE byte-parity pairs. Ordinary timing
+ * series exclude diagnostics. Prints GL_RENDERER and a human table. Exit 0 iff
+ * no scene or diagnostic errored or failed; REFUSED/CAPACITY scenes are nonfatal. */
 #define _POSIX_C_SOURCE 200809L
 #ifndef SOKOL_GLES3
 #define SOKOL_GLES3
@@ -12,6 +14,14 @@
 #include "gpu_replay_internal.h"
 #include "gpu_replay_fx_destread.h"
 #include "gpu_sokol.h"
+#ifndef RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER
+#define RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER "gpu_replay_fx_rounded_glsl430_300es.h"
+#endif
+#include RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER
+#ifndef RMGUI_GPU_GRADIENT_SHADER_HEADER
+#define RMGUI_GPU_GRADIENT_SHADER_HEADER "gpu_replay_fx_gradient_glsl430_300es.h"
+#endif
+#include RMGUI_GPU_GRADIENT_SHADER_HEADER
 #include "rmgui_showcase_internal.h"
 #include "target_effects.h"
 #include "target_layer.h"
@@ -22,11 +32,13 @@
 #include "gpu/rmgui_showcase_gpu_pools.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 /* The nine painter scenes of the record oracle, verbatim (static scenes[],
  * font, stream storage and its __wrap_malloc allocation guard). */
@@ -238,6 +250,241 @@ static void trace_draw_ex(int b, int c, int i, int v, int n, void *u) { (void)v;
 static void trace_pipeline(sg_pipeline p, void *u) { (void)p; (void)u; ++traced_pipelines; }
 static void trace_pass(const sg_pass *p, void *u) { (void)p; (void)u; ++traced_passes; }
 static void trace_copy(const sg_copy_buffer_to_image_desc *d, void *u) { (void)d; (void)u; ++traced_copies; }
+
+/* Timestamp pairs may coexist with the frame's GL_TIME_ELAPSED query.
+ * Trace callbacks precede sokol's GL calls: the next callback closes a draw
+ * before any subsequent GL work. Pass-begin spans include attachment setup
+ * and the clear, not only the driver's clear instruction. */
+#define BATCH_TIMER_RECORDS 8192
+#define BATCH_TIMER_SAMPLES 3
+#define BATCH_JSON_BYTES (3u * 1024u * 1024u)
+#define BATCH_JSON_RESERVE 8192u
+#define BATCH_LOG_BYTES (1024u * 1024u)
+#define BATCH_LOG_RESERVE 65536u
+#define BATCH_LOG_LINE_BYTES 1536
+#define GL_TIMESTAMP_EXT_ 0x8E28
+#define GL_QUERY_COUNTER_BITS_EXT_ 0x8864
+typedef void (*query_counter_fn)(GLuint, GLenum);
+typedef void (*get_query_fn)(GLenum, GLenum, GLint *);
+typedef void (*delete_queries_fn)(GLsizei, const GLuint *);
+typedef struct {
+    size_t first, count, pass;
+    unsigned opcode;
+    int instances, clear, is_pass;
+    GLuint pipeline, attachment;
+    uint64_t ns;
+} batch_timer_record_t;
+typedef struct { GLuint id; char label[96]; } batch_timer_label_t;
+static int batch_timer_enabled, batch_timer_available, batch_timer_bits;
+static const char *batch_timer_reason = "timestamp queries unavailable";
+static const char *batch_renderer_class;
+static query_counter_fn batch_query_counter;
+static delete_queries_fn batch_delete_queries;
+static GLuint *batch_queries;
+static batch_timer_record_t *batch_records;
+static batch_timer_label_t batch_shaders[64], batch_pipelines[128];
+static size_t batch_shader_count, batch_pipeline_count;
+static size_t batch_count, batch_dropped, batch_pending, batch_pass;
+static size_t batch_first;
+static sg_pipeline batch_pipeline;
+static GLuint batch_attachment;
+static unsigned batch_opcode;
+static rmgui_replay_t *batch_replay;
+static FILE *batch_json;
+static rmgui_draw_stream_t *batch_pinned_stream;
+static int batch_no_clear;
+static unsigned char *batch_reference_pixels;
+static size_t batch_diagnostic_failures;
+static rmgui_draw_stream_t *batch_cloned_streams;
+static rmgui_draw_resource_t *batch_cloned_resources;
+static size_t batch_clone_capacity, batch_cloned_stream_count, batch_cloned_resource_count;
+static int batch_json_full;
+static size_t batch_json_frames, batch_json_batches, batch_json_omitted_frames, batch_json_omitted_batches;
+static size_t batch_log_bytes, batch_log_lines;
+enum { BATCH_BASIC = RMGUI_CMD_COUNT, BATCH_GENERAL, BATCH_INFRASTRUCTURE, BATCH_OUTPUT_CLEAR,
+    BATCH_OUTPUT_BEGIN, BATCH_OFFSCREEN_CLEAR, BATCH_OFFSCREEN_BEGIN, BATCH_CATEGORY_COUNT };
+typedef struct { uint64_t ns; size_t records, draws, instances; } batch_sum_t;
+typedef struct {
+    batch_sum_t sums[BATCH_CATEGORY_COUNT];
+    size_t samples, valid_samples, eligible_samples, dropped, omitted_frames, omitted_batches;
+    unsigned parity_bits;
+    const char *status;
+} batch_log_totals_t;
+
+static const char *batch_label(const batch_timer_label_t *labels, size_t count, GLuint id)
+{
+    for (size_t i = 0; i < count; ++i)
+        if (labels[i].id == id) return labels[i].label;
+    return "unidentified";
+}
+
+static void batch_trace_shader(const sg_shader_desc *desc, sg_shader shader, void *user)
+{
+    (void)user;
+    FATAL(batch_shader_count < sizeof batch_shaders / sizeof *batch_shaders);
+    batch_timer_label_t *label = &batch_shaders[batch_shader_count++];
+    label->id = shader.id;
+    copy_string(label->label, sizeof label->label, desc->label);
+}
+
+static void batch_trace_make_pipeline(const sg_pipeline_desc *desc, sg_pipeline pipeline, void *user)
+{
+    (void)user;
+    FATAL(batch_pipeline_count < sizeof batch_pipelines / sizeof *batch_pipelines);
+    batch_timer_label_t *label = &batch_pipelines[batch_pipeline_count++];
+    label->id = pipeline.id;
+    copy_string(label->label, sizeof label->label, desc->label ? desc->label :
+        batch_label(batch_shaders, batch_shader_count, desc->shader.id));
+}
+
+static void batch_boundary(void)
+{
+    if (batch_pending == SIZE_MAX) return;
+    batch_query_counter(batch_queries[batch_pending * 2 + 1], GL_TIMESTAMP_EXT_);
+    batch_pending = SIZE_MAX;
+}
+
+static batch_timer_record_t *batch_start(void)
+{
+    batch_boundary();
+    if (batch_count == BATCH_TIMER_RECORDS) { ++batch_dropped; return NULL; }
+    batch_pending = batch_count++;
+    batch_timer_record_t *record = &batch_records[batch_pending];
+    *record = (batch_timer_record_t){.first = SIZE_MAX, .pass = batch_pass,
+        .opcode = RMGUI_CMD_COUNT, .attachment = batch_attachment};
+    batch_query_counter(batch_queries[batch_pending * 2], GL_TIMESTAMP_EXT_);
+    return record;
+}
+
+static void batch_trace_draw(int base, int count, int instances, void *user)
+{
+    trace_draw(base, count, instances, user);
+    batch_timer_record_t *record = batch_start();
+    if (!record) return;
+    record->instances = instances;
+    record->pipeline = batch_pipeline.id;
+    record->opcode = batch_opcode;
+    if (batch_first != SIZE_MAX && instances > 0 &&
+        (size_t)instances <= batch_replay->draw_count - batch_first) {
+        record->first = batch_first;
+        record->count = (size_t)instances;
+    } else if (!strcmp(batch_label(batch_pipelines, batch_pipeline_count, batch_pipeline.id),
+            "rmgui-layer-shadow")) {
+        record->opcode = RMGUI_CMD_LAYER_SHADOW;
+    }
+}
+
+static void batch_trace_draw_ex(int base, int count, int instances, int vertex, int instance, void *user)
+{
+    (void)vertex;
+    size_t first = batch_first;
+    if (batch_first != SIZE_MAX && instance >= 0 &&
+        (size_t)instance <= batch_replay->draw_count - batch_first)
+        batch_first += (size_t)instance;
+    else batch_first = SIZE_MAX;
+    batch_trace_draw(base, count, instances, user);
+    batch_first = first;
+}
+
+static void batch_trace_pipeline(sg_pipeline pipeline, void *user)
+{
+    batch_boundary();
+    trace_pipeline(pipeline, user);
+    batch_pipeline = pipeline;
+    batch_opcode = RMGUI_CMD_COUNT;
+}
+
+static void batch_trace_bindings(const sg_bindings *bindings, void *user)
+{
+    (void)user;
+    batch_boundary();
+    batch_first = SIZE_MAX;
+    batch_opcode = RMGUI_CMD_COUNT;
+    int offset = bindings->vertex_buffer_offsets[1];
+    if (bindings->vertex_buffers[1].id == batch_replay->instances.id && offset >= 0 &&
+        (size_t)offset % sizeof(replay_vertex_t) == 0 &&
+        (size_t)offset / sizeof(replay_vertex_t) < batch_replay->draw_count)
+        batch_first = (size_t)offset / sizeof(replay_vertex_t);
+}
+
+static void batch_trace_uniforms(int slot, const sg_range *data, void *user)
+{
+    (void)user;
+    batch_boundary();
+    const char *label = batch_label(batch_pipelines, batch_pipeline_count, batch_pipeline.id);
+    if (!strcmp(label, "rmgui-rounded") && slot == UB_rmgui_fx_rounded_rounded_params) {
+        FATAL(data->ptr && data->size == sizeof(rmgui_fx_rounded_rounded_params_t));
+        float kind;
+        memcpy(&kind, (const unsigned char *)data->ptr +
+            offsetof(rmgui_fx_rounded_rounded_params_t, settings), sizeof kind);
+        FATAL(kind == 0.0f || kind == 1.0f || kind == 2.0f);
+        batch_opcode = kind == 0.0f ? RMGUI_CMD_STROKE_ROUNDED :
+            kind == 1.0f ? RMGUI_CMD_GLOW_ROUNDED : RMGUI_CMD_FRAME_SHADOW;
+    } else if (!strcmp(label, "rmgui-gradient") && slot == UB_rmgui_gradient_gradient_fragment) {
+        FATAL(data->ptr && data->size == sizeof(rmgui_gradient_gradient_fragment_t));
+        int radial;
+        memcpy(&radial, (const unsigned char *)data->ptr +
+            offsetof(rmgui_gradient_gradient_fragment_t, options_bits), sizeof radial);
+        FATAL(radial == 0 || radial == 1);
+        batch_opcode = radial ? RMGUI_CMD_GRADIENT_RADIAL : RMGUI_CMD_GRADIENT_LINEAR;
+    }
+}
+
+static void batch_trace_rect(int x, int y, int width, int height, bool top, void *user)
+{
+    (void)x; (void)y; (void)width; (void)height; (void)top; (void)user;
+    batch_boundary();
+}
+
+static void batch_trace_pass(const sg_pass *pass, void *user)
+{
+    trace_pass(pass, user);
+    ++batch_pass;
+    batch_first = SIZE_MAX;
+    batch_pipeline = (sg_pipeline){0};
+    batch_opcode = RMGUI_CMD_COUNT;
+    batch_attachment = pass->attachments.colors[0].id;
+    batch_timer_record_t *record = batch_start();
+    if (!record) return;
+    record->is_pass = 1;
+    record->clear = pass->action.colors[0].load_action == SG_LOADACTION_CLEAR;
+}
+
+static void batch_trace_end(void *user)
+{
+    (void)user;
+    batch_boundary();
+}
+
+static void batch_trace_copy(const sg_copy_buffer_to_image_desc *desc, void *user)
+{
+    batch_boundary();
+    trace_copy(desc, user);
+}
+
+static sg_trace_hooks bench_trace_hooks(int diagnostic)
+{
+    sg_trace_hooks hooks = {.draw = trace_draw, .draw_ex = trace_draw_ex,
+        .apply_pipeline = trace_pipeline, .begin_pass = trace_pass, .copy_buffer_to_image = trace_copy};
+    if (batch_timer_enabled) {
+        hooks.make_shader = batch_trace_shader;
+        hooks.make_pipeline = batch_trace_make_pipeline;
+    }
+    if (diagnostic) {
+        hooks.draw = batch_trace_draw;
+        hooks.draw_ex = batch_trace_draw_ex;
+        hooks.apply_pipeline = batch_trace_pipeline;
+        hooks.begin_pass = batch_trace_pass;
+        hooks.copy_buffer_to_image = batch_trace_copy;
+        hooks.apply_bindings = batch_trace_bindings;
+        hooks.apply_uniforms = batch_trace_uniforms;
+        hooks.apply_viewport = batch_trace_rect;
+        hooks.apply_scissor_rect = batch_trace_rect;
+        hooks.end_pass = batch_trace_end;
+        hooks.commit = batch_trace_end;
+    }
+    return hooks;
+}
 
 /* ------------------------------------------------------------ scenes */
 enum { KIND_PAINTER, KIND_MIXED, KIND_SYNTHETIC, KIND_SHOWCASE };
@@ -578,6 +825,84 @@ static rmgui_draw_stream_t *record_frame(const bench_scene_t *s, const char **re
     return st;
 }
 
+static int batch_full_replace(const bench_scene_t *scene, const rmgui_draw_stream_t *stream)
+{
+    if (!stream || stream->phase != 1 || stream->status != RMGUI_TARGET_OK ||
+        stream->width != scene->width || stream->height != scene->height ||
+        !stream->command_count || !stream->commands) return 0;
+    const rmgui_draw_command_t *first = &stream->commands[0];
+    return first->op == RMGUI_CMD_REPLACE && first->flags == 0 &&
+        first->rect.x == 0 && first->rect.y == 0 &&
+        first->rect.w == scene->width && first->rect.h == scene->height &&
+        first->clip.x == 0 && first->clip.y == 0 &&
+        first->clip.w == scene->width && first->clip.h == scene->height;
+}
+
+static void batch_clear_policy_self_check(void)
+{
+    bench_scene_t scene = {.width = 8, .height = 6};
+    rmgui_draw_command_t commands[2] = {{
+        .op = RMGUI_CMD_REPLACE, .rect = {0, 0, 8, 6}, .clip = {0, 0, 8, 6}}};
+    commands[1] = commands[0];
+    rmgui_draw_stream_t stream = {.commands = commands, .command_count = 2,
+        .command_capacity = 2, .phase = 1, .status = RMGUI_TARGET_OK, .width = 8, .height = 6};
+    FATAL(batch_full_replace(&scene, &stream));
+    commands[0].op = RMGUI_CMD_RECT;
+    FATAL(!batch_full_replace(&scene, &stream));
+    commands[0] = commands[1];
+    commands[0].flags = 1;
+    FATAL(!batch_full_replace(&scene, &stream));
+    commands[0] = commands[1];
+    commands[0].rect.w = 7;
+    FATAL(!batch_full_replace(&scene, &stream));
+    commands[0] = commands[1];
+    commands[0].clip.h = 5;
+    FATAL(!batch_full_replace(&scene, &stream));
+    commands[0] = commands[1];
+    stream.phase = 2;
+    FATAL(!batch_full_replace(&scene, &stream));
+    stream.phase = 1;
+    stream.width = 7;
+    FATAL(!batch_full_replace(&scene, &stream));
+}
+
+static void batch_clone_reserve(size_t capacity)
+{
+    if (capacity <= batch_clone_capacity) return;
+    FATAL(capacity < SIZE_MAX / sizeof *batch_cloned_streams &&
+        capacity <= SIZE_MAX / sizeof *batch_cloned_resources);
+    rmgui_draw_stream_t *streams = malloc((capacity + 1) * sizeof *streams);
+    rmgui_draw_resource_t *resources = malloc(capacity * sizeof *resources);
+    FATAL(streams && resources);
+    free(batch_cloned_streams);
+    free(batch_cloned_resources);
+    batch_cloned_streams = streams;
+    batch_cloned_resources = resources;
+    batch_clone_capacity = capacity;
+}
+
+/* Each policy consumes independent stream/resource descriptors. Commands and
+ * payload share one sealed recording; pinned inputs remain immutable, and
+ * capture outputs are produced before use. The original is discarded last. */
+static rmgui_draw_stream_t *batch_clone_stream(const rmgui_draw_stream_t *source, unsigned depth)
+{
+    FATAL(source && source->phase == 1 && depth < RMGUI_TARGET_LAYER_DEPTH_MAX);
+    FATAL(batch_cloned_stream_count <= batch_clone_capacity &&
+        source->resource_count <= source->resource_capacity &&
+        source->resource_count <= batch_clone_capacity - batch_cloned_resource_count);
+    rmgui_draw_stream_t *clone = &batch_cloned_streams[batch_cloned_stream_count++];
+    *clone = *source;
+    clone->resources = batch_cloned_resources + batch_cloned_resource_count;
+    clone->resource_capacity = source->resource_count;
+    if (source->resource_count) memcpy(clone->resources,
+        source->resources, source->resource_count * sizeof *clone->resources);
+    batch_cloned_resource_count += source->resource_count;
+    for (size_t i = 0; i < clone->resource_count; ++i)
+        if (clone->resources[i].kind == RMGUI_RESOURCE_SUBSTREAM)
+            clone->resources[i].borrowed = batch_clone_stream(source->resources[i].borrowed, depth + 1);
+    return clone;
+}
+
 /* ------------------------------------------------------------ stream facts */
 typedef struct {
     size_t commands, resources, images, glyphs, payload, placements, instances, uploads;
@@ -858,8 +1183,9 @@ static rmgui_replay_result_t gpu_open(gpu_t *gpu, int width, int height, const r
         .sampler_pool_size = 64});
     FATAL(sg_isvalid());
     gpu->open = 1;
-    (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw = trace_draw, .draw_ex = trace_draw_ex,
-        .apply_pipeline = trace_pipeline, .begin_pass = trace_pass, .copy_buffer_to_image = trace_copy});
+    batch_shader_count = batch_pipeline_count = 0;
+    sg_trace_hooks hooks = bench_trace_hooks(0);
+    (void)sg_install_trace_hooks(&hooks);
     glGenFramebuffers(1, &gpu->fbo);
     active_readback_fbo = gpu->fbo;
     sg_reset_state_cache();
@@ -1044,7 +1370,7 @@ static rmgui_replay_result_t replay_frame(const bench_scene_t *s, gpu_t *gpu, in
     size_t copies = traced_copies, readbacks = readback_calls;
     rmgui_replay_stats_t before = rmgui_replay_stats(gpu->replay);
     double t0 = now_ms();
-    rmgui_draw_stream_t *st = record_frame(s, refused);
+    rmgui_draw_stream_t *st = batch_pinned_stream ? batch_pinned_stream : record_frame(s, refused);
     if (!st) { *stage = "record"; return RMGUI_REPLAY_REFUSED; }
     double t1 = now_ms(), t1b = t1;
     /* Verified frames bound their own stream; excluded from prepare time. */
@@ -1054,6 +1380,9 @@ static rmgui_replay_result_t replay_frame(const bench_scene_t *s, gpu_t *gpu, in
         .transparent_initial = 1, .exact_blend = exact,
         .gpu_only_captures = s->kind == KIND_MIXED ? gpu_only : NULL,
         .gpu_only_capture_count = s->kind == KIND_MIXED ? 1 : 0};
+    if (batch_no_clear)
+        FATAL(!damage && batch_pinned_stream == st && batch_full_replace(s, st) &&
+            desc.transparent_initial == 1 && !desc.initial.id && !desc.initial_view.id);
     timer_begin();
     rmgui_replay_result_t r = rmgui_replay_prepare(gpu->replay, st, &desc);
     result.replay_status = rmgui_replay_status(gpu->replay);
@@ -1067,7 +1396,8 @@ static rmgui_replay_result_t replay_frame(const bench_scene_t *s, gpu_t *gpu, in
         return r;
     }
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = gpu->att_r,
-        .action.colors[0] = {.load_action = damage ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
+        .action.colors[0] = {.load_action = damage ? SG_LOADACTION_LOAD :
+            batch_no_clear ? SG_LOADACTION_DONTCARE : SG_LOADACTION_CLEAR,
             .store_action = SG_STOREACTION_STORE}});
     double t3 = now_ms();
     if (readback) allocation_guard = 1;
@@ -1418,6 +1748,482 @@ static void json_stats(const char *key, const series_t *s)
         m.n, m.median, m.p95, m.min, m.max, m.mean);
 }
 
+static void batch_log_line(const char *line)
+{
+    size_t bytes = strlen(line);
+    FATAL(bytes <= BATCH_LOG_BYTES - batch_log_bytes);
+    FATAL(fwrite(line, 1, bytes, stdout) == bytes);
+    batch_log_bytes += bytes;
+}
+
+static long batch_json_begin_record(void)
+{
+    if (batch_json_full) return -1;
+    long position = ftell(batch_json);
+    FATAL(position >= 0);
+    return position;
+}
+
+static void batch_json_end_record(long start, int frame)
+{
+    int kept = start >= 0;
+    if (kept) {
+        long end = ftell(batch_json);
+        FATAL(end >= start);
+        if ((size_t)end > BATCH_JSON_BYTES - BATCH_JSON_RESERVE) {
+            FATAL(fflush(batch_json) == 0);
+            FATAL(ftruncate(fileno(batch_json), start) == 0);
+            FATAL(fseek(batch_json, start, SEEK_SET) == 0);
+            batch_json_full = 1;
+            kept = 0;
+        }
+    }
+    if (frame) {
+        if (kept) ++batch_json_frames; else ++batch_json_omitted_frames;
+    } else {
+        if (kept) ++batch_json_batches; else ++batch_json_omitted_batches;
+    }
+}
+
+static void batch_timers_open(const char *dir)
+{
+    if (!batch_timer_enabled) return;
+    batch_clear_policy_self_check();
+    char path[4096], renderer[sizeof gl_renderer];
+    copy_string(renderer, sizeof renderer, gl_renderer);
+    for (size_t i = 0; renderer[i]; ++i)
+        if (renderer[i] >= 'A' && renderer[i] <= 'Z') renderer[i] += 'a' - 'A';
+    batch_renderer_class = !renderer[0] ? "unknown" :
+        strstr(renderer, "llvmpipe") || strstr(renderer, "softpipe") ||
+        strstr(renderer, "swiftshader") || strstr(renderer, "software") ||
+        strstr(renderer, "swrast") || !strncmp(renderer, "angle", 5) ||
+        !strncmp(renderer, "webkit", 6) || !strncmp(renderer, "webgl", 5) ? "software" : "hardware";
+    batch_query_counter = (query_counter_fn)eglGetProcAddress("glQueryCounterEXT");
+    get_query_fn get_query = (get_query_fn)eglGetProcAddress("glGetQueryivEXT");
+    batch_delete_queries = (delete_queries_fn)eglGetProcAddress("glDeleteQueriesEXT");
+    if (timer_available && batch_query_counter && get_query && batch_delete_queries) {
+        get_query(GL_TIMESTAMP_EXT_, GL_QUERY_COUNTER_BITS_EXT_, &batch_timer_bits);
+        if (glGetError() == GL_NO_ERROR && batch_timer_bits > 0 && batch_timer_bits <= 64) {
+            batch_queries = calloc(BATCH_TIMER_RECORDS * 2, sizeof *batch_queries);
+            batch_records = calloc(BATCH_TIMER_RECORDS, sizeof *batch_records);
+            batch_reference_pixels = malloc(MAX_BYTES);
+            FATAL(batch_queries && batch_records && batch_reference_pixels);
+            gen_queries(BATCH_TIMER_RECORDS * 2, batch_queries);
+            batch_timer_available = glGetError() == GL_NO_ERROR;
+            for (size_t i = 0; i < BATCH_TIMER_RECORDS * 2u; ++i)
+                if (!batch_queries[i]) batch_timer_available = 0;
+            batch_timer_reason = batch_timer_available ? NULL : "timestamp query allocation failed";
+        } else batch_timer_reason = "GL_TIMESTAMP_EXT has no supported counter bits";
+    }
+    FATAL(snprintf(path, sizeof path, "%s/gpu-batches.jsonl", dir) < (int)sizeof path);
+    batch_json = fopen(path, "w");
+    FATAL(batch_json != NULL);
+    FILE *saved = json;
+    json = batch_json;
+    fprintf(json, "{\"schema\":\"rmgui-gpu-batches/1\",\"record\":\"metadata\","
+        "\"available\":%s,\"reason\":", batch_timer_available ? "true" : "false");
+    json_maybe_string(batch_timer_reason);
+    fputs(",\"renderer\":", json); json_string(gl_renderer);
+    fprintf(json, ",\"renderer_class\":\"%s\",\"timer\":\"GL_TIMESTAMP_EXT pairs\","
+        "\"counter_bits\":%d,\"max_records_per_frame\":%d,\"max_samples_per_scene_mode\":%d,\"max_policies_per_sample\":2,"
+        "\"sampling\":\"separate full replay samples after normal mode measurements; CLEAR plus eligible DONTCARE; no warmup, CPU upload or damage frames\","
+        "\"draw_span\":\"before sg_draw to next traced GL command\","
+        "\"pass_span\":\"before sg_begin_pass to next traced GL command; includes attachment setup and clear\","
+        "\"timestamp_span_limit\":\"may include GPU idle awaiting host submission and profiler synchronization; not pure shader execution or isolated clear; ordinary benchmark is authoritative end-to-end\","
+        "\"opcode_attribution\":\"instance-buffer offsets; rounded settings[0]; gradient options_bits[0]; unique layer-shadow and invert pipelines; capture destination attachments\","
+        "\"infrastructure_opcode\":\"null for root presentation and snapshot copies\","
+        "\"record_self_check\":\"rounded and gradient records must retain a valid uniform-derived opcode\","
+        "\"clear_policy_scope\":\"host output pass only; offscreen pass policies unchanged\","
+        "\"clear_elision_predicate\":\"sealed full-frame stream; command[0] REPLACE flags=0; rect and clip exactly viewport; transparent_initial=1; no initial image or damage\","
+        "\"clear_elision_self_check\":\"accept full REPLACE; reject preceding draw, flags, partial rect or clip, consumed phase and extent mismatch\","
+        "\"clear_pair_source\":\"independent consumed descriptors share one sealed commands/payload recording; no scene recording or advancement between policies\","
+        "\"clear_parity\":\"DONTCARE output must byte-match CLEAR output; readbacks occur after frame timer completion\","
+        "\"log_reduction\":\"GPU_BATCH_SUMMARY per scene/mode/policy across diagnostic samples; full measured records regardless of raw serialization omission\","
+        "\"log_groups\":\"oOP=exact opcode; b=basic mixed; g=general mixed; i=infrastructure; pc/pb=output clear/begin; oc/ob=offscreen clear/begin; tuple=GPU ns/draws/instances/records\","
+        "\"serialization\":\"whole-record JSONL prefix; omitted frame/batch counts in final summary; log overflow groups fold into other tuple\","
+        "\"json_byte_limit\":%u,\"diagnostic_stdout_byte_limit\":%u}\n",
+        batch_renderer_class, batch_timer_bits, BATCH_TIMER_RECORDS, BATCH_TIMER_SAMPLES,
+        BATCH_JSON_BYTES, BATCH_LOG_BYTES);
+    FATAL(fflush(json) == 0);
+    long metadata_bytes = ftell(json);
+    FATAL(metadata_bytes >= 0 && (size_t)metadata_bytes <= BATCH_JSON_BYTES - BATCH_JSON_RESERVE);
+    FATAL((sizeof rows / sizeof *rows) * 4u * BATCH_LOG_LINE_BYTES +
+        BATCH_LOG_RESERVE <= BATCH_LOG_BYTES);
+    json = saved;
+    char line[8192];
+    int count = snprintf(line, sizeof line, "GPU_BATCH_TIMERS=%s renderer_class=%s records=%d "
+        "samples_per_mode=%d policies_per_sample=2 json_limit=%u stdout_limit=%u output=%s\n",
+        batch_timer_available ? "GL_TIMESTAMP_EXT" : batch_timer_reason,
+        batch_renderer_class, BATCH_TIMER_RECORDS, BATCH_TIMER_SAMPLES,
+        BATCH_JSON_BYTES, BATCH_LOG_BYTES, path);
+    FATAL(count >= 0 && (size_t)count < sizeof line);
+    batch_log_line(line);
+    batch_log_line("GPU_BATCH_TIMING_CONTRACT spans=pre_call_to_next_trace "
+        "includes=attachment_setup,host_submission_gaps,profiler_synchronization "
+        "not=pure_shader_or_isolated_clear authoritative_e2e=normal_benchmark\n"
+        "GPU_BATCH_SUMMARY_SCHEMA scope=scene_mode_policy groups=oOP|b|g|i|pc|pb|oc|ob:"
+        "gpu_ns/draws/instances/records other=omitted_category_totals ns=unavailable_if_any_invalid_sample\n");
+    FATAL(batch_log_bytes < BATCH_LOG_RESERVE / 2u);
+}
+
+static void batch_timers_close(void)
+{
+    if (!batch_timer_enabled) return;
+    if (batch_queries) batch_delete_queries(BATCH_TIMER_RECORDS * 2, batch_queries);
+    long prefix_bytes = ftell(batch_json);
+    FATAL(prefix_bytes >= 0);
+    char line[512];
+    int count = snprintf(line, sizeof line,
+        "GPU_BATCH_SERIALIZATION json_prefix_bytes=%ld retained_frames=%zu retained_batches=%zu "
+        "omitted_frames=%zu omitted_batches=%zu diagnostic_failures=%zu stdout_bytes_before_summary=%zu\n",
+        prefix_bytes, batch_json_frames, batch_json_batches, batch_json_omitted_frames,
+        batch_json_omitted_batches, batch_diagnostic_failures, batch_log_bytes);
+    FATAL(count >= 0 && (size_t)count < sizeof line);
+    batch_log_line(line);
+    fprintf(batch_json, "{\"record\":\"summary\",\"diagnostic_failures\":%zu,"
+        "\"retained_frames\":%zu,\"retained_batches\":%zu,\"omitted_frames\":%zu,"
+        "\"omitted_batches\":%zu,\"json_prefix_bytes\":%ld,\"diagnostic_stdout_bytes\":%zu}\n",
+        batch_diagnostic_failures, batch_json_frames, batch_json_batches, batch_json_omitted_frames,
+        batch_json_omitted_batches, prefix_bytes, batch_log_bytes);
+    FATAL(fflush(batch_json) == 0);
+    long final_bytes = ftell(batch_json);
+    FATAL(final_bytes >= 0 && (size_t)final_bytes <= BATCH_JSON_BYTES);
+    free(batch_records);
+    free(batch_queries);
+    free(batch_reference_pixels);
+    free(batch_cloned_streams);
+    free(batch_cloned_resources);
+    FATAL(fclose(batch_json) == 0);
+}
+
+static const char *batch_kind(unsigned kind)
+{
+    static const char *const names[] = {"solid", "disc", "ring", "line", "polygon",
+        "texture", "glyph", "layer", "vertical-gradient", "shade"};
+    return kind < sizeof names / sizeof *names ? names[kind] : "unidentified";
+}
+
+static void batch_json_members(const batch_timer_record_t *record)
+{
+    size_t members[RMGUI_CMD_COUNT][REPLAY_SHADE + 1] = {{0}};
+    unsigned opcode = record->opcode, kind = UINT32_MAX;
+    for (size_t i = 0; i < record->count; ++i) {
+        const replay_draw_t *draw = &batch_replay->draws[record->first + i];
+        if (i == 0) { opcode = draw->opcode; kind = draw->kind; }
+        else {
+            if (opcode != draw->opcode) opcode = RMGUI_CMD_COUNT;
+            if (kind != draw->kind) kind = UINT32_MAX;
+        }
+        if (draw->opcode < RMGUI_CMD_COUNT && draw->kind <= REPLAY_SHADE)
+            ++members[draw->opcode][draw->kind];
+    }
+    fputs(",\"opcode\":", json);
+    if (opcode < RMGUI_CMD_COUNT) fprintf(json, "%u", opcode); else fputs("null", json);
+    fputs(",\"operation\":", json);
+    json_maybe_string(opcode < RMGUI_CMD_COUNT ? rmgui__replay_op_names[opcode] : NULL);
+    fputs(",\"kind\":", json);
+    json_string(record->count ? kind == UINT32_MAX ? "mixed" : batch_kind(kind) :
+        batch_label(batch_pipelines, batch_pipeline_count, record->pipeline));
+    fputs(",\"members\":[", json);
+    int first = 1;
+    for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op)
+        for (unsigned k = 0; k <= REPLAY_SHADE; ++k)
+            if (members[op][k]) {
+                fprintf(json, "%s{\"opcode\":%u,\"operation\":", first ? "" : ",", op);
+                json_string(rmgui__replay_op_names[op]);
+                fputs(",\"kind\":", json); json_string(batch_kind(k));
+                fprintf(json, ",\"instance_count\":%zu}", members[op][k]);
+                first = 0;
+            }
+    fputc(']', json);
+}
+
+static void batch_json_identity(const bench_scene_t *scene, int exact, int sample, int dontcare)
+{
+    fputs("\"scene\":", json); json_string(scene->name);
+    fprintf(json, ",\"mode\":\"%s\",\"sample\":%d,\"width\":%d,\"height\":%d,\"dpr\":%d,"
+        "\"renderer_class\":\"%s\",\"clear_policy\":\"%s\"", exact ? "EXACT" : "FAST", sample,
+        scene->width, scene->height, scene->scale, batch_renderer_class, dontcare ? "DONTCARE" : "CLEAR");
+}
+
+static void batch_attribute_record(batch_timer_record_t *record)
+{
+    if (record->is_pass) return;
+    const char *label = batch_label(batch_pipelines, batch_pipeline_count, record->pipeline);
+    if (!strcmp(label, "rmgui-rounded"))
+        FATAL(record->opcode == RMGUI_CMD_STROKE_ROUNDED ||
+            record->opcode == RMGUI_CMD_GLOW_ROUNDED || record->opcode == RMGUI_CMD_FRAME_SHADOW);
+    if (!strcmp(label, "rmgui-gradient"))
+        FATAL(record->opcode == RMGUI_CMD_GRADIENT_LINEAR || record->opcode == RMGUI_CMD_GRADIENT_RADIAL);
+    if (record->count || !batch_replay->family_initialized[RMGUI_CMD_INVERT]) return;
+    const rmgui__destread_t *destination = rmgui__replay_destread_state(batch_replay);
+    if (record->pipeline == destination->invert.id) record->opcode = RMGUI_CMD_INVERT;
+    if (record->pipeline != destination->replace.id ||
+        record->attachment == destination->root[0].attachment.id ||
+        record->attachment == destination->root[1].attachment.id) return;
+    for (size_t i = 0; i < batch_replay->draw_count; ++i) {
+        const replay_draw_t *draw = &batch_replay->draws[i];
+        if (draw->opcode == RMGUI_CMD_CAPTURE && draw->texture < batch_replay->texture_count &&
+            batch_replay->textures[draw->texture].attachment.id == record->attachment) {
+            record->opcode = RMGUI_CMD_CAPTURE;
+            break;
+        }
+    }
+}
+
+enum { BATCH_PARITY_FAIL = 1u, BATCH_PARITY_UNAVAILABLE = 2u, BATCH_PARITY_PASS = 4u,
+    BATCH_PARITY_REFERENCE = 8u, BATCH_PARITY_NA = 16u };
+
+static void batch_log_accumulate(batch_log_totals_t *totals, const gpu_t *gpu,
+    const char *status, const char *parity, int eligible, size_t omitted_frames, size_t omitted_batches)
+{
+    int valid = !strcmp(status, "ok");
+    ++totals->samples;
+    totals->valid_samples += (size_t)valid;
+    totals->eligible_samples += (size_t)eligible;
+    totals->dropped += batch_dropped;
+    totals->omitted_frames += omitted_frames;
+    totals->omitted_batches += omitted_batches;
+    if (!valid && (!totals->status || !strcmp(totals->status, "disjoint"))) totals->status = status;
+    totals->parity_bits |= !strcmp(parity, "FAIL") ? BATCH_PARITY_FAIL :
+        !strcmp(parity, "UNAVAILABLE") ? BATCH_PARITY_UNAVAILABLE :
+        !strcmp(parity, "PASS") ? BATCH_PARITY_PASS :
+        !strcmp(parity, "REFERENCE") ? BATCH_PARITY_REFERENCE : BATCH_PARITY_NA;
+    for (size_t i = 0; i < batch_count; ++i) {
+        const batch_timer_record_t *record = &batch_records[i];
+        unsigned category;
+        if (record->is_pass) {
+            int output = record->attachment == gpu->att_r.id;
+            category = output ? record->clear ? BATCH_OUTPUT_CLEAR : BATCH_OUTPUT_BEGIN :
+                record->clear ? BATCH_OFFSCREEN_CLEAR : BATCH_OFFSCREEN_BEGIN;
+        } else {
+            unsigned opcode = record->opcode;
+            if (record->count) {
+                opcode = batch_replay->draws[record->first].opcode;
+                for (size_t j = 1; j < record->count; ++j)
+                    if (opcode != batch_replay->draws[record->first + j].opcode) {
+                        opcode = RMGUI_CMD_COUNT;
+                        break;
+                    }
+            }
+            category = opcode < RMGUI_CMD_COUNT ? opcode : BATCH_INFRASTRUCTURE;
+            if (opcode >= RMGUI_CMD_COUNT)
+                for (unsigned blend = 0; blend < 4; ++blend) {
+                    if (record->pipeline == batch_replay->pipelines[blend].id) category = BATCH_GENERAL;
+                    if (record->pipeline == batch_replay->pipelines[4 + blend].id) category = BATCH_BASIC;
+                }
+        }
+        batch_sum_t *sum = &totals->sums[category];
+        ++sum->records;
+        sum->draws += (size_t)!record->is_pass;
+        if (record->instances > 0) sum->instances += (size_t)record->instances;
+        if (valid) sum->ns += record->ns;
+    }
+}
+
+static void batch_log_summary(const bench_scene_t *scene, int exact, int dontcare,
+    const batch_log_totals_t *totals)
+{
+    if (!totals->samples) return;
+    static const char *const names[] = {"b", "g", "i", "pc", "pb", "oc", "ob"};
+    char line[BATCH_LOG_LINE_BYTES];
+    const char *parity = totals->parity_bits & BATCH_PARITY_FAIL ? "FAIL" :
+        totals->parity_bits & BATCH_PARITY_UNAVAILABLE ? "UNAVAILABLE" :
+        totals->parity_bits == BATCH_PARITY_PASS ? "PASS" :
+        totals->parity_bits == BATCH_PARITY_REFERENCE ? "REFERENCE" :
+        totals->parity_bits == BATCH_PARITY_NA ? "NOT_APPLICABLE" : "MIXED";
+    int count = snprintf(line, sizeof line, "GPU_BATCH_SUMMARY scene=%s mode=%s clear_policy=%s "
+        "renderer_class=%s samples=%zu valid_samples=%zu eligible_samples=%zu status=%s clear_parity=%s "
+        "query_dropped=%zu raw_omitted=%zu/%zu groups=",
+        scene->name, exact ? "EXACT" : "FAST", dontcare ? "DONTCARE" : "CLEAR",
+        batch_renderer_class, totals->samples, totals->valid_samples, totals->eligible_samples,
+        totals->status ? totals->status : "ok", parity, totals->dropped,
+        totals->omitted_frames, totals->omitted_batches);
+    FATAL(count >= 0 && (size_t)count < sizeof line - 256u);
+    size_t used = (size_t)count, omitted_categories = 0;
+    batch_sum_t other = {0};
+    for (int pass = 0; pass < 2; ++pass)
+        for (unsigned category = 0; category < BATCH_CATEGORY_COUNT; ++category) {
+            const batch_sum_t *sum = &totals->sums[category];
+            int priority = category >= RMGUI_CMD_COUNT || category == RMGUI_CMD_BACKDROP_TILE ||
+                category == RMGUI_CMD_LAYER_SHADOW || category == RMGUI_CMD_FRAME_SHADOW ||
+                category == RMGUI_CMD_TILE || category == RMGUI_CMD_TILE_SHADE ||
+                category == RMGUI_CMD_NINE_SHADE;
+            if (!sum->records || priority != (pass == 0)) continue;
+            char opcode[16], ns[32], token[128];
+            const char *code;
+            if (category < RMGUI_CMD_COUNT) {
+                count = snprintf(opcode, sizeof opcode, "o%u", category);
+                FATAL(count >= 0 && (size_t)count < sizeof opcode);
+                code = opcode;
+            } else code = names[category - RMGUI_CMD_COUNT];
+            count = totals->status ? snprintf(ns, sizeof ns, "unavailable") :
+                snprintf(ns, sizeof ns, "%llu", (unsigned long long)sum->ns);
+            FATAL(count >= 0 && (size_t)count < sizeof ns);
+            count = snprintf(token, sizeof token, "%s:%s/%zu/%zu/%zu;",
+                code, ns, sum->draws, sum->instances, sum->records);
+            FATAL(count >= 0 && (size_t)count < sizeof token);
+            if (used + (size_t)count < sizeof line - 256u) {
+                memcpy(line + used, token, (size_t)count);
+                used += (size_t)count;
+            } else {
+                ++omitted_categories;
+                other.ns += sum->ns;
+                other.draws += sum->draws;
+                other.instances += sum->instances;
+                other.records += sum->records;
+            }
+        }
+    char ns[32];
+    count = totals->status ? snprintf(ns, sizeof ns, "unavailable") :
+        snprintf(ns, sizeof ns, "%llu", (unsigned long long)other.ns);
+    FATAL(count >= 0 && (size_t)count < sizeof ns);
+    count = snprintf(line + used, sizeof line - used,
+        " other=%s/%zu/%zu/%zu omitted_categories=%zu\n",
+        ns, other.draws, other.instances, other.records, omitted_categories);
+    FATAL(count >= 0 && (size_t)count < sizeof line - used);
+    FATAL(batch_log_lines < (sizeof rows / sizeof *rows) * 4u);
+    ++batch_log_lines;
+    batch_log_line(line);
+}
+
+static int batch_timers_frame(const bench_scene_t *scene, gpu_t *gpu, int exact, int sample,
+    int eligible, int dontcare, batch_log_totals_t *totals)
+{
+    batch_replay = gpu->replay;
+    batch_count = batch_dropped = batch_pass = 0;
+    batch_pending = batch_first = SIZE_MAX;
+    batch_pipeline = (sg_pipeline){0};
+    batch_opcode = RMGUI_CMD_COUNT;
+    batch_attachment = 0;
+    size_t errors_before = sokol_errors;
+    sg_trace_hooks hooks = bench_trace_hooks(1);
+    sg_trace_hooks previous = sg_install_trace_hooks(&hooks);
+    frame_times_t times = {0};
+    counters_t counters;
+    const char *refused = NULL, *stage = NULL;
+    FATAL(!batch_no_clear && batch_pinned_stream && (!dontcare || eligible));
+    batch_no_clear = dontcare;
+    rmgui_replay_result_t r = replay_frame(scene, gpu, exact, NULL, NULL,
+        &times, &counters, &refused, &stage);
+    batch_no_clear = 0;
+    batch_boundary();
+    (void)sg_install_trace_hooks(&previous);
+    /* replay_frame has finished the GPU and read the outer timer's disjoint flag. */
+    for (size_t i = 0; i < batch_count; ++i) {
+        uint64_t start = 0, end = 0;
+        query_u64(batch_queries[i * 2], GL_QUERY_RESULT, &start);
+        query_u64(batch_queries[i * 2 + 1], GL_QUERY_RESULT, &end);
+        uint64_t elapsed = end - start;
+        if (batch_timer_bits < 64) elapsed &= (UINT64_C(1) << batch_timer_bits) - 1;
+        batch_records[i].ns = elapsed;
+    }
+    const char *status = r != RMGUI_REPLAY_OK ? "replay_error" :
+        times.gpu < 0 ? "disjoint" : "ok";
+    if (sokol_errors != errors_before) status = "sokol_error";
+    if (glGetError() != GL_NO_ERROR) status = "query_error";
+    int image_valid = r == RMGUI_REPLAY_OK;
+    const char *parity = eligible ? "UNAVAILABLE" : "NOT_APPLICABLE";
+    if (eligible && image_valid) {
+        unsigned char *pixels = dontcare ? readback_pixels : batch_reference_pixels;
+        image_valid = bench_readback(NULL, gpu->out_r,
+            (rmgui_rect_t){0, 0, scene->width, scene->height}, pixels,
+            (size_t)scene->width * 4) == RMGUI_REPLAY_OK;
+        if (!image_valid) status = "readback_error";
+        else if (!dontcare) parity = "REFERENCE";
+        else if (memcmp(batch_reference_pixels, pixels, (size_t)scene->width * scene->height * 4)) {
+            parity = "FAIL";
+            status = "parity_error";
+        } else parity = "PASS";
+    }
+    if (strcmp(status, "ok") && strcmp(status, "disjoint")) ++batch_diagnostic_failures;
+    FILE *saved = json;
+    json = batch_json;
+    size_t omitted_frames_before = batch_json_omitted_frames;
+    size_t omitted_batches_before = batch_json_omitted_batches;
+    long start = batch_json_begin_record();
+    if (start >= 0) {
+        fputs("{\"record\":\"frame\",", json);
+        batch_json_identity(scene, exact, sample, dontcare);
+        fprintf(json, ",\"clear_elision_eligible\":%s,\"clear_elision_reason\":\"%s\",\"clear_parity\":\"%s\"",
+            eligible ? "true" : "false", eligible ? "command0_full_viewport_replace" :
+            "requires_command0_full_viewport_replace_and_clip", parity);
+        fprintf(json, ",\"status\":\"%s\",\"replay_result\":\"%s\",\"records\":%zu,"
+            "\"dropped_records\":%zu,\"sokol_errors\":%zu,\"output_attachment\":%u,\"frame_gpu_ms\":",
+            status, result_name(r), batch_count, batch_dropped, sokol_errors - errors_before,
+            (unsigned)gpu->att_r.id);
+        if (!strcmp(status, "ok")) fprintf(json, "%.9f", times.gpu); else fputs("null", json);
+        fputs("}\n", json);
+    }
+    batch_json_end_record(start, 1);
+    for (size_t i = 0; i < batch_count; ++i) {
+        batch_timer_record_t *record = &batch_records[i];
+        batch_attribute_record(record);
+        start = batch_json_begin_record();
+        if (start >= 0) {
+            fputs("{\"record\":\"batch\",", json);
+            batch_json_identity(scene, exact, sample, dontcare);
+            fprintf(json, ",\"index\":%zu,\"pass\":%zu,\"attachment\":%u,\"type\":\"%s\",\"status\":\"%s\","
+                "\"draw_count\":%d,\"instance_count\":%d,\"pipeline\":",
+                i, record->pass, (unsigned)record->attachment,
+                record->is_pass ? record->clear ? "pass_clear" : "pass_begin" : "draw",
+                status, record->is_pass ? 0 : 1, record->instances);
+            if (record->is_pass) fputs("null", json);
+            else json_string(batch_label(batch_pipelines, batch_pipeline_count, record->pipeline));
+            if (record->is_pass) fputs(",\"opcode\":null,\"operation\":null,\"kind\":null,\"members\":[]", json);
+            else batch_json_members(record);
+            fputs(",\"elapsed_gpu_ns\":", json);
+            if (!strcmp(status, "ok")) fprintf(json, "%llu", (unsigned long long)record->ns);
+            else fputs("null", json);
+            fputs("}\n", json);
+        }
+        batch_json_end_record(start, 0);
+    }
+    FATAL(fflush(json) == 0);
+    json = saved;
+    batch_log_accumulate(totals, gpu, status, parity, eligible,
+        batch_json_omitted_frames - omitted_frames_before,
+        batch_json_omitted_batches - omitted_batches_before);
+    batch_replay = NULL;
+    return image_valid;
+}
+
+static void measure_batch_timers(const bench_scene_t *scene, gpu_t *gpu, int exact, int frames)
+{
+    if (!batch_timer_available) return;
+    rmgui_replay_status_t previous_status = result.replay_status;
+    int previous_status_valid = result.replay_status_valid;
+    size_t previous_disjoint = timer_disjoint;
+    int samples = frames < BATCH_TIMER_SAMPLES ? frames : BATCH_TIMER_SAMPLES;
+    batch_clone_reserve(result.desc.resources);
+    batch_log_totals_t totals[2] = {0};
+    for (int sample = 0; sample < samples; ++sample) {
+        const char *refused = NULL;
+        rmgui_draw_stream_t *stream = record_frame(scene, &refused);
+        FATAL(stream != NULL);
+        int eligible = batch_full_replace(scene, stream);
+        batch_pinned_stream = stream;
+        if (eligible) {
+            batch_cloned_stream_count = batch_cloned_resource_count = 0;
+            batch_pinned_stream = batch_clone_stream(stream, 0);
+        }
+        int image_valid = batch_timers_frame(scene, gpu, exact, sample, eligible, 0, &totals[0]);
+        if (eligible && image_valid) {
+            batch_cloned_stream_count = batch_cloned_resource_count = 0;
+            batch_pinned_stream = batch_clone_stream(stream, 0);
+            image_valid = batch_timers_frame(scene, gpu, exact, sample, 1, 1, &totals[1]);
+        }
+        batch_pinned_stream = NULL;
+        rmgui_target_discard(stream);
+        if (!image_valid) break;
+    }
+    result.replay_status = previous_status;
+    result.replay_status_valid = previous_status_valid;
+    timer_disjoint = previous_disjoint;
+    batch_log_summary(scene, exact, 0, &totals[0]);
+    batch_log_summary(scene, exact, 1, &totals[1]);
+}
+
 static void json_check(const char *key, const check_t *c)
 {
     fprintf(json, "\"%s\":", key);
@@ -1610,6 +2416,9 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
             if (result.run[i].exact && verify_replay(s, &gpu, &result.run[i], reference_pixels)) break;
             if (measure_replay(s, &gpu, &result.run[i], frames, warmup)) break;
         }
+        if (!strcmp(result.status, "PASS"))
+            for (int i = 0; i < result.runs; ++i)
+                measure_batch_timers(s, &gpu, result.run[i].exact, frames);
         if (s->kind == KIND_SHOWCASE && !strcmp(result.status, "PASS"))
             for (int which = 0; which < 3; ++which)
                 measure_damage(s, &gpu, &result.damage[result.damages++], which, frames, warmup);
@@ -1689,6 +2498,8 @@ int main(int argc, char **argv)
         return 2;
     }
     if (argc == 5) scene_filter = argv[4];
+    const char *batch_timers = getenv("RMGUI_BENCH_GPU_BATCH_TIMERS");
+    batch_timer_enabled = batch_timers && !strcmp(batch_timers, "1");
     int frames = atoi(argv[2]), warmup = atoi(argv[3]);
     FATAL(frames >= 1 && frames <= MAX_SAMPLES && warmup >= 0 && warmup <= 100);
     big.commands = malloc(BIG_COMMANDS * sizeof *big.commands);
@@ -1704,6 +2515,7 @@ int main(int argc, char **argv)
     memcpy(lorem_twice + sizeof LOREM - 1, LOREM, sizeof LOREM);
     context_open();
     write_gpu_json(argv[1]);
+    batch_timers_open(argv[1]);
     char path[4096];
     FATAL(snprintf(path, sizeof path, "%s/bench.json", argv[1]) < (int)sizeof path);
     json = fopen(path, "w");
@@ -1755,6 +2567,7 @@ int main(int argc, char **argv)
         total, total - failures - refused_scenes - capacity_skips - errors, failures, refused_scenes,
         capacity_skips, errors, timer_disjoint, sokol_errors);
     FATAL(fclose(json) == 0);
+    batch_timers_close();
     context_close();
 
     printf("\n%-44s %-8s %10s %9s %9s %9s %9s %9s %9s %7s\n", "scene (median ms)", "status",
@@ -1770,5 +2583,5 @@ int main(int argc, char **argv)
     free(overlap_mean); free(overlap_limit);
     free(readback_scratch); free(readback_pixels); free(reference_pixels); free(frame_pixels);
     free(big.resources); free(big.payload); free(big.commands);
-    return failures || errors || sokol_errors ? 1 : 0;
+    return failures || errors || sokol_errors || batch_diagnostic_failures ? 1 : 0;
 }

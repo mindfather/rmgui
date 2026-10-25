@@ -5,6 +5,17 @@
 # usage: gpu_bench.sh BINARY
 # Output directory: $TESTLAB_OUT, else build/gpu-bench/out. Files: gpu.json
 # (renderer/vendor/version of the timed context), bench.json, bench.log.
+# TestLab also enables gpu-batches.jsonl: up to three separate diagnostic samples
+# per scene/mode, timestamped draw batches and pass-begin/clear spans in GPU ns.
+# Eligible full-viewport initial REPLACE streams pair CLEAR and DONTCARE passes;
+# DONTCARE output must byte-match CLEAR. Other streams retain CLEAR only.
+# Outside TestLab, opt in with RMGUI_BENCH_GPU_BATCH_TIMERS=1.
+# gpu-batches.jsonl retains a whole-record raw prefix within 3 MiB and reports
+# omitted frame/batch serialization counts. Query measurement continues.
+# GPU_BATCH_SUMMARY lines retain scene/mode/policy aggregates across samples in
+# bench.log even after raw serialization stops. Group tuples are GPU ns/draws/
+# instances/records; overflow categories fold into an explicit other tuple.
+# All added diagnostic stdout is capped at 1 MiB; ordinary artifact limits stay.
 # RMGUI_BENCH_FRAMES (default 30) timed frames after RMGUI_BENCH_WARMUP
 # (default 5) per measurement. A software renderer prints
 # HARDWARE_EVIDENCE=no and fails unless RMGUI_BENCH_ALLOW_SOFTWARE=1.
@@ -52,10 +63,14 @@ cd "$root"
 out=${TESTLAB_OUT:-build/gpu-bench/out}
 frames=${RMGUI_BENCH_FRAMES:-30}
 warmup=${RMGUI_BENCH_WARMUP:-5}
+if [ -n "${TESTLAB_OUT:-}" ]; then
+    RMGUI_BENCH_GPU_BATCH_TIMERS=1
+    export RMGUI_BENCH_GPU_BATCH_TIMERS
+fi
 case $frames in ''|*[!0-9]*) echo "FAIL RMGUI_BENCH_FRAMES=$frames" >&2; exit 2 ;; esac
 case $warmup in ''|*[!0-9]*) echo "FAIL RMGUI_BENCH_WARMUP=$warmup" >&2; exit 2 ;; esac
 mkdir -p "$out"
-rm -f "$out/gpu.json" "$out/bench.json" "$out/bench.log"
+rm -f "$out/gpu.json" "$out/bench.json" "$out/bench.log" "$out/gpu-batches.jsonl"
 work=$(mktemp -d "${TMPDIR:-/tmp}/gpu-bench.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
