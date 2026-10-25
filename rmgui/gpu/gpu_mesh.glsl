@@ -28,8 +28,8 @@ void main() {
     if (normal_length > 0.0) {
         pixel += projected_normal / normal_length * projection.z;
     }
-    gl_Position = vec4(pixel.x * 2.0 / target.x - 1.0,
-                      1.0 - pixel.y * 2.0 / target.y,
+    gl_Position = vec4((pixel.x / target.x) * 2.0 - 1.0,
+                      1.0 - (pixel.y / target.y) * 2.0,
                       dot(relative, camera_forward.xyz) * projection.y, 1.0);
     uv = texcoord + uv_translation.xy;
 }

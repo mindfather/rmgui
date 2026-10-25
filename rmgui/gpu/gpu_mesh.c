@@ -357,11 +357,27 @@ static int mesh_project_valid(const rmgui_gpu_mesh_t *g,
                     normal_matrix[3 + i] * vertex->normal[1] +
                     normal_matrix[6 + i] * vertex->normal[2];
     }
-    if (!mesh_finite(relative, 3) || !mesh_normalize(normal)) return 0;
+    float maximum = fmaxf(fabsf(normal[0]), fmaxf(fabsf(normal[1]), fabsf(normal[2])));
+    if (!mesh_finite(relative, 3) || !mesh_finite(normal, 3) || maximum == 0) return 0;
+    for (int i = 0; i < 3; ++i) normal[i] /= maximum;
     *depth = mesh_dot(relative, v->forward);
-    float x = v->destination[0] + v->destination[2] * 0.5f + mesh_dot(relative, v->right) * v->projection[0];
-    float y = v->destination[1] + v->destination[3] * 0.5f - mesh_dot(relative, v->up) * v->projection[0];
-    return isfinite(*depth) && *depth > 0 && isfinite(x) && isfinite(y);
+    float pixel[2] = {
+        v->destination[0] + v->destination[2] * 0.5f + mesh_dot(relative, v->right) * v->projection[0],
+        v->destination[1] + v->destination[3] * 0.5f - mesh_dot(relative, v->up) * v->projection[0]
+    };
+    float projected_normal[2] = {mesh_dot(normal, v->right), -mesh_dot(normal, v->up)};
+    float length = sqrtf(projected_normal[0] * projected_normal[0] +
+                         projected_normal[1] * projected_normal[1]);
+    if (!isfinite(*depth) || *depth <= 0 || !mesh_finite(pixel, 2)) return 0;
+    for (int i = 0; i < 2; ++i) {
+        float clip = pixel[i] / v->target[i] * 2.0f;
+        if (!isfinite(i ? 1.0f - clip : clip - 1.0f)) return 0;
+        if (length > 0)
+            pixel[i] += projected_normal[i] / length * v->projection[2];
+        clip = pixel[i] / v->target[i] * 2.0f;
+        if (!isfinite(i ? 1.0f - clip : clip - 1.0f)) return 0;
+    }
+    return 1;
 }
 
 static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_instance_t *instance,
@@ -412,7 +428,8 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_instance_t *instan
         }
     }
     v->projection[1] = maximum_depth > 0 ? 0.99f / maximum_depth : 1;
-    return isfinite(v->projection[1]) && v->projection[1] > 0;
+    return isfinite(v->projection[1]) && v->projection[1] > 0 &&
+           isfinite(maximum_depth * v->projection[1]);
 }
 
 static float mesh_decode(uint8_t byte)
@@ -512,6 +529,7 @@ rmgui_gpu_result_t rmgui_gpu_mesh_draw(rmgui_gpu_mesh_t *g,
     v.target[0] = (float)g->frame.pass_w;
     v.target[1] = (float)g->frame.pass_h;
     v.projection[0] = (float)dst.h / camera->scale;
+    v.projection[2] = style->outline.a ? (float)style->outline_width : 0;
     if (!isfinite(v.projection[0]) || v.projection[0] <= 0 || !mesh_collect(g, instance, &v))
         return RMGUI_GPU_E_ARGS;
     rmgui_rect_t visible = mesh_clip(dst, clip, &g->frame);

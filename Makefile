@@ -1083,3 +1083,30 @@ check-gpu-sokol-webgl2: wasm showcase-native check-gpu-sokol-shaders
 .PHONY: check-gpu-sokol check-gpu-sokol-gles3 check-gpu-sokol-shaders gpu-sokol-force
 .PHONY: check-gpu-sokol-native check-gpu-sokol-d3d11 check-gpu-sokol-metal
 -include $(N)/tests/gpu_sokol_provider.d
+
+# ---------------------------------------------------------- Cel GPU mesh
+
+GPU_MESH_ALLOC_WRAP = -DRMGUI_GPU_MESH_WRAP_ALLOC \
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
+
+$(N)/test-gpu-mesh: tests/gpu_mesh.c $(N_HEADERS) \
+                    $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(GPU_MESH_ALLOC_WRAP) -I$(N)/include \
+	    -isystem vendor/sokol -o $@ tests/gpu_mesh.c $(N_LINK) -lEGL -lGL
+
+$(N)/test-gpu-mesh-gles3: tests/gpu_mesh.c $(N_HEADERS) \
+                          $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(GPU_MESH_ALLOC_WRAP) -DSOKOL_GLES3 \
+	    -I$(N)/include -isystem vendor/sokol -o $@ tests/gpu_mesh.c \
+	    $(N_LINK) -lEGL -lGLESv2
+
+check-gpu-mesh: native $(N)/test-gpu-mesh check-gpu-sokol-shaders
+	sh tests/gpu_mesh.sh $(N)/test-gpu-mesh
+
+check-gpu-mesh-gles3: native $(N)/test-gpu-mesh-gles3 check-gpu-sokol-shaders
+	sh tests/gpu_mesh.sh $(N)/test-gpu-mesh-gles3
+
+check-gpu-mesh-webgl2: wasm check-gpu-sokol-shaders
+	sh tests/gpu_mesh.sh --webgl2 '$(WASM_CC)' '$(CHROMIUM)'
+
+.PHONY: check-gpu-mesh check-gpu-mesh-gles3 check-gpu-mesh-webgl2
