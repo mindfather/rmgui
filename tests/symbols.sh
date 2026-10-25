@@ -44,9 +44,20 @@ undefined=$(printf '%s\n' "$undefined_listing" |
 printf 'symbols: undefined sg_* set for %s:\n' "$archive"
 printf '%s\n' "$undefined" | awk '/^sg_/ { print "  " $0 }'
 host_calls=$(printf '%s\n' "$undefined" |
-    awk '/^(sg_(setup|shutdown|commit|begin_pass|end_pass)$|sapp_|stm_|gl)/')
+    awk '/^(sg_(setup|shutdown|commit)$|sapp_|stm_|gl)/')
 if [ -n "$host_calls" ]; then
     printf 'symbols: FAIL host lifecycle/platform call %s\n' $host_calls >&2
     exit 1
 fi
+pass_calls=$(printf '%s\n' "$undefined_listing" | awk '
+    NF == 1 && /:$/ { member=$1 }
+    NF >= 2 && $(NF-1) == "U" && $NF ~ /^sg_(begin_pass|end_pass)$/ {
+        if (member !~ /(^|[\/(])gpu_replay[^\/()]*\.o\)?:$/)
+            print $NF " in " member
+    }')
+if [ -n "$pass_calls" ]; then
+    printf 'symbols: FAIL offscreen pass import outside replay unit %s\n' "$pass_calls" >&2
+    exit 1
+fi
+printf 'symbols: offscreen pass imports restricted to replay units PASS\n'
 printf 'symbols: no Sokol definitions or host lifecycle/platform imports PASS\n'
