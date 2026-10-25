@@ -94,6 +94,13 @@
 #include "mesh.h"
 #include "mesh_paint.h"
 
+#include "draw_target.h"
+#include "target_font.h"
+#include "target_composite.h"
+#include "target_layer.h"
+#include "target_scroll.h"
+#include "target_effects.h"
+
 /* Version of the headers being compiled against. While MAJOR is 0, MINOR
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0

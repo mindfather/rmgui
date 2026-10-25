@@ -22,8 +22,8 @@ plus the per-target flags in `rmgui.target`.
                      dropdown, list row, field, tab, context menu,
                      window frame (+caption controls, shadow), charts)
                      and the dock tree — built on core
-    rmgui/gpu        gpu_sokol.h: GPU compositing inside a host-owned sokol_gfx pass
-                     (not in the umbrella; see below)
+    rmgui/gpu        explicit CPU/record targets and target-aware painting;
+                     gpu_sokol.h: host-owned sokol_gfx pass (outside umbrella)
     rmgui/mesh       bounded GLB scenes, Hover animation, badge UV instances,
                      allocation-free orthographic CPU cel painter
     rmgui/rmgui.h    the umbrella: the whole public surface except gpu_sokol.h
@@ -71,6 +71,27 @@ outlines and caller-owned supersampling scratch. PNG atlas decoding uses the
 existing image decoder. `make check-mesh`, `check-native` and `check-native-san`
 cover loading, animation, badges and CPU raster arithmetic. TASKBAR embeds five
 GLBs in the showcase; these assets are not installed or packaged with the library.
+
+`gpu/draw_target.h` provides explicit CPU and bounded record destinations.
+The caller supplies command, payload and resource storage before painting;
+each command is 64 bytes. Prepare every text/size combination with
+`rmgui_font_prepare_to` before the first recorded command; preparation may
+allocate in the CPU font cache, but recording and replay do not allocate.
+Keep pinned image/mask headers and pixels immutable and alive through
+submit/discard. Captured glyph coverage and value payloads belong to the
+stream; sealed child streams and their storage remain alive and immutable
+through parent submit/discard.
+
+`rmgui_target_finish` seals the stream and reports its first failure.
+`rmgui_target_submit` validates the whole stream before writing pixels,
+replays once into a CPU framebuffer and consumes the stream. Supply separate
+caller-owned replay scratch for simultaneously active layer surfaces; it
+must not overlap the destination, stream storage or pinned sources.
+No failed prefix is drawn. Discard resets storage and releases resource
+references for an explicit retry. Existing framebuffer APIs retain their
+ABI and pixel semantics; `_to` painters add explicit destinations.
+Recording does not implement raw hosted GL rendering or manage a host's
+graphics context, passes or presentation.
 
 `gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
 compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an
