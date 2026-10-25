@@ -497,8 +497,8 @@ static void run_page(rmgui_draw_stream_t *record, arena_t *cpu_arena, arena_t *g
         2 * capacity.resources + 7, 3 * capacity.resources + 9);
     tolerance_t limit = tolerances[bounds.aa ? TOL_PAINTER_AA : TOL_PAINTER];
     for (int scenario = 0; scenario <= CONTROL_COUNT; ++scenario) {
-        int exact = scenario == CONTROL_COUNT;
-        int control = exact ? NORMAL : scenario;
+        int exact = scenario == 1;
+        int control = scenario <= 1 ? NORMAL : scenario - 1;
         active_mode = exact ? "EXACT" : "FAST";
         gpu_arena->used = 0;
         rmgui_draw_stream_t *gpu_stream = clone_stream(gpu_arena, record, 0);

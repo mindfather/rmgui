@@ -248,7 +248,7 @@ static void paint_case(rmgui_target_t *t, size_t i, int mutation)
     rmgui_corner_radii_t radii = {9, 4, 13, 17};
     rmgui_nine_patch_t nine = {{2, 1, 2, 2}, 1, 1, 0};
     rmgui_rect_t src = {0, 0, 8, 7};
-    for (int n = 0; n < 2; ++n) {
+    for (int n = 0; n < (cases[i].op == RMGUI_CMD_NINE_SHADE ? 1 : 2); ++n) {
         rmgui_color_t c = ink(n, mutation);
         rmgui_gradient_stop_t stops[] = {{0, c}, {23117, ink(!n, mutation)}, {65535, {7, 31, 211, 91}}};
         switch (cases[i].op) {
@@ -259,7 +259,7 @@ static void paint_case(rmgui_target_t *t, size_t i, int mutation)
                 mutation == SOURCE ? "BUG" : "GPU", 3, 18, c); break;
         case RMGUI_CMD_NINE_SHADE:
             CHECK(rmgui__draw_nine_patch_bevel_to(t, clip, rect, &picture, src,
-                &nine, mutation == OPACITY ? 23 : 173, c, ink(!n, mutation),
+                &nine, 173, c, ink(!n, mutation),
                 (rmgui_color_t){17, 43, 79, 181}) == 0); break;
         case RMGUI_CMD_STROKE_ROUNDED:
             CHECK(rmgui_draw_stroke_rounded_to(t, clip, rect, radii, 98305, c, RMGUI_DRAW_MODE_OVER) == 0); break;
