@@ -1082,6 +1082,7 @@ int assets_bind(void)
 
 void assets_unbind(void)
 {
+    skins_cache_clear();
     g.assets.bound = 0;
     g.assets.image_count = 0;
     memset(g.assets.images, 0, sizeof g.assets.images);

@@ -85,6 +85,23 @@ struct rmgui_skin_binding {
     size_t count;
 };
 
+/** Owned bounded sprite cache. Sources remain borrowed and immutable until
+ * clear/destroy; clear before changing or releasing any source pixels.
+ * Creation allocates byte_capacity plus fixed metadata for 256 sprites and
+ * returns NULL on allocation failure. Painting, clear and scope allocate nothing.
+ * Each cache and its borrowed sources belong to one calling thread. */
+typedef struct rmgui_skin_cache rmgui_skin_cache_t;
+/** Create an empty cache under the ownership and allocation contract above. */
+rmgui_skin_cache_t *rmgui_skin_cache_create(size_t byte_capacity);
+/** Release an inactive cache; NULL is permitted. */
+void rmgui_skin_cache_destroy(rmgui_skin_cache_t *cache);
+/** Forget all sprites in cache; NULL is permitted. */
+void rmgui_skin_cache_clear(rmgui_skin_cache_t *cache);
+/** Set the current thread's optional skin-paint cache, returning the previous
+ * scope. Restore that pointer after painting. NULL selects uncached painting;
+ * oversize sprites retain uncached semantics. Scopes may nest. */
+rmgui_skin_cache_t *rmgui_skin_cache_scope(rmgui_skin_cache_t *cache);
+
 /* Validate sorted declarations, unique image names and source bounds, then
  * bind without allocation. Returns 0/-1; out is unchanged on error, scratch
  * unspecified. Scratch must not alias a published binding. Sheets are borrowed
@@ -100,6 +117,12 @@ int rmgui_style_resolve_with_skins(const rmgui_style_snapshot_t *snapshot,
                     rmgui_style_class_t class_id, rmgui_style_states_t states,
                     int font_px, int scale_percent,
                     rmgui_style_resolved_t *out);
+/** Return 1 only when the selected source and tint cover every destination
+ * pixel opaquely, or 0 for missing/invalid input or conservative refusal.
+ * Sources are inspected read-only; this call allocates nothing. */
+int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
+                    rmgui_skin_target_t target, rmgui_skin_part_t part,
+                    rmgui_style_states_t states);
 /* Paint exact normalized target/part/state with nearest permitted tier. Never
  * inherit another state/part. Return 1 for present skin (even transparent),
  * 0 for no match, NULL inputs or empty dst/clip. Origin is absolute device px;

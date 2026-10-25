@@ -828,6 +828,26 @@ static const char *const SK_NAMES[] = {
     "none", "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion"
 };
 static rmgui_fb_t global_sheets[SK_GLOBAL_COUNT - 1];
+static rmgui_skin_cache_t *sprite_cache;
+
+static int sk_cache_create(void)
+{
+    if (sprite_cache != NULL) return 0;
+    sprite_cache = SHOW(rmgui_skin_cache_create)(16u * 1024u * 1024u);
+    if (sprite_cache != NULL) return 0;
+    note_diagnostic("the skin sprite cache could not be allocated");
+    return -1;
+}
+
+rmgui_skin_cache_t *skins_cache_begin(void)
+{
+    return SHOW(rmgui_skin_cache_scope)(g.assets.set.count != 0 ? sprite_cache : NULL);
+}
+
+void skins_cache_clear(void)
+{
+    SHOW(rmgui_skin_cache_clear)(sprite_cache);
+}
 
 static const sk_global_style_t *const GLOBAL_STYLES[] = {
     &sk_style_bevel_classic, &sk_style_flat_hairline, &sk_style_pixel_retro,
@@ -1339,13 +1359,6 @@ static int sk_global_registry(const rmgui_skin_set_t *set)
     return 0;
 }
 
-static void sk_global_release_unused(const rmgui_skin_set_t *set)
-{
-    int skin;
-    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
-        if (!sk_global_referenced(set, skin))
-            rmgui_fb_free(&global_sheets[skin - 1]);
-}
 
 int install_skin(int skin)
 {
@@ -1360,6 +1373,8 @@ int install_skin(int skin)
         note_diagnostic("no such skin");
         return -1;
     }
+    if (skin != 0 && sk_cache_create() != 0)
+        return -1;
     if (skin != 0 &&
         (sk_global_set(skin, g.assets.declarations[stage], &set, &height) != 0 ||
          sk_global_allocate(skin, &set, height) != 0))
@@ -1371,8 +1386,11 @@ int install_skin(int skin)
     if (assets_bind() != 0)
         goto rollback;
     g.assets.declaration_half = stage;
-    sk_global_release_unused(&set);
     g.skin = skin;
+    if (skin == 0) {
+        SHOW(rmgui_skin_cache_destroy)(sprite_cache);
+        sprite_cache = NULL;
+    }
     g.export_status[0] = '\0';
     g.export_bytes = 0;
     g.export_ok = 0;
@@ -1407,6 +1425,8 @@ int skins_import_selection(void)
     unsigned stage = g.assets.declaration_half ^ 1u;
     int selected = 0, mixed = 0, skin;
     size_t i;
+    if (g.assets.set.count != 0 && sk_cache_create() != 0)
+        return 0;
     for (i = 0; i < g.assets.set.count; ++i) {
         int current = sk_global_index(g.assets.set.entries[i].sheet);
         if (i == 0)
@@ -1425,7 +1445,6 @@ int skins_import_selection(void)
         }
     if (sk_global_registry(&g.assets.set) != 0)
         return 0;
-    sk_global_release_unused(&g.assets.set);
     return mixed ? 0 : selected;
 }
 
@@ -1433,6 +1452,8 @@ void skins_shutdown(void)
 {
     int i;
     assets_unbind();
+    SHOW(rmgui_skin_cache_destroy)(sprite_cache);
+    sprite_cache = NULL;
     for (i = 0; i < SK_GLOBAL_COUNT - 1; ++i)
         rmgui_fb_free(&global_sheets[i]);
 }

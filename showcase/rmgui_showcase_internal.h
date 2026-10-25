@@ -1161,6 +1161,9 @@ const rmgui_skin_binding_t *assets_binding(void);
 int install_skin(int skin);
 int skins_import_selection(void);
 void skins_shutdown(void);
+/* The frame's bounded skin cache scope; restore the returned scope afterward. */
+rmgui_skin_cache_t *skins_cache_begin(void);
+void skins_cache_clear(void);
 /* 1 when `text` decodes, with the active palette, as a complete schema-2 or
  * schema-3 declaration (role references and skins included); nothing is
  * installed or changed. The paste path asks it before routing text to a

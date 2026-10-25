@@ -826,6 +826,12 @@ static size_t allocator_calls;
 #define rmgui__draw_tile_ramp_to counted_tile_ramp_to
 #define rmgui__draw_nine_patch_bevel_to counted_nine_patch_bevel_to
 #define rmgui__draw_tile_bevel_to counted_tile_bevel_to
+#define rmgui_skin_is_opaque counted_skin_is_opaque
+#define rmgui__fill_sprite counted_fill_sprite
+#define rmgui_skin_cache_create counted_skin_cache_create
+#define rmgui_skin_cache_destroy counted_skin_cache_destroy
+#define rmgui_skin_cache_clear counted_skin_cache_clear
+#define rmgui_skin_cache_scope counted_skin_cache_scope
 #include "../rmgui/core/style_resolve.c"
 #include "../rmgui/core/image_fill.c"
 #include "../rmgui/core/skin.c"
@@ -834,6 +840,12 @@ static size_t allocator_calls;
 #undef rmgui__draw_tile_ramp_to
 #undef rmgui__draw_nine_patch_bevel_to
 #undef rmgui__draw_tile_bevel_to
+#undef rmgui_skin_is_opaque
+#undef rmgui_skin_cache_scope
+#undef rmgui_skin_cache_clear
+#undef rmgui_skin_cache_destroy
+#undef rmgui_skin_cache_create
+#undef rmgui__fill_sprite
 #undef rmgui__skin_title_ink
 #undef rmgui__draw_tile_bevel
 #undef rmgui__draw_nine_patch_bevel
@@ -1048,6 +1060,106 @@ static void role_ramp(void)
         "role-ramp/reject-noncanonical-metadata");
 }
 
+static void sprite_cache_contract(void)
+{
+    rmgui_skin_cache_t *cache = rmgui_skin_cache_create(48u * 1024u);
+    rmgui_skin_cache_t *tiny = rmgui_skin_cache_create(1);
+    rmgui_skin_t declaration = {0};
+    rmgui_skin_set_t set = {&declaration, 1};
+    rmgui_skin_bound_t bound;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_style_resolved_t rs;
+    expect(cache != NULL && tiny != NULL, "cache allocation");
+    if (cache == NULL || tiny == NULL) goto done;
+    expect(rmgui_skin_cache_create(0) == NULL &&
+        rmgui_skin_cache_create(SIZE_MAX) == NULL, "cache allocation bounds");
+    style = *rmgui_style_builtin();
+    memcpy(declaration.sheet, "synthetic", sizeof "synthetic");
+    declaration.source = (rmgui_rect_t){0, 0, 12, 12};
+    declaration.tier_percent = 100;
+    declaration.target = RMGUI_SKIN_TARGET_BUTTON;
+    declaration.part = RMGUI_SKIN_PART_FACE;
+    for (int mode = 0; mode < 6; ++mode) {
+        declaration.mode = mode == 5 ? RMGUI_SKIN_TILE : RMGUI_SKIN_NINE_PATCH;
+        declaration.left = declaration.right = mode == 5 ? 0 : 2;
+        declaration.top = declaration.bottom = mode == 5 ? 0 : 2;
+        declaration.tile_edges = mode == 1;
+        declaration.tile_center = mode == 2;
+        declaration.skip_center = mode == 3;
+        for (int tint = 0; tint < 5; ++tint) {
+            declaration.tint_kind = (uint8_t)tint;
+            declaration.tint_role = RMGUI_STYLE_ROLE_ACCENT;
+            declaration.tint = tint == RMGUI_SKIN_TINT_ROLE_RAMP ?
+                (rmgui_color_t){RMGUI_STYLE_ROLE_PANEL, 0, 0, 255} :
+                tint == RMGUI_SKIN_TINT_ROLE_BEVEL ?
+                (rmgui_color_t){RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_TEXT, 0, 255} :
+                (rmgui_color_t){120, 220, 70, 183};
+            expect(rmgui_skin_bind(&set, &image, 1, &bound, 1, &binding, NULL, 0) == 0,
+                "cache bind");
+            for (int i = 0; i < 90; ++i) {
+                rmgui_rect_t dst = {i % 11 - 3, i % 13 - 4, 3 + i, 2 + i % 71};
+                rmgui_rect_t clip = i % 2 ? cut : all;
+                rmgui_skin_cache_t *previous;
+                int ox = i % 9 - 4, oy = 3 - i % 7;
+                style.colors.accent = (rmgui_color_t){(uint8_t)(60 + i % 3), 120, 220, 193};
+                expect(rmgui_style_resolve_with_skins(&style, &binding,
+                    RMGUI_STYLE_CLASS_BUTTON, 0, 14, 100 + i % 4 * 50, &rs) == 0,
+                    "cache resolve");
+                ground(&a); ground(&b);
+                expect(rmgui_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                    RMGUI_SKIN_PART_FACE, 0, dst, clip, ox, oy) == 1, "cache reference");
+                previous = rmgui_skin_cache_scope(i % 11 == 0 ? tiny : cache);
+                expect(previous == NULL, "cache scope entry");
+                expect(rmgui_skin_paint(&b, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                    RMGUI_SKIN_PART_FACE, 0, dst, clip, ox, oy) == 1, "cache miss paint");
+                expect(equal(), "cache miss/eviction/oversize matches direct paint");
+                ground(&b);
+                expect(rmgui_skin_paint(&b, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                    RMGUI_SKIN_PART_FACE, 0, dst, clip, ox, oy) == 1, "cache hit paint");
+                expect(equal(), "cache hit matches direct paint");
+                (void)rmgui_skin_cache_scope(previous);
+            }
+        }
+    }
+    declaration.source = (rmgui_rect_t){0, 2, 12, 1};
+    declaration.mode = RMGUI_SKIN_TILE;
+    declaration.left = declaration.top = declaration.right = declaration.bottom = 0;
+    declaration.tile_edges = declaration.tile_center = declaration.skip_center = 0;
+    declaration.tint_kind = RMGUI_SKIN_TINT_NONE;
+    expect(rmgui_skin_bind(&set, &image, 1, &bound, 1, &binding, NULL, 0) == 0,
+        "opaque query bind");
+    expect(rmgui_style_resolve_with_skins(&style, &binding,
+        RMGUI_STYLE_CLASS_BUTTON, 0, 14, 100, &rs) == 0, "opaque query resolve");
+    expect(rmgui_skin_is_opaque(&rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, 0) == 1, "opaque source covers destination");
+    declaration.tint_kind = RMGUI_SKIN_TINT_LITERAL;
+    declaration.tint.a = 128;
+    expect(rmgui_skin_is_opaque(&rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, 0) == 0, "translucent tint needs underlay");
+    declaration.tint_kind = RMGUI_SKIN_TINT_NONE;
+    declaration.source.y = 1;
+    expect(rmgui_skin_is_opaque(&rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, 0) == 0, "translucent source needs underlay");
+    declaration.source.y = 2;
+    declaration.mode = RMGUI_SKIN_NINE_PATCH;
+    declaration.skip_center = 1;
+    expect(rmgui_skin_is_opaque(&rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, 0) == 0, "skipped center needs underlay");
+    expect(rmgui_skin_is_opaque(NULL, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, 0) == 0, "opaque query null refused");
+    expect(rmgui_skin_cache_scope(cache) == NULL, "cache outer scope");
+    expect(rmgui_skin_cache_scope(tiny) == cache, "cache nested scope");
+    expect(rmgui_skin_cache_scope(cache) == tiny, "cache nested restore");
+    expect(rmgui_skin_cache_scope(NULL) == cache, "cache outer restore");
+    rmgui_skin_cache_clear(cache);
+    rmgui_skin_cache_clear(NULL);
+done:
+    rmgui_skin_cache_destroy(cache);
+    rmgui_skin_cache_destroy(tiny);
+    rmgui_skin_cache_destroy(NULL);
+}
+
 static int setup(const char *path)
 {
     FILE *file = fopen(path, "rb");
@@ -1087,6 +1199,7 @@ int main(int argc, char **argv)
     independent_choice_indicators();
     declaration_capacity();
     directional_arrow_hooks();
+    sprite_cache_contract();
     expect(memcmp(original, pixels, sizeof pixels) == 0, "borrowed source bytes never written");
     rmgui_fb_free(&a); rmgui_fb_free(&b); rmgui_font_fini(&font); free(font_bytes);
     if (failures != 0) return 1;

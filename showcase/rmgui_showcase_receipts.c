@@ -100,6 +100,7 @@ int rmgui_showcase_select_page(int page)
     }
     if (page == g.page)
         return 0;
+    skins_cache_clear();
     if (PAGES[g.page].hooks->leave != NULL)
         PAGES[g.page].hooks->leave();
     showcase_view_reset(page);

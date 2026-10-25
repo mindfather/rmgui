@@ -25,4 +25,10 @@ int rmgui__draw_tile_bevel_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_
                           int origin_x, int origin_y, int scale_percent,
                           rmgui_color_t low, rmgui_color_t face, rmgui_color_t high);
 
+/* Expand into straight RGBA, without compositing; untouched centers remain zero. */
+int rmgui__fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *sheet, rmgui_rect_t src,
+                        const rmgui_nine_patch_t *patch, int scale,
+                        rmgui_color_t tint, const rmgui_color_t *low,
+                        const rmgui_color_t *middle, int origin_x, int origin_y);
+
 #endif

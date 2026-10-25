@@ -3,9 +3,11 @@
 #include "draw.h"
 #include "skin_internal.h"
 #include "../gpu/draw_target.h"
+#include "draw_math.h"
 
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int fail(char *error, size_t cap, const char *message)
@@ -198,6 +200,310 @@ static int overlaps(const rmgui_fb_t *a, const rmgui_fb_t *b)
     return x <= y ? (uint64_t)(y - x) < an : (uint64_t)(x - y) < bn;
 }
 
+int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
+                    rmgui_skin_target_t target, rmgui_skin_part_t part,
+                    rmgui_style_states_t states)
+{
+    const rmgui_skin_bound_t *bound;
+    const rmgui_skin_t *skin;
+    if (rs == NULL || target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
+        part < 0 || part >= RMGUI_SKIN_PART_COUNT) return 0;
+    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
+    if (bound == NULL) return 0;
+    skin = bound->declaration;
+    if (((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
+        skin->tier_percent > 400) return 0;
+    if (skin->mode == RMGUI_SKIN_NINE_PATCH &&
+        (skin->skip_center || skin->left + skin->right >= skin->source.w ||
+         skin->top + skin->bottom >= skin->source.h)) return 0;
+    if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL && skin->tint.a != 255) return 0;
+    if (rs->skin_colors != NULL && skin->tint_kind >= RMGUI_SKIN_TINT_ROLE) {
+        if (tint_role(rs->skin_colors, skin->tint_role).a != 255) return 0;
+        if (skin->tint_kind >= RMGUI_SKIN_TINT_ROLE_RAMP &&
+            tint_role(rs->skin_colors, skin->tint.r).a != 255) return 0;
+        if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL &&
+            tint_role(rs->skin_colors, skin->tint.g).a != 255) return 0;
+    }
+    for (int y = 0; y < skin->source.h; ++y) {
+        const uint8_t *row = bound->sheet->pixels +
+            ((size_t)(skin->source.y + y) * (size_t)bound->sheet->width +
+             (size_t)skin->source.x) * 4;
+        for (int x = 0; x < skin->source.w; ++x)
+            if (row[(size_t)x * 4 + 3] != 255) return 0;
+    }
+    return 1;
+}
+
+#define SPRITE_CAP 256
+#define SPRITE_BUCKETS 512
+typedef struct {
+    const uint8_t *pixels;
+    int sheet_width, sheet_height, width, height, scale, origin_x, origin_y;
+    rmgui_rect_t source;
+    rmgui_nine_patch_t patch;
+    rmgui_color_t tint, low, middle;
+    unsigned flags;
+} sprite_key_t;
+typedef struct {
+    sprite_key_t key;
+    size_t offset, bytes, pixel_bytes;
+    uint64_t age;
+    unsigned next;
+} sprite_entry_t;
+typedef struct { int x, width, opaque; } sprite_run_t;
+struct rmgui_skin_cache {
+    uint8_t *pixels;
+    size_t capacity;
+    uint64_t clock;
+    unsigned buckets[SPRITE_BUCKETS];
+    sprite_entry_t entries[SPRITE_CAP];
+};
+static _Thread_local rmgui_skin_cache_t *sprite_scope;
+
+rmgui_skin_cache_t *rmgui_skin_cache_create(size_t byte_capacity)
+{
+    rmgui_skin_cache_t *cache;
+    if (byte_capacity == 0 || byte_capacity > SIZE_MAX - sizeof *cache)
+        return NULL;
+    cache = calloc(1, sizeof *cache + byte_capacity);
+    if (cache == NULL) return NULL;
+    cache->pixels = (uint8_t *)(cache + 1);
+    cache->capacity = byte_capacity;
+    return cache;
+}
+
+void rmgui_skin_cache_destroy(rmgui_skin_cache_t *cache)
+{
+    free(cache);
+}
+
+void rmgui_skin_cache_clear(rmgui_skin_cache_t *cache)
+{
+    if (cache == NULL) return;
+    memset(cache->entries, 0, sizeof cache->entries);
+    memset(cache->buckets, 0, sizeof cache->buckets);
+    cache->clock = 0;
+}
+
+rmgui_skin_cache_t *rmgui_skin_cache_scope(rmgui_skin_cache_t *cache)
+{
+    rmgui_skin_cache_t *previous = sprite_scope;
+    sprite_scope = cache;
+    return previous;
+}
+
+static unsigned sprite_hash(const sprite_key_t *key)
+{
+    const uint8_t *bytes = (const uint8_t *)key;
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < sizeof *key; ++i)
+        hash = (hash ^ bytes[i]) * 16777619u;
+    return hash % SPRITE_BUCKETS;
+}
+
+static void sprite_rehash(rmgui_skin_cache_t *cache)
+{
+    memset(cache->buckets, 0, sizeof cache->buckets);
+    for (unsigned i = 0; i < SPRITE_CAP; ++i) {
+        sprite_entry_t *entry = &cache->entries[i];
+        unsigned bucket;
+        if (entry->bytes == 0) continue;
+        bucket = sprite_hash(&entry->key);
+        entry->next = cache->buckets[bucket];
+        cache->buckets[bucket] = i + 1;
+    }
+}
+
+static int sprite_oldest(const rmgui_skin_cache_t *cache, int except)
+{
+    int oldest = -1;
+    for (int i = 0; i < SPRITE_CAP; ++i)
+        if (i != except && cache->entries[i].bytes != 0 &&
+            (oldest < 0 || cache->entries[i].age < cache->entries[oldest].age))
+            oldest = i;
+    return oldest;
+}
+
+/* The growing entry is last in arena order, so compaction preserves its data. */
+static int sprite_reserve(rmgui_skin_cache_t *cache, int index, size_t bytes)
+{
+    int order[SPRITE_CAP], count = 0;
+    size_t used = 0;
+    sprite_entry_t *entry = &cache->entries[index];
+    if (bytes > cache->capacity) return -1;
+    for (int i = 0; i < SPRITE_CAP; ++i) used += cache->entries[i].bytes;
+    while (used - entry->bytes > cache->capacity - bytes) {
+        int victim = sprite_oldest(cache, index);
+        if (victim < 0) return -1;
+        used -= cache->entries[victim].bytes;
+        cache->entries[victim].bytes = 0;
+    }
+    for (int i = 0; i < SPRITE_CAP; ++i) {
+        int j;
+        if (cache->entries[i].bytes == 0) continue;
+        j = count++;
+        while (j > 0 && cache->entries[order[j - 1]].offset > cache->entries[i].offset) {
+            order[j] = order[j - 1]; --j;
+        }
+        order[j] = i;
+    }
+    used = 0;
+    for (int i = 0; i < count; ++i) {
+        sprite_entry_t *move = &cache->entries[order[i]];
+        memmove(cache->pixels + used, cache->pixels + move->offset, move->bytes);
+        move->offset = used;
+        used += move->bytes;
+    }
+    if (entry->bytes == 0) entry->offset = used;
+    entry->bytes = bytes;
+    return 0;
+}
+
+static int sprite_alpha(unsigned alpha)
+{
+    return alpha == 0 ? 0 : alpha == 255 ? 1 : 2;
+}
+
+static size_t sprite_runs(const sprite_key_t *key, const uint8_t *pixels,
+                           unsigned *rows, sprite_run_t *runs)
+{
+    size_t count = 0;
+    for (int y = 0; y < key->height; ++y) {
+        const uint8_t *row = pixels + (size_t)y * (size_t)key->width * 4;
+        if (rows != NULL) rows[y] = (unsigned)count;
+        for (int x = 0; x < key->width;) {
+            int end = x + 1, kind = sprite_alpha(row[(size_t)x * 4 + 3]);
+            while (end < key->width && sprite_alpha(row[(size_t)end * 4 + 3]) == kind)
+                ++end;
+            if (kind != 0) {
+                if (runs != NULL) runs[count] = (sprite_run_t){x, end - x, kind == 1};
+                ++count;
+            }
+            x = end;
+        }
+    }
+    if (rows != NULL) rows[key->height] = (unsigned)count;
+    return count;
+}
+
+static void sprite_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                          const rmgui_skin_cache_t *cache, const sprite_entry_t *entry)
+{
+    int x0, x1, y0, y1;
+    int64_t left = dst.x, top = dst.y;
+    int64_t right = left + dst.w, bottom = top + dst.h;
+    const uint8_t *pixels = cache->pixels + entry->offset;
+    const unsigned *rows = (const unsigned *)(pixels + entry->pixel_bytes);
+    const sprite_run_t *runs = (const sprite_run_t *)(rows + (size_t)dst.h + 1);
+    if (left < clip.x) left = clip.x;
+    if (top < clip.y) top = clip.y;
+    if (right > (int64_t)clip.x + clip.w) right = (int64_t)clip.x + clip.w;
+    if (bottom > (int64_t)clip.y + clip.h) bottom = (int64_t)clip.y + clip.h;
+    if (fb->pixels == NULL || !clip_span(left, right, fb->width, &x0, &x1) ||
+        !clip_span(top, bottom, fb->height, &y0, &y1)) return;
+    for (int y = y0; y < y1; ++y) {
+        unsigned row = (unsigned)(y - dst.y);
+        for (unsigned i = rows[row]; i < rows[row + 1]; ++i) {
+            int64_t a = (int64_t)dst.x + runs[i].x, b = a + runs[i].width;
+            uint8_t *d;
+            const uint8_t *s;
+            if (a < x0) a = x0;
+            if (b > x1) b = x1;
+            if (a >= b) continue;
+            d = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)a) * 4;
+            s = pixels + ((size_t)row * (size_t)dst.w + (size_t)(a - dst.x)) * 4;
+            if (runs[i].opaque) {
+                memcpy(d, s, (size_t)(b - a) * 4);
+            } else {
+                for (; a < b; ++a, d += 4, s += 4)
+                    blend_over(d, s[0], s[1], s[2], s[3]);
+            }
+        }
+    }
+}
+
+static int sprite_paint(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                         const rmgui_fb_t *sheet, rmgui_rect_t source,
+                         const rmgui_nine_patch_t *patch, int scale,
+                         rmgui_color_t tint, const rmgui_color_t *low,
+                         const rmgui_color_t *middle, int origin_x, int origin_y)
+{
+    rmgui_skin_cache_t *cache = sprite_scope;
+    sprite_key_t key;
+    sprite_entry_t *entry;
+    size_t pixels, run_count, bytes;
+    unsigned bucket;
+    int index = -1;
+    rmgui_fb_t sprite;
+    if (cache == NULL || scale < 1 || scale > 400 ||
+        (uint64_t)dst.w * (uint64_t)dst.h > cache->capacity / 4)
+        return 0;
+    memset(&key, 0, sizeof key);
+    key.pixels = sheet->pixels; key.sheet_width = sheet->width;
+    key.sheet_height = sheet->height; key.width = dst.w; key.height = dst.h;
+    key.scale = scale; key.source = source; key.tint = tint;
+    if (patch != NULL) {
+        key.patch.insets = patch->insets;
+        key.patch.tile_edges = patch->tile_edges;
+        key.patch.tile_center = patch->tile_center;
+        key.patch.skip_center = patch->skip_center;
+        key.flags |= 1;
+    }
+    if (low != NULL) { key.low = *low; key.flags |= 2; }
+    if (middle != NULL) { key.middle = *middle; key.flags |= 4; }
+    if (patch == NULL) {
+        int64_t px = ((int64_t)source.w * scale + 50) / 100;
+        int64_t py = ((int64_t)source.h * scale + 50) / 100;
+        int64_t ox = ((int64_t)origin_x - dst.x) % (px > 0 ? px : 1);
+        int64_t oy = ((int64_t)origin_y - dst.y) % (py > 0 ? py : 1);
+        if (ox < INT_MIN || ox > INT_MAX || oy < INT_MIN || oy > INT_MAX) return 0;
+        key.origin_x = (int)ox; key.origin_y = (int)oy;
+    }
+    if (++cache->clock == 0) rmgui_skin_cache_clear(cache);
+    bucket = sprite_hash(&key);
+    for (unsigned link = cache->buckets[bucket]; link != 0;) {
+        entry = &cache->entries[link - 1];
+        if (memcmp(&entry->key, &key, sizeof key) == 0) {
+            entry->age = cache->clock;
+            sprite_blit(fb, clip, dst, cache, entry);
+            return 1;
+        }
+        link = entry->next;
+    }
+    for (int i = 0; i < SPRITE_CAP; ++i)
+        if (cache->entries[i].bytes == 0) { index = i; break; }
+    if (index < 0) index = sprite_oldest(cache, -1);
+    entry = &cache->entries[index];
+    entry->bytes = 0;
+    pixels = (size_t)dst.w * (size_t)dst.h * 4;
+    if (sprite_reserve(cache, index, pixels) != 0) return 0;
+    entry->key = key; entry->pixel_bytes = pixels; entry->age = cache->clock;
+    sprite = (rmgui_fb_t){dst.w, dst.h, cache->pixels + entry->offset};
+    memset(sprite.pixels, 0, pixels);
+    if (rmgui__fill_sprite(&sprite, sheet, source, patch, scale, tint, low, middle,
+                            key.origin_x, key.origin_y) != 0) goto fail;
+    run_count = sprite_runs(&key, sprite.pixels, NULL, NULL);
+    if ((size_t)dst.h + 1 > (SIZE_MAX - pixels) / sizeof(unsigned)) goto fail;
+    bytes = pixels + ((size_t)dst.h + 1) * sizeof(unsigned);
+    if (bytes > SIZE_MAX - 7 || run_count > UINT_MAX ||
+        run_count > (SIZE_MAX - bytes - 7) / sizeof(sprite_run_t)) goto fail;
+    bytes = (bytes + run_count * sizeof(sprite_run_t) + 7) & ~(size_t)7;
+    if (sprite_reserve(cache, index, bytes) != 0) goto fail;
+    {
+        uint8_t *data = cache->pixels + entry->offset;
+        unsigned *rows = (unsigned *)(data + pixels);
+        sprite_run_t *runs = (sprite_run_t *)(rows + (size_t)dst.h + 1);
+        (void)sprite_runs(&key, data, rows, runs);
+    }
+    sprite_rehash(cache);
+    sprite_blit(fb, clip, dst, cache, entry);
+    return 1;
+fail:
+    entry->bytes = 0;
+    sprite_rehash(cache);
+    return 0;
+}
+
 int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
@@ -208,6 +514,9 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     int scale;
     int64_t ratio;
     rmgui_color_t tint = {255, 255, 255, 255};
+    rmgui_color_t low = {0, 0, 0, 255}, face = {128, 128, 128, 255};
+    const rmgui_color_t *a = NULL, *b = NULL;
+    rmgui_nine_patch_t patch;
     if (fb == NULL || rs == NULL || rs->skin == NULL ||
         (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
         rs->skin->entries == NULL || rs->skin->count == 0 ||
@@ -222,58 +531,54 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     ratio = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
             skin->tier_percent;
     scale = ratio < 1 ? 1 : ratio > INT_MAX ? INT_MAX : (int)ratio;
+    patch = (rmgui_nine_patch_t){
+        {skin->left, skin->top, skin->right, skin->bottom},
+        skin->tile_edges, skin->tile_center, skin->skip_center};
     if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL) tint = skin->tint;
     if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE && rs->skin_colors != NULL)
         tint = tint_role(rs->skin_colors, skin->tint_role);
     if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL) {
-        rmgui_color_t low = {0, 0, 0, 255}, face = {128, 128, 128, 255};
-        rmgui_color_t high = {255, 255, 255, 255};
-        rmgui_nine_patch_t patch = {
-            {skin->left, skin->top, skin->right, skin->bottom},
-            skin->tile_edges, skin->tile_center, skin->skip_center
-        };
+        a = &low; b = &face;
         if (rs->skin_colors != NULL) {
             low = tint_role(rs->skin_colors, skin->tint.r);
             face = tint_role(rs->skin_colors, skin->tint_role);
-            high = tint_role(rs->skin_colors, skin->tint.g);
+            tint = tint_role(rs->skin_colors, skin->tint.g);
             if (54u * low.r * low.r + 183u * low.g * low.g + 19u * low.b * low.b >
-                54u * high.r * high.r + 183u * high.g * high.g + 19u * high.b * high.b) {
-                rmgui_color_t swap = low; low = high; high = swap;
+                54u * tint.r * tint.r + 183u * tint.g * tint.g + 19u * tint.b * tint.b) {
+                rmgui_color_t swap = low; low = tint; tint = swap;
             }
         }
-        if (skin->mode == RMGUI_SKIN_TILE)
-            return rmgui__draw_tile_bevel_to(fb, clip, dst, bound->sheet, skin->source,
-                       origin_x, origin_y, scale, low, face, high) == 0;
-        return rmgui__draw_nine_patch_bevel_to(fb, clip, dst, bound->sheet, skin->source,
-                   &patch, scale, low, face, high) == 0;
     }
     if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP) {
-        rmgui_color_t low = {0, 0, 0, 255}, high = {255, 255, 255, 255};
-        rmgui_nine_patch_t patch = {
-            {skin->left, skin->top, skin->right, skin->bottom},
-            skin->tile_edges, skin->tile_center, skin->skip_center
-        };
+        a = &low;
         if (rs->skin_colors != NULL) {
             low = tint_role(rs->skin_colors, skin->tint.r);
-            high = tint_role(rs->skin_colors, skin->tint_role);
+            tint = tint_role(rs->skin_colors, skin->tint_role);
         }
-        if (skin->mode == RMGUI_SKIN_TILE)
+    }
+    if (fb->kind == RMGUI_TARGET_CPU &&
+        sprite_paint(fb->destination.cpu, clip, dst, bound->sheet, skin->source,
+        skin->mode == RMGUI_SKIN_TILE ? NULL : &patch, scale, tint, a, b,
+        origin_x, origin_y))
+        return 1;
+    if (skin->mode == RMGUI_SKIN_TILE) {
+        if (b != NULL)
+            return rmgui__draw_tile_bevel_to(fb, clip, dst, bound->sheet, skin->source,
+                origin_x, origin_y, scale, low, face, tint) == 0;
+        if (a != NULL)
             return rmgui__draw_tile_ramp_to(fb, clip, dst, bound->sheet, skin->source,
-                       origin_x, origin_y, scale, low, high) == 0;
-        return rmgui__draw_nine_patch_ramp_to(fb, clip, dst, bound->sheet, skin->source,
-                   &patch, scale, low, high) == 0;
-    }
-    if (skin->mode == RMGUI_SKIN_TILE)
+                origin_x, origin_y, scale, low, tint) == 0;
         return rmgui_draw_tile_to(fb, clip, dst, bound->sheet, skin->source,
-                               origin_x, origin_y, scale, tint) == 0;
-    {
-        rmgui_nine_patch_t patch = {
-            {skin->left, skin->top, skin->right, skin->bottom},
-            skin->tile_edges, skin->tile_center, skin->skip_center
-        };
-        return rmgui_draw_nine_patch_to(fb, clip, dst, bound->sheet, skin->source,
-                                     &patch, scale, tint) == 0;
+            origin_x, origin_y, scale, tint) == 0;
     }
+    if (b != NULL)
+        return rmgui__draw_nine_patch_bevel_to(fb, clip, dst, bound->sheet, skin->source,
+            &patch, scale, low, face, tint) == 0;
+    if (a != NULL)
+        return rmgui__draw_nine_patch_ramp_to(fb, clip, dst, bound->sheet, skin->source,
+            &patch, scale, low, tint) == 0;
+    return rmgui_draw_nine_patch_to(fb, clip, dst, bound->sheet, skin->source,
+        &patch, scale, tint) == 0;
 }
 
 int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,

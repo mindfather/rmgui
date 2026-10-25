@@ -584,6 +584,23 @@ static void narrow_clips(const rmgui_layout_snapshot_t *published, rmgui_rect_t 
     clips_narrowed = narrow;
 }
 
+static void paint_backdrop(rmgui_target_t *target, int prepare,
+                            const rmgui_style_snapshot_t *style,
+                            rmgui_rect_t sheet, rmgui_rect_t damage, int narrow)
+{
+    rmgui_style_resolved_t rs;
+    int resolved = resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0;
+    if (!resolved || !SHOW(rmgui_skin_is_opaque)(&rs, RMGUI_SKIN_TARGET_BACKDROP,
+        RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL)) {
+        if (narrow) showcase_rmgui_fb_fill_rect(target, prepare, damage, backdrop(style));
+        else showcase_rmgui_fb_clear(target, prepare, backdrop(style));
+    }
+    if (resolved)
+        (void)rmgui_skin_paint_to(target, &rs, RMGUI_SKIN_TARGET_BACKDROP,
+            RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL, sheet, damage,
+            rs.skin_origin_x, rs.skin_origin_y);
+}
+
 /*
  * Paints the arranged tree over `damage` (the whole sheet, or a part of
  * it): clears it, then paints every node in paint order with its clip
@@ -594,20 +611,13 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
 {
     static const node_role_t unpainted; /* ROLE_NONE */
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
-    rmgui_color_t bg = backdrop(style);
     rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
     int narrow = !rect_inside(sheet, damage);
     shelf_t shelves[SHELF_COUNT];
     size_t i;
 
     memset(shelves, 0, sizeof shelves);
-    if (narrow)
-        showcase_rmgui_fb_fill_rect(target, prepare, damage, bg);
-    else
-        showcase_rmgui_fb_clear(target, prepare, bg);
-    (void)showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
-                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
-                              sheet, damage);
+    paint_backdrop(target, prepare, style, sheet, damage, narrow);
     if (snapshot == NULL)
         return;
     g.paint_damage = narrow ? damage : sheet;

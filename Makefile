@@ -1008,6 +1008,22 @@ $(N)/test-skin_chrome: $(N)/tests/skin_chrome.o \
 	$(NATIVE_CC) -o $@ $(N)/tests/skin_chrome.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
+$(N)/test-skin_perf: $(N)/tests/skin_perf.o \
+                    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
+                    $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) -Wl,--wrap=rmgui__fill_sprite,--wrap=rmgui_skin_cache_create,--wrap=rmgui_skin_cache_clear \
+	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
+	    -o $@ $(N)/tests/skin_perf.o \
+	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
+
+.PHONY: bench-skins
+bench-skins: $(N)/test-skin_perf
+	$(N)/test-skin_perf
+
+.PHONY: bench-skins-growth
+bench-skins-growth: $(N)/test-skin_perf
+	$(N)/test-skin_perf --growth
+
 $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile

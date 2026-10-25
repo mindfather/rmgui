@@ -931,6 +931,7 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
 
 void rmgui_showcase_shutdown(void)
 {
+    skins_cache_clear();
     if (g.ready && PAGES[g.page].hooks->leave != NULL)
         PAGES[g.page].hooks->leave();
     shapes_shutdown();
@@ -982,6 +983,7 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
         settings_rescale(g.scale_percent, scale_percent);
         g.pointer_x = rescale_px(g.pointer_x, g.scale_percent, scale_percent);
         g.pointer_y = rescale_px(g.pointer_y, g.scale_percent, scale_percent);
+        skins_cache_clear();
         if (PAGES[g.page].hooks->leave != NULL)
             PAGES[g.page].hooks->leave();
         g.scale_percent = scale_percent;
@@ -1111,6 +1113,7 @@ static void restore_focus(void)
 
 int rmgui_showcase_frame(void)
 {
+    rmgui_skin_cache_t *previous;
     if (!g.ready)
         return -1;
     taskbar_mesh_frame_begin();
@@ -1154,7 +1157,9 @@ int rmgui_showcase_frame(void)
     refresh_bands();
     if (collect_hotspots() != 0)
         return -1;
+    previous = skins_cache_begin();
     paint_frame(&g.style);
+    (void)SHOW(rmgui_skin_cache_scope)(previous);
     taskbar_mesh_frame_end();
     return 0;
 }
@@ -1179,10 +1184,13 @@ int rmgui_showcase_damage(int *x, int *y, int *w, int *h)
 
 int rmgui_showcase_repaint(void)
 {
+    rmgui_skin_cache_t *previous;
     if (!g.ready)
         return -1;
     taskbar_mesh_frame_begin();
+    previous = skins_cache_begin();
     paint_whole(&g.style);
+    (void)SHOW(rmgui_skin_cache_scope)(previous);
     taskbar_mesh_frame_end();
     return 0;
 }

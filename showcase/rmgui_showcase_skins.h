@@ -28,7 +28,7 @@ int skins_exhibit_create(rmgui_fb_t sheets[SK_LOOKS], rmgui_skin_t *scratch,
 /* lion: Aqua gel pills, sharp specular bands, traffic discs, pinstripes. */
 /* Install an indexed global style, or remove declarations for zero, without
  * changing layout or the scheme. Identity caption/progress tints are fixed.
- * Atlases are lazy and unreferenced atlases are retired on successful switch. */
+ * Atlases are generated lazily once and retained until shutdown. */
 int install_skin(int skin);
 /* Rebind imported built-in sheet names, generating missing sheets on demand;
  * return the matching selection index, or zero for other declarations. */
