@@ -1,0 +1,170 @@
+#include "gpu_replay_internal.h"
+#include "gpu_replay_fx_destread.h"
+#include <limits.h>
+#include <string.h>
+
+typedef struct {
+    rmgui__destread_t gpu;
+    rmgui_replay_result_t result;
+} destination_state_t;
+static destination_state_t *state(rmgui_replay_t *g)
+{
+    return rmgui__replay_family_state(g,RMGUI_CMD_INVERT);
+}
+static rmgui_replay_result_t create(rmgui_replay_t *g,void *memory)
+{
+    destination_state_t *s=memory;
+    return rmgui__destread_create(&s->gpu,g->desc.resource_width,
+        g->desc.resource_height,NULL,0,0,0);
+}
+static void release(rmgui_replay_t *g,void *memory)
+{
+    (void)g;
+    rmgui__destread_release(&((destination_state_t *)memory)->gpu);
+}
+static void cancel(rmgui_replay_t *g,void *memory)
+{
+    (void)g;
+    destination_state_t *s=memory;
+    rmgui__destread_end(&s->gpu);
+    s->result=RMGUI_REPLAY_OK;
+}
+static rmgui_replay_result_t preflight(rmgui_replay_t *g,
+    const rmgui_draw_stream_t *stream,const rmgui_draw_command_t *c,const unsigned *map)
+{
+    (void)stream;(void)map;
+    if (g->draw_count==g->desc.instances) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (c->op==RMGUI_CMD_CAPTURE && (c->rect.w>g->desc.resource_width ||
+        c->rect.h>g->desc.resource_height)) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    return RMGUI_REPLAY_OK;
+}
+static int clamp_offset(int value,int source_extent,int capture_extent)
+{
+    if (value>source_extent) return source_extent;
+    if (value < -capture_extent) return -capture_extent;
+    return value;
+}
+static rmgui_replay_result_t encode(rmgui_replay_t *g,
+    const rmgui_draw_stream_t *stream,const rmgui_draw_command_t *c,const unsigned *map)
+{
+    (void)stream;
+    replay_draw_t *d=&g->draws[g->draw_count++];
+    memset(d,0,sizeof *d);
+    d->kind=c->op;d->mask=(unsigned)g->work_count;
+    if (c->op==RMGUI_CMD_INVERT) {
+        d->clip=rmgui_rect_intersect(rmgui_rect_intersect(c->rect,c->clip),
+            rmgui_rect_intersect(g->damage,(rmgui_rect_t){0,0,g->width,g->height}));
+    } else {
+        d->texture=map[c->resource];
+        d->vertex.rect[0]=(float)clamp_offset(c->rect.x,g->width,c->rect.w);
+        d->vertex.rect[1]=(float)clamp_offset(c->rect.y,g->height,c->rect.h);
+        d->vertex.rect[2]=(float)c->rect.w;d->vertex.rect[3]=(float)c->rect.h;
+    }
+    return RMGUI_REPLAY_OK;
+}
+static rmgui__destread_surface_t surface(const replay_texture_t *texture)
+{
+    return (rmgui__destread_surface_t){texture->image,texture->view,texture->attachment,
+        texture->allocated_width,texture->allocated_height};
+}
+static int gpu_only(const rmgui_replay_t *g,const rmgui_fb_t *fb)
+{
+    for (size_t i=0;i<g->frame.gpu_only_capture_count;++i)
+        if (g->frame.gpu_only_captures[i]==fb) return 1;
+    return 0;
+}
+static void consume(rmgui_replay_t *g,size_t first,size_t count,int w,int h)
+{
+    destination_state_t *s=state(g);
+    for (size_t i=first;i<first+count;++i) {
+        replay_draw_t *d=&g->draws[i];
+        if (d->kind==RMGUI_CMD_INVERT) {
+            rmgui__destread_invert(&s->gpu,w,h,d->clip,d->clip,d->clip);
+            if (d->clip.w>0 && d->clip.h>0) {++g->pending_draws;g->pending_state_changes+=4;}
+            continue;
+        }
+        if (s->result!=RMGUI_REPLAY_OK) continue;
+        rmgui__destread_surface_t from=s->gpu.root[s->gpu.current];
+        for (size_t j=0;j<g->layer_count;++j) {
+            const replay_layer_t *layer=&g->layers[j];
+            if (i>=layer->first && i-layer->first<layer->count) {
+                from=surface(&g->textures[layer->texture]);break;
+            }
+        }
+        rmgui__destread_surface_t to=surface(&g->textures[d->texture]);
+        rmgui_rect_t source={(int)d->vertex.rect[0],(int)d->vertex.rect[1],
+            (int)d->vertex.rect[2],(int)d->vertex.rect[3]};
+        sg_end_pass();s->gpu.active=0;
+        if (source.w>0 && source.h>0) {
+            rmgui__destread_copy_into(&s->gpu,&from,w,h,&to,source);
+            const replay_work_t *work=&g->work[d->mask];
+            const rmgui_fb_t *output=work->stream->resources[work->command->resource].borrowed;
+            if (!gpu_only(g,output)) {
+                s->result=g->desc.readback(g->desc.readback_userdata,to.image,
+                    (rmgui_rect_t){0,0,source.w,source.h},output->pixels,(size_t)source.w*4);
+            }
+            ++g->pending_draws;g->pending_state_changes+=4;
+        }
+        sg_begin_pass(&(sg_pass){.attachments.colors[0]=from.attachment,
+            .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
+        sg_apply_viewport(0,0,w,h,true);
+        s->gpu.active=i>=g->root_first;
+        ++s->gpu.passes;
+    }
+}
+rmgui_replay_result_t rmgui__replay_destread_prepare_root(rmgui_replay_t *g)
+{
+    destination_state_t *s=state(g);
+    if (s->result!=RMGUI_REPLAY_OK) return s->result;
+    rmgui_replay_result_t result=rmgui__destread_begin_extent(&s->gpu,
+        g->frame.initial_view,g->frame.transparent_initial,g->width,g->height,g->frame.initial_v_up);
+    if (result!=RMGUI_REPLAY_OK) return result;
+    if (g->frame.initial.id) {++g->pending_draws;g->pending_state_changes+=4;}
+    rmgui__replay_backend_draw(g,g->root_first,g->draw_count-g->root_first,g->width,g->height);
+    rmgui__destread_end(&s->gpu);
+    g->bound_once=1;g->bound_frame=sg_query_stats().prev_frame.frame_index;
+    return s->result;
+}
+void rmgui__replay_destread_consume_root(rmgui_replay_t *g)
+{
+    rmgui__destread_consume(&state(g)->gpu,g->damage);
+    if (g->damage.w>0 && g->damage.h>0) {++g->pending_draws;g->pending_state_changes+=4;}
+}
+/* INVERT never forces root preparation; it retains host prior pixels. */
+const replay_op_hooks_t rmgui__replay_invert_hooks={
+    .preflight=preflight,.encode=encode,.consume=consume,
+    .state_bytes=sizeof(destination_state_t),.create=create,.cancel=cancel,.release=release};
+/* CAPTURE requires full-root preparation and explicit CPU-readback policy. */
+const replay_op_hooks_t rmgui__replay_capture_hooks={
+    .preflight=preflight,.encode=encode,.consume=consume,
+    .flags=REPLAY_OP_DESTINATION_SNAPSHOT,
+    .prepare_root=rmgui__replay_destread_prepare_root,
+    .consume_root=rmgui__replay_destread_consume_root};
+rmgui__destread_t *rmgui__replay_destread_state(rmgui_replay_t *g)
+{
+    return &state(g)->gpu;
+}
+sg_view rmgui__replay_destread_snapshot(rmgui_replay_t *g,size_t index,int w,int h)
+{
+    destination_state_t *s=state(g);
+    if (index>=g->root_first) {
+        sg_view snapshot=rmgui__destread_exact_begin(&s->gpu);
+        ++g->pending_draws;g->pending_state_changes+=4;
+        sg_apply_viewport(0,0,w,h,true);
+        return snapshot;
+    }
+    for (size_t i=0;i<g->layer_count;++i) {
+        const replay_layer_t *layer=&g->layers[i];
+        if (index<layer->first || index-layer->first>=layer->count) continue;
+        rmgui__destread_surface_t from=surface(&g->textures[layer->texture]);
+        rmgui__destread_surface_t *scratch=&s->gpu.root[s->gpu.current^1u];
+        sg_end_pass();
+        rmgui__destread_copy_into(&s->gpu,&from,w,h,scratch,(rmgui_rect_t){0,0,w,h});
+        ++g->pending_draws;g->pending_state_changes+=4;
+        sg_begin_pass(&(sg_pass){.attachments.colors[0]=from.attachment,
+            .action.colors[0]={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}});
+        sg_apply_viewport(0,0,w,h,true);++s->gpu.passes;
+        return scratch->view;
+    }
+    return (sg_view){0};
+}
