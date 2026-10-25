@@ -30,7 +30,12 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     if (e->part == RMGUI_SKIN_PART_CARD ||
         e->target == RMGUI_SKIN_TARGET_PANEL ||
         e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
-        e->target == RMGUI_SKIN_TARGET_DROPDOWN)
+        (e->target == RMGUI_SKIN_TARGET_LIST_ROW &&
+         ((e->states & GD) || !(e->states & (GS | GH | GP))))) {
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
+        return;
+    }
+    if (e->target == RMGUI_SKIN_TARGET_DROPDOWN)
         fill = RMGUI_STYLE_ROLE_PANEL;
     if (e->target == RMGUI_SKIN_TARGET_BACKDROP ||
         e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ||
@@ -71,6 +76,8 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         edge = RMGUI_STYLE_ROLE_BORDER;
         fill = RMGUI_STYLE_ROLE_PANEL;
     }
+    if (e->target == RMGUI_SKIN_TARGET_TEXT_FIELD)
+        fill = RMGUI_STYLE_ROLE_BACKGROUND;
     sk_role_ramp(e, edge, fill);
     if (sk_global_caption(e->part)) {
         *w = 24;
@@ -177,6 +184,11 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
     int thumb = e->part == RMGUI_SKIN_PART_THUMB;
     int track = e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_FILL;
     int tile = e->mode == RMGUI_SKIN_TILE;
+    int content = e->part == RMGUI_SKIN_PART_CARD ||
+                  e->target == RMGUI_SKIN_TARGET_PANEL ||
+                  e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
+                  e->target == RMGUI_SKIN_TARGET_LIST_ROW ||
+                  e->target == RMGUI_SKIN_TARGET_TEXT_FIELD;
     if (caption && (e->states & GF))
         bw = sk_px(3, tier);
     if (sk_global_glyph(e->part)) {
@@ -242,7 +254,7 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
                 value = border ? 0 : 255;
                 if (accented(e) && !border)
                     value = 192;
-                if ((e->states & GD) && !border)
+                if ((e->states & GD) && !content && !border)
                     alpha = 190;
                 if ((e->states & GI) && border)
                     alpha = 160;

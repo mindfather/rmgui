@@ -639,7 +639,7 @@ static void paint_picture(rmgui_target_t *target, int prepare, const rmgui_layou
     if (checker)
         paint_checker(target, prepare, node->rect, node->clip);
     else if (!skinned)
-        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.panel);
+        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.background);
     ((void)SHOW(rmgui_image_paint), showcase_rmgui_image_paint)(target, prepare, source, node, node->clip, tint);
     if (!skinned)
         outline(target, prepare, node->rect, node->clip, g.style.colors.border);
@@ -660,7 +660,7 @@ static void paint_info_box(rmgui_target_t *target, int prepare, const rmgui_layo
     if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) != 1) {
-        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.panel);
+        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.background);
         outline(target, prepare, node->rect, node->clip, g.style.colors.border);
     }
 }
@@ -843,7 +843,7 @@ static void paint_frames(rmgui_target_t *target, int prepare, const rmgui_layout
     for (i = 0; i < FRAMES; ++i) {
         rmgui_rect_t r = {node->rect.x + (int)i * (dpx(MINI_FRAME) + dpx(4)), node->rect.y,
                           dpx(MINI_FRAME), dpx(MINI_FRAME)};
-        fill_clipped(target, prepare, r, node->clip, g.style.colors.panel);
+        fill_clipped(target, prepare, r, node->clip, g.style.colors.background);
         showcase_rmgui_image_button_paint(target, prepare, &im.sheet, FRAMES, &rs, r, node->clip, STATES[i]);
         outline(target, prepare, r, node->clip,
                 i == active ? g.style.colors.accent : g.style.colors.border);
@@ -856,7 +856,7 @@ static void paint_mask(rmgui_target_t *target, int prepare, const rmgui_layout_s
                                        RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                        node->rect, node->clip) == 1;
     if (!skinned)
-        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.panel);
+        fill_clipped(target, prepare, node->rect, node->clip, g.style.colors.background);
     ((void)SHOW(rmgui_mask_fill), showcase_rmgui_mask_fill)(target, prepare, node->rect, node->clip, &im.button_mask, g.style.colors.text);
     if (!skinned)
         outline(target, prepare, node->rect, node->clip, g.style.colors.border);

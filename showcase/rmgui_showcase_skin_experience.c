@@ -17,6 +17,13 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
         return;
     }
+    if (e->target == RMGUI_SKIN_TARGET_PANEL ||
+        e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU || e->part == RMGUI_SKIN_PART_CARD ||
+        (e->target == RMGUI_SKIN_TARGET_LIST_ROW &&
+         ((e->states & GD) || !(e->states & (GS | GH | GP))))) {
+        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_BACKGROUND);
+        return;
+    }
     if (sk_global_glyph(e->part) || sk_global_arrow(e->part) ||
         e->part == RMGUI_SKIN_PART_SHADOW || e->part == RMGUI_SKIN_PART_STRIPES)
         return;
@@ -35,9 +42,6 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->part == RMGUI_SKIN_PART_FILL) {
         if (e->tint_kind == RMGUI_SKIN_TINT_LITERAL) return;
         low = RMGUI_STYLE_ROLE_PRESSED; high = RMGUI_STYLE_ROLE_ACCENT;
-    } else if (e->target == RMGUI_SKIN_TARGET_PANEL ||
-               e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU || e->part == RMGUI_SKIN_PART_CARD) {
-        high = RMGUI_STYLE_ROLE_PANEL;
     } else if (e->target == RMGUI_SKIN_TARGET_BACKDROP) {
         low = RMGUI_STYLE_ROLE_BACKGROUND; high = RMGUI_STYLE_ROLE_PANEL;
     } else if (e->part == RMGUI_SKIN_PART_TRACK ||
@@ -206,8 +210,10 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             if (e->target == RMGUI_SKIN_TARGET_LIST_ROW && !(e->states & (GS | GH | GF)))
                 value = bevel ? 128 : 255;
         } else {
-            if (well) value = bevel ? 112 + y * 16 / r.h : 228 + y * 27 / r.h;
-            if (pressed) value = bevel ? 108 + y * 20 / r.h : 212 + y * 36 / r.h;
+            if (well) value = e->target == RMGUI_SKIN_TARGET_TEXT_FIELD ?
+                (bevel ? 128 : 255) : bevel ? 112 + y * 16 / r.h : 228 + y * 27 / r.h;
+            if (pressed && e->target != RMGUI_SKIN_TARGET_TEXT_FIELD)
+                value = bevel ? 108 + y * 20 / r.h : 212 + y * 36 / r.h;
             if (outline) value = 0;
             else if (edge < 2 * unit && e->target != RMGUI_SKIN_TARGET_TEXT_FIELD)
                 value = (y < 2 * unit || x < 2 * unit) != pressed ? 255 : bevel ? 64 : 190;

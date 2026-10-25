@@ -819,7 +819,7 @@ static void paint_chrome(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, co
                          rs.states, w->frame, clip, rs.skin_origin_x,
                          rs.skin_origin_y) != 1)
         showcase_rmgui_fb_fill_rect(target, prepare, rmgui_rect_intersect(w->frame, clip),
-                           with_alpha(g.style.colors.panel, 255));
+                           with_alpha(g.style.colors.background, 255));
     ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, w, clip, title, NULL);
 }
 
@@ -1131,7 +1131,7 @@ static void paint_target(rmgui_target_t *target, int prepare, size_t index, cons
                                  RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                                  node->rect, node->clip) != 1 &&
             rect_inside(node->rect, node->clip)) {
-            showcase_rmgui_draw_fill_rect(target, prepare, node->rect, with_alpha(g.style.colors.raised, 255));
+            showcase_rmgui_draw_fill_rect(target, prepare, node->rect, with_alpha(g.style.colors.background, 255));
             showcase_rmgui_draw_rect(target, prepare, node->rect, with_alpha(g.style.colors.border, 255));
         }
         break;

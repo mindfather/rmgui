@@ -117,7 +117,7 @@ void rmgui_conf_test_declared(const rmgui_style_snapshot_t *s,
             : title_focused ? COLOR(window.title_top_focused) : COLOR(window.title_top);
         d->title_bottom = disabled ? COLOR(colors.background)
             : title_focused ? COLOR(window.title_bottom_focused) : COLOR(window.title_bottom);
-        d->background = d->title_top;
+        d->background = COLOR(colors.background);
         d->inner_border = COLOR(window.inner_border);
         d->border = COLOR(window.border);
         d->bevel_light = disabled ? COLOR(window.text_disabled) : COLOR(window.bevel_light);

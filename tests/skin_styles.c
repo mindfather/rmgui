@@ -678,7 +678,6 @@ static void client_background_contract(const char *style, rmgui_fb_t *fb)
     };
     rmgui_rect_t rect = {0, 0, fb->width, fb->height};
     size_t scheme, state;
-    if (strcmp(style, "pixel-retro") == 0) return;
     for (scheme = 0; scheme < sizeof schemes / sizeof schemes[0]; ++scheme) {
         require(rmgui_showcase_select_scheme(schemes[scheme]) == 0,
                 style, "client scheme selection failed");
@@ -710,6 +709,102 @@ static void client_background_contract(const char *style, rmgui_fb_t *fb)
                g.style.colors.border.g, g.style.colors.border.b);
     }
 }
+static int interior_is_background(const rmgui_fb_t *fb, rmgui_color_t background)
+{
+    int x, y;
+    for (y = fb->height / 2 - 2; y <= fb->height / 2 + 2; ++y)
+        for (x = fb->width / 2 - 2; x <= fb->width / 2 + 2; ++x) {
+            const uint8_t *p = pixel(fb, x, y);
+            if (p[0] != background.r || p[1] != background.g ||
+                p[2] != background.b || p[3] != background.a) return 0;
+        }
+    return 1;
+}
+
+static int surface_roles(void)
+{
+    static const struct {
+        const char *name;
+        rmgui_style_class_t class_id;
+        rmgui_skin_target_t target;
+        rmgui_skin_part_t part;
+    } surfaces[] = {
+        {"modal-dialog", RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE},
+        {"popup", RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE},
+        {"tooltip", RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE},
+        {"settings", RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE},
+        {"context-menu", RMGUI_STYLE_CLASS_CONTEXT_MENU, RMGUI_SKIN_TARGET_CONTEXT_MENU, RMGUI_SKIN_PART_FACE},
+        {"window-body", RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY},
+        {"window-card", RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_CARD},
+        {"tab-panel", RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE},
+        {"input-field", RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_TEXT_FIELD, RMGUI_SKIN_PART_FACE}
+    };
+    static const unsigned states[] = {
+        0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_FOCUSED,
+        RMGUI_STYLE_STATE_DISABLED, RMGUI_STYLE_STATE_INACTIVE
+    };
+    rmgui_fb_t fb = {0};
+    rmgui_rect_t rect = {0, 0, CW, CH};
+    size_t scheme, surface, state;
+    int skin;
+    if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0 ||
+        rmgui_fb_alloc(&fb, CW, CH) != 0) return 1;
+    for (skin = -1; skin < STYLES; ++skin) {
+        const char *name = skin < 0 ? "none" : styles[skin];
+        require(rmgui_showcase_select_skin(name) == 0, name, "role skin selection failed");
+        for (scheme = 0; scheme < RMGUI_STYLE_SCHEME_COUNT; ++scheme) {
+            const char *scheme_name = rmgui_style_scheme_name((rmgui_style_scheme_t)scheme);
+            rmgui_style_snapshot_t wrong;
+            const rmgui_style_field_t *field = NULL, *raised = NULL;
+            rmgui_style_resolved_t rs;
+            size_t row;
+            char gate[160];
+            require(rmgui_showcase_select_scheme(scheme_name) == 0,
+                    name, "role scheme selection failed");
+            for (surface = 0; surface < sizeof surfaces / sizeof surfaces[0]; ++surface)
+                for (state = 0; state < sizeof states / sizeof states[0]; ++state) {
+                    (void)snprintf(gate, sizeof gate, "%s/%s/%s/%u",
+                        name, scheme_name, surfaces[surface].name, states[state]);
+                    require(resolve(surfaces[surface].class_id, states[state], &rs) == 0,
+                            gate, "role resolve failed");
+                    rmgui_fb_clear(&fb, (rmgui_color_t){255, 0, 255, 255});
+                    if (!rmgui_skin_paint(&fb, &rs, surfaces[surface].target,
+                            surfaces[surface].part, states[state], rect, rect, 0, 0))
+                        rmgui_paint_box_clipped(&fb, rect, rect, &rs);
+                    require(interior_is_background(&fb, g.style.colors.background),
+                            gate, "painted interior is not scheme BACKGROUND");
+                    require(memcmp(&rs.text, &g.style.colors.text, sizeof rs.text) == 0 ||
+                            (states[state] & (RMGUI_STYLE_STATE_DISABLED | RMGUI_STYLE_STATE_INACTIVE)),
+                            gate, "active surface ink is not scheme foreground TEXT");
+                }
+            wrong = g.style;
+            for (row = 0; row < rmgui_style_schema_field_count(); ++row) {
+                const rmgui_style_field_t *candidate = rmgui_style_schema_field(row);
+                if (candidate->offset == offsetof(rmgui_style_snapshot_t, context_menu.background))
+                    field = candidate;
+                if (candidate->offset == offsetof(rmgui_style_snapshot_t, colors.raised))
+                    raised = candidate;
+            }
+            require(field != NULL && raised != NULL &&
+                    rmgui_style_field_set_reference(&wrong, field, raised) == 0 &&
+                    rmgui_style_resolve(&wrong, RMGUI_STYLE_CLASS_CONTEXT_MENU,
+                                       0, 16, 100, &rs) == 0,
+                    name, "wrong-role negative control setup failed");
+            rmgui_fb_clear(&fb, (rmgui_color_t){255, 0, 255, 255});
+            rmgui_paint_box_clipped(&fb, rect, rect, &rs);
+            require(!interior_is_background(&fb, g.style.colors.background),
+                    name, "wrong RAISED role escaped painted-interior audit");
+            printf("ROLES skin=%s scheme=%s surfaces=%zu states=%zu negative-control=rejected\n",
+                   name, scheme_name, sizeof surfaces / sizeof surfaces[0],
+                   sizeof states / sizeof states[0]);
+        }
+    }
+    rmgui_fb_free(&fb);
+    rmgui_showcase_shutdown();
+    return errors != 0;
+}
+
 
 static int art(const char *out)
 {
@@ -1018,6 +1113,103 @@ static void scene_assert(int page, int scene)
     }
     printf("CONDITIONAL name=%s expected-elements=%d queried-elements=%d\n", scene_name(page, scene), count, matched);
 }
+static int same_rect(rmgui_rect_t a, rmgui_rect_t b);
+
+static int role_scene_surface(int page, int scene, const paint_query_t *q)
+{
+    const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
+    size_t node;
+    if (page == 12) {
+        int overlay;
+        if (scene == 3) {
+            /* The overlay page's named modal-dialog is cell 13. */
+            return rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, 13), &node) == 0 &&
+                   same_rect(q->dst, snapshot->nodes[node].rect);
+        }
+        overlay = overlay_node(scene == 2 ? RMGUI_LAYOUT_OVERLAY_MODE_POPUP :
+                                            RMGUI_LAYOUT_OVERLAY_MODE_TOOLTIP);
+        return overlay >= 0 && same_rect(q->dst, snapshot->nodes[overlay].rect);
+    }
+    if (page == 7)
+        return g.live_specimen >= 0 &&
+               same_rect(q->dst, g.specimens[g.live_specimen].rect);
+    if (page == 1) {
+        int specimen;
+        for (specimen = 0; specimen < g.specimen_count; ++specimen)
+            if (g.specimen_meta[specimen].purpose == SPEC_OPTION &&
+                same_rect(q->dst, g.specimens[specimen].rect)) return 1;
+        return 0;
+    }
+    for (node = 0; node < snapshot->node_count; ++node) {
+        rmgui_rect_t r = snapshot->nodes[node].rect;
+        if (scene == 2 && g.roles[node].role == ROLE_CHOICE_OPTION &&
+            g.roles[node].cell == CHOICE_SKIN && same_rect(q->dst, r)) return 1;
+        if (scene == 1 && g.roles[node].role == ROLE_SETTINGS &&
+            q->target == RMGUI_SKIN_TARGET_PANEL &&
+            q->dst.w >= r.w - 16 && q->dst.h >= r.h - 64 &&
+            q->dst.x >= r.x && q->dst.y >= r.y &&
+            q->dst.x + q->dst.w <= r.x + r.w &&
+            q->dst.y + q->dst.h <= r.y + r.h) return 1;
+    }
+    return 0;
+}
+
+static int surface_scene_roles(void)
+{
+    static const struct { int page, scene; } scenes[] = {
+        {0, 1}, {0, 2}, {1, 2}, {7, 0}, {12, 2}, {12, 3}, {12, 4}
+    };
+    int skin;
+    size_t scheme, scene;
+    for (skin = -1; skin < STYLES; ++skin)
+        for (scheme = 0; scheme < RMGUI_STYLE_SCHEME_COUNT; ++scheme)
+            for (scene = 0; scene < sizeof scenes / sizeof scenes[0]; ++scene) {
+                const char *name = skin < 0 ? "none" : styles[skin];
+                const char *scheme_name = rmgui_style_scheme_name((rmgui_style_scheme_t)scheme);
+                const rmgui_fb_t *fb;
+                size_t query;
+                int sampled = 0;
+                char gate[160];
+                (void)snprintf(gate, sizeof gate, "%s/%s/%s", name, scheme_name,
+                    scenes[scene].page == 7 ? "context-menu" :
+                    scene_name(scenes[scene].page, scenes[scene].scene));
+                if (rmgui_showcase_init(WIDTH, HEIGHT, 100) != 0) return 1;
+                require(rmgui_showcase_select_page(scenes[scene].page) == 0 &&
+                        rmgui_showcase_select_skin(name) == 0 &&
+                        rmgui_showcase_select_scheme(scheme_name) == 0 &&
+                        rmgui_showcase_frame() == 0 &&
+                        settings_view(scene_settings(scenes[scene].page, scenes[scene].scene)) == 0 &&
+                        scene_apply(scenes[scene].page, scenes[scene].scene) == 0,
+                        gate, "role scene setup failed");
+                query_count = 0; recording = 1;
+                require(rmgui_showcase_repaint() == 0, gate, "role scene repaint failed");
+                recording = 0;
+                fb = rmgui_showcase_framebuffer();
+                for (query = 0; query < query_count; ++query) {
+                    const paint_query_t *q = &queries[query];
+                    const uint8_t *p;
+                    int x = q->dst.x + 6, y = q->dst.y + q->dst.h / 2;
+                    if (!q->sheet || q->part != RMGUI_SKIN_PART_FACE || q->states != 0 ||
+                        (q->target != RMGUI_SKIN_TARGET_PANEL &&
+                         q->target != RMGUI_SKIN_TARGET_CONTEXT_MENU &&
+                         q->target != RMGUI_SKIN_TARGET_LIST_ROW) ||
+                        q->dst.w < 20 || q->dst.h < 16 ||
+                        !inside(q->rect, x, y) ||
+                        !role_scene_surface(scenes[scene].page, scenes[scene].scene, q)) continue;
+                    p = pixel(fb, x, y);
+                    require(p[0] == g.style.colors.background.r &&
+                            p[1] == g.style.colors.background.g &&
+                            p[2] == g.style.colors.background.b && p[3] == 255,
+                            gate, "actual scene surface interior is not BACKGROUND");
+                    ++sampled;
+                }
+                require(sampled > 0, gate, "role scene painted no content surfaces");
+                printf("ROLE-SCENE name=%s samples=%d\n", gate, sampled);
+                rmgui_showcase_shutdown();
+            }
+    return errors != 0;
+}
+
 static void crop_primitives(rmgui_fb_t *contact, const rmgui_fb_t *source,
                             unsigned seen[STYLES + 1][CELLS], int row)
 {
@@ -1448,6 +1640,7 @@ int main(int argc, char **argv)
         return errors != 0;
     }
     if (argc == 1) {
+        if (surface_roles() != 0 || surface_scene_roles() != 0) return 1;
         if (mkdir("/tmp/SkinStyles", 0700) != 0 && errno != EEXIST) return 1;
         if (art("/tmp/SkinStyles") != 0) return 1;
         if (pairing() != 0) return 1;
@@ -1457,11 +1650,15 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "inventory") == 0) return inventory();
     if (argc == 2 && strcmp(argv[1], "pairing") == 0) return pairing();
     if (argc == 2 && strcmp(argv[1], "taskbar") == 0) return taskbar_unplated();
+    if (argc == 2 && strcmp(argv[1], "roles") == 0) {
+        int role_error = surface_roles();
+        return surface_scene_roles() || role_error;
+    }
     if (argc == 3 && strcmp(argv[1], "art") == 0) return art(argv[2]);
     if (argc == 3 && strcmp(argv[1], "caption-raster") == 0) return caption_raster(argv[2]);
     if (argc == 3 && strcmp(argv[1], "coverage") == 0) return coverage(argv[2]);
     if (argc == 6 && strcmp(argv[1], "baseline") == 0)
         return baseline(argv[2], argv[3], argv[4], argv[5]);
-    fprintf(stderr, "usage: %s [art|coverage|caption-raster OUT] | inventory | caption | pairing | taskbar | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
+    fprintf(stderr, "usage: %s [art|coverage|caption-raster OUT] | inventory | caption | pairing | taskbar | roles | baseline OLD.raw NEW.raw OLD.txt NEW.txt\n", argv[0]);
     return 2;
 }

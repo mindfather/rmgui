@@ -1270,10 +1270,7 @@ static void paint_strip(rmgui_target_t *target, int prepare, const rmgui_dock_no
 
     if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &shelf) != 0)
         return;
-    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TAB, RMGUI_SKIN_TARGET_PANEL,
-                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
-                             band, clip) != 1)
-        fill(target, prepare, band, clip, opaque(g.style.colors.panel));
+    fill(target, prepare, band, clip, opaque(shelf.background));
     for (i = 0; i < grp->count; ++i) {
         rmgui_rect_t tab = tab_rect(grp, band, i);
         int p = panel_index(grp->ids[i]);
@@ -1364,7 +1361,7 @@ static void paint_canvas(rmgui_target_t *target, int prepare, const rmgui_layout
     if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              dk.canvas, clip) != 1)
-        fill(target, prepare, dk.canvas, clip, opaque(g.style.colors.panel));
+        fill(target, prepare, dk.canvas, clip, opaque(g.style.colors.background));
     for (i = 0; i < RMGUI_DOCK_MAX_NODES; ++i) {
         const rmgui_dock_node_t *n = &dk.dock.nodes[i];
         if (!n->used || n->floating)

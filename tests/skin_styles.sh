@@ -36,6 +36,7 @@ for style in $styles; do
     done
 done
 if [ "$mode" = matrix ]; then
+    "$probe" roles > "$out/surface-role-gates.txt"
     "$probe" art "$out" > "$out/art-gates.txt"
     "$probe" pairing > "$out/pairing-gates.txt"
     "$probe" coverage "$out" > "$out/element-coverage.txt"

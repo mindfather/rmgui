@@ -96,7 +96,7 @@ static void paint_strokes(rmgui_target_t *target, int prepare, size_t index, con
     if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, clip) != 1)
-        showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.panel);
+        showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.background);
     if (cell == 2) {
         unsigned phase = g.clock_ms % 2000;
         unsigned ramp = phase <= 1000 ? phase : 2000 - phase;

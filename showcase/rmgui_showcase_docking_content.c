@@ -346,7 +346,7 @@ static int boxed_paragraph(rmgui_target_t *target, int prepare, flow_t *flow, co
     if (flow->draw)
         chrome_fill(target, prepare, flow_rect(flow, 0, start - dpx(4), flow->width,
                        measure.y - start + dpx(8)), flow->clip,
-             g.style.colors.raised);
+             g.style.colors.background);
     if (flow_wrap_at(target, prepare, flow, inset, width, text, body_px(),
                      g.style.colors.text) != 0)
         return -1;
@@ -974,7 +974,7 @@ void docking_content_paint(rmgui_target_t *target, int prepare, uint64_t panel_i
                              g.skin == SK_RETRO ? RMGUI_SKIN_PART_FACE : RMGUI_SKIN_PART_BODY,
                              RMGUI_STYLE_STATE_NORMAL,
                              viewport, clip) != 1)
-        fill(target, prepare, viewport, clip, solid(g.style.colors.panel));
+        fill(target, prepare, viewport, clip, solid(g.style.colors.background));
     memset(&state->stats, 0, sizeof state->stats);
     begin_flow(&flow, viewport, clip, state, 1);
     if (render_panel(target, prepare, index, &flow, dock, selected_id) != 0) {

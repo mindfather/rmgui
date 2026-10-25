@@ -801,7 +801,7 @@ static void paint_card(rmgui_target_t *target, int prepare, const rmgui_layout_s
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              node->rect, node->clip) == 1)
         return;
-    showcase_rmgui_draw_fill_rect(target, prepare, vis, g.style.colors.panel);
+    showcase_rmgui_draw_fill_rect(target, prepare, vis, g.style.colors.background);
     if (rect_inside(node->rect, node->clip))
         showcase_rmgui_draw_rect(target, prepare, node->rect, g.style.colors.border);
 }

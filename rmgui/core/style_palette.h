@@ -5,7 +5,14 @@
 
 /* Number of fixed Base16 slots, base00 through base0f. */
 #define RMGUI_STYLE_PALETTE_SLOT_COUNT 16u
-/* Fixed palette overlay roles, in mask and reference-array order. */
+/* Fixed palette roles, in mask and reference-array order.
+ * BACKGROUND is the opaque content surface: windows, dialogs, menus, popups,
+ * tooltips, documents and unselected list rows. TEXT is the foreground ink.
+ * PANEL is secondary chrome (toolbars, tab strips, scroll tracks); RAISED is
+ * a resting control face. HOVER and PRESSED are interactive control states.
+ * TEXT_MUTED is secondary/disabled ink, never the default body text.
+ * BORDER separates surfaces; BORDER_STRONG emphasizes control edges.
+ * ACCENT marks selection/action; FOCUS marks keyboard focus. */
 typedef enum {
     RMGUI_STYLE_ROLE_BACKGROUND, RMGUI_STYLE_ROLE_PANEL, RMGUI_STYLE_ROLE_RAISED,
     RMGUI_STYLE_ROLE_HOVER, RMGUI_STYLE_ROLE_PRESSED, RMGUI_STYLE_ROLE_TEXT,

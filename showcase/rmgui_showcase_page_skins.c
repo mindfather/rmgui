@@ -430,7 +430,7 @@ static void sk_paint_window(rmgui_target_t *target, int prepare, int skinned, rm
     rmgui_style_resolved_t rs = {0};
     rmgui_window_frame_window_t win;
     rmgui_window_frame_t self;
-    rmgui_color_t fill = skinned ? LOOKS[sk_look].stripe_a : g.style.colors.panel;
+    rmgui_color_t fill = skinned ? LOOKS[sk_look].stripe_a : g.style.colors.background;
 
     memset(&win, 0, sizeof win);
     memset(&self, 0, sizeof self);

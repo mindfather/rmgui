@@ -279,7 +279,7 @@ static int resolve_window(const rmgui_style_snapshot_t *style,
         out->title_bottom = focused ? C(WINDOW, title_bottom_focused)
                                    : C(WINDOW, title_bottom);
     }
-    out->background = out->title_top;
+    out->background = C(COLORS, background);
     out->inner_border = C(WINDOW, inner_border);
     out->border = C(WINDOW, border);
     out->bevel_light = HAS(states, DISABLED) ? C(WINDOW, text_disabled)

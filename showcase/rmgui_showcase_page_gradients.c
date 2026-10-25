@@ -133,7 +133,7 @@ static void paint(rmgui_target_t *target, int prepare, size_t index, const rmgui
     if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_SKIN_TARGET_PANEL,
                              RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
                              r, clip) != 1)
-        showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.panel);
+        showcase_rmgui_draw_fill_rect(target, prepare, clip, g.style.colors.background);
     showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(swatch, clip),
                           (rmgui_color_t){24, 58, 116, 255});
     int result = paint_swatch(target, prepare, swatch, clip, cell);

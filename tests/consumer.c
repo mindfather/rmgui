@@ -268,7 +268,7 @@ static void check_chart(void)
     if (rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_CHART, 0, 14, 150, &rs) != 0)
         return;
     expect(rs.padding_x == 12 && rs.padding_y == 6 &&
-           same_color(rs.background, style.colors.panel) &&
+           same_color(rs.background, style.colors.background) &&
            same_color(rs.grid_strong, style.colors.border) &&
            same_color(rs.crosshair, style.colors.focus),
            "chart metrics and roles resolve at UI scale");
@@ -546,9 +546,10 @@ static void check_scheme_precedence(void)
                rmgui_style_resolve(&style, RMGUI_STYLE_CLASS_WINDOW, 0, 14, 100,
                                    &window) == 0 &&
                rmgui_style_resolve_desktop(&style, 100, &desktop) == 0 &&
-               same_color(window.background, cyan) &&
+               same_color(window.title_top, cyan) &&
+               same_color(window.background, pink) &&
                same_color(desktop.background, pink),
-               "window title reads panel while desktop ground reads distinct background token");
+               "window title reads panel while content and desktop read background");
     }
 }
 
