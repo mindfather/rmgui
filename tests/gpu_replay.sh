@@ -24,7 +24,7 @@ trap 'echo "gpu-replay artifacts retained: $out"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 flags='-std=c11 -Wall -Wextra -Werror -pedantic -O2'
-includes='-I. -Irmgui/core -Irmgui/effects -Irmgui/elements -Irmgui/gpu -Irmgui/mesh -isystem vendor/stb -isystem vendor/sokol -isystem vendor/ckdl/include'
+includes='-I. -Irmgui -Irmgui/core -Irmgui/effects -Irmgui/elements -Irmgui/gpu -Irmgui/mesh -isystem vendor/stb -isystem vendor/sokol -isystem vendor/ckdl/include'
 sources=$(make --no-print-directory -s -f - <<'MAKE'
 include rmgui.mk
 .PHONY: replay-sources

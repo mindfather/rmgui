@@ -104,7 +104,8 @@ static int painter_compare(const char *name, const recording_t *child,
     CHECK(rmgui_target_finish(&cpu_record.stream) == RMGUI_TARGET_OK);
     CHECK(rmgui_target_submit(&cpu_record.stream, &cpu, scratch, sizeof scratch) == RMGUI_TARGET_OK);
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
-    rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream, W, H, NULL);
+    rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
     if (code != RMGUI_REPLAY_OK) {
         printf("FAIL %s prepare=%d (direct painter comparison not exercised)\n", name, (int)code);
         return 0;
@@ -268,7 +269,8 @@ static void painter_pressure(rmgui_font_t *font)
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
     rmgui_replay_stats_t before = rmgui_replay_stats(small);
     size_t draws = traced_draws;
-    rmgui_replay_result_t code = rmgui_replay_prepare(small, &gpu_record.stream, W, H, NULL);
+    rmgui_replay_result_t code = rmgui_replay_prepare(small, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
     printf("PAINTER painter/same-frame-pressure commands=%zu resources=%zu placements=%zu "
         "instances_limit=%zu uploads_limit=%zu resources_limit=%zu atlas=%dx%d glyph_limit=%zu "
         "prepare=%d expected=%d\n", gpu_record.stream.command_count, resources,

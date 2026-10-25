@@ -94,7 +94,9 @@ Recording does not implement raw hosted GL rendering or manage a host's
 graphics context, passes or presentation.
 
 `gpu/gpu_replay.h` replays a sealed draw stream with fixed create-time
-capacities. The host owns its sokol_gfx implementation, setup/shutdown,
+capacities, including the maximum image/layer extent in each persistent resource
+slot. Pass frame dimensions and optional damage through the prepare descriptor.
+The host owns its sokol_gfx implementation, setup/shutdown,
 passes and commits; call replay APIs on that host's graphics thread and
 release the replay before shutdown. Create, prepare and cancel outside
 passes; consume once inside a host RGBA8, no-depth, single-sample pass.
@@ -102,7 +104,11 @@ Keep the stream and its borrowed sources alive and immutable until consume
 or cancel, commit before preparing again after uploads or offscreen draws,
 and reapply the host's pipeline, bindings, uniforms, viewport and scissor
 after consume. A failed prepare submits no consuming draw prefix and leaves
-committed counters unchanged.
+committed counters unchanged. Destination-snapshot streams require a borrowed
+same-extent RGBA8 image/view or an explicit transparent initial state; they
+prepare an offscreen root and replace damaged host pixels at consume. CPU-visible
+captures require the host's synchronizing readback callback; an explicit
+framebuffer-identity table opts individual captures into GPU-only output.
 
 `gpu/gpu_sokol.h` composites into a host-owned sokol_gfx render pass; it is a
 compositor, not a GPU rasterizer. Painters still rasterize on the CPU into an

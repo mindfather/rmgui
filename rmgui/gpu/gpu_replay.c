@@ -608,8 +608,11 @@ rmgui_replay_result_t rmgui_replay_prepare(rmgui_replay_t *g,
         }
     }
     if (r==RMGUI_REPLAY_OK) {
+        rmgui_rect_t damage=g->damage;
+        if (g->destination_hooks) g->damage=(rmgui_rect_t){0,0,width,height};
         pin_cached(g,s,0);
         r=encode_stream(g,s,&g->root_first,0);
+        g->damage=damage;
     }
     if (r==RMGUI_REPLAY_OK) r=upload_prepared(g);
     if (r==RMGUI_REPLAY_OK && g->destination_hooks)

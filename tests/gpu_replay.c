@@ -485,11 +485,11 @@ static void fixture(recording_t *r, recording_t *child, rmgui_target_op_t op, in
     case RMGUI_CMD_COMPOSITE:
         if (variant >= 2) {
             rect = (rmgui_rect_t){10, 12, 3, 3};
-            rmgui__fb_composite_to(&t, &opaque_source, (rmgui_rect_t){0, 0, 3, 3},
+            rmgui_fb_composite_to(&t, &opaque_source, (rmgui_rect_t){0, 0, 3, 3},
                 rect, clip, rect, 2, NULL, rect, variant == 2,
                 (rmgui_color_t){255, 255, 255, 255});
         } else
-            rmgui__fb_composite_to(&t,&source,src,rect,clip,
+            rmgui_fb_composite_to(&t,&source,src,rect,clip,
                 (rmgui_rect_t){2,7,31,32},8,&mask,
                 (rmgui_rect_t){6,4,38,40},variant,tint);
         break;
@@ -626,7 +626,8 @@ static int compare_records(const char *name)
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
     rmgui_fb_t oracle = {W, H, expected};
     CHECK(rmgui_target_submit(&cpu_record.stream, &oracle, scratch, sizeof scratch) == RMGUI_TARGET_OK);
-    rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream, W, H, NULL);
+    rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
     if (code != RMGUI_REPLAY_OK) {
         printf("FAIL %s prepare=%d (comparison not exercised)\n", name, (int)code);
         ++failures;
@@ -912,7 +913,8 @@ static void cancelled_glyph_residency(void)
     gpu = reset(&gpu_record, W, H);
     glyph(&gpu, 1, 19, 17);
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
-    CHECK(rmgui_replay_prepare(single, &gpu_record.stream, W, H, NULL) == RMGUI_REPLAY_OK);
+    CHECK(rmgui_replay_prepare(single, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H}) == RMGUI_REPLAY_OK);
     result("atlas-cancel/B-prepared-without-draws",
         traced_draws == draws && single->glyph_upload_bytes == sizeof glyph_pixels[1]);
     rmgui_replay_cancel(single);
@@ -951,7 +953,8 @@ static void cancelled_glyph_residency(void)
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
     before = rmgui_replay_stats(single);
     draws = traced_draws;
-    CHECK(rmgui_replay_prepare(single, &gpu_record.stream, W, H, NULL) == RMGUI_REPLAY_OK);
+    CHECK(rmgui_replay_prepare(single, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H}) == RMGUI_REPLAY_OK);
     result("atlas-release/prepared-counters-unchanged", stats_equal(before, rmgui_replay_stats(single)));
     replay = saved;
     replay_capacity = saved_capacity;
@@ -1007,7 +1010,8 @@ static void validation_cases(void)
         size_t resources = gpu_record.stream.resource_count;
         size_t draws = traced_draws;
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
-        rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream, W, H, NULL);
+        rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream,
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
         if (test == 3) source_pixels[0] ^= 1;
         int no_draws = traced_draws == draws;
         int unchanged = stats_equal(before, rmgui_replay_stats(replay));
@@ -1040,7 +1044,8 @@ static void capacity_case(int kind)
     rmgui_target_t t = reset(&gpu_record, W, H);
     rmgui_draw_pixel_to(&t, 3, 4, color);
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
-    CHECK(rmgui_replay_prepare(small, &gpu_record.stream, W, H, NULL) == RMGUI_REPLAY_OK);
+    CHECK(rmgui_replay_prepare(small, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H}) == RMGUI_REPLAY_OK);
     CHECK(consume_output(small) == RMGUI_REPLAY_OK);
     rmgui_replay_stats_t before = rmgui_replay_stats(small);
     CHECK(before.submissions != 0 && before.draws != 0);
@@ -1067,7 +1072,8 @@ static void capacity_case(int kind)
     CHECK(resources > 0);
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
     size_t draws_before = traced_draws;
-    rmgui_replay_result_t code = rmgui_replay_prepare(small, &gpu_record.stream, W, H, NULL);
+    rmgui_replay_result_t code = rmgui_replay_prepare(small, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
     printf("CAPACITY %s code=%d expected=%d\n", name, (int)code, (int)expected_code);
     result(name, code == expected_code);
     result("capacity/no-prefix-draws", traced_draws == draws_before);
@@ -1081,7 +1087,8 @@ static void capacity_case(int kind)
     t = rmgui_target_record(&gpu_record.stream, W, H);
     rmgui_fb_blit_to(&t, &source, 3, 4);
     CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
-    CHECK(rmgui_replay_prepare(small, &gpu_record.stream, W, H, NULL) == RMGUI_REPLAY_OK);
+    CHECK(rmgui_replay_prepare(small, &gpu_record.stream,
+        &(rmgui_replay_prepare_desc_t){.width=W,.height=H}) == RMGUI_REPLAY_OK);
     CHECK(consume_output(small) == RMGUI_REPLAY_OK);
     rmgui_replay_stats_t after = rmgui_replay_stats(small);
     result("capacity/explicit-retry-consumed-once", after.submissions == before.submissions + 1 && after.draws > before.draws);
@@ -1151,7 +1158,8 @@ static void refused_classes(void)
         CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
         size_t resources = gpu_record.stream.resource_count, draws = traced_draws;
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
-        rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream, W, H, NULL);
+        rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream,
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
         const char *refused = rmgui_replay_refused_operation(replay);
         printf("REFUSED class=%s code=%d operation=%s no_draws=%d counters_unchanged=%d\n",
             class_names[op], (int)code, refused != NULL ? refused : "(null)",
@@ -1186,7 +1194,8 @@ static void resource_extent_cases(void)
         size_t resources = gpu_record.stream.resource_count, draws = traced_draws;
         CHECK(rmgui_target_finish(&gpu_record.stream) == RMGUI_TARGET_OK);
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
-        rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream, W, H, NULL);
+        rmgui_replay_result_t code = rmgui_replay_prepare(replay, &gpu_record.stream,
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H});
         result(child_case ? "resource-extent/child-no-prefix" : "resource-extent/source-no-prefix",
             code == RMGUI_REPLAY_STORAGE_EXHAUSTED && draws == traced_draws &&
             stats_equal(before, rmgui_replay_stats(replay)) && released(&gpu_record, resources));
@@ -1208,7 +1217,8 @@ static void damage_cases(void)
         rmgui_fb_t cpu = {W, H, expected};
         rmgui_fb_fill_rect(&cpu, damage[i], color);
         rmgui_replay_stats_t before = rmgui_replay_stats(replay);
-        CHECK(rmgui_replay_prepare(replay, &gpu_record.stream, W, H, &damage[i]) == RMGUI_REPLAY_OK);
+        CHECK(rmgui_replay_prepare(replay, &gpu_record.stream,
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H,.damage=&damage[i]}) == RMGUI_REPLAY_OK);
         result("damage/prepare-counters-unchanged", stats_equal(before, rmgui_replay_stats(replay)));
         size_t draws = traced_draws;
         CHECK(consume_output(replay) == RMGUI_REPLAY_OK);
