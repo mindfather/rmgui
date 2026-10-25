@@ -7,6 +7,42 @@
 #define COMMAND_CAPACITY 262144u
 #define PAYLOAD_CAPACITY (32u * 1024u * 1024u)
 #define RESOURCE_CAPACITY 8192u
+#define SCRATCH_CAPACITY (64u * 1024u * 1024u)
+
+static void *replay_scratch;
+static const char *active_skin = "none";
+static const char *active_view = "default";
+static const struct { const char *page, *view; } TOPICS[] = {
+    {"BUTTON", "SHAPES"}, {"BUTTON", "IMAGE"}, {"BUTTON", "RELIEF"},
+    {"DRAW", "GRADIENTS"}, {"DRAW", "STROKES"}, {"DRAW", "SKIN FILLS"},
+    {"TEXT", "DOCUMENT"}, {"EFFECTS", "RELIEF"}, {"EFFECTS", "TARGET"},
+    {"BACKDROPS", "TEXTURES"}
+};
+
+static int page_named(const char *name)
+{
+    for (int page = 0; page < rmgui_showcase_page_count(); ++page)
+        if (strcmp(rmgui_showcase_page_label(page), name) == 0)
+            return page;
+    return -1;
+}
+
+static int select_view(const char *name)
+{
+    for (int i = 0; i < g.hotspot_count; ++i) {
+        if (strcmp(g.hotspots[i].kind, "page-view") == 0 &&
+            strcmp(g.hotspots[i].label, name) == 0) {
+            rmgui_rect_t rect = g.hotspots[i].rect;
+            int x = rect.x + rect.w / 2, y = rect.y + rect.h / 2;
+            rmgui_showcase_pointer_move(x, y);
+            rmgui_showcase_pointer_button(x, y, 1);
+            rmgui_showcase_pointer_button(x, y, 0);
+            rmgui_showcase_pointer_move(0, 0);
+            return rmgui_showcase_frame();
+        }
+    }
+    return -1;
+}
 
 static int recording;
 static size_t recording_allocations;
@@ -102,7 +138,8 @@ static int settled(const host_commit_t *expected, const rmgui_fb_t *fb)
 
 static int fail(const char *message, int page)
 {
-    fprintf(stderr, "showcase target FAIL page=%d %s\n", page, message);
+    fprintf(stderr, "showcase target FAIL page=%d skin=%s view=%s %s\n",
+        page, active_skin, active_view, message);
     return 1;
 }
 
@@ -117,7 +154,7 @@ static int paint_record(rmgui_target_t *target, stream_capture_t *capture)
     memcpy(capture->resources, stream->resources,
            stream->resource_count * sizeof *stream->resources);
     capture->stream.resources = capture->resources;
-    result = showcase_target_submit(target, NULL, 0);
+    result = showcase_target_submit(target, replay_scratch, SCRATCH_CAPACITY);
     recording = 0;
     return result;
 }
@@ -129,7 +166,8 @@ static int artifact(int page, const char *suffix, const void *data, size_t bytes
     FILE *file;
     int length, result;
     if (directory == NULL) directory = ".";
-    length = snprintf(path, sizeof path, "%s/page%d.%s", directory, page, suffix);
+    length = snprintf(path, sizeof path, "%s/page%d.%s.%s.%s", directory, page,
+        active_skin, active_view, suffix);
     if (length < 0 || (size_t)length >= sizeof path) return -1;
     file = fopen(path, "wb");
     if (file == NULL) return -1;
@@ -206,7 +244,10 @@ int main(void)
     unsigned char *reference, *before;
     const rmgui_fb_t *fb;
     size_t bytes;
-    int page, passed = 0, refused = 0, retry_page = -1;
+    int page, passed = 0, retry_page = -1, scenario;
+    int skins, skin_cases, cases;
+    int representative[3] = {-1, -1, -1};
+    static const char *const representative_names[3] = {"WINDOW", "SKINS", "TASKBAR"};
     int result = 1;
 
     stream.commands = malloc(COMMAND_CAPACITY * sizeof *stream.commands);
@@ -215,7 +256,8 @@ int main(void)
     stream.payload_capacity = PAYLOAD_CAPACITY;
     stream.resources = calloc(RESOURCE_CAPACITY, sizeof *stream.resources);
     stream.resource_capacity = RESOURCE_CAPACITY;
-    if (stream.commands == NULL || stream.payload == NULL || stream.resources == NULL)
+    replay_scratch = malloc(SCRATCH_CAPACITY);
+    if (stream.commands == NULL || stream.payload == NULL || stream.resources == NULL || replay_scratch == NULL)
         goto free_stream;
     if (rmgui_showcase_init(1180, 760, 100) != 0) {
         (void)fail("host initialization", -1);
@@ -230,21 +272,47 @@ int main(void)
         free(before);
         goto shutdown;
     }
-    if (rmgui_showcase_page_count() != 23) {
-        (void)fail("expected the complete 23-page catalogue", -1);
+    skins = rmgui_showcase_skin_count();
+    skin_cases = 24 + (skins - 1) * 3;
+    cases = skin_cases + (int)NAMES_COUNT(TOPICS);
+    if (rmgui_showcase_page_count() != 24 || skins < 6 ||
+        rmgui_showcase_select_scheme("default") != 0) {
+        (void)fail("expected all 24 pages and the complete six-choice skin catalogue under the default scheme", -1);
         goto free_pixels;
     }
-    printf("MANIFEST driver=tests/target_record_showcase.c pages=23 size=%dx%d "
+    for (page = 0; page < 24; ++page)
+        for (int i = 0; i < 3; ++i)
+            if (strcmp(rmgui_showcase_page_label(page), representative_names[i]) == 0)
+                representative[i] = page;
+    if (representative[0] < 0 || representative[1] < 0 || representative[2] < 0) {
+        (void)fail("missing WINDOW/SKINS/TASKBAR skin representatives", -1);
+        goto free_pixels;
+    }
+    printf("MANIFEST driver=tests/target_record_showcase.c pages=24 cases=%d skins=%d scheme=default size=%dx%d "
            "command_capacity=%u payload_capacity=%u resource_capacity=%u "
-           "command_bytes=%zu framebuffer_bytes=%zu scratch_bytes=0 initial_bytes=identical-a5\n",
-           fb->width, fb->height, COMMAND_CAPACITY, PAYLOAD_CAPACITY,
-           RESOURCE_CAPACITY, sizeof *stream.commands, bytes);
-    for (page = 0; page < 23; ++page) {
+           "command_bytes=%zu framebuffer_bytes=%zu scratch_bytes=%u initial_bytes=identical-a5\n",
+           cases, skins, fb->width, fb->height, COMMAND_CAPACITY, PAYLOAD_CAPACITY,
+           RESOURCE_CAPACITY, sizeof *stream.commands, bytes, SCRATCH_CAPACITY);
+    for (scenario = 0; scenario < cases; ++scenario) {
         host_commit_t commit;
         size_t glyphs;
         int painted;
+        int skin = scenario < 24 || scenario >= skin_cases ? 0 : 1 + (scenario - 24) / 3;
+        page = scenario < 24 ? scenario : scenario < skin_cases ?
+            representative[(scenario - 24) % 3] : page_named(TOPICS[scenario - skin_cases].page);
+        active_view = scenario < skin_cases ? "default" : TOPICS[scenario - skin_cases].view;
+        active_skin = rmgui_showcase_skin_name(skin);
+        if (rmgui_showcase_select_skin(active_skin) != 0) {
+            (void)fail("skin selection", page);
+            goto free_pixels;
+        }
         if (rmgui_showcase_select_page(page) != 0) {
             (void)fail("page selection", page);
+            goto free_pixels;
+        }
+        if (rmgui_showcase_frame() != 0 ||
+            (scenario >= skin_cases && select_view(active_view) != 0)) {
+            (void)fail("page/topic arrangement", page);
             goto free_pixels;
         }
         memset(fb->pixels, 0xa5, bytes);
@@ -286,29 +354,29 @@ int main(void)
             if (retry_page < 0 && page_is_class(page)) retry_page = page;
             ++passed;
         } else {
-            if (stream.status != RMGUI_TARGET_REFUSED || stream.operation == NULL ||
-                memcmp(before, fb->pixels, bytes) != 0 || !unchanged(&commit)) {
-                disagreement(page, "refusal", before, before, fb, bytes,
-                             commit.generation, commit.generation, &capture);
-                (void)fail("refusal missing actual operation or mutating host", page);
-                goto free_pixels;
-            }
-            ++refused;
+            disagreement(page, "record-failure", reference, before, fb, bytes,
+                         commit.generation, commit.generation + 1, &capture);
+            (void)fail("every page must record and replay without refusal", page);
+            goto free_pixels;
         }
-        printf("PAGE page=%d label=%s verdict=%s operation=%s "
+        printf("PAGE page=%d label=%s skin=%s view=%s scheme=default verdict=PASS differential=byte-equal operation=%s "
                "commands=%zu payload_bytes=%zu resources=%zu unique_glyphs=%zu "
                "glyph_placements=%zu recording_allocations=%zu\n",
-               page, rmgui_showcase_page_label(page), painted == 0 ? "PASS" : "REFUSED",
+               page, rmgui_showcase_page_label(page), active_skin, active_view,
                stream.operation != NULL ? stream.operation : "-", stream.command_count,
                stream.payload_bytes, stream.resource_count, glyphs,
                stream.glyph_placements, recording_allocations);
         rmgui_target_discard(&stream);
         memcpy(fb->pixels, reference, bytes);
     }
-    if (passed == 0 || refused == 0 || passed + refused != 23) {
-        (void)fail("oracle must exercise successful pages and actual refusals", -1);
+    if (passed != cases) {
+        (void)fail("all 24 pages and every skin representative case must pass exactly", -1);
         goto free_pixels;
     }
+    active_skin = "none";
+    active_view = "default";
+    if (rmgui_showcase_select_skin(active_skin) != 0)
+        goto free_pixels;
     if (retry_page < 0 || rmgui_showcase_select_page(retry_page) != 0 ||
         rmgui_showcase_frame() != 0)
         goto free_pixels;
@@ -393,8 +461,8 @@ int main(void)
         printf("ATOMIC page=%d verdict=PASS scenario=discard-retry commits=1 "
                "retained=settled private_history=quiet-next-frame\n", retry_page);
     }
-    printf("SUMMARY pages=23 pass=%d refused=%d differential=byte-equal "
-           "atomic=PASS recording_allocations=0\n", passed, refused);
+    printf("SUMMARY pages=24 cases=%d skins=%d pass=%d refused=0 differential=byte-equal "
+           "atomic=PASS recording_allocations=0\n", cases, skins, passed);
     result = 0;
 free_pixels:
     free(reference);
@@ -406,5 +474,6 @@ free_stream:
     free(stream.commands);
     free(stream.payload);
     free(stream.resources);
+    free(replay_scratch);
     return result;
 }

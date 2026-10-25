@@ -178,13 +178,27 @@ static void skin_paint(rmgui_target_t *target, int prepare, size_t index, const 
     if (x >= 0 && y >= 0 && x < g.fb.width && y < g.fb.height &&
         x >= clip.x && y >= clip.y && (int64_t)x < (int64_t)clip.x + clip.w &&
         (int64_t)y < (int64_t)clip.y + clip.h) {
-        if (prepare) return;
-        if (target->kind != RMGUI_TARGET_CPU) {
-            rmgui_target_refuse(target, "showcase.skin_pixel.readback");
-            return;
+        if (!prepare && target->kind == RMGUI_TARGET_CPU) {
+            const uint8_t *p = skin_pixel(target->destination.cpu, x, y);
+            r = p[0]; green = p[1]; b = p[2];
+        } else {
+            unsigned char pixel[4] = {g.style.colors.border.r, g.style.colors.border.g,
+                                      g.style.colors.border.b, g.style.colors.border.a};
+            rmgui_fb_t fixture = {1, 1, pixel};
+            rmgui_rect_t local = {box.x - x, box.y - y, box.w, box.h};
+            rmgui_rect_t one = {0, 0, 1, 1};
+            if (cell == 0 || cell == 1)
+                (void)rmgui_draw_nine_patch(&fixture, one, local, sheet, src, &patch,
+                                           g.scale_percent, WHITE);
+            else {
+                (void)rmgui_draw_tile(&fixture, one, local, sheet, src, origin - x, -y,
+                                     g.scale_percent, WHITE);
+                if (cell == 3)
+                    (void)rmgui_draw_nine_patch(&fixture, one, local, sheet, src, &patch,
+                        g.scale_percent, (rmgui_color_t){220,244,255,255});
+            }
+            r = pixel[0]; green = pixel[1]; b = pixel[2];
         }
-        const uint8_t *p = skin_pixel(&g.fb,x,y);
-        r = p[0]; green = p[1]; b = p[2];
     }
     (void)snprintf(readout,sizeof readout,"%d%% w=%d x=%d #%02x%02x%02x rc=%d",
         g.scale_percent,box.w,origin,r,green,b,result);

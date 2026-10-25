@@ -45,19 +45,40 @@ static void text(rmgui_target_t *target, int prepare, rmgui_rect_t r, rmgui_rect
                      body_px(), g.style.colors.text);
 }
 
-static int sample_red(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y)
+static int sample_red(rmgui_target_t *target, int prepare, rmgui_rect_t clip, int x, int y,
+    const rmgui_layout_snapshot_node_t *node, int cell, rmgui_rect_t face,
+    rmgui_corner_radii_t radii, int blur, rmgui_color_t color)
 {
-    if (prepare) return (int){0};
-    if (target->kind != RMGUI_TARGET_CPU) {
-        rmgui_target_refuse(target, "showcase.sample_red.framebuffer_pixels");
-        return (int){0};
-    }
-
+    unsigned char pixel[4];
+    rmgui_fb_t fixture = {1, 1, pixel};
+    rmgui_rect_t one = {0, 0, 1, 1};
+    rmgui_rect_t panel = {node->rect.x - x, node->rect.y - y, node->rect.w, node->rect.h};
+    rmgui_style_resolved_t rs;
     if (x < 0 || y < 0 || x >= g.fb.width || y >= g.fb.height ||
         x < clip.x || y < clip.y || x >= (int64_t)clip.x + clip.w ||
         y >= (int64_t)clip.y + clip.h)
         return -1;
-    return g.fb.pixels[((size_t)y * (size_t)g.fb.width + (size_t)x) * 4];
+    if (!prepare && target->kind == RMGUI_TARGET_CPU)
+        return target->destination.cpu->pixels[
+            ((size_t)y * (size_t)target->width + (size_t)x) * RMGUI_FB_BYTES_PER_PIXEL];
+    rmgui_fb_clear(&fixture, backdrop(&g.style));
+    if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
+        rmgui_skin_paint(&fixture, &rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
+            RMGUI_STYLE_STATE_NORMAL, panel, one, rs.skin_origin_x - x, rs.skin_origin_y - y) != 1)
+        rmgui_draw_fill_rect(&fixture, one, g.style.colors.panel);
+    face.x -= x;
+    face.y -= y;
+    if (cell == 2) {
+        (void)rmgui_draw_glow_rounded(&fixture, one, face, radii, blur, color, RMGUI_DRAW_MODE_OVER);
+        (void)rmgui_draw_stroke_rounded(&fixture, one, face, radii,
+            face.h * 32768, g.style.colors.background, RMGUI_DRAW_MODE_OVER);
+        (void)rmgui_draw_stroke_rounded(&fixture, one, face, radii,
+            dpx_q16(65536), g.style.colors.border_strong, RMGUI_DRAW_MODE_OVER);
+    } else
+        (void)rmgui_draw_stroke_rounded(&fixture, one, face, radii,
+            dpx_q16((cell + 1) * 65536), color,
+            cell == 0 ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD);
+    return pixel[0];
 }
 
 static void paint_strokes(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node, int cell)
@@ -104,11 +125,11 @@ static void paint_strokes(rmgui_target_t *target, int prepare, size_t index, con
     sample_y = cell == 2 ? face.y - dpx(2) : face.y;
     if (cell == 2)
         (void)snprintf(line, sizeof line, "alpha=%d blur=%d sample R=%d rc=%d", alpha,
-            blur, sample_red(target, prepare, clip, sample_x, sample_y), status);
+            blur, sample_red(target, prepare, clip, sample_x, sample_y, node, cell, face, radii, blur, color), status);
     else
         (void)snprintf(line, sizeof line, "%d px / radii %d,%d,%d,%d / R=%d rc=%d",
             dpx(cell + 1), radii.top_left, radii.top_right, radii.bottom_right,
-            radii.bottom_left, sample_red(target, prepare, clip, sample_x, sample_y), status);
+            radii.bottom_left, sample_red(target, prepare, clip, sample_x, sample_y, node, cell, face, radii, blur, color), status);
     text(target, prepare, node->rect, clip, node->rect.x + dpx(4), node->rect.y + dpx(117), line);
 }
 

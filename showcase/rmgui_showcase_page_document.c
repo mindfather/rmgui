@@ -1661,31 +1661,42 @@ typedef struct {
     rmgui_color_t under;
 } code_pen_t;
 
-/* The pixel of `box` farthest from `under`: a token's most inked pixel. */
-static void sample_ink(rmgui_target_t *target, int prepare, rmgui_rect_t box, rmgui_color_t under, int *out_x,
-                       int *out_y)
-{
-    if (prepare) return;
-    if (target->kind != RMGUI_TARGET_CPU) {
-        rmgui_target_refuse(target, "showcase.sample_ink.framebuffer_pixels");
-        return;
-    }
+static rmgui_fb_t ink_fixture;
 
+/* The pixel of `box` farthest from `under`: a token's most inked pixel. */
+static void sample_ink(rmgui_target_t *target, int prepare, rmgui_rect_t box,
+    rmgui_color_t under, rmgui_font_t *font, const char *text, size_t length,
+    rmgui_color_t ink, int *out_x, int *out_y)
+{
     int best = -1;
     int x, y;
-
-    box = rmgui_rect_intersect(box, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
-    for (y = box.y; y < box.y + box.h; ++y) {
-        for (x = box.x; x < box.x + box.w; ++x) {
-            const uint8_t *px =
-                g.fb.pixels +
-                ((size_t)y * (size_t)g.fb.width + (size_t)x) * RMGUI_FB_BYTES_PER_PIXEL;
-            int d = abs(px[0] - under.r) + abs(px[1] - under.g) +
-                    abs(px[2] - under.b);
+    rmgui_rect_t visible = rmgui_rect_intersect(box,
+        (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+    if ((target->kind == RMGUI_TARGET_RECORD && !prepare) ||
+        visible.w <= 0 || visible.h <= 0)
+        return;
+    const rmgui_fb_t *sample = target->kind == RMGUI_TARGET_CPU ? target->destination.cpu : &ink_fixture;
+    int origin_x = 0, origin_y = 0;
+    rmgui_rect_t sampled = visible;
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        if (rmgui_fb_resize(&ink_fixture, visible.w, visible.h) != 0)
+            return;
+        sampled = (rmgui_rect_t){0, 0, ink_fixture.width, ink_fixture.height};
+        origin_x = visible.x;
+        origin_y = visible.y;
+        rmgui_fb_clear(&ink_fixture, under);
+        rmgui_font_draw(font, &ink_fixture, sampled, box.x - visible.x, box.y - visible.y,
+            text, length, dpx(CODE_PX), ink);
+    }
+    for (y = sampled.y; y < sampled.y + sampled.h; ++y) {
+        for (x = sampled.x; x < sampled.x + sampled.w; ++x) {
+            const uint8_t *px = sample->pixels +
+                ((size_t)y * (size_t)sample->width + (size_t)x) * RMGUI_FB_BYTES_PER_PIXEL;
+            int d = abs(px[0] - under.r) + abs(px[1] - under.g) + abs(px[2] - under.b);
             if (d > best) {
                 best = d;
-                *out_x = x;
-                *out_y = y;
+                *out_x = origin_x + x;
+                *out_y = origin_y + y;
             }
         }
     }
@@ -1714,8 +1725,9 @@ static int draw_token(rmgui_target_t *target, int prepare, const code_pen_t *pen
                                   text + at, run - at, dpx(CODE_PX),
                                   pen->palette[role]);
             if ((code.sampled >> role & 1u) == 0 && rect_inside(box, pen->clip)) {
-                sample_ink(target, prepare, box, pen->under, &code.sample[role].x,
-                           &code.sample[role].y);
+                sample_ink(target, prepare, box, pen->under, font_of(face),
+                           text + at, run - at, pen->palette[role],
+                           &code.sample[role].x, &code.sample[role].y);
                 code.sampled |= 1u << role;
             }
             column = after;
@@ -2178,6 +2190,7 @@ static void leave_document(void)
 {
     int pane;
     faces_fini();
+    rmgui_fb_free(&ink_fixture);
     free(own);
     own = NULL;
     for (pane = 0; pane < PANE_COUNT; ++pane) {

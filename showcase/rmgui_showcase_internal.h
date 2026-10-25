@@ -971,7 +971,7 @@ int taskbar_icon_size(void);
 /* Add delta to the retained notification count, saturating at 0 and 99. */
 void taskbar_notifications_change(int delta);
 int taskbar_notification_count(void);
-void taskbar_icon_paint(int icon, rmgui_rect_t rect, rmgui_rect_t clip,
+void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rect_t rect, rmgui_rect_t clip,
                        int minimized, int active, int hovered,
                        const rmgui_style_resolved_t *window,
                        const rmgui_desktop_style_resolved_t *desktop);

@@ -1204,6 +1204,7 @@ int rmgui_showcase_target_prepare(rmgui_target_t *target)
     if (!g.ready || target == NULL || target->kind != RMGUI_TARGET_RECORD ||
         target->width != g.fb.width || target->height != g.fb.height)
         return -1;
+    show_scope_reset(target);
     saved = g.paint_damage;
     paint_nodes(target, 1, &g.style, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
     g.paint_damage = saved;
