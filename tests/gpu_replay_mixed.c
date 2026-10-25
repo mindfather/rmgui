@@ -34,7 +34,7 @@ typedef struct { unsigned op, tolerance, controls; const char *name; } case_t;
 static const case_t cases[] = {
     {RMGUI_CMD_RECT, RMGUI_CMD_RECT, COMMON, "rect"},
     {RMGUI_CMD_GLYPH, RMGUI_CMD_GLYPH, COMMON, "text-glyphs"},
-    {RMGUI_CMD_NINE_SHADE, RMGUI_CMD_NINE_SHADE, COMMON, "nine-shade-skin"},
+    {RMGUI_CMD_NINE_SHADE, TOL_PAINTER_IMAGE, COMMON, "nine-shade-skin"},
     {RMGUI_CMD_STROKE_ROUNDED, RMGUI_CMD_STROKE_ROUNDED, COMMON, "stroke-two-overdraw"},
     {RMGUI_CMD_GLOW_ROUNDED, RMGUI_CMD_GLOW_ROUNDED, COMMON, "glow-two-overdraw"},
     {RMGUI_CMD_FRAME_SHADOW, RMGUI_CMD_FRAME_SHADOW, COMMON, "frame-aa-two-overdraw"},
@@ -248,7 +248,11 @@ static void paint_case(rmgui_target_t *t, size_t i, int mutation)
     rmgui_corner_radii_t radii = {9, 4, 13, 17};
     rmgui_nine_patch_t nine = {{2, 1, 2, 2}, 1, 1, 0};
     rmgui_rect_t src = {0, 0, 8, 7};
-    for (int n = 0; n < (cases[i].op == RMGUI_CMD_NINE_SHADE ? 1 : 2); ++n) {
+    rmgui_rect_t base = rect;
+    int count = cases[i].op == RMGUI_CMD_NINE_SHADE ? 1 : 2;
+    for (int item = 0; item < count; ++item) {
+        int n = mutation == ORDER ? count - 1 - item : item;
+        rect = base; rect.x += n * 3; rect.y += n * 2;
         rmgui_color_t c = ink(n, mutation);
         rmgui_gradient_stop_t stops[] = {{0, c}, {23117, ink(!n, mutation)}, {65535, {7, 31, 211, 91}}};
         switch (cases[i].op) {
@@ -326,7 +330,6 @@ static void paint_case(rmgui_target_t *t, size_t i, int mutation)
                 rect, 6, &shape, rect, mutation == FLIP, c); break;
         default: CHECK(0);
         }
-        rect.x += 3; rect.y += 2;
     }
 }
 static void scene(rmgui_target_t *t, int changed, int mutation)

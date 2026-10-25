@@ -180,7 +180,7 @@ HTML
     fi
     if [ "$harness" = showcase ]; then
         for page in BUTTON TEXT_FIELD TEXT; do
-            if ! grep -q "PASS page=$page control=none applicable=yes" "$web/dom.html"; then
+            if ! grep -q "PASS page=$page mode=FAST control=none applicable=yes" "$web/dom.html"; then
                 echo "FAIL: WebGL2 showcase page $page not exercised" >&2
                 exit 1
             fi
