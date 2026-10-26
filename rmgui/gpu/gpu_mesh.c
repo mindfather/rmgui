@@ -1,6 +1,7 @@
 #include "gpu_mesh.h"
 #include "../mesh/mesh_render.h"
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -33,9 +34,12 @@ typedef struct {
     float bands[3][4], rim[4], material[4], outline[4], flags[4], atlas_step[4];
 } mesh_fragment_params_t;
 
+typedef struct { double position, normal_min, normal_max; } mesh_bounds_t;
+
 struct rmgui_gpu_mesh {
     rmgui_mesh_render_model_t view;
     const rmgui_mesh_render_model_t *model;
+    mesh_bounds_t bounds;
     float *depths;
     uint8_t *projected;
     sg_shader shader;
@@ -101,7 +105,7 @@ static const rmgui_mesh_material_t *mesh_material(const rmgui_mesh_render_model_
     return material < 0 ? &mesh_white : &m->materials[material];
 }
 
-static rmgui_gpu_result_t mesh_model_valid(const rmgui_mesh_render_model_t *m)
+static rmgui_gpu_result_t mesh_model_valid(const rmgui_mesh_render_model_t *m, mesh_bounds_t *bounds)
 {
     uint32_t vertex_limit = m->large ? RMGUI_MESH_LARGE_MAX_VERTICES : RMGUI_MESH_MAX_VERTICES;
     uint32_t triangle_limit = m->large ? RMGUI_MESH_LARGE_MAX_TRIANGLES : RMGUI_MESH_MAX_TRIANGLES;
@@ -117,12 +121,20 @@ static rmgui_gpu_result_t mesh_model_valid(const rmgui_mesh_render_model_t *m)
     if (!m->vertex_count || !m->index_count || !m->node_count || !m->vertices ||
         !(m->large ? (const void *)m->indices32 : (const void *)m->indices16))
         return RMGUI_GPU_E_ARGS;
+    *bounds=(mesh_bounds_t){.normal_min=DBL_MAX};
     for (uint32_t i = 0; i < m->vertex_count; ++i) {
         const float *normal = m->vertices[i].normal;
         if (!mesh_finite(m->vertices[i].position, 3) ||
             !mesh_finite(normal, 3) || (normal[0] == 0 && normal[1] == 0 && normal[2] == 0) ||
             !mesh_finite(m->vertices[i].uv, 2))
             return RMGUI_GPU_E_ARGS;
+        double normal_size=0;
+        for (unsigned j=0;j<3;++j) {
+            bounds->position=fmax(bounds->position,fabs((double)m->vertices[i].position[j]));
+            normal_size=fmax(normal_size,fabs((double)normal[j]));
+        }
+        bounds->normal_min=fmin(bounds->normal_min,normal_size);
+        bounds->normal_max=fmax(bounds->normal_max,normal_size);
     }
     for (uint32_t i = 0; i < m->material_count; ++i) {
         const rmgui_mesh_material_t *material = &m->materials[i];
@@ -209,7 +221,8 @@ static rmgui_gpu_result_t mesh_create(rmgui_gpu_mesh_t **out,
         return RMGUI_GPU_E_ARGS;
     if (!sg_isvalid() || sg_query_pass_state() != SG_PASSSTATE_NONE)
         return RMGUI_GPU_E_STATE;
-    rmgui_gpu_result_t result = mesh_model_valid(model);
+    mesh_bounds_t bounds;
+    rmgui_gpu_result_t result = mesh_model_valid(model, &bounds);
     if (result != RMGUI_GPU_OK) return result;
     sg_pixelformat_info color = sg_query_pixelformat(d->color_format);
     if (!color.render || !color.blend || (d->sample_count > 1 && !color.msaa) ||
@@ -224,6 +237,7 @@ static rmgui_gpu_result_t mesh_create(rmgui_gpu_mesh_t **out,
     if (!g) return RMGUI_GPU_E_BACKEND;
     g->view = *model;
     g->model = &g->view;
+    g->bounds = bounds;
     if (model->large) {
         g->depths = malloc((size_t)model->vertex_count * sizeof *g->depths);
         g->projected = malloc(model->vertex_count);
@@ -419,6 +433,58 @@ static int mesh_project_valid(const rmgui_gpu_mesh_t *g,
     return 1;
 }
 
+static int mesh_projection_bounded(const rmgui_gpu_mesh_t *g, int node,
+    const rmgui_mesh_render_instance_t *instance, const mesh_vertex_params_t *v)
+{
+    const float *world=instance->world[node],*normal=g->normals[node];
+    double normal_norm=0,inverse_norm=0,error=0,world_max=0,translation=0,eye=0;
+    for (unsigned r=0;r<3;++r) {
+        double a=0,b=0,e=0;
+        for (unsigned c=0;c<3;++c) {
+            a+=fabs((double)normal[c*3+r]);
+            b+=fabs((double)world[r*4+c]);
+            world_max=fmax(world_max,fabs((double)world[c*4+r]));
+            double product=0;
+            for (unsigned k=0;k<3;++k)
+                product+=(double)normal[k*3+r]*world[k*4+c];
+            e+=fabs(product-(r==c ? 1.0 : 0.0));
+        }
+        normal_norm=fmax(normal_norm,a); inverse_norm=fmax(inverse_norm,b);
+        error=fmax(error,e);
+        translation=fmax(translation,fabs((double)world[12+r]));
+        eye=fmax(eye,fabs((double)v->eye[r]));
+    }
+    if (!(error<0.25) || !(inverse_norm>0)) return 0;
+    double normal_bound=normal_norm*g->bounds.normal_max;
+    double normal_lower=g->bounds.normal_min*(1.0-error)/inverse_norm;
+    /* The inverse residual bounds every transformed normal away from zero;
+     * margins also cover float multiply/add rounding and subnormal loss. */
+    if (!(normal_bound<FLT_MAX/64.0) ||
+        !(normal_lower>fmax(32.0*FLT_EPSILON*normal_bound,16.0*FLT_MIN))) return 0;
+    double relative=3.0*world_max*g->bounds.position+translation+eye;
+    double axis=0;
+    for (unsigned j=0;j<3;++j)
+        axis+=fmax(fabs((double)v->right[j]),
+            fmax(fabs((double)v->up[j]),fabs((double)v->forward[j])));
+    double pixel=fmax(fabs((double)v->destination[0])+fabs((double)v->destination[2])*0.5,
+        fabs((double)v->destination[1])+fabs((double)v->destination[3])*0.5);
+    pixel+=relative*axis*fabs((double)v->projection[0])+2.0*fabs((double)v->projection[2]);
+    return relative*(axis+1.0)<FLT_MAX/64.0 && pixel<FLT_MAX/64.0;
+}
+
+static int mesh_depth_valid(const rmgui_gpu_mesh_t *g,
+    const rmgui_mesh_render_instance_t *instance, int node, uint32_t index,
+    const mesh_vertex_params_t *v, float *depth)
+{
+    const float *position=g->model->vertices[index].position,*world=instance->world[node];
+    float relative[3];
+    for (unsigned i=0;i<3;++i)
+        relative[i]=world[i]*position[0]+world[4+i]*position[1]+
+            world[8+i]*position[2]+world[12+i]-v->eye[i];
+    *depth=mesh_dot(relative,v->forward);
+    return isfinite(*depth) && *depth>0;
+}
+
 static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t *instance,
                         mesh_vertex_params_t *v)
 {
@@ -461,6 +527,7 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
     g->draw_count = 0;
     for (uint32_t node = 0; node < m->node_count; ++node) {
         int visible = mesh_visible(g, instance, (int)node);
+        int bounded=mesh_projection_bounded(g,(int)node,instance,v);
         if (g->projected) memset(g->projected, 0, m->vertex_count);
         for (uint32_t p = 0; p < m->primitive_count; ++p) {
             const rmgui_mesh_primitive_t *primitive = &m->primitives[p];
@@ -473,8 +540,8 @@ static int mesh_collect(rmgui_gpu_mesh_t *g, const rmgui_mesh_render_instance_t 
                 if (g->projected && g->projected[index]) {
                     depth = g->depths[index];
                 } else {
-                    if (!mesh_project_valid(g, instance, (int)node, index, v, &depth))
-                        return 0;
+                    if (!(bounded ? mesh_depth_valid(g,instance,(int)node,index,v,&depth) :
+                        mesh_project_valid(g,instance,(int)node,index,v,&depth))) return 0;
                     if (g->projected) {
                         g->depths[index] = depth;
                         g->projected[index] = 1;
