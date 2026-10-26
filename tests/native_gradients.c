@@ -373,6 +373,29 @@ static void field_radial_pair(rmgui_native_t *native)
     }
 }
 
+static void field_translucent_repeat(rmgui_native_t *native)
+{
+    CHECK(native_fixture_build(&field_fixture,NATIVE_BACKDROP_RADIAL,1,0,0));
+    rmgui_fb_t fb={64,56,field_fixture.rgba};
+    rmgui_target_t cpu=rmgui_target_cpu(&fb);
+    rmgui_target_t target=record_begin(&field_record,64,56);
+    rmgui_target_t *targets[]={&cpu,&target};
+    rmgui_backdrop_palette_t palette;
+    for (unsigned i=0;i<256;++i) palette.colors[i]=(rmgui_color_t){255,0,0,1};
+    for (unsigned t=0;t<2;++t) {
+        rmgui_draw_fill_rect_to(targets[t],(rmgui_rect_t){0,0,64,56},
+            (rmgui_color_t){128,0,0,255});
+        for (unsigned layer=0;layer<12;++layer)
+            rmgui_backdrop_radial_to(targets[t],(rmgui_rect_t){0,0,64,56},
+                19,23,53,&palette,RMGUI_DRAW_MODE_OVER);
+    }
+    CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+    field_render(native);
+    CHECK(rmgui_native_stats(native).instances==13 && field_pixels[0]==128);
+    field_fixture.meta=(native_roi){.roi={0,0,64,56},.hardware_translucent=1};
+    field_check("translucent-radials-preserve-every-framebuffer-round");
+}
+
 int main(void)
 {
     CHECK(context_open());
@@ -391,6 +414,7 @@ int main(void)
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
     field_radial_pair(native);
+    field_translucent_repeat(native);
     rmgui_native_release(native);
     field_mixed_parameters(&desc);
     field_store_capacity(&desc);

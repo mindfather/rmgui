@@ -68,7 +68,7 @@ void main() {
             vec2 other_uv=other_pixel/mask_extent.xy;
             if (orientation.y>0.0) other_uv.y=1.0-other_uv.y;
             vec4 other=textureLod(sampler2D(effects_mask_image,effects_mask_sampler),other_uv,0.0);
-            color=blend==2u ? color+other : other+color*(1.0-other.a);
+            color+=other;
         } else if (argument1.x>0.0)
             color*=coverage(mask_mapping.xy+floor(local_position)*mask_mapping.zw,true);
     } else if (kind==1u) {
