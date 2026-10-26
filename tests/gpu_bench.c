@@ -26,6 +26,7 @@
 #include "target_effects.h"
 #include "target_layer.h"
 #include "target_composite.h"
+#include "target_native_effects.h"
 #include "target_font.h"
 #include "image_fill_internal.h"
 #include "mask.h"
@@ -33,6 +34,8 @@
 #include "native_bench_trace.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <limits.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -77,8 +80,10 @@ static size_t pool_slots(const rmgui_replay_desc_t *d)
 {
     if (!d->image_pools) return 0;
     size_t n = 2;
+    const rmgui_replay_pool_t *tiers[] = {d->image_pools, d->mask_pools, d->surface_pools};
+    const size_t counts[] = {d->image_pool_count, d->mask_pool_count, d->surface_pool_count};
     for (int c = 0; c < SHOWCASE_POOL_CLASSES; ++c)
-        for (size_t k = 0; k < bench_pools.count[c]; ++k) n += bench_pools.tiers[c][k].count;
+        for (size_t k = 0; k < counts[c]; ++k) n += tiers[c][k].count;
     return n;
 }
 
@@ -1244,6 +1249,8 @@ typedef struct {
     const char *status, *stage;
     rmgui_replay_status_t verdict;
     int verdict_valid, checked;
+    const char *pool_error;
+    int pool_width, pool_height;
     native_class comparison_class;
     native_report check;
     native_bench_aggregate aggregate;
@@ -1572,14 +1579,290 @@ static void native_check_overdraw_control(const bench_scene_t *s, gpu_t *gpu,
     else puts(" failed_value=unavailable failed_threshold=unavailable");
 }
 
+typedef struct {
+    showcase_pools_t pools;
+    native_run_t *run;
+    size_t bytes;
+    int scratch_width, scratch_height, max_texture, ordered_root;
+} native_pool_budget_t;
+
+static rmgui_replay_result_t native_pool_failure(native_pool_budget_t *b,
+    rmgui_replay_result_t r, const char *stage, const char *reason, int width, int height)
+{
+    b->run->stage = stage;
+    b->run->pool_error = reason;
+    b->run->pool_width = width;
+    b->run->pool_height = height;
+    b->run->verdict.result = r;
+    b->run->verdict.capacity = r == RMGUI_REPLAY_STORAGE_EXHAUSTED ?
+        RMGUI_REPLAY_CAPACITY_IMAGES : RMGUI_REPLAY_CAPACITY_NONE;
+    return r;
+}
+
+static rmgui_replay_result_t native_pool_charge(native_pool_budget_t *b,
+    int width, int height, int channels, size_t count)
+{
+    if (width <= 0 || height <= 0 || width > b->max_texture || height > b->max_texture)
+        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-dimensions",
+            "surface extent exceeds the backend texture limit", width, height);
+    uint64_t bytes = (uint64_t)(unsigned)width * (unsigned)height * (unsigned)channels;
+    if (count > (SHOWCASE_POOL_BUDGET_BYTES - b->bytes) / bytes)
+        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-budget",
+            "texture pools exceed the 256 MiB showcase pool budget", width, height);
+    b->bytes += (size_t)bytes * count;
+    return RMGUI_REPLAY_OK;
+}
+
+static rmgui_replay_result_t native_pool_surface(native_pool_budget_t *b,
+    int width, int height, size_t count)
+{
+    rmgui_replay_result_t r = native_pool_charge(b, width, height, 4, count);
+    if (r != RMGUI_REPLAY_OK) return r;
+    rmgui_replay_pool_t *tier = showcase_pool_tier(&b->pools, SHOWCASE_POOL_SURFACE, width, height);
+    if (!tier)
+        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-tiers",
+            "surface inventory exceeds 64 exact-extent tiers", width, height);
+    if (count > SIZE_MAX - tier->count)
+        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-slots",
+            "surface slot count overflows size_t", width, height);
+    tier->count += count;
+    return RMGUI_REPLAY_OK;
+}
+
+static rmgui_replay_result_t native_pool_payload(native_pool_budget_t *b,
+    const rmgui_draw_stream_t *stream, size_t offset, void *out, size_t bytes)
+{
+    if (offset > stream->payload_bytes || bytes > stream->payload_bytes - offset)
+        return native_pool_failure(b, RMGUI_REPLAY_INVALID, "pool-scan",
+            "effect payload is outside the sealed stream", 0, 0);
+    memcpy(out, stream->payload + offset, bytes);
+    return RMGUI_REPLAY_OK;
+}
+
+static void native_pool_scratch(native_pool_budget_t *b, int width, int height)
+{
+    if (width > b->scratch_width) b->scratch_width = width;
+    if (height > b->scratch_height) b->scratch_height = height;
+}
+
+/* Keep the factor, apron and output mapping identical to native_blur.c. */
+static rmgui_replay_result_t native_pool_blur(native_pool_budget_t *b,
+    int width, int height, float sigma, int silhouette)
+{
+    if (!isfinite(sigma) || sigma < 0 || sigma > 16384.0f)
+        return native_pool_failure(b, RMGUI_REPLAY_REFUSED, "pool-scan",
+            "blur sigma is outside native's 0..16384 range", width, height);
+    unsigned factor = sigma <= 4 ? 1u : sigma <= 12 ? 2u : 4u;
+    while (sigma / factor > 4 && factor < 16384u) factor *= 2;
+    int pad = sigma > 0 || silhouette ? (int)ceil(3.0 * (double)sigma) + 2 * (int)factor : 0;
+    int64_t expanded_w = (int64_t)width + 2 * pad, expanded_h = (int64_t)height + 2 * pad;
+    if (width <= 0 || height <= 0 || expanded_w > INT_MAX || expanded_h > INT_MAX)
+        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-dimensions",
+            "expanded blur extent overflows native surface dimensions", width, height);
+    if (sigma > 0) native_pool_scratch(b, (int)expanded_w, (int)expanded_h);
+    return native_pool_surface(b, silhouette ? (int)expanded_w : width,
+        silhouette ? (int)expanded_h : height, 1);
+}
+
+static rmgui_replay_result_t native_pool_legacy(native_pool_budget_t *b,
+    const rmgui_draw_stream_t *stream, const rmgui_draw_command_t *cmd)
+{
+    rmgui_target_array_args_t array;
+    rmgui_target_rounded_args_t args = {0};
+    memcpy(&array, cmd->data, sizeof array);
+    rmgui_replay_result_t r;
+    if (cmd->op == RMGUI_CMD_FRAME_SHADOW) {
+        rmgui_target_shadow_args_t shadow;
+        r = native_pool_payload(b, stream, array.offset, &shadow, sizeof shadow);
+        if (r != RMGUI_REPLAY_OK) return r;
+        args.value = shadow.blur; args.color = shadow.color;
+    } else {
+        r = native_pool_payload(b, stream, array.offset, &args, sizeof args);
+        if (r != RMGUI_REPLAY_OK) return r;
+        if (args.value <= 8) return RMGUI_REPLAY_OK;
+    }
+    if (cmd->rect.w <= 0 || cmd->rect.h <= 0 || !args.color.a) return RMGUI_REPLAY_OK;
+    if (args.value < 0 || args.value > 16384)
+        return native_pool_failure(b, RMGUI_REPLAY_REFUSED, "pool-scan",
+            "legacy blur radius is outside native's 0..16384 range", cmd->rect.w, cmd->rect.h);
+    int64_t width = (int64_t)cmd->rect.w + 2 * args.value;
+    int64_t height = (int64_t)cmd->rect.h + 2 * args.value;
+    int64_t x = (int64_t)cmd->rect.x - args.value, y = (int64_t)cmd->rect.y - args.value;
+    if (width > INT_MAX || height > INT_MAX || x < INT_MIN || y < INT_MIN)
+        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-dimensions",
+            "legacy blur output extent overflows native dimensions", cmd->rect.w, cmd->rect.h);
+    rmgui_rect_t clip = rmgui_rect_intersect(cmd->clip, (rmgui_rect_t){0, 0, stream->width, stream->height});
+    rmgui_rect_t visible = rmgui_rect_intersect((rmgui_rect_t){(int)x, (int)y, (int)width, (int)height}, clip);
+    if (visible.w <= 0 || visible.h <= 0) return RMGUI_REPLAY_OK;
+    return native_pool_blur(b, cmd->rect.w, cmd->rect.h, args.value * 0.65f, 1);
+}
+
+static rmgui_replay_result_t native_pool_explicit(native_pool_budget_t *b,
+    const rmgui_draw_stream_t *stream, const rmgui_draw_command_t *cmd)
+{
+    rmgui_target_blit_args_t blit;
+    rmgui_target_blur_args_t args;
+    memcpy(&blit, cmd->data, sizeof blit);
+    rmgui_replay_result_t r = native_pool_payload(b, stream, blit.extra, &args, sizeof args);
+    if (r != RMGUI_REPLAY_OK) return r;
+    if (cmd->rect.w <= 0 || cmd->rect.h <= 0 || !blit.tint.a || args.mask.w <= 0 || args.mask.h <= 0)
+        return RMGUI_REPLAY_OK;
+    rmgui_rect_t clip = rmgui_rect_intersect(cmd->clip, args.mask);
+    if (args.shape_resource != UINT32_MAX) clip = rmgui_rect_intersect(clip, args.shape_rect);
+    clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0, stream->width, stream->height});
+    rmgui_rect_t visible = rmgui_rect_intersect(cmd->rect, clip);
+    if (visible.w <= 0 || visible.h <= 0) return RMGUI_REPLAY_OK;
+    if (cmd->op == RMGUI_CMD_BACKDROP_BLUR) {
+        /* Snapshot and reconstructed output coexist; both need an exact ROI slot. */
+        r = native_pool_surface(b, blit.src.w, blit.src.h, 1);
+        if (r != RMGUI_REPLAY_OK) return r;
+    }
+    return native_pool_blur(b, blit.src.w, blit.src.h, args.sigma, 0);
+}
+
+static rmgui_replay_result_t native_pool_minify(native_pool_budget_t *b,
+    const rmgui_draw_stream_t *stream, const rmgui_draw_command_t *cmd)
+{
+    if (cmd->resource >= stream->resource_count)
+        return native_pool_failure(b, RMGUI_REPLAY_INVALID, "pool-scan",
+            "image source is outside the sealed resource table", 0, 0);
+    const rmgui_draw_resource_t *source = &stream->resources[cmd->resource];
+    if (source->kind != RMGUI_RESOURCE_SUBSTREAM && source->kind != RMGUI_RESOURCE_CAPTURE_RGBA)
+        return RMGUI_REPLAY_OK;
+    rmgui_target_blit_args_t blit;
+    memcpy(&blit, cmd->data, sizeof blit);
+    rmgui_rect_t clip = rmgui_rect_intersect(cmd->clip, cmd->rect);
+    if (cmd->op == RMGUI_CMD_COMPOSITE) {
+        rmgui_target_composite_args_t args;
+        rmgui_replay_result_t r = native_pool_payload(b, stream, blit.extra, &args, sizeof args);
+        if (r != RMGUI_REPLAY_OK) return r;
+        if (args.nearest) return RMGUI_REPLAY_OK;
+        clip = rmgui_rect_intersect(clip, args.mask);
+        if (args.shape_resource != UINT32_MAX) clip = rmgui_rect_intersect(clip, args.shape_rect);
+    }
+    if (cmd->op == RMGUI_CMD_BLIT_MASKED) {
+        rmgui_target_mask_args_t args;
+        rmgui_replay_result_t r = native_pool_payload(b, stream, blit.extra, &args, sizeof args);
+        if (r != RMGUI_REPLAY_OK) return r;
+        clip = rmgui_rect_intersect(clip, args.mask);
+    }
+    clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0, stream->width, stream->height});
+    if (clip.w <= 0 || clip.h <= 0) return RMGUI_REPLAY_OK;
+    if (cmd->rect.w <= 0 || cmd->rect.h <= 0 || blit.src.w <= 0 || blit.src.h <= 0 ||
+        ((int64_t)blit.src.w <= 2 * (int64_t)cmd->rect.w &&
+         (int64_t)blit.src.h <= 2 * (int64_t)cmd->rect.h)) return RMGUI_REPLAY_OK;
+    int width = blit.src.w, height = blit.src.h;
+    native_pool_scratch(b, width, height);
+    for (unsigned level = 0; level < 24 && ((int64_t)width > 2 * (int64_t)cmd->rect.w ||
+        (int64_t)height > 2 * (int64_t)cmd->rect.h); ++level) {
+        if ((int64_t)width > 2 * (int64_t)cmd->rect.w) width /= 2;
+        if ((int64_t)height > 2 * (int64_t)cmd->rect.h) height /= 2;
+    }
+    return native_pool_surface(b, width, height, 1);
+}
+
+static rmgui_replay_result_t native_pool_walk(native_pool_budget_t *b,
+    const rmgui_draw_stream_t *stream, unsigned depth)
+{
+    if (!stream || depth == RMGUI_TARGET_LAYER_DEPTH_MAX)
+        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-depth",
+            "effect tree exceeds 32 isolated scopes", 0, 0);
+    for (size_t i = 0; i < stream->command_count; ++i) {
+        const rmgui_draw_command_t *cmd = &stream->commands[i];
+        b->run->verdict.opcode = cmd->op;
+        b->run->verdict.command_index = i;
+        rmgui_replay_result_t r = RMGUI_REPLAY_OK;
+        if (!depth && !b->ordered_root &&
+            (cmd->op == RMGUI_CMD_CAPTURE || cmd->op == RMGUI_CMD_BACKDROP_BLUR)) {
+            r = native_pool_surface(b, stream->width, stream->height, 1);
+            if (r != RMGUI_REPLAY_OK) return r;
+            b->ordered_root = 1;
+        }
+        switch (cmd->op) {
+        case RMGUI_CMD_FRAME_SHADOW: case RMGUI_CMD_GLOW_ROUNDED:
+            r = native_pool_legacy(b, stream, cmd);
+            break;
+        case RMGUI_CMD_LAYER_SHADOW: {
+            rmgui_target_array_args_t array;
+            rmgui_target_layer_shadow_args_t args;
+            memcpy(&array, cmd->data, sizeof array);
+            r = native_pool_payload(b, stream, array.offset, &args, sizeof args);
+            if (r == RMGUI_REPLAY_OK && args.transform.opacity && args.shadow.color.a)
+                r = native_pool_blur(b, cmd->rect.w, cmd->rect.h, (float)args.shadow.blur_px, 1);
+            break;
+        }
+        case RMGUI_CMD_IMAGE_BLUR: case RMGUI_CMD_BACKDROP_BLUR:
+            r = native_pool_explicit(b, stream, cmd);
+            break;
+        case RMGUI_CMD_BLIT_FILTERED: case RMGUI_CMD_BLIT_MASKED:
+        case RMGUI_CMD_BLIT_SHAPED: case RMGUI_CMD_COMPOSITE:
+            r = native_pool_minify(b, stream, cmd);
+            break;
+        default: break;
+        }
+        if (r != RMGUI_REPLAY_OK) return r;
+    }
+    for (size_t i = 0; i < stream->resource_count; ++i)
+        if (stream->resources[i].kind == RMGUI_RESOURCE_SUBSTREAM) {
+            rmgui_replay_result_t r = native_pool_walk(b, stream->resources[i].borrowed, depth + 1);
+            if (r != RMGUI_REPLAY_OK) return r;
+        }
+    return RMGUI_REPLAY_OK;
+}
+
+static rmgui_replay_result_t native_pool_storage(const bench_scene_t *scene,
+    rmgui_replay_desc_t *storage, native_run_t *run)
+{
+    static native_pool_budget_t budget;
+    budget = (native_pool_budget_t){.run = run};
+    run->stage = "pool-probe";
+    run->verdict = (rmgui_replay_status_t){.opcode = RMGUI_CMD_COUNT, .command_index = SIZE_MAX};
+    run->verdict_valid = 1;
+    const char *refused = NULL;
+    rmgui_draw_stream_t *stream = record_frame(scene, &refused);
+    if (!stream)
+        return native_pool_failure(&budget, RMGUI_REPLAY_REFUSED, "pool-probe",
+            refused ? refused : "scene recording failed", 0, 0);
+    rmgui_replay_result_t r = RMGUI_REPLAY_OK;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &budget.max_texture);
+    if (!bench_pools_valid)
+        r = native_pool_failure(&budget, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-probe",
+            "exact pool probe exceeds the bounded tier or source inventory", 0, 0);
+    else {
+        budget.pools = bench_pools;
+        r = native_pool_charge(&budget, budget.pools.root_width, budget.pools.root_height, 4, 2);
+        for (int c = 0; r == RMGUI_REPLAY_OK && c < SHOWCASE_POOL_CLASSES; ++c)
+            for (size_t i = 0; r == RMGUI_REPLAY_OK && i < budget.pools.count[c]; ++i) {
+                const rmgui_replay_pool_t *tier = &budget.pools.tiers[c][i];
+                r = native_pool_charge(&budget, tier->width, tier->height,
+                    c == SHOWCASE_POOL_MASK ? 1 : 4, tier->count);
+            }
+        if (r == RMGUI_REPLAY_OK) r = native_pool_walk(&budget, stream, 0);
+        if (r == RMGUI_REPLAY_OK && budget.scratch_width) {
+            run->verdict.opcode = RMGUI_CMD_COUNT;
+            run->verdict.command_index = SIZE_MAX;
+            r = native_pool_surface(&budget, budget.scratch_width, budget.scratch_height, 2);
+        }
+    }
+    rmgui_target_discard(stream);
+    if (r == RMGUI_REPLAY_OK) {
+        *storage = result.desc;
+        showcase_pools_describe(&budget.pools, storage);
+        run->verdict_valid = 0;
+        run->stage = "create";
+    }
+    return r;
+}
+
 static void measure_native(const bench_scene_t *s, int frames, int warmup)
 {
     gpu_t gpu = {0};
     rmgui_native_t *native = NULL;
     native_run_t *run = &result.native;
-    run->stage = "create";
-    rmgui_replay_result_t r = gpu_open(&gpu, s->width, s->height, &result.desc, 0);
-    rmgui_native_desc_t desc = {.storage = result.desc,
+    rmgui_replay_desc_t storage = {0};
+    rmgui_replay_result_t r = native_pool_storage(s, &storage, run);
+    if (r == RMGUI_REPLAY_OK) r = gpu_open(&gpu, s->width, s->height, &storage, 0);
+    rmgui_native_desc_t desc = {.storage = storage,
         .vertices = INSTANCE_BUDGET, .indices = 3 * INSTANCE_BUDGET,
         .parameters = INSTANCE_BUDGET, .runs = INSTANCE_BUDGET,
         .passes = 1024, .dependencies = 1024};
@@ -1635,7 +1918,11 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
     printf("NATIVE scene=%s native: %s", s->name, run->status);
     if (run->verdict_valid && r != RMGUI_REPLAY_OK)
         printf("(opcode %u) command_index=%zu", run->verdict.opcode, run->verdict.command_index);
-    printf(" stage=%s result=%s median_ms=", run->stage, result_name(r));
+    printf(" stage=%s result=%s", run->stage, result_name(r));
+    if (run->pool_error)
+        printf(" pool_error=\"%s\" requested_extent=%dx%d",
+            run->pool_error, run->pool_width, run->pool_height);
+    printf(" median_ms=");
     if (run->total.n) printf("%.3f\n", summarize(&run->total).median);
     else puts("unavailable");
     rmgui_native_release(native);
@@ -2521,6 +2808,12 @@ static void json_native(void)
         fprintf(json, ",\"capacity_kind\":\"%s\"}", capacity_name(r->verdict.capacity));
     }
     fputs(",\"stage\":", json); json_maybe_string(r->stage);
+    fputs(",\"pool_error\":", json);
+    if (!r->pool_error) fputs("null", json);
+    else {
+        fputs("{\"reason\":", json); json_maybe_string(r->pool_error);
+        fprintf(json, ",\"width\":%d,\"height\":%d}", r->pool_width, r->pool_height);
+    }
     fputc(',', json); json_stats("cold_end_to_end", &r->cold);
     fputc(',', json); json_stats("record", &r->record);
     fputc(',', json); json_stats("prepare", &r->prepare);
