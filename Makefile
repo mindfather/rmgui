@@ -1505,6 +1505,26 @@ $(N)/test-native-geometry-gles3: tests/native_geometry.c tests/gpu_replay.c test
 check-native-geometry: native $(N)/test-native-geometry $(N)/test-native-geometry-gles3
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-geometry
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-geometry-gles3
+
+$(N)/test-native-mixed: tests/native_mixed.c tests/gpu_replay.c \
+        tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
+        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
+	    -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC \
+	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
+	    -o $@ tests/native_mixed.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
+
+$(N)/test-native-mixed-gles3: tests/native_mixed.c tests/gpu_replay.c \
+        tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
+        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
+	    -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC -DSOKOL_GLES3 \
+	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
+	    -o $@ tests/native_mixed.c tests/native_metrics.c $(N_LINK) -lEGL -lGLESv2 -ldl
+
+check-native-mixed: native $(RMGUI_TEST_FONT) $(N)/test-native-mixed $(N)/test-native-mixed-gles3
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mixed
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mixed-gles3
 else
 check-native-skeleton:
 	@echo 'check-native-skeleton requires RMGUI_NATIVE_GPU=1' >&2; exit 1
@@ -1514,9 +1534,12 @@ check-native-text:
 	@echo 'check-native-text requires RMGUI_NATIVE_GPU=1' >&2; exit 1
 check-native-geometry:
 	@echo 'check-native-geometry requires RMGUI_NATIVE_GPU=1' >&2; exit 1
+check-native-mixed:
+	@echo 'check-native-mixed requires RMGUI_NATIVE_GPU=1' >&2; exit 1
 endif
 
 .PHONY: check-native-skeleton check-native-frame check-native-geometry check-native-text check-native-images
+.PHONY: check-native-mixed
 $(filter %/obj/rmgui/gpu/gpu_replay_fx_destread.o,$(GPU_REPLAY_OBJS)): \
     rmgui/gpu/gpu_replay_fx_destread_shader.h
 
