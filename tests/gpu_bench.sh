@@ -30,7 +30,8 @@
 # aggregate_filtered_mae_ceiling; census_class still uses its frozen class row.
 # Aggregate-only checks are not a replacement for native fixture gates.
 # Every otherwise-passing D>=64 aggregate scene also renders an unscored native
-# control: partial-alpha RECT RGB is premultiplied while straight OVER remains.
+# control: omitted-over-attenuation sets partial-alpha RECT alpha to zero,
+# omitting the recorded destination-fade commands rather than changing RGB.
 # The actual GPU readback must fail against the original reference/census row.
 # No changed source commands, render errors or accepted corruption fail closed.
 # .native.overdraw_control records that result; original check/timings/counters

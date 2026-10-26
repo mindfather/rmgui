@@ -1454,8 +1454,8 @@ static const char *result_name(rmgui_replay_result_t r)
     return (unsigned)r < sizeof names / sizeof *names ? names[r] : "UNKNOWN";
 }
 
-/* Verification-only wrong source representation: premultiplied RGB fed to
- * straight OVER. Reopen only caller-owned command values, never pinned pixels. */
+/* Verification-only omitted OVER attenuation: suppress partial-alpha RECT
+ * commands. Reopen only caller-owned values, never pinned source pixels. */
 static int native_corrupt_rect_sources(rmgui_draw_stream_t *stream, unsigned depth,
     size_t *changed)
 {
@@ -1467,11 +1467,8 @@ static int native_corrupt_rect_sources(rmgui_draw_stream_t *stream, unsigned dep
         rmgui_target_basic_args_t a;
         memcpy(&a, command->data, sizeof a);
         if (!a.color.a || a.color.a == 255) continue;
-        rmgui_color_t wrong = {(unsigned char)((a.color.r * a.color.a + 127u) / 255u),
-            (unsigned char)((a.color.g * a.color.a + 127u) / 255u),
-            (unsigned char)((a.color.b * a.color.a + 127u) / 255u), a.color.a};
-        if (wrong.r == a.color.r && wrong.g == a.color.g && wrong.b == a.color.b) continue;
-        a.color = wrong;
+        a.color.a = 0;
+        if (!memcmp(command->data, &a, sizeof a)) continue;
         memcpy(command->data, &a, sizeof a);
         ++*changed;
     }
@@ -1562,7 +1559,8 @@ static void native_check_overdraw_control(const bench_scene_t *s, gpu_t *gpu,
         control->checked = 1;
     }
     control->pass = control->changed_commands && control->checked && !control->check.pass;
-    printf("NATIVE_OVERDRAW_NATIVE_CONTROL %s scene=%s D=%zu changed_commands=%zu result=%s "
+    printf("NATIVE_OVERDRAW_NATIVE_CONTROL %s corruption=omitted-over-attenuation "
+        "scene=%s D=%zu changed_commands=%zu result=%s "
         "candidate=%s failed_metric=%s",
         control->pass ? "PASS" : "FAIL", s->name, run->aggregate.translucent_overdraw_depth,
         control->changed_commands, result_name(control->render_result),
@@ -2565,7 +2563,7 @@ static void json_native(void)
     const native_overdraw_control_t *control = &r->overdraw_control;
     if (!control->attempted) fputs("null", json);
     else {
-        fprintf(json, "{\"status\":\"%s\",\"corruption\":\"premultiplied_rect_rgb_with_straight_over\","
+        fprintf(json, "{\"status\":\"%s\",\"corruption\":\"omitted-over-attenuation\","
             "\"changed_commands\":%zu,\"render_result\":\"%s\",\"candidate_status\":",
             control->pass ? "PASS" : "FAIL", control->changed_commands, result_name(control->render_result));
         json_maybe_string(control->checked ? control->check.pass ? "PASS" : "FAIL" : NULL);
