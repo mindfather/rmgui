@@ -10,11 +10,12 @@ const assert = require('node:assert/strict');
 const [site, chromium, header, toleranceHeader, mode] = process.argv.slice(2);
 assert(mode === undefined || mode === '--pool-first-entry',
   'usage: gpu_showcase.cjs site chromium header toleranceHeader [--pool-first-entry]');
-// Strict globe interiors exclude only CPU owning-triangle edges within one
-// reported SUBPIXEL_BITS grid unit whose primitive ownership or CPU shade
-// changes after snapping. The test-only helper never sees GPU pixels.
-// Exclusions must be <=2% of reference-flat candidates, remain in max/MAE/
-// silhouette checks, and the unchanged 0.1 interior limit must reject omission.
+// Strict globe interiors exclude only CPU owning-triangle edges within the
+// reported raster-grid unit plus floating projection epsilon (1/16px at 4 bits).
+// This reference-only geometry mask never sees GPU pixels. The 48k-triangle
+// globe at 84px has 160/444 (36.04%) reference-flat samples near true microedges.
+// At most 50% may be excluded; all stay in max/global-MAE/silhouette checks.
+// Strict .1 on the genuine remainder must reject omit/flip/shift/texture controls.
 // One run directory holds all scratch: logs, failure receipts, selected
 // screenshots and contact sheets. Chromium profiles are removed at exit.
 const root = path.join(require('node:os').tmpdir(), 'show-replay');
@@ -576,6 +577,8 @@ function boundedMesh(cpu, gpu, region, label) {
   check(oracle,`${label} missing CPU underlay oracle`);
   let sum = 0, interiorSum = 0, interiors = 0, intersection = 0, union = 0, occluded = 0;
   let interiorCandidates=0,interiorExcluded=0,omittedInteriorSum=0;
+  let flippedInteriorSum=0,shiftedInteriorSum=0,textureInteriorSum=0;
+  let interiorWorst={delta:0};
   for (let yy = y; yy < y+h; ++yy) for (let xx = x; xx < x+w; ++xx) {
     const p = (yy*cpu.width+xx)*4;
     const source = ((yy-region.rect.y)*oracle.width+xx-region.rect.x)*4;
@@ -598,8 +601,17 @@ function boundedMesh(cpu, gpu, region, label) {
     if (flat) ++interiors;
     for (let c=0;c<3;++c) {
       const delta=Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c]);
+      if(flat&&delta>interiorWorst.delta)
+        interiorWorst={delta,x:xx,y:yy,channel:c,cpu:cpu.rgba[p+c],gpu:gpu.rgba[p+c]};
       if (cpuInk) contrast[c] = Math.max(contrast[c], Math.abs(cpu.rgba[p+c]-oracle.pixels[source+c]));
       max[c]=Math.max(max[c],delta); sum+=delta; if(flat)interiorSum+=delta;
+      if(flat&&region.kind==='globe') {
+        const flipped=((region.rect.y+region.rect.h-1-(yy-region.rect.y))*cpu.width+xx)*4+c;
+        const shifted=(yy*cpu.width+region.rect.x+(xx-region.rect.x+Math.floor(region.rect.w/2))%region.rect.w)*4+c;
+        flippedInteriorSum+=Math.abs(cpu.rgba[p+c]-cpu.rgba[flipped]);
+        shiftedInteriorSum+=Math.abs(cpu.rgba[p+c]-cpu.rgba[shifted]);
+        textureInteriorSum+=Math.abs(cpu.rgba[p+c]-[255,0,255][c]);
+      }
       if(flat)omittedInteriorSum+=Math.abs(cpu.rgba[p+c]-oracle.pixels[source+c]);
     }
   }
@@ -626,20 +638,23 @@ function boundedMesh(cpu, gpu, region, label) {
   }
   const excludedFraction=interiorCandidates?interiorExcluded/interiorCandidates:0;
   const omittedInteriorMae=interiors?omittedInteriorSum/(interiors*3):0;
+  const negativeInteriorMae=Object.fromEntries(['omit','flip','shift','texture'].map((name,i)=>
+    [name,interiors?[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum][i]/(interiors*3):null]));
   if(region.kind==='globe') {
     check(oracle.edges&&oracle.edges.length===oracle.width*oracle.height,
       `${label} missing geometry-derived globe edge map`);
-    check(excludedFraction<=0.02,
-      `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds 2%`);
+    check(excludedFraction<=0.50,
+      `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds 50%`);
     if(label==='TASKBAR-default-none-page')
       check(interiors>0,`${label} missing mandatory strict-interior fixture`);
     if(interiorCandidates)
-      check(interiors>0&&omittedInteriorMae>0.1,`${label} strict globe interiors accept omitted-draw control`);
+      check(interiors>0&&[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum]
+        .every(sum=>sum/(interiors*3)>0.1),`${label} strict globe remainder accepts omit/flip/shift/texture control`);
   }
   check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
-    `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
+    `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}, interiorWorst=${JSON.stringify(interiorWorst)}`);
   return {max, maxLimit, contrast, mae, interiorMae, interiors, interiorCandidates, interiorExcluded,
-    excludedFraction, omittedInteriorMae, limit, iou, minimumIoU, occluded, supportLoss};
+    excludedFraction, omittedInteriorMae, negativeInteriorMae, limit, iou, minimumIoU, occluded, supportLoss};
 }
 /* Globe ink is bounded by the insertion and compared with the CPU mesh/sprite. */
 function globeContainment(cpu, gpu, region, regions, label) {
@@ -734,7 +749,7 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
     if(r.kind==='globe') {
       r.containment=globeContainment(cpu,gpu,r,regions,label);
       r.orientation=globeOrientation(cpu,gpu,r,regions,label);
-      console.log(`GLOBE ${label}: strictInteriorMae=${r.metrics.interiorMae} excluded=${r.metrics.interiorExcluded}/${r.metrics.interiorCandidates} fraction=${r.metrics.excludedFraction} omittedInteriorMae=${r.metrics.omittedInteriorMae}`);
+      console.log(`GLOBE ${label}: strictInteriorMae=${r.metrics.interiorMae} excluded=${r.metrics.interiorExcluded}/${r.metrics.interiorCandidates} fraction=${r.metrics.excludedFraction} negativeStrictInteriorMae=${JSON.stringify(r.metrics.negativeInteriorMae)}`);
     }
   }
   const parity=classParity(cpu,gpu,classes,mask);
