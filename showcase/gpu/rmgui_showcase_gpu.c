@@ -28,11 +28,10 @@ static struct {
     rmgui_gpu_mesh_t *meshes[ITEMS];
     const rmgui_mesh_large_model_t *models[ITEMS];
     uint64_t generations[ITEMS];
-    sg_image linear, encoded, depth, tiles[ITEMS], output;
-    sg_view linear_attachment, linear_texture, encoded_attachment, encoded_texture, depth_attachment;
+    sg_image linear, depth, tiles[ITEMS], output;
+    sg_view linear_attachment, linear_texture, depth_attachment;
     sg_view tile_attachments[ITEMS], tile_textures[ITEMS], output_attachment, output_texture;
     int tile_w[ITEMS], tile_h[ITEMS];
-    int encoded_mesh[ITEMS];
     size_t mesh_draws[ITEMS];
     sg_sampler sampler;
     sg_shader transfer_shader;
@@ -126,11 +125,8 @@ EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_shutdown(void)
         }
         if (host.linear_texture.id) sg_destroy_view(host.linear_texture);
         if (host.linear_attachment.id) sg_destroy_view(host.linear_attachment);
-        if (host.encoded_texture.id) sg_destroy_view(host.encoded_texture);
-        if (host.encoded_attachment.id) sg_destroy_view(host.encoded_attachment);
         if (host.depth_attachment.id) sg_destroy_view(host.depth_attachment);
         if (host.linear.id) sg_destroy_image(host.linear);
-        if (host.encoded.id) sg_destroy_image(host.encoded);
         if (host.depth.id) sg_destroy_image(host.depth);
         if (host.encode_pipeline.id) sg_destroy_pipeline(host.encode_pipeline);
         if (host.copy_pipeline.id) sg_destroy_pipeline(host.copy_pipeline);
@@ -145,7 +141,7 @@ EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_shutdown(void)
 static sg_shader transfer_shader(void)
 {
     static const char vertex[] = "#version 300 es\nprecision highp float;\nin vec2 position;out vec2 uv;void main(){gl_Position=vec4(position,0,1);uv=position*0.5+0.5;}";
-    static const char fragment[] = "#version 300 es\nprecision highp float;\nuniform sampler2D picture;uniform vec4 control;in vec2 uv;out vec4 color;void main(){vec2 at=uv;if(control.x>0.5)at=vec2(uv.x*control.y,1.0-(1.0-uv.y)*control.z);vec4 p=texture(picture,at);if(control.x>0.5&&control.x<1.5){vec3 c=p.a>0.0?clamp(p.rgb/p.a,0.0,1.0):vec3(0);p.rgb=mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}color=p;}";
+    static const char fragment[] = "#version 300 es\nprecision highp float;\nuniform sampler2D picture;uniform vec4 control;in vec2 uv;out vec4 color;void main(){vec2 at=uv;if(control.x>0.5)at=vec2(uv.x*control.y,1.0-(1.0-uv.y)*control.z);vec4 p=texture(picture,at);if(control.x>0.5){vec3 c=p.a>0.0?clamp(p.rgb/p.a,0.0,1.0):vec3(0);p.rgb=mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}color=p;}";
     return sg_make_shader(&(sg_shader_desc){
         .vertex_func.source = vertex, .fragment_func.source = fragment,
         .attrs[0] = {.base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position"},
@@ -172,14 +168,10 @@ static int create_transfer(void)
     host.copy_pipeline = sg_make_pipeline(&p);
     host.linear = sg_make_image(&(sg_image_desc){.width = TILE_SIDE, .height = TILE_SIDE,
         .pixel_format = SG_PIXELFORMAT_SRGB8A8, .usage.color_attachment = true});
-    host.encoded = sg_make_image(&(sg_image_desc){.width = TILE_SIDE, .height = TILE_SIDE,
-        .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.color_attachment = true});
     host.depth = sg_make_image(&(sg_image_desc){.width = TILE_SIDE, .height = TILE_SIDE,
         .pixel_format = SG_PIXELFORMAT_DEPTH, .usage.depth_stencil_attachment = true});
     host.linear_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.linear});
     host.linear_texture = sg_make_view(&(sg_view_desc){.texture.image = host.linear});
-    host.encoded_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.encoded});
-    host.encoded_texture = sg_make_view(&(sg_view_desc){.texture.image = host.encoded});
     host.depth_attachment = sg_make_view(&(sg_view_desc){.depth_stencil_attachment.image = host.depth});
     return !host.failed;
 }
@@ -214,19 +206,12 @@ static int resize_output(int width, int height, const showcase_pools_t *pools)
 }
 static int draw_item(const rmgui_showcase_mesh_item_t *item, int slot)
 {
-    int encoded = item->style.outline_width == 0 || item->style.outline.a == 255;
-    for (unsigned i = 0; i < item->instance->model->material_count; ++i)
-        if (item->instance->model->materials[i].blend)
-            encoded = 0;
-    const rmgui_gpu_desc_t desc = {
-        encoded ? SG_PIXELFORMAT_RGBA8 : SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
-    if (host.models[slot] != item->instance->model || host.generations[slot] != item->model_generation ||
-        host.encoded_mesh[slot] != encoded) {
+    const rmgui_gpu_desc_t desc = {SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
+    if (host.models[slot] != item->instance->model || host.generations[slot] != item->model_generation) {
         rmgui_gpu_mesh_destroy(host.meshes[slot]); host.meshes[slot] = NULL;
         if (rmgui_gpu_mesh_large_create(&host.meshes[slot], &desc, item->instance->model) != RMGUI_GPU_OK)
             return fail("GPU taskbar model upload failed");
         host.models[slot] = item->instance->model; host.generations[slot] = item->model_generation;
-        host.encoded_mesh[slot] = encoded;
     }
     int width = item->underlay->width, height = item->underlay->height;
     if (width <= 0 || height <= 0 || width > TILE_SIDE || height > TILE_SIDE)
@@ -244,7 +229,7 @@ static int draw_item(const rmgui_showcase_mesh_item_t *item, int slot)
     }
     rmgui_rect_t rect = {0, 0, item->rect.w, item->rect.h};
     rmgui_rect_t clip = item->clip; clip.x -= item->rect.x; clip.y -= item->rect.y;
-    sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = encoded ? host.encoded_attachment : host.linear_attachment,
+    sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = host.linear_attachment,
         .depth_stencil = host.depth_attachment}, .action = {.colors[0] = {
         .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
         .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
@@ -258,8 +243,7 @@ static int draw_item(const rmgui_showcase_mesh_item_t *item, int slot)
     if (result != RMGUI_GPU_OK) return fail("GPU mesh refused the frame");
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = host.tile_attachments[slot],
         .action.colors[0].load_action = SG_LOADACTION_DONTCARE});
-    transfer(host.encode_pipeline, encoded ? host.encoded_texture : host.linear_texture,
-        width, height, encoded ? 2 : 1); sg_end_pass();
+    transfer(host.encode_pipeline, host.linear_texture, width, height, 1); sg_end_pass();
     host.external[slot] = (rmgui_replay_external_t){.source = item->underlay,
         .image = host.tiles[slot], .view = host.tile_textures[slot],
         .width = width, .height = height, .v_up = 1};
