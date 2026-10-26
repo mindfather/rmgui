@@ -108,12 +108,38 @@ static void show_scope_fail(rmgui_target_t *target, rmgui_target_status_t status
     }
 }
 
+static size_t show_native_surface_count;
+
 void show_scope_reset(rmgui_target_t *target)
 {
     if (target->kind != RMGUI_TARGET_RECORD) return;
+    show_native_surface_count = 0;
     show_scopes.root = *target;
     show_scopes.count = 0;
     show_scopes.depth = 0;
+}
+
+static int show_native_flag;
+
+void show_native_mode(int enabled)
+{
+    show_native_flag = enabled != 0;
+}
+
+int show_is_native(const rmgui_target_t *target)
+{
+    return show_native_flag && target->kind == RMGUI_TARGET_RECORD;
+}
+
+void show_native_cpu_surface(void)
+{
+    if (show_native_flag && show_native_surface_count != (size_t)-1)
+        ++show_native_surface_count;
+}
+
+size_t show_native_cpu_surfaces(void)
+{
+    return show_native_surface_count;
 }
 
 void show_scope_origin(const rmgui_target_t *target, int *x, int *y)

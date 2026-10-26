@@ -47,6 +47,34 @@
     return (event.shiftKey ? MOD_SHIFT : 0) | (event.ctrlKey ? MOD_CTRL : 0);
   }
 
+  /*
+   * The renderer mode comes from the URL's `mode` query: cpu, exact-replay
+   * or native. gpu.html defaults to exact-replay, index.html to cpu. The
+   * numbers are rmgui_showcase_gpu_mode's argument.
+   */
+  var GPU_MODES = {'exact-replay': 0, native: 1};
+  /* rmgui_showcase_gpu_init's result when no WebGL2 context can be made: the
+   * only GPU failure the CPU showcase may take over for a native request. */
+  var GPU_INIT_NO_WEBGL2 = -2;
+  var gpuPage = document.body.dataset.renderer === 'gpu';
+  var modeQuery = new URLSearchParams(window.location.search).get('mode');
+  var requestedMode = modeQuery !== null ? modeQuery : gpuPage ? 'exact-replay' : 'cpu';
+
+  function isMode(mode) {
+    return mode === 'cpu' || Object.prototype.hasOwnProperty.call(GPU_MODES, mode);
+  }
+
+  /* The URL that loads `mode`: GPU modes need gpu.html's module, cpu runs on
+   * either page. Throws for an unknown mode. */
+  function modeURL(mode) {
+    if (!isMode(mode))
+      throw new Error('renderer mode must be cpu, exact-replay or native');
+    var url = new URL(gpuPage || mode === 'cpu' ? window.location.href : 'gpu.html',
+                      window.location.href);
+    url.searchParams.set('mode', mode);
+    return url.href;
+  }
+
   function boot(module) {
     var width;
     var height;
@@ -58,10 +86,13 @@
     var imageBuffer = null;
     var imageBase = 0;
     var context = null;
-    var requestedRenderer = document.body.dataset.renderer === 'gpu' ? 'gpu' : 'cpu';
+    var requestedRenderer = requestedMode === 'cpu' ? 'cpu' : 'gpu';
+    /* 'gpu' or 'cpu' while presenting; 'none' after a native start failure,
+     * which presents nothing rather than taking over with the CPU. */
     var renderer = 'cpu';
     /* Persistent GPU diagnostics: the startup or context-loss CPU takeover,
-     * and the last runtime presentation refusal (the renderer stays GPU). */
+     * a native start failure or context loss (no takeover), and the last
+     * runtime presentation refusal (the renderer stays GPU). */
     var gpuError = '';
     var frameError = '';
     var frameFailures = 0;
@@ -97,6 +128,65 @@
       canvas.style.cursor = cursorHidden ? 'none' : '';
       canvas.focus();
     }
+    function gpuDiagnostic() {
+      return module._rmgui_showcase_gpu_diagnostic
+          ? module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic()) : '';
+    }
+    /* The renderer receipt: the presenting host's own fields, then the
+     * requested and actual renderer and mode and the persistent errors. */
+    function describe(info) {
+      info.renderer = renderer;
+      info.requested = requestedRenderer;
+      info.requestedMode = requestedMode;
+      info.fallback = requestedRenderer === 'gpu' && renderer === 'cpu';
+      info.error = gpuError;
+      info.frameError = frameError;
+      info.frameFailures = frameFailures;
+      return info;
+    }
+    /*
+     * Select the GPU host's mode before its init. Exact replay keeps its
+     * CPU takeover on any start failure. Native takes over only when no
+     * WebGL2 context exists; any other failure is shown and nothing is
+     * presented. Returns 0 to boot on, -1 after a native start failure,
+     * whose host receipt is kept in `refusedInfo`.
+     */
+    var refusedInfo = null;
+    function startGpu() {
+      var native = requestedMode === 'native';
+      var result;
+      var message;
+      if (!module._rmgui_showcase_gpu_init) {
+        result = -1;
+        message = 'The GPU module did not publish its presenter.';
+      } else if (module._rmgui_showcase_gpu_mode
+          ? module._rmgui_showcase_gpu_mode(GPU_MODES[requestedMode]) !== 0 : native) {
+        result = -1;
+        message = gpuDiagnostic() || 'The GPU module refused the ' + requestedMode + ' mode.';
+      } else {
+        result = module._rmgui_showcase_gpu_init();
+        message = gpuDiagnostic();
+      }
+      if (result === 0) {
+        renderer = 'gpu';
+        module._rmgui_showcase_mesh_presenter(1);
+        return 0;
+      }
+      if (!native || result === GPU_INIT_NO_WEBGL2) {
+        cpuFallback(message);
+        return 0;
+      }
+      refusedInfo = module._rmgui_showcase_gpu_info
+          ? JSON.parse(module.UTF8ToString(module._rmgui_showcase_gpu_info()))
+          : {replay: false, regions: [], frames: 0};
+      if (module._rmgui_showcase_gpu_shutdown)
+        module._rmgui_showcase_gpu_shutdown();
+      renderer = 'none';
+      gpuError = 'The native GPU renderer failed to start; there is no CPU fallback. ' +
+          (message || 'The GPU host reported no diagnostic.');
+      warn();
+      return -1;
+    }
     /*
      * The frame loop's state. `due` is the wake the last presented frame
      * reported (rmgui_showcase_advance: 0 idle, 1 next frame, N ms); `last`
@@ -131,18 +221,17 @@
           module.UTF8ToString(module._rmgui_showcase_diagnostic()));
       return;
     }
-    if (requestedRenderer === 'gpu') {
-      if (module._rmgui_showcase_gpu_init &&
-          module._rmgui_showcase_gpu_init() === 0) {
-        renderer = 'gpu';
-        module._rmgui_showcase_mesh_presenter(1);
-      } else {
-        cpuFallback(module._rmgui_showcase_gpu_diagnostic
-            ? module.UTF8ToString(module._rmgui_showcase_gpu_diagnostic())
-            : 'The GPU module did not publish its presenter.');
-      }
-    } else {
+    if (requestedRenderer === 'cpu') {
       context = canvas.getContext('2d', {alpha: false});
+    } else if (startGpu() !== 0) {
+      /* Nothing presents, paints or takes input: the page keeps its error
+       * and the receipt and mode switch stay readable. */
+      window.__rmguiShowcase = {
+        module: module,
+        rendererInfo: function () { return describe(Object.assign({}, refusedInfo)); },
+        mode: function (newMode) { window.location.assign(modeURL(newMode)); },
+      };
+      return;
     }
     /*
      * The page is sized by the WINDOW, on boot, on every resize and on every
@@ -219,7 +308,13 @@
     });
     onCanvas('webglcontextlost', function (event) {
       event.preventDefault();
-      cpuFallback('The WebGL2 context was lost.');
+      if (requestedMode === 'native') {
+        /* No takeover after a native start: frames fail visibly. */
+        gpuError = 'The WebGL2 context was lost; the native GPU renderer has no CPU fallback.';
+        warn();
+      } else {
+        cpuFallback('The WebGL2 context was lost.');
+      }
       kick();
     });
     window.addEventListener('pagehide', function (event) {
@@ -750,33 +845,49 @@
         present(0, Math.round(dt));
       },
       /* The GPU host's replay receipt (or the CPU blit's), with the
-       * persistent diagnostics this file shows. */
+       * requested renderer and mode and the persistent diagnostics this file
+       * shows. The GPU host reports its own mode; the CPU blit's is cpu. */
       rendererInfo: function () {
-        var info = renderer === 'gpu'
+        return describe(renderer === 'gpu'
             ? JSON.parse(module.UTF8ToString(module._rmgui_showcase_gpu_info()))
-            : {replay: false, regions: [], frames: presented};
-        info.renderer = renderer;
-        info.requested = requestedRenderer;
-        info.fallback = requestedRenderer === 'gpu' && renderer === 'cpu';
-        info.error = gpuError;
-        info.frameError = frameError;
-        info.frameFailures = frameFailures;
-        return info;
+            : {replay: false, regions: [], frames: presented, mode: 'cpu'});
       },
       /* The GPU host's negative control (0 normal, 1 drop a recorded
-       * command, 2 shift a clip by 1px); the next present replays the whole
-       * sheet under it. Returns the host's result. */
+       * command, 2 shift a clip by 1px; native mode also 3 swap recorded
+       * command order, 4 wrong blend, 5 baseline manufactured fixture); the
+       * next present replays the whole sheet under it. Returns the host's
+       * result. */
       gpuControl: function (mode) {
         if (renderer !== 'gpu' || !module._rmgui_showcase_gpu_control)
           throw new Error('the GPU renderer and its control are not active');
-        if (mode !== 0 && mode !== 1 && mode !== 2)
-          throw new Error('GPU control mode must be 0, 1 or 2');
+        if (requestedMode === 'native'
+            ? !(Number.isInteger(mode) && mode >= 0 && mode <= 5)
+            : mode !== 0 && mode !== 1 && mode !== 2)
+          throw new Error(requestedMode === 'native'
+              ? 'native GPU control mode must be an integer 0..5'
+              : 'GPU control mode must be 0, 1 or 2');
         presentWhole = true;
         return module._rmgui_showcase_gpu_control(mode);
       },
+      /* Reload this showcase in renderer mode cpu, exact-replay or native;
+       * throws for any other value. */
+      mode: function (newMode) { window.location.assign(modeURL(newMode)); },
     };
     kick();
   }
+
+  if (!isMode(requestedMode)) {
+    report('refused', 'unknown renderer mode ' + JSON.stringify(requestedMode) +
+        ' in the URL; expected cpu, exact-replay or native');
+    return;
+  }
+  if (!gpuPage && requestedMode !== 'cpu') {
+    window.location.replace(modeURL(requestedMode));
+    return;
+  }
+  document.querySelectorAll('a[data-mode]').forEach(function (link) {
+    if (link.dataset.mode === requestedMode) link.setAttribute('aria-current', 'page');
+  });
 
   if (typeof createRmguiShowcase !== 'function') {
     report('failed', 'rmgui-showcase.js did not publish createRmguiShowcase');

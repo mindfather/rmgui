@@ -988,22 +988,27 @@ $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
 	    $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
 
-$(E)/showcase/gpu/rmgui_showcase_gpu.o: showcase/gpu/rmgui_showcase_gpu.c \
-                                      showcase/gpu/rmgui_showcase_gpu_pools.h \
-                                      showcase/rmgui_showcase.h $(E_HEADERS)
+E_SHOWCASE_GPU_OBJS = $(E)/showcase/gpu/rmgui_showcase_gpu.o \
+    $(E)/showcase/gpu/rmgui_showcase_native.o \
+    $(E)/showcase/gpu/rmgui_showcase_native_mesh.o
+
+$(E)/showcase/gpu/%.o: showcase/gpu/%.c \
+                      showcase/gpu/rmgui_showcase_gpu_pools.h \
+                      showcase/gpu/rmgui_showcase_native.h \
+                      showcase/rmgui_showcase.h $(E_HEADERS)
 	@mkdir -p $(@D)
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -DSOKOL_GLES3 \
 	    -I$(E)/include -isystem vendor/sokol -MMD -MP -c $< -o $@
 
-$(SHOWCASE_WEB)/rmgui-gpu.js: $(E)/showcase/gpu/rmgui_showcase_gpu.o \
+$(SHOWCASE_WEB)/rmgui-gpu.js: $(E_SHOWCASE_GPU_OBJS) \
                              $(E_SHOWCASE_OBJS) $(E)/librmgui.a $(E)/libckdl.a \
                              showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) \
 	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=64MB \
-	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect \
+	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect,_rmgui_showcase_gpu_mode \
 	    -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 \
-	    -o $@ $(E)/showcase/gpu/rmgui_showcase_gpu.o $(E_SHOWCASE_OBJS) $(E_LINK)
+	    -o $@ $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
 
 $(SHOWCASE_WEB)/index.html $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/gpu.html: $(SHOWCASE_WEB)/%: web/%
 	@mkdir -p $(@D)
@@ -1713,9 +1718,12 @@ check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
 check-gpu-showcase: showcase-web-gate check-tray-icons
 	sh tests/gpu_web.sh build/showcase-web-gate '$(CHROMIUM)' '$(NODE)'
 
+check-native-showcase: showcase-web-gate check-tray-icons
+	sh tests/native_showcase.sh build/showcase-web-gate '$(CHROMIUM)' '$(NODE)'
+
 check-gpu-web: check-gpu-showcase check-gpu-replay-webgl2
 
-.PHONY: check-gpu-web check-gpu-showcase
+.PHONY: check-gpu-web check-gpu-showcase check-native-showcase
 
 # native-shader330: offline source-array bridge; independent of package builds.
 build/tools/native-shader330: tools/native_shader330.c

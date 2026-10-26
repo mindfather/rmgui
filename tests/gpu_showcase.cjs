@@ -8,8 +8,8 @@ const zlib = require('node:zlib');
 const {spawn} = require('node:child_process');
 const assert = require('node:assert/strict');
 const [site, chromium, header, toleranceHeader, mode] = process.argv.slice(2);
-assert(mode === undefined || mode === '--pool-first-entry',
-  'usage: gpu_showcase.cjs site chromium header toleranceHeader [--pool-first-entry]');
+assert(mode === undefined || mode === '--pool-first-entry' || mode === '--native',
+  'usage: gpu_showcase.cjs site chromium header toleranceHeader [--pool-first-entry|--native]');
 // Strict globe interiors exclude only CPU owning-triangle edges within the
 // reported raster-grid unit plus floating projection epsilon (1/16px at 4 bits).
 // This reference-only geometry mask never sees GPU pixels. The 48k-triangle
@@ -17,6 +17,8 @@ assert(mode === undefined || mode === '--pool-first-entry',
 // At most 50% may be excluded from strict-interior and per-channel-max checks;
 // masked maxima are reported and all pixels stay in global-MAE/silhouette checks.
 // Strict .1 on the remainder rejects omit/flip/shift/texture; wrong underlay fails global MAE.
+// Native globes with fewer than 32 reference-flat candidates use the unchanged
+// whole-region bounds plus same-size omit/flip/shift/texture controls instead.
 // One run directory holds all scratch: logs, failure receipts, selected
 // screenshots and contact sheets. Chromium profiles are removed at exit.
 const root = path.join(require('node:os').tmpdir(), 'show-replay');
@@ -257,7 +259,7 @@ class Browser {
       this.process.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0');
     });
   }
-  async page(url) {
+  async page(url, {forceNativeInitFailure = false} = {}) {
     const {targetId} = await this.send('Target.createTarget', {url: 'about:blank'});
     const {sessionId} = await this.send('Target.attachToTarget', {targetId, flatten: true});
     const page = new Page(this, sessionId,targetId);
@@ -268,6 +270,13 @@ class Browser {
     await page.send('Page.setInterceptFileChooserDialog',{enabled:true});
     await page.send('Emulation.setDeviceMetricsOverride',
       {width: 1180, height: 760, deviceScaleFactor: 1, mobile: false});
+    if(forceNativeInitFailure)await page.send('Page.addScriptToEvaluateOnNewDocument',{source:`
+      window.__nativeStartFault={initResults:[],context2DCalls:[]};
+      const faultGetContext=HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext=function(type,...args){
+        if(type==='2d')window.__nativeStartFault.context2DCalls.push({id:this.id,type});
+        return faultGetContext.call(this,type,...args);
+      };`});
     await page.send('Page.addScriptToEvaluateOnNewDocument', {source:
       `window.__transports={clipboard:[],downloads:[],blobs:[],chooser:0};
        window.__ratioQueries=[];
@@ -292,7 +301,15 @@ class Browser {
              window.__showcaseCalls={};
              for(const name of Object.keys(module))if(/^_rmgui_showcase_/.test(name)&&typeof module[name]==='function'){
                let fn=module[name];const key=name.slice(1);window.__showcaseCalls[key]=0;
-               const observed=function(...args){++window.__showcaseCalls[key];return fn(...args);};
+               const observed=function(...args){
+                 ++window.__showcaseCalls[key];
+                 const result=fn(...args),fault=window.__nativeStartFault;
+                 if(fault&&key==='rmgui_showcase_gpu_init'){
+                   fault.initResults.push(result);
+                   return -1;
+                 }
+                 return result;
+               };
                Object.defineProperty(module,name,{configurable:true,enumerable:true,
                  get:function(){return observed;},set:function(value){fn=value;}});
              }
@@ -324,7 +341,9 @@ class Page {
   activate(){return this.browser.send('Target.activateTarget',{targetId:this.target});}
   send(method, params) { return this.browser.send(method, params, this.session); }
   async eval(expression) {
-    const value = await this.send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+    let value;
+    try { value = await this.send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}); }
+    catch (error) { error.message += ` expression=${expression.slice(0,240)}`; throw error; }
     if (value.exceptionDetails) throw new Error(JSON.stringify(value.exceptionDetails));
     return value.result.value;
   }
@@ -392,7 +411,7 @@ function installGate(api) {
       ? 'driver' : 'observer';
   }
   for(const name of Object.keys(counts))if(!api.some(entry=>entry.name===name)) {
-    if(!/^rmgui_showcase_gpu_(init|shutdown|present|info|diagnostic|control|inspect)$/.test(name))
+    if(!/^rmgui_showcase_gpu_(init|shutdown|present|info|diagnostic|control|inspect|mode)$/.test(name))
       throw new Error(`unmapped exported showcase entry ${name}`);
     roles[name]='renderer-only';
   }
@@ -573,7 +592,7 @@ const defaultMeshContrast = new Map();
 let meshUnderlayOracle = null;
 /* Mesh contrast is measured against independent CPU-host insertion underlays;
  * the GPU host never CPU-rasterizes an oracle sheet. */
-function boundedMesh(cpu, gpu, region, label) {
+function boundedMesh(cpu, gpu, region, label, nativePolicy = null) {
   const {x,y,w,h} = region, max = [0,0,0], contrast = [0,0,0];
   const maskedMax=[0,0,0];
   const oracle = meshUnderlayOracle && meshUnderlayOracle.find(item => item.icon === region.icon);
@@ -649,21 +668,61 @@ function boundedMesh(cpu, gpu, region, label) {
   const omittedInteriorMae=interiors?omittedInteriorSum/(interiors*3):0;
   const negativeInteriorMae=Object.fromEntries(['omit','flip','shift','texture'].map((name,i)=>
     [name,interiors?[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum][i]/(interiors*3):null]));
+  const strictInteriorSkipped=!!nativePolicy&&region.kind==='globe'&&interiorCandidates<32;
   if(region.kind==='globe') {
     check(oracle.edges&&oracle.edges.length===oracle.width*oracle.height,
       `${label} missing geometry-derived globe edge map`);
-    check(excludedFraction<=0.50,
+    if(!strictInteriorSkipped)check(excludedFraction<=0.50,
       `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds 50%`);
     if(label==='TASKBAR-default-none-page')
       check(interiors>0&&wrongUnderlayMae>limit,`${label} mandatory fixture accepts wrong-skin underlay control`);
-    if(interiorCandidates)
+    if(interiorCandidates&&!strictInteriorSkipped)
       check(interiors>0&&[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum]
         .every(sum=>sum/(interiors*3)>0.1),`${label} strict globe remainder accepts omit/flip/shift/texture control`);
   }
-  check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
+  const boundedOK=max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && (strictInteriorSkipped||interiorMae<=0.1) && supportOK;
+  if(nativePolicy&&nativePolicy.counterfactual)return {ok:boundedOK,max,mae,limit,iou,minimumIoU,supportLoss};
+  let nativeControls;
+  if(strictInteriorSkipped) {
+    nativeControls=nativeGlobeControls(cpu,region,label,oracle);
+    console.log(`GLOBE ${label}: referenceFlatSamples=${interiorCandidates} strictInteriorSamples=${interiors} capAndInterior=SKIPPED (<32 reference samples); same-size controls=${JSON.stringify(nativeControls)}`);
+  }
+  check(boundedOK,
     `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}, interiorWorst=${JSON.stringify(interiorWorst)}`);
   return {max, maskedMax, maxLimit, contrast, mae, interiorMae, interiors, interiorCandidates, interiorExcluded,
-    excludedFraction, omittedInteriorMae, negativeInteriorMae, wrongUnderlayMae, limit, iou, minimumIoU, occluded, supportLoss};
+    excludedFraction, omittedInteriorMae, negativeInteriorMae, wrongUnderlayMae, limit, iou, minimumIoU, occluded, supportLoss,
+    ...(nativePolicy?{referenceFlatSamples:interiorCandidates,strictInteriorSamples:interiors,strictInteriorSkipped,nativeControls}: {})};
+}
+/* Same-size disagreements for a native globe with too few reference-flat samples.
+ * Transform mesh colour relative to the independently rendered underlay, leaving
+ * the overlay and pixels outside the insertion untouched. Remaining bounds must
+ * reject each control without a strict-interior or exclusion-cap assertion. */
+function nativeGlobeControls(cpu,region,label,oracle) {
+  const results={};
+  for(const kind of ['omit','flip','shift','texture']) {
+    const rgba=Buffer.from(cpu.rgba),r=region.rect;
+    for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
+      const local=(y-region.y)*region.w+x-region.x;
+      if(oracle.overlay[local]!==0)continue;
+      const p=(y*cpu.width+x)*4,dst=((y-r.y)*oracle.width+x-r.x)*4;
+      const ink=[0,1,2].some(c=>Math.abs(cpu.rgba[p+c]-oracle.pixels[dst+c])>8);
+      const sx=kind==='shift'?r.x+(x-r.x+Math.floor(r.w/2))%r.w:x;
+      const sy=kind==='flip'?2*r.y+r.h-1-y:y;
+      const eligible=sx>=region.x&&sx<region.x+region.w&&sy>=region.y&&sy<region.y+region.h&&
+        oracle.overlay[(sy-region.y)*region.w+sx-region.x]===0;
+      const src=((sy-r.y)*oracle.width+sx-r.x)*4,q=(sy*cpu.width+sx)*4;
+      for(let c=0;c<3;++c) {
+        if(kind==='omit')rgba[p+c]=oracle.pixels[dst+c];
+        else if(kind==='texture')rgba[p+c]=ink?[255,0,255][c]:cpu.rgba[p+c];
+        else rgba[p+c]=Math.max(0,Math.min(255,oracle.pixels[dst+c]+
+          (eligible?cpu.rgba[q+c]-oracle.pixels[src+c]:0)));
+      }
+    }
+    const result=boundedMesh(cpu,{width:cpu.width,height:cpu.height,rgba},region,label,{counterfactual:true});
+    check(!result.ok,`${label}: native globe with <32 strict samples accepts same-size ${kind} control ${JSON.stringify(result)}`);
+    results[kind]=result;
+  }
+  return results;
 }
 /* Globe ink is bounded by the insertion and compared with the CPU mesh/sprite. */
 function globeContainment(cpu, gpu, region, regions, label) {
@@ -835,6 +894,383 @@ function protrusionInk(image,region,label) {
   return {eligible,ink};
 }
 
+/* Native route (gpu.html?mode=native) against the CPU page, every declared
+ * page at 100% and 200%, under the frozen J comparator with host reference
+ * provenance. Expected refusals are labelled EXPECTED-REFUSED, never passes;
+ * policy and the refusal table live in native_showcase.cjs. */
+async function nativeGate(origin) {
+  const policy=require('./native_showcase.cjs');
+  policy.checkRegistry(fs.readFileSync(path.join(__dirname,'..','rmgui','gpu','native_registry.c'),'utf8'));
+  const cpuBrowser=new Browser([],'cpu'),nativeBrowser=new Browser([],'native');
+  const cpu=await cpuBrowser.page(origin+'/index.html'),nat=await nativeBrowser.page(origin+'/gpu.html?mode=native');
+  const each=async fn=>{for(const page of [cpu,nat])await fn(page);};
+  const failures=[],refused=[],inapplicable=[];
+  let supported=0;
+  function nativeReceipt(info,label) {
+    check(info.mode==='native'&&info.native===true&&!info.fallback,
+      `${label}: native route left ${JSON.stringify({renderer:info.renderer,mode:info.mode,fallback:info.fallback,error:info.error})}`);
+    check(info.cpuFallbacks===0,`${label}: native CPU fallbacks ${info.cpuFallbacks}`);
+    check(info.cpuDynamicSurfaces===0,`${label}: CPU dynamic UI surfaces on native route ${info.cpuDynamicSurfaces}`);
+  }
+  const backdropSource=fs.readFileSync(path.join(__dirname,'..','showcase','rmgui_showcase_page_backdrops.c'),'utf8');
+  check(/"cache=%dx%d heap=%zu"/.test(backdropSource)&&
+    /bd\.cache\.width,\s*bd\.cache\.height,\s*heap_bytes\(\)/.test(backdropSource)&&
+    /fb_bytes\(&bd\.cache\)/.test(backdropSource)&&/fb_bytes\(&bd\.ground_fb\)/.test(backdropSource)&&
+    /fb_bytes\(&bd\.canvas\[i\]\)/.test(backdropSource)&&
+    /if \(show_is_native\(target\)\) \{\s*if \(record_scene_ground\(target, prepare, vis, r\)/.test(backdropSource)&&
+    /if \(show_is_native\(target\) \|\|[\s\S]*?paint_cell\(target, prepare, cell, &g\.fb, vis, r\)/.test(backdropSource),
+    'BACKDROPS cache/heap normalization requires the documented receipt and native dynamic-cache bypasses');
+  const patternSource=fs.readFileSync(path.join(__dirname,'..','showcase','rmgui_showcase_page_patterns.c'),'utf8');
+  const plateStart=patternSource.indexOf('static void plate_samples(');
+  const plateEnd=patternSource.indexOf('const char *rmgui_showcase_patterns_line(');
+  const plateSource=patternSource.slice(plateStart,plateEnd);
+  check(plateStart>=0&&plateEnd>plateStart&&
+    (plateSource.match(/pixel_at\(&g\.fb,/g)||[]).length===6&&
+    plateSource.includes('"n:#%06lx,e:#%06lx,s:#%06lx,w:#%06lx,in:#%06lx,face:#%06lx"')&&
+    /plate_samples\(plate, sizeof plate\)/.test(patternSource),
+    'pattern plate observer contract requires six direct CPU-framebuffer samples');
+  function sameCore(cpuReceipt,nativeReceipt,label) {
+    const plateKey='rmgui_showcase_patterns_line';
+    const plate=/ plate=(n:#[0-9a-f]{6},e:#[0-9a-f]{6},s:#[0-9a-f]{6},w:#[0-9a-f]{6},in:#[0-9a-f]{6},face:#[0-9a-f]{6})(?= )/;
+    const cpuPlate=plate.exec(cpuReceipt[plateKey]||'');
+    if(cpuPlate) {
+      const hostPlate=plate.exec(nativeReceipt[plateKey]||'');
+      check(hostPlate,`${label}: native plate observer availability differs from CPU reference`);
+      fs.appendFileSync(path.join(work,'native-observers.jsonl'),JSON.stringify({
+        label,observer:plateKey+'.plate',observerSource:'CPU-reference-render',
+        reference:cpuPlate[1],nativeHostFramebuffer:hostPlate[1]
+      })+'\n');
+      // This observer samples the CPU framebuffer, not GPU output. J still checks every plate pixel.
+      nativeReceipt={...nativeReceipt,[plateKey]:nativeReceipt[plateKey].replace(plate,' plate='+cpuPlate[1])};
+    }
+    const key='rmgui_showcase_backdrops_line',a=cpuReceipt[key],b=nativeReceipt[key];
+    if(!a&&!b){same(cpuReceipt,nativeReceipt,`${label}: identical core receipts`);return;}
+    const fields=/ cache=(\d+)x(\d+) heap=(\d+)$/;
+    const ac=fields.exec(a),bc=fields.exec(b);
+    check(ac&&bc,`${label}: malformed documented BACKDROPS cache/heap receipt`);
+    const [cw,ch,cpuHeap]=ac.slice(1).map(Number),[nw,nh,nativeHeap]=bc.slice(1).map(Number);
+    check([cw,ch,cpuHeap,nw,nh,nativeHeap].every(Number.isSafeInteger)&&
+      nw===0&&nh===0&&nativeHeap<=cpuHeap&&cpuHeap-nativeHeap>=cw*ch*4,
+      `${label}: BACKDROPS native cache bypass not observed: CPU=${ac[0]} native=${bc[0]}`);
+    // Only allocation observations differ; clock, palette, offsets, and every other receipt stay exact.
+    same({...cpuReceipt,[key]:a.replace(fields,' cache=<renderer> heap=<renderer>')},
+      {...nativeReceipt,[key]:b.replace(fields,' cache=<renderer> heap=<renderer>')},
+      `${label}: identical core receipts except source-asserted BACKDROPS cache/heap`);
+  }
+  for(const [name,page] of [['cpu',cpu],['native',nat]]) {
+    const boot=await page.run(installGate,declarations);
+    check(boot.pageCount===labels.length,`${name} expected ${labels.length}-page core`);
+    if(name==='cpu')check(boot.info.renderer==='cpu'&&!boot.info.fallback,`cpu wrong renderer ${JSON.stringify(boot.info)}`);
+    else nativeReceipt(boot.info,'native boot');
+  }
+  // installGate enables host mesh presentation and inspection only for renderer 'gpu'.
+  if(await nat.eval('__rmguiShowcase.rendererInfo().renderer')!=='gpu') {
+    await nat.call('mesh_presenter',1);
+    await nat.eval('__rmguiShowcase.module._rmgui_showcase_gpu_inspect(1)');
+    await cpu.call('repaint');
+    await each(page=>page.render(0));
+  }
+  await each(async page=>{
+    await page.call('reset');
+    check(await page.textCall('select_scheme','default')===0,'default scheme refused');
+    check(await page.textCall('select_skin','none')===0,'none skin refused');
+  });
+  async function nativeScale(scale) {
+    const width=1180*scale/100,height=760*scale/100;
+    await each(async page=>{
+      await page.activate();
+      await page.send('Emulation.setDeviceMetricsOverride',{width:1180,height:760,deviceScaleFactor:scale/100,mobile:false});
+      await page.eval(`__ratioQueries.slice().filter(query=>!query.matches).forEach(query=>
+        query.dispatchEvent(new MediaQueryListEvent('change',{matches:query.matches,media:query.media})))`);
+      for(let i=0;i<100;++i) {
+        if(await page.call('width')===width&&await page.call('height')===height&&
+           new RegExp(`percent=${scale}(?: |$)`).test(await page.textCall('scale_line')))break;
+        await delay(20);
+      }
+      same([await page.call('width'),await page.call('height')],[width,height],`native gate DPR ${scale}% did not reach the core`);
+      check(new RegExp(`percent=${scale}(?: |$)`).test(await page.textCall('scale_line')),`native gate UI scale ${scale}% mismatch`);
+      await page.render();
+    });
+  }
+  // Native wasm heap ceiling, including inspection-only oracle storage.
+  let heapPeak=0;
+  async function heap(label) {
+    const bytes=await nat.eval('__rmguiShowcase.module.HEAPU8.buffer.byteLength');
+    check(Number.isInteger(bytes)&&bytes>0&&bytes<=768*1024*1024,`${label}: native HEAPU8 ${bytes} bytes exceeds 768 MiB`);
+    heapPeak=Math.max(heapPeak,bytes);
+  }
+  async function nativeFrame(label) {
+    await heap(label);
+    const a=await cpu.snapshot(),b=await nat.snapshot();
+    if(JSON.stringify(a.receipt)!==JSON.stringify(b.receipt)) {
+      fs.writeFileSync(path.join(work,label+'-cpu.json'),JSON.stringify(a.receipt,null,2)+'\n');
+      fs.writeFileSync(path.join(work,label+'-native.json'),JSON.stringify(b.receipt,null,2)+'\n');
+    }
+    sameCore(a.receipt,b.receipt,label);
+    const meshItems=await nat.call('mesh_item_count');
+    const diagnostic=await nat.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_gpu_diagnostic())');
+    return {info:b.info,meshItems,diagnostic};
+  }
+  // Inspection-only host oracle for the presented frame: reference provenance
+  // and the private CPU replay of the pre-mutation stream (incl. fixtures).
+  async function oracle(label,frames) {
+    const raw=await nat.eval(`(()=>{const h=__rmguiShowcase,m=h.module,i=h.rendererInfo(),p=i.provenance,r=i.reference;
+      if(!p||!p.pixels||!r||!r.pixels)throw new Error('unwired native inspection oracle '+JSON.stringify({frames:i.frames,error:i.frameError}));
+      const text=b=>{let t='';for(let k=0;k<b.length;k+=32768)t+=String.fromCharCode.apply(null,b.subarray(k,k+32768));return btoa(t);};
+      return {frames:i.frames,width:p.width,height:p.height,sets:p.sets,edgeSource:p.edgeSource,
+        index:text(m.HEAPU8.subarray(p.pixels,p.pixels+p.width*p.height*2)),referenceWidth:r.width,referenceHeight:r.height,
+        reference:text(m.HEAPU8.subarray(r.pixels,r.pixels+r.width*r.height*4))};})()`);
+    check(raw.frames===frames,`${label}: oracle and image describe different native frames`);
+    check(raw.edgeSource==='standalone',`${label}: provenance edge source ${raw.edgeSource} is not standalone CPU reference geometry`);
+    same([raw.referenceWidth,raw.referenceHeight],[raw.width,raw.height],`${label}: reference and provenance extents differ`);
+    return {prov:policy.provenanceGroups(raw,Buffer.from(raw.index,'base64')),
+      reference:{width:raw.width,height:raw.height,rgba:Buffer.from(raw.reference,'base64')}};
+  }
+  async function controlFrame(control,label) {
+    await nat.eval(`__rmguiShowcase.gpuControl(${control})`);await cpu.call('repaint');
+    await each(page=>page.render(0));
+    sameCore((await cpu.snapshot()).receipt,(await nat.snapshot()).receipt,`${label}: control state`);
+    const info=await nat.eval('__rmguiShowcase.rendererInfo()');
+    nativeReceipt(info,label);await heap(label);
+    check(!info.refused&&info.control&&info.control.mode===control,
+      `${label}: control receipt ${JSON.stringify({refused:info.refused,unsupported:info.unsupported,control:info.control})}`);
+    return {info,image:decodePNG(await nat.png()),cpuImage:decodePNG(await cpu.png()),oracle:await oracle(label,info.frames)};
+  }
+  // Mesh insertion pixels (union of declared regions) are judged by the bounded mesh checks only.
+  const maskOf=(info,image)=>info.regions&&info.regions.length?takeoverMask(image.width,image.height,info.regions):null;
+  function cpuAgreement(reference,cpuImage,mask,label) {
+    if(policy.equalOutside(reference,cpuImage,mask))return;
+    fs.writeFileSync(path.join(work,label+'-reference.png'),encodePNG(reference.width,reference.height,reference.rgba));
+    fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),encodePNG(cpuImage.width,cpuImage.height,cpuImage.rgba));
+    throw new Error(`${label}: pre-mutation CPU replay differs from its synchronized CPU canvas`);
+  }
+  async function controlGate(label,applied) {
+    for(const [control,name,fixture] of policy.controls) {
+      // Each control owns a fresh unmutated baseline; page-view input can repaint
+      // after the scenario screenshot, which must not serve as a later frame's oracle.
+      const plain=await controlFrame(0,`${label} ${name} baseline`),plainMask=maskOf(plain.info,plain.image);
+      cpuAgreement(plain.oracle.reference,plain.cpuImage,plainMask,`${label}-${name}-baseline`);
+      const normal=policy.compareFrame(plain.cpuImage,plain.image,plain.oracle.prov,false,plainMask);
+      check(normal.ok,`${label} ${name}: unmutated synchronized baseline rejected\n${policy.failureText(label,normal)}`);
+      let baseline=plain;
+      if(fixture) {
+        baseline=await controlFrame(policy.fixtureBaseline,`${label} ${name} fixture-baseline`);
+        check(baseline.info.control.applied===true&&baseline.info.control.fixture===true,
+          `${label}: fixture baseline not injected ${JSON.stringify(baseline.info.control)}`);
+        const accepted=policy.compareFrame(baseline.oracle.reference,baseline.image,baseline.oracle.prov,false,maskOf(baseline.info,baseline.image));
+        check(accepted.ok,`${label}: unmutated fixture baseline rejected\n${policy.failureText(label+' fixture-baseline',accepted)}`);
+      }
+      const run=await controlFrame(control,`${label} ${name}`),c=run.info.control,mask=maskOf(run.info,run.image);
+      if(!c.applied) {
+        check(!fixture,`${label} ${name}: injected fixture control not applied ${JSON.stringify(c)}`);
+        inapplicable.push(`${label} ${name}`);
+        console.log(`INAPPLICABLE ${label} native control ${name}: ${c.reason||'no eligible recorded command'}`);
+        continue;
+      }
+      check(fixture?c.fixture===true:!c.fixture,`${label} ${name}: fixture flag ${c.fixture}`);
+      if(fixture)check(policy.equalOutside(run.oracle.reference,baseline.oracle.reference,mask),
+        `${label} ${name}: pre-mutation CPU replay differs from its fixture baseline`);
+      else cpuAgreement(run.oracle.reference,run.cpuImage,mask,`${label}-${name}`);
+      const r=c.rect;
+      check(r&&[r.x,r.y,r.w,r.h].every(Number.isInteger)&&r.w>0&&r.h>0,`${label} ${name}: no mutated command rect ${JSON.stringify(c)}`);
+      const rejected=policy.compareFrame(run.oracle.reference,run.image,run.oracle.prov,true,mask);
+      check(!rejected.ok,`${label} ${name}: J comparator accepted the recorded-stream control ${JSON.stringify(c)}`);
+      const local=policy.compareFrame(run.oracle.reference,policy.splice(run.oracle.reference,run.image,r),run.oracle.prov,true,mask);
+      check(!local.ok,`${label} ${name}: rejection lies outside mutated command rect ${JSON.stringify(r)}`);
+      applied.set(control,applied.get(control)+1);
+      const first=rejected.reports.find(entry=>!entry.report.pass);
+      console.log(`PASS ${label} native control ${name}: rejected group=${first.key} metric=${first.report.failed_metric} value=${first.report.failed_value} threshold=${first.report.failed_threshold} command=${c.command} op=${c.op}${fixture?' fixture':''}`);
+    }
+    const restored=await controlFrame(0,`${label} restored`),mask=maskOf(restored.info,restored.image);
+    cpuAgreement(restored.oracle.reference,restored.cpuImage,mask,`${label}-restored`);
+    const result=policy.compareFrame(restored.cpuImage,restored.image,restored.oracle.prov,false,mask);
+    check(result.ok,`${label}: restored native frame rejected\n${policy.failureText(label+' restored',result)}`);
+  }
+  // CPU-page insertion underlays/edges for the native frame's regions, as the exact gate's syncMeshOracle.
+  async function syncMesh() {
+    meshUnderlayOracle=null;
+    const info=await nat.eval('__rmguiShowcase.rendererInfo()');
+    if(info.refused||!info.regions||!info.regions.length)return;
+    const bits=await nat.eval(`(()=>{const gl=document.getElementById('rmgui-canvas').getContext('webgl2');return gl.getParameter(gl.SUBPIXEL_BITS);})()`);
+    check(Number.isInteger(bits)&&bits>=4&&bits<=16,`unsupported raster precision ${bits}`);
+    const encoded=await cpu.eval(`__gate.meshUnderlays(${JSON.stringify(info.regions)},${bits})`);
+    meshUnderlayOracle=encoded.map(item=>({...item,pixels:Buffer.from(item.pixels,'base64'),
+      overlay:Buffer.from(item.overlay,'base64'),edges:item.edges?Buffer.from(item.edges,'base64'):null}));
+    await nat.eval(`(()=>{__gate.call('mesh_underlay_pixels',-1);__gate.call('repaint');__gate.call('repaint');})()`);
+    await each(page=>page.render(0));
+  }
+  // Bounded insertion checks shared with the exact gate; returns the takeover mask.
+  function meshChecks(cpuImage,nativeImage,regions,label,scale,taskbar,info) {
+    // Preserve complete abort evidence before any insertion or bounded-mesh assertion.
+    fs.writeFileSync(path.join(work,label+'-mesh-cpu.png'),encodePNG(cpuImage.width,cpuImage.height,cpuImage.rgba));
+    fs.writeFileSync(path.join(work,label+'-mesh-native.png'),encodePNG(nativeImage.width,nativeImage.height,nativeImage.rgba));
+    fs.writeFileSync(path.join(work,label+'-mesh-info.json'),JSON.stringify(info,null,2)+'\n');
+    fs.writeFileSync(path.join(work,label+'-mesh-oracles.json'),JSON.stringify(
+      meshUnderlayOracle&&meshUnderlayOracle.map(item=>({...item,pixels:item.pixels.toString('base64'),
+        overlay:item.overlay.toString('base64'),edges:item.edges?item.edges.toString('base64'):null})),null,2)+'\n');
+    if(taskbar)check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='globe'),`${label} missing tray/globe meshes`);
+    for(const r of regions) {
+      const bound=Math.ceil((r.kind==='globe'?96:64)*scale/100);
+      check(['mesh','globe'].includes(r.kind)&&[r.x,r.y,r.w,r.h].every(Number.isInteger)&&
+        r.w>0&&r.h>0&&r.w<=bound&&r.h<=bound&&r.x>=0&&r.y>=0&&
+        r.x+r.w<=cpuImage.width&&r.y+r.h<=cpuImage.height,`${label} invalid takeover region ${JSON.stringify(r)}`);
+      const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===r.icon);
+      check(oracle,`${label} missing CPU overlay oracle`);
+      for(let y=0;y<r.h;++y)for(let x=0;x<r.w;++x)if(oracle.overlay[y*r.w+x]===255) {
+        const p=((r.y+y)*cpuImage.width+r.x+x)*4;
+        for(let c=0;c<4;++c)check(Math.abs(cpuImage.rgba[p+c]-nativeImage.rgba[p+c])<=1,
+          `${label} badge/window overlay obscured at ${r.x+x},${r.y+y}`);
+      }
+      r.metrics=boundedMesh(cpuImage,nativeImage,r,label,{native:true});
+      fs.appendFileSync(path.join(work,'native-mesh.jsonl'),JSON.stringify({label,kind:r.kind,icon:r.icon,
+        size:r.rect.w,strictInteriorSamples:r.metrics.strictInteriorSamples,
+        strictInteriorSkipped:r.metrics.strictInteriorSkipped,metrics:r.metrics})+'\n');
+      if(r.kind==='globe') {
+        r.containment=globeContainment(cpuImage,nativeImage,r,regions,label);
+        r.orientation=globeOrientation(cpuImage,nativeImage,r,regions,label);
+      }
+      console.log(`MESH ${label} ${r.kind} icon=${r.icon} mae=${r.metrics.mae}/${r.metrics.limit} strictInteriorSamples=${r.metrics.strictInteriorSamples} interior=${r.metrics.interiorMae}/${r.metrics.strictInteriorSkipped?'SKIPPED':'0.1'} iou=${r.metrics.iou}/${r.metrics.minimumIoU}`);
+    }
+    return takeoverMask(cpuImage.width,cpuImage.height,regions);
+  }
+  async function checkScenario(label,before,scale,taskbar,applied,entries) {
+      await syncMesh();
+      const {info,meshItems,diagnostic}=await nativeFrame(label);
+      nativeReceipt(info,label);
+      const verdict=policy.classify(info,meshItems,diagnostic);
+      const reference=decodePNG(await cpu.png()),candidate=decodePNG(await nat.png());
+      if(verdict.kind==='expected-refused') {
+        const attemptBefore=info.frames;
+        await each(async page=>{await page.call('repaint');await page.render(0);});
+        const retried=await nativeFrame(label+' refusal-retry');
+        nativeReceipt(retried.info,label+' refusal-retry');
+        check(retried.info.refused&&retried.info.opcode===info.opcode&&retried.info.frames===attemptBefore,
+          `${label}: refused repaint advanced native frames ${attemptBefore}->${retried.info.frames}`);
+        check(!reference.rgba.equals(candidate.rgba),`${label}: refused native page presents the CPU raster`);
+        check(diagnostic.includes(info.unsupported)||/unsupported/i.test(diagnostic),`${label}: refusal diagnostic ${diagnostic}`);
+        const kind=verdict.entry.refusalKind||'registry';
+        refused.push({label,slice:verdict.entry.slice,unsupported:info.unsupported,kind,command:info.command,meshItems});
+        fs.appendFileSync(path.join(work,'native.jsonl'),JSON.stringify({label,verdict:'EXPECTED-REFUSED',...refused[refused.length-1],diagnostic})+'\n');
+        console.log(`EXPECTED-REFUSED ${label}: slice=${verdict.entry.slice} unsupported=${info.unsupported} kind=${kind} command=${info.command} meshItems=${meshItems} (not a pass)`);
+        return;
+      }
+      check(info.frames>before,`${label}: supported page presented no new native frame`);
+      const counters={commands:info.commands,draws:info.draws,instances:info.instances,uploadBytes:info.uploadBytes,
+        glyphUploadBytes:info.glyphUploadBytes,imageUploadBytes:info.imageUploadBytes};
+      check(['commands','draws','instances'].every(key=>Number.isInteger(counters[key])&&counters[key]>0)&&
+        ['uploadBytes','glyphUploadBytes','imageUploadBytes'].every(key=>Number.isInteger(counters[key])&&counters[key]>=0),
+        `${label}: invalid native counters ${JSON.stringify(counters)}`);
+      const mask=(info.regions||[]).length?meshChecks(reference,candidate,info.regions,label,scale,taskbar,info):null;
+      const {prov,reference:replayed}=await oracle(label,info.frames);
+      check(policy.equalOutside(replayed,reference,mask),`${label}: host CPU replay oracle differs from the CPU page canvas outside mesh insertions`);
+      const result=policy.compareFrame(reference,candidate,prov,false,mask);
+      const verdictText=result.ok?'PASS':'FAIL';
+      fs.appendFileSync(path.join(work,'native.jsonl'),JSON.stringify({label,verdict:verdictText,...counters,regions:info.regions||[],
+        groups:result.reports.map(entry=>({key:entry.key,pixels:entry.pixels,edge:entry.edgePixels,box:entry.box,
+          samples:entry.samples||[],report:entry.report}))})+'\n');
+      entries.push({label,kinds:'cpu|native',tiles:[thumbnail(reference),thumbnail(candidate)]});
+      console.log(`NATIVE ${label} commands=${counters.commands} draws=${counters.draws} instances=${counters.instances} uploadBytes=${counters.uploadBytes} glyphUploadBytes=${counters.glyphUploadBytes} imageUploadBytes=${counters.imageUploadBytes} timing=SwiftShader-software-only-proxy`);
+      if(!result.ok) {
+        fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),encodePNG(reference.width,reference.height,reference.rgba));
+        fs.writeFileSync(path.join(work,label+'-native-canvas.png'),encodePNG(candidate.width,candidate.height,candidate.rgba));
+        failures.push(policy.failureText(label,result));
+        console.log(`FAIL ${label}: J comparator rejected native scenario; controls not run on a failing baseline`);
+        return;
+      }
+      ++supported;
+      console.log(`PASS ${label}: core state CPU=native (source-asserted allocation observations checked); J groups=${result.reports.length} max=${result.reports[0].report.max_error} LSB`);
+      await controlGate(label,applied);
+  }
+  const pageNames=await cpu.eval(`Array.from({length:__gate.call('page_count')},(_,i)=>__gate.call('page_label',i))`);
+  same(pageNames,await nat.eval(`Array.from({length:__gate.call('page_count')},(_,i)=>__gate.call('page_label',i))`),
+    'CPU/native declared pages');
+  same(pageNames,labels,'default page coverage preserved');
+  async function views(page) {
+    const state=await page.snapshot();
+    return state.receipt.rmgui_showcase_hotspot_line.filter(line=>line.startsWith('hotspot=page-view ')).map(line=>{
+      const match=/ label="([^"]*)"/.exec(line);
+      check(match&&match[1],`page-view hotspot lacks declared label: ${line}`);
+      return match[1];
+    });
+  }
+  const scenarios=[];
+  for(const scale of [100,200]) {
+    await each(async page=>{
+      await page.call('reset');
+      check(await page.textCall('select_scheme','default')===0,'default scheme refused');
+      check(await page.textCall('select_skin','none')===0,'none skin refused');
+    });
+    await nativeScale(scale);
+    const applied=new Map(policy.controls.map(([control])=>[control,0])),entries=[],topics=new Set();
+    for(let i=0;i<pageNames.length;++i) {
+      const page=pageNames[i],label=`${page}-native-${scale}`;
+      const before=await nat.eval('__rmguiShowcase.rendererInfo().frames');
+      await each(async view=>{
+        check(await view.call('select_page',i)===0,`select ${page}`);
+        await view.call('pointer_leave');await view.render(2000);
+      });
+      scenarios.push({page,view:null,scale,label});
+      await checkScenario(label,before,scale,page==='TASKBAR',applied,entries);
+      const declared=await views(cpu);
+      same(await views(nat),declared,`${label}: declared page views`);
+      check(new Set(declared).size===declared.length,`${label}: duplicate page-view labels`);
+      for(let index=0;index<declared.length;++index) {
+        const topic=declared[index],topicLabel=`${page}-view-${index}-${topic.replace(/[^A-Za-z0-9_-]/g,'_')}-native-${scale}`;
+        const topicBefore=await nat.eval('__rmguiShowcase.rendererInfo().frames');
+        await each(async view=>{
+          same(await views(view),declared,`${topicLabel}: page-view declarations changed`);
+          await view.click('page-view',index);
+          await view.call('pointer_leave');
+          await view.call('repaint');
+          await view.render(2000);
+        });
+        topics.add(topic);
+        scenarios.push({page,view:topic,index,scale,label:topicLabel});
+        console.log(`SCENARIO ${topicLabel}: declared page=${page} view=${JSON.stringify(topic)} index=${index}`);
+        await checkScenario(topicLabel,topicBefore,scale,page==='TASKBAR',applied,entries);
+      }
+    }
+    for(const topic of ['SHAPES','GRADIENTS','STROKES'])
+      check(topics.has(topic),`declared-topic coverage missing ${topic} at ${scale}%`);
+    for(const [control,name] of policy.controls)
+      if(!applied.get(control))failures.push(`native control ${name} was never applied and rejected on a passing scenario at ${scale}%`);
+    if(entries.length)writeSheet(`native-${scale}`,entries,2);
+  }
+  fs.writeFileSync(path.join(work,'native-scenarios.json'),JSON.stringify(scenarios,null,2)+'\n');
+  check(!cpuBrowser.errors.length&&!nativeBrowser.errors.length,
+    `browser JS/wasm/GL errors ${JSON.stringify([...cpuBrowser.errors,...nativeBrowser.errors])}`);
+  const unavailable=new Browser(['--disable-webgl'],'native-unavailable');
+  const fallback=await unavailable.page(origin+'/gpu.html?mode=native');
+  const info=await fallback.eval('__rmguiShowcase.rendererInfo()');
+  const visible=await fallback.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
+  check(info.fallback&&info.renderer==='cpu'&&/WebGL2|GPU.*unavailable|fallback/i.test(visible),
+    `native route without WebGL2 has no visible pre-init CPU fallback: ${JSON.stringify({info,visible})}`);
+  check(!unavailable.errors.length,`fallback browser errors ${JSON.stringify(unavailable.errors)}`);
+  const failedStartBrowser=new Browser([],'native-failed-start');
+  const failedStart=await failedStartBrowser.page(origin+'/gpu.html?mode=native',{forceNativeInitFailure:true});
+  const failedInfo=await failedStart.eval('__rmguiShowcase.rendererInfo()');
+  const fault=await failedStart.eval('({fault:__nativeStartFault,calls:__showcaseCalls})');
+  const failedVisible=await failedStart.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
+  same(fault.fault.initResults,[0],'native startup fault must execute and observe one successful real C init');
+  check(failedInfo.renderer==='none'&&failedInfo.mode==='native'&&failedInfo.fallback===false,
+    `native post-init failure silently selected another renderer ${JSON.stringify(failedInfo)}`);
+  check(/native.*failed to start/i.test(failedVisible)&&/no CPU fallback/i.test(failedVisible),
+    `native post-init failure is not visibly disclosed ${JSON.stringify({failedInfo,failedVisible})}`);
+  check(fault.calls.rmgui_showcase_gpu_init===1&&fault.calls.rmgui_showcase_gpu_present===0,
+    `native post-init failure presented a frame ${JSON.stringify(fault.calls)}`);
+  same(fault.fault.context2DCalls,[],'native post-init failure acquired a 2D canvas context');
+  check(!failedStartBrowser.errors.length,`native failed-start browser errors ${JSON.stringify(failedStartBrowser.errors)}`);
+  fs.writeFileSync(path.join(work,'native-failed-start.json'),JSON.stringify({
+    info:failedInfo,visible:failedVisible,...fault
+  },null,2)+'\n');
+  console.log('PASS native post-init failure: real C init succeeded, injected JS boundary -1; visible error, renderer=none, no fallback, no present, no 2D context');
+  console.log('\nEXPECTED-REFUSED (declared unlanded slices; not passes)');
+  for(const row of refused)console.log(`${row.label.padEnd(32)} slice=${row.slice} unsupported=${row.unsupported} kind=${row.kind} command=${row.command} meshItems=${row.meshItems}`);
+  console.log(`INAPPLICABLE controls: ${inapplicable.length}`);
+  check(!failures.length,failures.join('\n'));
+  console.log(`PASS native showcase gate: ${supported} supported page/topic frames J-compared; controls 1/3/4 rejected at 100%/200%; ${refused.length} EXPECTED-REFUSED frames are not passes; native HEAPU8 peak=${heapPeak} bytes <= 768 MiB; WebGL2-unavailable native request shows visible CPU fallback; SwiftShader (not hardware evidence); scratch ${work}`);
+}
+
 async function main() {
   const server=http.createServer((request,response)=>{
     const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname);
@@ -850,6 +1286,7 @@ async function main() {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
     const origin=`http://127.0.0.1:${server.address().port}`;
+    if(mode==='--native'){await nativeGate(origin);return;}
     const cpuBrowser=new Browser([], 'cpu'),gpuBrowser=new Browser([], 'gpu');
     const cpu=await cpuBrowser.page(origin+'/index.html'), gpu=await gpuBrowser.page(origin+'/gpu.html');
     const pages={cpu,gpu};

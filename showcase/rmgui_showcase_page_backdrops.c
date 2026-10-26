@@ -593,6 +593,15 @@ static int sync_tiles(void)
     return 0;
 }
 
+/* The base radial's radius over a w x h scene centred at (w / 2, h / 3):
+ * past the farthest bottom corner, so the opaque rim covers every pixel. */
+static int ground_radius(int w, int h)
+{
+    int cx = w / 2;
+    int cy = h / 3;
+    return isqrt((int64_t)cx * cx + (int64_t)(h - cy) * (h - cy)) + 1;
+}
+
 /* The motionless ground of the scene cache, w x h: the base radial
  * (opaque) and the halo, which the drift never moves. 0, or -1 with the
  * diagnostic set. */
@@ -612,8 +621,8 @@ static int sync_ground(int w, int h)
         return -1;
     }
     all = (rmgui_rect_t){0, 0, w, h};
-    rmgui_backdrop_radial(&bd.ground_fb, all, cx, cy,
-                          isqrt((int64_t)cx * cx + (int64_t)(h - cy) * (h - cy)) + 1, &bd.base,
+    show_native_cpu_surface();
+    rmgui_backdrop_radial(&bd.ground_fb, all, cx, cy, ground_radius(w, h), &bd.base,
                           RMGUI_DRAW_MODE_OVER);
     rmgui_backdrop_radial(&bd.ground_fb, all, cx, h / 5, h, &bd.halo, RMGUI_DRAW_MODE_OVER);
     bd.ground.generation = bd.look.generation;
@@ -648,6 +657,7 @@ static int sync_cache(int w, int h)
         note_diagnostic("the backdrops page could not allocate its scene cache");
         return -1;
     }
+    show_native_cpu_surface();
     for (y = 0; y < h; ++y)
         memcpy(bd.cache.pixels + (size_t)y * (size_t)bd.cache.width * RMGUI_FB_BYTES_PER_PIXEL,
                bd.ground_fb.pixels + (size_t)y * (size_t)bd.ground_fb.width * RMGUI_FB_BYTES_PER_PIXEL,
@@ -1068,15 +1078,48 @@ static void paint_blend(rmgui_target_t *target, int prepare, rmgui_fb_t *fb, rmg
     }
 }
 
-/* The cache, the far and near stars at their parallax, and the glow. */
+/* `tile` over `vis` of the scene `r` at the drift's noise offsets scaled by
+ * `speed`, as sync_cache blits it into the cache. */
+static void scene_noise_tile(rmgui_target_t *target, int prepare, rmgui_rect_t vis, rmgui_rect_t r,
+                             const rmgui_fb_t *tile, int speed)
+{
+    tile_at(target, prepare, &g.fb, vis, r, tile, speed * drift_px(NOISE_X_MS),
+            speed * drift_px(NOISE_Y_MS), RMGUI_DRAW_MODE_OVER);
+}
+
+/* The scene cache's composition recorded straight into a native frame in
+ * sync_cache's order: the ground's radials, then the nebula and grain wrap
+ * tiles (immutable per look and scale) at the drift's offsets. Neither the
+ * ground nor the cache is composed on the CPU. 0, or -1 with the
+ * diagnostic set. */
+static int record_scene_ground(rmgui_target_t *target, int prepare, rmgui_rect_t vis, rmgui_rect_t r)
+{
+    if (sync_tiles() != 0)
+        return -1;
+    showcase_rmgui_backdrop_radial(target, prepare, vis, r.x + r.w / 2, r.y + r.h / 3,
+                                   ground_radius(r.w, r.h), &bd.base, RMGUI_DRAW_MODE_OVER);
+    showcase_rmgui_backdrop_radial(target, prepare, vis, r.x + r.w / 2, r.y + r.h / 5, r.h,
+                                   &bd.halo, RMGUI_DRAW_MODE_OVER);
+    scene_noise_tile(target, prepare, vis, r, &bd.noise[0], 1);
+    scene_noise_tile(target, prepare, vis, r, &bd.noise[1], 2);
+    return 0;
+}
+
+/* The cache (or, native, its composition), the far and near stars at their
+ * parallax, and the glow. */
 static void paint_scene(rmgui_target_t *target, int prepare, rmgui_rect_t vis, rmgui_rect_t r)
 {
     int far_x, far_y, near_x, near_y, gx, gy;
 
-    if (sync_cache(r.w, r.h) != 0)
-        return;
+    if (show_is_native(target)) {
+        if (record_scene_ground(target, prepare, vis, r) != 0)
+            return;
+    } else {
+        if (sync_cache(r.w, r.h) != 0)
+            return;
+        tile_at(target, prepare, &g.fb, vis, r, &bd.cache, 0, 0, RMGUI_DRAW_MODE_OVER);
+    }
     parallax(&far_x, &far_y, &near_x, &near_y);
-    tile_at(target, prepare, &g.fb, vis, r, &bd.cache, 0, 0, RMGUI_DRAW_MODE_OVER);
     tile_at(target, prepare, &g.fb, vis, r, &bd.far, far_x, far_y, RMGUI_DRAW_MODE_OVER);
     tile_at(target, prepare, &g.fb, vis, r, &bd.near, near_x, near_y, RMGUI_DRAW_MODE_OVER);
     if (glow_at(&gx, &gy))
@@ -1179,7 +1222,8 @@ static void copy_canvas(rmgui_target_t *target, int prepare, rmgui_rect_t area, 
  * The painters write every pixel of r but the ramps, which write their three
  * bands; a ramp's ticks stay inside its band only when the band is at least
  * dpx(TICK_H) tall, else the ramps paint in place, as does any canvas whose
- * cache cannot be had.
+ * cache cannot be had. A native frame always paints in place: it records
+ * the painters' commands and never rasterizes a canvas cache.
  */
 static void paint_canvas(rmgui_target_t *target, int prepare, int cell, rmgui_rect_t vis, rmgui_rect_t r)
 {
@@ -1187,7 +1231,8 @@ static void paint_canvas(rmgui_target_t *target, int prepare, int cell, rmgui_re
     canvas_key_t key = canvas_key(cell, r);
     int i;
 
-    if (cell == CELL_RAMPS && (ramp_band(r, 0).h < dpx(TICK_H) || ramp_band(r, 2).h < dpx(TICK_H))) {
+    if (show_is_native(target) ||
+        (cell == CELL_RAMPS && (ramp_band(r, 0).h < dpx(TICK_H) || ramp_band(r, 2).h < dpx(TICK_H)))) {
         paint_cell(target, prepare, cell, &g.fb, vis, r);
     } else if (!same_key(&key, &bd.canvas_key[cell]) &&
                (cache->width != r.w || cache->height != r.h) &&
@@ -1196,6 +1241,7 @@ static void paint_canvas(rmgui_target_t *target, int prepare, int cell, rmgui_re
         paint_cell(target, prepare, cell, &g.fb, vis, r);
     } else {
         if (!same_key(&key, &bd.canvas_key[cell])) {
+            show_native_cpu_surface();
             paint_cell(NULL, 0, cell, cache, (rmgui_rect_t){0, 0, r.w, r.h}, (rmgui_rect_t){0, 0, r.w, r.h});
             bd.canvas_key[cell] = key;
         }

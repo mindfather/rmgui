@@ -76,6 +76,21 @@ rmgui_rect_t show_scope_clip(const rmgui_target_t *target, rmgui_rect_t rect);
 void show_scope_window_shadow_overflow(rmgui_target_t *target,
     const rmgui_style_resolved_t *style, const rmgui_window_frame_window_t *window,
     rmgui_rect_t clip);
+/* Select native presentation for subsequent record frames: nonzero while an
+ * rmgui_native_t presenter consumes the recorded stream, zero for CPU and
+ * exact replay. Set before installing the presenter, whose install forces a
+ * full repaint; clear before removing or replacing it. */
+void show_native_mode(int enabled);
+/* Nonzero only for a RECORD target in native mode: such a frame records
+ * procedural and immutable-tile commands instead of composing dynamic CPU
+ * surfaces. CPU targets always return zero. */
+int show_is_native(const rmgui_target_t *target);
+/* Count one actual dynamic CPU surface raster/composition in native mode;
+ * CPU/exact mode is ignored. The bounded count saturates at SIZE_MAX. */
+void show_native_cpu_surface(void);
+/* Dynamic CPU surface raster/composition count since show_scope_reset began
+ * the current record frame. Immutable per-look assets are not counted. */
+size_t show_native_cpu_surfaces(void);
 
 static inline int show_local_x(const rmgui_target_t *target, int x)
 {
