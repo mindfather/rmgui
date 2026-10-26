@@ -596,7 +596,7 @@ static void paint_backdrop(rmgui_target_t *target, int prepare,
         else showcase_rmgui_fb_clear(target, prepare, backdrop(style));
     }
     if (resolved)
-        (void)rmgui_skin_paint_to(target, &rs, RMGUI_SKIN_TARGET_BACKDROP,
+        (void)showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_BACKDROP,
             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL, sheet, damage,
             rs.skin_origin_x, rs.skin_origin_y);
 }

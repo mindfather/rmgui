@@ -851,7 +851,7 @@ async function main() {
       const encoded = await cpu.eval(`__gate.meshUnderlays(${JSON.stringify(info.regions)})`);
       meshUnderlayOracle = encoded.map(item => ({...item,pixels:Buffer.from(item.pixels,'base64'),
         overlay:Buffer.from(item.overlay,'base64')}));
-      await gpu.eval(`(()=>{__gate.call('mesh_underlay_pixels',-1);__gate.call('frame');__gate.call('frame');})()`);
+      await gpu.eval(`(()=>{__gate.call('mesh_underlay_pixels',-1);__gate.call('repaint');__gate.call('repaint');})()`);
       await cpu.render(0); await gpu.render(0);
     }
     const snapshots={},replayLabels=[],replayCounters=new Map(),resizeEvidence=[];
