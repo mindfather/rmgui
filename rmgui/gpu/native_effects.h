@@ -16,6 +16,7 @@ rmgui_replay_result_t rmgui__native_scope_flush(rmgui__native_context_t *);
 rmgui_replay_result_t rmgui__native_capture_preflight(rmgui__native_context_t *);
 rmgui_replay_result_t rmgui__native_capture_encode(rmgui__native_context_t *);
 rmgui_replay_result_t rmgui__native_effects_readbacks(rmgui_native_t *);
+void rmgui__native_effects_resource_stats(rmgui_native_t *);
 void rmgui__native_effects_publish(rmgui_native_t *);
 rmgui_replay_result_t rmgui__native_effects_program_create(rmgui_native_t *);
 void rmgui__native_effects_program_release(rmgui_native_t *);

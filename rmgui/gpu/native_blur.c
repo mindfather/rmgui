@@ -389,10 +389,11 @@ rmgui_replay_result_t rmgui__native_surface_affine(rmgui__native_context_t *c,
     double m10=-sine*65536.0/t->scale_y_q16,m11=cosine*65536.0/t->scale_y_q16;
     double sx=rect.w*0.5+t->pivot_x_q16/65536.0,sy=rect.h*0.5+t->pivot_y_q16/65536.0;
     double dx=rect.x+sx+t->offset_x_q16/65536.0,dy=rect.y+sy+t->offset_y_q16/65536.0;
+    rmgui_rect_t bounds=rmgui_layer_bounds(rect,t,NULL,100);
+    dx-=bounds.x; dy-=bounds.y;
     rmgui__native_instance_t instance={.flags=RMGUI_NATIVE_SURFACE_AFFINE,
         .p0={(float)m00,(float)m01,(float)(sx-m00*dx-m01*dy),1},
         .p1={(float)m10,(float)m11,(float)(sy-m10*dx-m11*dy),0}};
-    rmgui_rect_t bounds=rmgui_layer_bounds(rect,t,NULL,100);
     return blur_surface(c,source,RMGUI_GPU_SLOT_WHITE,(rmgui_rect_t){0,0,width,height},
         bounds,clip,(rmgui_color_t){255,255,255,t->opacity},RMGUI_NATIVE_BLEND_PREMULTIPLIED,
         t->filter==RMGUI_LAYER_FILTER_NEAREST ? RMGUI_NATIVE_NEAREST : RMGUI_NATIVE_LINEAR,&instance);
@@ -428,6 +429,8 @@ rmgui_replay_result_t rmgui__native_surface_shadow(rmgui__native_context_t *c,
     rmgui_rect_t bounds={(int)lo_x,(int)lo_y,(int)(hi_x-lo_x),(int)(hi_y-lo_y)};
     int radius=shadow->corner_radius,limit=(rect.w<rect.h ? rect.w : rect.h)/2;
     radius=radius<0 ? 0 : radius>limit ? limit : radius;
+    if (shadow->mode==RMGUI_DRAW_MODE_ADD && radius>2048) return RMGUI_REPLAY_REFUSED;
+    dx-=bounds.x; dy-=bounds.y;
     rmgui__native_instance_t instance={
         .flags=shadow->mode==RMGUI_DRAW_MODE_ADD ? RMGUI_NATIVE_SURFACE_HOLLOW : RMGUI_NATIVE_SURFACE_AFFINE,
         .p0={(float)m00,(float)m01,(float)(sx-m00*dx-m01*dy),t->opacity/255.0f},

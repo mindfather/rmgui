@@ -416,6 +416,7 @@ static void resource_stats(rmgui_native_t *g)
         g->desc.storage.instances*sizeof(rmgui__native_instance_t)+
         g->desc.vertices*sizeof(rmgui__native_vertex_t)+
         g->desc.indices*sizeof(uint32_t)+(g->desc.parameters*4+12)*sizeof(float);
+    rmgui__native_effects_resource_stats(g);
     for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
         s->peak_gpu_bytes[i]=s->gpu_bytes[i]>g->stats.peak_gpu_bytes[i] ?
             s->gpu_bytes[i] : g->stats.peak_gpu_bytes[i];

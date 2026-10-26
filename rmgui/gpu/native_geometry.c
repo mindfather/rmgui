@@ -240,7 +240,9 @@ static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
         rmgui_target_array_args_t array;
         rmgui_target_rounded_args_t r;
         memcpy(&array,cmd->data,sizeof array); memcpy(&r,c->stream->payload+array.offset,sizeof r);
-        if (cmd->op==RMGUI_CMD_GLOW_ROUNDED && r.value>GEOMETRY_GLOW_LIMIT) return RMGUI_REPLAY_REFUSED;
+        if (cmd->op==RMGUI_CMD_GLOW_ROUNDED && r.value>GEOMETRY_GLOW_LIMIT)
+            return c->writer->counting ? rmgui__native_blur_preflight(c) :
+                rmgui__native_blur_encode(c);
         if (cmd->rect.w<=0 || cmd->rect.h<=0) return RMGUI_REPLAY_OK;
         double grow=cmd->op==RMGUI_CMD_GLOW_ROUNDED ? r.value : 1;
         box[0]=(double)cmd->rect.x-grow; box[1]=(double)cmd->rect.y-grow;

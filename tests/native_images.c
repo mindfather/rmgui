@@ -14,6 +14,8 @@ static size_t image_failures,image_frames,image_instances,image_draws;
 static uint8_t image_saved[BYTES],image_coverage[PIXELS];
 static int image_standalone;
 static const rmgui_native_external_t *image_external;
+static size_t image_expected_passes=1;
+static size_t image_child_instances;
 
 static void image_scene(int fault)
 {
@@ -76,8 +78,8 @@ static void image_render(rmgui_native_t *native,int fault)
     sg_end_pass();
     for (int y=0;y<height;++y) memcpy(image_pixels+row*(size_t)y,image_readback+row*(size_t)(height-1-y),row);
     rmgui_native_stats_t stats=rmgui_native_stats(native);
-    CHECK(traced_passes-passes_before==1);
-    CHECK(stats.instances==image_record.stream.command_count);
+    CHECK(traced_passes-passes_before==image_expected_passes);
+    CHECK(stats.instances==image_record.stream.command_count+image_child_instances);
     CHECK(stats.runs<=24 && stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     ++image_frames; image_instances+=stats.instances; image_draws+=traced_draws-draws;
     sg_commit(); sg_destroy_view(attachment); sg_destroy_image(image);
@@ -205,23 +207,16 @@ static void image_external_case(rmgui_native_t *native,int test)
         image_external=&external;
         rmgui_target_t t=record_begin(&image_record,64,56); image_custom_paint(&t,test);
         CHECK(rmgui_target_finish(&image_record.stream)==RMGUI_TARGET_OK);
-        if (test==7) {
-            rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1,
-                .external_resources=&external,.external_resource_count=1};
-            size_t draws=traced_draws,passes_before=traced_passes,copies=traced_upload_copies;
-            CHECK(rmgui_native_prepare(native,&image_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
-            CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_BLIT_FILTERED);
-            CHECK(traced_draws==draws && traced_passes==passes_before && traced_upload_copies==copies);
-            printf("PASS native-images external minification representation=%d refuses before uploads/draws\n",external.representation);
-        } else {
-            image_render(native,-1);
-            native_image candidate={image_pixels,64,56,64*4};
-            native_report report;
-            CHECK(native_compare(f->op,f->reference,candidate,&f->meta,&report));
-            CHECK(rmgui_native_stats(native).image_upload_bytes==0);
-            printf("PASS native-images external test=%d v-up=%d max=%.9g mae=%.9g image-upload=0\n",
-                test,up,report.interior_max,report.interior_mae);
-        }
+        image_expected_passes=test==7 ? 3 : 1;
+        image_render(native,-1);
+        image_expected_passes=1;
+        native_image candidate={image_pixels,64,56,64*4};
+        native_report report;
+        CHECK(native_compare(f->op,f->reference,candidate,&f->meta,&report));
+        CHECK(rmgui_native_stats(native).image_upload_bytes==0);
+        CHECK(rmgui_native_stats(native).root_copies==0);
+        printf("PASS native-images external test=%d v-up=%d max=%.9g mae=%.9g image-upload=0\n",
+            test,up,report.interior_max,report.interior_mae);
         image_external=NULL; sg_destroy_view(view); sg_destroy_image(image);
     }
 }
@@ -315,22 +310,37 @@ static void image_multiple_filtered(rmgui_native_t *native)
     }
 }
 
-static void image_child_refusal(rmgui_native_t *native)
+static void image_child_composite(rmgui_native_t *native)
 {
+    native_fixture *f=&image_fixture;
+    memset(f,0,sizeof *f); f->scale=1; f->op=NATIVE_COMPOSITE;
+    f->reference=(native_image){f->rgba,64,56,64*4};
+    f->meta.roi=(native_rect){0,0,64,56};
+    uint8_t child_pixels[16*16*4]={0};
+    rmgui_fb_t source={16,16,child_pixels},destination={64,56,f->rgba};
+    rmgui_draw_fill_rect(&source,(rmgui_rect_t){0,0,16,16},(rmgui_color_t){213,31,177,211});
+    rmgui_target_t cpu=rmgui_target_cpu(&destination);
+    rmgui_rect_t rect={4,5,24,24};
+    rmgui_fb_composite_to(&cpu,&source,(rmgui_rect_t){0,0,16,16},rect,rect,rect,
+        0,NULL,rect,1,(rmgui_color_t){255,255,255,255});
     rmgui_target_t child=record_begin(&image_child,16,16);
     rmgui_draw_fill_rect_to(&child,(rmgui_rect_t){0,0,16,16},(rmgui_color_t){213,31,177,211});
     rmgui_target_t parent=record_begin(&image_record,64,56);
-    rmgui_rect_t rect={4,5,24,24};
     CHECK(rmgui_fb_composite_stream_to(&parent,&child,(rmgui_rect_t){0,0,16,16},rect,
         rect,rect,0,NULL,rect,1,(rmgui_color_t){255,255,255,255})==0);
     CHECK(rmgui_target_finish(&image_record.stream)==RMGUI_TARGET_OK);
-    rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
-    size_t draws=traced_draws,passes_before=traced_passes,copies=traced_upload_copies;
-    CHECK(rmgui_native_prepare(native,&image_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
-    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_COMPOSITE);
-    CHECK(traced_draws==draws && traced_passes==passes_before && traced_upload_copies==copies);
+    image_expected_passes=2;
+    image_child_instances=1;
+    image_render(native,-1);
+    image_expected_passes=1;
+    image_child_instances=0;
+    native_image candidate={image_pixels,64,56,64*4};
+    native_report report;
+    CHECK(native_compare(NATIVE_COMPOSITE,f->reference,candidate,&f->meta,&report));
+    CHECK(rmgui_native_stats(native).layers_rendered==1);
+    CHECK(rmgui_native_stats(native).root_copies==0);
     CHECK(image_record.stream.phase==2 && image_child.stream.phase==2);
-    puts("PASS native-images isolated-child COMPOSITE refuses before uploads/draws");
+    puts("PASS native-images isolated-child COMPOSITE transparent isolation and straight-source semantics");
 }
 
 int main(void)
@@ -350,7 +360,7 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     image_multiple_filtered(native);
-    image_matrix(native); image_controls(native); image_skins(native); image_custom(native); image_child_refusal(native);
+    image_matrix(native); image_controls(native); image_skins(native); image_custom(native); image_child_composite(native);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-images software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",

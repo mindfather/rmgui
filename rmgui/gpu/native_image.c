@@ -72,6 +72,11 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
         (int64_t)a.src.x+a.src.w>source->width || (int64_t)a.src.y+a.src.h>source->height)
         return RMGUI_REPLAY_REFUSED;
     int reduce_external=0;
+    int scope_source=source->kind==RMGUI_RESOURCE_SUBSTREAM ||
+        source->kind==RMGUI_RESOURCE_CAPTURE_RGBA;
+    if (filtered && scope_source &&
+        ((int64_t)a.src.w>2*(int64_t)dst.w || (int64_t)a.src.h>2*(int64_t)dst.h))
+        reduce_external=1;
     if (filtered && c->native) for (size_t i=0;i<c->native->frame.external_resource_count;++i) {
         const rmgui_native_external_t *external=&c->native->frame.external_resources[i];
         if (source->borrowed==external->binding.source &&
@@ -96,8 +101,10 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
         rmgui__gpu_slot_id original=c->writer->counting ? RMGUI_GPU_SLOT_WHITE :
             c->resource_map[cmd->resource];
         rmgui_rect_t reduced_rect;
-        rmgui_replay_result_t result=rmgui__native_blur_minify(c,original,a.src,dst.w,dst.h,
-            &reduced,&reduced_rect);
+        rmgui_replay_result_t result=scope_source ?
+            rmgui__native_blur_minify_as(c,original,a.src,dst.w,dst.h,
+                RMGUI_NATIVE_STRAIGHT_RGBA,&reduced,&reduced_rect) :
+            rmgui__native_blur_minify(c,original,a.src,dst.w,dst.h,&reduced,&reduced_rect);
         if (result!=RMGUI_REPLAY_OK) return result;
         a.src=reduced_rect;
     }
@@ -120,7 +127,7 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
         if (mask!=UINT32_MAX) key.mask=c->resource_map[mask];
         rmgui__gpu_store_view_t view;
         if (!rmgui__gpu_store_view(c->store,key.source,&view)) return RMGUI_REPLAY_INVALID;
-        key.alpha=source->kind==RMGUI_RESOURCE_SUBSTREAM ?
+        key.alpha=scope_source && reduced==RMGUI_GPU_SLOT_INVALID ?
             RMGUI_NATIVE_STRAIGHT_RGBA : view.representation;
     }
     if (v) {

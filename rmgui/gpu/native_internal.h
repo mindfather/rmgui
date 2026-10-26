@@ -126,11 +126,9 @@ typedef struct {
     const char *name;
     rmgui__native_command_fn preflight, encode;
 } rmgui__native_op_hooks_t;
-/* Closed indexed table. Slots 40..42 reserve ellipse/image blur/backdrop blur;
- * recorder values are appended by their owning slices, not by this header.
- * Every slot is non-NULL; missing families explicitly REFUSE in preflight. */
+/* Closed indexed table, one non-NULL native family for every recorded opcode.
+ * Each preflight declares its actual bounded capability before GPU work. */
 extern const rmgui__native_op_hooks_t rmgui__native_op_table[RMGUI_NATIVE_OPCODE_CAPACITY];
-rmgui_replay_result_t rmgui__native_unimplemented(rmgui__native_context_t *context);
 #define RMGUI_NATIVE_DECLARE_FAMILY(name) \
     rmgui_replay_result_t rmgui__native_##name##_preflight(rmgui__native_context_t *); \
     rmgui_replay_result_t rmgui__native_##name##_encode(rmgui__native_context_t *)

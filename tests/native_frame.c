@@ -325,8 +325,7 @@ static void nf_late_refusal(rmgui_native_t *native)
     rmgui_target_t t=record_begin(&nf_record,W,H);
     rmgui_draw_fill_rect_to(&t,(rmgui_rect_t){1,1,20,20},color);
     rmgui_draw_fill_rounded_to(&t,(rmgui_rect_t){3,4,21,19},9,color);
-    CHECK(rmgui_draw_glow_rounded_to(&t,(rmgui_rect_t){0,0,W,H},
-        (rmgui_rect_t){3,4,21,19},(rmgui_corner_radii_t){3,3,3,3},9,color,RMGUI_DRAW_MODE_OVER)==0);
+    rmgui_draw_fill_rect_to(&t,(rmgui_rect_t){-16777217,0,16777230,8},color);
     CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
     rmgui_native_prepare_desc_t frame={.width=W,.height=H};
     size_t draws=traced_draws,passes_before=traced_passes,writes=nf_buffer_writes;
@@ -334,7 +333,7 @@ static void nf_late_refusal(rmgui_native_t *native)
     CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
     nf_guard(0);
     rmgui_replay_status_t status=rmgui_native_status(native);
-    CHECK(status.opcode==RMGUI_CMD_GLOW_ROUNDED && status.command_index==2);
+    CHECK(status.opcode==RMGUI_CMD_RECT && status.command_index==2);
     CHECK(traced_draws==draws && traced_passes==passes_before && nf_buffer_writes==writes);
     CHECK(nf_record.stream.phase==2);
     puts("PASS native mixed-stream refusal before every upload/draw");
@@ -356,7 +355,7 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
-    CHECK(nf_pipeline_creates==17);
+    CHECK(nf_pipeline_creates==24);
     nf_matrix(native); nf_controls(native); nf_widget_scene(native); nf_transactions(native);
     nf_batch_contract(native); nf_late_refusal(native);
     nf_blend_variants(native);

@@ -64,6 +64,7 @@ RMGUI_SRCS = \
     rmgui/elements/chart_bars.c rmgui/elements/chart_flame.c \
     rmgui/elements/chart_heat.c
 RMGUI_SRCS += rmgui/core/draw_ellipse.c rmgui/gpu/target_native_geometry.c
+RMGUI_SRCS += rmgui/core/blur.c rmgui/gpu/target_native_effects.c
 
 RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
 RMGUI_SRCS += rmgui/gpu/gpu_mesh.c
@@ -98,6 +99,7 @@ RMGUI_SRCS += rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c \
 RMGUI_SRCS += rmgui/gpu/native_text.c rmgui/gpu/native_gradient.c
 RMGUI_SRCS += rmgui/gpu/native_image.c rmgui/gpu/native_sprites.c
 RMGUI_SRCS += rmgui/gpu/native_geometry.c
+RMGUI_SRCS += rmgui/gpu/native_effects.c rmgui/gpu/native_blur.c rmgui/gpu/native_layer.c
 endif
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
@@ -141,6 +143,7 @@ RMGUI_PUBLIC_HEADERS += rmgui/gpu/draw_target.h rmgui/gpu/target_font.h \
                         rmgui/gpu/target_composite.h rmgui/gpu/target_layer.h \
                         rmgui/gpu/target_scroll.h rmgui/gpu/target_effects.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/target_native_geometry.h
+RMGUI_PUBLIC_HEADERS += rmgui/gpu/target_native_effects.h
 RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh.h rmgui/mesh/mesh_paint.h
 RMGUI_PUBLIC_HEADERS += rmgui/mesh/mesh_large.h rmgui/mesh/mesh_large_paint.h
 
@@ -179,6 +182,7 @@ RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_resources.h
 ifeq ($(RMGUI_NATIVE_GPU),1)
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_internal.h rmgui/gpu/native_frame.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_image.h
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_effects.h rmgui/gpu/native_blur.h
 endif
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers

@@ -405,33 +405,28 @@ static void ng_invalid_strokes(void)
     }
 }
 
-static void ng_glow_refusal(rmgui_native_t *native)
+static void ng_late_precision_refusal(rmgui_native_t *native)
 {
-    static const int refused_blurs[]={9,64};
-    for (size_t i=0;i<sizeof refused_blurs/sizeof refused_blurs[0];++i) {
-        rmgui_target_t target=record_begin(&ng_record,W,H);
-        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,20,20},color);
-        CHECK(rmgui_draw_glow_rounded_to(&target,(rmgui_rect_t){0,0,W,H},
-            (rmgui_rect_t){15,12,33,29},(rmgui_corner_radii_t){2,9,13,5},
-            refused_blurs[i],color,RMGUI_DRAW_MODE_OVER)==0);
-        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
-        rmgui_native_stats_t before=rmgui_native_stats(native);
-        size_t draws=traced_draws, pass_count=traced_passes;
-        size_t writes=ng_buffer_writes, pipelines=ng_pipeline_creates;
-        ng_guard(1);
-        CHECK(rmgui_native_prepare(native,&ng_record.stream,
-            &(rmgui_native_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_REFUSED);
-        ng_guard(0);
-        rmgui_replay_status_t status=rmgui_native_status(native);
-        rmgui_native_stats_t after=rmgui_native_stats(native);
-        CHECK(status.opcode==RMGUI_CMD_GLOW_ROUNDED && status.command_index==1);
-        CHECK(!memcmp(&before,&after,sizeof before));
-        CHECK(traced_draws==draws && traced_passes==pass_count && ng_buffer_writes==writes);
-        CHECK(ng_pipeline_creates==pipelines && ng_record.stream.phase==2);
-        CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_STATE && traced_draws==draws);
-        printf("PASS native-geometry glow-refused blur=%d no-prefix-work\n",refused_blurs[i]);
-        sg_commit();
-    }
+    rmgui_target_t target=record_begin(&ng_record,W,H);
+    rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,20,20},color);
+    rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){-16777217,0,16777230,8},color);
+    CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    size_t draws=traced_draws,pass_count=traced_passes;
+    size_t writes=ng_buffer_writes,pipelines=ng_pipeline_creates;
+    ng_guard(1);
+    CHECK(rmgui_native_prepare(native,&ng_record.stream,
+        &(rmgui_native_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_REFUSED);
+    ng_guard(0);
+    rmgui_replay_status_t status=rmgui_native_status(native);
+    rmgui_native_stats_t after=rmgui_native_stats(native);
+    CHECK(status.opcode==RMGUI_CMD_RECT && status.command_index==1);
+    CHECK(!memcmp(&before,&after,sizeof before));
+    CHECK(traced_draws==draws && traced_passes==pass_count && ng_buffer_writes==writes);
+    CHECK(ng_pipeline_creates==pipelines && ng_record.stream.phase==2);
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_STATE && traced_draws==draws);
+    puts("PASS native-geometry late-precision-refusal no-prefix-work");
+    sg_commit();
 }
 
 static void ng_exact_ellipse_refusal(void)
@@ -530,7 +525,7 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
-    ng_matrix(native); ng_boundaries(native); ng_invalid_strokes(); ng_glow_refusal(native);
+    ng_matrix(native); ng_boundaries(native); ng_invalid_strokes(); ng_late_precision_refusal(native);
     ng_exact_ellipse_refusal();
     ng_cpu_ellipse_replay();
     ng_invalid_polygons(native);

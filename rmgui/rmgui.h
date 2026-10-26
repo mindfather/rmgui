@@ -102,6 +102,8 @@
 #include "target_layer.h"
 #include "target_scroll.h"
 #include "target_effects.h"
+#include "target_native_geometry.h"
+#include "target_native_effects.h"
 
 /* Optional GPU declarations require the host's Sokol types first. Defining
  * RMGUI_NATIVE_GPU to zero omits the native declarations from this umbrella. */

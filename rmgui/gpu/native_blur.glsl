@@ -137,6 +137,8 @@ out vec4 frag_color;
 vec4 surface_fetch(vec2 pixel,bool transparent_edge) {
     if (transparent_edge && (any(lessThan(pixel,vec2(0.0))) || any(greaterThanEqual(pixel,image_extent.zw))))
         return vec4(0.0);
+    if (attributes.x==3u && blur_frame_inside(pixel+source_rect.xy,
+        vec4(0.0,0.0,vec2(attributes.yz)),mapping_y.w)) return vec4(0.0);
     vec2 uv=clamp(pixel,vec2(0.5),image_extent.zw-vec2(0.5))/image_extent.xy;
     if (settings.x>0.0) uv.y=1.0-uv.y;
     vec4 color=textureLod(sampler2D(surface_image,surface_sampler),uv,0.0);
@@ -155,8 +157,8 @@ void main() {
     vec2 pixel=source_rect.xy+local*source_rect.zw/destination_rect.zw;
     vec2 shape_point=device_position;
     if (affine) {
-        shape_point=vec2(dot(mapping_x.xy,device_position)+mapping_x.z,
-            dot(mapping_y.xy,device_position)+mapping_y.z);
+        shape_point=vec2(dot(mapping_x.xy,local)+mapping_x.z,
+            dot(mapping_y.xy,local)+mapping_y.z);
         pixel=shape_point-source_rect.xy;
         if (any(lessThan(pixel,vec2(-0.5))) || any(greaterThan(pixel,source_rect.zw+vec2(0.5)))) discard;
     } else if (kind==2u) pixel=source_rect.xy+floor(floor(local)*source_rect.zw/destination_rect.zw)+vec2(0.5);
@@ -178,9 +180,6 @@ void main() {
             if (settings.y>0.0) mask_uv.y=1.0-mask_uv.y;
             coverage*=textureLod(sampler2D(surface_mask,mask_sampler),mask_uv,0.0).r;
         }
-    } else if (kind==3u) {
-        float distance=blur_distance(shape_point,vec4(0.0,0.0,vec2(attributes.yz)),vec4(mapping_y.w));
-        if (distance<=0.0) discard;
     } else if (kind==4u || kind==5u || kind==6u || kind==7u) {
         vec4 geometry=blur_geometry(device_position,mapping_x,mapping_y);
         bool frame=kind==5u || kind==7u;

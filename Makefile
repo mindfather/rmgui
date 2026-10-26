@@ -1182,6 +1182,7 @@ GPU_STORE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmg
 GPU_NATIVE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c rmgui/gpu/native_backend.c rmgui/gpu/native_geometry.c,$(RMGUI_SRCS))))
 GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(d)/obj/rmgui/gpu/native_text.o)
 GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native_gradient.c rmgui/gpu/native_image.c rmgui/gpu/native_sprites.c))
+GPU_NATIVE_OBJS += $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native_effects.c rmgui/gpu/native_blur.c rmgui/gpu/native_layer.c))
 GPU_NATIVE_CONFIG = $(addsuffix /native-gpu.config,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_BACKEND_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_backend.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_GRADIENT_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_gradient.o,$(GPU_PACKAGE_DIRS))
@@ -1226,9 +1227,11 @@ $(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): rmgui/gpu/native_resources.h \
 ifeq ($(RMGUI_NATIVE_GPU),1)
 $(GPU_NATIVE_OBJS): rmgui/gpu/native_gpu.h rmgui/gpu/native_internal.h
 $(GPU_NATIVE_OBJS): rmgui/gpu/native_frame.h
+$(GPU_NATIVE_OBJS): rmgui/gpu/native_effects.h rmgui/gpu/native_blur.h
 $(filter %/obj/rmgui/gpu/native_backend.o,$(GPU_NATIVE_OBJS)): \
     rmgui/gpu/native_programs_glsl410_300es.h rmgui/gpu/native_programs_glsl330.h
 $(filter %/obj/rmgui/gpu/native_gradient.o %/obj/rmgui/gpu/native_image.o %/obj/rmgui/gpu/native_geometry.o,$(GPU_NATIVE_OBJS)): rmgui/gpu/native_programs_glsl410_300es.h rmgui/gpu/native_programs_glsl330.h
+$(filter %/obj/rmgui/gpu/native_effects.o %/obj/rmgui/gpu/native_blur.o,$(GPU_NATIVE_OBJS)): rmgui/gpu/native_programs_glsl410_300es.h rmgui/gpu/native_programs_glsl330.h
 endif
 $(GPU_REPLAY_BACKEND_OBJS): private RMGUI_CFLAGS += \
     -DRMGUI_GPU_REPLAY_SHADER_HEADER=\"gpu_replay_glsl$(RMGUI_GPU_SHADER).h\" \
@@ -1549,6 +1552,28 @@ $(N)/test-native-mixed-gles3: tests/native_mixed.c tests/gpu_replay.c \
 check-native-mixed: native $(RMGUI_TEST_FONT) $(N)/test-native-mixed $(N)/test-native-mixed-gles3
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mixed
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mixed-gles3
+$(N)/test-native-blur-cpu: tests/native_blur_cpu.c $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -o $@ tests/native_blur_cpu.c $(N_LINK)
+
+$(N)/test-native-effects: tests/native_effects.c tests/gpu_replay.c tests/native_fixtures.c tests/native_metrics.c tests/native_controls.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effects.c tests/native_metrics.c tests/native_controls.c $(N_LINK) -lEGL -lGL -ldl
+
+$(N)/test-native-effects-gles3: tests/native_effects.c tests/gpu_replay.c tests/native_fixtures.c tests/native_metrics.c tests/native_controls.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC -DSOKOL_GLES3 -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effects.c tests/native_metrics.c tests/native_controls.c $(N_LINK) -lEGL -lGLESv2 -ldl
+
+$(N)/test-native-effect-fields: tests/native_effect_fields.c tests/gpu_replay.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effect_fields.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
+
+$(N)/test-native-effect-fields-gles3: tests/native_effect_fields.c tests/gpu_replay.c tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC -DSOKOL_GLES3 -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_effect_fields.c tests/native_metrics.c $(N_LINK) -lEGL -lGLESv2 -ldl
+
+check-native-effects: native $(N)/test-native-blur-cpu $(N)/test-native-effects $(N)/test-native-effects-gles3 $(N)/test-native-effect-fields $(N)/test-native-effect-fields-gles3
+	$(N)/test-native-blur-cpu
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-effects
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-effects-gles3
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-effect-fields
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-effect-fields-gles3
+
 else
 check-native-skeleton:
 	@echo 'check-native-skeleton requires RMGUI_NATIVE_GPU=1' >&2; exit 1
@@ -1560,10 +1585,13 @@ check-native-geometry:
 	@echo 'check-native-geometry requires RMGUI_NATIVE_GPU=1' >&2; exit 1
 check-native-mixed:
 	@echo 'check-native-mixed requires RMGUI_NATIVE_GPU=1' >&2; exit 1
+check-native-effects:
+	@echo 'check-native-effects requires RMGUI_NATIVE_GPU=1' >&2; exit 1
 endif
 
 .PHONY: check-native-skeleton check-native-frame check-native-geometry check-native-text check-native-images
 .PHONY: check-native-mixed
+.PHONY: check-native-effects
 $(filter %/obj/rmgui/gpu/gpu_replay_fx_destread.o,$(GPU_REPLAY_OBJS)): \
     rmgui/gpu/gpu_replay_fx_destread_shader.h
 

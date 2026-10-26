@@ -11,14 +11,15 @@
 enum { RMGUI_NATIVE_BLUR_ROWS=9 };
 enum { RMGUI_NATIVE_BLUR_EXACT, RMGUI_NATIVE_BLUR_CONVERT, RMGUI_NATIVE_BLUR_REDUCE,
     RMGUI_NATIVE_BLUR_SILHOUETTE, RMGUI_NATIVE_BLUR_GAUSSIAN };
-/* Common instance kinds. Affine p0=(m00,m01,tx,opacity),
- * p1=(m10,m11,ty,radius), uv=local source bounds. HOLLOW additionally uses
- * resource/parameter as silhouette width/height, with local origin zero.
+/* Common instance kinds. Affine maps device-position minus instance-rect origin:
+ * p0=(m00,m01,tx,opacity), p1=(m10,m11,ty,radius), uv=local source bounds.
+ * HOLLOW additionally uses resource/parameter as silhouette width/height, with local origin zero.
  * MASKED uses p0=rounded rect,p1=A8 mapping,resource=radius.
  * LEGACY_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii.
  * DISTANCE_GLOW/FRAME share those fields and resource=falloff support px.
- * FRAME clamped radii above 2048 refuse before work: its float pixel-row
- * ownership predicate requires exactly representable squared coordinates. */
+ * FRAME and HOLLOW clamped radii above 2048 refuse before work: their float
+ * pixel-row ownership requires exactly representable squared coordinates.
+ * HOLLOW clears source-grid fill taps after blur and before affine filtering. */
 enum { RMGUI_NATIVE_SURFACE_PLAIN, RMGUI_NATIVE_SURFACE_AFFINE,
     RMGUI_NATIVE_SURFACE_MASKED, RMGUI_NATIVE_SURFACE_HOLLOW,
     RMGUI_NATIVE_SURFACE_LEGACY_GLOW, RMGUI_NATIVE_SURFACE_LEGACY_FRAME,

@@ -142,7 +142,7 @@ static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
             if (colors[i].a) {
                 v.tint=effects_color(colors[i]);
                 rmgui_replay_result_t result=effects_append(c,&v,bounds,source,mask,
-                    RMGUI_NATIVE_BLEND_OVER,RMGUI_NATIVE_LINEAR);
+                    RMGUI_NATIVE_BLEND_OVER,RMGUI_NATIVE_NEAREST);
                 if (result!=RMGUI_REPLAY_OK) return result;
             }
             v.p0[0]=-v.p0[0]; v.p0[1]=-v.p0[1];

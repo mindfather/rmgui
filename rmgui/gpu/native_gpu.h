@@ -25,9 +25,9 @@ typedef struct {
  * Pool lists are borrowed only during create; no frame-time growth occurs.
  * Native image paint additionally reserves one RGBA16F premultiplied mip chain
  * per image-pool slot, a parameter texture and bounded upload scratch. Nearest
- * copy retains the original straight RGBA8 bytes. Source-image COMPOSITE is
- * supported; isolated-child COMPOSITE and external-image filtering beyond 2x
- * reduction explicitly refuse before GPU work. */
+ * copy retains the original straight RGBA8 bytes. Isolated children use pooled
+ * transparent premultiplied RGBA8 targets; external reductions and effects
+ * reserve bounded surface-pool slots before submitting any GPU work. */
 typedef struct {
     rmgui_replay_desc_t storage;
     size_t vertices, indices, parameters, runs, passes, dependencies;

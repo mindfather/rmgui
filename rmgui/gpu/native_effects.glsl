@@ -28,10 +28,10 @@ layout(binding=1) uniform native_effects_fragment_params {
     vec4 mask_extent;
     vec4 orientation;
 };
-layout(binding=0) uniform texture2D source_image;
-layout(binding=1) uniform texture2D mask_image;
-layout(binding=0) uniform sampler source_sampler;
-layout(binding=1) uniform sampler mask_sampler;
+layout(binding=0) uniform texture2D effects_source_image;
+layout(binding=1) uniform texture2D effects_mask_image;
+layout(binding=0) uniform sampler effects_source_sampler;
+layout(binding=1) uniform sampler effects_mask_sampler;
 in vec2 local_position;
 flat in vec4 mask_mapping;
 flat in vec4 tint;
@@ -45,7 +45,7 @@ float coverage(vec2 pixel, bool nearest) {
     pixel=clamp(pixel,vec2(0.5),mask_extent.zw-vec2(0.5));
     vec2 uv=pixel/mask_extent.xy;
     if (orientation.y>0.0) uv.y=1.0-uv.y;
-    return textureLod(sampler2D(mask_image,mask_sampler),uv,0.0).r;
+    return textureLod(sampler2D(effects_mask_image,effects_mask_sampler),uv,0.0).r;
 }
 void main() {
     uint kind=flags&255u;
@@ -55,13 +55,13 @@ void main() {
         vec2 pixel=mod(argument0.xy+floor(local_position),source_extent.zw)+vec2(0.5);
         vec2 uv=pixel/source_extent.xy;
         if (orientation.x>0.0) uv.y=1.0-uv.y;
-        color=textureLod(sampler2D(source_image,source_sampler),uv,0.0);
+        color=textureLod(sampler2D(effects_source_image,effects_source_sampler),uv,0.0);
         if (argument1.x>0.0)
             color*=coverage(mask_mapping.xy+floor(local_position)*mask_mapping.zw,true);
     } else if (kind==1u) {
-        vec2 pixel=mask_mapping.xy+local_position*mask_mapping.zw;
-        float here=coverage(pixel,false);
-        float other=coverage(pixel+argument0.xy,false);
+        vec2 pixel=mask_mapping.xy+floor(local_position)*mask_mapping.zw;
+        float here=coverage(pixel,true);
+        float other=coverage(pixel+argument0.xy,true);
         color.a*=max(here-other,0.0);
     } else if (kind==3u) {
         vec2 span=argument0.zw-argument0.xy;

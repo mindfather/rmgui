@@ -121,7 +121,7 @@ static rmgui_replay_result_t encode_scope(rmgui_native_t *g,
         if (result!=RMGUI_REPLAY_OK) return result;
     }
     int root=target==rmgui__native_root_target(g) && scope==0;
-    rmgui_rect_t region=scope==0 ? g->damage :
+    rmgui_rect_t region=scope==0 && target==RMGUI_GPU_SLOT_INVALID ? g->damage :
         (rmgui_rect_t){0,0,stream->width,stream->height};
     rmgui__native_scope_enter(g,target,scope,stream->width,stream->height,region,
         target==RMGUI_GPU_SLOT_INVALID || (root && g->frame.initial_view.id));
@@ -216,7 +216,12 @@ rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=view.attachment,
             .action.colors[0]={.load_action=pass->load ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
                 .store_action=SG_STOREACTION_STORE,.clear_value={0,0,0,0}}});
-        if (pass->dependency_count) rmgui__native_blur_program_draw(g,pass);
+        if (pass->dependency_count) {
+            sg_apply_viewport(0,0,pass->width,pass->height,true);
+            sg_apply_scissor_rect(pass->region.x,pass->region.y,pass->region.w,pass->region.h,true);
+            ++g->pending_stats.scissor_changes;
+            rmgui__native_blur_program_draw(g,pass);
+        }
         else rmgui__native_backend_draw(g,pass);
         sg_end_pass();
         g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
