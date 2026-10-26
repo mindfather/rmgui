@@ -355,14 +355,14 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
-    CHECK(nf_pipeline_creates==8);
+    CHECK(nf_pipeline_creates==13);
     nf_matrix(native); nf_controls(native); nf_widget_scene(native); nf_transactions(native);
     nf_batch_contract(native); nf_late_refusal(native);
     nf_blend_variants(native);
     nf_boundaries(native);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
-    printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=8 metric-failures=%zu\n",
+    printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=13 metric-failures=%zu\n",
         nf_metric_failures ? "FAIL" : "PASS",nf_frames,nf_total_instances,nf_total_draws,nf_frames,nf_metric_failures);
     sg_shutdown(); context_close();
     return nf_metric_failures ? 1 : 0;

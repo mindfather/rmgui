@@ -101,8 +101,13 @@ static void synthetic(void)
     compare_case("hardware-translucent-over-limit",NATIVE_HLINE,ia,ib,&m,0);
     b[1]=0;
     compare_case("hardware-row-never-relaxes-replace",NATIVE_REPLACE,ia,ib,&m,0);
+    compare_case("hardware-nine-at-limit",NATIVE_NINE,ia,ib,&m,1);
+    compare_case("hardware-tile-at-limit",NATIVE_TILE,ia,ib,&m,1);
+    compare_case("hardware-row-never-relaxes-blit",NATIVE_BLIT,ia,ib,&m,0);
     m.hardware_translucent=0;
     compare_case("opaque-source-retains-frozen-row",NATIVE_HLINE,ia,ib,&m,0);
+    compare_case("opaque-nine-retains-strict-row",NATIVE_NINE,ia,ib,&m,0);
+    compare_case("opaque-tile-retains-strict-row",NATIVE_TILE,ia,ib,&m,0);
     b[0]=3; m.hardware_translucent=1;
     compare_case("hardware-translucent-max-plus-one",NATIVE_RECT,ia,ib,&m,0);
     m.hardware_translucent=0;

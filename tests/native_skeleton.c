@@ -109,7 +109,9 @@ static void refusal_matrix(rmgui_native_t *native)
         if (op<=RMGUI_CMD_ROUNDED || op==RMGUI_CMD_INVERT || op==RMGUI_CMD_GLYPH ||
             op==RMGUI_CMD_VGRAD || op==RMGUI_CMD_GRADIENT_LINEAR ||
             op==RMGUI_CMD_GRADIENT_RADIAL || op==RMGUI_CMD_BACKDROP_RADIAL ||
-            op==RMGUI_CMD_BACKDROP_NOISE) {
+            op==RMGUI_CMD_BACKDROP_NOISE ||
+            (op>=RMGUI_CMD_BLIT && op<=RMGUI_CMD_TILE) || op==RMGUI_CMD_COMPOSITE ||
+            op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE) {
             CHECK(result_code==RMGUI_REPLAY_OK && status.result==result_code);
             CHECK(traced_draws==draws && traced_passes==passes_before);
             rmgui_native_cancel(native);

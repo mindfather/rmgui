@@ -41,7 +41,7 @@
   const hardwareTranslucent = Object.freeze({interior_max: 2, interior_mae: .50});
   function hardwareBlendClass(op) {
     return classes[op].policy === 'OVER' ||
-      ['PIXEL', 'HLINE', 'VLINE', 'OUTLINE', 'ROUNDED'].includes(classes[op].name);
+      ['PIXEL', 'HLINE', 'VLINE', 'OUTLINE', 'ROUNDED', 'NINE', 'TILE'].includes(classes[op].name);
   }
   const numericFields = [
     'max_error', 'mae', 'filtered_mae', 'filtered_alpha_mae', 'interior_max',

@@ -1,4 +1,5 @@
 #include "native_frame.h"
+#include "native_image.h"
 #include <stddef.h>
 #include <stdlib.h>
 #include "native_programs_glsl410_300es.h"
@@ -47,6 +48,7 @@ rmgui_replay_result_t rmgui__native_backend_create(rmgui_native_t *g)
     native_backend_t *b=calloc(1,sizeof *b);
     if (!b) return RMGUI_REPLAY_BACKEND;
     g->backend_state=b;
+    rmgui_replay_result_t paint=rmgui__native_paint_program_create(g); if (paint!=RMGUI_REPLAY_OK) return paint;
     const sg_shader_desc *reflection=rmgui_native410_cheap_shader_desc(sg_query_backend());
     if (!reflection) return RMGUI_REPLAY_BACKEND;
     sg_shader_desc shader=*reflection;
@@ -76,6 +78,7 @@ void rmgui__native_backend_release(rmgui_native_t *g)
     native_backend_t *b=g->backend_state;
     if (!b) return;
     rmgui__native_field_program_release(g);
+    rmgui__native_paint_program_release(g);
     for (unsigned i=0;i<5;++i) if (b->pipelines[i].id) sg_destroy_pipeline(b->pipelines[i]);
     if (b->atlas_sampler.id) sg_destroy_sampler(b->atlas_sampler);
     if (b->corners.id) sg_destroy_buffer(b->corners);
@@ -93,7 +96,7 @@ rmgui_replay_result_t rmgui__native_backend_upload(rmgui_native_t *g)
         g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
     }
     g->pending_stats.instance_upload_bytes=bytes;
-    return RMGUI_REPLAY_OK;
+    return rmgui__native_paint_program_upload(g);
 }
 
 void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *pass)
@@ -112,6 +115,7 @@ void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *p
     for (size_t i=pass->first_run;i<pass->first_run+pass->run_count;++i) {
         const rmgui__native_run_t *run=&g->writer.runs[i];
         if (run->key.program==RMGUI_NATIVE_PROGRAM_FIELD) { rmgui__native_field_program_draw(g,pass,run); pipeline=-1; continue; }
+        if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT) { rmgui__native_paint_program_draw(g,pass,run); pipeline=-1; continue; }
         if (pipeline!=(int)run->key.blend) {
             pipeline=(int)run->key.blend;
             sg_apply_pipeline(b->pipelines[pipeline]);

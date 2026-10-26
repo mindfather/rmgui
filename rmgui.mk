@@ -94,8 +94,8 @@ endif
 ifeq ($(RMGUI_NATIVE_GPU),1)
 RMGUI_SRCS += rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c \
               rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c rmgui/gpu/native_backend.c
-RMGUI_SRCS += rmgui/gpu/native_text.c
-RMGUI_SRCS += rmgui/gpu/native_gradient.c
+RMGUI_SRCS += rmgui/gpu/native_text.c rmgui/gpu/native_gradient.c
+RMGUI_SRCS += rmgui/gpu/native_image.c rmgui/gpu/native_sprites.c
 endif
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
@@ -175,6 +175,7 @@ RMGUI_PRIVATE_HEADERS += rmgui/mesh/mesh_render.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_resources.h
 ifeq ($(RMGUI_NATIVE_GPU),1)
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_internal.h rmgui/gpu/native_frame.h
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_image.h
 endif
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers

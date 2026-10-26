@@ -74,7 +74,7 @@ static inline int native_hardware_blend_class(native_class op)
 {
     return native_tolerances[op].policy==NATIVE_OVER || op==NATIVE_PIXEL ||
         op==NATIVE_HLINE || op==NATIVE_VLINE || op==NATIVE_OUTLINE ||
-        op==NATIVE_ROUNDED;
+        op==NATIVE_ROUNDED || op==NATIVE_NINE || op==NATIVE_TILE;
 }
 #undef NATIVE_ROW
 #undef NATIVE_LIMIT_EXACT

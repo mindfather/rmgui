@@ -397,11 +397,11 @@ static void resource_stats(rmgui_native_t *g)
     s->glyph_hits=store.glyph_hits; s->glyph_misses=store.glyph_misses;
     s->image_hits=store.resident_hits; s->image_misses=store.resident_misses;
     s->glyph_upload_bytes=store.glyph_upload_bytes;
-    s->image_upload_bytes=store.image_upload_bytes;
+    s->image_upload_bytes+=store.image_upload_bytes;
     s->staging_upload_bytes+=store.upload_bytes;
     s->pool_slots=store.image_slots+store.mask_slots+store.surface_slots;
     s->pool_slots_used=store.used_slots;
-    s->gpu_bytes[0]=store.atlas_bytes; s->gpu_bytes[1]=store.image_bytes;
+    s->gpu_bytes[0]=store.atlas_bytes; s->gpu_bytes[1]+=store.image_bytes;
     s->gpu_bytes[2]=store.mask_bytes; s->gpu_bytes[5]=store.surface_bytes;
     s->gpu_bytes[7]+=store.staging_bytes+
         g->desc.storage.instances*sizeof(rmgui__native_instance_t)+
