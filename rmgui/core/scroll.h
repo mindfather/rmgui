@@ -105,6 +105,10 @@ void rmgui_scroll_paint(rmgui_fb_t *fb, const rmgui_scroll_t *self, rmgui_rect_t
  * arrow, including its glyph. ARROW_UP/DOWN/LEFT/RIGHT optionally overlay
  * direction glyphs, selected by axis and decrement/increment. Procedural
  * ink is drawn only when neither the full-arrow nor glyph skin is present.
+ * Horizontal tracks/thumbs prefer TRACK_HORIZONTAL/THUMB_HORIZONTAL at the
+ * exact normalized state and nearest tier; absent art falls back to TRACK/
+ * THUMB. Directional declarations contain native horizontal source art:
+ * sampling, physical insets and record/replay semantics remain unchanged.
  * NULL required pointers paint nothing. */
 void rmgui_scroll_paint_styled(rmgui_fb_t *fb, const rmgui_scroll_t *self,
                               rmgui_rect_t clip,

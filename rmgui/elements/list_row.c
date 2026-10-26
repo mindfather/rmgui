@@ -7,7 +7,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
-#include "skin.h"
+#include "skin_internal.h"
 
 int rmgui_list_row_init(rmgui_list_row_t *self, size_t count, size_t selected)
 {
@@ -56,7 +56,9 @@ void rmgui_list_row_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
     if (label != NULL)
         rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
                             rect.y + rs->padding_y, label, strlen(label),
-                            rs->font_px, rs->text);
+                            rs->font_px, rmgui__skin_label_ink(rs,
+                                RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_PART_FACE,
+                                rs->states));
 }
 
 void rmgui_list_row_paint(rmgui_fb_t *fb, rmgui_font_t *font,

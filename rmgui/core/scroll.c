@@ -452,6 +452,14 @@ static int skin(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                  rmgui_skin_part_t part, rmgui_style_states_t states,
                  rmgui_rect_t rect, rmgui_rect_t clip)
 {
+    if (rect.w > 0 && rect.h > 0 &&
+        (part == RMGUI_SKIN_PART_THUMB_HORIZONTAL ||
+         part == RMGUI_SKIN_PART_TRACK_HORIZONTAL)) {
+        if (rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_SCROLLBAR, part, states,
+            rect, clip, rs->skin_origin_x, rs->skin_origin_y)) return 1;
+        part = part == RMGUI_SKIN_PART_THUMB_HORIZONTAL ?
+            RMGUI_SKIN_PART_THUMB : RMGUI_SKIN_PART_TRACK;
+    }
     return rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_SCROLLBAR, part, states, rect, clip,
                                rs->skin_origin_x, rs->skin_origin_y);
 }
@@ -524,7 +532,8 @@ static void paint_bar(rmgui_target_t *fb, const rmgui_scroll_t *self,
     int i, count, spacing, total;
     if (bar->track.w <= 0 || bar->track.h <= 0) return;
     states = part_states(self, bar, axis, RMGUI_SCROLL_PART_TRACK_BEFORE, rs);
-    if (!skin(fb, rs, RMGUI_SKIN_PART_TRACK, states, bar->track, clip)) {
+    if (!skin(fb, rs, horizontal ? RMGUI_SKIN_PART_TRACK_HORIZONTAL :
+              RMGUI_SKIN_PART_TRACK, states, bar->track, clip)) {
         rmgui__paint_rule_to(fb, bar->track.x, bar->track.y, bar->track.w, bar->track.h, clip, rs->background);
         rmgui__paint_outline_to(fb, bar->track, clip, rs->border);
     }
@@ -532,7 +541,8 @@ static void paint_bar(rmgui_target_t *fb, const rmgui_scroll_t *self,
     thumb = !legacy && (states & RMGUI_STYLE_STATE_DISABLED) ? rs->thumb_disabled :
         states & RMGUI_STYLE_STATE_PRESSED ? rs->thumb_pressed :
         states & RMGUI_STYLE_STATE_HOVER ? rs->thumb_hover : rs->thumb;
-    if (!skin(fb, rs, RMGUI_SKIN_PART_THUMB, states, bar->thumb, clip)) {
+    if (!skin(fb, rs, horizontal ? RMGUI_SKIN_PART_THUMB_HORIZONTAL :
+              RMGUI_SKIN_PART_THUMB, states, bar->thumb, clip)) {
         ink.x += horizontal ? 1 : 2;
         ink.y += horizontal ? 2 : 1;
         ink.w -= horizontal ? 2 : 4;

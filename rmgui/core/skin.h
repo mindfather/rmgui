@@ -42,7 +42,10 @@ typedef enum {
      * TAB/TRACK the whole strip, and TAB/FACE a rounded single tab. */
     RMGUI_SKIN_PART_TAB_SEGMENT_FIRST = 27,
     RMGUI_SKIN_PART_TAB_SEGMENT_LAST = 28,
-    RMGUI_SKIN_PART_COUNT = 29
+    /** SCROLLBAR-only axis-specific art; absent entries use THUMB/TRACK. */
+    RMGUI_SKIN_PART_THUMB_HORIZONTAL = 29,
+    RMGUI_SKIN_PART_TRACK_HORIZONTAL = 30,
+    RMGUI_SKIN_PART_COUNT = 31
 } rmgui_skin_part_t;
 /* Nine-patch uses physical source insets; tile repeats the full source. */
 typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;
@@ -129,14 +132,18 @@ int rmgui_style_resolve_with_skins(const rmgui_style_snapshot_t *snapshot,
 int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states);
-/* Paint exact normalized target/part/state with nearest permitted tier. Never
- * inherit another state/part. Return 1 for present skin (even transparent),
- * 0 for no match, NULL inputs or empty dst/clip. Origin is absolute device px;
- * no allocation or procedural fallback is performed. WINDOW/TOOLBAR and
- * WINDOW/STATUS paint host-arranged chrome bands through this same entry
- * point: use a shared chrome dst/origin and the individual band's clip to
- * keep gradients and tiled texture phase continuous. No window geometry or
- * client BODY is changed by painting a band. */
+/* Paint the normalized target/part/state with nearest permitted tier. State
+ * priority is DISABLED, PRESSED, HOVER, SELECTED, FOCUSED, DEFAULT; INACTIVE
+ * is independent. Never inherit another state/part. When SELECTED and FOCUSED
+ * are both set without DISABLED, paint the winning state first, then the
+ * matching FOCUSED nine-patch's scaled border bands (not its center). Focus
+ * tiles and zero-width border bands contribute nothing. No focused entry
+ * means no overlay. Insets define the authored focus halo's extent.
+ * Return 1 for present base skin (even transparent), 0 for no match, NULL
+ * inputs or empty dst/clip. Origin is absolute device px; no allocation or
+ * procedural fallback is performed. WINDOW/TOOLBAR and WINDOW/STATUS use
+ * shared chrome dst/origin and individual band clips to keep material phase
+ * continuous; painting a band changes neither geometry nor client BODY. */
 int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
