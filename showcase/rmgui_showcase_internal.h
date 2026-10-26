@@ -958,6 +958,14 @@ void settings_choice_paint(rmgui_target_t *target, int prepare, const node_role_
  * lift of every window a title drag holds or let go by dt_ms of the
  * showcase clock (1 while one moves, else 0). */
 int  desktop_build(int readout_parent, int desktop_parent);
+/* Prepare period desktop art after layout, before any painting or borrowing. */
+int desktop_prepare(void);
+/* Release desktop-local state and art outside a frame. Repeatable. */
+void desktop_reset(void);
+/* Nonzero only for active Tiger/Vista TASKBAR shells, never the WINDOW exhibit. */
+int desktop_period_active(void);
+/* Desktop client painters accept partial damage clips in period shells. */
+int desktop_clip_safe(size_t index);
 void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
 void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip);
 int  desktop_event(size_t index, const rmgui_input_t *in);
@@ -1039,6 +1047,13 @@ int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
             rmgui_style_resolved_t *out);
 /* Apply the selected caption arrangement and skinned inactive-window state. */
 void showcase_window_style(rmgui_style_resolved_t *rs);
+/* Active-skin geometry shared by ordinary showcase window consumers. */
+int showcase_window_arrange(const rmgui_style_resolved_t *style, rmgui_rect_t frame,
+                            int title_width, unsigned flags, int maximized,
+                            rmgui_window_frame_window_t *out);
+/* Minimum size under the identical active-skin geometry. Invalid input yields zero. */
+rmgui_size_t showcase_window_measure(const rmgui_style_resolved_t *style,
+                                     int title_width, rmgui_size_t content, unsigned flags);
 /* Effective default/installed scrollbar metrics; explicit exhibit styles pass through. */
 const rmgui_style_snapshot_t *showcase_scroll_style(const rmgui_style_snapshot_t *style);
 /* Paint host-owned chrome through the installed binding; 0 keeps the
@@ -1173,6 +1188,8 @@ extern const showcase_skin_descriptor_t SHOWCASE_SKINS[6];
  * the prior skin/style/art and reports a diagnostic. No host OS effects. */
 int settings_select_skin(int skin);
 int install_skin(int skin);
+/* Atomically publish skin declarations, material art and the validated style. */
+int skins_select_candidate(int skin, const rmgui_style_snapshot_t *candidate);
 int skins_import_selection(void);
 void skins_shutdown(void);
 /* The frame's bounded skin cache scope; restore the returned scope afterward. */
@@ -1357,6 +1374,8 @@ void damage_full(void);
 rmgui_rect_t node_clip(size_t index);
 void paint_frame(const rmgui_style_snapshot_t *style);
 void paint_whole(const rmgui_style_snapshot_t *style);
+/* Add a device-pixel repaint region without requesting a whole-sheet repaint. */
+void damage_rect(rmgui_rect_t rect);
 void paint_pattern(void);
 /* Record the arranged full frame without sealing or committing. Requires a
  * ready host and an open record target matching its framebuffer dimensions. */

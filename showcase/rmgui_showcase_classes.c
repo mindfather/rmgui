@@ -791,8 +791,7 @@ static int declare_live(rmgui_style_class_t class_id,
         live->text = WINDOW_TITLE;
         live->preferred_h =
             ex.window_minimized
-                ? SHOW(rmgui_window_frame_measure)(rs, title_w, none,
-                                                   FRAME_FLAGS_STANDARD).h +
+                ? showcase_window_measure(rs, title_w, none, FRAME_FLAGS_STANDARD).h +
                       dpx(8)
                 : dpx(FRAME_CELL_H);
         live->min_w = dpx(240);
@@ -1589,7 +1588,25 @@ void class_paint_specimen(rmgui_target_t *target, int prepare, int slot, const r
         paint_live_menu(target, prepare, node, rs, r);
         break;
     case RMGUI_STYLE_CLASS_TAB:
-        ((void)SHOW(rmgui_tab_paint), showcase_rmgui_tab_paint)(target, prepare, &g.font, rs, r, node->clip, text);
+        if (purpose == SPEC_PANEL_TAB) {
+            size_t item = (size_t)g.specimen_meta[slot].index;
+            if (showcase_tabs_segmented(rs) && item == g.panel_tabs.first_visible) {
+                rmgui_rect_t strip = node_rect(ex.panel_strip_node);
+                rmgui_rect_t parts[PANEL_TABS];
+                part_rects(ROLE_SPECIMEN, SPEC_PANEL_TAB, parts, PANEL_TABS);
+                strip.x = parts[0].x;
+                strip.w = parts[PANEL_TABS - 1].x + parts[PANEL_TABS - 1].w - strip.x;
+                showcase_rmgui_tab_paint_shelf(target, prepare, rs, strip,
+                    rmgui_rect_intersect(strip, g.paint_damage), (rmgui_rect_t){0,0,0,0});
+            }
+            showcase_rmgui_tab_paint_segment(target, prepare, &g.font, rs, r, node->clip, text,
+                showcase_tab_segment(&g.panel_tabs, item));
+        } else if (g.skin != 0) {
+            showcase_rmgui_tab_paint_segment(target, prepare, &g.font, rs, r, node->clip, text,
+                (rmgui_tab_segment_t)SHOW(RMGUI_TAB_SEGMENT_SINGLE));
+        } else {
+            ((void)SHOW(rmgui_tab_paint), showcase_rmgui_tab_paint)(target, prepare, &g.font, rs, r, node->clip, text);
+        }
         break;
     case RMGUI_STYLE_CLASS_CHART:
         chart_specimen_paint(target, prepare, fb, rs, r, node->clip);
@@ -1650,6 +1667,8 @@ void class_paint_panel(rmgui_target_t *target, int prepare, const rmgui_layout_s
                      strlen(line), rs.font_px, style->colors.text_muted);
     if (strip.w <= 0 ||
         resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &tab) != 0)
+        return;
+    if (showcase_tabs_segmented(&tab))
         return;
     part_rects(ROLE_SPECIMEN, SPEC_PANEL_TAB, parts, PANEL_TABS);
     ((void)SHOW(rmgui_tab_paint_shelf), showcase_rmgui_tab_paint_shelf)(target, prepare, &tab, strip, rmgui_rect_intersect(strip, g.paint_damage),

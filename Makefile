@@ -205,7 +205,9 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_backdrops.c showcase/rmgui_showcase_page_target.c \
     showcase/rmgui_showcase_page_charts.c \
     showcase/rmgui_showcase_page_progress.c showcase/rmgui_showcase_page_skins.c \
-    showcase/rmgui_showcase_skins.c \
+    showcase/rmgui_showcase_skins.c showcase/rmgui_showcase_desktop_art.c \
+    showcase/rmgui_showcase_chrome.c showcase/rmgui_showcase_desktop_tiger.c \
+    showcase/rmgui_showcase_desktop_vista.c \
     showcase/rmgui_showcase_skin_bevel_classic.c \
     showcase/rmgui_showcase_skin_flat_hairline.c \
     showcase/rmgui_showcase_skin_pixel_retro.c \

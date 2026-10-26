@@ -11,6 +11,7 @@
  */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_skins.h"
+#include "rmgui_showcase_chrome.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -301,8 +302,9 @@ static int sk_layout_column(int w)
     sk_geo.title_w = rmgui_font_measure(&g.font, SK_TITLE, strlen(SK_TITLE), rs.font_px);
     sk_geo.stage = (rmgui_rect_t){0, lh + gap, w, 0};
     sk_geo.frame = (rmgui_rect_t){pad, sk_geo.stage.y + pad, w - 2 * pad, dpx(400)};
-    if (rmgui_window_frame_arrange(&rs, sk_geo.frame, sk_geo.title_w, SK_FRAME_FLAGS, 0,
-                                   &win) != 0)
+    if (showcase_chrome_arrange(&rs,
+            &(showcase_chrome_spec_t){SHOWCASE_CHROME_LEGACY, g.scale_percent, 0, 0, 0},
+            sk_geo.frame, sk_geo.title_w, SK_FRAME_FLAGS, 0, &win, NULL) != 0)
         return -1;
     cx = win.content.x + pad;
     cy = win.content.y + pad;
@@ -358,8 +360,9 @@ static int sk_layout_column(int w)
     y += m.bar_h;
 
     content_h = y + pad - win.content.y;
-    chrome = rmgui_window_frame_measure(&rs, sk_geo.title_w, (rmgui_size_t){1, content_h},
-                                        SK_FRAME_FLAGS);
+    chrome = showcase_chrome_measure(&rs,
+        &(showcase_chrome_spec_t){SHOWCASE_CHROME_LEGACY, g.scale_percent, 0, 0, 0},
+        sk_geo.title_w, (rmgui_size_t){1, content_h}, SK_FRAME_FLAGS);
     if (chrome.h <= 0)
         return -1;
     sk_geo.frame.h = chrome.h;
@@ -435,8 +438,9 @@ static void sk_paint_window(rmgui_target_t *target, int prepare, int skinned, rm
     memset(&win, 0, sizeof win);
     memset(&self, 0, sizeof self);
     if (sk_resolve(skinned, RMGUI_STYLE_CLASS_WINDOW, 0, g.scale_percent, &rs) != 0 ||
-        rmgui_window_frame_arrange(&rs, sk_at(sk_geo.frame), sk_geo.title_w, SK_FRAME_FLAGS,
-                                   0, &win) != 0)
+        showcase_chrome_arrange(&rs,
+            &(showcase_chrome_spec_t){SHOWCASE_CHROME_LEGACY, g.scale_percent, 0, 0, 0},
+            sk_at(sk_geo.frame), sk_geo.title_w, SK_FRAME_FLAGS, 0, &win, NULL) != 0)
         return;
     fill.a = 255;
     showcase_rmgui_fb_fill_rect(target, prepare, rmgui_rect_intersect(win.frame, clip), fill);
@@ -505,10 +509,17 @@ static void sk_paint_tabs(rmgui_target_t *target, int prepare, int skinned, rmgu
     } else if (sk_resolve(0, RMGUI_STYLE_CLASS_TEXT_FIELD, 0, g.scale_percent, &rs) == 0) {
         showcase_rmgui_paint_box_clipped(target, prepare, panel, clip, &rs);
     }
+    if (sk_resolve(skinned, RMGUI_STYLE_CLASS_TAB, 0, g.scale_percent, &rs) == 0 &&
+        showcase_tabs_segmented(&rs)) {
+        rmgui_rect_t bar = sk_at(sk_geo.tabs);
+        bar.w = sk_geo.tab[SK_TABS - 1].x + sk_geo.tab[SK_TABS - 1].w - sk_geo.tabs.x;
+        showcase_rmgui_tab_paint_shelf(target, prepare, &rs, bar, clip, sk_at(sk_geo.tab[1]));
+    }
     for (i = 0; i < SK_TABS; ++i)
         if (sk_resolve(skinned, RMGUI_STYLE_CLASS_TAB, states[i], g.scale_percent, &rs) == 0)
-            showcase_rmgui_tab_paint(target, prepare, &g.font, &rs, sk_at(sk_geo.tab[i]), clip,
-                            SK_TAB_LABELS[i]);
+            showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, sk_at(sk_geo.tab[i]), clip,
+                SK_TAB_LABELS[i], i == 0 ? RMGUI_TAB_SEGMENT_FIRST :
+                i + 1 == SK_TABS ? RMGUI_TAB_SEGMENT_LAST : RMGUI_TAB_SEGMENT_MIDDLE);
     if (!skinned && sk_resolve(0, RMGUI_STYLE_CLASS_TAB, 0, g.scale_percent, &rs) == 0)
         showcase_rmgui_tab_paint_shelf(target, prepare, &rs, sk_at(sk_geo.tabs), clip, sk_at(sk_geo.tab[1]));
 }

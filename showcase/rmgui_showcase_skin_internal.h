@@ -53,6 +53,12 @@ int skins_prepare_candidate(const rmgui_style_snapshot_t *candidate,
 /* Read-only published art key for skin, or NULL when no sheet is installed.
  * Borrow ends at successful candidate/skin installation or shutdown. */
 const sk_art_context_t *skins_art_context(int skin);
+/* Atomically install built-in declarations and their candidate scheme.
+ * Success publishes the style and skin; failure preserves both. */
+int skins_select_candidate(int skin, const rmgui_style_snapshot_t *candidate);
+/* Bake the existing settled Earth mesh into a contained square atlas cell.
+ * Cold preparation may allocate mesh scratch; paint never calls this. */
+int taskbar_globe_bake(rmgui_fb_t *destination, rmgui_rect_t rect);
 
 typedef struct {
     uint8_t width, height, radius, border, thumb, caption, tile;

@@ -21,12 +21,14 @@ typedef struct {
 
 /* Read-only active-skin mapping; does not inspect WINDOW's local demo state. */
 showcase_chrome_kind_t showcase_chrome_active(void);
-/* Adapt an already-arranged window, recomputing control faces/group, title
- * free interval/label, drag exclusion and minimum width as one transaction.
+/* Adapt an already-arranged window, recomputing frame/title/content bands,
+ * control faces/group, title free interval/label, drag exclusion and minimum
+ * size as one transaction. Labels elide inside the available title interval.
  * Vista uses top-attached close 42x18, minimize/maximize 24x18 logical px,
  * right inset 6, gap 0; absent controls close gaps and restore retains its slot.
  * Tiger uses 14 px lights, 7 px inset/gaps, 23 px title and centred title/proxy
- * unit after reservations. CARD geometry remains unchanged. Returns 0, or -1
+ * unit after reservations. Side/bottom borders are Tiger 5/Vista 6 logical px;
+ * Vista title is 24 px. CARD geometry remains unchanged. Returns 0, or -1
  * for invalid/nonfitting/overflow geometry, leaving out/proxy unchanged.
  * out may alias arranged. All consumers must use out, never the old geometry. */
 int showcase_chrome_reflow(const showcase_chrome_spec_t *spec,

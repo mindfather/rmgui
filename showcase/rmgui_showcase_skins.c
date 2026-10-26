@@ -1,6 +1,7 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_skins.h"
 #include "rmgui_showcase_skin_internal.h"
+#include "rmgui_showcase_desktop_art.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -838,6 +839,50 @@ _Static_assert(SK_GLOBAL_COUNT == sizeof SHOWCASE_SKINS / sizeof SHOWCASE_SKINS[
 static rmgui_fb_t global_sheets[SK_GLOBAL_COUNT - 1];
 static rmgui_skin_cache_t *sprite_cache;
 static size_t sprite_capacity;
+static sk_art_context_t global_contexts[SK_GLOBAL_COUNT - 1];
+static const sk_art_context_t *building_context;
+
+const sk_art_context_t *sk_art_context_current(void)
+{
+    return building_context;
+}
+
+const sk_art_context_t *skins_art_context(int skin)
+{
+    return skin > 0 && skin < SK_GLOBAL_COUNT && global_sheets[skin - 1].pixels ?
+        &global_contexts[skin - 1] : NULL;
+}
+
+int sk_material_palette(const rmgui_style_snapshot_t *style, sk_material_palette_t *out)
+{
+    sk_material_palette_t p;
+    if (!style || !out) return -1;
+    p.base = p.panel = style->colors.panel;
+    p.surface = style->colors.raised;
+    p.border = style->colors.border;
+    p.shadow = style->colors.border_strong;
+    p.background = style->colors.background;
+    p.foreground = style->colors.text;
+    p.muted = style->colors.text_muted;
+    p.accent = style->colors.accent;
+    p.focus = style->colors.focus;
+    *out = p;
+    return 0;
+}
+
+sk_art_policy_t sk_art_policy(int skin, const rmgui_skin_t *e)
+{
+    (void)skin;
+    if (!e) return SK_ART_ROLE_ART;
+    if (e->part == RMGUI_SKIN_PART_BODY || e->part == RMGUI_SKIN_PART_CARD ||
+        e->target == RMGUI_SKIN_TARGET_PANEL || e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU ||
+        e->target == RMGUI_SKIN_TARGET_TEXT_FIELD || e->target == RMGUI_SKIN_TARGET_LIST_ROW ||
+        e->target == RMGUI_SKIN_TARGET_BACKDROP)
+        return SK_ART_CONTENT;
+    if (e->part == RMGUI_SKIN_PART_SHADOW || sk_global_glyph(e->part) || sk_global_arrow(e->part))
+        return SK_ART_ROLE_ART;
+    return SK_ART_MATERIAL;
+}
 
 int skins_cache_prepare(int width, int height)
 {
@@ -899,6 +944,10 @@ static const sk_global_part_t GLOBAL_PARTS[] = {
     G_PART(LIST_ROW, FACE, G_ALL, 0),
     G_PART(TEXT_FIELD, FACE, G_ALL, 0),
     G_PART(TAB, FACE, G_ALL, 0),
+    G_PART(TAB, TRACK, G_ALL, 0),
+    G_PART(TAB, FILL, G_ALL, 0),
+    G_PART(TAB, TAB_SEGMENT_FIRST, G_ALL, 0),
+    G_PART(TAB, TAB_SEGMENT_LAST, G_ALL, 0),
     G_PART(WINDOW, FACE, G_ALL, 1),
     G_PART(WINDOW, BODY, G_ALL, 1),
     G_PART(WINDOW, CARD, G_ALL, 1),
@@ -912,6 +961,8 @@ static const sk_global_part_t GLOBAL_PARTS[] = {
     G_PART(WINDOW, MAXIMIZE_GLYPH, G_ALL, 1),
     G_PART(WINDOW, RESTORE_GLYPH, G_ALL, 1),
     G_PART(WINDOW, SHADOW, G_ALL, 1),
+    G_PART(WINDOW, TOOLBAR, G_ALL, 1),
+    G_PART(WINDOW, STATUS, G_ALL, 1),
     G_PART(CONTEXT_MENU, FACE, G_ALL, 0),
     G_PART(PROGRESS, TRACK, G_ALL, 0),
     G_PART(PROGRESS, FILL, G_ALL, 0),
@@ -992,47 +1043,17 @@ static unsigned sk_global_role(const rmgui_skin_t *e)
 
 static void sk_global_tint(int skin, rmgui_skin_t *e)
 {
-    /* Fixed identities: Aqua traffic lights/black glyphs; Luna close,
-     * progress blocks, white caption glyphs/inner rings. Other art uses roles. */
-    static const rmgui_color_t identity[] = {
-        {232, 74, 63, 255}, {242, 191, 55, 255}, {68, 185, 81, 255},
-        {255, 255, 255, 255}, {0, 0, 0, 255}
-    };
-    int literal = -1;
     e->tint_kind = RMGUI_SKIN_TINT_ROLE;
     e->tint_role = (uint8_t)sk_global_role(e);
-    if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_TITLE)
-        sk_role_ramp(e, RMGUI_STYLE_ROLE_BORDER_STRONG,
-                     e->states & GI ? RMGUI_STYLE_ROLE_PANEL : RMGUI_STYLE_ROLE_ACCENT);
-    if (e->target == RMGUI_SKIN_TARGET_WINDOW && sk_global_caption(e->part)) {
-        if (skin == SK_EXPERIENCE)
-            e->tint_role = RMGUI_STYLE_ROLE_ACCENT;
-        if (skin == SK_LION)
-            literal = e->part == RMGUI_SKIN_PART_CLOSE ? 0 :
-                      e->part == RMGUI_SKIN_PART_MINIMIZE ? 1 : 2;
-        else if (skin == SK_EXPERIENCE && e->part == RMGUI_SKIN_PART_CLOSE)
-            literal = 0;
-        else if (e->part == RMGUI_SKIN_PART_CLOSE && (e->states & GH))
-            literal = 0;
-    }
-    if (skin == SK_EXPERIENCE && e->target == RMGUI_SKIN_TARGET_PROGRESS &&
-        e->part == RMGUI_SKIN_PART_FILL)
-        literal = 2;
-    if (skin == SK_EXPERIENCE && sk_global_glyph(e->part))
-        literal = 3;
-    if (skin == SK_LION && sk_global_glyph(e->part))
-        literal = 4;
-    if (literal >= 0) {
+    if (skin < SK_EXPERIENCE && e->target == RMGUI_SKIN_TARGET_WINDOW &&
+        e->part == RMGUI_SKIN_PART_CLOSE && (e->states & GH) && !(e->states & (GI | GD))) {
         e->tint_kind = RMGUI_SKIN_TINT_LITERAL;
         e->tint_role = 0;
-        e->tint = identity[literal];
+        e->tint = (rmgui_color_t){232, 74, 63, 255};
     }
-    if (e->target == RMGUI_SKIN_TARGET_WINDOW && sk_global_caption(e->part) &&
-        (e->states & (GI | GD))) {
-        e->tint_kind = RMGUI_SKIN_TINT_ROLE;
-        e->tint = (rmgui_color_t){0};
+    if (skin < SK_EXPERIENCE && e->target == RMGUI_SKIN_TARGET_WINDOW &&
+        sk_global_caption(e->part) && (e->states & (GI | GD)))
         e->tint_role = RMGUI_STYLE_ROLE_TEXT_MUTED;
-    }
 }
 
 void sk_role_ramp(rmgui_skin_t *e, unsigned low_role, unsigned high_role)
@@ -1125,6 +1146,12 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
     size_t p, count = 0;
     for (p = 0; p < sizeof GLOBAL_PARTS / sizeof GLOBAL_PARTS[0]; ++p) {
         const sk_global_part_t *part = &GLOBAL_PARTS[p];
+        if ((part->part == RMGUI_SKIN_PART_TOOLBAR || part->part == RMGUI_SKIN_PART_STATUS) &&
+            skin != SK_LION && skin != SK_EXPERIENCE)
+            continue;
+        if (part->target == RMGUI_SKIN_TARGET_TAB && part->part != RMGUI_SKIN_PART_FACE &&
+            skin != SK_LION)
+            continue;
         unsigned inactive;
         for (inactive = 0; inactive <= part->inactive; ++inactive) {
             size_t s;
@@ -1346,73 +1373,131 @@ static int sk_global_index(const char *name)
     return 0;
 }
 
-static int sk_global_allocate(int skin, const rmgui_skin_set_t *built, int height)
+/* Bind a fully built replacement before retiring any published surface. */
+static int sk_prepare_set(const rmgui_skin_set_t *set,
+                          const rmgui_style_snapshot_t *candidate, int shell_skin,
+                          char *error, size_t error_cap)
 {
-    rmgui_fb_t *sheet = &global_sheets[skin - 1];
-    size_t i;
-    if (sheet->pixels != NULL)
-        return 0;
-    if (rmgui_fb_alloc(sheet, SK_GLOBAL_SHEET_W, height) != 0) {
-        note_diagnostic("the skin sheet could not be allocated");
-        return -1;
-    }
-    for (i = 0; i < built->count; ++i) {
-        GLOBAL_STYLES[skin - 1]->paint(skin, sheet, &built->entries[i]);
-    }
-    return 0;
-}
-
-/* Retire registry borrows before any atlas is freed. Non-global page sheets
- * remain registered; only names required by the replacement set are added. */
-static int sk_global_registry(const rmgui_skin_set_t *set)
-{
+    rmgui_fb_t pending[SK_GLOBAL_COUNT - 1] = {{0}};
+    sk_art_context_t contexts[SK_GLOBAL_COUNT - 1];
+    sk_material_palette_t palette;
     rmgui_skin_image_t images[SHOWCASE_MAX_IMAGES];
-    size_t count = g.assets.image_count, i;
-    int skin;
-    memcpy(images, g.assets.images, count * sizeof images[0]);
-    assets_unbind();
-    for (i = 0; i < count; ++i)
-        if (sk_global_index(images[i].name) == 0 &&
-            assets_image_add(images[i].name, images[i].sheet) != 0)
-            return -1;
-    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
-        if (sk_global_referenced(set, skin) &&
-            assets_image_add(SHOWCASE_SKINS[skin].name, &global_sheets[skin - 1]) != 0) {
-            note_diagnostic("the skin sheet registry is full");
-            return -1;
+    rmgui_skin_binding_t binding = {0};
+    static rmgui_skin_t scratch[RMGUI_SKIN_MAX_ENTRIES];
+    unsigned half = g.assets.bound_half ^ 1u;
+    size_t count = 0, i;
+    int skin, changed = 0, reuse;
+    if (sk_material_palette(candidate, &palette) != 0) goto fail;
+    for (i = 0; i < g.assets.image_count; ++i)
+        if (!sk_global_index(g.assets.images[i].name)) {
+            if (count == SHOWCASE_MAX_IMAGES) goto fail;
+            images[count++] = g.assets.images[i];
         }
+    memcpy(contexts, global_contexts, sizeof contexts);
+    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin) {
+        int index = skin - 1, height;
+        rmgui_skin_set_t built;
+        if (!sk_global_referenced(set, skin)) continue;
+        if (count == SHOWCASE_MAX_IMAGES) goto fail;
+        if (!global_sheets[index].pixels ||
+            ((skin == SK_LION || skin == SK_EXPERIENCE) &&
+             memcmp(&contexts[index].palette, &palette, sizeof palette))) {
+            if (sk_global_set(skin, scratch, &built, &height) != 0 ||
+                rmgui_fb_alloc(&pending[index], SK_GLOBAL_SHEET_W, height) != 0)
+                goto fail;
+            memset(pending[index].pixels, 0, (size_t)SK_GLOBAL_SHEET_W * (size_t)height * 4);
+            contexts[index].skin = skin;
+            contexts[index].palette = palette;
+            ++contexts[index].generation;
+            building_context = &contexts[index];
+            for (i = 0; i < built.count; ++i)
+                GLOBAL_STYLES[index]->paint(skin, &pending[index], &built.entries[i]);
+            building_context = NULL;
+            changed = 1;
+        }
+        images[count++] = (rmgui_skin_image_t){SHOWCASE_SKINS[skin].name,
+            pending[index].pixels ? &pending[index] : &global_sheets[index]};
+    }
+    reuse = !changed && set == &g.assets.set && g.assets.bound &&
+        g.assets.binding.count == set->count && set->count &&
+        g.assets.binding.entries[0].declaration == set->entries;
+    if (!reuse && set->count && SHOW(rmgui_skin_bind)(set, images, count,
+        g.assets.bound_entries[half], RMGUI_SKIN_MAX_ENTRIES, &binding, error, error_cap) != 0)
+        goto fail;
+    if (shell_skin == SK_LION || shell_skin == SK_EXPERIENCE) {
+        const desktop_art_t *art = desktop_art_current();
+        if (art && desktop_art_prepare(shell_skin, &palette, art->scale_percent,
+            art->wallpaper->width, art->wallpaper->height, error, error_cap) != 0)
+            goto fail;
+    }
+    if (reuse) return 0;
+    assets_unbind();
+    if (shell_skin != SK_LION && shell_skin != SK_EXPERIENCE) desktop_art_shutdown();
+    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin) {
+        int index = skin - 1;
+        if (pending[index].pixels) {
+            rmgui_fb_free(&global_sheets[index]);
+            global_sheets[index] = pending[index];
+            global_contexts[index] = contexts[index];
+        }
+        if (!sk_global_referenced(set, skin)) {
+            rmgui_fb_free(&global_sheets[index]);
+        }
+    }
+    for (i = 0; i < count; ++i) {
+        skin = sk_global_index(images[i].name);
+        if (skin) images[i].sheet = &global_sheets[skin - 1];
+    }
+    for (i = 0; i < binding.count; ++i) {
+        skin = sk_global_index(g.assets.bound_entries[half][i].declaration->sheet);
+        if (skin) g.assets.bound_entries[half][i].sheet = &global_sheets[skin - 1];
+    }
+    memcpy(g.assets.images, images, count * sizeof images[0]);
+    g.assets.image_count = count;
+    g.assets.binding = binding;
+    g.assets.bound_half = half;
+    g.assets.bound = set->count != 0;
     return 0;
+fail:
+    building_context = NULL;
+    for (skin = 0; skin < SK_GLOBAL_COUNT - 1; ++skin) rmgui_fb_free(&pending[skin]);
+    if (error && error_cap && !error[0])
+        (void)snprintf(error, error_cap, "skin art preparation failed");
+    return -1;
+}
+
+int skins_prepare_candidate(const rmgui_style_snapshot_t *candidate, char *error, size_t error_cap)
+{
+    if (error && error_cap) error[0] = '\0';
+    return sk_prepare_set(&g.assets.set, candidate, g.skin, error, error_cap);
 }
 
 
-int install_skin(int skin)
+int skins_select_candidate(int skin, const rmgui_style_snapshot_t *candidate)
 {
     unsigned stage = g.assets.declaration_half ^ 1u;
-    rmgui_skin_set_t set = {0}, previous = g.assets.set;
-    rmgui_skin_binding_t binding = g.assets.binding;
-    rmgui_skin_image_t images[SHOWCASE_MAX_IMAGES];
-    size_t image_count = g.assets.image_count;
-    unsigned bound_half = g.assets.bound_half;
-    int bound = g.assets.bound, height;
-    if (skin < 0 || skin >= rmgui_showcase_skin_count()) {
-        note_diagnostic("no such skin");
+    rmgui_skin_set_t set = {0};
+    char error[RMGUI_STYLE_ERROR_CAP] = {0};
+    int height;
+    if (skin < 0 || skin >= rmgui_showcase_skin_count() || !candidate ||
+        SHOW(rmgui_style_validate)(candidate, error, sizeof error) != 0) {
+        note_diagnostic(error[0] ? error : "no such skin");
         return -1;
     }
-    if (skin != 0 && sk_cache_create() != 0)
+    if (skin != 0 && (sk_cache_create() != 0 ||
+        sk_global_set(skin, g.assets.declarations[stage], &set, &height) != 0))
         return -1;
-    if (skin != 0 &&
-        (sk_global_set(skin, g.assets.declarations[stage], &set, &height) != 0 ||
-         sk_global_allocate(skin, &set, height) != 0))
+    if (sk_prepare_set(&set, candidate, skin, error, sizeof error) != 0) {
+        note_diagnostic(error);
         return -1;
-    memcpy(images, g.assets.images, image_count * sizeof images[0]);
-    if (sk_global_registry(&set) != 0)
-        goto rollback;
+    }
     g.assets.set = set;
-    if (assets_bind() != 0)
-        goto rollback;
     g.assets.declaration_half = stage;
     g.skin = skin;
-    if (skin == 0) {
+    g.style = *candidate;
+    ++g.style_generation;
+    g.structure_dirty = 1;
+    if (!skin) {
         SHOW(rmgui_skin_cache_destroy)(sprite_cache);
         sprite_cache = NULL;
         sprite_capacity = 0;
@@ -1422,15 +1507,11 @@ int install_skin(int skin)
     g.export_ok = 0;
     settings_choice_sync(CHOICE_SKIN);
     return 0;
-rollback:
-    assets_unbind();
-    memcpy(g.assets.images, images, image_count * sizeof images[0]);
-    g.assets.image_count = image_count;
-    g.assets.set = previous;
-    g.assets.binding = binding;
-    g.assets.bound_half = bound_half;
-    g.assets.bound = bound;
-    return -1;
+}
+
+int install_skin(int skin)
+{
+    return skins_select_candidate(skin, &g.style);
 }
 
 int rmgui_showcase_select_skin(const char *name)
@@ -1441,15 +1522,15 @@ int rmgui_showcase_select_skin(const char *name)
     for (skin = 0; skin < rmgui_showcase_skin_count(); ++skin)
         if (strcmp(name, SHOWCASE_SKINS[skin].name) == 0)
             break;
-    if (install_skin(skin) != 0)
+    if (settings_select_skin(skin) != 0)
         return -1;
     return rmgui_showcase_frame();
 }
 
 int skins_import_selection(void)
 {
-    unsigned stage = g.assets.declaration_half ^ 1u;
-    int selected = 0, mixed = 0, skin;
+    char error[RMGUI_STYLE_ERROR_CAP] = {0};
+    int selected = 0, mixed = 0;
     size_t i;
     if (g.assets.set.count != 0 && sk_cache_create() != 0)
         return 0;
@@ -1460,17 +1541,10 @@ int skins_import_selection(void)
         else if (current != selected)
             mixed = 1;
     }
-    for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
-        if (sk_global_referenced(&g.assets.set, skin) &&
-            global_sheets[skin - 1].pixels == NULL) {
-            rmgui_skin_set_t built;
-            int height;
-            if (sk_global_set(skin, g.assets.declarations[stage], &built, &height) != 0 ||
-                sk_global_allocate(skin, &built, height) != 0)
-                return 0;
-        }
-    if (sk_global_registry(&g.assets.set) != 0)
+    if (sk_prepare_set(&g.assets.set, &g.style, mixed ? 0 : selected, error, sizeof error) != 0) {
+        note_diagnostic(error);
         return 0;
+    }
     return mixed ? 0 : selected;
 }
 
@@ -1483,4 +1557,6 @@ void skins_shutdown(void)
     sprite_capacity = 0;
     for (i = 0; i < SK_GLOBAL_COUNT - 1; ++i)
         rmgui_fb_free(&global_sheets[i]);
+    memset(global_contexts, 0, sizeof global_contexts);
+    desktop_art_shutdown();
 }

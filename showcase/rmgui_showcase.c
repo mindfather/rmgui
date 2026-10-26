@@ -467,6 +467,10 @@ int resolve(rmgui_style_class_t class_id, rmgui_style_states_t states,
     if (result == 0 && g.skin != 0) {
         if (class_id == RMGUI_STYLE_CLASS_WINDOW)
             showcase_window_style(out);
+        if (class_id == RMGUI_STYLE_CLASS_TAB && showcase_tabs_segmented(out)) {
+            out->gap = 0;
+            out->min_height = dpx(18);
+        }
         out->text_disabled = g.style.colors.text_muted;
         if (class_id == RMGUI_STYLE_CLASS_TAB && (states & RMGUI_STYLE_STATE_SELECTED))
             out->text = g.style.colors.accent;
@@ -934,6 +938,7 @@ void rmgui_showcase_shutdown(void)
     skins_cache_clear();
     if (g.ready && PAGES[g.page].hooks->leave != NULL)
         PAGES[g.page].hooks->leave();
+    desktop_reset();
     shapes_shutdown();
     images_release();
     taskbar_shutdown();
@@ -1151,6 +1156,8 @@ int rmgui_showcase_frame(void)
         rmgui_layout_arrange(&g.kernel, g.root,
                              (rmgui_rect_t){0, 0, g.fb.width, g.fb.height}) != 0)
         return -1;
+    if (desktop_prepare() != 0)
+        return -1;
     ++g.frame_serial;
     refresh_specimens(&g.style);
     refresh_variables(&g.style);
@@ -1236,6 +1243,7 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
     if ((dt_ms != 0 && !page_is_class(g.page) &&
          PAGES[g.page].hooks != &TASKBAR_PAGE) ||
         (step != NULL && moving != 0 &&
+         !desktop_period_active() &&
          !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD)))
         damage_full();
     return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());

@@ -13,11 +13,46 @@
  * rebuild.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_skin_internal.h"
 
 #include <stdio.h>
 #include <string.h>
 
 static const char TITLE[] = "Settings";
+
+int settings_select_skin(int skin)
+{
+    rmgui_style_snapshot_t candidate = g.style, baseline = g.baseline;
+    rmgui_style_scheme_t scheme;
+    if (skin < 0 || skin >= rmgui_showcase_skin_count()) {
+        note_diagnostic("no such skin");
+        return -1;
+    }
+    if (skin == g.skin)
+        return 0;
+    scheme = SHOWCASE_SKINS[skin].default_scheme;
+    if (scheme != RMGUI_STYLE_SCHEME_COUNT &&
+        (rmgui_style_scheme_apply(&candidate, scheme) != 0 ||
+         rmgui_style_scheme_apply(&baseline, scheme) != 0)) {
+        note_diagnostic("no such preferred colour scheme");
+        return -1;
+    }
+    if (skins_select_candidate(skin, &candidate) != 0)
+        return -1;
+    if (scheme != RMGUI_STYLE_SCHEME_COUNT) {
+        g.baseline = baseline;
+        g.scheme = scheme;
+        memset(&g.assets.refs, 0, sizeof g.assets.refs);
+        memset(&g.assets.baseline_refs, 0, sizeof g.assets.baseline_refs);
+        settings_choice_sync(CHOICE_SCHEME);
+    }
+    settings_choice_sync(CHOICE_SKIN);
+    refresh_variables(&g.style);
+    g.export_status[0] = '\0';
+    g.export_bytes = 0;
+    g.export_ok = 0;
+    return 0;
+}
 
 /* The first-open size; the measured minimum and the surface win over it. */
 #define SETTINGS_DEFAULT_W 480
@@ -143,8 +178,7 @@ static rmgui_size_t min_size(const rmgui_style_resolved_t *rs)
     rmgui_size_t content = s.content_min;
     if (s.minimized)
         content.h = 0;
-    return SHOW(rmgui_window_frame_measure)(rs, title_w(rs), content,
-                                            FRAME_FLAGS_STANDARD);
+    return showcase_window_measure(rs, title_w(rs), content, FRAME_FLAGS_STANDARD);
 }
 
 /* The frame as the window shows. */
@@ -195,8 +229,7 @@ static void keep_inside(const rmgui_style_resolved_t *rs, int surface_w,
 static int arrange_at(const rmgui_style_resolved_t *rs, rmgui_rect_t frame,
                       rmgui_window_frame_window_t *win)
 {
-    return SHOW(rmgui_window_frame_arrange)(rs, frame, title_w(rs),
-                                            FRAME_FLAGS_STANDARD, 0, win);
+    return showcase_window_arrange(rs, frame, title_w(rs), FRAME_FLAGS_STANDARD, 0, win);
 }
 
 /* The top bar's bottom edge in the published tree; the first-open window
@@ -503,7 +536,7 @@ static int choice_install(settings_choice_t choice, size_t option)
     case CHOICE_SCHEME:
         return install_scheme((rmgui_style_scheme_t)option);
     case CHOICE_SKIN:
-        return install_skin((int)option);
+        return settings_select_skin((int)option);
     case CHOICE_INTERFACE_FONT:
         return install_fonts((font_class_t)option, g.class_font);
     default:

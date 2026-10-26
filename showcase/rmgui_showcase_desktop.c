@@ -1,21 +1,8 @@
 /*
- * Shared desktop engine. WINDOW declares five windows (STANDARD with both
- * controls, minimize only, close only and none, plus a CARD). TASKBAR
- * declares four STANDARD windows and paints meshes in its slots. Each has
- * independent window state; the transient catalog, tray, clock, start globe
- * and cursor are arranged by rmgui_window_frame_catalog
- * from the metrics the installed WINDOW record implies and painted from the
- * catalog's rects. The pointer drives it: a press raises the window under it,
- * a drag on its title moves it and one on a grip resizes it
- * (rmgui_window_frame_drag, kept inside the area above the taskbar), a
- * control acts through rmgui_window_frame_input, a taskbar cell restores,
- * raises or minimizes its window, and the start globe reopens every closed
- * window. A window dragged by its title lifts and leans with the pointer as
- * the Settings window does (anim_lift_t, the WINDOW record's motion), paint
- * only: every hit test reads the arranged rects. The declaration is
- * re-derived from that state at every arrangement, so a style edit or a
- * resize re-places the desktop without a rebuild. Part of the showcase
- * host; see rmgui_showcase_internal.h.
+ * Desktop window state, capture and z-order shared by WINDOW and TASKBAR.
+ * Tiger/Vista TASKBAR shells consume copied snapshots and return local
+ * commands; other skins retain the catalog taskbar and mesh specimens.
+ * The catalog's adjusted chrome is shared by paint, input and receipts.
  */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_desktop_shell.h"
@@ -36,7 +23,7 @@
 #define CAPTION_PAD 6
 #define TRAY_INSET 8
 #define MAX_WINDOWS 5
-#define DESK_WINDOWS (desktop_is_taskbar() ? 4 : MAX_WINDOWS)
+#define DESK_WINDOWS (desktop_is_taskbar() && !period_shell() ? 4 : MAX_WINDOWS)
 /* The cursor's place when the pointer is off the desktop, in percent. */
 #define CURSOR_X_PCT 62
 #define CURSOR_Y_PCT 76
@@ -97,7 +84,40 @@ static const desktop_window_t TASK_WINDOWS[4] = {
     {"gear", "Settings", "Settings", "desk-title-gear", "desk-close-gear",
      "desk-minimize-gear", "desk-task-gear", RMGUI_WINDOW_FRAME_KIND_STANDARD,
      HAS_CLOSE | HAS_MINIMIZE, 61, 53, 36, 44}};
-#define WINDOWS (desktop_is_taskbar() ? TASK_WINDOWS : WINDOW_WINDOWS)
+static const desktop_window_t PERIOD_WINDOWS[MAX_WINDOWS] = {
+    {"volume", "Finder", "Finder", "desk-title-volume", "desk-close-volume",
+     "desk-minimize-volume", "desk-task-volume", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 2, 4, 76, 76},
+    {"bell", "Notifications", "Notifications", "desk-title-bell", "desk-close-bell",
+     "desk-minimize-bell", "desk-task-bell", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 18, 20, 44, 45},
+    {"bug", "Diagnostics", "Diagnostics", "desk-title-bug", "desk-close-bug",
+     "desk-minimize-bug", "desk-task-bug", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 28, 25, 44, 45},
+    {"gear", "Settings", "Settings", "desk-title-gear", "desk-close-gear",
+     "desk-minimize-gear", "desk-task-gear", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 40, 28, 44, 45},
+    {"controls", "Track Info", "Track Info", "desk-title-controls", "desk-close-controls",
+     "desk-minimize-controls", "desk-task-controls", RMGUI_WINDOW_FRAME_KIND_STANDARD,
+     HAS_CLOSE | HAS_MINIMIZE, 62, 38, 36, 58}
+};
+
+static int period_shell(void)
+{
+    return desktop_is_taskbar() && showcase_chrome_active() != SHOWCASE_CHROME_LEGACY;
+}
+
+int desktop_period_active(void)
+{
+    return period_shell();
+}
+
+int desktop_clip_safe(size_t index)
+{
+    return period_shell() && g.roles[index].cell == DESKTOP_CELL;
+}
+
+#define WINDOWS (desktop_is_taskbar() ? (period_shell() ? PERIOD_WINDOWS : TASK_WINDOWS) : WINDOW_WINDOWS)
 
 int desktop_is_taskbar(void)
 {
@@ -130,9 +150,13 @@ typedef struct {
     anim_lift_t lift[MAX_WINDOWS];
     int focus_icon; /* -1 while keyboard focus belongs to window controls */
     int pressed_notice;
+    desktop_shell_view_t view[MAX_WINDOWS];
+    uint8_t toolbar_visible[MAX_WINDOWS];
+    int shell_focus, shell_capture;
+    rmgui_rect_t shell_hover_rect;
 } desktop_state_t;
-static desktop_state_t desks[2];
-#define desk desks[desktop_is_taskbar() != 0]
+static desktop_state_t desks[4];
+#define desk desks[desktop_is_taskbar() ? (period_shell() ? (showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? 2 : 3) : 1) : 0]
 
 /* Static: the catalog alone is tens of KiB, far past the stack guard. The
  * arrangement of the last arrange() call; slot k of the catalog is window
@@ -148,6 +172,97 @@ static int arranged;
 static rmgui_rect_t tray_icons[4];
 /* The first STANDARD window's measured floor, for the readout. */
 static rmgui_size_t measured;
+static desktop_shell_frame_t shell_frame;
+static desktop_shell_layout_t shell_layout;
+static char shell_hotspots[DESKTOP_SHELL_MAX_HITS][48];
+
+static int active_window(void);
+static int shell_arrange(void);
+static int effective_demo(void);
+
+int desktop_prepare(void)
+{
+    size_t index;
+    const rmgui_layout_snapshot_node_t *node;
+    sk_material_palette_t palette;
+    rmgui_rect_t bounds;
+    char error[RMGUI_STYLE_ERROR_CAP] = {0};
+    if (!period_shell())
+        return 0;
+    if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, DESKTOP_CELL), &index) != 0 ||
+        (node = rmgui_layout_snapshot_node(&g.kernel, index)) == NULL)
+        return -1;
+    bounds = rmgui_rect_intersect(node->rect, node->clip);
+    if (sk_material_palette(&g.style, &palette) != 0 ||
+        desktop_art_prepare(g.skin, &palette, g.scale_percent, bounds.w, bounds.h,
+                            error, sizeof error) != 0) {
+        note_diagnostic(error[0] ? error : "desktop art preparation failed");
+        return -1;
+    }
+    return 0;
+}
+
+void desktop_reset(void)
+{
+    desktop_tiger_reset();
+    desktop_vista_reset();
+    desktop_art_shutdown();
+    memset(desks, 0, sizeof desks);
+    arranged = 0;
+}
+
+static void shell_snapshot(void)
+{
+    int i;
+    static const desktop_icon_id_t icons[MAX_WINDOWS] = {
+        DESKTOP_ICON_FINDER, DESKTOP_ICON_NOTIFICATIONS, DESKTOP_ICON_DIAGNOSTICS,
+        DESKTOP_ICON_SETTINGS, DESKTOP_ICON_MUSIC
+    };
+    memset(&shell_frame, 0, sizeof shell_frame);
+    shell_frame.desktop = desk_rect;
+    shell_frame.work_area = area;
+    shell_frame.window_count = DESK_WINDOWS;
+    shell_frame.pointer_x = g.pointer_x;
+    shell_frame.pointer_y = g.pointer_y;
+    shell_frame.pointer_inside = g.pointer_inside;
+    shell_frame.focus_window = desk.focus_window;
+    shell_frame.focus_item = desk.shell_focus;
+    shell_frame.capture_item = desk.shell_capture;
+    shell_frame.time_ms = g.clock_ms;
+    shell_frame.scale_percent = g.scale_percent;
+    shell_frame.motion_enabled = 1;
+    shell_frame.skin = skins_art_context(g.skin);
+    shell_frame.art = desktop_art_current();
+    for (i = 0; i < DESK_WINDOWS; ++i) {
+        desktop_shell_window_t *w = &shell_frame.windows[i];
+        int slot = window_slot[i];
+        w->id = i;
+        (void)snprintf(w->title, sizeof w->title, "%s",
+            i == 0 && showcase_chrome_active() == SHOWCASE_CHROME_VISTA ? "Welcome Center" :
+            i == 4 && showcase_chrome_active() == SHOWCASE_CHROME_VISTA ? "Controls" : WINDOWS[i].title);
+        w->state = (desktop_shell_window_state_t)desk.state[i];
+        w->icon = icons[i];
+        w->view = desk.view[i];
+        w->active = (uint8_t)(i == active_window() && !settings_is_open());
+        w->toolbar_visible = desk.toolbar_visible[i];
+        if (slot >= 0) w->chrome = catalog.windows[slot];
+        shell_frame.z_order[i] = desk.z[i];
+    }
+}
+
+static int shell_arrange(void)
+{
+    int result;
+    shell_snapshot();
+    result = showcase_chrome_active() == SHOWCASE_CHROME_TIGER ?
+        desktop_tiger_arrange(&shell_frame, &shell_layout) :
+        desktop_vista_arrange(&shell_frame, &shell_layout);
+    if (result == 0) {
+        area = shell_layout.work_area;
+        shell_frame.work_area = area;
+    }
+    return result;
+}
 
 static void desk_start(void)
 {
@@ -162,6 +277,14 @@ static void desk_start(void)
     desk.focus_window = 0;
     desk.focus_control = RMGUI_WINDOW_FRAME_CONTROL_CLOSE;
     desk.focus_icon = -1;
+    desk.shell_focus = desk.shell_capture = -1;
+    for (i = 0; i < DESK_WINDOWS; ++i) {
+        desk.toolbar_visible[i] = 1;
+        desk.view[i] = i == 4 ? (showcase_chrome_active() == SHOWCASE_CHROME_TIGER ?
+            DESKTOP_VIEW_TRACK_INFO : DESKTOP_VIEW_CONTROLS) : DESKTOP_VIEW_HOME;
+        if (period_shell() && i > 0 && i < 4)
+            desk.state[i] = WIN_MINIMIZED;
+    }
     desk.ready = 1;
 }
 
@@ -237,6 +360,15 @@ static int text_w(const char *text, int font_px)
     return rmgui_font_measure(&g.font, text, strlen(text), font_px);
 }
 
+static const char *title_of(int id)
+{
+    if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA) {
+        if (id == 0) return "Welcome Center";
+        if (id == 4) return "Controls";
+    }
+    return WINDOWS[id].title;
+}
+
 static int is_window_page(void)
 {
     return desktop_is_taskbar() || (page_is_class(g.page) &&
@@ -247,30 +379,28 @@ static unsigned flags_of(int id)
 {
     unsigned flags = (WINDOWS[id].controls & (SHOW(RMGUI_WINDOW_FRAME_CLOSE) |
                       SHOW(RMGUI_WINDOW_FRAME_MINIMIZE))) | SHOW(RMGUI_WINDOW_FRAME_RESIZABLE);
-    if (desk.demo && WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
+    if (effective_demo() && WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
         WINDOWS[id].controls)
         flags |= SHOW(RMGUI_WINDOW_FRAME_MAXIMIZABLE);
-    if (desk.demo && id == 2)
+    if (!period_shell() && desk.demo && id == 2)
         flags &= ~RMGUI_WINDOW_FRAME_RESIZABLE;
     return flags & SHOW(RMGUI_WINDOW_FRAME_FLAGS_ALL);
 }
 
 static int effective_demo(void)
 {
-    int demo = desk.demo;
+    int demo = !desktop_is_taskbar() ? desk.demo : 0;
     if (!demo) {
-        const char *skin = rmgui_showcase_skin_name(g.skin);
-        if (skin != NULL && strcmp(skin, "experience") == 0)
-            demo = 1;
-        else if (skin != NULL && strcmp(skin, "lion") == 0)
-            demo = 2;
+        showcase_chrome_kind_t kind = showcase_chrome_active();
+        demo = kind == SHOWCASE_CHROME_VISTA ? 1 : kind == SHOWCASE_CHROME_TIGER ? 2 : 0;
     }
     return demo;
 }
 
 void showcase_window_style(rmgui_style_resolved_t *rs)
 {
-    int demo = effective_demo();
+    int demo = showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? 2 :
+               showcase_chrome_active() == SHOWCASE_CHROME_VISTA ? 1 : 0;
     if (g.skin != 0 && (rs->states & RMGUI_STYLE_STATE_INACTIVE))
         rs->states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
     if (g.skin != 0)
@@ -281,10 +411,30 @@ void showcase_window_style(rmgui_style_resolved_t *rs)
     rs->controls_order = demo == 1 ? 1 : 0;
     rs->glyph_hover_only = demo == 2;
     if (demo == 2) {
-        rs->shadow = (rmgui_color_t){0, 0, 0, 100};
+        rs->shadow = g.style.colors.border_strong;
         rs->shadow_offset_y = dpx(4);
         rs->shadow_blur = dpx(6);
         rs->shadow_radius = dpx(5);
+    }
+}
+
+static showcase_chrome_spec_t desktop_chrome_spec(void)
+{
+    int demo = effective_demo();
+    showcase_chrome_spec_t spec = {
+        demo == 2 ? SHOWCASE_CHROME_TIGER : demo == 1 ? SHOWCASE_CHROME_VISTA : SHOWCASE_CHROME_LEGACY,
+        g.scale_percent, 0, 0, 0
+    };
+    return spec;
+}
+
+static void desktop_window_style(rmgui_style_resolved_t *rs)
+{
+    showcase_window_style(rs);
+    if (!desktop_is_taskbar() && desk.demo) {
+        rs->controls_side = desk.demo == 2;
+        rs->controls_order = desk.demo == 1 ? 1 : 0;
+        rs->glyph_hover_only = desk.demo == 2;
     }
 }
 
@@ -303,10 +453,12 @@ static rmgui_rect_t frame_of(int id, rmgui_size_t floor)
         f.x += desk_rect.x;
         f.y += desk_rect.y;
     } else {
-        f.x = area.x + percent(area.w, WINDOWS[id].x);
-        f.y = area.y + percent(area.h, WINDOWS[id].y);
-        f.w = percent(area.w, WINDOWS[id].w);
-        f.h = percent(area.h, WINDOWS[id].h);
+        int vista = period_shell() && id == 0 && showcase_chrome_active() == SHOWCASE_CHROME_VISTA;
+        int tiger = period_shell() && id == 0 && showcase_chrome_active() == SHOWCASE_CHROME_TIGER;
+        f.x = area.x + percent(area.w, vista ? 18 : tiger ? 1 : WINDOWS[id].x);
+        f.y = area.y + percent(area.h, vista ? 18 : tiger ? 2 : WINDOWS[id].y);
+        f.w = percent(area.w, vista ? 63 : tiger ? 82 : WINDOWS[id].w);
+        f.h = percent(area.h, vista ? 64 : tiger ? 79 : WINDOWS[id].h);
     }
     f.w = larger(f.w, floor.w);
     f.h = larger(f.h, floor.h);
@@ -325,14 +477,20 @@ static int declare(const rmgui_style_resolved_t *window,
                    const rmgui_desktop_style_resolved_t *desktop)
 {
     int line_h = rmgui_font_line_height(body_px());
-    int taskbar_h = dpx(desktop_is_taskbar() ? taskbar_icon_size() : TASKBAR_H);
+    int taskbar_h = dpx(period_shell() ? (showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? 22 : 24) :
+                       desktop_is_taskbar() ? taskbar_icon_size() : TASKBAR_H);
     size_t n = 0;
     int id;
+    showcase_chrome_spec_t spec = desktop_chrome_spec();
 
     if (desk_rect.w <= 0 || desk_rect.h <= taskbar_h)
         return -1;
     area = (rmgui_rect_t){desk_rect.x, desk_rect.y, desk_rect.w,
                           desk_rect.h - taskbar_h};
+    if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_TIGER) {
+        area.y += taskbar_h;
+        area.h = desk_rect.h - taskbar_h;
+    }
     memset(&decl, 0, sizeof decl);
     decl.desktop = desk_rect;
     SHOW(rmgui_window_frame_metrics)(window, desktop, taskbar_h,
@@ -350,7 +508,7 @@ static int declare(const rmgui_style_resolved_t *window,
     decl.metrics.tray_count = desktop_is_taskbar() ? 1 : SHOW(RMGUI_WINDOW_FRAME_MAX_TRAY_CELLS);
     for (id = 0; id < DESK_WINDOWS; ++id) {
         rmgui_window_frame_window_decl_t *wd = &decl.windows[n];
-        int title_w = text_w(WINDOWS[id].title, window->font_px);
+        int title_w = text_w(title_of(id), window->font_px);
         int task_w = text_w(WINDOWS[id].task, window->font_px);
         rmgui_size_t content = {
             larger(text_w(caption_of(WINDOWS[id].kind), body_px()),
@@ -359,6 +517,12 @@ static int declare(const rmgui_style_resolved_t *window,
             (desktop_is_taskbar() && id == 1 ? 3 : 2) * line_h +
                 2 * dpx(CAPTION_PAD)};
         rmgui_size_t floor = content;
+        showcase_chrome_spec_t window_spec = spec;
+        if (period_shell() && id == 0 && spec.kind == SHOWCASE_CHROME_TIGER) {
+            window_spec.proxy_size = dpx(16);
+            window_spec.proxy_gap = dpx(4);
+            window_spec.trailing_width = dpx(28);
+        }
 
         window_slot[id] = -1;
         title_width[id] = title_w;
@@ -366,15 +530,15 @@ static int declare(const rmgui_style_resolved_t *window,
             continue;
         if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
             WINDOWS[id].controls != 0) {
-            floor = SHOW(rmgui_window_frame_measure)(window, title_w, content,
-                desk.demo ? flags_of(id) : HAS_CLOSE | HAS_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE);
+            floor = showcase_chrome_measure(window, &window_spec, title_w, content,
+                effective_demo() ? flags_of(id) : HAS_CLOSE | HAS_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE);
             if (id == 0)
                 measured = floor;
         } else if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD) {
             /* No controls: the title alone sets the width, so it shows
              * whole only in the width the controls would have taken. */
-            floor = SHOW(rmgui_window_frame_measure)(window, 0, content,
-                desk.demo ? flags_of(id) : HAS_CLOSE | HAS_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE);
+            floor = showcase_chrome_measure(window, &spec, 0, content,
+                effective_demo() ? flags_of(id) : HAS_CLOSE | HAS_MINIMIZE | RMGUI_WINDOW_FRAME_RESIZABLE);
             floor.w = larger(floor.w, title_w + 2 * decl.metrics.border_width +
                                           2 * dpx(CAPTION_PAD));
         }
@@ -423,8 +587,7 @@ static int arrange(void)
         resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         SHOW(rmgui_style_resolve_desktop)(&g.style, g.scale_percent, &shell) != 0)
         return 0;
-    if (g.skin == 0)
-        showcase_window_style(&rs);
+    desktop_window_style(&rs);
     if (desk.placed_scale != g.scale_percent) {
         memset(desk.placed, 0, sizeof desk.placed);
         desk.placed_scale = g.scale_percent;
@@ -433,6 +596,28 @@ static int arrange(void)
         rmgui_rect_intersect(node->rect, node->clip) : node->rect;
     arranged = declare(&rs, &shell) == 0 &&
                SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0;
+    if (arranged && effective_demo()) {
+        size_t i;
+        showcase_chrome_spec_t spec = desktop_chrome_spec();
+        for (i = 0; i < catalog.window_count; ++i) {
+            int id = slot_window[i];
+            showcase_chrome_spec_t window_spec = spec;
+            rmgui_rect_t proxy;
+            if (period_shell() && id == 0 && spec.kind == SHOWCASE_CHROME_TIGER) {
+                window_spec.proxy_size = dpx(16);
+                window_spec.proxy_gap = dpx(4);
+                window_spec.trailing_width = dpx(28);
+            }
+            if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
+                showcase_chrome_arrange(&rs, &window_spec, decl.windows[i].frame,
+                    title_width[id], flags_of(id), desk.maximized[id], &catalog.windows[i], &proxy) != 0) {
+                arranged = 0;
+                break;
+            }
+        }
+    }
+    if (arranged && period_shell() && shell_arrange() != 0)
+        arranged = 0;
     memset(tray_icons, 0, sizeof tray_icons);
     if (arranged && desktop_is_taskbar() && catalog.tray.w > 0) {
         int i;
@@ -538,6 +723,8 @@ static int start_at(int x, int y)
 {
     rmgui_rect_t globe = catalog.start_orb;
     int64_t dx, dy, width = globe.w, height = globe.h;
+    if (period_shell())
+        return 0;
     if (!rect_contains(globe, x, y))
         return 0;
     dx = 2 * (int64_t)(x - globe.x) + 1 - width;
@@ -550,6 +737,8 @@ static int start_at(int x, int y)
 static int cell_at(int x, int y)
 {
     size_t k;
+    if (period_shell())
+        return PRESSED_NONE;
     if (start_at(x, y))
         return PRESSED_START;
     if (desktop_is_taskbar())
@@ -565,7 +754,7 @@ static int cell_at(int x, int y)
 int desktop_taskbar_hover(void)
 {
     int cell;
-    if (!arranged)
+    if (!arranged || period_shell())
         return -1;
     if (!desktop_is_taskbar())
         return g.pointer_inside && start_at(g.pointer_x, g.pointer_y) ? 0 : -1;
@@ -753,14 +942,104 @@ static int desktop_route(const rmgui_input_t *in)
     return rect_contains(desk_rect, x, y) || target >= 0;
 }
 
+static void shell_command(const desktop_shell_command_t *command)
+{
+    int id = command->window_id;
+    if (command->kind == DESKTOP_COMMAND_NONE)
+        return;
+    if (command->kind == DESKTOP_COMMAND_OPEN_SETTINGS) {
+        if (!settings_is_open())
+            settings_toggle();
+        return;
+    }
+    if (id < 0 || id >= DESK_WINDOWS)
+        return;
+    damage_full();
+    switch (command->kind) {
+    case DESKTOP_COMMAND_RAISE:
+    case DESKTOP_COMMAND_RESTORE:
+        desk.state[id] = WIN_OPEN;
+        desk.focus_window = id;
+        raise_window(id);
+        break;
+    case DESKTOP_COMMAND_MINIMIZE:
+        desk.state[id] = WIN_MINIMIZED;
+        break;
+    case DESKTOP_COMMAND_CLOSE:
+        desk.state[id] = WIN_CLOSED;
+        break;
+    case DESKTOP_COMMAND_CHANGE_LOCAL_VIEW:
+        desk.view[id] = command->view;
+        desk.state[id] = WIN_OPEN;
+        desk.focus_window = id;
+        raise_window(id);
+        break;
+    case DESKTOP_COMMAND_TOGGLE_TOOLBAR:
+        desk.toolbar_visible[id] ^= 1;
+        break;
+    default:
+        break;
+    }
+}
+
+static int shell_input(const rmgui_input_t *in)
+{
+    desktop_shell_command_t command = {DESKTOP_COMMAND_NONE, -1, DESKTOP_VIEW_HOME};
+    desktop_shell_receipt_t state;
+    int result;
+    shell_snapshot();
+    result = showcase_chrome_active() == SHOWCASE_CHROME_TIGER ?
+        desktop_tiger_input(&shell_frame, &shell_layout, in, &command) :
+        desktop_vista_input(&shell_frame, &shell_layout, in, &command);
+    if (result < 0) {
+        note_diagnostic("desktop shell input rejected");
+        return 0;
+    }
+    if (!result)
+        return 0;
+    shell_command(&command);
+    if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
+        desktop_tiger_receipt(&shell_frame, &shell_layout, &state);
+    else
+        desktop_vista_receipt(&shell_frame, &shell_layout, &state);
+    desk.shell_focus = state.focused_hit;
+    desk.shell_capture = state.captured_hit;
+    return 1;
+}
+
+static void shell_input_damage(rmgui_rect_t old_menu)
+{
+    size_t i;
+    damage_rect(old_menu);
+    damage_rect(shell_layout.menu);
+    damage_rect(desk.shell_hover_rect);
+    desk.shell_hover_rect = (rmgui_rect_t){0, 0, 0, 0};
+    for (i = 0; i < shell_layout.hit_count; ++i) {
+        const desktop_shell_hit_t *hit = &shell_layout.hits[i];
+        int hover = g.pointer_inside && rect_contains(hit->rect, g.pointer_x, g.pointer_y);
+        if (!hover && hit->id != desk.shell_focus && hit->id != desk.shell_capture)
+            continue;
+        if (hover)
+            desk.shell_hover_rect = hit->rect;
+        if (hit->window_id >= 0 && hit->window_id < DESK_WINDOWS &&
+            window_of(hit->window_id) != NULL)
+            damage_rect(window_of(hit->window_id)->frame);
+        else
+            damage_rect(hit->rect);
+    }
+}
+
 int desktop_event(size_t index, const rmgui_input_t *in)
 {
     int consumed, i;
+    rmgui_rect_t old_menu = shell_layout.menu;
 
     if (!arrange())
         return 0;
     if (g.roles[index].cell == READOUT_CELL) {
         if (in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
+            if (desktop_is_taskbar())
+                return 0;
             for (i = 0; i < 3; ++i) {
                 if (!rect_contains(demo_cells[i], in->u.pointer.x, in->u.pointer.y))
                     continue;
@@ -777,7 +1056,12 @@ int desktop_event(size_t index, const rmgui_input_t *in)
     }
     if (g.roles[index].cell != DESKTOP_CELL)
         return 0;
-    if (desktop_is_taskbar()) {
+    if (period_shell() && !desk.chrome.capture && shell_input(in)) {
+        (void)arrange();
+        shell_input_damage(old_menu);
+        return 1;
+    }
+    if (desktop_is_taskbar() && !period_shell()) {
         if (in->kind == RMGUI_INPUT_KIND_FOCUS_IN)
             desk.focus_icon = 0;
         if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT)
@@ -809,7 +1093,7 @@ int desktop_event(size_t index, const rmgui_input_t *in)
             }
         }
     }
-    if (in->kind == RMGUI_INPUT_KIND_KEY && desk.demo) {
+    if (in->kind == RMGUI_INPUT_KIND_KEY && effective_demo()) {
         int id = desk.focus_window;
         const rmgui_window_frame_window_t *w = window_of(id);
         if (in->u.key.key == RMGUI_INPUT_KEY_LEFT ||
@@ -847,10 +1131,24 @@ unsigned desktop_advance(uint16_t dt_ms)
     unsigned moving = 0;
     int id;
 
+    if (period_shell()) {
+        desktop_shell_animation_t animation;
+        shell_snapshot();
+        animation = showcase_chrome_active() == SHOWCASE_CHROME_TIGER ?
+            desktop_tiger_advance(&shell_frame) : desktop_vista_advance(&shell_frame);
+        if (animation.damage.w > 0 && animation.damage.h > 0)
+            damage_rect(animation.damage);
+        moving |= animation.active;
+    }
     lifts_follow();
-    for (id = 0; id < DESK_WINDOWS; ++id)
-        moving |= anim_lift_step(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW, dt_ms);
-    return moving | (desktop_taskbar_hover() == 0);
+    for (id = 0; id < DESK_WINDOWS; ++id) {
+        int was_live = desk.lift[id].live;
+        unsigned step = anim_lift_step(&desk.lift[id], RMGUI_STYLE_CLASS_WINDOW, dt_ms);
+        moving |= step;
+        if (period_shell() && (was_live || step))
+            damage_rect(desk_rect);
+    }
+    return moving | (!period_shell() && desktop_taskbar_hover() == 0);
 }
 
 /* ------------------------------------------------------------- hotspots */
@@ -889,11 +1187,25 @@ int desktop_hotspots(void)
     int id;
 
     if (!arrange())
-        return 0;
-    for (id = 0; id < 3; ++id)
+        return period_shell() ? -1 : 0;
+    for (id = 0; !desktop_is_taskbar() && id < 3; ++id)
         if (push_hotspot(id == 0 ? "desk-legacy" : id == 1 ? "desk-experience" : "desk-lion",
                          DEMOS[id], g.page, demo_cells[id]) != 0)
             return -1;
+    if (period_shell()) {
+        size_t i;
+        for (i = 0; i < shell_layout.hit_count; ++i) {
+            const desktop_shell_hit_t *hit = &shell_layout.hits[i];
+            if (hit->disabled || (hit->window_id >= 0 &&
+                covered_at(hit->window_id, hit->rect.x + hit->rect.w / 2,
+                            hit->rect.y + hit->rect.h / 2)))
+                continue;
+            (void)snprintf(shell_hotspots[i], sizeof shell_hotspots[i],
+                            "shell-hit-%d", hit->id);
+            if (push_hotspot(shell_hotspots[i], shell_hotspots[i], g.page, hit->rect) != 0)
+                return -1;
+        }
+    }
     for (id = 0; id < DESK_WINDOWS; ++id) {
         const rmgui_window_frame_window_t *w = window_of(id);
         rmgui_rect_t run;
@@ -909,7 +1221,7 @@ int desktop_hotspots(void)
                 push_control(id, WINDOWS[id].hot_minimize, "minimize",
                              w->minimize_button) != 0)
                 return -1;
-            if (desktop_is_taskbar() && id == 1 &&
+            if (desktop_is_taskbar() && !period_shell() && id == 1 &&
                 push_control(id, "desk-notifications", "dismiss notification",
                              notification_target(w)) != 0)
                 return -1;
@@ -922,12 +1234,12 @@ int desktop_hotspots(void)
                              w->maximize_button) != 0)
                 return -1;
         }
-        if (catalog.taskbar_cells[window_slot[id]].w > 0 &&
+        if (!period_shell() && catalog.taskbar_cells[window_slot[id]].w > 0 &&
             push_hotspot(WINDOWS[id].hot_task, WINDOWS[id].task, g.page,
                          catalog.taskbar_cells[window_slot[id]]) != 0)
             return -1;
     }
-    if (desktop_is_taskbar()) {
+    if (desktop_is_taskbar() && !period_shell()) {
         static const char *const icons[4] = {
             "taskbar-volume", "taskbar-bell", "taskbar-bug", "taskbar-gear"};
         for (id = 0; id < 4; ++id) {
@@ -936,6 +1248,8 @@ int desktop_hotspots(void)
                 return -1;
         }
     }
+    if (period_shell())
+        return 0;
     if (desktop_is_taskbar() &&
         push_hotspot("taskbar-start", "globe: reopen closed windows", g.page,
                      catalog.start_orb) != 0)
@@ -948,7 +1262,9 @@ int desktop_hotspots(void)
 
 int rmgui_showcase_desktop_count(void)
 {
-    return g.ready && is_window_page() && arranged ? 1 + DESK_WINDOWS : 0;
+    if (!g.ready || !is_window_page() || !arranged)
+        return 0;
+    return 1 + DESK_WINDOWS + (period_shell() ? 1 + DESK_WINDOWS + (int)shell_layout.hit_count : 0);
 }
 
 /* The receipt line being written; static, as it is larger than the stack
@@ -970,9 +1286,9 @@ static void desktop_summary(void)
     shown_line_printf(&receipt, "desktop=%d,%d,%d,%d", desk_rect.x,
                       desk_rect.y, desk_rect.w, desk_rect.h);
     put_rect("area", area);
-    put_rect("taskbar", catalog.taskbar);
-    put_rect("start", catalog.start_orb);
-    if (desktop_is_taskbar()) {
+    put_rect("taskbar", period_shell() ? shell_layout.taskbar : catalog.taskbar);
+    put_rect("start", period_shell() ? (rmgui_rect_t){0,0,0,0} : catalog.start_orb);
+    if (desktop_is_taskbar() && !period_shell()) {
         put_rect("tray", catalog.tray);
         put_rect("clock", catalog.clock_cell);
     }
@@ -1011,8 +1327,19 @@ static void window_line(int id)
 
     if (w == NULL)
         w = &none;
-    else
+    else if (!period_shell())
         task = catalog.taskbar_cells[window_slot[id]];
+    if (period_shell()) {
+        size_t i;
+        for (i = 0; i < shell_layout.hit_count; ++i) {
+            const desktop_shell_hit_t *hit = &shell_layout.hits[i];
+            if (hit->window_id == id &&
+                (hit->kind == DESKTOP_HIT_DOCK || hit->kind == DESKTOP_HIT_TASK)) {
+                task = hit->rect;
+                break;
+            }
+        }
+    }
     shown_line_printf(&receipt, "window=%s state=%s", WINDOWS[id].name,
                       STATE_NAMES[desk.state[id]]);
     put_rect("frame", w->frame);
@@ -1021,13 +1348,12 @@ static void window_line(int id)
     put_rect("close", w->close_button);
     put_rect("minimize", w->minimize_button);
     put_rect("task", task);
-    if (desktop_is_taskbar())
+    if (desktop_is_taskbar() && !period_shell())
         put_rect("tray", tray_icons[id]);
     put_rect("maximize", w->maximize_button);
     put_rect("restore", desk.restore_frame[id]);
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) == 0) {
-        if (g.skin == 0)
-            showcase_window_style(&rs);
+        desktop_window_style(&rs);
         put_rect("shadow_bounds", w == &none ? (rmgui_rect_t){0,0,0,0} :
             SHOW(rmgui_window_frame_shadow_bounds)(&rs, w));
     }
@@ -1039,6 +1365,43 @@ static void window_line(int id)
                       (long)t.rotation_turns_q16, (unsigned)shadow.color.a);
 }
 
+static void shell_receipt_line(int index)
+{
+    if (index == 0) {
+        desktop_shell_receipt_t state;
+        if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
+            desktop_tiger_receipt(&shell_frame, &shell_layout, &state);
+        else
+            desktop_vista_receipt(&shell_frame, &shell_layout, &state);
+        shown_line_printf(&receipt, "shell=%s menu_open=%d focused_hit=%d captured_hit=%d",
+            showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? "tiger" : "vista",
+            state.menu_open, state.focused_hit, state.captured_hit);
+        put_rect("menu_bar", state.menu_bar);
+        put_rect("dock", state.dock);
+        put_rect("taskbar", state.taskbar);
+        put_rect("menu", state.menu);
+        put_rect("menu_content", state.menu_content);
+        put_rect("menu_navigation", state.menu_navigation);
+        shown_line_printf(&receipt, " dock_progress_q16=%lu menu_progress_q16=%lu art_generation=%llu skin_generation=%llu animating=%u",
+            (unsigned long)state.dock_progress_q16, (unsigned long)state.menu_progress_q16,
+            (unsigned long long)state.art_generation, (unsigned long long)state.skin_generation,
+            state.animating);
+    } else if (index <= DESK_WINDOWS) {
+        int id = index - 1;
+        shown_line_printf(&receipt, "shell_window=%d view=%d toolbar_visible=%u", id,
+                          (int)desk.view[id], (unsigned)desk.toolbar_visible[id]);
+        put_rect("toolbar", shell_layout.toolbar[id]);
+        put_rect("status", shell_layout.status[id]);
+        put_rect("client", shell_layout.client[id]);
+        put_rect("collapse", shell_layout.collapse[id]);
+    } else {
+        const desktop_shell_hit_t *hit = &shell_layout.hits[index - 1 - DESK_WINDOWS];
+        shown_line_printf(&receipt, "shell_hit=%d window_id=%d item=%d kind=%d disabled=%u",
+            hit->id, hit->window_id, hit->item, (int)hit->kind, (unsigned)hit->disabled);
+        put_rect("rect", hit->rect);
+    }
+}
+
 const char *rmgui_showcase_desktop_line(int index)
 {
     memset(&receipt, 0, sizeof receipt);
@@ -1046,8 +1409,10 @@ const char *rmgui_showcase_desktop_line(int index)
         return receipt.text;
     if (index == 0)
         desktop_summary();
-    else
+    else if (index <= DESK_WINDOWS)
         window_line(index - 1);
+    else
+        shell_receipt_line(index - 1 - DESK_WINDOWS);
     return receipt.text;
 }
 
@@ -1212,11 +1577,10 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
                                       : ((g.skin != 0 || desk.demo) ? SHOW(RMGUI_STYLE_STATE_INACTIVE) : RMGUI_STYLE_STATE_NORMAL),
                 &rs) != 0)
         return;
-    if (g.skin == 0)
-        showcase_window_style(&rs);
-    if (demo)
+    desktop_window_style(&rs);
+    if (!period_shell() && demo)
         rs.states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
-    if (demo && desk.focus_window == id &&
+    if (!period_shell() && demo && desk.focus_window == id &&
         g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL))
         rs.states |= RMGUI_STYLE_STATE_FOCUSED;
     ((void)SHOW(rmgui_window_frame_paint_shadow), showcase_rmgui_window_frame_paint_shadow)(target, prepare, &rs, w, clip);
@@ -1235,12 +1599,20 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
             showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
                             rs.states, w->frame, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
             fill(target, prepare, w->frame, clip, backdrop(&g.style));
-        ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, w, clip, WINDOWS[id].title,
+        ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, w, clip,
+            period_shell() ? shell_frame.windows[id].title : WINDOWS[id].title,
                                       desk.chrome_window == id ? &desk.chrome : NULL);
         if (g.skin != 0 &&
             showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
                             rs.states, w->content, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
             fill(target, prepare, w->content, clip, backdrop(&g.style));
+    }
+    if (period_shell()) {
+        if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
+            desktop_tiger_paint_window(target, prepare, &shell_frame, &shell_layout, id, clip);
+        else
+            desktop_vista_paint_window(target, prepare, &shell_frame, &shell_layout, id, clip);
+        return;
     }
     second = (rmgui_rect_t){text.x, text.y + line_h,
                             text_w(controls_of(id), body_px()), line_h};
@@ -1269,18 +1641,21 @@ static void paint_cursor(rmgui_target_t *target, int prepare, const rmgui_deskto
 {
     rmgui_rect_t c = catalog.cursor;
     int row;
-    if (!rect_inside(c, clip))
+    if (!period_shell() && !rect_inside(c, clip))
         return;
     for (row = 0; row < c.h; ++row) {
         int run = 1 + row * (c.w - 1) / (c.h - 1 > 0 ? c.h - 1 : 1);
         int shade = row > c.h / 2 ? 2 : 3;
-        showcase_rmgui_draw_hline(target, prepare, c.x, c.y + row, run,
-                         palette(desktop->cursor_palette[row == c.h - 1 ? 1
-                                                                         : shade]));
-        showcase_rmgui_draw_pixel(target, prepare, c.x, c.y + row,
-                         palette(desktop->cursor_palette[1]));
-        showcase_rmgui_draw_pixel(target, prepare, c.x + run - 1, c.y + row,
-                         palette(desktop->cursor_palette[1]));
+        rmgui_rect_t line = rmgui_rect_intersect((rmgui_rect_t){c.x, c.y + row, run, 1}, clip);
+        if (line.w > 0 && line.h > 0)
+            showcase_rmgui_draw_hline(target, prepare, line.x, line.y, line.w,
+                palette(desktop->cursor_palette[row == c.h - 1 ? 1 : shade]));
+        if (rect_contains(clip, c.x, c.y + row))
+            showcase_rmgui_draw_pixel(target, prepare, c.x, c.y + row,
+                                      palette(desktop->cursor_palette[1]));
+        if (rect_contains(clip, c.x + run - 1, c.y + row))
+            showcase_rmgui_draw_pixel(target, prepare, c.x + run - 1, c.y + row,
+                                      palette(desktop->cursor_palette[1]));
     }
 }
 
@@ -1331,9 +1706,18 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
         }
         if (n == 1) {
             int j;
-            for (j = 0; j < 3; ++j)
-                label(target, prepare, demo_cells[j], node->clip, DEMOS[j], body_px(),
-                      j == desk.demo ? g.style.colors.accent : g.style.colors.text_muted);
+            if (!desktop_is_taskbar()) {
+                for (j = 0; j < 3; ++j)
+                    label(target, prepare, demo_cells[j], node->clip, DEMOS[j], body_px(),
+                          j == desk.demo ? g.style.colors.accent : g.style.colors.text_muted);
+            } else {
+                rmgui_rect_t row_rect = node->rect;
+                const char *name = rmgui_showcase_skin_name(g.skin);
+                row_rect.y += line_h;
+                row_rect.h = line_h;
+                label(target, prepare, row_rect, node->clip, name ? name : "none",
+                      body_px(), g.style.colors.text_muted);
+            }
             continue;
         }
         switch (n) {
@@ -1387,20 +1771,24 @@ void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgu
     if (!node->visible)
         return;
     if (g.roles[index].cell == READOUT_CELL) {
-        (void)arrange();
         paint_readout(target, prepare, node);
         return;
     }
-    if (g.roles[index].cell != DESKTOP_CELL || !arrange() ||
+    if (g.roles[index].cell != DESKTOP_CELL || !arranged ||
         resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         rmgui_style_resolve_desktop(&g.style, g.scale_percent, &shell) != 0)
         return;
     clip = rmgui_rect_intersect(node->clip, catalog.desktop_fill);
-    if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
-                             RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
-                             catalog.desktop_fill, clip) != 1)
+    if (period_shell()) {
+        if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
+            desktop_tiger_paint(target, prepare, &shell_frame, &shell_layout, DESKTOP_SHELL_BACKGROUND, clip);
+        else
+            desktop_vista_paint(target, prepare, &shell_frame, &shell_layout, DESKTOP_SHELL_BACKGROUND, clip);
+    } else if (showcase_skin_paint(target, prepare, RMGUI_STYLE_CLASS_WINDOW, RMGUI_SKIN_TARGET_BACKDROP,
+                                  RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_NORMAL,
+                                  catalog.desktop_fill, clip) != 1)
         fill(target, prepare, catalog.desktop_fill, clip, opaque(shell.background));
-    if (desktop_is_taskbar())
+    if (desktop_is_taskbar() && !period_shell())
         paint_taskbar(target, prepare, &rs, &shell, clip);
     for (k = 0; k < DESK_WINDOWS; ++k) {
         int id = desk.z[k];
@@ -1415,8 +1803,15 @@ void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgu
     }
     if (!desktop_is_taskbar())
         paint_taskbar(target, prepare, &rs, &shell, clip);
-    taskbar_icon_paint(target, prepare, 0, catalog.start_orb, clip, 0,
-                      desk.pressed_cell == PRESSED_START && desktop_taskbar_hover() == 0,
-                      desktop_taskbar_hover() == 0, &rs, &shell);
+    if (period_shell()) {
+        if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
+            desktop_tiger_paint(target, prepare, &shell_frame, &shell_layout, DESKTOP_SHELL_FOREGROUND, clip);
+        else
+            desktop_vista_paint(target, prepare, &shell_frame, &shell_layout, DESKTOP_SHELL_FOREGROUND, clip);
+    } else {
+        taskbar_icon_paint(target, prepare, 0, catalog.start_orb, clip, 0,
+                          desk.pressed_cell == PRESSED_START && desktop_taskbar_hover() == 0,
+                          desktop_taskbar_hover() == 0, &rs, &shell);
+    }
     paint_cursor(target, prepare, &shell, clip);
 }
