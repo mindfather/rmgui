@@ -47,7 +47,8 @@ static const char *const part_names[RMGUI_SKIN_PART_COUNT] = {
     "face", "body", "card", "title", "track", "fill", "thumb", "indicator",
     "decrement", "increment", "close", "minimize", "maximize", "restore",
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
-    "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right"
+    "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right",
+    "toolbar", "status", "tab-segment-first", "tab-segment-last"
 };
 static int errors;
 static void require(int ok, const char *name, const char *detail)

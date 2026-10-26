@@ -789,6 +789,7 @@ static int build(int parent)
     rmgui_layout_node_t row_node;
     size_t toolbar = 0, viewport = 0, content = 0, row = 0;
     int avail, column_w, cell;
+    static char vocabulary[384];
 
     if (enter() != 0)
         return -1;
@@ -823,6 +824,15 @@ static int build(int parent)
         sk_add_cell(&row_node, (int)row, SK_CELL_PLAIN, column_w, sk_geo.h) != 0 ||
         sk_add_cell(&row_node, (int)row, SK_CELL_SKINNED, column_w, sk_geo.h) != 0 ||
         sk_add_cell(&row_node, (int)content, SK_CELL_ATLAS, 0, sk_atlas_h(avail)) != 0)
+        return -1;
+    (void)snprintf(vocabulary, sizeof vocabulary,
+                   "WINDOW chrome bands: %s, %s. TAB exterior segments: %s, %s; "
+                   "TRACK encloses the strip and FILL is its square middle.",
+                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TOOLBAR),
+                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_STATUS),
+                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TAB_SEGMENT_FIRST),
+                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TAB_SEGMENT_LAST));
+    if (add_paragraph((int)content, vocabulary, -1, 1, 0, 0) != 0)
         return -1;
     return 0;
 }

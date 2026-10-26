@@ -147,7 +147,8 @@ static const char *const SK_PART_KDL[RMGUI_SKIN_PART_COUNT] = {
     "decrement", "increment", "close", "minimize", "maximize", "restore",
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph",
     "stripes", "shadow", "radio-indicator", "arrow-up", "arrow-down",
-    "arrow-left", "arrow-right"};
+    "arrow-left", "arrow-right", "toolbar", "status",
+    "tab-segment-first", "tab-segment-last"};
 
 int sk_px(int logical, int tier)
 {
@@ -824,9 +825,16 @@ fail:
     return -1;
 }
 
-static const char *const SK_NAMES[] = {
-    "none", "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion"
+const showcase_skin_descriptor_t SHOWCASE_SKINS[6] = {
+    {"none", RMGUI_STYLE_SCHEME_COUNT},
+    {"bevel-classic", RMGUI_STYLE_SCHEME_COUNT},
+    {"flat-hairline", RMGUI_STYLE_SCHEME_COUNT},
+    {"pixel-retro", RMGUI_STYLE_SCHEME_COUNT},
+    {"experience", RMGUI_STYLE_SCHEME_AERO},
+    {"lion", RMGUI_STYLE_SCHEME_AQUA}
 };
+_Static_assert(SK_GLOBAL_COUNT == sizeof SHOWCASE_SKINS / sizeof SHOWCASE_SKINS[0],
+               "skin descriptor count");
 static rmgui_fb_t global_sheets[SK_GLOBAL_COUNT - 1];
 static rmgui_skin_cache_t *sprite_cache;
 static size_t sprite_capacity;
@@ -922,12 +930,12 @@ static const sk_global_part_t GLOBAL_PARTS[] = {
 
 int rmgui_showcase_skin_count(void)
 {
-    return (int)(sizeof SK_NAMES / sizeof SK_NAMES[0]);
+    return (int)(sizeof SHOWCASE_SKINS / sizeof SHOWCASE_SKINS[0]);
 }
 
 const char *rmgui_showcase_skin_name(int index)
 {
-    return index >= 0 && index < rmgui_showcase_skin_count() ? SK_NAMES[index] : NULL;
+    return index >= 0 && index < rmgui_showcase_skin_count() ? SHOWCASE_SKINS[index].name : NULL;
 }
 
 int sk_global_glyph(unsigned part)
@@ -1135,7 +1143,7 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
                     e.part = part->part;
                     e.states = states[s] | (inactive ? GI : 0);
                     e.tier_percent = (uint16_t)tier;
-                    (void)snprintf(e.sheet, sizeof e.sheet, "%s", SK_NAMES[skin]);
+                    (void)snprintf(e.sheet, sizeof e.sheet, "%s", SHOWCASE_SKINS[skin].name);
                     sk_global_geometry(skin, &e, &w, &h, &ix, &iy);
                     sk_global_tint(skin, &e);
                     if (GLOBAL_STYLES[skin - 1]->configure != NULL)
@@ -1324,7 +1332,7 @@ static int sk_global_referenced(const rmgui_skin_set_t *set, int skin)
 {
     size_t i;
     for (i = 0; i < set->count; ++i)
-        if (strcmp(set->entries[i].sheet, SK_NAMES[skin]) == 0)
+        if (strcmp(set->entries[i].sheet, SHOWCASE_SKINS[skin].name) == 0)
             return 1;
     return 0;
 }
@@ -1333,7 +1341,7 @@ static int sk_global_index(const char *name)
 {
     int skin;
     for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
-        if (strcmp(name, SK_NAMES[skin]) == 0)
+        if (strcmp(name, SHOWCASE_SKINS[skin].name) == 0)
             return skin;
     return 0;
 }
@@ -1369,7 +1377,7 @@ static int sk_global_registry(const rmgui_skin_set_t *set)
             return -1;
     for (skin = 1; skin < SK_GLOBAL_COUNT; ++skin)
         if (sk_global_referenced(set, skin) &&
-            assets_image_add(SK_NAMES[skin], &global_sheets[skin - 1]) != 0) {
+            assets_image_add(SHOWCASE_SKINS[skin].name, &global_sheets[skin - 1]) != 0) {
             note_diagnostic("the skin sheet registry is full");
             return -1;
         }
@@ -1431,7 +1439,7 @@ int rmgui_showcase_select_skin(const char *name)
     if (!g.ready || name == NULL)
         return -1;
     for (skin = 0; skin < rmgui_showcase_skin_count(); ++skin)
-        if (strcmp(name, SK_NAMES[skin]) == 0)
+        if (strcmp(name, SHOWCASE_SKINS[skin].name) == 0)
             break;
     if (install_skin(skin) != 0)
         return -1;

@@ -1160,6 +1160,18 @@ int assets_bind(void);
 void assets_unbind(void);
 const rmgui_skin_binding_t *assets_binding(void);
 /* Shared procedural artwork and run-lifetime global skin installation. */
+/* A preferred palette is applied once only when skin selection changes.
+ * COUNT means no preference: preserve the user's current scheme. */
+typedef struct {
+    const char *name;
+    rmgui_style_scheme_t default_scheme;
+} showcase_skin_descriptor_t;
+extern const showcase_skin_descriptor_t SHOWCASE_SKINS[6];
+/* Settings/CLI skin-selection action: install the selected skin and, only on
+ * a change of skin, its preferred scheme as one transaction. Later scheme
+ * choices persist until another skin change. Return 0/-1; failure preserves
+ * the prior skin/style/art and reports a diagnostic. No host OS effects. */
+int settings_select_skin(int skin);
 int install_skin(int skin);
 int skins_import_selection(void);
 void skins_shutdown(void);

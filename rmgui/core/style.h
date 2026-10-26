@@ -57,7 +57,11 @@ typedef enum {
     RMGUI_STYLE_SCHEME_SOLARIZED_LIGHT, RMGUI_STYLE_SCHEME_TOKYO_NIGHT,
     RMGUI_STYLE_SCHEME_NORD, RMGUI_STYLE_SCHEME_DRACULA,
     RMGUI_STYLE_SCHEME_CATPPUCCIN_MOCHA, RMGUI_STYLE_SCHEME_CATPPUCCIN_LATTE,
-    RMGUI_STYLE_SCHEME_COUNT
+    /** Light Tiger role palette; skin materials remain scheme-derived. */
+    RMGUI_STYLE_SCHEME_AQUA = 10,
+    /** Light Vista role palette with blue-teal accent/surface relationships. */
+    RMGUI_STYLE_SCHEME_AERO = 11,
+    RMGUI_STYLE_SCHEME_COUNT = 12
 } rmgui_style_scheme_t;
 
 /* All declaration metrics are logical px at 100% unless named _pct or _ms. */

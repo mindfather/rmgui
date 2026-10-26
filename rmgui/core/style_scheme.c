@@ -46,6 +46,10 @@
 
 #include "style_internal.h"
 
+_Static_assert(RMGUI_STYLE_SCHEME_CATPPUCCIN_LATTE == 9 &&
+               RMGUI_STYLE_SCHEME_AQUA == 10 && RMGUI_STYLE_SCHEME_AERO == 11 &&
+               RMGUI_STYLE_SCHEME_COUNT == 12, "additive scheme vocabulary");
+
 /* 0xRRGGBB. */
 typedef uint32_t rgb_t;
 
@@ -76,6 +80,7 @@ typedef struct {
 } scheme_row_t;
 
 static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
+    /* AQUA/AERO roles are period reference-derived presets; art consumes roles. */
     [RMGUI_STYLE_SCHEME_DEFAULT] = {"default", {0}, {
         SYNTAX(KEYWORD) = 0x74b1e0,      /* the builtin's focus blue */
         SYNTAX(TYPE) = 0x5fcfc8,         /* teal */
@@ -283,6 +288,50 @@ static const scheme_row_t SCHEMES[RMGUI_STYLE_SCHEME_COUNT] = {
         SYNTAX(COMMENT) = 0x7c7f93,                   /* overlay2 */
         SYNTAX(PREPROCESSOR) = MIX(0xdc8a78, 0x4c4f69, 61), /* rosewater, nudged */
         SYNTAX(PUNCTUATION) = MIX(0x7c7f93, 0x4c4f69, 39), /* overlay2, nudged */
+    }},
+    [RMGUI_STYLE_SCHEME_AQUA] = {"aqua", {
+        .background = 0xffffff,
+        .panel = 0xececec,
+        .raised = 0xc7c7c7,
+        .hover = 0xd3d3d3,
+        .pressed = 0xcbcbcb,
+        .text = 0x202020,
+        .text_muted = 0x686868,
+        .border = 0x9e9e9e,
+        .border_strong = 0x9e9e9e,
+        .accent = 0x127cd8,
+        .focus = 0x005ecc,
+    }, {
+        SYNTAX(KEYWORD) = MIX(0x127cd8, 0x202020, 35),
+        SYNTAX(TYPE) = MIX(0x127cd8, 0x202020, 50),
+        SYNTAX(FUNCTION) = MIX(0x127cd8, 0x202020, 25),
+        SYNTAX(STRING) = MIX(0x127cd8, 0x202020, 60),
+        SYNTAX(NUMBER) = MIX(0x127cd8, 0x202020, 40),
+        SYNTAX(COMMENT) = 0x686868,
+        SYNTAX(PREPROCESSOR) = MIX(0x127cd8, 0x202020, 45),
+        SYNTAX(PUNCTUATION) = 0x202020,
+    }},
+    [RMGUI_STYLE_SCHEME_AERO] = {"aero", {
+        .background = 0xffffff,
+        .panel = MIX(0xdfdfdf, 0xffffff, 50),
+        .raised = MIX(0xdfdfdf, 0x137b91, 5),
+        .hover = MIX(0xdfdfdf, 0x137b91, 10),
+        .pressed = MIX(0xdfdfdf, 0x137b91, 20),
+        .text = 0x202020,
+        .text_muted = 0x3f6675,
+        .border = MIX(0xdfdfdf, 0x3f6675, 50),
+        .border_strong = MIX(0xdfdfdf, 0x3f6675, 35),
+        .accent = 0x137b91,
+        .focus = 0x107990,
+    }, {
+        SYNTAX(KEYWORD) = 0x137b91,
+        SYNTAX(TYPE) = MIX(0x137b91, 0x202020, 30),
+        SYNTAX(FUNCTION) = 0x107990,
+        SYNTAX(STRING) = MIX(0x137b91, 0x202020, 45),
+        SYNTAX(NUMBER) = MIX(0x137b91, 0x202020, 20),
+        SYNTAX(COMMENT) = 0x3f6675,
+        SYNTAX(PREPROCESSOR) = MIX(0x137b91, 0x202020, 35),
+        SYNTAX(PUNCTUATION) = 0x202020,
     }},
 };
 

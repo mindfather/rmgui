@@ -10,7 +10,7 @@
 /* Sheet identifiers occupy at most 39 lowercase ASCII kebab-case bytes. */
 #define RMGUI_SKIN_NAME_CAP 40u
 /** Maximum declarations in a set; caller-provided capacities remain binding. */
-#define RMGUI_SKIN_MAX_ENTRIES 1024u
+#define RMGUI_SKIN_MAX_ENTRIES 1280u
 /* Independent skin targets; values do not index style classes. */
 typedef enum {
     RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_TARGET_DROPDOWN,
@@ -36,7 +36,13 @@ typedef enum {
     RMGUI_SKIN_PART_RADIO_INDICATOR,
     RMGUI_SKIN_PART_ARROW_UP, RMGUI_SKIN_PART_ARROW_DOWN,
     RMGUI_SKIN_PART_ARROW_LEFT, RMGUI_SKIN_PART_ARROW_RIGHT,
-    RMGUI_SKIN_PART_COUNT
+    /** WINDOW-only host-owned chrome bands; BODY remains client content. */
+    RMGUI_SKIN_PART_TOOLBAR = 25, RMGUI_SKIN_PART_STATUS = 26,
+    /** TAB-only outer segments. TAB/FILL is the square middle segment,
+     * TAB/TRACK the whole strip, and TAB/FACE a rounded single tab. */
+    RMGUI_SKIN_PART_TAB_SEGMENT_FIRST = 27,
+    RMGUI_SKIN_PART_TAB_SEGMENT_LAST = 28,
+    RMGUI_SKIN_PART_COUNT = 29
 } rmgui_skin_part_t;
 /* Nine-patch uses physical source insets; tile repeats the full source. */
 typedef enum { RMGUI_SKIN_NINE_PATCH, RMGUI_SKIN_TILE } rmgui_skin_mode_t;

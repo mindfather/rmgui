@@ -1162,18 +1162,29 @@ surface=$(sed -n 's/^rmgui-showcase: SETTINGS .* surface=\([0-9]*x[0-9]*\) .*/\1
 sheet_w=${surface%x*}
 sheet_h=${surface#*x}
 [ -n "$sheet_w" ] && [ -n "$sheet_h" ] || fail "x-scheme: no surface size in the receipt"
-# The bottom-right pixel is sheet background under every page and window.
+# The bottom-right pixel must equal each declaration's BACKGROUND. Distinct
+# schemes may intentionally share white content (Aqua/Aero), not all roles.
+set -- --page 1 --click settings --click group-tab:0
+for scheme in $schemes; do
+    set -- "$@" --scheme "$(scheme_name "$scheme")" --receipt
+done
+show x-scheme-roles "$@" || fail "x-scheme: could not inspect background roles"
 n=0
-: > "$out/scheme-backgrounds.txt"
 while [ "$n" -lt "$scheme_count" ]; do
-    od -An -tu1 -j $(((sheet_h * sheet_w - 1) * 4)) -N3 "$out/scheme-$n.raw" |
-        tr -s ' ' >> "$out/scheme-backgrounds.txt"
+    actual=$(od -An -tu1 -j $(((sheet_h * sheet_w - 1) * 4)) -N3 "$out/scheme-$n.raw" |
+        xargs | tr ' ' ',')
+    expected=$(awk -v n="$((n + 1))" '
+        /^rmgui-showcase: target=/ { ++r }
+        r == n && $2 == "VAR" && /field=colors.background / {
+            for (i = 3; i <= NF; ++i) if ($i ~ /^rgba=/) {
+                sub(/^rgba=/, "", $i); sub(/,[0-9]+$/, "", $i); print $i; exit
+            }
+        }' "$out/x-scheme-roles.txt")
+    [ -n "$expected" ] && [ "$actual" = "$expected" ] ||
+        fail "x-scheme: option $n background $actual differs from role $expected"
     rm -f "$out/scheme-$n.raw"
     n=$((n + 1))
 done
-distinct=$(sort -u "$out/scheme-backgrounds.txt" | grep -c .)
-[ "$distinct" = "$scheme_count" ] ||
-    fail "x-scheme: $scheme_count schemes painted only $distinct distinct sheet backgrounds"
 # shellcheck disable=SC2086
 if $runner --scheme no-such-scheme > "$out/scheme-unknown.txt" 2>&1; then
     fail "x-scheme: --scheme accepted a name no scheme has"

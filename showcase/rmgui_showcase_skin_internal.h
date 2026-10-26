@@ -15,6 +15,45 @@ enum {
 #define GI RMGUI_STYLE_STATE_INACTIVE
 #define G_ALL (GH | GP | GF | GD | GS | GA)
 
+/* Material colours are derived only from scheme roles, never fixed RGB.
+ * base/panel use PANEL, surface uses RAISED, shadow uses BORDER_STRONG;
+ * foreground/muted use TEXT/TEXT_MUTED. Blends preserve these dependencies. */
+typedef struct {
+    rmgui_color_t base, surface, panel, border, shadow, background;
+    rmgui_color_t foreground, muted, accent, focus;
+} sk_material_palette_t;
+
+typedef enum {
+    SK_ART_CONTENT, SK_ART_MATERIAL, SK_ART_ROLE_ART
+} sk_art_policy_t;
+
+/* Immutable sheet key. All palette roles participate, not only ACCENT.
+ * Borrowed only during construction; published pixels never mutate in place. */
+typedef struct {
+    int skin;
+    sk_material_palette_t palette;
+    uint64_t generation;
+} sk_art_context_t;
+
+/* Current sheet-construction context, or NULL outside a build. No allocation. */
+const sk_art_context_t *sk_art_context_current(void);
+/* Classify content versus role-derived material/art, without colour exemptions. */
+sk_art_policy_t sk_art_policy(int skin, const rmgui_skin_t *entry);
+/* Derive the complete material palette from a valid scheme snapshot.
+ * Output is unchanged on invalid input; returns 0/-1. No allocation. */
+int sk_material_palette(const rmgui_style_snapshot_t *style,
+                         sk_material_palette_t *out);
+/* Prepare and bind art for a validated candidate before publishing the style.
+ * Rebuild once when a referenced role-derived palette tuple changes. Returns 0
+ * or -1 with the prior style, bindings and sheets usable and error filled.
+ * Success retires recording/native borrows and clears sprite caches before
+ * releasing old sheets, then publishes generation. No mutation during paint. */
+int skins_prepare_candidate(const rmgui_style_snapshot_t *candidate,
+                            char *error, size_t error_cap);
+/* Read-only published art key for skin, or NULL when no sheet is installed.
+ * Borrow ends at successful candidate/skin installation or shutdown. */
+const sk_art_context_t *skins_art_context(int skin);
+
 typedef struct {
     uint8_t width, height, radius, border, thumb, caption, tile;
     void (*paint)(int skin, rmgui_fb_t *fb, const rmgui_skin_t *entry);

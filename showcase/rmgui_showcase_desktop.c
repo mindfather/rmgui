@@ -18,6 +18,8 @@
  * host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_desktop_shell.h"
+#include "rmgui_showcase_chrome.h"
 
 #include <stdio.h>
 #include <string.h>
