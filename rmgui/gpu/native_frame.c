@@ -162,7 +162,9 @@ rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
     for (size_t i=0;i<w->run_count;++i)
         if ((w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_CHEAP &&
              w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_FIELD &&
-             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_PAINT) ||
+             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_PAINT &&
+             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_GEOMETRY &&
+             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_POLYGON) ||
             (unsigned)w->runs[i].key.blend>RMGUI_NATIVE_BLEND_INVERT)
             return RMGUI_REPLAY_REFUSED;
     for (size_t i=0;i<w->pass_count;++i) {

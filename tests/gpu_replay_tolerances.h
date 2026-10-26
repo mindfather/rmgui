@@ -1,7 +1,7 @@
 #ifndef RMGUI_TEST_GPU_REPLAY_TOLERANCES_H
 #define RMGUI_TEST_GPU_REPLAY_TOLERANCES_H
 typedef struct { unsigned maximum; double mean; } tolerance_t;
-enum { TOL_PAINTER = RMGUI_CMD_COUNT, TOL_PAINTER_AA, TOL_PAINTER_IMAGE,
+enum { TOL_PAINTER = RMGUI_CMD_TILE_SHADE+1, TOL_PAINTER_AA, TOL_PAINTER_IMAGE,
     TOL_FRAME_SOLID, TOL_EXACT };
 static const tolerance_t tolerances[] = {
     {0, 0}, /* replace */

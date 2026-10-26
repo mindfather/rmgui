@@ -1,0 +1,543 @@
+#define main rmgui_geometry_exact_fixture_main
+#include "gpu_replay.c"
+#undef main
+#include "native_frame.h"
+#include "target_native_geometry.h"
+#include "native_fixtures.c"
+
+static native_fixture ng;
+static recording ng_record, ng_child;
+static uint8_t ng_pixels[BYTES], ng_standalone[BYTES], ng_readback[BYTES];
+static uint8_t ng_coverage[PIXELS], ng_cpu_standalone[BYTES];
+static size_t ng_pipeline_creates, ng_buffer_writes, ng_frames, ng_failures;
+static int ng_add_part=-1;
+static size_t ng_instances, ng_draws, ng_passes;
+
+static void ng_pipeline(const sg_pipeline_desc *desc, sg_pipeline pipeline, void *user)
+{
+    (void)desc; (void)pipeline; (void)user;
+    ++ng_pipeline_creates;
+}
+
+static void ng_write(const sg_write_buffer_desc *desc, void *user)
+{
+    (void)desc; (void)user;
+    ++ng_buffer_writes;
+}
+
+static void ng_guard(int enabled)
+{
+#ifdef REPLAY_WRAP_ALLOC
+    consume_allocation_guard=enabled;
+#else
+    (void)enabled;
+#endif
+}
+
+static void ng_render(rmgui_native_t *native, uint8_t *pixels, int standalone)
+{
+    int width=ng.reference.width, height=ng.reference.height;
+    size_t row=(size_t)width*4;
+    sg_image image=sg_make_image(&(sg_image_desc){.width=width,.height=height,
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
+    sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=image});
+    CHECK(sg_query_view_state(attachment)==SG_RESOURCESTATE_VALID);
+    rmgui_rect_t damage=fixture_clip(&ng,-1);
+    rmgui_native_prepare_desc_t frame={.width=width,.height=height,
+        .damage=ng.variant==2 ? &damage : NULL,.transparent_initial=standalone || !ng.opaque};
+    size_t draws=traced_draws, pass_count=traced_passes;
+    size_t pipelines=ng_pipeline_creates, writes=ng_buffer_writes;
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    ng_guard(1);
+    CHECK(rmgui_native_prepare(native,&ng_record.stream,&frame)==RMGUI_REPLAY_OK);
+    size_t expected_writes=(size_t)(native->writer.instance_count!=0)+
+        (size_t)(native->writer.vertex_count!=0)+(size_t)(native->writer.index_count!=0);
+    sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
+        .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
+    if (!standalone && ng.opaque) {
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+            const uint8_t *p=ng.initial+row*(size_t)y+4*(size_t)x;
+            sg_apply_scissor_rect(x,y,1,1,true);
+            glClearColor(p[0]/255.0f,p[1]/255.0f,p[2]/255.0f,p[3]/255.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+    }
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    ng_guard(0);
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,ng_readback);
+    sg_end_pass();
+    rmgui_native_stats_t stats=rmgui_native_stats(native);
+    CHECK(traced_passes-pass_count==1 && ng_pipeline_creates==pipelines);
+    CHECK(ng_buffer_writes-writes==expected_writes);
+    CHECK(stats.draws-before.draws==traced_draws-draws);
+    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
+    for (int y=0;y<height;++y)
+        memcpy(pixels+row*(size_t)y,ng_readback+row*(size_t)(height-1-y),row);
+    ++ng_frames;
+    ng_instances+=stats.instances;
+    ng_draws+=stats.draws-before.draws;
+    ng_passes+=traced_passes-pass_count;
+    sg_commit();
+    sg_destroy_view(attachment); sg_destroy_image(image);
+}
+
+static int ng_compare(const uint8_t *pixels, const uint8_t *coverage,
+    int fractional, native_report *report)
+{
+    native_image candidate={pixels,ng.reference.width,ng.reference.height,ng.reference.stride};
+    native_roi meta=ng.meta;
+    meta.candidate_coverage=coverage;
+    meta.require_fractional=fractional;
+    meta.hardware_translucent=1; /* Every compared source uses tint alpha 181. */
+    return native_compare(ng.op,ng.reference,candidate,&meta,report);
+}
+
+static void ng_result(const char *name, int fractional)
+{
+    native_report report;
+    int good=ng_compare(ng_pixels,ng_coverage,fractional,&report);
+    if (!good) {
+        native_report_print(stderr,ng.op,&report); fputc('\n',stderr);
+        ++ng_failures;
+    }
+    printf("%s native-geometry scenario=%s class=%s scale=%d opaque=%d variant=%d fractional=%.0f\n",
+        good ? "PASS" : "FAIL",name,native_tolerances[ng.op].name,
+        ng.scale,ng.opaque,ng.variant,report.fractional_pixels);
+}
+
+static void ng_baseline_record(int standalone)
+{
+    rmgui_target_t target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
+    if (ng.op==NATIVE_AA_ELLIPSE) {
+        int s=ng.scale;
+        rmgui_draw_aa_ellipse_to(&target,(rmgui_rect_t){0,0,target.width,target.height},
+            (rmgui_draw_point_t){31*s*Q+Q/4,27*s*Q+Q/2},12*s*Q+Q/4,8*s*Q+Q/4,
+            (rmgui_color_t){239,61,173,(uint8_t)(standalone ? 255 : 181)},RMGUI_DRAW_MODE_OVER);
+    } else CHECK(scene(&ng,-1,standalone,&target,&ng_child,NULL,NULL,NULL,NULL,NULL));
+    rmgui_rect_t clip=fixture_clip(&ng,-1);
+    for (size_t i=0;i<ng_record.stream.command_count;++i)
+        ng_record.commands[i].clip=rmgui_rect_intersect(ng_record.commands[i].clip,clip);
+    CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+}
+
+static void ng_binary_control(rmgui_native_t *native)
+{
+    size_t count=(size_t)ng.reference.width*(size_t)ng.reference.height;
+    for (size_t i=0;i<count;++i) ng_coverage[i]=ng_standalone[4*i+3]>=128 ? 255 : 0;
+    rmgui_target_t target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
+    for (int y=0;y<ng.reference.height;++y) {
+        for (int x=0;x<ng.reference.width;) {
+            if (!ng_coverage[y*ng.reference.width+x]) { ++x; continue; }
+            int first=x++;
+            while (x<ng.reference.width && ng_coverage[y*ng.reference.width+x]) ++x;
+            rmgui_draw_hline_to(&target,first,y,x-first,(rmgui_color_t){239,61,173,181});
+        }
+    }
+    CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+    ng_render(native,ng_pixels,0);
+    native_report report;
+    CHECK(!ng_compare(ng_pixels,ng_coverage,1,&report));
+    CHECK(report.edge_pixels>0 && report.fractional_pixels==0);
+    printf("PASS native-geometry binary-aa-control class=%s opaque=%d variant=%d rejected=%s\n",
+        native_tolerances[ng.op].name,ng.opaque,ng.variant,report.failed_metric);
+}
+
+static void ng_matrix(rmgui_native_t *native)
+{
+    static const native_class classes[]={NATIVE_LINE,NATIVE_ROUNDED,NATIVE_AA_DISC,NATIVE_AA_RING,
+        NATIVE_AA_LINE,NATIVE_AA_POLYGON,NATIVE_STROKE_ROUNDED,NATIVE_GLOW_ROUNDED,NATIVE_AA_ELLIPSE};
+    for (size_t o=0;o<sizeof classes/sizeof classes[0];++o)
+        for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
+            for (int variant=0;variant<3;++variant) {
+                CHECK(native_fixture_build(&ng,classes[o],scale,opaque,variant));
+                ng_baseline_record(0); ng_render(native,ng_pixels,0);
+                ng_baseline_record(1); ng_render(native,ng_standalone,1);
+                for (int i=0;i<ng.reference.width*ng.reference.height;++i)
+                    ng_coverage[i]=ng_standalone[4*i+3];
+                int fractional=native_tolerances[ng.op].policy==NATIVE_AA || ng.op==NATIVE_LINE || ng.op==NATIVE_ROUNDED;
+                ng_result("fixture",fractional);
+                if (fractional && scale==1) ng_binary_control(native);
+            }
+}
+
+typedef enum {
+    NG_LINE_HORIZONTAL, NG_LINE_VERTICAL, NG_LINE_STEEP, NG_LINE_REVERSE,
+    NG_LINE_POINT, NG_LINE_LARGE,
+    NG_DISC_ZERO, NG_DISC_NEGATIVE, NG_DISC_TINY,
+    NG_RING_THIN, NG_RING_EQUAL, NG_RING_REVERSED,
+    NG_BUTT_HORIZONTAL, NG_BUTT_VERTICAL, NG_ROUND_STEEP, NG_ROUND_REVERSE,
+    NG_BUTT_POINT, NG_ROUND_POINT, NG_LINE_ZERO_WIDTH, NG_AA_LINE_LARGE,
+    NG_POLYGON_REVERSE, NG_POLYGON_COLLINEAR, NG_POLYGON_DUPLICATE, NG_POLYGON_LARGE,
+    NG_STROKE_CORNERS, NG_STROKE_COLLAPSED,
+    NG_GLOW_ONE, NG_GLOW_EIGHT,
+    NG_ELLIPSE_VERTICAL, NG_ELLIPSE_THIN, NG_ELLIPSE_Q8_ROUNDING,
+    NG_ELLIPSE_TRANSFORMED, NG_ELLIPSE_ZERO_X, NG_ELLIPSE_ZERO_Y,
+    NG_ELLIPSE_NEGATIVE, NG_ELLIPSE_LARGE, NG_GEOMETRY_ADD
+} ng_case;
+
+typedef struct { const char *name; native_class op; ng_case id; int fractional; } ng_scenario;
+
+static void ng_draw_case(rmgui_target_t *target, ng_case id, int standalone)
+{
+    rmgui_rect_t clip={0,0,target->width,target->height};
+    rmgui_color_t c={239,61,173,(uint8_t)(standalone ? 255 : 181)};
+    rmgui_draw_point_t a={17*Q+Q/4,15*Q+Q/4}, b={47*Q+Q/4,37*Q+Q/2};
+    rmgui_draw_point_t center={31*Q+Q/4,27*Q+Q/2};
+    rmgui_corner_radii_t corners={2,9,13,5};
+    rmgui_rect_t box={15,12,33,29};
+    rmgui_draw_point_t polygon[4]={{12*Q+Q/4,17*Q},{39*Q,10*Q+Q/4},
+        {51*Q+Q/2,34*Q},{23*Q,44*Q+Q/4}};
+    switch (id) {
+    case NG_GEOMETRY_ADD:
+        if (ng_add_part<0 || ng_add_part==0) rmgui_draw_aa_disc_to(target,clip,center,9*Q,c,RMGUI_DRAW_MODE_ADD);
+        if (ng_add_part<0 || ng_add_part==1) rmgui_draw_aa_ring_to(target,clip,center,13*Q,10*Q,c,RMGUI_DRAW_MODE_ADD);
+        if (ng_add_part<0 || ng_add_part==2) rmgui_draw_aa_line_to(target,clip,a,b,2*Q,RMGUI_DRAW_CAP_ROUND,c,RMGUI_DRAW_MODE_ADD);
+        if (ng_add_part<0 || ng_add_part==3) rmgui_draw_aa_polygon_to(target,clip,polygon,4,c,RMGUI_DRAW_MODE_ADD);
+        if (ng_add_part<0 || ng_add_part==4) rmgui_draw_aa_ellipse_to(target,clip,center,16*Q,5*Q,c,RMGUI_DRAW_MODE_ADD);
+        if (ng_add_part<0 || ng_add_part==5) CHECK(rmgui_draw_stroke_rounded_to(target,clip,box,corners,Q,c,RMGUI_DRAW_MODE_ADD)==0);
+        break;
+    case NG_LINE_HORIZONTAL: rmgui_draw_line_to(target,8,25,54,25,c); break;
+    case NG_LINE_VERTICAL: rmgui_draw_line_to(target,31,7,31,49,c); break;
+    case NG_LINE_STEEP: rmgui_draw_line_to(target,23,5,37,50,c); break;
+    case NG_LINE_REVERSE: rmgui_draw_line_to(target,52,41,9,12,c); break;
+    case NG_LINE_POINT: rmgui_draw_line_to(target,31,27,31,27,c); break;
+    case NG_LINE_LARGE: rmgui_draw_line_to(target,-30000,-29995,30000,30005,c); break;
+    case NG_DISC_ZERO: case NG_DISC_NEGATIVE: case NG_DISC_TINY:
+        rmgui_draw_aa_disc_to(target,clip,center,id==NG_DISC_ZERO ? 0 :
+            id==NG_DISC_NEGATIVE ? -Q : 127,c,RMGUI_DRAW_MODE_OVER); break;
+    case NG_RING_THIN: case NG_RING_EQUAL: case NG_RING_REVERSED:
+        rmgui_draw_aa_ring_to(target,clip,center,12*Q+Q/4,
+            id==NG_RING_THIN ? 11*Q+7*Q/8 : id==NG_RING_EQUAL ? 12*Q+Q/4 : 13*Q,
+            c,RMGUI_DRAW_MODE_OVER); break;
+    case NG_BUTT_HORIZONTAL: case NG_BUTT_VERTICAL: case NG_ROUND_STEEP:
+    case NG_ROUND_REVERSE: case NG_BUTT_POINT: case NG_ROUND_POINT:
+    case NG_LINE_ZERO_WIDTH: case NG_AA_LINE_LARGE: {
+        rmgui_draw_cap_t cap=RMGUI_DRAW_CAP_ROUND;
+        if (id==NG_BUTT_HORIZONTAL) { b.y_q16=a.y_q16; cap=RMGUI_DRAW_CAP_BUTT; }
+        if (id==NG_BUTT_VERTICAL) { b.x_q16=a.x_q16; cap=RMGUI_DRAW_CAP_BUTT; }
+        if (id==NG_ROUND_STEEP) { a=(rmgui_draw_point_t){23*Q,6*Q}; b=(rmgui_draw_point_t){37*Q,49*Q}; }
+        if (id==NG_ROUND_REVERSE) { rmgui_draw_point_t tmp=a; a=b; b=tmp; }
+        if (id==NG_BUTT_POINT || id==NG_ROUND_POINT) b=a;
+        if (id==NG_BUTT_POINT) cap=RMGUI_DRAW_CAP_BUTT;
+        if (id==NG_AA_LINE_LARGE) { a=(rmgui_draw_point_t){-30000*Q,-29995*Q}; b=(rmgui_draw_point_t){30000*Q,30005*Q}; }
+        rmgui_draw_aa_line_to(target,clip,a,b,id==NG_LINE_ZERO_WIDTH ? 0 : 5*Q+Q/4,
+            cap,c,RMGUI_DRAW_MODE_OVER); break;
+    }
+    case NG_POLYGON_REVERSE: case NG_POLYGON_COLLINEAR:
+    case NG_POLYGON_DUPLICATE: case NG_POLYGON_LARGE:
+        if (id==NG_POLYGON_REVERSE) {
+            for (int i=0;i<2;++i) { rmgui_draw_point_t tmp=polygon[i]; polygon[i]=polygon[3-i]; polygon[3-i]=tmp; }
+        }
+        if (id==NG_POLYGON_COLLINEAR)
+            for (int i=0;i<4;++i) polygon[i]=(rmgui_draw_point_t){(12+10*i)*Q,(12+10*i)*Q};
+        if (id==NG_POLYGON_DUPLICATE) polygon[2]=polygon[1];
+        if (id==NG_POLYGON_LARGE) {
+            polygon[0]=(rmgui_draw_point_t){-30000*Q,20*Q+Q/4};
+            polygon[1]=(rmgui_draw_point_t){30000*Q,20*Q+Q/4};
+            polygon[2]=(rmgui_draw_point_t){30000*Q,35*Q+Q/2};
+            polygon[3]=(rmgui_draw_point_t){-30000*Q,35*Q+Q/2};
+        }
+        rmgui_draw_aa_polygon_to(target,clip,polygon,4,c,RMGUI_DRAW_MODE_OVER); break;
+    case NG_STROKE_CORNERS: case NG_STROKE_COLLAPSED:
+        if (id==NG_STROKE_COLLAPSED) box.h=28;
+        CHECK(rmgui_draw_stroke_rounded_to(target,clip,box,corners,
+            id==NG_STROKE_COLLAPSED ? 14*Q : 2*Q+Q/4,
+            c,RMGUI_DRAW_MODE_OVER)==0); break;
+    case NG_GLOW_ONE: case NG_GLOW_EIGHT:
+        CHECK(rmgui_draw_glow_rounded_to(target,clip,box,corners,
+            id==NG_GLOW_ONE ? 1 : 8,c,RMGUI_DRAW_MODE_OVER)==0); break;
+    case NG_ELLIPSE_VERTICAL: case NG_ELLIPSE_THIN: case NG_ELLIPSE_Q8_ROUNDING:
+    case NG_ELLIPSE_TRANSFORMED: case NG_ELLIPSE_ZERO_X: case NG_ELLIPSE_ZERO_Y:
+    case NG_ELLIPSE_NEGATIVE: case NG_ELLIPSE_LARGE: {
+        int32_t rx=12*Q+Q/4, ry=8*Q+Q/4;
+        if (id==NG_ELLIPSE_VERTICAL) { rx=8*Q+Q/4; ry=18*Q+Q/4; }
+        if (id==NG_ELLIPSE_THIN) rx=3*Q/8;
+        if (id==NG_ELLIPSE_Q8_ROUNDING) { center.x_q16+=127; center.y_q16+=128; rx+=128; ry+=127; }
+        if (id==NG_ELLIPSE_TRANSFORMED) {
+            rmgui_draw_point_t local={10*Q+Q/4,12*Q+Q/2};
+            center=(rmgui_draw_point_t){2*local.x_q16+9*Q,local.y_q16+11*Q};
+            rx=2*(7*Q+Q/4); ry=5*Q+Q/2;
+        }
+        if (id==NG_ELLIPSE_ZERO_X) rx=0;
+        if (id==NG_ELLIPSE_ZERO_Y) ry=0;
+        if (id==NG_ELLIPSE_NEGATIVE) rx=-Q;
+        if (id==NG_ELLIPSE_LARGE) { center.x_q16=-29970*Q; rx=30000*Q; ry=20*Q; }
+        rmgui_draw_aa_ellipse_to(target,clip,center,rx,ry,c,RMGUI_DRAW_MODE_OVER); break;
+    }
+    }
+}
+
+static void ng_add_provenance(void)
+{
+    int width=ng.reference.width,height=ng.reference.height;
+    rmgui_rect_t clip=fixture_clip(&ng,-1);
+    rmgui_fb_t fb={width,height,ng_cpu_standalone};
+    rmgui_target_t target=rmgui_target_cpu(&fb);
+    for (ng_add_part=0;ng_add_part<6;++ng_add_part) {
+        memset(ng_cpu_standalone,0,ng.reference.stride*(size_t)height);
+        ng_draw_case(&target,NG_GEOMETRY_ADD,1);
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+            if (!contains(clip,x,y)) continue;
+            int index=y*width+x,alpha=ng_cpu_standalone[4*index+3];
+            int edge=alpha>0 && alpha<255;
+            for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
+                int nx=x+dx,ny=y+dy;
+                if (!contains(clip,nx,ny)) continue;
+                int occupied=nx>=0 && ny>=0 && nx<width && ny<height &&
+                    ng_cpu_standalone[4*(ny*width+nx)+3]!=0;
+                if (occupied!=(alpha!=0)) edge=1;
+            }
+            if (edge) ng.regions[index]|=NATIVE_REGION_EDGE;
+        }
+    }
+    ng_add_part=-1;
+}
+
+static void ng_custom_oracle(const ng_scenario *scenario, int opaque, int variant)
+{
+    CHECK(native_fixture_build(&ng,scenario->op,1,opaque,variant));
+    size_t bytes=ng.reference.stride*(size_t)ng.reference.height;
+    memcpy(ng.rgba,ng.initial,bytes); memset(ng_cpu_standalone,0,bytes);
+    rmgui_fb_t fb={ng.reference.width,ng.reference.height,ng.rgba};
+    rmgui_fb_t standalone={ng.reference.width,ng.reference.height,ng_cpu_standalone};
+    rmgui_target_t target=rmgui_target_cpu(&fb), coverage=rmgui_target_cpu(&standalone);
+    ng_draw_case(&target,scenario->id,0); ng_draw_case(&coverage,scenario->id,1);
+    rmgui_rect_t clip=fixture_clip(&ng,-1);
+    for (int y=0;y<ng.reference.height;++y) for (int x=0;x<ng.reference.width;++x) {
+        size_t p=(size_t)y*(size_t)ng.reference.width+(size_t)x;
+        if (!contains(clip,x,y)) {
+            memcpy(ng.rgba+4*p,ng.initial+4*p,4); memset(ng_cpu_standalone+4*p,0,4);
+        }
+        ng.coverage[p]=ng_cpu_standalone[4*p+3];
+    }
+    metadata(&ng);
+    if (scenario->id==NG_GEOMETRY_ADD) ng_add_provenance();
+}
+
+static void ng_custom_record(ng_case id, int standalone)
+{
+    rmgui_target_t target=record_begin(&ng_record,ng.reference.width,ng.reference.height);
+    ng_draw_case(&target,id,standalone);
+    rmgui_rect_t clip=fixture_clip(&ng,-1);
+    for (size_t i=0;i<ng_record.stream.command_count;++i)
+        ng_record.commands[i].clip=rmgui_rect_intersect(ng_record.commands[i].clip,clip);
+    CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+}
+
+static void ng_boundaries(rmgui_native_t *native)
+{
+    static const ng_scenario scenarios[]={
+        {"geometry-add-overlap",NATIVE_AA_POLYGON,NG_GEOMETRY_ADD,1},
+        {"line-horizontal",NATIVE_LINE,NG_LINE_HORIZONTAL,0},
+        {"line-vertical",NATIVE_LINE,NG_LINE_VERTICAL,0},
+        {"line-steep",NATIVE_LINE,NG_LINE_STEEP,0},
+        {"line-reversed",NATIVE_LINE,NG_LINE_REVERSE,0},
+        {"line-point",NATIVE_LINE,NG_LINE_POINT,0},
+        {"line-large-clipped",NATIVE_LINE,NG_LINE_LARGE,0},
+        {"disc-zero",NATIVE_AA_DISC,NG_DISC_ZERO,0},
+        {"disc-negative",NATIVE_AA_DISC,NG_DISC_NEGATIVE,0},
+        {"disc-sub-q8",NATIVE_AA_DISC,NG_DISC_TINY,0},
+        {"ring-three-eighth-pixel",NATIVE_AA_RING,NG_RING_THIN,1},
+        {"ring-equal-radii",NATIVE_AA_RING,NG_RING_EQUAL,0},
+        {"ring-inner-exceeds-outer",NATIVE_AA_RING,NG_RING_REVERSED,0},
+        {"butt-horizontal",NATIVE_AA_LINE,NG_BUTT_HORIZONTAL,1},
+        {"butt-vertical",NATIVE_AA_LINE,NG_BUTT_VERTICAL,1},
+        {"round-steep",NATIVE_AA_LINE,NG_ROUND_STEEP,1},
+        {"round-reversed",NATIVE_AA_LINE,NG_ROUND_REVERSE,1},
+        {"butt-zero-length",NATIVE_AA_LINE,NG_BUTT_POINT,0},
+        {"round-zero-length",NATIVE_AA_LINE,NG_ROUND_POINT,0},
+        {"aa-line-zero-width",NATIVE_AA_LINE,NG_LINE_ZERO_WIDTH,0},
+        {"aa-line-large-clipped",NATIVE_AA_LINE,NG_AA_LINE_LARGE,1},
+        {"polygon-clockwise",NATIVE_AA_POLYGON,NG_POLYGON_REVERSE,1},
+        {"polygon-collinear",NATIVE_AA_POLYGON,NG_POLYGON_COLLINEAR,0},
+        {"polygon-duplicate-vertex",NATIVE_AA_POLYGON,NG_POLYGON_DUPLICATE,1},
+        {"polygon-large-clipped",NATIVE_AA_POLYGON,NG_POLYGON_LARGE,1},
+        {"stroke-distinct-corners",NATIVE_STROKE_ROUNDED,NG_STROKE_CORNERS,1},
+        {"stroke-collapsed-inner",NATIVE_STROKE_ROUNDED,NG_STROKE_COLLAPSED,1},
+        {"glow-one",NATIVE_GLOW_ROUNDED,NG_GLOW_ONE,0},
+        {"glow-analytic-limit-eight",NATIVE_GLOW_ROUNDED,NG_GLOW_EIGHT,0},
+        {"ellipse-vertical",NATIVE_AA_ELLIPSE,NG_ELLIPSE_VERTICAL,1},
+        {"ellipse-subpixel-width",NATIVE_AA_ELLIPSE,NG_ELLIPSE_THIN,1},
+        {"ellipse-q8-half-rounding",NATIVE_AA_ELLIPSE,NG_ELLIPSE_Q8_ROUNDING,1},
+        {"ellipse-recorded-scale-translate",NATIVE_AA_ELLIPSE,NG_ELLIPSE_TRANSFORMED,1},
+        {"ellipse-zero-rx",NATIVE_AA_ELLIPSE,NG_ELLIPSE_ZERO_X,0},
+        {"ellipse-zero-ry",NATIVE_AA_ELLIPSE,NG_ELLIPSE_ZERO_Y,0},
+        {"ellipse-negative-radius",NATIVE_AA_ELLIPSE,NG_ELLIPSE_NEGATIVE,0},
+        {"ellipse-large-center-radius",NATIVE_AA_ELLIPSE,NG_ELLIPSE_LARGE,1}
+    };
+    for (size_t i=0;i<sizeof scenarios/sizeof scenarios[0];++i)
+        for (int opaque=0;opaque<=1;++opaque) for (int variant=0;variant<3;++variant) {
+            const ng_scenario *scenario=&scenarios[i];
+            ng_custom_oracle(scenario,opaque,variant);
+            ng_custom_record(scenario->id,0); ng_render(native,ng_pixels,0);
+            ng_custom_record(scenario->id,1); ng_render(native,ng_standalone,1);
+            for (int p=0;p<ng.reference.width*ng.reference.height;++p)
+                ng_coverage[p]=ng_standalone[4*p+3];
+            ng_result(scenario->name,scenario->fractional);
+        }
+}
+
+static void ng_invalid_strokes(void)
+{
+    static const int32_t widths[]={0,40*Q};
+    rmgui_rect_t clip={0,0,W,H}, box={15,12,33,28};
+    rmgui_corner_radii_t corners={2,9,13,5};
+    for (size_t i=0;i<sizeof widths/sizeof widths[0];++i) {
+        memset(ng_pixels,37,(size_t)W*H*4);
+        memcpy(ng_standalone,ng_pixels,(size_t)W*H*4);
+        rmgui_fb_t fb={W,H,ng_pixels};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        CHECK(rmgui_draw_stroke_rounded_to(&cpu,clip,box,corners,widths[i],
+            color,RMGUI_DRAW_MODE_OVER)==-1);
+        CHECK(!memcmp(ng_pixels,ng_standalone,(size_t)W*H*4));
+        rmgui_target_t target=record_begin(&ng_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,20,20},color);
+        CHECK(rmgui_draw_stroke_rounded_to(&target,clip,box,corners,widths[i],
+            color,RMGUI_DRAW_MODE_OVER)==-1);
+        CHECK(ng_record.stream.command_count==1);
+        CHECK(ng_record.stream.status==RMGUI_TARGET_INVALID);
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_INVALID);
+        rmgui_target_discard(&ng_record.stream);
+        printf("PASS native-geometry invalid-stroke width-q16=%d cpu-unchanged record-invalid\n",
+            (int)widths[i]);
+    }
+}
+
+static void ng_glow_refusal(rmgui_native_t *native)
+{
+    static const int refused_blurs[]={9,64};
+    for (size_t i=0;i<sizeof refused_blurs/sizeof refused_blurs[0];++i) {
+        rmgui_target_t target=record_begin(&ng_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,20,20},color);
+        CHECK(rmgui_draw_glow_rounded_to(&target,(rmgui_rect_t){0,0,W,H},
+            (rmgui_rect_t){15,12,33,29},(rmgui_corner_radii_t){2,9,13,5},
+            refused_blurs[i],color,RMGUI_DRAW_MODE_OVER)==0);
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        rmgui_native_stats_t before=rmgui_native_stats(native);
+        size_t draws=traced_draws, pass_count=traced_passes;
+        size_t writes=ng_buffer_writes, pipelines=ng_pipeline_creates;
+        ng_guard(1);
+        CHECK(rmgui_native_prepare(native,&ng_record.stream,
+            &(rmgui_native_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_REFUSED);
+        ng_guard(0);
+        rmgui_replay_status_t status=rmgui_native_status(native);
+        rmgui_native_stats_t after=rmgui_native_stats(native);
+        CHECK(status.opcode==RMGUI_CMD_GLOW_ROUNDED && status.command_index==1);
+        CHECK(!memcmp(&before,&after,sizeof before));
+        CHECK(traced_draws==draws && traced_passes==pass_count && ng_buffer_writes==writes);
+        CHECK(ng_pipeline_creates==pipelines && ng_record.stream.phase==2);
+        CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_STATE && traced_draws==draws);
+        printf("PASS native-geometry glow-refused blur=%d no-prefix-work\n",refused_blurs[i]);
+        sg_commit();
+    }
+}
+
+static void ng_exact_ellipse_refusal(void)
+{
+    rmgui_replay_t *exact=NULL;
+    rmgui_replay_desc_t desc={.instances=8192,.resources=64,.upload_bytes=1024*1024,
+        .atlas_width=128,.atlas_height=128,.glyphs=16,.resource_width=128,.resource_height=128};
+    CHECK(rmgui_replay_create(&exact,&desc)==RMGUI_REPLAY_OK);
+    CHECK((int)RMGUI_CMD_AA_ELLIPSE==40);
+    for (int exact_blend=0;exact_blend<=1;++exact_blend) {
+        rmgui_target_t target=record_begin(&ng_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,20,20},color);
+        rmgui_draw_aa_ellipse_to(&target,(rmgui_rect_t){0,0,W,H},
+            (rmgui_draw_point_t){31*Q+Q/4,27*Q+Q/2},12*Q,8*Q,color,RMGUI_DRAW_MODE_OVER);
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        CHECK(ng_record.stream.command_count==2 && ng_record.commands[1].op==RMGUI_CMD_AA_ELLIPSE);
+        rmgui_replay_stats_t before=rmgui_replay_stats(exact);
+        size_t draws=traced_draws, pass_count=traced_passes, states=traced_states;
+        size_t copies=traced_upload_copies, writes=ng_buffer_writes, pipelines=ng_pipeline_creates;
+        ng_guard(1);
+        CHECK(rmgui_replay_prepare(exact,&ng_record.stream,
+            &(rmgui_replay_prepare_desc_t){.width=W,.height=H,.exact_blend=exact_blend})==RMGUI_REPLAY_REFUSED);
+        ng_guard(0);
+        rmgui_replay_status_t status=rmgui_replay_status(exact);
+        CHECK(status.opcode==RMGUI_CMD_AA_ELLIPSE && status.command_index==1);
+        CHECK(rmgui_replay_refused_operation(exact)!=NULL);
+        CHECK(stats_equal(before,rmgui_replay_stats(exact)) && ng_record.stream.phase==2);
+        CHECK(traced_draws==draws && traced_passes==pass_count && traced_states==states);
+        CHECK(traced_upload_copies==copies && ng_buffer_writes==writes && ng_pipeline_creates==pipelines);
+        CHECK(rmgui_replay_consume(exact)==RMGUI_REPLAY_STATE);
+        CHECK(traced_draws==draws && stats_equal(before,rmgui_replay_stats(exact)));
+        printf("PASS native-geometry exact-replay-ellipse-refused exact-blend=%d no-prefix-work\n",exact_blend);
+        sg_commit();
+    }
+    rmgui_replay_release(exact);
+}
+
+static void ng_cpu_ellipse_replay(void)
+{
+    for (int mode=0;mode<=1;++mode) for (int opaque=0;opaque<=1;++opaque)
+        for (int variant=0;variant<3;++variant) {
+            CHECK(native_fixture_build(&ng,NATIVE_AA_ELLIPSE,1,opaque,variant));
+            memcpy(ng_pixels,ng.initial,BYTES); memcpy(ng_standalone,ng.initial,BYTES);
+            rmgui_fb_t direct={ng.reference.width,ng.reference.height,ng_pixels};
+            rmgui_fb_t replayed={ng.reference.width,ng.reference.height,ng_standalone};
+            rmgui_target_t cpu=rmgui_target_cpu(&direct);
+            rmgui_target_t record=record_begin(&ng_record,direct.width,direct.height);
+            rmgui_rect_t clip=fixture_clip(&ng,-1);
+            rmgui_draw_point_t center={31*Q+128,27*Q-128};
+            rmgui_color_t ink={239,61,173,181};
+            rmgui_draw_aa_ellipse_to(&cpu,clip,center,12*Q+127,8*Q+128,ink,(rmgui_draw_mode_t)mode);
+            rmgui_draw_aa_ellipse_to(&record,clip,center,12*Q+127,8*Q+128,ink,(rmgui_draw_mode_t)mode);
+            CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+            CHECK(rmgui_target_submit(&ng_record.stream,&replayed,NULL,0)==RMGUI_TARGET_OK);
+            CHECK(!memcmp(ng_pixels,ng_standalone,ng.reference.stride*(size_t)direct.height));
+        }
+    puts("PASS native-geometry cpu-ellipse-record-replay byte-identical modes=OVER,ADD variants=full,clip,damage");
+}
+
+static void ng_invalid_polygons(rmgui_native_t *native)
+{
+    static const rmgui_draw_point_t polygons[2][4]={
+        {{8*Q,8*Q},{50*Q,8*Q},{20*Q,20*Q},{8*Q,45*Q}},
+        {{8*Q,8*Q},{50*Q,45*Q},{8*Q,45*Q},{50*Q,8*Q}}};
+    for (size_t i=0;i<2;++i) {
+        rmgui_target_t target=record_begin(&ng_record,W,H);
+        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,20,20},color);
+        rmgui_draw_aa_polygon_to(&target,(rmgui_rect_t){0,0,W,H},polygons[i],4,color,RMGUI_DRAW_MODE_OVER);
+        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
+        size_t draws=traced_draws,passes=traced_passes,writes=ng_buffer_writes;
+        ng_guard(1);
+        CHECK(rmgui_native_prepare(native,&ng_record.stream,
+            &(rmgui_native_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_REFUSED);
+        ng_guard(0);
+        CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_AA_POLYGON);
+        CHECK(rmgui_native_status(native).command_index==1);
+        CHECK(traced_draws==draws && traced_passes==passes && ng_buffer_writes==writes);
+        printf("PASS native-geometry invalid-polygon case=%zu no-prefix-work\n",i);
+        sg_commit();
+    }
+}
+
+int main(void)
+{
+    CHECK(context_open());
+    sg_setup(&(sg_desc){.environment.defaults={.color_format=SG_PIXELFORMAT_RGBA8,
+        .depth_format=SG_PIXELFORMAT_NONE,.sample_count=1},.logger.func=logger,
+        .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
+    CHECK(sg_isvalid());
+    (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
+        .begin_pass=trace_pass,.apply_pipeline=trace_pipeline,.make_pipeline=ng_pipeline,
+        .write_buffer_transient=ng_write,.copy_buffer_to_image=trace_upload_copy});
+    rmgui_native_desc_t desc={.storage={.instances=8192,.resources=64,
+        .upload_bytes=1024*1024,.atlas_width=128,.atlas_height=128,.glyphs=16,
+        .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
+        .parameters=128,.runs=64,.passes=32,.dependencies=32};
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    ng_matrix(native); ng_boundaries(native); ng_invalid_strokes(); ng_glow_refusal(native);
+    ng_exact_ellipse_refusal();
+    ng_cpu_ellipse_replay();
+    ng_invalid_polygons(native);
+    rmgui_native_release(native);
+    CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
+    printf("%s native-geometry software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",
+        ng_failures ? "FAIL" : "PASS",ng_frames,ng_instances,ng_draws,ng_passes,ng_failures);
+    sg_shutdown(); context_close();
+    return ng_failures ? 1 : 0;
+}

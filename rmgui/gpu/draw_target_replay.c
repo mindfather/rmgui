@@ -4,6 +4,7 @@
 #include "target_effects.h"
 #include "target_clip.h"
 #include "target_shade.h"
+#include "target_native_geometry.h"
 #include "fb_internal.h"
 
 #include <string.h>
@@ -89,7 +90,7 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
     case RMGUI_CMD_HLINE: case RMGUI_CMD_VLINE: case RMGUI_CMD_OUTLINE:
     case RMGUI_CMD_ROUNDED: case RMGUI_CMD_LINE:
         return 1;
-    case RMGUI_CMD_AA_DISC: case RMGUI_CMD_AA_RING:
+    case RMGUI_CMD_AA_DISC: case RMGUI_CMD_AA_RING: case RMGUI_CMD_AA_ELLIPSE:
         return c->flags <= 1;
     case RMGUI_CMD_AA_LINE:
         return c->flags <= 3;
@@ -359,6 +360,8 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
     }
     case RMGUI_CMD_AA_DISC: rmgui_draw_aa_disc(dst,c->clip,aa.from,aa.width,aa.color,mode); break;
     case RMGUI_CMD_AA_RING: rmgui_draw_aa_ring(dst,c->clip,aa.from,aa.width,aa.to.x_q16,aa.color,mode); break;
+    case RMGUI_CMD_AA_ELLIPSE:
+        rmgui_draw_aa_ellipse(dst,c->clip,aa.from,aa.to.x_q16,aa.to.y_q16,aa.color,mode); break;
     case RMGUI_CMD_AA_LINE:
         rmgui_draw_aa_line(dst,c->clip,aa.from,aa.to,aa.width,(rmgui_draw_cap_t)((c->flags>>1)&1),aa.color,mode); break;
     case RMGUI_CMD_AA_POLYGON:

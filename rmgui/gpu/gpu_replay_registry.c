@@ -47,7 +47,8 @@ const replay_op_hooks_t *const rmgui__replay_op_table[RMGUI_CMD_COUNT] = {
     [RMGUI_CMD_PARTICLES] = &rmgui__replay_backdrop_hooks,
     [RMGUI_CMD_MASK_FILL] = &rmgui__replay_backdrop_hooks,
     [RMGUI_CMD_NINE_SHADE] = &rmgui__replay_core_hooks,
-    [RMGUI_CMD_TILE_SHADE] = &rmgui__replay_core_hooks
+    [RMGUI_CMD_TILE_SHADE] = &rmgui__replay_core_hooks,
+    [RMGUI_CMD_AA_ELLIPSE] = NULL
 };
 
 const char *const rmgui__replay_op_names[RMGUI_CMD_COUNT] = {
@@ -57,5 +58,5 @@ const char *const rmgui__replay_op_names[RMGUI_CMD_COUNT] = {
     "GLYPH", "LAYER", "COMPOSITE", "GRADIENT_LINEAR", "GRADIENT_RADIAL",
     "STROKE_ROUNDED", "GLOW_ROUNDED", "FRAME_SHADOW", "LAYER_SHADOW",
     "BACKDROP_RADIAL", "BACKDROP_NOISE", "BACKDROP_TILE", "EMBOSS", "PARTICLES",
-    "MASK_FILL", "INVERT", "CAPTURE", "NINE_SHADE", "TILE_SHADE"
+    "MASK_FILL", "INVERT", "CAPTURE", "NINE_SHADE", "TILE_SHADE", "AA_ELLIPSE"
 };

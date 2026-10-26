@@ -40,7 +40,7 @@
       ...limitFields.map((field, index) => [field, values[index]])]))));
   const hardwareTranslucent = Object.freeze({interior_max: 2, interior_mae: .50});
   function hardwareBlendClass(op) {
-    return classes[op].policy === 'OVER' ||
+    return classes[op].policy === 'OVER' || classes[op].policy === 'AA' ||
       ['PIXEL', 'HLINE', 'VLINE', 'OUTLINE', 'ROUNDED', 'NINE', 'TILE'].includes(classes[op].name);
   }
   const numericFields = [

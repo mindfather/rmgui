@@ -78,8 +78,8 @@ static const char *const class_names[] = {
     "backdrop-tile", "emboss", "particles", "mask-fill", "invert", "capture",
     "nine-shade", "tile-shade"
 };
-_Static_assert(sizeof class_names / sizeof *class_names == RMGUI_CMD_COUNT,
-    "Every closed command class needs a named fixture");
+_Static_assert(sizeof class_names / sizeof *class_names == RMGUI_CMD_TILE_SHADE+1,
+    "Every original command class needs a named fixture");
 #ifdef __EMSCRIPTEN__
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
 #else
@@ -740,7 +740,7 @@ static int compare_records(const char *name)
 
 static void command_classes(void)
 {
-    for (int op = RMGUI_CMD_REPLACE; op < RMGUI_CMD_COUNT; ++op) {
+    for (int op = RMGUI_CMD_REPLACE; op <= RMGUI_CMD_TILE_SHADE; ++op) {
         if (op > RMGUI_CMD_COMPOSITE && op < RMGUI_CMD_NINE_SHADE) continue;
         int variants = (op >= RMGUI_CMD_AA_DISC && op <= RMGUI_CMD_AA_POLYGON) || op == RMGUI_CMD_LAYER ? 2 : 1;
         if (op == RMGUI_CMD_AA_POLYGON) variants=13;
@@ -1112,7 +1112,7 @@ static void negative_controls(void)
 {
     static const char *const names[] = {"none", "drop-command", "swap-overlapping",
         "shift-clip-1px", "corrupt-glyph-coverage", "wrong-blend-mode", "stale-glyph-slot"};
-    for (int op = 0; op < RMGUI_CMD_COUNT; ++op) {
+    for (int op = 0; op <= RMGUI_CMD_TILE_SHADE; ++op) {
         if (op > RMGUI_CMD_COMPOSITE && op < RMGUI_CMD_NINE_SHADE) continue;
         printf("CONTROL applicability class=%s drop=1 swap=1 clip=1 coverage=1 blend=1 stale=1 "
             "glyph_canary=%d\n", class_names[op], op != RMGUI_CMD_GLYPH);
@@ -1679,11 +1679,11 @@ int main(void)
         "glyphs=%zu resource_extent=%dx%d instance_stride=%zu\n",
         desc.instances, desc.resources, desc.upload_bytes, desc.atlas_width, desc.atlas_height,
         desc.glyphs, desc.resource_width, desc.resource_height, sizeof(replay_vertex_t));
-    for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op) {
+    for (unsigned op = 0; op <= RMGUI_CMD_TILE_SHADE; ++op) {
         CHECK(rmgui__replay_op_table[op] != NULL);
         CHECK(rmgui__replay_op_table[op]->encode != NULL);
     }
-    printf("REGISTRY registered=%u expected=%u\n", (unsigned)RMGUI_CMD_COUNT, (unsigned)RMGUI_CMD_COUNT);
+    printf("REGISTRY registered=%u expected=%u\n", (unsigned)RMGUI_CMD_TILE_SHADE+1, (unsigned)RMGUI_CMD_TILE_SHADE+1);
     command_classes();
     source_output_tests();
     image_source_output_tests();

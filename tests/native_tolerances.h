@@ -72,7 +72,7 @@ typedef struct { double interior_max, interior_mae; } native_blend_tolerance;
 static const native_blend_tolerance native_hardware_translucent={2,.50};
 static inline int native_hardware_blend_class(native_class op)
 {
-    return native_tolerances[op].policy==NATIVE_OVER || op==NATIVE_PIXEL ||
+    return native_tolerances[op].policy==NATIVE_OVER || native_tolerances[op].policy==NATIVE_AA || op==NATIVE_PIXEL ||
         op==NATIVE_HLINE || op==NATIVE_VLINE || op==NATIVE_OUTLINE ||
         op==NATIVE_ROUNDED || op==NATIVE_NINE || op==NATIVE_TILE;
 }

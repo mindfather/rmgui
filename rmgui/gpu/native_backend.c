@@ -68,6 +68,7 @@ rmgui_replay_result_t rmgui__native_backend_create(rmgui_native_t *g)
             return RMGUI_REPLAY_BACKEND;
     }
     if (rmgui__native_field_program_create(g)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_BACKEND;
+    if (rmgui__native_geometry_program_create(g)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_BACKEND;
     return sg_query_shader_state(b->shader)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(b->corners)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(b->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
@@ -75,6 +76,7 @@ rmgui_replay_result_t rmgui__native_backend_create(rmgui_native_t *g)
 
 void rmgui__native_backend_release(rmgui_native_t *g)
 {
+    rmgui__native_geometry_program_release(g);
     native_backend_t *b=g->backend_state;
     if (!b) return;
     rmgui__native_field_program_release(g);
@@ -89,6 +91,11 @@ void rmgui__native_backend_release(rmgui_native_t *g)
 rmgui_replay_result_t rmgui__native_backend_upload(rmgui_native_t *g)
 {
     rmgui_replay_result_t result=rmgui__native_field_program_upload(g); if (result!=RMGUI_REPLAY_OK) return result;
+    size_t vertex_bytes=g->writer.vertex_count*sizeof *g->writer.vertices;
+    size_t index_bytes=g->writer.index_count*sizeof *g->writer.indices;
+    if (vertex_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.vertices,vertex_bytes},.dst.buffer=g->vertex_buffer});
+    if (index_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.indices,index_bytes},.dst.buffer=g->index_buffer});
+    g->pending_stats.index_upload_bytes=index_bytes;
     size_t bytes=g->writer.instance_count*sizeof *g->writer.instances;
     if (bytes) {
         sg_write_buffer_transient(&(sg_write_buffer_desc){
@@ -116,6 +123,7 @@ void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *p
         const rmgui__native_run_t *run=&g->writer.runs[i];
         if (run->key.program==RMGUI_NATIVE_PROGRAM_FIELD) { rmgui__native_field_program_draw(g,pass,run); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT) { rmgui__native_paint_program_draw(g,pass,run); pipeline=-1; continue; }
+        if (run->key.program==RMGUI_NATIVE_PROGRAM_GEOMETRY || run->key.program==RMGUI_NATIVE_PROGRAM_POLYGON) { rmgui__native_geometry_program_draw(g,run,pass); pipeline=-1; continue; }
         if (pipeline!=(int)run->key.blend) {
             pipeline=(int)run->key.blend;
             sg_apply_pipeline(b->pipelines[pipeline]);

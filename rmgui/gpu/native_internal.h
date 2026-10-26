@@ -25,7 +25,8 @@ _Static_assert(offsetof(rmgui__native_instance_t, resource) == 88, "native resou
 typedef enum {
     RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_PROGRAM_PAINT,
     RMGUI_NATIVE_PROGRAM_POLYGON, RMGUI_NATIVE_PROGRAM_BLUR,
-    RMGUI_NATIVE_PROGRAM_COPY, RMGUI_NATIVE_PROGRAM_FIELD, RMGUI_NATIVE_PROGRAM_COUNT
+    RMGUI_NATIVE_PROGRAM_COPY, RMGUI_NATIVE_PROGRAM_FIELD,
+    RMGUI_NATIVE_PROGRAM_GEOMETRY, RMGUI_NATIVE_PROGRAM_COUNT
 } rmgui__native_program_t;
 typedef enum {
     RMGUI_NATIVE_BLEND_REPLACE, RMGUI_NATIVE_BLEND_OVER,
@@ -165,6 +166,9 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *);
 void rmgui__native_field_program_release(rmgui_native_t *);
 rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *);
 void rmgui__native_field_program_draw(rmgui_native_t *, const rmgui__native_pass_t *, const rmgui__native_run_t *);
+rmgui_replay_result_t rmgui__native_geometry_program_create(rmgui_native_t *);
+void rmgui__native_geometry_program_release(rmgui_native_t *);
+void rmgui__native_geometry_program_draw(rmgui_native_t *, const rmgui__native_run_t *, const rmgui__native_pass_t *);
 /* Only core allocates this object's fixed arrays. Backend/families may keep
  * create-time handles in backend_state/family_state; core never interprets
  * them. Ownership must be released by backend before store/core destruction. */

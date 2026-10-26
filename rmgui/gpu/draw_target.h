@@ -45,6 +45,7 @@ typedef enum {
     RMGUI_CMD_BACKDROP_TILE, RMGUI_CMD_EMBOSS, RMGUI_CMD_PARTICLES,
     RMGUI_CMD_MASK_FILL, RMGUI_CMD_INVERT, RMGUI_CMD_CAPTURE,
     RMGUI_CMD_NINE_SHADE, RMGUI_CMD_TILE_SHADE,
+    RMGUI_CMD_AA_ELLIPSE = 40,
     RMGUI_CMD_COUNT
 } rmgui_target_op_t;
 
@@ -217,7 +218,8 @@ typedef struct { rmgui_layer_transform_t transform; } rmgui_target_layer_args_t;
  * REPLACE/RECT/OUTLINE use rect unchanged. VGRAD/POLYGON use array
  * offset/count (stops or points); polygon also uses array.color and flags.
  * AA_DISC: from=centre,width=radius; AA_RING: from=centre,width=outer,
- * to.x_q16=inner; AA_LINE: from,to,width. All AA use color, mode/cap flags.
+ * to.x_q16=inner; AA_LINE: from,to,width; AA_ELLIPSE: from=centre,
+ * to={rx,ry},width=0. All AA use color, mode/cap flags.
  * BLIT/BLIT_SCALED use rect.x/y, scaled extra holds the signed scale bits.
  * STRETCH uses rect. FILTERED/MASKED/SHAPED/NINE/TILE use blit.src and clip.
  * MASKED extra is mask/radius payload offset, SHAPED extra is mask resource,

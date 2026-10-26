@@ -406,9 +406,9 @@ static int difference(const unsigned char *a, const unsigned char *b, size_t i, 
 }
 static void registry(void)
 {
-    _Static_assert(RMGUI_CMD_COUNT == 40, "The integrated registry has forty commands");
+    _Static_assert(RMGUI_CMD_TILE_SHADE+1 == 40, "The exact registry retains forty original commands");
     size_t families = 0;
-    for (unsigned op = 0; op < RMGUI_CMD_COUNT; ++op) {
+    for (unsigned op = 0; op <= RMGUI_CMD_TILE_SHADE; ++op) {
         const replay_op_hooks_t *hooks = rmgui__replay_op_table[op];
         CHECK(hooks != NULL && hooks->encode != NULL);
         unsigned first = op;

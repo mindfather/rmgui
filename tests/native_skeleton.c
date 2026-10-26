@@ -15,6 +15,13 @@ static recording_t native_record, native_child;
 
 static void skeleton_fixture(unsigned op)
 {
+    if (op==RMGUI_CMD_AA_POLYGON) {
+        rmgui_target_t target=reset(&native_record,W,H);
+        const rmgui_draw_point_t points[]={{12*65536,17*65536},{39*65536,10*65536},
+            {51*65536,34*65536},{23*65536,44*65536}};
+        rmgui_draw_aa_polygon_to(&target,(rmgui_rect_t){0,0,W,H},points,4,color,RMGUI_DRAW_MODE_OVER);
+        return;
+    }
     if (op<24 || op>=38) {
         fixture(&native_record,&native_child,(rmgui_target_op_t)op,0);
         return;
@@ -106,10 +113,12 @@ static void refusal_matrix(rmgui_native_t *native)
         rmgui_replay_result_t result_code=rmgui_native_prepare(native,&native_record.stream,&frame);
         guard(0);
         rmgui_replay_status_t status=rmgui_native_status(native);
-        if (op<=RMGUI_CMD_ROUNDED || op==RMGUI_CMD_INVERT || op==RMGUI_CMD_GLYPH ||
+        if (op<=RMGUI_CMD_LINE || op==RMGUI_CMD_INVERT || op==RMGUI_CMD_GLYPH ||
             op==RMGUI_CMD_VGRAD || op==RMGUI_CMD_GRADIENT_LINEAR ||
             op==RMGUI_CMD_GRADIENT_RADIAL || op==RMGUI_CMD_BACKDROP_RADIAL ||
             op==RMGUI_CMD_BACKDROP_NOISE ||
+            (op>=RMGUI_CMD_AA_DISC && op<=RMGUI_CMD_AA_POLYGON) ||
+            op==RMGUI_CMD_STROKE_ROUNDED || op==RMGUI_CMD_GLOW_ROUNDED ||
             (op>=RMGUI_CMD_BLIT && op<=RMGUI_CMD_TILE) || op==RMGUI_CMD_COMPOSITE ||
             op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE) {
             CHECK(result_code==RMGUI_REPLAY_OK && status.result==result_code);
@@ -133,14 +142,15 @@ static void refusal_matrix(rmgui_native_t *native)
         printf("PASS native refusal op=%u name=%s command_index=%zu draws=0 uploads=0\n",
             op,rmgui__native_op_table[op].name,status.command_index);
     }
-    for (unsigned op=40;op<RMGUI_NATIVE_OPCODE_CAPACITY;++op) {
+    for (unsigned op=41;op<RMGUI_NATIVE_OPCODE_CAPACITY;++op) {
         rmgui__native_context_t context={.native=native};
         CHECK(rmgui__native_op_table[op].preflight && rmgui__native_op_table[op].encode);
         CHECK(rmgui__native_op_table[op].preflight(&context)==RMGUI_REPLAY_REFUSED);
     }
     (void)reset(&native_record,W,H);
     rmgui_target_t child=reset(&native_child,9,7);
-    rmgui_draw_line_to(&child,0,0,8,6,color);
+    rmgui_draw_vgrad_stop_t stop={0,{1,2,3,255}};
+    rmgui_draw_vgrad_to(&child,(rmgui_rect_t){0,0,9,7},&stop,1);
     CHECK(rmgui_target_finish(&native_child.stream)==RMGUI_TARGET_OK);
     native_record.stream.resource_count=1;
     native_record.resources[0]=(rmgui_draw_resource_t){.kind=RMGUI_RESOURCE_SUBSTREAM,
@@ -149,7 +159,7 @@ static void refusal_matrix(rmgui_native_t *native)
     guard(1);
     CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
     guard(0);
-    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_LINE &&
+    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_VGRAD &&
         rmgui_native_status(native).command_index==0);
     CHECK(native_record.stream.phase==2 && native_child.stream.phase==2);
     result("native-unsupported-original-opcodes-refuse-before-GPU-work",1);

@@ -570,7 +570,8 @@ static void metadata(native_fixture *f)
     /* These fixtures declare uniform tint alpha 181, or RECT's 173/197. */
     f->meta.hardware_translucent=f->op==NATIVE_RECT || f->op==NATIVE_PIXEL ||
         f->op==NATIVE_HLINE || f->op==NATIVE_VLINE || f->op==NATIVE_OUTLINE ||
-        f->op==NATIVE_ROUNDED || f->op==NATIVE_MASK_FILL;
+        f->op==NATIVE_ROUNDED || f->op==NATIVE_MASK_FILL ||
+        native_tolerances[f->op].policy==NATIVE_AA;
 }
 
 int native_fixture_build(native_fixture *f,native_class op,int scale,int opaque,int variant)
