@@ -1,5 +1,6 @@
 #include "native_bench_trace.h"
 #include "target_composite.h"
+#include "../showcase/gpu/rmgui_showcase_native.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -523,6 +524,376 @@ native_class native_bench_compare(const size_t *ops, size_t count,
         report->failed_threshold = report->mae > mae ? mae : filtered;
     }
     return selected;
+}
+
+enum { BENCH_MESH_COUNT = 5, BENCH_MESH_SIDE = 384,
+    BENCH_MESH_PIXELS = BENCH_MESH_SIDE * BENCH_MESH_SIDE };
+typedef struct {
+    int icon;
+    rmgui_rect_t rect, region;
+    uint8_t underlay[BENCH_MESH_PIXELS * 4];
+    uint8_t overlay[BENCH_MESH_PIXELS], edges[BENCH_MESH_PIXELS];
+    uint8_t final_over[BENCH_MESH_PIXELS], mesh_epoch[BENCH_MESH_PIXELS];
+} bench_mesh_oracle;
+static bench_mesh_oracle mesh_oracles[BENCH_MESH_COUNT];
+static size_t mesh_oracle_count;
+static int mesh_oracle_width, mesh_oracle_height, mesh_oracle_valid, mesh_provenance_valid;
+
+/* Linked test-only reference rasterizer; no candidate pixels enter it. */
+int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bits);
+
+static int mesh_image_valid(native_image image)
+{
+    return image.rgba && image.width > 0 && image.height > 0 &&
+        (size_t)image.width <= SIZE_MAX / 4 &&
+        image.stride >= (size_t)image.width * 4 &&
+        (size_t)image.height <= SIZE_MAX / image.stride;
+}
+
+static rmgui_rect_t mesh_clip(rmgui_rect_t rect, rmgui_rect_t clip, native_image sheet)
+{
+    int64_t x = rect.x, y = rect.y;
+    int64_t right = x + rect.w, bottom = y + rect.h;
+    if (x < clip.x) x = clip.x;
+    if (y < clip.y) y = clip.y;
+    if (right > (int64_t)clip.x + clip.w) right = (int64_t)clip.x + clip.w;
+    if (bottom > (int64_t)clip.y + clip.h) bottom = (int64_t)clip.y + clip.h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (right > sheet.width) right = sheet.width;
+    if (bottom > sheet.height) bottom = sheet.height;
+    if (right <= x || bottom <= y) return (rmgui_rect_t){0};
+    return (rmgui_rect_t){(int)x, (int)y, (int)(right - x), (int)(bottom - y)};
+}
+
+int native_bench_mesh_oracle(const rmgui_showcase_mesh_item_t *items,
+    size_t count, native_image sheet, int subpixel_bits)
+{
+    mesh_oracle_valid = 0; mesh_oracle_count = 0; mesh_provenance_valid = 0;
+    if (count > BENCH_MESH_COUNT || subpixel_bits < 4 || subpixel_bits > 16 ||
+        !mesh_image_valid(sheet) || (count && !items)) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        const rmgui_showcase_mesh_item_t *item = &items[i];
+        bench_mesh_oracle *o = &mesh_oracles[i];
+        const rmgui_fb_t *underlay = item->underlay;
+        if (item->rect.w <= 0 || item->rect.h <= 0 ||
+            item->rect.w > BENCH_MESH_SIDE || item->rect.h > BENCH_MESH_SIDE ||
+            item->clip.w <= 0 || item->clip.h <= 0 || !underlay || !underlay->pixels ||
+            underlay->width != item->rect.w || underlay->height != item->rect.h) return 0;
+        o->icon = item->icon; o->rect = item->rect;
+        o->region = mesh_clip(item->rect, item->clip, sheet);
+        size_t pixels = (size_t)o->rect.w * (size_t)o->rect.h;
+        memcpy(o->underlay, underlay->pixels, pixels * 4);
+        memset(o->overlay, 0, pixels);
+        memset(o->edges, 0, pixels);
+        memset(o->final_over, 0, pixels);
+        memset(o->mesh_epoch, 0, pixels);
+        for (int y = o->region.y; y < o->region.y + o->region.h; ++y)
+            for (int x = o->region.x; x < o->region.x + o->region.w; ++x) {
+                size_t local = (size_t)(y - o->rect.y) * (size_t)o->rect.w +
+                    (size_t)(x - o->rect.x);
+                o->overlay[local] = sheet.rgba[(size_t)y * sheet.stride + (size_t)x * 4 + 3];
+            }
+        if (o->icon == 0 &&
+            rmgui_test_mesh_edges((int)i, o->edges, pixels, subpixel_bits) != 0) return 0;
+    }
+    mesh_oracle_count = count; mesh_oracle_width = sheet.width;
+    mesh_oracle_height = sheet.height; mesh_oracle_valid = 1;
+    return 1;
+}
+int native_bench_mesh_provenance(const rmgui_draw_stream_t *stream)
+{
+    mesh_provenance_valid = 0;
+    if (!mesh_oracle_valid || !stream || stream->phase != 1 ||
+        stream->status != RMGUI_TARGET_OK || stream->width != mesh_oracle_width ||
+        stream->height != mesh_oracle_height ||
+        rmgui_showcase_mesh_item_count() != (int)mesh_oracle_count) return 0;
+    showcase_native_provenance_t *p = showcase_native_provenance_create(
+        stream->width, stream->height);
+    if (!p) return 0;
+    int good = showcase_native_provenance_build(p, stream, coverage_rect);
+    for (size_t i = 0; good && i < mesh_oracle_count; ++i) {
+        bench_mesh_oracle *o = &mesh_oracles[i];
+        rmgui_showcase_mesh_item_t item;
+        if (rmgui_showcase_mesh_item((int)i, &item) != 0 ||
+            item.icon != o->icon || item.rect.x != o->rect.x || item.rect.y != o->rect.y ||
+            item.rect.w != o->rect.w || item.rect.h != o->rect.h) { good = 0; break; }
+        for (int y = o->region.y; y < o->region.y + o->region.h; ++y)
+            for (int x = o->region.x; x < o->region.x + o->region.w; ++x) {
+                size_t local = (size_t)(y - o->rect.y) * (size_t)o->rect.w +
+                    (size_t)(x - o->rect.x);
+                uint64_t tag = p->sets[p->pixels[(size_t)y * (size_t)p->width + (size_t)x]][3];
+                o->final_over[local] = (uint8_t)((tag & 2048u) != 0);
+                o->mesh_epoch[local] = (uint8_t)((tag & 1024u) != 0);
+            }
+    }
+    showcase_native_provenance_release(p);
+    mesh_provenance_valid = good;
+    return good;
+}
+
+
+typedef struct {
+    unsigned max[3], masked_max[3], overlay_max, overlay_strict_max;
+    size_t candidates, excluded, interiors, occluded, intersection, union_count, overlay_selected;
+    double mae, limit, interior_mae, iou, minimum_iou, support_loss, negative_mae[4], overlay_mae;
+    int skipped, provenance_ok;
+} bench_mesh_metrics;
+
+static size_t mesh_local(const bench_mesh_oracle *o, int x, int y)
+{
+    return (size_t)(y - o->rect.y) * (size_t)o->rect.w + (size_t)(x - o->rect.x);
+}
+
+static int mesh_inside(rmgui_rect_t r, int x, int y)
+{
+    return x >= r.x && y >= r.y &&
+        (int64_t)x < (int64_t)r.x + r.w && (int64_t)y < (int64_t)r.y + r.h;
+}
+
+static int mesh_ink(const uint8_t *pixel, const uint8_t *underlay)
+{
+    for (int c = 0; c < 3; ++c)
+        if (abs((int)pixel[c] - underlay[c]) > 8) return 1;
+    return 0;
+}
+
+/* Control colour transforms preserve independent underlay and overlay pixels. */
+static void mesh_control_pixel(const bench_mesh_oracle *o, native_image reference,
+    int x, int y, int kind, int mesh_only, uint8_t pixel[4])
+{
+    const uint8_t *cpu = reference.rgba + (size_t)y * reference.stride + (size_t)x * 4;
+    size_t local = mesh_local(o, x, y);
+    const uint8_t *underlay = o->underlay + local * 4;
+    memcpy(pixel, cpu, 4);
+    if (o->overlay[local] || (mesh_only && !o->mesh_epoch[local])) return;
+    int sx = kind == 2 ? o->rect.x +
+        (int)(((int64_t)x - o->rect.x + o->rect.w / 2) % o->rect.w) : x;
+    int64_t flipped_y = (int64_t)o->rect.y + o->rect.h - 1 - ((int64_t)y - o->rect.y);
+    int eligible = flipped_y >= INT_MIN && flipped_y <= INT_MAX;
+    int sy = kind == 1 && eligible ? (int)flipped_y : y;
+    eligible = eligible && mesh_inside(o->region, sx, sy) && !o->overlay[mesh_local(o, sx, sy)] &&
+        (!mesh_only || o->mesh_epoch[mesh_local(o, sx, sy)]);
+    const uint8_t *source = eligible ?
+        reference.rgba + (size_t)sy * reference.stride + (size_t)sx * 4 : NULL;
+    const uint8_t *source_underlay = eligible ? o->underlay + mesh_local(o, sx, sy) * 4 : NULL;
+    static const uint8_t texture[3] = {255, 0, 255};
+    int ink = mesh_ink(cpu, underlay);
+    for (int c = 0; c < 3; ++c) {
+        int value = kind == 0 ? underlay[c] : kind == 3 ? (ink ? texture[c] : cpu[c]) :
+            underlay[c] + (eligible ? (int)source[c] - source_underlay[c] : 0);
+        pixel[c] = (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
+    }
+}
+
+static bench_mesh_metrics mesh_measure(const bench_mesh_oracle *o,
+    native_image reference, native_image candidate, int native_overlay)
+{
+    bench_mesh_metrics m = {0};
+    rmgui_rect_t r = o->region;
+    double sum = 0, interior_sum = 0, overlay_sum = 0, negatives[4] = {0};
+    for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
+        size_t local = mesh_local(o, x, y);
+        const uint8_t *cpu = reference.rgba + (size_t)y * reference.stride + (size_t)x * 4;
+        const uint8_t *gpu = candidate.rgba + (size_t)y * candidate.stride + (size_t)x * 4;
+        const uint8_t *underlay = o->underlay + local * 4;
+        int unoccluded = !o->overlay[local];
+        int cpu_ink = unoccluded && mesh_ink(cpu, underlay);
+        int gpu_ink = unoccluded && mesh_ink(gpu, underlay);
+        m.occluded += !unoccluded;
+        m.union_count += cpu_ink || gpu_ink; m.intersection += cpu_ink && gpu_ink;
+        int flat = cpu_ink && x - r.x >= 2 && y - r.y >= 2 &&
+            x - r.x < r.w - 2 && y - r.y < r.h - 2;
+        for (int dy = -2; flat && dy <= 2; ++dy) for (int dx = -2; flat && dx <= 2; ++dx) {
+            const uint8_t *q = reference.rgba + (size_t)(y + dy) * reference.stride +
+                (size_t)(x + dx) * 4;
+            if (o->overlay[mesh_local(o, x + dx, y + dy)]) flat = 0;
+            for (int c = 0; c < 3; ++c) if (abs((int)q[c] - cpu[c]) > 2) flat = 0;
+        }
+        if (flat) { ++m.candidates; if (o->edges[local]) { ++m.excluded; flat = 0; } }
+        if (flat) ++m.interiors;
+        int relaxed = native_overlay && o->overlay[local] == 255 && o->final_over[local];
+        m.overlay_selected += relaxed;
+        for (int c = 0; c < 4; ++c) {
+            unsigned delta = (unsigned)abs((int)cpu[c] - gpu[c]);
+            if (o->overlay[local] == 255) {
+                unsigned *maximum = relaxed ? &m.overlay_max : &m.overlay_strict_max;
+                if (delta > *maximum) *maximum = delta;
+                if (relaxed) overlay_sum += delta;
+            }
+            if (c == 3) continue;
+            unsigned *maximum = o->edges[local] ? &m.masked_max[c] : &m.max[c];
+            if (delta > *maximum) *maximum = delta;
+            sum += delta;
+            if (!flat) continue;
+            interior_sum += delta; negatives[0] += abs((int)cpu[c] - underlay[c]);
+            if (o->icon == 0) {
+                int64_t sy = (int64_t)o->rect.y + o->rect.h - 1 - ((int64_t)y - o->rect.y);
+                int64_t sx = (int64_t)o->rect.x +
+                    ((int64_t)x - o->rect.x + o->rect.w / 2) % o->rect.w;
+                if (sy >= 0 && sy < reference.height)
+                    negatives[1] += abs((int)cpu[c] - reference.rgba[(size_t)sy * reference.stride + (size_t)x * 4 + (size_t)c]);
+                else negatives[1] = NAN;
+                if (sx >= 0 && sx < reference.width)
+                    negatives[2] += abs((int)cpu[c] - reference.rgba[(size_t)y * reference.stride + (size_t)sx * 4 + (size_t)c]);
+                else negatives[2] = NAN;
+                negatives[3] += abs((int)cpu[c] - (c == 1 ? 0 : 255));
+            }
+        }
+    }
+    double small = fmin(1, fmax(0, (o->rect.w - 48.0) / 16));
+    double large = fmin(1, fmax(0, (o->rect.w - 64.0) / 192));
+    double area = (2.8 / 2.2) * (2.8 / 2.2), pixels = (double)r.w * r.h;
+    m.limit = (o->rect.w <= 64 ? 8.5 + (6.3 - 8.5) * small : 6.3 + (2.0 - 6.3) * large) * area;
+    m.minimum_iou = 1 - (1 - (o->rect.w <= 64 ? .90 + (.925 - .90) * small :
+        .925 + (.975 - .925) * large)) * area;
+    m.mae = pixels ? sum / (pixels * 3) : 0;
+    m.overlay_mae = m.overlay_selected ? overlay_sum / ((double)m.overlay_selected * 4) : 0;
+    m.interior_mae = m.interiors ? interior_sum / ((double)m.interiors * 3) : 0;
+    m.iou = m.union_count ? (double)m.intersection / (double)m.union_count : 0;
+    m.support_loss = pixels ? (double)(m.union_count - m.intersection) / pixels : 0;
+    m.skipped = o->icon == 0 && m.candidates < 32;
+    m.provenance_ok = o->icon != 0 || m.skipped || m.excluded * 2 <= m.candidates;
+    for (int k = 0; k < 4; ++k) {
+        m.negative_mae[k] = m.interiors ? negatives[k] / ((double)m.interiors * 3) : 0;
+        if (o->icon == 0 && m.candidates && !m.skipped && !(m.negative_mae[k] > .1))
+            m.provenance_ok = 0;
+    }
+    return m;
+}
+static const char *mesh_failure(const bench_mesh_metrics *m)
+{
+    if (m->overlay_strict_max > 1) return "overlay_strict_max";
+    if (m->overlay_max > 2) return "overlay_max";
+    if (m->overlay_mae > .50) return "overlay_mae";
+    if (m->max[0] > 205) return "max_r";
+    if (m->max[1] > 200) return "max_g";
+    if (m->max[2] > 215) return "max_b";
+    if (m->mae > m->limit) return "mae";
+    if (!m->skipped && m->interior_mae > .1) return "interior_mae";
+    if (m->occluded ? m->support_loss > 1 - m->minimum_iou : m->iou < m->minimum_iou)
+        return m->occluded ? "support_loss" : "iou";
+    if (!m->provenance_ok) return "provenance";
+    return "";
+}
+
+static void mesh_margins(const bench_mesh_metrics *m)
+{
+    printf(" overlay_selected=%zu overlay_max=%u/2 overlay_mae=%.9g/.50 strict_max=%u/1 margins=overlay_max:%.9g,overlay_mae:%.9g,strict_max:%.9g,max_r:%.9g,max_g:%.9g,max_b:%.9g,mae:%.9g,interior:%.9g,support:%.9g",
+        m->overlay_selected, m->overlay_max, m->overlay_mae, m->overlay_strict_max,
+        2.0 - m->overlay_max, .50 - m->overlay_mae, 1.0 - m->overlay_strict_max,
+        205.0 - m->max[0], 200.0 - m->max[1], 215.0 - m->max[2],
+        m->limit - m->mae, .1 - m->interior_mae,
+        m->occluded ? 1 - m->minimum_iou - m->support_loss : m->iou - m->minimum_iou);
+}
+
+static size_t mesh_control_image(const bench_mesh_oracle *o, native_image reference,
+    native_image corrupted, int kind, int badge_controls)
+{
+    memcpy((uint8_t *)corrupted.rgba, reference.rgba, reference.stride * (size_t)reference.height);
+    int residual[3] = {0}, strongest = 0;
+    rmgui_rect_t r = o->region;
+    if (badge_controls && kind == 3)
+        for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
+            size_t local = mesh_local(o, x, y);
+            if (o->overlay[local] || !o->mesh_epoch[local]) continue;
+            const uint8_t *p = reference.rgba + (size_t)y * reference.stride + (size_t)x * 4;
+            const uint8_t *u = o->underlay + local * 4;
+            int score = abs((int)p[0] - u[0]) + abs((int)p[1] - u[1]) + abs((int)p[2] - u[2]);
+            if (score > strongest) {
+                strongest = score;
+                for (int c = 0; c < 3; ++c) residual[c] = (int)p[c] - u[c];
+            }
+        }
+    size_t changed = 0;
+    for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
+        size_t local = mesh_local(o, x, y);
+        uint8_t *pixel = (uint8_t *)corrupted.rgba + (size_t)y * corrupted.stride + (size_t)x * 4;
+        const uint8_t *cpu = reference.rgba + (size_t)y * reference.stride + (size_t)x * 4;
+        const uint8_t *underlay = o->underlay + local * 4;
+        if (!badge_controls) mesh_control_pixel(o, reference, x, y, kind, 0, pixel);
+        else if (kind >= 4) {
+            if (!o->mesh_epoch[local] || o->overlay[local]) continue;
+            mesh_control_pixel(o, reference, x, y, kind == 4 ? 3 : 1, 1, pixel);
+        } else {
+            if (o->overlay[local] != 255 || !o->final_over[local]) continue;
+            int sx = o->rect.x + (x - o->rect.x + o->rect.w / 2) % o->rect.w;
+            int source_badge = mesh_inside(r, sx, y) &&
+                o->overlay[mesh_local(o, sx, y)] == 255 && o->final_over[mesh_local(o, sx, y)];
+            const uint8_t *source = source_badge ?
+                reference.rgba + (size_t)y * reference.stride + (size_t)sx * 4 : underlay;
+            for (int c = 0; c < 3; ++c) {
+                int value = kind == 0 ? underlay[c] : kind == 1 ? 255 - cpu[c] :
+                    kind == 2 ? source[c] : (int)cpu[c] + residual[c];
+                pixel[c] = (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
+            }
+        }
+        changed += memcmp(pixel, cpu, 4) != 0;
+    }
+    return changed;
+}
+
+
+int native_bench_mesh_compare(native_image reference, native_image candidate, int native_overlay)
+{
+    if (!mesh_oracle_valid || (native_overlay && !mesh_provenance_valid) ||
+        !mesh_image_valid(reference) || !mesh_image_valid(candidate) ||
+        reference.width != mesh_oracle_width || reference.height != mesh_oracle_height ||
+        candidate.width != reference.width || candidate.height != reference.height) return 0;
+    int good = 1;
+    uint8_t *control_pixels = NULL;
+    static const char *const control_names[] = {"omit", "flip", "shift", "texture"};
+    static const char *const badge_names[] = {"omit-badge", "wrong-badge-colour",
+        "badge-position-shift", "swap-order", "drop-texture", "orientation-flip"};
+    for (size_t i = 0; i < mesh_oracle_count; ++i) {
+        const bench_mesh_oracle *o = &mesh_oracles[i];
+        if (!o->region.w || !o->region.h) continue;
+        bench_mesh_metrics m = mesh_measure(o, reference, candidate, native_overlay);
+        int controls_ok = 1;
+        if ((m.skipped || m.overlay_selected) && !control_pixels) {
+            control_pixels = malloc(reference.stride * (size_t)reference.height);
+            if (!control_pixels) return 0;
+        }
+        native_image corrupted = reference;
+        corrupted.rgba = control_pixels;
+        for (int badge = 0; badge < 2; ++badge) {
+            int applicable = badge ? m.overlay_selected != 0 : m.skipped;
+            if (!applicable) continue;
+            for (int k = 0; k < (badge ? 6 : 4); ++k) {
+                size_t changed = mesh_control_image(o, reference, corrupted, k, badge);
+                bench_mesh_metrics control = mesh_measure(o, reference, corrupted, native_overlay);
+                const char *failure = mesh_failure(&control);
+                int rejected = changed && failure[0];
+                controls_ok &= rejected;
+                printf("NATIVE_MESH_CONTROL item=%zu kind=%s applicable=1 changed=%zu rejected=%d metric=%s max=%u,%u,%u mae=%.9g/%.9g iou=%.9g/%.9g loss=%.9g",
+                    i, badge ? badge_names[k] : control_names[k], changed, rejected,
+                    failure[0] ? failure : "none", control.max[0], control.max[1], control.max[2],
+                    control.mae, control.limit, control.iou, control.minimum_iou, control.support_loss);
+                mesh_margins(&control);
+                putchar('\n');
+            }
+        }
+        int pass = !mesh_failure(&m)[0] && controls_ok;
+        good &= pass;
+        printf("NATIVE_MESH_CHECK pass=%d item=%zu icon=%d size=%d region=%d,%d,%d,%d max=%u,%u,%u masked=%u,%u,%u mae=%.9g/%.9g interior=%.9g/.1 flat=%zu excluded=%zu/%zu strict_skipped=%d iou=%.9g/%.9g loss=%.9g occluded=%zu negative=%.9g,%.9g,%.9g,%.9g provenance=geometry controls=%d overlay_controls_applicable=%d metric=%s",
+            pass, i, o->icon, o->rect.w, o->region.x, o->region.y, o->region.w, o->region.h,
+            m.max[0], m.max[1], m.max[2], m.masked_max[0], m.masked_max[1], m.masked_max[2],
+            m.mae, m.limit, m.interior_mae, m.interiors, m.excluded, m.candidates,
+            m.skipped, m.iou, m.minimum_iou, m.support_loss, m.occluded,
+            m.negative_mae[0], m.negative_mae[1], m.negative_mae[2], m.negative_mae[3],
+            controls_ok, m.overlay_selected != 0, mesh_failure(&m));
+        mesh_margins(&m);
+        putchar('\n');
+    }
+    free(control_pixels);
+    /* Match the browser takeover mask, including overlay pixels inside it. */
+    for (size_t i = 0; i < mesh_oracle_count; ++i) {
+        rmgui_rect_t r = mesh_oracles[i].region;
+        for (int y = r.y; y < r.y + r.h; ++y)
+            memcpy((uint8_t *)candidate.rgba + (size_t)y * candidate.stride + (size_t)r.x * 4,
+                reference.rgba + (size_t)y * reference.stride + (size_t)r.x * 4, (size_t)r.w * 4);
+    }
+    return good;
 }
 
 static int overdraw_render(const rmgui_draw_stream_t *source, uint8_t *pixels, int corruption)

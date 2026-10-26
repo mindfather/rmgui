@@ -6,6 +6,7 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const readline = require('node:readline');
 const metrics = require('./native_metrics.cjs');
+const showcase = require('./native_showcase.cjs');
 
 function checkTable(header) {
   const text = fs.readFileSync(header, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -103,12 +104,58 @@ function checkCoverage(names) {
   }
 }
 
+function checkOverlayPolicy() {
+  const reference = {width: 4, height: 1, rgba: Buffer.from([100,100,100,255,100,100,100,255,
+    100,100,100,255,100,100,100,255])};
+  const region = {x: 0, y: 0, w: 4, h: 1}, alpha = Uint8Array.of(255,255,255,255);
+  const census = tag => [2,0,0,0,0,0,2 | tag];
+  const decode = (sets, indices = Buffer.alloc(8)) => showcase.provenanceGroups(
+    {width: 4, height: 1, sets}, indices);
+  const selected = decode([census(1024 | 2048)]);
+  assert.deepEqual([...selected.meshEpoch], [1,1,1,1]);
+  assert.deepEqual([...selected.finalOverAfterMesh], [1,1,1,1]);
+  const candidate = deltas => {
+    const rgba = Buffer.from(reference.rgba);
+    for (const [offset, delta] of deltas) rgba[offset] += delta;
+    return {...reference, rgba};
+  };
+  const atLimit = candidate([[0,2],[4,2],[8,2],[12,2]]);
+  const allowed = showcase.checkOverlay(reference, atLimit, selected, region, alpha);
+  assert(allowed.ok && allowed.max === 2 && allowed.mae === .50, 'overlay hardware row at limit rejected');
+  assert(!showcase.checkOverlay(reference, candidate([[0,3]]), selected, region, alpha).ok,
+    'overlay max3 accepted');
+  assert(!showcase.checkOverlay(reference, atLimit, decode([census(1024)]), region, alpha).ok,
+    'mesh insertion epoch alone relaxed an overlay writer');
+  assert(!showcase.checkOverlay(reference, atLimit, decode([census(0)]), region, alpha).ok,
+    'ordinary opaque overlay inherited the hardware row');
+  const mixed = decode([census(1024 | 2048), census(0)], Buffer.from([1,0,0,0,0,0,0,0]));
+  assert(!showcase.checkOverlay(reference, candidate([[0,2]]), mixed, region, alpha).ok,
+    'unselected provenance pixel inherited another pixel hardware row');
+  const overMean = candidate([[0,2],[1,2],[4,2],[8,2],[12,2]]);
+  assert(!showcase.checkOverlay(reference, overMean, selected, region, alpha).ok,
+    'overlay RGBA MAE above .50 accepted');
+  assert(!showcase.checkOverlay(reference, candidate([[0,2],[1,2]]), selected,
+    {x: 0, y: 0, w: 1, h: 1}, Uint8Array.of(255)).ok,
+  'overlay local mean diluted by pixels outside its region');
+  assert(showcase.checkOverlay(reference, candidate([[0,1]]), decode([census(0)]), region, alpha).ok,
+    'ordinary opaque overlay max1 rejected');
+  const old = decode([[2,0,2,0,2,0,2 | 256 | 512]]);
+  assert(old.groups[0].translucent && old.censusSets[0][6] === (2 | 256 | 512),
+    'additive mesh flags changed the existing writer census');
+  assert.throws(() => decode([census(2048)]), /lacks a mesh insertion epoch/);
+  assert.throws(() => decode([census(4096)]), /malformed native provenance table/);
+  assert.throws(() => decode([[0,0,0,0,0,0,1024]]), /untouched provenance/);
+  assert.throws(() => decode([[2,0,0,0,0,0,2 | 512]]), /outside the census/);
+  console.log('native overlay policy: max2/MAE .50 selected only; max3, wrong provenance and excess local mean reject');
+}
+
 
 async function main() {
   const [binary, header = path.join(__dirname, 'native_tolerances.h'), ...extra] = process.argv.slice(2);
   assert(binary && !extra.length,
     'usage: node tests/native_metrics_agreement.cjs SELFTEST_BINARY [NATIVE_TOLERANCES_HEADER]');
   checkTable(header);
+  checkOverlayPolicy();
   const child = spawn(path.resolve(binary), ['--agreement'], {stdio: ['ignore', 'pipe', 'inherit']});
   const completion = new Promise((resolve, reject) => {
     child.once('error', reject);

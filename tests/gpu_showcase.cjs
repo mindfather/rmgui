@@ -681,7 +681,11 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null) {
         .every(sum=>sum/(interiors*3)>0.1),`${label} strict globe remainder accepts omit/flip/shift/texture control`);
   }
   const boundedOK=max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && (strictInteriorSkipped||interiorMae<=0.1) && supportOK;
-  if(nativePolicy&&nativePolicy.counterfactual)return {ok:boundedOK,max,mae,limit,iou,minimumIoU,supportLoss};
+  if(nativePolicy&&nativePolicy.counterfactual)return {ok:boundedOK,max,maxLimit,mae,limit,
+    interiorMae,strictInteriorSkipped,iou,minimumIoU,supportLoss,occluded,
+    margins:{max:max.map((value,c)=>maxLimit[c]-value),mae:limit-mae,
+      interior:strictInteriorSkipped?null:0.1-interiorMae,
+      support:occluded?1-minimumIoU-supportLoss:iou-minimumIoU}};
   let nativeControls;
   if(strictInteriorSkipped) {
     nativeControls=nativeGlobeControls(cpu,region,label,oracle);
@@ -1099,8 +1103,67 @@ async function nativeGate(origin) {
     await nat.eval(`(()=>{__gate.call('mesh_underlay_pixels',-1);__gate.call('repaint');__gate.call('repaint');})()`);
     await each(page=>page.render(0));
   }
+  const meshControlScales=new Set();
+  function meshOverlayComparison(reference,candidate,region,label,prov,oracle,counterfactual=false) {
+    const overlay=policy.checkOverlay(reference,candidate,prov,region,oracle.overlay);
+    if(!counterfactual)check(overlay.ok,`${label} badge/window overlay rejected ${JSON.stringify(overlay)}`);
+    const mesh=boundedMesh(reference,candidate,region,label,{native:true,counterfactual});
+    return {ok:overlay.ok&&(counterfactual?mesh.ok:true),overlay,mesh};
+  }
+  function meshOverlayControls(reference,region,label,prov,oracle) {
+    const selected=(x,y)=>x>=region.x&&x<region.x+region.w&&y>=region.y&&y<region.y+region.h&&
+      oracle.overlay[(y-region.y)*region.w+x-region.x]===255&&
+      prov.finalOverAfterMesh[y*reference.width+x]!==0;
+    const visible=(x,y)=>x>=region.x&&x<region.x+region.w&&y>=region.y&&y<region.y+region.h&&
+      oracle.overlay[(y-region.y)*region.w+x-region.x]===0&&prov.meshEpoch[y*reference.width+x]!==0;
+    const underlay=(x,y)=>((y-region.rect.y)*oracle.width+x-region.rect.x)*4;
+    let strongest=[0,0,0],strength=0;
+    for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
+      if(!visible(x,y))continue;
+      const p=(y*reference.width+x)*4,s=underlay(x,y);
+      const residual=[0,1,2].map(c=>reference.rgba[p+c]-oracle.pixels[s+c]);
+      const score=residual.reduce((sum,value)=>sum+Math.abs(value),0);
+      if(score>strength){strongest=residual;strength=score;}
+    }
+    const results={};
+    for(const kind of ['omit-badge','wrong-badge-colour','shift-badge-position','swap-badge-below-mesh',
+      'drop-mesh-texture','flip-orientation']) {
+      const rgba=Buffer.from(reference.rgba);
+      let changedPixels=0;
+      for(let y=region.y;y<region.y+region.h;++y)for(let x=region.x;x<region.x+region.w;++x) {
+        const badge=selected(x,y),mesh=visible(x,y),p=(y*reference.width+x)*4,s=underlay(x,y);
+        if(kind==='drop-mesh-texture'||kind==='flip-orientation') {
+          if(!mesh)continue;
+        } else if(!badge)continue;
+        const sx=region.rect.x+(x-region.rect.x+Math.floor(region.rect.w/2))%region.rect.w;
+        const sy=2*region.rect.y+region.rect.h-1-y;
+        const ink=[0,1,2].some(c=>Math.abs(reference.rgba[p+c]-oracle.pixels[s+c])>8);
+        for(let c=0;c<3;++c) {
+          let value;
+          if(kind==='omit-badge')value=oracle.pixels[s+c];
+          else if(kind==='wrong-badge-colour')value=255-reference.rgba[p+c];
+          else if(kind==='shift-badge-position')value=selected(sx,y)?
+            reference.rgba[(y*reference.width+sx)*4+c]:oracle.pixels[s+c];
+          else if(kind==='swap-badge-below-mesh')value=reference.rgba[p+c]+strongest[c];
+          else if(kind==='drop-mesh-texture')value=ink?[255,0,255][c]:reference.rgba[p+c];
+          else value=oracle.pixels[s+c]+(visible(x,sy)?
+            reference.rgba[(sy*reference.width+x)*4+c]-oracle.pixels[underlay(x,sy)+c]:0);
+          rgba[p+c]=Math.max(0,Math.min(255,value));
+        }
+        if([0,1,2,3].some(c=>rgba[p+c]!==reference.rgba[p+c]))++changedPixels;
+      }
+      const result=meshOverlayComparison(reference,{...reference,rgba},region,label,prov,oracle,true);
+      check(changedPixels>0&&!result.ok,
+        `${label} mesh/overlay ${kind} control accepted or unchanged ${JSON.stringify({changedPixels,...result})}`);
+      results[kind]={changedPixels,...result};
+      console.log(`PASS ${label} mesh/overlay control ${kind}: changedPixels=${changedPixels} `+
+        `overlayMargins=${JSON.stringify({strict:result.overlay.strictMargin,max:result.overlay.maxMargin,
+          mae:result.overlay.maeMargin})} meshMargins=${JSON.stringify(result.mesh.margins)}`);
+    }
+    return results;
+  }
   // Bounded insertion checks shared with the exact gate; returns the takeover mask.
-  function meshChecks(cpuImage,nativeImage,regions,label,scale,taskbar,info) {
+  function meshChecks(cpuImage,nativeImage,regions,label,scale,taskbar,info,prov) {
     // Preserve complete abort evidence before any insertion or bounded-mesh assertion.
     fs.writeFileSync(path.join(work,label+'-mesh-cpu.png'),encodePNG(cpuImage.width,cpuImage.height,cpuImage.rgba));
     fs.writeFileSync(path.join(work,label+'-mesh-native.png'),encodePNG(nativeImage.width,nativeImage.height,nativeImage.rgba));
@@ -1116,15 +1179,13 @@ async function nativeGate(origin) {
         r.x+r.w<=cpuImage.width&&r.y+r.h<=cpuImage.height,`${label} invalid takeover region ${JSON.stringify(r)}`);
       const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===r.icon);
       check(oracle,`${label} missing CPU overlay oracle`);
-      for(let y=0;y<r.h;++y)for(let x=0;x<r.w;++x)if(oracle.overlay[y*r.w+x]===255) {
-        const p=((r.y+y)*cpuImage.width+r.x+x)*4;
-        for(let c=0;c<4;++c)check(Math.abs(cpuImage.rgba[p+c]-nativeImage.rgba[p+c])<=1,
-          `${label} badge/window overlay obscured at ${r.x+x},${r.y+y}`);
-      }
-      r.metrics=boundedMesh(cpuImage,nativeImage,r,label,{native:true});
+      const comparison=meshOverlayComparison(cpuImage,nativeImage,r,label,prov,oracle);
+      r.metrics=comparison.mesh;r.overlay=comparison.overlay;
+      if(r.overlay.relaxedPixels)r.controls=meshOverlayControls(cpuImage,r,label,prov,oracle);
+      else console.log(`INAPPLICABLE ${label} mesh/overlay controls icon=${r.icon}: no reference opaque OVER after mesh`);
       fs.appendFileSync(path.join(work,'native-mesh.jsonl'),JSON.stringify({label,kind:r.kind,icon:r.icon,
         size:r.rect.w,strictInteriorSamples:r.metrics.strictInteriorSamples,
-        strictInteriorSkipped:r.metrics.strictInteriorSkipped,metrics:r.metrics})+'\n');
+        strictInteriorSkipped:r.metrics.strictInteriorSkipped,metrics:r.metrics,overlay:r.overlay,controls:r.controls})+'\n');
       if(r.kind==='globe') {
         r.containment=globeContainment(cpuImage,nativeImage,r,regions,label);
         r.orientation=globeOrientation(cpuImage,nativeImage,r,regions,label);
@@ -1160,8 +1221,8 @@ async function nativeGate(origin) {
       check(['commands','draws','instances'].every(key=>Number.isInteger(counters[key])&&counters[key]>0)&&
         ['uploadBytes','glyphUploadBytes','imageUploadBytes'].every(key=>Number.isInteger(counters[key])&&counters[key]>=0),
         `${label}: invalid native counters ${JSON.stringify(counters)}`);
-      const mask=(info.regions||[]).length?meshChecks(reference,candidate,info.regions,label,scale,taskbar,info):null;
       const {prov,reference:replayed}=await oracle(label,info.frames);
+      const mask=(info.regions||[]).length?meshChecks(reference,candidate,info.regions,label,scale,taskbar,info,prov):null;
       check(policy.equalOutside(replayed,reference,mask),`${label}: host CPU replay oracle differs from the CPU page canvas outside mesh insertions`);
       const result=policy.compareFrame(reference,candidate,prov,false,mask);
       const verdictText=result.ok?'PASS':'FAIL';
@@ -1174,9 +1235,10 @@ async function nativeGate(origin) {
         fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),encodePNG(reference.width,reference.height,reference.rgba));
         fs.writeFileSync(path.join(work,label+'-native-canvas.png'),encodePNG(candidate.width,candidate.height,candidate.rgba));
         failures.push(policy.failureText(label,result));
-        console.log(`FAIL ${label}: J comparator rejected native scenario; controls not run on a failing baseline`);
+        console.log(`FAIL ${label}: J comparator rejected native scenario; recorded-stream controls not run on a failing baseline`);
         return;
       }
+      if((info.regions||[]).some(region=>region.controls))meshControlScales.add(scale);
       ++supported;
       console.log(`PASS ${label}: core state CPU=native (source-asserted allocation observations checked); J groups=${result.reports.length} max=${result.reports[0].report.max_error} LSB`);
       await controlGate(label,applied);
@@ -1234,6 +1296,8 @@ async function nativeGate(origin) {
       check(topics.has(topic),`declared-topic coverage missing ${topic} at ${scale}%`);
     for(const [control,name] of policy.controls)
       if(!applied.get(control))failures.push(`native control ${name} was never applied and rejected on a passing scenario at ${scale}%`);
+    if(!meshControlScales.has(scale))
+      failures.push(`six mesh/overlay source-image controls were never rejected on a passing scenario at ${scale}%`);
     if(entries.length)writeSheet(`native-${scale}`,entries,2);
   }
   fs.writeFileSync(path.join(work,'native-scenarios.json'),JSON.stringify(scenarios,null,2)+'\n');
@@ -1268,7 +1332,7 @@ async function nativeGate(origin) {
   for(const row of refused)console.log(`${row.label.padEnd(32)} slice=${row.slice} unsupported=${row.unsupported} kind=${row.kind} command=${row.command} meshItems=${row.meshItems}`);
   console.log(`INAPPLICABLE controls: ${inapplicable.length}`);
   check(!failures.length,failures.join('\n'));
-  console.log(`PASS native showcase gate: ${supported} supported page/topic frames J-compared; controls 1/3/4 rejected at 100%/200%; ${refused.length} EXPECTED-REFUSED frames are not passes; native HEAPU8 peak=${heapPeak} bytes <= 768 MiB; WebGL2-unavailable native request shows visible CPU fallback; SwiftShader (not hardware evidence); scratch ${work}`);
+  console.log(`PASS native showcase gate: ${supported} supported page/topic frames J-compared; controls 1/3/4 and six mesh/overlay source-image controls rejected at 100%/200%; ${refused.length} EXPECTED-REFUSED frames are not passes; native HEAPU8 peak=${heapPeak} bytes <= 768 MiB; WebGL2-unavailable native request shows visible CPU fallback; SwiftShader (not hardware evidence); scratch ${work}`);
 }
 
 async function main() {

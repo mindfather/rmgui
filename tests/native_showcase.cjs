@@ -73,6 +73,8 @@ function governing(set) {
   const op = writer - 1;
   if (op >= metrics.classes.length || !set.contrib.includes(op))
     throw new Error(`provenance final writer ${writer} is not a contributing class`);
+  if ((set.writerTag & 2048) && !(set.writerTag & 1024))
+    throw new Error('provenance final OVER after mesh lacks a mesh insertion epoch');
   const visibleEdge = !!(set.writerTag & 256), ownTranslucent = !!(set.writerTag & 512);
   if ((visibleEdge && !set.edge.length) || (ownTranslucent && !set.translucent.includes(op)))
     throw new Error(`provenance final-writer flags outside the census for class ${op}`);
@@ -82,7 +84,8 @@ function governing(set) {
 
 /** Decode host provenance {width,height,sets}: contributor, edge, source-alpha
  * lo/hi pairs and writerTag (low8 opcode+1, bit8 unoccluded reference edge,
- * bit9 final source translucency; zero untouched). uint16 indices are little-endian. */
+ * bit9 final source translucency, bit10 preceding mesh insertion epoch, bit11
+ * final OVER after that insertion; zero untouched). uint16 indices are little-endian. */
 function provenanceGroups(provenance, indexBytes) {
   const {width, height, sets} = provenance;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
@@ -90,7 +93,7 @@ function provenanceGroups(provenance, indexBytes) {
     throw new Error('truncated native provenance map');
   if (!Array.isArray(sets) || !sets.length || sets.length > 65536 ||
       !sets.every(set => set.length === 7 && set.every(n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff) &&
-        (set[6] & ~1023) === 0 && (set[6] & 255) <= classNames.length))
+        (set[6] & ~4095) === 0 && (set[6] & 255) <= classNames.length))
     throw new Error('malformed native provenance table');
   const keys = new Map(), groups = [];
   const setGroup = sets.map(([cLo, cHi, eLo, eHi, tLo, tHi, writerTag]) => {
@@ -104,19 +107,54 @@ function provenanceGroups(provenance, indexBytes) {
       groups.push({key, op: g.op, translucent: g.translucent, untouched: g.untouched,
         pixels: 0, edgePixels: 0, box: [width, height, -1, -1]});
     }
-    return {group: keys.get(key), edge: g.edge};
+    return {group: keys.get(key), edge: g.edge, meshEpoch: !!(writerTag & 1024),
+      finalOverAfterMesh: !!(writerTag & 2048)};
   });
   const group = new Uint16Array(width * height), edge = new Uint8Array(width * height);
+  const meshEpoch = new Uint8Array(width * height), finalOverAfterMesh = new Uint8Array(width * height);
   for (let p = 0; p < group.length; ++p) {
     const k = indexBytes[2 * p] | indexBytes[2 * p + 1] << 8;
     if (k >= setGroup.length) throw new Error(`provenance index ${k} outside its table at pixel ${p}`);
     const s = setGroup[k], g = groups[s.group], x = p % width, y = (p - x) / width;
     group[p] = s.group; edge[p] = s.edge ? 1 : 0;
+    meshEpoch[p] = s.meshEpoch ? 1 : 0; finalOverAfterMesh[p] = s.finalOverAfterMesh ? 1 : 0;
     ++g.pixels; if (s.edge) ++g.edgePixels;
     g.box[0] = Math.min(g.box[0], x); g.box[1] = Math.min(g.box[1], y);
     g.box[2] = Math.max(g.box[2], x); g.box[3] = Math.max(g.box[3], y);
   }
-  return {width, height, group, edge, groups, censusSets: sets, censusIndex: indexBytes};
+  return {width, height, group, edge, meshEpoch, finalOverAfterMesh, groups, censusSets: sets, censusIndex: indexBytes};
+}
+
+/** Check saved opaque overlay pixels in a bounded region. Only reference final
+ * OVER-after-mesh provenance selects the hardware max/MAE row; other opaque
+ * overlay pixels retain max1. Returns measured limits/margins and acceptance;
+ * throws when image/map extents, region bounds or saved alpha length differ. */
+function checkOverlay(reference, candidate, prov, region, overlayAlpha) {
+  const {x, y, w, h} = region, pixels = reference.width * reference.height;
+  if (reference.width !== candidate.width || reference.height !== candidate.height ||
+      reference.width !== prov.width || reference.height !== prov.height ||
+      !prov.finalOverAfterMesh || prov.finalOverAfterMesh.length !== pixels ||
+      reference.rgba.length !== pixels * 4 || candidate.rgba.length !== pixels * 4 ||
+      ![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 ||
+      x + w > reference.width || y + h > reference.height || overlayAlpha.length !== w * h)
+    throw new Error('native overlay comparison extents differ');
+  let opaquePixels = 0, relaxedPixels = 0, strictMax = 0, max = 0, sum = 0;
+  for (let yy = 0; yy < h; ++yy) for (let xx = 0; xx < w; ++xx) {
+    if (overlayAlpha[yy * w + xx] !== 255) continue;
+    const p = (y + yy) * reference.width + x + xx, relaxed = !!prov.finalOverAfterMesh[p];
+    ++opaquePixels;
+    if (relaxed) ++relaxedPixels;
+    for (let c = 0; c < 4; ++c) {
+      const delta = Math.abs(reference.rgba[4 * p + c] - candidate.rgba[4 * p + c]);
+      if (relaxed) { max = Math.max(max, delta); sum += delta; }
+      else strictMax = Math.max(strictMax, delta);
+    }
+  }
+  const mae = relaxedPixels ? sum / (relaxedPixels * 4) : 0;
+  const maxLimit = metrics.hardwareTranslucent.interior_max, maeLimit = metrics.hardwareTranslucent.interior_mae;
+  return {ok: strictMax <= 1 && max <= maxLimit && mae <= maeLimit,
+    opaquePixels, relaxedPixels, strictMax, strictLimit: 1, max, maxLimit, mae, maeLimit,
+    strictMargin: 1 - strictMax, maxMargin: maxLimit - max, maeMargin: maeLimit - mae};
 }
 
 function crop(image, x0, y0, w, h) {
@@ -231,4 +269,4 @@ const controls = Object.freeze([[1, 'drop-command', false], [3, 'swap-saturated-
 const fixtureBaseline = 5;
 
 module.exports = Object.freeze({expectedUnsupported, checkRegistry, classify,
-  provenanceGroups, compareFrame, equalOutside, failureText, splice, controls, fixtureBaseline});
+  provenanceGroups, checkOverlay, compareFrame, equalOutside, failureText, splice, controls, fixtureBaseline});

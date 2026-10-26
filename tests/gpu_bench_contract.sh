@@ -5,13 +5,44 @@
 # "unknown"; bench.json a JSON object; LOG holds the exact GL_RENDERER line;
 # software renderers rejected unless --allow-software (local development only).
 set -eu
-usage() { echo 'usage: gpu_bench_contract.sh [--allow-software] OUTDIR LOG' >&2; exit 2; }
+usage() { echo 'usage: gpu_bench_contract.sh [--allow-software] [--self-test] OUTDIR LOG' >&2; exit 2; }
 allow=0
+self_test=0
 if [ "${1:-}" = --allow-software ]; then allow=1; shift; fi
+if [ "${1:-}" = --self-test ]; then self_test=1; shift; fi
 [ "$#" -eq 2 ] || usage
 dir=$1
 log=$2
 fail() { echo "CONTRACT FAIL: $*" >&2; exit 1; }
+if [ "$self_test" = 1 ]; then
+    work=$(mktemp -d "${TMPDIR:-/tmp}/gpu-bench-contract.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' HUP TERM
+    option=
+    if [ "$allow" = 1 ]; then option=--allow-software; fi
+    if ! sh "$0" $option "$dir" "$log" > "$work/control.log" 2>&1; then
+        cat "$work/control.log" >&2
+        fail 'positive fixture'
+    fi
+    echo 'CONTRACT_CONTROL PASS positive_fixture'
+    jq -e 'any(.scenes[]; .name|test("^showcase/TASKBAR(-hover)?@[12]x$"))' \
+      "$dir/bench.json" > /dev/null || fail 'self-test requires TASKBAR scenes'
+    mkdir "$work/out"
+    cp "$dir/gpu.json" "$work/out/gpu.json"
+    jq -c '.scenes |= map(if (.name|test("^showcase/TASKBAR(-hover)?@[12]x$"))
+        then del(.native.mesh.mesh_draws,.native.mesh.conversions,.native.mesh.uploads)
+        else . end)' "$dir/bench.json" > "$work/out/bench.json"
+    if sh "$0" $option "$work/out" "$log" > "$work/control.log" 2>&1; then
+        fail 'accepted missing native TASKBAR mesh counters'
+    fi
+    grep -Fq 'native/replay benchmark record contract' "$work/control.log" || {
+        cat "$work/control.log" >&2
+        fail 'missing mesh fixture failed for an unrelated reason'
+    }
+    echo 'CONTRACT_CONTROL PASS rejected=missing_mesh'
+    exit
+fi
 [ -d "$dir" ] && [ ! -L "$dir" ] || fail "$dir is not a directory"
 [ -f "$log" ] || fail "log $log missing"
 count=0
@@ -42,6 +73,19 @@ jq -e 'type == "object" and
     fail 'gpu.json lacks non-blank renderer/vendor/version strings'
 jq -e 'type == "object"' "$dir/bench.json" > /dev/null || fail 'bench.json is not a JSON object'
 jq -e '
+  def counter: type=="number" and .>=0 and floor==.;
+  def timing:
+    .==null or (type=="object" and (.n|counter) and .n>0 and
+      all(.median_ms,.p95_ms,.min_ms,.max_ms,.mean_ms; type=="number" and .>=0));
+  def mesh:
+    type=="object" and
+    all(.insertions,.mesh_draws,.conversions,.uploads,.retained_hits,.cpu_rasterizations; counter) and
+    has("gpu_ms") and .gpu_ms==null and .gpu_timing=="included_in_frame_total" and
+    has("cpu_prepare_ms") and (.cpu_prepare_ms|timing) and
+    has("draw_submit_ms") and (.draw_submit_ms|timing) and
+    has("check") and (.check==null or .check=="PASS" or .check=="FAIL") and
+    (.first_frame|type)=="object" and
+    all(.first_frame.mesh_draws,.first_frame.conversions,.first_frame.uploads; counter);
   (.scenes|type)=="array" and (.scenes|length)>0 and
   all(.scenes[];
     (.replay|type)=="array" and
@@ -49,6 +93,7 @@ jq -e '
     .native.mode=="NATIVE" and
     (.native.status | IN("PASS","FAIL","REFUSED","CAPACITY","ERROR")) and
     (.native.class_gpu_profile.available==false) and
+    (.native.mesh|mesh) and
     (if .native.prepare_verdict==null then .native.stage=="record" or .native.stage=="create"
      else (.native.prepare_verdict.result|type)=="string" and
        (.native.prepare_verdict | has("opcode") and has("command_index") and has("capacity_kind")) end) and

@@ -10,7 +10,7 @@
 # RMGUI_BENCH_NATIVE_ACCEPT=1 also gates immediately after a hardware run.
 # Native refuses are nonfatal during development, never hardware passes.
 # .scenes[].native holds NATIVE verdict/timings/counters/check separately from
-# unchanged .replay[]. Native gpu covers prepare, consume and commit (all work);
+# unchanged .replay[]. Native gpu covers prepare, consume, mesh and commit (all work);
 # phase_ms.gpu_wait_and_sync is a residual, not a GPU measurement.
 # Mixed scenes without reference edge provenance use check.policy=aggregate_only.
 # Its sealed-stream census counts translucent command coverage rectangles,
@@ -111,9 +111,24 @@ native_accept()
         OVERLAY:[1.2,3.5,8], PROGRESS:[1.5,4.0,12], SKINS:[2.0,6.0,24],
         KERNEL:[1.6,4.5,12], DRAW:[3.0,8.0,24], TEXT:[1.5,4.0,10],
         LAYOUT:[1.7,5.0,20], MOTION:[1.8,5.0,16], EFFECTS:[1.6,4.5,16],
-        BACKDROPS:[3.0,9.0,24], ABOUT:[1.8,5.0,10], TASKBAR:[3.0,9.0,24]};
+        BACKDROPS:[3.0,9.0,24], ABOUT:[1.8,5.0,10], TASKBAR:[3.0,9.0,24],
+        "TASKBAR-hover":[3.0,9.0,24]};
       def ratio(a;b): if (a|type)=="number" and (b|type)=="number" and b>0 then a/b else null end;
       def verdict: if . then "PASS" else "FAIL" end;
+      def timing($n):
+        type=="object" and .n==$n and
+        all(.median_ms,.p95_ms,.min_ms,.max_ms,.mean_ms; type=="number" and .>=0);
+      def taskbar_mesh($frames;$hover):
+        .native.mesh as $m |
+        ($m.insertions==5 and $m.cpu_rasterizations==0 and $m.check=="PASS" and
+         ($m|has("gpu_ms")) and $m.gpu_ms==null and $m.gpu_timing=="included_in_frame_total" and
+         ($m.cpu_prepare_ms|timing($frames)) and ($m.draw_submit_ms|timing($frames)) and
+         ($m.first_frame.mesh_draws|type)=="number" and $m.first_frame.mesh_draws>=6 and
+         $m.first_frame.conversions==5 and $m.first_frame.uploads==5 and
+         $m.uploads==0 and
+         (if $hover then
+            $m.mesh_draws==2 and $m.conversions==1 and $m.retained_hits==4
+          else $m.mesh_draws==0 and $m.conversions==0 and $m.retained_hits==5 end));
       . as $root |
       ($root.hardware_evidence == true and
         (($gpu[0].renderer // "") | test("\\S") and
@@ -122,6 +137,7 @@ native_accept()
         . as $s | (.name | sub("^showcase/";"") | sub("@[12]x$";"")) as $page |
         (budgets[$page] // null) as $budget |
         (.name | startswith("synthetic/dense-text-translucent-windows@")) as $dense |
+        ($page=="TASKBAR" or $page=="TASKBAR-hover") as $taskbar |
         (if $budget then $budget[.dpr-1] elif $dense then (if .dpr==1 then 8 else 18 end) else null end) as $target |
         (if $budget then $budget[2] elif $dense then 32 else null end) as $ceiling |
         ratio(.native.end_to_end.median_ms;.cpu_raster.total.median_ms) as $median |
@@ -139,10 +155,12 @@ native_accept()
          $max.glyph_upload_bytes==0 and $max.image_upload_bytes==0 and
          $ui_draws!=null and $ui_draws>=0 and $ui_draws>=($c.draws//0) and
          ($ceiling==null or $ui_draws<=$ceiling) and
-         ($dense==false or .native.end_to_end.median_ms<=$target)) as $pass |
+         ($dense==false or .native.end_to_end.median_ms<=$target) and
+         ($taskbar==false or taskbar_mesh($root.frames;$page=="TASKBAR-hover"))) as $pass |
         {name,dpr,required:(.kind=="showcase" or $dense),pass:$pass,
          median_ratio:$median,p95_ratio:$p95,ui_draws:$ui_draws,draw_ceiling:$ceiling,
-         mesh_draws:$c.mesh_draws,target_ms:$target,
+         mesh_draws:.native.mesh.mesh_draws,mesh_conversions:.native.mesh.conversions,
+         mesh_uploads:.native.mesh.uploads,target_ms:$target,
          target_pass:($target==null or (.native.end_to_end.median_ms!=null and .native.end_to_end.median_ms<=$target)),
          status:.native.status}
       ] as $rows |
@@ -163,12 +181,22 @@ if [ "${1:-}" = --self-test-native ]; then
     trap 'rm -rf "$fixture"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' HUP TERM
-    jq '.hardware_evidence=true | .scenes |= map(
+    jq 'def timing: {n:30,median_ms:0.01,p95_ms:0.02,min_ms:0.001,max_ms:0.03,mean_ms:0.01};
+      .hardware_evidence=true | .scenes |= map(
+      (.name|test("^showcase/TASKBAR(-hover)?@[12]x$")) as $taskbar |
+      (.name|test("^showcase/TASKBAR-hover@[12]x$")) as $hover |
       .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
         check:{status:"PASS"},end_to_end:{n:30,median_ms:0.1,p95_ms:0.2},
         gpu:{n:30},counters_steady:{draws:1,mesh_draws:0,cpu_fallbacks:0,
           readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0},cpu_fallbacks_observed:0,
+        mesh:{insertions:(if $taskbar then 5 else 0 end),mesh_draws:(if $hover then 2 else 0 end),
+          conversions:(if $hover then 1 else 0 end),uploads:0,
+          retained_hits:(if $hover then 4 elif $taskbar then 5 else 0 end),cpu_rasterizations:0,
+          gpu_ms:null,gpu_timing:"included_in_frame_total",cpu_prepare_ms:timing,draw_submit_ms:timing,
+          check:(if $taskbar then "PASS" else null end),
+          first_frame:{mesh_draws:(if $taskbar then 6 else 0 end),
+            conversions:(if $taskbar then 5 else 0 end),uploads:(if $taskbar then 5 else 0 end)}},
         steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0}}) | .frames=30' \
       "$2/bench.json" > "$fixture/good.json"
     printf '%s\n' '{"renderer":"native acceptance contract fixture"}' > "$fixture/gpu.json"
@@ -176,7 +204,7 @@ if [ "${1:-}" = --self-test-native ]; then
     native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
         cat "$fixture/control.log" >&2; echo 'FAIL native acceptance positive fixture' >&2; exit 1;
     }
-    for control in refused median p95 draws dense glyph software missing timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback; do
+    for control in refused median p95 draws dense glyph software missing timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback missing_mesh mesh_draws mesh_conversion mesh_fallback mesh_upload mesh_check mesh_prepare mesh_submit mesh_timing mesh_first; do
         jq --arg control "$control" '
           if $control=="refused" then .scenes |= map(.native.status="REFUSED")
           elif $control=="median" then .scenes |= map(.native.end_to_end.median_ms=51)
@@ -193,6 +221,16 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="earlier_upload" then .scenes |= map(.native.steady_max.image_upload_bytes=1)
           elif $control=="earlier_readback" then .scenes |= map(.native.steady_max.readbacks=1)
           elif $control=="earlier_fallback" then .scenes |= map(.native.cpu_fallbacks_observed=1)
+          elif $control=="missing_mesh" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then del(.native.mesh) else . end)
+          elif $control=="mesh_draws" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.mesh_draws=0 else . end)
+          elif $control=="mesh_conversion" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.conversions=0 else . end)
+          elif $control=="mesh_fallback" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.cpu_rasterizations=1 else . end)
+          elif $control=="mesh_upload" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.uploads=1 else . end)
+          elif $control=="mesh_check" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.check=null else . end)
+          elif $control=="mesh_prepare" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.cpu_prepare_ms.n=0 else . end)
+          elif $control=="mesh_submit" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.draw_submit_ms.n=0 else . end)
+          elif $control=="mesh_timing" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.gpu_timing="excluded" else . end)
+          elif $control=="mesh_first" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.first_frame.conversions=0 else . end)
           else error("unknown control") end' "$fixture/good.json" > "$fixture/bench.json"
         if native_accept "$fixture" > "$fixture/control.log" 2>&1; then
             echo "FAIL native acceptance accepted $control" >&2; exit 1
@@ -255,6 +293,8 @@ if [ -f "$out/bench.json" ]; then
     mv "$work/bench.json" "$out/bench.json"
 fi
 sh tests/gpu_bench_contract.sh $allow "$out" "$out/bench.log"
+sh tests/gpu_bench_contract.sh $allow --self-test "$out" "$out/bench.log"
+sh tests/gpu_bench.sh --self-test-native "$out"
 [ "$status" -eq 0 ] || echo "FAIL benchmark exit $status (see FAIL/ERROR scenes above)" >&2
 if [ "${RMGUI_BENCH_NATIVE_ACCEPT:-0}" = 1 ]; then native_accept "$out" || status=1; fi
 exit "$status"

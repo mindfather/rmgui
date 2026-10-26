@@ -27,11 +27,13 @@ rmgui_native_desc_t showcase_native_desc(const showcase_pools_t *pools,
 /* Inspection-only CPU reference provenance. Each entry stores contributor,
  * edge and source-translucency census sets, then a final-writer tag: low eight
  * bits are opcode+1 (zero untouched), bit8 unoccluded reference edge,
- * bit9 final source translucency.
+ * bit9 final source translucency, bit10 a mesh insertion epoch precedes this
+ * writer (sticky through OVER, cleared by copies/REPLACE), bit11 the final
+ * writer is an actual covered OVER after that insertion, not the insertion.
  * Production frames allocate no comparator storage. */
 typedef struct {
     uint16_t *pixels;
-    unsigned char *rgba, *reference, *scratch;
+    unsigned char *rgba, *reference, *scratch, *over_alpha;
     uint64_t sets[4096][4];
     uint16_t hash[8192];
     size_t count;

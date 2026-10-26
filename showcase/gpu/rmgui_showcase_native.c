@@ -1,4 +1,5 @@
 #include "rmgui_showcase_native.h"
+#include "../rmgui_showcase.h"
 #include <string.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -198,7 +199,8 @@ showcase_native_provenance_t *showcase_native_provenance_create(int width, int h
 void showcase_native_provenance_release(showcase_native_provenance_t *p)
 {
     if (!p) return;
-    free(p->pixels); free(p->rgba); free(p->reference); free(p->scratch); free(p);
+    free(p->pixels); free(p->rgba); free(p->reference); free(p->scratch);
+    free(p->over_alpha); free(p);
 }
 static unsigned provenance_set(showcase_native_provenance_t *p, const uint64_t bits[4])
 {
@@ -243,6 +245,30 @@ static unsigned alpha_at(const showcase_native_provenance_t *p, int x, int y)
     if (x < 0 || y < 0 || x >= p->width || y >= p->height) return 0;
     return p->rgba[((size_t)y * (size_t)p->width + (size_t)x) * 4 + 3];
 }
+static int mesh_insertion_command(const rmgui_draw_stream_t *s,
+    const rmgui_draw_command_t *c)
+{
+    if (c->op != RMGUI_CMD_COMPOSITE || c->resource >= s->resource_count ||
+        s->resources[c->resource].kind != RMGUI_RESOURCE_PINNED_RGBA) return 0;
+    int count = rmgui_showcase_mesh_item_count();
+    for (int i = 0; i < count; ++i) {
+        rmgui_showcase_mesh_item_t item;
+        if (rmgui_showcase_mesh_item(i, &item) == 0 &&
+            s->resources[c->resource].borrowed == item.underlay) return 1;
+    }
+    return 0;
+}
+static int command_over(const rmgui_draw_stream_t *s, const rmgui_draw_command_t *c)
+{
+    if (c->op == RMGUI_CMD_LAYER_SHADOW && c->flags == 1) {
+        rmgui_target_array_args_t a;
+        rmgui_target_layer_shadow_args_t layer;
+        memcpy(&a, c->data, sizeof a);
+        memcpy(&layer, s->payload + a.offset, sizeof layer);
+        return layer.shadow.mode == RMGUI_DRAW_MODE_OVER;
+    }
+    return !(c->flags & 1) && c->op != RMGUI_CMD_INVERT;
+}
 int showcase_native_provenance_build(showcase_native_provenance_t *p,
     const rmgui_draw_stream_t *s,
     rmgui_rect_t (*bounds)(const rmgui_draw_stream_t *, const rmgui_draw_command_t *))
@@ -271,6 +297,28 @@ int showcase_native_provenance_build(showcase_native_provenance_t *p,
             memset(p->rgba + ((size_t)y * (size_t)p->width + (size_t)previous.x) * 4, 0, (size_t)previous.w * 4);
         rmgui_draw_stream_t one = *s;
         one.commands = (rmgui_draw_command_t *)(void *)c; one.command_count = 1;
+        int mixed_shadow = 0;
+        if (c->op == RMGUI_CMD_LAYER_SHADOW && c->flags == 0) {
+            rmgui_target_array_args_t a;
+            rmgui_target_layer_shadow_args_t layer;
+            memcpy(&a, c->data, sizeof a);
+            memcpy(&layer, s->payload + a.offset, sizeof layer);
+            mixed_shadow = layer.shadow.mode != RMGUI_DRAW_MODE_OVER;
+        }
+        if (mixed_shadow) {
+            if (!p->over_alpha) p->over_alpha = malloc((size_t)p->width * (size_t)p->height);
+            if (!p->over_alpha) return 0;
+            rmgui_draw_command_t layer = *c;
+            layer.op = RMGUI_CMD_LAYER;
+            one.commands = &layer;
+            if (rmgui__target_replay_stream(&one, &fb, p->scratch, 32 * 1024 * 1024) != 0) return 0;
+            for (int y = r.y; y < r.y + r.h; ++y) {
+                for (int x = r.x; x < r.x + r.w; ++x)
+                    p->over_alpha[(size_t)y * (size_t)p->width + (size_t)x] = (unsigned char)alpha_at(p, x, y);
+                memset(p->rgba + ((size_t)y * (size_t)p->width + (size_t)r.x) * 4, 0, (size_t)r.w * 4);
+            }
+            one.commands = (rmgui_draw_command_t *)(void *)c;
+        }
         if (rmgui__target_replay_stream(&one, &reference, p->scratch, 32 * 1024 * 1024) != 0) return 0;
         if (rmgui__target_replay_stream(&one, &fb, p->scratch, 32 * 1024 * 1024) != 0) return 0;
         previous = r;
@@ -282,6 +330,8 @@ int showcase_native_provenance_build(showcase_native_provenance_t *p,
         int translucent = authored_alpha(s, c) < 255;
         int copy = c->op == RMGUI_CMD_REPLACE ||
             (c->op >= RMGUI_CMD_BLIT && c->op <= RMGUI_CMD_BLIT_FILTERED);
+        int insertion = mesh_insertion_command(s, c);
+        int over = !copy && command_over(s, c);
         rmgui_rect_t expanded = {r.x - 1, r.y - 1, r.w + 2, r.h + 2};
         expanded = rmgui_rect_intersect(expanded, sheet);
         for (int y = expanded.y; y < expanded.y + expanded.h; ++y)
@@ -296,9 +346,15 @@ int showcase_native_provenance_build(showcase_native_provenance_t *p,
                         if ((alpha_at(p, x + dx, y + dy) > 0) != (alpha > 0)) edge = 1;
                 int inside = x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
                 int copied = copy && inside;
-                if (!alpha && !edge && !copied && !(c->op == RMGUI_CMD_INVERT && inside)) continue;
+                if (!alpha && !edge && !copied && !(insertion && inside) &&
+                    !(c->op == RMGUI_CMD_INVERT && inside)) continue;
                 size_t pixel = (size_t)y * (size_t)p->width + (size_t)x;
                 uint64_t bits[4]; memcpy(bits, p->sets[p->pixels[pixel]], sizeof bits);
+                uint64_t epoch = copied ? 0 : bits[3] & 1024u;
+                if (insertion && inside) epoch = 1024u;
+                int over_coverage = alpha && (!mixed_shadow || (inside && p->over_alpha[pixel]));
+                uint64_t final_over = !insertion && over && over_coverage && epoch ? 2048u : 0;
+                if (!alpha && !copied && !(insertion && inside)) final_over = bits[3] & 2048u;
                 int reset = copied || (alpha == 255 && !(c->flags & 1) &&
                     c->op != RMGUI_CMD_INVERT && c->op != RMGUI_CMD_LAYER_SHADOW);
                 if (reset) memset(bits, 0, sizeof bits);
@@ -306,7 +362,8 @@ int showcase_native_provenance_build(showcase_native_provenance_t *p,
                 if (edge) bits[1] |= bit;
                 int source_translucent = translucent || (alpha > 0 && alpha < 255);
                 if (source_translucent) bits[2] |= bit;
-                bits[3] = (uint64_t)c->op + 1 + (bits[1] ? 256u : 0u) + (source_translucent ? 512u : 0u);
+                bits[3] = (uint64_t)c->op + 1 + (bits[1] ? 256u : 0u) +
+                    (source_translucent ? 512u : 0u) + epoch + final_over;
                 unsigned id = provenance_set(p, bits);
                 if (id == 4096) return 0;
                 p->pixels[pixel] = (uint16_t)id;

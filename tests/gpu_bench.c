@@ -32,6 +32,7 @@
 #include "mask.h"
 #include "gpu/rmgui_showcase_gpu_pools.h"
 #include "native_bench_trace.h"
+#include "gpu/rmgui_showcase_native_mesh.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <limits.h>
@@ -500,6 +501,21 @@ typedef struct {
     char name[96];
 } bench_scene_t;
 
+static int mesh_scene(const bench_scene_t *s)
+{
+    return s->kind == KIND_SHOWCASE && strstr(s->name, "/TASKBAR") != NULL;
+}
+
+static int mesh_animated(const bench_scene_t *s)
+{
+    return mesh_scene(s) && strstr(s->name, "-hover") != NULL;
+}
+
+static void mesh_step(const bench_scene_t *s)
+{
+    if (mesh_animated(s)) (void)rmgui_showcase_advance(17);
+}
+
 typedef struct {
     rmgui_draw_stream_t stream;
     rmgui_draw_command_t *commands;
@@ -781,6 +797,7 @@ static const rmgui_fb_t *cpu_paint(const bench_scene_t *s)
         return &fb;
     }
     default:
+        if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
         FATAL(rmgui_showcase_repaint() == 0);
         return rmgui_showcase_framebuffer();
     }
@@ -813,6 +830,7 @@ static rmgui_draw_stream_t *record_frame(const bench_scene_t *s, const char **re
     }
     default: {
         rmgui_target_t t = big_target(s->width, s->height);
+        if (mesh_scene(s)) rmgui_showcase_mesh_presenter(1);
         rmgui_rect_t anim;
         if (rmgui_showcase_target_prepare(&t) != 0) {
             *refused = big.stream.operation ? big.stream.operation : "showcase-target-prepare";
@@ -1140,9 +1158,48 @@ typedef struct {
     rmgui_gpu_surface_t *surface;
     rmgui_replay_t *replay;
     rmgui_replay_desc_t desc;
+    rmgui_showcase_native_mesh_t *mesh;
+    int mesh_check;
     GLuint fbo;
 } gpu_t;
 static GLuint active_readback_fbo;
+
+static double mesh_now(void *user) { (void)user; return now_ms(); }
+static size_t mesh_draw_count(void *user) { (void)user; return traced_draws; }
+
+static size_t mesh_items(rmgui_showcase_mesh_item_t *items)
+{
+    int count = rmgui_showcase_mesh_item_count();
+    FATAL(count >= 0 && count <= RMGUI_SHOWCASE_NATIVE_MESH_CAPACITY);
+    for (int i = 0; i < count; ++i)
+        FATAL(rmgui_showcase_mesh_item(i, &items[i]) == 0);
+    return (size_t)count;
+}
+
+static const rmgui_native_external_t *mesh_prepare(gpu_t *gpu,
+    const bench_scene_t *s, size_t *count)
+{
+    rmgui_showcase_mesh_item_t items[RMGUI_SHOWCASE_NATIVE_MESH_CAPACITY];
+    size_t n = mesh_scene(s) ? mesh_items(items) : 0;
+    FATAL(!mesh_scene(s) || n == 5);
+    FATAL(rmgui_showcase_native_mesh_prepare(gpu->mesh, items, n) == 0);
+    return rmgui_showcase_native_mesh_external(gpu->mesh, count);
+}
+
+static void mesh_oracle(const bench_scene_t *s)
+{
+    rmgui_showcase_mesh_item_t items[RMGUI_SHOWCASE_NATIVE_MESH_CAPACITY];
+    rmgui_showcase_mesh_presenter(1);
+    FATAL(rmgui_showcase_repaint() == 0);
+    size_t count = mesh_items(items);
+    GLint bits = 0;
+    glGetIntegerv(GL_SUBPIXEL_BITS, &bits);
+    const rmgui_fb_t *sheet = rmgui_showcase_framebuffer();
+    FATAL(count == 5 && sheet->width == s->width && sheet->height == s->height);
+    FATAL(native_bench_mesh_oracle(items, count,
+        (native_image){sheet->pixels, sheet->width, sheet->height, (size_t)sheet->width * 4},
+        bits));
+}
 
 static rmgui_replay_result_t bench_readback(void *user, sg_image image, rmgui_rect_t r,
     void *pixels, size_t stride)
@@ -1168,6 +1225,7 @@ static void gpu_close(gpu_t *gpu)
 {
     if (!gpu->open) return;
     rmgui_replay_release(gpu->replay);
+    rmgui_showcase_native_mesh_release(gpu->mesh);
     rmgui_gpu_surface_destroy(gpu->surface);
     rmgui_gpu_destroy(gpu->comp);
     sg_destroy_view(gpu->att_a); sg_destroy_view(gpu->att_r);
@@ -1209,6 +1267,9 @@ static rmgui_replay_result_t gpu_open(gpu_t *gpu, int width, int height,
         rmgui_gpu_surface_create(gpu->comp, &gpu->surface, width, height) != RMGUI_GPU_OK)
         return RMGUI_REPLAY_BACKEND;
     gpu->desc.readback = bench_readback;
+    if (rmgui_showcase_native_mesh_create(&gpu->mesh,
+            &(rmgui_showcase_native_mesh_desc_t){.now_ms = mesh_now,
+                .draw_count = mesh_draw_count}) != 0) return RMGUI_REPLAY_BACKEND;
     return with_replay ? rmgui_replay_create(&gpu->replay, &gpu->desc) : RMGUI_REPLAY_OK;
 }
 
@@ -1257,6 +1318,10 @@ typedef struct {
     native_overdraw_control_t overdraw_control;
     series_t record, prepare, consume, total, gpu, wait_sync, cold;
     rmgui_native_stats_t first, steady;
+    rmgui_showcase_native_mesh_stats_t mesh_first, mesh_steady;
+    size_t mesh_insertions, mesh_cpu_rasterizations;
+    int mesh_checked, mesh_pass;
+    series_t mesh_prepare, mesh_submit;
     size_t cpu_fallbacks_observed, max_ui_draws, max_glyph_upload_bytes;
     size_t max_image_upload_bytes, max_readbacks;
 } native_run_t;
@@ -1399,14 +1464,24 @@ static rmgui_replay_result_t replay_frame(const bench_scene_t *s, gpu_t *gpu, in
     unsigned char *readback, frame_times_t *t, counters_t *counters, const char **refused, const char **stage)
 {
     size_t draws = traced_draws, pipelines = traced_pipelines, passes = traced_passes;
+    if (readback && mesh_scene(s)) {
+        const rmgui_fb_t *fb = cpu_paint(s);
+        memcpy(reference_pixels, fb->pixels, (size_t)s->width * s->height * 4);
+        mesh_oracle(s);
+    }
     size_t copies = traced_copies, readbacks = readback_calls;
     rmgui_replay_stats_t before = rmgui_replay_stats(gpu->replay);
     double t0 = now_ms();
+    if (!readback && !damage && !batch_pinned_stream) mesh_step(s);
     rmgui_draw_stream_t *st = batch_pinned_stream ? batch_pinned_stream : record_frame(s, refused);
     if (!st) { *stage = "record"; return RMGUI_REPLAY_REFUSED; }
     double t1 = now_ms(), t1b = t1;
     /* Verified frames bound their own stream; excluded from prepare time. */
-    if (readback) { overlap_bounds(st); t1b = now_ms(); }
+    if (readback) {
+        overlap_bounds(st);
+        if (mesh_scene(s)) FATAL(native_bench_mesh_provenance(st));
+        t1b = now_ms();
+    }
     const rmgui_fb_t *gpu_only[] = {&mx_captures[1]};
     rmgui_replay_prepare_desc_t desc = {.width = s->width, .height = s->height, .damage = damage,
         .transparent_initial = 1, .exact_blend = exact,
@@ -1416,6 +1491,11 @@ static rmgui_replay_result_t replay_frame(const bench_scene_t *s, gpu_t *gpu, in
         FATAL(!damage && batch_pinned_stream == st && batch_full_replace(s, st) &&
             desc.transparent_initial == 1 && !desc.initial.id && !desc.initial_view.id);
     timer_begin();
+    size_t external_count = 0;
+    const rmgui_native_external_t *external = mesh_prepare(gpu, s, &external_count);
+    rmgui_replay_external_t bindings[RMGUI_SHOWCASE_NATIVE_MESH_CAPACITY];
+    for (size_t i = 0; i < external_count; ++i) bindings[i] = external[i].binding;
+    desc.external_resources = bindings; desc.external_resource_count = external_count;
     rmgui_replay_result_t r = rmgui_replay_prepare(gpu->replay, st, &desc);
     result.replay_status = rmgui_replay_status(gpu->replay);
     result.replay_status_valid = 1;
@@ -1443,6 +1523,18 @@ static rmgui_replay_result_t replay_frame(const bench_scene_t *s, gpu_t *gpu, in
     sg_end_pass();
     finish_gpu(&t->gpu);
     double t5 = now_ms();
+    if (readback && mesh_scene(s) && r == RMGUI_REPLAY_OK) {
+        size_t stride = (size_t)s->width * 4;
+        for (int y = 0; y < s->height; ++y)
+            memcpy(readback_scratch + (size_t)y * stride,
+                readback + (size_t)(s->height - 1 - y) * stride, stride);
+        gpu->mesh_check = native_bench_mesh_compare(
+            (native_image){reference_pixels, s->width, s->height, stride},
+            (native_image){readback_scratch, s->width, s->height, stride}, 0);
+        for (int y = 0; y < s->height; ++y)
+            memcpy(readback + (size_t)(s->height - 1 - y) * stride,
+                readback_scratch + (size_t)y * stride, stride);
+    }
     if (r != RMGUI_REPLAY_OK) { *stage = "consume"; return r; }
     t->record = t1 - t0;
     t->prepare = t2 - t1b;
@@ -1493,6 +1585,7 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     native_run_t *run = &result.native;
     rmgui_native_stats_t before = rmgui_native_stats(native);
     double t0 = now_ms();
+    if (!verify) mesh_step(s);
     const char *refused = NULL;
     show_native_mode(1);
     rmgui_draw_stream_t *stream = record_frame(s, &refused);
@@ -1508,12 +1601,19 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
             return RMGUI_REPLAY_INVALID;
         }
     } else if (verify) FATAL(native_bench_aggregate_census(stream, &run->aggregate));
+    if (verify && !corrupted && mesh_scene(s)) FATAL(native_bench_mesh_provenance(stream));
     const rmgui_fb_t *gpu_only[] = {&mx_captures[1]};
     rmgui_native_prepare_desc_t desc = {.width = s->width, .height = s->height,
         .transparent_initial = 1,
         .gpu_only_captures = s->kind == KIND_MIXED ? gpu_only : NULL,
         .gpu_only_capture_count = s->kind == KIND_MIXED ? 1 : 0};
     timer_begin();
+    desc.external_resources = mesh_prepare(gpu, s, &desc.external_resource_count);
+    rmgui_showcase_native_mesh_stats_t mesh_stats = rmgui_showcase_native_mesh_stats(gpu->mesh);
+    if (!corrupted) {
+        run->mesh_insertions = desc.external_resource_count;
+        run->mesh_cpu_rasterizations += mesh_stats.cpu_rasterizations;
+    }
     rmgui_replay_result_t r = rmgui_native_prepare(native, stream, &desc);
     if (!corrupted) {
         run->verdict = rmgui_native_status(native);
@@ -1543,6 +1643,7 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     t->record = t1 - t0; t->prepare = t2 - t1; t->consume = t4 - t3;
     t->total = now_ms() - t0;
     *c = native_bench_counters(before, rmgui_native_stats(native));
+    if (!corrupted && !verify) run->mesh_steady = mesh_stats;
     if (r != RMGUI_REPLAY_OK && !corrupted) run->stage = "consume";
     return r;
 }
@@ -1819,6 +1920,7 @@ static rmgui_replay_result_t native_pool_storage(const bench_scene_t *scene,
     rmgui_target_discard(stream);
     if (r == RMGUI_REPLAY_OK) {
         *storage = result.desc;
+        storage->instances = INSTANCE_BUDGET;
         showcase_pools_describe(&budget.pools, storage);
         run->verdict_valid = 0;
         run->stage = "create";
@@ -1843,20 +1945,31 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
     for (int i = 0; r == RMGUI_REPLAY_OK && i < warmup + frames + 2; ++i) {
         int verify = i == warmup + frames + 1;
         if (verify) {
+            mesh_step(s);
             const rmgui_fb_t *fb = cpu_paint(s);
             memcpy(reference_pixels, fb->pixels, (size_t)s->width * s->height * 4);
+            if (mesh_scene(s)) mesh_oracle(s);
         }
         frame_times_t t = {0};
         rmgui_native_stats_t c = {0};
         r = native_frame(s, &gpu, native, verify, NULL, &t, &c);
         if (r != RMGUI_REPLAY_OK) break;
         run->cpu_fallbacks_observed += c.cpu_fallbacks;
-        if (i == 0) { run->first = c; add(&run->cold, t.total); continue; }
+        if (i == 0) {
+            run->first = c; run->mesh_first = run->mesh_steady;
+            add(&run->cold, t.total); continue;
+        }
         if (verify) {
             size_t stride = (size_t)s->width * 4;
             for (int y = 0; y < s->height; ++y)
                 memcpy(readback_scratch + (size_t)y * stride,
                     readback_pixels + (size_t)(s->height - 1 - y) * stride, stride);
+            if (mesh_scene(s)) {
+                run->mesh_checked = 1;
+                run->mesh_pass = native_bench_mesh_compare(
+                    (native_image){reference_pixels, s->width, s->height, stride},
+                    (native_image){readback_scratch, s->width, s->height, stride}, 1);
+            }
             run->comparison_class = native_bench_compare(result.info.ops, RMGUI_CMD_COUNT, &run->aggregate,
                 (native_image){reference_pixels, s->width, s->height, stride},
                 (native_image){readback_scratch, s->width, s->height, stride}, &run->check);
@@ -1873,6 +1986,8 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
 #undef STEADY_MAX
         add(&run->record, t.record); add(&run->prepare, t.prepare);
         add(&run->consume, t.consume); add(&run->total, t.total);
+        add(&run->mesh_prepare, run->mesh_steady.prepare_ms);
+        add(&run->mesh_submit, run->mesh_steady.draw_submit_ms);
         add(&run->wait_sync, t.total - t.record - t.prepare - t.consume);
         if (t.gpu >= 0) add(&run->gpu, t.gpu);
     }
@@ -1884,6 +1999,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         r == RMGUI_REPLAY_GLYPH_TOO_LARGE ? "CAPACITY" :
         r != RMGUI_REPLAY_OK ? "ERROR" :
         !run->checked || !run->check.pass || run->cpu_fallbacks_observed ||
+        run->mesh_cpu_rasterizations || (mesh_scene(s) && (!run->mesh_checked || !run->mesh_pass)) ||
         (run->overdraw_control.attempted && !run->overdraw_control.pass) ? "FAIL" : "PASS";
     if (r == RMGUI_REPLAY_OK) run->stage =
         run->overdraw_control.attempted && !run->overdraw_control.pass ? "overdraw-control" : "complete";
@@ -1899,6 +2015,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
     else puts("unavailable");
     rmgui_native_release(native);
     gpu_close(&gpu);
+    if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
 }
 
 /* Size create capacities from a probe recording. 0, or nonzero with status set. */
@@ -2042,6 +2159,7 @@ static void measure_cpu(const bench_scene_t *s, gpu_t *gpu, int frames, int warm
 {
     for (int i = 0; i < warmup + frames + 1; ++i) {
         double t0 = now_ms(), upload, draw, gpu_ms;
+        mesh_step(s);
         const rmgui_fb_t *fb = cpu_paint(s);
         double t1 = now_ms();
         int verify = i == warmup + frames; /* extra verified frame, not timed */
@@ -2094,6 +2212,7 @@ static int verify_replay(const bench_scene_t *s, gpu_t *gpu, replay_run_t *run, 
     tolerance_t bound = scene_bound(&result.info, run->exact, &measured_only);
     compare_frame(&run->check, reference, readback_pixels, s->width, s->height, bound, measured_only, 0,
         overlap_limit);
+    if (mesh_scene(s) && !gpu->mesh_check) run->check.pass = 0;
     return 0;
 }
 
@@ -2113,6 +2232,8 @@ static void damage_action(int which)
 static rmgui_rect_t showcase_step(int which)
 {
     int x = 0, y = 0, w = 0, h = 0;
+    if (strcmp(rmgui_showcase_page_label(g.page), "TASKBAR") == 0)
+        rmgui_showcase_mesh_presenter(0);
     damage_action(which);
     FATAL(rmgui_showcase_frame() == 0);
     if (!rmgui_showcase_damage(&x, &y, &w, &h)) return (rmgui_rect_t){0, 0, 0, 0};
@@ -2180,8 +2301,10 @@ static void measure_damage(const bench_scene_t *s, gpu_t *gpu, damage_run_t *d, 
         if (last) {
             int measured_only;
             tolerance_t bound = scene_bound(&result.info, 0, &measured_only);
-            compare_frame(&d->gpu_check, rmgui_showcase_framebuffer()->pixels, readback_pixels,
+            compare_frame(&d->gpu_check, mesh_scene(s) ? reference_pixels :
+                rmgui_showcase_framebuffer()->pixels, readback_pixels,
                 s->width, s->height, bound, measured_only, 0, overlap_limit);
+            if (mesh_scene(s) && !gpu->mesh_check) d->gpu_check.pass = 0;
         }
         if (i < warmup || last) continue;
         add(&d->gpu_record, t.record); add(&d->gpu_prepare, t.prepare);
@@ -2805,6 +2928,16 @@ static void json_native(void)
         "\"glyph_upload_bytes\":%zu,\"image_upload_bytes\":%zu,\"readbacks\":%zu}",
         r->cpu_fallbacks_observed, r->max_ui_draws, r->max_glyph_upload_bytes,
         r->max_image_upload_bytes, r->max_readbacks);
+    fprintf(json, ",\"mesh\":{\"insertions\":%zu,\"mesh_draws\":%zu,\"conversions\":%zu,"
+        "\"uploads\":%zu,\"retained_hits\":%zu,\"cpu_rasterizations\":%zu,\"gpu_ms\":null,"
+        "\"gpu_timing\":\"included_in_frame_total\",\"check\":",
+        r->mesh_insertions, r->mesh_steady.draws, r->mesh_steady.conversion_draws,
+        r->mesh_steady.geometry_uploads, r->mesh_steady.retained_hits, r->mesh_cpu_rasterizations);
+    json_maybe_string(r->mesh_checked ? r->mesh_pass ? "PASS" : "FAIL" : NULL);
+    fputc(',', json); json_stats("cpu_prepare_ms", &r->mesh_prepare);
+    fputc(',', json); json_stats("draw_submit_ms", &r->mesh_submit);
+    fprintf(json, ",\"first_frame\":{\"mesh_draws\":%zu,\"conversions\":%zu,\"uploads\":%zu}}",
+        r->mesh_first.draws, r->mesh_first.conversion_draws, r->mesh_first.geometry_uploads);
     fputs(",\"check\":", json);
     if (!r->checked) fputs("null", json);
     else {
@@ -2966,6 +3099,7 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
         result.run[0].exact = 0;
         compare_frame(&result.run[0].check, reference_pixels, readback_pixels, s->width, s->height,
             bound, measured_only, 0, overlap_limit);
+        if (mesh_scene(s) && !gpu.mesh_check) result.run[0].check.pass = 0;
         result.runs = 1;
         if (result.exact_capable) {
             result.run[1].exact = 1;
@@ -2983,6 +3117,7 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
             for (int which = 0; which < 3; ++which)
                 measure_damage(s, &gpu, &result.damage[result.damages++], which, frames, warmup);
         gpu_close(&gpu);
+        if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
         int bad = check_failed(&result.a_check);
         for (int i = 0; i < result.runs; ++i) bad |= check_failed(&result.run[i].check);
         for (int i = 0; i < result.damages; ++i)
@@ -3121,6 +3256,25 @@ int main(int argc, char **argv)
             FATAL(fb->width <= MAX_W && fb->height <= MAX_H);
             snprintf(s.name, sizeof s.name, "showcase/%s@%dx", rmgui_showcase_page_label(page), scale);
             run_scene(&s, frames, warmup);
+            if (mesh_scene(&s)) {
+                rmgui_showcase_mesh_presenter(1);
+                FATAL(rmgui_showcase_repaint() == 0);
+                rmgui_showcase_mesh_item_t globe;
+                int found = 0;
+                for (int i = 0; i < rmgui_showcase_mesh_item_count(); ++i) {
+                    FATAL(rmgui_showcase_mesh_item(i, &globe) == 0);
+                    if (globe.icon == 0) {
+                        rmgui_showcase_pointer_move(globe.rect.x + globe.rect.w / 2,
+                            globe.rect.y + globe.rect.h / 2);
+                        found = 1; break;
+                    }
+                }
+                FATAL(found);
+                rmgui_showcase_mesh_presenter(0);
+                snprintf(s.name, sizeof s.name, "showcase/TASKBAR-hover@%dx", scale);
+                run_scene(&s, frames, warmup);
+                rmgui_showcase_pointer_leave();
+            }
         }
     }
     rmgui_showcase_shutdown();
