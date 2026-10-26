@@ -1239,6 +1239,7 @@ typedef struct {
     int verdict_valid, checked;
     native_class comparison_class;
     native_report check;
+    native_bench_aggregate aggregate;
     series_t record, prepare, consume, total, gpu, wait_sync, cold;
     rmgui_native_stats_t first, steady;
     size_t cpu_fallbacks_observed, max_ui_draws, max_glyph_upload_bytes;
@@ -1455,6 +1456,7 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_draw_stream_t *stream = record_frame(s, &refused);
     if (!stream) { run->stage = "record"; return RMGUI_REPLAY_REFUSED; }
     double t1 = now_ms();
+    if (verify) FATAL(native_bench_aggregate_census(stream, &run->aggregate));
     const rmgui_fb_t *gpu_only[] = {&mx_captures[1]};
     rmgui_native_prepare_desc_t desc = {.width = s->width, .height = s->height,
         .transparent_initial = 1,
@@ -1522,7 +1524,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
             for (int y = 0; y < s->height; ++y)
                 memcpy(readback_scratch + (size_t)y * stride,
                     readback_pixels + (size_t)(s->height - 1 - y) * stride, stride);
-            run->comparison_class = native_bench_compare(result.info.ops, RMGUI_CMD_COUNT,
+            run->comparison_class = native_bench_compare(result.info.ops, RMGUI_CMD_COUNT, &run->aggregate,
                 (native_image){reference_pixels, s->width, s->height, stride},
                 (native_image){readback_scratch, s->width, s->height, stride}, &run->check);
             run->checked = 1;
@@ -2463,6 +2465,10 @@ static void json_native(void)
             r->comparison_class == NATIVE_CLASS_COUNT ? "aggregate_only" : "census_class");
         json_maybe_string(r->comparison_class == NATIVE_CLASS_COUNT ? NULL :
             native_tolerances[r->comparison_class].name);
+        fprintf(json, ",\"translucent_overdraw_depth\":%zu,\"aggregate_mae_ceiling\":%.9f,"
+            "\"aggregate_filtered_mae_ceiling\":%.9f",
+            r->aggregate.translucent_overdraw_depth, r->aggregate.mae_ceiling,
+            r->aggregate.filtered_mae_ceiling);
         fprintf(json, ",\"mae\":%.9f,\"filtered_mae\":%.9f,\"max_error\":%.9f,"
             "\"filtered_alpha_mae\":%.9f,\"failed_metric\":",
             r->check.mae, r->check.filtered_mae, r->check.max_error, r->check.filtered_alpha_mae);

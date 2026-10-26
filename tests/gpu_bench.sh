@@ -12,8 +12,23 @@
 # .scenes[].native holds NATIVE verdict/timings/counters/check separately from
 # unchanged .replay[]. Native gpu covers prepare, consume and commit (all work);
 # phase_ms.gpu_wait_and_sync is a residual, not a GPU measurement.
-# Mixed scenes without reference edge provenance use MAE<=2 / filtered<=1 only;
-# check.policy=aggregate_only is not a replacement for native fixture gates.
+# Mixed scenes without reference edge provenance use check.policy=aggregate_only.
+# Its sealed-stream census counts translucent command coverage rectangles,
+# intersected with clip/extent, at each device pixel; D is the maximum across
+# isolated render scopes, not a sum of parent and offscreen child depths.
+# Immutable sampled-source alpha/tint/coverage determines translucency; cached
+# resource+source-crop summaries exclude unrelated atlas sprites. Coverage
+# rectangles include holes/AA and unknown capture/child alpha conservatively.
+# A rectangle difference buffer gives the exact maximum of that census without
+# scanning every pixel for every command. No scene-name exemptions apply.
+# D<64 retains MAE<=2 / filtered<=1. For D>=64, increment=min(2,0.5*log2(D/32)):
+# MAE<=2+increment / filtered<=1+increment (caps 4 and 3 respectively).
+# Repeated low-alpha OVER can accumulate CPU combined-UNORM versus hardware
+# fixed-function product-rounding error; this bounded aggregate allowance never
+# changes per-pixel max/ink/edge/local fixture limits or exact/replay checks.
+# .native.check adds translucent_overdraw_depth, aggregate_mae_ceiling and
+# aggregate_filtered_mae_ceiling; census_class still uses its frozen class row.
+# Aggregate-only checks are not a replacement for native fixture gates.
 # Page absolute targets are optimization goals; release uses same-run ratios,
 # draw ceilings and the dense-text absolute limit. Printed target is independent.
 # Counter arrays: flushes=blend,texture,program,pass_barrier,capacity;
