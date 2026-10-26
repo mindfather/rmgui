@@ -11,12 +11,14 @@ flat out vec4 shape;
 flat out vec4 source_rect;
 flat out vec4 tint;
 flat out float parameter_base;
+flat out float cheap_radius;
 void main() {
     vec2 lo=max(instance_rect.xy,instance_clip.xy);
     vec2 hi=min(instance_rect.xy+instance_rect.zw,instance_clip.zw);
     vec2 p=mix(lo,max(lo,hi),corner);
     device_position=p; shape=instance_rect; source_rect=instance_uv;
     tint=instance_tint; parameter_base=instance_p0.x;
+    cheap_radius=instance_p0.y;
     gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
 }
 @end
@@ -26,7 +28,10 @@ layout(binding=1) uniform native_image_fragment_params {
     vec4 image_extent;
     vec4 mask_extent;
     vec4 settings;
+    vec4 atlas_extent;
 };
+layout(binding=0) uniform texture2D glyph_atlas;
+layout(binding=0) uniform sampler glyph_sampler;
 layout(binding=1) uniform texture2D source_image;
 layout(binding=2) uniform texture2D shape_image;
 layout(binding=3) uniform texture2D paint_parameters;
@@ -40,7 +45,9 @@ flat in vec4 shape;
 flat in vec4 source_rect;
 flat in vec4 tint;
 flat in float parameter_base;
+flat in float cheap_radius;
 out vec4 frag_color;
+@include_block native_cheap_coverage
 vec4 parameter(float row) {
     float index=parameter_base+row;
     return texelFetch(sampler2D(paint_parameters,parameter_sampler),ivec2(mod(index,settings.x),floor(index/settings.x)),0);
@@ -108,6 +115,12 @@ vec4 filtered_source(vec2 pixel) {
     return result;
 }
 void main() {
+    if (parameter_base<0.0) {
+        float coverage=cheap_coverage(device_position-shape.xy,shape.zw,source_rect,
+            -parameter_base-1.0,cheap_radius);
+        frag_color=vec4(tint.rgb,tint.a*coverage);
+        return;
+    }
     vec4 control=parameter(0.0);
     vec4 rounded=parameter(1.0);
     vec4 mask_rect=parameter(2.0);

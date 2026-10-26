@@ -326,6 +326,48 @@ static void nf_tile_pair(const rmgui_native_desc_t *desc)
     puts("PASS native ADD pair/opaque-anchor chains; translucent OVER rounding and distinct bindings preserved");
 }
 
+static void nf_sprite_bridge(const rmgui_native_desc_t *desc)
+{
+    rmgui_native_desc_t storage=*desc;
+    storage.storage.image_resources=1;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&storage)==RMGUI_REPLAY_OK);
+    uint8_t pixels[]={17,31,47,255, 23,59,83,127, 71,113,151,193, 0,0,0,0};
+    rmgui_fb_t image={2,2,pixels};
+    CHECK(native_fixture_build(&nf,NATIVE_TILE,1,0,0));
+    memset(nf.rgba,0,nf.reference.stride*(size_t)nf.reference.height);
+    rmgui_fb_t fb={nf.reference.width,nf.reference.height,nf.rgba};
+    rmgui_target_t cpu=rmgui_target_cpu(&fb);
+    rmgui_target_t target=record_begin(&nf_record,fb.width,fb.height);
+    rmgui_target_t *targets[]={&cpu,&target};
+    for (unsigned t=0;t<2;++t) for (int i=0;i<8;++i) {
+        rmgui_rect_t rect={i*7,4,6,40};
+        rmgui_draw_fill_rounded_to(targets[t],rect,0,(rmgui_color_t){29,71,113,181});
+        CHECK(rmgui_draw_tile_to(targets[t],(rmgui_rect_t){0,0,fb.width,fb.height},rect,
+            &image,(rmgui_rect_t){0,0,2,2},i-3,5-i,100,(rmgui_color_t){255,255,255,255})==0);
+        rmgui_draw_rect_to(targets[t],rect,(rmgui_color_t){193,71,29,173});
+    }
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+    nf_render_tiles(native);
+    CHECK(rmgui_native_stats(native).instances==24 && rmgui_native_stats(native).runs==1);
+    nf.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
+    native_report report;
+    CHECK(nf_compare(nf_pixels,NULL,&report));
+    rmgui__native_instance_t instances[2]={
+        {.rect={0,0,512,512},.clip={0,0,512,512}},
+        {.rect={0,0,2,2},.clip={0,0,512,512}}};
+    rmgui__native_run_t runs[2];
+    rmgui__native_writer_t writer={.instances=instances,.instance_count=2,.runs=runs,.run_capacity=2};
+    rmgui__native_context_t context={.native=native,.writer=&writer};
+    rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,.blend=RMGUI_NATIVE_BLEND_OVER};
+    CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_REPLAY_OK);
+    key.program=RMGUI_NATIVE_PROGRAM_PAINT;
+    CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_REPLAY_OK);
+    CHECK(writer.run_count==2 && instances[0].p0[0]==0);
+    rmgui_native_release(native);
+    puts("PASS native image/cheap painter-order bridge; large cheap regions retain the cheap program");
+}
+
 static void nf_transactions(rmgui_native_t *native)
 {
     CHECK(native_fixture_build(&nf,NATIVE_RECT,1,0,0));
@@ -489,6 +531,7 @@ int main(void)
     nf_boundaries(native);
     nf_opaque_replace_batch(native);
     nf_tile_pair(&desc);
+    nf_sprite_bridge(&desc);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=%zu metric-failures=%zu\n",

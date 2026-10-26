@@ -1,3 +1,4 @@
+@include native_cheap.glsl
 @include native_quad.glsl
 @program cheap native_quad_vs native_quad_fs
 @include native_gradient.glsl

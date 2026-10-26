@@ -38,23 +38,11 @@ flat in vec4 tint;
 flat in vec4 params;
 flat in float kind;
 out vec4 frag_color;
+@include_block native_cheap_coverage
 void main() {
     vec2 p=device_position;
     if (p.x<clip_rect.x || p.y<clip_rect.y || p.x>=clip_rect.z || p.y>=clip_rect.w) discard;
-    vec2 local=p-shape.xy;
-    float coverage=1.0;
-    if (kind==1.0) {
-        if (local.x>=1.0 && local.y>=1.0 && local.x<shape.z-1.0 && local.y<shape.w-1.0) discard;
-    } else if (kind==2.0 && params.x>0.0) {
-        // The recorded radius is anchored at integer device sample centers.
-        vec2 q=max(abs(local-shape.zw*0.5)-(shape.zw*0.5-vec2(params.x))+vec2(0.5),vec2(0.0));
-        float distance=length(q)-params.x;
-        float width=max(length(vec2(dFdx(distance),dFdy(distance))),0.0001);
-        if (q.x>0.0 && q.y>0.0) coverage=clamp(0.5-distance/width,0.0,1.0);
-    } else if (kind==3.0) {
-        vec2 uv=(glyph_uv.xy+local/shape.zw*glyph_uv.zw)/atlas_extent.xy;
-        coverage=texture(sampler2D(glyph_atlas,glyph_sampler),uv).r;
-    }
+    float coverage=cheap_coverage(p-shape.xy,shape.zw,glyph_uv,kind,params.x);
     frag_color=vec4(tint.rgb,tint.a*coverage);
 }
 @end
