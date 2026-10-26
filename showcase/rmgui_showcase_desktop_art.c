@@ -305,12 +305,20 @@ static void mask_paint(rmgui_fb_t *fb, rmgui_rect_t r, int id, rmgui_color_t ink
     }
 }
 
-static void wallpaper_paint(rmgui_fb_t *fb, int vista)
+static void wallpaper_paint(rmgui_fb_t *fb, int vista, const sk_material_palette_t *p)
 {
     int x,y;
-    /* Wallpapers are independent authored scenery, not chrome/content colours. */
-    const rmgui_color_t tiger_top={96,148,194,255}, tiger_mid={56,108,165,255}, tiger_bottom={38,72,135,255};
-    const rmgui_color_t vista_top={4,121,128,255}, vista_green={48,120,60,255}, vista_flare={215,245,137,255};
+    int light_scheme = luminance(p->background) > luminance(p->foreground);
+    rmgui_color_t shade = light_scheme ? p->foreground : p->background;
+    rmgui_color_t tint = blend(p->accent, p->focus, 64);
+    rmgui_color_t field = blend(tint, p->background, light_scheme ? 32 : 160);
+    rmgui_color_t tiger_top = blend(field, p->surface, 96);
+    rmgui_color_t tiger_mid = blend(field, shade, 64);
+    rmgui_color_t tiger_bottom = blend(field, shade, 112);
+    rmgui_color_t tiger_sweep = blend(tiger_top, light_scheme ? p->background : p->accent, 128);
+    rmgui_color_t vista_top = blend(tint, p->background, light_scheme ? 8 : 160);
+    rmgui_color_t vista_green = blend(p->decorative_string, p->background, light_scheme ? 8 : 160);
+    rmgui_color_t vista_flare = blend(p->decorative_number, p->background, light_scheme ? 8 : 192);
     for(y=0;y<fb->height;++y) {
         float v=(float)y/(float)fb->height;
         for(x=0;x<fb->width;++x) {
@@ -319,16 +327,14 @@ static void wallpaper_paint(rmgui_fb_t *fb, int vista)
             if(!vista) {
                 c=v<0.5f?blend(tiger_top,tiger_mid,(int)(v*512)):blend(tiger_mid,tiger_bottom,(int)((v-0.5f)*512));
                 d=v-(0.78f-0.47f*u-0.22f*u*u);
-                if(d>0 && d<0.24f) c=blend(c,tiger_top,(int)((0.24f-d)*190));
+                if(d>0 && d<0.24f) c=blend(c,tiger_sweep,(int)((0.24f-d)*190));
                 d=v-(0.34f-0.26f*u+0.08f*u*u);
-                if(d>0 && d<0.19f) c=blend(c,tiger_top,(int)((0.19f-d)*245));
+                if(d>0 && d<0.19f) c=blend(c,tiger_sweep,(int)((0.19f-d)*245));
             } else {
                 int brightness = (int)(155 + 65*v + 35*(1-u));
                 int ribbon;
                 c = blend(vista_top, vista_green, (int)((1-u)*v*200));
-                c.r = (uint8_t)(c.r * brightness / 255);
-                c.g = (uint8_t)(c.g * brightness / 255);
-                c.b = (uint8_t)(c.b * brightness / 255);
+                c = blend(c, shade, 256-brightness);
                 d = v-(0.20f+2.20f*u-1.90f*u*u);
                 strength = 1.0f-fabsf(d)/0.22f;
                 if (strength>0) c = blend(c, blend(vista_green, vista_flare, 72), (int)(strength*195));
@@ -360,7 +366,7 @@ int desktop_art_prepare(int skin, const sk_material_palette_t *p, int scale, int
        width>INT_MAX/4/height) goto fail;
     atlas_changed=!cache.atlas.pixels || cache.art.skin!=skin || cache.art.scale_percent!=scale || memcmp(&cache.palette,p,sizeof *p)!=0;
     wallpaper_changed=!cache.wallpaper.pixels || cache.art.skin!=skin || cache.art.scale_percent!=scale ||
-                      cache.wallpaper.width!=width || cache.wallpaper.height!=height;
+                      cache.wallpaper.width!=width || cache.wallpaper.height!=height || atlas_changed;
     if(!atlas_changed && !wallpaper_changed) return 0;
     next=cache.art;
     next.skin=skin; next.scale_percent=scale;
@@ -405,7 +411,7 @@ int desktop_art_prepare(int skin, const sk_material_palette_t *p, int scale, int
     }
     if(wallpaper_changed) {
         if(rmgui_fb_alloc(&wallpaper,width,height)!=0) goto fail;
-        wallpaper_paint(&wallpaper,skin==SK_EXPERIENCE);
+        wallpaper_paint(&wallpaper,skin==SK_EXPERIENCE,p);
     }
     skins_cache_clear();
     if(atlas_changed) { rmgui_fb_free(&cache.atlas); cache.atlas=atlas; cache.palette=*p; }
