@@ -4,7 +4,7 @@
 #include "rmgui_showcase_internal.h"
 
 enum {
-    SK_BEVEL = 1, SK_FLAT, SK_RETRO, SK_EXPERIENCE, SK_LION, SK_GLOBAL_COUNT
+    SK_BEVEL = 1, SK_FLAT, SK_RETRO, SK_EXPERIENCE, SK_LION, SK_REMIX, SK_GLOBAL_COUNT
 };
 #define GH RMGUI_STYLE_STATE_HOVER
 #define GP RMGUI_STYLE_STATE_PRESSED
@@ -71,6 +71,17 @@ extern const sk_global_style_t sk_style_flat_hairline;
 extern const sk_global_style_t sk_style_pixel_retro;
 extern const sk_global_style_t sk_style_experience;
 extern const sk_global_style_t sk_style_lion;
+extern const sk_global_style_t sk_style_remix;
+
+/* Borrow the global remix preview binding. Begin prepares the same declarations
+ * and atlas as global selection; end retires the preview borrow. Returns 0/-1. */
+int skins_remix_preview_begin(void);
+void skins_remix_preview_end(void);
+const rmgui_skin_binding_t *skins_remix_preview_binding(void);
+/* Cycle accent/focus/text-muted from the active scheme for all remix art.
+ * Failure preserves the palette and prior bindings. */
+int skins_remix_palette_cycle(void);
+const char *skins_remix_palette_name(void);
 
 int sk_px(int logical, int tier);
 int sk_clamp(int value, int lo, int hi);

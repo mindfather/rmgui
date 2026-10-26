@@ -1181,7 +1181,7 @@ typedef struct {
     const char *name;
     rmgui_style_scheme_t default_scheme;
 } showcase_skin_descriptor_t;
-extern const showcase_skin_descriptor_t SHOWCASE_SKINS[6];
+extern const showcase_skin_descriptor_t SHOWCASE_SKINS[];
 /* Settings/CLI skin-selection action: install the selected skin and, only on
  * a change of skin, its preferred scheme as one transaction. Later scheme
  * choices persist until another skin change. Return 0/-1; failure preserves
