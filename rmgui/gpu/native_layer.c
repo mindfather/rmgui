@@ -13,6 +13,7 @@ typedef struct {
     void *part[3];
     rmgui__native_scope_state_t scopes[RMGUI_TARGET_LAYER_DEPTH_MAX];
     size_t depth, capture_count, capture_bytes, preflight_capture_bytes;
+    size_t ordered_command;
     native_capture *captures;
     unsigned char *capture_pixels;
     unsigned char *surface_class;
@@ -68,6 +69,7 @@ void rmgui__native_effects_frame_begin(rmgui_native_t *g)
     if (!s) return;
     s->depth=s->capture_count=s->capture_bytes=s->preflight_capture_bytes=0;
     s->counting_target=2; s->root=RMGUI_GPU_SLOT_INVALID;
+    s->ordered_command=SIZE_MAX;
     if (s->surface_class) memset(s->surface_class,0,g->store->slot_count);
 }
 
@@ -133,6 +135,8 @@ rmgui_replay_result_t rmgui__native_scope_flush(rmgui__native_context_t *c)
 rmgui_replay_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *c,
     rmgui_rect_t region, rmgui__gpu_slot_id *out)
 {
+    if (c->writer->counting && c->scope==0 && state(c->native)->ordered_command==SIZE_MAX)
+        state(c->native)->ordered_command=c->command_index;
     rmgui_replay_result_t result=rmgui__native_scope_flush(c);
     if (result==RMGUI_REPLAY_OK)
         result=rmgui__native_effect_target(c,region.w,region.h,out);
@@ -227,12 +231,7 @@ rmgui__gpu_slot_id rmgui__native_root_target(rmgui_native_t *g)
 
 rmgui_replay_result_t rmgui__native_root_plan(rmgui_native_t *g)
 {
-    size_t ordered=SIZE_MAX;
-    for (size_t i=0;i<g->stream->command_count;++i) {
-        const rmgui_draw_command_t *command=&g->stream->commands[i];
-        if ((command->op==RMGUI_CMD_CAPTURE && command->rect.w>0 && command->rect.h>0) ||
-            command->op==RMGUI_CMD_BACKDROP_BLUR) { ordered=i; break; }
-    }
+    size_t ordered=state(g)->ordered_command;
     if (ordered==SIZE_MAX) return RMGUI_REPLAY_OK;
     g->status.opcode=g->stream->commands[ordered].op;
     g->status.command_index=ordered;

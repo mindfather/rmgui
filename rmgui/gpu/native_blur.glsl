@@ -135,7 +135,7 @@ flat in vec4 mapping_y;
 flat in uvec3 attributes;
 out vec4 frag_color;
 vec4 surface_fetch(vec2 pixel,bool transparent_edge) {
-    if (transparent_edge && (any(lessThan(pixel,vec2(0.0))) || any(greaterThanEqual(pixel,image_extent.zw))))
+    if (transparent_edge && (any(lessThan(pixel,vec2(0.0))) || any(greaterThanEqual(pixel,source_rect.zw))))
         return vec4(0.0);
     if (attributes.x==3u && blur_frame_inside(pixel+source_rect.xy,
         vec4(0.0,0.0,vec2(attributes.yz)),mapping_y.w)) return vec4(0.0);
@@ -171,9 +171,11 @@ void main() {
     float coverage=1.0;
     if (kind==2u) {
         float radius=min(float(attributes.y),min(mapping_x.z,mapping_x.w)*0.5);
-        float distance=blur_distance(device_position,mapping_x,vec4(radius));
-        float width=max(length(vec2(dFdx(distance),dFdy(distance))),0.0001);
-        coverage=clamp(0.5-distance/width,0.0,1.0);
+        if (radius>0.0) {
+            float distance=blur_distance(device_position,mapping_x,vec4(radius));
+            float width=max(length(vec2(dFdx(distance),dFdy(distance))),0.0001);
+            coverage=clamp(0.5-distance/width,0.0,1.0);
+        }
         if (abs(settings.w)>1.5) {
             vec2 mask_pixel=floor((floor(device_position)-mapping_y.xy)*mask_extent.zw/mapping_y.zw)+vec2(0.5);
             vec2 mask_uv=mask_pixel/mask_extent.xy;

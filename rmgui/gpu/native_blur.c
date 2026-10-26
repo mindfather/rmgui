@@ -90,7 +90,7 @@ rmgui_replay_result_t rmgui__native_blur_copy(rmgui__native_context_t *c,
 
 /* Each stage uses a center and four true adjacent positive tap pairs.
  * Gaussian variances compose: N=ceil((working_sigma/(8/3))^2), followed by
- * N horizontal/vertical pairs with stage sigma=working_sigma/sqrt(N).
+ * N horizontal stages then N vertical stages at sigma=working_sigma/sqrt(N).
  * Float rounding may increase N until ceil(3*stage_sigma)<=8. Thus the
  * existing full/half/quarter tier policy is unchanged, while axis passes,
  * blur_taps and blur_working_pixels count all 2*N scheduled stages. */
@@ -184,8 +184,8 @@ static rmgui_replay_result_t blur_chain(rmgui__native_context_t *c,
         if (!c->writer->counting) blur_kernel(kernels[vertical],stage_sigma[vertical],vertical);
         else kernels[vertical][2][0]=RMGUI_NATIVE_BLUR_GAUSSIAN;
     }
-    for (unsigned stage=0;stage<stages;++stage) {
-        for (int vertical=0;vertical<2;++vertical) {
+    for (int vertical=0;vertical<2;++vertical) {
+        for (unsigned stage=0;stage<stages;++stage) {
             rmgui__gpu_slot_id next;
             result=rmgui__native_effect_target(c,width,height,&next);
             if (result!=RMGUI_REPLAY_OK) return result;
@@ -471,9 +471,9 @@ static rmgui_replay_result_t blur_legacy(rmgui__native_context_t *c)
     if (rmgui_rect_intersect(dst,clip).w<=0 || rmgui_rect_intersect(dst,clip).h<=0) return RMGUI_REPLAY_OK;
     int least=cmd->rect.w<cmd->rect.h ? cmd->rect.w : cmd->rect.h;
     if (frame && a.radii.top_left>2048 && least/2>2048) return RMGUI_REPLAY_REFUSED;
-    /* A finite thin silhouette loses mass under convolution; the legacy
-     * contract is distance falloff independent of opposite-edge proximity. */
-    int distance=a.value==0 || (int64_t)least<=6*(int64_t)a.value;
+    /* Small frame kernels and thin silhouettes retain the declared distance
+     * profile; larger silhouettes use the mask convolution. */
+    int distance=(frame && a.value<=8) || a.value==0 || (int64_t)least<=6*(int64_t)a.value;
     rmgui__gpu_slot_id output=RMGUI_GPU_SLOT_WHITE;
     rmgui_rect_t src={0,0,1,1};
     if (!distance) {

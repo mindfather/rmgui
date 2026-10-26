@@ -27,7 +27,9 @@ typedef struct {
  * per image-pool slot, a parameter texture and bounded upload scratch. Nearest
  * copy retains the original straight RGBA8 bytes. Isolated children use pooled
  * transparent premultiplied RGBA8 targets; external reductions and effects
- * reserve bounded surface-pool slots before submitting any GPU work. */
+ * reserve bounded surface-pool slots before submitting any GPU work.
+ * FRAME_SHADOW and additive LAYER_SHADOW refuse clamped corner radii above
+ * 2048, where their pixel-row ownership exceeds exact float geometry. */
 typedef struct {
     rmgui_replay_desc_t storage;
     size_t vertices, indices, parameters, runs, passes, dependencies;
