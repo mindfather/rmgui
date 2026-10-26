@@ -1,9 +1,5 @@
-/* TASKBAR: shared desktop with core-owned mesh poses and optional host paint.
- * The 48/56/64 logical-pixel selector sets the catalog's taskbar height;
- * four system icons fill the right tray without plates; the left cells
- * represent windows. Left/right focuses persistent tray launchers, up selects
- * icon focus, down selects window-control focus in EXPERIENCE/LION modes;
- * Enter/Space activates. */
+/* TASKBAR mesh specimens retain independent 48/56/64 logical-pixel sizing.
+ * Period shells choose their own fixed menu, Dock and taskbar geometry. */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_assets.h"
 #include <rmgui/mesh_large.h>
@@ -302,6 +298,34 @@ fail:
     return -1;
 }
 
+int taskbar_globe_bake(rmgui_fb_t *destination, rmgui_rect_t rect)
+{
+    rmgui_mesh_camera_t camera = SHOW(rmgui_mesh_camera_default)();
+    rmgui_mesh_style_t style = SHOW(rmgui_mesh_style_default)();
+    static rmgui_mesh_large_instance_t pose;
+    size_t required;
+    if (!destination || !destination->pixels || rect.w <= 0 || rect.w != rect.h ||
+        rect.x < 0 || rect.y < 0 || rect.x > destination->width - rect.w ||
+        rect.y > destination->height - rect.h || taskbar_mesh_prepare() != 0)
+        return -1;
+    camera.scale = 2.2f;
+    style.outline_width = 0;
+    style.supersample = 1;
+    required = SHOW(rmgui_mesh_large_scratch_size)(&tb.models[0], rect.w, rect.h, style.supersample);
+    if (!required) return -1;
+    if (required > tb.scratch_bytes) {
+        void *scratch = realloc(tb.scratch, required);
+        if (!scratch) return -1;
+        tb.scratch = scratch;
+        tb.scratch_bytes = required;
+    }
+    if (SHOW(rmgui_mesh_large_instance_init)(&pose, &tb.models[0]) != RMGUI_MESH_OK ||
+        SHOW(rmgui_mesh_large_sample)(&pose, 0, 1) != RMGUI_MESH_OK)
+        return -1;
+    return SHOW(rmgui_mesh_large_paint)(destination, rect, rect, &pose, &camera,
+        &style, tb.scratch, tb.scratch_bytes) == RMGUI_MESH_OK ? 0 : -1;
+}
+
 static int compatibility_prepare(void)
 {
     showcase_asset_t asset = showcase_mesh_asset(2);
@@ -356,7 +380,7 @@ static int build_taskbar(int parent)
     return append_cell(parent, CELL_INFO, 900, 100, 0);
 }
 
-/* Logical taskbar height; the start globe is 1.5 times this size. */
+/* Logical mesh specimen size; period shell dimensions do not depend on it. */
 int taskbar_icon_size(void)
 {
     return SIZES[tb.size_index];
@@ -585,7 +609,7 @@ static void paint_info(rmgui_target_t *target, int prepare, const rmgui_layout_s
     char text[256];
     const rmgui_mesh_large_model_t *m = &tb.models[tb.selected];
     int i;
-    (void)snprintf(text, sizeof text, "%s · %d px taskbar · count %d · nodes %u · triangles %u · Hover %.1f s · %s",
+    (void)snprintf(text, sizeof text, "%s · %d px mesh · count %d · nodes %u · triangles %u · Hover %.1f s · %s",
                    ICON_NAMES[tb.selected], SIZES[tb.size_index], tb.count, m->node_count, m->triangle_count,
                    (double)m->duration, tb.active == 0 || tb.active >= 2 ? "playing" : "rest");
     line(target, prepare, node, 0, text);
