@@ -1,3 +1,6 @@
+/* Tiger shell controls: Ctrl+Tab reveals/focuses the Dock; Left/Right traverse,
+ * Up opens an entry menu, Enter activates, Escape leaves. Ctrl-click is the
+ * Dock context gesture. Trash opens a local-view menu, never host deletion. */
 #include "rmgui_showcase_desktop_shell.h"
 
 #include <limits.h>
@@ -78,7 +81,7 @@ static const char *const master_presets[7] = {
 };
 
 static struct {
-    int initialized, menu, menu_row, popup, tab, instrument, category;
+    int initialized, menu, menu_row, popup, dock_menu, tab, instrument, category;
     int source, list, selected, focus, capture, pressed, keyboard_focus;
     unsigned checks;
     int radio, popup_choice;
@@ -373,6 +376,21 @@ static int menu_count(int menu)
     return menu >= 0 && menu < TIGER_MENUS ? counts[menu] : 0;
 }
 
+static int overlay_open(void)
+{
+    return tiger.menu >= 0 || tiger.popup || tiger.dock_menu >= 0;
+}
+
+static int overlay_rows(void)
+{
+    if (tiger.menu >= 0) return menu_count(tiger.menu);
+    if (tiger.dock_menu >= 0) {
+        int id = dock_windows[tiger.dock_menu];
+        return id >= 0 && id != 3 ? 3 : 1;
+    }
+    return tiger.popup ? 3 : 0;
+}
+
 static const char *menu_label(int menu, int row)
 {
     static const char *const labels[TIGER_MENUS][7] = {
@@ -403,7 +421,7 @@ void desktop_tiger_reset(void)
     app_font_ready = 0;
     memset(&tiger, 0, sizeof tiger);
     tiger.initialized = 1;
-    tiger.menu = tiger.menu_row = tiger.focus = tiger.capture = tiger.pressed = -1;
+    tiger.menu = tiger.dock_menu = tiger.menu_row = tiger.focus = tiger.capture = tiger.pressed = -1;
     tiger.selected = -1;
     tiger.source = 3;
     tiger.instrument = 3;
@@ -647,8 +665,8 @@ int desktop_tiger_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
         }
     }
     if (add_hit(&l, HIT_DISK, -1, 0, DESKTOP_HIT_DESKTOP_ICON,
-        (rmgui_rect_t){f->desktop.x + f->desktop.w - px(f, 100),
-            l.menu_bar.y + l.menu_bar.h + px(f, 26), px(f, 88), px(f, 70)}, 0) != 0) return -1;
+        (rmgui_rect_t){f->desktop.x + f->desktop.w - px(f, 86),
+            l.menu_bar.y + l.menu_bar.h + px(f, 32), px(f, 88), px(f, 70)}, 0) != 0) return -1;
     x = l.menu_bar.x + px(f, 8);
     for (i = 0; i < TIGER_MENUS; ++i) {
         const char *name = i == 1 ? active_app(f) : menu_names[i];
@@ -684,6 +702,21 @@ int desktop_tiger_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
             if (add_hit(&l, HIT_MENU_ITEM + i, -1, i, DESKTOP_HIT_MENU_ITEM,
                 (rmgui_rect_t){l.menu.x + px(f, 1), l.menu.y + px(f, 4 + i * 23),
                     l.menu.w - px(f, 2), px(f, 23)}, 0) != 0) return -1;
+    } else if (tiger.dock_menu >= 0) {
+        int item = tiger.dock_menu, id = dock_windows[item], rows = overlay_rows();
+        int step = (l.dock.w - px(f, 56)) / (DOCK_ITEMS - 1);
+        l.menu = (rmgui_rect_t){l.dock.x + px(f, 8) + item * step,
+            l.dock.y - px(f, rows * 23 + 12), px(f, 180), px(f, rows * 23 + 8)};
+        if (l.menu.x + l.menu.w > f->desktop.x + f->desktop.w)
+            l.menu.x = f->desktop.x + f->desktop.w - l.menu.w;
+        if (l.menu.y < l.work_area.y) l.menu.y = l.work_area.y;
+        for (i = 0; i < rows; ++i) {
+            int disabled = id >= 0 && ((i == 1 && f->windows[id].state != DESKTOP_WINDOW_OPEN) ||
+                (i == 2 && f->windows[id].state == DESKTOP_WINDOW_CLOSED));
+            if (add_hit(&l, HIT_MENU_ITEM + i, -1, i, DESKTOP_HIT_MENU_ITEM,
+                (rmgui_rect_t){l.menu.x + px(f, 1), l.menu.y + px(f, 4 + i * 23),
+                    l.menu.w - px(f, 2), px(f, 23)}, disabled) != 0) return -1;
+        }
     }
     *out = l;
     return 0;
@@ -709,21 +742,23 @@ static void paint_menu(rmgui_target_t *target, int prepare, const desktop_shell_
     rmgui_rect_t shadow = l->menu;
     if (shadow.w <= 0) return;
     shadow.x += px(f, 2); shadow.y += px(f, 3);
-    fill(target, prepare, shadow, clip, chrome(f, DESKTOP_CHROME_SHADOW));
-    fill(target, prepare, l->menu, clip, f->skin->palette.border);
-    fill(target, prepare, inset_rect(l->menu, px(f, 1)), clip, f->skin->palette.background);
-    for (i = 0; i < (tiger.menu >= 0 ? menu_count(tiger.menu) : 3); ++i) {
+    rounded(target, prepare, shadow, px(f, 3), clip, chrome(f, DESKTOP_CHROME_SHADOW));
+    rounded(target, prepare, l->menu, px(f, 3), clip, f->skin->palette.border);
+    rounded(target, prepare, inset_rect(l->menu, px(f, 1)), px(f, 2), clip, f->skin->palette.background);
+    for (i = 0; i < overlay_rows(); ++i) {
         const desktop_shell_hit_t *h = find_hit(l, HIT_MENU_ITEM + i);
         rmgui_rect_t label;
         const char *s;
         int selected;
         if (!h) continue;
-        selected = tiger.menu_row == i;
+        selected = tiger.menu_row == i && !h->disabled;
         if (selected) selection(target, prepare, f, h->rect, clip, 0);
         label = h->rect; label.x += px(f, 14); label.w -= px(f, 20);
-        s = tiger.menu >= 0 ? menu_label(tiger.menu, i) :
+        s = tiger.menu >= 0 ? menu_label(tiger.menu, i) : tiger.dock_menu >= 0 ?
+            (i == 1 ? "Minimize" : i == 2 ? "Close" :
+                tiger.dock_menu == DOCK_ITEMS - 1 ? "Open Trash" : "Open") :
             i == 0 ? "Show All" : i == 1 ? "Software Instruments" : "Master Effects";
-        text(target, prepare, f, label, clip, s,
+        text(target, prepare, f, label, clip, s, h->disabled ? f->skin->palette.muted :
             selected ? selected_ink(f) : f->skin->palette.foreground);
     }
 }
@@ -832,16 +867,21 @@ void desktop_tiger_paint(rmgui_target_t *target, int prepare, const desktop_shel
             image(target, prepare, f, src, dst, clip);
             if (dock_windows[i] >= 0 && f->windows[dock_windows[i]].state != DESKTOP_WINDOW_CLOSED) {
                 int center = dst.x + dst.w / 2, bottom = l->dock.y + px(f, 67);
-                int row2;
-                for (row2 = 0; row2 < px(f, 3); ++row2)
-                    fill(target, prepare, (rmgui_rect_t){center - row2, bottom + row2,
-                        2 * row2 + px(f, 1), px(f, 1)}, clip, chrome(f, DESKTOP_CHROME_INK));
+                int row2, height = px(f, 3);
+                for (row2 = 0; row2 < height; ++row2) {
+                    int width = (row2 + 1) * px(f, 6) / height;
+                    fill(target, prepare, (rmgui_rect_t){center - width / 2, bottom + row2,
+                        width, 1}, clip, chrome(f, DESKTOP_CHROME_INK));
+                }
             }
             h = find_hit(l, HIT_DOCK + i);
-            if (h && tiger.focus == h->id) {
+            if (h && (tiger.focus == h->id ||
+                (f->pointer_inside && contains(h->rect, f->pointer_x, f->pointer_y)))) {
                 rmgui_rect_t border = rmgui_rect_intersect(dst, clip);
+                rmgui_color_t rim = tiger.keyboard_focus && tiger.focus == h->id ? f->skin->palette.focus :
+                    chrome(f, tiger.pressed == h->id ? DESKTOP_CHROME_EDGE : DESKTOP_CHROME_HIGHLIGHT);
                 if (border.w > 0 && border.h > 0)
-                    showcase_rmgui_draw_rect(target, prepare, border, f->skin->palette.focus);
+                    showcase_rmgui_draw_rect(target, prepare, border, rim);
             }
             if (i == DOCK_ITEMS - 1)
                 fill(target, prepare, (rmgui_rect_t){dst.x - px(f, 8), l->dock.y,
@@ -916,9 +956,14 @@ static void paint_toolbar(rmgui_target_t *target, int prepare, const desktop_she
                 if (resolve(RMGUI_STYLE_CLASS_TAB, hit_states(f, h, 0), &rs) != 0) continue;
                 showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, h->rect, clip, "",
                     i == 0 ? RMGUI_TAB_SEGMENT_FIRST : RMGUI_TAB_SEGMENT_LAST);
-                image(target, prepare, f, desktop_art_mask(f->art,
-                    i == 0 ? DESKTOP_MASK_BACK : DESKTOP_MASK_FORWARD, DESKTOP_ICON_SIZE_16),
-                    (rmgui_rect_t){h->rect.x + px(f, 5), h->rect.y + px(f, 3), px(f, 16), px(f, 16)}, clip);
+                {
+                    const rmgui_color_t tint = {UINT8_MAX, UINT8_MAX, UINT8_MAX, h->disabled ? 96 : UINT8_MAX};
+                    showcase_rmgui_fb_composite(target, prepare, f->art->atlas,
+                        desktop_art_mask(f->art, i == 0 ? DESKTOP_MASK_BACK : DESKTOP_MASK_FORWARD,
+                            DESKTOP_ICON_SIZE_16),
+                        (rmgui_rect_t){h->rect.x + px(f, 5), h->rect.y + px(f, 3), px(f, 16), px(f, 16)},
+                        clip, tint);
+                }
             } else {
                 showcase_rmgui_button_paint(target, prepare, &g.font, &rs, h->rect, clip, labels[i]);
                 icon(target, prepare, f, DESKTOP_ICON_SETTINGS, DESKTOP_ICON_SIZE_16,
@@ -935,6 +980,7 @@ static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shel
     const desktop_shell_hit_t *h;
     rmgui_rect_t c = l->client[0], files = file_area(f, l), viewport;
     int i, count = 0, cols = tiger.list ? 1 : 3;
+    int hovered_window = f->pointer_inside ? front_window(f, f->pointer_x, f->pointer_y) : -1;
     int cw = tiger.files.content_w / cols, ch = px(f, tiger.list ? 28 : 94);
     rmgui_style_resolved_t rs;
     char status[80];
@@ -955,6 +1001,8 @@ static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shel
         h = find_hit(l, hit_id(0, CONTROL_SOURCE + i));
         if (!h) continue;
         if (tiger.source == i) selection(target, prepare, f, h->rect, clip, !w->active);
+        else if (hovered_window == 0 && contains(h->rect, f->pointer_x, f->pointer_y))
+            fill(target, prepare, h->rect, clip, blend(f->skin->palette.background, f->skin->palette.accent, 16));
         label = h->rect;
         icon(target, prepare, f, source_icons[i], DESKTOP_ICON_SIZE_24,
             label.x + px(f, 8), label.y + px(f, 4), rmgui_rect_intersect(clip, h->rect));
@@ -1243,14 +1291,27 @@ static void activate(const desktop_shell_frame_t *f, const desktop_shell_hit_t *
     if (h->disabled) return;
     if (h->kind == DESKTOP_HIT_MENU) {
         tiger.menu = tiger.menu == item ? -1 : item;
-        tiger.popup = 0; tiger.menu_row = 0;
+        tiger.popup = 0; tiger.dock_menu = -1; tiger.menu_row = 0;
     } else if (h->kind == DESKTOP_HIT_MENU_ITEM) {
-        int menu = tiger.menu;
-        tiger.menu = -1; tiger.popup = 0; tiger.menu_row = -1;
+        int menu = tiger.menu, dock = tiger.dock_menu;
+        tiger.menu = tiger.dock_menu = -1; tiger.popup = 0; tiger.menu_row = -1;
         if (menu >= 0) menu_action(f, menu, item, out);
-        else { tiger.popup_choice = item; tiger.tab = item == 2; }
+        else if (dock >= 0) {
+            int id = dock_windows[dock];
+            if (id == 3) command(out, DESKTOP_COMMAND_OPEN_SETTINGS, -1, DESKTOP_VIEW_HOME);
+            else if (id >= 0)
+                command(out, item == 1 ? DESKTOP_COMMAND_MINIMIZE : item == 2 ?
+                    DESKTOP_COMMAND_CLOSE : DESKTOP_COMMAND_RESTORE, id, DESKTOP_VIEW_HOME);
+            else local_view(out, dock == DOCK_ITEMS - 1 ? DESKTOP_VIEW_TRASH :
+                dock == 4 ? DESKTOP_VIEW_DOCUMENTS : dock == 5 ? DESKTOP_VIEW_PICTURES :
+                dock == 6 ? DESKTOP_VIEW_COMPUTER : DESKTOP_VIEW_NETWORK, 1);
+        } else { tiger.popup_choice = item; tiger.tab = item == 2; }
     } else if (h->kind == DESKTOP_HIT_DOCK) {
         int id = dock_windows[item];
+        if ((mods & RMGUI_INPUT_MOD_CTRL) || item == DOCK_ITEMS - 1) {
+            tiger.dock_menu = item; tiger.menu = -1; tiger.popup = 0; tiger.menu_row = 0;
+            return;
+        }
         if (id == 3) command(out, DESKTOP_COMMAND_OPEN_SETTINGS, -1, DESKTOP_VIEW_HOME);
         else if (id >= 0) command(out,
             (mods & RMGUI_INPUT_MOD_SHIFT) && f->windows[id].state == DESKTOP_WINDOW_OPEN ?
@@ -1279,7 +1340,9 @@ static void activate(const desktop_shell_frame_t *f, const desktop_shell_hit_t *
         }
     } else if (h->window_id == 4) {
         if (item >= CONTROL_TAB && item < CONTROL_TAB + 2) tiger.tab = item - CONTROL_TAB;
-        else if (item == CONTROL_POPUP) { tiger.popup ^= 1; tiger.menu = -1; tiger.menu_row = 0; }
+        else if (item == CONTROL_POPUP) {
+            tiger.popup ^= 1; tiger.menu = tiger.dock_menu = -1; tiger.menu_row = 0;
+        }
         else if (item >= CONTROL_CHECK && item < CONTROL_CHECK + 3) tiger.checks ^= 1u << (item - CONTROL_CHECK);
         else if (item >= CONTROL_RADIO && item < CONTROL_RADIO + 2) tiger.radio = item - CONTROL_RADIO;
         else if (item >= CONTROL_INSTRUMENT && item < CONTROL_INSTRUMENT + 7) tiger.instrument = item - CONTROL_INSTRUMENT;
@@ -1302,7 +1365,8 @@ static void dock_target(uint32_t to, uint64_t when)
 
 static int dock_holds_focus(void)
 {
-    return (tiger.keyboard_focus && tiger.focus >= HIT_DOCK && tiger.focus < HIT_DOCK + DOCK_ITEMS) ||
+    return tiger.dock_menu >= 0 ||
+           (tiger.keyboard_focus && tiger.focus >= HIT_DOCK && tiger.focus < HIT_DOCK + DOCK_ITEMS) ||
            (tiger.capture >= HIT_DOCK && tiger.capture < HIT_DOCK + DOCK_ITEMS);
 }
 
@@ -1354,7 +1418,9 @@ int desktop_tiger_input(const desktop_shell_frame_t *f, const desktop_shell_layo
         (void)rmgui_scroll_input(&tiger.files, in);
         (void)rmgui_scroll_input(&tiger.sources, in);
         (void)rmgui_scroll_input(&tiger.track, in);
-        if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT) { tiger.menu = -1; tiger.popup = 0; tiger.focus = -1; }
+        if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT) {
+            tiger.menu = tiger.dock_menu = -1; tiger.popup = 0; tiger.focus = -1;
+        }
         else if (!tiger.keyboard_focus && tiger.focus >= HIT_DOCK && tiger.focus < HIT_DOCK + DOCK_ITEMS)
             tiger.focus = -1;
         dock_pointer(f, 0, 0, 0);
@@ -1415,12 +1481,12 @@ int desktop_tiger_input(const desktop_shell_frame_t *f, const desktop_shell_layo
     if (in->kind == RMGUI_INPUT_KIND_KEY) {
         rmgui_input_key_t key = in->u.key.key;
         if (key == RMGUI_INPUT_KEY_ESCAPE) {
-            if (tiger.menu < 0 && !tiger.popup && tiger.focus < 0) return 0;
-            tiger.menu = -1; tiger.popup = 0; tiger.menu_row = -1; tiger.focus = -1;
+            if (!overlay_open() && tiger.focus < 0) return 0;
+            tiger.menu = tiger.dock_menu = -1; tiger.popup = 0; tiger.menu_row = -1; tiger.focus = -1;
             return 1;
         }
-        if (tiger.menu >= 0 || tiger.popup) {
-            int count = tiger.menu >= 0 ? menu_count(tiger.menu) : 3;
+        if (overlay_open()) {
+            int count = overlay_rows();
             if ((key == RMGUI_INPUT_KEY_LEFT || key == RMGUI_INPUT_KEY_RIGHT) && tiger.menu >= 0) {
                 tiger.menu = (tiger.menu + (key == RMGUI_INPUT_KEY_LEFT ? TIGER_MENUS - 1 : 1)) % TIGER_MENUS;
                 tiger.menu_row = 0;
@@ -1429,11 +1495,28 @@ int desktop_tiger_input(const desktop_shell_frame_t *f, const desktop_shell_layo
             else if (key == RMGUI_INPUT_KEY_HOME) tiger.menu_row = 0;
             else if (key == RMGUI_INPUT_KEY_END) tiger.menu_row = count - 1;
             else if (key == RMGUI_INPUT_KEY_ENTER || key == RMGUI_INPUT_KEY_SPACE) {
-                desktop_shell_hit_t item = {HIT_MENU_ITEM + tiger.menu_row, -1,
-                    tiger.menu_row, DESKTOP_HIT_MENU_ITEM, {0, 0, 0, 0}, 0};
-                activate(f, &item, in->u.key.mods, out);
+                const desktop_shell_hit_t *item = find_hit(l, HIT_MENU_ITEM + tiger.menu_row);
+                if (item) activate(f, item, in->u.key.mods, out);
             }
             return 1;
+        }
+        if (key == RMGUI_INPUT_KEY_TAB && (in->u.key.mods & RMGUI_INPUT_MOD_CTRL)) {
+            tiger.focus = HIT_DOCK; tiger.keyboard_focus = 1;
+            dock_target(65536, f->time_ms);
+            return 1;
+        }
+        if (tiger.focus >= HIT_DOCK && tiger.focus < HIT_DOCK + DOCK_ITEMS) {
+            if (key == RMGUI_INPUT_KEY_LEFT || key == RMGUI_INPUT_KEY_RIGHT) {
+                int item = tiger.focus - HIT_DOCK;
+                tiger.focus = HIT_DOCK + (item + (key == RMGUI_INPUT_KEY_LEFT ? DOCK_ITEMS - 1 : 1)) % DOCK_ITEMS;
+                tiger.keyboard_focus = 1;
+                return 1;
+            }
+            if (key == RMGUI_INPUT_KEY_UP || key == RMGUI_INPUT_KEY_DOWN) {
+                tiger.dock_menu = tiger.focus - HIT_DOCK;
+                tiger.menu = -1; tiger.popup = 0; tiger.menu_row = 0;
+                return 1;
+            }
         }
         if (key == RMGUI_INPUT_KEY_TAB) return focus_next(f, l, (in->u.key.mods & RMGUI_INPUT_MOD_SHIFT) != 0);
         if (tiger.focus == hit_id(0, CONTROL_SEARCH) && key == RMGUI_INPUT_KEY_BACKSPACE) {
@@ -1459,12 +1542,12 @@ int desktop_tiger_input(const desktop_shell_frame_t *f, const desktop_shell_layo
         else if (h && h->kind == DESKTOP_HIT_MENU && tiger.menu >= 0 && tiger.menu != h->item) {
             tiger.menu = h->item; tiger.menu_row = 0;
         }
-        return h != NULL || tiger.capture >= 0 || tiger.menu >= 0 || tiger.popup || tiger.dock_moving;
+        return h != NULL || tiger.capture >= 0 || overlay_open() || tiger.dock_moving;
     }
     if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
-        if (tiger.menu >= 0 || tiger.popup) {
+        if (overlay_open()) {
             if (!h || (h->kind != DESKTOP_HIT_MENU && h->kind != DESKTOP_HIT_MENU_ITEM)) {
-                tiger.menu = -1; tiger.popup = 0; tiger.capture = tiger.pressed = -1;
+                tiger.menu = tiger.dock_menu = -1; tiger.popup = 0; tiger.capture = tiger.pressed = -1;
                 return 1;
             }
         }
@@ -1543,8 +1626,8 @@ void desktop_tiger_receipt(const desktop_shell_frame_t *f, const desktop_shell_l
     memset(out, 0, sizeof *out);
     out->menu_bar = l->menu_bar; out->dock = l->dock; out->menu = l->menu;
     out->menu_content = l->menu;
-    out->menu_open = tiger.menu >= 0 || tiger.popup;
-    out->focused_hit = tiger.menu >= 0 || tiger.popup ? HIT_MENU_ITEM + tiger.menu_row : tiger.focus;
+    out->menu_open = overlay_open();
+    out->focused_hit = overlay_open() ? HIT_MENU_ITEM + tiger.menu_row : tiger.focus;
     out->captured_hit = tiger.capture;
     out->dock_progress_q16 = tiger.dock_progress;
     out->menu_progress_q16 = out->menu_open ? 65536 : 0;
