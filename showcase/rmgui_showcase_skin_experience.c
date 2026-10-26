@@ -175,6 +175,9 @@ static void chrome(rmgui_fb_t *fb, const rmgui_skin_t *e,
     sk_material_palette_t p = *palette;
     desktop_material_spec_t s = {0};
     int x, y, offset = 0, inset = 0, border = sk_px(6, e->tier_percent);
+    int dark = !(e->states & (GI | GD)) &&
+        p.foreground.r * 54 + p.foreground.g * 183 + p.foreground.b * 19 >
+        p.background.r * 54 + p.background.g * 183 + p.background.b * 19;
     p.base = mix(p.panel, p.accent, 208);
     if ((e->states & GI) && !(e->states & GD)) p.panel = p.base;
     s.scale_percent = e->tier_percent; s.radius_px = sk_px(8, e->tier_percent);
@@ -190,6 +193,11 @@ static void chrome(rmgui_fb_t *fb, const rmgui_skin_t *e,
         const uint8_t *src = pixels + ((size_t)(y + offset) * (size_t)width +
             (size_t)(x + inset)) * 4;
         rmgui_color_t c = {src[0], src[1], src[2], src[3]};
+        if (dark) {
+            uint8_t alpha = c.a;
+            c = mix(c, p.background, 80);
+            c.a = alpha;
+        }
         if (e->part == RMGUI_SKIN_PART_FACE && x >= border && x < r.w - border &&
             y >= border && y < r.h - border) c.a = 0;
         if ((e->part == RMGUI_SKIN_PART_TOOLBAR || e->part == RMGUI_SKIN_PART_STATUS) &&
