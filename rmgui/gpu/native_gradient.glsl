@@ -1,0 +1,86 @@
+@vs native_field_vs
+layout(binding=0) uniform native_field_vertex_params { vec4 target; };
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 instance_rect;
+layout(location=2) in uint instance_flags;
+layout(location=3) in vec4 instance_p0;
+layout(location=4) in vec4 instance_p1;
+layout(location=5) in uvec2 instance_indices;
+out vec2 field_position;
+flat out vec4 field_p0;
+flat out vec4 field_p1;
+flat out uvec2 field_indices;
+flat out uint field_kind;
+void main() {
+    vec2 p=instance_rect.xy+corner*instance_rect.zw;
+    field_position=corner*instance_rect.zw;
+    field_p0=instance_p0; field_p1=instance_p1;
+    field_indices=instance_indices;
+    field_kind=instance_flags&255u;
+    gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
+}
+@end
+
+@fs native_field_fs
+layout(binding=1) uniform native_field_fragment_params { vec4 texture_extent; };
+layout(binding=0) uniform texture2D field_parameters;
+layout(binding=1) uniform texture2D field_ramps;
+layout(binding=0) uniform sampler field_point;
+layout(binding=1) uniform sampler field_linear;
+in vec2 field_position;
+flat in vec4 field_p0;
+flat in vec4 field_p1;
+flat in uvec2 field_indices;
+flat in uint field_kind;
+out vec4 frag_color;
+vec4 parameter_at(uint index) {
+    return texelFetch(sampler2D(field_parameters,field_point),ivec2(int(index%256u),int(index/256u)),0);
+}
+vec4 stop_color(float position) {
+    uint first=field_indices.x;
+    int count=int(field_p1.z);
+    float a=parameter_at(first).x;
+    vec4 color=parameter_at(first+1u);
+    if (position<a || (field_kind==0u && position<=a)) return color;
+    for (int i=1;i<count;++i) {
+        uint next=first+uint(i)*2u;
+        float b=parameter_at(next).x;
+        vec4 other=parameter_at(next+1u);
+        if (position<b) return mix(color,other,clamp((position-a)/max(b-a,0.000000001),0.0,1.0));
+        a=b; color=other;
+    }
+    return color;
+}
+float lattice(uvec2 p,uint seed) {
+    uint h=seed^(p.x*0x27d4eb2du)^(p.y*0x165667b1u);
+    h^=h>>15u; h*=0x2c1b3c6du; h^=h>>12u;
+    h*=0x297a2d39u; h^=h>>15u;
+    return float(h>>24u);
+}
+float noise_position(vec2 pixel) {
+    vec2 g=(pixel+field_p0.xy)*field_p0.z;
+    uvec2 cell=uvec2(floor(g))+uvec2(uint(field_p1.x)+uint(field_p1.y)*65536u,
+        uint(field_p1.z)+uint(field_p0.w)*65536u);
+    vec2 t=fract(g);
+    vec2 smooth_value=t*t*(3.0-2.0*t);
+    uint seed=field_indices.y;
+    float left=mix(lattice(cell,seed),lattice(cell+uvec2(0u,1u),seed),smooth_value.y);
+    float right=mix(lattice(cell+uvec2(1u,0u),seed),lattice(cell+uvec2(1u,1u),seed),smooth_value.y);
+    return mix(left,right,smooth_value.x)/255.0;
+}
+void main() {
+    float position;
+    if (field_kind==0u) position=field_position.y-0.5+field_p0.x;
+    else if (field_kind==1u) position=clamp(dot(field_position-field_p0.xy,field_p0.zw),0.0,1.0);
+    else if (field_kind==2u) position=clamp(length((field_position-field_p0.xy)*field_p0.zw),0.0,1.0);
+    else if (field_kind==3u) position=clamp(length((field_position-vec2(0.5))*field_p0.z+field_p0.xy),0.0,1.0);
+    else position=noise_position(field_position-vec2(0.5));
+    vec4 color;
+    if (field_p1.w>=0.0) {
+        float u=(clamp(position,0.0,1.0)*(texture_extent.x-1.0)+0.5)/texture_extent.x;
+        color=texture(sampler2D(field_ramps,field_linear),vec2(u,(field_p1.w+0.5)/texture_extent.y));
+    } else color=stop_color(position);
+    if (field_kind!=0u && color.a>0.0) color.rgb/=color.a;
+    frag_color=color;
+}
+@end
