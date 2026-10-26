@@ -7,22 +7,23 @@
  * use logical top-left texels. EXACT copies transparent RGB and writes zero
  * outside the source. Other modes clamp to the declared ROI before sampling.
  * CONVERT axisX=0 uses the view alpha tag, 1 forces straight, 2 premultiplied.
+ * REDUCE axisX=1 preserves the exact 2x source lattice and linear moments;
+ * axisX=0 rescales the entire source ROI for image minification.
+ * LAYER_SHADOW axisX=blur px, axisY=integer hollow flag.
  * Every dependency has one distinct sampled source and destination target. */
 enum { RMGUI_NATIVE_BLUR_ROWS=9 };
 enum { RMGUI_NATIVE_BLUR_EXACT, RMGUI_NATIVE_BLUR_CONVERT, RMGUI_NATIVE_BLUR_REDUCE,
-    RMGUI_NATIVE_BLUR_SILHOUETTE, RMGUI_NATIVE_BLUR_GAUSSIAN };
-/* Common instance kinds. Affine maps device-position minus instance-rect origin:
- * p0=(m00,m01,tx,opacity), p1=(m10,m11,ty,radius), uv=local source bounds.
- * HOLLOW additionally uses resource/parameter as silhouette width/height, with local origin zero.
+    RMGUI_NATIVE_BLUR_LAYER_SHADOW, RMGUI_NATIVE_BLUR_GAUSSIAN };
+/* Common instance kinds. Affine maps integer device-pixel offsets from the
+ * instance-rect origin: p0=(m00,m01,first_u,opacity), p1=(m10,m11,first_v,0).
+ * Derivatives and first-pixel origins use the recorded Q16 ownership grid.
  * MASKED uses p0=rounded rect,p1=A8 mapping,resource=radius.
- * LEGACY_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii.
- * DISTANCE_GLOW/FRAME share those fields and resource=falloff support px.
- * FRAME and HOLLOW clamped radii above 2048 refuse before work: their float
- * pixel-row ownership requires exactly representable squared coordinates.
- * HOLLOW clears source-grid fill taps after blur and before affine filtering. */
+ * DISTANCE_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii,
+ * resource=falloff support px. FRAME and hollow layer mask clamped radii
+ * above 2048 refuse before work: their float pixel-row ownership requires
+ * exactly representable squared coordinates. */
 enum { RMGUI_NATIVE_SURFACE_PLAIN, RMGUI_NATIVE_SURFACE_AFFINE,
-    RMGUI_NATIVE_SURFACE_MASKED, RMGUI_NATIVE_SURFACE_HOLLOW,
-    RMGUI_NATIVE_SURFACE_LEGACY_GLOW, RMGUI_NATIVE_SURFACE_LEGACY_FRAME,
+    RMGUI_NATIVE_SURFACE_MASKED, RMGUI_NATIVE_SURFACE_SHADOW,
     RMGUI_NATIVE_SURFACE_DISTANCE_GLOW, RMGUI_NATIVE_SURFACE_DISTANCE_FRAME };
 
 /* Parent-owned create-time state and bounded surface/snapshot reservations. */
@@ -42,15 +43,17 @@ rmgui_replay_result_t rmgui__native_blur_copy(rmgui__native_context_t *,
  * only if float-rounded stage support would exceed eight texels per side. */
 unsigned rmgui__native_blur_stage_count(float working_sigma);
 /* Blur a source ROI with explicit ROI-edge clamp. Result has the ROI's extent.
- * Finite sigma in [0,16384], support ceil(3*sigma), at most nine fetches
- * per stage axis; all variance-composing stages are capacity-accounted;
- * zero sigma is an exact byte copy. No GPU work or allocation occurs here. */
+ * Finite sigma in [0,16384], support ceil(3*sigma), nine fetches per stage
+ * axis; aligned ceil-sized reductions and reconstruction contribute their
+ * variance before Gaussian stages are counted; zero sigma is a byte copy.
+ * No GPU work or allocation occurs here. */
 rmgui_replay_result_t rmgui__native_blur_source(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,float,rmgui__gpu_slot_id *);
-/* Rasterize declared rounded geometry on the GPU, with 3-sigma halo/apron,
- * then blur it. bounds maps the returned surface into the geometry's space. */
-rmgui_replay_result_t rmgui__native_blur_silhouette(rmgui__native_context_t *,
-    rmgui_rect_t,rmgui_corner_radii_t,float,rmgui__gpu_slot_id *,rmgui_rect_t *);
+/* Make the declared rounded layer-shadow mask with its signed-distance
+ * quadratic B-spline falloff and 3*blur halo. Hollow clears the integer face
+ * on the source grid before affine filtering. No convolution is scheduled. */
+rmgui_replay_result_t rmgui__native_blur_layer_shadow(rmgui__native_context_t *,
+    rmgui_rect_t,int,int,int,rmgui__gpu_slot_id *,rmgui_rect_t *);
 /* Convert and reduce a GPU source until both shrink ratios are at most two.
  * Returns a premultiplied surface and its logical dimensions. */
 rmgui_replay_result_t rmgui__native_blur_minify(rmgui__native_context_t *,
@@ -70,8 +73,8 @@ rmgui_replay_result_t rmgui__native_surface_affine(rmgui__native_context_t *,
     rmgui__gpu_slot_id,int,int,rmgui_rect_t,rmgui_rect_t,
     const rmgui_layer_transform_t *);
 /* Composite a transformed declared shadow, applying device-pixel shadow
- * offsets and group opacity once. ADD hollows the original rounded face
- * after blur; bounds is the silhouette surface's element-local mapping. */
+ * offsets and group opacity once. The mask already owns its rounded hollow;
+ * local bounds maps its surface into the element's coordinate system. */
 rmgui_replay_result_t rmgui__native_surface_shadow(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,rmgui_rect_t,rmgui_rect_t,
     const rmgui_layer_transform_t *,const rmgui_layer_shadow_t *);

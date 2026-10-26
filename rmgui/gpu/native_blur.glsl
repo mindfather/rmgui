@@ -25,6 +25,16 @@ float blur_falloff(float distance,float support) {
     float t=distance/support;
     return (1.0-t)*(1.0-t)*(1.0+2.0*t);
 }
+float blur_shadow_alpha(float distance,float blur) {
+    float x=floor(floor(distance*256.0)*128.0/blur)/65536.0;
+    float ax=abs(x),cover;
+    if (ax>=1.5) cover=0.0;
+    else if (ax>=0.5) {
+        float t=1.5-ax;
+        cover=t*t*t/6.0;
+    } else cover=0.5-0.75*ax+ax*ax*ax/3.0;
+    return floor(clamp(x<0.0 ? 1.0-cover : cover,0.0,1.0)*255.0+0.5)/255.0;
+}
 @end
 
 @vs native_blur_vs
@@ -57,7 +67,7 @@ vec4 blur_fetch(vec2 pixel) {
 }
 void main() {
     vec4 rect=task_rows[0],kernel=task_rows[2];
-    vec2 pixel=rect.xy+task_position*rect.zw;
+    vec2 pixel=rect.xy+(floor(task_position*settings.zw)+vec2(0.5))*rect.zw/settings.zw;
     if (kernel.x==0.0) {
         if (any(lessThan(pixel,vec2(0.0))) || any(greaterThanEqual(pixel,source_extent.zw))) frag_color=vec4(0.0);
         else frag_color=blur_fetch(floor(pixel)+vec2(0.5));
@@ -66,15 +76,18 @@ void main() {
         if (kernel.y==1.0 || (kernel.y==0.0 && settings.y>0.0)) frag_color.rgb*=frag_color.a;
     } else if (kernel.x==2.0) {
         vec2 footprint=rect.zw/settings.zw;
-        vec2 offset=max(footprint-vec2(1.0),vec2(0.0))*0.5;
+        vec2 offset=max(footprint-vec2(1.0),vec2(0.0))*(kernel.y>0.0 ? 0.75 : 0.5);
         frag_color=(blur_fetch(pixel+vec2(-offset.x,-offset.y))+
             blur_fetch(pixel+vec2(offset.x,-offset.y))+
             blur_fetch(pixel+vec2(-offset.x,offset.y))+
             blur_fetch(pixel+vec2(offset.x,offset.y)))*0.25;
     } else if (kernel.x==3.0) {
-        float distance=blur_distance(task_position*settings.zw,task_rows[7],task_rows[8]);
-        float width=max(length(vec2(dFdx(distance),dFdy(distance))),0.0001);
-        frag_color=vec4(clamp(0.5-distance/width,0.0,1.0));
+        vec4 shape=task_rows[7];
+        float radius=task_rows[8].x;
+        bool inside=(kernel.y==0.0 || kernel.z>0.0) && blur_frame_inside(pixel,shape,radius);
+        float alpha=kernel.y>0.0 ? blur_shadow_alpha(blur_distance(pixel,shape,vec4(radius)),kernel.y) :
+            (inside ? 1.0 : 0.0);
+        frag_color=vec4(kernel.z>0.0 && inside ? 0.0 : alpha);
     } else if (kernel.x==4.0) {
         frag_color=blur_fetch(pixel)*kernel.w;
         for (int pair=0;pair<4;++pair) {
@@ -137,8 +150,6 @@ out vec4 frag_color;
 vec4 surface_fetch(vec2 pixel,bool transparent_edge) {
     if (transparent_edge && (any(lessThan(pixel,vec2(0.0))) || any(greaterThanEqual(pixel,source_rect.zw))))
         return vec4(0.0);
-    if (attributes.x==3u && blur_frame_inside(pixel+source_rect.xy,
-        vec4(0.0,0.0,vec2(attributes.yz)),mapping_y.w)) return vec4(0.0);
     vec2 uv=clamp(pixel,vec2(0.5),image_extent.zw-vec2(0.5))/image_extent.xy;
     if (settings.x>0.0) uv.y=1.0-uv.y;
     vec4 color=textureLod(sampler2D(surface_image,surface_sampler),uv,0.0);
@@ -153,17 +164,19 @@ vec4 surface_bilinear(vec2 pixel,bool transparent_edge) {
 void main() {
     uint kind=attributes.x;
     bool affine=kind==1u || kind==3u;
-    vec2 local=device_position-destination_rect.xy;
+    vec2 position=floor(device_position)+vec2(0.5);
+    vec2 local=position-destination_rect.xy;
     vec2 pixel=source_rect.xy+local*source_rect.zw/destination_rect.zw;
-    vec2 shape_point=device_position;
+    vec2 shape_point=position;
     if (affine) {
-        shape_point=vec2(dot(mapping_x.xy,local)+mapping_x.z,
-            dot(mapping_y.xy,local)+mapping_y.z);
+        vec2 offset=floor(local);
+        shape_point=vec2(dot(mapping_x.xy,offset)+mapping_x.z,
+            dot(mapping_y.xy,offset)+mapping_y.z);
         pixel=shape_point-source_rect.xy;
         if (any(lessThan(pixel,vec2(-0.5))) || any(greaterThan(pixel,source_rect.zw+vec2(0.5)))) discard;
     } else if (kind==2u) pixel=source_rect.xy+floor(floor(local)*source_rect.zw/destination_rect.zw)+vec2(0.5);
     vec4 color;
-    if (kind==6u || kind==7u) color=vec4(1.0);
+    if (kind==4u || kind==5u) color=vec4(1.0);
     else if (affine && settings.w<0.0) color=surface_fetch(floor(pixel)+vec2(0.5),true);
     else if (affine) color=surface_bilinear(pixel,true);
     else if (settings.z>0.0 && kind!=2u) color=surface_bilinear(pixel,false);
@@ -172,30 +185,27 @@ void main() {
     if (kind==2u) {
         float radius=min(float(attributes.y),min(mapping_x.z,mapping_x.w)*0.5);
         if (radius>0.0) {
-            float distance=blur_distance(device_position,mapping_x,vec4(radius));
+            float distance=blur_distance(position,mapping_x,vec4(radius));
             float width=max(length(vec2(dFdx(distance),dFdy(distance))),0.0001);
             coverage=clamp(0.5-distance/width,0.0,1.0);
         }
         if (abs(settings.w)>1.5) {
-            vec2 mask_pixel=floor((floor(device_position)-mapping_y.xy)*mask_extent.zw/mapping_y.zw)+vec2(0.5);
+            vec2 mask_pixel=floor((floor(position)-mapping_y.xy)*mask_extent.zw/mapping_y.zw)+vec2(0.5);
             vec2 mask_uv=mask_pixel/mask_extent.xy;
             if (settings.y>0.0) mask_uv.y=1.0-mask_uv.y;
             coverage*=textureLod(sampler2D(surface_mask,mask_sampler),mask_uv,0.0).r;
         }
-    } else if (kind==4u || kind==5u || kind==6u || kind==7u) {
-        vec4 geometry=blur_geometry(device_position,mapping_x,mapping_y);
-        bool frame=kind==5u || kind==7u;
-        bool filled=frame && blur_frame_inside(device_position,mapping_x,mapping_y.x);
-        if (filled) color=vec4(1.0);
-        else if (geometry.w<=0.0) color=vec4(0.0);
-        else {
-            float support=float(attributes.y);
-            bool curved=geometry.z<2.0*support && geometry.x>-2.0*support && geometry.y>-2.0*support;
-            float alpha=kind>=6u || curved ? blur_falloff(geometry.w,support) : min(color.a*2.0,1.0);
-            color=vec4(alpha);
-        }
+    } else if (kind==4u || kind==5u) {
+        float distance=blur_distance(position,mapping_x,mapping_y);
+        bool filled=kind==5u && blur_frame_inside(position,mapping_x,mapping_y.x);
+        color=vec4(filled ? 1.0 : blur_falloff(distance,float(attributes.y)));
     }
     float opacity=affine ? mapping_x.w : 1.0;
-    frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);
+    if (kind==3u) {
+        float alpha=floor(color.a*255.0+0.5)/255.0;
+        alpha=floor(alpha*tint.a*255.0+0.5)/255.0;
+        alpha=floor(alpha*opacity*255.0+0.5)/255.0;
+        frag_color=vec4(tint.rgb*alpha,alpha);
+    } else frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);
 }
 @end
