@@ -41,6 +41,31 @@ jq -e 'type == "object" and
         (ascii_downcase | test("^\\s*unknown\\s*$") | not)))' "$dir/gpu.json" > /dev/null ||
     fail 'gpu.json lacks non-blank renderer/vendor/version strings'
 jq -e 'type == "object"' "$dir/bench.json" > /dev/null || fail 'bench.json is not a JSON object'
+jq -e '
+  (.scenes|type)=="array" and (.scenes|length)>0 and
+  all(.scenes[];
+    (.replay|type)=="array" and
+    all(.replay[]; .mode=="FAST" or .mode=="EXACT") and
+    .native.mode=="NATIVE" and
+    (.native.status | IN("PASS","FAIL","REFUSED","CAPACITY","ERROR")) and
+    (.native.class_gpu_profile.available==false) and
+    (if .native.prepare_verdict==null then .native.stage=="record" or .native.stage=="create"
+     else (.native.prepare_verdict.result|type)=="string" and
+       (.native.prepare_verdict | has("opcode") and has("command_index") and has("capacity_kind")) end) and
+    (if .native.status=="REFUSED" then .native.check==null
+     elif .native.status=="PASS" then
+       .native.prepare_verdict.result=="OK" and .native.check.status=="PASS" and
+       .native.end_to_end.n>0 and .native.counters_steady.cpu_fallbacks==0 and
+       .native.cpu_fallbacks_observed==0 and
+       (.native.steady_max | has("ui_draws") and has("glyph_upload_bytes") and
+         has("image_upload_bytes") and has("readbacks")) and
+       (.native.counters_steady.commands|length)==43 and
+       (.native.counters_steady.flushes|length)==5 and
+       (.native.counters_steady.gpu_bytes|length)==8 and
+       (.native.counters_steady.peak_gpu_bytes|length)==8
+     else true end)) and
+  (.summary.native | has("passed") and has("refused") and has("capacity") and has("failed") and has("errors"))
+  ' "$dir/bench.json" > /dev/null || fail 'native/replay benchmark record contract'
 renderer=$(jq -r .renderer "$dir/gpu.json")
 grep -Fxq "GL_RENDERER=$renderer" "$log" || fail "log lacks the line GL_RENDERER=$renderer"
 software=0

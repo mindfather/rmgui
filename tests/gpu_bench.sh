@@ -3,6 +3,26 @@
 # the EGL surfaceless GLES3 device, for the TestLab rmgui-gpu-replay workload.
 #
 # usage: gpu_bench.sh BINARY
+# usage: gpu_bench.sh --native-accept OUTDIR
+# usage: gpu_bench.sh --self-test-native OUTDIR (manufactured record controls)
+# Submit a committed integrated revision with `repodev-testlab submit
+# rmgui-gpu-replay REV`; use --native-accept on its collected result directory.
+# RMGUI_BENCH_NATIVE_ACCEPT=1 also gates immediately after a hardware run.
+# Native refuses are nonfatal during development, never hardware passes.
+# .scenes[].native holds NATIVE verdict/timings/counters/check separately from
+# unchanged .replay[]. Native gpu covers prepare, consume and commit (all work);
+# phase_ms.gpu_wait_and_sync is a residual, not a GPU measurement.
+# Mixed scenes without reference edge provenance use MAE<=2 / filtered<=1 only;
+# check.policy=aggregate_only is not a replacement for native fixture gates.
+# Page absolute targets are optimization goals; release uses same-run ratios,
+# draw ceilings and the dense-text absolute limit. Printed target is independent.
+# Counter arrays: flushes=blend,texture,program,pass_barrier,capacity;
+# gpu_bytes/peak_gpu_bytes=atlas,image,mask,root,blur,layer,mesh,geometry;
+# commands follows native opcode order. Missing class tags block class timers.
+# counters_steady is the last timed frame; steady_max retains per-frame maxima
+# for UI draws/uploads/readbacks. cpu_fallbacks_observed includes cold/warmup/
+# measured/verification frames; earlier violations cannot hide behind a clean last frame.
+# Native draws are UI-only. Mesh/orb draws are separate and never subtracted.
 # Output directory: $TESTLAB_OUT, else build/gpu-bench/out. Files: gpu.json
 # (renderer/vendor/version of the timed context), bench.json, bench.log.
 # TestLab also enables gpu-batches.jsonl: up to three separate diagnostic samples
@@ -55,6 +75,116 @@
 # storage. Preflight policy rejections have BENCH_* capacity_kind and never
 # fabricate an API status.
 set -eu
+native_accept()
+{
+    [ -f "$1/bench.json" ] && [ -f "$1/gpu.json" ] || {
+        echo 'NATIVE_ACCEPT FAIL missing bench.json/gpu.json' >&2; return 1;
+    }
+    jq -r --slurpfile gpu "$1/gpu.json" '
+      def budgets: {
+        BUTTON:[1.2,3.5,8], DROPDOWN:[1.2,3.5,8], SLIDER:[1.2,3.5,8],
+        CHOICE:[1.2,3.5,8], TEXT_FIELD:[1.3,3.7,8], TAB:[1.3,3.7,8],
+        WINDOW:[1.8,5.0,16], CONTEXT_MENU:[1.3,3.8,10], CHARTS:[2.0,5.5,20],
+        DOCKING:[1.8,5.5,12], IMAGES:[2.0,6.0,24], SCROLL:[1.7,5.0,12],
+        OVERLAY:[1.2,3.5,8], PROGRESS:[1.5,4.0,12], SKINS:[2.0,6.0,24],
+        KERNEL:[1.6,4.5,12], DRAW:[3.0,8.0,24], TEXT:[1.5,4.0,10],
+        LAYOUT:[1.7,5.0,20], MOTION:[1.8,5.0,16], EFFECTS:[1.6,4.5,16],
+        BACKDROPS:[3.0,9.0,24], ABOUT:[1.8,5.0,10], TASKBAR:[3.0,9.0,24]};
+      def ratio(a;b): if (a|type)=="number" and (b|type)=="number" and b>0 then a/b else null end;
+      def verdict: if . then "PASS" else "FAIL" end;
+      . as $root |
+      ($root.hardware_evidence == true and
+        (($gpu[0].renderer // "") | test("\\S") and
+         (test("llvmpipe|softpipe|swrast|software|swiftshader|^(angle|webkit|webgl)";"i")|not))) as $hardware |
+      [ .scenes[] |
+        . as $s | (.name | sub("^showcase/";"") | sub("@[12]x$";"")) as $page |
+        (budgets[$page] // null) as $budget |
+        (.name | startswith("synthetic/dense-text-translucent-windows@")) as $dense |
+        (if $budget then $budget[.dpr-1] elif $dense then (if .dpr==1 then 8 else 18 end) else null end) as $target |
+        (if $budget then $budget[2] elif $dense then 32 else null end) as $ceiling |
+        ratio(.native.end_to_end.median_ms;.cpu_raster.total.median_ms) as $median |
+        ratio(.native.end_to_end.p95_ms;.cpu_raster.total.p95_ms) as $p95 |
+        (.native.counters_steady // {}) as $c |
+        .native.steady_max as $max |
+        $max.ui_draws as $ui_draws |
+        ($hardware and .native.mode=="NATIVE" and .native.status=="PASS" and .native.prepare_verdict.result=="OK" and
+         .native.check.status=="PASS" and .native.end_to_end.n==$root.frames and
+         .native.gpu.n==$root.frames and $median!=null and $p95!=null and
+         $median<=0.5 and $p95<=0.75 and
+         $c.cpu_fallbacks==0 and $c.readbacks==0 and
+         $c.glyph_upload_bytes==0 and $c.image_upload_bytes==0 and
+         .native.cpu_fallbacks_observed==0 and $max.readbacks==0 and
+         $max.glyph_upload_bytes==0 and $max.image_upload_bytes==0 and
+         $ui_draws!=null and $ui_draws>=0 and $ui_draws>=($c.draws//0) and
+         ($ceiling==null or $ui_draws<=$ceiling) and
+         ($dense==false or .native.end_to_end.median_ms<=$target)) as $pass |
+        {name,dpr,required:(.kind=="showcase" or $dense),pass:$pass,
+         median_ratio:$median,p95_ratio:$p95,ui_draws:$ui_draws,draw_ceiling:$ceiling,
+         mesh_draws:$c.mesh_draws,target_ms:$target,
+         target_pass:($target==null or (.native.end_to_end.median_ms!=null and .native.end_to_end.median_ms<=$target)),
+         status:.native.status}
+      ] as $rows |
+      [budgets|keys[] as $page | 1,2 | "showcase/\($page)@\(.)x"] as $expected |
+      ($expected - [$rows[].name]) as $missing |
+      ($hardware and ($missing|length)==0 and
+       ([$rows[]|select(.required)]|length)>0 and
+       all($rows[]|select(.required);.pass)) as $pass |
+      ($rows[] | "NATIVE_ACCEPT \(.pass|verdict) scene=\(.name) dpr=\(.dpr) native=\(.status) median_ratio=\(.median_ratio) p95_ratio=\(.p95_ratio) ui_draws=\(.ui_draws)/\(.draw_ceiling) mesh_draws=\(.mesh_draws) target_ms=\(.target_ms) target=\(.target_pass|verdict)"),
+      ($missing[] | "NATIVE_ACCEPT FAIL missing_scene=\(.)"),
+      "NATIVE_ACCEPT \($pass|verdict) hardware=\($hardware) required=\([$rows[]|select(.required)]|length) missing=\($missing|length)",
+      (if $pass then empty else error("native release acceptance failed") end)
+    ' "$1/bench.json"
+}
+if [ "${1:-}" = --self-test-native ]; then
+    [ "$#" -eq 2 ] || { echo 'usage: gpu_bench.sh --self-test-native OUTDIR' >&2; exit 2; }
+    fixture=$(mktemp -d "${TMPDIR:-/tmp}/native-bench-contract.XXXXXX")
+    trap 'rm -rf "$fixture"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' HUP TERM
+    jq '.hardware_evidence=true | .scenes |= map(
+      .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
+      .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
+        check:{status:"PASS"},end_to_end:{n:30,median_ms:0.1,p95_ms:0.2},
+        gpu:{n:30},counters_steady:{draws:1,mesh_draws:0,cpu_fallbacks:0,
+          readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0},cpu_fallbacks_observed:0,
+        steady_max:{ui_draws:1,readbacks:0,glyph_upload_bytes:0,image_upload_bytes:0}}) | .frames=30' \
+      "$2/bench.json" > "$fixture/good.json"
+    printf '%s\n' '{"renderer":"native acceptance contract fixture"}' > "$fixture/gpu.json"
+    cp "$fixture/good.json" "$fixture/bench.json"
+    native_accept "$fixture" > "$fixture/control.log" 2>&1 || {
+        cat "$fixture/control.log" >&2; echo 'FAIL native acceptance positive fixture' >&2; exit 1;
+    }
+    for control in refused median p95 draws dense glyph software missing timer fallback pixels earlier_draw earlier_upload earlier_readback earlier_fallback; do
+        jq --arg control "$control" '
+          if $control=="refused" then .scenes |= map(.native.status="REFUSED")
+          elif $control=="median" then .scenes |= map(.native.end_to_end.median_ms=51)
+          elif $control=="p95" then .scenes |= map(.native.end_to_end.p95_ms=76)
+          elif $control=="draws" then .scenes |= map(.native.counters_steady.draws=100)
+          elif $control=="dense" then .scenes |= map(if (.name|startswith("synthetic/")) then .native.end_to_end.median_ms=19 else . end)
+          elif $control=="glyph" then .scenes |= map(.native.counters_steady.glyph_upload_bytes=1)
+          elif $control=="software" then .hardware_evidence=false
+          elif $control=="missing" then .scenes |= map(select(.name!="showcase/BUTTON@1x"))
+          elif $control=="timer" then .scenes |= map(.native.gpu=null)
+          elif $control=="fallback" then .scenes |= map(.native.counters_steady.cpu_fallbacks=1)
+          elif $control=="pixels" then .scenes |= map(.native.check.status="FAIL")
+          elif $control=="earlier_draw" then .scenes |= map(.native.steady_max.ui_draws=100)
+          elif $control=="earlier_upload" then .scenes |= map(.native.steady_max.image_upload_bytes=1)
+          elif $control=="earlier_readback" then .scenes |= map(.native.steady_max.readbacks=1)
+          elif $control=="earlier_fallback" then .scenes |= map(.native.cpu_fallbacks_observed=1)
+          else error("unknown control") end' "$fixture/good.json" > "$fixture/bench.json"
+        if native_accept "$fixture" > "$fixture/control.log" 2>&1; then
+            echo "FAIL native acceptance accepted $control" >&2; exit 1
+        fi
+        echo "NATIVE_ACCEPT_CONTROL PASS rejected=$control"
+    done
+    echo 'NATIVE_ACCEPT_CONTROL PASS positive_fixture'
+    exit
+fi
+if [ "${1:-}" = --native-accept ]; then
+    [ "$#" -eq 2 ] || { echo 'usage: gpu_bench.sh --native-accept OUTDIR' >&2; exit 2; }
+    native_accept "$2"
+    exit
+fi
 [ "$#" -eq 1 ] || { echo 'usage: gpu_bench.sh BINARY' >&2; exit 2; }
 bin=$1
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
@@ -104,4 +234,5 @@ if [ -f "$out/bench.json" ]; then
 fi
 sh tests/gpu_bench_contract.sh $allow "$out" "$out/bench.log"
 [ "$status" -eq 0 ] || echo "FAIL benchmark exit $status (see FAIL/ERROR scenes above)" >&2
+if [ "${RMGUI_BENCH_NATIVE_ACCEPT:-0}" = 1 ]; then native_accept "$out" || status=1; fi
 exit "$status"

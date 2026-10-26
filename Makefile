@@ -1598,9 +1598,12 @@ check-gpu-replay-external-gles3: native
 
 $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
                      tests/gpu_replay_tolerances.h $(N_RECORD_SHOWCASE_OBJS) \
+                     tests/native_bench_trace.c tests/native_bench_trace.h \
+                     tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -DSOKOL_GLES3 -Ishowcase -I$(N)/include \
-	    $(RMGUI_CPPFLAGS) -isystem vendor/sokol $< $(N_RECORD_SHOWCASE_OBJS) \
+	    $(RMGUI_CPPFLAGS) -isystem vendor/sokol $< tests/native_bench_trace.c \
+	    tests/native_metrics.c $(N_RECORD_SHOWCASE_OBJS) \
 	    $(RECORD_WRAP) $(N_LINK) -lEGL -lGLESv2 -o $@
 
 check-gpu-bench: $(RMGUI_TEST_FONT) $(N)/test-gpu-bench
