@@ -1494,7 +1494,9 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_native_stats_t before = rmgui_native_stats(native);
     double t0 = now_ms();
     const char *refused = NULL;
+    show_native_mode(1);
     rmgui_draw_stream_t *stream = record_frame(s, &refused);
+    show_native_mode(0);
     if (!stream) {
         if (!corrupted) run->stage = "record";
         return RMGUI_REPLAY_REFUSED;
@@ -1788,17 +1790,18 @@ static rmgui_replay_result_t native_pool_storage(const bench_scene_t *scene,
     run->verdict = (rmgui_replay_status_t){.opcode = RMGUI_CMD_COUNT, .command_index = SIZE_MAX};
     run->verdict_valid = 1;
     const char *refused = NULL;
+    show_native_mode(1);
     rmgui_draw_stream_t *stream = record_frame(scene, &refused);
+    show_native_mode(0);
     if (!stream)
         return native_pool_failure(&budget, RMGUI_REPLAY_REFUSED, "pool-probe",
             refused ? refused : "scene recording failed", 0, 0);
     rmgui_replay_result_t r = RMGUI_REPLAY_OK;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &budget.max_texture);
-    if (!bench_pools_valid)
+    if (!showcase_pools_require(&budget.pools, stream, NULL, 0, scene->width, scene->height))
         r = native_pool_failure(&budget, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-probe",
-            "exact pool probe exceeds the bounded tier or source inventory", 0, 0);
+            "native pool probe exceeds the bounded tier or source inventory", 0, 0);
     else {
-        budget.pools = bench_pools;
         r = native_pool_charge(&budget, budget.pools.root_width, budget.pools.root_height, 4, 2);
         for (int c = 0; r == RMGUI_REPLAY_OK && c < SHOWCASE_POOL_CLASSES; ++c)
             for (size_t i = 0; r == RMGUI_REPLAY_OK && i < budget.pools.count[c]; ++i) {
