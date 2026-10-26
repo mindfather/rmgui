@@ -1577,9 +1577,9 @@ static void paint_taskbar(rmgui_target_t *target, int prepare, const rmgui_style
 }
 
 /*
- * Window `id`, the active one in its FOCUSED record, and the captions naming
- * its declared kind and the controls it keeps. The kind caption records the
- * kind only when it is painted whole: inside the window's content, the
+ * Window `id`, with active/inactive chrome and caption keyboard focus kept
+ * distinct, and the captions naming its declared kind and controls. Record
+ * the kind only when its caption is whole: inside the window's content, the
  * desktop and the node's clip, and under no window in front of it.
  */
 void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip)
@@ -1600,9 +1600,9 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
                 &rs) != 0)
         return;
     desktop_window_style(&rs);
-    if (!period_shell() && demo)
+    if (demo)
         rs.states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
-    if (!period_shell() && demo && desk.focus_window == id &&
+    if (demo && desk.focus_window == id &&
         g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL))
         rs.states |= RMGUI_STYLE_STATE_FOCUSED;
     ((void)SHOW(rmgui_window_frame_paint_shadow), showcase_rmgui_window_frame_paint_shadow)(target, prepare, &rs, w, clip);
