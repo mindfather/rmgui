@@ -219,13 +219,15 @@ static void legacy_particle_streak(void)
     memset(b,0,sizeof b); b[DOT*4+3]=b[RECT*4+3]=200;
     r=compare_case("legacy-particle-dropped-streaks",NATIVE_PARTICLES,ia,ib,&m,0);
     assertion(r.coverage_error_pixels==8 &&
-        strcmp(r.failed_metric,"coverage_error_percent")==0,"missing streaks fail coverage");
+        r.boundary_displacement>native_tolerances[NATIVE_PARTICLES].displacement &&
+        strcmp(r.failed_metric,"boundary_displacement")==0,"missing streaks fail spatial coverage");
     memcpy(b,legal,sizeof b);
     for (int i=0;i<4;++i) for (int dx=-1;dx<=1;++dx)
         b[((10+i)*W+18+i+dx)*4+3]=0;
     r=compare_case("legacy-particle-wrong-count",NATIVE_PARTICLES,ia,ib,&m,0);
     assertion(r.coverage_error_pixels==4 &&
-        strcmp(r.failed_metric,"coverage_error_percent")==0,"one of two missing particles rejects");
+        r.boundary_displacement>native_tolerances[NATIVE_PARTICLES].displacement &&
+        strcmp(r.failed_metric,"boundary_displacement")==0,"one of two missing particles rejects spatial coverage");
     memcpy(b,legal,sizeof b); b[DOT*4]=32;
     r=compare_case("legacy-particle-wrong-blend",NATIVE_PARTICLES,ia,ib,&m,0);
     assertion(strcmp(r.failed_metric,"interior_max")==0,"wrong blend fails strict particle interior");
