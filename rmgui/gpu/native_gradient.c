@@ -206,6 +206,20 @@ static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
         .target=c->target,.source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
         .sampler=RMGUI_NATIVE_LINEAR,.mask_sampler=RMGUI_NATIVE_NEAREST,
         .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
+    rmgui__native_writer_t *w=c->writer;
+    if (kind==3 && blend==RMGUI_NATIVE_BLEND_OVER && w->run_count>w->run_boundary && first) {
+        rmgui__native_run_t *last=&w->runs[w->run_count-1];
+        rmgui__native_instance_t *previous=&w->instances[first-1];
+        if (last->key.program==key.program && last->key.target==key.target &&
+            last->key.blend==key.blend && last->first+last->count==first &&
+            previous->flags%256==3 && !memcmp(previous->rect,v->rect,sizeof v->rect)) {
+            previous->flags=(previous->flags&~255u)|5u;
+            memcpy(previous->clip,v->p0,sizeof previous->clip);
+            previous->uv[0]=v->p1[3];
+            --w->instance_count;
+            return RMGUI_REPLAY_OK;
+        }
+    }
     return rmgui__native_batch_append(c,&key,first,1,1u<<4);
 }
 
@@ -227,7 +241,7 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     p->rows=g->desc.parameters/2+1;
     if (p->rows>limit) p->rows=limit;
     p->parameter_rows=(g->desc.parameters+255)/256;
-    if (limit<FIELD_WIDTH || p->parameter_rows>limit || sg_query_limits().max_vertex_attrs<6)
+    if (limit<FIELD_WIDTH || p->parameter_rows>limit || sg_query_limits().max_vertex_attrs<8)
         return RMGUI_REPLAY_BACKEND;
     p->cache=calloc(p->rows,sizeof *p->cache);
     p->ramp_data=calloc(p->rows,FIELD_WIDTH*4);
@@ -269,7 +283,9 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
                     [2]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,flags),.format=SG_VERTEXFORMAT_UINT},
                     [3]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,p0),.format=SG_VERTEXFORMAT_FLOAT4},
                     [4]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,p1),.format=SG_VERTEXFORMAT_FLOAT4},
-                    [5]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,resource),.format=SG_VERTEXFORMAT_UINT2}}},
+                    [5]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,resource),.format=SG_VERTEXFORMAT_UINT2},
+                    [6]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,clip),.format=SG_VERTEXFORMAT_FLOAT4},
+                    [7]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,uv),.format=SG_VERTEXFORMAT_FLOAT}}},
             .colors[0]={.pixel_format=SG_PIXELFORMAT_RGBA8,.blend={.enabled=blend!=0,
                 .src_factor_rgb=SG_BLENDFACTOR_SRC_ALPHA,
                 .dst_factor_rgb=blend==RMGUI_NATIVE_BLEND_ADD ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,

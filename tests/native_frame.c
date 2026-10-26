@@ -228,6 +228,38 @@ static void nf_opaque_replace_batch(rmgui_native_t *native)
     puts("PASS native opaque REPLACE/OVER coalescing preserves partial-alpha and hidden-RGB copy");
 }
 
+static void nf_tile_pair(const rmgui_native_desc_t *desc)
+{
+    rmgui_native_desc_t storage=*desc;
+    storage.storage.image_resources=2;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&storage)==RMGUI_REPLAY_OK);
+    uint8_t pixels[2][16]={
+        {17,31,47,97, 23,59,83,127, 71,113,151,193, 0,0,0,0},
+        {13,23,31,67, 31,47,61,101, 53,71,89,137, 97,127,173,255}};
+    rmgui_fb_t images[]={{2,2,pixels[0]},{2,2,pixels[1]}};
+    for (int add=0;add<2;++add) for (int split=0;split<2;++split) {
+        CHECK(native_fixture_build(&nf,NATIVE_BACKDROP_TILE,1,0,0));
+        memset(nf.rgba,0,nf.reference.stride*(size_t)nf.reference.height);
+        rmgui_fb_t fb={nf.reference.width,nf.reference.height,nf.rgba};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        rmgui_target_t target=record_begin(&nf_record,fb.width,fb.height);
+        rmgui_target_t *targets[]={&cpu,&target};
+        for (size_t t=0;t<2;++t) for (int layer=0;layer<2;++layer)
+            rmgui_backdrop_tile_to(targets[t],(rmgui_rect_t){split*layer,0,
+                fb.width-split*layer,fb.height},&images[layer],-3+layer*5,5-layer*7,
+                add ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER);
+        CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+        nf.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
+        nf_render(native,nf_pixels,0,0);
+        CHECK(rmgui_native_stats(native).instances==(split ? 2u : 1u));
+        native_report report;
+        CHECK(nf_compare(nf_pixels,NULL,&report));
+    }
+    rmgui_native_release(native);
+    puts("PASS native tile pair OVER/ADD composition; mismatched rectangles remain separate");
+}
+
 static void nf_transactions(rmgui_native_t *native)
 {
     CHECK(native_fixture_build(&nf,NATIVE_RECT,1,0,0));
@@ -390,6 +422,7 @@ int main(void)
     nf_blend_variants(native);
     nf_boundaries(native);
     nf_opaque_replace_batch(native);
+    nf_tile_pair(&desc);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=%zu metric-failures=%zu\n",

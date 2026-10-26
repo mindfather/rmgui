@@ -58,12 +58,18 @@ void main() {
     uint kind=flags&255u;
     uint blend=(flags>>8u)&255u;
     vec4 color=tint;
-    if (kind==0u) {
+    if (kind==0u || kind==5u) {
         vec2 pixel=mod(argument0.xy+floor(local_position),source_extent.zw)+vec2(0.5);
         vec2 uv=pixel/source_extent.xy;
         if (orientation.x>0.0) uv.y=1.0-uv.y;
         color=textureLod(sampler2D(effects_source_image,effects_source_sampler),uv,0.0);
-        if (argument1.x>0.0)
+        if (kind==5u) {
+            vec2 other_pixel=mod(argument1.xy+floor(local_position),mask_extent.zw)+vec2(0.5);
+            vec2 other_uv=other_pixel/mask_extent.xy;
+            if (orientation.y>0.0) other_uv.y=1.0-other_uv.y;
+            vec4 other=textureLod(sampler2D(effects_mask_image,effects_mask_sampler),other_uv,0.0);
+            color=blend==2u ? color+other : other+color*(1.0-other.a);
+        } else if (argument1.x>0.0)
             color*=coverage(mask_mapping.xy+floor(local_position)*mask_mapping.zw,true);
     } else if (kind==1u) {
         ivec2 pixel=ivec2(mask_mapping.xy)+ivec2(floor(local_position));
@@ -79,7 +85,7 @@ void main() {
     } else if (kind==4u) {
         color.a*=coverage(mask_mapping.xy+floor(local_position)*mask_mapping.zw,true);
     }
-    if (kind!=0u && blend==2u) color.rgb*=color.a;
+    if (kind!=0u && kind!=5u && blend==2u) color.rgb*=color.a;
     frag_color=color;
 }
 @end

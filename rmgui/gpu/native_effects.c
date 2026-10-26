@@ -7,7 +7,7 @@
 #include "native_programs_glsl410_300es.h"
 #include "native_programs_glsl330.h"
 
-enum { EFFECT_TILE, EFFECT_EMBOSS, EFFECT_PARTICLE, EFFECT_STREAK, EFFECT_MASK };
+enum { EFFECT_TILE, EFFECT_EMBOSS, EFFECT_PARTICLE, EFFECT_STREAK, EFFECT_MASK, EFFECT_TILE_PAIR };
 typedef struct {
     sg_shader shader;
     sg_pipeline pipelines[4];
@@ -58,6 +58,24 @@ static rmgui_replay_result_t effects_append(rmgui__native_context_t *c,
     instance->rect[2]=(float)(bounds.right-bounds.left);
     instance->rect[3]=(float)(bounds.bottom-bounds.top);
     instance->flags|=(uint32_t)blend<<RMGUI_NATIVE_BLEND_SHIFT;
+    rmgui__native_writer_t *w=c->writer;
+    if (!w->counting && instance->flags%256==EFFECT_TILE &&
+        mask==RMGUI_GPU_SLOT_WHITE && !instance->p1[0] &&
+        (blend==RMGUI_NATIVE_BLEND_PREMULTIPLIED || blend==RMGUI_NATIVE_BLEND_ADD) &&
+        w->run_count>w->run_boundary && w->instance_count) {
+        rmgui__native_run_t *last=&w->runs[w->run_count-1];
+        rmgui__native_instance_t *previous=&w->instances[w->instance_count-1];
+        if (last->key.program==RMGUI_NATIVE_PROGRAM_EFFECTS && last->count==1 &&
+            last->first+1==w->instance_count && last->key.target==c->target &&
+            last->key.blend==blend && last->key.mask==RMGUI_GPU_SLOT_WHITE &&
+            previous->flags%256==EFFECT_TILE && !previous->p1[0] &&
+            !memcmp(previous->rect,instance->rect,sizeof instance->rect)) {
+            previous->flags=(previous->flags&~255u)|EFFECT_TILE_PAIR;
+            previous->p1[0]=instance->p0[0]; previous->p1[1]=instance->p0[1];
+            last->key.mask=source;
+            return RMGUI_REPLAY_OK;
+        }
+    }
     size_t first=c->writer->instance_count;
     rmgui__native_instance_t *out=NULL;
     rmgui_replay_result_t result=rmgui__native_write_instances(c->writer,1,&out);

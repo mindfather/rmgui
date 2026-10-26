@@ -347,6 +347,32 @@ static void field_cache_lifecycle(const rmgui_native_desc_t *desc)
     puts("PASS native-gradients bounded ramp cache eviction/reuse/cancel pin lifetime");
 }
 
+static void field_radial_pair(rmgui_native_t *native)
+{
+    for (int split=0;split<2;++split) {
+        CHECK(native_fixture_build(&field_fixture,NATIVE_BACKDROP_RADIAL,1,0,0));
+        memset(field_fixture.rgba,0,64*56*4);
+        rmgui_fb_t fb={64,56,field_fixture.rgba};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        rmgui_target_t target=record_begin(&field_record,64,56);
+        rmgui_target_t *targets[]={&cpu,&target};
+        for (size_t t=0;t<2;++t) for (int layer=0;layer<2;++layer) {
+            rmgui_backdrop_palette_t palette;
+            for (unsigned i=0;i<256;++i)
+                palette.colors[i]=(rmgui_color_t){(uint8_t)(31+i/2),
+                    (uint8_t)(193-i/3),(uint8_t)(71+i/4),(uint8_t)(layer ? 97 : 255)};
+            rmgui_rect_t rect={split*layer,0,64-split*layer,56};
+            rmgui_backdrop_radial_to(targets[t],rect,19+layer*17,13+layer*19,
+                53-layer*11,&palette,RMGUI_DRAW_MODE_OVER);
+        }
+        CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+        field_fixture.meta=(native_roi){.roi={0,0,64,56},.hardware_translucent=1};
+        field_render(native);
+        CHECK(rmgui_native_stats(native).instances==(split ? 2u : 1u));
+        field_check(split ? "radial-distinct-rect-no-fusion" : "radial-identical-rect-pair");
+    }
+}
+
 int main(void)
 {
     CHECK(context_open());
@@ -364,6 +390,7 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
+    field_radial_pair(native);
     rmgui_native_release(native);
     field_mixed_parameters(&desc);
     field_store_capacity(&desc);
