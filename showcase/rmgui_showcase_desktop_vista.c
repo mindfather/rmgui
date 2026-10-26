@@ -205,6 +205,11 @@ static void menu_panes(const desktop_shell_frame_t *f, const desktop_shell_layou
                  inner.w - width - px(f, 2), inner.h);
 }
 
+static int menu_header_height(const desktop_shell_frame_t *f, rmgui_rect_t right)
+{
+    return px(f, right.h < px(f, 246) ? 24 : 60);
+}
+
 void desktop_vista_reset(void)
 {
     rmgui_layer_free(&vista.menu_layer);
@@ -219,12 +224,13 @@ void desktop_vista_reset(void)
 static int arrange_start(const desktop_shell_frame_t *f, desktop_shell_layout_t *l)
 {
     rmgui_rect_t left, right;
-    int row = 0, y, i, height = px(f, 402), width = px(f, 326);
+    int row = 0, y, i, header, height = px(f, 402), width = px(f, 326);
     if (!vista.menu_open && !vista.transitioning) return 0;
     if (height > l->work_area.h - px(f, 8)) height = l->work_area.h - px(f, 8);
     if (width > f->desktop.w) width = f->desktop.w;
     l->menu = box(f->desktop.x, l->taskbar.y - height, width, height);
     menu_panes(f, l, &left, &right);
+    header = menu_header_height(f, right);
     y = left.y + px(f, 4);
     if (vista.locked)
         return add_hit(l, HIT_UNLOCK, -1, DESKTOP_HIT_MENU_ITEM, 0,
@@ -242,10 +248,10 @@ static int arrange_start(const desktop_shell_frame_t *f, desktop_shell_layout_t 
         add_hit(l, HIT_START_SEARCH, -1, DESKTOP_HIT_SEARCH, 0,
                 box(left.x + px(f, 3), left.y + left.h - px(f, 24), left.w - px(f, 6), px(f, 22)), 0)) return -1;
     for (i = 0; i < 8; ++i) {
-        int stride = (right.h - px(f, 86)) / 8;
+        int stride = (right.h - header - px(f, 26)) / 8;
         if (stride > px(f, 32)) stride = px(f, 32);
         if (add_hit(l, HIT_LINK + i, -1, DESKTOP_HIT_MENU_ITEM, i,
-            box(right.x + px(f, 4), right.y + px(f, 60) + i * stride,
+            box(right.x + px(f, 4), right.y + header + i * stride,
                 right.w - px(f, 8), stride), 0)) return -1;
     }
     if (add_hit(l, HIT_POWER, -1, DESKTOP_HIT_MENU_ITEM, 0,
@@ -572,16 +578,21 @@ static void paint_start(rmgui_target_t *t, int p, const desktop_shell_frame_t *f
     rmgui_rect_t left, right;
     const desktop_art_t *a = f->art;
     size_t i;
+    int compact, tile;
     if (!vista.menu_open && !vista.transitioning) return;
     menu_panes(f, l, &left, &right);
+    compact = menu_header_height(f, right) < px(f, 60);
+    tile = px(f, compact ? 24 : 40);
     rounded_glass(t, p, f, l->menu, clip);
     fill(t, p, left, clip, f->skin->palette.background);
     gradient(t, p, right, clip, dark_glass(f, DESKTOP_CHROME_NAV_TOP, 176),
              dark_glass(f, DESKTOP_CHROME_NAV_MIDDLE, 208), dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 224));
-    image(t, p, f, desktop_art_icon(a, DESKTOP_ICON_USER, DESKTOP_ICON_SIZE_48),
-        box(right.x + (right.w - px(f, 40)) / 2, right.y - px(f, 14), px(f, 40), px(f, 40)), clip);
-    text(t, p, f, box(right.x + px(f, 10), right.y + px(f, 37), right.w - px(f, 12), px(f, 18)),
-         clip, "Local User", a->chrome[DESKTOP_CHROME_LIGHT_INK]);
+    image(t, p, f, desktop_art_icon(a, DESKTOP_ICON_USER,
+            compact ? DESKTOP_ICON_SIZE_24 : DESKTOP_ICON_SIZE_48),
+        box(right.x + (right.w - tile) / 2, right.y - px(f, compact ? 8 : 14), tile, tile), clip);
+    if (!compact)
+        text(t, p, f, box(right.x + px(f, 10), right.y + px(f, 37), right.w - px(f, 12), px(f, 18)),
+             clip, "Local User", a->chrome[DESKTOP_CHROME_LIGHT_INK]);
     if (vista.locked) {
         const desktop_shell_hit_t *h = hit_id(l, HIT_UNLOCK);
         text(t, p, f, inset(left, px(f, 12)), clip, "Showcase locked", f->skin->palette.foreground);
@@ -599,7 +610,9 @@ static void paint_start(rmgui_target_t *t, int p, const desktop_shell_frame_t *f
                  clip, programs[h->item].label, f->skin->palette.foreground);
         } else if (h->id >= HIT_LINK && h->id < HIT_LINK + 8) {
             row_face(t, p, f, h, clip, 1);
-            text(t, p, f, inset(r, px(f, 6)), clip, navigation[h->item].label, a->chrome[DESKTOP_CHROME_LIGHT_INK]);
+            text(t, p, f, box(r.x + px(f, 6), r.y + (r.h - px(f, 16)) / 2,
+                 r.w - px(f, 12), px(f, 16)), clip, navigation[h->item].label,
+                 a->chrome[DESKTOP_CHROME_LIGHT_INK]);
         }
     }
     {
