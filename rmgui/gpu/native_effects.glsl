@@ -47,6 +47,13 @@ float coverage(vec2 pixel, bool nearest) {
     if (orientation.y>0.0) uv.y=1.0-uv.y;
     return textureLod(sampler2D(effects_mask_image,effects_mask_sampler),uv,0.0).r;
 }
+float relief_coverage(ivec2 device_pixel) {
+    ivec2 extent=ivec2(mask_mapping.zw);
+    if (any(lessThan(device_pixel,ivec2(0))) || any(greaterThanEqual(device_pixel,extent)))
+        return 0.0;
+    ivec2 pixel=device_pixel*ivec2(mask_extent.zw)/extent;
+    return coverage(vec2(pixel)+vec2(0.5),false);
+}
 void main() {
     uint kind=flags&255u;
     uint blend=(flags>>8u)&255u;
@@ -59,9 +66,9 @@ void main() {
         if (argument1.x>0.0)
             color*=coverage(mask_mapping.xy+floor(local_position)*mask_mapping.zw,true);
     } else if (kind==1u) {
-        vec2 pixel=mask_mapping.xy+floor(local_position)*mask_mapping.zw;
-        float here=coverage(pixel,true);
-        float other=coverage(pixel+argument0.xy,true);
+        ivec2 pixel=ivec2(mask_mapping.xy)+ivec2(floor(local_position));
+        float here=relief_coverage(pixel);
+        float other=relief_coverage(pixel+ivec2(argument0.xy));
         color.a*=max(here-other,0.0);
     } else if (kind==3u) {
         vec2 span=argument0.zw-argument0.xy;

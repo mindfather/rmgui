@@ -110,8 +110,9 @@ static void ef_particle_edges(void)
         double t=den>0 ? ((x+.5-x0)*dx+(y+.5-y0)*dy)/den : 0;
         if (t<0) t=0;
         if (t>1) t=1;
-        if (hypot(x+.5-x0-dx*t,y+.5-y0-dy*t)<=1.5)
-            ef_fixture.regions[y*w+x]|=NATIVE_REGION_EDGE;
+        double distance=hypot(x+.5-x0-dx*t,y+.5-y0-dy*t);
+        if (fabs(distance-.5)<=1)
+            ef_fixture.regions[y*w+x]|=NATIVE_REGION_EDGE|NATIVE_REGION_LEGACY_STREAK;
     }
 }
 
@@ -131,6 +132,7 @@ static void ef_matrix(rmgui_native_t *native)
                 native_roi meta=ef_fixture.meta;
                 meta.candidate_coverage=ef_coverage;
                 meta.hardware_translucent=1;
+                meta.require_fractional=ef_fixture.op==NATIVE_PARTICLES;
                 native_image candidate={ef_pixels,ef_fixture.reference.width,ef_fixture.reference.height,
                     ef_fixture.reference.stride};
                 native_report report;
@@ -176,6 +178,80 @@ static void ef_shaped_tiles(rmgui_native_t *native)
         printf("%s native-effect-fields tile shaped=%d add=%d extreme-offsets instances=1\n",
             good ? "PASS" : "FAIL",shaped,add);
     }
+    rmgui_mask_free(&ef_mask);
+}
+
+static void ef_emboss_boundaries(rmgui_native_t *native)
+{
+    const rmgui_rect_t clip={3,4,49,43};
+    const rmgui_color_t light={251,193,71,211},dark={31,53,229,197};
+    CHECK(native_fixture_build(&ef_fixture,NATIVE_EMBOSS,1,0,0));
+    CHECK(rmgui_mask_alloc(&ef_mask,32,28)==0);
+    for (int y=0;y<28;++y) for (int x=0;x<32;++x)
+        ef_mask.coverage[y*32+x]=(uint8_t)(x==0 || x==31 || y==0 || y==27 ||
+            ((x+y)&1) ? 255 : 37);
+    for (int negative=0;negative<2;++negative) for (int direction=0;direction<8;++direction)
+        for (int relief=0;relief<2;++relief) {
+            rmgui_rect_t rect=negative ? (rmgui_rect_t){-7,-5,23,27} :
+                (rmgui_rect_t){7,8,23,27};
+            memset(ef_fixture.rgba,0,64*56*4);
+            rmgui_fb_t reference={64,56,ef_fixture.rgba};
+            rmgui_target_t cpu=rmgui_target_cpu(&reference);
+            rmgui_target_t target=record_begin(&ef_record,64,56);
+            for (int side=0;side<2;++side)
+                rmgui_draw_emboss_to(side ? &target : &cpu,rect,&ef_mask,3,
+                    (rmgui_emboss_direction_t)direction,(rmgui_emboss_relief_t)relief,
+                    light,dark,clip);
+            CHECK(rmgui_target_finish(&ef_record.stream)==RMGUI_TARGET_OK);
+            ef_render(native,ef_pixels,0);
+            rmgui_rect_t area=rmgui_rect_intersect(rect,clip);
+            native_roi meta={.roi={area.x,area.y,area.w,area.h},.hardware_translucent=1};
+            native_image candidate={ef_pixels,64,56,64*4};
+            native_report report;
+            int good=native_compare(NATIVE_EMBOSS,ef_fixture.reference,candidate,&meta,&report);
+            if (!good) { native_report_print(stderr,NATIVE_EMBOSS,&report); fputc('\n',stderr); ++ef_failures; }
+            int sample=-1;
+            for (int y=area.y;y<area.y+area.h;++y) for (int x=area.x;x<area.x+area.w;++x)
+                if ((x==rect.x || x==rect.x+rect.w-1 || y==rect.y || y==rect.y+rect.h-1) &&
+                    ef_fixture.rgba[4*(y*64+x)+3]>8)
+                    sample=y*64+x;
+            CHECK(sample>=0);
+            ef_pixels[4*sample+3]=0;
+            CHECK(!native_compare(NATIVE_EMBOSS,ef_fixture.reference,candidate,&meta,&report));
+            printf("%s native-effect-fields emboss boundary negative-origin=%d direction=%d relief=%d omitted-sample=rejected\n",
+                good ? "PASS" : "FAIL",negative,direction,relief);
+        }
+    rmgui_mask_free(&ef_mask);
+}
+
+static void ef_emboss_caps(rmgui_native_t *native)
+{
+    CHECK(rmgui_mask_alloc(&ef_mask,32,28)==0);
+    rmgui_target_t target=record_begin(&ef_record,64,56);
+    rmgui_draw_emboss_to(&target,(rmgui_rect_t){0,0,23,27},&ef_mask,INT_MAX,
+        RMGUI_EMBOSS_LIGHT_NW,RMGUI_EMBOSS_RAISED,
+        (rmgui_color_t){255,193,71,211},(rmgui_color_t){31,53,229,197},
+        (rmgui_rect_t){0,0,64,56});
+    CHECK(rmgui_target_finish(&ef_record.stream)==RMGUI_TARGET_OK);
+    rmgui__gpu_slot_id map[32]={0};
+    rmgui__native_writer_t writer={.instance_capacity=2,.counting=1};
+    rmgui__native_context_t context={.native=native,.writer=&writer,.stream=&ef_record.stream,
+        .command=&ef_record.commands[0],.resource_map=map,.width=64,.height=56};
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_OK);
+    CHECK(writer.instance_count==2);
+    ef_record.commands[0].rect.w=8388608;
+    writer.instance_count=0;
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_REFUSED);
+    CHECK(writer.instance_count==0);
+    ef_record.commands[0].rect.w=8388607;
+    ef_record.resources[ef_record.commands[0].resource].width=257;
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_REFUSED);
+    CHECK(writer.instance_count==0);
+    ef_record.resources[ef_record.commands[0].resource].width=256;
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_OK);
+    CHECK(writer.instance_count==2);
+    ef_record.resources[ef_record.commands[0].resource].width=32;
+    rmgui_target_discard(&ef_record.stream);
     rmgui_mask_free(&ef_mask);
 }
 
@@ -232,6 +308,7 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     ef_counts(native); ef_matrix(native); ef_shaped_tiles(native);
+    ef_emboss_boundaries(native); ef_emboss_caps(native);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-effect-fields frames=%zu metric-failures=%zu\n",

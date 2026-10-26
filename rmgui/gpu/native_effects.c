@@ -1,5 +1,6 @@
 #include "native_effects.h"
 #include "native_frame.h"
+#include <limits.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,8 +135,20 @@ static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
         effects_arguments(c,&args,sizeof args);
         if (args.depth_px<=0 || (unsigned)args.direction>RMGUI_EMBOSS_LIGHT_NW ||
             (unsigned)args.relief>RMGUI_EMBOSS_RECESSED) return RMGUI_REPLAY_REFUSED;
-        v.p0[0]=(float)((double)step[args.direction][0]*args.depth_px*mask_view.width/cmd->rect.w);
-        v.p0[1]=(float)((double)step[args.direction][1]*args.depth_px*mask_view.height/cmd->rect.h);
+        /* Half-pixel device centers and mask centers stay exact below 2^23;
+         * each nearest-map product must fit the shader's signed 32-bit int. */
+        enum { exact_center_limit=8388607 };
+        if (bounds.right>exact_center_limit || bounds.bottom>exact_center_limit ||
+            cmd->rect.w>exact_center_limit || cmd->rect.h>exact_center_limit ||
+            mask_view.width>exact_center_limit || mask_view.height>exact_center_limit ||
+            (int64_t)(cmd->rect.w-1)*mask_view.width>INT32_MAX ||
+            (int64_t)(cmd->rect.h-1)*mask_view.height>INT32_MAX)
+            return RMGUI_REPLAY_REFUSED;
+        v.uv[0]=(float)(bounds.left-(int64_t)cmd->rect.x);
+        v.uv[1]=(float)(bounds.top-(int64_t)cmd->rect.y);
+        v.uv[2]=(float)cmd->rect.w; v.uv[3]=(float)cmd->rect.h;
+        v.p0[0]=(float)(step[args.direction][0]*effects_min(args.depth_px,cmd->rect.w));
+        v.p0[1]=(float)(step[args.direction][1]*effects_min(args.depth_px,cmd->rect.h));
         rmgui_color_t colors[2]={args.relief==RMGUI_EMBOSS_RAISED ? args.light : args.dark,
             args.relief==RMGUI_EMBOSS_RAISED ? args.dark : args.light};
         for (unsigned i=0;i<2;++i) {
