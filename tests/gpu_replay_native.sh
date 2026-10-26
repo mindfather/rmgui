@@ -16,7 +16,11 @@ command -v "$cc" >/dev/null 2>&1 || {
 mkdir -p /tmp/gpu-integ
 work=$(mktemp -d /tmp/gpu-integ/cross.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-for unit in gpu_replay gpu_replay_atlas gpu_replay_encode gpu_replay_registry; do
+units='gpu_replay native_resources native_atlas gpu_replay_encode gpu_replay_registry'
+if [ "${RMGUI_NATIVE_GPU:-1}" -eq 1 ]; then
+    units="$units native_gpu native_registry"
+fi
+for unit in $units; do
     "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -D"$define" \
         -isystem vendor/sokol -Irmgui/gpu -Irmgui/core -Irmgui/effects \
         -c "rmgui/gpu/$unit.c" -o "$work/$unit.o"
