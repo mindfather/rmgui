@@ -1234,12 +1234,20 @@ typedef struct {
 } replay_run_t;
 
 typedef struct {
+    int attempted, checked, pass;
+    size_t changed_commands;
+    rmgui_replay_result_t render_result;
+    native_report check;
+} native_overdraw_control_t;
+
+typedef struct {
     const char *status, *stage;
     rmgui_replay_status_t verdict;
     int verdict_valid, checked;
     native_class comparison_class;
     native_report check;
     native_bench_aggregate aggregate;
+    native_overdraw_control_t overdraw_control;
     series_t record, prepare, consume, total, gpu, wait_sync, cold;
     rmgui_native_stats_t first, steady;
     size_t cpu_fallbacks_observed, max_ui_draws, max_glyph_upload_bytes;
@@ -1446,17 +1454,54 @@ static const char *result_name(rmgui_replay_result_t r)
     return (unsigned)r < sizeof names / sizeof *names ? names[r] : "UNKNOWN";
 }
 
+/* Verification-only wrong source representation: premultiplied RGB fed to
+ * straight OVER. Reopen only caller-owned command values, never pinned pixels. */
+static int native_corrupt_rect_sources(rmgui_draw_stream_t *stream, unsigned depth,
+    size_t *changed)
+{
+    if (!stream || stream->phase != 1 || depth >= RMGUI_TARGET_LAYER_DEPTH_MAX) return 0;
+    stream->phase = 0;
+    for (size_t i = 0; i < stream->command_count; ++i) {
+        rmgui_draw_command_t *command = &stream->commands[i];
+        if (command->op != RMGUI_CMD_RECT) continue;
+        rmgui_target_basic_args_t a;
+        memcpy(&a, command->data, sizeof a);
+        if (!a.color.a || a.color.a == 255) continue;
+        rmgui_color_t wrong = {(unsigned char)((a.color.r * a.color.a + 127u) / 255u),
+            (unsigned char)((a.color.g * a.color.a + 127u) / 255u),
+            (unsigned char)((a.color.b * a.color.a + 127u) / 255u), a.color.a};
+        if (wrong.r == a.color.r && wrong.g == a.color.g && wrong.b == a.color.b) continue;
+        a.color = wrong;
+        memcpy(command->data, &a, sizeof a);
+        ++*changed;
+    }
+    for (size_t i = 0; i < stream->resource_count; ++i)
+        if (stream->resources[i].kind == RMGUI_RESOURCE_SUBSTREAM &&
+            !native_corrupt_rect_sources((rmgui_draw_stream_t *)(void *)stream->resources[i].borrowed,
+                depth + 1, changed)) return 0;
+    return rmgui_target_finish(stream) == RMGUI_TARGET_OK;
+}
+
 static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
-    rmgui_native_t *native, int verify, frame_times_t *t, rmgui_native_stats_t *c)
+    rmgui_native_t *native, int verify, size_t *corrupted,
+    frame_times_t *t, rmgui_native_stats_t *c)
 {
     native_run_t *run = &result.native;
     rmgui_native_stats_t before = rmgui_native_stats(native);
     double t0 = now_ms();
     const char *refused = NULL;
     rmgui_draw_stream_t *stream = record_frame(s, &refused);
-    if (!stream) { run->stage = "record"; return RMGUI_REPLAY_REFUSED; }
+    if (!stream) {
+        if (!corrupted) run->stage = "record";
+        return RMGUI_REPLAY_REFUSED;
+    }
     double t1 = now_ms();
-    if (verify) FATAL(native_bench_aggregate_census(stream, &run->aggregate));
+    if (corrupted) {
+        if (!native_corrupt_rect_sources(stream, 0, corrupted) || !*corrupted) {
+            rmgui_target_discard(stream);
+            return RMGUI_REPLAY_INVALID;
+        }
+    } else if (verify) FATAL(native_bench_aggregate_census(stream, &run->aggregate));
     const rmgui_fb_t *gpu_only[] = {&mx_captures[1]};
     rmgui_native_prepare_desc_t desc = {.width = s->width, .height = s->height,
         .transparent_initial = 1,
@@ -1464,12 +1509,14 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
         .gpu_only_capture_count = s->kind == KIND_MIXED ? 1 : 0};
     timer_begin();
     rmgui_replay_result_t r = rmgui_native_prepare(native, stream, &desc);
-    run->verdict = rmgui_native_status(native);
-    run->verdict_valid = 1;
+    if (!corrupted) {
+        run->verdict = rmgui_native_status(native);
+        run->verdict_valid = 1;
+    }
     double t2 = now_ms();
     if (r != RMGUI_REPLAY_OK) {
         double ignored;
-        run->stage = "prepare";
+        if (!corrupted) run->stage = "prepare";
         finish_gpu(&ignored);
         return r;
     }
@@ -1490,8 +1537,41 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     t->record = t1 - t0; t->prepare = t2 - t1; t->consume = t4 - t3;
     t->total = now_ms() - t0;
     *c = native_bench_counters(before, rmgui_native_stats(native));
-    if (r != RMGUI_REPLAY_OK) run->stage = "consume";
+    if (r != RMGUI_REPLAY_OK && !corrupted) run->stage = "consume";
     return r;
+}
+
+static void native_check_overdraw_control(const bench_scene_t *s, gpu_t *gpu,
+    rmgui_native_t *native)
+{
+    native_run_t *run = &result.native;
+    native_overdraw_control_t *control = &run->overdraw_control;
+    frame_times_t ignored_times = {0};
+    rmgui_native_stats_t ignored_counters = {0};
+    control->attempted = 1;
+    control->render_result = native_frame(s, gpu, native, 1, &control->changed_commands,
+        &ignored_times, &ignored_counters);
+    if (control->render_result == RMGUI_REPLAY_OK) {
+        size_t stride = (size_t)s->width * 4;
+        for (int y = 0; y < s->height; ++y)
+            memcpy(readback_scratch + (size_t)y * stride,
+                readback_pixels + (size_t)(s->height - 1 - y) * stride, stride);
+        (void)native_bench_compare(result.info.ops, RMGUI_CMD_COUNT, &run->aggregate,
+            (native_image){reference_pixels, s->width, s->height, stride},
+            (native_image){readback_scratch, s->width, s->height, stride}, &control->check);
+        control->checked = 1;
+    }
+    control->pass = control->changed_commands && control->checked && !control->check.pass;
+    printf("NATIVE_OVERDRAW_NATIVE_CONTROL %s scene=%s D=%zu changed_commands=%zu result=%s "
+        "candidate=%s failed_metric=%s",
+        control->pass ? "PASS" : "FAIL", s->name, run->aggregate.translucent_overdraw_depth,
+        control->changed_commands, result_name(control->render_result),
+        control->checked ? control->check.pass ? "PASS" : "FAIL" : "UNCHECKED",
+        control->checked ? control->check.failed_metric : "unavailable");
+    if (control->checked)
+        printf(" failed_value=%.9f failed_threshold=%.9f\n",
+            control->check.failed_value, control->check.failed_threshold);
+    else puts(" failed_value=unavailable failed_threshold=unavailable");
 }
 
 static void measure_native(const bench_scene_t *s, int frames, int warmup)
@@ -1515,7 +1595,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         }
         frame_times_t t = {0};
         rmgui_native_stats_t c = {0};
-        r = native_frame(s, &gpu, native, verify, &t, &c);
+        r = native_frame(s, &gpu, native, verify, NULL, &t, &c);
         if (r != RMGUI_REPLAY_OK) break;
         run->cpu_fallbacks_observed += c.cpu_fallbacks;
         if (i == 0) { run->first = c; add(&run->cold, t.total); continue; }
@@ -1543,12 +1623,17 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         add(&run->wait_sync, t.total - t.record - t.prepare - t.consume);
         if (t.gpu >= 0) add(&run->gpu, t.gpu);
     }
+    if (r == RMGUI_REPLAY_OK && run->checked && run->check.pass && !run->cpu_fallbacks_observed &&
+        run->comparison_class == NATIVE_CLASS_COUNT && run->aggregate.translucent_overdraw_depth >= 64)
+        native_check_overdraw_control(s, &gpu, native);
     run->status = r == RMGUI_REPLAY_REFUSED ? "REFUSED" :
         r == RMGUI_REPLAY_STORAGE_EXHAUSTED || r == RMGUI_REPLAY_ATLAS_FULL ||
         r == RMGUI_REPLAY_GLYPH_TOO_LARGE ? "CAPACITY" :
         r != RMGUI_REPLAY_OK ? "ERROR" :
-        !run->checked || !run->check.pass || run->cpu_fallbacks_observed ? "FAIL" : "PASS";
-    if (r == RMGUI_REPLAY_OK) run->stage = "complete";
+        !run->checked || !run->check.pass || run->cpu_fallbacks_observed ||
+        (run->overdraw_control.attempted && !run->overdraw_control.pass) ? "FAIL" : "PASS";
+    if (r == RMGUI_REPLAY_OK) run->stage =
+        run->overdraw_control.attempted && !run->overdraw_control.pass ? "overdraw-control" : "complete";
     printf("NATIVE scene=%s native: %s", s->name, run->status);
     if (run->verdict_valid && r != RMGUI_REPLAY_OK)
         printf("(opcode %u) command_index=%zu", run->verdict.opcode, run->verdict.command_index);
@@ -2475,6 +2560,22 @@ static void json_native(void)
         json_maybe_string(r->check.failed_metric);
         fprintf(json, ",\"failed_value\":%.9f,\"failed_threshold\":%.9f}",
             r->check.failed_value, r->check.failed_threshold);
+    }
+    fputs(",\"overdraw_control\":", json);
+    const native_overdraw_control_t *control = &r->overdraw_control;
+    if (!control->attempted) fputs("null", json);
+    else {
+        fprintf(json, "{\"status\":\"%s\",\"corruption\":\"premultiplied_rect_rgb_with_straight_over\","
+            "\"changed_commands\":%zu,\"render_result\":\"%s\",\"candidate_status\":",
+            control->pass ? "PASS" : "FAIL", control->changed_commands, result_name(control->render_result));
+        json_maybe_string(control->checked ? control->check.pass ? "PASS" : "FAIL" : NULL);
+        fputs(",\"failed_metric\":", json);
+        json_maybe_string(control->checked ? control->check.failed_metric : NULL);
+        fputs(",\"failed_value\":", json);
+        if (control->checked) fprintf(json, "%.9f", control->check.failed_value); else fputs("null", json);
+        fputs(",\"failed_threshold\":", json);
+        if (control->checked) fprintf(json, "%.9f", control->check.failed_threshold); else fputs("null", json);
+        fputc('}', json);
     }
     fputs(",\"class_gpu_profile\":{\"available\":false,"
         "\"reason\":\"native stats expose no per-batch class tags\"}}", json);

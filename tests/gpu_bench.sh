@@ -29,6 +29,12 @@
 # .native.check adds translucent_overdraw_depth, aggregate_mae_ceiling and
 # aggregate_filtered_mae_ceiling; census_class still uses its frozen class row.
 # Aggregate-only checks are not a replacement for native fixture gates.
+# Every otherwise-passing D>=64 aggregate scene also renders an unscored native
+# control: partial-alpha RECT RGB is premultiplied while straight OVER remains.
+# The actual GPU readback must fail against the original reference/census row.
+# No changed source commands, render errors or accepted corruption fail closed.
+# .native.overdraw_control records that result; original check/timings/counters
+# remain the unmodified scene. NATIVE_OVERDRAW_NATIVE_CONTROL logs scene/D/metric.
 # Page absolute targets are optimization goals; release uses same-run ratios,
 # draw ceilings and the dense-text absolute limit. Printed target is independent.
 # Counter arrays: flushes=blend,texture,program,pass_barrier,capacity;
