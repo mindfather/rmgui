@@ -38,7 +38,7 @@ function same(a, b, message) { assert.deepEqual(a, b, message); }
 const tolerance = (() => {
   const text = fs.readFileSync(toleranceHeader, 'utf8');
   const table = /tolerances\[\]\s*=\s*\{([\s\S]*?)\n\};/.exec(text);
-  const extra = /enum\s*\{\s*(TOL_PAINTER\s*=\s*RMGUI_CMD_COUNT[^}]*)\}/.exec(text);
+  const extra = /enum\s*\{\s*(TOL_PAINTER\s*=\s*RMGUI_CMD_TILE_SHADE\s*\+\s*1[^}]*)\}/.exec(text);
   check(table && extra, 'cannot parse shared GPU replay tolerance header');
   const rows = [...table[1].matchAll(/\{\s*(\d+)\s*,\s*([\d.]+)\s*\}\s*,\s*\/\*\s*([^*]*?)\s*\*\//g)]
     .map(([, maximum, mean, name]) => ({maximum: +maximum, mean: +mean, name: name.split(/[,:]/)[0].trim()}));

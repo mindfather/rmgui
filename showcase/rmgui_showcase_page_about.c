@@ -63,7 +63,7 @@ static const named_t DRAW_VALUES[] = {
     NAMED(RMGUI_CMD_BACKDROP_NOISE), NAMED(RMGUI_CMD_BACKDROP_TILE),
     NAMED(RMGUI_CMD_EMBOSS), NAMED(RMGUI_CMD_PARTICLES), NAMED(RMGUI_CMD_MASK_FILL),
     NAMED(RMGUI_CMD_INVERT), NAMED(RMGUI_CMD_CAPTURE), NAMED(RMGUI_CMD_NINE_SHADE),
-    NAMED(RMGUI_CMD_TILE_SHADE), NAMED(RMGUI_CMD_COUNT)
+    NAMED(RMGUI_CMD_TILE_SHADE), NAMED(RMGUI_CMD_AA_ELLIPSE), NAMED(RMGUI_CMD_COUNT)
 };
 
 static int draw_contract_probe(void)
@@ -134,6 +134,12 @@ static int draw_contract_probe(void)
         goto done;
     rmgui_draw_fill_rect_to(&cpu, (rmgui_rect_t){0, 0, 1, 1},
         (rmgui_color_t){20, 40, 60, 255});
+    SHOW(rmgui_draw_aa_ellipse)(&expected, whole,
+        (rmgui_draw_point_t){65536, 65536}, 49152, 32768,
+        (rmgui_color_t){200, 90, 30, 181}, RMGUI_DRAW_MODE_OVER);
+    SHOW(rmgui_draw_aa_ellipse_to)(&target, whole,
+        (rmgui_draw_point_t){65536, 65536}, 49152, 32768,
+        (rmgui_color_t){200, 90, 30, 181}, RMGUI_DRAW_MODE_OVER);
     if (SHOW(rmgui_target_finish)(&stream) == RMGUI_TARGET_OK &&
         SHOW(rmgui_target_submit)(&stream, &output, scratch, sizeof scratch) == RMGUI_TARGET_OK)
         equal = memcmp(output.pixels, expected.pixels, sizeof storage.output_pixels) == 0 &&

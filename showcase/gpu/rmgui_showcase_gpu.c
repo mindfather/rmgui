@@ -358,7 +358,7 @@ static int coverage(const rmgui_draw_stream_t *s)
             (op == RMGUI_CMD_RECT && c->data[3] == 255);
         uint64_t bits = reset ? 0 : UINT64_C(1) << op;
         if (op == RMGUI_CMD_LAYER || op == RMGUI_CMD_COMPOSITE || op == RMGUI_CMD_LAYER_SHADOW)
-            bits |= UINT64_C(1) << (RMGUI_CMD_COUNT + 2);
+            bits |= UINT64_C(1) << (RMGUI_CMD_TILE_SHADE + 3);
         if (c->resource < s->resource_count && s->resources[c->resource].kind == RMGUI_RESOURCE_SUBSTREAM)
             bits |= stream_classes(s->resources[c->resource].borrowed, 0);
         for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
