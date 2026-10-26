@@ -29,6 +29,10 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
  * LEGACY_STREAK with EDGE marks only a reference-derived binary particle
  * streak's one-pixel capsule boundary. Only PARTICLES uses the existing LINE
  * legacy edge max/MAE there; other edges and all interiors retain their row.
+ * EFFECT rows enforce centroid/alpha-energy limits when selected reference
+ * standalone alpha energy is >=255 code values. Below 255 they instead require
+ * candidate standalone alpha max <=2 and energy <=max(2*reference energy,64).
+ * Centroid/energy are still reported; all other gates, including SUPPORT, apply.
  * Full-frame metrics always inspect every pixel, regardless of ROI/regions.
  * require_fractional is a native-only assertion: binary CPU legacy baselines
  * cannot satisfy it and must be measured with it disabled.
@@ -50,6 +54,8 @@ typedef struct {
  * Coverage error is abs(sum(reference)-sum(candidate)), in percent of reference
  * sum and /255 pixel equivalents; disagreement is the sum of absolute per-pixel
  * differences in those units. Centroid uses standalone coverage weights.
+ * reference_alpha_energy/candidate_alpha_energy are selected ROI standalone
+ * alpha sums in code values; candidate_alpha_max is its candidate alpha maximum.
  * Boundary displacement is symmetric Hausdorff distance between coverage>=128
  * sets, in the selected ROI. Empty regions produce zero metrics. A missing
  * nonempty candidate coverage has distance hypot(width,height), not zero.
@@ -63,6 +69,7 @@ typedef struct {
         boundary_displacement, coverage_error_percent, coverage_error_pixels,
         coverage_disagreement_percent, coverage_disagreement_pixels,
         centroid_shift, alpha_energy_error_percent, ink_mae, ink_max,
+        reference_alpha_energy, candidate_alpha_energy, candidate_alpha_max,
         locked_max, untouched_max, omitted_support, fractional_pixels, colored_fringe;
     size_t pixels, interior_pixels, edge_pixels, legacy_edge_pixels, ink_pixels, effect_pixels;
     int pass;

@@ -9,6 +9,9 @@
  * is explicitly requested through native_roi.require_fractional.
  * PARTICLES retains RELIEF except reference LEGACY_STREAK|EDGE pixels, whose
  * max/MAE use LINE's existing LEGACY edge limits independently.
+ * EFFECT centroid/energy row limits apply at reference standalone ROI alpha
+ * energy >=255 code values; below 255 require candidate standalone max <=2 and
+ * energy <=max(2*reference energy,64), retaining every other gate.
  * NINE/TILE are nearest authored skins; shade variants use sampled policy. */
 typedef enum {
     NATIVE_REPLACE, NATIVE_RECT, NATIVE_PIXEL, NATIVE_HLINE, NATIVE_VLINE,

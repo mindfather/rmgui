@@ -159,6 +159,7 @@ static void support_quantization(void)
         .reference_coverage=ac,.candidate_coverage=bc};
     for (int x=0;x<5;++x) regions[x]=NATIVE_REGION_EFFECT|NATIVE_REGION_SUPPORT;
     ac[1]=ac[3]=1; ac[2]=200; bc[2]=202;
+    ac[0]=ac[4]=bc[0]=bc[4]=30;
     for (int x=0;x<5;++x) { a[x*4+3]=ac[x]; b[x*4+3]=bc[x]; }
     native_report r=compare_case("support-alpha-one-balanced-quantization",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
     assertion(r.omitted_support==0 && r.alpha_energy_error_percent==0 &&
@@ -175,6 +176,120 @@ static void support_quantization(void)
     assertion(r.omitted_support==2 && r.alpha_energy_error_percent<5 &&
         r.centroid_shift==0 && strcmp(r.failed_metric,"omitted_support")==0,
         "alpha two omission rejects below energy threshold");
+}
+static void low_energy_effects(void)
+{
+    enum { W=260 };
+    uint8_t a[W*4]={0},b[W*4]={0},regions[W]={0};
+    native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
+    native_roi m={.roi={0,0,W,1},.regions=regions};
+    for (int x=0;x<W;++x) regions[x]=NATIVE_REGION_EFFECT|NATIVE_REGION_SUPPORT;
+    a[10*4+3]=a[11*4+3]=a[13*4+3]=a[14*4+3]=1;
+    b[11*4+3]=b[13*4+3]=2;
+    for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
+        if (native_tolerances[op].policy!=NATIVE_EFFECT) continue;
+        char name[96];
+        snprintf(name,sizeof name,"subvisible-balanced-quantization-%s",native_tolerances[op].name);
+        native_report r=compare_case(name,(native_class)op,ia,ib,&m,1);
+        assertion(r.reference_alpha_energy==4 && r.candidate_alpha_energy==4 &&
+            r.candidate_alpha_max==2 && r.centroid_shift==0 &&
+            r.alpha_energy_error_percent==0,"subvisible balanced quantization reports standalone energy");
+    }
+    memset(a,0,sizeof a); memset(b,0,sizeof b);
+    a[4+3]=1; b[(W-2)*4+3]=2;
+    native_report r=compare_case("subvisible-extreme-centroid-bounded",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.centroid_shift==W-3 && r.alpha_energy_error_percent==100 &&
+        r.reference_alpha_energy==1 && r.candidate_alpha_energy==2 &&
+        r.candidate_alpha_max==2,"subvisible centroid and energy still reported");
+    b[(W-2)*4+3]=3;
+    r=compare_case("subvisible-alpha-three",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"candidate_alpha_max")==0 &&
+        r.failed_value==3 && r.failed_threshold==2,"subvisible alpha maximum is absolute");
+    memset(b,0,sizeof b);
+    for (int x=100;x<132;++x) b[x*4+3]=2;
+    r=compare_case("subvisible-energy-floor-inclusive",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.candidate_alpha_energy==64 && r.centroid_shift>100,
+        "subvisible energy floor includes 64 code values");
+    b[132*4+3]=2;
+    r=compare_case("subvisible-excess-energy-floor",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"candidate_alpha_energy")==0 &&
+        r.failed_value==66 && r.failed_threshold==64,"subvisible diffuse excess energy fails");
+    memset(a,0,sizeof a); memset(b,0,sizeof b);
+    for (int x=1;x<=40;++x) { a[x*4+3]=1; b[x*4+3]=2; }
+    r=compare_case("subvisible-energy-ratio-inclusive",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.reference_alpha_energy==40 && r.candidate_alpha_energy==80 &&
+        r.alpha_energy_error_percent==100,"subvisible energy bound scales above floor");
+    b[41*4+3]=2;
+    r=compare_case("subvisible-excess-energy-ratio",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"candidate_alpha_energy")==0 &&
+        r.failed_value==82 && r.failed_threshold==80,"subvisible twofold energy bound rejects excess");
+    memset(a,0,sizeof a); memset(b,0,sizeof b);
+    b[(W-2)*4+3]=1;
+    r=compare_case("subvisible-zero-reference",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.reference_alpha_energy==0 && r.candidate_alpha_energy==1 &&
+        r.centroid_shift==hypot(W,1) && r.alpha_energy_error_percent==100,
+        "zero-reference tiny result retains missing-centroid report");
+    a[4+3]=2; b[(W-2)*4+3]=2;
+    r=compare_case("subvisible-undersupport",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.omitted_support==1 && strcmp(r.failed_metric,"omitted_support")==0,
+        "subvisible classification never exempts support alpha two");
+    uint8_t ac[W]={0},bc[W]={0};
+    ac[1]=1; bc[W-2]=2;
+    memset(a,255,sizeof a); memcpy(b,a,sizeof b);
+    m.reference_coverage=ac; m.candidate_coverage=bc;
+    r=compare_case("subvisible-opaque-root-standalone-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.reference_alpha_energy==1 && r.candidate_alpha_energy==2 &&
+        r.candidate_alpha_max==2 && r.max_error==0,
+        "energy and maximum come from standalone coverage, not framebuffer alpha");
+    bc[W-2]=3;
+    r=compare_case("subvisible-opaque-root-standalone-alpha-three",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"candidate_alpha_max")==0,
+        "opaque framebuffer cannot hide standalone alpha three");
+}
+static void visible_energy_effects(void)
+{
+    enum { W=260 };
+    uint8_t a[W*4]={0},b[W*4]={0},regions[W]={0};
+    native_image ia={a,W,1,W*4},ib={b,W,1,W*4};
+    native_roi m={.roi={0,0,W,1},.regions=regions};
+    for (int x=0;x<W;++x) regions[x]=NATIVE_REGION_EFFECT;
+    for (int x=1;x<=127;++x) { a[x*4+3]=2; b[(x+1)*4+3]=2; }
+    native_report r=compare_case("subvisible-boundary-254-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.reference_alpha_energy==254 && r.candidate_alpha_energy==254 &&
+        r.centroid_shift==1,"254 code values remain subvisible");
+    a[128*4+3]=1; b[129*4+3]=1;
+    r=compare_case("visible-boundary-255-self",NATIVE_IMAGE_BLUR,ia,ia,&m,1);
+    assertion(r.reference_alpha_energy==255 && r.candidate_alpha_energy==255,
+        "255 code values are visible inclusively");
+    for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
+        if (native_tolerances[op].policy!=NATIVE_EFFECT) continue;
+        char name[96];
+        snprintf(name,sizeof name,"visible-boundary-255-shift-%s",native_tolerances[op].name);
+        r=compare_case(name,(native_class)op,ia,ib,&m,0);
+        assertion(r.reference_alpha_energy==255 && r.candidate_alpha_energy==255 &&
+            r.candidate_alpha_max==2 && r.centroid_shift==1 && r.max_error==2 &&
+            strcmp(r.failed_metric,"centroid_shift")==0,
+            "genuine shifted visible image rejects despite subvisible per-pixel alpha");
+    }
+    for (int x=1;x<=128;++x) b[x*4+3]=1;
+    b[129*4+3]=0;
+    r=compare_case("visible-boundary-255-wrong-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.reference_alpha_energy==255 && r.candidate_alpha_energy==128 &&
+        r.centroid_shift<.5 && strcmp(r.failed_metric,"alpha_energy_error_percent")==0,
+        "visible wrong energy rejects independently of centroid");
+    a[128*4+3]=2; memset(b,0,sizeof b);
+    for (int x=2;x<=129;++x) b[x*4+3]=2;
+    r=compare_case("visible-above-boundary-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.reference_alpha_energy==256 && r.candidate_alpha_energy==256 &&
+        r.centroid_shift==1 && strcmp(r.failed_metric,"centroid_shift")==0,
+        "above-boundary translation keeps frozen centroid bound");
+    memset(b,0,sizeof b);
+    for (int x=1;x<=128;++x) b[x*4+3]=1;
+    r=compare_case("visible-above-boundary-wrong-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.reference_alpha_energy==256 && r.candidate_alpha_energy==128 &&
+        r.centroid_shift==0 && r.alpha_energy_error_percent==50 &&
+        strcmp(r.failed_metric,"alpha_energy_error_percent")==0,
+        "above-boundary wrong energy keeps frozen five-percent bound");
 }
 static void legacy_particle_streak(void)
 {
@@ -351,7 +466,8 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"--table")==0) { table(); return 0; }
     if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
     else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
-    synthetic(); support_quantization(); legacy_particle_streak(); fixtures();
+    synthetic(); support_quantization(); low_energy_effects(); visible_energy_effects();
+    legacy_particle_streak(); fixtures();
     fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen rows, explicit blend provenance\n",cases,failures);
     return failures ? 1 : 0;
 }
