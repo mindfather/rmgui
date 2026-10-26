@@ -640,17 +640,48 @@ fail:
     return 0;
 }
 
-int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+static int skin_tints(const rmgui_skin_t *skin,
+    const rmgui_style_colors_t *colors, rmgui_color_t *tint,
+    rmgui_color_t *low, rmgui_color_t *face)
+{
+    *tint = (rmgui_color_t){255, 255, 255, 255};
+    *low = (rmgui_color_t){0, 0, 0, 255};
+    *face = (rmgui_color_t){128, 128, 128, 255};
+    if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL) *tint = skin->tint;
+    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE && colors != NULL)
+        *tint = tint_role(colors, skin->tint_role);
+    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL) {
+        if (colors != NULL) {
+            *low = tint_role(colors, skin->tint.r);
+            *face = tint_role(colors, skin->tint_role);
+            *tint = tint_role(colors, skin->tint.g);
+            if (54u * low->r * low->r + 183u * low->g * low->g + 19u * low->b * low->b >
+                54u * tint->r * tint->r + 183u * tint->g * tint->g + 19u * tint->b * tint->b) {
+                rmgui_color_t swap = *low; *low = *tint; *tint = swap;
+            }
+        }
+        return 3;
+    }
+    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP) {
+        if (colors != NULL) {
+            *low = tint_role(colors, skin->tint.r);
+            *tint = tint_role(colors, skin->tint_role);
+        }
+        return 2;
+    }
+    return 1;
+}
+
+static int paint_part_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
-                    rmgui_rect_t clip, int origin_x, int origin_y)
+                    rmgui_rect_t clip, int origin_x, int origin_y, int border_only)
 {
     const rmgui_skin_bound_t *bound;
     const rmgui_skin_t *skin;
-    int scale;
+    int scale, stops;
     int64_t ratio;
-    rmgui_color_t tint = {255, 255, 255, 255};
-    rmgui_color_t low = {0, 0, 0, 255}, face = {128, 128, 128, 255};
+    rmgui_color_t tint, low, face;
     const rmgui_color_t *a = NULL, *b = NULL;
     rmgui_nine_patch_t patch;
     if (fb == NULL || rs == NULL || rs->skin == NULL ||
@@ -663,6 +694,7 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return 0;
     skin = bound->declaration;
+    if (border_only && skin->mode != RMGUI_SKIN_NINE_PATCH) return 0;
     if (fb->kind == RMGUI_TARGET_CPU && overlaps(fb->destination.cpu, bound->sheet)) return 0;
     ratio = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
             skin->tier_percent;
@@ -670,28 +702,10 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     patch = (rmgui_nine_patch_t){
         {skin->left, skin->top, skin->right, skin->bottom},
         skin->tile_edges, skin->tile_center, skin->skip_center};
-    if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL) tint = skin->tint;
-    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE && rs->skin_colors != NULL)
-        tint = tint_role(rs->skin_colors, skin->tint_role);
-    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL) {
-        a = &low; b = &face;
-        if (rs->skin_colors != NULL) {
-            low = tint_role(rs->skin_colors, skin->tint.r);
-            face = tint_role(rs->skin_colors, skin->tint_role);
-            tint = tint_role(rs->skin_colors, skin->tint.g);
-            if (54u * low.r * low.r + 183u * low.g * low.g + 19u * low.b * low.b >
-                54u * tint.r * tint.r + 183u * tint.g * tint.g + 19u * tint.b * tint.b) {
-                rmgui_color_t swap = low; low = tint; tint = swap;
-            }
-        }
-    }
-    if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP) {
-        a = &low;
-        if (rs->skin_colors != NULL) {
-            low = tint_role(rs->skin_colors, skin->tint.r);
-            tint = tint_role(rs->skin_colors, skin->tint_role);
-        }
-    }
+    if (border_only) patch.skip_center = 1;
+    stops = skin_tints(skin, rs->skin_colors, &tint, &low, &face);
+    if (stops >= 2) a = &low;
+    if (stops == 3) b = &face;
     if (fb->kind == RMGUI_TARGET_CPU &&
         sprite_paint(fb->destination.cpu, clip, dst, bound->sheet, skin->source,
         skin->mode == RMGUI_SKIN_TILE ? NULL : &patch, scale, tint, a, b,
@@ -715,6 +729,66 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
             &patch, scale, low, tint) == 0;
     return rmgui_draw_nine_patch_to(fb, clip, dst, bound->sheet, skin->source,
         &patch, scale, tint) == 0;
+}
+
+int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+                    rmgui_skin_target_t target, rmgui_skin_part_t part,
+                    rmgui_style_states_t states, rmgui_rect_t dst,
+                    rmgui_rect_t clip, int origin_x, int origin_y)
+{
+    rmgui_style_states_t focus_state;
+    int painted = paint_part_to(fb, rs, target, part, states, dst, clip,
+                                origin_x, origin_y, 0);
+    if (!painted || (states & RMGUI_STYLE_STATE_DISABLED) ||
+        !(states & RMGUI_STYLE_STATE_SELECTED) ||
+        !(states & RMGUI_STYLE_STATE_FOCUSED)) return painted;
+    focus_state = (rmgui_style_states_t)(RMGUI_STYLE_STATE_FOCUSED |
+                                        (states & RMGUI_STYLE_STATE_INACTIVE));
+    (void)paint_part_to(fb, rs, target, part, focus_state, dst, clip,
+                        origin_x, origin_y, 1);
+    return painted;
+}
+
+rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part,
+    rmgui_style_states_t states)
+{
+    const rmgui_skin_bound_t *bound;
+    const rmgui_skin_t *skin;
+    rmgui_rect_t source;
+    rmgui_color_t tint, low, middle;
+    int stops;
+    unsigned char pixel[4] = {0};
+    rmgui_fb_t fb = {1, 1, pixel};
+    rmgui_color_t face, ink, background;
+    if (rs->skin_colors == NULL || rs->text.a == 0 ||
+        (states & RMGUI_STYLE_STATE_DISABLED))
+        return rs->text;
+    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states,
+                      rs->scale_percent);
+    if (bound == NULL) return rs->text;
+    skin = bound->declaration;
+    source = skin->source;
+    if (skin->mode == RMGUI_SKIN_NINE_PATCH) {
+        if (skin->skip_center || skin->left + skin->right >= source.w ||
+            skin->top + skin->bottom >= source.h) return rs->text;
+        source.x += skin->left; source.y += skin->top;
+        source.w -= skin->left + skin->right;
+        source.h -= skin->top + skin->bottom;
+    }
+    source.x += source.w / 2; source.y += source.h / 2;
+    source.w = source.h = 1;
+    stops = skin_tints(skin, rs->skin_colors, &tint, &low, &middle);
+    if (rmgui__fill_sprite(&fb, bound->sheet, source, NULL, 100, tint,
+        stops >= 2 ? &low : NULL, stops == 3 ? &middle : NULL, 0, 0) != 0 ||
+        pixel[3] == 0) return rs->text;
+    face = (rmgui_color_t){pixel[0], pixel[1], pixel[2], pixel[3]};
+    background = rs->skin_colors->background;
+    face = rmgui_draw_blend(background, face);
+    ink = rs->skin_colors->text;
+    if (ink_contrast(background, face) > ink_contrast(ink, face))
+        ink = background;
+    return ink_contrast(ink, face) > ink_contrast(rs->text, face) ? ink : rs->text;
 }
 
 int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,

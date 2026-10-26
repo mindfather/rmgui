@@ -6,7 +6,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
-#include "skin.h"
+#include "skin_internal.h"
 
 #define POINTER_STATES (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)
 
@@ -379,7 +379,8 @@ static void tab_paint_part_to(rmgui_target_t *fb, rmgui_font_t *font,
     if (label != NULL)
         rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
                             rect.y + rs->padding_y, label, strlen(label), rs->font_px,
-                            rs->text);
+                            rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_TAB,
+                                                  part, states));
 }
 
 void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,

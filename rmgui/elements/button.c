@@ -7,7 +7,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
-#include "skin.h"
+#include "skin_internal.h"
 #include "text.h"
 
 /* Rows the painter keeps from its one flow pass; a label with more rows is
@@ -89,14 +89,15 @@ rmgui_size_t rmgui_button_measure(const rmgui_font_t *font,
 static void paint_row(rmgui_target_t *fb, rmgui_font_t *font,
                       const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
                       rmgui_rect_t clip, rmgui_rect_t content,
-                      const char *label, button_row_t row, int64_t y)
+                      const char *label, button_row_t row, int64_t y,
+                      rmgui_color_t ink)
 {
     if (row.end == row.start)
         return;
     rmgui_paint_text_to(fb, font, rect, clip,
                      clamp_int(content.x + ((int64_t)content.w - row.width) / 2),
                      clamp_int(y), label + row.start,
-                     (size_t)row.end - row.start, rs->font_px, rs->text);
+                     (size_t)row.end - row.start, rs->font_px, ink);
 }
 
 /* The label, flowed once: rows are kept while they fit BUTTON_KEPT_ROWS,
@@ -107,6 +108,7 @@ static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
                         rmgui_rect_t clip, const char *label)
 {
     button_row_t kept[BUTTON_KEPT_ROWS];
+    rmgui_color_t ink;
     rmgui_rect_t content = rmgui_paint_content_box(
         rect, rmgui_paint_face_inset(RMGUI_STYLE_CLASS_BUTTON, rs));
     rmgui_text_line_t row;
@@ -121,6 +123,8 @@ static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
     if (length == 0 || length >= RMGUI_TEXT_MEASURE_CAP || content.w <= 0 ||
         line_h <= 0)
         return;
+    ink = rmgui__skin_label_ink(rs, RMGUI_SKIN_TARGET_BUTTON,
+                               RMGUI_SKIN_PART_FACE, rs->states);
     for (offset = 0; offset < length; offset = row.next, ++count) {
         if (label_row(font, label, length, offset, rs->font_px, content.w,
                       &row) != 0)
@@ -133,7 +137,7 @@ static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
         ((rs->states & RMGUI_STYLE_STATE_PRESSED) != 0);
     if (count <= BUTTON_KEPT_ROWS) {
         for (i = 0; i < count; ++i, y += line_h)
-            paint_row(fb, font, rs, rect, clip, content, label, kept[i], y);
+            paint_row(fb, font, rs, rect, clip, content, label, kept[i], y, ink);
         return;
     }
     if ((int64_t)rect.y + rect.h < bottom)
@@ -147,7 +151,7 @@ static void paint_label(rmgui_target_t *fb, rmgui_font_t *font,
             paint_row(fb, font, rs, rect, clip, content, label,
                       (button_row_t){(uint16_t)offset, (uint16_t)row.end,
                                      row.width},
-                      y);
+                      y, ink);
     }
 }
 

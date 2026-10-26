@@ -6,7 +6,7 @@
 #include "font.h"
 #include "paint.h"
 #include "paint_internal.h"
-#include "skin.h"
+#include "skin_internal.h"
 #include "../gpu/target_font.h"
 
 enum { CAPTURE_NONE, CAPTURE_ROW, CAPTURE_OPTION };
@@ -481,7 +481,8 @@ void rmgui_dropdown_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
     draw_fitted(fb, font, content.x, rect.y + (rect.h - rs->line_height) / 2,
                 label != NULL ? label : "", rs->font_px,
                 content.w - rs->chevron_width,
-                rmgui_rect_intersect(bound, content), rs->text);
+                rmgui_rect_intersect(bound, content), rmgui__skin_label_ink(rs,
+                    RMGUI_SKIN_TARGET_DROPDOWN, RMGUI_SKIN_PART_FACE, rs->states));
     paint_chevron(fb, content.x + content.w - 3, rect.y + rect.h / 2 - 1,
                   bound, rs->chevron);
 }

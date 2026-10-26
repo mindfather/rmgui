@@ -567,7 +567,11 @@ static void declaration_capacity(void)
         {RMGUI_SKIN_TARGET_CONTEXT_MENU, RMGUI_SKIN_PART_FACE},
         {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_TRACK},
         {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_FILL},
-        {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_STRIPES}
+        {RMGUI_SKIN_TARGET_PROGRESS, RMGUI_SKIN_PART_STRIPES},
+        {RMGUI_SKIN_TARGET_SCROLLBAR, RMGUI_SKIN_PART_TRACK},
+        {RMGUI_SKIN_TARGET_SCROLLBAR, RMGUI_SKIN_PART_THUMB},
+        {RMGUI_SKIN_TARGET_SCROLLBAR, RMGUI_SKIN_PART_THUMB_HORIZONTAL},
+        {RMGUI_SKIN_TARGET_SCROLLBAR, RMGUI_SKIN_PART_TRACK_HORIZONTAL}
     };
     static rmgui_skin_t storage[RMGUI_SKIN_MAX_ENTRIES + 1];
     static rmgui_skin_bound_t scratch[RMGUI_SKIN_MAX_ENTRIES];
@@ -821,6 +825,7 @@ static size_t allocator_calls;
 #define rmgui__draw_nine_patch_bevel counted_nine_patch_bevel
 #define rmgui__draw_tile_bevel counted_tile_bevel
 #define rmgui__skin_title_ink counted_skin_title_ink
+#define rmgui__skin_label_ink counted_skin_label_ink
 #define rmgui_skin_paint_to counted_skin_paint_to
 #define rmgui__draw_nine_patch_ramp_to counted_nine_patch_ramp_to
 #define rmgui__draw_tile_ramp_to counted_tile_ramp_to
@@ -847,6 +852,7 @@ static size_t allocator_calls;
 #undef rmgui_skin_cache_create
 #undef rmgui__fill_sprite
 #undef rmgui__skin_title_ink
+#undef rmgui__skin_label_ink
 #undef rmgui__draw_tile_bevel
 #undef rmgui__draw_nine_patch_bevel
 #undef rmgui__draw_tile_ramp

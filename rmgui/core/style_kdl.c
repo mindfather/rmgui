@@ -16,14 +16,17 @@ const char *const rmgui__skin_part_names[RMGUI_SKIN_PART_COUNT] = {
     "decrement", "increment", "close", "minimize", "maximize", "restore",
     "close-glyph", "minimize-glyph", "maximize-glyph", "restore-glyph", "stripes",
     "shadow", "radio-indicator", "arrow-up", "arrow-down", "arrow-left", "arrow-right",
-    "toolbar", "status", "tab-segment-first", "tab-segment-last"
+    "toolbar", "status", "tab-segment-first", "tab-segment-last",
+    "thumb-horizontal", "track-horizontal"
 };
 
 _Static_assert(RMGUI_SKIN_PART_ARROW_RIGHT == 24, "existing part values are stable");
 _Static_assert(RMGUI_SKIN_PART_TOOLBAR == 25 && RMGUI_SKIN_PART_STATUS == 26 &&
                RMGUI_SKIN_PART_TAB_SEGMENT_FIRST == 27 &&
                RMGUI_SKIN_PART_TAB_SEGMENT_LAST == 28 &&
-               RMGUI_SKIN_PART_COUNT == 29, "additive skin part vocabulary");
+               RMGUI_SKIN_PART_THUMB_HORIZONTAL == 29 &&
+               RMGUI_SKIN_PART_TRACK_HORIZONTAL == 30 &&
+               RMGUI_SKIN_PART_COUNT == 31, "additive skin part vocabulary");
 _Static_assert(RMGUI_SKIN_MAX_ENTRIES == 1280u, "skin declaration ceiling");
 static int strict_name(const char *name)
 {
@@ -45,7 +48,7 @@ static int meaningful(unsigned target, unsigned part)
     case RMGUI_SKIN_TARGET_WINDOW: return part <= RMGUI_SKIN_PART_TITLE || (part >= RMGUI_SKIN_PART_CLOSE && part <= RMGUI_SKIN_PART_RESTORE_GLYPH) || part == RMGUI_SKIN_PART_SHADOW || part == RMGUI_SKIN_PART_TOOLBAR || part == RMGUI_SKIN_PART_STATUS;
     case RMGUI_SKIN_TARGET_TAB: return part == RMGUI_SKIN_PART_FACE || part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_TAB_SEGMENT_FIRST || part == RMGUI_SKIN_PART_TAB_SEGMENT_LAST;
     case RMGUI_SKIN_TARGET_PROGRESS: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_FILL || part == RMGUI_SKIN_PART_STRIPES;
-    case RMGUI_SKIN_TARGET_SCROLLBAR: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_THUMB || part == RMGUI_SKIN_PART_DECREMENT || part == RMGUI_SKIN_PART_INCREMENT || (part >= RMGUI_SKIN_PART_ARROW_UP && part <= RMGUI_SKIN_PART_ARROW_RIGHT);
+    case RMGUI_SKIN_TARGET_SCROLLBAR: return part == RMGUI_SKIN_PART_TRACK || part == RMGUI_SKIN_PART_THUMB || part == RMGUI_SKIN_PART_DECREMENT || part == RMGUI_SKIN_PART_INCREMENT || (part >= RMGUI_SKIN_PART_ARROW_UP && part <= RMGUI_SKIN_PART_ARROW_RIGHT) || part == RMGUI_SKIN_PART_THUMB_HORIZONTAL || part == RMGUI_SKIN_PART_TRACK_HORIZONTAL;
     default: return part == RMGUI_SKIN_PART_FACE;
     }
 }

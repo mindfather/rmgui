@@ -207,7 +207,7 @@ SHOWCASE_SRCS = \
     showcase/rmgui_showcase_page_progress.c showcase/rmgui_showcase_page_skins.c \
     showcase/rmgui_showcase_skins.c showcase/rmgui_showcase_desktop_art.c \
     showcase/rmgui_showcase_chrome.c showcase/rmgui_showcase_desktop_tiger.c \
-    showcase/rmgui_showcase_desktop_vista.c \
+    showcase/rmgui_showcase_desktop_vista.c showcase/rmgui_showcase_skin_remix.c \
     showcase/rmgui_showcase_skin_bevel_classic.c \
     showcase/rmgui_showcase_skin_flat_hairline.c \
     showcase/rmgui_showcase_skin_pixel_retro.c \
@@ -642,6 +642,8 @@ $(N)/tests/mesh.o $(W)/tests/mesh.o $(E)/tests/mesh.o $(S)/tests/mesh.o: tests/m
 FX_ARGS_progress = $(RMGUI_TEST_FONT)
 FX_ARGS_window_frame_parts = $(RMGUI_TEST_FONT)
 FX_ARGS_skin = $(RMGUI_TEST_FONT)
+FX_TESTS += skin_fidelity
+FX_ARGS_skin_fidelity = $(RMGUI_TEST_FONT)
 FX_TESTS += font_emoji
 FX_ARGS_font_emoji = assets/fonts/NotoSansMono-Regular.ttf
 $(N)/tests/font_emoji.o $(W)/tests/font_emoji.o \

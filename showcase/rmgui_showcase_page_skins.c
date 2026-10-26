@@ -1,23 +1,13 @@
-/*
- * rmgui_showcase_page_skins.c — the SKINS exhibit page: the same widgets
- * painted twice by the library's own painters, left with no skin set and
- * right through bound skins. Entering the page generates two bitmap looks
- * (cool blue, warm brushed metal) in memory, declares their parts once at
- * tiers 100, 150 and 200 with rmgui_style_decode_with_assets_kdl, and binds
- * the one declaration set to each look's sheet with rmgui_skin_bind. The
- * bindings are page-local, independent of the global Settings skin. The
- * Palette button swaps the accent role the tinted parts multiply, over the
- * same artwork. Part of the showcase host; see rmgui_showcase_internal.h.
- */
+/* Library painters without skins (left), global remix declarations (right). */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_skins.h"
 #include "rmgui_showcase_chrome.h"
+#include "rmgui_showcase_skin_internal.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #define SK_TIERS 3
-#define SK_SHEET "look"
 #define SK_TITLE "Preview"
 #define SK_COLUMN_MAX_W 420
 #define SK_BOX_BASE 64u
@@ -32,8 +22,7 @@
 
 /* Page-local cell ids of the page's ROLE_EXHIBIT nodes. */
 enum {
-    SK_CELL_THEME,
-    SK_CELL_PALETTE,
+    SK_CELL_PALETTE = 1,
     SK_CELL_VIEWPORT,
     SK_CELL_PLAIN,
     SK_CELL_SKINNED,
@@ -45,55 +34,29 @@ enum {
 
 static struct {
     int live;
-    rmgui_fb_t sheet[SK_LOOKS];
-    rmgui_skin_set_t set;
-    rmgui_skin_binding_t binding[SK_LOOKS];
-    rmgui_button_t buttons[2];
+    rmgui_button_t palette_button;
     size_t nodes[SK_CELL_COUNT];
     uint16_t scroll;
 } skins;
 
-/* The selected look and palette outlive the page's resources. */
-static int sk_look, sk_palette;
-
-static rmgui_skin_t sk_declarations[RMGUI_SKIN_MAX_ENTRIES];
-static rmgui_skin_bound_t sk_bound[SK_LOOKS][RMGUI_SKIN_MAX_ENTRIES];
-static rmgui_style_snapshot_t sk_plain, sk_themed;
+static rmgui_style_snapshot_t sk_plain;
 
 static void sk_release(void)
 {
-    int i;
-    for (i = 0; i < SK_LOOKS; ++i)
-        rmgui_fb_free(&skins.sheet[i]);
+    skins_remix_preview_end();
     memset(&skins, 0, sizeof skins);
 }
 
 static int enter(void)
 {
-    static char error[RMGUI_STYLE_ERROR_CAP];
-    rmgui_skin_image_t image;
+    const rmgui_skin_binding_t *binding;
     size_t i;
-    int look;
 
-    if (skins.live)
-        return 0;
-    if (strlen(SK_SHEET) >= SHOW(RMGUI_SKIN_NAME_CAP))
-        return -1;
-    if (skins_exhibit_create(skins.sheet, sk_declarations, &skins.set) != 0)
-        return -1;
-    for (look = 0; look < SK_LOOKS; ++look) {
-        image.name = SK_SHEET;
-        image.sheet = &skins.sheet[look];
-        if (SHOW(rmgui_skin_bind)(&skins.set, &image, 1, sk_bound[look],
-                                  SHOW(RMGUI_SKIN_MAX_ENTRIES),
-                                  &skins.binding[look], error, sizeof error) != 0) {
-            note_diagnostic(error);
-            sk_release();
-            return -1;
-        }
-    }
-    for (i = 0; i < skins.set.count; ++i) {
-        const rmgui_skin_t *e = &skins.set.entries[i];
+    if (skins.live) return 0;
+    if (skins_remix_preview_begin() != 0) return -1;
+    binding = skins_remix_preview_binding();
+    for (i = 0; i < binding->count; ++i) {
+        const rmgui_skin_t *e = binding->entries[i].declaration;
         (void)named(SKIN_TARGET_NAMES, RMGUI_SKIN_TARGET_COUNT, e->target);
         (void)named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, e->part);
         (void)named(SKIN_MODE_NAMES, 2, e->mode);
@@ -112,54 +75,20 @@ static void leave(void)
 
 /* ----------------------------------------------------------------- styles */
 
-/* The look's ink and accent over the host's own metrics; the skinned side
- * is this copy, the plain side the host's declaration unchanged. */
+/* Both columns retain the active scheme and the same host metrics. */
 static void sk_prepare(void)
 {
-    const sk_look_t *l = &LOOKS[sk_look];
-    const rmgui_style_field_t *fields;
-    size_t count = 0, i;
-
     sk_plain = g.style;
     sk_plain.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_BOTH;
-    sk_themed = g.style;
-    sk_themed.scrollbar.arrow_layout = RMGUI_SCROLL_ARROWS_BOTH;
-    sk_themed.colors.text = l->ink;
-    sk_themed.colors.text_muted = l->muted;
-    sk_themed.colors.border = l->edge;
-    sk_themed.colors.border_strong = l->dim;
-    sk_themed.colors.accent = l->accent[sk_palette];
-    sk_themed.colors.focus = l->focus;
-    sk_themed.button.text = l->ink;
-    sk_themed.dropdown.text = l->ink;
-    sk_themed.list_row.text = l->ink;
-    sk_themed.list_row.text_selected = l->mark;
-    sk_themed.list_row.text_disabled = l->dim;
-    sk_themed.tab.text = l->ink;
-    sk_themed.choice.text = l->ink;
-    sk_themed.choice.text_disabled = l->dim;
-    fields = rmgui_style_schema_section_fields(RMGUI_STYLE_SECTION_CHOICE, &count);
-    for (i = 0; i < count; ++i)
-        if (strcmp(rmgui_style_field_name(&fields[i]), "mark") == 0) {
-            (void)rmgui_style_field_set_color(&sk_themed, &fields[i], l->mark);
-            break;
-        }
-    sk_themed.text_field.text = l->ink;
-    sk_themed.text_field.text_disabled = l->dim;
-    sk_themed.text_field.text_placeholder = l->muted;
-    sk_themed.window.text = l->ink;
-    sk_themed.window.text_disabled = l->dim;
-    sk_themed.progress.text = l->ink;
 }
 
-/* One side of the comparison: skinned resolves with this page's binding of
- * the selected look, plain resolves with no skin set at all. */
+/* Resolve remix through the global registry; the plain column has no binding. */
 static int sk_resolve(int skinned, rmgui_style_class_t class_id, unsigned states,
                       int scale_percent, rmgui_style_resolved_t *out)
 {
     if (skinned)
         return SHOW(rmgui_style_resolve_with_skins)(
-            &sk_themed, &skins.binding[sk_look], class_id,
+            &sk_plain, skins_remix_preview_binding(), class_id,
             (rmgui_style_states_t)states, SHEET_FONT_PX, scale_percent, out);
     return SHOW(rmgui_style_resolve)(&sk_plain, class_id,
                                      (rmgui_style_states_t)states, SHEET_FONT_PX,
@@ -398,7 +327,7 @@ static int sk_atlas_per_row(int w)
 
 static int sk_atlas_h(int w)
 {
-    int count = (int)(skins.set.count / SK_TIERS);
+    int count = (int)(skins_remix_preview_binding()->count / SK_TIERS);
     int per = sk_atlas_per_row(w);
     int rows = (count + per - 1) / per;
     return rmgui_font_line_height(body_px()) + dpx(ROW_GAP) + rows * (dpx(22) + dpx(4));
@@ -433,7 +362,7 @@ static void sk_paint_window(rmgui_target_t *target, int prepare, int skinned, rm
     rmgui_style_resolved_t rs = {0};
     rmgui_window_frame_window_t win;
     rmgui_window_frame_t self;
-    rmgui_color_t fill = skinned ? LOOKS[sk_look].stripe_a : g.style.colors.background;
+    rmgui_color_t fill = g.style.colors.background;
 
     memset(&win, 0, sizeof win);
     memset(&self, 0, sizeof self);
@@ -535,7 +464,7 @@ static void sk_paint_list(rmgui_target_t *target, int prepare, int skinned, rmgu
     scroll.axes = RMGUI_SCROLL_AXES_Y;
     scroll.scrollbar = RMGUI_SCROLL_VISIBILITY_ALWAYS;
     scroll.scale_percent = g.scale_percent;
-    scroll.style = skinned ? &sk_themed : &sk_plain;
+    scroll.style = &sk_plain;
     rmgui_scroll_layout(&scroll, outer.w, SK_LIST_ROWS * sk_geo.row_h, outer);
     (void)rmgui_scroll_set_offset(&scroll, RMGUI_SCROLL_AXES_Y, sk_geo.row_h);
     scroll.vertical.hover = (uint8_t)RMGUI_SCROLL_PART_THUMB;
@@ -626,8 +555,7 @@ static void sk_paint_column(rmgui_target_t *target, int prepare, const rmgui_lay
     sk_org_y = node->rect.y;
     caption = sk_at((rmgui_rect_t){0, 0, sk_geo.w, rmgui_font_line_height(body_px())});
     if (skinned)
-        (void)snprintf(text, sizeof text, "Skinned: %s, %s tint", LOOKS[sk_look].name,
-                       LOOKS[sk_look].tint_name[sk_palette]);
+        (void)snprintf(text, sizeof text, "Skinned: remix, %s", skins_remix_palette_name());
     else
         (void)snprintf(text, sizeof text, "%s", "Procedural: no skins");
     sk_label(target, prepare, caption, clip, caption.x, text);
@@ -659,13 +587,13 @@ static void sk_paint_atlas(rmgui_target_t *target, int prepare, const rmgui_layo
     sk_prepare();
     caption.h = lh;
     (void)snprintf(text, sizeof text, "%u declared parts at tier 100, painted at %d%%",
-                   (unsigned)(skins.set.count / SK_TIERS), g.scale_percent);
+                   (unsigned)(skins_remix_preview_binding()->count / SK_TIERS), g.scale_percent);
     sk_label(target, prepare, caption, clip, caption.x, text);
     chip.a = 255;
     if (sk_resolve(1, RMGUI_STYLE_CLASS_BUTTON, 0, g.scale_percent, &rs) != 0)
         return;
-    for (i = 0; i < skins.set.count; ++i) {
-        const rmgui_skin_t *e = &skins.set.entries[i];
+    for (i = 0; i < skins_remix_preview_binding()->count; ++i) {
+        const rmgui_skin_t *e = skins_remix_preview_binding()->entries[i].declaration;
         rmgui_rect_t swatch;
         if (e->tier_percent != 100)
             continue;
@@ -682,10 +610,8 @@ static void sk_paint_atlas(rmgui_target_t *target, int prepare, const rmgui_layo
 
 static void sk_toggle_label(int cell, char *out, size_t cap)
 {
-    if (cell == SK_CELL_THEME)
-        (void)snprintf(out, cap, "Look: %s", LOOKS[sk_look].name);
-    else
-        (void)snprintf(out, cap, "Palette: %s", LOOKS[sk_look].tint_name[sk_palette]);
+    (void)cell;
+    (void)snprintf(out, cap, "Palette: %s", skins_remix_palette_name());
 }
 
 static void sk_paint_toggle(rmgui_target_t *target, int prepare, const rmgui_layout_snapshot_node_t *node, int cell)
@@ -694,7 +620,7 @@ static void sk_paint_toggle(rmgui_target_t *target, int prepare, const rmgui_lay
     char label[64];
 
     sk_toggle_label(cell, label, sizeof label);
-    if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)skins.buttons[cell].states,
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, (rmgui_style_states_t)skins.palette_button.states,
                 &rs) == 0)
         showcase_rmgui_button_paint(target, prepare, &g.font, &rs, node->rect, node->clip, label);
 }
@@ -705,7 +631,6 @@ static void paint(rmgui_target_t *target, int prepare, size_t index, const rmgui
     if (!skins.live)
         return;
     switch (cell) {
-    case SK_CELL_THEME:
     case SK_CELL_PALETTE:
         sk_paint_toggle(target, prepare, node, cell);
         break;
@@ -729,24 +654,13 @@ static void paint(rmgui_target_t *target, int prepare, size_t index, const rmgui
 
 /* ------------------------------------------------------------------ build */
 
-/* The widest label either toggle can show, whatever the look or palette. */
 static int sk_toggle_w(void)
 {
     rmgui_style_resolved_t rs = {0};
-    char label[64];
-    int w = dpx(TOGGLE_W), i, j;
-
-    if (resolve(RMGUI_STYLE_CLASS_BUTTON, 0, &rs) != 0)
-        return w;
-    for (i = 0; i < SK_LOOKS; ++i) {
-        (void)snprintf(label, sizeof label, "Look: %s", LOOKS[i].name);
-        if (rmgui_button_measure(&g.font, &rs, label, 0).w > w)
-            w = rmgui_button_measure(&g.font, &rs, label, 0).w;
-        for (j = 0; j < 2; ++j) {
-            (void)snprintf(label, sizeof label, "Palette: %s", LOOKS[i].tint_name[j]);
-            if (rmgui_button_measure(&g.font, &rs, label, 0).w > w)
-                w = rmgui_button_measure(&g.font, &rs, label, 0).w;
-        }
+    int w = dpx(TOGGLE_W);
+    if (resolve(RMGUI_STYLE_CLASS_BUTTON, 0, &rs) == 0) {
+        int label_w = rmgui_button_measure(&g.font, &rs, "Palette: text-muted", 0).w;
+        if (label_w > w) w = label_w;
     }
     return w;
 }
@@ -799,7 +713,7 @@ static int build(int parent)
 {
     rmgui_layout_node_t row_node;
     size_t toolbar = 0, viewport = 0, content = 0, row = 0;
-    int avail, column_w, cell;
+    int avail, column_w;
     static char vocabulary[384];
 
     if (enter() != 0)
@@ -812,16 +726,15 @@ static int build(int parent)
     if (sk_layout_column(column_w) != 0)
         return -1;
     if (add_paragraph(parent,
-                      "The same widgets, painted without skins (left) and through bound "
-                      "skins (right). The art is generated on entry; Palette swaps the "
-                      "accent role over the same artwork.",
+                      "The same widgets, painted without skins (left) and with the global "
+                      "remix skin (right). The active scheme chooses its glass or brushed "
+                      "metal look; Palette selects one of that scheme's own accent roles.",
                       -1, 1, 0, 0) != 0 ||
         sk_add_box(&row_node, parent, 1, RMGUI_LAYOUT_NODE_KIND_HBOX, RMGUI_LAYOUT_ALIGN_START,
                    &toolbar) != 0)
         return -1;
-    for (cell = SK_CELL_THEME; cell <= SK_CELL_PALETTE; ++cell)
-        if (sk_add_toggle(&row_node, (int)toolbar, cell, sk_toggle_w()) != 0)
-            return -1;
+    if (sk_add_toggle(&row_node, (int)toolbar, SK_CELL_PALETTE, sk_toggle_w()) != 0)
+        return -1;
     if (sk_add_viewport(&row_node, parent, &viewport) != 0 ||
         sk_add_box(&row_node, (int)viewport, 2, RMGUI_LAYOUT_NODE_KIND_VBOX, RMGUI_LAYOUT_ALIGN_STRETCH,
                    &content) != 0)
@@ -859,16 +772,12 @@ static int event(size_t index, int cell, const rmgui_input_t *in)
         note_result("skins-scroll", result);
         return result.consumed;
     }
-    if (!skins.live || (cell != SK_CELL_THEME && cell != SK_CELL_PALETTE))
+    if (!skins.live || cell != SK_CELL_PALETTE)
         return 0;
-    result = rmgui_button_input(&skins.buttons[cell], node_rect(index), in);
-    note_result(cell == SK_CELL_THEME ? "skins-theme" : "skins-palette", result);
-    if (result.kind == RMGUI_INPUT_RESULT_ACTIVATE) {
-        if (cell == SK_CELL_THEME)
-            sk_look ^= 1;
-        else
-            sk_palette ^= 1;
-    }
+    result = rmgui_button_input(&skins.palette_button, node_rect(index), in);
+    note_result("skins-palette", result);
+    if (result.kind == RMGUI_INPUT_RESULT_ACTIVATE && skins_remix_palette_cycle() == 0)
+        g.structure_dirty = 1;
     return result.consumed;
 }
 
@@ -876,9 +785,7 @@ static int event(size_t index, int cell, const rmgui_input_t *in)
 
 #define SK_SAMPLES 4
 
-/* A 3 px target on a point of one side's button face or progress fill: the
- * pixels a gate compares across looks and palettes. Only published while
- * the point is inside the scroll viewport. */
+/* Publish visible sample pixels for the procedural/remix comparison. */
 static int sk_push_sample(int side, int part, rmgui_rect_t at, char *label, size_t cap)
 {
     static const char *const sides[2] = {"plain", "skinned"};
@@ -915,18 +822,15 @@ static int sk_push_samples(void)
 
 static int hotspots(void)
 {
-    static char theme_label[96], palette_label[96];
+    static char palette_label[96];
 
-    if (!skins.live || skins.nodes[SK_CELL_THEME] == 0)
+    if (!skins.live || skins.nodes[SK_CELL_PALETTE] == 0)
         return 0;
-    (void)snprintf(theme_label, sizeof theme_label, "theme=%d look=%s bound=%d entries=%lu",
-                   sk_look, LOOKS[sk_look].token, skins.binding[sk_look].count != 0,
-                   (unsigned long)skins.set.count);
     (void)snprintf(palette_label, sizeof palette_label,
-                   "palette=%d bound=%d entries=%lu", sk_palette,
-                   skins.binding[sk_look].count != 0, (unsigned long)skins.set.count);
-    if (push_hotspot("skins-theme", theme_label, g.page, node_rect(skins.nodes[SK_CELL_THEME])) != 0 ||
-        push_hotspot("skins-palette", palette_label, g.page,
+                   "palette=%s skin=remix bound=%d entries=%lu", skins_remix_palette_name(),
+                   skins_remix_preview_binding()->count != 0,
+                   (unsigned long)skins_remix_preview_binding()->count);
+    if (push_hotspot("skins-palette", palette_label, g.page,
                      node_rect(skins.nodes[SK_CELL_PALETTE])) != 0)
         return -1;
     return sk_push_samples();
