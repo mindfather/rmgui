@@ -1,7 +1,9 @@
 'use strict';
 
 (function(root) {
-  const EDGE = 1, INK = 2, EFFECT = 4, LOCK = 8, SUPPORT = 16, UNTOUCHED = 32;
+  const EDGE = 1, INK = 2, EFFECT = 4, LOCK = 8, SUPPORT = 16, UNTOUCHED = 32, LEGACY_STREAK = 64;
+  // Reference A8 alpha 1 may quantize to zero in RGBA8 scratch, but alpha >= 2 may not.
+  const NATIVE_SUPPORT_ALPHA_MIN = 2;
   /** Column order of each frozen tolerance row. */
   const limitFields = Object.freeze([
     'interior_max', 'interior_mae', 'edge_max', 'edge_mae', 'edge_gt64',
@@ -46,12 +48,13 @@
   const numericFields = [
     'max_error', 'mae', 'filtered_mae', 'filtered_alpha_mae', 'interior_max',
     'interior_mae', 'interior_percent_gt8', 'interior_percent_gt16', 'edge_max',
-    'edge_mae', 'edge_percent_gt64', 'roi_filtered_mae', 'alpha_interior_max',
+    'edge_mae', 'edge_percent_gt64', 'legacy_edge_max', 'legacy_edge_mae',
+    'roi_filtered_mae', 'alpha_interior_max',
     'boundary_displacement', 'coverage_error_percent', 'coverage_error_pixels',
     'coverage_disagreement_percent', 'coverage_disagreement_pixels',
     'centroid_shift', 'alpha_energy_error_percent', 'ink_mae', 'ink_max',
     'locked_max', 'untouched_max', 'omitted_support', 'fractional_pixels', 'colored_fringe',
-    'pixels', 'interior_pixels', 'edge_pixels', 'ink_pixels', 'effect_pixels'
+    'pixels', 'interior_pixels', 'edge_pixels', 'legacy_edge_pixels', 'ink_pixels', 'effect_pixels'
   ];
   function classIndex(op) {
     return typeof op === 'string' ? classes.findIndex(row => row.name === op) : op;
@@ -150,6 +153,10 @@
       ['untouched_max', 0],
       ['locked_max', 1], ['interior_max', interior.interior_max], ['interior_mae', interior.interior_mae],
       ['edge_max', t.edge_max], ['edge_mae', t.edge_mae], ['edge_percent_gt64', t.edge_gt64],
+      ...(t.name === 'PARTICLES' ? [
+        ['legacy_edge_max', classes[classIndex('LINE')].edge_max],
+        ['legacy_edge_mae', classes[classIndex('LINE')].edge_mae]
+      ] : []),
       ['interior_percent_gt8', t.source_gt8], ['interior_percent_gt16', t.source_gt16],
       ['alpha_interior_max', t.alpha_max], ['roi_filtered_mae', t.filtered_roi],
       ['boundary_displacement', t.displacement]
@@ -160,7 +167,7 @@
         fail('coverage_error_percent', t.coverage_percent)) return;
     if (fail('centroid_shift', t.centroid) || fail('alpha_energy_error_percent', t.energy)) return;
     if (t.policy === 'EFFECT' && fail('omitted_support', 0)) return;
-    if (meta.require_fractional && report.edge_pixels && !report.fractional_pixels) {
+    if (meta.require_fractional && (report.edge_pixels || report.legacy_edge_pixels) && !report.fractional_pixels) {
       report.pass = false;
       report.failed_metric = 'fractional_pixels';
       report.failed_value = 0;
@@ -192,6 +199,7 @@
       else if (!selection && (region & EFFECT)) selection = EFFECT;
     }
     let sum = 0, lp = 0, lpa = 0, insum = 0, edgesum = 0, roilp = 0, inksum = 0;
+    let legacyEdgesum = 0;
     let refsum = 0, candsum = 0, refx = 0, refy = 0, candx = 0, candy = 0, covdiff = 0;
     let localPixels = 0, inGt8 = 0, inGt16 = 0, edgeGt64 = 0;
     const gt = [0, 0, 0, 0], levels = [4, 8, 16, 64];
@@ -226,7 +234,7 @@
       candx += x * bc;
       candy += y * bc;
       covdiff += Math.abs(ac - bc);
-      if ((region & SUPPORT) && ac > 0 && !bc) ++r.omitted_support;
+      if ((region & SUPPORT) && ac >= NATIVE_SUPPORT_ALPHA_MIN && !bc) ++r.omitted_support;
       if (region & EFFECT) ++r.effect_pixels;
       if (region & INK) {
         ++r.ink_pixels;
@@ -239,10 +247,16 @@
         (channel(a, x, y, 1) - channel(a, x, y, 2));
       r.colored_fringe = Math.max(r.colored_fringe, Math.abs(rg), Math.abs(gb));
       if (region & EDGE) {
-        ++r.edge_pixels;
-        edgesum += pixelSum;
-        r.edge_max = Math.max(r.edge_max, e);
-        if (e > 64) ++edgeGt64;
+        if (classes[op].name === 'PARTICLES' && (region & LEGACY_STREAK)) {
+          ++r.legacy_edge_pixels;
+          legacyEdgesum += pixelSum;
+          r.legacy_edge_max = Math.max(r.legacy_edge_max, e);
+        } else {
+          ++r.edge_pixels;
+          edgesum += pixelSum;
+          r.edge_max = Math.max(r.edge_max, e);
+          if (e > 64) ++edgeGt64;
+        }
         if (bc > 0 && bc < 255) ++r.fractional_pixels;
       } else {
         ++r.interior_pixels;
@@ -269,6 +283,7 @@
       r.edge_mae = edgesum / (4 * r.edge_pixels);
       r.edge_percent_gt64 = 100 * edgeGt64 / r.edge_pixels;
     }
+    if (r.legacy_edge_pixels) r.legacy_edge_mae = legacyEdgesum / (4 * r.legacy_edge_pixels);
     if (localPixels) r.roi_filtered_mae = roilp / (4 * localPixels);
     if (r.ink_pixels) r.ink_mae = inksum / (4 * r.ink_pixels);
     r.coverage_disagreement_pixels = covdiff / 255;

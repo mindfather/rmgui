@@ -10,11 +10,15 @@
 typedef struct { const uint8_t *rgba; int width, height; size_t stride; } native_image;
 /* Half-open device-pixel rectangle, clipped to image extent by the comparator. */
 typedef struct { int x, y, w, h; } native_rect;
+/* Minimum reference standalone A8 alpha requiring nonzero candidate support.
+ * Alpha 1 may quantize to zero in RGBA8 scratch; alpha >= 2 may not. */
+enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
 /* Per-pixel reference provenance (width*height bytes, no padding). EDGE is the
  * reference geometry's one-device-pixel band; INK/EFFECT prevent empty-space
  * dilution; LOCK enforces spatial/discontinuity positions (max <= 1).
  * UNTOUCHED requires byte equality (outside damage/clip and sigma-zero copies).
- * SUPPORT requires nonzero candidate standalone coverage where reference > 0.
+ * SUPPORT requires nonzero candidate standalone coverage when reference
+ * coverage >= NATIVE_SUPPORT_ALPHA_MIN; energy and centroid still use all alpha.
  * Coverage arrays are standalone A8, not framebuffer alpha on opaque roots.
  * Null coverage uses image alpha. Null regions means the entire ROI is interior.
  * Local metrics select INK pixels when any exist in ROI, otherwise EFFECT
@@ -22,6 +26,9 @@ typedef struct { int x, y, w, h; } native_rect;
  * band too; never tag arbitrary source translucency as a geometric edge.
  * For glyphs, EDGE permits the transformed/fractional-position edge allowance;
  * integer-aligned untransformed glyph coverage stays under the interior limit.
+ * LEGACY_STREAK with EDGE marks only a reference-derived binary particle
+ * streak's one-pixel capsule boundary. Only PARTICLES uses the existing LINE
+ * legacy edge max/MAE there; other edges and all interiors retain their row.
  * Full-frame metrics always inspect every pixel, regardless of ROI/regions.
  * require_fractional is a native-only assertion: binary CPU legacy baselines
  * cannot satisfy it and must be measured with it disabled.
@@ -30,7 +37,8 @@ typedef struct { int x, y, w, h; } native_rect;
  * alpha, candidate differences or AA geometry. It opts eligible interiors
  * into native_hardware_translucent; all other frozen limits remain active. */
 enum { NATIVE_REGION_EDGE=1, NATIVE_REGION_INK=2, NATIVE_REGION_EFFECT=4,
-       NATIVE_REGION_LOCK=8, NATIVE_REGION_SUPPORT=16, NATIVE_REGION_UNTOUCHED=32 };
+       NATIVE_REGION_LOCK=8, NATIVE_REGION_SUPPORT=16, NATIVE_REGION_UNTOUCHED=32,
+       NATIVE_REGION_LEGACY_STREAK=64 };
 typedef struct {
     native_rect roi;
     const uint8_t *regions, *reference_coverage, *candidate_coverage;
@@ -44,17 +52,19 @@ typedef struct {
  * differences in those units. Centroid uses standalone coverage weights.
  * Boundary displacement is symmetric Hausdorff distance between coverage>=128
  * sets, in the selected ROI. Empty regions produce zero metrics. A missing
- * nonempty candidate coverage has distance hypot(width,height), not zero. */
+ * nonempty candidate coverage has distance hypot(width,height), not zero.
+ * Eligible legacy streak pixels are counted only in legacy_edge_*; edge_*
+ * describes the remaining edges. fractional_pixels counts both edge bands. */
 typedef struct {
     double max_channel[4], max_error, mae, percent_gt[4], filtered_mae,
         filtered_alpha_mae, interior_max, interior_mae, interior_percent_gt8,
-        interior_percent_gt16, edge_max, edge_mae,
+        interior_percent_gt16, edge_max, edge_mae, legacy_edge_max, legacy_edge_mae,
         edge_percent_gt64, roi_filtered_mae, alpha_interior_max,
         boundary_displacement, coverage_error_percent, coverage_error_pixels,
         coverage_disagreement_percent, coverage_disagreement_pixels,
         centroid_shift, alpha_energy_error_percent, ink_mae, ink_max,
         locked_max, untouched_max, omitted_support, fractional_pixels, colored_fringe;
-    size_t pixels, interior_pixels, edge_pixels, ink_pixels, effect_pixels;
+    size_t pixels, interior_pixels, edge_pixels, legacy_edge_pixels, ink_pixels, effect_pixels;
     int pass;
     const char *failed_metric;
     double failed_value, failed_threshold;

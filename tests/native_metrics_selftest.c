@@ -151,6 +151,108 @@ static void synthetic(void)
     r=compare_case("sigma-zero-copy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
     assertion(strcmp(r.failed_metric,"untouched_max")==0,"sigma-zero exact copy");
 }
+static void support_quantization(void)
+{
+    uint8_t a[20]={0},b[20]={0},regions[5]={0},ac[5]={0},bc[5]={0};
+    native_image ia={a,5,1,20},ib={b,5,1,20};
+    native_roi m={.roi={0,0,5,1},.regions=regions,
+        .reference_coverage=ac,.candidate_coverage=bc};
+    for (int x=0;x<5;++x) regions[x]=NATIVE_REGION_EFFECT|NATIVE_REGION_SUPPORT;
+    ac[1]=ac[3]=1; ac[2]=200; bc[2]=202;
+    for (int x=0;x<5;++x) { a[x*4+3]=ac[x]; b[x*4+3]=bc[x]; }
+    native_report r=compare_case("support-alpha-one-balanced-quantization",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.omitted_support==0 && r.alpha_energy_error_percent==0 &&
+        r.centroid_shift==0 && r.coverage_disagreement_pixels==4.0/255,
+        "alpha one quantization preserves coverage accounting");
+    ac[1]=ac[3]=NATIVE_SUPPORT_ALPHA_MIN; bc[2]=204;
+    for (int x=0;x<5;++x) { a[x*4+3]=ac[x]; b[x*4+3]=bc[x]; }
+    r=compare_case("support-alpha-two-compensated-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.omitted_support==2 && r.alpha_energy_error_percent==0 &&
+        r.centroid_shift==0 && strcmp(r.failed_metric,"omitted_support")==0,
+        "alpha two compensated omission still rejects support");
+    bc[2]=200; b[2*4+3]=bc[2];
+    r=compare_case("support-alpha-two-uncompensated",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.omitted_support==2 && r.alpha_energy_error_percent<5 &&
+        r.centroid_shift==0 && strcmp(r.failed_metric,"omitted_support")==0,
+        "alpha two omission rejects below energy threshold");
+}
+static void legacy_particle_streak(void)
+{
+    enum { W=32, H=32, DOT=20*W+16, RECT=21*W+16, AA_EDGE=19*W+16 };
+    uint8_t a[W*H*4]={0},b[W*H*4]={0},legal[W*H*4]={0},regions[W*H]={0};
+    native_image ia={a,W,H,W*4},ib={b,W,H,W*4};
+    native_roi m={.roi={8,8,16,16},.regions=regions,.require_fractional=1};
+    for (int particle=0;particle<2;++particle) for (int i=0;i<4;++i) {
+        int x=10+particle*8+i,y=10+i;
+        a[(y*W+x)*4+3]=255;
+        for (int dx=-1;dx<=1;++dx) {
+            int p=y*W+x+dx;
+            regions[p]=NATIVE_REGION_EDGE|NATIVE_REGION_LEGACY_STREAK;
+            legal[p*4+3]=(uint8_t)(dx ? 56 : 143);
+        }
+    }
+    a[DOT*4+3]=legal[DOT*4+3]=200;
+    a[RECT*4+3]=legal[RECT*4+3]=200;
+    regions[AA_EDGE]=NATIVE_REGION_EDGE;
+    regions[AA_EDGE+1]=NATIVE_REGION_EDGE;
+    memcpy(b,legal,sizeof b);
+    native_report r=compare_case("legacy-particle-binary-streak-smoothed",NATIVE_PARTICLES,ia,ib,&m,1);
+    assertion(r.legacy_edge_pixels==24 && r.edge_pixels==2 &&
+        r.legacy_edge_max==112 && r.legacy_edge_mae>16 &&
+        r.fractional_pixels==24 && r.coverage_error_pixels==0 &&
+        r.boundary_displacement==0,"legacy streak has separate edge accounting");
+    for (int p=0;p<W*H;++p) regions[p]&=(uint8_t)~NATIVE_REGION_LEGACY_STREAK;
+    r=compare_case("untagged-particle-binary-streak",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(r.legacy_edge_pixels==0 && strcmp(r.failed_metric,"edge_max")==0,
+        "untagged particle edge stays analytic AA");
+    for (int particle=0;particle<2;++particle) for (int i=0;i<4;++i)
+        for (int dx=-1;dx<=1;++dx)
+            regions[(10+i)*W+10+particle*8+i+dx]|=NATIVE_REGION_LEGACY_STREAK;
+    r=compare_case("legacy-streak-flag-never-relaxes-emboss",NATIVE_EMBOSS,ia,ib,&m,0);
+    assertion(r.legacy_edge_pixels==0 && strcmp(r.failed_metric,"edge_max")==0,
+        "legacy flag is particle-only");
+    compare_case("legacy-streak-flag-never-relaxes-disc",NATIVE_AA_DISC,ia,ib,&m,0);
+    memcpy(b,a,sizeof b);
+    r=compare_case("legacy-particle-no-AA",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"fractional_pixels")==0 &&
+        r.fractional_pixels==0,"binary particle control requires native fractional coverage");
+    memset(b,0,sizeof b); b[DOT*4+3]=b[RECT*4+3]=200;
+    r=compare_case("legacy-particle-dropped-streaks",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(r.coverage_error_pixels==8 &&
+        strcmp(r.failed_metric,"coverage_error_percent")==0,"missing streaks fail coverage");
+    memcpy(b,legal,sizeof b);
+    for (int i=0;i<4;++i) for (int dx=-1;dx<=1;++dx)
+        b[((10+i)*W+18+i+dx)*4+3]=0;
+    r=compare_case("legacy-particle-wrong-count",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(r.coverage_error_pixels==4 &&
+        strcmp(r.failed_metric,"coverage_error_percent")==0,"one of two missing particles rejects");
+    memcpy(b,legal,sizeof b); b[DOT*4]=32;
+    r=compare_case("legacy-particle-wrong-blend",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"interior_max")==0,"wrong blend fails strict particle interior");
+    memcpy(b,legal,sizeof b); b[DOT*4]=5;
+    regions[DOT]=NATIVE_REGION_LEGACY_STREAK;
+    r=compare_case("legacy-flag-without-edge-keeps-dot-strict",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(r.interior_max==5 && r.legacy_edge_pixels==24 &&
+        strcmp(r.failed_metric,"interior_max")==0,"legacy tag alone never discounts interior");
+    memcpy(b,legal,sizeof b); b[RECT*4]=5;
+    r=compare_case("legacy-streak-keeps-rectangle-strict",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(strcmp(r.failed_metric,"interior_max")==0,"particle rectangle keeps relief interior");
+    memcpy(b,legal,sizeof b); b[AA_EDGE*4+3]=112;
+    r=compare_case("legacy-streak-keeps-other-edges-strict",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(r.edge_max==112 && strcmp(r.failed_metric,"edge_max")==0,
+        "regular particle edge stays analytic AA");
+    memcpy(b,legal,sizeof b); b[AA_EDGE*4+3]=80;
+    r=compare_case("legacy-streak-never-dilutes-other-edge-percentage",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(r.edge_mae==10 && r.edge_percent_gt64==50 &&
+        strcmp(r.failed_metric,"edge_percent_gt64")==0,"legacy count never dilutes strict edge denominator");
+    memcpy(b,legal,sizeof b);
+    for (int p=0;p<W*H;++p)
+        if ((regions[p]&(NATIVE_REGION_EDGE|NATIVE_REGION_LEGACY_STREAK))==
+            (NATIVE_REGION_EDGE|NATIVE_REGION_LEGACY_STREAK)) b[p*4]=255;
+    r=compare_case("legacy-particle-edge-mae-over-limit",NATIVE_PARTICLES,ia,ib,&m,0);
+    assertion(r.legacy_edge_max==255 && r.legacy_edge_mae>native_tolerances[NATIVE_LINE].edge_mae &&
+        strcmp(r.failed_metric,"legacy_edge_mae")==0,"legacy edge MAE is independently bounded");
+}
 static int fractional_class(native_class op)
 {
     native_policy p=native_tolerances[op].policy;
@@ -247,7 +349,7 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"--table")==0) { table(); return 0; }
     if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
     else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
-    synthetic(); fixtures();
+    synthetic(); support_quantization(); legacy_particle_streak(); fixtures();
     fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen rows, explicit blend provenance\n",cases,failures);
     return failures ? 1 : 0;
 }

@@ -7,6 +7,8 @@
  * alternative: <=2 percent OR <=1 pixel-equivalent integrated coverage error.
  * Legacy binary CPU coverage cannot prove native fractional AA; that assertion
  * is explicitly requested through native_roi.require_fractional.
+ * PARTICLES retains RELIEF except reference LEGACY_STREAK|EDGE pixels, whose
+ * max/MAE use LINE's existing LEGACY edge limits independently.
  * NINE/TILE are nearest authored skins; shade variants use sampled policy. */
 typedef enum {
     NATIVE_REPLACE, NATIVE_RECT, NATIVE_PIXEL, NATIVE_HLINE, NATIVE_VLINE,
