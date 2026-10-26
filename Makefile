@@ -1496,6 +1496,30 @@ check-native-images: native $(N)/test-native-images $(N)/test-native-images-gles
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-images
 	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-images-gles3
 
+NATIVE_MESH_SOURCES = tests/native_mesh_interop.c tests/native_metrics.c \
+    tests/gpu_showcase_mesh.c showcase/gpu/rmgui_showcase_native_mesh.c
+NATIVE_MESH_HEADERS = showcase/gpu/rmgui_showcase_native_mesh.h \
+    showcase/rmgui_showcase.h tests/gpu_replay.c rmgui/mesh/mesh_paint.c \
+    rmgui/mesh/mesh_render.h $(NATIVE_METRICS_HEADERS)
+
+$(N)/test-native-mesh: $(NATIVE_MESH_SOURCES) $(NATIVE_MESH_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
+	    -I$(N)/include -isystem vendor/sokol \
+	    -Wl,--wrap=rmgui_mesh_large_paint,--wrap=rmgui_mesh_paint,--wrap=rmgui_mesh_paint_surface \
+	    -o $@ $(NATIVE_MESH_SOURCES) $(N_LINK) -lEGL -lGL -ldl
+
+$(N)/test-native-mesh-gles3: $(NATIVE_MESH_SOURCES) $(NATIVE_MESH_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
+	    -I$(N)/include -isystem vendor/sokol -DSOKOL_GLES3 \
+	    -Wl,--wrap=rmgui_mesh_large_paint,--wrap=rmgui_mesh_paint,--wrap=rmgui_mesh_paint_surface \
+	    -o $@ $(NATIVE_MESH_SOURCES) $(N_LINK) -lEGL -lGLESv2 -ldl
+
+check-native-mesh: native $(N)/test-native-mesh $(N)/test-native-mesh-gles3 $(SHOWCASE_GLBS)
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mesh
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-mesh-gles3
+
+.PHONY: check-native-mesh
+
 $(N)/test-native-geometry: tests/native_geometry.c tests/gpu_replay.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc -o $@ tests/native_geometry.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
 
