@@ -207,6 +207,111 @@ static void field_batch_and_cache(rmgui_native_t *native)
     }
 }
 
+static void field_store_capacity(const rmgui_native_desc_t *desc)
+{
+    size_t image_bytes=sg_query_features().copy_buffer_to_image_relaxed_bytes_per_row ? 4 : 256;
+    size_t glyph_bytes=(sg_query_features().copy_buffer_to_image_relaxed_bytes_per_row ?
+        14u : 256u)*15;
+    unsigned char pixels[2][4]={{11,71,193,255},{219,193,43,255}};
+    rmgui_fb_t images[]={{1,1,pixels[0]},{1,1,pixels[1]}};
+    unsigned char coverage[12*13];
+    memset(coverage,255,sizeof coverage);
+    for (int failure=0;failure<4;++failure) {
+        rmgui_native_desc_t small=*desc;
+        small.storage.resources=failure==3 ? 1 : 2;
+        if (failure==0) small.storage.image_resources=1;
+        if (failure==1) small.storage.upload_bytes=image_bytes;
+        if (failure==2) {
+            small.storage.atlas_width=14;
+            small.storage.atlas_height=15;
+        }
+        rmgui_native_t *native=NULL;
+        CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_OK);
+        rmgui_target_t target=record_begin(&field_record,64,56);
+        if (failure==2) {
+            captured_glyph(&target,101,coverage,12,13,2,3);
+            captured_glyph(&target,102,coverage,12,13,20,3);
+        } else {
+            rmgui_fb_blit_to(&target,&images[0],0,0);
+            rmgui_fb_blit_to(&target,&images[1],1,0);
+        }
+        CHECK(field_record.stream.resource_count==2);
+        CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+        rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
+        rmgui_native_stats_t before=rmgui_native_stats(native);
+        size_t draws=traced_draws,passes_before=traced_passes,copies=traced_upload_copies;
+        field_guard(1);
+        rmgui_replay_result_t result_code=rmgui_native_prepare(native,&field_record.stream,&frame);
+        field_guard(0);
+        rmgui_replay_status_t status=rmgui_native_status(native);
+        CHECK(result_code==(failure==2 ? RMGUI_REPLAY_ATLAS_FULL : RMGUI_REPLAY_STORAGE_EXHAUSTED));
+        CHECK(status.result==result_code);
+        CHECK(status.capacity==(failure==0 ? RMGUI_REPLAY_CAPACITY_IMAGES :
+            failure==1 ? RMGUI_REPLAY_CAPACITY_UPLOAD :
+            failure==2 ? RMGUI_REPLAY_CAPACITY_ATLAS : RMGUI_REPLAY_CAPACITY_RESOURCES));
+        CHECK(status.images==(failure==0 ? 1u : failure==1 ? 2u : 0u));
+        CHECK(status.upload_bytes==(failure<2 ? image_bytes : failure==2 ? glyph_bytes : 0));
+        CHECK(status.resources==(failure==3 ? 0u : 2u));
+        CHECK(field_record.stream.phase==2 && !native->ready && !native->stream);
+        CHECK(native->store->capacity==RMGUI_REPLAY_CAPACITY_NONE);
+        CHECK(native->store->texture_count==2 && native->store->upload_used==0);
+        rmgui_native_stats_t after=rmgui_native_stats(native);
+        CHECK(memcmp(&before,&after,sizeof before)==0);
+        CHECK(traced_draws==draws && traced_passes==passes_before && traced_upload_copies==copies);
+        printf("PASS native-gradients store-capacity case=%d capacity=%u images=%zu upload=%zu\n",
+            failure,(unsigned)status.capacity,status.images,status.upload_bytes);
+        rmgui_native_release(native);
+    }
+}
+
+static void field_mixed_parameters(const rmgui_native_desc_t *desc)
+{
+    size_t limit=(size_t)sg_query_limits().max_image_size_2d;
+    size_t images=(2*limit+9)/10;
+    rmgui_draw_command_t *commands=calloc(images+1,sizeof *commands);
+    CHECK(commands);
+    rmgui_native_desc_t mixed=*desc;
+    mixed.storage.instances=images+1;
+    mixed.parameters=images*10+4;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&mixed)==RMGUI_REPLAY_OK);
+    unsigned char pixel[]={29,71,113,255};
+    rmgui_fb_t image={1,1,pixel};
+    for (int ramp=0;ramp<2;++ramp) {
+        CHECK(native_fixture_build(&field_fixture,ramp ? NATIVE_GRADIENT_LINEAR :
+            NATIVE_VGRAD,1,0,0));
+        memset(field_fixture.rgba,0,64*56*4);
+        rmgui_fb_t fb={64,56,field_fixture.rgba};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        rmgui_target_t target=record_begin(&field_record,64,56);
+        field_record.stream.commands=commands;
+        field_record.stream.command_capacity=images+1;
+        for (size_t i=0;i<images;++i) rmgui_fb_blit_to(&target,&image,0,0);
+        rmgui_fb_blit_to(&cpu,&image,0,0);
+        rmgui_rect_t rect={0,0,64,56};
+        if (ramp) {
+            rmgui_gradient_stop_t stops[]={{0,{11,71,193,255}},{65535,{219,193,43,255}}};
+            CHECK(rmgui_gradient_linear_to(&target,rect,rect,(rmgui_draw_point_t){0,0},
+                (rmgui_draw_point_t){0,56*Q},stops,2,RMGUI_DRAW_MODE_OVER)==0);
+            CHECK(rmgui_gradient_linear_to(&cpu,rect,rect,(rmgui_draw_point_t){0,0},
+                (rmgui_draw_point_t){0,56*Q},stops,2,RMGUI_DRAW_MODE_OVER)==0);
+        } else {
+            rmgui_draw_vgrad_stop_t stops[]={{0,{11,71,193,255}},{55,{219,193,43,255}}};
+            rmgui_draw_vgrad_to(&target,rect,stops,2);
+            rmgui_draw_vgrad_to(&cpu,rect,stops,2);
+        }
+        CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+        field_fixture.meta=(native_roi){.roi=rect};
+        field_render(native);
+        CHECK(rmgui_native_stats(native).instances==images+1);
+        CHECK(native->writer.parameter_count==mixed.parameters);
+        CHECK(rmgui_native_status(native).images==1);
+        field_check(ramp ? "mixed-image-ramp-parameters" : "mixed-image-vgrad-parameters");
+    }
+    rmgui_native_release(native);
+    free(commands);
+}
+
 int main(void)
 {
     CHECK(context_open());
@@ -215,7 +320,8 @@ int main(void)
         .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
-        .begin_pass=trace_pass,.make_pipeline=field_trace_pipeline});
+        .begin_pass=trace_pass,.make_pipeline=field_trace_pipeline,
+        .copy_buffer_to_image=trace_upload_copy});
     rmgui_native_desc_t desc={.storage={.instances=8192,.resources=64,
         .upload_bytes=1024*1024,.atlas_width=128,.atlas_height=128,.glyphs=16,
         .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
@@ -224,6 +330,8 @@ int main(void)
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
     rmgui_native_release(native);
+    field_mixed_parameters(&desc);
+    field_store_capacity(&desc);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-gradients software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",
         field_failures ? "FAIL" : "PASS",field_frames,field_instances,field_draws,field_frames,field_failures);

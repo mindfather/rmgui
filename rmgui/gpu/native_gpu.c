@@ -273,9 +273,13 @@ static rmgui_replay_result_t preflight(rmgui_native_t *g,
 
 static rmgui_replay_result_t finish_status(rmgui_native_t *g, rmgui_replay_result_t result)
 {
+    if (g->status.capacity==RMGUI_REPLAY_CAPACITY_NONE)
+        g->status.capacity=g->store->capacity;
     g->status.result=result;
     g->status.instances=g->writer.instance_count;
     g->status.resources=g->map_count;
+    g->status.images=g->store->texture_count>2 ? g->store->texture_count-2 : 0;
+    g->status.upload_bytes=g->store->upload_used;
     if (result==RMGUI_REPLAY_OK) {
         g->status.opcode=RMGUI_CMD_COUNT;
         g->status.command_index=SIZE_MAX;

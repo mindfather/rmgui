@@ -123,10 +123,6 @@ static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
     field_program_t *program=c->native->family_state[FIELD_STATE];
     if (c->writer->counting)
         for (size_t i=0;i<program->rows;++i) program->cache[i].pinned=0;
-    if (c->writer->parameter_count/2>=program->rows) {
-        c->native->status.capacity=RMGUI_REPLAY_CAPACITY_INSTANCES;
-        return RMGUI_REPLAY_STORAGE_EXHAUSTED;
-    }
     size_t parameter=c->writer->parameter_count,first=c->writer->instance_count;
     float (*stops)[4]=NULL;
     rmgui__native_instance_t *v=NULL;
@@ -198,7 +194,10 @@ static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
             memcpy(key,stops,key_size);
         }
         int row=field_ramp(program,key,key_size,(const float (*)[4])stops,count,palette);
-        if (row<0) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        if (row<0) {
+            c->native->status.capacity=RMGUI_REPLAY_CAPACITY_INSTANCES;
+            return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        }
         v->p1[3]=(float)row;
     }
     rmgui__native_blend_t blend=kind==0 ? RMGUI_NATIVE_BLEND_REPLACE :
