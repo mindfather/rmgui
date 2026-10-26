@@ -38,6 +38,11 @@
   const classes = Object.freeze(rows.map(([name, policy, values = limits[policy]]) => Object.freeze(
     Object.fromEntries([['name', name], ['policy', policy],
       ...limitFields.map((field, index) => [field, values[index]])]))));
+  const hardwareTranslucent = Object.freeze({interior_max: 2, interior_mae: .50});
+  function hardwareBlendClass(op) {
+    return classes[op].policy === 'OVER' ||
+      ['PIXEL', 'HLINE', 'VLINE', 'OUTLINE', 'ROUNDED'].includes(classes[op].name);
+  }
   const numericFields = [
     'max_error', 'mae', 'filtered_mae', 'filtered_alpha_mae', 'interior_max',
     'interior_mae', 'interior_percent_gt8', 'interior_percent_gt16', 'edge_max',
@@ -130,6 +135,7 @@
   }
   function gates(op, meta, report) {
     const t = classes[op];
+    const interior = meta.hardware_translucent && hardwareBlendClass(op) ? hardwareTranslucent : t;
     report.pass = true;
     report.failed_metric = 'none';
     function fail(field, limit) {
@@ -142,7 +148,7 @@
     }
     const checks = [
       ['untouched_max', 0],
-      ['locked_max', 1], ['interior_max', t.interior_max], ['interior_mae', t.interior_mae],
+      ['locked_max', 1], ['interior_max', interior.interior_max], ['interior_mae', interior.interior_mae],
       ['edge_max', t.edge_max], ['edge_mae', t.edge_mae], ['edge_percent_gt64', t.edge_gt64],
       ['interior_percent_gt8', t.source_gt8], ['interior_percent_gt16', t.source_gt16],
       ['alpha_interior_max', t.alpha_max], ['roi_filtered_mae', t.filtered_roi],
@@ -286,7 +292,7 @@
     op = classIndex(op);
     return JSON.stringify({...report, class: classes[op] ? classes[op].name : 'INVALID'});
   }
-  const api = Object.freeze({compare, reportLine, classes, limitFields});
+  const api = Object.freeze({compare, reportLine, classes, limitFields, hardwareTranslucent});
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.nativeMetrics = api;
 })(globalThis);

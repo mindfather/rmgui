@@ -24,13 +24,17 @@ typedef struct { int x, y, w, h; } native_rect;
  * integer-aligned untransformed glyph coverage stays under the interior limit.
  * Full-frame metrics always inspect every pixel, regardless of ROI/regions.
  * require_fractional is a native-only assertion: binary CPU legacy baselines
- * cannot satisfy it and must be measured with it disabled. */
+ * cannot satisfy it and must be measured with it disabled.
+ * hardware_translucent is explicit source provenance: the selected fixture's
+ * OVER/ADD source tint alpha is below 255. Never infer it from destination
+ * alpha, candidate differences or AA geometry. It opts eligible interiors
+ * into native_hardware_translucent; all other frozen limits remain active. */
 enum { NATIVE_REGION_EDGE=1, NATIVE_REGION_INK=2, NATIVE_REGION_EFFECT=4,
        NATIVE_REGION_LOCK=8, NATIVE_REGION_SUPPORT=16, NATIVE_REGION_UNTOUCHED=32 };
 typedef struct {
     native_rect roi;
     const uint8_t *regions, *reference_coverage, *candidate_coverage;
-    int require_fractional, grayscale;
+    int require_fractional, grayscale, hardware_translucent;
 } native_roi;
 /* All MAE/max values are RGBA8 code values; percentages are [0,100], centroid
  * and boundary distances device pixels, energy/coverage errors percentages.

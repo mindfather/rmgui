@@ -64,6 +64,18 @@ static const native_tolerance native_tolerances[NATIVE_CLASS_COUNT] = {
     NATIVE_ROW(TILE_SHADE,SAMPLED), NATIVE_ROW(AA_ELLIPSE,AA),
     NATIVE_ROW(IMAGE_BLUR,EFFECT), NATIVE_ROW(BACKDROP_BLUR,EFFECT)
 };
+/* Fixed-function RGBA8 translucent blending may round source/destination
+ * products separately. A one-code-value disagreement on half the channels
+ * has MAE .5. This opt-in interior row never changes edge/spatial policies,
+ * and never applies to copy, replace, invert, capture or opaque sources. */
+typedef struct { double interior_max, interior_mae; } native_blend_tolerance;
+static const native_blend_tolerance native_hardware_translucent={2,.50};
+static inline int native_hardware_blend_class(native_class op)
+{
+    return native_tolerances[op].policy==NATIVE_OVER || op==NATIVE_PIXEL ||
+        op==NATIVE_HLINE || op==NATIVE_VLINE || op==NATIVE_OUTLINE ||
+        op==NATIVE_ROUNDED;
+}
 #undef NATIVE_ROW
 #undef NATIVE_LIMIT_EXACT
 #undef NATIVE_LIMIT_OVER

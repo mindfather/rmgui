@@ -24,6 +24,11 @@ function checkTable(header) {
         ...metrics.limitFields.map((field, index) => [field, values[index]])]);
     });
   assert.deepEqual(metrics.classes, rows, 'browser class table differs from frozen C thresholds');
+  const hardware = /native_hardware_translucent\s*=\s*\{\s*([^,]+),([^}]+)\}/.exec(text);
+  assert(hardware, 'cannot parse hardware translucent interior row');
+  assert.deepEqual(metrics.hardwareTranslucent,
+    {interior_max: Number(hardware[1]), interior_mae: Number(hardware[2])},
+    'browser hardware translucent row differs from C thresholds');
   const enumeration = /typedef enum\s*\{([^}]*NATIVE_CLASS_COUNT[^}]*)\}\s*native_class/.exec(text);
   assert(enumeration, 'cannot parse native class enumeration');
   const names = [...enumeration[1].matchAll(/\bNATIVE_(\w+)\b/g)]
@@ -70,7 +75,10 @@ function checkCoverage(names) {
     'invalid-dimensions', 'invalid-roi', 'filter-impulse', 'field-max-plus-one',
     'tiny-coverage-alternative', 'locked-pixel', 'effect-centroid-one-pixel', 'effect-empty-support',
     'exact-mae-at-limit', 'exact-mae-over-limit', 'effect-support-balanced-energy',
-    'empty-roi-nondilution', 'strict-percent-thresholds', 'sigma-zero-copy']) {
+    'empty-roi-nondilution', 'strict-percent-thresholds', 'sigma-zero-copy',
+    'hardware-translucent-at-limit', 'hardware-translucent-over-limit',
+    'hardware-row-never-relaxes-replace', 'opaque-source-retains-frozen-row',
+    'hardware-translucent-max-plus-one']) {
     assert(names.has(name), `missing synthetic agreement case ${name}`);
   }
   const controls = new Set();

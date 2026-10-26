@@ -34,7 +34,8 @@ static void emit(const char *name, native_class op, native_image a, native_image
         printf(",\"meta\":{\"roi\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"regions\":",m->roi.x,m->roi.y,m->roi.w,m->roi.h);
         hex(m->regions,n); fputs(",\"reference_coverage\":",stdout); hex(m->reference_coverage,n);
         fputs(",\"candidate_coverage\":",stdout); hex(m->candidate_coverage,n);
-        printf(",\"require_fractional\":%d,\"grayscale\":%d}",m->require_fractional,m->grayscale);
+        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d}",
+            m->require_fractional,m->grayscale,m->hardware_translucent);
     }
     fputs(",\"report\":",stdout); native_report_print(stdout,op,r); puts("}");
 }
@@ -61,7 +62,7 @@ static void synthetic(void)
 {
     uint8_t a[36]={0},b[36]={0},regions[9]={0},ac[9]={0},bc[9]={0};
     native_image ia={a,1,1,4},ib={b,1,1,4};
-    native_roi m={{0,0,1,1},NULL,NULL,NULL,0,0};
+    native_roi m={.roi={0,0,1,1}};
     native_report r=compare_case("one-pixel-self",NATIVE_REPLACE,ia,ib,&m,1);
     assertion(r.mae==0 && r.pixels==1,"self exact zero");
     b[3]=4;
@@ -91,13 +92,29 @@ static void synthetic(void)
     b[1]=1;
     compare_case("exact-mae-over-limit",NATIVE_REPLACE,ia,ib,NULL,0);
     memset(b,0,sizeof b);
+    ia=(native_image){a,1,1,4}; ib=(native_image){b,1,1,4};
+    m=(native_roi){.roi={0,0,1,1},.hardware_translucent=1};
+    b[0]=2;
+    r=compare_case("hardware-translucent-at-limit",NATIVE_HLINE,ia,ib,&m,1);
+    assertion(r.interior_max==2 && r.interior_mae==.5,"inclusive hardware rounding bound");
+    b[1]=1;
+    compare_case("hardware-translucent-over-limit",NATIVE_HLINE,ia,ib,&m,0);
+    b[1]=0;
+    compare_case("hardware-row-never-relaxes-replace",NATIVE_REPLACE,ia,ib,&m,0);
+    m.hardware_translucent=0;
+    compare_case("opaque-source-retains-frozen-row",NATIVE_HLINE,ia,ib,&m,0);
+    b[0]=3; m.hardware_translucent=1;
+    compare_case("hardware-translucent-max-plus-one",NATIVE_RECT,ia,ib,&m,0);
+    m.hardware_translucent=0;
+    ia=(native_image){a,5,1,20}; ib=(native_image){b,5,1,20};
+    memset(b,0,sizeof b);
     b[0]=4; b[4]=8; b[8]=16; b[12]=64; b[16]=65;
     r=compare_case("strict-percent-thresholds",NATIVE_GRADIENT_LINEAR,ia,ib,NULL,0);
     assertion(r.percent_gt[0]==80 && r.percent_gt[1]==60 &&
         r.percent_gt[2]==40 && r.percent_gt[3]==20,"strict greater-than percentages");
     memset(b,0,sizeof b);
     ia=(native_image){a,3,3,12}; ib=(native_image){b,3,3,12};
-    m=(native_roi){{0,0,3,3},regions,ac,bc,0,0};
+    m=(native_roi){.roi={0,0,3,3},.regions=regions,.reference_coverage=ac,.candidate_coverage=bc};
     a[16+3]=255; b[16+3]=255; ac[4]=255; bc[4]=255;
     b[16]=4;
     r=compare_case("filter-impulse",NATIVE_GRADIENT_LINEAR,ia,ib,&m,1);
@@ -153,6 +170,7 @@ static void fixtures(void)
     double max_mae[NATIVE_CLASS_COUNT]={0},max_filtered[NATIVE_CLASS_COUNT]={0};
     double max_edge[NATIVE_CLASS_COUNT]={0},max_edge_mae[NATIVE_CLASS_COUNT]={0};
     double max_local_filtered[NATIVE_CLASS_COUNT]={0};
+    int hardware[NATIVE_CLASS_COUNT]={0};
     memset(controls,0,sizeof controls);
     for (int c=0;c<NATIVE_CONTROL_COUNT;++c) control_margin[c]=1e300;
     for (int op=0;op<NATIVE_CLASS_COUNT;++op)
@@ -163,6 +181,7 @@ static void fixtures(void)
                         ++failures; fprintf(stderr,"FAIL fixture %s scale=%d opaque=%d variant=%d\n",native_tolerances[op].name,scale,opaque,variant); continue;
                     }
                     native_roi m=fixture.meta;
+                    hardware[op]=m.hardware_translucent && native_hardware_blend_class((native_class)op);
                     m.require_fractional=0;
                     m.candidate_coverage=fixture.coverage;
                     char name[128];
@@ -208,9 +227,11 @@ static void fixtures(void)
     puts("legal class max_interior margin_interior max_interior_mae margin_interior_mae max_frame_mae margin_frame_mae max_filtered margin_filtered max_edge margin_edge max_edge_mae margin_edge_mae max_roi_filtered margin_roi_filtered (worst of 12 variants)");
     for (int op=0;op<NATIVE_CLASS_COUNT;++op) {
         const native_tolerance *t=&native_tolerances[op];
+        double interior=hardware[op] ? native_hardware_translucent.interior_max : t->interior_max;
+        double local_mae=hardware[op] ? native_hardware_translucent.interior_mae : t->interior_mae;
         printf("legal %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",t->name,
-            max_interior[op],t->interior_max-max_interior[op],max_local_mae[op],
-            t->interior_mae<0 ? -1 : t->interior_mae-max_local_mae[op],
+            max_interior[op],interior-max_interior[op],max_local_mae[op],
+            local_mae<0 ? -1 : local_mae-max_local_mae[op],
             max_mae[op],2-max_mae[op],max_filtered[op],1-max_filtered[op],
             max_edge[op],t->edge_max-max_edge[op],max_edge_mae[op],t->edge_mae-max_edge_mae[op],
             max_local_filtered[op],t->filtered_roi<0 ? -1 : t->filtered_roi-max_local_filtered[op]);
@@ -222,6 +243,6 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
     else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
     synthetic(); fixtures();
-    fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen before native output\n",cases,failures);
+    fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen rows, explicit blend provenance\n",cases,failures);
     return failures ? 1 : 0;
 }

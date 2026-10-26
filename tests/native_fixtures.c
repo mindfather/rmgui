@@ -567,6 +567,10 @@ static void metadata(native_fixture *f)
     f->meta.candidate_coverage=NULL;
     f->meta.require_fractional=0;
     f->meta.grayscale=f->op==NATIVE_GLYPH;
+    /* These fixtures declare uniform tint alpha 181, or RECT's 173/197. */
+    f->meta.hardware_translucent=f->op==NATIVE_RECT || f->op==NATIVE_PIXEL ||
+        f->op==NATIVE_HLINE || f->op==NATIVE_VLINE || f->op==NATIVE_OUTLINE ||
+        f->op==NATIVE_ROUNDED || f->op==NATIVE_MASK_FILL;
 }
 
 int native_fixture_build(native_fixture *f,native_class op,int scale,int opaque,int variant)

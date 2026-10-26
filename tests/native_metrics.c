@@ -58,11 +58,12 @@ static int failure(native_report *r, const char *name, double value, double limi
 static int gates(native_class op, const native_roi *m, native_report *r)
 {
     const native_tolerance *t=&native_tolerances[op];
+    int hardware=m->hardware_translucent && native_hardware_blend_class(op);
     r->pass=1; r->failed_metric="none";
     GATE(untouched_max,0);
     GATE(locked_max,1);
-    GATE(interior_max,t->interior_max);
-    GATE(interior_mae,t->interior_mae);
+    GATE(interior_max,hardware ? native_hardware_translucent.interior_max : t->interior_max);
+    GATE(interior_mae,hardware ? native_hardware_translucent.interior_mae : t->interior_mae);
     GATE(edge_max,t->edge_max);
     GATE(edge_mae,t->edge_mae);
     GATE(edge_percent_gt64,t->edge_gt64);
@@ -93,7 +94,7 @@ static int gates(native_class op, const native_roi *m, native_report *r)
 int native_compare(native_class op, native_image a, native_image b,
     const native_roi *meta, native_report *r)
 {
-    native_roi all={{0,0,a.width,a.height},NULL,NULL,NULL,0,0};
+    native_roi all={.roi={0,0,a.width,a.height}};
     const native_roi *m=meta ? meta : &all;
     memset(r,0,sizeof *r);
     r->failed_metric="invalid_input";
