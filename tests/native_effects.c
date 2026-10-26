@@ -192,7 +192,13 @@ static void effect_particle_edges(void)
 {
     native_fixture *f=&effect_fixture;
     if (f->op!=NATIVE_PARTICLES) return;
-    int width=f->reference.width,height=f->reference.height;
+    int s=f->scale,width=f->reference.width,height=f->reference.height;
+    int64_t back_x=((int64_t)73*s*Q*137+500)/1000;
+    int64_t back_y=((int64_t)37*s*Q*137+500)/1000;
+    double x0=30*s+.5,y0=27*s+.5;
+    double x1=floor((double)((int64_t)30*s*Q-back_x)/Q)+.5;
+    double y1=floor((double)((int64_t)27*s*Q-back_y)/Q)+.5;
+    double dx=x1-x0,dy=y1-y0,den=dx*dx+dy*dy;
     rmgui_rect_t clip=fixture_clip(f,-1);
     native_rect roi=f->meta.roi;
     rmgui_rect_t expanded=rmgui_rect_intersect(clip,
@@ -200,13 +206,11 @@ static void effect_particle_edges(void)
     f->meta.roi=(native_rect){expanded.x,expanded.y,expanded.w,expanded.h};
     for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
         if (!contains(clip,x,y)) continue;
-        int occupied=f->coverage[y*width+x]!=0,edge=0;
-        for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx) {
-            int nx=x+dx,ny=y+dy;
-            if (contains(clip,nx,ny) && nx>=0 && ny>=0 && nx<width && ny<height &&
-                (f->coverage[ny*width+nx]!=0)!=occupied) edge=1;
-        }
-        if (edge) f->regions[y*width+x]|=NATIVE_REGION_EDGE;
+        double position=den>0 ? ((x+.5-x0)*dx+(y+.5-y0)*dy)/den : 0;
+        if (position<0) position=0;
+        if (position>1) position=1;
+        if (hypot(x+.5-x0-dx*position,y+.5-y0-dy*position)<=1.5)
+            f->regions[y*width+x]|=NATIVE_REGION_EDGE;
     }
 }
 
@@ -416,12 +420,12 @@ static void effect_blur_paint(rmgui_target_t *target,int fault)
         .shape_rect=roi,.sigma=effect_sigma,.tint={255,255,255,255}};
     if (fault==NATIVE_OMIT_APRON) desc.clip=rmgui_rect_intersect(clip,ink);
     if (f->op==NATIVE_BACKDROP_BLUR) {
-        rmgui_fb_fill_rect_to(target,roi,(rmgui_color_t){17,43,139,255});
+        rmgui_fb_fill_rect_to(target,rmgui_rect_intersect(roi,clip),(rmgui_color_t){17,43,139,255});
         if (fault!=NATIVE_WRONG_EPOCH)
-            rmgui_fb_fill_rect_to(target,ink,(rmgui_color_t){251,193,19,255});
+            rmgui_fb_fill_rect_to(target,rmgui_rect_intersect(ink,clip),(rmgui_color_t){251,193,19,255});
         CHECK(rmgui_backdrop_blur_to(target,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
         if (fault==NATIVE_WRONG_EPOCH)
-            rmgui_fb_fill_rect_to(target,ink,(rmgui_color_t){251,193,19,255});
+            rmgui_fb_fill_rect_to(target,rmgui_rect_intersect(ink,clip),(rmgui_color_t){251,193,19,255});
     } else {
         rmgui_composite_source_t source_desc={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
         rmgui_target_t child; rmgui_fb_t fb={f->reference.width,f->reference.height,effect_child_pixels[0]};
