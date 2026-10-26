@@ -1,10 +1,37 @@
 @block native_blur_distance
-float blur_distance(vec2 p,vec4 rect,vec4 radii) {
+vec4 blur_geometry(vec2 p,vec4 rect,vec4 radii) {
     vec2 local=p-rect.xy,half_size=rect.zw*0.5;
     float radius=local.y<half_size.y ? (local.x<half_size.x ? radii.x : radii.y) :
         (local.x<half_size.x ? radii.w : radii.z);
     vec2 q=abs(local-half_size)-half_size+vec2(radius);
-    return length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-radius;
+    float distance=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-radius;
+    return vec4(q,radius,distance);
+}
+float blur_distance(vec2 p,vec4 rect,vec4 radii) {
+    return blur_geometry(p,rect,radii).w;
+}
+uvec2 blur_square(uint value) {
+    uint lo=value&65535u,hi=value>>16u,cross=lo*hi,base=lo*lo;
+    uint sum=base+((cross&32767u)<<17u);
+    return uvec2(sum,hi*hi+(cross>>15u)+uint(sum<base));
+}
+bool blur_frame_inside(vec2 p,vec4 rect,float corner_radius) {
+    ivec2 local=ivec2(floor(p)-rect.xy),extent=ivec2(rect.zw);
+    if (any(lessThan(local,ivec2(0))) || any(greaterThanEqual(local,extent))) return false;
+    int radius=int(corner_radius);
+    int edge=min(local.y,extent.y-1-local.y),near_x=min(local.x,extent.x-1-local.x);
+    if (edge>=radius || near_x>=radius) return true;
+    // Integer row ownership: (radius-near_x)^2+(radius-edge)^2 <= radius^2.
+    // Two uint words preserve the boundary without GLSL330 64-bit arithmetic.
+    uvec2 x=blur_square(uint(radius-near_x)),y=blur_square(uint(radius-edge));
+    uint sum=x.x+y.x;
+    uvec2 squared=uvec2(sum,x.y+y.y+uint(sum<x.x)),limit=blur_square(uint(radius));
+    return squared.y<limit.y || (squared.y==limit.y && squared.x<=limit.x);
+}
+float blur_falloff(float distance,float support) {
+    if (distance<=0.0 || distance>=support) return 0.0;
+    float t=distance/support;
+    return (1.0-t)*(1.0-t)*(1.0+2.0*t);
 }
 @end
 
@@ -142,7 +169,8 @@ void main() {
         if (any(lessThan(pixel,vec2(-0.5))) || any(greaterThan(pixel,source_rect.zw+vec2(0.5)))) discard;
     } else if (kind==2u) pixel=source_rect.xy+floor(floor(local)*source_rect.zw/destination_rect.zw)+vec2(0.5);
     vec4 color;
-    if (affine && settings.w<0.0) color=surface_fetch(floor(pixel)+vec2(0.5),true);
+    if (kind==6u || kind==7u) color=vec4(1.0);
+    else if (affine && settings.w<0.0) color=surface_fetch(floor(pixel)+vec2(0.5),true);
     else if (affine) color=surface_bilinear(pixel,true);
     else if (settings.z>0.0 && kind!=2u) color=surface_bilinear(pixel,false);
     else color=surface_fetch(pixel,false);
@@ -153,18 +181,26 @@ void main() {
         float width=max(length(vec2(dFdx(distance),dFdy(distance))),0.0001);
         coverage=clamp(0.5-distance/width,0.0,1.0);
         if (abs(settings.w)>1.5) {
-            vec2 mask_uv=(device_position-mapping_y.xy)*mask_extent.zw/mapping_y.zw/mask_extent.xy;
+            vec2 mask_pixel=floor((floor(device_position)-mapping_y.xy)*mask_extent.zw/mapping_y.zw)+vec2(0.5);
+            vec2 mask_uv=mask_pixel/mask_extent.xy;
             if (settings.y>0.0) mask_uv.y=1.0-mask_uv.y;
             coverage*=textureLod(sampler2D(surface_mask,mask_sampler),mask_uv,0.0).r;
         }
     } else if (kind==3u) {
         float distance=blur_distance(shape_point,vec4(0.0,0.0,vec2(attributes.yz)),vec4(mapping_y.w));
         if (distance<=0.0) discard;
-    } else if (kind==4u || kind==5u) {
-        float distance=blur_distance(device_position,mapping_x,mapping_y);
-        if (kind==4u && distance<=0.0) discard;
-        color=vec4(min(color.a*2.0,1.0));
-        if (kind==5u && distance<=0.0) color=vec4(1.0);
+    } else if (kind==4u || kind==5u || kind==6u || kind==7u) {
+        vec4 geometry=blur_geometry(device_position,mapping_x,mapping_y);
+        bool frame=kind==5u || kind==7u;
+        bool filled=frame && blur_frame_inside(device_position,mapping_x,mapping_y.x);
+        if (filled) color=vec4(1.0);
+        else if (geometry.w<=0.0) color=vec4(0.0);
+        else {
+            float support=float(attributes.y);
+            bool curved=geometry.z<2.0*support && geometry.x>-2.0*support && geometry.y>-2.0*support;
+            float alpha=kind>=6u || curved ? blur_falloff(geometry.w,support) : min(color.a*2.0,1.0);
+            color=vec4(alpha);
+        }
     }
     float opacity=affine ? mapping_x.w : 1.0;
     frag_color=vec4(color.rgb*tint.rgb*tint.a,color.a*tint.a)*(coverage*opacity);

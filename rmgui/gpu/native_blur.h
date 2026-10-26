@@ -15,10 +15,12 @@ enum { RMGUI_NATIVE_BLUR_EXACT, RMGUI_NATIVE_BLUR_CONVERT, RMGUI_NATIVE_BLUR_RED
  * p1=(m10,m11,ty,radius), uv=local source bounds. HOLLOW additionally uses
  * resource/parameter as silhouette width/height, with local origin zero.
  * MASKED uses p0=rounded rect,p1=A8 mapping,resource=radius.
- * LEGACY_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii. */
+ * LEGACY_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii.
+ * DISTANCE_GLOW/FRAME share those fields and resource=falloff support px. */
 enum { RMGUI_NATIVE_SURFACE_PLAIN, RMGUI_NATIVE_SURFACE_AFFINE,
     RMGUI_NATIVE_SURFACE_MASKED, RMGUI_NATIVE_SURFACE_HOLLOW,
-    RMGUI_NATIVE_SURFACE_LEGACY_GLOW, RMGUI_NATIVE_SURFACE_LEGACY_FRAME };
+    RMGUI_NATIVE_SURFACE_LEGACY_GLOW, RMGUI_NATIVE_SURFACE_LEGACY_FRAME,
+    RMGUI_NATIVE_SURFACE_DISTANCE_GLOW, RMGUI_NATIVE_SURFACE_DISTANCE_FRAME };
 
 /* Parent-owned create-time state and bounded surface/snapshot reservations. */
 void **rmgui__native_effect_state(rmgui_native_t *,unsigned);
@@ -32,8 +34,13 @@ rmgui_replay_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *,
  * all source bytes; conversion produces encoded premultiplied RGBA. */
 rmgui_replay_result_t rmgui__native_blur_copy(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,rmgui__gpu_slot_id,int,int,int);
+/* Count variance-composing true-paired stages at working sigma in [0,4].
+ * Zero returns zero; positive sigma returns ceil((sigma/(8/3))^2), increased
+ * only if float-rounded stage support would exceed eight texels per side. */
+unsigned rmgui__native_blur_stage_count(float working_sigma);
 /* Blur a source ROI with explicit ROI-edge clamp. Result has the ROI's extent.
- * Finite sigma in [0,16384], support ceil(3*sigma), fixed nine-fetch axes;
+ * Finite sigma in [0,16384], support ceil(3*sigma), at most nine fetches
+ * per stage axis; all variance-composing stages are capacity-accounted;
  * zero sigma is an exact byte copy. No GPU work or allocation occurs here. */
 rmgui_replay_result_t rmgui__native_blur_source(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,float,rmgui__gpu_slot_id *);
