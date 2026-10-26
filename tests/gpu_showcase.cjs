@@ -11,8 +11,8 @@ const [site, chromium, header, toleranceHeader, mode] = process.argv.slice(2);
 assert(mode === undefined || mode === '--pool-first-entry',
   'usage: gpu_showcase.cjs site chromium header toleranceHeader [--pool-first-entry]');
 // Strict globe interiors exclude only CPU owning-triangle edges within one
-// reported SUBPIXEL_BITS grid unit whose primitive ownership changes after
-// reference geometry snapping. The test-only helper never sees GPU pixels.
+// reported SUBPIXEL_BITS grid unit whose primitive ownership or CPU shade
+// changes after snapping. The test-only helper never sees GPU pixels.
 // Exclusions must be <=2% of reference-flat candidates, remain in max/MAE/
 // silhouette checks, and the unchanged 0.1 interior limit must reject omission.
 // One run directory holds all scratch: logs, failure receipts, selected

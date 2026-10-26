@@ -13,7 +13,7 @@
 #include "../rmgui/mesh/mesh_paint.c"
 
 static int reference_owners(paint_context_t *context, float *depths, int *owners,
-                            unsigned char *near, float grid, int snap)
+                            rmgui_color_t *colors, unsigned char *near, float grid, int snap)
 {
     size_t count = (size_t)context->width * (size_t)context->height;
     for (size_t i = 0; i < count; ++i) { depths[i] = INFINITY; owners[i] = -1; }
@@ -55,6 +55,13 @@ static int reference_owners(paint_context_t *context, float *depths, int *owners
                     }
                     size_t pixel = (size_t)y * (size_t)context->width + (size_t)x;
                     if (inside && depth > 0 && depth < depths[pixel]) {
+                        float weights[3], normal[3], color[4];
+                        for (int i = 0; i < 3; ++i)
+                            weights[i] = edges[i] * triangle.inverse_area;
+                        if (!paint_shade(context, paint_material(context, draw->primitive),
+                            &triangle, weights, 0, normal, color)) return -1;
+                        colors[pixel] = (rmgui_color_t){
+                            paint_encode(color[0]), paint_encode(color[1]), paint_encode(color[2]), 255};
                         depths[pixel] = depth;
                         owners[pixel] = draw->primitive;
                         if (near) near[pixel] = (unsigned char)boundary;
@@ -66,8 +73,8 @@ static int reference_owners(paint_context_t *context, float *depths, int *owners
 }
 
 /* Write one byte per insertion pixel, marking only reference owning-triangle
- * edges within one reported raster-grid unit whose owning primitive changes
- * after grid snapping. GPU colors never enter this calculation. Single-sample
+ * edges within one reported raster-grid unit whose source primitive or reference
+ * shade changes after snapping. GPU colors never enter this calculation. Single-sample
  * meshes and 4..16 subpixel bits only; return 0, or -1 on refusal/allocation. */
 int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bits)
 {
@@ -75,16 +82,19 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
     paint_context_t context = {0};
     float *depths = NULL;
     int *owners = NULL;
+    rmgui_color_t *colors = NULL;
     if (rmgui_showcase_mesh_item(index, &item) != 0 || !out || bits < 4 || bits > 16 ||
         item.style.supersample != 1 || item.rect.w <= 0 || item.rect.h <= 0 ||
         (size_t)item.rect.w * (size_t)item.rect.h > capacity)
         return -1;
     size_t count = (size_t)item.rect.w * (size_t)item.rect.h;
-    if (count > SIZE_MAX / (2 * sizeof *owners) || count > SIZE_MAX / sizeof *depths)
+    if (count > SIZE_MAX / (2 * sizeof *owners) || count > SIZE_MAX / sizeof *depths ||
+        count > SIZE_MAX / (2 * sizeof *colors))
         return -1;
     depths = malloc(count * sizeof *depths);
     owners = malloc(count * 2 * sizeof *owners);
-    if (!depths || !owners) goto fail;
+    colors = calloc(count * 2, sizeof *colors);
+    if (!depths || !owners || !colors) goto fail;
     rmgui_mesh_render_model_t model = rmgui_mesh_render_large(item.instance->model);
     rmgui_mesh_render_instance_t pose = {
         .world = item.instance->world, .uv_offset = item.instance->uv_offset,
@@ -95,15 +105,20 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
     context.width = item.rect.w; context.height = item.rect.h;
     if (!paint_camera_setup(&context) || paint_model_valid(&context) != RMGUI_MESH_OK ||
         !paint_collect_draws(&context)) goto fail;
+    for (int i = 0; i < 256; ++i) context.srgb[i] = paint_decode((uint8_t)i);
     memset(out, 0, count);
     float grid = 1.0f / (float)(1u << bits);
-    if (reference_owners(&context, depths, owners, out, grid, 0) != 0 ||
-        reference_owners(&context, depths, owners + count, NULL, grid, 1) != 0) goto fail;
-    for (size_t i = 0; i < count; ++i)
-        out[i] = (unsigned char)(out[i] && owners[i] >= 0 && owners[i] != owners[count + i]);
-    free(owners); free(depths);
+    if (reference_owners(&context, depths, owners, colors, out, grid, 0) != 0 ||
+        reference_owners(&context, depths, owners + count, colors + count, NULL, grid, 1) != 0) goto fail;
+    for (size_t i = 0; i < count; ++i) {
+        const rmgui_color_t a = colors[i], b = colors[count + i];
+        int changed = owners[i] != owners[count + i] ||
+            abs((int)a.r - b.r) > 2 || abs((int)a.g - b.g) > 2 || abs((int)a.b - b.b) > 2;
+        out[i] = (unsigned char)(out[i] && owners[i] >= 0 && changed);
+    }
+    free(colors); free(owners); free(depths);
     return 0;
 fail:
-    free(owners); free(depths);
+    free(colors); free(owners); free(depths);
     return -1;
 }
