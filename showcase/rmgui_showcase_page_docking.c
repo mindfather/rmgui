@@ -266,9 +266,8 @@ static int window_insets(int *border, int *content_top)
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0)
         return -1;
-    floor = SHOW(rmgui_window_frame_measure)(&rs, 0, (rmgui_size_t){1, 1},
-                                             FRAME_FLAGS_STANDARD);
-    if (SHOW(rmgui_window_frame_arrange)(
+    floor = showcase_window_measure(&rs, 0, (rmgui_size_t){1, 1}, FRAME_FLAGS_STANDARD);
+    if (showcase_window_arrange(
             &rs, (rmgui_rect_t){0, 0, floor.w, floor.h}, 0,
             FRAME_FLAGS_STANDARD, 0, &w) != 0)
         return -1;
@@ -337,8 +336,7 @@ static int bare_chrome(const rmgui_style_resolved_t *rs, rmgui_rect_t outer,
     static const rmgui_rect_t none = {0, 0, 0, 0};
     int border, inside, band;
 
-    if (SHOW(rmgui_window_frame_arrange)(rs, outer, 0, FRAME_FLAGS_STANDARD, 0,
-                                         w) != 0)
+    if (showcase_window_arrange(rs, outer, 0, FRAME_FLAGS_STANDARD, 0, w) != 0)
         return -1;
     border = w->content.x - w->frame.x;
     inside = outer.h - 2 * border;
@@ -374,8 +372,7 @@ static int group_chrome(const rmgui_dock_node_t *grp, rmgui_style_resolved_t *rs
     if (grp->count > 1)
         return bare_chrome(rs, outer, w);
     tw = text_w(PANEL[p].title, body_px());
-    if (SHOW(rmgui_window_frame_arrange)(rs, outer, tw, FRAME_FLAGS_BARE, 0,
-                                         w) != 0)
+    if (showcase_window_arrange(rs, outer, tw, FRAME_FLAGS_BARE, 0, w) != 0)
         return -1;
     return 0;
 }
@@ -1271,6 +1268,12 @@ static void paint_strip(rmgui_target_t *target, int prepare, const rmgui_dock_no
     if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &shelf) != 0)
         return;
     fill(target, prepare, band, clip, opaque(shelf.background));
+    if (showcase_tabs_segmented(&shelf)) {
+        rmgui_rect_t first = tab_rect(grp, band, 0);
+        rmgui_rect_t last = tab_rect(grp, band, grp->count - 1);
+        rmgui_rect_t bar = {first.x, first.y, last.x + last.w - first.x, first.h};
+        showcase_rmgui_tab_paint_shelf(target, prepare, &shelf, bar, clip, selected);
+    }
     for (i = 0; i < grp->count; ++i) {
         rmgui_rect_t tab = tab_rect(grp, band, i);
         int p = panel_index(grp->ids[i]);
@@ -1291,10 +1294,13 @@ static void paint_strip(rmgui_target_t *target, int prepare, const rmgui_dock_no
             selected = tab;
         }
         if (resolve(RMGUI_STYLE_CLASS_TAB, state, &rs) == 0)
-            ((void)SHOW(rmgui_tab_paint), showcase_rmgui_tab_paint)(target, prepare, &g.font, &rs, tab, clip,
-                                  PANEL[p].title);
+            showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, tab, clip,
+                PANEL[p].title, grp->count == 1 ? RMGUI_TAB_SEGMENT_SINGLE :
+                i == 0 ? RMGUI_TAB_SEGMENT_FIRST : i + 1 == grp->count ?
+                RMGUI_TAB_SEGMENT_LAST : RMGUI_TAB_SEGMENT_MIDDLE);
     }
-    ((void)SHOW(rmgui_tab_paint_shelf), showcase_rmgui_tab_paint_shelf)(target, prepare, &shelf, band, clip, selected);
+    if (!showcase_tabs_segmented(&shelf))
+        ((void)SHOW(rmgui_tab_paint_shelf), showcase_rmgui_tab_paint_shelf)(target, prepare, &shelf, band, clip, selected);
 }
 
 /* One group: its WINDOW frame (a singleton's title, else no title row),

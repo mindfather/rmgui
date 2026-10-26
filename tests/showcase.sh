@@ -1117,9 +1117,9 @@ rm -f "$out"/flash-*.raw
 # Every built-in colour scheme, picked from the Settings window's INTERFACE
 # tab on the DROPDOWN page (after `--scheme` has applied the last one): each
 # receipt names it, every specimen still paints the colour the
-# recoloured declaration assigns, and the sheet's background differs between
-# every two schemes. Editing a SHARED palette token reports a modified
-# scheme; editing a literal template role does not.
+# recoloured declaration assigns, and each sheet background equals that
+# scheme's exact BACKGROUND role. Editing a SHARED palette token reports a
+# modified scheme; editing a literal template role does not.
 f=$out/x-scheme.txt
 schemes=$(enum_members RMGUI_STYLE_SCHEME_DEFAULT | grep -v '_COUNT$')
 scheme_count=$(printf '%s\n' "$schemes" | wc -l | tr -d ' ')
@@ -1190,47 +1190,18 @@ if $runner --scheme no-such-scheme > "$out/scheme-unknown.txt" 2>&1; then
     fail "x-scheme: --scheme accepted a name no scheme has"
 fi
 
-# Global skins preserve outer/content/layout geometry and the selected palette.
-# Experience/Lion caption positions follow their arrangement presets, validated
-# independently by test-skin_arrange --geometry before this comparison.
+# Global skins retain declared content roles. Period geometry is intentional;
+# same-skin round trips must preserve every published rectangle exactly.
 # The status band is excluded from raster equality, not from geometry checks.
 skin_geometry() {
-    awk -v n="$2" -v paired="${3-0}" -v skin="${4-}" '
+    awk -v n="$2" '
         /^rmgui-showcase: target=/ { ++r }
         r == n && $2 == "LAYOUT" { print; next }
         r == n && ($2 == "SPEC" || $2 == "HOT" || $2 == "SETTINGS") {
-            caption = paired && $2 == "HOT" &&
-                $0 ~ / hotspot=desk-(close|minimize|maximize|restore)-/
-            caption = caption || (paired && $2 == "HOT" &&
-                $0 ~ / hotspot=(window-close|window-minimize|settings-close|settings-minimize) /)
-            corner = paired && $2 == "HOT" && $0 ~ / hotspot=settings-part / &&
-                $0 ~ / label="RESIZE_(LT|RT)"/
-            thumb_x = skin == "lion" && $2 == "HOT" && $0 ~ / hotspot=scroll-thumb-x /
-            thumb_y = skin == "lion" && $2 == "HOT" && $0 ~ / hotspot=(scroll-thumb-y|doc-thumb) /
             printf "%s", $2
             for (i = 3; i <= NF; ++i)
-                if ($i ~ /^(hotspot|page|vocabulary|rect|content|boxed|center|frame|min|surface|layer|open|minimized|rows)=/) {
-                    if ((thumb_x || thumb_y) && $i ~ /^rect=/) {
-                        split(substr($i, 6), v, ",")
-                        if (thumb_x) printf " rect=%s,%s,paired-lane,%s", v[1], v[2], v[4]
-                        else printf " rect=%s,%s,%s,paired-lane", v[1], v[2], v[3]
-                    } else if ((thumb_x || thumb_y) && $i ~ /^center=/) {
-                        split(substr($i, 8), v, ",")
-                        if (thumb_x) printf " center=paired-lane,%s", v[2]
-                        else printf " center=%s,paired-lane", v[1]
-                    } else if (corner && $i ~ /^rect=/) {
-                        split(substr($i, 6), v, ",")
-                        printf " rect=%s,%s,paired-probe,paired-probe", v[1], v[2]
-                    } else if (corner && $i ~ /^center=/) {
-                        printf " center=paired-probe"
-                    } else if (caption && $i ~ /^rect=/) {
-                        split(substr($i, 6), v, ",")
-                        printf " rect=paired-x,%s,%s,%s", v[2], v[3], v[4]
-                    } else if (caption && $i ~ /^center=/) {
-                        split(substr($i, 8), v, ",")
-                        printf " center=paired-x,%s", v[2]
-                    } else printf " %s", $i
-                }
+                if ($i ~ /^(hotspot|page|vocabulary|rect|content|boxed|center|frame|min|surface|layer|open|minimized|rows)=/)
+                    printf " %s", $i
             print ""
         }' "$1"
 }
@@ -1257,10 +1228,10 @@ receipt_has "$out/x-global-skin-none.txt" 1 \
 
 for skin in $global_skins; do
     f=$out/x-global-skin-$skin.txt
-    show "x-global-skin-$skin" --page "$skin_page" --scheme gruvbox-dark \
-        --skin "$skin" --leave --advance 2000 --receipt --sheet "$out/global-skin-a.raw" \
+    show "x-global-skin-$skin" --page "$skin_page" \
+        --skin "$skin" --scheme gruvbox-dark --leave --advance 2000 --receipt --sheet "$out/global-skin-a.raw" \
         --skin none --receipt --sheet "$out/global-skin-b.raw" \
-        --skin "$skin" --receipt --sheet "$out/global-skin-c.raw" \
+        --skin "$skin" --scheme gruvbox-dark --receipt --sheet "$out/global-skin-c.raw" \
         --export --export-text "$out/global-skin-$skin.kdl" \
         --style "$out/global-skin-$skin.kdl" --receipt --sheet "$out/global-skin-d.raw" \
         --reset --receipt --sheet "$out/global-skin-e.raw" ||
@@ -1313,24 +1284,33 @@ for skin in $global_skins; do
         fail "global skins: fresh $skin import changed its exported pixels"
 
     for scheme in default gruvbox-dark solarized-light catppuccin-latte; do
+        # A changed skin applies its preference once; selecting it again must
+        # preserve a later explicit scheme. The two final states are identical.
+        preferred=$scheme
+        case "$skin" in lion) preferred=aqua;; experience) preferred=aero;; esac
         show x-global-skin-order-a --page "$skin_page" --skin "$skin" --scheme "$scheme" \
-            --leave --advance 2000 --receipt --sheet "$out/global-skin-a.raw" &&
+            --skin "$skin" --leave --advance 2000 --receipt --sheet "$out/global-skin-a.raw" &&
             show x-global-skin-order-b --page "$skin_page" --scheme "$scheme" --skin "$skin" \
-                --leave --advance 2000 --receipt --sheet "$out/global-skin-b.raw" ||
-            fail "global skins: $skin/$scheme commute paths did not run"
-        for order in a b; do
-            receipt_has "$out/x-global-skin-order-$order.txt" 1 \
+                --receipt --scheme "$scheme" --skin "$skin" --leave --advance 2000 \
+                --receipt --sheet "$out/global-skin-b.raw" ||
+            fail "global skins: $skin/$scheme ordered selection did not run"
+        receipt_has "$out/x-global-skin-order-a.txt" 1 \
+            "^rmgui-showcase: STYLE scheme=$scheme modified=0 skin=$skin\$" &&
+            receipt_has "$out/x-global-skin-order-b.txt" 1 \
+                "^rmgui-showcase: STYLE scheme=$preferred modified=0 skin=$skin\$" &&
+            receipt_has "$out/x-global-skin-order-b.txt" 2 \
                 "^rmgui-showcase: STYLE scheme=$scheme modified=0 skin=$skin\$" ||
-                fail "global skins: $skin/$scheme order $order lost the palette or skin"
-            skin_raster "$out/global-skin-$order.raw" "$out/global-skin-$order.pixels"
-            skin_geometry "$out/x-global-skin-order-$order.txt" 1 > "$out/global-skin-$order.geometry"
-        done
+            fail "global skins: $skin preference or later scheme persistence disagrees"
+        skin_raster "$out/global-skin-a.raw" "$out/global-skin-a.pixels"
+        skin_raster "$out/global-skin-b.raw" "$out/global-skin-b.pixels"
+        skin_geometry "$out/x-global-skin-order-a.txt" 1 > "$out/global-skin-a.geometry"
+        skin_geometry "$out/x-global-skin-order-b.txt" 2 > "$out/global-skin-b.geometry"
         cmp -s "$out/global-skin-a.pixels" "$out/global-skin-b.pixels" &&
             cmp -s "$out/global-skin-a.geometry" "$out/global-skin-b.geometry" ||
-            fail "global skins: selecting $skin and $scheme did not commute"
+            fail "global skins: $skin/$scheme ordered selection changed equivalent output"
         show x-global-skin-roundtrip --page "$skin_page" --scheme "$scheme" --skin none \
             --leave --advance 2000 --receipt --sheet "$out/global-skin-baseline.raw" \
-            --skin "$skin" --receipt --sheet "$out/global-skin-before.raw" \
+            --skin "$skin" --scheme "$scheme" --receipt --sheet "$out/global-skin-before.raw" \
             --export --export-text "$out/global-skin-roundtrip.kdl" \
             --style "$out/global-skin-roundtrip.kdl" --receipt --sheet "$out/global-skin-import.raw" \
             --reset --receipt --sheet "$out/global-skin-reset.raw" ||
@@ -1362,18 +1342,22 @@ for skin in $global_skins; do
     # across every page, including LAYOUT and TASKBAR.
     page=0
     while [ "$page" -lt "$pages" ]; do
-        show x-global-skin-geometry --page "$page" --receipt --skin "$skin" --receipt \
-            --skin none --click settings --click interface-tab --leave --receipt \
-            --skin "$skin" --receipt ||
+        case "$skin" in
+        experience|lion)
+            show x-global-skin-geometry --page "$page" --skin "$skin" --receipt \
+                --skin none --skin "$skin" --receipt \
+                --click settings --click interface-tab --leave --receipt \
+                --skin none --skin "$skin" --receipt ;;
+        *)
+            show x-global-skin-geometry --page "$page" --receipt --skin "$skin" --receipt \
+                --skin none --click settings --click interface-tab --leave --receipt \
+                --skin "$skin" --receipt ;;
+        esac ||
             fail "global skins: $skin geometry on page $page did not run"
-        paired=0
-        case "$skin:$page" in
-            experience:*|lion:*) paired=1;;
-        esac
         for pair in '1 2' '3 4'; do
             set -- $pair
-            skin_geometry "$out/x-global-skin-geometry.txt" "$1" "$paired" "$skin" > "$out/global-skin-a.geometry"
-            skin_geometry "$out/x-global-skin-geometry.txt" "$2" "$paired" "$skin" > "$out/global-skin-b.geometry"
+            skin_geometry "$out/x-global-skin-geometry.txt" "$1" > "$out/global-skin-a.geometry"
+            skin_geometry "$out/x-global-skin-geometry.txt" "$2" > "$out/global-skin-b.geometry"
             cmp -s "$out/global-skin-a.geometry" "$out/global-skin-b.geometry" ||
                 fail "global skins: $skin moved page $page or Settings geometry ($pair)"
         done
@@ -1382,8 +1366,8 @@ for skin in $global_skins; do
         page=$((page + 1))
     done
 
-    # A skin switch must not discard an existing shared-token edit.
-    show x-global-skin-edit --page 1 --scheme gruvbox-dark --click settings \
+    # Same-skin selection and none preserve edits made after skin selection.
+    show x-global-skin-edit --page 1 --skin "$skin" --scheme gruvbox-dark --click settings \
         --click group-tab:0 --var "$color_var,0,254" --receipt \
         --skin "$skin" --receipt --skin none --receipt ||
         fail "global skins: $skin token-edit preservation did not run"
@@ -1411,7 +1395,8 @@ set -- --page "$skin_page" --scheme gruvbox-dark --click settings \
     --receipt --sheet "$out/global-skin-a.raw"
 n=1
 for skin in $global_skins; do
-    set -- "$@" --click skin --click "skin-option:$n" --leave --advance 2000 --receipt
+    set -- "$@" --click skin --click "skin-option:$n" --leave --advance 2000 --receipt \
+        --scheme gruvbox-dark
     n=$((n + 1))
 done
 set -- "$@" --click skin --click skin-option:0 --leave --advance 2000 --receipt \
@@ -1419,7 +1404,9 @@ set -- "$@" --click skin --click skin-option:0 --leave --advance 2000 --receipt 
 show x-global-skin-choice "$@" || fail "global skins: Settings pointer choice did not run"
 n=2
 for skin in $global_skins; do
-    receipt_has "$f" "$n" "^rmgui-showcase: STYLE scheme=gruvbox-dark modified=0 skin=$skin\$" ||
+    preferred=gruvbox-dark
+    case "$skin" in lion) preferred=aqua;; experience) preferred=aero;; esac
+    receipt_has "$f" "$n" "^rmgui-showcase: STYLE scheme=$preferred modified=0 skin=$skin\$" ||
         fail "global skins: Settings option $((n - 1)) did not select $skin"
     n=$((n + 1))
 done
@@ -1435,7 +1422,7 @@ if $runner --skin no-such-skin > "$out/global-skin-unknown.txt" 2>&1; then
 fi
 # Page-local comparison bindings must ignore the host skin on both sides.
 show x-global-skin-exhibit --page "$(page_of SKINS)" --receipt \
-    --sheet "$out/global-skin-a.raw" --skin experience --receipt \
+    --sheet "$out/global-skin-a.raw" --skin experience --scheme default --receipt \
     --sheet "$out/global-skin-b.raw" ||
     fail "global skins: the page-local comparison did not render"
 samples=$(awk '
@@ -1452,6 +1439,54 @@ for sample in $samples; do
     count=$((count + 1))
 done
 [ "$count" = 4 ] || fail "global skins: missing page-local comparison samples"
+
+# The segment painter and its four explicit positions are part of the same
+# public-surface census, exercised on the standalone and joined TAB specimens.
+show x-tab-segments --page "$(page_of TAB)" --skin lion --leave --receipt ||
+    fail "tab segments: the single and joined specimens did not render"
+for symbol in rmgui_tab_paint_segment_to RMGUI_TAB_SEGMENT_SINGLE \
+    RMGUI_TAB_SEGMENT_FIRST RMGUI_TAB_SEGMENT_MIDDLE RMGUI_TAB_SEGMENT_LAST; do
+    grep -q "^rmgui-showcase: EXHIBIT name=$symbol pages=" "$out/x-tab-segments.txt" ||
+        fail "tab segments: $symbol was not exhibited"
+done
+
+# WINDOW's explicit demo must never leak into TASKBAR or Settings geometry.
+for skin in lion experience; do
+    demo=desk-lion
+    [ "$skin" != lion ] || demo=desk-experience
+    show "x-caption-isolation-$skin" --page "$(page_of WINDOW)" --skin "$skin" \
+        --click "$demo" --receipt --page "$(page_of TASKBAR)" --receipt \
+        --click settings --receipt ||
+        fail "caption isolation: $skin sequence did not run"
+    awk -v skin="$skin" '
+        function value(key, i) {
+            for (i = 3; i <= NF; ++i)
+                if (index($i, key "=") == 1) return substr($i, length(key) + 2)
+            return ""
+        }
+        function caption(frame, close, tiger, f, c) {
+            split(frame, f, ","); split(close, c, ",")
+            return tiger ? c[1] == f[1] + 7 && c[2] == f[2] + 5 &&
+                c[3] == 14 && c[4] == 14 :
+                c[1] == f[1] + f[3] - 6 - 42 && c[2] == f[2] &&
+                c[3] == 42 && c[4] == 18
+        }
+        /^rmgui-showcase: target=/ { ++r }
+        $2 == "DESK" && ((r == 1 && value("window") == "notes") ||
+                         (r == 2 && value("window") == "volume")) {
+            tiger = r == 1 ? skin != "lion" : skin == "lion"
+            if (!caption(value("frame"), value("close"), tiger)) { print; bad = 1 }
+            ++seen
+        }
+        r == 3 && $2 == "SETTINGS" { settings = value("frame") }
+        r == 3 && $2 == "HOT" && value("hotspot") == "settings-close" {
+            close = value("rect"); ++settings_seen
+        }
+        END { exit bad || seen != 2 || settings_seen != 1 ||
+            !caption(settings, close, skin == "lion") ? 1 : 0 }
+    ' "$out/x-caption-isolation-$skin.txt" ||
+        fail "caption isolation: $skin used stale demo or square caption geometry"
+done
 rm -f "$out"/global-skin*.raw "$out"/global-skin*.pixels "$out"/global-skin*.geometry
 
 # x-token-link: typing a SHARED token's name into a role row's value entry

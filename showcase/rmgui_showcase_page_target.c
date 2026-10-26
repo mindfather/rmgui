@@ -307,7 +307,7 @@ static int users_window(rmgui_rect_t r, rmgui_window_frame_window_t *w)
     rmgui_style_resolved_t rs;
     int tw = title_w("Users");
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
-        SHOW(rmgui_window_frame_arrange)(&rs, r, tw, FRAME_FLAGS_BARE, 0, w) != 0)
+        showcase_window_arrange(&rs, r, tw, FRAME_FLAGS_BARE, 0, w) != 0)
         return -1;
     return 0;
 }
@@ -499,11 +499,10 @@ static int chrome(const char *title, int pads[4], rmgui_style_resolved_t *rs)
 
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, rs) != 0)
         return -1;
-    floor = SHOW(rmgui_window_frame_measure)(rs, title_w(title), (rmgui_size_t){1, 1},
-                                             FRAME_FLAGS_STANDARD);
+    floor = showcase_window_measure(rs, title_w(title), (rmgui_size_t){1, 1},
+                                    FRAME_FLAGS_STANDARD);
     frame = (rmgui_rect_t){0, 0, floor.w, floor.h};
-    if (rmgui_window_frame_arrange(rs, frame, title_w(title), FRAME_FLAGS_STANDARD, 0,
-                                   &w) != 0)
+    if (showcase_window_arrange(rs, frame, title_w(title), FRAME_FLAGS_STANDARD, 0, &w) != 0)
         return -1;
     pads[0] = w.content.x;
     pads[1] = w.content.y;
@@ -561,7 +560,7 @@ static int add_users(int parent, rmgui_layout_node_t *node, rmgui_style_resolved
     size.w = dpx(ROW_PAD) + dpx(AVATAR) + dpx(NAME_GAP) + names + dpx(ROW_PAD);
     size.w = size.w > dpx(ROWS_MIN_W) ? size.w : dpx(ROWS_MIN_W);
     size.h = USERS * row_h();
-    size = rmgui_window_frame_measure(rs, title_w("Users"), size, FRAME_FLAGS_STANDARD);
+    size = showcase_window_measure(rs, title_w("Users"), size, FRAME_FLAGS_STANDARD);
     node_init(node, node_id(TAG_TOPIC_TARGET, CELL_USERS), RMGUI_LAYOUT_NODE_KIND_FIXED);
     node->preferred_w = size.w;
     node->preferred_h = size.h;
@@ -829,7 +828,7 @@ static void paint_toolbar(rmgui_target_t *target, int prepare, const rmgui_layou
     rmgui_window_frame_window_t w;
     int tw = title_w("Tools");
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
-        rmgui_window_frame_arrange(&rs, node->rect, tw, FRAME_FLAGS_BARE, 0, &w) != 0)
+        showcase_window_arrange(&rs, node->rect, tw, FRAME_FLAGS_BARE, 0, &w) != 0)
         return;
     paint_chrome(target, prepare, &g.fb, &w, node->clip, "Tools");
 }

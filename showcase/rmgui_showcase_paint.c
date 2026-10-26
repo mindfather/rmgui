@@ -477,6 +477,24 @@ static rmgui_style_states_t host_states(size_t index)
         (focused_node() == (int)index ? RMGUI_STYLE_STATE_FOCUSED : 0u));
 }
 
+static rmgui_rect_t joined_strip(const rmgui_layout_snapshot_t *snapshot,
+                                 role_kind_t strip_role, rmgui_rect_t strip)
+{
+    role_kind_t tab_role = strip_role == ROLE_BANK_STRIP ? ROLE_BANK_TAB :
+                          strip_role == ROLE_PAGE_STRIP ? ROLE_PAGE_TAB : ROLE_GROUP_TAB;
+    int left = strip.x + strip.w, right = strip.x;
+    size_t i;
+    for (i = 0; i < snapshot->node_count; ++i) {
+        const rmgui_layout_snapshot_node_t *node = &snapshot->nodes[i];
+        if (g.roles[i].role != tab_role || !node->visible || node->clip.w <= 0 ||
+            node->clip.h <= 0 || node->rect.w <= 0)
+            continue;
+        if (node->rect.x < left) left = node->rect.x;
+        if (node->rect.x + node->rect.w > right) right = node->rect.x + node->rect.w;
+    }
+    return (rmgui_rect_t){left, strip.y, right > left ? right - left : 0, strip.h};
+}
+
 /* A tab strip whose shelf is still to be painted, and its selected tab. */
 typedef struct {
     rmgui_rect_t strip;
@@ -498,7 +516,7 @@ static void paint_shelves(rmgui_target_t *target, int prepare, shelf_t *shelves,
     int resolved = resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &rs) == 0;
 
     for (i = 0; i < count; ++i) {
-        if (resolved && shelves[i].strip.w > 0)
+        if (resolved && !showcase_tabs_segmented(&rs) && shelves[i].strip.w > 0)
             showcase_rmgui_tab_paint_shelf(target, prepare, &rs, shelves[i].strip,
                                   rmgui_rect_intersect(shelves[i].strip, g.paint_damage),
                                   shelves[i].selected);
@@ -648,13 +666,18 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
         case ROLE_BANK_STRIP:
         case ROLE_PAGE_STRIP:
         case ROLE_GROUP_STRIP:
+            if (resolve(RMGUI_STYLE_CLASS_TAB, RMGUI_STYLE_STATE_NORMAL, &rs) == 0 &&
+                showcase_tabs_segmented(&rs))
+                showcase_rmgui_tab_paint_shelf(target, prepare, &rs,
+                    joined_strip(snapshot, role->role, node->rect), node->clip,
+                    (rmgui_rect_t){0, 0, 0, 0});
             break;
         case ROLE_BANK_TAB:
             if (resolve(RMGUI_STYLE_CLASS_TAB,
                         rmgui_tab_states(&g.bank_tabs, (size_t)role->page), &rs) != 0)
                 break;
-            showcase_rmgui_tab_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
-                            bank_label((bank_t)role->page));
+            showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, node->rect, node->clip,
+                bank_label((bank_t)role->page), showcase_tab_segment(&g.bank_tabs, (size_t)role->page));
             break;
         case ROLE_PAGE_TAB:
             if (resolve(RMGUI_STYLE_CLASS_TAB,
@@ -663,8 +686,9 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
                                                   bank_first(bank_of(g.page)))),
                         &rs) != 0)
                 break;
-            showcase_rmgui_tab_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
-                            page_label_of(role->page));
+            showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, node->rect, node->clip,
+                page_label_of(role->page), showcase_tab_segment(&g.tabs,
+                    (size_t)(role->page - bank_first(bank_of(g.page)))));
             break;
         case ROLE_STRIP_STEP:
         case ROLE_SETTINGS_BUTTON: {
@@ -779,8 +803,8 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
                         rmgui_tab_states(&g.group_tabs, (size_t)role->page),
                         &rs) != 0)
                 break;
-            showcase_rmgui_tab_paint(target, prepare, &g.font, &rs, node->rect, node->clip,
-                            group_label_of(role->page));
+            showcase_rmgui_tab_paint_segment(target, prepare, &g.font, &rs, node->rect, node->clip,
+                group_label_of(role->page), showcase_tab_segment(&g.group_tabs, (size_t)role->page));
             break;
         case ROLE_VAR_STEP:
         case ROLE_VAR_CYCLE:
@@ -980,6 +1004,8 @@ static int rect_empty_of(rmgui_rect_t r)
     return r.w <= 0 || r.h <= 0;
 }
 
+static rmgui_rect_t requested_damage;
+
 static rmgui_rect_t join(rmgui_rect_t a, rmgui_rect_t b)
 {
     int right, bottom;
@@ -995,6 +1021,12 @@ static rmgui_rect_t join(rmgui_rect_t a, rmgui_rect_t b)
     a.w = right - a.x;
     a.h = bottom - a.y;
     return a;
+}
+
+void damage_rect(rmgui_rect_t rect)
+{
+    rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
+    requested_damage = join(requested_damage, rmgui_rect_intersect(rect, sheet));
 }
 
 /* The sheet pixels node `index` paints: its rect inside its clip. */
@@ -1026,7 +1058,9 @@ static int paints_whole(size_t index)
 {
     switch (g.roles[index].role) {
     case ROLE_SPECIMEN:
+        return 1;
     case ROLE_EXHIBIT:
+        return !desktop_clip_safe(index);
     case ROLE_SETTINGS:
     case ROLE_CHOICE:
     case ROLE_CHOICE_OPTION:
@@ -1063,7 +1097,7 @@ static int grow_uncut(const rmgui_layout_snapshot_t *s, rmgui_rect_t *damage)
 static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
 {
     rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
-    rmgui_rect_t damage = {0, 0, 0, 0};
+    rmgui_rect_t damage = requested_damage;
     rmgui_rect_t before;
     size_t i;
     int glyphs, caret;
@@ -1116,6 +1150,7 @@ static void damage_settle(const rmgui_layout_snapshot_t *s)
     g.painted_caret = caret_is_visible();
     g.painted = 1;
     g.damage_full = 0;
+    requested_damage = (rmgui_rect_t){0, 0, 0, 0};
 }
 
 static rmgui_draw_stream_t *presenter_stream;

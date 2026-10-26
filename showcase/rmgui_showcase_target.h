@@ -982,6 +982,57 @@ static inline void showcase_rmgui_tab_paint(rmgui_target_t *target, int prepare,
     rmgui_tab_paint_to(target, font, rs, show_local_rect(target, rect), show_scope_clip(target, clip), label);
 }
 
+/* Segment position follows the retained group's visible order, not pixels. */
+static inline rmgui_tab_segment_t showcase_tab_segment(const rmgui_tab_t *tabs, size_t item)
+{
+    if (tabs->visible_count <= 1)
+        return (exhibit("RMGUI_TAB_SEGMENT_SINGLE"), RMGUI_TAB_SEGMENT_SINGLE);
+    if (item == tabs->first_visible)
+        return (exhibit("RMGUI_TAB_SEGMENT_FIRST"), RMGUI_TAB_SEGMENT_FIRST);
+    if (item + 1 == (size_t)tabs->first_visible + tabs->visible_count)
+        return (exhibit("RMGUI_TAB_SEGMENT_LAST"), RMGUI_TAB_SEGMENT_LAST);
+    return (exhibit("RMGUI_TAB_SEGMENT_MIDDLE"), RMGUI_TAB_SEGMENT_MIDDLE);
+}
+
+/* Explicit destination; preparation captures the segment's label once. */
+static inline void showcase_rmgui_tab_paint_segment(rmgui_target_t *target, int prepare,
+    rmgui_font_t *font, const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+    rmgui_rect_t clip, const char *label, rmgui_tab_segment_t segment)
+{
+    if (prepare) {
+        if (label != NULL && rmgui_font_prepare_to(font, target, label, strlen(label), rs->font_px) != 0) return;
+        if (rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;
+        return;
+    }
+    exhibit("rmgui_tab_paint_segment_to");
+    rmgui_tab_paint_segment_to(target, font, rs, show_local_rect(target, rect),
+        show_scope_clip(target, clip), label, segment);
+}
+
+/* A segmented inventory declares its middle fill explicitly. */
+static inline int showcase_tabs_segmented(const rmgui_style_resolved_t *rs)
+{
+    size_t lo = 0, hi;
+    const rmgui_skin_t *entry;
+    if (rs->skin == NULL || rs->skin->entries == NULL) return 0;
+    hi = rs->skin->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        entry = rs->skin->entries[mid].declaration;
+        if (entry->target < RMGUI_SKIN_TARGET_TAB ||
+            (entry->target == RMGUI_SKIN_TARGET_TAB && entry->part < RMGUI_SKIN_PART_FILL))
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo == rs->skin->count) return 0;
+    entry = rs->skin->entries[lo].declaration;
+    return entry->target == RMGUI_SKIN_TARGET_TAB &&
+        (entry->part == RMGUI_SKIN_PART_FILL ||
+         entry->part == RMGUI_SKIN_PART_TAB_SEGMENT_FIRST ||
+         entry->part == RMGUI_SKIN_PART_TAB_SEGMENT_LAST);
+}
+
 /* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_tab_paint_shelf(rmgui_target_t *target, int prepare,
     const rmgui_style_resolved_t *rs,

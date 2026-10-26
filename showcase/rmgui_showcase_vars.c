@@ -4,6 +4,7 @@
  * value entry. Part of the showcase host; see rmgui_showcase_internal.h.
  */
 #include "rmgui_showcase_internal.h"
+#include "rmgui_showcase_skin_internal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -294,6 +295,10 @@ int install_candidate(const rmgui_style_snapshot_t *candidate)
     char error[RMGUI_STYLE_ERROR_CAP];
     if (SHOW(rmgui_style_validate)(candidate, error, sizeof error) != 0) {
         note_diagnostic(error[0] != '\0' ? error : "style was rejected");
+        return -1;
+    }
+    if (skins_prepare_candidate(candidate, error, sizeof error) != 0) {
+        note_diagnostic(error[0] != '\0' ? error : "skin art preparation failed");
         return -1;
     }
     g.style = *candidate;
