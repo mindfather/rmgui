@@ -16,6 +16,8 @@ static rmgui_mask_t effect_mask;
 static GLuint effect_readback_fbo;
 static size_t effect_readback_calls, effect_frames, effect_cases, effect_controls, effect_failures;
 static size_t effect_frame_passes;
+static size_t effect_readback_fail_at;
+static const rmgui_rect_t *effect_damage;
 static int effect_standalone, effect_gpu_only, effect_cancel;
 static const rmgui_native_external_t *effect_external;
 static rmgui_native_stats_t effect_stats;
@@ -25,6 +27,10 @@ static rmgui_replay_result_t effect_readback(void *user, sg_image image,
 {
     (void)user;
     ++effect_readback_calls;
+    if (effect_readback_fail_at==effect_readback_calls) {
+        memset(pixels,0xEF,stride*(size_t)region.h);
+        return RMGUI_REPLAY_BACKEND;
+    }
     CHECK(region.w>0 && region.h>0 && (size_t)region.w*(size_t)region.h<=PIXELS);
     sg_gl_image_info info=sg_gl_query_image_info(image);
     sg_image_desc desc=sg_query_image_desc(image);
@@ -69,7 +75,7 @@ static void effect_render(rmgui_native_t *native)
     rmgui_rect_t damage=fixture_clip(f,-1);
     const rmgui_fb_t *gpu_only[]={&effect_capture};
     rmgui_native_prepare_desc_t frame={.width=width,.height=height,
-        .damage=f->variant==2 ? &damage : NULL,.initial=initial,.initial_view=initial_view,
+        .damage=effect_damage ? effect_damage : f->variant==2 ? &damage : NULL,.initial=initial,.initial_view=initial_view,
         .transparent_initial=!f->opaque || effect_standalone,
         .gpu_only_captures=effect_gpu_only ? gpu_only : NULL,
         .gpu_only_capture_count=effect_gpu_only ? 1 : 0,
@@ -255,7 +261,7 @@ static void effect_custom_begin(native_class op,int scale,int opaque,int variant
 static void effect_custom_metadata(rmgui_rect_t roi,int exact)
 {
     native_fixture *f=&effect_fixture;
-    rmgui_rect_t clip=fixture_clip(f,-1);
+    rmgui_rect_t clip=effect_damage ? *effect_damage : fixture_clip(f,-1);
     int width=f->reference.width,height=f->reference.height;
     f->meta=(native_roi){.roi={roi.x,roi.y,roi.w,roi.h},.regions=f->regions,
         .reference_coverage=f->coverage};
@@ -278,7 +284,7 @@ typedef void (*effect_paint_fn)(rmgui_target_t *,int);
 static void effect_restore_clip(uint8_t *pixels,int standalone)
 {
     native_fixture *f=&effect_fixture;
-    rmgui_rect_t clip=fixture_clip(f,-1);
+    rmgui_rect_t clip=effect_damage ? *effect_damage : fixture_clip(f,-1);
     for (int y=0;y<f->reference.height;++y) for (int x=0;x<f->reference.width;++x)
         if (!contains(clip,x,y)) {
             size_t p=4*((size_t)y*(size_t)f->reference.width+(size_t)x);
@@ -463,10 +469,13 @@ static void effect_blur_budget(void)
         CHECK(effect_frame_passes<=5+(size_t)effect_blur_child);
     } else {
         size_t levels=effect_sigma<=4 ? 0 : effect_sigma<=12 ? 1 : 2;
+        double working_sigma=effect_sigma/(double)(1u<<levels);
+        double ratio=working_sigma/(8.0/3.0);
+        size_t stages=(size_t)ceil(ratio*ratio);
         CHECK(effect_stats.blur_chains==1 && effect_stats.blur_levels==levels);
-        CHECK(effect_stats.blur_taps<=18 && effect_stats.blur_taps>0);
+        CHECK(effect_stats.blur_taps<=18*stages && effect_stats.blur_taps>0);
         CHECK(effect_stats.blur_working_pixels>0 && effect_stats.dependency_pixels>=area);
-        CHECK(effect_frame_passes<=8+levels+(size_t)effect_blur_child);
+        CHECK(effect_frame_passes<=8+levels+2*(stages-1)+(size_t)effect_blur_child);
     }
     CHECK(effect_stats.readbacks==0);
     if (effect_fixture.op==NATIVE_BACKDROP_BLUR)
@@ -476,9 +485,9 @@ static void effect_blur_budget(void)
 
 static void effect_blurs(rmgui_native_t *native)
 {
-    const float sigmas[]={0,2,6,14};
+    const float sigmas[]={0,2,4,6,14};
     const native_class ops[]={NATIVE_IMAGE_BLUR,NATIVE_BACKDROP_BLUR};
-    for (size_t op=0;op<2;++op) for (size_t sigma=0;sigma<4;++sigma)
+    for (size_t op=0;op<2;++op) for (size_t sigma=0;sigma<sizeof sigmas/sizeof sigmas[0];++sigma)
         for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
             for (int variant=0;variant<3;++variant) {
                 effect_custom_begin(ops[op],scale,opaque,variant);
@@ -583,6 +592,279 @@ static void effect_external_minification(rmgui_native_t *native)
     }
 }
 
+static uint8_t effect_wrong_kernel_pixels[BYTES];
+static rmgui_fb_t effect_wrong_kernel;
+
+static void effect_thin_source(int impulse)
+{
+    native_fixture *f=&effect_fixture;
+    effect_source=(rmgui_fb_t){f->reference.width,f->reference.height,effect_source_pixels};
+    memset(effect_source_pixels,0,sizeof effect_source_pixels);
+    rmgui_target_t target=rmgui_target_cpu(&effect_source);
+    rmgui_rect_t roi=effect_blur_roi();
+    int s=f->scale;
+    rmgui_rect_t ink=impulse ? (rmgui_rect_t){31*s,25*s,s,s} :
+        (rmgui_rect_t){31*s,roi.y,s,roi.h};
+    rmgui_fb_fill_rect_to(&target,ink,(rmgui_color_t){255,255,255,255});
+}
+
+/* Reproduce the nonadjacent three-tap groups collapsed into one bilinear fetch. */
+static void effect_grouped_kernel(void)
+{
+    native_fixture *f=&effect_fixture;
+    rmgui_rect_t roi=effect_blur_roi();
+    double gaussian_weights[13],weights[25]={0},temporary[PIXELS];
+    double normalization=1;
+    gaussian_weights[0]=1;
+    for (int k=1;k<=12;++k) {
+        gaussian_weights[k]=exp(-(double)(k*k)/32.0);
+        normalization+=2*gaussian_weights[k];
+    }
+    weights[12]=1/normalization;
+    for (int first=1;first<=10;first+=3) {
+        double mass=0,moment=0;
+        for (int k=first;k<first+3;++k) {
+            mass+=gaussian_weights[k]; moment+=k*gaussian_weights[k];
+        }
+        double offset=moment/mass;
+        int lower=(int)floor(offset);
+        double fraction=offset-lower;
+        for (int sign=-1;sign<=1;sign+=2) {
+            weights[12+sign*lower]+=mass*(1-fraction)/normalization;
+            weights[12+sign*(lower+1)]+=mass*fraction/normalization;
+        }
+    }
+    int width=f->reference.width,height=f->reference.height;
+    memset(effect_wrong_kernel_pixels,0,sizeof effect_wrong_kernel_pixels);
+    for (int y=roi.y;y<roi.y+roi.h;++y) for (int x=roi.x;x<roi.x+roi.w;++x) {
+        double alpha=0;
+        for (int k=-12;k<=12;++k) {
+            int sx=x+k;
+            if (sx<roi.x) sx=roi.x;
+            if (sx>=roi.x+roi.w) sx=roi.x+roi.w-1;
+            alpha+=weights[k+12]*effect_source_pixels[4*(y*width+sx)+3];
+        }
+        temporary[y*width+x]=alpha;
+    }
+    for (int y=roi.y;y<roi.y+roi.h;++y) for (int x=roi.x;x<roi.x+roi.w;++x) {
+        double alpha=0;
+        for (int k=-12;k<=12;++k) {
+            int sy=y+k;
+            if (sy<roi.y) sy=roi.y;
+            if (sy>=roi.y+roi.h) sy=roi.y+roi.h-1;
+            alpha+=weights[k+12]*temporary[sy*width+x];
+        }
+        uint8_t *p=effect_wrong_kernel_pixels+4*(y*width+x);
+        p[3]=rounded_byte(alpha);
+        if (p[3]) p[0]=p[1]=p[2]=255;
+    }
+    effect_wrong_kernel=(rmgui_fb_t){width,height,effect_wrong_kernel_pixels};
+}
+
+static void effect_wrong_kernel_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    rmgui_rect_t roi=effect_blur_roi();
+    rmgui_fb_composite_to(target,&effect_wrong_kernel,roi,roi,
+        fixture_clip(&effect_fixture,-1),roi,0,NULL,roi,1,(rmgui_color_t){255,255,255,255});
+}
+
+static void effect_thin_blurs(rmgui_native_t *native)
+{
+    effect_sigma=4;
+    for (int impulse=0;impulse<=1;++impulse) for (int scale=1;scale<=2;++scale)
+        for (int opaque=0;opaque<=1;++opaque) for (int variant=0;variant<3;++variant) {
+            effect_custom_begin(NATIVE_IMAGE_BLUR,scale,opaque,variant);
+            effect_thin_source(impulse);
+            effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
+            effect_custom_frame(native,effect_blur_paint,-1); effect_blur_budget();
+            effect_result(impulse ? "sigma4-single-pixel-impulse" : "sigma4-one-pixel-stripe",0);
+        }
+    effect_custom_begin(NATIVE_IMAGE_BLUR,1,0,0); effect_thin_source(0);
+    effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
+    effect_grouped_kernel();
+    effect_custom_frame(native,effect_wrong_kernel_paint,-1);
+    native_report report;
+    CHECK(!effect_compare(&report) && report.omitted_support>0);
+    effect_result("single-stage-nonadjacent-grouped-kernel-omits-support",1);
+}
+
+static int effect_shape_mode;
+static uint8_t effect_two_texels[]={0,255};
+static rmgui_mask_t effect_two_texel_shape={2,1,effect_two_texels};
+static rmgui_mask_t effect_empty_shape={0,1,NULL};
+
+static void effect_sigma_zero_shape_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    rmgui_rect_t destination={20,20,3,1};
+    rmgui_rect_t source_rect=effect_fixture.op==NATIVE_BACKDROP_BLUR ?
+        (rmgui_rect_t){4,4,3,1} : (rmgui_rect_t){0,0,3,1};
+    rmgui_blur_desc_t desc={.source_rect=source_rect,.rect=destination,.clip={0,0,64,56},
+        .mask=destination,.shape_rect=destination,.sigma=0,.shape=&effect_two_texel_shape,
+        .tint={255,255,255,255}};
+    if (effect_shape_mode==1) desc.shape=&effect_empty_shape;
+    if (effect_shape_mode==2) desc.shape_rect.w=0;
+    if (effect_fixture.op==NATIVE_BACKDROP_BLUR) {
+        rmgui_fb_fill_rect_to(target,source_rect,(rmgui_color_t){255,255,255,255});
+        CHECK(rmgui_backdrop_blur_to(target,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
+    } else {
+        rmgui_composite_source_t input={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
+        CHECK(rmgui_image_blur_to(target,&input,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
+    }
+}
+
+static void effect_sigma_zero_shapes(rmgui_native_t *native)
+{
+    const native_class ops[]={NATIVE_IMAGE_BLUR,NATIVE_BACKDROP_BLUR};
+    effect_source=(rmgui_fb_t){3,1,effect_source_pixels};
+    memset(effect_source_pixels,255,3*4);
+    for (size_t op=0;op<2;++op) for (int opaque=0;opaque<=1;++opaque)
+        for (effect_shape_mode=0;effect_shape_mode<3;++effect_shape_mode) {
+            effect_custom_begin(ops[op],1,opaque,0);
+            effect_custom_reference(effect_sigma_zero_shape_paint,(rmgui_rect_t){0,0,64,56},1);
+            effect_custom_frame(native,effect_sigma_zero_shape_paint,-1);
+            CHECK(effect_stats.blur_chains==0 && effect_stats.readbacks==0);
+            if (effect_shape_mode) {
+                CHECK(effect_stats.root_copies==0 && effect_stats.capture_copies==0);
+                CHECK(effect_stats.blur_working_pixels==0 && effect_stats.blur_taps==0);
+                if (ops[op]==NATIVE_IMAGE_BLUR) CHECK(effect_stats.instances==0 && effect_stats.runs==0);
+            }
+            else {
+                for (int x=20;x<22;++x)
+                    CHECK(memcmp(effect_pixels+4*(20*64+x),effect_fixture.initial+4*(20*64+x),4)==0);
+                CHECK(memcmp(effect_pixels+4*(20*64+22),(const uint8_t[4]){255,255,255,255},4)==0);
+            }
+            effect_result(effect_shape_mode==0 ? "sigma0-shape-two-texels-over-three-pixels" :
+                effect_shape_mode==1 ? "sigma0-empty-shape-no-op" : "sigma0-empty-shape-rect-no-op",0);
+        }
+}
+
+static void effect_outside_damage_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    rmgui_rect_t source_rect={8,8,32,28},destination={24,24,8,8};
+    rmgui_fb_fill_rect_to(target,(rmgui_rect_t){16,8,1,28},(rmgui_color_t){255,255,255,255});
+    rmgui_blur_desc_t desc={.source_rect=source_rect,.rect=destination,.clip=destination,
+        .mask=destination,.shape_rect=destination,.sigma=4,.tint={255,255,255,255}};
+    CHECK(rmgui_backdrop_blur_to(target,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
+}
+
+static void effect_outside_damage(rmgui_native_t *native)
+{
+    rmgui_rect_t damage={24,24,8,8};
+    for (int opaque=0;opaque<=1;++opaque) {
+        effect_custom_begin(NATIVE_BACKDROP_BLUR,1,opaque,0); effect_damage=&damage;
+        effect_custom_reference(effect_outside_damage_paint,damage,0);
+        effect_custom_frame(native,effect_outside_damage_paint,-1);
+        CHECK(effect_stats.root_copies==1 && effect_stats.copied_pixels==32u*28u);
+        CHECK(effect_stats.damage_pixels==64 && effect_stats.dependency_pixels>=32u*28u);
+        CHECK(effect_stats.readbacks==0);
+        effect_result("ordered-root-source-outside-output-damage",0);
+        effect_damage=NULL;
+    }
+}
+
+static rmgui_fb_t effect_zero_capture;
+static int effect_zero_height;
+
+static void effect_zero_capture_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    rmgui_fb_fill_rect_to(target,(rmgui_rect_t){12,13,7,8},(rmgui_color_t){239,17,37,255});
+    rmgui_capture_to(target,(rmgui_rect_t){2,3,effect_zero_capture.width,effect_zero_capture.height},
+        &effect_zero_capture);
+}
+
+static void effect_zero_captures(rmgui_native_t *native)
+{
+    for (effect_zero_height=0;effect_zero_height<=1;++effect_zero_height)
+        for (int opaque=0;opaque<=1;++opaque) {
+            effect_custom_begin(NATIVE_CAPTURE,1,opaque,0);
+            effect_zero_capture=(rmgui_fb_t){effect_zero_height ? 16 : 0,
+                effect_zero_height ? 0 : 16,effect_capture_pixels};
+            memset(effect_capture_pixels,0xA7,sizeof effect_capture_pixels);
+            effect_custom_reference(effect_zero_capture_paint,(rmgui_rect_t){0,0,64,56},1);
+            CHECK(effect_sentinel());
+            size_t before=effect_readback_calls;
+            effect_custom_frame(native,effect_zero_capture_paint,-1);
+            CHECK(effect_sentinel() && effect_readback_calls==before);
+            CHECK(effect_stats.root_copies==0 && effect_stats.capture_copies==0 && effect_stats.readbacks==0);
+            effect_result(effect_zero_height ? "zero-height-capture-no-op" : "zero-width-capture-no-op",0);
+        }
+}
+
+static void effect_capture_failures(rmgui_native_t *native)
+{
+    uint8_t second_pixels[16*16*4];
+    rmgui_fb_t second={16,16,second_pixels};
+    for (size_t failed_callback=1;failed_callback<=2;++failed_callback) {
+        effect_custom_begin(NATIVE_CAPTURE,1,0,0);
+        rmgui_target_t target=record_begin(&effect_record,64,56);
+        rmgui_fb_fill_rect_to(&target,(rmgui_rect_t){0,0,24,24},(rmgui_color_t){239,17,37,191});
+        rmgui_capture_to(&target,(rmgui_rect_t){0,0,16,16},&effect_capture);
+        rmgui_fb_fill_rect_to(&target,(rmgui_rect_t){0,0,24,24},(rmgui_color_t){11,29,251,223});
+        rmgui_capture_to(&target,(rmgui_rect_t){0,0,16,16},&second);
+        CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+        CHECK(effect_record.commands[1].op==RMGUI_CMD_CAPTURE && effect_record.commands[3].op==RMGUI_CMD_CAPTURE);
+        memset(effect_capture_pixels,0xA7,sizeof effect_capture_pixels);
+        memset(second_pixels,0xA7,sizeof second_pixels);
+        rmgui_native_stats_t before=rmgui_native_stats(native);
+        effect_readback_fail_at=effect_readback_calls+failed_callback;
+        rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
+        CHECK(rmgui_native_prepare(native,&effect_record.stream,&frame)==RMGUI_REPLAY_BACKEND);
+        rmgui_replay_status_t status=rmgui_native_status(native);
+        CHECK(status.opcode==RMGUI_CMD_CAPTURE && status.command_index==2*failed_callback-1);
+        rmgui_native_stats_t after=rmgui_native_stats(native);
+        CHECK(memcmp(&before,&after,sizeof before)==0 && effect_sentinel());
+        for (size_t i=0;i<sizeof second_pixels;++i) CHECK(second_pixels[i]==0xA7);
+        effect_readback_fail_at=0;
+        sg_commit(); ++effect_cases; ++effect_frames;
+        printf("PASS native-effects case=capture-callback-failure-original-index index=%zu\n",status.command_index);
+    }
+}
+
+static int effect_tiny_shadow;
+static rmgui_draw_mode_t effect_shadow_mode;
+
+static void effect_large_shadow_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    rmgui_rect_t all={0,0,target->width,target->height};
+    rmgui_rect_t rect=effect_tiny_shadow ? (rmgui_rect_t){31,27,1,1} :
+        (rmgui_rect_t){12,12,104,88};
+    rmgui_color_t color=effect_tiny_shadow ? (rmgui_color_t){255,255,255,255} :
+        (rmgui_color_t){239,61,173,181};
+    rmgui_corner_radii_t radii=effect_tiny_shadow ? (rmgui_corner_radii_t){0,0,0,0} :
+        (rmgui_corner_radii_t){12,9,15,7};
+    if (effect_fixture.op==NATIVE_GLOW_ROUNDED) {
+        CHECK(rmgui_draw_glow_rounded_to(target,all,rect,radii,9,color,effect_shadow_mode)==0);
+        if (!effect_tiny_shadow)
+            CHECK(rmgui_draw_glow_rounded_to(target,all,(rmgui_rect_t){22,18,88,76},radii,9,
+                (rmgui_color_t){31,197,251,157},effect_shadow_mode)==0);
+    } else {
+        rmgui_draw_frame_shadow_to(target,rect,all,effect_tiny_shadow ? 0 : 14,9,color);
+    }
+}
+
+static void effect_large_shadows(rmgui_native_t *native)
+{
+    const native_class ops[]={NATIVE_GLOW_ROUNDED,NATIVE_FRAME_SHADOW};
+    for (effect_tiny_shadow=0;effect_tiny_shadow<=1;++effect_tiny_shadow)
+        for (size_t op=0;op<2;++op) for (int add=0;add<(op==0 ? 2 : 1);++add)
+            for (int opaque=0;opaque<=1;++opaque) {
+                effect_custom_begin(ops[op],effect_tiny_shadow ? 1 : 2,opaque,0);
+                effect_shadow_mode=add ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER;
+                rmgui_rect_t all={0,0,effect_fixture.reference.width,effect_fixture.reference.height};
+                effect_custom_reference(effect_large_shadow_paint,all,0);
+                effect_custom_frame(native,effect_large_shadow_paint,-1);
+                CHECK(effect_stats.root_copies==0 && effect_stats.readbacks==0);
+                if (!effect_tiny_shadow) CHECK(effect_stats.blur_chains>0);
+                effect_result(effect_tiny_shadow ? "one-pixel-silhouette-blur9-amplitude-row-ownership" :
+                    op==0 ? "overlapping-large-glow-blur9-mask-chain" : "large-frame-blur9-mask-chain",0);
+            }
+}
+
 static void effect_exact_blur_refusals(const rmgui_replay_desc_t *storage)
 {
     rmgui_replay_t *exact=NULL;
@@ -626,7 +908,10 @@ int main(void)
     effect_inventory(native); effect_isolation(native); effect_blurs(native);
     effect_captures(native); effect_external_minification(native);
     effect_exact_blur_refusals(&desc.storage);
-    CHECK(effect_cases==259 && effect_controls==3 && effect_frames==514);
+    effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);
+    effect_zero_captures(native); effect_capture_failures(native);
+    effect_large_shadows(native);
+    CHECK(effect_cases==339 && effect_controls==4 && effect_frames==674);
     rmgui_native_release(native);
     glDeleteFramebuffers(1,&effect_readback_fbo);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
