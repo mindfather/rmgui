@@ -235,6 +235,10 @@ SHOWCASE_EXPORTS = $(shell awk 'BEGIN { printf "_malloc,_free" } /^[[:alpha:]_].
 # HEAPU8 presents the framebuffer; UTF8ToString reads the C receipt lines;
 # lengthBytesUTF8/stringToUTF8 write a string into the module's memory.
 SHOWCASE_RUNTIME_METHODS = HEAPU8,UTF8ToString,lengthBytesUTF8,stringToUTF8
+ifeq ($(SHOWCASE_TEST_EDGES),1)
+SHOWCASE_TEST_OBJS = $(E)/tests/gpu_showcase_mesh.o
+SHOWCASE_TEST_EXPORTS = ,_rmgui_test_mesh_edges
+endif
 # The sheet bound is 8192x4608 device px. The RGBA framebuffer, the backdrop
 # scene cache and the animation scratch (kept while the sheet's size and page
 # hold; released before a resize reallocates the framebuffer) can each
@@ -250,7 +254,7 @@ SHOWCASE_WEB_LDFLAGS = --no-entry -sMODULARIZE=1 \
     -sEXPORT_NAME=createRmguiShowcase -sENVIRONMENT=web -sINVOKE_RUN=0 \
     -sNO_EXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=768MB \
     -sINITIAL_MEMORY=64MB -sSTACK_SIZE=131072 \
-    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS) \
+    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS) \
     -sEXPORTED_RUNTIME_METHODS=$(SHOWCASE_RUNTIME_METHODS)
 
 all: native
@@ -979,10 +983,10 @@ $(N)/window-probe: tests/window_probe.c
 # emcc writes rmgui-showcase.wasm beside the .js it is asked for; the .js
 # locates it by its own URL.
 $(SHOWCASE_WEB)/rmgui-showcase.js: $(E_SHOWCASE_OBJS) $(E)/librmgui.a \
-                                   $(E)/libckdl.a showcase/rmgui_showcase.h Makefile
+                                   $(E)/libckdl.a showcase/rmgui_showcase.h $(SHOWCASE_TEST_OBJS) Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) $(SHOWCASE_WEB_LDFLAGS) -o $@ \
-	    $(E_SHOWCASE_OBJS) $(E_LINK)
+	    $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
 
 $(E)/showcase/gpu/rmgui_showcase_gpu.o: showcase/gpu/rmgui_showcase_gpu.c \
                                       showcase/gpu/rmgui_showcase_gpu_pools.h \
@@ -1017,6 +1021,13 @@ showcase-native: $(N)/rmgui-showcase
 showcase-web: $(SHOWCASE_WEB)/rmgui-showcase.js $(SHOWCASE_WEB)/index.html \
               $(SHOWCASE_WEB)/rmgui.js $(SHOWCASE_WEB)/licenses/noto-OFL.txt \
               $(SHOWCASE_WEB)/rmgui-gpu.js $(SHOWCASE_WEB)/gpu.html
+
+$(E)/tests/gpu_showcase_mesh.o: rmgui/mesh/mesh_paint.c rmgui/mesh/mesh_render.h
+-include $(E)/tests/gpu_showcase_mesh.d
+
+.PHONY: showcase-web-gate
+showcase-web-gate:
+	$(MAKE) SHOWCASE_WEB=build/showcase-web-gate SHOWCASE_TEST_EDGES=1 showcase-web
 
 $(N)/test-skin_styles: $(N)/tests/skin_styles.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
@@ -1490,8 +1501,8 @@ check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
 
 .PHONY: check-gpu-cloud-orb check-gpu-cloud-orb-gles3 check-gpu-cloud-orb-webgl2
 
-check-gpu-showcase: showcase-web check-tray-icons
-	sh tests/gpu_web.sh $(SHOWCASE_WEB) '$(CHROMIUM)' '$(NODE)'
+check-gpu-showcase: showcase-web-gate check-tray-icons
+	sh tests/gpu_web.sh build/showcase-web-gate '$(CHROMIUM)' '$(NODE)'
 
 check-gpu-web: check-gpu-showcase check-gpu-replay-webgl2
 

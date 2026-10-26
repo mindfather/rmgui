@@ -10,6 +10,11 @@ const assert = require('node:assert/strict');
 const [site, chromium, header, toleranceHeader, mode] = process.argv.slice(2);
 assert(mode === undefined || mode === '--pool-first-entry',
   'usage: gpu_showcase.cjs site chromium header toleranceHeader [--pool-first-entry]');
+// Strict globe interiors exclude only CPU owning-triangle edges within one
+// reported SUBPIXEL_BITS grid unit whose primitive ownership changes after
+// reference geometry snapping. The test-only helper never sees GPU pixels.
+// Exclusions must be <=2% of reference-flat candidates, remain in max/MAE/
+// silhouette checks, and the unchanged 0.1 interior limit must reject omission.
 // One run directory holds all scratch: logs, failure receipts, selected
 // screenshots and contact sheets. Chromium profiles are removed at exit.
 const root = path.join(require('node:os').tmpdir(), 'show-replay');
@@ -484,7 +489,7 @@ function installGate(api) {
     return {width:map.width,height:map.height,sets:map.classes,
       index:base64(module.HEAPU8.subarray(map.pixels,map.pixels+map.width*map.height*2)),info};
   }
-  function meshUnderlays(regions) {
+  function meshUnderlays(regions,bits) {
     const result = [];
     call('mesh_presenter', 1);
     if (call('frame') !== 0) throw new Error('CPU mesh oracle frame refused');
@@ -496,9 +501,19 @@ function installGate(api) {
         const overlay = new Uint8Array(r.w * r.h);
         for (let y = 0; y < r.h; ++y) for (let x = 0; x < r.w; ++x)
           overlay[y*r.w+x] = module.HEAPU8[base + ((r.y+y)*width+r.x+x)*4+3];
+        let edges=null;
+        if(r.kind==='globe') {
+          const count=r.rect.w*r.rect.h,p=module._malloc(count);
+          if(!p)throw new Error('CPU mesh edge allocation failed');
+          try {
+            if(module._rmgui_test_mesh_edges(i,p,count,bits)!==0)
+              throw new Error('CPU mesh edge provenance refused');
+            edges=base64(module.HEAPU8.subarray(p,p+count));
+          } finally {module._free(p);}
+        }
         result.push({icon:r.icon,width:r.rect.w,height:r.rect.h,
           pixels:base64(module.HEAPU8.subarray(pixels,pixels+r.rect.w*r.rect.h*4)),
-          overlay:base64(overlay)});
+          overlay:base64(overlay),edges});
       }
     } finally {
       call('mesh_presenter', 0);
@@ -560,6 +575,7 @@ function boundedMesh(cpu, gpu, region, label) {
   const oracle = meshUnderlayOracle && meshUnderlayOracle.find(item => item.icon === region.icon);
   check(oracle,`${label} missing CPU underlay oracle`);
   let sum = 0, interiorSum = 0, interiors = 0, intersection = 0, union = 0, occluded = 0;
+  let interiorCandidates=0,interiorExcluded=0,omittedInteriorSum=0;
   for (let yy = y; yy < y+h; ++yy) for (let xx = x; xx < x+w; ++xx) {
     const p = (yy*cpu.width+xx)*4;
     const source = ((yy-region.rect.y)*oracle.width+xx-region.rect.x)*4;
@@ -575,11 +591,16 @@ function boundedMesh(cpu, gpu, region, label) {
       if (oracle.overlay[(yy+dy-y)*w+xx+dx-x] !== 0) flat=false;
       for (let c=0;c<3;++c) if (Math.abs(cpu.rgba[q+c]-cpu.rgba[p+c])>2) flat=false;
     }
+    if (flat) {
+      ++interiorCandidates;
+      if(oracle.edges&&oracle.edges[source/4]){++interiorExcluded;flat=false;}
+    }
     if (flat) ++interiors;
     for (let c=0;c<3;++c) {
       const delta=Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c]);
       if (cpuInk) contrast[c] = Math.max(contrast[c], Math.abs(cpu.rgba[p+c]-oracle.pixels[source+c]));
       max[c]=Math.max(max[c],delta); sum+=delta; if(flat)interiorSum+=delta;
+      if(flat)omittedInteriorSum+=Math.abs(cpu.rgba[p+c]-oracle.pixels[source+c]);
     }
   }
   const mae=sum/(w*h*3), interiorMae=interiors?interiorSum/(interiors*3):0;
@@ -603,9 +624,19 @@ function boundedMesh(cpu, gpu, region, label) {
     check(reference && reference.every(n=>n>0),`${label} missing none/default contrast oracle`);
     for(let c=0;c<3;++c)maxLimit[c]=Math.min(255,Math.ceil(maxLimit[c]*Math.max(1,contrast[c]/reference[c])));
   }
+  const excludedFraction=interiorCandidates?interiorExcluded/interiorCandidates:0;
+  const omittedInteriorMae=interiors?omittedInteriorSum/(interiors*3):0;
+  if(region.kind==='globe') {
+    check(oracle.edges&&oracle.edges.length===oracle.width*oracle.height,
+      `${label} missing geometry-derived globe edge map`);
+    check(interiors>0&&excludedFraction<=0.02,
+      `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds 2%`);
+    check(omittedInteriorMae>0.1,`${label} strict globe interiors accept omitted-draw control`);
+  }
   check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
     `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
-  return {max, maxLimit, contrast, mae, interiorMae, interiors, limit, iou, minimumIoU, occluded, supportLoss};
+  return {max, maxLimit, contrast, mae, interiorMae, interiors, interiorCandidates, interiorExcluded,
+    excludedFraction, omittedInteriorMae, limit, iou, minimumIoU, occluded, supportLoss};
 }
 /* Globe ink is bounded by the insertion and compared with the CPU mesh/sprite. */
 function globeContainment(cpu, gpu, region, regions, label) {
@@ -700,6 +731,7 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
     if(r.kind==='globe') {
       r.containment=globeContainment(cpu,gpu,r,regions,label);
       r.orientation=globeOrientation(cpu,gpu,r,regions,label);
+      console.log(`GLOBE ${label}: strictInteriorMae=${r.metrics.interiorMae} excluded=${r.metrics.interiorExcluded}/${r.metrics.interiorCandidates} fraction=${r.metrics.excludedFraction} omittedInteriorMae=${r.metrics.omittedInteriorMae}`);
     }
   }
   const parity=classParity(cpu,gpu,classes,mask);
@@ -848,9 +880,11 @@ async function main() {
     async function syncMeshOracle(info) {
       meshUnderlayOracle = null;
       if (!info.regions || !info.regions.length) return;
-      const encoded = await cpu.eval(`__gate.meshUnderlays(${JSON.stringify(info.regions)})`);
+      const bits=await gpu.eval(`(()=>{const gl=document.getElementById('rmgui-canvas').getContext('webgl2');return gl.getParameter(gl.SUBPIXEL_BITS);})()`);
+      check(Number.isInteger(bits)&&bits>=4&&bits<=16,`unsupported raster precision ${bits}`);
+      const encoded = await cpu.eval(`__gate.meshUnderlays(${JSON.stringify(info.regions)},${bits})`);
       meshUnderlayOracle = encoded.map(item => ({...item,pixels:Buffer.from(item.pixels,'base64'),
-        overlay:Buffer.from(item.overlay,'base64')}));
+        overlay:Buffer.from(item.overlay,'base64'),edges:item.edges?Buffer.from(item.edges,'base64'):null}));
       await gpu.eval(`(()=>{__gate.call('mesh_underlay_pixels',-1);__gate.call('repaint');__gate.call('repaint');})()`);
       await cpu.render(0); await gpu.render(0);
     }
