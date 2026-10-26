@@ -5,6 +5,7 @@
 #include "target_clip.h"
 #include "target_shade.h"
 #include "target_native_geometry.h"
+#include "target_native_effects.h"
 #include "fb_internal.h"
 
 #include <string.h>
@@ -34,7 +35,8 @@ static int substream_command(const rmgui_draw_stream_t *s,
     const rmgui_draw_command_t *c)
 {
     return c->op == RMGUI_CMD_LAYER || c->op == RMGUI_CMD_LAYER_SHADOW ||
-        (c->op == RMGUI_CMD_COMPOSITE && c->resource < s->resource_count &&
+        ((c->op == RMGUI_CMD_COMPOSITE || c->op == RMGUI_CMD_IMAGE_BLUR) &&
+         c->resource < s->resource_count &&
          s->resources[c->resource].kind == RMGUI_RESOURCE_SUBSTREAM);
 }
 
@@ -143,6 +145,8 @@ static int command_valid(const rmgui_draw_stream_t *s,const rmgui_draw_command_t
             (p.shape_resource<s->resource_count &&
              s->resources[p.shape_resource].kind==RMGUI_RESOURCE_PINNED_MASK);
     }
+    case RMGUI_CMD_IMAGE_BLUR: case RMGUI_CMD_BACKDROP_BLUR:
+        return rmgui__target_blur_valid(s,c);
     case RMGUI_CMD_FRAME_SHADOW:
         return c->flags==0 && array_span(s,array.offset,1,
             sizeof(rmgui_target_shadow_args_t),_Alignof(rmgui_target_shadow_args_t));
@@ -180,6 +184,10 @@ size_t rmgui__target_replay_scratch(const rmgui_draw_stream_t *s)
     size_t need=0;
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *c=&s->commands[i];
+        size_t work=(c->op == RMGUI_CMD_IMAGE_BLUR || c->op == RMGUI_CMD_BACKDROP_BLUR) ?
+            rmgui__target_blur_scratch(s,c) : 0;
+        if (work == SIZE_MAX) return SIZE_MAX;
+        if (work > need) need=work;
         if (!substream_command(s,c)) continue;
         const rmgui_draw_resource_t *r=&s->resources[c->resource];
         if (r->width<0 || r->height<0 ||
@@ -192,6 +200,7 @@ size_t rmgui__target_replay_scratch(const rmgui_draw_stream_t *s)
             bytes+=64*64*4;
         }
         size_t nested=rmgui__target_replay_scratch(r->borrowed);
+        if (work > nested) nested=work;
         if (nested==SIZE_MAX || nested>SIZE_MAX-bytes) return SIZE_MAX;
         if (bytes+nested>need) need=bytes+nested;
     }
@@ -328,6 +337,8 @@ static int replay(const rmgui_draw_stream_t *s,const rmgui_draw_command_t *c,
         (c->op==RMGUI_CMD_COMPOSITE && !substream_command(s,c)))
         src=source(s,c->resource,&view);
     switch ((rmgui_target_op_t)c->op) {
+    case RMGUI_CMD_IMAGE_BLUR: case RMGUI_CMD_BACKDROP_BLUR:
+        return rmgui__target_blur_replay(s,c,dst,scratch,capacity);
     case RMGUI_CMD_REPLACE: rmgui_fb_fill_rect(dst,r,a.color); break;
     case RMGUI_CMD_RECT: rmgui_draw_fill_rect(dst,r,a.color); break;
     case RMGUI_CMD_PIXEL: rmgui_draw_pixel(dst,r.x,r.y,a.color); break;

@@ -1,0 +1,170 @@
+#include "target_native_effects.h"
+#include "fb_internal.h"
+#include "mask.h"
+
+#include <limits.h>
+#include <math.h>
+#include <string.h>
+
+static int support_of(float sigma, uint32_t *support)
+{
+    if (!isfinite(sigma) || sigma < 0 || (double)sigma > (INT_MAX-1)/3.0)
+        return 0;
+    *support = (uint32_t)ceil(3.0*(double)sigma);
+    return 1;
+}
+
+size_t rmgui_blur_scratch_size(int width, int height, float sigma)
+{
+    uint32_t support;
+    if (width <= 0 || height <= 0 || !support_of(sigma,&support) ||
+        (size_t)height > SIZE_MAX/(size_t)width)
+        return SIZE_MAX;
+    size_t n = (size_t)width*(size_t)height;
+    size_t pixel_bytes = sigma == 0 ? 4 : 4+4*sizeof(double);
+    if (sigma != 0 && (size_t)support+1 > SIZE_MAX/sizeof(double)) return SIZE_MAX;
+    size_t weights = sigma == 0 ? 0 : ((size_t)support+1)*sizeof(double);
+    if (n > (SIZE_MAX-weights)/pixel_bytes) return SIZE_MAX;
+    return n*pixel_bytes+weights;
+}
+
+int rmgui__blur_valid(int width, int height, const rmgui_blur_desc_t *d)
+{
+    if (d == NULL || width < 0 || height < 0 || d->source_rect.x < 0 ||
+        d->source_rect.y < 0 || d->source_rect.w <= 0 || d->source_rect.h <= 0 ||
+        d->source_rect.w > width || d->source_rect.h > height ||
+        d->source_rect.x > width-d->source_rect.w ||
+        d->source_rect.y > height-d->source_rect.h ||
+        d->rect.w < 0 || d->rect.h < 0 || d->clip.w < 0 || d->clip.h < 0 ||
+        d->mask.w < 0 || d->mask.h < 0 || d->shape_rect.w < 0 ||
+        d->shape_rect.h < 0 || d->radius < 0 ||
+        rmgui_blur_scratch_size(d->source_rect.w,d->source_rect.h,d->sigma)==SIZE_MAX)
+        return 0;
+    return d->shape == NULL || (d->shape->width >= 0 && d->shape->height >= 0 &&
+        (d->shape->width == 0 || (size_t)d->shape->height <= SIZE_MAX/(size_t)d->shape->width) &&
+        (d->shape->width == 0 || d->shape->height == 0 || d->shape->coverage != NULL));
+}
+
+static int overlap(const void *a, size_t an, const void *b, size_t bn)
+{
+    uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
+    return an != 0 && bn != 0 && (x <= y ? y-x < an : x-y < bn);
+}
+
+static int image_bytes(const rmgui_fb_t *fb, size_t *bytes)
+{
+    if (fb == NULL || fb->width < 0 || fb->height < 0 ||
+        (fb->width != 0 && (size_t)fb->height > SIZE_MAX/(size_t)fb->width/4))
+        return 0;
+    *bytes=(size_t)fb->width*(size_t)fb->height*4;
+    return *bytes == 0 || fb->pixels != NULL;
+}
+
+static double weight(const unsigned char *weights, uint32_t k)
+{
+    double value;
+    memcpy(&value,weights+(size_t)k*sizeof value,sizeof value);
+    return value;
+}
+
+static double component(const unsigned char *plane, size_t index)
+{
+    double value;
+    memcpy(&value,plane+index*sizeof value,sizeof value);
+    return value;
+}
+
+static unsigned char byte(double value)
+{
+    return (unsigned char)(value <= 0 ? 0 : value >= 255 ? 255 : floor(value+0.5));
+}
+
+static int clamped(int position, int offset, int extent)
+{
+    int64_t value=(int64_t)position+offset;
+    return value < 0 ? 0 : value >= extent ? extent-1 : (int)value;
+}
+
+static void gaussian(const rmgui_fb_t *src, const rmgui_blur_desc_t *d,
+    unsigned char *output, unsigned char *plane, unsigned char *weights)
+{
+    int w=d->source_rect.w,h=d->source_rect.h;
+    uint32_t support=0;
+    (void)support_of(d->sigma,&support);
+    double sum=1;
+    for (uint32_t k=0;k<=support;++k) {
+        double t=(double)k/(double)d->sigma;
+        double value=k == 0 ? 1 : exp(-0.5*t*t);
+        memcpy(weights+(size_t)k*sizeof value,&value,sizeof value);
+        if (k != 0) sum+=2*value;
+    }
+    for (uint32_t k=0;k<=support;++k) {
+        double value=weight(weights,k)/sum;
+        memcpy(weights+(size_t)k*sizeof value,&value,sizeof value);
+    }
+    for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+        double values[4]={0};
+        for (int k=-(int)support;k<=(int)support;++k) {
+            int sx=clamped(x,k,w)+d->source_rect.x;
+            const unsigned char *p=src->pixels+4*((size_t)(y+d->source_rect.y)*
+                (size_t)src->width+(size_t)sx);
+            double a=p[3],factor=weight(weights,(uint32_t)(k<0 ? -k : k));
+            for (int c=0;c<3;++c) values[c]+=factor*p[c]*a/255.0;
+            values[3]+=factor*a;
+        }
+        for (int c=0;c<4;++c) {
+            double value=values[c];
+            memcpy(plane+(((size_t)y*(size_t)w+(size_t)x)*4+(size_t)c)*sizeof value,
+                &value,sizeof value);
+        }
+    }
+    for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+        double values[4]={0};
+        for (int k=-(int)support;k<=(int)support;++k) {
+            int sy=clamped(y,k,h);
+            double factor=weight(weights,(uint32_t)(k<0 ? -k : k));
+            for (int c=0;c<4;++c)
+                values[c]+=factor*component(plane,
+                    ((size_t)sy*(size_t)w+(size_t)x)*4+(size_t)c);
+        }
+        unsigned char *p=output+4*((size_t)y*(size_t)w+(size_t)x);
+        p[3]=byte(values[3]);
+        for (int c=0;c<3;++c)
+            p[c]=p[3] == 0 ? 0 : byte(values[c]*255.0/values[3]);
+    }
+}
+
+int rmgui__blur_cpu(rmgui_fb_t *dst, const rmgui_fb_t *src,
+    const rmgui_blur_desc_t *d, void *scratch, size_t capacity)
+{
+    size_t db,sb;
+    if (!image_bytes(dst,&db) || !image_bytes(src,&sb) ||
+        !rmgui__blur_valid(src->width,src->height,d)) return -1;
+    size_t need=rmgui_blur_scratch_size(d->source_rect.w,d->source_rect.h,d->sigma);
+    if (capacity < need || scratch == NULL ||
+        overlap(scratch,capacity,dst->pixels,db) || overlap(scratch,capacity,src->pixels,sb) ||
+        overlap(scratch,capacity,dst,sizeof *dst) || overlap(scratch,capacity,src,sizeof *src) ||
+        overlap(scratch,capacity,d,sizeof *d) || overlap(dst->pixels,db,dst,sizeof *dst) ||
+        overlap(dst->pixels,db,src,sizeof *src) || overlap(dst->pixels,db,d,sizeof *d))
+        return -1;
+    if (d->shape != NULL) {
+        const rmgui_mask_t *m=d->shape;
+        size_t mb=(size_t)m->width*(size_t)m->height;
+        if (overlap(scratch,capacity,m,sizeof *m) || overlap(scratch,capacity,m->coverage,mb) ||
+            overlap(dst->pixels,db,m,sizeof *m) || overlap(dst->pixels,db,m->coverage,mb)) return -1;
+    }
+    unsigned char *output=scratch;
+    size_t n=(size_t)d->source_rect.w*(size_t)d->source_rect.h;
+    if (d->sigma == 0) {
+        for (int y=0;y<d->source_rect.h;++y)
+            memcpy(output+(size_t)y*(size_t)d->source_rect.w*4,
+                src->pixels+((size_t)(d->source_rect.y+y)*(size_t)src->width+
+                (size_t)d->source_rect.x)*4,(size_t)d->source_rect.w*4);
+    } else {
+        gaussian(src,d,output,output+n*4,output+n*(4+4*sizeof(double)));
+    }
+    rmgui_fb_t blurred={d->source_rect.w,d->source_rect.h,output};
+    rmgui__fb_composite(dst,&blurred,(rmgui_rect_t){0,0,blurred.width,blurred.height},
+        d->rect,d->clip,d->mask,d->radius,d->shape,d->shape_rect,1,d->tint);
+    return 0;
+}
