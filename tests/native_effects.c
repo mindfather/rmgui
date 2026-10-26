@@ -16,6 +16,9 @@ static rmgui_mask_t effect_mask;
 static GLuint effect_readback_fbo;
 static size_t effect_readback_calls, effect_frames, effect_cases, effect_controls, effect_failures;
 static size_t effect_frame_passes;
+static size_t effect_consumed_frames,effect_consumed_instances;
+static size_t effect_consumed_root_copies,effect_consumed_capture_copies,effect_consumed_copied_pixels;
+static size_t effect_consumed_readbacks,effect_consumed_readback_bytes;
 static size_t effect_readback_fail_at;
 static const rmgui_rect_t *effect_damage;
 static int effect_standalone, effect_gpu_only, effect_cancel;
@@ -114,6 +117,13 @@ static void effect_render(rmgui_native_t *native)
         for (int y=0;y<height;++y)
             memcpy(effect_pixels+row*(size_t)y,effect_bottom+row*(size_t)(height-1-y),row);
         effect_stats=rmgui_native_stats(native);
+        ++effect_consumed_frames;
+        effect_consumed_instances+=effect_stats.instances;
+        effect_consumed_root_copies+=effect_stats.root_copies;
+        effect_consumed_capture_copies+=effect_stats.capture_copies;
+        effect_consumed_copied_pixels+=effect_stats.copied_pixels;
+        effect_consumed_readbacks+=effect_stats.readbacks;
+        effect_consumed_readback_bytes+=effect_stats.readback_bytes;
         CHECK(effect_stats.allocations==0 && effect_stats.recreations==0 && effect_stats.cpu_fallbacks==0);
         if (effect_gpu_only) CHECK(effect_readback_calls==readbacks && effect_stats.readbacks==0);
     }
@@ -905,6 +915,7 @@ int main(void)
         .vertices=4096,.indices=8192,.parameters=16384,.runs=1024,.passes=1024,.dependencies=1024};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    size_t draws_before=traced_draws,passes_before=traced_passes;
     effect_inventory(native); effect_isolation(native); effect_blurs(native);
     effect_captures(native); effect_external_minification(native);
     effect_exact_blur_refusals(&desc.storage);
@@ -917,6 +928,12 @@ int main(void)
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-effects software acceptance cases=%zu negative-controls=%zu frames=%zu metric-failures=%zu\n",
         effect_failures ? "FAIL" : "PASS",effect_cases,effect_controls,effect_frames,effect_failures);
+    printf("MEASURED native-effects scope=consumed-including-standalone-coverage-and-controls frames=%zu instances=%zu root-copies=%zu capture-copies=%zu copied-pixels=%zu readbacks=%zu readback-bytes=%zu\n",
+        effect_consumed_frames,effect_consumed_instances,effect_consumed_root_copies,
+        effect_consumed_capture_copies,effect_consumed_copied_pixels,
+        effect_consumed_readbacks,effect_consumed_readback_bytes);
+    printf("MEASURED native-effects scope=all-frame-gpu-work-including-prepare-cancel-and-failure draws=%zu passes=%zu runtime-capture-callbacks=%zu\n",
+        traced_draws-draws_before,traced_passes-passes_before,effect_readback_calls);
     sg_shutdown(); context_close();
     return effect_failures ? 1 : 0;
 }
