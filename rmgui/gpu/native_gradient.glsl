@@ -8,6 +8,7 @@ layout(location=4) in vec4 instance_p1;
 layout(location=5) in uvec2 instance_indices;
 layout(location=6) in vec4 instance_clip;
 layout(location=7) in vec4 instance_aux;
+layout(location=8) in vec4 instance_tint;
 out vec2 field_position;
 flat out vec4 field_p0;
 flat out vec4 field_p1;
@@ -15,14 +16,19 @@ flat out uvec2 field_indices;
 flat out uint field_kind;
 flat out vec4 second_radial;
 flat out vec4 field_aux;
+flat out vec4 cheap_tint;
 void main() {
-    vec2 p=instance_rect.xy+corner*instance_rect.zw;
-    field_position=corner*instance_rect.zw;
+    uint kind=instance_flags&255u;
+    vec2 lo=instance_rect.xy,hi=instance_rect.xy+instance_rect.zw;
+    if (kind>=8u) { lo=max(lo,instance_clip.xy); hi=min(hi,instance_clip.zw); }
+    vec2 p=mix(lo,max(lo,hi),corner);
+    field_position=p-instance_rect.xy;
     field_p0=instance_p0; field_p1=instance_p1;
     field_indices=instance_indices;
     field_kind=instance_flags&255u;
     second_radial=instance_clip;
     field_aux=instance_aux;
+    cheap_tint=instance_tint;
     gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
 }
 @end
@@ -32,13 +38,16 @@ layout(binding=1) uniform native_field_fragment_params {
     vec4 texture_extent;
     vec4 tile0_extent;
     vec4 tile1_extent;
+    vec4 atlas_extent;
 };
-layout(binding=0) uniform texture2D field_parameters;
-layout(binding=1) uniform texture2D field_ramps;
-layout(binding=2) uniform texture2D field_tile0;
-layout(binding=3) uniform texture2D field_tile1;
-layout(binding=0) uniform sampler field_point;
-layout(binding=1) uniform sampler field_linear;
+layout(binding=0) uniform texture2D glyph_atlas;
+layout(binding=1) uniform texture2D field_parameters;
+layout(binding=2) uniform texture2D field_ramps;
+layout(binding=3) uniform texture2D field_tile0;
+layout(binding=4) uniform texture2D field_tile1;
+layout(binding=0) uniform sampler glyph_sampler;
+layout(binding=1) uniform sampler field_point;
+layout(binding=2) uniform sampler field_linear;
 in vec2 field_position;
 flat in vec4 field_p0;
 flat in vec4 field_p1;
@@ -46,7 +55,9 @@ flat in uvec2 field_indices;
 flat in uint field_kind;
 flat in vec4 second_radial;
 flat in vec4 field_aux;
+flat in vec4 cheap_tint;
 out vec4 frag_color;
+@include_block native_cheap_coverage
 vec4 parameter_at(uint index) {
     return texelFetch(sampler2D(field_parameters,field_point),ivec2(int(index%256u),int(index/256u)),0);
 }
@@ -90,6 +101,11 @@ vec4 unorm_color(vec4 color) {
     return floor(clamp(color,vec4(0.0),vec4(1.0))*255.0+vec4(0.5))/255.0;
 }
 void main() {
+    if (field_kind>=8u) {
+        float coverage=cheap_coverage(field_position,field_p1.zw,field_aux,float(field_kind-8u),field_p0.x);
+        frag_color=vec4(cheap_tint.rgb,cheap_tint.a*coverage);
+        return;
+    }
     float position;
     if (field_kind==0u) position=field_position.y-0.5+field_p0.x;
     else if (field_kind==1u) position=clamp(dot(field_position-field_p0.xy,field_p0.zw),0.0,1.0);

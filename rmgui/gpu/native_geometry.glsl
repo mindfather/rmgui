@@ -28,6 +28,9 @@ void main() {
 @end
 
 @fs native_geometry_fs
+layout(binding=1) uniform geometry_fragment_params { vec4 atlas_extent; };
+layout(binding=0) uniform texture2D glyph_atlas;
+layout(binding=0) uniform sampler glyph_sampler;
 in vec2 local_position;
 flat in vec4 clip_rect;
 flat in vec4 tint;
@@ -36,6 +39,7 @@ flat in vec4 params;
 flat in vec4 extra;
 flat in float kind;
 out vec4 frag_color;
+@include_block native_cheap_coverage
 float rounded_distance(vec2 p, vec2 extent, vec4 radii) {
     bool right=p.x>=extent.x*0.5;
     bool bottom=p.y>=extent.y*0.5;
@@ -105,6 +109,11 @@ float ellipse_area(vec2 p,vec2 radii) {
 void main() {
     vec2 p=local_position;
     if (p.x<clip_rect.x || p.y<clip_rect.y || p.x>=clip_rect.z || p.y>=clip_rect.w) discard;
+    if (kind>=8.0) {
+        float coverage=cheap_coverage(p,extra.zw,geometry,kind-8.0,params.x);
+        frag_color=vec4(tint.rgb,tint.a*coverage);
+        return;
+    }
     float coverage=0.0;
     if (kind==0.0 || kind==1.0) {
         float radius=length(p-geometry.xy);

@@ -21,7 +21,7 @@ typedef struct {
     sg_buffer corners, parameter_staging, ramp_staging;
     sg_image parameters, ramps;
     sg_view parameter_view, ramp_view;
-    sg_sampler point, linear;
+    sg_sampler point, linear, atlas_sampler;
     float (*parameter_data)[4];
     unsigned char *ramp_data, *ramp_upload;
     field_cache_t *cache;
@@ -245,7 +245,7 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     p->rows=g->desc.parameters/2+1;
     if (p->rows>limit) p->rows=limit;
     p->parameter_rows=(g->desc.parameters+255)/256;
-    if (limit<FIELD_WIDTH || p->parameter_rows>limit || sg_query_limits().max_vertex_attrs<8)
+    if (limit<FIELD_WIDTH || p->parameter_rows>limit || sg_query_limits().max_vertex_attrs<9)
         return RMGUI_REPLAY_BACKEND;
     p->cache=calloc(p->rows,sizeof *p->cache);
     p->ramp_data=calloc(p->rows,FIELD_WIDTH*4);
@@ -277,6 +277,8 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
         .mag_filter=SG_FILTER_NEAREST,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     p->linear=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,
         .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
+    p->atlas_sampler=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,
+        .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     for (unsigned blend=0;blend<3;++blend) {
         sg_pipeline_desc desc={.shader=p->shader,.sample_count=1,
             .depth.pixel_format=SG_PIXELFORMAT_NONE,
@@ -289,7 +291,8 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
                     [4]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,p1),.format=SG_VERTEXFORMAT_FLOAT4},
                     [5]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,resource),.format=SG_VERTEXFORMAT_UINT2},
                     [6]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,clip),.format=SG_VERTEXFORMAT_FLOAT4},
-                    [7]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,uv),.format=SG_VERTEXFORMAT_FLOAT4}}},
+                    [7]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,uv),.format=SG_VERTEXFORMAT_FLOAT4},
+                    [8]={.buffer_index=1,.offset=offsetof(rmgui__native_instance_t,tint),.format=SG_VERTEXFORMAT_UBYTE4N}}},
             .colors[0]={.pixel_format=SG_PIXELFORMAT_RGBA8,.blend={.enabled=blend!=0,
                 .src_factor_rgb=SG_BLENDFACTOR_SRC_ALPHA,
                 .dst_factor_rgb=blend==RMGUI_NATIVE_BLEND_ADD ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
@@ -307,7 +310,8 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
         sg_query_view_state(p->parameter_view)==SG_RESOURCESTATE_VALID &&
         sg_query_view_state(p->ramp_view)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(p->point)==SG_RESOURCESTATE_VALID &&
-        sg_query_sampler_state(p->linear)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        sg_query_sampler_state(p->linear)==SG_RESOURCESTATE_VALID &&
+        sg_query_sampler_state(p->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
 }
 
 void rmgui__native_field_program_release(rmgui_native_t *g)
@@ -321,6 +325,7 @@ void rmgui__native_field_program_release(rmgui_native_t *g)
     if (p->ramps.id) sg_destroy_image(p->ramps);
     if (p->point.id) sg_destroy_sampler(p->point);
     if (p->linear.id) sg_destroy_sampler(p->linear);
+    if (p->atlas_sampler.id) sg_destroy_sampler(p->atlas_sampler);
     if (p->corners.id) sg_destroy_buffer(p->corners);
     if (p->parameter_staging.id) sg_destroy_buffer(p->parameter_staging);
     if (p->ramp_staging.id) sg_destroy_buffer(p->ramp_staging);
@@ -382,18 +387,21 @@ void rmgui__native_field_program_draw(rmgui_native_t *g,
     field_program_t *p=g->family_state[FIELD_STATE];
     float vertex[4]={(float)pass->width,(float)pass->height,
         sg_query_features().origin_top_left ? -1.0f : 1.0f,0};
-    rmgui__gpu_store_view_t tile0,tile1;
+    rmgui__gpu_store_view_t tile0,tile1,atlas;
     if (!rmgui__gpu_store_view(g->store,run->key.source,&tile0) ||
-        !rmgui__gpu_store_view(g->store,run->key.mask,&tile1)) return;
-    float fragment[12]={FIELD_WIDTH,(float)p->rows,(float)tile0.v_up,(float)tile1.v_up,
+        !rmgui__gpu_store_view(g->store,run->key.mask,&tile1) ||
+        !rmgui__gpu_store_view(g->store,RMGUI_GPU_SLOT_GLYPH,&atlas)) return;
+    float fragment[16]={FIELD_WIDTH,(float)p->rows,(float)tile0.v_up,(float)tile1.v_up,
         (float)tile0.allocated_width,(float)tile0.allocated_height,(float)tile0.width,(float)tile0.height,
-        (float)tile1.allocated_width,(float)tile1.allocated_height,(float)tile1.width,(float)tile1.height};
+        (float)tile1.allocated_width,(float)tile1.allocated_height,(float)tile1.width,(float)tile1.height,
+        (float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
     sg_apply_pipeline(p->pipelines[run->key.blend]);
     sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
     sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
     sg_apply_bindings(&(sg_bindings){.vertex_buffers={p->corners,g->instance_buffer},
         .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
-        .views={p->parameter_view,p->ramp_view,tile0.view,tile1.view},.samplers={p->point,p->linear}});
+        .views={atlas.view,p->parameter_view,p->ramp_view,tile0.view,tile1.view},
+        .samplers={p->atlas_sampler,p->point,p->linear}});
     sg_draw(0,6,(int)run->count);
     ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes;
     ++g->pending_stats.draws;

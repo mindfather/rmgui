@@ -300,6 +300,7 @@ typedef struct {
     sg_shader shaders[2];
     sg_pipeline pipelines[2][2];
     sg_buffer corners;
+    sg_sampler atlas_sampler;
 } geometry_program_t;
 
 static sg_pipeline_desc geometry_pipeline(sg_shader shader,int mesh,int add)
@@ -352,7 +353,10 @@ rmgui_replay_result_t rmgui__native_geometry_program_create(rmgui_native_t *g)
     }
     static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
     p->corners=sg_make_buffer(&(sg_buffer_desc){.data={corners,sizeof corners}});
-    return sg_query_buffer_state(p->corners)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+    p->atlas_sampler=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,
+        .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
+    return sg_query_buffer_state(p->corners)==SG_RESOURCESTATE_VALID &&
+        sg_query_sampler_state(p->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
 }
 
 void rmgui__native_geometry_program_release(rmgui_native_t *g)
@@ -364,6 +368,7 @@ void rmgui__native_geometry_program_release(rmgui_native_t *g)
         if (p->shaders[mesh].id) sg_destroy_shader(p->shaders[mesh]);
     }
     if (p->corners.id) sg_destroy_buffer(p->corners);
+    if (p->atlas_sampler.id) sg_destroy_sampler(p->atlas_sampler);
     free(p); g->family_state[3]=NULL;
 }
 
@@ -379,6 +384,11 @@ void rmgui__native_geometry_program_draw(rmgui_native_t *g,const rmgui__native_r
         bindings.vertex_buffers[0]=g->vertex_buffer; bindings.index_buffer=g->index_buffer;
         sg_apply_uniforms(1,&(sg_range){g->writer.instances[run->first].clip,4*sizeof(float)});
     } else {
+        rmgui__gpu_store_view_t atlas;
+        if (!rmgui__gpu_store_view(g->store,RMGUI_GPU_SLOT_GLYPH,&atlas)) return;
+        float extent[4]={(float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
+        sg_apply_uniforms(1,&(sg_range){extent,sizeof extent});
+        bindings.views[0]=atlas.view; bindings.samplers[0]=p->atlas_sampler;
         bindings.vertex_buffers[0]=p->corners; bindings.vertex_buffers[1]=g->instance_buffer;
         bindings.vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t));
     }

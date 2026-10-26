@@ -364,8 +364,26 @@ static void nf_sprite_bridge(const rmgui_native_desc_t *desc)
     key.program=RMGUI_NATIVE_PROGRAM_PAINT;
     CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_REPLAY_OK);
     CHECK(writer.run_count==2 && instances[0].p0[0]==0);
+    const rmgui__native_program_t carriers[]={RMGUI_NATIVE_PROGRAM_FIELD,RMGUI_NATIVE_PROGRAM_GEOMETRY};
+    for (size_t carrier=0;carrier<sizeof carriers/sizeof carriers[0];++carrier) {
+        rmgui__native_instance_t cheap[3]={
+            {.rect={0,0,2,3},.clip={0,0,64,64},.flags=3},
+            {.rect={4,0,2,3},.clip={0,0,64,64}},
+            {.rect={8,0,2,3},.clip={0,0,64,64},.flags=2}};
+        writer=(rmgui__native_writer_t){.instances=cheap,.instance_count=3,.runs=runs,.run_capacity=2};
+        context.writer=&writer;
+        key.program=RMGUI_NATIVE_PROGRAM_CHEAP;
+        CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_REPLAY_OK);
+        key.program=carriers[carrier];
+        CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_REPLAY_OK);
+        key.program=RMGUI_NATIVE_PROGRAM_CHEAP;
+        CHECK(rmgui__native_batch_append(&context,&key,2,1,1)==RMGUI_REPLAY_OK);
+        CHECK(writer.run_count==1 && runs[0].count==3 && runs[0].key.program==carriers[carrier]);
+        CHECK(cheap[0].flags==11 && cheap[2].flags==10);
+        CHECK(cheap[0].p1[2]==2 && cheap[0].p1[3]==3);
+    }
     rmgui_native_release(native);
-    puts("PASS native image/cheap painter-order bridge; large cheap regions retain the cheap program");
+    puts("PASS native image/field/geometry cheap painter-order bridge; large cheap regions retain the cheap program");
 }
 
 static void nf_transactions(rmgui_native_t *native)
