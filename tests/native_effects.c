@@ -156,13 +156,15 @@ static void effect_result(const char *name, int negative)
         ++effect_failures;
     }
     if (negative) ++effect_controls; else ++effect_cases;
-    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g margin=%.9g omitted_support=%.9g legacy_edge_max=%.9g legacy_edge_mae=%.9g legacy_edge_pixels=%zu\n",
+    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g margin=%.9g omitted_support=%.9g legacy_edge_max=%.9g legacy_edge_mae=%.9g legacy_edge_pixels=%zu centroid=%.9g alpha-energy-error-percent=%.9g reference-alpha-energy=%.9g candidate-alpha-energy=%.9g candidate-alpha-max=%.9g\n",
         good ? "PASS" : "FAIL",name,native_tolerances[effect_fixture.op].name,
         effect_fixture.scale,effect_fixture.opaque,effect_fixture.variant,negative,
         report.failed_metric ? report.failed_metric : "none",report.failed_value,report.failed_threshold,
         report.failed_metric && strcmp(report.failed_metric,"fractional_pixels")==0 ?
             report.failed_threshold-report.failed_value : report.failed_value-report.failed_threshold,
-        report.omitted_support,report.legacy_edge_max,report.legacy_edge_mae,report.legacy_edge_pixels);
+        report.omitted_support,report.legacy_edge_max,report.legacy_edge_mae,report.legacy_edge_pixels,
+        report.centroid_shift,report.alpha_energy_error_percent,report.reference_alpha_energy,
+        report.candidate_alpha_energy,report.candidate_alpha_max);
 }
 
 static void effect_resources(void)
@@ -578,6 +580,8 @@ static rmgui_rect_t effect_blur_roi(void)
     return (rmgui_rect_t){16*s,12*s,32*s,28*s};
 }
 
+enum { EFFECT_SHIFT_BLUR=200 };
+
 static void effect_blur_paint(rmgui_target_t *target,int fault)
 {
     native_fixture *f=&effect_fixture;
@@ -587,6 +591,7 @@ static void effect_blur_paint(rmgui_target_t *target,int fault)
     rmgui_blur_desc_t desc={.source_rect=roi,.rect=roi,.clip=clip,.mask=roi,
         .shape_rect=roi,.sigma=effect_sigma,.tint={255,255,255,255}};
     if (fault==NATIVE_OMIT_APRON) desc.clip=rmgui_rect_intersect(clip,ink);
+    if (fault==EFFECT_SHIFT_BLUR) desc.rect.x+=2*s;
     if (f->op==NATIVE_BACKDROP_BLUR) {
         rmgui_fb_fill_rect_to(target,rmgui_rect_intersect(roi,clip),(rmgui_color_t){17,43,139,255});
         if (fault!=NATIVE_WRONG_EPOCH)
@@ -865,6 +870,20 @@ static void effect_thin_blurs(rmgui_native_t *native)
                 control==1 ? "single-fullres-radius8-ninefetch-undersupport" : "thin-source-omitted-halo-apron",1);
         }
     }
+    effect_custom_begin(NATIVE_IMAGE_BLUR,1,0,0); effect_sigma=4; effect_thin_source(0);
+    effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
+    effect_custom_frame(native,effect_blur_paint,-1);
+    effect_result("visible-energy-blur-centroid-positive",0);
+    double visible_energy=0;
+    for (int i=0;i<effect_fixture.reference.width*effect_fixture.reference.height;++i)
+        visible_energy+=effect_fixture.coverage[i];
+    CHECK(visible_energy>=255);
+    effect_custom_frame(native,effect_blur_paint,EFFECT_SHIFT_BLUR);
+    native_report shifted;
+    CHECK(!effect_compare(&shifted) && shifted.centroid_shift>0.5);
+    printf("MEASURED native-effects sigma=4 control=visible-energy-shift reference-alpha-energy=%.9g centroid=%.9g\n",
+        visible_energy,shifted.centroid_shift);
+    effect_result("visible-energy-blur-centroid-shift",1);
     effect_sigma=4;
     for (int opaque=0;opaque<=1;++opaque) {
         effect_custom_begin(NATIVE_IMAGE_BLUR,1,opaque,0); effect_thin_source(0);
@@ -1073,9 +1092,10 @@ static void effect_large_shadows(rmgui_native_t *native)
                 effect_custom_reference(effect_large_shadow_paint,all,0);
                 effect_custom_frame(native,effect_large_shadow_paint,-1);
                 CHECK(effect_stats.root_copies==0 && effect_stats.readbacks==0);
-                if (!effect_tiny_shadow) CHECK(effect_stats.blur_chains>0);
+                CHECK(effect_stats.blur_chains==0 && effect_stats.blur_working_pixels==0);
+                CHECK(effect_frame_passes==1 && effect_stats.instances==(size_t)(op==0 && !effect_tiny_shadow ? 2 : 1));
                 effect_result(effect_tiny_shadow ? "one-pixel-silhouette-blur9-amplitude-row-ownership" :
-                    op==0 ? "overlapping-large-glow-blur9-mask-chain" : "large-frame-blur9-mask-chain",0);
+                    op==0 ? "overlapping-large-glow-blur9-analytic-profile" : "large-frame-blur9-analytic-profile",0);
             }
 }
 
@@ -1274,7 +1294,7 @@ int main(void)
     effect_large_shadows(native);
     effect_frame_precision(native);
     effect_affine_layers(native);
-    CHECK(effect_cases==504 && effect_controls==26 && effect_frames==1047);
+    CHECK(effect_cases==505 && effect_controls==27 && effect_frames==1051);
     rmgui_native_release(native);
     glDeleteFramebuffers(1,&effect_readback_fbo);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);

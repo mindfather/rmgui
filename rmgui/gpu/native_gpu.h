@@ -29,7 +29,12 @@ typedef struct {
  * transparent premultiplied RGBA8 targets; external reductions and effects
  * reserve bounded surface-pool slots before submitting any GPU work.
  * FRAME_SHADOW and additive LAYER_SHADOW refuse clamped corner radii above
- * 2048, where their pixel-row ownership exceeds exact float geometry. */
+ * 2048, where their pixel-row ownership exceeds exact float geometry.
+ * Glow/frame shadows evaluate their declared distance falloff analytically;
+ * layer shadows use a source-grid quadratic-B-spline mask. Explicit image
+ * and backdrop blur use the bounded Gaussian chain. EMBOSS refuses coordinate
+ * or extent magnitudes above 8388607 and nearest-map products above INT32_MAX
+ * to retain exact pixel-neighbor ownership. */
 typedef struct {
     rmgui_replay_desc_t storage;
     size_t vertices, indices, parameters, runs, passes, dependencies;

@@ -1647,54 +1647,20 @@ static void native_pool_scratch(native_pool_budget_t *b, int width, int height)
 
 /* Keep the factor, apron and output mapping identical to native_blur.c. */
 static rmgui_replay_result_t native_pool_blur(native_pool_budget_t *b,
-    int width, int height, float sigma, int silhouette)
+    int width, int height, float sigma)
 {
     if (!isfinite(sigma) || sigma < 0 || sigma > 16384.0f)
         return native_pool_failure(b, RMGUI_REPLAY_REFUSED, "pool-scan",
             "blur sigma is outside native's 0..16384 range", width, height);
     unsigned factor = sigma <= 4 ? 1u : sigma <= 12 ? 2u : 4u;
     while (sigma / factor > 4 && factor < 16384u) factor *= 2;
-    int pad = sigma > 0 || silhouette ? (int)ceil(3.0 * (double)sigma) + 2 * (int)factor : 0;
+    int pad = sigma > 0 ? (int)ceil(3.0 * (double)sigma) + 2 * (int)factor : 0;
     int64_t expanded_w = (int64_t)width + 2 * pad, expanded_h = (int64_t)height + 2 * pad;
     if (width <= 0 || height <= 0 || expanded_w > INT_MAX || expanded_h > INT_MAX)
         return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-dimensions",
             "expanded blur extent overflows native surface dimensions", width, height);
     if (sigma > 0) native_pool_scratch(b, (int)expanded_w, (int)expanded_h);
-    return native_pool_surface(b, silhouette ? (int)expanded_w : width,
-        silhouette ? (int)expanded_h : height, 1);
-}
-
-static rmgui_replay_result_t native_pool_legacy(native_pool_budget_t *b,
-    const rmgui_draw_stream_t *stream, const rmgui_draw_command_t *cmd)
-{
-    rmgui_target_array_args_t array;
-    rmgui_target_rounded_args_t args = {0};
-    memcpy(&array, cmd->data, sizeof array);
-    rmgui_replay_result_t r;
-    if (cmd->op == RMGUI_CMD_FRAME_SHADOW) {
-        rmgui_target_shadow_args_t shadow;
-        r = native_pool_payload(b, stream, array.offset, &shadow, sizeof shadow);
-        if (r != RMGUI_REPLAY_OK) return r;
-        args.value = shadow.blur; args.color = shadow.color;
-    } else {
-        r = native_pool_payload(b, stream, array.offset, &args, sizeof args);
-        if (r != RMGUI_REPLAY_OK) return r;
-        if (args.value <= 8) return RMGUI_REPLAY_OK;
-    }
-    if (cmd->rect.w <= 0 || cmd->rect.h <= 0 || !args.color.a) return RMGUI_REPLAY_OK;
-    if (args.value < 0 || args.value > 16384)
-        return native_pool_failure(b, RMGUI_REPLAY_REFUSED, "pool-scan",
-            "legacy blur radius is outside native's 0..16384 range", cmd->rect.w, cmd->rect.h);
-    int64_t width = (int64_t)cmd->rect.w + 2 * args.value;
-    int64_t height = (int64_t)cmd->rect.h + 2 * args.value;
-    int64_t x = (int64_t)cmd->rect.x - args.value, y = (int64_t)cmd->rect.y - args.value;
-    if (width > INT_MAX || height > INT_MAX || x < INT_MIN || y < INT_MIN)
-        return native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-dimensions",
-            "legacy blur output extent overflows native dimensions", cmd->rect.w, cmd->rect.h);
-    rmgui_rect_t clip = rmgui_rect_intersect(cmd->clip, (rmgui_rect_t){0, 0, stream->width, stream->height});
-    rmgui_rect_t visible = rmgui_rect_intersect((rmgui_rect_t){(int)x, (int)y, (int)width, (int)height}, clip);
-    if (visible.w <= 0 || visible.h <= 0) return RMGUI_REPLAY_OK;
-    return native_pool_blur(b, cmd->rect.w, cmd->rect.h, args.value * 0.65f, 1);
+    return native_pool_surface(b, width, height, 1);
 }
 
 static rmgui_replay_result_t native_pool_explicit(native_pool_budget_t *b,
@@ -1717,7 +1683,7 @@ static rmgui_replay_result_t native_pool_explicit(native_pool_budget_t *b,
         r = native_pool_surface(b, blit.src.w, blit.src.h, 1);
         if (r != RMGUI_REPLAY_OK) return r;
     }
-    return native_pool_blur(b, blit.src.w, blit.src.h, args.sigma, 0);
+    return native_pool_blur(b, blit.src.w, blit.src.h, args.sigma);
 }
 
 static rmgui_replay_result_t native_pool_minify(native_pool_budget_t *b,
@@ -1779,16 +1745,19 @@ static rmgui_replay_result_t native_pool_walk(native_pool_budget_t *b,
             b->ordered_root = 1;
         }
         switch (cmd->op) {
-        case RMGUI_CMD_FRAME_SHADOW: case RMGUI_CMD_GLOW_ROUNDED:
-            r = native_pool_legacy(b, stream, cmd);
-            break;
         case RMGUI_CMD_LAYER_SHADOW: {
             rmgui_target_array_args_t array;
             rmgui_target_layer_shadow_args_t args;
             memcpy(&array, cmd->data, sizeof array);
             r = native_pool_payload(b, stream, array.offset, &args, sizeof args);
-            if (r == RMGUI_REPLAY_OK && args.transform.opacity && args.shadow.color.a)
-                r = native_pool_blur(b, cmd->rect.w, cmd->rect.h, (float)args.shadow.blur_px, 1);
+            if (r == RMGUI_REPLAY_OK && args.transform.opacity && args.shadow.color.a) {
+                int64_t width = (int64_t)cmd->rect.w + 6*(int64_t)args.shadow.blur_px;
+                int64_t height = (int64_t)cmd->rect.h + 6*(int64_t)args.shadow.blur_px;
+                if (width > INT_MAX || height > INT_MAX)
+                    r = native_pool_failure(b, RMGUI_REPLAY_STORAGE_EXHAUSTED, "pool-dimensions",
+                        "analytic shadow mask extent overflows native dimensions", cmd->rect.w, cmd->rect.h);
+                else r = native_pool_surface(b, (int)width, (int)height, 1);
+            }
             break;
         }
         case RMGUI_CMD_IMAGE_BLUR: case RMGUI_CMD_BACKDROP_BLUR:

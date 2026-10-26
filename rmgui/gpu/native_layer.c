@@ -285,11 +285,9 @@ static rmgui_replay_result_t layer(rmgui__native_context_t *c)
     rmgui_replay_result_t result=RMGUI_REPLAY_OK;
     if (c->command->op==RMGUI_CMD_LAYER_SHADOW && args.shadow.color.a) {
         rmgui_rect_t silhouette={0,0,c->command->rect.w,c->command->rect.h},bounds;
-        int radius=args.shadow.corner_radius;
-        rmgui_corner_radii_t radii={radius,radius,radius,radius};
         rmgui__gpu_slot_id shadow;
-        result=rmgui__native_blur_silhouette(c,silhouette,radii,(float)args.shadow.blur_px,
-            &shadow,&bounds);
+        result=rmgui__native_blur_layer_shadow(c,silhouette,args.shadow.corner_radius,
+            args.shadow.blur_px,args.shadow.mode==RMGUI_DRAW_MODE_ADD,&shadow,&bounds);
         if (result!=RMGUI_REPLAY_OK) return result;
         result=rmgui__native_surface_shadow(c,shadow,bounds,c->command->rect,c->command->clip,
             &args.transform,&args.shadow);
