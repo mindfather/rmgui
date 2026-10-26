@@ -199,6 +199,35 @@ static void nf_widget_scene(rmgui_native_t *native)
         stats.instances,stats.runs,stats.instance_upload_bytes);
 }
 
+static void nf_opaque_replace_batch(rmgui_native_t *native)
+{
+    const unsigned alphas[]={255,127,0};
+    for (size_t variant=0;variant<sizeof alphas/sizeof *alphas;++variant) {
+        CHECK(native_fixture_build(&nf,NATIVE_RECT,1,0,0));
+        memset(nf.rgba,0,nf.reference.stride*(size_t)nf.reference.height);
+        rmgui_fb_t fb={nf.reference.width,nf.reference.height,nf.rgba};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        rmgui_target_t target=record_begin(&nf_record,fb.width,fb.height);
+        rmgui_target_t *targets[]={&cpu,&target};
+        for (size_t i=0;i<2;++i) {
+            rmgui_draw_fill_rect_to(targets[i],(rmgui_rect_t){0,0,fb.width,fb.height},
+                (rmgui_color_t){29,71,113,255});
+            rmgui_fb_fill_rect_to(targets[i],(rmgui_rect_t){5,6,17,15},
+                (rmgui_color_t){231,17,193,(uint8_t)alphas[variant]});
+            rmgui_draw_fill_rect_to(targets[i],(rmgui_rect_t){9,10,8,8},
+                (rmgui_color_t){31,223,41,173});
+        }
+        CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+        nf_render(native,nf_pixels,0,0);
+        CHECK(rmgui_native_stats(native).runs==(alphas[variant]==255 ? 1u : 3u));
+        for (size_t i=0;i<nf.reference.stride*(size_t)fb.height;++i)
+            CHECK(abs((int)nf_pixels[i]-nf.rgba[i])<=1);
+        size_t unchanged=4*((size_t)6*fb.width+5);
+        CHECK(!memcmp(nf_pixels+unchanged,nf.rgba+unchanged,4));
+    }
+    puts("PASS native opaque REPLACE/OVER coalescing preserves partial-alpha and hidden-RGB copy");
+}
+
 static void nf_transactions(rmgui_native_t *native)
 {
     CHECK(native_fixture_build(&nf,NATIVE_RECT,1,0,0));
@@ -360,6 +389,7 @@ int main(void)
     nf_batch_contract(native); nf_late_refusal(native);
     nf_blend_variants(native);
     nf_boundaries(native);
+    nf_opaque_replace_batch(native);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=%zu metric-failures=%zu\n",
