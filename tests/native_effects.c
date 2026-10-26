@@ -875,6 +875,46 @@ static void effect_large_shadows(rmgui_native_t *native)
             }
 }
 
+static int effect_precision_radius;
+
+static void effect_frame_precision_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    int radius=effect_precision_radius;
+    rmgui_draw_frame_shadow_to(target,(rmgui_rect_t){-radius,8,2*radius,2*radius},
+        (rmgui_rect_t){0,0,target->width,target->height},radius,0,(rmgui_color_t){255,255,255,255});
+}
+
+static void effect_frame_precision(rmgui_native_t *native)
+{
+    effect_precision_radius=2048;
+    for (int opaque=0;opaque<=1;++opaque) {
+        effect_custom_begin(NATIVE_FRAME_SHADOW,1,opaque,0);
+        effect_custom_reference(effect_frame_precision_paint,(rmgui_rect_t){0,0,64,56},0);
+        effect_custom_frame(native,effect_frame_precision_paint,-1);
+        CHECK(effect_stats.blur_chains==0 && effect_stats.root_copies==0 && effect_stats.readbacks==0);
+        CHECK(effect_frame_passes==1);
+        effect_result("frame-radius2048-clipped-direct-float-boundary",0);
+    }
+    effect_precision_radius=2049;
+    effect_custom_begin(NATIVE_FRAME_SHADOW,1,0,0);
+    rmgui_target_t target=record_begin(&effect_record,64,56);
+    rmgui_fb_fill_rect_to(&target,(rmgui_rect_t){0,0,64,56},(rmgui_color_t){239,17,37,255});
+    effect_frame_precision_paint(&target,-1);
+    CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
+    size_t draws=traced_draws,pass_count=traced_passes,uploads=traced_upload_copies;
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
+    CHECK(rmgui_native_prepare(native,&effect_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
+    rmgui_replay_status_t status=rmgui_native_status(native);
+    CHECK(status.opcode==RMGUI_CMD_FRAME_SHADOW && status.command_index==1);
+    CHECK(traced_draws==draws && traced_passes==pass_count && traced_upload_copies==uploads);
+    rmgui_native_stats_t after=rmgui_native_stats(native);
+    CHECK(memcmp(&before,&after,sizeof before)==0);
+    ++effect_cases; ++effect_frames;
+    puts("PASS native-effects case=frame-radius2049-refused-before-prefix-gpu-work");
+}
+
 static void effect_exact_blur_refusals(const rmgui_replay_desc_t *storage)
 {
     rmgui_replay_t *exact=NULL;
@@ -922,7 +962,8 @@ int main(void)
     effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);
     effect_zero_captures(native); effect_capture_failures(native);
     effect_large_shadows(native);
-    CHECK(effect_cases==339 && effect_controls==4 && effect_frames==674);
+    effect_frame_precision(native);
+    CHECK(effect_cases==342 && effect_controls==4 && effect_frames==679);
     rmgui_native_release(native);
     glDeleteFramebuffers(1,&effect_readback_fbo);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
