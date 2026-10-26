@@ -299,6 +299,7 @@ static GLuint batch_attachment;
 static unsigned batch_opcode;
 static rmgui_replay_t *batch_replay;
 static rmgui_native_t *batch_native;
+static int native_profile_only;
 static FILE *batch_json;
 static rmgui_draw_stream_t *batch_pinned_stream;
 static int batch_no_clear;
@@ -1958,6 +1959,20 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         .passes = 1024, .dependencies = 1024};
     desc.storage.readback = bench_readback;
     if (r == RMGUI_REPLAY_OK) r = rmgui_native_create(&native, &desc);
+    if (native_profile_only) {
+        batch_native = native;
+        for (int i = 0; r == RMGUI_REPLAY_OK && i < warmup + 1; ++i) {
+            frame_times_t times = {0};
+            rmgui_native_stats_t counters = {0};
+            r = native_frame(s, &gpu, native, 0, NULL, &times, &counters);
+        }
+        if (r == RMGUI_REPLAY_OK) native_batch_profile(s, &gpu, native);
+        else ++batch_diagnostic_failures;
+        batch_native = NULL;
+        rmgui_native_release(native); gpu_close(&gpu);
+        if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
+        return;
+    }
     for (int i = 0; r == RMGUI_REPLAY_OK && i < warmup + frames + 2; ++i) {
         int verify = i == warmup + frames + 1;
         if (verify) {
@@ -2029,7 +2044,6 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
     printf(" median_ms=");
     if (run->total.n) printf("%.3f\n", summarize(&run->total).median);
     else puts("unavailable");
-    if (r == RMGUI_REPLAY_OK && batch_timer_available) native_batch_profile(s, &gpu, native);
     rmgui_native_release(native);
     gpu_close(&gpu);
     if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
@@ -2438,7 +2452,7 @@ static void batch_timers_open(const char *dir)
     fputs(",\"renderer\":", json); json_string(gl_renderer);
     fprintf(json, ",\"renderer_class\":\"%s\",\"timer\":\"GL_TIMESTAMP_EXT pairs\","
         "\"counter_bits\":%d,\"max_records_per_frame\":%d,\"max_samples_per_scene_mode\":%d,\"max_policies_per_sample\":2,"
-        "\"sampling\":\"separate replay and native samples after their normal mode measurements; replay CLEAR plus eligible DONTCARE; native CLEAR; no warmup, CPU upload or damage frames\","
+        "\"sampling\":\"replay diagnostics follow their timed mode; native diagnostics run after ALL timing/damage series with independent scene initialization and excluded warmup; replay CLEAR plus eligible DONTCARE; native CLEAR; no measured warmup, CPU upload or damage frames\","
         "\"draw_span\":\"before sg_draw to next traced GL command\","
         "\"pass_span\":\"before sg_begin_pass to next traced GL command; includes attachment setup and clear\","
         "\"timestamp_span_limit\":\"may include GPU idle awaiting host submission and profiler synchronization; not pure shader execution or isolated clear; ordinary benchmark is authoritative end-to-end\","
@@ -3180,6 +3194,10 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
     const rmgui_fb_t *fb = cpu_paint(s);
     memcpy(reference_pixels, fb->pixels, (size_t)s->width * s->height * 4);
     int sized = size_capacity(s) == 0;
+    if (native_profile_only) {
+        if (sized) measure_native(s, frames, warmup); else ++batch_diagnostic_failures;
+        return;
+    }
     if (sized) measure_native(s, frames, warmup);
     else {
         result.native.status = "REFUSED";
@@ -3293,48 +3311,8 @@ static void write_gpu_json(const char *dir)
     json = saved;
 }
 
-int main(int argc, char **argv)
+static void run_scenes(int frames, int warmup)
 {
-    if (argc != 4 && argc != 5) {
-        fprintf(stderr, "usage: test-gpu-bench OUTDIR FRAMES WARMUP [SCENE-SUBSTRING]\n");
-        return 2;
-    }
-    FATAL(native_bench_self_check());
-    if (argc == 5) scene_filter = argv[4];
-    const char *batch_timers = getenv("RMGUI_BENCH_GPU_BATCH_TIMERS");
-    batch_timer_enabled = batch_timers && !strcmp(batch_timers, "1");
-    int frames = atoi(argv[2]), warmup = atoi(argv[3]);
-    FATAL(frames >= 1 && frames <= MAX_SAMPLES && warmup >= 0 && warmup <= 100);
-    big.commands = malloc(BIG_COMMANDS * sizeof *big.commands);
-    big.payload = malloc(BIG_PAYLOAD);
-    big.resources = calloc(BIG_RESOURCES, sizeof *big.resources);
-    frame_pixels = malloc(MAX_BYTES); reference_pixels = malloc(MAX_BYTES);
-    readback_pixels = malloc(MAX_BYTES); readback_scratch = malloc(MAX_BYTES);
-    overlap_limit = malloc((size_t)MAX_W * MAX_H);
-    overlap_mean = malloc((size_t)MAX_W * MAX_H * sizeof *overlap_mean);
-    FATAL(big.commands && big.payload && big.resources && frame_pixels && reference_pixels &&
-        readback_pixels && readback_scratch && overlap_limit && overlap_mean);
-    memcpy(lorem_twice, LOREM, sizeof LOREM - 1);
-    memcpy(lorem_twice + sizeof LOREM - 1, LOREM, sizeof LOREM);
-    context_open();
-    write_gpu_json(argv[1]);
-    batch_timers_open(argv[1]);
-    char path[4096];
-    FATAL(snprintf(path, sizeof path, "%s/bench.json", argv[1]) < (int)sizeof path);
-    json = fopen(path, "w");
-    FATAL(json != NULL);
-    fprintf(json, "{\"schema\":\"rmgui-gpu-bench/1\",\"units\":{\"time\":\"ms\",\"memory\":\"bytes\",\"area\":\"device px\"},"
-        "\"frames\":%d,\"warmup\":%d,\"clock\":\"CLOCK_MONOTONIC\",\"sync\":\"glFinish after sg_commit, every frame\","
-        "\"gpu_timer\":\"%s\",\"renderer\":", frames, warmup,
-        timer_available ? "GL_TIME_ELAPSED_EXT bracketing all GL work of the frame" : "unavailable");
-    json_string(gl_renderer);
-    fputs(",\"scenes\":[", json);
-
-    size_t font_bytes;
-    unsigned char *font_data = load_font(RMGUI_BENCH_FONT, &font_bytes);
-    FATAL(rmgui_font_init(&font, font_data, font_bytes) == 0);
-    fixtures();
-    mx_fixtures();
     for (size_t i = 0; i < sizeof scenes / sizeof *scenes; ++i) {
         bench_scene_t s = {KIND_PAINTER, (int)i, 1, 256, 192, ""};
         snprintf(s.name, sizeof s.name, "painter/%s", scenes[i].name);
@@ -3380,6 +3358,56 @@ int main(int argc, char **argv)
         }
     }
     rmgui_showcase_shutdown();
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 4 && argc != 5) {
+        fprintf(stderr, "usage: test-gpu-bench OUTDIR FRAMES WARMUP [SCENE-SUBSTRING]\n");
+        return 2;
+    }
+    FATAL(native_bench_self_check());
+    if (argc == 5) scene_filter = argv[4];
+    const char *batch_timers = getenv("RMGUI_BENCH_GPU_BATCH_TIMERS");
+    batch_timer_enabled = batch_timers && !strcmp(batch_timers, "1");
+    int frames = atoi(argv[2]), warmup = atoi(argv[3]);
+    FATAL(frames >= 1 && frames <= MAX_SAMPLES && warmup >= 0 && warmup <= 100);
+    big.commands = malloc(BIG_COMMANDS * sizeof *big.commands);
+    big.payload = malloc(BIG_PAYLOAD);
+    big.resources = calloc(BIG_RESOURCES, sizeof *big.resources);
+    frame_pixels = malloc(MAX_BYTES); reference_pixels = malloc(MAX_BYTES);
+    readback_pixels = malloc(MAX_BYTES); readback_scratch = malloc(MAX_BYTES);
+    overlap_limit = malloc((size_t)MAX_W * MAX_H);
+    overlap_mean = malloc((size_t)MAX_W * MAX_H * sizeof *overlap_mean);
+    FATAL(big.commands && big.payload && big.resources && frame_pixels && reference_pixels &&
+        readback_pixels && readback_scratch && overlap_limit && overlap_mean);
+    memcpy(lorem_twice, LOREM, sizeof LOREM - 1);
+    memcpy(lorem_twice + sizeof LOREM - 1, LOREM, sizeof LOREM);
+    context_open();
+    write_gpu_json(argv[1]);
+    batch_timers_open(argv[1]);
+    char path[4096];
+    FATAL(snprintf(path, sizeof path, "%s/bench.json", argv[1]) < (int)sizeof path);
+    json = fopen(path, "w");
+    FATAL(json != NULL);
+    fprintf(json, "{\"schema\":\"rmgui-gpu-bench/1\",\"units\":{\"time\":\"ms\",\"memory\":\"bytes\",\"area\":\"device px\"},"
+        "\"frames\":%d,\"warmup\":%d,\"clock\":\"CLOCK_MONOTONIC\",\"sync\":\"glFinish after sg_commit, every frame\","
+        "\"gpu_timer\":\"%s\",\"renderer\":", frames, warmup,
+        timer_available ? "GL_TIME_ELAPSED_EXT bracketing all GL work of the frame" : "unavailable");
+    json_string(gl_renderer);
+    fputs(",\"scenes\":[", json);
+
+    size_t font_bytes;
+    unsigned char *font_data = load_font(RMGUI_BENCH_FONT, &font_bytes);
+    FATAL(rmgui_font_init(&font, font_data, font_bytes) == 0);
+    fixtures();
+    mx_fixtures();
+    run_scenes(frames, warmup);
+    if (batch_timer_available) {
+        native_profile_only = 1;
+        run_scenes(frames, warmup);
+        native_profile_only = 0;
+    }
     rmgui_font_fini(&font);
     free(font_data);
 
