@@ -1,4 +1,5 @@
 #include "../showcase/rmgui_showcase_internal.h"
+#include "../showcase/rmgui_showcase_desktop_shell.h"
 #include <rmgui/mesh_large_paint.h>
 
 #include <stdio.h>
@@ -40,8 +41,13 @@ static int click_size(int size)
         rmgui_showcase_pointer_button(rect.x + rect.w / 2, rect.y + rect.h / 2, 1);
         rmgui_showcase_pointer_button(rect.x + rect.w / 2, rect.y + rect.h / 2, 0);
         rmgui_showcase_pointer_leave();
-        return rmgui_showcase_frame();
+        if (rmgui_showcase_frame() != 0 || taskbar_icon_size() != size) {
+            fprintf(stderr, "tray-icons: taskbar-size-%d selection failed\n", size);
+            return -1;
+        }
+        return 0;
     }
+    fprintf(stderr, "tray-icons: missing taskbar-size-%d hotspot\n", size);
     return -1;
 }
 
@@ -153,6 +159,58 @@ static int globe_failure(const char *reason)
     return -1;
 }
 
+static int period_oracle(const char *skin)
+{
+    int ids[DESKTOP_SHELL_MAX_HITS];
+    uint8_t exposed[DESKTOP_SHELL_MAX_HITS] = {0};
+    rmgui_rect_t rects[DESKTOP_SHELL_MAX_HITS];
+    rmgui_rect_t frame = {0, 0, g.fb.width, g.fb.height};
+    int i, count = 0;
+    if (!desktop_period_active())
+        return globe_failure("period skin did not select its shell");
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        int id, j;
+        if (sscanf(line, "shell_hit=%d", &id) != 1)
+            continue;
+        if (count == DESKTOP_SHELL_MAX_HITS || id < 0 ||
+            !read_rect(line, "rect=", &rects[count]))
+            return globe_failure("invalid period shell hit receipt");
+        for (j = 0; j < count; ++j)
+            if (ids[j] == id)
+                return globe_failure("duplicate period shell hit id");
+        ids[count++] = id;
+    }
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        const char *hit = strstr(line, "hotspot=shell-hit-");
+        rmgui_rect_t rect;
+        int id, j;
+        if (!hit)
+            continue;
+        if (sscanf(hit, "hotspot=shell-hit-%d", &id) != 1 ||
+            !read_rect(line, "rect=", &rect))
+            return globe_failure("invalid period shell hotspot");
+        for (j = 0; j < count && ids[j] != id; ++j) {}
+        if (j == count || memcmp(&rect, &rects[j], sizeof rect) != 0)
+            return globe_failure("stale period shell hotspot");
+        if (exposed[j])
+            return globe_failure("duplicate period shell hotspot id");
+        exposed[j] = 1;
+    }
+    for (i = 0; i < rmgui_showcase_mesh_item_count(); ++i) {
+        rmgui_showcase_mesh_item_t item;
+        if (rmgui_showcase_mesh_item(i, &item) != 0 ||
+            item.rect.w <= 0 || item.rect.h <= 0 ||
+            !rect_inside(item.rect, frame) || !rect_inside(item.clip, item.rect) ||
+            !rect_inside(item.clip, frame) || !item.underlay || !item.underlay->pixels) {
+            fprintf(stderr, "tray-icons: invalid %s mesh insertion %d\n", skin, i);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int idle_frames(int items)
 {
     unsigned before;
@@ -165,6 +223,8 @@ static int idle_frames(int items)
     }
     if (!settled)
         return globe_failure("desktop motion or damage never settles");
+    if (items < 0)
+        items = rmgui_showcase_mesh_item_count();
     before = surface_paints;
     for (frame = 0; frame < 8; ++frame) {
         if (rmgui_showcase_advance(16) != 0 || rmgui_showcase_frame() != 0 ||
@@ -259,13 +319,19 @@ int main(void)
                 for (scale = 100; scale <= 400; scale += 100) {
                     if (rmgui_showcase_init(720 * scale / 100, 520 * scale / 100, scale) != 0 ||
                         rmgui_showcase_select_page(23) != 0 ||
-                        rmgui_showcase_select_scheme(schemes[scheme]) != 0 ||
                         rmgui_showcase_select_skin(skins[skin]) != 0 ||
-                        rmgui_showcase_frame() != 0 || click_size(size) != 0)
+                        rmgui_showcase_select_scheme(schemes[scheme]) != 0 ||
+                        rmgui_showcase_frame() != 0 || click_size(size) != 0) {
+                        fprintf(stderr, "tray-icons: setup failed skin=%s scheme=%s size=%d scale=%d: %s\n",
+                                skins[skin], schemes[scheme], size, scale,
+                                rmgui_showcase_desktop_line(0));
                         return 1;
+                    }
                     rmgui_showcase_mesh_presenter(1);
-                    if (rmgui_showcase_repaint() != 0 || oracle(size, scale) != 0 ||
-                        idle_frames(5) != 0) {
+                    if (rmgui_showcase_repaint() != 0 ||
+                        (skin < 4 ? oracle(size, scale) : period_oracle(skins[skin])) != 0 ||
+                        idle_frames(skin < 4 ? 5 : -1) != 0 ||
+                        (skin >= 4 && period_oracle(skins[skin]) != 0)) {
                         fprintf(stderr, "tray-icons: FAIL skin=%s scheme=%s size=%d scale=%d\n",
                                 skins[skin], schemes[scheme], size, scale);
                         return 1;
@@ -273,6 +339,7 @@ int main(void)
                     rmgui_showcase_shutdown();
                     ++cases;
                 }
-    printf("tray-icons: PASS globe Hover/cache/pressed/desktop state and %d minimum-sheet cases; opaque textured globe, four contained persistent tray squares, far-right clock, badge count 12 and independent underlay oracle\n", cases);
+    printf("tray-icons: PASS globe Hover/cache/pressed/desktop state, %d legacy minimum-sheet cases and %d period shell safety cases; opaque textured globe, four contained persistent tray squares, far-right clock, badge count 12 and independent underlay oracle\n",
+           cases * 4 / 6, cases * 2 / 6);
     return 0;
 }

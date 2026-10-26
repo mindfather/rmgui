@@ -1131,6 +1131,8 @@ unsigned desktop_advance(uint16_t dt_ms)
     unsigned moving = 0;
     int id;
 
+    if (period_shell() && !arranged)
+        return 0;
     if (period_shell()) {
         desktop_shell_animation_t animation;
         shell_snapshot();
@@ -1187,7 +1189,7 @@ int desktop_hotspots(void)
     int id;
 
     if (!arrange())
-        return period_shell() ? -1 : 0;
+        return 0;
     for (id = 0; !desktop_is_taskbar() && id < 3; ++id)
         if (push_hotspot(id == 0 ? "desk-legacy" : id == 1 ? "desk-experience" : "desk-lion",
                          DEMOS[id], g.page, demo_cells[id]) != 0)
