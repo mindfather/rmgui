@@ -10,23 +10,15 @@ vec4 blur_geometry(vec2 p,vec4 rect,vec4 radii) {
 float blur_distance(vec2 p,vec4 rect,vec4 radii) {
     return blur_geometry(p,rect,radii).w;
 }
-uvec2 blur_square(uint value) {
-    uint lo=value&65535u,hi=value>>16u,cross=lo*hi,base=lo*lo;
-    uint sum=base+((cross&32767u)<<17u);
-    return uvec2(sum,hi*hi+(cross>>15u)+uint(sum<base));
-}
 bool blur_frame_inside(vec2 p,vec4 rect,float corner_radius) {
-    ivec2 local=ivec2(floor(p)-rect.xy),extent=ivec2(rect.zw);
-    if (any(lessThan(local,ivec2(0))) || any(greaterThanEqual(local,extent))) return false;
-    int radius=int(corner_radius);
-    int edge=min(local.y,extent.y-1-local.y),near_x=min(local.x,extent.x-1-local.x);
-    if (edge>=radius || near_x>=radius) return true;
-    // Integer row ownership: (radius-near_x)^2+(radius-edge)^2 <= radius^2.
-    // Two uint words preserve the boundary without GLSL330 64-bit arithmetic.
-    uvec2 x=blur_square(uint(radius-near_x)),y=blur_square(uint(radius-edge));
-    uint sum=x.x+y.x;
-    uvec2 squared=uvec2(sum,x.y+y.y+uint(sum<x.x)),limit=blur_square(uint(radius));
-    return squared.y<limit.y || (squared.y==limit.y && squared.x<=limit.x);
+    vec2 local=floor(p)-rect.xy;
+    if (any(lessThan(local,vec2(0.0))) || any(greaterThanEqual(local,rect.zw))) return false;
+    float edge=min(local.y,rect.w-1.0-local.y),near_x=min(local.x,rect.z-1.0-local.x);
+    if (edge>=corner_radius || near_x>=corner_radius) return true;
+    // Preflight limits radius to 2048, so these integer-valued float products
+    // and their sum are exact within the float24 significand.
+    vec2 delta=vec2(corner_radius-near_x,corner_radius-edge);
+    return dot(delta,delta)<=corner_radius*corner_radius;
 }
 float blur_falloff(float distance,float support) {
     if (distance<=0.0 || distance>=support) return 0.0;

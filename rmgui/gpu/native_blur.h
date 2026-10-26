@@ -16,7 +16,9 @@ enum { RMGUI_NATIVE_BLUR_EXACT, RMGUI_NATIVE_BLUR_CONVERT, RMGUI_NATIVE_BLUR_RED
  * resource/parameter as silhouette width/height, with local origin zero.
  * MASKED uses p0=rounded rect,p1=A8 mapping,resource=radius.
  * LEGACY_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii.
- * DISTANCE_GLOW/FRAME share those fields and resource=falloff support px. */
+ * DISTANCE_GLOW/FRAME share those fields and resource=falloff support px.
+ * FRAME clamped radii above 2048 refuse before work: its float pixel-row
+ * ownership predicate requires exactly representable squared coordinates. */
 enum { RMGUI_NATIVE_SURFACE_PLAIN, RMGUI_NATIVE_SURFACE_AFFINE,
     RMGUI_NATIVE_SURFACE_MASKED, RMGUI_NATIVE_SURFACE_HOLLOW,
     RMGUI_NATIVE_SURFACE_LEGACY_GLOW, RMGUI_NATIVE_SURFACE_LEGACY_FRAME,

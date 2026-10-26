@@ -467,6 +467,7 @@ static rmgui_replay_result_t blur_legacy(rmgui__native_context_t *c)
     rmgui_rect_t clip=rmgui_rect_intersect(cmd->clip,(rmgui_rect_t){0,0,c->width,c->height});
     if (rmgui_rect_intersect(dst,clip).w<=0 || rmgui_rect_intersect(dst,clip).h<=0) return RMGUI_REPLAY_OK;
     int least=cmd->rect.w<cmd->rect.h ? cmd->rect.w : cmd->rect.h;
+    if (frame && a.radii.top_left>2048 && least/2>2048) return RMGUI_REPLAY_REFUSED;
     /* A finite thin silhouette loses mass under convolution; the legacy
      * contract is distance falloff independent of opposite-edge proximity. */
     int distance=a.value==0 || (int64_t)least<=6*(int64_t)a.value;
