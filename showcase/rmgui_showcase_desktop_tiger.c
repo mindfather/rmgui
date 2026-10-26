@@ -630,7 +630,7 @@ int desktop_tiger_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
     size_t k;
     if (!f || !out || !f->art || !f->skin || f->scale_percent < 1 ||
         f->scale_percent > 400 || f->window_count > DESKTOP_SHELL_MAX_WINDOWS ||
-        f->desktop.w < px(f, 480) || f->desktop.h < px(f, 260) ||
+        f->desktop.w < px(f, 480) || f->desktop.h < px(f, 230) ||
         (int64_t)f->desktop.x + f->desktop.w > INT_MAX ||
         (int64_t)f->desktop.y + f->desktop.h > INT_MAX) return -1;
     start();
@@ -648,7 +648,7 @@ int desktop_tiger_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
     memset(&l, 0, sizeof l);
     l.menu_bar = (rmgui_rect_t){f->desktop.x, f->desktop.y, f->desktop.w, px(f, 22)};
     l.work_area = (rmgui_rect_t){f->desktop.x, f->desktop.y + px(f, 22),
-        f->desktop.w, f->desktop.h - px(f, 22)};
+        f->desktop.w, f->desktop.h - px(f, 22) - px(f, 71)};
     l.dock = dock_rect(f, tiger.dock_progress);
     for (k = 0; k < f->window_count; ++k) {
         int id = f->z_order[k];

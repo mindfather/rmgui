@@ -102,9 +102,12 @@ static const desktop_window_t PERIOD_WINDOWS[MAX_WINDOWS] = {
      HAS_CLOSE | HAS_MINIMIZE, 62, 38, 36, 58}
 };
 
+static int shell_fallback;
+
 static int period_shell(void)
 {
-    return desktop_is_taskbar() && showcase_chrome_active() != SHOWCASE_CHROME_LEGACY;
+    return desktop_is_taskbar() && !shell_fallback &&
+        showcase_chrome_active() != SHOWCASE_CHROME_LEGACY;
 }
 
 int desktop_period_active(void)
@@ -187,7 +190,7 @@ int desktop_prepare(void)
     sk_material_palette_t palette;
     rmgui_rect_t bounds;
     char error[RMGUI_STYLE_ERROR_CAP] = {0};
-    if (!period_shell())
+    if (!desktop_is_taskbar() || showcase_chrome_active() == SHOWCASE_CHROME_LEGACY)
         return 0;
     if (rmgui_layout_find(&g.kernel, node_id(TAG_EXHIBIT, DESKTOP_CELL), &index) != 0 ||
         (node = rmgui_layout_snapshot_node(&g.kernel, index)) == NULL)
@@ -209,6 +212,7 @@ void desktop_reset(void)
     desktop_art_shutdown();
     memset(desks, 0, sizeof desks);
     arranged = 0;
+    shell_fallback = 0;
 }
 
 static void shell_snapshot(void)
@@ -390,6 +394,8 @@ static unsigned flags_of(int id)
 static int effective_demo(void)
 {
     int demo = !desktop_is_taskbar() ? desk.demo : 0;
+    if (desktop_is_taskbar() && shell_fallback)
+        return 0;
     if (!demo) {
         showcase_chrome_kind_t kind = showcase_chrome_active();
         demo = kind == SHOWCASE_CHROME_VISTA ? 1 : kind == SHOWCASE_CHROME_TIGER ? 2 : 0;
@@ -489,7 +495,7 @@ static int declare(const rmgui_style_resolved_t *window,
                           desk_rect.h - taskbar_h};
     if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_TIGER) {
         area.y += taskbar_h;
-        area.h = desk_rect.h - taskbar_h;
+        area.h = desk_rect.h - taskbar_h - dpx(71);
     }
     memset(&decl, 0, sizeof decl);
     decl.desktop = desk_rect;
@@ -516,6 +522,13 @@ static int declare(const rmgui_style_resolved_t *window,
                 2 * dpx(CAPTION_PAD),
             (desktop_is_taskbar() && id == 1 ? 3 : 2) * line_h +
                 2 * dpx(CAPTION_PAD)};
+        if (period_shell()) {
+            int tiger = spec.kind == SHOWCASE_CHROME_TIGER;
+            if (id == 0)
+                content = (rmgui_size_t){dpx(300), dpx(tiger ? 104 : 180)};
+            else if (id == 4)
+                content = (rmgui_size_t){dpx(tiger ? 225 : 220), dpx(tiger ? 50 : 156)};
+        }
         rmgui_size_t floor = content;
         showcase_chrome_spec_t window_spec = spec;
         if (period_shell() && id == 0 && spec.kind == SHOWCASE_CHROME_TIGER) {
@@ -579,6 +592,7 @@ static int arrange(void)
     const rmgui_layout_snapshot_node_t *node;
     size_t index = 0;
 
+    shell_fallback = 0;
     desk_start();
     arranged = 0;
     if (!is_window_page() ||
@@ -616,8 +630,12 @@ static int arrange(void)
             }
         }
     }
-    if (arranged && period_shell() && shell_arrange() != 0)
-        arranged = 0;
+    if (period_shell() && (!arranged || shell_arrange() != 0)) {
+        shell_fallback = 1;
+        desk_start();
+        arranged = declare(&rs, &shell) == 0 &&
+                   SHOW(rmgui_window_frame_catalog)(&decl, &catalog) == 0;
+    }
     memset(tray_icons, 0, sizeof tray_icons);
     if (arranged && desktop_is_taskbar() && catalog.tray.w > 0) {
         int i;
@@ -1288,6 +1306,8 @@ static void desktop_summary(void)
     shown_line_printf(&receipt, "desktop=%d,%d,%d,%d", desk_rect.x,
                       desk_rect.y, desk_rect.w, desk_rect.h);
     put_rect("area", area);
+    if (shell_fallback)
+        shown_line_printf(&receipt, " shell=legacy-fallback");
     put_rect("taskbar", period_shell() ? shell_layout.taskbar : catalog.taskbar);
     put_rect("start", period_shell() ? (rmgui_rect_t){0,0,0,0} : catalog.start_orb);
     if (desktop_is_taskbar() && !period_shell()) {

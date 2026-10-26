@@ -116,8 +116,9 @@ typedef struct {
 void desktop_tiger_reset(void);
 void desktop_vista_reset(void);
 /* Arrange shell and client bands from a valid frame. Returns 0, or -1 leaving
- * out unchanged on overflow, capacity exhaustion or nonfitting bounds. Dock
- * visibility does not change Tiger work area. Does not retain frame pointers. */
+ * out unchanged on overflow, capacity exhaustion or nonfitting bounds. Tiger
+ * reserves the full Dock band even while hidden. Does not retain frame pointers.
+ * The engine retries the legacy desktop when the period shell cannot fit. */
 int desktop_tiger_arrange(const desktop_shell_frame_t *frame, desktop_shell_layout_t *out);
 int desktop_vista_arrange(const desktop_shell_frame_t *frame, desktop_shell_layout_t *out);
 /* Paint wallpaper/chrome below windows, or menus/Dock/taskbar above them.
