@@ -95,7 +95,9 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR) {
         *w = *h = 15; *ix = *iy = 6;
         if (e->part == RMGUI_SKIN_PART_THUMB) { *w = 13; *h = 25; *ix = 6; *iy = 6; }
-        if (e->part == RMGUI_SKIN_PART_TRACK) *ix = *iy = 1;
+        if (e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL) { *w = 25; *h = 13; *ix = 6; *iy = 6; }
+        if (e->part == RMGUI_SKIN_PART_TRACK ||
+            e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL) *ix = *iy = 1;
     } else if (e->target == RMGUI_SKIN_TARGET_PROGRESS) {
         *w = 36; *h = 12; *ix = 6; *iy = 5;
         e->tile_center = e->tile_edges = 1;
@@ -121,6 +123,8 @@ static int radius(const rmgui_skin_t *e)
     if (e->target == RMGUI_SKIN_TARGET_CHOICE) r = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? 6 : 3;
     if (e->target == RMGUI_SKIN_TARGET_SLIDER) r = e->part == RMGUI_SKIN_PART_THUMB ? 6 : 2;
     if (e->target == RMGUI_SKIN_TARGET_PROGRESS || e->target == RMGUI_SKIN_TARGET_SCROLLBAR) r = 6;
+    if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+        (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL)) r = 0;
     if (e->target == RMGUI_SKIN_TARGET_DROPDOWN) r = 4;
     return sk_px(r, e->tier_percent);
 }
@@ -257,6 +261,10 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
     desktop_material_spec_t s;
     rmgui_rect_t r = e->source;
     int result;
+    int scrollbar_thumb = e->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+        (e->part == RMGUI_SKIN_PART_THUMB || e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL);
+    int scrollbar_track = e->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+        (e->part == RMGUI_SKIN_PART_TRACK || e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL);
     (void)skin;
     if (content(e)) {
         content_paint(fb, e);
@@ -302,26 +310,28 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             p.base = p.background;
             s.states &= ~GA;
         }
-    } else if (e->part == RMGUI_SKIN_PART_FILL ||
-        (e->target == RMGUI_SKIN_TARGET_SCROLLBAR && e->part == RMGUI_SKIN_PART_THUMB)) {
+    } else if (e->part == RMGUI_SKIN_PART_FILL || scrollbar_thumb) {
         s.states |= GS;
-    } else if (e->part == RMGUI_SKIN_PART_TRACK ||
+    } else if (e->part == RMGUI_SKIN_PART_TRACK || scrollbar_track ||
         (e->target == RMGUI_SKIN_TARGET_CHOICE && !(e->states & GS))) {
         p.base = p.background;
         s.states &= ~(GS | GA);
     }
     if ((e->states & (GF | GA)) && !(e->states & GD)) p.border = p.focus;
-    if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR && e->part == RMGUI_SKIN_PART_THUMB) {
+    if (scrollbar_thumb || scrollbar_track)
+        s.vertical = e->part == RMGUI_SKIN_PART_THUMB || e->part == RMGUI_SKIN_PART_TRACK;
+    if (scrollbar_thumb) {
         if (!(s.states & (GD | GI))) p.border = p.accent;
-        s.vertical = 1;
         result = desktop_material_aqua_capsule(fb, r, &p, &s);
     } else result = desktop_material_gel(fb, r, &p, &s);
     if (result != 0) return;
-    if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR && e->part == RMGUI_SKIN_PART_THUMB &&
-        !(e->states & GD)) {
+    if (scrollbar_thumb && !(e->states & GD)) {
         rmgui_rect_t sheen = {r.x + sk_px(2, e->tier_percent),
             r.y + sk_px(6, e->tier_percent), sk_px(1, e->tier_percent),
             r.h - sk_px(12, e->tier_percent)};
+        if (!s.vertical) sheen = (rmgui_rect_t){r.x + sk_px(6, e->tier_percent),
+            r.y + sk_px(2, e->tier_percent), r.w - sk_px(12, e->tier_percent),
+            sk_px(1, e->tier_percent)};
         sk_material_palette_t light = p;
         desktop_material_spec_t glint = s;
         light.base = p.background;
