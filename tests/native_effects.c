@@ -915,6 +915,111 @@ static void effect_frame_precision(rmgui_native_t *native)
     puts("PASS native-effects case=frame-radius2049-refused-before-prefix-gpu-work");
 }
 
+static int effect_affine_shadow_kind,effect_affine_empty,effect_affine_identity;
+static rmgui_layer_filter_t effect_affine_filter;
+static uint8_t effect_hollow_geometry[BYTES];
+
+static rmgui_layer_transform_t effect_affine_transform(void)
+{
+    rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+    int s=effect_fixture.scale;
+    transform.opacity=137;
+    transform.filter=effect_affine_filter;
+    if (!effect_affine_identity) {
+        transform.rotation_turns_q16=Q/16;
+        transform.scale_x_q16=5*Q/4; transform.scale_y_q16=3*Q/4;
+        transform.offset_x_q16=s*Q/4; transform.offset_y_q16=-s*Q/2;
+        transform.pivot_x_q16=3*s*Q/2; transform.pivot_y_q16=-s*Q/4;
+    }
+    return transform;
+}
+
+static void effect_affine_layer_paint(rmgui_target_t *parent,int fault)
+{
+    native_fixture *f=&effect_fixture;
+    int s=f->scale;
+    rmgui_fb_t fb={32*s,28*s,effect_child_pixels[0]};
+    memset(fb.pixels,0,(size_t)fb.width*(size_t)fb.height*4);
+    rmgui_target_t child=parent->kind==RMGUI_TARGET_CPU ? rmgui_target_cpu(&fb) :
+        record_begin(&effect_child,fb.width,fb.height);
+    rmgui_layer_transform_t transform=effect_affine_transform();
+    if (!effect_affine_empty)
+        child_paint(&child,s,0,fault==NATIVE_OMIT_ISOLATION ? 137 : 255);
+    if (fault==NATIVE_OMIT_ISOLATION) transform.opacity=255;
+    rmgui_layer_shadow_t shadow={3*s,4*s,7*s,2*s,{131,53,211,157},
+        effect_affine_shadow_kind==2 ? RMGUI_DRAW_MODE_ADD : RMGUI_DRAW_MODE_OVER};
+    CHECK(rmgui_layer_composite_to(parent,&child,(rmgui_rect_t){16*s,13*s,32*s,28*s},
+        fixture_clip(f,-1),&transform,effect_affine_shadow_kind ? &shadow : NULL)==0);
+}
+
+static void effect_hollow_provenance(void)
+{
+    native_fixture *f=&effect_fixture;
+    int s=f->scale,width=f->reference.width,height=f->reference.height;
+    rmgui_fb_t local={32*s,28*s,effect_child_pixels[1]};
+    memset(local.pixels,0,(size_t)local.width*(size_t)local.height*4);
+    rmgui_target_t shape=rmgui_target_cpu(&local);
+    rmgui_draw_fill_rounded_to(&shape,(rmgui_rect_t){0,0,local.width,local.height},
+        7*s,(rmgui_color_t){255,255,255,255});
+    rmgui_fb_t geometry={width,height,effect_hollow_geometry};
+    memset(geometry.pixels,0,(size_t)width*(size_t)height*4);
+    rmgui_target_t target=rmgui_target_cpu(&geometry);
+    rmgui_layer_transform_t transform=effect_affine_transform();
+    transform.opacity=255;
+    transform.offset_x_q16+=3*s*Q; transform.offset_y_q16+=4*s*Q;
+    CHECK(rmgui_layer_composite_to(&target,&shape,(rmgui_rect_t){16*s,13*s,32*s,28*s},
+        fixture_clip(f,-1),&transform,NULL)==0);
+    size_t hollow_pixels=0,support=0;
+    for (int i=0;i<width*height;++i) {
+        support+=f->coverage[i];
+        if (effect_hollow_geometry[4*i+3]==255) {
+            CHECK(f->coverage[i]==0 && memcmp(f->rgba+4*i,f->initial+4*i,4)==0);
+            f->regions[i]|=NATIVE_REGION_UNTOUCHED;
+            ++hollow_pixels;
+        }
+    }
+    CHECK(hollow_pixels>0 && support>0);
+}
+
+static void effect_affine_layers(rmgui_native_t *native)
+{
+    effect_affine_empty=0; effect_affine_identity=0;
+    for (effect_affine_shadow_kind=0;effect_affine_shadow_kind<3;++effect_affine_shadow_kind)
+        for (int filtered=0;filtered<=1;++filtered) for (int scale=1;scale<=2;++scale)
+            for (int opaque=0;opaque<=1;++opaque) for (int variant=0;variant<3;++variant) {
+                effect_affine_filter=filtered ? RMGUI_LAYER_FILTER_BILINEAR : RMGUI_LAYER_FILTER_NEAREST;
+                native_class op=effect_affine_shadow_kind ? NATIVE_LAYER_SHADOW : NATIVE_LAYER;
+                effect_custom_begin(op,scale,opaque,variant);
+                effect_custom_reference(effect_affine_layer_paint,fixture_clip(&effect_fixture,-1),0);
+                effect_custom_frame(native,effect_affine_layer_paint,-1);
+                CHECK(effect_stats.layers_rendered==1 && effect_stats.root_copies==0 && effect_stats.readbacks==0);
+                effect_result(effect_affine_shadow_kind==0 ? "affine-layer-rotation-scale-pivot-opacity-once" :
+                    effect_affine_shadow_kind==1 ? "affine-layer-shadow-over" : "affine-layer-shadow-add",0);
+            }
+    effect_affine_shadow_kind=0; effect_affine_filter=RMGUI_LAYER_FILTER_BILINEAR;
+    effect_custom_begin(NATIVE_LAYER,1,0,0);
+    effect_custom_reference(effect_affine_layer_paint,fixture_clip(&effect_fixture,-1),0);
+    effect_custom_frame(native,effect_affine_layer_paint,NATIVE_OMIT_ISOLATION);
+    effect_result("affine-per-child-opacity-instead-of-group-opacity",1);
+    effect_affine_empty=1; effect_affine_shadow_kind=2;
+    for (effect_affine_identity=0;effect_affine_identity<=1;++effect_affine_identity)
+        for (int filtered=0;filtered<=1;++filtered) for (int scale=1;scale<=2;++scale)
+            for (int opaque=0;opaque<=1;++opaque) {
+                effect_affine_filter=filtered ? RMGUI_LAYER_FILTER_BILINEAR : RMGUI_LAYER_FILTER_NEAREST;
+                effect_custom_begin(NATIVE_LAYER_SHADOW,scale,opaque,0);
+                effect_custom_reference(effect_affine_layer_paint,fixture_clip(&effect_fixture,-1),0);
+                effect_hollow_provenance();
+                effect_custom_frame(native,effect_affine_layer_paint,-1);
+                CHECK(effect_stats.root_copies==0 && effect_stats.readbacks==0);
+                size_t support=0;
+                for (int i=0;i<effect_fixture.reference.width*effect_fixture.reference.height;++i)
+                    support+=effect_coverage[i];
+                CHECK(support>0);
+                effect_result("empty-child-add-shadow-declared-silhouette-integer-hollow",0);
+            }
+    effect_affine_empty=0; effect_affine_identity=0;
+}
+
 static void effect_exact_blur_refusals(const rmgui_replay_desc_t *storage)
 {
     rmgui_replay_t *exact=NULL;
@@ -963,7 +1068,8 @@ int main(void)
     effect_zero_captures(native); effect_capture_failures(native);
     effect_large_shadows(native);
     effect_frame_precision(native);
-    CHECK(effect_cases==342 && effect_controls==4 && effect_frames==679);
+    effect_affine_layers(native);
+    CHECK(effect_cases==430 && effect_controls==5 && effect_frames==857);
     rmgui_native_release(native);
     glDeleteFramebuffers(1,&effect_readback_fbo);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
