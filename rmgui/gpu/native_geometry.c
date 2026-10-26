@@ -8,7 +8,8 @@
 #include "native_programs_glsl330.h"
 
 enum { GEOMETRY_DISC, GEOMETRY_RING, GEOMETRY_LINE, GEOMETRY_STROKE,
-    GEOMETRY_GLOW, GEOMETRY_ELLIPSE, GEOMETRY_TRIANGLE, GEOMETRY_GLOW_LIMIT=8 };
+    GEOMETRY_GLOW, GEOMETRY_ELLIPSE, GEOMETRY_TRIANGLE, GEOMETRY_PIXEL_LINE,
+    GEOMETRY_GLOW_LIMIT=8 };
 
 static uint32_t color_bits(rmgui_color_t c)
 {
@@ -183,10 +184,49 @@ static rmgui_replay_result_t polygon(rmgui__native_context_t *c)
     return rmgui__native_write_run(c->writer,&run);
 }
 
+/* Legacy LINE: in the major-axis frame each inclusive endpoint column holds a
+ * one-pixel minor-axis span centred on the segment, box-filtered across the
+ * two rows it straddles. That is Bresenham's one pixel of ink per major step
+ * with fractional minor coverage; endpoint columns lie on pixel centres, so
+ * they are exactly one opaque pixel and shared endpoints of chained segments
+ * overdraw idempotently. */
+static rmgui_replay_result_t pixel_line(rmgui__native_context_t *c)
+{
+    const rmgui_draw_command_t *cmd=c->command;
+    rmgui_target_basic_args_t basic;
+    memcpy(&basic,cmd->data,sizeof basic);
+    if (cmd->rect.x==cmd->rect.w && cmd->rect.y==cmd->rect.h) {
+        rmgui_draw_command_t pixel=*cmd;
+        pixel.op=RMGUI_CMD_PIXEL; pixel.rect.w=pixel.rect.h=1;
+        rmgui__native_context_t local=*c; local.command=&pixel;
+        return rmgui__native_solid_encode(&local);
+    }
+    double from[2]={(double)cmd->rect.x+0.5,(double)cmd->rect.y+0.5};
+    double to[2]={(double)cmd->rect.w+0.5,(double)cmd->rect.h+0.5};
+    double centre[2]={(double)c->width*0.5,(double)c->height*0.5};
+    int major=fabs(to[1]-from[1])>fabs(to[0]-from[0]);
+    if (to[major]<from[major]) {
+        for (unsigned axis=0;axis<2;++axis) { double t=from[axis]; from[axis]=to[axis]; to[axis]=t; }
+    }
+    double slope=(to[!major]-from[!major])/(to[major]-from[major]);
+    double origin[2];
+    origin[major]=fmax(from[major],fmin(to[major],centre[major]));
+    origin[!major]=from[!major]+slope*(origin[major]-from[major]);
+    rmgui__native_instance_t v={.flags=GEOMETRY_PIXEL_LINE};
+    v.uv[0]=(float)origin[0]; v.uv[1]=(float)origin[1];
+    v.uv[2]=(float)slope; v.uv[3]=(float)major;
+    v.p0[0]=(float)(from[major]-origin[major]-0.5);
+    v.p0[1]=(float)(to[major]-origin[major]+0.5);
+    double box[4]={fmin(from[0],to[0])-1.5,fmin(from[1],to[1])-1.5,
+        fmax(from[0],to[0])+1.5,fmax(from[1],to[1])+1.5};
+    return instance(c,&v,box,basic.color);
+}
+
 static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
     if (cmd->op==RMGUI_CMD_AA_POLYGON) return polygon(c);
+    if (cmd->op==RMGUI_CMD_LINE) return pixel_line(c);
     rmgui_target_aa_args_t a;
     memcpy(&a,cmd->data,sizeof a);
     rmgui__native_instance_t v={0};
@@ -206,28 +246,14 @@ static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
         box[0]=x-radius-1; box[1]=y-ry-1; box[2]=x+radius+1; box[3]=y+ry+1;
         break;
     }
-    case RMGUI_CMD_LINE: case RMGUI_CMD_AA_LINE: {
+    case RMGUI_CMD_AA_LINE: {
         double tx=q8(a.to.x_q16),ty=q8(a.to.y_q16);
         radius=a.width>0 ? floor(((double)a.width+256.0)/512.0)/256.0 : 0;
         v.p0[1]=(cmd->flags>>1)&1;
-        if (cmd->op==RMGUI_CMD_LINE) {
-            rmgui_target_basic_args_t basic;
-            memcpy(&basic,cmd->data,sizeof basic); color=basic.color;
-            x=(double)cmd->rect.x+0.5; y=(double)cmd->rect.y+0.5;
-            tx=(double)cmd->rect.w+0.5; ty=(double)cmd->rect.h+0.5;
-            radius=0.5; v.p0[1]=1;
-            if (x==tx && y==ty) {
-                rmgui_draw_command_t pixel=*cmd;
-                pixel.op=RMGUI_CMD_PIXEL; pixel.rect.w=pixel.rect.h=1;
-                rmgui__native_context_t local=*c; local.command=&pixel;
-                return rmgui__native_solid_encode(&local);
-            }
-        }
         if (radius<=0 || (x==tx && y==ty && v.p0[1]==0)) return RMGUI_REPLAY_OK;
         v.flags=GEOMETRY_LINE; v.p0[0]=(float)radius;
         double length=hypot(tx-x,ty-y);
         double dx=length>0 ? (tx-x)/length : 0,dy=length>0 ? (ty-y)/length : 0;
-        if (cmd->op==RMGUI_CMD_LINE && length>0) v.p0[0]=(float)(0.5*fmax(fabs(dx),fabs(dy)));
         double t=fmax(0,fmin(length,((double)c->width*0.5-x)*dx+((double)c->height*0.5-y)*dy));
         v.uv[0]=(float)(x+t*dx); v.uv[1]=(float)(y+t*dy);
         v.uv[2]=(float)dx; v.uv[3]=(float)dy;

@@ -145,6 +145,11 @@ void main() {
         coverage=clamp(0.5-distance,0.0,1.0);
         if (min(params.x,params.y)<1.0 || max(params.x,params.y)>16.0*min(params.x,params.y)) coverage=ellipse_area(p-geometry.xy,params.xy);
     } else if (kind==6.0) coverage=triangle_area(p,geometry.xy,geometry.zw,params.xy);
+    else if (kind==7.0) {
+        vec2 q=p-geometry.xy;
+        if (geometry.w>0.5) q=q.yx;
+        if (q.x>=params.x && q.x<params.y) coverage=max(0.0,1.0-abs(geometry.z*q.x-q.y));
+    }
     frag_color=vec4(tint.rgb,tint.a*coverage);
 }
 @end

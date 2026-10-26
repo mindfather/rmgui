@@ -34,8 +34,8 @@ static void emit(const char *name, native_class op, native_image a, native_image
         printf(",\"meta\":{\"roi\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"regions\":",m->roi.x,m->roi.y,m->roi.w,m->roi.h);
         hex(m->regions,n); fputs(",\"reference_coverage\":",stdout); hex(m->reference_coverage,n);
         fputs(",\"candidate_coverage\":",stdout); hex(m->candidate_coverage,n);
-        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d}",
-            m->require_fractional,m->grayscale,m->hardware_translucent);
+        printf(",\"require_fractional\":%d,\"grayscale\":%d,\"hardware_translucent\":%d,\"crop\":%d}",
+            m->require_fractional,m->grayscale,m->hardware_translucent,m->crop);
     }
     fputs(",\"report\":",stdout); native_report_print(stdout,op,r); puts("}");
 }
@@ -58,6 +58,66 @@ static void assertion(int condition, const char *name)
 {
     if (!condition) { ++failures; fprintf(stderr,"FAIL analytic metric %s\n",name); }
 }
+
+static void line_roi_limits(void)
+{
+    uint8_t a[9*9*4]={0},b[9*9*4]={0},regions[9*9]={0};
+    uint8_t reference_coverage[9*9]={0},candidate_coverage[9*9]={0};
+    native_image reference={a,9,9,9*4},candidate_image={b,9,9,9*4};
+    size_t centre=4*9+4;
+    regions[centre]=NATIVE_REGION_EDGE|NATIVE_REGION_EFFECT;
+    reference_coverage[centre]=255; candidate_coverage[centre]=128;
+    native_roi meta={.roi={0,0,9,9},.regions=regions,
+        .reference_coverage=reference_coverage,.candidate_coverage=candidate_coverage,
+        .require_fractional=1};
+    for (int y=3;y<=5;++y) for (int x=3;x<=5;++x)
+        memset(b+4*(y*9+x),5,4);
+    native_report report=compare_case("line-filtered-roi-at-five",NATIVE_LINE,
+        reference,candidate_image,&meta,1);
+    assertion(report.roi_filtered_mae==5,"LINE inclusive filtered ROI 5");
+    compare_case("rounded-filtered-roi-stays-three",NATIVE_ROUNDED,
+        reference,candidate_image,&meta,0);
+    ++b[4*centre];
+    report=compare_case("line-filtered-roi-over-five",NATIVE_LINE,
+        reference,candidate_image,&meta,0);
+    assertion(strcmp(report.failed_metric,"roi_filtered_mae")==0 &&
+        report.roi_filtered_mae==5.0625,"LINE filtered ROI over 5 rejects");
+    --b[4*centre];
+    candidate_coverage[centre]=255;
+    report=compare_case("line-no-aa-still-rejected",NATIVE_LINE,
+        reference,candidate_image,&meta,0);
+    assertion(strcmp(report.failed_metric,"fractional_pixels")==0,"LINE requires fractional coverage");
+}
+
+static void crop_limits(void)
+{
+    uint8_t a[3*3*4]={0},b[3*3*4],regions[3*3];
+    uint8_t reference_coverage[3*3],candidate_coverage[3*3];
+    memset(b,4,sizeof b); memset(regions,NATIVE_REGION_EDGE|NATIVE_REGION_EFFECT,sizeof regions);
+    memset(reference_coverage,128,sizeof reference_coverage);
+    memset(candidate_coverage,128,sizeof candidate_coverage);
+    native_image reference={a,3,3,12},candidate_image={b,3,3,12};
+    native_roi meta={.roi={0,0,3,3},.regions=regions,.reference_coverage=reference_coverage,
+        .candidate_coverage=candidate_coverage,.require_fractional=1};
+    native_report full=compare_case("crop-full-frame-still-rejects",NATIVE_LINE,
+        reference,candidate_image,&meta,0);
+    assertion(strcmp(full.failed_metric,"mae")==0,"full-frame MAE ceiling remains two");
+    meta.crop=1;
+    native_report crop=compare_case("crop-class-local-pass",NATIVE_LINE,
+        reference,candidate_image,&meta,1);
+    assertion(memcmp(&full,&crop,offsetof(native_report,pass))==0,
+        "crop retains every numeric measurement");
+    memset(b,6,sizeof b);
+    crop=compare_case("crop-class-local-corruption",NATIVE_LINE,
+        reference,candidate_image,&meta,0);
+    assertion(strcmp(crop.failed_metric,"roi_filtered_mae")==0,"crop preserves class-local gate");
+    meta.crop=0; memset(b,2,sizeof b);
+    full=compare_case("crop-full-frame-filter-still-rejects",NATIVE_LINE,
+        reference,candidate_image,&meta,0);
+    assertion(strcmp(full.failed_metric,"filtered_mae")==0,"full-frame filtered ceiling remains one");
+}
+
+
 static void synthetic(void)
 {
     uint8_t a[36]={0},b[36]={0},regions[9]={0},ac[9]={0},bc[9]={0};
@@ -479,7 +539,8 @@ int main(int argc, char **argv)
     if (argc>1 && strcmp(argv[1],"--table")==0) { table(); return 0; }
     if (argc>1 && strcmp(argv[1],"--agreement")==0) agreement=1;
     else if (argc>1) { fprintf(stderr,"usage: %s [--table|--agreement]\n",argv[0]); return 2; }
-    synthetic(); support_quantization(); low_energy_effects(); visible_energy_effects();
+    synthetic(); line_roi_limits(); crop_limits();
+    support_quantization(); low_energy_effects(); visible_energy_effects();
     legacy_particle_streak(); fixtures();
     fprintf(agreement ? stderr : stdout,"native metrics: %zu cases, %zu failures; frozen rows, explicit blend provenance\n",cases,failures);
     return failures ? 1 : 0;

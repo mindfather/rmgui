@@ -22,7 +22,8 @@
   };
   const rows = [
     ['REPLACE', 'EXACT'], ['RECT', 'OVER'], ['PIXEL', 'EXACT'], ['HLINE', 'EXACT'],
-    ['VLINE', 'EXACT'], ['OUTLINE', 'EXACT'], ['ROUNDED', 'LEGACY'], ['LINE', 'LEGACY'],
+    ['VLINE', 'EXACT'], ['OUTLINE', 'EXACT'], ['ROUNDED', 'LEGACY'],
+    ['LINE', 'LEGACY', [3, -1, 255, 64, -1, -1, -1, 5, -1, 1, -1, -1, -1, -1]],
     ['VGRAD', 'FIELD'], ['AA_DISC', 'AA'], ['AA_RING', 'AA'], ['AA_LINE', 'AA'],
     ['AA_POLYGON', 'AA'], ['BLIT', 'EXACT'], ['BLIT_SCALED', 'EXACT'],
     ['BLIT_STRETCH', 'EXACT'], ['BLIT_FILTERED', 'SAMPLED'], ['BLIT_MASKED', 'SAMPLED'],

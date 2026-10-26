@@ -78,7 +78,11 @@ function checkCoverage(names) {
     'empty-roi-nondilution', 'strict-percent-thresholds', 'sigma-zero-copy',
     'hardware-translucent-at-limit', 'hardware-translucent-over-limit',
     'hardware-row-never-relaxes-replace', 'opaque-source-retains-frozen-row',
-    'hardware-translucent-max-plus-one']) {
+    'hardware-translucent-max-plus-one', 'line-filtered-roi-at-five',
+    'rounded-filtered-roi-stays-three', 'line-filtered-roi-over-five',
+    'line-no-aa-still-rejected', 'crop-full-frame-still-rejects',
+    'crop-class-local-pass', 'crop-class-local-corruption',
+    'crop-full-frame-filter-still-rejects']) {
     assert(names.has(name), `missing synthetic agreement case ${name}`);
   }
   const controls = new Set();
