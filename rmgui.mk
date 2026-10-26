@@ -94,6 +94,7 @@ endif
 ifeq ($(RMGUI_NATIVE_GPU),1)
 RMGUI_SRCS += rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c \
               rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c rmgui/gpu/native_backend.c
+RMGUI_SRCS += rmgui/gpu/native_text.c
 endif
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory

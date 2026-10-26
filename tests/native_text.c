@@ -1,0 +1,283 @@
+#define main rmgui_exact_text_fixture_main
+#include "gpu_replay.c"
+#undef main
+#include "native_frame.h"
+#include "native_fixtures.c"
+
+#define TW 192
+#define TH 112
+static recording_t text_record;
+static uint8_t text_cpu[TW*TH*4],text_gpu[TW*TH*4],text_raw[TW*TH*4];
+static uint8_t text_regions[TW*TH];
+static size_t text_frames,text_instances,text_draws;
+static rmgui_font_t text_font;
+static unsigned char *text_font_bytes;
+static const char text_line[]="Native GPU 0123";
+static int text_width=TW,text_height=TH,text_translucent;
+
+static void text_guard(int on)
+{
+#ifdef REPLAY_WRAP_ALLOC
+    consume_allocation_guard=on;
+#else
+    (void)on;
+#endif
+}
+
+static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
+{
+    sg_image image=sg_make_image(&(sg_image_desc){.width=text_width,.height=text_height,
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
+    sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=image});
+    CHECK(sg_query_view_state(attachment)==SG_RESOURCESTATE_VALID);
+    size_t draws=traced_draws,pass_start=traced_passes;
+    text_guard(1);
+    CHECK(rmgui_native_prepare(native,&text_record.stream,&(rmgui_native_prepare_desc_t){
+        .width=text_width,.height=text_height,.transparent_initial=1})==RMGUI_REPLAY_OK);
+    if (fault || dx || dy) {
+        rmgui__native_instance_t *first=NULL,*second=NULL;
+        for (size_t i=0;i<native->writer.instance_count;++i) {
+            rmgui__native_instance_t *v=&native->writer.instances[i];
+            if ((v->flags&RMGUI_NATIVE_KIND_MASK)!=RMGUI_NATIVE_QUAD_GLYPH) continue;
+            v->rect[0]+=dx; v->rect[1]+=dy;
+            if (!first) first=v; else if (!second) second=v;
+        }
+        CHECK(first && second);
+        if (fault==1) first->tint=0;
+        if (fault==2) memcpy(first->uv,second->uv,sizeof first->uv);
+        CHECK(rmgui__native_backend_upload(native)==RMGUI_REPLAY_OK);
+    }
+    sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
+        .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    text_guard(0);
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,text_width,text_height,GL_RGBA,GL_UNSIGNED_BYTE,text_raw);
+    sg_end_pass();
+    size_t row=(size_t)text_width*4;
+    for (int y=0;y<text_height;++y)
+        memcpy(text_gpu+row*(size_t)y,text_raw+row*(size_t)(text_height-1-y),row);
+    rmgui_native_stats_t stats=rmgui_native_stats(native);
+    CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
+    CHECK(traced_passes-pass_start==1 && traced_draws-draws==stats.runs);
+    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    ++text_frames; text_instances+=stats.instances; text_draws+=stats.runs;
+    sg_commit(); sg_destroy_view(attachment); sg_destroy_image(image);
+}
+
+static int text_compare(int fractional, native_report *report)
+{
+    for (int i=0;i<text_width*text_height;++i)
+        text_regions[i]=text_cpu[4*i+3] ? NATIVE_REGION_INK |
+            (fractional ? NATIVE_REGION_EDGE : 0) : 0;
+    native_roi meta={.roi={0,0,text_width,text_height},.regions=text_regions,
+        .grayscale=1,.hardware_translucent=text_translucent};
+    native_image a={text_cpu,text_width,text_height,(size_t)text_width*4};
+    native_image b={text_gpu,text_width,text_height,(size_t)text_width*4};
+    return native_compare(NATIVE_GLYPH,a,b,&meta,report);
+}
+
+static void text_dense(int size, int clipped, int alpha)
+{
+    text_width=TW; text_height=TH; text_translucent=alpha<255;
+    memset(text_cpu,0,sizeof text_cpu);
+    rmgui_fb_t fb={TW,TH,text_cpu};
+    rmgui_target_t cpu=rmgui_target_cpu(&fb), gpu=reset(&text_record,TW,TH);
+    rmgui_rect_t clip=clipped ? (rmgui_rect_t){17,9,137,86} : (rmgui_rect_t){0,0,TW,TH};
+    CHECK(rmgui_font_prepare_to(&text_font,&gpu,text_line,strlen(text_line),size)==0);
+    for (int y=-2;y<TH;y+=size+2) {
+        rmgui_color_t ink={255,255,255,(uint8_t)alpha};
+        /* Solids bracket every text row without becoming separate runs. */
+        rmgui_draw_fill_rect_to(&cpu,(rmgui_rect_t){1,y+4,2,2},ink);
+        rmgui_draw_fill_rect_to(&gpu,(rmgui_rect_t){1,y+4,2,2},ink);
+        rmgui_font_draw_to(&text_font,&cpu,clip,5,y,text_line,strlen(text_line),size,ink);
+        rmgui_font_draw_to(&text_font,&gpu,clip,5,y,text_line,strlen(text_line),size,ink);
+        rmgui_draw_fill_rect_to(&cpu,(rmgui_rect_t){182,y+4,2,2},ink);
+        rmgui_draw_fill_rect_to(&gpu,(rmgui_rect_t){182,y+4,2,2},ink);
+    }
+    CHECK(rmgui_font_dropped_glyphs(&text_font)==0);
+    CHECK(rmgui_target_finish(&text_record.stream)==RMGUI_TARGET_OK);
+}
+
+static size_t text_visible_commands(void)
+{
+    size_t count=0;
+    for (size_t i=0;i<text_record.stream.command_count;++i) {
+        const rmgui_draw_command_t *c=&text_record.commands[i];
+        rmgui_rect_t box=c->rect;
+        if (c->op==RMGUI_CMD_GLYPH) {
+            box.w=text_record.resources[c->resource].width;
+            box.h=text_record.resources[c->resource].height;
+        }
+        box=rmgui_rect_intersect(box,c->clip);
+        box=rmgui_rect_intersect(box,(rmgui_rect_t){0,0,TW,TH});
+        count+=box.w>0 && box.h>0;
+    }
+    return count;
+}
+
+static void text_dense_matrix(rmgui_native_t *native)
+{
+    for (int size=8;size<=24;size+=8) for (int clipped=0;clipped<=1;++clipped)
+        for (int alpha=181;alpha<=255;alpha+=74) {
+            size_t upload=0;
+            for (int frame=0;frame<2;++frame) {
+                text_dense(size,clipped,alpha);
+                size_t visible=text_visible_commands();
+                text_render(native,0,0,0);
+                rmgui_native_stats_t stats=rmgui_native_stats(native);
+                CHECK(stats.instances==visible && stats.runs==1);
+                CHECK(stats.commands[RMGUI_CMD_GLYPH]>20);
+                if (!frame) upload=stats.glyph_upload_bytes;
+                else CHECK(stats.glyph_upload_bytes==0 && stats.glyph_misses==0);
+                native_report report;
+                int good=text_compare(0,&report);
+                if (!good) { native_report_print(stderr,NATIVE_GLYPH,&report); fputc('\n',stderr); }
+                CHECK(good);
+                printf("PASS native-text dense size=%d clip=%d alpha=%d frame=%d instances=%zu draws=%zu passes=1 glyph-bytes=%zu ink-mae=%.9g ink-max=%.9g\n",
+                    size,clipped,alpha,frame,stats.instances,stats.runs,
+                    stats.glyph_upload_bytes,report.ink_mae,report.ink_max);
+            }
+            if (!clipped && alpha==181) CHECK(upload>0);
+        }
+    text_dense(16,0,255);
+    text_render(native,1,0,0);
+    native_report report;
+    CHECK(!text_compare(0,&report));
+    printf("PASS native-text drop-glyph rejected=%s\n",report.failed_metric);
+    text_dense(16,0,255);
+    text_render(native,2,0,0);
+    CHECK(!text_compare(0,&report));
+    printf("PASS native-text stale-atlas-uv rejected=%s\n",report.failed_metric);
+}
+
+static void text_pair(int which, uint64_t generation, int changed, int clipped)
+{
+    text_width=W; text_height=H; text_translucent=1;
+    memset(text_cpu,0,sizeof text_cpu);
+    rmgui_fb_t fb={W,H,text_cpu};
+    rmgui_target_t cpu=rmgui_target_cpu(&fb),gpu=reset(&text_record,W,H);
+    fixture_glyph_variant=clipped;
+    captured_glyph(&cpu,generation,glyph_pixels[which],12,13,14,16);
+    captured_glyph(&cpu,generation,glyph_pixels[which],12,13,32,18);
+    captured_glyph(&gpu,generation,glyph_pixels[changed ? !which : which],12,13,14,16);
+    captured_glyph(&gpu,generation,glyph_pixels[changed ? !which : which],12,13,32,18);
+    /* Grayscale fixture permits an independent no-colored-fringe assertion. */
+    for (size_t i=0;i<text_record.stream.command_count;++i) {
+        rmgui_target_basic_args_t a={.color={255,255,255,211}};
+        memcpy(text_record.commands[i].data,&a,sizeof a);
+        if (clipped) text_record.commands[i].clip=i ?
+            (rmgui_rect_t){35,21,5,6} : (rmgui_rect_t){18,20,4,5};
+    }
+    for (int i=0;i<W*H;++i) text_cpu[4*i]=text_cpu[4*i+1]=text_cpu[4*i+2]=text_cpu[4*i+3];
+    CHECK(rmgui_target_finish(&text_record.stream)==RMGUI_TARGET_OK);
+}
+
+static void text_gutters(rmgui_native_t *native)
+{
+    const rmgui__gpu_store_t *s=native->store;
+    for (size_t i=0;i<native->desc.storage.glyphs;++i) {
+        const rmgui__gpu_glyph_t *g=&s->resident_glyphs[i];
+        if (!g->occupied) continue;
+        int pitch=native->desc.storage.atlas_width;
+        CHECK(g->x>0 && g->y>0 && g->x+g->width<pitch &&
+            g->y+g->height<native->desc.storage.atlas_height);
+        for (int x=g->x-1;x<=g->x+g->width;++x) {
+            CHECK(s->atlas_pixels[(g->y-1)*pitch+x]==0);
+            CHECK(s->atlas_pixels[(g->y+g->height)*pitch+x]==0);
+        }
+        for (int y=g->y-1;y<=g->y+g->height;++y) {
+            CHECK(s->atlas_pixels[y*pitch+g->x-1]==0);
+            CHECK(s->atlas_pixels[y*pitch+g->x+g->width]==0);
+        }
+    }
+}
+
+static void text_transactions(const rmgui_native_desc_t *large)
+{
+    rmgui_native_desc_t desc=*large;
+    desc.storage.glyphs=1; desc.storage.atlas_width=desc.storage.atlas_height=32;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    const int sequence[]={0,0,1,1,0,1,0};
+    for (size_t i=0;i<sizeof sequence/sizeof sequence[0];++i) {
+        text_pair(sequence[i],(uint64_t)(101+sequence[i]),0,(int)(i%2));
+        text_render(native,0,0,0);
+        native_report report;
+        CHECK(text_compare(0,&report));
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        CHECK(stats.glyph_upload_bytes==(!i || sequence[i]!=sequence[i-1] ? 12u*13u : 0));
+        text_gutters(native);
+    }
+    rmgui__gpu_glyph_t resident=native->store->resident_glyphs[0];
+    uint8_t mirror[32*32]; memcpy(mirror,native->store->atlas_pixels,sizeof mirror);
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    text_pair(1,102,0,0);
+    size_t draws=traced_draws;
+    CHECK(rmgui_native_prepare(native,&text_record.stream,&(rmgui_native_prepare_desc_t){
+        .width=W,.height=H})==RMGUI_REPLAY_OK);
+    CHECK(rmgui__gpu_store_stats(native->store).glyph_upload_bytes==12*13);
+    rmgui_native_cancel(native);
+    CHECK(traced_draws==draws && !memcmp(&resident,&native->store->resident_glyphs[0],sizeof resident));
+    CHECK(!memcmp(mirror,native->store->atlas_pixels,sizeof mirror));
+    rmgui_native_stats_t after=rmgui_native_stats(native);
+    CHECK(!memcmp(&before,&after,sizeof before));
+    sg_commit();
+    text_pair(0,101,0,0); text_render(native,0,0,0);
+    CHECK(rmgui_native_stats(native).glyph_upload_bytes==0);
+    native_report report; CHECK(text_compare(0,&report));
+    /* Same font address/glyph/size but new face generation cannot hit A. */
+    text_pair(1,103,0,0); text_render(native,0,0,0);
+    CHECK(rmgui_native_stats(native).glyph_upload_bytes==12*13 && text_compare(0,&report));
+    /* Equal identity with replaced bytes must not silently reuse stale coverage. */
+    text_pair(0,103,0,0); text_render(native,0,0,0);
+    CHECK(rmgui_native_stats(native).glyph_upload_bytes==12*13 && text_compare(0,&report));
+    text_pair(0,103,1,0); text_render(native,0,0,0);
+    CHECK(!text_compare(0,&report));
+    printf("PASS native-text stale-source rejected=%s eviction/cancel/generation/gutters\n",report.failed_metric);
+    rmgui_native_release(native);
+}
+
+static void text_fractional(rmgui_native_t *native)
+{
+    /* The recorder is integer-positioned and LAYER remains a declared refusal.
+     * Exercise the float placement/sampling kernel before the bounded upload. */
+    text_pair(0,101,0,0);
+    uint8_t integer[W*H*4]; memcpy(integer,text_cpu,sizeof integer);
+    for (int y=0;y<H;++y) for (int x=0;x<W;++x) for (int c=0;c<4;++c) {
+        unsigned sum=integer[4*(y*W+x)+c];
+        if (x) sum+=integer[4*(y*W+x-1)+c];
+        if (y) sum+=integer[4*((y-1)*W+x)+c];
+        if (x && y) sum+=integer[4*((y-1)*W+x-1)+c];
+        text_cpu[4*(y*W+x)+c]=(uint8_t)((sum+2)/4);
+    }
+    text_render(native,0,.5f,.5f);
+    native_report report;
+    CHECK(text_compare(1,&report));
+    printf("PASS native-text subpixel-kernel offset=.5,.5 ink-mae=%.9g ink-max=%.9g\n",
+        report.ink_mae,report.ink_max);
+}
+
+int main(void)
+{
+    CHECK(context_open()); initialize_pixels();
+    CHECK(font_open(&text_font,&text_font_bytes));
+    sg_setup(&(sg_desc){.environment.defaults={.color_format=SG_PIXELFORMAT_RGBA8,
+        .depth_format=SG_PIXELFORMAT_NONE,.sample_count=1},.logger.func=logger,
+        .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
+    CHECK(sg_isvalid());
+    (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,.begin_pass=trace_pass});
+    rmgui_native_desc_t desc={.storage={.instances=8192,.resources=64,
+        .upload_bytes=1024*1024,.atlas_width=256,.atlas_height=256,.glyphs=64,
+        .resource_width=256,.resource_height=256},.vertices=1024,.indices=2048,
+        .parameters=128,.runs=64,.passes=32,.dependencies=32};
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    text_dense_matrix(native); text_transactions(&desc); text_fractional(native);
+    rmgui_native_release(native);
+    CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
+    rmgui_font_fini(&text_font); free(text_font_bytes);
+    printf("PASS native-text software measured frames=%zu instances=%zu draws=%zu passes=%zu\n",
+        text_frames,text_instances,text_draws,text_frames);
+    sg_shutdown(); context_close(); return 0;
+}
