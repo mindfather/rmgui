@@ -301,7 +301,7 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
             rmgui_draw_vgrad_to(&cpu,rect,stops,2);
         }
         CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
-        field_fixture.meta=(native_roi){.roi=rect};
+        field_fixture.meta=(native_roi){.roi={rect.x,rect.y,rect.w,rect.h}};
         field_render(native);
         CHECK(rmgui_native_stats(native).instances==images+1);
         CHECK(native->writer.parameter_count==mixed.parameters);

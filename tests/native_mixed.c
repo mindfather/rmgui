@@ -34,6 +34,11 @@ static rmgui_font_t mixed_font;
 static unsigned char *mixed_font_bytes;
 static int mixed_scale,mixed_width,mixed_height;
 static size_t mixed_quad_indices[2],mixed_frames,mixed_draws,mixed_instances;
+static const struct { int x,y,size; const char *text; } labels[]={
+    {12,6,18,"Account"},{21,48,12,"Apply"},{90,48,12,"Cancel"},
+    {21,86,12,"Name"},{21,120,12,"native@example"},
+    {178,99,12,"Save"},{174,129,12,"Reset"}
+};
 
 static int mixed_is_geometry(int item)
 {
@@ -113,13 +118,7 @@ static void mixed_item(rmgui_target_t *target,int item,int coverage)
             (rmgui_draw_point_t){185*s*Q,89*s*Q},2*s*Q,RMGUI_DRAW_CAP_ROUND,
             coverage ? white : (rmgui_color_t){97,185,239,255},RMGUI_DRAW_MODE_OVER);
     } else {
-        static const struct { int x,y,size; const char *text; } labels[]={
-            {12,6,18,"Account"},{21,48,12,"Apply"},{90,48,12,"Cancel"},
-            {21,86,12,"Name"},{21,120,12,"native@example"},
-            {178,99,12,"Save"},{174,129,12,"Reset"}
-        };
         size_t index=(size_t)(item-14),length=strlen(labels[index].text);
-        CHECK(rmgui_font_prepare_to(&mixed_font,target,labels[index].text,length,labels[index].size*s)==0);
         rmgui_font_draw_to(&mixed_font,target,all,labels[index].x*s,labels[index].y*s,
             labels[index].text,length,labels[index].size*s,ink);
         CHECK(rmgui_font_dropped_glyphs(&mixed_font)==0);
@@ -140,6 +139,9 @@ static void mixed_scene(rmgui_target_t *target,int geometry)
 static void mixed_record_scene(int geometry,int fault)
 {
     rmgui_target_t target=reset(&mixed_record,mixed_width,mixed_height);
+    if (!geometry) for (size_t i=0;i<sizeof labels/sizeof labels[0];++i)
+        CHECK(rmgui_font_prepare_to(&mixed_font,&target,labels[i].text,
+            strlen(labels[i].text),labels[i].size*mixed_scale)==0);
     mixed_scene(&target,geometry);
     if (fault) {
         size_t a=mixed_quad_indices[0],b=mixed_quad_indices[1];
