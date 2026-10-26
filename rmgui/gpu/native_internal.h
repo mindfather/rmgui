@@ -26,7 +26,8 @@ typedef enum {
     RMGUI_NATIVE_PROGRAM_CHEAP, RMGUI_NATIVE_PROGRAM_PAINT,
     RMGUI_NATIVE_PROGRAM_POLYGON, RMGUI_NATIVE_PROGRAM_BLUR,
     RMGUI_NATIVE_PROGRAM_COPY, RMGUI_NATIVE_PROGRAM_FIELD,
-    RMGUI_NATIVE_PROGRAM_GEOMETRY, RMGUI_NATIVE_PROGRAM_COUNT
+    RMGUI_NATIVE_PROGRAM_GEOMETRY, RMGUI_NATIVE_PROGRAM_EFFECTS,
+    RMGUI_NATIVE_PROGRAM_COUNT
 } rmgui__native_program_t;
 typedef enum {
     RMGUI_NATIVE_BLEND_REPLACE, RMGUI_NATIVE_BLEND_OVER,
@@ -102,6 +103,7 @@ typedef struct {
     size_t run_count, pass_count, dependency_count;
     size_t instance_capacity, vertex_capacity, index_capacity, parameter_capacity;
     size_t run_capacity, pass_capacity, dependency_capacity;
+    size_t run_boundary;
     int counting;
 } rmgui__native_writer_t;
 /* One command context. resource_map[command resource] is a frame-local store

@@ -1,5 +1,6 @@
 #include "native_image.h"
 #include "target_composite.h"
+#include "native_blur.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,6 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     memcpy(&a,cmd->data,sizeof a);
     if (cmd->resource>=c->stream->resource_count) return RMGUI_REPLAY_INVALID;
     const rmgui_draw_resource_t *source=&c->stream->resources[cmd->resource];
-    if (source->kind==RMGUI_RESOURCE_SUBSTREAM) return RMGUI_REPLAY_REFUSED;
     rmgui_rect_t dst=cmd->rect,clip=cmd->clip;
     float p[RMGUI_NATIVE_IMAGE_ROWS][4]={{0}};
     rmgui_color_t tint=a.tint;
@@ -71,11 +71,12 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     if (a.src.w<=0 || a.src.h<=0 || a.src.x<0 || a.src.y<0 ||
         (int64_t)a.src.x+a.src.w>source->width || (int64_t)a.src.y+a.src.h>source->height)
         return RMGUI_REPLAY_REFUSED;
+    int reduce_external=0;
     if (filtered && c->native) for (size_t i=0;i<c->native->frame.external_resource_count;++i) {
         const rmgui_native_external_t *external=&c->native->frame.external_resources[i];
         if (source->borrowed==external->binding.source &&
             ((int64_t)a.src.w>2*(int64_t)dst.w || (int64_t)a.src.h>2*(int64_t)dst.h))
-            return RMGUI_REPLAY_REFUSED;
+            reduce_external=1;
     }
     if (op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE || op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE) {
         rmgui_replay_result_t r=rmgui__native_sprites_parameters(c,&a,p);
@@ -90,6 +91,16 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,c->width,c->height});
     if (rmgui_rect_intersect(dst,clip).w<=0 || rmgui_rect_intersect(dst,clip).h<=0)
         return RMGUI_REPLAY_OK;
+    rmgui__gpu_slot_id reduced=RMGUI_GPU_SLOT_INVALID;
+    if (reduce_external) {
+        rmgui__gpu_slot_id original=c->writer->counting ? RMGUI_GPU_SLOT_WHITE :
+            c->resource_map[cmd->resource];
+        rmgui_rect_t reduced_rect;
+        rmgui_replay_result_t result=rmgui__native_blur_minify(c,original,a.src,dst.w,dst.h,
+            &reduced,&reduced_rect);
+        if (result!=RMGUI_REPLAY_OK) return result;
+        a.src=reduced_rect;
+    }
     rmgui__native_writer_t *w=c->writer;
     size_t base=w->parameter_count,first=w->instance_count;
     float (*rows)[4]=NULL;
@@ -105,11 +116,12 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
         .sampler=filtered ? RMGUI_NATIVE_LINEAR_MIPMAP : RMGUI_NATIVE_NEAREST,
         .mask_sampler=RMGUI_NATIVE_NEAREST,.alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
     if (!w->counting && c->resource_map) {
-        key.source=c->resource_map[cmd->resource];
+        key.source=reduced!=RMGUI_GPU_SLOT_INVALID ? reduced : c->resource_map[cmd->resource];
         if (mask!=UINT32_MAX) key.mask=c->resource_map[mask];
         rmgui__gpu_store_view_t view;
         if (!rmgui__gpu_store_view(c->store,key.source,&view)) return RMGUI_REPLAY_INVALID;
-        key.alpha=view.representation;
+        key.alpha=source->kind==RMGUI_RESOURCE_SUBSTREAM ?
+            RMGUI_NATIVE_STRAIGHT_RGBA : view.representation;
     }
     if (v) {
         memset(v,0,sizeof *v); rect(v->rect,dst); rect(v->uv,a.src); rect(v->clip,clip);
@@ -375,7 +387,7 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
         !rmgui__gpu_store_view(g->store,run->key.mask,&mask)) return;
     int slot=source_slot(g,run->key.source);
     int filtered=run->key.sampler!=RMGUI_NATIVE_NEAREST;
-    float representation=source.representation==RMGUI_NATIVE_PREMULTIPLIED_RGBA ? 1.0f : 0.0f;
+    float representation=run->key.alpha==RMGUI_NATIVE_PREMULTIPLIED_RGBA ? 1.0f : 0.0f;
     sg_view view=source.view;
     if (filtered && slot>=0) { view=b->sources[slot].view; representation=1; }
     float vertex[4]={(float)pass->width,(float)pass->height,sg_query_features().origin_top_left ? -1.0f : 1.0f,0};

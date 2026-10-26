@@ -1,4 +1,5 @@
 #include "native_internal.h"
+#include "native_effects.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,7 @@ static void reset_writer(rmgui__native_writer_t *w, int counting)
 {
     w->instance_count=w->vertex_count=w->index_count=w->parameter_count=0;
     w->run_count=w->pass_count=w->dependency_count=0;
+    w->run_boundary=0;
     w->counting=counting;
 }
 
@@ -88,6 +90,7 @@ rmgui_replay_result_t rmgui__native_write_pass(rmgui__native_writer_t *w,
     size_t first;
     rmgui_replay_result_t result=reserve(w->pass_capacity,&w->pass_count,1,&first);
     if (result==RMGUI_REPLAY_OK && !w->counting) w->passes[first]=*pass;
+    if (result==RMGUI_REPLAY_OK) w->run_boundary=w->run_count;
     return result;
 }
 
@@ -197,6 +200,7 @@ void rmgui_native_cancel(rmgui_native_t *g)
     release_stream(g->stream,0);
     g->stream=NULL; g->ready=0; g->map_count=0;
     reset_writer(&g->writer,0);
+    rmgui__native_effects_frame_begin(g);
     memset(&g->pending_stats,0,sizeof g->pending_stats);
 }
 
@@ -366,6 +370,7 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     g->stream=stream; g->frame=*frame;
     g->damage=frame->damage ? *frame->damage : (rmgui_rect_t){0,0,frame->width,frame->height};
     rmgui__gpu_store_begin(g->store);
+    rmgui__native_effects_frame_begin(g);
     rmgui_replay_result_t result=validate_stream(stream);
     if (result==RMGUI_REPLAY_OK && (stream->width!=frame->width || stream->height!=frame->height))
         result=RMGUI_REPLAY_INVALID;
@@ -415,7 +420,7 @@ static void resource_stats(rmgui_native_t *g)
         s->peak_gpu_bytes[i]=s->gpu_bytes[i]>g->stats.peak_gpu_bytes[i] ?
             s->gpu_bytes[i] : g->stats.peak_gpu_bytes[i];
     s->damage_pixels=damaged_pixels(g);
-    s->dependency_pixels=s->damage_pixels;
+    s->dependency_pixels+=s->damage_pixels;
 }
 
 rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
@@ -429,6 +434,7 @@ rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
     if (result!=RMGUI_REPLAY_OK) return result;
     rmgui__native_frame_consume(g);
     rmgui__gpu_store_commit(g->store);
+    rmgui__native_effects_publish(g);
     resource_stats(g);
     g->pending_stats.submissions=g->stats.submissions+1;
     g->pending_stats.draws+=g->stats.draws;

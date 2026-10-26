@@ -15,10 +15,7 @@ rmgui_replay_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
     if (!count) return RMGUI_REPLAY_OK;
     if (w->counting) return RMGUI_REPLAY_OK;
     rmgui__native_run_t *last=w->run_count ? &w->runs[w->run_count-1] : NULL;
-    if (last && w->pass_count) {
-        const rmgui__native_pass_t *pass=&w->passes[w->pass_count-1];
-        if (pass->first_run+pass->run_count==w->run_count) last=NULL;
-    }
+    if (w->run_count<=w->run_boundary) last=NULL;
     if (last && last->first+last->count==first && equal_key(&last->key,key)) {
         last->count+=count; last->class_mask|=classes;
         return RMGUI_REPLAY_OK;

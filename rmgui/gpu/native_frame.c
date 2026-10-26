@@ -1,4 +1,6 @@
 #include "native_frame.h"
+#include "native_effects.h"
+#include "native_blur.h"
 #include <string.h>
 
 static int64_t maximum(int64_t a, int64_t b) { return a>b ? a : b; }
@@ -118,7 +120,11 @@ static rmgui_replay_result_t encode_scope(rmgui_native_t *g,
             g->resource_map[map_first+i],offset,next_scope);
         if (result!=RMGUI_REPLAY_OK) return result;
     }
-    size_t first_run=w->run_count;
+    int root=target==rmgui__native_root_target(g) && scope==0;
+    rmgui_rect_t region=scope==0 ? g->damage :
+        (rmgui_rect_t){0,0,stream->width,stream->height};
+    rmgui__native_scope_enter(g,target,scope,stream->width,stream->height,region,
+        target==RMGUI_GPU_SLOT_INVALID || (root && g->frame.initial_view.id));
     for (size_t i=0;i<stream->command_count;++i) {
         const rmgui_draw_command_t *cmd=&stream->commands[i];
         g->status.opcode=cmd->op; g->status.command_index=i;
@@ -127,16 +133,16 @@ static rmgui_replay_result_t encode_scope(rmgui_native_t *g,
             .command_index=i,.scope=scope,.epoch=(uint32_t)i,.target=target,
             .width=stream->width,.height=stream->height};
         rmgui_replay_result_t result=rmgui__native_op_table[cmd->op].encode(&c);
-        if (result!=RMGUI_REPLAY_OK) return result;
+        if (result!=RMGUI_REPLAY_OK) {
+            rmgui__native_scope_leave(g);
+            return result;
+        }
     }
-    rmgui__native_pass_t pass={.kind=target==RMGUI_GPU_SLOT_INVALID ?
-            RMGUI_NATIVE_PASS_UI : RMGUI_NATIVE_PASS_LAYER,.target=target,
-        .region=target==RMGUI_GPU_SLOT_INVALID ? g->damage :
-            (rmgui_rect_t){0,0,stream->width,stream->height},
-        .first_run=first_run,.run_count=w->run_count-first_run,.scope=scope,
-        .width=stream->width,.height=stream->height,.load=target==RMGUI_GPU_SLOT_INVALID};
-    if (pass.run_count) ++g->pending_stats.flushes[3];
-    return rmgui__native_write_pass(w,&pass);
+    rmgui__native_context_t context={.native=g,.store=g->store,.writer=w,
+        .stream=stream,.scope=scope,.target=target,.width=stream->width,.height=stream->height};
+    rmgui_replay_result_t result=rmgui__native_scope_flush(&context);
+    rmgui__native_scope_leave(g);
+    return result;
 }
 
 rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
@@ -150,21 +156,41 @@ rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
         (int)maximum(right-left,0),(int)maximum(bottom-top,0)};
     w->instance_count=w->vertex_count=w->index_count=w->parameter_count=0;
     w->run_count=w->pass_count=w->dependency_count=0; w->counting=0;
+    w->run_boundary=0;
     size_t offset=0;
     rmgui__gpu_store_pin(g->store,g->stream);
     rmgui_replay_result_t result=bind_resources(g,g->stream,&offset);
     if (result!=RMGUI_REPLAY_OK) return result;
+    result=rmgui__native_root_plan(g);
+    if (result!=RMGUI_REPLAY_OK) return result;
     offset=0;
     uint32_t scope=0;
-    result=encode_scope(g,g->stream,RMGUI_GPU_SLOT_INVALID,&offset,&scope);
+    result=encode_scope(g,g->stream,rmgui__native_root_target(g),&offset,&scope);
     if (result!=RMGUI_REPLAY_OK) return result;
-    if (w->dependency_count) return RMGUI_REPLAY_REFUSED;
+    rmgui__gpu_slot_id root=rmgui__native_root_target(g);
+    if (root!=RMGUI_GPU_SLOT_INVALID) {
+        size_t first=w->run_count;
+        rmgui__native_context_t context={.native=g,.store=g->store,.writer=w,
+            .stream=g->stream,.target=RMGUI_GPU_SLOT_INVALID,
+            .width=g->frame.width,.height=g->frame.height};
+        rmgui_rect_t full={0,0,g->frame.width,g->frame.height};
+        result=rmgui__native_surface_composite(&context,root,full,full,g->damage,
+            (rmgui_color_t){255,255,255,255},RMGUI_NATIVE_BLEND_REPLACE);
+        if (result!=RMGUI_REPLAY_OK) return result;
+        rmgui__native_pass_t pass={.kind=RMGUI_NATIVE_PASS_UI,
+            .target=RMGUI_GPU_SLOT_INVALID,.region=g->damage,.first_run=first,
+            .run_count=w->run_count-first,.width=g->frame.width,.height=g->frame.height,.load=1};
+        result=rmgui__native_write_pass(w,&pass);
+        if (result!=RMGUI_REPLAY_OK) return result;
+    }
     for (size_t i=0;i<w->run_count;++i)
         if ((w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_CHEAP &&
              w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_FIELD &&
              w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_PAINT &&
              w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_GEOMETRY &&
-             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_POLYGON) ||
+             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_POLYGON &&
+             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_BLUR &&
+             w->runs[i].key.program!=RMGUI_NATIVE_PROGRAM_EFFECTS) ||
             (unsigned)w->runs[i].key.blend>RMGUI_NATIVE_BLEND_INVERT)
             return RMGUI_REPLAY_REFUSED;
     for (size_t i=0;i<w->pass_count;++i) {
@@ -188,11 +214,17 @@ rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
         if (!rmgui__gpu_store_view(g->store,pass->target,&view) || !view.attachment.id)
             return RMGUI_REPLAY_BACKEND;
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=view.attachment,
-            .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
-        rmgui__native_backend_draw(g,pass);
+            .action.colors[0]={.load_action=pass->load ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR,
+                .store_action=SG_STOREACTION_STORE,.clear_value={0,0,0,0}}});
+        if (pass->dependency_count) rmgui__native_blur_program_draw(g,pass);
+        else rmgui__native_backend_draw(g,pass);
         sg_end_pass();
-        ++g->pending_stats.layers_rendered;
+        g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
+        if (pass->kind==RMGUI_NATIVE_PASS_LAYER && !pass->load)
+            ++g->pending_stats.layers_rendered;
     }
+    result=rmgui__native_effects_readbacks(g);
+    if (result!=RMGUI_REPLAY_OK) return result;
     g->pending_stats.instances=w->instance_count;
     g->pending_stats.runs=w->run_count;
     return RMGUI_REPLAY_OK;

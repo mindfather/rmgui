@@ -1,0 +1,267 @@
+#include "native_effects.h"
+#include "native_blur.h"
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    const rmgui_fb_t *output;
+    rmgui__gpu_slot_id source;
+    size_t offset, bytes;
+} native_capture;
+typedef struct {
+    void *part[3];
+    rmgui__native_scope_state_t scopes[RMGUI_TARGET_LAYER_DEPTH_MAX];
+    size_t depth, capture_count, capture_bytes, preflight_capture_bytes;
+    native_capture *captures;
+    unsigned char *capture_pixels;
+    rmgui__gpu_slot_id root;
+    uint32_t counting_target;
+} native_effect_state;
+
+static native_effect_state *state(rmgui_native_t *g)
+{ return g->family_state[4]; }
+
+void **rmgui__native_effect_state(rmgui_native_t *g, unsigned part)
+{ return g && state(g) && part<3 ? &state(g)->part[part] : NULL; }
+
+rmgui_replay_result_t rmgui__native_effects_state_create(rmgui_native_t *g)
+{
+    native_effect_state *s=calloc(1,sizeof *s);
+    if (!s) return RMGUI_REPLAY_BACKEND;
+    g->family_state[4]=s;
+    s->captures=calloc(g->desc.storage.resources,sizeof *s->captures);
+    s->capture_pixels=malloc(g->desc.storage.upload_bytes);
+    size_t old=g->store->desc.image_resources;
+    if (g->desc.dependencies>(SIZE_MAX-old-2)/3) return RMGUI_REPLAY_ARGS;
+    size_t count=old+3*g->desc.dependencies+2;
+    if (count>(size_t)INT_MAX/sizeof(rmgui__gpu_texture_t)) return RMGUI_REPLAY_ARGS;
+    rmgui__gpu_texture_t *textures=calloc(count,sizeof *textures);
+    rmgui_native_alpha_t *representations=calloc(count,sizeof *representations);
+    if (!s->captures || !s->capture_pixels || !textures || !representations) {
+        free(textures); free(representations); return RMGUI_REPLAY_BACKEND;
+    }
+    memcpy(textures,g->store->textures,(old+2)*sizeof *textures);
+    memcpy(representations,g->store->representations,(old+2)*sizeof *representations);
+    free(g->store->textures); free(g->store->representations);
+    g->store->textures=textures; g->store->representations=representations;
+    g->store->desc.image_resources=count-2;
+    return RMGUI_REPLAY_OK;
+}
+
+void rmgui__native_effects_state_release(rmgui_native_t *g)
+{
+    native_effect_state *s=state(g);
+    if (!s) return;
+    free(s->captures); free(s->capture_pixels); free(s);
+    g->family_state[4]=NULL;
+}
+
+void rmgui__native_effects_frame_begin(rmgui_native_t *g)
+{
+    native_effect_state *s=state(g);
+    if (!s) return;
+    s->depth=s->capture_count=s->capture_bytes=s->preflight_capture_bytes=0;
+    s->counting_target=2; s->root=RMGUI_GPU_SLOT_INVALID;
+}
+
+rmgui_replay_result_t rmgui__native_effect_target(rmgui__native_context_t *c,
+    int width, int height, rmgui__gpu_slot_id *out)
+{
+    if (width<1 || height<1 || !out) return RMGUI_REPLAY_INVALID;
+    if (c->writer->counting) {
+        *out=UINT32_MAX-state(c->native)->counting_target++;
+        return RMGUI_REPLAY_OK;
+    }
+    rmgui_draw_resource_t resource={.kind=RMGUI_RESOURCE_SUBSTREAM,
+        .width=width,.height=height};
+    return rmgui__gpu_store_bind(c->store,c->stream,&resource,out);
+}
+
+void rmgui__native_effect_target_release(rmgui__native_context_t *c,
+    rmgui__gpu_slot_id target)
+{
+    if (c->writer->counting || target>=c->store->texture_count) return;
+    for (size_t i=c->store->surface_first;i<c->store->slot_count;++i)
+        if (c->store->slots[i].claim==target) {
+            c->store->slots[i].claim=0;
+            return;
+        }
+}
+
+void rmgui__native_scope_enter(rmgui_native_t *g, rmgui__gpu_slot_id target,
+    uint32_t scope, int width, int height, rmgui_rect_t region, int load)
+{
+    native_effect_state *s=state(g);
+    if (s->depth>=RMGUI_TARGET_LAYER_DEPTH_MAX) return;
+    s->scopes[s->depth++]=(rmgui__native_scope_state_t){.target=target,
+        .first_run=g->writer.run_count,.scope=scope,.width=width,.height=height,
+        .region=region,.load=load};
+}
+void rmgui__native_scope_leave(rmgui_native_t *g)
+{ if (state(g)->depth) --state(g)->depth; }
+
+rmgui_replay_result_t rmgui__native_scope_flush(rmgui__native_context_t *c)
+{
+    if (c->writer->counting) return RMGUI_REPLAY_OK;
+    native_effect_state *s=state(c->native);
+    if (!s->depth) return RMGUI_REPLAY_STATE;
+    rmgui__native_scope_state_t *scope=&s->scopes[s->depth-1];
+    size_t count=c->writer->run_count-scope->first_run;
+    if (!count && scope->load) return RMGUI_REPLAY_OK;
+    rmgui__native_pass_t pass={.kind=scope->scope==0 ? RMGUI_NATIVE_PASS_UI : RMGUI_NATIVE_PASS_LAYER,
+        .target=scope->target,.region=scope->region,.first_run=scope->first_run,
+        .run_count=count,.scope=scope->scope,.width=scope->width,.height=scope->height,
+        .load=scope->load};
+    rmgui_replay_result_t result=rmgui__native_write_pass(c->writer,&pass);
+    if (result!=RMGUI_REPLAY_OK) return result;
+    scope->first_run=c->writer->run_count; scope->load=1;
+    ++c->native->pending_stats.flushes[3];
+    return RMGUI_REPLAY_OK;
+}
+
+rmgui_replay_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *c,
+    rmgui_rect_t region, rmgui__gpu_slot_id *out)
+{
+    rmgui_replay_result_t result=rmgui__native_scope_flush(c);
+    if (result==RMGUI_REPLAY_OK)
+        result=rmgui__native_effect_target(c,region.w,region.h,out);
+    if (result==RMGUI_REPLAY_OK)
+        result=rmgui__native_blur_copy(c,c->target,region,*out,region.w,region.h,1);
+    if (result==RMGUI_REPLAY_OK && !c->writer->counting) {
+        if (c->scope==0) ++c->native->pending_stats.root_copies;
+        c->native->pending_stats.copied_pixels+=(size_t)region.w*(size_t)region.h;
+        c->native->pending_stats.dependency_pixels+=(size_t)region.w*(size_t)region.h;
+    }
+    return result;
+}
+
+static int gpu_only(const rmgui_native_t *g, const rmgui_fb_t *output)
+{
+    for (size_t i=0;i<g->frame.gpu_only_capture_count;++i)
+        if (g->frame.gpu_only_captures[i]==output) return 1;
+    return 0;
+}
+
+rmgui_replay_result_t rmgui__native_capture_preflight(rmgui__native_context_t *c)
+{
+    const rmgui_draw_resource_t *r=&c->stream->resources[c->command->resource];
+    const rmgui_fb_t *output=r->borrowed;
+    if (!gpu_only(c->native,output)) {
+        if (!c->native->desc.storage.readback) return RMGUI_REPLAY_REFUSED;
+        native_effect_state *s=state(c->native);
+        size_t bytes=(size_t)output->width*(size_t)output->height*4;
+        if (bytes>c->native->desc.storage.upload_bytes-s->preflight_capture_bytes) {
+            c->native->status.capacity=RMGUI_REPLAY_CAPACITY_UPLOAD;
+            return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        }
+        s->preflight_capture_bytes+=bytes;
+    }
+    rmgui__gpu_slot_id target;
+    return rmgui__native_effect_snapshot(c,c->command->rect,&target);
+}
+
+rmgui_replay_result_t rmgui__native_capture_encode(rmgui__native_context_t *c)
+{
+    rmgui__gpu_slot_id target=c->resource_map[c->command->resource];
+    rmgui_replay_result_t result=rmgui__native_scope_flush(c);
+    if (result==RMGUI_REPLAY_OK)
+        result=rmgui__native_blur_copy(c,c->target,c->command->rect,target,
+            c->command->rect.w,c->command->rect.h,1);
+    if (result!=RMGUI_REPLAY_OK) return result;
+    native_effect_state *s=state(c->native);
+    const rmgui_fb_t *output=c->stream->resources[c->command->resource].borrowed;
+    if (!gpu_only(c->native,output)) {
+        size_t bytes=(size_t)output->width*(size_t)output->height*4;
+        if (s->capture_count==c->native->desc.storage.resources ||
+            bytes>c->native->desc.storage.upload_bytes-s->capture_bytes)
+            return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        s->captures[s->capture_count++]=(native_capture){output,target,s->capture_bytes,bytes};
+        s->capture_bytes+=bytes;
+    }
+    ++c->native->pending_stats.capture_copies;
+    if (c->scope==0) ++c->native->pending_stats.root_copies;
+    c->native->pending_stats.copied_pixels+=(size_t)output->width*(size_t)output->height;
+    return RMGUI_REPLAY_OK;
+}
+
+rmgui_replay_result_t rmgui__native_effects_readbacks(rmgui_native_t *g)
+{
+    native_effect_state *s=state(g);
+    for (size_t i=0;i<s->capture_count;++i) {
+        const native_capture *capture=&s->captures[i];
+        rmgui__gpu_store_view_t view;
+        if (!rmgui__gpu_store_view(g->store,capture->source,&view)) return RMGUI_REPLAY_BACKEND;
+        rmgui_replay_result_t result=g->desc.storage.readback(g->desc.storage.readback_userdata,
+            view.image,(rmgui_rect_t){0,0,capture->output->width,capture->output->height},
+            s->capture_pixels+capture->offset,(size_t)capture->output->width*4);
+        if (result!=RMGUI_REPLAY_OK) return result;
+        ++g->pending_stats.readbacks; g->pending_stats.readback_bytes+=capture->bytes;
+    }
+    return RMGUI_REPLAY_OK;
+}
+void rmgui__native_effects_publish(rmgui_native_t *g)
+{
+    native_effect_state *s=state(g);
+    for (size_t i=0;i<s->capture_count;++i)
+        memcpy(s->captures[i].output->pixels,s->capture_pixels+s->captures[i].offset,s->captures[i].bytes);
+}
+
+rmgui__gpu_slot_id rmgui__native_root_target(rmgui_native_t *g)
+{ return state(g)->root; }
+
+rmgui_replay_result_t rmgui__native_root_plan(rmgui_native_t *g)
+{
+    int ordered=0;
+    for (size_t i=0;i<g->stream->command_count;++i)
+        if (g->stream->commands[i].op==RMGUI_CMD_CAPTURE ||
+            g->stream->commands[i].op==RMGUI_CMD_BACKDROP_BLUR) ordered=1;
+    if (!ordered) return RMGUI_REPLAY_OK;
+    if (!g->frame.initial_view.id && !g->frame.transparent_initial) return RMGUI_REPLAY_REFUSED;
+    rmgui__native_context_t c={.native=g,.store=g->store,.writer=&g->writer,
+        .stream=g->stream,.width=g->frame.width,.height=g->frame.height};
+    rmgui_replay_result_t result=rmgui__native_effect_target(&c,c.width,c.height,&state(g)->root);
+    if (result!=RMGUI_REPLAY_OK || !g->frame.initial_view.id) return result;
+    rmgui_fb_t source={c.width,c.height,NULL};
+    rmgui_native_external_t external={.binding={.source=&source,.image=g->frame.initial,
+        .view=g->frame.initial_view,.width=c.width,.height=c.height,.v_up=g->frame.initial_v_up},
+        .representation=RMGUI_NATIVE_PREMULTIPLIED_RGBA};
+    rmgui__gpu_slot_id initial;
+    result=rmgui__gpu_store_external(g->store,&external,&initial);
+    if (result!=RMGUI_REPLAY_OK) return result;
+    return rmgui__native_blur_copy(&c,initial,(rmgui_rect_t){0,0,c.width,c.height},
+        state(g)->root,c.width,c.height,1);
+}
+
+static rmgui_replay_result_t layer(rmgui__native_context_t *c)
+{
+    rmgui_target_array_args_t a;
+    rmgui_target_layer_shadow_args_t args={0};
+    memcpy(&a,c->command->data,sizeof a);
+    size_t bytes=c->command->op==RMGUI_CMD_LAYER_SHADOW ? sizeof args : sizeof(rmgui_target_layer_args_t);
+    if (a.offset>c->stream->payload_bytes || bytes>c->stream->payload_bytes-a.offset)
+        return RMGUI_REPLAY_INVALID;
+    memcpy(&args,c->stream->payload+a.offset,bytes);
+    if (!args.transform.opacity) return RMGUI_REPLAY_OK;
+    rmgui__gpu_slot_id source=c->writer->counting ? RMGUI_GPU_SLOT_WHITE :
+        c->resource_map[c->command->resource];
+    rmgui_replay_result_t result=RMGUI_REPLAY_OK;
+    if (c->command->op==RMGUI_CMD_LAYER_SHADOW && args.shadow.color.a) {
+        rmgui_rect_t silhouette={0,0,c->command->rect.w,c->command->rect.h},bounds;
+        int radius=args.shadow.corner_radius;
+        rmgui_corner_radii_t radii={radius,radius,radius,radius};
+        rmgui__gpu_slot_id shadow;
+        result=rmgui__native_blur_silhouette(c,silhouette,radii,(float)args.shadow.blur_px,
+            &shadow,&bounds);
+        if (result!=RMGUI_REPLAY_OK) return result;
+        result=rmgui__native_surface_shadow(c,shadow,bounds,c->command->rect,c->command->clip,
+            &args.transform,&args.shadow);
+    }
+    if (result!=RMGUI_REPLAY_OK || (c->command->flags&1)) return result;
+    return rmgui__native_surface_affine(c,source,c->command->rect.w,c->command->rect.h,
+        c->command->rect,c->command->clip,&args.transform);
+}
+rmgui_replay_result_t rmgui__native_layer_preflight(rmgui__native_context_t *c)
+{ return layer(c); }
+rmgui_replay_result_t rmgui__native_layer_encode(rmgui__native_context_t *c)
+{ return layer(c); }
