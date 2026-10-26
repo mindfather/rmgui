@@ -113,7 +113,7 @@ static uint32_t menu_progress(const desktop_shell_frame_t *f)
 
 static int px(const desktop_shell_frame_t *f, int n)
 {
-    return (int)(((int64_t)n * f->scale_percent + 50) / 100);
+    return rescale_px(n, 100, f->scale_percent);
 }
 
 static int feature_height(const desktop_shell_frame_t *f, rmgui_rect_t client)
@@ -269,6 +269,8 @@ static int arrange_welcome(const desktop_shell_frame_t *f, desktop_shell_layout_
     const vista_item_t *items;
     size_t count, i;
     int x, row = 0, address_w, search_w = px(f, 120);
+    l->status[0] = box(c.x, c.y + c.h - px(f, 20), c.w, px(f, 20));
+    c.h -= l->status[0].h;
     l->toolbar[0] = box(c.x, c.y, c.w, px(f, 24));
     bar = l->toolbar[0];
     c.y += bar.h; c.h -= bar.h;
@@ -300,7 +302,7 @@ static int arrange_welcome(const desktop_shell_frame_t *f, desktop_shell_layout_
                 c.y + feature_height(f, c) + px(f, 10) + line * px(f, 54),
                 (c.w - px(f, 28)) / 2, px(f, 44));
         ++row;
-        if (r.y + r.h > c.y + c.h - px(f, 20)) continue;
+        if (r.y + r.h > c.y + c.h) continue;
         if (add_hit(l, HIT_WELCOME_LINK + (int)i, 0, DESKTOP_HIT_CONTENT_ITEM, (int)i, r, 0)) return -1;
     }
     return 0;
@@ -707,6 +709,21 @@ void desktop_vista_paint(rmgui_target_t *t, int p, const desktop_shell_frame_t *
     }
 }
 
+static void band(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
+                 rmgui_rect_t bounds, rmgui_skin_part_t part, rmgui_rect_t clip)
+{
+    const desktop_shell_window_t *w = &f->windows[0];
+    rmgui_style_resolved_t rs;
+    if (bounds.w <= 0 || bounds.h <= 0) return;
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, w->active ? 0 : RMGUI_STYLE_STATE_INACTIVE, &rs) != 0) return;
+    rs.skin_origin_x = w->chrome.frame.x;
+    rs.skin_origin_y = w->chrome.frame.y;
+    if (showcase_rmgui_skin_paint(t, p, &rs, RMGUI_SKIN_TARGET_WINDOW,
+        part, rs.states, w->chrome.frame, rmgui_rect_intersect(bounds, clip),
+        rs.skin_origin_x, rs.skin_origin_y) != 1)
+        fill(t, p, bounds, clip, f->skin->palette.panel);
+}
+
 static void paint_welcome(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
                            const desktop_shell_layout_t *l, rmgui_rect_t clip)
 {
@@ -716,11 +733,14 @@ static void paint_welcome(rmgui_target_t *t, int p, const desktop_shell_frame_t 
     const vista_item_t *items;
     size_t count, i;
     rmgui_style_resolved_t rs;
+    char status[80];
     rmgui_color_t header_ink = ink_on(f, blend(f->skin->palette.accent, f->skin->palette.foreground, 24));
     header = box(c.x, c.y, c.w, feature_height(f, c));
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW, f->windows[0].active ? 0 : RMGUI_STYLE_STATE_INACTIVE, &rs) == 0)
-        showcase_rmgui_skin_paint(t, p, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TOOLBAR,
-                                  rs.states, bar, clip, f->windows[0].chrome.frame.x, f->windows[0].chrome.frame.y);
+    band(t, p, f, bar, RMGUI_SKIN_PART_TOOLBAR, clip);
+    band(t, p, f, l->status[0], RMGUI_SKIN_PART_STATUS, clip);
+    (void)snprintf(status, sizeof status, "%s - local simulation", view_name(f->windows[0].view));
+    text(t, p, f, box(l->status[0].x + px(f, 8), l->status[0].y + px(f, 2),
+         l->status[0].w - px(f, 16), px(f, 16)), clip, status, a->chrome[DESKTOP_CHROME_INK]);
     for (i = 0; i < 2; ++i) {
         h = hit_id(l, i ? HIT_FORWARD : HIT_BACK);
         if (h == NULL) continue;

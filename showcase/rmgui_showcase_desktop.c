@@ -525,7 +525,8 @@ static int declare(const rmgui_style_resolved_t *window,
         if (period_shell()) {
             int tiger = spec.kind == SHOWCASE_CHROME_TIGER;
             if (id == 0)
-                content = (rmgui_size_t){dpx(300), dpx(tiger ? 104 : 180)};
+                content = (rmgui_size_t){dpx(300),
+                    tiger ? dpx(31) + dpx(23) + dpx(50) : dpx(180)};
             else if (id == 4)
                 content = (rmgui_size_t){dpx(tiger ? 225 : 220), dpx(tiger ? 50 : 156)};
         }

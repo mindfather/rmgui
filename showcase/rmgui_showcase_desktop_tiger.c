@@ -112,7 +112,7 @@ static const char *preset_name(int row)
 
 static int px(const desktop_shell_frame_t *f, int value)
 {
-    return (int)((int64_t)value * f->scale_percent / 100);
+    return rescale_px(value, 100, f->scale_percent);
 }
 
 static void prepare_reflections(const desktop_shell_frame_t *f)
