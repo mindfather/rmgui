@@ -1494,8 +1494,9 @@ int skins_select_candidate(int skin, const rmgui_style_snapshot_t *candidate)
     g.assets.set = set;
     g.assets.declaration_half = stage;
     g.skin = skin;
+    if (memcmp(&g.style, candidate, sizeof g.style) != 0)
+        ++g.style_generation;
     g.style = *candidate;
-    ++g.style_generation;
     g.structure_dirty = 1;
     if (!skin) {
         SHOW(rmgui_skin_cache_destroy)(sprite_cache);
