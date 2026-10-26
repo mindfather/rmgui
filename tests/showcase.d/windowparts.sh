@@ -66,9 +66,11 @@ show windowparts-reopen --page 6 --click desk-experience --click desk-maximize-n
 printf 'windowparts: layouts, maximize/restore, logical restore DPI, inactive and keyboard PASS\n'
 
 # Global pairing moves only caption controls; the explicit desktop selector
-# still wins and none returns the exact original controls and frame.
-for page in "$(page_of WINDOW)" "$(page_of TASKBAR)"; do
-    case "$page" in "$(page_of WINDOW)") who=notes;; *) who=volume;; esac
+# still wins and none returns the exact original controls and frame. The
+# selector exists on the WINDOW page only: the TASKBAR shell follows the
+# active skin and is covered by the shell receipts in skin_styles.
+for page in "$(page_of WINDOW)"; do
+    who=notes
     show windowparts-global-pairing --page "$page" --skin none --click desk-legacy --receipt \
         --skin experience --receipt --skin lion --receipt \
         --click desk-experience --receipt \

@@ -42,8 +42,9 @@ typedef enum {
 /* One owned cache, borrowed read-only by a frame. All source rects are device
  * pixels in atlas; icon columns are 16/24/32/48, in that order. Wallpaper is
  * one tight desktop-sized RGBA image (4*w*h bytes), never a retained size list.
- * Authored icon colours derive from scheme roles. Miniature globe sources preserve the
- * existing mesh identity; they are cached presentations, not vector substitutes.
+ * Icon and wallpaper colours derive from scheme roles and decorative Base16
+ * hues. Miniature globe sources preserve the existing mesh identity; they are
+ * cached presentations, not vector substitutes.
  * A successful prepare invalidates prior borrows only after recordings/native
  * image borrows and sprite-cache references have been retired. */
 typedef struct {
@@ -60,7 +61,8 @@ typedef struct {
 
 /* Prepare outside paint for SK_LION/SK_EXPERIENCE, positive scale and positive
  * desktop device dimensions and non-NULL role palette. Returns 0, or -1 with error and old cache intact.
- * Same key is allocation/generation-free. Build replacement before retirement;
+ * Key is skin, scale, desktop dimensions and the complete role palette tuple;
+ * same key is allocation/generation-free. Build replacement before retirement;
  * consumers may not keep a borrow across successful key-changing prepare. */
 int desktop_art_prepare(int skin, const sk_material_palette_t *palette,
                         int scale_percent, int desktop_width, int desktop_height,

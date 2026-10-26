@@ -6,6 +6,72 @@
 #include <string.h>
 
 static unsigned surface_paints;
+#define SOURCE_CAPACITY 5
+#define SOURCE_SIDE 384
+static struct {
+    rmgui_rect_t visible;
+    unsigned char pixels[SOURCE_SIDE * SOURCE_SIDE * 4];
+} sources[SOURCE_CAPACITY];
+static int capturing_sources, source_count, source_error;
+static int force_shell_refusal, forced_refusals;
+
+int __real_desktop_tiger_arrange(const desktop_shell_frame_t *, desktop_shell_layout_t *);
+int __real_desktop_vista_arrange(const desktop_shell_frame_t *, desktop_shell_layout_t *);
+int __wrap_desktop_tiger_arrange(const desktop_shell_frame_t *, desktop_shell_layout_t *);
+int __wrap_desktop_vista_arrange(const desktop_shell_frame_t *, desktop_shell_layout_t *);
+int __wrap_desktop_tiger_arrange(const desktop_shell_frame_t *frame, desktop_shell_layout_t *out)
+{
+    if (force_shell_refusal) { ++forced_refusals; return -1; }
+    return __real_desktop_tiger_arrange(frame, out);
+}
+int __wrap_desktop_vista_arrange(const desktop_shell_frame_t *frame, desktop_shell_layout_t *out)
+{
+    if (force_shell_refusal) { ++forced_refusals; return -1; }
+    return __real_desktop_vista_arrange(frame, out);
+}
+
+
+void __real_rmgui_fb_fill_rect(rmgui_fb_t *, rmgui_rect_t, rmgui_color_t);
+void __wrap_rmgui_fb_fill_rect(rmgui_fb_t *, rmgui_rect_t, rmgui_color_t);
+void __wrap_rmgui_fb_fill_rect(rmgui_fb_t *fb, rmgui_rect_t rect, rmgui_color_t color)
+{
+    int count = rmgui_showcase_mesh_item_count();
+    if (capturing_sources && fb == &g.fb && color.a == 0 && count > source_count) {
+        int x, y;
+        if (count != source_count + 1 || count > SOURCE_CAPACITY ||
+            rect.w > SOURCE_SIDE || rect.h > SOURCE_SIDE) {
+            source_error = 1;
+        } else {
+            sources[source_count].visible = rect;
+            for (y = 0; y < rect.h; ++y)
+                for (x = 0; x < rect.w; ++x) {
+                    const unsigned char *src = fb->pixels +
+                        ((size_t)(rect.y + y) * (size_t)fb->width + (size_t)(rect.x + x)) * 4;
+                    unsigned char *dst = sources[source_count].pixels +
+                        ((size_t)y * (size_t)rect.w + (size_t)x) * 4;
+                    int channel;
+                    dst[3] = src[3];
+                    for (channel = 0; channel < 3; ++channel) {
+                        unsigned value = src[3] ? ((unsigned)src[channel] * 255u + src[3] / 2u) / src[3] : 0;
+                        dst[channel] = (uint8_t)(value > 255u ? 255u : value);
+                    }
+                }
+        }
+        source_count = count;
+    }
+    __real_rmgui_fb_fill_rect(fb, rect, color);
+}
+
+static int source_repaint(void)
+{
+    int result;
+    source_count = source_error = 0;
+    capturing_sources = 1;
+    result = rmgui_showcase_repaint();
+    capturing_sources = 0;
+    return result;
+}
+
 
 rmgui_mesh_result_t __real_rmgui_mesh_large_paint(rmgui_fb_t *fb, rmgui_rect_t rect,
     rmgui_rect_t clip, const rmgui_mesh_large_instance_t *instance,
@@ -159,6 +225,137 @@ static int globe_failure(const char *reason)
     return -1;
 }
 
+static int underlay_matches(const rmgui_showcase_mesh_item_t *item, int index)
+{
+    rmgui_rect_t visible;
+    int x, y;
+    if (source_error || index < 0 || index >= SOURCE_CAPACITY || index >= source_count) return 0;
+    visible = sources[index].visible;
+    if (memcmp(&visible, &item->clip, sizeof visible) != 0) return 0;
+    for (y = 0; y < visible.h; ++y)
+        for (x = 0; x < visible.w; ++x)
+            if (memcmp(pixel(item->underlay, visible.x - item->rect.x + x,
+                    visible.y - item->rect.y + y),
+                sources[index].pixels + ((size_t)y * (size_t)visible.w + (size_t)x) * 4, 4) != 0)
+                return 0;
+    return 1;
+}
+
+static rmgui_color_t glass_stop(const desktop_art_t *art, desktop_chrome_role_t role, unsigned weight)
+{
+    rmgui_color_t a = art->chrome[role], b = g.style.colors.text;
+    if ((unsigned)b.r + b.g + b.b > (unsigned)g.style.colors.background.r +
+        g.style.colors.background.g + g.style.colors.background.b) b = g.style.colors.background;
+    return (rmgui_color_t){(uint8_t)(((256 - weight) * a.r + weight * b.r) / 256),
+        (uint8_t)(((256 - weight) * a.g + weight * b.g) / 256),
+        (uint8_t)(((256 - weight) * a.b + weight * b.b) / 256), a.a};
+}
+
+static int shell_window_covers(int x, int y)
+{
+    int i;
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        rmgui_rect_t bounds;
+        if (strncmp(line, "window=", 7) == 0 && strstr(line, "state=open ") &&
+            read_rect(line, "shadow_bounds=", &bounds) && rect_contains(bounds, x, y)) return 1;
+    }
+    return 0;
+}
+
+static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t bar)
+{
+    const desktop_art_t *art = desktop_art_current();
+    rmgui_fb_t expected = {0};
+    int i, result = -1, globe_count = 0, client_count = 0;
+    int negative_rejections = 0;
+    if (source_error || source_count != rmgui_showcase_mesh_item_count() ||
+        source_count > SOURCE_CAPACITY || !art || !art->wallpaper) {
+        fprintf(stderr, "tray-icons: %s source capture error=%d captured=%d insertions=%d art=%d wallpaper=%d\n",
+            skin, source_error, source_count, rmgui_showcase_mesh_item_count(), art != NULL,
+            art != NULL && art->wallpaper != NULL);
+        return -1;
+    }
+    if (rmgui_fb_alloc(&expected, g.fb.width, g.fb.height) != 0) return -1;
+    rmgui_fb_clear(&expected, g.style.colors.background);
+    if (strcmp(skin, "experience") == 0) {
+        rmgui_draw_vgrad_stop_t stops[] = {
+            {0, glass_stop(art, DESKTOP_CHROME_NAV_TOP, 112)},
+            {bar.h / 2 - 1, glass_stop(art, DESKTOP_CHROME_NAV_MIDDLE, 192)},
+            {bar.h / 2, glass_stop(art, DESKTOP_CHROME_NAV_BOTTOM, 224)},
+            {bar.h - 1, glass_stop(art, DESKTOP_CHROME_NAV_BOTTOM, 224)}
+        };
+        rmgui_fb_blit_filtered(&expected, art->wallpaper,
+            (rmgui_rect_t){0, 0, art->wallpaper->width, art->wallpaper->height}, desktop, desktop);
+        rmgui_draw_vgrad(&expected, bar, stops, 4);
+        rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1},
+            art->chrome[DESKTOP_CHROME_HIGHLIGHT]);
+    }
+    for (i = 0; i < rmgui_showcase_mesh_item_count(); ++i) {
+        rmgui_showcase_mesh_item_t item;
+        int x, y;
+        if (rmgui_showcase_mesh_item(i, &item) != 0 || !underlay_matches(&item, i)) {
+            fprintf(stderr, "tray-icons: %s insertion %d underlay differs from actual pre-clear source\n", skin, i);
+            goto done;
+        }
+        if (item.clip.w <= 0 || item.clip.h <= 0) continue;
+        if (item.icon == 0) {
+            ++globe_count;
+            if (strcmp(skin, "experience") != 0 || item.rect.w != (36 * g.scale_percent + 50) / 100 ||
+                item.rect.h != item.rect.w || item.style.start_orb || item.style.outline_width ||
+                item.style.supersample != 1) goto done;
+        } else {
+            ++client_count;
+        }
+        for (y = item.clip.y; y < item.clip.y + item.clip.h; ++y)
+            for (x = item.clip.x; x < item.clip.x + item.clip.w; ++x) {
+                const uint8_t *actual = pixel(item.underlay, x - item.rect.x, y - item.rect.y);
+                const uint8_t *wanted = pixel(&expected, x, y);
+                rmgui_color_t background = g.style.colors.background;
+                if (item.icon != 0) wanted = (const uint8_t *)&background;
+                if (item.icon == 0 && y < bar.y && shell_window_covers(x, y)) continue;
+                if (memcmp(actual, wanted, 4) != 0) {
+                    fprintf(stderr, "tray-icons: %s icon=%d dirty %s underlay at %d,%d\n",
+                        skin, item.icon, item.icon ? "client BACKGROUND" : "wallpaper/taskbar", x, y);
+                    goto done;
+                }
+            }
+        {
+            unsigned char wrong_pixels[SOURCE_SIDE * SOURCE_SIDE * 4];
+            rmgui_fb_t wrong;
+            rmgui_showcase_mesh_item_t plated = item;
+            size_t bytes = (size_t)item.underlay->width * (size_t)item.underlay->height * 4;
+            int x = item.clip.x - item.rect.x, y = item.clip.y - item.rect.y;
+            if (bytes > sizeof wrong_pixels) goto done;
+            memcpy(wrong_pixels, item.underlay->pixels, bytes);
+            wrong = (rmgui_fb_t){item.underlay->width, item.underlay->height, wrong_pixels};
+            rmgui_draw_fill_rect(&wrong, (rmgui_rect_t){x, y, item.clip.w, item.clip.h}, g.style.colors.raised);
+            wrong.pixels[((size_t)y * (size_t)wrong.width + (size_t)x) * 4] =
+                pixel(item.underlay, x, y)[0] ^ 255u;
+            plated.underlay = &wrong;
+            if (underlay_matches(&plated, i)) {
+                fprintf(stderr, "tray-icons: negative button-plate underlay signature accepted\n");
+                goto done;
+            }
+            ++negative_rejections;
+        }
+    }
+    if ((strcmp(skin, "experience") == 0 ? globe_count != 1 || client_count == 0 : globe_count != 0) ||
+        rmgui_showcase_mesh_item_count() == 0) {
+        fprintf(stderr, "tray-icons: %s native insertions=%d visible-globes=%d visible-clients=%d\n",
+            skin, rmgui_showcase_mesh_item_count(), globe_count, client_count);
+        goto done;
+    }
+    printf("SHELL-MESH skin=%s insertions=%d visible-client-evidence=%d clipped-only=%d\n",
+        skin, rmgui_showcase_mesh_item_count(), client_count, negative_rejections == 0);
+    printf("NEGATIVE signature=button-plated-mesh-underlay skin=%s scale=%d verdict=%s rejected=%d\n",
+        skin, g.scale_percent, negative_rejections ? "FAIL" : "NOT-EXERCISED", negative_rejections);
+    result = 0;
+done:
+    rmgui_fb_free(&expected);
+    return result;
+}
+
 static int period_oracle(const char *skin)
 {
     int ids[DESKTOP_SHELL_MAX_HITS];
@@ -166,6 +363,23 @@ static int period_oracle(const char *skin)
     rmgui_rect_t rects[DESKTOP_SHELL_MAX_HITS];
     rmgui_rect_t frame = {0, 0, g.fb.width, g.fb.height};
     int i, count = 0;
+    rmgui_rect_t desktop = {0}, bar = {0}, menu_bar = {0};
+    const char *summary = rmgui_showcase_desktop_line(0);
+    if (!read_rect(summary, "desktop=", &desktop)) return globe_failure("missing desktop extent");
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        if (strncmp(line, "shell=", 6) != 0) continue;
+        if (!read_rect(line, "taskbar=", &bar) || !read_rect(line, "menu_bar=", &menu_bar))
+            return globe_failure("missing named shell bands");
+        if (strcmp(skin, "experience") == 0) {
+            if (strncmp(line, "shell=vista ", 12) != 0 ||
+                bar.h != (24 * g.scale_percent + 50) / 100) return globe_failure("Vista fixed 24px taskbar");
+        } else if (strncmp(line, "shell=tiger ", 12) != 0 ||
+            menu_bar.h != (22 * g.scale_percent + 50) / 100 || bar.h != 0)
+            return globe_failure("Tiger fixed menu and absent legacy taskbar");
+        break;
+    }
+    if (i == rmgui_showcase_desktop_count()) return globe_failure("missing named shell receipt");
     if (!desktop_period_active())
         return globe_failure("period skin did not select its shell");
     for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
@@ -202,13 +416,13 @@ static int period_oracle(const char *skin)
         rmgui_showcase_mesh_item_t item;
         if (rmgui_showcase_mesh_item(i, &item) != 0 ||
             item.rect.w <= 0 || item.rect.h <= 0 ||
-            !rect_inside(item.rect, frame) || !rect_inside(item.clip, item.rect) ||
+            item.icon < 0 || item.icon >= 5 || !rect_inside(item.clip, item.rect) ||
             !rect_inside(item.clip, frame) || !item.underlay || !item.underlay->pixels) {
             fprintf(stderr, "tray-icons: invalid %s mesh insertion %d\n", skin, i);
             return -1;
         }
     }
-    return 0;
+    return period_underlays(skin, desktop, bar);
 }
 
 static int idle_frames(int items)
@@ -243,6 +457,7 @@ static int globe_state(void)
     unsigned before;
     int x, y;
     if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+        rmgui_showcase_select_skin("none") != 0 ||
         rmgui_showcase_select_page(23) != 0 || rmgui_showcase_frame() != 0)
         return globe_failure("initial TASKBAR frame");
     rmgui_showcase_pointer_leave();
@@ -302,44 +517,266 @@ static int globe_state(void)
     return 0;
 }
 
+typedef struct {
+    rmgui_rect_t desktop, area, dock, frames[DESKTOP_SHELL_MAX_WINDOWS];
+    unsigned long dock_progress;
+} fit_snapshot_t;
+
+static int fit_capture(fit_snapshot_t *out)
+{
+    int i, windows = 0, shell = 0;
+    memset(out, 0, sizeof *out);
+    if (!read_rect(rmgui_showcase_desktop_line(0), "desktop=", &out->desktop) ||
+        !read_rect(rmgui_showcase_desktop_line(0), "area=", &out->area)) return -1;
+    for (i = 1; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        if (strncmp(line, "window=", 7) == 0) {
+            if (windows == DESKTOP_SHELL_MAX_WINDOWS) return -1;
+            if (strstr(line, "state=open ") && !read_rect(line, "frame=", &out->frames[windows]))
+                return -1;
+            ++windows;
+        } else if (strncmp(line, "shell=", 6) == 0) {
+            const char *progress = strstr(line, "dock_progress_q16=");
+            if (!read_rect(line, "dock=", &out->dock) || !progress ||
+                sscanf(progress + strlen("dock_progress_q16="), "%lu", &out->dock_progress) != 1)
+                return -1;
+            shell = 1;
+        }
+    }
+    return windows == DESKTOP_SHELL_MAX_WINDOWS && shell ? 0 : -1;
+}
+
+static int fit_valid(const fit_snapshot_t *fit, int tiger, int scale)
+{
+    int i, open = 0;
+    int menu = tiger ? (22 * scale + 50) / 100 : 0;
+    int bottom = ((tiger ? 71 : 24) * scale + 50) / 100;
+    rmgui_rect_t area = {fit->desktop.x, fit->desktop.y + menu,
+        fit->desktop.w, fit->desktop.h - menu - bottom};
+    if (memcmp(&fit->area, &area, sizeof area) != 0 || area.w <= 0 || area.h <= 0) return 0;
+    if (tiger && fit->dock.h != bottom) {
+        fprintf(stderr, "tray-icons: Tiger Dock height=%d expected-rounded-71px=%d scale=%d\n",
+            fit->dock.h, bottom, scale);
+        return 0;
+    }
+    for (i = 0; i < DESKTOP_SHELL_MAX_WINDOWS; ++i) {
+        if (fit->frames[i].w <= 0 || fit->frames[i].h <= 0) continue;
+        ++open;
+        if (!rect_inside(fit->frames[i], area)) return 0;
+    }
+    return open != 0;
+}
+
+static int frozen_fit(const fit_snapshot_t *a, const fit_snapshot_t *b)
+{
+    return memcmp(&a->desktop, &b->desktop, sizeof a->desktop) == 0 &&
+        memcmp(&a->area, &b->area, sizeof a->area) == 0 &&
+        memcmp(a->frames, b->frames, sizeof a->frames) == 0;
+}
+
+static int dock_fit(const fit_snapshot_t *hidden)
+{
+    fit_snapshot_t half, shown, left, wrong;
+    int i;
+    if (hidden->dock_progress != 0) return globe_failure("Dock did not start hidden");
+    rmgui_showcase_pointer_move(hidden->dock.x + hidden->dock.w / 2,
+        hidden->desktop.y + hidden->desktop.h - 1);
+    if (rmgui_showcase_frame() != 0) return -1;
+    (void)rmgui_showcase_advance(90);
+    if (rmgui_showcase_frame() != 0 || fit_capture(&half) != 0 ||
+        half.dock_progress == 0 || half.dock_progress >= 65536 || !frozen_fit(hidden, &half))
+        return globe_failure("half-revealed Dock resized window work area or frames");
+    (void)rmgui_showcase_advance(90);
+    if (rmgui_showcase_frame() != 0 || fit_capture(&shown) != 0 ||
+        shown.dock_progress != 65536 || !rect_inside(shown.dock, shown.desktop) ||
+        !frozen_fit(hidden, &shown)) return globe_failure("shown Dock resized window work area or frames");
+    rmgui_showcase_pointer_leave();
+    if (rmgui_showcase_frame() != 0) return -1;
+    (void)rmgui_showcase_advance(450);
+    if (rmgui_showcase_frame() != 0 || fit_capture(&left) != 0 ||
+        left.dock_progress != 0 || !frozen_fit(hidden, &left))
+        return globe_failure("hidden Dock resized window work area or frames");
+    wrong = shown;
+    for (i = 0; i < DESKTOP_SHELL_MAX_WINDOWS && wrong.frames[i].w == 0; ++i) {}
+    if (i == DESKTOP_SHELL_MAX_WINDOWS) return -1;
+    ++wrong.frames[i].w;
+    if (frozen_fit(hidden, &wrong)) return globe_failure("negative reveal-time window resize accepted");
+    printf("NEGATIVE signature=dock-reveal-resizes-window scale=%d verdict=FAIL "
+        "real-progress=0,partial,65536,0 reservation=71px frames=unchanged\n", g.scale_percent);
+    return 0;
+}
+
+static int period_fit_case(const char *skin, int size, fit_snapshot_t *baseline)
+{
+    fit_snapshot_t current, wrong;
+    int tiger = strcmp(skin, "lion") == 0, i;
+    if (fit_capture(&current) != 0 || !fit_valid(&current, tiger, g.scale_percent))
+        return globe_failure("period shell work-area reservation or window containment");
+    if (size == 48) *baseline = current;
+    else if (!frozen_fit(baseline, &current))
+        return globe_failure("mesh-size specimen resized period shell work area or windows");
+    wrong = current;
+    wrong.area.h += ((tiger ? 69 : 24) * g.scale_percent + 50) / 100;
+    if (fit_valid(&wrong, tiger, g.scale_percent))
+        return globe_failure("negative unreserved shell band accepted");
+    wrong = current;
+    for (i = 0; i < DESKTOP_SHELL_MAX_WINDOWS && wrong.frames[i].w == 0; ++i) {}
+    if (i == DESKTOP_SHELL_MAX_WINDOWS) return -1;
+    wrong.frames[i].y = current.area.y + current.area.h - wrong.frames[i].h + 1;
+    if (fit_valid(&wrong, tiger, g.scale_percent))
+        return globe_failure("negative frame crossing reserved shell band accepted");
+    printf("NEGATIVE signature=unreserved-%s-band skin=%s scale=%d mesh=%d verdict=FAIL\n",
+        tiger ? "71px-dock" : "24px-taskbar", skin, g.scale_percent, size);
+    printf("NEGATIVE signature=frame-outside-work-area skin=%s scale=%d mesh=%d verdict=FAIL\n",
+        skin, g.scale_percent, size);
+    return tiger ? dock_fit(&current) : 0;
+}
+
+static int click_hotspot(const char *name)
+{
+    char prefix[96];
+    int i;
+    (void)snprintf(prefix, sizeof prefix, "hotspot=%s ", name);
+    for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+        const char *line = rmgui_showcase_hotspot_line(i);
+        rmgui_rect_t rect;
+        int x, y;
+        if (strncmp(line, prefix, strlen(prefix)) != 0 || !read_rect(line, "rect=", &rect)) continue;
+        x = rect.x + rect.w / 2; y = rect.y + rect.h / 2;
+        rmgui_showcase_pointer_move(x, y);
+        if (rmgui_showcase_frame() != 0) return -1;
+        rmgui_showcase_pointer_button(x, y, 1);
+        rmgui_showcase_pointer_button(x, y, 0);
+        rmgui_showcase_pointer_leave();
+        return rmgui_showcase_frame();
+    }
+    return -1;
+}
+
+static int notification_state(const char *state)
+{
+    int i;
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        if (strncmp(line, "window=bell ", 12) == 0) return strstr(line, state) != NULL;
+    }
+    return 0;
+}
+
+static int fallback_valid(int items)
+{
+    const char *line = rmgui_showcase_desktop_line(0);
+    rmgui_rect_t desktop, bar;
+    return !desktop_period_active() && items == 5 && strstr(line, "shell=legacy-fallback") &&
+        read_rect(line, "desktop=", &desktop) && desktop.w > 0 && desktop.h > 0 &&
+        read_rect(line, "taskbar=", &bar) && bar.w > 0 && bar.h > 0;
+}
+
+static int forced_fallback_cases(void)
+{
+    static const char *const skins[] = {"lion", "experience"};
+    int skin, scale, size, failed = 0;
+    for (skin = 0; skin < 2; ++skin)
+        for (scale = 100; scale <= 200; scale += 50)
+            for (size = 48; size <= 64; size += 8) {
+                int previous_failures = failed;
+                force_shell_refusal = 1;
+                forced_refusals = 0;
+                if (rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) != 0 ||
+                    rmgui_showcase_select_page(23) != 0 ||
+                    rmgui_showcase_select_skin(skins[skin]) != 0 ||
+                    rmgui_showcase_select_scheme("default") != 0 ||
+                    rmgui_showcase_frame() != 0 || click_size(size) != 0) {
+                    ++failed;
+                } else {
+                    rmgui_showcase_mesh_presenter(1);
+                    if (source_repaint() != 0 || forced_refusals == 0 ||
+                        !fallback_valid(rmgui_showcase_mesh_item_count()) || oracle(size, scale) != 0 ||
+                        fallback_valid(0) || click_hotspot("taskbar-bell") != 0 ||
+                        click_hotspot("desk-close-bell") != 0 ||
+                        !notification_state("state=closed") || click_hotspot("taskbar-bell") != 0 ||
+                        !notification_state("state=open")) {
+                        ++failed;
+                    } else {
+                        printf("NEGATIVE signature=blank-desktop-after-forced-shell-refusal skin=%s "
+                            "scale=%d mesh=%d verdict=FAIL real=legacy-fallback native-meshes=5 bell-action=restores\n",
+                            skins[skin], scale, size);
+                    }
+                }
+                if (failed != previous_failures)
+                    fprintf(stderr, "tray-icons: forced-refusal case skin=%s scale=%d mesh=%d failures=%d\n",
+                        skins[skin], scale, size, failed);
+                rmgui_showcase_shutdown();
+                force_shell_refusal = 0;
+            }
+    return failed;
+}
+
 int main(void)
 {
     static const char *const skins[] = {
-        "none", "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion"
+        "none", "bevel-classic", "flat-hairline", "pixel-retro", "remix", "experience", "lion"
     };
     static const char *const schemes[] = {"default", "catppuccin-latte"};
-    int skin, scheme, size, scale, cases = 0;
+    int skin, scheme, size, scale, scale_index, extent, cases = 0, legacy_cases = 0, period_cases = 0, failures = 0;
+    static const rmgui_size_t extents[] = {{1180, 760}, {720, 520}, {900, 600}, {1920, 1080}};
+    static const int scales[] = {100, 150, 200, 300, 400};
+    static fit_snapshot_t baseline[2][4][5][2];
     if (globe_state() != 0) {
         fprintf(stderr, "tray-icons: FAIL globe mesh, Hover loop, pressed state or rest sprite cache\n");
         return 1;
     }
-    for (skin = 0; skin < 6; ++skin)
+    failures += forced_fallback_cases();
+    for (extent = 0; extent < (int)NAMES_COUNT(extents); ++extent)
+      for (skin = 0; skin < (int)NAMES_COUNT(skins); ++skin)
         for (scheme = 0; scheme < 2; ++scheme)
             for (size = 48; size <= 64; size += 8)
-                for (scale = 100; scale <= 400; scale += 100) {
-                    if (rmgui_showcase_init(720 * scale / 100, 520 * scale / 100, scale) != 0 ||
+                for (scale_index = 0; scale_index < (int)NAMES_COUNT(scales); ++scale_index) {
+                    scale = scales[scale_index];
+                    if (skin < 5 && (extent != 1 || scale == 150)) continue;
+                    if (skin >= 5 && extent >= 2 && scale > 200) continue;
+                    if (rmgui_showcase_init(extents[extent].w * scale / 100,
+                            extents[extent].h * scale / 100, scale) != 0 ||
                         rmgui_showcase_select_page(23) != 0 ||
                         rmgui_showcase_select_skin(skins[skin]) != 0 ||
                         rmgui_showcase_select_scheme(schemes[scheme]) != 0 ||
                         rmgui_showcase_frame() != 0 || click_size(size) != 0) {
-                        fprintf(stderr, "tray-icons: setup failed skin=%s scheme=%s size=%d scale=%d: %s\n",
+                        fprintf(stderr, "tray-icons: setup failed skin=%s scheme=%s size=%d scale=%d extent=%dx%d: %s\n",
                                 skins[skin], schemes[scheme], size, scale,
-                                rmgui_showcase_desktop_line(0));
-                        return 1;
+                                extents[extent].w, extents[extent].h, rmgui_showcase_desktop_line(0));
+                        ++failures;
+                        rmgui_showcase_shutdown();
+                        continue;
                     }
                     rmgui_showcase_mesh_presenter(1);
-                    if (rmgui_showcase_repaint() != 0 ||
-                        (skin < 4 ? oracle(size, scale) : period_oracle(skins[skin])) != 0 ||
-                        idle_frames(skin < 4 ? 5 : -1) != 0 ||
-                        (skin >= 4 && period_oracle(skins[skin]) != 0)) {
-                        fprintf(stderr, "tray-icons: FAIL skin=%s scheme=%s size=%d scale=%d\n",
-                                skins[skin], schemes[scheme], size, scale);
-                        return 1;
+                    if (source_repaint() != 0 ||
+                        (skin < 5 ? oracle(size, scale) : period_oracle(skins[skin])) != 0 ||
+                        (skin >= 5 && period_fit_case(skins[skin], size,
+                            &baseline[skin - 5][extent][scale_index][scheme]) != 0) ||
+                        idle_frames(skin < 5 ? 5 : -1) != 0 ||
+                        (skin >= 5 && source_repaint() != 0) ||
+                        (skin >= 5 && period_oracle(skins[skin]) != 0)) {
+                        fprintf(stderr, "tray-icons: FAIL skin=%s scheme=%s size=%d scale=%d extent=%dx%d\n",
+                                skins[skin], schemes[scheme], size, scale, extents[extent].w, extents[extent].h);
+                        ++failures;
+                        rmgui_showcase_shutdown();
+                        continue;
                     }
                     rmgui_showcase_shutdown();
                     ++cases;
+                    if (skin < 5) ++legacy_cases;
+                    else ++period_cases;
+                    printf("MATRIX skin=%s logical=%dx%d scale=%d mesh=%d verdict=PASS "
+                        "period=%s frames-contained=%s\n", skins[skin], extents[extent].w,
+                        extents[extent].h, scale, size, skin >= 5 ? "yes" : "no",
+                        skin >= 5 ? "yes" : "not-measured");
                 }
-    printf("tray-icons: PASS globe Hover/cache/pressed/desktop state, %d legacy minimum-sheet cases and %d period shell safety cases; opaque textured globe, four contained persistent tray squares, far-right clock, badge count 12 and independent underlay oracle\n",
-           cases * 4 / 6, cases * 2 / 6);
+    if (failures) {
+        fprintf(stderr, "tray-icons: %d failed cases; %d passed legacy and %d passed independent period cases\n",
+            failures, legacy_cases, period_cases);
+        return 1;
+    }
+    printf("tray-icons: PASS globe Hover/cache/pressed/desktop state, %d cases (%d legacy and %d period); legacy five meshes/badge/unplated oracle retained; period named bands, source-exact clean shell/client underlays and negative plate rejection\n",
+           cases, legacy_cases, period_cases);
     return 0;
 }

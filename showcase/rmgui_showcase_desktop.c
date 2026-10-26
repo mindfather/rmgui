@@ -403,16 +403,8 @@ static int effective_demo(void)
     return demo;
 }
 
-void showcase_window_style(rmgui_style_resolved_t *rs)
+static void apply_demo(rmgui_style_resolved_t *rs, int demo)
 {
-    int demo = showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? 2 :
-               showcase_chrome_active() == SHOWCASE_CHROME_VISTA ? 1 : 0;
-    if (g.skin != 0 && (rs->states & RMGUI_STYLE_STATE_INACTIVE))
-        rs->states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
-    if (g.skin != 0)
-        rs->states &= (rmgui_style_states_t)~(RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED);
-    if (!demo)
-        return;
     rs->controls_side = demo == 2;
     rs->controls_order = demo == 1 ? 1 : 0;
     rs->glyph_hover_only = demo == 2;
@@ -422,6 +414,18 @@ void showcase_window_style(rmgui_style_resolved_t *rs)
         rs->shadow_blur = dpx(6);
         rs->shadow_radius = dpx(5);
     }
+}
+
+void showcase_window_style(rmgui_style_resolved_t *rs)
+{
+    int demo = showcase_chrome_active() == SHOWCASE_CHROME_TIGER ? 2 :
+               showcase_chrome_active() == SHOWCASE_CHROME_VISTA ? 1 : 0;
+    if (g.skin != 0 && (rs->states & RMGUI_STYLE_STATE_INACTIVE))
+        rs->states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
+    if (g.skin != 0)
+        rs->states &= (rmgui_style_states_t)~(RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED);
+    if (demo)
+        apply_demo(rs, demo);
 }
 
 static showcase_chrome_spec_t desktop_chrome_spec(void)
@@ -437,11 +441,8 @@ static showcase_chrome_spec_t desktop_chrome_spec(void)
 static void desktop_window_style(rmgui_style_resolved_t *rs)
 {
     showcase_window_style(rs);
-    if (!desktop_is_taskbar() && desk.demo) {
-        rs->controls_side = desk.demo == 2;
-        rs->controls_order = desk.demo == 1 ? 1 : 0;
-        rs->glyph_hover_only = desk.demo == 2;
-    }
+    if (!desktop_is_taskbar() && desk.demo)
+        apply_demo(rs, desk.demo);
 }
 
 /* ------------------------------------------------------------ arranging */
