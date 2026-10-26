@@ -1084,7 +1084,7 @@ $(N)/test-skin_arrange: $(N)/tests/skin_arrange.o \
 $(N)/test-tray_icons: $(N)/tests/tray_icons.o \
                      $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                      $(N)/librmgui.a $(N)/libckdl.a Makefile
-	$(NATIVE_CC) -Wl,--wrap=rmgui_mesh_large_paint -o $@ $(N)/tests/tray_icons.o \
+	$(NATIVE_CC) -Wl,--wrap=rmgui_mesh_large_paint,--wrap=rmgui_fb_fill_rect -o $@ $(N)/tests/tray_icons.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 
 check-tray-icons: $(N)/test-tray_icons
