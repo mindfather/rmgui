@@ -263,18 +263,28 @@
       kick();
     }
 
+    var adoptPending = false;
+    function queueAdopt() {
+      if (adoptPending) return;
+      adoptPending = true;
+      window.requestAnimationFrame(function () {
+        adoptPending = false;
+        adopt();
+      });
+    }
+
     /* A media query matches only the ratio it was made for, so it is made
      * again for the new ratio every time it stops matching. */
     function watchRatio() {
       window.matchMedia('(resolution: ' + ratio() + 'dppx)')
           .addEventListener('change', function () {
-            adopt();
+            queueAdopt();
             watchRatio();
           }, {once: true});
     }
 
     adopt();
-    window.addEventListener('resize', adopt);
+    window.addEventListener('resize', queueAdopt);
     watchRatio();
 
     /* The C host bumps a serial whenever the in-canvas control produced a
