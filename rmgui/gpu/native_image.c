@@ -126,6 +126,7 @@ typedef struct {
     sg_view view;
     rmgui__gpu_content_t content;
     uint64_t serial;
+    size_t staging_offset,upload_size;
     int levels,valid;
 } paint_source;
 typedef struct {
@@ -188,6 +189,7 @@ rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
         .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
     b->parameter_view=sg_make_view(&(sg_view_desc){.texture.image=b->parameters});
     b->geometry_bytes=(size_t)b->parameter_width*height*16+sizeof corners;
+    size_t staging_bytes=0;
     for (size_t i=0;i<g->store->mask_first;++i) {
         rmgui__gpu_texture_t *t=&g->store->slots[i].texture;
         int w=t->allocated_width,h=t->allocated_height,levels=1;
@@ -200,6 +202,8 @@ rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
             w=w>1 ? w/2 : 1; h=h>1 ? h/2 : 1; ++levels;
         }
         if (bytes>b->bytes_capacity) b->bytes_capacity=bytes;
+        b->sources[i].staging_offset=staging_bytes;
+        staging_bytes+=bytes;
         b->sources[i].levels=levels;
         b->sources[i].image=sg_make_image(&(sg_image_desc){.width=t->allocated_width,.height=t->allocated_height,
             .num_mipmaps=levels,.pixel_format=SG_PIXELFORMAT_RGBA16F,.usage.copy_dst=true});
@@ -208,9 +212,9 @@ rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     }
     if (!b->bytes_capacity) b->bytes_capacity=256;
     b->bytes=malloc(b->bytes_capacity);
-    b->staging=sg_make_buffer(&(sg_buffer_desc){.size=b->bytes_capacity,
+    b->staging=sg_make_buffer(&(sg_buffer_desc){.size=staging_bytes ? staging_bytes : b->bytes_capacity,
         .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
-    b->geometry_bytes+=b->bytes_capacity;
+    b->geometry_bytes+=staging_bytes ? staging_bytes : b->bytes_capacity;
     for (unsigned i=0;i<5;++i) {
         sg_pipeline_desc p=paint_pipeline(b->shader,i); b->pipelines[i]=sg_make_pipeline(&p);
         if (sg_query_pipeline_state(b->pipelines[i])!=SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
@@ -300,14 +304,29 @@ static void premultiply(rmgui_native_t *g,size_t slot)
         }
         size+=pitch*(size_t)h; w=w>1 ? w/2 : 1; h=h>1 ? h/2 : 1;
     }
-    sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={b->bytes,size},.dst.buffer=b->staging});
-    for (int level=0;level<cached->levels;++level)
-        sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
-            .src={.buffer=b->staging,.offset=offsets[level],.bytes_per_row=(int)pitches[level],
-                .bytes_per_slice=(int)(pitches[level]*(size_t)hs[level])},
-            .dst={.image=cached->image,.mip_level=level},.size={.width=ws[level],.height=hs[level],.num_slices=1}});
+    sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={b->bytes,size},
+        .dst={.buffer=b->staging,.offset=cached->staging_offset}});
+    cached->upload_size=size;
     cached->valid=1; cached->content=s->content; cached->serial=g->store->serial;
     g->pending_stats.image_upload_bytes+=size; g->pending_stats.staging_upload_bytes+=size;
+}
+
+static void copy_source(rmgui_native_t *g,size_t slot)
+{
+    paint_program *b=g->family_state[1];
+    paint_source *cached=&b->sources[slot];
+    const rmgui__gpu_texture_t *texture=&g->store->slots[slot].texture;
+    int w=texture->allocated_width,h=texture->allocated_height;
+    size_t offset=cached->staging_offset;
+    for (int level=0;level<cached->levels;++level) {
+        size_t pitch=((size_t)w*8+255)&~(size_t)255;
+        sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
+            .src={.buffer=b->staging,.offset=offset,.bytes_per_row=(int)pitch,
+                .bytes_per_slice=(int)(pitch*(size_t)h)},
+            .dst={.image=cached->image,.mip_level=level},.size={.width=w,.height=h,.num_slices=1}});
+        offset+=pitch*(size_t)h; w=w>1 ? w/2 : 1; h=h>1 ? h/2 : 1;
+    }
+    cached->upload_size=0;
 }
 
 rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
@@ -340,6 +359,8 @@ rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
         if (changed) premultiply(g,(size_t)slot);
         cached->serial=g->store->serial;
     }
+    for (size_t i=0;i<g->store->mask_first;++i)
+        if (b->sources[i].upload_size) copy_source(g,i);
     g->pending_stats.gpu_bytes[1]+=b->image_bytes;
     g->pending_stats.gpu_bytes[7]+=b->geometry_bytes;
     return RMGUI_REPLAY_OK;

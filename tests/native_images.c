@@ -267,6 +267,54 @@ static void image_custom(rmgui_native_t *native)
     }
 }
 
+static void image_multiple_filtered(rmgui_native_t *native)
+{
+    uint8_t pixels[2][18*18*4];
+    rmgui_fb_t sources[]={{18,18,pixels[0]},{13,9,pixels[1]}};
+    const rmgui_rect_t destinations[]={{2,3,24,24},{34,9,26,34}};
+    native_fixture *f=&image_fixture;
+    memset(f,0,sizeof *f); f->scale=1; f->op=NATIVE_BLIT_FILTERED;
+    f->reference=(native_image){f->rgba,64,56,64*4};
+    rmgui_fb_t cpu={64,56,f->rgba};
+    rmgui_target_t target=rmgui_target_cpu(&cpu);
+    for (size_t i=0;i<2;++i) {
+        for (int y=0;y<sources[i].height;++y) for (int x=0;x<sources[i].width;++x) {
+            uint8_t *p=pixels[i]+4*(y*sources[i].width+x);
+            p[0]=(uint8_t)(i ? 19 : 180+3*x);
+            p[1]=(uint8_t)(i ? 100+5*x : 20+4*y);
+            p[2]=(uint8_t)(i ? 160+7*y : 41);
+            p[3]=(uint8_t)(i ? 211 : 173);
+        }
+        rmgui_rect_t src={0,0,sources[i].width,sources[i].height},clip={0,0,64,56};
+        rmgui_fb_blit_filtered_to(&target,&sources[i],src,destinations[i],clip);
+    }
+    for (int frame=0;frame<2;++frame) {
+        rmgui_target_t recorded=record_begin(&image_record,64,56);
+        for (size_t i=0;i<2;++i)
+            rmgui_fb_blit_filtered_to(&recorded,&sources[i],
+                (rmgui_rect_t){0,0,sources[i].width,sources[i].height},destinations[i],(rmgui_rect_t){0,0,64,56});
+        CHECK(rmgui_target_finish(&image_record.stream)==RMGUI_TARGET_OK);
+        CHECK(image_record.stream.resource_count==2 && image_record.stream.command_count==2);
+        unsigned errors=log_errors;
+        image_render(native,-1);
+        CHECK(log_errors==errors);
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        CHECK(stats.instances==2 && stats.runs==2);
+        if (frame) CHECK(stats.image_upload_bytes==0);
+        else CHECK(stats.image_upload_bytes>0);
+        native_image candidate={image_pixels,64,56,64*4};
+        for (size_t i=0;i<2;++i) {
+            rmgui_rect_t dst=destinations[i];
+            native_roi meta={.roi={dst.x,dst.y,dst.w,dst.h}};
+            native_report report;
+            int good=native_compare(NATIVE_BLIT_FILTERED,f->reference,candidate,&meta,&report);
+            if (!good) { native_report_print(stderr,NATIVE_BLIT_FILTERED,&report); fputc('\n',stderr); ++image_failures; }
+            printf("%s native-images multiple-filtered frame=%d source=%zu max=%.9g mae=%.9g image-upload=%zu\n",
+                good ? "PASS" : "FAIL",frame,i,report.interior_max,report.interior_mae,stats.image_upload_bytes);
+        }
+    }
+}
+
 static void image_child_refusal(rmgui_native_t *native)
 {
     rmgui_target_t child=record_begin(&image_child,16,16);
@@ -301,6 +349,7 @@ int main(void)
     desc.storage.mask_pools=masks; desc.storage.mask_pool_count=1;
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    image_multiple_filtered(native);
     image_matrix(native); image_controls(native); image_skins(native); image_custom(native); image_child_refusal(native);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
