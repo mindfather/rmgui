@@ -165,6 +165,7 @@ void rmgui__native_frame_consume(rmgui_native_t *);
 rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *);
 void rmgui__native_field_program_release(rmgui_native_t *);
 rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *);
+void rmgui__native_field_frame_begin(rmgui_native_t *);
 void rmgui__native_field_program_draw(rmgui_native_t *, const rmgui__native_pass_t *, const rmgui__native_run_t *);
 rmgui_replay_result_t rmgui__native_geometry_program_create(rmgui_native_t *);
 void rmgui__native_geometry_program_release(rmgui_native_t *);

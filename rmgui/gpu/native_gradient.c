@@ -25,7 +25,7 @@ typedef struct {
     float (*parameter_data)[4];
     unsigned char *ramp_data, *ramp_upload;
     field_cache_t *cache;
-    size_t rows, parameter_rows, next;
+    size_t rows, parameter_rows, populated, next;
 } field_program_t;
 
 static int64_t field_max(int64_t a,int64_t b) { return a>b ? a : b; }
@@ -67,13 +67,14 @@ static int field_ramp(field_program_t *p,const void *key,size_t key_size,
     const float (*stops)[4],int count,const rmgui_color_t *palette)
 {
     size_t chosen=p->rows;
-    for (size_t i=0;i<p->rows;++i) {
+    for (size_t i=0;i<p->populated;++i) {
         if (p->cache[i].key_size==key_size && !memcmp(p->cache[i].key,key,key_size)) {
             p->cache[i].pinned=1;
             return (int)i;
         }
     }
-    for (size_t i=0;i<p->rows;++i) {
+    if (p->populated<p->rows) chosen=p->populated++;
+    else for (size_t i=0;i<p->rows;++i) {
         size_t slot=(p->next+i)%p->rows;
         if (!p->cache[slot].pinned) { chosen=slot; break; }
     }
@@ -121,8 +122,6 @@ static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
     } else memcpy(&backdrop,c->stream->payload+array.offset,sizeof backdrop);
     size_t rows=count ? (size_t)count*2 : 2;
     field_program_t *program=c->native->family_state[FIELD_STATE];
-    if (c->writer->counting)
-        for (size_t i=0;i<program->rows;++i) program->cache[i].pinned=0;
     size_t parameter=c->writer->parameter_count,first=c->writer->instance_count;
     float (*stops)[4]=NULL;
     rmgui__native_instance_t *v=NULL;
@@ -310,6 +309,12 @@ void rmgui__native_field_program_release(rmgui_native_t *g)
     g->family_state[FIELD_STATE]=NULL;
 }
 
+void rmgui__native_field_frame_begin(rmgui_native_t *g)
+{
+    field_program_t *p=g->family_state[FIELD_STATE];
+    for (size_t i=0;i<p->populated;++i) p->cache[i].pinned=0;
+}
+
 rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
 {
     field_program_t *p=g->family_state[FIELD_STATE];
@@ -332,13 +337,13 @@ rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
         g->pending_stats.staging_upload_bytes+=bytes;
     }
     size_t dirty=0;
-    for (size_t i=0;i<p->rows;++i) if (p->cache[i].dirty)
+    for (size_t i=0;i<p->populated;++i) if (p->cache[i].dirty)
         memcpy(p->ramp_upload+dirty++*FIELD_WIDTH*4,p->ramp_data+i*FIELD_WIDTH*4,FIELD_WIDTH*4);
     if (dirty) {
         sg_write_buffer_transient(&(sg_write_buffer_desc){
             .src.data={p->ramp_upload,dirty*FIELD_WIDTH*4},.dst.buffer=p->ramp_staging});
         size_t offset=0;
-        for (size_t i=0;i<p->rows;++i) if (p->cache[i].dirty) {
+        for (size_t i=0;i<p->populated;++i) if (p->cache[i].dirty) {
             sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
                 .src={.buffer=p->ramp_staging,.offset=(int)(offset++*FIELD_WIDTH*4),
                     .bytes_per_row=FIELD_WIDTH*4,.bytes_per_slice=FIELD_WIDTH*4},
@@ -348,7 +353,6 @@ rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
         }
         g->pending_stats.staging_upload_bytes+=dirty*FIELD_WIDTH*4;
     }
-    for (size_t i=0;i<p->rows;++i) p->cache[i].pinned=0;
     return RMGUI_REPLAY_OK;
 }
 

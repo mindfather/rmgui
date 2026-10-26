@@ -371,6 +371,7 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     g->damage=frame->damage ? *frame->damage : (rmgui_rect_t){0,0,frame->width,frame->height};
     rmgui__gpu_store_begin(g->store);
     rmgui__native_effects_frame_begin(g);
+    rmgui__native_field_frame_begin(g);
     rmgui_replay_result_t result=validate_stream(stream);
     if (result==RMGUI_REPLAY_OK && (stream->width!=frame->width || stream->height!=frame->height))
         result=RMGUI_REPLAY_INVALID;

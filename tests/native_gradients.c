@@ -312,6 +312,41 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
     free(commands);
 }
 
+static void field_cache_lifecycle(const rmgui_native_desc_t *desc)
+{
+    rmgui_native_desc_t small=*desc;
+    small.parameters=4;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_OK);
+    for (int frame=0;frame<8;++frame) {
+        rmgui_color_t color={(uint8_t)(17+frame*23),71,193,255};
+        for (int repeat=0;repeat<2;++repeat) {
+            CHECK(native_fixture_build(&field_fixture,NATIVE_GRADIENT_LINEAR,1,0,0));
+            rmgui_target_t target=record_begin(&field_record,64,56);
+            rmgui_gradient_stop_t stops[]={{0,color},{65535,color}};
+            rmgui_rect_t rect={0,0,64,56};
+            CHECK(rmgui_gradient_linear_to(&target,rect,rect,
+                (rmgui_draw_point_t){0,0},(rmgui_draw_point_t){0,56*Q},
+                stops,2,RMGUI_DRAW_MODE_OVER)==0);
+            CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+            if (!repeat && frame==3) {
+                rmgui_native_prepare_desc_t prepare={.width=64,.height=56,.transparent_initial=1};
+                CHECK(rmgui_native_prepare(native,&field_record.stream,&prepare)==RMGUI_REPLAY_OK);
+                rmgui_native_cancel(native);
+                sg_commit();
+                continue;
+            }
+            field_render(native);
+            if (repeat) CHECK(rmgui_native_stats(native).staging_upload_bytes==
+                4096+native->writer.parameter_count*sizeof(float[4]));
+            for (size_t i=0;i<64*56;++i)
+                CHECK(!memcmp(field_pixels+i*4,&color,4));
+        }
+    }
+    rmgui_native_release(native);
+    puts("PASS native-gradients bounded ramp cache eviction/reuse/cancel pin lifetime");
+}
+
 int main(void)
 {
     CHECK(context_open());
@@ -332,6 +367,7 @@ int main(void)
     rmgui_native_release(native);
     field_mixed_parameters(&desc);
     field_store_capacity(&desc);
+    field_cache_lifecycle(&desc);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-gradients software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",
         field_failures ? "FAIL" : "PASS",field_frames,field_instances,field_draws,field_frames,field_failures);
