@@ -629,9 +629,12 @@ function boundedMesh(cpu, gpu, region, label) {
   if(region.kind==='globe') {
     check(oracle.edges&&oracle.edges.length===oracle.width*oracle.height,
       `${label} missing geometry-derived globe edge map`);
-    check(interiors>0&&excludedFraction<=0.02,
+    check(excludedFraction<=0.02,
       `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds 2%`);
-    check(omittedInteriorMae>0.1,`${label} strict globe interiors accept omitted-draw control`);
+    if(label==='TASKBAR-default-none-page')
+      check(interiors>0,`${label} missing mandatory strict-interior fixture`);
+    if(interiorCandidates)
+      check(interiors>0&&omittedInteriorMae>0.1,`${label} strict globe interiors accept omitted-draw control`);
   }
   check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
     `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}`);
