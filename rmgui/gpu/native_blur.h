@@ -1,0 +1,78 @@
+#ifndef RMGUI_NATIVE_BLUR_H
+#define RMGUI_NATIVE_BLUR_H
+#include "native_frame.h"
+
+/* Task parameter rows: source rect; clamp rect; mode/axisX/axisY/center;
+ * four offset/weight pairs; silhouette rect; TL/TR/BR/BL radii. Rectangles
+ * use logical top-left texels. EXACT copies transparent RGB and writes zero
+ * outside the source. Other modes clamp to the declared ROI before sampling.
+ * CONVERT axisX=0 uses the view alpha tag, 1 forces straight, 2 premultiplied.
+ * Every dependency has one distinct sampled source and destination target. */
+enum { RMGUI_NATIVE_BLUR_ROWS=9 };
+enum { RMGUI_NATIVE_BLUR_EXACT, RMGUI_NATIVE_BLUR_CONVERT, RMGUI_NATIVE_BLUR_REDUCE,
+    RMGUI_NATIVE_BLUR_SILHOUETTE, RMGUI_NATIVE_BLUR_GAUSSIAN };
+/* Common instance kinds. Affine p0=(m00,m01,tx,opacity),
+ * p1=(m10,m11,ty,radius), uv=local source bounds. HOLLOW additionally uses
+ * resource/parameter as silhouette width/height, with local origin zero.
+ * MASKED uses p0=rounded rect,p1=A8 mapping,resource=radius.
+ * LEGACY_GLOW/FRAME use p0=silhouette rect,p1=TL/TR/BR/BL radii. */
+enum { RMGUI_NATIVE_SURFACE_PLAIN, RMGUI_NATIVE_SURFACE_AFFINE,
+    RMGUI_NATIVE_SURFACE_MASKED, RMGUI_NATIVE_SURFACE_HOLLOW,
+    RMGUI_NATIVE_SURFACE_LEGACY_GLOW, RMGUI_NATIVE_SURFACE_LEGACY_FRAME };
+
+/* Parent-owned create-time state and bounded surface/snapshot reservations. */
+void **rmgui__native_effect_state(rmgui_native_t *,unsigned);
+rmgui_replay_result_t rmgui__native_effect_target(rmgui__native_context_t *,
+    int,int,rmgui__gpu_slot_id *);
+void rmgui__native_effect_target_release(rmgui__native_context_t *,rmgui__gpu_slot_id);
+rmgui_replay_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *,
+    rmgui_rect_t,rmgui__gpu_slot_id *);
+
+/* Emit a COPY task into an already reserved, distinct target. exact preserves
+ * all source bytes; conversion produces encoded premultiplied RGBA. */
+rmgui_replay_result_t rmgui__native_blur_copy(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,rmgui__gpu_slot_id,int,int,int);
+/* Blur a source ROI with explicit ROI-edge clamp. Result has the ROI's extent.
+ * Finite sigma in [0,16384], support ceil(3*sigma), fixed nine-fetch axes;
+ * zero sigma is an exact byte copy. No GPU work or allocation occurs here. */
+rmgui_replay_result_t rmgui__native_blur_source(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,float,rmgui__gpu_slot_id *);
+/* Rasterize declared rounded geometry on the GPU, with 3-sigma halo/apron,
+ * then blur it. bounds maps the returned surface into the geometry's space. */
+rmgui_replay_result_t rmgui__native_blur_silhouette(rmgui__native_context_t *,
+    rmgui_rect_t,rmgui_corner_radii_t,float,rmgui__gpu_slot_id *,rmgui_rect_t *);
+/* Convert and reduce a GPU source until both shrink ratios are at most two.
+ * Returns a premultiplied surface and its logical dimensions. */
+rmgui_replay_result_t rmgui__native_blur_minify(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,int,int,rmgui__gpu_slot_id *,rmgui_rect_t *);
+/* As minify, with an explicit straight/premultiplied source interpretation.
+ * This supports the recorded COMPOSITE child-byte contract. R8 is refused. */
+rmgui_replay_result_t rmgui__native_blur_minify_as(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,int,int,rmgui_native_alpha_t,
+    rmgui__gpu_slot_id *,rmgui_rect_t *);
+/* Append a tinted premultiplied surface. OVER aliases PREMULTIPLIED;
+ * ADD/REPLACE are supported and INVERT refuses before reservations. */
+rmgui_replay_result_t rmgui__native_surface_composite(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,rmgui_rect_t,rmgui_rect_t,rmgui_color_t,
+    rmgui__native_blend_t);
+/* Append an isolated layer with float inverse transform and one group opacity. */
+rmgui_replay_result_t rmgui__native_surface_affine(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,int,int,rmgui_rect_t,rmgui_rect_t,
+    const rmgui_layer_transform_t *);
+/* Composite a transformed declared shadow, applying device-pixel shadow
+ * offsets and group opacity once. ADD hollows the original rounded face
+ * after blur; bounds is the silhouette surface's element-local mapping. */
+rmgui_replay_result_t rmgui__native_surface_shadow(rmgui__native_context_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,rmgui_rect_t,rmgui_rect_t,
+    const rmgui_layer_transform_t *,const rmgui_layer_shadow_t *);
+
+/* Create/release only outside passes; draw only inside the scheduled pass. */
+rmgui_replay_result_t rmgui__native_blur_program_create(rmgui_native_t *);
+void rmgui__native_blur_program_release(rmgui_native_t *);
+void rmgui__native_blur_program_draw(rmgui_native_t *,const rmgui__native_pass_t *);
+void rmgui__native_blur_program_draw_run(rmgui_native_t *,
+    const rmgui__native_pass_t *,const rmgui__native_run_t *);
+/* Draw a direct copy in an active pass, without touching schedule/storage. */
+void rmgui__native_blur_copy_draw(rmgui_native_t *,const rmgui__native_pass_t *,
+    rmgui__gpu_slot_id,rmgui_rect_t,int);
+#endif
