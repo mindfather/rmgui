@@ -330,12 +330,37 @@ typedef union {
     rmgui_rect_t boxes[2];
 } draw_paint_scratch_t;
 
+/* A run contains only consecutive, same-colour authored pixels on one row;
+ * disjoint one-pixel OVER writes have the same clip and blend as an HLINE. */
+static void pixel_run(rmgui_target_t *target, int prepare, int x, int y,
+                      int width, rmgui_color_t color)
+{
+    if (width == 1) showcase_rmgui_draw_pixel(target, prepare, x, y, color);
+    else showcase_rmgui_draw_hline(target, prepare, x, y, width, color);
+}
+
 static void paint_pixels(rmgui_target_t *target, int prepare, rmgui_rect_t area, rmgui_color_t color)
 {
     void (*pixel)(rmgui_target_t *, int, int, int, rmgui_color_t) =
         showcase_rmgui_draw_pixel;
     (void)SHOW(rmgui_draw_pixel);
     int x, y;
+    if (show_is_native(target)) {
+        if (prepare) return;
+        for (y = 0; y < area.h; ++y) {
+            int run = -1;
+            for (x = 0; x <= area.w; ++x) {
+                int size = x < area.w / 2 ? 1 : 4;
+                int enabled = x < area.w && (((x / size) + (y / size)) & 1);
+                if (enabled && run < 0) run = x;
+                if (!enabled && run >= 0) {
+                    pixel_run(target, prepare, area.x + run, area.y + y, x - run, color);
+                    run = -1;
+                }
+            }
+        }
+        return;
+    }
 
     for (y = 0; y < area.h; ++y)
         for (x = 0; x < area.w; ++x) {
@@ -637,12 +662,28 @@ static void crosshair_hard(rmgui_target_t *target, int prepare, int cx, int cy)
     int bar = dpx(CROSS_BAR_W);
     int x, y, s;
 
-    for (y = -outer; y < outer; ++y)
-        for (x = -outer; x < outer; ++x) {
-            int64_t r2 = (int64_t)(2 * x + 1) * (2 * x + 1) + (int64_t)(2 * y + 1) * (2 * y + 1);
-            if (r2 < 4 * (int64_t)outer * outer && r2 >= 4 * (int64_t)inner * inner)
-                showcase_rmgui_draw_pixel(target, prepare, cx + x, cy + y, RED);
+    if (show_is_native(target)) {
+        if (!prepare) for (y = -outer; y < outer; ++y) {
+            int run = -outer - 1;
+            for (x = -outer; x <= outer; ++x) {
+                int64_t r2 = (int64_t)(2 * x + 1) * (2 * x + 1) + (int64_t)(2 * y + 1) * (2 * y + 1);
+                int enabled = x < outer && r2 < 4 * (int64_t)outer * outer &&
+                    r2 >= 4 * (int64_t)inner * inner;
+                if (enabled && run < -outer) run = x;
+                if (!enabled && run >= -outer) {
+                    pixel_run(target, prepare, cx + run, cy + y, x - run, RED);
+                    run = -outer - 1;
+                }
+            }
         }
+    } else {
+        for (y = -outer; y < outer; ++y)
+            for (x = -outer; x < outer; ++x) {
+                int64_t r2 = (int64_t)(2 * x + 1) * (2 * x + 1) + (int64_t)(2 * y + 1) * (2 * y + 1);
+                if (r2 < 4 * (int64_t)outer * outer && r2 >= 4 * (int64_t)inner * inner)
+                    showcase_rmgui_draw_pixel(target, prepare, cx + x, cy + y, RED);
+            }
+    }
     showcase_rmgui_draw_fill_rounded(target, prepare, (rmgui_rect_t){cx - dot, cy - dot, 2 * dot, 2 * dot}, dot,
                             RED);
     for (s = 0; s < 2; ++s) {
