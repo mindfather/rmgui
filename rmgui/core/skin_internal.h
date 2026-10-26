@@ -8,8 +8,13 @@
 rmgui_color_t rmgui__skin_title_ink(const rmgui_style_resolved_t *rs);
 
 /* Select readable scheme TEXT/BACKGROUND over a present part's tinted center
- * sample. Missing art, disabled ink and transparent/omitted centers retain
- * resolved text. A resolved ink with equal or better contrast is preserved. */
+ * sample. Disabled ink minimally mixes TEXT_MUTED toward the optimal role
+ * until every source-fill sample reaches WCAG 2:1 at glyph coverage 250/255,
+ * strictly below enabled contrast. Source borders do not participate. If
+ * mixing cannot dim an over-strong muted role, fade the
+ * optimal ink instead; an insufficient role gamut gets its strongest dimmer
+ * ink. Missing art, invisible ink and transparent/omitted centers preserve
+ * resolved text. Enabled resolved ink with equal/better contrast is kept. */
 rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part,
     rmgui_style_states_t states);
