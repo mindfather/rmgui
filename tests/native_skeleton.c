@@ -106,6 +106,18 @@ static void refusal_matrix(rmgui_native_t *native)
         rmgui_replay_result_t result_code=rmgui_native_prepare(native,&native_record.stream,&frame);
         guard(0);
         rmgui_replay_status_t status=rmgui_native_status(native);
+        if (op<=RMGUI_CMD_ROUNDED || op==RMGUI_CMD_INVERT) {
+            CHECK(result_code==RMGUI_REPLAY_OK && status.result==result_code);
+            CHECK(traced_draws==draws && traced_passes==passes_before);
+            rmgui_native_cancel(native);
+            rmgui_native_stats_t after=rmgui_native_stats(native);
+            CHECK(memcmp(&before,&after,sizeof before)==0);
+            CHECK(native_record.stream.phase==2);
+            sg_commit();
+            printf("PASS native supported-family prepare/cancel op=%u name=%s draws=0\n",
+                op,rmgui__native_op_table[op].name);
+            continue;
+        }
         CHECK(result_code==RMGUI_REPLAY_REFUSED && status.result==result_code);
         CHECK(status.opcode==op && status.command_index==0);
         CHECK(native_record.stream.phase==2 && !native->ready && !native->stream);
@@ -123,7 +135,7 @@ static void refusal_matrix(rmgui_native_t *native)
     }
     (void)reset(&native_record,W,H);
     rmgui_target_t child=reset(&native_child,9,7);
-    rmgui_draw_fill_rect_to(&child,(rmgui_rect_t){0,0,9,7},color);
+    rmgui_draw_line_to(&child,0,0,8,6,color);
     CHECK(rmgui_target_finish(&native_child.stream)==RMGUI_TARGET_OK);
     native_record.stream.resource_count=1;
     native_record.resources[0]=(rmgui_draw_resource_t){.kind=RMGUI_RESOURCE_SUBSTREAM,
@@ -132,10 +144,10 @@ static void refusal_matrix(rmgui_native_t *native)
     guard(1);
     CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
     guard(0);
-    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_RECT &&
+    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_LINE &&
         rmgui_native_status(native).command_index==0);
     CHECK(native_record.stream.phase==2 && native_child.stream.phase==2);
-    result("native-all-original-opcodes-refuse-before-GPU-work",1);
+    result("native-unsupported-original-opcodes-refuse-before-GPU-work",1);
 }
 
 static void writer_boundaries(rmgui_native_t *native)

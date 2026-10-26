@@ -181,6 +181,7 @@ rmgui_replay_result_t rmgui_native_create(rmgui_native_t **out,
     rmgui_replay_result_t result=rmgui__gpu_store_create(&g->store,&desc->storage);
     if (result==RMGUI_REPLAY_OK) result=allocate_arrays(g);
     if (result==RMGUI_REPLAY_OK) result=create_buffers(g);
+    if (result==RMGUI_REPLAY_OK) result=rmgui__native_backend_create(g);
     if (result!=RMGUI_REPLAY_OK) { rmgui_native_release(g); return result; }
     g->desc.storage.image_pools=NULL;
     g->desc.storage.mask_pools=NULL;
@@ -203,6 +204,7 @@ void rmgui_native_release(rmgui_native_t *g)
 {
     if (!g || !outside()) return;
     rmgui_native_cancel(g);
+    rmgui__native_backend_release(g);
     if (g->instance_buffer.id) sg_destroy_buffer(g->instance_buffer);
     if (g->vertex_buffer.id) sg_destroy_buffer(g->vertex_buffer);
     if (g->index_buffer.id) sg_destroy_buffer(g->index_buffer);
@@ -367,10 +369,9 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     reset_writer(&g->writer,1);
     uint32_t next_scope=0;
     if (result==RMGUI_REPLAY_OK) result=preflight(g,stream,0,&next_scope);
+    if (result==RMGUI_REPLAY_OK) result=rmgui__native_frame_prepare(g);
     finish_status(g,result);
     if (result!=RMGUI_REPLAY_OK) { rmgui_native_cancel(g); return result; }
-    /* No family is accepted by the initial capability registry. An empty tree
-     * needs no upload or backend submission and preserves prior host pixels. */
     g->stream_hash=stream_hash(stream);
     g->bound_frame=sg_query_stats().prev_frame.frame_index;
     g->ready=1;
@@ -405,7 +406,7 @@ static void resource_stats(rmgui_native_t *g)
     s->gpu_bytes[7]=store.staging_bytes+
         g->desc.storage.instances*sizeof(rmgui__native_instance_t)+
         g->desc.vertices*sizeof(rmgui__native_vertex_t)+
-        g->desc.indices*sizeof(uint32_t)+g->desc.parameters*4*sizeof(float);
+        g->desc.indices*sizeof(uint32_t)+(g->desc.parameters*4+12)*sizeof(float);
     for (unsigned i=0;i<RMGUI_NATIVE_MEMORY_CLASSES;++i)
         s->peak_gpu_bytes[i]=s->gpu_bytes[i]>g->stats.peak_gpu_bytes[i] ?
             s->gpu_bytes[i] : g->stats.peak_gpu_bytes[i];
@@ -422,6 +423,7 @@ rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
     if (stream_hash(g->stream)!=g->stream_hash) return RMGUI_REPLAY_CHANGED;
     result=validate_bindings(g);
     if (result!=RMGUI_REPLAY_OK) return result;
+    rmgui__native_frame_consume(g);
     rmgui__gpu_store_commit(g->store);
     resource_stats(g);
     g->pending_stats.submissions=g->stats.submissions+1;

@@ -1179,7 +1179,7 @@ GPU_MESH_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_mesh.o,$(GPU_PACKAGE_DIRS))
 GPU_CLOUD_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_cloud_orb.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/gpu_replay%.c,$(RMGUI_SRCS))))
 GPU_STORE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c))
-GPU_NATIVE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c,$(RMGUI_SRCS))))
+GPU_NATIVE_OBJS = $(foreach d,$(GPU_PACKAGE_DIRS),$(patsubst %.c,$(d)/obj/%.o,$(filter rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c rmgui/gpu/native_backend.c,$(RMGUI_SRCS))))
 GPU_NATIVE_CONFIG = $(addsuffix /native-gpu.config,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_BACKEND_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_backend.o,$(GPU_PACKAGE_DIRS))
 GPU_REPLAY_GRADIENT_OBJS = $(addsuffix /obj/rmgui/gpu/gpu_replay_fx_gradient.o,$(GPU_PACKAGE_DIRS))
@@ -1223,6 +1223,9 @@ $(GPU_STORE_OBJS) $(GPU_NATIVE_OBJS): rmgui/gpu/native_resources.h \
     rmgui/gpu/gpu_replay.h vendor/sokol/sokol_gfx.h Makefile
 ifeq ($(RMGUI_NATIVE_GPU),1)
 $(GPU_NATIVE_OBJS): rmgui/gpu/native_gpu.h rmgui/gpu/native_internal.h
+$(GPU_NATIVE_OBJS): rmgui/gpu/native_frame.h
+$(filter %/obj/rmgui/gpu/native_backend.o,$(GPU_NATIVE_OBJS)): \
+    rmgui/gpu/native_programs_glsl410_300es.h rmgui/gpu/native_programs_glsl330.h
 endif
 $(GPU_REPLAY_BACKEND_OBJS): private RMGUI_CFLAGS += \
     -DRMGUI_GPU_REPLAY_SHADER_HEADER=\"gpu_replay_glsl$(RMGUI_GPU_SHADER).h\" \
@@ -1417,12 +1420,34 @@ $(N)/test-native-skeleton: tests/native_skeleton.c tests/gpu_replay.c $(N_HEADER
 
 check-native-skeleton: native $(N)/test-native-skeleton
 	$(N)/test-native-skeleton
+
+$(N)/test-native-frame: tests/native_frame.c tests/gpu_replay.c \
+        tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
+        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
+	    -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC \
+	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
+	    -o $@ tests/native_frame.c tests/native_metrics.c $(N_LINK) -lEGL -lGL -ldl
+
+$(N)/test-native-frame-gles3: tests/native_frame.c tests/gpu_replay.c \
+        tests/native_fixtures.c tests/native_metrics.c $(NATIVE_METRICS_HEADERS) \
+        $(N_HEADERS) $(N)/librmgui.a $(N)/libckdl.a Makefile
+	$(NATIVE_CC) $(RMGUI_CFLAGS) $(RMGUI_CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic \
+	    -I$(N)/include -isystem vendor/sokol -DREPLAY_WRAP_ALLOC -DSOKOL_GLES3 \
+	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc \
+	    -o $@ tests/native_frame.c tests/native_metrics.c $(N_LINK) -lEGL -lGLESv2 -ldl
+
+check-native-frame: native $(N)/test-native-frame $(N)/test-native-frame-gles3
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-frame
+	env LIBGL_ALWAYS_SOFTWARE=1 $(N)/test-native-frame-gles3
 else
 check-native-skeleton:
 	@echo 'check-native-skeleton requires RMGUI_NATIVE_GPU=1' >&2; exit 1
+check-native-frame:
+	@echo 'check-native-frame requires RMGUI_NATIVE_GPU=1' >&2; exit 1
 endif
 
-.PHONY: check-native-skeleton
+.PHONY: check-native-skeleton check-native-frame
 $(filter %/obj/rmgui/gpu/gpu_replay_fx_destread.o,$(GPU_REPLAY_OBJS)): \
     rmgui/gpu/gpu_replay_fx_destread_shader.h
 

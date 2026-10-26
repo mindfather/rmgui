@@ -92,7 +92,8 @@ $(error RMGUI_NATIVE_GPU must be 0 or 1)
 endif
 endif
 ifeq ($(RMGUI_NATIVE_GPU),1)
-RMGUI_SRCS += rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c
+RMGUI_SRCS += rmgui/gpu/native_gpu.c rmgui/gpu/native_registry.c \
+              rmgui/gpu/native_frame.c rmgui/gpu/native_batch.c rmgui/gpu/native_backend.c
 endif
 
 # Installed flat as include/rmgui/<basename>.h whatever the source directory
@@ -171,7 +172,7 @@ RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
 RMGUI_PRIVATE_HEADERS += rmgui/mesh/mesh_render.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_resources.h
 ifeq ($(RMGUI_NATIVE_GPU),1)
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_internal.h
+RMGUI_PRIVATE_HEADERS += rmgui/gpu/native_internal.h rmgui/gpu/native_frame.h
 endif
 
 # The KDL reader the style codec links (rmgui/core/style_kdl.c). Its headers

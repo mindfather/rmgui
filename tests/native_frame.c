@@ -1,0 +1,369 @@
+/* Context/readback and the CPU oracle stay the exact replay test's facilities.
+ * Native metrics and geometry are the independent slice-J fixture source. */
+#define main rmgui_exact_frame_fixture_main
+#include "gpu_replay.c"
+#undef main
+#include "native_frame.h"
+#include "native_fixtures.c"
+
+static native_fixture nf;
+static recording nf_record, nf_child;
+static uint8_t nf_pixels[BYTES], nf_standalone[BYTES], nf_coverage[PIXELS];
+static uint8_t nf_readback[BYTES], nf_strict[BYTES];
+static size_t nf_pipeline_creates, nf_buffer_writes;
+static size_t nf_frames, nf_total_instances, nf_total_draws;
+static size_t nf_metric_failures;
+
+static void nf_create_pipeline(const sg_pipeline_desc *d, sg_pipeline p, void *u)
+{
+    (void)d; (void)p; (void)u; ++nf_pipeline_creates;
+}
+static void nf_write_buffer(const sg_write_buffer_desc *d, void *u)
+{
+    (void)d; (void)u; ++nf_buffer_writes;
+}
+static void nf_guard(int on)
+{
+#ifdef REPLAY_WRAP_ALLOC
+    consume_allocation_guard=on;
+#else
+    (void)on;
+#endif
+}
+
+static void nf_record_fixture(int fault, int standalone)
+{
+    rmgui_target_t t=record_begin(&nf_record,nf.reference.width,nf.reference.height);
+    CHECK(scene(&nf,fault,standalone,&t,&nf_child,NULL,NULL,NULL,NULL,NULL));
+    rmgui_rect_t clip=fixture_clip(&nf,fault);
+    for (size_t i=0;i<nf_record.stream.command_count;++i)
+        nf_record.commands[i].clip=rmgui_rect_intersect(nf_record.commands[i].clip,clip);
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+}
+
+static void nf_render(rmgui_native_t *native, uint8_t *pixels, int standalone,
+    int wrong_blend)
+{
+    int width=nf.reference.width,height=nf.reference.height;
+    size_t row=(size_t)width*4;
+    sg_image image=sg_make_image(&(sg_image_desc){.width=width,.height=height,
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
+    sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=image});
+    CHECK(sg_query_view_state(attachment)==SG_RESOURCESTATE_VALID);
+    rmgui_rect_t damage=fixture_clip(&nf,-1);
+    rmgui_native_prepare_desc_t frame={.width=width,.height=height,
+        .damage=nf.variant==2 ? &damage : NULL,.transparent_initial=!nf.opaque};
+    size_t draws=traced_draws,passes_before=traced_passes;
+    size_t pipelines=nf_pipeline_creates,writes=nf_buffer_writes;
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    nf_guard(1);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    if (wrong_blend)
+        for (size_t i=0;i<native->writer.run_count;++i)
+            native->writer.runs[i].key.blend=wrong_blend==2 ?
+                RMGUI_NATIVE_BLEND_ADD : RMGUI_NATIVE_BLEND_PREMULTIPLIED;
+    sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
+        .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
+    if (!standalone && nf.opaque) {
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+            const uint8_t *p=nf.initial+row*(size_t)y+4*(size_t)x;
+            sg_apply_scissor_rect(x,y,1,1,true);
+            glClearColor(p[0]/255.0f,p[1]/255.0f,p[2]/255.0f,p[3]/255.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+    }
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    nf_guard(0);
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,nf_readback);
+    sg_end_pass();
+    rmgui_native_stats_t stats=rmgui_native_stats(native);
+    CHECK(traced_passes-passes_before==1);
+    CHECK(nf_pipeline_creates==pipelines);
+    CHECK(nf_buffer_writes-writes==(stats.instances ? 1u : 0u));
+    CHECK(stats.draws-before.draws==traced_draws-draws);
+    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
+    CHECK(stats.scissor_changes==(stats.instances ? 1u : 0u));
+    for (int y=0;y<height;++y)
+        memcpy(pixels+row*(size_t)y,nf_readback+row*(size_t)(height-1-y),row);
+    ++nf_frames; nf_total_instances+=stats.instances; nf_total_draws+=stats.draws-before.draws;
+    sg_commit();
+    sg_destroy_view(attachment); sg_destroy_image(image);
+}
+
+static int nf_compare(const uint8_t *pixels, const uint8_t *coverage, native_report *report)
+{
+    native_image candidate={pixels,nf.reference.width,nf.reference.height,nf.reference.stride};
+    native_roi meta=nf.meta;
+    meta.candidate_coverage=coverage;
+    meta.require_fractional=nf.op==NATIVE_ROUNDED;
+    return native_compare(nf.op,nf.reference,candidate,&meta,report);
+}
+
+static void nf_matrix(rmgui_native_t *native)
+{
+    const native_class ops[]={NATIVE_REPLACE,NATIVE_RECT,NATIVE_PIXEL,NATIVE_HLINE,
+        NATIVE_VLINE,NATIVE_OUTLINE,NATIVE_ROUNDED,NATIVE_INVERT};
+    for (size_t o=0;o<sizeof ops/sizeof ops[0];++o)
+        for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
+            for (int variant=0;variant<3;++variant) {
+                CHECK(native_fixture_build(&nf,ops[o],scale,opaque,variant));
+                nf_record_fixture(-1,0); nf_render(native,nf_pixels,0,0);
+                if (nf.op!=NATIVE_INVERT) {
+                    nf_record_fixture(-1,1); nf_render(native,nf_standalone,1,0);
+                    for (int i=0;i<nf.reference.width*nf.reference.height;++i)
+                        nf_coverage[i]=nf_standalone[4*i+3];
+                    if (nf.op!=NATIVE_ROUNDED) {
+                        CHECK(render_cpu(&nf,-1,1,0,nf_strict));
+                        CHECK(!memcmp(nf_standalone,nf_strict,
+                            nf.reference.stride*(size_t)nf.reference.height));
+                    }
+                } else memcpy(nf_coverage,nf.coverage,
+                    (size_t)nf.reference.width*(size_t)nf.reference.height);
+                native_report report;
+                int good=nf_compare(nf_pixels,nf_coverage,&report);
+                if (!good) {
+                    native_report_print(stderr,nf.op,&report); fputc('\n',stderr);
+                    ++nf_metric_failures;
+                }
+                printf("%s native-frame class=%s scale=%d opaque=%d variant=%d instances=%zu runs=%zu passes=1\n",
+                    good ? "PASS" : "FAIL",native_tolerances[nf.op].name,scale,opaque,variant,
+                    rmgui_native_stats(native).instances,rmgui_native_stats(native).runs);
+            }
+}
+
+static void nf_controls(rmgui_native_t *native)
+{
+    for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
+        for (int variant=0;variant<3;++variant) {
+            native_report report;
+            CHECK(native_fixture_build(&nf,NATIVE_RECT,scale,opaque,variant));
+            nf_record_fixture(NATIVE_SWAP_ORDER,0); nf_render(native,nf_pixels,0,0);
+            CHECK(!nf_compare(nf_pixels,NULL,&report));
+            printf("PASS native control swap-order rejected=%s value=%.9g limit=%.9g\n",
+                report.failed_metric,report.failed_value,report.failed_threshold);
+            nf_record_fixture(-1,0); nf_render(native,nf_pixels,0,1);
+            CHECK(!nf_compare(nf_pixels,NULL,&report));
+            printf("PASS native control wrong-blend rejected=%s value=%.9g limit=%.9g\n",
+                report.failed_metric,report.failed_value,report.failed_threshold);
+            CHECK(native_fixture_build(&nf,NATIVE_REPLACE,scale,opaque,variant));
+            if (variant!=0) {
+                nf_record_fixture(NATIVE_SHIFT_CLIP,0); nf_render(native,nf_pixels,0,0);
+                CHECK(!nf_compare(nf_pixels,NULL,&report));
+                printf("PASS native control shift-clip rejected=%s value=%.9g limit=%.9g\n",
+                    report.failed_metric,report.failed_value,report.failed_threshold);
+            }
+            CHECK(native_fixture_build(&nf,NATIVE_ROUNDED,scale,opaque,variant));
+            nf_record_fixture(-1,0); nf_render(native,nf_pixels,0,0);
+            nf_record_fixture(-1,1); nf_render(native,nf_standalone,1,0);
+            /* Threshold actual native coverage, then record the hard spans and
+             * render those with the native solid pipeline. The wrong RGBA and
+             * standalone coverage both originate at the renderer, not reports. */
+            for (int i=0;i<nf.reference.width*nf.reference.height;++i)
+                nf_coverage[i]=nf_standalone[4*i+3]>=128 ? 255 : 0;
+            rmgui_target_t hard=record_begin(&nf_record,nf.reference.width,nf.reference.height);
+            for (int y=0;y<nf.reference.height;++y) {
+                for (int x=0;x<nf.reference.width;) {
+                    if (!nf_coverage[y*nf.reference.width+x]) { ++x; continue; }
+                    int first=x++;
+                    while (x<nf.reference.width && nf_coverage[y*nf.reference.width+x]) ++x;
+                    rmgui_draw_hline_to(&hard,first,y,x-first,(rmgui_color_t){239,61,173,181});
+                }
+            }
+            CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+            nf_render(native,nf_pixels,0,0);
+            CHECK(!nf_compare(nf_pixels,nf_coverage,&report));
+            CHECK(!strcmp(report.failed_metric,"fractional_pixels"));
+            printf("PASS native control remove-aa rejected=%s value=%.9g limit=%.9g\n",
+                report.failed_metric,report.failed_value,report.failed_threshold);
+        }
+}
+
+static void nf_widget_scene(rmgui_native_t *native)
+{
+    CHECK(native_fixture_build(&nf,NATIVE_RECT,2,1,0));
+    rmgui_target_t t=record_begin(&nf_record,nf.reference.width,nf.reference.height);
+    for (int i=0;i<40;++i) {
+        int x=(i%8)*15,y=(i/8)*20;
+        rmgui_draw_fill_rounded_to(&t,(rmgui_rect_t){x,y,14,18},4,
+            (rmgui_color_t){39,89,149,211});
+        rmgui_draw_rect_to(&t,(rmgui_rect_t){x+2,y+4,10,9},(rmgui_color_t){217,231,249,173});
+    }
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+    nf_render(native,nf_pixels,0,0);
+    rmgui_native_stats_t stats=rmgui_native_stats(native);
+    CHECK(stats.instances==80 && stats.runs==1 && stats.pipeline_changes==1);
+    CHECK(stats.runs<=8);
+    printf("PASS native widget-equivalent instances=%zu draws=%zu passes=1 bytes=%zu\n",
+        stats.instances,stats.runs,stats.instance_upload_bytes);
+}
+
+static void nf_transactions(rmgui_native_t *native)
+{
+    CHECK(native_fixture_build(&nf,NATIVE_RECT,1,0,0));
+    nf_record_fixture(-1,0);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    rmgui_native_stats_t before=rmgui_native_stats(native);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    size_t draws=traced_draws;
+    rmgui_native_cancel(native);
+    CHECK(nf_record.stream.phase==2);
+    rmgui_native_stats_t after=rmgui_native_stats(native);
+    CHECK(!memcmp(&before,&after,sizeof before) && traced_draws==draws);
+    nf_record_fixture(-1,0);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_STATE);
+    sg_commit();
+    nf_record_fixture(-1,0);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    sg_commit();
+    output_image=sg_make_image(&(sg_image_desc){.width=W,.height=H,
+        .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
+    output_attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=output_image});
+    begin_output();
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_STATE && traced_draws==draws);
+    sg_end_pass(); rmgui_native_cancel(native); sg_commit();
+    sg_destroy_view(output_attachment); sg_destroy_image(output_image);
+    puts("PASS native frame cancel/commit transaction");
+}
+
+static void nf_blend_variants(rmgui_native_t *native)
+{
+    for (int mode=1;mode<=2;++mode) for (int scale=1;scale<=2;++scale)
+        for (int opaque=0;opaque<=1;++opaque) {
+            CHECK(native_fixture_build(&nf,NATIVE_RECT,scale,opaque,0));
+            rmgui_target_t t=record_begin(&nf_record,nf.reference.width,nf.reference.height);
+            rmgui_draw_fill_rect_to(&t,(rmgui_rect_t){5,6,16,14},(rmgui_color_t){77,33,19,127});
+            CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+            memcpy(nf.rgba,nf.initial,nf.reference.stride*(size_t)nf.reference.height);
+            const unsigned source_color[4]={77,33,19,127};
+            for (int y=6;y<20;++y) for (int x=5;x<21;++x) {
+                size_t p=4*((size_t)y*(size_t)nf.reference.width+(size_t)x);
+                for (unsigned c=0;c<4;++c) {
+                    unsigned source_factor=c==3 || mode==1 ? 255 : source_color[3];
+                    unsigned destination_factor=mode==2 ? 255 : 255-source_color[3];
+                    unsigned value=(source_color[c]*source_factor+
+                        nf.initial[p+c]*destination_factor+127)/255;
+                    nf.rgba[p+c]=(uint8_t)(value>255 ? 255 : value);
+                }
+            }
+            nf.meta=(native_roi){.roi={5,6,16,14},.hardware_translucent=1};
+            nf_render(native,nf_pixels,0,mode);
+            native_report report;
+            CHECK(nf_compare(nf_pixels,NULL,&report));
+            printf("PASS native fixed blend=%s scale=%d opaque=%d\n",
+                mode==1 ? "premultiplied-over" : "add",scale,opaque);
+        }
+}
+
+static void nf_boundary_pattern(rmgui_target_t *t, int replace)
+{
+    if (replace) {
+        rmgui_fb_fill_rect_to(t,(rmgui_rect_t){3,4,17,15},(rmgui_color_t){231,17,193,0});
+        rmgui_fb_fill_rect_to(t,(rmgui_rect_t){11,9,9,7},(rmgui_color_t){31,223,41,255});
+        return;
+    }
+    const rmgui_rect_t boxes[]={{-3,2,8,1},{12,3,1,13},{19,4,2,2},
+        {26,4,9,2},{39,4,2,14},{8,24,0,7},{8,35,7,0},{21,23,13,19}};
+    for (size_t i=0;i<sizeof boxes/sizeof boxes[0];++i)
+        rmgui_draw_rect_to(t,boxes[i],(rmgui_color_t){173,71,229,181});
+}
+
+static void nf_boundaries(rmgui_native_t *native)
+{
+    for (int replace=0;replace<=1;++replace) for (int opaque=0;opaque<=1;++opaque) {
+        CHECK(native_fixture_build(&nf,replace ? NATIVE_REPLACE : NATIVE_OUTLINE,1,opaque,0));
+        memcpy(nf.rgba,nf.initial,nf.reference.stride*(size_t)nf.reference.height);
+        rmgui_fb_t fb={nf.reference.width,nf.reference.height,nf.rgba};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        rmgui_target_t record_target=record_begin(&nf_record,nf.reference.width,nf.reference.height);
+        nf_boundary_pattern(&cpu,replace); nf_boundary_pattern(&record_target,replace);
+        CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+        nf.meta=(native_roi){.roi={0,0,nf.reference.width,nf.reference.height},
+            .hardware_translucent=!replace};
+        nf_render(native,nf_pixels,0,0);
+        native_report report;
+        CHECK(nf_compare(nf_pixels,NULL,&report));
+        printf("PASS native boundary %s opaque=%d\n",
+            replace ? "replace-hidden-rgb" : "outline-thin-empty-clipped-corners",opaque);
+    }
+}
+
+static void nf_batch_contract(rmgui_native_t *native)
+{
+    rmgui__native_run_t runs[16];
+    rmgui__native_writer_t writer={.runs=runs,.run_capacity=16};
+    rmgui__native_context_t context={.native=native,.writer=&writer};
+    rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,
+        .blend=RMGUI_NATIVE_BLEND_OVER,.target=RMGUI_GPU_SLOT_INVALID,
+        .source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
+        .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
+        .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
+    CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_REPLAY_OK);
+    CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_REPLAY_OK);
+    CHECK(writer.run_count==1 && runs[0].count==2 && runs[0].class_mask==3);
+    for (unsigned i=0;i<8;++i) {
+        rmgui__native_run_key_t next=key;
+        switch (i) {
+        case 0: next.program=RMGUI_NATIVE_PROGRAM_PAINT; break;
+        case 1: next.blend=RMGUI_NATIVE_BLEND_ADD; break;
+        case 2: next.target=3; break;
+        case 3: next.source=4; break;
+        case 4: next.mask=5; break;
+        case 5: next.sampler=RMGUI_NATIVE_LINEAR; break;
+        case 6: next.mask_sampler=RMGUI_NATIVE_LINEAR; break;
+        case 7: next.alpha=RMGUI_NATIVE_PREMULTIPLIED_RGBA; break;
+        }
+        CHECK(rmgui__native_batch_append(&context,&next,2+i,1,1)==RMGUI_REPLAY_OK);
+    }
+    CHECK(writer.run_count==9);
+    puts("PASS native run key program/blend/attachment/source/mask/samplers/alpha");
+}
+
+static void nf_late_refusal(rmgui_native_t *native)
+{
+    rmgui_target_t t=record_begin(&nf_record,W,H);
+    rmgui_draw_fill_rect_to(&t,(rmgui_rect_t){1,1,20,20},color);
+    rmgui_draw_fill_rounded_to(&t,(rmgui_rect_t){3,4,21,19},9,color);
+    rmgui_draw_line_to(&t,0,0,20,20,color);
+    CHECK(rmgui_target_finish(&nf_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    size_t draws=traced_draws,passes_before=traced_passes,writes=nf_buffer_writes;
+    nf_guard(1);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
+    nf_guard(0);
+    rmgui_replay_status_t status=rmgui_native_status(native);
+    CHECK(status.opcode==RMGUI_CMD_LINE && status.command_index==2);
+    CHECK(traced_draws==draws && traced_passes==passes_before && nf_buffer_writes==writes);
+    CHECK(nf_record.stream.phase==2);
+    puts("PASS native mixed-stream refusal before every upload/draw");
+}
+
+int main(void)
+{
+    CHECK(context_open());
+    sg_setup(&(sg_desc){.environment.defaults={.color_format=SG_PIXELFORMAT_RGBA8,
+        .depth_format=SG_PIXELFORMAT_NONE,.sample_count=1},.logger.func=logger,
+        .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
+    CHECK(sg_isvalid());
+    (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
+        .begin_pass=trace_pass,.make_pipeline=nf_create_pipeline,
+        .write_buffer_transient=nf_write_buffer});
+    rmgui_native_desc_t desc={.storage={.instances=8192,.resources=64,
+        .upload_bytes=1024*1024,.atlas_width=128,.atlas_height=128,.glyphs=16,
+        .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
+        .parameters=128,.runs=64,.passes=32,.dependencies=32};
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(nf_pipeline_creates==5);
+    nf_matrix(native); nf_controls(native); nf_widget_scene(native); nf_transactions(native);
+    nf_batch_contract(native); nf_late_refusal(native);
+    nf_blend_variants(native);
+    nf_boundaries(native);
+    rmgui_native_release(native);
+    CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
+    printf("%s native-frame software measured frames=%zu instances=%zu draws=%zu passes=%zu pipelines-created=5 metric-failures=%zu\n",
+        nf_metric_failures ? "FAIL" : "PASS",nf_frames,nf_total_instances,nf_total_draws,nf_frames,nf_metric_failures);
+    sg_shutdown(); context_close();
+    return nf_metric_failures ? 1 : 0;
+}

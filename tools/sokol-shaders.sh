@@ -50,7 +50,7 @@ for module in sokol mesh replay cloud_orb; do
     fi
 done
 
-# Only declared native programs produce payloads; the refusing skeleton has none.
+# Native family stages share one inventory and the same pinned compiler.
 native_input=rmgui/gpu/native_programs.glsl
 native_programs=$(awk '$1 == "@program" { print $2 }' "$native_input")
 if [ -n "$native_programs" ]; then

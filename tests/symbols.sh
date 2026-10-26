@@ -76,12 +76,12 @@ fi
 pass_calls=$(printf '%s\n' "$undefined_listing" | awk '
     NF == 1 && /:$/ { member=$1 }
     NF >= 2 && $(NF-1) == "U" && $NF ~ /^sg_(begin_pass|end_pass)$/ {
-        if (member !~ /(^|[\/(])gpu_replay[^\/()]*\.o\)?:$/)
+        if (member !~ /(^|[\/(])(gpu_replay[^\/()]*|native_frame)\.o\)?:$/)
             print $NF " in " member
     }')
 if [ -n "$pass_calls" ]; then
-    printf 'symbols: FAIL offscreen pass import outside replay unit %s\n' "$pass_calls" >&2
+    printf 'symbols: FAIL offscreen pass import outside renderer scheduler unit %s\n' "$pass_calls" >&2
     exit 1
 fi
-printf 'symbols: offscreen pass imports restricted to replay units PASS\n'
+printf 'symbols: offscreen pass imports restricted to replay units and native_frame.o PASS\n'
 printf 'symbols: no Sokol definitions or host lifecycle/platform imports PASS\n'

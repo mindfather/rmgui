@@ -18,7 +18,7 @@ work=$(mktemp -d /tmp/gpu-integ/cross.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 units='gpu_replay native_resources native_atlas gpu_replay_encode gpu_replay_registry'
 if [ "${RMGUI_NATIVE_GPU:-1}" -eq 1 ]; then
-    units="$units native_gpu native_registry"
+    units="$units native_gpu native_registry native_frame native_batch native_backend"
 fi
 for unit in $units; do
     "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -D"$define" \
