@@ -33,8 +33,8 @@ const captures = new Set('BUTTON TEXT_FIELD WINDOW CHARTS DOCKING IMAGES TEXT AB
 const failures = [];
 function check(condition, message) { assert(condition, message); }
 function same(a, b, message) { assert.deepEqual(a, b, message); }
-// Rows of the shared native table, indexed exactly as tests/gpu_replay_tolerances.h:
-// RMGUI_CMD ops first, then TOL_PAINTER..TOL_EXACT. The GPU host's class map uses these indices.
+// Original forty replay opcodes, then TOL_PAINTER..TOL_EXACT. Native-only
+// opcodes do not name exact classes; the GPU host's class map uses these indices.
 const tolerance = (() => {
   const text = fs.readFileSync(toleranceHeader, 'utf8');
   const table = /tolerances\[\]\s*=\s*\{([\s\S]*?)\n\};/.exec(text);
@@ -43,7 +43,8 @@ const tolerance = (() => {
   const rows = [...table[1].matchAll(/\{\s*(\d+)\s*,\s*([\d.]+)\s*\}\s*,\s*\/\*\s*([^*]*?)\s*\*\//g)]
     .map(([, maximum, mean, name]) => ({maximum: +maximum, mean: +mean, name: name.split(/[,:]/)[0].trim()}));
   const names = extra[1].split(',').map(name => /\w+/.exec(name)[0]);
-  check(rows.length <= 64 && names[names.length - 1] === 'TOL_EXACT' && rows.length > names.length &&
+  check(rows.length === 40 + names.length && rows[39].name === 'tile-shade' &&
+    names[names.length - 1] === 'TOL_EXACT' &&
     rows[0].name === 'replace' && rows[0].maximum === 0 && rows[0].mean === 0,
     'shared tolerance table does not match its class enum');
   return {rows};

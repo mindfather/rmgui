@@ -1,4 +1,4 @@
-#include "target_native_effects.h"
+#include "target_native_effects_internal.h"
 #include "target_substream_internal.h"
 
 #include <math.h>

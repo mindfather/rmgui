@@ -11,6 +11,7 @@
  */
 #include "rmgui_showcase_internal.h"
 #include <rmgui/target_native_geometry.h>
+#include <rmgui/target_native_effects.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -64,7 +65,9 @@ static const named_t DRAW_VALUES[] = {
     NAMED(RMGUI_CMD_BACKDROP_NOISE), NAMED(RMGUI_CMD_BACKDROP_TILE),
     NAMED(RMGUI_CMD_EMBOSS), NAMED(RMGUI_CMD_PARTICLES), NAMED(RMGUI_CMD_MASK_FILL),
     NAMED(RMGUI_CMD_INVERT), NAMED(RMGUI_CMD_CAPTURE), NAMED(RMGUI_CMD_NINE_SHADE),
-    NAMED(RMGUI_CMD_TILE_SHADE), NAMED(RMGUI_CMD_AA_ELLIPSE), NAMED(RMGUI_CMD_COUNT)
+    NAMED(RMGUI_CMD_TILE_SHADE), NAMED(RMGUI_CMD_AA_ELLIPSE),
+    NAMED(RMGUI_CMD_IMAGE_BLUR), NAMED(RMGUI_CMD_BACKDROP_BLUR), NAMED(RMGUI_CMD_COUNT),
+    NAMED(RMGUI_COMPOSITE_IMAGE), NAMED(RMGUI_COMPOSITE_SUBSTREAM)
 };
 
 static int draw_contract_probe(void)
@@ -99,7 +102,7 @@ static int draw_contract_probe(void)
     rmgui_target_t target = SHOW(rmgui_target_record)(&stream, 2, 2);
     rmgui_target_t child = rmgui_target_record(&child_stream, 1, 1);
     rmgui_layer_transform_t transform = RMGUI_LAYER_IDENTITY;
-    unsigned char scratch[4];
+    unsigned char scratch[256];
     rmgui_target_basic_args_t basic = {.color = {10, 30, 80, 255}};
     uint32_t identity = 1;
     int equal = 0;
@@ -141,6 +144,19 @@ static int draw_contract_probe(void)
     SHOW(rmgui_draw_aa_ellipse_to)(&target, whole,
         (rmgui_draw_point_t){65536, 65536}, 49152, 32768,
         (rmgui_color_t){200, 90, 30, 181}, RMGUI_DRAW_MODE_OVER);
+    rmgui_blur_desc_t blur = {
+        .source_rect = whole, .rect = whole, .clip = whole, .mask = whole,
+        .sigma = 0.5f, .tint = {255, 255, 255, 255}
+    };
+    rmgui_composite_source_t blur_source = {
+        .kind = RMGUI_COMPOSITE_IMAGE, .value.image = &source
+    };
+    if (SHOW(rmgui_blur_scratch_size)(2, 2, blur.sigma) > sizeof scratch ||
+        SHOW(rmgui_image_blur_to)(&cpu, &blur_source, &blur, scratch, sizeof scratch) != 0 ||
+        rmgui_image_blur_to(&target, &blur_source, &blur, NULL, 0) != 0 ||
+        SHOW(rmgui_backdrop_blur_to)(&cpu, &blur, scratch, sizeof scratch) != 0 ||
+        rmgui_backdrop_blur_to(&target, &blur, NULL, 0) != 0)
+        goto done;
     if (SHOW(rmgui_target_finish)(&stream) == RMGUI_TARGET_OK &&
         SHOW(rmgui_target_submit)(&stream, &output, scratch, sizeof scratch) == RMGUI_TARGET_OK)
         equal = memcmp(output.pixels, expected.pixels, sizeof storage.output_pixels) == 0 &&

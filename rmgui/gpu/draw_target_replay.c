@@ -5,7 +5,7 @@
 #include "target_clip.h"
 #include "target_shade.h"
 #include "target_native_geometry.h"
-#include "target_native_effects.h"
+#include "target_native_effects_internal.h"
 #include "fb_internal.h"
 
 #include <string.h>

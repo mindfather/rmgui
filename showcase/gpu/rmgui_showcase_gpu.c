@@ -331,16 +331,19 @@ static rmgui_rect_t command_bounds(const rmgui_draw_stream_t *s, const rmgui_dra
     return rmgui_rect_intersect(r, c->clip);
 }
 
-static uint64_t stream_classes(const rmgui_draw_stream_t *s, unsigned depth)
+static int stream_classes(const rmgui_draw_stream_t *s, unsigned depth, uint64_t *bits)
 {
     if (depth == 32) return 0;
-    uint64_t bits = 0;
-    for (size_t i = 0; i < s->command_count; ++i)
-        bits |= UINT64_C(1) << s->commands[i].op;
+    for (size_t i = 0; i < s->command_count; ++i) {
+        if (s->commands[i].op > RMGUI_CMD_TILE_SHADE)
+            return fail("Native-only opcode has no exact replay tolerance class");
+        *bits |= UINT64_C(1) << s->commands[i].op;
+    }
     for (size_t i = 0; i < s->resource_count; ++i)
-        if (s->resources[i].kind == RMGUI_RESOURCE_SUBSTREAM)
-            bits |= stream_classes(s->resources[i].borrowed, depth + 1);
-    return bits;
+        if (s->resources[i].kind == RMGUI_RESOURCE_SUBSTREAM &&
+            stream_classes(s->resources[i].borrowed, depth + 1, bits) != 0)
+            return -1;
+    return 0;
 }
 
 static int coverage(const rmgui_draw_stream_t *s)
@@ -354,13 +357,16 @@ static int coverage(const rmgui_draw_stream_t *s)
         if (c->op == RMGUI_CMD_CAPTURE) continue;
         rmgui_rect_t r = rmgui_rect_intersect(command_bounds(s, c), sheet);
         unsigned op = c->op;
+        if (op > RMGUI_CMD_TILE_SHADE)
+            return fail("Native-only opcode has no exact replay tolerance class");
         int reset = op == RMGUI_CMD_REPLACE || op == RMGUI_CMD_VGRAD ||
             (op == RMGUI_CMD_RECT && c->data[3] == 255);
         uint64_t bits = reset ? 0 : UINT64_C(1) << op;
         if (op == RMGUI_CMD_LAYER || op == RMGUI_CMD_COMPOSITE || op == RMGUI_CMD_LAYER_SHADOW)
             bits |= UINT64_C(1) << (RMGUI_CMD_TILE_SHADE + 3);
-        if (c->resource < s->resource_count && s->resources[c->resource].kind == RMGUI_RESOURCE_SUBSTREAM)
-            bits |= stream_classes(s->resources[c->resource].borrowed, 0);
+        if (c->resource < s->resource_count && s->resources[c->resource].kind == RMGUI_RESOURCE_SUBSTREAM &&
+            stream_classes(s->resources[c->resource].borrowed, 0, &bits) != 0)
+            return -1;
         for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
             size_t pixel = (size_t)y * (size_t)host.width + (size_t)x;
             uint64_t combined = bits | (reset ? 0 : host.classes[host.class_pixels[pixel]]);

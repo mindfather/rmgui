@@ -1,4 +1,4 @@
-#include "target_native_effects.h"
+#include "target_native_effects_internal.h"
 #include "fb_internal.h"
 #include "mask.h"
 
