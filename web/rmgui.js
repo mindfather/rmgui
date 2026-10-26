@@ -243,9 +243,15 @@
     function adopt() {
       var dpr = ratio();
       var want = sheetSize();
-      if (module._rmgui_showcase_resize(Math.round(want.width * dpr),
-                                        Math.round(want.height * dpr),
-                                        scaleOf(dpr)) !== 0) {
+      var wantedWidth = Math.round(want.width * dpr);
+      var wantedHeight = Math.round(want.height * dpr);
+      var wantedScale = scaleOf(dpr);
+      var currentScale = /percent=([0-9]+)/.exec(
+          module.UTF8ToString(module._rmgui_showcase_scale_line()));
+      var unchanged = module._rmgui_showcase_width() === wantedWidth &&
+          module._rmgui_showcase_height() === wantedHeight &&
+          currentScale && +currentScale[1] === wantedScale;
+      if (!unchanged && module._rmgui_showcase_resize(wantedWidth, wantedHeight, wantedScale) !== 0) {
         resizeFailed = true;
         report('failed', 'the RMGui showcase host refused this viewport: ' +
             module.UTF8ToString(module._rmgui_showcase_diagnostic()));

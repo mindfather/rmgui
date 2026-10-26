@@ -26,9 +26,10 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
         (size_t)item.rect.w * (size_t)item.rect.h > capacity)
         return -1;
     size_t count = (size_t)item.rect.w * (size_t)item.rect.h;
-    if (count > SIZE_MAX / sizeof(float)) return -1;
-    float *depths = malloc(count * sizeof *depths);
+    if (count > SIZE_MAX / (2 * sizeof(float))) return -1;
+    float *depths = malloc(count * 2 * sizeof *depths);
     if (!depths) return -1;
+    float *edge_depths = depths + count;
     rmgui_mesh_render_model_t model = rmgui_mesh_render_large(item.instance->model);
     rmgui_mesh_render_instance_t pose = {
         .world = item.instance->world, .uv_offset = item.instance->uv_offset,
@@ -40,7 +41,7 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
     if (!paint_camera_setup(&context) || paint_model_valid(&context) != RMGUI_MESH_OK ||
         !paint_collect_draws(&context)) goto fail;
     memset(out, 0, count);
-    for (size_t i = 0; i < count; ++i) depths[i] = INFINITY;
+    for (size_t i = 0; i < count * 2; ++i) depths[i] = INFINITY;
     float tolerance = 1.0f / (float)(1u << bits) +
         8.0f * FLT_EPSILON * (float)(item.rect.w + item.rect.h);
     for (int d = 0; d < context.draw_count; ++d) {
@@ -59,26 +60,33 @@ int rmgui_test_mesh_edges(int index, unsigned char *out, size_t capacity, int bi
                 hypotf(v[2].xy[0] - v[1].xy[0], v[2].xy[1] - v[1].xy[1]),
                 hypotf(v[0].xy[0] - v[2].xy[0], v[0].xy[1] - v[2].xy[1]),
                 hypotf(v[1].xy[0] - v[0].xy[0], v[1].xy[1] - v[0].xy[1])};
+            if (triangle.x0 > 0) --triangle.x0;
+            if (triangle.y0 > 0) --triangle.y0;
+            if (triangle.x1 < context.width - 1) ++triangle.x1;
+            if (triangle.y1 < context.height - 1) ++triangle.y1;
             for (int y = triangle.y0; y <= triangle.y1; ++y)
                 for (int x = triangle.x0; x <= triangle.x1; ++x) {
                     float px = (float)x + 0.5f, py = (float)y + 0.5f;
                     float edges[3] = {paint_edge(v + 1, v + 2, px, py),
                         paint_edge(v + 2, v, px, py), paint_edge(v, v + 1, px, py)};
-                    int inside = 1, boundary = 0;
+                    int inside = 1, expanded = 1, boundary = 0;
                     float depth = 0;
                     for (int i = 0; i < 3; ++i) {
                         if (edges[i] < 0 || (edges[i] == 0 && !inclusive[i])) inside = 0;
-                        if (edges[i] <= lengths[i] * tolerance) boundary = 1;
+                        if (edges[i] < -lengths[i] * tolerance) expanded = 0;
+                        if (fabsf(edges[i]) <= lengths[i] * tolerance) boundary = 1;
                         depth += edges[i] * triangle.inverse_area * v[i].depth;
                     }
                     size_t pixel = (size_t)y * (size_t)context.width + (size_t)x;
-                    if (inside && depth > 0 && depth < depths[pixel]) {
-                        depths[pixel] = depth;
-                        out[pixel] = (unsigned char)boundary;
-                    }
+                    if (inside && depth > 0 && depth < depths[pixel]) depths[pixel] = depth;
+                    if (expanded && boundary && depth > 0 && depth < edge_depths[pixel])
+                        edge_depths[pixel] = depth;
                 }
         }
     }
+    for (size_t i = 0; i < count; ++i)
+        out[i] = (unsigned char)(isfinite(edge_depths[i]) &&
+            edge_depths[i] <= depths[i] + 8.0f * FLT_EPSILON * fmaxf(1.0f, depths[i]));
     free(depths);
     return 0;
 fail:
