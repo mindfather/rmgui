@@ -149,8 +149,8 @@ static void refusal_matrix(rmgui_native_t *native)
     }
     (void)reset(&native_record,W,H);
     rmgui_target_t child=reset(&native_child,9,7);
-    rmgui_draw_vgrad_stop_t stop={0,{1,2,3,255}};
-    rmgui_draw_vgrad_to(&child,(rmgui_rect_t){0,0,9,7},&stop,1);
+    rmgui_draw_frame_shadow_to(&child,(rmgui_rect_t){1,1,5,4},
+        (rmgui_rect_t){0,0,9,7},1,1,(rmgui_color_t){1,2,3,255});
     CHECK(rmgui_target_finish(&native_child.stream)==RMGUI_TARGET_OK);
     native_record.stream.resource_count=1;
     native_record.resources[0]=(rmgui_draw_resource_t){.kind=RMGUI_RESOURCE_SUBSTREAM,
@@ -159,7 +159,7 @@ static void refusal_matrix(rmgui_native_t *native)
     guard(1);
     CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
     guard(0);
-    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_VGRAD &&
+    CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_FRAME_SHADOW &&
         rmgui_native_status(native).command_index==0);
     CHECK(native_record.stream.phase==2 && native_child.stream.phase==2);
     result("native-unsupported-original-opcodes-refuse-before-GPU-work",1);
