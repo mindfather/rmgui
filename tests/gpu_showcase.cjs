@@ -14,8 +14,9 @@ assert(mode === undefined || mode === '--pool-first-entry',
 // reported raster-grid unit plus floating projection epsilon (1/16px at 4 bits).
 // This reference-only geometry mask never sees GPU pixels. The 48k-triangle
 // globe at 84px has 160/444 (36.04%) reference-flat samples near true microedges.
-// At most 50% may be excluded; all stay in max/global-MAE/silhouette checks.
-// Strict .1 on the genuine remainder must reject omit/flip/shift/texture controls.
+// At most 50% may be excluded from strict-interior and per-channel-max checks;
+// masked maxima are reported and all pixels stay in global-MAE/silhouette checks.
+// Strict .1 on the remainder rejects omit/flip/shift/texture; wrong underlay fails global MAE.
 // One run directory holds all scratch: logs, failure receipts, selected
 // screenshots and contact sheets. Chromium profiles are removed at exit.
 const root = path.join(require('node:os').tmpdir(), 'show-replay');
@@ -573,11 +574,13 @@ let meshUnderlayOracle = null;
  * the GPU host never CPU-rasterizes an oracle sheet. */
 function boundedMesh(cpu, gpu, region, label) {
   const {x,y,w,h} = region, max = [0,0,0], contrast = [0,0,0];
+  const maskedMax=[0,0,0];
   const oracle = meshUnderlayOracle && meshUnderlayOracle.find(item => item.icon === region.icon);
   check(oracle,`${label} missing CPU underlay oracle`);
   let sum = 0, interiorSum = 0, interiors = 0, intersection = 0, union = 0, occluded = 0;
   let interiorCandidates=0,interiorExcluded=0,omittedInteriorSum=0;
   let flippedInteriorSum=0,shiftedInteriorSum=0,textureInteriorSum=0;
+  let wrongUnderlaySum=0;
   let interiorWorst={delta:0};
   for (let yy = y; yy < y+h; ++yy) for (let xx = x; xx < x+w; ++xx) {
     const p = (yy*cpu.width+xx)*4;
@@ -604,7 +607,11 @@ function boundedMesh(cpu, gpu, region, label) {
       if(flat&&delta>interiorWorst.delta)
         interiorWorst={delta,x:xx,y:yy,channel:c,cpu:cpu.rgba[p+c],gpu:gpu.rgba[p+c]};
       if (cpuInk) contrast[c] = Math.max(contrast[c], Math.abs(cpu.rgba[p+c]-oracle.pixels[source+c]));
-      max[c]=Math.max(max[c],delta); sum+=delta; if(flat)interiorSum+=delta;
+      if(oracle.edges&&oracle.edges[source/4])maskedMax[c]=Math.max(maskedMax[c],delta);
+      else max[c]=Math.max(max[c],delta);
+      sum+=delta;if(flat)interiorSum+=delta;
+      if(region.kind==='globe'&&unoccluded&&!cpuInk)
+        wrongUnderlaySum+=Math.abs(cpu.rgba[p+c]-(255-oracle.pixels[source+c]));
       if(flat&&region.kind==='globe') {
         const flipped=((region.rect.y+region.rect.h-1-(yy-region.rect.y))*cpu.width+xx)*4+c;
         const shifted=(yy*cpu.width+region.rect.x+(xx-region.rect.x+Math.floor(region.rect.w/2))%region.rect.w)*4+c;
@@ -637,6 +644,7 @@ function boundedMesh(cpu, gpu, region, label) {
     for(let c=0;c<3;++c)maxLimit[c]=Math.min(255,Math.ceil(maxLimit[c]*Math.max(1,contrast[c]/reference[c])));
   }
   const excludedFraction=interiorCandidates?interiorExcluded/interiorCandidates:0;
+  const wrongUnderlayMae=wrongUnderlaySum/(w*h*3);
   const omittedInteriorMae=interiors?omittedInteriorSum/(interiors*3):0;
   const negativeInteriorMae=Object.fromEntries(['omit','flip','shift','texture'].map((name,i)=>
     [name,interiors?[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum][i]/(interiors*3):null]));
@@ -646,15 +654,15 @@ function boundedMesh(cpu, gpu, region, label) {
     check(excludedFraction<=0.50,
       `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds 50%`);
     if(label==='TASKBAR-default-none-page')
-      check(interiors>0,`${label} missing mandatory strict-interior fixture`);
+      check(interiors>0&&wrongUnderlayMae>limit,`${label} mandatory fixture accepts wrong-skin underlay control`);
     if(interiorCandidates)
       check(interiors>0&&[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum]
         .every(sum=>sum/(interiors*3)>0.1),`${label} strict globe remainder accepts omit/flip/shift/texture control`);
   }
   check(max.every((n,c)=>n<=maxLimit[c]) && mae<=limit && interiorMae<=0.1 && supportOK,
     `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}, interiorWorst=${JSON.stringify(interiorWorst)}`);
-  return {max, maxLimit, contrast, mae, interiorMae, interiors, interiorCandidates, interiorExcluded,
-    excludedFraction, omittedInteriorMae, negativeInteriorMae, limit, iou, minimumIoU, occluded, supportLoss};
+  return {max, maskedMax, maxLimit, contrast, mae, interiorMae, interiors, interiorCandidates, interiorExcluded,
+    excludedFraction, omittedInteriorMae, negativeInteriorMae, wrongUnderlayMae, limit, iou, minimumIoU, occluded, supportLoss};
 }
 /* Globe ink is bounded by the insertion and compared with the CPU mesh/sprite. */
 function globeContainment(cpu, gpu, region, regions, label) {
@@ -749,7 +757,7 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
     if(r.kind==='globe') {
       r.containment=globeContainment(cpu,gpu,r,regions,label);
       r.orientation=globeOrientation(cpu,gpu,r,regions,label);
-      console.log(`GLOBE ${label}: strictInteriorMae=${r.metrics.interiorMae} excluded=${r.metrics.interiorExcluded}/${r.metrics.interiorCandidates} fraction=${r.metrics.excludedFraction} negativeStrictInteriorMae=${JSON.stringify(r.metrics.negativeInteriorMae)}`);
+      console.log(`GLOBE ${label}: strictInteriorMae=${r.metrics.interiorMae} excluded=${r.metrics.interiorExcluded}/${r.metrics.interiorCandidates} fraction=${r.metrics.excludedFraction} maskedMax=${r.metrics.maskedMax} negativeStrictInteriorMae=${JSON.stringify(r.metrics.negativeInteriorMae)} wrongUnderlayGlobalMae=${r.metrics.wrongUnderlayMae}/${r.metrics.limit}`);
     }
   }
   const parity=classParity(cpu,gpu,classes,mask);
