@@ -19,30 +19,30 @@ static rmgui_color_t mix(rmgui_color_t a, rmgui_color_t b, int t)
     return c;
 }
 
-/* Semantic hue retains the scheme accent's saturation and scheme lightness. */
+/* Semantic hue preserves scheme saturation/lightness rather than fixed RGB. */
 static rmgui_color_t semantic(const sk_material_palette_t *p, int hue_degrees)
 {
-    int hi = p->accent.r, lo = hi, ph = p->panel.r, pl = ph;
-    int sum, delta, light, sat, chroma, cross, m, h = hue_degrees % 360;
-    rmgui_color_t c = {0, 0, 0, p->accent.a};
-    hi = p->accent.g > hi ? p->accent.g : hi; lo = p->accent.g < lo ? p->accent.g : lo;
-    hi = p->accent.b > hi ? p->accent.b : hi; lo = p->accent.b < lo ? p->accent.b : lo;
-    ph = p->panel.g > ph ? p->panel.g : ph; pl = p->panel.g < pl ? p->panel.g : pl;
-    ph = p->panel.b > ph ? p->panel.b : ph; pl = p->panel.b < pl ? p->panel.b : pl;
-    sum = hi + lo; delta = hi - lo;
-    sat = delta ? delta * 255 / (255 - abs(sum - 255)) : 0;
-    sat = sk_clamp(sat, 64, 208);
-    light = sk_clamp((sum + (ph + pl) / 2) / 3, 48, 208);
-    chroma = (255 - abs(2 * light - 255)) * sat / 255;
-    cross = chroma * (60 - abs(h % 120 - 60)) / 60; m = light - chroma / 2;
-    if (h < 60) { c.r = (uint8_t)chroma; c.g = (uint8_t)cross; }
-    else if (h < 120) { c.r = (uint8_t)cross; c.g = (uint8_t)chroma; }
-    else if (h < 180) { c.g = (uint8_t)chroma; c.b = (uint8_t)cross; }
-    else if (h < 240) { c.g = (uint8_t)cross; c.b = (uint8_t)chroma; }
-    else if (h < 300) { c.r = (uint8_t)cross; c.b = (uint8_t)chroma; }
-    else { c.r = (uint8_t)chroma; c.b = (uint8_t)cross; }
-    c.r = (uint8_t)(c.r + m); c.g = (uint8_t)(c.g + m); c.b = (uint8_t)(c.b + m);
-    return c;
+    int max = p->accent.r, min = max, pmax = p->panel.r, pmin = pmax;
+    int sum, delta, light, sat, den, chroma, x, m, h, r = 0, g = 0, b = 0;
+    max = p->accent.g > max ? p->accent.g : max; max = p->accent.b > max ? p->accent.b : max;
+    min = p->accent.g < min ? p->accent.g : min; min = p->accent.b < min ? p->accent.b : min;
+    pmax = p->panel.g > pmax ? p->panel.g : pmax; pmax = p->panel.b > pmax ? p->panel.b : pmax;
+    pmin = p->panel.g < pmin ? p->panel.g : pmin; pmin = p->panel.b < pmin ? p->panel.b : pmin;
+    sum = max + min; delta = max - min;
+    den = sum <= 255 ? sum : 510 - sum;
+    sat = sk_clamp(den ? delta * 255 / den : 0, 64, 208);
+    light = sk_clamp((sum + (pmax + pmin) / 2) / 3, 48, 208);
+    den = 2 * light - 255; if (den < 0) den = -den;
+    chroma = (255 - den) * sat / 255;
+    h = (hue_degrees % 360 + 360) % 360;
+    den = h % 120 - 60; if (den < 0) den = -den;
+    x = chroma * (60 - den) / 60; m = light - chroma / 2;
+    switch (h / 60) {
+    case 0: r = chroma; g = x; break; case 1: r = x; g = chroma; break;
+    case 2: g = chroma; b = x; break; case 3: g = x; b = chroma; break;
+    case 4: r = x; b = chroma; break; default: r = chroma; b = x; break;
+    }
+    return (rmgui_color_t){(uint8_t)(r + m), (uint8_t)(g + m), (uint8_t)(b + m), p->accent.a};
 }
 
 static int content(const rmgui_skin_t *e)
@@ -87,8 +87,10 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
             *h = 18; *ix = *iy = 0;
             if (sk_global_caption(e->part)) *ix = *iy = 3;
         } else if (e->part != RMGUI_SKIN_PART_SHADOW) {
-            *w = 96; *h = e->part == RMGUI_SKIN_PART_FACE ? 72 : 24;
-            *ix = 8; *iy = e->part == RMGUI_SKIN_PART_FACE ? 8 : 4;
+            *w = e->part == RMGUI_SKIN_PART_FACE ? 96 : 84;
+            *h = e->part == RMGUI_SKIN_PART_FACE ? 72 : 24;
+            *ix = e->part == RMGUI_SKIN_PART_FACE ? 8 : 2;
+            *iy = e->part == RMGUI_SKIN_PART_FACE ? 30 : 0;
         }
     } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
         *w = 32; *h = 24; *ix = *iy = 3;
@@ -96,7 +98,12 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
         *w = *h = 13;
         *ix = *iy = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? 6 : 2;
     } else if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR) {
-        *w = 17; *h = e->part == RMGUI_SKIN_PART_THUMB ? 64 : 17;
+        int horizontal = e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL ||
+            e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL;
+        int thumb = e->part == RMGUI_SKIN_PART_THUMB ||
+            e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL;
+        *w = horizontal && thumb ? 64 : 17;
+        *h = !horizontal && thumb ? 64 : 17;
         *ix = *iy = sk_global_arrow(e->part) ? 0 : 2;
     } else if (e->target == RMGUI_SKIN_TARGET_SLIDER) {
         *w = e->part == RMGUI_SKIN_PART_THUMB ? 12 : 16;
@@ -167,17 +174,21 @@ static void chrome(rmgui_fb_t *fb, const rmgui_skin_t *e,
     rmgui_rect_t full = {0, 0, width, height}, r = e->source;
     sk_material_palette_t p = *palette;
     desktop_material_spec_t s = {0};
-    int x, y, offset = 0, border = sk_px(6, e->tier_percent);
+    int x, y, offset = 0, inset = 0, border = sk_px(6, e->tier_percent);
     p.base = mix(p.panel, p.accent, 208);
+    if ((e->states & GI) && !(e->states & GD)) p.panel = p.base;
     s.scale_percent = e->tier_percent; s.radius_px = sk_px(8, e->tier_percent);
     s.border_px = sk_px(1, e->tier_percent); s.pitch_px = 1;
     s.states = e->states & (GI | GD); s.rounded_corners = DESKTOP_MATERIAL_CORNERS_ALL;
     tile.width = width; tile.height = height; tile.pixels = pixels;
     if (desktop_material_glass(&tile, full, &p, &s) != 0) return;
-    if (e->part == RMGUI_SKIN_PART_TOOLBAR) offset = sk_px(24, e->tier_percent);
-    else if (e->part == RMGUI_SKIN_PART_STATUS) offset = sk_px(48, e->tier_percent);
+    if (e->part != RMGUI_SKIN_PART_FACE) inset = border;
+    if (e->part == RMGUI_SKIN_PART_TITLE) offset = border;
+    else if (e->part == RMGUI_SKIN_PART_TOOLBAR) offset = sk_px(30, e->tier_percent);
+    else if (e->part == RMGUI_SKIN_PART_STATUS) offset = sk_px(42, e->tier_percent);
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
-        const uint8_t *src = pixels + ((size_t)(y + offset) * (size_t)width + (size_t)x) * 4;
+        const uint8_t *src = pixels + ((size_t)(y + offset) * (size_t)width +
+            (size_t)(x + inset)) * 4;
         rmgui_color_t c = {src[0], src[1], src[2], src[3]};
         if (e->part == RMGUI_SKIN_PART_FACE && x >= border && x < r.w - border &&
             y >= border && y < r.h - border) c.a = 0;
@@ -274,12 +285,17 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             sk_put(fb, r.x + x, r.y + y, c);
         }
         return;
+    } else if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR) {
+        int thumb = e->part == RMGUI_SKIN_PART_THUMB ||
+            e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL;
+        int track = e->part == RMGUI_SKIN_PART_TRACK ||
+            e->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL;
+        p.base = mix(p.panel, p.background, track ? 140 : 128);
+        if (thumb) p.base = mix(p.base, p.accent, disabled ? 0 : 28);
+        s.vertical = e->part == RMGUI_SKIN_PART_THUMB || e->part == RMGUI_SKIN_PART_TRACK;
+        s.radius_px = sk_px(2, e->tier_percent);
     } else if (e->part == RMGUI_SKIN_PART_TRACK) {
         p.base = mix(p.panel, p.background, 140);
-        s.radius_px = sk_px(2, e->tier_percent);
-    } else if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR) {
-        p.base = mix(p.panel, p.background, 128);
-        if (e->part == RMGUI_SKIN_PART_THUMB) p.base = mix(p.base, p.accent, disabled ? 0 : 28);
         s.radius_px = sk_px(2, e->tier_percent);
     } else if (e->target == RMGUI_SKIN_TARGET_SLIDER) {
         if (e->part == RMGUI_SKIN_PART_FILL) p.base = p.accent;
@@ -301,10 +317,15 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
              (disabled || !(e->states & (GS | GP | GH))) && edge >= unit)) put = 1;
         if (!disabled && e->states & GF && edge == 2 * unit &&
             ((x / unit + y / unit) & 1)) { c = p.focus; put = 1; }
-        if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR && e->part == RMGUI_SKIN_PART_THUMB &&
-            abs(x - r.w / 2) <= 3 * unit && abs(y - r.h / 2) <= 2 * unit &&
-            ((y - r.h / 2 + 2 * unit) / unit) % 2 == 0) {
-            c = mix(p.border, p.base, 80); put = 1;
+        if (e->target == RMGUI_SKIN_TARGET_SCROLLBAR &&
+            (e->part == RMGUI_SKIN_PART_THUMB || e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL)) {
+            int horizontal = e->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL;
+            int along = horizontal ? x - r.w / 2 : y - r.h / 2;
+            int across = horizontal ? y - r.h / 2 : x - r.w / 2;
+            if (abs(across) <= 3 * unit && abs(along) <= 2 * unit &&
+                ((along + 2 * unit) / unit) % 2 == 0) {
+                c = mix(p.border, p.base, 80); put = 1;
+            }
         }
         if (put) sk_put(fb, r.x + x, r.y + y, c);
     }
