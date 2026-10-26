@@ -33,6 +33,14 @@ typedef enum {
     RMGUI_TAB_FOCUS_ENTER_PANEL
 } rmgui_tab_focus_t;
 
+/** Position in the visible joined bar, independent of interaction state. */
+typedef enum {
+    RMGUI_TAB_SEGMENT_SINGLE = 0,
+    RMGUI_TAB_SEGMENT_FIRST = 1,
+    RMGUI_TAB_SEGMENT_MIDDLE = 2,
+    RMGUI_TAB_SEGMENT_LAST = 3
+} rmgui_tab_segment_t;
+
 /*
  * Retained strip state, caller-owned, written by rmgui_tab_init,
  * rmgui_tab_viewport, rmgui_tab_select and rmgui_tab_input; the host reads
@@ -114,10 +122,11 @@ void rmgui_tab_paint(rmgui_fb_t *fb, rmgui_font_t *font,
                      rmgui_rect_t clip, const char *label);
 
 /*
- * Paints the shelf a strip of tabs sits on: a border_width-thick rule (1 when
- * border_width <= 0) in rs->border along `strip`'s bottom edge, interrupted
- * under `selected` (a zero-width `selected` for a selection that is not
- * shown). No pixel outside clip is written. fb or rs NULL paints nothing.
+ * Paints TAB/TRACK once across `strip` for a segmented skin, before its
+ * segments; no conventional bottom gap is painted. Otherwise paints a
+ * border_width-thick rule (1 when border_width <= 0) in rs->border along
+ * `strip`'s bottom, interrupted under `selected` (zero width if not shown).
+ * No pixel outside clip is written. fb or rs NULL paints nothing.
  */
 void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                            rmgui_rect_t strip, rmgui_rect_t clip,
@@ -127,6 +136,18 @@ void rmgui_tab_paint_shelf(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
  * Geometry, clipping and skin semantics match rmgui_tab_paint. */
 void rmgui_tab_paint_to(rmgui_target_t *, rmgui_font_t *,
     const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, const char *);
+
+/** Paint one visible segment using TAB/FACE, TAB_SEGMENT_FIRST, FILL or
+ * TAB_SEGMENT_LAST for SINGLE/FIRST/MIDDLE/LAST. Segmented skins retain
+ * SELECTED art through hover/press/focus, with DISABLED taking precedence
+ * and INACTIVE preserved. FIRST/MIDDLE own one right-edge divider; all
+ * segments own their label once in resolved role ink. Paint the shelf first.
+ * Without segment declarations, behavior matches rmgui_tab_paint_to.
+ * Invalid position or NULL destination/style paints nothing. RECORD label
+ * preparation and clipping match rmgui_tab_paint_to. */
+void rmgui_tab_paint_segment_to(rmgui_target_t *, rmgui_font_t *,
+    const rmgui_style_resolved_t *, rmgui_rect_t, rmgui_rect_t, const char *,
+    rmgui_tab_segment_t);
 
 /* Explicit shelf destination with the same border and edge ownership. */
 void rmgui_tab_paint_shelf_to(rmgui_target_t *, const rmgui_style_resolved_t *,

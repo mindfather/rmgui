@@ -132,7 +132,11 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
 /* Paint exact normalized target/part/state with nearest permitted tier. Never
  * inherit another state/part. Return 1 for present skin (even transparent),
  * 0 for no match, NULL inputs or empty dst/clip. Origin is absolute device px;
- * no allocation or procedural fallback is performed. */
+ * no allocation or procedural fallback is performed. WINDOW/TOOLBAR and
+ * WINDOW/STATUS paint host-arranged chrome bands through this same entry
+ * point: use a shared chrome dst/origin and the individual band's clip to
+ * keep gradients and tiled texture phase continuous. No window geometry or
+ * client BODY is changed by painting a band. */
 int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,

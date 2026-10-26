@@ -26,6 +26,10 @@ for symbol in rmgui_mesh_large_measure rmgui_mesh_large_load \
         exit 1
     fi
 done
+if ! printf '%s\n' "$defined" | grep -Fx rmgui_tab_paint_segment_to >/dev/null; then
+    echo 'symbols: FAIL missing segmented-tab export rmgui_tab_paint_segment_to' >&2
+    exit 1
+fi
 sokol_defined=$(printf '%s\n' "$defined" | awk '/^(sg_|_sg_|sapp_|stm_)/')
 if [ -n "$sokol_defined" ]; then
     printf 'symbols: FAIL host-owned Sokol global %s\n' $sokol_defined >&2

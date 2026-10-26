@@ -85,7 +85,9 @@ static void builtin_overlays(void)
       "2e3440" "3b4252" "434c5e" "4c566a" "d8dee9" "eceff4" "eceff4" "88c0d0" "81a1c1" "b48ead" "a3be8c" "a3be8c" "88c0d0" "81a1c1" "b48ead" "5e81ac",
       "282a36" "44475a" "6272a4" "6272a4" "6272a4" "f8f8f2" "f8f8f2" "f8f8f2" "ff79c6" "ffb86c" "f1fa8c" "50fa7b" "8be9fd" "bd93f9" "ff79c6" "ffb86c",
       "1e1e2e" "181825" "313244" "585b70" "6c7086" "cdd6f4" "a6adc8" "cdd6f4" "f5e0dc" "fab387" "f9e2af" "a6e3a1" "b4befe" "89b4fa" "cba6f7" "f5e0dc",
-      "eff1f5" "e6e9ef" "dce0e8" "acb0be" "8c8fa1" "4c4f69" "5c5f77" "4c4f69" "dc8a78" "fe640b" "df8e1d" "40a02b" "1e66f5" "1e66f5" "8839ef" "dc8a78"
+      "eff1f5" "e6e9ef" "dce0e8" "acb0be" "8c8fa1" "4c4f69" "5c5f77" "4c4f69" "dc8a78" "fe640b" "df8e1d" "40a02b" "1e66f5" "1e66f5" "8839ef" "dc8a78",
+      "ffffff" "ececec" "c7c7c7" "9e9e9e" "9e9e9e" "202020" "686868" "202020" "127cd8" "127cd8" "005ecc" "127cd8" "005ecc" "127cd8" "127cd8" "005ecc",
+      "ffffff" "efefef" "d5dadb" "8fa3aa" "a7b5ba" "202020" "3f6675" "202020" "137b91" "137b91" "107990" "137b91" "107990" "137b91" "137b91" "107990"
     };
     for(s=0;s<RMGUI_STYLE_SCHEME_COUNT;++s) {
         rmgui_style_palette_t p;

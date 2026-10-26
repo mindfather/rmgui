@@ -339,9 +339,11 @@ rmgui_size_t rmgui_tab_measure(const rmgui_font_t *font,
     return size;
 }
 
-void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
+static void tab_paint_part_to(rmgui_target_t *fb, rmgui_font_t *font,
                      const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
-                     rmgui_rect_t clip, const char *label)
+                     rmgui_rect_t clip, const char *label,
+                     rmgui_skin_part_t part, rmgui_style_states_t states,
+                     int divider)
 {
     rmgui_rect_t bound;
     int border;
@@ -357,7 +359,7 @@ void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
     if (border > rect.h)
         border = rect.h;
     if (!rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_TAB,
-                          RMGUI_SKIN_PART_FACE, rs->states, rect, bound,
+                          part, states, rect, bound,
                           rs->skin_origin_x, rs->skin_origin_y)) {
         rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, rect.h, bound, rs->background);
         rmgui__paint_rule_to(fb, rect.x, rect.y, rect.w, border, bound, rs->border);
@@ -367,11 +369,81 @@ void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
         if ((rs->states & RMGUI_STYLE_STATE_SELECTED) == 0)
             rmgui__paint_rule_to(fb, rect.x, rect.y + rect.h - border, rect.w, border,
                                  bound, rs->border);
+    } else if (divider) {
+        int width = border > 0 ? border : 1;
+        if (width > rect.w)
+            width = rect.w;
+        rmgui__paint_rule_to(fb, rect.x + rect.w - width, rect.y, width,
+                            rect.h, bound, rs->border);
     }
     if (label != NULL)
         rmgui_paint_text_to(fb, font, rect, clip, rect.x + rs->padding_x,
                             rect.y + rs->padding_y, label, strlen(label), rs->font_px,
                             rs->text);
+}
+
+void rmgui_tab_paint_to(rmgui_target_t *fb, rmgui_font_t *font,
+                     const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                     rmgui_rect_t clip, const char *label)
+{
+    if (rs == NULL)
+        return;
+    tab_paint_part_to(fb, font, rs, rect, clip, label,
+                     RMGUI_SKIN_PART_FACE, rs->states, 0);
+}
+
+static int tab_segmented(const rmgui_style_resolved_t *rs)
+{
+    const rmgui_skin_binding_t *binding;
+    const rmgui_skin_t *entry;
+    size_t lo = 0, hi;
+    if (rs == NULL || rs->skin == NULL || rs->skin->entries == NULL)
+        return 0;
+    binding = rs->skin;
+    hi = binding->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        entry = binding->entries[mid].declaration;
+        if (entry->target < RMGUI_SKIN_TARGET_TAB ||
+            (entry->target == RMGUI_SKIN_TARGET_TAB &&
+             entry->part < RMGUI_SKIN_PART_FILL))
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo == binding->count)
+        return 0;
+    entry = binding->entries[lo].declaration;
+    return entry->target == RMGUI_SKIN_TARGET_TAB &&
+        (entry->part == RMGUI_SKIN_PART_FILL ||
+         entry->part == RMGUI_SKIN_PART_TAB_SEGMENT_FIRST ||
+         entry->part == RMGUI_SKIN_PART_TAB_SEGMENT_LAST);
+}
+
+void rmgui_tab_paint_segment_to(rmgui_target_t *fb, rmgui_font_t *font,
+                     const rmgui_style_resolved_t *rs, rmgui_rect_t rect,
+                     rmgui_rect_t clip, const char *label,
+                     rmgui_tab_segment_t position)
+{
+    static const rmgui_skin_part_t parts[] = {
+        RMGUI_SKIN_PART_FACE, RMGUI_SKIN_PART_TAB_SEGMENT_FIRST,
+        RMGUI_SKIN_PART_FILL, RMGUI_SKIN_PART_TAB_SEGMENT_LAST
+    };
+    rmgui_style_states_t states;
+    if (rs == NULL || (unsigned)position > RMGUI_TAB_SEGMENT_LAST)
+        return;
+    if (!tab_segmented(rs)) {
+        rmgui_tab_paint_to(fb, font, rs, rect, clip, label);
+        return;
+    }
+    states = rs->states;
+    if ((states & RMGUI_STYLE_STATE_SELECTED) != 0 &&
+        (states & RMGUI_STYLE_STATE_DISABLED) == 0)
+        states = (states & RMGUI_STYLE_STATE_INACTIVE) |
+                 RMGUI_STYLE_STATE_SELECTED;
+    tab_paint_part_to(fb, font, rs, rect, clip, label, parts[position], states,
+        position == RMGUI_TAB_SEGMENT_FIRST ||
+        position == RMGUI_TAB_SEGMENT_MIDDLE);
 }
 
 void rmgui_tab_paint_shelf_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
@@ -386,6 +458,13 @@ void rmgui_tab_paint_shelf_to(rmgui_target_t *fb, const rmgui_style_resolved_t *
 
     if (fb == NULL || rs == NULL || strip.w <= 0 || strip.h <= 0)
         return;
+    if (tab_segmented(rs)) {
+        (void)rmgui_skin_paint_to(fb, rs, RMGUI_SKIN_TARGET_TAB,
+            RMGUI_SKIN_PART_TRACK, rs->states, strip,
+            rmgui_rect_intersect(strip, clip),
+            rs->skin_origin_x, rs->skin_origin_y);
+        return;
+    }
     border = rs->border_width > 0 ? rs->border_width : 1;
     if (border > strip.h)
         border = strip.h;
