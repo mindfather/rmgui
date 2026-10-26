@@ -10,6 +10,7 @@
  * could read. Calls are recorded where they run (SHOW), at build.
  */
 #include "rmgui_showcase_internal.h"
+#include <rmgui/target_native_geometry.h>
 
 #include <stdarg.h>
 #include <stdio.h>
