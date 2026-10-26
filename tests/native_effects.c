@@ -21,7 +21,7 @@ static size_t effect_consumed_root_copies,effect_consumed_capture_copies,effect_
 static size_t effect_consumed_readbacks,effect_consumed_readback_bytes;
 static size_t effect_readback_fail_at;
 static const rmgui_rect_t *effect_damage;
-static int effect_standalone, effect_gpu_only, effect_cancel;
+static int effect_standalone, effect_gpu_only, effect_cancel, effect_no_initial;
 static const rmgui_native_external_t *effect_external;
 static rmgui_native_stats_t effect_stats;
 
@@ -70,7 +70,7 @@ static void effect_render(rmgui_native_t *native)
         .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
     sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=output});
     sg_image initial={0}; sg_view initial_view={0};
-    if (f->opaque && !effect_standalone) {
+    if (f->opaque && !effect_standalone && !effect_no_initial) {
         initial=sg_make_image(&(sg_image_desc){.width=width,.height=height,
             .pixel_format=SG_PIXELFORMAT_RGBA8,.data.mip_levels[0]={f->initial,bytes}});
         initial_view=sg_make_view(&(sg_view_desc){.texture.image=initial});
@@ -103,7 +103,7 @@ static void effect_render(rmgui_native_t *native)
     } else {
         sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
             .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
-        if (f->opaque && !effect_standalone)
+        if (f->opaque && !effect_standalone && !effect_no_initial)
             for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
                 const uint8_t *p=f->initial+row*(size_t)y+4*(size_t)x;
                 sg_apply_scissor_rect(x,y,1,1,true);
@@ -156,10 +156,13 @@ static void effect_result(const char *name, int negative)
         ++effect_failures;
     }
     if (negative) ++effect_controls; else ++effect_cases;
-    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g\n",
+    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g margin=%.9g omitted_support=%.9g legacy_edge_max=%.9g legacy_edge_mae=%.9g legacy_edge_pixels=%zu\n",
         good ? "PASS" : "FAIL",name,native_tolerances[effect_fixture.op].name,
         effect_fixture.scale,effect_fixture.opaque,effect_fixture.variant,negative,
-        report.failed_metric ? report.failed_metric : "none",report.failed_value,report.failed_threshold);
+        report.failed_metric ? report.failed_metric : "none",report.failed_value,report.failed_threshold,
+        report.failed_metric && strcmp(report.failed_metric,"fractional_pixels")==0 ?
+            report.failed_threshold-report.failed_value : report.failed_value-report.failed_threshold,
+        report.omitted_support,report.legacy_edge_max,report.legacy_edge_mae,report.legacy_edge_pixels);
 }
 
 static void effect_resources(void)
@@ -204,30 +207,44 @@ static void effect_inventory_frame(rmgui_native_t *native,int fault)
     memcpy(effect_pixels,effect_saved,sizeof effect_saved);
 }
 
-static void effect_particle_edges(void)
+static void effect_particle_band(const rmgui_particle_t *pool,size_t count,uint16_t streak_ms)
 {
     native_fixture *f=&effect_fixture;
-    if (f->op!=NATIVE_PARTICLES) return;
-    int s=f->scale,width=f->reference.width,height=f->reference.height;
-    int64_t back_x=((int64_t)73*s*Q*137+500)/1000;
-    int64_t back_y=((int64_t)37*s*Q*137+500)/1000;
-    double x0=30*s+.5,y0=27*s+.5;
-    double x1=floor((double)((int64_t)30*s*Q-back_x)/Q)+.5;
-    double y1=floor((double)((int64_t)27*s*Q-back_y)/Q)+.5;
-    double dx=x1-x0,dy=y1-y0,den=dx*dx+dy*dy;
+    int width=f->reference.width,height=f->reference.height;
     rmgui_rect_t clip=fixture_clip(f,-1);
     native_rect roi=f->meta.roi;
     rmgui_rect_t expanded=rmgui_rect_intersect(clip,
         (rmgui_rect_t){roi.x-1,roi.y-1,roi.w+2,roi.h+2});
     f->meta.roi=(native_rect){expanded.x,expanded.y,expanded.w,expanded.h};
-    for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
-        if (!contains(clip,x,y)) continue;
-        double position=den>0 ? ((x+.5-x0)*dx+(y+.5-y0)*dy)/den : 0;
-        if (position<0) position=0;
-        if (position>1) position=1;
-        if (hypot(x+.5-x0-dx*position,y+.5-y0-dy*position)<=1.5)
-            f->regions[y*width+x]|=NATIVE_REGION_EDGE;
+    f->meta.require_fractional=1;
+    for (size_t i=0;i<count;++i) {
+        const rmgui_particle_t *p=&pool[i];
+        if (!p->life_ms || p->shape!=RMGUI_PARTICLE_SHAPE_STREAK) continue;
+        double x0=floor((double)p->x_q16/Q)+.5,y0=floor((double)p->y_q16/Q)+.5;
+        int64_t bx=((int64_t)p->vx_q16*streak_ms+500)/1000;
+        int64_t by=((int64_t)p->vy_q16*streak_ms+500)/1000;
+        double x1=floor((double)((int64_t)p->x_q16-bx)/Q)+.5;
+        double y1=floor((double)((int64_t)p->y_q16-by)/Q)+.5;
+        double dx=x1-x0,dy=y1-y0,den=dx*dx+dy*dy;
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
+            if (!contains(clip,x,y)) continue;
+            double position=den>0 ? ((x+.5-x0)*dx+(y+.5-y0)*dy)/den : 0;
+            if (position<0) position=0;
+            if (position>1) position=1;
+            if (fabs(hypot(x+.5-x0-dx*position,y+.5-y0-dy*position)-.5)<=1)
+                f->regions[y*width+x]|=NATIVE_REGION_EDGE|NATIVE_REGION_LEGACY_STREAK;
+        }
     }
+}
+
+static void effect_particle_edges(void)
+{
+    native_fixture *f=&effect_fixture;
+    if (f->op!=NATIVE_PARTICLES) return;
+    int s=f->scale;
+    rmgui_particle_t streak={.x_q16=30*s*Q,.y_q16=27*s*Q,
+        .vx_q16=73*s*Q,.vy_q16=37*s*Q,.life_ms=900,.shape=RMGUI_PARTICLE_SHAPE_STREAK};
+    effect_particle_band(&streak,1,137);
 }
 
 static void effect_inventory(rmgui_native_t *native)
@@ -343,6 +360,141 @@ static void effect_custom_frame(rmgui_native_t *native,effect_paint_fn paint,int
     for (int i=0;i<f->reference.width*f->reference.height;++i)
         effect_coverage[i]=effect_pixels[4*i+3];
     memcpy(effect_pixels,effect_saved,sizeof effect_saved);
+}
+enum { EFFECT_PARTICLE_NO_AA=100, EFFECT_PARTICLE_WRONG_COUNT,
+    EFFECT_PARTICLE_MISSING, EFFECT_PARTICLE_WRONG_BLEND };
+
+static void effect_particle_pool(rmgui_particle_t pool[3])
+{
+    int s=effect_fixture.scale;
+    memset(pool,0,3*sizeof *pool);
+    for (int i=0;i<3;++i) {
+        pool[i].life_ms=900;
+        pool[i].shape=(uint8_t)i;
+    }
+    pool[0].x_q16=28*s*Q; pool[0].y_q16=35*s*Q;
+    pool[0].w=(uint8_t)(14*s); pool[0].h=(uint8_t)(12*s);
+    pool[0].color=(rmgui_color_t){239,29,51,149};
+    pool[1].x_q16=40*s*Q; pool[1].y_q16=18*s*Q;
+    pool[1].vx_q16=120*s*Q; pool[1].vy_q16=55*s*Q;
+    pool[1].color=(rmgui_color_t){255,255,255,255};
+    pool[2].x_q16=33*s*Q; pool[2].y_q16=36*s*Q;
+    pool[2].w=(uint8_t)(12*s); pool[2].h=(uint8_t)(10*s);
+    pool[2].color=(rmgui_color_t){31,71,239,173};
+}
+
+static void effect_particle_paint(rmgui_target_t *target,int fault)
+{
+    rmgui_particle_t pool[3];
+    effect_particle_pool(pool);
+    rmgui_rect_t clip=fixture_clip(&effect_fixture,-1);
+    if (fault==EFFECT_PARTICLE_MISSING) pool[0].life_ms=0;
+    if (fault!=EFFECT_PARTICLE_NO_AA) {
+        rmgui_particle_paint_to(target,clip,pool,fault==EFFECT_PARTICLE_WRONG_COUNT ? 2 : 3,
+            fault==EFFECT_PARTICLE_WRONG_BLEND ? RMGUI_DRAW_MODE_OVER : RMGUI_DRAW_MODE_ADD,
+            RMGUI_MOTION_EASE_IN_OUT_QUAD,137);
+        return;
+    }
+    rmgui_particle_paint_to(target,clip,pool,1,RMGUI_DRAW_MODE_ADD,RMGUI_MOTION_EASE_IN_OUT_QUAD,137);
+    rmgui_fb_t grid={target->width,target->height,effect_child_pixels[0]};
+    memset(grid.pixels,0,(size_t)grid.width*(size_t)grid.height*4);
+    rmgui_particle_paint(&grid,clip,pool+1,1,RMGUI_DRAW_MODE_ADD,RMGUI_MOTION_EASE_IN_OUT_QUAD,137);
+    for (int y=0;y<grid.height;++y) for (int x=0;x<grid.width;++x)
+        if (grid.pixels[4*(y*grid.width+x)+3])
+            rmgui_draw_pixel_to(target,x,y,pool[1].color);
+    rmgui_particle_paint_to(target,clip,pool+2,1,RMGUI_DRAW_MODE_ADD,RMGUI_MOTION_EASE_IN_OUT_QUAD,137);
+}
+
+static void effect_particle_controls(rmgui_native_t *native)
+{
+    const char *names[]={"particle-native-binary-grid-no-aa","particle-native-wrong-count",
+        "particle-native-missing-particle","particle-native-wrong-blend-over-instead-of-add"};
+    for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque) {
+        effect_custom_begin(NATIVE_PARTICLES,scale,opaque,0);
+        effect_custom_reference(effect_particle_paint,fixture_clip(&effect_fixture,-1),0);
+        rmgui_particle_t pool[3];
+        effect_particle_pool(pool); effect_particle_band(pool,3,137);
+        effect_custom_frame(native,effect_particle_paint,-1);
+        CHECK(effect_stats.instances==3);
+        effect_result("particle-streak-aa-strict-rect-dot-additive-overlap",0);
+        for (int fault=EFFECT_PARTICLE_NO_AA;fault<=EFFECT_PARTICLE_WRONG_BLEND;++fault) {
+            effect_custom_frame(native,effect_particle_paint,fault);
+            if (fault==EFFECT_PARTICLE_WRONG_COUNT || fault==EFFECT_PARTICLE_MISSING)
+                CHECK(effect_stats.instances==2);
+            if (fault==EFFECT_PARTICLE_NO_AA) {
+                native_report report;
+                CHECK(!effect_compare(&report) && report.failed_metric &&
+                    strcmp(report.failed_metric,"fractional_pixels")==0);
+            }
+            effect_result(names[fault-EFFECT_PARTICLE_NO_AA],1);
+        }
+    }
+}
+
+static int effect_particle_inventory_components;
+
+static void effect_particle_rect_dot_paint(rmgui_target_t *target,int fault)
+{
+    (void)fault;
+    rmgui_particle_t pool[3];
+    effect_particle_pool(pool);
+    if (effect_particle_inventory_components) {
+        int s=effect_fixture.scale;
+        for (int i=0;i<3;++i) {
+            pool[i].x_q16=(23+7*i)*s*Q; pool[i].y_q16=(21+6*i)*s*Q;
+            pool[i].vx_q16=73*s*Q; pool[i].vy_q16=37*s*Q;
+            pool[i].age_ms=100; pool[i].life_ms=900;
+            pool[i].w=(uint8_t)(7*s); pool[i].h=(uint8_t)(5*s);
+            pool[i].color=(rmgui_color_t){239,61,173,(uint8_t)(effect_standalone ? 255 : 181)};
+        }
+    }
+    pool[1].life_ms=0;
+    rmgui_particle_paint_to(target,fixture_clip(&effect_fixture,-1),pool,3,RMGUI_DRAW_MODE_ADD,
+        RMGUI_MOTION_EASE_IN_OUT_QUAD,137);
+}
+
+static void effect_particle_components(rmgui_native_t *native)
+{
+    for (effect_particle_inventory_components=0;effect_particle_inventory_components<=1;
+        ++effect_particle_inventory_components)
+        for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
+            for (int variant=0;variant<(effect_particle_inventory_components ? 3 : 1);++variant) {
+                effect_custom_begin(NATIVE_PARTICLES,scale,opaque,variant);
+                effect_custom_reference(effect_particle_rect_dot_paint,fixture_clip(&effect_fixture,-1),0);
+                effect_custom_frame(native,effect_particle_rect_dot_paint,-1);
+                CHECK(effect_stats.instances==2);
+                native_report report;
+                CHECK(effect_compare(&report) && report.edge_pixels==0 && report.legacy_edge_pixels==0);
+                effect_result(effect_particle_inventory_components ? "inventory-rect-dot-only-strict-relief" :
+                    "overlapping-rect-dot-only-strict-relief",0);
+            }
+}
+
+static void effect_cropped_child_paint(rmgui_target_t *parent,int fault)
+{
+    (void)fault;
+    rmgui_fb_t fb={64,56,effect_child_pixels[0]};
+    memset(fb.pixels,0,64u*56u*4u);
+    rmgui_target_t child=parent->kind==RMGUI_TARGET_CPU ? rmgui_target_cpu(&fb) :
+        record_begin(&effect_child,64,56);
+    rmgui_fb_fill_rect_to(&child,(rmgui_rect_t){0,0,64,56},(rmgui_color_t){17,251,31,255});
+    rmgui_fb_fill_rect_to(&child,(rmgui_rect_t){0,0,32,28},(rmgui_color_t){211,37,151,255});
+    rmgui_layer_transform_t transform=RMGUI_LAYER_IDENTITY;
+    transform.filter=RMGUI_LAYER_FILTER_BILINEAR;
+    transform.offset_x_q16=Q/4; transform.offset_y_q16=Q/4;
+    CHECK(rmgui_layer_composite_to(parent,&child,(rmgui_rect_t){16,13,32,28},
+        fixture_clip(&effect_fixture,-1),&transform,NULL)==0);
+}
+
+static void effect_cropped_children(rmgui_native_t *native)
+{
+    for (int opaque=0;opaque<=1;++opaque) {
+        effect_custom_begin(NATIVE_LAYER,1,opaque,0);
+        effect_custom_reference(effect_cropped_child_paint,fixture_clip(&effect_fixture,-1),0);
+        effect_custom_frame(native,effect_cropped_child_paint,-1);
+        CHECK(effect_stats.layers_rendered==1 && effect_stats.root_copies==0 && effect_stats.readbacks==0);
+        effect_result("child-larger-than-declared-layer-source-crop",0);
+    }
 }
 
 static void effect_child_composite(rmgui_target_t *parent,int fault)
@@ -479,6 +631,7 @@ static void effect_blur_budget(void)
         CHECK(effect_frame_passes<=5+(size_t)effect_blur_child);
     } else {
         size_t levels=effect_sigma<=4 ? 0 : effect_sigma<=12 ? 1 : 2;
+        while (effect_sigma/(double)(1u<<levels)>4) ++levels;
         double working_sigma=effect_sigma/(double)(1u<<levels);
         double ratio=working_sigma/(8.0/3.0);
         size_t stages=(size_t)ceil(ratio*ratio);
@@ -495,7 +648,7 @@ static void effect_blur_budget(void)
 
 static void effect_blurs(rmgui_native_t *native)
 {
-    const float sigmas[]={0,2,4,6,14};
+    const float sigmas[]={0,2,4,6,14,20};
     const native_class ops[]={NATIVE_IMAGE_BLUR,NATIVE_BACKDROP_BLUR};
     for (size_t op=0;op<2;++op) for (size_t sigma=0;sigma<sizeof sigmas/sizeof sigmas[0];++sigma)
         for (int scale=1;scale<=2;++scale) for (int opaque=0;opaque<=1;++opaque)
@@ -618,51 +771,53 @@ static void effect_thin_source(int impulse)
     rmgui_fb_fill_rect_to(&target,ink,(rmgui_color_t){255,255,255,255});
 }
 
-/* Reproduce the nonadjacent three-tap groups collapsed into one bilinear fetch. */
-static void effect_grouped_kernel(void)
+/* Four bilinear fetches collapse nonadjacent groups; radius-eight uses true pairs. */
+static void effect_grouped_kernel(int undersupport)
 {
     native_fixture *f=&effect_fixture;
     rmgui_rect_t roi=effect_blur_roi();
-    double gaussian_weights[13],weights[25]={0},temporary[PIXELS];
+    int radius=undersupport ? 8 : (int)ceil(3*(double)effect_sigma);
+    int group=undersupport ? 2 : (radius+3)/4;
+    double gaussian_weights[61],weights[121]={0},temporary[PIXELS];
     double normalization=1;
     gaussian_weights[0]=1;
-    for (int k=1;k<=12;++k) {
-        gaussian_weights[k]=exp(-(double)(k*k)/32.0);
+    for (int k=1;k<=radius;++k) {
+        gaussian_weights[k]=exp(-(double)(k*k)/(2*(double)effect_sigma*effect_sigma));
         normalization+=2*gaussian_weights[k];
     }
-    weights[12]=1/normalization;
-    for (int first=1;first<=10;first+=3) {
+    weights[radius]=1/normalization;
+    for (int first=1;first<=radius;first+=group) {
         double mass=0,moment=0;
-        for (int k=first;k<first+3;++k) {
+        for (int k=first;k<first+group && k<=radius;++k) {
             mass+=gaussian_weights[k]; moment+=k*gaussian_weights[k];
         }
         double offset=moment/mass;
         int lower=(int)floor(offset);
         double fraction=offset-lower;
         for (int sign=-1;sign<=1;sign+=2) {
-            weights[12+sign*lower]+=mass*(1-fraction)/normalization;
-            weights[12+sign*(lower+1)]+=mass*fraction/normalization;
+            weights[radius+sign*lower]+=mass*(1-fraction)/normalization;
+            if (lower<radius) weights[radius+sign*(lower+1)]+=mass*fraction/normalization;
         }
     }
     int width=f->reference.width,height=f->reference.height;
     memset(effect_wrong_kernel_pixels,0,sizeof effect_wrong_kernel_pixels);
     for (int y=roi.y;y<roi.y+roi.h;++y) for (int x=roi.x;x<roi.x+roi.w;++x) {
         double alpha=0;
-        for (int k=-12;k<=12;++k) {
+        for (int k=-radius;k<=radius;++k) {
             int sx=x+k;
             if (sx<roi.x) sx=roi.x;
             if (sx>=roi.x+roi.w) sx=roi.x+roi.w-1;
-            alpha+=weights[k+12]*effect_source_pixels[4*(y*width+sx)+3];
+            alpha+=weights[k+radius]*effect_source_pixels[4*(y*width+sx)+3];
         }
         temporary[y*width+x]=alpha;
     }
     for (int y=roi.y;y<roi.y+roi.h;++y) for (int x=roi.x;x<roi.x+roi.w;++x) {
         double alpha=0;
-        for (int k=-12;k<=12;++k) {
+        for (int k=-radius;k<=radius;++k) {
             int sy=y+k;
             if (sy<roi.y) sy=roi.y;
             if (sy>=roi.y+roi.h) sy=roi.y+roi.h-1;
-            alpha+=weights[k+12]*temporary[sy*width+x];
+            alpha+=weights[k+radius]*temporary[sy*width+x];
         }
         uint8_t *p=effect_wrong_kernel_pixels+4*(y*width+x);
         p[3]=rounded_byte(alpha);
@@ -681,22 +836,58 @@ static void effect_wrong_kernel_paint(rmgui_target_t *target,int fault)
 
 static void effect_thin_blurs(rmgui_native_t *native)
 {
-    effect_sigma=4;
-    for (int impulse=0;impulse<=1;++impulse) for (int scale=1;scale<=2;++scale)
-        for (int opaque=0;opaque<=1;++opaque) for (int variant=0;variant<3;++variant) {
-            effect_custom_begin(NATIVE_IMAGE_BLUR,scale,opaque,variant);
-            effect_thin_source(impulse);
-            effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
-            effect_custom_frame(native,effect_blur_paint,-1); effect_blur_budget();
-            effect_result(impulse ? "sigma4-single-pixel-impulse" : "sigma4-one-pixel-stripe",0);
+    const float sigmas[]={4,20};
+    for (size_t sigma=0;sigma<2;++sigma) {
+        effect_sigma=sigmas[sigma];
+        for (int impulse=0;impulse<=1;++impulse) for (int scale=1;scale<=2;++scale)
+            for (int opaque=0;opaque<=1;++opaque) for (int variant=0;variant<3;++variant) {
+                effect_custom_begin(NATIVE_IMAGE_BLUR,scale,opaque,variant);
+                effect_thin_source(impulse);
+                effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
+                effect_custom_frame(native,effect_blur_paint,-1); effect_blur_budget();
+                effect_result(impulse ? sigma ? "sigma20-single-pixel-impulse" : "sigma4-single-pixel-impulse" :
+                    sigma ? "sigma20-one-pixel-stripe" : "sigma4-one-pixel-stripe",0);
+            }
+        effect_custom_begin(NATIVE_IMAGE_BLUR,1,0,0); effect_thin_source(0);
+        effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
+        for (int control=0;control<3;++control) {
+            if (control<2) {
+                effect_grouped_kernel(control==1);
+                effect_custom_frame(native,effect_wrong_kernel_paint,-1);
+            } else effect_custom_frame(native,effect_blur_paint,NATIVE_OMIT_APRON);
+            native_report report;
+            CHECK(!effect_compare(&report) && report.omitted_support>0);
+            printf("MEASURED native-effects sigma=%.0f control=%s omitted_support=%.9g\n",
+                effect_sigma,control==0 ? "old-nonadjacent-grouped-kernel" :
+                control==1 ? "single-fullres-radius8-ninefetch-undersupport" : "omitted-halo-apron",
+                report.omitted_support);
+            effect_result(control==0 ? "nonadjacent-grouped-kernel-omits-support" :
+                control==1 ? "single-fullres-radius8-ninefetch-undersupport" : "thin-source-omitted-halo-apron",1);
         }
-    effect_custom_begin(NATIVE_IMAGE_BLUR,1,0,0); effect_thin_source(0);
-    effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
-    effect_grouped_kernel();
-    effect_custom_frame(native,effect_wrong_kernel_paint,-1);
-    native_report report;
-    CHECK(!effect_compare(&report) && report.omitted_support>0);
-    effect_result("single-stage-nonadjacent-grouped-kernel-omits-support",1);
+    }
+    effect_sigma=4;
+    for (int opaque=0;opaque<=1;++opaque) {
+        effect_custom_begin(NATIVE_IMAGE_BLUR,1,opaque,0); effect_thin_source(0);
+        effect_custom_reference(effect_blur_paint,effect_blur_roi(),0);
+        size_t quantized=0;
+        memset(effect_wrong_kernel_pixels,0,sizeof effect_wrong_kernel_pixels);
+        for (int i=0;i<effect_fixture.reference.width*effect_fixture.reference.height;++i) {
+            uint8_t alpha=effect_fixture.coverage[i];
+            if (alpha==1) { alpha=0; ++quantized; }
+            uint8_t *p=effect_wrong_kernel_pixels+4*i;
+            p[3]=alpha;
+            if (alpha) p[0]=p[1]=p[2]=255;
+        }
+        CHECK(quantized>0);
+        effect_wrong_kernel=(rmgui_fb_t){effect_fixture.reference.width,
+            effect_fixture.reference.height,effect_wrong_kernel_pixels};
+        effect_custom_frame(native,effect_wrong_kernel_paint,-1);
+        native_report report;
+        CHECK(effect_compare(&report) && report.omitted_support==0);
+        printf("MEASURED native-effects sigma=4 control=positive-one-lsb-quantization alpha1_to_zero=%zu omitted_support=%.9g\n",
+            quantized,report.omitted_support);
+        effect_result("one-lsb-alpha1-rounding-to-zero-preserves-declared-support",0);
+    }
 }
 
 static int effect_shape_mode;
@@ -716,7 +907,8 @@ static void effect_sigma_zero_shape_paint(rmgui_target_t *target,int fault)
     if (effect_shape_mode==1) desc.shape=&effect_empty_shape;
     if (effect_shape_mode==2) desc.shape_rect.w=0;
     if (effect_fixture.op==NATIVE_BACKDROP_BLUR) {
-        rmgui_fb_fill_rect_to(target,source_rect,(rmgui_color_t){255,255,255,255});
+        if (!effect_no_initial)
+            rmgui_fb_fill_rect_to(target,source_rect,(rmgui_color_t){255,255,255,255});
         CHECK(rmgui_backdrop_blur_to(target,&desc,effect_cpu_scratch,sizeof effect_cpu_scratch)==0);
     } else {
         rmgui_composite_source_t input={.kind=RMGUI_COMPOSITE_IMAGE,.value.image=&effect_source};
@@ -748,6 +940,18 @@ static void effect_sigma_zero_shapes(rmgui_native_t *native)
             effect_result(effect_shape_mode==0 ? "sigma0-shape-two-texels-over-three-pixels" :
                 effect_shape_mode==1 ? "sigma0-empty-shape-no-op" : "sigma0-empty-shape-rect-no-op",0);
         }
+    effect_no_initial=1;
+    for (effect_shape_mode=1;effect_shape_mode<=2;++effect_shape_mode) {
+        effect_custom_begin(NATIVE_BACKDROP_BLUR,1,1,0);
+        memset(effect_fixture.initial,0,sizeof effect_fixture.initial);
+        effect_custom_reference(effect_sigma_zero_shape_paint,(rmgui_rect_t){0,0,64,56},1);
+        effect_custom_frame(native,effect_sigma_zero_shape_paint,-1);
+        CHECK(effect_stats.root_copies==0 && effect_stats.capture_copies==0 && effect_stats.readbacks==0);
+        CHECK(effect_stats.instances==0 && effect_stats.runs==0 && effect_stats.blur_working_pixels==0);
+        effect_result(effect_shape_mode==1 ? "empty-shaped-backdrop-no-initial-required-no-op" :
+            "empty-shape-rect-backdrop-no-initial-required-no-op",0);
+    }
+    effect_no_initial=0;
 }
 
 static void effect_outside_damage_paint(rmgui_target_t *target,int fault)
@@ -1062,6 +1266,7 @@ int main(void)
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     size_t draws_before=traced_draws,passes_before=traced_passes;
     effect_inventory(native); effect_isolation(native); effect_blurs(native);
+    effect_particle_controls(native); effect_particle_components(native); effect_cropped_children(native);
     effect_captures(native); effect_external_minification(native);
     effect_exact_blur_refusals(&desc.storage);
     effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);
@@ -1069,7 +1274,7 @@ int main(void)
     effect_large_shadows(native);
     effect_frame_precision(native);
     effect_affine_layers(native);
-    CHECK(effect_cases==430 && effect_controls==5 && effect_frames==857);
+    CHECK(effect_cases==504 && effect_controls==26 && effect_frames==1047);
     rmgui_native_release(native);
     glDeleteFramebuffers(1,&effect_readback_fbo);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
