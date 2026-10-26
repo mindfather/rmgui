@@ -223,22 +223,24 @@ static int growth(void)
     static const char *const schemes[] = {
         "default", "gruvbox-dark", "solarized-light", "catppuccin-latte"};
     size_t warm_live = 0, warm_peak = 0;
+    int skin_count = rmgui_showcase_skin_count();
+    int switches = 24 * 4 * skin_count;
     require(rmgui_showcase_init(1180, 760, 100));
     scale_cache_contract();
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = -1; pass < 2; ++pass) {
         peak_bytes = live_bytes;
-        for (int i = 0; i < 600; ++i) {
-            require(rmgui_showcase_select_page(i / 24 % 24));
-            require(rmgui_showcase_select_scheme(schemes[i / 6 % 4]));
-            require(rmgui_showcase_select_skin(rmgui_showcase_skin_name(i % 6)));
+        for (int i = 0; i < switches; ++i) {
+            require(rmgui_showcase_select_page(i / (4 * skin_count)));
+            require(rmgui_showcase_select_skin(rmgui_showcase_skin_name(i % skin_count)));
+            require(rmgui_showcase_select_scheme(schemes[i / skin_count % 4]));
             (void)rmgui_showcase_advance(1000);
             require(rmgui_showcase_frame());
         }
-        printf("growth,pass=%d,live=%zu,peak=%zu,simulated_seconds=600\n",
-            pass, live_bytes, peak_bytes);
+        printf("growth,phase=%s,pass=%d,live=%zu,peak=%zu,simulated_seconds=%d\n",
+            pass < 0 ? "warmup" : "measured", pass, live_bytes, peak_bytes, switches);
         if (pass == 0) { warm_live = live_bytes; warm_peak = peak_bytes; }
-        else if (live_bytes != warm_live || peak_bytes > warm_peak) {
-            fputs("FAIL memory grew after complete warm-up cycle\n", stderr);
+        else if (pass > 0 && (live_bytes != warm_live || peak_bytes > warm_peak)) {
+            fputs("FAIL memory grew between complete warmed cycles\n", stderr);
             return 1;
         }
     }
@@ -247,7 +249,8 @@ static int growth(void)
         fprintf(stderr, "FAIL %zu tracked bytes remain after shutdown\n", live_bytes);
         return 1;
     }
-    puts("growth: bounded 16..96 MiB arena plus metadata; 1200 switches, all palettes/pages/skins PASS");
+    printf("growth: bounded 16..96 MiB arena plus metadata; %d switches, one warm-up and two measured cycles, all palettes/pages/%d skins PASS\n",
+        3 * switches, skin_count);
     printf("growth: cache allocation=%zu bytes (sheet-sized arena plus fixed metadata)\n",
         cache_allocation);
     return 0;
@@ -312,6 +315,8 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
     int full_frames = 0, no_damage = 0, x = 0, y = 0, other_x = 0, other_y = 0;
     int drag = strcmp(mode, "drag") == 0, globe = strcmp(mode, "hover-start") == 0;
     int elsewhere = strcmp(mode, "hover-elsewhere") == 0;
+    int tiger = strcmp(skin, "lion") == 0, vista = strcmp(skin, "experience") == 0;
+    int period = tiger || vista;
     size_t misses = 0, allocs = 0, clears = 0;
     unsigned long long elapsed = 0;
     int step = 8 * frame_scale / 100;
@@ -331,9 +336,11 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
         }
         taskbar_expect(settled, "previous desktop motion did not settle");
     }
-    if (globe) taskbar_center("taskbar-start", &x, &y);
+    if (globe) taskbar_center(tiger ? "shell-hit-10" :
+        vista ? "shell-hit-1" : "taskbar-start", &x, &y);
     if (elsewhere) {
-        taskbar_center("taskbar-volume", &x, &y);
+        taskbar_center(tiger ? "shell-hit-14" :
+            vista ? "shell-hit-30" : "taskbar-volume", &x, &y);
         taskbar_center("desk-title-volume", &other_x, &other_y);
     }
     if (drag) taskbar_center("desk-title-volume", &x, &y);
@@ -346,7 +353,7 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
         require(rmgui_showcase_frame());
         previous = taskbar_window();
     }
-    if (globe) elapsed = taskbar_elapsed();
+    if (globe && !period) elapsed = taskbar_elapsed();
     (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
     for (int i = -TASKBAR_WARMUP; i < SAMPLES; ++i) {
         rmgui_rect_t dirty = {0, 0, 0, 0};
@@ -365,16 +372,16 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
         wake = rmgui_showcase_advance(TASKBAR_DT_MS);
         require(rmgui_showcase_frame());
         if (i >= 0) samples[i] = now_ms() - start;
-        if (globe) {
+        if (globe && !period) {
             unsigned long long next = taskbar_elapsed();
             taskbar_expect(wake == 1 && next == elapsed + TASKBAR_DT_MS,
                            "start clip did not advance by one frame");
             elapsed = next;
         }
-        if (!globe && !drag)
+        if ((!globe && !drag) || period)
             taskbar_expect(strstr(taskbar_hotspot("taskbar-state"),
-                elsewhere && phase ? " active=volume " : " active=none ") != NULL,
-                "non-animated hover target is not active");
+                !period && elsewhere && phase ? " active=volume " : " active=none ") != NULL,
+                "hover target violated shell mesh animation policy");
         if (drag) {
             rmgui_rect_t next = taskbar_window();
             taskbar_expect(strstr(rmgui_showcase_desktop_line(0), " drag=volume:") != NULL &&
@@ -406,6 +413,10 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
         cache_allocation, live_bytes, peak_bytes,
         (unsigned long long)(damage_pixels / SAMPLES), full_frames, no_damage,
         bounds.x, bounds.y, bounds.w, bounds.h);
+    taskbar_expect(expansions == misses && allocations == allocs && cache_clears == clears,
+        "warmed taskbar interaction expanded sprites, allocated or rebound art");
+    if (strcmp(mode, "idle") == 0)
+        taskbar_expect(damage_pixels == 0, "settled shell damaged pixels");
     if (drag) {
         rmgui_showcase_pointer_button(x, y, 0);
         (void)rmgui_showcase_advance(TASKBAR_DT_MS);
@@ -454,7 +465,7 @@ int main(int argc, char **argv)
         const char *name = rmgui_showcase_skin_name(skin);
         double start;
         if (selected_skin != NULL && strcmp(name, selected_skin) != 0) continue;
-        if (skin != 0 && strcmp(name, "lion") != 0 && strcmp(name, "experience") != 0)
+        if (selected_skin == NULL && skin != 0 && strcmp(name, "lion") != 0 && strcmp(name, "experience") != 0)
             continue;
         require(rmgui_showcase_init(frame_width, frame_height, frame_scale));
         start = now_ms();

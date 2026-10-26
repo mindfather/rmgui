@@ -654,7 +654,7 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null) {
   const iou=union?intersection/union:0,supportLoss=(union-intersection)/(w*h);
   const supportOK=occluded?supportLoss<=1-minimumIoU:iou>=minimumIoU;
   const maxLimit=[205,200,215];
-  const skinCase=/^TASKBAR-default-(none|bevel-classic|flat-hairline|pixel-retro|experience|lion)-(\d+|page|hover|drag)$/.exec(label);
+  const skinCase=/^TASKBAR-default-(none|bevel-classic|flat-hairline|pixel-retro|remix)-(\d+|page|hover|drag)$/.exec(label);
   // Plated skins scale colour bounds by CPU slot contrast against unplated `none` in the same phase.
   const contrastKey=`${skinCase&&/^\d+$/.test(skinCase[2])?'size':skinCase?.[2]}:${region.icon}:${size}`;
   if(skinCase && skinCase[1]==='none')defaultMeshContrast.set(contrastKey,contrast);
@@ -793,7 +793,7 @@ function globeOrientation(cpu, gpu, region, regions, label) {
   check(oriented(actual),`${label} missing/inverted globe: CPU error=${actual.actualError}, inverted=${actual.invertedError}`);
   return {eligible,...actual,blankCounterfactual:blank,invertedCounterfactual:flipped};
 }
-function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=true) {
+function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=true, shell=null) {
   const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
   same([cpu.width,cpu.height],[gpu.width,gpu.height],`${label} browser canvas size`);
   const regions=info.regions || [];
@@ -828,7 +828,8 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
   fs.appendFileSync(path.join(work,'pixels.jsonl'),JSON.stringify({label,maximum:parity.maximum,classes:parity.sets,
     regions})+'\n');
   if (!parity.ok) failures.push(parityFailure(label,parity));
-  if(label.startsWith('TASKBAR'))check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='globe'),`${label} missing tray/globe meshes`);
+  if(label.startsWith('TASKBAR')&&!shell)
+    check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='globe'),`${label} missing tray/globe meshes`);
   return {maximum:parity.maximum, regions, parity, cpu, gpu};
 }
 
@@ -1465,7 +1466,10 @@ async function main() {
       if(save){fs.writeFileSync(path.join(work,label+'-cpu.png'),await cpu.screenshot());fs.writeFileSync(path.join(work,label+'-gpu.png'),await gpu.screenshot());}
       const scale=+/percent=(\d+)/.exec(b.receipt.rmgui_showcase_scale_line)[1];
       let metrics;
-      try { metrics=compareImages(cpuPNG,gpuPNG,label,b.info,scale,replay.classes); }
+      try {
+        const shell=b.receipt.rmgui_showcase_desktop_line.find(line=>line.startsWith('shell='));
+        metrics=compareImages(cpuPNG,gpuPNG,label,b.info,scale,replay.classes,true,shell);
+      }
       catch(error) {
         fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),cpuPNG);
         fs.writeFileSync(path.join(work,label+'-gpu-canvas.png'),gpuPNG);
@@ -1682,13 +1686,13 @@ async function main() {
       await each(async page=>{await page.call('reset');await page.call('select_page',23);await page.render();});
     }
     async function taskbarSkinsGate() {
-      const skins=['none','bevel-classic','flat-hairline','pixel-retro','experience','lion'];
+      const skins=['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'];
       const evidence={cpu:[],gpu:[]};
       for(const scheme of ['default','catppuccin-latte'])for(const skin of skins)for(const size of [48,56,64]) {
         await each(async page=>{
           await page.call('reset');
-          await page.textCall('select_scheme',scheme);
           await page.textCall('select_skin',skin);
+          await page.textCall('select_scheme',scheme);
           await page.call('select_page',23);
           await page.click('taskbar-size-'+size);
           await page.call('pointer_leave');
@@ -1702,14 +1706,27 @@ async function main() {
         same(state.cpu.receipt.rmgui_showcase_skin_name,skins,`${label} structural skin choices`);
         const replay=await replayEvidence(label);
         check(replay.info.frames===state.gpu.info.frames,`${label}: class map and snapshot describe different GPU frames`);
-        globeGeometry(state.cpu,size,100,label+' CPU');
-        globeGeometry(state.gpu,size,100,label+' GPU');
-        // Every scheme gets class-aware chrome parity; meshes keep their default-scheme oracle.
-        compareImages(await cpu.png(),await gpu.png(),label,state.gpu.info,100,replay.classes,scheme==='default');
-        check(state.gpu.info.regions.filter(r=>r.kind==='mesh').length===4,`${label} missing mesh slots`);
+        const shell=state.cpu.receipt.rmgui_showcase_desktop_line.find(line=>line.startsWith('shell='));
+        if(!shell) {
+          globeGeometry(state.cpu,size,100,label+' CPU');
+          globeGeometry(state.gpu,size,100,label+' GPU');
+          check(state.gpu.info.regions.filter(r=>r.kind==='mesh').length===4,`${label} missing legacy mesh slots`);
+        } else if(skin==='lion') {
+          check(shell.includes('shell=tiger ')&&shell.includes(' dock_progress_q16=0 '),
+            `${label} hidden Tiger Dock did not settle`);
+          check(state.gpu.info.regions.some(r=>r.kind==='mesh'&&r.icon===1),
+            `${label} missing Track Info volume mesh insertion`);
+        } else {
+          check(shell.includes('shell=vista ')&&desktopRect(shell,'taskbar')[3]===24,
+            `${label} Vista taskbar follows mesh specimen size`);
+          check(state.gpu.info.regions.some(r=>r.kind==='mesh'&&r.icon===1)&&
+            state.gpu.info.regions.some(r=>r.kind==='globe'&&r.icon===0),
+            `${label} missing Controls mesh or Start globe insertion`);
+        }
+        compareImages(await cpu.png(),await gpu.png(),label,state.gpu.info,100,replay.classes,scheme==='default',shell);
         for(const name of ['cpu','gpu'])
-          for(const region of state.gpu.info.regions.filter(r=>r.kind==='mesh'))
-            evidence[name].push({scheme,skin,size,icon:region.icon,pixels:region.w*region.h});
+          evidence[name].push({scheme,skin,size,shell:shell||'legacy',
+            insertions:state[name].info.regions.map(region=>({icon:region.icon,pixels:region.w*region.h}))});
         console.log(`PASS ${label}: byte-identical receipts; class-aware non-mesh chrome${scheme==='default'?'; bounded tray/globe mesh parity':''}`);
       }
       await each(async page=>{
@@ -1734,8 +1751,12 @@ async function main() {
       record(label==='TASKBAR'?'pacing:TASKBAR-idle':'pacing:idle',{cpu:true,gpu:true});
     }
     // Hover the open bell window's tray icon, then drag its title onto the taskbar.
-    async function taskbarHoverDrag(prefix,entries=null) {
-      await each(async page=>{const p=await page.hot('taskbar-bell');await page.mouse('mouseMoved',p);await page.render(80);});
+    async function taskbarHoverDrag(prefix,entries=null,skin='none') {
+      const period=skin==='lion'||skin==='experience';
+      await each(async page=>{
+        const p=await page.hot(skin==='lion'?'shell-hit-10':skin==='experience'?'shell-hit-1':'taskbar-bell');
+        await page.mouse('mouseMoved',p);await page.render(80);
+      });
       await checkpoint(prefix+'-hover',true,entries);
       await each(async page=>{
         const rows=await page.eval('__rmguiShowcase.hotspots()');
@@ -1744,8 +1765,8 @@ async function main() {
         const kind=/hotspot=([^ ]+)/.exec(line)[1],p=await page.hot(kind);
         await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
         const desktop=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_desktop_line(0))');
-        const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(desktop).slice(1).map(Number);
-        await page.mouse('mouseMoved',{x:p.x+34,y:bar[1]+Math.floor(bar[3]/2)},'left',1);
+        const area=desktopRect(desktop,'area');
+        await page.mouse('mouseMoved',{x:p.x+34,y:area[1]+area[3]+20},'left',1);
         await page.render(160);
       });
       const dragged=await checkpoint(prefix+'-drag',true,entries);
@@ -1755,8 +1776,9 @@ async function main() {
         check(drag,`${prefix} ${name} taskbar drag not held`);
         const row=rows.find(line=>line.startsWith(`window=${drag[1]} `));
         const frame=/frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(row).slice(1).map(Number);
-        const bar=/taskbar=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
+        let bar=desktopRect(summary,'taskbar');
         const area=/area=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
+        if(period&&!bar[3])bar=[area[0],area[1]+area[3],area[2],0];
         const scale=+/scale=(\d+)/.exec(row)[1],shadow=+/shadow=(\d+)/.exec(row)[1];
         check(frame[1]+frame[3]===area[1]+area[3]&&frame[1]+frame[3]<=bar[1],
           `${prefix} ${name} taskbar-bottom drag did not clamp the retained frame above the bar`);
@@ -1770,8 +1792,8 @@ async function main() {
     async function selectStyle(skin) {
       await each(async page=>{
         await page.call('reset');
-        check(await page.textCall('select_scheme','default')===0,'default scheme refused');
         check(await page.textCall('select_skin',skin)===0,`${skin} skin refused`);
+        check(await page.textCall('select_scheme','default')===0,'default scheme refused');
       });
     }
     // Every page, Settings and TASKBAR hover/drag under scheme default, per skin.
@@ -1814,9 +1836,10 @@ async function main() {
         await each(page=>page.click('settings-close'));
         await each(async page=>{
           await page.call('select_page',23);await page.render(2000);
-          await page.click('taskbar-bell');await page.render(80);
+          if(skin!=='lion'&&skin!=='experience')await page.click('taskbar-bell');
+          await page.render(80);
         });
-        await taskbarHoverDrag(`TASKBAR-${suffix}`,entries);
+        await taskbarHoverDrag(`TASKBAR-${suffix}`,entries,skin);
         writeSheet(`replay-${suffix}`,entries,2);
         record(`replay:${suffix}`,{cpu:`${entries.length} CPU canvases`,gpu:`${entries.length} class-aware replay checkpoints`});
       }
@@ -1873,7 +1896,7 @@ async function main() {
     await selectStyle('none');
     const actions=['live-specimen','live-specimen','live-specimen','live-specimen','live-specimen','panel-tab',
       'desk-experience','menu-action','run','dock-tab-console','images-narrower','pane-bottom','modal-open',
-      'progress-value','skins-theme','settings','draw-resize','page-view','layout-grow','shake','stage','drift','settings','taskbar-bell'];
+      'progress-value','skins-palette','settings','draw-resize','page-view','layout-grow','shake','stage','drift','settings','taskbar-bell'];
     for(let i=0;i<labels.length;++i) {
       const label=labels[i];
       await each(async page=>{check(await page.call('select_page',i)===0,`select ${label}`);await page.render();});

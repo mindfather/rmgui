@@ -345,24 +345,31 @@ done
 printf 'settings: busiest tab %s of RMGUI_LAYOUT_MAX_NODES=%s nodes; every tab row reached by wheel and Tab at the minimum frame\n' \
     "$settings_busiest" "$NODE_CAP"
 
-# The visible Skin menu is the same six-entry contract under every palette
-# and global treatment; a clipped/offscreen option is not declaration coverage.
-for skin in none bevel-classic flat-hairline pixel-retro experience lion; do
+# The visible Skin menu follows the descriptor table used by skin_count.
+# Clipped/offscreen options are not declaration coverage.
+skin_names=$(awk '
+    /const showcase_skin_descriptor_t SHOWCASE_SKINS\[\]/ { names = 1; next }
+    names && /^};/ { exit }
+    names && match($0, /"[^"]+"/) { print substr($0, RSTART + 1, RLENGTH - 2) }
+' showcase/rmgui_showcase_skins.c)
+skin_count=$(printf '%s\n' "$skin_names" | wc -l | tr -d ' ')
+[ "$skin_count" -gt 0 ] || fail "settings: empty published skin descriptor inventory"
+for skin in $skin_names; do
     for scheme in default gruvbox-dark solarized-light catppuccin-latte; do
-        show settings-skin-menu --page 0 --scheme "$scheme" --skin "$skin" \
+        show settings-skin-menu --page 0 --skin "$skin" --scheme "$scheme" \
             --click settings --click interface-tab --click skin --leave --receipt ||
             fail "settings: $skin/$scheme Skin menu did not open"
         f=$out/settings-skin-menu.txt
         count=$(grep -c '^rmgui-showcase: HOT hotspot=skin-option ' "$f" || true)
-        [ "$count" = 6 ] ||
-            fail "settings: $skin/$scheme Skin menu publishes $count options, expected6"
-        awk -v labels="none bevel-classic flat-hairline pixel-retro experience lion" '
-            BEGIN { split(labels, expected, " ") }
+        [ "$count" = "$skin_count" ] ||
+            fail "settings: $skin/$scheme Skin menu publishes $count options, expected$skin_count"
+        awk -v labels="$skin_names" '
+            BEGIN { expected_count = split(labels, expected, /[ \t\n]+/) }
             /^rmgui-showcase: HOT hotspot=skin-option / {
                 label = $0; sub(/^.* label="/, "", label); sub(/".*$/, "", label)
                 if (label != expected[++seen]) bad = 1
             }
-            END { exit bad || seen != 6 ? 1 : 0 }
+            END { exit bad || seen != expected_count ? 1 : 0 }
         ' "$f" || fail "settings: $skin/$scheme Skin labels are missing, reordered or obsolete"
         text_boxed "$f" && settings_inside "$f" ||
             fail "settings: $skin/$scheme menu clips text or escapes Settings"

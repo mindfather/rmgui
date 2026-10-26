@@ -1208,7 +1208,32 @@ skin_geometry() {
 skin_raster() {
     dd if="$1" of="$2" bs=4 count="$skin_pixel_count" 2>/dev/null
 }
-global_skins='bevel-classic flat-hairline pixel-retro experience lion'
+# Match the generation in the source record instead of masking status pixels.
+# Reapplying a scheme installs one generation without changing its roles.
+skin_generation_of() {
+    awk -v n="$2" '
+        /^rmgui-showcase: target=/ && ++r == n {
+            for (i = 1; i <= NF; ++i)
+                if ($i ~ /^style-generation=/) { sub(/^style-generation=/, "", $i); print $i; exit }
+        }' "$1"
+}
+skin_none_raster_equal() {
+    skin_actual=$1
+    skin_generation=$(skin_generation_of "$2" "$3")
+    case "$skin_generation" in ''|*[!0-9]*) return 1;; esac
+    [ "$skin_generation" -gt 1 ] && [ "$skin_generation" -le 64 ] || return 1
+    set -- --page "$skin_page" --skin none
+    skin_step=1
+    while [ "$skin_step" -lt "$skin_generation" ]; do
+        set -- "$@" --scheme gruvbox-dark
+        skin_step=$((skin_step + 1))
+    done
+    show x-global-skin-none-generation "$@" --leave --advance 2000 --receipt \
+        --sheet "$out/global-skin-none-generation.raw" || return 1
+    [ "$(skin_generation_of "$out/x-global-skin-none-generation.txt" 1)" = "$skin_generation" ] &&
+        cmp -s "$out/global-skin-none-generation.raw" "$skin_actual"
+}
+global_skins='bevel-classic flat-hairline pixel-retro experience lion remix'
 skin_page=$(page_of BUTTON)
 show x-global-skin-none --page "$skin_page" --scheme gruvbox-dark --skin none \
     --leave --advance 2000 --receipt --sheet "$out/global-skin-none.raw" ||
@@ -1230,11 +1255,11 @@ for skin in $global_skins; do
     f=$out/x-global-skin-$skin.txt
     show "x-global-skin-$skin" --page "$skin_page" \
         --skin "$skin" --scheme gruvbox-dark --leave --advance 2000 --receipt --sheet "$out/global-skin-a.raw" \
-        --skin none --receipt --sheet "$out/global-skin-b.raw" \
+        --skin none --scheme gruvbox-dark --receipt --sheet "$out/global-skin-b.raw" \
         --skin "$skin" --scheme gruvbox-dark --receipt --sheet "$out/global-skin-c.raw" \
         --export --export-text "$out/global-skin-$skin.kdl" \
         --style "$out/global-skin-$skin.kdl" --receipt --sheet "$out/global-skin-d.raw" \
-        --reset --receipt --sheet "$out/global-skin-e.raw" ||
+        --reset --scheme gruvbox-dark --receipt --sheet "$out/global-skin-e.raw" ||
         fail "global skins: $skin selection, export/import or RESET did not run"
     for n in 1 3; do
         receipt_has "$f" "$n" \
@@ -1264,8 +1289,9 @@ for skin in $global_skins; do
     cmp -s "$out/global-skin-none.pixels" "$out/global-skin-b.pixels" &&
         cmp -s "$out/global-skin-none.pixels" "$out/global-skin-e.pixels" ||
         fail "global skins: none/RESET did not restore the exact unskinned pixels after $skin"
-    cmp -s "$out/global-skin-none.raw" "$out/global-skin-b.raw" ||
-        fail "global skins: choosing none after $skin changed the full original raster"
+    skin_none_raster_equal "$out/global-skin-b.raw" "$f" 2 &&
+        skin_none_raster_equal "$out/global-skin-e.raw" "$f" 5 ||
+        fail "global skins: none/RESET after $skin changed the full generation-matched original raster"
     cmp -s "$out/global-skin-a.pixels" "$out/global-skin-d.pixels" ||
         fail "global skins: $skin export/import changed pixels instead of rebinding the retained sheet"
     cp "$out/global-skin-a.pixels" "$out/global-skin-$skin.pixels"
@@ -1338,8 +1364,9 @@ for skin in $global_skins; do
             fail "global skins: $skin/$scheme fresh import did not reproduce pixels"
     done
 
-    # Compare both closed page geometry and open Settings INTERFACE geometry
-    # across every page, including LAYOUT and TASKBAR.
+    # Closed period pages retain geometry across none/skin round trips. An open
+    # Settings frame can grow to a different chrome minimum, so its period
+    # geometry is invariant under same-skin selection, not an unskinned detour.
     page=0
     while [ "$page" -lt "$pages" ]; do
         case "$skin" in
@@ -1347,7 +1374,7 @@ for skin in $global_skins; do
             show x-global-skin-geometry --page "$page" --skin "$skin" --receipt \
                 --skin none --skin "$skin" --receipt \
                 --click settings --click interface-tab --leave --receipt \
-                --skin none --skin "$skin" --receipt ;;
+                --skin "$skin" --receipt ;;
         *)
             show x-global-skin-geometry --page "$page" --receipt --skin "$skin" --receipt \
                 --skin none --click settings --click interface-tab --leave --receipt \
@@ -1387,11 +1414,12 @@ for left in $global_skins; do
     done
 done
 
-# Real pointer selection of every option, including the return to none. Leave
-# the pointer and let motion settle before comparing the same open window.
+# Prefit the modeless frame to the wider period chrome before the reference.
+# Return to the original explicit scheme, then compare exact open-window pixels.
 f=$out/x-global-skin-choice.txt
 set -- --page "$skin_page" --scheme gruvbox-dark --click settings \
-    --click interface-tab --click skin --click skin-option:0 --leave --advance 2000 \
+    --click interface-tab --skin experience --scheme gruvbox-dark --skin none \
+    --scheme gruvbox-dark --click skin --click skin-option:0 --leave --advance 2000 \
     --receipt --sheet "$out/global-skin-a.raw"
 n=1
 for skin in $global_skins; do
@@ -1399,7 +1427,7 @@ for skin in $global_skins; do
         --scheme gruvbox-dark
     n=$((n + 1))
 done
-set -- "$@" --click skin --click skin-option:0 --leave --advance 2000 --receipt \
+set -- "$@" --click skin --click skin-option:0 --scheme gruvbox-dark --leave --advance 2000 --receipt \
     --sheet "$out/global-skin-b.raw"
 show x-global-skin-choice "$@" || fail "global skins: Settings pointer choice did not run"
 n=2
@@ -1464,12 +1492,10 @@ for skin in lion experience; do
                 if (index($i, key "=") == 1) return substr($i, length(key) + 2)
             return ""
         }
-        function caption(frame, close, tiger, f, c) {
-            split(frame, f, ","); split(close, c, ",")
-            return tiger ? c[1] == f[1] + 7 && c[2] == f[2] + 5 &&
-                c[3] == 14 && c[4] == 14 :
-                c[1] == f[1] + f[3] - 6 - 42 && c[2] == f[2] &&
-                c[3] == 42 && c[4] == 18
+        function caption(frame, close_rect, tiger, f, c) {
+            split(frame, f, ","); split(close_rect, c, ",")
+            if (tiger) return c[1] == f[1] + 7 && c[2] == f[2] + 5 && c[3] == 14 && c[4] == 14
+            return c[1] == f[1] + f[3] - 6 - 42 && c[2] == f[2] && c[3] == 42 && c[4] == 18
         }
         /^rmgui-showcase: target=/ { ++r }
         $2 == "DESK" && ((r == 1 && value("window") == "notes") ||
@@ -1480,10 +1506,10 @@ for skin in lion experience; do
         }
         r == 3 && $2 == "SETTINGS" { settings = value("frame") }
         r == 3 && $2 == "HOT" && value("hotspot") == "settings-close" {
-            close = value("rect"); ++settings_seen
+            close_rect = value("rect"); ++settings_seen
         }
         END { exit bad || seen != 2 || settings_seen != 1 ||
-            !caption(settings, close, skin == "lion") ? 1 : 0 }
+            !caption(settings, close_rect, skin == "lion") ? 1 : 0 }
     ' "$out/x-caption-isolation-$skin.txt" ||
         fail "caption isolation: $skin used stale demo or square caption geometry"
 done

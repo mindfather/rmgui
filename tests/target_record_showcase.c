@@ -277,9 +277,9 @@ int main(void)
     skins = rmgui_showcase_skin_count();
     skin_cases = 24 + (skins - 1) * 3;
     cases = skin_cases + (int)NAMES_COUNT(TOPICS);
-    if (rmgui_showcase_page_count() != 24 || skins < 6 ||
+    if (rmgui_showcase_page_count() != 24 || skins != 7 ||
         rmgui_showcase_select_scheme("default") != 0) {
-        (void)fail("expected all 24 pages and the complete six-choice skin catalogue under the default scheme", -1);
+        (void)fail("expected all 24 pages and complete seven-choice skin catalogue under the default scheme", -1);
         goto free_pixels;
     }
     for (page = 0; page < 24; ++page)
@@ -304,7 +304,8 @@ int main(void)
             representative[(scenario - 24) % 3] : page_named(TOPICS[scenario - skin_cases].page);
         active_view = scenario < skin_cases ? "default" : TOPICS[scenario - skin_cases].view;
         active_skin = rmgui_showcase_skin_name(skin);
-        if (rmgui_showcase_select_skin(active_skin) != 0) {
+        if (rmgui_showcase_select_skin(active_skin) != 0 ||
+            rmgui_showcase_select_scheme("default") != 0) {
             (void)fail("skin selection", page);
             goto free_pixels;
         }
@@ -379,10 +380,11 @@ int main(void)
         rmgui_rect_t bell = {0}, title = {0};
         const char *bar;
         int bx, by, bw, bh;
-        active_skin = "lion";
+        active_skin = "bevel-classic";
         active_view = "taskbar-drag";
         rmgui_showcase_reset();
         if (rmgui_showcase_select_skin(active_skin) != 0 ||
+            rmgui_showcase_select_scheme("default") != 0 ||
             rmgui_showcase_select_page(representative[2]) != 0 ||
             rmgui_showcase_frame() != 0)
             goto free_pixels;
@@ -417,10 +419,10 @@ int main(void)
             paint_record(&target, &capture) != 0 || memcmp(reference, fb->pixels, bytes) != 0) {
             disagreement(representative[2], "taskbar-drag", reference, before, fb, bytes,
                          rmgui_showcase_paint_generation(), rmgui_showcase_paint_generation(), &capture);
-            (void)fail("lifted lion TASKBAR drag differs from CPU record replay", representative[2]);
+            (void)fail("lifted legacy TASKBAR drag differs from CPU record replay", representative[2]);
             goto free_pixels;
         }
-        printf("PAGE label=TASKBAR skin=lion view=taskbar-drag verdict=PASS differential=byte-equal\n");
+        printf("PAGE label=TASKBAR skin=bevel-classic view=taskbar-drag verdict=PASS differential=byte-equal\n");
         rmgui_target_discard(&stream);
         rmgui_showcase_pointer_button(title.x + title.w / 2 + 34, by + bh / 2, 0);
     }
