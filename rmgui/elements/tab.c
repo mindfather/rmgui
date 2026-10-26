@@ -440,7 +440,7 @@ void rmgui_tab_paint_segment_to(rmgui_target_t *fb, rmgui_font_t *font,
     states = rs->states;
     if ((states & RMGUI_STYLE_STATE_SELECTED) != 0 &&
         (states & RMGUI_STYLE_STATE_DISABLED) == 0)
-        states = (states & RMGUI_STYLE_STATE_INACTIVE) |
+        states = (states & (RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_FOCUSED)) |
                  RMGUI_STYLE_STATE_SELECTED;
     tab_paint_part_to(fb, font, rs, rect, clip, label, parts[position], states,
         position == RMGUI_TAB_SEGMENT_FIRST ||

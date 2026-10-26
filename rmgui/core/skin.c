@@ -672,27 +672,16 @@ static int skin_tints(const rmgui_skin_t *skin,
     return 1;
 }
 
-static int paint_part_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
-                    rmgui_skin_target_t target, rmgui_skin_part_t part,
-                    rmgui_style_states_t states, rmgui_rect_t dst,
+static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+                    const rmgui_skin_bound_t *bound, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y, int border_only)
 {
-    const rmgui_skin_bound_t *bound;
     const rmgui_skin_t *skin;
     int scale, stops;
     int64_t ratio;
     rmgui_color_t tint, low, face;
     const rmgui_color_t *a = NULL, *b = NULL;
     rmgui_nine_patch_t patch;
-    if (fb == NULL || rs == NULL || rs->skin == NULL ||
-        (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
-        rs->skin->entries == NULL || rs->skin->count == 0 ||
-        target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
-        part < 0 || part >= RMGUI_SKIN_PART_COUNT ||
-        dst.w <= 0 || dst.h <= 0 || clip.w <= 0 || clip.h <= 0)
-        return 0;
-    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
-    if (bound == NULL) return 0;
     skin = bound->declaration;
     if (border_only && skin->mode != RMGUI_SKIN_NINE_PATCH) return 0;
     if (fb->kind == RMGUI_TARGET_CPU && overlaps(fb->destination.cpu, bound->sheet)) return 0;
@@ -731,21 +720,80 @@ static int paint_part_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
         &patch, scale, tint) == 0;
 }
 
+static void focus_perimeter_to(rmgui_target_t *fb,
+    const rmgui_style_resolved_t *rs, const rmgui_skin_bound_t *bound,
+    rmgui_rect_t dst, rmgui_rect_t clip, int origin_x, int origin_y)
+{
+    const rmgui_skin_t *skin = bound->declaration;
+    int64_t scale, cap, left, top, right, bottom;
+    int64_t x = dst.x, y = dst.y, end_x = x + dst.w, end_y = y + dst.h;
+    if (skin->mode != RMGUI_SKIN_NINE_PATCH) return;
+    scale = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
+        skin->tier_percent;
+    if (scale < 1) scale = 1;
+    cap = ((int64_t)rs->scale_percent * 2 + 50) / 100;
+    if (cap < 1) cap = 1;
+    left = ((int64_t)skin->left * scale + 50) / 100;
+    top = ((int64_t)skin->top * scale + 50) / 100;
+    right = ((int64_t)skin->right * scale + 50) / 100;
+    bottom = ((int64_t)skin->bottom * scale + 50) / 100;
+    if (left > cap) left = cap;
+    if (top > cap) top = cap;
+    if (right > cap) right = cap;
+    if (bottom > cap) bottom = cap;
+    if (left + right > dst.w) {
+        left = (int64_t)dst.w * left / (left + right);
+        right = dst.w - left;
+    }
+    if (top + bottom > dst.h) {
+        top = (int64_t)dst.h * top / (top + bottom);
+        bottom = dst.h - top;
+    }
+    int64_t bands[4][4] = {
+        {x, y, end_x, y + top}, {x, end_y - bottom, end_x, end_y},
+        {x, y + top, x + left, end_y - bottom},
+        {end_x - right, y + top, end_x, end_y - bottom}
+    };
+    clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0, fb->width, fb->height});
+    for (int i = 0; i < 4; ++i) {
+        int64_t a = bands[i][0], b = bands[i][1];
+        int64_t c = bands[i][2], d = bands[i][3];
+        if (a < clip.x) a = clip.x;
+        if (b < clip.y) b = clip.y;
+        if (c > (int64_t)clip.x + clip.w) c = (int64_t)clip.x + clip.w;
+        if (d > (int64_t)clip.y + clip.h) d = (int64_t)clip.y + clip.h;
+        if (a >= c || b >= d) continue;
+        (void)paint_bound_to(fb, rs, bound, dst,
+            (rmgui_rect_t){(int)a, (int)b, (int)(c - a), (int)(d - b)},
+            origin_x, origin_y, 1);
+    }
+}
+
 int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y)
 {
+    const rmgui_skin_bound_t *bound, *focus;
     rmgui_style_states_t focus_state;
-    int painted = paint_part_to(fb, rs, target, part, states, dst, clip,
-                                origin_x, origin_y, 0);
+    int painted;
+    if (fb == NULL || rs == NULL || rs->skin == NULL ||
+        (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
+        rs->skin->entries == NULL || rs->skin->count == 0 ||
+        target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
+        part < 0 || part >= RMGUI_SKIN_PART_COUNT ||
+        dst.w <= 0 || dst.h <= 0 || clip.w <= 0 || clip.h <= 0) return 0;
+    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
+    if (bound == NULL) return 0;
+    painted = paint_bound_to(fb, rs, bound, dst, clip, origin_x, origin_y, 0);
     if (!painted || (states & RMGUI_STYLE_STATE_DISABLED) ||
         !(states & RMGUI_STYLE_STATE_SELECTED) ||
         !(states & RMGUI_STYLE_STATE_FOCUSED)) return painted;
     focus_state = (rmgui_style_states_t)(RMGUI_STYLE_STATE_FOCUSED |
                                         (states & RMGUI_STYLE_STATE_INACTIVE));
-    (void)paint_part_to(fb, rs, target, part, focus_state, dst, clip,
-                        origin_x, origin_y, 1);
+    focus = find_part(rs->skin, (unsigned)target, (unsigned)part, focus_state, rs->scale_percent);
+    if (focus != NULL)
+        focus_perimeter_to(fb, rs, focus, dst, clip, origin_x, origin_y);
     return painted;
 }
 

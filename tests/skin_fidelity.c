@@ -5,6 +5,7 @@
 #include <string.h>
 
 static int failures;
+static int reporting;
 static uint32_t digest = 2166136261u;
 static rmgui_font_t font;
 static unsigned char *font_bytes;
@@ -135,6 +136,114 @@ static void labels(void)
             RMGUI_SKIN_PART_FACE, rs.states), rs.text), "transparent center keeps resolved ink");
     }
 }
+static void capsule_focus_caps(void)
+{
+    static const char text[] = "schema 3\nskins {\n"
+        "skin button face selected sheet=art tier=100 { source 0 0 48 22; insets 11 10 11 10; mode nine-patch; }\n"
+        "skin button face focused sheet=art tier=100 { source 48 0 48 22; insets 11 10 11 10; mode nine-patch; }\n}\n";
+    unsigned char pixels[96 * 22 * 4];
+    rmgui_fb_t sheet = {96, 22, pixels};
+    rmgui_skin_image_t image = {"art", &sheet};
+    rmgui_skin_t entries[32]; rmgui_skin_bound_t bound[32];
+    rmgui_skin_set_t set; rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    for (int y = 0; y < 22; ++y) for (int x = 0; x < 96; ++x) {
+        rmgui_color_t color = x < 48 ? accent :
+            (x < 50 || x >= 94 || y < 2 || y >= 20) ? focus : paper;
+        unsigned char *p = pixels + (y * 96 + x) * 4;
+        p[0] = color.r; p[1] = color.g; p[2] = color.b; p[3] = color.a;
+    }
+    if (decode(text, &style, entries, &set) != 0) { ++failures; return; }
+    colors(&style);
+    expect(rmgui_skin_bind(&set, &image, 1, bound, 32, &binding, NULL, 0) == 0,
+        "capsule-cap bind");
+    for (int scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t rect = {5, 5, 56 * scale / 100, 28 * scale / 100};
+        unsigned preserved = 0, ring = 0;
+        expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_BUTTON,
+            RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED, 14, scale, &rs) == 0,
+            "capsule-cap resolve");
+        rmgui_fb_clear(&actual, paper);
+        expect(rmgui_skin_paint(&actual, &rs, RMGUI_SKIN_TARGET_BUTTON,
+            RMGUI_SKIN_PART_FACE, rs.states, rect, all, 0, 0), "capsule-cap paint");
+        for (int y = rect.y; y < rect.y + rect.h; ++y)
+            for (int x = rect.x; x < rect.x + rect.w; ++x) {
+                preserved += same(pixel(&actual, x, y), accent);
+                ring += same(pixel(&actual, x, y), focus);
+            }
+        expect(preserved * 100 >= (unsigned)(rect.w * rect.h) * 75,
+            "wide capsule caps preserve at least 75 percent selected face");
+        if (reporting) printf("capsule-cap scale=%d selected=%u/%u focus=%u\n",
+            scale, preserved, (unsigned)(rect.w * rect.h), ring);
+        expect(ring > 0, "wide capsule caps retain visible authored focus perimeter");
+        hash();
+        {
+            rmgui_draw_command_t commands[8]; rmgui_draw_resource_t resources[4];
+            unsigned char payload[1024];
+            rmgui_draw_stream_t stream = {.commands=commands, .command_capacity=8,
+                .resources=resources, .resource_capacity=4,
+                .payload=payload, .payload_capacity=sizeof payload};
+            rmgui_target_t record = rmgui_target_record(&stream, all.w, all.h);
+            rmgui_skin_cache_t *cache = rmgui_skin_cache_create(131072);
+            rmgui_skin_cache_t *previous;
+            rmgui_fb_clear(&expected, paper);
+            expect(rmgui_skin_paint_to(&record, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, rs.states, rect, all, 0, 0), "capsule-cap record");
+            expect(stream.command_count == 5 &&
+                rmgui_target_finish(&stream) == RMGUI_TARGET_OK &&
+                rmgui_target_submit(&stream, &expected, NULL, 0) == RMGUI_TARGET_OK,
+                "capsule-cap records disjoint bounded perimeter commands");
+            expect(equal(), "wide-cap direct and record/replay byte parity");
+            expect(cache != NULL, "capsule-cap cache setup");
+            previous = rmgui_skin_cache_scope(cache);
+            for (int warm = 0; warm < 2; ++warm) {
+                rmgui_fb_clear(&expected, paper);
+                expect(rmgui_skin_paint(&expected, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                    RMGUI_SKIN_PART_FACE, rs.states, rect, all, 0, 0), "capsule-cap cached paint");
+                expect(equal(), "wide-cap cold/warm cached and uncached byte parity");
+            }
+            (void)rmgui_skin_cache_scope(previous);
+            rmgui_skin_cache_destroy(cache);
+        }
+    }
+}
+
+static void segmented_tab_focus(void)
+{
+    static const char text[] = "schema 3\nskins {\n"
+        "skin tab fill selected sheet=art tier=100 { source 0 0 3 3; insets 1 1 1 1; mode nine-patch; tint accent; }\n"
+        "skin tab fill focused sheet=art tier=100 { source 0 0 3 3; insets 1 1 1 1; mode nine-patch; tint focus; }\n}\n";
+    unsigned char pixels[3 * 3 * 4];
+    rmgui_fb_t sheet = {3, 3, pixels};
+    rmgui_skin_image_t image = {"art", &sheet};
+    rmgui_skin_t entries[32]; rmgui_skin_bound_t bound[32];
+    rmgui_skin_set_t set; rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    memset(pixels, 255, sizeof pixels);
+    if (decode(text, &style, entries, &set) != 0) { ++failures; return; }
+    colors(&style);
+    expect(rmgui_skin_bind(&set, &image, 1, bound, 32, &binding, NULL, 0) == 0,
+        "segmented focused-tab bind");
+    for (int scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t rect = {5, 5, 67 * scale / 100, 18 * scale / 100};
+        rmgui_target_t target = rmgui_target_cpu(&actual);
+        expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_TAB,
+            RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED |
+            RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED, 14, scale, &rs) == 0,
+            "segmented focused-tab resolve");
+        rmgui_fb_clear(&actual, paper);
+        rmgui_tab_paint_segment_to(&target, &font, &rs, rect, all, NULL,
+            RMGUI_TAB_SEGMENT_MIDDLE);
+        expect(same(pixel(&actual, rect.x + rect.w / 2, rect.y), focus),
+            "segmented selected tab preserves focused top perimeter through hover/press");
+        expect(same(pixel(&actual, rect.x + rect.w / 2, rect.y + rect.h / 2), accent),
+            "segmented focused tab retains selected fill");
+        hash();
+    }
+}
+
 static void focus_composition(void)
 {
     static const char text[] = "schema 3\nskins {\n"
@@ -170,7 +279,8 @@ static void focus_composition(void)
         if (!tiny) expect(same(pixel(&actual,rect.x+rect.w/2,rect.y+rect.h/2),accent), "focus overlay preserves selected center");
         expect(rmgui_skin_paint_to(&record,&rs,RMGUI_SKIN_TARGET_BUTTON,RMGUI_SKIN_PART_FACE,
             states,rect,all,0,0), "focus record paints");
-        expect(stream.command_count == 2, "focus composition records base then frame");
+        expect(stream.command_count == (tiny ? 2u : 5u),
+            "focus composition records base then disjoint perimeter bands");
         expect(rmgui_target_finish(&stream) == RMGUI_TARGET_OK &&
             rmgui_target_submit(&stream,&expected,NULL,0) == RMGUI_TARGET_OK, "focus record submit");
         expect(equal(), "focus direct and record/replay byte parity"); hash();
@@ -304,7 +414,8 @@ int main(int argc, char **argv)
 {
     int only_digest = argc == 3 && strcmp(argv[1],"--digest") == 0;
     if ((!only_digest && argc != 2) || setup(argv[argc-1]) != 0) return 2;
-    labels(); focus_composition(); axes();
+    reporting = !only_digest;
+    labels(); focus_composition(); capsule_focus_caps(); segmented_tab_focus(); axes();
     rmgui_fb_free(&actual); rmgui_fb_free(&expected); rmgui_font_fini(&font); free(font_bytes);
     if (failures != 0) return 1;
     if (only_digest) printf("digest=%08lx\n",(unsigned long)digest);
