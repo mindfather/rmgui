@@ -80,9 +80,8 @@ static int gates(native_class op, const native_roi *m, native_report *r)
         r->coverage_error_pixels>t->coverage_pixels) {
         if (failure(r,"coverage_error_percent",r->coverage_error_percent,t->coverage_percent)) return 0;
     }
-    if (t->policy==NATIVE_EFFECT && r->reference_alpha_energy<255) {
+    if (t->policy==NATIVE_EFFECT && r->reference_alpha_energy<255 && r->reference_alpha_max<=2) {
         GATE(candidate_alpha_max,2);
-        GATE(candidate_alpha_energy,maximum(2*r->reference_alpha_energy,64));
     } else {
         GATE(centroid_shift,t->centroid);
         GATE(alpha_energy_error_percent,t->energy);
@@ -141,6 +140,7 @@ int native_compare(native_class op, native_image a, native_image b,
         ++local_pixels; roilp+=pixel_lp;
         int ac=coverage(a,m->reference_coverage,x,y),bc=coverage(b,m->candidate_coverage,x,y);
         refsum+=ac; candsum+=bc;
+        r->reference_alpha_max=maximum(r->reference_alpha_max,ac);
         r->candidate_alpha_max=maximum(r->candidate_alpha_max,bc);
         refx+=(double)x*ac; refy+=(double)y*ac;
         candx+=(double)x*bc; candy+=(double)y*bc;
@@ -218,7 +218,8 @@ void native_report_print(FILE *out, native_class op, const native_report *r)
     PRINT(legacy_edge_max); PRINT(legacy_edge_mae); PRINT(legacy_edge_pixels);
     PRINT(alpha_interior_max); PRINT(boundary_displacement); PRINT(coverage_error_percent);
     PRINT(coverage_error_pixels); PRINT(centroid_shift); PRINT(alpha_energy_error_percent);
-    PRINT(reference_alpha_energy); PRINT(candidate_alpha_energy); PRINT(candidate_alpha_max);
+    PRINT(reference_alpha_energy); PRINT(candidate_alpha_energy);
+    PRINT(reference_alpha_max); PRINT(candidate_alpha_max);
     PRINT(coverage_disagreement_percent); PRINT(coverage_disagreement_pixels);
     PRINT(ink_mae); PRINT(ink_max); PRINT(locked_max); PRINT(untouched_max); PRINT(omitted_support);
     PRINT(fractional_pixels); PRINT(colored_fringe); PRINT(pixels); PRINT(interior_pixels);

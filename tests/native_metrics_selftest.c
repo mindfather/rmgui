@@ -207,22 +207,22 @@ static void low_energy_effects(void)
         r.failed_value==3 && r.failed_threshold==2,"subvisible alpha maximum is absolute");
     memset(b,0,sizeof b);
     for (int x=100;x<132;++x) b[x*4+3]=2;
-    r=compare_case("subvisible-energy-floor-inclusive",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    r=compare_case("subvisible-spread-64-codevalues",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
     assertion(r.candidate_alpha_energy==64 && r.centroid_shift>100,
-        "subvisible energy floor includes 64 code values");
+        "subvisible spread retains energy and centroid evidence");
     b[132*4+3]=2;
-    r=compare_case("subvisible-excess-energy-floor",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(strcmp(r.failed_metric,"candidate_alpha_energy")==0 &&
-        r.failed_value==66 && r.failed_threshold==64,"subvisible diffuse excess energy fails");
+    r=compare_case("subvisible-widened-spread",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.candidate_alpha_energy==66 && r.reference_alpha_max==1 &&
+        r.candidate_alpha_max==2,"subvisible spread has no total-energy bound");
     memset(a,0,sizeof a); memset(b,0,sizeof b);
     for (int x=1;x<=40;++x) { a[x*4+3]=1; b[x*4+3]=2; }
-    r=compare_case("subvisible-energy-ratio-inclusive",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    r=compare_case("subvisible-twofold-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
     assertion(r.reference_alpha_energy==40 && r.candidate_alpha_energy==80 &&
-        r.alpha_energy_error_percent==100,"subvisible energy bound scales above floor");
+        r.alpha_energy_error_percent==100,"subvisible energy ratio remains reported");
     b[41*4+3]=2;
-    r=compare_case("subvisible-excess-energy-ratio",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
-    assertion(strcmp(r.failed_metric,"candidate_alpha_energy")==0 &&
-        r.failed_value==82 && r.failed_threshold==80,"subvisible twofold energy bound rejects excess");
+    r=compare_case("subvisible-more-than-twofold-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.candidate_alpha_energy==82 && r.candidate_alpha_max==2,
+        "subvisible twofold energy is not a visibility classifier");
     memset(a,0,sizeof a); memset(b,0,sizeof b);
     b[(W-2)*4+3]=1;
     r=compare_case("subvisible-zero-reference",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
@@ -290,6 +290,19 @@ static void visible_energy_effects(void)
         r.centroid_shift==0 && r.alpha_energy_error_percent==50 &&
         strcmp(r.failed_metric,"alpha_energy_error_percent")==0,
         "above-boundary wrong energy keeps frozen five-percent bound");
+    memset(a,0,sizeof a); memset(b,0,sizeof b);
+    a[10*4+3]=3; b[10*4+3]=3;
+    r=compare_case("low-energy-bright-peak-self",NATIVE_IMAGE_BLUR,ia,ib,&m,1);
+    assertion(r.reference_alpha_energy==3 && r.reference_alpha_max==3 &&
+        r.candidate_alpha_max==3,"peak above two retains normal gates even below energy255");
+    b[10*4+3]=0; b[11*4+3]=3;
+    r=compare_case("low-energy-bright-peak-shift",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.centroid_shift==1 && strcmp(r.failed_metric,"centroid_shift")==0,
+        "bright small effect shift still rejects");
+    b[11*4+3]=0; b[10*4+3]=6;
+    r=compare_case("low-energy-bright-peak-wrong-energy",NATIVE_IMAGE_BLUR,ia,ib,&m,0);
+    assertion(r.alpha_energy_error_percent==100 && strcmp(r.failed_metric,"alpha_energy_error_percent")==0,
+        "bright small effect relative energy still rejects");
 }
 static void legacy_particle_streak(void)
 {

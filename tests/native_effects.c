@@ -156,7 +156,7 @@ static void effect_result(const char *name, int negative)
         ++effect_failures;
     }
     if (negative) ++effect_controls; else ++effect_cases;
-    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g margin=%.9g omitted_support=%.9g legacy_edge_max=%.9g legacy_edge_mae=%.9g legacy_edge_pixels=%zu centroid=%.9g alpha-energy-error-percent=%.9g reference-alpha-energy=%.9g candidate-alpha-energy=%.9g candidate-alpha-max=%.9g\n",
+    printf("%s native-effects case=%s class=%s scale=%d opaque=%d variant=%d negative=%d metric=%s value=%.9g limit=%.9g margin=%.9g omitted_support=%.9g legacy_edge_max=%.9g legacy_edge_mae=%.9g legacy_edge_pixels=%zu centroid=%.9g alpha-energy-error-percent=%.9g reference-alpha-energy=%.9g candidate-alpha-energy=%.9g reference-alpha-max=%.9g candidate-alpha-max=%.9g\n",
         good ? "PASS" : "FAIL",name,native_tolerances[effect_fixture.op].name,
         effect_fixture.scale,effect_fixture.opaque,effect_fixture.variant,negative,
         report.failed_metric ? report.failed_metric : "none",report.failed_value,report.failed_threshold,
@@ -164,7 +164,7 @@ static void effect_result(const char *name, int negative)
             report.failed_threshold-report.failed_value : report.failed_value-report.failed_threshold,
         report.omitted_support,report.legacy_edge_max,report.legacy_edge_mae,report.legacy_edge_pixels,
         report.centroid_shift,report.alpha_energy_error_percent,report.reference_alpha_energy,
-        report.candidate_alpha_energy,report.candidate_alpha_max);
+        report.candidate_alpha_energy,report.reference_alpha_max,report.candidate_alpha_max);
 }
 
 static void effect_resources(void)

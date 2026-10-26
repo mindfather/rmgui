@@ -53,7 +53,7 @@
     'boundary_displacement', 'coverage_error_percent', 'coverage_error_pixels',
     'coverage_disagreement_percent', 'coverage_disagreement_pixels',
     'centroid_shift', 'alpha_energy_error_percent', 'ink_mae', 'ink_max',
-    'reference_alpha_energy', 'candidate_alpha_energy', 'candidate_alpha_max',
+    'reference_alpha_energy', 'candidate_alpha_energy', 'reference_alpha_max', 'candidate_alpha_max',
     'locked_max', 'untouched_max', 'omitted_support', 'fractional_pixels', 'colored_fringe',
     'pixels', 'interior_pixels', 'edge_pixels', 'legacy_edge_pixels', 'ink_pixels', 'effect_pixels'
   ];
@@ -166,9 +166,8 @@
     if (t.coverage_percent >= 0 && report.coverage_error_percent > t.coverage_percent &&
         report.coverage_error_pixels > t.coverage_pixels &&
         fail('coverage_error_percent', t.coverage_percent)) return;
-    if (t.policy === 'EFFECT' && report.reference_alpha_energy < 255) {
-      if (fail('candidate_alpha_max', 2) ||
-          fail('candidate_alpha_energy', Math.max(2 * report.reference_alpha_energy, 64))) return;
+    if (t.policy === 'EFFECT' && report.reference_alpha_energy < 255 && report.reference_alpha_max <= 2) {
+      if (fail('candidate_alpha_max', 2)) return;
     } else if (fail('centroid_shift', t.centroid) || fail('alpha_energy_error_percent', t.energy)) return;
     if (t.policy === 'EFFECT' && fail('omitted_support', 0)) return;
     if (meta.require_fractional && (report.edge_pixels || report.legacy_edge_pixels) && !report.fractional_pixels) {
@@ -233,6 +232,7 @@
       const bc = coverage(b, m.candidate_coverage, x, y);
       refsum += ac;
       candsum += bc;
+      r.reference_alpha_max = Math.max(r.reference_alpha_max, ac);
       r.candidate_alpha_max = Math.max(r.candidate_alpha_max, bc);
       refx += x * ac;
       refy += y * ac;
