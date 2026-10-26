@@ -52,7 +52,7 @@
 # Eligible full-viewport initial REPLACE streams pair CLEAR and DONTCARE passes;
 # DONTCARE output must byte-match CLEAR. Other streams retain CLEAR only.
 # Outside TestLab, opt in with RMGUI_BENCH_GPU_BATCH_TIMERS=1.
-# gpu-batches.jsonl retains a whole-record raw prefix within 3 MiB and reports
+# gpu-batches.jsonl retains a whole-record raw prefix within 5 MiB and reports
 # omitted frame/batch serialization counts. Query measurement continues.
 # GPU_BATCH_SUMMARY lines retain scene/mode/policy aggregates across samples in
 # bench.log even after raw serialization stops. Group tuples are GPU ns/draws/

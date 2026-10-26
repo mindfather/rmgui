@@ -13,6 +13,7 @@
 #define SOKOL_TRACE_HOOKS
 #include "gpu_replay_internal.h"
 #include "gpu_replay_fx_destread.h"
+#include "native_internal.h"
 #include "gpu_sokol.h"
 #ifndef RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER
 #define RMGUI_GPU_REPLAY_ROUNDED_SHADER_HEADER "gpu_replay_fx_rounded_glsl430_300es.h"
@@ -264,7 +265,7 @@ static void trace_copy(const sg_copy_buffer_to_image_desc *d, void *u) { (void)d
  * and the clear, not only the driver's clear instruction. */
 #define BATCH_TIMER_RECORDS 8192
 #define BATCH_TIMER_SAMPLES 3
-#define BATCH_JSON_BYTES (3u * 1024u * 1024u)
+#define BATCH_JSON_BYTES (5u * 1024u * 1024u)
 #define BATCH_JSON_RESERVE 8192u
 #define BATCH_LOG_BYTES (1024u * 1024u)
 #define BATCH_LOG_RESERVE 65536u
@@ -297,6 +298,7 @@ static sg_pipeline batch_pipeline;
 static GLuint batch_attachment;
 static unsigned batch_opcode;
 static rmgui_replay_t *batch_replay;
+static rmgui_native_t *batch_native;
 static FILE *batch_json;
 static rmgui_draw_stream_t *batch_pinned_stream;
 static int batch_no_clear;
@@ -371,8 +373,10 @@ static void batch_trace_draw(int base, int count, int instances, void *user)
     record->instances = instances;
     record->pipeline = batch_pipeline.id;
     record->opcode = batch_opcode;
-    if (batch_first != SIZE_MAX && instances > 0 &&
-        (size_t)instances <= batch_replay->draw_count - batch_first) {
+    size_t available = batch_native ? batch_native->writer.instance_count :
+        batch_replay ? batch_replay->draw_count : 0;
+    if (batch_first != SIZE_MAX && batch_first <= available && instances > 0 &&
+        (size_t)instances <= available - batch_first) {
         record->first = batch_first;
         record->count = (size_t)instances;
     } else if (!strcmp(batch_label(batch_pipelines, batch_pipeline_count, batch_pipeline.id),
@@ -385,8 +389,10 @@ static void batch_trace_draw_ex(int base, int count, int instances, int vertex, 
 {
     (void)vertex;
     size_t first = batch_first;
-    if (batch_first != SIZE_MAX && instance >= 0 &&
-        (size_t)instance <= batch_replay->draw_count - batch_first)
+    size_t available = batch_native ? batch_native->writer.instance_count :
+        batch_replay ? batch_replay->draw_count : 0;
+    if (batch_first != SIZE_MAX && batch_first <= available && instance >= 0 &&
+        (size_t)instance <= available - batch_first)
         batch_first += (size_t)instance;
     else batch_first = SIZE_MAX;
     batch_trace_draw(base, count, instances, user);
@@ -408,6 +414,13 @@ static void batch_trace_bindings(const sg_bindings *bindings, void *user)
     batch_first = SIZE_MAX;
     batch_opcode = RMGUI_CMD_COUNT;
     int offset = bindings->vertex_buffer_offsets[1];
+    if (batch_native) {
+        if (bindings->vertex_buffers[1].id == batch_native->instance_buffer.id && offset >= 0 &&
+            (size_t)offset % sizeof(rmgui__native_instance_t) == 0 &&
+            (size_t)offset / sizeof(rmgui__native_instance_t) < batch_native->writer.instance_count)
+            batch_first = (size_t)offset / sizeof(rmgui__native_instance_t);
+        return;
+    }
     if (bindings->vertex_buffers[1].id == batch_replay->instances.id && offset >= 0 &&
         (size_t)offset % sizeof(replay_vertex_t) == 0 &&
         (size_t)offset / sizeof(replay_vertex_t) < batch_replay->draw_count)
@@ -1582,7 +1595,8 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_native_t *native, int verify, size_t *corrupted,
     frame_times_t *t, rmgui_native_stats_t *c)
 {
-    native_run_t *run = &result.native;
+    static native_run_t diagnostic;
+    native_run_t *run = batch_native ? &diagnostic : &result.native;
     rmgui_native_stats_t before = rmgui_native_stats(native);
     double t0 = now_ms();
     if (!verify) mesh_step(s);
@@ -1928,6 +1942,8 @@ static rmgui_replay_result_t native_pool_storage(const bench_scene_t *scene,
     return r;
 }
 
+static void native_batch_profile(const bench_scene_t *, gpu_t *, rmgui_native_t *);
+
 static void measure_native(const bench_scene_t *s, int frames, int warmup)
 {
     gpu_t gpu = {0};
@@ -2013,6 +2029,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
     printf(" median_ms=");
     if (run->total.n) printf("%.3f\n", summarize(&run->total).median);
     else puts("unavailable");
+    if (r == RMGUI_REPLAY_OK && batch_timer_available) native_batch_profile(s, &gpu, native);
     rmgui_native_release(native);
     gpu_close(&gpu);
     if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
@@ -2421,7 +2438,7 @@ static void batch_timers_open(const char *dir)
     fputs(",\"renderer\":", json); json_string(gl_renderer);
     fprintf(json, ",\"renderer_class\":\"%s\",\"timer\":\"GL_TIMESTAMP_EXT pairs\","
         "\"counter_bits\":%d,\"max_records_per_frame\":%d,\"max_samples_per_scene_mode\":%d,\"max_policies_per_sample\":2,"
-        "\"sampling\":\"separate full replay samples after normal mode measurements; CLEAR plus eligible DONTCARE; no warmup, CPU upload or damage frames\","
+        "\"sampling\":\"separate replay and native samples after their normal mode measurements; replay CLEAR plus eligible DONTCARE; native CLEAR; no warmup, CPU upload or damage frames\","
         "\"draw_span\":\"before sg_draw to next traced GL command\","
         "\"pass_span\":\"before sg_begin_pass to next traced GL command; includes attachment setup and clear\","
         "\"timestamp_span_limit\":\"may include GPU idle awaiting host submission and profiler synchronization; not pure shader execution or isolated clear; ordinary benchmark is authoritative end-to-end\","
@@ -2783,6 +2800,81 @@ static int batch_timers_frame(const bench_scene_t *scene, gpu_t *gpu, int exact,
     return image_valid;
 }
 
+static void native_batch_profile(const bench_scene_t *scene, gpu_t *gpu, rmgui_native_t *native)
+{
+    for (int sample = 0; sample < BATCH_TIMER_SAMPLES; ++sample) {
+        batch_native = native;
+        batch_count = batch_dropped = batch_pass = 0;
+        batch_pending = batch_first = SIZE_MAX;
+        batch_pipeline = (sg_pipeline){0};
+        batch_opcode = RMGUI_CMD_COUNT;
+        batch_attachment = 0;
+        size_t errors_before = sokol_errors;
+        sg_trace_hooks hooks = bench_trace_hooks(1);
+        sg_trace_hooks previous = sg_install_trace_hooks(&hooks);
+        frame_times_t times = {0};
+        rmgui_native_stats_t counters = {0};
+        rmgui_replay_result_t r = native_frame(scene, gpu, native, 0, NULL, &times, &counters);
+        batch_boundary();
+        (void)sg_install_trace_hooks(&previous);
+        const char *status = r != RMGUI_REPLAY_OK ? "native_error" :
+            times.gpu < 0 ? "disjoint" : "ok";
+        if (sokol_errors != errors_before) status = "sokol_error";
+        if (glGetError() != GL_NO_ERROR) status = "query_error";
+        if (strcmp(status, "ok") && strcmp(status, "disjoint")) ++batch_diagnostic_failures;
+        FILE *saved = json;
+        json = batch_json;
+        long start = batch_json_begin_record();
+        if (start >= 0) {
+            fputs("{\"record\":\"frame\",\"scene\":", json); json_string(scene->name);
+            fprintf(json, ",\"mode\":\"NATIVE\",\"sample\":%d,\"status\":\"%s\","
+                "\"records\":%zu,\"dropped_records\":%zu,\"frame_gpu_ms\":",
+                sample, status, batch_count, batch_dropped);
+            if (!strcmp(status, "ok")) fprintf(json, "%.9f", times.gpu); else fputs("null", json);
+            fputs("}\n", json);
+        }
+        batch_json_end_record(start, 1);
+        for (size_t i = 0; i < batch_count; ++i) {
+            batch_timer_record_t *record = &batch_records[i];
+            uint64_t begin = 0, end = 0;
+            query_u64(batch_queries[i * 2], GL_QUERY_RESULT, &begin);
+            query_u64(batch_queries[i * 2 + 1], GL_QUERY_RESULT, &end);
+            uint64_t elapsed = end - begin;
+            if (batch_timer_bits < 64) elapsed &= (UINT64_C(1) << batch_timer_bits) - 1;
+            start = batch_json_begin_record();
+            if (start >= 0) {
+                fputs("{\"record\":\"batch\",\"scene\":", json); json_string(scene->name);
+                fprintf(json, ",\"mode\":\"NATIVE\",\"sample\":%d,\"index\":%zu,"
+                    "\"pass\":%zu,\"attachment\":%u,\"type\":\"%s\",\"status\":\"%s\","
+                    "\"draw_count\":%d,\"instance_count\":%d,\"pipeline\":",
+                    sample, i, record->pass, record->attachment,
+                    record->is_pass ? record->clear ? "pass_clear" : "pass_begin" : "draw",
+                    status, !record->is_pass, record->instances);
+                const char *label = batch_label(batch_pipelines, batch_pipeline_count, record->pipeline);
+                if (record->is_pass) fputs("null", json); else json_string(label);
+                fputs(",\"members\":[", json);
+                size_t kinds[256] = {0};
+                for (size_t j = 0; j < record->count; ++j)
+                    ++kinds[native->writer.instances[record->first + j].flags & RMGUI_NATIVE_KIND_MASK];
+                int first = 1;
+                for (unsigned k = 0; k < 256; ++k) if (kinds[k]) {
+                    fprintf(json, "%s{\"family_kind\":%u,\"instance_count\":%zu}",
+                        first ? "" : ",", k, kinds[k]);
+                    first = 0;
+                }
+                fputs("],\"elapsed_gpu_ns\":", json);
+                if (!strcmp(status, "ok")) fprintf(json, "%llu", (unsigned long long)elapsed);
+                else fputs("null", json);
+                fputs("}\n", json);
+            }
+            batch_json_end_record(start, 0);
+        }
+        FATAL(fflush(json) == 0);
+        json = saved;
+        batch_native = NULL;
+    }
+}
+
 static void measure_batch_timers(const bench_scene_t *scene, gpu_t *gpu, int exact, int frames)
 {
     if (!batch_timer_available) return;
@@ -2974,7 +3066,7 @@ static void json_native(void)
         fputc('}', json);
     }
     fputs(",\"class_gpu_profile\":{\"available\":false,"
-        "\"reason\":\"native stats expose no per-batch class tags\"}}", json);
+        "\"reason\":\"family-kind GPU batches are in gpu-batches.jsonl; metric classes are not opcode classes\"}}", json);
 }
 
 static void json_scene(const bench_scene_t *s)
@@ -3166,6 +3258,16 @@ static void run_scene(const bench_scene_t *s, int frames, int warmup)
     row->d = summarize(&result.run[0].total).median;
     row->gpu_a = summarize(&result.a_gpu).median;
     row->gpu_d = summarize(&result.run[0].gpu).median;
+    const native_run_t *native = &result.native;
+    if (native->total.n && result.a_total.n) {
+        summary_t a = summarize(&result.a_total), d = summarize(&native->total);
+        printf("NATIVE_RESULT scene=%s A=%.4f B=%.4f prepare=%.4f consume=%.4f D=%.4f "
+            "gpu_A=%.4f gpu_D=%.4f A_over_D=%.4f p95_ratio=%.4f ui_draws=%zu\n",
+            s->name, a.median, summarize(&native->record).median, summarize(&native->prepare).median,
+            summarize(&native->consume).median, d.median, summarize(&result.a_gpu).median,
+            summarize(&native->gpu).median, d.median > 0 ? a.median / d.median : 0,
+            a.p95 > 0 ? d.p95 / a.p95 : 0, native->max_ui_draws);
+    }
     printf("RESULT %s status=%s cpu_raster_upload_ms=%.3f record_ms=%.3f prepare_ms=%.3f consume_ms=%.3f "
         "replay_e2e_ms=%.3f\n", row->name, row->status, row->a, row->b, row->prepare, row->consume, row->d);
     fflush(stdout);
@@ -3292,7 +3394,7 @@ int main(int argc, char **argv)
     batch_timers_close();
     context_close();
 
-    printf("\n%-44s %-8s %10s %9s %9s %9s %9s %9s %9s %7s\n", "scene (median ms)", "status",
+    printf("\n%-44s %-8s %10s %9s %9s %9s %9s %9s %9s %7s\n", "FAST replay scene (median ms)", "status",
         "A:cpu+upl", "B:record", "C:prep", "C:cons", "D:e2e", "gpu(A)", "gpu(D)", "A/D");
     for (size_t i = 0; i < row_count; ++i) {
         const row_t *r = &rows[i];
