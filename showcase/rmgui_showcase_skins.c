@@ -255,6 +255,8 @@ static const sk_global_part_t GLOBAL_PARTS[] = {
     G_PART(SCROLLBAR, ARROW_DOWN, GH | GP | GD, 0),
     G_PART(SCROLLBAR, ARROW_LEFT, GH | GP | GD, 0),
     G_PART(SCROLLBAR, ARROW_RIGHT, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, TRACK_HORIZONTAL, GH | GP | GD, 0),
+    G_PART(SCROLLBAR, THUMB_HORIZONTAL, GH | GP | GD, 0),
     G_PART(PANEL, FACE, G_ALL, 0),
     G_PART(BACKDROP, FACE, G_ALL, 1)
 };
@@ -429,6 +431,10 @@ static int sk_global_set(int skin, rmgui_skin_t *scratch, rmgui_skin_set_t *set,
     for (p = 0; p < sizeof GLOBAL_PARTS / sizeof GLOBAL_PARTS[0]; ++p) {
         const sk_global_part_t *part = &GLOBAL_PARTS[p];
         if ((part->part == RMGUI_SKIN_PART_TOOLBAR || part->part == RMGUI_SKIN_PART_STATUS) &&
+            skin != SK_LION && skin != SK_EXPERIENCE)
+            continue;
+        if ((part->part == RMGUI_SKIN_PART_TRACK_HORIZONTAL ||
+             part->part == RMGUI_SKIN_PART_THUMB_HORIZONTAL) &&
             skin != SK_LION && skin != SK_EXPERIENCE)
             continue;
         if (part->target == RMGUI_SKIN_TARGET_TAB && part->part != RMGUI_SKIN_PART_FACE &&
