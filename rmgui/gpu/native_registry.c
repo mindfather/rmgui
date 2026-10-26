@@ -26,4 +26,4 @@ const rmgui__native_op_hooks_t rmgui__native_op_table[RMGUI_NATIVE_OPCODE_CAPACI
     REFUSE("IMAGE_BLUR"), REFUSE("BACKDROP_BLUR")
 };
 #undef REFUSE
-_Static_assert(RMGUI_CMD_COUNT <= RMGUI_NATIVE_OPCODE_CAPACITY, "registry extension required");
+_Static_assert((unsigned)RMGUI_CMD_COUNT <= RMGUI_NATIVE_OPCODE_CAPACITY, "registry extension required");

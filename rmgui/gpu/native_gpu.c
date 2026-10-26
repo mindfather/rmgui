@@ -355,6 +355,7 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
         release_stream(stream,0);
         return finish_status(g,RMGUI_REPLAY_STATE);
     }
+    g->bound_once=0;
     rmgui_native_cancel(g);
     g->stream=stream; g->frame=*frame;
     g->damage=frame->damage ? *frame->damage : (rmgui_rect_t){0,0,frame->width,frame->height};
