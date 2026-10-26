@@ -65,7 +65,7 @@ static int sample_red(rmgui_target_t *target, int prepare, rmgui_rect_t clip, in
     if (resolve(RMGUI_STYLE_CLASS_TEXT_FIELD, RMGUI_STYLE_STATE_NORMAL, &rs) != 0 ||
         rmgui_skin_paint(&fixture, &rs, RMGUI_SKIN_TARGET_PANEL, RMGUI_SKIN_PART_FACE,
             RMGUI_STYLE_STATE_NORMAL, panel, one, rs.skin_origin_x - x, rs.skin_origin_y - y) != 1)
-        rmgui_draw_fill_rect(&fixture, one, g.style.colors.panel);
+        rmgui_draw_fill_rect(&fixture, one, g.style.colors.background);
     face.x -= x;
     face.y -= y;
     if (cell == 2) {
