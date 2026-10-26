@@ -179,13 +179,17 @@
     }
     if (meta.grayscale && fail('colored_fringe', 2)) return;
     if (t.name === 'GLYPH' && (fail('ink_max', 32) || fail('ink_mae', 4))) return;
-    if (fail('mae', 2)) return;
-    fail('filtered_mae', 1);
+    if (!meta.crop) {
+      if (fail('mae', 2)) return;
+      fail('filtered_mae', 1);
+    }
   }
 
   /** Compare equal-extent RGBA8 images and native_roi metadata; malformed inputs
    * return the finite invalid_input report. Null metadata selects the full image.
-   * op is a native_class index or its exact uppercase table name. Inputs are unchanged. */
+   * op is a native_class index or its exact uppercase table name. Inputs are unchanged.
+   * meta.crop=true skips only the final full-frame MAE/filtered-MAE ceilings;
+   * callers must also compare the complete frame with crop absent or false. */
   function compare(op, reference, candidate, meta = null) {
     op = classIndex(op);
     const r = emptyReport(op);

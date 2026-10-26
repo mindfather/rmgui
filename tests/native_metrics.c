@@ -93,8 +93,10 @@ static int gates(native_class op, const native_roi *m, native_report *r)
     }
     if (m->grayscale) GATE(colored_fringe,2);
     if (op==NATIVE_GLYPH) { GATE(ink_max,32); GATE(ink_mae,4); }
-    GATE(mae,2);
-    GATE(filtered_mae,1);
+    if (!m->crop) {
+        GATE(mae,2);
+        GATE(filtered_mae,1);
+    }
     return 1;
 }
 #undef GATE

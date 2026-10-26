@@ -35,6 +35,9 @@ enum { NATIVE_SUPPORT_ALPHA_MIN=2 };
  * spread may widen through RGBA8 scratch. All other gates, including SUPPORT,
  * remain active. Centroid and both energies are always calculated/reported.
  * Full-frame metrics always inspect every pixel, regardless of ROI/regions.
+ * crop=1 enforces only class-local gates, while still reporting aggregate
+ * measurements. A caller using crop mode must separately compare the complete
+ * frame with crop=0 so MAE<=2 and filtered MAE<=1 remain mandatory.
  * require_fractional is a native-only assertion: binary CPU legacy baselines
  * cannot satisfy it and must be measured with it disabled.
  * hardware_translucent is explicit source provenance: the selected fixture's
@@ -47,7 +50,7 @@ enum { NATIVE_REGION_EDGE=1, NATIVE_REGION_INK=2, NATIVE_REGION_EFFECT=4,
 typedef struct {
     native_rect roi;
     const uint8_t *regions, *reference_coverage, *candidate_coverage;
-    int require_fractional, grayscale, hardware_translucent;
+    int require_fractional, grayscale, hardware_translucent, crop;
 } native_roi;
 /* All MAE/max values are RGBA8 code values; percentages are [0,100], centroid
  * and boundary distances device pixels, energy/coverage errors percentages.
