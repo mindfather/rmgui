@@ -594,6 +594,70 @@ static void projection_cases(rmgui_gpu_mesh_t *gpu, rmgui_mesh_instance_t *insta
     target_destroy(&t);
 }
 
+static void bounded_projection_cases(rmgui_gpu_mesh_t *gpu,
+    const rmgui_mesh_model_t *model, const rmgui_mesh_instance_t *pose)
+{
+    if (model->vertex_count>=RMGUI_MESH_MAX_VERTICES) {
+        result("bounded-projection-unused-vertex-capacity",0);
+        return;
+    }
+    rmgui_mesh_model_t *wide=allocate(sizeof *wide);
+    rmgui_mesh_instance_t *a=allocate(sizeof *a),*b=allocate(sizeof *b);
+    memcpy(wide,model,sizeof *wide);
+    wide->vertices[wide->vertex_count++]=(rmgui_mesh_vertex_t){
+        .position={FLT_MAX,FLT_MAX,FLT_MAX},.normal={1,0,0}};
+    rmgui_gpu_mesh_t *fallback=NULL;
+    target_t t={0};
+    size_t bytes=64u*64u*4u;
+    unsigned char *reference=allocate(bytes);
+    rmgui_mesh_camera_t camera=rmgui_mesh_camera_default();
+    rmgui_mesh_style_t style=rmgui_mesh_style_default();
+    if (rmgui_gpu_mesh_create(&fallback,&description,wide)!=RMGUI_GPU_OK ||
+        !target_create(&t,64)) {
+        result("bounded-projection-fallback-fixture",0);
+        goto done;
+    }
+    sg_trace_hooks previous=sg_install_trace_hooks(&(sg_trace_hooks){
+        .apply_viewport=projection_viewport,.apply_scissor_rect=projection_viewport,
+        .apply_pipeline=projection_pipeline,.apply_bindings=projection_bindings,
+        .apply_uniforms=projection_uniforms,.draw=projection_draw});
+    for (unsigned variant=0;variant<4;++variant) {
+        memcpy(a,pose,sizeof *a);
+        for (uint32_t node=0;node<model->node_count;++node) {
+            if (variant==1) {
+                for (unsigned i=0;i<3;++i) {
+                    a->world[node][i]*=1.25f;
+                    a->world[node][4+i]*=0.75f;
+                }
+            } else if (variant==2) {
+                for (unsigned i=0;i<3;++i) a->world[node][i]*=1.0e-20f;
+            } else if (variant==3) a->world[node][14]=100;
+        }
+        memcpy(b,a,sizeof *b); b->model=wide;
+        b->uv[wide->vertex_count-1][0]=b->uv[wide->vertex_count-1][1]=0;
+        rmgui_gpu_mesh_t *renderers[]={gpu,fallback};
+        rmgui_mesh_instance_t *instances[]={a,b};
+        for (unsigned path=0;path<2;++path) {
+            target_begin(&t);
+            rmgui_gpu_mesh_begin(renderers[path],&(rmgui_gpu_frame_t){64,64});
+            unsigned before=projection_state_calls;
+            code("bounded-projection-valid-or-behind-camera",
+                draw(renderers[path],instances[path],&t,&camera,&style),
+                variant==3 ? RMGUI_GPU_E_ARGS : RMGUI_GPU_OK);
+            if (variant==3)
+                result("bounded-negative-before-state-or-draw",before==projection_state_calls);
+            rmgui_gpu_mesh_end(renderers[path]); target_finish(&t);
+            if (!path) memcpy(reference,t.gpu,bytes);
+            else result("bounded-and-strict-projection-byte-identical",
+                !memcmp(reference,t.gpu,bytes));
+        }
+    }
+    (void)sg_install_trace_hooks(&previous);
+done:
+    target_destroy(&t); rmgui_gpu_mesh_destroy(fallback);
+    free(reference); free(b); free(a); free(wide);
+}
+
 static int load_model(rmgui_mesh_model_t *model, const char *name)
 {
     char path[256];
@@ -628,6 +692,7 @@ static void image_cases(void)
         }
         result("instance-init", rmgui_mesh_instance_init(instance, model) == RMGUI_MESH_OK);
         if (icon == 1) invalid_cases(gpu, model, instance);
+        if (icon == 1) bounded_projection_cases(gpu, model, instance);
         int states = icon == 1 ? 1 : icon == 2 ? 4 : 3;
         for (size_t size = 0; size < COUNT(sizes); ++size) {
             target_t t = {0};

@@ -14,8 +14,9 @@ assert(mode === undefined || mode === '--pool-first-entry' || mode === '--native
 // reported raster-grid unit plus floating projection epsilon (1/16px at 4 bits).
 // This reference-only geometry mask never sees GPU pixels. The 48k-triangle
 // globe at 84px has 160/444 (36.04%) reference-flat samples near true microedges.
-// At most 50% may be excluded from strict-interior and per-channel-max checks;
-// masked maxima are reported and all pixels stay in global-MAE/silhouette checks.
+// Legacy globes exclude at most 50%. Period-shell insertions additionally budget
+// their 5x5 flat-sample stencil's three-pixel rim footprint, but never every
+// candidate. All pixels still participate in global-MAE/silhouette checks.
 // Strict .1 on the remainder rejects omit/flip/shift/texture; wrong underlay fails global MAE.
 // Native globes with fewer than 32 reference-flat candidates use the unchanged
 // whole-region bounds plus same-size omit/flip/shift/texture controls instead.
@@ -592,7 +593,20 @@ const defaultMeshContrast = new Map();
 let meshUnderlayOracle = null;
 /* Mesh contrast is measured against independent CPU-host insertion underlays;
  * the GPU host never CPU-rasterizes an oracle sheet. */
-function boundedMesh(cpu, gpu, region, label, nativePolicy = null) {
+function globeExclusionBudget(rect, candidates, shell) {
+  const period=/^shell=(tiger|vista)(?: |$)/.test(shell||'');
+  // A flat sample owns a two-pixel neighbourhood plus the rounded-up geometry
+  // edge epsilon (at most one pixel). The footprint is relative to this insertion.
+  const rim=period?Math.min(3,Math.ceil(Math.min(rect.w,rect.h)/2)):0;
+  const pixels=rect.w*rect.h;
+  const rimPixels=pixels-Math.max(0,rect.w-2*rim)*Math.max(0,rect.h-2*rim);
+  const fraction=0.5+rimPixels/pixels;
+  const maximum=period&&candidates?Math.min(candidates-1,Math.floor(candidates*fraction)):
+    Math.floor(candidates*0.5);
+  return {period,rimPixels,pixels,maximum};
+}
+
+function boundedMesh(cpu, gpu, region, label, nativePolicy = null, shell = null) {
   const {x,y,w,h} = region, max = [0,0,0], contrast = [0,0,0];
   const maskedMax=[0,0,0];
   const oracle = meshUnderlayOracle && meshUnderlayOracle.find(item => item.icon === region.icon);
@@ -669,11 +683,17 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null) {
   const negativeInteriorMae=Object.fromEntries(['omit','flip','shift','texture'].map((name,i)=>
     [name,interiors?[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum][i]/(interiors*3):null]));
   const strictInteriorSkipped=!!nativePolicy&&region.kind==='globe'&&interiorCandidates<32;
+  const exclusionBudget=globeExclusionBudget(region.rect,interiorCandidates,shell);
   if(region.kind==='globe') {
     check(oracle.edges&&oracle.edges.length===oracle.width*oracle.height,
       `${label} missing geometry-derived globe edge map`);
-    if(!strictInteriorSkipped)check(excludedFraction<=0.50,
-      `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds 50%`);
+    if(!strictInteriorSkipped||exclusionBudget.period)check(interiorExcluded<=exclusionBudget.maximum,
+      `${label} globe edge exclusion ${interiorExcluded}/${interiorCandidates} exceeds budget ${JSON.stringify(exclusionBudget)}`);
+    if(exclusionBudget.period&&interiorCandidates) {
+      check(interiorCandidates>exclusionBudget.maximum,
+        `${label} globe edge budget accepts a manufactured whole-interior edge mask`);
+      console.log(`NEGATIVE ${label}: whole-interior edge mask excluded=${interiorCandidates}/${interiorCandidates} budget=${exclusionBudget.maximum} verdict=FAIL`);
+    }
     if(label==='TASKBAR-default-none-page')
       check(interiors>0&&wrongUnderlayMae>limit,`${label} mandatory fixture accepts wrong-skin underlay control`);
     if(interiorCandidates&&!strictInteriorSkipped)
@@ -694,7 +714,7 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null) {
   check(boundedOK,
     `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}, interiorWorst=${JSON.stringify(interiorWorst)}`);
   return {max, maskedMax, maxLimit, contrast, mae, interiorMae, interiors, interiorCandidates, interiorExcluded,
-    excludedFraction, omittedInteriorMae, negativeInteriorMae, wrongUnderlayMae, limit, iou, minimumIoU, occluded, supportLoss,
+    excludedFraction, exclusionBudget, omittedInteriorMae, negativeInteriorMae, wrongUnderlayMae, limit, iou, minimumIoU, occluded, supportLoss,
     ...(nativePolicy?{referenceFlatSamples:interiorCandidates,strictInteriorSamples:interiors,strictInteriorSkipped,nativeControls}: {})};
 }
 /* Same-size disagreements for a native globe with too few reference-flat samples.
@@ -793,6 +813,28 @@ function globeOrientation(cpu, gpu, region, regions, label) {
   check(oriented(actual),`${label} missing/inverted globe: CPU error=${actual.actualError}, inverted=${actual.invertedError}`);
   return {eligible,...actual,blankCounterfactual:blank,invertedCounterfactual:flipped};
 }
+function clippedMeshSignature(r, bound) {
+  return ['mesh','globe'].includes(r.kind)&&r.rect&&r.clip&&
+    [r.x,r.y,r.w,r.h,r.rect.x,r.rect.y,r.rect.w,r.rect.h].every(Number.isInteger)&&
+    r.w>=0&&r.h>=0&&(!r.w||!r.h)&&r.rect.w>0&&r.rect.h>0&&
+    r.rect.w<=bound&&r.rect.h<=bound&&
+    [r.x,r.y,r.w,r.h].every((value,i)=>value===[r.clip.x,r.clip.y,r.clip.w,r.clip.h][i])&&
+    r.x>=r.rect.x&&r.y>=r.rect.y&&r.x+r.w<=r.rect.x+r.rect.w&&
+    r.y+r.h<=r.rect.y+r.rect.h&&r.meshDraws===0&&r.underlayPixels===0;
+}
+
+function clippedMeshRegion(r, bound, label) {
+  if(r.w!==0&&r.h!==0)return false;
+  check(clippedMeshSignature(r,bound),`${label} invalid clipped insertion ${JSON.stringify(r)}`);
+  const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===r.icon);
+  check(oracle&&oracle.overlay.length===0,`${label} clipped insertion has visible CPU overlay samples`);
+  check(!clippedMeshSignature({...r,meshDraws:1},bound),
+    `${label} clipped insertion oracle accepts a manufactured hidden draw`);
+  r.metrics={clipped:true,visibleEvidence:0};
+  console.log(`CLIPPED ${label}: icon=${r.icon} visibleEvidence=0 hidden-draw-counterfactual=REJECTED`);
+  return true;
+}
+
 function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=true, shell=null) {
   const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
   same([cpu.width,cpu.height],[gpu.width,gpu.height],`${label} browser canvas size`);
@@ -802,6 +844,7 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
   check(Number.isInteger(scale)&&scale>=100&&scale<=400,`${label} missing renderer UI scale`);
   for(const r of regions) {
     const bound=Math.ceil((r.kind==='globe'?96:64)*scale/100);
+    if(clippedMeshRegion(r,bound,label))continue;
     check(['mesh','globe'].includes(r.kind) && [r.x,r.y,r.w,r.h].every(Number.isInteger) &&
       r.w>0 && r.h>0 && r.w<=bound && r.h<=bound && r.x>=0 && r.y>=0 &&
       r.x+r.w<=cpu.width && r.y+r.h<=cpu.height, `${label} invalid takeover region ${JSON.stringify(r)}`);
@@ -817,7 +860,7 @@ function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=t
         `${label} badge/window overlay obscured at ${r.x+x},${r.y+y}`);
     }
     r.protectedOverlayPixels=protectedPixels;
-    r.metrics=boundedMesh(cpu,gpu,r,label);
+    r.metrics=boundedMesh(cpu,gpu,r,label,null,shell);
     if(r.kind==='globe') {
       r.containment=globeContainment(cpu,gpu,r,regions,label);
       r.orientation=globeOrientation(cpu,gpu,r,regions,label);
@@ -1175,6 +1218,7 @@ async function nativeGate(origin) {
     if(taskbar)check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='globe'),`${label} missing tray/globe meshes`);
     for(const r of regions) {
       const bound=Math.ceil((r.kind==='globe'?96:64)*scale/100);
+      if(clippedMeshRegion(r,bound,label))continue;
       check(['mesh','globe'].includes(r.kind)&&[r.x,r.y,r.w,r.h].every(Number.isInteger)&&
         r.w>0&&r.h>0&&r.w<=bound&&r.h<=bound&&r.x>=0&&r.y>=0&&
         r.x+r.w<=cpuImage.width&&r.y+r.h<=cpuImage.height,`${label} invalid takeover region ${JSON.stringify(r)}`);

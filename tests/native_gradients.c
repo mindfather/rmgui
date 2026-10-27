@@ -312,6 +312,90 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
     free(commands);
 }
 
+static void field_cache_lifecycle(const rmgui_native_desc_t *desc)
+{
+    rmgui_native_desc_t small=*desc;
+    small.parameters=4;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_OK);
+    for (int frame=0;frame<8;++frame) {
+        rmgui_color_t color={(uint8_t)(17+frame*23),71,193,255};
+        for (int repeat=0;repeat<2;++repeat) {
+            CHECK(native_fixture_build(&field_fixture,NATIVE_GRADIENT_LINEAR,1,0,0));
+            rmgui_target_t target=record_begin(&field_record,64,56);
+            rmgui_gradient_stop_t stops[]={{0,color},{65535,color}};
+            rmgui_rect_t rect={0,0,64,56};
+            CHECK(rmgui_gradient_linear_to(&target,rect,rect,
+                (rmgui_draw_point_t){0,0},(rmgui_draw_point_t){0,56*Q},
+                stops,2,RMGUI_DRAW_MODE_OVER)==0);
+            CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+            if (!repeat && frame==3) {
+                rmgui_native_prepare_desc_t prepare={.width=64,.height=56,.transparent_initial=1};
+                CHECK(rmgui_native_prepare(native,&field_record.stream,&prepare)==RMGUI_REPLAY_OK);
+                rmgui_native_cancel(native);
+                sg_commit();
+                continue;
+            }
+            field_render(native);
+            if (repeat) CHECK(rmgui_native_stats(native).staging_upload_bytes==
+                4096+native->writer.parameter_count*sizeof(float[4]));
+            for (size_t i=0;i<64*56;++i)
+                CHECK(!memcmp(field_pixels+i*4,&color,4));
+        }
+    }
+    rmgui_native_release(native);
+    puts("PASS native-gradients bounded ramp cache eviction/reuse/cancel pin lifetime");
+}
+
+static void field_radial_pair(rmgui_native_t *native)
+{
+    for (int split=0;split<2;++split) {
+        CHECK(native_fixture_build(&field_fixture,NATIVE_BACKDROP_RADIAL,1,0,0));
+        memset(field_fixture.rgba,0,64*56*4);
+        rmgui_fb_t fb={64,56,field_fixture.rgba};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb);
+        rmgui_target_t target=record_begin(&field_record,64,56);
+        rmgui_target_t *targets[]={&cpu,&target};
+        for (size_t t=0;t<2;++t) for (int layer=0;layer<2;++layer) {
+            rmgui_backdrop_palette_t palette;
+            for (unsigned i=0;i<256;++i)
+                palette.colors[i]=(rmgui_color_t){(uint8_t)(31+i/2),
+                    (uint8_t)(193-i/3),(uint8_t)(71+i/4),(uint8_t)(layer ? 97 : 255)};
+            rmgui_rect_t rect={split*layer,0,64-split*layer,56};
+            rmgui_backdrop_radial_to(targets[t],rect,19+layer*17,13+layer*19,
+                53-layer*11,&palette,RMGUI_DRAW_MODE_OVER);
+        }
+        CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+        field_fixture.meta=(native_roi){.roi={0,0,64,56},.hardware_translucent=1};
+        field_render(native);
+        CHECK(rmgui_native_stats(native).instances==(split ? 2u : 1u));
+        field_check(split ? "radial-distinct-rect-no-fusion" : "radial-identical-rect-pair");
+    }
+}
+
+static void field_translucent_repeat(rmgui_native_t *native)
+{
+    CHECK(native_fixture_build(&field_fixture,NATIVE_BACKDROP_RADIAL,1,0,0));
+    rmgui_fb_t fb={64,56,field_fixture.rgba};
+    rmgui_target_t cpu=rmgui_target_cpu(&fb);
+    rmgui_target_t target=record_begin(&field_record,64,56);
+    rmgui_target_t *targets[]={&cpu,&target};
+    rmgui_backdrop_palette_t palette;
+    for (unsigned i=0;i<256;++i) palette.colors[i]=(rmgui_color_t){255,0,0,1};
+    for (unsigned t=0;t<2;++t) {
+        rmgui_draw_fill_rect_to(targets[t],(rmgui_rect_t){0,0,64,56},
+            (rmgui_color_t){128,0,0,255});
+        for (unsigned layer=0;layer<12;++layer)
+            rmgui_backdrop_radial_to(targets[t],(rmgui_rect_t){0,0,64,56},
+                19,23,53,&palette,RMGUI_DRAW_MODE_OVER);
+    }
+    CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+    field_render(native);
+    CHECK(rmgui_native_stats(native).instances==13 && field_pixels[0]==128);
+    field_fixture.meta=(native_roi){.roi={0,0,64,56},.hardware_translucent=1};
+    field_check("translucent-radials-preserve-every-framebuffer-round");
+}
+
 int main(void)
 {
     CHECK(context_open());
@@ -329,9 +413,12 @@ int main(void)
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
+    field_radial_pair(native);
+    field_translucent_repeat(native);
     rmgui_native_release(native);
     field_mixed_parameters(&desc);
     field_store_capacity(&desc);
+    field_cache_lifecycle(&desc);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-gradients software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",
         field_failures ? "FAIL" : "PASS",field_frames,field_instances,field_draws,field_frames,field_failures);

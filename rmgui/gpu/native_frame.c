@@ -49,6 +49,8 @@ static rmgui_replay_result_t solid(rmgui__native_context_t *c)
         c->command->op==RMGUI_CMD_ROUNDED ? RMGUI_NATIVE_QUAD_ROUNDED : RMGUI_NATIVE_QUAD_SOLID;
     rmgui__native_blend_t blend=c->command->op==RMGUI_CMD_REPLACE ? RMGUI_NATIVE_BLEND_REPLACE :
         c->command->op==RMGUI_CMD_INVERT ? RMGUI_NATIVE_BLEND_INVERT : RMGUI_NATIVE_BLEND_OVER;
+    if (blend==RMGUI_NATIVE_BLEND_REPLACE && args.color.a==255)
+        blend=RMGUI_NATIVE_BLEND_OVER;
     *v=(rmgui__native_instance_t){0};
     for (unsigned i=0;i<4;++i) { v->rect[i]=(float)box[i]; v->clip[i]=(float)clip[i]; }
     v->tint=c->command->op==RMGUI_CMD_INVERT ? UINT32_MAX :

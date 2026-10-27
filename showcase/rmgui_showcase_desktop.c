@@ -1789,6 +1789,35 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
     }
 }
 
+static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
+{
+    const rmgui_fb_t *wall = shell_frame.art->wallpaper;
+    const sk_material_palette_t *p = &shell_frame.skin->palette;
+    rmgui_rect_t desktop = shell_frame.desktop;
+    int tiger = showcase_chrome_active() == SHOWCASE_CHROME_TIGER;
+    int opaque = p->accent.a == 255 && p->focus.a == 255 && p->background.a == 255 &&
+        p->foreground.a == 255 && p->surface.a == 255 &&
+        p->decorative_string.a == 255 && p->decorative_number.a == 255;
+    if (prepare || wall == NULL) return;
+    clip = rmgui_rect_intersect(clip, desktop);
+    if (target->kind == RMGUI_TARGET_CPU && (tiger || opaque)) {
+        clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0,
+            target->destination.cpu->width, target->destination.cpu->height});
+        for (int y = clip.y; clip.w > 0 && y < clip.y + clip.h; ++y) {
+            rmgui_fb_t row = {clip.w, 1, wall->pixels +
+                ((size_t)(y - desktop.y) * (size_t)wall->width +
+                 (size_t)(clip.x - desktop.x)) * 4};
+            showcase_rmgui_fb_blit(target, 0, &row, clip.x, y);
+        }
+    } else if (tiger)
+        showcase_rmgui_fb_blit_filtered(target, 0, wall,
+            (rmgui_rect_t){0, 0, wall->width, wall->height}, desktop, clip);
+    else
+        showcase_rmgui_fb_blit_masked(target, 0, wall,
+            (rmgui_rect_t){0, 0, wall->width, wall->height}, desktop, clip,
+            desktop, 0, (rmgui_color_t){255, 255, 255, 255});
+}
+
 void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node)
 {
     rmgui_style_resolved_t rs;
@@ -1808,6 +1837,7 @@ void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgu
         return;
     clip = rmgui_rect_intersect(node->clip, catalog.desktop_fill);
     if (period_shell()) {
+        paint_wallpaper(target, prepare, clip);
         if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER)
             desktop_tiger_paint(target, prepare, &shell_frame, &shell_layout, DESKTOP_SHELL_BACKGROUND, clip);
         else

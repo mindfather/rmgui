@@ -772,10 +772,6 @@ void desktop_tiger_paint(rmgui_target_t *target, int prepare, const desktop_shel
     if (!target || !f || !l || !f->art || !f->skin) return;
     clip = rmgui_rect_intersect(clip, f->desktop);
     if (layer == DESKTOP_SHELL_BACKGROUND) {
-        const rmgui_fb_t *wallpaper = f->art->wallpaper;
-        if (wallpaper)
-            showcase_rmgui_fb_blit_filtered(target, prepare, wallpaper,
-                (rmgui_rect_t){0, 0, wallpaper->width, wallpaper->height}, f->desktop, clip);
         h = find_hit(l, HIT_DISK);
         if (h) {
             rmgui_rect_t label = h->rect;
