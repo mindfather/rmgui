@@ -101,9 +101,11 @@ int rmgui_showcase_select_page(int page)
     if (page == g.page)
         return 0;
     skins_cache_clear();
-    if (PAGES[g.page].hooks->leave != NULL)
-        PAGES[g.page].hooks->leave();
-    showcase_view_reset(page);
+    if (!showcase_report_running) {
+        if (PAGES[g.page].hooks->leave != NULL)
+            PAGES[g.page].hooks->leave();
+        showcase_view_reset(page);
+    }
     {
         /* The class group follows the page, so the inspector never shows
          * another page's template; INTERFACE stays open across pages. The
@@ -114,11 +116,13 @@ int rmgui_showcase_select_page(int page)
                   : PAGES[page].class_count > 0 ? 1 : GROUP_SHARED;
         g.inspector_scroll_top = 1;
     }
-    g.live_selected = 0;
-    g.live_disabled = 0;
-    g.emission_count = 0;
-    g.value_row = -1;
-    reset_live_elements();
+    if (!showcase_report_running) {
+        g.live_selected = 0;
+        g.live_disabled = 0;
+        g.emission_count = 0;
+        g.value_row = -1;
+        reset_live_elements();
+    }
     g.structure_dirty = 1;
     return rmgui_showcase_frame();
 }

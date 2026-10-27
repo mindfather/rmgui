@@ -475,7 +475,16 @@ static int add_interface_import(rmgui_layout_node_t *node, int rows)
     if (node_append(node, rows, &index) != 0)
         return -1;
     g.roles[index].role = ROLE_IMPORT;
-    return add_label(rows, size, slot, 1, dpx(ACTION_H), NULL);
+    if (add_label(rows, size, slot, 1, dpx(ACTION_H), NULL) != 0)
+        return -1;
+    node_init(node, node_id(TAG_ACTION, 5u), RMGUI_LAYOUT_NODE_KIND_BUTTON);
+    node->preferred_w = dpx(ACTION_W);
+    node->preferred_h = dpx(ACTION_H);
+    node->focusable = 1;
+    if (node_append(node, rows, &index) != 0)
+        return -1;
+    g.roles[index].role = ROLE_REPORT;
+    return 0;
 }
 
 /* RESET reinstalls the loaded declaration; EXPORT writes the live one as

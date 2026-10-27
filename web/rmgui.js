@@ -12,6 +12,7 @@
   var importer = document.getElementById('rmgui-import');
   var errorBox = document.getElementById('rmgui-error');
   var presentationWarning = '';
+  var REPORT_PREFIX = 'report=RMGui diagnostics and performance\n';
 
   function report(state, text) {
     if (state !== 'failed' && state !== 'refused') return;
@@ -179,6 +180,53 @@
       return window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
     }
 
+    var webglInfo = null;
+    function updateHostInfo() {
+      if (webglInfo === null) {
+        webglInfo = ['webgl2.renderer=unavailable', 'webgl2.vendor=unavailable'];
+        var probe = renderer === 'gpu' ? canvas : document.createElement('canvas');
+        var gl = probe.getContext('webgl2');
+        if (gl) {
+          var extension = gl.getExtension('WEBGL_debug_renderer_info');
+          if (extension) webglInfo = [
+            'webgl2.renderer=' + oneLine(gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)),
+            'webgl2.vendor=' + oneLine(gl.getParameter(extension.UNMASKED_VENDOR_WEBGL)),
+          ];
+          if (renderer !== 'gpu') {
+            var lose = gl.getExtension('WEBGL_lose_context');
+            if (lose) lose.loseContext();
+          }
+        }
+      }
+      var text = [
+        'build_target=wasm',
+        'host=browser',
+        'userAgent=' + oneLine(navigator.userAgent),
+        'devicePixelRatio=' + ratio(),
+        'hardwareConcurrency=' + (navigator.hardwareConcurrency || 'unavailable'),
+        'canvasSize=' + canvas.width + 'x' + canvas.height,
+      ].concat(webglInfo).join('\n');
+      var bytes = module.lengthBytesUTF8(text);
+      var buffer = module._malloc(bytes + 1);
+      if (!buffer) {
+        report('failed', 'the RMGui showcase module is out of memory');
+        return;
+      }
+      module.stringToUTF8(text, buffer, bytes + 1);
+      module._rmgui_showcase_set_host_info(buffer);
+      module._free(buffer);
+    }
+    function oneLine(value) {
+      return String(value).replace(/[\r\n]/g, ' ');
+    }
+    function reportText() {
+      var copied = module.UTF8ToString(module._rmgui_showcase_clipboard());
+      if (copied.indexOf(REPORT_PREFIX) === 0) return copied;
+      updateHostInfo();
+      var pointer = module._rmgui_showcase_report(0);
+      return pointer ? module.UTF8ToString(pointer) : null;
+    }
+
     function scaleOf(dpr) {
       return Math.min(400, Math.max(100, Math.round(dpr * 100)));
     }
@@ -188,6 +236,7 @@
           module.UTF8ToString(module._rmgui_showcase_diagnostic()));
       return;
     }
+    module._rmgui_showcase_set_clock(0);
     if (requestedRenderer === 'cpu') {
       context = canvas.getContext('2d', {alpha: false});
     } else if (startGpu() !== 0) {
@@ -196,6 +245,7 @@
       window.__rmguiShowcase = {
         module: module,
         rendererInfo: function () { return describe(Object.assign({}, refusedInfo)); },
+        report: reportText,
       };
       return;
     }
@@ -241,6 +291,7 @@
       canvas.style.width = width / dpr + 'px';
       canvas.style.height = height / dpr + 'px';
       presentWhole = true;
+      updateHostInfo();
     }
 
     /* The canvas holds every frame presented so far; each present puts only
@@ -380,27 +431,29 @@
      * input path and needs no DOM control of its own. */
     var deliveredSerial = 0;
 
+    function download(text, name) {
+      var link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], {type: 'text/plain'}));
+      link.download = name;
+      link.rel = 'noopener';
+      link.click();
+      URL.revokeObjectURL(link.href);
+    }
+
     function deliver() {
       var serial = module._rmgui_showcase_export_serial();
       var text;
       var name;
-      var link;
       if (serial === deliveredSerial) return;
       deliveredSerial = serial;
       if (module._rmgui_showcase_export_ok() !== 1) return;
       text = module.UTF8ToString(module._rmgui_showcase_export_text());
       if (text.length === 0) return;
       name = module.UTF8ToString(module._rmgui_showcase_export_filename());
-      link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([text], {type: 'text/plain'}));
-      link.download = name;
-      link.rel = 'noopener';
-      link.click();
-      URL.revokeObjectURL(link.href);
+      download(text, name);
       if (navigator.clipboard && navigator.clipboard.writeText)
         navigator.clipboard.writeText(text).catch(function () {
-          /* A denied clipboard permission is not an export failure: the
-           * download already delivered the same bytes. */
+          /* The download already delivered the same bytes. */
         });
     }
 
@@ -503,13 +556,16 @@
     function syncClipboard() {
       var serial = module._rmgui_showcase_clipboard_serial() >>> 0;
       var text;
+      var isReport;
       if (serial === clipboardSerial) return;
       clipboardSerial = serial;
       text = module.UTF8ToString(module._rmgui_showcase_clipboard());
+      isReport = text.indexOf(REPORT_PREFIX) === 0;
       if (typeof navigator === 'undefined' ||
           !navigator.clipboard || !navigator.clipboard.writeText) {
         clipboardRefusal = 'this browser offers no clipboard to copy to';
         report('refused', clipboardRefusal);
+        if (isReport) download(text, 'rmgui-report.txt');
         return;
       }
       try {
@@ -519,10 +575,12 @@
         }, function (error) {
           clipboardRefusal = 'the browser refused the clipboard write: ' + error;
           report('refused', clipboardRefusal);
+          if (isReport) download(text, 'rmgui-report.txt');
         });
       } catch (error) {
         clipboardRefusal = 'the browser refused the clipboard write: ' + error;
         report('refused', clipboardRefusal);
+        if (isReport) download(text, 'rmgui-report.txt');
       }
     }
 
@@ -745,6 +803,7 @@
     /* A receipt reader for browser tests. It returns the C host's own
      * receipt lines: the page format lives in one place, in C. */
     window.__rmguiShowcase = {
+      report: reportText,
       module: module,
       summary: function () {
         return module.UTF8ToString(module._rmgui_showcase_summary_line());

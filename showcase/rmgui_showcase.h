@@ -978,4 +978,21 @@ int rmgui_showcase_target_frame(rmgui_target_t *target, void *scratch, size_t ca
 /* Number of successful CPU paints or explicit record/replay commits. */
 uint64_t rmgui_showcase_paint_generation(void);
 
+/* Install a monotonic millisecond report clock. NULL selects performance.now
+ * on web builds and disables reporting on other targets. */
+void rmgui_showcase_set_clock(double (*now_ms)(void));
+/* Copy newline-separated host key=value facts; NULL clears them. Oversized
+ * facts refuse subsequent reports with a diagnostic, never truncate. */
+void rmgui_showcase_set_host_info(const char *lines);
+/* Optional synchronous presenter, called after each report repaint. It must
+ * finish submitted GPU work and publish timings; NULL means record-only. */
+void rmgui_showcase_set_present_hook(void (*present)(void));
+/* Presenter's last prepare/consume milliseconds; negative values mean failure.
+ * gpu_ms is GPU elapsed milliseconds, or -1 when unavailable. */
+void rmgui_showcase_set_present_timings(double prepare_ms, double consume_ms, double gpu_ms);
+/* Sweep every page and return bounded plain text until the next call. Nonzero
+ * copy publishes it once through the showcase clipboard and posts its size.
+ * NULL means failure, with a diagnostic and no clipboard change. */
+const char *rmgui_showcase_report(int copy);
+
 #endif /* RMGUI_SHOWCASE_H */

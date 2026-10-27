@@ -51,6 +51,7 @@ int interactive_at(int x, int y)
         case ROLE_RESET:
         case ROLE_EXPORT:
         case ROLE_IMPORT:
+        case ROLE_REPORT:
         case ROLE_CHOICE:
         case ROLE_CHOICE_OPTION:
             interactive = 1;
@@ -129,6 +130,7 @@ static target_t target_of(int index)
     case ROLE_RESET:
     case ROLE_EXPORT:
     case ROLE_IMPORT:
+    case ROLE_REPORT:
         return TARGET_HOST;
     default:
         return TARGET_NONE;
@@ -523,6 +525,9 @@ static void activate_host(int index)
         break;
     case ROLE_IMPORT:
         ++g.import_serial;
+        break;
+    case ROLE_REPORT:
+        (void)rmgui_showcase_report(1);
         break;
     case ROLE_VAR_VALUE:
     case ROLE_NONE:

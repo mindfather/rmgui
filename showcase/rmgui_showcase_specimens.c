@@ -643,6 +643,11 @@ int collect_hotspots(void)
             page = g.page;
             label = "IMPORT KDL";
             break;
+        case ROLE_REPORT:
+            kind = "report";
+            page = g.page;
+            label = "COPY REPORT";
+            break;
         default:
             continue;
         }

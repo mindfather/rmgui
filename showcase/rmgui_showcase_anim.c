@@ -498,6 +498,7 @@ static rmgui_style_class_t animated_class(size_t index)
     case ROLE_RESET:
     case ROLE_EXPORT:
     case ROLE_IMPORT:
+    case ROLE_REPORT:
         return RMGUI_STYLE_CLASS_BUTTON;
     case ROLE_VAR_TRACK:
         return RMGUI_STYLE_CLASS_SLIDER;
@@ -1679,6 +1680,7 @@ static const char *role_name(role_kind_t role)
     case ROLE_RESET: return "reset";
     case ROLE_EXPORT: return "export";
     case ROLE_IMPORT: return "import";
+    case ROLE_REPORT: return "report";
     case ROLE_VAR_TRACK: return "var-track";
     case ROLE_CHOICE: return "choice";
     case ROLE_CHOICE_OPTION: return "choice-option";

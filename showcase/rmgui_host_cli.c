@@ -14,9 +14,15 @@
  * faces are linked in; the working directory matters only for --style and
  * output paths.
  */
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 #include "rmgui_showcase.h"
 
@@ -25,6 +31,25 @@
 #else
 #define HOST_TARGET "native"
 #endif
+
+#ifdef _WIN32
+static double report_ms_per_tick;
+#endif
+
+static double report_now_ms(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER ticks;
+    if (!QueryPerformanceCounter(&ticks))
+        return 0;
+    return (double)ticks.QuadPart * report_ms_per_tick;
+#else
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
+        return 0;
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1000000.0;
+#endif
+}
 
 /* The surface's own diagnostic travels with the failure: a refused frame
  * (an over-full hotspot receipt, a rejected declaration) says why here
@@ -781,6 +806,7 @@ static void usage(void)
                     "line: frames checked, how many repainted the whole sheet, part of\n"
                     "it (and those parts' pixels) or nothing; --damage-log appends it\n"
                     "to PATH when the run ends.\n");
+    fprintf(stderr, "--report prints a diagnostics/performance sweep and exits.\n");
 }
 
 int main(int argc, char **argv)
@@ -818,6 +844,16 @@ int main(int argc, char **argv)
     }
     if (rmgui_showcase_init(width, height, scale) != 0)
         return fail("the showcase surface did not initialise");
+#ifdef _WIN32
+    {
+        LARGE_INTEGER frequency;
+        if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0)
+            return fail("the monotonic clock did not initialise");
+        report_ms_per_tick = 1000.0 / (double)frequency.QuadPart;
+    }
+#endif
+    rmgui_showcase_set_clock(report_now_ms);
+    rmgui_showcase_set_host_info("build_target=" HOST_TARGET "\nhost=cli\n");
     sheet_current = 1;
 
     for (i = 1; i < argc; ++i) {
@@ -967,6 +1003,14 @@ int main(int argc, char **argv)
             rmgui_showcase_text(argv[++i]);
             if (frame() != 0)
                 return fail("frame after --text");
+        } else if (strcmp(arg, "--report") == 0) {
+            const char *report = rmgui_showcase_report(0);
+            if (report == NULL)
+                return fail("could not produce report");
+            if (fputs(report, stdout) == EOF)
+                return fail("could not write report");
+            rmgui_showcase_shutdown();
+            return refused;
         } else if (strcmp(arg, "--receipt") == 0) {
             receipt();
             emitted = 1;
