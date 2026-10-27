@@ -26,15 +26,15 @@ if [ "$self_test" = 1 ]; then
         fail 'positive fixture'
     fi
     echo 'CONTRACT_CONTROL PASS positive_fixture'
-    jq -e 'any(.scenes[]; .name|test("^showcase/TASKBAR(-hover)?@[12]x$"))' \
-      "$dir/bench.json" > /dev/null || fail 'self-test requires TASKBAR scenes'
+    jq -e 'any(.scenes[]; .name|test("^showcase/Desktop-Environment(-hover)?@[12]x$"))' \
+      "$dir/bench.json" > /dev/null || fail 'self-test requires Desktop Environment scenes'
     mkdir "$work/out"
     cp "$dir/gpu.json" "$work/out/gpu.json"
-    jq -c '.scenes |= map(if (.name|test("^showcase/TASKBAR(-hover)?@[12]x$"))
+    jq -c '.scenes |= map(if (.name|test("^showcase/Desktop-Environment(-hover)?@[12]x$"))
         then del(.native.mesh.mesh_draws,.native.mesh.conversions,.native.mesh.uploads)
         else . end)' "$dir/bench.json" > "$work/out/bench.json"
     if sh "$0" $option "$work/out" "$log" > "$work/control.log" 2>&1; then
-        fail 'accepted missing native TASKBAR mesh counters'
+        fail 'accepted missing native taskbar mesh counters'
     fi
     grep -Fq 'native benchmark record contract' "$work/control.log" || {
         cat "$work/control.log" >&2

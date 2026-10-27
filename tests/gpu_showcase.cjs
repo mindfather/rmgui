@@ -22,7 +22,7 @@ const declarations = [...fs.readFileSync(header, 'utf8').replace(/\/\*[\s\S]*?\*
   /(?:^|\n)\s*([\w\s*]+?)\s*\b(rmgui_showcase_\w+)\s*\(([^)]*)\)\s*;/g
 )].map(([, result, name, args]) => ({result: result.trim(), name, args: args.trim()}));
 assert(declarations.length > 100, 'cannot enumerate showcase header exports');
-const labels = 'BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY PROGRESS SKINS KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT TASKBAR'.split(' ');
+const labels = ['BUTTON', 'DROPDOWN', 'SLIDER', 'CHOICE', 'TEXT_FIELD', 'TAB', 'WINDOW', 'CONTEXT_MENU', 'CHARTS', 'DOCKING', 'IMAGES', 'SCROLL', 'OVERLAY', 'PROGRESS', 'SKINS', 'KERNEL', 'DRAW', 'TEXT', 'LAYOUT', 'MOTION', 'EFFECTS', 'BACKDROPS', 'ABOUT', 'Desktop Environment'];
 function check(condition, message) { assert(condition, message); }
 function same(a, b, message) { assert.deepEqual(a, b, message); }
 function takeoverMask(width, height, regions) {
@@ -541,7 +541,7 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null, shell = null)
     }
   }
   const mae=sum/(w*h*3), interiorMae=interiors?interiorSum/(interiors*3):0;
-  // Interpolate the module's 48/64/256 px bounds. TASKBAR zooms its camera
+  // Interpolate the module's 48/64/256 px bounds. The taskbar zooms its camera
   // from the oracle's 2.8 to 2.2; bound full-slot error and support loss by
   // the corresponding projected-area ratio, without relaxing colour/interior.
   const size=region.rect.w,small=Math.min(1,Math.max(0,(size-48)/16));
@@ -585,7 +585,7 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null, shell = null)
     console.log(`GLOBE ${label}: referenceFlatSamples=${interiorCandidates} strictInteriorSamples=${interiors} capAndInterior=SKIPPED (<32 reference samples); same-size controls=${JSON.stringify(nativeControls)}`);
   }
   check(boundedOK,
-    `${label} TASKBAR mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}, interiorWorst=${JSON.stringify(interiorWorst)}`);
+    `${label} taskbar mesh ${region.icon} bounds: max=${max}/${maxLimit}, contrast=${contrast}, mae=${mae}/${limit}, interior=${interiorMae}/0.1 over ${interiors} flat CPU pixels, silhouette IoU=${iou}/${minimumIoU}, occluded=${occluded}, support loss=${supportLoss}, interiorWorst=${JSON.stringify(interiorWorst)}`);
   return {max, maskedMax, maxLimit, contrast, mae, interiorMae, interiors, interiorCandidates, interiorExcluded,
     excludedFraction, exclusionBudget, omittedInteriorMae, negativeInteriorMae, wrongUnderlayMae, limit, iou, minimumIoU, occluded, supportLoss,
     ...(nativePolicy?{referenceFlatSamples:interiorCandidates,strictInteriorSamples:interiors,strictInteriorSkipped,nativeControls}: {})};
@@ -1215,7 +1215,7 @@ async function nativeGate(origin) {
         await view.call('pointer_leave');await view.render(2000);
       });
       scenarios.push({page,view:null,scale,label});
-      await checkScenario(label,before,scale,page==='TASKBAR',applied,entries);
+      await checkScenario(label,before,scale,page==='Desktop Environment',applied,entries);
       const declared=await views(cpu);
       same(await views(nat),declared,`${label}: declared page views`);
       check(new Set(declared).size===declared.length,`${label}: duplicate page-view labels`);
@@ -1232,7 +1232,7 @@ async function nativeGate(origin) {
         topics.add(topic);
         scenarios.push({page,view:topic,index,scale,label:topicLabel});
         console.log(`SCENARIO ${topicLabel}: declared page=${page} view=${JSON.stringify(topic)} index=${index}`);
-        await checkScenario(topicLabel,topicBefore,scale,page==='TASKBAR',applied,entries);
+        await checkScenario(topicLabel,topicBefore,scale,page==='Desktop Environment',applied,entries);
       }
     }
     for(const topic of ['SHAPES','GRADIENTS','STROKES'])

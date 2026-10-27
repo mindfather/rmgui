@@ -98,8 +98,8 @@ native_accept()
         OVERLAY:[1.2,3.5,8], PROGRESS:[1.5,4.0,12], SKINS:[2.0,6.0,24],
         KERNEL:[1.6,4.5,12], DRAW:[3.0,8.0,24], TEXT:[1.5,4.0,10],
         LAYOUT:[1.7,5.0,20], MOTION:[1.8,5.0,16], EFFECTS:[1.6,4.5,16],
-        BACKDROPS:[3.0,9.0,24], ABOUT:[1.8,5.0,10], TASKBAR:[3.0,9.0,24],
-        "TASKBAR-hover":[3.0,9.0,24]};
+        BACKDROPS:[3.0,9.0,24], ABOUT:[1.8,5.0,10], "Desktop-Environment":[3.0,9.0,24],
+        "Desktop-Environment-hover":[3.0,9.0,24]};
       def ratio(a;b): if (a|type)=="number" and (b|type)=="number" and b>0 then a/b else null end;
       def verdict: if . then "PASS" else "FAIL" end;
       def timing($n):
@@ -124,7 +124,7 @@ native_accept()
         . as $s | (.name | sub("^showcase/";"") | sub("@[12]x$";"")) as $page |
         (budgets[$page] // null) as $budget |
         (.name | startswith("synthetic/dense-text-translucent-windows@")) as $dense |
-        ($page=="TASKBAR" or $page=="TASKBAR-hover") as $taskbar |
+        ($page=="Desktop-Environment" or $page=="Desktop-Environment-hover") as $taskbar |
         (if $budget then $budget[.dpr-1] elif $dense then (if .dpr==1 then 8 else 18 end) else null end) as $target |
         (if $budget then $budget[2] elif $dense then 32 else null end) as $ceiling |
         ratio(.native.end_to_end.median_ms;.cpu_raster.total.median_ms) as $median |
@@ -143,7 +143,7 @@ native_accept()
          $ui_draws!=null and $ui_draws>=0 and $ui_draws>=($c.draws//0) and
          ($ceiling==null or $ui_draws<=$ceiling) and
          ($dense==false or .native.end_to_end.median_ms<=$target) and
-         ($taskbar==false or taskbar_mesh($root.frames;$page=="TASKBAR-hover"))) as $pass |
+         ($taskbar==false or taskbar_mesh($root.frames;$page=="Desktop-Environment-hover"))) as $pass |
         {name,dpr,required:(.kind=="showcase" or $dense),pass:$pass,
          median_ratio:$median,p95_ratio:$p95,ui_draws:$ui_draws,draw_ceiling:$ceiling,
          mesh_draws:.native.mesh.mesh_draws,mesh_conversions:.native.mesh.conversions,
@@ -170,8 +170,8 @@ if [ "${1:-}" = --self-test-native ]; then
     trap 'exit 143' HUP TERM
     jq 'def timing: {n:30,median_ms:0.01,p95_ms:0.02,min_ms:0.001,max_ms:0.03,mean_ms:0.01};
       .hardware_evidence=true | .scenes |= map(
-      (.name|test("^showcase/TASKBAR(-hover)?@[12]x$")) as $taskbar |
-      (.name|test("^showcase/TASKBAR-hover@[12]x$")) as $hover |
+      (.name|test("^showcase/Desktop-Environment(-hover)?@[12]x$")) as $taskbar |
+      (.name|test("^showcase/Desktop-Environment-hover@[12]x$")) as $hover |
       .cpu_raster.total={n:30,median_ms:100,p95_ms:100} |
       .native={mode:"NATIVE",status:"PASS",prepare_verdict:{result:"OK"},
         check:{status:"PASS"},end_to_end:{n:30,median_ms:0.1,p95_ms:0.2},
@@ -208,16 +208,16 @@ if [ "${1:-}" = --self-test-native ]; then
           elif $control=="earlier_upload" then .scenes |= map(.native.steady_max.image_upload_bytes=1)
           elif $control=="earlier_readback" then .scenes |= map(.native.steady_max.readbacks=1)
           elif $control=="earlier_fallback" then .scenes |= map(.native.cpu_fallbacks_observed=1)
-          elif $control=="missing_mesh" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then del(.native.mesh) else . end)
-          elif $control=="mesh_draws" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.mesh_draws=0 else . end)
-          elif $control=="mesh_conversion" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.conversions=0 else . end)
-          elif $control=="mesh_fallback" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.cpu_rasterizations=1 else . end)
-          elif $control=="mesh_upload" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.uploads=1 else . end)
-          elif $control=="mesh_check" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.check=null else . end)
-          elif $control=="mesh_prepare" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.cpu_prepare_ms.n=0 else . end)
-          elif $control=="mesh_submit" then .scenes |= map(if (.name|startswith("showcase/TASKBAR-hover@")) then .native.mesh.draw_submit_ms.n=0 else . end)
-          elif $control=="mesh_timing" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.gpu_timing="excluded" else . end)
-          elif $control=="mesh_first" then .scenes |= map(if (.name|startswith("showcase/TASKBAR")) then .native.mesh.first_frame.conversions=0 else . end)
+          elif $control=="missing_mesh" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then del(.native.mesh) else . end)
+          elif $control=="mesh_draws" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.mesh_draws=0 else . end)
+          elif $control=="mesh_conversion" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.conversions=0 else . end)
+          elif $control=="mesh_fallback" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.cpu_rasterizations=1 else . end)
+          elif $control=="mesh_upload" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.uploads=1 else . end)
+          elif $control=="mesh_check" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.check=null else . end)
+          elif $control=="mesh_prepare" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.cpu_prepare_ms.n=0 else . end)
+          elif $control=="mesh_submit" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment-hover@")) then .native.mesh.draw_submit_ms.n=0 else . end)
+          elif $control=="mesh_timing" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.gpu_timing="excluded" else . end)
+          elif $control=="mesh_first" then .scenes |= map(if (.name|startswith("showcase/Desktop-Environment")) then .native.mesh.first_frame.conversions=0 else . end)
           else error("unknown control") end' "$fixture/good.json" > "$fixture/bench.json"
         if native_accept "$fixture" > "$fixture/control.log" 2>&1; then
             echo "FAIL native acceptance accepted $control" >&2; exit 1

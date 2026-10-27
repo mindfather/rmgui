@@ -373,10 +373,12 @@ sk_vista_navigation_oracle() {
                 last_bottom > power[2] - int(2 * scale / 100)
         }' "$1"
 }
-sk_shell_page=$(awk '$2 == "PAGE" && $4 == "label=TASKBAR" {
+sk_shell_page=$(awk '$2 == "PAGE" {
+    name = $0; sub(/^.* label=/, "", name); sub(/ [a-z0-9_]+=.*/, "", name)
+    if (name != "Desktop Environment") next
     sub(/^page=/, "", $3); print $3; ++seen
 } END { if (seen != 1) exit 1 }' "$out/receipt-boot.txt") ||
-    fail "RECEIPT-SOURCE: no unique TASKBAR page"
+    fail "RECEIPT-SOURCE: no unique Desktop Environment page"
 if [ "${sk_shell_platform:-both}" != vista ]; then
 show x-shell-tiger-geometry --size 816x984 --page "$sk_shell_page" --skin lion \
     --leave --advance 1000 --receipt || fail "RECEIPT-SOURCE: Tiger arrange"

@@ -6,7 +6,7 @@
 #      kernel page is the colour the installed declaration assigns (face and
 #      stroke), no text leaves the box that bounds it, no control name or
 #      specimen content box is cut, the open window is MODELESS and inside the
-#      surface, every style class has one owning page (TASKBAR also consumes
+#      surface, every style class has one owning page (Desktop Environment also consumes
 #      WINDOW), every class page has one live element, and every node kind is demonstrated;
 #   2. on every class page the live element's state SET follows hover, press,
 #      focus, selection and the DISABLED toggle, its pixels follow each set,
@@ -223,20 +223,46 @@ listed=$(grep -c '^rmgui-showcase: PAGE ' "$out/receipt-boot.txt" || true)
 # page_of <LABEL>: the unique page number published by the host.
 page_of() {
     awk -v label="$1" '
-        $2 == "PAGE" && $4 == "label=" label {
+        $2 == "PAGE" {
+            name = $0; sub(/^.* label=/, "", name); sub(/ [a-z0-9_]+=.*/, "", name)
+            if (name != label) next
             split($3, page, "="); value = page[2]; ++seen
         }
         END { if (seen == 1) print value; else exit 1 }' "$out/receipt-boot.txt" ||
         fail "no unique PAGE receipt for $1"
 }
 [ "$pages" = 24 ] || fail "expected 24 showcase pages, got $pages"
-expected_labels='BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY PROGRESS SKINS KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT TASKBAR'
 page=0
-for label in $expected_labels; do
+while IFS= read -r label; do
     [ "$(page_of "$label")" = "$page" ] ||
         fail "$label is not at the published position $page"
     page=$((page + 1))
-done
+done <<'LABELS'
+BUTTON
+DROPDOWN
+SLIDER
+CHOICE
+TEXT_FIELD
+TAB
+WINDOW
+CONTEXT_MENU
+CHARTS
+DOCKING
+IMAGES
+SCROLL
+OVERLAY
+PROGRESS
+SKINS
+KERNEL
+DRAW
+TEXT
+LAYOUT
+MOTION
+EFFECTS
+BACKDROPS
+ABOUT
+Desktop Environment
+LABELS
 elements=$(( $(page_of SKINS) + 1 ))
 library=$((pages - elements))
 [ "$elements" = 15 ] && [ "$library" = 9 ] ||
@@ -245,6 +271,7 @@ selected_views="$(page_of BUTTON):1 $(page_of BUTTON):2 $(page_of BUTTON):3 $(pa
 awk '
     $2 == "PAGE" {
         for (i = 3; i <= NF; ++i) { split($i, kv, "="); v[kv[1]] = kv[2] }
+        v["label"] = $0; sub(/^.* label=/, "", v["label"]); sub(/ [a-z0-9_]+=.*/, "", v["label"])
         if (v["kind"] == "class") ++classes
         else if (v["kind"] == "kernel") {
             ++kernels
@@ -259,7 +286,7 @@ awk '
         if (v["label"] == "SCROLL" &&
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "SCROLLBAR")) bad = 1
         if (v["label"] == "SKINS" && (v["kind"] != "exhibit" || v["classes"] != 0)) bad = 1
-        if (v["label"] == "TASKBAR" &&
+        if (v["label"] == "Desktop Environment" &&
             (v["kind"] != "exhibit" || v["classes"] != 1 || v["class0"] != "WINDOW")) bad = 1
     }
     END { exit bad || classes != 8 || kernels != 1 || exhibits != 15 ? 1 : 0 }
@@ -1478,12 +1505,12 @@ for symbol in rmgui_tab_paint_segment_to RMGUI_TAB_SEGMENT_SINGLE \
         fail "tab segments: $symbol was not exhibited"
 done
 
-# WINDOW's explicit demo must never leak into TASKBAR or Settings geometry.
+# WINDOW's explicit demo must never leak into Desktop Environment or Settings geometry.
 for skin in lion experience; do
     demo=desk-lion
     [ "$skin" != lion ] || demo=desk-experience
     show "x-caption-isolation-$skin" --page "$(page_of WINDOW)" --skin "$skin" \
-        --click "$demo" --receipt --page "$(page_of TASKBAR)" --receipt \
+        --click "$demo" --receipt --page "$(page_of 'Desktop Environment')" --receipt \
         --click settings --receipt ||
         fail "caption isolation: $skin sequence did not run"
     awk -v skin="$skin" '
@@ -2825,9 +2852,9 @@ $runner --damage-check --page 5 --click settings --var "$border,3,96" --click se
     --advance 600 > "$out/damage-tab-border.txt" ||
     fail "damage: a frame under a translucent tab border differs from the whole repaint"
 
-# TASKBAR shares WINDOW's desktop engine, but owns independent windows and
+# Desktop Environment shares WINDOW's desktop engine, but owns independent windows and
 # free-standing system tray meshes and separate text window cells.
-taskbar_page=$(page_of TASKBAR)
+taskbar_page=$(page_of 'Desktop Environment')
 show x-taskbar-idle --page "$taskbar_page" --receipt ||
     fail "x-taskbar: desktop did not render"
 f=$out/x-taskbar-idle.txt
@@ -2896,7 +2923,7 @@ f=$out/x-taskbar-actions.txt
     [ "$(desk "$f" 5 volume state)" = open ] &&
     desk_hot "$f" 5 desk-title-volume && desk_hot "$f" 5 taskbar-volume ||
     fail "x-taskbar: window state and taskbar targets disagreed"
-# The WINDOW page must retain its own five-window state after a TASKBAR visit.
+# The WINDOW page must retain its own five-window state after a Desktop Environment visit.
 show x-taskbar-independent --page 6 --click desk-task-notes \
     --click desk-task-notes --page "$taskbar_page" --click desk-task-volume \
     --click desk-task-volume --page 6 --receipt --page "$taskbar_page" --receipt ||
@@ -3105,7 +3132,7 @@ cmp "$out/taskbar-bug-hover.raw" "$out/taskbar-split.raw" ||
     fail "x-taskbar: splitting the clock changed the rendered frame"
 
 # Edits must reach desktop/window pixels with Settings closed, not just its
-# own controls. Read row identities and live badges from TASKBAR's groups.
+# own controls. Read row identities and live badges from Desktop Environment's groups.
 for group in 1 2; do
     show "x-taskbar-vars-$group" --page "$taskbar_page" --click settings \
         --click "group-tab:$group" --receipt ||

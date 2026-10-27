@@ -249,7 +249,7 @@ int main(void)
     int page, passed = 0, retry_page = -1, scenario;
     int skins, skin_cases, cases;
     int representative[3] = {-1, -1, -1};
-    static const char *const representative_names[3] = {"WINDOW", "SKINS", "TASKBAR"};
+    static const char *const representative_names[3] = {"WINDOW", "SKINS", "Desktop Environment"};
     int result = 1;
 
     stream.commands = malloc(COMMAND_CAPACITY * sizeof *stream.commands);
@@ -287,7 +287,7 @@ int main(void)
             if (strcmp(rmgui_showcase_page_label(page), representative_names[i]) == 0)
                 representative[i] = page;
     if (representative[0] < 0 || representative[1] < 0 || representative[2] < 0) {
-        (void)fail("missing WINDOW/SKINS/TASKBAR skin representatives", -1);
+        (void)fail("missing WINDOW/SKINS/Desktop Environment skin representatives", -1);
         goto free_pixels;
     }
     printf("MANIFEST driver=tests/target_record_showcase.c pages=24 cases=%d skins=%d scheme=default size=%dx%d "
@@ -419,10 +419,11 @@ int main(void)
             paint_record(&target, &capture) != 0 || memcmp(reference, fb->pixels, bytes) != 0) {
             disagreement(representative[2], "taskbar-drag", reference, before, fb, bytes,
                          rmgui_showcase_paint_generation(), rmgui_showcase_paint_generation(), &capture);
-            (void)fail("lifted legacy TASKBAR drag differs from CPU record replay", representative[2]);
+            (void)fail("lifted legacy taskbar drag differs from CPU record replay", representative[2]);
             goto free_pixels;
         }
-        printf("PAGE label=TASKBAR skin=bevel-classic view=taskbar-drag verdict=PASS differential=byte-equal\n");
+        printf("PAGE label=%s skin=bevel-classic view=taskbar-drag verdict=PASS differential=byte-equal\n",
+               rmgui_showcase_page_label(representative[2]));
         rmgui_target_discard(&stream);
         rmgui_showcase_pointer_button(title.x + title.w / 2 + 34, by + bh / 2, 0);
     }

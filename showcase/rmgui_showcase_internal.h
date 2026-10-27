@@ -963,9 +963,9 @@ int  desktop_build(int readout_parent, int desktop_parent);
 int desktop_prepare(void);
 /* Release desktop-local state and art outside a frame. Repeatable. */
 void desktop_reset(void);
-/* Nonzero only for active Tiger/Vista TASKBAR shells, never the WINDOW exhibit. */
+/* Nonzero only for active Tiger/Vista Desktop Environment shells, never the WINDOW exhibit. */
 int desktop_period_active(void);
-/* TASKBAR desktop painters accept partial damage clips. */
+/* Desktop Environment painters accept partial damage clips. */
 int desktop_clip_safe(size_t index);
 void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
 void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip);
@@ -977,7 +977,7 @@ int  desktop_event(size_t index, const rmgui_input_t *in);
 int  desktop_hotspots(void);
 unsigned desktop_advance(uint16_t dt_ms);
 
-/* TASKBAR shares the desktop engine; icon ids are globe, volume, bell, bug,
+/* Desktop Environment shares the desktop engine; icon ids are globe, volume, bell, bug,
  * gear. Hover is -1 off a slot; keyboard slot focus is a hover equivalent. */
 int desktop_is_taskbar(void);
 int desktop_taskbar_hover(void);
@@ -1016,7 +1016,7 @@ void shapes_shutdown(void);
  * by rmgui_showcase_shutdown, after which no snapshot is queried. */
 void images_release(void);
 
-/* Release TASKBAR model atlases and scratch, and reset its retained controls
+/* Release taskbar model atlases and scratch, and reset its retained controls
  * at showcase shutdown. Page switches retain size, selection and count. */
 void taskbar_shutdown(void);
 /* Invalidate the bounded mesh insertion list before a frame or full repaint. */

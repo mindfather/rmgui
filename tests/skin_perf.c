@@ -268,7 +268,7 @@ enum { TASKBAR_WARMUP = 5, TASKBAR_DT_MS = 16 };
 static void taskbar_expect(int condition, const char *message)
 {
     if (!condition) {
-        fprintf(stderr, "FAIL TASKBAR: %s\n", message);
+        fprintf(stderr, "FAIL taskbar: %s\n", message);
         exit(1);
     }
 }
@@ -281,7 +281,7 @@ static const char *taskbar_hotspot(const char *kind)
             strncmp(line + 8, kind, length) == 0 && line[8 + length] == ' ')
             return line;
     }
-    fprintf(stderr, "FAIL TASKBAR: missing hotspot %s\n", kind);
+    fprintf(stderr, "FAIL taskbar: missing hotspot %s\n", kind);
     exit(1);
 }
 static void taskbar_center(const char *kind, int *x, int *y)
@@ -451,7 +451,7 @@ static int interactions(void)
         for (size_t skin = 0; skin < sizeof skins / sizeof skins[0]; ++skin)
             for (int page = 0; page < rmgui_showcase_page_count(); ++page) {
                 const char *label = rmgui_showcase_page_label(page);
-                if (strcmp(label, "TASKBAR") != 0 && strcmp(label, "WINDOW") != 0) continue;
+                if (strcmp(label, "Desktop Environment") != 0 && strcmp(label, "WINDOW") != 0) continue;
                 for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode) {
                     double samples[SAMPLES];
                     uint64_t pixels = 0;
@@ -538,7 +538,7 @@ static int taskbar(void)
     static const char *const modes[] = {"idle", "hover-start", "hover-elsewhere", "drag"};
     int page = -1;
     for (int i = 0; i < rmgui_showcase_page_count(); ++i)
-        if (strcmp(rmgui_showcase_page_label(i), "TASKBAR") == 0) page = i;
+        if (strcmp(rmgui_showcase_page_label(i), "Desktop Environment") == 0) page = i;
     taskbar_expect(page >= 0, "page missing");
     puts("width,height,scale,kind,skin,page,mode,median_ms,p95_ms,samples,warmup,dt_ms,"
          "expansions,allocations,cache_clears,cache_bytes,live_bytes,peak_bytes,"

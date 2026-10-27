@@ -453,7 +453,15 @@ typedef struct {
 
 static int mesh_scene(const bench_scene_t *s)
 {
-    return s->kind == KIND_SHOWCASE && strstr(s->name, "/TASKBAR") != NULL;
+    return s->kind == KIND_SHOWCASE && strcmp(rmgui_showcase_page_label(s->index), "Desktop Environment") == 0;
+}
+
+static void showcase_scene_name(bench_scene_t *s, int hover)
+{
+    snprintf(s->name, sizeof s->name, "showcase/%s%s@%dx",
+             rmgui_showcase_page_label(s->index), hover ? "-hover" : "", s->scale);
+    for (char *p = s->name; *p != '\0'; ++p)
+        if (*p == ' ') *p = '-';
 }
 
 static int mesh_animated(const bench_scene_t *s)
@@ -1729,7 +1737,7 @@ static void damage_action(int which)
 static rmgui_rect_t showcase_step(int which)
 {
     int x = 0, y = 0, w = 0, h = 0;
-    if (strcmp(rmgui_showcase_page_label(g.page), "TASKBAR") == 0)
+    if (strcmp(rmgui_showcase_page_label(g.page), "Desktop Environment") == 0)
         rmgui_showcase_mesh_presenter(0);
     damage_action(which);
     FATAL(rmgui_showcase_frame() == 0);
@@ -2346,7 +2354,7 @@ static void run_scenes(int frames, int warmup)
             const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
             bench_scene_t s = {KIND_SHOWCASE, page, scale, fb->width, fb->height, ""};
             FATAL(fb->width <= MAX_W && fb->height <= MAX_H);
-            snprintf(s.name, sizeof s.name, "showcase/%s@%dx", rmgui_showcase_page_label(page), scale);
+            showcase_scene_name(&s, 0);
             run_scene(&s, frames, warmup);
             if (mesh_scene(&s)) {
                 rmgui_showcase_mesh_presenter(1);
@@ -2363,7 +2371,7 @@ static void run_scenes(int frames, int warmup)
                 }
                 FATAL(found);
                 rmgui_showcase_mesh_presenter(0);
-                snprintf(s.name, sizeof s.name, "showcase/TASKBAR-hover@%dx", scale);
+                showcase_scene_name(&s, 1);
                 run_scene(&s, frames, warmup);
                 rmgui_showcase_pointer_leave();
             }

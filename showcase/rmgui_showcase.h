@@ -5,7 +5,7 @@
  * compiles against the installed <rmgui/...> headers and links librmgui.a libckdl.a -lm.
  * The default sheet is painted by the library's element painters from
  * records resolved by rmgui_style_resolve. A host can opt into borrowed
- * TASKBAR mesh presentation without replacing the shared page or its input,
+ * Desktop Environment mesh presentation without replacing the shared page or its input,
  * layout, styles, animation, receipts or two-dimensional painters.
  *
  * Four platform hosts drive this API and all are thin:
@@ -207,7 +207,7 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * Normal icons occupy four free-standing bar-height squares in the right
  * tray (at most 64 logical px), including closed windows' launcher slots.
  * Left taskbar cells contain window labels, not duplicate meshes. The start globe
- * is last, with diameter floor(1.5 * bar height), at most 96 logical px on TASKBAR.
+ * is last, with diameter floor(1.5 * bar height), at most 96 logical px on Desktop Environment.
  * Its left offset is the resolved start-orb-left, its bottom meets the bar's
  * bottom, and its centre is bar.y + bar.h - diameter/2; one third protrudes
  * above the bar. Its circular hit area wins over windows, not its corners.
@@ -528,21 +528,21 @@ const char *rmgui_showcase_charts_line(void);
  */
 int rmgui_showcase_cursor_hidden(void);
 /*
- * The WINDOW and TASKBAR pages' shared desktop as the last frame arranged
+ * The WINDOW and Desktop Environment pages' shared desktop as the last frame arranged
  * it: count lines, 0 off those pages or while its declaration is refused
  * ("" for an index outside [0, rmgui_showcase_desktop_count())).
- * WINDOW declares notes/mail/clock/welcome/card; TASKBAR declares
+ * WINDOW declares notes/mail/clock/welcome/card; Desktop Environment declares
  * volume/bell/bug/gear. Both use the CLI's DESK receipt prefix.
  * Line 0 is the desktop:
  *   `desktop=x,y,w,h area=x,y,w,h taskbar=x,y,w,h start=x,y,w,h
  *    z=<name>,...|- active=<name>|- drag=<name>:<PART>|-`,
  * `area` the part above the taskbar every window is kept inside, `start`
- * the full start-globe bounds (on TASKBAR, diameter floor(1.5 * taskbar.h),
+ * the full start-globe bounds (on Desktop Environment, diameter floor(1.5 * taskbar.h),
  * bottom-aligned to the bar, including the protrusion above it), `z` the
  * open windows in paint order (back to front), `active` the frontmost open
  * one and `drag` the window a held rmgui_window_frame_drag moves or resizes
  * with its part.
- * TASKBAR also publishes `tray=x,y,w,h clock=x,y,w,h`: the tray reserves
+ * Desktop Environment also publishes `tray=x,y,w,h clock=x,y,w,h`: the tray reserves
  * four bar-height squares at 48/56/64 logical px, scaled once at 100..400%;
  * its slots and far-right clock remain contained at a 720x520 logical sheet.
  * Line 1 + i is declared window i:
@@ -551,7 +551,7 @@ int rmgui_showcase_cursor_hidden(void);
  *    task=x,y,w,h scale=<q16> turn=<q16> shadow=<0-255>`,
  * its arranged frame, drag handle, title label, controls and taskbar cell;
  * A closed window's rects and a removed control's are 0,0,0,0.
- * TASKBAR adds `tray=x,y,w,h` for each persistent icon slot, even when closed. `scale`,
+ * Desktop Environment adds `tray=x,y,w,h` for each persistent icon slot, even when closed. `scale`,
  * `turn` and `shadow` are its paint-only lift under a title drag: the
  * layer scale, the lean in Q16 turns and the lift shadow's alpha (65536,
  * 0 and 0 at rest).

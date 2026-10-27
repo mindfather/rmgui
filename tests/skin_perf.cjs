@@ -90,14 +90,14 @@ function taskbarBenchmark(m) {
   const rows=['width,height,scale,kind,skin,page,mode,median_ms,p95_ms,samples,warmup,dt_ms,'+
     'expansions,allocations,cache_clears,cache_bytes,live_bytes,peak_bytes,'+
     'damage_pixels,full_frames,no_damage_frames,damage_union_x,damage_union_y,damage_union_w,damage_union_h'];
-  const expect=(condition,message)=>{if(!condition)throw Error('TASKBAR: '+message);};
+  const expect=(condition,message)=>{if(!condition)throw Error('taskbar: '+message);};
   const requireZero=n=>expect(n===0,'showcase call failed: '+n);
   function hotspot(kind) {
     for(let i=0;i<m._rmgui_showcase_hotspot_count();++i) {
       const line=m.UTF8ToString(m._rmgui_showcase_hotspot_line(i));
       if(line.startsWith(`hotspot=${kind} `))return line;
     }
-    throw Error('TASKBAR: missing hotspot '+kind);
+    throw Error('taskbar: missing hotspot '+kind);
   }
   function center(kind) {
     const match=hotspot(kind).match(/ center=(-?\d+),(-?\d+)/);
@@ -112,7 +112,7 @@ function taskbarBenchmark(m) {
       expect(match,'missing dragged window geometry');
       return match.slice(1).map(Number);
     }
-    throw Error('TASKBAR: missing dragged window');
+    throw Error('taskbar: missing dragged window');
   }
   function elapsed() {
     const line=hotspot('taskbar-state'),match=line.match(/ elapsed=(\d+)/);
@@ -121,7 +121,7 @@ function taskbarBenchmark(m) {
   }
   let page=-1;
   for(let i=0;i<m._rmgui_showcase_page_count();++i)
-    if(m.UTF8ToString(m._rmgui_showcase_page_label(i))==='TASKBAR')page=i;
+    if(m.UTF8ToString(m._rmgui_showcase_page_label(i))==='Desktop Environment')page=i;
   expect(page>=0,'page missing');
   const damage=m._malloc(16);
   expect(damage,'damage scratch allocation failed');
