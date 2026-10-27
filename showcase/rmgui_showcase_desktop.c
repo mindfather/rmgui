@@ -2295,7 +2295,8 @@ static void wallpaper_uncovered(rmgui_fb_t *fb, const rmgui_fb_t *wall,
         const rmgui_window_frame_window_t *window;
         rmgui_style_resolved_t rs;
         rmgui_rect_t covered, strips[4];
-        if (window_slot[id] < 0 || WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD) continue;
+        if (desk.state[id] != WIN_OPEN || window_slot[id] < 0 ||
+            WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD) continue;
         window = window_of(id);
         if (resolve_window_style(id, &rs) != 0) continue;
         covered = opaque_window_rect(&rs, window, clip);
