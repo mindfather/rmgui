@@ -818,6 +818,13 @@ static int live_or_none(target_t target)
 static int input_narrow(int x, int y)
 {
     int focus = focused_node();
+    if (desktop_is_taskbar() && !settings_is_shown() && !pan.held &&
+        (g.hover_target == TARGET_NONE ||
+            (g.hover_target == TARGET_EXHIBIT && g.hover_exhibit == node_id(TAG_EXHIBIT, 1000))) &&
+        (g.press_target == TARGET_NONE ||
+            (g.press_target == TARGET_EXHIBIT && g.press_exhibit == node_id(TAG_EXHIBIT, 1000))))
+        return 2;
+
 
     return !settings_is_shown() && !pan.held && live_or_none(g.hover_target) &&
            live_or_none(g.press_target) && live_or_none(g.focus_target) &&
@@ -829,7 +836,7 @@ static int input_narrow(int x, int y)
  * the whole sheet unless the state after it is narrow too. */
 static void input_damage(int narrow)
 {
-    if (!narrow || !input_narrow(g.pointer_x, g.pointer_y))
+    if (!narrow || narrow != input_narrow(g.pointer_x, g.pointer_y))
         damage_full();
 }
 

@@ -1445,6 +1445,8 @@ void anim_lift_hold(anim_lift_t *lift, rmgui_style_class_t class_id, int lifted,
 {
     rmgui_style_motion_resolved_t style;
 
+    lift->rect = rect;
+    lift->class_id = class_id;
     if (!lift->live) {
         if (!lifted || style_of(class_id, &style) != 0 || !style_moves(&style))
             return;
@@ -1502,6 +1504,7 @@ int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui
                    rmgui_rect_t clip, int corner_radius)
 {
     if (prepare) return -1;
+    lift->corner_radius = corner_radius;
     rmgui_layer_transform_t t;
     rmgui_layer_shadow_t shadow;
     unsigned flags = anim_lift_visual(lift, class_id, corner_radius, &t, &shadow);
@@ -1634,6 +1637,21 @@ static size_t seen_ahead(seen_t *out)
                                    visual_bounds(node->rect, node_clip(root), &t, cast));
         }
     }
+    for (size_t i = 0; i < an.seen_count[!an.now] && count < SEEN_MAX; ++i) {
+        const seen_t *was = &an.seen[!an.now][i];
+        const anim_lift_t *lift = was->lift;
+        rmgui_layer_transform_t t;
+        rmgui_layer_shadow_t shadow;
+        unsigned flags;
+        if (was->kind != SEEN_LIFT || lift == NULL || !lift->live) continue;
+        flags = anim_lift_visual(lift, lift->class_id, lift->corner_radius, &t, &shadow);
+        if (flags != 0) {
+            const rmgui_layer_shadow_t *cast =
+                flags & RMGUI_ELEMENT_MOTION_VISUAL_SHADOW ? &shadow : NULL;
+            out[count++] = seen_of(0, lift, SEEN_LIFT, was->mode, lift->rect,
+                &t, cast, visual_bounds(lift->rect, sheet_rect(), &t, cast));
+        }
+    }
     return count;
 }
 
@@ -1642,12 +1660,7 @@ int anim_damage_ahead(rmgui_rect_t *damage)
     const seen_t *was = an.seen[!an.now];
     size_t was_count = an.seen_count[!an.now];
     size_t count;
-    size_t i;
-
-    for (i = 0; i < was_count; ++i)
-        if (was[i].kind == SEEN_LIFT)
-            break;
-    if (!an.damage_known || i < was_count) {
+    if (!an.damage_known) {
         *damage = sheet_rect();
         return -1;
     }

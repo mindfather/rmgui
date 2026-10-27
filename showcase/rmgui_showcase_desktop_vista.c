@@ -485,6 +485,39 @@ static rmgui_style_states_t hit_states(const desktop_shell_frame_t *f, const des
     if (vista.captured == h->id) states |= RMGUI_STYLE_STATE_PRESSED;
     return states;
 }
+rmgui_style_states_t desktop_vista_hit_state(const desktop_shell_frame_t *f,
+                                            const desktop_shell_hit_t *h)
+{
+    rmgui_style_states_t states = hit_states(f, h);
+    if (h->kind == DESKTOP_HIT_TASK && h->window_id >= 0)
+        states |= (unsigned)f->windows[h->window_id].active << 20 |
+            (unsigned)f->windows[h->window_id].state << 21;
+    if (h->id == HIT_START_SEARCH) {
+        uint32_t hash = 2166136261u;
+        for (size_t i = 0; vista.start_search[i] != '\0'; ++i)
+            hash = (hash ^ (unsigned char)vista.start_search[i]) * 16777619u;
+        states ^= hash & 0xffffff00u;
+    }
+    if (h->id == HIT_ALL)
+        states |= (unsigned)vista.all_programs << 20;
+    return states;
+}
+
+uint64_t desktop_vista_client_key(int id)
+{
+    uint64_t key = 14695981039346656037ull;
+#define CLIENT_KEY(value) key = (key ^ (uint64_t)(value)) * 1099511628211ull
+    if (id == 0) {
+        CLIENT_KEY(vista.details);
+        for (size_t i = 0; i < sizeof vista.search; ++i) { CLIENT_KEY((unsigned char)vista.search[i]); }
+    } else if (id == 4) {
+        CLIENT_KEY(vista.checked); CLIENT_KEY(vista.radio);
+        CLIENT_KEY(vista.applied); CLIENT_KEY(vista.slider.value);
+    }
+#undef CLIENT_KEY
+    return key;
+}
+
 
 static void focus(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
                   const desktop_shell_hit_t *h, rmgui_rect_t clip, rmgui_color_t ink)

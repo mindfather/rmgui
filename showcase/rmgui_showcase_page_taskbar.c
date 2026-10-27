@@ -182,12 +182,20 @@ static const rmgui_layout_snapshot_node_t *cell_node(int cell)
 static void update_active(void)
 {
     int active = desktop_taskbar_hover();
+    int selected = tb.selected;
+    int playing = tb.active == 0 || tb.active >= 2;
     if (active == tb.active)
         return;
     tb.active = active;
     tb.started_ms = g.clock_ms;
     if (active >= 0 && active < ICONS)
         tb.selected = active;
+    if (selected != tb.selected || playing != (tb.active == 0 || tb.active >= 2)) {
+        const rmgui_layout_snapshot_node_t *node = cell_node(CELL_INFO);
+        if (node != NULL)
+            damage_rect((rmgui_rect_t){node->rect.x, node->rect.y, node->rect.w,
+                rmgui_font_line_height(body_px())});
+    }
 }
 
 static uint64_t elapsed_ms(void)
@@ -470,6 +478,27 @@ static void mesh_insertion(rmgui_target_t *target, int icon, rmgui_rect_t rect, 
 
 /* Paint a free-standing icon, <=64 logical px or <=96 for the start globe.
  * Minimized cel bands blend 60% toward window.text_disabled in linear RGB. */
+static taskbar_client_icon_t *client_icon_capture;
+static rmgui_rect_t client_icon_origin;
+
+void taskbar_client_icon_capture(taskbar_client_icon_t *icon, rmgui_rect_t origin)
+{
+    client_icon_capture = icon;
+    client_icon_origin = origin;
+    if (icon != NULL) icon->present = 0;
+}
+
+void taskbar_client_icon_paint(rmgui_target_t *target, const taskbar_client_icon_t *icon,
+    rmgui_rect_t origin, rmgui_rect_t clip)
+{
+    rmgui_rect_t rect = icon->rect;
+    if (!icon->present) return;
+    rect.x += origin.x;
+    rect.y += origin.y;
+    taskbar_icon_paint(target, 0, icon->icon, rect, clip, icon->minimized, icon->active,
+        icon->hovered, &icon->window, &icon->desktop);
+}
+
 void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rect_t rect, rmgui_rect_t clip,
                        int minimized, int active, int hovered,
                        const rmgui_style_resolved_t *window,
@@ -480,6 +509,23 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
     float seconds;
     int band, channel;
     if (!tb.loaded || icon < 0 || icon >= ICONS)
+        return;
+    if (client_icon_capture != NULL) {
+        taskbar_client_icon_t *declaration = client_icon_capture;
+        declaration->present = 1;
+        declaration->icon = icon;
+        declaration->minimized = minimized;
+        declaration->active = active;
+        declaration->hovered = hovered;
+        declaration->rect = rect;
+        declaration->rect.x -= client_icon_origin.x;
+        declaration->rect.y -= client_icon_origin.y;
+        declaration->window = *window;
+        declaration->desktop = *desktop;
+        return;
+    }
+    if (!presenter.enabled &&
+        (rmgui_rect_intersect(rect, clip).w <= 0 || rmgui_rect_intersect(rect, clip).h <= 0))
         return;
     {
         int side = rect.w < rect.h ? rect.w : rect.h;
@@ -609,6 +655,9 @@ static void paint_info(rmgui_target_t *target, int prepare, const rmgui_layout_s
     char text[256];
     const rmgui_mesh_large_model_t *m = &tb.models[tb.selected];
     int i;
+    if (rmgui_rect_intersect(node->rect, node->clip).w <= 0 ||
+        rmgui_rect_intersect(node->rect, node->clip).h <= 0)
+        return;
     (void)snprintf(text, sizeof text, "%s · %d px mesh · count %d · nodes %u · triangles %u · Hover %.1f s · %s",
                    ICON_NAMES[tb.selected], SIZES[tb.size_index], tb.count, m->node_count, m->triangle_count,
                    (double)m->duration, tb.active == 0 || tb.active >= 2 ? "playing" : "rest");
@@ -654,6 +703,10 @@ void taskbar_notifications_change(int delta)
 {
     int count = tb.count + delta;
     tb.count = count < 0 ? 0 : count > 99 ? 99 : count;
+    {
+        const rmgui_layout_snapshot_node_t *node = cell_node(CELL_INFO);
+        if (node != NULL) damage_rect(rmgui_rect_intersect(node->rect, node->clip));
+    }
     emit_value("notifications", "%d", tb.count);
 }
 

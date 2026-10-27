@@ -964,10 +964,14 @@ int desktop_prepare(void);
 void desktop_reset(void);
 /* Nonzero only for active Tiger/Vista TASKBAR shells, never the WINDOW exhibit. */
 int desktop_period_active(void);
-/* Desktop client painters accept partial damage clips in period shells. */
+/* TASKBAR desktop painters accept partial damage clips. */
 int desktop_clip_safe(size_t index);
 void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgui_layout_snapshot_node_t *node);
 void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rect_t clip);
+/* Invalidate retained client pixels without changing desktop state. */
+void desktop_clients_invalidate(void);
+/* Bypass retained client pixels for an independent whole-repaint oracle. */
+void desktop_clients_uncached(int enabled);
 int  desktop_event(size_t index, const rmgui_input_t *in);
 int  desktop_hotspots(void);
 unsigned desktop_advance(uint16_t dt_ms);
@@ -986,6 +990,19 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
                        int minimized, int active, int hovered,
                        const rmgui_style_resolved_t *window,
                        const rmgui_desktop_style_resolved_t *desktop);
+/* A client's independent retained mesh, positioned relative to its surface. */
+typedef struct {
+    int present, icon, minimized, active, hovered;
+    rmgui_rect_t rect;
+    rmgui_style_resolved_t window;
+    rmgui_desktop_style_resolved_t desktop;
+} taskbar_client_icon_t;
+/* Capture a declaration instead of painting it; NULL ends capture. */
+void taskbar_client_icon_capture(taskbar_client_icon_t *icon, rmgui_rect_t origin);
+/* Composite the retained mesh, preserving native per-frame insertions. */
+void taskbar_client_icon_paint(rmgui_target_t *target, const taskbar_client_icon_t *icon,
+    rmgui_rect_t origin, rmgui_rect_t clip);
+
 
 /* The DOCKING page (rmgui_showcase_page_docking.c): 1 while its canvas holds
  * a press, so pointer_leave keeps the press for the host's capture. */
@@ -1486,6 +1503,9 @@ typedef struct {
     rmgui_element_motion_t motion;
     anim_lean_t lean;
     rmgui_layer_t layer;
+    rmgui_rect_t rect;
+    rmgui_style_class_t class_id;
+    int corner_radius;
     int live; /* motion and lean hold state: lifted, or not yet at rest */
 } anim_lift_t;
 void anim_lift_hold(anim_lift_t *lift, rmgui_style_class_t class_id, int lifted,

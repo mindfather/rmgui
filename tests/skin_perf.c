@@ -446,11 +446,159 @@ static int taskbar(void)
     }
     return 0;
 }
+static uint8_t *damage_copy;
+static const char *damage_skin;
+static int damage_scale, damage_step;
+static int differential_damaged;
+
+static void differential_frame(const char *operation)
+{
+    const rmgui_fb_t *fb;
+    size_t bytes;
+    require(rmgui_showcase_frame());
+    fb = rmgui_showcase_framebuffer();
+    differential_damaged = rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+    bytes = (size_t)fb->width * (size_t)fb->height * 4u;
+    memcpy(damage_copy, fb->pixels, bytes);
+    require(rmgui_showcase_repaint());
+    if (memcmp(damage_copy, fb->pixels, bytes) != 0) {
+        size_t at = 0;
+        while (at < bytes && damage_copy[at] == fb->pixels[at]) ++at;
+        fprintf(stderr, "FAIL differential skin=%s scale=%d step=%d operation=%s pixel=%zu,%zu channel=%zu partial=%u full=%u\n",
+            damage_skin, damage_scale, damage_step, operation,
+            at / 4u % (size_t)fb->width, at / 4u / (size_t)fb->width,
+            at % 4u, damage_copy[at], fb->pixels[at]);
+        for (int i = 0; i < rmgui_showcase_desktop_count(); ++i)
+            fprintf(stderr, "%s\n", rmgui_showcase_desktop_line(i));
+        exit(1);
+    }
+    ++damage_step;
+    (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+}
+
+static void differential_click(const char *name)
+{
+    int x, y;
+    taskbar_center(name, &x, &y);
+    rmgui_showcase_pointer_move(x, y);
+    differential_frame("control hover");
+    rmgui_showcase_pointer_button(x, y, 1);
+    differential_frame("control press");
+    rmgui_showcase_pointer_button(x, y, 0);
+    differential_frame("content change");
+}
+
+static int differential(void)
+{
+    static const char *const skins[] = {"none", "lion", "experience"};
+    for (int scale = 100; scale <= 200; scale += 100)
+        for (size_t skin = 0; skin < sizeof skins / sizeof skins[0]; ++skin) {
+            int x, y;
+            rmgui_rect_t window;
+            damage_skin = skins[skin];
+            damage_scale = scale;
+            damage_step = 0;
+            require(rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale));
+            require(rmgui_showcase_select_skin(skins[skin]));
+            if (skin != 0)
+                require(rmgui_showcase_select_scheme(skin == 1 ? "aqua" : "aero"));
+            require(rmgui_showcase_select_page(23));
+            damage_copy = malloc((size_t)1180 * 760u * 4u * (size_t)scale * (size_t)scale / 10000u);
+            if (damage_copy == NULL) exit(1);
+            differential_frame("initial");
+            rmgui_showcase_pointer_leave();
+            (void)rmgui_showcase_advance(2000);
+            differential_frame("settle");
+            for (int i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+                const char *line = rmgui_showcase_hotspot_line(i);
+                const char *center = strstr(line, " center=");
+                char operation[80];
+                if (strncmp(line, "hotspot=shell-hit-", 18) != 0 &&
+                    strncmp(line, "hotspot=taskbar-", 16) != 0) continue;
+                if (center == NULL || sscanf(center, " center=%d,%d", &x, &y) != 2) continue;
+                (void)sscanf(line, "%79s", operation);
+                rmgui_showcase_pointer_move(x, y);
+                differential_frame(operation);
+                rmgui_showcase_pointer_move(x, y);
+                differential_frame("unchanged hover");
+                if (strncmp(operation, "hotspot=shell-hit-", 18) == 0 ||
+                    strcmp(operation, "hotspot=taskbar-volume") == 0)
+                    taskbar_expect(!differential_damaged, "unchanged hover damaged pixels");
+            }
+            taskbar_center("desk-title-volume", &x, &y);
+            rmgui_showcase_pointer_move(x, y);
+            differential_frame("title hover");
+            rmgui_showcase_pointer_button(x, y, 1);
+            differential_frame("title press");
+            for (int move = 1; move <= 3; ++move) {
+                rmgui_showcase_pointer_move(x + move * scale / 10, y + move * scale / 20);
+                (void)rmgui_showcase_advance(16);
+                differential_frame("window drag");
+            }
+            rmgui_showcase_pointer_button(x + 3 * scale / 10, y + 3 * scale / 20, 0);
+            differential_frame("drag release");
+            window = taskbar_window();
+            x = window.x + window.w - 1; y = window.y + window.h - 1;
+            rmgui_showcase_pointer_button(x, y, 1);
+            differential_frame("resize press");
+            rmgui_showcase_pointer_move(x + scale / 5, y + scale / 5);
+            differential_frame("window resize");
+            rmgui_showcase_pointer_button(x + scale / 5, y + scale / 5, 0);
+            differential_frame("resize release");
+            if (skin == 0) differential_click("desk-notifications");
+            else differential_click(skin == 1 ? "shell-hit-1010" : "shell-hit-210");
+            if (skin != 0) {
+                differential_click("desk-maximize-volume");
+                differential_click("desk-restore-volume");
+            }
+            if (skin != 0) {
+                differential_click(skin == 1 ? "shell-hit-12" : "shell-hit-1");
+                (void)rmgui_showcase_advance(160);
+                differential_frame("menu opening");
+                if (skin == 2) {
+                    rmgui_showcase_text("note");
+                    differential_frame("Start search text");
+                }
+                rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
+                (void)rmgui_showcase_advance(160);
+                differential_frame("menu closing");
+            }
+            differential_click("desk-minimize-volume");
+            rmgui_showcase_key(RMGUI_SHOWCASE_KEY_TAB, 0);
+            differential_frame("keyboard focus exit");
+            require(rmgui_showcase_select_scheme("gruvbox-dark"));
+            differential_frame("scheme change");
+            require(rmgui_showcase_select_interface_font("serif"));
+            differential_frame("font change");
+            require(rmgui_showcase_resize(1200 * scale / 100, 780 * scale / 100, scale));
+            damage_copy = realloc(damage_copy, (size_t)1200 * 780u * 4u * (size_t)scale * (size_t)scale / 10000u);
+            if (damage_copy == NULL) exit(1);
+            differential_frame("sheet resize");
+            {
+                int other_scale = 300 - scale;
+                require(rmgui_showcase_resize(1200 * other_scale / 100, 780 * other_scale / 100, other_scale));
+                damage_copy = realloc(damage_copy, (size_t)2400 * 1560u * 4u);
+                if (damage_copy == NULL) exit(1);
+                differential_frame("scale change");
+                require(rmgui_showcase_resize(1200 * scale / 100, 780 * scale / 100, scale));
+                differential_frame("scale round trip");
+            }
+            require(rmgui_showcase_select_skin(skins[(skin + 1) % 3]));
+            differential_frame("skin change");
+            printf("differential: skin=%s scale=%d comparisons=%d PASS\n", skins[skin], scale, damage_step);
+            free(damage_copy);
+            damage_copy = NULL;
+            rmgui_showcase_shutdown();
+        }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int events_only = getenv("SKIN_PERF_EVENTS_ONLY") != NULL;
     if (argc == 2 && strcmp(argv[1], "--growth") == 0) return growth();
     if (argc == 2 && strcmp(argv[1], "--taskbar") == 0) return taskbar();
+    if (argc == 2 && strcmp(argv[1], "--damage") == 0) return differential();
     if (argc == 2 && strcmp(argv[1], "--large") == 0) {
         frame_width = 3840; frame_height = 2160; assert_steady = 1;
         selected_skin = "lion";
