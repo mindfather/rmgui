@@ -85,6 +85,17 @@ static struct {
     char list_label[48];          /* the settings-list hotspot's label */
 } s;
 
+void settings_report_checkpoint(int restore)
+{
+    static unsigned char saved[sizeof s];
+    if (restore)
+        memcpy(&s, saved, sizeof s);
+    else {
+        memcpy(saved, &s, sizeof s);
+        s.open = 0;
+    }
+}
+
 /* The status line above the inspector. */
 static int status_h(void)
 {

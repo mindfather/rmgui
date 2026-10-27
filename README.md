@@ -74,7 +74,7 @@ support embedded Hover animation, visibility and notification badges.
 `mesh_paint.h` and `mesh_large_paint.h` rasterize cel bands and device-pixel
 outlines with caller-owned supersampling scratch; the large path also supports
 repeating UVs and sRGB-correct base-level bilinear PNG sampling. GPU large-mesh
-entry points share the ordinary textured-mesh renderer. TASKBAR's Earth
+entry points share the ordinary textured-mesh renderer. Desktop Environment's Earth
 jigsaw globe is the start button: Hover rotates it, and clicking reopens
 closed windows. Its rest image is cached. The five embedded showcase GLBs
 are not installed or packaged with the library.
@@ -188,7 +188,7 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   Canvas 2D; `gpu.html` runs the same core and browser host with WebGL2.
   The GPU host records the UI into bounded draw streams and rasterizes them
   through `gpu/native_gpu.h`, including text through a persistent R8 glyph atlas.
-  TASKBAR's five meshes, including the textured Earth globe, render into GPU textures composited
+  Desktop Environment's five meshes, including the textured Earth globe, render into GPU textures composited
   at their recorded insertion positions. Both pages expose all pages and Settings.
   Startup failure or context loss visibly selects the Canvas 2D fallback;
   recording/rendering failures remain visible without silently changing renderer.
@@ -305,7 +305,7 @@ The top bar groups 24 pages by purpose, independently of their implementation:
 
 * **ELEMENTS:** BUTTON, DROPDOWN, SLIDER, CHOICE, TEXT_FIELD, TAB, WINDOW,
   CONTEXT_MENU, CHARTS, DOCKING, IMAGES, SCROLL, OVERLAY, PROGRESS, SKINS.
-* **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT, TASKBAR.
+* **LIBRARY:** KERNEL, DRAW, TEXT, LAYOUT, MOTION, EFFECTS, BACKDROPS, ABOUT, Desktop Environment.
 
 Related demonstrations share page-local view controls:
 
@@ -327,7 +327,7 @@ CLI `--receipt` lists global page indices. `--click page-view:N` selects the
 zero-based local view through the same input path as the browser and window:
 `build/native/rmgui-showcase --page 0 --click page-view:1 --receipt`.
 
-TASKBAR is a desktop with draggable Volume, Notifications, Bug report and
+Desktop Environment is a desktop with draggable Volume, Notifications, Bug report and
 Settings windows. Its globe, volume, bell, bug and gear use the CPU mesh
 painter on the CPU host and the GPU mesh renderer on the GPU host;
 hover or keyboard focus animates the globe, bell, bug and gear. Choose a 48/56/64 px
@@ -345,7 +345,7 @@ scheme-tinted artwork; Experience's close/progress identities and Lion's
 traffic-light captions retain their semantic colours.
 Changing a scheme retains the skin; changing a skin retains edited colours
 and layout metrics. RESET restores the loaded style with skin `none`.
-On WINDOW and TASKBAR, the LEGACY arrangement follows an Experience or Lion
+On WINDOW and Desktop Environment, the LEGACY arrangement follows an Experience or Lion
 skin's caption arrangement; an explicit non-LEGACY demo selector overrides
 that pairing without changing the exported layout declaration.
 Export includes skin declarations; importing built-in sheet names regenerates
@@ -402,7 +402,7 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | `make macos-arm64` | osxcross archive (aarch64-apple-darwin27, MacOSX27.0 SDK); headers + consumer links (ad-hoc signed Mach-O arm64 images linked, not executed) |
 | `make check-gpu-sokol` / `check-gpu-sokol-gles3` / `check-gpu-sokol-webgl2` | the GPU compositor as a headless sokol host: exact fixtures, error codes, pass/state handoff, retained UI pages within 1 LSB of the CPU composite (WebGL2 needs chromium and emcc) |
 | `make check-gpu-sokol-native` | both shader variants with real sokol implementations: strict C11 compositor objects, D3D11 linked PE images (not executed), Metal compile-only (needs MinGW and osxcross) |
-| `make check-gpu-showcase` / `check-gpu-web` | both browser renderers' API and host-feature wiring, all-page differential pixels and receipts, taskbar occlusion, idle pacing and WebGL2 fallback (SwiftShader WebGL2; needs chromium and emcc) |
+| `make check-gpu-showcase` / `check-gpu-web` | both browser renderers' API and host-feature wiring, all-page differential pixels and receipts, Desktop Environment occlusion, idle pacing and WebGL2 fallback (SwiftShader WebGL2; needs chromium and emcc) |
 | `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
@@ -413,10 +413,10 @@ staged set fails `check-native`.
 ## Releases
 
 Tagged builds at
-<https://git.youssefamahmoud.com/mindfather/rmgui/releases> provide ten
+<https://git.youssefamahmoud.com/mindfather/rmgui/releases> provide eleven
 archives plus `SHA256SUMS`: six static library archives (native,
-native-san, wasm, wasm-eh, windows-x86_64, macos-arm64) and four showcase
-archives (showcase-web, the static page; showcase-linux-x86_64, holding the
+native-san, wasm, wasm-eh, windows-x86_64, macos-arm64), showcase-src, and four
+showcase binary archives (showcase-web, the static page; showcase-linux-x86_64, holding the
 desktop window `rmgui-showcase-window` and scripted CLI host
 `rmgui-showcase`; showcase-windows-x86_64, holding only the window
 `rmgui-showcase-window.exe`; showcase-macos-arm64, holding the CLI host
@@ -424,6 +424,15 @@ desktop window `rmgui-showcase-window` and scripted CLI host
 double-clickable `rmgui-showcase-window.app` bundle). Each binary needs no
 other file; the Linux window needs libX11. The browser showcase is also
 attached to every packages run.
+
+The `rmgui-<version>-showcase-src-<commit12>.tar.gz` archive contains the showcase
+sources and headers, browser hosts, embedded fonts and models, and licenses, but
+no library implementation or tests. Extract it beside a matching `rmgui-native`
+package and run `sh build.sh ../<extracted-native-package>` from the source
+directory. Its native CLI is `build/rmgui-showcase`; `--help` describes page
+selection and receipts. The build uses only the installed public headers and
+static libraries. `CC`, `CFLAGS` and `LDFLAGS` can select a compatible library
+profile; the entry point builds only the native CLI, not the window or web hosts.
 
 Each library archive holds `README.md`, `include/rmgui/*.h`, `librmgui.a`, `libckdl.a`, `licenses/` and `rmgui.target`.
 `rmgui.target` records `name`, `version`, `abi`, `compile_flags`, `libraries` and `consumer_link_flags`, plus `sokol_gfx_commit`, `sokol_gfx_sha256` and `sokol_shader` (the sokol_gfx.h the objects were compiled against and the generated shader variant); a consumer links its own sokol_gfx implementation and should check the pin equals its own. `sokol_shader_languages` lists the staged variant's actual comma-separated shader languages (for example `glsl430,glsl300es,hlsl5,metal_macos`), independently of the archive's OS.

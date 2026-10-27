@@ -9,6 +9,7 @@
 #include "rmgui_showcase_native_mesh.h"
 #include <emscripten.h>
 #include <emscripten/html5.h>
+#include <GLES3/gl3.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,6 +117,7 @@ EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_shutdown(void)
 {
     show_native_mode(0);
     rmgui_showcase_record_presenter(NULL);
+    rmgui_showcase_set_present_hook(NULL);
     if (host.context <= 0) return;
     if (sg_isvalid()) {
         release_output();
@@ -365,6 +367,19 @@ EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_control(int mode)
 }
 static double native_now(void *user) { (void)user; return emscripten_get_now(); }
 static size_t native_draws(void *user) { (void)user; return host.total_draws; }
+EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, unsigned dt);
+static void report_present(void)
+{
+    int result = rmgui_showcase_gpu_present(0, 0, rmgui_showcase_width(),
+        rmgui_showcase_height(), 0);
+    glFinish();
+    if (result < 0 || host.failed) {
+        rmgui_showcase_set_present_timings(-1, -1, -1);
+        return;
+    }
+    rmgui_showcase_set_present_timings(host.prepare_ms + host.native_mesh_stats.prepare_ms,
+        host.consume_ms, -1);
+}
 /* Initialize after the core; startup failure leaves the CPU host available. */
 EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
 {
@@ -392,6 +407,7 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
         .resources = host.resources, .resource_capacity = RESOURCES,
         .payload = host.payload.bytes, .payload_capacity = sizeof host.payload.bytes};
     rmgui_showcase_record_presenter(&host.stream);
+    rmgui_showcase_set_present_hook(report_present);
     host.ready = 1; return 0;
 }
 static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_native_stats_t stats)

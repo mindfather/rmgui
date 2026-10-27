@@ -39,11 +39,14 @@
  * usage: rmgui-showcase-window [--page N] [--import PATH]
  */
 #import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 #include <math.h>
+#include <mach/mach_time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 
 #include "../rmgui_showcase.h"
 
@@ -82,6 +85,7 @@ static int want_export_dialog, want_import_dialog;
 static int animating;
 static unsigned due;
 static unsigned long long last_ms, deadline_ms;
+static double report_ms_per_tick;
 /* The sheet size the view last showed in full. */
 static int shown_w, shown_h;
 
@@ -98,6 +102,8 @@ static int page_hides_cursor;
 static int pointer_inside;
 static int primary_down;
 static int system_cursor_hidden;
+
+static void set_report_host_info(NSScreen *screen);
 
 static int fail(const char *what)
 {
@@ -117,6 +123,11 @@ static void say(const char *text)
 static unsigned long long now_ms(void)
 {
     return (unsigned long long)([[NSProcessInfo processInfo] systemUptime] * 1000.0);
+}
+
+static double report_now_ms(void)
+{
+    return (double)mach_absolute_time() * report_ms_per_tick;
 }
 
 /* An application-defined event, so a blocked nextEventMatchingMask returns
@@ -223,13 +234,18 @@ static void update_title(void)
 static void sync_clipboard(void)
 {
     unsigned serial = rmgui_showcase_clipboard_serial();
+    const char *text;
     NSPasteboard *board;
     NSString *string;
 
     if (serial == clip_serial)
         return;
     clip_serial = serial;
-    string = [NSString stringWithUTF8String:rmgui_showcase_clipboard()];
+    text = rmgui_showcase_clipboard();
+    if (strncmp(text, "report=RMGui diagnostics and performance\n",
+                sizeof "report=RMGui diagnostics and performance\n" - 1u) == 0)
+        say(text);
+    string = [NSString stringWithUTF8String:text];
     if (string == nil) {
         say("the copy is not UTF-8; the pasteboard keeps its text");
         return;
@@ -438,6 +454,7 @@ static void apply_resize(void)
         return;
     }
     backing = factor;
+    set_report_host_info([window screen]);
     set_min_size();
     shown_w = rmgui_showcase_width();
     shown_h = rmgui_showcase_height();
@@ -828,6 +845,35 @@ static void wheel(NSEvent *event)
 
 /* ------------------------------------------------------------- setup */
 
+static void set_report_host_info(NSScreen *screen)
+{
+    NSOperatingSystemVersion version = [[NSProcessInfo processInfo] operatingSystemVersion];
+    char model[256];
+    size_t model_size = sizeof model;
+    char refresh[32] = "unknown";
+    char info[1024];
+    CGDirectDisplayID display = (CGDirectDisplayID)
+        [[[screen deviceDescription] objectForKey:@"NSScreenNumber"] unsignedIntValue];
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+
+    if (sysctlbyname("hw.model", model, &model_size, NULL, 0) != 0)
+        (void)snprintf(model, sizeof model, "%s", "unknown");
+    model[sizeof model - 1u] = '\0';
+    if (mode != NULL) {
+        double hz = CGDisplayModeGetRefreshRate(mode);
+        if (hz > 0.0)
+            (void)snprintf(refresh, sizeof refresh, "%.3f", hz);
+        CGDisplayModeRelease(mode);
+    }
+    (void)snprintf(info, sizeof info,
+                   "build_target=macos\nhost=cocoa\nos_version=macOS %ld.%ld.%ld\nhw.model=%s\n"
+                   "backingScaleFactor=%.3f\ndisplay_refresh_hz=%s\n",
+                   (long)version.majorVersion, (long)version.minorVersion,
+                   (long)version.patchVersion, model, (double)[window backingScaleFactor],
+                   refresh);
+    rmgui_showcase_set_host_info(info);
+}
+
 static int open_window(void)
 {
     NSRect frame = NSMakeRect(0.0, 0.0, rmgui_showcase_width() / backing,
@@ -927,6 +973,7 @@ static void dispatch_events(void)
 static int run(int page, const char *import_path)
 {
     NSScreen *screen;
+    mach_timebase_info_data_t timebase;
     int status = 0;
 
     [NSApplication sharedApplication];
@@ -938,6 +985,12 @@ static int run(int page, const char *import_path)
     backing = [screen backingScaleFactor];
     if (rmgui_showcase_init(0, 0, scale_of(backing)) != 0)
         return fail("the showcase surface did not initialise");
+    if (mach_timebase_info(&timebase) != KERN_SUCCESS) {
+        status = fail("the monotonic clock did not initialise");
+        goto done;
+    }
+    report_ms_per_tick = (double)timebase.numer / (double)timebase.denom / 1000000.0;
+    rmgui_showcase_set_clock(report_now_ms);
     if (page >= 0 && rmgui_showcase_select_page(page) != 0) {
         status = fail("--page could not be selected");
         goto done;
@@ -959,6 +1012,7 @@ static int run(int page, const char *import_path)
         status = 1;
         goto done;
     }
+    set_report_host_info([window screen] != nil ? [window screen] : screen);
 
     while (running) {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];

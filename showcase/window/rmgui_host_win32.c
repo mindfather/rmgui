@@ -125,6 +125,14 @@ static unsigned long long now_ms(void)
     return (unsigned long long)(counter.QuadPart / (counter_hz.QuadPart / 1000));
 }
 
+static double report_now_ms(void)
+{
+    LARGE_INTEGER counter;
+    if (!QueryPerformanceCounter(&counter))
+        return -1.0;
+    return (double)counter.QuadPart * 1000.0 / (double)counter_hz.QuadPart;
+}
+
 /* UTF-8 `text` as UTF-16 into `out` (cap units, NUL included); 0 on
  * failure. */
 static int widen(const char *text, WCHAR *out, int cap)
@@ -878,6 +886,8 @@ static int run(int page, const WCHAR *import_path)
         report("the showcase surface did not initialise");
         return 1;
     }
+    rmgui_showcase_set_clock(report_now_ms);
+    rmgui_showcase_set_host_info("build_target=windows\nhost=win32\n");
     if (page >= 0 && rmgui_showcase_select_page(page) != 0) {
         report("--page could not be selected");
         rmgui_showcase_shutdown();

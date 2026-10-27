@@ -201,6 +201,10 @@ sk_shell_oracle() {
                     if (b[4] != 24 || b[1] != d[1] || b[3] != d[3] ||
                         b[2] + b[4] != d[2] + d[4]) exit 1
                     for (j = 20; j <= 24; ++j) {
+                        if (j == 21 || j == 24) {
+                            if ((i SUBSEP j) in hit) exit 1
+                            continue
+                        }
                         if (!((i SUBSEP j) in hit)) exit 1
                         split(hit[i, j], h, ",")
                         if (h[2] != b[2] || h[4] != 24 || h[3] < 84 || h[3] > 140) exit 1
@@ -419,7 +423,7 @@ show x-shell-vista --page "$sk_shell_page" --skin experience --leave --advance 1
     --click shell-hit-1 --advance 120 --receipt \
     --text zz-no-local-program --receipt --key escape --advance 120 --receipt \
     --click shell-hit-1 --advance 120 --receipt \
-    --click shell-hit-30 --advance 120 --receipt \
+    --click desk-title-volume --advance 120 --receipt \
     --click desk-title-volume --click desk-minimize-volume --advance 160 --receipt \
     --click shell-hit-20 --advance 160 --receipt \
     --click shell-hit-1 --advance 120 --click shell-hit-127 --receipt ||
@@ -454,11 +458,15 @@ sk_shell_crop() {
 sk_vista_icon_oracle() {
     sk_icon_raw=$1
     sk_icon_signatures=
-    for sk_id in 20 21 22 23 24; do
+    for sk_id in 22 23 30 31; do
         sk_rect=$(sk_shell_field "$out/x-shell-vista.txt" 1 "shell_hit=$sk_id" rect)
         set -- $(printf '%s\n' "$sk_rect" | tr ',' ' ')
         [ "$#" = 4 ] || return 1
-        sk_shell_crop "$sk_icon_raw" "$(($1 + 6))" "$(($2 + 4))" "$out/sk-icon-$sk_id.crop"
+        case "$sk_id" in
+            22|23) sk_icon_x=$(($1 + 6)) sk_icon_y=$(($2 + 4));;
+            *) sk_icon_x=$1 sk_icon_y=$2;;
+        esac
+        sk_shell_crop "$sk_icon_raw" "$sk_icon_x" "$sk_icon_y" "$out/sk-icon-$sk_id.crop"
         set -- $(cksum "$out/sk-icon-$sk_id.crop")
         [ "$2" = 1024 ] || return 1
         case " $sk_icon_signatures " in *" $1 "*) return 1;; esac
@@ -466,17 +474,21 @@ sk_vista_icon_oracle() {
     done
 }
 sk_vista_icon_oracle "$out/sk-vista-icons.raw" ||
-    fail "RECEIPT-SOURCE: Vista task entries lack five distinct painted icon slots"
-cp "$out/sk-icon-20.crop" "$out/sk-icon-repeat.crop"
+    fail "RECEIPT-SOURCE: Vista task and tray entries lack four distinct defined mesh icon slots"
+cp "$out/sk-icon-22.crop" "$out/sk-icon-repeat.crop"
 cp "$out/sk-vista-icons.raw" "$out/sk-vista-icons-wrong.raw"
-for sk_id in 20 21 22 23 24; do
+for sk_id in 22 23 30 31; do
     sk_rect=$(sk_shell_field "$out/x-shell-vista.txt" 1 "shell_hit=$sk_id" rect)
     set -- $(printf '%s\n' "$sk_rect" | tr ',' ' ')
+    case "$sk_id" in
+        22|23) sk_icon_x=$(($1 + 6)) sk_icon_y=$(($2 + 4));;
+        *) sk_icon_x=$1 sk_icon_y=$2;;
+    esac
     sk_row=0
     while [ "$sk_row" -lt 16 ]; do
         dd if="$out/sk-icon-repeat.crop" of="$out/sk-vista-icons-wrong.raw" \
             bs=4 skip=$((sk_row * 16)) count=16 \
-            seek=$((($2 + 4 + sk_row) * 1180 + $1 + 6)) conv=notrunc 2>/dev/null
+            seek=$(((sk_icon_y + sk_row) * 1180 + sk_icon_x)) conv=notrunc 2>/dev/null
         sk_row=$((sk_row + 1))
     done
 done

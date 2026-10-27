@@ -87,11 +87,14 @@ static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t 
             int alpha = rounded(x, y, r.w, r.h, radius, s->rounded_corners);
             int axis = s->vertical ? x : y, span = s->vertical ? r.w : r.h;
             int t = span > 1 ? axis * 256 / (span - 1) : 128;
+            int joined_left = id == DESKTOP_MATERIAL_AQUA_CAPSULE &&
+                !(s->rounded_corners & (DESKTOP_MATERIAL_CORNER_TL | DESKTOP_MATERIAL_CORNER_BL));
             int inset = s->border_px, inner = 0;
             if (inset <= r.w / 2 && inset <= r.h / 2 &&
-                x >= inset && y >= inset && x < r.w - inset && y < r.h - inset)
-                inner = rounded(x-inset, y-inset, r.w-2*inset, r.h-2*inset,
-                    radius > inset ? radius-inset : 0, s->rounded_corners);
+                (joined_left || x >= inset) && y >= inset && x < r.w - inset && y < r.h - inset)
+                inner = joined_left && x < inset ? 255 :
+                    rounded(x-inset, y-inset, r.w-2*inset, r.h-2*inset,
+                        radius > inset ? radius-inset : 0, s->rounded_corners);
             rmgui_color_t c = base;
             if (id == DESKTOP_MATERIAL_METAL) {
                 uint32_t row = (uint32_t)(((int64_t)y + s->phase_y) * 100 / s->scale_percent);
@@ -113,7 +116,7 @@ static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t 
                 if (id == DESKTOP_MATERIAL_AQUA_CAPSULE) {
                     int band = t < 112 ? 190 - t * 3 / 4 :
                         t > 176 ? (t - 176) * 3 / 2 : 0;
-                    c = blend(base, p->shadow, t / 3);
+                    c = blend(base, p->shadow, t / (s->states & (GS | GA) ? 8 : 3));
                     if (s->states & GD) band /= 4;
                     band = band * gloss_scale / 256;
                     c = blend(c, hi, band);
@@ -125,7 +128,7 @@ static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t 
                     c = blend(c, hi, 110 - t / 2);
                 } else if (t > 208) c = blend(c, hi, (t - 208) / 2);
             }
-            if (y == inset || x == inset) c = blend(c, hi, 100);
+            if (y == inset || (x == inset && !joined_left)) c = blend(c, hi, 100);
             if (alpha && inner < alpha) c = blend(p->border, c, inner * 256 / alpha);
             c.a = (uint8_t)(c.a * alpha / 255);
             pixel(fb, r.x + x, r.y + y, c);

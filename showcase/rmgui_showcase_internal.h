@@ -179,8 +179,9 @@ typedef enum {
     ROLE_EXHIBIT,     /* a page-hook cell: the page's hooks paint and route it */
     ROLE_SETTINGS,    /* the Settings window node: settings_paint paints it */
     ROLE_CHOICE,      /* a Settings choice row's dropdown; `cell` is the choice */
-    ROLE_CHOICE_OPTION /* a row of its open popup; `cell` is the choice,
+    ROLE_CHOICE_OPTION, /* a row of its open popup; `cell` is the choice,
                         * `page` the popup row */
+    ROLE_REPORT
 } role_kind_t;
 
 typedef struct {
@@ -923,6 +924,9 @@ int  settings_hotspots(void);
 int  settings_reveal_focus(void);
 int  settings_prepare_traversal(void);
 const char *settings_line(void);
+/* A report sweep preserves navigation and Settings state without live input. */
+extern int showcase_report_running;
+void settings_report_checkpoint(int restore);
 /*
  * The Settings window's choice rows, the INTERFACE tab's content, each a
  * library dropdown: Colour scheme lists rmgui_style_scheme_name of every

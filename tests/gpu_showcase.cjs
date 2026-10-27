@@ -19,7 +19,7 @@ const work = fs.mkdtempSync(path.join(root, 'run-'));
 const sheets = path.join(work, 'sheets');
 fs.mkdirSync(sheets);
 const declarations = [...fs.readFileSync(header, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(
-  /(?:^|\n)\s*([\w\s*]+?)\s*\b(rmgui_showcase_\w+)\s*\(([^)]*)\)\s*;/g
+  /(?:^|\n)\s*([\w\s*]+?)\s*\b(rmgui_showcase_\w+)\s*\(((?:[^()]|\([^()]*\))*)\)\s*;/g
 )].map(([, result, name, args]) => ({result: result.trim(), name, args: args.trim()}));
 assert(declarations.length > 100, 'cannot enumerate showcase header exports');
 const labels = ['BUTTON', 'DROPDOWN', 'SLIDER', 'CHOICE', 'TEXT_FIELD', 'TAB', 'WINDOW', 'CONTEXT_MENU', 'CHARTS', 'DOCKING', 'IMAGES', 'SCROLL', 'OVERLAY', 'PROGRESS', 'SKINS', 'KERNEL', 'DRAW', 'TEXT', 'LAYOUT', 'MOTION', 'EFFECTS', 'BACKDROPS', 'ABOUT', 'Desktop Environment'];
@@ -139,7 +139,7 @@ class Browser {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id); reject(new Error(`CDP timeout ${method}`));
-      }, 30000);
+      }, process.env.RMGUI_REPORT_ONLY==='1'?180000:30000);
       this.pending.set(id, {resolve, reject, timer});
       this.process.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0');
     });
@@ -817,6 +817,12 @@ async function exerciseApi(page) {
   await page.call('wheel',0,0,1,1);
   await page.call('pointer_leave');
   await page.render();
+  await page.call('set_clock',0);
+  await page.textCall('set_host_info','x'.repeat(4096));
+  await page.call('set_present_timings',0,0,-1);
+  check(await page.textCall('report',0)===null,'report accepted oversized host facts');
+  await page.textCall('set_host_info','host=api-coverage\n');
+  await page.call('set_present_hook',0);
 }
 
 async function apiCoverage(cpu,gpu,failures) {
@@ -1281,6 +1287,50 @@ async function nativeGate(origin) {
   console.log(`PASS native showcase gate: ${supported} supported page/topic frames J-compared; controls 1/3/4 and six mesh/overlay source-image controls rejected at 100%/200%; ${refused.length} EXPECTED-REFUSED frames are not passes; native HEAPU8 peak=${heapPeak} bytes <= 768 MiB; WebGL2-unavailable native request shows visible CPU fallback; SwiftShader (not hardware evidence); scratch ${work}`);
 }
 
+async function reportGate(origin) {
+  for(const file of ['index.html','gpu.html']) {
+    const browser=new Browser([],`report-${file.split('.')[0]}`);
+    const page=await browser.page(`${origin}/${file}`);
+    await page.eval('__rmguiShowcase.freeze(true)');
+    await page.click('settings');
+    await page.click('interface-tab');
+    const list=await page.hot('settings-list');
+    await page.run(point=>{const h=__rmguiShowcase;
+      h.module._rmgui_showcase_wheel(point.x,point.y,0,12);h.render(0);},list);
+    const before=await page.eval(`(()=>{const m=__rmguiShowcase.module;
+      return {serial:m._rmgui_showcase_clipboard_serial(),page:m._rmgui_showcase_page(),
+        group:m._rmgui_showcase_group()};})()`);
+    await page.run(cpu=>Object.defineProperty(navigator,'clipboard',{configurable:true,
+      value:cpu?undefined:{writeText:()=>Promise.reject(new Error('report gate refusal'))}}),
+      file==='index.html');
+    await page.click('report');
+    const result=await page.eval(`(()=>{const h=__rmguiShowcase,m=h.module;
+      return {report:h.report(),clipboard:m.UTF8ToString(m._rmgui_showcase_clipboard()),
+        serial:m._rmgui_showcase_clipboard_serial(),page:m._rmgui_showcase_page(),
+        group:m._rmgui_showcase_group()};})()`);
+    if(!result.report||result.report!==result.clipboard)console.log(await page.eval(`(()=>{const h=__rmguiShowcase,m=h.module;
+      return {diagnostic:m.UTF8ToString(m._rmgui_showcase_diagnostic()),hotspots:h.hotspots(),
+        settings:m.UTF8ToString(m._rmgui_showcase_settings_line())};})()`));
+    check(result.report&&result.report===result.clipboard,
+      `${file}: report/clipboard mismatch serial=${result.serial}/${before.serial} clipboard=${result.clipboard.length} report=${result.report?.length}`);
+    same([result.serial,result.page,result.group],[before.serial+1,before.page,before.group],
+      `${file}: report changed navigation or copied more than once`);
+    check(/^userAgent=.+$/m.test(result.report)&&/^webgl2\.renderer=.+$/m.test(result.report),
+      `${file}: browser host facts missing`);
+    check(result.report.includes(`renderer=${file==='gpu.html'?'gpu':'cpu'}\n`),
+      `${file}: renderer missing`);
+    check(result.report.match(/^page=/gm)?.length===24,`${file}: incomplete sweep`);
+    check(file!=='gpu.html'||result.report.includes('measurement=record+gpu-finish\n'),
+      `${file}: asynchronous GPU record-only timing`);
+    const downloaded=path.join(browser.downloads,'rmgui-report.txt');
+    for(let i=0;i<100&&!fs.existsSync(downloaded);++i)await delay(50);
+    check(fs.existsSync(downloaded)&&fs.readFileSync(downloaded,'utf8')===result.report,
+      `${file}: clipboard fallback download differs`);
+    console.log(`PASS report ${file}: ${Buffer.byteLength(result.report)} bytes, host facts, clipboard, navigation`);
+    fs.writeFileSync(path.join(site,`report-${file.split('.')[0]}.txt`),result.report);
+  }
+}
+
 async function main() {
   const server=http.createServer((request,response)=>{
     const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname);
@@ -1295,11 +1345,16 @@ async function main() {
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
-    await rendererNavigation(`http://127.0.0.1:${server.address().port}`);
-    await nativeGate(`http://127.0.0.1:${server.address().port}`);
+    if(process.env.RMGUI_REPORT_ONLY==='1')
+      await reportGate(`http://127.0.0.1:${server.address().port}`);
+    else {
+      await rendererNavigation(`http://127.0.0.1:${server.address().port}`);
+      await nativeGate(`http://127.0.0.1:${server.address().port}`);
+    }
   } finally {
     await Promise.all(browsers.map(browser=>browser.close()));
     await new Promise(resolve=>server.close(resolve));
+    if(process.env.RMGUI_REPORT_ONLY==='1')fs.rmSync(work,{recursive:true,force:true});
   }
 }
-main().catch(error=>{console.error(`FAIL ${error.stack}\nArtifacts retained: ${work}`);process.exitCode=1;});
+main().catch(error=>{console.error(`FAIL ${error.stack}\n${process.env.RMGUI_REPORT_ONLY==='1'?'Report gate scratch removed':`Artifacts retained: ${work}`}`);process.exitCode=1;});

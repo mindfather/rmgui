@@ -425,6 +425,72 @@ static void segment_and_grain_structure(void)
     }
 }
 
+static void lion_window_material(void)
+{
+    rmgui_fb_t fb = {0};
+    int scale;
+    require(rmgui_fb_alloc(&fb, 192, 96) == 0, "lion-window", "allocation failed");
+    if (!fb.pixels) return;
+    require(rmgui_showcase_select_scheme("aqua") == 0, "lion-window", "Aqua selection failed");
+    for (scale = 100; scale <= 200; scale += 100) {
+        rmgui_style_resolved_t active, inactive;
+        rmgui_color_t ink, dim;
+        rmgui_rect_t rect = {0, 0, 192, 30 * scale / 100};
+        int part, y, unit = scale / 100;
+        require(rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+            RMGUI_STYLE_CLASS_WINDOW, 0, 16, scale, &active) == 0 &&
+            rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+            RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_INACTIVE, 16, scale, &inactive) == 0,
+            "lion-window", "resolve failed");
+        showcase_window_style(&active);
+        showcase_window_style(&inactive);
+        ink = rmgui__skin_title_ink(&active);
+        dim = rmgui__skin_title_ink(&inactive);
+        require(gray((const uint8_t *)&dim) > gray((const uint8_t *)&ink) + 16,
+            "lion-title", "inactive title text does not dim");
+        rmgui_fb_clear(&fb, (rmgui_color_t){0});
+        require(rmgui_skin_paint(&fb, &active, RMGUI_SKIN_TARGET_WINDOW,
+            RMGUI_SKIN_PART_TITLE, 0, rect, rect, 0, 0) == 1,
+            "lion-title", "paint failed");
+        for (y = 2 * unit + 1; y < rect.h - unit; ++y)
+            require(gray(pixel(&fb, rect.w / 2, y)) -
+                gray(pixel(&fb, rect.w / 2, y - 1)) <= 8,
+                "lion-title", "extra embossed highlight below the top edge");
+        {
+            const rmgui_skin_bound_t *thumb = entry(RMGUI_SKIN_TARGET_SLIDER,
+                RMGUI_SKIN_PART_THUMB, 0, (unsigned)scale);
+            require(thumb != NULL, "lion-slider", "thumb missing");
+            if (thumb) {
+                rmgui_rect_t r = thumb->declaration->source;
+                const uint8_t *p = pixel(thumb->sheet, r.x + r.w / 2, r.y + r.h / 2);
+                require(p[0] > 96 && p[2] > p[0] + 40 && p[1] > p[0] + 16,
+                    "lion-slider", "thumb is not soft Aqua blue");
+            }
+        }
+        for (part = RMGUI_SKIN_PART_CLOSE; part <= RMGUI_SKIN_PART_MAXIMIZE; ++part) {
+            const rmgui_skin_bound_t *a = entry(RMGUI_SKIN_TARGET_WINDOW,
+                (rmgui_skin_part_t)part, 0, (unsigned)scale);
+            const rmgui_skin_bound_t *b = entry(RMGUI_SKIN_TARGET_WINDOW,
+                (rmgui_skin_part_t)part, RMGUI_STYLE_STATE_INACTIVE, (unsigned)scale);
+            require(a && b, "lion-caption", "active/inactive marble missing");
+            if (a && b) {
+                rmgui_rect_t ar = a->declaration->source, br = b->declaration->source;
+                const uint8_t *ap = pixel(a->sheet, ar.x + ar.w / 2, ar.y + ar.h / 2);
+                const uint8_t *bp = pixel(b->sheet, br.x + br.w / 2, br.y + br.h / 2);
+                int c, low = ap[0], high = ap[0];
+                for (c = 0; c < 3; ++c) {
+                    if (ap[c] < low) low = ap[c];
+                    if (ap[c] > high) high = ap[c];
+                    require(delta(ap[c], bp[c]) <= 2, "lion-caption",
+                        "inactive marble loses its active hue");
+                }
+                require(high - low >= 48, "lion-caption", "marble is not saturated");
+            }
+        }
+    }
+    rmgui_fb_free(&fb);
+}
+
 static void scrollbar_structure(const char *style)
 {
     static const unsigned tiers[] = {100, 150, 200};
@@ -549,14 +615,17 @@ static void experience_title_contract(rmgui_fb_t *fb)
             for (y = 4; y < rect.h - 4; ++y)
                 for (x = 16; x < fb->width - 16; ++x) {
                     const uint8_t *p = pixel(fb, x, y);
-                    rmgui_color_t face = {p[0], p[1], p[2], 255};
+                    rmgui_color_t face = {
+                        (uint8_t)(p[0] + ((255 - p[3]) * rs.background.r + 127) / 255),
+                        (uint8_t)(p[1] + ((255 - p[3]) * rs.background.g + 127) / 255),
+                        (uint8_t)(p[2] + ((255 - p[3]) * rs.background.b + 127) / 255), 255};
                     double a = luminance(ink), bg = luminance(face);
                     double ratio = a > bg ? (a + 0.05) / (bg + 0.05) :
                                            (bg + 0.05) / (a + 0.05);
                     int v = gray(p);
                     if (v < low) low = v;
                     if (v > high) high = v;
-                    require(p[3] == 255, name, "glass label lane is not opaque");
+                    require(p[3] > 0, name, "glass label lane has no coverage");
                     if (ratio < minimum) minimum = ratio;
                 }
             printf("TITLE scheme=%s inactive=%u minimum=%.3f bound=2.000\n", name, inactive, minimum);
@@ -1197,7 +1266,10 @@ static int art(const char *out)
         }
         tuple_inventory(styles[s]);
         declaration_art(styles[s]);
-        if (strcmp(styles[s], "lion") == 0) segment_and_grain_structure();
+        if (strcmp(styles[s], "lion") == 0) {
+            segment_and_grain_structure();
+            lion_window_material();
+        }
         if (strcmp(styles[s], "lion") == 0 || strcmp(styles[s], "experience") == 0)
             scrollbar_structure(styles[s]);
         caption_contract(styles[s], &face);
@@ -2008,8 +2080,6 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
         rmgui_fb_blit_filtered(&expected, art->wallpaper,
             (rmgui_rect_t){0, 0, art->wallpaper->width, art->wallpaper->height}, desktop, desktop);
         rmgui_draw_vgrad(&expected, bar, stops, 4);
-        rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1},
-                            art->chrome[DESKTOP_CHROME_HIGHLIGHT]);
     }
     if (strcmp(skin, "lion") == 0) {
         rmgui_style_resolved_t rs;
@@ -2031,9 +2101,19 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
         int x, y, samples = 0, different = 0;
         require(rmgui_showcase_mesh_item(i, &item) == 0, skin, "missing shell insertion");
         if (item.icon) ++clients; else ++globes;
+        if (strcmp(skin, "experience") == 0 && item.icon >= 3) {
+            int height = bar.h - 2, skip = item.rect.y - bar.y - 1;
+            rmgui_draw_vgrad_stop_t stops[] = {
+                {-skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_TOP, 144)},
+                {height / 2 - 1 - skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_MIDDLE, 192)},
+                {height / 2 - skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_BOTTOM, 224)},
+                {height - 1 - skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_BOTTOM, 224)}
+            };
+            rmgui_draw_vgrad(&expected, item.rect, stops, 4);
+        }
         for (y = item.clip.y; y < item.clip.y + item.clip.h; ++y)
             for (x = item.clip.x; x < item.clip.x + item.clip.w; ++x) {
-                const uint8_t *want = item.icon &&
+                const uint8_t *want = strcmp(skin, "experience") != 0 && item.icon &&
                     !(strcmp(skin, "lion") == 0 && item.icon == 1 && inside(track, x, y)) ?
                     (const uint8_t *)&g.style.colors.background : pixel(&expected, x, y);
                 if (!item.icon && y < bar.y) continue;
@@ -2042,7 +2122,9 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
             }
         require(different == 0, skin, "shell mesh underlay is not named client/taskbar layer");
         printf("UNPLATED skin=%s icon=%d source=%s samples=%d different=%d evidence=%s\n",
-            skin, item.icon, item.icon ? "client-BACKGROUND" : "taskbar-glass", samples, different,
+            skin, item.icon, strcmp(skin, "experience") == 0 ?
+                (item.icon >= 3 ? "task-button-glass" : item.icon ? "tray-glass" : "taskbar-glass") :
+                item.icon ? "client-BACKGROUND" : "taskbar-glass", samples, different,
             samples ? "visible" : "clipped-not-counted");
     }
     require(clients > 0 && globes == (strcmp(skin, "experience") == 0), skin,
@@ -2137,6 +2219,7 @@ int main(int argc, char **argv)
         for (s = 0; s < STYLES; ++s) {
             require(rmgui_showcase_select_skin(styles[s]) == 0, styles[s], "selection failed");
             caption_contract(styles[s], &face);
+            if (strcmp(styles[s], "lion") == 0) lion_window_material();
             if (strcmp(styles[s], "experience") == 0) experience_title_contract(&face);
         }
         rmgui_fb_free(&face);

@@ -309,7 +309,7 @@ static void tiger_chrome(void)
         rmgui_style_resolved_t rs;
         rmgui_window_frame_window_t window;
         showcase_chrome_spec_t spec = {SHOWCASE_CHROME_TIGER, scale, 0, 0, 0};
-        rmgui_rect_t source = {0};
+        rmgui_rect_t source = {0}, pill = {0};
         int i, x, y, white = 0, unit = scale / 100;
         if (rmgui_showcase_init(1180 * unit, 900 * unit, scale) != 0 ||
             rmgui_showcase_select_page(23) != 0 ||
@@ -333,8 +333,25 @@ static void tiger_chrome(void)
             const char *r = strstr(line, "rect=");
             if (strncmp(line, "hotspot=shell-hit-1013 ", 22) == 0 && r)
                 (void)sscanf(r + 5, "%d,%d,%d,%d", &source.x, &source.y, &source.w, &source.h);
+            if (strncmp(line, "hotspot=shell-hit-1007 ", 22) == 0 && r)
+                (void)sscanf(r + 5, "%d,%d,%d,%d", &pill.x, &pill.y, &pill.w, &pill.h);
         }
         fb = rmgui_showcase_framebuffer();
+        if (pill.w > 0 && pill.h > 0) {
+            const uint8_t *face = fb->pixels +
+                ((size_t)(pill.y + pill.h / 2) * (size_t)fb->width +
+                    (size_t)(pill.x + pill.w / 2)) * 4;
+            const uint8_t *panel = fb->pixels +
+                ((size_t)(pill.y + pill.h / 2) * (size_t)fb->width +
+                    (size_t)(pill.x - 4 * unit)) * 4;
+            if (face[0] + face[1] + face[2] <= panel[0] + panel[1] + panel[2] + 30) {
+                fprintf(stderr, "skin-chrome: Tiger toolbar-hide pill is not lighter than its panel\n");
+                ++failures;
+            }
+        } else {
+            fprintf(stderr, "skin-chrome: Tiger toolbar-hide pill missing\n");
+            ++failures;
+        }
         if (source.w > 0 && source.h > 0) {
             const uint8_t *top = fb->pixels +
                 ((size_t)(source.y + unit) * (size_t)fb->width + (size_t)(source.x + unit)) * 4;
@@ -358,6 +375,52 @@ static void tiger_chrome(void)
     }
 }
 
+static void tiger_segment_dividers(void)
+{
+    int scale;
+    for (scale = 100; scale <= 200; scale += 100) {
+        rmgui_rect_t tabs[PANEL_TABS];
+        const rmgui_fb_t *fb;
+        rmgui_style_resolved_t rs;
+        int i, y, unit = scale / 100;
+        if (rmgui_showcase_init(1180 * unit, 900 * unit, scale) != 0 ||
+            rmgui_showcase_select_page(5) != 0 ||
+            rmgui_showcase_select_skin("lion") != 0 ||
+            rmgui_showcase_frame() != 0 ||
+            resolve(RMGUI_STYLE_CLASS_TAB, 0, &rs) != 0) {
+            ++failures;
+            return;
+        }
+        part_rects(ROLE_SPECIMEN, SPEC_PANEL_TAB, tabs, PANEL_TABS);
+        fb = rmgui_showcase_framebuffer();
+        for (i = 0; i < PANEL_TABS - 1; ++i) {
+            int seam = tabs[i].x + tabs[i].w;
+            if (seam != tabs[i + 1].x) {
+                fprintf(stderr, "skin-chrome: Tiger segmented tabs have an inter-segment gap\n");
+                ++failures;
+            }
+            for (y = tabs[i].y; y < tabs[i].y + tabs[i].h; ++y) {
+                const uint8_t *divider = fb->pixels +
+                    ((size_t)y * (size_t)fb->width + (size_t)(seam - 1)) * 4;
+                const uint8_t *joined = divider + 4;
+                if (memcmp(divider, &rs.border, 4) != 0 ||
+                    memcmp(joined, &g.style.colors.background, 4) == 0) {
+                    fprintf(stderr, "skin-chrome: Tiger divider column contains gap/background pixels\n");
+                    ++failures;
+                    break;
+                }
+            }
+            y = tabs[i].y + tabs[i].h / 2;
+            if (memcmp(fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)seam) * 4,
+                &rs.border, 4) == 0) {
+                fprintf(stderr, "skin-chrome: Tiger next segment duplicates the divider border\n");
+                ++failures;
+            }
+        }
+        rmgui_showcase_shutdown();
+    }
+}
+
 int main(void)
 {
     static const int pages[] = {0, 1, 5, 6, 9, 11, 14, 15, 23};
@@ -365,6 +428,7 @@ int main(void)
     int settings, skin, scheme, other;
     painted_label_ink();
     tiger_chrome();
+    tiger_segment_dividers();
     wallpaper_cache();
     for (page = 0; page < sizeof pages / sizeof pages[0]; ++page)
         for (settings = 0; settings < 2; ++settings) {

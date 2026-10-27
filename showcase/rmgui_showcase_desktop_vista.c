@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum {
-    HIT_START = 1, HIT_TRASH = 2, HIT_QUICK = 10, HIT_TASK = 20,
+    HIT_START = 1, HIT_TRASH = 2, HIT_TASK = 20,
     HIT_TRAY = 30, HIT_PROGRAM = 100, HIT_LINK = 120,
     HIT_ALL = 140, HIT_START_SEARCH, HIT_POWER, HIT_POWER_ARROW, HIT_LOCK, HIT_UNLOCK,
     HIT_BACK = 200, HIT_FORWARD, HIT_ADDRESS, HIT_SEARCH,
@@ -57,7 +57,7 @@ static const vista_item_t welcome_links[] = {
 
 static struct {
     int menu_open, all_programs, focused, captured, details, checked, radio;
-    int applied, locked, power_open, start_scroll;
+    int applied, locked, power_open, start_scroll, popup;
     char start_search[64], search[64];
     desktop_shell_view_t history[16];
     int history_count, history_pos;
@@ -221,14 +221,31 @@ void desktop_vista_reset(void)
     vista.slider = (rmgui_slider_t){0, 100, 65, 0, 0};
 }
 
+void desktop_vista_open_popup(int window_id)
+{
+    if (window_id != 1 && window_id != 4) return;
+    vista.popup = window_id;
+    vista.menu_open = vista.power_open = 0;
+    vista.transitioning = 0;
+    vista.captured = -1;
+    vista.slider = (rmgui_slider_t){0, 100, vista.slider.value, 0, 0};
+    vista.focused = window_id == 1 ? HIT_DISMISS : HIT_SLIDER;
+}
+
+static rmgui_rect_t start_bounds(const desktop_shell_frame_t *f, const desktop_shell_layout_t *l)
+{
+    int height = px(f, 402), width = px(f, 326);
+    if (height > l->work_area.h - px(f, 8)) height = l->work_area.h - px(f, 8);
+    if (width > f->desktop.w) width = f->desktop.w;
+    return box(f->desktop.x, l->taskbar.y - height, width, height);
+}
+
 static int arrange_start(const desktop_shell_frame_t *f, desktop_shell_layout_t *l)
 {
     rmgui_rect_t left, right;
-    int row = 0, y, i, header, height = px(f, 402), width = px(f, 326);
+    int row = 0, y, i, header;
     if (!vista.menu_open && !vista.transitioning) return 0;
-    if (height > l->work_area.h - px(f, 8)) height = l->work_area.h - px(f, 8);
-    if (width > f->desktop.w) width = f->desktop.w;
-    l->menu = box(f->desktop.x, l->taskbar.y - height, width, height);
+    l->menu = start_bounds(f, l);
     menu_panes(f, l, &left, &right);
     header = menu_header_height(f, right);
     y = left.y + px(f, 4);
@@ -311,26 +328,45 @@ static int arrange_welcome(const desktop_shell_frame_t *f, desktop_shell_layout_
 static int arrange_controls(const desktop_shell_frame_t *f, desktop_shell_layout_t *l, int id)
 {
     rmgui_rect_t c = l->client[id];
-    int x = c.x + px(f, 14), y = c.y + px(f, 56), w = c.w - px(f, 28);
-    if (id == 4) {
-        int compact = c.h < px(f, 240);
-        if (c.h < px(f, 156) || c.w < px(f, 220)) return -1;
-        if (compact) y = c.y + px(f, 44);
-        if (add_hit(l, HIT_CHECK, id, DESKTOP_HIT_CONTENT_ITEM, 0, box(x, y, w, px(f, 24)), 0) ||
-            add_hit(l, HIT_RADIO_FIRST, id, DESKTOP_HIT_CONTENT_ITEM, 1, box(x, y + px(f, compact ? 22 : 30), w / 2, px(f, 24)), 0) ||
-            add_hit(l, HIT_RADIO_SECOND, id, DESKTOP_HIT_CONTENT_ITEM, 2, box(x + w / 2, y + px(f, compact ? 22 : 30), w / 2, px(f, 24)), 0) ||
-            add_hit(l, HIT_SLIDER, id, DESKTOP_HIT_CONTENT_ITEM, 3, box(x, y + px(f, compact ? 64 : 84), w, px(f, compact ? 18 : 24)), 0) ||
-            add_hit(l, HIT_APPLY, id, DESKTOP_HIT_CONTENT_ITEM, 4,
-                      box(x + w - px(f, 82), c.y + c.h - px(f, compact ? 28 : 38), px(f, 82), px(f, 24)), 0)) return -1;
-    } else if (id == 1) {
-        if (add_hit(l, HIT_DISMISS, id, DESKTOP_HIT_CONTENT_ITEM, 0,
-                      box(x, y + px(f, 54), w, px(f, 24)), taskbar_notification_count() == 0)) return -1;
-    } else if (id == 3) {
-        if (add_hit(l, HIT_SETTINGS, id, DESKTOP_HIT_CONTENT_ITEM, 0,
-                      box(x, y + px(f, 40), w, px(f, 24)), 0)) return -1;
-    }
+    if (id == 3)
+        return add_hit(l, HIT_SETTINGS, id, DESKTOP_HIT_CONTENT_ITEM, 0,
+            box(c.x + px(f, 14), c.y + px(f, 96), c.w - px(f, 28), px(f, 24)), 0);
     return 0;
 }
+
+static int arrange_popup(const desktop_shell_frame_t *f, desktop_shell_layout_t *l)
+{
+    rmgui_rect_t anchor, c;
+    int width = px(f, vista.popup == 1 ? 260 : 244);
+    int height = px(f, vista.popup == 1 ? 134 : 224);
+    int x, y, w;
+    if (!vista.popup) return 0;
+    anchor = hit_rect(l, HIT_TRAY + (vista.popup == 1 ? 1 : 0));
+    if (width > f->desktop.w - px(f, 8)) width = f->desktop.w - px(f, 8);
+    if (height > l->work_area.h - px(f, 8)) height = l->work_area.h - px(f, 8);
+    l->menu = box(anchor.x + anchor.w / 2 - width / 2,
+                  l->taskbar.y - px(f, 6) - height, width, height);
+    if (l->menu.x + width > f->desktop.x + f->desktop.w - px(f, 4))
+        l->menu.x = f->desktop.x + f->desktop.w - px(f, 4) - width;
+    if (l->menu.x < f->desktop.x + px(f, 4)) l->menu.x = f->desktop.x + px(f, 4);
+    c = inset(l->menu, px(f, 8));
+    l->client[vista.popup] = c;
+    x = c.x + px(f, 6); y = c.y + px(f, 38); w = c.w - px(f, 12);
+    if (vista.popup == 1)
+        return add_hit(l, HIT_DISMISS, -1, DESKTOP_HIT_CONTENT_ITEM, 0,
+            box(x, c.y + c.h - px(f, 30), w, px(f, 24)), taskbar_notification_count() == 0);
+    if (add_hit(l, HIT_CHECK, -1, DESKTOP_HIT_CONTENT_ITEM, 0, box(x, y, w, px(f, 24)), 0) ||
+        add_hit(l, HIT_RADIO_FIRST, -1, DESKTOP_HIT_CONTENT_ITEM, 1,
+            box(x, y + px(f, 28), w / 2, px(f, 24)), 0) ||
+        add_hit(l, HIT_RADIO_SECOND, -1, DESKTOP_HIT_CONTENT_ITEM, 2,
+            box(x + w / 2, y + px(f, 28), w - w / 2, px(f, 24)), 0) ||
+        add_hit(l, HIT_SLIDER, -1, DESKTOP_HIT_CONTENT_ITEM, 3,
+            box(x, y + px(f, 64), w, px(f, 22)), 0) ||
+        add_hit(l, HIT_APPLY, -1, DESKTOP_HIT_CONTENT_ITEM, 4,
+            box(x + w - px(f, 82), c.y + c.h - px(f, 30), px(f, 82), px(f, 24)), 0)) return -1;
+    return 0;
+}
+
 
 int desktop_vista_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t *out)
 {
@@ -349,24 +385,25 @@ int desktop_vista_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
     l.taskbar = box(f->desktop.x, f->desktop.y + f->desktop.h - px(f, 24), f->desktop.w, px(f, 24));
     l.work_area = box(f->desktop.x, f->desktop.y, f->desktop.w, f->desktop.h - l.taskbar.h);
     if (add_hit(&l, HIT_START, -1, DESKTOP_HIT_START, 0,
-                 box(f->desktop.x + px(f, 4), l.taskbar.y - px(f, 12), px(f, 36), px(f, 36)), 0) ||
+                 box(f->desktop.x + px(f, 4), l.taskbar.y - px(f, 18), px(f, 36), px(f, 36)), 0) ||
         add_hit(&l, HIT_TRASH, -1, DESKTOP_HIT_DESKTOP_ICON, 0,
                  box(f->desktop.x + px(f, 8), f->desktop.y + px(f, 8), px(f, 76), px(f, 58)), 0)) return -1;
-    for (i = 0; i < 3; ++i)
-        if (add_hit(&l, HIT_QUICK + i, -1, DESKTOP_HIT_TOOLBAR, i,
-             box(f->desktop.x + px(f, 48 + i * 20), l.taskbar.y + px(f, 4), px(f, 16), px(f, 16)), 0)) return -1;
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < 4; ++i) {
+        int id = i == 2 ? 2 : 3;
+        if (i >= 2 && id < (int)f->window_count && f->windows[id].state != DESKTOP_WINDOW_CLOSED) continue;
         if (add_hit(&l, HIT_TRAY + i, -1, DESKTOP_HIT_TRAY, i,
              box(l.taskbar.x + l.taskbar.w - px(f, 132 - i * 20), l.taskbar.y + px(f, 4), px(f, 16), px(f, 16)), 0)) return -1;
+    }
     for (i = 0; i < (int)f->window_count; ++i)
-        if (f->windows[i].state != DESKTOP_WINDOW_CLOSED) ++count;
-    x = f->desktop.x + px(f, 116);
-    available = l.taskbar.w - px(f, 260);
+        if (i != 1 && i != 4 && f->windows[i].state != DESKTOP_WINDOW_CLOSED) ++count;
+    x = f->desktop.x + px(f, 52);
+    available = l.taskbar.w - px(f, 196);
     entry_width = count ? available / count : px(f, 140);
     if (entry_width > px(f, 140)) entry_width = px(f, 140);
     if (count && entry_width < px(f, 84)) return -1;
     for (i = 0; i < (int)f->window_count; ++i) {
         const desktop_shell_window_t *w = &f->windows[i];
+        if (i == 1 || i == 4) continue;
         if (w->state != DESKTOP_WINDOW_CLOSED) {
             if (add_hit(&l, HIT_TASK + i, i, DESKTOP_HIT_TASK, i,
                          box(x, l.taskbar.y, entry_width, l.taskbar.h), 0)) return -1;
@@ -376,7 +413,7 @@ int desktop_vista_arrange(const desktop_shell_frame_t *f, desktop_shell_layout_t
         l.client[i] = w->chrome.content;
         if (i == 0 ? arrange_welcome(f, &l) : arrange_controls(f, &l, i)) return -1;
     }
-    if (arrange_start(f, &l)) return -1;
+    if (vista.popup ? arrange_popup(f, &l) : arrange_start(f, &l)) return -1;
     *out = l;
     return 0;
 }
@@ -500,6 +537,12 @@ rmgui_style_states_t desktop_vista_hit_state(const desktop_shell_frame_t *f,
     }
     if (h->id == HIT_ALL)
         states |= (unsigned)vista.all_programs << 20;
+    if (h->id == HIT_CHECK) states |= (unsigned)vista.checked << 20;
+    if (h->id == HIT_RADIO_FIRST || h->id == HIT_RADIO_SECOND)
+        states |= (unsigned)vista.radio << 20;
+    if (h->id == HIT_SLIDER) states |= (unsigned)vista.slider.value << 20;
+    if (h->id == HIT_APPLY) states |= (unsigned)vista.applied << 20;
+    if (h->kind == DESKTOP_HIT_TRAY) states |= (unsigned)vista.popup << 20;
     return states;
 }
 
@@ -510,6 +553,8 @@ uint64_t desktop_vista_client_key(int id)
     if (id == 0) {
         CLIENT_KEY(vista.details);
         for (size_t i = 0; i < sizeof vista.search; ++i) { CLIENT_KEY((unsigned char)vista.search[i]); }
+    } else if (id == 1) {
+        CLIENT_KEY(taskbar_notification_count());
     } else if (id == 4) {
         CLIENT_KEY(vista.checked); CLIENT_KEY(vista.radio);
         CLIENT_KEY(vista.applied); CLIENT_KEY(vista.slider.value);
@@ -568,18 +613,43 @@ static void field(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
     }
 }
 
+static void paint_popup(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
+                         const desktop_shell_layout_t *l, rmgui_rect_t clip);
+
+static void paint_taskbar_glass(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
+                                 const desktop_shell_layout_t *l, rmgui_rect_t clip)
+{
+    rmgui_rect_t orb = hit_rect(l, HIT_START);
+    rmgui_color_t top = dark_glass(f, DESKTOP_CHROME_NAV_TOP, 112);
+    rmgui_color_t edge = blend(top, f->art->chrome[DESKTOP_CHROME_HIGHLIGHT], 48);
+    int radius = orb.w / 2 + px(f, 3), cx = orb.x + orb.w / 2;
+    int dy, half = 0, previous = -1;
+    gradient(t, p, l->taskbar, clip, top,
+        dark_glass(f, DESKTOP_CHROME_NAV_MIDDLE, 192),
+        dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 224));
+    for (dy = -radius; dy < 0; ++dy) {
+        while (half < radius && (half + 1) * (half + 1) + dy * dy <= radius * radius) ++half;
+        fill(t, p, box(cx - half, l->taskbar.y + dy, 2 * half + 1, 1), clip, top);
+        if (half > previous) {
+            fill(t, p, box(cx - half, l->taskbar.y + dy, half - previous, 1), clip, edge);
+            fill(t, p, box(cx + previous + 1, l->taskbar.y + dy, half - previous, 1), clip, edge);
+        }
+        previous = half;
+    }
+    fill(t, p, box(l->taskbar.x, l->taskbar.y, cx - radius - l->taskbar.x, 1), clip, edge);
+    fill(t, p, box(cx + radius, l->taskbar.y, l->taskbar.x + l->taskbar.w - cx - radius, 1), clip, edge);
+}
+
 static void paint_taskbar(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
                            const desktop_shell_layout_t *l, rmgui_rect_t clip)
 {
     const desktop_art_t *a = f->art;
-    static const desktop_icon_id_t quick[] = {DESKTOP_ICON_BROWSER, DESKTOP_ICON_MAIL, DESKTOP_ICON_COMPUTER};
-    static const desktop_icon_id_t tray[] = {DESKTOP_ICON_VOLUME, DESKTOP_ICON_NOTIFICATIONS, DESKTOP_ICON_DIAGNOSTICS, DESKTOP_ICON_SETTINGS};
     size_t i;
     rmgui_style_resolved_t rs;
     rmgui_desktop_style_resolved_t ds;
-    gradient(t, p, l->taskbar, clip, dark_glass(f, DESKTOP_CHROME_NAV_TOP, 112),
-             dark_glass(f, DESKTOP_CHROME_NAV_MIDDLE, 192), dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 224));
-    fill(t, p, box(l->taskbar.x, l->taskbar.y, l->taskbar.w, 1), clip, a->chrome[DESKTOP_CHROME_HIGHLIGHT]);
+    int meshes = resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 &&
+        rmgui_style_resolve_desktop(&g.style, f->scale_percent, &ds) == 0;
+    paint_taskbar_glass(t, p, f, l, clip);
     for (i = 0; i < l->hit_count; ++i) {
         const desktop_shell_hit_t *h = &l->hits[i];
         rmgui_rect_t r = h->rect;
@@ -587,28 +657,35 @@ static void paint_taskbar(rmgui_target_t *t, int p, const desktop_shell_frame_t 
             const desktop_shell_window_t *w = &f->windows[h->window_id];
             int active = w->active && w->state == DESKTOP_WINDOW_OPEN && !(hit_states(f, h) & RMGUI_STYLE_STATE_PRESSED);
             gradient(t, p, inset(r, 1), clip,
-                active ? a->chrome[DESKTOP_CHROME_TOP] : dark_glass(f, DESKTOP_CHROME_NAV_TOP, 144),
-                active ? a->chrome[DESKTOP_CHROME_MIDDLE] : dark_glass(f, DESKTOP_CHROME_NAV_MIDDLE, 192),
-                active ? a->chrome[DESKTOP_CHROME_BOTTOM] : dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, 224));
-            if (active || (hit_states(f, h) & (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED)))
-                outline(t, p, inset(r, 1), clip, a->chrome[DESKTOP_CHROME_HIGHLIGHT]);
-            icon(t, p, f, w->icon, DESKTOP_ICON_SIZE_16, r.x + px(f, 6), r.y + px(f, 4), clip);
-            text(t, p, f, box(r.x + px(f, 27), r.y + px(f, 4), r.w - px(f, 30), px(f, 16)),
+                dark_glass(f, DESKTOP_CHROME_NAV_TOP, active ? 96 : 144),
+                dark_glass(f, DESKTOP_CHROME_NAV_MIDDLE, active ? 144 : 192),
+                dark_glass(f, DESKTOP_CHROME_NAV_BOTTOM, active ? 192 : 224));
+            if (active || (hit_states(f, h) & (RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED))) {
+                rmgui_color_t rim = a->chrome[DESKTOP_CHROME_HIGHLIGHT];
+                rim.a = 96;
+                outline(t, p, inset(r, 1), clip, rim);
+            }
+            int offset = h->window_id == 0 ? 6 : 27;
+            if (h->window_id != 0 && meshes)
+                taskbar_icon_paint(t, p, h->window_id + 1,
+                    box(r.x + px(f, 6), r.y + px(f, 4), px(f, 16), px(f, 16)), clip,
+                    w->state == DESKTOP_WINDOW_MINIMIZED, active,
+                    (hit_states(f, h) & RMGUI_STYLE_STATE_HOVER) != 0, &rs, &ds);
+            text(t, p, f, box(r.x + px(f, offset), r.y + px(f, 4), r.w - px(f, offset + 3), px(f, 16)),
                  rmgui_rect_intersect(r, clip), w->title,
-                 a->chrome[active ? DESKTOP_CHROME_INK : DESKTOP_CHROME_LIGHT_INK]);
-            focus(t, p, f, h, clip, a->chrome[DESKTOP_CHROME_LIGHT_INK]);
-        } else if (h->id >= HIT_QUICK && h->id < HIT_QUICK + 3) {
-            icon(t, p, f, quick[h->item], DESKTOP_ICON_SIZE_16, r.x, r.y, clip);
+                 a->chrome[DESKTOP_CHROME_LIGHT_INK]);
             focus(t, p, f, h, clip, a->chrome[DESKTOP_CHROME_LIGHT_INK]);
         } else if (h->kind == DESKTOP_HIT_TRAY) {
-            icon(t, p, f, tray[h->item], DESKTOP_ICON_SIZE_16, r.x, r.y, clip);
+            if (meshes)
+                taskbar_icon_paint(t, p, h->item + 1, r, clip, 0,
+                    vista.popup == (h->item == 0 ? 4 : h->item == 1 ? 1 : -1),
+                    (hit_states(f, h) & RMGUI_STYLE_STATE_HOVER) != 0, &rs, &ds);
             focus(t, p, f, h, clip, a->chrome[DESKTOP_CHROME_LIGHT_INK]);
         }
     }
     text(t, p, f, box(l->taskbar.x + l->taskbar.w - px(f, 48), l->taskbar.y + px(f, 4), px(f, 46), px(f, 16)),
          clip, "12:00", a->chrome[DESKTOP_CHROME_LIGHT_INK]);
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 &&
-        rmgui_style_resolve_desktop(&g.style, f->scale_percent, &ds) == 0) {
+    if (meshes) {
         const desktop_shell_hit_t *h = hit_id(l, HIT_START);
         taskbar_icon_paint(t, p, 0, h->rect, clip, 0, vista.menu_open,
                           (hit_states(f, h) & RMGUI_STYLE_STATE_HOVER) != 0, &rs, &ds);
@@ -744,6 +821,7 @@ void desktop_vista_paint(rmgui_target_t *t, int p, const desktop_shell_frame_t *
     } else {
         paint_taskbar(t, p, f, l, clip);
         paint_start_transition(t, p, f, l, clip);
+        paint_popup(t, p, f, l, clip);
     }
 }
 
@@ -871,49 +949,66 @@ static void paint_control(rmgui_target_t *t, int p, const desktop_shell_frame_t 
     }
 }
 
+static void paint_popup(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
+                         const desktop_shell_layout_t *l, rmgui_rect_t clip)
+{
+    rmgui_rect_t c;
+    rmgui_style_resolved_t rs;
+    rmgui_window_frame_window_t glass = {0};
+    char title[40];
+    int i;
+    if (!vista.popup) return;
+    c = l->client[vista.popup];
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_FOCUSED, &rs) != 0) return;
+    glass.frame = l->menu;
+    glass.content = c;
+    showcase_rmgui_window_frame_paint(t, p, NULL, &rs, &glass, clip, NULL, NULL);
+    {
+        rmgui_rect_t anchor = hit_rect(l, HIT_TRAY + (vista.popup == 1 ? 1 : 0));
+        int top = l->menu.y + l->menu.h, height = anchor.y - top;
+        for (int y = top; y < anchor.y; ++y) {
+            int half = height > 0 ? (anchor.y - y) * px(f, 7) / height : 0;
+            int center = anchor.x + anchor.w / 2;
+            fill(t, p, box(center - half, y, 2 * half + 1, 1), clip,
+                f->art->chrome[DESKTOP_CHROME_EDGE]);
+            if (half > 1) {
+                rmgui_color_t tint = rs.title_top;
+                tint.a = 176;
+                fill(t, p, box(center - half + 1, y, 2 * half - 1, 1), clip, tint);
+            }
+        }
+    }
+    fill(t, p, c, clip, f->skin->palette.background);
+    if (vista.popup == 4)
+        (void)snprintf(title, sizeof title, "Volume: %d%%", vista.slider.value);
+    else
+        (void)snprintf(title, sizeof title, "Notifications");
+    text(t, p, f, box(c.x + px(f, 6), c.y + px(f, 8), c.w - px(f, 12), px(f, 20)),
+        clip, title, f->skin->palette.foreground);
+    if (vista.popup == 1) {
+        text(t, p, f, box(c.x + px(f, 6), c.y + px(f, 38), c.w - px(f, 12), px(f, 32)),
+            clip, taskbar_notification_count() ? "Welcome to your local desktop" : "No new notifications",
+            f->skin->palette.foreground);
+        paint_control(t, p, f, l, HIT_DISMISS, clip);
+    } else {
+        for (i = HIT_CHECK; i <= HIT_APPLY; ++i) paint_control(t, p, f, l, i, clip);
+    }
+}
+
 void desktop_vista_paint_window(rmgui_target_t *t, int p, const desktop_shell_frame_t *f,
                                 const desktop_shell_layout_t *l, int id, rmgui_rect_t clip)
 {
-    rmgui_rect_t c, group;
-    rmgui_style_resolved_t rs;
-    rmgui_desktop_style_resolved_t ds;
-    char value[40];
-    int i;
+    rmgui_rect_t c;
     if (t == NULL || f == NULL || l == NULL || f->skin == NULL || f->art == NULL ||
-        id < 0 || id >= (int)f->window_count || f->windows[id].state != DESKTOP_WINDOW_OPEN) return;
+        id < 0 || id >= (int)f->window_count || id == 1 || id == 4 ||
+        f->windows[id].state != DESKTOP_WINDOW_OPEN) return;
     clip = rmgui_rect_intersect(clip, f->windows[id].chrome.content);
     c = l->client[id];
     fill(t, p, c, clip, f->skin->palette.background);
     if (id == 0) { paint_welcome(t, p, f, l, clip); return; }
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 &&
-        rmgui_style_resolve_desktop(&g.style, f->scale_percent, &ds) == 0)
-        taskbar_icon_paint(t, p, id == 4 ? 1 : id + 1,
-            box(c.x + px(f, 8), c.y + px(f, 6), px(f, 36), px(f, 36)), clip, 0, 0, 0, &rs, &ds);
-    text(t, p, f, box(c.x + px(f, 54), c.y + px(f, 14), c.w - px(f, 62), px(f, 24)),
-         clip, id == 4 ? "Sound and playback" : f->windows[id].title, f->skin->palette.foreground);
-    if (id == 4) {
-        int compact = c.h < px(f, 240);
-        rmgui_progress_t progress = {100, (uint32_t)vista.slider.value, "Volume", 0, 0,
-            RMGUI_PROGRESS_DETERMINATE, RMGUI_PROGRESS_HORIZONTAL, 1};
-        group = box(c.x + px(f, 8), c.y + px(f, compact ? 38 : 46), c.w - px(f, 16),
-                    compact ? c.h - px(f, 42) : px(f, 188));
-        outline(t, p, group, clip, f->skin->palette.border);
-        for (i = HIT_CHECK; i <= HIT_SLIDER; ++i) paint_control(t, p, f, l, i, clip);
-        (void)snprintf(value, sizeof value, "Volume: %d%%", vista.slider.value);
-        text(t, p, f, box(c.x + px(f, 14), c.y + px(f, compact ? 90 : 114), c.w - px(f, 28), px(f, 20)), clip, value, f->skin->palette.foreground);
-        if (resolve(RMGUI_STYLE_CLASS_PROGRESS, 0, &rs) == 0)
-            showcase_rmgui_progress_paint(t, p, &g.font, &rs,
-                box(c.x + px(f, 14), compact ? c.y + c.h - px(f, 19) : c.y + px(f, 180),
-                    c.w - px(f, compact ? 124 : 28), px(f, compact ? 10 : 14)), clip, &progress, NULL);
-        if (!compact)
-            text(t, p, f, box(c.x + px(f, 14), c.y + px(f, 206), c.w - px(f, 28), px(f, 20)), clip,
-                 "Local sound simulation", f->skin->palette.muted);
-        paint_control(t, p, f, l, HIT_APPLY, clip);
-    } else if (id == 1) {
-        text(t, p, f, box(c.x + px(f, 14), c.y + px(f, 60), c.w - px(f, 28), px(f, 24)), clip,
-             taskbar_notification_count() == 0 ? "No new notifications" : "Welcome to your local desktop", f->skin->palette.foreground);
-        paint_control(t, p, f, l, HIT_DISMISS, clip);
-    } else if (id == 2) {
+    text(t, p, f, box(c.x + px(f, 14), c.y + px(f, 14), c.w - px(f, 28), px(f, 24)),
+         clip, f->windows[id].title, f->skin->palette.foreground);
+    if (id == 2) {
         icon(t, p, f, DESKTOP_ICON_COMPUTER, DESKTOP_ICON_SIZE_32, c.x + px(f, 16), c.y + px(f, 68), clip);
         text(t, p, f, box(c.x + px(f, 60), c.y + px(f, 72), c.w - px(f, 72), px(f, 24)), clip,
              "Local system is ready", f->skin->palette.foreground);
@@ -928,14 +1023,14 @@ void desktop_vista_paint_window(rmgui_target_t *t, int p, const desktop_shell_fr
 
 static void set_menu(const desktop_shell_frame_t *f, const desktop_shell_layout_t *l, int open)
 {
+    if (open) vista.popup = 0;
     vista.menu_open = open;
     vista.captured = -1;
     vista.focused = open ? (vista.locked ? HIT_UNLOCK : HIT_START_SEARCH) : HIT_START;
     vista.power_open = 0;
     if (open) { vista.start_search[0] = 0; vista.all_programs = vista.start_scroll = 0; }
     vista.transition_start = f->time_ms;
-    vista.transition_bounds = l->menu.w ? l->menu : box(f->desktop.x,
-        l->taskbar.y - px(f, 402), px(f, 326), px(f, 402));
+    vista.transition_bounds = open || !l->menu.w ? start_bounds(f, l) : l->menu;
     vista.transition_bounds.y -= px(f, 14);
     vista.transition_bounds.h += px(f, 14);
     vista.transitioning = f->motion_enabled ? 1u : 0u;
@@ -990,15 +1085,17 @@ static void activate(const desktop_shell_frame_t *f, const desktop_shell_layout_
             DESKTOP_COMMAND_MINIMIZE : DESKTOP_COMMAND_RESTORE, h->window_id, w->view};
         return;
     }
-    if (id >= HIT_QUICK && id < HIT_QUICK + 3) {
-        if (h->item == 1) *out = (desktop_shell_command_t){DESKTOP_COMMAND_RESTORE, 1, DESKTOP_VIEW_HOME};
-        else change_view(out, h->item == 2 ? DESKTOP_VIEW_COMPUTER : DESKTOP_VIEW_HOME, 1);
-        return;
-    }
     if (h->kind == DESKTOP_HIT_TRAY) {
         static const int windows[] = {4, 1, 2, 3};
-        if (h->item == 3) *out = (desktop_shell_command_t){DESKTOP_COMMAND_OPEN_SETTINGS, -1, DESKTOP_VIEW_HOME};
-        else *out = (desktop_shell_command_t){DESKTOP_COMMAND_RESTORE, windows[h->item], DESKTOP_VIEW_HOME};
+        if (h->item < 2) {
+            int popup = windows[h->item];
+            if (vista.popup == popup) {
+                vista.popup = 0; vista.captured = -1; vista.focused = h->id;
+            } else desktop_vista_open_popup(popup);
+        } else {
+            vista.popup = 0;
+            *out = (desktop_shell_command_t){DESKTOP_COMMAND_RESTORE, windows[h->item], DESKTOP_VIEW_HOME};
+        }
         return;
     }
     if (id == HIT_BACK || id == HIT_FORWARD) {
@@ -1026,7 +1123,8 @@ static const desktop_shell_hit_t *pointer_hit(const desktop_shell_frame_t *f,
     int z, top = -1;
     for (z = (int)f->window_count - 1; z >= 0; --z) {
         int id = f->z_order[z];
-        if (id >= 0 && id < (int)f->window_count && f->windows[id].state == DESKTOP_WINDOW_OPEN &&
+        if (id >= 0 && id < (int)f->window_count && id != 1 && id != 4 &&
+            f->windows[id].state == DESKTOP_WINDOW_OPEN &&
             contains(f->windows[id].chrome.frame, x, y)) { top = id; break; }
     }
     for (i = l->hit_count; i > 0; --i) {
@@ -1038,7 +1136,9 @@ static const desktop_shell_hit_t *pointer_hit(const desktop_shell_frame_t *f,
             int64_t dy = 2 * (int64_t)(y - h->rect.y) - h->rect.h;
             if (dx * dx + dy * dy > (int64_t)h->rect.w * h->rect.w) continue;
         }
-        if (vista.menu_open && contains(l->menu, x, y)) {
+        if (vista.popup && contains(l->menu, x, y)) {
+            if (h->window_id != -1 || h->id < HIT_CHECK || h->id > HIT_DISMISS) continue;
+        } else if (vista.menu_open && contains(l->menu, x, y)) {
             if (h->id < HIT_PROGRAM || h->id >= HIT_BACK) continue;
         } else if (h->window_id >= 0 && h->kind != DESKTOP_HIT_TASK && h->window_id != top) continue;
         if (h->id == HIT_TRASH && top >= 0) continue;
@@ -1050,6 +1150,7 @@ static const desktop_shell_hit_t *pointer_hit(const desktop_shell_frame_t *f,
 static int keyboard_hit(const desktop_shell_frame_t *f, const desktop_shell_hit_t *h)
 {
     if (h->disabled) return 0;
+    if (vista.popup) return h->window_id == -1 && h->id >= HIT_CHECK && h->id <= HIT_DISMISS;
     if (vista.menu_open) return h->id >= HIT_PROGRAM && h->id < HIT_BACK;
     if (h->id >= HIT_PROGRAM && h->id < HIT_BACK) return 0;
     if (h->window_id >= 0 && h->kind != DESKTOP_HIT_TASK) return f->windows[h->window_id].active;
@@ -1116,6 +1217,14 @@ int desktop_vista_input(const desktop_shell_frame_t *f, const desktop_shell_layo
     rmgui_style_resolved_t rs;
     if (f == NULL || l == NULL || in == NULL || out == NULL) return -1;
     *out = (desktop_shell_command_t){DESKTOP_COMMAND_NONE, -1, DESKTOP_VIEW_HOME};
+    if (vista.popup && in->kind == RMGUI_INPUT_KIND_KEY && in->u.key.key == RMGUI_INPUT_KEY_ESCAPE) {
+        vista.focused = HIT_TRAY + (vista.popup == 1 ? 1 : 0);
+        vista.popup = 0; vista.captured = -1;
+        vista.slider = (rmgui_slider_t){0, 100, vista.slider.value, 0, 0};
+        return 1;
+    }
+    if (vista.popup && in->kind == RMGUI_INPUT_KIND_WHEEL &&
+        contains(l->menu, in->u.wheel.x, in->u.wheel.y)) return 1;
     if (in->kind == RMGUI_INPUT_KIND_WHEEL && vista.menu_open && !vista.locked &&
         contains(l->menu, in->u.wheel.x, in->u.wheel.y)) {
         int i, count = 0, maximum;
@@ -1146,9 +1255,12 @@ int desktop_vista_input(const desktop_shell_frame_t *f, const desktop_shell_layo
         }
     }
     if (in->kind == RMGUI_INPUT_KIND_POINTER_LEAVE || in->kind == RMGUI_INPUT_KIND_FOCUS_OUT) {
-        vista.captured = -1; return 0;
+        vista.captured = -1;
+        if (in->kind == RMGUI_INPUT_KIND_FOCUS_OUT) vista.popup = 0;
+        return 0;
     }
     if (in->kind == RMGUI_INPUT_KIND_TEXT) {
+        if (vista.popup) return 1;
         if (vista.menu_open && !vista.locked) {
             vista.focused = HIT_START_SEARCH;
             edit_search(vista.start_search, sizeof vista.start_search, in); return 1;
@@ -1186,7 +1298,7 @@ int desktop_vista_input(const desktop_shell_frame_t *f, const desktop_shell_layo
             }
             if (h != NULL && !h->disabled) { activate(f, l, h, out); return 1; }
         }
-        return vista.menu_open;
+        return vista.menu_open || vista.popup;
     }
     if (in->kind == RMGUI_INPUT_KIND_POINTER_MOVE || in->kind == RMGUI_INPUT_KIND_POINTER_PRESS ||
         in->kind == RMGUI_INPUT_KIND_POINTER_RELEASE) {
@@ -1194,10 +1306,15 @@ int desktop_vista_input(const desktop_shell_frame_t *f, const desktop_shell_layo
         h = pointer_hit(f, l, x, y);
         if (vista.locked && (h == NULL || (h->id != HIT_UNLOCK && h->id != HIT_START))) return 1;
         if (in->kind == RMGUI_INPUT_KIND_POINTER_PRESS) {
-            if (vista.menu_open && !contains(l->menu, x, y) && (h == NULL || h->id != HIT_START)) {
-                set_menu(f, l, 0); return 1;
+            if (vista.popup && !contains(l->menu, x, y) &&
+                (h == NULL || (h->id != HIT_START && h->kind != DESKTOP_HIT_TRAY))) {
+                vista.popup = 0; vista.captured = -1; vista.focused = -1; return 1;
             }
-            if (h == NULL) return vista.menu_open;
+            if (vista.menu_open && !contains(l->menu, x, y) && (h == NULL || h->id != HIT_START)) {
+                set_menu(f, l, 0);
+                if (h == NULL || h->kind != DESKTOP_HIT_TRAY) return 1;
+            }
+            if (h == NULL) return vista.menu_open || vista.popup || contains(l->menu, x, y);
             if (h->disabled) return 1;
             vista.focused = vista.captured = h->id; return 1;
         }
@@ -1207,7 +1324,7 @@ int desktop_vista_input(const desktop_shell_frame_t *f, const desktop_shell_layo
             if (h != NULL && h->id == captured && !h->disabled) activate(f, l, h, out);
             return 1;
         }
-        return h != NULL || vista.menu_open;
+        return h != NULL || vista.menu_open || vista.popup;
     }
     return 0;
 }
@@ -1230,10 +1347,11 @@ void desktop_vista_receipt(const desktop_shell_frame_t *f, const desktop_shell_l
     out->taskbar = l->taskbar;
     out->menu = l->menu;
     if (vista.menu_open) menu_panes(f, l, &out->menu_content, &out->menu_navigation);
-    out->menu_open = vista.menu_open;
+    if (vista.popup) out->menu_content = l->client[vista.popup];
+    out->menu_open = vista.menu_open || vista.popup;
     out->focused_hit = vista.focused;
     out->captured_hit = vista.captured;
-    out->menu_progress_q16 = menu_progress(f);
+    out->menu_progress_q16 = vista.popup ? 65536u : menu_progress(f);
     out->art_generation = f->art != NULL ? f->art->generation : 0;
     out->skin_generation = f->skin != NULL ? f->skin->generation : 0;
     out->animating = vista.transitioning;

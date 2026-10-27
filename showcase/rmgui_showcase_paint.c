@@ -810,6 +810,7 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
         case ROLE_VAR_CYCLE:
         case ROLE_RESET:
         case ROLE_EXPORT:
+        case ROLE_REPORT:
         case ROLE_IMPORT: {
             /* Every inspector action is a BUTTON specimen too: editing the
              * button template restyles the controls that edit it, which is
@@ -826,6 +827,8 @@ static void paint_nodes(rmgui_target_t *target, int prepare, const rmgui_style_s
                 text = "RESET";
             else if (role->role == ROLE_IMPORT)
                 text = "IMPORT KDL";
+            else if (role->role == ROLE_REPORT)
+                text = "COPY REPORT";
             else
                 text = "EXPORT KDL";
             if (resolve(RMGUI_STYLE_CLASS_BUTTON, host_states(index), &rs) != 0)

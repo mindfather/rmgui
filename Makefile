@@ -189,6 +189,7 @@ SHOWCASE_GLBS = assets/tycoon/start.glb assets/tycoon/volume.glb \
     assets/tycoon/bell.glb assets/tycoon/bug.glb assets/tycoon/gear.glb
 SHOWCASE_SRCS = \
     showcase/rmgui_showcase.c showcase/rmgui_showcase_exhibit.c \
+    showcase/rmgui_showcase_report.c \
     showcase/rmgui_showcase_vars.c showcase/rmgui_showcase_pages.c \
     showcase/rmgui_showcase_topics.c \
     showcase/rmgui_showcase_page_gradients.c \
@@ -875,6 +876,12 @@ $(N)/test-target_record_showcase: tests/target_record_showcase.c \
         $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
 	$(NATIVE_CC) $(RMGUI_CFLAGS) -Ishowcase -I$(N)/include -I$(N)/include/rmgui \
 	    $< $(N_RECORD_SHOWCASE_OBJS) $(RECORD_WRAP) $(N_LINK) -o $@
+
+$(N)/test-showcase_report: tests/showcase_report.c \
+        $(N_RECORD_SHOWCASE_OBJS) $(N)/librmgui.a $(N)/libckdl.a
+	$(NATIVE_CC) $(RMGUI_CFLAGS) -Ishowcase -I$(N)/include -I$(N)/include/rmgui \
+	    $< $(N_RECORD_SHOWCASE_OBJS) $(N_LINK) -o $@
+
 # Keep ASan-expanded helper lifetimes in separate frames under the stack bound.
 $(S)/showcase/%.o: showcase/%.c $(S_HEADERS)
 	@mkdir -p $(@D)
@@ -1097,7 +1104,8 @@ check-skin-styles: showcase-native $(N)/test-skin_styles
 
 .PHONY: check-skin-styles
 
-check-showcase: showcase-native $(SHOWCASE_FACES) $(N)/test-skin_styles $(N)/test-skin_chrome $(N)/test-skin_arrange check-tray-icons
+check-showcase: showcase-native $(SHOWCASE_FACES) $(N)/test-skin_styles $(N)/test-skin_chrome $(N)/test-skin_arrange check-tray-icons $(N)/test-showcase_report
+	$(N)/test-showcase_report
 	$(N)/test-skin_arrange --geometry
 	sh tests/showcase.sh $(N)/showcase-check '$(NATIVE_NM)' '$(NATIVE_CC)' $(N) \
 	    $(N)/rmgui-showcase --quiet-check --damage-check

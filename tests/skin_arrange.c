@@ -1,6 +1,7 @@
 #include "../showcase/rmgui_showcase_internal.h"
 #include "../showcase/rmgui_showcase_chrome.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define QUERY_CAP 1024
@@ -715,6 +716,104 @@ static void scroll_scenes(void)
         rmgui_showcase_shutdown();
     }
 }
+static void glass_pattern(rmgui_fb_t *fb)
+{
+    for (int y = 0; y < fb->height; ++y)
+        for (int x = 0; x < fb->width; ++x) {
+            uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+            p[0] = p[1] = p[2] = (uint8_t)((x + y) % 2 ? 224 : 32);
+            p[3] = 255;
+        }
+}
+
+static void vista_glass(void)
+{
+    const char *schemes[] = {"aero", "nord"};
+    const char title[] = "Welcome Center";
+    for (int scale = 100; scale <= 200; scale += 100)
+        for (int scheme = 0; scheme < 2; ++scheme)
+            for (int inactive = 0; inactive < 2; ++inactive) {
+                rmgui_style_resolved_t rs;
+                rmgui_window_frame_window_t w;
+                rmgui_fb_t live = {0}, flat = {0}, named = {0}, mask = {0};
+                int width = caption_px(400, scale), height = caption_px(200, scale);
+                rmgui_rect_t all = {0, 0, width, height}, sample;
+                int changed = 0, halo_pixels = 0, wrong_halo = 0;
+                int top = height, bottom = -1;
+                rmgui_color_t ink;
+                scene_skin = "experience";
+                scene_settings = inactive;
+                require(rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) == 0 &&
+                    rmgui_showcase_select_skin(scene_skin) == 0 &&
+                    rmgui_showcase_select_scheme(schemes[scheme]) == 0 &&
+                    rmgui_showcase_frame() == 0, "glass scene");
+                require(resolve(RMGUI_STYLE_CLASS_WINDOW,
+                    inactive ? RMGUI_STYLE_STATE_INACTIVE : RMGUI_STYLE_STATE_FOCUSED, &rs) == 0,
+                    "glass style");
+                require(showcase_window_arrange(&rs,
+                    (rmgui_rect_t){caption_px(20, scale), caption_px(20, scale),
+                        caption_px(350, scale), caption_px(150, scale)},
+                    rmgui_font_measure(&g.font, title, sizeof title - 1, rs.font_px),
+                    FRAME_FLAGS_STANDARD, 0, &w) == 0, "glass arrangement");
+                require(rmgui_fb_alloc(&live, width, height) == 0 &&
+                    rmgui_fb_alloc(&flat, width, height) == 0 &&
+                    rmgui_fb_alloc(&named, width, height) == 0 &&
+                    rmgui_fb_alloc(&mask, width, height) == 0, "glass framebuffers");
+                glass_pattern(&live); glass_pattern(&flat); glass_pattern(&named);
+                {
+                    rmgui_target_t target = rmgui_target_cpu(&live);
+                    showcase_rmgui_window_frame_paint(&target, 0, &g.font, &rs, &w, all, NULL, NULL);
+                    target = rmgui_target_cpu(&named);
+                    showcase_rmgui_window_frame_paint(&target, 0, &g.font, &rs, &w, all, title, NULL);
+                }
+                rmgui_window_frame_paint(&flat, &g.font, &rs, &w, all, NULL, NULL);
+                sample = (rmgui_rect_t){w.title.x + caption_px(4, scale),
+                    w.title.y + caption_px(2, scale), caption_px(100, scale), caption_px(15, scale)};
+                for (int y = sample.y; y < sample.y + sample.h; ++y)
+                    for (int x = sample.x; x < sample.x + sample.w; ++x) {
+                        size_t offset = ((size_t)y * (size_t)width + (size_t)x) * 4;
+                        changed += memcmp(live.pixels + offset, flat.pixels + offset, 3) != 0;
+                    }
+                require(changed > sample.w * sample.h * 3 / 4,
+                    "live glass differs from a flat tint over high-frequency wallpaper");
+                rmgui_fb_clear(&mask, (rmgui_color_t){0, 0, 0, 0});
+                rmgui_font_draw(&g.font, &mask, all, w.title_label.x, w.title_label.y,
+                    title, sizeof title - 1, rs.font_px, (rmgui_color_t){255, 255, 255, 255});
+                ink = rs.text;
+                require((54 * ink.r + 183 * ink.g + 19 * ink.b < 128 * 256) == !scheme,
+                    "title schemes exercise both halo polarities");
+                for (int y = w.frame.y; y < w.content.y; ++y)
+                    for (int x = w.title_label.x - caption_px(3, scale);
+                         x < w.title_label.x + w.title_label.w + caption_px(3, scale); ++x) {
+                        size_t offset = ((size_t)y * (size_t)width + (size_t)x) * 4;
+                        if (mask.pixels[offset + 3]) {
+                            if (y < top) top = y;
+                            if (y > bottom) bottom = y;
+                        } else {
+                            int delta = (int)named.pixels[offset] - live.pixels[offset] +
+                                (int)named.pixels[offset + 1] - live.pixels[offset + 1] +
+                                (int)named.pixels[offset + 2] - live.pixels[offset + 2];
+                            int dark = 54 * ink.r + 183 * ink.g + 19 * ink.b < 128 * 256;
+                            halo_pixels += dark ? delta > 0 : delta < 0;
+                            wrong_halo += dark ? delta < 0 : delta > 0;
+                        }
+                    }
+                require(bottom >= top &&
+                    abs(top + bottom - (w.frame.y + w.content.y - 1)) <= 2,
+                    "title ink vertically centered within one device pixel");
+                require(halo_pixels > 0 && wrong_halo == 0,
+                    "title halo exists only in the opposite ink luminance");
+                printf("GLASS scale=%d scheme=%s inactive=%d ink_rows=%d..%d center_error_half_px=%d "
+                    "halo_pixels=%d wrong_halo_pixels=%d backdrop_changed=%d/%d\n",
+                    scale, schemes[scheme], inactive, top, bottom,
+                    top + bottom - (w.frame.y + w.content.y - 1),
+                    halo_pixels, wrong_halo, changed, sample.w * sample.h);
+                rmgui_fb_free(&mask); rmgui_fb_free(&named);
+                rmgui_fb_free(&flat); rmgui_fb_free(&live);
+                rmgui_showcase_shutdown();
+            }
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 1 && (argc != 2 || strcmp(argv[1], "--geometry") != 0)) return 2;
@@ -728,6 +827,7 @@ int main(int argc, char **argv)
     window_scenes();
     group_hover();
     scroll_scenes();
+    vista_glass();
     if (failures) return 1;
     puts("skin-arrange: shared presets, per-control hover/press, inactive frames, group glyph reveal and Tiger arrow hit geometry pass");
     return 0;

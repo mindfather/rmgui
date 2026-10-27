@@ -1,6 +1,7 @@
 #include "rmgui_showcase_chrome.h"
 
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 showcase_chrome_kind_t showcase_chrome_active(void)
@@ -56,7 +57,9 @@ static int reflow_body(const showcase_chrome_spec_t *s, rmgui_window_frame_windo
         rect(&w->content, (int64_t)w->frame.x + border, (int64_t)w->frame.y + border + title,
              (int64_t)w->frame.w - 2 * border, (int64_t)w->frame.h - 2 * border - title) != 0)
         return -1;
-    w->title_label.y = w->title.y + (title - line) / 2;
+    w->title_label.y = s->kind == SHOWCASE_CHROME_VISTA ?
+        w->frame.y + (border + title - line) / 2 :
+        w->title.y + (title - line) / 2;
     if (s->kind == SHOWCASE_CHROME_TIGER)
         w->title_label.y = w->title.y;
     w->title_label.h = line;
@@ -249,4 +252,131 @@ rmgui_size_t showcase_window_measure(const rmgui_style_resolved_t *style,
 {
     showcase_chrome_spec_t s = {showcase_chrome_active(), g.scale_percent, 0, 0, 0};
     return showcase_chrome_measure(style, &s, title_width, content, flags);
+}
+
+static void *glass_scratch;
+static size_t glass_capacity;
+
+void showcase_chrome_shutdown(void)
+{
+    free(glass_scratch);
+    glass_scratch = NULL;
+    glass_capacity = 0;
+}
+
+static void vista_backdrop(rmgui_target_t *target,
+                           const rmgui_window_frame_window_t *w, rmgui_rect_t clip)
+{
+    rmgui_rect_t frame = show_local_rect(target, w->frame);
+    rmgui_rect_t source = rmgui_rect_intersect(frame,
+        (rmgui_rect_t){0, 0, target->width, target->height});
+    rmgui_blur_desc_t blur = {
+        .source_rect = source, .rect = source,
+        .clip = show_scope_clip(target, clip), .mask = frame,
+        .sigma = (float)g.scale_percent * 0.025f,
+        .radius = scaled(7, g.scale_percent),
+        .tint = {255, 255, 255, 255}
+    };
+    size_t bytes;
+    if (source.w <= 0 || source.h <= 0 ||
+        rmgui_rect_intersect(blur.clip, source).w <= 0 ||
+        rmgui_rect_intersect(blur.clip, source).h <= 0) return;
+    bytes = rmgui_blur_scratch_size(source.w, source.h, blur.sigma);
+    if (target->kind == RMGUI_TARGET_CPU && bytes > glass_capacity) {
+        const size_t quantum = 1024u * 1024u;
+        size_t capacity = bytes > SIZE_MAX - (quantum - 1) ? 0 :
+            (bytes + quantum - 1) / quantum * quantum;
+        void *grown = capacity == 0 ? NULL : realloc(glass_scratch, capacity);
+        if (grown == NULL) {
+            note_diagnostic("Aero glass scratch allocation failed");
+            return;
+        }
+        glass_scratch = grown;
+        glass_capacity = capacity;
+    }
+    exhibit("rmgui_backdrop_blur_to");
+    if (rmgui_backdrop_blur_to(target, &blur, glass_scratch, glass_capacity) != 0)
+        note_diagnostic("Aero backdrop blur refused");
+}
+
+static void vista_title(rmgui_target_t *target, rmgui_font_t *font,
+                         const rmgui_style_resolved_t *rs, rmgui_rect_t label,
+                         rmgui_rect_t clip, const char *title, size_t take,
+                         int suffix_x, int dx, int dy, rmgui_color_t color)
+{
+    static const char ellipsis[] = "\xe2\x80\xa6";
+    showcase_rmgui_font_draw(font, target, 0, clip, label.x + dx, label.y + dy,
+        title, take, rs->font_px, color);
+    if (suffix_x >= 0)
+        showcase_rmgui_font_draw(font, target, 0, clip,
+            label.x + suffix_x + dx, label.y + dy,
+            ellipsis, sizeof ellipsis - 1, rs->font_px, color);
+}
+
+int showcase_chrome_paint_vista(rmgui_target_t *target, int prepare,
+    rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+    const rmgui_window_frame_window_t *window, rmgui_rect_t clip,
+    const char *title, const rmgui_window_frame_t *self)
+{
+    rmgui_window_frame_window_t local;
+    rmgui_rect_t ink;
+    rmgui_color_t color, halo;
+    int radius, dx, dy, suffix_x = -1;
+    size_t length, take;
+    if (showcase_chrome_active() != SHOWCASE_CHROME_VISTA || window == NULL ||
+        window->card_radius != 0) return 0;
+    if (prepare) {
+        if (font != NULL &&
+            ((title != NULL && rmgui_font_prepare_to(font, target, title, strlen(title), rs->font_px) != 0) ||
+             rmgui_font_prepare_to(font, target, "\xe2\x80\xa6", 3, rs->font_px) != 0))
+            note_diagnostic("Aero title preparation failed");
+        return 1;
+    }
+    /* Cached client pixels are opaque; only frame paint samples the backdrop. */
+    if (!rect_inside(clip, window->content)) vista_backdrop(target, window, clip);
+    show_local_window(&local, target, window);
+    exhibit("rmgui_window_frame_paint_to");
+    rmgui_window_frame_paint_to(target, font, rs, &local,
+        show_scope_clip(target, clip), NULL, self);
+    {
+        rmgui_rect_t c = window->content;
+        const rmgui_rect_t edge[] = {
+            {c.x - 1, c.y - 1, c.w + 2, 1},
+            {c.x - 1, c.y + c.h, c.w + 2, 1},
+            {c.x - 1, c.y, 1, c.h},
+            {c.x + c.w, c.y, 1, c.h}
+        };
+        for (size_t i = 0; i < sizeof edge / sizeof edge[0]; ++i)
+            showcase_rmgui_fb_fill_rect(target, 0, rmgui_rect_intersect(edge[i], clip),
+                (rmgui_color_t){255, 255, 255, 136});
+    }
+    if (font == NULL || title == NULL) return 1;
+    length = strlen(title);
+    take = rmgui_font_fit(font, title, length, rs->font_px, window->title_label.w);
+    if (take != length) {
+        int dots = rmgui_font_measure(font, "\xe2\x80\xa6", 3, rs->font_px);
+        take = rmgui_font_fit(font, title, length, rs->font_px,
+            window->title_label.w > dots ? window->title_label.w - dots : 0);
+        if (dots <= window->title_label.w)
+            suffix_x = rmgui_font_measure(font, title, take, rs->font_px);
+    }
+    ink = window->title_label;
+    radius = scaled(2, g.scale_percent);
+    ink.x -= radius; ink.y -= radius;
+    ink.w += 2 * radius; ink.h += 2 * radius;
+    ink = rmgui_rect_intersect(ink, clip);
+    if (ink.w <= 0 || ink.h <= 0) return 1;
+    color = rs->text;
+    halo = (54 * color.r + 183 * color.g + 19 * color.b < 128 * 256) ?
+        (rmgui_color_t){255, 255, 255, 34} : (rmgui_color_t){0, 0, 0, 34};
+    halo.a = (uint8_t)((136 + radius * radius / 2) / (radius * radius));
+    for (dy = -radius; dy <= radius; ++dy)
+        for (dx = -radius; dx <= radius; ++dx) {
+            if ((!dx && !dy) || dx * dx + dy * dy > radius * radius) continue;
+            vista_title(target, font, rs, window->title_label, ink,
+                title, take, suffix_x, dx, dy, halo);
+        }
+    vista_title(target, font, rs, window->title_label,
+        rmgui_rect_intersect(window->title_label, clip), title, take, suffix_x, 0, 0, color);
+    return 1;
 }

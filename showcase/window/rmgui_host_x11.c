@@ -154,6 +154,14 @@ static unsigned long long now_ms(void)
     return (unsigned long long)ts.tv_sec * 1000ull + (unsigned long long)ts.tv_nsec / 1000000ull;
 }
 
+static double report_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return -1.0;
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+}
+
 /* ------------------------------------------------------------ scale */
 
 /* Xft.dpi from the root window's RESOURCE_MANAGER as a UI scale percent,
@@ -1129,6 +1137,8 @@ int main(int argc, char **argv)
         XCloseDisplay(dpy);
         return fail("the showcase surface did not initialise");
     }
+    rmgui_showcase_set_clock(report_now_ms);
+    rmgui_showcase_set_host_info("build_target=linux\nhost=x11\n");
     if (page >= 0 && rmgui_showcase_select_page(page) != 0) {
         status = fail("--page could not be selected");
         goto done;
