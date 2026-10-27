@@ -454,12 +454,10 @@ static struct {
     rmgui_motion_store_t store; /* over store_slots, style key the class */
     anim_slot_t slots[ANIM_SLOTS];
     unsigned fallbacks; /* plain paints of an element with a visual, since init */
-    /* PAINT_MOVED's parked pixels, or a composed PAINT_SURFACE's element:
-     * at least the largest arranged rect a frame moved or composed,
-     * released after a frame that used none. */
+    /* PAINT_MOVED's parked pixels or a composed PAINT_SURFACE's element,
+     * retained until reset. */
     uint8_t *scratch;
     size_t scratch_bytes;
-    int scratch_used;
     /* While `staged`, an open surface or moved paint holds the sheet's
      * pixels inside `held`. */
     int staged;
@@ -930,13 +928,15 @@ static int scratch_fit(int w, int h, plane_t *out)
     size_t bytes = (size_t)w * (size_t)h * RMGUI_FB_BYTES_PER_PIXEL;
 
     if (bytes > an.scratch_bytes) {
-        uint8_t *grown = realloc(an.scratch, bytes);
+        size_t capacity = an.scratch_bytes + an.scratch_bytes / 2;
+        uint8_t *grown;
+        if (capacity < bytes) capacity = bytes;
+        grown = realloc(an.scratch, capacity);
         if (grown == NULL)
             return -1;
         an.scratch = grown;
-        an.scratch_bytes = bytes;
+        an.scratch_bytes = capacity;
     }
-    an.scratch_used = 1;
     *out = (plane_t){an.scratch, w};
     return 0;
 }
@@ -1185,6 +1185,7 @@ static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *la
     int surface = t->scale_x_q16 != RMGUI_MOTION_ONE || t->scale_y_q16 != RMGUI_MOTION_ONE ||
                   t->rotation_turns_q16 != 0 || t->opacity != 255;
     int stages;
+    int source_max = SHOW(RMGUI_LAYER_SOURCE_MAX_PX);
 
     memset(p, 0, sizeof *p);
     p->layer = layer;
@@ -1209,8 +1210,8 @@ static int open_layer(rmgui_target_t *target, anim_paint_t *p, rmgui_layer_t *la
     if ((surface || shadow != NULL) && layer_fit(layer, rect) != 0)
         return -1;
     p->composed = surface && (rect.w > layer->surface.width || rect.h > layer->surface.height);
-    if (p->composed && (rect.w > SHOW(RMGUI_LAYER_SOURCE_MAX_PX) ||
-                        rect.h > RMGUI_LAYER_SOURCE_MAX_PX ||
+    if (p->composed && (rect.w > source_max ||
+                        rect.h > source_max ||
                         rmgui_layer_bounds(rect, t, shadow, g.scale_percent).w == 0 ||
                         scratch_fit(rect.w, rect.h, &scratch) != 0))
         return -1;
@@ -1527,26 +1528,11 @@ void anim_lift_close(rmgui_target_t *target, int prepare)
     paint_close(target, &an.host);
 }
 
-static void scratch_free(void)
-{
-    free(an.scratch);
-    an.scratch = NULL;
-    an.scratch_bytes = 0;
-}
-
 void anim_frame_done(void)
 {
     seen_rotate();
-    if (!an.scratch_used)
-        scratch_free();
-    an.scratch_used = 0;
 }
 
-void anim_drop_scratch(void)
-{
-    scratch_free();
-    an.damage_known = 0;
-}
 
 int anim_damage_take(rmgui_rect_t *out)
 {

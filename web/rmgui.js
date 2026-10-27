@@ -354,18 +354,14 @@
       }
       resizeFailed = false;
       clearReport();
-      follow(dpr);
-      kick();
+      if (!unchanged || width === undefined || height === undefined) follow(dpr);
+      return !unchanged;
     }
 
     var adoptPending = false;
     function queueAdopt() {
-      if (adoptPending) return;
       adoptPending = true;
-      window.requestAnimationFrame(function () {
-        adoptPending = false;
-        adopt();
-      });
+      kick();
     }
 
     /* A media query matches only the ratio it was made for, so it is made
@@ -448,13 +444,19 @@
      */
     function present(now, step) {
       var wake;
+      var resized = false;
       var dt = typeof step === 'number' ? step :
           last ? Math.min(Math.round(now - last), Math.max(due, 100)) : 0;
       scheduled = false;
       animation = 0;
-      if (resizeFailed) return;
+      flushPointer();
       wake = module._rmgui_showcase_advance(Math.max(dt, 0)) >>> 0;
-      if (module._rmgui_showcase_frame() !== 0) {
+      if (adoptPending) {
+        adoptPending = false;
+        resized = adopt();
+      }
+      if (resizeFailed) return;
+      if (!resized && module._rmgui_showcase_frame() !== 0) {
         report('failed', 'the RMGui showcase host failed a frame: ' +
             module.UTF8ToString(module._rmgui_showcase_diagnostic()));
         return;
@@ -566,8 +568,17 @@
      * the gesture without committing a half-finished dock drag. */
     var heldPointer = null;
     var heldButton = -1;
+    var pendingPointer = null;
+    function flushPointer() {
+      if (pendingPointer === null) return;
+      var point = pendingPointer;
+      pendingPointer = null;
+      module._rmgui_showcase_pointer_mods(point.mods);
+      module._rmgui_showcase_pointer_move_repaints(point.x, point.y);
+    }
     function cancelPointer() {
       if (heldPointer === null) return;
+      flushPointer();
       var id = heldPointer;
       heldPointer = null;
       heldButton = -1;
@@ -579,6 +590,7 @@
       settle();
     }
     function releasePointer(event) {
+      flushPointer();
       var point = at(event);
       var button = heldButton;
       heldPointer = null;
@@ -601,11 +613,12 @@
         return;
       }
       var point = at(event);
-      module._rmgui_showcase_pointer_mods(modsOf(event));
-      if (module._rmgui_showcase_pointer_move_repaints(point.x, point.y) !== 0)
-        settle();
+      point.mods = modsOf(event);
+      pendingPointer = point;
+      kick();
     });
     onCanvas('pointerdown', function (event) {
+      flushPointer();
       if (heldPointer !== null || (event.button !== 0 && event.button !== 1))
         return;
       var point = at(event);
@@ -629,6 +642,7 @@
     onCanvas('lostpointercapture', cancelPointer);
     window.addEventListener('blur', cancelPointer);
     onCanvas('contextmenu', function (event) {
+      flushPointer();
       var point = at(event);
       event.preventDefault();
       module._rmgui_showcase_pointer_mods(modsOf(event));
@@ -637,6 +651,7 @@
       settle();
     });
     onCanvas('pointerleave', function () {
+      flushPointer();
       if (heldPointer !== null) return;
       module._rmgui_showcase_pointer_leave();
       settle();
@@ -644,6 +659,7 @@
     /* Wheel axes stay independent: positive detents move content toward
      * each axis' end, as rmgui_input_t's WHEEL says. */
     onCanvas('wheel', function (event) {
+      flushPointer();
       var point = at(event);
       var notchesX = Math.sign(event.deltaX);
       var notchesY = Math.sign(event.deltaY);
@@ -667,6 +683,7 @@
     /* Ctrl/Cmd+A and Ctrl/Cmd+C are the live page's commands when it takes
      * them; the browser keeps them otherwise. */
     onCanvas('keydown', function (event) {
+      flushPointer();
       var name = event.key;
       var command = name.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && !event.altKey && command in COMMANDS) {
@@ -689,6 +706,7 @@
       settle();
     });
     window.addEventListener('keyup', function (event) {
+      flushPointer();
       if (heldPointer === null) return;
       module._rmgui_showcase_pointer_mods(modsOf(event));
       settle();

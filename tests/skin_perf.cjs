@@ -3,7 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
-const {spawnSync} = require('node:child_process');
+const {spawn, spawnSync} = require('node:child_process');
+const http = require('node:http');
+const os = require('node:os');
 const [mode, location, destination] = process.argv.slice(2);
 const skins = ['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'];
 const schemes = ['default','gruvbox-dark','solarized-light','catppuccin-latte'];
@@ -243,6 +245,158 @@ async function wasm() {
     }
   } else fs.writeFileSync(destination, benchmark(m, skins, Array.from({length:24},(_,i)=>i)));
 }
+async function browserInteractions() {
+  const site=path.resolve(location),chromium=process.env.CHROMIUM||'chromium';
+  const work=fs.mkdtempSync(path.join(os.tmpdir(),'rmgui-interactions-'));
+  const server=http.createServer((request,response)=>{
+    const file=path.resolve(site,'.'+new URL(request.url,'http://localhost').pathname);
+    if(!file.startsWith(site+path.sep)){response.writeHead(403).end();return;}
+    fs.readFile(file,(error,data)=>{
+      if(error){response.writeHead(404).end();return;}
+      response.setHeader('Content-Type',file.endsWith('.wasm')?'application/wasm':
+        file.endsWith('.js')?'text/javascript':'text/html');
+      response.end(data);
+    });
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const browser=spawn(chromium,['--headless','--no-sandbox','--disable-dev-shm-usage',
+    '--no-first-run','--no-default-browser-check','--remote-debugging-pipe',
+    '--disable-gpu','--user-data-dir='+work],{stdio:['ignore','ignore','inherit','pipe','pipe']});
+  let serial=0,buffer='';
+  const pending=new Map();
+  browser.stdio[4].on('data',chunk=>{
+    buffer+=chunk.toString();
+    for(let end;(end=buffer.indexOf('\0'))>=0;) {
+      const message=JSON.parse(buffer.slice(0,end));buffer=buffer.slice(end+1);
+      const waiter=pending.get(message.id);
+      if(waiter){pending.delete(message.id);message.error?waiter.reject(Error(JSON.stringify(message.error))):waiter.resolve(message.result);}
+    }
+  });
+  const call=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
+    const id=++serial;pending.set(id,{resolve,reject});
+    browser.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
+  });
+  const deadline=setTimeout(()=>{browser.kill();},240000);
+  try {
+    const {targetId}=await call('Target.createTarget',{url:'about:blank'});
+    const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
+    const evaluate=async expression=>{
+      const result=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);
+      if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/index.html`},sessionId);
+    for(let attempt=0;attempt<200;++attempt) {
+      if(await evaluate('!!window.__rmguiShowcase'))break;
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    if(!await evaluate('!!window.__rmguiShowcase'))throw Error('showcase boot timeout');
+    const bridge=await evaluate(`(${function() {
+      const host=window.__rmguiShowcase,m=host.module;
+      host.freeze(true);
+      if(m._rmgui_showcase_select_page(23)!==0)throw Error('desktop selection failed');
+      if(!m.UTF8ToString(m._rmgui_showcase_desktop_line(1)).includes(' client_renders='))return 'legacy bridge baseline';
+      const resize=m._rmgui_showcase_resize,frame=m._rmgui_showcase_frame;
+      const descriptor=Object.getOwnPropertyDescriptor(window,'innerWidth'),width=window.innerWidth;
+      let resizes=0,frames=0;
+      m._rmgui_showcase_resize=(...args)=>{++resizes;return resize(...args);};
+      m._rmgui_showcase_frame=()=>{++frames;return frame();};
+      try {
+        Object.defineProperty(window,'innerWidth',{configurable:true,value:width+8});
+        for(let i=0;i<4;++i)window.dispatchEvent(new Event('resize'));
+        host.render(16);
+        if(resizes!==1||frames!==0)throw Error('resize burst painted more than once: '+resizes+'/'+frames);
+        if(m._rmgui_showcase_width()!==Math.round((width+8)*devicePixelRatio))throw Error('resize did not adopt final viewport');
+      } finally {
+        Object.defineProperty(window,'innerWidth',descriptor);
+        m._rmgui_showcase_resize=resize;m._rmgui_showcase_frame=frame;
+        window.dispatchEvent(new Event('resize'));host.render(0);
+      }
+      return 'four browser resize events -> one core resize, no duplicate frame PASS';
+    }.toString()})()`);
+    console.log('browser bridge: '+bridge);
+    const rows=['width,height,scale,skin,page,mode,median_ms,p95_ms,wasm_memory_growth,pointer_calls,client_renders'];
+    for(const [width,height,scale] of [[1920,1080,100],[3840,2160,200]])
+      for(const skin of ['none','lion','experience'])
+        for(const page of [6,23])
+          for(const kind of ['move','window-resize','sheet-resize']) {
+            await call('Emulation.setDeviceMetricsOverride',{width:width*100/scale,height:height*100/scale,
+              deviceScaleFactor:scale/100,mobile:false},sessionId);
+            const row=await evaluate(`(${function(width,height,scale,skin,page,kind) {
+              const host=window.__rmguiShowcase,m=host.module;
+              host.freeze(true);
+              const ok=n=>{if(n!==0)throw Error('showcase failed '+n);};
+              ok(m._rmgui_showcase_init(width,height,scale));
+              const p=m._malloc(skin.length+1);
+              try {m.stringToUTF8(skin,p,skin.length+1);ok(m._rmgui_showcase_select_skin(p));}
+              finally {m._free(p);}
+              ok(m._rmgui_showcase_select_page(page));
+              ok(m._rmgui_showcase_resize(width,height,scale));
+              m._rmgui_showcase_pointer_leave();host.render(2000);
+              const title=page===6?'notes':'volume';
+              const line=host.hotspots().find(line=>line.startsWith('hotspot=desk-title-'+title+' '));
+              if(!line)throw Error('missing title');
+              let [x,y]=line.match(/ center=(-?\d+),(-?\d+)/).slice(1).map(Number);
+              m._rmgui_showcase_pointer_button(x,y,1);
+              m._rmgui_showcase_pointer_button(x,y,0);host.render(0);
+              function frame() {
+                for(let i=1;i<m._rmgui_showcase_desktop_count();++i) {
+                  const line=m.UTF8ToString(m._rmgui_showcase_desktop_line(i));
+                  if(line.startsWith('window='+title+' '))
+                    return line.match(/ frame=(-?\d+),(-?\d+),(\d+),(\d+)/).slice(1).map(Number);
+                }
+                throw Error('missing frame');
+              }
+              if(kind==='window-resize') {
+                const r=frame();x=r[0]+r[2]-1;y=r[1]+r[3]-1;
+              }
+              if(kind!=='sheet-resize')m._rmgui_showcase_pointer_button(x,y,1);
+              const times=[];
+              const move=m._rmgui_showcase_pointer_move_repaints;
+              let moves=0,renderStart=null;
+              m._rmgui_showcase_pointer_move_repaints=(...args)=>{++moves;return move(...args);};
+              const clientRenders=()=>{
+                const match=m.UTF8ToString(m._rmgui_showcase_desktop_line(1)).match(/ client_renders=(\d+)/);
+                return match?Number(match[1]):null;
+              };
+              const canvas=document.getElementById('rmgui-canvas'),box=canvas.getBoundingClientRect();
+              let heap=0;
+              for(let i=-21;i<21;++i) {
+                if(i===0){heap=m.HEAPU8.buffer.byteLength;moves=0;renderStart=clientRenders();}
+                const offset=(i+21)%21*scale/50,before=frame(),start=performance.now();
+                if(kind==='sheet-resize')ok(m._rmgui_showcase_resize(width+offset,height+(offset/2|0),scale));
+                else for(let part=0;part<4;++part)
+                  canvas.dispatchEvent(new PointerEvent('pointermove',{pointerId:1,buttons:1,
+                    clientX:box.left+(x+offset+(part-3)*scale/100)/devicePixelRatio,
+                    clientY:box.top+(y+(offset/2|0))/devicePixelRatio}));
+                host.render(16);
+                if(i>=0)times.push(performance.now()-start);
+                const after=frame(),at=kind==='move'?0:2;
+                if(kind!=='sheet-resize'&&i!==-21&&after[at]===before[at]&&after[at+1]===before[at+1])
+                  throw Error('gesture missed window '+kind);
+              }
+              if(kind!=='sheet-resize')m._rmgui_showcase_pointer_button(x,y,0);
+              times.sort((a,b)=>a-b);
+              m._rmgui_showcase_pointer_move_repaints=move;
+              const rendered=renderStart===null?'':clientRenders()-renderStart;
+              if(kind==='move'&&rendered!==''&&rendered!==0)throw Error('drag re-rendered client');
+              if(rendered!==''&&kind!=='sheet-resize'&&moves!==21)throw Error('pointer events were not coalesced per frame');
+              if(rendered!==''&&kind==='window-resize'&&rendered>21)throw Error('client rendered twice per frame');
+              return [width,height,scale,skin,page,kind,times[10],times[19],
+                m.HEAPU8.buffer.byteLength-heap,moves,rendered];
+            }.toString()})(${width},${height},${scale},${JSON.stringify(skin)},${page},${JSON.stringify(kind)})`);
+            rows.push(row.join(','));
+            fs.writeFileSync(destination,rows.join('\n')+'\n');
+          }
+  } finally {
+    clearTimeout(deadline);
+    const closed=new Promise(resolve=>browser.once('close',resolve));
+    browser.kill();
+    await closed;
+    await new Promise(resolve=>server.close(resolve));
+    fs.rmSync(work,{recursive:true,force:true});
+  }
+}
 function capture() {
   fs.mkdirSync(destination,{recursive:true});
   if(mode.startsWith('lion-')) {
@@ -280,7 +434,7 @@ function capture() {
 }
 function damage() {
   let count=0;
-  for(const [w,h,s] of [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100]])
+  for(const [w,h,s] of [[1920,1080,100],[1920,1080,200],[2560,1440,100],[2560,1440,200],[1180,760,200],[3840,2160,100],[3840,2160,200]])
     for(const skin of ['none','experience','lion'])for(let page=0;page<24;++page) {
       const args=['--size',`${w}x${h}`,'--scale',String(s),'--skin',skin,'--page',String(page),
         '--damage-check','--quiet-check','--pointer','1,1','--pointer','1,1','--advance','0',
@@ -288,6 +442,16 @@ function damage() {
         '--advance','0','--advance','16','--resize',`${w+8}x${h}@${s}`,
         '--click','settings','--key','escape','--scheme','gruvbox-dark','--pointer','1,1',
         '--scheme','default','--damage-counts'];
+      if((page===6||page===23)&&((w===1920&&h===1080&&s===100)||(w===3840&&h===2160&&s===200))) {
+        const window=page===6?'notes':'volume',step=s/5;
+        args.push('--click','desk-title-'+window,'--pointer','desk-title-'+window,'--press');
+        for(let frame=0;frame<6;++frame)args.push('--pointer',`@${step},${step/2}`,'--advance','16');
+        args.push('--release','--pointer','desk-resize-'+window,'--press');
+        for(let frame=0;frame<6;++frame)args.push('--pointer',`@${step/2},${step/2}`,'--advance','16');
+        args.push('--release','--pointer','desk-resize-'+window,'--press');
+        for(let frame=0;frame<6;++frame)args.push('--pointer',`@-${step/2},-${step/2}`,'--advance','16');
+        args.push('--release','--resize',`${w+40}x${h+20}@${s}`,'--resize',`${w}x${h}@${s}`,'--damage-counts');
+      }
       const result=spawnSync(location,args,{encoding:'utf8'});
       if(result.status!==0)throw Error(`${skin}/${page}/${w}x${h}@${s}: ${result.stderr||result.stdout}`);
       ++count;
@@ -322,10 +486,10 @@ function lionSequence() {
 }
 module.exports = {benchmark,taskbarBenchmark};
 if (require.main === module) {
-  if (!['wasm','taskbar-wasm','capture','compare','lion-capture','lion-compare','damage','lion-sequence'].includes(mode)) {
-    console.error('usage: node tests/skin_perf.cjs wasm|taskbar-wasm <built-web-dir> <csv> | capture|compare|lion-capture|lion-compare <native-cli> <capture-dir> | damage <native-cli> | lion-sequence <baseline-cli> <candidate-cli>');
+  if (!['wasm','taskbar-wasm','interactions-browser','capture','compare','lion-capture','lion-compare','damage','lion-sequence'].includes(mode)) {
+    console.error('usage: node tests/skin_perf.cjs wasm|taskbar-wasm|interactions-browser <built-web-dir> <csv> | capture|compare|lion-capture|lion-compare <native-cli> <capture-dir> | damage <native-cli> | lion-sequence <baseline-cli> <candidate-cli>');
     process.exitCode=2;
   } else {
-    (mode==='wasm'||mode==='taskbar-wasm'?wasm():Promise.resolve().then(mode==='damage'?damage:mode==='lion-sequence'?lionSequence:capture)).catch(e=>{console.error(e);process.exitCode=1;});
+    (mode==='interactions-browser'?browserInteractions():mode==='wasm'||mode==='taskbar-wasm'?wasm():Promise.resolve().then(mode==='damage'?damage:mode==='lion-sequence'?lionSequence:capture)).catch(e=>{console.error(e);process.exitCode=1;});
   }
 }

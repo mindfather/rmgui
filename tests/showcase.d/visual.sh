@@ -217,24 +217,14 @@ vis_lift "$(vis_settings "$f" 1 scale)" "$(vis_settings "$f" 1 turn)" \
     "$(vis_settings "$f" 1 lift)" &&
     [ "$(vis_settings "$f" 1 levels)" = --l ] && [ -z "$(vis_settings "$f" 2 levels)" ] ||
     fail "vis-settings: the dragged Settings window lifted to $(vis_settings "$f" 1 scale), leaned $(vis_settings "$f" 1 turn) or stayed lifted: $(grep -E ': ANIM ' "$f" | tr '\n' '|')"
-vis_set_scale=$(vis_settings "$f" 1 scale)
-vis_set_turn=$(vis_settings "$f" 1 turn)
-vis_set_shadow=$(vis_settings "$f" 1 shadow)
 
-# vis-6 desktop lift: a WINDOW-page window dragged by its title the same
-# way, rightward, lifts and leans exactly as the Settings window did (the
-# same scale and shadow, the mirrored lean) and is painted so: its sheet
-# differs from the same drag with the clock held, inside the desktop only.
-# The lift is paint only (the arranged frame moves with the pointer alone),
-# a window never dragged stays at identity, and at rest the dragged one is
-# back at identity with the host idle. Catches desktop windows without the
-# lift or not painted through it, a lean at another angle or record than
-# the Settings window's, a lift that changes the arranged frame (hit
-# testing would follow the visual) and one that never settles.
+# Desktop title drags translate the arranged window exactly; clock motion
+# cannot scale, rotate or blur its client. Releasing preserves its pixels.
 f=$out/vis-desk.txt
 # shellcheck disable=SC2086
 show vis-desk --page 6 --pointer desk-title-notes --press --receipt $(vis_moves 10) --receipt \
-    --sheet "$out/vis-desk.raw" --release --advance 2000 --receipt || fail "vis-desk did not run"
+    --sheet "$out/vis-desk.raw" --release --advance 2000 --receipt \
+    --sheet "$out/vis-desk-settled.raw" || fail "vis-desk did not run"
 # shellcheck disable=SC2086
 show vis-desk-held --page 6 --pointer desk-title-notes --press $(vis_moves 10 0) \
     --sheet "$out/vis-desk-held.raw" || fail "vis-desk-held did not run"
@@ -242,17 +232,13 @@ show vis-desk-held --page 6 --pointer desk-title-notes --press $(vis_moves 10 0)
 set -- $(vis_desk "$f" 1 notes frame | tr ',' ' ') $(vis_desk "$f" 2 notes frame | tr ',' ' ') \
     $(awk '$2 == "DESK" && index($3, "desktop=") == 1 { gsub(",", " ", $3); print substr($3, 9); exit }' "$f")
 [ "$#" = 12 ] || fail "vis-desk: no Notes frame or desktop rect"
-vis_stray=$(vis_changed "$out/vis-desk-held.raw" "$out/vis-desk.raw" | vis_in out "$9" "${10}" "${11}" "${12}" |
-    head -n 3)
-[ "$(vis_desk "$f" 2 notes scale)" = "$vis_set_scale" ] &&
-    [ "$(vis_desk "$f" 2 notes turn)" = $((-vis_set_turn)) ] &&
-    [ "$(vis_desk "$f" 2 notes shadow)" = "${vis_set_shadow#*:}" ] &&
-    ! cmp -s "$out/vis-desk-held.raw" "$out/vis-desk.raw" && [ -z "$vis_stray" ] &&
+vis_crop "$out/vis-desk.raw" "$9" "${10}" "${11}" "${12}" "$out/vis-desk.crop"
+vis_crop "$out/vis-desk-settled.raw" "$9" "${10}" "${11}" "${12}" "$out/vis-desk-settled.crop"
+cmp -s "$out/vis-desk-held.raw" "$out/vis-desk.raw" &&
+    cmp -s "$out/vis-desk.crop" "$out/vis-desk-settled.crop" &&
     [ "$5" = $(($1 + 80)) ] && [ "$6" = "$2" ] && [ "$7" = "$3" ] && [ "$8" = "$4" ] &&
-    [ "$(vis_desk "$f" 2 mail scale)" = 65536 ] && [ "$(vis_desk "$f" 2 mail turn)" = 0 ] &&
-    [ "$(vis_desk "$f" 3 notes scale)" = 65536 ] && [ "$(vis_desk "$f" 3 notes turn)" = 0 ] &&
-    [ "$(vis_desk "$f" 3 notes shadow)" = 0 ] &&
+    [ "$(vis_desk "$f" 3 notes frame)" = "$(vis_desk "$f" 2 notes frame)" ] &&
     receipt_has "$f" 3 '^rmgui-showcase: CLOCK clock=2128 wake=0 ' ||
-    fail "vis-desk: the dragged Notes window: frame $1,$2 -> $5,$6, lift $(vis_desk "$f" 2 notes scale) turn $(vis_desk "$f" 2 notes turn) shadow $(vis_desk "$f" 2 notes shadow) (Settings: $vis_set_scale $vis_set_turn $vis_set_shadow), stray $(echo $vis_stray), at rest $(vis_desk "$f" 3 notes scale)/$(vis_desk "$f" 3 notes turn)"
+    fail "vis-desk: non-rigid drag or release changed pixels/frame ($1,$2 -> $5,$6)"
 rm -f "$out"/vis-*.raw "$out"/vis-*.crop "$out"/vis-*.changed
-echo "visual: scroll slides under its viewport, tab and choice glows beneath and beside, slider glide, Settings and desktop lift and lean PASS"
+echo "visual: scroll slides, tab/choice glows, slider glide, Settings lift/lean and rigid desktop translation PASS"
