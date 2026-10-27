@@ -111,7 +111,6 @@ _Static_assert(SK_GLOBAL_COUNT == sizeof SHOWCASE_SKINS / sizeof SHOWCASE_SKINS[
                "skin descriptor count");
 static rmgui_fb_t global_sheets[SK_GLOBAL_COUNT - 1];
 static rmgui_skin_cache_t *sprite_cache;
-static size_t sprite_capacity;
 static sk_art_context_t global_contexts[SK_GLOBAL_COUNT - 1];
 static const sk_art_context_t *building_context;
 static struct {
@@ -170,32 +169,15 @@ sk_art_policy_t sk_art_policy(int skin, const rmgui_skin_t *e)
     return SK_ART_MATERIAL;
 }
 
-int skins_cache_prepare(int width, int height)
+static int sk_cache_create(void)
 {
-    const size_t floor = 16u * 1024u * 1024u, limit = 96u * 1024u * 1024u;
-    size_t sheet = (size_t)width * (size_t)height * 4;
-    size_t capacity = sheet > (limit - 4u * 1024u * 1024u) / 2 ?
-        limit : sheet * 2 + 4u * 1024u * 1024u;
-    rmgui_skin_cache_t *next;
-    if (capacity < floor) capacity = floor;
-    if (sprite_capacity >= capacity) return 0;
-    if (sprite_capacity && capacity < sprite_capacity + sprite_capacity / 2)
-        capacity = sprite_capacity + sprite_capacity / 2;
-    if (capacity > limit) capacity = limit;
-    next = SHOW(rmgui_skin_cache_create)(capacity);
-    if (next == NULL) {
+    if (sprite_cache != NULL) return 0;
+    sprite_cache = SHOW(rmgui_skin_cache_create)(16u * 1024u * 1024u);
+    if (sprite_cache == NULL) {
         note_diagnostic("the skin sprite cache could not be allocated");
         return -1;
     }
-    SHOW(rmgui_skin_cache_destroy)(sprite_cache);
-    sprite_cache = next;
-    sprite_capacity = capacity;
     return 0;
-}
-
-static int sk_cache_create(void)
-{
-    return skins_cache_prepare(g.fb.width, g.fb.height);
 }
 
 rmgui_skin_cache_t *skins_cache_begin(void)
@@ -853,7 +835,6 @@ int skins_select_candidate(int skin, const rmgui_style_snapshot_t *candidate)
     if (!skin && !remix.active) {
         SHOW(rmgui_skin_cache_destroy)(sprite_cache);
         sprite_cache = NULL;
-        sprite_capacity = 0;
     }
     g.export_status[0] = '\0';
     g.export_bytes = 0;
@@ -908,7 +889,6 @@ void skins_shutdown(void)
     skins_remix_preview_end();
     SHOW(rmgui_skin_cache_destroy)(sprite_cache);
     sprite_cache = NULL;
-    sprite_capacity = 0;
     for (i = 0; i < SK_GLOBAL_COUNT - 1; ++i)
         rmgui_fb_free(&global_sheets[i]);
     memset(global_contexts, 0, sizeof global_contexts);

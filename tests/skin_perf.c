@@ -95,14 +95,14 @@ void __wrap_rmgui_skin_cache_clear(rmgui_skin_cache_t *cache)
     __real_rmgui_skin_cache_clear(cache);
 }
 int __real_rmgui__fill_sprite(rmgui_fb_t *, const rmgui_fb_t *, rmgui_rect_t,
-    const rmgui_nine_patch_t *, int, rmgui_color_t, const rmgui_color_t *,
+    unsigned, int, rmgui_color_t, const rmgui_color_t *,
     const rmgui_color_t *, int, int);
 int __wrap_rmgui__fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *sheet, rmgui_rect_t src,
-    const rmgui_nine_patch_t *patch, int scale, rmgui_color_t tint,
+    unsigned tile_axes, int scale, rmgui_color_t tint,
     const rmgui_color_t *low, const rmgui_color_t *middle, int ox, int oy)
 {
     ++expansions;
-    return __real_rmgui__fill_sprite(fb, sheet, src, patch, scale, tint, low, middle, ox, oy);
+    return __real_rmgui__fill_sprite(fb, sheet, src, tile_axes, scale, tint, low, middle, ox, oy);
 }
 static size_t layer_creations;
 int __real_rmgui_layer_alloc(rmgui_layer_t *, int, int, int);
@@ -259,7 +259,7 @@ static int growth(void)
     }
     printf("growth: bounded 16..96 MiB arena plus metadata; %d switches, one warm-up and two measured cycles, all palettes/pages/%d skins PASS\n",
         3 * switches, skin_count);
-    printf("growth: cache allocation=%zu bytes (sheet-sized arena plus fixed metadata)\n",
+    printf("growth: cache allocation=%zu bytes (source-sized arena plus fixed metadata)\n",
         cache_allocation);
     return 0;
 }
@@ -610,12 +610,23 @@ static int differential(void)
             if (skin != 0)
                 require(rmgui_showcase_select_scheme(skin == 1 ? "aqua" : "aero"));
             require(rmgui_showcase_select_page(23));
-            damage_copy = malloc((size_t)1180 * 760u * 4u * (size_t)scale * (size_t)scale / 10000u);
+            damage_copy = malloc((size_t)2400 * 1560u * 4u);
             if (damage_copy == NULL) exit(1);
             differential_frame("initial");
             rmgui_showcase_pointer_leave();
             (void)rmgui_showcase_advance(2000);
             differential_frame("settle");
+            for (int page = 6; page <= 23; page += 17) {
+                require(rmgui_showcase_select_page(page));
+                differential_frame("resize page");
+                for (int resize = 0; resize < 18; ++resize) {
+                    int step = resize < 9 ? resize : 17 - resize;
+                    int width = (1180 - 7 * step) * scale / 100;
+                    int height = (760 - 3 * (step % 5)) * scale / 100;
+                    require(rmgui_showcase_resize(width, height, scale));
+                    differential_frame(resize < 9 ? "sheet shrink sequence" : "sheet grow sequence");
+                }
+            }
             for (int i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
                 const char *line = rmgui_showcase_hotspot_line(i);
                 const char *center = strstr(line, " center=");
@@ -724,12 +735,32 @@ static int wallpaper_differential(void)
                     source.pixels[pixel * 4u + 2u] = (uint8_t)(pixel * 47u);
                     source.pixels[pixel * 4u + 3u] = alpha ? (uint8_t)pixel : 255;
                 }
-                desktop_wallpaper_scale(&actual, &source);
+                desktop_wallpaper_scale(&actual, &source, bounds, bounds);
                 rmgui_fb_blit_filtered(&reference, &source,
                     (rmgui_rect_t){0, 0, source.width, source.height}, bounds, bounds);
                 taskbar_expect(memcmp(actual.pixels, reference.pixels,
                     (size_t)bounds.w * (size_t)bounds.h * 4u) == 0,
                     "wallpaper sampling differs from framebuffer oracle");
+                for (int resize = 0; resize < 12; ++resize) {
+                    int step = resize < 6 ? resize : 11 - resize;
+                    rmgui_rect_t resized = {0, 0, bounds.w - step % bounds.w,
+                        bounds.h - step % bounds.h};
+                    resized.x = (bounds.w - resized.w) / 2;
+                    resized.y = (bounds.h - resized.h) / 2;
+                    int half = resized.w / 2;
+                    rmgui_rect_t left = {resized.x, resized.y, half, resized.h};
+                    rmgui_rect_t right = {resized.x + half, resized.y, resized.w - half, resized.h};
+                    size_t bytes = (size_t)bounds.w * (size_t)bounds.h * 4u;
+                    memset(actual.pixels, 57, bytes);
+                    memset(reference.pixels, 57, bytes);
+                    desktop_wallpaper_scale(&actual, &source, resized, left);
+                    desktop_wallpaper_scale(&actual, &source, resized, right);
+                    rmgui_fb_blit_filtered(&reference, &source,
+                        (rmgui_rect_t){0, 0, source.width, source.height}, resized, resized);
+                    taskbar_expect(memcmp(actual.pixels, reference.pixels, bytes) == 0,
+                        "clipped wallpaper resize differs from full filtered repaint");
+                    ++comparisons;
+                }
                 rmgui_fb_free(&source); rmgui_fb_free(&actual); rmgui_fb_free(&reference);
                 ++comparisons;
             }

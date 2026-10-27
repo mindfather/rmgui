@@ -973,8 +973,6 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
             note_diagnostic("");
         return 0;
     }
-    if (g.assets.set.count != 0 && skins_cache_prepare(w, h) != 0)
-        return -1;
     {
         size_t bytes = (size_t)w * (size_t)h * RMGUI_FB_BYTES_PER_PIXEL;
         if (bytes > g.fb_capacity) {
