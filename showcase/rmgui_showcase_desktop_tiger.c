@@ -302,9 +302,12 @@ static void paint_focus(rmgui_target_t *target, int prepare, const desktop_shell
     rmgui_rect_t r;
     if (!tiger.keyboard_focus || !h || h->window_id != window ||
         (h->kind != DESKTOP_HIT_CONTENT_ITEM && h->kind != DESKTOP_HIT_SOURCE_ROW)) return;
-    r = rmgui_rect_intersect(inset_rect(h->rect, px(f, 1)), clip);
-    if (r.w > 0 && r.h > 0)
-        showcase_rmgui_draw_rect(target, prepare, r, f->skin->palette.focus);
+    r = inset_rect(h->rect, px(f, 1));
+    if (r.w <= 0 || r.h <= 0) return;
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y, r.w, 1}, clip, f->skin->palette.focus);
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y + r.h - 1, r.w, 1}, clip, f->skin->palette.focus);
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y + 1, 1, r.h - 2}, clip, f->skin->palette.focus);
+    fill(target, prepare, (rmgui_rect_t){r.x + r.w - 1, r.y + 1, 1, r.h - 2}, clip, f->skin->palette.focus);
 }
 
 static int front_window(const desktop_shell_frame_t *f, int x, int y)
@@ -344,6 +347,49 @@ static rmgui_style_states_t hit_states(const desktop_shell_frame_t *f,
         states |= tiger.pressed == h->id ? GP : GH;
     return states;
 }
+rmgui_style_states_t desktop_tiger_hit_state(const desktop_shell_frame_t *f,
+                                            const desktop_shell_hit_t *h)
+{
+    rmgui_style_states_t states = hit_states(f, h, 0);
+    if (tiger.keyboard_focus && tiger.focus == h->id) states |= 1u << 16;
+    if (f->focus_item == h->id) states |= 1u << 24;
+    if (h->kind == DESKTOP_HIT_DOCK && h->item >= 0 && h->item < DOCK_ITEMS &&
+        dock_windows[h->item] >= 0)
+        states |= (unsigned)f->windows[dock_windows[h->item]].state << 20;
+    if (h->kind == DESKTOP_HIT_SOURCE_ROW &&
+        (!f->pointer_inside || front_window(f, f->pointer_x, f->pointer_y) != h->window_id))
+        states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_HOVER;
+    if (h->window_id >= 0 && h->item >= CONTROL_SCROLL && h->item <= CONTROL_SCROLL + 2) {
+        const rmgui_scroll_t *scroll = h->window_id == 4 ? &tiger.track :
+            h->item == CONTROL_SCROLL + 2 ? &tiger.sources : &tiger.files;
+        const rmgui_scroll_bar_t *bar = h->item == CONTROL_SCROLL + 1 ?
+            &scroll->horizontal : &scroll->vertical;
+        states |= (unsigned)bar->hover << 8 | (unsigned)bar->pressed << 12;
+    }
+    return states;
+}
+
+uint64_t desktop_tiger_client_key(int id)
+{
+    uint64_t key = 14695981039346656037ull;
+#define CLIENT_KEY(value) key = (key ^ (uint64_t)(value)) * 1099511628211ull
+    if (id == 0) {
+        CLIENT_KEY(tiger.source); CLIENT_KEY(tiger.list); CLIENT_KEY(tiger.selected);
+        CLIENT_KEY(tiger.files.offset_x); CLIENT_KEY(tiger.files.offset_y);
+        CLIENT_KEY(tiger.sources.offset_y);
+        for (size_t i = 0; i < sizeof tiger.search; ++i) { CLIENT_KEY((unsigned char)tiger.search[i]); }
+    } else if (id == 4) {
+        CLIENT_KEY(tiger.tab); CLIENT_KEY(tiger.popup); CLIENT_KEY(tiger.instrument);
+        CLIENT_KEY(tiger.category); CLIENT_KEY(tiger.checks); CLIENT_KEY(tiger.radio);
+        CLIENT_KEY(tiger.popup_choice); CLIENT_KEY(tiger.slider.value);
+        CLIENT_KEY(tiger.track.offset_y);
+    } else if (id == 2) {
+        CLIENT_KEY(tiger.reports);
+    }
+#undef CLIENT_KEY
+    return key;
+}
+
 
 static rmgui_rect_t dock_rect(const desktop_shell_frame_t *f, uint32_t progress)
 {
@@ -966,6 +1012,23 @@ static void paint_toolbar(rmgui_target_t *target, int prepare, const desktop_she
     }
 }
 
+void desktop_tiger_paint_window_frame(rmgui_target_t *target, int prepare,
+    const desktop_shell_frame_t *f, const desktop_shell_layout_t *l, int id, rmgui_rect_t clip)
+{
+    const desktop_shell_hit_t *h;
+    rmgui_style_resolved_t rs;
+    const desktop_shell_window_t *w = &f->windows[id];
+    if (id != 0) return;
+    h = find_hit(l, hit_id(0, CONTROL_COLLAPSE));
+    if (h && resolve(RMGUI_STYLE_CLASS_BUTTON, hit_states(f, h, 0), &rs) == 0)
+        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, h->rect, clip, "");
+    {
+        rmgui_rect_t proxy = w->chrome.title_label;
+        icon(target, prepare, f, DESKTOP_ICON_FINDER, DESKTOP_ICON_SIZE_16,
+            proxy.x - px(f, 20), proxy.y + (proxy.h - px(f, 16)) / 2, clip);
+    }
+}
+
 static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shell_frame_t *f,
                           const desktop_shell_layout_t *l, rmgui_rect_t clip)
 {
@@ -981,14 +1044,6 @@ static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shel
     band(target, prepare, f, w, l->status[0], RMGUI_SKIN_PART_STATUS, clip);
     fill(target, prepare, c, clip, f->skin->palette.background);
     paint_toolbar(target, prepare, f, l, clip);
-    h = find_hit(l, hit_id(0, CONTROL_COLLAPSE));
-    if (h && resolve(RMGUI_STYLE_CLASS_BUTTON, hit_states(f, h, 0), &rs) == 0)
-        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, h->rect, clip, "");
-    {
-        rmgui_rect_t proxy = w->chrome.title_label;
-        icon(target, prepare, f, DESKTOP_ICON_FINDER, DESKTOP_ICON_SIZE_16,
-            proxy.x - px(f, 20), proxy.y + (proxy.h - px(f, 16)) / 2, clip);
-    }
     for (i = 0; i < TIGER_SOURCES; ++i) {
         rmgui_rect_t label;
         h = find_hit(l, hit_id(0, CONTROL_SOURCE + i));

@@ -937,6 +937,20 @@ static uint32_t arranged_now;
 /* The live field's glyph motion the last paint read: the TEXT_FIELD page's
  * clock moves it, and only the live field paints it. */
 static rmgui_field_glyphs_t glyphs_was;
+static uint32_t input_key_was, input_key_now;
+static int focus_node_was = -1;
+
+static uint32_t input_paint_key(void)
+{
+    shown_line_t line;
+    uint32_t key = 2166136261u;
+    memset(&line, 0, sizeof line);
+    format_input_line(&line);
+    for (size_t i = 0; line.text[i] != '\0'; ++i)
+        key = (key ^ (unsigned char)line.text[i]) * 16777619u;
+    return key;
+}
+
 
 static void live_keys(unsigned char *out)
 {
@@ -1005,6 +1019,10 @@ static int rect_empty_of(rmgui_rect_t r)
 }
 
 static rmgui_rect_t requested_damage;
+enum { DAMAGE_REGIONS = 64 };
+static rmgui_rect_t damage_regions[DAMAGE_REGIONS];
+static size_t damage_region_count;
+
 
 static rmgui_rect_t join(rmgui_rect_t a, rmgui_rect_t b)
 {
@@ -1022,11 +1040,33 @@ static rmgui_rect_t join(rmgui_rect_t a, rmgui_rect_t b)
     a.h = bottom - a.y;
     return a;
 }
+static void damage_region_add(rmgui_rect_t rect)
+{
+    for (size_t i = 0; i < damage_region_count;) {
+        if (rect_empty_of(rmgui_rect_intersect(rect, damage_regions[i]))) {
+            ++i;
+            continue;
+        }
+        rect = join(rect, damage_regions[i]);
+        damage_regions[i] = damage_regions[--damage_region_count];
+        i = 0;
+    }
+    if (damage_region_count == DAMAGE_REGIONS) {
+        for (size_t i = 0; i < damage_region_count; ++i)
+            rect = join(rect, damage_regions[i]);
+        damage_region_count = 0;
+    }
+    damage_regions[damage_region_count++] = rect;
+}
+
 
 void damage_rect(rmgui_rect_t rect)
 {
     rmgui_rect_t sheet = {0, 0, g.fb.width, g.fb.height};
-    requested_damage = join(requested_damage, rmgui_rect_intersect(rect, sheet));
+    rect = rmgui_rect_intersect(rect, sheet);
+    if (rect_empty_of(rect)) return;
+    requested_damage = join(requested_damage, rect);
+    damage_region_add(rect);
 }
 
 /* The sheet pixels node `index` paints: its rect inside its clip. */
@@ -1045,8 +1085,8 @@ static void join_live_set(const rmgui_layout_snapshot_t *s, rmgui_rect_t *damage
         *damage = join(*damage, painted_rect(s, g.specimen_nodes[g.live_specimen]));
     for (i = 0; i < s->node_count; ++i) {
         role_kind_t role = g.roles[i].role;
-        if (role == ROLE_STATE_LABEL || role == ROLE_EMIT || role == ROLE_EXHIBIT ||
-            role == ROLE_STATUS)
+        if (role == ROLE_STATE_LABEL || role == ROLE_EMIT ||
+            (role == ROLE_EXHIBIT && !desktop_clip_safe(i)) || role == ROLE_STATUS)
             *damage = join(*damage, painted_rect(s, i));
     }
 }
@@ -1104,6 +1144,7 @@ static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
 
     live_keys(live_now);
     full_keys(full_now);
+    input_key_now = input_paint_key();
     arranged_now = arranged_key(s);
     for (i = 0; i < s->node_count; ++i)
         text_now[i] = g.roles[i].role == ROLE_TEXT ? text_key(i) : 0u;
@@ -1113,7 +1154,24 @@ static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
     if (memcmp(live_now, live_was, sizeof live_now) != 0) {
         if (s->overlay_count > 0)
             return 1;
-        join_live_set(s, &damage);
+        if (desktop_is_taskbar() && focused_node() != focus_node_was) {
+            int focus_nodes[2] = {focus_node_was, focused_node()};
+            for (size_t n = 0; n < 2; ++n)
+                if (focus_nodes[n] >= 0 && (size_t)focus_nodes[n] < s->node_count &&
+                    !desktop_clip_safe((size_t)focus_nodes[n])) {
+                    rmgui_rect_t rect = painted_rect(s, (size_t)focus_nodes[n]);
+                    damage_rect(rect);
+                    damage = join(damage, rect);
+                }
+        }
+        if (!desktop_is_taskbar())
+            join_live_set(s, &damage);
+        else if (input_key_now != input_key_was)
+            for (i = 0; i < s->node_count; ++i)
+                if (g.roles[i].role == ROLE_STATUS) {
+                    damage_rect(painted_rect(s, i));
+                    damage = join(damage, painted_rect(s, i));
+                }
     }
     /* The live field's glyph motion and caret paint in the field and in the
      * page's readout of it. */
@@ -1129,6 +1187,28 @@ static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
     for (i = 0; i < s->node_count; ++i)
         if (text_now[i] != g.text_keys[i])
             return 1;
+    if (desktop_is_taskbar() && !glyphs && !caret && damage_region_count > 0) {
+        rmgui_rect_t grown[DAMAGE_REGIONS];
+        size_t count = damage_region_count;
+        for (size_t region = 0; region < count; ++region) {
+            rmgui_rect_t rect = damage_regions[region];
+            do {
+                before = rect;
+                (void)grow_uncut(s, &rect);
+                if (anim_damage_ahead(&rect) < 0) return 1;
+            } while (!rect_inside(rect, before) && !rect_empty_of(rect));
+            grown[region] = rmgui_rect_intersect(rect, sheet);
+        }
+        damage_region_count = 0;
+        damage = (rmgui_rect_t){0, 0, 0, 0};
+        for (size_t region = 0; region < count; ++region) {
+            if (rect_empty_of(grown[region])) continue;
+            damage_region_add(grown[region]);
+            damage = join(damage, grown[region]);
+        }
+        *out = damage;
+        return 0;
+    }
     do {
         before = damage;
         (void)grow_uncut(s, &damage);
@@ -1144,13 +1224,16 @@ static void damage_settle(const rmgui_layout_snapshot_t *s)
 {
     memcpy(live_was, live_now, sizeof live_was);
     memcpy(full_was, full_now, sizeof full_was);
+    input_key_was = input_key_now;
     memcpy(&glyphs_was, &g.field_glyphs, sizeof glyphs_was);
     memcpy(g.text_keys, text_now, s->node_count * sizeof text_now[0]);
+    focus_node_was = focused_node();
     g.arranged_key = arranged_now;
     g.painted_caret = caret_is_visible();
     g.painted = 1;
     g.damage_full = 0;
     requested_damage = (rmgui_rect_t){0, 0, 0, 0};
+    damage_region_count = 0;
 }
 
 static rmgui_draw_stream_t *presenter_stream;
@@ -1229,7 +1312,11 @@ void paint_frame(const rmgui_style_snapshot_t *style)
     }
     if (!whole) {
         int taken;
-        paint_nodes(target, prepare, style, damage);
+        if (desktop_is_taskbar() && damage_region_count > 0)
+            for (size_t region = 0; region < damage_region_count; ++region)
+                paint_nodes(target, prepare, style, damage_regions[region]);
+        else
+            paint_nodes(target, prepare, style, damage);
         anim_frame_done();
         taken = anim_damage_take(&anim);
         whole = taken < 0 || (taken > 0 && !rect_inside(anim, damage)) ||

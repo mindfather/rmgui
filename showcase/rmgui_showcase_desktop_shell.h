@@ -144,10 +144,23 @@ void desktop_tiger_paint_window(rmgui_target_t *target, int prepare,
                                 const desktop_shell_frame_t *frame,
                                 const desktop_shell_layout_t *layout,
                                 int window_id, rmgui_rect_t clip);
+/* Paint Tiger's Finder proxy and collapse control outside its client. */
+void desktop_tiger_paint_window_frame(rmgui_target_t *target, int prepare,
+    const desktop_shell_frame_t *frame, const desktop_shell_layout_t *layout,
+    int window_id, rmgui_rect_t clip);
 void desktop_vista_paint_window(rmgui_target_t *target, int prepare,
                                 const desktop_shell_frame_t *frame,
                                 const desktop_shell_layout_t *layout,
                                 int window_id, rmgui_rect_t clip);
+/* Content keys exclude position, pointer hover, focus and capture. */
+uint64_t desktop_tiger_client_key(int window_id);
+uint64_t desktop_vista_client_key(int window_id);
+/* Current visual state for a hit, including pointer hover and local focus. */
+rmgui_style_states_t desktop_tiger_hit_state(const desktop_shell_frame_t *frame,
+                                            const desktop_shell_hit_t *hit);
+rmgui_style_states_t desktop_vista_hit_state(const desktop_shell_frame_t *frame,
+                                            const desktop_shell_hit_t *hit);
+
 /* Consume pointer/keyboard/text input against the exact painted layout.
  * Return 1 consumed, 0 unhandled, -1 invalid input. Initialize out to NONE
  * when no engine action is needed. At most one command per event; disabled

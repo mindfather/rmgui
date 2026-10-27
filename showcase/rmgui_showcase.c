@@ -750,6 +750,7 @@ int install_fonts(font_class_t interface,
                 g.ready = 0;
             return -1;
         }
+        desktop_clients_invalidate();
         g.frame_chrome_valid = 0;
         memset(&g.field_layout, 0, sizeof g.field_layout);
         memset(&g.value_layout, 0, sizeof g.value_layout);
@@ -1197,7 +1198,9 @@ int rmgui_showcase_repaint(void)
     if (!g.ready)
         return -1;
     previous = skins_cache_begin();
+    desktop_clients_uncached(1);
     paint_whole(&g.style);
+    desktop_clients_uncached(0);
     (void)SHOW(rmgui_skin_cache_scope)(previous);
     taskbar_mesh_frame_end();
     return 0;
@@ -1243,7 +1246,7 @@ unsigned rmgui_showcase_advance(uint32_t dt_ms)
     if ((dt_ms != 0 && !page_is_class(g.page) &&
          PAGES[g.page].hooks != &TASKBAR_PAGE) ||
         (step != NULL && moving != 0 &&
-         !desktop_period_active() &&
+         !desktop_period_active() && PAGES[g.page].hooks != &TASKBAR_PAGE &&
          !(page_is_class(g.page) && page_class(g.page) == RMGUI_STYLE_CLASS_TEXT_FIELD)))
         damage_full();
     return earlier_wake(earlier_wake(page_wake, anim_wake), caret_wake());
