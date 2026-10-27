@@ -170,6 +170,18 @@ void rmgui__native_field_program_draw(rmgui_native_t *, const rmgui__native_pass
 rmgui_replay_result_t rmgui__native_geometry_program_create(rmgui_native_t *);
 void rmgui__native_geometry_program_release(rmgui_native_t *);
 void rmgui__native_geometry_program_draw(rmgui_native_t *, const rmgui__native_run_t *, const rmgui__native_pass_t *);
+typedef struct {
+    const rmgui_draw_stream_t *source;
+    rmgui_draw_stream_t header;
+    uint64_t commands, payload, resources;
+} rmgui__native_stream_guard_t;
+typedef struct {
+    uint64_t commands, payload, resources, bindings;
+    rmgui_rect_t damage;
+    int width, height, transparent_initial;
+} rmgui__native_plan_key_t;
+
+
 /* Only core allocates this object's fixed arrays. Backend/families may keep
  * create-time handles in backend_state/family_state; core never interprets
  * them. Ownership must be released by backend before store/core destruction. */
@@ -184,8 +196,14 @@ struct rmgui_native {
     rmgui_rect_t damage;
     rmgui_native_stats_t stats, pending_stats;
     rmgui_replay_status_t status;
-    uint64_t stream_hash;
-    sg_buffer instance_buffer, vertex_buffer, index_buffer, parameter_buffer;
+    rmgui__native_stream_guard_t *stream_guards;
+    size_t stream_guard_count;
+    rmgui__native_plan_key_t plan_key;
+    rmgui__native_writer_t plan_writer;
+    rmgui_native_stats_t plan_stats;
+    int plan_valid, plan_reused, plan_instances_valid;
+    sg_buffer instance_buffer, instance_transient, instance_retained;
+    sg_buffer vertex_buffer, index_buffer, parameter_buffer;
     uint32_t bound_frame;
     int ready, bound_once;
     void *backend_state;

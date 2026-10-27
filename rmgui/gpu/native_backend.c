@@ -108,12 +108,21 @@ rmgui_replay_result_t rmgui__native_backend_upload(rmgui_native_t *g)
     if (vertex_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.vertices,vertex_bytes},.dst.buffer=g->vertex_buffer});
     if (index_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.indices,index_bytes},.dst.buffer=g->index_buffer});
     g->pending_stats.index_upload_bytes=index_bytes;
+    if (!g->plan_reused) g->plan_instances_valid=0;
+    g->instance_buffer=g->instance_transient;
     size_t bytes=g->writer.instance_count*sizeof *g->writer.instances;
+    if (g->plan_reused && g->plan_instances_valid) bytes=0;
     if (bytes) {
         sg_write_buffer_transient(&(sg_write_buffer_desc){
-            .src.data={g->writer.instances,bytes},.dst.buffer=g->instance_buffer});
+            .src.data={g->writer.instances,bytes},.dst.buffer=g->instance_transient});
+        if (g->plan_reused) {
+            sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+                .src.buffer=g->instance_transient,.dst.buffer=g->instance_retained,.size=bytes});
+            g->plan_instances_valid=1;
+        }
         g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
     }
+    if (g->plan_reused) g->instance_buffer=g->instance_retained;
     g->pending_stats.instance_upload_bytes=bytes;
     return rmgui__native_paint_program_upload(g);
 }
@@ -131,10 +140,14 @@ void rmgui__native_backend_draw(rmgui_native_t *g, const rmgui__native_pass_t *p
     sg_apply_scissor_rect(pass->region.x,pass->region.y,pass->region.w,pass->region.h,true);
     ++g->pending_stats.scissor_changes;
     int pipeline=-1;
+    rmgui__native_paint_draw_state_t paint={.blend=-1};
     for (size_t i=pass->first_run;i<pass->first_run+pass->run_count;++i) {
         const rmgui__native_run_t *run=&g->writer.runs[i];
+        if (run->key.program!=RMGUI_NATIVE_PROGRAM_PAINT) paint.blend=-1;
         if (run->key.program==RMGUI_NATIVE_PROGRAM_FIELD) { rmgui__native_field_program_draw(g,pass,run); pipeline=-1; continue; }
-        if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT) { rmgui__native_paint_program_draw(g,pass,run); pipeline=-1; continue; }
+        if (run->key.program==RMGUI_NATIVE_PROGRAM_PAINT) {
+            rmgui__native_paint_program_draw(g,pass,run,&paint); pipeline=-1; continue;
+        }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_GEOMETRY || run->key.program==RMGUI_NATIVE_PROGRAM_POLYGON) { rmgui__native_geometry_program_draw(g,run,pass); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_EFFECTS) { rmgui__native_effects_program_draw(g,pass,run); pipeline=-1; continue; }
         if (run->key.program==RMGUI_NATIVE_PROGRAM_BLUR) { rmgui__native_blur_program_draw_run(g,pass,run); pipeline=-1; continue; }

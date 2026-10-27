@@ -8,6 +8,10 @@ rmgui_replay_result_t rmgui__native_sprites_parameters(rmgui__native_context_t *
 rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *);
 void rmgui__native_paint_program_release(rmgui_native_t *);
 rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *);
+typedef struct {
+    float fragment[16];
+    int blend;
+} rmgui__native_paint_draw_state_t;
 void rmgui__native_paint_program_draw(rmgui_native_t *, const rmgui__native_pass_t *,
-    const rmgui__native_run_t *);
+    const rmgui__native_run_t *, rmgui__native_paint_draw_state_t *);
 #endif

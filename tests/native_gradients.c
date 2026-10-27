@@ -63,6 +63,7 @@ static void field_render(rmgui_native_t *native)
     size_t before_draws=traced_draws,before_passes=traced_passes;
     size_t pipelines=field_pipeline_creates;
     rmgui_native_stats_t before=rmgui_native_stats(native);
+    int retained=native->plan_instances_valid;
     field_guard(1);
     CHECK(rmgui_native_prepare(native,&field_record.stream,&frame)==RMGUI_REPLAY_OK);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
@@ -85,7 +86,7 @@ static void field_render(rmgui_native_t *native)
     CHECK((field_last_passes==1 || (field_allow_retained_pass && field_last_passes==2)) &&
         field_pipeline_creates==pipelines);
     CHECK(stats.draws-before.draws==traced_draws-before_draws);
-    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     for (int y=0;y<height;++y)
         memcpy(field_pixels+row*(size_t)y,field_readback+row*(size_t)(height-1-y),row);
@@ -216,7 +217,7 @@ static void field_batch_and_cache(rmgui_native_t *native)
         rmgui_native_stats_t stats=rmgui_native_stats(native);
         CHECK(stats.instances==20 && stats.runs==1);
         if (frame==0) cold=stats.staging_upload_bytes;
-        else CHECK(stats.staging_upload_bytes+4096==cold);
+        else CHECK(cold>4096 && stats.staging_upload_bytes==0);
         printf("PASS native-gradients cache frame=%d instances=%zu draws=%zu passes=1 staging=%zu\n",
             frame,stats.instances,stats.runs,stats.staging_upload_bytes);
     }
@@ -352,8 +353,7 @@ static void field_cache_lifecycle(const rmgui_native_desc_t *desc)
                 continue;
             }
             field_render(native);
-            if (repeat) CHECK(rmgui_native_stats(native).staging_upload_bytes==
-                4096+native->writer.parameter_count*sizeof(float[4]));
+            if (repeat) CHECK(rmgui_native_stats(native).staging_upload_bytes==0);
             for (size_t i=0;i<64*56;++i)
                 CHECK(!memcmp(field_pixels+i*4,&color,4));
         }

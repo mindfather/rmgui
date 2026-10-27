@@ -52,9 +52,10 @@ static void ng_render(rmgui_native_t *native, uint8_t *pixels, int standalone)
     size_t draws=traced_draws, pass_count=traced_passes;
     size_t pipelines=ng_pipeline_creates, writes=ng_buffer_writes;
     rmgui_native_stats_t before=rmgui_native_stats(native);
+    int retained=native->plan_instances_valid;
     ng_guard(1);
     CHECK(rmgui_native_prepare(native,&ng_record.stream,&frame)==RMGUI_REPLAY_OK);
-    size_t expected_writes=(size_t)(native->writer.instance_count!=0)+
+    size_t expected_writes=(size_t)(native->writer.instance_count!=0 && !(native->plan_reused && retained))+
         (size_t)(native->writer.vertex_count!=0)+(size_t)(native->writer.index_count!=0);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,
@@ -79,7 +80,7 @@ static void ng_render(rmgui_native_t *native, uint8_t *pixels, int standalone)
     CHECK(traced_passes-pass_count==1 && ng_pipeline_creates==pipelines);
     CHECK(ng_buffer_writes-writes==expected_writes);
     CHECK(stats.draws-before.draws==traced_draws-draws);
-    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     for (int y=0;y<height;++y)
         memcpy(pixels+row*(size_t)y,ng_readback+row*(size_t)(height-1-y),row);

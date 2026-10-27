@@ -1,10 +1,12 @@
 #include "native_internal.h"
 #include "native_effects.h"
+#include "mask.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 uint64_t rmgui__target_content_hash(const void *, size_t);
+uint64_t rmgui__target_pinned_hash(const void *, size_t);
 
 static int outside(void)
 {
@@ -118,6 +120,7 @@ static int capacities_valid(const rmgui_native_desc_t *d)
 {
     return bounded(d->storage.instances,sizeof(rmgui__native_instance_t)) &&
         bounded(d->storage.resources,sizeof(rmgui__gpu_slot_id)) &&
+        bounded(d->storage.resources+1,sizeof(rmgui__native_stream_guard_t)) &&
         bounded(d->vertices,sizeof(rmgui__native_vertex_t)) &&
         bounded(d->indices,sizeof(uint32_t)) && bounded(d->parameters,4*sizeof(float)) &&
         bounded(d->runs,sizeof(rmgui__native_run_t)) &&
@@ -146,16 +149,22 @@ static rmgui_replay_result_t allocate_arrays(rmgui_native_t *g)
     w->passes=calloc(w->pass_capacity,sizeof *w->passes);
     w->dependencies=calloc(w->dependency_capacity,sizeof *w->dependencies);
     g->resource_map=calloc(d->storage.resources,sizeof *g->resource_map);
+    g->stream_guards=calloc(d->storage.resources+1,sizeof *g->stream_guards);
     return w->instances && w->vertices && w->indices && w->parameters && w->runs &&
-        w->passes && w->dependencies && g->resource_map ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        w->passes && w->dependencies && g->resource_map && g->stream_guards ?
+        RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
 }
 
 static rmgui_replay_result_t create_buffers(rmgui_native_t *g)
 {
     const rmgui__native_writer_t *w=&g->writer;
-    g->instance_buffer=sg_make_buffer(&(sg_buffer_desc){
+    g->instance_retained=sg_make_buffer(&(sg_buffer_desc){
         .size=w->instance_capacity*sizeof *w->instances,
-        .usage={.vertex_buffer=true,.write_transient=true}});
+        .usage={.vertex_buffer=true,.copy_dst=true}});
+    g->instance_transient=sg_make_buffer(&(sg_buffer_desc){
+        .size=w->instance_capacity*sizeof *w->instances,
+        .usage={.vertex_buffer=true,.write_transient=true,.copy_src=true}});
+    g->instance_buffer=g->instance_transient;
     g->vertex_buffer=sg_make_buffer(&(sg_buffer_desc){
         .size=w->vertex_capacity*sizeof *w->vertices,
         .usage={.vertex_buffer=true,.write_transient=true}});
@@ -166,6 +175,7 @@ static rmgui_replay_result_t create_buffers(rmgui_native_t *g)
         .size=w->parameter_capacity*sizeof *w->parameters,
         .usage={.staging_buffer=true,.copy_src=true,.write_transient=true}});
     return sg_query_buffer_state(g->instance_buffer)==SG_RESOURCESTATE_VALID &&
+        sg_query_buffer_state(g->instance_retained)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->vertex_buffer)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->index_buffer)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->parameter_buffer)==SG_RESOURCESTATE_VALID ?
@@ -199,6 +209,9 @@ void rmgui_native_cancel(rmgui_native_t *g)
     rmgui__gpu_store_cancel(g->store);
     release_stream(g->stream,0);
     g->stream=NULL; g->ready=0; g->map_count=0;
+    if (g->stream_guard_count)
+        memset(g->stream_guards,0,g->stream_guard_count*sizeof *g->stream_guards);
+    g->stream_guard_count=0;
     reset_writer(&g->writer,0);
     rmgui__native_effects_frame_begin(g);
     memset(&g->pending_stats,0,sizeof g->pending_stats);
@@ -209,14 +222,15 @@ void rmgui_native_release(rmgui_native_t *g)
     if (!g || !outside()) return;
     rmgui_native_cancel(g);
     rmgui__native_backend_release(g);
-    if (g->instance_buffer.id) sg_destroy_buffer(g->instance_buffer);
+    if (g->instance_transient.id) sg_destroy_buffer(g->instance_transient);
+    if (g->instance_retained.id) sg_destroy_buffer(g->instance_retained);
     if (g->vertex_buffer.id) sg_destroy_buffer(g->vertex_buffer);
     if (g->index_buffer.id) sg_destroy_buffer(g->index_buffer);
     if (g->parameter_buffer.id) sg_destroy_buffer(g->parameter_buffer);
     rmgui__gpu_store_release(g->store);
     free(g->writer.instances); free(g->writer.vertices); free(g->writer.indices);
     free(g->writer.parameters); free(g->writer.runs); free(g->writer.passes);
-    free(g->writer.dependencies); free(g->resource_map); free(g);
+    free(g->writer.dependencies); free(g->resource_map); free(g->stream_guards); free(g);
 }
 
 static rmgui_replay_result_t validate_stream(const rmgui_draw_stream_t *s)
@@ -228,16 +242,47 @@ static rmgui_replay_result_t validate_stream(const rmgui_draw_stream_t *s)
     return RMGUI_REPLAY_OK;
 }
 
-static uint64_t stream_hash(const rmgui_draw_stream_t *s)
+static void guard_stream(rmgui_native_t *g, const rmgui_draw_stream_t *s)
 {
-    uint64_t h=rmgui__target_content_hash(s->commands,s->command_count*sizeof *s->commands);
-    h^=rmgui__target_content_hash(s->payload,s->payload_bytes);
-    h^=rmgui__target_content_hash(s->resources,s->resource_count*sizeof *s->resources);
-    h^=(uint64_t)(unsigned)s->width<<32 | (unsigned)s->height;
-    for (size_t i=0;i<s->resource_count;++i)
-        if (s->resources[i].kind==RMGUI_RESOURCE_SUBSTREAM)
-            h=(h^(stream_hash(s->resources[i].borrowed)))*UINT64_C(1099511628211);
-    return h;
+    rmgui__native_stream_guard_t *guard=&g->stream_guards[g->stream_guard_count++];
+    guard->source=s;
+    memcpy(&guard->header,s,sizeof *s);
+    guard->commands=rmgui__target_content_hash(s->commands,s->command_count*sizeof *s->commands);
+    guard->payload=rmgui__target_content_hash(s->payload,s->payload_bytes);
+    guard->resources=rmgui__target_content_hash(s->resources,s->resource_count*sizeof *s->resources);
+}
+
+static int resource_unchanged(const rmgui_draw_resource_t *r)
+{
+    const void *bytes=NULL;
+    if (r->kind==RMGUI_RESOURCE_PINNED_RGBA || r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) {
+        const rmgui_fb_t *fb=r->borrowed;
+        if (fb->width!=r->width || fb->height!=r->height ||
+            (uint64_t)(uintptr_t)fb->pixels!=r->identity) return 0;
+        if (r->kind==RMGUI_RESOURCE_PINNED_RGBA) bytes=fb->pixels;
+    } else if (r->kind==RMGUI_RESOURCE_PINNED_MASK) {
+        const rmgui_mask_t *mask=r->borrowed;
+        if (mask->width!=r->width || mask->height!=r->height ||
+            (uint64_t)(uintptr_t)mask->coverage!=r->identity) return 0;
+        bytes=mask->coverage;
+    }
+    return !bytes || rmgui__target_pinned_hash(bytes,r->bytes)==r->hash;
+}
+
+static int streams_unchanged(const rmgui_native_t *g)
+{
+    for (size_t i=0;i<g->stream_guard_count;++i) {
+        const rmgui__native_stream_guard_t *guard=&g->stream_guards[i];
+        const rmgui_draw_stream_t *s=guard->source;
+        if (memcmp(s,&guard->header,sizeof *s) ||
+            rmgui__target_content_hash(s->resources,s->resource_count*sizeof *s->resources)!=guard->resources)
+            return 0;
+        if (rmgui__target_content_hash(s->commands,s->command_count*sizeof *s->commands)!=guard->commands ||
+            rmgui__target_content_hash(s->payload,s->payload_bytes)!=guard->payload) return 0;
+        for (size_t j=0;j<s->resource_count;++j)
+            if (!resource_unchanged(&s->resources[j])) return 0;
+    }
+    return 1;
 }
 
 static rmgui_replay_result_t preflight(rmgui_native_t *g,
@@ -253,6 +298,7 @@ static rmgui_replay_result_t preflight(rmgui_native_t *g,
     size_t first=g->map_count;
     g->map_count+=s->resource_count;
     for (size_t i=0;i<s->resource_count;++i) g->resource_map[first+i]=RMGUI_GPU_SLOT_INVALID;
+    guard_stream(g,s);
     for (size_t i=0;i<s->command_count;++i) {
         const rmgui_draw_command_t *command=&s->commands[i];
         g->status.opcode=command->op; g->status.command_index=i;
@@ -381,8 +427,11 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     if (result==RMGUI_REPLAY_OK) result=preflight(g,stream,0,&next_scope);
     if (result==RMGUI_REPLAY_OK) result=rmgui__native_frame_prepare(g);
     finish_status(g,result);
-    if (result!=RMGUI_REPLAY_OK) { rmgui_native_cancel(g); return result; }
-    g->stream_hash=stream_hash(stream);
+    if (result!=RMGUI_REPLAY_OK) {
+        g->plan_valid=0;
+        rmgui_native_cancel(g);
+        return result;
+    }
     g->bound_frame=sg_query_stats().prev_frame.frame_index;
     g->ready=1;
     return RMGUI_REPLAY_OK;
@@ -414,7 +463,7 @@ static void resource_stats(rmgui_native_t *g)
     s->gpu_bytes[0]=store.atlas_bytes; s->gpu_bytes[1]+=store.image_bytes;
     s->gpu_bytes[2]=store.mask_bytes; s->gpu_bytes[5]=store.surface_bytes;
     s->gpu_bytes[7]+=store.staging_bytes+
-        g->desc.storage.instances*sizeof(rmgui__native_instance_t)+
+        2*g->desc.storage.instances*sizeof(rmgui__native_instance_t)+
         g->desc.vertices*sizeof(rmgui__native_vertex_t)+
         g->desc.indices*sizeof(uint32_t)+(g->desc.parameters*4+12)*sizeof(float);
     rmgui__native_effects_resource_stats(g);
@@ -429,10 +478,8 @@ rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
 {
     if (!g || !g->ready || !sg_isvalid() || sg_query_pass_state()!=SG_PASSSTATE_RENDER ||
         g->bound_frame!=sg_query_stats().prev_frame.frame_index) return RMGUI_REPLAY_STATE;
-    rmgui_replay_result_t result=validate_stream(g->stream);
-    if (result!=RMGUI_REPLAY_OK) return result;
-    if (stream_hash(g->stream)!=g->stream_hash) return RMGUI_REPLAY_CHANGED;
-    result=validate_bindings(g);
+    if (!streams_unchanged(g)) return RMGUI_REPLAY_CHANGED;
+    rmgui_replay_result_t result=validate_bindings(g);
     if (result!=RMGUI_REPLAY_OK) return result;
     rmgui__native_frame_consume(g);
     rmgui__gpu_store_commit(g->store);
@@ -441,6 +488,8 @@ rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
     g->pending_stats.submissions=g->stats.submissions+1;
     g->pending_stats.draws+=g->stats.draws;
     g->stats=g->pending_stats;
+    memset(g->stream_guards,0,g->stream_guard_count*sizeof *g->stream_guards);
+    g->stream_guard_count=0;
     release_stream(g->stream,0); g->stream=NULL; g->ready=0;
     g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
     return RMGUI_REPLAY_OK;

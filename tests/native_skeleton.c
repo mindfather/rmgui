@@ -3,6 +3,7 @@
 #include "gpu_replay.c"
 #undef main
 #include "native_internal.h"
+#include "native_image.h"
 
 _Static_assert(sizeof(rmgui__native_instance_t)==96,"native instance stride");
 _Static_assert(_Alignof(rmgui__native_instance_t)==_Alignof(float),"native instance alignment");
@@ -293,6 +294,130 @@ static void malformed_inputs(rmgui_native_t *native)
     result("native-invalid-layout-extent-and-sealed-mutation",1);
 }
 
+static void mutation_span(rmgui_native_t *native, void *bytes, size_t count)
+{
+    unsigned char *p=bytes;
+    for (size_t i=0;i<count;++i) for (unsigned bit=0;bit<8;++bit) {
+        p[i]^=(unsigned char)(1u<<bit);
+        CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_CHANGED);
+        p[i]^=(unsigned char)(1u<<bit);
+    }
+}
+
+static void sealed_guards(rmgui_native_t *native)
+{
+    skeleton_fixture(RMGUI_CMD_BLIT);
+    const unsigned char payload[17]={13,29,71};
+    rmgui_target_t target=rmgui_target_record(&native_record.stream,W,H);
+    CHECK(rmgui_target_payload(&target,payload,sizeof payload,1)!=SIZE_MAX);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    rmgui_native_prepare_desc_t frame={.width=W,.height=H};
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    size_t draws=traced_draws;
+    begin_output();
+    guard(1);
+    mutation_span(native,&native_record.stream,sizeof native_record.stream);
+    mutation_span(native,native_record.commands,native_record.stream.command_count*sizeof *native_record.commands);
+    mutation_span(native,native_record.stream.payload,native_record.stream.payload_bytes);
+    mutation_span(native,native_record.resources,native_record.stream.resource_count*sizeof *native_record.resources);
+    mutation_span(native,source_pixels,sizeof source_pixels);
+    ++source.width;
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_CHANGED);
+    --source.width;
+    CHECK(traced_draws==draws);
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    guard(0);
+    sg_end_pass(); sg_commit();
+    result("native-sealed-header-command-payload-resource-and-borrowed-bit-flips",1);
+}
+
+enum { PLAN_COMMANDS, PLAN_PAYLOAD, PLAN_RESOURCES, PLAN_BINDINGS, PLAN_DAMAGE,
+    PLAN_WIDTH, PLAN_HEIGHT, PLAN_TRANSPARENT, PLAN_COMPONENTS };
+static unsigned char plan_source_copy[sizeof source_pixels];
+
+/* One frame of the plan-key matrix; variant names the single changed input. */
+static int plan_frame(rmgui_native_t *native, unsigned component, int variant)
+{
+    int width=variant && component==PLAN_WIDTH ? W-1 : W;
+    int height=variant && component==PLAN_HEIGHT ? H-1 : H;
+    rmgui_target_t t=reset(&native_record,width,height);
+    rmgui_draw_point_t points[]={{12*65536,17*65536},{39*65536,10*65536},
+        {51*65536,34*65536},{23*65536,44*65536}};
+    if (variant && component==PLAN_PAYLOAD) points[2].x_q16+=65536;
+    rmgui_color_t ink=variant && component==PLAN_COMMANDS ? (rmgui_color_t){19,71,113,201} : color;
+    rmgui_draw_aa_polygon_to(&t,(rmgui_rect_t){0,0,W-2,H-2},points,4,ink,RMGUI_DRAW_MODE_OVER);
+    rmgui_fb_t copy={source.width,source.height,plan_source_copy};
+    if (component==PLAN_RESOURCES) rmgui_fb_blit_to(&t,variant ? &copy : &source,-2,11);
+    if (component==PLAN_BINDINGS) glyph(&t,0,14,16);
+    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+    rmgui_rect_t damage={1,2,W-3,H-4};
+    rmgui_native_prepare_desc_t frame={.width=width,.height=height,
+        .damage=component==PLAN_WIDTH || component==PLAN_HEIGHT ||
+            (variant && component==PLAN_DAMAGE) ? &damage : NULL,
+        .transparent_initial=variant && component==PLAN_TRANSPARENT};
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    int reused=native->plan_reused;
+    begin_output();
+    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    sg_end_pass(); sg_commit();
+    return reused;
+}
+
+/* Shift the committed placement of every resident glyph by dx atlas texels. */
+static void plan_move_glyphs(rmgui_native_t *native, int dx)
+{
+    for (size_t i=0;i<native->store->desc.glyphs;++i) if (native->store->glyphs[i].occupied) {
+        native->store->glyphs[i].x+=dx;
+        native->store->resident_glyphs[i].x+=dx;
+    }
+}
+
+static void plan_keys(rmgui_native_t *native)
+{
+    memcpy(plan_source_copy,source_pixels,sizeof plan_source_copy);
+    for (unsigned component=0;component<PLAN_COMPONENTS;++component) {
+        (void)plan_frame(native,component,0);
+        CHECK(plan_frame(native,component,0));
+        if (component==PLAN_BINDINGS) plan_move_glyphs(native,1);
+        CHECK(!plan_frame(native,component,component!=PLAN_BINDINGS));
+        if (component==PLAN_BINDINGS) plan_move_glyphs(native,-1);
+    }
+    for (unsigned frame=0;frame<4;++frame) {
+        skeleton_fixture(RMGUI_CMD_REPLACE);
+        native_record.commands[0].rect.x+=(int)(frame&1u);
+        CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
+        rmgui_native_prepare_desc_t desc={.width=W,.height=H};
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&desc)==RMGUI_REPLAY_OK);
+        if (frame) CHECK(!native->plan_reused);
+        CHECK(native->writer.instances[0].rect[0]==native_record.commands[0].rect.x);
+        begin_output();
+        CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+        sg_end_pass(); sg_commit();
+    }
+    result("native-plan-key-domains-and-unchanged-plan-reuse",1);
+}
+
+static void parameter_upload_keys(rmgui_native_t *native)
+{
+    rmgui_native_cancel(native);
+    native->plan_valid=0;
+    native->writer.run_count=1;
+    native->writer.instance_count=0;
+    memset(native->writer.parameters,0,2*sizeof *native->writer.parameters);
+    for (unsigned field=0;field<2;++field) for (unsigned frame=0;frame<6;++frame) {
+        native->writer.runs[0]=(rmgui__native_run_t){.key.program=field ?
+            RMGUI_NATIVE_PROGRAM_FIELD : RMGUI_NATIVE_PROGRAM_CHEAP};
+        native->writer.parameter_count=frame<3 || frame==5 ? 1 : 2;
+        native->writer.parameters[0][0]=frame<2 ? 13.0f : 29.0f;
+        memset(&native->pending_stats,0,sizeof native->pending_stats);
+        CHECK((field ? rmgui__native_field_program_upload(native) :
+            rmgui__native_paint_program_upload(native))==RMGUI_REPLAY_OK);
+        CHECK((native->pending_stats.staging_upload_bytes!=0)==(frame!=1 && frame!=4));
+        sg_commit();
+    }
+    result("native-paint-and-field-parameter-byte-and-length-keys",1);
+}
+
 static void independent_stores(rmgui_native_t *native)
 {
     rmgui_replay_prepare_desc_t frame={.width=W,.height=H};
@@ -391,7 +516,10 @@ int main(void)
     writer_boundaries(native);
     empty_lifecycle(native);
     malformed_inputs(native);
+    sealed_guards(native);
+    plan_keys(native);
     independent_stores(native);
+    parameter_upload_keys(native);
     rmgui_native_release(native);
     rmgui_native_release(NULL);
     rmgui_replay_release(replay);

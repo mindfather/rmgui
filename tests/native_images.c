@@ -312,6 +312,63 @@ static void image_multiple_filtered(rmgui_native_t *native)
     }
 }
 
+static void image_adjacent_sources(const rmgui_native_desc_t *base)
+{
+    rmgui_replay_pool_t pools[]={{32,32,2},{64,16,2}};
+    rmgui_native_desc_t desc=*base;
+    desc.storage.image_pools=pools; desc.storage.image_pool_count=2;
+    rmgui_native_t *native=NULL;
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    uint8_t pixels[2][40*12*4];
+    rmgui_fb_t sources[]={{18,18,pixels[0]},{40,12,pixels[1]}};
+    const int origins[][2]={{3,4},{21,31}};
+    const rmgui_draw_point_t points[]={{40*65536,3*65536},{59*65536,6*65536},
+        {55*65536,22*65536},{33*65536,18*65536}};
+    const rmgui_color_t ink={31,88,201,255};
+    native_fixture *f=&image_fixture;
+    for (size_t i=0;i<2;++i)
+        for (int y=0;y<sources[i].height;++y) for (int x=0;x<sources[i].width;++x) {
+            uint8_t *p=pixels[i]+4*(y*sources[i].width+x);
+            p[0]=(uint8_t)(i ? 23+9*y : 200-5*x);
+            p[1]=(uint8_t)(i ? 140+8*x : 30+6*y);
+            p[2]=(uint8_t)(i ? 77 : 90+3*x);
+            p[3]=255;
+        }
+    for (int between=0;between<2;++between) {
+        memset(f,0,sizeof *f); f->scale=1; f->op=NATIVE_BLIT;
+        f->reference=(native_image){f->rgba,64,56,64*4};
+        rmgui_fb_t cpu={64,56,f->rgba};
+        rmgui_target_t targets[]={rmgui_target_cpu(&cpu),record_begin(&image_record,64,56)};
+        for (size_t t=0;t<2;++t) {
+            rmgui_fb_blit_to(&targets[t],&sources[0],origins[0][0],origins[0][1]);
+            if (between) rmgui_draw_aa_polygon_to(&targets[t],(rmgui_rect_t){0,0,64,56},
+                points,4,ink,RMGUI_DRAW_MODE_OVER);
+            rmgui_fb_blit_to(&targets[t],&sources[1],origins[1][0],origins[1][1]);
+        }
+        CHECK(rmgui_target_finish(&image_record.stream)==RMGUI_TARGET_OK);
+        CHECK(image_record.stream.command_count==(size_t)(2+between));
+        image_render(native,-1);
+        rmgui_native_stats_t stats=rmgui_native_stats(native);
+        const rmgui__native_run_t *runs=native->writer.runs;
+        size_t last=(size_t)(1+between);
+        CHECK(stats.runs==last+1);
+        CHECK(runs[0].key.program==RMGUI_NATIVE_PROGRAM_PAINT &&
+            runs[last].key.program==RMGUI_NATIVE_PROGRAM_PAINT &&
+            runs[0].key.blend==runs[last].key.blend);
+        if (between) CHECK(runs[1].key.program!=RMGUI_NATIVE_PROGRAM_PAINT);
+        native_image candidate={image_pixels,64,56,64*4};
+        for (size_t i=0;i<2;++i) {
+            native_roi meta={.roi={origins[i][0],origins[i][1],sources[i].width,sources[i].height}};
+            native_report report;
+            int good=native_compare(NATIVE_BLIT,f->reference,candidate,&meta,&report);
+            if (!good) { native_report_print(stderr,NATIVE_BLIT,&report); fputc('\n',stderr); ++image_failures; }
+            printf("%s native-images adjacent-sources between=%d source=%zu max=%.9g mae=%.9g pipelines=%zu\n",
+                good ? "PASS" : "FAIL",between,i,report.interior_max,report.interior_mae,stats.pipeline_changes);
+        }
+    }
+    rmgui_native_release(native);
+}
+
 static void image_child_composite(rmgui_native_t *native)
 {
     native_fixture *f=&image_fixture;
@@ -364,6 +421,7 @@ int main(void)
     image_multiple_filtered(native);
     image_matrix(native); image_controls(native); image_skins(native); image_custom(native); image_child_composite(native);
     rmgui_native_release(native);
+    image_adjacent_sources(&desc);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-images software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",
         image_failures ? "FAIL" : "PASS",image_frames,image_instances,image_draws,image_frames,image_failures);

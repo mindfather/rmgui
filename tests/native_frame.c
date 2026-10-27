@@ -56,8 +56,10 @@ static void nf_render(rmgui_native_t *native, uint8_t *pixels, int standalone,
     size_t draws=traced_draws,passes_before=traced_passes;
     size_t pipelines=nf_pipeline_creates,writes=nf_buffer_writes;
     rmgui_native_stats_t before=rmgui_native_stats(native);
+    int retained=native->plan_instances_valid;
     nf_guard(1);
     CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    if (wrong_blend) native->plan_valid=0;
     if (wrong_blend)
         for (size_t i=0;i<native->writer.run_count;++i)
             native->writer.runs[i].key.blend=wrong_blend==2 ?
@@ -80,9 +82,9 @@ static void nf_render(rmgui_native_t *native, uint8_t *pixels, int standalone,
     rmgui_native_stats_t stats=rmgui_native_stats(native);
     CHECK(traced_passes-passes_before==1);
     CHECK(nf_pipeline_creates==pipelines);
-    CHECK(nf_buffer_writes-writes==(stats.instances ? 1u : 0u));
+    CHECK(nf_buffer_writes-writes==(stats.instance_upload_bytes ? 1u : 0u));
     CHECK(stats.draws-before.draws==traced_draws-draws);
-    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     CHECK(stats.scissor_changes==(stats.instances ? 1u : 0u));
     for (int y=0;y<height;++y)
@@ -542,7 +544,7 @@ int main(void)
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
-    CHECK(nf_pipeline_creates==24);
+    CHECK(nf_pipeline_creates==25);
     nf_matrix(native); nf_controls(native); nf_widget_scene(native); nf_transactions(native);
     nf_batch_contract(native); nf_late_refusal(native);
     nf_blend_variants(native);

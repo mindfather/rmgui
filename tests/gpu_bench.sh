@@ -61,6 +61,9 @@
 # RMGUI_BENCH_FRAMES (default 30) timed frames after RMGUI_BENCH_WARMUP
 # (default 5) per measurement. A software renderer prints
 # HARDWARE_EVIDENCE=no and fails unless RMGUI_BENCH_ALLOW_SOFTWARE=1.
+# RMGUI_BENCH_CHANGED_FRAMES=1 appends a two-pixel cursor alternating positions
+# to every native frame; verification applies the same cursor to the CPU oracle.
+# Only this opt-in diagnostic adds changed_frames:true to bench.json.
 #
 # bench.json (times in ms; every timing is {n,median_ms,p95_ms,min_ms,max_ms,
 # mean_ms} or null; checks are {status PASS|FAIL|MEASURED_ONLY, max_rgba,

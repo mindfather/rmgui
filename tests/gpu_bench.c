@@ -1592,6 +1592,13 @@ static int native_corrupt_rect_sources(rmgui_draw_stream_t *stream, unsigned dep
     return rmgui_target_finish(stream) == RMGUI_TARGET_OK;
 }
 
+static int changed_frames, changed_frame_phase;
+
+static rmgui_rect_t changed_frame_rect(const bench_scene_t *s)
+{
+    return (rmgui_rect_t){s->width-8+2*changed_frame_phase,s->height-8,2,2};
+}
+
 static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     rmgui_native_t *native, int verify, size_t *corrupted,
     frame_times_t *t, rmgui_native_stats_t *c)
@@ -1608,6 +1615,12 @@ static rmgui_replay_result_t native_frame(const bench_scene_t *s, gpu_t *gpu,
     if (!stream) {
         if (!corrupted) run->stage = "record";
         return RMGUI_REPLAY_REFUSED;
+    }
+    if (changed_frames) {
+        stream->phase=0;
+        rmgui_target_t target=rmgui_target_record(stream,s->width,s->height);
+        rmgui_draw_fill_rect_to(&target,changed_frame_rect(s),(rmgui_color_t){251,37,173,255});
+        FATAL(rmgui_target_finish(stream)==RMGUI_TARGET_OK);
     }
     double t1 = now_ms();
     if (corrupted) {
@@ -1973,12 +1986,18 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
         if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
         return;
     }
-    for (int i = 0; r == RMGUI_REPLAY_OK && i < warmup + frames + 2; ++i) {
-        int verify = i == warmup + frames + 1;
+    for (int i = 0; r == RMGUI_REPLAY_OK && i < warmup + frames + 2 + changed_frames; ++i) {
+        changed_frame_phase=i&1;
+        int verify = i >= warmup + frames + 1;
         if (verify) {
             mesh_step(s);
             const rmgui_fb_t *fb = cpu_paint(s);
             memcpy(reference_pixels, fb->pixels, (size_t)s->width * s->height * 4);
+            if (changed_frames) {
+                rmgui_fb_t changed={s->width,s->height,reference_pixels};
+                rmgui_target_t target=rmgui_target_cpu(&changed);
+                rmgui_draw_fill_rect_to(&target,changed_frame_rect(s),(rmgui_color_t){251,37,173,255});
+            }
             if (mesh_scene(s)) mesh_oracle(s);
         }
         frame_times_t t = {0};
@@ -2005,6 +2024,7 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
                 (native_image){reference_pixels, s->width, s->height, stride},
                 (native_image){readback_scratch, s->width, s->height, stride}, &run->check);
             run->checked = 1;
+            if (changed_frames && !run->check.pass) break;
             continue;
         }
         if (i <= warmup) continue;
@@ -2047,6 +2067,10 @@ static void measure_native(const bench_scene_t *s, int frames, int warmup)
     rmgui_native_release(native);
     gpu_close(&gpu);
     if (mesh_scene(s)) rmgui_showcase_mesh_presenter(0);
+    if (changed_frames) {
+        const rmgui_fb_t *fb=cpu_paint(s);
+        memcpy(reference_pixels,fb->pixels,(size_t)s->width*s->height*4);
+    }
 }
 
 /* Size create capacities from a probe recording. 0, or nonzero with status set. */
@@ -3368,6 +3392,8 @@ int main(int argc, char **argv)
     }
     FATAL(native_bench_self_check());
     if (argc == 5) scene_filter = argv[4];
+    const char *changed=getenv("RMGUI_BENCH_CHANGED_FRAMES");
+    changed_frames=changed && !strcmp(changed,"1");
     const char *batch_timers = getenv("RMGUI_BENCH_GPU_BATCH_TIMERS");
     batch_timer_enabled = batch_timers && !strcmp(batch_timers, "1");
     int frames = atoi(argv[2]), warmup = atoi(argv[3]);
@@ -3395,6 +3421,7 @@ int main(int argc, char **argv)
         "\"gpu_timer\":\"%s\",\"renderer\":", frames, warmup,
         timer_available ? "GL_TIME_ELAPSED_EXT bracketing all GL work of the frame" : "unavailable");
     json_string(gl_renderer);
+    if (changed_frames) fputs(",\"changed_frames\":true",json);
     fputs(",\"scenes\":[", json);
 
     size_t font_bytes;

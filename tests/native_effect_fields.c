@@ -68,6 +68,7 @@ static void ef_render(rmgui_native_t *native,uint8_t *pixels,int standalone)
         .damage=ef_fixture.variant==2 ? &damage : NULL,.transparent_initial=standalone || !ef_fixture.opaque};
     size_t draws=traced_draws,passes=traced_passes,pipelines=ef_pipeline_creates;
     rmgui_native_stats_t before=rmgui_native_stats(native);
+    int retained=native->plan_instances_valid;
     ef_guard(1);
     CHECK(rmgui_native_prepare(native,&ef_record.stream,&frame)==RMGUI_REPLAY_OK);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
@@ -88,7 +89,7 @@ static void ef_render(rmgui_native_t *native,uint8_t *pixels,int standalone)
     rmgui_native_stats_t stats=rmgui_native_stats(native);
     CHECK(traced_passes-passes==1 && ef_pipeline_creates==pipelines);
     CHECK(stats.draws-before.draws==traced_draws-draws);
-    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     CHECK(stats.root_copies==0 && stats.readbacks==0);
     for (int y=0;y<height;++y)

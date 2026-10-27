@@ -160,6 +160,8 @@ typedef struct {
     sg_view parameter_view;
     paint_source *sources;
     unsigned char *bytes;
+    float (*parameter_shadow)[4];
+    size_t parameter_count;
     size_t bytes_capacity,image_bytes,geometry_bytes;
     int parameter_width;
 } paint_program;
@@ -188,7 +190,8 @@ rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     if (!b) return RMGUI_REPLAY_BACKEND;
     g->family_state[1]=b;
     b->sources=calloc(g->store->mask_first ? g->store->mask_first : 1,sizeof *b->sources);
-    if (!b->sources) return RMGUI_REPLAY_BACKEND;
+    b->parameter_shadow=calloc(g->writer.parameter_capacity,sizeof *b->parameter_shadow);
+    if (!b->sources || !b->parameter_shadow) return RMGUI_REPLAY_BACKEND;
     const sg_shader_desc *d=rmgui_native410_paint_shader_desc(sg_query_backend());
     if (!d) return RMGUI_REPLAY_BACKEND;
     sg_shader_desc shader=*d;
@@ -265,7 +268,7 @@ void rmgui__native_paint_program_release(rmgui_native_t *g)
     if (b->corners.id) sg_destroy_buffer(b->corners);
     if (b->staging.id) sg_destroy_buffer(b->staging);
     if (b->shader.id) sg_destroy_shader(b->shader);
-    free(b->bytes); free(b->sources); free(b); g->family_state[1]=NULL;
+    free(b->parameter_shadow); free(b->bytes); free(b->sources); free(b); g->family_state[1]=NULL;
 }
 
 static uint16_t half(float x)
@@ -359,7 +362,8 @@ rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
 {
     paint_program *b=g->family_state[1];
     size_t count=g->writer.parameter_count;
-    if (count) {
+    if (count && (count!=b->parameter_count ||
+        memcmp(b->parameter_shadow,g->writer.parameters,count*16))) {
         sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.parameters,count*16},.dst.buffer=g->parameter_buffer});
         size_t width=(size_t)b->parameter_width,rows=count/width,rem=count%width;
         if (rows) sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
@@ -369,6 +373,8 @@ rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
             .src={.buffer=g->parameter_buffer,.offset=rows*width*16,.bytes_per_row=(int)rem*16,.bytes_per_slice=(int)rem*16},
             .dst={.image=b->parameters,.y=(int)rows},.size={.width=(int)rem,.height=1,.num_slices=1}});
         g->pending_stats.staging_upload_bytes+=count*16;
+        memcpy(b->parameter_shadow,g->writer.parameters,count*16);
+        b->parameter_count=count;
     }
     for (size_t i=0;i<g->writer.run_count;++i) {
         const rmgui__native_run_key_t *key=&g->writer.runs[i].key;
@@ -393,7 +399,7 @@ rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
 }
 
 void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,
-    const rmgui__native_run_t *run)
+    const rmgui__native_run_t *run,rmgui__native_paint_draw_state_t *state)
 {
     paint_program *b=g->family_state[1];
     rmgui__gpu_store_view_t source,mask,atlas;
@@ -410,13 +416,21 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
         (float)mask.allocated_width,(float)mask.allocated_height,(float)mask.width,(float)mask.height,
         (float)b->parameter_width,representation,source.v_up ? 1.0f : 0.0f,mask.v_up ? 1.0f : 0.0f,
         (float)atlas.allocated_width,(float)atlas.allocated_height,0,0};
-    sg_apply_pipeline(b->pipelines[run->key.blend]);
-    sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
-    sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
+    int changed=state->blend!=(int)run->key.blend;
+    if (changed) {
+        sg_apply_pipeline(b->pipelines[run->key.blend]);
+        sg_apply_uniforms(0,&(sg_range){vertex,sizeof vertex});
+        ++g->pending_stats.pipeline_changes;
+    }
+    if (changed || memcmp(state->fragment,fragment,sizeof fragment)) {
+        sg_apply_uniforms(1,&(sg_range){fragment,sizeof fragment});
+        memcpy(state->fragment,fragment,sizeof fragment);
+    }
+    state->blend=(int)run->key.blend;
     sg_bindings bindings={.vertex_buffers={b->corners,g->instance_buffer},
         .vertex_buffer_offsets[1]=(int)(run->first*sizeof(rmgui__native_instance_t)),
         .views={[0]=atlas.view,[1]=view,[2]=mask.view,[3]=b->parameter_view,[4]=source.view},
         .samplers={[0]=b->atlas_sampler,[1]=filtered && representation>0 ? b->mipmap : b->nearest,[2]=b->nearest,[3]=b->nearest,[4]=b->nearest}};
     sg_apply_bindings(&bindings); sg_draw(0,6,(int)run->count);
-    ++g->pending_stats.pipeline_changes; ++g->pending_stats.binding_changes; ++g->pending_stats.draws;
+    ++g->pending_stats.binding_changes; ++g->pending_stats.draws;
 }

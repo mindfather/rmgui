@@ -31,6 +31,12 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
     sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=image});
     CHECK(sg_query_view_state(attachment)==SG_RESOURCESTATE_VALID);
     size_t draws=traced_draws,pass_start=traced_passes;
+    int retained=native->plan_instances_valid;
+    sg_buffer control={0};
+    if (fault || dx || dy)
+        control=sg_make_buffer(&(sg_buffer_desc){
+            .size=native->desc.storage.instances*sizeof(rmgui__native_instance_t),
+            .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
     text_guard(1);
     CHECK(rmgui_native_prepare(native,&text_record.stream,&(rmgui_native_prepare_desc_t){
         .width=text_width,.height=text_height,.transparent_initial=1})==RMGUI_REPLAY_OK);
@@ -45,7 +51,15 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
         CHECK(first && second);
         if (fault==1) first->tint=0;
         if (fault==2) memcpy(first->uv,second->uv,sizeof first->uv);
-        CHECK(rmgui__native_backend_upload(native)==RMGUI_REPLAY_OK);
+        native->plan_valid=0;
+        native->plan_reused=0;
+        native->instance_buffer=native->instance_retained;
+        size_t bytes=native->writer.instance_count*sizeof *native->writer.instances;
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data={native->writer.instances,bytes},.dst.buffer=control});
+        sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+            .src.buffer=control,.dst.buffer=native->instance_buffer,.size=bytes});
+        native->pending_stats.instance_upload_bytes=bytes;
     }
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
@@ -60,9 +74,10 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
     rmgui_native_stats_t stats=rmgui_native_stats(native);
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
     CHECK(traced_passes-pass_start==1 && traced_draws-draws==stats.runs);
-    CHECK(stats.instance_upload_bytes==stats.instances*96);
+    CHECK(stats.instance_upload_bytes==(native->plan_reused && retained ? 0 : stats.instances*96));
     ++text_frames; text_instances+=stats.instances; text_draws+=stats.runs;
     sg_commit(); sg_destroy_view(attachment); sg_destroy_image(image);
+    if (control.id) sg_destroy_buffer(control);
 }
 
 static int text_compare(int fractional, native_report *report)

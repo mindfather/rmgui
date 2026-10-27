@@ -163,6 +163,45 @@ void rmgui__native_frame_offscreen(rmgui_native_t *g, sg_view attachment,
     ++g->pending_stats.scissor_changes;
 }
 
+uint64_t rmgui__target_content_hash(const void *, size_t);
+
+static int plan_key(rmgui_native_t *g, rmgui__native_plan_key_t *key)
+{
+    if (g->stream_guard_count!=1 || g->frame.initial.id || g->frame.initial_view.id ||
+        g->frame.external_resource_count || g->frame.gpu_only_capture_count) return 0;
+    const rmgui_draw_stream_t *s=g->stream;
+    memset(key,0,sizeof *key);
+    key->commands=g->stream_guards[0].commands;
+    key->payload=g->stream_guards[0].payload;
+    key->resources=g->stream_guards[0].resources;
+    key->damage=g->damage;
+    key->width=g->frame.width; key->height=g->frame.height;
+    key->transparent_initial=g->frame.transparent_initial;
+    uint64_t bindings=0;
+    for (size_t i=0;i<s->resource_count;++i) {
+        const rmgui_draw_resource_t *r=&s->resources[i];
+        uint64_t words[12]={bindings,g->resource_map[i]};
+        if (r->kind==RMGUI_RESOURCE_SUBSTREAM || r->kind==RMGUI_RESOURCE_CAPTURE_RGBA) return 0;
+        if (r->kind==RMGUI_RESOURCE_GLYPH) {
+            rmgui_rect_t rect={0};
+            if (r->width && r->height &&
+                !rmgui__gpu_store_glyph_rect(g->store,g->resource_map[i],&rect)) return 0;
+            words[2]=(unsigned)rect.x; words[3]=(unsigned)rect.y;
+            words[4]=(unsigned)rect.w; words[5]=(unsigned)rect.h;
+        } else {
+            rmgui__gpu_store_view_t view;
+            if (!rmgui__gpu_store_view(g->store,g->resource_map[i],&view)) return 0;
+            words[2]=view.image.id; words[3]=view.view.id;
+            words[4]=(unsigned)view.width; words[5]=(unsigned)view.height;
+            words[6]=(unsigned)view.allocated_width; words[7]=(unsigned)view.allocated_height;
+            words[8]=(unsigned)view.v_up; words[9]=(unsigned)view.representation;
+        }
+        bindings=rmgui__target_content_hash(words,sizeof words);
+    }
+    key->bindings=bindings;
+    return 1;
+}
+
 rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
 {
     rmgui__native_writer_t *w=&g->writer;
@@ -181,6 +220,15 @@ rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
     if (result!=RMGUI_REPLAY_OK) return result;
     result=rmgui__native_root_plan(g);
     if (result!=RMGUI_REPLAY_OK) return result;
+    rmgui__native_plan_key_t key={0};
+    int cacheable=plan_key(g,&key);
+    g->plan_reused=cacheable && g->plan_valid && !memcmp(&g->plan_key,&key,sizeof key);
+    if (g->plan_reused) {
+        g->writer=g->plan_writer;
+        g->pending_stats=g->plan_stats;
+        goto upload;
+    }
+    g->plan_valid=0;
     offset=0;
     uint32_t scope=0;
     result=encode_scope(g,g->stream,rmgui__native_root_target(g),&offset,&scope);
@@ -218,6 +266,14 @@ rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
         if (!rmgui__gpu_store_view(g->store,pass->target,&view) || !view.attachment.id)
             return RMGUI_REPLAY_BACKEND;
     }
+    if (cacheable && w->pass_count==1 && !w->dependency_count &&
+        w->passes[0].target==RMGUI_GPU_SLOT_INVALID) {
+        g->plan_key=key;
+        g->plan_writer=*w;
+        g->plan_stats=g->pending_stats;
+        g->plan_valid=1;
+    }
+upload:
     result=rmgui__gpu_store_upload(g->store);
     if (result!=RMGUI_REPLAY_OK) return result;
     if (rmgui__gpu_store_stats(g->store).upload_bytes) {

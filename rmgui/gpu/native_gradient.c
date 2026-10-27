@@ -34,7 +34,7 @@ typedef struct {
     float (*parameter_data)[4];
     unsigned char *ramp_data, *ramp_upload;
     field_cache_t *cache;
-    size_t rows, parameter_rows, populated, next;
+    size_t rows, parameter_rows, populated, next, parameter_count;
     sg_shader retained_shader;
     sg_pipeline retained_pipeline;
     sg_buffer retained_instances;
@@ -494,7 +494,8 @@ rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
     if (!used) return RMGUI_REPLAY_OK;
     size_t parameter_bytes=g->writer.parameter_count*sizeof *g->writer.parameters;
     size_t parameter_height=(g->writer.parameter_count+255)/256;
-    if (parameter_bytes) {
+    if (parameter_bytes && (p->parameter_count!=g->writer.parameter_count ||
+        memcmp(p->parameter_data,g->writer.parameters,parameter_bytes))) {
         memcpy(p->parameter_data,g->writer.parameters,parameter_bytes);
         size_t bytes=parameter_height*256*sizeof *p->parameter_data;
         sg_write_buffer_transient(&(sg_write_buffer_desc){
@@ -503,6 +504,7 @@ rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
             .src={.buffer=p->parameter_staging,.bytes_per_row=4096,.bytes_per_slice=(int)bytes},
             .dst.image=p->parameters,.size={.width=256,.height=(int)parameter_height,.num_slices=1}});
         g->pending_stats.staging_upload_bytes+=bytes;
+        p->parameter_count=g->writer.parameter_count;
     }
     size_t dirty=0;
     for (size_t i=0;i<p->populated;++i) if (p->cache[i].dirty)
