@@ -1,4 +1,5 @@
 #include "../showcase/rmgui_showcase_internal.h"
+#include "../showcase/rmgui_showcase_chrome.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -129,19 +130,84 @@ static int hotspot_rect(const char *name, const char *label, rmgui_rect_t *out)
     return -1;
 }
 
+static int caption_px(int logical, int scale)
+{
+    return (logical * scale + 50) / 100;
+}
+
+static int vista_signature(const rmgui_window_frame_window_t *w, int scale)
+{
+    const rmgui_rect_t buttons[] = {w->close_button, w->maximize_button, w->minimize_button};
+    const rmgui_rect_t faces[] = {w->close_face, w->maximize_face, w->minimize_face};
+    const unsigned flags[] = {RMGUI_WINDOW_FRAME_CLOSE, RMGUI_WINDOW_FRAME_MAXIMIZABLE,
+                              RMGUI_WINDOW_FRAME_MINIMIZE};
+    int i, total = 0, right = w->frame.x + w->frame.w - caption_px(6, scale);
+    int height = caption_px(18, scale);
+    for (i = 0; i < 3; ++i) {
+        int width = caption_px(i == 0 ? 42 : 24, scale);
+        if (!(w->flags & flags[i])) {
+            if (buttons[i].w || buttons[i].h || faces[i].w || faces[i].h) return 0;
+            continue;
+        }
+        right -= width;
+        if (!same_rect(buttons[i], (rmgui_rect_t){right, w->frame.y, width, height}) ||
+            !same_rect(buttons[i], faces[i]) || !rect_inside(buttons[i], w->frame)) return 0;
+        total += width;
+    }
+    if (total && !same_rect(w->control_group,
+        (rmgui_rect_t){right, w->frame.y, total, height})) return 0;
+    if (!total && (w->control_group.w || w->control_group.h)) return 0;
+    return w->title_label.x >= w->frame.x &&
+        w->title_label.x + w->title_label.w <= right - (total ? caption_px(6, scale) : 0) &&
+        w->min_frame_w >= total + caption_px(12, scale) + (total ? caption_px(6, scale) : 0);
+}
+
+static int vista_hit_signature(const rmgui_window_frame_window_t *w, int scale)
+{
+    const unsigned bits[] = {RMGUI_WINDOW_FRAME_CLOSE, RMGUI_WINDOW_FRAME_MAXIMIZABLE,
+                             RMGUI_WINDOW_FRAME_MINIMIZE};
+    const unsigned ids[] = {RMGUI_WINDOW_FRAME_CONTROL_CLOSE,
+        w->maximized ? RMGUI_WINDOW_FRAME_CONTROL_RESTORE : RMGUI_WINDOW_FRAME_CONTROL_MAXIMIZE,
+        RMGUI_WINDOW_FRAME_CONTROL_MINIMIZE};
+    int i, corner, right = w->frame.x + w->frame.w - caption_px(6, scale);
+    for (i = 0; i < 3; ++i) {
+        int width = caption_px(i == 0 ? 42 : 24, scale);
+        if (!(w->flags & bits[i])) continue;
+        right -= width;
+        for (corner = 0; corner < 4; ++corner) {
+            rmgui_window_frame_t input = {0};
+            rmgui_input_t move = {0};
+            move.kind = RMGUI_INPUT_KIND_POINTER_MOVE;
+            move.u.pointer.x = right + (corner & 1 ? width - 1 : 0);
+            move.u.pointer.y = w->frame.y + (corner & 2 ? caption_px(18, scale) - 1 : 0);
+            (void)rmgui_window_frame_input(&input, w, &move);
+            if (input.hover != ids[i]) return 0;
+            move.u.pointer.y = w->frame.y + caption_px(18, scale);
+            (void)rmgui_window_frame_input(&input, w, &move);
+            if (input.hover != RMGUI_WINDOW_FRAME_CONTROL_NONE) return 0;
+        }
+    }
+    return 1;
+}
+
 static int expected_frame(rmgui_rect_t outer, const char *title, int skin,
                           rmgui_window_frame_window_t *out)
 {
     rmgui_style_resolved_t rs;
     if (rmgui_style_resolve(&g.style, RMGUI_STYLE_CLASS_WINDOW, 0, SHEET_FONT_PX,
                              g.scale_percent, &rs) != 0) return -1;
-    if (skin != 0) {
-        rs.controls_side = skin == 2;
-        rs.controls_order = skin == 1 ? 1 : 0;
-    }
-    return rmgui_window_frame_arrange(&rs, outer,
+    showcase_chrome_spec_t spec = {
+        skin == 1 ? SHOWCASE_CHROME_VISTA : skin == 2 ? SHOWCASE_CHROME_TIGER : SHOWCASE_CHROME_LEGACY,
+        g.scale_percent, 0, 0, 0
+    };
+    int result = showcase_chrome_arrange(&rs, &spec, outer,
         rmgui_font_measure(&g.font, title, strlen(title), rs.font_px),
-        FRAME_FLAGS_STANDARD, 0, out);
+        FRAME_FLAGS_STANDARD, 0, out, NULL);
+    if (result == 0 && skin == 1) {
+        require(vista_signature(out, g.scale_percent), "independent Vista 42x18/24x18 attached caption specification");
+        require(vista_hit_signature(out, g.scale_percent), "Vista painted corners and input share rectangular bounds");
+    }
+    return result;
 }
 
 static rmgui_rect_t expected_probe(const rmgui_window_frame_window_t *window,
@@ -255,6 +321,12 @@ static void scroll_geometry(void)
         bar_geometry(&actual->vertical, &expected.vertical);
         remember_thumb(expected.horizontal.thumb, RMGUI_SCROLL_AXES_X);
         remember_thumb(expected.vertical.thumb, RMGUI_SCROLL_AXES_Y);
+        if (expected.horizontal.track.w > 0 && expected.horizontal.thumb.w > 0) {
+            require(scroll_painted(RMGUI_SKIN_PART_TRACK_HORIZONTAL, expected.horizontal.track),
+                "horizontal material track paints the actual horizontal hit geometry");
+            require(scroll_painted(RMGUI_SKIN_PART_THUMB_HORIZONTAL, expected.horizontal.thumb),
+                "horizontal material thumb paints the actual horizontal hit geometry");
+        }
     }
     owned_scroll_geometry("scroll-pane", 1);
     owned_scroll_geometry("doc-prose", 0);
@@ -278,6 +350,133 @@ static void scroll_geometry(void)
     }
 }
 
+
+static void vista_cases(void)
+{
+    int scale, mask, variant;
+    int square_rejections[3] = {0}, hitbox_rejections[3] = {0};
+    rmgui_fb_t fb = {0};
+    rmgui_rect_t clip = {0, 0, 800, 440};
+    scene_skin = "experience";
+    scene_settings = 0;
+    if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+        rmgui_showcase_select_skin("experience") != 0 ||
+        rmgui_fb_alloc(&fb, clip.w, clip.h) != 0) {
+        require(0, "Vista caption matrix setup");
+        rmgui_showcase_shutdown();
+        return;
+    }
+    for (scale = 100; scale <= 200; scale += 50)
+        for (mask = 0; mask < 8; ++mask)
+            for (variant = 0; variant < 4; ++variant) {
+                rmgui_style_resolved_t rs;
+                rmgui_window_frame_window_t w, wrong;
+                showcase_chrome_spec_t spec = {SHOWCASE_CHROME_VISTA, scale, 0, 0, 0};
+                unsigned flags = (mask & 1 ? RMGUI_WINDOW_FRAME_CLOSE : 0) |
+                    (mask & 2 ? RMGUI_WINDOW_FRAME_MINIMIZE : 0) |
+                    (mask & 4 ? RMGUI_WINDOW_FRAME_MAXIMIZABLE : 0);
+                int maximized = variant == 2 && (mask & 4);
+                int width = caption_px(variant == 3 ? 120 : 360, scale);
+                if (variant != 1) flags |= RMGUI_WINDOW_FRAME_RESIZABLE;
+                if (rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+                    RMGUI_STYLE_CLASS_WINDOW, variant == 3 ? RMGUI_STYLE_STATE_INACTIVE : 0,
+                    14, scale, &rs) != 0) {
+                    require(0, "Vista matrix style");
+                    continue;
+                }
+                if (showcase_chrome_arrange(&rs, &spec, (rmgui_rect_t){20, 20, width, caption_px(180, scale)},
+                    caption_px(80, scale), flags, maximized, &w, NULL) != 0) {
+                    require(0, "Vista absent/disabled/restore/narrow arrangement");
+                    continue;
+                }
+                require(vista_signature(&w, scale), "independent Vista matrix geometry");
+                require(vista_hit_signature(&w, scale), "Vista matrix hit corners including wide close");
+                {
+                    const rmgui_rect_t buttons[] = {w.close_button, w.maximize_button, w.minimize_button};
+                    const unsigned bits[] = {RMGUI_WINDOW_FRAME_CLOSE, RMGUI_WINDOW_FRAME_MAXIMIZABLE,
+                                             RMGUI_WINDOW_FRAME_MINIMIZE};
+                    const unsigned parts[] = {RMGUI_SKIN_PART_CLOSE,
+                        maximized ? RMGUI_SKIN_PART_RESTORE : RMGUI_SKIN_PART_MAXIMIZE,
+                        RMGUI_SKIN_PART_MINIMIZE};
+                    const unsigned glyphs[] = {RMGUI_SKIN_PART_CLOSE_GLYPH,
+                        maximized ? RMGUI_SKIN_PART_RESTORE_GLYPH : RMGUI_SKIN_PART_MAXIMIZE_GLYPH,
+                        RMGUI_SKIN_PART_MINIMIZE_GLYPH};
+                    int interaction, control;
+                    for (interaction = 0; interaction < 3; ++interaction) {
+                        rmgui_window_frame_t input = {0};
+                        input.hover = interaction ? RMGUI_WINDOW_FRAME_CONTROL_CLOSE : RMGUI_WINDOW_FRAME_CONTROL_NONE;
+                        input.pressed = interaction == 2 ? RMGUI_WINDOW_FRAME_CONTROL_CLOSE : RMGUI_WINDOW_FRAME_CONTROL_NONE;
+                        input.capture = interaction == 2;
+                        rmgui_fb_clear(&fb, g.style.colors.background);
+                        query_count = 0;
+                        recording = 1;
+                        rmgui_window_frame_paint(&fb, &g.font, &rs, &w, clip, "", &input);
+                        recording = 0;
+                        for (control = 0; control < 3; ++control) {
+                            const struct query *face = query(parts[control], buttons[control]);
+                            const struct query *glyph = query(glyphs[control], buttons[control]);
+                            if (!(flags & bits[control])) {
+                                require(face == NULL && glyph == NULL, "absent caption never painted");
+                                continue;
+                            }
+                            require(face && face->painted == 1 && glyph && glyph->painted == 1,
+                                "Vista face/glyph paint uses independently specified input bounds");
+                            if (face) {
+                                require(!!(face->states & RMGUI_STYLE_STATE_INACTIVE) == (variant == 3),
+                                    "Vista inactive caption paint preserved");
+                                if (control == 0)
+                                    require(!!(face->states & RMGUI_STYLE_STATE_HOVER) == (interaction != 0) &&
+                                        !!(face->states & RMGUI_STYLE_STATE_PRESSED) == (interaction == 2),
+                                        "Vista hover/pressed art matches input state");
+                                if (control == 1)
+                                    require(!!(face->states & RMGUI_STYLE_STATE_DISABLED) == (variant == 1),
+                                        "Vista disabled maximize art matches capability");
+                            }
+                        }
+                    }
+                }
+                if (mask & 1) {
+                    int rejected;
+                    wrong = w;
+                    wrong.close_button.h = wrong.close_face.h = caption_px(42, scale);
+                    rejected = !vista_signature(&wrong, scale) && !vista_hit_signature(&wrong, scale);
+                    require(rejected, "negative 42x42 square signature explicitly rejected");
+                    square_rejections[(scale - 100) / 50] += rejected;
+                    wrong = w;
+                    wrong.close_button.w = caption_px(24, scale);
+                    rejected = !vista_signature(&wrong, scale) && !vista_hit_signature(&wrong, scale);
+                    require(rejected, "negative 42px face over 24px hitbox signature explicitly rejected");
+                    hitbox_rejections[(scale - 100) / 50] += rejected;
+                }
+                if ((mask & 4) && variant == 1) {
+                    rmgui_window_frame_t input = {0};
+                    rmgui_input_t event = {0};
+                    rmgui_input_result_t result;
+                    event.u.pointer.x = w.maximize_button.x + w.maximize_button.w / 2;
+                    event.u.pointer.y = w.maximize_button.y + w.maximize_button.h / 2;
+                    event.kind = RMGUI_INPUT_KIND_POINTER_PRESS;
+                    result = rmgui_window_frame_input(&input, &w, &event);
+                    require(result.kind == RMGUI_INPUT_RESULT_REFUSED && !input.capture,
+                        "disabled maximize refuses press");
+                    event.kind = RMGUI_INPUT_KIND_POINTER_RELEASE;
+                    result = rmgui_window_frame_input(&input, &w, &event);
+                    require(result.kind != RMGUI_INPUT_RESULT_ACTION, "disabled maximize cannot activate");
+                }
+                wrong = w;
+                require(showcase_chrome_arrange(&rs, &spec, (rmgui_rect_t){20, 20, 1, 1},
+                    0, flags, maximized, &wrong, NULL) != 0 &&
+                    memcmp(&wrong, &w, sizeof w) == 0, "nonfitting caption fails transactionally");
+            }
+    for (scale = 100; scale <= 200; scale += 50) {
+        int index = (scale - 100) / 50;
+        printf("NEGATIVE signature=42x42-caption scale=%d verdict=%s rejected=%d/16\n",
+            scale, square_rejections[index] == 16 ? "FAIL" : "NOT-REJECTED", square_rejections[index]);
+        printf("NEGATIVE signature=42px-face-over-24px-hitbox scale=%d verdict=%s rejected=%d/16\n",
+            scale, hitbox_rejections[index] == 16 ? "FAIL" : "NOT-REJECTED", hitbox_rejections[index]);
+    }
+    rmgui_fb_free(&fb);
+    rmgui_showcase_shutdown();
+}
 
 static void caption_geometry(void)
 {
@@ -329,7 +528,7 @@ static int settings_frame(rmgui_window_frame_window_t *out)
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, RMGUI_STYLE_STATE_FOCUSED, &rs) != 0) return -1;
     for (i = 0; i < snapshot->node_count; ++i)
         if (g.roles[i].role == ROLE_SETTINGS && snapshot->nodes[i].visible)
-            return rmgui_window_frame_arrange(&rs, snapshot->nodes[i].rect,
+            return showcase_window_arrange(&rs, snapshot->nodes[i].rect,
                 rmgui_font_measure(&g.font, "Settings", 8, rs.font_px), FRAME_FLAGS_STANDARD, 0, out);
     return -1;
 }
@@ -400,10 +599,31 @@ static void window_scenes(void)
             control_hover(&frame, settings);
             if (!settings) {
                 require(click(skin ? "desk-experience" : "desk-lion") == 0, "explicit preset selection");
-                require(resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 && rs.controls_side == !skin,
-                    "explicit non-LEGACY preset overrides skin");
-                require((g.frame_chrome.close_button.x < g.frame_chrome.frame.x + g.frame_chrome.frame.w / 2) == !skin,
-                    "explicit selector invalidates live arrangement");
+                {
+                    rmgui_rect_t demo_frame = {0}, demo_close = {0};
+                    int i;
+                    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+                        const char *line = rmgui_showcase_desktop_line(i);
+                        const char *bounds = strstr(line, "frame=");
+                        if (strncmp(line, "window=notes ", 13) == 0 && bounds != NULL)
+                            require(sscanf(bounds + 6, "%d,%d,%d,%d", &demo_frame.x,
+                                &demo_frame.y, &demo_frame.w, &demo_frame.h) == 4,
+                                "WINDOW geometry-demo frame receipt");
+                    }
+                    require(demo_frame.w > 0 && hotspot_rect("desk-close-notes", NULL, &demo_close) == 0 &&
+                        (demo_close.x < demo_frame.x + demo_frame.w / 2) == !skin,
+                        "WINDOW explicit selector reflows its desktop geometry exhibit");
+                    require((g.frame_chrome.close_button.x < g.frame_chrome.frame.x +
+                        g.frame_chrome.frame.w / 2) == skin,
+                        "WINDOW live class specimen retains active skin geometry");
+                }
+                require(rmgui_showcase_select_page(23) == 0 && rmgui_showcase_frame() == 0 &&
+                    resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 &&
+                    rs.controls_side == skin && rs.glyph_hover_only == skin,
+                    "TASKBAR ignores stale WINDOW geometry demo");
+                require(click("settings") == 0 && settings_frame(&frame) == 0 &&
+                    (frame.close_button.x < frame.frame.x + frame.frame.w / 2) == skin,
+                    "Settings follows skin after WINDOW demo change");
             }
             rmgui_showcase_shutdown();
         }
@@ -423,7 +643,7 @@ static void group_hover(void)
     require(scene("lion", 6, 0) == 0, "group-hover setup");
     require(resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0, "group-hover resolve");
     rs.states = RMGUI_STYLE_STATE_NORMAL;
-    require(rmgui_window_frame_arrange(&rs, (rmgui_rect_t){20, 20, 350, 150}, 40,
+    require(showcase_window_arrange(&rs, (rmgui_rect_t){20, 20, 350, 150}, 40,
         FRAME_FLAGS_STANDARD | RMGUI_WINDOW_FRAME_MAXIMIZABLE, 0, &window) == 0, "three-control arrangement");
     require(rmgui_fb_alloc(&fb, all.w, all.h) == 0, "group framebuffer");
     controls[0] = window.close_button; controls[1] = window.minimize_button; controls[2] = window.maximize_button;
@@ -499,6 +719,7 @@ int main(int argc, char **argv)
 {
     if (argc != 1 && (argc != 2 || strcmp(argv[1], "--geometry") != 0)) return 2;
     caption_geometry();
+    vista_cases();
     if (argc == 2) {
         if (failures) return 1;
         puts("skin-arrange: exact caption and resize-probe preset geometry passes on every page");

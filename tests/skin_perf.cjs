@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const zlib = require('node:zlib');
 const {spawnSync} = require('node:child_process');
 const [mode, location, destination] = process.argv.slice(2);
-const skins = ['none','bevel-classic','flat-hairline','pixel-retro','experience','lion'];
+const skins = ['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'];
 const schemes = ['default','gruvbox-dark','solarized-light','catppuccin-latte'];
 const pages = [0,4,6,9,14,15,21,23];
 function benchmark(m, selectedSkins, selectedPages, width=1180, height=760, scale=100, eventsOnly=false) {
@@ -145,10 +145,11 @@ function taskbarBenchmark(m) {
             }
             expect(settled,'previous desktop motion did not settle');
             const drag=kind==='drag',globe=kind==='hover-start',elsewhere=kind==='hover-elsewhere';
+            const tiger=skin==='lion',vista=skin==='experience',period=tiger||vista;
             let x=0,y=0,otherX=0,otherY=0,previous,previousElapsed=0;
-            if(globe)[x,y]=center('taskbar-start');
+            if(globe)[x,y]=center(tiger?'shell-hit-10':vista?'shell-hit-1':'taskbar-start');
             if(elsewhere) {
-              [x,y]=center('taskbar-volume');
+              [x,y]=center(tiger?'shell-hit-14':vista?'shell-hit-30':'taskbar-volume');
               [otherX,otherY]=center('desk-title-volume');
             }
             if(drag)[x,y]=center('desk-title-volume');
@@ -159,7 +160,7 @@ function taskbarBenchmark(m) {
               m._rmgui_showcase_advance(dt);requireZero(m._rmgui_showcase_frame());
               previous=windowFrame();
             }
-            if(globe)previousElapsed=elapsed();
+            if(globe&&!period)previousElapsed=elapsed();
             m._rmgui_showcase_damage(0,0,0,0);
             const times=[],bounds=[0,0,0,0],step=8*scale/100;
             let damagePixels=0,fullFrames=0,noDamage=0;
@@ -171,14 +172,14 @@ function taskbarBenchmark(m) {
               const wake=m._rmgui_showcase_advance(dt);
               requireZero(m._rmgui_showcase_frame());
               if(i>=0)times.push(performance.now()-start);
-              if(globe) {
+              if(globe&&!period) {
                 const next=elapsed();
                 expect(wake===1&&next===previousElapsed+dt,'start clip did not advance by one frame');
                 previousElapsed=next;
               }
-              if(!globe&&!drag)
-                expect(hotspot('taskbar-state').includes(elsewhere&&phase?' active=volume ':' active=none '),
-                  'non-animated hover target is not active');
+              if((!globe&&!drag)||period)
+                expect(hotspot('taskbar-state').includes(!period&&elsewhere&&phase?' active=volume ':' active=none '),
+                  'hover target violated shell mesh animation policy');
               if(drag) {
                 const next=windowFrame(),line=m.UTF8ToString(m._rmgui_showcase_desktop_line(0));
                 expect(line.includes(' drag=volume:')&&(next[0]!==previous[0]||next[1]!==previous[1]),
@@ -200,6 +201,7 @@ function taskbarBenchmark(m) {
                 bounds[2]=right-bounds[0];bounds[3]=bottom-bounds[1];
               }
             }
+            if(kind==='idle')expect(damagePixels===0,'settled shell damaged pixels');
             times.sort((a,b)=>a-b);
             rows.push([width,height,scale,'frame',skin,page,kind,
               times[Math.floor(samples/2)].toFixed(6),times[Math.floor(samples*95/100)].toFixed(6),
@@ -274,7 +276,7 @@ function capture() {
     if(mode==='capture')fs.writeFileSync(file,zlib.gzipSync(bytes));
     else if(!bytes.equals(zlib.gunzipSync(fs.readFileSync(file))))throw Error('pixel difference '+file);
   }
-  console.log(mode+': 192 full RGBA frames '+(mode==='capture'?'saved':'byte-identical'));
+  console.log(`${mode}: ${skins.length*schemes.length*pages.length} full RGBA frames ${mode==='capture'?'saved':'byte-identical'}`);
 }
 function damage() {
   let count=0;

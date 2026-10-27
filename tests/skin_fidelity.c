@@ -1,10 +1,12 @@
 #include <rmgui/rmgui.h>
 #include "../rmgui/core/skin_internal.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static int failures;
+static int reporting;
 static uint32_t digest = 2166136261u;
 static rmgui_font_t font;
 static unsigned char *font_bytes;
@@ -135,6 +137,266 @@ static void labels(void)
             RMGUI_SKIN_PART_FACE, rs.states), rs.text), "transparent center keeps resolved ink");
     }
 }
+static double relative_luminance(rmgui_color_t color)
+{
+    double channels[3] = {color.r / 255.0, color.g / 255.0, color.b / 255.0};
+    for (int i = 0; i < 3; ++i)
+        channels[i] = channels[i] <= 0.04045 ? channels[i] / 12.92 :
+            pow((channels[i] + 0.055) / 1.055, 2.4);
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+static double label_contrast(rmgui_color_t color, rmgui_color_t face)
+{
+    double a, b = relative_luminance(face);
+    color.a = (uint8_t)((color.a * 250u + 127) / 255);
+    a = relative_luminance(rmgui_draw_blend(face, color));
+    return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+}
+static rmgui_color_t mix_ink(rmgui_color_t muted, rmgui_color_t strong, unsigned amount)
+{
+    return (rmgui_color_t){
+        (uint8_t)((muted.r * (255 - amount) + strong.r * amount + 127) / 255),
+        (uint8_t)((muted.g * (255 - amount) + strong.g * amount + 127) / 255),
+        (uint8_t)((muted.b * (255 - amount) + strong.b * amount + 127) / 255),
+        (uint8_t)((muted.a * (255 - amount) + strong.a * amount + 127) / 255)};
+}
+static void disabled_labels(void)
+{
+    static const char text[] = "schema 3\nskins {\n"
+        "skin button face normal sheet=art tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin button face disabled sheet=art tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin dropdown face normal sheet=art tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin dropdown face disabled sheet=art tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin list-row face normal sheet=art tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin list-row face disabled sheet=art tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin tab face normal sheet=art tier=100 { source 0 0 1 1; mode tile; }\n"
+        "skin tab face disabled sheet=art tier=100 { source 0 0 1 1; mode tile; }\n}\n";
+    static const rmgui_style_class_t classes[] = {RMGUI_STYLE_CLASS_TAB,
+        RMGUI_STYLE_CLASS_BUTTON, RMGUI_STYLE_CLASS_LIST_ROW, RMGUI_STYLE_CLASS_DROPDOWN};
+    static const rmgui_skin_target_t targets[] = {RMGUI_SKIN_TARGET_TAB,
+        RMGUI_SKIN_TARGET_BUTTON, RMGUI_SKIN_TARGET_LIST_ROW, RMGUI_SKIN_TARGET_DROPDOWN};
+    static const rmgui_color_t faces[] = {
+        {38,120,208,255}, {225,234,243,255}, {238,238,238,255}, {40,40,45,255}};
+    static const rmgui_color_t muted[] = {
+        {135,135,135,255}, {195,205,215,255}, {208,208,208,255}, {70,70,75,255}};
+    unsigned char pixels[4]; rmgui_fb_t sheet = {1, 1, pixels};
+    rmgui_skin_image_t image = {"art", &sheet};
+    rmgui_skin_t entries[32]; rmgui_skin_bound_t bound[32];
+    rmgui_skin_set_t set; rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_rect_t rect = {8, 8, 200, 60};
+    if (decode(text, &style, entries, &set) != 0) { ++failures; return; }
+    expect(rmgui_skin_bind(&set, &image, 1, bound, 32, &binding, NULL, 0) == 0,
+        "disabled-label bind");
+    for (int material = 0; material < 4; ++material) {
+        colors(&style);
+        if (material == 3) { style.colors.text = paper; style.colors.background = ink; }
+        style.colors.text_muted = muted[material];
+        pixels[0] = faces[material].r; pixels[1] = faces[material].g;
+        pixels[2] = faces[material].b; pixels[3] = 255;
+        expect(label_contrast(muted[material], faces[material]) < 2.0,
+            "disabled regression begins with unreadable muted role");
+        for (int kind = 0; kind < 4; ++kind) for (int scale = 100; scale <= 200; scale += 50) {
+            rmgui_style_resolved_t enabled, disabled, plain;
+            rmgui_color_t on, off, minimal;
+            double cr_on, cr_off;
+            unsigned amount;
+            rmgui_target_t a = rmgui_target_cpu(&actual), b = rmgui_target_cpu(&expected);
+            expect(rmgui_style_resolve_with_skins(&style, &binding, classes[kind],
+                0, 14, scale, &enabled) == 0, "enabled label resolve");
+            expect(rmgui_style_resolve_with_skins(&style, &binding, classes[kind],
+                RMGUI_STYLE_STATE_DISABLED, 14, scale, &disabled) == 0, "disabled label resolve");
+            enabled.text = style.colors.text; disabled.text = muted[material];
+            on = rmgui__skin_label_ink(&enabled, targets[kind], RMGUI_SKIN_PART_FACE, enabled.states);
+            off = rmgui__skin_label_ink(&disabled, targets[kind], RMGUI_SKIN_PART_FACE, disabled.states);
+            cr_on = label_contrast(on, faces[material]); cr_off = label_contrast(off, faces[material]);
+            expect(cr_off >= 2.0, "disabled skinned labels reach WCAG 2:1 at glyph coverage 250");
+            expect(cr_off < cr_on && cr_off <= 0.65 * cr_on && !same(on, off),
+                "disabled skinned ink retains enabled-to-disabled fading order");
+            minimal = muted[material];
+            for (amount = 0; amount < 255; ++amount) {
+                minimal = mix_ink(muted[material], on, amount);
+                if (label_contrast(minimal, faces[material]) >= 2.0) break;
+            }
+            expect(amount < 255 && same(off, minimal), "disabled role mix is the first legible quantized blend");
+            plain = disabled; plain.skin = NULL; plain.skin_colors = NULL;
+            expect(same(rmgui__skin_label_ink(&plain, targets[kind], RMGUI_SKIN_PART_FACE,
+                plain.states), muted[material]), "unskinned disabled ink is unchanged");
+            plain.text = off; plain.background = plain.border = faces[material]; plain.overlay_disabled.a = 0;
+            rmgui_fb_clear(&actual, paper); rmgui_fb_clear(&expected, paper);
+            control(&a, kind, &disabled, rect); control(&b, kind, &plain, rect);
+            expect(equal(), "real disabled tab/button/list/dropdown painters use legible role mix"); hash();
+            if (reporting && kind == 1 && scale == 100)
+                printf("disabled material=%d contrast=%.6f enabled=%.6f mix=%u\n", material, cr_off, cr_on, amount);
+        }
+    }
+}
+
+static void disabled_gradient_labels(void)
+{
+    static const char text[] = "schema 3\nskins {\n"
+        "skin button face disabled sheet=art tier=100 { source 0 0 1 24; insets 0 3 0 3; mode nine-patch; }\n}\n";
+    unsigned char pixels[24 * 4]; rmgui_fb_t sheet = {1, 24, pixels}, mask = {0};
+    rmgui_skin_image_t image = {"art", &sheet};
+    rmgui_skin_t entries[32]; rmgui_skin_bound_t bound[32];
+    rmgui_skin_set_t set; rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_rect_t rect = {8, 8, 160, 48};
+    if (decode(text, &style, entries, &set) != 0 ||
+        rmgui_fb_alloc(&mask, all.w, all.h) != 0) { ++failures; return; }
+    expect(rmgui_skin_bind(&set, &image, 1, bound, 32, &binding, NULL, 0) == 0,
+        "disabled gradient bind");
+    for (int dark = 0; dark < 2; ++dark) {
+        rmgui_style_resolved_t rs, probe;
+        double minimum = 100.0;
+        unsigned samples = 0;
+        colors(&style);
+        style.colors.text_muted = (rmgui_color_t){190, 190, 190, 255};
+        if (dark) {
+            style.colors.text = paper; style.colors.background = ink;
+            style.colors.text_muted = (rmgui_color_t){70, 70, 70, 255};
+        }
+        for (int y = 0; y < 24; ++y) {
+            pixels[y * 4] = pixels[y * 4 + 1] = pixels[y * 4 + 2] =
+                (unsigned char)((dark ? 32 : 220) + y);
+            pixels[y * 4 + 3] = 255;
+        }
+        expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_BUTTON,
+            RMGUI_STYLE_STATE_DISABLED, 24, 100, &rs) == 0, "disabled gradient resolve");
+        rs.text = style.colors.text_muted;
+        rmgui_fb_clear(&actual, style.colors.background); rmgui_fb_clear(&expected, style.colors.background);
+        rmgui_button_paint(&actual, &font, &rs, rect, all, "");
+        rmgui_button_paint(&expected, &font, &rs, rect, all, "MMMM");
+        probe = rs; probe.skin = NULL; probe.skin_colors = NULL;
+        probe.background = probe.border = ink; probe.text = paper; probe.overlay_disabled.a = 0;
+        rmgui_fb_clear(&mask, ink);
+        rmgui_button_paint(&mask, &font, &probe, rect, all, "MMMM");
+        for (int y = rect.y; y < rect.y + rect.h; ++y)
+            for (int x = rect.x; x < rect.x + rect.w; ++x) {
+                double a, b, contrast;
+                if (pixel(&mask, x, y).r < 250) continue;
+                ++samples;
+                a = relative_luminance(pixel(&actual, x, y));
+                b = relative_luminance(pixel(&expected, x, y));
+                contrast = a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+                if (contrast < minimum) minimum = contrast;
+            }
+        expect(samples != 0 && minimum >= 2.0,
+            "every dense disabled glyph pixel contrasts 2:1 against its actual gradient fill");
+        if (reporting) printf("disabled gradient dark=%d minimum=%.6f samples=%u\n", dark, minimum, samples);
+        hash();
+    }
+    rmgui_fb_free(&mask);
+}
+
+static void capsule_focus_caps(void)
+{
+    static const char text[] = "schema 3\nskins {\n"
+        "skin button face selected sheet=art tier=100 { source 0 0 48 22; insets 11 10 11 10; mode nine-patch; }\n"
+        "skin button face focused sheet=art tier=100 { source 48 0 48 22; insets 11 10 11 10; mode nine-patch; }\n}\n";
+    unsigned char pixels[96 * 22 * 4];
+    rmgui_fb_t sheet = {96, 22, pixels};
+    rmgui_skin_image_t image = {"art", &sheet};
+    rmgui_skin_t entries[32]; rmgui_skin_bound_t bound[32];
+    rmgui_skin_set_t set; rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    for (int y = 0; y < 22; ++y) for (int x = 0; x < 96; ++x) {
+        rmgui_color_t color = x < 48 ? accent :
+            (x < 50 || x >= 94 || y < 2 || y >= 20) ? focus : paper;
+        unsigned char *p = pixels + (y * 96 + x) * 4;
+        p[0] = color.r; p[1] = color.g; p[2] = color.b; p[3] = color.a;
+    }
+    if (decode(text, &style, entries, &set) != 0) { ++failures; return; }
+    colors(&style);
+    expect(rmgui_skin_bind(&set, &image, 1, bound, 32, &binding, NULL, 0) == 0,
+        "capsule-cap bind");
+    for (int scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t rect = {5, 5, 56 * scale / 100, 28 * scale / 100};
+        unsigned preserved = 0, ring = 0;
+        expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_BUTTON,
+            RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED, 14, scale, &rs) == 0,
+            "capsule-cap resolve");
+        rmgui_fb_clear(&actual, paper);
+        expect(rmgui_skin_paint(&actual, &rs, RMGUI_SKIN_TARGET_BUTTON,
+            RMGUI_SKIN_PART_FACE, rs.states, rect, all, 0, 0), "capsule-cap paint");
+        for (int y = rect.y; y < rect.y + rect.h; ++y)
+            for (int x = rect.x; x < rect.x + rect.w; ++x) {
+                preserved += same(pixel(&actual, x, y), accent);
+                ring += same(pixel(&actual, x, y), focus);
+            }
+        expect(preserved * 100 >= (unsigned)(rect.w * rect.h) * 75,
+            "wide capsule caps preserve at least 75 percent selected face");
+        if (reporting) printf("capsule-cap scale=%d selected=%u/%u focus=%u\n",
+            scale, preserved, (unsigned)(rect.w * rect.h), ring);
+        expect(ring > 0, "wide capsule caps retain visible authored focus perimeter");
+        hash();
+        {
+            rmgui_draw_command_t commands[8]; rmgui_draw_resource_t resources[4];
+            unsigned char payload[1024];
+            rmgui_draw_stream_t stream = {.commands=commands, .command_capacity=8,
+                .resources=resources, .resource_capacity=4,
+                .payload=payload, .payload_capacity=sizeof payload};
+            rmgui_target_t record = rmgui_target_record(&stream, all.w, all.h);
+            rmgui_skin_cache_t *cache = rmgui_skin_cache_create(131072);
+            rmgui_skin_cache_t *previous;
+            rmgui_fb_clear(&expected, paper);
+            expect(rmgui_skin_paint_to(&record, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, rs.states, rect, all, 0, 0), "capsule-cap record");
+            expect(stream.command_count == 5 &&
+                rmgui_target_finish(&stream) == RMGUI_TARGET_OK &&
+                rmgui_target_submit(&stream, &expected, NULL, 0) == RMGUI_TARGET_OK,
+                "capsule-cap records disjoint bounded perimeter commands");
+            expect(equal(), "wide-cap direct and record/replay byte parity");
+            expect(cache != NULL, "capsule-cap cache setup");
+            previous = rmgui_skin_cache_scope(cache);
+            for (int warm = 0; warm < 2; ++warm) {
+                rmgui_fb_clear(&expected, paper);
+                expect(rmgui_skin_paint(&expected, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                    RMGUI_SKIN_PART_FACE, rs.states, rect, all, 0, 0), "capsule-cap cached paint");
+                expect(equal(), "wide-cap cold/warm cached and uncached byte parity");
+            }
+            (void)rmgui_skin_cache_scope(previous);
+            rmgui_skin_cache_destroy(cache);
+        }
+    }
+}
+
+static void segmented_tab_focus(void)
+{
+    static const char text[] = "schema 3\nskins {\n"
+        "skin tab fill selected sheet=art tier=100 { source 0 0 3 3; insets 1 1 1 1; mode nine-patch; tint accent; }\n"
+        "skin tab fill focused sheet=art tier=100 { source 0 0 3 3; insets 1 1 1 1; mode nine-patch; tint focus; }\n}\n";
+    unsigned char pixels[3 * 3 * 4];
+    rmgui_fb_t sheet = {3, 3, pixels};
+    rmgui_skin_image_t image = {"art", &sheet};
+    rmgui_skin_t entries[32]; rmgui_skin_bound_t bound[32];
+    rmgui_skin_set_t set; rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    memset(pixels, 255, sizeof pixels);
+    if (decode(text, &style, entries, &set) != 0) { ++failures; return; }
+    colors(&style);
+    expect(rmgui_skin_bind(&set, &image, 1, bound, 32, &binding, NULL, 0) == 0,
+        "segmented focused-tab bind");
+    for (int scale = 100; scale <= 200; scale += 50) {
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t rect = {5, 5, 67 * scale / 100, 18 * scale / 100};
+        rmgui_target_t target = rmgui_target_cpu(&actual);
+        expect(rmgui_style_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_TAB,
+            RMGUI_STYLE_STATE_SELECTED | RMGUI_STYLE_STATE_FOCUSED |
+            RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED, 14, scale, &rs) == 0,
+            "segmented focused-tab resolve");
+        rmgui_fb_clear(&actual, paper);
+        rmgui_tab_paint_segment_to(&target, &font, &rs, rect, all, NULL,
+            RMGUI_TAB_SEGMENT_MIDDLE);
+        expect(same(pixel(&actual, rect.x + rect.w / 2, rect.y), focus),
+            "segmented selected tab preserves focused top perimeter through hover/press");
+        expect(same(pixel(&actual, rect.x + rect.w / 2, rect.y + rect.h / 2), accent),
+            "segmented focused tab retains selected fill");
+        hash();
+    }
+}
+
 static void focus_composition(void)
 {
     static const char text[] = "schema 3\nskins {\n"
@@ -170,7 +432,8 @@ static void focus_composition(void)
         if (!tiny) expect(same(pixel(&actual,rect.x+rect.w/2,rect.y+rect.h/2),accent), "focus overlay preserves selected center");
         expect(rmgui_skin_paint_to(&record,&rs,RMGUI_SKIN_TARGET_BUTTON,RMGUI_SKIN_PART_FACE,
             states,rect,all,0,0), "focus record paints");
-        expect(stream.command_count == 2, "focus composition records base then frame");
+        expect(stream.command_count == (tiny ? 2u : 5u),
+            "focus composition records base then disjoint perimeter bands");
         expect(rmgui_target_finish(&stream) == RMGUI_TARGET_OK &&
             rmgui_target_submit(&stream,&expected,NULL,0) == RMGUI_TARGET_OK, "focus record submit");
         expect(equal(), "focus direct and record/replay byte parity"); hash();
@@ -304,7 +567,9 @@ int main(int argc, char **argv)
 {
     int only_digest = argc == 3 && strcmp(argv[1],"--digest") == 0;
     if ((!only_digest && argc != 2) || setup(argv[argc-1]) != 0) return 2;
-    labels(); focus_composition(); axes();
+    reporting = !only_digest;
+    labels(); disabled_labels(); disabled_gradient_labels(); focus_composition();
+    capsule_focus_caps(); segmented_tab_focus(); axes();
     rmgui_fb_free(&actual); rmgui_fb_free(&expected); rmgui_font_fini(&font); free(font_bytes);
     if (failures != 0) return 1;
     if (only_digest) printf("digest=%08lx\n",(unsigned long)digest);

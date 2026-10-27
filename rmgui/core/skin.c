@@ -148,15 +148,135 @@ static const rmgui_skin_bound_t *find_part(const rmgui_skin_binding_t *binding,
     return &binding->entries[chosen];
 }
 
+/* WCAG sRGB transfer, rounded to linear Q24; painting performs no powers. */
+static const uint32_t srgb_linear[256] = {
+    0, 5092, 10185, 15277, 20369, 25462, 30554, 35646,
+    40739, 45831, 50923, 56146, 61682, 67524, 73676, 80144,
+    86931, 94043, 101483, 109255, 117364, 125813, 134607, 143749,
+    153244, 163095, 173306, 183880, 194821, 206133, 217819, 229883,
+    242327, 255157, 268373, 281981, 295983, 310382, 325182, 340386,
+    355996, 372016, 388449, 405298, 422565, 440255, 458369, 476910,
+    495881, 515286, 535127, 555406, 576126, 597291, 618902, 640963,
+    663476, 686443, 709868, 733752, 758099, 782910, 808189, 833938,
+    860159, 886854, 914027, 941680, 969814, 998433, 1027538, 1057133,
+    1087218, 1117798, 1148873, 1180447, 1212520, 1245097, 1278179, 1311767,
+    1345865, 1380475, 1415598, 1451237, 1487394, 1524071, 1561270, 1598994,
+    1637244, 1676023, 1715332, 1755173, 1795550, 1836463, 1877915, 1919907,
+    1962442, 2005522, 2049149, 2093324, 2138049, 2183328, 2229161, 2275550,
+    2322497, 2370005, 2418074, 2466708, 2515908, 2565675, 2616012, 2666920,
+    2718402, 2770458, 2823092, 2876304, 2930097, 2984472, 3039432, 3094977,
+    3151110, 3207832, 3265145, 3323052, 3381553, 3440650, 3500346, 3560641,
+    3621538, 3683038, 3745144, 3807855, 3871176, 3935106, 3999648, 4064803,
+    4130573, 4196960, 4263965, 4331589, 4399836, 4468706, 4538200, 4608321,
+    4679069, 4750448, 4822457, 4895099, 4968376, 5042288, 5116838, 5192027,
+    5267856, 5344328, 5421443, 5499204, 5577611, 5656667, 5736372, 5816729,
+    5897738, 5979402, 6061722, 6144699, 6228335, 6312631, 6397589, 6483210,
+    6569496, 6656448, 6744068, 6832357, 6921317, 7010948, 7101253, 7192233,
+    7283889, 7376223, 7469237, 7562930, 7657306, 7752366, 7848110, 7944540,
+    8041658, 8139465, 8237963, 8337152, 8437035, 8537612, 8638885, 8740855,
+    8843524, 8946893, 9050964, 9155737, 9261215, 9367397, 9474287, 9581885,
+    9690192, 9799210, 9908940, 10019383, 10130542, 10242416, 10355008, 10468318,
+    10582349, 10697100, 10812575, 10928773, 11045697, 11163346, 11281724, 11400831,
+    11520668, 11641236, 11762538, 11884573, 12007344, 12130852, 12255098, 12380082,
+    12505807, 12632274, 12759484, 12887438, 13016137, 13145583, 13275776, 13406719,
+    13538412, 13670857, 13804054, 13938006, 14072712, 14208175, 14344396, 14481375,
+    14619114, 14757615, 14896878, 15036905, 15177696, 15319253, 15461578, 15604671,
+    15748533, 15893166, 16038571, 16184750, 16331702, 16479430, 16627934, 16777216
+};
+
 static unsigned lightness(rmgui_color_t c)
 {
-    return (54u * c.r * c.r + 183u * c.g * c.g + 19u * c.b * c.b) / 256;
+    return (unsigned)((2126ull * srgb_linear[c.r] + 7152ull * srgb_linear[c.g] +
+                       722ull * srgb_linear[c.b] + 5000) / 10000);
+}
+
+static unsigned luminance_contrast(unsigned a, unsigned b)
+{
+    return (unsigned)(((uint64_t)(a > b ? a : b) + 838861) * 1024 /
+                       ((a > b ? b : a) + 838861));
 }
 
 static unsigned ink_contrast(rmgui_color_t ink, rmgui_color_t face)
 {
-    unsigned a = lightness(rmgui_draw_blend(face, ink)), b = lightness(face);
-    return ((a > b ? a : b) + 3251) * 1024 / ((a > b ? b : a) + 3251);
+    return luminance_contrast(lightness(rmgui_draw_blend(face, ink)), lightness(face));
+}
+
+static unsigned covered_ink_contrast(rmgui_color_t ink, rmgui_color_t face,
+                                     unsigned face_luminance)
+{
+    ink.a = (uint8_t)((ink.a * 250u + 127) / 255);
+    return luminance_contrast(lightness(rmgui_draw_blend(face, ink)), face_luminance);
+}
+
+static rmgui_color_t muted_mix(rmgui_color_t muted, rmgui_color_t ink, unsigned amount)
+{
+    return (rmgui_color_t){
+        (uint8_t)((muted.r * (255 - amount) + ink.r * amount + 127) / 255),
+        (uint8_t)((muted.g * (255 - amount) + ink.g * amount + 127) / 255),
+        (uint8_t)((muted.b * (255 - amount) + ink.b * amount + 127) / 255),
+        (uint8_t)((muted.a * (255 - amount) + ink.a * amount + 127) / 255)};
+}
+
+typedef struct {
+    const rmgui_fb_t *sheet;
+    rmgui_rect_t fill;
+    rmgui_color_t background, tint, low, middle;
+    int stops;
+} ink_surface_t;
+
+static int readable_surface(const ink_surface_t *surface, rmgui_color_t candidate,
+                             rmgui_color_t enabled)
+{
+    unsigned char pixels[64 * 4];
+    for (int y = surface->fill.y; y < surface->fill.y + surface->fill.h; ++y)
+        for (int x = surface->fill.x; x < surface->fill.x + surface->fill.w;) {
+            int width = surface->fill.x + surface->fill.w - x;
+            rmgui_fb_t row;
+            if (width > 64) width = 64;
+            row = (rmgui_fb_t){width, 1, pixels};
+            if (rmgui__fill_sprite(&row, surface->sheet, (rmgui_rect_t){x, y, width, 1},
+                NULL, 100, surface->tint, surface->stops >= 2 ? &surface->low : NULL,
+                surface->stops == 3 ? &surface->middle : NULL, 0, 0) != 0) return 0;
+            for (int i = 0; i < width; ++i) {
+                rmgui_color_t face = {pixels[i * 4], pixels[i * 4 + 1],
+                    pixels[i * 4 + 2], pixels[i * 4 + 3]};
+                unsigned luminance, contrast;
+                face = rmgui_draw_blend(surface->background, face);
+                luminance = lightness(face);
+                contrast = covered_ink_contrast(candidate, face, luminance);
+                if (contrast < 2048 ||
+                    contrast >= covered_ink_contrast(enabled, face, luminance)) return 0;
+            }
+            x += width;
+        }
+    return 1;
+}
+
+static rmgui_color_t disabled_ink(rmgui_color_t muted, rmgui_color_t enabled,
+                                  rmgui_color_t face, const ink_surface_t *surface)
+{
+    unsigned face_luminance = lightness(face);
+    unsigned limit = covered_ink_contrast(enabled, face, face_luminance), best = 1024;
+    rmgui_color_t result = enabled;
+    result.a = 0;
+    for (unsigned amount = 0; amount < 255; ++amount) {
+        rmgui_color_t candidate = muted_mix(muted, enabled, amount);
+        unsigned contrast = covered_ink_contrast(candidate, face, face_luminance);
+        if (contrast >= limit) continue;
+        if (contrast >= 2048 && readable_surface(surface, candidate, enabled)) return candidate;
+        if (contrast > best) { result = candidate; best = contrast; }
+    }
+    /* Equal/over-strong muted roles need fading rather than more role mixing. */
+    for (unsigned alpha = 1; alpha < 255; ++alpha) {
+        rmgui_color_t candidate = enabled;
+        unsigned contrast;
+        candidate.a = (uint8_t)((enabled.a * alpha + 127) / 255);
+        contrast = covered_ink_contrast(candidate, face, face_luminance);
+        if (contrast >= limit) continue;
+        if (contrast >= 2048 && readable_surface(surface, candidate, enabled)) return candidate;
+        if (contrast > best) { result = candidate; best = contrast; }
+    }
+    return result;
 }
 
 rmgui_color_t rmgui__skin_title_ink(const rmgui_style_resolved_t *rs)
@@ -672,27 +792,16 @@ static int skin_tints(const rmgui_skin_t *skin,
     return 1;
 }
 
-static int paint_part_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
-                    rmgui_skin_target_t target, rmgui_skin_part_t part,
-                    rmgui_style_states_t states, rmgui_rect_t dst,
+static int paint_bound_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
+                    const rmgui_skin_bound_t *bound, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y, int border_only)
 {
-    const rmgui_skin_bound_t *bound;
     const rmgui_skin_t *skin;
     int scale, stops;
     int64_t ratio;
     rmgui_color_t tint, low, face;
     const rmgui_color_t *a = NULL, *b = NULL;
     rmgui_nine_patch_t patch;
-    if (fb == NULL || rs == NULL || rs->skin == NULL ||
-        (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
-        rs->skin->entries == NULL || rs->skin->count == 0 ||
-        target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
-        part < 0 || part >= RMGUI_SKIN_PART_COUNT ||
-        dst.w <= 0 || dst.h <= 0 || clip.w <= 0 || clip.h <= 0)
-        return 0;
-    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
-    if (bound == NULL) return 0;
     skin = bound->declaration;
     if (border_only && skin->mode != RMGUI_SKIN_NINE_PATCH) return 0;
     if (fb->kind == RMGUI_TARGET_CPU && overlaps(fb->destination.cpu, bound->sheet)) return 0;
@@ -731,21 +840,80 @@ static int paint_part_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
         &patch, scale, tint) == 0;
 }
 
+static void focus_perimeter_to(rmgui_target_t *fb,
+    const rmgui_style_resolved_t *rs, const rmgui_skin_bound_t *bound,
+    rmgui_rect_t dst, rmgui_rect_t clip, int origin_x, int origin_y)
+{
+    const rmgui_skin_t *skin = bound->declaration;
+    int64_t scale, cap, left, top, right, bottom;
+    int64_t x = dst.x, y = dst.y, end_x = x + dst.w, end_y = y + dst.h;
+    if (skin->mode != RMGUI_SKIN_NINE_PATCH) return;
+    scale = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
+        skin->tier_percent;
+    if (scale < 1) scale = 1;
+    cap = ((int64_t)rs->scale_percent * 2 + 50) / 100;
+    if (cap < 1) cap = 1;
+    left = ((int64_t)skin->left * scale + 50) / 100;
+    top = ((int64_t)skin->top * scale + 50) / 100;
+    right = ((int64_t)skin->right * scale + 50) / 100;
+    bottom = ((int64_t)skin->bottom * scale + 50) / 100;
+    if (left > cap) left = cap;
+    if (top > cap) top = cap;
+    if (right > cap) right = cap;
+    if (bottom > cap) bottom = cap;
+    if (left + right > dst.w) {
+        left = (int64_t)dst.w * left / (left + right);
+        right = dst.w - left;
+    }
+    if (top + bottom > dst.h) {
+        top = (int64_t)dst.h * top / (top + bottom);
+        bottom = dst.h - top;
+    }
+    int64_t bands[4][4] = {
+        {x, y, end_x, y + top}, {x, end_y - bottom, end_x, end_y},
+        {x, y + top, x + left, end_y - bottom},
+        {end_x - right, y + top, end_x, end_y - bottom}
+    };
+    clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0, fb->width, fb->height});
+    for (int i = 0; i < 4; ++i) {
+        int64_t a = bands[i][0], b = bands[i][1];
+        int64_t c = bands[i][2], d = bands[i][3];
+        if (a < clip.x) a = clip.x;
+        if (b < clip.y) b = clip.y;
+        if (c > (int64_t)clip.x + clip.w) c = (int64_t)clip.x + clip.w;
+        if (d > (int64_t)clip.y + clip.h) d = (int64_t)clip.y + clip.h;
+        if (a >= c || b >= d) continue;
+        (void)paint_bound_to(fb, rs, bound, dst,
+            (rmgui_rect_t){(int)a, (int)b, (int)(c - a), (int)(d - b)},
+            origin_x, origin_y, 1);
+    }
+}
+
 int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states, rmgui_rect_t dst,
                     rmgui_rect_t clip, int origin_x, int origin_y)
 {
+    const rmgui_skin_bound_t *bound, *focus;
     rmgui_style_states_t focus_state;
-    int painted = paint_part_to(fb, rs, target, part, states, dst, clip,
-                                origin_x, origin_y, 0);
+    int painted;
+    if (fb == NULL || rs == NULL || rs->skin == NULL ||
+        (fb->kind == RMGUI_TARGET_CPU && fb->destination.cpu == NULL) ||
+        rs->skin->entries == NULL || rs->skin->count == 0 ||
+        target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
+        part < 0 || part >= RMGUI_SKIN_PART_COUNT ||
+        dst.w <= 0 || dst.h <= 0 || clip.w <= 0 || clip.h <= 0) return 0;
+    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
+    if (bound == NULL) return 0;
+    painted = paint_bound_to(fb, rs, bound, dst, clip, origin_x, origin_y, 0);
     if (!painted || (states & RMGUI_STYLE_STATE_DISABLED) ||
         !(states & RMGUI_STYLE_STATE_SELECTED) ||
         !(states & RMGUI_STYLE_STATE_FOCUSED)) return painted;
     focus_state = (rmgui_style_states_t)(RMGUI_STYLE_STATE_FOCUSED |
                                         (states & RMGUI_STYLE_STATE_INACTIVE));
-    (void)paint_part_to(fb, rs, target, part, focus_state, dst, clip,
-                        origin_x, origin_y, 1);
+    focus = find_part(rs->skin, (unsigned)target, (unsigned)part, focus_state, rs->scale_percent);
+    if (focus != NULL)
+        focus_perimeter_to(fb, rs, focus, dst, clip, origin_x, origin_y);
     return painted;
 }
 
@@ -760,10 +928,9 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     int stops;
     unsigned char pixel[4] = {0};
     rmgui_fb_t fb = {1, 1, pixel};
+    ink_surface_t surface;
     rmgui_color_t face, ink, background;
-    if (rs->skin_colors == NULL || rs->text.a == 0 ||
-        (states & RMGUI_STYLE_STATE_DISABLED))
-        return rs->text;
+    if (rs->skin_colors == NULL || rs->text.a == 0) return rs->text;
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states,
                       rs->scale_percent);
     if (bound == NULL) return rs->text;
@@ -776,9 +943,12 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
         source.w -= skin->left + skin->right;
         source.h -= skin->top + skin->bottom;
     }
+    surface.fill = source;
     source.x += source.w / 2; source.y += source.h / 2;
     source.w = source.h = 1;
     stops = skin_tints(skin, rs->skin_colors, &tint, &low, &middle);
+    surface.sheet = bound->sheet; surface.background = rs->skin_colors->background;
+    surface.tint = tint; surface.low = low; surface.middle = middle; surface.stops = stops;
     if (rmgui__fill_sprite(&fb, bound->sheet, source, NULL, 100, tint,
         stops >= 2 ? &low : NULL, stops == 3 ? &middle : NULL, 0, 0) != 0 ||
         pixel[3] == 0) return rs->text;
@@ -788,6 +958,8 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     ink = rs->skin_colors->text;
     if (ink_contrast(background, face) > ink_contrast(ink, face))
         ink = background;
+    if (states & RMGUI_STYLE_STATE_DISABLED)
+        return disabled_ink(rs->skin_colors->text_muted, ink, face, &surface);
     return ink_contrast(ink, face) > ink_contrast(rs->text, face) ? ink : rs->text;
 }
 

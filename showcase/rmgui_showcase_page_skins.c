@@ -751,11 +751,14 @@ static int build(int parent)
         return -1;
     (void)snprintf(vocabulary, sizeof vocabulary,
                    "WINDOW chrome bands: %s, %s. TAB exterior segments: %s, %s; "
-                   "TRACK encloses the strip and FILL is its square middle.",
+                   "TRACK encloses the strip and FILL is its square middle. "
+                   "SCROLLBAR horizontal art: %s, %s.",
                    named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TOOLBAR),
                    named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_STATUS),
                    named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TAB_SEGMENT_FIRST),
-                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TAB_SEGMENT_LAST));
+                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TAB_SEGMENT_LAST),
+                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_THUMB_HORIZONTAL),
+                   named(SKIN_PART_NAMES, RMGUI_SKIN_PART_COUNT, RMGUI_SKIN_PART_TRACK_HORIZONTAL));
     if (add_paragraph((int)content, vocabulary, -1, 1, 0, 0) != 0)
         return -1;
     return 0;

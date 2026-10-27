@@ -17,10 +17,12 @@ enum {
 
 /* Material colours are derived only from scheme roles, never fixed RGB.
  * base/panel use PANEL, surface uses RAISED, shadow uses BORDER_STRONG;
- * foreground/muted use TEXT/TEXT_MUTED. Blends preserve these dependencies. */
+ * foreground/muted use TEXT/TEXT_MUTED; decorative string/number hues use
+ * the scheme's Base16 base0b/base09. Blends preserve these dependencies. */
 typedef struct {
     rmgui_color_t base, surface, panel, border, shadow, background;
     rmgui_color_t foreground, muted, accent, focus;
+    rmgui_color_t decorative_string, decorative_number;
 } sk_material_palette_t;
 
 typedef enum {

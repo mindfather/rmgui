@@ -136,6 +136,7 @@ const sk_art_context_t *skins_art_context(int skin)
 int sk_material_palette(const rmgui_style_snapshot_t *style, sk_material_palette_t *out)
 {
     sk_material_palette_t p;
+    rmgui_style_palette_t decorative;
     if (!style || !out) return -1;
     p.base = p.panel = style->colors.panel;
     p.surface = style->colors.raised;
@@ -146,6 +147,10 @@ int sk_material_palette(const rmgui_style_snapshot_t *style, sk_material_palette
     p.muted = style->colors.text_muted;
     p.accent = style->colors.accent;
     p.focus = style->colors.focus;
+    if (rmgui_style_palette_builtin((rmgui_style_scheme_t)style->scheme, &decorative) != 0)
+        return -1;
+    p.decorative_string = decorative.base[11];
+    p.decorative_number = decorative.base[9];
     *out = p;
     return 0;
 }

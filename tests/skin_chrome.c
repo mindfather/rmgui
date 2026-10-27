@@ -1,16 +1,17 @@
 /* Host chrome: compare the actual arranged regions, not a substitute scene. */
 #include "../showcase/rmgui_showcase_internal.h"
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 
-#define SKINS 6
-#define SCHEMES 4
+#define SKINS 7
+#define SCHEMES 5
 #define REGIONS 512
 static const char *const skins[SKINS] = {
-    "none", "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion"
+    "none", "bevel-classic", "flat-hairline", "pixel-retro", "experience", "lion", "remix"
 };
 static const char *const schemes[SCHEMES] = {
-    "default", "catppuccin-latte", "gruvbox-dark", "nord"
+    "default", "catppuccin-latte", "gruvbox-dark", "nord", "solarized-light"
 };
 typedef struct { uint64_t id; uint32_t hash; int art; } region_t;
 static region_t regions[SKINS][SCHEMES][REGIONS];
@@ -56,14 +57,16 @@ static int chrome_role(size_t index, int *art)
     switch (role->role) {
     case ROLE_BANK_TAB: case ROLE_PAGE_TAB: case ROLE_GROUP_TAB:
     case ROLE_SETTINGS_BUTTON: case ROLE_STRIP_STEP: case ROLE_TOGGLE:
-    case ROLE_PANEL: case ROLE_SETTINGS: case ROLE_CHOICE: case ROLE_CHOICE_OPTION:
+    case ROLE_SETTINGS: case ROLE_CHOICE: case ROLE_CHOICE_OPTION:
     case ROLE_VAR_STEP: case ROLE_VAR_CYCLE: case ROLE_RESET: case ROLE_IMPORT:
     case ROLE_EXPORT: case ROLE_VAR_TRACK: case ROLE_SCROLLBAR:
         *art = 1;
         return 1;
+    case ROLE_PANEL:
+        return 1;
     case ROLE_EXHIBIT:
         if (PAGES[g.page].kind == PAGE_KIND_CLASS && role->cell == 0) {
-            *art = 1;
+            /* Cell zero is the scheme-backed diagnostic TEXT_FIELD, not the live specimen. */
             return 1;
         }
         return 0;
@@ -75,12 +78,31 @@ static int chrome_role(size_t index, int *art)
     }
 }
 
+static int background_matches(rmgui_rect_t rect)
+{
+    const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
+    rmgui_color_t background = g.style.colors.background;
+    int x, y;
+    rect = rmgui_rect_intersect(rect, (rmgui_rect_t){0, 0, fb->width, fb->height});
+    for (y = rect.y; y < rect.y + rect.h; ++y)
+        for (x = rect.x; x < rect.x + rect.w; ++x)
+            if (memcmp(fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4,
+                &background, 4) != 0) return 0;
+    return rect.w > 0 && rect.h > 0;
+}
+
 static void record(int skin, int scheme)
 {
     const rmgui_layout_snapshot_t *snapshot = rmgui_layout_snapshot(&g.kernel);
     size_t index, count = 0;
-    /* The margin is exclusively the BACKDROP target, never an exhibit. */
-    regions[skin][scheme][count++] = (region_t){0, hash_rect((rmgui_rect_t){0, 0, 8, 760}), 1};
+    rmgui_rect_t margin = {0, 0, 8, 760};
+    int material_backdrop = skin > 0 && skin < 4;
+    if (!material_backdrop && !background_matches(margin)) {
+        fprintf(stderr, "skin-chrome: scheme BACKGROUND mismatch skin=%s scheme=%s margin\n",
+            skins[skin], schemes[scheme]);
+        ++failures;
+    }
+    regions[skin][scheme][count++] = (region_t){0, hash_rect(margin), material_backdrop};
     for (index = 0; index < snapshot->node_count && count < REGIONS; ++index) {
         const rmgui_layout_snapshot_node_t *node = &snapshot->nodes[index];
         rmgui_rect_t rect = rmgui_rect_intersect(node->rect, node->clip);
@@ -122,11 +144,126 @@ static void compare(int skin, int scheme, int other_skin, int other_scheme, int 
     }
 }
 
+static double luminance(const unsigned char *p)
+{
+    double a[3] = {p[0] / 255.0, p[1] / 255.0, p[2] / 255.0};
+    int i;
+    for (i = 0; i < 3; ++i)
+        a[i] = a[i] <= 0.04045 ? a[i] / 12.92 : pow((a[i] + 0.055) / 1.055, 2.4);
+    return a[0] * 0.2126 + a[1] * 0.7152 + a[2] * 0.0722;
+}
+
+static int readable_label(const rmgui_fb_t *face, const rmgui_fb_t *painted,
+                           const rmgui_fb_t *mask, double bound, double *minimum, size_t *worst)
+{
+    size_t i, samples = 0, pixels = (size_t)face->width * (size_t)face->height;
+    double lowest = 100.0;
+    size_t at = 0;
+    for (i = 0; i < pixels; ++i) {
+        double a, b, ratio;
+        if (mask->pixels[i * 4] < 250) continue;
+        ++samples;
+        a = luminance(face->pixels + i * 4);
+        b = luminance(painted->pixels + i * 4);
+        ratio = a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+        if (ratio < lowest) { lowest = ratio; at = i; }
+    }
+    if (minimum) *minimum = lowest;
+    if (worst) *worst = at;
+    return samples != 0 && lowest >= bound;
+}
+
+static void painted_label_ink(void)
+{
+    static const unsigned states[] = {0, RMGUI_STYLE_STATE_HOVER, RMGUI_STYLE_STATE_PRESSED,
+        RMGUI_STYLE_STATE_FOCUSED, RMGUI_STYLE_STATE_SELECTED, RMGUI_STYLE_STATE_DISABLED,
+        RMGUI_STYLE_STATE_INACTIVE, RMGUI_STYLE_STATE_INACTIVE | RMGUI_STYLE_STATE_HOVER};
+    static const char *const ink_schemes[] = {"aqua", "aero", "catppuccin-latte", "gruvbox-dark"};
+    rmgui_fb_t face = {0}, painted = {0}, mask = {0}, wrong = {0};
+    rmgui_rect_t rect = {0, 0, 160, 48};
+    int skin, scheme, negative_trials = 0, negative_rejections = 0;
+    size_t state;
+    if (rmgui_fb_alloc(&face, rect.w, rect.h) != 0 ||
+        rmgui_fb_alloc(&painted, rect.w, rect.h) != 0 ||
+        rmgui_fb_alloc(&mask, rect.w, rect.h) != 0 ||
+        rmgui_fb_alloc(&wrong, rect.w, rect.h) != 0) {
+        ++failures;
+        goto done;
+    }
+    for (skin = 4; skin <= 5; ++skin)
+        for (scheme = 0; scheme < 4; ++scheme) {
+            if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+                rmgui_showcase_select_skin(skins[skin]) != 0 ||
+                rmgui_showcase_select_scheme(ink_schemes[scheme]) != 0) {
+                ++failures;
+                goto done;
+            }
+            for (state = 0; state < sizeof states / sizeof states[0]; ++state) {
+                rmgui_style_resolved_t rs, probe;
+                size_t bytes = (size_t)rect.w * (size_t)rect.h * 4;
+                const unsigned char *lane;
+                double minimum;
+                size_t worst;
+                double bound = states[state] == 0 ? 3.0 : 2.0;
+                if (rmgui_style_resolve_with_skins(&g.style, &g.assets.binding,
+                    RMGUI_STYLE_CLASS_BUTTON, states[state], 24, 100, &rs) != 0) {
+                    ++failures;
+                    continue;
+                }
+                rmgui_fb_clear(&face, g.style.colors.background);
+                rmgui_fb_clear(&painted, g.style.colors.background);
+                rmgui_button_paint(&face, &g.font, &rs, rect, rect, "");
+                rmgui_button_paint(&painted, &g.font, &rs, rect, rect, "MMMM");
+                probe = rs;
+                probe.skin = NULL;
+                probe.background = probe.border = (rmgui_color_t){0, 0, 0, 255};
+                probe.overlay_disabled = (rmgui_color_t){0, 0, 0, 0};
+                probe.text = (rmgui_color_t){255, 255, 255, 255};
+                rmgui_fb_clear(&mask, probe.background);
+                rmgui_button_paint(&mask, &g.font, &probe, rect, rect, "MMMM");
+                if (!readable_label(&face, &painted, &mask, bound, &minimum, &worst)) {
+                    const unsigned char *surface = face.pixels + worst * 4;
+                    const unsigned char *label = painted.pixels + worst * 4;
+                    fprintf(stderr, "skin-chrome: unreadable real button label skin=%s scheme=%s state=%u "
+                        "bound=%.1f minimum=%.3f pixel=%zu,%zu face=%u,%u,%u ink=%u,%u,%u coverage=%u\n",
+                        skins[skin], ink_schemes[scheme], states[state], bound, minimum,
+                        worst % (size_t)rect.w, worst / (size_t)rect.w,
+                        surface[0], surface[1], surface[2], label[0], label[1], label[2],
+                        mask.pixels[worst * 4]);
+                    ++failures;
+                }
+                memcpy(wrong.pixels, face.pixels, bytes);
+                lane = face.pixels + ((size_t)(rect.h / 2) * (size_t)rect.w + (size_t)(rect.w / 2)) * 4;
+                probe.background = probe.border = (rmgui_color_t){0, 0, 0, 0};
+                probe.text = (rmgui_color_t){lane[0], lane[1], lane[2], 255};
+                rmgui_button_paint(&wrong, &g.font, &probe, rect, rect, "MMMM");
+                ++negative_trials;
+                if (readable_label(&face, &wrong, &mask, bound, NULL, NULL)) {
+                    fprintf(stderr, "skin-chrome: negative face-coloured label-ink signature accepted skin=%s scheme=%s state=%u\n",
+                        skins[skin], ink_schemes[scheme], states[state]);
+                    ++failures;
+                }
+                else ++negative_rejections;
+            }
+            rmgui_showcase_shutdown();
+        }
+done:
+    rmgui_showcase_shutdown();
+    printf("NEGATIVE signature=face-coloured-label-ink verdict=%s rejected=%d/%d expected=64 bounds=3:1-normal,2:1-other\n",
+        negative_trials == 64 && negative_rejections == negative_trials ? "FAIL" : "NOT-REJECTED",
+        negative_rejections, negative_trials);
+    rmgui_fb_free(&face);
+    rmgui_fb_free(&painted);
+    rmgui_fb_free(&mask);
+    rmgui_fb_free(&wrong);
+}
+
 int main(void)
 {
     static const int pages[] = {0, 1, 5, 6, 9, 11, 14, 15, 23};
     size_t page;
     int settings, skin, scheme, other;
+    painted_label_ink();
     for (page = 0; page < sizeof pages / sizeof pages[0]; ++page)
         for (settings = 0; settings < 2; ++settings) {
             memset(counts, 0, sizeof counts);
@@ -135,8 +272,8 @@ int main(void)
                     rmgui_style_resolved_t selected, disabled;
                     if (rmgui_showcase_init(1180, 760, 100) != 0 ||
                         rmgui_showcase_select_page(pages[page]) != 0 ||
-                        rmgui_showcase_select_scheme(schemes[scheme]) != 0 ||
                         rmgui_showcase_select_skin(skins[skin]) != 0 ||
+                        rmgui_showcase_select_scheme(schemes[scheme]) != 0 ||
                         rmgui_showcase_frame() != 0 ||
                         settings_view(settings) != 0) {
                         fprintf(stderr, "skin-chrome: setup failed page=%d settings=%d %s/%s: %s\n",
@@ -163,6 +300,6 @@ int main(void)
                 }
         }
     if (failures) return 1;
-    puts("skin-chrome: host regions respond across 6 skins x 4 schemes, 9 pages, Settings closed/open");
+    puts("skin-chrome: host regions respond across 7 skins x 5 schemes, 9 pages, Settings closed/open; painted label ink rejects unreadable signatures");
     return 0;
 }

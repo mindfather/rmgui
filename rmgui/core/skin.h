@@ -136,9 +136,12 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
  * priority is DISABLED, PRESSED, HOVER, SELECTED, FOCUSED, DEFAULT; INACTIVE
  * is independent. Never inherit another state/part. When SELECTED and FOCUSED
  * are both set without DISABLED, paint the winning state first, then the
- * matching FOCUSED nine-patch's scaled border bands (not its center). Focus
- * tiles and zero-width border bands contribute nothing. No focused entry
- * means no overlay. Insets define the authored focus halo's extent.
+ * matching FOCUSED nine-patch through disjoint outer destination bands.
+ * Each band's width is its scaled source inset capped at two logical pixels
+ * (rounded to device pixels, minimum cap one); opposing bands shrink
+ * proportionally when the destination is smaller. Physical corner-preserving
+ * caps are not focus-ring widths. Focus tiles, zero-width bands and absent
+ * focused entries contribute nothing. The selected interior is untouched.
  * Return 1 for present base skin (even transparent), 0 for no match, NULL
  * inputs or empty dst/clip. Origin is absolute device px; no allocation or
  * procedural fallback is performed. WINDOW/TOOLBAR and WINDOW/STATUS use
