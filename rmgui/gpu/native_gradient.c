@@ -439,6 +439,13 @@ static int field_retained_key(rmgui_native_t *g,const rmgui__native_run_t *run,
         field_retained_source(g,run->key.mask,key,1);
 }
 
+static void field_retained_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,
+    const rmgui__native_run_t *run)
+{
+    field_program_t *p=g->family_state[FIELD_STATE];
+    field_draw(g,pass,run,p->retained_instances,0);
+}
+
 static void field_retain(rmgui_native_t *g)
 {
     field_program_t *p=g->family_state[FIELD_STATE];
@@ -469,15 +476,8 @@ static void field_retain(rmgui_native_t *g)
     sg_write_buffer_transient(&(sg_write_buffer_desc){
         .src.data={&instance,sizeof instance},.dst.buffer=p->retained_instances});
     rmgui__native_pass_t pass={.width=(int)instance.rect[2],.height=(int)instance.rect[3]};
-    sg_begin_pass(&(sg_pass){.attachments.colors[0]=p->retained_attachment,
-        .action.colors[0]={.load_action=SG_LOADACTION_DONTCARE,.store_action=SG_STOREACTION_STORE}});
-    sg_apply_viewport(0,0,pass.width,pass.height,true);
-    sg_apply_scissor_rect(0,0,pass.width,pass.height,true);
-    field_draw(g,&pass,run,p->retained_instances,0);
-    sg_end_pass();
-    g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
-    g->pending_stats.staging_upload_bytes+=sizeof instance;
-    ++g->pending_stats.scissor_changes;
+    rmgui__native_frame_offscreen(g,p->retained_attachment,&pass,run,
+        field_retained_draw,sizeof instance);
     p->retained_valid=1;
 }
 

@@ -1,7 +1,7 @@
 #define main rmgui_exact_gradient_fixture_main
 #include "gpu_replay.c"
 #undef main
-#include "native_frame.h"
+#include "native_image.h"
 #include "native_fixtures.c"
 #include <limits.h>
 
@@ -282,12 +282,12 @@ static void field_store_capacity(const rmgui_native_desc_t *desc)
 static void field_mixed_parameters(const rmgui_native_desc_t *desc)
 {
     size_t limit=(size_t)sg_query_limits().max_image_size_2d;
-    size_t images=(2*limit+9)/10;
+    size_t images=(2*limit+RMGUI_NATIVE_BLIT_ROWS-1)/RMGUI_NATIVE_BLIT_ROWS;
     rmgui_draw_command_t *commands=calloc(images+1,sizeof *commands);
     CHECK(commands);
     rmgui_native_desc_t mixed=*desc;
     mixed.storage.instances=images+1;
-    mixed.parameters=images*10+4;
+    mixed.parameters=images*RMGUI_NATIVE_BLIT_ROWS+4;
     rmgui_native_t *native=NULL;
     CHECK(rmgui_native_create(&native,&mixed)==RMGUI_REPLAY_OK);
     unsigned char pixel[]={29,71,113,255};
