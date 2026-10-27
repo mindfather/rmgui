@@ -1,5 +1,5 @@
 #!/bin/sh
-# Native browser gate: CPU page against gpu.html?mode=native, every declared
+# Native browser gate: CPU page against gpu.html, every declared
 # page at 100% and 200% DPR, frozen J comparator (native_metrics.cjs) over
 # host reference provenance, recorded-stream controls 1/3/4, and declared
 # EXPECTED-REFUSED frames reported separately. SwiftShader software only.
@@ -15,4 +15,4 @@ for file in index.html gpu.html rmgui.js rmgui-showcase.js rmgui-showcase.wasm r
     test -s "$site/$file" || { echo "FAIL missing $site/$file" >&2; exit 1; }
 done
 exec "${3:-${NODE:-node}}" "$tests/gpu_showcase.cjs" "$site" "$2" \
-    "$tests/../showcase/rmgui_showcase.h" "$tests/gpu_replay_tolerances.h" --native
+    "$tests/../showcase/rmgui_showcase.h"

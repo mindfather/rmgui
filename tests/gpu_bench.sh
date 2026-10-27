@@ -1,5 +1,5 @@
 #!/bin/sh
-# make check-gpu-bench: CPU raster + upload versus GPU replay frame times on
+# make check-gpu-bench: CPU raster + upload versus native GPU frame times on
 # the EGL surfaceless GLES3 device, for the TestLab rmgui-gpu-replay workload.
 #
 # usage: gpu_bench.sh BINARY
@@ -9,8 +9,7 @@
 # rmgui-gpu-replay REV`; use --native-accept on its collected result directory.
 # RMGUI_BENCH_NATIVE_ACCEPT=1 also gates immediately after a hardware run.
 # Native refuses are nonfatal during development, never hardware passes.
-# .scenes[].native holds NATIVE verdict/timings/counters/check separately from
-# unchanged .replay[]. Native gpu covers prepare, consume, mesh and commit (all work);
+# .scenes[].native holds NATIVE verdict/timings/counters/check.
 # phase_ms.gpu_wait_and_sync is a residual, not a GPU measurement.
 # Mixed scenes without reference edge provenance use check.policy=aggregate_only.
 # Its sealed-stream census counts translucent command coverage rectangles,
@@ -25,7 +24,7 @@
 # MAE<=2+increment / filtered<=1+increment (caps 4 and 3 respectively).
 # Repeated low-alpha OVER can accumulate CPU combined-UNORM versus hardware
 # fixed-function product-rounding error; this bounded aggregate allowance never
-# changes per-pixel max/ink/edge/local fixture limits or exact/replay checks.
+# changes per-pixel max/ink/edge/local fixture limits.
 # .native.check adds translucent_overdraw_depth, aggregate_mae_ceiling and
 # aggregate_filtered_mae_ceiling; census_class still uses its frozen class row.
 # Aggregate-only checks are not a replacement for native fixture gates.
@@ -48,16 +47,11 @@
 # Output directory: $TESTLAB_OUT, else build/gpu-bench/out. Files: gpu.json
 # (renderer/vendor/version of the timed context), bench.json, bench.log.
 # TestLab also enables gpu-batches.jsonl: up to three separate diagnostic samples
-# per scene/mode, timestamped draw batches and pass-begin/clear spans in GPU ns.
-# Eligible full-viewport initial REPLACE streams pair CLEAR and DONTCARE passes;
-# DONTCARE output must byte-match CLEAR. Other streams retain CLEAR only.
+# per scene, timestamped native draw batches and pass-begin/clear spans in GPU ns.
 # Outside TestLab, opt in with RMGUI_BENCH_GPU_BATCH_TIMERS=1.
 # gpu-batches.jsonl retains a whole-record raw prefix within 5 MiB and reports
 # omitted frame/batch serialization counts. Query measurement continues.
-# GPU_BATCH_SUMMARY lines retain scene/mode/policy aggregates across samples in
-# bench.log even after raw serialization stops. Group tuples are GPU ns/draws/
-# instances/records; overflow categories fold into an explicit other tuple.
-# All added diagnostic stdout is capped at 1 MiB; ordinary artifact limits stay.
+# Diagnostic stdout is capped at 1 MiB; ordinary artifact limits stay.
 # RMGUI_BENCH_FRAMES (default 30) timed frames after RMGUI_BENCH_WARMUP
 # (default 5) per measurement. A software renderer prints
 # HARDWARE_EVIDENCE=no and fails unless RMGUI_BENCH_ALLOW_SOFTWARE=1.
@@ -66,39 +60,29 @@
 # Only this opt-in diagnostic adds changed_frames:true to bench.json.
 #
 # bench.json (times in ms; every timing is {n,median_ms,p95_ms,min_ms,max_ms,
-# mean_ms} or null; checks are {status PASS|FAIL|MEASURED_ONLY, max_rgba,
-# mean_abs, differing_pixels, compared_pixels, limit_max (class maximum),
-# limit_mean (effective), overlap_bound, overlap_limit_max,
-# pixels_over_class_max, pixels_over_limit, worst{x,y,diff,limit}}; the
-# per-pixel limit is max(class maximum, summed class maxima of covering draws)):
+# mean_ms} or null; CPU upload checks retain their zero-error opaque-pixel bound):
 #   .hardware_evidence bool, .frames, .warmup, .clock, .sync, .gpu_timer,
 #   .summary {scenes, passed, failed, refused, capacity, errors, ...}
 #   .scenes[] {name, kind painter|mixed|synthetic|showcase, width, height, dpr,
 #     status PASS|FAIL|REFUSED|CAPACITY|ERROR, refused_op, refused_stage,
-#     capacity_kind (API class or BENCH_* policy limit), replay_status (null if
-#     prepare was not attempted; else {result, capacity_kind, operation,
-#     command_index, instances, resources, images, upload_bytes}),
-#     stream {commands, ..., ops{OPNAME: count}}, replay_desc (including separate
-#     resources bind-table capacity and image_resources RGBA slot capacity),
+#     capacity_kind, stream {commands, ..., ops{OPNAME: count}},
 #     memory_estimate_bytes {gpu{...}, cpu{...}},
-#     phase_ms {mode FAST, record, prepare, consume, gpu_wait_and_sync} or null,
+#     phase_ms {mode NATIVE, record, prepare, consume, gpu, gpu_wait_and_sync} or null,
 #     cpu_raster {total, raster, upload_submit, draw_submit, gpu,
 #       upload_bytes_per_frame, upload_check}            (A: paint+upload+quad)
-#     replay[] {mode FAST|EXACT, record (B), prepare, consume (C),
-#       end_to_end (D: record+prepare+consume+commit+glFinish), gpu,
-#       phase_ms, counters_first_frame, counters_steady, check}
+#     native {mode NATIVE, status, prepare_verdict, record, prepare, consume,
+#       end_to_end (record+prepare+consume+commit+glFinish), gpu, phase_ms,
+#       counters_first_frame, counters_steady, check, ...}
 #     damage[] {case full_repaint|caret_blink|scroll, applicable, reason,
 #       damage_px_median, damage_fraction_median, cpu{total,
-#       step_state_layout_paint, gpu, upload_check},
-#       replay{record, prepare, consume, end_to_end, gpu, check}}}
+#       step_state_layout_paint, gpu, upload_check}}}
 # e.g. jq -r '.scenes[] | [.name, .status, .cpu_raster.total.median_ms,
-#   .replay[0].end_to_end.median_ms] | @tsv' bench.json
+#   .native.end_to_end.median_ms] | @tsv' bench.json
 # phase_ms values use the same timing objects as above. gpu_wait_and_sync is
 # measured per frame as end_to_end - record - prepare - consume, then summarized;
 # it includes pass/commit overhead plus glFinish waiting, not pure GPU time.
-# Policy limits: 131072 replay instances and 1 GiB descriptor-backed GPU
-# storage. Preflight policy rejections have BENCH_* capacity_kind and never
-# fabricate an API status.
+# Native storage is fixed at creation, including 131072 instances.
+# Pool preflight failures retain their native capacity diagnostic.
 set -eu
 native_accept()
 {

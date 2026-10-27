@@ -36,7 +36,7 @@ if [ "$self_test" = 1 ]; then
     if sh "$0" $option "$work/out" "$log" > "$work/control.log" 2>&1; then
         fail 'accepted missing native TASKBAR mesh counters'
     fi
-    grep -Fq 'native/replay benchmark record contract' "$work/control.log" || {
+    grep -Fq 'native benchmark record contract' "$work/control.log" || {
         cat "$work/control.log" >&2
         fail 'missing mesh fixture failed for an unrelated reason'
     }
@@ -88,8 +88,7 @@ jq -e '
     all(.first_frame.mesh_draws,.first_frame.conversions,.first_frame.uploads; counter);
   (.scenes|type)=="array" and (.scenes|length)>0 and
   all(.scenes[];
-    (.replay|type)=="array" and
-    all(.replay[]; .mode=="FAST" or .mode=="EXACT") and
+    (has("replay")|not) and
     .native.mode=="NATIVE" and
     (.native.status | IN("PASS","FAIL","REFUSED","CAPACITY","ERROR")) and
     (.native.class_gpu_profile.available==false) and
@@ -110,7 +109,7 @@ jq -e '
        (.native.counters_steady.peak_gpu_bytes|length)==8
      else true end)) and
   (.summary.native | has("passed") and has("refused") and has("capacity") and has("failed") and has("errors"))
-  ' "$dir/bench.json" > /dev/null || fail 'native/replay benchmark record contract'
+  ' "$dir/bench.json" > /dev/null || fail 'native benchmark record contract'
 renderer=$(jq -r .renderer "$dir/gpu.json")
 grep -Fxq "GL_RENDERER=$renderer" "$log" || fail "log lacks the line GL_RENDERER=$renderer"
 software=0

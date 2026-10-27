@@ -1,8 +1,7 @@
-/* Browser-owned WebGL2 presentation of bounded recorded UI commands. */
+/* Browser-owned native WebGL2 presentation of bounded recorded UI commands. */
 #define SOKOL_IMPL
 #define SOKOL_TRACE_HOOKS
-#include <rmgui/gpu_mesh.h>
-#include <rmgui/gpu_replay.h>
+#include <rmgui/native_gpu.h>
 #include "../rmgui_showcase.h"
 #include "rmgui_showcase_gpu_pools.h"
 #include "rmgui_showcase_native.h"
@@ -15,55 +14,43 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Limits are device pixels. Replay storage follows rmgui_showcase_gpu_pools.h:
- * same-size union growth preserves replay and output; viewport/budget replacement
- * recreates storage. Steady frames create no presenter storage or GPU resources. */
-enum { ITEMS = 5, TILE_SIDE = 384, COMMANDS = 65536, RESOURCES = SHOWCASE_REPLAY_RESOURCES,
-       IMAGE_RESOURCES = SHOWCASE_REPLAY_BINDINGS, INSTANCES = SHOWCASE_REPLAY_INSTANCES,
-       PAYLOAD_BYTES = 16 * 1024 * 1024, CLASS_COUNT = 4096, CLASS_HASH = 8192 };
+/* Limits are device pixels. Native storage is recreated outside passes when
+ * viewport, texture tiers or geometry capacities change. */
+enum { ITEMS = 5, COMMANDS = 65536, RESOURCES = SHOWCASE_NATIVE_RESOURCES,
+       IMAGE_RESOURCES = SHOWCASE_NATIVE_BINDINGS, INSTANCES = SHOWCASE_NATIVE_INSTANCES,
+       PAYLOAD_BYTES = 16 * 1024 * 1024 };
 static struct {
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
-    rmgui_replay_t *replay;
     rmgui_native_t *native;
     showcase_native_capacity_t native_capacity;
     rmgui_showcase_native_mesh_t *native_mesh;
     rmgui_showcase_native_mesh_stats_t native_mesh_stats;
-    int native_mode, output_valid, refused;
+    int output_valid, refused;
     unsigned refused_opcode;
     size_t refused_command;
     rmgui_draw_stream_t stream;
     rmgui_draw_command_t commands[COMMANDS];
     rmgui_draw_resource_t resources[RESOURCES];
     union { max_align_t align; unsigned char bytes[PAYLOAD_BYTES]; } payload;
-    rmgui_gpu_mesh_t *meshes[ITEMS];
-    const rmgui_mesh_large_model_t *models[ITEMS];
-    uint64_t generations[ITEMS];
-    sg_image linear, depth, tiles[ITEMS], output;
-    sg_view linear_attachment, linear_texture, depth_attachment;
-    sg_view tile_attachments[ITEMS], tile_textures[ITEMS], output_attachment, output_texture;
-    int tile_w[ITEMS], tile_h[ITEMS];
+    sg_image output;
+    sg_view output_attachment, output_texture;
     size_t mesh_draws[ITEMS];
     sg_sampler sampler;
     sg_shader transfer_shader;
-    sg_pipeline encode_pipeline, copy_pipeline;
+    sg_pipeline copy_pipeline;
     sg_buffer triangle;
-    rmgui_replay_external_t external[ITEMS];
-    const rmgui_fb_t *captures[IMAGE_RESOURCES];
-    size_t capture_count, command_count;
+    const rmgui_fb_t *gpu_only_captures[IMAGE_RESOURCES];
+    size_t gpu_only_capture_count, command_count;
     size_t recorded_resources, recorded_images;
     int source_width, source_height;
     size_t frame_draws, total_draws, image_bytes, image_peak_bytes;
     struct { uint32_t id; size_t bytes; } image_allocations[512];
-    uint16_t *class_pixels;
     showcase_native_provenance_t *provenance;
     size_t glyph_upload_bytes, cpu_fallbacks;
-    uint64_t classes[CLASS_COUNT];
-    uint16_t class_hash[CLASS_HASH];
-    size_t class_count;
     showcase_pools_t pools;
-    unsigned frames, pool_grows, replay_creates;
+    unsigned frames, native_creates;
     int width, height, failed, ready, inspect, control, control_applied;
-    int control_command, control_second, control_op, control_shifted;
+    int control_command, control_second, control_op;
     rmgui_rect_t control_rect;
     double prepare_ms, pool_prepare_ms, consume_ms;
     char diagnostic[256], info[524288];
@@ -114,7 +101,6 @@ static void trace_draw_ex(int first, int vertices, int instances, int vertex, in
 
 static void release_output(void)
 {
-    rmgui_replay_release(host.replay); host.replay = NULL;
     rmgui_native_release(host.native); host.native = NULL;
     host.output_valid = 0;
     if (host.output_texture.id) sg_destroy_view(host.output_texture);
@@ -122,7 +108,6 @@ static void release_output(void)
     if (host.output.id) sg_destroy_image(host.output);
     host.output_texture = host.output_attachment = (sg_view){0};
     host.output = (sg_image){0};
-    free(host.class_pixels); host.class_pixels = NULL;
     showcase_native_provenance_release(host.provenance); host.provenance = NULL;
     host.width = host.height = 0;
 }
@@ -135,18 +120,6 @@ EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_shutdown(void)
     if (sg_isvalid()) {
         release_output();
         rmgui_showcase_native_mesh_release(host.native_mesh); host.native_mesh = NULL;
-        for (int i = 0; i < ITEMS; ++i) {
-            rmgui_gpu_mesh_destroy(host.meshes[i]); host.meshes[i] = NULL;
-            if (host.tile_textures[i].id) sg_destroy_view(host.tile_textures[i]);
-            if (host.tile_attachments[i].id) sg_destroy_view(host.tile_attachments[i]);
-            if (host.tiles[i].id) sg_destroy_image(host.tiles[i]);
-        }
-        if (host.linear_texture.id) sg_destroy_view(host.linear_texture);
-        if (host.linear_attachment.id) sg_destroy_view(host.linear_attachment);
-        if (host.depth_attachment.id) sg_destroy_view(host.depth_attachment);
-        if (host.linear.id) sg_destroy_image(host.linear);
-        if (host.depth.id) sg_destroy_image(host.depth);
-        if (host.encode_pipeline.id) sg_destroy_pipeline(host.encode_pipeline);
         if (host.copy_pipeline.id) sg_destroy_pipeline(host.copy_pipeline);
         if (host.transfer_shader.id) sg_destroy_shader(host.transfer_shader);
         if (host.triangle.id) sg_destroy_buffer(host.triangle);
@@ -159,50 +132,36 @@ EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_shutdown(void)
 static sg_shader transfer_shader(void)
 {
     static const char vertex[] = "#version 300 es\nprecision highp float;\nin vec2 position;out vec2 uv;void main(){gl_Position=vec4(position,0,1);uv=position*0.5+0.5;}";
-    static const char fragment[] = "#version 300 es\nprecision highp float;\nuniform sampler2D picture;uniform vec4 control;in vec2 uv;out vec4 color;void main(){vec2 at=uv;if(control.x>0.5)at=vec2(uv.x*control.y,1.0-(1.0-uv.y)*control.z);vec4 p=texture(picture,at);if(control.x>0.5){vec3 c=p.a>0.0?clamp(p.rgb/p.a,0.0,1.0):vec3(0);p.rgb=mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}color=p;}";
+    static const char fragment[] = "#version 300 es\nprecision highp float;\nuniform sampler2D picture;in vec2 uv;out vec4 color;void main(){color=texture(picture,uv);}";
     return sg_make_shader(&(sg_shader_desc){
         .vertex_func.source = vertex, .fragment_func.source = fragment,
         .attrs[0] = {.base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position"},
-        .uniform_blocks[0] = {.stage = SG_SHADERSTAGE_FRAGMENT, .size = 16,
-            .glsl_uniforms[0] = {.glsl_name = "control", .type = SG_UNIFORMTYPE_FLOAT4}},
         .views[0].texture = {.stage = SG_SHADERSTAGE_FRAGMENT,
             .image_type = SG_IMAGETYPE_2D, .sample_type = SG_IMAGESAMPLETYPE_FLOAT},
         .samplers[0] = {.stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING},
         .texture_sampler_pairs[0] = {.stage = SG_SHADERSTAGE_FRAGMENT,
             .view_slot = 0, .sampler_slot = 0, .glsl_name = "picture"}});
 }
-static int create_transfer(void)
+static int create_presenter(void)
 {
     static const float vertices[] = {-1, -1, 3, -1, -1, 3};
     host.sampler = sg_make_sampler(&(sg_sampler_desc){.min_filter = SG_FILTER_NEAREST,
         .mag_filter = SG_FILTER_NEAREST, .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE});
     host.triangle = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(vertices)});
     host.transfer_shader = transfer_shader();
-    sg_pipeline_desc p = {.shader = host.transfer_shader,
+    host.copy_pipeline = sg_make_pipeline(&(sg_pipeline_desc){.shader = host.transfer_shader,
         .layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT2, .sample_count = 1,
-        .depth.pixel_format = SG_PIXELFORMAT_NONE, .colors[0].pixel_format = SG_PIXELFORMAT_RGBA8};
-    host.encode_pipeline = sg_make_pipeline(&p);
-    p.depth.pixel_format = SG_PIXELFORMAT_DEPTH;
-    host.copy_pipeline = sg_make_pipeline(&p);
-    if (host.native_mode) return !host.failed;
-    host.linear = sg_make_image(&(sg_image_desc){.width = TILE_SIDE, .height = TILE_SIDE,
-        .pixel_format = SG_PIXELFORMAT_SRGB8A8, .usage.color_attachment = true});
-    host.depth = sg_make_image(&(sg_image_desc){.width = TILE_SIDE, .height = TILE_SIDE,
-        .pixel_format = SG_PIXELFORMAT_DEPTH, .usage.depth_stencil_attachment = true});
-    host.linear_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.linear});
-    host.linear_texture = sg_make_view(&(sg_view_desc){.texture.image = host.linear});
-    host.depth_attachment = sg_make_view(&(sg_view_desc){.depth_stencil_attachment.image = host.depth});
+        .depth.pixel_format = SG_PIXELFORMAT_DEPTH, .colors[0].pixel_format = SG_PIXELFORMAT_RGBA8});
     return !host.failed;
 }
-static void transfer(sg_pipeline pipeline, sg_view texture, int width, int height, int encode)
+static void present_output(int width, int height)
 {
-    float control[4] = {(float)encode, (float)width / TILE_SIDE, (float)height / TILE_SIDE, 0};
     sg_apply_viewport(0, 0, width, height, true);
     sg_apply_scissor_rect(0, 0, width, height, true);
-    sg_apply_pipeline(pipeline);
+    sg_apply_pipeline(host.copy_pipeline);
     sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = host.triangle,
-        .views[0] = texture, .samplers[0] = host.sampler});
-    sg_apply_uniforms(0, &SG_RANGE(control)); sg_draw(0, 3, 1);
+        .views[0] = host.output_texture, .samplers[0] = host.sampler});
+    sg_draw(0, 3, 1);
 }
 static int resize_output(int width, int height, const showcase_pools_t *pools)
 {
@@ -212,67 +171,12 @@ static int resize_output(int width, int height, const showcase_pools_t *pools)
     host.output_attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = host.output});
     host.output_texture = sg_make_view(&(sg_view_desc){.texture.image = host.output});
     host.pools = *pools;
-    if (host.native_mode) {
-        rmgui_native_desc_t desc = showcase_native_desc(&host.pools, &host.native_capacity);
-        if (rmgui_native_create(&host.native, &desc) != RMGUI_REPLAY_OK || host.failed)
-            return fail("Native GPU viewport storage creation failed");
-    } else {
-        rmgui_replay_desc_t desc = showcase_pools_desc(&host.pools);
-        if (rmgui_replay_create(&host.replay, &desc) != RMGUI_REPLAY_OK || host.failed)
-            return fail("GPU replay viewport storage creation failed");
-    }
-    ++host.replay_creates;
-    if (host.inspect) {
-        host.class_pixels = calloc((size_t)width * (size_t)height, sizeof *host.class_pixels);
-        if (!host.class_pixels) return fail("GPU inspection storage creation failed");
-    }
+    rmgui_native_desc_t desc = showcase_native_desc(&host.pools, &host.native_capacity);
+    if (rmgui_native_create(&host.native, &desc) != RMGUI_NATIVE_OK || host.failed)
+        return fail("Native GPU viewport storage creation failed");
+    ++host.native_creates;
     host.width = width; host.height = height;
     return 0;
-}
-static int draw_item(const rmgui_showcase_mesh_item_t *item, int slot)
-{
-    const rmgui_gpu_desc_t desc = {SG_PIXELFORMAT_SRGB8A8, SG_PIXELFORMAT_DEPTH, 1};
-    if (host.models[slot] != item->instance->model || host.generations[slot] != item->model_generation) {
-        rmgui_gpu_mesh_destroy(host.meshes[slot]); host.meshes[slot] = NULL;
-        if (rmgui_gpu_mesh_large_create(&host.meshes[slot], &desc, item->instance->model) != RMGUI_GPU_OK)
-            return fail("GPU taskbar model upload failed");
-        host.models[slot] = item->instance->model; host.generations[slot] = item->model_generation;
-    }
-    int width = item->underlay->width, height = item->underlay->height;
-    if (width <= 0 || height <= 0 || width > TILE_SIDE || height > TILE_SIDE)
-        return fail("GPU taskbar insertion exceeds tile capacity");
-    if (host.tile_w[slot] != width || host.tile_h[slot] != height) {
-        if (host.tile_textures[slot].id) sg_destroy_view(host.tile_textures[slot]);
-        if (host.tile_attachments[slot].id) sg_destroy_view(host.tile_attachments[slot]);
-        if (host.tiles[slot].id) sg_destroy_image(host.tiles[slot]);
-        host.tiles[slot] = sg_make_image(&(sg_image_desc){.width = width, .height = height,
-            .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.color_attachment = true});
-        host.tile_attachments[slot] = sg_make_view(&(sg_view_desc){.color_attachment.image = host.tiles[slot]});
-        host.tile_textures[slot] = sg_make_view(&(sg_view_desc){.texture.image = host.tiles[slot]});
-        host.tile_w[slot] = width; host.tile_h[slot] = height;
-        if (host.failed) return -1;
-    }
-    rmgui_rect_t rect = {0, 0, item->rect.w, item->rect.h};
-    rmgui_rect_t clip = item->clip; clip.x -= item->rect.x; clip.y -= item->rect.y;
-    sg_begin_pass(&(sg_pass){.attachments = {.colors[0] = host.linear_attachment,
-        .depth_stencil = host.depth_attachment}, .action = {.colors[0] = {
-        .load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 0}},
-        .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1}}});
-    const rmgui_gpu_frame_t frame = {TILE_SIDE, TILE_SIDE};
-    rmgui_gpu_mesh_begin(host.meshes[slot], &frame);
-    size_t first_draw = host.frame_draws;
-    int result = rmgui_gpu_mesh_large_draw(host.meshes[slot], item->instance,
-        rect, clip, &item->camera, &item->style);
-    rmgui_gpu_mesh_end(host.meshes[slot]); sg_end_pass();
-    host.mesh_draws[slot] = host.frame_draws - first_draw;
-    if (result != RMGUI_GPU_OK) return fail("GPU mesh refused the frame");
-    sg_begin_pass(&(sg_pass){.attachments.colors[0] = host.tile_attachments[slot],
-        .action.colors[0].load_action = SG_LOADACTION_DONTCARE});
-    transfer(host.encode_pipeline, host.linear_texture, width, height, 1); sg_end_pass();
-    host.external[slot] = (rmgui_replay_external_t){.source = item->underlay,
-        .image = host.tiles[slot], .view = host.tile_textures[slot],
-        .width = width, .height = height, .v_up = 1};
-    return host.failed ? -1 : 0;
 }
 static void stream_inventory(const rmgui_draw_stream_t *stream, unsigned depth)
 {
@@ -287,23 +191,9 @@ static void stream_inventory(const rmgui_draw_stream_t *stream, unsigned depth)
             if (r->height > host.source_height) host.source_height = r->height;
         }
         if (r->kind == RMGUI_RESOURCE_SUBSTREAM) stream_inventory(r->borrowed, depth + 1);
-        if (r->kind == RMGUI_RESOURCE_CAPTURE_RGBA && host.capture_count < IMAGE_RESOURCES)
-            host.captures[host.capture_count++] = r->borrowed;
+        if (r->kind == RMGUI_RESOURCE_CAPTURE_RGBA && host.gpu_only_capture_count < IMAGE_RESOURCES)
+            host.gpu_only_captures[host.gpu_only_capture_count++] = r->borrowed;
     }
-}
-static unsigned class_index(uint64_t bits)
-{
-    size_t at = (size_t)((bits ^ (bits >> 29) ^ (bits >> 47)) * UINT64_C(11400714819323198485)) & (CLASS_HASH - 1);
-    for (size_t n = 0; n < CLASS_HASH; ++n, at = (at + 1) & (CLASS_HASH - 1)) {
-        unsigned id = host.class_hash[at];
-        if (id && host.classes[id - 1] == bits) return id - 1;
-        if (!id) {
-            if (host.class_count == CLASS_COUNT) return CLASS_COUNT;
-            id = (unsigned)host.class_count++; host.classes[id] = bits;
-            host.class_hash[at] = (uint16_t)(id + 1); return id;
-        }
-    }
-    return CLASS_COUNT;
 }
 static int particle_floor(int64_t value)
 {
@@ -358,7 +248,7 @@ static rmgui_rect_t particle_bounds(const rmgui_draw_stream_t *s, const rmgui_dr
 static rmgui_rect_t command_bounds(const rmgui_draw_stream_t *s, const rmgui_draw_command_t *c)
 {
     rmgui_rect_t r = c->rect;
-    if (host.native_mode && c->op == RMGUI_CMD_PARTICLES) return particle_bounds(s, c);
+    if (c->op == RMGUI_CMD_PARTICLES) return particle_bounds(s, c);
     if (c->op == RMGUI_CMD_HLINE) r.h = 1;
     if (c->op == RMGUI_CMD_VLINE) { r.h = r.w; r.w = 1; }
     if (c->op == RMGUI_CMD_LINE) {
@@ -407,55 +297,9 @@ static rmgui_rect_t command_bounds(const rmgui_draw_stream_t *s, const rmgui_dra
     return rmgui_rect_intersect(r, c->clip);
 }
 
-static int stream_classes(const rmgui_draw_stream_t *s, unsigned depth, uint64_t *bits)
-{
-    if (depth == 32) return 0;
-    for (size_t i = 0; i < s->command_count; ++i) {
-        if (s->commands[i].op > RMGUI_CMD_TILE_SHADE)
-            return fail("Native-only opcode has no exact replay tolerance class");
-        *bits |= UINT64_C(1) << s->commands[i].op;
-    }
-    for (size_t i = 0; i < s->resource_count; ++i)
-        if (s->resources[i].kind == RMGUI_RESOURCE_SUBSTREAM &&
-            stream_classes(s->resources[i].borrowed, depth + 1, bits) != 0)
-            return -1;
-    return 0;
-}
-
-static int coverage(const rmgui_draw_stream_t *s)
-{
-    rmgui_rect_t sheet = {0, 0, host.width, host.height};
-    memset(host.class_pixels, 0, (size_t)host.width * (size_t)host.height * sizeof *host.class_pixels);
-    memset(host.class_hash, 0, sizeof host.class_hash); host.class_count = 0;
-    (void)class_index(0);
-    for (size_t i = 0; i < s->command_count; ++i) {
-        const rmgui_draw_command_t *c = &s->commands[i];
-        if (c->op == RMGUI_CMD_CAPTURE) continue;
-        rmgui_rect_t r = rmgui_rect_intersect(command_bounds(s, c), sheet);
-        unsigned op = c->op;
-        if (op > RMGUI_CMD_TILE_SHADE)
-            return fail("Native-only opcode has no exact replay tolerance class");
-        int reset = op == RMGUI_CMD_REPLACE || op == RMGUI_CMD_VGRAD ||
-            (op == RMGUI_CMD_RECT && c->data[3] == 255);
-        uint64_t bits = reset ? 0 : UINT64_C(1) << op;
-        if (op == RMGUI_CMD_LAYER || op == RMGUI_CMD_COMPOSITE || op == RMGUI_CMD_LAYER_SHADOW)
-            bits |= UINT64_C(1) << (RMGUI_CMD_TILE_SHADE + 3);
-        if (c->resource < s->resource_count && s->resources[c->resource].kind == RMGUI_RESOURCE_SUBSTREAM &&
-            stream_classes(s->resources[c->resource].borrowed, 0, &bits) != 0)
-            return -1;
-        for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
-            size_t pixel = (size_t)y * (size_t)host.width + (size_t)x;
-            uint64_t combined = bits | (reset ? 0 : host.classes[host.class_pixels[pixel]]);
-            unsigned id = class_index(combined);
-            if (id == CLASS_COUNT) return fail("GPU class receipt storage exhausted");
-            host.class_pixels[pixel] = (uint16_t)id;
-        }
-    }
-    return 0;
-}
 static int control_fixture(rmgui_draw_stream_t *s)
 {
-    if (!host.native_mode || host.control < 3) return 0;
+    if (host.control < 3) return 0;
     int percent = 100;
     if (sscanf(rmgui_showcase_scale_line(), "percent=%d", &percent) != 1) return fail("Native control scale unavailable");
     int scale = percent / 100;
@@ -479,7 +323,7 @@ static int control_fixture(rmgui_draw_stream_t *s)
 static void controls(rmgui_draw_stream_t *s, unsigned depth)
 {
     if (depth == 32) return;
-    if (depth == 0 && host.native_mode && host.control >= 3) {
+    if (depth == 0 && host.control >= 3) {
         if (s->command_count < 2) return;
         size_t first = s->command_count - 2, second = first + 1;
         rmgui_draw_command_t *a = &s->commands[first], *b = &s->commands[second];
@@ -491,10 +335,8 @@ static void controls(rmgui_draw_stream_t *s, unsigned depth)
         if (host.control == 4) a->flags ^= 1;
         return;
     }
-    if (host.control == 2) for (size_t i = 0; i < s->command_count; ++i) {
-        ++s->commands[i].clip.x; ++host.control_shifted; host.control_applied = 1;
-    }
-    if (host.control == 1 && !host.control_applied) {
+    if (host.control != 1) return;
+    if (!host.control_applied) {
         for (size_t i = s->command_count; i > 0; --i) {
             rmgui_draw_command_t *c = &s->commands[i - 1];
             rmgui_rect_t r = command_bounds(s, c);
@@ -508,29 +350,18 @@ static void controls(rmgui_draw_stream_t *s, unsigned depth)
         if (s->resources[i].kind == RMGUI_RESOURCE_SUBSTREAM)
             controls((rmgui_draw_stream_t *)s->resources[i].borrowed, depth + 1);
 }
-/* Enable expensive per-pixel command-class receipts for parity tests only. */
+/* Enable expensive independent reference provenance for native tests only. */
 EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_inspect(int enabled)
 {
     host.inspect = enabled != 0;
-    if (host.inspect && !host.class_pixels && host.width > 0)
-        host.class_pixels = calloc((size_t)host.width * (size_t)host.height, sizeof *host.class_pixels);
     (void)rmgui_showcase_repaint();
 }
-/* Select actual-record mutation: 0 normal, 1 dropped glyph, 2 shifted clips,
- * 3 reordered translucent rectangles, 4 incorrect OVER/ADD blend. */
+/* Select actual-record mutation: 0 normal, 1 dropped glyph, 3 reordered
+ * translucent rectangles, 4 incorrect OVER/ADD blend, 5 unmodified fixture. */
 EMSCRIPTEN_KEEPALIVE void rmgui_showcase_gpu_control(int mode)
 {
-    if (mode < 0 || mode > (host.native_mode ? 5 : 2)) return;
+    if (mode != 0 && mode != 1 && (mode < 3 || mode > 5)) return;
     host.control = mode; (void)rmgui_showcase_repaint();
-}
-/* Select the independent renderer before initialization: 0 replay, 1 native.
- * A live presenter cannot change mode; callers reload the host instead. */
-EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_mode(int mode)
-{
-    if (host.context || (mode != 0 && mode != 1)) return fail("GPU mode selection requires an uninitialized host");
-    host.native_mode = mode;
-    show_native_mode(mode);
-    return 0;
 }
 static double native_now(void *user) { (void)user; return emscripten_get_now(); }
 static size_t native_draws(void *user) { (void)user; return host.total_draws; }
@@ -551,33 +382,33 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_init(void)
         .shader_pool_size = 64, .pipeline_pool_size = 256});
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.make_image = trace_image,
         .destroy_image = trace_destroy_image, .draw = trace_draw, .draw_ex = trace_draw_ex});
-    if (!sg_isvalid() || !create_transfer() || host.failed)
+    if (!sg_isvalid() || !create_presenter() || host.failed)
         return fail("GPU presenter resources could not be created");
-    if (host.native_mode && rmgui_showcase_native_mesh_create(&host.native_mesh,
+    if (rmgui_showcase_native_mesh_create(&host.native_mesh,
             &(rmgui_showcase_native_mesh_desc_t){.now_ms = native_now, .draw_count = native_draws}) != 0)
         return fail("Native GPU mesh storage initialization failed");
-    show_native_mode(host.native_mode);
+    show_native_mode(1);
     host.stream = (rmgui_draw_stream_t){.commands = host.commands, .command_capacity = COMMANDS,
         .resources = host.resources, .resource_capacity = RESOURCES,
         .payload = host.payload.bytes, .payload_capacity = sizeof host.payload.bytes};
     rmgui_showcase_record_presenter(&host.stream);
     host.ready = 1; return 0;
 }
-static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_replay_stats_t stats)
+static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_native_stats_t stats)
 {
     int used = snprintf(host.info, sizeof host.info,
-        "{\"mode\":\"%s\",\"native\":%s,\"supported\":true,\"frames\":%u,\"replay\":%s,\"commands\":%zu,\"draws\":%zu,\"instances\":%zu,\"uploadBytes\":%zu,\"imageUploadBytes\":%zu,\"residentHits\":%zu,\"residentMisses\":%zu,\"prepareMs\":%.6f,\"poolPrepareMs\":%.6f,\"poolGrows\":%u,\"replayCreates\":%u,\"consumeMs\":%.6f,\"imageAllocationBytes\":%zu,\"imagePeakBytes\":%zu,\"resourceSlots\":%zu,\"recordedImages\":%zu,\"sourceWidth\":%d,\"sourceHeight\":%d,\"poolBytes\":%zu,\"rootWidth\":%d,\"rootHeight\":%d,\"control\":{\"mode\":%d,\"applied\":%s,\"command\":%d,\"op\":%d,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"shifted\":%d,\"second\":%d,\"fixture\":%s,\"reason\":\"%s\"},\"regions\":[",
-        host.native_mode ? "native" : "exact-replay", host.native_mode ? "true" : "false",
-        host.frames, host.native_mode ? "false" : "true", host.command_count, host.frame_draws, stats.instances, stats.upload_bytes,
-        stats.image_upload_bytes, stats.resident_hits, stats.resident_misses,
-        host.prepare_ms, host.pool_prepare_ms, host.pool_grows, host.replay_creates,
-        host.consume_ms, host.image_bytes, host.image_peak_bytes, stats.resources,
+        "{\"mode\":\"native\",\"native\":true,\"supported\":true,\"frames\":%u,\"commands\":%zu,\"draws\":%zu,\"instances\":%zu,\"uploadBytes\":%zu,\"imageUploadBytes\":%zu,\"residentHits\":%zu,\"residentMisses\":%zu,\"prepareMs\":%.6f,\"poolPrepareMs\":%.6f,\"nativeCreates\":%u,\"consumeMs\":%.6f,\"imageAllocationBytes\":%zu,\"imagePeakBytes\":%zu,\"resourceSlots\":%zu,\"recordedImages\":%zu,\"sourceWidth\":%d,\"sourceHeight\":%d,\"poolBytes\":%zu,\"rootWidth\":%d,\"rootHeight\":%d,\"control\":{\"mode\":%d,\"applied\":%s,\"command\":%d,\"op\":%d,\"rect\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d},\"second\":%d,\"fixture\":%s,\"reason\":\"%s\"},\"regions\":[",
+        host.frames, host.command_count, host.frame_draws, stats.instances,
+        stats.staging_upload_bytes + stats.instance_upload_bytes + stats.index_upload_bytes,
+        stats.image_upload_bytes, stats.image_hits, stats.image_misses,
+        host.prepare_ms, host.pool_prepare_ms, host.native_creates,
+        host.consume_ms, host.image_bytes, host.image_peak_bytes, stats.pool_slots_used,
         host.recorded_images, host.source_width, host.source_height, showcase_pools_bytes(&host.pools),
         host.pools.root_width, host.pools.root_height,
         host.control, host.control_applied ? "true" : "false", host.control_command,
         host.control_op, host.control_rect.x, host.control_rect.y, host.control_rect.w,
-        host.control_rect.h, host.control_shifted, host.control_second,
-        host.native_mode && host.control >= 3 ? "true" : "false",
+        host.control_rect.h, host.control_second,
+        host.control >= 3 ? "true" : "false",
         host.control_applied || !host.control ? "" : "No applicable recorded command");
     for (int i = 0; i < count && used > 0 && (size_t)used < sizeof host.info; ++i) {
         const rmgui_showcase_mesh_item_t *item = &items[i];
@@ -593,18 +424,7 @@ static int receipt(const rmgui_showcase_mesh_item_t *items, int count, rmgui_rep
     }
     if (used < 0 || (size_t)used >= sizeof host.info) return fail("GPU receipt capacity exceeded");
     int n = snprintf(host.info + used, sizeof host.info - (size_t)used,
-        "],\"classMap\":{\"pixels\":%u,\"width\":%d,\"height\":%d,\"classes\":[",
-        (unsigned)(uintptr_t)host.class_pixels, host.width, host.height);
-    if (n < 0 || (size_t)n >= sizeof host.info - (size_t)used) return fail("GPU receipt capacity exceeded");
-    used += n;
-    for (size_t i = 0; i < host.class_count; ++i) {
-        n = snprintf(host.info + used, sizeof host.info - (size_t)used, "%s[%u,%u]",
-            i ? "," : "", (unsigned)host.classes[i], (unsigned)(host.classes[i] >> 32));
-        if (n < 0 || (size_t)n >= sizeof host.info - (size_t)used) return fail("GPU receipt capacity exceeded");
-        used += n;
-    }
-    n = snprintf(host.info + used, sizeof host.info - (size_t)used,
-        "]},\"glyphUploadBytes\":%zu,\"cpuFallbacks\":%zu,\"cpuDynamicSurfaces\":%zu,\"provenance\":{\"edgeSource\":\"standalone\",\"pixels\":%u,\"width\":%d,\"height\":%d,\"sets\":[",
+        "],\"glyphUploadBytes\":%zu,\"cpuFallbacks\":%zu,\"cpuDynamicSurfaces\":%zu,\"provenance\":{\"edgeSource\":\"standalone\",\"pixels\":%u,\"width\":%d,\"height\":%d,\"sets\":[",
         host.glyph_upload_bytes, host.cpu_fallbacks, show_native_cpu_surfaces(),
         (unsigned)(uintptr_t)(host.provenance ? host.provenance->pixels : NULL), host.width, host.height);
     if (n < 0 || (size_t)n >= sizeof host.info - (size_t)used) return fail("GPU receipt capacity exceeded");
@@ -635,31 +455,28 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
     if (!host.ready || host.failed) return -1;
     int width = rmgui_showcase_width(), height = rmgui_showcase_height();
     rmgui_showcase_mesh_item_t items[ITEMS];
-    rmgui_replay_external_t underlays[ITEMS];
+    rmgui_native_external_binding_t underlays[ITEMS];
     int count = rmgui_showcase_mesh_item_count(), animated = 0;
     if (count < 0 || count > ITEMS) return fail("Core taskbar item count exceeds presenter capacity");
     for (int i = 0; i < count; ++i) {
         if (rmgui_showcase_mesh_item(i, &items[i]) != 0) return fail("Core taskbar insertion unavailable");
         animated |= items[i].hovered && (items[i].icon == 0 || items[i].icon >= 2);
-        underlays[i] = (rmgui_replay_external_t){.source = items[i].underlay};
+        underlays[i] = (rmgui_native_external_binding_t){.source = items[i].underlay};
     }
     if (host.stream.phase == 1 && control_fixture(&host.stream) != 0) return -1;
     double pool_start = emscripten_get_now();
     static showcase_pools_t need, next;
     if (host.stream.phase == 1) {
-        host.capture_count = host.command_count = host.recorded_resources = host.recorded_images = 0;
+        host.gpu_only_capture_count = host.command_count = host.recorded_resources = host.recorded_images = 0;
         host.source_width = host.source_height = 0; stream_inventory(&host.stream, 0);
-        int inventoried = host.native_mode ?
-            showcase_native_pools_require(&need, &host.stream, underlays, (size_t)count, width, height) :
-            showcase_pools_require(&need, &host.stream, underlays, (size_t)count, width, height);
-        if (!inventoried)
-            return fail("GPU replay pool inventory exceeds presenter capacity");
+        if (!showcase_native_pools_require(&need, &host.stream, underlays, (size_t)count, width, height))
+            return fail("Native GPU pool inventory exceeds presenter capacity");
     } else {
         memset(&need, 0, sizeof need);
         need.root_width = width; need.root_height = height;
     }
     int geometry_changed = 0;
-    if (host.native_mode && host.stream.phase == 1) {
+    if (host.stream.phase == 1) {
         showcase_native_capacity_t need_capacity;
         if (!showcase_native_require(&need_capacity, &host.stream))
             return fail("Native GPU frame exceeds bounded geometry/scheduling storage");
@@ -675,20 +492,12 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
         }
     }
     int resized = host.width != width || host.height != height;
-    if (showcase_pools_next(&next, &host.pools, &need, resized) || geometry_changed) {
-        if (geometry_changed && !resized && showcase_pools_cover(&host.pools, &need)) next = host.pools;
+    if (showcase_native_pools_next(&next, &host.pools, &need, resized) || geometry_changed) {
+        if (geometry_changed && !resized && showcase_native_pools_cover(&host.pools, &need)) next = host.pools;
         if (showcase_pools_bytes(&next) > SHOWCASE_POOL_BUDGET_BYTES)
-            return fail("GPU replay frame exceeds presenter texture budget");
-        if (!host.native_mode && !resized && host.replay && showcase_pools_cover(&next, &host.pools)) {
-            rmgui_replay_grow_desc_t growth = showcase_pools_grow_desc(&next);
-            if (rmgui_replay_grow(host.replay, &growth) != RMGUI_REPLAY_OK || host.failed)
-                return fail("GPU replay pool growth failed");
-            host.pools = next;
-            ++host.pool_grows;
-        } else {
-            if (resize_output(width, height, &next) != 0) return -1;
-            x = y = 0; w = width; h = height;
-        }
+            return fail("Native GPU frame exceeds presenter texture budget");
+        if (resize_output(width, height, &next) != 0) return -1;
+        x = y = 0; w = width; h = height;
     }
     host.pool_prepare_ms = emscripten_get_now() - pool_start;
     if (w > 0 && h > 0) {
@@ -699,23 +508,20 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
                 (int)host.stream.status, host.stream.operation ? host.stream.operation : "unknown");
             return fail(message);
         }
-        if (host.native_mode) {
-            if (!host.native_mesh || rmgui_showcase_native_mesh_prepare(host.native_mesh, items, (size_t)count) != 0)
-                return fail("Native GPU mesh insertion refused");
-            host.native_mesh_stats = rmgui_showcase_native_mesh_stats(host.native_mesh);
-            for (int i = 0; i < count; ++i) host.mesh_draws[i] = host.native_mesh_stats.item_draws[i];
-        } else for (int i = 0; i < count; ++i) if (draw_item(&items[i], i) != 0) return -1;
-        if (host.inspect && (!host.class_pixels || coverage(&host.stream) != 0)) return -1;
-        if (host.inspect && host.native_mode) {
+        if (!host.native_mesh || rmgui_showcase_native_mesh_prepare(host.native_mesh, items, (size_t)count) != 0)
+            return fail("Native GPU mesh insertion refused");
+        host.native_mesh_stats = rmgui_showcase_native_mesh_stats(host.native_mesh);
+        for (int i = 0; i < count; ++i) host.mesh_draws[i] = host.native_mesh_stats.item_draws[i];
+        if (host.inspect) {
             if (!host.provenance) host.provenance = showcase_native_provenance_create(width, height);
             if (!host.provenance || !showcase_native_provenance_build(host.provenance, &host.stream, command_bounds))
                 return fail("Native reference provenance storage/oracle refused");
         }
-        host.control_applied = 0; host.control_shifted = 0; host.control_command = host.control_second = -1;
+        host.control_applied = 0; host.control_command = host.control_second = -1;
         controls(&host.stream, 0);
         rmgui_rect_t damage = {x, y, w, h};
         rmgui_rect_t moved = host.native_mesh_stats.damage;
-        if (host.native_mode && moved.w > 0 && moved.h > 0) {
+        if (moved.w > 0 && moved.h > 0) {
             int left = damage.x < moved.x ? damage.x : moved.x;
             int top = damage.y < moved.y ? damage.y : moved.y;
             int right = damage.x + damage.w > moved.x + moved.w ? damage.x + damage.w : moved.x + moved.w;
@@ -724,35 +530,27 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
                 (rmgui_rect_t){0, 0, width, height});
         }
         double start = emscripten_get_now();
-        int retained = !host.native_mode || damage.x != 0 || damage.y != 0 || damage.w != width || damage.h != height;
+        int retained = damage.x != 0 || damage.y != 0 || damage.w != width || damage.h != height;
         if (retained && !host.output_valid) { damage = (rmgui_rect_t){0, 0, width, height}; }
-        rmgui_replay_result_t result;
-        if (host.native_mode) {
-            const rmgui_native_external_t *external = NULL;
-            size_t external_count = 0;
-            external = rmgui_showcase_native_mesh_external(host.native_mesh, &external_count);
-            result = rmgui_native_prepare(host.native, &host.stream,
-                &(rmgui_native_prepare_desc_t){.width = width, .height = height, .damage = &damage,
-                    .initial = host.output_valid ? host.output : (sg_image){0},
-                    .initial_view = host.output_valid ? host.output_texture : (sg_view){0},
-                    .initial_v_up = 1, .transparent_initial = 1,
-                    .gpu_only_captures = host.captures, .gpu_only_capture_count = host.capture_count,
-                    .external_resources = external, .external_resource_count = external_count});
-        } else result = rmgui_replay_prepare(host.replay, &host.stream,
-            &(rmgui_replay_prepare_desc_t){.width = width, .height = height, .damage = &damage,
-                .transparent_initial = 1,
-                .gpu_only_captures = host.captures, .gpu_only_capture_count = host.capture_count,
-                .external_resources = host.external, .external_resource_count = (size_t)count});
+        size_t external_count = 0;
+        const rmgui_native_external_t *external = rmgui_showcase_native_mesh_external(host.native_mesh, &external_count);
+        rmgui_native_result_t result = rmgui_native_prepare(host.native, &host.stream,
+            &(rmgui_native_prepare_desc_t){.width = width, .height = height, .damage = &damage,
+                .initial = host.output_valid ? host.output : (sg_image){0},
+                .initial_view = host.output_valid ? host.output_texture : (sg_view){0},
+                .initial_v_up = 1, .transparent_initial = 1,
+                .gpu_only_captures = host.gpu_only_captures, .gpu_only_capture_count = host.gpu_only_capture_count,
+                .external_resources = external, .external_resource_count = external_count});
         host.prepare_ms = host.pool_prepare_ms + emscripten_get_now() - start;
-        if (result != RMGUI_REPLAY_OK) {
+        if (result != RMGUI_NATIVE_OK) {
             char message[256];
-            rmgui_replay_status_t status = host.native_mode ? rmgui_native_status(host.native) : rmgui_replay_status(host.replay);
-            host.refused = result == RMGUI_REPLAY_REFUSED;
+            rmgui_native_status_t status = rmgui_native_status(host.native);
+            host.refused = result == RMGUI_NATIVE_REFUSED;
             host.refused_opcode = status.opcode; host.refused_command = status.command_index;
             (void)snprintf(message, sizeof message,
                 "%s %s: result=%d capacity=%d opcode=%u command=%zu instances=%zu/%u resources=%zu/%u images=%zu/%u upload=%zu/%zu extent=%dx%d",
-                host.native_mode && host.refused ? "native: unsupported" : "GPU prepare refused",
-                host.native_mode && host.refused ? showcase_native_op_name(status.opcode) : "",
+                host.refused ? "native: unsupported" : "GPU prepare refused",
+                host.refused ? showcase_native_op_name(status.opcode) : "",
                 (int)result, (int)status.capacity, status.opcode, status.command_index,
                 status.instances, INSTANCES, status.resources, RESOURCES,
                 status.images, IMAGE_RESOURCES, status.upload_bytes,
@@ -767,46 +565,39 @@ EMSCRIPTEN_KEEPALIVE int rmgui_showcase_gpu_present(int x, int y, int w, int h, 
             .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_NONE, .gl.framebuffer = 0};
         sg_begin_pass(&pass);
         start = emscripten_get_now();
-        result = host.native_mode ? rmgui_native_consume(host.native) : rmgui_replay_consume(host.replay);
+        result = rmgui_native_consume(host.native);
         host.consume_ms = emscripten_get_now() - start; sg_end_pass();
-        if (result != RMGUI_REPLAY_OK) {
-            if (host.native_mode) rmgui_native_cancel(host.native); else rmgui_replay_cancel(host.replay);
+        if (result != RMGUI_NATIVE_OK) {
+            rmgui_native_cancel(host.native);
             sg_commit(); return fail("GPU consume refused recorded frame");
         }
         host.output_valid = retained; host.refused = 0;
         ++host.frames;
         if (retained) ++host.frame_draws;
-        rmgui_replay_stats_t stats = rmgui_replay_stats(host.replay);
-        if (host.native_mode) {
-            rmgui_native_stats_t native = rmgui_native_stats(host.native);
-            stats.instances = native.instances; stats.upload_bytes = native.staging_upload_bytes + native.instance_upload_bytes + native.index_upload_bytes;
-            stats.image_upload_bytes = native.image_upload_bytes; stats.resident_hits = native.image_hits;
-            stats.resident_misses = native.image_misses; stats.resources = native.pool_slots_used;
-            host.glyph_upload_bytes = native.glyph_upload_bytes; host.cpu_fallbacks = native.cpu_fallbacks;
-        }
+        rmgui_native_stats_t stats = rmgui_native_stats(host.native);
+        host.glyph_upload_bytes = stats.glyph_upload_bytes; host.cpu_fallbacks = stats.cpu_fallbacks;
         if (receipt(items, count, stats) != 0) return -1;
     }
-    if (host.native_mode && !host.output_valid) { sg_commit(); return animated ? 1 : 0; }
+    if (!host.output_valid) { sg_commit(); return animated ? 1 : 0; }
     sg_begin_pass(&(sg_pass){.swapchain = {.width = width, .height = height, .sample_count = 1,
         .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_DEPTH, .gl.framebuffer = 0},
         .action = {.colors[0].load_action = SG_LOADACTION_DONTCARE,
             .depth.load_action = SG_LOADACTION_DONTCARE}});
-    transfer(host.copy_pipeline, host.output_texture, width, height, 0); sg_end_pass(); sg_commit();
+    present_output(width, height); sg_end_pass(); sg_commit();
     if (host.failed) return -1;
     return animated ? 1 : 0;
 }
 /* Last persistent presentation failure, including explicit recording refusals. */
 EMSCRIPTEN_KEEPALIVE const char *rmgui_showcase_gpu_diagnostic(void) { return host.diagnostic; }
-/* Last replay counters and optional command-class receipt; pointers borrow storage. */
+/* Last native counters and optional reference provenance; pointers borrow storage. */
 EMSCRIPTEN_KEEPALIVE const char *rmgui_showcase_gpu_info(void)
 {
-    if (host.native_mode && host.refused) {
+    if (host.refused) {
         (void)snprintf(host.info, sizeof host.info,
             "{\"mode\":\"native\",\"native\":true,\"supported\":false,\"refused\":true,\"cpuFallbacks\":0,\"cpuDynamicSurfaces\":%zu,\"unsupported\":\"%s\",\"opcode\":%u,\"command\":%zu,\"frames\":%u,\"regions\":[]}",
             show_native_cpu_surfaces(), showcase_native_op_name(host.refused_opcode), host.refused_opcode, host.refused_command, host.frames);
         return host.info;
     }
-    return host.frames ? host.info : host.native_mode ?
-        "{\"mode\":\"native\",\"native\":true,\"frames\":0,\"supported\":true,\"cpuFallbacks\":0,\"cpuDynamicSurfaces\":0,\"replay\":false,\"regions\":[]}" :
-        "{\"mode\":\"exact-replay\",\"frames\":0,\"replay\":true,\"regions\":[]}";
+    return host.frames ? host.info :
+        "{\"mode\":\"native\",\"native\":true,\"frames\":0,\"supported\":true,\"cpuFallbacks\":0,\"cpuDynamicSurfaces\":0,\"regions\":[]}";
 }

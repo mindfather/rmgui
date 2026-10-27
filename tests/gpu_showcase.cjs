@@ -3,26 +3,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {spawn} = require('node:child_process');
 const assert = require('node:assert/strict');
-const [site, chromium, header, toleranceHeader, mode] = process.argv.slice(2);
-assert(mode === undefined || mode === '--pool-first-entry' || mode === '--native',
-  'usage: gpu_showcase.cjs site chromium header toleranceHeader [--pool-first-entry|--native]');
-// Strict globe interiors exclude only CPU owning-triangle edges within the
-// reported raster-grid unit plus floating projection epsilon (1/16px at 4 bits).
-// This reference-only geometry mask never sees GPU pixels. The 48k-triangle
-// globe at 84px has 160/444 (36.04%) reference-flat samples near true microedges.
-// Legacy globes exclude at most 50%. Period-shell insertions additionally budget
-// their 5x5 flat-sample stencil's three-pixel rim footprint, but never every
-// candidate. All pixels still participate in global-MAE/silhouette checks.
-// Strict .1 on the remainder rejects omit/flip/shift/texture; wrong underlay fails global MAE.
+const [site, chromium, header, ...extra] = process.argv.slice(2);
+assert(site && chromium && header && !extra.length,
+  'usage: gpu_showcase.cjs site chromium header');
 // Native globes with fewer than 32 reference-flat candidates use the unchanged
 // whole-region bounds plus same-size omit/flip/shift/texture controls instead.
 // One run directory holds all scratch: logs, failure receipts, selected
 // screenshots and contact sheets. Chromium profiles are removed at exit.
-const root = path.join(require('node:os').tmpdir(), 'show-replay');
+const root = path.join(require('node:os').tmpdir(), 'show-native');
 fs.mkdirSync(root, {recursive: true});
 const work = fs.mkdtempSync(path.join(root, 'run-'));
 const sheets = path.join(work, 'sheets');
@@ -32,75 +23,8 @@ const declarations = [...fs.readFileSync(header, 'utf8').replace(/\/\*[\s\S]*?\*
 )].map(([, result, name, args]) => ({result: result.trim(), name, args: args.trim()}));
 assert(declarations.length > 100, 'cannot enumerate showcase header exports');
 const labels = 'BUTTON DROPDOWN SLIDER CHOICE TEXT_FIELD TAB WINDOW CONTEXT_MENU CHARTS DOCKING IMAGES SCROLL OVERLAY PROGRESS SKINS KERNEL DRAW TEXT LAYOUT MOTION EFFECTS BACKDROPS ABOUT TASKBAR'.split(' ');
-const captures = new Set('BUTTON TEXT_FIELD WINDOW CHARTS DOCKING IMAGES TEXT ABOUT TASKBAR'.split(' '));
-const failures = [];
 function check(condition, message) { assert(condition, message); }
 function same(a, b, message) { assert.deepEqual(a, b, message); }
-// Original forty replay opcodes, then TOL_PAINTER..TOL_EXACT. Native-only
-// opcodes do not name exact classes; the GPU host's class map uses these indices.
-const tolerance = (() => {
-  const text = fs.readFileSync(toleranceHeader, 'utf8');
-  const table = /tolerances\[\]\s*=\s*\{([\s\S]*?)\n\};/.exec(text);
-  const extra = /enum\s*\{\s*(TOL_PAINTER\s*=\s*RMGUI_CMD_TILE_SHADE\s*\+\s*1[^}]*)\}/.exec(text);
-  check(table && extra, 'cannot parse shared GPU replay tolerance header');
-  const rows = [...table[1].matchAll(/\{\s*(\d+)\s*,\s*([\d.]+)\s*\}\s*,\s*\/\*\s*([^*]*?)\s*\*\//g)]
-    .map(([, maximum, mean, name]) => ({maximum: +maximum, mean: +mean, name: name.split(/[,:]/)[0].trim()}));
-  const names = extra[1].split(',').map(name => /\w+/.exec(name)[0]);
-  check(rows.length === 40 + names.length && rows[39].name === 'tile-shade' &&
-    names[names.length - 1] === 'TOL_EXACT' &&
-    rows[0].name === 'replace' && rows[0].maximum === 0 && rows[0].mean === 0,
-    'shared tolerance table does not match its class enum');
-  return {rows};
-})();
-/* Per-pixel bound from the oracle recording's class set: every command that
- * touched the pixel since the last opaque rectangular overwrite. Exact-only
- * regions stay exact; overlapping classes never gain a wider blanket bound. */
-function setTolerance(lo, hi) {
-  const members = [];
-  for (let i = 0; i < 64; ++i) if (((i < 32 ? lo >>> i : hi >>> (i - 32)) & 1) !== 0) members.push(i);
-  check(members.every(i => i < tolerance.rows.length), `replay class set ${lo},${hi} names an unknown tolerance class`);
-  if (!members.length) return {name: 'uncovered', members, limitMax: 0, limitMean: 0};
-  let limitMax = 0, limitMean = 0;
-  for (const i of members) {
-    limitMax = Math.max(limitMax, tolerance.rows[i].maximum);
-    limitMean = Math.max(limitMean, tolerance.rows[i].mean);
-  }
-  return {name: members.map(i => tolerance.rows[i].name).join('+'), members, limitMax, limitMean};
-}
-/* Class-aware CPU/GPU comparison outside takeover masks. Each class region's
- * mean is its channel-error sum divided by its own covered channels.
- * status: 0 equal, 1 within bound, 2 exceeding, 3 masked. */
-function classParity(cpu, gpu, classes, mask) {
-  same([classes.width, classes.height], [cpu.width, cpu.height], 'replay class map does not cover the canvas');
-  const sets = classes.sets.map(([lo, hi]) => ({...setTolerance(lo, hi), pixels: 0, exceeding: 0, max: [0, 0, 0, 0], sum: 0, first: ''}));
-  const status = new Uint8Array(cpu.width * cpu.height);
-  let maximum = 0;
-  for (let p = 0; p < status.length; ++p) {
-    if (mask[p]) { status[p] = 3; continue; }
-    const k = classes.index[p];
-    check(k < sets.length, `replay class index ${k} outside its class table at pixel ${p}`);
-    const s = sets[k];
-    let delta = 0;
-    ++s.pixels;
-    for (let c = 0; c < 4; ++c) {
-      const d = Math.abs(cpu.rgba[p*4+c] - gpu.rgba[p*4+c]);
-      s.max[c] = Math.max(s.max[c], d); s.sum += d; delta = Math.max(delta, d);
-    }
-    maximum = Math.max(maximum, delta);
-    if (delta > s.limitMax) {
-      status[p] = 2;
-      if (!s.exceeding++) s.first = `${p % cpu.width},${Math.floor(p / cpu.width)} CPU=${[...cpu.rgba.subarray(p*4, p*4+4)]} GPU=${[...gpu.rgba.subarray(p*4, p*4+4)]}`;
-    } else if (delta) status[p] = 1;
-  }
-  const used = sets.filter(s => s.pixels).map(({sum, ...s}) =>
-    ({...s, mean: sum / (s.pixels * 4), ok: !s.exceeding && sum / (s.pixels * 4) <= s.limitMean}));
-  return {ok: used.every(s => s.ok), sets: used, status, maximum};
-}
-function parityFailure(label, parity) {
-  return `${label}: replay class parity failed: ` + parity.sets.filter(s => !s.ok).map(s =>
-    `class=${s.name} pixels=${s.pixels} exceeding=${s.exceeding} max_rgba=${s.max} limit_max=${s.limitMax} ` +
-    `mean=${s.mean.toFixed(6)} limit_mean=${s.limitMean} first=${s.first}`).join('; ');
-}
 function takeoverMask(width, height, regions) {
   const mask = Buffer.alloc(width * height);
   for (const r of regions) for (let y = r.y; y < r.y + r.h; ++y) mask.fill(1, y*width + r.x, y*width + r.x + r.w);
@@ -141,21 +65,6 @@ function thumbnail(image) {
   }
   return {width, height, rgba};
 }
-// Worst status per block: black equal, blue within class bound, red exceeding, olive masked takeover.
-const statusColors = [[0,0,0], [60,110,220], [255,40,40], [90,90,40]];
-function statusThumbnail(status, imageWidth, imageHeight) {
-  const width = Math.floor(imageWidth / THUMB), height = Math.floor(imageHeight / THUMB);
-  const rgba = Buffer.alloc(width * height * 4, 255);
-  for (let y = 0; y < height; ++y) for (let x = 0; x < width; ++x) {
-    let worst = 0;
-    for (let dy = 0; dy < THUMB; ++dy) for (let dx = 0; dx < THUMB; ++dx) {
-      const s = status[(y*THUMB + dy)*imageWidth + x*THUMB + dx];
-      if (s === 2 || (s > worst && worst !== 2)) worst = s;
-    }
-    for (let c = 0; c < 3; ++c) rgba[(y*width + x)*4 + c] = statusColors[worst][c];
-  }
-  return {width, height, rgba};
-}
 // One PNG plus a plain-text index naming each entry's grid cell and tile order.
 function writeSheet(name, entries, columns) {
   check(entries.length, `empty contact sheet ${name}`);
@@ -179,36 +88,13 @@ function writeSheet(name, entries, columns) {
     `${n} row=${Math.floor(n / columns)} column=${n % columns} ${entry.label} tiles=${entry.kinds}`).join('\n') + '\n');
   console.log(`SHEET ${file}: ${entries.length} entries; tiles=${entries[0].kinds}`);
 }
-const features = new Map();
-const requiredFeatures = [...labels.map(label=>'page:'+label),
-  'boot:shared-core-renderer','taskbar:bell-hover-drag','keyboard:text-shortcuts-clipboard',
-  'pointer:wheel-middle-pan','pointer:context-click','pointer:capture-cancel',
-  'presentation:host-cursor','presentation:canvas-core-oracle',
-  'settings:scheme','settings:skin','settings:font','settings:sans-serif-font','settings:scale',
-  'transport:export-import-roundtrip','authoring:palette-schema-mutation',
-  'navigation:page-bank-tabs','pointer:touch','keyboard:composition-contract',
-  'navigation:settings-group-tabs','settings:schema-editing','settings:palette',
-  'presentation:resize-DPR','host:hotspot-script',
-  'taskbar:globe-ink-motion',
-  'taskbar:globe-geometry','taskbar:globe-priority','taskbar:globe-containment',
-  'taskbar:unplated-skins',
-  'taskbar:tray-geometry','taskbar:tray-actions','taskbar:tray-badge',
-  'taskbar:tray-priority',
-  'pacing:idle','pacing:TASKBAR-idle','renderer:WebGL2-unavailable-visible-fallback',
-  'replay:default-none','replay:default-experience','replay:default-lion',
-  'replay:settings','replay:taskbar-hover-drag','replay:negative-drop','replay:negative-clip-shift'];
 const browsers = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-function record(name, evidence) {
-  check(evidence.cpu && evidence.gpu, `unexercised JS feature ${name}`);
-  features.set(name, evidence);
-}
 
 // Chromium's CDP pipe uses NUL-delimited JSON; no WebSocket package or port is needed.
 class Browser {
   constructor(extra, name) {
     this.pending = new Map(); this.serial = 0; this.buffer = ''; this.errors = [];
-    this.fileChoosers=[];
     this.downloads=path.join(work,name+'-downloads');fs.mkdirSync(this.downloads);
     this.log = fs.openSync(path.join(work, `${name}-chromium.log`), 'w');
     this.profile = path.join(work, name);
@@ -240,8 +126,6 @@ class Browser {
         } else if (message.method === 'Runtime.consoleAPICalled' &&
                    ['error', 'assert'].includes(message.params.type)) {
           this.errors.push(message.params);
-        } else if(message.method==='Page.fileChooserOpened') {
-          this.fileChoosers.push({session:message.sessionId,...message.params});
         }
       }
     });
@@ -268,7 +152,6 @@ class Browser {
     await page.send('Page.enable');
     await this.send('Browser.grantPermissions',{origin:new URL(url).origin,permissions:['clipboardReadWrite','clipboardSanitizedWrite']});
     await this.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:this.downloads});
-    await page.send('Page.setInterceptFileChooserDialog',{enabled:true});
     await page.send('Emulation.setDeviceMetricsOverride',
       {width: 1180, height: 760, deviceScaleFactor: 1, mobile: false});
     if(forceNativeInitFailure)await page.send('Page.addScriptToEvaluateOnNewDocument',{source:`
@@ -279,22 +162,10 @@ class Browser {
         return faultGetContext.call(this,type,...args);
       };`});
     await page.send('Page.addScriptToEvaluateOnNewDocument', {source:
-      `window.__transports={clipboard:[],downloads:[],blobs:[],chooser:0};
-       window.__ratioQueries=[];
+      `window.__ratioQueries=[];
        const nativeMatchMedia=window.matchMedia.bind(window);
        window.matchMedia=function(query){const result=nativeMatchMedia(query);
          if(query.includes("resolution:"))window.__ratioQueries.push(result);return result;};
-       const nativeClipboard=navigator.clipboard;
-       const nativeWrite=nativeClipboard.writeText.bind(nativeClipboard);
-       Object.defineProperty(navigator,'clipboard',{value:{
-         readText:nativeClipboard.readText.bind(nativeClipboard),
-         writeText:function(text){window.__transports.clipboard.push(text);return nativeWrite(text);}}});
-       const originalAnchorClick=HTMLAnchorElement.prototype.click;
-       HTMLAnchorElement.prototype.click=function(){window.__transports.downloads.push({name:this.download,href:this.href});originalAnchorClick.call(this);};
-       const originalCreateURL=URL.createObjectURL;
-       URL.createObjectURL=function(blob){blob.text().then(text=>window.__transports.blobs.push(text));return originalCreateURL.call(URL,blob);};
-       const originalInputClick=HTMLInputElement.prototype.click;
-       HTMLInputElement.prototype.click=function(){if(this.type==='file')window.__transports.chooser++;originalInputClick.call(this);};
        let showcaseFactory;
        Object.defineProperty(window,'createRmguiShowcase',{configurable:true,
          get:function(){return showcaseFactory;},set:function(factory){
@@ -321,7 +192,7 @@ class Browser {
     await page.send('Page.navigate', {url});
     for (let i = 0; i < 300; ++i) {
       if (await page.eval('!!window.__rmguiShowcase')) return page;
-      const error = await page.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden?e.textContent:''})()`);
+      const error = await page.eval(`(()=>{const e=document.getElementById('rmgui-error');return e&&!e.hidden?e.textContent:''})()`);
       if (error && !/WebGL2|fallback/i.test(error)) throw new Error(`boot failed: ${error}`);
       await delay(100);
     }
@@ -411,22 +282,9 @@ class Page {
     await this.mouse('mousePressed', p, 'left', 1);
     await this.mouse('mouseReleased', p, 'left', 0);
   }
-  async key(key, modifiers = 0) {
-    await this.activate();
-    const virtual=key.length===1?key.toUpperCase().charCodeAt(0):
-      {Tab:9,ArrowLeft:37,ArrowRight:39,Backspace:8,Escape:27}[key];
-    await this.send('Input.dispatchKeyEvent', {type: 'keyDown', key, modifiers,windowsVirtualKeyCode:virtual});
-    await this.send('Input.dispatchKeyEvent', {type: 'keyUp', key, modifiers: 0,windowsVirtualKeyCode:virtual});
-    await this.render();
-  }
   async snapshot() { return this.eval('__gate.snapshot()'); }
   async png() {
     return Buffer.from(await this.eval(`document.getElementById('rmgui-canvas').toDataURL('image/png').split(',')[1]`), 'base64');
-  }
-  async screenshot() {
-    await this.activate();
-    const result=await this.send('Page.captureScreenshot',{format:'png',fromSurface:true});
-    return Buffer.from(result.data,'base64');
   }
 }
 
@@ -443,7 +301,7 @@ function installGate(api) {
     if (/char\s*\*/.test(entry.result)) strings.add(entry.name);
     // Recording/target entry points take host-owned C streams; JS never drives them.
     roles[entry.name] = /\brmgui_(draw_stream|target)_t\s*\*/.test(entry.args) ? 'host-presenter' :
-      /_(init|shutdown|resize|frame|repaint|reset|export|select_\w+|assign_font|install_\w+|paste_text|variable_set|advance|seed|pointer_\w+|context_click|command|wheel|key|text|mesh_presenter|damage)$/.test(entry.name)
+      /_(init|shutdown|resize|frame|repaint|reset|export|select_\w+|offer_renderer|assign_font|install_\w+|paste_text|variable_set|advance|seed|pointer_\w+|context_click|command|wheel|key|text|mesh_presenter|damage)$/.test(entry.name)
       ? 'driver' : 'observer';
   }
   for(const name of Object.keys(counts))if(!api.some(entry=>entry.name===name)) {
@@ -492,7 +350,7 @@ function installGate(api) {
     for (const entry of observer) {
       // Addresses belong to each wasm instance, not the semantic receipt.
       const result = call(entry.name);
-      if (!['pixels', 'framebuffer', 'mesh_item_count'].some(name => entry.name === full(name))) receipt[entry.name] = result;
+      if (!['pixels', 'framebuffer', 'mesh_item_count', 'renderer', 'renderer_serial'].some(name => entry.name === full(name))) receipt[entry.name] = result;
       if(entry.name===full('pixels')) {
         const width=call('width'),height=call('height');
         const expected=module.HEAPU8[result]|(module.HEAPU8[result+1]<<8)|(module.HEAPU8[result+2]<<16);
@@ -516,9 +374,7 @@ function installGate(api) {
       ['skin_name', call('skin_count')], ['font_name', 3], ['font_class_name', 3]]) {
       receipt[full(name)] = Array.from({length: n}, (_, i) => call(name, i));
     }
-    // CPU layer allocation and record-layer composition intentionally exercise
-    // different renderer APIs. Their instrumentation and sampled CPU pixels
-    // are renderer observations, not UI state; real canvases are class-checked.
+    // Allocation and sampled CPU pixels are renderer observations, not UI state.
     const observations = {specimens: receipt[full('specimen_line')], exhibits: {}};
     for (const name of ['exhibit_count', 'exhibit_line', 'exhibit_dropped']) {
       observations.exhibits[name] = receipt[full(name)];
@@ -539,13 +395,6 @@ function installGate(api) {
     let text='';
     for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));
     return btoa(text);
-  }
-  // The GPU host's oracle class map for the last replayed frame (inspect mode only).
-  function classes() {
-    const info=host.rendererInfo(),map=info.classMap;
-    if(!info.replay||!map)throw new Error(`unwired replay class map ${JSON.stringify({replay:info.replay,error:info.frameError})}`);
-    return {width:map.width,height:map.height,sets:map.classes,
-      index:base64(module.HEAPU8.subarray(map.pixels,map.pixels+map.width*map.height*2)),info};
   }
   function meshUnderlays(regions,bits) {
     const result = [];
@@ -580,11 +429,12 @@ function installGate(api) {
     }
     return result;
   }
-  window.__gate = {call, textCall, snapshot, classes, meshUnderlays};
+  window.__gate = {call, textCall, snapshot, meshUnderlays};
   call('shutdown');
   if (call('init', 1180, 760, 100) !== 0) throw new Error('test init failed');
   call('mesh_underlay_pixels', -1);
   const gpu=host.rendererInfo().renderer === 'gpu';
+  if(call('offer_renderer',gpu ? 1 : 0)!==0)throw new Error('test renderer configuration refused');
   call('mesh_presenter', gpu ? 1 : 0);
   // gpu_inspect repaints once; the CPU page repaints too so paint generations stay equal.
   if(gpu)module._rmgui_showcase_gpu_inspect(1); else call('repaint');
@@ -624,7 +474,6 @@ function decodePNG(bytes) {
     for (let c = 0; c < channels; ++c) rgba[p*4+c] = raw[p*channels+c];
   return {width, height, rgba};
 }
-const defaultMeshContrast = new Map();
 let meshUnderlayOracle = null;
 /* Mesh contrast is measured against independent CPU-host insertion underlays;
  * the GPU host never CPU-rasterizes an oracle sheet. */
@@ -703,15 +552,6 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null, shell = null)
   const iou=union?intersection/union:0,supportLoss=(union-intersection)/(w*h);
   const supportOK=occluded?supportLoss<=1-minimumIoU:iou>=minimumIoU;
   const maxLimit=[205,200,215];
-  const skinCase=/^TASKBAR-default-(none|bevel-classic|flat-hairline|pixel-retro|remix)-(\d+|page|hover|drag)$/.exec(label);
-  // Plated skins scale colour bounds by CPU slot contrast against unplated `none` in the same phase.
-  const contrastKey=`${skinCase&&/^\d+$/.test(skinCase[2])?'size':skinCase?.[2]}:${region.icon}:${size}`;
-  if(skinCase && skinCase[1]==='none')defaultMeshContrast.set(contrastKey,contrast);
-  if(skinCase && skinCase[1]!=='none') {
-    const reference=defaultMeshContrast.get(contrastKey);
-    check(reference && reference.every(n=>n>0),`${label} missing none/default contrast oracle`);
-    for(let c=0;c<3;++c)maxLimit[c]=Math.min(255,Math.ceil(maxLimit[c]*Math.max(1,contrast[c]/reference[c])));
-  }
   const excludedFraction=interiorCandidates?interiorExcluded/interiorCandidates:0;
   const wrongUnderlayMae=wrongUnderlaySum/(w*h*3);
   const omittedInteriorMae=interiors?omittedInteriorSum/(interiors*3):0;
@@ -729,8 +569,6 @@ function boundedMesh(cpu, gpu, region, label, nativePolicy = null, shell = null)
         `${label} globe edge budget accepts a manufactured whole-interior edge mask`);
       console.log(`NEGATIVE ${label}: whole-interior edge mask excluded=${interiorCandidates}/${interiorCandidates} budget=${exclusionBudget.maximum} verdict=FAIL`);
     }
-    if(label==='TASKBAR-default-none-page')
-      check(interiors>0&&wrongUnderlayMae>limit,`${label} mandatory fixture accepts wrong-skin underlay control`);
     if(interiorCandidates&&!strictInteriorSkipped)
       check(interiors>0&&[omittedInteriorSum,flippedInteriorSum,shiftedInteriorSum,textureInteriorSum]
         .every(sum=>sum/(interiors*3)>0.1),`${label} strict globe remainder accepts omit/flip/shift/texture control`);
@@ -870,114 +708,132 @@ function clippedMeshRegion(r, bound, label) {
   return true;
 }
 
-function compareImages(cpuPNG, gpuPNG, label, info, scale, classes, meshBounds=true, shell=null) {
-  const cpu=decodePNG(cpuPNG), gpu=decodePNG(gpuPNG);
-  same([cpu.width,cpu.height],[gpu.width,gpu.height],`${label} browser canvas size`);
-  const regions=info.regions || [];
-  check(label.startsWith('TASKBAR') || label.startsWith('WINDOW') || regions.length===0, `${label} unexpected GPU meshes`);
-  const mask=Buffer.alloc(cpu.width*cpu.height);
-  check(Number.isInteger(scale)&&scale>=100&&scale<=400,`${label} missing renderer UI scale`);
-  for(const r of regions) {
-    const bound=Math.ceil((r.kind==='globe'?96:64)*scale/100);
-    if(clippedMeshRegion(r,bound,label))continue;
-    check(['mesh','globe'].includes(r.kind) && [r.x,r.y,r.w,r.h].every(Number.isInteger) &&
-      r.w>0 && r.h>0 && r.w<=bound && r.h<=bound && r.x>=0 && r.y>=0 &&
-      r.x+r.w<=cpu.width && r.y+r.h<=cpu.height, `${label} invalid takeover region ${JSON.stringify(r)}`);
-    for(let y=r.y;y<r.y+r.h;++y)mask.fill(1,y*cpu.width+r.x,y*cpu.width+r.x+r.w);
-    if(!meshBounds)continue;
-    const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===r.icon);
-    check(oracle,`${label} missing CPU overlay oracle`);
-    let protectedPixels=0;
-    for(let y=0;y<r.h;++y)for(let x=0;x<r.w;++x)if(oracle.overlay[y*r.w+x]===255) {
-      ++protectedPixels;
-      const p=((r.y+y)*cpu.width+r.x+x)*4;
-      for(let c=0;c<4;++c)check(Math.abs(cpu.rgba[p+c]-gpu.rgba[p+c])<=1,
-        `${label} badge/window overlay obscured at ${r.x+x},${r.y+y}`);
+async function rendererNavigation(origin) {
+  const browser=new Browser([],'renderer-navigation'),number=9;
+  const page=await browser.page(`${origin}/index.html?page=${number}`);
+  for(const [active,target] of [['cpu','gpu'],['gpu','cpu']]) {
+    const state=await page.eval(`(()=>{
+      const h=__rmguiShowcase,m=h.module;h.freeze(true);
+      return {renderer:h.rendererInfo().renderer,choice:m._rmgui_showcase_renderer(),
+        serial:m._rmgui_showcase_renderer_serial(),page:m._rmgui_showcase_page(),
+        offers:__showcaseCalls.rmgui_showcase_offer_renderer};
+    })()`);
+    same([state.renderer,state.choice,state.page],[active,active==='gpu'?1:0,number],
+      `${active} Settings navigation must retain the page and declare the active renderer`);
+    check(state.offers>0,`${active} host did not offer its renderer in Settings`);
+    await page.click('settings');await page.render(1000);await page.click('interface-tab');
+    for(let i=0;i<8;++i) {
+      if(await page.eval("__rmguiShowcase.hotspots().some(line=>line.startsWith('hotspot=renderer '))"))break;
+      const list=await page.hot('settings-list');
+      await page.send('Input.dispatchMouseEvent',
+        {type:'mouseWheel',x:list.x,y:list.y,deltaX:0,deltaY:1000});
+      await page.render();
     }
-    r.protectedOverlayPixels=protectedPixels;
-    r.metrics=boundedMesh(cpu,gpu,r,label,null,shell);
-    if(r.kind==='globe') {
-      r.containment=globeContainment(cpu,gpu,r,regions,label);
-      r.orientation=globeOrientation(cpu,gpu,r,regions,label);
-      console.log(`GLOBE ${label}: strictInteriorMae=${r.metrics.interiorMae} excluded=${r.metrics.interiorExcluded}/${r.metrics.interiorCandidates} fraction=${r.metrics.excludedFraction} maskedMax=${r.metrics.maskedMax} negativeStrictInteriorMae=${JSON.stringify(r.metrics.negativeInteriorMae)} wrongUnderlayGlobalMae=${r.metrics.wrongUnderlayMae}/${r.metrics.limit}`);
+    check((await page.hot('renderer')).line.includes(`label="${active}"`),
+      `${active} Settings INTERFACE must display the active renderer`);
+    await page.click('renderer');
+    await page.click('renderer-option',active==='gpu'?1:0);
+    same(await page.eval('__rmguiShowcase.module._rmgui_showcase_renderer_serial()'),state.serial,
+      `${active} unchanged renderer choice must not issue navigation`);
+    await page.click('renderer');
+    await page.eval(`(()=>{
+      const m=__rmguiShowcase.module,serial=m._rmgui_showcase_renderer_serial;
+      Object.defineProperty(m,'_rmgui_showcase_renderer_serial',{configurable:true,
+        enumerable:true,value:function(){
+          const value=serial();
+          if(value!==${state.serial})sessionStorage.setItem('renderer-navigation',JSON.stringify({
+            serial:value,renderer:m._rmgui_showcase_renderer()}));
+          return value;
+        }});
+    })()`);
+    await page.click('renderer-option',target==='gpu'?1:0);
+    const pathname=target==='gpu'?'/gpu.html':'/index.html';
+    let arrived=false;
+    for(let i=0;i<300;++i) {
+      const ready=await page.eval(`location.pathname===${JSON.stringify(pathname)}&&
+        !!window.__rmguiShowcase&&!!window.__rmguiShowcase.render`);
+      if(ready){arrived=true;break;}
+      await delay(100);
     }
+    check(arrived,`${active}->${target}: renderer navigation did not reach ${pathname}`);
+    same(await page.eval('location.pathname+location.search'),`${pathname}?page=${number}`,
+      `${active}->${target}: renderer route must preserve only the selected page`);
+    same(await page.eval("JSON.parse(sessionStorage.getItem('renderer-navigation'))"),
+      {serial:state.serial+1,renderer:target==='gpu'?1:0},
+      `${active}->${target}: Settings must issue one changed-renderer request`);
+    same(await page.eval(`({renderer:__rmguiShowcase.rendererInfo().renderer,
+      choice:__rmguiShowcase.module._rmgui_showcase_renderer(),
+      page:__rmguiShowcase.module._rmgui_showcase_page()})`),
+      {renderer:target,choice:target==='gpu'?1:0,page:number},
+      `${active}->${target}: destination renderer and page`);
   }
-  const parity=classParity(cpu,gpu,classes,mask);
-  fs.appendFileSync(path.join(work,'pixels.jsonl'),JSON.stringify({label,maximum:parity.maximum,classes:parity.sets,
-    regions})+'\n');
-  if (!parity.ok) failures.push(parityFailure(label,parity));
-  if(label.startsWith('TASKBAR')&&!shell)
-    check(regions.some(r=>r.kind==='mesh')&&regions.some(r=>r.kind==='globe'),`${label} missing tray/globe meshes`);
-  return {maximum:parity.maximum, regions, parity, cpu, gpu};
+  check(!browser.errors.length,`renderer navigation browser errors ${JSON.stringify(browser.errors)}`);
+  console.log('PASS Settings INTERFACE renderer: cpu -> gpu.html?page=9 -> index.html?page=9; active choices and request serials agree');
 }
 
-function desktopRect(line,key) {
-  const match=new RegExp(`(?:^| )${key}=(-?\\d+),(-?\\d+),(\\d+),(\\d+)`).exec(line);
-  check(match,`missing desktop ${key}: ${line}`);
-  return match.slice(1).map(Number);
-}
-function insideRect(inner,outer) {
-  return inner[2]>0&&inner[3]>0&&inner[0]>=outer[0]&&inner[1]>=outer[1]&&
-    inner[0]+inner[2]<=outer[0]+outer[2]&&inner[1]+inner[3]<=outer[1]+outer[3];
-}
-function globeGeometry(state,size,scale,label) {
-  const rows=state.receipt.rmgui_showcase_desktop_line,summary=rows[0];
-  const desktop=desktopRect(summary,'desktop'),bar=desktopRect(summary,'taskbar'),globe=desktopRect(summary,'start');
-  const h=Math.round(size*scale/100),diameter=Math.floor(3*h/2);
-  same(bar[3],h,`${label} taskbar height`);
-  same(globe.slice(1),[bar[1]+h-diameter,diameter,diameter],`${label} 1.5x bottom-aligned globe`);
-  check(insideRect(bar,desktop)&&insideRect(globe,desktop),`${label} taskbar/globe escaped desktop`);
-  const sheet=[0,0,state.receipt.rmgui_showcase_width,state.receipt.rmgui_showcase_height];
-  check(insideRect(bar,sheet)&&insideRect(globe,sheet),`${label} taskbar/globe clipped by sheet`);
-  const tray=desktopRect(summary,'tray'),clock=desktopRect(summary,'clock');
-  same(tray.slice(2),[4*h,h],`${label} four tray squares`);
-  check(insideRect(tray,bar)&&insideRect(clock,bar),`${label} tray/clock escaped bar`);
-  same(clock[0],tray[0]+tray[2],`${label} clock is not immediately right of tray`);
-  for(const [index,row] of rows.slice(1).entries()) {
-    const slot=desktopRect(row,'tray');
-    same(slot,[tray[0]+index*h,tray[1],h,h],`${label} persistent tray icon geometry`);
-    check(insideRect(slot,tray),`${label} icon escaped tray`);
-    if(!/state=closed/.test(row)) {
-      const cell=desktopRect(row,'task');
-      check(insideRect(cell,bar)&&cell[0]>=globe[0]+diameter&&cell[0]+cell[2]<=tray[0],
-        `${label} window cell overlaps globe/tray or escapes bar`);
-    }
-  }
-  if(state.info.renderer==='gpu') {
-    const region=state.info.regions.find(r=>r.kind==='globe');
-    check(region,`${label} no declared GPU globe region`);
-    same(region.meshDraws,2,`${label} globe did not use exactly two GPU mesh draws`);
-    same([region.rect.x,region.rect.y,region.rect.w,region.rect.h],globe,`${label} globe draw rect clipped or undersized`);
-    same([region.x,region.y,region.w,region.h],globe,`${label} globe insertion clipped or undersized`);
-    const meshes=state.info.regions.filter(r=>r.kind==='mesh');
-    same(meshes.map(r=>r.icon),[1,2,3,4],`${label} missing or duplicate tray meshes`);
-    for(const r of meshes) {
-      same(r.slot,'tray',`${label} GPU host did not identify tray slot`);
-      same([r.rect.x,r.rect.y,r.rect.w,r.rect.h],desktopRect(rows[r.icon],'tray'),
-        `${label} GPU insertion does not match tray hit area`);
-    }
-  }
-  return {bar,globe,rows};
-}
-function protrusionInk(image,region,label) {
-  const oracle=meshUnderlayOracle&&meshUnderlayOracle.find(item=>item.icon===region.icon);
-  check(oracle,`${label} missing CPU protrusion underlay`);
-  let eligible=0,ink=0;
-  for(let y=Math.ceil(region.h*0.15);y<Math.floor(region.h*0.28);++y)
-    for(let x=Math.ceil(region.w*0.35);x<Math.floor(region.w*0.65);++x) {
-      const local=y*region.w+x;
-      const source=((region.y+y-region.rect.y)*oracle.width+region.x+x-region.rect.x)*4;
-      const p=((region.y+y)*image.width+region.x+x)*4;
-      check(oracle.pixels[source+3]===255,`${label} no opaque content beneath protruding cap`);
-      check(oracle.overlay[local]===0,`${label} opaque window overlay occludes protruding globe`);
-      ++eligible;
-      if([0,1,2].some(c=>Math.abs(image.rgba[p+c]-oracle.pixels[source+c])>3))++ink;
-    }
-  check(eligible>16&&ink>=eligible*0.3,`${label} small/clipped/occluded globe cap: ${ink}/${eligible}`);
-  return {eligible,ink};
+async function exerciseApi(page) {
+  await page.call('select_page',0);
+  await page.call('reset');
+  check(await page.call('frame')===0,'direct showcase frame refused');
+  for(const [name,value] of [['select_scheme','default'],['select_skin','none'],
+    ['select_interface_font','sans-serif']])
+    check(await page.textCall(name,value)===0,`${name} refused valid input`);
+  check(await page.textCall('assign_font','sans-serif','noto-sans')===0,'assign_font refused valid input');
+  await page.click('settings');await page.render(1000);
+  check(await page.call('select_group',0)===0,'select_group refused SHARED');
+  check(await page.textCall('group_label',0)==='SHARED','group_label did not name SHARED');
+  await page.render();
+  const first=await page.textCall('variable_line',0);
+  const value=/value=(-?\d+)/.exec(first)||/rgba=(\d+)/.exec(first),range=/range=(-?\d+),(-?\d+)/.exec(first);
+  check(value&&range,'first schema variable lacks value/range');
+  const next=+value[1]<+range[2]?+value[1]+1:+value[1]-1;
+  const edits=await page.call('edit_count');
+  check(await page.call('variable_set',0,0,next)===0,'variable_set refused valid changed channel');
+  same(await page.call('edit_count'),edits+1,'schema mutation did not increment edit count');
+  check(await page.call('export')===0&&await page.call('export_ok')===1,'style export did not verify');
+  const bytes=await page.textCall('export_text');
+  check(bytes&&await page.textCall('install_text',bytes,Buffer.byteLength(bytes))===0,'style roundtrip refused');
+  const linked='schema 3\ncolors { background base00; accent base08; }\n';
+  check(await page.textCall('install_text',linked,Buffer.byteLength(linked))===0,'palette-linked style refused');
+  const palette='palette {\n'+Array.from({length:16},(_,i)=>
+    `base${i.toString(16).padStart(2,'0')} "#${(i+1).toString(16).padStart(2,'0')}0203ff"`).join('\n')+
+    '\nroles { panel "#334455ff"; text "#ddeeffff"; }\n}\nschema 3\n';
+  check(await page.textCall('install_palette_text',palette,Buffer.byteLength(palette))===0,'palette install refused');
+  check(/active=1/.test(await page.textCall('palette_line')),'installed palette is not active');
+  check(await page.textCall('install_palette_text','not a palette',13)===-1,'malformed palette accepted');
+  check(await page.textCall('paste_text',bytes,Buffer.byteLength(bytes))===0,'style paste refused');
+  await page.click('settings-close');
+  await page.call('select_page',4);await page.render();await page.click('live-specimen');
+  await page.textCall('text','Z');
+  await page.call('command',0);
+  await page.call('command',1);
+  await page.call('key',10,0);
+  await page.call('pointer_mods',0);
+  await page.call('pointer_move',0,0);
+  await page.call('pointer_move_repaints',1,1);
+  await page.call('pointer_button',0,0,1);await page.call('pointer_button',0,0,0);
+  await page.call('pointer_middle',0,0,1);await page.call('pointer_middle',0,0,0);
+  await page.call('context_click',0,0);
+  await page.call('wheel',0,0,1,1);
+  await page.call('pointer_leave');
+  await page.render();
 }
 
-/* Native route (gpu.html?mode=native) against the CPU page, every declared
+async function apiCoverage(cpu,gpu,failures) {
+  for(const page of [cpu,gpu])await exerciseApi(page);
+  const final={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()},rows=[];
+  console.log('\nSHOWCASE API                              CPU calls GPU calls role');
+  for(const entry of declarations) {
+    const a=final.cpu.counts[entry.name],b=final.gpu.counts[entry.name],role=final.cpu.roles[entry.name];
+    rows.push({name:entry.name,cpu:a,gpu:b,role});
+    console.log(`${entry.name.padEnd(44)} ${String(a).padStart(7)} ${String(b).padStart(9)} ${role}`);
+    if((!a||!b)&&role!=='host-presenter')failures.push(`unwired API ${entry.name}: CPU=${a} GPU=${b}`);
+  }
+  fs.writeFileSync(path.join(work,'coverage.json'),JSON.stringify({api:rows},null,2)+'\n');
+}
+
+
+/* Native GPU page against the CPU page, every declared
  * page at 100% and 200%, under the frozen J comparator with host reference
  * provenance. Expected refusals are labelled EXPECTED-REFUSED, never passes;
  * policy and the refusal table live in native_showcase.cjs. */
@@ -985,7 +841,7 @@ async function nativeGate(origin) {
   const policy=require('./native_showcase.cjs');
   policy.checkRegistry(fs.readFileSync(path.join(__dirname,'..','rmgui','gpu','native_registry.c'),'utf8'));
   const cpuBrowser=new Browser([],'cpu'),nativeBrowser=new Browser([],'native');
-  const cpu=await cpuBrowser.page(origin+'/index.html'),nat=await nativeBrowser.page(origin+'/gpu.html?mode=native');
+  const cpu=await cpuBrowser.page(origin+'/index.html'),nat=await nativeBrowser.page(origin+'/gpu.html');
   const each=async fn=>{for(const page of [cpu,nat])await fn(page);};
   const failures=[],refused=[],inapplicable=[];
   let supported=0;
@@ -1013,6 +869,12 @@ async function nativeGate(origin) {
     /plate_samples\(plate, sizeof plate\)/.test(patternSource),
     'pattern plate observer contract requires six direct CPU-framebuffer samples');
   function sameCore(cpuReceipt,nativeReceipt,label) {
+    const core=receipt=>{
+      const rows=receipt.rmgui_showcase_hotspot_line;
+      return {...receipt,rmgui_showcase_hotspot_line:rows.filter(line=>!/^hotspot=renderer(?:-option)? /.test(line)),
+        rmgui_showcase_hotspot_count:rows.filter(line=>!/^hotspot=renderer(?:-option)? /.test(line)).length};
+    };
+    cpuReceipt=core(cpuReceipt);nativeReceipt=core(nativeReceipt);
     const plateKey='rmgui_showcase_patterns_line';
     const plate=/ plate=(n:#[0-9a-f]{6},e:#[0-9a-f]{6},s:#[0-9a-f]{6},w:#[0-9a-f]{6},in:#[0-9a-f]{6},face:#[0-9a-f]{6})(?= )/;
     const cpuPlate=plate.exec(cpuReceipt[plateKey]||'');
@@ -1170,7 +1032,7 @@ async function nativeGate(origin) {
     const result=policy.compareFrame(restored.cpuImage,restored.image,restored.oracle.prov,false,mask);
     check(result.ok,`${label}: restored native frame rejected\n${policy.failureText(label+' restored',result)}`);
   }
-  // CPU-page insertion underlays/edges for the native frame's regions, as the exact gate's syncMeshOracle.
+  // CPU-page insertion underlays and geometry edges for the native frame's regions.
   async function syncMesh() {
     meshUnderlayOracle=null;
     const info=await nat.eval('__rmguiShowcase.rendererInfo()');
@@ -1242,7 +1104,7 @@ async function nativeGate(origin) {
     }
     return results;
   }
-  // Bounded insertion checks shared with the exact gate; returns the takeover mask.
+  // Bounded insertion checks return the takeover mask.
   function meshChecks(cpuImage,nativeImage,regions,label,scale,taskbar,info,prov) {
     // Preserve complete abort evidence before any insertion or bounded-mesh assertion.
     fs.writeFileSync(path.join(work,label+'-mesh-cpu.png'),encodePNG(cpuImage.width,cpuImage.height,cpuImage.rgba));
@@ -1382,20 +1244,23 @@ async function nativeGate(origin) {
     if(entries.length)writeSheet(`native-${scale}`,entries,2);
   }
   fs.writeFileSync(path.join(work,'native-scenarios.json'),JSON.stringify(scenarios,null,2)+'\n');
+  await apiCoverage(cpu,nat,failures);
   check(!cpuBrowser.errors.length&&!nativeBrowser.errors.length,
     `browser JS/wasm/GL errors ${JSON.stringify([...cpuBrowser.errors,...nativeBrowser.errors])}`);
   const unavailable=new Browser(['--disable-webgl'],'native-unavailable');
-  const fallback=await unavailable.page(origin+'/gpu.html?mode=native');
+  const fallback=await unavailable.page(origin+'/gpu.html');
   const info=await fallback.eval('__rmguiShowcase.rendererInfo()');
-  const visible=await fallback.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
+  const visible=await fallback.eval(`(()=>{const e=document.getElementById('rmgui-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
   check(info.fallback&&info.renderer==='cpu'&&/WebGL2|GPU.*unavailable|fallback/i.test(visible),
     `native route without WebGL2 has no visible pre-init CPU fallback: ${JSON.stringify({info,visible})}`);
+  same(await fallback.eval('__rmguiShowcase.module._rmgui_showcase_renderer()'),0,
+    'WebGL2-unavailable takeover must declare the CPU renderer in Settings');
   check(!unavailable.errors.length,`fallback browser errors ${JSON.stringify(unavailable.errors)}`);
   const failedStartBrowser=new Browser([],'native-failed-start');
-  const failedStart=await failedStartBrowser.page(origin+'/gpu.html?mode=native',{forceNativeInitFailure:true});
+  const failedStart=await failedStartBrowser.page(origin+'/gpu.html',{forceNativeInitFailure:true});
   const failedInfo=await failedStart.eval('__rmguiShowcase.rendererInfo()');
   const fault=await failedStart.eval('({fault:__nativeStartFault,calls:__showcaseCalls})');
-  const failedVisible=await failedStart.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
+  const failedVisible=await failedStart.eval(`(()=>{const e=document.getElementById('rmgui-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
   same(fault.fault.initResults,[0],'native startup fault must execute and observe one successful real C init');
   check(failedInfo.renderer==='none'&&failedInfo.mode==='native'&&failedInfo.fallback===false,
     `native post-init failure silently selected another renderer ${JSON.stringify(failedInfo)}`);
@@ -1430,927 +1295,8 @@ async function main() {
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
-    const origin=`http://127.0.0.1:${server.address().port}`;
-    if(mode==='--native'){await nativeGate(origin);return;}
-    const cpuBrowser=new Browser([], 'cpu'),gpuBrowser=new Browser([], 'gpu');
-    const cpu=await cpuBrowser.page(origin+'/index.html'), gpu=await gpuBrowser.page(origin+'/gpu.html');
-    const pages={cpu,gpu};
-    for(const [name,page]of Object.entries(pages)) {
-      const boot=await page.run(installGate,declarations);
-      check(boot.pageCount===24,`${name} expected same 24-page core`);
-      check(boot.info.renderer===name&&!boot.info.fallback,`${name} wrong renderer ${JSON.stringify(boot.info)}`);
-    }
-    for(const page of Object.values(pages))await page.viewportFlush();
-    record('boot:shared-core-renderer',{cpu:'24-page CPU host',gpu:'24-page GPU host'});
-    const each=async fn=>{for(const [name,page]of Object.entries(pages))await fn(page,name);};
-    // Separate timing-only probe accepts both pre-grow and current receipts.
-    // The default differential gate below still requires every current field.
-    if(mode==='--pool-first-entry') {
-      for(const skin of ['none','experience','lion']) {
-        await each(async page=>{
-          await page.call('reset');
-          check(await page.textCall('select_scheme','default')===0,'default scheme refused');
-          check(await page.textCall('select_skin',skin)===0,`${skin} skin refused`);
-        });
-        for(let i=0;i<labels.length;++i) {
-          const before=await gpu.eval('__rmguiShowcase.rendererInfo()');
-          await each(async page=>{
-            check(await page.call('select_page',i)===0,`select ${labels[i]}`);
-            await page.call('pointer_leave');
-          });
-          await cpu.render(2000);
-          const sample=await gpu.eval(`(()=>{
-            const start=performance.now();
-            __rmguiShowcase.render(2000);
-            const fullRenderMs=performance.now()-start;
-            return {fullRenderMs,info:__rmguiShowcase.rendererInfo()};
-          })()`);
-          const info=sample.info;
-          check(info.replay===true&&info.frameFailures===0&&
-            Number.isFinite(sample.fullRenderMs)&&sample.fullRenderMs>=0&&
-            Number.isFinite(info.prepareMs)&&info.prepareMs>=0,
-            `${labels[i]} ${skin}: invalid first-entry timing receipt`);
-          const row={label:`${labels[i]}-default-${skin}-first-entry`,
-            fullRenderMs:sample.fullRenderMs,prepareMs:info.prepareMs,
-            poolPrepareMs:info.poolPrepareMs??null,consumeMs:info.consumeMs,
-            poolGrows:info.poolGrows??null,replayCreates:info.replayCreates??null,
-            beforePoolGrows:before.poolGrows??null,beforeReplayCreates:before.replayCreates??null,
-            prepareMsIncludesPool:Number.isFinite(info.poolPrepareMs),
-            imageUploadBytes:info.imageUploadBytes,residentHits:info.residentHits,
-            poolBytes:info.poolBytes,timing:'SwiftShader software-only proxy; timing-only, not a parity gate'};
-          fs.appendFileSync(path.join(work,'pool-first-entry.jsonl'),JSON.stringify(row)+'\n');
-          console.log(`POOL-FIRST-ENTRY ${JSON.stringify(row)}`);
-        }
-      }
-      check(!cpuBrowser.errors.length&&!gpuBrowser.errors.length,
-        `browser JS/wasm/GL errors ${JSON.stringify([...cpuBrowser.errors,...gpuBrowser.errors])}`);
-      console.log(`PASS first-entry timing-only probe; artifacts ${work}; no parity verdict`);
-      return;
-    }
-    async function syncMeshOracle(info) {
-      meshUnderlayOracle = null;
-      if (!info.regions || !info.regions.length) return;
-      const bits=await gpu.eval(`(()=>{const gl=document.getElementById('rmgui-canvas').getContext('webgl2');return gl.getParameter(gl.SUBPIXEL_BITS);})()`);
-      check(Number.isInteger(bits)&&bits>=4&&bits<=16,`unsupported raster precision ${bits}`);
-      const encoded = await cpu.eval(`__gate.meshUnderlays(${JSON.stringify(info.regions)},${bits})`);
-      meshUnderlayOracle = encoded.map(item => ({...item,pixels:Buffer.from(item.pixels,'base64'),
-        overlay:Buffer.from(item.overlay,'base64'),edges:item.edges?Buffer.from(item.edges,'base64'):null}));
-      await gpu.eval(`(()=>{__gate.call('mesh_underlay_pixels',-1);__gate.call('repaint');__gate.call('repaint');})()`);
-      await cpu.render(0); await gpu.render(0);
-    }
-    const snapshots={},replayLabels=[],replayCounters=new Map(),resizeEvidence=[];
-    const receiptHash=state=>crypto.createHash('sha256').update(JSON.stringify(state.receipt)).digest('hex');
-    // Counters and the oracle class map of the GPU page's last replayed frame.
-    async function replayEvidence(label,mode=0) {
-      const evidence=await gpu.eval('__gate.classes()'),info=evidence.info;
-      check(info.replay===true,`${label}: GPU frame was not produced by rmgui_replay: ${info.frameError}`);
-      check(info.frameFailures===0,`${label}: ${info.frameFailures} GPU replay frame failures: ${info.frameError}`);
-      check(info.control&&info.control.mode===mode&&(mode===0||info.control.applied===true),
-        `${label}: replay control ${JSON.stringify(info.control)} is not mode ${mode}`);
-      // commands: root plus substreams; draws: every traced pass including meshes and the final copy.
-      const counters={commands:info.commands,draws:info.draws,instances:info.instances,
-        uploadBytes:info.uploadBytes,prepareMs:info.prepareMs,poolPrepareMs:info.poolPrepareMs,
-        poolGrows:info.poolGrows,replayCreates:info.replayCreates,consumeMs:info.consumeMs,
-        imageAllocationBytes:info.imageAllocationBytes,imagePeakBytes:info.imagePeakBytes,resourceSlots:info.resourceSlots};
-      check(['commands','draws','instances'].every(key=>Number.isInteger(counters[key])&&counters[key]>0)&&
-        ['uploadBytes','imageAllocationBytes','imagePeakBytes','resourceSlots','poolGrows','replayCreates'].every(key=>Number.isInteger(counters[key])&&counters[key]>=0)&&
-        counters.imagePeakBytes>=counters.imageAllocationBytes&&
-        [counters.prepareMs,counters.poolPrepareMs,counters.consumeMs].every(ms=>Number.isFinite(ms)&&ms>=0)&&
-        counters.prepareMs>=counters.poolPrepareMs,
-        `${label}: invalid replay counters ${JSON.stringify(counters)}`);
-      const bytes=Buffer.from(evidence.index,'base64'),index=new Uint16Array(evidence.width*evidence.height);
-      check(index.length>0&&bytes.length===index.length*2,`${label}: truncated replay class map`);
-      check(Array.isArray(evidence.sets)&&evidence.sets.length>0&&evidence.sets.length<=65536&&
-        evidence.sets.every(set=>set.length===2&&set.every(n=>Number.isInteger(n)&&n>=0&&n<=0xffffffff)),
-        `${label}: malformed replay class table`);
-      for(let i=0;i<index.length;++i)index[i]=bytes.readUInt16LE(i*2);
-      fs.appendFileSync(path.join(work,'replay.jsonl'),JSON.stringify({label,mode,...counters,
-        control:info.control,timing:'SwiftShader software-only proxy'})+'\n');
-      return {counters,info,classes:{width:evidence.width,height:evidence.height,sets:evidence.sets,index}};
-    }
-    async function checkpoint(label,save=false,entries=null) {
-      await syncMeshOracle(await gpu.eval('__rmguiShowcase.rendererInfo()'));
-      const a=await cpu.snapshot(), b=await gpu.snapshot();
-      // Receipts are kept only as failure evidence; hashes are printed on success.
-      if(JSON.stringify(a.receipt)!==JSON.stringify(b.receipt)) {
-        fs.writeFileSync(path.join(work,label+'-cpu.json'),JSON.stringify(a.receipt,null,2)+'\n');
-        fs.writeFileSync(path.join(work,label+'-gpu.json'),JSON.stringify(b.receipt,null,2)+'\n');
-      }
-      same(a.receipt,b.receipt,`${label}: byte-identical core receipts`);
-      const hash=receiptHash(a);
-      same(receiptHash(b),hash,`${label}: CPU/GPU state receipt hashes`);
-      const replay=await replayEvidence(label);
-      check(replay.info.frames===b.info.frames,`${label}: class map and snapshot describe different GPU frames`);
-      const cpuPNG=await cpu.png(),gpuPNG=await gpu.png();
-      // Pixel comparisons use the actual canvas; visual evidence also includes
-      // browser navigation and visible renderer/fallback disclosures.
-      if(save){fs.writeFileSync(path.join(work,label+'-cpu.png'),await cpu.screenshot());fs.writeFileSync(path.join(work,label+'-gpu.png'),await gpu.screenshot());}
-      const scale=+/percent=(\d+)/.exec(b.receipt.rmgui_showcase_scale_line)[1];
-      let metrics;
-      try {
-        const shell=b.receipt.rmgui_showcase_desktop_line.find(line=>line.startsWith('shell='));
-        metrics=compareImages(cpuPNG,gpuPNG,label,b.info,scale,replay.classes,true,shell);
-      }
-      catch(error) {
-        fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),cpuPNG);
-        fs.writeFileSync(path.join(work,label+'-gpu-canvas.png'),gpuPNG);
-        throw error;
-      }
-      if (!metrics.parity.ok) {
-        fs.writeFileSync(path.join(work,label+'-cpu-canvas.png'),cpuPNG);
-        fs.writeFileSync(path.join(work,label+'-gpu-canvas.png'),gpuPNG);
-        console.error(parityFailure(label,metrics.parity));
-      }
-      if(entries) {
-        entries.push({label,kinds:'cpu|gpu|class-status',tiles:[thumbnail(metrics.cpu),thumbnail(metrics.gpu),
-          statusThumbnail(metrics.parity.status,metrics.cpu.width,metrics.cpu.height)]});
-        replayLabels.push(label);
-      }
-      replayCounters.set(label,replay.counters);
-      snapshots[label]={a,b};
-      const c=replay.counters;
-      console.log(`${metrics.parity.ok ? 'PASS' : 'FAIL'} ${label}: receipts sha256=${hash} CPU=GPU; class sets=${metrics.parity.sets.length} max=${metrics.maximum} LSB; exceptions=${metrics.regions.length}`);
-      console.log(`REPLAY ${label} commands=${c.commands} draws=${c.draws} instances=${c.instances} uploadBytes=${c.uploadBytes} imageAllocationBytes=${c.imageAllocationBytes} imagePeakBytes=${c.imagePeakBytes} resourceSlots=${c.resourceSlots} prepareMs=${c.prepareMs.toFixed(3)} poolPrepareMs=${c.poolPrepareMs.toFixed(3)} poolGrows=${c.poolGrows} replayCreates=${c.replayCreates} consumeMs=${c.consumeMs.toFixed(3)} timing=SwiftShader-software-only-proxy`);
-      return {cpu:a,gpu:b};
-    }
-    async function deviceMetrics(width,height,scale) {
-      await each(async page=>{
-        await page.activate();
-        await page.send('Emulation.setDeviceMetricsOverride',
-          {width,height,deviceScaleFactor:scale/100,mobile:false});
-        // CDP overrides resolution values but does not emit its change event.
-        // Deliver that event on the real MQL the shared host registered.
-        await page.eval(`__ratioQueries.slice().filter(query=>!query.matches).forEach(query=>
-          query.dispatchEvent(new MediaQueryListEvent('change',{matches:query.matches,media:query.media})))`);
-        for(let i=0;i<100;++i) {
-          if(await page.call('width')===width*scale/100&&
-             await page.call('height')===height*scale/100&&
-             /percent=(\d+)/.exec(await page.textCall('scale_line'))[1]===String(scale))break;
-          await delay(20);
-        }
-        same([await page.call('width'),await page.call('height')],[width*scale/100,height*scale/100],
-          'device metrics did not reach the shared core: '+await page.eval('JSON.stringify({dpr:devicePixelRatio,width:innerWidth,height:innerHeight,oldMedia:matchMedia("(resolution: 1dppx)").matches,error:document.getElementById("rmgui-error").textContent,diagnostic:__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_diagnostic()),resizeCalls:__showcaseCalls.rmgui_showcase_resize})'));
-        check(new RegExp(`percent=${scale}(?: |$)`).test(await page.textCall('scale_line')),'device metrics UI scale mismatch');
-        await page.render();
-      });
-      // Resize may recreate fixed GPU storage; the following steady frame must not grow it.
-      const memory=()=>gpu.eval(`(()=>{const i=__rmguiShowcase.rendererInfo();return {imageAllocationBytes:i.imageAllocationBytes,imagePeakBytes:i.imagePeakBytes,resourceSlots:i.resourceSlots,heapBytes:__rmguiShowcase.module.HEAPU8.buffer.byteLength};})()`);
-      const resized=await memory();
-      await each(page=>page.render(16));
-      const steady=await memory();
-      same([steady.imageAllocationBytes,steady.resourceSlots,steady.heapBytes],
-        [resized.imageAllocationBytes,resized.resourceSlots,resized.heapBytes],
-        `DPR ${scale}% ${width}x${height}: steady GPU frame changed image/resource/heap storage`);
-      const row={width,height,scale,...steady};
-      resizeEvidence.push(row);
-      fs.appendFileSync(path.join(work,'resize-memory.jsonl'),JSON.stringify(row)+'\n');
-      console.log(`MEMORY DPR=${scale}% css=${width}x${height} imageAllocationBytes=${steady.imageAllocationBytes} imagePeakBytes=${steady.imagePeakBytes} resourceSlots=${steady.resourceSlots} HEAPU8.buffer.byteLength=${steady.heapBytes}`);
-    }
-    async function globeGate() {
-      const evidence={cpu:[],gpu:[]};
-      for(const scale of [100,200])for(const size of [48,56,64]) {
-        const label=`TASKBAR-vista-${size}-${scale}`,points={};
-        await deviceMetrics(1180,760,scale);
-        await each(async page=>{
-          await page.click('taskbar-size-'+size);await page.click('taskbar-start');
-          for(const id of ['gear','bug','bell']) {
-            const summary=await page.textCall('desktop_line',0);
-            if(!summary.includes(`active=${id} `))await page.click('desk-task-'+id);
-            await page.click((id==='bug'?'desk-minimize-':'desk-close-')+id);
-          }
-          const rows=(await page.snapshot()).receipt.rmgui_showcase_desktop_line;
-          const frame=desktopRect(rows.find(row=>row.startsWith('window=volume ')),'frame');
-          const area=desktopRect(rows[0],'area'),bar=desktopRect(rows[0],'taskbar');
-          const p=await page.hot('desk-title-volume'),target={x:p.x+area[0]-frame[0],y:p.y+bar[1]-frame[1]-frame[3]};
-          await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
-          await page.mouse('mouseMoved',target,'left',1);await page.render(160);
-          points[page===cpu?'cpu':'gpu']=target;
-        });
-        const held=await checkpoint(label+'-drag',true);
-        for(const name of ['cpu','gpu']) {
-          const geometry=globeGeometry(held[name],size,scale,label+' '+name);
-          const frame=desktopRect(geometry.rows.find(row=>row.startsWith('window=volume ')),'frame');
-          const [x,y,d]=geometry.globe;
-          check(insideRect([x+Math.floor(d*.12),y+Math.floor(d*.08),Math.ceil(d*.55),Math.ceil(d*.21)],frame),
-            `${label} ${name} window does not cover the protruding test area`);
-          check(/drag=volume:/.test(geometry.rows[0]),`${label} ${name} window drag not held`);
-          const region=held.gpu.info.regions.find(r=>r.kind==='globe');
-          const ink=protrusionInk(decodePNG(await pages[name].png()),region,label+' '+name);
-          evidence[name].push({size,scale,globe:geometry.globe,ink});
-        }
-        await each(async(page,name)=>{
-          await page.mouse('mouseReleased',points[name],'left',0);await page.render(1000);
-          const summary=await page.textCall('desktop_line',0),[x,y,d]=desktopRect(summary,'start');
-          const corner={x:x+Math.floor(d*.12),y:y+Math.floor(d*.08)};
-          const cap={x:x+Math.floor(d*.5),y:y+Math.floor(d*.18)};
-          for(const [point,reopens] of [[corner,false],[cap,true]]) {
-            const nx=2*(point.x-x)+1-d,ny=2*(point.y-y)+1-d;
-            same(nx*nx+ny*ny<=d*d,reopens,`${label} manufactured circle disagreement`);
-            await page.mouse('mouseMoved',point);
-            await page.mouse('mousePressed',point,'left',1);
-            await page.mouse('mouseReleased',point,'left',0);
-            const rows=(await page.snapshot()).receipt.rmgui_showcase_desktop_line;
-            const gear=rows.find(row=>row.startsWith('window=gear '));
-            check(gear.includes(`state=${reopens?'open':'closed'} `),
-              `${label} ${name} ${reopens?'protruding circular hit lost to window':'rectangular globe hit stole window corner'}`);
-            if(!reopens)check(/active=volume /.test(rows[0]),`${label} ${name} corner did not reach underlying window`);
-          }
-          const globe=desktopRect(await page.textCall('desktop_line',0),'start');
-          await page.mouse('mouseMoved',{x:globe[0]+Math.floor(globe[2]/2),y:globe[1]+Math.floor(globe[3]*.18)});
-          await page.render(383);
-        });
-        const hover=await checkpoint(label+'-hover',true);
-        for(const name of ['cpu','gpu'])globeGeometry(hover[name],size,scale,label+' hover '+name);
-        check(hover.gpu.info.regions.some(r=>r.kind==='globe'&&r.hovered),`${label} protruding hover did not activate GPU globe`);
-        const rows=hover.gpu.receipt.rmgui_showcase_desktop_line;
-        const volume=desktopRect(rows.find(row=>row.startsWith('window=volume ')),'frame');
-        const [ox,oy,d]=desktopRect(rows[0],'start');
-        const cap=[ox+Math.ceil(d*.35),oy+Math.ceil(d*.15),Math.floor(d*.3),Math.floor(d*.13)];
-        check(insideRect(cap,volume),`${label} hover: volume window no longer covers the protruding cap`);
-        const before=decodePNG(await gpu.png());
-        await each(page=>page.render(137));
-        const after=decodePNG(await gpu.png());
-        let moved=0;
-        for(let y=cap[1];y<cap[1]+cap[3];++y)for(let x=cap[0];x<cap[0]+cap[2];++x) {
-          const p=(y*after.width+x)*4;
-          if([0,1,2].some(c=>Math.abs(before.rgba[p+c]-after.rgba[p+c])>1))++moved;
-        }
-        check(moved>=8,`${label} GPU globe cap hidden under window or static: ${moved}/${cap[2]*cap[3]} cap pixels changed`);
-        evidence.gpu[evidence.gpu.length-1].capMotion=moved;
-      }
-      record('taskbar:globe-geometry',evidence);
-      record('taskbar:globe-priority',evidence);
-      const contained={cpu:[],gpu:[]};
-      for(const scale of [100,200,300,400])for(const size of [48,56,64]) {
-        await deviceMetrics(720,520,scale);
-        await each(async page=>{await page.click('taskbar-size-'+size);await page.call('pointer_leave');await page.render(1000);});
-        const label=`TASKBAR-vista-minimum-${size}-${scale}`,state=await checkpoint(label);
-        for(const name of ['cpu','gpu'])contained[name].push(globeGeometry(state[name],size,scale,label+' '+name));
-      }
-      record('taskbar:globe-containment',contained);
-      record('taskbar:tray-geometry',contained);
-      await deviceMetrics(1180,760,100);
-      await each(async page=>{await page.click('taskbar-size-56');await page.call('pointer_leave');await page.render(1000);});
-      fs.writeFileSync(path.join(work,'globe.json'),JSON.stringify({evidence,contained},null,2)+'\n');
-    }
-    async function trayActionsGate() {
-      const evidence=[];
-      for(const icon of ['volume','bell','bug','gear']) {
-        await each(async page=>{
-          await page.call('reset');await page.call('select_page',23);await page.render();
-          await page.click('desk-task-volume');
-          if(icon==='volume')await page.click('desk-task-volume');
-          await page.click('taskbar-'+icon);
-        });
-        const raised=await checkpoint('TASKBAR-tray-'+icon+'-raise');
-        for(const name of ['cpu','gpu'])
-          check(raised[name].receipt.rmgui_showcase_desktop_line[0].includes(`active=${icon} `),
-            `${name} ${icon} tray did not raise its window`);
-        await each(page=>page.click('taskbar-'+icon));
-        const minimized=await checkpoint('TASKBAR-tray-'+icon+'-minimize');
-        for(const name of ['cpu','gpu'])
-          check(minimized[name].receipt.rmgui_showcase_desktop_line.some(row=>row.startsWith(`window=${icon} state=minimized `)),
-            `${name} ${icon} tray did not minimize active window`);
-        await each(page=>page.click('taskbar-'+icon));
-        const restored=await checkpoint('TASKBAR-tray-'+icon+'-restore');
-        for(const name of ['cpu','gpu'])
-          check(restored[name].receipt.rmgui_showcase_desktop_line.some(row=>row.startsWith(`window=${icon} state=open `)),
-            `${name} ${icon} tray did not restore window`);
-        if(icon!=='bug') {
-          await each(async page=>{await page.click('desk-close-'+icon);await page.click('taskbar-'+icon);});
-          const reopened=await checkpoint('TASKBAR-tray-'+icon+'-reopen');
-          for(const name of ['cpu','gpu'])
-            check(reopened[name].receipt.rmgui_showcase_desktop_line.some(row=>row.startsWith(`window=${icon} state=open `)),
-              `${name} ${icon} persistent tray launcher did not reopen closed window`);
-        }
-        await each(async page=>{
-          const title=await page.hot('desk-title-'+icon),tray=await page.hot('taskbar-'+icon);
-          await page.mouse('mouseMoved',title);
-          await page.mouse('mousePressed',title,'left',1);
-          await page.mouse('mouseMoved',tray,'left',1);
-          await page.render(160);
-        });
-        const captured=await checkpoint('TASKBAR-tray-'+icon+'-captured');
-        for(const name of ['cpu','gpu'])
-          check(captured[name].receipt.rmgui_showcase_desktop_line[0].includes(`drag=${icon}:`),
-            `${name} ${icon} tray stole captured window drag`);
-        await each(async page=>{
-          await page.mouse('mouseReleased',await page.hot('taskbar-'+icon),'left',0);
-          await page.render(1000);
-        });
-        evidence.push(icon);
-      }
-      record('taskbar:tray-actions',{cpu:evidence,gpu:evidence});
-      record('taskbar:tray-priority',{cpu:evidence,gpu:evidence});
-      await each(async page=>{
-        await page.call('reset');await page.call('select_page',23);
-        await page.call('pointer_leave');await page.render();
-      });
-      const withBadge={cpu:decodePNG(await cpu.png()),gpu:decodePNG(await gpu.png())};
-      await each(async page=>{
-        for(let n=0;n<12;++n)await page.click('taskbar-count-minus');
-        await page.call('pointer_leave');await page.render();
-      });
-      const zero=await checkpoint('TASKBAR-tray-badge-zero');
-      for(const name of ['cpu','gpu']) {
-        const image=decodePNG(await pages[name].png());
-        const slot=desktopRect(zero[name].receipt.rmgui_showcase_desktop_line[2],'tray');
-        let changed=0;
-        for(let y=slot[1];y<slot[1]+Math.floor(slot[3]/2);++y)
-          for(let x=slot[0]+Math.floor(slot[2]/2);x<slot[0]+slot[2];++x) {
-            const p=(y*image.width+x)*4;
-            if([0,1,2].some(c=>image.rgba[p+c]!==withBadge[name].rgba[p+c]))++changed;
-          }
-        check(changed>40,`${name} tray bell count badge has no visible ink`);
-      }
-      record('taskbar:tray-badge',{cpu:'12 to 0 removes upper-right badge ink',gpu:'same'});
-      await each(async page=>{await page.call('reset');await page.call('select_page',23);await page.render();});
-    }
-    async function taskbarSkinsGate() {
-      const skins=['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'];
-      const evidence={cpu:[],gpu:[]};
-      for(const scheme of ['default','catppuccin-latte'])for(const skin of skins)for(const size of [48,56,64]) {
-        await each(async page=>{
-          await page.call('reset');
-          await page.textCall('select_skin',skin);
-          await page.textCall('select_scheme',scheme);
-          await page.call('select_page',23);
-          await page.click('taskbar-size-'+size);
-          await page.call('pointer_leave');
-          await page.render(2000);
-        });
-        await syncMeshOracle(await gpu.eval('__rmguiShowcase.rendererInfo()'));
-        const label=`TASKBAR-${scheme}-${skin}-${size}`,state={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
-        if(JSON.stringify(state.cpu.receipt)!==JSON.stringify(state.gpu.receipt))
-          for(const name of ['cpu','gpu'])fs.writeFileSync(path.join(work,label+'-'+name+'.json'),JSON.stringify(state[name].receipt,null,2)+'\n');
-        same(state.cpu.receipt,state.gpu.receipt,`${label} byte-identical core receipts`);
-        same(state.cpu.receipt.rmgui_showcase_skin_name,skins,`${label} structural skin choices`);
-        const replay=await replayEvidence(label);
-        check(replay.info.frames===state.gpu.info.frames,`${label}: class map and snapshot describe different GPU frames`);
-        const shell=state.cpu.receipt.rmgui_showcase_desktop_line.find(line=>line.startsWith('shell='));
-        if(!shell) {
-          globeGeometry(state.cpu,size,100,label+' CPU');
-          globeGeometry(state.gpu,size,100,label+' GPU');
-          check(state.gpu.info.regions.filter(r=>r.kind==='mesh').length===4,`${label} missing legacy mesh slots`);
-        } else if(skin==='lion') {
-          check(shell.includes('shell=tiger ')&&shell.includes(' dock_progress_q16=0 '),
-            `${label} hidden Tiger Dock did not settle`);
-          check(state.gpu.info.regions.some(r=>r.kind==='mesh'&&r.icon===1),
-            `${label} missing Track Info volume mesh insertion`);
-        } else {
-          check(shell.includes('shell=vista ')&&desktopRect(shell,'taskbar')[3]===24,
-            `${label} Vista taskbar follows mesh specimen size`);
-          check(state.gpu.info.regions.some(r=>r.kind==='mesh'&&r.icon===1)&&
-            state.gpu.info.regions.some(r=>r.kind==='globe'&&r.icon===0),
-            `${label} missing Controls mesh or Start globe insertion`);
-        }
-        compareImages(await cpu.png(),await gpu.png(),label,state.gpu.info,100,replay.classes,scheme==='default',shell);
-        for(const name of ['cpu','gpu'])
-          evidence[name].push({scheme,skin,size,shell:shell||'legacy',
-            insertions:state[name].info.regions.map(region=>({icon:region.icon,pixels:region.w*region.h}))});
-        console.log(`PASS ${label}: byte-identical receipts; class-aware non-mesh chrome${scheme==='default'?'; bounded tray/globe mesh parity':''}`);
-      }
-      await each(async page=>{
-        await page.textCall('select_scheme','default');
-        await page.textCall('select_skin','none');
-        await page.render(2000);
-      });
-      record('taskbar:unplated-skins',{...evidence,native:'test-tray_icons independently checks every underlay pixel at all sizes and scales'});
-    }
-    async function idleGate(label) {
-      await each(async page=>{await page.call('pointer_leave');await page.render(5000);await page.eval('__rmguiShowcase.freeze(false)');});
-      await delay(1000);
-      const counts={};
-      for(const [name,page]of Object.entries(pages))counts[name]=await page.eval('__rmguiShowcase.presented()');
-      await delay(250);
-      for(const [name,page]of Object.entries(pages)) {
-        same(await page.eval('__rmguiShowcase.presented()'),counts[name],`${name} ${label} idle repaints`);
-        await page.eval('__rmguiShowcase.freeze(true)');
-        check(await page.call('advance',0)===0,`${name} ${label} core is not idle`);
-      }
-      await checkpoint(label+'-idle');
-      record(label==='TASKBAR'?'pacing:TASKBAR-idle':'pacing:idle',{cpu:true,gpu:true});
-    }
-    // Hover the open bell window's tray icon, then drag its title onto the taskbar.
-    async function taskbarHoverDrag(prefix,entries=null,skin='none') {
-      const period=skin==='lion'||skin==='experience';
-      const origins=new Map(),heldPoints=new Map(),heldPixels=new Map(),heldFrames=new Map();
-      await each(async page=>{
-        const p=await page.hot(skin==='lion'?'shell-hit-10':skin==='experience'?'shell-hit-1':'taskbar-bell');
-        await page.mouse('mouseMoved',p);await page.render(80);
-      });
-      await checkpoint(prefix+'-hover',true,entries);
-      await each(async (page,name)=>{
-        const rows=await page.eval('__rmguiShowcase.hotspots()');
-        const line=rows.find(line=>/^hotspot=desk-title-/.test(line));
-        check(line,`${prefix} opened bell has no draggable window`);
-        const kind=/hotspot=([^ ]+)/.exec(line)[1];
-        // Activation changes keyboard-focus chrome independently of translation.
-        await page.click(kind);
-        const p=await page.hot(kind);
-        await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
-        const desktop=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_desktop_line(0))');
-        const area=desktopRect(desktop,'area');
-        const windows=await page.run(()=>{
-          const m=__rmguiShowcase.module;
-          return Array.from({length:m._rmgui_showcase_desktop_count()},
-            (_,i)=>m.UTF8ToString(m._rmgui_showcase_desktop_line(i)));
-        });
-        const id=kind.slice('desk-title-'.length),row=windows.find(line=>line.startsWith(`window=${id} `));
-        origins.set(name,{id,area,frame:desktopRect(row,'frame'),
-          renders:+/client_renders=(\d+)/.exec(row)[1]});
-        heldPoints.set(name,{x:area[0]+area[2]-1,y:area[1]+area[3]+20});
-        await page.mouse('mouseMoved',{x:p.x+34,y:area[1]+area[3]+20},'left',1);
-        await page.render(160);
-      });
-      const translated=await checkpoint(prefix+'-drag',true,entries);
-      for(const name of ['cpu','gpu']) {
-        const origin=origins.get(name),[x,y,w,h]=origin.frame,area=origin.area;
-        const rows=translated[name].receipt.rmgui_showcase_desktop_line;
-        const row=rows.find(line=>line.startsWith(`window=${origin.id} `));
-        same(desktopRect(row,'frame'),[Math.max(area[0],Math.min(x+34,area[0]+area[2]-w)),
-          area[1]+area[3]-h,w,h],`${prefix} ${name} 34px drag translation is not exact`);
-        same(+/client_renders=(\d+)/.exec(row)[1],origin.renders,
-          `${prefix} ${name} translated drag re-rendered its client`);
-        same(await pages[name].call('desktop_line',0),rows[0],
-          `${prefix} ${name} snapshot mutated the translated gesture`);
-      }
-      await each(async (page,name)=>{
-        await page.mouse('mouseMoved',heldPoints.get(name),'left',1);await page.render(160);
-      });
-      const dragged=await checkpoint(prefix+'-drag-right',true,entries);
-      for(const name of ['cpu','gpu']) {
-        const rows=dragged[name].receipt.rmgui_showcase_desktop_line;
-        const summary=rows[0],drag=/drag=([^: ]+):/.exec(summary);
-        check(drag,`${prefix} ${name} taskbar drag not held`);
-        const row=rows.find(line=>line.startsWith(`window=${drag[1]} `));
-        same(await pages[name].call('desktop_line',0),summary,
-          `${prefix} ${name} snapshot mutated the held gesture`);
-        const frame=/frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(row).slice(1).map(Number);
-        let bar=desktopRect(summary,'taskbar');
-        const area=/area=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
-        if(period&&!bar[3])bar=[area[0],area[1]+area[3],area[2],0];
-        const origin=origins.get(name),[x,y,w,h]=origin.frame;
-        same(drag[1],origin.id,`${prefix} ${name} dragged a different window`);
-        check(summary.includes(`drag=${origin.id}:MOVE `),`${prefix} ${name} title drag is not MOVE`);
-        same(frame,[area[0]+area[2]-w,area[1]+area[3]-h,w,h],
-          `${prefix} ${name} drag must clamp exactly at both work-area edges and preserve dimensions`);
-        same(+/client_renders=(\d+)/.exec(row)[1],origin.renders,
-          `${prefix} ${name} drag re-rendered its client`);
-        heldFrames.set(name,frame);
-        heldPixels.set(name,decodePNG(await pages[name].png()));
-        check(frame[1]+frame[3]===area[1]+area[3]&&frame[1]+frame[3]<=bar[1],
-          `${prefix} ${name} taskbar-bottom drag did not clamp the retained frame above the bar`);
-        fs.appendFileSync(path.join(work,'taskbar-overlap.jsonl'),
-          JSON.stringify({prefix,name,frame,bar,area,translation:[frame[0]-x,frame[1]-y],clientRenders:origin.renders})+'\n');
-      }
-      await each(async (page,name)=>{
-        await page.mouse('mouseReleased',heldPoints.get(name),'left',0);await page.render(1000);
-        const state=(await page.eval('__rmguiShowcase.hotspots()'))
-          .find(line=>line.startsWith('hotspot=taskbar-state '));
-        check(state&&state.includes(' active=none '),
-          `${prefix} ${name} neutral drop point activated an unrelated taskbar animation`);
-      });
-      const settled=await checkpoint(prefix+'-settled',true,entries);
-      for(const name of ['cpu','gpu']) {
-        const origin=origins.get(name),row=settled[name].receipt.rmgui_showcase_desktop_line
-          .find(line=>line.startsWith(`window=${origin.id} `));
-        const frame=heldFrames.get(name),before=heldPixels.get(name),after=decodePNG(await pages[name].png());
-        same(desktopRect(row,'frame'),frame,`${prefix} ${name} release moved the retained window`);
-        same(+/client_renders=(\d+)/.exec(row)[1],origin.renders,
-          `${prefix} ${name} release re-rendered its unchanged client`);
-        for(let y=frame[1];y<frame[1]+frame[3];++y) {
-          const start=(y*before.width+frame[0])*4,end=start+frame[2]*4;
-          same(after.rgba.subarray(start,end),before.rgba.subarray(start,end),
-            `${prefix} ${name} held/settled window pixels differ at row ${y}`);
-        }
-      }
-    }
-    async function selectStyle(skin) {
-      await each(async page=>{
-        await page.call('reset');
-        check(await page.textCall('select_skin',skin)===0,`${skin} skin refused`);
-        check(await page.textCall('select_scheme','default')===0,'default scheme refused');
-      });
-    }
-    // Every page, Settings and TASKBAR hover/drag under scheme default, per skin.
-    async function replayMatrix() {
-      for(const skin of ['none','experience','lion']) {
-        const suffix=`default-${skin}`,entries=[];
-        await selectStyle(skin);
-        for(let i=0;i<labels.length;++i) {
-          const before=await gpu.eval('__rmguiShowcase.rendererInfo()');
-          await each(async page=>{
-            check(await page.call('select_page',i)===0,`select ${labels[i]}`);
-            await page.call('pointer_leave');await page.render(2000);
-          });
-          const first=await gpu.eval('__rmguiShowcase.rendererInfo()');
-          check(Number.isFinite(first.poolPrepareMs)&&first.poolPrepareMs>=0&&
-            first.prepareMs>=first.poolPrepareMs,`${labels[i]} ${suffix}: missing inclusive pool preparation timing`);
-          check(first.poolBytes<=256*1024*1024,`${labels[i]} ${suffix}: steady pool budget exceeded`);
-          const entry={label:`${labels[i]}-${suffix}-first-entry`,
-            prepareMs:first.prepareMs,poolPrepareMs:first.poolPrepareMs,consumeMs:first.consumeMs,
-            poolGrows:first.poolGrows,replayCreates:first.replayCreates,
-            beforePoolGrows:before.poolGrows,beforeReplayCreates:before.replayCreates,
-            imageUploadBytes:first.imageUploadBytes,residentHits:first.residentHits,
-            poolBytes:first.poolBytes,timing:'SwiftShader software-only proxy'};
-          fs.appendFileSync(path.join(work,'pool-first-entry.jsonl'),JSON.stringify(entry)+'\n');
-          console.log(`POOL ${entry.label} prepareMs=${entry.prepareMs.toFixed(3)} poolPrepareMs=${entry.poolPrepareMs.toFixed(3)} poolGrows=${entry.poolGrows} replayCreates=${entry.replayCreates} poolBytes=${entry.poolBytes} timing=SwiftShader-software-only-proxy`);
-          if(skin==='none'&&labels[i]==='BACKDROPS') {
-            check(first.poolGrows>before.poolGrows,'BACKDROPS first same-viewport entry did not grow its pools');
-            same(first.replayCreates,before.replayCreates,'BACKDROPS first entry rebuilt replay instead of growing');
-            record('replay:BACKDROPS-in-place-grow',{
-              cpu:'same-viewport BACKDROPS page rendered; shared parity checkpoint follows',
-              gpu:entry});
-          }
-          await checkpoint(`${labels[i]}-${suffix}-page`,false,entries);
-        }
-        await each(async page=>{
-          await page.call('select_page',0);await page.call('pointer_leave');await page.render(1000);
-          await page.click('settings');await page.render(1000);
-        });
-        await checkpoint(`Settings-${suffix}`,true,entries);
-        await each(page=>page.click('settings-close'));
-        await each(async page=>{
-          await page.call('select_page',23);await page.render(2000);
-          if(skin!=='lion'&&skin!=='experience')await page.click('taskbar-bell');
-          await page.render(80);
-        });
-        await taskbarHoverDrag(`TASKBAR-${suffix}`,entries,skin);
-        writeSheet(`replay-${suffix}`,entries,2);
-        record(`replay:${suffix}`,{cpu:`${entries.length} CPU canvases`,gpu:`${entries.length} class-aware replay checkpoints`});
-      }
-      record('replay:settings',{cpu:'Settings open per skin',gpu:'class-aware replay parity per skin'});
-      record('replay:taskbar-hover-drag',{cpu:'bell hover and taskbar drag per skin',gpu:'class-aware replay parity plus tray/globe mesh bounds per skin'});
-    }
-    /* Negative controls mutate the actual recorded GPU stream only; the same
-     * comparator that passes the unmutated frame must reject both. */
-    async function controlGate() {
-      const entries=[],evidence={drop:[],clip:[]};
-      await selectStyle('none');
-      for(let i=0;i<labels.length;++i) {
-        const page=labels[i],tiles=[];
-        await each(async view=>{
-          check(await view.call('select_page',i)===0,`select ${page}`);
-          await view.call('pointer_leave');await view.render(2000);
-        });
-        await checkpoint(`${page}-control-normal`);
-        const cpuImage=decodePNG(await cpu.png());
-        for(const [mode,name] of [[1,'drop'],[2,'clip-shift']]) {
-          // gpu_control repaints the GPU core; the CPU page repaints in lockstep.
-          await gpu.eval(`__rmguiShowcase.gpuControl(${mode})`);await cpu.call('repaint');
-          await each(view=>view.render(0));
-          same((await gpu.snapshot()).receipt,(await cpu.snapshot()).receipt,`${page} ${name}: control changed core state`);
-          const {info,classes}=await replayEvidence(`${page}-control-${name}`,mode);
-          const gpuImage=decodePNG(await gpu.png());
-          const parity=classParity(cpuImage,gpuImage,classes,takeoverMask(gpuImage.width,gpuImage.height,info.regions||[]));
-          const exceeding=parity.sets.reduce((n,s)=>n+s.exceeding,0);
-          check(!parity.ok,`${page} ${name}: comparator accepted the recorded-stream negative control ${JSON.stringify(info.control)}`);
-          if(mode===1) {
-            const r=info.control.rect;
-            check(r&&r.w>0&&r.h>0,`${page} drop: no visible dropped command rect ${JSON.stringify(info.control)}`);
-            let inside=0;
-            for(let y=Math.max(0,r.y);y<Math.min(gpuImage.height,r.y+r.h);++y)
-              for(let x=Math.max(0,r.x);x<Math.min(gpuImage.width,r.x+r.w);++x)if(parity.status[y*gpuImage.width+x]===2)++inside;
-            check(inside>0,`${page} drop: rejection lies outside dropped command ${info.control.command} rect ${JSON.stringify(r)}`);
-          } else check(info.control.shifted>0,`${page} clip-shift: no recorded clip shifted ${JSON.stringify(info.control)}`);
-          const failing=parity.sets.filter(s=>!s.ok).map(s=>s.name);
-          evidence[mode===1?'drop':'clip'].push({page,control:info.control,exceeding,failing});
-          tiles.push(thumbnail(gpuImage),statusThumbnail(parity.status,gpuImage.width,gpuImage.height));
-          console.log(`PASS ${page} negative ${name}: comparator rejected ${exceeding} pixels; failing classes=${failing.join(',')}`);
-        }
-        await gpu.eval('__rmguiShowcase.gpuControl(0)');await cpu.call('repaint');
-        await each(view=>view.render(0));
-        await checkpoint(`${page}-control-restored`);
-        entries.push({label:page,kinds:'gpu-drop|drop-status|gpu-clip-shift|clip-status',tiles});
-      }
-      writeSheet('replay-negative-controls',entries,2);
-      record('replay:negative-drop',{cpu:'unchanged CPU oracle',gpu:evidence.drop});
-      record('replay:negative-clip-shift',{cpu:'unchanged CPU oracle',gpu:evidence.clip});
-    }
-    await replayMatrix();
-    await controlGate();
-    await selectStyle('none');
-    const actions=['live-specimen','live-specimen','live-specimen','live-specimen','live-specimen','panel-tab',
-      'desk-experience','menu-action','run','dock-tab-console','images-narrower','pane-bottom','modal-open',
-      'progress-value','skins-palette','settings','draw-resize','page-view','layout-grow','shake','stage','drift','settings','taskbar-bell'];
-    for(let i=0;i<labels.length;++i) {
-      const label=labels[i];
-      await each(async page=>{check(await page.call('select_page',i)===0,`select ${label}`);await page.render();});
-      const before=await checkpoint(label,captures.has(label));
-      check(await cpu.textCall('page_label',i)===label,`page table entry ${i} is not ${label}`);
-      await each(page=>page.click(actions[i]));
-      await each(page=>page.render(80));
-      const after=await checkpoint(label+'-interaction');
-      for(const name of ['cpu','gpu'])check(JSON.stringify(before[name].receipt)!==JSON.stringify(after[name].receipt),`${label} ${name}: hotspot interaction did nothing`);
-      for(const name of ['cpu','gpu'])check(after[name].counts.rmgui_showcase_pointer_button>=before[name].counts.rmgui_showcase_pointer_button+2,`${label} ${name}: unwired browser primary pointer pipeline`);
-      record('page:'+label,{cpu:actions[i],gpu:actions[i]});
-      if(label==='OVERLAY')await each(page=>page.key('Escape'));
-      if(label==='KERNEL'||label==='ABOUT')await each(page=>page.click('settings-close'));
-      if(label==='TASKBAR') {
-        await taskbarHoverDrag('TASKBAR');
-        record('taskbar:bell-hover-drag',{cpu:true,gpu:true});
-        const globeFrames={cpu:[],gpu:[]};
-        for(const dt of [137,246]) {
-          await each(async page=>{const p=await page.hot('taskbar-start');await page.mouse('mouseMoved',p);await page.render(dt);});
-          const state=await checkpoint('TASKBAR-globe-'+dt,true);
-          check(state.gpu.info.regions.some(r=>r.kind==='globe'&&r.hovered),'globe hover did not activate embedded Hover');
-          for(const name of ['cpu','gpu'])globeFrames[name].push(decodePNG(await pages[name].png()));
-        }
-        const globeRegion=(await gpu.snapshot()).info.regions.find(region=>region.kind==='globe');
-        const changed={};
-        for(const name of ['cpu','gpu']) {
-          let pixels=0;
-          const frames=globeFrames[name];
-          for(let y=globeRegion.y;y<globeRegion.y+globeRegion.h;++y)for(let x=globeRegion.x;x<globeRegion.x+globeRegion.w;++x) {
-            const p=(y*frames[0].width+x)*4;
-            if([0,1,2].some(c=>Math.abs(frames[0].rgba[p+c]-frames[1].rgba[p+c])>1))++pixels;
-          }
-          check(pixels>16,`${name} globe Hover did not change visible textured pixels`);
-          changed[name]=pixels;
-        }
-        record('taskbar:globe-ink-motion',changed);
-        await globeGate();
-        await idleGate('TASKBAR');
-        await taskbarSkinsGate();
-        await trayActionsGate();
-      }
-    }
-    await each(async page=>{
-      await page.call('select_page',0);await page.render();
-      const target=await page.hot('page-tab',1),expected=+/page=(\d+)/.exec(target.line)[1];
-      await page.click('page-tab',1);check(await page.call('page')===expected,'page-tab DOM navigation unwired');
-      await page.click('bank-tab',1);check(await page.call('page')!==expected,'bank-tab DOM navigation unwired');
-      await page.click('bank-tab',0);await page.click('page-tab',0);
-    });
-    await checkpoint('page-bank-tabs');record('navigation:page-bank-tabs',{cpu:true,gpu:true});
-    await each(async page=>{
-      const before=await page.eval('__rmguiShowcase.liveLine()'),p=await page.hot('live-specimen');
-      const activations=+/activations=(\d+)/.exec(before)[1];
-      await page.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
-      await page.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,x:p.x,y:p.y,radiusX:8,radiusY:8,force:1}]});
-      await page.render();
-      await page.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{id:1,x:p.x+2,y:p.y+2,radiusX:8,radiusY:8,force:1}]});
-      await page.render();
-      await page.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.render();
-      check(+/activations=(\d+)/.exec(await page.eval('__rmguiShowcase.liveLine()'))[1]===activations+1,'touch PointerEvents did not activate exactly once');
-      await page.send('Emulation.setTouchEmulationEnabled',{enabled:false});
-    });
-    await checkpoint('touch-pointer');record('pointer:touch',{cpu:true,gpu:true});
-    await each(async page=>{await page.call('select_page',4);await page.render();await page.click('live-specimen');});
-    await each(async page=>{await page.key('Z');await page.render();});
-    let textState=await checkpoint('text-input');
-    for(const name of ['cpu','gpu'])check(/text="[^"]*Z"/.test(textState[name].receipt.rmgui_showcase_entry_line),`${name} printable input unwired`);
-    const copied={};
-    await each(async(page,name)=>{
-      await page.call('select_page',17);await page.render();await page.click('page-view',1);
-      await page.click('doc-prose');await page.key('a',2);await page.key('c',2);
-      copied[name]=await page.textCall('clipboard');
-      check(copied[name].length>0&&await page.eval('navigator.clipboard.readText()')===copied[name],
-        `${name} document Ctrl+A/C native clipboard bytes differ`);
-      await page.call('select_page',4);await page.render();await page.click('live-specimen');
-    });
-    await each(async page=>{
-      await page.activate();
-      await page.eval("navigator.clipboard.writeText('Paste Ω')");
-      await page.key('v',2);
-      for(let i=0;i<100;++i){
-        if(/Paste Ω/.test(await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_entry_line())')))break;
-        await delay(10);
-      }
-      await page.render();
-    });
-    textState=await checkpoint('clipboard-paste');
-    await each(async page=>{
-      const before=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_entry_line())');
-      await page.eval(`(()=>{
-        const canvas=document.getElementById('rmgui-canvas');
-        canvas.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));
-        canvas.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:'候'}));
-        canvas.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'insertCompositionText',data:'候',isComposing:true}));
-        canvas.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'候'}));
-      })()`);
-      await page.render();
-      same(await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_entry_line())'),before,
-        'composition/beforeinput changed the keydown-only host contract');
-      await page.key('é');
-      const after=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_entry_line())');
-      check((after.match(/é/g)||[]).length===1&&!after.includes('候'),'printable Unicode did not insert once after composition events');
-    });
-    await checkpoint('composition-contract');
-    record('keyboard:composition-contract',{cpu:'composition/beforeinput ignored; printable Unicode keydown inserted once',gpu:'same existing keydown-only behavior; not an IME-support claim'});
-    const clipboardEvidence={};
-    for(const [name,page]of Object.entries(pages)) {
-      const transports=await page.eval('__transports');
-      check(transports.clipboard.includes(copied[name]),`${name} Ctrl+C never delivered copied document bytes`);
-      check(/Paste Ω/.test(textState[name].receipt.rmgui_showcase_entry_line),`${name} paste bytes never reached field`);
-      clipboardEvidence[name]='printable field input / document Ctrl+A+Ctrl+C clipboard write / field paste UTF-8';
-      await page.key('Backspace');await page.key('ArrowLeft',8);await page.key('Tab',8);
-    }
-    record('keyboard:text-shortcuts-clipboard',clipboardEvidence);
-    await each(async page=>{
-      await page.call('select_page',11);await page.render();const p=await page.hot('scroll-both');
-      await page.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:p.x,y:p.y,deltaX:100,deltaY:100});await page.render();
-      await page.mouse('mousePressed',p,'middle',4);
-      await page.mouse('mouseMoved',{x:p.x-35,y:p.y-35},'middle',4);
-      await page.mouse('mouseReleased',{x:p.x-35,y:p.y-35},'middle',0);
-    });
-    const scrolling=await checkpoint('wheel-middle-pan');
-    for(const name of ['cpu','gpu'])check(scrolling[name].receipt.rmgui_showcase_hotspot_line.some(line=>/hotspot=scroll-both .*offset=[1-9]/.test(line)),`${name} wheel/middle pan no scroll`);
-    record('pointer:wheel-middle-pan',{cpu:true,gpu:true});
-    await each(async page=>{await page.call('select_page',17);await page.render();await page.click('page-view',1);});
-    await each(async page=>{
-      const p=await page.hot('doc-prose');await page.mouse('mouseMoved',p);
-      await page.mouse('mousePressed',p,'right',2);await page.mouse('mouseReleased',p,'right',0);
-    });
-    const context=await checkpoint('context-menu');
-    for(const name of ['cpu','gpu'])check(context[name].receipt.rmgui_showcase_doc_line.some(line=>/menu=prose/.test(line)),`${name} browser contextmenu unwired`);
-    await each(page=>page.key('Escape'));
-    record('pointer:context-click',{cpu:true,gpu:true});
-    await each(async page=>{
-      await page.call('select_page',20);await page.render();await page.click('page-view',2);
-      await page.click('crosshair');
-      check(await page.eval("document.getElementById('rmgui-canvas').style.cursor")==='none','target cursor not hidden');
-      await page.key('Escape');
-      check(await page.eval("document.getElementById('rmgui-canvas').style.cursor")!=='none','target cursor not restored');
-    });
-    await checkpoint('cursor-target');
-    record('presentation:host-cursor',{cpu:true,gpu:true});
-    await each(async page=>{
-      await page.call('select_page',9);await page.render();
-      const p=await page.hot('dock-title-project');
-      await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
-      await page.mouse('mouseMoved',{x:p.x+40,y:p.y+30},'left',1);
-      await page.eval("window.dispatchEvent(new Event('blur'))");await page.render();
-    });
-    const canceled=await checkpoint('pointer-cancel');
-    for(const name of ['cpu','gpu'])check(/drag=- /.test(canceled[name].receipt.rmgui_showcase_dock_line[0]),`${name} blur left dock drag held`);
-    await each(page=>page.mouse('mouseReleased',{x:500,y:300},'left',0));
-    record('pointer:capture-cancel',{cpu:true,gpu:true});
-    await each(async page=>{await page.call('select_page',0);await page.render();await page.click('settings');await page.click('interface-tab');});
-    for(const [kind,index,receipt,pattern]of [
-      ['scheme',1,'style_line',/scheme=(?!default)/], ['skin',1,'style_line',/skin=/],
-      ['font',2,'font_line',/interface=serif/], ['sans-serif-font',1,'font_line',/sans-serif=noto-serif/],
-    ]) {
-      await each(async page=>{
-        await page.render(1000);await page.click(kind);await page.click(kind+'-option',index);
-        await page.key('Escape');await page.render(1000);
-      });
-      const selected=await checkpoint('Settings-'+kind,kind==='skin');
-      for(const name of ['cpu','gpu'])check(pattern.test(selected[name].receipt['rmgui_showcase_'+receipt]),`${name} Settings ${kind} did not select`);
-      record('settings:'+kind,{cpu:true,gpu:true});
-    }
-    const selectedSkin=await checkpoint('Settings-selected-skin',true);
-    check(selectedSkin.cpu.receipt.rmgui_showcase_style_line.includes('skin='),'selected skin disappeared');
-    await each(async page=>{
-      await page.send('Emulation.setDeviceMetricsOverride',{width:720,height:520,deviceScaleFactor:2,mobile:false});
-      for(let i=0;i<100;++i){
-        if(/percent=200/.test(await page.eval('__rmguiShowcase.scale()')))break;
-        await delay(20);
-      }
-      await page.render();
-    });
-    const scaled=await checkpoint('Settings-scale');
-    for(const name of ['cpu','gpu'])check(/percent=200/.test(scaled[name].receipt.rmgui_showcase_scale_line),`${name} scale not applied`);
-    record('settings:scale',{cpu:true,gpu:true});
-    await each(async page=>{
-      await page.send('Emulation.setDeviceMetricsOverride',{width:1180,height:760,deviceScaleFactor:1,mobile:false});
-      for(let i=0;i<100;++i){
-        if(/percent=100/.test(await page.eval('__rmguiShowcase.scale()')))break;
-        await delay(20);
-      }
-      await page.render();
-    });
-    await each(page=>page.click('export'));
-    const exported=await checkpoint('export');
-    const bytes=exported.cpu.receipt.rmgui_showcase_export_text;
-    check(bytes&&exported.cpu.receipt.rmgui_showcase_export_ok===1,'export did not verify');
-    const ioEvidence={};
-    const importPath=path.join(work,'roundtrip.kdl');fs.writeFileSync(importPath,bytes);
-    for(const [name,page]of Object.entries(pages)) {
-      const transports=await page.eval('__transports');
-      check(transports.downloads.some(download=>download.name.endsWith('.kdl'))&&transports.blobs.includes(bytes)&&transports.clipboard.includes(bytes),`${name} export bytes not delivered to named download Blob+clipboard`);
-      const download=path.join(page.browser.downloads,transports.downloads[0].name);
-      for(let i=0;i<500&&!fs.existsSync(download);++i)await delay(10);
-      check(fs.existsSync(download)&&fs.readFileSync(download,'utf8')===bytes,`${name} native download bytes differ`);
-      await page.activate();
-      check(await page.eval('navigator.clipboard.readText()')===bytes,`${name} native export clipboard bytes differ`);
-      await page.click('import');
-      check((await page.eval('__transports.chooser'))>0,`${name} import chooser not requested`);
-      const chooser=page.browser.fileChoosers.findLast(event=>event.session===page.session);
-      check(chooser,`${name} native file chooser event unwired`);
-      const generation=await page.call('style_generation');
-      await page.send('DOM.setFileInputFiles',{files:[importPath],backendNodeId:chooser.backendNodeId});
-      for(let i=0;i<500;++i){
-        if(await page.call('style_generation')!==generation)break;
-        await delay(10);
-      }
-      check(await page.call('style_generation')!==generation,`${name} FileReader import did not install bytes`);
-      await page.render();
-      check(await page.call('export')===0,`${name} re-export refused`);
-      check(await page.textCall('export_text')===bytes,`${name} import/export bytes differ`);
-      ioEvidence[name]='verified export -> download+clipboard -> chooser/FileReader -> verified identical export';
-    }
-    await checkpoint('import-roundtrip');record('transport:export-import-roundtrip',ioEvidence);
-    await each(async page=>{
-      // Exercise direct authoring/lifecycle entry points as API calls, separately from DOM wiring.
-      await page.textCall('select_scheme','default');
-      await page.textCall('select_skin','none');
-      await page.textCall('select_interface_font','sans-serif');
-      await page.textCall('assign_font','sans-serif','noto-sans');
-      await page.click('group-tab',0);await page.render();
-      check(await page.call('group')===0,'Settings group-tab DOM navigation unwired');
-      check(await page.call('select_group',1)===0,'select_group API refused BUTTON');
-      await page.render();
-      check(await page.call('select_group',0)===0,'select_group API refused SHARED');
-      await page.render();
-      const first=await page.eval('__rmguiShowcase.variables()[0]');
-      const value=/value=(-?\d+)/.exec(first)||/rgba=(\d+)/.exec(first);
-      const range=/range=(-?\d+),(-?\d+)/.exec(first);
-      check(value&&range,'first style variable has no value/range');
-      const next=+value[1]<+range[2]?+value[1]+1:+value[1]-1;
-      const generation=await page.call('style_generation'),edits=await page.call('edit_count');
-      check(await page.call('variable_set',0,0,next)===0,'variable_set refused changed valid channel');
-      await page.render();
-      const changed=await page.eval('__rmguiShowcase.variables()[0]');
-      const changedValue=/value=(-?\d+)/.exec(changed)||/rgba=(\d+)/.exec(changed);
-      check(+changedValue[1]===next&&await page.call('edit_count')===edits+1&&await page.call('style_generation')!==generation,
-        'schema mutation did not alter the installed value, generation and edit count');
-    });
-    await checkpoint('Settings-schema-edit');
-    record('navigation:settings-group-tabs',{cpu:'DOM group-tab plus direct API selection',gpu:'same'});
-    record('settings:schema-editing',{cpu:'changed schema value, generation and edit count',gpu:'same'});
-    await each(async page=>{
-      const linked='schema 3\ncolors { background base00; accent base08; }\n';
-      check(await page.textCall('install_text',linked,Buffer.byteLength(linked))===0,'palette-linked declaration refused');
-      const palette='palette {\n'+Array.from({length:16},(_,i)=>`base${i.toString(16).padStart(2,'0')} "#${(i+1).toString(16).padStart(2,'0')}0203ff"`).join('\n')+'\nroles { panel "#334455ff"; text "#ddeeffff"; }\n}\nschema 3\n';
-      check(await page.textCall('install_palette_text',palette,Buffer.byteLength(palette))===0,'valid palette document refused');
-      await page.render();
-      check(/active=1/.test(await page.textCall('palette_line'))&&/rgba=1,2,3,255/.test(await page.textCall('role_line',0)),
-        'valid palette did not update the active palette and linked background role');
-    });
-    await checkpoint('valid-palette');
-    record('settings:palette',{cpu:'valid document installs linked background role; malformed document refused next',gpu:'same'});
-    await each(async page=>{
-      const result=await page.textCall('install_palette_text','not a palette',13);
-      check(result===-1&&await page.textCall('diagnostic'),'palette invalid input not refused');
-      check(await page.textCall('install_text',bytes,Buffer.byteLength(bytes))===0,'direct style install refused');
-      await page.textCall('paste_text',bytes,Buffer.byteLength(bytes));
-      await page.call('reset');await page.call('pointer_move',0,0);await page.call('pointer_leave');
-      await page.render(2000);
-    });
-    await checkpoint('authoring-api');
-    record('authoring:palette-schema-mutation',{cpu:true,gpu:true});
-    await each(async page=>{await page.click('settings-close');await page.call('select_page',0);await page.render();});
-    await idleGate('BUTTON');
-    await gpu.eval(`(()=>{const m=__rmguiShowcase.module;if(m._rmgui_showcase_gpu_diagnostic)m._rmgui_showcase_gpu_diagnostic();if(m._rmgui_showcase_gpu_shutdown)m._rmgui_showcase_gpu_shutdown();})()`);
-    const final={cpu:await cpu.snapshot(),gpu:await gpu.snapshot()};
-    record('presentation:canvas-core-oracle',{cpu:'every canvas channel equals CPU core bytes',gpu:'every canvas PNG compared to CPU canvas under shared per-class replay tolerances; bounded TASKBAR tray/globe mesh exceptions only'});
-    record('presentation:resize-DPR',{cpu:'CDP viewport/DPR and registered MQL change event; core scale/size asserted',gpu:'same at 100–400%'});
-    record('host:hotspot-script',{cpu:'all 24 pages via native browser pointer events at core hotspots',gpu:'same interaction script'});
-    const errors=[...cpuBrowser.errors,...gpuBrowser.errors];
-    check(!errors.length,`browser JS/wasm/GL errors ${JSON.stringify(errors)}`);
-    const unavailable=new Browser(['--disable-webgl'],'unavailable');
-    const fallback=await unavailable.page(origin+'/gpu.html');
-    const info=await fallback.eval('__rmguiShowcase.rendererInfo()');
-    const visible=await fallback.eval(`(()=>{const e=document.getElementById('rmgui-error')||document.getElementById('rmgui-gpu-error');return e&&!e.hidden&&getComputedStyle(e).display!=='none'?e.textContent:''})()`);
-    check(info.fallback&&info.renderer==='cpu'&&/WebGL2|GPU.*unavailable|fallback/i.test(visible),`WebGL2 unavailable has no visible CPU fallback: ${JSON.stringify({info,visible})}`);
-    await fallback.eval('__rmguiShowcase.freeze(true)');
-    const oldPage=await fallback.eval('__rmguiShowcase.page()');
-    await fallback.key('ArrowRight');
-    check(await fallback.eval('__rmguiShowcase.page()')!==oldPage,'fallback showcase cannot navigate');
-    fs.writeFileSync(path.join(work,'WebGL2-unavailable.png'),await fallback.screenshot());
-    check(!unavailable.errors.length,`fallback browser errors ${JSON.stringify(unavailable.errors)}`);
-    record('renderer:WebGL2-unavailable-visible-fallback',{cpu:'live CPU fallback',gpu:'requested GPU unavailable'});
-    console.log('\nREPLAY PER PAGE (prepareMs includes poolPrepareMs; SwiftShader software-only proxy, not hardware evidence)');
-    console.log('checkpoint                                commands draws instances uploadBytes imageBytes imagePeak slots prepareMs poolPrepMs consumeMs');
-    for(const label of replayLabels) {
-      const c=replayCounters.get(label);
-      console.log(`${label.padEnd(41)} ${String(c.commands).padStart(8)} ${String(c.draws).padStart(5)} ${String(c.instances).padStart(9)} ${String(c.uploadBytes).padStart(11)} ${String(c.imageAllocationBytes).padStart(10)} ${String(c.imagePeakBytes).padStart(9)} ${String(c.resourceSlots).padStart(5)} ${c.prepareMs.toFixed(3).padStart(9)} ${c.poolPrepareMs.toFixed(3).padStart(10)} ${c.consumeMs.toFixed(3).padStart(9)}`);
-    }
-    console.log('\nRESIZE MEMORY (imageAllocationBytes = live descriptor extents*channels, not physical residency)');
-    for(const r of resizeEvidence)console.log(`DPR=${r.scale}% css=${r.width}x${r.height} imageAllocationBytes=${r.imageAllocationBytes} imagePeakBytes=${r.imagePeakBytes} resourceSlots=${r.resourceSlots} HEAPU8=${r.heapBytes}`);
-    check([100,200,300,400].every(scale=>resizeEvidence.some(r=>r.scale===scale)),'resize memory evidence lacks a DPR case');
-    console.log(`Contact sheets: ${sheets}`);
-    console.log('\nSHOWCASE API                              CPU calls GPU calls role');
-    for(const entry of declarations) {
-      const a=final.cpu.counts[entry.name],b=final.gpu.counts[entry.name];
-      console.log(`${entry.name.padEnd(44)} ${String(a).padStart(7)} ${String(b).padStart(9)} ${final.cpu.roles[entry.name]}`);
-      if((!a||!b)&&final.cpu.roles[entry.name]!=='host-presenter')failures.push(`unwired API ${entry.name}: CPU=${a} GPU=${b}`);
-    }
-    for(const name of Object.keys(final.gpu.counts).filter(name=>!declarations.some(entry=>entry.name===name))) {
-      const count=final.gpu.counts[name];
-      console.log(`${name.padEnd(44)}     n/a ${String(count).padStart(9)} renderer-only`);
-      if(!count)failures.push(`unwired GPU host API ${name}`);
-    }
-    console.log('\nJS FEATURE                                CPU      GPU');
-    for(const [name,evidence]of features)console.log(`${name.padEnd(43)} exercised exercised ${JSON.stringify(evidence)}`);
-    fs.writeFileSync(path.join(work,'coverage.json'),JSON.stringify({api:Object.keys(final.gpu.counts).map(name=>({name,cpu:final.cpu.counts[name]??null,gpu:final.gpu.counts[name],role:final.gpu.roles[name]})),features:Object.fromEntries(features)},null,2)+'\n');
-    check(!failures.length,failures.join('\n'));
-    for(const name of requiredFeatures)check(features.has(name),`unwired JS feature category ${name}`);
-    fs.writeFileSync(path.join(work,'features.json'),JSON.stringify(Object.fromEntries(features),null,2)+'\n');
-    console.log('PASS WebGL2 unavailable: visible message and interactive CPU fallback');
-    console.log(`PASS differential showcase gate; scratch ${work}; contact sheets ${sheets}; SwiftShader (not hardware evidence)`);
+    await rendererNavigation(`http://127.0.0.1:${server.address().port}`);
+    await nativeGate(`http://127.0.0.1:${server.address().port}`);
   } finally {
     await Promise.all(browsers.map(browser=>browser.close()));
     await new Promise(resolve=>server.close(resolve));

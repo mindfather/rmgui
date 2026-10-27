@@ -710,7 +710,7 @@ $(RECORD_DRIVERS:%=$(S)/test-target_record_%): $(S)/test-target_record_%: \
 	    -I$(S)/include -I$(S)/include/rmgui $< $(RECORD_WRAP) \
 	    $(S_LINK) $(RMGUI_SAN_LDFLAGS) -o $@
 
-# Independent native image metrics; no GPU runtime or exact-replay thresholds.
+# Independent native image metrics; no GPU runtime required.
 NATIVE_METRICS_SRCS = tests/native_metrics.c tests/native_fixtures.c \
                       tests/native_controls.c tests/native_metrics_selftest.c
 NATIVE_METRICS_HEADERS = tests/native_metrics.h tests/native_tolerances.h \
@@ -1004,13 +1004,13 @@ $(E)/showcase/gpu/%.o: showcase/gpu/%.c \
 	$(WASM_CC) $(RMGUI_CFLAGS) $(RMGUI_WASM_EH_CFLAGS) -DSOKOL_GLES3 \
 	    -I$(E)/include -isystem vendor/sokol -MMD -MP -c $< -o $@
 
-$(SHOWCASE_WEB)/rmgui-gpu.js: $(E_SHOWCASE_GPU_OBJS) \
+$(SHOWCASE_WEB)/rmgui-gpu.js: $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) \
                              $(E_SHOWCASE_OBJS) $(E)/librmgui.a $(E)/libckdl.a \
                              showcase/rmgui_showcase.h Makefile
 	@mkdir -p $(@D)
 	$(WASM_CC) -O2 $(RMGUI_WASM_EH_LDFLAGS) \
 	    $(filter-out -sEXPORTED_FUNCTIONS=% -sINITIAL_MEMORY=%,$(SHOWCASE_WEB_LDFLAGS)) -sINITIAL_MEMORY=64MB \
-	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect,_rmgui_showcase_gpu_mode \
+	    -sEXPORTED_FUNCTIONS=$(SHOWCASE_EXPORTS)$(SHOWCASE_TEST_EXPORTS),_rmgui_showcase_gpu_init,_rmgui_showcase_gpu_present,_rmgui_showcase_gpu_shutdown,_rmgui_showcase_gpu_diagnostic,_rmgui_showcase_gpu_info,_rmgui_showcase_gpu_control,_rmgui_showcase_gpu_inspect \
 	    -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 \
 	    -o $@ $(SHOWCASE_TEST_OBJS) $(E_SHOWCASE_GPU_OBJS) $(E_SHOWCASE_OBJS) $(E_LINK)
 
@@ -1178,6 +1178,8 @@ docs:
          $(W)/tests/stb_image_provider.d $(E)/tests/consumer.d \
          $(E)/tests/stb_provider.d $(E)/tests/stb_image_provider.d \
          $(S)/tests/consumer.d \
+         $(N)/tests/skin_arrange.d $(N)/tests/skin_styles.d \
+         $(N)/tests/skin_chrome.d $(N)/tests/tray_icons.d \
          $(foreach t,$(N) $(W) $(E) $(S),$(FX_TESTS:%=$(t)/tests/%.d))
 
 # ---------------------------------------------------------- Sokol GPU
@@ -1560,12 +1562,11 @@ check-native-backends: check-native-d3d11 check-native-metal
 .PHONY: check-native-backends check-native-d3d11 check-native-metal
 
 
-# ------------------------------------------------------ GPU replay benchmark
-# Hardware evidence: CPU raster + upload versus GPU replay on the EGL
-# surfaceless GLES3 device. Native cc/make only; committed shader headers.
+# ------------------------------------------------------ Native GPU benchmark
+# CPU raster + upload versus native GPU on the EGL surfaceless GLES3 device.
 
 $(N)/test-gpu-bench: tests/gpu_bench.c tests/target_record_painters.c \
-                     tests/gpu_replay_tolerances.h $(N_RECORD_SHOWCASE_OBJS) \
+                     $(N_RECORD_SHOWCASE_OBJS) \
                      tests/native_bench_trace.c tests/native_bench_trace.h \
                      tests/native_metrics.c tests/native_metrics.h tests/native_tolerances.h \
                      tests/gpu_showcase_mesh.c showcase/gpu/rmgui_showcase_native_mesh.c \
@@ -1608,15 +1609,11 @@ check-gpu-cloud-orb-webgl2: wasm check-gpu-sokol-shaders
 
 .PHONY: check-gpu-cloud-orb check-gpu-cloud-orb-gles3 check-gpu-cloud-orb-webgl2
 
-check-gpu-showcase: showcase-web-gate check-tray-icons
-	sh tests/gpu_web.sh build/showcase-web-gate '$(CHROMIUM)' '$(NODE)'
-
 check-native-showcase: showcase-web-gate check-tray-icons
 	sh tests/native_showcase.sh build/showcase-web-gate '$(CHROMIUM)' '$(NODE)'
 
-check-gpu-web: check-gpu-showcase check-gpu-replay-webgl2
+.PHONY: check-native-showcase
 
-.PHONY: check-gpu-web check-gpu-showcase check-native-showcase
 
 # native-shader330: offline source-array bridge; independent of package builds.
 build/tools/native-shader330: tools/native_shader330.c

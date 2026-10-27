@@ -48,7 +48,7 @@ static int inventory(showcase_native_capacity_t *c, const rmgui_draw_stream_t *s
 static int surface(showcase_pools_t *p, int width, int height, size_t count)
 {
     if (width <= 0 || height <= 0) return 1;
-    rmgui_replay_pool_t *tier = showcase_pool_tier(p, SHOWCASE_POOL_SURFACE, width, height);
+    rmgui_native_pool_t *tier = showcase_pool_tier(p, SHOWCASE_POOL_SURFACE, width, height);
     if (!tier || count > SIZE_MAX - tier->count) return 0;
     tier->count += count;
     return showcase_pools_bytes(p) <= SHOWCASE_POOL_BUDGET_BYTES;
@@ -126,7 +126,7 @@ static int effect_pools(showcase_pools_t *p, const rmgui_draw_stream_t *s,
     return 1;
 }
 int showcase_native_pools_require(showcase_pools_t *p, const rmgui_draw_stream_t *s,
-    const rmgui_replay_external_t *external, size_t external_count, int width, int height)
+    const rmgui_native_external_binding_t *external, size_t external_count, int width, int height)
 {
     int scratch_width = 0, scratch_height = 0;
     return showcase_pools_require(p, s, external, external_count, width, height) &&

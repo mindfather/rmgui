@@ -11,17 +11,17 @@ typedef struct {
  * bounded showcase capacities cannot hold it; no allocation or GPU work. */
 int showcase_native_require(showcase_native_capacity_t *out,
     const rmgui_draw_stream_t *stream);
-/* Shared source inventory plus native ordered-root, layer-shadow, blur and
+/* Source inventory plus native ordered-root, layer-shadow, blur and
  * minification surfaces. Returns zero when the bounded texture budget fails. */
 int showcase_native_pools_require(showcase_pools_t *pools,
-    const rmgui_draw_stream_t *stream, const rmgui_replay_external_t *external,
+    const rmgui_draw_stream_t *stream, const rmgui_native_external_binding_t *external,
     size_t external_count, int width, int height);
 /* Whether existing fixed storage holds a frame's geometry and schedule. */
 int showcase_native_cover(const showcase_native_capacity_t *have,
     const showcase_native_capacity_t *need);
-/* Build an independent native descriptor from shared texture tiers and fixed
- * frame-derived geometry limits. Native has no in-place grow API: a changed
- * capacity or texture-tier union recreates the object outside passes. */
+/* Build a native descriptor from texture tiers and fixed frame-derived geometry
+ * limits. A changed capacity or texture-tier union recreates storage outside
+ * passes; no in-place growth occurs. */
 rmgui_native_desc_t showcase_native_desc(const showcase_pools_t *pools,
     const showcase_native_capacity_t *capacity);
 /* Inspection-only CPU reference provenance. Each entry stores contributor,
