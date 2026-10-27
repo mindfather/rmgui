@@ -48,7 +48,8 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     e->mode = RMGUI_SKIN_NINE_PATCH;
     e->tile_center = e->tile_edges = e->skip_center = 0;
     if (content(e)) {
-        unsigned edge = (e->states & (GF | GH)) && !(e->states & GD) ?
+        unsigned edge = e->part != RMGUI_SKIN_PART_BODY &&
+            (e->states & (GF | GH)) && !(e->states & GD) ?
             RMGUI_STYLE_ROLE_FOCUS : RMGUI_STYLE_ROLE_BORDER;
         *w = *h = 16; *ix = *iy = 6;
         if (e->part == RMGUI_SKIN_PART_BODY || e->target == RMGUI_SKIN_TARGET_LIST_ROW ||
@@ -108,7 +109,7 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->target == RMGUI_SKIN_TARGET_LIST_ROW) {
         *w = 16; *h = 32; *ix = *iy = 1;
     } else {
-        *w = 48; *h = 22; *ix = 11; *iy = 10;
+        *w = 48; *h = 24; *ix = 12; *iy = 11;
     }
 }
 
@@ -119,7 +120,8 @@ static int radius(const rmgui_skin_t *e)
     if (e->target == RMGUI_SKIN_TARGET_PANEL || e->part == RMGUI_SKIN_PART_CARD) r = 6;
     if (e->target == RMGUI_SKIN_TARGET_LIST_ROW || e->part == RMGUI_SKIN_PART_BODY ||
         e->target == RMGUI_SKIN_TARGET_BACKDROP || e->target == RMGUI_SKIN_TARGET_CONTEXT_MENU) r = 0;
-    if (e->target == RMGUI_SKIN_TARGET_TEXT_FIELD || e->target == RMGUI_SKIN_TARGET_BUTTON) r = 11;
+    if (e->target == RMGUI_SKIN_TARGET_TEXT_FIELD) r = 11;
+    if (e->target == RMGUI_SKIN_TARGET_BUTTON) r = 12;
     if (e->target == RMGUI_SKIN_TARGET_CHOICE) r = e->part == RMGUI_SKIN_PART_RADIO_INDICATOR ? 6 : 3;
     if (e->target == RMGUI_SKIN_TARGET_SLIDER) r = e->part == RMGUI_SKIN_PART_THUMB ? 6 : 2;
     if (e->target == RMGUI_SKIN_TARGET_PROGRESS || e->target == RMGUI_SKIN_TARGET_SCROLLBAR) r = 6;
@@ -172,8 +174,9 @@ static void content_paint(rmgui_fb_t *fb, const rmgui_skin_t *e)
     }
     for (y = 0; y < r.h; ++y) for (x = 0; x < r.w; ++x) {
         int a = sk_global_cover(SK_LION, x, y, r.w, r.h, rad, 0);
-        int inner = sk_global_cover(SK_LION, x - bw, y - bw,
-            r.w - 2 * bw, r.h - 2 * bw, rad > bw ? rad - bw : 0, 0);
+        int inner = x >= bw && y >= bw && x < r.w - bw && y < r.h - bw ?
+            sk_global_cover(SK_LION, x - bw, y - bw, r.w - 2 * bw,
+                r.h - 2 * bw, rad > bw ? rad - bw : 0, 0) : 0;
         sk_put(fb, r.x + x, r.y + y, sk_grey(plain || inner >= 128 ? 255 : 0, a));
     }
 }
@@ -325,6 +328,21 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
         result = desktop_material_aqua_capsule(fb, r, &p, &s);
     } else result = desktop_material_gel(fb, r, &p, &s);
     if (result != 0) return;
+    if (e->target == RMGUI_SKIN_TARGET_BUTTON || e->target == RMGUI_SKIN_TARGET_TAB) {
+        int x, y, unit = sk_px(1, e->tier_percent), edge = r.h / 3;
+        rmgui_color_t hi = p.background;
+        if (54 * p.foreground.r + 183 * p.foreground.g + 19 * p.foreground.b >
+            54 * hi.r + 183 * hi.g + 19 * hi.b) hi = p.foreground;
+        for (y = edge; y < edge + unit; ++y) for (x = unit; x < r.w - unit; ++x) {
+            uint8_t *pixel = fb->pixels + ((size_t)(r.y + y) * (size_t)fb->width +
+                (size_t)(r.x + x)) * 4;
+            if (sk_global_cover(SK_LION, x - unit, y - unit, r.w - 2 * unit,
+                r.h - 2 * unit, s.radius_px - unit, 0) < 255) continue;
+            pixel[0] = hi.r;
+            pixel[1] = hi.g;
+            pixel[2] = hi.b;
+        }
+    }
     if (scrollbar_thumb && !(e->states & GD)) {
         rmgui_rect_t sheen = {r.x + sk_px(2, e->tier_percent),
             r.y + sk_px(6, e->tier_percent), sk_px(1, e->tier_percent),
