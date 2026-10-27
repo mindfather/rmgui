@@ -391,12 +391,9 @@ static void fill(rmgui_target_t *t, int prepare, rmgui_rect_t r, rmgui_rect_t cl
 static void rounded(rmgui_target_t *t, int p, rmgui_rect_t r, int radius,
                     rmgui_rect_t clip, rmgui_color_t color)
 {
-    rmgui_corner_radii_t radii = {radius, radius, radius, radius};
     r.x -= paint_origin_x; r.y -= paint_origin_y;
     clip.x -= paint_origin_x; clip.y -= paint_origin_y;
-    if (r.w > 0 && r.h > 0 &&
-        showcase_rmgui_draw_stroke_rounded(t, p, clip, r, radii,
-            (r.w < r.h ? r.w : r.h) * 32768, color, RMGUI_DRAW_MODE_OVER) < 0)
+    if (desktop_shell_round_fill(t, p, r, radius, clip, color) < 0)
         note_diagnostic("Vista rounded surface refused");
 }
 

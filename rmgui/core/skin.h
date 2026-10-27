@@ -94,17 +94,18 @@ struct rmgui_skin_binding {
     size_t count;
 };
 
-/** Owned bounded sprite cache. Sources remain borrowed and immutable until
- * clear/destroy; clear before changing or releasing any source pixels.
- * Creation allocates byte_capacity plus fixed metadata for 256 sprites and
- * returns NULL on allocation failure. Painting, clear and scope allocate nothing.
+/** Owned bounded sprite/label-ink cache. Sources remain borrowed and immutable
+ * until clear/destroy; clear before changing or releasing any source pixels.
+ * Creation allocates byte_capacity plus at most 64 KiB fixed metadata for 416
+ * sprites and 96 label inks, and returns NULL on allocation failure.
+ * Painting, clear and scope allocate nothing.
  * Each cache and its borrowed sources belong to one calling thread. */
 typedef struct rmgui_skin_cache rmgui_skin_cache_t;
 /** Create an empty cache under the ownership and allocation contract above. */
 rmgui_skin_cache_t *rmgui_skin_cache_create(size_t byte_capacity);
 /** Release an inactive cache; NULL is permitted. */
 void rmgui_skin_cache_destroy(rmgui_skin_cache_t *cache);
-/** Forget all sprites in cache; NULL is permitted. */
+/** Forget all cached sprites and label inks; NULL is permitted. */
 void rmgui_skin_cache_clear(rmgui_skin_cache_t *cache);
 /** Set the current thread's optional skin-paint cache, returning the previous
  * scope. Restore that pointer after painting. NULL selects uncached painting;

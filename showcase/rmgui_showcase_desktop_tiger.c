@@ -233,10 +233,7 @@ static void fill(rmgui_target_t *target, int prepare, rmgui_rect_t r,
 static void rounded(rmgui_target_t *target, int prepare, rmgui_rect_t r, int radius,
                       rmgui_rect_t clip, rmgui_color_t color)
 {
-    rmgui_corner_radii_t radii = {radius, radius, radius, radius};
-    if (r.w > 0 && r.h > 0 &&
-        showcase_rmgui_draw_stroke_rounded(target, prepare, clip, r, radii,
-            (r.w < r.h ? r.w : r.h) * 32768, color, RMGUI_DRAW_MODE_OVER) < 0)
+    if (desktop_shell_round_fill(target, prepare, r, radius, clip, color) < 0)
         note_diagnostic("Tiger rounded surface refused");
 }
 
@@ -1044,19 +1041,43 @@ static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shel
     paint_focus(target, prepare, f, l, 0, clip);
 }
 
+static int group_stroke(rmgui_target_t *target, int prepare, rmgui_rect_t r,
+                        rmgui_rect_t clip, int radius, int width, rmgui_color_t color)
+{
+    rmgui_corner_radii_t radii = {radius, radius, radius, radius};
+    rmgui_rect_t corners[4] = {
+        {r.x, r.y, radius, radius}, {r.x + r.w - radius, r.y, radius, radius},
+        {r.x, r.y + r.h - radius, radius, radius},
+        {r.x + r.w - radius, r.y + r.h - radius, radius, radius}
+    };
+    if (radius <= width || 2 * radius >= r.w || 2 * radius >= r.h)
+        return showcase_rmgui_draw_stroke_rounded(target, prepare, clip, r, radii,
+            width * 65536, color, RMGUI_DRAW_MODE_OVER);
+    fill(target, prepare, (rmgui_rect_t){r.x + radius, r.y, r.w - 2 * radius, width}, clip, color);
+    fill(target, prepare, (rmgui_rect_t){r.x + radius, r.y + r.h - width,
+        r.w - 2 * radius, width}, clip, color);
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y + radius, width, r.h - 2 * radius}, clip, color);
+    fill(target, prepare, (rmgui_rect_t){r.x + r.w - width, r.y + radius,
+        width, r.h - 2 * radius}, clip, color);
+    for (int i = 0; i < 4; ++i)
+        if (showcase_rmgui_draw_stroke_rounded(target, prepare,
+            rmgui_rect_intersect(clip, corners[i]), r, radii, width * 65536,
+            color, RMGUI_DRAW_MODE_OVER) < 0) return -1;
+    return 0;
+}
+
 static void group(rmgui_target_t *target, int prepare, const desktop_shell_frame_t *f,
                    rmgui_rect_t r, rmgui_rect_t clip)
 {
-    rmgui_corner_radii_t radii = {px(f, 6), px(f, 6), px(f, 6), px(f, 6)};
     rmgui_rect_t lip = r;
     int status;
     if (rmgui_rect_intersect(r, clip).w <= 0 || rmgui_rect_intersect(r, clip).h <= 0) return;
     lip.y += px(f, 1);
-    status = showcase_rmgui_draw_stroke_rounded(target, prepare, clip, lip, radii,
-        px(f, 1) * 65536, chrome(f, DESKTOP_CHROME_HIGHLIGHT), RMGUI_DRAW_MODE_OVER);
+    status = group_stroke(target, prepare, lip, clip, px(f, 6), px(f, 1),
+        chrome(f, DESKTOP_CHROME_HIGHLIGHT));
     if (status == 0)
-        status = showcase_rmgui_draw_stroke_rounded(target, prepare, clip, r, radii,
-            px(f, 1) * 65536, f->skin->palette.border, RMGUI_DRAW_MODE_OVER);
+        status = group_stroke(target, prepare, r, clip, px(f, 6), px(f, 1),
+            f->skin->palette.border);
     if (status < 0) note_diagnostic("Tiger group geometry refused");
 }
 
