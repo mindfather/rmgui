@@ -388,6 +388,18 @@ static void fill(rmgui_target_t *t, int prepare, rmgui_rect_t r, rmgui_rect_t cl
     if (r.w > 0 && r.h > 0) showcase_rmgui_draw_fill_rect(t, prepare, r, color);
 }
 
+static void rounded(rmgui_target_t *t, int p, rmgui_rect_t r, int radius,
+                    rmgui_rect_t clip, rmgui_color_t color)
+{
+    rmgui_corner_radii_t radii = {radius, radius, radius, radius};
+    r.x -= paint_origin_x; r.y -= paint_origin_y;
+    clip.x -= paint_origin_x; clip.y -= paint_origin_y;
+    if (r.w > 0 && r.h > 0 &&
+        showcase_rmgui_draw_stroke_rounded(t, p, clip, r, radii,
+            (r.w < r.h ? r.w : r.h) * 32768, color, RMGUI_DRAW_MODE_OVER) < 0)
+        note_diagnostic("Vista rounded surface refused");
+}
+
 static void text(rmgui_target_t *t, int prepare, const desktop_shell_frame_t *f,
                  rmgui_rect_t r, rmgui_rect_t clip, const char *s, rmgui_color_t ink)
 {
@@ -747,8 +759,8 @@ static void paint_welcome(rmgui_target_t *t, int p, const desktop_shell_frame_t 
         {
             rmgui_rect_t r = h->rect, inner = inset(r, px(f, 1));
             rmgui_color_t rim = h->disabled ? f->skin->palette.border : f->skin->palette.accent;
-            showcase_rmgui_draw_fill_rounded(t, p, r, px(f, 10), rim);
-            showcase_rmgui_draw_fill_rounded(t, p, inner, px(f, 9), f->skin->palette.surface);
+            rounded(t, p, r, px(f, 10), clip, rim);
+            rounded(t, p, inner, px(f, 9), clip, f->skin->palette.surface);
             mask(t, p, f, i ? DESKTOP_MASK_FORWARD : DESKTOP_MASK_BACK,
                  inset(r, px(f, 2)), clip);
         }
