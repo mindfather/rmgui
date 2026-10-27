@@ -614,6 +614,7 @@ rmgui_replay_result_t rmgui__gpu_store_upload(rmgui__gpu_store_t *g)
         memcpy(v->shadow,v->pending,(size_t)v->pending_content.width*
             (size_t)v->pending_content.height*(size_t)v->pending_content.channels);
         v->content=v->pending_content;
+        ++v->content_version;
         v->pending=NULL;
     }
     return RMGUI_REPLAY_OK;

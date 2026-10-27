@@ -137,3 +137,28 @@ void main() {
     frag_color=color;
 }
 @end
+
+@vs native_field_cached_vs
+layout(binding=0) uniform native_cached_vertex_params { vec4 target; };
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 instance_rect;
+out vec2 field_position;
+void main() {
+    field_position=instance_rect.zw*corner;
+    vec2 p=instance_rect.xy+field_position;
+    gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
+}
+@end
+
+@fs native_field_cached_fs
+layout(binding=1) uniform native_cached_fragment_params { vec4 cached_extent; };
+layout(binding=0) uniform texture2D cached_field;
+layout(binding=0) uniform sampler cached_point;
+in vec2 field_position;
+out vec4 frag_color;
+void main() {
+    vec2 uv=field_position/cached_extent.xy;
+    if (cached_extent.z>0.0) uv.y=1.0-uv.y;
+    frag_color=textureLod(sampler2D(cached_field,cached_point),uv,0.0);
+}
+@end
