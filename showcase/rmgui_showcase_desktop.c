@@ -1789,6 +1789,32 @@ static void paint_readout(rmgui_target_t *target, int prepare, const rmgui_layou
     }
 }
 
+int desktop_shell_round_fill(rmgui_target_t *target, int prepare, rmgui_rect_t r,
+                             int radius, rmgui_rect_t clip, rmgui_color_t color)
+{
+    int smaller = r.w < r.h ? r.w : r.h;
+    rmgui_corner_radii_t radii = {radius, radius, radius, radius};
+    rmgui_rect_t corners[4];
+    if (r.w <= 0 || r.h <= 0) return 0;
+    if (radius < 0) radius = 0;
+    if (radius > smaller / 2) radius = smaller / 2;
+    fill(target, prepare, (rmgui_rect_t){r.x + radius, r.y,
+        r.w - 2 * radius, r.h}, clip, color);
+    fill(target, prepare, (rmgui_rect_t){r.x, r.y + radius,
+        radius, r.h - 2 * radius}, clip, color);
+    fill(target, prepare, (rmgui_rect_t){r.x + r.w - radius, r.y + radius,
+        radius, r.h - 2 * radius}, clip, color);
+    corners[0] = (rmgui_rect_t){r.x, r.y, radius, radius};
+    corners[1] = (rmgui_rect_t){r.x + r.w - radius, r.y, radius, radius};
+    corners[2] = (rmgui_rect_t){r.x, r.y + r.h - radius, radius, radius};
+    corners[3] = (rmgui_rect_t){r.x + r.w - radius, r.y + r.h - radius, radius, radius};
+    for (int i = 0; radius > 0 && i < 4; ++i)
+        if (showcase_rmgui_draw_stroke_rounded(target, prepare,
+            rmgui_rect_intersect(clip, corners[i]), r, radii,
+            smaller * 32768, color, RMGUI_DRAW_MODE_OVER) < 0) return -1;
+    return 0;
+}
+
 static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
 {
     const rmgui_fb_t *wall = shell_frame.art->wallpaper;

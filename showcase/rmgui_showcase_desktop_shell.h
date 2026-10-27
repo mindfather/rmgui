@@ -111,6 +111,12 @@ typedef struct {
     unsigned active; /* nonzero only while bounded animation remains */
 } desktop_shell_animation_t;
 
+/* Fill an integer-pixel rounded rectangle with the rounded-stroke raster's
+ * coverage. clip is device px; prepare paints nothing. Returns 0 or -1 if a
+ * corner raster is refused. Does not allocate or retain arguments. */
+int desktop_shell_round_fill(rmgui_target_t *target, int prepare, rmgui_rect_t rect,
+                             int radius, rmgui_rect_t clip, rmgui_color_t color);
+
 /* Reset local state and release local cached surfaces after retiring borrows.
  * These are direct platform entry points, not a registry or heap vtable. */
 void desktop_tiger_reset(void);
@@ -121,7 +127,7 @@ void desktop_vista_reset(void);
  * The engine retries the legacy desktop when the period shell cannot fit. */
 int desktop_tiger_arrange(const desktop_shell_frame_t *frame, desktop_shell_layout_t *out);
 int desktop_vista_arrange(const desktop_shell_frame_t *frame, desktop_shell_layout_t *out);
-/* Paint wallpaper/chrome below windows, or menus/Dock/taskbar above them.
+/* Paint desktop icons/chrome below windows, or menus/Dock/taskbar above them.
  * Use existing target wrappers and their prepare convention. No art generation
  * or allocation. clip is device px; all sources remain immutable and borrowed. */
 void desktop_tiger_paint(rmgui_target_t *target, int prepare,
