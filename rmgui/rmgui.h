@@ -117,8 +117,8 @@
  * equals RMGUI_ABI_VERSION; a change that keeps the ABI bumps only PATCH. */
 #define RMGUI_VERSION_MAJOR 0
 #define RMGUI_VERSION_MINOR 5
-#define RMGUI_VERSION_PATCH 6
-#define RMGUI_VERSION_STRING "0.5.6"
+#define RMGUI_VERSION_PATCH 7
+#define RMGUI_VERSION_STRING "0.5.7"
 
 /* Binary interface generation: bumped whenever a public type's layout or a
  * public function's signature changes incompatibly. Headers and archive
