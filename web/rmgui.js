@@ -335,6 +335,7 @@
       return image;
     }
 
+    var adoptedRatio;
     function adopt() {
       var dpr = ratio();
       var want = sheetSize();
@@ -354,13 +355,27 @@
       }
       resizeFailed = false;
       clearReport();
-      if (!unchanged || width === undefined || height === undefined) follow(dpr);
+      if (!unchanged || dpr !== adoptedRatio || width === undefined || height === undefined) follow(dpr);
+      adoptedRatio = dpr;
       return !unchanged;
     }
 
     var adoptPending = false;
+    var adoptAnimation = 0;
+    function flushAdopt() {
+      if (!adoptPending) return false;
+      adoptPending = false;
+      window.cancelAnimationFrame(adoptAnimation);
+      adoptAnimation = 0;
+      flushPointer();
+      return adopt();
+    }
     function queueAdopt() {
       adoptPending = true;
+      if (ratio() !== adoptedRatio)
+        flushAdopt();
+      else if (frozen && adoptAnimation === 0)
+        adoptAnimation = window.requestAnimationFrame(flushAdopt);
       kick();
     }
 
@@ -451,10 +466,7 @@
       animation = 0;
       flushPointer();
       wake = module._rmgui_showcase_advance(Math.max(dt, 0)) >>> 0;
-      if (adoptPending) {
-        adoptPending = false;
-        resized = adopt();
-      }
+      resized = flushAdopt();
       if (resizeFailed) return;
       if (!resized && module._rmgui_showcase_frame() !== 0) {
         report('failed', 'the RMGui showcase host failed a frame: ' +
