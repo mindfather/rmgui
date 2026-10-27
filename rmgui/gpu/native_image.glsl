@@ -1,5 +1,7 @@
 @vs native_image_vs
 layout(binding=0) uniform native_image_vertex_params { vec4 target; };
+layout(binding=3) uniform texture2D paint_parameters;
+layout(binding=3) uniform sampler parameter_sampler;
 in vec2 corner;
 in vec4 instance_rect;
 in vec4 instance_clip;
@@ -10,15 +12,43 @@ out vec2 device_position;
 flat out vec4 shape;
 flat out vec4 source_rect;
 flat out vec4 tint;
-flat out float parameter_base;
-flat out float cheap_radius;
+flat out vec4 control;
+flat out vec4 rounded;
+flat out vec4 mask_rect;
+flat out vec4 borders;
+flat out vec4 destination_borders;
+flat out vec4 tile;
+flat out vec4 options;
+flat out vec4 shade_low;
+flat out vec4 shade_middle;
+flat out vec4 shade_high;
+vec4 parameter(float row) {
+    float index=instance_p0.x+row;
+    return texelFetch(sampler2D(paint_parameters,parameter_sampler),ivec2(mod(index,target.w),floor(index/target.w)),0);
+}
 void main() {
     vec2 lo=max(instance_rect.xy,instance_clip.xy);
     vec2 hi=min(instance_rect.xy+instance_rect.zw,instance_clip.zw);
     vec2 p=mix(lo,max(lo,hi),corner);
     device_position=p; shape=instance_rect; source_rect=instance_uv;
-    tint=instance_tint; parameter_base=instance_p0.x;
-    cheap_radius=instance_p0.y;
+    tint=instance_tint;
+    control=vec4(instance_p0.xy,0.0,0.0);
+    rounded=vec4(0.0); mask_rect=vec4(0.0);
+    borders=vec4(0.0); destination_borders=vec4(0.0);
+    tile=vec4(0.0); options=vec4(0.0);
+    shade_low=vec4(0.0); shade_middle=vec4(0.0); shade_high=vec4(0.0);
+    if (instance_p0.x>=0.0) {
+        control=parameter(0.0);
+        if (control.y>0.0) rounded=parameter(1.0);
+        if (control.z>0.0) mask_rect=parameter(2.0);
+        if (control.x>=3.0) options=parameter(6.0);
+        if (control.x==3.0) {
+            borders=parameter(3.0); destination_borders=parameter(4.0);
+        } else if (control.x==4.0) tile=parameter(5.0);
+        if (options.w>0.0) {
+            shade_low=parameter(7.0); shade_middle=parameter(8.0); shade_high=parameter(9.0);
+        }
+    }
     gl_Position=vec4(p.x/target.x*2.0-1.0,(1.0-p.y/target.y*2.0)*target.z,0.0,1.0);
 }
 @end
@@ -34,24 +64,26 @@ layout(binding=0) uniform texture2D glyph_atlas;
 layout(binding=0) uniform sampler glyph_sampler;
 layout(binding=1) uniform texture2D source_image;
 layout(binding=2) uniform texture2D shape_image;
-layout(binding=3) uniform texture2D paint_parameters;
 layout(binding=4) uniform texture2D straight_image;
 layout(binding=1) uniform sampler source_sampler;
 layout(binding=2) uniform sampler shape_sampler;
-layout(binding=3) uniform sampler parameter_sampler;
 layout(binding=4) uniform sampler straight_sampler;
 in vec2 device_position;
 flat in vec4 shape;
 flat in vec4 source_rect;
 flat in vec4 tint;
-flat in float parameter_base;
-flat in float cheap_radius;
+flat in vec4 control;
+flat in vec4 rounded;
+flat in vec4 mask_rect;
+flat in vec4 borders;
+flat in vec4 destination_borders;
+flat in vec4 tile;
+flat in vec4 options;
+flat in vec4 shade_low;
+flat in vec4 shade_middle;
+flat in vec4 shade_high;
 out vec4 frag_color;
 @include_block native_cheap_coverage
-vec4 parameter(float row) {
-    float index=parameter_base+row;
-    return texelFetch(sampler2D(paint_parameters,parameter_sampler),ivec2(mod(index,settings.x),floor(index/settings.x)),0);
-}
 float stretch(float i,float source_count,float destination_count) {
     if (destination_count<=1.0) return 0.0;
     return floor(i*(source_count-1.0)/(destination_count-1.0)+0.5);
@@ -115,19 +147,15 @@ vec4 filtered_source(vec2 pixel) {
     return result;
 }
 void main() {
-    if (parameter_base<0.0) {
+    if (control.x<0.0) {
         float coverage=cheap_coverage(device_position-shape.xy,shape.zw,source_rect,
-            -parameter_base-1.0,cheap_radius);
+            -control.x-1.0,control.y);
         frag_color=vec4(tint.rgb,tint.a*coverage);
         return;
     }
-    vec4 control=parameter(0.0);
-    vec4 rounded=parameter(1.0);
-    vec4 mask_rect=parameter(2.0);
     vec2 local=floor(device_position-shape.xy);
     vec2 pixel=source_rect.xy;
     if (control.x==3.0) {
-        vec4 borders=parameter(3.0),destination_borders=parameter(4.0),options=parameter(6.0);
         vec3 x=sprite_cell(local.x,shape.z,source_rect.z,borders.x,borders.z,destination_borders.x,destination_borders.z);
         vec3 y=sprite_cell(local.y,shape.w,source_rect.w,borders.y,borders.w,destination_borders.y,destination_borders.w);
         bool center_x=local.x>=destination_borders.x && local.x<shape.z-destination_borders.z;
@@ -141,7 +169,6 @@ void main() {
         if (local.y>=destination_borders.y) sy+=center_y ? borders.y : source_rect.w-borders.w;
         pixel+=vec2(sx,sy)+vec2(0.5);
     } else if (control.x==4.0) {
-        vec4 tile=parameter(5.0);
         pixel+=floor(mod(floor(device_position)-tile.xy,tile.zw)*source_rect.zw/tile.zw)+vec2(0.5);
     } else if (control.x==1.0) {
         pixel+=vec2(stretch(local.x,source_rect.z,shape.z),stretch(local.y,source_rect.w,shape.w))+vec2(0.5);
@@ -167,14 +194,13 @@ void main() {
         }
         color.a=floor(color.a*255.0+0.5001)/255.0;
     }
-    float stops=parameter(6.0).w;
+    float stops=options.w;
     if (stops>0.0) {
         float luminance=dot(color.rgb,vec3(54.0,183.0,19.0))/256.0;
-        vec4 low=parameter(7.0),middle=parameter(8.0),high=parameter(9.0);
         vec4 ramp;
-        if (stops==2.0) ramp=mix(low,high,luminance);
-        else if (luminance<=128.0/255.0) ramp=mix(low,middle,luminance*255.0/128.0);
-        else ramp=mix(middle,high,(luminance*255.0-128.0)/127.0);
+        if (stops==2.0) ramp=mix(shade_low,shade_high,luminance);
+        else if (luminance<=128.0/255.0) ramp=mix(shade_low,shade_middle,luminance*255.0/128.0);
+        else ramp=mix(shade_middle,shade_high,(luminance*255.0-128.0)/127.0);
         color=vec4(ramp.rgb,color.a*ramp.a);
     } else color*=tint;
     float coverage=1.0;

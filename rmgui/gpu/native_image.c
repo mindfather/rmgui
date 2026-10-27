@@ -110,10 +110,12 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     }
     rmgui__native_writer_t *w=c->writer;
     size_t base=w->parameter_count,first=w->instance_count;
+    size_t parameter_rows=op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE ? 10 :
+        op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE ? 7 : 3;
     float (*rows)[4]=NULL;
-    rmgui_replay_result_t r=rmgui__native_write_parameters(w,RMGUI_NATIVE_IMAGE_ROWS,&rows);
+    rmgui_replay_result_t r=rmgui__native_write_parameters(w,parameter_rows,&rows);
     if (r!=RMGUI_REPLAY_OK) return r;
-    if (rows) memcpy(rows,p,sizeof p);
+    if (rows) memcpy(rows,p,parameter_rows*sizeof *rows);
     rmgui__native_instance_t *v=NULL;
     r=rmgui__native_write_instances(w,1,&v);
     if (r!=RMGUI_REPLAY_OK) return r;
@@ -402,7 +404,7 @@ void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass
     float representation=run->key.alpha==RMGUI_NATIVE_PREMULTIPLIED_RGBA ? 1.0f : 0.0f;
     sg_view view=source.view;
     if (filtered && slot>=0) { view=b->sources[slot].view; representation=1; }
-    float vertex[4]={(float)pass->width,(float)pass->height,sg_query_features().origin_top_left ? -1.0f : 1.0f,0};
+    float vertex[4]={(float)pass->width,(float)pass->height,sg_query_features().origin_top_left ? -1.0f : 1.0f,(float)b->parameter_width};
     float fragment[16]={(float)source.allocated_width,(float)source.allocated_height,(float)source.width,(float)source.height,
         (float)mask.allocated_width,(float)mask.allocated_height,(float)mask.width,(float)mask.height,
         (float)b->parameter_width,representation,source.v_up ? 1.0f : 0.0f,mask.v_up ? 1.0f : 0.0f,

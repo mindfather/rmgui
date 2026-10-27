@@ -157,8 +157,9 @@ static void image_skins(rmgui_native_t *native)
         image_render(native,-1);
         rmgui_native_stats_t stats=rmgui_native_stats(native);
         CHECK(stats.instances==100 && stats.runs==1 && stats.image_upload_bytes==0);
-        printf("PASS native-images skins frame=%d instances=%zu draws=%zu passes=1 image-upload=%zu\n",
-            frame,stats.instances,stats.runs,stats.image_upload_bytes);
+        CHECK(native->writer.parameter_count==700);
+        printf("PASS native-images skins frame=%d instances=%zu draws=%zu passes=1 image-upload=%zu parameter-rows=%zu\n",
+            frame,stats.instances,stats.runs,stats.image_upload_bytes,native->writer.parameter_count);
     }
 }
 
@@ -295,6 +296,7 @@ static void image_multiple_filtered(rmgui_native_t *native)
         CHECK(log_errors==errors);
         rmgui_native_stats_t stats=rmgui_native_stats(native);
         CHECK(stats.instances==2 && stats.runs==2);
+        CHECK(native->writer.parameter_count==6);
         if (frame) CHECK(stats.image_upload_bytes==0);
         else CHECK(stats.image_upload_bytes>0);
         native_image candidate={image_pixels,64,56,64*4};
