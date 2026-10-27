@@ -27,6 +27,9 @@
 #   showcase-web             index.html, rmgui.js, rmgui-showcase.js and
 #                            rmgui-showcase.wasm (make showcase-web,
 #                            build/wasm-eh): a static page
+#   showcase-src             showcase/, web/, assets/ and tools/bin2c.c;
+#                            build.sh builds the native CLI against an
+#                            extracted library package, without library source
 # and licenses/: that library's notices plus the faces' (noto-OFL.txt), and
 # rmgui.target: a program's label, not a consumer contract — the library
 # label's name, version, abi, then target=<showcase target>, the library's
@@ -46,7 +49,7 @@
 # usage: package.sh <target> <checked-make-target>...
 set -eu
 
-targets='native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san, showcase-linux-x86_64, showcase-windows-x86_64, showcase-macos-arm64 or showcase-web'
+targets='native, wasm, wasm-eh, windows-x86_64, macos-arm64, native-san, showcase-linux-x86_64, showcase-windows-x86_64, showcase-macos-arm64, showcase-web or showcase-src'
 [ "$#" -ge 2 ] || {
     echo "usage: package.sh <target> <checked-make-target>...; <target> is $targets" >&2
     exit 2
@@ -74,6 +77,9 @@ case $target in
         set -- build/showcase-web/index.html build/showcase-web/rmgui.js \
                build/showcase-web/rmgui-showcase.js \
                build/showcase-web/rmgui-showcase.wasm ;;
+    showcase-src)
+        lib=native make=showcase-native
+        set -- tools/bin2c.c assets/fonts/*.ttf assets/tycoon/*.glb ;;
     *) echo "package: unknown target '$target'; expected $targets" >&2; exit 2 ;;
 esac
 src=build/$lib
@@ -103,7 +109,37 @@ stem=rmgui-$version-$target-$(printf '%.12s' "$commit")
 stage=$dist/$stem
 rm -rf "$dist"
 mkdir -p "$stage/licenses"
-cp "$@" "$stage/"
+if [ "$target" = showcase-src ]; then
+    mkdir -p "$stage/tools" "$stage/assets/fonts" "$stage/assets/tycoon"
+    cp -R showcase web "$stage/"
+    cp tools/bin2c.c "$stage/tools/"
+    cp assets/fonts/*.ttf "$stage/assets/fonts/"
+    cp assets/tycoon/*.glb "$stage/assets/tycoon/"
+    cat > "$stage/build.sh" <<'EOF'
+#!/bin/sh
+# Usage: sh build.sh /path/to/extracted/rmgui-native-package
+# CC, CFLAGS and LDFLAGS may select a compatible compiler and library profile.
+set -eu
+[ "$#" -eq 1 ] || { echo "usage: sh build.sh <rmgui-package>" >&2; exit 2; }
+package=$(CDPATH= cd "$1" && pwd)
+CDPATH= cd "$(dirname "$0")"
+mkdir -p build
+${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
+    tools/bin2c.c -o build/bin2c
+build/bin2c assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf \
+    assets/fonts/NotoSans-Italic.ttf assets/fonts/NotoSerif-Regular.ttf \
+    assets/fonts/NotoSerif-Italic.ttf assets/fonts/NotoSansMono-Regular.ttf \
+    assets/fonts/NotoSansMono-Bold.ttf assets/tycoon/start.glb \
+    assets/tycoon/volume.glb assets/tycoon/bell.glb assets/tycoon/bug.glb \
+    assets/tycoon/gear.glb > build/faces.c
+${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
+    -Wframe-larger-than=4096 ${CFLAGS:-} -I"$package/include" \
+    showcase/*.c build/faces.c -L"$package" -lrmgui -lckdl -lm \
+    ${LDFLAGS:-} -o build/rmgui-showcase
+EOF
+else
+    cp "$@" "$stage/"
+fi
 cp "$src"/licenses/* "$stage/licenses/"
 if [ "$target" = showcase-macos-arm64 ]; then
     # The window host also ships as a double-clickable bundle: Finder

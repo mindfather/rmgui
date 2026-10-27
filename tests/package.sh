@@ -1,6 +1,6 @@
 #!/bin/sh
 # package.sh — library archives carry README.md and its checksum;
-# showcase archives do not carry README.md.
+# showcase binaries and standalone showcase sources never carry README.md.
 # usage: sh tests/package.sh <archive.tar.gz>
 set -eu
 
@@ -20,11 +20,43 @@ case $target in
         printf '%s\n' "$sums" | grep -Eq '^[[:xdigit:]]{64}  README\.md$' ||
             fail 'SHA256SUMS does not list README.md'
         ;;
-    showcase-linux-x86_64|showcase-windows-x86_64|showcase-macos-arm64|showcase-web)
+    showcase-src|showcase-linux-x86_64|showcase-windows-x86_64|showcase-macos-arm64|showcase-web)
         if printf '%s\n' "$members" | grep -Fx "$stem/README.md" >/dev/null; then
             fail 'showcase archive contains README.md'
         fi
         ;;
     *) fail "unknown target '$target'" ;;
 esac
-printf 'package: %s README.md contract PASS\n' "$archive"
+if [ "$target" = showcase-src ]; then
+    for file in build.sh tools/bin2c.c web/index.html web/gpu.html web/rmgui.js \
+        showcase/rmgui_host_cli.c showcase/rmgui_showcase.h \
+        showcase/rmgui_showcase_assets.c showcase/rmgui_showcase_assets.h \
+        showcase/gpu/rmgui_showcase_gpu.c showcase/window/rmgui_host_x11.c \
+        licenses/LICENSE licenses/noto-OFL.txt rmgui.source SHA256SUMS \
+        assets/fonts/NotoSans-Regular.ttf assets/fonts/NotoSans-Bold.ttf \
+        assets/fonts/NotoSans-Italic.ttf assets/fonts/NotoSerif-Regular.ttf \
+        assets/fonts/NotoSerif-Italic.ttf assets/fonts/NotoSansMono-Regular.ttf \
+        assets/fonts/NotoSansMono-Bold.ttf assets/tycoon/start.glb \
+        assets/tycoon/volume.glb assets/tycoon/bell.glb assets/tycoon/bug.glb \
+        assets/tycoon/gear.glb; do
+        printf '%s\n' "$members" | grep -Fx "$stem/$file" >/dev/null ||
+            fail "source archive missing $file"
+    done
+    printf '%s\n' "$members" | while IFS= read -r member; do
+        case ${member#"$stem"/} in
+            ''|build.sh|rmgui.source|rmgui.target|SHA256SUMS|licenses/|licenses/*|\
+            tools/|tools/bin2c.c|assets/|assets/fonts/|assets/fonts/*.ttf|\
+            assets/tycoon/|assets/tycoon/*.glb|web/|web/*.html|web/*.js|\
+            showcase/|showcase/*.c|showcase/*.h|showcase/window/|showcase/window/*.m|\
+            showcase/gpu/) ;;
+            *) fail "unexpected source archive member $member" ;;
+        esac
+    done
+    includes=$(tar -xzOf "$archive" --wildcards "$stem/showcase/*.c" \
+        "$stem/showcase/*.h" "$stem/showcase/*.m") || fail 'cannot read showcase sources'
+    if printf '%s\n' "$includes" | grep -Eq \
+        '#[[:space:]]*include[[:space:]]*["<](\.\./rmgui/|rmgui/([^">]*/|[^">]*_internal\.h))'; then
+        fail 'showcase source includes a private library header'
+    fi
+fi
+printf 'package: %s layout contract PASS\n' "$archive"

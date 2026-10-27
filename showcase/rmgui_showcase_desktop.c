@@ -7,7 +7,6 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_desktop_shell.h"
 #include "rmgui_showcase_chrome.h"
-#include "../rmgui/core/skin_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1902,10 +1901,11 @@ static rmgui_rect_t opaque_window_rect(const rmgui_style_resolved_t *rs,
                                       const rmgui_window_frame_window_t *window,
                                       rmgui_rect_t clip)
 {
-    rmgui_rect_t center = rmgui_rect_intersect(rmgui__skin_opaque_center(rs,
-        RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_FACE, rs->states, window->frame), clip);
-    rmgui_rect_t title = rmgui_rect_intersect(rmgui__skin_opaque_center(rs,
-        RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE, rs->states, window->title), clip);
+    rmgui_rect_t center = {0, 0, 0, 0}, title = {0, 0, 0, 0};
+    if (rmgui_skin_is_opaque(rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_FACE, rs->states))
+        center = rmgui_rect_intersect(window->frame, clip);
+    if (rmgui_skin_is_opaque(rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE, rs->states))
+        title = rmgui_rect_intersect(window->title, clip);
     rmgui_rect_t content = {0, 0, 0, 0};
     if (rmgui_skin_is_opaque(rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY, rs->states))
         content = rmgui_rect_intersect(window->content, clip);
