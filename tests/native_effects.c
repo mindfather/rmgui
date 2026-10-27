@@ -1,6 +1,4 @@
-#define main rmgui_exact_effect_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_gpu.h"
 #include "target_native_effects.h"
 #include "native_fixtures.c"
@@ -25,14 +23,14 @@ static int effect_standalone, effect_gpu_only, effect_cancel, effect_no_initial;
 static const rmgui_native_external_t *effect_external;
 static rmgui_native_stats_t effect_stats;
 
-static rmgui_replay_result_t effect_readback(void *user, sg_image image,
+static rmgui_native_result_t effect_readback(void *user, sg_image image,
     rmgui_rect_t region, void *pixels, size_t stride)
 {
     (void)user;
     ++effect_readback_calls;
     if (effect_readback_fail_at==effect_readback_calls) {
         memset(pixels,0xEF,stride*(size_t)region.h);
-        return RMGUI_REPLAY_BACKEND;
+        return RMGUI_NATIVE_BACKEND;
     }
     CHECK(region.w>0 && region.h>0 && (size_t)region.w*(size_t)region.h<=PIXELS);
     sg_gl_image_info info=sg_gl_query_image_info(image);
@@ -51,7 +49,7 @@ static rmgui_replay_result_t effect_readback(void *user, sg_image image,
             effect_bottom+(size_t)(region.h-1-y)*(size_t)region.w*4,(size_t)region.w*4);
     glBindFramebuffer(GL_FRAMEBUFFER,(GLuint)previous);
     sg_reset_state_cache();
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 static int effect_sentinel(void)
@@ -84,16 +82,16 @@ static void effect_render(rmgui_native_t *native)
         .gpu_only_capture_count=effect_gpu_only ? 1 : 0,
         .external_resources=effect_external,.external_resource_count=effect_external ? 1 : 0};
     size_t before=traced_passes, readbacks=effect_readback_calls;
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=1;
 #endif
-    rmgui_replay_result_t result=rmgui_native_prepare(native,&effect_record.stream,&frame);
-    if (result!=RMGUI_REPLAY_OK) {
-        rmgui_replay_status_t status=rmgui_native_status(native);
+    rmgui_native_result_t result=rmgui_native_prepare(native,&effect_record.stream,&frame);
+    if (result!=RMGUI_NATIVE_OK) {
+        rmgui_native_status_t status=rmgui_native_status(native);
         fprintf(stderr,"native-effects prepare result=%d op=%u command=%zu capacity=%d\n",
             result,status.opcode,status.command_index,status.capacity);
     }
-    CHECK(result==RMGUI_REPLAY_OK);
+    CHECK(result==RMGUI_NATIVE_OK);
     if (f->op==NATIVE_CAPTURE) CHECK(effect_sentinel());
     if (effect_cancel) {
         rmgui_native_stats_t committed=rmgui_native_stats(native);
@@ -110,7 +108,7 @@ static void effect_render(rmgui_native_t *native)
                 glClearColor(p[0]/255.0f,p[1]/255.0f,p[2]/255.0f,p[3]/255.0f);
                 glClear(GL_COLOR_BUFFER_BIT);
             }
-        CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+        CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
         glPixelStorei(GL_PACK_ALIGNMENT,1);
         glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,effect_bottom);
         sg_end_pass();
@@ -127,7 +125,7 @@ static void effect_render(rmgui_native_t *native)
         CHECK(effect_stats.allocations==0 && effect_stats.recreations==0 && effect_stats.cpu_fallbacks==0);
         if (effect_gpu_only) CHECK(effect_readback_calls==readbacks && effect_stats.readbacks==0);
     }
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=0;
 #endif
     effect_frame_passes=traced_passes-before;
@@ -1045,8 +1043,8 @@ static void effect_capture_failures(rmgui_native_t *native)
         rmgui_native_stats_t before=rmgui_native_stats(native);
         effect_readback_fail_at=effect_readback_calls+failed_callback;
         rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
-        CHECK(rmgui_native_prepare(native,&effect_record.stream,&frame)==RMGUI_REPLAY_BACKEND);
-        rmgui_replay_status_t status=rmgui_native_status(native);
+        CHECK(rmgui_native_prepare(native,&effect_record.stream,&frame)==RMGUI_NATIVE_BACKEND);
+        rmgui_native_status_t status=rmgui_native_status(native);
         CHECK(status.opcode==RMGUI_CMD_CAPTURE && status.command_index==2*failed_callback-1);
         rmgui_native_stats_t after=rmgui_native_stats(native);
         CHECK(memcmp(&before,&after,sizeof before)==0 && effect_sentinel());
@@ -1129,8 +1127,8 @@ static void effect_frame_precision(rmgui_native_t *native)
     size_t draws=traced_draws,pass_count=traced_passes,uploads=traced_upload_copies;
     rmgui_native_stats_t before=rmgui_native_stats(native);
     rmgui_native_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
-    CHECK(rmgui_native_prepare(native,&effect_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
-    rmgui_replay_status_t status=rmgui_native_status(native);
+    CHECK(rmgui_native_prepare(native,&effect_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
+    rmgui_native_status_t status=rmgui_native_status(native);
     CHECK(status.opcode==RMGUI_CMD_FRAME_SHADOW && status.command_index==1);
     CHECK(traced_draws==draws && traced_passes==pass_count && traced_upload_copies==uploads);
     rmgui_native_stats_t after=rmgui_native_stats(native);
@@ -1244,28 +1242,6 @@ static void effect_affine_layers(rmgui_native_t *native)
     effect_affine_empty=0; effect_affine_identity=0;
 }
 
-static void effect_exact_blur_refusals(const rmgui_replay_desc_t *storage)
-{
-    rmgui_replay_t *exact=NULL;
-    CHECK(rmgui_replay_create(&exact,storage)==RMGUI_REPLAY_OK);
-    const native_class ops[]={NATIVE_IMAGE_BLUR,NATIVE_BACKDROP_BLUR};
-    for (size_t i=0;i<2;++i) {
-        effect_custom_begin(ops[i],1,0,0); effect_sigma=2; effect_blur_source();
-        rmgui_target_t recorded=record_begin(&effect_record,64,56);
-        effect_blur_paint(&recorded,-1);
-        CHECK(rmgui_target_finish(&effect_record.stream)==RMGUI_TARGET_OK);
-        size_t draws=traced_draws, pass_count=traced_passes, uploads=traced_upload_copies;
-        rmgui_replay_prepare_desc_t frame={.width=64,.height=56,.transparent_initial=1};
-        CHECK(rmgui_replay_prepare(exact,&effect_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
-        rmgui_replay_status_t status=rmgui_replay_status(exact);
-        CHECK(status.opcode==(uint32_t)ops[i]);
-        CHECK(traced_draws==draws && traced_passes==pass_count && traced_upload_copies==uploads);
-        ++effect_cases;
-        printf("PASS native-effects case=exact-new-blur-refused-before-gpu op=%u\n",status.opcode);
-    }
-    rmgui_replay_release(exact);
-}
-
 int main(void)
 {
     CHECK(context_open());
@@ -1276,25 +1252,24 @@ int main(void)
     glGenFramebuffers(1,&effect_readback_fbo);
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
         .begin_pass=trace_pass,.copy_buffer_to_image=trace_upload_copy});
-    rmgui_replay_pool_t images[]={{128,128,8}},masks[]={{64,64,4}},surfaces[]={{256,256,48}};
+    rmgui_native_pool_t images[]={{128,128,8}},masks[]={{64,64,4}},surfaces[]={{256,256,48}};
     rmgui_native_desc_t desc={.storage={.instances=8192,.resources=128,.upload_bytes=4*1024*1024,
         .atlas_width=128,.atlas_height=128,.glyphs=16,.resource_width=256,.resource_height=256,
         .image_pools=images,.image_pool_count=1,.mask_pools=masks,.mask_pool_count=1,
         .surface_pools=surfaces,.surface_pool_count=1,.readback=effect_readback},
         .vertices=4096,.indices=8192,.parameters=16384,.runs=1024,.passes=1024,.dependencies=1024};
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     size_t draws_before=traced_draws,passes_before=traced_passes;
     effect_inventory(native); effect_isolation(native); effect_blurs(native);
     effect_particle_controls(native); effect_particle_components(native); effect_cropped_children(native);
     effect_captures(native); effect_external_minification(native);
-    effect_exact_blur_refusals(&desc.storage);
     effect_thin_blurs(native); effect_sigma_zero_shapes(native); effect_outside_damage(native);
     effect_zero_captures(native); effect_capture_failures(native);
     effect_large_shadows(native);
     effect_frame_precision(native);
     effect_affine_layers(native);
-    CHECK(effect_cases==505 && effect_controls==27 && effect_frames==1051);
+    CHECK(effect_cases==503 && effect_controls==27 && effect_frames==1051);
     rmgui_native_release(native);
     glDeleteFramebuffers(1,&effect_readback_fbo);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);

@@ -41,7 +41,7 @@ struct rmgui__gpu_atlas {
     int width, height, valid, changed;
 };
 
-struct rmgui__gpu_atlas *rmgui__gpu_atlas_create(const rmgui_replay_desc_t *d)
+struct rmgui__gpu_atlas *rmgui__gpu_atlas_create(const rmgui_native_storage_desc_t *d)
 {
     struct rmgui__gpu_atlas *a = calloc(1, sizeof *a);
     if (!a) return NULL;
@@ -422,18 +422,18 @@ void rmgui__gpu_store_pin(rmgui__gpu_store_t *g, const rmgui_draw_stream_t *s)
 
 /* Plans validated, tightly packed glyph coverage in working metadata and staging.
  * Returns atlas/size/storage failure without touching resident state or the GPU. */
-rmgui_replay_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
+rmgui_native_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
     const rmgui_draw_stream_t *s, const rmgui_draw_resource_t *r, unsigned *out)
 {
     if (!g || !s || !r || !out || r->kind!=RMGUI_RESOURCE_GLYPH)
-        return RMGUI_REPLAY_ARGS;
+        return RMGUI_NATIVE_ARGS;
     if (!r->bytes) {
         *out=RMGUI_GPU_SLOT_INVALID;
-        return RMGUI_REPLAY_OK;
+        return RMGUI_NATIVE_OK;
     }
     if ((int64_t)r->width + 2 > g->desc.atlas_width ||
         (int64_t)r->height + 2 > g->desc.atlas_height)
-        return rmgui__gpu_store_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_GLYPH_TOO_LARGE);
+        return rmgui__gpu_store_capacity(g,RMGUI_NATIVE_CAPACITY_ATLAS,RMGUI_NATIVE_GLYPH_TOO_LARGE);
     struct rmgui__gpu_atlas *a = index_of(g);
     uint64_t hash = coverage_hash(s, r);
     uint32_t slot = lookup(g, a, r, hash);
@@ -441,11 +441,11 @@ rmgui_replay_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
         touch(g, a, slot);
         ++g->glyph_hits;
         *out = 0x80000000u | slot;
-        return RMGUI_REPLAY_OK;
+        return RMGUI_NATIVE_OK;
     }
     if (!a->free_count) {
         if (a->oldest == NONE || g->glyphs[a->oldest].pinned)
-            return rmgui__gpu_store_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_STORAGE_EXHAUSTED);
+            return rmgui__gpu_store_capacity(g,RMGUI_NATIVE_CAPACITY_ATLAS,RMGUI_NATIVE_STORAGE_EXHAUSTED);
         evict(g, a, a->oldest);
     }
     slot = a->free_slots[--a->free_count];
@@ -454,13 +454,13 @@ rmgui_replay_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
     while (!allocate(a, slot, width, height)) {
         if (a->oldest == NONE || g->glyphs[a->oldest].pinned) {
             a->free_slots[a->free_count++] = slot;
-            return rmgui__gpu_store_capacity(g,RMGUI_REPLAY_CAPACITY_ATLAS,RMGUI_REPLAY_ATLAS_FULL);
+            return rmgui__gpu_store_capacity(g,RMGUI_NATIVE_CAPACITY_ATLAS,RMGUI_NATIVE_ATLAS_FULL);
         }
         evict(g, a, a->oldest);
     }
     const atlas_rect_t place = a->slots[slot].rect;
-    rmgui_replay_result_t status = rmgui__gpu_store_stage(g, 1, place.x, place.y, width, height, 1, NULL);
-    if (status != RMGUI_REPLAY_OK) {
+    rmgui_native_result_t status = rmgui__gpu_store_stage(g, 1, place.x, place.y, width, height, 1, NULL);
+    if (status != RMGUI_NATIVE_OK) {
         shelf_release(a, slot);
         a->free_slots[a->free_count++] = slot;
         return status;
@@ -480,5 +480,5 @@ rmgui_replay_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *g,
     g->glyph_upload_bytes += r->bytes;
     ++g->glyph_misses;
     *out = 0x80000000u | slot;
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }

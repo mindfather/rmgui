@@ -44,17 +44,17 @@ static sg_pipeline_desc pipeline_desc(const native_backend_t *b, unsigned blend)
     return p;
 }
 
-rmgui_replay_result_t rmgui__native_backend_create(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_backend_create(rmgui_native_t *g)
 {
-    if (sg_query_limits().max_vertex_attrs<9) return RMGUI_REPLAY_BACKEND;
+    if (sg_query_limits().max_vertex_attrs<9) return RMGUI_NATIVE_BACKEND;
     native_backend_t *b=calloc(1,sizeof *b);
-    if (!b) return RMGUI_REPLAY_BACKEND;
+    if (!b) return RMGUI_NATIVE_BACKEND;
     g->backend_state=b;
-    rmgui_replay_result_t effects=rmgui__native_effects_state_create(g);
-    if (effects!=RMGUI_REPLAY_OK) return effects;
-    rmgui_replay_result_t paint=rmgui__native_paint_program_create(g); if (paint!=RMGUI_REPLAY_OK) return paint;
+    rmgui_native_result_t effects=rmgui__native_effects_state_create(g);
+    if (effects!=RMGUI_NATIVE_OK) return effects;
+    rmgui_native_result_t paint=rmgui__native_paint_program_create(g); if (paint!=RMGUI_NATIVE_OK) return paint;
     const sg_shader_desc *reflection=rmgui_native410_cheap_shader_desc(sg_query_backend());
-    if (!reflection) return RMGUI_REPLAY_BACKEND;
+    if (!reflection) return RMGUI_NATIVE_BACKEND;
     sg_shader_desc shader=*reflection;
     if (sg_query_backend()==SG_BACKEND_GLCORE) {
         shader.vertex_func.source=(const char *)rmgui_native410_native_quad_vs_source_glsl330;
@@ -69,15 +69,15 @@ rmgui_replay_result_t rmgui__native_backend_create(rmgui_native_t *g)
         sg_pipeline_desc desc=pipeline_desc(b,i);
         b->pipelines[i]=sg_make_pipeline(&desc);
         if (sg_query_pipeline_state(b->pipelines[i])!=SG_RESOURCESTATE_VALID)
-            return RMGUI_REPLAY_BACKEND;
+            return RMGUI_NATIVE_BACKEND;
     }
-    if (rmgui__native_field_program_create(g)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_BACKEND;
-    if (rmgui__native_geometry_program_create(g)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_BACKEND;
-    if (rmgui__native_effects_program_create(g)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_BACKEND;
-    if (rmgui__native_blur_program_create(g)!=RMGUI_REPLAY_OK) return RMGUI_REPLAY_BACKEND;
+    if (rmgui__native_field_program_create(g)!=RMGUI_NATIVE_OK) return RMGUI_NATIVE_BACKEND;
+    if (rmgui__native_geometry_program_create(g)!=RMGUI_NATIVE_OK) return RMGUI_NATIVE_BACKEND;
+    if (rmgui__native_effects_program_create(g)!=RMGUI_NATIVE_OK) return RMGUI_NATIVE_BACKEND;
+    if (rmgui__native_blur_program_create(g)!=RMGUI_NATIVE_OK) return RMGUI_NATIVE_BACKEND;
     return sg_query_shader_state(b->shader)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(b->corners)==SG_RESOURCESTATE_VALID &&
-        sg_query_sampler_state(b->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        sg_query_sampler_state(b->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
 void rmgui__native_backend_release(rmgui_native_t *g)
@@ -99,10 +99,10 @@ void rmgui__native_backend_release(rmgui_native_t *g)
     free(b); g->backend_state=NULL;
 }
 
-rmgui_replay_result_t rmgui__native_backend_upload(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_backend_upload(rmgui_native_t *g)
 {
-    rmgui_replay_result_t result=rmgui__native_field_program_upload(g); if (result!=RMGUI_REPLAY_OK) return result;
-    result=rmgui__native_effects_program_upload(g); if (result!=RMGUI_REPLAY_OK) return result;
+    rmgui_native_result_t result=rmgui__native_field_program_upload(g); if (result!=RMGUI_NATIVE_OK) return result;
+    result=rmgui__native_effects_program_upload(g); if (result!=RMGUI_NATIVE_OK) return result;
     size_t vertex_bytes=g->writer.vertex_count*sizeof *g->writer.vertices;
     size_t index_bytes=g->writer.index_count*sizeof *g->writer.indices;
     if (vertex_bytes) sg_write_buffer_transient(&(sg_write_buffer_desc){.src.data={g->writer.vertices,vertex_bytes},.dst.buffer=g->vertex_buffer});

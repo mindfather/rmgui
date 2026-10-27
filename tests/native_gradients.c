@@ -1,6 +1,4 @@
-#define main rmgui_exact_gradient_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_image.h"
 #include "native_fixtures.c"
 #include <limits.h>
@@ -30,7 +28,7 @@ static void field_trace_apply(sg_pipeline pipeline,void *user)
 
 static void field_guard(int enabled)
 {
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=enabled;
 #else
     (void)enabled;
@@ -65,7 +63,7 @@ static void field_render(rmgui_native_t *native)
     rmgui_native_stats_t before=rmgui_native_stats(native);
     int retained=native->plan_instances_valid;
     field_guard(1);
-    CHECK(rmgui_native_prepare(native,&field_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&field_record.stream,&frame)==RMGUI_NATIVE_OK);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
     if (field_fixture.opaque) {
@@ -76,7 +74,7 @@ static void field_render(rmgui_native_t *native)
             glClear(GL_COLOR_BUFFER_BIT);
         }
     }
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     field_guard(0);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,field_readback);
@@ -242,7 +240,7 @@ static void field_store_capacity(const rmgui_native_desc_t *desc)
             small.storage.atlas_height=15;
         }
         rmgui_native_t *native=NULL;
-        CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_OK);
+        CHECK(rmgui_native_create(&native,&small)==RMGUI_NATIVE_OK);
         rmgui_target_t target=record_begin(&field_record,64,56);
         if (failure==2) {
             captured_glyph(&target,101,coverage,12,13,2,3);
@@ -257,19 +255,19 @@ static void field_store_capacity(const rmgui_native_desc_t *desc)
         rmgui_native_stats_t before=rmgui_native_stats(native);
         size_t draws=traced_draws,passes_before=traced_passes,copies=traced_upload_copies;
         field_guard(1);
-        rmgui_replay_result_t result_code=rmgui_native_prepare(native,&field_record.stream,&frame);
+        rmgui_native_result_t result_code=rmgui_native_prepare(native,&field_record.stream,&frame);
         field_guard(0);
-        rmgui_replay_status_t status=rmgui_native_status(native);
-        CHECK(result_code==(failure==2 ? RMGUI_REPLAY_ATLAS_FULL : RMGUI_REPLAY_STORAGE_EXHAUSTED));
+        rmgui_native_status_t status=rmgui_native_status(native);
+        CHECK(result_code==(failure==2 ? RMGUI_NATIVE_ATLAS_FULL : RMGUI_NATIVE_STORAGE_EXHAUSTED));
         CHECK(status.result==result_code);
-        CHECK(status.capacity==(failure==0 ? RMGUI_REPLAY_CAPACITY_IMAGES :
-            failure==1 ? RMGUI_REPLAY_CAPACITY_UPLOAD :
-            failure==2 ? RMGUI_REPLAY_CAPACITY_ATLAS : RMGUI_REPLAY_CAPACITY_RESOURCES));
+        CHECK(status.capacity==(failure==0 ? RMGUI_NATIVE_CAPACITY_IMAGES :
+            failure==1 ? RMGUI_NATIVE_CAPACITY_UPLOAD :
+            failure==2 ? RMGUI_NATIVE_CAPACITY_ATLAS : RMGUI_NATIVE_CAPACITY_RESOURCES));
         CHECK(status.images==(failure==0 ? 1u : failure==1 ? 2u : 0u));
         CHECK(status.upload_bytes==(failure<2 ? image_bytes : failure==2 ? glyph_bytes : 0));
         CHECK(status.resources==(failure==3 ? 0u : 2u));
         CHECK(field_record.stream.phase==2 && !native->ready && !native->stream);
-        CHECK(native->store->capacity==RMGUI_REPLAY_CAPACITY_NONE);
+        CHECK(native->store->capacity==RMGUI_NATIVE_CAPACITY_NONE);
         CHECK(native->store->texture_count==2 && native->store->upload_used==0);
         rmgui_native_stats_t after=rmgui_native_stats(native);
         CHECK(memcmp(&before,&after,sizeof before)==0);
@@ -290,7 +288,7 @@ static void field_mixed_parameters(const rmgui_native_desc_t *desc)
     mixed.storage.instances=images+1;
     mixed.parameters=images*RMGUI_NATIVE_BLIT_ROWS+4;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&mixed)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&mixed)==RMGUI_NATIVE_OK);
     unsigned char pixel[]={29,71,113,255};
     rmgui_fb_t image={1,1,pixel};
     for (int ramp=0;ramp<2;++ramp) {
@@ -333,7 +331,7 @@ static void field_cache_lifecycle(const rmgui_native_desc_t *desc)
     rmgui_native_desc_t small=*desc;
     small.parameters=4;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&small)==RMGUI_NATIVE_OK);
     for (int frame=0;frame<8;++frame) {
         rmgui_color_t color={(uint8_t)(17+frame*23),71,193,255};
         for (int repeat=0;repeat<2;++repeat) {
@@ -347,7 +345,7 @@ static void field_cache_lifecycle(const rmgui_native_desc_t *desc)
             CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
             if (!repeat && frame==3) {
                 rmgui_native_prepare_desc_t prepare={.width=64,.height=56,.transparent_initial=1};
-                CHECK(rmgui_native_prepare(native,&field_record.stream,&prepare)==RMGUI_REPLAY_OK);
+                CHECK(rmgui_native_prepare(native,&field_record.stream,&prepare)==RMGUI_NATIVE_OK);
                 rmgui_native_cancel(native);
                 sg_commit();
                 continue;
@@ -527,7 +525,7 @@ int main(void)
         .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
         .parameters=1024,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
     field_radial_pair(native);
     field_retained_frames(native);

@@ -81,22 +81,22 @@ static int effects_fuse_tile(rmgui__native_context_t *c,
     return 1;
 }
 
-static rmgui_replay_result_t effects_append(rmgui__native_context_t *c,
+static rmgui_native_result_t effects_append(rmgui__native_context_t *c,
     rmgui__native_instance_t *instance, effects_box_t bounds,
     rmgui__gpu_slot_id source, rmgui__gpu_slot_id mask,
     rmgui__native_blend_t blend, rmgui__native_sampler_t mask_sampler)
 {
-    if (!effects_clip(c,&bounds)) return RMGUI_REPLAY_OK;
-    if (bounds.right>16777216 || bounds.bottom>16777216) return RMGUI_REPLAY_REFUSED;
+    if (!effects_clip(c,&bounds)) return RMGUI_NATIVE_OK;
+    if (bounds.right>16777216 || bounds.bottom>16777216) return RMGUI_NATIVE_REFUSED;
     instance->rect[0]=(float)bounds.left; instance->rect[1]=(float)bounds.top;
     instance->rect[2]=(float)(bounds.right-bounds.left);
     instance->rect[3]=(float)(bounds.bottom-bounds.top);
     instance->flags|=(uint32_t)blend<<RMGUI_NATIVE_BLEND_SHIFT;
-    if (effects_fuse_tile(c,instance,source,mask,blend)) return RMGUI_REPLAY_OK;
+    if (effects_fuse_tile(c,instance,source,mask,blend)) return RMGUI_NATIVE_OK;
     size_t first=c->writer->instance_count;
     rmgui__native_instance_t *out=NULL;
-    rmgui_replay_result_t result=rmgui__native_write_instances(c->writer,1,&out);
-    if (result!=RMGUI_REPLAY_OK) return result;
+    rmgui_native_result_t result=rmgui__native_write_instances(c->writer,1,&out);
+    if (result!=RMGUI_NATIVE_OK) return result;
     if (out) *out=*instance;
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_EFFECTS,
         .blend=blend,.target=c->target,.source=source,.mask=mask,
@@ -128,12 +128,12 @@ static int effects_view(const rmgui__native_context_t *c, uint32_t resource,
     return rmgui__gpu_store_view(c->store,c->resource_map[resource],view);
 }
 
-static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
+static rmgui_native_result_t effects_field(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
     effects_box_t bounds={cmd->rect.x,cmd->rect.y,
         (int64_t)cmd->rect.x+cmd->rect.w,(int64_t)cmd->rect.y+cmd->rect.h};
-    if (cmd->rect.w<=0 || cmd->rect.h<=0 || !effects_clip(c,&bounds)) return RMGUI_REPLAY_OK;
+    if (cmd->rect.w<=0 || cmd->rect.h<=0 || !effects_clip(c,&bounds)) return RMGUI_NATIVE_OK;
     rmgui__native_instance_t v={0};
     rmgui__gpu_slot_id source=RMGUI_GPU_SLOT_WHITE,mask=RMGUI_GPU_SLOT_WHITE;
     rmgui__gpu_store_view_t mask_view={0};
@@ -144,7 +144,7 @@ static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
         effects_arguments(c,&args,sizeof args);
         source=c->resource_map[cmd->resource];
         if (!effects_view(c,cmd->resource,&image) || image.width<=0 || image.height<=0 ||
-            image.representation==RMGUI_NATIVE_R8) return RMGUI_REPLAY_REFUSED;
+            image.representation==RMGUI_NATIVE_R8) return RMGUI_NATIVE_REFUSED;
         v.flags=EFFECT_TILE;
         v.p0[0]=(float)effects_mod(bounds.left-cmd->rect.x+args.offset_x,image.width);
         v.p0[1]=(float)effects_mod(bounds.top-cmd->rect.y+args.offset_y,image.height);
@@ -161,7 +161,7 @@ static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
     if (mask_resource!=UINT32_MAX) {
         if (!effects_view(c,mask_resource,&mask_view) ||
             mask_view.representation!=RMGUI_NATIVE_R8 || mask_view.width<=0 || mask_view.height<=0)
-            return RMGUI_REPLAY_REFUSED;
+            return RMGUI_NATIVE_REFUSED;
         effects_mask_mapping(&v,cmd,bounds,&mask_view);
     }
     if (cmd->op==RMGUI_CMD_EMBOSS) {
@@ -169,7 +169,7 @@ static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
         rmgui_target_emboss_args_t args;
         effects_arguments(c,&args,sizeof args);
         if (args.depth_px<=0 || (unsigned)args.direction>RMGUI_EMBOSS_LIGHT_NW ||
-            (unsigned)args.relief>RMGUI_EMBOSS_RECESSED) return RMGUI_REPLAY_REFUSED;
+            (unsigned)args.relief>RMGUI_EMBOSS_RECESSED) return RMGUI_NATIVE_REFUSED;
         /* Half-pixel device centers and mask centers stay exact below 2^23;
          * each nearest-map product must fit the shader's signed 32-bit int. */
         enum { exact_center_limit=8388607 };
@@ -178,7 +178,7 @@ static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
             mask_view.width>exact_center_limit || mask_view.height>exact_center_limit ||
             (int64_t)(cmd->rect.w-1)*mask_view.width>INT32_MAX ||
             (int64_t)(cmd->rect.h-1)*mask_view.height>INT32_MAX)
-            return RMGUI_REPLAY_REFUSED;
+            return RMGUI_NATIVE_REFUSED;
         v.uv[0]=(float)(bounds.left-(int64_t)cmd->rect.x);
         v.uv[1]=(float)(bounds.top-(int64_t)cmd->rect.y);
         v.uv[2]=(float)cmd->rect.w; v.uv[3]=(float)cmd->rect.h;
@@ -189,25 +189,25 @@ static rmgui_replay_result_t effects_field(rmgui__native_context_t *c)
         for (unsigned i=0;i<2;++i) {
             if (colors[i].a) {
                 v.tint=effects_color(colors[i]);
-                rmgui_replay_result_t result=effects_append(c,&v,bounds,source,mask,
+                rmgui_native_result_t result=effects_append(c,&v,bounds,source,mask,
                     RMGUI_NATIVE_BLEND_OVER,RMGUI_NATIVE_NEAREST);
-                if (result!=RMGUI_REPLAY_OK) return result;
+                if (result!=RMGUI_NATIVE_OK) return result;
             }
             v.p0[0]=-v.p0[0]; v.p0[1]=-v.p0[1];
         }
-        return RMGUI_REPLAY_OK;
+        return RMGUI_NATIVE_OK;
     }
     rmgui__native_blend_t blend=cmd->flags ? RMGUI_NATIVE_BLEND_ADD : RMGUI_NATIVE_BLEND_PREMULTIPLIED;
     if (cmd->op==RMGUI_CMD_MASK_FILL) {
         rmgui_target_basic_args_t args;
         memcpy(&args,cmd->data,sizeof args);
-        if (!args.color.a) return RMGUI_REPLAY_OK;
+        if (!args.color.a) return RMGUI_NATIVE_OK;
         v.tint=effects_color(args.color); blend=RMGUI_NATIVE_BLEND_OVER;
     }
     return effects_append(c,&v,bounds,source,mask,blend,RMGUI_NATIVE_NEAREST);
 }
 
-static rmgui_replay_result_t effects_particles(rmgui__native_context_t *c)
+static rmgui_native_result_t effects_particles(rmgui__native_context_t *c)
 {
     rmgui_target_particles_args_t args;
     effects_arguments(c,&args,sizeof args);
@@ -240,50 +240,50 @@ static rmgui_replay_result_t effects_particles(rmgui__native_context_t *c)
                 int64_t cosine=rmgui_motion_sine(turn);
                 if (cosine<0) cosine=-cosine;
                 w=effects_max(1,(w*cosine+32768)/65536);
-            } else if (p.shape!=RMGUI_PARTICLE_SHAPE_DOT) return RMGUI_REPLAY_REFUSED;
+            } else if (p.shape!=RMGUI_PARTICLE_SHAPE_DOT) return RMGUI_NATIVE_REFUSED;
             if (!w || !h) continue;
             bounds=(effects_box_t){x-w/2,y-h/2,x-w/2+w,y-h/2+h};
         }
-        rmgui_replay_result_t result=effects_append(c,&v,bounds,RMGUI_GPU_SLOT_WHITE,
+        rmgui_native_result_t result=effects_append(c,&v,bounds,RMGUI_GPU_SLOT_WHITE,
             RMGUI_GPU_SLOT_WHITE,c->command->flags ? RMGUI_NATIVE_BLEND_ADD : RMGUI_NATIVE_BLEND_OVER,
             RMGUI_NATIVE_NEAREST);
-        if (result!=RMGUI_REPLAY_OK) return result;
+        if (result!=RMGUI_NATIVE_OK) return result;
     }
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
-static rmgui_replay_result_t effects_encode(rmgui__native_context_t *c)
+static rmgui_native_result_t effects_encode(rmgui__native_context_t *c)
 {
     switch (c->command->op) {
     case RMGUI_CMD_BACKDROP_TILE:
     case RMGUI_CMD_PARTICLES:
-        if (c->command->flags>1) return RMGUI_REPLAY_REFUSED;
+        if (c->command->flags>1) return RMGUI_NATIVE_REFUSED;
         break;
     case RMGUI_CMD_EMBOSS:
     case RMGUI_CMD_MASK_FILL:
-        if (c->command->flags) return RMGUI_REPLAY_REFUSED;
+        if (c->command->flags) return RMGUI_NATIVE_REFUSED;
         break;
-    default: return RMGUI_REPLAY_REFUSED;
+    default: return RMGUI_NATIVE_REFUSED;
     }
     return c->command->op==RMGUI_CMD_PARTICLES ? effects_particles(c) : effects_field(c);
 }
 
 /* Count exactly the visible field/particle instances, without GPU work. */
-rmgui_replay_result_t rmgui__native_effects_preflight(rmgui__native_context_t *c)
+rmgui_native_result_t rmgui__native_effects_preflight(rmgui__native_context_t *c)
 { return effects_encode(c); }
 /* Encode validated fields in painter order into the fixed common writer. */
-rmgui_replay_result_t rmgui__native_effects_encode(rmgui__native_context_t *c)
+rmgui_native_result_t rmgui__native_effects_encode(rmgui__native_context_t *c)
 { return effects_encode(c); }
 
 /* Create all field program resources outside passes; release cleans partial failure. */
-rmgui_replay_result_t rmgui__native_effects_program_create(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_effects_program_create(rmgui_native_t *g)
 {
     void **state=rmgui__native_effect_state(g,0);
     effects_program_t *p=calloc(1,sizeof *p);
-    if (!p) return RMGUI_REPLAY_BACKEND;
+    if (!p) return RMGUI_NATIVE_BACKEND;
     *state=p;
     const sg_shader_desc *reflection=rmgui_native410_effects_shader_desc(sg_query_backend());
-    if (!reflection) return RMGUI_REPLAY_BACKEND;
+    if (!reflection) return RMGUI_NATIVE_BACKEND;
     sg_shader_desc shader=*reflection;
     if (sg_query_backend()==SG_BACKEND_GLCORE) {
         shader.vertex_func.source=(const char *)rmgui_native410_native_effects_vs_source_glsl330;
@@ -315,12 +315,12 @@ rmgui_replay_result_t rmgui__native_effects_program_create(rmgui_native_t *g)
                 .dst_factor_alpha=blend==RMGUI_NATIVE_BLEND_ADD ? SG_BLENDFACTOR_ONE : SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA}},
             .label="rmgui-native-effects"};
         p->pipelines[blend]=sg_make_pipeline(&desc);
-        if (sg_query_pipeline_state(p->pipelines[blend])!=SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+        if (sg_query_pipeline_state(p->pipelines[blend])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
     return sg_query_shader_state(p->shader)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(p->corners)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(p->nearest)==SG_RESOURCESTATE_VALID &&
-        sg_query_sampler_state(p->linear)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        sg_query_sampler_state(p->linear)==SG_RESOURCESTATE_VALID ? RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
 /* Destroy only this module's create-time resources; NULL substate is harmless. */
@@ -338,10 +338,10 @@ void rmgui__native_effects_program_release(rmgui_native_t *g)
 }
 
 /* No parameter upload: all effects metadata fits the common instance attributes. */
-rmgui_replay_result_t rmgui__native_effects_program_upload(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_effects_program_upload(rmgui_native_t *g)
 {
     g->pending_stats.gpu_bytes[7]+=12*sizeof(float);
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 /* Submit a scheduled effects run; source and mask never sample the attachment. */

@@ -1,6 +1,4 @@
-#define main rmgui_exact_text_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_frame.h"
 #include "native_fixtures.c"
 
@@ -17,7 +15,7 @@ static int text_width=TW,text_height=TH,text_translucent;
 
 static void text_guard(int on)
 {
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=on;
 #else
     (void)on;
@@ -39,7 +37,7 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
             .usage={.staging_buffer=true,.write_transient=true,.copy_src=true}});
     text_guard(1);
     CHECK(rmgui_native_prepare(native,&text_record.stream,&(rmgui_native_prepare_desc_t){
-        .width=text_width,.height=text_height,.transparent_initial=1})==RMGUI_REPLAY_OK);
+        .width=text_width,.height=text_height,.transparent_initial=1})==RMGUI_NATIVE_OK);
     if (fault || dx || dy) {
         rmgui__native_instance_t *first=NULL,*second=NULL;
         for (size_t i=0;i<native->writer.instance_count;++i) {
@@ -63,7 +61,7 @@ static void text_render(rmgui_native_t *native, int fault, float dx, float dy)
     }
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     text_guard(0);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,text_width,text_height,GL_RGBA,GL_UNSIGNED_BYTE,text_raw);
@@ -213,7 +211,7 @@ static void text_transactions(const rmgui_native_desc_t *large)
     rmgui_native_desc_t desc=*large;
     desc.storage.glyphs=1; desc.storage.atlas_width=desc.storage.atlas_height=32;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     const int sequence[]={0,0,1,1,0,1,0};
     for (size_t i=0;i<sizeof sequence/sizeof sequence[0];++i) {
         text_pair(sequence[i],(uint64_t)(101+sequence[i]),0,(int)(i%2));
@@ -230,7 +228,7 @@ static void text_transactions(const rmgui_native_desc_t *large)
     text_pair(1,102,0,0);
     size_t draws=traced_draws;
     CHECK(rmgui_native_prepare(native,&text_record.stream,&(rmgui_native_prepare_desc_t){
-        .width=W,.height=H})==RMGUI_REPLAY_OK);
+        .width=W,.height=H})==RMGUI_NATIVE_OK);
     CHECK(rmgui__gpu_store_stats(native->store).glyph_upload_bytes==12*13);
     rmgui_native_cancel(native);
     CHECK(traced_draws==draws && !memcmp(&resident,&native->store->resident_glyphs[0],sizeof resident));
@@ -287,7 +285,7 @@ int main(void)
         .resource_width=256,.resource_height=256},.vertices=1024,.indices=2048,
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     text_dense_matrix(native); text_transactions(&desc); text_fractional(native);
     rmgui_native_release(native);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);

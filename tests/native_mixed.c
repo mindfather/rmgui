@@ -1,6 +1,4 @@
-#define main rmgui_exact_mixed_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_internal.h"
 #include "native_fixtures.c"
 
@@ -211,21 +209,21 @@ static void mixed_render(rmgui_native_t *native,uint8_t *pixels)
     size_t draws=traced_draws,pass_count=traced_passes;
     rmgui_native_stats_t before=rmgui_native_stats(native);
     int retained=native->plan_instances_valid;
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=1;
 #endif
-    rmgui_replay_result_t prepared=rmgui_native_prepare(native,&mixed_record.stream,
+    rmgui_native_result_t prepared=rmgui_native_prepare(native,&mixed_record.stream,
         &(rmgui_native_prepare_desc_t){.width=mixed_width,.height=mixed_height,.transparent_initial=1});
-    if (prepared!=RMGUI_REPLAY_OK) {
-        rmgui_replay_status_t status=rmgui_native_status(native);
+    if (prepared!=RMGUI_NATIVE_OK) {
+        rmgui_native_status_t status=rmgui_native_status(native);
         fprintf(stderr,"native-mixed prepare=%d opcode=%u command=%zu capacity=%d\n",
             prepared,status.opcode,status.command_index,status.capacity);
     }
-    CHECK(prepared==RMGUI_REPLAY_OK);
+    CHECK(prepared==RMGUI_NATIVE_OK);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
-#ifdef REPLAY_WRAP_ALLOC
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=0;
 #endif
     glPixelStorei(GL_PACK_ALIGNMENT,1);
@@ -294,7 +292,7 @@ int main(void)
         .resource_width=512,.resource_height=512},.vertices=1024,.indices=2048,
         .parameters=256,.runs=64,.passes=8,.dependencies=8};
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     for (mixed_scale=1;mixed_scale<=2;++mixed_scale) {
         mixed_width=MW*mixed_scale; mixed_height=MH*mixed_scale;
         mixed_style=(rmgui_style_resolved_t){.skin=&mixed_binding,.scale_percent=100*mixed_scale};

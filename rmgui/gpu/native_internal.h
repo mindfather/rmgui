@@ -121,7 +121,7 @@ typedef struct {
     rmgui__gpu_slot_id target;
     int width, height;
 } rmgui__native_context_t;
-typedef rmgui_replay_result_t (*rmgui__native_command_fn)(rmgui__native_context_t *);
+typedef rmgui_native_result_t (*rmgui__native_command_fn)(rmgui__native_context_t *);
 typedef struct {
     const char *name;
     rmgui__native_command_fn preflight, encode;
@@ -130,8 +130,8 @@ typedef struct {
  * Each preflight declares its actual bounded capability before GPU work. */
 extern const rmgui__native_op_hooks_t rmgui__native_op_table[RMGUI_NATIVE_OPCODE_CAPACITY];
 #define RMGUI_NATIVE_DECLARE_FAMILY(name) \
-    rmgui_replay_result_t rmgui__native_##name##_preflight(rmgui__native_context_t *); \
-    rmgui_replay_result_t rmgui__native_##name##_encode(rmgui__native_context_t *)
+    rmgui_native_result_t rmgui__native_##name##_preflight(rmgui__native_context_t *); \
+    rmgui_native_result_t rmgui__native_##name##_encode(rmgui__native_context_t *)
 RMGUI_NATIVE_DECLARE_FAMILY(solid);
 RMGUI_NATIVE_DECLARE_FAMILY(text);
 RMGUI_NATIVE_DECLARE_FAMILY(image);
@@ -141,33 +141,33 @@ RMGUI_NATIVE_DECLARE_FAMILY(effects);
 RMGUI_NATIVE_DECLARE_FAMILY(layer);
 RMGUI_NATIVE_DECLARE_FAMILY(blur);
 #undef RMGUI_NATIVE_DECLARE_FAMILY
-rmgui_replay_result_t rmgui__native_write_instances(rmgui__native_writer_t *,
+rmgui_native_result_t rmgui__native_write_instances(rmgui__native_writer_t *,
     size_t count, rmgui__native_instance_t **out);
-rmgui_replay_result_t rmgui__native_write_vertices(rmgui__native_writer_t *,
+rmgui_native_result_t rmgui__native_write_vertices(rmgui__native_writer_t *,
     size_t count, rmgui__native_vertex_t **out);
-rmgui_replay_result_t rmgui__native_write_indices(rmgui__native_writer_t *,
+rmgui_native_result_t rmgui__native_write_indices(rmgui__native_writer_t *,
     size_t count, uint32_t **out);
-rmgui_replay_result_t rmgui__native_write_parameters(rmgui__native_writer_t *,
+rmgui_native_result_t rmgui__native_write_parameters(rmgui__native_writer_t *,
     size_t count, float (**out)[4]);
-rmgui_replay_result_t rmgui__native_write_run(rmgui__native_writer_t *,
+rmgui_native_result_t rmgui__native_write_run(rmgui__native_writer_t *,
     const rmgui__native_run_t *run);
-rmgui_replay_result_t rmgui__native_write_pass(rmgui__native_writer_t *,
+rmgui_native_result_t rmgui__native_write_pass(rmgui__native_writer_t *,
     const rmgui__native_pass_t *pass);
-rmgui_replay_result_t rmgui__native_enqueue_dependency(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_enqueue_dependency(rmgui__native_context_t *,
     const rmgui__native_dependency_t *dependency);
 /* B owns frame/batch/backend definitions. Create/release outside passes;
  * frame preflight/encode are CPU-only; prepare submits the scheduled dependency
  * passes and uploads; consume is infallible after the core revalidation guard. */
-rmgui_replay_result_t rmgui__native_backend_create(rmgui_native_t *);
+rmgui_native_result_t rmgui__native_backend_create(rmgui_native_t *);
 void rmgui__native_backend_release(rmgui_native_t *);
-rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *);
+rmgui_native_result_t rmgui__native_frame_prepare(rmgui_native_t *);
 void rmgui__native_frame_consume(rmgui_native_t *);
-rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *);
+rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *);
 void rmgui__native_field_program_release(rmgui_native_t *);
-rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *);
+rmgui_native_result_t rmgui__native_field_program_upload(rmgui_native_t *);
 void rmgui__native_field_frame_begin(rmgui_native_t *);
 void rmgui__native_field_program_draw(rmgui_native_t *, const rmgui__native_pass_t *, const rmgui__native_run_t *);
-rmgui_replay_result_t rmgui__native_geometry_program_create(rmgui_native_t *);
+rmgui_native_result_t rmgui__native_geometry_program_create(rmgui_native_t *);
 void rmgui__native_geometry_program_release(rmgui_native_t *);
 void rmgui__native_geometry_program_draw(rmgui_native_t *, const rmgui__native_run_t *, const rmgui__native_pass_t *);
 typedef struct {
@@ -195,7 +195,7 @@ struct rmgui_native {
     rmgui_draw_stream_t *stream;
     rmgui_rect_t damage;
     rmgui_native_stats_t stats, pending_stats;
-    rmgui_replay_status_t status;
+    rmgui_native_status_t status;
     rmgui__native_stream_guard_t *stream_guards;
     size_t stream_guard_count;
     rmgui__native_plan_key_t plan_key;

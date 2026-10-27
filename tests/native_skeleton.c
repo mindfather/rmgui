@@ -1,7 +1,4 @@
-/* Reuse the exact oracle's input builders/context, never its expected values. */
-#define main rmgui_exact_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_internal.h"
 #include "native_image.h"
 
@@ -91,7 +88,7 @@ static void skeleton_fixture(unsigned op)
 
 static void guard(int on)
 {
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=on;
 #else
     (void)on;
@@ -113,10 +110,10 @@ static void capability_matrix(rmgui_native_t *native)
         rmgui_native_stats_t before=rmgui_native_stats(native);
         if (op==RMGUI_CMD_CAPTURE) {
             guard(1);
-            CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
+            CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
             guard(0);
-            rmgui_replay_status_t status=rmgui_native_status(native);
-            CHECK(status.result==RMGUI_REPLAY_REFUSED && status.opcode==op && status.command_index==0);
+            rmgui_native_status_t status=rmgui_native_status(native);
+            CHECK(status.result==RMGUI_NATIVE_REFUSED && status.opcode==op && status.command_index==0);
             CHECK(native_record.stream.phase==2 && !native->ready && !native->stream);
             CHECK(traced_draws==draws && traced_passes==passes_before && traced_upload_copies==copies);
             rmgui_native_stats_t after=rmgui_native_stats(native);
@@ -128,9 +125,9 @@ static void capability_matrix(rmgui_native_t *native)
             result("native-cpu-capture-explicitly-refuses-before-GPU-work",1);
         }
         guard(1);
-        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
         guard(0);
-        CHECK(rmgui_native_status(native).result==RMGUI_REPLAY_OK);
+        CHECK(rmgui_native_status(native).result==RMGUI_NATIVE_OK);
         int direct=op<=RMGUI_CMD_LINE || op==RMGUI_CMD_VGRAD || op==RMGUI_CMD_GLYPH ||
             (op>=RMGUI_CMD_AA_DISC && op<=RMGUI_CMD_AA_POLYGON) ||
             (op>=RMGUI_CMD_BLIT && op<=RMGUI_CMD_BLIT_STRETCH) ||
@@ -166,7 +163,7 @@ static void capability_matrix(rmgui_native_t *native)
     size_t draws=traced_draws, passes_before=traced_passes, copies=traced_upload_copies;
     rmgui_native_stats_t before=rmgui_native_stats(native);
     guard(1);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
     guard(0);
     CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_RECT &&
         rmgui_native_status(native).command_index==0);
@@ -187,32 +184,32 @@ static void writer_boundaries(rmgui_native_t *native)
     uint32_t *indices=NULL;
     float (*parameters)[4]=NULL;
     w.counting=1;
-    CHECK(rmgui__native_write_instances(&w,w.instance_capacity,&instances)==RMGUI_REPLAY_OK && !instances);
-    CHECK(rmgui__native_write_instances(&w,1,&instances)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    CHECK(rmgui__native_write_instances(&w,w.instance_capacity,&instances)==RMGUI_NATIVE_OK && !instances);
+    CHECK(rmgui__native_write_instances(&w,1,&instances)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
     CHECK(w.instance_count==w.instance_capacity);
-    CHECK(rmgui__native_write_vertices(&w,w.vertex_capacity,&vertices)==RMGUI_REPLAY_OK && !vertices);
-    CHECK(rmgui__native_write_vertices(&w,SIZE_MAX,&vertices)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    CHECK(rmgui__native_write_vertices(&w,w.vertex_capacity,&vertices)==RMGUI_NATIVE_OK && !vertices);
+    CHECK(rmgui__native_write_vertices(&w,SIZE_MAX,&vertices)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
     CHECK(w.vertex_count==w.vertex_capacity);
-    CHECK(rmgui__native_write_indices(&w,w.index_capacity,&indices)==RMGUI_REPLAY_OK && !indices);
-    CHECK(rmgui__native_write_indices(&w,1,&indices)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
-    CHECK(rmgui__native_write_parameters(&w,w.parameter_capacity,&parameters)==RMGUI_REPLAY_OK && !parameters);
-    CHECK(rmgui__native_write_parameters(&w,1,&parameters)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    CHECK(rmgui__native_write_indices(&w,w.index_capacity,&indices)==RMGUI_NATIVE_OK && !indices);
+    CHECK(rmgui__native_write_indices(&w,1,&indices)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
+    CHECK(rmgui__native_write_parameters(&w,w.parameter_capacity,&parameters)==RMGUI_NATIVE_OK && !parameters);
+    CHECK(rmgui__native_write_parameters(&w,1,&parameters)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
     rmgui__native_run_t run={0};
     rmgui__native_pass_t pass={0};
-    for (size_t i=0;i<w.run_capacity;++i) CHECK(rmgui__native_write_run(&w,&run)==RMGUI_REPLAY_OK);
-    CHECK(rmgui__native_write_run(&w,&run)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
-    for (size_t i=0;i<w.pass_capacity;++i) CHECK(rmgui__native_write_pass(&w,&pass)==RMGUI_REPLAY_OK);
-    CHECK(rmgui__native_write_pass(&w,&pass)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    for (size_t i=0;i<w.run_capacity;++i) CHECK(rmgui__native_write_run(&w,&run)==RMGUI_NATIVE_OK);
+    CHECK(rmgui__native_write_run(&w,&run)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
+    for (size_t i=0;i<w.pass_capacity;++i) CHECK(rmgui__native_write_pass(&w,&pass)==RMGUI_NATIVE_OK);
+    CHECK(rmgui__native_write_pass(&w,&pass)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
     rmgui__native_context_t context={.native=native,.writer=&w,.scope=1,.epoch=3};
     rmgui__native_dependency_t dependency={.kind=RMGUI_NATIVE_DEP_SOURCE,
         .pass=RMGUI_NATIVE_PASS_COPY,.source=2,.destination=3,.scope=1,.source_epoch=2};
     for (size_t i=0;i<w.dependency_capacity;++i)
-        CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_REPLAY_OK);
-    CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+        CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_NATIVE_OK);
+    CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
     dependency.destination=dependency.source;
-    CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_REPLAY_INVALID);
+    CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_NATIVE_INVALID);
     dependency.destination=3; dependency.scope=0;
-    CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_REPLAY_INVALID);
+    CHECK(rmgui__native_enqueue_dependency(&context,&dependency)==RMGUI_NATIVE_INVALID);
     result("native-writer-exact-capacity-overflow-and-feedback",1);
 }
 
@@ -223,11 +220,11 @@ static void empty_lifecycle(rmgui_native_t *native)
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     size_t draws=traced_draws;
     guard(1);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_STATE);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_STATE);
     begin_output();
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_STATE);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_STATE);
     sg_end_pass();
     guard(0);
     CHECK(native_record.stream.phase==2 && traced_draws==draws);
@@ -236,16 +233,16 @@ static void empty_lifecycle(rmgui_native_t *native)
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     guard(1);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
     rmgui_native_cancel(native);
     guard(0);
     CHECK(native_record.stream.phase==2 && rmgui_native_stats(native).submissions==1);
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
     sg_commit();
     begin_output();
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_STATE);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_STATE);
     sg_end_pass();
     rmgui_native_cancel(native);
     CHECK(native_record.stream.phase==2 && rmgui_native_stats(native).submissions==1);
@@ -259,34 +256,34 @@ static void malformed_inputs(rmgui_native_t *native)
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     native_record.stream.command_count=COMMANDS+1;
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_INVALID);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_INVALID);
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     frame.width=W+1;
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_INVALID);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_INVALID);
     frame.width=W;
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     rmgui_native_external_t external={.representation=(rmgui_native_alpha_t)99};
     frame.external_resources=&external; frame.external_resource_count=1;
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_INVALID);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_INVALID);
     frame.external_resources=NULL; frame.external_resource_count=0;
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     const rmgui_fb_t *gpu_only=&capture_fb;
     frame.gpu_only_captures=&gpu_only; frame.gpu_only_capture_count=1;
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_INVALID);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_INVALID);
     frame.gpu_only_captures=NULL; frame.gpu_only_capture_count=0;
     fixture(&native_record,&native_child,RMGUI_CMD_REPLACE,0);
     rmgui_draw_command_t command=native_record.commands[0];
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
     native_record.commands[0]=command;
     native_record.stream.command_count=1;
     size_t draws=traced_draws;
     begin_output();
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_CHANGED);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_CHANGED);
     sg_end_pass();
     CHECK(traced_draws==draws);
     rmgui_native_cancel(native);
@@ -299,7 +296,7 @@ static void mutation_span(rmgui_native_t *native, void *bytes, size_t count)
     unsigned char *p=bytes;
     for (size_t i=0;i<count;++i) for (unsigned bit=0;bit<8;++bit) {
         p[i]^=(unsigned char)(1u<<bit);
-        CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_CHANGED);
+        CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_CHANGED);
         p[i]^=(unsigned char)(1u<<bit);
     }
 }
@@ -312,7 +309,7 @@ static void sealed_guards(rmgui_native_t *native)
     CHECK(rmgui_target_payload(&target,payload,sizeof payload,1)!=SIZE_MAX);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     rmgui_native_prepare_desc_t frame={.width=W,.height=H};
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
     size_t draws=traced_draws;
     begin_output();
     guard(1);
@@ -322,10 +319,10 @@ static void sealed_guards(rmgui_native_t *native)
     mutation_span(native,native_record.resources,native_record.stream.resource_count*sizeof *native_record.resources);
     mutation_span(native,source_pixels,sizeof source_pixels);
     ++source.width;
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_CHANGED);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_CHANGED);
     --source.width;
     CHECK(traced_draws==draws);
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     guard(0);
     sg_end_pass(); sg_commit();
     result("native-sealed-header-command-payload-resource-and-borrowed-bit-flips",1);
@@ -355,10 +352,10 @@ static int plan_frame(rmgui_native_t *native, unsigned component, int variant)
         .damage=component==PLAN_WIDTH || component==PLAN_HEIGHT ||
             (variant && component==PLAN_DAMAGE) ? &damage : NULL,
         .transparent_initial=variant && component==PLAN_TRANSPARENT};
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
     int reused=native->plan_reused;
     begin_output();
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     sg_end_pass(); sg_commit();
     return reused;
 }
@@ -387,11 +384,11 @@ static void plan_keys(rmgui_native_t *native)
         native_record.commands[0].rect.x+=(int)(frame&1u);
         CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
         rmgui_native_prepare_desc_t desc={.width=W,.height=H};
-        CHECK(rmgui_native_prepare(native,&native_record.stream,&desc)==RMGUI_REPLAY_OK);
+        CHECK(rmgui_native_prepare(native,&native_record.stream,&desc)==RMGUI_NATIVE_OK);
         if (frame) CHECK(!native->plan_reused);
         CHECK(native->writer.instances[0].rect[0]==native_record.commands[0].rect.x);
         begin_output();
-        CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+        CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
         sg_end_pass(); sg_commit();
     }
     result("native-plan-key-domains-and-unchanged-plan-reuse",1);
@@ -411,47 +408,11 @@ static void parameter_upload_keys(rmgui_native_t *native)
         native->writer.parameters[0][0]=frame<2 ? 13.0f : 29.0f;
         memset(&native->pending_stats,0,sizeof native->pending_stats);
         CHECK((field ? rmgui__native_field_program_upload(native) :
-            rmgui__native_paint_program_upload(native))==RMGUI_REPLAY_OK);
+            rmgui__native_paint_program_upload(native))==RMGUI_NATIVE_OK);
         CHECK((native->pending_stats.staging_upload_bytes!=0)==(frame!=1 && frame!=4));
         sg_commit();
     }
     result("native-paint-and-field-parameter-byte-and-length-keys",1);
-}
-
-static void independent_stores(rmgui_native_t *native)
-{
-    rmgui_replay_prepare_desc_t frame={.width=W,.height=H};
-    fixture(&gpu_record,&gpu_child,RMGUI_CMD_BLIT,0);
-    CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
-    CHECK(rmgui_replay_prepare(replay,&gpu_record.stream,&frame)==RMGUI_REPLAY_OK);
-    CHECK(replay->store!=native->store);
-    fixture(&native_record,&native_child,RMGUI_CMD_BLIT,0);
-    CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
-    rmgui__gpu_store_begin(native->store);
-    rmgui__gpu_slot_id native_slot=RMGUI_GPU_SLOT_INVALID;
-    guard(1);
-    CHECK(rmgui__gpu_store_bind(native->store,&native_record.stream,&native_record.resources[0],
-        &native_slot)==RMGUI_REPLAY_OK);
-    rmgui__gpu_store_view_t native_view, replay_view;
-    CHECK(rmgui__gpu_store_view(native->store,native_slot,&native_view));
-    CHECK(rmgui__gpu_store_view(replay->store,replay->resource_map[0],&replay_view));
-    CHECK(native_view.image.id!=replay_view.image.id);
-    CHECK(native_view.view.id!=replay_view.view.id);
-    CHECK(native_view.width==replay_view.width && native_view.height==replay_view.height);
-    rmgui__gpu_store_cancel(native->store);
-    CHECK(rmgui__gpu_store_view(replay->store,replay->resource_map[0],&replay_view));
-    guard(0);
-    CHECK(consume_output(replay)==RMGUI_REPLAY_OK);
-    CHECK(rmgui_replay_stats(replay).resident_misses==1);
-    rmgui_target_discard(&native_record.stream);
-    fixture(&gpu_record,&gpu_child,RMGUI_CMD_BLIT,0);
-    CHECK(rmgui_target_finish(&gpu_record.stream)==RMGUI_TARGET_OK);
-    guard(1);
-    CHECK(rmgui_replay_prepare(replay,&gpu_record.stream,&frame)==RMGUI_REPLAY_OK);
-    guard(0);
-    CHECK(consume_output(replay)==RMGUI_REPLAY_OK);
-    CHECK(rmgui_replay_stats(replay).resident_hits==1 && rmgui_replay_stats(replay).resident_misses==0);
-    result("native-replay-share-store-code-not-residency-or-cancel-state",1);
 }
 
 static void resource_capacity_and_release(const rmgui_native_desc_t *desc)
@@ -459,22 +420,22 @@ static void resource_capacity_and_release(const rmgui_native_desc_t *desc)
     rmgui_native_desc_t small=*desc;
     small.storage.resources=1;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&small)==RMGUI_NATIVE_OK);
     rmgui_native_t *original=native;
     small.vertices=0;
-    CHECK(rmgui_native_create(&native,&small)==RMGUI_REPLAY_ARGS && native==original);
+    CHECK(rmgui_native_create(&native,&small)==RMGUI_NATIVE_ARGS && native==original);
     fixture(&native_record,&native_child,RMGUI_CMD_GLYPH,0);
     CHECK(native_record.stream.resource_count==2);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
     rmgui_native_prepare_desc_t frame={.width=W,.height=H};
     guard(1);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
     guard(0);
-    CHECK(rmgui_native_status(native).capacity==RMGUI_REPLAY_CAPACITY_RESOURCES);
+    CHECK(rmgui_native_status(native).capacity==RMGUI_NATIVE_CAPACITY_RESOURCES);
     CHECK(native_record.stream.phase==2);
     (void)reset(&native_record,W,H);
     CHECK(rmgui_target_finish(&native_record.stream)==RMGUI_TARGET_OK);
-    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&native_record.stream,&frame)==RMGUI_NATIVE_OK);
     rmgui_native_release(native);
     CHECK(native_record.stream.phase==2);
     result("native-capacity-failure-preserves-output-pointer-and-release-releases-input",1);
@@ -490,25 +451,24 @@ int main(void)
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
         .apply_pipeline=trace_pipeline,.begin_pass=trace_pass,.copy_buffer_to_image=trace_upload_copy});
-    output_image=sg_make_image(&(sg_image_desc){.width=W,.height=H,
+    sg_image output_image=sg_make_image(&(sg_image_desc){.width=W,.height=H,
         .pixel_format=SG_PIXELFORMAT_RGBA8,.sample_count=1,.usage.color_attachment=true});
     output_attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=output_image});
     CHECK(sg_query_view_state(output_attachment)==SG_RESOURCESTATE_VALID);
-    rmgui_replay_desc_t storage={.instances=8192,.resources=64,.upload_bytes=1024*1024,
+    rmgui_native_storage_desc_t storage={.instances=8192,.resources=64,.upload_bytes=1024*1024,
         .atlas_width=128,.atlas_height=128,.glyphs=16,.resource_width=128,.resource_height=128};
     rmgui_native_desc_t desc={.storage=storage,.vertices=1024,.indices=2048,
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
     rmgui_native_desc_t invalid=desc;
     invalid.indices=0;
-    CHECK(rmgui_native_create(&native,&invalid)==RMGUI_REPLAY_ARGS && !native);
+    CHECK(rmgui_native_create(&native,&invalid)==RMGUI_NATIVE_ARGS && !native);
     invalid=desc; invalid.parameters=SIZE_MAX;
-    CHECK(rmgui_native_create(&native,&invalid)==RMGUI_REPLAY_ARGS && !native);
+    CHECK(rmgui_native_create(&native,&invalid)==RMGUI_NATIVE_ARGS && !native);
     invalid=desc; invalid.storage.glyphs=0;
-    CHECK(rmgui_native_create(&native,&invalid)==RMGUI_REPLAY_ARGS && !native);
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK && native);
-    CHECK(rmgui_replay_create(&replay,&storage)==RMGUI_REPLAY_OK);
-    CHECK(rmgui_native_status(native).result==RMGUI_REPLAY_ARGS);
+    CHECK(rmgui_native_create(&native,&invalid)==RMGUI_NATIVE_ARGS && !native);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK && native);
+    CHECK(rmgui_native_status(native).result==RMGUI_NATIVE_ARGS);
     CHECK(rmgui_native_status(NULL).command_index==SIZE_MAX);
     CHECK(rmgui_native_stats(NULL).submissions==0);
     resource_capacity_and_release(&desc);
@@ -518,11 +478,9 @@ int main(void)
     malformed_inputs(native);
     sealed_guards(native);
     plan_keys(native);
-    independent_stores(native);
     parameter_upload_keys(native);
     rmgui_native_release(native);
     rmgui_native_release(NULL);
-    rmgui_replay_release(replay);
     sg_destroy_view(output_attachment); sg_destroy_image(output_image);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     sg_shutdown(); context_close();

@@ -68,15 +68,7 @@ RMGUI_SRCS += rmgui/core/blur.c rmgui/gpu/target_native_effects.c
 
 RMGUI_SRCS += rmgui/gpu/gpu_sokol.c
 RMGUI_SRCS += rmgui/gpu/gpu_mesh.c
-RMGUI_SRCS += rmgui/gpu/gpu_replay.c \
-              rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c \
-              rmgui/gpu/gpu_replay_backend.c rmgui/gpu/gpu_replay_encode.c \
-              rmgui/gpu/gpu_replay_registry.c
-RMGUI_SRCS += rmgui/gpu/gpu_replay_fx_destread.c \
-              rmgui/gpu/gpu_replay_fx_destread_hooks.c
-RMGUI_SRCS += rmgui/gpu/gpu_replay_fx_gradient.c \
-              rmgui/gpu/gpu_replay_fx_rounded.c rmgui/gpu/gpu_replay_fx_layer_shadow.c
-RMGUI_SRCS += rmgui/gpu/gpu_replay_fx_backdrop.c
+RMGUI_SRCS += rmgui/gpu/native_resources.c rmgui/gpu/native_atlas.c
 RMGUI_SRCS += rmgui/gpu/gpu_cloud_orb.c
 RMGUI_SRCS += rmgui/gpu/draw_target.c rmgui/gpu/draw_target_primitives.c \
               rmgui/gpu/draw_target_replay.c rmgui/gpu/target_composite.c \
@@ -86,7 +78,7 @@ RMGUI_SRCS += rmgui/gpu/draw_target.c rmgui/gpu/draw_target_primitives.c \
 RMGUI_SRCS += rmgui/mesh/mesh_load.c rmgui/mesh/mesh_scene.c \
               rmgui/mesh/mesh_paint.c
 
-# Native API inclusion is independent of the renderer-neutral replay store.
+# Native API inclusion is independently configurable.
 export RMGUI_NATIVE_GPU ?= 1
 ifneq ($(RMGUI_NATIVE_GPU),0)
 ifneq ($(RMGUI_NATIVE_GPU),1)
@@ -136,7 +128,6 @@ RMGUI_PUBLIC_HEADERS = \
 
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_sokol.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_mesh.h
-RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_replay.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/native_gpu.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/gpu_cloud_orb.h
 RMGUI_PUBLIC_HEADERS += rmgui/gpu/draw_target.h rmgui/gpu/target_font.h \
@@ -162,20 +153,6 @@ RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_sokol_glsl430_300es.h \
                          rmgui/gpu/gpu_sokol_glsl410_300es.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_mesh_glsl430_300es.h \
                          rmgui/gpu/gpu_mesh_glsl410_300es.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_internal.h \
-                         rmgui/gpu/gpu_replay_glsl430_300es.h \
-                         rmgui/gpu/gpu_replay_glsl410_300es.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_fx_destread.h \
-                         rmgui/gpu/gpu_replay_fx_destread_shader.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_fx_gradient_glsl430_300es.h \
-                         rmgui/gpu/gpu_replay_fx_gradient_glsl410_300es.h \
-                         rmgui/gpu/gpu_replay_fx_rounded_glsl430_300es.h \
-                         rmgui/gpu/gpu_replay_fx_rounded_glsl410_300es.h \
-                         rmgui/gpu/gpu_replay_fx_layer_shadow_glsl430_300es.h \
-                         rmgui/gpu/gpu_replay_fx_layer_shadow_glsl410_300es.h
-RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_replay_fx_backdrop.h \
-                         rmgui/gpu/gpu_replay_fx_backdrop_glsl430_300es.h \
-                         rmgui/gpu/gpu_replay_fx_backdrop_glsl410_300es.h
 RMGUI_PRIVATE_HEADERS += rmgui/gpu/gpu_cloud_orb_glsl430_300es.h \
                          rmgui/gpu/gpu_cloud_orb_glsl410_300es.h
 RMGUI_PRIVATE_HEADERS += rmgui/mesh/mesh_render.h

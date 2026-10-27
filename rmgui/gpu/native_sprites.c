@@ -21,7 +21,7 @@ static void borders(int extent, int near, int far, int scale, float *a, float *b
     *a=(float)n; *b=(float)f;
 }
 
-rmgui_replay_result_t rmgui__native_sprites_parameters(rmgui__native_context_t *c,
+rmgui_native_result_t rmgui__native_sprites_parameters(rmgui__native_context_t *c,
     const rmgui_target_blit_args_t *a, float p[RMGUI_NATIVE_IMAGE_ROWS][4])
 {
     unsigned op=c->command->op;
@@ -31,16 +31,16 @@ rmgui_replay_result_t rmgui__native_sprites_parameters(rmgui__native_context_t *
     rmgui_target_nine_args_t nine={0};
     rmgui_target_tile_args_t tile={0};
     if (shaded) {
-        if (!payload(c->stream,a->extra,&shade,sizeof shade)) return RMGUI_REPLAY_INVALID;
+        if (!payload(c->stream,a->extra,&shade,sizeof shade)) return RMGUI_NATIVE_INVALID;
         nine=(rmgui_target_nine_args_t){shade.patch,shade.scale};
         tile=(rmgui_target_tile_args_t){shade.origin_x,shade.origin_y,shade.scale};
         color(p[7],shade.low); color(p[8],shade.middle); color(p[9],shade.high);
         p[6][3]=(float)shade.stops;
     } else if (tiled) {
-        if (!payload(c->stream,a->extra,&tile,sizeof tile)) return RMGUI_REPLAY_INVALID;
-    } else if (!payload(c->stream,a->extra,&nine,sizeof nine)) return RMGUI_REPLAY_INVALID;
+        if (!payload(c->stream,a->extra,&tile,sizeof tile)) return RMGUI_NATIVE_INVALID;
+    } else if (!payload(c->stream,a->extra,&nine,sizeof nine)) return RMGUI_NATIVE_INVALID;
     int scale=tiled ? tile.scale : nine.scale;
-    if (scale<1 || scale>400) return RMGUI_REPLAY_REFUSED;
+    if (scale<1 || scale>400) return RMGUI_NATIVE_REFUSED;
     p[0][0]=tiled ? 4.0f : 3.0f;
     p[6][0]=(float)scale;
     if (tiled) {
@@ -52,7 +52,7 @@ rmgui_replay_result_t rmgui__native_sprites_parameters(rmgui__native_context_t *
         rmgui_nine_insets_t in=nine.patch.insets;
         if (in.left<0 || in.right<0 || in.top<0 || in.bottom<0 ||
             (int64_t)in.left+in.right>a->src.w || (int64_t)in.top+in.bottom>a->src.h)
-            return RMGUI_REPLAY_REFUSED;
+            return RMGUI_NATIVE_REFUSED;
         p[3][0]=(float)in.left; p[3][1]=(float)in.top;
         p[3][2]=(float)in.right; p[3][3]=(float)in.bottom;
         borders(c->command->rect.w,in.left,in.right,scale,&p[4][0],&p[4][2]);
@@ -60,5 +60,5 @@ rmgui_replay_result_t rmgui__native_sprites_parameters(rmgui__native_context_t *
         p[6][1]=(float)((nine.patch.tile_edges ? 1 : 0)+(nine.patch.tile_center ? 2 : 0));
         p[6][2]=nine.patch.skip_center ? 1.0f : 0.0f;
     }
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }

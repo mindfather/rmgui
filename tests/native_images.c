@@ -1,6 +1,4 @@
-#define main rmgui_exact_image_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_image.h"
 #include "native_fixtures.c"
 
@@ -51,15 +49,15 @@ static void image_render(rmgui_native_t *native,int fault)
         .damage=f->variant==2 ? &damage : NULL,.transparent_initial=!f->opaque};
     frame.external_resources=image_external; frame.external_resource_count=image_external ? 1 : 0;
     size_t draws=traced_draws,passes_before=traced_passes;
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=1;
 #endif
-    rmgui_replay_result_t result=rmgui_native_prepare(native,&image_record.stream,&frame);
-    if (result!=RMGUI_REPLAY_OK) {
-        rmgui_replay_status_t status=rmgui_native_status(native);
+    rmgui_native_result_t result=rmgui_native_prepare(native,&image_record.stream,&frame);
+    if (result!=RMGUI_NATIVE_OK) {
+        rmgui_native_status_t status=rmgui_native_status(native);
         fprintf(stderr,"native image prepare result=%d op=%u command=%zu capacity=%d\n",result,status.opcode,status.command_index,status.capacity);
     }
-    CHECK(result==RMGUI_REPLAY_OK);
+    CHECK(result==RMGUI_NATIVE_OK);
     if (fault==NATIVE_WRONG_BLEND) for (size_t i=0;i<native->writer.run_count;++i)
         native->writer.runs[i].key.blend=RMGUI_NATIVE_BLEND_PREMULTIPLIED;
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
@@ -69,8 +67,8 @@ static void image_render(rmgui_native_t *native,int fault)
         sg_apply_scissor_rect(x,y,1,1,true);
         glClearColor(p[0]/255.0f,p[1]/255.0f,p[2]/255.0f,p[3]/255.0f); glClear(GL_COLOR_BUFFER_BIT);
     }
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
-#ifdef REPLAY_WRAP_ALLOC
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=0;
 #endif
     glPixelStorei(GL_PACK_ALIGNMENT,1);
@@ -314,11 +312,11 @@ static void image_multiple_filtered(rmgui_native_t *native)
 
 static void image_adjacent_sources(const rmgui_native_desc_t *base)
 {
-    rmgui_replay_pool_t pools[]={{32,32,2},{64,16,2}};
+    rmgui_native_pool_t pools[]={{32,32,2},{64,16,2}};
     rmgui_native_desc_t desc=*base;
     desc.storage.image_pools=pools; desc.storage.image_pool_count=2;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     uint8_t pixels[2][40*12*4];
     rmgui_fb_t sources[]={{18,18,pixels[0]},{40,12,pixels[1]}};
     const int origins[][2]={{3,4},{21,31}};
@@ -410,14 +408,14 @@ int main(void)
         .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,.begin_pass=trace_pass});
-    rmgui_replay_pool_t images[]={{32,32,4}},masks[]={{64,64,2}},surfaces[]={{128,128,2}};
+    rmgui_native_pool_t images[]={{32,32,4}},masks[]={{64,64,2}},surfaces[]={{128,128,2}};
     rmgui_native_desc_t desc={.storage={.instances=8192,.resources=64,.upload_bytes=1024*1024,
         .atlas_width=128,.atlas_height=128,.glyphs=16,.resource_width=128,.resource_height=128,
         .image_pools=images,.image_pool_count=1,.surface_pools=surfaces,.surface_pool_count=1},
         .vertices=1024,.indices=2048,.parameters=2048,.runs=128,.passes=32,.dependencies=32};
     desc.storage.mask_pools=masks; desc.storage.mask_pool_count=1;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     image_multiple_filtered(native);
     image_matrix(native); image_controls(native); image_skins(native); image_custom(native); image_child_composite(native);
     rmgui_native_release(native);

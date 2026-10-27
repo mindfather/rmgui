@@ -1,6 +1,4 @@
-#define main rmgui_effect_fields_exact_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_effects.h"
 #include "native_frame.h"
 #include "native_fixtures.c"
@@ -20,7 +18,7 @@ static void ef_pipeline(const sg_pipeline_desc *desc,sg_pipeline pipeline,void *
 
 static void ef_guard(int enabled)
 {
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=enabled;
 #else
     (void)enabled;
@@ -70,7 +68,7 @@ static void ef_render(rmgui_native_t *native,uint8_t *pixels,int standalone)
     rmgui_native_stats_t before=rmgui_native_stats(native);
     int retained=native->plan_instances_valid;
     ef_guard(1);
-    CHECK(rmgui_native_prepare(native,&ef_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&ef_record.stream,&frame)==RMGUI_NATIVE_OK);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0]={.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}});
     if (!standalone && ef_fixture.opaque) {
@@ -81,7 +79,7 @@ static void ef_render(rmgui_native_t *native,uint8_t *pixels,int standalone)
             glClear(GL_COLOR_BUFFER_BIT);
         }
     }
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     ef_guard(0);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,ef_readback);
@@ -238,18 +236,18 @@ static void ef_emboss_caps(rmgui_native_t *native)
     rmgui__native_writer_t writer={.instance_capacity=2,.counting=1};
     rmgui__native_context_t context={.native=native,.writer=&writer,.stream=&ef_record.stream,
         .command=&ef_record.commands[0],.resource_map=map,.width=64,.height=56};
-    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_OK);
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_NATIVE_OK);
     CHECK(writer.instance_count==2);
     ef_record.commands[0].rect.w=8388608;
     writer.instance_count=0;
-    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_REFUSED);
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_NATIVE_REFUSED);
     CHECK(writer.instance_count==0);
     ef_record.commands[0].rect.w=8388607;
     ef_record.resources[ef_record.commands[0].resource].width=257;
-    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_REFUSED);
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_NATIVE_REFUSED);
     CHECK(writer.instance_count==0);
     ef_record.resources[ef_record.commands[0].resource].width=256;
-    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_OK);
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_NATIVE_OK);
     CHECK(writer.instance_count==2);
     ef_record.resources[ef_record.commands[0].resource].width=32;
     rmgui_target_discard(&ef_record.stream);
@@ -275,10 +273,10 @@ static void ef_counts(rmgui_native_t *native)
     rmgui__native_writer_t writer={.instance_capacity=2,.counting=1};
     rmgui__native_context_t context={.native=native,.writer=&writer,.stream=&ef_record.stream,
         .command=&ef_record.commands[0],.width=64,.height=56};
-    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_OK);
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_NATIVE_OK);
     CHECK(writer.instance_count==2 && writer.parameter_count==0);
     writer.instance_count=0; writer.instance_capacity=1;
-    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_STORAGE_EXHAUSTED);
+    CHECK(rmgui__native_effects_preflight(&context)==RMGUI_NATIVE_STORAGE_EXHAUSTED);
     CHECK(writer.instance_count==1);
     rmgui_draw_command_t command=ef_record.commands[0];
     context.command=&command;
@@ -287,7 +285,7 @@ static void ef_counts(rmgui_native_t *native)
     for (unsigned i=0;i<4;++i) {
         command.op=ops[i]; command.flags=128;
         writer.instance_count=0;
-        CHECK(rmgui__native_effects_preflight(&context)==RMGUI_REPLAY_REFUSED);
+        CHECK(rmgui__native_effects_preflight(&context)==RMGUI_NATIVE_REFUSED);
         CHECK(writer.instance_count==0 && writer.parameter_count==0);
     }
     rmgui_target_discard(&ef_record.stream);
@@ -307,7 +305,7 @@ int main(void)
         .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
         .parameters=1024,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     ef_counts(native); ef_matrix(native); ef_shaped_tiles(native);
     ef_emboss_boundaries(native); ef_emboss_caps(native);
     rmgui_native_release(native);

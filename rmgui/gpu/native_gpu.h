@@ -1,7 +1,89 @@
 #ifndef RMGUI_NATIVE_GPU_H
 #define RMGUI_NATIVE_GPU_H
-#include "gpu_replay.h"
+#include "draw_target.h"
+#ifndef SOKOL_GFX_INCLUDED
+#include <sokol_gfx.h>
+#endif
 
+/* Failures submit no consuming draws; prepare validates the complete stream
+ * before uploads or offscreen passes. REFUSED identifies an unsupported op. */
+typedef enum {
+    RMGUI_NATIVE_OK, RMGUI_NATIVE_ARGS, RMGUI_NATIVE_STATE,
+    RMGUI_NATIVE_STORAGE_EXHAUSTED, RMGUI_NATIVE_INVALID, RMGUI_NATIVE_CHANGED,
+    RMGUI_NATIVE_REFUSED, RMGUI_NATIVE_BACKEND, RMGUI_NATIVE_ATLAS_FULL,
+    RMGUI_NATIVE_GLYPH_TOO_LARGE
+} rmgui_native_result_t;
+/* Fixed storage that prevented prepare from completing; NONE for other errors. */
+typedef enum {
+    RMGUI_NATIVE_CAPACITY_NONE, RMGUI_NATIVE_CAPACITY_INSTANCES,
+    RMGUI_NATIVE_CAPACITY_RESOURCES, RMGUI_NATIVE_CAPACITY_UPLOAD,
+    RMGUI_NATIVE_CAPACITY_IMAGES, RMGUI_NATIVE_CAPACITY_ATLAS,
+    RMGUI_NATIVE_CAPACITY_STAGING
+} rmgui_native_capacity_t;
+/* Last prepare result and used attempt counters, retained through cancel/consume
+ * until the next prepare. opcode/command_index identify a stream-local command,
+ * including child streams, or RMGUI_CMD_COUNT/SIZE_MAX when none is associated.
+ * Resource failures identify the first command using that resource when known.
+ * images excludes the white texture and atlas; upload_bytes counts used texture
+ * upload staging, not instance/polygon uploads or committed frame statistics. */
+typedef struct {
+    rmgui_native_result_t result;
+    rmgui_native_capacity_t capacity;
+    unsigned opcode;
+    size_t command_index;
+    size_t instances, resources, images, upload_bytes;
+} rmgui_native_status_t;
+/* Host readback runs outside passes after GPU capture. region uses top-left
+ * image coordinates, pixels is renderer-owned writable RGBA8 staging with stride
+ * bytes per row, not the caller's capture framebuffer.
+ * Return OK only after pixels are complete; this callback may synchronize the
+ * GPU and stall. It must not commit, allocate renderer storage or retain pointers. */
+typedef rmgui_native_result_t (*rmgui_native_readback_fn)(void *userdata,
+    sg_image image, rmgui_rect_t region, void *pixels, size_t stride);
+/* One pool tier: count slots of width x height texels. */
+typedef struct {
+    int width, height;
+    size_t count;
+} rmgui_native_pool_t;
+/* Fixed create-time storage. instances/resources/upload_bytes bound command,
+ * resource-map and upload/rollback staging capacity; image_resources is zero
+ * for resources or a positive value no greater than resources.
+ * Pool lists are borrowed during create. Image and surface pools default to
+ * image_resources slots of resource extent; mask pools default to empty,
+ * expanding coverage into image slots. Each source uses the least-area fitting
+ * slot. Equal extent/hash/bytes reuse committed residency; misses replace an
+ * empty or least-recently-used fitting slot. Sources upload only their extent.
+ * The R8 glyph atlas has transparent one-texel gutters. root_width/height
+ * default to resource extent when both are zero. All frame storage is fixed;
+ * prepare and consume allocate nothing. Host sg pools must cover all live
+ * renderer resources and any other host-owned resources. */
+typedef struct {
+    size_t instances, resources, upload_bytes;
+    int atlas_width, atlas_height;
+    size_t glyphs;
+    int resource_width, resource_height;
+    rmgui_native_readback_fn readback;
+    void *readback_userdata;
+    size_t image_resources;
+    const rmgui_native_pool_t *image_pools;
+    size_t image_pool_count;
+    const rmgui_native_pool_t *mask_pools;
+    size_t mask_pool_count;
+    const rmgui_native_pool_t *surface_pools;
+    size_t surface_pool_count;
+    int root_width, root_height;
+} rmgui_native_storage_desc_t;
+/* Borrowed sampled RGBA8 image replacing CPU upload for one pinned framebuffer
+ * identity. Extents must match source and image; view must sample that image's
+ * base mip and sole slice. v_up selects bottom-up storage. Host keeps source,
+ * pixels, image, view and table immutable/alive until consume/cancel; the renderer
+ * never destroys these handles. SRGB8A8 is not accepted (sampling decodes it). */
+typedef struct {
+    const rmgui_fb_t *source;
+    sg_image image;
+    sg_view view;
+    int width, height, v_up;
+} rmgui_native_external_binding_t;
 /* Independent float GPU renderer. All calls run on the host sg thread; create,
  * prepare, cancel and release run outside passes. Release before sg_shutdown. */
 typedef struct rmgui_native rmgui_native_t;
@@ -12,15 +94,16 @@ typedef enum {
     RMGUI_NATIVE_STRAIGHT_RGBA, RMGUI_NATIVE_PREMULTIPLIED_RGBA, RMGUI_NATIVE_R8
 } rmgui_native_alpha_t;
 /* Borrowed image binding, immutable through consume/cancel. source identifies a
- * pinned stream framebuffer; image/view/extents/orientation follow replay's
- * external-image contract. representation explicitly describes sampled bytes. */
+ * pinned stream framebuffer; binding extents must match the source and image.
+ * The view samples its base mip and sole slice; v_up selects bottom-up storage.
+ * representation explicitly describes sampled bytes. */
 typedef struct {
-    rmgui_replay_external_t binding;
+    rmgui_native_external_binding_t binding;
     rmgui_native_alpha_t representation;
 } rmgui_native_external_t;
-/* Fixed capacities, allocated at create. storage uses the replay pool, atlas,
- * upload and readback contracts, not its instance format or exact renderer.
- * vertices/indices bound polygon tessellation; parameters counts float4 rows;
+/* Fixed capacities, allocated at create. storage bounds residency, atlas,
+ * upload and readback; vertices/indices bound polygon tessellation;
+ * parameters counts float4 rows;
  * runs/passes/dependencies bound scheduling. All capacities must be positive.
  * Pool lists are borrowed only during create; no frame-time growth occurs.
  * Native image paint additionally reserves one RGBA16F premultiplied mip chain
@@ -36,7 +119,7 @@ typedef struct {
  * or extent magnitudes above 8388607 and nearest-map products above INT32_MAX
  * to retain exact pixel-neighbor ownership. */
 typedef struct {
-    rmgui_replay_desc_t storage;
+    rmgui_native_storage_desc_t storage;
     size_t vertices, indices, parameters, runs, passes, dependencies;
 } rmgui_native_desc_t;
 /* Device-pixel frame inputs, borrowed through consume/cancel. damage NULL means
@@ -81,7 +164,7 @@ typedef struct {
 } rmgui_native_stats_t;
 /* Allocate fixed CPU storage and backend handles outside passes. Positive,
  * overflow-safe capacities required. Failure leaves *out unchanged. */
-rmgui_replay_result_t rmgui_native_create(rmgui_native_t **out,
+rmgui_native_result_t rmgui_native_create(rmgui_native_t **out,
     const rmgui_native_desc_t *desc);
 /* Release owned handles/storage outside passes; NULL is a no-op. */
 void rmgui_native_release(rmgui_native_t *native);
@@ -89,12 +172,12 @@ void rmgui_native_release(rmgui_native_t *native);
  * work. No silent fallback. Failure releases the stream and preserves capture
  * outputs. Stream/source/table lifetimes extend through consume/cancel.
  * Uploads/offscreen work require a host commit before another prepare. */
-rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *native,
+rmgui_native_result_t rmgui_native_prepare(rmgui_native_t *native,
     rmgui_draw_stream_t *stream, const rmgui_native_prepare_desc_t *desc);
 /* Consume once inside a host single-sample RGBA8/no-depth pass. No allocation.
  * Crossing a host commit or mutating sealed input refuses before any draws.
  * Successful consume publishes CPU captures and commits frame counters. */
-rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *native);
+rmgui_native_result_t rmgui_native_consume(rmgui_native_t *native);
 /* Cancel outside passes; release input and roll back pending atlas/captures.
  * After GPU work a host commit is still required. NULL is a no-op. */
 void rmgui_native_cancel(rmgui_native_t *native);
@@ -103,5 +186,5 @@ rmgui_native_stats_t rmgui_native_stats(const rmgui_native_t *native);
 /* Last prepare diagnostic, retained through consume/cancel. Command index is
  * local to the identified opcode's stream. NULL/before prepare returns ARGS,
  * capacity NONE, RMGUI_CMD_COUNT/SIZE_MAX and zero attempted counters. */
-rmgui_replay_status_t rmgui_native_status(const rmgui_native_t *native);
+rmgui_native_status_t rmgui_native_status(const rmgui_native_t *native);
 #endif

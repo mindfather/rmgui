@@ -13,9 +13,9 @@
  * blend pipelines in backend_create, never during encode or consume. */
 enum { RMGUI_NATIVE_QUAD_SOLID, RMGUI_NATIVE_QUAD_OUTLINE,
     RMGUI_NATIVE_QUAD_ROUNDED, RMGUI_NATIVE_QUAD_GLYPH };
-rmgui_replay_result_t rmgui__native_batch_append(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *,
     const rmgui__native_run_key_t *, size_t first, size_t count, uint32_t classes);
-rmgui_replay_result_t rmgui__native_backend_upload(rmgui_native_t *);
+rmgui_native_result_t rmgui__native_backend_upload(rmgui_native_t *);
 void rmgui__native_backend_draw(rmgui_native_t *, const rmgui__native_pass_t *);
 /* Draw synchronously into a valid attachment at pass width/height, discarding
  * prior contents. Call outside a pass; draw must not begin/end passes.

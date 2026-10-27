@@ -1,6 +1,4 @@
-#define main rmgui_geometry_exact_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_frame.h"
 #include "target_native_geometry.h"
 #include "native_fixtures.c"
@@ -31,7 +29,7 @@ static void ng_write(const sg_write_buffer_desc *desc, void *user)
 
 static void ng_guard(int enabled)
 {
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=enabled;
 #else
     (void)enabled;
@@ -54,7 +52,7 @@ static void ng_render(rmgui_native_t *native, uint8_t *pixels, int standalone)
     rmgui_native_stats_t before=rmgui_native_stats(native);
     int retained=native->plan_instances_valid;
     ng_guard(1);
-    CHECK(rmgui_native_prepare(native,&ng_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&ng_record.stream,&frame)==RMGUI_NATIVE_OK);
     size_t expected_writes=(size_t)(native->writer.instance_count!=0 && !(native->plan_reused && retained))+
         (size_t)(native->writer.vertex_count!=0)+(size_t)(native->writer.index_count!=0);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
@@ -71,7 +69,7 @@ static void ng_render(rmgui_native_t *native, uint8_t *pixels, int standalone)
             glClear(GL_COLOR_BUFFER_BIT);
         }
     }
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     ng_guard(0);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,ng_readback);
@@ -492,41 +490,6 @@ static void ng_invalid_strokes(void)
 }
 
 
-static void ng_exact_ellipse_refusal(void)
-{
-    rmgui_replay_t *exact=NULL;
-    rmgui_replay_desc_t desc={.instances=8192,.resources=64,.upload_bytes=1024*1024,
-        .atlas_width=128,.atlas_height=128,.glyphs=16,.resource_width=128,.resource_height=128};
-    CHECK(rmgui_replay_create(&exact,&desc)==RMGUI_REPLAY_OK);
-    CHECK((int)RMGUI_CMD_AA_ELLIPSE==40);
-    for (int exact_blend=0;exact_blend<=1;++exact_blend) {
-        rmgui_target_t target=record_begin(&ng_record,W,H);
-        rmgui_draw_fill_rect_to(&target,(rmgui_rect_t){1,1,20,20},color);
-        rmgui_draw_aa_ellipse_to(&target,(rmgui_rect_t){0,0,W,H},
-            (rmgui_draw_point_t){31*Q+Q/4,27*Q+Q/2},12*Q,8*Q,color,RMGUI_DRAW_MODE_OVER);
-        CHECK(rmgui_target_finish(&ng_record.stream)==RMGUI_TARGET_OK);
-        CHECK(ng_record.stream.command_count==2 && ng_record.commands[1].op==RMGUI_CMD_AA_ELLIPSE);
-        rmgui_replay_stats_t before=rmgui_replay_stats(exact);
-        size_t draws=traced_draws, pass_count=traced_passes, states=traced_states;
-        size_t copies=traced_upload_copies, writes=ng_buffer_writes, pipelines=ng_pipeline_creates;
-        ng_guard(1);
-        CHECK(rmgui_replay_prepare(exact,&ng_record.stream,
-            &(rmgui_replay_prepare_desc_t){.width=W,.height=H,.exact_blend=exact_blend})==RMGUI_REPLAY_REFUSED);
-        ng_guard(0);
-        rmgui_replay_status_t status=rmgui_replay_status(exact);
-        CHECK(status.opcode==RMGUI_CMD_AA_ELLIPSE && status.command_index==1);
-        CHECK(rmgui_replay_refused_operation(exact)!=NULL);
-        CHECK(stats_equal(before,rmgui_replay_stats(exact)) && ng_record.stream.phase==2);
-        CHECK(traced_draws==draws && traced_passes==pass_count && traced_states==states);
-        CHECK(traced_upload_copies==copies && ng_buffer_writes==writes && ng_pipeline_creates==pipelines);
-        CHECK(rmgui_replay_consume(exact)==RMGUI_REPLAY_STATE);
-        CHECK(traced_draws==draws && stats_equal(before,rmgui_replay_stats(exact)));
-        printf("PASS native-geometry exact-replay-ellipse-refused exact-blend=%d no-prefix-work\n",exact_blend);
-        sg_commit();
-    }
-    rmgui_replay_release(exact);
-}
-
 static void ng_cpu_ellipse_replay(void)
 {
     for (int mode=0;mode<=1;++mode) for (int opaque=0;opaque<=1;++opaque)
@@ -562,7 +525,7 @@ static void ng_invalid_polygons(rmgui_native_t *native)
         size_t draws=traced_draws,passes=traced_passes,writes=ng_buffer_writes;
         ng_guard(1);
         CHECK(rmgui_native_prepare(native,&ng_record.stream,
-            &(rmgui_native_prepare_desc_t){.width=W,.height=H})==RMGUI_REPLAY_REFUSED);
+            &(rmgui_native_prepare_desc_t){.width=W,.height=H})==RMGUI_NATIVE_REFUSED);
         ng_guard(0);
         CHECK(rmgui_native_status(native).opcode==RMGUI_CMD_AA_POLYGON);
         CHECK(rmgui_native_status(native).command_index==1);
@@ -678,9 +641,8 @@ int main(void)
         .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     ng_matrix(native); ng_boundaries(native); ng_invalid_strokes();
-    ng_exact_ellipse_refusal();
     ng_cpu_ellipse_replay();
     ng_invalid_polygons(native);
     ng_draw_fan(native); ng_doubled_endpoints(native);

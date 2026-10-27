@@ -100,12 +100,12 @@ ABI and pixel semantics; `_to` painters add explicit destinations.
 Recording does not implement raw hosted GL rendering or manage a host's
 graphics context, passes or presentation.
 
-`gpu/gpu_replay.h` replays a sealed draw stream with fixed create-time
-capacities, including the maximum image/layer extent in each persistent resource
-slot. Pass frame dimensions and optional damage through the prepare descriptor.
-The host owns its sokol_gfx implementation, setup/shutdown,
-passes and commits; call replay APIs on that host's graphics thread and
-release the replay before shutdown. Create, prepare and cancel outside
+`gpu/native_gpu.h` rasterizes sealed draw streams with the native float GPU
+renderer and fixed create-time capacities, including image/layer pool extents.
+Pass frame dimensions and optional damage through the prepare descriptor.
+The host owns its sokol_gfx implementation, setup/shutdown, passes and commits;
+call native APIs on that host's graphics thread and release before shutdown.
+Create, prepare and cancel outside
 passes; consume once inside a host RGBA8, no-depth, single-sample pass.
 Keep the stream and its borrowed sources alive and immutable until consume
 or cancel, commit before preparing again after uploads or offscreen draws,
@@ -187,15 +187,15 @@ the matching `check-gpu-mesh` targets compare cel rendering with the CPU oracle.
   (`build/showcase-web/`). `index.html` presents the CPU-painted sheet with
   Canvas 2D; `gpu.html` runs the same core and browser host with WebGL2.
   The GPU host records the UI into bounded draw streams and rasterizes them
-  through `gpu/gpu_replay.h`, including text through a persistent R8 glyph atlas.
+  through `gpu/native_gpu.h`, including text through a persistent R8 glyph atlas.
   TASKBAR's five meshes, including the textured Earth globe, render into GPU textures composited
   at their recorded insertion positions. Both pages expose all pages and Settings.
   Startup failure or context loss visibly selects the Canvas 2D fallback;
-  recording/replay failures remain visible without silently changing renderer.
-  Replay storage is fixed between viewport/source-extent changes. Resizing or
+  recording/rendering failures remain visible without silently changing renderer.
+  Native storage is fixed between viewport/source-extent changes. Resizing or
   selecting a larger source atlas recreates that storage; first-use glyph/font,
   skin and model caches retain their existing bounded allocation contracts.
-  Normal replay preparation and consumption allocate nothing. Test-only
+  Normal native preparation and consumption allocate nothing. Test-only
   inspection builds command-class coverage receipts; production skips that work.
   The browser gate captures insertion underlays from the independent CPU host,
   not from CPU painting inside the GPU host. Mesh colour/interior/silhouette,
@@ -406,8 +406,8 @@ It needs `/usr/bin/Xvfb` and runs locally only, not in CI.
 | `make check-window` | the X11 showcase window under Xvfb against the scripted host (local only) |
 
 A public symbol added without a showcase demonstration fails
-`check-showcase` by construction, except the `rmgui_gpu_*` symbols: optional
-GPU modules have their own `check-gpu-*` gates. A header drifting from the
+`check-showcase` by construction, except the `rmgui_gpu_*` and `rmgui_native_*`
+symbols: optional GPU modules have their own GPU/native gates. A header drifting from the
 staged set fails `check-native`.
 
 ## Releases

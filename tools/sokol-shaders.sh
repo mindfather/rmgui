@@ -15,11 +15,10 @@ actual=${actual%% *}
 [ "$actual" = "$expected" ] || { echo "sokol-shaders: compiler SHA256 differs: $actual" >&2; exit 1; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/rmgui-sokol-shaders.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-for module in sokol mesh replay cloud_orb; do
+for module in sokol mesh cloud_orb; do
     case $module in
         sokol) namespace=rmgui_gpu; program=quad ;;
         mesh) namespace=rmgui_gpu_mesh; program=mesh ;;
-        replay) namespace=rmgui_replay; program=replay ;;
         cloud_orb) namespace=rmgui_gpu_cloud_orb; program=orb ;;
     esac
     for glsl in 430 410; do

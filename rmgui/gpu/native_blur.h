@@ -28,15 +28,15 @@ enum { RMGUI_NATIVE_SURFACE_PLAIN, RMGUI_NATIVE_SURFACE_AFFINE,
 
 /* Parent-owned create-time state and bounded surface/snapshot reservations. */
 void **rmgui__native_effect_state(rmgui_native_t *,unsigned);
-rmgui_replay_result_t rmgui__native_effect_target(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_effect_target(rmgui__native_context_t *,
     int,int,rmgui__gpu_slot_id *);
 void rmgui__native_effect_target_release(rmgui__native_context_t *,rmgui__gpu_slot_id);
-rmgui_replay_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_effect_snapshot(rmgui__native_context_t *,
     rmgui_rect_t,rmgui__gpu_slot_id *);
 
 /* Emit a COPY task into an already reserved, distinct target. exact preserves
  * all source bytes; conversion produces encoded premultiplied RGBA. */
-rmgui_replay_result_t rmgui__native_blur_copy(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_blur_copy(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,rmgui__gpu_slot_id,int,int,int);
 /* Count variance-composing true-paired stages at working sigma in [0,4].
  * Zero returns zero; positive sigma returns ceil((sigma/(8/3))^2), increased
@@ -47,40 +47,40 @@ unsigned rmgui__native_blur_stage_count(float working_sigma);
  * axis; aligned ceil-sized reductions and reconstruction contribute their
  * variance before Gaussian stages are counted; zero sigma is a byte copy.
  * No GPU work or allocation occurs here. */
-rmgui_replay_result_t rmgui__native_blur_source(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_blur_source(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,float,rmgui__gpu_slot_id *);
 /* Make the declared rounded layer-shadow mask with its signed-distance
  * quadratic B-spline falloff and 3*blur halo. Hollow clears the integer face
  * on the source grid before affine filtering. No convolution is scheduled. */
-rmgui_replay_result_t rmgui__native_blur_layer_shadow(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_blur_layer_shadow(rmgui__native_context_t *,
     rmgui_rect_t,int,int,int,rmgui__gpu_slot_id *,rmgui_rect_t *);
 /* Convert and reduce a GPU source until both shrink ratios are at most two.
  * Returns a premultiplied surface and its logical dimensions. */
-rmgui_replay_result_t rmgui__native_blur_minify(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_blur_minify(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,int,int,rmgui__gpu_slot_id *,rmgui_rect_t *);
 /* As minify, with an explicit straight/premultiplied source interpretation.
  * This supports the recorded COMPOSITE child-byte contract. R8 is refused. */
-rmgui_replay_result_t rmgui__native_blur_minify_as(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_blur_minify_as(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,int,int,rmgui_native_alpha_t,
     rmgui__gpu_slot_id *,rmgui_rect_t *);
 /* Append a tinted premultiplied surface. OVER aliases PREMULTIPLIED;
  * ADD/REPLACE are supported and INVERT refuses before reservations. */
-rmgui_replay_result_t rmgui__native_surface_composite(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_surface_composite(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,rmgui_rect_t,rmgui_rect_t,rmgui_color_t,
     rmgui__native_blend_t);
 /* Append an isolated layer with float inverse transform and one group opacity. */
-rmgui_replay_result_t rmgui__native_surface_affine(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_surface_affine(rmgui__native_context_t *,
     rmgui__gpu_slot_id,int,int,rmgui_rect_t,rmgui_rect_t,
     const rmgui_layer_transform_t *);
 /* Composite a transformed declared shadow, applying device-pixel shadow
  * offsets and group opacity once. The mask already owns its rounded hollow;
  * local bounds maps its surface into the element's coordinate system. */
-rmgui_replay_result_t rmgui__native_surface_shadow(rmgui__native_context_t *,
+rmgui_native_result_t rmgui__native_surface_shadow(rmgui__native_context_t *,
     rmgui__gpu_slot_id,rmgui_rect_t,rmgui_rect_t,rmgui_rect_t,
     const rmgui_layer_transform_t *,const rmgui_layer_shadow_t *);
 
 /* Create/release only outside passes; draw only inside the scheduled pass. */
-rmgui_replay_result_t rmgui__native_blur_program_create(rmgui_native_t *);
+rmgui_native_result_t rmgui__native_blur_program_create(rmgui_native_t *);
 void rmgui__native_blur_program_release(rmgui_native_t *);
 void rmgui__native_blur_program_draw(rmgui_native_t *,const rmgui__native_pass_t *);
 void rmgui__native_blur_program_draw_run(rmgui_native_t *,

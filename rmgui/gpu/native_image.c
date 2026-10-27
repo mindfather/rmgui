@@ -23,12 +23,12 @@ static int precise(rmgui_rect_t r)
         (int64_t)r.x+r.w<=b && (int64_t)r.y+r.h<=b;
 }
 
-static rmgui_replay_result_t image(rmgui__native_context_t *c)
+static rmgui_native_result_t image(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
     rmgui_target_blit_args_t a;
     memcpy(&a,cmd->data,sizeof a);
-    if (cmd->resource>=c->stream->resource_count) return RMGUI_REPLAY_INVALID;
+    if (cmd->resource>=c->stream->resource_count) return RMGUI_NATIVE_INVALID;
     const rmgui_draw_resource_t *source=&c->stream->resources[cmd->resource];
     rmgui_rect_t dst=cmd->rect,clip=cmd->clip;
     float p[RMGUI_NATIVE_IMAGE_ROWS][4]={{0}};
@@ -43,9 +43,9 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
         if (op!=RMGUI_CMD_BLIT_STRETCH) {
             int scale=1;
             if (op==RMGUI_CMD_BLIT_SCALED) memcpy(&scale,&a.extra,sizeof scale);
-            if (scale<=0) return RMGUI_REPLAY_REFUSED;
+            if (scale<=0) return RMGUI_NATIVE_REFUSED;
             if ((int64_t)source->width*scale>INT_MAX || (int64_t)source->height*scale>INT_MAX)
-                return RMGUI_REPLAY_REFUSED;
+                return RMGUI_NATIVE_REFUSED;
             dst.w=source->width*scale; dst.h=source->height*scale;
         } else p[0][0]=1;
     }
@@ -54,23 +54,23 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     int radius=0;
     if (op==RMGUI_CMD_BLIT_MASKED) {
         rmgui_target_mask_args_t m;
-        if (!payload(c->stream,a.extra,&m,sizeof m)) return RMGUI_REPLAY_INVALID;
+        if (!payload(c->stream,a.extra,&m,sizeof m)) return RMGUI_NATIVE_INVALID;
         rounded=m.mask; radius=m.radius;
     } else if (op==RMGUI_CMD_BLIT_SHAPED) mask=a.extra;
     else if (op==RMGUI_CMD_COMPOSITE) {
         rmgui_target_composite_args_t m;
-        if (!payload(c->stream,a.extra,&m,sizeof m)) return RMGUI_REPLAY_INVALID;
+        if (!payload(c->stream,a.extra,&m,sizeof m)) return RMGUI_NATIVE_INVALID;
         rounded=m.mask; shape=m.shape_rect; radius=m.radius;
         mask=m.shape_resource; filtered=!m.nearest;
     }
     if (mask!=UINT32_MAX && (mask>=c->stream->resource_count ||
-        c->stream->resources[mask].kind!=RMGUI_RESOURCE_PINNED_MASK)) return RMGUI_REPLAY_INVALID;
-    if (dst.w<=0 || dst.h<=0 || source->width<=0 || source->height<=0) return RMGUI_REPLAY_OK;
+        c->stream->resources[mask].kind!=RMGUI_RESOURCE_PINNED_MASK)) return RMGUI_NATIVE_INVALID;
+    if (dst.w<=0 || dst.h<=0 || source->width<=0 || source->height<=0) return RMGUI_NATIVE_OK;
     if (!precise(dst) || !precise(a.src) || !precise(rounded) ||
-        (mask!=UINT32_MAX && !precise(shape))) return RMGUI_REPLAY_REFUSED;
+        (mask!=UINT32_MAX && !precise(shape))) return RMGUI_NATIVE_REFUSED;
     if (a.src.w<=0 || a.src.h<=0 || a.src.x<0 || a.src.y<0 ||
         (int64_t)a.src.x+a.src.w>source->width || (int64_t)a.src.y+a.src.h>source->height)
-        return RMGUI_REPLAY_REFUSED;
+        return RMGUI_NATIVE_REFUSED;
     int reduce_external=0;
     int scope_source=source->kind==RMGUI_RESOURCE_SUBSTREAM ||
         source->kind==RMGUI_RESOURCE_CAPTURE_RGBA;
@@ -84,8 +84,8 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
             reduce_external=1;
     }
     if (op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE || op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE) {
-        rmgui_replay_result_t r=rmgui__native_sprites_parameters(c,&a,p);
-        if (r!=RMGUI_REPLAY_OK) return r;
+        rmgui_native_result_t r=rmgui__native_sprites_parameters(c,&a,p);
+        if (r!=RMGUI_NATIVE_OK) return r;
     } else if (filtered) p[0][0]=2;
     rect(p[1],rounded); rect(p[2],shape);
     float limit=(float)(rounded.w<rounded.h ? rounded.w : rounded.h)*0.5f;
@@ -95,17 +95,17 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     if (mask!=UINT32_MAX) clip=rmgui_rect_intersect(clip,shape);
     clip=rmgui_rect_intersect(clip,(rmgui_rect_t){0,0,c->width,c->height});
     if (rmgui_rect_intersect(dst,clip).w<=0 || rmgui_rect_intersect(dst,clip).h<=0)
-        return RMGUI_REPLAY_OK;
+        return RMGUI_NATIVE_OK;
     rmgui__gpu_slot_id reduced=RMGUI_GPU_SLOT_INVALID;
     if (reduce_external) {
         rmgui__gpu_slot_id original=c->writer->counting ? RMGUI_GPU_SLOT_WHITE :
             c->resource_map[cmd->resource];
         rmgui_rect_t reduced_rect;
-        rmgui_replay_result_t result=scope_source ?
+        rmgui_native_result_t result=scope_source ?
             rmgui__native_blur_minify_as(c,original,a.src,dst.w,dst.h,
                 RMGUI_NATIVE_STRAIGHT_RGBA,&reduced,&reduced_rect) :
             rmgui__native_blur_minify(c,original,a.src,dst.w,dst.h,&reduced,&reduced_rect);
-        if (result!=RMGUI_REPLAY_OK) return result;
+        if (result!=RMGUI_NATIVE_OK) return result;
         a.src=reduced_rect;
     }
     rmgui__native_writer_t *w=c->writer;
@@ -114,12 +114,12 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
         RMGUI_NATIVE_IMAGE_ROWS : op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE ?
         RMGUI_NATIVE_SPRITE_ROWS : RMGUI_NATIVE_BLIT_ROWS;
     float (*rows)[4]=NULL;
-    rmgui_replay_result_t r=rmgui__native_write_parameters(w,parameter_rows,&rows);
-    if (r!=RMGUI_REPLAY_OK) return r;
+    rmgui_native_result_t r=rmgui__native_write_parameters(w,parameter_rows,&rows);
+    if (r!=RMGUI_NATIVE_OK) return r;
     if (rows) memcpy(rows,p,parameter_rows*sizeof *rows);
     rmgui__native_instance_t *v=NULL;
     r=rmgui__native_write_instances(w,1,&v);
-    if (r!=RMGUI_REPLAY_OK) return r;
+    if (r!=RMGUI_NATIVE_OK) return r;
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_PAINT,
         .blend=copy ? RMGUI_NATIVE_BLEND_REPLACE : RMGUI_NATIVE_BLEND_OVER,
         .target=c->target,.source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
@@ -129,7 +129,7 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
         key.source=reduced!=RMGUI_GPU_SLOT_INVALID ? reduced : c->resource_map[cmd->resource];
         if (mask!=UINT32_MAX) key.mask=c->resource_map[mask];
         rmgui__gpu_store_view_t view;
-        if (!rmgui__gpu_store_view(c->store,key.source,&view)) return RMGUI_REPLAY_INVALID;
+        if (!rmgui__gpu_store_view(c->store,key.source,&view)) return RMGUI_NATIVE_INVALID;
         key.alpha=scope_source && reduced==RMGUI_GPU_SLOT_INVALID ?
             RMGUI_NATIVE_STRAIGHT_RGBA : view.representation;
     }
@@ -140,8 +140,8 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     }
     return rmgui__native_batch_append(c,&key,first,1,1u<<1);
 }
-rmgui_replay_result_t rmgui__native_image_preflight(rmgui__native_context_t *c) { return image(c); }
-rmgui_replay_result_t rmgui__native_image_encode(rmgui__native_context_t *c) { return image(c); }
+rmgui_native_result_t rmgui__native_image_preflight(rmgui__native_context_t *c) { return image(c); }
+rmgui_native_result_t rmgui__native_image_encode(rmgui__native_context_t *c) { return image(c); }
 
 typedef struct {
     sg_image image;
@@ -184,16 +184,16 @@ static sg_pipeline_desc paint_pipeline(sg_shader shader,unsigned blend)
     return p;
 }
 
-rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
 {
     paint_program *b=calloc(1,sizeof *b);
-    if (!b) return RMGUI_REPLAY_BACKEND;
+    if (!b) return RMGUI_NATIVE_BACKEND;
     g->family_state[1]=b;
     b->sources=calloc(g->store->mask_first ? g->store->mask_first : 1,sizeof *b->sources);
     b->parameter_shadow=calloc(g->writer.parameter_capacity,sizeof *b->parameter_shadow);
-    if (!b->sources || !b->parameter_shadow) return RMGUI_REPLAY_BACKEND;
+    if (!b->sources || !b->parameter_shadow) return RMGUI_NATIVE_BACKEND;
     const sg_shader_desc *d=rmgui_native410_paint_shader_desc(sg_query_backend());
-    if (!d) return RMGUI_REPLAY_BACKEND;
+    if (!d) return RMGUI_NATIVE_BACKEND;
     sg_shader_desc shader=*d;
     if (sg_query_backend()==SG_BACKEND_GLCORE) {
         shader.vertex_func.source=(const char *)rmgui_native410_native_image_vs_source_glsl330;
@@ -211,7 +211,7 @@ rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     int limit=sg_query_limits().max_image_size_2d;
     b->parameter_width=limit<256 ? limit : 256;
     size_t height=(g->writer.parameter_capacity+(size_t)b->parameter_width-1)/(size_t)b->parameter_width;
-    if (height>(size_t)limit) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (height>(size_t)limit) return RMGUI_NATIVE_STORAGE_EXHAUSTED;
     b->parameters=sg_make_image(&(sg_image_desc){.width=b->parameter_width,.height=(int)height,
         .pixel_format=SG_PIXELFORMAT_RGBA32F,.usage.copy_dst=true});
     b->parameter_view=sg_make_view(&(sg_view_desc){.texture.image=b->parameters});
@@ -235,7 +235,7 @@ rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
         b->sources[i].image=sg_make_image(&(sg_image_desc){.width=t->allocated_width,.height=t->allocated_height,
             .num_mipmaps=levels,.pixel_format=SG_PIXELFORMAT_RGBA16F,.usage.copy_dst=true});
         b->sources[i].view=sg_make_view(&(sg_view_desc){.texture.image=b->sources[i].image});
-        if (sg_query_view_state(b->sources[i].view)!=SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+        if (sg_query_view_state(b->sources[i].view)!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
     if (!b->bytes_capacity) b->bytes_capacity=256;
     b->bytes=malloc(b->bytes_capacity);
@@ -244,11 +244,11 @@ rmgui_replay_result_t rmgui__native_paint_program_create(rmgui_native_t *g)
     b->geometry_bytes+=staging_bytes ? staging_bytes : b->bytes_capacity;
     for (unsigned i=0;i<5;++i) {
         sg_pipeline_desc p=paint_pipeline(b->shader,i); b->pipelines[i]=sg_make_pipeline(&p);
-        if (sg_query_pipeline_state(b->pipelines[i])!=SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+        if (sg_query_pipeline_state(b->pipelines[i])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
     }
     return b->bytes && sg_query_view_state(b->parameter_view)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(b->staging)==SG_RESOURCESTATE_VALID &&
-        sg_query_sampler_state(b->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        sg_query_sampler_state(b->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
 void rmgui__native_paint_program_release(rmgui_native_t *g)
@@ -358,7 +358,7 @@ static void copy_source(rmgui_native_t *g,size_t slot)
     cached->upload_size=0;
 }
 
-rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
 {
     paint_program *b=g->family_state[1];
     size_t count=g->writer.parameter_count;
@@ -395,7 +395,7 @@ rmgui_replay_result_t rmgui__native_paint_program_upload(rmgui_native_t *g)
         if (b->sources[i].upload_size) copy_source(g,i);
     g->pending_stats.gpu_bytes[1]+=b->image_bytes;
     g->pending_stats.gpu_bytes[7]+=b->geometry_bytes;
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 void rmgui__native_paint_program_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,

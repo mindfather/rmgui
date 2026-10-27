@@ -1,6 +1,4 @@
-#define main rmgui_exact_mesh_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "../showcase/gpu/rmgui_showcase_native_mesh.h"
 #include "native_metrics.h"
 #include <rmgui/mesh_large_paint.h>
@@ -216,10 +214,10 @@ static void mesh_render(rmgui_native_t *native, rmgui_showcase_native_mesh_t *br
     sg_view attachment = sg_make_view(&(sg_view_desc){.color_attachment.image = image});
     CHECK(rmgui_native_prepare(native, &mesh_record.stream, &(rmgui_native_prepare_desc_t){
         .width = mesh_width, .height = mesh_height, .transparent_initial = 1,
-        .external_resources = external, .external_resource_count = count}) == RMGUI_REPLAY_OK);
+        .external_resources = external, .external_resource_count = count}) == RMGUI_NATIVE_OK);
     sg_begin_pass(&(sg_pass){.attachments.colors[0] = attachment,
         .action.colors[0].load_action = SG_LOADACTION_CLEAR});
-    CHECK(rmgui_native_consume(native) == RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native) == RMGUI_NATIVE_OK);
     glReadPixels(0, 0, mesh_width, mesh_height, GL_RGBA, GL_UNSIGNED_BYTE, mesh_raw);
     sg_end_pass();
     for (int y = 0; y < mesh_height; ++y)
@@ -393,7 +391,7 @@ int main(void)
         .upload_bytes = 1024 * 1024, .atlas_width = 32, .atlas_height = 32, .glyphs = 8,
         .resource_width = 384, .resource_height = 384, .image_resources = 8},
         .vertices = 32, .indices = 64, .parameters = 128, .runs = 32, .passes = 8, .dependencies = 8};
-    CHECK(rmgui_native_create(&native, &desc) == RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native, &desc) == RMGUI_NATIVE_OK);
     for (mesh_scale = 1; mesh_scale <= 2; ++mesh_scale) for (int state = 0; state < 4; ++state) {
         mesh_layout(state); mesh_oracle(); mesh_render(native, bridge, 0);
         for (int i = 0; i < MI; ++i) CHECK(mesh_compare_insertion(i, 1));

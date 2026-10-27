@@ -50,12 +50,12 @@ static void promote_cheap(rmgui__native_writer_t *w,size_t first,size_t count,
     }
 }
 
-rmgui_replay_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
+rmgui_native_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
     const rmgui__native_run_key_t *key, size_t first, size_t count, uint32_t classes)
 {
     rmgui__native_writer_t *w=c->writer;
-    if (!count) return RMGUI_REPLAY_OK;
-    if (w->counting) return RMGUI_REPLAY_OK;
+    if (!count) return RMGUI_NATIVE_OK;
+    if (w->counting) return RMGUI_NATIVE_OK;
     rmgui__native_run_t *last=w->run_count ? &w->runs[w->run_count-1] : NULL;
     if (w->run_count<=w->run_boundary) last=NULL;
     rmgui__native_run_key_t effective=*key;
@@ -75,7 +75,7 @@ rmgui_replay_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
     key=&effective;
     if (last && last->first+last->count==first && equal_key(&last->key,key)) {
         last->count+=count; last->class_mask|=classes;
-        return RMGUI_REPLAY_OK;
+        return RMGUI_NATIVE_OK;
     }
     if (last) {
         unsigned reason=last->key.target!=key->target ? 3 :
@@ -83,10 +83,10 @@ rmgui_replay_result_t rmgui__native_batch_append(rmgui__native_context_t *c,
         ++c->native->pending_stats.flushes[reason];
     }
     rmgui__native_run_t run={.key=*key,.first=first,.count=count,.class_mask=classes};
-    rmgui_replay_result_t result=rmgui__native_write_run(w,&run);
-    if (result!=RMGUI_REPLAY_OK) {
+    rmgui_native_result_t result=rmgui__native_write_run(w,&run);
+    if (result!=RMGUI_NATIVE_OK) {
         ++c->native->pending_stats.flushes[4];
-        c->native->status.capacity=RMGUI_REPLAY_CAPACITY_INSTANCES;
+        c->native->status.capacity=RMGUI_NATIVE_CAPACITY_INSTANCES;
     }
     return result;
 }

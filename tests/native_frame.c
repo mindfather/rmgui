@@ -1,8 +1,4 @@
-/* Context/readback and the CPU oracle stay the exact replay test's facilities.
- * Native metrics and geometry are the independent slice-J fixture source. */
-#define main rmgui_exact_frame_fixture_main
-#include "gpu_replay.c"
-#undef main
+#include "gpu_harness.c"
 #include "native_frame.h"
 #include "native_fixtures.c"
 
@@ -24,7 +20,7 @@ static void nf_write_buffer(const sg_write_buffer_desc *d, void *u)
 }
 static void nf_guard(int on)
 {
-#ifdef REPLAY_WRAP_ALLOC
+#ifdef GPU_WRAP_ALLOC
     consume_allocation_guard=on;
 #else
     (void)on;
@@ -58,7 +54,7 @@ static void nf_render(rmgui_native_t *native, uint8_t *pixels, int standalone,
     rmgui_native_stats_t before=rmgui_native_stats(native);
     int retained=native->plan_instances_valid;
     nf_guard(1);
-    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_NATIVE_OK);
     if (wrong_blend) native->plan_valid=0;
     if (wrong_blend)
         for (size_t i=0;i<native->writer.run_count;++i)
@@ -74,7 +70,7 @@ static void nf_render(rmgui_native_t *native, uint8_t *pixels, int standalone,
             glClear(GL_COLOR_BUFFER_BIT);
         }
     }
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     nf_guard(0);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,nf_readback);
@@ -238,10 +234,10 @@ static void nf_render_tiles(rmgui_native_t *native)
     sg_view attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=image});
     rmgui_native_prepare_desc_t frame={.width=width,.height=height,.transparent_initial=1};
     nf_guard(1);
-    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_NATIVE_OK);
     sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
         .action.colors[0].load_action=SG_LOADACTION_CLEAR});
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_OK);
     nf_guard(0);
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,nf_readback);
     sg_end_pass();
@@ -257,7 +253,7 @@ static void nf_tile_pair(const rmgui_native_desc_t *desc)
     rmgui_native_desc_t storage=*desc;
     storage.storage.image_resources=2;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&storage)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&storage)==RMGUI_NATIVE_OK);
     uint8_t pixels[2][16]={
         {17,31,47,97, 23,59,83,127, 71,113,151,193, 0,0,0,0},
         {13,23,31,67, 31,47,61,101, 53,71,89,137, 97,127,173,255}};
@@ -333,7 +329,7 @@ static void nf_sprite_bridge(const rmgui_native_desc_t *desc)
     rmgui_native_desc_t storage=*desc;
     storage.storage.image_resources=1;
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&storage)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&storage)==RMGUI_NATIVE_OK);
     uint8_t pixels[]={17,31,47,255, 23,59,83,127, 71,113,151,193, 0,0,0,0};
     rmgui_fb_t image={2,2,pixels};
     CHECK(native_fixture_build(&nf,NATIVE_TILE,1,0,0));
@@ -362,9 +358,9 @@ static void nf_sprite_bridge(const rmgui_native_desc_t *desc)
     rmgui__native_writer_t writer={.instances=instances,.instance_count=2,.runs=runs,.run_capacity=2};
     rmgui__native_context_t context={.native=native,.writer=&writer};
     rmgui__native_run_key_t key={.program=RMGUI_NATIVE_PROGRAM_CHEAP,.blend=RMGUI_NATIVE_BLEND_OVER};
-    CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_REPLAY_OK);
+    CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_NATIVE_OK);
     key.program=RMGUI_NATIVE_PROGRAM_PAINT;
-    CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_REPLAY_OK);
+    CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_NATIVE_OK);
     CHECK(writer.run_count==2 && instances[0].p0[0]==0);
     const rmgui__native_program_t carriers[]={RMGUI_NATIVE_PROGRAM_FIELD,RMGUI_NATIVE_PROGRAM_GEOMETRY};
     for (size_t carrier=0;carrier<sizeof carriers/sizeof carriers[0];++carrier) {
@@ -375,11 +371,11 @@ static void nf_sprite_bridge(const rmgui_native_desc_t *desc)
         writer=(rmgui__native_writer_t){.instances=cheap,.instance_count=3,.runs=runs,.run_capacity=2};
         context.writer=&writer;
         key.program=RMGUI_NATIVE_PROGRAM_CHEAP;
-        CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_REPLAY_OK);
+        CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_NATIVE_OK);
         key.program=carriers[carrier];
-        CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_REPLAY_OK);
+        CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_NATIVE_OK);
         key.program=RMGUI_NATIVE_PROGRAM_CHEAP;
-        CHECK(rmgui__native_batch_append(&context,&key,2,1,1)==RMGUI_REPLAY_OK);
+        CHECK(rmgui__native_batch_append(&context,&key,2,1,1)==RMGUI_NATIVE_OK);
         CHECK(writer.run_count==1 && runs[0].count==3 && runs[0].key.program==carriers[carrier]);
         CHECK(cheap[0].flags==11 && cheap[2].flags==10);
         CHECK(cheap[0].p1[2]==2 && cheap[0].p1[3]==3);
@@ -394,23 +390,23 @@ static void nf_transactions(rmgui_native_t *native)
     nf_record_fixture(-1,0);
     rmgui_native_prepare_desc_t frame={.width=W,.height=H};
     rmgui_native_stats_t before=rmgui_native_stats(native);
-    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_NATIVE_OK);
     size_t draws=traced_draws;
     rmgui_native_cancel(native);
     CHECK(nf_record.stream.phase==2);
     rmgui_native_stats_t after=rmgui_native_stats(native);
     CHECK(!memcmp(&before,&after,sizeof before) && traced_draws==draws);
     nf_record_fixture(-1,0);
-    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_STATE);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_NATIVE_STATE);
     sg_commit();
     nf_record_fixture(-1,0);
-    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_NATIVE_OK);
     sg_commit();
-    output_image=sg_make_image(&(sg_image_desc){.width=W,.height=H,
+    sg_image output_image=sg_make_image(&(sg_image_desc){.width=W,.height=H,
         .pixel_format=SG_PIXELFORMAT_RGBA8,.usage.color_attachment=true});
     output_attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=output_image});
     begin_output();
-    CHECK(rmgui_native_consume(native)==RMGUI_REPLAY_STATE && traced_draws==draws);
+    CHECK(rmgui_native_consume(native)==RMGUI_NATIVE_STATE && traced_draws==draws);
     sg_end_pass(); rmgui_native_cancel(native); sg_commit();
     sg_destroy_view(output_attachment); sg_destroy_image(output_image);
     puts("PASS native frame cancel/commit transaction");
@@ -488,8 +484,8 @@ static void nf_batch_contract(rmgui_native_t *native)
         .source=RMGUI_GPU_SLOT_WHITE,.mask=RMGUI_GPU_SLOT_WHITE,
         .sampler=RMGUI_NATIVE_NEAREST,.mask_sampler=RMGUI_NATIVE_NEAREST,
         .alpha=RMGUI_NATIVE_STRAIGHT_RGBA};
-    CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_REPLAY_OK);
-    CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_REPLAY_OK);
+    CHECK(rmgui__native_batch_append(&context,&key,0,1,1)==RMGUI_NATIVE_OK);
+    CHECK(rmgui__native_batch_append(&context,&key,1,1,2)==RMGUI_NATIVE_OK);
     CHECK(writer.run_count==1 && runs[0].count==2 && runs[0].class_mask==3);
     for (unsigned i=0;i<8;++i) {
         rmgui__native_run_key_t next=key;
@@ -503,7 +499,7 @@ static void nf_batch_contract(rmgui_native_t *native)
         case 6: next.mask_sampler=RMGUI_NATIVE_LINEAR; break;
         case 7: next.alpha=RMGUI_NATIVE_PREMULTIPLIED_RGBA; break;
         }
-        CHECK(rmgui__native_batch_append(&context,&next,2+i,1,1)==RMGUI_REPLAY_OK);
+        CHECK(rmgui__native_batch_append(&context,&next,2+i,1,1)==RMGUI_NATIVE_OK);
     }
     CHECK(writer.run_count==9);
     puts("PASS native run key program/blend/attachment/source/mask/samplers/alpha");
@@ -519,9 +515,9 @@ static void nf_late_refusal(rmgui_native_t *native)
     rmgui_native_prepare_desc_t frame={.width=W,.height=H};
     size_t draws=traced_draws,passes_before=traced_passes,writes=nf_buffer_writes;
     nf_guard(1);
-    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_REPLAY_REFUSED);
+    CHECK(rmgui_native_prepare(native,&nf_record.stream,&frame)==RMGUI_NATIVE_REFUSED);
     nf_guard(0);
-    rmgui_replay_status_t status=rmgui_native_status(native);
+    rmgui_native_status_t status=rmgui_native_status(native);
     CHECK(status.opcode==RMGUI_CMD_RECT && status.command_index==2);
     CHECK(traced_draws==draws && traced_passes==passes_before && nf_buffer_writes==writes);
     CHECK(nf_record.stream.phase==2);
@@ -543,7 +539,7 @@ int main(void)
         .resource_width=128,.resource_height=128},.vertices=1024,.indices=2048,
         .parameters=128,.runs=64,.passes=32,.dependencies=32};
     rmgui_native_t *native=NULL;
-    CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
+    CHECK(rmgui_native_create(&native,&desc)==RMGUI_NATIVE_OK);
     CHECK(nf_pipeline_creates==25);
     nf_matrix(native); nf_controls(native); nf_widget_scene(native); nf_transactions(native);
     nf_batch_contract(native); nf_late_refusal(native);

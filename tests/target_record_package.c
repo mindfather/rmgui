@@ -4,17 +4,17 @@
 #include <stdio.h>
 #include <string.h>
 
-struct framebuffer_abi5 {
+struct framebuffer_abi6 {
     int width, height;
     unsigned char *pixels;
 };
 
-_Static_assert(RMGUI_ABI_VERSION == 5, "framebuffer ABI generation");
+_Static_assert(RMGUI_ABI_VERSION == 6, "framebuffer ABI generation");
 _Static_assert(sizeof(rmgui_draw_command_t) == 64, "bounded command size");
-_Static_assert(sizeof(rmgui_fb_t) == sizeof(struct framebuffer_abi5), "framebuffer ABI size");
-_Static_assert(offsetof(rmgui_fb_t, width) == offsetof(struct framebuffer_abi5, width), "width ABI offset");
-_Static_assert(offsetof(rmgui_fb_t, height) == offsetof(struct framebuffer_abi5, height), "height ABI offset");
-_Static_assert(offsetof(rmgui_fb_t, pixels) == offsetof(struct framebuffer_abi5, pixels), "pixels ABI offset");
+_Static_assert(sizeof(rmgui_fb_t) == sizeof(struct framebuffer_abi6), "framebuffer ABI size");
+_Static_assert(offsetof(rmgui_fb_t, width) == offsetof(struct framebuffer_abi6, width), "width ABI offset");
+_Static_assert(offsetof(rmgui_fb_t, height) == offsetof(struct framebuffer_abi6, height), "height ABI offset");
+_Static_assert(offsetof(rmgui_fb_t, pixels) == offsetof(struct framebuffer_abi6, pixels), "pixels ABI offset");
 
 static void paint(rmgui_target_t *target, const rmgui_fb_t *source)
 {

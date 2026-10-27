@@ -37,15 +37,15 @@ static void clip_box(const rmgui__native_context_t *c,float clip[4])
     clip[3]=(float)fmin((double)r.y+r.h,c->height);
 }
 
-static rmgui_replay_result_t instance(rmgui__native_context_t *c,
+static rmgui_native_result_t instance(rmgui__native_context_t *c,
     rmgui__native_instance_t *value, const double box[4],rmgui_color_t color)
 {
     clip_box(c,value->clip);
     if (!color.a || box[2]<=box[0] || box[3]<=box[1] ||
         fmin(box[2],value->clip[2])<=fmax(box[0],value->clip[0]) ||
-        fmin(box[3],value->clip[3])<=fmax(box[1],value->clip[1])) return RMGUI_REPLAY_OK;
+        fmin(box[3],value->clip[3])<=fmax(box[1],value->clip[1])) return RMGUI_NATIVE_OK;
     for (unsigned i=0;i<4;++i)
-        if (fabs(box[i])>8388608.0) return RMGUI_REPLAY_REFUSED;
+        if (fabs(box[i])>8388608.0) return RMGUI_NATIVE_REFUSED;
     value->rect[0]=(float)fmax(box[0],value->clip[0]);
     value->rect[1]=(float)fmax(box[1],value->clip[1]);
     value->rect[2]=(float)(fmin(box[2],value->clip[2])-value->rect[0]);
@@ -58,8 +58,8 @@ static rmgui_replay_result_t instance(rmgui__native_context_t *c,
     value->tint=color_bits(color);
     size_t first=c->writer->instance_count;
     rmgui__native_instance_t *out=NULL;
-    rmgui_replay_result_t result=rmgui__native_write_instances(c->writer,1,&out);
-    if (result!=RMGUI_REPLAY_OK) return result;
+    rmgui_native_result_t result=rmgui__native_write_instances(c->writer,1,&out);
+    if (result!=RMGUI_NATIVE_OK) return result;
     if (out) *out=*value;
     rmgui__native_run_key_t key=geometry_key(c);
     if (c->command->op==RMGUI_CMD_LINE) key.blend=RMGUI_NATIVE_BLEND_OVER;
@@ -84,13 +84,13 @@ static size_t next_point(const rmgui_draw_point_t *p,size_t i,size_t end)
     return next==end ? 0 : next;
 }
 
-static rmgui_replay_result_t polygon(rmgui__native_context_t *c)
+static rmgui_native_result_t polygon(rmgui__native_context_t *c)
 {
     rmgui_target_array_args_t a;
     memcpy(&a,c->command->data,sizeof a);
     const rmgui_draw_point_t *p=(const void *)(c->stream->payload+a.offset);
     size_t end=(size_t)a.count,n=0;
-    if (end<3 || !a.color.a) return RMGUI_REPLAY_OK;
+    if (end<3 || !a.color.a) return RMGUI_NATIVE_OK;
     while (end>1 && same_point(p,0,end-1)) --end;
     double area=0,turn=0;
     int orientation=0;
@@ -107,14 +107,14 @@ static rmgui_replay_result_t polygon(rmgui__native_context_t *c)
         double cross=fx*ey-fy*ex;
         if (cross!=0) {
             int sign=cross>0 ? 1 : -1;
-            if (orientation && sign!=orientation) return RMGUI_REPLAY_REFUSED;
+            if (orientation && sign!=orientation) return RMGUI_NATIVE_REFUSED;
             orientation=sign;
         }
         area+=v[0]*next[1]-v[1]*next[0];
         turn+=atan2(cross,fx*ex+fy*ey);
     }
-    if (n<3 || !orientation || area==0) return RMGUI_REPLAY_OK;
-    if (fabs(fabs(turn)-6.283185307179586)>0.00001) return RMGUI_REPLAY_REFUSED;
+    if (n<3 || !orientation || area==0) return RMGUI_NATIVE_OK;
+    if (fabs(fabs(turn)-6.283185307179586)>0.00001) return RMGUI_NATIVE_REFUSED;
     if (n==3) {
         rmgui__native_instance_t value={.flags=GEOMETRY_TRIANGLE};
         double box[4]={INFINITY,INFINITY,-INFINITY,-INFINITY};
@@ -132,18 +132,18 @@ static rmgui_replay_result_t polygon(rmgui__native_context_t *c)
         }
         return instance(c,&value,box,a.color);
     }
-    if (n>(SIZE_MAX-6)/9 || n>UINT32_MAX/2) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (n>(SIZE_MAX-6)/9 || n>UINT32_MAX/2) return RMGUI_NATIVE_STORAGE_EXHAUSTED;
     size_t first_vertex=c->writer->vertex_count,first_index=c->writer->index_count;
     size_t first_instance=c->writer->instance_count;
-    if (first_vertex>UINT32_MAX-2*n) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (first_vertex>UINT32_MAX-2*n) return RMGUI_NATIVE_STORAGE_EXHAUSTED;
     rmgui__native_vertex_t *vertices=NULL;
     uint32_t *indices=NULL;
     rmgui__native_instance_t *meta=NULL;
-    rmgui_replay_result_t result=rmgui__native_write_vertices(c->writer,2*n,&vertices);
-    if (result==RMGUI_REPLAY_OK) result=rmgui__native_write_indices(c->writer,9*n-6,&indices);
-    if (result==RMGUI_REPLAY_OK) result=rmgui__native_write_instances(c->writer,1,&meta);
-    if (result!=RMGUI_REPLAY_OK) return result;
-    if (!vertices) return RMGUI_REPLAY_OK;
+    rmgui_native_result_t result=rmgui__native_write_vertices(c->writer,2*n,&vertices);
+    if (result==RMGUI_NATIVE_OK) result=rmgui__native_write_indices(c->writer,9*n-6,&indices);
+    if (result==RMGUI_NATIVE_OK) result=rmgui__native_write_instances(c->writer,1,&meta);
+    if (result!=RMGUI_NATIVE_OK) return result;
+    if (!vertices) return RMGUI_NATIVE_OK;
     memset(meta,0,sizeof *meta); clip_box(c,meta->clip);
     uint32_t tint=color_bits(a.color);
     size_t vertex=0;
@@ -190,7 +190,7 @@ static rmgui_replay_result_t polygon(rmgui__native_context_t *c)
  * with fractional minor coverage; endpoint columns lie on pixel centres, so
  * they are exactly one opaque pixel and shared endpoints of chained segments
  * overdraw idempotently. */
-static rmgui_replay_result_t pixel_line(rmgui__native_context_t *c)
+static rmgui_native_result_t pixel_line(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
     rmgui_target_basic_args_t basic;
@@ -222,7 +222,7 @@ static rmgui_replay_result_t pixel_line(rmgui__native_context_t *c)
     return instance(c,&v,box,basic.color);
 }
 
-static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
+static rmgui_native_result_t geometry(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
     if (cmd->op==RMGUI_CMD_AA_POLYGON) return polygon(c);
@@ -241,7 +241,7 @@ static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
             radius=q8(a.to.x_q16); ry=q8(a.to.y_q16);
             v.flags=GEOMETRY_ELLIPSE; v.p0[0]=(float)radius; v.p0[1]=(float)ry;
         }
-        if (radius<=0 || ry<=0 || (v.flags==GEOMETRY_RING && v.p0[1]>=radius)) return RMGUI_REPLAY_OK;
+        if (radius<=0 || ry<=0 || (v.flags==GEOMETRY_RING && v.p0[1]>=radius)) return RMGUI_NATIVE_OK;
         v.uv[0]=(float)x; v.uv[1]=(float)y;
         box[0]=x-radius-1; box[1]=y-ry-1; box[2]=x+radius+1; box[3]=y+ry+1;
         break;
@@ -250,7 +250,7 @@ static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
         double tx=q8(a.to.x_q16),ty=q8(a.to.y_q16);
         radius=a.width>0 ? floor(((double)a.width+256.0)/512.0)/256.0 : 0;
         v.p0[1]=(cmd->flags>>1)&1;
-        if (radius<=0 || (x==tx && y==ty && v.p0[1]==0)) return RMGUI_REPLAY_OK;
+        if (radius<=0 || (x==tx && y==ty && v.p0[1]==0)) return RMGUI_NATIVE_OK;
         v.flags=GEOMETRY_LINE; v.p0[0]=(float)radius;
         double length=hypot(tx-x,ty-y);
         double dx=length>0 ? (tx-x)/length : 0,dy=length>0 ? (ty-y)/length : 0;
@@ -269,7 +269,7 @@ static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
         if (cmd->op==RMGUI_CMD_GLOW_ROUNDED && r.value>GEOMETRY_GLOW_LIMIT)
             return c->writer->counting ? rmgui__native_blur_preflight(c) :
                 rmgui__native_blur_encode(c);
-        if (cmd->rect.w<=0 || cmd->rect.h<=0) return RMGUI_REPLAY_OK;
+        if (cmd->rect.w<=0 || cmd->rect.h<=0) return RMGUI_NATIVE_OK;
         double grow=cmd->op==RMGUI_CMD_GLOW_ROUNDED ? r.value : 1;
         box[0]=(double)cmd->rect.x-grow; box[1]=(double)cmd->rect.y-grow;
         box[2]=(double)cmd->rect.x+cmd->rect.w+grow; box[3]=(double)cmd->rect.y+cmd->rect.h+grow;
@@ -282,16 +282,16 @@ static rmgui_replay_result_t geometry(rmgui__native_context_t *c)
         v.p1[0]=(float)(v.flags==GEOMETRY_GLOW ? r.value : q8(r.value)); color=r.color;
         break;
     }
-    default: return RMGUI_REPLAY_REFUSED;
+    default: return RMGUI_NATIVE_REFUSED;
     }
     return instance(c,&v,box,color);
 }
 
-rmgui_replay_result_t rmgui__native_geometry_preflight(rmgui__native_context_t *c)
+rmgui_native_result_t rmgui__native_geometry_preflight(rmgui__native_context_t *c)
 {
     return geometry(c);
 }
-rmgui_replay_result_t rmgui__native_geometry_encode(rmgui__native_context_t *c)
+rmgui_native_result_t rmgui__native_geometry_encode(rmgui__native_context_t *c)
 {
     return geometry(c);
 }
@@ -330,25 +330,25 @@ static sg_pipeline_desc geometry_pipeline(sg_shader shader,int mesh,int add)
     return p;
 }
 
-rmgui_replay_result_t rmgui__native_geometry_program_create(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_geometry_program_create(rmgui_native_t *g)
 {
     geometry_program_t *p=calloc(1,sizeof *p);
-    if (!p) return RMGUI_REPLAY_BACKEND;
+    if (!p) return RMGUI_NATIVE_BACKEND;
     g->family_state[3]=p;
     const sg_shader_desc *descs[]={rmgui_native410_geometry_shader_desc(sg_query_backend()),rmgui_native410_polygon_shader_desc(sg_query_backend())};
     for (int mesh=0;mesh<2;++mesh) {
-        if (!descs[mesh]) return RMGUI_REPLAY_BACKEND;
+        if (!descs[mesh]) return RMGUI_NATIVE_BACKEND;
         sg_shader_desc shader=*descs[mesh];
         if (sg_query_backend()==SG_BACKEND_GLCORE) {
             shader.vertex_func.source=(const char *)(mesh ? rmgui_native410_native_polygon_vs_source_glsl330 : rmgui_native410_native_geometry_vs_source_glsl330);
             shader.fragment_func.source=(const char *)(mesh ? rmgui_native410_native_polygon_fs_source_glsl330 : rmgui_native410_native_geometry_fs_source_glsl330);
         }
         p->shaders[mesh]=sg_make_shader(&shader);
-        if (sg_query_shader_state(p->shaders[mesh])!=SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+        if (sg_query_shader_state(p->shaders[mesh])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
         for (int add=0;add<2;++add) {
             sg_pipeline_desc pipeline=geometry_pipeline(p->shaders[mesh],mesh,add);
             p->pipelines[mesh][add]=sg_make_pipeline(&pipeline);
-            if (sg_query_pipeline_state(p->pipelines[mesh][add])!=SG_RESOURCESTATE_VALID) return RMGUI_REPLAY_BACKEND;
+            if (sg_query_pipeline_state(p->pipelines[mesh][add])!=SG_RESOURCESTATE_VALID) return RMGUI_NATIVE_BACKEND;
         }
     }
     static const float corners[]={0,0,1,0,0,1,0,1,1,0,1,1};
@@ -356,7 +356,7 @@ rmgui_replay_result_t rmgui__native_geometry_program_create(rmgui_native_t *g)
     p->atlas_sampler=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,
         .mag_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
     return sg_query_buffer_state(p->corners)==SG_RESOURCESTATE_VALID &&
-        sg_query_sampler_state(p->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        sg_query_sampler_state(p->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
 void rmgui__native_geometry_program_release(rmgui_native_t *g)

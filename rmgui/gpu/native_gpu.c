@@ -13,9 +13,9 @@ static int outside(void)
     return sg_isvalid() && sg_query_pass_state() == SG_PASSSTATE_NONE;
 }
 
-static rmgui_replay_status_t initial_status(void)
+static rmgui_native_status_t initial_status(void)
 {
-    return (rmgui_replay_status_t){.result=RMGUI_REPLAY_ARGS,
+    return (rmgui_native_status_t){.result=RMGUI_NATIVE_ARGS,
         .opcode=RMGUI_CMD_COUNT,.command_index=SIZE_MAX};
 }
 
@@ -41,23 +41,23 @@ static void reset_writer(rmgui__native_writer_t *w, int counting)
     w->counting=counting;
 }
 
-static rmgui_replay_result_t reserve(size_t capacity, size_t *used,
+static rmgui_native_result_t reserve(size_t capacity, size_t *used,
     size_t count, size_t *first)
 {
-    if (*used>capacity || count>capacity-*used) return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+    if (*used>capacity || count>capacity-*used) return RMGUI_NATIVE_STORAGE_EXHAUSTED;
     *first=*used;
     *used+=count;
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 #define DEFINE_WRITER(name, type, field, count_field, capacity_field) \
-    rmgui_replay_result_t rmgui__native_write_##name(rmgui__native_writer_t *w, \
+    rmgui_native_result_t rmgui__native_write_##name(rmgui__native_writer_t *w, \
         size_t count, type **out) \
     { \
-        if (!w || !out) return RMGUI_REPLAY_ARGS; \
+        if (!w || !out) return RMGUI_NATIVE_ARGS; \
         size_t first; \
-        rmgui_replay_result_t result=reserve(w->capacity_field,&w->count_field,count,&first); \
-        if (result==RMGUI_REPLAY_OK) *out=w->counting ? NULL : w->field+first; \
+        rmgui_native_result_t result=reserve(w->capacity_field,&w->count_field,count,&first); \
+        if (result==RMGUI_NATIVE_OK) *out=w->counting ? NULL : w->field+first; \
         return result; \
     }
 DEFINE_WRITER(instances,rmgui__native_instance_t,instances,instance_count,instance_capacity)
@@ -65,49 +65,49 @@ DEFINE_WRITER(vertices,rmgui__native_vertex_t,vertices,vertex_count,vertex_capac
 DEFINE_WRITER(indices,uint32_t,indices,index_count,index_capacity)
 #undef DEFINE_WRITER
 
-rmgui_replay_result_t rmgui__native_write_parameters(rmgui__native_writer_t *w,
+rmgui_native_result_t rmgui__native_write_parameters(rmgui__native_writer_t *w,
     size_t count, float (**out)[4])
 {
-    if (!w || !out) return RMGUI_REPLAY_ARGS;
+    if (!w || !out) return RMGUI_NATIVE_ARGS;
     size_t first;
-    rmgui_replay_result_t result=reserve(w->parameter_capacity,&w->parameter_count,count,&first);
-    if (result==RMGUI_REPLAY_OK) *out=w->counting ? NULL : w->parameters+first;
+    rmgui_native_result_t result=reserve(w->parameter_capacity,&w->parameter_count,count,&first);
+    if (result==RMGUI_NATIVE_OK) *out=w->counting ? NULL : w->parameters+first;
     return result;
 }
 
-rmgui_replay_result_t rmgui__native_write_run(rmgui__native_writer_t *w,
+rmgui_native_result_t rmgui__native_write_run(rmgui__native_writer_t *w,
     const rmgui__native_run_t *run)
 {
-    if (!w || !run) return RMGUI_REPLAY_ARGS;
+    if (!w || !run) return RMGUI_NATIVE_ARGS;
     size_t first;
-    rmgui_replay_result_t result=reserve(w->run_capacity,&w->run_count,1,&first);
-    if (result==RMGUI_REPLAY_OK && !w->counting) w->runs[first]=*run;
+    rmgui_native_result_t result=reserve(w->run_capacity,&w->run_count,1,&first);
+    if (result==RMGUI_NATIVE_OK && !w->counting) w->runs[first]=*run;
     return result;
 }
 
-rmgui_replay_result_t rmgui__native_write_pass(rmgui__native_writer_t *w,
+rmgui_native_result_t rmgui__native_write_pass(rmgui__native_writer_t *w,
     const rmgui__native_pass_t *pass)
 {
-    if (!w || !pass) return RMGUI_REPLAY_ARGS;
+    if (!w || !pass) return RMGUI_NATIVE_ARGS;
     size_t first;
-    rmgui_replay_result_t result=reserve(w->pass_capacity,&w->pass_count,1,&first);
-    if (result==RMGUI_REPLAY_OK && !w->counting) w->passes[first]=*pass;
-    if (result==RMGUI_REPLAY_OK) w->run_boundary=w->run_count;
+    rmgui_native_result_t result=reserve(w->pass_capacity,&w->pass_count,1,&first);
+    if (result==RMGUI_NATIVE_OK && !w->counting) w->passes[first]=*pass;
+    if (result==RMGUI_NATIVE_OK) w->run_boundary=w->run_count;
     return result;
 }
 
-rmgui_replay_result_t rmgui__native_enqueue_dependency(rmgui__native_context_t *c,
+rmgui_native_result_t rmgui__native_enqueue_dependency(rmgui__native_context_t *c,
     const rmgui__native_dependency_t *dependency)
 {
-    if (!c || !c->writer || !dependency) return RMGUI_REPLAY_ARGS;
+    if (!c || !c->writer || !dependency) return RMGUI_NATIVE_ARGS;
     if ((unsigned)dependency->kind>RMGUI_NATIVE_DEP_CPU_CAPTURE ||
         (unsigned)dependency->pass>RMGUI_NATIVE_PASS_CAPTURE ||
         dependency->source==dependency->destination || dependency->scope!=c->scope ||
-        dependency->source_epoch>c->epoch) return RMGUI_REPLAY_INVALID;
+        dependency->source_epoch>c->epoch) return RMGUI_NATIVE_INVALID;
     rmgui__native_writer_t *w=c->writer;
     size_t first;
-    rmgui_replay_result_t result=reserve(w->dependency_capacity,&w->dependency_count,1,&first);
-    if (result==RMGUI_REPLAY_OK && !w->counting) w->dependencies[first]=*dependency;
+    rmgui_native_result_t result=reserve(w->dependency_capacity,&w->dependency_count,1,&first);
+    if (result==RMGUI_NATIVE_OK && !w->counting) w->dependencies[first]=*dependency;
     return result;
 }
 
@@ -133,7 +133,7 @@ static int capacities_valid(const rmgui_native_desc_t *d)
         2*(uint64_t)d->storage.upload_bytes<=SIZE_MAX;
 }
 
-static rmgui_replay_result_t allocate_arrays(rmgui_native_t *g)
+static rmgui_native_result_t allocate_arrays(rmgui_native_t *g)
 {
     rmgui__native_writer_t *w=&g->writer;
     const rmgui_native_desc_t *d=&g->desc;
@@ -152,10 +152,10 @@ static rmgui_replay_result_t allocate_arrays(rmgui_native_t *g)
     g->stream_guards=calloc(d->storage.resources+1,sizeof *g->stream_guards);
     return w->instances && w->vertices && w->indices && w->parameters && w->runs &&
         w->passes && w->dependencies && g->resource_map && g->stream_guards ?
-        RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
-static rmgui_replay_result_t create_buffers(rmgui_native_t *g)
+static rmgui_native_result_t create_buffers(rmgui_native_t *g)
 {
     const rmgui__native_writer_t *w=&g->writer;
     g->instance_retained=sg_make_buffer(&(sg_buffer_desc){
@@ -179,28 +179,28 @@ static rmgui_replay_result_t create_buffers(rmgui_native_t *g)
         sg_query_buffer_state(g->vertex_buffer)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->index_buffer)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(g->parameter_buffer)==SG_RESOURCESTATE_VALID ?
-        RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
-rmgui_replay_result_t rmgui_native_create(rmgui_native_t **out,
+rmgui_native_result_t rmgui_native_create(rmgui_native_t **out,
     const rmgui_native_desc_t *desc)
 {
-    if (!out || !desc || !capacities_valid(desc)) return RMGUI_REPLAY_ARGS;
-    if (!outside()) return RMGUI_REPLAY_STATE;
+    if (!out || !desc || !capacities_valid(desc)) return RMGUI_NATIVE_ARGS;
+    if (!outside()) return RMGUI_NATIVE_STATE;
     rmgui_native_t *g=calloc(1,sizeof *g);
-    if (!g) return RMGUI_REPLAY_BACKEND;
+    if (!g) return RMGUI_NATIVE_BACKEND;
     g->desc=*desc;
     g->status=initial_status();
-    rmgui_replay_result_t result=rmgui__gpu_store_create(&g->store,&desc->storage);
-    if (result==RMGUI_REPLAY_OK) result=allocate_arrays(g);
-    if (result==RMGUI_REPLAY_OK) result=create_buffers(g);
-    if (result==RMGUI_REPLAY_OK) result=rmgui__native_backend_create(g);
-    if (result!=RMGUI_REPLAY_OK) { rmgui_native_release(g); return result; }
+    rmgui_native_result_t result=rmgui__gpu_store_create(&g->store,&desc->storage);
+    if (result==RMGUI_NATIVE_OK) result=allocate_arrays(g);
+    if (result==RMGUI_NATIVE_OK) result=create_buffers(g);
+    if (result==RMGUI_NATIVE_OK) result=rmgui__native_backend_create(g);
+    if (result!=RMGUI_NATIVE_OK) { rmgui_native_release(g); return result; }
     g->desc.storage.image_pools=NULL;
     g->desc.storage.mask_pools=NULL;
     g->desc.storage.surface_pools=NULL;
     *out=g;
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 void rmgui_native_cancel(rmgui_native_t *g)
@@ -233,13 +233,13 @@ void rmgui_native_release(rmgui_native_t *g)
     free(g->writer.dependencies); free(g->resource_map); free(g->stream_guards); free(g);
 }
 
-static rmgui_replay_result_t validate_stream(const rmgui_draw_stream_t *s)
+static rmgui_native_result_t validate_stream(const rmgui_draw_stream_t *s)
 {
     rmgui_target_status_t status=rmgui__target_validate_stream(s);
-    if (status==RMGUI_TARGET_RESOURCE_CHANGED) return RMGUI_REPLAY_CHANGED;
-    if (status==RMGUI_TARGET_STATE) return RMGUI_REPLAY_STATE;
-    if (status!=RMGUI_TARGET_OK || !rmgui__target_replay_valid(s)) return RMGUI_REPLAY_INVALID;
-    return RMGUI_REPLAY_OK;
+    if (status==RMGUI_TARGET_RESOURCE_CHANGED) return RMGUI_NATIVE_CHANGED;
+    if (status==RMGUI_TARGET_STATE) return RMGUI_NATIVE_STATE;
+    if (status!=RMGUI_TARGET_OK || !rmgui__target_replay_valid(s)) return RMGUI_NATIVE_INVALID;
+    return RMGUI_NATIVE_OK;
 }
 
 static void guard_stream(rmgui_native_t *g, const rmgui_draw_stream_t *s)
@@ -285,15 +285,15 @@ static int streams_unchanged(const rmgui_native_t *g)
     return 1;
 }
 
-static rmgui_replay_result_t preflight(rmgui_native_t *g,
+static rmgui_native_result_t preflight(rmgui_native_t *g,
     const rmgui_draw_stream_t *s, unsigned depth, uint32_t *next_scope)
 {
     if (depth==RMGUI_TARGET_LAYER_DEPTH_MAX || *next_scope==UINT32_MAX ||
-        s->command_count>UINT32_MAX) return RMGUI_REPLAY_INVALID;
+        s->command_count>UINT32_MAX) return RMGUI_NATIVE_INVALID;
     uint32_t scope=(*next_scope)++;
     if (s->resource_count>g->desc.storage.resources-g->map_count) {
-        g->status.capacity=RMGUI_REPLAY_CAPACITY_RESOURCES;
-        return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+        g->status.capacity=RMGUI_NATIVE_CAPACITY_RESOURCES;
+        return RMGUI_NATIVE_STORAGE_EXHAUSTED;
     }
     size_t first=g->map_count;
     g->map_count+=s->resource_count;
@@ -303,34 +303,34 @@ static rmgui_replay_result_t preflight(rmgui_native_t *g,
         const rmgui_draw_command_t *command=&s->commands[i];
         g->status.opcode=command->op; g->status.command_index=i;
         if (command->op>=RMGUI_CMD_COUNT || command->op>=RMGUI_NATIVE_OPCODE_CAPACITY)
-            return RMGUI_REPLAY_INVALID;
+            return RMGUI_NATIVE_INVALID;
         const rmgui__native_op_hooks_t *hooks=&rmgui__native_op_table[command->op];
         rmgui__native_context_t context={.native=g,.store=g->store,.writer=&g->writer,
             .stream=s,.command=command,.resource_map=g->resource_map+first,
             .command_index=i,.scope=scope,.epoch=(uint32_t)i,
             .target=RMGUI_GPU_SLOT_INVALID,.width=s->width,.height=s->height};
-        rmgui_replay_result_t result=hooks->preflight(&context);
-        if (result!=RMGUI_REPLAY_OK) return result;
+        rmgui_native_result_t result=hooks->preflight(&context);
+        if (result!=RMGUI_NATIVE_OK) return result;
         ++g->pending_stats.commands[command->op];
     }
     for (size_t i=0;i<s->resource_count;++i) {
         if (s->resources[i].kind!=RMGUI_RESOURCE_SUBSTREAM) continue;
-        rmgui_replay_result_t result=preflight(g,s->resources[i].borrowed,depth+1,next_scope);
-        if (result!=RMGUI_REPLAY_OK) return result;
+        rmgui_native_result_t result=preflight(g,s->resources[i].borrowed,depth+1,next_scope);
+        if (result!=RMGUI_NATIVE_OK) return result;
     }
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
-static rmgui_replay_result_t finish_status(rmgui_native_t *g, rmgui_replay_result_t result)
+static rmgui_native_result_t finish_status(rmgui_native_t *g, rmgui_native_result_t result)
 {
-    if (g->status.capacity==RMGUI_REPLAY_CAPACITY_NONE)
+    if (g->status.capacity==RMGUI_NATIVE_CAPACITY_NONE)
         g->status.capacity=g->store->capacity;
     g->status.result=result;
     g->status.instances=g->writer.instance_count;
     g->status.resources=g->map_count;
     g->status.images=g->store->texture_count>2 ? g->store->texture_count-2 : 0;
     g->status.upload_bytes=g->store->upload_used;
-    if (result==RMGUI_REPLAY_OK) {
+    if (result==RMGUI_NATIVE_OK) {
         g->status.opcode=RMGUI_CMD_COUNT;
         g->status.command_index=SIZE_MAX;
     }
@@ -365,7 +365,7 @@ static int sampled_image_valid(sg_image handle, sg_view sampled_view,
         view.texture.slices.count==1;
 }
 
-static rmgui_replay_result_t validate_bindings(const rmgui_native_t *g)
+static rmgui_native_result_t validate_bindings(const rmgui_native_t *g)
 {
     const rmgui_native_prepare_desc_t *f=&g->frame;
     for (size_t i=0;i<f->external_resource_count;++i) {
@@ -377,26 +377,26 @@ static rmgui_replay_result_t validate_bindings(const rmgui_native_t *g)
                 e->binding.height,e->representation==RMGUI_NATIVE_R8 ?
                 SG_PIXELFORMAT_R8 : SG_PIXELFORMAT_RGBA8) ||
             !resource_matches(g->stream,RMGUI_RESOURCE_PINNED_RGBA,e->binding.source))
-            return RMGUI_REPLAY_INVALID;
+            return RMGUI_NATIVE_INVALID;
         for (size_t j=0;j<i;++j)
             if (f->external_resources[j].binding.source==e->binding.source)
-                return RMGUI_REPLAY_INVALID;
+                return RMGUI_NATIVE_INVALID;
     }
     for (size_t i=0;i<f->gpu_only_capture_count;++i) {
         const rmgui_fb_t *output=f->gpu_only_captures[i];
         if (!output || !resource_matches(g->stream,RMGUI_RESOURCE_CAPTURE_RGBA,output))
-            return RMGUI_REPLAY_INVALID;
+            return RMGUI_NATIVE_INVALID;
         for (size_t j=0;j<i;++j)
-            if (f->gpu_only_captures[j]==output) return RMGUI_REPLAY_INVALID;
+            if (f->gpu_only_captures[j]==output) return RMGUI_NATIVE_INVALID;
     }
     if (f->initial.id || f->initial_view.id) {
         if (!sampled_image_valid(f->initial,f->initial_view,f->width,f->height,
-            SG_PIXELFORMAT_RGBA8)) return RMGUI_REPLAY_INVALID;
+            SG_PIXELFORMAT_RGBA8)) return RMGUI_NATIVE_INVALID;
     }
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
-rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
+rmgui_native_result_t rmgui_native_prepare(rmgui_native_t *g,
     rmgui_draw_stream_t *stream, const rmgui_native_prepare_desc_t *frame)
 {
     if (g) g->status=initial_status();
@@ -405,11 +405,11 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
         frame->gpu_only_capture_count>g->desc.storage.resources ||
         (frame->gpu_only_capture_count && !frame->gpu_only_captures) ||
         frame->external_resource_count>g->desc.storage.resources ||
-        (frame->external_resource_count && !frame->external_resources)) return RMGUI_REPLAY_ARGS;
-    if (!outside() || g->ready) return finish_status(g,RMGUI_REPLAY_STATE);
+        (frame->external_resource_count && !frame->external_resources)) return RMGUI_NATIVE_ARGS;
+    if (!outside() || g->ready) return finish_status(g,RMGUI_NATIVE_STATE);
     if (g->bound_once && g->bound_frame==sg_query_stats().prev_frame.frame_index) {
         release_stream(stream,0);
-        return finish_status(g,RMGUI_REPLAY_STATE);
+        return finish_status(g,RMGUI_NATIVE_STATE);
     }
     g->bound_once=0;
     rmgui_native_cancel(g);
@@ -418,23 +418,23 @@ rmgui_replay_result_t rmgui_native_prepare(rmgui_native_t *g,
     rmgui__gpu_store_begin(g->store);
     rmgui__native_effects_frame_begin(g);
     rmgui__native_field_frame_begin(g);
-    rmgui_replay_result_t result=validate_stream(stream);
-    if (result==RMGUI_REPLAY_OK && (stream->width!=frame->width || stream->height!=frame->height))
-        result=RMGUI_REPLAY_INVALID;
-    if (result==RMGUI_REPLAY_OK) result=validate_bindings(g);
+    rmgui_native_result_t result=validate_stream(stream);
+    if (result==RMGUI_NATIVE_OK && (stream->width!=frame->width || stream->height!=frame->height))
+        result=RMGUI_NATIVE_INVALID;
+    if (result==RMGUI_NATIVE_OK) result=validate_bindings(g);
     reset_writer(&g->writer,1);
     uint32_t next_scope=0;
-    if (result==RMGUI_REPLAY_OK) result=preflight(g,stream,0,&next_scope);
-    if (result==RMGUI_REPLAY_OK) result=rmgui__native_frame_prepare(g);
+    if (result==RMGUI_NATIVE_OK) result=preflight(g,stream,0,&next_scope);
+    if (result==RMGUI_NATIVE_OK) result=rmgui__native_frame_prepare(g);
     finish_status(g,result);
-    if (result!=RMGUI_REPLAY_OK) {
+    if (result!=RMGUI_NATIVE_OK) {
         g->plan_valid=0;
         rmgui_native_cancel(g);
         return result;
     }
     g->bound_frame=sg_query_stats().prev_frame.frame_index;
     g->ready=1;
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 static size_t damaged_pixels(const rmgui_native_t *g)
@@ -474,13 +474,13 @@ static void resource_stats(rmgui_native_t *g)
     s->dependency_pixels+=s->damage_pixels;
 }
 
-rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
+rmgui_native_result_t rmgui_native_consume(rmgui_native_t *g)
 {
     if (!g || !g->ready || !sg_isvalid() || sg_query_pass_state()!=SG_PASSSTATE_RENDER ||
-        g->bound_frame!=sg_query_stats().prev_frame.frame_index) return RMGUI_REPLAY_STATE;
-    if (!streams_unchanged(g)) return RMGUI_REPLAY_CHANGED;
-    rmgui_replay_result_t result=validate_bindings(g);
-    if (result!=RMGUI_REPLAY_OK) return result;
+        g->bound_frame!=sg_query_stats().prev_frame.frame_index) return RMGUI_NATIVE_STATE;
+    if (!streams_unchanged(g)) return RMGUI_NATIVE_CHANGED;
+    rmgui_native_result_t result=validate_bindings(g);
+    if (result!=RMGUI_NATIVE_OK) return result;
     rmgui__native_frame_consume(g);
     rmgui__gpu_store_commit(g->store);
     rmgui__native_effects_publish(g);
@@ -492,7 +492,7 @@ rmgui_replay_result_t rmgui_native_consume(rmgui_native_t *g)
     g->stream_guard_count=0;
     release_stream(g->stream,0); g->stream=NULL; g->ready=0;
     g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 rmgui_native_stats_t rmgui_native_stats(const rmgui_native_t *g)
@@ -500,7 +500,7 @@ rmgui_native_stats_t rmgui_native_stats(const rmgui_native_t *g)
     return g ? g->stats : (rmgui_native_stats_t){0};
 }
 
-rmgui_replay_status_t rmgui_native_status(const rmgui_native_t *g)
+rmgui_native_status_t rmgui_native_status(const rmgui_native_t *g)
 {
     return g ? g->status : initial_status();
 }

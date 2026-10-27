@@ -4,7 +4,7 @@
 
 /* Renderer-neutral, object-owned residency. No global mutable state, renderer
  * callbacks or ownership of source bytes. One instance per renderer object.
- * All allocations/sg handle creation occur in create/grow, outside passes.
+ * All allocations/sg handle creation occur in create, outside passes.
  * begin/bind/glyph only plan bounded staging; upload publishes image residency.
  * cancel rolls back working glyph placements and already-written glyph pixels;
  * commit accepts them. An uploaded image remains resident even after cancel.
@@ -24,8 +24,8 @@ typedef struct {
     rmgui_native_alpha_t representation;
 } rmgui__gpu_store_view_t;
 /* Create consumes tier lists only during this call; failure leaves *out unchanged. */
-rmgui_replay_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out,
-    const rmgui_replay_desc_t *desc);
+rmgui_native_result_t rmgui__gpu_store_create(rmgui__gpu_store_t **out,
+    const rmgui_native_storage_desc_t *desc);
 void rmgui__gpu_store_release(rmgui__gpu_store_t *store);
 void rmgui__gpu_store_begin(rmgui__gpu_store_t *store);
 void rmgui__gpu_store_cancel(rmgui__gpu_store_t *store);
@@ -33,10 +33,10 @@ void rmgui__gpu_store_commit(rmgui__gpu_store_t *store);
 /* Bind one validated source or surface, deduplicating equal immutable sources.
  * GLYPH uses glyph() instead; SUBSTREAM reserves a surface for the scheduler.
  * External binding never transfers ownership or writes host texture bytes. */
-rmgui_replay_result_t rmgui__gpu_store_bind(rmgui__gpu_store_t *store,
+rmgui_native_result_t rmgui__gpu_store_bind(rmgui__gpu_store_t *store,
     const rmgui_draw_stream_t *stream, const rmgui_draw_resource_t *resource,
     rmgui__gpu_slot_id *slot);
-rmgui_replay_result_t rmgui__gpu_store_external(rmgui__gpu_store_t *store,
+rmgui_native_result_t rmgui__gpu_store_external(rmgui__gpu_store_t *store,
     const rmgui_native_external_t *external, rmgui__gpu_slot_id *slot);
 /* Pin the whole validated tree before glyph placement, preserving all glyphs
  * needed this frame. glyph returns an opaque placement token, not a binding ID;
@@ -44,7 +44,7 @@ rmgui_replay_result_t rmgui__gpu_store_external(rmgui__gpu_store_t *store,
  * Sample all placements through slot GLYPH. No allocation or GPU work occurs. */
 void rmgui__gpu_store_pin(rmgui__gpu_store_t *store,
     const rmgui_draw_stream_t *stream);
-rmgui_replay_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *store,
+rmgui_native_result_t rmgui__gpu_store_glyph(rmgui__gpu_store_t *store,
     const rmgui_draw_stream_t *stream, const rmgui_draw_resource_t *resource,
     unsigned *placement);
 int rmgui__gpu_store_glyph_rect(const rmgui__gpu_store_t *store,
@@ -52,7 +52,7 @@ int rmgui__gpu_store_glyph_rect(const rmgui__gpu_store_t *store,
 int rmgui__gpu_store_view(const rmgui__gpu_store_t *store,
     rmgui__gpu_slot_id slot, rmgui__gpu_store_view_t *view);
 /* Upload staging once outside passes, after whole-frame preflight, before commit. */
-rmgui_replay_result_t rmgui__gpu_store_upload(rmgui__gpu_store_t *store);
+rmgui_native_result_t rmgui__gpu_store_upload(rmgui__gpu_store_t *store);
 /* Snapshot of the current transaction, retained after commit until begin/cancel.
  * Glyph bytes count unpadded coverage; image/upload bytes include row padding.
  * bindings excludes WHITE/GLYPH. gpu_bytes counts owned texture and staging
@@ -63,7 +63,7 @@ typedef struct {
     size_t resident_hits, resident_misses, glyph_hits, glyph_misses;
     size_t image_slots, mask_slots, surface_slots, used_slots, gpu_bytes;
     size_t atlas_bytes, image_bytes, mask_bytes, surface_bytes, staging_bytes;
-    rmgui_replay_capacity_t capacity;
+    rmgui_native_capacity_t capacity;
 } rmgui__gpu_store_stats_t;
 rmgui__gpu_store_stats_t rmgui__gpu_store_stats(const rmgui__gpu_store_t *store);
 
@@ -105,7 +105,7 @@ typedef struct {
 } rmgui__gpu_upload_t;
 
 struct rmgui__gpu_store {
-    rmgui_replay_desc_t desc;
+    rmgui_native_storage_desc_t desc;
     rmgui__gpu_texture_t *textures, atlas, white;
     rmgui__gpu_glyph_t *glyphs, *resident_glyphs;
     struct rmgui__gpu_atlas *atlas_index;
@@ -119,34 +119,24 @@ struct rmgui__gpu_store {
     size_t glyph_hits, glyph_misses;
     uint64_t serial, atlas_age;
     int atlas_written, begun;
-    rmgui_replay_capacity_t capacity;
+    rmgui_native_capacity_t capacity;
     rmgui_native_alpha_t *representations;
 };
 /* Annotate a bounded storage failure without changing the result code. */
-static inline rmgui_replay_result_t rmgui__gpu_store_capacity(rmgui__gpu_store_t *g,
-    rmgui_replay_capacity_t capacity, rmgui_replay_result_t result)
+static inline rmgui_native_result_t rmgui__gpu_store_capacity(rmgui__gpu_store_t *g,
+    rmgui_native_capacity_t capacity, rmgui_native_result_t result)
 {
     g->capacity=capacity;
     return result;
 }
 /* Stage tightly packed source rows, or zero-filled rows when bytes is NULL. */
-rmgui_replay_result_t rmgui__gpu_store_stage(rmgui__gpu_store_t *, unsigned,
+rmgui_native_result_t rmgui__gpu_store_stage(rmgui__gpu_store_t *, unsigned,
     int, int, int, int, int, const unsigned char *);
 /* Atlas index allocation and transaction machinery; never called by encoders. */
-struct rmgui__gpu_atlas *rmgui__gpu_atlas_create(const rmgui_replay_desc_t *);
+struct rmgui__gpu_atlas *rmgui__gpu_atlas_create(const rmgui_native_storage_desc_t *);
 void rmgui__gpu_atlas_destroy(rmgui__gpu_store_t *);
 void rmgui__gpu_atlas_restore(rmgui__gpu_store_t *);
 void rmgui__gpu_atlas_commit(rmgui__gpu_store_t *);
-/* A growth transaction borrows all unchanged storage until finish. Prepare
- * allocates additions only; finish accepts atomically or releases additions. */
-typedef struct {
-    rmgui__gpu_store_t next;
-    size_t old[4], start[4];
-    int slots_changed, staging_changed, shadow_changed;
-} rmgui__gpu_store_growth_t;
-rmgui_replay_result_t rmgui__gpu_store_grow_prepare(rmgui__gpu_store_t *,
-    const rmgui_replay_grow_desc_t *, rmgui__gpu_store_growth_t *);
-void rmgui__gpu_store_grow_finish(rmgui__gpu_store_t *, rmgui__gpu_store_growth_t *, int);
 /* Recorder's process-local content identity. */
 uint64_t rmgui__target_content_hash(const void *, size_t);
 #endif

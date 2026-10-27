@@ -40,15 +40,6 @@ if [ -n "$unprefixed" ]; then
     printf 'symbols: FAIL unprefixed library global %s\n' $unprefixed >&2
     exit 1
 fi
-replay_expected=$(printf '%s\n' rmgui_replay_cancel rmgui_replay_consume \
-    rmgui_replay_create rmgui_replay_grow rmgui_replay_prepare rmgui_replay_refused_operation \
-    rmgui_replay_release rmgui_replay_stats rmgui_replay_status)
-replay_defined=$(printf '%s\n' "$defined" | awk '/^rmgui_replay_/')
-if [ "$replay_defined" != "$replay_expected" ]; then
-    printf 'symbols: FAIL public replay symbol set differs; expected:\n%s\nactual:\n%s\n' \
-        "$replay_expected" "$replay_defined" >&2
-    exit 1
-fi
 case ${RMGUI_NATIVE_GPU:-1} in
     1) native_expected=$(printf '%s\n' rmgui_native_cancel rmgui_native_consume \
         rmgui_native_create rmgui_native_prepare rmgui_native_release \
@@ -80,12 +71,12 @@ fi
 pass_calls=$(printf '%s\n' "$undefined_listing" | awk '
     NF == 1 && /:$/ { member=$1 }
     NF >= 2 && $(NF-1) == "U" && $NF ~ /^sg_(begin_pass|end_pass)$/ {
-        if (member !~ /(^|[\/(])(gpu_replay[^\/()]*|native_frame)\.o\)?:$/)
+        if (member !~ /(^|[\/(])native_frame\.o\)?:$/)
             print $NF " in " member
     }')
 if [ -n "$pass_calls" ]; then
     printf 'symbols: FAIL offscreen pass import outside renderer scheduler unit %s\n' "$pass_calls" >&2
     exit 1
 fi
-printf 'symbols: offscreen pass imports restricted to replay units and native_frame.o PASS\n'
+printf 'symbols: offscreen pass imports restricted to native_frame.o PASS\n'
 printf 'symbols: no Sokol definitions or host lifecycle/platform imports PASS\n'

@@ -117,18 +117,18 @@ static int field_ramp(field_program_t *p,const void *key,size_t key_size,
     return (int)chosen;
 }
 
-static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
+static rmgui_native_result_t field_encode(rmgui__native_context_t *c)
 {
     const rmgui_draw_command_t *cmd=c->command;
     int64_t box[4];
     if (!field_box(c,box)) {
         if (!c->writer->counting) ++c->native->pending_stats.culled_commands;
-        return RMGUI_REPLAY_OK;
+        return RMGUI_NATIVE_OK;
     }
-    if (box[2]>16777216 || box[3]>16777216) return RMGUI_REPLAY_REFUSED;
+    if (box[2]>16777216 || box[3]>16777216) return RMGUI_NATIVE_REFUSED;
     int kind=cmd->op==RMGUI_CMD_VGRAD ? 0 : cmd->op==RMGUI_CMD_GRADIENT_LINEAR ? 1 :
         cmd->op==RMGUI_CMD_GRADIENT_RADIAL ? 2 : cmd->op==RMGUI_CMD_BACKDROP_RADIAL ? 3 : 4;
-    if (cmd->flags>(kind==0 ? 0u : 1u)) return RMGUI_REPLAY_REFUSED;
+    if (cmd->flags>(kind==0 ? 0u : 1u)) return RMGUI_NATIVE_REFUSED;
     rmgui_target_array_args_t array;
     rmgui_target_gradient_args_t gradient={0};
     rmgui_target_backdrop_args_t backdrop={0};
@@ -144,10 +144,10 @@ static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
     size_t parameter=c->writer->parameter_count,first=c->writer->instance_count;
     float (*stops)[4]=NULL;
     rmgui__native_instance_t *v=NULL;
-    rmgui_replay_result_t result=rmgui__native_write_parameters(c->writer,rows,&stops);
-    if (result!=RMGUI_REPLAY_OK) return result;
+    rmgui_native_result_t result=rmgui__native_write_parameters(c->writer,rows,&stops);
+    if (result!=RMGUI_NATIVE_OK) return result;
     result=rmgui__native_write_instances(c->writer,1,&v);
-    if (result!=RMGUI_REPLAY_OK || !v) return result;
+    if (result!=RMGUI_NATIVE_OK || !v) return result;
     *v=(rmgui__native_instance_t){0};
     v->rect[0]=(float)box[0]; v->rect[1]=(float)box[1];
     v->rect[2]=(float)(box[2]-box[0]); v->rect[3]=(float)(box[3]-box[1]);
@@ -213,8 +213,8 @@ static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
         }
         int row=field_ramp(program,key,key_size,(const float (*)[4])stops,count,palette);
         if (row<0) {
-            c->native->status.capacity=RMGUI_REPLAY_CAPACITY_INSTANCES;
-            return RMGUI_REPLAY_STORAGE_EXHAUSTED;
+            c->native->status.capacity=RMGUI_NATIVE_CAPACITY_INSTANCES;
+            return RMGUI_NATIVE_STORAGE_EXHAUSTED;
         }
         v->p1[3]=(float)row;
         v->tint=program->cache[row].opaque;
@@ -238,32 +238,32 @@ static rmgui_replay_result_t field_encode(rmgui__native_context_t *c)
             memcpy(previous->clip,v->p0,sizeof previous->clip);
             previous->uv[0]=v->p1[3];
             --w->instance_count;
-            return RMGUI_REPLAY_OK;
+            return RMGUI_NATIVE_OK;
         }
     }
     return rmgui__native_batch_append(c,&key,first,1,1u<<4);
 }
 
-rmgui_replay_result_t rmgui__native_gradient_preflight(rmgui__native_context_t *c)
+rmgui_native_result_t rmgui__native_gradient_preflight(rmgui__native_context_t *c)
 {
     return field_encode(c);
 }
-rmgui_replay_result_t rmgui__native_gradient_encode(rmgui__native_context_t *c)
+rmgui_native_result_t rmgui__native_gradient_encode(rmgui__native_context_t *c)
 {
     return field_encode(c);
 }
 
-rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_field_program_create(rmgui_native_t *g)
 {
     field_program_t *p=calloc(1,sizeof *p);
-    if (!p) return RMGUI_REPLAY_BACKEND;
+    if (!p) return RMGUI_NATIVE_BACKEND;
     g->family_state[FIELD_STATE]=p;
     size_t limit=(size_t)sg_query_limits().max_image_size_2d;
     p->rows=g->desc.parameters/2+1;
     if (p->rows>limit) p->rows=limit;
     p->parameter_rows=(g->desc.parameters+255)/256;
     if (limit<FIELD_WIDTH || p->parameter_rows>limit || sg_query_limits().max_vertex_attrs<9)
-        return RMGUI_REPLAY_BACKEND;
+        return RMGUI_NATIVE_BACKEND;
     p->cache=calloc(p->rows,sizeof *p->cache);
     p->ramp_data=calloc(p->rows,FIELD_WIDTH*4);
     p->ramp_upload=calloc(p->rows,FIELD_WIDTH*4);
@@ -280,9 +280,9 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
     p->retained_attachment=sg_make_view(&(sg_view_desc){.color_attachment.image=p->retained_image});
     p->retained_instances=sg_make_buffer(&(sg_buffer_desc){.size=sizeof(rmgui__native_instance_t),
         .usage={.vertex_buffer=true,.write_transient=true}});
-    if (!p->cache || !p->ramp_data || !p->ramp_upload || !p->parameter_data) return RMGUI_REPLAY_BACKEND;
+    if (!p->cache || !p->ramp_data || !p->ramp_upload || !p->parameter_data) return RMGUI_NATIVE_BACKEND;
     const sg_shader_desc *reflection=rmgui_native410_field_shader_desc(sg_query_backend());
-    if (!reflection) return RMGUI_REPLAY_BACKEND;
+    if (!reflection) return RMGUI_NATIVE_BACKEND;
     sg_shader_desc shader=*reflection;
     if (sg_query_backend()==SG_BACKEND_GLCORE) {
         shader.vertex_func.source=(const char *)rmgui_native410_native_field_vs_source_glsl330;
@@ -336,7 +336,7 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
             .label="rmgui-native-field"};
         p->pipelines[blend]=sg_make_pipeline(&desc);
         if (sg_query_pipeline_state(p->pipelines[blend])!=SG_RESOURCESTATE_VALID)
-            return RMGUI_REPLAY_BACKEND;
+            return RMGUI_NATIVE_BACKEND;
         if (blend==0) {
             desc.shader=p->retained_shader;
             for (unsigned i=2;i<9;++i) desc.layout.attrs[i]=(sg_vertex_attr_state){0};
@@ -349,7 +349,7 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
         sg_query_buffer_state(p->retained_instances)!=SG_RESOURCESTATE_VALID ||
         sg_query_view_state(p->retained_view)!=SG_RESOURCESTATE_VALID ||
         sg_query_view_state(p->retained_attachment)!=SG_RESOURCESTATE_VALID)
-        return RMGUI_REPLAY_BACKEND;
+        return RMGUI_NATIVE_BACKEND;
     return sg_query_shader_state(p->shader)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(p->corners)==SG_RESOURCESTATE_VALID &&
         sg_query_buffer_state(p->parameter_staging)==SG_RESOURCESTATE_VALID &&
@@ -358,7 +358,7 @@ rmgui_replay_result_t rmgui__native_field_program_create(rmgui_native_t *g)
         sg_query_view_state(p->ramp_view)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(p->point)==SG_RESOURCESTATE_VALID &&
         sg_query_sampler_state(p->linear)==SG_RESOURCESTATE_VALID &&
-        sg_query_sampler_state(p->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_REPLAY_OK : RMGUI_REPLAY_BACKEND;
+        sg_query_sampler_state(p->atlas_sampler)==SG_RESOURCESTATE_VALID ? RMGUI_NATIVE_OK : RMGUI_NATIVE_BACKEND;
 }
 
 void rmgui__native_field_program_release(rmgui_native_t *g)
@@ -481,7 +481,7 @@ static void field_retain(rmgui_native_t *g)
     p->retained_valid=1;
 }
 
-rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
+rmgui_native_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
 {
     field_program_t *p=g->family_state[FIELD_STATE];
     p->retained_run=SIZE_MAX;
@@ -491,7 +491,7 @@ rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
         2*(p->parameter_rows*256*sizeof *p->parameter_data+p->rows*FIELD_WIDTH*4);
     for (size_t i=0;i<g->writer.run_count;++i)
         if (g->writer.runs[i].key.program==RMGUI_NATIVE_PROGRAM_FIELD) used=1;
-    if (!used) return RMGUI_REPLAY_OK;
+    if (!used) return RMGUI_NATIVE_OK;
     size_t parameter_bytes=g->writer.parameter_count*sizeof *g->writer.parameters;
     size_t parameter_height=(g->writer.parameter_count+255)/256;
     if (parameter_bytes && (p->parameter_count!=g->writer.parameter_count ||
@@ -524,7 +524,7 @@ rmgui_replay_result_t rmgui__native_field_program_upload(rmgui_native_t *g)
         g->pending_stats.staging_upload_bytes+=dirty*FIELD_WIDTH*4;
     }
     field_retain(g);
-    return RMGUI_REPLAY_OK;
+    return RMGUI_NATIVE_OK;
 }
 
 static void field_draw(rmgui_native_t *g,const rmgui__native_pass_t *pass,
