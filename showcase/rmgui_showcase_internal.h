@@ -1211,9 +1211,6 @@ void skins_shutdown(void);
 /* The frame's bounded skin cache scope; restore the returned scope afterward. */
 rmgui_skin_cache_t *skins_cache_begin(void);
 void skins_cache_clear(void);
-/* Prepare a 16..96 MiB sprite arena for positive device-pixel dimensions.
- * Returns -1 on allocation failure without changing the previous arena. */
-int skins_cache_prepare(int width, int height);
 /* 1 when `text` decodes, with the active palette, as a complete schema-2 or
  * schema-3 declaration (role references and skins included); nothing is
  * installed or changed. The paste path asks it before routing text to a

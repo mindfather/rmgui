@@ -1,0 +1,105 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const os = require('node:os');
+const {spawn} = require('node:child_process');
+const assert = require('node:assert/strict');
+const [directory, chromium = 'chromium'] = process.argv.slice(2);
+assert(directory, 'usage: sheet_resize_web.cjs built-web-directory [chromium]');
+const site = path.resolve(directory);
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'rmgui-sheet-resize-'));
+const server = http.createServer((request, response) => {
+  const pathname = new URL(request.url, 'http://localhost').pathname;
+  if (pathname === '/') {
+    response.writeHead(200, {'Content-Type': 'text/html'});
+    response.end('<script src="/rmgui-showcase.js"></script><script>window.ready=createRmguiShowcase().then(m=>window.core=m)</script>');
+    return;
+  }
+  const file = path.resolve(site, '.' + pathname);
+  if (!file.startsWith(site + path.sep)) { response.writeHead(403).end(); return; }
+  fs.readFile(file, (error, bytes) => {
+    if (error) { response.writeHead(404).end(); return; }
+    response.writeHead(200, {'Content-Type': file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript'});
+    response.end(bytes);
+  });
+});
+let browser, serial = 0, buffer = '';
+const pending = new Map();
+function send(method, params = {}, sessionId) {
+  const id = ++serial;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout ${method}`)); }, 120000);
+    pending.set(id, {resolve, reject, timer});
+    browser.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0');
+  });
+}
+(async () => {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  browser = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
+    '--no-first-run', '--no-default-browser-check', '--remote-debugging-pipe',
+    '--force-device-scale-factor=1', '--window-size=1920,1080',
+    `--user-data-dir=${profile}`, 'about:blank'], {stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']});
+  browser.stdio[4].setEncoding('utf8');
+  browser.stdio[4].on('data', chunk => {
+    buffer += chunk;
+    for (let end; (end = buffer.indexOf('\0')) >= 0;) {
+      const message = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
+      const waiter = pending.get(message.id);
+      if (!waiter) continue;
+      pending.delete(message.id); clearTimeout(waiter.timer);
+      if (message.error) waiter.reject(new Error(JSON.stringify(message.error)));
+      else waiter.resolve(message.result);
+    }
+  });
+  const {targetId} = await send('Target.createTarget', {url: 'about:blank'});
+  const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
+  await send('Page.enable', {}, sessionId);
+  await send('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`}, sessionId);
+  for (let attempt = 0; attempt < 300; ++attempt) {
+    const state = await send('Runtime.evaluate', {expression: '!!window.core', returnByValue: true}, sessionId);
+    if (state.result.value) break;
+    assert(attempt < 299, 'wasm bootstrap timed out');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const result = await send('Runtime.evaluate', {returnByValue: true, expression: `(() => {
+    const m=window.core, rows=[];
+    const require=value=>{if(value!==0)throw Error(m.UTF8ToString(m._rmgui_showcase_diagnostic()));};
+    for(const page of [6,23]) {
+      require(m._rmgui_showcase_init(1920,1080,100));
+      const skin=m._malloc(5);m.stringToUTF8('lion',skin,5);
+      require(m._rmgui_showcase_select_skin(skin));m._free(skin);
+      require(m._rmgui_showcase_select_page(page));m._rmgui_showcase_pointer_leave();
+      m._rmgui_showcase_advance(2000);require(m._rmgui_showcase_frame());
+      let focused=false;
+      for(let i=0;i<m._rmgui_showcase_hotspot_count();++i) {
+        const line=m.UTF8ToString(m._rmgui_showcase_hotspot_line(i));
+        if(!line.startsWith('hotspot=desk-title-'+(page===6?'notes':'volume')+' '))continue;
+        const [,x,y]=/ center=(\\d+),(\\d+)/.exec(line).map(Number);
+        m._rmgui_showcase_pointer_button(x,y,1);m._rmgui_showcase_pointer_button(x,y,0);
+        require(m._rmgui_showcase_frame());focused=true;break;
+      }
+      if(!focused)throw Error('missing desktop title hotspot');
+      const samples=[];
+      for(let i=-21;i<21;++i) {
+        const step=(i+21)%21*2;
+        m._rmgui_showcase_damage(0,0,0,0);
+        const start=performance.now();
+        require(m._rmgui_showcase_resize(1920+step,1080+Math.floor(step/2),100));
+        if(i>=0)samples.push(performance.now()-start);
+      }
+      samples.sort((a,b)=>a-b);rows.push({page,median_ms:samples[10],p95_ms:samples[19],samples:21,warmup:21});
+      m._rmgui_showcase_shutdown();
+    }
+    return rows;
+  })()`}, sessionId);
+  assert(!result.exceptionDetails, JSON.stringify(result.exceptionDetails));
+  console.log(JSON.stringify({renderer: 'wasm-cpu', width: 1920, height: 1080, scale: 100,
+    timing: 'resize core; excludes canvas presentation', rows: result.result.value}));
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
+  if (browser && browser.exitCode === null && browser.signalCode === null) {
+    const exited = new Promise(resolve => browser.once('exit', resolve));
+    browser.kill('SIGTERM'); await exited;
+  }
+  server.close(); fs.rmSync(profile, {recursive: true, force: true});
+});

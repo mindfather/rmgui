@@ -325,13 +325,17 @@ int rmgui__draw_tile_bevel_to(rmgui_target_t *fb, rmgui_rect_t clip, rmgui_rect_
 }
 
 int rmgui__fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *sheet, rmgui_rect_t src,
-                        const rmgui_nine_patch_t *patch, int scale,
+                        unsigned tile_axes, int scale,
                         rmgui_color_t tint, const rmgui_color_t *low,
                         const rmgui_color_t *middle, int origin_x, int origin_y)
 {
     rmgui_target_t target = rmgui_target_cpu(fb);
     rmgui_rect_t dst = {0, 0, fb->width, fb->height};
-    if (patch != NULL)
-        return nine_patch(&target, dst, dst, sheet, src, patch, scale, tint, low, middle, 1);
-    return tile(&target, dst, dst, sheet, src, origin_x, origin_y, scale, tint, low, middle, 1);
+    rmgui__fill_axis_t ax = {0, fb->width, rmgui__fill_scaled(src.w, scale),
+        origin_x, src.x, src.w, (tile_axes & 1) != 0};
+    rmgui__fill_axis_t ay = {0, fb->height, rmgui__fill_scaled(src.h, scale),
+        origin_y, src.y, src.h, (tile_axes & 2) != 0};
+    if (!rmgui__fill_valid(&target, sheet, src, scale)) return -1;
+    rmgui__fill_region(&target, dst, sheet, ax, ay, tint, low, middle, 1);
+    return 0;
 }

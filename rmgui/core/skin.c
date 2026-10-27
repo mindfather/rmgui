@@ -235,7 +235,7 @@ static int readable_surface(const ink_surface_t *surface, rmgui_color_t candidat
             if (width > 64) width = 64;
             row = (rmgui_fb_t){width, 1, pixels};
             if (rmgui__fill_sprite(&row, surface->sheet, (rmgui_rect_t){x, y, width, 1},
-                NULL, 100, surface->tint, surface->stops >= 2 ? &surface->low : NULL,
+                3, 100, surface->tint, surface->stops >= 2 ? &surface->low : NULL,
                 surface->stops == 3 ? &surface->middle : NULL, 0, 0) != 0) return 0;
             for (int i = 0; i < width; ++i) {
                 rmgui_color_t face = {pixels[i * 4], pixels[i * 4 + 1],
@@ -320,6 +320,30 @@ static int overlaps(const rmgui_fb_t *a, const rmgui_fb_t *b)
     return x <= y ? (uint64_t)(y - x) < an : (uint64_t)(x - y) < bn;
 }
 
+static int opaque_source(const rmgui_style_resolved_t *rs,
+                           const rmgui_skin_bound_t *bound, rmgui_rect_t source)
+{
+    const rmgui_skin_t *skin = bound->declaration;
+    if (((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
+        skin->tier_percent > 400) return 0;
+    if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL && skin->tint.a != 255) return 0;
+    if (rs->skin_colors != NULL && skin->tint_kind >= RMGUI_SKIN_TINT_ROLE) {
+        if (tint_role(rs->skin_colors, skin->tint_role).a != 255) return 0;
+        if (skin->tint_kind >= RMGUI_SKIN_TINT_ROLE_RAMP &&
+            tint_role(rs->skin_colors, skin->tint.r).a != 255) return 0;
+        if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL &&
+            tint_role(rs->skin_colors, skin->tint.g).a != 255) return 0;
+    }
+    for (int y = 0; y < source.h; ++y) {
+        const uint8_t *row = bound->sheet->pixels +
+            ((size_t)(source.y + y) * (size_t)bound->sheet->width +
+             (size_t)source.x) * 4;
+        for (int x = 0; x < source.w; ++x)
+            if (row[(size_t)x * 4 + 3] != 255) return 0;
+    }
+    return 1;
+}
+
 int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
                     rmgui_skin_target_t target, rmgui_skin_part_t part,
                     rmgui_style_states_t states)
@@ -331,27 +355,42 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
     if (bound == NULL) return 0;
     skin = bound->declaration;
-    if (((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) /
-        skin->tier_percent > 400) return 0;
     if (skin->mode == RMGUI_SKIN_NINE_PATCH &&
         (skin->skip_center || skin->left + skin->right >= skin->source.w ||
          skin->top + skin->bottom >= skin->source.h)) return 0;
-    if (skin->tint_kind == RMGUI_SKIN_TINT_LITERAL && skin->tint.a != 255) return 0;
-    if (rs->skin_colors != NULL && skin->tint_kind >= RMGUI_SKIN_TINT_ROLE) {
-        if (tint_role(rs->skin_colors, skin->tint_role).a != 255) return 0;
-        if (skin->tint_kind >= RMGUI_SKIN_TINT_ROLE_RAMP &&
-            tint_role(rs->skin_colors, skin->tint.r).a != 255) return 0;
-        if (skin->tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL &&
-            tint_role(rs->skin_colors, skin->tint.g).a != 255) return 0;
-    }
-    for (int y = 0; y < skin->source.h; ++y) {
-        const uint8_t *row = bound->sheet->pixels +
-            ((size_t)(skin->source.y + y) * (size_t)bound->sheet->width +
-             (size_t)skin->source.x) * 4;
-        for (int x = 0; x < skin->source.w; ++x)
-            if (row[(size_t)x * 4 + 3] != 255) return 0;
-    }
-    return 1;
+    return opaque_source(rs, bound, skin->source);
+}
+
+rmgui_rect_t rmgui__skin_opaque_center(const rmgui_style_resolved_t *rs,
+    rmgui_skin_target_t target, rmgui_skin_part_t part,
+    rmgui_style_states_t states, rmgui_rect_t dst)
+{
+    rmgui_rect_t empty = {0, 0, 0, 0}, source;
+    const rmgui_skin_bound_t *bound;
+    const rmgui_skin_t *skin;
+    int64_t scale, left, top, right, bottom;
+    if (rs == NULL || dst.w <= 0 || dst.h <= 0 ||
+        target < 0 || target >= RMGUI_SKIN_TARGET_COUNT ||
+        part < 0 || part >= RMGUI_SKIN_PART_COUNT) return empty;
+    bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states, rs->scale_percent);
+    if (bound == NULL) return empty;
+    skin = bound->declaration;
+    if (skin->mode != RMGUI_SKIN_NINE_PATCH || skin->skip_center) return empty;
+    source = skin->source;
+    source.x += skin->left; source.y += skin->top;
+    source.w -= skin->left + skin->right;
+    source.h -= skin->top + skin->bottom;
+    if (source.w <= 0 || source.h <= 0 || !opaque_source(rs, bound, source)) return empty;
+    scale = ((int64_t)rs->scale_percent * 100 + skin->tier_percent / 2) / skin->tier_percent;
+    if (scale < 1) scale = 1;
+    left = ((int64_t)skin->left * scale + 50) / 100;
+    top = ((int64_t)skin->top * scale + 50) / 100;
+    right = ((int64_t)skin->right * scale + 50) / 100;
+    bottom = ((int64_t)skin->bottom * scale + 50) / 100;
+    if (left + right >= dst.w || top + bottom >= dst.h ||
+        (int64_t)dst.x + left > INT_MAX || (int64_t)dst.y + top > INT_MAX) return empty;
+    return (rmgui_rect_t){dst.x + (int)left, dst.y + (int)top,
+        dst.w - (int)(left + right), dst.h - (int)(top + bottom)};
 }
 
 #define SPRITE_CAP 416
@@ -367,11 +406,16 @@ typedef struct {
 } sprite_key_t;
 typedef struct {
     sprite_key_t key;
-    size_t offset, bytes, pixel_bytes;
+    size_t offset, bytes;
     uint64_t age;
     unsigned next;
 } sprite_entry_t;
 typedef struct { int x, width, flags; unsigned offset; } sprite_run_t;
+typedef struct {
+    size_t offset, pixel_bytes;
+    int width, height;
+    unsigned flags;
+} sprite_part_t;
 typedef struct {
     const uint8_t *pixels;
     int sheet_width, sheet_height;
@@ -512,16 +556,16 @@ static void sprite_run_emit(uint8_t *pixels, const uint8_t *row, int x, int widt
     ++*count;
 }
 
-static size_t sprite_runs(const sprite_key_t *key, uint8_t *pixels,
+static size_t sprite_runs(int width, int height, uint8_t *pixels,
                            unsigned *rows, sprite_run_t *runs, size_t *packed_bytes)
 {
     size_t count = 0, packed = 0;
-    for (int y = 0; y < key->height; ++y) {
-        const uint8_t *row = pixels + (size_t)y * (size_t)key->width * 4;
+    for (int y = 0; y < height; ++y) {
+        const uint8_t *row = pixels + (size_t)y * (size_t)width * 4;
         if (rows != NULL) rows[y] = (unsigned)count;
-        for (int x = 0; x < key->width;) {
+        for (int x = 0; x < width;) {
             int end = x + 1, kind = sprite_alpha(row[(size_t)x * 4 + 3]);
-            while (end < key->width && sprite_alpha(row[(size_t)end * 4 + 3]) == kind)
+            while (end < width && sprite_alpha(row[(size_t)end * 4 + 3]) == kind)
                 ++end;
             if (kind != 0) {
                 int literal = x;
@@ -530,7 +574,7 @@ static size_t sprite_runs(const sprite_key_t *key, uint8_t *pixels,
                     while (solid < end &&
                         memcmp(row + (size_t)at * 4, row + (size_t)solid * 4, 4) == 0)
                         ++solid;
-                    if (solid - at >= 4) {
+                    if (solid - at >= 4 || (at == 0 && solid == width)) {
                         if (literal < at)
                             sprite_run_emit(pixels, row, literal, at - literal, kind == 1,
                                             runs, &count, &packed);
@@ -547,22 +591,20 @@ static size_t sprite_runs(const sprite_key_t *key, uint8_t *pixels,
             x = end;
         }
     }
-    if (rows != NULL) rows[key->height] = (unsigned)count;
+    if (rows != NULL) rows[height] = (unsigned)count;
     if (packed_bytes != NULL) *packed_bytes = packed;
     return count;
 }
 
 static void sprite_tile_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
-                             const rmgui_skin_cache_t *cache,
-                             const sprite_entry_t *entry)
+                             const uint8_t *pixels, const sprite_part_t *part)
 {
     int x0, x1, y0, y1;
     int64_t left = dst.x > clip.x ? dst.x : clip.x;
     int64_t top = dst.y > clip.y ? dst.y : clip.y;
     int64_t right = (int64_t)dst.x + dst.w, bottom = (int64_t)dst.y + dst.h;
-    const uint8_t *pixels = cache->pixels + entry->offset;
-    int width = entry->key.width, height = entry->key.height;
-    const unsigned *rows = (const unsigned *)(pixels + entry->pixel_bytes);
+    int width = part->width, height = part->height;
+    const unsigned *rows = (const unsigned *)(pixels + part->pixel_bytes);
     const sprite_run_t *runs = (const sprite_run_t *)(rows + (size_t)height + 1);
     if (right > (int64_t)clip.x + clip.w) right = (int64_t)clip.x + clip.w;
     if (bottom > (int64_t)clip.y + clip.h) bottom = (int64_t)clip.y + clip.h;
@@ -641,45 +683,102 @@ static void sprite_tile_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst
     }
 }
 
-static void sprite_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
-                          const rmgui_skin_cache_t *cache, const sprite_entry_t *entry)
+static int sprite_boundary(int at, int count, int extent)
 {
-    int x0, x1, y0, y1;
-    int64_t left = dst.x, top = dst.y;
-    int64_t right = left + dst.w, bottom = top + dst.h;
-    const uint8_t *pixels = cache->pixels + entry->offset;
-    const unsigned *rows = (const unsigned *)(pixels + entry->pixel_bytes);
-    const sprite_run_t *runs = (const sprite_run_t *)(rows + (size_t)dst.h + 1);
-    if (left < clip.x) left = clip.x;
-    if (top < clip.y) top = clip.y;
-    if (right > (int64_t)clip.x + clip.w) right = (int64_t)clip.x + clip.w;
-    if (bottom > (int64_t)clip.y + clip.h) bottom = (int64_t)clip.y + clip.h;
-    if (!(entry->key.flags & 1)) {
-        sprite_tile_blit(fb, clip, dst, cache, entry);
-        return;
-    }
-    if (fb->pixels == NULL || !clip_span(left, right, fb->width, &x0, &x1) ||
-        !clip_span(top, bottom, fb->height, &y0, &y1)) return;
-    for (int y = y0; y < y1; ++y) {
-        unsigned row = (unsigned)(y - dst.y);
-        for (unsigned i = rows[row]; i < rows[row + 1]; ++i) {
-            int64_t a = (int64_t)dst.x + runs[i].x, b = a + runs[i].width;
-            uint8_t *d;
-            const uint8_t *s;
-            if (a < x0) a = x0;
-            if (b > x1) b = x1;
-            if (a >= b) continue;
-            d = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)a) * 4;
-            s = pixels + (size_t)runs[i].offset * 4;
-            if (runs[i].flags & 2) {
-                blend_rect(fb, (int)a, y, (int)b, y + 1, s[0], s[1], s[2], s[3]);
-            } else {
-                s += (size_t)(a - dst.x - runs[i].x) * 4;
-                if (runs[i].flags & 1) memcpy(d, s, (size_t)(b - a) * 4);
-                else for (; a < b; ++a, d += 4, s += 4)
-                    blend_over(d, s[0], s[1], s[2], s[3]);
+    int64_t numerator;
+    if (at <= 0) return 0;
+    if (at >= count || count <= 1 || extent <= 1) return extent;
+    numerator = (int64_t)at * (extent - 1) - (extent - 1) / 2;
+    return (int)((numerator + count - 2) / (count - 1));
+}
+
+static void sprite_stretch_blit(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
+                                 const uint8_t *pixels, const sprite_part_t *part)
+{
+    int width = part->width, height = part->height;
+    const unsigned *rows = (const unsigned *)(pixels + part->pixel_bytes);
+    const sprite_run_t *runs = (const sprite_run_t *)(rows + (size_t)height + 1);
+    int stretch_x = (part->flags & 16) != 0;
+    int stretch_y = (part->flags & 32) != 0;
+    clip = rmgui_rect_intersect(clip, dst);
+    clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0, fb->width, fb->height});
+    if (clip.w <= 0 || clip.h <= 0) return;
+    for (int y = clip.y; y < clip.y + clip.h;) {
+        int offset = y - dst.y;
+        int row = stretch_y ? (dst.h <= 1 ? 0 :
+            (int)(((int64_t)offset * (height - 1) + (dst.h - 1) / 2) / (dst.h - 1))) :
+            offset % height;
+        int end_y = stretch_y ? dst.y + sprite_boundary(row + 1, height, dst.h) : y + 1;
+        if (end_y > clip.y + clip.h) end_y = clip.y + clip.h;
+        if (rows[row + 1] - rows[row] == 1 && (runs[rows[row]].flags & 2) &&
+            runs[rows[row]].x == 0 && runs[rows[row]].width == width) {
+            const uint8_t *source = pixels + (size_t)runs[rows[row]].offset * 4;
+            blend_rect(fb, clip.x, y, clip.x + clip.w, end_y,
+                source[0], source[1], source[2], source[3]);
+            y = end_y;
+            continue;
+        }
+        for (int64_t base = stretch_x ? dst.x :
+            (int64_t)clip.x - (clip.x - dst.x) % width; base < (int64_t)clip.x + clip.w;
+            base += stretch_x ? dst.w : width) {
+            for (unsigned i = rows[row]; i < rows[row + 1]; ++i) {
+                const sprite_run_t *run = &runs[i];
+                const uint8_t *source = pixels + (size_t)run->offset * 4;
+                for (int at = run->x; at < run->x + run->width;) {
+                    int next = run->flags & 2 ? run->x + run->width : at + 1;
+                    int64_t left = base + (stretch_x ? sprite_boundary(at, width, dst.w) : at);
+                    int64_t right = base + (stretch_x ? sprite_boundary(next, width, dst.w) : next);
+                    if (left < clip.x) left = clip.x;
+                    if (right > (int64_t)clip.x + clip.w) right = (int64_t)clip.x + clip.w;
+                    if (left < right)
+                        blend_rect(fb, (int)left, y, (int)right, end_y,
+                            source[0], source[1], source[2], source[3]);
+                    if (!(run->flags & 2)) source += 4;
+                    at = next;
+                }
             }
         }
+        y = end_y;
+    }
+}
+
+static void sprite_axis(int extent, int near, int far, int scale, int widths[3])
+{
+    int64_t a = ((int64_t)near * scale + 50) / 100;
+    int64_t b = ((int64_t)far * scale + 50) / 100;
+    if (a + b > extent) {
+        a = (int64_t)((uint64_t)extent * (uint64_t)a / (uint64_t)(a + b));
+        b = extent - a;
+    }
+    widths[0] = (int)a; widths[1] = extent - (int)(a + b); widths[2] = (int)b;
+}
+
+static unsigned sprite_uniform(const rmgui_fb_t *sheet, rmgui_rect_t source)
+{
+    unsigned axes = 3;
+    const uint8_t *first = sheet->pixels +
+        ((size_t)source.y * (size_t)sheet->width + (size_t)source.x) * 4;
+    for (int y = 0; y < source.h && axes != 0; ++y) {
+        const uint8_t *row = first + (size_t)y * (size_t)sheet->width * 4;
+        if ((axes & 2) && memcmp(row, first, (size_t)source.w * 4) != 0) axes &= ~2u;
+        for (int x = 1; x < source.w && (axes & 1); ++x)
+            if (memcmp(row, row + (size_t)x * 4, 4) != 0) axes &= ~1u;
+    }
+    return axes;
+}
+
+static void sprite_blit(rmgui_fb_t *fb, rmgui_rect_t clip,
+                         const rmgui_rect_t destinations[9], int count,
+                         const rmgui_skin_cache_t *cache, const sprite_entry_t *entry)
+{
+    const uint8_t *base = cache->pixels + entry->offset;
+    const sprite_part_t *parts = (const sprite_part_t *)base;
+    for (int i = 0; i < count; ++i) {
+        if (parts[i].width <= 0 || parts[i].height <= 0) continue;
+        if (parts[i].flags & (16 | 32))
+            sprite_stretch_blit(fb, clip, destinations[i], base + parts[i].offset, &parts[i]);
+        else
+            sprite_tile_blit(fb, clip, destinations[i], base + parts[i].offset, &parts[i]);
     }
 }
 
@@ -692,26 +791,20 @@ static int sprite_paint(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
     rmgui_skin_cache_t *cache = sprite_scope;
     sprite_key_t key;
     sprite_entry_t *entry;
-    size_t pixels, run_count, bytes;
-    unsigned bucket;
-    int index = -1;
-    rmgui_fb_t sprite;
+    sprite_part_t parts[9] = {{0}};
+    rmgui_rect_t sources[9] = {{0}}, destinations[9] = {{0}};
+    unsigned tile_axes[9] = {0}, bucket;
+    size_t bytes, used;
+    int count = patch == NULL ? 1 : 9, index = -1;
     if ((int64_t)dst.x + dst.w <= clip.x || (int64_t)clip.x + clip.w <= dst.x ||
         (int64_t)dst.y + dst.h <= clip.y || (int64_t)clip.y + clip.h <= dst.y)
         return 1;
-    if (cache == NULL || scale < 1 || scale > 400)
-        return 0;
+    if (cache == NULL || scale < 1 || scale > 400 ||
+        (int64_t)dst.x + dst.w > INT_MAX || (int64_t)dst.y + dst.h > INT_MAX) return 0;
     memset(&key, 0, sizeof key);
     key.pixels = sheet->pixels; key.sheet_width = sheet->width;
-    key.sheet_height = sheet->height; key.width = dst.w; key.height = dst.h;
-    key.scale = scale; key.source = source; key.tint = tint;
-    if (patch != NULL) {
-        key.patch.insets = patch->insets;
-        key.patch.tile_edges = patch->tile_edges;
-        key.patch.tile_center = patch->tile_center;
-        key.patch.skip_center = patch->skip_center;
-        key.flags |= 1;
-    }
+    key.sheet_height = sheet->height; key.scale = scale;
+    key.source = source; key.tint = tint;
     if (low != NULL) { key.low = *low; key.flags |= 2; }
     if (middle != NULL) { key.middle = *middle; key.flags |= 4; }
     if (patch == NULL) {
@@ -719,56 +812,109 @@ static int sprite_paint(rmgui_fb_t *fb, rmgui_rect_t clip, rmgui_rect_t dst,
         int64_t py = ((int64_t)source.h * scale + 50) / 100;
         int64_t ox = ((int64_t)origin_x - dst.x) % (px > 0 ? px : 1);
         int64_t oy = ((int64_t)origin_y - dst.y) % (py > 0 ? py : 1);
-        if (ox < INT_MIN || ox > INT_MAX || oy < INT_MIN || oy > INT_MAX) return 0;
+        if (px > INT_MAX || py > INT_MAX || ox < INT_MIN || ox > INT_MAX ||
+            oy < INT_MIN || oy > INT_MAX) return 0;
+        key.width = px > 0 ? (int)px : 1; key.height = py > 0 ? (int)py : 1;
         key.origin_x = (int)ox; key.origin_y = (int)oy;
-        if (px > INT_MAX || py > INT_MAX) return 0;
-        key.width = (int)px; key.height = (int)py;
+        parts[0].width = key.width; parts[0].height = key.height;
+        sources[0] = source; destinations[0] = dst; tile_axes[0] = 3;
+    } else {
+        int sw[3], sh[3], dw[3], dh[3], x = dst.x, y = dst.y;
+        int sx = source.x, sy = source.y;
+        key.patch.insets = patch->insets;
+        key.patch.tile_edges = patch->tile_edges;
+        key.patch.tile_center = patch->tile_center;
+        key.patch.skip_center = patch->skip_center;
+        key.flags |= 1;
+        sw[0] = patch->insets.left; sw[2] = patch->insets.right;
+        sh[0] = patch->insets.top; sh[2] = patch->insets.bottom;
+        sw[1] = source.w - sw[0] - sw[2]; sh[1] = source.h - sh[0] - sh[2];
+        sprite_axis(dst.w, sw[0], sw[2], scale, dw);
+        sprite_axis(dst.h, sh[0], sh[2], scale, dh);
+        key.width = dw[0] + dw[2]; key.height = dh[0] + dh[2];
+        for (int row = 0; row < 3; sy += sh[row], y += dh[row], ++row) {
+            x = dst.x; sx = source.x;
+            for (int col = 0; col < 3; sx += sw[col], x += dw[col], ++col) {
+                int i = row * 3 + col, center = row == 1 && col == 1;
+                int tile = center ? patch->tile_center : patch->tile_edges;
+                int64_t width = col == 1 ? (tile ? ((int64_t)sw[col] * scale + 50) / 100 :
+                    sw[col]) : dw[col];
+                int64_t height = row == 1 ? (tile ? ((int64_t)sh[row] * scale + 50) / 100 :
+                    sh[row]) : dh[row];
+                if ((center && patch->skip_center) || sw[col] <= 0 || sh[row] <= 0 ||
+                    (col != 1 && dw[col] <= 0) || (row != 1 && dh[row] <= 0)) continue;
+                if (width > INT_MAX || height > INT_MAX) return 0;
+                sources[i] = (rmgui_rect_t){sx, sy, sw[col], sh[row]};
+                destinations[i] = (rmgui_rect_t){x, y, dw[col], dh[row]};
+                parts[i].width = width > 0 ? (int)width : 1;
+                parts[i].height = height > 0 ? (int)height : 1;
+                parts[i].flags = (col == 1 && !tile ? 16u : 0u) |
+                    (row == 1 && !tile ? 32u : 0u);
+                tile_axes[i] = (col == 1 && tile ? 1u : 0u) | (row == 1 && tile ? 2u : 0u);
+            }
+        }
     }
-    if ((uint64_t)key.width * (uint64_t)key.height > cache->capacity / 4 ||
-        (uint64_t)key.width * (uint64_t)key.height > UINT_MAX)
-        return 0;
     if (++cache->clock == 0) rmgui_skin_cache_clear(cache);
     bucket = sprite_hash(&key);
     for (unsigned link = cache->buckets[bucket]; link != 0;) {
         entry = &cache->entries[link - 1];
         if (memcmp(&entry->key, &key, sizeof key) == 0) {
             entry->age = cache->clock;
-            sprite_blit(fb, clip, dst, cache, entry);
+            sprite_blit(fb, clip, destinations, count, cache, entry);
             return 1;
         }
         link = entry->next;
+    }
+    bytes = (size_t)count * sizeof(sprite_part_t);
+    for (int i = 0; i < count; ++i) {
+        uint64_t area, bound;
+        unsigned uniform;
+        if (parts[i].width <= 0 || parts[i].height <= 0) continue;
+        uniform = sprite_uniform(sheet, sources[i]);
+        if (uniform & 1) { parts[i].width = 1; parts[i].flags &= ~16u; }
+        if (uniform & 2) { parts[i].height = 1; parts[i].flags &= ~32u; }
+        area = (uint64_t)parts[i].width * (uint64_t)parts[i].height;
+        if (area > UINT_MAX) return 0;
+        bound = area * (4 + sizeof(sprite_run_t)) +
+            ((uint64_t)parts[i].height + 1) * sizeof(unsigned) + 7;
+        if (bound > cache->capacity || bytes > cache->capacity - (size_t)bound) return 0;
+        bytes += (size_t)bound;
     }
     for (int i = 0; i < SPRITE_CAP; ++i)
         if (cache->entries[i].bytes == 0) { index = i; break; }
     if (index < 0) index = sprite_oldest(cache, -1);
     entry = &cache->entries[index];
     entry->bytes = 0;
-    pixels = (size_t)key.width * (size_t)key.height * 4;
-    if (sprite_reserve(cache, index, pixels) != 0) return 0;
-    entry->key = key; entry->pixel_bytes = pixels; entry->age = cache->clock;
-    sprite = (rmgui_fb_t){key.width, key.height, cache->pixels + entry->offset};
-    memset(sprite.pixels, 0, pixels);
-    if (rmgui__fill_sprite(&sprite, sheet, source, patch, scale, tint, low, middle,
-                            key.origin_x, key.origin_y) != 0) goto fail;
-    run_count = sprite_runs(&key, sprite.pixels, NULL, NULL, NULL);
-    if ((size_t)key.height + 1 > (SIZE_MAX - pixels) / sizeof(unsigned)) goto fail;
-    bytes = pixels + ((size_t)key.height + 1) * sizeof(unsigned);
-    if (bytes > SIZE_MAX - 7 || run_count > UINT_MAX ||
-        run_count > (SIZE_MAX - bytes - 7) / sizeof(sprite_run_t)) goto fail;
-    bytes = (bytes + run_count * sizeof(sprite_run_t) + 7) & ~(size_t)7;
-    if (sprite_reserve(cache, index, bytes) != 0) goto fail;
-    {
-        uint8_t *data = cache->pixels + entry->offset;
-        unsigned *rows = (unsigned *)(data + pixels);
-        sprite_run_t *runs = (sprite_run_t *)(rows + (size_t)key.height + 1);
-        size_t packed;
-        (void)sprite_runs(&key, data, rows, runs, &packed);
-        memmove(data + packed, rows, bytes - pixels);
-        entry->pixel_bytes = packed;
-        entry->bytes = (packed + bytes - pixels + 7) & ~(size_t)7;
+    if (sprite_reserve(cache, index, bytes) != 0) {
+        sprite_rehash(cache);
+        return 0;
     }
+    entry->key = key; entry->age = cache->clock;
+    used = (size_t)count * sizeof(sprite_part_t);
+    for (int i = 0; i < count; ++i) {
+        rmgui_fb_t sprite;
+        unsigned *rows;
+        sprite_run_t *runs;
+        size_t pixels, packed, run_count, metadata;
+        if (parts[i].width <= 0 || parts[i].height <= 0) continue;
+        parts[i].offset = used;
+        pixels = (size_t)parts[i].width * (size_t)parts[i].height * 4;
+        sprite = (rmgui_fb_t){parts[i].width, parts[i].height, cache->pixels + entry->offset + used};
+        memset(sprite.pixels, 0, pixels);
+        if (rmgui__fill_sprite(&sprite, sheet, sources[i], tile_axes[i], scale,
+            tint, low, middle, key.origin_x, key.origin_y) != 0) goto fail;
+        rows = (unsigned *)(sprite.pixels + pixels);
+        runs = (sprite_run_t *)(rows + (size_t)parts[i].height + 1);
+        run_count = sprite_runs(parts[i].width, parts[i].height, sprite.pixels, rows, runs, &packed);
+        metadata = ((size_t)parts[i].height + 1) * sizeof(unsigned) + run_count * sizeof(sprite_run_t);
+        memmove(sprite.pixels + packed, rows, metadata);
+        parts[i].pixel_bytes = packed;
+        used += (packed + metadata + 7) & ~(size_t)7;
+    }
+    memcpy(cache->pixels + entry->offset, parts, (size_t)count * sizeof(sprite_part_t));
+    entry->bytes = used;
     sprite_rehash(cache);
-    sprite_blit(fb, clip, dst, cache, entry);
+    sprite_blit(fb, clip, destinations, count, cache, entry);
     return 1;
 fail:
     entry->bytes = 0;
@@ -942,7 +1088,7 @@ static rmgui_color_t surface_ink(const rmgui_style_resolved_t *rs,
     rmgui_color_t face, ink, background = surface->background;
     source.x += source.w / 2; source.y += source.h / 2;
     source.w = source.h = 1;
-    if (rmgui__fill_sprite(&fb, surface->sheet, source, NULL, 100, surface->tint,
+    if (rmgui__fill_sprite(&fb, surface->sheet, source, 3, 100, surface->tint,
         surface->stops >= 2 ? &surface->low : NULL,
         surface->stops == 3 ? &surface->middle : NULL, 0, 0) != 0 ||
         pixel[3] == 0) return rs->text;

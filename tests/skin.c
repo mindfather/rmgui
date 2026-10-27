@@ -826,6 +826,7 @@ static size_t allocator_calls;
 #define rmgui__draw_tile_bevel counted_tile_bevel
 #define rmgui__skin_title_ink counted_skin_title_ink
 #define rmgui__skin_label_ink counted_skin_label_ink
+#define rmgui__skin_opaque_center counted_skin_opaque_center
 #define rmgui_skin_paint_to counted_skin_paint_to
 #define rmgui__draw_nine_patch_ramp_to counted_nine_patch_ramp_to
 #define rmgui__draw_tile_ramp_to counted_tile_ramp_to
@@ -842,12 +843,12 @@ static size_t allocator_calls;
 #undef rmgui__fill_sprite
 static size_t skin_fill_calls;
 static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
-    rmgui_rect_t rect, const rmgui_nine_patch_t *patch, int scale,
+    rmgui_rect_t rect, unsigned tile_axes, int scale,
     rmgui_color_t tint, const rmgui_color_t *low, const rmgui_color_t *middle,
     int origin_x, int origin_y)
 {
     ++skin_fill_calls;
-    return counted_fill_sprite(fb, source, rect, patch, scale, tint, low, middle,
+    return counted_fill_sprite(fb, source, rect, tile_axes, scale, tint, low, middle,
         origin_x, origin_y);
 }
 #define rmgui__fill_sprite measured_fill_sprite
@@ -865,6 +866,7 @@ static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
 #undef rmgui__fill_sprite
 #undef rmgui__skin_title_ink
 #undef rmgui__skin_label_ink
+#undef rmgui__skin_opaque_center
 #undef rmgui__draw_tile_bevel
 #undef rmgui__draw_nine_patch_bevel
 #undef rmgui__draw_tile_ramp
@@ -1172,6 +1174,44 @@ static void sprite_cache_contract(void)
         }
         expect(entries == 1 && bytes < 256, "tile cache stores one period across destination sizes");
     }
+    for (int tiled = 0; tiled < 2; ++tiled) {
+        size_t warm_expansions = 0;
+        rmgui_skin_cache_clear(cache);
+        declaration.mode = RMGUI_SKIN_NINE_PATCH;
+        declaration.source = (rmgui_rect_t){0, 0, 12, 12};
+        declaration.left = declaration.top = declaration.right = declaration.bottom = 2;
+        declaration.tile_edges = declaration.tile_center = (uint8_t)tiled;
+        expect(rmgui_skin_bind(&set, &image, 1, &bound, 1, &binding, NULL, 0) == 0,
+            "resizing nine-patch bind");
+        for (int i = 0; i < 18; ++i) {
+            int step = i < 9 ? i : 17 - i;
+            rmgui_rect_t dst = {-step, 2, 64 + step * 3, 50 + step};
+            rmgui_rect_t clip = i == 0 ? all : cut;
+            ground(&a); ground(&b);
+            (void)rmgui_skin_cache_scope(NULL);
+            expect(rmgui_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, dst, clip, 0, 0) == 1, "resizing direct reference");
+            (void)rmgui_skin_cache_scope(cache);
+            expect(rmgui_skin_paint(&b, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, dst, clip, 0, 0) == 1, "resizing cached paint");
+            expect(equal(), "nine-patch resize sequence matches direct paint");
+            if (i == 0) warm_expansions = skin_fill_calls;
+            else expect(skin_fill_calls == warm_expansions,
+                "stretching nine-patch interior does not expand unchanged bands");
+        }
+        rmgui_skin_cache_clear(cache);
+        for (int i = 0; i < 4; ++i) {
+            rmgui_rect_t dst = {0, 0, i & 1 ? 40 : 4, i & 2 ? 40 : 4};
+            ground(&a); ground(&b);
+            (void)rmgui_skin_cache_scope(NULL);
+            expect(rmgui_skin_paint(&a, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, dst, all, 0, 0) == 1, "collapsed center reference");
+            (void)rmgui_skin_cache_scope(cache);
+            expect(rmgui_skin_paint(&b, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, dst, all, 0, 0) == 1, "collapsed center cached paint");
+            expect(equal(), "collapsed centers grow without missing cached bands");
+        }
+    }
     rmgui_skin_cache_clear(cache);
     declaration.mode = RMGUI_SKIN_NINE_PATCH;
     declaration.source = (rmgui_rect_t){0, 0, 12, 12};
@@ -1388,6 +1428,41 @@ static int setup(const char *path)
     return 0;
 }
 
+static void opaque_center_contract(void)
+{
+    uint8_t data[4 * 4 * 4] = {0};
+    rmgui_fb_t source = {4, 4, data};
+    rmgui_skin_image_t image = {"center", &source};
+    rmgui_skin_t declaration = {.source = {0, 0, 4, 4}, .left = 1, .right = 1,
+        .top = 1, .bottom = 1, .tier_percent = 100, .target = RMGUI_SKIN_TARGET_WINDOW,
+        .part = RMGUI_SKIN_PART_FACE, .mode = RMGUI_SKIN_NINE_PATCH,
+        .tint_kind = RMGUI_SKIN_TINT_LITERAL, .tint = {255, 255, 255, 255}};
+    rmgui_skin_set_t set = {&declaration, 1};
+    rmgui_skin_bound_t bound;
+    rmgui_skin_binding_t binding;
+    rmgui_style_resolved_t rs;
+    rmgui_rect_t center;
+    memcpy(declaration.sheet, "center", sizeof "center");
+    for (int y = 1; y < 3; ++y)
+        for (int x = 1; x < 3; ++x) data[(y * 4 + x) * 4 + 3] = 255;
+    expect(rmgui_skin_bind(&set, &image, 1, &bound, 1, &binding, NULL, 0) == 0,
+        "opaque center bind");
+    expect(rmgui_style_resolve_with_skins(rmgui_style_builtin(), &binding,
+        RMGUI_STYLE_CLASS_WINDOW, 0, 14, 100, &rs) == 0, "opaque center resolve");
+    center = rmgui__skin_opaque_center(&rs, RMGUI_SKIN_TARGET_WINDOW,
+        RMGUI_SKIN_PART_FACE, 0, (rmgui_rect_t){10, 12, 20, 16});
+    expect(center.x == 11 && center.y == 13 && center.w == 18 && center.h == 14,
+        "opaque center excludes transparent borders");
+    for (int variant = 0; variant < 4; ++variant) {
+        declaration.tint.a = variant == 0 ? 254 : 255;
+        declaration.skip_center = variant == 1;
+        data[(1 * 4 + 1) * 4 + 3] = variant == 2 ? 254 : 255;
+        center = rmgui__skin_opaque_center(&rs, RMGUI_SKIN_TARGET_WINDOW,
+            RMGUI_SKIN_PART_FACE, 0, (rmgui_rect_t){0, 0, variant == 3 ? 1 : 20, 16});
+        expect(center.w == 0 && center.h == 0, "unproven opaque centers remain visible");
+    }
+}
+
 int main(int argc, char **argv)
 {
     int only_digest = argc == 3 && strcmp(argv[1], "--digest") == 0;
@@ -1403,6 +1478,7 @@ int main(int argc, char **argv)
     declaration_capacity();
     directional_arrow_hooks();
     sprite_cache_contract();
+    opaque_center_contract();
     ink_cache_contract();
     sprite_slot_contract();
     expect(memcmp(original, pixels, sizeof pixels) == 0, "borrowed source bytes never written");

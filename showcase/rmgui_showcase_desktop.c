@@ -7,6 +7,7 @@
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_desktop_shell.h"
 #include "rmgui_showcase_chrome.h"
+#include "../rmgui/core/skin_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -196,9 +197,6 @@ static char shell_hotspots[DESKTOP_SHELL_MAX_HITS][48];
 static int active_window(void);
 static int shell_arrange(void);
 static int effective_demo(void);
-static rmgui_fb_t wallpaper;
-static size_t wallpaper_capacity;
-static uint64_t wallpaper_generation;
 typedef struct { int first, second; uint32_t weight; } wallpaper_tap_t;
 static wallpaper_tap_t wallpaper_x[SHEET_MAX_W];
 
@@ -216,66 +214,69 @@ static wallpaper_tap_t wallpaper_tap(int index, int source, int destination)
     return tap;
 }
 
-void desktop_wallpaper_scale(rmgui_fb_t *destination, const rmgui_fb_t *source)
+static void wallpaper_scale_clip(rmgui_fb_t *destination, const rmgui_fb_t *source,
+                                  rmgui_rect_t bounds, rmgui_rect_t clip, int opaque)
 {
-    int opaque = 1;
-    rmgui_rect_t bounds = {0, 0, destination->width, destination->height};
-    if (source->width == destination->width && source->height == destination->height) {
-        rmgui_fb_blit(destination, source, 0, 0);
-        return;
-    }
-    for (size_t pixel = 0; pixel < (size_t)source->width * (size_t)source->height; ++pixel)
-        if (source->pixels[pixel * 4u + 3u] != 255) { opaque = 0; break; }
-    if (!opaque || source->width > 2 * destination->width ||
-        source->height > 2 * destination->height || destination->width > SHEET_MAX_W) {
+    clip = rmgui_rect_intersect(clip, bounds);
+    clip = rmgui_rect_intersect(clip,
+        (rmgui_rect_t){0, 0, destination->width, destination->height});
+    if (clip.w <= 0 || clip.h <= 0) return;
+    if (!opaque || source->width > 2 * bounds.w ||
+        source->height > 2 * bounds.h || bounds.w > SHEET_MAX_W) {
         rmgui_fb_blit_filtered(destination, source,
-            (rmgui_rect_t){0, 0, source->width, source->height}, bounds, bounds);
+            (rmgui_rect_t){0, 0, source->width, source->height}, bounds, clip);
         return;
     }
-    for (int x = 0; x < destination->width; ++x)
-        wallpaper_x[x] = wallpaper_tap(x, source->width, destination->width);
-    for (int y = 0; y < destination->height; ++y) {
-        wallpaper_tap_t ty = wallpaper_tap(y, source->height, destination->height);
+    for (int x = clip.x; x < clip.x + clip.w; ++x)
+        wallpaper_x[x - clip.x] = wallpaper_tap(x - bounds.x, source->width, bounds.w);
+    for (int y = clip.y; y < clip.y + clip.h; ++y) {
+        wallpaper_tap_t ty = wallpaper_tap(y - bounds.y, source->height, bounds.h);
         const uint8_t *top = source->pixels + (size_t)ty.first * (size_t)source->width * 4u;
         const uint8_t *bottom = source->pixels + (size_t)ty.second * (size_t)source->width * 4u;
-        uint8_t *out = destination->pixels + (size_t)y * (size_t)destination->width * 4u;
-        for (int x = 0; x < destination->width; ++x, out += 4) {
+        uint8_t *out = destination->pixels +
+            ((size_t)y * (size_t)destination->width + (size_t)clip.x) * 4u;
+        for (int x = 0; x < clip.w; ++x, out += 4) {
             wallpaper_tap_t tx = wallpaper_x[x];
+            uint32_t a0, a1, b0, b1;
+            memcpy(&a0, top + (size_t)tx.first * 4, sizeof a0);
+            memcpy(&a1, top + (size_t)tx.second * 4, sizeof a1);
+            memcpy(&b0, bottom + (size_t)tx.first * 4, sizeof b0);
+            memcpy(&b1, bottom + (size_t)tx.second * 4, sizeof b1);
+            if (a0 == a1 && a0 == b0 && a0 == b1) {
+                memcpy(out, &a0, sizeof a0);
+                continue;
+            }
+            if ((a0 == a1 && b0 == b1) || (a0 == b0 && a1 == b1)) {
+                const uint8_t *a = top + (size_t)tx.first * 4;
+                const uint8_t *b = a0 == a1 ? bottom + (size_t)tx.first * 4 :
+                    top + (size_t)tx.second * 4;
+                uint32_t weight = a0 == a1 ? ty.weight : tx.weight;
+                for (int channel = 0; channel < 3; ++channel)
+                    out[channel] = (uint8_t)(((uint32_t)a[channel] * (65536 - weight) +
+                        (uint32_t)b[channel] * weight + 32768) >> 16);
+                out[3] = 255;
+                continue;
+            }
             for (int channel = 0; channel < 3; ++channel) {
-                uint64_t a = (uint64_t)top[tx.first * 4 + channel] * (65536 - tx.weight) +
-                    (uint64_t)top[tx.second * 4 + channel] * tx.weight;
-                uint64_t b = (uint64_t)bottom[tx.first * 4 + channel] * (65536 - tx.weight) +
-                    (uint64_t)bottom[tx.second * 4 + channel] * tx.weight;
-                out[channel] = (uint8_t)((a * (65536 - ty.weight) +
-                    b * ty.weight + ((uint64_t)1 << 31)) >> 32);
+                uint32_t a = (uint32_t)top[tx.first * 4 + channel] * (65536 - tx.weight) +
+                    (uint32_t)top[tx.second * 4 + channel] * tx.weight;
+                uint32_t b = (uint32_t)bottom[tx.first * 4 + channel] * (65536 - tx.weight) +
+                    (uint32_t)bottom[tx.second * 4 + channel] * tx.weight;
+                out[channel] = (uint8_t)(((int64_t)a * 65536 +
+                    ((int64_t)b - a) * ty.weight + ((int64_t)1 << 31)) >> 32);
             }
             out[3] = 255;
         }
     }
 }
 
-static int wallpaper_prepare(int width, int height)
+void desktop_wallpaper_scale(rmgui_fb_t *destination, const rmgui_fb_t *source,
+                             rmgui_rect_t bounds, rmgui_rect_t clip)
 {
-    const desktop_art_t *art = desktop_art_current();
-    size_t bytes = (size_t)width * (size_t)height * 4u;
-    if (wallpaper.width == width && wallpaper.height == height &&
-        wallpaper_generation == art->generation) return 0;
-    if (bytes > wallpaper_capacity) {
-        size_t capacity = wallpaper_capacity + wallpaper_capacity / 2;
-        uint8_t *pixels;
-        if (capacity < bytes) capacity = bytes;
-        if (capacity > (size_t)SHEET_MAX_W * SHEET_MAX_H * 4u)
-            capacity = (size_t)SHEET_MAX_W * SHEET_MAX_H * 4u;
-        pixels = realloc(wallpaper.pixels, capacity);
-        if (pixels == NULL) return -1;
-        wallpaper.pixels = pixels;
-        wallpaper_capacity = capacity;
-    }
-    wallpaper.width = width;
-    wallpaper.height = height;
-    desktop_wallpaper_scale(&wallpaper, art->wallpaper);
-    wallpaper_generation = art->generation;
-    return 0;
+    int opaque = 1;
+    for (size_t pixel = 0; pixel < (size_t)source->width * (size_t)source->height; ++pixel)
+        if (source->pixels[pixel * 4u + 3u] != 255) { opaque = 0; break; }
+    wallpaper_scale_clip(destination, source, bounds, clip, opaque);
 }
 
 int desktop_prepare(void)
@@ -297,7 +298,7 @@ int desktop_prepare(void)
         note_diagnostic(error[0] ? error : "desktop art preparation failed");
         return -1;
     }
-    return wallpaper_prepare(bounds.w, bounds.h);
+    return 0;
 }
 
 void desktop_reset(void)
@@ -307,9 +308,6 @@ void desktop_reset(void)
         for (window = 0; window < MAX_WINDOWS; ++window) {
             rmgui_layer_free(&desks[state].clients[window].layer);
         }
-    rmgui_fb_free(&wallpaper);
-    wallpaper_capacity = 0;
-    wallpaper_generation = 0;
     desktop_tiger_reset();
     desktop_vista_reset();
     desktop_art_shutdown();
@@ -1884,6 +1882,59 @@ static void paint_taskbar(rmgui_target_t *target, int prepare, const rmgui_style
         fill(target, prepare, catalog.clock_separator, clip, opaque(window->bevel_dark));
 }
 
+static int resolve_window_style(int id, rmgui_style_resolved_t *rs)
+{
+    int demo = effective_demo();
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW,
+        id == active_window() && (g.skin == 0 || !settings_is_open()) ? RMGUI_STYLE_STATE_FOCUSED :
+        ((g.skin != 0 || desk.demo) ? SHOW(RMGUI_STYLE_STATE_INACTIVE) : RMGUI_STYLE_STATE_NORMAL),
+        rs) != 0) return -1;
+    desktop_window_style(rs);
+    if (demo) rs->states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
+    if (demo && desk.focus_window == id &&
+        g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL))
+        rs->states |= RMGUI_STYLE_STATE_FOCUSED;
+    return 0;
+}
+
+/* Each recursive clip excludes one of these three opaque rectangles. */
+static rmgui_rect_t opaque_window_rect(const rmgui_style_resolved_t *rs,
+                                      const rmgui_window_frame_window_t *window,
+                                      rmgui_rect_t clip)
+{
+    rmgui_rect_t center = rmgui_rect_intersect(rmgui__skin_opaque_center(rs,
+        RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_FACE, rs->states, window->frame), clip);
+    rmgui_rect_t title = rmgui_rect_intersect(rmgui__skin_opaque_center(rs,
+        RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_TITLE, rs->states, window->title), clip);
+    rmgui_rect_t content = {0, 0, 0, 0};
+    if (rmgui_skin_is_opaque(rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY, rs->states))
+        content = rmgui_rect_intersect(window->content, clip);
+    if ((int64_t)title.w * title.h > (int64_t)center.w * center.h) center = title;
+    return (int64_t)center.w * center.h > (int64_t)content.w * content.h ? center : content;
+}
+
+static void paint_window_shadow(rmgui_target_t *target, int prepare,
+                                  const rmgui_style_resolved_t *rs,
+                                  const rmgui_window_frame_window_t *window,
+                                  rmgui_rect_t clip)
+{
+    rmgui_rect_t covered = opaque_window_rect(rs, window, clip);
+    rmgui_rect_t strips[4];
+    if (prepare || target->kind != RMGUI_TARGET_CPU || covered.w <= 0 || covered.h <= 0) {
+        showcase_rmgui_window_frame_paint_shadow(target, prepare, rs, window, clip);
+        return;
+    }
+    strips[0] = (rmgui_rect_t){clip.x, clip.y, clip.w, covered.y - clip.y};
+    strips[1] = (rmgui_rect_t){clip.x, covered.y + covered.h, clip.w,
+        clip.y + clip.h - covered.y - covered.h};
+    strips[2] = (rmgui_rect_t){clip.x, covered.y, covered.x - clip.x, covered.h};
+    strips[3] = (rmgui_rect_t){covered.x + covered.w, covered.y,
+        clip.x + clip.w - covered.x - covered.w, covered.h};
+    for (int part = 0; part < 4; ++part)
+        if (strips[part].w > 0 && strips[part].h > 0)
+            paint_window_shadow(target, prepare, rs, window, strips[part]);
+}
+
 /*
  * Window `id`, with active/inactive chrome and caption keyboard focus kept
  * distinct, and the captions naming its declared kind and controls. Record
@@ -1901,20 +1952,8 @@ static void paint_window_uncached(rmgui_target_t *target, int prepare, int id, r
                          text_w(caption, body_px()), line_h};
     rmgui_rect_t second;
     rmgui_style_resolved_t rs;
-    int demo = effective_demo();
-
-    if (resolve(RMGUI_STYLE_CLASS_WINDOW,
-                id == active_window() && (g.skin == 0 || !settings_is_open()) ? RMGUI_STYLE_STATE_FOCUSED
-                                      : ((g.skin != 0 || desk.demo) ? SHOW(RMGUI_STYLE_STATE_INACTIVE) : RMGUI_STYLE_STATE_NORMAL),
-                &rs) != 0)
-        return;
-    desktop_window_style(&rs);
-    if (demo)
-        rs.states &= (rmgui_style_states_t)~RMGUI_STYLE_STATE_FOCUSED;
-    if (demo && desk.focus_window == id &&
-        g.focus_exhibit == node_id(TAG_EXHIBIT, DESKTOP_CELL))
-        rs.states |= RMGUI_STYLE_STATE_FOCUSED;
-    ((void)SHOW(rmgui_window_frame_paint_shadow), showcase_rmgui_window_frame_paint_shadow)(target, prepare, &rs, w, clip);
+    if (resolve_window_style(id, &rs) != 0) return;
+    ((void)SHOW(rmgui_window_frame_paint_shadow), paint_window_shadow)(target, prepare, &rs, w, clip);
     (void)SHOW(rmgui_window_frame_shadow_bounds)(&rs, w);
     if (kind == RMGUI_WINDOW_FRAME_KIND_CARD) {
         text.y = w->content.y + (w->content.h - 2 * line_h) / 2;
@@ -2041,6 +2080,7 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
         client->font_generation != g.font_generation ||
         client->content_key != client_content_key(id) || client->active != active) {
         rmgui_target_t staging = rmgui_target_cpu(&g.fb);
+        rmgui_style_resolved_t rs;
         client_rows(&client->layer.mask, content, 2);
         taskbar_client_icon_capture(&client->icon, content);
         paint_window_uncached(&staging, 0, id, content, 0);
@@ -2052,13 +2092,16 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
         client->scale = g.scale_percent;
         client->active = active;
         client->opaque = 1;
-        for (int y = 0; y < content.h && client->opaque; ++y)
-            for (int x = 0; x < content.w; ++x)
-                if (client->layer.surface.pixels[
-                    ((size_t)y * (size_t)client->layer.surface.width + (size_t)x) * 4u + 3u] != 255) {
-                    client->opaque = 0;
-                    break;
-                }
+        if (g.skin == 0 || resolve_window_style(id, &rs) != 0 ||
+            !rmgui_skin_is_opaque(&rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY, rs.states)) {
+            for (int y = 0; y < content.h && client->opaque; ++y)
+                for (int x = 0; x < content.w; ++x)
+                    if (client->layer.surface.pixels[
+                        ((size_t)y * (size_t)client->layer.surface.width + (size_t)x) * 4u + 3u] != 255) {
+                        client->opaque = 0;
+                        break;
+                    }
+        }
         client->font_generation = g.font_generation;
         client->content_key = client_content_key(id);
         client->valid = 1;
@@ -2245,10 +2288,35 @@ int desktop_shell_round_fill(rmgui_target_t *target, int prepare, rmgui_rect_t r
     return 0;
 }
 
+static void wallpaper_uncovered(rmgui_fb_t *fb, const rmgui_fb_t *wall,
+                                 rmgui_rect_t desktop, rmgui_rect_t clip, int next)
+{
+    for (int id = next; id < DESK_WINDOWS; ++id) {
+        const rmgui_window_frame_window_t *window;
+        rmgui_style_resolved_t rs;
+        rmgui_rect_t covered, strips[4];
+        if (window_slot[id] < 0 || WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_CARD) continue;
+        window = window_of(id);
+        if (resolve_window_style(id, &rs) != 0) continue;
+        covered = opaque_window_rect(&rs, window, clip);
+        if (covered.w <= 0 || covered.h <= 0) continue;
+        strips[0] = (rmgui_rect_t){clip.x, clip.y, clip.w, covered.y - clip.y};
+        strips[1] = (rmgui_rect_t){clip.x, covered.y + covered.h, clip.w,
+            clip.y + clip.h - covered.y - covered.h};
+        strips[2] = (rmgui_rect_t){clip.x, covered.y, covered.x - clip.x, covered.h};
+        strips[3] = (rmgui_rect_t){covered.x + covered.w, covered.y,
+            clip.x + clip.w - covered.x - covered.w, covered.h};
+        for (int part = 0; part < 4; ++part)
+            if (strips[part].w > 0 && strips[part].h > 0)
+                wallpaper_uncovered(fb, wall, desktop, strips[part], id);
+        return;
+    }
+    wallpaper_scale_clip(fb, wall, desktop, clip, 1);
+}
+
 static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t clip)
 {
-    const rmgui_fb_t *wall = target->kind == RMGUI_TARGET_CPU ?
-        &wallpaper : shell_frame.art->wallpaper;
+    const rmgui_fb_t *wall = shell_frame.art->wallpaper;
     const sk_material_palette_t *p = &shell_frame.skin->palette;
     rmgui_rect_t desktop = shell_frame.desktop;
     int tiger = showcase_chrome_active() == SHOWCASE_CHROME_TIGER;
@@ -2257,15 +2325,8 @@ static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t cl
         p->decorative_string.a == 255 && p->decorative_number.a == 255;
     if (prepare || wall == NULL) return;
     clip = rmgui_rect_intersect(clip, desktop);
-    if (target->kind == RMGUI_TARGET_CPU && (tiger || opaque)) {
-        clip = rmgui_rect_intersect(clip, (rmgui_rect_t){0, 0,
-            target->destination.cpu->width, target->destination.cpu->height});
-        for (int y = clip.y; clip.w > 0 && y < clip.y + clip.h; ++y) {
-            rmgui_fb_t row = {clip.w, 1, wall->pixels +
-                ((size_t)(y - desktop.y) * (size_t)wall->width +
-                 (size_t)(clip.x - desktop.x)) * 4};
-            showcase_rmgui_fb_blit(target, 0, &row, clip.x, y);
-        }
+    if (target->kind == RMGUI_TARGET_CPU && opaque) {
+        wallpaper_uncovered(target->destination.cpu, wall, desktop, clip, 0);
     } else if (tiger)
         showcase_rmgui_fb_blit_filtered(target, 0, wall,
             (rmgui_rect_t){0, 0, wall->width, wall->height}, desktop, clip);
