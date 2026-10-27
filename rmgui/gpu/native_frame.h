@@ -17,4 +17,11 @@ rmgui_replay_result_t rmgui__native_batch_append(rmgui__native_context_t *,
     const rmgui__native_run_key_t *, size_t first, size_t count, uint32_t classes);
 rmgui_replay_result_t rmgui__native_backend_upload(rmgui_native_t *);
 void rmgui__native_backend_draw(rmgui_native_t *, const rmgui__native_pass_t *);
+/* Draw synchronously into a valid attachment at pass width/height, discarding
+ * prior contents. Call outside a pass; draw must not begin/end passes.
+ * Records the binding, full-pass scissor and caller's uploaded byte count. */
+void rmgui__native_frame_offscreen(rmgui_native_t *, sg_view attachment,
+    const rmgui__native_pass_t *, const rmgui__native_run_t *,
+    void (*draw)(rmgui_native_t *, const rmgui__native_pass_t *, const rmgui__native_run_t *),
+    size_t upload_bytes);
 #endif

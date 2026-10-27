@@ -147,6 +147,22 @@ static rmgui_replay_result_t encode_scope(rmgui_native_t *g,
     return result;
 }
 
+void rmgui__native_frame_offscreen(rmgui_native_t *g, sg_view attachment,
+    const rmgui__native_pass_t *pass, const rmgui__native_run_t *run,
+    void (*draw)(rmgui_native_t *, const rmgui__native_pass_t *, const rmgui__native_run_t *),
+    size_t upload_bytes)
+{
+    sg_begin_pass(&(sg_pass){.attachments.colors[0]=attachment,
+        .action.colors[0]={.load_action=SG_LOADACTION_DONTCARE,.store_action=SG_STOREACTION_STORE}});
+    sg_apply_viewport(0,0,pass->width,pass->height,true);
+    sg_apply_scissor_rect(0,0,pass->width,pass->height,true);
+    draw(g,pass,run);
+    sg_end_pass();
+    g->bound_once=1; g->bound_frame=sg_query_stats().prev_frame.frame_index;
+    g->pending_stats.staging_upload_bytes+=upload_bytes;
+    ++g->pending_stats.scissor_changes;
+}
+
 rmgui_replay_result_t rmgui__native_frame_prepare(rmgui_native_t *g)
 {
     rmgui__native_writer_t *w=&g->writer;

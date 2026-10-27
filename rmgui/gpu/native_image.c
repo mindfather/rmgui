@@ -110,8 +110,9 @@ static rmgui_replay_result_t image(rmgui__native_context_t *c)
     }
     rmgui__native_writer_t *w=c->writer;
     size_t base=w->parameter_count,first=w->instance_count;
-    size_t parameter_rows=op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE ? 10 :
-        op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE ? 7 : 3;
+    size_t parameter_rows=op==RMGUI_CMD_NINE_SHADE || op==RMGUI_CMD_TILE_SHADE ?
+        RMGUI_NATIVE_IMAGE_ROWS : op==RMGUI_CMD_NINE || op==RMGUI_CMD_TILE ?
+        RMGUI_NATIVE_SPRITE_ROWS : RMGUI_NATIVE_BLIT_ROWS;
     float (*rows)[4]=NULL;
     rmgui_replay_result_t r=rmgui__native_write_parameters(w,parameter_rows,&rows);
     if (r!=RMGUI_REPLAY_OK) return r;
