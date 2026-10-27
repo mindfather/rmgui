@@ -528,6 +528,8 @@ void showcase_window_style(rmgui_style_resolved_t *rs)
         rs->states &= (rmgui_style_states_t)~(RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED);
     if (demo)
         apply_demo(rs, demo);
+    if (demo == 2 && (rs->states & RMGUI_STYLE_STATE_INACTIVE))
+        rs->text = g.style.colors.text_muted;
 }
 
 static showcase_chrome_spec_t desktop_chrome_spec(void)

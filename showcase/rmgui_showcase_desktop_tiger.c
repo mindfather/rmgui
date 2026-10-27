@@ -198,8 +198,8 @@ static rmgui_color_t selected_ink(const desktop_shell_frame_t *f)
     const sk_material_palette_t *p = &f->skin->palette;
     rmgui_color_t light = lightness(p->background) > lightness(p->foreground) ?
         p->background : p->foreground;
-    if (contrast(light, p->accent) >= 3u * 1024u) return light;
-    return contrast(p->foreground, p->accent) >= contrast(p->background, p->accent) ?
+    if (contrast(light, p->focus) >= 3u * 1024u) return light;
+    return contrast(p->foreground, p->focus) >= contrast(p->background, p->focus) ?
         p->foreground : p->background;
 }
 
@@ -778,7 +778,7 @@ static void selection(rmgui_target_t *target, int prepare, const desktop_shell_f
     }
     if (resolve(RMGUI_STYLE_CLASS_LIST_ROW, GS, &rs) == 0)
         showcase_rmgui_list_row_paint(target, prepare, &g.font, &rs, r, clip, "");
-    else fill(target, prepare, r, clip, f->skin->palette.accent);
+    else fill(target, prepare, r, clip, f->skin->palette.focus);
 }
 
 static void paint_menu(rmgui_target_t *target, int prepare, const desktop_shell_frame_t *f,
@@ -1023,8 +1023,13 @@ void desktop_tiger_paint_window_frame(rmgui_target_t *target, int prepare,
     const desktop_shell_window_t *w = &f->windows[id];
     if (id != 0) return;
     h = find_hit(l, hit_id(0, CONTROL_COLLAPSE));
-    if (h && resolve(RMGUI_STYLE_CLASS_BUTTON, hit_states(f, h, 0), &rs) == 0)
-        showcase_rmgui_button_paint(target, prepare, &g.font, &rs, h->rect, clip, "");
+    if (h && resolve(RMGUI_STYLE_CLASS_BUTTON, hit_states(f, h, 0), &rs) == 0) {
+        rmgui_rect_t inside = inset_rect(h->rect, px(f, 1));
+        rmgui_color_t face = blend(f->skin->palette.background, f->skin->palette.panel,
+            rs.states & GP ? 176 : rs.states & GH ? 16 : 64);
+        rounded(target, prepare, h->rect, h->rect.h / 2, clip, f->skin->palette.border);
+        rounded(target, prepare, inside, inside.h / 2, clip, face);
+    }
     {
         rmgui_rect_t proxy = w->chrome.title_label;
         icon(target, prepare, f, DESKTOP_ICON_FINDER, DESKTOP_ICON_SIZE_16,

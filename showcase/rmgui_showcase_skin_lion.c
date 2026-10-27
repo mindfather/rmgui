@@ -27,8 +27,8 @@ static rmgui_color_t semantic(const sk_material_palette_t *p, int hue_degrees)
     pmin = p->panel.g < pmin ? p->panel.g : pmin; pmin = p->panel.b < pmin ? p->panel.b : pmin;
     sum = max + min; delta = max - min;
     den = sum <= 255 ? sum : 510 - sum;
-    sat = sk_clamp(den ? delta * 255 / den : 0, 64, 208);
-    light = sk_clamp((sum + (pmax + pmin) / 2) / 3, 48, 208);
+    sat = sk_clamp(den ? delta * 255 / den : 0, 128, 224);
+    light = sk_clamp((sum + (pmax + pmin) / 2) / 3, 112, 144);
     den = 2 * light - 255; if (den < 0) den = -den;
     chroma = (255 - den) * sat / 255;
     h = (hue_degrees % 360 + 360) % 360;
@@ -94,10 +94,12 @@ static void configure(rmgui_skin_t *e, int *w, int *h, int *ix, int *iy)
     } else if (e->target == RMGUI_SKIN_TARGET_WINDOW) {
         *w = 128; *h = 32; *ix = *iy = 8;
         e->skip_center = e->part == RMGUI_SKIN_PART_FACE;
-        if (e->part == RMGUI_SKIN_PART_TITLE) { *h = 23; *iy = 1; }
+        if (e->part == RMGUI_SKIN_PART_TITLE) { *h = 23; *iy = 2; }
         if (e->part == RMGUI_SKIN_PART_TOOLBAR) { *h = 31; *ix = *iy = 0; }
         if (e->part == RMGUI_SKIN_PART_STATUS) { *h = 23; *iy = 8; }
         e->tile_center = e->tile_edges = 1;
+        if (e->part == RMGUI_SKIN_PART_TITLE)
+            e->tile_center = e->tile_edges = 0;
     } else if (e->target == RMGUI_SKIN_TARGET_TAB) {
         *w = 32; *h = 18; *ix = 5; *iy = 8;
         if (e->part == RMGUI_SKIN_PART_FILL) *ix = 1;
@@ -284,12 +286,11 @@ static void selection(rmgui_fb_t *fb, const rmgui_skin_t *e,
 {
     rmgui_rect_t r = e->source;
     int x, y;
-    rmgui_color_t base = e->states & GI ? p->base : p->accent;
+    rmgui_color_t base = e->states & GI ? p->base : p->focus;
     if (!(e->states & (GS | GP))) base = p->background;
     for (y = 0; y < r.h; ++y) {
         int t = r.h > 1 ? y * 256 / (r.h - 1) : 128;
-        rmgui_color_t c = t < 128 ? blend(base, p->background, (128 - t) / 4) :
-            blend(base, p->shadow, (t - 128) / 5);
+        rmgui_color_t c = blend(base, p->background, (256 - t) / 10);
         for (x = 0; x < r.w; ++x) sk_put(fb, r.x + x, r.y + y, c);
     }
 }
@@ -331,9 +332,10 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
     if (sk_global_caption(e->part)) {
         p.accent = semantic(&p, e->part == RMGUI_SKIN_PART_CLOSE ? 4 :
             e->part == RMGUI_SKIN_PART_MINIMIZE ? 42 : 125);
-        if (!(e->states & (GI | GD))) p.border = blend(p.accent, p.foreground, 112);
+        if (!(e->states & GD)) p.border = blend(p.accent, p.foreground, 144);
         s.radius_px = r.h / 2;
         s.states |= GS;
+        s.states &= ~GI;
     } else if (e->target == RMGUI_SKIN_TARGET_WINDOW) {
         result = metal(fb, e, &p, s);
         if (result != 0) return;
@@ -351,7 +353,8 @@ static void paint(int skin, rmgui_fb_t *fb, const rmgui_skin_t *e)
             p.base = p.background;
             s.states &= ~GA;
         }
-    } else if (e->part == RMGUI_SKIN_PART_FILL || scrollbar_thumb) {
+    } else if (e->part == RMGUI_SKIN_PART_FILL || scrollbar_thumb ||
+        (e->target == RMGUI_SKIN_TARGET_SLIDER && e->part == RMGUI_SKIN_PART_THUMB)) {
         s.states |= GS;
     } else if (e->part == RMGUI_SKIN_PART_TRACK || scrollbar_track ||
         (e->target == RMGUI_SKIN_TARGET_CHOICE && !(e->states & GS))) {
