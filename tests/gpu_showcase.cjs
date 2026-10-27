@@ -350,6 +350,41 @@ class Page {
   }
   run(fn, ...args) { return this.eval(`(${fn.toString()})(...${JSON.stringify(args)})`); }
   async render(dt = 0) { return this.eval(`__rmguiShowcase.render(${dt})`); }
+  async viewportFlush() {
+    await this.activate();
+    for(const scale of [200,100]) {
+      await this.send('Emulation.setDeviceMetricsOverride',
+        {width:1180,height:760,deviceScaleFactor:scale/100,mobile:false});
+      const state=await this.eval(`(()=>{
+        __ratioQueries.slice().filter(query=>!query.matches).forEach(query=>
+          query.dispatchEvent(new MediaQueryListEvent('change',{matches:query.matches,media:query.media})));
+        const m=__rmguiShowcase.module;
+        return [m._rmgui_showcase_width(),m._rmgui_showcase_height(),
+          m.UTF8ToString(m._rmgui_showcase_scale_line())];
+      })()`);
+      same(state.slice(0,2),[1180*scale/100,760*scale/100],
+        `DPR-flush ${scale}% must reach the frozen core before event readback`);
+      check(new RegExp(`percent=${scale}(?: |$)`).test(state[2]),`DPR-flush ${scale}% UI scale`);
+      await this.render();
+    }
+    const burst=await this.eval(`(()=>{
+      const host=__rmguiShowcase,m=host.module,counts=__showcaseCalls;
+      const descriptor=Object.getOwnPropertyDescriptor(window,'innerWidth'),width=innerWidth;
+      const resize=counts.rmgui_showcase_resize,frame=counts.rmgui_showcase_frame;
+      try {
+        Object.defineProperty(window,'innerWidth',{configurable:true,value:width+8});
+        for(let i=0;i<4;++i)window.dispatchEvent(new Event('resize'));
+        host.render(0);
+        return [m._rmgui_showcase_width(),counts.rmgui_showcase_resize-resize,
+          counts.rmgui_showcase_frame-frame];
+      } finally {
+        Object.defineProperty(window,'innerWidth',descriptor);
+        window.dispatchEvent(new Event('resize'));host.render(0);
+      }
+    })()`);
+    same(burst,[1188,1,0],'same-DPR viewport bursts must resize once without duplicate frame');
+    console.log('PASS DPR-flush 200/100: synchronous frozen readback; viewport burst 4->1');
+  }
   async call(name, ...args) { return this.run((name, args) => window.__gate.call(name, ...args), name, args); }
   async textCall(name, ...args) { return this.run((name, args) => window.__gate.textCall(name, ...args), name, args); }
   async hot(kind, index = 0) {
@@ -437,7 +472,7 @@ function installGate(api) {
   const singleton = api.filter(entry => strings.has(entry.name) && entry.args === 'void');
   const indexed = api.filter(entry => /_line$/.test(entry.name) && /^int /.test(entry.args));
   const observer = api.filter(entry => entry.args === 'void' && !strings.has(entry.name) &&
-    !['shutdown', 'frame', 'repaint', 'reset', 'export'].some(name => entry.name === full(name)));
+    roles[entry.name] === 'observer');
   function snapshot() {
     const receipt = {};
     for (const entry of singleton) receipt[entry.name] = call(entry.name);
@@ -1011,6 +1046,7 @@ async function nativeGate(origin) {
     if(name==='cpu')check(boot.info.renderer==='cpu'&&!boot.info.fallback,`cpu wrong renderer ${JSON.stringify(boot.info)}`);
     else nativeReceipt(boot.info,'native boot');
   }
+  await each(page=>page.viewportFlush());
   // installGate enables host mesh presentation and inspection only for renderer 'gpu'.
   if(await nat.eval('__rmguiShowcase.rendererInfo().renderer')!=='gpu') {
     await nat.call('mesh_presenter',1);
@@ -1404,6 +1440,7 @@ async function main() {
       check(boot.pageCount===24,`${name} expected same 24-page core`);
       check(boot.info.renderer===name&&!boot.info.fallback,`${name} wrong renderer ${JSON.stringify(boot.info)}`);
     }
+    for(const page of Object.values(pages))await page.viewportFlush();
     record('boot:shared-core-renderer',{cpu:'24-page CPU host',gpu:'24-page GPU host'});
     const each=async fn=>{for(const [name,page]of Object.entries(pages))await fn(page,name);};
     // Separate timing-only probe accepts both pre-grow and current receipts.
@@ -1797,41 +1834,97 @@ async function main() {
     // Hover the open bell window's tray icon, then drag its title onto the taskbar.
     async function taskbarHoverDrag(prefix,entries=null,skin='none') {
       const period=skin==='lion'||skin==='experience';
+      const origins=new Map(),heldPoints=new Map(),heldPixels=new Map(),heldFrames=new Map();
       await each(async page=>{
         const p=await page.hot(skin==='lion'?'shell-hit-10':skin==='experience'?'shell-hit-1':'taskbar-bell');
         await page.mouse('mouseMoved',p);await page.render(80);
       });
       await checkpoint(prefix+'-hover',true,entries);
-      await each(async page=>{
+      await each(async (page,name)=>{
         const rows=await page.eval('__rmguiShowcase.hotspots()');
         const line=rows.find(line=>/^hotspot=desk-title-/.test(line));
         check(line,`${prefix} opened bell has no draggable window`);
-        const kind=/hotspot=([^ ]+)/.exec(line)[1],p=await page.hot(kind);
+        const kind=/hotspot=([^ ]+)/.exec(line)[1];
+        // Activation changes keyboard-focus chrome independently of translation.
+        await page.click(kind);
+        const p=await page.hot(kind);
         await page.mouse('mouseMoved',p);await page.mouse('mousePressed',p,'left',1);
         const desktop=await page.eval('__rmguiShowcase.module.UTF8ToString(__rmguiShowcase.module._rmgui_showcase_desktop_line(0))');
         const area=desktopRect(desktop,'area');
+        const windows=await page.run(()=>{
+          const m=__rmguiShowcase.module;
+          return Array.from({length:m._rmgui_showcase_desktop_count()},
+            (_,i)=>m.UTF8ToString(m._rmgui_showcase_desktop_line(i)));
+        });
+        const id=kind.slice('desk-title-'.length),row=windows.find(line=>line.startsWith(`window=${id} `));
+        origins.set(name,{id,area,frame:desktopRect(row,'frame'),
+          renders:+/client_renders=(\d+)/.exec(row)[1]});
+        heldPoints.set(name,{x:area[0]+area[2]-1,y:area[1]+area[3]+20});
         await page.mouse('mouseMoved',{x:p.x+34,y:area[1]+area[3]+20},'left',1);
         await page.render(160);
       });
-      const dragged=await checkpoint(prefix+'-drag',true,entries);
+      const translated=await checkpoint(prefix+'-drag',true,entries);
+      for(const name of ['cpu','gpu']) {
+        const origin=origins.get(name),[x,y,w,h]=origin.frame,area=origin.area;
+        const rows=translated[name].receipt.rmgui_showcase_desktop_line;
+        const row=rows.find(line=>line.startsWith(`window=${origin.id} `));
+        same(desktopRect(row,'frame'),[Math.max(area[0],Math.min(x+34,area[0]+area[2]-w)),
+          area[1]+area[3]-h,w,h],`${prefix} ${name} 34px drag translation is not exact`);
+        same(+/client_renders=(\d+)/.exec(row)[1],origin.renders,
+          `${prefix} ${name} translated drag re-rendered its client`);
+        same(await pages[name].call('desktop_line',0),rows[0],
+          `${prefix} ${name} snapshot mutated the translated gesture`);
+      }
+      await each(async (page,name)=>{
+        await page.mouse('mouseMoved',heldPoints.get(name),'left',1);await page.render(160);
+      });
+      const dragged=await checkpoint(prefix+'-drag-right',true,entries);
       for(const name of ['cpu','gpu']) {
         const rows=dragged[name].receipt.rmgui_showcase_desktop_line;
         const summary=rows[0],drag=/drag=([^: ]+):/.exec(summary);
         check(drag,`${prefix} ${name} taskbar drag not held`);
         const row=rows.find(line=>line.startsWith(`window=${drag[1]} `));
+        same(await pages[name].call('desktop_line',0),summary,
+          `${prefix} ${name} snapshot mutated the held gesture`);
         const frame=/frame=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(row).slice(1).map(Number);
         let bar=desktopRect(summary,'taskbar');
         const area=/area=(-?\d+),(-?\d+),(\d+),(\d+)/.exec(summary).slice(1).map(Number);
         if(period&&!bar[3])bar=[area[0],area[1]+area[3],area[2],0];
-        const scale=+/scale=(\d+)/.exec(row)[1],shadow=+/shadow=(\d+)/.exec(row)[1];
+        const origin=origins.get(name),[x,y,w,h]=origin.frame;
+        same(drag[1],origin.id,`${prefix} ${name} dragged a different window`);
+        check(summary.includes(`drag=${origin.id}:MOVE `),`${prefix} ${name} title drag is not MOVE`);
+        same(frame,[area[0]+area[2]-w,area[1]+area[3]-h,w,h],
+          `${prefix} ${name} drag must clamp exactly at both work-area edges and preserve dimensions`);
+        same(+/client_renders=(\d+)/.exec(row)[1],origin.renders,
+          `${prefix} ${name} drag re-rendered its client`);
+        heldFrames.set(name,frame);
+        heldPixels.set(name,decodePNG(await pages[name].png()));
         check(frame[1]+frame[3]===area[1]+area[3]&&frame[1]+frame[3]<=bar[1],
           `${prefix} ${name} taskbar-bottom drag did not clamp the retained frame above the bar`);
-        const visualBottom=frame[1]+frame[3]/2+frame[3]*scale/131072;
-        check(scale>65536&&shadow>0&&visualBottom>bar[1],
-          `${prefix} ${name} taskbar-bottom drag did not lift visual/shadow into the taskbar`);
-        fs.appendFileSync(path.join(work,'taskbar-overlap.jsonl'),JSON.stringify({prefix,name,frame,bar,area,scale,shadow,visualBottom})+'\n');
+        fs.appendFileSync(path.join(work,'taskbar-overlap.jsonl'),
+          JSON.stringify({prefix,name,frame,bar,area,translation:[frame[0]-x,frame[1]-y],clientRenders:origin.renders})+'\n');
       }
-      await each(async page=>{await page.mouse('mouseReleased',{x:650,y:300},'left',0);await page.render(1000);});
+      await each(async (page,name)=>{
+        await page.mouse('mouseReleased',heldPoints.get(name),'left',0);await page.render(1000);
+        const state=(await page.eval('__rmguiShowcase.hotspots()'))
+          .find(line=>line.startsWith('hotspot=taskbar-state '));
+        check(state&&state.includes(' active=none '),
+          `${prefix} ${name} neutral drop point activated an unrelated taskbar animation`);
+      });
+      const settled=await checkpoint(prefix+'-settled',true,entries);
+      for(const name of ['cpu','gpu']) {
+        const origin=origins.get(name),row=settled[name].receipt.rmgui_showcase_desktop_line
+          .find(line=>line.startsWith(`window=${origin.id} `));
+        const frame=heldFrames.get(name),before=heldPixels.get(name),after=decodePNG(await pages[name].png());
+        same(desktopRect(row,'frame'),frame,`${prefix} ${name} release moved the retained window`);
+        same(+/client_renders=(\d+)/.exec(row)[1],origin.renders,
+          `${prefix} ${name} release re-rendered its unchanged client`);
+        for(let y=frame[1];y<frame[1]+frame[3];++y) {
+          const start=(y*before.width+frame[0])*4,end=start+frame[2]*4;
+          same(after.rgba.subarray(start,end),before.rgba.subarray(start,end),
+            `${prefix} ${name} held/settled window pixels differ at row ${y}`);
+        }
+      }
     }
     async function selectStyle(skin) {
       await each(async page=>{
