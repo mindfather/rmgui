@@ -24,28 +24,10 @@
     white-space: pre-wrap;
   }
   #rmgui-error[hidden] { display: none; }
-  #rmgui-gpu-link {
-    position: fixed;
-    right: 12px;
-    bottom: 10px;
-    color: #a6e400;
-    background: #05080c;
-    padding: 5px 8px;
-    font: 12px/1.5 ui-monospace, monospace;
-  }
-  #rmgui-gpu-link a { color: inherit; margin-right: 8px; }
-  #rmgui-gpu-link a[aria-current] { color: #05080c; background: #a6e400; }
-  #rmgui-renderer-about { display: block; }
 </style>
 </head>
 <body data-renderer="gpu">
   <canvas id="rmgui-canvas" tabindex="0" autofocus></canvas>
-  <nav id="rmgui-gpu-link" aria-label="Renderer mode">
-    <a href="index.html" data-mode="cpu">CPU</a>
-    <a href="gpu.html?mode=exact-replay" data-mode="exact-replay">Exact replay</a>
-    <a href="gpu.html?mode=native" data-mode="native">Native</a>
-    <span id="rmgui-renderer-about">About: exact replay is integer raster-parity replay of recorded draws with an R8 glyph atlas; native draws them with float GPU geometry and fixed-function blending; both present GPU TASKBAR meshes + cloud orb</span>
-  </nav>
   <input id="rmgui-import" type="file" accept=".kdl,text/plain" tabindex="-1" aria-hidden="true">
   <div id="rmgui-error" role="alert" hidden></div>
   <script src="rmgui-gpu.js"></script>

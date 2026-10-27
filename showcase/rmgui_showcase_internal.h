@@ -376,11 +376,7 @@ typedef enum {
     FONT_VARIANT_COUNT
 } font_variant_t;
 
-/*
- * The Settings window's choice rows, in the order the inspector stacks them:
- * the colour scheme, the interface font's class, and the font assigned to
- * each class.
- */
+/* Settings choice rows; font assignments occupy one contiguous range. */
 typedef enum {
     CHOICE_SCHEME,
     CHOICE_SKIN,
@@ -388,6 +384,7 @@ typedef enum {
     CHOICE_SANS_SERIF_FONT,
     CHOICE_SERIF_FONT,
     CHOICE_MONO_FONT,
+    CHOICE_RENDERER,
     CHOICE_COUNT
 } settings_choice_t;
 
@@ -562,6 +559,9 @@ struct showcase_state {
     unsigned font_generation;
     /* Each Settings choice row's dropdown. */
     rmgui_dropdown_t choice_dropdown[CHOICE_COUNT];
+    int renderer_offered;
+    int renderer;
+    unsigned renderer_serial;
     /* The live elements. The values the page emits are read from them. */
     rmgui_button_t button;
     rmgui_slider_t slider;

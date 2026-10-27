@@ -445,6 +445,7 @@ static const choice_row_t CHOICES[CHOICE_COUNT] = {
                            "serif-font"},
     [CHOICE_MONO_FONT] = {"Mono font", "mono-font", "mono-font-option",
                           "mono-font"},
+    [CHOICE_RENDERER] = {"Renderer", "renderer", "renderer-option", "renderer"},
 };
 
 /* Node ids node_id(TAG_SETTINGS, n): 0 and 1 are the window's; choice c's
@@ -480,6 +481,8 @@ static size_t option_count(settings_choice_t choice)
         return RMGUI_STYLE_SCHEME_COUNT;
     case CHOICE_SKIN:
         return (size_t)rmgui_showcase_skin_count();
+    case CHOICE_RENDERER:
+        return 2;
     case CHOICE_INTERFACE_FONT:
         return FONT_CLASS_COUNT;
     default:
@@ -496,6 +499,8 @@ static const char *option_label(settings_choice_t choice, size_t option)
         return rmgui_style_scheme_name((rmgui_style_scheme_t)option);
     case CHOICE_SKIN:
         return rmgui_showcase_skin_name((int)option);
+    case CHOICE_RENDERER:
+        return option == 0 ? "cpu" : "gpu";
     case CHOICE_INTERFACE_FONT:
         return rmgui_showcase_font_class_name((int)option);
     default:
@@ -507,7 +512,7 @@ static const char *option_label(settings_choice_t choice, size_t option)
 static const char *option_name(settings_choice_t choice, size_t option)
 {
     if (choice == CHOICE_SCHEME || choice == CHOICE_SKIN ||
-        choice == CHOICE_INTERFACE_FONT)
+        choice == CHOICE_INTERFACE_FONT || choice == CHOICE_RENDERER)
         return option_label(choice, option);
     return rmgui_showcase_font_name((int)option);
 }
@@ -520,6 +525,8 @@ static size_t choice_value(settings_choice_t choice)
         return (size_t)g.style.scheme;
     case CHOICE_SKIN:
         return (size_t)g.skin;
+    case CHOICE_RENDERER:
+        return (size_t)g.renderer;
     case CHOICE_INTERFACE_FONT:
         return (size_t)g.interface_class;
     default:
@@ -537,6 +544,12 @@ static int choice_install(settings_choice_t choice, size_t option)
         return install_scheme((rmgui_style_scheme_t)option);
     case CHOICE_SKIN:
         return settings_select_skin((int)option);
+    case CHOICE_RENDERER:
+        if (g.renderer != (int)option) {
+            g.renderer = (int)option;
+            ++g.renderer_serial;
+        }
+        return 0;
     case CHOICE_INTERFACE_FONT:
         return install_fonts((font_class_t)option, g.class_font);
     default:
@@ -661,6 +674,8 @@ int settings_choices_build(int column)
 {
     int choice;
     for (choice = 0; choice < CHOICE_COUNT; ++choice) {
+        if (choice == CHOICE_RENDERER && !g.renderer_offered)
+            continue;
         if (choice_build((settings_choice_t)choice, column) != 0)
             return -1;
     }
@@ -918,7 +933,8 @@ static int tab_rows(void)
 {
     if (g.inspector_rows == 0)
         return 0;
-    return g.group == interface_group(g.page) ? CHOICE_COUNT : g.variable_count;
+    return g.group == interface_group(g.page)
+        ? CHOICE_COUNT - !g.renderer_offered : g.variable_count;
 }
 
 /* The node of row `row` (0 <= row < tab_rows()). */
@@ -1364,4 +1380,25 @@ const char *settings_line(void)
                    focus >= 0 && tab_rows() > 0 ? row_of((size_t)focus) : -1,
                    focus_inside());
     return g.line;
+}
+
+int rmgui_showcase_offer_renderer(int renderer)
+{
+    if (!g.ready || (renderer != 0 && renderer != 1))
+        return -1;
+    g.renderer = renderer;
+    g.renderer_offered = 1;
+    settings_choice_sync(CHOICE_RENDERER);
+    g.structure_dirty = 1;
+    return 0;
+}
+
+int rmgui_showcase_renderer(void)
+{
+    return g.renderer;
+}
+
+unsigned rmgui_showcase_renderer_serial(void)
+{
+    return g.renderer_serial;
 }

@@ -225,9 +225,9 @@ uint32_t rmgui_showcase_pixel(int x, int y);
  * With a record presenter installed, underlay instead identifies an immutable
  * 384x384 placeholder source. The stream COMPOSITEs its rect.w by rect.h prefix
  * at the insertion position. Bind a host-rendered encoded RGBA8 texture for
- * this source through replay's external_resources; no CPU tile is painted or
- * cleared. Mesh content, later badges, windows and the enlarged globe retain the
- * same command order without sheet uploads.
+ * this source through the native presenter's external bindings; no CPU tile
+ * is painted or cleared. Mesh content, later badges, windows and the enlarged
+ * globe retain the same command order without sheet uploads.
  *
  * Poses, tiles and descriptors expire at the next mutating showcase call.
  * Models remain live and immutable across page leaves and scale changes while
@@ -798,6 +798,14 @@ int rmgui_showcase_export_serial(void);
 /* Increments once per activation of the Settings INTERFACE import button.
  * The host uses the change to request a file; this function performs no I/O. */
 unsigned rmgui_showcase_import_serial(void);
+/* Declare the active renderer (0 cpu, 1 gpu) and offer switching in Settings.
+ * Call after init. Returns 0, or -1 before init or for another value.
+ * This host configuration is not style data and does not issue a request. */
+int rmgui_showcase_offer_renderer(int renderer);
+/* The requested renderer: 0 cpu, 1 gpu; initially cpu until the host declares it. */
+int rmgui_showcase_renderer(void);
+/* Increments once per changed renderer choice; host declarations do not bump it. */
+unsigned rmgui_showcase_renderer_serial(void);
 const char *rmgui_showcase_export_text(void);
 const char *rmgui_showcase_export_filename(void);
 const char *rmgui_showcase_export_line(void);
