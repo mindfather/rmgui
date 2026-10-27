@@ -207,6 +207,10 @@ int desktop_prepare(void)
 
 void desktop_reset(void)
 {
+    size_t state, window;
+    for (state = 0; state < sizeof desks / sizeof desks[0]; ++state)
+        for (window = 0; window < MAX_WINDOWS; ++window)
+            rmgui_layer_free(&desks[state].lift[window].layer);
     desktop_tiger_reset();
     desktop_vista_reset();
     desktop_art_shutdown();
