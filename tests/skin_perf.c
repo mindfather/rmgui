@@ -103,6 +103,13 @@ int __wrap_rmgui__fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *sheet, rmgui_rec
     ++expansions;
     return __real_rmgui__fill_sprite(fb, sheet, src, patch, scale, tint, low, middle, ox, oy);
 }
+static size_t layer_creations;
+int __real_rmgui_layer_alloc(rmgui_layer_t *, int, int, int);
+int __wrap_rmgui_layer_alloc(rmgui_layer_t *layer, int w, int h, int scale)
+{
+    ++layer_creations;
+    return __real_rmgui_layer_alloc(layer, w, h, scale);
+}
 static double now_ms(void)
 {
     struct timespec t;
@@ -287,7 +294,8 @@ static rmgui_rect_t taskbar_window(void)
     rmgui_rect_t rect = {0, 0, 0, 0};
     for (int i = 1; i < rmgui_showcase_desktop_count(); ++i) {
         const char *line = rmgui_showcase_desktop_line(i);
-        if (strncmp(line, "window=volume ", 14) != 0) continue;
+        if (strncmp(line, "window=volume ", 14) != 0 &&
+            strncmp(line, "window=notes ", 13) != 0) continue;
         const char *frame = strstr(line, " frame=");
         taskbar_expect(frame != NULL &&
             sscanf(frame, " frame=%d,%d,%d,%d", &rect.x, &rect.y, &rect.w, &rect.h) == 4,
@@ -423,6 +431,85 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
         require(rmgui_showcase_frame());
     }
     rmgui_showcase_shutdown();
+}
+static int interactions(void)
+{
+    static const int sizes[][3] = {{1920, 1080, 100}, {3840, 2160, 200}};
+    static const char *const skins[] = {"none", "lion", "experience"};
+    static const char *const modes[] = {"move", "window-resize", "sheet-resize"};
+    puts("width,height,scale,skin,page,mode,median_ms,p95_ms,damage_pixels,no_damage,expansions,allocations,layers");
+    for (size_t size = 0; size < sizeof sizes / sizeof sizes[0]; ++size)
+        for (size_t skin = 0; skin < sizeof skins / sizeof skins[0]; ++skin)
+            for (int page = 0; page < rmgui_showcase_page_count(); ++page) {
+                const char *label = rmgui_showcase_page_label(page);
+                if (strcmp(label, "TASKBAR") != 0 && strcmp(label, "WINDOW") != 0) continue;
+                for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode) {
+                    double samples[SAMPLES];
+                    uint64_t pixels = 0;
+                    size_t allocs = 0, misses = 0, layers = 0;
+                    int x, y, no_damage = 0;
+                    int w = sizes[size][0], h = sizes[size][1], scale = sizes[size][2];
+                    require(rmgui_showcase_init(w, h, scale));
+                    require(rmgui_showcase_select_skin(skins[skin]));
+                    require(rmgui_showcase_select_page(page));
+                    rmgui_showcase_pointer_leave();
+                    (void)rmgui_showcase_advance(2000);
+                    require(rmgui_showcase_frame());
+                    taskbar_center(strcmp(label, "WINDOW") == 0 ?
+                        "desk-title-notes" : "desk-title-volume", &x, &y);
+                    rmgui_showcase_pointer_button(x, y, 1);
+                    rmgui_showcase_pointer_button(x, y, 0);
+                    require(rmgui_showcase_frame());
+                    if (mode == 1) {
+                        rmgui_rect_t window = taskbar_window();
+                        x = window.x + window.w - 1;
+                        y = window.y + window.h - 1;
+                    }
+                    if (mode != 2) {
+                        rmgui_showcase_pointer_move(x, y);
+                        rmgui_showcase_pointer_button(x, y, 1);
+                        require(rmgui_showcase_frame());
+                    }
+                    for (int i = -SAMPLES; i < SAMPLES; ++i) {
+                        int step = (i + SAMPLES) % SAMPLES * scale / 50;
+                        int dw = 0, dh = 0;
+                        double start;
+                        rmgui_rect_t before = taskbar_window();
+                        (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+                        if (i == 0) {
+                            allocs = allocations; misses = expansions; layers = layer_creations;
+                        }
+                        start = now_ms();
+                        if (mode == 2)
+                            require(rmgui_showcase_resize(w + step, h + step / 2, scale));
+                        else {
+                            rmgui_showcase_pointer_move(x + step, y + step / 2);
+                            (void)rmgui_showcase_advance(16);
+                            require(rmgui_showcase_frame());
+                        }
+                        if (mode != 2) {
+                            rmgui_rect_t after = taskbar_window();
+                            taskbar_expect(i == -SAMPLES || (mode == 0 ?
+                                (after.x != before.x || after.y != before.y) :
+                                (after.w != before.w || after.h != before.h)),
+                                "interaction did not change actual window geometry");
+                        }
+                        if (i >= 0) samples[i] = now_ms() - start;
+                        if (i >= 0) {
+                            if (!rmgui_showcase_damage(NULL, NULL, &dw, &dh)) ++no_damage;
+                            pixels += (uint64_t)dw * (uint64_t)dh;
+                        }
+                    }
+                    qsort(samples, SAMPLES, sizeof samples[0], compare);
+                    printf("%d,%d,%d,%s,%d,%s,%.6f,%.6f,%llu,%d,%zu,%zu,%zu\n",
+                        w, h, scale, skins[skin], page, modes[mode],
+                        samples[SAMPLES / 2], samples[SAMPLES * 95 / 100],
+                        (unsigned long long)(pixels / SAMPLES), no_damage,
+                        expansions - misses, allocations - allocs, layer_creations - layers);
+                    rmgui_showcase_shutdown();
+                }
+            }
+    return 0;
 }
 static int taskbar(void)
 {
@@ -599,6 +686,7 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--growth") == 0) return growth();
     if (argc == 2 && strcmp(argv[1], "--taskbar") == 0) return taskbar();
     if (argc == 2 && strcmp(argv[1], "--damage") == 0) return differential();
+    if (argc == 2 && strcmp(argv[1], "--interactions") == 0) return interactions();
     if (argc == 2 && strcmp(argv[1], "--large") == 0) {
         frame_width = 3840; frame_height = 2160; assert_steady = 1;
         selected_skin = "lion";
