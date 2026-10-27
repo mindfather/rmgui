@@ -706,10 +706,6 @@ void desktop_vista_paint(rmgui_target_t *t, int p, const desktop_shell_frame_t *
     clip = rmgui_rect_intersect(clip, f->desktop);
     if (layer == DESKTOP_SHELL_BACKGROUND) {
         rmgui_rect_t r = hit_rect(l, HIT_TRASH), label;
-        const rmgui_fb_t *wall = f->art->wallpaper;
-        if (wall != NULL)
-            showcase_rmgui_fb_blit_masked(t, p, wall, box(0, 0, wall->width, wall->height), f->desktop,
-                                          clip, f->desktop, 0, (rmgui_color_t){255,255,255,255});
         icon(t, p, f, DESKTOP_ICON_TRASH, DESKTOP_ICON_SIZE_32, r.x + px(f, 22), r.y, clip);
         label = box(r.x, r.y + px(f, 36), r.w, px(f, 18));
         text(t, p, f, box(label.x + 1, label.y + 1, label.w, label.h), clip, "Recycle Bin", f->art->chrome[DESKTOP_CHROME_SHADOW]);

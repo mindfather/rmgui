@@ -839,6 +839,18 @@ static size_t allocator_calls;
 #define rmgui_skin_cache_scope counted_skin_cache_scope
 #include "../rmgui/core/style_resolve.c"
 #include "../rmgui/core/image_fill.c"
+#undef rmgui__fill_sprite
+static size_t skin_fill_calls;
+static int measured_fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *source,
+    rmgui_rect_t rect, const rmgui_nine_patch_t *patch, int scale,
+    rmgui_color_t tint, const rmgui_color_t *low, const rmgui_color_t *middle,
+    int origin_x, int origin_y)
+{
+    ++skin_fill_calls;
+    return counted_fill_sprite(fb, source, rect, patch, scale, tint, low, middle,
+        origin_x, origin_y);
+}
+#define rmgui__fill_sprite measured_fill_sprite
 #include "../rmgui/core/skin.c"
 #undef rmgui_skin_paint_to
 #undef rmgui__draw_nine_patch_ramp_to
@@ -1213,6 +1225,105 @@ done:
     rmgui_skin_cache_destroy(NULL);
 }
 
+static void ink_cache_sample(rmgui_skin_cache_t *cache,
+                              const rmgui_style_resolved_t *rs, unsigned states, int change)
+{
+    rmgui_color_t expected, first, second;
+    size_t fills, allocs;
+    (void)counted_skin_cache_scope(NULL);
+    expected = counted_skin_label_ink(rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, states);
+    (void)counted_skin_cache_scope(cache);
+    fills = skin_fill_calls; allocs = allocator_calls;
+    first = counted_skin_label_ink(rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, states);
+    if (skin_fill_calls == fills) fprintf(stderr, "ink key case=%d states=%u\n", change, states);
+    expect(skin_fill_calls > fills, "changed ink key recomputes source samples");
+    fills = skin_fill_calls;
+    second = counted_skin_label_ink(rs, RMGUI_SKIN_TARGET_BUTTON,
+        RMGUI_SKIN_PART_FACE, states);
+    expect(skin_fill_calls == fills, "warm ink avoids source expansion");
+    expect(allocator_calls == allocs, "ink cache does not allocate while painting");
+    expect(memcmp(&expected, &first, sizeof first) == 0 &&
+        memcmp(&expected, &second, sizeof second) == 0, "cached ink matches direct reference");
+    (void)counted_skin_cache_scope(NULL);
+}
+
+static void ink_cache_contract(void)
+{
+    uint8_t data[8 * 8 * 4], other[sizeof data];
+    rmgui_fb_t source = {8, 8, data};
+    rmgui_skin_image_t local_image = {"ink", &source};
+    rmgui_skin_t declaration = {0};
+    rmgui_skin_set_t set = {&declaration, 1};
+    rmgui_skin_bound_t bound;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style;
+    rmgui_style_resolved_t rs;
+    rmgui_skin_cache_t *cache = counted_skin_cache_create(1);
+    expect(cache != NULL, "ink cache allocation");
+    if (cache == NULL) return;
+    memset(data, 255, sizeof data); memset(other, 255, sizeof other);
+    memcpy(declaration.sheet, "ink", sizeof "ink");
+    declaration.target = RMGUI_SKIN_TARGET_BUTTON;
+    declaration.part = RMGUI_SKIN_PART_FACE;
+    declaration.tier_percent = 100;
+    declaration.mode = RMGUI_SKIN_TILE;
+    for (int change = 0; change < 19; ++change) {
+        unsigned states = 0;
+        counted_skin_cache_clear(cache);
+        declaration.states = 0;
+        source = (rmgui_fb_t){8, 8, data};
+        declaration.source = (rmgui_rect_t){0, 0, 3, 3};
+        declaration.tint_kind = change == 5 ? RMGUI_SKIN_TINT_ROLE :
+            change == 6 || change == 7 ? RMGUI_SKIN_TINT_ROLE_RAMP :
+            change >= 8 && change <= 10 ? RMGUI_SKIN_TINT_ROLE_BEVEL : RMGUI_SKIN_TINT_LITERAL;
+        declaration.tint_role = RMGUI_STYLE_ROLE_ACCENT;
+        declaration.tint = declaration.tint_kind == RMGUI_SKIN_TINT_ROLE_RAMP ?
+            (rmgui_color_t){RMGUI_STYLE_ROLE_PANEL, 0, 0, 255} :
+            declaration.tint_kind == RMGUI_SKIN_TINT_ROLE_BEVEL ?
+            (rmgui_color_t){RMGUI_STYLE_ROLE_BORDER, RMGUI_STYLE_ROLE_TEXT, 0, 255} : white;
+        style = *rmgui_style_builtin();
+        expect(counted_skin_bind(&set, &local_image, 1, &bound, 1, &binding, NULL, 0) == 0,
+            "ink cache bind");
+        expect(counted_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_BUTTON,
+            0, 14, 100, &rs) == 0, "ink cache resolve");
+        ink_cache_sample(cache, &rs, states, change);
+        switch (change) {
+        case 0: rs.text.r ^= 1; break;
+        case 1: style.colors.text.r ^= 1; break;
+        case 2: style.colors.text_muted.r ^= 1; break;
+        case 3: style.colors.background.r ^= 1; break;
+        case 4: declaration.tint.r = 128; break;
+        case 5: style.colors.accent.r ^= 1; break;
+        case 6: style.colors.panel.r ^= 1; break;
+        case 7: style.colors.accent.r ^= 1; break;
+        case 8: style.colors.accent.r ^= 1; break;
+        case 9: style.colors.border.r ^= 1; break;
+        case 10: style.colors.text.r ^= 1; break;
+        case 11: declaration.source.x = 1; break;
+        case 12: declaration.source.w = 2; break;
+        case 13: source.width = 7; break;
+        case 14: source.height = 7; break;
+        case 15: source.pixels = other; break;
+        case 16:
+            states = declaration.states = RMGUI_STYLE_STATE_DISABLED;
+            break;
+        case 17:
+            declaration.tint_kind = RMGUI_SKIN_TINT_ROLE_RAMP;
+            declaration.tint.r = RMGUI_STYLE_ROLE_PANEL;
+            break;
+        default:
+            memset(data, 0, sizeof data);
+            for (size_t i = 3; i < sizeof data; i += 4) data[i] = 255;
+            counted_skin_cache_clear(cache);
+            break;
+        }
+        ink_cache_sample(cache, &rs, states, change);
+    }
+    counted_skin_cache_destroy(cache);
+}
+
 static int setup(const char *path)
 {
     FILE *file = fopen(path, "rb");
@@ -1253,6 +1364,7 @@ int main(int argc, char **argv)
     declaration_capacity();
     directional_arrow_hooks();
     sprite_cache_contract();
+    ink_cache_contract();
     expect(memcmp(original, pixels, sizeof pixels) == 0, "borrowed source bytes never written");
     rmgui_fb_free(&a); rmgui_fb_free(&b); rmgui_font_fini(&font); free(font_bytes);
     if (failures != 0) return 1;

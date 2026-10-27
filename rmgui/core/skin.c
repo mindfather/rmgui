@@ -371,12 +371,25 @@ typedef struct {
     unsigned next;
 } sprite_entry_t;
 typedef struct { int x, width, flags; unsigned offset; } sprite_run_t;
+typedef struct {
+    const uint8_t *pixels;
+    int sheet_width, sheet_height;
+    rmgui_rect_t fill;
+    rmgui_color_t tint, low, middle, background, text, enabled, muted;
+    unsigned stops, disabled;
+} ink_key_t;
+typedef struct {
+    ink_key_t key;
+    rmgui_color_t color;
+    uint64_t age;
+} ink_entry_t;
 struct rmgui_skin_cache {
     uint8_t *pixels;
     size_t capacity;
     uint64_t clock;
     unsigned buckets[SPRITE_BUCKETS];
     sprite_entry_t entries[SPRITE_CAP];
+    ink_entry_t inks[SPRITE_CAP];
 };
 static _Thread_local rmgui_skin_cache_t *sprite_scope;
 
@@ -402,6 +415,7 @@ void rmgui_skin_cache_clear(rmgui_skin_cache_t *cache)
     if (cache == NULL) return;
     memset(cache->entries, 0, sizeof cache->entries);
     memset(cache->buckets, 0, sizeof cache->buckets);
+    memset(cache->inks, 0, sizeof cache->inks);
     cache->clock = 0;
 }
 
@@ -917,6 +931,29 @@ int rmgui_skin_paint_to(rmgui_target_t *fb, const rmgui_style_resolved_t *rs,
     return painted;
 }
 
+static rmgui_color_t surface_ink(const rmgui_style_resolved_t *rs,
+                                const ink_surface_t *surface, unsigned disabled)
+{
+    unsigned char pixel[4] = {0};
+    rmgui_fb_t fb = {1, 1, pixel};
+    rmgui_rect_t source = surface->fill;
+    rmgui_color_t face, ink, background = surface->background;
+    source.x += source.w / 2; source.y += source.h / 2;
+    source.w = source.h = 1;
+    if (rmgui__fill_sprite(&fb, surface->sheet, source, NULL, 100, surface->tint,
+        surface->stops >= 2 ? &surface->low : NULL,
+        surface->stops == 3 ? &surface->middle : NULL, 0, 0) != 0 ||
+        pixel[3] == 0) return rs->text;
+    face = (rmgui_color_t){pixel[0], pixel[1], pixel[2], pixel[3]};
+    face = rmgui_draw_blend(background, face);
+    ink = rs->skin_colors->text;
+    if (ink_contrast(background, face) > ink_contrast(ink, face))
+        ink = background;
+    if (disabled)
+        return disabled_ink(rs->skin_colors->text_muted, ink, face, surface);
+    return ink_contrast(ink, face) > ink_contrast(rs->text, face) ? ink : rs->text;
+}
+
 rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     rmgui_skin_target_t target, rmgui_skin_part_t part,
     rmgui_style_states_t states)
@@ -926,10 +963,11 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
     rmgui_rect_t source;
     rmgui_color_t tint, low, middle;
     int stops;
-    unsigned char pixel[4] = {0};
-    rmgui_fb_t fb = {1, 1, pixel};
+    rmgui_skin_cache_t *cache = sprite_scope;
+    ink_key_t key;
     ink_surface_t surface;
-    rmgui_color_t face, ink, background;
+    rmgui_color_t color;
+    int index = 0;
     if (rs->skin_colors == NULL || rs->text.a == 0) return rs->text;
     bound = find_part(rs->skin, (unsigned)target, (unsigned)part, states,
                       rs->scale_percent);
@@ -944,23 +982,39 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
         source.h -= skin->top + skin->bottom;
     }
     surface.fill = source;
-    source.x += source.w / 2; source.y += source.h / 2;
-    source.w = source.h = 1;
+    memset(&key, 0, sizeof key);
+    key.pixels = bound->sheet->pixels;
+    key.sheet_width = bound->sheet->width; key.sheet_height = bound->sheet->height;
+    key.fill = source;
+    key.text = rs->text; key.enabled = rs->skin_colors->text;
+    key.muted = rs->skin_colors->text_muted;
+    key.disabled = (states & RMGUI_STYLE_STATE_DISABLED) != 0;
     stops = skin_tints(skin, rs->skin_colors, &tint, &low, &middle);
     surface.sheet = bound->sheet; surface.background = rs->skin_colors->background;
     surface.tint = tint; surface.low = low; surface.middle = middle; surface.stops = stops;
-    if (rmgui__fill_sprite(&fb, bound->sheet, source, NULL, 100, tint,
-        stops >= 2 ? &low : NULL, stops == 3 ? &middle : NULL, 0, 0) != 0 ||
-        pixel[3] == 0) return rs->text;
-    face = (rmgui_color_t){pixel[0], pixel[1], pixel[2], pixel[3]};
-    background = rs->skin_colors->background;
-    face = rmgui_draw_blend(background, face);
-    ink = rs->skin_colors->text;
-    if (ink_contrast(background, face) > ink_contrast(ink, face))
-        ink = background;
-    if (states & RMGUI_STYLE_STATE_DISABLED)
-        return disabled_ink(rs->skin_colors->text_muted, ink, face, &surface);
-    return ink_contrast(ink, face) > ink_contrast(rs->text, face) ? ink : rs->text;
+    key.tint = tint; key.low = low; key.middle = middle;
+    key.background = surface.background; key.stops = (unsigned)stops;
+    if (cache != NULL) {
+        if (++cache->clock == 0) {
+            rmgui_skin_cache_clear(cache);
+            cache->clock = 1;
+        }
+        for (int i = 0; i < SPRITE_CAP; ++i) {
+            if (cache->inks[i].age != 0 &&
+                memcmp(&cache->inks[i].key, &key, sizeof key) == 0) {
+                cache->inks[i].age = cache->clock;
+                return cache->inks[i].color;
+            }
+            if (cache->inks[i].age < cache->inks[index].age) index = i;
+        }
+    }
+    color = surface_ink(rs, &surface, key.disabled);
+    if (cache != NULL) {
+        cache->inks[index].key = key;
+        cache->inks[index].color = color;
+        cache->inks[index].age = cache->clock;
+    }
+    return color;
 }
 
 int rmgui_skin_paint(rmgui_fb_t *fb, const rmgui_style_resolved_t *rs,
