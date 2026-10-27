@@ -57,6 +57,8 @@ static int reflow_body(const showcase_chrome_spec_t *s, rmgui_window_frame_windo
              (int64_t)w->frame.w - 2 * border, (int64_t)w->frame.h - 2 * border - title) != 0)
         return -1;
     w->title_label.y = w->title.y + (title - line) / 2;
+    if (s->kind == SHOWCASE_CHROME_TIGER)
+        w->title_label.y = w->title.y;
     w->title_label.h = line;
     w->min_frame_w = (int)min_w;
     w->min_frame_h = (int)min_h;
@@ -146,10 +148,13 @@ int showcase_chrome_reflow(const showcase_chrome_spec_t *s,
             (int64_t)w.frame.y + (tiger ? scaled(5, s->scale_percent) : 0), total, height) != 0)
         return -1;
     width = unit < right - left ? unit : right - left;
-    x = tiger ? left + (right - left - width) / 2 : left;
+    x = tiger ? (int64_t)w.frame.x + (w.frame.w - width) / 2 : left;
+    if (x < left) x = left;
+    if (x > right - width) x = right - width;
     if (s->proxy_size) {
-        if (rect(&p, x, (int64_t)w.title.y + (w.title.h - s->proxy_size) / 2,
-                 s->proxy_size, s->proxy_size) != 0) return -1;
+        int64_t y = tiger ? (int64_t)w.title_label.y + (w.title_label.h - s->proxy_size) / 2 :
+            (int64_t)w.title.y + (w.title.h - s->proxy_size) / 2;
+        if (rect(&p, x, y, s->proxy_size, s->proxy_size) != 0) return -1;
         x += (int64_t)s->proxy_size + s->proxy_gap;
     }
     if (rect(&w.title_label, x, w.title_label.y,

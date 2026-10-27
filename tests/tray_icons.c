@@ -267,6 +267,7 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
 {
     const desktop_art_t *art = desktop_art_current();
     rmgui_fb_t expected = {0};
+    rmgui_rect_t track = {0};
     int i, result = -1, globe_count = 0, client_count = 0;
     int negative_rejections = 0;
     if (source_error || source_count != rmgui_showcase_mesh_item_count() ||
@@ -291,6 +292,18 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
         rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1},
             art->chrome[DESKTOP_CHROME_HIGHLIGHT]);
     }
+    if (strcmp(skin, "lion") == 0) {
+        rmgui_style_resolved_t rs;
+        for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+            const char *line = rmgui_showcase_desktop_line(i);
+            if (strncmp(line, "shell_window=4 ", 15) == 0)
+                (void)read_rect(line, "client=", &track);
+        }
+        if (track.w > 0 && track.h > 0 &&
+            (resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) != 0 ||
+             rmgui_skin_paint(&expected, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+                0, track, track, track.x, track.y) != 1)) goto done;
+    }
     for (i = 0; i < rmgui_showcase_mesh_item_count(); ++i) {
         rmgui_showcase_mesh_item_t item;
         int x, y;
@@ -312,11 +325,13 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
                 const uint8_t *actual = pixel(item.underlay, x - item.rect.x, y - item.rect.y);
                 const uint8_t *wanted = pixel(&expected, x, y);
                 rmgui_color_t background = g.style.colors.background;
-                if (item.icon != 0) wanted = (const uint8_t *)&background;
+                if (item.icon != 0 &&
+                    !(strcmp(skin, "lion") == 0 && item.icon == 1 && rect_contains(track, x, y)))
+                    wanted = (const uint8_t *)&background;
                 if (item.icon == 0 && y < bar.y && shell_window_covers(x, y)) continue;
                 if (memcmp(actual, wanted, 4) != 0) {
                     fprintf(stderr, "tray-icons: %s icon=%d dirty %s underlay at %d,%d\n",
-                        skin, item.icon, item.icon ? "client BACKGROUND" : "wallpaper/taskbar", x, y);
+                        skin, item.icon, item.icon ? "client material" : "wallpaper/taskbar", x, y);
                     goto done;
                 }
             }

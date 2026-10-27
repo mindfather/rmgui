@@ -376,6 +376,39 @@ static void segment_and_grain_structure(void)
                     pixel(last->sheet, c.x, c.y)[3] == 255 &&
                     pixel(last->sheet, c.x + c.w - 1, c.y)[3] < 128,
                     "lion-segments", "joined edges round or exterior corners square");
+            {
+                const rmgui_skin_bound_t *caption = entry(RMGUI_SKIN_TARGET_WINDOW,
+                    RMGUI_SKIN_PART_CLOSE, 0, tiers[tier]);
+                const rmgui_skin_bound_t *row = entry(RMGUI_SKIN_TARGET_LIST_ROW,
+                    RMGUI_SKIN_PART_FACE, RMGUI_STYLE_STATE_SELECTED, tiers[tier]);
+                require(caption && row, "lion-aqua", "caption or selected row missing");
+                if (caption) {
+                    rmgui_rect_t r = caption->declaration->source;
+                    int unit = ((int)tiers[tier] + 50) / 100;
+                    int x = r.x + r.w / 2;
+                    int middle = gray(pixel(caption->sheet, x, r.y + r.h / 2));
+                    require(gray(pixel(caption->sheet, x, r.y + 2 * unit)) > middle + 16 &&
+                            gray(pixel(caption->sheet, x, r.y + r.h - 3 * unit)) > middle + 8 &&
+                            gray(pixel(caption->sheet, x, r.y)) < middle,
+                            "lion-aqua", "traffic light lacks upper gloss, lower caustic or dark glass rim");
+                }
+                if (row) {
+                    rmgui_rect_t r = row->declaration->source;
+                    int y, maximum = 0;
+                    for (y = 1; y < r.h; ++y) {
+                        int d = delta(gray(pixel(row->sheet, r.x, r.y + y)),
+                                      gray(pixel(row->sheet, r.x, r.y + y - 1)));
+                        if (d > maximum) maximum = d;
+                        require(pixel(row->sheet, r.x, r.y + y)[3] == 255 &&
+                                pixel(row->sheet, r.x + r.w - 1, r.y + y)[3] == 255,
+                                "lion-source-list", "selected row must have square opaque edges");
+                    }
+                    require(maximum <= 3 &&
+                            gray(pixel(row->sheet, r.x, r.y)) >
+                            gray(pixel(row->sheet, r.x, r.y + r.h - 1)) + 8,
+                            "lion-source-list", "selection is not a smooth descending gradient");
+                }
+            }
         } else require(0, "lion-segments", "structural segment declarations missing");
         if (metal) {
             rmgui_rect_t r = metal->declaration->source;
@@ -777,6 +810,28 @@ static void contrast(const char *style, rmgui_fb_t *fb)
                     surfaces[surface].class_id, surfaces[surface].target, surfaces[surface].part, states[state], fb);
     }
 }
+static rmgui_color_t tiger_body_color(int y)
+{
+    int level = y % 4 == 0 ? 226 : 244;
+    rmgui_color_t low = g.style.colors.border, high = g.style.colors.background;
+    return (rmgui_color_t){
+        (uint8_t)((low.r * (255 - level) + high.r * level + 127) / 255),
+        (uint8_t)((low.g * (255 - level) + high.g * level + 127) / 255),
+        (uint8_t)((low.b * (255 - level) + high.b * level + 127) / 255), 255};
+}
+
+static int exact_tiger_body(const rmgui_fb_t *fb)
+{
+    int x, y;
+    for (y = 0; y < fb->height; ++y)
+        for (x = 0; x < fb->width; ++x) {
+            rmgui_color_t want = x == 0 || y == 0 || x == fb->width - 1 || y == fb->height - 1 ?
+                g.style.colors.border : tiger_body_color(y);
+            if (memcmp(pixel(fb, x, y), &want, 4) != 0) return 0;
+        }
+    return 1;
+}
+
 static void client_background_contract(const char *style, rmgui_fb_t *fb)
 {
     static const unsigned states[] = {
@@ -801,10 +856,14 @@ static void client_background_contract(const char *style, rmgui_fb_t *fb)
                     RMGUI_SKIN_PART_BODY, states[state], rect, rect, 0, 0) == 1,
                     style, "client body paint missing");
             p = pixel(fb, fb->width / 2, fb->height / 2);
-            require(p[0] == g.style.colors.background.r &&
-                    p[1] == g.style.colors.background.g &&
-                    p[2] == g.style.colors.background.b && p[3] == 255,
-                    style, "client body must use window background, not chrome panel");
+            {
+                rmgui_color_t want = strcmp(style, "lion") == 0 ?
+                    tiger_body_color(fb->height / 2) : g.style.colors.background;
+                require(memcmp(p, &want, 4) == 0,
+                        style, "client body must use its exact scheme-derived document material");
+                if (strcmp(style, "lion") == 0)
+                    require(exact_tiger_body(fb), style, "Tiger body pinstripe phase, roles or border changed");
+            }
             p = pixel(fb, 0, fb->height / 2);
             require(p[0] == g.style.colors.border.r &&
                     p[1] == g.style.colors.border.g &&
@@ -1070,8 +1129,9 @@ static int surface_roles(void)
                     if (!rmgui_skin_paint(&fb, &rs, surfaces[surface].target,
                             surfaces[surface].part, states[state], rect, rect, 0, 0))
                         rmgui_paint_box_clipped(&fb, rect, rect, &rs);
-                    require(interior_is_background(&fb, g.style.colors.background),
-                            gate, "painted interior is not scheme BACKGROUND");
+                    require(strcmp(name, "lion") == 0 && surfaces[surface].part == RMGUI_SKIN_PART_BODY ?
+                            exact_tiger_body(&fb) : interior_is_background(&fb, g.style.colors.background),
+                            gate, "painted interior is not its exact scheme BACKGROUND or Tiger pinstripe");
                     require(memcmp(&rs.text, &g.style.colors.text, sizeof rs.text) == 0 ||
                             (states[state] & (RMGUI_STYLE_STATE_DISABLED | RMGUI_STYLE_STATE_INACTIVE)),
                             gate, "active surface ink is not scheme foreground TEXT");
@@ -1935,6 +1995,7 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
 {
     const desktop_art_t *art = desktop_art_current();
     rmgui_fb_t expected = {0};
+    rmgui_rect_t track = {0};
     int i, clients = 0, globes = 0;
     if (!art || !art->wallpaper || rmgui_fb_alloc(&expected, WIDTH, HEIGHT) != 0) return -1;
     if (strcmp(skin, "experience") == 0) {
@@ -1950,6 +2011,21 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
         rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1},
                             art->chrome[DESKTOP_CHROME_HIGHLIGHT]);
     }
+    if (strcmp(skin, "lion") == 0) {
+        rmgui_style_resolved_t rs;
+        rmgui_fb_clear(&expected, g.style.colors.background);
+        for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+            const char *line = rmgui_showcase_desktop_line(i);
+            const char *client = strstr(line, "client=");
+            if (strncmp(line, "shell_window=4 ", 15) == 0 && client)
+                (void)sscanf(client + 7, "%d,%d,%d,%d", &track.x, &track.y, &track.w, &track.h);
+        }
+        if (track.w > 0 && track.h > 0)
+            require(resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 &&
+                    rmgui_skin_paint(&expected, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
+                        0, track, track, track.x, track.y) == 1,
+                    skin, "Track Info source material oracle failed");
+    }
     for (i = 0; i < rmgui_showcase_mesh_item_count(); ++i) {
         rmgui_showcase_mesh_item_t item;
         int x, y, samples = 0, different = 0;
@@ -1957,8 +2033,9 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
         if (item.icon) ++clients; else ++globes;
         for (y = item.clip.y; y < item.clip.y + item.clip.h; ++y)
             for (x = item.clip.x; x < item.clip.x + item.clip.w; ++x) {
-                const uint8_t *want = item.icon ? (const uint8_t *)&g.style.colors.background :
-                    pixel(&expected, x, y);
+                const uint8_t *want = item.icon &&
+                    !(strcmp(skin, "lion") == 0 && item.icon == 1 && inside(track, x, y)) ?
+                    (const uint8_t *)&g.style.colors.background : pixel(&expected, x, y);
                 if (!item.icon && y < bar.y) continue;
                 ++samples;
                 different += memcmp(pixel(item.underlay, x - item.rect.x, y - item.rect.y), want, 4) != 0;

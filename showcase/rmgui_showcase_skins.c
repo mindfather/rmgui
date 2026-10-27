@@ -179,6 +179,9 @@ int skins_cache_prepare(int width, int height)
     rmgui_skin_cache_t *next;
     if (capacity < floor) capacity = floor;
     if (sprite_capacity >= capacity) return 0;
+    if (sprite_capacity && capacity < sprite_capacity + sprite_capacity / 2)
+        capacity = sprite_capacity + sprite_capacity / 2;
+    if (capacity > limit) capacity = limit;
     next = SHOW(rmgui_skin_cache_create)(capacity);
     if (next == NULL) {
         note_diagnostic("the skin sprite cache could not be allocated");
