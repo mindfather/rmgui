@@ -23,7 +23,7 @@ receipt_has "$out/x-import-size.txt" 2 \
     'text="Device 1440x1040  Logical 720x520  Scale 200%"' ||
     fail 'x-import: the Settings readout did not follow resize'
 for extent in 1180x760 720x520; do
-    show "x-import-$extent" --size "$extent" --page 0 --click settings \
+    show "x-import-$extent" --offer-renderer --size "$extent" --page 0 --click settings \
         --click interface-tab --receipt ||
         fail "x-import: Settings did not fit $extent"
     receipt_has "$out/x-import-$extent.txt" 1 '^rmgui-showcase: HOT hotspot=import ' ||

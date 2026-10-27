@@ -615,6 +615,10 @@ static void receipt(void)
     emit(line);
     (void)snprintf(line, sizeof line, "FONT %s", rmgui_showcase_font_line());
     emit(line);
+    (void)snprintf(line, sizeof line, "RENDERER requested=%s serial=%u",
+                   rmgui_showcase_renderer() == 1 ? "gpu" : "cpu",
+                   rmgui_showcase_renderer_serial());
+    emit(line);
     for (i = 0; rmgui_showcase_font_class_name(i) != NULL; ++i) {
         (void)snprintf(line, sizeof line, "FONT %s",
                        rmgui_showcase_font_class_line(i));
@@ -709,6 +713,7 @@ static void usage(void)
             "                      [--font CLASS]\n"
             "                      [--skin NAME]\n"
             "                      [--font-family CLASS=FONT] [--group N]\n"
+            "                      [--offer-renderer]\n"
             "                      [--var INDEX,CHANNEL,VALUE] [--reset]\n"
             "                      [--export] [--export-text PATH|-]\n"
             "                      [--quiet-check|--quiet-skip] [--quiet-counts]\n"
@@ -738,8 +743,9 @@ static void usage(void)
             "copy commands. --mods none|shift|ctrl|shift+ctrl holds modifiers\n"
             "for pointer events after it (shift+click). --group N opens tab N\n"
             "of the Settings window (0 SHARED, then the page's classes, last\n"
-            "INTERFACE). --scheme recolours the whole sheet with a built-in\n"
-            "colour scheme, as Settings > INTERFACE > Colour scheme does:");
+            "INTERFACE). --offer-renderer declares cpu and offers the cpu/gpu\n"
+            "renderer choice in Settings. --scheme recolours the whole sheet\n"
+            "with a built-in colour scheme, as Settings > INTERFACE > Colour scheme does:");
     for (scheme = 0; scheme < (int)RMGUI_STYLE_SCHEME_COUNT; ++scheme)
         fprintf(stderr, " %s", rmgui_style_scheme_name((rmgui_style_scheme_t)scheme));
     fprintf(stderr, ".\n--skin changes the whole sheet's surface treatment without\n"
@@ -823,6 +829,10 @@ int main(int argc, char **argv)
             /* consumed above */
         } else if (strcmp(arg, "--damage-log") == 0 && i + 1 < argc) {
             ++i; /* consumed above */
+        } else if (strcmp(arg, "--offer-renderer") == 0) {
+            if (rmgui_showcase_offer_renderer(0) != 0)
+                return fail("--offer-renderer could not declare the host renderer");
+            sheet_current = 0;
         } else if (strcmp(arg, "--damage-counts") == 0) {
             damage_counts(stdout);
             emitted = 1;

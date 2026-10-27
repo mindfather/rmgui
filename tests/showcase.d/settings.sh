@@ -1,12 +1,12 @@
-# settings.sh — the Settings window: every tab one scrolled list, INTERFACE
-# holding the colour scheme, skin and fonts. Sourced by tests/showcase.sh with
-# its helpers in scope.
+# settings.sh — the Settings window: schema tabs and INTERFACE choices for
+# colour scheme, skin, fonts and an optional host-offered renderer. Sourced
+# by tests/showcase.sh with its helpers in scope.
 #
 # - Census: every tab of every page, opened through --group, arranges under
 #   RMGUI_LAYOUT_MAX_NODES; a schema tab holds one row per schema field of its
 #   group (rows = group-fields = controls: nothing is paged away), the last
-#   tab is INTERFACE with the six choice rows, and the scheme, skin and font
-#   controls are published on INTERFACE and on no other tab. Catches: a tab
+#   tab is INTERFACE with six choices by default, seven when offered, and
+#   choice controls are published on INTERFACE and on no other tab. Catches: a tab
 #   that pages or truncates its rows, the choice rows left on (or copied to)
 #   a schema tab, a tab past the node cap.
 # - At the window's minimum frame (the RB grip dragged far past it), on every
@@ -20,7 +20,7 @@
 #   changes a tab's rows. Catches: a scrollbar that is painted but not
 #   grabbable, rows that follow the window size (paging).
 settings_rb=$(($(enum_index RMGUI_WINDOW_FRAME_PART_RESIZE_RB) - 1))
-settings_choice_hot='^rmgui-showcase: HOT hotspot=(scheme|skin|font|sans-serif-font|serif-font|mono-font) '
+settings_choice_hot='^rmgui-showcase: HOT hotspot=(scheme|skin|font|sans-serif-font|serif-font|mono-font|renderer) '
 
 # settings_tab <groups> <group>: the hotspot that opens tab <group>
 settings_tab() {
@@ -55,6 +55,7 @@ while [ "$page" -lt "$pages" ]; do
             if (interface && (rows != 6 || choices != 6)) {
                 print "INTERFACE holds " rows " rows, " choices " choice controls"; bad = 1
             }
+            if (renderer) { print "renderer offered by default"; bad = 1 }
             if (!interface && (rows != fields || controls != fields || choices != 0)) {
                 print label ": " rows " rows, " controls " controls of " fields " fields, " choices " choice controls"
                 bad = 1
@@ -65,8 +66,9 @@ while [ "$page" -lt "$pages" ]; do
             for (i = 3; i <= NF; ++i) if (index($i, key "=") == 1) return substr($i, length(key) + 2)
             return ""
         }
-        /^rmgui-showcase: target=/ { verdict(); ++r; nodes = value("nodes") + 0; choices = 0 }
+        /^rmgui-showcase: target=/ { verdict(); ++r; nodes = value("nodes") + 0; choices = 0; renderer = 0 }
         $0 ~ re { ++choices }
+        /^rmgui-showcase: HOT hotspot=renderer / { ++renderer }
         $2 == "PLAY" { group = value("group"); label = value("group-label")
                        fields = value("group-fields") + 0; controls = value("controls") + 0 }
         $2 == "SETTINGS" { rows = value("rows") + 0 }
@@ -80,6 +82,48 @@ while [ "$page" -lt "$pages" ]; do
     [ "$nodes" -gt "$settings_busiest" ] && settings_busiest=$nodes
     page=$((page + 1))
 done
+
+renderer_busiest=0
+page=0
+while [ "$page" -lt "$pages" ]; do
+    show "settings-renderer-census-$page" --offer-renderer --page "$page" \
+        --click settings --click interface-tab --receipt --click renderer --receipt ||
+        fail "settings: page $page did not offer the renderer choice and popup"
+    f=$out/settings-renderer-census-$page.txt
+    for n in 1 2; do
+        [ "$(field_of "$f" SETTINGS "$n" rows)" = 7 ] ||
+            fail "settings: offered INTERFACE does not hold seven rows on page $page"
+        receipt_has "$f" "$n" '^rmgui-showcase: HOT hotspot=renderer .*label="cpu"' ||
+            fail "settings: offered renderer does not report cpu on page $page"
+    done
+    receipt_has "$f" 2 '^rmgui-showcase: HOT hotspot=renderer-option .*label="cpu"' &&
+        receipt_has "$f" 2 '^rmgui-showcase: HOT hotspot=renderer-option .*label="gpu"' ||
+        fail "settings: renderer does not offer cpu and gpu on page $page"
+    count=$(grep -Ec "$settings_choice_hot" "$f")
+    [ "$count" = 14 ] ||
+        fail "settings: offered INTERFACE does not publish seven choice controls twice on page $page"
+    nodes=$(nodes_of "$f")
+    [ "$nodes" -lt "$NODE_CAP" ] ||
+        fail "settings: page $page renderer popup arranges $nodes nodes"
+    [ "$nodes" -le "$renderer_busiest" ] || renderer_busiest=$nodes
+    page=$((page + 1))
+done
+show settings-renderer --offer-renderer --click settings --click interface-tab --receipt \
+    --click renderer --click renderer-option:0 --receipt \
+    --click renderer --click renderer-option:1 --receipt --reset --receipt \
+    --export --export-text "$out/settings-renderer.kdl" \
+    --style "$out/settings-renderer.kdl" --receipt ||
+    fail "settings: renderer request did not survive Reset and style installation"
+for pair in '1 cpu 0' '2 cpu 0' '3 gpu 1' '4 gpu 1' '5 gpu 1'; do
+    set -- $pair
+    receipt_has "$out/settings-renderer.txt" "$1" "^rmgui-showcase: RENDERER requested=$2 serial=$3\$" ||
+        fail "settings: renderer getter or change serial is wrong at receipt $1"
+done
+if grep -Eiq 'renderer|(^|[^[:alnum:]_-])(cpu|gpu)([^[:alnum:]_-]|$)' "$out/settings-renderer.kdl"; then
+    fail "settings: renderer host configuration leaked into exported KDL"
+fi
+printf 'settings: offered renderer popup busiest %s of RMGUI_LAYOUT_MAX_NODES=%s nodes\n' \
+    "$renderer_busiest" "$NODE_CAP"
 
 # - Schema 3 rows: the inspector enumerates the whole schema, 379 rows, and
 #   the census of the page that owns each new class lists every added WINDOW,
