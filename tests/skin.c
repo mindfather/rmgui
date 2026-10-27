@@ -1324,6 +1324,45 @@ static void ink_cache_contract(void)
     counted_skin_cache_destroy(cache);
 }
 
+static void sprite_slot_contract(void)
+{
+    uint8_t data[4] = {255, 255, 255, 255}, output[4] = {0};
+    rmgui_fb_t source = {1, 1, data}, destination = {1, 1, output};
+    rmgui_skin_image_t local_image = {"slots", &source};
+    rmgui_skin_t declaration = {0};
+    rmgui_skin_set_t set = {&declaration, 1};
+    rmgui_skin_bound_t bound;
+    rmgui_skin_binding_t binding;
+    rmgui_style_snapshot_t style = *rmgui_style_builtin();
+    rmgui_style_resolved_t rs;
+    rmgui_skin_cache_t *cache = counted_skin_cache_create(2u * 1024u * 1024u);
+    size_t fills = 0, allocs = 0;
+    expect(cache != NULL, "inventory cache allocation");
+    if (cache == NULL) return;
+    memcpy(declaration.sheet, "slots", sizeof "slots");
+    declaration.target = RMGUI_SKIN_TARGET_BUTTON;
+    declaration.part = RMGUI_SKIN_PART_FACE;
+    declaration.tier_percent = 100;
+    declaration.mode = RMGUI_SKIN_NINE_PATCH;
+    declaration.source = (rmgui_rect_t){0, 0, 1, 1};
+    expect(counted_skin_bind(&set, &local_image, 1, &bound, 1, &binding, NULL, 0) == 0,
+        "inventory cache bind");
+    expect(counted_resolve_with_skins(&style, &binding, RMGUI_STYLE_CLASS_BUTTON,
+        0, 14, 100, &rs) == 0, "inventory cache resolve");
+    (void)counted_skin_cache_scope(cache);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int width = 1; width <= 400; ++width)
+            expect(counted_skin_paint(&destination, &rs, RMGUI_SKIN_TARGET_BUTTON,
+                RMGUI_SKIN_PART_FACE, 0, (rmgui_rect_t){0, 0, width, 1},
+                (rmgui_rect_t){0, 0, 1, 1}, 0, 0) == 1, "inventory sprite paint");
+        if (pass == 0) { fills = skin_fill_calls; allocs = allocator_calls; }
+    }
+    expect(skin_fill_calls == fills && allocator_calls == allocs,
+        "400-sprite warm inventory neither thrashes slots nor allocates");
+    (void)counted_skin_cache_scope(NULL);
+    counted_skin_cache_destroy(cache);
+}
+
 static int setup(const char *path)
 {
     FILE *file = fopen(path, "rb");
@@ -1365,6 +1404,7 @@ int main(int argc, char **argv)
     directional_arrow_hooks();
     sprite_cache_contract();
     ink_cache_contract();
+    sprite_slot_contract();
     expect(memcmp(original, pixels, sizeof pixels) == 0, "borrowed source bytes never written");
     rmgui_fb_free(&a); rmgui_fb_free(&b); rmgui_font_fini(&font); free(font_bytes);
     if (failures != 0) return 1;

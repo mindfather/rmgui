@@ -354,7 +354,8 @@ int rmgui_skin_is_opaque(const rmgui_style_resolved_t *rs,
     return 1;
 }
 
-#define SPRITE_CAP 256
+#define SPRITE_CAP 416
+#define INK_CAP 96
 #define SPRITE_BUCKETS 512
 typedef struct {
     const uint8_t *pixels;
@@ -389,8 +390,9 @@ struct rmgui_skin_cache {
     uint64_t clock;
     unsigned buckets[SPRITE_BUCKETS];
     sprite_entry_t entries[SPRITE_CAP];
-    ink_entry_t inks[SPRITE_CAP];
+    ink_entry_t inks[INK_CAP];
 };
+_Static_assert(sizeof(rmgui_skin_cache_t) <= 64u * 1024u, "bounded skin cache metadata");
 static _Thread_local rmgui_skin_cache_t *sprite_scope;
 
 rmgui_skin_cache_t *rmgui_skin_cache_create(size_t byte_capacity)
@@ -999,7 +1001,7 @@ rmgui_color_t rmgui__skin_label_ink(const rmgui_style_resolved_t *rs,
             rmgui_skin_cache_clear(cache);
             cache->clock = 1;
         }
-        for (int i = 0; i < SPRITE_CAP; ++i) {
+        for (int i = 0; i < INK_CAP; ++i) {
             if (cache->inks[i].age != 0 &&
                 memcmp(&cache->inks[i].key, &key, sizeof key) == 0) {
                 cache->inks[i].age = cache->clock;
