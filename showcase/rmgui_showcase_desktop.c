@@ -1,6 +1,6 @@
 /*
- * Desktop window state, capture and z-order shared by WINDOW and TASKBAR.
- * Tiger/Vista TASKBAR shells consume copied snapshots and return local
+ * Desktop window state, capture and z-order shared by WINDOW and Desktop
+ * Environment. Tiger/Vista shells consume copied snapshots and return local
  * commands; other skins retain the catalog taskbar and mesh specimens.
  * The catalog's adjusted chrome is shared by paint, input and receipts.
  */

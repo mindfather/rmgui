@@ -514,7 +514,7 @@ static int globe_state(void)
     if (rmgui_showcase_init(1180, 760, 100) != 0 ||
         rmgui_showcase_select_skin("none") != 0 ||
         rmgui_showcase_select_page(23) != 0 || rmgui_showcase_frame() != 0)
-        return globe_failure("initial TASKBAR frame");
+        return globe_failure("initial Desktop Environment frame");
     rmgui_showcase_pointer_leave();
     if (rmgui_showcase_frame() != 0)
         return globe_failure("initial pointer leave frame");
@@ -817,7 +817,7 @@ static int vista_popups(void)
         rmgui_rect_t menu, desktop, unused;
         int before;
         if (rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) != 0 ||
-            rmgui_showcase_select_page(page_named("TASKBAR")) != 0 ||
+            rmgui_showcase_select_page(page_named("Desktop Environment")) != 0 ||
             rmgui_showcase_select_skin("experience") != 0 ||
             rmgui_showcase_frame() != 0) {
             ++failed; rmgui_showcase_shutdown(); continue;

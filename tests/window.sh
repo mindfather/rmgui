@@ -157,7 +157,9 @@ page_count=$(awk '$2 == "PAGE" { n++ } END { print n+0 }' "$out/pages.txt")
 [ "$page_count" -gt 0 ] || fail "CLI supplied no page list"
 page_of() {
     awk -v label="$1" '
-        $2 == "PAGE" && $4 == "label=" label {
+        $2 == "PAGE" {
+            name = $0; sub(/^.* label=/, "", name); sub(/ [a-z0-9_]+=.*/, "", name)
+            if (name != label) next
             split($3, page, "="); value = page[2]; ++seen
         }
         END { if (seen == 1) print value; else exit 1 }' "$out/pages.txt" ||
@@ -171,7 +173,7 @@ effects_page=$(page_of EFFECTS)
 page=0
 while [ "$page" -lt "$page_count" ]; do
     sheet "page-$page" --page "$page"
-    label=$(sed -n 's/^rmgui-showcase: target=.* label=\([^ ]*\) .*/\1/p' "$out/page-$page.txt")
+    label=$(awk '/^rmgui-showcase: target=/ { name = $0; sub(/^.* label=/, "", name); sub(/ [a-z0-9_]+=.*/, "", name); print name }' "$out/page-$page.txt")
     start "page-$page" --page "$page"
     [ "$ww" = 1180 ] && [ "$wh" = 760 ] || fail "page $page: the window mapped at ${ww}x$wh"
     expect "page-$page"

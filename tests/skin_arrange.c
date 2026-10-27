@@ -621,7 +621,7 @@ static void window_scenes(void)
                 require(rmgui_showcase_select_page(23) == 0 && rmgui_showcase_frame() == 0 &&
                     resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) == 0 &&
                     rs.controls_side == skin && rs.glyph_hover_only == skin,
-                    "TASKBAR ignores stale WINDOW geometry demo");
+                    "Desktop Environment ignores stale WINDOW geometry demo");
                 require(click("settings") == 0 && settings_frame(&frame) == 0 &&
                     (frame.close_button.x < frame.frame.x + frame.frame.w / 2) == skin,
                     "Settings follows skin after WINDOW demo change");

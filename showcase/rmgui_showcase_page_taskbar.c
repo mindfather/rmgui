@@ -1,4 +1,4 @@
-/* TASKBAR mesh specimens retain independent 48/56/64 logical-pixel sizing.
+/* Desktop Environment mesh specimens retain independent 48/56/64 logical-pixel sizing.
  * Period shells choose their own fixed menu, Dock and taskbar geometry. */
 #include "rmgui_showcase_internal.h"
 #include "rmgui_showcase_assets.h"
@@ -302,7 +302,7 @@ fail:
     leave_taskbar();
     if (presenter.enabled && !tb.models_ready)
         release_models();
-    note_diagnostic("TASKBAR could not load its embedded GLBs or allocate cel scratch");
+    note_diagnostic("Desktop Environment could not load its embedded GLBs or allocate cel scratch");
     return -1;
 }
 
@@ -581,7 +581,7 @@ void taskbar_icon_paint(rmgui_target_t *target, int prepare, int icon, rmgui_rec
         }
     }
     if (tb.paint_result != RMGUI_MESH_OK)
-        note_diagnostic("TASKBAR cel painter refused its pose or scratch");
+        note_diagnostic("Desktop Environment cel painter refused its pose or scratch");
     if (active && icon != 0) {
         rmgui_rect_t line = {rect.x + rect.w / 4, rect.y + rect.h - dpx(3), rect.w / 2, dpx(2)};
         showcase_rmgui_draw_fill_rect(target, prepare, rmgui_rect_intersect(line, clip), desktop->taskbar_button_selected);

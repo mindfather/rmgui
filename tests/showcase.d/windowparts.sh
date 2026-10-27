@@ -67,7 +67,7 @@ printf 'windowparts: layouts, maximize/restore, logical restore DPI, inactive an
 
 # Global pairing moves only caption controls; the explicit desktop selector
 # still wins and none returns the exact original controls and frame. The
-# selector exists on the WINDOW page only: the TASKBAR shell follows the
+# selector exists on the WINDOW page only: the Desktop Environment shell follows the
 # active skin and is covered by the shell receipts in skin_styles.
 for page in "$(page_of WINDOW)"; do
     who=notes
