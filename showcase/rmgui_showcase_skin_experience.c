@@ -175,7 +175,7 @@ static void chrome(rmgui_fb_t *fb, const rmgui_skin_t *e,
     sk_material_palette_t p = *palette;
     desktop_material_spec_t s = {0};
     int x, y, offset = 0, inset = 0, border = sk_px(6, e->tier_percent);
-    int dark = !(e->states & (GI | GD)) &&
+    int dark = !(e->states & GD) &&
         p.foreground.r * 54 + p.foreground.g * 183 + p.foreground.b * 19 >
         p.background.r * 54 + p.background.g * 183 + p.background.b * 19;
     p.base = mix(p.panel, p.accent, 208);
