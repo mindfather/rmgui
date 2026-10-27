@@ -166,6 +166,9 @@ rmgui_style_states_t desktop_tiger_hit_state(const desktop_shell_frame_t *frame,
 rmgui_style_states_t desktop_vista_hit_state(const desktop_shell_frame_t *frame,
                                             const desktop_shell_hit_t *hit);
 
+/* Open a shell-owned Notifications (1) or Volume (4) popup, closing other menus. */
+void desktop_vista_open_popup(int window_id);
+
 /* Consume pointer/keyboard/text input against the exact painted layout.
  * Return 1 consumed, 0 unhandled, -1 invalid input. Initialize out to NONE
  * when no engine action is needed. At most one command per event; disabled

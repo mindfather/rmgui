@@ -897,6 +897,13 @@ static inline int showcase_rmgui_skin_paint(rmgui_target_t *target, int prepare,
     return rmgui_skin_paint_to(target, rs, skin_target, part, states, show_local_rect(target, dst), show_scope_clip(target, clip), show_local_x(target, origin_x), show_local_y(target, origin_y));
 }
 
+/* Handle Experience's live backdrop and title halo; zero leaves other skins
+ * to the library painter. No library painting contract is changed. */
+int showcase_chrome_paint_vista(rmgui_target_t *target, int prepare,
+    rmgui_font_t *font, const rmgui_style_resolved_t *rs,
+    const rmgui_window_frame_window_t *window, rmgui_rect_t clip,
+    const char *title, const rmgui_window_frame_t *self);
+
 /* Explicit destination; preparation captures glyphs without painting. */
 static inline void showcase_rmgui_window_frame_paint(rmgui_target_t *target, int prepare,
     rmgui_font_t *font,
@@ -906,6 +913,8 @@ static inline void showcase_rmgui_window_frame_paint(rmgui_target_t *target, int
     const char *title,
     const rmgui_window_frame_t *self)
 {
+    if (showcase_chrome_paint_vista(target, prepare, font, rs, window, clip, title, self))
+        return;
     if (prepare) {
         if (title != NULL && rmgui_font_prepare_to(font, target, title, strlen(title), rs->font_px) != 0) return;
         if (1 && rmgui_font_prepare_to(font, target, "\xe2\x80\xa6\xef\xbf\xbd", 6, rs->font_px) != 0) return;

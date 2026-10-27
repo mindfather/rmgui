@@ -549,14 +549,17 @@ static void experience_title_contract(rmgui_fb_t *fb)
             for (y = 4; y < rect.h - 4; ++y)
                 for (x = 16; x < fb->width - 16; ++x) {
                     const uint8_t *p = pixel(fb, x, y);
-                    rmgui_color_t face = {p[0], p[1], p[2], 255};
+                    rmgui_color_t face = {
+                        (uint8_t)(p[0] + ((255 - p[3]) * rs.background.r + 127) / 255),
+                        (uint8_t)(p[1] + ((255 - p[3]) * rs.background.g + 127) / 255),
+                        (uint8_t)(p[2] + ((255 - p[3]) * rs.background.b + 127) / 255), 255};
                     double a = luminance(ink), bg = luminance(face);
                     double ratio = a > bg ? (a + 0.05) / (bg + 0.05) :
                                            (bg + 0.05) / (a + 0.05);
                     int v = gray(p);
                     if (v < low) low = v;
                     if (v > high) high = v;
-                    require(p[3] == 255, name, "glass label lane is not opaque");
+                    require(p[3] > 0, name, "glass label lane has no coverage");
                     if (ratio < minimum) minimum = ratio;
                 }
             printf("TITLE scheme=%s inactive=%u minimum=%.3f bound=2.000\n", name, inactive, minimum);
@@ -2008,8 +2011,6 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
         rmgui_fb_blit_filtered(&expected, art->wallpaper,
             (rmgui_rect_t){0, 0, art->wallpaper->width, art->wallpaper->height}, desktop, desktop);
         rmgui_draw_vgrad(&expected, bar, stops, 4);
-        rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1},
-                            art->chrome[DESKTOP_CHROME_HIGHLIGHT]);
     }
     if (strcmp(skin, "lion") == 0) {
         rmgui_style_resolved_t rs;
@@ -2031,9 +2032,19 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
         int x, y, samples = 0, different = 0;
         require(rmgui_showcase_mesh_item(i, &item) == 0, skin, "missing shell insertion");
         if (item.icon) ++clients; else ++globes;
+        if (strcmp(skin, "experience") == 0 && item.icon >= 3) {
+            int height = bar.h - 2, skip = item.rect.y - bar.y - 1;
+            rmgui_draw_vgrad_stop_t stops[] = {
+                {-skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_TOP, 144)},
+                {height / 2 - 1 - skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_MIDDLE, 192)},
+                {height / 2 - skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_BOTTOM, 224)},
+                {height - 1 - skip, shell_glass_stop(art, DESKTOP_CHROME_NAV_BOTTOM, 224)}
+            };
+            rmgui_draw_vgrad(&expected, item.rect, stops, 4);
+        }
         for (y = item.clip.y; y < item.clip.y + item.clip.h; ++y)
             for (x = item.clip.x; x < item.clip.x + item.clip.w; ++x) {
-                const uint8_t *want = item.icon &&
+                const uint8_t *want = strcmp(skin, "experience") != 0 && item.icon &&
                     !(strcmp(skin, "lion") == 0 && item.icon == 1 && inside(track, x, y)) ?
                     (const uint8_t *)&g.style.colors.background : pixel(&expected, x, y);
                 if (!item.icon && y < bar.y) continue;
@@ -2042,7 +2053,9 @@ static int period_mesh_underlays(const char *skin, rmgui_rect_t desktop, rmgui_r
             }
         require(different == 0, skin, "shell mesh underlay is not named client/taskbar layer");
         printf("UNPLATED skin=%s icon=%d source=%s samples=%d different=%d evidence=%s\n",
-            skin, item.icon, item.icon ? "client-BACKGROUND" : "taskbar-glass", samples, different,
+            skin, item.icon, strcmp(skin, "experience") == 0 ?
+                (item.icon >= 3 ? "task-button-glass" : item.icon ? "tray-glass" : "taskbar-glass") :
+                item.icon ? "client-BACKGROUND" : "taskbar-glass", samples, different,
             samples ? "visible" : "clipped-not-counted");
     }
     require(clients > 0 && globes == (strcmp(skin, "experience") == 0), skin,

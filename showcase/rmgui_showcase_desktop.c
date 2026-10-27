@@ -122,7 +122,8 @@ int desktop_period_active(void)
 
 int desktop_clip_safe(size_t index)
 {
-    return is_window_page() && g.roles[index].cell == DESKTOP_CELL;
+    return is_window_page() && g.roles[index].cell == DESKTOP_CELL &&
+        showcase_chrome_active() != SHOWCASE_CHROME_VISTA;
 }
 
 #define WINDOWS (desktop_is_taskbar() ? (period_shell() ? PERIOD_WINDOWS : TASK_WINDOWS) : WINDOW_WINDOWS)
@@ -311,6 +312,7 @@ void desktop_reset(void)
     desktop_tiger_reset();
     desktop_vista_reset();
     desktop_art_shutdown();
+    showcase_chrome_shutdown();
     memset(desks, 0, sizeof desks);
     arranged = 0;
     shell_fallback = 0;
@@ -390,6 +392,8 @@ static void desk_start(void)
             DESKTOP_VIEW_TRACK_INFO : DESKTOP_VIEW_CONTROLS) : DESKTOP_VIEW_HOME;
         if (period_shell() && i > 0 && i < 4)
             desk.state[i] = WIN_MINIMIZED;
+        if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA &&
+            (i == 1 || i == 4)) desk.state[i] = WIN_CLOSED;
     }
     desk.ready = 1;
 }
@@ -528,6 +532,8 @@ void showcase_window_style(rmgui_style_resolved_t *rs)
         rs->states &= (rmgui_style_states_t)~(RMGUI_STYLE_STATE_HOVER | RMGUI_STYLE_STATE_PRESSED);
     if (demo)
         apply_demo(rs, demo);
+    if (demo == 2 && (rs->states & RMGUI_STYLE_STATE_INACTIVE))
+        rs->text = g.style.colors.text_muted;
 }
 
 static showcase_chrome_spec_t desktop_chrome_spec(void)
@@ -643,7 +649,8 @@ static int declare(const rmgui_style_resolved_t *window,
 
         window_slot[id] = -1;
         title_width[id] = title_w;
-        if (desk.state[id] == WIN_CLOSED)
+        if (desk.state[id] == WIN_CLOSED || (period_shell() &&
+            spec.kind == SHOWCASE_CHROME_VISTA && (id == 1 || id == 4)))
             continue;
         if (WINDOWS[id].kind == RMGUI_WINDOW_FRAME_KIND_STANDARD &&
             WINDOWS[id].controls != 0) {
@@ -894,6 +901,11 @@ int desktop_taskbar_hover(void)
  * another, and minimizes the active one when it keeps a minimize control. */
 static void taskbar_action(int id)
 {
+    if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA &&
+        (id == 1 || id == 4)) {
+        desktop_vista_open_popup(id);
+        return;
+    }
     if (desk.state[id] == WIN_CLOSED) {
         desk.state[id] = WIN_OPEN;
         desk.placed[id] = desk.maximized[id] = 0;
@@ -915,6 +927,8 @@ static void reopen_closed(void)
 {
     int id;
     for (id = 0; id < DESK_WINDOWS; ++id) {
+        if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA &&
+            (id == 1 || id == 4)) continue;
         if (desk.state[id] != WIN_CLOSED)
             continue;
         desk.state[id] = WIN_OPEN;
@@ -1066,6 +1080,14 @@ static void shell_command(const desktop_shell_command_t *command)
     }
     if (id < 0 || id >= DESK_WINDOWS)
         return;
+    if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA &&
+        (id == 1 || id == 4)) {
+        if (command->kind == DESKTOP_COMMAND_RESTORE ||
+            command->kind == DESKTOP_COMMAND_RAISE ||
+            command->kind == DESKTOP_COMMAND_CHANGE_LOCAL_VIEW)
+            desktop_vista_open_popup(id);
+        return;
+    }
     desk.clients[id].valid = 0;
     switch (command->kind) {
     case DESKTOP_COMMAND_RAISE:
@@ -1376,6 +1398,11 @@ static void desktop_damage_changes(void)
             desk.clients[id].valid = 0;
             damage_rect(a->content[id]);
             damage_rect(b->content[id]);
+            if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA &&
+                (id == 1 || id == 4)) {
+                damage_rect(a->menu);
+                damage_rect(b->menu);
+            }
         }
         for (int control = 0; control < 3; ++control) {
             unsigned old_state = caption_visual_state(a, id, control + 1);
@@ -1537,7 +1564,7 @@ int desktop_hotspots(void)
         if (desk.state[id] == WIN_OPEN) {
             run = visible_run(id, w->drag_handle);
             if ((run.w > 0 &&
-                 push_hotspot(WINDOWS[id].hot_title, WINDOWS[id].title, g.page,
+                 push_hotspot(WINDOWS[id].hot_title, title_of(id), g.page,
                               run) != 0) ||
                 push_control(id, WINDOWS[id].hot_close, "close",
                              w->close_button) != 0 ||
@@ -1902,6 +1929,8 @@ static rmgui_rect_t opaque_window_rect(const rmgui_style_resolved_t *rs,
                                       const rmgui_window_frame_window_t *window,
                                       rmgui_rect_t clip)
 {
+    if (showcase_chrome_active() == SHOWCASE_CHROME_VISTA)
+        return rmgui_rect_intersect(window->content, clip);
     rmgui_rect_t center = rmgui_rect_intersect(rmgui__skin_opaque_center(rs,
         RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_FACE, rs->states, window->frame), clip);
     rmgui_rect_t title = rmgui_rect_intersect(rmgui__skin_opaque_center(rs,
@@ -1972,7 +2001,7 @@ static void paint_window_uncached(rmgui_target_t *target, int prepare, int id, r
         ((void)SHOW(rmgui_window_frame_paint), showcase_rmgui_window_frame_paint)(target, prepare, &g.font, &rs, w, clip,
             period_shell() ? shell_frame.windows[id].title : WINDOWS[id].title,
                                       desk.chrome_window == id ? &desk.chrome : NULL);
-        if (g.skin != 0 &&
+        if (!frame_only && g.skin != 0 &&
             showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW, RMGUI_SKIN_PART_BODY,
                             rs.states, w->content, clip, rs.skin_origin_x, rs.skin_origin_y) != 1)
             fill(target, prepare, w->content, clip, backdrop(&g.style));
@@ -2113,7 +2142,9 @@ void desktop_paint_window(rmgui_target_t *target, int prepare, int id, rmgui_rec
     strips[2] = (rmgui_rect_t){clip.x, visible.y, content.x - clip.x, visible.h};
     strips[3] = (rmgui_rect_t){content.x + content.w, visible.y,
         clip.x + clip.w - content.x - content.w, visible.h};
-    for (int i = 0; i < 4; ++i) {
+    if (showcase_chrome_active() == SHOWCASE_CHROME_VISTA)
+        paint_window_uncached(target, 0, id, clip, 1);
+    else for (int i = 0; i < 4; ++i) {
         rmgui_rect_t outside = rmgui_rect_intersect(strips[i], clip);
         if (outside.w > 0 && outside.h > 0)
             paint_window_uncached(target, 0, id, outside, 1);
@@ -2172,7 +2203,7 @@ static void list_windows(char *out, size_t cap, win_state_t state)
         if (desk.state[desk.z[k]] != state)
             continue;
         n = snprintf(out + used, cap - used, "%s%s", used ? ", " : "",
-                     WINDOWS[desk.z[k]].task);
+                     period_shell() ? title_of(desk.z[k]) : WINDOWS[desk.z[k]].task);
         if (n < 0 || (size_t)n >= cap - used)
             return;
         used += (size_t)n;
@@ -2326,7 +2357,7 @@ static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t cl
         p->decorative_string.a == 255 && p->decorative_number.a == 255;
     if (prepare || wall == NULL) return;
     clip = rmgui_rect_intersect(clip, desktop);
-    if (target->kind == RMGUI_TARGET_CPU && opaque) {
+    if (target->kind == RMGUI_TARGET_CPU && opaque && tiger) {
         wallpaper_uncovered(target->destination.cpu, wall, desktop, clip, 0);
     } else if (tiger)
         showcase_rmgui_fb_blit_filtered(target, 0, wall,
@@ -2370,7 +2401,7 @@ void desktop_paint(rmgui_target_t *target, int prepare, size_t index, const rmgu
         paint_taskbar(target, prepare, &rs, &shell, clip);
     for (k = 0; k < DESK_WINDOWS; ++k) {
         int id = desk.z[k];
-        if (desk.state[id] != WIN_OPEN)
+        if (desk.state[id] != WIN_OPEN || window_slot[id] < 0)
             continue;
         desktop_paint_window(target, prepare, id, clip);
     }

@@ -198,6 +198,12 @@ static void chrome(rmgui_fb_t *fb, const rmgui_skin_t *e,
             c = mix(c, p.background, 80);
             c.a = alpha;
         }
+        if (e->part == RMGUI_SKIN_PART_FACE || e->part == RMGUI_SKIN_PART_TITLE) {
+            int rim = e->part == RMGUI_SKIN_PART_FACE &&
+                (x < sk_px(2, e->tier_percent) || x >= r.w - sk_px(2, e->tier_percent) ||
+                 y < sk_px(2, e->tier_percent) || y >= r.h - sk_px(2, e->tier_percent));
+            c.a = (uint8_t)((unsigned)c.a * (rim ? 208u : 88u) / 255u);
+        }
         if (e->part == RMGUI_SKIN_PART_FACE && x >= border && x < r.w - border &&
             y >= border && y < r.h - border) c.a = 0;
         if ((e->part == RMGUI_SKIN_PART_TOOLBAR || e->part == RMGUI_SKIN_PART_STATUS) &&

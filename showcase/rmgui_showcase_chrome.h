@@ -21,6 +21,8 @@ typedef struct {
 
 /* Read-only active-skin mapping; does not inspect WINDOW's local demo state. */
 showcase_chrome_kind_t showcase_chrome_active(void);
+/* Release the showcase's retained CPU glass work buffer at shutdown. */
+void showcase_chrome_shutdown(void);
 /* Adapt an already-arranged window, recomputing frame/title/content bands,
  * control faces/group, title free interval/label, drag exclusion and minimum
  * size as one transaction. Labels elide inside the available title interval.

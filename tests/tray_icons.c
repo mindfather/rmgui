@@ -3,6 +3,7 @@
 #include <rmgui/mesh_large_paint.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static unsigned surface_paints;
@@ -251,17 +252,6 @@ static rmgui_color_t glass_stop(const desktop_art_t *art, desktop_chrome_role_t 
         (uint8_t)(((256 - weight) * a.b + weight * b.b) / 256), a.a};
 }
 
-static int shell_window_covers(int x, int y)
-{
-    int i;
-    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
-        const char *line = rmgui_showcase_desktop_line(i);
-        rmgui_rect_t bounds;
-        if (strncmp(line, "window=", 7) == 0 && strstr(line, "state=open ") &&
-            read_rect(line, "shadow_bounds=", &bounds) && rect_contains(bounds, x, y)) return 1;
-    }
-    return 0;
-}
 
 static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t bar)
 {
@@ -289,8 +279,16 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
         rmgui_fb_blit_filtered(&expected, art->wallpaper,
             (rmgui_rect_t){0, 0, art->wallpaper->width, art->wallpaper->height}, desktop, desktop);
         rmgui_draw_vgrad(&expected, bar, stops, 4);
-        rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1},
-            art->chrome[DESKTOP_CHROME_HIGHLIGHT]);
+        {
+            rmgui_color_t top = glass_stop(art, DESKTOP_CHROME_NAV_TOP, 112);
+            rmgui_color_t light = art->chrome[DESKTOP_CHROME_HIGHLIGHT];
+            rmgui_color_t edge = {
+                (uint8_t)((208u * top.r + 48u * light.r) / 256u),
+                (uint8_t)((208u * top.g + 48u * light.g) / 256u),
+                (uint8_t)((208u * top.b + 48u * light.b) / 256u), top.a
+            };
+            rmgui_draw_fill_rect(&expected, (rmgui_rect_t){bar.x, bar.y, bar.w, 1}, edge);
+        }
     }
     if (strcmp(skin, "lion") == 0) {
         rmgui_style_resolved_t rs;
@@ -325,10 +323,12 @@ static int period_underlays(const char *skin, rmgui_rect_t desktop, rmgui_rect_t
                 const uint8_t *actual = pixel(item.underlay, x - item.rect.x, y - item.rect.y);
                 const uint8_t *wanted = pixel(&expected, x, y);
                 rmgui_color_t background = g.style.colors.background;
-                if (item.icon != 0 &&
+                if (strcmp(skin, "experience") == 0) {
+                    if (item.icon != 1 && item.icon != 2) continue;
+                } else if (item.icon != 0 &&
                     !(strcmp(skin, "lion") == 0 && item.icon == 1 && rect_contains(track, x, y)))
                     wanted = (const uint8_t *)&background;
-                if (item.icon == 0 && y < bar.y && shell_window_covers(x, y)) continue;
+                if (strcmp(skin, "experience") == 0 && !rect_inside(item.rect, bar)) goto done;
                 if (memcmp(actual, wanted, 4) != 0) {
                     fprintf(stderr, "tray-icons: %s icon=%d dirty %s underlay at %d,%d\n",
                         skin, item.icon, item.icon ? "client material" : "wallpaper/taskbar", x, y);
@@ -373,6 +373,7 @@ done:
 
 static int period_oracle(const char *skin)
 {
+    unsigned vista_icons = 0;
     int ids[DESKTOP_SHELL_MAX_HITS];
     uint8_t exposed[DESKTOP_SHELL_MAX_HITS] = {0};
     rmgui_rect_t rects[DESKTOP_SHELL_MAX_HITS];
@@ -435,6 +436,45 @@ static int period_oracle(const char *skin)
             !rect_inside(item.clip, frame) || !item.underlay || !item.underlay->pixels) {
             fprintf(stderr, "tray-icons: invalid %s mesh insertion %d\n", skin, i);
             return -1;
+        }
+        if (strcmp(skin, "experience") == 0) {
+            unsigned bit = 1u << (unsigned)item.icon;
+            int j, task = item.icon >= 3 ? item.icon + 19 : -1;
+            int tray = item.icon == 0 ? 1 : item.icon + 29;
+            for (j = 0; j < count && ids[j] != task; ++j) {}
+            if (j < count) {
+                rmgui_rect_t expected = {
+                    rects[j].x + (6 * g.scale_percent + 50) / 100,
+                    rects[j].y + (4 * g.scale_percent + 50) / 100,
+                    (16 * g.scale_percent + 50) / 100,
+                    (16 * g.scale_percent + 50) / 100
+                };
+                if (memcmp(&expected, &item.rect, sizeof expected) != 0)
+                    return globe_failure("Vista real task mesh is not in its own task hit");
+            } else {
+                for (j = 0; j < count && ids[j] != tray; ++j) {}
+                if (j == count || memcmp(&rects[j], &item.rect, sizeof item.rect) != 0)
+                    return globe_failure("Vista tray/orb mesh is not in its matching hit");
+            }
+            if ((vista_icons & bit) != 0)
+                return globe_failure("duplicate Vista icon exceeds unique mesh contract");
+            vista_icons |= bit;
+        }
+    }
+    if (strcmp(skin, "experience") == 0) {
+        int x;
+        if (vista_icons != 31u || rmgui_showcase_mesh_item_count() != 5)
+            return globe_failure("Vista must retain exactly globe, volume, bell, bug and gear");
+        for (x = bar.x + (64 * g.scale_percent + 50) / 100; x < bar.x + bar.w; ++x) {
+            const uint8_t *p = pixel(&g.fb, x, bar.y);
+            if (p[0] >= 235 && p[1] >= 235 && p[2] >= 235 && p[3] == 255)
+                return globe_failure("near-white Vista taskbar top row");
+        }
+        for (i = 0; i < count; ++i) {
+            if (ids[i] == 1 && (rects[i].y + rects[i].h / 2 != bar.y))
+                return globe_failure("Vista orb is not half above taskbar");
+            if ((ids[i] >= 10 && ids[i] <= 12) || ids[i] == 21 || ids[i] == 24)
+                return globe_failure("undefined quick-launch or popup task entry");
         }
     }
     return period_underlays(skin, desktop, bar);
@@ -668,6 +708,156 @@ static int click_hotspot(const char *name)
     return -1;
 }
 
+static int page_named(const char *name)
+{
+    for (int page = 0; page < rmgui_showcase_page_count(); ++page)
+        if (strcmp(rmgui_showcase_page_label(page), name) == 0)
+            return page;
+    return -1;
+}
+
+static int shell_hit_rect(int wanted, rmgui_rect_t *rect, int global)
+{
+    int i;
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        int id, window;
+        if (sscanf(line, "shell_hit=%d window_id=%d", &id, &window) == 2 && id == wanted)
+            return (!global || window == -1) && read_rect(line, "rect=", rect);
+    }
+    return 0;
+}
+
+static int vista_menu_rect(rmgui_rect_t *rect, int open)
+{
+    int i;
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        int actual;
+        if (sscanf(line, "shell=vista menu_open=%d", &actual) == 1)
+            return actual == open && read_rect(line, "menu=", rect);
+    }
+    return 0;
+}
+
+static int vista_popup_valid(int tray, int control)
+{
+    rmgui_rect_t menu, anchor, hit, bar, desktop;
+    int i;
+    if (!vista_menu_rect(&menu, 1) || !shell_hit_rect(tray, &anchor, 1) ||
+        !shell_hit_rect(control, &hit, 1) || !rect_inside(hit, menu) ||
+        !read_rect(rmgui_showcase_desktop_line(0), "taskbar=", &bar) ||
+        !read_rect(rmgui_showcase_desktop_line(0), "desktop=", &desktop) ||
+        !rect_inside(menu, desktop) || menu.y + menu.h != bar.y - (6 * g.scale_percent + 50) / 100 ||
+        anchor.x + anchor.w / 2 < menu.x || anchor.x + anchor.w / 2 >= menu.x + menu.w ||
+        menu.w > (260 * g.scale_percent + 50) / 100 ||
+        menu.h > (224 * g.scale_percent + 50) / 100)
+        return globe_failure("Vista popup is not compact, shell-owned and anchored to its tray hit");
+    for (i = 0; i < rmgui_showcase_desktop_count(); ++i) {
+        const char *line = rmgui_showcase_desktop_line(i);
+        int id;
+        rmgui_rect_t client;
+        if (sscanf(line, "shell_window=%d", &id) == 1 && (id == 1 || id == 4) &&
+            read_rect(line, "client=", &client) && client.w > 0 && !rect_inside(client, menu))
+            return globe_failure("Vista tray popup retains a regular window client");
+    }
+    if (source_repaint() != 0 || period_oracle("experience") != 0) return -1;
+    return 0;
+}
+
+static int vista_popup_replay(void)
+{
+    rmgui_draw_stream_t stream = {0};
+    rmgui_target_t target;
+    size_t bytes = (size_t)g.fb.width * (size_t)g.fb.height * 4;
+    size_t scratch_bytes = 64u * 1024u * 1024u;
+    void *scratch = malloc(scratch_bytes);
+    uint8_t *reference = malloc(bytes);
+    int failed = 1;
+    stream.command_capacity = 32768;
+    stream.payload_capacity = 16u * 1024u * 1024u;
+    stream.resource_capacity = 8192;
+    stream.commands = malloc(stream.command_capacity * sizeof *stream.commands);
+    stream.payload = malloc(stream.payload_capacity);
+    stream.resources = calloc(stream.resource_capacity, sizeof *stream.resources);
+    if (scratch == NULL || reference == NULL || stream.commands == NULL ||
+        stream.payload == NULL || stream.resources == NULL) goto done;
+    rmgui_showcase_mesh_presenter(0);
+    if (rmgui_showcase_repaint() != 0) goto done;
+    memcpy(reference, g.fb.pixels, bytes);
+    target = rmgui_target_record(&stream, g.fb.width, g.fb.height);
+    if (rmgui_showcase_target_prepare(&target) != 0) goto done;
+    memset(g.fb.pixels, 0xa5, bytes);
+    if (rmgui_showcase_target_frame(&target, scratch, scratch_bytes) != 0) goto done;
+    if (memcmp(reference, g.fb.pixels, bytes) != 0) {
+        size_t at = 0;
+        while (at < bytes && reference[at] == g.fb.pixels[at]) ++at;
+        fprintf(stderr, "tray-icons: popup replay first=%zu,%zu channel=%zu direct=%u replay=%u\n",
+            at / 4 % (size_t)g.fb.width, at / 4 / (size_t)g.fb.width, at % 4,
+            (unsigned)reference[at], (unsigned)g.fb.pixels[at]);
+        goto done;
+    }
+    failed = 0;
+done:
+    if (failed)
+        fprintf(stderr, "tray-icons: popup record status=%d operation=%s commands=%zu\n",
+            (int)stream.status, stream.operation ? stream.operation : "-", stream.command_count);
+    rmgui_target_discard(&stream);
+    free(stream.commands); free(stream.payload); free(stream.resources);
+    free(reference); free(scratch);
+    rmgui_showcase_mesh_presenter(1);
+    if (source_repaint() != 0) failed = 1;
+    return failed ? globe_failure("Vista popup CPU record/replay differs from direct paint") : 0;
+}
+
+static int vista_popups(void)
+{
+    int scale, failed = 0;
+    for (scale = 100; scale <= 200; scale += 50) {
+        rmgui_rect_t menu, desktop, unused;
+        int before;
+        if (rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) != 0 ||
+            rmgui_showcase_select_page(page_named("TASKBAR")) != 0 ||
+            rmgui_showcase_select_skin("experience") != 0 ||
+            rmgui_showcase_frame() != 0) {
+            ++failed; rmgui_showcase_shutdown(); continue;
+        }
+        rmgui_showcase_mesh_presenter(1);
+        before = taskbar_notification_count();
+        if (click_hotspot("shell-hit-31") != 0 || vista_popup_valid(31, 305) != 0 ||
+            vista_popup_replay() != 0 ||
+            click_hotspot("shell-hit-305") != 0 || taskbar_notification_count() != before - 1 ||
+            click_hotspot("shell-hit-30") != 0 || vista_popup_valid(30, 303) != 0 ||
+            vista_popup_replay() != 0 || shell_hit_rect(305, &unused, 1) ||
+            click_hotspot("shell-hit-300") != 0 ||
+            !vista_menu_rect(&menu, 1)) {
+            ++failed; rmgui_showcase_shutdown(); continue;
+        }
+        rmgui_showcase_key(RMGUI_SHOWCASE_KEY_ESCAPE, 0);
+        if (rmgui_showcase_frame() != 0 || !vista_menu_rect(&menu, 0) ||
+            shell_hit_rect(303, &unused, 1) || click_hotspot("shell-hit-31") != 0 ||
+            vista_popup_valid(31, 305) != 0 ||
+            !read_rect(rmgui_showcase_desktop_line(0), "desktop=", &desktop)) {
+            ++failed; rmgui_showcase_shutdown(); continue;
+        }
+        rmgui_showcase_pointer_button(desktop.x + desktop.w - 2, desktop.y + 2, 1);
+        rmgui_showcase_pointer_button(desktop.x + desktop.w - 2, desktop.y + 2, 0);
+        if (rmgui_showcase_frame() != 0 || !vista_menu_rect(&menu, 0) ||
+            click_hotspot("shell-hit-30") != 0 || vista_popup_valid(30, 303) != 0 ||
+            click_hotspot("shell-hit-30") != 0 || !vista_menu_rect(&menu, 0) ||
+            click_hotspot("shell-hit-1") != 0 || click_hotspot("shell-hit-102") != 0 ||
+            vista_popup_valid(31, 305) != 0 || click_hotspot("shell-hit-1") != 0 ||
+            click_hotspot("shell-hit-30") != 0 || vista_popup_valid(30, 303) != 0) {
+            ++failed; rmgui_showcase_shutdown(); continue;
+        }
+        printf("VISTA-POPUP scale=%d anchors=volume,bell close=outside,escape,toggle "
+            "replace=tray,start-menu source-exact-meshes=5 record-replay=byte-equal\n", scale);
+        rmgui_showcase_shutdown();
+    }
+    if (failed) fprintf(stderr, "tray-icons: %d Vista popup cases failed\n", failed);
+    return failed;
+}
+
 static int notification_state(const char *state)
 {
     int i;
@@ -727,7 +917,7 @@ static int forced_fallback_cases(void)
     return failed;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static const char *const skins[] = {
         "none", "bevel-classic", "flat-hairline", "pixel-retro", "remix", "experience", "lion"
@@ -737,11 +927,14 @@ int main(void)
     static const rmgui_size_t extents[] = {{1180, 760}, {720, 520}, {900, 600}, {1920, 1080}};
     static const int scales[] = {100, 150, 200, 300, 400};
     static fit_snapshot_t baseline[2][4][5][2];
+    if (argc == 2 && strcmp(argv[1], "--popups") == 0) return vista_popups() != 0;
+    if (argc != 1) return 2;
     if (globe_state() != 0) {
         fprintf(stderr, "tray-icons: FAIL globe mesh, Hover loop, pressed state or rest sprite cache\n");
         return 1;
     }
     failures += forced_fallback_cases();
+    failures += vista_popups();
     for (extent = 0; extent < (int)NAMES_COUNT(extents); ++extent)
       for (skin = 0; skin < (int)NAMES_COUNT(skins); ++skin)
         for (scheme = 0; scheme < 2; ++scheme)
