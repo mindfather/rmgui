@@ -268,9 +268,9 @@
           presentationWake = result;
           return;
         }
-        /* A refused replay or failed present is this frame's visible error,
-         * not a CPU takeover: the canvas keeps the last GPU frame and the
-         * next present replays the whole sheet. */
+        /* A refused or failed present is this frame's visible error, not a
+         * CPU takeover: the canvas keeps the last GPU frame and the next
+         * present puts the whole sheet. */
         presentWhole = true;
         ++frameFailures;
         frameError = 'GPU frame ' + (presented + 1) + ' failed (' + frameFailures +
@@ -863,13 +863,13 @@
             ? JSON.parse(module.UTF8ToString(module._rmgui_showcase_gpu_info()))
             : {regions: [], frames: presented, mode: 'cpu'});
       },
-      /* Native negative control: 0 normal, 1 drop a command, 2 shift a
-       * clip, 3 swap command order, 4 wrong blend, 5 baseline fixture. */
+      /* Native negative control: 0 normal, 1 drop a command, 3 swap command
+       * order, 4 wrong blend, 5 baseline fixture. */
       gpuControl: function (mode) {
         if (renderer !== 'gpu' || !module._rmgui_showcase_gpu_control)
           throw new Error('the GPU renderer and its control are not active');
-        if (!(Number.isInteger(mode) && mode >= 0 && mode <= 5))
-          throw new Error('native GPU control mode must be an integer 0..5');
+        if (!(Number.isInteger(mode) && mode >= 0 && mode <= 5 && mode !== 2))
+          throw new Error('native GPU control mode must be 0, 1, 3, 4 or 5');
         presentWhole = true;
         return module._rmgui_showcase_gpu_control(mode);
       },

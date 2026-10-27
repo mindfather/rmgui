@@ -50,7 +50,7 @@ int native_bench_mesh_provenance(const rmgui_draw_stream_t *stream);
 /* Check actual insertion pixels against the saved oracle with browser-native
  * bounded mesh policy and measured source-image negative controls. Nonzero
  * native_overlay enables max2/local RGBA MAE .50 only for opaque reference
- * overlays whose saved final writer is OVER after the mesh; replay keeps max1.
+ * overlays whose saved final writer is OVER after the mesh.
  * Candidate RGBA storage must be writable. On either verdict, replace clipped
  * insertion regions with reference pixels for the UI aggregate comparison.
  * Return 1 on success, 0 on a failed bound, control, overlay or invalid input. */
