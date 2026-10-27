@@ -196,6 +196,9 @@ static unsigned contrast(rmgui_color_t ink, rmgui_color_t face)
 static rmgui_color_t selected_ink(const desktop_shell_frame_t *f)
 {
     const sk_material_palette_t *p = &f->skin->palette;
+    rmgui_color_t light = lightness(p->background) > lightness(p->foreground) ?
+        p->background : p->foreground;
+    if (contrast(light, p->accent) >= 3u * 1024u) return light;
     return contrast(p->foreground, p->accent) >= contrast(p->background, p->accent) ?
         p->foreground : p->background;
 }
@@ -938,7 +941,7 @@ static void band(rmgui_target_t *target, int prepare, const desktop_shell_frame_
                   rmgui_skin_part_t part, rmgui_rect_t clip)
 {
     rmgui_style_resolved_t rs;
-    rmgui_rect_t dst = w->chrome.frame;
+    rmgui_rect_t dst = bounds;
     if (bounds.w <= 0 || bounds.h <= 0) return;
     if (resolve(RMGUI_STYLE_CLASS_WINDOW, w->active ? 0 : GI, &rs) != 0) return;
     rs.skin_origin_x = w->chrome.frame.x;
@@ -1048,7 +1051,7 @@ static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shel
         rmgui_rect_t label;
         h = find_hit(l, hit_id(0, CONTROL_SOURCE + i));
         if (!h) continue;
-        if (tiger.source == i) selection(target, prepare, f, h->rect, clip, !w->active);
+        if (tiger.source == i) selection(target, prepare, f, h->rect, clip, 0);
         else if (hovered_window == 0 && contains(h->rect, f->pointer_x, f->pointer_y))
             fill(target, prepare, h->rect, clip, blend(f->skin->palette.background, f->skin->palette.accent, 16));
         label = h->rect;
@@ -1056,7 +1059,7 @@ static void paint_finder(rmgui_target_t *target, int prepare, const desktop_shel
             label.x + px(f, 8), label.y + px(f, 4), rmgui_rect_intersect(clip, h->rect));
         label.x += px(f, 40); label.w -= px(f, 44);
         text(target, prepare, f, label, clip, source_names[i], tiger.source == i ?
-            (w->active ? selected_ink(f) : f->skin->palette.foreground) : f->skin->palette.foreground);
+            selected_ink(f) : f->skin->palette.foreground);
     }
     fill(target, prepare, (rmgui_rect_t){files.x - px(f, 8), c.y, px(f, 1), c.h}, clip, f->skin->palette.border);
     fill(target, prepare, (rmgui_rect_t){c.x + px(f, 4), c.y + px(f, 67), files.x - c.x - px(f, 16), px(f, 1)},
@@ -1149,7 +1152,10 @@ static void paint_track(rmgui_target_t *target, int prepare, const desktop_shell
     list_h = c.h - px(f, 208);
     if (list_h > px(f, 126)) list_h = px(f, 126);
     if (list_h < px(f, 77)) list_h = px(f, 77);
-    fill(target, prepare, c, clip, f->skin->palette.background);
+    if (resolve(RMGUI_STYLE_CLASS_WINDOW, f->windows[4].active ? 0 : GI, &rs) != 0 ||
+        showcase_rmgui_skin_paint(target, prepare, &rs, RMGUI_SKIN_TARGET_WINDOW,
+            RMGUI_SKIN_PART_BODY, rs.states, c, clip, c.x, c.y) != 1)
+        fill(target, prepare, c, clip, f->skin->palette.background);
     for (i = 0; i < 2; ++i) {
         h = find_hit(l, hit_id(4, CONTROL_TAB + i));
         if (h && resolve(RMGUI_STYLE_CLASS_TAB, hit_states(f, h, tiger.tab == i), &rs) == 0) {

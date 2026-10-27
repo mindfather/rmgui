@@ -905,6 +905,7 @@ int rmgui_showcase_init(int width, int height, int scale_percent)
     if (rmgui_fb_alloc(&g.fb, w, h) != 0 ||
         rmgui_fb_alloc(&g.pattern, IMAGE_W, IMAGE_H) != 0)
         return -1;
+    g.fb_capacity = (size_t)w * (size_t)h * RMGUI_FB_BYTES_PER_PIXEL;
     paint_pattern();
     rmgui_layout_init(&g.kernel);
     rmgui_layout_set_text_measure(&g.kernel, rmgui_font_measure_layout, &g.font);
@@ -951,13 +952,8 @@ void rmgui_showcase_shutdown(void)
     memset(&g, 0, sizeof g);
 }
 
-/*
- * The host hands over the size and scale it actually has, and the page
- * re-arranges at them. Nothing is cached across the change — the tree is
- * rebuilt so every intrinsic measurement is taken again at the new width,
- * which is what makes the layout reactive rather than scaled. A new scale is
- * a re-entry of the live page (its leave hook runs and its build starts
- * over), so no page-lifetime state carries device px across scales. A
+/* A scale change re-enters the page; same-scale resizes retain backing
+ * capacity and rebuild the tree for the new intrinsic measurements. A
  * refused resize keeps the current sheet.
  */
 int rmgui_showcase_resize(int width, int height, int scale_percent)
@@ -979,12 +975,22 @@ int rmgui_showcase_resize(int width, int height, int scale_percent)
     }
     if (g.assets.set.count != 0 && skins_cache_prepare(w, h) != 0)
         return -1;
-    /* No sheet-sized scratch is held across the sheet's realloc (the wasm
-     * memory budget in the Makefile counts on it). */
-    if (w != g.fb.width || h != g.fb.height)
-        anim_drop_scratch();
-    if (rmgui_fb_resize(&g.fb, w, h) != 0)
-        return -1;
+    {
+        size_t bytes = (size_t)w * (size_t)h * RMGUI_FB_BYTES_PER_PIXEL;
+        if (bytes > g.fb_capacity) {
+            size_t limit = (size_t)SHEET_MAX_W * SHEET_MAX_H * RMGUI_FB_BYTES_PER_PIXEL;
+            size_t capacity = g.fb_capacity + g.fb_capacity / 2;
+            uint8_t *pixels;
+            if (capacity < bytes) capacity = bytes;
+            if (capacity > limit) capacity = limit;
+            pixels = realloc(g.fb.pixels, capacity);
+            if (pixels == NULL) return -1;
+            g.fb.pixels = pixels;
+            g.fb_capacity = capacity;
+        }
+        g.fb.width = w;
+        g.fb.height = h;
+    }
     if (strncmp(g.diagnostic, size_refusal, sizeof size_refusal - 1) == 0)
         note_diagnostic("");
     if (scale_changed) {

@@ -89,7 +89,7 @@ typedef struct {
     rmgui__gpu_content_t content, pending_content;
     unsigned char *shadow;
     const unsigned char *pending;
-    uint64_t used;
+    uint64_t used, content_version;
     unsigned claim;
 } rmgui__gpu_pool_slot_t;
 /* Persistent variable atlas rectangles include one transparent texel per edge. */

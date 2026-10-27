@@ -8,12 +8,24 @@
 static native_fixture field_fixture;
 static recording field_record,field_child;
 static uint8_t field_pixels[BYTES],field_readback[BYTES];
-static size_t field_frames,field_instances,field_draws,field_failures;
+static size_t field_frames,field_instances,field_draws,field_passes,field_failures;
 static size_t field_pipeline_creates;
+static sg_pipeline field_retained_pipeline;
+static size_t field_retained_applies,field_last_passes;
+static int field_allow_retained_pass;
+static uint8_t field_uncached[BYTES],field_stale[BYTES];
 
 static void field_trace_pipeline(const sg_pipeline_desc *desc,sg_pipeline pipeline,void *user)
 {
-    (void)desc; (void)pipeline; (void)user; ++field_pipeline_creates;
+    (void)user; ++field_pipeline_creates;
+    if (desc->label && !strcmp(desc->label,"rmgui-native-field-retained"))
+        field_retained_pipeline=pipeline;
+}
+
+static void field_trace_apply(sg_pipeline pipeline,void *user)
+{
+    (void)user;
+    if (pipeline.id==field_retained_pipeline.id) ++field_retained_applies;
 }
 
 static void field_guard(int enabled)
@@ -69,7 +81,9 @@ static void field_render(rmgui_native_t *native)
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,field_readback);
     sg_end_pass();
     rmgui_native_stats_t stats=rmgui_native_stats(native);
-    CHECK(traced_passes-before_passes==1 && field_pipeline_creates==pipelines);
+    field_last_passes=traced_passes-before_passes;
+    CHECK((field_last_passes==1 || (field_allow_retained_pass && field_last_passes==2)) &&
+        field_pipeline_creates==pipelines);
     CHECK(stats.draws-before.draws==traced_draws-before_draws);
     CHECK(stats.instance_upload_bytes==stats.instances*96);
     CHECK(stats.allocations==0 && stats.recreations==0 && stats.cpu_fallbacks==0);
@@ -77,6 +91,7 @@ static void field_render(rmgui_native_t *native)
         memcpy(field_pixels+row*(size_t)y,field_readback+row*(size_t)(height-1-y),row);
     ++field_frames; field_instances+=stats.instances;
     field_draws+=stats.draws-before.draws;
+    field_passes+=field_last_passes;
     sg_commit();
     sg_destroy_view(attachment); sg_destroy_image(image);
 }
@@ -396,6 +411,107 @@ static void field_translucent_repeat(rmgui_native_t *native)
     field_check("translucent-radials-preserve-every-framebuffer-round");
 }
 
+static void field_retained_scene(rmgui_target_t *target,int variant)
+{
+    int scale=variant==10 ? 2 : 1;
+    rmgui_rect_t rect={0,0,(variant==9 ? 64 : 48)*scale,40*scale};
+    if (variant>=12) {
+        rmgui_backdrop_palette_t palette;
+        for (unsigned i=0;i<256;++i)
+            palette.colors[i]=(rmgui_color_t){(uint8_t)(variant==16 ? 255-i : i),
+                (uint8_t)(255-i),(uint8_t)(i/2),255};
+        rmgui_backdrop_noise_to(target,rect,variant==13 ? 0x734fa219u : 0,
+            variant==14 ? 2 : 4,variant==15 ? 23 : 0,-7,&palette,RMGUI_DRAW_MODE_OVER);
+        return;
+    }
+    for (int layer=0;layer<2;++layer) {
+        rmgui_backdrop_palette_t palette;
+        for (unsigned i=0;i<256;++i) {
+            unsigned value=((variant==3 && layer==0) || (variant==4 && layer==1)) ? 255-i : i;
+            palette.colors[i]=(rmgui_color_t){(uint8_t)value,(uint8_t)(255-value),
+                (uint8_t)(value/2),(uint8_t)(layer ? 151 : 255)};
+        }
+        rmgui_backdrop_radial_to(target,rect,(19+layer*17+(variant==1 ? 23 : 0))*scale,
+            (13+layer*19+(variant==11 && layer ? 27 : 0))*scale,
+            (53-layer*11-(variant==2 ? 29 : 0))*scale,&palette,RMGUI_DRAW_MODE_OVER);
+    }
+    static unsigned char tiles[2][8*8*4];
+    static rmgui_fb_t tile[2]={{8,8,tiles[0]},{8,8,tiles[1]}};
+    for (int layer=0;layer<2;++layer) {
+        for (unsigned i=0;i<8*8;++i) {
+            unsigned alpha=(i%3 ? 127u : 0u);
+            unsigned color=((variant==7 && layer==0) || (variant==8 && layer==1)) ? 13 : 241;
+            tiles[layer][i*4]=(unsigned char)(color*alpha/255);
+            tiles[layer][i*4+1]=(unsigned char)((i%8)*alpha/8);
+            tiles[layer][i*4+2]=(unsigned char)(71*alpha/255);
+            tiles[layer][i*4+3]=(unsigned char)alpha;
+        }
+        rmgui_backdrop_tile_to(target,rect,&tile[layer],layer*3+
+            ((variant==5 && layer==0) || (variant==6 && layer==1) ? 2 : 0),layer*2,
+            RMGUI_DRAW_MODE_OVER);
+    }
+}
+
+static void field_retained_frames(rmgui_native_t *native)
+{
+    field_allow_retained_pass=1;
+    for (int variant=1;variant<17;++variant) {
+        if (variant==12) continue;
+        for (int changed=0;changed<2;++changed) {
+            int input=changed ? variant : variant>=12 ? 12 : 0;
+            size_t builds=0,hits=0;
+            CHECK(native_fixture_build(&field_fixture,variant>=12 ? NATIVE_BACKDROP_NOISE :
+                NATIVE_BACKDROP_RADIAL,input==10 ? 2 : 1,0,0));
+            memset(field_fixture.rgba,0,field_fixture.reference.stride*(size_t)field_fixture.reference.height);
+            rmgui_fb_t fb={field_fixture.reference.width,field_fixture.reference.height,field_fixture.rgba};
+            rmgui_target_t cpu=rmgui_target_cpu(&fb);
+            field_retained_scene(&cpu,input);
+            field_fixture.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
+            for (int frame=0;frame<5;++frame) {
+                rmgui_target_t target=record_begin(&field_record,fb.width,fb.height);
+                field_retained_scene(&target,input);
+                CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+                size_t before=field_retained_applies;
+                field_render(native);
+                field_check("retained-field-input");
+                size_t applied=field_retained_applies-before;
+                if (frame==0) {
+                    if (changed) CHECK(applied==0 && field_last_passes==1);
+                    memcpy(field_uncached,field_pixels,fb.height*fb.width*4);
+                } else CHECK(!memcmp(field_uncached,field_pixels,fb.height*fb.width*4));
+                builds+=field_last_passes==2;
+                hits+=applied && field_last_passes==1;
+            }
+            CHECK(hits>=2);
+            if (changed) {
+                CHECK(builds==1);
+                if (variant!=10) {
+                    native_image stale={field_stale,fb.width,fb.height,fb.width*4};
+                    native_report report;
+                    CHECK(!native_compare(field_fixture.op,field_fixture.reference,stale,&field_fixture.meta,&report));
+                }
+                printf("PASS native-gradients retained variant=%d builds=%zu hits=%zu stale-control=%s\n",
+                    variant,builds,hits,variant==10 ? "different-extent" : "rejected");
+            } else memcpy(field_stale,field_pixels,fb.height*fb.width*4);
+        }
+    }
+    for (int frame=0;frame<12;++frame) {
+        CHECK(native_fixture_build(&field_fixture,NATIVE_BACKDROP_RADIAL,1,0,0));
+        memset(field_fixture.rgba,0,field_fixture.reference.stride*(size_t)field_fixture.reference.height);
+        rmgui_fb_t fb={field_fixture.reference.width,field_fixture.reference.height,field_fixture.rgba};
+        rmgui_target_t cpu=rmgui_target_cpu(&fb),target=record_begin(&field_record,fb.width,fb.height);
+        field_retained_scene(&cpu,frame%2);
+        field_retained_scene(&target,frame%2);
+        CHECK(rmgui_target_finish(&field_record.stream)==RMGUI_TARGET_OK);
+        size_t before=field_retained_applies;
+        field_render(native);
+        CHECK(field_retained_applies==before && field_last_passes==1);
+        field_fixture.meta=(native_roi){.roi={0,0,fb.width,fb.height},.hardware_translucent=1};
+        field_check("animated-field-no-cache-pass");
+    }
+    field_allow_retained_pass=0;
+}
+
 int main(void)
 {
     CHECK(context_open());
@@ -404,7 +520,7 @@ int main(void)
         .image_pool_size=512,.view_pool_size=1024,.buffer_pool_size=256});
     CHECK(sg_isvalid());
     (void)sg_install_trace_hooks(&(sg_trace_hooks){.draw=trace_draw,.draw_ex=trace_draw_ex,
-        .begin_pass=trace_pass,.make_pipeline=field_trace_pipeline,
+        .begin_pass=trace_pass,.make_pipeline=field_trace_pipeline,.apply_pipeline=field_trace_apply,
         .copy_buffer_to_image=trace_upload_copy});
     rmgui_native_desc_t desc={.storage={.instances=8192,.resources=64,
         .upload_bytes=1024*1024,.atlas_width=128,.atlas_height=128,.glyphs=16,
@@ -414,6 +530,7 @@ int main(void)
     CHECK(rmgui_native_create(&native,&desc)==RMGUI_REPLAY_OK);
     field_matrix(native); field_boundaries(native); field_batch_and_cache(native);
     field_radial_pair(native);
+    field_retained_frames(native);
     field_translucent_repeat(native);
     rmgui_native_release(native);
     field_mixed_parameters(&desc);
@@ -421,7 +538,7 @@ int main(void)
     field_cache_lifecycle(&desc);
     CHECK(glGetError()==GL_NO_ERROR && log_errors==0);
     printf("%s native-gradients software measured frames=%zu instances=%zu draws=%zu passes=%zu metric-failures=%zu\n",
-        field_failures ? "FAIL" : "PASS",field_frames,field_instances,field_draws,field_frames,field_failures);
+        field_failures ? "FAIL" : "PASS",field_frames,field_instances,field_draws,field_passes,field_failures);
     sg_shutdown(); context_close();
     return field_failures ? 1 : 0;
 }

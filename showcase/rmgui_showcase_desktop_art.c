@@ -62,7 +62,7 @@ static int rounded(int x, int y, int w, int h, int radius, unsigned corners)
 static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t *p,
                     const desktop_material_spec_t *s, desktop_material_id_t id)
 {
-    int x, y, radius;
+    int x, y, radius, gloss_scale;
     rmgui_color_t hi, base;
     if (!fb || !fb->pixels || !p || !s || r.x < 0 || r.y < 0 || r.w <= 0 || r.h <= 0 ||
         r.x > fb->width - r.w || r.y > fb->height - r.h || s->scale_percent <= 0 ||
@@ -72,6 +72,8 @@ static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t 
     if (radius > r.w / 2) radius = r.w / 2;
     if (radius > r.h / 2) radius = r.h / 2;
     hi = light(p);
+    gloss_scale = id == DESKTOP_MATERIAL_AQUA_CAPSULE &&
+        luminance(p->background) < luminance(p->foreground) ? 192 : 256;
     base = p->base;
     if ((s->states & (GS | GA)) && !(s->states & (GD | GI))) base = p->accent;
     if (s->states & GD) base = blend(p->panel, p->surface, 128);
@@ -109,8 +111,16 @@ static int material(rmgui_fb_t *fb, rmgui_rect_t r, const sk_material_palette_t 
             } else {
                 c = blend(base, p->shadow, t / 6);
                 if (id == DESKTOP_MATERIAL_AQUA_CAPSULE) {
-                    int band = t < 96 ? 96 - t : t > 192 ? (t - 192) / 2 : 0;
+                    int band = t < 112 ? 190 - t * 3 / 4 :
+                        t > 176 ? (t - 176) * 3 / 2 : 0;
+                    c = blend(base, p->shadow, t / 3);
+                    if (s->states & GD) band /= 4;
+                    band = band * gloss_scale / 256;
                     c = blend(c, hi, band);
+                    if (s->vertical) {
+                        int row = (int)(((int64_t)y + s->phase_y) * 100 / s->scale_percent);
+                        if (row % 4 == 0) c = blend(c, hi, 32);
+                    }
                 } else if (t < 120) {
                     c = blend(c, hi, 110 - t / 2);
                 } else if (t > 208) c = blend(c, hi, (t - 208) / 2);
@@ -365,8 +375,8 @@ int desktop_art_prepare(int skin, const sk_material_palette_t *p, int scale, int
     if(!p || (skin!=SK_LION && skin!=SK_EXPERIENCE) || scale<1 || scale>400 || width<=0 || height<=0 ||
        width>INT_MAX/4/height) goto fail;
     atlas_changed=!cache.atlas.pixels || cache.art.skin!=skin || cache.art.scale_percent!=scale || memcmp(&cache.palette,p,sizeof *p)!=0;
-    wallpaper_changed=!cache.wallpaper.pixels || cache.art.skin!=skin || cache.art.scale_percent!=scale ||
-                      cache.wallpaper.width!=width || cache.wallpaper.height!=height || atlas_changed;
+    wallpaper_changed=!cache.wallpaper.pixels || cache.art.skin!=skin ||
+                      memcmp(&cache.palette,p,sizeof *p)!=0;
     if(!atlas_changed && !wallpaper_changed) return 0;
     next=cache.art;
     next.skin=skin; next.scale_percent=scale;
@@ -405,12 +415,17 @@ int desktop_art_prepare(int skin, const sk_material_palette_t *p, int scale, int
         next.chrome[DESKTOP_CHROME_BOTTOM]=blend(p->base,p->shadow,24);
         next.chrome[DESKTOP_CHROME_EDGE]=p->border;
         next.chrome[DESKTOP_CHROME_HIGHLIGHT]=light(p);
+        if (skin == SK_LION) {
+            next.chrome[DESKTOP_CHROME_TOP]=blend(p->panel,light(p),192);
+            next.chrome[DESKTOP_CHROME_MIDDLE]=blend(p->panel,p->border,32);
+            next.chrome[DESKTOP_CHROME_BOTTOM]=p->panel;
+        }
         next.chrome[DESKTOP_CHROME_NAV_TOP]=blend(p->surface,p->accent,32);
         next.chrome[DESKTOP_CHROME_NAV_MIDDLE]=blend(p->surface,p->shadow,80);
         next.chrome[DESKTOP_CHROME_NAV_BOTTOM]=blend(p->surface,p->shadow,144);
     }
     if(wallpaper_changed) {
-        if(rmgui_fb_alloc(&wallpaper,width,height)!=0) goto fail;
+        if(rmgui_fb_alloc(&wallpaper,2048,1024)!=0) goto fail;
         wallpaper_paint(&wallpaper,skin==SK_EXPERIENCE,p);
     }
     skins_cache_clear();

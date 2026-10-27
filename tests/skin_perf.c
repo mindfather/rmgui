@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../showcase/rmgui_showcase.h"
+#include "../showcase/rmgui_showcase_desktop_shell.h"
 #include "../rmgui/core/image_fill_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,6 +103,13 @@ int __wrap_rmgui__fill_sprite(rmgui_fb_t *fb, const rmgui_fb_t *sheet, rmgui_rec
 {
     ++expansions;
     return __real_rmgui__fill_sprite(fb, sheet, src, patch, scale, tint, low, middle, ox, oy);
+}
+static size_t layer_creations;
+int __real_rmgui_layer_alloc(rmgui_layer_t *, int, int, int);
+int __wrap_rmgui_layer_alloc(rmgui_layer_t *layer, int w, int h, int scale)
+{
+    ++layer_creations;
+    return __real_rmgui_layer_alloc(layer, w, h, scale);
 }
 static double now_ms(void)
 {
@@ -287,7 +295,8 @@ static rmgui_rect_t taskbar_window(void)
     rmgui_rect_t rect = {0, 0, 0, 0};
     for (int i = 1; i < rmgui_showcase_desktop_count(); ++i) {
         const char *line = rmgui_showcase_desktop_line(i);
-        if (strncmp(line, "window=volume ", 14) != 0) continue;
+        if (strncmp(line, "window=volume ", 14) != 0 &&
+            strncmp(line, "window=notes ", 13) != 0) continue;
         const char *frame = strstr(line, " frame=");
         taskbar_expect(frame != NULL &&
             sscanf(frame, " frame=%d,%d,%d,%d", &rect.x, &rect.y, &rect.w, &rect.h) == 4,
@@ -296,6 +305,14 @@ static rmgui_rect_t taskbar_window(void)
     }
     taskbar_expect(0, "missing dragged window");
     return rect;
+}
+static unsigned long long client_renders(void)
+{
+    const char *count = strstr(rmgui_showcase_desktop_line(1), " client_renders=");
+    unsigned long long renders = 0;
+    taskbar_expect(count != NULL && sscanf(count, " client_renders=%llu", &renders) == 1,
+        "missing retained client render count");
+    return renders;
 }
 static unsigned long long taskbar_elapsed(void)
 {
@@ -424,6 +441,96 @@ static void taskbar_measure(const char *skin, int page, const char *mode)
     }
     rmgui_showcase_shutdown();
 }
+static int interactions(void)
+{
+    static const int sizes[][3] = {{1920, 1080, 100}, {3840, 2160, 200}};
+    static const char *const skins[] = {"none", "lion", "experience"};
+    static const char *const modes[] = {"move", "window-resize", "sheet-resize"};
+    puts("width,height,scale,skin,page,mode,median_ms,p95_ms,damage_pixels,no_damage,expansions,allocations,layers,client_renders");
+    for (size_t size = 0; size < sizeof sizes / sizeof sizes[0]; ++size)
+        for (size_t skin = 0; skin < sizeof skins / sizeof skins[0]; ++skin)
+            for (int page = 0; page < rmgui_showcase_page_count(); ++page) {
+                const char *label = rmgui_showcase_page_label(page);
+                if (strcmp(label, "TASKBAR") != 0 && strcmp(label, "WINDOW") != 0) continue;
+                for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode) {
+                    double samples[SAMPLES];
+                    uint64_t pixels = 0;
+                    unsigned long long renders = 0;
+                    size_t allocs = 0, misses = 0, layers = 0;
+                    int x, y, no_damage = 0;
+                    int w = sizes[size][0], h = sizes[size][1], scale = sizes[size][2];
+                    require(rmgui_showcase_init(w, h, scale));
+                    require(rmgui_showcase_select_skin(skins[skin]));
+                    require(rmgui_showcase_select_page(page));
+                    rmgui_showcase_pointer_leave();
+                    (void)rmgui_showcase_advance(2000);
+                    require(rmgui_showcase_frame());
+                    taskbar_center(strcmp(label, "WINDOW") == 0 ?
+                        "desk-title-notes" : "desk-title-volume", &x, &y);
+                    rmgui_showcase_pointer_button(x, y, 1);
+                    rmgui_showcase_pointer_button(x, y, 0);
+                    require(rmgui_showcase_frame());
+                    if (mode == 1) {
+                        rmgui_rect_t window = taskbar_window();
+                        x = window.x + window.w - 1;
+                        y = window.y + window.h - 1;
+                    }
+                    if (mode != 2) {
+                        rmgui_showcase_pointer_move(x, y);
+                        rmgui_showcase_pointer_button(x, y, 1);
+                        require(rmgui_showcase_frame());
+                    }
+                    for (int i = -SAMPLES; i < SAMPLES; ++i) {
+                        int step = (i + SAMPLES) % SAMPLES * scale / 50;
+                        int dw = 0, dh = 0;
+                        double start;
+                        rmgui_rect_t before = taskbar_window();
+                        (void)rmgui_showcase_damage(NULL, NULL, NULL, NULL);
+                        if (i == 0) {
+                            allocs = allocations; misses = expansions; layers = layer_creations;
+                            renders = client_renders();
+                        }
+                        start = now_ms();
+                        if (mode == 2)
+                            require(rmgui_showcase_resize(w + step, h + step / 2, scale));
+                        else {
+                            rmgui_showcase_pointer_move(x + step, y + step / 2);
+                            (void)rmgui_showcase_advance(16);
+                            require(rmgui_showcase_frame());
+                        }
+                        if (i >= 0) samples[i] = now_ms() - start;
+                        if (mode != 2) {
+                            rmgui_rect_t after = taskbar_window();
+                            taskbar_expect(i == -SAMPLES || (mode == 0 ?
+                                (after.x != before.x || after.y != before.y) :
+                                (after.w != before.w || after.h != before.h)),
+                                "interaction did not change actual window geometry");
+                        }
+                        if (i >= 0) {
+                            if (!rmgui_showcase_damage(NULL, NULL, &dw, &dh)) ++no_damage;
+                            pixels += (uint64_t)dw * (uint64_t)dh;
+                        }
+                    }
+                    qsort(samples, SAMPLES, sizeof samples[0], compare);
+                    printf("%d,%d,%d,%s,%d,%s,%.6f,%.6f,%llu,%d,%zu,%zu,%zu,%llu\n",
+                        w, h, scale, skins[skin], page, modes[mode],
+                        samples[SAMPLES / 2], samples[SAMPLES * 95 / 100],
+                        (unsigned long long)(pixels / SAMPLES), no_damage,
+                        expansions - misses, allocations - allocs, layer_creations - layers,
+                        client_renders() - renders);
+                    taskbar_expect(mode != 0 || client_renders() == renders,
+                        "drag re-rendered the retained client");
+                    if (getenv("SKIN_PERF_ASSERT_STEADY") != NULL)
+                        taskbar_expect(allocations == allocs && layer_creations == layers,
+                            "steady interaction allocated or recreated layers");
+                    if (getenv("SKIN_PERF_ASSERT_BUDGET") != NULL)
+                        taskbar_expect(samples[SAMPLES * 95 / 100] <= (scale == 100 ? 8.0 : 25.0),
+                            "interaction exceeded native p95 frame budget");
+                    rmgui_showcase_shutdown();
+                }
+            }
+    return 0;
+}
 static int taskbar(void)
 {
     static const int sizes[][3] = {{1920, 1080, 100}, {3840, 2160, 200}};
@@ -541,9 +648,15 @@ static int differential(void)
             x = window.x + window.w - 1; y = window.y + window.h - 1;
             rmgui_showcase_pointer_button(x, y, 1);
             differential_frame("resize press");
-            rmgui_showcase_pointer_move(x + scale / 5, y + scale / 5);
-            differential_frame("window resize");
-            rmgui_showcase_pointer_button(x + scale / 5, y + scale / 5, 0);
+            for (int resize = 0; resize < 6; ++resize) {
+                int offset = (resize < 3 ? resize + 1 : 5 - resize) * scale / 10;
+                unsigned long long before = client_renders();
+                rmgui_showcase_pointer_move(x + offset, y + offset);
+                differential_frame(resize < 3 ? "window grow" : "window shrink");
+                taskbar_expect(client_renders() <= before + 1,
+                    "resize rendered a client more than once in one frame");
+            }
+            rmgui_showcase_pointer_button(x, y, 0);
             differential_frame("resize release");
             if (skin == 0) differential_click("desk-notifications");
             else differential_click(skin == 1 ? "shell-hit-1010" : "shell-hit-210");
@@ -593,12 +706,45 @@ static int differential(void)
     return 0;
 }
 
+static int wallpaper_differential(void)
+{
+    static const int sizes[][2] = {{1, 1}, {7, 3}, {61, 37}, {97, 53}, {127, 73}};
+    int comparisons = 0;
+    for (size_t source_size = 0; source_size < sizeof sizes / sizeof sizes[0]; ++source_size)
+        for (size_t destination_size = 0; destination_size < sizeof sizes / sizeof sizes[0]; ++destination_size)
+            for (int alpha = 0; alpha < 2; ++alpha) {
+                rmgui_fb_t source = {0}, actual = {0}, reference = {0};
+                rmgui_rect_t bounds = {0, 0, sizes[destination_size][0], sizes[destination_size][1]};
+                require(rmgui_fb_alloc(&source, sizes[source_size][0], sizes[source_size][1]));
+                require(rmgui_fb_alloc(&actual, bounds.w, bounds.h));
+                require(rmgui_fb_alloc(&reference, bounds.w, bounds.h));
+                for (size_t pixel = 0; pixel < (size_t)source.width * (size_t)source.height; ++pixel) {
+                    source.pixels[pixel * 4u] = (uint8_t)(pixel * 17u);
+                    source.pixels[pixel * 4u + 1u] = (uint8_t)(pixel * 31u);
+                    source.pixels[pixel * 4u + 2u] = (uint8_t)(pixel * 47u);
+                    source.pixels[pixel * 4u + 3u] = alpha ? (uint8_t)pixel : 255;
+                }
+                desktop_wallpaper_scale(&actual, &source);
+                rmgui_fb_blit_filtered(&reference, &source,
+                    (rmgui_rect_t){0, 0, source.width, source.height}, bounds, bounds);
+                taskbar_expect(memcmp(actual.pixels, reference.pixels,
+                    (size_t)bounds.w * (size_t)bounds.h * 4u) == 0,
+                    "wallpaper sampling differs from framebuffer oracle");
+                rmgui_fb_free(&source); rmgui_fb_free(&actual); rmgui_fb_free(&reference);
+                ++comparisons;
+            }
+    printf("wallpaper: %d opaque/translucent scale comparisons match filtered oracle PASS\n", comparisons);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int events_only = getenv("SKIN_PERF_EVENTS_ONLY") != NULL;
     if (argc == 2 && strcmp(argv[1], "--growth") == 0) return growth();
     if (argc == 2 && strcmp(argv[1], "--taskbar") == 0) return taskbar();
     if (argc == 2 && strcmp(argv[1], "--damage") == 0) return differential();
+    if (argc == 2 && strcmp(argv[1], "--interactions") == 0) return interactions();
+    if (argc == 2 && strcmp(argv[1], "--wallpaper") == 0) return wallpaper_differential();
     if (argc == 2 && strcmp(argv[1], "--large") == 0) {
         frame_width = 3840; frame_height = 2160; assert_steady = 1;
         selected_skin = "lion";

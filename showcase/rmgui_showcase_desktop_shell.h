@@ -3,6 +3,10 @@
 
 #include "rmgui_showcase_desktop_art.h"
 
+/* Scale positive, disjoint RGBA surfaces with the framebuffer filtered
+ * sampler's exact rounding. Opaque bilinear magnification uses bounded taps. */
+void desktop_wallpaper_scale(rmgui_fb_t *destination, const rmgui_fb_t *source);
+
 #define DESKTOP_SHELL_MAX_WINDOWS 5
 #define DESKTOP_SHELL_TITLE_CAP 96
 #define DESKTOP_SHELL_MAX_HITS 96

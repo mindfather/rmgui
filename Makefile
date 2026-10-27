@@ -1055,7 +1055,7 @@ $(N)/test-skin_perf: $(N)/tests/skin_perf.o \
                     $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o \
                     $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) -Wl,--wrap=rmgui__fill_sprite,--wrap=rmgui_skin_cache_create,--wrap=rmgui_skin_cache_clear \
-	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
+	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=rmgui_layer_alloc \
 	    -o $@ $(N)/tests/skin_perf.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)
 

@@ -456,6 +456,7 @@ struct showcase_state {
     /* The UI scale in [SCALE_MIN_PERCENT, SCALE_MAX_PERCENT]; dpx(). */
     int scale_percent;
     rmgui_fb_t fb;
+    size_t fb_capacity;
     rmgui_font_t font; /* the one font every sheet measure and paint uses:
                         * the interface class's regular variant, initialized
                         * in place */
@@ -1445,12 +1446,7 @@ void paint_scroll_default(rmgui_target_t *target, int prepare, const rmgui_scrol
  *                     painted plainly (no close then needed); never inside
  *                     another open lift;
  *   anim_frame_done   after paint: records the frame's visuals for
- *                     anim_damage_take, and releases the scratch (the
- *                     pixels a shaken element's paint parks) unless a
- *                     paint used it this frame;
- *   anim_drop_scratch between frames, when the sheet's size changed:
- *                     releases the scratch, and the next anim_damage_take
- *                     reports unknown;
+ *                     anim_damage_take; scratch capacity is held until reset;
  *   anim_damage_take  between frames: the damage of every visual (an
  *                     element's scale, lean, lift, shake, shadow or glow;
  *                     a page-painted lift) that began, changed, moved or
@@ -1518,7 +1514,6 @@ int anim_lift_open(rmgui_target_t *target, int prepare, anim_lift_t *lift, rmgui
                    rmgui_rect_t clip, int corner_radius);
 void anim_lift_close(rmgui_target_t *target, int prepare);
 void anim_frame_done(void);
-void anim_drop_scratch(void);
 int anim_damage_take(rmgui_rect_t *out);
 int anim_damage_ahead(rmgui_rect_t *damage);
 int anim_damage_whole(rmgui_rect_t damage);

@@ -818,7 +818,12 @@ static int live_or_none(target_t target)
 static int input_narrow(int x, int y)
 {
     int focus = focused_node();
-    if (desktop_is_taskbar() && !settings_is_shown() && !pan.held &&
+    if ((desktop_is_taskbar() || (page_is_class(g.page) &&
+        page_class(g.page) == RMGUI_STYLE_CLASS_WINDOW)) &&
+        !settings_is_shown() && !pan.held &&
+        (focus < 0 || (g.roles[focus].role == ROLE_EXHIBIT && g.roles[focus].cell == 1000)) &&
+        (g.focus_target == TARGET_NONE ||
+            (g.focus_target == TARGET_EXHIBIT && g.focus_exhibit == node_id(TAG_EXHIBIT, 1000))) &&
         (g.hover_target == TARGET_NONE ||
             (g.hover_target == TARGET_EXHIBIT && g.hover_exhibit == node_id(TAG_EXHIBIT, 1000))) &&
         (g.press_target == TARGET_NONE ||

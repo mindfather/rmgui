@@ -1,5 +1,8 @@
 /* Host chrome: compare the actual arranged regions, not a substitute scene. */
 #include "../showcase/rmgui_showcase_internal.h"
+#include "../showcase/rmgui_showcase_chrome.h"
+#include "../showcase/rmgui_showcase_desktop_art.h"
+#include "../showcase/rmgui_showcase_skin_internal.h"
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
@@ -258,12 +261,111 @@ done:
     rmgui_fb_free(&wrong);
 }
 
+static void wallpaper_cache(void)
+{
+    static const char *const period[] = {"lion", "experience"};
+    size_t skin;
+    for (skin = 0; skin < sizeof period / sizeof period[0]; ++skin) {
+        const desktop_art_t *art;
+        const sk_art_context_t *context;
+        const uint8_t *pixels;
+        uint64_t generation;
+        char error[RMGUI_STYLE_ERROR_CAP];
+        if (rmgui_showcase_init(1180, 760, 100) != 0 ||
+            rmgui_showcase_select_page(23) != 0 ||
+            rmgui_showcase_select_skin(period[skin]) != 0 ||
+            rmgui_showcase_frame() != 0) {
+            ++failures;
+            return;
+        }
+        art = desktop_art_current();
+        context = skins_art_context(g.skin);
+        if (!art || !context) {
+            ++failures;
+            rmgui_showcase_shutdown();
+            continue;
+        }
+        pixels = art->wallpaper->pixels;
+        generation = art->generation;
+        if (art->wallpaper->width != 2048 || art->wallpaper->height != 1024 ||
+            desktop_art_prepare(g.skin, &context->palette, 100, 1920, 1080, error, sizeof error) != 0 ||
+            desktop_art_prepare(g.skin, &context->palette, 100, 3840, 2160, error, sizeof error) != 0 ||
+            desktop_art_prepare(g.skin, &context->palette, 100, 1180, 760, error, sizeof error) != 0 ||
+            desktop_art_current()->wallpaper->pixels != pixels ||
+            desktop_art_current()->generation != generation) {
+            fprintf(stderr, "skin-chrome: wallpaper resize regenerated fixed source for %s\n", period[skin]);
+            ++failures;
+        }
+        printf("WALLPAPER skin=%s source=2048x1024 resize-generations=0\n", period[skin]);
+        rmgui_showcase_shutdown();
+    }
+}
+
+static void tiger_chrome(void)
+{
+    int scale;
+    for (scale = 100; scale <= 200; scale += 100) {
+        const rmgui_fb_t *fb;
+        rmgui_style_resolved_t rs;
+        rmgui_window_frame_window_t window;
+        showcase_chrome_spec_t spec = {SHOWCASE_CHROME_TIGER, scale, 0, 0, 0};
+        rmgui_rect_t source = {0};
+        int i, x, y, white = 0, unit = scale / 100;
+        if (rmgui_showcase_init(1180 * unit, 900 * unit, scale) != 0 ||
+            rmgui_showcase_select_page(23) != 0 ||
+            rmgui_showcase_select_skin("lion") != 0 ||
+            rmgui_showcase_select_scheme("aqua") != 0 ||
+            rmgui_showcase_frame() != 0) {
+            ++failures;
+            return;
+        }
+        if (resolve(RMGUI_STYLE_CLASS_WINDOW, 0, &rs) != 0 ||
+            showcase_chrome_arrange(&rs, &spec,
+                (rmgui_rect_t){40 * unit, 40 * unit, 600 * unit, 400 * unit},
+                80 * unit, RMGUI_WINDOW_FRAME_FLAGS_ALL, 0, &window, NULL) != 0 ||
+            window.title_label.x + window.title_label.w / 2 != 340 * unit ||
+            window.title_label.y != window.title.y) {
+            fprintf(stderr, "skin-chrome: Tiger title is not frame-centred at the traffic-light baseline\n");
+            ++failures;
+        }
+        for (i = 0; i < rmgui_showcase_hotspot_count(); ++i) {
+            const char *line = rmgui_showcase_hotspot_line(i);
+            const char *r = strstr(line, "rect=");
+            if (strncmp(line, "hotspot=shell-hit-1013 ", 22) == 0 && r)
+                (void)sscanf(r + 5, "%d,%d,%d,%d", &source.x, &source.y, &source.w, &source.h);
+        }
+        fb = rmgui_showcase_framebuffer();
+        if (source.w > 0 && source.h > 0) {
+            const uint8_t *top = fb->pixels +
+                ((size_t)(source.y + unit) * (size_t)fb->width + (size_t)(source.x + unit)) * 4;
+            const uint8_t *bottom = fb->pixels +
+                ((size_t)(source.y + source.h - 2 * unit) * (size_t)fb->width + (size_t)(source.x + unit)) * 4;
+            for (y = source.y; y < source.y + source.h; ++y)
+                for (x = source.x + 40 * unit; x < source.x + source.w - 4 * unit; ++x) {
+                    const uint8_t *p = fb->pixels + ((size_t)y * (size_t)fb->width + (size_t)x) * 4;
+                    white += p[0] > top[0] + 80 && p[1] > top[1] + 32 && p[2] > 192;
+                }
+            if (top[2] <= top[0] + 40 || top[1] <= bottom[1] || white < 10 * unit * unit) {
+                fprintf(stderr, "skin-chrome: Tiger source selection must remain blue-gradient/white-ink behind Track Info\n");
+                ++failures;
+            }
+        } else {
+            fprintf(stderr, "skin-chrome: selected Finder source row missing\n");
+            ++failures;
+        }
+        printf("TIGER scale=%d title=frame-centred source-selection=blue-gradient white-pixels=%d\n", scale, white);
+        rmgui_showcase_shutdown();
+    }
+}
+
 int main(void)
 {
     static const int pages[] = {0, 1, 5, 6, 9, 11, 14, 15, 23};
     size_t page;
     int settings, skin, scheme, other;
     painted_label_ink();
+    tiger_chrome();
+    wallpaper_cache();
     for (page = 0; page < sizeof pages / sizeof pages[0]; ++page)
         for (settings = 0; settings < 2; ++settings) {
             memset(counts, 0, sizeof counts);
