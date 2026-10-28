@@ -565,6 +565,12 @@ static int interactions(void)
                     size_t allocs = 0, misses = 0, layers = 0;
                     int x, y, no_damage = 0;
                     int w = sizes[size][0], h = sizes[size][1], scale = sizes[size][2];
+                    size_t capacity = (size_t)(w + SAMPLES * scale / 50) *
+                        (size_t)(h + SAMPLES * scale / 100) * 4;
+                    unsigned char *oracle = getenv("SKIN_PERF_ASSERT_PIXELS") != NULL ?
+                        malloc(capacity) : NULL;
+                    taskbar_expect(getenv("SKIN_PERF_ASSERT_PIXELS") == NULL || oracle != NULL,
+                        "interaction pixel oracle allocation failed");
                     require(rmgui_showcase_init(w, h, scale));
                     require(rmgui_showcase_select_skin(skins[skin]));
                     require(rmgui_showcase_select_page(page));
@@ -624,6 +630,15 @@ static int interactions(void)
                             if (!rmgui_showcase_damage(NULL, NULL, &dw, &dh)) ++no_damage;
                             pixels += (uint64_t)dw * (uint64_t)dh;
                         }
+                        if (oracle != NULL) {
+                            const rmgui_fb_t *fb = rmgui_showcase_framebuffer();
+                            size_t bytes = (size_t)fb->width * (size_t)fb->height * 4;
+                            taskbar_expect(bytes <= capacity, "interaction oracle capacity");
+                            memcpy(oracle, fb->pixels, bytes);
+                            require(rmgui_showcase_repaint());
+                            taskbar_expect(memcmp(oracle, fb->pixels, bytes) == 0,
+                                "interaction pixels differ from full repaint");
+                        }
                     }
                     qsort(samples, SAMPLES, sizeof samples[0], compare);
                     printf("%d,%d,%d,%s,%d,%s,%.6f,%.6f,%llu,%d,%zu,%zu,%zu,%llu\n",
@@ -648,6 +663,7 @@ static int interactions(void)
                     if (getenv("SKIN_PERF_ASSERT_BUDGET") != NULL)
                         taskbar_expect(samples[SAMPLES * 95 / 100] <= (scale == 100 ? 8.0 : 25.0),
                             "interaction exceeded native p95 frame budget");
+                    free(oracle);
                     rmgui_showcase_shutdown();
                 }
             }

@@ -109,7 +109,7 @@ static void gaussian_differential(void)
     uint32_t random=1;
     for (size_t wi=0;wi<sizeof widths/sizeof widths[0];++wi)
         for (size_t si=0;si<sizeof sigmas/sizeof sigmas[0];++si)
-            for (int alpha=0;alpha<3;++alpha) {
+            for (int alpha=0;alpha<5;++alpha) {
                 int w=widths[wi],h=w<32 ? 11 : 137;
                 int support=(int)ceil(3.0*(double)sigmas[si]);
                 rmgui_fb_t src={w+2,h+2,input},dst={w,h,output};
@@ -121,7 +121,12 @@ static void gaussian_differential(void)
                 for (size_t i=0;i<(size_t)src.width*(size_t)src.height*4;++i) {
                     random=random*1664525u+1013904223u;
                     input[i]=(unsigned char)(random>>24);
-                    if (i%4==3 && alpha!=1) input[i]=alpha==0 ? 255 : 0;
+                    if (i%4==3 && alpha!=1) input[i]=alpha==2 ? 0 : 255;
+                }
+                if (alpha==3) for (int y=1;y<src.height;++y)
+                    memcpy(input+(size_t)y*(size_t)src.width*4,input,(size_t)src.width*4);
+                if (alpha==4) for (size_t i=0;i<(size_t)src.width*(size_t)src.height*4;i+=4) {
+                    input[i]=17; input[i+1]=43; input[i+2]=89; input[i+3]=255;
                 }
                 double sum=1;
                 for (int k=0;k<=support;++k) {
@@ -161,6 +166,19 @@ static void gaussian_differential(void)
                 memset(output,0,sizeof output);
                 CHECK(rmgui_image_blur_to(&target,&source,&d,scratch+1,need)==0);
                 CHECK(memcmp(expected,scratch+1,(size_t)w*(size_t)h*4)==0);
+                if (w>=32) for (int edge=0;edge<4;++edge) {
+                    unsigned char oracle_bytes[65*137*4];
+                    rmgui_fb_t blurred={w,h,expected},oracle={w,h,oracle_bytes};
+                    rmgui_target_t reference=rmgui_target_cpu(&oracle);
+                    d.clip=(rmgui_rect_t){edge&1 ? w-3 : 1,edge&2 ? h-3 : 1,2,2};
+                    memset(output,0xa5,(size_t)w*(size_t)h*4);
+                    memset(oracle_bytes,0xa5,(size_t)w*(size_t)h*4);
+                    memset(scratch,0xa5,need+1);
+                    CHECK(rmgui_image_blur_to(&target,&source,&d,scratch+1,need)==0);
+                    rmgui_fb_composite_to(&reference,&blurred,(rmgui_rect_t){0,0,w,h},
+                        d.rect,d.clip,d.mask,0,NULL,d.shape_rect,1,d.tint);
+                    CHECK(memcmp(output,oracle_bytes,(size_t)w*(size_t)h*4)==0);
+                }
                 free(scratch);
             }
 }
