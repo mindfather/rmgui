@@ -814,6 +814,89 @@ static void vista_glass(void)
             }
 }
 
+static void vista_partial_equal(unsigned char *pixels, const char *step)
+{
+    size_t bytes = (size_t)g.fb.width * (size_t)g.fb.height * 4;
+    require(rmgui_showcase_frame() == 0, "partial glass frame");
+    memcpy(pixels, g.fb.pixels, bytes);
+    damage_full();
+    require(rmgui_showcase_frame() == 0, "full glass oracle");
+    if (memcmp(pixels, g.fb.pixels, bytes) != 0) {
+        size_t first = 0, changed = 0;
+        for (size_t p = 0; p < bytes / 4; ++p)
+            if (memcmp(pixels + p * 4, g.fb.pixels + p * 4, 4) != 0) {
+                if (!changed) first = p;
+                ++changed;
+            }
+        fprintf(stderr, "GLASS partial step=%s scale=%d changed=%zu first=%zu,%zu\n",
+            step, g.scale_percent, changed, first % (size_t)g.fb.width,
+            first / (size_t)g.fb.width);
+        require(0, "partial-damage Aero paint equals full repaint byte-for-byte");
+    }
+}
+
+static void vista_partial(void)
+{
+    scene_skin = "experience";
+    scene_settings = 0;
+    const int pages[] = {6, 23};
+    for (size_t page = 0; page < sizeof pages / sizeof pages[0]; ++page)
+      for (int scale = 100; scale <= 200; scale += 100) {
+        int x = 0, y = 0;
+        require(rmgui_showcase_init(1180 * scale / 100, 760 * scale / 100, scale) == 0 &&
+            rmgui_showcase_select_skin("experience") == 0 &&
+            rmgui_showcase_select_page(pages[page]) == 0, "partial glass scene");
+        rmgui_showcase_pointer_leave();
+        (void)rmgui_showcase_advance(2000);
+        require(rmgui_showcase_frame() == 0, "settled glass scene");
+        unsigned char *pixels = malloc((size_t)g.fb.width * (size_t)g.fb.height * 4);
+        require(pixels != NULL, "partial glass oracle storage");
+        if (pixels == NULL) { rmgui_showcase_shutdown(); continue; }
+        require(hotspot(pages[page] == 23 ? "desk-title-volume" : "desk-title-notes",
+            &x, &y) == 0, "glass title hotspot");
+        rmgui_showcase_pointer_move(x, y);
+        vista_partial_equal(pixels, "title-hover");
+        rmgui_showcase_pointer_button(x, y, 1);
+        vista_partial_equal(pixels, "title-press");
+        for (int i = 1; i <= 5; ++i) {
+            rmgui_showcase_pointer_move(x + caption_px(i * 9, scale),
+                y + caption_px(i * 4, scale));
+            vista_partial_equal(pixels, "title-drag");
+        }
+        rmgui_showcase_pointer_button(x + caption_px(45, scale),
+            y + caption_px(20, scale), 0);
+        vista_partial_equal(pixels, "title-release");
+        require(hotspot(pages[page] == 23 ? "desk-close-volume" : "desk-close-notes",
+            &x, &y) == 0, "glass caption hotspot");
+        rmgui_showcase_pointer_move(x, y);
+        vista_partial_equal(pixels, "caption-hover");
+        rmgui_showcase_pointer_leave();
+        vista_partial_equal(pixels, "pointer-leave");
+        require(hotspot(pages[page] == 23 ? "desk-resize-volume" : "desk-resize-notes",
+            &x, &y) == 0, "glass resize hotspot");
+        rmgui_showcase_pointer_move(x, y);
+        rmgui_showcase_pointer_button(x, y, 1);
+        vista_partial_equal(pixels, "resize-press");
+        for (int i = 1; i <= 5; ++i) {
+            rmgui_showcase_pointer_move(x + caption_px(i * 8, scale),
+                y + caption_px(i * 5, scale));
+            vista_partial_equal(pixels, "window-resize");
+        }
+        rmgui_showcase_pointer_button(x + caption_px(40, scale),
+            y + caption_px(25, scale), 0);
+        vista_partial_equal(pixels, "resize-release");
+        if (pages[page] == 23) {
+            require(hotspot("shell-hit-1", &x, &y) == 0, "Aero start hotspot");
+            rmgui_showcase_pointer_move(x, y);
+            vista_partial_equal(pixels, "start-hover");
+            rmgui_showcase_pointer_leave();
+            vista_partial_equal(pixels, "start-leave");
+        }
+        free(pixels);
+        rmgui_showcase_shutdown();
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 1 && (argc != 2 || strcmp(argv[1], "--geometry") != 0)) return 2;
@@ -828,6 +911,7 @@ int main(int argc, char **argv)
     group_hover();
     scroll_scenes();
     vista_glass();
+    vista_partial();
     if (failures) return 1;
     puts("skin-arrange: shared presets, per-control hover/press, inactive frames, group glyph reveal and Tiger arrow hit geometry pass");
     return 0;

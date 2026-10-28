@@ -1194,7 +1194,7 @@ static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
         rmgui_rect_t grown[DAMAGE_REGIONS];
         size_t count = damage_region_count;
         for (size_t region = 0; region < count; ++region) {
-            rmgui_rect_t rect = damage_regions[region];
+            rmgui_rect_t rect = desktop_damage_clip(damage_regions[region]);
             do {
                 before = rect;
                 (void)grow_uncut(s, &rect);
@@ -1212,6 +1212,7 @@ static int damage_read(const rmgui_layout_snapshot_t *s, rmgui_rect_t *out)
         *out = damage;
         return 0;
     }
+    damage = desktop_damage_clip(damage);
     do {
         before = damage;
         (void)grow_uncut(s, &damage);
@@ -1316,13 +1317,24 @@ void paint_frame(const rmgui_style_snapshot_t *style)
     if (!whole) {
         int taken;
         if (desktop_is_taskbar() && damage_region_count > 0)
-            for (size_t region = 0; region < damage_region_count; ++region)
-                paint_nodes(target, prepare, style, damage_regions[region]);
-        else
-            paint_nodes(target, prepare, style, damage);
+            for (size_t region = 0; region < damage_region_count; ++region) {
+                rmgui_rect_t rect = damage_regions[region];
+                rmgui_rect_t work = desktop_damage_begin(rect);
+                if (rect_empty_of(work)) { whole = 1; break; }
+                paint_nodes(target, prepare, style, work);
+                desktop_damage_end(rect, work);
+            }
+        else {
+            rmgui_rect_t work = desktop_damage_begin(damage);
+            if (rect_empty_of(work)) whole = 1;
+            else {
+                paint_nodes(target, prepare, style, work);
+                desktop_damage_end(damage, work);
+            }
+        }
         anim_frame_done();
         taken = anim_damage_take(&anim);
-        whole = taken < 0 || (taken > 0 && !rect_inside(anim, damage)) ||
+        whole = whole || taken < 0 || (taken > 0 && !rect_inside(anim, damage)) ||
                 !anim_damage_whole(damage);
     }
     if (whole) {

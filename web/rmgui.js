@@ -286,8 +286,8 @@
     function follow(dpr) {
       width = module._rmgui_showcase_width();
       height = module._rmgui_showcase_height();
-      canvas.width = width;
-      canvas.height = height;
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
       canvas.style.width = width / dpr + 'px';
       canvas.style.height = height / dpr + 'px';
       presentWhole = true;
@@ -405,9 +405,7 @@
     }
     function queueAdopt() {
       adoptPending = true;
-      if (ratio() !== adoptedRatio)
-        flushAdopt();
-      else if (frozen && adoptAnimation === 0)
+      if (frozen && adoptAnimation === 0)
         adoptAnimation = window.requestAnimationFrame(flushAdopt);
       kick();
     }

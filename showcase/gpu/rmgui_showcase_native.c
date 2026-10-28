@@ -129,9 +129,25 @@ int showcase_native_pools_require(showcase_pools_t *p, const rmgui_draw_stream_t
     const rmgui_native_external_binding_t *external, size_t external_count, int width, int height)
 {
     int scratch_width = 0, scratch_height = 0;
-    return showcase_pools_require(p, s, external, external_count, width, height) &&
-        effect_pools(p, s, 0, &scratch_width, &scratch_height) &&
-        (!scratch_width || surface(p, scratch_width, scratch_height, 2));
+    if (!showcase_pools_require(p, s, external, external_count, width, height) ||
+        !effect_pools(p, s, 0, &scratch_width, &scratch_height) ||
+        (scratch_width && !surface(p, scratch_width, scratch_height, 2))) return 0;
+    static showcase_pools_t rounded_pools;
+    memset(&rounded_pools, 0, sizeof rounded_pools);
+    rounded_pools.root_width = (p->root_width + 255) / 256 * 256;
+    rounded_pools.root_height = (p->root_height + 255) / 256 * 256;
+    rounded_pools.staging = p->staging;
+    for (int c = 0; c < SHOWCASE_POOL_CLASSES; ++c)
+        for (size_t i = 0; i < p->count[c]; ++i) {
+            const rmgui_native_pool_t *source = &p->tiers[c][i];
+            rmgui_native_pool_t *tier = showcase_pool_tier(&rounded_pools, c,
+                (source->width + 63) / 64 * 64, (source->height + 63) / 64 * 64);
+            if (tier == NULL || source->count > SIZE_MAX - tier->count) return 0;
+            tier->count += source->count;
+        }
+    if (showcase_pools_bytes(&rounded_pools) <= SHOWCASE_POOL_BUDGET_BYTES)
+        *p = rounded_pools;
+    return 1;
 }
 static size_t rounded(size_t n)
 {

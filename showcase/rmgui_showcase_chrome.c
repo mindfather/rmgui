@@ -256,31 +256,152 @@ rmgui_size_t showcase_window_measure(const rmgui_style_resolved_t *style,
 
 static void *glass_scratch;
 static size_t glass_capacity;
+static struct {
+    rmgui_rect_t source;
+    int scale, valid;
+    uint64_t stamp;
+    size_t capacity;
+    unsigned char *pixels;
+} glass_cache[24];
+static uint64_t glass_stamp;
+/* A page has at most five desktop windows, one specimen and Settings. */
+static struct {
+    rmgui_rect_t source;
+    rmgui_fb_t fb;
+    size_t capacity;
+    uint64_t stamp;
+} glass_captures[8];
 
 void showcase_chrome_shutdown(void)
 {
     free(glass_scratch);
     glass_scratch = NULL;
     glass_capacity = 0;
+    for (size_t i = 0; i < sizeof glass_cache / sizeof glass_cache[0]; ++i)
+        free(glass_cache[i].pixels);
+    memset(glass_cache, 0, sizeof glass_cache);
+    glass_stamp = 0;
+    for (size_t i = 0; i < sizeof glass_captures / sizeof glass_captures[0]; ++i)
+        free(glass_captures[i].fb.pixels);
+    memset(glass_captures, 0, sizeof glass_captures);
 }
 
-static void vista_backdrop(rmgui_target_t *target,
-                           const rmgui_window_frame_window_t *w, rmgui_rect_t clip)
+static rmgui_fb_t *vista_capture_storage(rmgui_rect_t source)
 {
-    rmgui_rect_t frame = show_local_rect(target, w->frame);
-    rmgui_rect_t source = rmgui_rect_intersect(frame,
-        (rmgui_rect_t){0, 0, target->width, target->height});
+    size_t slot = 0, bytes = (size_t)source.w * (size_t)source.h * 4;
+    if (source.w <= 0 || source.h <= 0) return NULL;
+    for (size_t i = 0; i < sizeof glass_captures / sizeof glass_captures[0]; ++i) {
+        if (glass_captures[i].stamp &&
+            memcmp(&glass_captures[i].source, &source, sizeof source) == 0) {
+            slot = i;
+            break;
+        }
+        if (glass_captures[i].stamp < glass_captures[slot].stamp) slot = i;
+    }
+    if (bytes > glass_captures[slot].capacity) {
+        size_t capacity = (bytes + 1024 * 1024 - 1) / (1024 * 1024) * (1024 * 1024);
+        unsigned char *grown = realloc(glass_captures[slot].fb.pixels, capacity);
+        if (grown == NULL) {
+            note_diagnostic("Aero backdrop capture allocation failed");
+            return NULL;
+        }
+        glass_captures[slot].fb.pixels = grown;
+        glass_captures[slot].capacity = capacity;
+    }
+    glass_captures[slot].source = source;
+    glass_captures[slot].fb.width = source.w;
+    glass_captures[slot].fb.height = source.h;
+    glass_captures[slot].stamp = ++glass_stamp;
+    return &glass_captures[slot].fb;
+}
+
+static int vista_image_blur(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
+                            const rmgui_fb_t *backdrop, rmgui_rect_t captured)
+{
+    rmgui_blur_desc_t local = *blur;
+    rmgui_composite_source_t source = {.kind = RMGUI_COMPOSITE_IMAGE,
+        .value.image = backdrop};
+    local.source_rect.x -= captured.x;
+    local.source_rect.y -= captured.y;
+    return rmgui_image_blur_to(target, &source, &local, glass_scratch, glass_capacity);
+}
+
+static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
+                        const rmgui_fb_t *fb, rmgui_rect_t captured)
+{
+    rmgui_rect_t r = blur->source_rect;
+    size_t bytes = (size_t)r.w * (size_t)r.h * 4;
+    size_t slot = 0;
+    int found = 0, equal = 1;
+    if (bytes > 512u * 1024u) return 0;
+    for (size_t i = 0; i < sizeof glass_cache / sizeof glass_cache[0]; ++i) {
+        if (glass_cache[i].valid && glass_cache[i].scale == g.scale_percent &&
+            memcmp(&glass_cache[i].source, &r, sizeof r) == 0) {
+            slot = i; found = 1; break;
+        }
+        if (glass_cache[i].stamp < glass_cache[slot].stamp) slot = i;
+    }
+    equal = found;
+    if (glass_cache[slot].capacity < bytes * 2) {
+        size_t capacity = (bytes * 2 + 65535) / 65536 * 65536;
+        unsigned char *grown = realloc(glass_cache[slot].pixels, capacity);
+        if (grown == NULL) return 0;
+        glass_cache[slot].pixels = grown;
+        glass_cache[slot].capacity = capacity;
+        equal = 0;
+    }
+    unsigned char *saved = glass_cache[slot].pixels;
+    for (int y = 0; y < r.h; ++y) {
+        const unsigned char *row = fb->pixels +
+            ((size_t)(r.y - captured.y + y) * (size_t)fb->width +
+                (size_t)(r.x - captured.x)) * 4;
+        unsigned char *copy = saved + (size_t)y * (size_t)r.w * 4;
+        if (equal && memcmp(copy, row, (size_t)r.w * 4) != 0) equal = 0;
+    }
+    glass_cache[slot].stamp = ++glass_stamp;
+    if (equal) {
+        rmgui_fb_t cached = {r.w, r.h, saved + bytes};
+        rmgui_fb_composite_to(target, &cached, (rmgui_rect_t){0, 0, r.w, r.h},
+            blur->rect, blur->clip, blur->mask, blur->radius, NULL,
+            (rmgui_rect_t){0, 0, 0, 0}, 1, blur->tint);
+        return 1;
+    }
+    for (int y = 0; y < r.h; ++y)
+        memcpy(saved + (size_t)y * (size_t)r.w * 4,
+            fb->pixels + ((size_t)(r.y - captured.y + y) * (size_t)fb->width +
+                (size_t)(r.x - captured.x)) * 4,
+            (size_t)r.w * 4);
+    if (vista_image_blur(target, blur, fb, captured) != 0) {
+        glass_cache[slot].valid = 0;
+        note_diagnostic("Aero backdrop blur refused");
+        return 1;
+    }
+    memcpy(saved + bytes, glass_scratch, bytes);
+    glass_cache[slot].source = r;
+    glass_cache[slot].scale = g.scale_percent;
+    glass_cache[slot].valid = 1;
+    return 1;
+}
+
+static void vista_blur_strip(rmgui_target_t *target, rmgui_rect_t frame,
+                             rmgui_rect_t strip, rmgui_rect_t clip,
+                             const rmgui_fb_t *backdrop, rmgui_rect_t captured)
+{
+    int support = (g.scale_percent * 3 + 39) / 40;
+    rmgui_rect_t visible = rmgui_rect_intersect(strip, clip);
+    rmgui_rect_t source = {visible.x - support, visible.y - support,
+        visible.w + 2 * support, visible.h + 2 * support};
+    source = rmgui_rect_intersect(source, frame);
+    source = rmgui_rect_intersect(source, captured);
+    clip = rmgui_rect_intersect(clip, strip);
     rmgui_blur_desc_t blur = {
-        .source_rect = source, .rect = source,
-        .clip = show_scope_clip(target, clip), .mask = frame,
+        .source_rect = source, .rect = source, .clip = clip, .mask = frame,
         .sigma = (float)g.scale_percent * 0.025f,
         .radius = scaled(7, g.scale_percent),
         .tint = {255, 255, 255, 255}
     };
     size_t bytes;
-    if (source.w <= 0 || source.h <= 0 ||
-        rmgui_rect_intersect(blur.clip, source).w <= 0 ||
-        rmgui_rect_intersect(blur.clip, source).h <= 0) return;
+    if (source.w <= 0 || source.h <= 0 || clip.w <= 0 || clip.h <= 0) return;
     bytes = rmgui_blur_scratch_size(source.w, source.h, blur.sigma);
     if (target->kind == RMGUI_TARGET_CPU && bytes > glass_capacity) {
         const size_t quantum = 1024u * 1024u;
@@ -294,9 +415,51 @@ static void vista_backdrop(rmgui_target_t *target,
         glass_scratch = grown;
         glass_capacity = capacity;
     }
-    exhibit("rmgui_backdrop_blur_to");
-    if (rmgui_backdrop_blur_to(target, &blur, glass_scratch, glass_capacity) != 0)
+    exhibit("rmgui_image_blur_to");
+    if (vista_cached(target, &blur, backdrop, captured)) return;
+    if (vista_image_blur(target, &blur, backdrop, captured) != 0)
         note_diagnostic("Aero backdrop blur refused");
+}
+
+static void vista_backdrop(rmgui_target_t *target,
+                           const rmgui_window_frame_window_t *w, rmgui_rect_t clip)
+{
+    rmgui_rect_t frame = show_local_rect(target, w->frame);
+    rmgui_rect_t c = show_local_rect(target, w->content);
+    const rmgui_rect_t strips[] = {
+        {frame.x, frame.y, frame.w, c.y - frame.y},
+        {frame.x, c.y + c.h, frame.w, frame.y + frame.h - c.y - c.h},
+        {frame.x, c.y, c.x - frame.x, c.h},
+        {c.x + c.w, c.y, frame.x + frame.w - c.x - c.w, c.h}
+    };
+    clip = show_scope_clip(target, clip);
+    rmgui_rect_t captured = rmgui_rect_intersect(frame,
+        (rmgui_rect_t){0, 0, target->width, target->height});
+    if (target->kind == RMGUI_TARGET_CPU) {
+        int support = (g.scale_percent * 3 + 39) / 40;
+        captured = rmgui_rect_intersect(captured, (rmgui_rect_t){
+            clip.x - support, clip.y - support, clip.w + 2 * support, clip.h + 2 * support});
+    }
+    rmgui_fb_t *backdrop = vista_capture_storage(captured);
+    if (backdrop == NULL) return;
+    exhibit("rmgui_capture_to");
+    rmgui_capture_to(target, captured, backdrop);
+    if (target->kind == RMGUI_TARGET_RECORD) {
+        rmgui_blur_desc_t blur = {.source_rect = captured, .rect = captured, .clip = clip,
+            .mask = frame, .sigma = (float)g.scale_percent * 0.025f,
+            .radius = scaled(7, g.scale_percent), .tint = {255, 255, 255, 255}};
+        exhibit("rmgui_backdrop_blur_to");
+        if (rmgui_backdrop_blur_to(target, &blur, NULL, 0) != 0)
+            note_diagnostic("Aero backdrop blur refused");
+        rmgui_rect_t client = rmgui_rect_intersect(c, captured);
+        rmgui_rect_t source = {client.x - captured.x, client.y - captured.y, client.w, client.h};
+        if (client.w > 0 && client.h > 0)
+            rmgui_fb_blit_filtered_to(target, backdrop, source, client,
+                rmgui_rect_intersect(client, clip));
+        return;
+    }
+    for (size_t i = 0; i < sizeof strips / sizeof strips[0]; ++i)
+        vista_blur_strip(target, frame, strips[i], clip, backdrop, captured);
 }
 
 static void vista_title(rmgui_target_t *target, rmgui_font_t *font,
@@ -323,9 +486,28 @@ int showcase_chrome_paint_vista(rmgui_target_t *target, int prepare,
     rmgui_color_t color, halo;
     int radius, dx, dy, suffix_x = -1;
     size_t length, take;
+    if (showcase_chrome_active() == SHOWCASE_CHROME_TIGER && window != NULL &&
+        window->card_radius == 0) {
+        if (prepare) {
+            if (font != NULL && title != NULL &&
+                rmgui_font_prepare_to(font, target, title, strlen(title), rs->font_px) != 0)
+                note_diagnostic("Aqua title preparation failed");
+            return 1;
+        }
+        show_local_window(&local, target, window);
+        local.title = (rmgui_rect_t){local.frame.x, local.frame.y,
+            local.frame.w, local.content.y - local.frame.y};
+        rmgui_window_frame_paint_to(target, font, rs, &local,
+            show_scope_clip(target, clip), title, self);
+        return 1;
+    }
     if (showcase_chrome_active() != SHOWCASE_CHROME_VISTA || window == NULL ||
         window->card_radius != 0) return 0;
     if (prepare) {
+        rmgui_rect_t source = rmgui_rect_intersect(show_local_rect(target, window->frame),
+            (rmgui_rect_t){0, 0, target->width, target->height});
+        if (source.w > 0 && source.h > 0 && vista_capture_storage(source) == NULL)
+            rmgui_target_refuse(target, "Aero backdrop capture allocation");
         if (font != NULL &&
             ((title != NULL && rmgui_font_prepare_to(font, target, title, strlen(title), rs->font_px) != 0) ||
              rmgui_font_prepare_to(font, target, "\xe2\x80\xa6", 3, rs->font_px) != 0))

@@ -106,6 +106,8 @@ static const desktop_window_t PERIOD_WINDOWS[MAX_WINDOWS] = {
 
 static int shell_fallback;
 static int clients_uncached;
+static unsigned char *damage_saved;
+static size_t damage_capacity;
 static int is_window_page(void);
 
 static int period_shell(void)
@@ -121,8 +123,7 @@ int desktop_period_active(void)
 
 int desktop_clip_safe(size_t index)
 {
-    return is_window_page() && g.roles[index].cell == DESKTOP_CELL &&
-        showcase_chrome_active() != SHOWCASE_CHROME_VISTA;
+    return is_window_page() && g.roles[index].cell == DESKTOP_CELL;
 }
 
 #define WINDOWS (desktop_is_taskbar() ? (period_shell() ? PERIOD_WINDOWS : TASK_WINDOWS) : WINDOW_WINDOWS)
@@ -316,6 +317,9 @@ void desktop_reset(void)
     arranged = 0;
     shell_fallback = 0;
     clients_uncached = 0;
+    free(damage_saved);
+    damage_saved = NULL;
+    damage_capacity = 0;
 }
 
 static void shell_snapshot(void)
@@ -1263,6 +1267,79 @@ static uint64_t client_content_key(int id)
 static int same_rect(rmgui_rect_t a, rmgui_rect_t b)
 {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+static rmgui_rect_t desktop_join(rmgui_rect_t a, rmgui_rect_t b);
+
+static rmgui_rect_t glass_damage(rmgui_rect_t rect, int reverse)
+{
+    if (!is_window_page() || showcase_chrome_active() != SHOWCASE_CHROME_VISTA)
+        return rect;
+    int support = 2 * ((g.scale_percent * 3 + 39) / 40);
+    for (int n = 0; n < DESK_WINDOWS; ++n) {
+        int id = desk.z[reverse ? DESK_WINDOWS - 1 - n : n];
+        if (desk.state[id] != WIN_OPEN || window_slot[id] < 0) continue;
+        rmgui_rect_t f = window_of(id)->frame;
+        rmgui_rect_t hit = rmgui_rect_intersect(rect, f);
+        if (hit.w <= 0 || hit.h <= 0) continue;
+        hit = rmgui_rect_intersect((rmgui_rect_t){hit.x - support, hit.y - support,
+            hit.w + 2 * support, hit.h + 2 * support}, f);
+        rect = desktop_join(rect, hit);
+    }
+    return rmgui_rect_intersect(rect, (rmgui_rect_t){0, 0, g.fb.width, g.fb.height});
+}
+
+rmgui_rect_t desktop_damage_clip(rmgui_rect_t rect)
+{
+    rect = glass_damage(rect, 0);
+    if (period_shell() && showcase_chrome_active() == SHOWCASE_CHROME_VISTA)
+        for (size_t i = 0; i < shell_layout.hit_count; ++i) {
+            const desktop_shell_hit_t *hit = &shell_layout.hits[i];
+            if (hit->kind != DESKTOP_HIT_START) continue;
+            int halo = dpx(2);
+            rmgui_rect_t glow = {hit->rect.x - halo, hit->rect.y - halo,
+                hit->rect.w + 2 * halo, hit->rect.h + 2 * halo};
+            rmgui_rect_t overlap = rmgui_rect_intersect(rect, glow);
+            if (overlap.w > 0 && overlap.h > 0) rect = desktop_join(rect, glow);
+        }
+    return rect;
+}
+
+rmgui_rect_t desktop_damage_begin(rmgui_rect_t rect)
+{
+    rmgui_rect_t work = glass_damage(rect, 1);
+    if (same_rect(work, rect)) return rect;
+    size_t bytes = (size_t)work.w * (size_t)work.h * 4;
+    if (bytes > damage_capacity) {
+        size_t capacity = (bytes + 1024 * 1024 - 1) / (1024 * 1024) * (1024 * 1024);
+        unsigned char *grown = realloc(damage_saved, capacity);
+        if (grown == NULL) {
+            note_diagnostic("desktop damage scratch allocation failed");
+            return (rmgui_rect_t){0, 0, 0, 0};
+        }
+        damage_saved = grown; damage_capacity = capacity;
+    }
+    for (int y = 0; y < work.h; ++y)
+        memcpy(damage_saved + (size_t)y * (size_t)work.w * 4,
+            g.fb.pixels + ((size_t)(work.y + y) * (size_t)g.fb.width + (size_t)work.x) * 4,
+            (size_t)work.w * 4);
+    return work;
+}
+
+void desktop_damage_end(rmgui_rect_t rect, rmgui_rect_t work)
+{
+    if (same_rect(work, rect)) return;
+    for (int y = 0; y < work.h; ++y) {
+        int inside = work.y + y >= rect.y && work.y + y < rect.y + rect.h;
+        int left = inside ? rect.x - work.x : work.w;
+        int right = inside ? rect.x + rect.w - work.x : work.w;
+        unsigned char *dst = g.fb.pixels +
+            ((size_t)(work.y + y) * (size_t)g.fb.width + (size_t)work.x) * 4;
+        const unsigned char *src = damage_saved + (size_t)y * (size_t)work.w * 4;
+        memcpy(dst, src, (size_t)left * 4);
+        memcpy(dst + (size_t)right * 4, src + (size_t)right * 4,
+            (size_t)(work.w - right) * 4);
+    }
 }
 
 static rmgui_rect_t desktop_join(rmgui_rect_t a, rmgui_rect_t b)
@@ -2331,6 +2408,9 @@ static void wallpaper_uncovered(rmgui_fb_t *fb, const rmgui_fb_t *wall,
         window = window_of(id);
         if (resolve_window_style(id, &rs) != 0) continue;
         covered = opaque_window_rect(&rs, window, clip);
+        if (showcase_chrome_active() == SHOWCASE_CHROME_VISTA)
+            covered = rmgui_rect_intersect(inset(window->content,
+                (g.scale_percent * 3 + 39) / 40), clip);
         if (covered.w <= 0 || covered.h <= 0) continue;
         strips[0] = (rmgui_rect_t){clip.x, clip.y, clip.w, covered.y - clip.y};
         strips[1] = (rmgui_rect_t){clip.x, covered.y + covered.h, clip.w,
@@ -2357,7 +2437,7 @@ static void paint_wallpaper(rmgui_target_t *target, int prepare, rmgui_rect_t cl
         p->decorative_string.a == 255 && p->decorative_number.a == 255;
     if (prepare || wall == NULL) return;
     clip = rmgui_rect_intersect(clip, desktop);
-    if (target->kind == RMGUI_TARGET_CPU && opaque && tiger) {
+    if (target->kind == RMGUI_TARGET_CPU && opaque) {
         wallpaper_uncovered(target->destination.cpu, wall, desktop, clip, 0);
     } else if (tiger)
         showcase_rmgui_fb_blit_filtered(target, 0, wall,
