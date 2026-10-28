@@ -164,6 +164,35 @@ static void gaussian_differential(void)
                 free(scratch);
             }
 }
+static void clipped_gaussian(void)
+{
+    unsigned char input[BYTES],output[BYTES],expected[BYTES],blurred[BYTES],work[8192];
+    rmgui_fb_t src={W,H,input},dst={W,H,output},oracle={W,H,expected},image={W,H,blurred};
+    rmgui_target_t target=rmgui_target_cpu(&dst),reference=rmgui_target_cpu(&oracle);
+    rmgui_composite_source_t source={RMGUI_COMPOSITE_IMAGE,{.image=&src}};
+    for (int alpha=0;alpha<2;++alpha) {
+        initial(input);
+        if (alpha==0) for (size_t i=3;i<BYTES;i+=4) input[i]=255;
+        rmgui_blur_desc_t d=description(1.25f);
+        CHECK(rmgui_image_blur_to(&target,&source,&d,work,sizeof work)==0);
+        memcpy(blurred,work,BYTES);
+        for (int scale=1;scale<=3;++scale) for (int x=-2;x<W+2;++x)
+            for (int y=-2;y<H+2;++y) {
+                d.rect=(rmgui_rect_t){-3,-1,W*scale,H*scale};
+                d.clip=(rmgui_rect_t){x,y,3,2};
+                d.mask=(rmgui_rect_t){1,0,W-2,H};
+                d.radius=2;
+                d.tint=(rmgui_color_t){179,231,97,203};
+                initial(output); initial(expected);
+                memset(work,0xa5,sizeof work);
+                CHECK(rmgui_image_blur_to(&target,&source,&d,work+1,sizeof work-1)==0);
+                rmgui_fb_composite_to(&reference,&image,(rmgui_rect_t){0,0,W,H},
+                    d.rect,d.clip,d.mask,d.radius,NULL,d.shape_rect,1,d.tint);
+                CHECK(memcmp(output,expected,BYTES)==0);
+            }
+    }
+}
+
 
 static void recording(int backdrop, int substream)
 {
@@ -288,6 +317,7 @@ int main(void)
     reference_kernel();
     zero_and_premultiplied();
     gaussian_differential();
+    clipped_gaussian();
     recording(0,0); recording(0,1); recording(1,0);
     failures();
     nested_scratch();

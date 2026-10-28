@@ -1063,7 +1063,7 @@ $(N)/test-skin_perf: $(N)/tests/skin_perf.o \
                     $(N)/librmgui.a $(N)/libckdl.a Makefile
 	$(NATIVE_CC) -Wl,--wrap=rmgui__fill_sprite,--wrap=rmgui_skin_cache_create,--wrap=rmgui_skin_cache_clear \
 	    -Wl,--wrap=rmgui_layout_arrange,--wrap=rmgui_font_measure_layout,--wrap=paint_frame,--wrap=paint_whole,--wrap=build_page \
-	    -Wl,--wrap=rmgui_fb_blit_filtered \
+	    -Wl,--wrap=rmgui_fb_blit_filtered,--wrap=rmgui__blur_cpu,--wrap=rmgui__fb_composite \
 	    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=rmgui_layer_alloc \
 	    -o $@ $(N)/tests/skin_perf.o \
 	    $(SHOWCASE_SRCS:%.c=$(N)/%.o) $(N)/showcase/faces.o $(N_LINK)

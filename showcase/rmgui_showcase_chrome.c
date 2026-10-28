@@ -258,6 +258,7 @@ static void *glass_scratch;
 static size_t glass_capacity;
 static struct {
     int width, height, scale, valid;
+    rmgui_rect_t clip;
     uint64_t stamp;
     size_t capacity;
     unsigned char *pixels;
@@ -329,6 +330,8 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
                         const rmgui_fb_t *fb, rmgui_rect_t captured)
 {
     rmgui_rect_t r = blur->source_rect;
+    rmgui_rect_t clip = {blur->clip.x - r.x, blur->clip.y - r.y,
+        blur->clip.w, blur->clip.h};
     size_t bytes = (size_t)r.w * (size_t)r.h * 4;
     size_t slot = 0;
     int equal = 0;
@@ -336,7 +339,8 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
     for (size_t i = 0; i < sizeof glass_cache / sizeof glass_cache[0]; ++i) {
         if (glass_cache[i].stamp < glass_cache[slot].stamp) slot = i;
         if (!glass_cache[i].valid || glass_cache[i].scale != g.scale_percent ||
-            glass_cache[i].width != r.w || glass_cache[i].height != r.h) continue;
+            glass_cache[i].width != r.w || glass_cache[i].height != r.h ||
+            memcmp(&glass_cache[i].clip, &clip, sizeof clip) != 0) continue;
         equal = 1;
         for (int y = 0; y < r.h; ++y) {
             const unsigned char *row = fb->pixels +
@@ -378,6 +382,7 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
     glass_cache[slot].width = r.w;
     glass_cache[slot].height = r.h;
     glass_cache[slot].scale = g.scale_percent;
+    glass_cache[slot].clip = clip;
     glass_cache[slot].valid = 1;
     return 1;
 }

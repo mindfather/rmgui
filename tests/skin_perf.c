@@ -17,6 +17,7 @@ static size_t expansions, allocations, live_bytes, peak_bytes;
 static double now_ms(void);
 static double arrange_ms, measure_ms, paint_ms, build_ms, clear_ms;
 static double copy_ms;
+static double blur_ms, composite_ms;
 static struct { void *pointer; size_t size; } blocks[8192];
 void *__real_malloc(size_t);
 void *__real_calloc(size_t, size_t);
@@ -171,6 +172,29 @@ void __wrap_paint_whole(const rmgui_style_snapshot_t *style)
     double start = profile_only ? now_ms() : 0;
     __real_paint_whole(style);
     if (profile_only) paint_ms += now_ms() - start;
+}
+int __real_rmgui__blur_cpu(rmgui_fb_t *, const rmgui_fb_t *,
+    const rmgui_blur_desc_t *, void *, size_t);
+int __wrap_rmgui__blur_cpu(rmgui_fb_t *dst, const rmgui_fb_t *src,
+    const rmgui_blur_desc_t *desc, void *scratch, size_t capacity)
+{
+    double start = profile_only ? now_ms() : 0;
+    int result = __real_rmgui__blur_cpu(dst, src, desc, scratch, capacity);
+    if (profile_only) blur_ms += now_ms() - start;
+    return result;
+}
+void __real_rmgui__fb_composite(rmgui_fb_t *, const rmgui_fb_t *,
+    rmgui_rect_t, rmgui_rect_t, rmgui_rect_t, rmgui_rect_t, int,
+    const rmgui_mask_t *, rmgui_rect_t, int, rmgui_color_t);
+void __wrap_rmgui__fb_composite(rmgui_fb_t *dst, const rmgui_fb_t *src,
+    rmgui_rect_t source, rmgui_rect_t rect, rmgui_rect_t clip,
+    rmgui_rect_t mask, int radius, const rmgui_mask_t *shape,
+    rmgui_rect_t shape_rect, int nearest, rmgui_color_t tint)
+{
+    double start = profile_only ? now_ms() : 0;
+    __real_rmgui__fb_composite(dst, src, source, rect, clip, mask, radius,
+        shape, shape_rect, nearest, tint);
+    if (profile_only) composite_ms += now_ms() - start;
 }
 static void require(int result)
 {
@@ -535,6 +559,7 @@ static int interactions(void)
                 if (strcmp(label, "Desktop Environment") != 0 && strcmp(label, "WINDOW") != 0) continue;
                 for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode) {
                     double samples[SAMPLES];
+                    double phases[5][SAMPLES];
                     uint64_t pixels = 0;
                     unsigned long long renders = 0;
                     size_t allocs = 0, misses = 0, layers = 0;
@@ -571,6 +596,7 @@ static int interactions(void)
                             allocs = allocations; misses = expansions; layers = layer_creations;
                             renders = client_renders();
                         }
+                        blur_ms = composite_ms = copy_ms = arrange_ms = measure_ms = 0;
                         start = now_ms();
                         if (mode == 2)
                             require(rmgui_showcase_resize(w + step, h + step / 2, scale));
@@ -579,7 +605,14 @@ static int interactions(void)
                             (void)rmgui_showcase_advance(16);
                             require(rmgui_showcase_frame());
                         }
-                        if (i >= 0) samples[i] = now_ms() - start;
+                        if (i >= 0) {
+                            samples[i] = now_ms() - start;
+                            phases[0][i] = blur_ms;
+                            phases[1][i] = composite_ms;
+                            phases[2][i] = copy_ms;
+                            phases[3][i] = arrange_ms;
+                            phases[4][i] = measure_ms;
+                        }
                         if (mode != 2) {
                             rmgui_rect_t after = taskbar_window();
                             taskbar_expect(i == -SAMPLES || (mode == 0 ?
@@ -599,6 +632,14 @@ static int interactions(void)
                         (unsigned long long)(pixels / SAMPLES), no_damage,
                         expansions - misses, allocations - allocs, layer_creations - layers,
                         client_renders() - renders);
+                    if (profile_only) {
+                        for (size_t phase = 0; phase < 5; ++phase)
+                            qsort(phases[phase], SAMPLES, sizeof phases[phase][0], compare);
+                        fprintf(stderr, "interaction-phase,%d,%s,%d,%s,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+                            scale, skins[skin], page, modes[mode], phases[0][SAMPLES / 2],
+                            phases[1][SAMPLES / 2], phases[2][SAMPLES / 2],
+                            phases[3][SAMPLES / 2], phases[4][SAMPLES / 2]);
+                    }
                     taskbar_expect(mode != 0 || client_renders() == renders,
                         "drag re-rendered the retained client");
                     if (getenv("SKIN_PERF_ASSERT_STEADY") != NULL)
@@ -928,9 +969,14 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--large") == 0) {
         frame_width = 3840; frame_height = 2160; assert_steady = 1;
         selected_skin = "lion";
-    } else if (argc == 5 && strcmp(argv[1], "--profile") == 0) {
+    } else if (argc == 2 && strcmp(argv[1], "--profile-interactions") == 0) {
+        profile_only = 1;
+        return interactions();
+    } else if (argc >= 5 && argc <= 7 && strcmp(argv[1], "--profile") == 0) {
         frame_width = atoi(argv[2]); frame_height = atoi(argv[3]);
         frame_scale = atoi(argv[4]); profile_only = 1;
+        if (argc >= 6) selected_page = atoi(argv[5]);
+        if (argc == 7) selected_skin = argv[6];
     } else if (argc >= 5 && argc <= 7 && strcmp(argv[1], "--size") == 0) {
         frame_width = atoi(argv[2]); frame_height = atoi(argv[3]);
         frame_scale = atoi(argv[4]);
