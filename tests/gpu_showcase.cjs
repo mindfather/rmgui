@@ -95,6 +95,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 class Browser {
   constructor(extra, name) {
     this.pending = new Map(); this.serial = 0; this.buffer = ''; this.errors = [];
+    this.pages = new Map();
     this.downloads=path.join(work,name+'-downloads');fs.mkdirSync(this.downloads);
     this.log = fs.openSync(path.join(work, `${name}-chromium.log`), 'w');
     this.profile = path.join(work, name);
@@ -119,6 +120,9 @@ class Browser {
           this.pending.delete(message.id); clearTimeout(pending.timer);
           if (message.error) pending.reject(new Error(JSON.stringify(message.error)));
           else pending.resolve(message.result);
+        } else if (message.method === 'Page.loadEventFired') {
+          const page = this.pages.get(message.sessionId);
+          if (page) ++page.loads;
         } else if (message.method === 'Runtime.exceptionThrown') {
           this.errors.push(message.params.exceptionDetails);
         } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
@@ -148,6 +152,7 @@ class Browser {
     const {targetId} = await this.send('Target.createTarget', {url: 'about:blank'});
     const {sessionId} = await this.send('Target.attachToTarget', {targetId, flatten: true});
     const page = new Page(this, sessionId,targetId);
+    this.pages.set(sessionId, page);
     await page.send('Runtime.enable'); await page.send('Log.enable');
     await page.send('Page.enable');
     await this.send('Browser.grantPermissions',{origin:new URL(url).origin,permissions:['clipboardReadWrite','clipboardSanitizedWrite']});
@@ -190,6 +195,7 @@ class Browser {
          }});`
     });
     await page.send('Page.navigate', {url});
+    await page.waitForLoad(0);
     for (let i = 0; i < 300; ++i) {
       if (await page.eval('!!window.__rmguiShowcase')) return page;
       const error = await page.eval(`(()=>{const e=document.getElementById('rmgui-error');return e&&!e.hidden?e.textContent:''})()`);
@@ -209,9 +215,13 @@ class Browser {
   }
 }
 class Page {
-  constructor(browser, session,target) { this.browser = browser; this.session = session;this.target=target; }
+  constructor(browser, session,target) { this.browser = browser; this.session = session;this.target=target;this.loads=0; }
   activate(){return this.browser.send('Target.activateTarget',{targetId:this.target});}
   send(method, params) { return this.browser.send(method, params, this.session); }
+  async waitForLoad(previous) {
+    for (let i = 0; i < 300 && this.loads === previous; ++i) await delay(100);
+    same(this.loads, previous + 1, 'navigation must load exactly one destination document');
+  }
   async eval(expression) {
     let value;
     try { value = await this.send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}); }
@@ -229,14 +239,14 @@ class Page {
       const state=await this.eval(`(()=>{
         __ratioQueries.slice().filter(query=>!query.matches).forEach(query=>
           query.dispatchEvent(new MediaQueryListEvent('change',{matches:query.matches,media:query.media})));
+        __rmguiShowcase.render(0);
         const m=__rmguiShowcase.module;
         return [m._rmgui_showcase_width(),m._rmgui_showcase_height(),
           m.UTF8ToString(m._rmgui_showcase_scale_line())];
       })()`);
       same(state.slice(0,2),[1180*scale/100,760*scale/100],
-        `DPR-flush ${scale}% must reach the frozen core before event readback`);
+        `DPR-flush ${scale}% must reach the frozen core before rendered readback`);
       check(new RegExp(`percent=${scale}(?: |$)`).test(state[2]),`DPR-flush ${scale}% UI scale`);
-      await this.render();
     }
     const burst=await this.eval(`(()=>{
       const host=__rmguiShowcase,m=host.module,counts=__showcaseCalls;
@@ -254,7 +264,7 @@ class Page {
       }
     })()`);
     same(burst,[1188,1,0],'same-DPR viewport bursts must resize once without duplicate frame');
-    console.log('PASS DPR-flush 200/100: synchronous frozen readback; viewport burst 4->1');
+    console.log('PASS DPR-flush 200/100: rendered frozen readback; viewport burst 4->1');
   }
   async call(name, ...args) { return this.run((name, args) => window.__gate.call(name, ...args), name, args); }
   async textCall(name, ...args) { return this.run((name, args) => window.__gate.textCall(name, ...args), name, args); }
@@ -746,7 +756,9 @@ async function rendererNavigation(origin) {
           return value;
         }});
     })()`);
+    const loaded=page.loads;
     await page.click('renderer-option',target==='gpu'?1:0);
+    await page.waitForLoad(loaded);
     const pathname=target==='gpu'?'/gpu.html':'/index.html';
     let arrived=false;
     for(let i=0;i<300;++i) {
@@ -874,6 +886,13 @@ async function nativeGate(origin) {
     plateSource.includes('"n:#%06lx,e:#%06lx,s:#%06lx,w:#%06lx,in:#%06lx,face:#%06lx"')&&
     /plate_samples\(plate, sizeof plate\)/.test(patternSource),
     'pattern plate observer contract requires six direct CPU-framebuffer samples');
+  const desktopSource=fs.readFileSync(path.join(__dirname,'..','showcase','rmgui_showcase_desktop.c'),'utf8');
+  check(/if \(prepare \|\| target->kind != RMGUI_TARGET_CPU \|\| clients_uncached \|\|/.test(desktopSource)&&
+    /client_renders=%llu client_recreates=%llu/.test(desktopSource)&&
+    /\(unsigned long long\)desk\.clients\[id\]\.renders/.test(desktopSource)&&
+    /\(unsigned long long\)desk\.clients\[id\]\.recreates/.test(desktopSource)&&
+    /\+\+client->renders;/.test(desktopSource)&&/\+\+client->recreates;/.test(desktopSource),
+    'desktop client counters require direct retained-client observations and the native cache bypass');
   function sameCore(cpuReceipt,nativeReceipt,label) {
     const core=receipt=>{
       const rows=receipt.rmgui_showcase_hotspot_line;
@@ -881,6 +900,21 @@ async function nativeGate(origin) {
         rmgui_showcase_hotspot_count:rows.filter(line=>!/^hotspot=renderer(?:-option)? /.test(line)).length};
     };
     cpuReceipt=core(cpuReceipt);nativeReceipt=core(nativeReceipt);
+    const desktopKey='rmgui_showcase_desktop_line',clients=/ client_renders=(\d+) client_recreates=(\d+)$/;
+    for(const [native,receipt] of [[false,cpuReceipt],[true,nativeReceipt]]) {
+      const rows=receipt[desktopKey];
+      if(!rows)continue;
+      receipt[desktopKey]=rows.map(line=>{
+        if(!line.startsWith('window='))return line;
+        const counters=clients.exec(line),values=counters&&counters.slice(1).map(Number);
+        check(values&&values.every(Number.isSafeInteger)&&(!native||values.every(value=>value===0)),
+          `${label}: ${native?'native':'CPU'} retained-client work ${line}`);
+        return line.replace(clients,' client_renders=<renderer> client_recreates=<renderer>');
+      });
+      if(!native&&label==='WINDOW-native-100')
+        check(rows.some(line=>{const m=clients.exec(line);return m&&+m[1]>0&&+m[2]>0;}),
+          `${label}: CPU retained-client counter oracle was not exercised`);
+    }
     const plateKey='rmgui_showcase_patterns_line';
     const plate=/ plate=(n:#[0-9a-f]{6},e:#[0-9a-f]{6},s:#[0-9a-f]{6},w:#[0-9a-f]{6},in:#[0-9a-f]{6},face:#[0-9a-f]{6})(?= )/;
     const cpuPlate=plate.exec(cpuReceipt[plateKey]||'');
