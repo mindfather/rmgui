@@ -66,38 +66,48 @@ function send(method, params = {}, sessionId) {
   const result = await send('Runtime.evaluate', {returnByValue: true, expression: `(() => {
     const m=window.core, rows=[];
     const require=value=>{if(value!==0)throw Error(m.UTF8ToString(m._rmgui_showcase_diagnostic()));};
-    for(const skinName of ['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'])
-     for(const page of [6,23]) {
-      require(m._rmgui_showcase_init(1920,1080,100));
+    for(const [width,height,scale] of [[1920,1080,100],[3840,2160,200]])
+     for(const skinName of ['none','bevel-classic','flat-hairline','pixel-retro','experience','lion','remix'])
+      for(const page of [6,23]) for(const mode of ['resize','drag']) {
+      require(m._rmgui_showcase_init(width,height,scale));
       const skin=m._malloc(skinName.length+1);m.stringToUTF8(skinName,skin,skinName.length+1);
       require(m._rmgui_showcase_select_skin(skin));m._free(skin);
       require(m._rmgui_showcase_select_page(page));m._rmgui_showcase_pointer_leave();
       m._rmgui_showcase_advance(2000);require(m._rmgui_showcase_frame());
-      let focused=false;
+      let focused=false,x=0,y=0;
       for(let i=0;i<m._rmgui_showcase_hotspot_count();++i) {
         const line=m.UTF8ToString(m._rmgui_showcase_hotspot_line(i));
         if(!line.startsWith('hotspot=desk-title-'+(page===6?'notes':'volume')+' '))continue;
-        const [,x,y]=/ center=(\\d+),(\\d+)/.exec(line).map(Number);
+        [,x,y]=/ center=(\\d+),(\\d+)/.exec(line).map(Number);
         m._rmgui_showcase_pointer_button(x,y,1);m._rmgui_showcase_pointer_button(x,y,0);
         require(m._rmgui_showcase_frame());focused=true;break;
       }
       if(!focused)throw Error('missing desktop title hotspot');
       const samples=[];
+      if(mode==='drag') {
+        m._rmgui_showcase_pointer_move(x,y);m._rmgui_showcase_pointer_button(x,y,1);
+        require(m._rmgui_showcase_frame());
+      }
       for(let i=-21;i<21;++i) {
-        const step=(i+21)%21*2;
+        const step=(i+21)%21*scale/50;
         m._rmgui_showcase_damage(0,0,0,0);
         const start=performance.now();
-        require(m._rmgui_showcase_resize(1920+step,1080+Math.floor(step/2),100));
+        if(mode==='resize')
+          require(m._rmgui_showcase_resize(width+step,height+Math.floor(step/2),scale));
+        else {
+          m._rmgui_showcase_pointer_move(x+step,y+Math.floor(step/2));
+          m._rmgui_showcase_advance(16);require(m._rmgui_showcase_frame());
+        }
         if(i>=0)samples.push(performance.now()-start);
       }
-      samples.sort((a,b)=>a-b);rows.push({skin:skinName,page,median_ms:samples[10],p95_ms:samples[19],samples:21,warmup:21});
+      samples.sort((a,b)=>a-b);rows.push({width,height,scale,skin:skinName,page,mode,median_ms:samples[10],p95_ms:samples[19],samples:21,warmup:21});
       m._rmgui_showcase_shutdown();
     }
     return rows;
   })()`}, sessionId);
   assert(!result.exceptionDetails, JSON.stringify(result.exceptionDetails));
-  console.log(JSON.stringify({renderer: 'wasm-cpu', width: 1920, height: 1080, scale: 100,
-    timing: 'resize core; excludes canvas presentation', rows: result.result.value}));
+  console.log(JSON.stringify({renderer: 'wasm-cpu',
+    timing: 'resize/drag core; excludes canvas presentation', rows: result.result.value}));
   await send('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/index.html`}, sessionId);
   for (let attempt = 0; attempt < 300; ++attempt) {
     const state = await send('Runtime.evaluate', {

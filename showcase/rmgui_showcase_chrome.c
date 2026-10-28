@@ -258,6 +258,8 @@ static void *glass_scratch;
 static size_t glass_capacity;
 static struct {
     int width, height, scale, valid;
+    rmgui_rect_t clip;
+    rmgui_rect_t source;
     uint64_t stamp;
     size_t capacity;
     unsigned char *pixels;
@@ -325,18 +327,62 @@ static int vista_image_blur(rmgui_target_t *target, const rmgui_blur_desc_t *blu
     return rmgui_image_blur_to(target, &source, &local, glass_scratch, glass_capacity);
 }
 
+static rmgui_rect_t vista_unchanged(size_t slot, const rmgui_blur_desc_t *blur,
+    const rmgui_fb_t *fb, rmgui_rect_t captured)
+{
+    rmgui_rect_t before = glass_cache[slot].source, after = blur->source_rect;
+    int support = (g.scale_percent * 3 + 39) / 40;
+    rmgui_rect_t overlap = rmgui_rect_intersect(before, after);
+    rmgui_rect_t inside = {overlap.x + support, overlap.y + support,
+        overlap.w > 2 * support ? overlap.w - 2 * support : 0,
+        overlap.h > 2 * support ? overlap.h - 2 * support : 0};
+    rmgui_rect_t previous = glass_cache[slot].clip;
+    previous.x += before.x; previous.y += before.y;
+    inside = rmgui_rect_intersect(inside, previous);
+    inside = rmgui_rect_intersect(inside, blur->clip);
+    if (inside.w <= 0 || inside.h <= 0) return (rmgui_rect_t){0, 0, 0, 0};
+    rmgui_rect_t halo = {inside.x - support, inside.y - support,
+        inside.w + 2 * support, inside.h + 2 * support};
+    for (int y = halo.y; y < halo.y + halo.h; ++y) {
+        const unsigned char *old = glass_cache[slot].pixels +
+            ((size_t)(y - before.y) * (size_t)before.w + (size_t)(halo.x - before.x)) * 4;
+        const unsigned char *now = fb->pixels +
+            ((size_t)(y - captured.y) * (size_t)fb->width + (size_t)(halo.x - captured.x)) * 4;
+        if (memcmp(old, now, (size_t)halo.w * 4) != 0)
+            return (rmgui_rect_t){0, 0, 0, 0};
+    }
+    return inside;
+}
+
+static void vista_shift(unsigned char *pixels, rmgui_rect_t before,
+    rmgui_rect_t after, rmgui_rect_t area)
+{
+    for (int row = 0; row < area.h; ++row) {
+        int y = area.y + (after.y < before.y ? area.h - 1 - row : row);
+        memmove(pixels + ((size_t)(y - after.y) * (size_t)after.w +
+                (size_t)(area.x - after.x)) * 4,
+            pixels + ((size_t)(y - before.y) * (size_t)before.w +
+                (size_t)(area.x - before.x)) * 4, (size_t)area.w * 4);
+    }
+}
+
 static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
                         const rmgui_fb_t *fb, rmgui_rect_t captured)
 {
     rmgui_rect_t r = blur->source_rect;
+    rmgui_rect_t clip = {blur->clip.x - r.x, blur->clip.y - r.y,
+        blur->clip.w, blur->clip.h};
     size_t bytes = (size_t)r.w * (size_t)r.h * 4;
     size_t slot = 0;
     int equal = 0;
-    if (bytes > 512u * 1024u) return 0;
+    size_t reusable_slot = 0;
+    rmgui_rect_t reuse = {0, 0, 0, 0};
+    if (bytes > 2u * 1024u * 1024u) return 0;
     for (size_t i = 0; i < sizeof glass_cache / sizeof glass_cache[0]; ++i) {
         if (glass_cache[i].stamp < glass_cache[slot].stamp) slot = i;
         if (!glass_cache[i].valid || glass_cache[i].scale != g.scale_percent ||
-            glass_cache[i].width != r.w || glass_cache[i].height != r.h) continue;
+            glass_cache[i].width != r.w || glass_cache[i].height != r.h ||
+            memcmp(&glass_cache[i].clip, &clip, sizeof clip) != 0) continue;
         equal = 1;
         for (int y = 0; y < r.h; ++y) {
             const unsigned char *row = fb->pixels +
@@ -346,7 +392,13 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
                 row, (size_t)r.w * 4) != 0) { equal = 0; break; }
         }
         if (equal) { slot = i; break; }
+        rmgui_rect_t unchanged = vista_unchanged(i, blur, fb, captured);
+        if ((int64_t)unchanged.w * unchanged.h > (int64_t)reuse.w * reuse.h) {
+            reusable_slot = i;
+            reuse = unchanged;
+        }
     }
+    if (!equal && reuse.w > 0) slot = reusable_slot;
     if (glass_cache[slot].capacity < bytes * 2) {
         size_t capacity = (bytes * 2 + 65535) / 65536 * 65536;
         unsigned char *grown = realloc(glass_cache[slot].pixels, capacity);
@@ -364,20 +416,48 @@ static int vista_cached(rmgui_target_t *target, const rmgui_blur_desc_t *blur,
             (rmgui_rect_t){0, 0, 0, 0}, 1, blur->tint);
         return 1;
     }
+    if (reuse.w > 0)
+        vista_shift(saved + bytes, glass_cache[slot].source, r, reuse);
     for (int y = 0; y < r.h; ++y)
         memcpy(saved + (size_t)y * (size_t)r.w * 4,
             fb->pixels + ((size_t)(r.y - captured.y + y) * (size_t)fb->width +
                 (size_t)(r.x - captured.x)) * 4,
             (size_t)r.w * 4);
-    if (vista_image_blur(target, blur, fb, captured) != 0) {
-        glass_cache[slot].valid = 0;
-        note_diagnostic("Aero backdrop blur refused");
-        return 1;
+    rmgui_rect_t visible = rmgui_rect_intersect(blur->clip, r);
+    const rmgui_rect_t pieces[] = {
+        {visible.x, visible.y, visible.w, reuse.w > 0 ? reuse.y - visible.y : visible.h},
+        {visible.x, reuse.y + reuse.h, visible.w, visible.y + visible.h - reuse.y - reuse.h},
+        {visible.x, reuse.y, reuse.x - visible.x, reuse.h},
+        {reuse.x + reuse.w, reuse.y, visible.x + visible.w - reuse.x - reuse.w, reuse.h}
+    };
+    size_t count = reuse.w > 0 ? 4 : 1;
+    for (size_t i = 0; i < count; ++i) {
+        rmgui_rect_t piece = pieces[i];
+        if (piece.w <= 0 || piece.h <= 0) continue;
+        rmgui_blur_desc_t partial = *blur;
+        partial.clip = piece;
+        if (vista_image_blur(target, &partial, fb, captured) != 0) {
+            glass_cache[slot].valid = 0;
+            note_diagnostic("Aero backdrop blur refused");
+            return 1;
+        }
+        for (int y = piece.y; y < piece.y + piece.h; ++y) {
+            size_t offset = ((size_t)(y - r.y) * (size_t)r.w + (size_t)(piece.x - r.x)) * 4;
+            memcpy(saved + bytes + offset, (unsigned char *)glass_scratch + offset,
+                (size_t)piece.w * 4);
+        }
     }
-    memcpy(saved + bytes, glass_scratch, bytes);
+    if (reuse.w > 0) {
+        rmgui_fb_t cached = {r.w, r.h, saved + bytes};
+        rmgui_fb_composite_to(target, &cached, (rmgui_rect_t){0, 0, r.w, r.h},
+            blur->rect, reuse, blur->mask, blur->radius, NULL,
+            (rmgui_rect_t){0, 0, 0, 0}, 1, blur->tint);
+    }
     glass_cache[slot].width = r.w;
     glass_cache[slot].height = r.h;
     glass_cache[slot].scale = g.scale_percent;
+    glass_cache[slot].clip = clip;
+    glass_cache[slot].source = r;
     glass_cache[slot].valid = 1;
     return 1;
 }
